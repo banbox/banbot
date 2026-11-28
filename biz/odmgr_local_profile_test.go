@@ -2,8 +2,10 @@ package biz
 
 import (
 	"math"
+	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -98,6 +100,122 @@ func TestOHLCProfilePendingExitFixedReplay(t *testing.T) {
 				t.Fatal("custom series value changed")
 			}
 		})
+	}
+}
+
+func TestOHLCProfileRejectsNonFinitePendingFill(t *testing.T) {
+	const startMS int64 = 1_700_000_040_000
+	const symbol = "OHLC/USDT:USDT"
+	for _, test := range []struct {
+		name        string
+		enter, stop bool
+		ocoGroup    string
+	}{
+		{name: "entry NaN", enter: true},
+		{name: "exit NaN"},
+		{name: "stop entry infinity", stop: true},
+		{name: "OCO stop entry infinity", stop: true, ocoGroup: "group"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mgr := setupLocalCleanupTest(t, true, true)
+			mgr.clock.SetTimeMS(startMS + 60_000)
+			mgr.callBack = func(*ormo.InOutOrder, bool) {
+				t.Error("fill callback ran for a non-finite price")
+			}
+			od := cleanupPendingExit(1, symbol)
+			order := od.Exit
+			if test.enter || test.stop {
+				od.Status, od.ExitTag, od.Exit = ormo.InOutStatusInit, "", nil
+				order = od.Enter
+				order.Price, order.Filled, order.Status = 0, 0, ormo.OdStatusInit
+			}
+			order.CreateAt = startMS
+			bar := &banexg.Kline{Time: startMS, Open: math.NaN(), High: 110, Low: 90, Close: 105}
+			if test.stop {
+				bar.Open, bar.High = 100, math.Inf(1)
+				od.Stop, od.OCOGroup = math.Inf(1), test.ocoGroup
+			}
+			event := orm.NewDataSeriesFromKline(&orm.ExSymbol{ID: 1, Symbol: symbol}, "1m", bar, nil, false, true)
+			beforeOrder, beforeStatus, beforeStop := *order, od.Status, od.Stop
+			count, _, err := mgr.fillPendingOrdersPass([]*ormo.InOutOrder{od}, event)
+			if count != 0 || *order != beforeOrder || od.Status != beforeStatus || od.Stop != beforeStop || od.ExitAt != 0 {
+				t.Errorf("rejected fill changed order state: count=%d order=%+v status=%d stop=%v exitAt=%d", count, order, od.Status, od.Stop, od.ExitAt)
+			}
+			if err == nil || err.Code != core.ErrInvalidCost {
+				t.Fatalf("expected invalid fill price error, got %v", err)
+			}
+			for _, context := range []string{"non-finite", symbol, "bar_time=1700000040000", "open=", "high=", "low=90", "close=105", "fill_rate="} {
+				if !strings.Contains(err.Error(), context) {
+					t.Errorf("error missing %q: %v", context, err)
+				}
+			}
+		})
+	}
+}
+
+func TestOHLCProfileOCORejectsInvalidCandidateInEitherOrder(t *testing.T) {
+	const startMS int64 = 1_700_000_040_000
+	exs := &orm.ExSymbol{ID: 1, Symbol: "OHLC/USDT:USDT"}
+	for _, name := range []string{"finite first", "invalid first"} {
+		t.Run(name, func(t *testing.T) {
+			mgr := setupLocalCleanupTest(t, true, true)
+			mgr.clock.SetTimeMS(startMS + 60_000)
+			finite := ohlcPendingEntry(1, exs.Symbol, startMS)
+			finite.Stop, finite.OCOGroup = 95, "group"
+			invalid := ohlcPendingEntry(2, exs.Symbol, startMS)
+			invalid.OCOGroup = finite.OCOGroup
+			orders := []*ormo.InOutOrder{finite, invalid}
+			if name == "invalid first" {
+				orders[0], orders[1] = orders[1], orders[0]
+			}
+			event := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
+				Time: startMS, Open: 100, High: math.Inf(1), Low: 90, Close: 105,
+			}, nil, false, true)
+
+			count, _, err := mgr.fillPendingOrdersPass(orders, event)
+			if count != 0 || finite.Stop != 95 || finite.Status != ormo.InOutStatusInit || invalid.Status != ormo.InOutStatusInit {
+				t.Errorf("invalid OCO group changed order state: count=%d finite stop=%v statuses=%d/%d",
+					count, finite.Stop, finite.Status, invalid.Status)
+			}
+			if err == nil || err.Code != core.ErrInvalidCost || !strings.Contains(err.Error(), "price=NaN") {
+				t.Fatalf("expected diagnostic for invalid candidate, got %v", err)
+			}
+		})
+	}
+}
+
+func TestOHLCProfileRejectedFillKeepsLaterStopArmed(t *testing.T) {
+	const startMS int64 = 1_700_000_040_000
+	exs := &orm.ExSymbol{ID: 1, Symbol: "OHLC/USDT:USDT"}
+	mgr := setupLocalCleanupTest(t, true, true)
+	mgr.clock.SetTimeMS(startMS + 60_000)
+	mgr.runtimeCfg.slippageBps = 100
+
+	// On the flat bar, the market fill at rate 0.25 overflows with slippage.
+	// The stop-limit matches at rate 0.5 with a finite price and no slippage.
+	barPrice := math.MaxFloat64
+	later := ohlcPendingEntry(1, exs.Symbol, startMS)
+	later.Stop, later.Enter.Price, later.Enter.OrderType = barPrice, barPrice, banexg.OdTypeLimit
+	earlier := ohlcPendingEntry(2, exs.Symbol, startMS)
+	event := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
+		Time: startMS, Open: barPrice, High: barPrice, Low: barPrice, Close: barPrice,
+	}, nil, false, true)
+
+	count, _, err := mgr.fillPendingOrdersPass([]*ormo.InOutOrder{later, earlier}, event)
+	if count != 0 || later.Stop != barPrice || later.Status != ormo.InOutStatusInit {
+		t.Errorf("later stop changed before its action executed: count=%d stop=%v status=%d", count, later.Stop, later.Status)
+	}
+	if err == nil || err.Code != core.ErrInvalidCost || !strings.Contains(err.Error(), "fill_rate=0.25") {
+		t.Fatalf("expected diagnostic for earlier market fill, got %v", err)
+	}
+}
+
+func ohlcPendingEntry(id int64, symbol string, createAt int64) *ormo.InOutOrder {
+	return &ormo.InOutOrder{
+		IOrder: &ormo.IOrder{ID: id, Symbol: symbol, Timeframe: "1m", Status: ormo.InOutStatusInit},
+		Enter: &ormo.ExOrder{
+			Enter: true, OrderType: banexg.OdTypeMarket, Side: banexg.OdSideBuy, CreateAt: createAt,
+		},
 	}
 }
 

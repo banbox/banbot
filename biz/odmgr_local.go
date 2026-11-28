@@ -359,16 +359,17 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 		actOCO     = 3
 	)
 	type barActionItem struct {
-		kind        int
-		origIdx     int
-		od          *ormo.InOutOrder
-		exOrder     *ormo.ExOrder
-		matchTf     string
-		odTFSecs    int
-		price       float64
-		fillMS      int64
-		fillBarRate float64
-		ocoGroup    string
+		kind          int
+		origIdx       int
+		od            *ormo.InOutOrder
+		exOrder       *ormo.ExOrder
+		matchTf       string
+		odTFSecs      int
+		price         float64
+		fillMS        int64
+		fillBarRate   float64
+		stopTriggered bool
+		ocoGroup      string
 	}
 	var actions []barActionItem
 	var handledOCO map[string]bool
@@ -433,13 +434,14 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 		odTFSecs := utils.TFToSecs(matchTf)
 		fillMS := exOrder.CreateAt + int64(o.backtestNetCost()*1000)
 		var fillBarRate float64
+		var stopTriggered bool
 		if evt == nil {
 			if o.isBacktest() {
 				price = o.lastBarPrice(od.Symbol)
 			} else {
 				price = o.priceSafeExp(od.Symbol, "", com.Day10MSecs)
 			}
-			if price < 0 {
+			if price < 0 && !nonFiniteFillPrice(price) {
 				continue
 			}
 		} else {
@@ -448,17 +450,18 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 				Enter: exOrder.Enter, Short: od.Short, Price: exOrder.Price,
 				Stop: od.Stop, CreateAt: exOrder.CreateAt,
 			}, odTFSecs, o.backtestNetCost())
-			if fill.StopTriggered {
-				od.Stop = 0
-			}
 			if !matched {
+				if fill.StopTriggered {
+					od.Stop = 0
+				}
 				continue
 			}
 			price, fillMS, fillBarRate = fill.Price, fill.TimeMS, fill.Rate
+			stopTriggered = fill.StopTriggered
 		}
 		actions = append(actions, barActionItem{
 			kind: actPending, origIdx: origIdx, od: od, exOrder: exOrder, matchTf: matchTf,
-			odTFSecs: odTFSecs, price: price, fillMS: fillMS, fillBarRate: fillBarRate,
+			odTFSecs: odTFSecs, price: price, fillMS: fillMS, fillBarRate: fillBarRate, stopTriggered: stopTriggered,
 		})
 	}
 	if evt != nil && len(actions) > 1 && !preserveFrozenReplayExecutionOrder(o.executionDeps()) {
@@ -494,6 +497,12 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 		case actPending:
 			if getPendingSub(od) != act.exOrder {
 				continue
+			}
+			if act.stopTriggered {
+				if err := validatePendingFillPrice(od.Symbol, act.price, act.fillMS, bar, act.fillBarRate); err != nil {
+					return 0, 0, err
+				}
+				od.Stop = 0
 			}
 			var err *errs.Error
 			if act.exOrder.Enter {
@@ -600,11 +609,31 @@ func (o *LocalOrderMgr) withSimFillContext(symbol string, fillPrice float64, fil
 	fn()
 }
 
+func nonFiniteFillPrice(price float64) bool {
+	return math.IsNaN(price) || math.IsInf(price, 0)
+}
+
+func validatePendingFillPrice(symbol string, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) *errs.Error {
+	if !nonFiniteFillPrice(price) {
+		return nil
+	}
+	if bar == nil {
+		return errs.NewMsg(core.ErrInvalidCost, "non-finite pending fill price for %s: price=%g fill_time=%d",
+			symbol, price, fillMS)
+	}
+	return errs.NewMsg(core.ErrInvalidCost,
+		"non-finite pending fill price for %s: price=%g fill_time=%d bar_time=%d open=%g high=%g low=%g close=%g fill_rate=%g",
+		symbol, price, fillMS, bar.Time, bar.Open, bar.High, bar.Low, bar.Close, fillBarRate)
+}
+
 func (o *LocalOrderMgr) fillPendingEnter(od *ormo.InOutOrder, price float64, fillMS int64) *errs.Error {
 	return o.fillPendingEnterWithBar(od, price, fillMS, nil, 0)
 }
 
 func (o *LocalOrderMgr) fillPendingEnterWithBar(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) *errs.Error {
+	if err := validatePendingFillPrice(od.Symbol, price, fillMS, bar, fillBarRate); err != nil {
+		return err
+	}
 	wallets := o.walletsForOrder()
 	_, err := wallets.EnterOd(od)
 	if err != nil {
@@ -729,6 +758,11 @@ func (o *LocalOrderMgr) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, 
 			Enter: true, Short: od.Short, Price: exOrder.Price,
 			Stop: od.Stop, CreateAt: exOrder.CreateAt,
 		}, tfSecs, netCost)
+		if matched {
+			if err := validatePendingFillPrice(od.Symbol, fill.Price, fill.TimeMS, bar, fill.Rate); err != nil {
+				return 0, err
+			}
+		}
 		candidates = append(candidates, ocoCandidate{
 			od: od, matchTf: matchTf, tfSecs: tfSecs, fill: fill, matched: matched,
 		})
@@ -823,6 +857,9 @@ func (o *LocalOrderMgr) fillPendingExit(od *ormo.InOutOrder, price float64, fill
 }
 
 func (o *LocalOrderMgr) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) *errs.Error {
+	if err := validatePendingFillPrice(od.Symbol, price, fillMS, bar, fillBarRate); err != nil {
+		return err
+	}
 	wallets := o.walletsForOrder()
 	exOrder := od.Exit
 	wallets.ExitOd(od, exOrder.Amount)
