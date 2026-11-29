@@ -1,6 +1,6 @@
 # 08 应用编排与接口模块：entry / opt / web / rpc / llm
 
-> 基于当前源码（分支 main，`core.Version = v0.8.0`，`core.UIVersion = v0.7.9`）梳理。文中 `文件:行号` 均经过核对。
+> 基于当前源码（分支 main，`core.Version = v0.8.1`，`core.UIVersion = v0.7.9`）梳理。文中 `文件:行号` 均经过核对。
 >
 > 本文描述 entry/opt/web/rpc/llm 的当前实现，行号仅作定位参考。
 
@@ -71,7 +71,7 @@
 | `base/api_kline.go`、`base/api_csv.go`、`base/indicators.go` | K 线/序列查询（`getSeries`、`getHist`）、CSV 上传/列表/取数、指标计算（`DrawInd`、`AdvInd`）。 |
 | `dev/runtime.go` | `DevServer` 状态、`DevDeps`、按 `(exchange, market)` 解析 `data.RuntimeDeps` 的 `dataFor`。 |
 | `dev/main.go` | `web` 命令：host/port/password 参数、basic auth、静态资源、`listenWithContext`。 |
-| `dev/api_dev.go`（2301 行） | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。 |
+| `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，支持按字节分页（`end`、`limit`）。 |
 | `dev/common.go`（868 行） | 回测任务调度（`startBtTaskScheduler`）、子进程执行 `executeBtTask`、进度解析、结果收集 `collectBtResults`、报告目录与路径约束。 |
 | `dev/strat.go`、`dev/preflight.go`、`dev/unified_backtest_report.go`、`dev/data_tools.go`、`dev/websocket.go` | 策略模板与 Go 注册代码生成、回测预检、统一回测报告读取、数据工具任务、开发端 WebSocket 与构建状态。 |
 | `live/main.go` | `apiServer` 生命周期、`startAPIServer`（CORS、路由分组、静态资源、监听）。 |
@@ -181,6 +181,9 @@
 4. 结束后 `calcBestBy` 选出最优，写回 `pol.Params`，最终 `collectOptLogWithHints` 汇总。
 
 ### 4.6 Web 开发回测任务
+
+开发 Web 的任务、构建、数据工具和 WebSocket 日志统一写入该实例的 logger。WebUI 的日志面板读取同一实例的日志文件。
+
 1. 前端 `POST run_backtest` → 任务写入 `ormu`（`ormu.Task`，含 `Args`）。
 2. `startBtTaskScheduler`（`dev/common.go:342`）→ `executeBtTask`（:87）启动子进程 `os.Executable() backtest <task.Args>`（:104），环境变量 `BanDataDir`、`BanStratDir`。
 3. `runBtCommand` 解析 `uiPrg` 进度；结束后 `updateBtTaskResult` 与 `collectBtResults`（:393）读取 `report` 目录（统一因子报告通过 `collectUnifiedBtTask`）。
