@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
 )
@@ -221,7 +220,7 @@ func (s *DevServer) handleDataTools(c *fiber.Ctx) error {
 		defer cleanup()
 		err := s.runDataTools(deps, args)
 		if err != nil {
-			log.Error("data tools task failed",
+			s.logger().Error("data tools task failed",
 				zap.String("action", args.Action),
 				zap.Error(err))
 		}

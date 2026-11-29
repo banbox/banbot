@@ -31,7 +31,6 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/core"
@@ -62,7 +61,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	api.Post("/save_text", s.saveText)
 	api.Get("/build_envs", getBuildEnvs)
 	api.Post("/build", s.handleBuild)
-	api.Get("/logs", getLogs)
+	api.Get("/logs", s.getLogs)
 	api.Get("/available_strats", getAvailableStrats)
 	api.Get("/strategy_catalog", getStrategyCatalog)
 	api.Post("/backtest_preflight", s.handleBacktestPreflight)
@@ -734,16 +733,16 @@ func (s *DevServer) handleBuild(c *fiber.Ctx) error {
 	output, err := cmd.CombinedOutput()
 
 	if err != nil {
-		log.Warn("Build failed", zap.Error(err), zap.String("output", string(output)))
+		s.logger().Warn("Build failed", zap.Error(err), zap.String("output", string(output)))
 		return c.Status(500).JSON(fiber.Map{
 			"msg": fmt.Sprintf("Build failed: %v", err),
 		})
 	}
 
 	if len(output) > 0 {
-		log.Info("Build success", zap.String("output", string(output)))
+		s.logger().Info("Build success", zap.String("output", string(output)))
 	} else {
-		log.Info("Build completed successfully")
+		s.logger().Info("Build completed successfully")
 	}
 
 	return c.JSON(fiber.Map{
@@ -751,7 +750,7 @@ func (s *DevServer) handleBuild(c *fiber.Ctx) error {
 	})
 }
 
-func getLogs(c *fiber.Ctx) error {
+func (s *DevServer) getLogs(c *fiber.Ctx) error {
 	type LogArgs struct {
 		End   int64 `query:"end"`
 		Limit int64 `query:"limit"`
@@ -762,11 +761,10 @@ func getLogs(c *fiber.Ctx) error {
 		return err
 	}
 
-	logFile := log.LogFilePath()
-	if logFile == "" {
+	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile == "" {
 		return c.JSON(fiber.Map{"code": 400, "msg": "no log file"})
 	}
-	data, pos, err := utils.ReadFileTail(logFile, args.Limit, args.End)
+	data, pos, err := utils.ReadFileTail(s.Data.Core.LogFile, args.Limit, args.End)
 	if err != nil {
 		return err
 	}
@@ -1186,7 +1184,7 @@ func (s *DevServer) handleRunBacktest(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	log.Info("add backtest", zap.Int64("id", task.ID), zap.String("path", taskPath))
+	s.logger().Info("add backtest", zap.Int64("id", task.ID), zap.String("path", taskPath))
 
 	// 通知任务调度器有新任务
 	// If there was no old database row, the backup has no owner until this new
@@ -2236,7 +2234,7 @@ func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
 		task, err := qu.GetTask(context.Background(), id)
 		if err != nil {
 			failNum += 1
-			log.Error("query task fail", zap.Int64("id", id), zap.Error(err))
+			s.logger().Error("query task fail", zap.Int64("id", id), zap.Error(err))
 			continue
 		}
 		if _, seen := taskIDs[id]; !seen {
@@ -2247,7 +2245,7 @@ func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
 			path, pathErr := s.taskBaseDir(task)
 			if pathErr != nil {
 				failNum++
-				log.Error("invalid backtest task path", zap.Int64("id", id), zap.String("path", task.Path), zap.Error(pathErr))
+				s.logger().Error("invalid backtest task path", zap.Int64("id", id), zap.String("path", task.Path), zap.Error(pathErr))
 				continue
 			}
 			files[path] = utils.Exists(path)
@@ -2263,7 +2261,7 @@ func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
 			Path: hash,
 		})
 		if err != nil {
-			log.Error("FindTasks by hash fail", zap.String("hash", hash), zap.Error(err))
+			s.logger().Error("FindTasks by hash fail", zap.String("hash", hash), zap.Error(err))
 			continue
 		}
 		for _, r := range rows {
@@ -2279,14 +2277,14 @@ func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
 		}
 		err := utils.RemovePath(path, true)
 		if err != nil {
-			log.Error("delete fail", zap.Error(err))
+			s.logger().Error("delete fail", zap.Error(err))
 			failNum += 1
 		}
 	}
 	if len(tasks) > 0 {
 		err := qu.DelTasks(context.Background(), tasks)
 		if err != nil {
-			log.Error("delete records fail", zap.Error(err))
+			s.logger().Error("delete records fail", zap.Error(err))
 		}
 	}
 	return c.JSON(fiber.Map{

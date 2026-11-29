@@ -20,8 +20,6 @@ import (
 	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 
-	"github.com/banbox/banexg/log"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banexg/utils"
@@ -95,7 +93,7 @@ func (s *DevServer) executeBtTask(task *ormu.Task) {
 	// 获取当前执行文件路径
 	exePath, err := os.Executable()
 	if err != nil {
-		log.Error("get executable path failed", zap.Error(err))
+		s.logger().Error("get executable path failed", zap.Error(err))
 		return
 	}
 
@@ -154,7 +152,7 @@ func (s *DevServer) updateTaskStatus(taskID int64, status int64, progress float6
 	// 获取数据库连接并更新
 	qu, conn, err := s.Conn()
 	if err != nil {
-		log.Error("connect to db failed", zap.Error(err))
+		s.logger().Error("connect to db failed", zap.Error(err))
 		return err
 	}
 	defer conn.Close()
@@ -165,7 +163,7 @@ func (s *DevServer) updateTaskStatus(taskID int64, status int64, progress float6
 		ID:       taskID,
 	})
 	if err2 != nil {
-		log.Error("update task status failed", zap.Error(err2))
+		s.logger().Error("update task status failed", zap.Error(err2))
 	}
 	return err2
 }
@@ -174,21 +172,21 @@ func (s *DevServer) updateTaskStatus(taskID int64, status int64, progress float6
 func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 	stdOut, err := cmd.StdoutPipe()
 	if err != nil {
-		log.Error("get stdout failed", zap.Error(err))
+		s.logger().Error("get stdout failed", zap.Error(err))
 		return err
 	}
 	defer stdOut.Close()
 
 	stdErr, err := cmd.StderrPipe()
 	if err != nil {
-		log.Error("get stderr failed", zap.Error(err))
+		s.logger().Error("get stderr failed", zap.Error(err))
 		return err
 	}
 	defer stdErr.Close()
 
-	log.Info("start backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
+	s.logger().Info("start backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
 	if err := cmd.Start(); err != nil {
-		log.Error("start backtest fail", zap.Error(err))
+		s.logger().Error("start backtest fail", zap.Error(err))
 		return err
 	}
 
@@ -210,7 +208,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 			line := scanner.Text()
 			if strings.HasPrefix(line, prefix) {
 				if err := s.handleProgress(line[len(prefix):], task.ID); err != nil {
-					log.Error("handle progress failed", zap.Error(err))
+					s.logger().Error("handle progress failed", zap.Error(err))
 				}
 			} else {
 				outputMu.Lock()
@@ -220,7 +218,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 			}
 		}
 		if err := scanner.Err(); err != nil {
-			log.Error("stdout scanner error", zap.Error(err))
+			s.logger().Error("stdout scanner error", zap.Error(err))
 		}
 	}()
 
@@ -235,7 +233,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 			outputMu.Unlock()
 		}
 		if err := scanner.Err(); err != nil {
-			log.Error("stderr scanner error", zap.Error(err))
+			s.logger().Error("stderr scanner error", zap.Error(err))
 		}
 	}()
 
@@ -250,10 +248,10 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 		"progress": 1,
 	})
 	if err != nil {
-		log.Error("run backtest failed", zap.Int64("task", task.ID), zap.String("args", task.Args),
+		s.logger().Error("run backtest failed", zap.Int64("task", task.ID), zap.String("args", task.Args),
 			zap.String("path", task.Path), zap.String("output", b.String()), zap.Error(err))
 	} else {
-		log.Info("done backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
+		s.logger().Info("done backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
 	}
 
 	return err
@@ -263,7 +261,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 func (s *DevServer) handleProgress(progressStr string, taskID int64) error {
 	prgVal, err := strconv.ParseFloat(progressStr, 64)
 	if err != nil {
-		log.Warn("invalid progress", zap.String("progress", progressStr))
+		s.logger().Warn("invalid progress", zap.String("progress", progressStr))
 		return err
 	}
 	s.BroadcastWS("", map[string]interface{}{
@@ -278,7 +276,7 @@ func (s *DevServer) handleProgress(progressStr string, taskID int64) error {
 func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
 	qu, conn, err2 := s.Conn()
 	if err2 != nil {
-		log.Error("get dev conn fail", zap.Error(err2))
+		s.logger().Error("get dev conn fail", zap.Error(err2))
 		return
 	}
 	defer conn.Close()
@@ -291,7 +289,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
 			Info:     errTask.Error(),
 			ID:       task.ID,
 		}); updateErr != nil {
-			log.Error("update failed backtest task status fail", zap.Error(updateErr))
+			s.logger().Error("update failed backtest task status fail", zap.Error(updateErr))
 		}
 		return
 	}
@@ -302,7 +300,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
 		} else {
 			errMsg = err.Error()
 		}
-		log.Error("collect backtest task failed", zap.Error(err))
+		s.logger().Error("collect backtest task failed", zap.Error(err))
 		err = qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
 			Status:   int64(ormu.BtStatusFail),
 			Progress: 1,
@@ -310,7 +308,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
 			ID:       task.ID,
 		})
 		if err != nil {
-			log.Error("update task status fail", zap.Error(err))
+			s.logger().Error("update task status fail", zap.Error(err))
 		}
 		return
 	}
@@ -334,7 +332,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
 		ID:          task.ID,
 	})
 	if err != nil {
-		log.Error("update task status failed", zap.Error(err))
+		s.logger().Error("update task status failed", zap.Error(err))
 	}
 }
 
@@ -488,7 +486,7 @@ func (s *DevServer) collectBtResults() error {
 		err = qu.DelTasks(context.Background(), delIds)
 	}
 
-	log.Info("collect backtest tasks", zap.Int("add", addNum), zap.Int("del", delNum))
+	s.logger().Info("collect backtest tasks", zap.Int("add", addNum), zap.Int("del", delNum))
 
 	return err
 }

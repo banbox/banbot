@@ -15,7 +15,9 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 )
 
 // DevServer owns mutable developer-web state for one configured runtime.
@@ -107,6 +109,13 @@ func (s *DevServer) StrategyDir() string {
 }
 
 func (s *DevServer) BacktestDir() string { return filepath.Join(s.DataDir(), "backtest") }
+
+func (s *DevServer) logger() *zap.Logger {
+	if s == nil || s.Data == nil {
+		return log.L()
+	}
+	return s.Data.Core.Log()
+}
 
 func (s *DevServer) symbols() *orm.SymbolState {
 	if s != nil && s.Data != nil {

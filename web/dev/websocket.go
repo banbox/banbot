@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/contrib/websocket"
 	"go.uber.org/zap"
@@ -50,11 +49,11 @@ func (s *DevServer) NewWsClient(c *websocket.Conn) *WsClient {
 }
 
 func (c *WsClient) HandleForever() {
-	log.Debug("dev ws client joined", zap.String("ip", c.remote))
+	c.server.logger().Debug("dev ws client joined", zap.String("ip", c.remote))
 	for {
 		mt, data, err := c.Conn.ReadMessage()
 		if err != nil {
-			log.Warn("ws read fail", zap.Error(err))
+			c.server.logger().Warn("ws read fail", zap.Error(err))
 			c.Close()
 			break
 		}
@@ -69,13 +68,13 @@ func (c *WsClient) HandleForever() {
 		var msg = map[string]interface{}{}
 		err = utils.Unmarshal(data, &msg, utils.JsonNumAuto)
 		if err != nil {
-			log.Info("unexpedted ws msg", zap.String("str", string(data)))
+			c.server.logger().Info("unexpedted ws msg", zap.String("str", string(data)))
 			continue
 		}
 
 		action, ok := msg["action"]
 		if !ok {
-			log.Info("no action ws msg", zap.String("str", string(data)))
+			c.server.logger().Info("no action ws msg", zap.String("str", string(data)))
 			continue
 		}
 		id := utils.GetMapVal(msg, "id", "")
@@ -96,7 +95,7 @@ func (c *WsClient) HandleForever() {
 func (c *WsClient) WriteMsg(msg map[string]interface{}) {
 	data, err := utils.Marshal(msg)
 	if err != nil {
-		log.Warn("marshal ws msg fail", zap.Error(err))
+		c.server.logger().Warn("marshal ws msg fail", zap.Error(err))
 		return
 	}
 	c.writeLock.Lock()
@@ -106,7 +105,7 @@ func (c *WsClient) WriteMsg(msg map[string]interface{}) {
 	}
 	err = c.Conn.WriteMessage(websocket.TextMessage, data)
 	if err != nil {
-		log.Warn("write ws msg fail", zap.Error(err))
+		c.server.logger().Warn("write ws msg fail", zap.Error(err))
 	}
 }
 
@@ -123,7 +122,7 @@ func (c *WsClient) Close() {
 	if c.netConn != nil {
 		_ = c.netConn.SetDeadline(time.Now())
 	}
-	log.Debug("dev ws client removed", zap.String("addr", c.remote))
+	c.server.logger().Debug("dev ws client removed", zap.String("addr", c.remote))
 }
 
 func (c *WsClient) interrupt() {
