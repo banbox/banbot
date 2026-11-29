@@ -2,7 +2,8 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import { alerts } from '$lib/stores/alerts';
-	import { fmtDateStr } from '$lib/dateutil';
+	import { displayTimezone } from '$lib/stores/timezone';
+	import { formatInstant, fmtDateStr, parseInputTime } from '$lib/dateutil';
 	import type { ApiResult } from '$lib/netio';
 	import { seriesCell } from './values';
 	import * as m from '$lib/paraglide/messages';
@@ -17,13 +18,18 @@
 	}
 
 	let { request }: Props = $props();
-	const now = Date.now();
+	const stepMS = 60_000;
+	const endDefaultMS = Math.floor(Date.now() / stepMS) * stepMS;
+	const startDefaultMS = endDefaultMS - 30 * 24 * 60 * 60 * 1000;
+	const inputFormat = 'YYYY-MM-DDTHH:mm';
 	let source = $state('');
 	let sid = $state('');
 	let timeFrame = $state('');
 	let fields = $state('');
-	let start = $state(toDateTimeLocal(now - 30 * 24 * 60 * 60 * 1000));
-	let end = $state(toDateTimeLocal(now));
+	let startEdit = $state<string>();
+	let endEdit = $state<string>();
+	let start = $derived(startEdit ?? formatInstant(startDefaultMS, inputFormat, $displayTimezone));
+	let end = $derived(endEdit ?? formatInstant(endDefaultMS, inputFormat, $displayTimezone));
 	let limit = $state(100);
 	let loading = $state(false);
 	let rows = $state<SeriesRow[]>([]);
@@ -36,16 +42,6 @@
 		active = false;
 		queryVersion++;
 	});
-
-	function toDateTimeLocal(ms: number) {
-		const value = new Date(ms);
-		value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
-		return value.toISOString().slice(0, 16);
-	}
-
-	function toMS(value: string) {
-		return value ? new Date(value).getTime() : 0;
-	}
 
 	function rowValues(row: SeriesRow): Record<string, unknown> {
 		return (row.Values ?? row.values ?? {}) as Record<string, unknown>;
@@ -92,8 +88,12 @@
 			alerts.error('Source, SID and timeframe are required');
 			return;
 		}
-		const startMS = toMS(start);
-		const endMS = toMS(end);
+		const startMS = startEdit === undefined ? startDefaultMS : parseInputTime(startEdit);
+		const endMS = endEdit === undefined ? endDefaultMS : parseInputTime(endEdit);
+		if (Number.isNaN(startMS) || Number.isNaN(endMS)) {
+			alerts.error(m.invalid_input_time());
+			return;
+		}
 		if (!startMS || !endMS || startMS >= endMS) {
 			alerts.error('Choose a valid time range');
 			return;
@@ -174,12 +174,12 @@
 				<input class="input input-sm w-full" bind:value={fields} placeholder="all fields" />
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">Start</span>
-				<input class="input input-sm w-full" type="datetime-local" bind:value={start} />
+				<span class="fieldset-legend">Start ({$displayTimezone})</span>
+				<input class="input input-sm w-full" type="datetime-local" bind:value={() => start, (value) => (startEdit = value)} />
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">End</span>
-				<input class="input input-sm w-full" type="datetime-local" bind:value={end} />
+				<span class="fieldset-legend">End ({$displayTimezone})</span>
+				<input class="input input-sm w-full" type="datetime-local" bind:value={() => end, (value) => (endEdit = value)} />
 			</label>
 			<label class="fieldset">
 				<span class="fieldset-legend">Rows</span>
@@ -231,8 +231,8 @@
 					{:else}
 						{#each rows as row (row)}
 							<tr>
-								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'TimeMS'))}</td>
-								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'EndMS'))}</td>
+								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'TimeMS'), undefined, $displayTimezone)}</td>
+								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'EndMS'), undefined, $displayTimezone)}</td>
 								<td>{(row.Closed ?? row.closed) ? 'yes' : 'no'}</td>
 								{#each visibleFields() as field (field)}
 									<td class="max-w-80 break-all" title={seriesCell(rowValues(row), field).kind}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { formatInstant } from '$lib/dateutil';
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount, onDestroy } from 'svelte';
   import * as m from '$lib/paraglide/messages.js'
   import type { BotTicket } from '$lib/dash/types';
@@ -327,7 +329,7 @@
             <!-- 最后消息时间 -->
             {#if iframeCommStatus.lastMessageTime}
             <div class="text-xs text-base-content/60 text-center">
-              Last message: {new Date(iframeCommStatus.lastMessageTime).toLocaleTimeString()}
+              Last message: {formatInstant(iframeCommStatus.lastMessageTime, 'HH:mm:ss', $displayTimezone)}
             </div>
             {/if}
           </div>
@@ -342,7 +344,7 @@
             {#each iframeCommStatus.messageHistory.slice(-10) as msg}
             <div class="bg-base-300 p-2 rounded text-left">
               <div class="font-mono text-xs opacity-60">
-                {new Date(msg.timestamp).toLocaleTimeString()}
+                {formatInstant(msg.timestamp, 'HH:mm:ss', $displayTimezone)}
               </div>
               <div class="font-mono text-xs">
                 [{msg.type.toUpperCase()}] {JSON.stringify(msg.data, null, 2)}

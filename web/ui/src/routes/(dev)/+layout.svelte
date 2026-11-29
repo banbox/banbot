@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
+  import { formatLogTimes } from '$lib/dateutil';
   import * as m from '$lib/paraglide/messages.js'
   import Icon from '$lib/Icon.svelte';
   import {page} from '$app/state';
@@ -151,7 +153,7 @@
         </div>
         
         <!-- 日志内容 -->
-        <pre class="flex-1 overflow-auto whitespace-pre-wrap break-all">{logs}</pre>
+        <pre class="flex-1 overflow-auto whitespace-pre-wrap break-all">{formatLogTimes(logs, $displayTimezone)}</pre>
       </div>
     </div>
   </div>

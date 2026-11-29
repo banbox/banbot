@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -304,15 +305,26 @@ func MergeConfigPaths(paths []string, skips ...string) (string, error) {
 
 func (c *Config) Apply(args *CmdArgs) error {
 	c.applyArguments(args)
+	return c.applyTimeRange(args)
+}
+
+func (c *Config) applyTimeRange(args *CmdArgs) error {
+	displayLocation, err := c.ResolveDisplayLocation(args.TimeZone)
+	if err != nil {
+		return err
+	}
+	location := time.UTC
+	if args.hasTimeRange() || args.hasTimeStart() {
+		location = displayLocation
+	}
 	var start, stop = int64(0), int64(0)
-	var err error
 	if c.TimeStart != "" {
-		start, err = btime.ParseTimeMS(c.TimeStart)
+		start, err = btime.ParseTimeMSInLocation(c.TimeStart, location)
 		if err != nil {
 			return err
 		}
 		if c.TimeEnd != "" {
-			stop, err = btime.ParseTimeMS(c.TimeEnd)
+			stop, err = btime.ParseTimeMSInLocation(c.TimeEnd, location)
 			if err != nil {
 				return err
 			}
@@ -320,7 +332,7 @@ func (c *Config) Apply(args *CmdArgs) error {
 			stop = btime.UTCStamp()
 		}
 	} else if strings.TrimSpace(c.TimeRangeRaw) != "" {
-		start, stop, err = ParseTimeRange(c.TimeRangeRaw)
+		start, stop, err = parseTimeRange(c.TimeRangeRaw, location)
 		if err != nil {
 			return err
 		}
@@ -338,12 +350,12 @@ func (c *Config) applyArguments(args *CmdArgs) {
 	if args.BTStrictSet || args.ExplicitFlags["bt-strict"] {
 		c.BTStrict = args.BTStrict
 	}
-	if args.TimeRange != "" || args.ExplicitFlags["timerange"] {
+	if args.hasTimeRange() {
 		c.TimeRangeRaw = args.TimeRange
 		c.TimeStart = ""
 		c.TimeEnd = ""
 	}
-	if args.TimeStart != "" || args.ExplicitFlags["timestart"] {
+	if args.hasTimeStart() {
 		c.TimeStart = args.TimeStart
 		c.TimeEnd = args.TimeEnd
 		c.TimeRangeRaw = ""
@@ -376,6 +388,11 @@ func ApplyConfig(args *CmdArgs, c *Config) *errs.Error {
 	if err := validateTimeSeriesPolicies(c.RunPolicy); err != nil {
 		return err
 	}
+	location, timeErr := c.ResolveDisplayLocation(args.TimeZone)
+	if timeErr != nil {
+		return errs.New(core.ErrBadConfig, timeErr)
+	}
+	btime.LocShow = location
 	Loaded = true
 	Name = c.Name
 	Args = args
@@ -534,7 +551,7 @@ func ApplyConfig(args *CmdArgs, c *Config) *errs.Error {
 			return setErr
 		}
 	}
-	err = initExgAccs(args, runtimeAccounts)
+	err = initExgAccs(runtimeAccounts)
 	if err != nil {
 		return err
 	}
@@ -658,18 +675,7 @@ func GetAccLeverage(account string) float64 {
 	}
 }
 
-func initExgAccs(args *CmdArgs, accs map[string]*AccountConfig) *errs.Error {
-	loc, err := args.parseTimeZone()
-	if err != nil {
-		return err
-	}
-	if loc != nil {
-		btime.LocShow = loc
-	} else if location := ExchangeDefaultLocation(Exchange.Name); location != nil {
-		btime.LocShow = location
-	} else {
-		btime.LocShow = btime.UTCLocale
-	}
+func initExgAccs(accs map[string]*AccountConfig) *errs.Error {
 	Accounts = make(map[string]*AccountConfig)
 	BakAccounts = make(map[string]*AccountConfig)
 	if core.EnvReal {
@@ -924,6 +930,7 @@ func (c *Config) Clone() *Config {
 		RelaySimUnFinish:     c.RelaySimUnFinish,
 		NTPLangCode:          c.NTPLangCode,
 		ShowLangCode:         c.ShowLangCode,
+		DisplayTimezone:       c.DisplayTimezone,
 		OrderBarMax:          c.OrderBarMax,
 		MaxOpenOrders:        c.MaxOpenOrders,
 		MaxSimulOpen:         c.MaxSimulOpen,
@@ -1631,15 +1638,23 @@ func LoadPerfsWithCoreState(inDir string, state *core.State, perfCfg *StratPerfC
 
 // ParseTimeRange parses time range string in format "YYYYMMDD-YYYYMMDD"
 func ParseTimeRange(timeRange string) (int64, int64, error) {
-	parts := strings.Split(timeRange, "-")
+	return parseTimeRange(timeRange, time.UTC)
+}
+
+func parseTimeRange(timeRange string, location *time.Location) (int64, int64, error) {
+	separator := "-"
+	if strings.Contains(timeRange, "..") {
+		separator = ".."
+	}
+	parts := strings.Split(timeRange, separator)
 	if len(parts) != 2 {
 		return 0, 0, fmt.Errorf("invalid time range format: %s", timeRange)
 	}
-	startMS, err := btime.ParseTimeMS(parts[0])
+	startMS, err := btime.ParseTimeMSInLocation(parts[0], location)
 	if err != nil {
 		return 0, 0, err
 	}
-	stopMS, err := btime.ParseTimeMS(parts[1])
+	stopMS, err := btime.ParseTimeMSInLocation(parts[1], location)
 	return startMS, stopMS, err
 }
 

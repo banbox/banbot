@@ -35,7 +35,7 @@
   </div>
 {/snippet}
 
-{#snippet orderCard(order: InOutOrder, isSelected: boolean, onAnalysis: () => void, onDetail: (e: Event) => void)}
+{#snippet orderCard(order: InOutOrder, isSelected: boolean, onAnalysis: () => void, onDetail: (e: Event) => void, timezone: string)}
   <div class="w-[15em] mr-2 mb-3 bg-base-200 hover:bg-base-300 cursor-pointer shadow-sm hover:shadow-md transition-all rounded-lg {isSelected ? 'ring-2 ring-primary bg-primary/10' : ''}"
     onclick={onAnalysis}
   >
@@ -69,7 +69,7 @@
 
       <div class="flex justify-between text-xs text-base-content/60">
         <div class="tooltip" data-tip={m.enter_time()}>
-          {fmtDateStr(order.enter_at)}
+          {fmtDateStr(order.enter_at, undefined, timezone)}
         </div>
         <div class="tooltip" data-tip={m.strategy()}>
           {order.strategy}

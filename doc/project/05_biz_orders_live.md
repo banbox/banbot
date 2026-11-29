@@ -97,6 +97,8 @@
 
 ## 关键流程
 
+下载交易所订单与检查 K 线一致性的工具使用 Unix 毫秒查询。报告和日志中的起止时间按所属运行时的展示时区格式化。
+
 ### 1. 启动与运行时绑定
 
 1. `biz/biz.go:SetupComs`（:46）：InitDataDir、`config.LoadConfig`、`core.Setup`、`utils.Setup`、`exg.Setup`、`orm.SetupWithAutoCompact`、`goods.Setup`。`SetupComsExg` 另调 `orm.InitExg`。

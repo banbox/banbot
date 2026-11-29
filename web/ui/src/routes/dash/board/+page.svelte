@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages.js';
   import { getAccApi, postAccApi } from '$lib/netio';
@@ -95,7 +96,9 @@
   });
 
   let delayHours = $state(3);
-  let entryStatus = $state('');
+  let entryStatus = $derived(data.allowTradeAt <= getUTCStamp()
+    ? m.allow_entry()
+    : m.no_entry_until({date: fmtDateStr(data.allowTradeAt, 'MM-DD HH:mm', $displayTimezone)}));
 
   async function saveAllowEntry() {
     const secs = delayHours * 3600;
@@ -141,13 +144,6 @@
       data.balanceItems = rsp.items ?? [];
     }
 
-    const curMs = getUTCStamp();
-    if(data.allowTradeAt <= curMs) {
-      entryStatus = m.allow_entry();
-    }else{
-      const dateStr = fmtDateStr(data.allowTradeAt, 'MM-DD HH:mm');
-      entryStatus = m.no_entry_until({date: dateStr});
-    }
   });
 </script>
 
@@ -192,7 +188,7 @@
         </div>
         <div class="flex items-center space-x-2">
           <span class="text-sm text-base-content/70">{m.last_active()}:</span>
-          <span class="text-sm">{fmtDateStrTZ(data.lastProcess)}</span>
+          <span class="text-sm">{fmtDateStrTZ(data.lastProcess, undefined, $displayTimezone)}</span>
         </div>
         <div class="flex items-center space-x-2">
           <span class="text-sm text-base-content/70">RAM:</span>
@@ -204,7 +200,7 @@
         </div>
         <div class="flex items-center space-x-2">
           <span class="text-sm text-base-content/70">{m.start_time()}:</span>
-          <span class="text-sm">{fmtDateStrTZ(data.botStartMs)}</span>
+          <span class="text-sm">{fmtDateStrTZ(data.botStartMs, undefined, $displayTimezone)}</span>
         </div>
       </div>
     </div>

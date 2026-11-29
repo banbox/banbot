@@ -214,7 +214,7 @@ func (r *Runtime) ExcNotifyCore() zapcore.Core {
 	if n == nil {
 		return nil
 	}
-	return rpc.NewExcNotifyWithSender(func(msg map[string]interface{}) { n.Post(msg) })
+	return rpc.NewExcNotifyWithSender(func(msg map[string]interface{}) { n.Post(msg) }, r.Config.Location())
 }
 
 func (r *Runtime) openOrderCount() int {

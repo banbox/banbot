@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
+  import { formatLogTimes } from '$lib/dateutil';
   import { onMount } from 'svelte';
   import {getAccApi} from '$lib/netio';
   import * as m from '$lib/paraglide/messages';
@@ -52,7 +54,7 @@
     
     <div class="bg-base-200/50 rounded-lg p-4">
       <a class="link link-primary link-hover" onclick={() => loadLogs(false)}>{loadingLogs ? m.loading() : m.load_more()}</a>
-      <pre class="whitespace-pre-wrap break-all font-mono text-sm text-base-content/80">{logs}</pre>
+      <pre class="whitespace-pre-wrap break-all font-mono text-sm text-base-content/80">{formatLogTimes(logs, $displayTimezone)}</pre>
     </div>
   </div>
 </div>

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -355,6 +356,13 @@ func listSRangeSidsQuery(tables []string, questDB bool) (string, []any) {
 }
 
 func PrintVerifyResults(results []*VerifyTFResult) {
+	PrintVerifyResultsWithLocation(results, btime.DisplayLocation())
+}
+
+func PrintVerifyResultsWithLocation(results []*VerifyTFResult, location *time.Location) {
+	if location == nil {
+		location = btime.HostLocation()
+	}
 	if len(results) == 0 {
 		log.Info("all data ranges verified OK")
 		return
@@ -367,8 +375,8 @@ func PrintVerifyResults(results []*VerifyTFResult) {
 	for _, r := range results {
 		fmt.Printf("\n[%s] sid=%d tf=%s  (%d issues)\n", r.Symbol, r.Sid, r.TimeFrame, len(r.Issues))
 		for _, it := range r.Issues {
-			startStr := btime.ToDateStr(it.StartMs, "")
-			stopStr := btime.ToDateStr(it.StopMs, "")
+			startStr := time.UnixMilli(it.StartMs).In(location).Format(core.DefaultDateFmt)
+			stopStr := time.UnixMilli(it.StopMs).In(location).Format(core.DefaultDateFmt)
 			switch it.Type {
 			case "gap_no_hole":
 				fmt.Printf("  GAP  [%s ~ %s] missing %d bars, no hole in sranges\n", startStr, stopStr, it.Count)

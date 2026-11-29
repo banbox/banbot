@@ -1189,24 +1189,53 @@ type GroupItem struct {
 	Orders    []*ormo.InOutOrder `json:"-"`
 }
 
-func (h *apiHandlers) performanceDate(timestamp int64, format string) string {
-	if h.deps != nil && h.deps.ConfigView() != nil {
-		return btime.ToTime(timestamp).In(h.deps.Config.Location()).Format(format)
+func (h *apiHandlers) performanceLocation(zone string) (*time.Location, error) {
+	if zone != "" {
+		return (*config.Config)(nil).ResolveDisplayLocation(zone)
 	}
-	return btime.ToDateStrLoc(timestamp, format)
+	if h.deps != nil && h.deps.Config != nil {
+		return h.deps.Config.Location(), nil
+	}
+	return btime.DisplayLocation(), nil
+}
+
+func performanceDate(timestamp int64, period string, location *time.Location) string {
+	date := time.UnixMilli(timestamp).In(location)
+	switch period {
+	case "month":
+		return date.Format("2006-01")
+	case "week":
+		y, m, d := date.Date()
+		daysFromMonday := (int(date.Weekday()) + 6) % 7
+		date = time.Date(y, m, d-daysFromMonday, 0, 0, 0, 0, time.UTC)
+	}
+	return date.Format(time.DateOnly)
 }
 
 func (h *apiHandlers) getPerformance(c *fiber.Ctx) error {
 	type PerfArgs struct {
 		GroupBy   string   `query:"groupBy"`
 		Pairs     []string `query:"pairs"`
+		Start     int64    `query:"start"`
+		Stop      int64    `query:"stop"`
 		StartSecs int64    `query:"startSecs"`
 		StopSecs  int64    `query:"stopSecs"`
+		Timezone  string   `query:"timezone"`
 		Limit     int      `query:"limit"`
 	}
 	var data = new(PerfArgs)
 	if err_ := base.VerifyArg(c, data, base.ArgQuery); err_ != nil {
 		return err_
+	}
+	location, locationErr := h.performanceLocation(data.Timezone)
+	if locationErr != nil {
+		return errs.New(errs.CodeParamInvalid, locationErr)
+	}
+	if data.Start == 0 {
+		data.Start = data.StartSecs * 1000
+	}
+	if data.Stop == 0 {
+		data.Stop = data.StopSecs * 1000
 	}
 	return wrapAccount(c, func(acc string) error {
 		sess, conn, err := h.orderConn(false)
@@ -1219,37 +1248,23 @@ func (h *apiHandlers) getPerformance(c *fiber.Ctx) error {
 			TaskID:      taskId,
 			Pairs:       data.Pairs,
 			Status:      2,
-			CloseAfter:  data.StartSecs * 1000,
-			CloseBefore: data.StopSecs * 1000,
+			CloseAfter:  data.Start,
+			CloseBefore: data.Stop,
 		})
 		if err != nil {
 			return err
 		}
-		formatDate := h.performanceDate
 		var odKey func(od *ormo.InOutOrder) string
-		if data.GroupBy == "symbol" {
+		switch data.GroupBy {
+		case "symbol":
 			odKey = func(od *ormo.InOutOrder) string {
 				return od.Symbol
 			}
-		} else if data.GroupBy == "month" {
-			tfMSecs := int64(utils2.TFToSecs("1M") * 1000)
+		case "month", "week", "day":
 			odKey = func(od *ormo.InOutOrder) string {
-				dateMS := utils2.AlignTfMSecs(od.RealEnterMS(), tfMSecs)
-				return formatDate(dateMS, "2006-01")
+				return performanceDate(od.RealEnterMS(), data.GroupBy, location)
 			}
-		} else if data.GroupBy == "week" {
-			tfMSecs := int64(utils2.TFToSecs("1w") * 1000)
-			odKey = func(od *ormo.InOutOrder) string {
-				dateMS := utils2.AlignTfMSecs(od.RealEnterMS(), tfMSecs)
-				return formatDate(dateMS, "2006-01-02")
-			}
-		} else if data.GroupBy == "day" {
-			tfMSecs := int64(utils2.TFToSecs("1d") * 1000)
-			odKey = func(od *ormo.InOutOrder) string {
-				dateMS := utils2.AlignTfMSecs(od.RealEnterMS(), tfMSecs)
-				return formatDate(dateMS, "2006-01-02")
-			}
-		} else {
+		default:
 			return c.JSON(fiber.Map{"code": 400, "msg": "unsupport group type: " + data.GroupBy})
 		}
 		res := groupOrders(orders, odKey)
@@ -1466,6 +1481,8 @@ func (h *apiHandlers) getLog(c *fiber.Ctx) error {
 		if h.deps.Core != nil {
 			logFile = h.deps.Core.LogFile
 		}
+	} else if config.Args != nil && config.Args.Logfile != "" {
+		logFile = config.Args.Logfile
 	}
 	if logFile == "" {
 		return c.JSON(fiber.Map{"code": 400, "msg": "no log file"})

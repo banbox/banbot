@@ -3,6 +3,8 @@
   import { getAccApi } from '$lib/netio';
   import * as m from '$lib/paraglide/messages';
 
+  import TimezoneSelect from '$lib/TimezoneSelect.svelte';
+
   let content = $state('');
 
   async function loadData() {
@@ -22,6 +24,11 @@
       <h2 class="text-xl font-semibold text-base-content">{m.config()}</h2>
     </div>
     
+    <label class="label mb-3">
+      {m.timezone()}
+      <TimezoneSelect />
+    </label>
+
     <div class="bg-base-200/50 rounded-lg">
       <pre 
         class="p-4 font-mono text-sm w-full h-full whitespace-pre-wrap break-words"

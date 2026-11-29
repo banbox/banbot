@@ -642,6 +642,13 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 
 	runtimeOrdinal := p.nextID.Add(1)
 	contractTypeExplicit := opts.ContractType != ""
+	if opts.DisplayLocation == nil {
+		location, err := opts.Config.ResolveDisplayLocation("")
+		if err != nil {
+			return nil, err
+		}
+		opts.DisplayLocation = location
+	}
 	snapshot := config.NewSnapshotWithDirs(opts.Config, opts.DataDir, opts.StrategyDir, opts.DisplayLocation)
 	snapshotConfig := snapshot.View()
 	if snapshotConfig != nil {
@@ -766,15 +773,9 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			}
 		}
 	}
-	schedulerLocation := opts.DisplayLocation
 	schedulerLang := opts.SchedulerLang
-	if snapshot != nil {
-		if schedulerLocation == nil {
-			schedulerLocation = snapshot.Location()
-		}
-		if schedulerLang == "" && snapshotConfig != nil {
-			schedulerLang = snapshotConfig.NTPLangCode
-		}
+	if schedulerLang == "" && snapshotConfig != nil {
+		schedulerLang = snapshotConfig.NTPLangCode
 	}
 	scheduler := opts.Scheduler
 	id := opts.ID
@@ -856,7 +857,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		coreState.ConcurNum = opts.ConcurNum
 	}
 	coreState.SetPairs(activePairs, nil)
-	clock := btime.NewClockState(coreState.BackTestMode, schedulerLocation)
+	clock := btime.NewClockState(coreState.BackTestMode, snapshot.Location())
 	if opts.StartAt != 0 {
 		clock.SetTimeMS(opts.StartAt)
 	}
@@ -882,7 +883,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 	}
 	if scheduler == nil {
-		scheduler = com.NewSchedulerWithConfig(schedulerLocation, schedulerLang)
+		scheduler = com.NewSchedulerWithConfig(time.UTC, schedulerLang)
 	}
 	schedulerClaim, allocatorErr = p.claimScheduler(scheduler, opts.SchedulerBorrowed)
 	if allocatorErr != nil {

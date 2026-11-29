@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -37,6 +38,7 @@ type explicitEntrySession struct {
 	cpuProfile     bool
 	memProfile     bool
 	logArgs        config.CmdArgs
+	logLocation    *time.Location
 	logger         *zap.Logger
 	closeLogger    func()
 	profileMu      sync.Mutex
@@ -79,7 +81,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "database config is required")
 	}
 	logArgs := runtimeLogArgs(*args, snapshot, commands...)
-	logger, closeLogger, logErr := openEntryLogger(logArgs)
+	logger, closeLogger, logErr := openEntryLogger(logArgs, snapshot.Location())
 	if logErr != nil {
 		return nil, nil, logErr
 	}
@@ -111,6 +113,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 		cpuProfile:  args.CPUProfile,
 		memProfile:  args.MemProfile,
 		logArgs:     logArgs,
+		logLocation: snapshot.Location(),
 		logger:      logger,
 		closeLogger: closeLogger,
 	}, snapshot, nil
@@ -199,7 +202,7 @@ func (s *explicitEntrySession) configureRuntimeLogger(session *rpc.Session) (*za
 	}
 	if s.logger == nil {
 		var err *errs.Error
-		s.logger, s.closeLogger, err = openEntryLogger(s.logArgs)
+		s.logger, s.closeLogger, err = openEntryLogger(s.logArgs, s.logLocation)
 		if err != nil {
 			return nil, err
 		}

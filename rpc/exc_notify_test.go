@@ -6,6 +6,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/config"
+	"go.uber.org/zap/zapcore"
 )
 
 func TestScopedExceptionStateAggregatesConcurrentWrites(t *testing.T) {
@@ -86,5 +89,19 @@ func TestExcNotifyCloneSharesScopedState(t *testing.T) {
 	clone := notify.clone()
 	if clone.scoped != notify.scoped {
 		t.Fatal("cloned exception core does not share scoped aggregation state")
+	}
+}
+
+func TestExceptionEncoderUsesSessionLocationAfterClone(t *testing.T) {
+	snapshot := config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), "", time.FixedZone("test", 8*60*60))
+	notify := NewExcNotifyWithSession(NewSession(snapshot, nil)).clone()
+	entry := zapcore.Entry{Time: time.Date(2024, 1, 1, 23, 30, 0, 0, time.UTC), Message: "failure"}
+	buf, err := notify.enc.EncodeEntry(entry, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer buf.Free()
+	if got := buf.String(); got != "2024/01/02 07:30 failure" {
+		t.Fatalf("exception message = %q, want session-local entry time", got)
 	}
 }

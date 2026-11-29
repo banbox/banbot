@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi, postAccApi } from '$lib/netio';
   import { alerts } from '$lib/stores/alerts';
   import {modals} from '$lib/stores/modals';
   import Modal from '$lib/kline/Modal.svelte';
-  import { fmtDateStr, toUTCStamp, curTZ } from '$lib/dateutil';
+  import { fmtDateStr, parseInputTime } from '$lib/dateutil';
   import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
   import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
   import {getFirstValid} from "$lib/common";
@@ -79,8 +80,12 @@
     }
     currentPage = page;
     const data: Record<string, any> = {...search};
-    data.startMs = toUTCStamp(data.startMs);
-    data.stopMs = toUTCStamp(data.stopMs);
+    data.startMs = parseInputTime(data.startMs);
+    data.stopMs = parseInputTime(data.stopMs);
+    if (Number.isNaN(data.startMs) || Number.isNaN(data.stopMs)) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
     data.source = tabName;
     
     if (tabName === 'bot') {
@@ -351,11 +356,11 @@
               <th class="bg-base-200/30 font-medium text-sm">ID</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.pair()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.basic()}</th>
-              <th class="bg-base-200/30 font-medium text-sm">{m.enter_time()}({curTZ()})</th>
+              <th class="bg-base-200/30 font-medium text-sm">{m.enter_time()}({$displayTimezone})</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.enter_tag()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.enter_price()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.amount()}</th>
-              <th class="bg-base-200/30 font-medium text-sm">{m.exit_time()}({curTZ()})</th>
+              <th class="bg-base-200/30 font-medium text-sm">{m.exit_time()}({$displayTimezone})</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.exit_tag()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.profit()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.actions()}</th>
@@ -367,11 +372,11 @@
                 <td class="text-sm font-mono">{order.id}</td>
                 <td class="text-sm font-mono">{order.symbol}</td>
                 <td>{order.timeframe}/{order.short ? m.short() : m.long()}/{order.leverage}</td>
-                <td class="text-sm">{fmtDateStr(getFirstValid([order.enter?.update_at, order.enter?.create_at, order.enter_at]))}</td>
+                <td class="text-sm">{fmtDateStr(getFirstValid([order.enter?.update_at, order.enter?.create_at, order.enter_at]), undefined, $displayTimezone)}</td>
                 <td>{order.strategy}:{order.enter_tag}</td>
                 <td>{getFirstValid([order.enter?.average, order.enter?.price, order.init_price]).toFixed(7)}</td>
                 <td>{getFirstValid([order.enter?.amount, 0]).toFixed(7)}</td>
-                <td class="text-sm">{fmtDateStr(getFirstValid([order.exit?.update_at, order.exit?.create_at, order.exit_at]))}</td>
+                <td class="text-sm">{fmtDateStr(getFirstValid([order.exit?.update_at, order.exit?.create_at, order.exit_at]), undefined, $displayTimezone)}</td>
                 <td>{order.exit_tag}</td>
                 <td>{order.profit.toFixed(5)}</td>
                 <td>
@@ -397,7 +402,7 @@
               <th class="bg-base-200/30 font-medium text-sm">{m.order_id()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.client_id()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.pair()}</th>
-              <th class="bg-base-200/30 font-medium text-sm">{m.time()}({curTZ()})</th>
+              <th class="bg-base-200/30 font-medium text-sm">{m.time()}({$displayTimezone})</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.side()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.position_type()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.price()}</th>
@@ -412,7 +417,7 @@
                 <td>{order.id}</td>
                 <td>{order.clientOrderId}</td>
                 <td>{order.symbol}</td>
-                <td>{fmtDateStr(order.timestamp)}</td>
+                <td>{fmtDateStr(order.timestamp, undefined, $displayTimezone)}</td>
                 <td>{order.positionSide.toLowerCase() === 'long' ? m.long() : m.short()}</td>
                 <td>{order.reduceOnly ? m.close_position() : m.open_position()}</td>
                 <td>{order.average || order.price || '-'}</td>
@@ -432,7 +437,7 @@
           <thead>
             <tr>
               <th class="bg-base-200/30 font-medium text-sm">{m.pair()}</th>
-              <th class="bg-base-200/30 font-medium text-sm">{m.time()}({curTZ()})</th>
+              <th class="bg-base-200/30 font-medium text-sm">{m.time()}({$displayTimezone})</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.side()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.entry_price()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.amount()}</th>
@@ -447,7 +452,7 @@
             {#each exgposList as pos, i}
               <tr class="hover:bg-base-200/50 transition-colors">
                 <td>{pos.symbol}</td>
-                <td>{fmtDateStr(pos.timestamp)}</td>
+                <td>{fmtDateStr(pos.timestamp, undefined, $displayTimezone)}</td>
                 <td>{pos.side === 'long' ? m.long() : m.short()}</td>
                 <td>{pos.entryPrice?.toFixed(4)}</td>
                 <td>{pos.contracts?.toFixed(4)}</td>

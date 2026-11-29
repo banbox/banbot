@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/utils"
@@ -32,6 +33,7 @@ type RunSpec struct {
 	origins              map[string]FieldOrigin
 	dataDir, strategyDir string
 	args                 CmdArgs
+	location             *time.Location
 }
 
 func (s *RunSpec) Config() *UnifiedConfig {
@@ -101,11 +103,7 @@ func (s *RunSpec) RuntimeSnapshot() (*Snapshot, *errs.Error) {
 	if err := cfg.NormalizeRuntime(); err != nil {
 		return nil, err
 	}
-	location, err := s.args.parseTimeZone()
-	if err != nil {
-		return nil, err
-	}
-	return NewSnapshotWithDirs(cfg, s.dataDir, s.strategyDir, location), nil
+	return NewSnapshotWithDirs(cfg, s.dataDir, s.strategyDir, s.location), nil
 }
 
 func (s *RunSpec) EffectiveYAML(redact bool) ([]byte, error) {
@@ -113,6 +111,20 @@ func (s *RunSpec) EffectiveYAML(redact bool) ([]byte, error) {
 		return nil, fmt.Errorf("RunSpec is required")
 	}
 	fields := cloneStringMap(s.effective)
+	// CLI calendar times use the display timezone. Export their resolved instants
+	// so loading the YAML later preserves the same range in any host timezone.
+	if tr := s.value.Root.TimeRange; tr != nil {
+		switch {
+		case s.args.hasTimeStart():
+			fields["time_start"] = time.UnixMilli(tr.StartMS).UTC().Format(time.RFC3339Nano)
+			if s.value.Root.TimeEnd != "" {
+				fields["time_end"] = time.UnixMilli(tr.EndMS).UTC().Format(time.RFC3339Nano)
+			}
+		case s.args.hasTimeRange():
+			fields["timerange"] = time.UnixMilli(tr.StartMS).UTC().Format(time.RFC3339Nano) + ".." +
+				time.UnixMilli(tr.EndMS).UTC().Format(time.RFC3339Nano)
+		}
+	}
 	// An effective artifact is independently loadable from its result directory;
 	// resolve advanced paths here while user files stay unchanged.
 	for field := range s.origins {
@@ -348,6 +360,10 @@ func LoadRunSpec(args *CmdArgs, showLog bool) (*RunSpec, *errs.Error) {
 	if err := applyUnifiedArguments(value, &input); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
+	location, locationErr := value.Root.ResolveDisplayLocation(input.TimeZone)
+	if locationErr != nil {
+		return nil, errs.New(core.ErrBadConfig, locationErr)
+	}
 	applyCLIOrigins(effective, origins, value.Root, &input)
 	for i := range value.RunPolicy {
 		path := fmt.Sprintf("run_policy[%d].engine", i)
@@ -355,18 +371,18 @@ func LoadRunSpec(args *CmdArgs, showLog bool) (*RunSpec, *errs.Error) {
 			origins[path] = FieldOrigin{Source: "time_series", Kind: "default"}
 		}
 	}
-	return &RunSpec{value: cloneConfigValue(value).(*UnifiedConfig), effective: cloneStringMap(effective), origins: origins, dataDir: dir, strategyDir: os.Getenv("BanStratDir"), args: input}, nil
+	return &RunSpec{value: cloneConfigValue(value).(*UnifiedConfig), effective: cloneStringMap(effective), origins: origins, dataDir: dir, strategyDir: os.Getenv("BanStratDir"), args: input, location: location}, nil
 }
 
 func applyUnifiedArguments(value *UnifiedConfig, args *CmdArgs) error {
 	value.Root.applyArguments(args)
-	requiresRange := value.Root.TimeStart != "" || value.Root.TimeRangeRaw != "" || args.ExplicitFlags["timerange"] || args.ExplicitFlags["timestart"]
+	requiresRange := value.Root.TimeStart != "" || value.Root.TimeRangeRaw != "" || args.hasTimeRange() || args.hasTimeStart()
 	for _, policy := range value.RunPolicy {
 		requiresRange = requiresRange || policy.Engine == EngineTimeSeries
 	}
 	// Archive-only research uses chunk bounds and needs no TS time range.
 	if requiresRange || len(value.RunPolicy) == 0 {
-		return value.Root.Apply(args)
+		return value.Root.applyTimeRange(args)
 	}
 	return nil
 }
@@ -436,6 +452,9 @@ func applyCLIOrigins(fields map[string]any, origins map[string]FieldOrigin, cfg 
 	if args.BTStrictSet || args.ExplicitFlags["bt-strict"] {
 		set("bt_strict", cfg.BTStrict)
 	}
+	if strings.TrimSpace(args.TimeZone) != "" {
+		set("display_timezone", strings.TrimSpace(args.TimeZone))
+	}
 	if args.StakeAmount > 0 || args.ExplicitFlags["stake-amount"] {
 		set("stake_amount", cfg.StakeAmount)
 	}
@@ -448,14 +467,14 @@ func applyCLIOrigins(fields map[string]any, origins map[string]FieldOrigin, cfg 
 	if len(args.TimeFrames) > 0 || args.ExplicitFlags["timeframes"] {
 		set("run_timeframes", cfg.RunTimeframes)
 	}
-	if args.TimeRange != "" || args.ExplicitFlags["timerange"] {
+	if args.hasTimeRange() {
 		set("timerange", cfg.TimeRangeRaw)
 		delete(fields, "time_start")
 		delete(fields, "time_end")
 		delete(origins, "time_start")
 		delete(origins, "time_end")
 	}
-	if args.TimeStart != "" || args.ExplicitFlags["timestart"] {
+	if args.hasTimeStart() {
 		set("time_start", cfg.TimeStart)
 		set("time_end", cfg.TimeEnd)
 		delete(fields, "timerange")

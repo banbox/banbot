@@ -278,24 +278,16 @@ func (d *ReportDeps) validateResult() *errs.Error {
 }
 
 func (d *ReportDeps) dateStr(timestamp int64, format string) string {
-	if d.legacy {
-		return btime.ToDateStr(timestamp, format)
-	}
 	if format == "" {
 		format = core.DefaultDateFmt
 	}
-	location := time.UTC
-	if d.Config != nil {
+	var location *time.Location
+	if d != nil && !d.legacy && d.Config != nil {
 		location = d.Config.Location()
+	} else {
+		location = btime.DisplayLocation()
 	}
 	return btime.MSToTime(timestamp).In(location).Format(format)
-}
-
-func (d *ReportDeps) dateStrLoc(timestamp int64, format string) string {
-	if d.legacy {
-		return btime.ToDateStrLoc(timestamp, format)
-	}
-	return d.dateStr(timestamp, format)
 }
 
 func (d *ReportDeps) configView() *config.Config {
@@ -569,10 +561,6 @@ func (r *BTResult) logger() *zap.Logger {
 
 func (r *BTResult) dateStr(timestamp int64, format string) string {
 	return r.reportRuntimeDeps().dateStr(timestamp, format)
-}
-
-func (r *BTResult) dateStrLoc(timestamp int64, format string) string {
-	return r.reportRuntimeDeps().dateStrLoc(timestamp, format)
 }
 
 func (r *BTResult) runtimeConfig() *config.Config {
@@ -1115,17 +1103,17 @@ func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
 	groups, _ := groupItemsWithDeps(orders, false, func(od *ormo.InOutOrder, i int) string {
 		entMS := od.RealEnterMS()
 		if tfUnit == 'Y' {
-			return r.dateStrLoc(entMS, "2006")
+			return r.dateStr(entMS, "2006")
 		} else if tfUnit == 'Q' {
 			enterMS := utils2.AlignTfMSecs(entMS, int64(bestTFSecs*1000))
-			return r.dateStrLoc(enterMS, "2006-01")
+			return r.dateStr(enterMS, "2006-01")
 		} else if tfUnit == 'M' {
-			return r.dateStrLoc(entMS, "2006-01")
+			return r.dateStr(entMS, "2006-01")
 		} else if tfUnit == 'd' || tfUnit == 'w' {
 			enterMS := utils2.AlignTfMSecs(entMS, int64(bestTFSecs*1000))
-			return r.dateStrLoc(enterMS, "2006-01-02")
+			return r.dateStr(enterMS, "2006-01-02")
 		} else {
-			return r.dateStrLoc(entMS, "2006-01-02 15")
+			return r.dateStr(entMS, "2006-01-02 15")
 		}
 	}, r.reportRuntimeDeps())
 	sort.Slice(groups, func(i, j int) bool {
@@ -1447,7 +1435,7 @@ func dumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *ReportDeps) 
 		}
 		return a.ID < b.ID
 	})
-	dateStr := func(timestamp int64) string { return deps.dateStrLoc(timestamp, "") }
+	dateStr := func(timestamp int64) string { return deps.dateStr(timestamp, "") }
 	file, err_ := os.Create(outPath)
 	if err_ != nil {
 		return err_
@@ -1784,7 +1772,7 @@ func (r *BTResult) applyLiquidation(wallets *biz.BanWallets, atMS int64, symbol,
 		last := len(r.Plots.Real) - 1
 		for i := int64(1); i <= count; i++ {
 			ms := plotMS + (endMS-plotMS)*i/count
-			r.Plots.Labels = append(r.Plots.Labels, r.dateStr(ms, ""))
+			r.Plots.Labels = append(r.Plots.Labels, btime.MSToTime(ms).Format(core.DefaultDateFmt))
 			r.Plots.OdNum = append(r.Plots.OdNum, 0)
 			r.Plots.JobNum = append(r.Plots.JobNum, r.Plots.JobNum[last])
 			r.Plots.Real = append(r.Plots.Real, 0)
@@ -1968,7 +1956,8 @@ func (r *BTResult) logPlot(wallets *biz.BanWallets, timeMS int64, odNum int, tot
 	}
 	drawLegal := wallets.GetWithdrawLegal(nil)
 	r.recordUlcer(timeMS, totalLegal)
-	curDate := r.dateStr(timeMS, "")
+	// The asset merger parses these timezone-less labels as UTC timestamps.
+	curDate := btime.MSToTime(timeMS).Format(core.DefaultDateFmt)
 	r.donePftLegal += r.doneProfits(r.histOdOff)
 	r.histOdOff = len(r.historyOrders())
 	if timeMS == r.lastPlotMS && len(r.Plots.Labels) > 0 {

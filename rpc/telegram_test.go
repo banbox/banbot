@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/go-telegram/bot"
@@ -15,7 +16,8 @@ import (
 )
 
 type telegramOrderManagerStub struct {
-	orders []*OrderInfo
+	orders        []*OrderInfo
+	disabledUntil int64
 }
 
 func (s *telegramOrderManagerStub) GetActiveOrders(string) ([]*OrderInfo, error) {
@@ -28,9 +30,20 @@ func (s *telegramOrderManagerStub) CloseAllOrders(string) (int, int, error) {
 }
 func (s *telegramOrderManagerStub) GetOrderStats(string) (int, int, error) { return 0, 0, nil }
 func (s *telegramOrderManagerStub) DisableTrading(string, int) (int64, error) {
-	return 0, nil
+	return s.disabledUntil, nil
 }
 func (s *telegramOrderManagerStub) EnableTrading(string) error { return nil }
+
+func TestTelegramDisableTradingUsesSessionLocation(t *testing.T) {
+	snapshot := config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), "", time.FixedZone("test", -8*60*60))
+	session := NewSession(snapshot, nil)
+	session.Orders = &telegramOrderManagerStub{disabledUntil: time.Date(2024, 1, 1, 0, 30, 0, 0, time.UTC).UnixMilli()}
+	telegram := newTelegramTestInstance(1)
+	telegram.session = session
+	if got := telegram.disableTrading(1); !strings.Contains(got, "2023-12-31 16:30:00") {
+		t.Fatalf("disable trading message = %q, want session-local resume time", got)
+	}
+}
 
 func newTelegramTestInstance(chatID int64) *Telegram {
 	return &Telegram{

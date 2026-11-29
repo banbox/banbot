@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import Chart from '$lib/kline/Chart.svelte';
   import { getAccApi } from '$lib/netio';
   import { alerts } from '$lib/stores/alerts';
   import type { OverlayCreate } from 'klinecharts';
-  import { fmtDuration, fmtDateStr } from '$lib/dateutil';
+  import { fmtDuration, fmtDateStr, parseInputTime } from '$lib/dateutil';
   import * as m from '$lib/paraglide/messages';
   import { derived } from 'svelte/store';
   import { ChartCtx, ChartSave } from '$lib/kline/chart';
@@ -129,7 +130,18 @@
     }else if(!search.exitTag){
       search.groupBy = 'exitTag';
     }
-    const rsp = await getAccApi('/group_sta', search);
+    const start = parseInputTime(search.startTime);
+    const end = parseInputTime(search.endTime);
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
+    // The API's optional string fields accept decimal Unix milliseconds.
+    const rsp = await getAccApi('/group_sta', {
+      ...search,
+      startTime: search.startTime.trim() ? String(start) : '',
+      endTime: search.endTime.trim() ? String(end) : ''
+    });
 
     if (rsp.code === 200) {
       groupStats = rsp.data ?? [];
@@ -207,8 +219,8 @@
           shortName: order.symbol
         };
         c.period = period;
-        c.dateStart = fmtDateStr(showStartMS, 'YYYYMMDD');
-        c.dateEnd = fmtDateStr(showEndMS + dayMs, 'YYYYMMDD');
+        c.dateStart = fmtDateStr(showStartMS, 'YYYYMMDD', $displayTimezone);
+        c.dateEnd = fmtDateStr(showEndMS + dayMs, 'YYYYMMDD', $displayTimezone);
         return c;
       });
       kcCtx.update(c => {
@@ -281,7 +293,7 @@
       const inText = `${inAction} ${td.enter_tag} ${td.leverage}x
 ${td.strategy}
 ${m.order()}: ${td.enter?.order_id}
-${m.entry()}: ${fmtDateStr(enterMS)}
+${m.entry()}: ${fmtDateStr(enterMS, undefined, $displayTimezone)}
 ${m.price()}: ${td.enter?.average?.toFixed(5)}
 ${m.amount()}: ${td.enter?.amount?.toFixed(6)}
 ${m.cost()}: ${td.quote_cost?.toFixed(2)}`;
@@ -296,7 +308,7 @@ ${m.cost()}: ${td.quote_cost?.toFixed(2)}`;
         const outText = `${outAction} ${td.exit_tag} ${td.leverage}x
 ${td.strategy}
 ${m.order()}: ${td.exit?.order_id}
-${m.exit()}: ${fmtDateStr(exitMS)}
+${m.exit()}: ${fmtDateStr(exitMS, undefined, $displayTimezone)}
 ${m.price()}: ${td.exit?.average?.toFixed(5)}
 ${m.amount()}: ${td.exit?.amount?.toFixed(6)}
 ${m.profit()}: ${(td.profit_rate * 100).toFixed(1)}% ${td.profit.toFixed(5)}
@@ -374,10 +386,10 @@ ${m.holding()}: ${fmtDuration(td.exit_at - enterMS)}`;
             <input type="text" class="input input-sm" placeholder={m.exit_tag()} bind:value={search.exitTag}/>
           </fieldset>
           <fieldset class="fieldset">
-            <input type="text" class="input input-sm" placeholder={m.start_time()} bind:value={search.startTime}/>
+            <input type="text" class="input input-sm" placeholder={m.start_time() + ` (${$displayTimezone})`} bind:value={search.startTime}/>
           </fieldset>
           <fieldset class="fieldset">
-            <input type="text" class="input input-sm" placeholder={m.end_time()} bind:value={search.endTime}/>
+            <input type="text" class="input input-sm" placeholder={m.end_time() + ` (${$displayTimezone})`} bind:value={search.endTime}/>
           </fieldset>
           <button class="btn btn-sm btn-primary mt-2" onclick={loadGroupStats}>
             {m.search()}
@@ -431,7 +443,8 @@ ${m.holding()}: ${fmtDuration(td.exit_at - enterMS)}`;
               order,
               clickOrder?.id === order.id,
               () => onOrderSelect(order),
-              () => onOrderDetail(order)
+              () => onOrderDetail(order),
+                $displayTimezone
             )}
           {/each}
           <!-- 添加占位元素 -->

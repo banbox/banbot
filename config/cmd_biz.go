@@ -1,13 +1,15 @@
 package config
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap/zapcore"
 )
@@ -34,16 +36,28 @@ func (a *CmdArgs) Init() {
 	a.Inited = true
 }
 
-func (a *CmdArgs) parseTimeZone() (*time.Location, *errs.Error) {
-	if a.TimeZone != "" {
-		loc, err_ := time.LoadLocation(a.TimeZone)
-		if err_ != nil {
-			err := errs.NewMsg(errs.CodeRunTime, "unsupport timezone: %s, %v", a.TimeZone, err_)
-			return nil, err
-		}
-		return loc, nil
+func (a *CmdArgs) hasTimeRange() bool {
+	return a.TimeRange != "" || a.ExplicitFlags["timerange"]
+}
+
+func (a *CmdArgs) hasTimeStart() bool {
+	return a.TimeStart != "" || a.ExplicitFlags["timestart"]
+}
+
+// ResolveDisplayLocation resolves an optional CLI override followed by the YAML setting.
+func (c *Config) ResolveDisplayLocation(override string) (*time.Location, error) {
+	name := strings.TrimSpace(override)
+	if name == "" && c != nil {
+		name = strings.TrimSpace(c.DisplayTimezone)
 	}
-	return nil, nil
+	if name == "" || name == "Local" {
+		return btime.HostLocation(), nil
+	}
+	location, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, fmt.Errorf("invalid display timezone %q: %w", name, err)
+	}
+	return location, nil
 }
 
 func (a *CmdArgs) SetLog(showLog bool, handlers ...zapcore.Core) {
@@ -66,8 +80,48 @@ func (a *CmdArgs) SetLog(showLog bool, handlers ...zapcore.Core) {
 			MaxDays:    30,
 		}
 	}
-	log.SetupLogger(logCfg)
+	location := btime.DisplayLocation()
+	if a.TimeZone != "" {
+		if configured, err := (*Config)(nil).ResolveDisplayLocation(a.TimeZone); err == nil {
+			location = configured
+		}
+	}
+	logger, properties, err := log.InitLogger(logCfg, zap.WithClock(displayLogClock{Location: location}))
+	if err != nil {
+		log.Fatal("initialize logger error", zap.Error(err))
+		return
+	}
+	outputCore := log.NewTextCore(NewDisplayLogEncoder(location), properties.Syncer, properties.Level)
+	if len(handlers) > 0 {
+		outputCore = zapcore.NewTee(append([]zapcore.Core{outputCore}, handlers...)...)
+	}
+	properties.Core = outputCore
+	log.ReplaceGlobals(logger.WithOptions(zap.WrapCore(func(zapcore.Core) zapcore.Core { return outputCore })), properties)
 	if showLog && logFile != "" {
 		log.Info("Log To", zap.String("path", logFile))
 	}
+}
+
+// NewDisplayLogEncoder preserves the Banexg text format and adds the UTC offset.
+func NewDisplayLogEncoder(location *time.Location) zapcore.Encoder {
+	if location == nil {
+		location = btime.HostLocation()
+	}
+	encoderConfig := log.NewEncoderConfig()
+	encoderConfig.EncodeTime = func(t time.Time, enc zapcore.PrimitiveArrayEncoder) {
+		enc.(*log.TextEncoder).Buf.AppendString(t.In(location).Format("2006/01/02 15:04:05.000 -07:00"))
+	}
+	return log.NewTextEncoder(encoderConfig, false, false)
+}
+
+type displayLogClock struct {
+	*time.Location
+}
+
+func (c displayLogClock) Now() time.Time {
+	return time.Now().In(c.Location)
+}
+
+func (displayLogClock) NewTicker(interval time.Duration) *time.Ticker {
+	return time.NewTicker(interval)
 }

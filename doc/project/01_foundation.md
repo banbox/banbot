@@ -116,7 +116,7 @@
 
 ### btime
 
-- **`ClockState`**（`btime/state.go`）：字段 `backtest`、`curTimeMS`（原子）、`locShow`。方法：`SetTimeMS`、`TimeMS`、`AdvanceMS`、`Time`、`Now`。非回测模式下 `TimeMS()` 返回 `UTCStamp()`（经 bntp 校正）。
+- **`ClockState`**（`btime/state.go`）持有原子模拟时间和展示时区。`Now()` 返回 UTC，实盘 `TimeMS()` 使用经 bntp 校正的 `UTCStamp()`，`DisplayLocation()` 供策略输出格式化。
 - **`UTCSessionWindow` 与日内会话原语**（`btime/session_helpers.go`）：预定义锚点分钟常量（`UTC0Minutes`、`AsiaOpenMinutes/AsiaCloseMinutes`、`LondonOpenMinutes/LondonCashOpenMinutes/LondonCloseMinutes`、`NYKillzoneOpenMinutes/NewYorkOpenMinutes/USCashCloseMinutes/NewYorkCloseMinutes`、`CMEOpenMinutes/CMECloseMinutes`）及会话窗口（`SessionUTC0`、`SessionAsia`、`SessionLondon`、`SessionNewYork`、`SessionUSCash`、`SessionCME`、`KillzoneAsia/London/NewYork/LondonExit`）。函数：`NormalizeDayMinutes`、`InUTCWindow(ms, startMin, endMin)`（半开区间，支持 `startMin > endMin` 跨午夜窗口）、`SessionDayIndex(ms, anchorMinutesUTC)`（欧几里得向下整除切分锚点交易日）、`SessionStartMS`、`MinutesIntoSession`、`MinutesOfDayUTC`、`IsNearSessionEnd(barStartMS, barStopMS, closeMinutesUTC)`（自适应小于 1d 的任意 K 线周期判定 `(barStartMS, barStopMS]` 跨越日终时刻，`>= 1d` 返回 false）。
 - **UTC 日历、季节性与跨周期定投原语**（`btime/calendar_helpers.go`）：基于外推格里高利历整数算术的零堆分配纯函数：`UTCCalendarParts(ms)`、`IsLeapYearUTC(year)`、`DaysInMonthUTC(year, month)`、`DaysFromMonthStartUTC(ms)`（1 日为 `0`）、`DaysBeforeMonthEndUTC(ms)`（当月最后一天为 `0`）、`IsTurnOfMonthUTC(ms, lastNDays, firstMDays)`、`DayOfWeekUTC(ms)`（`0=Sun..6=Sat`）、`ISODayOfWeekUTC(ms)`（`1=Mon..7=Sun`）、`WeekOfMonthUTC(ms)`（`1..5`）、`NthWeekdayOfMonthUTC(year, month, weekday, n)` / `IsNthWeekdayOfMonthUTC(ms, weekday, n)`、`LastWeekdayOfMonthUTC(year, month, weekday)` / `IsMonthlyExpiryDayUTC(ms, weekday)`、`InMonthRangeUTC(ms, startMonth, endMonth)`（`1..12` 闭区间，`startMonth > endMonth` 支持跨年季节窗口）、`IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, period)`（支持 `"day"`/`"week"`[UTC 周一]/`"month"`/`"quarter"`/`"year"` 及其 `1d/1w/1M/1q/1y` 别名；`prevBarMS <= 0` 或非递增时间戳返回 `false`，跨周期精确每期触发一次）。
 - **`RetryWaits`**（`btime/common.go`）：`SetFail(key)` 返回下次可重试时间戳；`NextRetry`、`Reset`。等待表默认 `3s, 6s, 12s, 30s`。
@@ -200,7 +200,8 @@
 
 - 每个 Runtime 应持有一个 `btime.ClockState`（回测推进模拟时间，实盘读取 NTP 时间）。
 - 旧路径调用 `btime.TimeMS()/Time()/Now()` 读写包级 `CurTimeMS`（回测时为全局模拟时间）。当前仍有约 52 处 `btime.TimeMS()` 调用。
-- `btime.init()` 把 `time.Local` 设为 UTC（进程级副作用）。展示时区由 `btime.LocShow` 决定（来自 `--timezone` 或交易所默认位置）。
+- `btime` 在把 Go 的 `time.Local` 设为 UTC 前保留主机时区。运行时展示使用 `Snapshot.Location()`，优先级为 `--tz`、顶层 `display_timezone`、主机时区。值使用 IANA 名称，`Local` 显式跟随主机，`UTC` 固定为 UTC。旧全局入口使用 `btime.DisplayLocation()`。
+- K 线区间、内部时钟和运行时默认 cron 使用 UTC。无偏移的 YAML 时间按 UTC 解析。接收运行区间的 CLI 参数按展示时区解释无偏移输入，并转换为 Unix 毫秒。Unix 秒、Unix 毫秒与含偏移的 RFC3339 表示绝对时刻。区间支持紧凑日期的 `YYYYMMDD-YYYYMMDD` 写法，含连字符的时间可用 `..` 分隔。夏令时跳过或重复的本地时刻会被拒绝。有效配置导出将 CLI 区间边界固化为 UTC。
 
 ### 6. 价格与爬虫进度
 

@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
   import { getApi } from '$lib/netio';
   import type { ExSymbol } from '$lib/dev/common';
   import * as m from '$lib/paraglide/messages.js';
   import { alerts } from "$lib/stores/alerts";
-  import { fmtDurationDays, fmtDateStr, TFToSecs, toUTCStamp, curTZ } from '$lib/dateutil';
+  import { fmtDurationDays, fmtDateStr, TFToSecs, parseInputTime } from '$lib/dateutil';
   import { makePeriod } from '$lib/kline/coms';
   import Icon from '$lib/Icon.svelte';
   import Icon2 from '$lib/kline/Icon.svelte';
@@ -52,11 +53,16 @@
       alerts.error(m.timeframe() + " is required");
       return;
     }
+    const start = parseInputTime(startDate);
+    const end = parseInputTime(endDate);
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
     const rsp = await getApi('/dev/symbol_gaps', {
       id,
       tf: timeframe,
-      start: startDate ? toUTCStamp(startDate) : 0,
-      end: endDate ? toUTCStamp(endDate) : 0,
+      start, end,
       offset: (currentPage - 1) * pageSize,
       limit: pageSize,
     });
@@ -74,10 +80,14 @@
       return;
     }
     if(!start && startDate) {
-      start = toUTCStamp(startDate);
+      start = parseInputTime(startDate);
     }
     if(!end && endDate) {
-      end = toUTCStamp(endDate);
+      end = parseInputTime(endDate);
+    }
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      alerts.error(m.invalid_input_time());
+      return;
     }
     const rsp = await getApi('/dev/symbol_data', {
       id, tf: timeframe, start, end, limit: pageSize,
@@ -150,11 +160,11 @@
   function filterAdjFactors() {
     let filtered = [...adjFactors];
     if(startDate) {
-      const start = toUTCStamp(startDate);
+      const start = parseInputTime(startDate);
       filtered = filtered.filter(f => f.time >= start);
     }
     if(endDate) {
-      const end = toUTCStamp(endDate);
+      const end = parseInputTime(endDate);
       filtered = filtered.filter(f => f.time <= end);
     }
     return filtered;
@@ -213,8 +223,8 @@
               <tr>
                 <th>{m.timeframe()}</th>
                 <th>Table</th>
-                <th>{m.start_time()}({curTZ()})</th>
-                <th>{m.end_time()}({curTZ()})</th>
+                <th>{m.start_time()}({$displayTimezone})</th>
+                <th>{m.end_time()}({$displayTimezone})</th>
                 <th>{m.duration()}</th>
                 <th>Status</th>
               </tr>
@@ -224,8 +234,8 @@
                 <tr>
                   <td>{info.timeframe}</td>
                   <td>{info.table}</td>
-                  <td>{fmtDateStr(info.start_ms)}</td>
-                  <td>{fmtDateStr(info.stop_ms)}</td>
+                  <td>{fmtDateStr(info.start_ms, undefined, $displayTimezone)}</td>
+                  <td>{fmtDateStr(info.stop_ms, undefined, $displayTimezone)}</td>
                   <td>{fmtDurationDays((info.stop_ms - info.start_ms)/1000)}</td>
                   <td>{info.has_data ? 'data' : 'hole'}</td>
                 </tr>
@@ -246,14 +256,14 @@
           <table class="table">
             <thead>
               <tr>
-                <th>{m.time()}({curTZ()})</th>
+                <th>{m.time()}({$displayTimezone})</th>
                 <th>{m.adj_factor()}</th>
               </tr>
             </thead>
             <tbody>
               {#each filterAdjFactors() as adj}
                 <tr>
-                  <td>{fmtDateStr(adj.time)}</td>
+                  <td>{fmtDateStr(adj.time, undefined, $displayTimezone)}</td>
                   <td>{adj.factor}</td>
                 </tr>
               {/each}
@@ -287,12 +297,12 @@
               <tr>
                 {#if activeTab === 'gaps'}
                   <th>{m.timeframe()}</th>
-                  <th>{m.start_time()}({curTZ()})</th>
-                  <th>{m.end_time()}({curTZ()})</th>
+                  <th>{m.start_time()}({$displayTimezone})</th>
+                  <th>{m.end_time()}({$displayTimezone})</th>
                   <th>Number</th>
                   <th>{m.indeed_empty()}</th>
                 {:else}
-                  <th>{m.time()}({curTZ()})</th>
+                  <th>{m.time()}({$displayTimezone})</th>
                   <th>{m.time()}</th>
                   <th>{m.kopen()}</th>
                   <th>{m.khigh()}</th>
@@ -307,12 +317,12 @@
                 <tr>
                   {#if activeTab === 'gaps'}
                     <td>{item.timeframe}</td>
-                    <td>{fmtDateStr(item.start_ms)}</td>
-                    <td>{fmtDateStr(item.stop_ms)}</td>
+                    <td>{fmtDateStr(item.start_ms, undefined, $displayTimezone)}</td>
+                    <td>{fmtDateStr(item.stop_ms, undefined, $displayTimezone)}</td>
                     <td>{Math.round((item.stop_ms - item.start_ms)/1000/TFToSecs(item.timeframe))}</td>
                     <td>{!item.has_data}</td>
                   {:else}
-                    <td>{fmtDateStr(item[0])}</td>
+                    <td>{fmtDateStr(item[0], undefined, $displayTimezone)}</td>
                     <td>{item[0]}</td>
                     <td>{item[1]}</td>
                     <td>{item[2]}</td>

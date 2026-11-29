@@ -157,7 +157,7 @@ func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, factory Ba
 	for t.curMs < t.allEndMs {
 		pbar.Add(int(t.runMSecs / 1000))
 		scores := make([]float64, 0, len(pickers))
-		row := []string{btime.ToDateStr(t.curMs, "2006-01-02")}
+		row := []string{btime.MSToTime(t.curMs).In(t.snapshot.Location()).Format(core.DateFmt)}
 		row2 := []string{row[0]}
 		items := make([]*ValItem, 0, len(pickers))
 		log.Info("test pickers for", zap.String("dt", row[0]))
@@ -622,8 +622,10 @@ write one or multiple optimize result to file.
 */
 func optAndPrint(pol *config.RunPolicyConfig, args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory, allPairs []string, file *os.File) *errs.Error {
 	file.WriteString(fmt.Sprintf("# run hyper optimize: %v, rounds: %v\n", args.Sampler, args.OptRounds))
-	startDt := btime.ToDateStr(snapshot.View().TimeRange.StartMS, "")
-	endDt := btime.ToDateStr(snapshot.View().TimeRange.EndMS, "")
+	timeRange := snapshot.View().TimeRange
+	location := snapshot.Location()
+	startDt := btime.MSToTime(timeRange.StartMS).In(location).Format(core.DefaultDateFmt)
+	endDt := btime.MSToTime(timeRange.EndMS).In(location).Format(core.DefaultDateFmt)
 	file.WriteString(fmt.Sprintf("# date range: %v - %v\n", startDt, endDt))
 	file.WriteString(optSourceLine(pol) + "\n")
 	var res []*GroupScore

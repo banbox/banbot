@@ -156,7 +156,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("kline", newRuntimeConfigCommand("agg", "aggregate kline data into larger timeframes", AggKlineBigs, true,
 		bindPairs, bindTimeFrames))
 	add("kline", newRuntimeConfigCommand("export", "export kline data from the database to CSV files", runExportData, true,
-		bindOut, bindPairs, bindTimeFrames, bindAdjustment, bindTimeZone))
+		bindOut, bindPairs, bindTimeFrames, bindAdjustment))
 	add("kline", newRuntimeConfigCommand("purge", "delete matching kline data", runPurgeData, true,
 		bindRealExchange, bindPairs, bindTimeFrames))
 	add("kline", newRuntimeConfigCommand("correct", "synchronize klines between timeframes", runKlineCorrect, true, bindPairs))
@@ -165,7 +165,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("kline", withAliases(newRuntimeConfigCommand("adj-calc", "recalculate adjustment factors", runKlineAdjFactors, true,
 		bindOut, bindPairs), "adj_calc"))
 	add("kline", withAliases(newRuntimeConfigCommand("adj-export", "export adjustment factors to CSV", runExportAdjFactors, true,
-		bindOut, bindPairs, bindTimeZone), "adj_export"))
+		bindOut, bindPairs), "adj_export"))
 
 	add("series", newRuntimeConfigCommand("down", "download registered custom series", RunSeriesDown, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindSeriesSources))
@@ -290,7 +290,7 @@ func bindAdjustment(args *config.CmdArgs, flags *pflag.FlagSet) {
 }
 
 func bindTimeZone(args *config.CmdArgs, flags *pflag.FlagSet) {
-	flags.StringVar(&args.TimeZone, "tz", "", "timezone; defaults to UTC")
+	flags.StringVar(&args.TimeZone, "tz", "", "IANA display and CLI input timezone; defaults to the host timezone")
 }
 
 func bindRealExchange(args *config.CmdArgs, flags *pflag.FlagSet) {

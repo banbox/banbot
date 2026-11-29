@@ -10,6 +10,8 @@
     "timeframe": "Timeframe",
     "no_data": "No Data",
     "indicator": "Indicator",
+    "browser_timezone": "Browser local time",
+    "invalid_input_time": "Enter a valid, unambiguous time in the selected timezone.",
     "timezone": "Timezone",
     "theme": "Theme",
     "theme_light": "Light",

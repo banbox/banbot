@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { displayTimezone } from '$lib/stores/timezone';
+  import { untrack } from 'svelte';
+  import { acc } from '$lib/dash/store';
+  import { site } from '$lib/stores/site';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi } from '$lib/netio';
-  import { fmtDuration } from '$lib/dateutil';
+  import { alerts } from '$lib/stores/alerts';
+  import { fmtDuration, parseInputTime } from '$lib/dateutil';
   import type {OdGroup} from '$lib/order/types';
   import {localizeHref} from "$lib/paraglide/runtime";
 
@@ -31,24 +35,36 @@
     { name: 'symbol', title: m.by_pair() }
   ];
 
-  function toUTCStamp(dateStr: string): number {
-    if (!dateStr) return 0;
-    const year = parseInt(dateStr.slice(0, 4));
-    const month = parseInt(dateStr.slice(4, 6)) - 1;
-    const day = parseInt(dateStr.slice(6, 8));
-    return new Date(Date.UTC(year, month, day)).getTime();
+  function timeFilters(timezone: string) {
+    const start = parseInputTime(search.startTime, timezone);
+    const stop = parseInputTime(search.stopTime, timezone);
+    if (Number.isNaN(start) || Number.isNaN(stop)) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
+    return { start, stop };
   }
 
-  async function loadData() {
+  let performanceRequest = 0;
+
+  function loadData() {
+    return loadPerformance($displayTimezone);
+  }
+
+  async function loadPerformance(timezone: string) {
+    const request = ++performanceRequest;
+    const times = timeFilters(timezone);
+    if (!times) return;
     const data = {
       groupBy: tabName,
       pairs: selectedPairs,
-      start: toUTCStamp(search.startTime),
-      stop: toUTCStamp(search.stopTime),
+      ...times,
+      timezone,
       limit: 30
     };
 
     const rsp = await getAccApi('/performance', data);
+    if (request !== performanceRequest) return;
     dataList.splice(0, dataList.length, ...(rsp.items ?? []));
     exitTags.splice(0, exitTags.length, ...(rsp.exits ?? []));
     durations = rsp.durations ?? { wins: 0, draws: 0, losses: 0 };
@@ -56,11 +72,9 @@
   }
 
   async function loadPairs() {
-    const data = {
-      start: toUTCStamp(search.startTime),
-      stop: toUTCStamp(search.stopTime)
-    };
-    const rsp = await getAccApi('/task_pairs', data);
+    const times = timeFilters($displayTimezone);
+    if (!times) return;
+    const rsp = await getAccApi('/task_pairs', times);
     allPairs = rsp.pairs ?? [];
     if (selectedPairs.length === 0) {
       selectedPairs = [...allPairs];
@@ -72,9 +86,17 @@
     loadData();
   }
 
-  onMount(() => {
-    loadData();
-    loadPairs();
+  let previousTimezone: string | undefined;
+  $effect(() => {
+    if (!$site.apiReady || !$acc.account) return;
+    const timezone = $displayTimezone;
+    if (timezone === previousTimezone) return;
+    const firstLoad = previousTimezone === undefined;
+    previousTimezone = timezone;
+    untrack(() => {
+      if (firstLoad || tabName !== 'symbol') void loadPerformance(timezone);
+      if (firstLoad) void loadPairs();
+    });
   });
 
 </script>
@@ -154,7 +176,7 @@
       <!-- Search Form -->
       <div class="flex flex-wrap gap-4 items-center">
         <label class="input input-sm focus:outline-none w-56 text-sm font-mono">
-          {m.start_time()}
+          {m.start_time()} ({$displayTimezone})
           <input
             type="text"
             class="grow"
@@ -163,7 +185,7 @@
           />
         </label>
         <label class="input input-sm focus:outline-none w-56 text-sm font-mono">
-          {m.end_time()}
+          {m.end_time()} ({$displayTimezone})
           <input
                   type="text"
                   class="grow"

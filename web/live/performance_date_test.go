@@ -35,10 +35,21 @@ stake_currency: [USDT]
 	}
 	deps := rt.BizDeps()
 	handlers := newAPIHandlers(&deps)
+	location, locationErr := handlers.performanceLocation("")
+	if locationErr != nil {
+		t.Fatal(locationErr)
+	}
 	timestamp := time.Date(2026, 9, 30, 23, 0, 0, 0, time.UTC).UnixMilli()
-	for format, expected := range map[string]string{"2006-01": "2026-10", "2006-01-02": "2026-10-01"} {
-		if got := handlers.performanceDate(timestamp, format); got != expected {
-			t.Fatalf("format %q = %q, want %q", format, got, expected)
+	for period, expected := range map[string]string{"month": "2026-10", "day": "2026-10-01", "week": "2026-09-28"} {
+		if got := performanceDate(timestamp, period, location); got != expected {
+			t.Fatalf("period %q = %q, want %q", period, got, expected)
 		}
+	}
+	location, locationErr = handlers.performanceLocation("America/New_York")
+	if locationErr != nil {
+		t.Fatal(locationErr)
+	}
+	if got := performanceDate(timestamp, "month", location); got != "2026-09" {
+		t.Fatalf("browser override month = %q", got)
 	}
 }

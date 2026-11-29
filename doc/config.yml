@@ -37,6 +37,7 @@ relay_sim_unfinish: false  # 交易新品种时(回测/实盘)，是否从开始
 order_bar_max: 500  # 查找开始时间未平仓订单向前模拟最大bar数量
 ntp_lang_code: none  # ntp真实时间同步，默认none不启用，支持的代码：zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global(表示全球ntp服务器：google、apple、facebook...)
 show_lang_code: zh-CN  # 显示语言代码，支持zh-CN、en-US
+# display_timezone: Asia/Shanghai  # 展示时区，省略时使用服务端本地时区
 bt_in_live:  # 已删除：配置后仅告警
   cron: ''  # 回测的cron表达式间隔
   account: ''  # 回测基于的账户

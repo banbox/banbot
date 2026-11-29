@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/rpc"
@@ -29,7 +30,7 @@ func TestRuntimeDefaultLogPaths(t *testing.T) {
 		t.Fatal("non-live command unexpectedly enabled file logging")
 	}
 	before, beforePath := log.L(), log.LogFilePath()
-	logger, closeLogger, err := openEntryLogger(trade)
+	logger, closeLogger, err := openEntryLogger(trade, snapshot.Location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,5 +90,27 @@ func TestRuntimeLogFilesAndLevelsRemainIndependent(t *testing.T) {
 	}
 	if !strings.Contains(string(contentB), "b-only") || strings.Contains(string(contentB), "filtered") || strings.Contains(string(contentB), "a-after-close") {
 		t.Fatalf("second logger mixed output or level: %s", contentB)
+	}
+}
+
+func TestEntryLoggerDisplaysConfiguredOffset(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "display.log")
+	location := time.FixedZone("display", 5*3600+45*60)
+	logger, closeLogger, err := openEntryLogger(config.CmdArgs{Logfile: logFile}, location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	logger.Info("display-time")
+	closeLogger()
+	raw, readErr := os.ReadFile(logFile)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	prefix, _, _ := strings.Cut(string(raw), " INFO ")
+	stamp, parseErr := time.Parse("2006/01/02 15:04:05.000 -07:00", prefix)
+	_, offset := stamp.Zone()
+	if parseErr != nil || offset != 5*3600+45*60 || stamp.Before(start.Truncate(time.Millisecond)) || stamp.After(time.Now()) {
+		t.Fatalf("log time = %q: %v", prefix, parseErr)
 	}
 }

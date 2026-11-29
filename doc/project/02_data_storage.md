@@ -48,7 +48,7 @@
 | questdb_visibility.go | 可见性等待（`waitForQuestCondition`）、快照指纹、表替换恢复标记（swap intent）与恢复 |
 | compact.go | 压缩 worker、LATEST BY 去重重写、CTAS 与 RENAME 替换 |
 | compact_process_lock.go | 跨进程锁（flock / LockFileEx）加进程内 RWMutex |
-| verify.go | sranges 与 K 线的缺口、重复、孤儿检查 |
+| verify.go | sranges 与 K 线的缺口、重复、孤儿检查。查询与结果结构使用 Unix 毫秒，CLI 输出按展示时区格式化。 |
 | dump.go | gob 调试转储（`DumpSink`） |
 | pg_compression.go | TimescaleDB 压缩策略同步（无扩展时 no-op） |
 | pg_queries.go | TimescaleDB 的 K 线读写、聚合、exsymbol 等 PG 实现 |

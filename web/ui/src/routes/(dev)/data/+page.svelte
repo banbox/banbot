@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import {getApi} from '$lib/netio'
   import type { ExSymbol } from '$lib/dev/common';
   import * as m from '$lib/paraglide/messages.js';
   import DrawerDataTools from '$lib/dev/DrawerDataTools.svelte';
   import { exchanges, getMarkets } from '$lib/common';
-  import {curTZ, fmtDateStr, TFToSecs} from '$lib/dateutil';
+  import {fmtDateStr, TFToSecs} from '$lib/dateutil';
   import { pagination } from '$lib/Snippets.svelte';
   import {localizeHref} from "$lib/paraglide/runtime";
 
@@ -192,8 +193,8 @@
                         <th>Table</th>
                         <th>TF</th>
                         <th>Symbol</th>
-                        <th>Start ({curTZ()})</th>
-                        <th>End ({curTZ()})</th>
+                        <th>Start ({$displayTimezone})</th>
+                        <th>End ({$displayTimezone})</th>
                         <th>Rows</th>
                         <th>Segments</th>
                         <th>Status</th>
@@ -215,8 +216,8 @@
                                     </a>
                                     <div class="text-xs text-base-content/60">{row.symbol?.exchange || ''} {row.symbol?.market || ''}</div>
                                 </td>
-                                <td>{fmtDateStr(row.start_ms)}</td>
-                                <td>{fmtDateStr(row.stop_ms)}</td>
+                                <td>{fmtDateStr(row.start_ms, undefined, $displayTimezone)}</td>
+                                <td>{fmtDateStr(row.stop_ms, undefined, $displayTimezone)}</td>
                                 <td>{rangeRows(row)}</td>
                                 <td>{row.segments}</td>
                                 <td><span class="badge badge-sm {row.has_data ? 'badge-success' : 'badge-warning'}">{row.has_data ? 'data' : 'hole'}</span></td>
@@ -271,14 +272,14 @@
                                 <td>{src.table}</td>
                                 <td title={src.last_backfill?.error || ''}>
                                     <div>{opText(src.last_backfill)}</div>
-                                    <div class="text-xs text-base-content/60">{fmtDateStr(src.last_backfill?.at_ms ?? 0)}</div>
+                                    <div class="text-xs text-base-content/60">{fmtDateStr(src.last_backfill?.at_ms ?? 0, undefined, $displayTimezone)}</div>
                                 </td>
                                 <td title={src.subscription?.error || ''}>
                                     <div>{opText(src.subscription)}</div>
-                                    <div class="text-xs text-base-content/60">{fmtDateStr(src.subscription?.at_ms ?? 0)}</div>
+                                    <div class="text-xs text-base-content/60">{fmtDateStr(src.subscription?.at_ms ?? 0, undefined, $displayTimezone)}</div>
                                 </td>
                                 <td title={src.register_source}>
-                                    <div>{fmtDateStr(src.registered_at_ms)}</div>
+                                    <div>{fmtDateStr(src.registered_at_ms, undefined, $displayTimezone)}</div>
                                     <div class="text-xs text-base-content/60 truncate max-w-64">{src.register_source || '-'}</div>
                                 </td>
                                 <td>
@@ -341,8 +342,8 @@
                     <th>{m.market()}</th>
                     <th>{m.symbol()}</th>
                     <th>{m.combined()}</th>
-                    <th>{m.list_time()}({curTZ()})</th>
-                    <th>{m.delist_time()}({curTZ()})</th>
+                    <th>{m.list_time()}({$displayTimezone})</th>
+                    <th>{m.delist_time()}({$displayTimezone})</th>
                     <th>-</th>
                 </tr>
             </thead>
@@ -355,8 +356,8 @@
                         <td>{symbol.market}</td>
                         <td>{symbol.symbol}</td>
                         <td>{symbol.combined ? m.yes() : ''}</td>
-                        <td>{fmtDateStr(symbol.list_ms)}</td>
-                        <td>{fmtDateStr(symbol.delist_ms)}</td>
+                        <td>{fmtDateStr(symbol.list_ms, undefined, $displayTimezone)}</td>
+                        <td>{fmtDateStr(symbol.delist_ms, undefined, $displayTimezone)}</td>
                         <td>
                             <a href={localizeHref(`/data/item?id=${symbol.id}`)} class="btn btn-xs btn-info btn-outline">{m.details()}</a>
                         </td>

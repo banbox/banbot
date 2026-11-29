@@ -17,12 +17,45 @@ func TestToDateStrLocWithoutLegacyInitialization(t *testing.T) {
 	t.Cleanup(func() { LocShow = previous })
 	LocShow = nil
 	timestamp := time.Date(2026, 9, 30, 23, 0, 0, 0, time.UTC).UnixMilli()
-	if got := ToDateStrLoc(timestamp, "2006-01-02"); got != "2026-09-30" {
-		t.Fatalf("UTC fallback = %q", got)
+	if got, want := ToDateStrLoc(timestamp, "2006-01-02"), time.UnixMilli(timestamp).In(HostLocation()).Format("2006-01-02"); got != want {
+		t.Fatalf("local fallback = %q, want %q", got, want)
 	}
 	LocShow = time.FixedZone("display", 8*60*60)
 	if got := ToDateStrLoc(timestamp, "2006-01-02"); got != "2026-10-01" {
 		t.Fatalf("configured location = %q", got)
+	}
+}
+
+func TestParseTimeMSInLocationDST(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		input string
+		utc   string
+	}{
+		{"2026-01-15 09:00", "2026-01-15T14:00:00Z"},
+		{"2026-07-15 09:00", "2026-07-15T13:00:00Z"},
+		{"2026-03-08", "2026-03-08T05:00:00Z"},
+		{"2026-03-08 02:30", ""},
+		{"2026-11-01 01:30", ""},
+		{"2026-11-01T01:30:00-04:00", "2026-11-01T05:30:00Z"},
+		{"2026-11-01T01:30:00-05:00", "2026-11-01T06:30:00Z"},
+		{"1793514600000", "2026-11-01T06:30:00Z"},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			ms, err := ParseTimeMSInLocation(tt.input, location)
+			if tt.utc == "" {
+				if err == nil {
+					t.Fatal("accepted an ambiguous or nonexistent wall time")
+				}
+				return
+			}
+			if got := time.UnixMilli(ms).UTC().Format(time.RFC3339); err != nil || got != tt.utc {
+				t.Fatalf("got %s, %v; want %s", got, err, tt.utc)
+			}
+		})
 	}
 }
 

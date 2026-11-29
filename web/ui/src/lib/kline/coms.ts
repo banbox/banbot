@@ -1,7 +1,8 @@
 import * as kc from 'klinecharts';
 import type {CandleStyle} from 'klinecharts';
 import type {BarArr, Period, Timespan} from "./types";
-import {TFToSecs, formatDate, dateTimeFormat} from "../dateutil";
+import {TFToSecs, formatInstant} from "../dateutil";
+import {curTZ} from "../stores/timezone";
 import * as m from '$lib/paraglide/messages.js'
 
 export const formatPrecision = kc.utils.formatPrecision
@@ -121,7 +122,7 @@ export function getThemeStyles(theme: string): Record<string, any> {
           const volume = formatThousands(formatBigNumber(volPrecision), thousandsSeparator)
           const change = prevClose === 0 ? defVal : `${formatPrecision(changeValue / prevClose * 100)}%`
           return [
-            {title: m.time_(), value: formatDate(dateTimeFormat!, current.timestamp, 'YYYY-MM-DD HH:mm')},
+            {title: m.time_(), value: formatInstant(current.timestamp, 'YYYY-MM-DD HH:mm', curTZ())},
             {title: m.open_(), value: formatThousands(formatPrecision(current.open, pricePrecision), thousandsSeparator)},
             {title: m.high_(), value: formatThousands(formatPrecision(current.high, pricePrecision), thousandsSeparator)},
             {title: m.low_(), value: formatThousands(formatPrecision(current.low, pricePrecision), thousandsSeparator)},

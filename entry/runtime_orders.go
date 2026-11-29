@@ -2,6 +2,7 @@ package entry
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"strings"
 
@@ -147,7 +148,11 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 	if options == nil || options.account == "" || options.start == "" || options.end == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "account, timestart, and timeend are required")
 	}
-	session, snapshot, err := openExplicitEntrySession(args)
+	configArgs := *args
+	// These flags provide the exchange download range independently of the runtime's YAML range.
+	configArgs.ExplicitFlags = maps.Clone(args.ExplicitFlags)
+	delete(configArgs.ExplicitFlags, "timestart")
+	session, snapshot, err := openExplicitEntrySession(&configArgs)
 	if err != nil {
 		return err
 	}
@@ -173,11 +178,11 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 	}
 	defer func() { rt.Close(); rt.Join() }()
 	deps := rt.BizDeps()
-	startMS, parseErr := btime.ParseTimeMS(options.start)
+	startMS, parseErr := btime.ParseTimeMSInLocation(options.start, snapshot.Location())
 	if parseErr != nil {
 		return errs.New(errs.CodeParamInvalid, parseErr)
 	}
-	endMS, parseErr := btime.ParseTimeMS(options.end)
+	endMS, parseErr := btime.ParseTimeMSInLocation(options.end, snapshot.Location())
 	if parseErr != nil {
 		return errs.New(errs.CodeParamInvalid, parseErr)
 	}

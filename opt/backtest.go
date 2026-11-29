@@ -158,13 +158,9 @@ func runtimeTimeRangeForDeps(deps *biz.RuntimeDeps) *config.TimeTuple {
 	return nil
 }
 
-func runtimeCronSchedule(exp string, deps *biz.RuntimeDeps) (cron.Schedule, error) {
-	location := time.UTC
-	if deps != nil && deps.Config != nil {
-		location = deps.Config.Location()
-	}
+func runtimeCronSchedule(exp string) (cron.Schedule, error) {
 	parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
-	return parser.Parse(exp, location)
+	return parser.Parse(exp, time.UTC)
 }
 
 /*
@@ -405,7 +401,7 @@ func (b *BackTestLite) resolveLoopError(err *errs.Error) *errs.Error {
 }
 
 func (b *BackTestLite) onLiquidation(symbol string) {
-	date := btime.ToDateStr(b.TimeMS(), "")
+	date := b.dateStr(b.TimeMS(), "")
 	chargeOnBomb := false
 	if cfg := b.runConfig(); cfg != nil {
 		chargeOnBomb = cfg.ChargeOnBomb
@@ -471,7 +467,7 @@ func (b *BackTestLite) checkEquityDepleted(symbol string) bool {
 	if equity > 0 {
 		return false
 	}
-	date := btime.ToDateStr(b.TimeMS(), "")
+	date := b.dateStr(b.TimeMS(), "")
 	reason := fmt.Sprintf("wallet equity %.4f <= 0 at %s (%s), exit", equity, date, symbol)
 	b.Logger().Warn(reason)
 	b.liquidation = &liquidationInfo{atMS: b.TimeMS(), symbol: symbol, reason: reason, cause: core.LiquidationEquityDepleted}
@@ -490,7 +486,7 @@ func (b *BackTestLite) checkFinalBalance(wallets *biz.BanWallets) {
 		return
 	}
 	if equity := wallets.EquityWithOrders(nil); equity <= 0 {
-		reason := fmt.Sprintf("wallet equity %.4f <= 0 at %s (final balance after closing the positions), exit", equity, btime.ToDateStr(b.TimeMS(), ""))
+		reason := fmt.Sprintf("wallet equity %.4f <= 0 at %s (final balance after closing the positions), exit", equity, b.dateStr(b.TimeMS(), ""))
 		b.Logger().Warn(reason)
 		b.liquidation = &liquidationInfo{atMS: b.TimeMS(), reason: reason, cause: core.LiquidationEquityDepleted}
 	}
@@ -844,7 +840,7 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		b.SetTimeMS(refreshMs)
 		err := refreshPairJobsWithRuntimeDeps(b.dp, b.symbols, b.RuntimeDependencies(), !b.isOpt, false, nil)
 		b.SetTimeMS(curTime)
-		dateStr := btime.ToDateStr(refreshMs, "")
+		dateStr := b.dateStr(refreshMs, "")
 		if err != nil {
 			b.Logger().Error("RefreshPairJobs", zap.String("date", dateStr), zap.Error(err))
 			if b.dataPrep {
@@ -1137,17 +1133,15 @@ func (b *BackTest) schedulerForRun() com.Scheduler {
 			b.runSchedulerOwned = false
 			return b.runScheduler
 		}
-		location := time.UTC
 		lang := ""
 		if deps.Config != nil {
-			location = deps.Config.Location()
 			if cfg := deps.Config.View(); cfg != nil {
 				lang = cfg.NTPLangCode
 			}
 		}
 		// Keep the fallback private to this BackTest. Run, status-dump, and
 		// cleanup must all address the same scheduler instance.
-		b.runScheduler = com.NewSchedulerWithConfig(location, lang)
+		b.runScheduler = com.NewSchedulerWithConfig(time.UTC, lang)
 		b.runSchedulerOwned = true
 		return b.runScheduler
 	}
@@ -1188,7 +1182,7 @@ func (b *BackTest) initRefreshCron() *errs.Error {
 	}
 	if cfg.PairMgr.Cron != "" {
 		var err_ error
-		b.schedule, err_ = runtimeCronSchedule(cfg.PairMgr.Cron, b.RuntimeDependencies())
+		b.schedule, err_ = runtimeCronSchedule(cfg.PairMgr.Cron)
 		if err_ != nil {
 			return errs.New(core.ErrBadConfig, err_)
 		}
@@ -1225,7 +1219,7 @@ func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.SymbolState,
 	envReal := deps.Core.EnvReal
 	if isFirst {
 		if cfg != nil && cfg.PairMgr != nil && cfg.PairMgr.Cron != "" {
-			schedule, err_ := runtimeCronSchedule(cfg.PairMgr.Cron, deps)
+			schedule, err_ := runtimeCronSchedule(cfg.PairMgr.Cron)
 			if err_ != nil {
 				return errs.New(errs.CodeRunTime, err_)
 			}

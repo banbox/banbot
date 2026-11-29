@@ -82,7 +82,6 @@ export class ChartSave {
 
   dateStart: string
   dateEnd: string
-  timezone: string
 
   curSymbols: SymbolInfo[]
   allSymbols: SymbolInfo[]
@@ -109,7 +108,6 @@ export class ChartSave {
     this.dateEnd = fmtDateStr(timeEnd, 'YYYYMMDD')
     const timeStart = timeEnd - this.period.secs * 1000 * 500
     this.dateStart = fmtDateStr(timeStart, 'YYYYMMDD')
-    this.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
     this.curSymbols = []
     this.allSymbols = []

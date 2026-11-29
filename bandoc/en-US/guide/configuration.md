@@ -39,6 +39,12 @@ Configuration accepts single-document YAML with a mapping root and no duplicate 
 
 An `@` / `$` prefix on configuration-file paths denotes the data directory; quote `$` in the shell. Relative paths for factor archives and execution storage follow the file supplying the final field, rather than the last configuration file as a whole.
 
+## Display timezone
+
+The server uses the host's local timezone for logs, reports, and notifications by default. Set the top-level YAML option `display_timezone: Asia/Shanghai` or pass `--tz America/New_York` for one command. Use `UTC` to select UTC explicitly.
+
+The Web UI uses the browser's local timezone by default. Change it in Settings or on the K-line chart. The browser converts entered dates to instants before querying data. Command-line date range flags interpret times without an offset in the server's display timezone. YAML dates without an offset use UTC. Use RFC3339 with an offset to specify an exact instant.
+
 ## Complete Yaml configuration
 > You can use environment variables to replace sensitive content in the configuration, such as `${bnb_user1_key}`
 

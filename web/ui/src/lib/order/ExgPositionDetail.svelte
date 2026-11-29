@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStrTZ } from '$lib/dateutil';
   import * as m from '$lib/paraglide/messages';
   import type { Position } from '$lib/order/types';
@@ -100,7 +101,7 @@
             
             <div class="space-y-0.5">
               <div class="text-xs text-base-content/70">{m.update_time()}</div>
-              <div class="font-mono text-[10px]">{fmtDateStrTZ(currentPos.timestamp)}</div>
+              <div class="font-mono text-[10px]">{fmtDateStrTZ(currentPos.timestamp, undefined, $displayTimezone)}</div>
             </div>
             
             <div class="space-y-0.5">

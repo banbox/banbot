@@ -4,7 +4,8 @@
   import { periods, exchanges, getMarkets } from '$lib/common';
   import {alerts} from '$lib/stores/alerts';
   import type { ExSymbol } from '$lib/dev/common';
-  import {toUTCStamp} from '$lib/dateutil'
+  import {displayTimezone} from '$lib/stores/timezone';
+  import {parseInputTime} from '$lib/dateutil'
   import {modals} from '$lib/stores/modals';
   import * as m from '$lib/paraglide/messages.js';
   import {site} from "$lib/stores/site";
@@ -103,6 +104,13 @@
       alerts.error(m.heavy_task_busy());
       return;
     }
+    const usesTimeRange = activeTab === 'download' || activeTab === 'purge';
+    const startMs = usesTimeRange ? parseInputTime(form.startTime) : 0;
+    const endMs = usesTimeRange ? parseInputTime(form.endTime) : 0;
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
     // 构建请求参数
     let params: Record<string, any> = {
       action: activeTab,
@@ -112,8 +120,8 @@
       market: form.market,
       pairs: form.symbols,
       periods: form.periods,
-      startMs: form.startTime ? toUTCStamp(form.startTime) : 0,
-      endMs: form.endTime ? toUTCStamp(form.endTime) : 0,
+      startMs,
+      endMs,
       concurrency: form.concurrency
     };
 
@@ -274,7 +282,7 @@
           </fieldset>
 
           <fieldset class="fieldset">
-            <legend>{m.time_range()}</legend>
+            <legend>{m.time_range()} ({$displayTimezone})</legend>
             <div class="flex gap-2">
               <input 
                 type="datetime-local" 

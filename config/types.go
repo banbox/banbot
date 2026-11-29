@@ -129,6 +129,7 @@ type Config struct {
 	RelaySimUnFinish     bool                              `yaml:"relay_sim_unfinish,omitempty" mapstructure:"relay_sim_unfinish"`
 	NTPLangCode          string                            `yaml:"ntp_lang_code,omitempty" mapstructure:"ntp_lang_code"`
 	ShowLangCode         string                            `yaml:"show_lang_code,omitempty" mapstructure:"show_lang_code"`
+	DisplayTimezone       string                            `yaml:"display_timezone,omitempty" mapstructure:"display_timezone"`
 	BTInLive             *BtInLiveConfig                   `yaml:"bt_in_live,omitempty" mapstructure:"bt_in_live"`
 	OrderBarMax          int                               `yaml:"order_bar_max,omitempty" mapstructure:"order_bar_max"`
 	MaxOpenOrders        int                               `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders"`

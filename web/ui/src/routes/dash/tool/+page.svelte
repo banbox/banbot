@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi, postAccApi } from '$lib/netio';
+  import { parseInputTime } from '$lib/dateutil';
+  import { alerts } from '$lib/stores/alerts';
   import { acc } from '$lib/dash/store';
 
   let currentTool = $state('download_history');
@@ -28,10 +31,16 @@
   ];
 
   async function downloadHistory() {
+    const start = parseInputTime(searchData.startTime);
+    const end = parseInputTime(searchData.endTime);
+    if (!start || !end || start >= end) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
     const data = {
       source: searchData.source,
-      startTime: (searchData.startTime).toString(),
-      endTime: searchData.endTime.toString()
+      startTime: String(start),
+      endTime: String(end)
     };
     const rsp = await postAccApi('/start_down_trade', data);
     response = JSON.stringify(rsp, null, 2);
@@ -101,13 +110,13 @@
               type="text"
               class="input input-sm focus:outline-none text-sm font-mono w-56"
               bind:value={searchData.startTime}
-              placeholder={m.start_time()}
+              placeholder={m.start_time() + ` (${$displayTimezone})`}
             />
             <input 
               type="text"
               class="input input-sm focus:outline-none text-sm font-mono w-56"
               bind:value={searchData.endTime}
-              placeholder={m.end_time()}
+              placeholder={m.end_time() + ` (${$displayTimezone})`}
             />
             <button 
               class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none" 

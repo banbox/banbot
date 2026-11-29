@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/bntp"
@@ -12,12 +13,25 @@ import (
 
 var (
 	CurTimeMS    = int64(0)
-	UTCLocale, _ = time.LoadLocation("UTC")
+	UTCLocale    = time.UTC
+	hostLocation = time.Local
 	LocShow      *time.Location // 用于显示的时区
 )
 
 func init() {
 	time.Local = UTCLocale
+}
+
+// HostLocation returns the host timezone captured before the engine sets time.Local to UTC.
+func HostLocation() *time.Location {
+	return hostLocation
+}
+
+func DisplayLocation() *time.Location {
+	if LocShow != nil {
+		return LocShow
+	}
+	return HostLocation()
 }
 
 /*
@@ -104,7 +118,49 @@ Supported forms:
 2006-01-02 15:04:05
 */
 func ParseTimeMS(timeStr string) (int64, error) {
+	return ParseTimeMSInLocation(timeStr, time.UTC)
+}
+
+// ParseTimeMSInLocation interprets an unqualified user-entered time in location.
+// Unix timestamps and RFC3339 values with an explicit offset identify instants.
+func ParseTimeMSInLocation(timeStr string, location *time.Location) (int64, error) {
 	timeStr = strings.TrimSpace(timeStr)
+	if t, err := time.Parse(time.RFC3339Nano, timeStr); err == nil {
+		return t.UnixMilli(), nil
+	}
+	if location == nil {
+		location = time.UTC
+	}
+	parseWallTime := func(layout, value string) (int64, error) {
+		t, err := time.ParseInLocation(layout, value, location)
+		if err != nil {
+			return 0, err
+		}
+		if location == time.UTC {
+			return t.UnixMilli(), nil
+		}
+		wall, _ := time.Parse(layout, value)
+		const wallLayout = "2006-01-02 15:04:05"
+		if t.Format(wallLayout) != wall.Format(wallLayout) {
+			return 0, fmt.Errorf("local time %q does not exist in %s", timeStr, location)
+		}
+		// During a backward transition either adjacent zone may contain the same wall time.
+		start, end := t.ZoneBounds()
+		if !start.IsZero() {
+			start = start.Add(-time.Nanosecond)
+		}
+		_, offset := t.Zone()
+		for _, neighbor := range []time.Time{start, end} {
+			if neighbor.IsZero() {
+				continue
+			}
+			_, otherOffset := neighbor.Zone()
+			if offset != otherOffset && t.Add(time.Duration(offset-otherOffset)*time.Second).Format(wallLayout) == wall.Format(wallLayout) {
+				return 0, fmt.Errorf("local time %q is ambiguous in %s; specify an RFC3339 offset", timeStr, location)
+			}
+		}
+		return t.UnixMilli(), nil
+	}
 	digitNum := core.CountDigit(timeStr)
 	arr := core.SplitDigits(timeStr)
 	// 处理时间戳格式
@@ -129,20 +185,20 @@ func ParseTimeMS(timeStr string) (int64, error) {
 	// 处理年份格式
 	if len(arr) == 1 && digitNum == 4 {
 		// 仅年份: 2006
-		return ParseTimeMSBy("2006", timeStr)
+		return parseWallTime("2006", timeStr)
 	}
 
 	// 处理年月格式
 	if digitNum == 6 {
 		if len(arr) == 1 {
 			// 紧凑年月: 200601
-			return ParseTimeMSBy("200601", timeStr)
+			return parseWallTime("200601", timeStr)
 		} else if len(arr) == 2 {
 			// 确保年在前
 			if len(arr[0]) == 4 {
-				return ParseTimeMSBy("200601", arr[0]+arr[1])
+				return parseWallTime("200601", arr[0]+arr[1])
 			} else if len(arr[1]) == 4 {
-				return ParseTimeMSBy("200601", arr[1]+arr[0])
+				return parseWallTime("200601", arr[1]+arr[0])
 			}
 		}
 	}
@@ -151,11 +207,11 @@ func ParseTimeMS(timeStr string) (int64, error) {
 	if digitNum == 8 {
 		if len(arr) == 1 {
 			// 紧凑年月日: 20060102
-			return ParseTimeMSBy("20060102", timeStr)
+			return parseWallTime("20060102", timeStr)
 		} else if len(arr) == 3 {
 			// 确保按年月日顺序连接
 			if len(arr[0]) == 4 { // 年在前: 2006 01 02
-				return ParseTimeMSBy("20060102", arr[0]+arr[1]+arr[2])
+				return parseWallTime("20060102", arr[0]+arr[1]+arr[2])
 			}
 		}
 	}
@@ -164,11 +220,11 @@ func ParseTimeMS(timeStr string) (int64, error) {
 	if digitNum == 12 {
 		if len(arr) == 1 {
 			// 紧凑年月日时分: 200601021504
-			return ParseTimeMSBy("200601021504", timeStr)
+			return parseWallTime("200601021504", timeStr)
 		} else if len(arr) == 5 {
 			// 2006 01 02 15 04
 			if len(arr[0]) == 4 { // 年在前
-				return ParseTimeMSBy("200601021504", arr[0]+arr[1]+arr[2]+arr[3]+arr[4])
+				return parseWallTime("200601021504", arr[0]+arr[1]+arr[2]+arr[3]+arr[4])
 			}
 		}
 	}
@@ -177,11 +233,11 @@ func ParseTimeMS(timeStr string) (int64, error) {
 	if digitNum == 14 {
 		if len(arr) == 1 {
 			// 紧凑年月日时分秒: 20060102150405
-			return ParseTimeMSBy("20060102150405", timeStr)
+			return parseWallTime("20060102150405", timeStr)
 		} else if len(arr) == 6 {
 			// 2006 01 02 15 04 05
 			if len(arr[0]) == 4 { // 年在前
-				return ParseTimeMSBy("20060102150405", arr[0]+arr[1]+arr[2]+arr[3]+arr[4]+arr[5])
+				return parseWallTime("20060102150405", arr[0]+arr[1]+arr[2]+arr[3]+arr[4]+arr[5])
 			}
 		}
 	}
@@ -198,14 +254,14 @@ func ParseTimeMS(timeStr string) (int64, error) {
 
 			if len(timeArr) == 2 {
 				// 时分: 15:04
-				return ParseTimeMSBy("200601021504", dateStr+timeArr[0]+timeArr[1])
+				return parseWallTime("200601021504", dateStr+timeArr[0]+timeArr[1])
 			} else if len(timeArr) == 3 {
 				// 时分秒: 15:04:05
-				return ParseTimeMSBy("20060102150405", dateStr+timeArr[0]+timeArr[1]+timeArr[2])
+				return parseWallTime("20060102150405", dateStr+timeArr[0]+timeArr[1]+timeArr[2])
 			}
 		} else {
 			// 只有日期部分
-			return ParseTimeMSBy("20060102", dateStr)
+			return parseWallTime("20060102", dateStr)
 		}
 	}
 
@@ -235,11 +291,7 @@ func ToDateStr(timestamp int64, format string) string {
 }
 
 func ToDateStrLoc(timestamp int64, format string) string {
-	location := LocShow
-	if location == nil {
-		location = UTCLocale
-	}
-	t := ToTime(timestamp).In(location)
+	t := ToTime(timestamp).In(DisplayLocation())
 	if format == "" {
 		format = core.DefaultDateFmt
 	}
@@ -257,5 +309,5 @@ func ToTime(timestamp int64) time.Time {
 		// 10位秒级时间戳
 		t = time.Unix(timestamp, 0)
 	}
-	return t
+	return t.UTC()
 }

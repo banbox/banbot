@@ -1244,6 +1244,7 @@ func (t *Telegram) closeOrders(orderID string) string {
 	// 使用当前激活账户平仓
 	account := t.activeAccountSnapshot()
 	err = t.orders().CloseOrder(account, id)
+	closeTime := time.Now().In(t.session.displayLocation()).Format("15:04:05")
 	if err == nil {
 		closeSuccessTitle := t.langMsg("close_success_title", "✅ 平仓成功")
 		orderIDLabel := t.langMsg("order_id_label", "📊 订单ID:")
@@ -1252,7 +1253,7 @@ func (t *Telegram) closeOrders(orderID string) string {
 		closeRequestSubmitted := t.langMsg("close_request_submitted", "已提交平仓请求，请等待执行完成。")
 		return fmt.Sprintf("%s\n\n%s <code>%d</code>\n%s <code>%s</code>\n%s %s\n\n%s",
 			closeSuccessTitle, orderIDLabel, id, accountTarget, account,
-			timeLabel, time.Now().Format("15:04:05"), closeRequestSubmitted)
+			timeLabel, closeTime, closeRequestSubmitted)
 	}
 
 	orderNotFoundTitle := t.langMsg("order_not_found_title", "❌ 订单未找到")
@@ -1260,7 +1261,7 @@ func (t *Telegram) closeOrders(orderID string) string {
 	timeLabel := t.langMsg("time_label", "⏰ 时间:")
 	checkOrderIDTip := t.langMsg("check_order_id_tip", "请检查订单ID是否正确，或使用 <code>/orders</code> 查看当前活跃订单。")
 	return fmt.Sprintf("%s\n\n%s <code>%d</code>\n%s %s\n\n%s",
-		orderNotFoundTitle, orderIDLabel, id, timeLabel, time.Now().Format("15:04:05"), checkOrderIDTip)
+		orderNotFoundTitle, orderIDLabel, id, timeLabel, closeTime, checkOrderIDTip)
 }
 
 // closeAllOrders 平仓所有订单
@@ -1371,7 +1372,7 @@ func (t *Telegram) disableTrading(hours int) string {
 	}
 
 	format := t.langMsg("trading_disabled_format", "🚫 <b>开单已禁用</b>\n\n🎯 <b>账户:</b> <code>%s</code>\n⏰ <b>禁用时长:</b> %d 小时\n📅 <b>恢复时间:</b> %s\n\n使用 <code>/enable</code> 可提前恢复开单")
-	disabledUntil := time.Unix(untilMS/1000, (untilMS%1000)*1000000)
+	disabledUntil := time.UnixMilli(untilMS).In(t.session.displayLocation())
 	return fmt.Sprintf(format, account, hours, disabledUntil.Format("2006-01-02 15:04:05"))
 }
 

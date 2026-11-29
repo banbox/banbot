@@ -1004,6 +1004,7 @@ func (s *DevServer) getBtOptions(c *fiber.Ctx) error {
 	dateMap := make(map[string]bool)
 	for _, o := range options {
 		if o.StartAt > 0 && o.StopAt > 0 {
+			// The browser sends this string back as a UTC task filter.
 			startStr := btime.ToDateStr(o.StartAt, "20060102")
 			stopStr := btime.ToDateStr(o.StopAt, "20060102")
 			dateRange := fmt.Sprintf("%s-%s", startStr, stopStr)

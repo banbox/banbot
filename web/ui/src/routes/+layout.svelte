@@ -4,14 +4,14 @@
 	import Alert from '$lib/Alert.svelte';
 	import Modal from '$lib/kline/Modal.svelte';
 	import { modals } from '$lib/stores/modals';
-	import { setTimezone } from '$lib/dateutil';
+	import { initTimezone } from '$lib/stores/timezone';
 	import {site} from '$lib/stores/site';
 	import {locales, localizeHref} from "$lib/paraglide/runtime";
 	import {initTheme} from '$lib/stores/theme';
 	import "../style.css";
 
 	let { children } = $props();
-	setTimezone('UTC')
+	initTimezone();
 	initTheme();
 
 </script>

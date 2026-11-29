@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi } from '$lib/netio';
-  import { fmtDateStr, curTZ } from '$lib/dateutil';
+  import { alerts } from '$lib/stores/alerts';
+  import { fmtDateStr, parseInputTime } from '$lib/dateutil';
   import { acc } from '$lib/dash/store';
 
   interface Income {
@@ -26,8 +28,8 @@
   let itemList = $state<Income[]>([]);
   let stats = $state({
     load: false,
-    startDate: '',
-    stopDate: '',
+    startMS: 0,
+    stopMS: 0,
     num: '0',
     assets: ''
   });
@@ -57,19 +59,16 @@
       .join('   ');
   }
 
-  function toUTCStamp(dateStr: string): number {
-    if (!dateStr) return 0;
-    const year = parseInt(dateStr.slice(0, 4));
-    const month = parseInt(dateStr.slice(4, 6)) - 1;
-    const day = parseInt(dateStr.slice(6, 8));
-    return new Date(Date.UTC(year, month, day)).getTime();
-  }
-
   async function loadData() {
+    const startTime = parseInputTime(searchData.startTime);
+    if (Number.isNaN(startTime)) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
     const data = {
       intype: searchData.intype,
       symbol: searchData.symbol,
-      startTime: toUTCStamp(searchData.startTime),
+      startTime,
       limit: parseInt(searchData.limit)
     };
 
@@ -78,14 +77,14 @@
     const orgNum = res.length;
 
     // Reset stats
-    stats.startDate = '';
-    stats.stopDate = '';
+    stats.startMS = 0;
+    stats.stopMS = 0;
     stats.num = '0';
     stats.assets = '';
     stats.load = false;
     if (res.length) {
-      stats.startDate = fmtDateStr(res[0].time);
-      stats.stopDate = fmtDateStr(res[res.length - 1].time);
+      stats.startMS = res[0].time;
+      stats.stopMS = res[res.length - 1].time;
       stats.load = true;
     }
 
@@ -95,8 +94,8 @@
 
     stats.num = `${res.length} (原始: ${orgNum})`;
     if (res.length) {
-      stats.startDate = fmtDateStr(res[0].time);
-      stats.stopDate = fmtDateStr(res[res.length - 1].time);
+      stats.startMS = res[0].time;
+      stats.stopMS = res[res.length - 1].time;
       stats.assets = calcAssets(res);
     }
 
@@ -138,7 +137,7 @@
 
         <!-- Start Time -->
         <label class="input input-sm flex items-center gap-2">
-          <span class="label-text whitespace-nowrap">{m.start_time()}</span>
+          <span class="label-text whitespace-nowrap">{m.start_time()} ({$displayTimezone})</span>
           <input type="text" class="flex-1" placeholder="20231012" bind:value={searchData.startTime}/>
         </label>
 
@@ -166,11 +165,11 @@
     <div class="stats bg-base-100 rounded-xl border border-base-200 text-sm">
       <div class="stat px-4 py-2">
         <div class="stat-title text-xs text-base-content/60 font-medium">{m.start_time()}</div>
-        <div class="stat-value text-base mt-1">{stats.startDate}</div>
+        <div class="stat-value text-base mt-1">{fmtDateStr(stats.startMS, undefined, $displayTimezone)}</div>
       </div>
       <div class="stat px-4 py-2">
         <div class="stat-title text-xs text-base-content/60 font-medium">{m.end_time()}</div>
-        <div class="stat-value text-base mt-1">{stats.stopDate}</div>
+        <div class="stat-value text-base mt-1">{fmtDateStr(stats.stopMS, undefined, $displayTimezone)}</div>
       </div>
       <div class="stat px-4 py-2">
         <div class="stat-title text-xs text-base-content/60 font-medium">{m.count()}</div>
@@ -195,7 +194,7 @@
               <th class="bg-base-200/30 font-medium text-sm">{m.amount()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.asset()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.timestamp()}</th>
-              <th class="bg-base-200/30 font-medium text-sm">{m.time()}({curTZ()})</th>
+              <th class="bg-base-200/30 font-medium text-sm">{m.time()}({$displayTimezone})</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.account()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.trade_id()}</th>
             </tr>
@@ -208,7 +207,7 @@
                 <td class="font-medium">{item.income}</td>
                 <td>{item.asset}</td>
                 <td class="font-mono text-xs">{item.time}</td>
-                <td>{fmtDateStr(item.time)}</td>
+                <td>{fmtDateStr(item.time, undefined, $displayTimezone)}</td>
                 <td>{item.info}</td>
                 <td class="font-mono text-xs">{item.tradeId}</td>
               </tr>

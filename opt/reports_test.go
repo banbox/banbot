@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -100,6 +101,10 @@ func TestBTResultGroupByPairsBreaksSharpeTiesBySymbol(t *testing.T) {
 }
 
 func TestLogStateUsesMonotonicEventTimeForPlots(t *testing.T) {
+	previous := btime.LocShow
+	btime.LocShow = time.FixedZone("display", -8*60*60)
+	t.Cleanup(func() { btime.LocShow = previous })
+
 	const (
 		startMS  = int64(1700000000000)
 		firstMS  = int64(1700000003000)
@@ -443,7 +448,7 @@ func TestDumpEnterTagCumProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T)
 	path := t.TempDir() + "/enters.html"
 	deps := biz.RuntimeDeps{Config: config.NewSnapshotWithDirs(&config.Config{
 		Exchange: &config.ExchangeConfig{Name: "china"},
-	}, t.TempDir(), "")}
+	}, t.TempDir(), "", time.FixedZone("display", 8*60*60))}
 	if err := DumpEnterTagCumProfitsWithRuntimeDeps(path, []*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+1000, "zone", 1),
 	}, 1, deps); err != nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -55,10 +56,11 @@ func LoadRuntimeSnapshot(args *CmdArgs) (*Snapshot, *errs.Error) {
 		return nil, err
 	}
 	snapshot.value = cloneSnapshotConfig(cfg)
-	snapshot.location, err = input.parseTimeZone()
-	if err != nil {
-		return nil, err
+	location, locationErr := cfg.ResolveDisplayLocation(input.TimeZone)
+	if locationErr != nil {
+		return nil, errs.New(core.ErrBadConfig, locationErr)
 	}
+	snapshot.location = location
 	return snapshot, nil
 }
 
@@ -85,12 +87,7 @@ func (s *Snapshot) Location() *time.Location {
 	if s != nil && s.location != nil {
 		return s.location
 	}
-	if s != nil && s.value != nil && s.value.Exchange != nil {
-		if location := ExchangeDefaultLocation(s.value.Exchange.Name); location != nil {
-			return location
-		}
-	}
-	return time.UTC
+	return btime.HostLocation()
 }
 
 func (c *Config) NormalizeRuntime() *errs.Error {

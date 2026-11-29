@@ -1,13 +1,12 @@
 import dayjs from "dayjs"
-import timezone from 'dayjs/plugin/timezone'
+import customParseFormat from 'dayjs/plugin/customParseFormat'
 import utc from 'dayjs/plugin/utc'
 import {type Period} from "./kline/types";
 import * as kc from 'klinecharts';
-const FormatDateType = kc.FormatDateType
-export const formatDate = kc.utils.formatDate
-let cur_tz: string = 'UTC'
-dayjs.extend(timezone)
+import { BROWSER_TIMEZONE, curTZ } from './stores/timezone';
+
 dayjs.extend(utc)
+dayjs.extend(customParseFormat)
 
 const secs_min = 60
 const secs_hour = secs_min * 60
@@ -15,8 +14,9 @@ const secs_day = secs_hour * 24
 const secs_week = secs_day * 7
 const secs_mon = secs_day * 30
 const secs_year = secs_day * 365
-const timezone_map: Record<string, string> = {
-  'Africa/Abidjan': 'utc',
+const timezone_map = {
+  [BROWSER_TIMEZONE]: 'browser_timezone',
+  'UTC': 'utc',
   'Pacific/Honolulu': 'honolulu',
   'America/Juneau': 'juneau',
   'America/Los_Angeles': 'los_angeles',
@@ -35,82 +35,110 @@ const timezone_map: Record<string, string> = {
   'Australia/Sydney': 'sydney',
   'Pacific/Guadalcanal': 'guadalcanal',
   'Pacific/Auckland': 'auckland',
-}
+} as const
 
-export function curTZ(){
-  return cur_tz
-}
+const wallFormats = [
+  'YYYY-MM-DDTHH:mm:ss.SSS', 'YYYY-MM-DDTHH:mm:ss', 'YYYY-MM-DDTHH:mm',
+  'YYYY-MM-DD HH:mm:ss.SSS', 'YYYY-MM-DD HH:mm:ss', 'YYYY-MM-DD HH:mm', 'YYYY-MM-DD',
+  'YYYY/MM/DD HH:mm:ss.SSS', 'YYYY/MM/DD HH:mm:ss', 'YYYY/MM/DD HH:mm', 'YYYY/MM/DD',
+  'YYYYMMDDHHmmss', 'YYYYMMDDHHmm', 'YYYYMMDD', 'YYMMDD', 'MMDD',
+];
 
-export function getUTCStamp(): number{
-  let result = dayjs()
-  return result.valueOf()
-}
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
 
-/**
- * 将字符串的时间转为13位时间戳，要求输入的是UTC时区字符串
- * @param date_str 10位/13位时间戳、YYYYMMDD YYYYMMDDHHmm YYYYMMDDHHmmss
- */
-export function toUTCStamp(date_str: string): number{
-  if(!date_str)return 0
-  date_str = date_str.trim();
-  const isNumOnly = /^\d+$/.test(date_str);
-  let result: dayjs.Dayjs | null = null
-  if(isNumOnly){
-    // 是纯数字
-    const numLen = date_str.length;
-    if(numLen == 4){
-      result = dayjs(date_str, 'MMDD')
-    }
-    else if(numLen == 6){
-      result = dayjs(date_str, 'YYMMDD')
-    }
-    else if(numLen == 8){
-      result = dayjs(date_str, 'YYYYMMDD')
-    }
-    else if(numLen == 10){
-      // 秒时间戳
-      result = dayjs.unix(parseInt(date_str))
-    }
-    else if(numLen == 12){
-      result = dayjs(date_str, 'YYYYMMDDHHmm')
-    }
-    else if(numLen == 13){
-      // 毫秒时间戳
-      result = dayjs(parseInt(date_str))
-    }
-    else if(numLen == 14){
-      result = dayjs(date_str, 'YYYYMMDDHHmmss')
-    }
-    else{
-      console.error('invalid date format:', date_str)
-      return 0;
-    }
+function offsetAt(ms: number, zone: string): number {
+  let formatter = offsetFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset' });
+    offsetFormatters.set(zone, formatter);
   }
-  else{
-    result = dayjs(date_str, ['YYYY/MM/DD', 'YYYY/MM/DD HH:mm', 'YYYY/MM/DD HH:mm:ss',
-      'YYYY-MM-DD', 'YYYY-MM-DD HH:mm', 'YYYY-MM-DD HH:mm:ss'], true)
-  }
-  if(!result)return 0
-  result = result.tz(cur_tz, true)
-  return result.valueOf()
+  const name = formatter.formatToParts(ms).find((part) => part.type === 'timeZoneName')?.value;
+  const match = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(name ?? '');
+  if (!match) return 0;
+  const [, sign, hours, minutes, seconds = '0'] = match;
+  return (sign === '-' ? -1 : 1) * (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000;
 }
 
-export function fmtDateStr(date_ts: number, template: string = 'YYYY-MM-DD HH:mm:ss',
-                           tz: string | undefined = undefined): string {
-  if (!date_ts) return '--'
-  let result: dayjs.Dayjs | null = null
-  if (date_ts > 1000000000000) {
-    result = dayjs(date_ts)
-  } else {
-    result = dayjs.unix(date_ts)
-  }
-  result = result.tz(tz || cur_tz)
-  return result.format(template)
+export function getUTCStamp(): number {
+  return Date.now();
 }
 
-export function fmtDateStrTZ(date_ts: number, template: string = 'YYYY-MM-DD HH:mm:ssZZ',
-                           tz: string | undefined = undefined): string {
-  return fmtDateStr(date_ts, template, tz)
+function parseAbsoluteTime(value: string): number | undefined {
+  if (/^-?\d{10}$/.test(value)) return Number(value) * 1000;
+  if (/^-?\d{13}$/.test(value)) return Number(value);
+  const iso = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i.exec(value);
+  if (!iso) return undefined;
+  const [, date, time, fraction = '', offset] = iso;
+  if (!dayjs.utc(`${date}T${time}`, 'YYYY-MM-DDTHH:mm:ss', true).isValid()) return NaN;
+  return Date.parse(`${date}T${time}${fraction}${offset}`);
+}
+
+function parseWallTimeAsUTC(value: string): number {
+  for (const format of wallFormats) {
+    const parsed = dayjs.utc(value, format, true);
+    if (parsed.isValid()) return parsed.valueOf();
+  }
+  return NaN;
+}
+
+// User-entered wall time is interpreted in the selected timezone.
+// Empty filters map to zero. Invalid, skipped and repeated wall times map to NaN.
+export function parseInputTime(value: string, zone = curTZ()): number {
+  value = value.trim();
+  if (!value) return 0;
+  const absolute = parseAbsoluteTime(value);
+  if (absolute !== undefined) return absolute;
+  const wall = parseWallTimeAsUTC(value);
+  if (!Number.isFinite(wall)) return NaN;
+
+  // Sample on both sides of the wall time to include offsets before and after a transition.
+  const day = secs_day * 1000;
+  const offsets = new Set([offsetAt(wall - day, zone), offsetAt(wall, zone), offsetAt(wall + day, zone)]);
+  const matches = [...offsets].map((offset) => wall - offset)
+    .filter((candidate) => candidate + offsetAt(candidate, zone) === wall);
+  return matches.length === 1 ? matches[0] : NaN;
+}
+
+// Server values lacking an offset may be parsed here only when their schema guarantees UTC.
+export function parseServerUTC(value: string): number {
+  value = value.trim();
+  return parseAbsoluteTime(value) ?? parseWallTimeAsUTC(value);
+}
+
+export function formatInstant(ms: number, template: string, zone: string): string {
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return '--';
+  const offset = offsetAt(ms, zone);
+  const absMinutes = Math.trunc(Math.abs(offset) / 60000);
+  const hours = String(Math.floor(absMinutes / 60)).padStart(2, '0');
+  const minutes = String(absMinutes % 60).padStart(2, '0');
+  const sign = offset < 0 ? '-' : '+';
+  const format = template.replace(/\[[^\]]*\]|ZZ?/g, (part) => {
+    if (part === 'Z') return `[${sign}${hours}:${minutes}]`;
+    if (part === 'ZZ') return `[${sign}${hours}${minutes}]`;
+    return part;
+  });
+  return dayjs.utc(ms + offset).format(format);
+}
+
+export function formatLogTimes(text: string, zone: string): string {
+  // The legacy logger used Go's process-wide UTC with no offset in its slash-date prefix.
+  const prefix = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}\.\d{3})( [+-]\d{2}:\d{2})?(?=[ \t]|\r?$)/gm;
+  return text.replace(prefix, (original, timestamp: string, offset?: string) => {
+    const ms = offset
+      ? parseServerUTC(timestamp.replaceAll('/', '-') + offset.trim())
+      : parseServerUTC(timestamp);
+    return Number.isFinite(ms) ? formatInstant(ms, 'YYYY/MM/DD HH:mm:ss.SSS Z', zone) : original;
+  });
+}
+
+export function fmtDateStr(date_ts: number, template = 'YYYY-MM-DD HH:mm:ss', zone = curTZ()): string {
+  if (!date_ts) return '--';
+  const ms = Math.abs(date_ts) >= 1e11 ? date_ts : date_ts * 1000;
+  return formatInstant(ms, template, zone);
+}
+
+export function fmtDateStrTZ(date_ts: number, template = 'YYYY-MM-DD HH:mm:ssZZ', zone = curTZ()): string {
+  return fmtDateStr(date_ts, template, zone);
 }
 
 export function fmtDuration(cost_secs: number){
@@ -150,23 +178,15 @@ export function adjustFromTo(period: Period, toTimestamp: number, count: number)
       break
     }
     case 'week': {
-      const date = new Date(to)
-      const week = date.getDay()
-      const dif = week === 0 ? 6 : week - 1
-      to = to - dif * 60 * 60 * 24
-      const newDate = new Date(to)
-      to = new Date(`${newDate.getFullYear()}-${newDate.getMonth() + 1}-${newDate.getDate()}`).getTime()
-      from = count * period.multiplier * 7 * 24 * 60 * 60 * 1000
+      const date = dayjs.utc(to).startOf('day');
+      to = date.subtract((date.day() + 6) % 7, 'day').valueOf();
+      from = to - count * period.multiplier * secs_week * 1000;
       break
     }
     case 'month': {
-      const date = new Date(to)
-      const year = date.getFullYear()
-      const month = date.getMonth() + 1
-      to = new Date(`${year}-${month}-01`).getTime()
-      from = count * period.multiplier * 30 * 24 * 60 * 60 * 1000
-      const fromDate = new Date(from)
-      from = new Date(`${fromDate.getFullYear()}-${fromDate.getMonth() + 1}-01`).getTime()
+      const date = dayjs.utc(to).startOf('month');
+      to = date.valueOf();
+      from = date.subtract(count * period.multiplier, 'month').valueOf();
       break
     }
   }
@@ -229,86 +249,19 @@ export function secsToTF(secs: number): string{
 }
 
 
-function buildDateTimeFormat (timezone?: string): Intl.DateTimeFormat | null {
-  const options: Intl.DateTimeFormatOptions = {
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  }
-  if (timezone !== undefined) {
-    options.timeZone = timezone
-  }
-  let dateTimeFormat: Intl.DateTimeFormat | null = null
-  try {
-    dateTimeFormat = new Intl.DateTimeFormat('en', options)
-  } catch (e) {
-    console.error('', '', 'Timezone is error!!!')
-  }
-  return dateTimeFormat
-}
-
-export const dateTimeFormat = buildDateTimeFormat()
-
-
-export function makeFormatDate(timespan: string) {
-  function doFormatDate(timestamp: number, format: string, type: kc.FormatDateType) {
-    switch (timespan) {
-      case 'second': {
-        if (type === FormatDateType.XAxis) {
-          return formatDate(dateTimeFormat!, timestamp, 'HH:mm:ss')
-        }
-        return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM-DD HH:mm:ss')
-      }
-      case 'minute': {
-        if (type === FormatDateType.XAxis) {
-          return formatDate(dateTimeFormat!, timestamp, 'HH:mm')
-        }
-        return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM-DD HH:mm')
-      }
-      case 'hour': {
-        if (type === FormatDateType.XAxis) {
-          return formatDate(dateTimeFormat!, timestamp, 'MM-DD HH:mm')
-        }
-        return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM-DD HH:mm')
-      }
-      case 'day':
-      case 'week':
-        return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM-DD')
-      case 'month': {
-        if (type === FormatDateType.XAxis) {
-          return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM')
-        }
-        return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM-DD')
-      }
-      case 'year': {
-        if (type === FormatDateType.XAxis) {
-          return formatDate(dateTimeFormat!, timestamp, 'YYYY')
-        }
-        return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM-DD')
-      }
-    }
-    return formatDate(dateTimeFormat!, timestamp, 'YYYY-MM-DD HH:mm')
-  }
-  return doFormatDate;
-}
-
-
-export async function setTimezone(timezone: string) {
-  if (timezone) {
-    if (timezone == 'Africa/Abidjan' || timezone.toLowerCase().indexOf('utc') >= 0) {
-      timezone = 'UTC'
-    }
-  }
-  dayjs.tz.setDefault(timezone)
-  cur_tz = timezone
-}
-
-export function translateTimezone (timezone: string): string {
-  return timezone_map[timezone] ?? timezone
+export function makeFormatDate(timespan: string, zone: string) {
+  const patterns: Record<string, [string, string]> = {
+    second: ['HH:mm:ss', 'YYYY-MM-DD HH:mm:ss'],
+    minute: ['HH:mm', 'YYYY-MM-DD HH:mm'],
+    hour: ['MM-DD HH:mm', 'YYYY-MM-DD HH:mm'],
+    day: ['YYYY-MM-DD', 'YYYY-MM-DD'],
+    week: ['YYYY-MM-DD', 'YYYY-MM-DD'],
+    month: ['YYYY-MM', 'YYYY-MM-DD'],
+    year: ['YYYY', 'YYYY-MM-DD'],
+  };
+  const [axis, detail] = patterns[timespan] ?? ['YYYY-MM-DD HH:mm', 'YYYY-MM-DD HH:mm'];
+  return (timestamp: number, _format: string, type: kc.FormatDateType) =>
+    formatInstant(timestamp, type === kc.FormatDateType.XAxis ? axis : detail, zone);
 }
 
 export function getTimezoneSelectOptions () {

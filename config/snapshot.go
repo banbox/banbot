@@ -31,6 +31,9 @@ func NewSnapshotWithDirs(cfg *Config, dataDir, strategyDir string, locations ...
 		return snapshot
 	}
 	snapshot.value = cloneSnapshotConfig(cfg)
+	if snapshot.location == nil {
+		snapshot.location, _ = cfg.ResolveDisplayLocation("")
+	}
 	return snapshot
 }
 

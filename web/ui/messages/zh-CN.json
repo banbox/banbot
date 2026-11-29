@@ -10,6 +10,8 @@
   "timeframe": "周期",
   "no_data": "数据为空",
   "indicator": "指标",
+  "browser_timezone": "浏览器本地时间",
+  "invalid_input_time": "请输入所选时区中有效且无歧义的时间。",
   "timezone": "时区",
   "theme": "主题",
   "theme_light": "亮色",

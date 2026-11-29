@@ -12,7 +12,7 @@
   import {modals} from '$lib/stores/modals';
   import { localizeHref, locales, getLocale } from "$lib/paraglide/runtime.js"
   import { goto } from '$app/navigation'
-  import { getTimezoneSelectOptions, setTimezone, curTZ } from '$lib/dateutil';
+  import TimezoneSelect from '$lib/TimezoneSelect.svelte';
   import { themeMode, setThemeMode, type ThemeMode } from '$lib/stores/theme';
 
   const themeOptions: { key: ThemeMode; text: () => string }[] = [
@@ -41,8 +41,6 @@
   let selectedLang = $state<string>(getLocale());
 
   // 时区相关状态
-  let timezoneOptions = getTimezoneSelectOptions();
-  let selectedTimezone = $state(curTZ().toLowerCase());
 
   onMount(() => {
     const tab = page.url.searchParams.get('tab');
@@ -208,11 +206,6 @@
     await goto(localizeHref(path, {locale: lang}));
   }
 
-  async function handleTimezoneChange(timezone: string) {
-    selectedTimezone = timezone;
-    await setTimezone(timezone);
-    alerts.success(m.save_success());
-  }
 </script>
 
 <div class="container mx-auto max-w-[1500px] px-4 py-6">
@@ -424,17 +417,7 @@
               </label>
             </div>
             <div class="flex-1">
-              <div class="grid grid-cols-4 gap-2">
-                {#each timezoneOptions as option}
-                  <label class="label cursor-pointer min-w-[200px] justify-start">
-                    <input type="radio" name="timezone" class="radio radio-primary"
-                      checked={selectedTimezone === option.key}
-                      onchange={() => handleTimezoneChange(option.key)}
-                    />
-                    <span class="label-text ml-2">{m[option.text]()}</span>
-                  </label>
-                {/each}
-              </div>
+              <TimezoneSelect onChange={() => alerts.success(m.save_success())}/>
             </div>
           </div>
         </div>

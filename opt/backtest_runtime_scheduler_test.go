@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -83,5 +84,24 @@ func TestBackTestDoesNotOwnSuppliedRuntimeScheduler(t *testing.T) {
 	backtest.stopRunScheduler()
 	if got := scheduler.stopCalls.Load(); got != 0 {
 		t.Fatalf("supplied runtime scheduler was stopped by backtest: %d", got)
+	}
+}
+
+func TestBacktestPairRefreshUsesUTCSchedule(t *testing.T) {
+	loc := time.FixedZone("display", -8*60*60)
+	start := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	trader := newBacktestTraderForTest(t, biz.RuntimeDeps{
+		Config: config.NewSnapshotWithDirs(&config.Config{
+			TimeRange: &config.TimeTuple{StartMS: start.UnixMilli(), EndMS: start.Add(48 * time.Hour).UnixMilli()},
+			PairMgr:   &config.PairMgrConfig{Cron: "0 0 6 * * *"},
+		}, t.TempDir(), "", loc),
+	})
+	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
+	if err := backtest.initRefreshCron(); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2024, 1, 2, 6, 0, 0, 0, time.UTC)
+	if got := time.UnixMilli(backtest.nextRefresh); !got.Equal(want) {
+		t.Fatalf("next pair refresh = %v, want %v", got, want)
 	}
 }

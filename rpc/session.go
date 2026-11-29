@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"time"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -21,6 +22,7 @@ type Session struct {
 	dataDir  string
 	messages map[string]string
 	config   *config.Config
+	location *time.Location
 	accounts map[string]*config.AccountConfig
 	mu       sync.RWMutex
 	channels []IWebHook
@@ -40,12 +42,20 @@ func NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountCo
 	}
 	session := &Session{config: cfg, accounts: maps.Clone(accounts), stopDone: make(chan struct{})}
 	if snapshot != nil {
+		session.location = snapshot.Location()
 		session.dataDir = snapshot.DataDir
 		if contents, err := config.ReadLangFileFrom(session.dataDir, cfg.ShowLangCode, "messages.json"); err == nil {
 			_ = json.Unmarshal([]byte(contents), &session.messages)
 		}
 	}
 	return session
+}
+
+func (s *Session) displayLocation() *time.Location {
+	if s != nil && s.location != nil {
+		return s.location
+	}
+	return btime.DisplayLocation()
 }
 
 func (s *Session) Start() *errs.Error {

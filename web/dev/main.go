@@ -78,7 +78,7 @@ func newCommand(factory ServerFactory) *cobra.Command {
 	command.Flags().IntVar(&ag.Port, "port", 8000, "port to listen on")
 	command.Flags().StringVar(&ag.Host, "host", defHost, "host IP to bind")
 	command.Flags().StringVar(&ag.LogLevel, "level", "info", "logging level")
-	command.Flags().StringVar(&ag.TimeZone, "tz", "", "timezone")
+	command.Flags().StringVar(&ag.TimeZone, "tz", "", "IANA display timezone; defaults to the host timezone")
 	command.Flags().StringVar(&ag.DataDir, "datadir", "", "path to the data directory")
 	command.Flags().StringVar(&ag.Password, "password", "", "password required to access the Web UI")
 	command.Flags().StringVar(&ag.ConfigData, "config-data", "", "inline YAML config")

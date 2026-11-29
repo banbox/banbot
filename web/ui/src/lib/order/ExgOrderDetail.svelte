@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStrTZ } from '$lib/dateutil';
   import * as m from '$lib/paraglide/messages';
   import type { BanExgOrder, BanTrade } from '$lib/order/types';
@@ -117,12 +118,12 @@
 
             <div class="space-y-0.5">
               <div class="text-xs text-base-content/70">{m.create_time()}</div>
-              <div class="font-mono text-[10px]">{fmtDateStrTZ(currentOrder.timestamp)}</div>
+              <div class="font-mono text-[10px]">{fmtDateStrTZ(currentOrder.timestamp, undefined, $displayTimezone)}</div>
             </div>
             
             <div class="space-y-0.5">
               <div class="text-xs text-base-content/70">{m.last_update()}</div>
-              <div class="font-mono text-[10px]">{fmtDateStrTZ(currentOrder.lastUpdateTimestamp)}</div>
+              <div class="font-mono text-[10px]">{fmtDateStrTZ(currentOrder.lastUpdateTimestamp, undefined, $displayTimezone)}</div>
             </div>
           </div>
         </div>
@@ -332,7 +333,7 @@
             {#each currentOrder.trades as trade}
             <tr>
               <td class="font-mono text-xs">{trade.id}</td>
-              <td class="font-mono text-xs">{fmtDateStrTZ(trade.timestamp, 'MM-DD HH:mm:ss')}</td>
+              <td class="font-mono text-xs">{fmtDateStrTZ(trade.timestamp, 'MM-DD HH:mm:ss', $displayTimezone)}</td>
               <td class="font-mono text-xs">{trade.price?.toFixed(7) ?? '-'}</td>
               <td class="font-mono text-xs">{trade.amount?.toFixed(5) ?? '-'}</td>
               <td class="font-mono text-xs">{trade.cost?.toFixed(5) ?? '-'}</td>

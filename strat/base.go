@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/banbox/banbot/com"
 
@@ -155,11 +156,16 @@ func (s *StratJob) currentPrice(side string) float64 {
 
 func (s *TradeStrat) WriteOutput(line string, date bool) {
 	if date {
-		nowMS := btime.TimeMS()
+		var nowMS int64
+		var location *time.Location
 		if s != nil && s.runtimeClock != nil {
 			nowMS = s.runtimeClock.TimeMS()
+			location = s.runtimeClock.DisplayLocation()
+		} else {
+			nowMS = btime.TimeMS()
+			location = btime.DisplayLocation()
 		}
-		prefix := btime.ToDateStr(nowMS, core.DefaultDateFmt)
+		prefix := btime.MSToTime(nowMS).In(location).Format(core.DefaultDateFmt)
 		line = prefix + " " + line
 	}
 	if state := s.outputStateOwner(); state != nil {

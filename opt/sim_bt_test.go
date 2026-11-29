@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
@@ -45,7 +46,7 @@ func TestSaveOrdersUsesReportLocation(t *testing.T) {
 	path := t.TempDir() + "/orders"
 	deps := &ReportDeps{Config: config.NewSnapshotWithDirs(&config.Config{
 		Exchange: &config.ExchangeConfig{Name: "china"},
-	}, t.TempDir(), "")}
+	}, t.TempDir(), "", time.FixedZone("display", 8*60*60))}
 	if err := saveOrders([]*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+1000, "zone", 1),
 	}, path, deps); err != nil {

@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi } from '$lib/netio';
   import Modal from '$lib/kline/Modal.svelte';
-  import {curTZ, fmtDateStrTZ} from '$lib/dateutil';
+  import {fmtDateStrTZ} from '$lib/dateutil';
 
   interface StgyVer {
     name: string;
@@ -140,7 +141,7 @@
             <th class="bg-base-200/30 font-medium text-sm">{m.timeframe()}</th>
             <th class="bg-base-200/30 font-medium text-sm text-right">{m.price()}</th>
             <th class="bg-base-200/30 font-medium text-sm text-right">{m.order_num()}</th>
-            <th class="bg-base-200/30 font-medium text-sm text-right">{m.recent_time()}({curTZ()})</th>
+            <th class="bg-base-200/30 font-medium text-sm text-right">{m.recent_time()}({$displayTimezone})</th>
             {#if selectedStrategy !== 'all'}
               <th class="bg-base-200/30 font-medium text-sm">{m.settings()}</th>
               <th class="bg-base-200/30 font-medium text-sm">{m.actions()}</th>
@@ -156,7 +157,7 @@
               <td class="text-sm">{item.tf || item.tfs}</td>
               <td class="text-sm font-mono text-right">{item.price}</td>
               <td class="text-sm font-mono text-right">{item.odNum || item.totalOdNum}</td>
-              <td class="text-sm font-mono text-right">{fmtDateStrTZ(item.lastBarMS)}</td>
+              <td class="text-sm font-mono text-right">{fmtDateStrTZ(item.lastBarMS, undefined, $displayTimezone)}</td>
               {#if selectedStrategy !== 'all'}
                 <td class="text-sm text-base-content/70">{showJobArgs(item)}</td>
                 <td>

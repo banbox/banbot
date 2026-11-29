@@ -256,14 +256,14 @@ func TestReportDatesUseSnapshotLocation(t *testing.T) {
 
 	snapshot := config.NewSnapshotWithDirs(&config.Config{
 		Exchange: &config.ExchangeConfig{Name: "china"},
-	}, t.TempDir(), "")
+	}, t.TempDir(), "", time.FixedZone("run", 8*60*60))
 	deps := &ReportDeps{Config: snapshot}
 	stamp := int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	want := btime.MSToTime(stamp).In(snapshot.Location()).Format("2006-01-02 15:04:05")
-	if got := deps.dateStrLoc(stamp, ""); got != want {
+	if got := deps.dateStr(stamp, ""); got != want {
 		t.Fatalf("runtime report date = %q, want snapshot location %q", got, want)
 	}
-	if got := deps.dateStrLoc(stamp, ""); got == btime.ToDateStrLoc(stamp, "") {
-		t.Fatalf("runtime report date unexpectedly used legacy location: %q", got)
+	if got := legacyReportDeps().dateStr(stamp, ""); got != "2023-12-31 16:30:00" {
+		t.Fatalf("legacy report date = %q, want 2023-12-31 16:30:00", got)
 	}
 }

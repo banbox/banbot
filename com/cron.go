@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/bntp"
 	"github.com/banbox/cron/v3"
 )
@@ -37,7 +36,7 @@ func newScheduler(location *time.Location, lang string) *cron.Cron {
 // runtimes should use NewSchedulerWithConfig.
 func NewScheduler(locations ...*time.Location) Scheduler {
 	if len(locations) == 0 {
-		return newScheduler(btime.LocShow, bntp.LangCode)
+		return newScheduler(time.UTC, bntp.LangCode)
 	}
 	return NewSchedulerWithConfig(locations[0], "")
 }
@@ -51,7 +50,7 @@ func NewSchedulerWithConfig(location *time.Location, lang string) Scheduler {
 
 func Cron() *cron.Cron {
 	cronOnce.Do(func() {
-		cronObj = newScheduler(btime.LocShow, bntp.LangCode)
+		cronObj = newScheduler(time.UTC, bntp.LangCode)
 	})
 	return cronObj
 }

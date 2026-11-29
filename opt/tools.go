@@ -129,7 +129,7 @@ func ReadBacktestOrderSID(path string) (int32, *errs.Error) {
 // CompareExgBTOrdersWithRuntimeDeps compares downloaded exchange orders with
 // a backtest using only one explicit runtime and its resolved identity.
 func CompareExgBTOrdersWithRuntimeDeps(options CompareOrdersOptions, deps CompareOrdersDeps) error {
-	deps.dateLoc = NewReportDeps(deps.Runtime).dateStrLoc
+	deps.dateLoc = NewReportDeps(deps.Runtime).dateStr
 	return compareExgBTOrders(options, deps)
 }
 

@@ -179,6 +179,6 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	orm.PrintVerifyResults(results)
+	orm.PrintVerifyResultsWithLocation(results, snapshot.Location())
 	return nil
 }

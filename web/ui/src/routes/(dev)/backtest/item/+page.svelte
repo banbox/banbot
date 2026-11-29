@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
   import { getApi } from '$lib/netio';
@@ -20,7 +21,7 @@
   import { persisted } from 'svelte-persisted-store';
   import { makePeriod } from '$lib/kline/coms';
   import { derived as storeDerived } from 'svelte/store';
-  import { fmtDateStr, fmtDuration, curTZ } from '$lib/dateutil';
+  import { fmtDateStr, fmtDuration, parseInputTime, formatLogTimes } from '$lib/dateutil';
   import type { OverlayCreate } from 'klinecharts';
   import type { TradeInfo } from '$lib/kline/types';
   import { pagination, orderCard } from '$lib/Snippets.svelte';
@@ -135,6 +136,12 @@
   }
 
   async function loadOrders() {
+    const start = startMS || parseInputTime(startDate);
+    const end = endMS || parseInputTime(endDate ? endDate + 'T23:59:59.999' : '');
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      alerts.error(m.invalid_input_time());
+      return;
+    }
     const params: any = {
       task_id: id,
       page: currentPage,
@@ -143,8 +150,8 @@
       strategy,
       enter_tag: enterTag,
       exit_tag: exitTag,
-      start_ms: startMS || (startDate ? new Date(startDate).getTime() : 0),
-      end_ms: endMS || (endDate ? new Date(endDate + ' 23:59:59').getTime() : 0)
+      start_ms: start,
+      end_ms: end
     };
     
     // 添加排序参数
@@ -260,8 +267,8 @@
     kcSave.update(c => {
       c.symbol = { market: exs.market, exchange: exs.exchange, ticker: order.symbol, name: order.symbol, shortName: order.symbol };
       c.period = period;
-      c.dateStart = fmtDateStr(showStartMS, 'YYYYMMDD');
-      c.dateEnd = fmtDateStr(showEndMS + dayMs, 'YYYYMMDD');
+      c.dateStart = fmtDateStr(showStartMS, 'YYYYMMDD', $displayTimezone);
+      c.dateEnd = fmtDateStr(showEndMS + dayMs, 'YYYYMMDD', $displayTimezone);
       return c;
     });
     kcCtx.update(c => {
@@ -305,7 +312,7 @@
       const inText = `${inAction} ${td.enter_tag} ${td.leverage}x
 ${td.strategy}
 ${m.order()}: ${td.enter?.order_id}
-${m.entry()}: ${fmtDateStr(enterMS)}
+${m.entry()}: ${fmtDateStr(enterMS, undefined, $displayTimezone)}
 ${m.price()}: ${td.enter?.average?.toFixed(5)}
 ${m.amount()}: ${td.enter?.amount.toFixed(6)}
 ${m.cost()}: ${td.quote_cost?.toFixed(2)}`;
@@ -320,7 +327,7 @@ ${m.cost()}: ${td.quote_cost?.toFixed(2)}`;
         const outText = `${outAction} ${td.exit_tag} ${td.leverage}x
 ${td.strategy}
 ${m.order()}: ${td.exit?.order_id}
-${m.exit()}: ${fmtDateStr(exitMS)}
+${m.exit()}: ${fmtDateStr(exitMS, undefined, $displayTimezone)}
 ${m.price()}: ${td.exit?.average?.toFixed(5)}
 ${m.amount()}: ${td.exit?.amount?.toFixed(6)}
 ${m.profit()}: ${(td.profit_rate * 100).toFixed(1)}% ${td.profit.toFixed(5)}
@@ -511,8 +518,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
       [
         { label: m.strategy(), value: task?.strats || '-' },
         { label: m.time_period(), value: task?.periods || '-' },
-        { label: m.start_time(), value: fmtDateStr(detail.startMS), value_tip: curTZ() },
-        { label: m.end_time(), value: fmtDateStr(detail.endMS), value_tip: curTZ() },
+        { label: m.start_time(), value: fmtDateStr(detail.startMS, undefined, $displayTimezone), value_tip: $displayTimezone },
+        { label: m.end_time(), value: fmtDateStr(detail.endMS, undefined, $displayTimezone), value_tip: $displayTimezone },
       ],[
         { label: m.total_invest(), value: task?.walletAmount ? formatNumber(task.walletAmount) : formatNumber(detail.totalInvest) },
         { label: m.final_balance(), value: formatNumber(detail.finBalance) },
@@ -971,7 +978,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                     {m.leverage()} <span class="text-xs opacity-60">{getSortIcon('leverage')}</span>
                   </th>
                   <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('enter_at')}>
-                    {m.enter_at()}({curTZ()}) <span class="text-xs opacity-60">{getSortIcon('enter_at')}</span>
+                    {m.enter_at()}({$displayTimezone}) <span class="text-xs opacity-60">{getSortIcon('enter_at')}</span>
                   </th>
                   <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('enter_tag')}>
                     {m.enter_tag()} <span class="text-xs opacity-60">{getSortIcon('enter_tag')}</span>
@@ -983,7 +990,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                     {m.enter_amount()} <span class="text-xs opacity-60">{getSortIcon('enter_amount')}</span>
                   </th>
                   <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('exit_at')}>
-                    {m.exit_at()}({curTZ()}) <span class="text-xs opacity-60">{getSortIcon('exit_at')}</span>
+                    {m.exit_at()}({$displayTimezone}) <span class="text-xs opacity-60">{getSortIcon('exit_at')}</span>
                   </th>
                   <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('exit_tag')}>
                     {m.exit_tag()} <span class="text-xs opacity-60">{getSortIcon('exit_tag')}</span>
@@ -1005,11 +1012,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                     <td>{order.symbol}</td>
                     <td>{order.short ? m.short() : m.long()}</td>
                     <td>{order.leverage}x</td>
-                    <td>{fmtDateStr(order.enter_at)}</td>
+                    <td>{fmtDateStr(order.enter_at, undefined, $displayTimezone)}</td>
                     <td>{order.enter_tag}</td>
                     <td>{fmtNumber(order.enter?.average||order.enter?.price || 0)}</td>
                     <td>{fmtNumber(order.enter?.filled ||order.enter?.amount || 0)}</td>
-                    <td>{fmtDateStr(order.exit_at)}</td>
+                    <td>{fmtDateStr(order.exit_at, undefined, $displayTimezone)}</td>
                     <td>{order.exit_tag}</td>
                     <td>{fmtNumber(order.exit?.average||order.exit?.price || 0)}</td>
                     <td>{fmtNumber(order.exit?.filled ||order.exit?.amount || 0)}</td>
@@ -1043,7 +1050,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                 order,
                 clickOrder === order.id,
                 () => onOrderAnalysis(order),
-                () => onOrderDetail(order)
+                () => onOrderDetail(order),
+                $displayTimezone
               )}
             {/each}
             <!-- 添加占位元素 -->
@@ -1060,7 +1068,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
           <div class="bg-base-200 rounded-box p-4 font-mono text-sm whitespace-pre-wrap flex-1 overflow-y-auto">
             <a class="link link-primary link-hover" onclick={() => loadLogs(false)}>{loadingLogs ? m.loading() : m.load_more()}</a>
             <br/>
-            {logs}
+            {formatLogTimes(logs, $displayTimezone)}
             {#if task?.status == 2}
               <a class="link link-primary link-hover" onclick={() => loadLogs(true)}>{loadingLogs ? m.refreshing() : m.refresh()}</a>
             {/if}

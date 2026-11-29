@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import { getApi, postApi } from '$lib/netio';
   import {alerts} from '$lib/stores/alerts';
@@ -20,12 +21,12 @@
   let tasks = $state<BtTask[]>([]);
   let strats = $state<StrVal[]>([]);
   let periods = $state<string[]>([]);
-  let ranges = $state<{label: string, value: number}[]>([]);
+  let ranges = $state<string[]>([]);
   let hoveredCard = $state<number|null>(null);
 
   let selectedStrat = $state('');
   let selectedPeriod = $state('');
-  let selectedRange = $state<{label: string, value: number}|null>(null);
+  let selectedRange = $state<string | null>(null);
   let hasPrev = $state(false);
   let hasNext = $state(true);
   let loading = $state(false);
@@ -282,9 +283,9 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
       </select>
 
       <select class="select" bind:value={selectedRange}>
-        <option value={null}>{m.all_ranges()}</option>
+        <option value={null}>{m.all_ranges()} (UTC)</option>
         {#each ranges as range}
-          <option value={range}>{range}</option>
+          <option value={range}>{range} (UTC)</option>
         {/each}
       </select>
 
@@ -380,7 +381,7 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
           {/if}
           <div class="flex justify-between items-center mb-5">
             <div class="text-sm opacity-60">
-              {fmtDateStr(task.startAt, 'YYYYMMDD')} - {fmtDateStr(task.stopAt, 'YYYYMMDD')}
+              {fmtDateStr(task.startAt, 'YYYYMMDD', $displayTimezone)} - {fmtDateStr(task.stopAt, 'YYYYMMDD', $displayTimezone)}
             </div>
             <div class="text-sm opacity-60">{showPairs(task.pairs)}</div>
             {#if task.status === 3}
@@ -424,7 +425,7 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
           </div>
 
           <div class="flex justify-between items-center text-xs opacity-60 pt-3 border-t border-base-200">
-            <div class="min-w-[150px]">{fmtDateStr(task.createAt, 'YYYY-MM-DD HH:mm:ss')}</div>
+            <div class="min-w-[150px]">{fmtDateStr(task.createAt, 'YYYY-MM-DD HH:mm:ss', $displayTimezone)}</div>
             <div class="truncate hover:cursor-pointer"
                  title={task.note || ''} onclick={(e) => openNoteDialog(e, task)}>
               {task.note || m.edit_note()}

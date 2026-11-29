@@ -7,9 +7,57 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
+
+func TestRunSpecDisplayTimezoneAndCLIRange(t *testing.T) {
+	args := &CmdArgs{
+		NoDefault:  true,
+		DataDir:    t.TempDir(),
+		ConfigData: "display_timezone: Asia/Tokyo\ntime_start: '20260308'\ntime_end: '20260309'\n",
+	}
+	spec, err := LoadRunSpec(args, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := spec.location.String(); got != "Asia/Tokyo" {
+		t.Fatalf("YAML timezone = %s", got)
+	}
+	if got := time.UnixMilli(spec.value.Root.TimeRange.StartMS).UTC().Format(time.RFC3339); got != "2026-03-08T00:00:00Z" {
+		t.Fatalf("YAML range start = %s", got)
+	}
+
+	args.TimeZone = "America/New_York"
+	args.TimeRange = "20260308-20260309"
+	spec, err = LoadRunSpec(args, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := spec.location.String(); got != args.TimeZone {
+		t.Fatalf("CLI timezone = %s", got)
+	}
+	want := spec.value.Root.TimeRange
+	if start, end := time.UnixMilli(want.StartMS).UTC().Format(time.RFC3339), time.UnixMilli(want.EndMS).UTC().Format(time.RFC3339); start != "2026-03-08T05:00:00Z" || end != "2026-03-09T04:00:00Z" {
+		t.Fatalf("CLI range = %s..%s", start, end)
+	}
+	raw, yamlErr := spec.EffectiveYAML(false)
+	if yamlErr != nil {
+		t.Fatal(yamlErr)
+	}
+	reloaded, err := LoadRunSpec(&CmdArgs{NoDefault: true, ConfigData: string(raw)}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.value.Root.TimeRange; *got != *want || reloaded.location.String() != args.TimeZone {
+		t.Fatalf("reloaded range = %+v, location = %s", got, reloaded.location)
+	}
+	args.TimeZone = "Invalid/Timezone"
+	if _, err := LoadRunSpec(args, false); err == nil {
+		t.Fatal("accepted an invalid timezone")
+	}
+}
 
 func TestRunSpecOriginsPathsAndWholePolicyReplacement(t *testing.T) {
 	base := migrationFixture(t, "base.yml", "config_version: 2\ntime_start: '20240101'\ntime_end: '20240201'\nexecution: {store: 'base/store', margin_rate: '0.1'}\nrun_policy: [{name: Old, custom: {flag: false}}]\n")

@@ -102,7 +102,7 @@ func TestInitExgAccsSelectsCanonicalBacktestAccount(t *testing.T) {
 	core.EnvReal = false
 
 	explicit := &AccountConfig{StakeRate: 2}
-	if err := initExgAccs(&CmdArgs{}, map[string]*AccountConfig{
+	if err := initExgAccs(map[string]*AccountConfig{
 		"zeta": {}, "default": explicit, "alpha": {},
 	}); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestInitExgAccsSelectsCanonicalBacktestAccount(t *testing.T) {
 	}
 
 	alpha := &AccountConfig{StakeRate: 3}
-	if err := initExgAccs(&CmdArgs{}, map[string]*AccountConfig{
+	if err := initExgAccs(map[string]*AccountConfig{
 		"zeta": {}, "alpha": alpha,
 	}); err != nil {
 		t.Fatal(err)

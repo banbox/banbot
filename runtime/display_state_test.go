@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/utils"
@@ -43,7 +44,7 @@ func TestRuntimeDisplayLocationUsesSnapshotDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rt.Config.Location() != time.UTC {
+	if rt.Config.Location() != btime.HostLocation() {
 		t.Fatalf("default display location = %v", rt.Config.Location())
 	}
 }

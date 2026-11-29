@@ -45,7 +45,7 @@ func NewExcNotifyWithSession(session *Session) *ExcNotify {
 	if session == nil {
 		return NewExcNotify()
 	}
-	return newExcNotifyWithSender(session.SendMsg)
+	return NewExcNotifyWithSender(session.SendMsg, session.displayLocation())
 }
 
 func newExcNotifyWithSender(sender func(map[string]interface{})) *ExcNotify {
@@ -78,6 +78,7 @@ type scopedExceptionEntry struct {
 
 type ExcEncoder struct {
 	*log.TextEncoder
+	location *time.Location
 }
 
 func (h *ExcNotify) With(fields []zapcore.Field) zapcore.Core {
@@ -202,7 +203,11 @@ func (s *scopedExceptionState) flush(key string) {
 
 func (e *ExcEncoder) EncodeEntry(ent zapcore.Entry, fields []zapcore.Field) (*buffer.Buffer, error) {
 	final := e.Clone()
-	final.AppendString(ent.Time.Format("2006/01/02 15:04"))
+	location := e.location
+	if location == nil {
+		location = btime.DisplayLocation()
+	}
+	final.AppendString(ent.Time.In(location).Format("2006/01/02 15:04"))
 	final.Buf.AppendByte(' ')
 	final.AppendString(ent.Message)
 	if e.Buf.Len() > 0 {
@@ -219,6 +224,7 @@ func (e *ExcEncoder) Clone() *ExcEncoder {
 	encoder := e.TextEncoder.Clone()
 	return &ExcEncoder{
 		TextEncoder: encoder.(*log.TextEncoder),
+		location:    e.location,
 	}
 }
 

@@ -9,7 +9,7 @@
   import figures from './figures';
   import indicators from './indicators';
   import MyDatafeed from './mydatafeed';
-  import {adjustFromTo, fmtDateStr, getUTCStamp, makeFormatDate, setTimezone, TFToSecs, toUTCStamp} from '../dateutil';
+  import {adjustFromTo, fmtDateStr, getUTCStamp, makeFormatDate, TFToSecs, parseInputTime} from '../dateutil';
   import type {BarArr, Period, SymbolInfo} from './types';
   import DrawBar from './DrawBar.svelte';
   import {getApi} from '../netio';
@@ -23,7 +23,8 @@
   import MenuBar from './MenuBar.svelte';
   import _ from 'lodash';
 
-  setTimezone('UTC')
+  import { displayTimezone } from '$lib/stores/timezone';
+  import * as m from '$lib/paraglide/messages';
 
   const datafeed = new MyDatafeed()
   overlays.forEach(o => kc.registerOverlay(o))
@@ -94,8 +95,9 @@
 
   onMount(async () => {
     chart.set(kc.init(chartRef, {
+      timezone: $displayTimezone,
       customApi: {
-        formatDate: makeFormatDate($save.period.timespan)
+        formatDate: makeFormatDate($save.period.timespan, $displayTimezone)
       }
     }))
     window.addEventListener('resize', () => {
@@ -211,17 +213,17 @@
   }
 
   async function customLoadKline(){
-    const start_ms = toUTCStamp($save.dateStart)
-    let stop_ms = toUTCStamp($save.dateEnd)
-    if(!start_ms || !stop_ms){
-      alerts.error('invalid time, please use: 202301011200')
+    const start_ms = parseInputTime($save.dateStart)
+    let stop_ms = parseInputTime($save.dateEnd)
+    if(!start_ms || !stop_ms || start_ms >= stop_ms){
+      alerts.error(m.invalid_input_time())
       return;
     }
     const tf_msecs = TFToSecs($save.period.timeframe) * 1000
     const totalNum = (stop_ms - start_ms) / tf_msecs;
     if(totalNum > maxBarNum){
       stop_ms = start_ms + tf_msecs * maxBarNum;
-      const stop_str = fmtDateStr(stop_ms)
+      const stop_str = fmtDateStr(stop_ms, undefined, $displayTimezone)
       alerts.warning(`too long:${totalNum}, cut ${maxBarNum} to ${stop_str}`)
     }
     await loadKlineRange($save.symbol, $save.period, start_ms, stop_ms, false)
@@ -244,10 +246,7 @@
 
   // 监听周期变化
   const period = derived(save, ($save) => $save.period.timeframe);
-  period.subscribe((new_tf) => {
-    $chart?.setCustomApi({
-      formatDate: makeFormatDate($save.period.timespan)
-    })
+  period.subscribe(() => {
     if ($ctx.loadingKLine) return
     if(customLoad){
       fireLoadBump();
@@ -286,12 +285,12 @@
     $chart?.setStyles(styles)
   })
   
-  // 监听时区变化
-  const timezone = derived(save, ($save) => $save.timezone);
-  timezone.subscribe((new_val) => {
-    $chart?.setTimezone(new_val)
-    setTimezone(new_val)
-  })
+  const timespan = derived(save, ($save) => $save.period.timespan);
+  $effect(() => {
+    if (!$chart) return;
+    $chart.setCustomApi({ formatDate: makeFormatDate($timespan, $displayTimezone) });
+    $chart.setTimezone($displayTimezone);
+  });
 
   // 监听数据加载动作
   const fireOhlcv = derived(ctx, ($ctx) => $ctx.fireOhlcv);

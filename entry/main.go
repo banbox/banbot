@@ -248,6 +248,7 @@ func bindCommonFlags(args *config.CmdArgs, options *runtimeCommandFlags, flags *
 	flags.StringVar(&args.ConfigData, "config-data", "", "inline YAML config")
 	flags.StringVar(&args.Logfile, "logfile", "", "log file path")
 	flags.StringVar(&args.LogLevel, "level", "info", "logging level")
+	bindTimeZone(args, flags)
 	flags.IntVar(&args.MaxPoolSize, "max-pool-size", 0, "maximum database pool size")
 	if allowDeadlock {
 		flags.BoolVar(&args.DeadLock, "dlock", false, "enable deadlock detection")

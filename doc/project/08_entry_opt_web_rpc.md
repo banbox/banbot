@@ -184,6 +184,8 @@
 
 开发 Web 的任务、构建、数据工具和 WebSocket 日志统一写入该实例的 logger。WebUI 的日志面板读取同一实例的日志文件。
 
+开发 Web 和实盘面板共用浏览器时区偏好，缺省取浏览器所在设备的时区。K 线和时序页面把本地输入转换成 Unix 毫秒后提交，图表用同一时区格式化时间轴和提示。Web 回测表单生成绝对时间边界，服务端按 UTC 时刻查询。运行命令的日志时间含数值偏移，Web 日志面板可按浏览器偏好换算带偏移的时间。
+
 1. 前端 `POST run_backtest` → 任务写入 `ormu`（`ormu.Task`，含 `Args`）。
 2. `startBtTaskScheduler`（`dev/common.go:342`）→ `executeBtTask`（:87）启动子进程 `os.Executable() backtest <task.Args>`（:104），环境变量 `BanDataDir`、`BanStratDir`。
 3. `runBtCommand` 解析 `uiPrg` 进度；结束后 `updateBtTaskResult` 与 `collectBtResults`（:393）读取 `report` 目录（统一因子报告通过 `collectUnifiedBtTask`）。
@@ -193,12 +195,14 @@
 2. 登录：`postLogin`（`auth.go:187`）比较用户名与明文密码，检查 `AllowIPs`，签发 HS256 token（默认 168 小时）。
 3. execution 机器人（时序、因子、混合）只在恰有一个账户时启动本 API（`accountDashboardConfig`）；鉴权头为 `X-Authorization: Bearer <token>`，并需 `X-Account`。
 4. 账户范围：`wrapAccount`（`biz.go:239`）读取 `X-Account` 头，并与 JWT 中的 `AccRoles` 比对。
+5. `/api/bot/performance` 接收 Unix 毫秒的 `start` 和 `stop`，兼容旧版的 Unix 秒参数。日、周、月分组使用查询的 `timezone`，缺省跟随服务端设置。周从当地日期的周一开始。
 
 ### 4.8 通知
 1. 业务调用 `rpc.SendMsg`（`notify.go:217`）：若未就绪则 `InitRPC`；用 `webhook[msgType]` 模板渲染 payload（`FormatWithMap`），写入 `msg["name"]`。
 2. 每个渠道的 `WebHook.SendMsg`（`webhook.go:236`）按过滤条件入队；`doSend`（:357）按 `min_intv_secs`/`retry_delay` 节流，失败消息保留重试。
 3. Telegram 有两种模式：仪表盘模式（`initDashBot`，`telegram.go:215`，通过 banconn 中转 `telegram_cmd`）与自建 bot 模式（`initCustomTgBot`，`:389`）。
 4. 异常日志：`ExcNotify`（`exc_notify.go`）作为 zap core 挂接，按 key 聚合后延迟发送（`sendExcAfter`）。
+5. Telegram 和异常通知的时间使用通知会话的展示时区。回测文字报告和订单导出使用运行时展示时区，供资产合并读取的无偏移图表标签按 UTC 编码。
 
 ### 4.9 前端静态资源
 `ServeStaticAt`（`web/ui/run.go:29`）：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion` 不一致时，调用 `downNewUI`（:58）下载 `releases/download/{UIVersion}/dist.zip`（简体中文环境优先 Gitee），解压到 `uidist`。

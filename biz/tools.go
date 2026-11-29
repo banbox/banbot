@@ -1071,6 +1071,7 @@ type ExgOrderSet struct {
 	path     string
 	exchange banexg.BanExchange
 	logger   *zap.Logger
+	location *time.Location
 }
 
 // GetExgOrderSet preserves the public serial tool facade. Isolated callers
@@ -1170,6 +1171,7 @@ func NewExgOrderSetWithRuntimeDeps(deps RuntimeDeps, account, exgName, market st
 	// Gob contains historical fields, but never gets authority to replace the
 	// runtime-bound exchange or the cache path selected from current secrets.
 	result.Account, result.Name, result.Market, result.path, result.exchange, result.logger = account, exgName, market, path, deps.Exchange, deps.Core.Log()
+	result.location = deps.Config.Location()
 	if result.Data == nil {
 		result.Data = make(map[string]*PairOrders)
 	}
@@ -1276,8 +1278,12 @@ func (s *ExgOrderSet) Download(startMS, endMS int64, pairs []string, force bool)
 				offsetMS = newOrders[len(newOrders)-1].Timestamp + 1
 				needSave = true
 
-				startStr := btime.ToDateStr(start, "")
-				endStr := btime.ToDateStr(end, "")
+				location := s.location
+				if location == nil {
+					location = btime.DisplayLocation()
+				}
+				startStr := time.UnixMilli(start).In(location).Format(core.DefaultDateFmt)
+				endStr := time.UnixMilli(end).In(location).Format(core.DefaultDateFmt)
 				fields := []zap.Field{zap.String("pair", pair), zap.Bool("algo", isAlgo), zap.String("range", fmt.Sprintf("%s - %s", startStr, endStr)), zap.Int("num", len(newOrders))}
 				if s.logger != nil {
 					s.logger.Info("download orders", fields...)
@@ -1383,9 +1389,10 @@ func (s *ExgOrderSet) Get(startMS, endMS int64, pairs []string, botName string) 
 // 2. The interval between consecutive K-lines matches the timeframe
 // 3. Reports any missing K-lines
 type KlineConsistencyDeps struct {
-	Queries *orm.Queries
-	Symbols *orm.SymbolState
-	Logger  *zap.Logger
+	Queries  *orm.Queries
+	Symbols  *orm.SymbolState
+	Logger   *zap.Logger
+	Location *time.Location
 }
 
 var registerConsistencyGobTypes sync.Once
@@ -1402,6 +1409,12 @@ func TestKLineConsistencyWithRuntimeDeps(path string, deps KlineConsistencyDeps)
 	}
 	if deps.Logger == nil {
 		deps.Logger = zap.NewNop()
+	}
+	if deps.Location == nil {
+		deps.Location = btime.HostLocation()
+	}
+	formatTime := func(ms int64, layout string) string {
+		return time.UnixMilli(ms).In(deps.Location).Format(layout)
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -1481,7 +1494,7 @@ func TestKLineConsistencyWithRuntimeDeps(path string, deps KlineConsistencyDeps)
 					fields = append(fields, fmt.Sprintf("info: %f - %f", view.BuyVolume, ka.BuyVolume))
 				}
 				if len(fields) > 0 {
-					curDateStr := btime.ToDateStr(ka.Time, core.DefaultDateFmt)
+					curDateStr := formatTime(ka.Time, core.DefaultDateFmt)
 					fmt.Printf("%s[%d] kline diff %s: %s\n", key, ida, curDateStr, strings.Join(fields, ", "))
 				}
 				ida += 1
@@ -1508,8 +1521,8 @@ func TestKLineConsistencyWithRuntimeDeps(path string, deps KlineConsistencyDeps)
 				}
 				return res
 			}
-			endDateStr := btime.ToDateStr(endMS, core.DefaultDateFmt)
-			startDateStr := btime.ToDateStr(startMS, core.DefaultDateFmt)
+			endDateStr := formatTime(endMS, core.DefaultDateFmt)
+			startDateStr := formatTime(startMS, core.DefaultDateFmt)
 			liveLacks := checkLacks(arr)
 			localLacks := checkLacks(localBars)
 			fmt.Printf("%s %s - %s, live: %v, local: %v\n",
@@ -1536,14 +1549,14 @@ func TestKLineConsistencyWithRuntimeDeps(path string, deps KlineConsistencyDeps)
 				if err != nil {
 					return err
 				}
-				dateStr := btime.ToDateStr(row.Time, core.DefaultDateFmt)
+				dateStr := formatTime(row.Time, core.DefaultDateFmt)
 				deps.Logger.Info("bot start up", zap.String("date", dateStr))
 				gpKlines = make(map[string][]*banexg.Kline)
 				endMS = int64(0)
 				totalNum = 0
 				continue
 			} else if row.Type != orm.DumpKline {
-				dateStr := btime.ToDateStr(row.Time, core.DefaultDateFmt+".000")
+				dateStr := formatTime(row.Time, core.DefaultDateFmt+".000")
 				valStr := "nil"
 				if row.Val != nil {
 					valStr, err = utils2.MarshalString(row.Val)

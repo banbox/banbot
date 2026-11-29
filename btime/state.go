@@ -16,11 +16,19 @@ type ClockState struct {
 	locShow   *time.Location
 }
 
-func NewClockState(backtest bool, loc *time.Location) *ClockState {
-	if loc == nil {
-		loc = UTCLocale
+// NewClockState creates a UTC engine clock with a separate presentation location.
+func NewClockState(backtest bool, location *time.Location) *ClockState {
+	if location == nil {
+		location = HostLocation()
 	}
-	return &ClockState{backtest: backtest, locShow: loc}
+	return &ClockState{backtest: backtest, locShow: location}
+}
+
+func (c *ClockState) DisplayLocation() *time.Location {
+	if c != nil && c.locShow != nil {
+		return c.locShow
+	}
+	return HostLocation()
 }
 
 func (c *ClockState) SetTimeMS(timeMS int64) {
@@ -60,15 +68,8 @@ func (c *ClockState) Now() *time.Time {
 	if c != nil && c.backtest {
 		return MSToTime(c.TimeMS())
 	}
-	now := bntp.Now().In(c.location())
+	now := bntp.Now().UTC()
 	return &now
-}
-
-func (c *ClockState) location() *time.Location {
-	if c == nil || c.locShow == nil {
-		return UTCLocale
-	}
-	return c.locShow
 }
 
 // SetTimeMS updates the legacy compatibility clock without a torn write.

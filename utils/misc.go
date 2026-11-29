@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/cron/v3"
 	"github.com/felixge/fgprof"
@@ -559,7 +558,7 @@ func StartCpuProfileScoped(path string, port int) (func(), *errs.Error) {
 }
 
 func NewCronScheduler(exp string) (cron.Schedule, error) {
-	return NewCronSchedulerWithLocation(exp, btime.LocShow)
+	return NewCronSchedulerWithLocation(exp, time.UTC)
 }
 
 // NewCronSchedulerWithLocation parses a cron expression against an explicit

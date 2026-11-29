@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStrTZ } from '$lib/dateutil';
   import * as m from '$lib/paraglide/messages';
   import type { InOutOrder } from '$lib/order/types';
@@ -159,7 +160,7 @@
                 {currentOrder.enter?.price?.toFixed(7) ?? '-'}
               </span>
               <span class="text-xs text-base-content/60 text-[10px]">
-                {currentOrder.enter_at ? fmtDateStrTZ(currentOrder.enter_at) : '-'}
+                {currentOrder.enter_at ? fmtDateStrTZ(currentOrder.enter_at, undefined, $displayTimezone) : '-'}
               </span>
             </div>
             
@@ -170,7 +171,7 @@
                 {currentOrder.exit?.price?.toFixed(7) ?? '-'}
               </span>
               <span class="text-xs text-base-content/60 text-[10px]">
-                {currentOrder.exit_at ? fmtDateStrTZ(currentOrder.exit_at) : '-'}
+                {currentOrder.exit_at ? fmtDateStrTZ(currentOrder.exit_at, undefined, $displayTimezone) : '-'}
               </span>
             </div>
             
@@ -238,7 +239,7 @@
           <div>
             <h2 class="text-sm font-bold">{m.enter_order()}</h2>
             <div class="text-xs text-base-content/70">
-              {fmtDateStrTZ(currentOrder.enter_at)}
+              {fmtDateStrTZ(currentOrder.enter_at, undefined, $displayTimezone)}
             </div>
           </div>
         </div>
@@ -337,7 +338,7 @@
         <div class="md:col-span-3 space-y-0.5">
           <div class="text-xs text-base-content/70">{m.update_time()}</div>
           <div class="bg-base-200/30 p-1.5 rounded border border-base-300 text-xs font-mono">
-            {fmtDateStrTZ(currentOrder.enter?.update_at)}
+            {fmtDateStrTZ(currentOrder.enter?.update_at, undefined, $displayTimezone)}
           </div>
         </div>
         
@@ -389,7 +390,7 @@
           <div>
             <h2 class="text-sm font-bold">{m.exit_order()}</h2>
             <div class="text-xs text-base-content/70">
-              {fmtDateStrTZ(currentOrder.exit_at)}
+              {fmtDateStrTZ(currentOrder.exit_at, undefined, $displayTimezone)}
             </div>
           </div>
         </div>
@@ -476,7 +477,7 @@
         <div class="md:col-span-3 space-y-0.5">
           <div class="text-xs text-base-content/70">{m.update_time()}</div>
           <div class="bg-base-200/30 p-1.5 rounded border border-base-300 text-xs font-mono">
-            {fmtDateStrTZ(currentOrder.exit?.update_at)}
+            {fmtDateStrTZ(currentOrder.exit?.update_at, undefined, $displayTimezone)}
           </div>
         </div>
         

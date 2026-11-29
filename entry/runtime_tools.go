@@ -114,6 +114,6 @@ func runExplicitKlineConsistency(args *config.CmdArgs, dumpPath string) error {
 		return err
 	}
 	return biz.TestKLineConsistencyWithRuntimeDeps(snapshot.ParsePath(dumpPath), biz.KlineConsistencyDeps{
-		Queries: q, Symbols: rt.Symbols, Logger: rt.Core.Log(),
+		Queries: q, Symbols: rt.Symbols, Logger: rt.Core.Log(), Location: snapshot.Location(),
 	})
 }
