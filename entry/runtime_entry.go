@@ -51,7 +51,7 @@ func openExplicitEntrySession(args *config.CmdArgs, commands ...string) (*explic
 	if args == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
 	}
-	spec, err := config.LoadRunSpec(args, false)
+	spec, err := loadCommandRunSpec(args)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -388,7 +388,7 @@ func runExplicitBackTestContext(ctx context.Context, args *config.CmdArgs) *errs
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	spec, specErr := config.LoadRunSpec(args, false)
+	spec, specErr := loadCommandRunSpec(args)
 	if specErr != nil {
 		return specErr
 	}
@@ -531,7 +531,7 @@ func runExplicitTradeContext(ctx context.Context, args *config.CmdArgs, startup 
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	spec, err := config.LoadRunSpec(args, false)
+	spec, err := loadCommandRunSpec(args)
 	if err != nil {
 		return err
 	}

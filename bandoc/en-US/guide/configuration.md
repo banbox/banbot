@@ -41,7 +41,7 @@ An `@` / `$` prefix on configuration-file paths denotes the data directory; quot
 
 ## Display timezone
 
-The server uses the host's local timezone for logs, reports, and notifications by default. Set the top-level YAML option `display_timezone: Asia/Shanghai` or pass `--tz America/New_York` for one command. Use `UTC` to select UTC explicitly.
+The server uses the host's local timezone for logs, reports, and notifications by default. Set the top-level YAML option `display_timezone: Asia/Shanghai` or pass `--tz America/New_York` for one command. Use `UTC` to select UTC explicitly. This timezone also applies to Banexg and Banta diagnostics.
 
 The Web UI uses the browser's local timezone by default. Change it in Settings or on the K-line chart. The browser converts entered dates to instants before querying data. Command-line date range flags interpret times without an offset in the server's display timezone. YAML dates without an offset use UTC. Use RFC3339 with an offset to specify an exact instant.
 

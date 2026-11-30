@@ -7,9 +7,12 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	ta "github.com/banbox/banta"
 )
 
 func TestBackTestRuntimeErrorIsReturnedAfterLoop(t *testing.T) {
@@ -86,6 +89,42 @@ func TestBackTestLiteCanUseCompositionRootBatchState(t *testing.T) {
 	}
 }
 
+func TestHistoricalReferenceCutoffPreservesNextPrimaryBatchTimestamp(t *testing.T) {
+	const previousClose int64 = 60_000
+	const nextClose int64 = 120_000
+	const cutoff = nextClose - 1_000
+	state, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(state.Close)
+	state.SetRunMode(core.RunModeBackTest)
+	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{Core: state}, true, nil, nil, nil)
+	t.Cleanup(lite.dp.Terminate)
+	bt := &BackTest{BackTestLite: lite, hasMarketReferences: true, historicalCloseMS: []int64{cutoff}}
+	deps := bt.RuntimeDependencies()
+	bt.SetTimeMS(previousClose)
+	deps.Batch.SetLastBatchMS(previousClose)
+	var decisions []int64
+	strategy := &strat.TradeStrat{Name: "cutoff", OnBatchJobs: func([]*strat.StratJob) {
+		decisions = append(decisions, bt.TimeMS())
+	}}
+	job := &strat.StratJob{Strat: strategy, Symbol: &orm.ExSymbol{Symbol: "BTC/USDT"}, Env: &ta.BarEnv{}}
+	add := func(closeMS int64) {
+		deps.Batch.AddTask("1m_default_cutoff", "primary", &strat.JobEnv{Job: job}, 60_000, closeMS+core.DelayBatchMS)
+	}
+	add(previousClose)
+	if err := bt.closeHistoricalBoundaries(nextClose); err != nil {
+		t.Fatal(err)
+	}
+	bt.dispatchEarlierBatches(nextClose, false)
+	add(nextClose)
+	bt.dispatchEarlierBatches(nextClose+60_000, false)
+	if len(decisions) != 2 || decisions[0] != previousClose || decisions[1] != nextClose {
+		t.Fatalf("batch decision times = %v, want [%d %d]", decisions, previousClose, nextClose)
+	}
+}
+
 func TestHistoricalCloseBoundariesPreserveLegacyAndSequenceInTime(t *testing.T) {
 	runRange := &config.TimeTuple{StartMS: 10, EndMS: 200}
 	legacy := historicalCloseBoundaries(&config.HistoricalCoverageConfig{BaselineEndMS: 100}, runRange)
@@ -156,5 +195,73 @@ func TestBackTestInternalHelpersRejectLegacyTrader(t *testing.T) {
 	}
 	if _, err := newBackTest(biz.Trader{}, nil, true, "", nil); err == nil {
 		t.Fatal("internal backtest helper accepted a legacy trader")
+	}
+}
+
+func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
+	state, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(state.Close)
+	state.SetRunMode(core.RunModeBackTest)
+	state.ExgName = "test"
+	state.Market = banexg.MarketLinear
+	symbols := orm.NewSymbolStateWithIdentity(state.ExgName, state.Market)
+	symbols.AllowExtraMarkets(banexg.MarketSpot)
+	spot := &orm.ExSymbol{ID: 71, Exchange: state.ExgName, Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
+	if err := symbols.SetExSymbols([]*orm.ExSymbol{spot}); err != nil {
+		t.Fatal(err)
+	}
+	const initialTime = 60_000
+	bt := &BackTest{
+		BackTestLite: &BackTestLite{
+			Trader:   newBacktestTraderForTest(t, biz.RuntimeDeps{Core: state, Symbols: symbols}),
+			BTResult: &BTResult{lastTime: initialTime},
+		},
+		nextRefresh: 120_000,
+	}
+	bt.SetTimeMS(initialTime)
+	bt.setCheckWallets(true)
+	strategy := &strat.TradeStrat{Name: "causal"}
+	job := &strat.StratJob{Symbol: spot, Strat: strategy, DataHub: strat.NewDataHub()}
+	env, envErr := ta.NewBarEnv(spot.Exchange, spot.Market, spot.Symbol, "1m")
+	if envErr != nil {
+		t.Fatal(envErr)
+	}
+	job.Env = env
+	deps := bt.RuntimeDependencies()
+	deps.Strategies.SetEnv(spot.Symbol+"_1m", env)
+	deps.Strategies.SetInfoJobMap(deps.DefaultAccount, strat.DataSubKey(orm.SeriesSourceKline, spot.ID, "1m"),
+		map[string]*strat.StratJob{"reference": job})
+	var order []string
+	strategy.OnData = func(*strat.StratJob, strat.DataEvent) { order = append(order, "reference") }
+	strategy.OnBatchJobs = func([]*strat.StratJob) {
+		if bt.TimeMS() != initialTime {
+			t.Fatalf("trade batch timestamp = %d, want %d", bt.TimeMS(), initialTime)
+		}
+		order = append(order, "trade batch")
+	}
+	deps.Batch.SetLastBatchMS(initialTime)
+	deps.Batch.AddTask("1m_default_causal", "primary", &strat.JobEnv{Job: job}, 60_000, initialTime+core.DelayBatchMS)
+	ref := orm.NewDataSeriesFromKline(spot, "1m", &banexg.Kline{
+		Time: 120_000, Open: 100, High: 100, Low: 100, Close: 100, Volume: 1,
+	}, nil, false, true)
+	bt.historicalCloseMS = []int64{ref.EndMS}
+	bt.FeedDataSeries(ref)
+	if bt.historicalCloseIndex != 0 {
+		t.Fatal("reference bar ending at a cutoff advanced the historical boundary")
+	}
+	if bt.runErr != nil {
+		t.Fatal(bt.runErr)
+	}
+	if bt.TimeMS() != initialTime || bt.lastTime != initialTime || bt.BarNum != 0 || bt.TimeNum != 0 || bt.eqDirty {
+		t.Fatal("reference bar changed the primary accounting clock or counters")
+	}
+	if !bt.checkWallets() || bt.nextRefresh != 120_000 {
+		t.Fatal("reference bar consumed a pending primary wallet or pair refresh")
+	}
+	if len(order) != 2 || order[0] != "trade batch" || order[1] != "reference" {
+		t.Fatalf("callbacks = %v, want pending trade batch before new reference data", order)
 	}
 }

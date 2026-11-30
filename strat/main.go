@@ -252,6 +252,11 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 				}
 				continue
 			}
+			if strategyState != legacyState {
+				if err := checkBacktestTradingMarket(state, exs); err != nil {
+					return nil, nil, err
+				}
+			}
 			items, ok := strategyState.pairStrats[exs.Symbol]
 			if !ok {
 				items = make(map[string]*TradeStrat)
@@ -284,7 +289,9 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 			holdNum += 1
 			// 初始化BarEnv
 			env := initBarEnvWithState(strategyState, state, exs, tf)
-			ensureStratJobWithExchange(strategyState, state, exchange, curStgy, tf, exs, env, dirt, pairTfWarms.Update, accLimits, symbols)
+			if err := ensureStratJobWithExchange(strategyState, state, exchange, curStgy, tf, exs, env, dirt, pairTfWarms.Update, accLimits, symbols); err != nil {
+				return nil, nil, err
+			}
 		}
 		printFailTfScores(polID, failTfScores)
 	}
@@ -602,6 +609,34 @@ func initBarEnv(exs *orm.ExSymbol, tf string) *ta.BarEnv {
 	return initBarEnvWithState(nil, nil, exs, tf)
 }
 
+// Historical K-line feeds use an unqualified symbol name as their key.
+func checkHistoricalReferenceSubscriptions(state *core.State, symbols *orm.SymbolState, subs []*DataSub) *errs.Error {
+	if state == nil || !state.BackTestMode || state.Market == "" || symbols == nil {
+		return nil
+	}
+	for _, sub := range subs {
+		if sub == nil || sub.ExSymbol == nil || orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
+			continue
+		}
+		ref := sub.ExSymbol
+		if ref.Market == "" || ref.Market == state.Market {
+			continue
+		}
+		selected, _ := symbols.GetExSymbolCur(ref.Symbol)
+		if selected == nil || selected.ID != ref.ID || symbols.GetExSymbol2(ref.Exchange, state.Market, ref.Symbol) != nil {
+			return errs.NewMsg(core.ErrInvalidSymbol, "reference symbol %q is ambiguous across markets", ref.Symbol)
+		}
+	}
+	return nil
+}
+
+func checkBacktestTradingMarket(state *core.State, exs *orm.ExSymbol) *errs.Error {
+	if state == nil || !state.BackTestMode || state.Market == "" || exs == nil || exs.Market == "" || exs.Market == state.Market {
+		return nil
+	}
+	return errs.NewMsg(core.ErrBadConfig, "trading symbol %q is on %s, expected primary market %s; use an auxiliary data subscription for reference prices", exs.Symbol, exs.Market, state.Market)
+}
+
 func initBarEnvWithState(strategyState *State, state *core.State, exs *orm.ExSymbol, tf string) *ta.BarEnv {
 	if strategyState == nil {
 		strategyState = legacyStateView()
@@ -610,37 +645,41 @@ func initBarEnvWithState(strategyState *State, state *core.State, exs *orm.ExSym
 	envKey := strings.Join([]string{exs.Symbol, tf}, "_")
 	env, ok := strategyState.Env(envKey)
 	if !ok {
-		var err error
-		exgName, market := exs.Exchange, exs.Market
-		if exgName == "" {
-			if state != nil {
-				exgName = state.ExgName
-			} else {
-				exgName = core.ExgName
-			}
-		}
-		if market == "" {
-			if state != nil {
-				market = state.Market
-			} else {
-				market = core.Market
-			}
-		}
-		env, err = ta.NewBarEnv(exgName, market, exs.Symbol, tf)
-		if err != nil {
-			panic(err)
-		}
-		env.MaxCache = 1500
-		if strategyState != legacyState && strategyState.Core != nil && strategyState.Core.NumTaCache > 0 {
-			env.MaxCache = strategyState.Core.NumTaCache
-		} else if state != nil && state.NumTaCache > 0 {
-			env.MaxCache = state.NumTaCache
-		} else if strategyState == legacyState {
-			env.MaxCache = core.NumTaCache
-		}
-		env.Data.Store("sid", int64(exs.ID))
+		env = newBarEnvForState(strategyState, state, exs, tf)
 		strategyState.SetEnv(envKey, env)
 	}
+	return env
+}
+
+func newBarEnvForState(strategyState *State, state *core.State, exs *orm.ExSymbol, tf string) *ta.BarEnv {
+	exgName, market := exs.Exchange, exs.Market
+	if exgName == "" {
+		if state != nil {
+			exgName = state.ExgName
+		} else {
+			exgName = core.ExgName
+		}
+	}
+	if market == "" {
+		if state != nil {
+			market = state.Market
+		} else {
+			market = core.Market
+		}
+	}
+	env, err := ta.NewBarEnv(exgName, market, exs.Symbol, tf)
+	if err != nil {
+		panic(err)
+	}
+	env.MaxCache = 1500
+	if strategyState != legacyState && strategyState.Core != nil && strategyState.Core.NumTaCache > 0 {
+		env.MaxCache = strategyState.Core.NumTaCache
+	} else if state != nil && state.NumTaCache > 0 {
+		env.MaxCache = state.NumTaCache
+	} else if strategyState == legacyState {
+		env.MaxCache = core.NumTaCache
+	}
+	env.Data.Store("sid", int64(exs.ID))
 	return env
 }
 
@@ -708,7 +747,18 @@ func ensureStratJobWithRuntimeState(strategyState *State, state *core.State, stg
 }
 
 func ensureStratJobWithExchange(strategyState *State, state *core.State, exchange banexg.BanExchange, stgy *TradeStrat, tf string, exs *orm.ExSymbol, env *ta.BarEnv, dirt int,
-	logWarm func(pair, tf string, num int), accLimits accStratLimits, symbols *orm.SymbolState) {
+	logWarm func(pair, tf string, num int), accLimits accStratLimits, symbols *orm.SymbolState) *errs.Error {
+	publish, cancel, err := prepareStratJobsWithExchange(strategyState, state, exchange, stgy, tf, exs, env, dirt, logWarm, accLimits, symbols)
+	if err != nil {
+		cancel()
+		return err
+	}
+	publish()
+	return nil
+}
+
+func prepareStratJobsWithExchange(strategyState *State, state *core.State, exchange banexg.BanExchange, stgy *TradeStrat, tf string, exs *orm.ExSymbol, env *ta.BarEnv, dirt int,
+	logWarm func(pair, tf string, num int), accLimits accStratLimits, symbols *orm.SymbolState) (publish, cancel func(), err *errs.Error) {
 	if strategyState == nil {
 		strategyState = legacyStateView()
 	}
@@ -721,37 +771,31 @@ func ensureStratJobWithExchange(strategyState *State, state *core.State, exchang
 		}
 	}
 	strategyState.ensureMaps()
-	logWarm(exs.Symbol, tf, stgy.WarmupNum)
-	if stgy.Policy != nil && stgy.Policy.RefineTF == nil && stgy.RefineTF != nil {
-		stgy.Policy.RefineTF = stgy.RefineTF
-	}
-	if strategyState != legacyState && stgy != nil {
-		if stgy.Policy != nil && stgy.Policy.RefineTF != nil {
-			strategyState.setStrategyRefineDefault(stgy.Name, stgy.Policy.RefineTF)
-		} else if stgy.RefineTF != nil {
-			strategyState.setStrategyRefineDefault(stgy.Name, stgy.RefineTF)
-		}
-	}
-	matchTf := strategyState.refineTimeFrame(stgy.Name, tf)
-	if matchTf != tf {
-		logWarm(exs.Symbol, matchTf, 0)
-	}
-	if runtimeCore != nil {
-		runtimeCore.EnsureRuntimeMaps()
-		runtimeCore.SetOrderMatchEnabled(matchTf, true)
-	} else if strategyState == legacyState {
-		core.SetLegacyOrderMatchEnabled(matchTf, true)
-	}
 	envKey := strings.Join([]string{exs.Symbol, tf}, "_")
-	for account := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
-		jobs := strategyState.accJobs[account]
-		envJobs, ok := jobs[envKey]
-		if !ok {
-			envJobs = make(map[string]*StratJob)
-			jobs[envKey] = envJobs
+	type preparedJob struct {
+		account   string
+		job       *StratJob
+		allowOpen bool
+		subs      []*DataSub
+	}
+	var prepared []preparedJob
+	var started []*StratJob
+	cancel = func() {
+		if stgy.OnShutDown != nil {
+			for _, job := range slices.Backward(started) {
+				stgy.OnShutDown(job)
+			}
 		}
+	}
+	maxLong, maxShort := stgy.EachMaxLong, stgy.EachMaxShort
+	if dirt == core.OdDirtShort {
+		maxLong = -1
+	} else if dirt == core.OdDirtLong {
+		maxShort = -1
+	}
+	for account := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
 		allowOpen := accLimits.tryAdd(account, stgy.Name)
-		job, ok := envJobs[stgy.Name]
+		job, ok := strategyState.accJobs[account][envKey][stgy.Name]
 		if !ok {
 			if !allowOpen {
 				continue
@@ -776,8 +820,8 @@ func ensureStratJobWithExchange(strategyState *State, state *core.State, exchang
 			job.DataHub = newJobDataHub(job)
 			if stgy.OnStartUp != nil {
 				stgy.OnStartUp(job)
+				started = append(started, job)
 			}
-			envJobs[stgy.Name] = job
 		} else {
 			job.symbols = symbols
 			job.strategyState = strategyState
@@ -788,64 +832,108 @@ func ensureStratJobWithExchange(strategyState *State, state *core.State, exchang
 				job.DataHub.raiseMinCache(job.defaultDataHubLimit())
 			}
 		}
-		if allowOpen {
-			maxLong, maxShort := stgy.EachMaxLong, stgy.EachMaxShort
-			if dirt == core.OdDirtShort {
-				maxLong = -1
-			} else if dirt == core.OdDirtLong {
-				maxShort = -1
-			}
-			job.SetOpenLimits(maxLong, maxShort)
-		}
-		// Load subscription information for other targets
-		// 加载订阅其他标的信息
+		var subs []*DataSub
 		if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
-			subs := CollectDataSubs(job)
-			if job.DataHub != nil {
-				job.DataHub.Configure(subs)
+			limits := job.ExecutionSnapshot()
+			if allowOpen {
+				job.SetOpenLimits(maxLong, maxShort)
 			}
-			hasInfoSubs := false
-			hasCustomInfoSubs := false
-			for _, sub := range subs {
-				if sub != nil && sub.ExSymbol != nil && sub.ExSymbol.ID > 0 {
-					hasInfoSubs = true
-					if orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
-						hasCustomInfoSubs = true
+			subs = CollectDataSubs(job)
+			if ok && allowOpen {
+				job.SetOpenLimits(limits.MaxOpenLong, limits.MaxOpenShort)
+			}
+		}
+		if strategyState != legacyState {
+			if err := checkHistoricalReferenceSubscriptions(runtimeCore, symbols, subs); err != nil {
+				return nil, cancel, err
+			}
+		}
+		prepared = append(prepared, preparedJob{account: account, job: job, allowOpen: allowOpen, subs: subs})
+	}
+	publish = func() {
+		logWarm(exs.Symbol, tf, stgy.WarmupNum)
+		if stgy.Policy != nil && stgy.Policy.RefineTF == nil && stgy.RefineTF != nil {
+			stgy.Policy.RefineTF = stgy.RefineTF
+		}
+		if strategyState != legacyState && stgy != nil {
+			if stgy.Policy != nil && stgy.Policy.RefineTF != nil {
+				strategyState.setStrategyRefineDefault(stgy.Name, stgy.Policy.RefineTF)
+			} else if stgy.RefineTF != nil {
+				strategyState.setStrategyRefineDefault(stgy.Name, stgy.RefineTF)
+			}
+		}
+		matchTf := strategyState.refineTimeFrame(stgy.Name, tf)
+		if matchTf != tf {
+			logWarm(exs.Symbol, matchTf, 0)
+		}
+		if runtimeCore != nil {
+			runtimeCore.EnsureRuntimeMaps()
+			runtimeCore.SetOrderMatchEnabled(matchTf, true)
+		} else if strategyState == legacyState {
+			core.SetLegacyOrderMatchEnabled(matchTf, true)
+		}
+		for _, item := range prepared {
+			account, job, subs := item.account, item.job, item.subs
+			jobs := strategyState.accJobs[account]
+			envJobs := jobs[envKey]
+			if envJobs == nil {
+				envJobs = make(map[string]*StratJob)
+				jobs[envKey] = envJobs
+			}
+			envJobs[stgy.Name] = job
+			if item.allowOpen {
+				job.SetOpenLimits(maxLong, maxShort)
+			}
+			// Load subscription information for other targets
+			// 加载订阅其他标的信息
+			if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
+				if job.DataHub != nil {
+					job.DataHub.Configure(subs)
+				}
+				hasInfoSubs := false
+				hasCustomInfoSubs := false
+				for _, sub := range subs {
+					if sub != nil && sub.ExSymbol != nil && sub.ExSymbol.ID > 0 {
+						hasInfoSubs = true
+						if orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
+							hasCustomInfoSubs = true
+						}
 					}
 				}
-			}
-			hasSideInputHandler := stgy.OnData != nil || stgy.OnInfoBar != nil ||
-				stgy.BatchInfo && stgy.OnBatchInfos != nil ||
-				(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.BatchInOut && stgy.OnBatchJobs != nil))
-			if hasInfoSubs && !hasSideInputHandler {
-				panic(fmt.Sprintf("%s: side-input subscriptions require `OnData`, `OnInfoBar`, or `BatchInfo` + `OnBatchInfos`", stgy.Name))
-			}
-			func() {
-				lockInfoJobsWrite(strategyState)
-				defer unlockInfoJobsWrite(strategyState)
-				infoJobs := strategyState.infoJobsLocked(account)
-				for _, s := range subs {
-					if s == nil || s.ExSymbol == nil || s.ExSymbol.ID <= 0 {
-						continue
-					}
-					hasInfoSubs = true
-					if orm.NormalizeSeriesSource(s.Source) == orm.SeriesSourceKline {
-						pair := s.ExSymbol.Symbol
-						initBarEnvWithState(strategyState, state, s.ExSymbol, s.TimeFrame)
-						logWarm(pair, s.TimeFrame, s.WarmupNum)
-					}
-					jobKey := DataSubKey(s.Source, s.ExSymbol.ID, s.TimeFrame)
-					items, ok := infoJobs[jobKey]
-					if !ok {
-						items = make(map[string]*StratJob)
-						infoJobs[jobKey] = items
-					}
-					// 这里需要stratID+pair作为键，否则多个品种订阅同一个额外品种数据时，只记录了最后一个
-					items[strings.Join([]string{stgy.Name, exs.Symbol}, "_")] = job
+				hasSideInputHandler := stgy.OnData != nil || stgy.OnInfoBar != nil ||
+					stgy.BatchInfo && stgy.OnBatchInfos != nil ||
+					(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.BatchInOut && stgy.OnBatchJobs != nil))
+				if hasInfoSubs && !hasSideInputHandler {
+					panic(fmt.Sprintf("%s: side-input subscriptions require `OnData`, `OnInfoBar`, or `BatchInfo` + `OnBatchInfos`", stgy.Name))
 				}
-			}()
+				func() {
+					lockInfoJobsWrite(strategyState)
+					defer unlockInfoJobsWrite(strategyState)
+					infoJobs := strategyState.infoJobsLocked(account)
+					for _, s := range subs {
+						if s == nil || s.ExSymbol == nil || s.ExSymbol.ID <= 0 {
+							continue
+						}
+						hasInfoSubs = true
+						if orm.NormalizeSeriesSource(s.Source) == orm.SeriesSourceKline {
+							pair := s.ExSymbol.Symbol
+							initBarEnvWithState(strategyState, state, s.ExSymbol, s.TimeFrame)
+							logWarm(pair, s.TimeFrame, s.WarmupNum)
+						}
+						jobKey := DataSubKey(s.Source, s.ExSymbol.ID, s.TimeFrame)
+						items, ok := infoJobs[jobKey]
+						if !ok {
+							items = make(map[string]*StratJob)
+							infoJobs[jobKey] = items
+						}
+						// 这里需要stratID+pair作为键，否则多个品种订阅同一个额外品种数据时，只记录了最后一个
+						items[strings.Join([]string{stgy.Name, exs.Symbol}, "_")] = job
+					}
+				}()
+			}
 		}
 	}
+	return publish, cancel, nil
 }
 
 /*

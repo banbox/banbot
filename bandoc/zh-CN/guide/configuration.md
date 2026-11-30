@@ -39,7 +39,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 ## 展示时区
 
-服务端默认用运行机器的本地时区显示日志、报告和通知。可在 YAML 顶层设置 `display_timezone: Asia/Shanghai`，或通过 `--tz America/New_York` 为单次命令指定时区。使用 `UTC` 可固定为 UTC。
+服务端默认用运行机器的本地时区显示日志、报告和通知。可在 YAML 顶层设置 `display_timezone: Asia/Shanghai`，或通过 `--tz America/New_York` 为单次命令指定时区。使用 `UTC` 可固定为 UTC。Banexg 与 Banta 的诊断日志也使用这个时区。
 
 Web 默认使用浏览器所在设备的本地时区，可在设置或 K 线图表中切换。浏览器会把输入的本地时间转成绝对时间再发起查询。命令行的时间范围参数按服务端展示时区解释无偏移时间。YAML 中没有偏移的时间按 UTC 读取，含偏移的 RFC3339 时间可明确指定所需时刻。
 

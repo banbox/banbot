@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -452,9 +453,18 @@ func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.ExSymbol, *e
 		}
 	}
 	if state := t.coreState(); state != nil {
-		if state.ExgName != "" && exs.Exchange != "" && state.ExgName != exs.Exchange ||
-			state.Market != "" && exs.Market != "" && state.Market != exs.Market {
+		if state.ExgName != "" && exs.Exchange != "" && state.ExgName != exs.Exchange {
 			return nil, invalidRuntimeSeriesSymbol(evt)
+		}
+		if differentMarket(state, exs) {
+			if !state.BackTestMode || exs.Exchange == "" || exs.Exchange != state.ExgName || deps.Symbols == nil ||
+				!slices.Contains(deps.Symbols.ExtraMarkets(), exs.Market) ||
+				orm.NormalizeSeriesSource(evt.Source) != orm.SeriesSourceKline || !evt.HasOHLCV() {
+				return nil, invalidRuntimeSeriesSymbol(evt)
+			}
+			if deps.Symbols.GetExSymbol2(exs.Exchange, state.Market, exs.Symbol) != nil {
+				return nil, errs.NewMsg(core.ErrInvalidSymbol, "reference symbol %q is ambiguous across markets", exs.Symbol)
+			}
 		}
 	}
 	evt.ExSymbol = exs
@@ -462,6 +472,24 @@ func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.ExSymbol, *e
 		evt.Sid = exs.ID
 	}
 	return exs, nil
+}
+
+// IsAuxiliaryMarketSeries classifies the event before backtest accounting.
+// FeedDataSeries still verifies the event against the owned symbol catalog.
+func (t *Trader) IsAuxiliaryMarketSeries(evt *orm.DataSeries) bool {
+	if t == nil || t.runtime == nil || evt == nil {
+		return false
+	}
+	if evt.Sid > 0 && t.runtime.Symbols != nil {
+		if owned := t.runtime.Symbols.GetSymbolByID(evt.Sid); owned != nil {
+			return differentMarket(t.runtime.Core, owned)
+		}
+	}
+	return differentMarket(t.runtime.Core, evt.ExSymbol)
+}
+
+func differentMarket(state *core.State, exs *orm.ExSymbol) bool {
+	return state != nil && exs != nil && state.Market != "" && exs.Market != "" && state.Market != exs.Market
 }
 
 func invalidRuntimeSeriesSymbol(evt *orm.DataSeries) *errs.Error {
@@ -511,6 +539,10 @@ func (t *Trader) OnEnvSeries(evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
 	if !ok {
 		// 额外订阅1h没有对应的env，无需处理
 		return nil, nil
+	}
+	if t.runtime != nil && differentMarket(t.coreState(), exs) &&
+		(env.Exchange != exs.Exchange || env.MarketType != exs.Market) {
+		return nil, errs.NewMsg(core.ErrInvalidSymbol, "reference environment %q belongs to another market", envKey)
 	}
 	if t.liveMode() {
 		if env.TimeStop > evt.TimeMS {
@@ -573,7 +605,29 @@ func (t *Trader) FeedDataSeries(evt *orm.DataSeries) *errs.Error {
 	if orm.NormalizeSeriesSource(evt.Source) != orm.SeriesSourceKline || !evt.HasOHLCV() {
 		return t.feedDataOnlySeries(evt, exs)
 	}
+	if t.runtime != nil && differentMarket(t.coreState(), exs) {
+		return t.feedReferenceKline(evt)
+	}
 	return t.feedClosedSeries(evt, exs)
+}
+
+func (t *Trader) feedReferenceKline(evt *orm.DataSeries) *errs.Error {
+	env, err := t.OnEnvSeries(evt)
+	if err != nil || env == nil {
+		return err
+	}
+	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+	accounts := executionAccountConfigs(t.runtime)
+	for account := range executionAccountNames(t.runtime) {
+		if cfg := accounts[account]; cfg == nil || cfg.NoTrade {
+			continue
+		}
+		infoJobs := t.strategyState().InfoJobMapView(t.accountName(account))[subKey]
+		if err := t.onAccountInfoSeries(account, env, evt, infoJobs, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t *Trader) FeedSeries(evt *orm.DataSeries) *errs.Error {
@@ -1224,6 +1278,13 @@ func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {
 			return
 		}
 		symbol = exs.Symbol
+		if t.runtime != nil && differentMarket(t.coreState(), exs) {
+			if env, ok := t.strategyEnv(symbol + "_" + evt.TimeFrame); ok &&
+				env.Exchange == exs.Exchange && env.MarketType == exs.Market {
+				env.Reset()
+			}
+			return
+		}
 	}
 	mgrs := t.allOrderManagers()
 	for acc := range executionMapKeys(mgrs) {

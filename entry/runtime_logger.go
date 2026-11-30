@@ -4,16 +4,31 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+	"github.com/banbox/banta"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
+
+// Only RunCmd owns the process-wide fallback used by library diagnostics.
+var commandOwnsProcessDisplay atomic.Bool
+
+func loadCommandRunSpec(args *config.CmdArgs) (*config.RunSpec, *errs.Error) {
+	spec, err := config.LoadRunSpec(args, false)
+	if err == nil && commandOwnsProcessDisplay.Load() {
+		location := spec.Location()
+		log.SetDisplayLocation(location)
+		banta.SetDisplayLocation(location)
+	}
+	return spec, err
+}
 
 func runtimeLogArgs(args config.CmdArgs, snapshot *config.Snapshot, commands ...string) config.CmdArgs {
 	if args.Logfile != "" {

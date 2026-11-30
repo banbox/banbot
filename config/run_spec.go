@@ -36,6 +36,11 @@ type RunSpec struct {
 	location             *time.Location
 }
 
+// Location returns the resolved display timezone for the command.
+func (s *RunSpec) Location() *time.Location {
+	return s.location
+}
+
 func (s *RunSpec) Config() *UnifiedConfig {
 	if s == nil {
 		return nil

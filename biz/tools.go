@@ -158,11 +158,9 @@ func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *Kl
 						if unExpNum*20 > expNum {
 							// During non-trading hours, if the number of valid bars is at least 5%, a warning will be output
 							// 非交易时间内，有效bar数量至少5%，则输出警告
-							startStr := btime.ToDateStr(h[0], "")
-							endStr := btime.ToDateStr(h[1], "")
 							log.Warn("find klines in non-trade time", zap.Int32("sid", exs.ID),
-								zap.Int("num", unExpNum), zap.String("start", startStr),
-								zap.String("end", endStr))
+								zap.Int("num", unExpNum), zap.Time("start", time.UnixMilli(h[0])),
+								zap.Time("end", time.UnixMilli(h[1])))
 						} else if unExpNum > 20 {
 							half = nil
 						}
@@ -241,10 +239,8 @@ func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *Kl
 		klines = newKlines
 	}
 	startMS, endMS = klines[0].Time, klines[len(klines)-1].Time
-	startDt := btime.ToDateStr(startMS, "")
-	endDt := btime.ToDateStr(endMS, "")
 	log.Info("insert", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
-		zap.Int("num", len(klines)), zap.String("start", startDt), zap.String("end", endDt))
+		zap.Int("num", len(klines)), zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)))
 	// K-line aggregation must preserve the zero-volume and sparse-bucket rules.
 	seriesRows := orm.KLinesToSeries(exs, timeFrame, klines, nil, false, true)
 	num, err := sess.InsertSeries(timeFrame, exs, seriesRows, false)
@@ -800,10 +796,10 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 				lacks = append(lacks, exs.Symbol)
 			}
 		}
-		dateStr := btime.ToDateStr(startMs, "20060102")
 		if len(lacks) > 0 {
-			deps.Logger.Warn("skip no enough kline", zap.String("dt", dateStr), zap.Strings("codes", lacks))
+			deps.Logger.Warn("skip no enough kline", zap.Time("dt", time.UnixMilli(startMs)), zap.Strings("codes", lacks))
 		}
+		dateStr := btime.ToDateStr(startMs, "20060102")
 		startMs += gapTFMSecs
 		if len(names) == 0 {
 			continue

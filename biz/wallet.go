@@ -1301,8 +1301,7 @@ func (w *BanWallets) TryUpdateStakePctAmt() {
 			acc.StakePctAmt = pctAmt
 		} else if math.Abs(pctAmt/acc.StakePctAmt-1) >= 0.2 {
 			dateMS := w.runtimeClock.TimeMS()
-			date := btime.ToDateStr(dateMS, core.DefaultDateFmt)
-			w.runtimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.String("d", date),
+			w.runtimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(dateMS)),
 				zap.Float64("old", acc.StakePctAmt), zap.Float64("new", pctAmt))
 			acc.StakePctAmt = pctAmt
 		}
@@ -1327,8 +1326,7 @@ func (w *BanWallets) TryUpdateStakePctAmt() {
 			} else if math.Abs(pctAmt/acc.StakePctAmt-1) >= 0.2 {
 				// Update only if total assets change by more than 20%
 				// 总资产变化超过20%才更新
-				date := btime.ToDateStr(btime.TimeMS(), core.DefaultDateFmt)
-				w.runtimeCore.Log().Debug("stake amount changed by stake_pct", zap.String("d", date),
+				w.runtimeCore.Log().Debug("stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(btime.TimeMS())),
 					zap.Float64("old", acc.StakePctAmt), zap.Float64("new", pctAmt))
 				acc.StakePctAmt = pctAmt
 			}

@@ -200,7 +200,7 @@
 
 - 每个 Runtime 应持有一个 `btime.ClockState`（回测推进模拟时间，实盘读取 NTP 时间）。
 - 旧路径调用 `btime.TimeMS()/Time()/Now()` 读写包级 `CurTimeMS`（回测时为全局模拟时间）。当前仍有约 52 处 `btime.TimeMS()` 调用。
-- `btime` 在把 Go 的 `time.Local` 设为 UTC 前保留主机时区。运行时展示使用 `Snapshot.Location()`，优先级为 `--tz`、顶层 `display_timezone`、主机时区。值使用 IANA 名称，`Local` 显式跟随主机，`UTC` 固定为 UTC。旧全局入口使用 `btime.DisplayLocation()`。
+- `btime` 在把 Go 的 `time.Local` 设为 UTC 前保留主机时区。运行时展示使用 `Snapshot.Location()`，优先级为 `--tz`、顶层 `display_timezone`、主机时区。值使用 IANA 名称，`Local` 显式跟随主机，`UTC` 固定为 UTC。旧全局入口使用 `btime.DisplayLocation()`。CLI 将解析出的展示时区设为 Banexg 与 Banta 诊断日志的进程默认值。运行时 logger 使用自己的配置快照，日志前缀与结构化时间字段包含 UTC 偏移。
 - K 线区间、内部时钟和运行时默认 cron 使用 UTC。无偏移的 YAML 时间按 UTC 解析。接收运行区间的 CLI 参数按展示时区解释无偏移输入，并转换为 Unix 毫秒。Unix 秒、Unix 毫秒与含偏移的 RFC3339 表示绝对时刻。区间支持紧凑日期的 `YYYYMMDD-YYYYMMDD` 写法，含连字符的时间可用 `..` 分隔。夏令时跳过或重复的本地时刻会被拒绝。有效配置导出将 CLI 区间边界固化为 UTC。
 
 ### 6. 价格与爬虫进度

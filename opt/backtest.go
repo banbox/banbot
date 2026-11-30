@@ -63,6 +63,7 @@ type BackTest struct {
 	loopMainFn           func() *errs.Error
 	historicalCloseMS    []int64
 	historicalCloseIndex int
+	hasMarketReferences  bool
 	outputOwned          bool
 	schedulerMu          sync.Mutex
 	runScheduler         com.Scheduler
@@ -278,8 +279,17 @@ func (b *BackTestLite) FeedDataSeries(evt *orm.DataSeries) bool {
 		// a bankrupt account opens nothing any more
 		return false
 	}
+	auxiliary := b.Trader.IsAuxiliaryMarketSeries(evt)
+	if auxiliary {
+		defer b.SetTimeMS(b.TimeMS())
+	}
 	b.SetTimeMS(seriesEndMS(evt))
-	if orm.NormalizeSeriesSource(evt.Source) != orm.SeriesSourceKline || !evt.HasOHLCV() {
+	isKline := orm.NormalizeSeriesSource(evt.Source) == orm.SeriesSourceKline && evt.HasOHLCV()
+	curTime := b.TimeMS()
+	if isKline {
+		b.dispatchEarlierBatches(curTime, evt.IsWarmUp)
+	}
+	if auxiliary || !isKline {
 		if err := b.Trader.FeedDataSeries(evt); err != nil {
 			b.Logger().Error("FeedDataSeries fail", zap.Int32("sid", evt.Sid), zap.Error(err))
 			b.setRunError(err)
@@ -288,20 +298,6 @@ func (b *BackTestLite) FeedDataSeries(evt *orm.DataSeries) bool {
 		return true
 	}
 	b.BarNum += 1
-	curTime := b.TimeMS()
-	batchState := b.batchStateForRun()
-	lastBatchMS := batchState.LastBatchMS()
-	if curTime > lastBatchMS {
-		// Enter the next timeframe and trigger the batch entry callback
-		// 进入下一个时间帧，触发批量入场回调
-		b.SetTimeMS(lastBatchMS)
-		waitNum := biz.TryFireBatchesWithRuntimeDeps(b.RuntimeDependencies(), batchState, curTime, evt.IsWarmUp)
-		if waitNum > 0 {
-			b.Logger().Warn(fmt.Sprintf("batch job exec fail, wait: %v", waitNum))
-		}
-		batchState.SetLastBatchMS(curTime)
-		b.SetTimeMS(curTime)
-	}
 	if curTime > b.lastTime {
 		b.lastTime = curTime
 		b.TimeNum += 1
@@ -328,6 +324,27 @@ func (b *BackTestLite) FeedDataSeries(evt *orm.DataSeries) bool {
 		return false
 	}
 	return true
+}
+
+func (b *BackTestLite) dispatchEarlierBatches(curTime int64, warmup bool) {
+	batchState := b.batchStateForRun()
+	lastBatchMS := batchState.LastBatchMS()
+	if curTime > lastBatchMS {
+		// Dispatch the previous close before delivering any later reference or trading prices.
+		b.fireReadyBatchesAt(curTime, lastBatchMS, warmup)
+		batchState.SetLastBatchMS(curTime)
+		b.SetTimeMS(curTime)
+	}
+}
+
+func (b *BackTestLite) fireReadyBatchesAt(readyMS, decisionMS int64, warmup bool) {
+	current := b.TimeMS()
+	b.SetTimeMS(decisionMS)
+	defer b.SetTimeMS(current)
+	waitNum := biz.TryFireBatchesWithRuntimeDeps(b.RuntimeDependencies(), b.batchStateForRun(), readyMS, warmup)
+	if waitNum > 0 {
+		b.Logger().Warn(fmt.Sprintf("batch job exec fail, wait: %v", waitNum))
+	}
 }
 
 // SetTimeMS keeps the legacy feeder facade aligned with the explicit clock
@@ -624,6 +641,7 @@ func (b *BackTest) Init() *errs.Error {
 	b.SetTimeMS(runRange.StartMS)
 	b.historicalCloseMS = historicalCloseBoundaries(cfg.HistoricalCoverage, runRange)
 	b.historicalCloseIndex = 0
+	b.hasMarketReferences = false
 	b.MinReal = math.MaxFloat64
 	snapshot := b.runSnapshot()
 	if snapshot == nil {
@@ -816,11 +834,23 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		_ = b.BackTestLite.FeedDataSeries(evt)
 		return
 	}
-	if b.shouldCloseHistoricalBoundary(evt.TimeMS) {
-		if err := b.closeHistoricalBoundaries(evt.TimeMS); err != nil {
+	auxiliary := b.Trader.IsAuxiliaryMarketSeries(evt)
+	b.hasMarketReferences = b.hasMarketReferences || auxiliary
+	boundaryTime := evt.TimeMS
+	if b.hasMarketReferences {
+		// Feeds arrive in close order. A candle that ends at the boundary
+		// belongs to the preceding segment, even if its market differs.
+		boundaryTime = seriesEndMS(evt) - 1
+	}
+	if (!b.hasMarketReferences || !evt.IsWarmUp) && b.shouldCloseHistoricalBoundary(boundaryTime) {
+		if err := b.closeHistoricalBoundaries(boundaryTime); err != nil {
 			b.setRunError(err)
 			return
 		}
+	}
+	if auxiliary {
+		_ = b.BackTestLite.FeedDataSeries(evt)
+		return
 	}
 	curTime := b.TimeMS()
 	ok := b.BackTestLite.FeedDataSeries(evt)
@@ -891,7 +921,13 @@ func (b *BackTest) closeHistoricalBoundaries(eventMS int64) *errs.Error {
 		if deps == nil {
 			return errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for historical cleanup")
 		}
-		if err := biz.CloseBacktestOrdersAtWithState(deps.Trading, account, b.historicalCloseMS[b.historicalCloseIndex]); err != nil {
+		cutoff := b.historicalCloseMS[b.historicalCloseIndex]
+		if lastClose := b.batchStateForRun().LastBatchMS(); b.hasMarketReferences && lastClose <= cutoff {
+			// Finish trading decisions whose input closes belonged to the
+			// preceding segment before closing its orders.
+			b.fireReadyBatchesAt(cutoff+core.DelayBatchMS, lastClose, false)
+		}
+		if err := biz.CloseBacktestOrdersAtWithState(deps.Trading, account, cutoff); err != nil {
 			return err
 		}
 		b.historicalCloseIndex++

@@ -44,5 +44,5 @@ if !ok { /* 适配器不支持，回退到普通拉取 */ }
 
 ## 附加市场与代理
 
-根配置 `exchange` 之外，`extra_markets: [spot]` 可在同一交易所额外准入其他市场类型（`spot/linear/inverse/margin/option`，与 `market_type` 相同的项被忽略，非法值报配置错误），用于同时订阅或交易如线性永续与现货标的；见[配置指南](../guide/configuration.md)。交易所代理读取 `exchange.<name>.proxy`：URL、`no` 或留空；留空时按系统代理探测（进程内只探测一次），都没有则为 `no`，创建会话时始终显式传入。
+根配置 `exchange` 之外，`extra_markets: [spot]` 可在同一交易所额外准入其他市场类型（`spot/linear/inverse/margin/option`，与 `market_type` 相同的项被忽略，非法值报配置错误），时序回测可用其订阅其他市场的参考 K 线。需要同时交易现货和永续腿时，使用[因子引擎的期现回测](../guide/statarb.md)；见[配置指南](../guide/configuration.md)。交易所代理读取 `exchange.<name>.proxy`：URL、`no` 或留空；留空时按系统代理探测（进程内只探测一次），都没有则为 `no`，创建会话时始终显式传入。
 

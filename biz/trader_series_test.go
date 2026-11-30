@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -289,5 +290,85 @@ func TestTraderTypedSeriesRejectsForeignAndMissingSymbols(t *testing.T) {
 	}
 	if err := trader.FeedDataSeries(&orm.DataSeries{Source: "macro", Sid: 8, TimeFrame: "1d"}); err == nil {
 		t.Fatal("typed Trader fell back to the legacy symbol for a missing runtime SID")
+	}
+}
+
+func TestTraderFeedsOptedInSpotReferenceDuringLinearBacktest(t *testing.T) {
+	const (
+		exchange  = "binance"
+		account   = "default"
+		timeframe = "1d"
+	)
+	spot := &orm.ExSymbol{ID: 71, Exchange: exchange, Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
+	symbols := orm.NewSymbolStateWithIdentity(exchange, banexg.MarketLinear)
+	symbols.AllowExtraMarkets(banexg.MarketSpot)
+	if err := symbols.SetExSymbols([]*orm.ExSymbol{spot}); err != nil {
+		t.Fatal(err)
+	}
+	env, err := ta.NewBarEnv(exchange, spot.Market, spot.Symbol, timeframe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := int64(86400_000)
+	clock := btime.NewClockState(true, nil)
+	var roles []strat.DataRole
+	strategies := strat.NewState()
+	strategies.SetEnv(spot.Symbol+"_"+timeframe, env)
+	strategies.SetInfoJobMap(account, strat.DataSubKey(orm.SeriesSourceKline, spot.ID, timeframe),
+		map[string]*strat.StratJob{"reference": {
+			Symbol: spot,
+			Strat: &strat.TradeStrat{OnData: func(_ *strat.StratJob, event strat.DataEvent) {
+				if event.Symbol == nil || event.Symbol.Market != spot.Market {
+					t.Fatalf("reference delivered with wrong symbol: %+v", event.Symbol)
+				}
+				roles = append(roles, event.Role)
+			}},
+			DataHub: strat.NewDataHub(),
+		}},
+	)
+	trader := newCompleteTraderForTest(t, RuntimeDeps{
+		Core:       &core.State{ExgName: exchange, Market: banexg.MarketLinear, BackTestMode: true},
+		Clock:      clock,
+		Symbols:    symbols,
+		Strategies: strategies,
+		Config: config.NewSnapshot(&config.Config{
+			MarketType: banexg.MarketLinear,
+			Accounts:   map[string]*config.AccountConfig{account: {}},
+		}),
+	})
+	bar := func(warm bool) *orm.DataSeries {
+		return orm.NewDataSeriesFromKline(spot, timeframe, &banexg.Kline{
+			Time: now, Open: 100, High: 105, Low: 95, Close: 102, Volume: 10,
+		}, nil, warm, true)
+	}
+	clock.SetTimeMS(now + 86400_000)
+	if err := trader.FeedDataSeries(bar(true)); err != nil {
+		t.Fatalf("spot reference warmup failed: %v", err)
+	}
+	now += 86400_000
+	clock.SetTimeMS(now + 86400_000)
+	if err := trader.FeedDataSeries(bar(false)); err != nil {
+		t.Fatalf("spot reference bar failed: %v", err)
+	}
+	if len(roles) != 2 || roles[0] != strat.DataRoleInfo || roles[1] != strat.DataRoleInfo {
+		t.Fatalf("reference roles = %v, want two info callbacks", roles)
+	}
+	if env.BarNum != 2 {
+		t.Fatalf("reference environment has %d bars, want 2", env.BarNum)
+	}
+	if price := trader.runtime.Market.Prices.GetLastBarPriceAt(spot.Symbol); price != -1 {
+		t.Fatalf("reference bar set a trading price of %v", price)
+	}
+
+	// Even a compatibility catalog carrying the symbol needs a runtime market opt-in.
+	unboundSymbols := orm.NewSymbolState()
+	if err := unboundSymbols.SetExSymbols([]*orm.ExSymbol{spot}); err != nil {
+		t.Fatal(err)
+	}
+	depsWithoutOptIn := *trader.runtime
+	depsWithoutOptIn.Symbols = unboundSymbols
+	restrictedTrader := Trader{runtime: &depsWithoutOptIn}
+	if _, err := restrictedTrader.ResolveDataSeriesSymbol(bar(true)); err == nil || err.Code != core.ErrInvalidSymbol {
+		t.Fatalf("spot reference without extra_markets returned %v, want InvalidSymbol", err)
 	}
 }

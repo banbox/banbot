@@ -1189,7 +1189,7 @@ type GroupItem struct {
 	Orders    []*ormo.InOutOrder `json:"-"`
 }
 
-func (h *apiHandlers) performanceLocation(zone string) (*time.Location, error) {
+func (h *apiHandlers) displayLocation(zone string) (*time.Location, error) {
 	if zone != "" {
 		return (*config.Config)(nil).ResolveDisplayLocation(zone)
 	}
@@ -1227,7 +1227,7 @@ func (h *apiHandlers) getPerformance(c *fiber.Ctx) error {
 	if err_ := base.VerifyArg(c, data, base.ArgQuery); err_ != nil {
 		return err_
 	}
-	location, locationErr := h.performanceLocation(data.Timezone)
+	location, locationErr := h.displayLocation(data.Timezone)
 	if locationErr != nil {
 		return errs.New(errs.CodeParamInvalid, locationErr)
 	}
@@ -1333,23 +1333,28 @@ func (h *apiHandlers) getGroupSta(c *fiber.Ctx) error {
 		GroupBy   string `query:"groupBy"`
 		StartTime string `query:"startTime"`
 		EndTime   string `query:"endTime"`
+		Timezone  string `query:"timezone"`
 	}
 	var data = new(GroupStaArgs)
 	if err_ := base.VerifyArg(c, data, base.ArgQuery); err_ != nil {
 		return err_
 	}
+	location, locationErr := h.displayLocation(data.Timezone)
+	if locationErr != nil {
+		return errs.New(errs.CodeParamInvalid, locationErr)
+	}
 	var err_ error
 	startMS, endMS := int64(0), int64(0)
 	if data.StartTime != "" {
-		startMS, err_ = btime.ParseTimeMS(data.StartTime)
+		startMS, err_ = btime.ParseTimeMSInLocation(data.StartTime, location)
 		if err_ != nil {
-			return err_
+			return errs.New(errs.CodeParamInvalid, err_)
 		}
 	}
 	if data.EndTime != "" {
-		endMS, err_ = btime.ParseTimeMS(data.EndTime)
+		endMS, err_ = btime.ParseTimeMSInLocation(data.EndTime, location)
 		if err_ != nil {
-			return err_
+			return errs.New(errs.CodeParamInvalid, err_)
 		}
 	}
 	return wrapAccount(c, func(acc string) error {
@@ -1406,18 +1411,23 @@ func (h *apiHandlers) postStartDownTrade(c *fiber.Ctx) error {
 		StartTime string `json:"startTime" validate:"required"`
 		EndTime   string `json:"endTime" validate:"required"`
 		Source    string `json:"source" validate:"required"`
+		Timezone  string `json:"timezone"`
 	}
 	var data = new(DownArgs)
 	if err_ := base.VerifyArg(c, data, base.ArgBody); err_ != nil {
 		return err_
 	}
-	startMS, err_ := btime.ParseTimeMS(data.StartTime)
-	if err_ != nil {
-		return err_
+	location, locationErr := h.displayLocation(data.Timezone)
+	if locationErr != nil {
+		return errs.New(errs.CodeParamInvalid, locationErr)
 	}
-	endMS, err_ := btime.ParseTimeMS(data.EndTime)
+	startMS, err_ := btime.ParseTimeMSInLocation(data.StartTime, location)
 	if err_ != nil {
-		return err_
+		return errs.New(errs.CodeParamInvalid, err_)
+	}
+	endMS, err_ := btime.ParseTimeMSInLocation(data.EndTime, location)
+	if err_ != nil {
+		return errs.New(errs.CodeParamInvalid, err_)
 	}
 	return wrapAccount(c, func(acc string) error {
 		if _, _, _, remote := h.executionAccount(acc); remote {

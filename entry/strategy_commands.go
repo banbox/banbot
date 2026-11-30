@@ -16,7 +16,7 @@ func newStrategyBacktestCommand(factory FactorSinkFactory) *cobra.Command {
 	var mode string
 	var command *cobra.Command
 	command = newConfigCommandContext("backtest", "backtest time-series and factor strategies from run_policy", func(ctx context.Context, args *config.CmdArgs) error {
-		spec, loadErr := config.LoadRunSpec(args, false)
+		spec, loadErr := loadCommandRunSpec(args)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -62,7 +62,7 @@ func newStrategyTradeCommand() *cobra.Command {
 	var dryRun bool
 	var command *cobra.Command
 	command = newConfigCommandContext("trade", "trade time-series and factor strategies from run_policy", func(ctx context.Context, args *config.CmdArgs) error {
-		spec, loadErr := config.LoadRunSpec(args, false)
+		spec, loadErr := loadCommandRunSpec(args)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -96,7 +96,7 @@ func newStrategyTradeCommand() *cobra.Command {
 func newResearchCommand() *cobra.Command {
 	var command *cobra.Command
 	command = newConfigCommandContext("research", "research factor policies with immutable historical input", func(ctx context.Context, args *config.CmdArgs) error {
-		spec, loadErr := config.LoadRunSpec(args, false)
+		spec, loadErr := loadCommandRunSpec(args)
 		if loadErr != nil {
 			return loadErr
 		}

@@ -183,6 +183,7 @@
 - `strat.LoadStratJobsWithRuntimeState` 为导出 API，仓库内无调用方，保留供外部使用。
 - 负止盈价会被改写为 `enterPrice*0.001`，随后方向校验报 “takeProfit must > enterPrice”，不视为未设置。
 - 当前品种的附加数据源订阅也会触发 `OnDataSubs`，策略必须实现对应的 `OnData` 处理。
+- 时序回测的交易标的使用主市场。额外市场行情通过 `OnDataSubs` 声明为参考订阅，交易标的列表出现额外市场标的会返回配置错误。
 - `runtimeMarket` 在 Job 绑定 `symbols` 且 `Symbol.Market` 与 `Env.MarketType` 都为空时返回空串，现货禁空检查不生效。
 - legacy `strat.New` 复用 `pol.RunTimeframes` 切片并在缓存命中时修改 `obj.Policy`，并发不安全；`NewStrategy` 则克隆。
 - `NewStrategy` 的日志依赖 `state.Core`，所有入口必须先 `BindRuntime`；`Runtime.OnClose` 依赖 `Core` 已设置。

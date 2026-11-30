@@ -53,6 +53,7 @@ func RunCmd() {
 	stopSignals := installSignalHandler(cancel)
 	defer stopSignals()
 	deadlock.Opts.Disable = true
+	commandOwnsProcessDisplay.Store(true)
 	cobra.MousetrapHelpText = ""
 	if err := ExecuteContext(ctx, os.Args[1:]); err != nil {
 		writeCommandError(os.Stderr, err)

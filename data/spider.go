@@ -100,10 +100,9 @@ func (s *LiveSpider) consumeSeriesWriteQ(workNum int) {
 					}
 					waitCost := jobDeps.utcStamp() - job.ReceiveAt
 					barEnd := job.Rows[len(job.Rows)-1].EndMS
-					barEndStr := btime.ToDateStr(barEnd, core.DefaultDateFmt)
 					log.Info("save series", zap.Int32("sid", job.Sid), zap.Int64("waitMS", waitCost),
 						zap.Duration("saveDb", saveCost), zap.Duration("send", totalCost-saveCost),
-						zap.Int("num", len(job.Rows)), zap.String("barEnd", barEndStr))
+						zap.Int("num", len(job.Rows)), zap.Time("barEnd", time.UnixMilli(barEnd)))
 				}
 			}()
 			// Persistence and its closed-fact observation remain in the original

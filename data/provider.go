@@ -278,6 +278,7 @@ func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPr
 	} else {
 		startTime = p.deps.timeMS()
 	}
+	replay := p.collectMarketWarmupCallbacks(warmJobs, startTime)
 	// 这里不可使用并行预热，因预热过程会读写btime等全局变量，可能导致指标计算时repeat append on Series panic
 	for _, job := range warmJobs {
 		hold := job.hold
@@ -292,13 +293,66 @@ func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPr
 		}
 		lockMap.Unlock()
 		if err != nil {
+			replay(false)
 			return sinceMap, err
 		}
 	}
+	replay(true)
 	if len(skipWarms) > 0 {
 		p.deps.logger().Warn("warm lacks", zap.String("items", StrWarmLacks(skipWarms)))
 	}
 	return sinceMap, nil
+}
+
+// Mixed-market warmup fetches symbol histories separately. Replay their
+// callbacks in close order so same-close references reach the same batch.
+func (p *Provider[IDataFeeder]) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
+	deps := p.deps
+	if deps == nil || !deps.isBacktest() || deps.Core == nil || deps.Core.Market == "" {
+		return func(bool) {}
+	}
+	hasReference := slices.ContainsFunc(warmJobs, func(job *WarmJob) bool {
+		hold, ok := job.hold.(*DBSeriesFeeder)
+		return ok && hold.Feeder.ExSymbol != nil && hold.Feeder.Market != "" && hold.Feeder.Market != deps.Core.Market
+	})
+	if !hasReference {
+		return func(bool) {}
+	}
+	type callbackEvent struct {
+		evt  *orm.DataSeries
+		call FnDataSeries
+	}
+	var events []callbackEvent
+	callbacks := make(map[*DBSeriesFeeder]FnDataSeries)
+	for _, job := range warmJobs {
+		hold, ok := job.hold.(*DBSeriesFeeder)
+		if !ok || hold.CallBack == nil {
+			continue
+		}
+		if _, exists := callbacks[hold]; exists {
+			continue
+		}
+		call := hold.CallBack
+		callbacks[hold] = call
+		hold.CallBack = func(evt *orm.DataSeries) {
+			events = append(events, callbackEvent{evt: evt, call: call})
+		}
+	}
+	return func(deliver bool) {
+		for hold, call := range callbacks {
+			hold.CallBack = call
+		}
+		deps.setTimeMS(startTime)
+		if !deliver {
+			return
+		}
+		slices.SortStableFunc(events, func(a, b callbackEvent) int {
+			return cmp.Compare(a.evt.EndMS, b.evt.EndMS)
+		})
+		for _, event := range events {
+			event.call(event.evt)
+		}
+	}
 }
 
 type HistProvider struct {
@@ -629,9 +683,48 @@ func (p *HistProvider) downIfNeed() *errs.Error {
 	return nil
 }
 
+// Historical feeders group warmup requests by symbol name, so reject an
+// active reference subscription that would be merged into the primary feed.
+func (p *HistProvider) validateReferenceSymbols(items map[string]map[string]int) *errs.Error {
+	deps := p.deps
+	if deps == nil || deps.Core == nil || !deps.Core.BackTestMode || deps.Strategies == nil || p.symbols == nil {
+		return nil
+	}
+	extras := p.symbols.ExtraMarkets()
+	if len(extras) == 0 {
+		return nil
+	}
+	exchange, market := deps.Core.ExgName, deps.Core.Market
+	accounts := deps.Strategies.Accounts()
+	for _, symbol := range slices.Sorted(maps.Keys(items)) {
+		selected, _ := p.symbols.GetExSymbolCur(symbol)
+		for _, extra := range extras {
+			ref := p.symbols.GetExSymbol2(exchange, extra, symbol)
+			if ref == nil {
+				continue
+			}
+			for _, account := range accounts {
+				infoJobs := deps.Strategies.InfoJobMapView(account)
+				for tf := range items[symbol] {
+					if len(infoJobs[strat.DataSubKey(orm.SeriesSourceKline, ref.ID, tf)]) == 0 {
+						continue
+					}
+					if selected == nil || selected.ID != ref.ID || p.symbols.GetExSymbol2(exchange, market, symbol) != nil {
+						return errs.NewMsg(core.ErrInvalidSymbol, "reference symbol %q is ambiguous across markets", symbol)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (p *HistProvider) SubWarmPairs(items map[string]map[string]int, delOther bool) *errs.Error {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
+	if err := p.validateReferenceSymbols(items); err != nil {
+		return err
+	}
 	newHolds, sinceMap, delPairs, err := p.subWarmPairs(items, delOther, p.pBar)
 	if err != nil {
 		return err

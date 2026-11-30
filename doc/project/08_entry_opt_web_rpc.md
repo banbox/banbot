@@ -53,7 +53,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `backtest.go`（1438 行） | `BackTest` 与 `BackTestLite`：`Init`、`FeedDataSeries`、`RunContext`（主循环、清仓、结果收集）、第三方序列补齐、订单回调、清算。 |
+| `backtest.go` | `BackTest` 与 `BackTestLite`：`Init`、`FeedDataSeries`、`RunContext`（主循环、清仓、结果收集）、第三方序列补齐、订单回调、清算。已启用额外市场的行情用于参考回调，主市场行情推进交易计时和钱包刷新。多市场参考行情按收盘顺序交付，收盘恰好等于历史边界的 K 线归上一段。历史边界触发上一段的待执行批次，批次决策沿用实际收盘时刻。 |
 | `hyper_opt.go`（1452 行） | 超参优化：`RunOptimize`、`runOptimize`（进程内或子进程并行）、`optAndPrint`、`optForGroup`、`runBayes`、`runGOptuna`、滚动回测 `RunRollBTPicker`/`RunBTOverOpt`、日志收集 `CollectOptLog`。 |
 | `common.go`（574 行） | `OptInfo`、`OptGroup`、`ValItem`、`rollBtOpt`，策略参数 `ToPol`，图表 `Chart`/`ChartDs`，`DescGroups`、`AvgGoodDesc`。 |
 | `reports.go`（2677 行） | `BTResult`、`ReportDeps`、`PairPicker` 注册表、报告/图表生成、订单统计；`BTResult` 的 `dumpDetail` 先写 `detail.json.tmp` 再改名并返回 `*errs.Error`（`MarshalFail`/`IOWriteFail`），`dumpBtFiles`/`printBtResult` 向上传递，最终回测写不出 detail.json 时命令以非 0 退出（NaN/Inf 指标由 sonic 序列化为 null，不报错）；`BTResult` 含 `DelistExits`/`GapExits`（退市/数据空洞强平单数）、`GapExitPnlShare`/`DelistExitPnlShare`（对应强平单 Σ|利润| 占全部订单 Σ|利润| 的比例）与 `dailyEquity`（`[UTC 日末 ms, 权益]`，逐日、不抽样，随 Ulcer 日权益采集；`Collect` 的临时尾行在下一次 `recordUlcer` 前被撤掉，日键严格递增；5 分钟状态转储（`cronDumpBtStatus` 定时 goroutine）与喂入 goroutine 的 `logState`/`applyLiquidation`/`Collect` 由 `BTResult.stateMu` 串行）；**爆仓契约**（BtFeatureLevel 10）：`BackTestLite.onLiquidation`（`charge_on_bomb` 关闭）只记录 `liquidation`（时刻/品种/原 BOMB 文本）并终止数据循环，不取消运行时 context；`BackTest.RunContext` 照常清仓（`bot_stop` 平仓单改标 `liquidation`），再由 `BTResult.applyLiquidation` 把爆仓时刻到窗口末的权益记为 0（曲线按爆仓前采样密度补零样本、`dailyEquity` 逐日补 0、`minReal` 0、`maxDrawDownPct` 100），`Collect` 令 `totProfit=-totalInvest`、`totProfitPct=-100`、`finBalance=0`；Ulcer 累加器 `AllowZero` 使 0 权益按 −100% 回撤计、CAGR −1（UPI = −100/UI，有限）；`detail.json` 仅爆仓时出现 `liquidated:true`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason`；`out.log` 指标表多一行 `Liquidated`。优化试验与普通回测走同一条路径，同参同区间指标一致。组合引擎（factor/statarb）的 NAV≤0 见下方破产段与 07_factor_engine；`orders.csv` 末列 `funding` 为订单资金费（真实 `funding_rate` 双向结算或 `bt_funding_apr` 近似值），`exitFee` 不含该部分。 **破产（BtFeatureLevel 12，issue 162）**：`BackTestLite.checkEquityDepleted`（订单变动或新 bar 时间后，在 `FeedDataSeries` 末尾；`charge_on_bomb` 时不判）按 `BanWallets.EquityWithOrders`（余额 + 未平仓订单当下浮盈）≤ 0 记 `liquidation{cause: equity_depleted}`，之后 `FeedDataSeries` 直接返回 false（不再开仓）；`checkFinalBalance` 在收尾平仓后余额仍 ≤ 0 同样记破产；强平路径的原因为 `margin_liquidation`；`BTResult.LiquidatedCause` 输出 `liquidated_cause`；`applyLiquidation` 在 Ulcer 累加器因爆仓前日收盘 ≤ 0 失效时按 `DailyEquity` 重建（≤0 记 0）；`BTResult.equityNow`（曲线、Ulcer）与破产判定共用 `BanWallets.EquityWithOrders`（默认；`bt_fresh_equity: false` 时曲线回到缓存浮盈口径，破产判定不变），该函数仅对合约市场叠加订单浮盈，现货 base 币已在钱包估值里。 |
@@ -184,7 +184,7 @@
 
 开发 Web 的任务、构建、数据工具和 WebSocket 日志统一写入该实例的 logger。WebUI 的日志面板读取同一实例的日志文件。
 
-开发 Web 和实盘面板共用浏览器时区偏好，缺省取浏览器所在设备的时区。K 线和时序页面把本地输入转换成 Unix 毫秒后提交，图表用同一时区格式化时间轴和提示。Web 回测表单生成绝对时间边界，服务端按 UTC 时刻查询。运行命令的日志时间含数值偏移，Web 日志面板可按浏览器偏好换算带偏移的时间。
+开发 Web 和实盘面板共用浏览器时区偏好，缺省取浏览器所在设备的时区。K 线和时序页面把本地输入转换成 Unix 毫秒后提交，图表用同一时区格式化时间轴和提示。Web 回测表单生成绝对时间边界，服务端按 UTC 时刻查询。运行命令的日志时间含数值偏移，Web 日志面板可按浏览器偏好换算带偏移的时间。CLI 配置加载时也为进程级 Banexg 和 Banta 日志安装相同的展示时区。
 
 1. 前端 `POST run_backtest` → 任务写入 `ormu`（`ormu.Task`，含 `Args`）。
 2. `startBtTaskScheduler`（`dev/common.go:342`）→ `executeBtTask`（:87）启动子进程 `os.Executable() backtest <task.Args>`（:104），环境变量 `BanDataDir`、`BanStratDir`。
@@ -195,7 +195,7 @@
 2. 登录：`postLogin`（`auth.go:187`）比较用户名与明文密码，检查 `AllowIPs`，签发 HS256 token（默认 168 小时）。
 3. execution 机器人（时序、因子、混合）只在恰有一个账户时启动本 API（`accountDashboardConfig`）；鉴权头为 `X-Authorization: Bearer <token>`，并需 `X-Account`。
 4. 账户范围：`wrapAccount`（`biz.go:239`）读取 `X-Account` 头，并与 JWT 中的 `AccRoles` 比对。
-5. `/api/bot/performance` 接收 Unix 毫秒的 `start` 和 `stop`，兼容旧版的 Unix 秒参数。日、周、月分组使用查询的 `timezone`，缺省跟随服务端设置。周从当地日期的周一开始。
+5. `/api/bot/performance` 接收 Unix 毫秒的 `start` 和 `stop`，兼容旧版的 Unix 秒参数。日、周、月分组使用查询的 `timezone`，缺省跟随服务端设置。周从当地日期的周一开始。订单分组统计和下载交易记录接口将无偏移的起止时间按请求的 `timezone` 或服务端展示时区解析为 Unix 毫秒。
 
 ### 4.8 通知
 1. 业务调用 `rpc.SendMsg`（`notify.go:217`）：若未就绪则 `InitRPC`；用 `webhook[msgType]` 模板渲染 payload（`FormatWithMap`），写入 `msg["name"]`。

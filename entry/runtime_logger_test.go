@@ -10,6 +10,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banexg/log"
+	"github.com/banbox/banta"
+	"go.uber.org/zap/zapcore"
 )
 
 func TestRuntimeDefaultLogPaths(t *testing.T) {
@@ -112,5 +114,35 @@ func TestEntryLoggerDisplaysConfiguredOffset(t *testing.T) {
 	_, offset := stamp.Zone()
 	if parseErr != nil || offset != 5*3600+45*60 || stamp.Before(start.Truncate(time.Millisecond)) || stamp.After(time.Now()) {
 		t.Fatalf("log time = %q: %v", prefix, parseErr)
+	}
+}
+
+func TestCommandDisplayTimezoneAppliesToExistingGlobalLogger(t *testing.T) {
+	encoder := log.NewTextEncoderByConfig(&log.Config{})
+	previous := log.DisplayLocation()
+	commandOwnsProcessDisplay.Store(true)
+	t.Cleanup(func() {
+		commandOwnsProcessDisplay.Store(false)
+		log.SetDisplayLocation(previous)
+		banta.SetDisplayLocation(nil)
+	})
+	_, err := loadCommandRunSpec(&config.CmdArgs{
+		DataDir: t.TempDir(), NoDefault: true, TimeZone: "Asia/Shanghai",
+		ConfigData: "display_timezone: UTC\ntime_start: '20261129'\ntime_end: '20261130'\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Date(2026, 11, 29, 18, 42, 48, 453000000, time.UTC)
+	line, encodeErr := encoder.EncodeEntry(zapcore.Entry{Time: stamp, Message: "load markets"}, nil)
+	if encodeErr != nil {
+		t.Fatal(encodeErr)
+	}
+	defer line.Free()
+	if !strings.HasPrefix(line.String(), "2026/11/30 02:42:48.453 +08:00 ") {
+		t.Fatalf("dependency log: %s", line.String())
+	}
+	if time.Local != time.UTC {
+		t.Fatalf("internal timezone changed to %s", time.Local)
 	}
 }

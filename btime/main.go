@@ -8,6 +8,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banexg/log"
 	"github.com/banbox/bntp"
 )
 
@@ -31,7 +32,7 @@ func DisplayLocation() *time.Location {
 	if LocShow != nil {
 		return LocShow
 	}
-	return HostLocation()
+	return log.DisplayLocation()
 }
 
 /*

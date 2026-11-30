@@ -97,7 +97,7 @@
 
 ## 关键流程
 
-下载交易所订单与检查 K 线一致性的工具使用 Unix 毫秒查询。报告和日志中的起止时间按所属运行时的展示时区格式化。
+下载交易所订单与检查 K 线一致性的工具使用 Unix 毫秒查询。报告和日志中的起止时间按所属运行时的展示时区格式化。钱包的动态下单额度日志使用结构化时间字段。
 
 ### 1. 启动与运行时绑定
 
@@ -109,6 +109,7 @@
 ### 2. 数据系列到策略
 
 - `biz/trader.go:FeedDataSeries`（:544）→ `ResolveDataSeriesSymbol`（:403）→ `feedClosedSeries`（:644，更新价格、`UpdateByDataSeries`、`OnEnvSeries`）→ 串行 `feedClosedSeriesSerial`（:731）或并行 `feedClosedSeriesParallel`（:774）→ `onAccountDataSeries`（:824）→ `onAccountDataSeriesJob`（:1059：OnData/OnBar → 批量任务 → CheckCustomExits → ProcessOrders）。
+- 回测允许同交易所由运行时通过 `extra_markets` 启用的 K 线参考订阅。序列符号须归当前运行时所有，跨市场同名参考标的会显式报错。额外市场 K 线更新参考环境和信息订阅，同一收盘时刻的批量信息回调一起处理。订单撮合与账户价格由主市场行情驱动。
 - 非 K 线系列：`feedDataOnlySeries`（:574）→ `deliverDataOnlySeries`（:627）。
 - 批量：`biz/biz.go:AddBatchJobWithRuntimeDeps`（:480，延迟 `core.DelayBatchMS`）→ `TryFireBatchesWithRuntimeDeps`（:517）；warmup 时不下单。
 - 致命熔断：`trader.go:onAccountInfoSeries`（:883）中 `env.VNum > 1000` 且持续新增时 `setBotRunning(false)`（:922）。

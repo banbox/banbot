@@ -971,11 +971,10 @@ func BulkDownOHLCVWithOptions(exchange banexg.BanExchange, exsList map[int32]*Ex
 		return err
 	}
 	barNum := int((endMS - startMS) / tfMSecs)
-	startText := btime.ToDateStr(startMS, "")
-	endText := btime.ToDateStr(endMS, "")
 	var pBar *utils.PrgBar
 	if barNum*len(exsList) > 99000 || len(exsList) > 10 || prg != nil {
-		log.Info(fmt.Sprintf("bulk down %s %d pairs %s-%s, len:%d\n", timeFrame, len(exsList), startText, endText, barNum))
+		log.Info("bulk down", zap.String("timeframe", timeFrame), zap.Int("pairs", len(exsList)),
+			zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)), zap.Int("len", barNum))
 		pBar = utils.NewPrgBar(len(exsList)*core.StepTotal, "BulkDown")
 		defer pBar.Close()
 		if prg != nil {

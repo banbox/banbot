@@ -272,6 +272,14 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 			allowedSet[p] = true
 		}
 	}
+	if explicitStrategyState && admissionState != nil && admissionState.BackTestMode && hooks.LookupSymbol != nil {
+		for _, pair := range adds {
+			exs, _ := hooks.LookupSymbol(pair)
+			if err := checkBacktestTradingMarket(admissionState, exs); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if req.CloseOnRemove && hooks.ExitOrders == nil {
 		// Validate before any side effect (open limits, unwatch, shutdown).
 		for _, pair := range removes {
@@ -347,8 +355,14 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 	}
 	logWarm := func(pair, tf string, num int) {}
 	dirt := req.Strat.Policy.OdDirt()
+	type pairAddition struct {
+		pair, tf        string
+		publish, cancel func()
+	}
+	var additions []pairAddition
+	preparedPairs := make(map[string]bool)
 	for _, pair := range adds {
-		if _, exists := curMap[pair]; exists {
+		if _, exists := curMap[pair]; exists || preparedPairs[pair] {
 			continue
 		}
 		if !req.ForceAdd && !allowedSet[pair] {
@@ -364,6 +378,32 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 			continue
 		}
 		exs, _ := hooks.LookupSymbol(pair)
+		envKey := pair + "_" + tf
+		env, exists := strategyState.Env(envKey)
+		if !exists {
+			env = newBarEnvForState(strategyState, admissionState, exs, tf)
+		}
+		publish, cancel, err := prepareStratJobsWithExchange(strategyState, admissionState, exchange, req.Strat, tf, exs, env, dirt, logWarm, accLimits, hooks.SymbolState)
+		if err != nil {
+			unlockJobsWriteForState(strategyState)
+			locked = false
+			cancel()
+			for _, addition := range slices.Backward(additions) {
+				addition.cancel()
+			}
+			return nil, err
+		}
+		preparedPairs[pair] = true
+		additions = append(additions, pairAddition{pair: pair, tf: tf, cancel: cancel, publish: func() {
+			if !exists {
+				strategyState.SetEnv(envKey, env)
+			}
+			publish()
+		}})
+	}
+	for _, addition := range additions {
+		pair, tf := addition.pair, addition.tf
+		addition.publish()
 		items, ok := strategyState.pairStrats[pair]
 		if !ok {
 			items = map[string]*TradeStrat{}
@@ -372,8 +412,6 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 		items[req.Strat.Name] = req.Strat
 		curMap[pair] = tf
 		enableAdmissionPair(admissionState, pair)
-		env := initBarEnvWithState(strategyState, admissionState, exs, tf)
-		ensureStratJobWithExchange(strategyState, admissionState, exchange, req.Strat, tf, exs, env, dirt, logWarm, accLimits, hooks.SymbolState)
 		if len(req.Strat.WsSubs) > 0 {
 			envKey := pair + "_" + tf
 			for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {

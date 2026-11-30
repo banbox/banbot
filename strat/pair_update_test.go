@@ -384,6 +384,66 @@ func TestPairUpdateHooksDefaultLookupUsesSymbolState(t *testing.T) {
 	}
 }
 
+func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
+	state, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(state.Close)
+	state.SetRunMode(core.RunModeBackTest)
+	const exchange, primary, valid, invalid, tf = "runtime", "spot", "ADA/USDT", "ETH/USDT", "1s"
+	state.ExgName, state.Market = exchange, primary
+	symbols := orm.NewSymbolStateWithIdentity(exchange, primary)
+	symbols.AllowExtraMarkets("margin")
+	ref := &orm.ExSymbol{ID: 13, Exchange: exchange, Market: "margin", Symbol: "BTC/USDT"}
+	if err := symbols.SetExSymbols([]*orm.ExSymbol{
+		{ID: 10, Exchange: exchange, Market: primary, Symbol: valid},
+		{ID: 11, Exchange: exchange, Market: primary, Symbol: invalid},
+		{ID: 12, Exchange: exchange, Market: primary, Symbol: ref.Symbol}, ref,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	strategies := NewState()
+	strategies.accJobs[config.DefAcc] = map[string]map[string]*StratJob{}
+	warmed := false
+	var started, stopped []string
+	strategies.SetPairUpdateHooks(PairUpdateHooks{
+		Core: state, SymbolState: symbols, StrategyState: strategies,
+		Exchange: &pairUpdateTestExchange{}, LookupSymbol: symbols.GetExSymbolCur,
+		SubWarmPairs: func(map[string]map[string]int, bool) *errs.Error {
+			warmed = true
+			return nil
+		},
+	})
+	strategy := &TradeStrat{
+		Name: "ambiguous_ref", Policy: &config.RunPolicyConfig{RunTimeframes: []string{tf}},
+		OnStartUp:  func(job *StratJob) { started = append(started, job.Symbol.Symbol) },
+		OnShutDown: func(job *StratJob) { stopped = append(stopped, job.Symbol.Symbol) },
+		OnDataSubs: func(job *StratJob) []*DataSub {
+			if job.Symbol.Symbol != invalid {
+				return nil
+			}
+			return []*DataSub{{Source: orm.SeriesSourceKline, ExSymbol: ref, TimeFrame: tf}}
+		},
+		OnData: func(*StratJob, DataEvent) {},
+	}
+	result, updateErr := strategy.UpdatePairs(PairUpdateReq{
+		Core: state, StrategyState: strategies, ForceAdd: true, Add: []string{valid, invalid},
+	})
+	if updateErr == nil || updateErr.Code != core.ErrInvalidSymbol || result != nil {
+		t.Fatalf("ambiguous reference admission returned %v, %v", result, updateErr)
+	}
+	if !slices.Equal(started, []string{valid, invalid}) || !slices.Equal(stopped, []string{invalid, valid}) {
+		t.Fatalf("startup %v, shutdown %v, want each prepared job closed in reverse order", started, stopped)
+	}
+	for _, pair := range []string{valid, invalid} {
+		_, hasEnv := strategies.Env(pair + "_" + tf)
+		if state.PairEnabled(pair) || warmed || hasEnv || len(strategies.JobMapView(config.DefAcc, pair+"_"+tf)) != 0 {
+			t.Fatalf("rejected reference left %s active or subscribed to feeds", pair)
+		}
+	}
+}
+
 func TestInitBarEnvUsesSymbolIdentity(t *testing.T) {
 	resetStratGlobals()
 	oldExgName, oldMarket := core.ExgName, core.Market

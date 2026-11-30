@@ -411,8 +411,10 @@ func (f *Feeder) fireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.Data
 		f.deps.logger().Error("enrich stored kline fields fail", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Error(err))
 		return err
 	}
+	referenceMarket := f.deps != nil && f.deps.isBacktest() && f.deps.Core != nil &&
+		f.deps.Core.Market != "" && f.Market != "" && f.Market != f.deps.Core.Market
 	for _, row := range rows {
-		if (!isLive || f.isWarmUp) && (f.deps == nil || !f.deps.IsolatedSubscriptions) {
+		if !referenceMarket && (!isLive || f.isWarmUp) && (f.deps == nil || !f.deps.IsolatedSubscriptions) {
 			if f.deps == nil {
 				btime.CurTimeMS = row.TimeMS + tfMSecs
 			} else {

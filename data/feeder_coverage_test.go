@@ -66,6 +66,29 @@ func TestFeederBacktestWarmupBoundaryUsesBarEnd(t *testing.T) {
 	}
 }
 
+func TestBacktestReferenceFeederKeepsPrimaryClock(t *testing.T) {
+	clock := btime.NewClockState(true, nil)
+	const primaryTime = int64(10_000)
+	clock.SetTimeMS(primaryTime)
+	calls := 0
+	feeder := &Feeder{
+		ExSymbol: &orm.ExSymbol{Symbol: "BTC/USDT", Market: banexg.MarketSpot},
+		deps:     &RuntimeDeps{Core: &core.State{BackTestMode: true, Market: banexg.MarketLinear}, Clock: clock},
+		CallBack: func(evt *orm.DataSeries) {
+			calls++
+			if clock.TimeMS() != primaryTime || evt.EndMS != 120_000 {
+				t.Fatalf("primary clock=%d, reference end=%d", clock.TimeMS(), evt.EndMS)
+			}
+		},
+	}
+	if err := feeder.fireCallBacks("1m", 60_000, []*orm.DataSeries{{TimeMS: 60_000, EndMS: 120_000}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || clock.TimeMS() != primaryTime {
+		t.Fatalf("reference callbacks=%d, primary clock=%d", calls, clock.TimeMS())
+	}
+}
+
 func TestHistoricalCoverageForFeederRequiresStrictHistoricalReplay(t *testing.T) {
 	previousMode, previousData, previousCoverage := core.BackTestMode, config.Data, config.HistoricalCoverage
 	config.HistoricalCoverage = &config.HistoricalCoverageConfig{

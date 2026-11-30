@@ -1,6 +1,6 @@
 # 交易所封装（exg）、品种筛选（goods）与国内市场（cn_markets）
 
-> 基线：仓库 main 分支。banexg 依赖为 `github.com/banbox/banexg v0.2.66`（go.mod:11），交易所侧能力以该模块缓存源码核实。行号仅作定位参考。
+> 基线：仓库 main 分支。banexg 依赖为 `github.com/banbox/banexg v0.2.70`（go.mod:11），交易所侧能力以该模块缓存源码核实。行号仅作定位参考。
 
 ## 定位与职责
 

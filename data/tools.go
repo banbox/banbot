@@ -686,9 +686,8 @@ func build1mSymbolTick(inPath string, fid int, file *zip.File, dones map[string]
 					sumVol = volume
 				} else {
 					// 有些数据时间错了，提早了2分钟，但成交量正确，跳过异常数据
-					timeStr := btime.ToDateStr(curMinMS, "")
 					log.Warn("skip volume invalid", zap.Float64("old", sumVol), zap.Float64("new", volume),
-						zap.String("time", timeStr), zap.String("nm", oldKey))
+						zap.Time("time", time.UnixMilli(curMinMS)), zap.String("nm", oldKey))
 					continue
 				}
 			}
@@ -701,9 +700,8 @@ func build1mSymbolTick(inPath string, fid int, file *zip.File, dones map[string]
 					// 部分tick，成交量、均价、换手率均为0，是无效的，需要跳过
 					continue
 				}
-				timeStr := btime.ToDateStr(curMinMS, "")
 				log.Warn("volume may invalid", zap.Float64("old", sumVol), zap.Float64("new", volume),
-					zap.String("time", timeStr), zap.String("nm", oldKey))
+					zap.Time("time", time.UnixMilli(curMinMS)), zap.String("nm", oldKey))
 				continue
 			}
 			if volume > bar1m.Volume {

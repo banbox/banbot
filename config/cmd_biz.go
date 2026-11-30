@@ -86,17 +86,13 @@ func (a *CmdArgs) SetLog(showLog bool, handlers ...zapcore.Core) {
 			location = configured
 		}
 	}
-	logger, properties, err := log.InitLogger(logCfg, zap.WithClock(displayLogClock{Location: location}))
+	logCfg.DisplayLocation = location
+	logger, properties, err := log.InitLogger(logCfg)
 	if err != nil {
 		log.Fatal("initialize logger error", zap.Error(err))
 		return
 	}
-	outputCore := log.NewTextCore(NewDisplayLogEncoder(location), properties.Syncer, properties.Level)
-	if len(handlers) > 0 {
-		outputCore = zapcore.NewTee(append([]zapcore.Core{outputCore}, handlers...)...)
-	}
-	properties.Core = outputCore
-	log.ReplaceGlobals(logger.WithOptions(zap.WrapCore(func(zapcore.Core) zapcore.Core { return outputCore })), properties)
+	log.ReplaceGlobals(logger, properties)
 	if showLog && logFile != "" {
 		log.Info("Log To", zap.String("path", logFile))
 	}
@@ -107,21 +103,5 @@ func NewDisplayLogEncoder(location *time.Location) zapcore.Encoder {
 	if location == nil {
 		location = btime.HostLocation()
 	}
-	encoderConfig := log.NewEncoderConfig()
-	encoderConfig.EncodeTime = func(t time.Time, enc zapcore.PrimitiveArrayEncoder) {
-		enc.(*log.TextEncoder).Buf.AppendString(t.In(location).Format("2006/01/02 15:04:05.000 -07:00"))
-	}
-	return log.NewTextEncoder(encoderConfig, false, false)
-}
-
-type displayLogClock struct {
-	*time.Location
-}
-
-func (c displayLogClock) Now() time.Time {
-	return time.Now().In(c.Location)
-}
-
-func (displayLogClock) NewTicker(interval time.Duration) *time.Ticker {
-	return time.NewTicker(interval)
+	return log.NewTextEncoderByConfig(&log.Config{DisplayLocation: location})
 }

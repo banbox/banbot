@@ -1,12 +1,17 @@
 package live
 
 import (
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/web/base"
+	"github.com/gofiber/fiber/v2"
 )
 
 func TestPerformanceDateUsesRuntimeLocation(t *testing.T) {
@@ -35,7 +40,7 @@ stake_currency: [USDT]
 	}
 	deps := rt.BizDeps()
 	handlers := newAPIHandlers(&deps)
-	location, locationErr := handlers.performanceLocation("")
+	location, locationErr := handlers.displayLocation("")
 	if locationErr != nil {
 		t.Fatal(locationErr)
 	}
@@ -45,11 +50,28 @@ stake_currency: [USDT]
 			t.Fatalf("period %q = %q, want %q", period, got, expected)
 		}
 	}
-	location, locationErr = handlers.performanceLocation("America/New_York")
+	location, locationErr = handlers.displayLocation("America/New_York")
 	if locationErr != nil {
 		t.Fatal(locationErr)
 	}
 	if got := performanceDate(timestamp, "month", location); got != "2026-09" {
 		t.Fatalf("browser override month = %q", got)
+	}
+}
+
+func TestDashboardTimeInputsRejectAmbiguousLocalTime(t *testing.T) {
+	h := newAPIHandlers(nil)
+	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
+	app.Get("/group_sta", h.getGroupSta)
+	app.Post("/start_down_trade", h.postStartDownTrade)
+	query := url.Values{"timezone": {"America/New_York"}, "startTime": {"2026-11-01 01:30"}}
+	code, body := doReq(t, app, http.MethodGet, "/group_sta?"+query.Encode(), "")
+	if code != http.StatusBadRequest || !strings.Contains(body, "is ambiguous in America/New_York") {
+		t.Fatalf("group stats = %d %s", code, body)
+	}
+	code, body = doReq(t, app, http.MethodPost, "/start_down_trade",
+		`{"timezone":"America/New_York","startTime":"2026-10-31T23:00:00-04:00","endTime":"2026-11-01 01:30","source":"trade"}`)
+	if code != http.StatusBadRequest || !strings.Contains(body, "is ambiguous in America/New_York") {
+		t.Fatalf("trade download = %d %s", code, body)
 	}
 }
