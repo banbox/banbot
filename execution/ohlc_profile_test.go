@@ -10,6 +10,26 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
+func TestOHLCProfilePendingOrderAfterBarGap(t *testing.T) {
+	const orderAt int64 = 1681948800000
+	bar := &orm.SeriesOHLCV{Time: 1682179200000, Open: 0.06545, High: 0.06612, Low: 0.06545, Close: 0.0661}
+	profile := OHLCProfile{}
+	for _, test := range []struct {
+		name  string
+		order OHLCOrder
+	}{
+		{"market", OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, CreateAt: orderAt}},
+		{"marketable limit", OHLCOrder{OrderType: banexg.OdTypeLimit, IsBuy: true, Price: 0.066, CreateAt: orderAt}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fill, matched := profile.MatchPending(bar, test.order, 8*3600, 15)
+			if !matched || fill.TimeMS != bar.Time || fill.Rate != 0 || fill.Price != bar.Open {
+				t.Fatalf("match=%v fill=%+v, want opening price %g at %d", matched, fill, bar.Open, bar.Time)
+			}
+		})
+	}
+}
+
 func TestOHLCProfileStopAndProtectionFixedFacts(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
 	bar := &orm.SeriesOHLCV{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}

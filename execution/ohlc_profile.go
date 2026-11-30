@@ -82,8 +82,11 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 	}
 	barStartMS := utils.AlignTfMSecs(fill.TimeMS, int64(tfSecs*1000))
 	if bar.Time > 0 && fill.TimeMS <= bar.Time {
+		// An order carried across a data gap first becomes fillable on the available bar.
 		barStartMS = bar.Time
+		fill.TimeMS = bar.Time
 	}
+	orderRate := max(0, float64((order.CreateAt-barStartMS)/1000)/float64(tfSecs))
 	var minRate float64
 	if order.Enter && order.Stop > 0 {
 		if !p.StopEntryTriggered(order.IsBuy, order.Stop, bar.Low, bar.High) {
@@ -94,8 +97,7 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 		if strings.Contains(order.OrderType, "limit") && order.Price > 0 && (order.Price > order.Stop) == order.Short {
 			fill.Price = order.Price
 		}
-		minRate = float64((order.CreateAt-barStartMS)/1000) / float64(tfSecs)
-		minRate = p.MarketRate(bar, order.Stop, order.IsBuy, true, minRate)
+		minRate = p.MarketRate(bar, order.Stop, order.IsBuy, true, orderRate)
 		fill.Rate = minRate
 		fill.TimeMS = bar.Time + int64(float64(tfSecs)*minRate)*1000
 	}
@@ -169,7 +171,7 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 			}
 		}
 		if minRate == 0 {
-			minRate = float64((order.CreateAt-barStartMS)/1000) / float64(tfSecs)
+			minRate = orderRate
 		}
 		fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
 		fill.TimeMS = bar.Time + int64(float64(tfSecs)*fill.Rate)*1000
