@@ -31,18 +31,18 @@
     }
   }
   
-  let menuItems = $state([
+  const menuItems = $derived([
     { path: localizeHref('/dash/board'), icon: 'home', text: m.home() },
     { path: localizeHref('/dash/strat_job'), icon: 'square-stack-3', text: m.strat_job() },
     { path: localizeHref('/dash/kline'), icon: 'chart-bar', text: m.kline() },
     { path: localizeHref('/dash/series'), icon: 'chart-bar', text: m.data() },
     { path: localizeHref('/dash/perf'), icon: 'calender', text: m.perf() },
     { path: localizeHref('/dash/order'), icon: 'number-list', text: m.order() },
-    { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate() },
+    { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate(), hideInDryRun: true },
     { path: localizeHref('/dash/setting'), icon: 'setting', text: m.config() },
-    { path: localizeHref('/dash/tool'), icon: 'tool', text: m.tools() },
+    { path: localizeHref('/dash/tool'), icon: 'tool', text: m.tools(), hideInDryRun: true },
     { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() }
-  ]);
+  ].filter(item => $acc.env !== 'dry_run' || !item.hideInDryRun));
 
   function clickAccount(acc: BotAccount) {
     activeAcc(acc)
@@ -65,12 +65,6 @@
   onMount(async () => {
     checkIfInIframe();
     loadAccounts().then(() => {
-      if($acc.env === 'dry_run'){
-        // Remove rebate page (index 5) and tools page (index 7)
-        // Note: Remove in reverse order to maintain correct indices
-        menuItems.splice(7, 1); // Remove tools page
-        menuItems.splice(5, 1); // Remove rebate page
-      }
       $site.apiHost = $acc.url;
       $site.apiReady = true;
       $site.apiReadyCbs.forEach(cb => cb());

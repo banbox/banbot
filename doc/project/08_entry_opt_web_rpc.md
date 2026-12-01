@@ -1,6 +1,6 @@
 # 08 应用编排与接口模块：entry / opt / web / rpc / llm
 
-> 基于当前源码（分支 main，`core.Version = v0.8.2`，`core.UIVersion = v0.8.2`）梳理。文中 `文件:行号` 均经过核对。
+> 基于当前源码（分支 main，`core.Version = v0.8.4`，`core.UIVersion = v0.8.4`）梳理。文中 `文件:行号` 均经过核对。
 >
 > 本文描述 entry/opt/web/rpc/llm 的当前实现，行号仅作定位参考。
 
@@ -284,6 +284,7 @@
 - 字段解析参考 `webHookItem`（`webhook.go:152`）。模板变量由 `FormatWithMap` 渲染，`msg` 中的 `account`、`type`、`name` 可用。
 
 ### 7.8 修改前端 web/ui
+- Dashboard 侧栏在 `dry_run` 账户下显示订单和配置，隐藏返佣和工具。订单页 `/dash/order` 在此模式下仅显示机器人订单。
 - 前端修改后需编译打包，并更新 `core/data.go` 中的 `UIVersion`（AGENTS 通用要求），否则已部署的 `uidist` 不会被替换。
 - 前端 API 请求集中在 `src/lib/netio.ts`；路由对应关系见 `doc/help_ui.md`。
 
