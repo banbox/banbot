@@ -69,6 +69,7 @@ type BanWallets struct {
 	skipWarned sync.Map
 	peakMu     sync.Mutex
 	peakEquity float64
+	shortage   fundShortageLog
 }
 
 // WalletStaleMS is the max age of exchange balances before they are fetched
@@ -458,6 +459,13 @@ func (w *BanWallets) CostAva(odKey string, symbol string, amount float64, negati
 	return realCost, nil
 }
 
+func (w *BanWallets) availableOf(code string) float64 {
+	wallet := w.Get(code)
+	wallet.lock.Lock()
+	defer wallet.lock.Unlock()
+	return wallet.Available
+}
+
 /*
 CostFrozen
 This method is not used for contracts
@@ -656,11 +664,20 @@ func (w *BanWallets) EnterOd(od *ormo.InOutOrder) (float64, *errs.Error) {
 			legalCost /= od.Leverage
 		}
 
-		quoteCost = w.GetAmountByLegal(quoteCode, legalCost)
-		quoteCost, err = w.CostAva(odKey, quoteCode, quoteCost, false, 0)
+		wantCost := w.GetAmountByLegal(quoteCode, legalCost)
+		available := w.availableOf(quoteCode)
+		quoteCost, err = w.CostAva(odKey, quoteCode, wantCost, false, 0)
 
 		if err != nil {
+			if err.Code == core.ErrLowFunds {
+				w.recordFundShortage(FundShortageEvent{Kind: FundShortEntryReject, Order: odKey, Coin: quoteCode,
+					Required: wantCost, Available: available})
+			}
 			return 0, err
+		}
+		if quoteCost < wantCost {
+			w.recordFundShortage(FundShortageEvent{Kind: FundShortEntryReduced, Order: odKey, Coin: quoteCode,
+				Required: wantCost, Available: available})
 		}
 
 		// Calculate nominal quantity
@@ -970,7 +987,11 @@ func (w *BanWallets) UpdateOds(odList []*ormo.InOutOrder, currency string) *errs
 		// 价格走势和预期相同。所需保证金增长
 		err := wallet.SetMargin(odKey, curMargin)
 		if err != nil {
-			w.runtimeCore.Log().Debug("cash lack, add margin fail", zap.String("od", odKey), zap.Error(err))
+			wallet.lock.Lock()
+			available := wallet.Available + wallet.Frozens[odKey]
+			wallet.lock.Unlock()
+			w.recordFundShortage(FundShortageEvent{Kind: FundShortMarginTopUp, Order: odKey, Coin: currency,
+				Required: curMargin, Available: available})
 		}
 	}
 	return nil

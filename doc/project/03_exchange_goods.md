@@ -152,6 +152,8 @@
 5. 无论静态与否，`EnsureCurSymbolsWithRuntimeConfig` 都会在候选确定后执行一次。
 6. `allowFilter` 为真时调用 `FilterPairsWithRuntimeDeps(filters[1:], deps, pairs, timeMS)`（goods/biz.go:340），逐个 `RuntimeFilter` / `SymbolStateFilter` / `IFilter`。
 7. pairmgr `offset` / `limit` 截断。
+
+按时点排名的边界：只有在根级与各 `run_policy` 都没有静态 `pairs` 时，`VolumePairList` 才作为 producer 排名（`bt_strict` + `bt_no_kline_download` 且无 `historical_coverage` 时直接读库），`pairmgr.cron` 每次刷新按刷新时刻重排。候选来自当前交易所市场表或 `market_snapshot`，不在其中的已下架品种不会入选。静态池跳过 producer（`filters[0]`），`force_filters` 只应用其后的过滤器。
 8. `deps.Core.SetPairs(pairs, additional)`；对已被禁用的 banned 标的清除 ban 时间。
 
 ### 9. 历史量与 OHLCV 过滤的公共管线

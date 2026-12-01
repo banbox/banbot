@@ -522,12 +522,15 @@ func (o *OrderMgr) symbolFundingPoints(symbol string) ([]fundingRatePoint, bool)
 			if exs, err := o.exSymbolCur(symbol); err == nil && exs != nil && exs.ID > 0 {
 				var startMS int64 = 0
 				var endMS int64 = math.MaxInt64 / 2
+				// settleEndMS is the last settlement a replay of this window may observe.
+				var settleEndMS int64 = math.MaxInt64
 				if cfg := o.walletDeps.ConfigView(); cfg != nil && cfg.TimeRange != nil {
 					if cfg.TimeRange.StartMS > 8*3600*1000 {
 						startMS = cfg.TimeRange.StartMS - 8*3600*1000
 					}
 					if cfg.TimeRange.EndMS > 0 {
-						endMS = cfg.TimeRange.EndMS + 8*3600*1000
+						// Rows are selected by interval open time; their settlement (EndMS) is checked below.
+						endMS, settleEndMS = cfg.TimeRange.EndMS, cfg.TimeRange.EndMS
 					}
 				}
 				info := orm.NewFundingRateSeriesInfo(orm.DefaultFundingRateTF)
@@ -545,7 +548,7 @@ func (o *OrderMgr) symbolFundingPoints(symbol string) ([]fundingRatePoint, bool)
 						if atMS <= 0 {
 							atMS = row.TimeMS
 						}
-						if atMS > 0 {
+						if atMS > 0 && atMS <= settleEndMS {
 							stored = append(stored, fundingRatePoint{AtMS: atMS, Rate: rate})
 						}
 					}
@@ -1637,7 +1640,8 @@ func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InO
 				// Order Exited 订单已退出
 				continue
 			}
-			if req.UnFillOnly && od.Enter.Filled >= od.Enter.Amount {
+			// A split can leave a floating point remainder between Amount and Filled: compare with AmtDust.
+			if req.UnFillOnly && od.Enter.Filled > 0 && od.Enter.Amount-od.Enter.Filled <= core.AmtDust {
 				continue
 			}
 			if req.FilledOnly && od.Enter.Filled < core.AmtDust {
@@ -1720,7 +1724,7 @@ func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InO
 			}
 			break
 		}
-		if req.FilledOnly && od.Enter.Filled < od.Enter.Amount {
+		if req.FilledOnly && od.Enter.Amount-od.Enter.Filled > core.AmtDust {
 			// Only exit the entered orders, the current order is partially entered and divided into sub-orders
 			// 只退出已入场的订单，当前订单部分入场，切分成子订单
 			cutAmt := min(exitAmount, od.Enter.Filled)

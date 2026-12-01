@@ -90,6 +90,7 @@ Layering: data-dir `config.yml` + `config.local.yml`, then overlaid by `--config
 - `refine_tf`: matching timeframe: string (`1m`) or integer (multiple relative to the main timeframe, `5` = 1/5)
 - `filters` / `pairs`: symbol filter chain (same format as `pairlists` elements) / fixed symbol list
 - `max_pair`, `max_open`, `max_simul_open`, `order_bar_max`: limits on symbol count and order count (`order_bar_max` overrides `TradeStrat.OdBarMax`)
+- `min_tf_score`: overrides `TradeStrat.MinTfScore`; `0` keeps every pair of a fixed universe regardless of its K-line quality score
 - `stake_rate`: order multiplier (>0 overrides `TradeStrat.StakeRate`)
 - `stop_loss`: strategy default stop-loss ratio: `0.05` or `"5%"` (overrides `TradeStrat.StopLoss`); integer form (e.g. `5`) errors, 0 is ignored, negative errors
 - `dirt`: `any/long/short`

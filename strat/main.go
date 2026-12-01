@@ -602,7 +602,9 @@ func printFailTfScores(stratName string, pairTfScores map[string]map[string]floa
 		}
 		lines = append(lines, fmt.Sprintf("%v: %v", pair, strings.Join(scoreStrs, ", ")))
 	}
-	log.Info(fmt.Sprintf("%v filter pairs by tfScore: \n%v", stratName, strings.Join(lines, "\n")))
+	// A dropped pair shrinks the universe the user configured: make it visible.
+	log.Warn(fmt.Sprintf("%v: %d pairs get no job, their K-line score is below min_tf_score (set `run_policy[].min_tf_score: 0` to keep them): \n%v",
+		stratName, len(pairTfScores), strings.Join(lines, "\n")))
 }
 
 func initBarEnv(exs *orm.ExSymbol, tf string) *ta.BarEnv {

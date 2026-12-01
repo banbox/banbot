@@ -79,4 +79,10 @@ package core
 //	   defaults and causal refine_tf sub-bar OnOrderChange replenishment
 //	16 strategy API: btime.BarInUTCWindow / btime.BarTouchesUTCWeekdays (bar-overlap session and weekday filters). Backtest
 //	   behaviour is identical to level 15; generated strategies may call the helpers only on builds >= 16
-const BtFeatureLevel = 16
+//	17 replay boundaries and accounting: stored funding stops at TimeRange.EndMS (settlements after the window were
+//	   read before) and report K-line curves read nothing after it; a protection hit after an entry on the same bar is
+//	   timed on the whole bar (it could be dated before the entry; funding, callbacks and later fills follow the time);
+//	   an order split no longer leaves a zero-fill remainder carrying unrealized profit; run_policy[].min_tf_score
+//	   overrides TradeStrat.MinTfScore (0 keeps a fixed universe whole); detail.json fundShortage records rejected /
+//	   reduced entries and failed margin top-ups
+const BtFeatureLevel = 17

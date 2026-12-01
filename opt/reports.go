@@ -98,9 +98,9 @@ type BTResult struct {
 	ulcerLastMS           int64
 	ulcerTail             bool       // DailyEquity's last row is the provisional open-day row appended by collectUlcer
 	stateMu               sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
-	CalcDiff              float64 `json:"calcDiff"`
-	Stability             float64 `json:"stability"`
-	HitSlTp               int     `json:"hitSlTp"`
+	CalcDiff              float64    `json:"calcDiff"`
+	Stability             float64    `json:"stability"`
+	HitSlTp               int        `json:"hitSlTp"`
 	// Liquidation contract (BtFeatureLevel 10): present only when the account was liquidated (wallet BOMB with
 	// charge_on_bomb off). Equity is 0 from LiquidatedAtMS to the end of the run window.
 	Liquidated       bool   `json:"liquidated,omitempty"`
@@ -111,8 +111,10 @@ type BTResult struct {
 	// core.LiquidationEquityDepleted (account value <= 0 without a margin call). Level 10 / 11 detail.json has no cause
 	// (it can only be a margin liquidation).
 	LiquidatedCause string `json:"liquidated_cause,omitempty"`
-	runtimeDeps     *biz.RuntimeDeps
-	reportDeps      *ReportDeps
+	// FundShortage records failed margin top-ups and rejected / reduced entries; absent when there were none.
+	FundShortage *biz.FundShortage `json:"fundShortage,omitempty"`
+	runtimeDeps  *biz.RuntimeDeps
+	reportDeps   *ReportDeps
 }
 
 // ReportDeps owns the state needed by report/replay helpers. It is deliberately
@@ -672,6 +674,11 @@ func (r *BTResult) printBtResult(reset bool) *errs.Error {
 	}
 	orders := r.historyOrders()
 	r.logger().Info("BackTest Reports:\n" + r.cmdReports(orders))
+	if short := r.FundShortage; short != nil {
+		r.logger().Warn("insufficient wallet balance during backtest, see `fundShortage` in detail.json",
+			zap.Int("entryRejects", short.EntryRejects), zap.Int("entryReduced", short.EntryReduced),
+			zap.Int("marginTopUpOrders", short.MarginTopUpOrders), zap.Int("marginTopUpFails", short.MarginTopUpFails))
+	}
 	if r.HitSlTp > 0 {
 		r.logger().Warn("Stop-loss & take-profit triggered in one K-line — set proper `run_policy[i].refine_tf`",
 			zap.Int("bad", r.HitSlTp), zap.Int("total", r.OrderNum))
@@ -758,6 +765,9 @@ func (r *BTResult) Collect() *errs.Error {
 func (r *BTResult) collect() *errs.Error {
 	orders := r.historyOrders()
 	r.OrderNum = len(orders)
+	if wallet := r.reportWallet(); wallet != nil {
+		r.FundShortage = wallet.FundShortage()
+	}
 	sumProfit := float64(0)
 	sumFee := float64(0)
 	sumCost := float64(0)
@@ -910,6 +920,10 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		{"Win Rate", strconv.FormatFloat(r.WinRatePct, 'f', 1, 64) + "%"},
 		{"Sharpe/Sortino", sharpeStr + " / " + sortinoStr},
 		{"Ulcer Index / UPI", formatUlcer(r.UlcerIndex, true) + " / " + formatUlcer(r.UlcerPerformanceIndex, false)},
+	}
+	if short := r.FundShortage; short != nil {
+		rows2 = append(rows2, []string{"Fund Shortage (rej/cut/margin)", fmt.Sprintf("%d / %d / %d",
+			short.EntryRejects, short.EntryReduced, short.MarginTopUpOrders)})
 	}
 	if r.Liquidated {
 		rows2 = append(rows2, []string{"Liquidated", fmt.Sprintf("%s at %s", r.LiquidatedSymbol, r.dateStr(r.LiquidatedAtMS, ""))})
@@ -2309,9 +2323,33 @@ func calcCumCurveWithDeps(pairOrders map[string][]*ormo.InOutOrder, startMS, end
 	return cumRets, nil
 }
 
+// replayQueryEndMS bounds a report's K-line query to the backtest window. Report curves are aligned past the last
+// order exit (end-of-run clean up), which must not read market data after the cutoff; the curve itself still spans
+// endMS, carrying the last close inside the window forward.
+func (d *ReportDeps) replayQueryEndMS(endMS int64) int64 {
+	var backtest bool
+	var timeRange *config.TimeTuple
+	if d.legacy {
+		backtest, timeRange = core.BackTestMode, config.TimeRange
+	} else {
+		backtest = d.Core != nil && d.Core.BackTestMode
+		if cfg := d.configView(); cfg != nil {
+			timeRange = cfg.TimeRange
+		}
+	}
+	if !backtest || timeRange == nil || timeRange.EndMS <= 0 {
+		return endMS
+	}
+	return min(endMS, timeRange.EndMS)
+}
+
 func getOHLCVNoLackWithDeps(deps *ReportDeps, exs *orm.ExSymbol, tf string, startMS, endMS, tfMSecs int64) ([]*banexg.Kline, []float64, *errs.Error) {
+	queryEndMS := deps.replayQueryEndMS(endMS)
+	if queryEndMS <= startMS {
+		return nil, nil, nil
+	}
 	if deps.legacy {
-		_, bars, err := orm.GetOHLCV(exs, tf, startMS, endMS, 0, false)
+		_, bars, err := orm.GetOHLCV(exs, tf, startMS, queryEndMS, 0, false)
 		return fillReportOHLCVLacks(bars, err, startMS, endMS, tfMSecs)
 	}
 	if exs == nil {
@@ -2322,7 +2360,7 @@ func getOHLCVNoLackWithDeps(deps *ReportDeps, exs *orm.ExSymbol, tf string, star
 		return nil, nil, err
 	}
 	defer release()
-	_, bars, err := queries.GetOHLCV(exs, tf, startMS, endMS, 0, false)
+	_, bars, err := queries.GetOHLCV(exs, tf, startMS, queryEndMS, 0, false)
 	return fillReportOHLCVLacks(bars, err, startMS, endMS, tfMSecs)
 }
 

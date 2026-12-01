@@ -1351,6 +1351,10 @@ func (c *RunPolicyConfig) Clone() *RunPolicyConfig {
 	res.RunTimeframes = slices.Clone(c.RunTimeframes)
 	res.Pairs = slices.Clone(c.Pairs)
 	res.Params = maps.Clone(c.Params)
+	if c.MinTfScore != nil {
+		value := *c.MinTfScore
+		res.MinTfScore = &value
+	}
 	res.PairParams = make(map[string]map[string]float64, len(c.PairParams))
 	for pair, params := range c.PairParams {
 		res.PairParams[pair] = maps.Clone(params)

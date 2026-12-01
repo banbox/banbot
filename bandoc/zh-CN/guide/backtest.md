@@ -165,13 +165,15 @@ charge_on_bomb: false
 
 这些成本值仅是敏感性实验示例，不是推荐或真实市场估计。`bt_net_cost` 是秒级下单延迟（默认 15），不能代替滑点；`bt_slippage_bps` 为市价、止损/止盈出场和强平成交的单边不利滑点，单位 bp，限价单不加滑点。`bt_delist_penalty_bps` 是退市强平时在基础滑点之外的额外不利 bp；费用可由交易所配置覆盖。
 
-`bt_funding_apr` 是线性合约的近似年化资金费，单位为百分比/年（`10` 即 10%/年），多空对称：正值时多头支付、空头收取，1:1 对冲的净资金费为 0；币本位合约不计。若回测数据中存在真实资金费率结算记录（存储表 `funding_rate_8h`，或回放流），则优先按持仓期间跨越的真实结算点计费，不再使用该近似值。`bt_legacy_approx_funding: true` 恢复仅对多头计费的旧口径，只用于复现旧结果。
+`bt_funding_apr` 是线性合约的近似年化资金费，单位为百分比/年（`10` 即 10%/年），多空对称：正值时多头支付、空头收取，1:1 对冲的净资金费为 0；币本位合约不计。库内资金费只读取结算时间不晚于回测结束时间的记录。若回测数据中存在真实资金费率结算记录（存储表 `funding_rate_8h`，或回放流），则优先按持仓期间跨越的真实结算点计费，不再使用该近似值。`bt_legacy_approx_funding: true` 恢复仅对多头计费的旧口径，只用于复现旧结果。
 
 数据空洞守卫见上文“数据空洞与退市强平”，并检查 `gapExits` / `delistExits` 及对应绝对利润占比。各 `bt_*` 键的默认值见[配置指南](./configuration.md)。
 
 `bt_fresh_equity` 默认开启：权益曲线、日权益、回撤和风险指标使用余额加未平仓订单当下浮盈。现货 base 币已在钱包市值中，不重复加合约浮盈。设为 false 仅用于对比旧缓存浮盈曲线；破产判定仍使用新鲜权益。比较不同构建的报告时应记录此设置和数据版本。
 
 `charge_on_bomb: false` 时，账户强平或权益耗尽正常结束回测，退出码可为 0；最终收益为 −100%、最大回撤 100%、后续权益为 0，不再开仓。`detail.json` 可出现 `liquidated`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason` 和 `liquidated_cause`（`margin_liquidation` / `equity_depleted`）。`charge_on_bomb: true` 会重置余额继续，相当于追加本金；不可把这种报告当作固定本金结果。
+
+回测中余额不足时，`detail.json` 会出现 `fundShortage`：`entryRejects`（因余额不足取消的入场，不出现在订单列表中）、`entryReduced`（按 `min_open_rate` 缩量开仓）、`marginTopUpOrders` / `marginTopUpFails`（补缴保证金失败的订单数 / 次数），`events` 记录前 1000 条明细（同一订单的补缴失败只记首次）。出现这些记录时，结果已受资金约束影响。
 
 普通时序报告包含 `detail.json`、订单 CSV/Gob 和资产/入场 HTML 等。`orders.csv` 的 `funding` 是近似资金费，`exitFee` 不包含它。写不出最终 `detail.json` 会返回非零错误；无效浮点指标可能为 JSON null，不能视为 0。因子/混合结果使用它们自己的状态、NAV 和账本字段，不能套用所有时序字段。
 

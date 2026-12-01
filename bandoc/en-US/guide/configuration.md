@@ -111,6 +111,7 @@ run_policy:  # The strategy to run, multiple strategies can run simultaneously o
     max_open: 10  # Maximum number of open orders for this strategy
     max_simul_open: 0  # Maximum number of orders opened simultaneously on a candlestick
     order_bar_max: 0  # Overrides the global default order_bar_max when non-zero
+    # min_tf_score: 0  # Overrides the strategy's minimum K-line quality score (default 0.75); 0 keeps every pair of a fixed universe
     stake_rate: 1 # The stake amount rate for this strategy
     stop_loss: 0 # Stop loss rate for this strategy, e.g., 5% or 0.05
     dirt: any  # any/long/short
@@ -338,7 +339,11 @@ In addition to configuring fixed products through `pairs`, you can also use `pai
 
 `pairlists` provides several filters that can be used to filter products based on dimensions such as trading volume, price, volatility, liquidity, and correlation.
 
-If you need to periodically recalculate the product list, you can configure `pairmgr.cron`. When `force_filters` is set to `true`, the `pairlists` filters will be forcibly applied to `pairs`.
+If you need to periodically recalculate the product list, you can configure `pairmgr.cron`. When `force_filters` is set to `true`, the `pairlists` filters will be forcibly applied to `pairs` (the first filter is the pair producer and does not apply to a fixed list).
+
+To rank pairs as of each historical date (for example a monthly re-selection by volume), configure no `pairs` at the root or in any `run_policy`, put `VolumePairList` first in `pairlists` and set `pairmgr.cron` (6 fields including seconds; `0 0 0 1 * *` is the 1st of each month). Candidates come only from the current market list or `market_snapshot`; delisted pairs missing from it cannot be selected.
+
+A strategy only starts a job for a pair whose K-line quality score reaches its threshold (default 0.75); pairs below it are dropped with a warning. To keep a fixed universe whole, set `min_tf_score: 0` on that `run_policy`.
 
 Both `pairmgr` and `pairlists` support live trading and backtesting. If you enable them during backtesting, historical data will be used for filtering. Results still depend on historical coverage, market metadata, and configuration; equality with later live selections is not guaranteed.
 

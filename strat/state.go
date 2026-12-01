@@ -949,6 +949,9 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 	if stgy.MinTfScore == 0 {
 		stgy.MinTfScore = 0.75
 	}
+	if localPol.MinTfScore != nil {
+		stgy.MinTfScore = *localPol.MinTfScore
+	}
 	if localPol.RefineTF == nil && stgy.RefineTF != nil {
 		localPol.RefineTF = stgy.RefineTF
 	}

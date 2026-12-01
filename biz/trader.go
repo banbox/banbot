@@ -782,10 +782,10 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol
 				continue
 			}
 			openOds, lock := t.openOrders(account)
-			lock.Lock()
-			allOrders := executionOpenOrders(openOds, t.runtime)
-			lock.Unlock()
 			odMgr := t.orderManager(account)
+			lock.Lock()
+			allOrders := t.closedBarOpenOrders(openOds, odMgr)
+			lock.Unlock()
 			if len(allOrders) > 0 {
 				if odMgr == nil {
 					return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", account)
@@ -845,8 +845,9 @@ func (t *Trader) feedClosedSeriesSerial(evt *orm.DataSeries, env *ta.BarEnv, sym
 		allOrders, _ := accOrders[account]
 		if !odMatch {
 			openOds, lock := t.openOrders(account)
+			odMgr := t.orderManager(account)
 			lock.Lock()
-			allOrders = executionOpenOrders(openOds, t.runtime)
+			allOrders = t.closedBarOpenOrders(openOds, odMgr)
 			lock.Unlock()
 		}
 		var curOrders []*ormo.InOutOrder
@@ -946,8 +947,9 @@ func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, s
 		allOrders, _ := accOrders[account]
 		if !odMatch {
 			openOds, lock := t.openOrders(account)
+			odMgr := t.orderManager(account)
 			lock.Lock()
-			allOrders = executionOpenOrders(openOds, t.runtime)
+			allOrders = t.closedBarOpenOrders(openOds, odMgr)
 			lock.Unlock()
 		}
 		var curOrders []*ormo.InOutOrder

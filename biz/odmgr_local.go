@@ -29,6 +29,8 @@ type LocalOrderMgr struct {
 	simMu        sync.Mutex
 	// 066: simulated time of the last in-run delist sweep
 	lastDelistSweepMS int64
+	// sortedOpens caches the closed-bar order of the account's open orders, guarded by the open-order lock.
+	sortedOpens []*ormo.InOutOrder
 }
 
 type FnOdCb = func(od *ormo.InOutOrder, isEnter bool)
@@ -509,12 +511,7 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 				err = o.fillPendingEnterWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
 				if err == nil && evt != nil {
 					// 入场后可能立刻触发止损/止盈
-					if o.legacyIntrabarEnabled() {
-						err = o.tryFillTriggers(od, bar, act.matchTf, act.fillBarRate)
-					} else {
-						endBar := o.cutSeriesFromRate(bar, int64(act.odTFSecs*1000), act.fillBarRate)
-						err = o.tryFillTriggers(od, endBar, act.matchTf, 0)
-					}
+					err = o.tryFillTriggers(od, bar, act.matchTf, act.fillBarRate)
 				}
 			} else {
 				err = o.fillPendingExitWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
@@ -804,12 +801,7 @@ func (o *LocalOrderMgr) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, 
 	if err != nil {
 		return 0, err
 	}
-	if o.legacyIntrabarEnabled() {
-		err = o.tryFillTriggers(winner.od, bar, winner.matchTf, winner.fill.Rate)
-	} else {
-		endBar := o.cutSeriesFromRate(bar, int64(winner.tfSecs*1000), winner.fill.Rate)
-		err = o.tryFillTriggers(winner.od, endBar, winner.matchTf, 0)
-	}
+	err = o.tryFillTriggers(winner.od, bar, winner.matchTf, winner.fill.Rate)
 	if err != nil {
 		return 0, err
 	}
@@ -895,6 +887,8 @@ func (o *LocalOrderMgr) fillPendingExitWithBar(od *ormo.InOutOrder, price float6
 	return nil
 }
 
+// tryFillTriggers matches the protections of od on the part of bar after afterRate. bar is always the complete
+// matching bar; fill times and rates are reported relative to it.
 func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string,
 	afterRate float64,
 ) *errs.Error {
@@ -907,6 +901,13 @@ func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 	curBar := bar
 	curAfterRate := afterRate
 	origProgressRate := afterRate
+	// curStartRate is the position of curBar's open inside origBar. Without the legacy intrabar path the remainder
+	// of the bar is matched, and the profile reports rates relative to that remainder.
+	curStartRate := 0.0
+	if !o.legacyIntrabarEnabled() && afterRate > 0 {
+		curBar = o.cutSeriesFromRate(origBar, tfMSecs, afterRate)
+		curStartRate, curAfterRate = afterRate, 0
+	}
 
 	for step := 0; step < 32 && od != nil && od.Status < ormo.InOutStatusFullExit && od.ExitTag == ""; step++ {
 		sl := od.GetStopLoss()
@@ -926,6 +927,15 @@ func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 		fill := profile.MatchProtection(
 			curBar, od.Short, ohlcProtectionView(sl), tpView, curAfterRate,
 			tfSecs, o.priceNow())
+		if fill.Ready && curStartRate > 0 {
+			nowMS := o.priceNow()
+			fill.Rate = curStartRate + (1-curStartRate)*fill.Rate
+			fill.TimeMS = nowMS - int64(tfSecs*(1-fill.Rate)*1000)
+		}
+		if fill.Ready && od.Enter != nil && od.Enter.UpdateAt > fill.TimeMS {
+			// Entry times are truncated to seconds: a protection never fills before the entry it protects.
+			fill.TimeMS = od.Enter.UpdateAt
+		}
 		if sl != nil {
 			sl.Hit = fill.HitSL
 		}
@@ -978,7 +988,7 @@ func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 				} else {
 					origProgressRate = profile.MarketRate(origBar, fill.TriggerPrice, od.Short, true, origProgressRate)
 					curBar = o.cutSeriesFromRate(origBar, tfMSecs, origProgressRate)
-					curAfterRate = 0
+					curStartRate, curAfterRate = origProgressRate, 0
 				}
 				continue
 			}

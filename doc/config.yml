@@ -70,6 +70,7 @@ run_policy:  # 运行的策略，可以多个策略同时运行；也可以一�
     max_open: 10  # 此策略最大开单数量
     max_simul_open: 0 # 在一个bar上，最大同时打开订单数量
     order_bar_max: 0  # 非0时覆盖全局默认order_bar_max
+    # min_tf_score: 0  # 覆盖策略的最小K线质量分数(默认0.75)；0表示固定品种池不按评分剔除品种
     stake_rate: 1 # 此策略的开单倍率
     stop_loss: 0  # 此策略的止损比率，如 5% 或 0.05
     dirt: any # any/long/short

@@ -532,6 +532,11 @@ func (i *InOutOrder) CutPart(enterAmt, exitAmt float64) *InOutOrder {
 	partEnter := i.Enter.CutPart(enterRate, true)
 	partEnter.InoutID = part.ID
 	part.Enter = partEnter
+	// Without any entry fill left there is no position to mark or settle, and UpdateProfits would keep the
+	// unrealized profit of the order before the split.
+	if i.Enter.Filled == 0 {
+		i.Profit, i.ProfitRate = 0, 0
+	}
 	if i.Enter.Status == OdStatusInit && i.Status > InOutStatusInit {
 		i.Status = InOutStatusInit
 	}
@@ -1475,7 +1480,8 @@ func (i *ExOrder) CutPart(rate float64, fill bool) *ExOrder {
 	}
 	i.Amount -= part.Amount
 	if fill && i.Filled > 0 {
-		if i.Filled <= part.Amount {
+		// A remainder within AmtDust is rounding noise of the split, not a position left behind.
+		if i.Filled-part.Amount <= core.AmtDust {
 			part.Filled = i.Filled
 			i.Filled = 0
 		} else {

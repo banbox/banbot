@@ -174,6 +174,7 @@ type RunPolicyConfig struct {
 	MaxOpen       int                           `yaml:"max_open,omitempty" mapstructure:"max_open"`
 	MaxSimulOpen  int                           `yaml:"max_simul_open,omitempty" mapstructure:"max_simul_open"`
 	OrderBarMax   int                           `yaml:"order_bar_max,omitempty" mapstructure:"order_bar_max"`
+	MinTfScore    *float64                      `yaml:"min_tf_score,omitempty" mapstructure:"min_tf_score"` // overrides TradeStrat.MinTfScore; 0 keeps every scored pair
 	StakeRate     float64                       `yaml:"stake_rate,omitempty" mapstructure:"stake_rate"`
 	Dirt          string                        `yaml:"dirt,omitempty" mapstructure:"dirt"`
 	StopLoss      interface{}                   `yaml:"stop_loss,omitempty" mapstructure:"stop_loss"`

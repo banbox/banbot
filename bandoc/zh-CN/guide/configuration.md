@@ -109,6 +109,7 @@ run_policy:  # 运行的策略，可以多个策略同时运行；也可以一�
     max_open: 10  # 此策略最大开单数量
     max_simul_open: 0  # 在一个bar上，最大同时打开订单数量
     order_bar_max: 0  # 非0时覆盖全局默认order_bar_max
+    # min_tf_score: 0  # 覆盖策略的最小K线质量分数(默认0.75)；0表示固定品种池不按评分剔除品种
     stake_rate: 1 # 此策略的开单倍率
     stop_loss: 0  # 此策略的止损比率，如 5% 或 0.05
     dirt: any # any/long/short
@@ -336,7 +337,11 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 
 `pairlists`提供了若干个过滤器，可按交易量、价格、波动性、流动性、相关性等维度进行过滤。
 
-如果您需要定期重新计算品种列表，可以配置`pairmgr.cron`，当`force_filters`设置为`true`时，会强制应用`pairlists`过滤器到`pairs`中。
+如果您需要定期重新计算品种列表，可以配置`pairmgr.cron`，当`force_filters`设置为`true`时，会强制应用`pairlists`过滤器到`pairs`中（第一个过滤器是品种生成器，对固定品种不生效）。
+
+如需按历史时点排名（例如每月按成交额重新选币），请不要在根级或任何 `run_policy` 中配置 `pairs`，把 `VolumePairList` 放在 `pairlists` 首位并设置 `pairmgr.cron`（6 段，含秒，如 `0 0 0 1 * *` 表示每月 1 日）。候选只来自当前市场列表或 `market_snapshot`，其中没有的已下架品种不会入选。
+
+策略按 K 线质量分数（默认阈值 0.75）决定品种能否开启任务，低于阈值的品种会被剔除并打印警告。需要完整保留固定品种池时，在对应 `run_policy` 中设置 `min_tf_score: 0`。
 
 `pairmgr`和`pairlists`都同时支持实盘和回测，如果您在回测中启用时，会使用历史数据进行过滤，结果仍取决于历史数据覆盖、品种元数据和配置，不能保证与后来实盘筛选完全一致。
 

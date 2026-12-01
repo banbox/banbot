@@ -90,6 +90,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 - `refine_tf`：撮合周期：字符串（`1m`）或整数（相对主周期的倍数，`5`=1/5）
 - `filters` / `pairs`：品种过滤器链（格式同 `pairlists` 元素）/ 固定品种列表
 - `max_pair`、`max_open`、`max_simul_open`、`order_bar_max`：品种数、开单数上限（`order_bar_max` 覆盖 `TradeStrat.OdBarMax`）
+- `min_tf_score`：覆盖 `TradeStrat.MinTfScore`；`0` 表示固定品种池不按 K 线质量分数剔除品种
 - `stake_rate`：开单倍率（>0 覆盖 `TradeStrat.StakeRate`）
 - `stop_loss`：策略默认止损比例：`0.05` 或 `"5%"`（覆盖 `TradeStrat.StopLoss`）；整数写法（如 `5`）报错，0 忽略，负数报错
 - `dirt`：`any/long/short`

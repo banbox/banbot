@@ -117,6 +117,9 @@ func newLegacyStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *config.BadPar
 	if stgy.MinTfScore == 0 {
 		stgy.MinTfScore = 0.75
 	}
+	if pol.MinTfScore != nil {
+		stgy.MinTfScore = *pol.MinTfScore
+	}
 	if pol.RefineTF == nil && stgy.RefineTF != nil {
 		pol.RefineTF = stgy.RefineTF
 	}

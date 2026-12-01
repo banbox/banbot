@@ -31,7 +31,7 @@
 | 根金额与风险 | `stake_amount/stake_pct/max_stake_amt/leverage/wallet_amounts/stake_currency/fatal_stop/fatal_stop_hours` 等原 key 和含义 |
 | 标的与数据 | `pairs/pairlists/pairmgr/watch_jobs/kline_source` 等 |
 | 时间范围和周期 | `timerange/time_start/time_end`，根及策略 `timeframes/run_timeframes` |
-| `run_policy[]` | `name/filters/refine_tf/max_pair/max_open/max_simul_open/order_bar_max/stake_rate/dirt/stop_loss/strat_perf/pairs/params/pair_params` |
+| `run_policy[]` | `name/filters/refine_tf/max_pair/max_open/max_simul_open/order_bar_max/min_tf_score/stake_rate/dirt/stop_loss/strat_perf/pairs/params/pair_params` |
 | 服务、通知、模型 | `api_server/rpc_channels/mail/webhook/llm_models` 等 |
 | 回测及数据库扩展 | `bt_strict/bt_no_kline_download/historical_coverage/bt_legacy_*` 和 `database.db_type/sid_registry_url/qdb_mem_pct/qdb_max_mem_mb` 已在 v0.5.7 模型支持；旧模板未列出不等于本次新增 |
 

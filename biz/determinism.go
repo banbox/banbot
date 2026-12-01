@@ -136,6 +136,42 @@ func executionOpenOrders(orders map[int64]*ormo.InOutOrder, deps ...*RuntimeDeps
 	return result
 }
 
+// closedBarOpenOrders is executionOpenOrders for the closed-bar loop, which asks for the account's open orders on
+// every K-line of every symbol. Local backtests reuse the previous result while it still equals a fresh sort. The
+// returned slice is shared between calls and must not be modified. The caller holds the open-order lock.
+func (t *Trader) closedBarOpenOrders(orders map[int64]*ormo.InOutOrder, manager IOrderMgr) []*ormo.InOutOrder {
+	local, ok := manager.(*LocalOrderMgr)
+	if !ok || local == nil || !orderedBacktestFor(t.runtime) {
+		return executionOpenOrders(orders, t.runtime)
+	}
+	if !isExecutionOrderOf(local.sortedOpens, orders) {
+		sorted := executionOpenOrders(orders, t.runtime)
+		// Appending to a shared snapshot must always reallocate.
+		local.sortedOpens = sorted[:len(sorted):len(sorted)]
+	}
+	return local.sortedOpens
+}
+
+// isExecutionOrderOf reports whether sorted holds exactly the orders of the map in strictly increasing
+// (real enter time, id) order. Strictness makes that order unique, so it is what sorting the map would return.
+func isExecutionOrderOf(sorted []*ormo.InOutOrder, orders map[int64]*ormo.InOutOrder) bool {
+	if len(sorted) != len(orders) {
+		return false
+	}
+	var prevMS, prevID int64
+	for i, od := range sorted {
+		ms, id := od.RealEnterMS(), od.ID
+		if i > 0 && (ms < prevMS || ms == prevMS && id <= prevID) {
+			return false
+		}
+		if orders[id] != od {
+			return false
+		}
+		prevMS, prevID = ms, id
+	}
+	return true
+}
+
 func preserveFrozenReplayExecutionOrder(deps ...*RuntimeDeps) bool {
 	if len(deps) > 0 && deps[0] != nil {
 		cfg := deps[0].ConfigView()
