@@ -14,7 +14,7 @@
   import DrawBar from './DrawBar.svelte';
   import {getApi} from '../netio';
   import {makeCloudInds} from './indicators/cloudInds';
-  import {browser} from '$app/environment';
+  import {browser} from '$app/env';
   import {build_ohlcvs, GetNumberDotOffset, getThemeStyles} from './coms';
   import {createAlertStore} from '../stores/alerts';
   import Alert from '../Alert.svelte';

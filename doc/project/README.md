@@ -15,6 +15,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、交易
 - **任意时序数据**：`orm.DataSeries`（`Values map[string]any`）是统一运行时数据模型，K 线与自定义字段走同一条路径，不得移除或收窄为固定 OHLCV 字段。
 - **交易所对接**由外部库 `banexg` 负责，banbot 内禁止写交易所专属分支（见 `AGENTS.md`）。
 - **存储**：QuestDB / TimescaleDB 双后端存时序数据；SQLite 存订单、钱包、UI 任务、执行账本。
+- **站点构建**：Web UI 使用 SvelteKit 3 和 Vite 8，编译为静态资源。`bandoc/` 使用 VitePress 和 Vite 6 构建中英文用户文档。
 
 ## 2. 分层架构
 

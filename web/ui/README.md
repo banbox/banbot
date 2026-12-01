@@ -16,7 +16,7 @@ m['hello']()
 在 src/lib/coms.ts 中添加新指标的字段和默认参数。
 
 **编译为静态资源**  
-sveltekit支持编译静态资源，只需将svelte.config.js中的`adapter-auto`改为`adapter-static`，然后执行`npm run build`，即可在dist目录下生成静态资源。
+使用 Node.js 22.17 或更高版本。`vite.config.ts` 中的 SvelteKit 插件配置了 `adapter-static`，执行 `npm ci` 和 `npm run build` 即可在 `dist` 目录下生成静态资源。
 
 **云端指标**  
 本项目原生支持云端指标加载和显示，后端需提供`/kline/all_inds`和`/kline/calc_ind`接口，具体参数请参考`src/lib/indicators/cloudInds.ts`

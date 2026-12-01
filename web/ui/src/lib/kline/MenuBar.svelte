@@ -2,7 +2,7 @@
   import { getContext } from 'svelte';
   import type { Chart, Nullable } from 'klinecharts';
   import KlineIcon from './Icon.svelte';
-  import { browser } from '$app/environment';
+  import { browser } from '$app/env';
   import type {Writable} from 'svelte/store';
   import {ChartSave, ChartCtx} from './chart';
   import {GetNumberDotOffset, makePeriod} from './coms';

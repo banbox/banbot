@@ -3,7 +3,7 @@
     "vitepress": "^1.6.4"
   },
   "overrides": {
-    "vite": "^6.4.3"
+    "vite": "^6.4.4"
   },
   "scripts": {
     "dev": "vitepress dev",

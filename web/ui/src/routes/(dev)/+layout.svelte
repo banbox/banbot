@@ -6,9 +6,9 @@
   import {page} from '$app/state';
   let { children } = $props();
   import {site} from '$lib/stores/site';
-  import {dev} from '$app/environment';
+  import {dev} from '$app/env';
   import {initWsConn} from '$lib/dev/websocket';
-  import {browser} from '$app/environment';
+  import {browser} from '$app/env';
   import {alerts} from '$lib/stores/alerts';
   import { getApi } from '$lib/netio';
   import {localizeHref} from "$lib/paraglide/runtime";

@@ -4,7 +4,7 @@
   import { persisted } from "svelte-persisted-store";
   import { ChartCtx, ChartSave } from "$lib/kline/chart";
   import {site} from '$lib/stores/site';
-  import {dev} from '$app/environment';
+  import {dev} from '$app/env';
   import {derived} from 'svelte/store';
   
   site.update((s) => {

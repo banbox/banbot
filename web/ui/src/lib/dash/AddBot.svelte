@@ -2,7 +2,7 @@
   import * as m from '$lib/paraglide/messages.js'
   import type { BotTicket } from '$lib/dash/types';
   import {postApi} from '$lib/netio'
-  import { browser } from '$app/environment';
+  import { browser } from '$app/env';
   import {loadBotAccounts, save} from '$lib/dash/store';
 
   let submitting = $state(false);

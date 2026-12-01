@@ -25,7 +25,7 @@
   import {indentWithTab} from '@codemirror/commands';
   import {indentUnit, type LanguageSupport} from '@codemirror/language';
   import type {CompletionContext, CompletionResult} from '@codemirror/autocomplete';
-  import {browser} from '$app/environment';
+  import {browser} from '$app/env';
   import {go} from '@codemirror/lang-go';
   import {yaml} from '@codemirror/lang-yaml';
   import {type KeyBinding} from '@codemirror/view';

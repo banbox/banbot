@@ -1,7 +1,5 @@
 # 08 应用编排与接口模块：entry / opt / web / rpc / llm
 
-> 基于当前源码（分支 main，`core.Version = v0.8.4`，`core.UIVersion = v0.8.4`）梳理。文中 `文件:行号` 均经过核对。
->
 > 本文描述 entry/opt/web/rpc/llm 的当前实现，行号仅作定位参考。
 
 ## 1. 定位与职责
@@ -14,7 +12,7 @@
 | `rpc` | 通知总线（`SendMsg`）、Webhook 渠道（企业微信、通用 Webhook）、Email、Telegram（通知 + 远程命令）、异常日志通知。 |
 | `llm` | 模型配置解析（继承、环境变量替换）、模型实例缓存、并发信号量、超时、失败禁用、OpenAI 兼容与 GLM 客户端。当前仓库内没有非测试代码调用 `NewLLMManager` 或 `LLMManager.Call`，仅 `config` 引用其配置类型（作为外部嵌入预留）。 |
 
-前端 `web/ui` 是 SvelteKit 工程（Svelte 5、Tailwind 4、DaisyUI 5、klinecharts），设计约定见 `doc/help_ui.md`。
+前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `doc/help_ui.md`。
 
 ## 2. 目录与文件地图
 
