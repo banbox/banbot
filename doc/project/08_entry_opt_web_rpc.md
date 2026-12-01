@@ -14,6 +14,8 @@
 
 前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `doc/help_ui.md`。
 
+前端 `package.json` 为 `@typescript-eslint/typescript-estree` 单独指定 `minimatch` 11.0.7 或更高的 11.x 版本。
+
 ## 2. 目录与文件地图
 
 ### 2.1 entry（82 个文件，按主题分组）
