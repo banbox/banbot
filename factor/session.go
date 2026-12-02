@@ -142,7 +142,12 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 			env := &ta.BarEnv{Symbol: snapshot.spec.SIDMap[sid], TimeFrame: s.plan.timeframe, Items: make(map[int]*ta.Series), MaxCache: s.plan.retention}
 			asset := &assetState{env: env, nodes: make([]*ta.Series, len(s.plan.nodes))}
 			for i := range asset.nodes {
-				asset.nodes[i] = env.NewSeries(nil)
+				if s.plan.nodeHistory[i] {
+					asset.nodes[i] = env.NewSeries(nil)
+				} else {
+					// Reserve the ID for this node in the decision-grid environment.
+					env.VNum++
+				}
 			}
 			s.assets[sid] = asset
 		}
@@ -172,7 +177,9 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 						value = s.evaluateTS(node, asset, sid, snapshot, columns)
 					}
 					columns[index][sid] = value
-					appendNodeValue(asset.nodes[index], value.Value)
+					if series := asset.nodes[index]; series != nil {
+						appendNodeValue(series, value.Value)
+					}
 					s.updates[node.id]++
 				}
 			}
@@ -189,8 +196,8 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 					}
 					if isSubTF {
 						s.appendSubTFCS(index, sid, snapshot, value)
-					} else {
-						appendNodeValue(s.assets[sid].nodes[index], value.Value)
+					} else if series := s.assets[sid].nodes[index]; series != nil {
+						appendNodeValue(series, value.Value)
 					}
 				}
 				s.updates[node.id]++
@@ -266,7 +273,9 @@ func (s *Session) fork() (*Session, uint64, error) {
 		}
 		nodes := make([]*ta.Series, len(asset.nodes))
 		for i, series := range asset.nodes {
-			nodes[i] = env.Items[series.ID]
+			if series != nil {
+				nodes[i] = env.Items[series.ID]
+			}
 		}
 		technical := make(map[string][]*ta.Series, len(asset.technical))
 		for id, series := range asset.technical {

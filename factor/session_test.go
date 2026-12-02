@@ -99,8 +99,8 @@ func TestSessionHistoryLengthAcrossCapacityGrowthAndCut(t *testing.T) {
 		if grid > 320 {
 			wantLength = grid - 161
 		}
-		if got := session.RetainedValues(); got != 2*wantLength {
-			t.Fatalf("grid %d: retained values = %d, want %d", grid, got, 2*wantLength)
+		if got := session.RetainedValues(); got != wantLength {
+			t.Fatalf("grid %d: retained values = %d, want %d", grid, got, wantLength)
 		}
 	}
 }
@@ -170,6 +170,19 @@ func TestSessionTSCSOrderingAndGroupOperators(t *testing.T) {
 		compareNumeric(t, Numeric{-1, Valid}, frame.Values["demean"][1], "group mean")
 		compareNumeric(t, Numeric{1, Valid}, frame.Values["groupz"][2], "group z")
 		compareNumeric(t, Numeric{6.5, Valid}, frame.Values["winsor"][1], "winsor")
+	}
+	// Rank feeds EMA. The other node outputs only need the current grid.
+	rankIndex := plan.outputs["rank"]
+	for sid, asset := range session.assets {
+		for i, series := range asset.nodes {
+			if i == rankIndex {
+				if series == nil || series.ID != i || len(series.Data) != 3 {
+					t.Fatalf("SID %d: rank history missing or lost its original ID", sid)
+				}
+			} else if series != nil {
+				t.Fatalf("SID %d: unexpected history for %s", sid, plan.nodes[i].spec.Operator)
+			}
+		}
 	}
 }
 

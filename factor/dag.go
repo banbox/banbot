@@ -258,14 +258,15 @@ type compiledNode struct {
 	evaluate func([]Numeric) Numeric
 }
 type Plan struct {
-	hash      string
-	nodes     []compiledNode
-	stages    []planStage
-	outputs   map[string]int
-	timeframe string
-	retention int
-	warmup    int
-	subMeta   *subTFPlanMeta
+	hash        string
+	nodes       []compiledNode
+	stages      []planStage
+	outputs     map[string]int
+	timeframe   string
+	retention   int
+	warmup      int
+	subMeta     *subTFPlanMeta
+	nodeHistory []bool
 }
 
 func (p *Plan) Hash() string        { return p.hash }
@@ -437,6 +438,17 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 	}
 	plan.stages = buildPlanStages(plan.nodes)
 	plan.subMeta = compileSubTFMeta(plan)
+	plan.nodeHistory = make([]bool, len(plan.nodes))
+	for i, node := range plan.nodes {
+		if plan.isSubTFNode(i) {
+			continue
+		}
+		// Keep this in sync with the history readers in Session.evaluateTS.
+		switch node.spec.Operator {
+		case "lag", "return", "ema", "stddev":
+			plan.nodeHistory[node.inputs[0]] = true
+		}
+	}
 	ids := make([]string, len(plan.nodes))
 	for i, n := range plan.nodes {
 		ids[i] = n.id

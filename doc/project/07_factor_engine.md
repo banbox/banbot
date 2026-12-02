@@ -168,7 +168,7 @@
 
 ### 2. 在线增量计算（实盘与逐步回放）
 
-`NewSession`（`session.go:NewSession`）→ `Freeze`（`snapshot.go:Freeze`）→ `Warmup`（`session.go:Session.Warmup`）→ 每个决策网格 `Evaluate`（`session.go:Session.Evaluate`）→ `Session.evaluate` → `Plan.snapshotIdentity`：按 `Plan` 的拓扑阶段依次求值——`StageTS` 对每个活跃标的推进 `Session.evaluateTS` 与技术指标 `assetState.evaluateTechnical`（`indicators_runtime.go:computeTechnicalIncremental`），`StageCS` 调用 `crossSection`（`operators.go:crossSection`）并将各标的结果写入其 `assetState.nodes` 历史缓冲供下游 `StageTS` 阶段消费；主决策周期的节点输出序列使用较小的缓冲区扩容步长，保留原有历史长度与裁剪时机；`Session.fork`/`Session.commit` 完整克隆各阶段序列与指标内部状态。
+`NewSession`（`session.go:NewSession`）→ `Freeze`（`snapshot.go:Freeze`）→ `Warmup`（`session.go:Session.Warmup`）→ 每个决策网格 `Evaluate`（`session.go:Session.Evaluate`）→ `Session.evaluate` → `Plan.snapshotIdentity`：按 `Plan` 的拓扑阶段依次求值——`StageTS` 对每个活跃标的推进 `Session.evaluateTS` 与技术指标 `assetState.evaluateTechnical`（`indicators_runtime.go:computeTechnicalIncremental`），`StageCS` 调用 `crossSection`（`operators.go:crossSection`）；主决策周期仅为 `lag`、`return`、`ema` 和 `stddev` 的直接输入在 `assetState.nodes` 保留历史，其余节点通过当前网格的列传值。技术指标维护独立序列，子周期使用各自的状态槽与缓存；主决策周期的历史序列使用较小的缓冲区扩容步长；`Session.fork`/`Session.commit` 完整克隆各阶段序列与指标内部状态。
 
 ### 3. 整段历史计算
 
