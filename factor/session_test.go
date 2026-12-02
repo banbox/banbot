@@ -74,6 +74,37 @@ func TestSessionBatchParityWarmupNaNsAndRecursiveChunks(t *testing.T) {
 	}
 }
 
+func TestSessionHistoryLengthAcrossCapacityGrowthAndCut(t *testing.T) {
+	plan, err := New().Add("lag", Lag(Field("prices", "close", "1h"), 159)).Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewSession(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for grid := 1; grid <= 322; grid++ {
+		snapshot := testSnapshot(t, int64(grid)*1000, map[int32]map[string]any{1: {"close": float64(grid)}})
+		frame, err := session.Evaluate(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if grid >= 160 {
+			value := frame.Values["lag"][1]
+			if value != (Numeric{float64(grid - 159), Valid}) {
+				t.Fatalf("grid %d: unexpected lag: %v", grid, value)
+			}
+		}
+		wantLength := grid
+		if grid > 320 {
+			wantLength = grid - 161
+		}
+		if got := session.RetainedValues(); got != 2*wantLength {
+			t.Fatalf("grid %d: retained values = %d, want %d", grid, got, 2*wantLength)
+		}
+	}
+}
+
 func TestSessionSharedNodeOnceAndImmutableConsumers(t *testing.T) {
 	plan, err := New().Add("account-a", EMA(Field("prices", "close", "1h"), 3)).Add("account-b", EMA(Field("prices", "close", "1h"), 3)).Compile()
 	if err != nil {
