@@ -143,7 +143,11 @@ func (m *HubOrderMgr) poll(restore bool) error {
 			takeovers = []execution.StrategyID{id}
 		}
 		m.mu.Unlock()
-		page, err := m.config.Client.TimeSeriesProjection(m.ctx, m.config.Account, execution.TimeSeriesProjectionRequest{Name: name, Limit: 512, Lots: keys, Takeovers: takeovers})
+		var page execution.TimeSeriesProjectionPage
+		err := m.retryHub("projection", false, func() (e error) {
+			page, e = m.config.Client.TimeSeriesProjection(m.ctx, m.config.Account, execution.TimeSeriesProjectionRequest{Name: name, Limit: 512, Lots: keys, Takeovers: takeovers})
+			return
+		})
 		if err != nil {
 			return err
 		}

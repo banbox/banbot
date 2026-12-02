@@ -19,6 +19,14 @@ const hubMaxRequestBytes = 4 << 20
 
 const hubClientTimeout = 30 * time.Second
 
+// ErrHubRequestFailed / ErrHubOperationFailed are the generic, credential-free
+// failures a robot sees when the hub is unreachable or its owner operation
+// failed (typically a transient exchange/network problem). Callers may retry.
+var (
+	ErrHubRequestFailed   = errors.New("execution: hub request failed; outcome may require recovery")
+	ErrHubOperationFailed = errors.New("execution: hub operation failed; inspect account recovery state before retrying")
+)
+
 type hubRPCRequest struct {
 	Account      AccountKey
 	Registration *HubAccountRegistration
@@ -430,11 +438,11 @@ func (c *HubClient) call(ctx context.Context, method string, request hubRPCReque
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		return result, errors.New("execution: hub request failed; outcome may require recovery")
+		return result, ErrHubRequestFailed
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return result, errors.New("execution: hub operation failed; inspect account recovery state before retrying")
+		return result, ErrHubOperationFailed
 	}
 	err = json.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&result)
 	if err == nil {

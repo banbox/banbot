@@ -358,6 +358,10 @@ func (m *HubOrderMgr) run() {
 			m.mu.Unlock()
 			if !started {
 				if _, err := m.config.Client.Snapshot(m.ctx, m.config.Account); err != nil && m.ctx.Err() == nil {
+					if hubRetryable(err) {
+						m.deps.Logger().Warn("hub snapshot failed, will retry", zap.Error(err))
+						continue
+					}
 					m.fail(err)
 					return
 				}
@@ -366,6 +370,10 @@ func (m *HubOrderMgr) run() {
 			if err := m.poll(false); err != nil {
 				if m.ctx.Err() != nil {
 					return
+				}
+				if hubRetryable(err) {
+					m.deps.Logger().Warn("hub poll failed, will retry", zap.Error(err))
+					continue
 				}
 				m.fail(err)
 			}
@@ -439,10 +447,20 @@ func (m *HubOrderMgr) logResend(command *hubFrozenCommand) {
 }
 func (m *HubOrderMgr) sendLocked(command *hubFrozenCommand) error {
 	var err error
+	// Entries and exits are retried until the hub answers: the frozen command
+	// keeps its CommandID/sequence, so a resend is idempotent. Edits are
+	// advisory and bounded by hubEditAttempts instead.
+	advisory := command.Pending != nil && command.Pending.Action != execution.PendingCreate
 	if command.Pending != nil {
-		_, err = m.config.Client.ApplyPendingCommand(m.ctx, m.config.Account, *command.Pending)
+		err = m.retryHub("apply pending command", advisory, func() error {
+			_, e := m.config.Client.ApplyPendingCommand(m.ctx, m.config.Account, *command.Pending)
+			return e
+		})
 	} else {
-		command.Results, err = m.config.Client.ApplyTimeSeriesExit(m.ctx, m.config.Account, *command.Exit)
+		err = m.retryHub("apply exit", false, func() (e error) {
+			command.Results, e = m.config.Client.ApplyTimeSeriesExit(m.ctx, m.config.Account, *command.Exit)
+			return
+		})
 	}
 	if errors.Is(err, execution.ErrVenueMinimum) {
 		command.Done, command.Rejected = true, true
@@ -491,6 +509,34 @@ func (m *HubOrderMgr) sendLocked(command *hubFrozenCommand) error {
 	}
 	command.Done = true
 	return m.saveLocked()
+}
+
+// hubRetryBase is the first retry wait; it doubles up to 30s.
+var hubRetryBase = time.Second
+
+// hubRetryable reports a generic hub failure (unreachable hub or a failed
+// owner operation, usually an unstable exchange network) that may succeed later.
+func hubRetryable(err error) bool {
+	return errors.Is(err, execution.ErrHubRequestFailed) || errors.Is(err, execution.ErrHubOperationFailed)
+}
+
+// retryHub runs op, retrying transient hub failures with capped backoff until it
+// succeeds, fails permanently or the manager stops. Skipped when once is set.
+func (m *HubOrderMgr) retryHub(what string, once bool, op func() error) error {
+	delay := hubRetryBase
+	for attempt := 1; ; attempt++ {
+		err := op()
+		if err == nil || once || !hubRetryable(err) || m.ctx.Err() != nil {
+			return err
+		}
+		m.deps.Logger().Warn("hub operation failed, retrying", zap.String("op", what), zap.Int("attempt", attempt), zap.Duration("wait", delay), zap.Error(err))
+		select {
+		case <-m.ctx.Done():
+			return err
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 30*time.Second)
+	}
 }
 func (m *HubOrderMgr) nextLocked(strategy execution.StrategyID) (string, uint64, uint64, error) {
 	return m.nextSeqLocked(strategy, true)
