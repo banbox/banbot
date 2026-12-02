@@ -172,7 +172,7 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 						value = s.evaluateTS(node, asset, sid, snapshot, columns)
 					}
 					columns[index][sid] = value
-					asset.nodes[index].Append(value.Value)
+					appendNodeValue(asset.nodes[index], value.Value)
 					s.updates[node.id]++
 				}
 			}
@@ -190,7 +190,7 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 					if isSubTF {
 						s.appendSubTFCS(index, sid, snapshot, value)
 					} else {
-						s.assets[sid].nodes[index].Append(value.Value)
+						appendNodeValue(s.assets[sid].nodes[index], value.Value)
 					}
 				}
 				s.updates[node.id]++
@@ -223,6 +223,19 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 	}
 	s.revision++
 	return cloneFrame(frame), nil
+}
+
+// appendNodeValue grows a decision-grid output with less spare capacity
+// than append's small-slice doubling. Series still owns logical appends and
+// timestamp checks, and the normal trimming pass controls retained length.
+func appendNodeValue(series *ta.Series, value float64) {
+	length := len(series.Data)
+	if length >= 128 && length == cap(series.Data) {
+		data := make([]float64, length, length+length*3/8)
+		copy(data, series.Data)
+		series.Data = data
+	}
+	series.Append(value)
 }
 
 // fork copies only bounded computation state, not the raw version archive.
