@@ -176,8 +176,8 @@ func TestDataHubDefaultSeriesTracksFieldsAddedLater(t *testing.T) {
 	if got := fields.Series("signal"); got == nil || got.Len() != 2 || !math.IsNaN(got.Get(0)) || got.Get(1) != 3 {
 		t.Fatalf("late float field must become an aligned series, got %+v", got)
 	}
-	if _, ok := fields.valMap["signal"]; ok {
-		t.Fatal("series value must remove the earlier scalar value")
+	if value, ok := fields.RawValue("signal"); ok || value != nil {
+		t.Fatalf("missing event field inherited a stale scalar: %v/%v", value, ok)
 	}
 }
 

@@ -28,27 +28,27 @@ type DataHub struct {
 }
 
 type DataFields struct {
-	mu            sync.RWMutex
-	seriesMap     map[string]*ta.Series
-	rawMap        map[string]any // values from the latest event; map presence preserves explicit NULL
-	valMap        map[string]any
-	DoneMS        int64
-	TimeMS        int64
-	Source        string
-	Sid           int32
-	Symbol        string
-	TimeFrame     string
-	Closed        bool
-	IsWarmUp      bool
-	env           *ta.BarEnv
-	isKlineEnv    bool
-	seriesFields  map[string]bool
-	seriesNames   []string
-	seriesNameSet map[string]struct{}
-	autoSeries    bool
-	configured    bool
-	limit         int
-	explicitLimit bool
+	mu                    sync.RWMutex
+	seriesMap             map[string]*ta.Series
+	rawMap                map[string]any // values from the latest event; map presence preserves explicit NULL
+	DoneMS                int64
+	TimeMS                int64
+	Source                string
+	Sid                   int32
+	Symbol                string
+	TimeFrame             string
+	Closed                bool
+	IsWarmUp              bool
+	env                   *ta.BarEnv
+	isKlineEnv            bool
+	klineFieldsRegistered bool
+	seriesFields          map[string]bool
+	seriesNames           []string
+	seriesNameSet         map[string]struct{}
+	autoSeries            bool
+	configured            bool
+	limit                 int
+	explicitLimit         bool
 }
 
 func NewDataHub(limit ...int) *DataHub {
@@ -258,7 +258,6 @@ func (d *DataHub) ensureLocked(tf, source string, sid int32) *DataFields {
 		fields = &DataFields{
 			seriesMap:    make(map[string]*ta.Series),
 			rawMap:       make(map[string]any),
-			valMap:       make(map[string]any),
 			seriesFields: make(map[string]bool),
 			limit:        d.limit,
 		}
@@ -430,34 +429,23 @@ func (d *DataFields) update(evt *orm.DataSeries, endMS int64) {
 	d.Closed = evt.Closed
 	d.IsWarmUp = evt.IsWarmUp
 	clear(d.rawMap)
-	for name, value := range evt.Values {
-		d.rawMap[name] = value
-	}
-	for name := range d.valMap {
-		if _, present := evt.Values[name]; !present {
-			delete(d.valMap, name)
-		}
-	}
 
 	if !d.isKlineEnv && (d.Source == orm.SeriesSourceKline || evt.HasOHLCV()) {
 		d.isKlineEnv = true
 	}
 	changed := false
-	if d.isKlineEnv {
+	if d.isKlineEnv && !d.klineFieldsRegistered {
 		for _, name := range klineBarEnvFields {
 			changed = d.addSeriesNameLocked(name) || changed
 		}
+		d.klineFieldsRegistered = true
 	}
 	for name, value := range evt.Values {
-		_, selected := d.seriesNameSet[name]
-		if !selected && d.autoSeries && isFloatValue(value) {
-			selected = true
-			changed = d.addSeriesNameLocked(name) || changed
-		}
-		if !selected {
-			d.valMap[name] = value
-		} else {
-			delete(d.valMap, name)
+		d.rawMap[name] = value
+		if d.autoSeries {
+			if _, selected := d.seriesNameSet[name]; !selected && isFloatValue(value) {
+				changed = d.addSeriesNameLocked(name) || changed
+			}
 		}
 	}
 	if changed {
@@ -516,7 +504,6 @@ func (d *DataFields) update(evt *orm.DataSeries, endMS int64) {
 				series.Cut(d.limit)
 			}
 		}
-		delete(d.valMap, name)
 	}
 	if d.isKlineEnv && d.env.Open == nil {
 		d.env.Open = d.seriesMap["open"]

@@ -213,6 +213,7 @@ type storageInput struct {
 	cursors           []*storageCursor
 	assembly          []*storageCursor // cursors in batch-record order
 	latest            map[factor.StreamKey][]factor.VersionRecord
+	unread            int // loaded page rows not yet moved to latest
 	retained, maximum int
 	closed            bool
 	// batchHint is the largest batch seen so far (capacity hint for the next one).
@@ -326,6 +327,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 			records[i] = adopted
 		}
 		cursor.rows, cursor.scalarPage = records, allScalar
+		s.unread += len(records)
 		return s.checkBound()
 	}
 	cursor.rows = make([]factor.VersionRecord, 0, len(records))
@@ -338,6 +340,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 			return err
 		}
 		cursor.rows = append(cursor.rows, clone)
+		s.unread++
 	}
 	return s.checkBound()
 }
@@ -389,10 +392,7 @@ func (s *storageInput) startAhead(ctx context.Context, cursor *storageCursor, en
 	}()
 }
 func (s *storageInput) checkBound() error {
-	count := s.retained
-	for _, cursor := range s.cursors {
-		count += len(cursor.rows) - cursor.index
-	}
+	count := s.retained + s.unread
 	s.maximum = max(s.maximum, count)
 	if count > s.config.MaxRecords {
 		return errors.New("runner: storage replay retained record budget exceeded")
@@ -436,6 +436,7 @@ func (s *storageInput) Next(ctx context.Context) (HistoricalBatch, error) {
 			record := cursor.rows[cursor.index]
 			cursor.rows[cursor.index] = factor.VersionRecord{}
 			cursor.index++
+			s.unread--
 			var clone factor.VersionRecord
 			if cursor.scalarPage {
 				clone = factor.CloneScalarRecord(record)

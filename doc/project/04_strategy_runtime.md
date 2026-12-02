@@ -78,7 +78,7 @@
 6. 返回 `pairTfs`（供数据订阅端使用）与 `accExitOds`（需要外部平仓的订单）。
 
 ### 3. 单根 K 线事件（调用方：`biz/trader.go`，本模块提供的顺序）
-1. 主周期：`job.SetData(evt)`（更新 `DataHub`）→ `job.SetWarmUp(isWarmup)` → `job.InitBar(curOrders)`（`strat/common.go:380`：更新 `CheckMS/LastBarMS`、必要时 `UpdateOrders`；实盘丢弃上一轮未处理请求并打 WARN，回测静默丢弃）。
+1. 主周期：`job.SetData(evt)`（更新 `DataHub`，复制最新事件的原始值并发现新增自动序列，内置 K 线序列仅注册一次）→ `job.SetWarmUp(isWarmup)` → `job.InitBar(curOrders)`（`strat/common.go:380`：更新 `CheckMS/LastBarMS`、必要时 `UpdateOrders`；实盘丢弃上一轮未处理请求并打 WARN，回测静默丢弃）。
 2. `OnData(DataRoleMain)`；若 `BatchInOut` 则入批量池。
 3. 非预热时：`CheckCustomExits`（`common.go:420`，对 `CanClose()` 订单调用 `OnCheckExit`/回撤平仓） → `odMgr.ProcessOrders(job)`（经 `job_orders.go:16 ProcessRuntimeOrders` 回到 `biz`，完成撮合或提交）。
 4. 辅助周期：`onAccountInfoSeries`（`biz/trader.go:883`）对订阅该 key 的 Job 调用 `SetData` 与 `OnData(DataRoleInfo)`（或旧接口 `OnInfoBar`），已在主路径处理过的 Job 通过 `handledJobs` 去重。

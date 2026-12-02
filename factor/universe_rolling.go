@@ -255,11 +255,11 @@ type RollingUniverseSelector struct {
 	samples    map[int32][]rollingVolumeSample
 	lastBarAt  map[int32]int64
 
-	anchorGrid  int64
-	hasAnchor   bool
-	lastRound   int64
-	hasRound    bool
-	current     []int32
+	anchorGrid   int64
+	hasAnchor    bool
+	lastRound    int64
+	hasRound     bool
+	current      []int32
 	lastSeenGrid int64
 }
 
@@ -394,9 +394,12 @@ func (r *RollingUniverseSelector) pruneBefore(cutoffMS int64) {
 		for drop < len(list) && list[drop].eventTime <= cutoffMS {
 			drop++
 		}
-		if drop > 0 {
-			kept := slices.Clone(list[drop:])
-			r.samples[sid] = kept
+		if drop == len(list) {
+			delete(r.samples, sid)
+		} else if drop > 0 {
+			// The samples are owned by the selector and contain no pointers.
+			// Advance the window without copying every survivor on expiry.
+			r.samples[sid] = list[drop:]
 		}
 	}
 }

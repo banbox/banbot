@@ -9,6 +9,22 @@ import (
 	"github.com/banbox/banbot/orm"
 )
 
+func TestRollingUniversePrunePreservesSurvivors(t *testing.T) {
+	selector := &RollingUniverseSelector{samples: map[int32][]rollingVolumeSample{
+		1: {{eventTime: 1, turnover: 9}, {eventTime: 2, turnover: 3}, {eventTime: 3, turnover: 5}},
+		2: {{eventTime: 1, turnover: 7}},
+	}}
+	selector.pruneBefore(1)
+	want := []rollingVolumeSample{{eventTime: 2, turnover: 3}, {eventTime: 3, turnover: 5}}
+	if !slices.Equal(selector.samples[1], want) || len(selector.samples[2]) != 0 {
+		t.Fatalf("incorrect survivors: %v", selector.samples)
+	}
+	selector.pruneBefore(3)
+	if len(selector.samples[1]) != 0 {
+		t.Fatalf("expired samples retained: %v", selector.samples)
+	}
+}
+
 func TestRollingUniverseConfigValidationAndDefaults(t *testing.T) {
 	norm, err := NormalizeRollingUniverseConfig(RollingUniverseConfig{TopN: 30})
 	if err != nil {
