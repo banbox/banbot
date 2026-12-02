@@ -28,14 +28,16 @@ import (
 const seriesObserverQueueSize = 256
 
 type liveHooks struct {
-	mu       sync.Mutex
-	closed   bool
-	batch    bool // some bound strategy uses BatchInOut / BatchInfo callbacks
-	timers   map[*time.Timer]struct{}
-	shutdown bool // strategy shutdown hooks registered
-	observer func(*data.SeriesMsg)
-	queue    chan *data.SeriesMsg
-	stop     chan struct{}
+	mu              sync.Mutex
+	closed          bool
+	batch           bool // some bound strategy uses BatchInOut / BatchInfo callbacks
+	derivedClock    bool
+	derivedDispatch sync.Mutex
+	timers          map[*time.Timer]struct{}
+	shutdown        bool // strategy shutdown hooks registered
+	observer        func(*data.SeriesMsg)
+	queue           chan *data.SeriesMsg
+	stop            chan struct{}
 }
 
 var (
@@ -204,9 +206,64 @@ func (r *Runtime) runDelayedBatch(h *liveHooks) {
 	if state == nil {
 		return
 	}
+	if r.Strategies.DerivedSubscriptions() != nil {
+		h.derivedDispatch.Lock()
+		defer h.derivedDispatch.Unlock()
+	}
 	deps := r.BizDeps()
 	if waitNum := biz.TryFireBatchesWithRuntimeDeps(&deps, state, r.Clock.TimeMS(), false); waitNum > 0 {
 		// There are TF cycles that have not yet completed, retry in a few seconds.
+		r.delayExecBatch(h, time.Millisecond*core.DelayBatchMS)
+	}
+}
+
+func (r *Runtime) startDerivedClock() {
+	h := r.liveHooks()
+	h.mu.Lock()
+	if h.derivedClock || h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.derivedClock = true
+	h.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-h.stop:
+				return
+			case <-ticker.C:
+				r.flushLiveDerived(h)
+			}
+		}
+	}()
+	r.OnCloseWait(func() { <-done })
+}
+
+func (r *Runtime) flushLiveDerived(h *liveHooks) {
+	if !r.EnterCallback() {
+		return
+	}
+	defer r.LeaveCallback()
+	defer func() {
+		if rec := recover(); rec != nil {
+			r.Core.Log().Error("derived callback panic", zap.Any("panic", rec))
+			r.Stop()
+		}
+	}()
+	h.derivedDispatch.Lock()
+	defer h.derivedDispatch.Unlock()
+	state := r.factorLegacyTrader.BatchState()
+	before := state.PendingCount()
+	if err := r.factorLegacyTrader.FlushDerived(r.Clock.TimeMS(), true); err != nil {
+		r.Core.Log().Error("flush derived series", zap.Error(err))
+		r.Stop()
+		return
+	}
+	if state.PendingCount() > before {
 		r.delayExecBatch(h, time.Millisecond*core.DelayBatchMS)
 	}
 }

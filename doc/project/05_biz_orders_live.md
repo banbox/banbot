@@ -18,6 +18,7 @@
 |---|---|
 | `biz/biz.go` | 启动装配 `SetupComs`/`SetupComsExg`；选币、任务刷新；订单事件订阅 `InitOdSubsWithRuntimeDeps`；批量任务 `AddBatchJob`/`TryFireBatches`；`applyHedgeOff`、`flushCallbackOrders`（execution 路径回调后的 HedgeOff 与请求冲刷，见「订单事件」） |
 | `biz/trader.go` | `Trader` 与 `RuntimeDeps` 定义；`FeedDataSeries` 分发；串行/并行的账户策略回调 |
+| `biz/derived.go` | Trader 的派生序列 hub，按流索引闭合腿，按规格共享求值和对齐，向已注册的账户任务分发 |
 | `biz/runtime_deps.go` | `RuntimeDeps` 投影为 `data.RuntimeDeps` 副本 |
 | `biz/runtime_logger.go` | Trader/RuntimeDeps/OrderMgr 的 logger 取值 |
 | `biz/runtime_state.go` | `TradingState`：按账户注册 OrderManager / Wallet |
@@ -71,7 +72,7 @@
 
 ## 核心类型与接口
 
-- **`Trader`**（`biz/trader.go:31`）：持有 batchState 与 `runtime *RuntimeDeps`。构造 `NewTraderWithRuntimeDeps`（:131）只校验绑定，不补齐依赖；`BindRuntimeDeps`（:151）由组合根一次性绑定。
+- **`Trader`**（`biz/trader.go`）：持有 batchState、按需构建的派生序列 hub 与 `runtime *RuntimeDeps`。构造 `NewTraderWithRuntimeDeps` 校验绑定，`BindRuntimeDeps` 由组合根一次性绑定。
 - **`RuntimeDeps`**（`biz/trader.go:46`）：单个 runtime 的全部可变状态：Core、Clock、Market、Batch、Strategies、Orders、Trading、Config、Accounts、Symbols、Storage、Exchange、Notifications、DefaultAccount。
 - **`TradingState`**（`biz/runtime_state.go:9`）：`orderManagers` / `wallets` 两张按账户注册表（`Wallet` 懒创建，`LookupWallet` 只读不分配）。`Reset` 不关闭管理器，调用方须先等回调结束。
 - **`IOrderMgr`**（`biz/odmgr.go:33`）：`ProcessOrders`、`EditOrder`、`RelayOrders`、`EnterOrder`、`ExitOpenOrders`、`ExitOrder`、`UpdateByDataSeries`、`ExitAndFill`、`OnEnvEnd`、`CleanUp`。

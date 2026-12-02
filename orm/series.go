@@ -18,6 +18,7 @@ type SeriesField struct {
 
 const (
 	SeriesSourceKline        = "kline"
+	SeriesSourceDerived      = "derived"
 	SeriesSourceMarkKline    = "mark_kline"
 	SeriesSourceIndexKline   = "index_kline"
 	SeriesSourcePremiumKline = "premium_kline"

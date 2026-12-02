@@ -554,6 +554,9 @@ func collectRuntimeDataSubs(catalog *DataSourceCatalog, jobs []*strat.StratJob) 
 			continue
 		}
 		for _, sub := range strat.CollectDataSubs(job) {
+			if sub.Source == orm.SeriesSourceDerived {
+				continue
+			}
 			normalized, err := validateBootstrapSubWithCatalog(catalog, sub)
 			if err != nil {
 				return nil, fmt.Errorf("bootstrap collect: %w", err)

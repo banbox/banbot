@@ -111,6 +111,7 @@ func (s *BatchState) AddTask(key, pairKey string, task *JobEnv, tfMSecs, execMS 
 		pending.Job = task.Job
 		pending.Env = task.Env
 		pending.Symbol = task.Symbol
+		pending.Data = task.Data
 		return
 	}
 	tasks.Map[pairKey] = task
@@ -242,7 +243,7 @@ func addBatchTask(item *BatchReady, task *JobEnv) {
 		return
 	}
 	item.Strategy = task.Job.Strat
-	if task.Env == nil {
+	if task.Env == nil && task.Data == nil {
 		item.MainJobs = append(item.MainJobs, task.Job)
 		return
 	}

@@ -33,6 +33,7 @@ type Trader struct {
 	// Keep Trader copyable: callers pass it by value. The pointer is accessed
 	// atomically so a zero-value Trader can still lazily initialize its queue.
 	batchState unsafe.Pointer
+	derived    unsafe.Pointer
 	runtime    *RuntimeDeps
 }
 
@@ -586,6 +587,27 @@ func (t *Trader) FeedDataSeries(evt *orm.DataSeries) *errs.Error {
 	if evt == nil {
 		return nil
 	}
+	h, err := t.lockDerived()
+	if err != nil {
+		return err
+	}
+	if h != nil {
+		defer h.mu.Unlock()
+	}
+	err = t.dispatchDataSeries(evt)
+	if err == nil && h != nil {
+		t.feedDerived(h, evt)
+	}
+	return err
+}
+
+func (t *Trader) loadDerivedHub() unsafe.Pointer { return atomic.LoadPointer(&t.derived) }
+
+func (t *Trader) installDerivedHub(h unsafe.Pointer) bool {
+	return atomic.CompareAndSwapPointer(&t.derived, nil, h)
+}
+
+func (t *Trader) dispatchDataSeries(evt *orm.DataSeries) *errs.Error {
 	var exs *orm.ExSymbol
 	var errSymbol *errs.Error
 	if t != nil && t.runtime != nil {
@@ -704,19 +726,20 @@ func (t *Trader) feedDataOnlySeries(evt *orm.DataSeries, resolved ...*orm.ExSymb
 
 func deliverDataOnlySeries(jobMap map[string]*strat.StratJob, evt *orm.DataSeries, exs *orm.ExSymbol, deps *RuntimeDeps) {
 	for job := range executionStratJobs(jobMap, deps) {
-		if job.Strat.OnData == nil {
-			continue
-		}
-		fields := job.SetData(evt)
-		job.SetWarmUp(evt.IsWarmUp)
-		num1, num2 := strat.GetJobInOutNum(job)
-		job.Strat.OnData(job, strat.DataEvent{
-			DataFields: fields,
-			Role:       strat.DataRoleCustom,
-			Symbol:     exs,
-		})
-		strat.CheckJobInOutNum(job, "OnData", num1, num2)
+		deliverDataOnlyJob(job, evt, exs, strat.DataRoleCustom)
 	}
+}
+
+func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.ExSymbol, role strat.DataRole) *strat.DataFields {
+	if job.Strat.OnData == nil {
+		return nil
+	}
+	fields := job.SetData(evt)
+	job.SetWarmUp(evt.IsWarmUp)
+	num1, num2 := strat.GetJobInOutNum(job)
+	job.Strat.OnData(job, strat.DataEvent{DataFields: fields, Role: role, Symbol: exs})
+	strat.CheckJobInOutNum(job, "OnData", num1, num2)
+	return fields
 }
 
 func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol) *errs.Error {
@@ -1044,9 +1067,10 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 	infoJobs map[string]*strat.StratJob, handledJobs map[*strat.StratJob]bool) *errs.Error {
 	symbol := t.seriesSymbol(evt)
 	isWarmup := evt.IsWarmUp
+	key := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	for job := range executionStratJobs(infoJobs, t.runtime) {
 		t.bindJobRuntime(job)
-		if handledJobs[job] {
+		if handledJobs[job] || job.HiddenDataSub(key) {
 			continue
 		}
 		fields := job.SetData(evt)
@@ -1110,8 +1134,10 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 		infoJobMap = strat.GetInfoJobs(account)
 	}
 	var infoJobs map[string]*strat.StratJob
+	var subKey string
 	if len(infoJobMap) > 0 {
-		infoJobs = infoJobMap[strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)]
+		subKey = strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+		infoJobs = infoJobMap[subKey]
 	}
 	if t.runtime == nil {
 		strat.UnlockJobsRead()
@@ -1171,7 +1197,7 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 		}
 	}
 	for job := range executionStratJobs(infoJobs, t.runtime) {
-		if handledJobs[job] {
+		if handledJobs[job] || job.HiddenDataSub(subKey) {
 			continue
 		}
 		t.bindJobRuntime(job)

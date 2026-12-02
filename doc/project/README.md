@@ -82,6 +82,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、交易
 | 新增因子/算子/表达式函数 | [07](07_factor_engine.md)，`factor_expression_*.md` |
 | 新增品种过滤器 | [03](03_exchange_goods.md)（`goods/filters.go`、注册方式见文档） |
 | 新增数据源/自定义序列 | [02](02_data_storage.md)，`custom_data.md`、`series_usage.md` |
+| 新增派生 K 线表达式 | [02](02_data_storage.md) 与 [04](04_strategy_runtime.md)，`series_usage.md` |
 | 改订单/钱包/平仓逻辑 | [05](05_biz_orders_live.md) 与 [06](06_execution.md) |
 | 新增命令/回测流程/优化器 | [08](08_entry_opt_web_rpc.md) |
 | 新增配置项 | [01](01_foundation.md)（配置加载链路），同步 `doc/config.yml` |

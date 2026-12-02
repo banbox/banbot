@@ -6,6 +6,7 @@
 
 - **orm/**：数据持久化与运行时数据模型。负责 `DataSeries` / `DataRecord` / `SeriesInfo` 等统一数据结构；QuestDB 与 TimescaleDB（PostgreSQL 协议）双后端的建表、读写、删除、覆盖范围（sranges）、K 线与复权因子；标的（ExSymbol）与 SID 注册表；压缩与表替换；历史覆盖计算。
 - **data/**：数据接入与流转。负责数据源接口（`DataSource`）与注册目录；历史补齐（回测/实盘启动时补缺口）；回测回放（`HistProvider` + feeder）；实盘接入（`LiveProvider` + `LiveSpider` 采集进程）；逐笔成交归档下载与缓存；订阅计划编译与 Live 安装生命周期。
+- **derive/**：内存派生序列。将标量表达式编译为共享操作槽，按闭合 K 线对齐后计算。输出使用 `DataSeries.Values map[string]any`，每个 Runtime 独立持有滚动状态。
 - 两者的边界：orm 只管“怎么存、怎么查、怎么替换表”；data 管“数据从哪来、按什么顺序喂给策略”。交易所相关逻辑全部经 banexg 接口，不在本模块内写交易所专属分支（符合 AGENTS.md 开发规约）。
 - 不属于本模块：`orm/ormo`（订单与钱包的 SQLite）、`orm/ormu`（UI 任务的 SQLite）。它们与 orm 同包目录但职责独立，仅在本文末尾说明。
 
@@ -136,6 +137,12 @@
 `DataHub` 类型位于 `strat/datahub.go`（AllReady 见 :109），不在本模块。`data/` 内没有 DataHub。
 
 ## 关键流程
+
+### 派生 K 线表达式
+
+- `strat.CollectDataSubs` 展开表达式腿，合并 K 线字段投影和预热数量。派生源 `derived` 使用负 SID，仅纳入运行时策略路由。实际读取、下载和订阅仅针对 K 线腿。
+- `derive.Program` 规范化表达式及解析后的腿身份生成共享 ID，公共子表达式复用槽位。滚动状态使用环形窗口和单调队列。`derive.Aligner` 保留一个待处理时间戳和每腿最近字段；收齐、可见时钟到界或下一时刻到达时推进。预热回调按收盘时间归并，避免逐品种预热越过其他腿。
+- 滚动方差在常量窗口内精确为零。常量窗口的 `zscore` 及自变量为常量时的 `beta` 返回 NaN。
 
 ### 1. 序列写入与读取（通用路径）
 

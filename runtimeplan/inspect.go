@@ -80,6 +80,13 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 		})
 	}
 	symbolState := orm.NewSymbolStateWithIdentity(cfg.Exchange.Name, cfg.MarketType)
+	if len(cfg.ExtraMarkets) > 0 {
+		markets, err := config.NormalizeExtraMarkets(cfg.MarketType, cfg.ExtraMarkets)
+		if err != nil {
+			return nil, fmt.Errorf("initialize runtime data plan extra markets: %s", err.Short())
+		}
+		symbolState.AllowExtraMarkets(markets...)
+	}
 	if err := symbolState.SetExSymbols(symbols); err != nil {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
@@ -492,6 +499,22 @@ func collectJob(plan *SemanticPlanV1, universe map[string]*orm.ExSymbol, envs ma
 		} else {
 			for _, sub := range items {
 				if sub == nil {
+					continue
+				}
+				if sub.Source == orm.SeriesSourceDerived {
+					if strategy.OnData == nil {
+						plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, symbol.Symbol, tf, "derived subscriptions require OnData"))
+						continue
+					}
+					_, legs, err := job.ExpandDerivedSub(sub)
+					if err != nil {
+						plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, symbol.Symbol, tf, err.Error()))
+						continue
+					}
+					for _, leg := range legs {
+						collectSubscription(plan, policyID, job, leg.ExSymbol, leg.Source, leg.TimeFrame, leg.WarmupNum,
+							leg.Fields, nil, "derived_leg", leg.ExSymbol.Symbol)
+					}
 					continue
 				}
 				target := sub.ExSymbol

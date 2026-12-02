@@ -251,7 +251,11 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 	for _, job := range binding.Legacy.Jobs {
 		binding.Symbols[job.Symbol.ID] = job.Symbol
 		binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, &strat.DataSub{Source: orm.SeriesSourceKline, ExSymbol: job.Symbol, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
-		binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, strat.CollectDataSubsWithSymbolState(rt.Symbols, job)...)
+		for _, sub := range strat.CollectDataSubsWithSymbolState(rt.Symbols, job) {
+			if sub.Source != orm.SeriesSourceDerived {
+				binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, sub)
+			}
+		}
 	}
 	for _, sub := range binding.Legacy.Subscriptions {
 		if sub.ExSymbol != nil {

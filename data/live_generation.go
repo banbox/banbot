@@ -69,6 +69,7 @@ func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *S
 		return nil, fmt.Errorf("isolated provider requires explicit symbols")
 	}
 	copyDeps.Symbols = orm.NewSymbolStateWithAllocatorAndIdentity(original.Symbols.SIDAllocator(), exchange, market)
+	copyDeps.Symbols.AllowExtraMarkets(original.Symbols.ExtraMarkets()...)
 	if err := copyDeps.Symbols.BindStorage(original.storage()); err != nil {
 		return nil, err
 	}
@@ -92,6 +93,7 @@ func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *S
 func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *SubscriptionPlan, installation *SubscriptionInstallation) error {
 	p.subscriptionSink = installation
 	if p.deps != nil {
+		p.alignWarmup = p.deps.Strategies.DerivedSubscriptions() != nil
 		isolated, err := isolateSubscriptionDeps(p.deps, ctx, plan)
 		if err != nil {
 			return err

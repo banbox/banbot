@@ -14,6 +14,9 @@ func lockInfoJobsWrite(state *State) {
 }
 
 func unlockInfoJobsWrite(state *State) {
+	if state != nil && state.derivedRegistry.Load() != nil {
+		state.derivedDirty.Store(true)
+	}
 	if state == nil || state == legacyState {
 		lockInfoJobs.Unlock()
 		return
@@ -115,8 +118,22 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 		}
 	}
 	if job.Strat.OnDataSubs != nil {
+		var hidden []*DataSub
 		for _, sub := range job.Strat.OnDataSubs(job) {
 			if sub == nil {
+				continue
+			}
+			if sub.Source == orm.SeriesSourceDerived {
+				if job.Symbol == nil {
+					out = append(out, sub) // policy timeframe discovery has no trading symbol
+					continue
+				}
+				bound, legs, err := job.ExpandDerivedSub(sub)
+				if err != nil {
+					panic(err)
+				}
+				out = append(out, bound)
+				hidden = append(hidden, legs...)
 				continue
 			}
 			exs := sub.ExSymbol
@@ -150,6 +167,29 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 				Frequency:    sub.Frequency,
 				Projection:   sub.Projection,
 			})
+		}
+		if len(hidden) > 0 {
+			kline := make(map[orm.StreamKey]*DataSub)
+			for _, sub := range out {
+				if sub.Source == orm.SeriesSourceKline && sub.ExSymbol != nil {
+					kline[sub.Key()] = sub
+				}
+			}
+			for _, leg := range hidden {
+				key := leg.Key()
+				if sub := kline[key]; sub != nil {
+					sub.WarmupNum = max(sub.WarmupNum, leg.WarmupNum)
+					// Default and all projections retain their declaration;
+					// the hidden selected projection adds explicit leg fields.
+					if sub.Projection != orm.ProjectionDefault && sub.Projection != orm.ProjectionAll {
+						sub.Fields = orm.MergeSeriesFields(sub.Fields, leg.Fields)
+						continue
+					}
+					leg.Hidden = sub.Hidden
+				}
+				kline[key] = leg
+				out = append(out, leg)
+			}
 		}
 	}
 	return out

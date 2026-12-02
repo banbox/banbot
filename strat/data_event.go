@@ -17,6 +17,8 @@ const (
 	DataRoleInfo
 	// DataRoleCustom is a non-K-line time-series subscription.
 	DataRoleCustom
+	// DataRoleDerived is an expression evaluated over aligned closed K-lines.
+	DataRoleDerived
 )
 
 // DataEvent is the unified payload passed to TradeStrat.OnData.
@@ -42,9 +44,10 @@ type FnOnData func(s *StratJob, data DataEvent)
 
 // DataHandlers routes each data role to an optional dedicated handler.
 type DataHandlers struct {
-	Main   FnOnData
-	Info   FnOnData
-	Custom FnOnData
+	Main    FnOnData
+	Info    FnOnData
+	Custom  FnOnData
+	Derived FnOnData
 }
 
 func validateDataCallbacks(stgy *TradeStrat) {
@@ -74,6 +77,8 @@ func RouteData(handlers DataHandlers) FnOnData {
 			handler = handlers.Info
 		case DataRoleCustom:
 			handler = handlers.Custom
+		case DataRoleDerived:
+			handler = handlers.Derived
 		}
 		if handler != nil {
 			handler(s, data)

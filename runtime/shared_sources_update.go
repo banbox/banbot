@@ -90,7 +90,16 @@ func (g *factorLiveGeneration) WarmupSeries(sub *orm.Subscription, rows []*orm.D
 	}
 	return nil
 }
-func (g *factorLiveGeneration) WarmupReady(anchorMS int64) error { return g.sink.WarmupReady(anchorMS) }
+func (g *factorLiveGeneration) WarmupReady(anchorMS int64) error {
+	if g.owner.current.Load() == g && g.owner.legacy != nil {
+		if trader := g.owner.runtime.factorLegacyTrader; trader != nil {
+			if err := trader.FlushDerived(anchorMS, false); err != nil {
+				return err
+			}
+		}
+	}
+	return g.sink.WarmupReady(anchorMS)
+}
 
 func (g *factorLiveGeneration) SeriesRevision(sub *orm.Subscription, series *orm.DataSeries) (data.LiveSeriesRevision, error) {
 	consumer := g.mappingConsumer(sub, series)

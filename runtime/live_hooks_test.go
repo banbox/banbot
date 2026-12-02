@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/derive"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	ta "github.com/banbox/banta"
@@ -62,6 +63,48 @@ func (x *liveHooksFixture) feed(t *testing.T, s *orm.DataSeries) {
 	if err := x.f.rt.feedFactorLegacy(s); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestLiveDerivedTimeoutWithoutAnotherBar(t *testing.T) {
+	var sub *strat.DataSub
+	var got atomic.Int64
+	x := newLiveHooksFixture(t, func(stg *strat.TradeStrat) {
+		sub = strat.NewDeriveSub(&derive.Spec{TimeFrame: "1m", MaxWaitMS: 100,
+			Outputs: []derive.Output{{Name: "value", Expr: `"_cur_" - "ETH"`}}})
+		stg.OnData = strat.RouteData(strat.DataHandlers{
+			Derived: func(job *strat.StratJob, evt strat.DataEvent) {
+				if !evt.IsWarmUp && evt.Int64("stale") == 1 && evt.Float64("value") == 22 && job.Data(sub) == evt.DataFields {
+					got.Store(evt.DoneMS)
+				}
+			},
+		})
+	})
+	r := x.f.rt
+	eth := &orm.ExSymbol{ID: 2, Symbol: "ETH", Exchange: "observer", Market: "linear"}
+	if err := r.Symbols.CacheExSymbolChecked(eth); err != nil {
+		t.Fatal(err)
+	}
+	x.job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
+	if err := r.BindFactorLegacyJobs([]*strat.StratJob{x.job}, []*strat.DataSub{x.sub}); err != nil {
+		t.Fatal(err)
+	}
+	ethWarm := x.bar(60_000, true)
+	ethWarm.Sid, ethWarm.ExSymbol = eth.ID, eth
+	ethWarm.Values["close"] = 78.0
+	x.feed(t, ethWarm)
+	x.feed(t, x.bar(60_000, true))
+	ethClosed := x.bar(120_000, false)
+	ethClosed.Sid, ethClosed.ExSymbol = eth.ID, eth
+	ethClosed.Values["close"] = 78.0
+	x.feed(t, ethClosed)
+	x.feed(t, x.bar(120_000, false))
+	x.feed(t, x.bar(180_000, false))
+	r.Clock.SetTimeMS(240_099)
+	if got.Load() != 0 {
+		t.Fatalf("early derived output: %d", got.Load())
+	}
+	r.Clock.SetTimeMS(240_100)
+	waitFor(t, "derived timeout", 3*time.Second, func() bool { return got.Load() == 240_000 })
 }
 
 func waitFor(t *testing.T, what string, limit time.Duration, cond func() bool) {

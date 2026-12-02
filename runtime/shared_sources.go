@@ -185,6 +185,11 @@ type factorsLiveSourceSink struct {
 }
 
 func (s *factorsLiveSourceSink) WarmupReady(anchorMS int64) error {
+	if trader := s.runtime.factorLegacyTrader; trader != nil && !s.skipLegacy {
+		if err := trader.FlushDerived(anchorMS, false); err != nil {
+			return err
+		}
+	}
 	for _, consumer := range s.consumers {
 		if err := consumer.engine.ValidateWarmup(anchorMS); err != nil {
 			return fmt.Errorf("runtime: factor %s warmup readiness: %w", consumer.cfg.StrategyID, err)

@@ -130,6 +130,18 @@ func (s *StratJob) Data(sub *DataSub) *DataFields {
 	if s == nil || sub == nil {
 		return nil
 	}
+	if sub.Source == orm.SeriesSourceDerived {
+		if decl, ok := sub.Derived.(*derivedDeclaration); ok {
+			if view := s.derivedSubs.Load(); view != nil {
+				if bound := view.byDeclaration[decl.id]; bound != nil {
+					return s.DataHub.Get(bound.Stream.TimeFrame, bound.Stream.Source, bound.Stream.SID)
+				}
+			}
+			return nil
+		}
+		key := sub.Key()
+		return s.DataHub.Get(key.TimeFrame, key.Source, key.SID)
+	}
 	exs := sub.ExSymbol
 	if exs == nil {
 		if s.Symbol == nil {

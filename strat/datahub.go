@@ -140,7 +140,7 @@ func (d *DataHub) Configure(subs []*DataSub) {
 	}
 	items := make([]pending, 0, len(subs))
 	for _, sub := range subs {
-		if sub == nil || sub.ExSymbol == nil || sub.TimeFrame == "" {
+		if sub == nil || sub.Hidden || sub.ExSymbol == nil || sub.TimeFrame == "" {
 			continue
 		}
 		fields := d.ensureLocked(sub.TimeFrame, sub.Source, sub.ExSymbol.ID)

@@ -49,6 +49,8 @@
 | | `hub_account_check.go` | `verifyHubProductionAccount`：Hub 生产账户注册前的账户体检。 |
 | | `hub_account.go`、`hub_feed.go`、`hub_host_manifest.go`、`hub_registration.go`、`hub_robot_config.go` | 账户注册与解码、待处理 feed 的准入与观测、宿主声明清单、机器人侧 Hub 配置与公共快照。 |
 
+时序表达式的实际 K 线腿进入订阅或混合回放计划。普通时序回测在 `HistProvider` 的 drain 边界推进派生序列，混合回放在每个历史批次分发完毕后推进。
+
 ### 2.2 opt（10 个非测试文件）
 
 | 文件 | 作用 |

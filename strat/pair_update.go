@@ -499,6 +499,7 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 		lockJobsWriteForState(strategyState)
 		locked = true
 		for _, removal := range removals {
+			strategyState.removeDerivedJob(removal.account, removal.job)
 			accJobs := strategyState.accJobs[removal.account]
 			if stgMap := accJobs[removal.envKey]; stgMap != nil && stgMap[removal.name] == removal.job {
 				if jobHasOutstandingOrders(removal.job) {

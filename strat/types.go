@@ -90,6 +90,7 @@ type JobEnv struct {
 	Job    *StratJob
 	Env    *ta.BarEnv
 	Symbol string
+	Data   *DataFields // populated for derived info batches
 }
 
 /*
@@ -148,6 +149,7 @@ type StratJob struct {
 	runtimeExchange    banexg.BanExchange
 	inspectEffect      func(string)
 	dataHubConfigured  bool
+	derivedSubs        atomic.Pointer[derivedJobSubs]
 	pairRemovalPending bool
 	executionStateMu   atomic.Pointer[executionStateMu]
 }

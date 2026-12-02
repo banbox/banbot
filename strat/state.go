@@ -61,22 +61,22 @@ type State struct {
 	forbidJobs  map[string]map[string]bool
 	wsSubJobs   map[string]map[string]map[*StratJob]bool
 
-	AccOdSubs     map[string][]FnOdChange
-	AccFailOpens  map[string]map[string]int
-	WsSubUnWatch  func(map[string][]string)
-	cacheStrats   map[string]*TradeStrat
-	pairHooks     PairUpdateHooks
-	pairHooksMu   sync.RWMutex
-	orderSubLock  sync.Mutex
-	failOpenLock  sync.Mutex
-	cacheMu       sync.Mutex
-	tmpEnvLock    sync.Mutex
-	envMu         sync.RWMutex
-	wsUnwatchMu   sync.RWMutex
-	jobsMu        sync.RWMutex
-	infoJobsMu    sync.RWMutex
-	policyMu      sync.Mutex
-	policyFilters map[string][]goods.IFilter
+	AccOdSubs      map[string][]FnOdChange
+	AccFailOpens   map[string]map[string]int
+	WsSubUnWatch   func(map[string][]string)
+	cacheStrats    map[string]*TradeStrat
+	pairHooks      PairUpdateHooks
+	pairHooksMu    sync.RWMutex
+	orderSubLock   sync.Mutex
+	failOpenLock   sync.Mutex
+	cacheMu        sync.Mutex
+	tmpEnvLock     sync.Mutex
+	envMu          sync.RWMutex
+	wsUnwatchMu    sync.RWMutex
+	jobsMu         sync.RWMutex
+	infoJobsMu     sync.RWMutex
+	policyMu       sync.Mutex
+	policyFilters  map[string][]goods.IFilter
 	refineMu       sync.RWMutex
 	refineTF       map[string]map[string]string
 	strategyRefine map[string]any
@@ -88,23 +88,28 @@ type State struct {
 	jobsSnapshotDirty atomic.Bool
 	infoSnapshot      *infoJobRegistrySnapshot
 	infoSnapshotDirty atomic.Bool
+
+	derivedRegistry   atomic.Pointer[DerivedRegistry]
+	derivedDirty      atomic.Bool
+	derivedCompilerMu sync.Mutex
+	derivedPrograms   map[string]*derivedDeclaration
 }
 
 // NewState creates an isolated strategy state with every registry ready for
 // use.
 func NewState() *State {
 	return &State{
-		factories:     snapshotStratFactories(),
-		versions:      make(map[string]int),
-		envs:          make(map[string]*ta.BarEnv),
-		tmpEnvs:       make(map[string]*ta.BarEnv),
-		accJobs:       make(map[string]map[string]map[string]*StratJob),
-		accInfoJobs:   make(map[string]map[string]map[string]*StratJob),
-		pairStrats:    make(map[string]map[string]*TradeStrat),
-		forbidJobs:    make(map[string]map[string]bool),
-		wsSubJobs:     make(map[string]map[string]map[*StratJob]bool),
-		AccOdSubs:     make(map[string][]FnOdChange),
-		AccFailOpens:  make(map[string]map[string]int),
+		factories:           snapshotStratFactories(),
+		versions:            make(map[string]int),
+		envs:                make(map[string]*ta.BarEnv),
+		tmpEnvs:             make(map[string]*ta.BarEnv),
+		accJobs:             make(map[string]map[string]map[string]*StratJob),
+		accInfoJobs:         make(map[string]map[string]map[string]*StratJob),
+		pairStrats:          make(map[string]map[string]*TradeStrat),
+		forbidJobs:          make(map[string]map[string]bool),
+		wsSubJobs:           make(map[string]map[string]map[*StratJob]bool),
+		AccOdSubs:           make(map[string][]FnOdChange),
+		AccFailOpens:        make(map[string]map[string]int),
 		cacheStrats:         make(map[string]*TradeStrat),
 		policyFilters:       make(map[string][]goods.IFilter),
 		refineTF:            make(map[string]map[string]string),
@@ -643,6 +648,9 @@ func (s *State) Reset() {
 	if s == nil {
 		return
 	}
+	s.derivedCompilerMu.Lock()
+	s.derivedPrograms = nil
+	s.derivedCompilerMu.Unlock()
 	lockJobsWriteForState(s)
 	s.versions = make(map[string]int)
 	s.accJobs = make(map[string]map[string]map[string]*StratJob)

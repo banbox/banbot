@@ -397,11 +397,11 @@ type Series struct { ID int; Env *BarEnv; Data []float64; Cols []*Series; Time i
 
 ### 3.4 DataEvent / DataFields / DataHub / DataSub
 ```go
-type DataRole uint8 // DataRoleMain=1, DataRoleInfo=2, DataRoleCustom=3
+type DataRole uint8 // DataRoleMain=1, DataRoleInfo=2, DataRoleCustom=3, DataRoleDerived=4
 type DataEvent struct { *DataFields; Role DataRole; Symbol *orm.ExSymbol }
 func (e DataEvent) IsMain() bool   // 主K线
 func (e DataEvent) IsKline() bool  // 主或辅助K线
-type DataHandlers struct { Main, Info, Custom FnOnData }
+type DataHandlers struct { Main, Info, Custom, Derived FnOnData }
 func RouteData(h DataHandlers) FnOnData // 每个事件至多调用一个 handler
 ```
 
@@ -611,6 +611,33 @@ OnData: strat.RouteData(strat.DataHandlers{
 ```
 - 自定义事件只进入 `Custom`；`s.Env` 不对应它。
 - 重采样聚合：内置 `min max last first sum avg mid`，用 `ExSymbol.SetAggRules(map[field]rule)` 配置；特殊语义用 `orm.RegisterAggRule(name, fn)`。
+
+### 5.4 派生序列
+
+`s.DeriveSub("1h", "BTC-ETH")` 的默认输出为 `value`，可追加 `strat.Legs{"a":"BTC", "b":"ETH"}` 为别名。多输出和合成 OHLC 使用 `strat.NewDeriveSub`。框架自动订阅腿，在闭合时按时间对齐，并在同 Runtime 内共享结果。缺腿默认沿用最近闭合 bar，`stale` 报告填充数量，`FillSkip` 跳过。回测在 replay drain 处处理缺腿，实时等待 `MaxWaitMS`（默认 3000）。合成 OHLC 的 high/low 为逐点计算的近似极值。
+
+```go
+// 用滚动对冲系数计算 BTC/ETH 的对数价差，再做 z-score。
+OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+    sub := s.DeriveSub("1h", "zscore(log(a)-beta(log(a),log(b),120)*log(b),60)",
+        strat.Legs{"a": "BTC", "b": "ETH"})
+    sub.WarmupNum = 200
+    return []*strat.DataSub{sub}
+},
+OnData: strat.RouteData(strat.DataHandlers{
+    Derived: func(s *strat.StratJob, d strat.DataEvent) {
+        z := d.Float64("value")
+        if d.IsWarmUp || d.Int64("stale") != 0 || math.IsNaN(z) || math.Abs(z) <= 2 || s.OrderNum != 0 {
+            return
+        }
+        // 示例假设当前 job 交易 BTC，ETH 腿由另一任务管理。
+        s.OpenOrder(&strat.EnterReq{Tag: "spread", Short: z > 0})
+        _, _, _ = biz.ProcessJobOrders(s)
+    },
+}),
+```
+
+也可通过 `BatchInfo` 在 `OnBatchInfos` 读取 `JobEnv.Data`，协调多个标的。交易请求使用辅助回调的显式处理方式。
 
 ## 6. 回测与实盘差异
 - 成交时间：回测=下单时间+`bt_net_cost` 秒（默认15）；实盘=交易所回报（模拟盘本地撮合）。

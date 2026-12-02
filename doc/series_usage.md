@@ -135,3 +135,40 @@ K 线扩展定义的 Name 可以是业务标签，不是独立 source 名；订�
 Spider 的 NotifySeries/SeriesMsg 已直接携带 DataSeries.Rows，不再传 Arr []*banexg.Kline。BanIO 内部消息外壳使用 gob，payload 经 JSON、压缩及可选加密；DataSeries.Values 的 JSON map 不会自动保留任意整数宽度或自定义 Go 类型，类型严格的源需 schema/解码校验，因子 JSON archive 导入使用 schema。进程内 startup 缓冲采用递归复制，不经过 JSON，可保留具体类型、typed nil、NULL 与缺键。
 
 QuestDB INSERT/CTAS 成功后不保证立即可读。依赖后续读取时等待目标行、时间戳、范围或记录数可见，替换前验证新表预期快照；超时保留恢复标记。不要依据一次空读清理恢复状态或删除旧表。同进程元数据优先用定向可见性等待或所属缓存/锁。
+
+## 8. 派生序列（表达式）
+
+在 `OnDataSubs` 中返回 `s.DeriveSub("1h", "(BTC+ETH)/2-(SOL+BNB)/2")`，默认输出名为 `value`。可通过 `strat.Legs{"a": "BTC", "b": "ETH"}` 给表达式 `a-b` 声明别名。需要多个输出、OHLC、填充策略或等待时长时，使用 `strat.NewDeriveSub(&derive.Spec{...})`。
+
+```go
+sub := strat.NewDeriveSub(&derive.Spec{
+    TimeFrame: "1h",
+    Outputs: []derive.Output{
+        {Name: "spread", Expr: "log(BTC) - beta(log(BTC), log(ETH), 120)*log(ETH)"},
+        {Name: "z", Expr: "zscore(spread, 60)"},
+    },
+})
+sub.WarmupNum = 200
+
+strategy := &strat.TradeStrat{
+    OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} },
+    OnData: strat.RouteData(strat.DataHandlers{
+        Derived: func(s *strat.StratJob, d strat.DataEvent) {
+            z := d.Float64("z")
+            history := s.Data(sub).Series("spread")
+            _, _ = z, history
+        },
+    }),
+}
+```
+
+- 每条腿订阅相同周期的 K 线，按 `TimeMS` 对齐，仅使用已闭合 bar。同一 Runtime 内，等价的已解析规格在所有订阅任务和账户间共享计算状态和行。名称用于显示，虚拟 SID 为负数，派生行在内存中生成。
+- 同一时刻的腿到齐时立即推送；回测在该可见时间的 feeder 全部完成后处理缺腿，实盘和 dry_run 在 bar 结束后等待 `MaxWaitMS`（默认 3000 毫秒，并有约 100 毫秒轮询粒度）。收到更新时刻的腿也会结束上一待处理时刻。迟到的旧 bar 被忽略。
+- 默认 `derive.FillFFill` 使用缺腿最后一根闭合 bar 的字段，`stale` 是填充腿数。缺腿从未到达时跳过该行。`derive.FillSkip` 跳过任何缺腿时刻。所有腿都没有 bar 时不会生成一行。滚动窗口消费已生成的行。
+- 任意使用的腿（包含填充腿）处于预热时，派生行的 `IsWarmUp` 为 true。每条腿追加表达式最长依赖路径上的滚动窗口长度及两根余量。预热未满、字段缺失或为 NULL 时，相关计算返回 NaN。
+- `OHLC: true` 将第一条表达式的腿替换为各自的 open、high、low、close 来计算四次，最大值和最小值分别作为合成 high、low，volume 为 0。此 high/low 是近似值，价差的真实区间需要更细粒度数据。首个表达式只允许逐点运算和隐式腿字段。其余输出在 close 计算之后推进，可使用滚动函数。`d.BarEnv()` 可用于 banta 指标。
+- `DataRoleDerived` 由 `RouteData` 路由到 `Derived`。启用 `BatchInfo` 时，`OnBatchInfos` 的派生任务可从 `JobEnv.Data` 读取字段。派生回调与辅助数据回调一样，发单须在回调内显式调用 `biz.ProcessJobOrders(s)`。
+
+表达式支持数字、括号、`+ - * / ^`、一元 `-`、`> >= < <= == != && || !`。比较和逻辑运算返回 0 或 1。可引用较早输出名、裸符号（如 `BTC`）、引号内完整符号（如 `"USDC/USDT".close`）及 `a.volume` 等字段。隐式字段默认为 close，可用 `Leg.Field` 覆盖。保留函数名优先解析为函数。附加市场需使用已启用的参考 K 线市场和完整符号。
+
+逐点函数为 `abs`、`log`、`exp`、`sqrt`、`pow`、`min`、`max`、`mean`、`sum`、`sign`、`clip(x,lo,hi)`、`if(cond,a,b)` 和 `nz(x,default)`。滚动函数为 `lag`、`delta`、`ret`、`ma`、`ema`、`std`、`zscore`、`highest`、`lowest`、`tsum`（别名 `sum_n`）、`corr(x,y,n)` 和 `beta(y,x,n)`。窗口是 1 到 100000 的整数字面量。`std` 使用总体标准差，`ret` 为 `x/lag(x,n)-1`，`beta` 是带截距的 OLS 斜率，EMA 以窗口均值初始化。

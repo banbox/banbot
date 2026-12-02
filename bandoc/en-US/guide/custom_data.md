@@ -229,6 +229,12 @@ Live sources must own their subscription resources. When managed lifecycle is re
 
 QuestDB WAL writes are asynchronously visible. Wait for expected rows/ranges before dependent reads, verify replacement snapshots before swapping tables, and retain recovery markers on timeout. See [Database](./database.md) for backend deployment and configuration.
 
+## Derived Series
+
+Return `s.DeriveSub("1h", "BTC-ETH")` from `OnDataSubs` and read `d.Float64("value")` or `d.Series("value")` in the `DataRoleDerived` branch of `OnData`. The runtime subscribes to and aligns the closed K-lines, then shares evaluation across jobs.
+
+`strat.NewDeriveSub(&derive.Spec{...})` supports named outputs, rolling functions, and synthetic OHLC. With OHLC enabled, use `d.BarEnv()` for indicators. The synthetic high and low approximate the range. Missing legs are forward-filled by default with a count in `d.Int64("stale")`. Select `derive.FillSkip` to drop incomplete bars. Call `biz.ProcessJobOrders(s)` explicitly for order requests from this callback.
+
 ## Factor and cross-sectional engine
 
 Custom columns feed time-series DataHub and factor expression bindings/field nodes. Source/schema/version, event and visibility/reception times must agree; candle timestamps alone do not prove PIT. Preserve concrete types, NULL and missing-key distinctions; do not cast text/NULL silently to zero.

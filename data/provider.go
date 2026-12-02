@@ -87,15 +87,16 @@ func getExSymbol2WithRuntimeDeps(deps *RuntimeDeps, state *orm.SymbolState, exch
 }
 
 type Provider[T IDataFeeder] struct {
-	holders   map[string]T
-	holdersMu sync.RWMutex
-	opMu      sync.Mutex
-	newFeeder func(pair string, tfs []string) (T, *errs.Error)
-	dirtyVers chan int
-	dirtyLast int
-	showLog   bool
-	deps      *RuntimeDeps
-	wsSubs    *strat.WsSubJobRegistry
+	holders     map[string]T
+	holdersMu   sync.RWMutex
+	opMu        sync.Mutex
+	newFeeder   func(pair string, tfs []string) (T, *errs.Error)
+	dirtyVers   chan int
+	dirtyLast   int
+	showLog     bool
+	deps        *RuntimeDeps
+	wsSubs      *strat.WsSubJobRegistry
+	alignWarmup bool
 }
 
 func (p *Provider[T]) wsRegistry() *strat.WsSubJobRegistry {
@@ -304,14 +305,15 @@ func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPr
 	return sinceMap, nil
 }
 
-// Mixed-market warmup fetches symbol histories separately. Replay their
-// callbacks in close order so same-close references reach the same batch.
+// Replay separately fetched histories in close order for derived series
+// and historical mixed-market references.
 func (p *Provider[IDataFeeder]) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
 	deps := p.deps
-	if deps == nil || !deps.isBacktest() || deps.Core == nil || deps.Core.Market == "" {
+	align := p.alignWarmup || (deps != nil && deps.Strategies.DerivedSubscriptions() != nil)
+	if !align && (deps == nil || !deps.isBacktest() || deps.Core == nil || deps.Core.Market == "") {
 		return func(bool) {}
 	}
-	hasReference := slices.ContainsFunc(warmJobs, func(job *WarmJob) bool {
+	hasReference := align || slices.ContainsFunc(warmJobs, func(job *WarmJob) bool {
 		hold, ok := job.hold.(*DBSeriesFeeder)
 		return ok && hold.Feeder.ExSymbol != nil && hold.Feeder.Market != "" && hold.Feeder.Market != deps.Core.Market
 	})
@@ -323,10 +325,16 @@ func (p *Provider[IDataFeeder]) collectMarketWarmupCallbacks(warmJobs []*WarmJob
 		call FnDataSeries
 	}
 	var events []callbackEvent
-	callbacks := make(map[*DBSeriesFeeder]FnDataSeries)
+	callbacks := make(map[*SeriesFeeder]FnDataSeries)
 	for _, job := range warmJobs {
-		hold, ok := job.hold.(*DBSeriesFeeder)
-		if !ok || hold.CallBack == nil {
+		var hold *SeriesFeeder
+		switch feeder := job.hold.(type) {
+		case *DBSeriesFeeder:
+			hold = &feeder.SeriesFeeder
+		case *SeriesFeeder:
+			hold = feeder
+		}
+		if hold == nil || hold.CallBack == nil {
 			continue
 		}
 		if _, exists := callbacks[hold]; exists {

@@ -327,6 +327,9 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 			tsUnits[job.Symbol.ID], tsSymbols[job.Symbol.ID] = unit, job.Symbol
 			subscriptions = append(subscriptions, &orm.Subscription{Source: orm.SeriesSourceKline, ExSymbol: job.Symbol, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
 			for _, sub := range strat.CollectDataSubsWithSymbolState(rt.Symbols, job) {
+				if sub.Source == orm.SeriesSourceDerived {
+					continue
+				}
 				copySub := *sub
 				subscriptions = append(subscriptions, &copySub)
 			}
@@ -447,6 +450,9 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 					if err := consumer.trader.FeedDataSeries(&series); err != nil {
 						return err
 					}
+				}
+				if err := consumer.trader.FlushDerived(batch.AtMS, false); err != nil {
+					return err
 				}
 				biz.TryFireBatchesWithRuntimeDeps(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
 			}

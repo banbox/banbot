@@ -229,6 +229,12 @@ bot series down --tables funding_rate,open_interest --pairs BTC --timerange 2024
 
 QuestDB WAL 写入异步可见：写后需要读取时等待目标行/范围可见，表替换先验证新表快照，超时保留恢复标记。数据库部署和配置请参阅[数据库](./database.md)。
 
+## 派生序列
+
+在策略的 `OnDataSubs` 返回 `s.DeriveSub("1h", "BTC-ETH")`，即可在 `OnData` 的 `DataRoleDerived` 分支读取 `d.Float64("value")` 或 `d.Series("value")`。框架自动订阅并对齐已闭合的 K 线。相同表达式在一个运行时内共享计算。
+
+`strat.NewDeriveSub(&derive.Spec{...})` 支持多个命名输出、滚动函数和合成 OHLC。启用 OHLC 后可用 `d.BarEnv()` 计算指标，合成 high/low 为近似值。缺腿默认以前值填充，`d.Int64("stale")` 为填充腿数。配置 `derive.FillSkip` 可跳过缺腿时刻。发单时沿用辅助回调的显式处理调用 `biz.ProcessJobOrders(s)`。
+
 ## 多因子与截面引擎
 
 自定义列可经 DataHub 进入时序，也可经 factor.expr bindings/field 进入因子图。源/schema/source version、事件与可见/接收时间必须一致，K线时间戳本身不能证明 PIT。跨引擎保留具体类型、NULL 和缺失键；不要把字符串/NULL 隐式当作零。

@@ -397,11 +397,11 @@ Methods:
 
 ### 3.4 DataEvent / DataFields / DataHub / DataSub
 ```go
-type DataRole uint8 // DataRoleMain=1, DataRoleInfo=2, DataRoleCustom=3
+type DataRole uint8 // DataRoleMain=1, DataRoleInfo=2, DataRoleCustom=3, DataRoleDerived=4
 type DataEvent struct { *DataFields; Role DataRole; Symbol *orm.ExSymbol }
 func (e DataEvent) IsMain() bool   // main bar
 func (e DataEvent) IsKline() bool  // main or auxiliary bar
-type DataHandlers struct { Main, Info, Custom FnOnData }
+type DataHandlers struct { Main, Info, Custom, Derived FnOnData }
 func RouteData(h DataHandlers) FnOnData // at most one handler is called per event
 ```
 
@@ -610,6 +610,33 @@ OnData: strat.RouteData(strat.DataHandlers{
 ```
 - Custom events go only to `Custom`; `s.Env` does not correspond to them.
 - Resample aggregation: built-in `min max last first sum avg mid`, configured with `ExSymbol.SetAggRules(map[field]rule)`; for special semantics use `orm.RegisterAggRule(name, fn)`.
+
+### 5.4 Derived Series
+
+`s.DeriveSub("1h", "BTC-ETH")` emits `value`. Pass `strat.Legs{"a":"BTC", "b":"ETH"}` to declare aliases, or use `strat.NewDeriveSub` for multiple outputs or synthetic OHLC. The runtime subscribes to each leg and shares evaluation across jobs. It aligns closed bars, forward-fills missing legs by default, and exposes the count in `stale`. `FillSkip` drops incomplete bars. Replay handles missing legs at its drain boundary and live uses `MaxWaitMS` (3000 by default). Synthetic OHLC extrema approximate the range.
+
+```go
+// Z-score the BTC/ETH log spread using a rolling hedge ratio.
+OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+    sub := s.DeriveSub("1h", "zscore(log(a)-beta(log(a),log(b),120)*log(b),60)",
+        strat.Legs{"a": "BTC", "b": "ETH"})
+    sub.WarmupNum = 200
+    return []*strat.DataSub{sub}
+},
+OnData: strat.RouteData(strat.DataHandlers{
+    Derived: func(s *strat.StratJob, d strat.DataEvent) {
+        z := d.Float64("value")
+        if d.IsWarmUp || d.Int64("stale") != 0 || math.IsNaN(z) || math.Abs(z) <= 2 || s.OrderNum != 0 {
+            return
+        }
+        // This job trades BTC. A separate job manages the ETH leg.
+        s.OpenOrder(&strat.EnterReq{Tag: "spread", Short: z > 0})
+        _, _, _ = biz.ProcessJobOrders(s)
+    },
+}),
+```
+
+With `BatchInfo`, use `JobEnv.Data` in `OnBatchInfos` to coordinate multiple symbols. Process order requests explicitly as for other auxiliary callbacks.
 
 ## 6. Backtest vs Live Differences
 - Fill time: backtest = order time + `bt_net_cost` seconds (default 15); live = exchange report (paper trading matches locally).

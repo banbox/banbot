@@ -230,6 +230,15 @@ func newBackTestLite(trader biz.Trader, symbols *orm.SymbolState, isOpt bool, on
 		return b
 	}
 	b.dp = provider
+	b.dp.SetDrainObserver(func(visibleMS int64) *errs.Error {
+		if deps.Strategies.DerivedSubscriptions() == nil {
+			return nil
+		}
+		current := b.TimeMS()
+		b.SetTimeMS(visibleMS)
+		defer b.SetTimeMS(current)
+		return b.Trader.FlushDerived(visibleMS, false)
+	})
 	b.dp.SetAllowDownload(backtestKlineDownloadAllowed(isOpt, deps))
 	deps.Core.OnExit(b.dp.Terminate)
 	pairHooks := strat.PairUpdateHooks{

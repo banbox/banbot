@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"errors"
+	"slices"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -17,6 +19,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 	if r.sharedOrderBridge == nil || len(jobs) == 0 || len(subs) == 0 {
 		return errors.New("runtime: explicit legacy bridge/jobs/subscriptions required")
 	}
+	subs = slices.Clone(subs)
 	for _, sub := range subs {
 		if sub == nil || sub.ExSymbol == nil || sub.TimeFrame == "" {
 			return errors.New("runtime: invalid legacy live subscription")
@@ -62,11 +65,36 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 		jobSubs := subs
 		if job.Strat.OnDataSubs != nil {
 			jobSubs = job.Strat.OnDataSubs(job)
+			var expanded []*strat.DataSub
+			for _, sub := range jobSubs {
+				if sub == nil || sub.Source != orm.SeriesSourceDerived {
+					expanded = append(expanded, sub)
+					continue
+				}
+				bound, legs, err := job.ExpandDerivedSub(sub)
+				if err != nil {
+					return err
+				}
+				if !job.HasDerivedSubscriptions() {
+					subs = append(subs, legs...)
+				}
+				expanded = append(expanded, bound)
+			}
+			jobSubs = expanded
+		}
+		observerKey := strat.DataSubKey(job.Strat.Name, job.Symbol.ID, job.TimeFrame)
+		if !job.HasDerivedSubscriptions() {
+			if err := r.Strategies.ConfigureDerivedJob(r.defaultAccount, observerKey, job, jobSubs); err != nil {
+				return err
+			}
 		}
 		job.DataHub.Configure(jobSubs)
 		for _, sub := range jobSubs {
 			if sub == nil || sub.ExSymbol == nil || sub.TimeFrame == "" {
 				return errors.New("runtime: invalid legacy job subscription")
+			}
+			if sub.Source == orm.SeriesSourceDerived || sub.Hidden {
+				continue
 			}
 			declared := false
 			for _, live := range subs {
@@ -84,7 +112,6 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 			}
 			// A reference stream can be shared by jobs of the same strategy at
 			// different primary timeframes; retain each observer's own identity.
-			observerKey := strat.DataSubKey(job.Strat.Name, job.Symbol.ID, job.TimeFrame)
 			infos[key][observerKey] = job
 		}
 	}
@@ -132,6 +159,11 @@ func (r *Runtime) feedFactorLegacy(series *orm.DataSeries) error {
 	if matched == nil {
 		return nil
 	}
+	if r.Strategies.DerivedSubscriptions() != nil {
+		h := r.liveHooks()
+		h.derivedDispatch.Lock()
+		defer h.derivedDispatch.Unlock()
+	}
 	// Dashboard feed and batch firing, as CryptoTrader.feedDataSeries does before
 	// handing the row to the trader; neither can fail or block the feed.
 	r.publishSeries(matched, series)
@@ -144,6 +176,9 @@ func (r *Runtime) feedFactorLegacy(series *orm.DataSeries) error {
 	}
 	if err := r.factorLegacyTrader.FeedDataSeries(series); err != nil {
 		return err
+	}
+	if !series.IsWarmUp && series.Closed && r.Strategies.DerivedSubscriptions() != nil {
+		r.startDerivedClock()
 	}
 	return nil
 }

@@ -850,6 +850,11 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 				return nil, cancel, err
 			}
 		}
+		for _, sub := range subs {
+			if sub.Source == orm.SeriesSourceDerived && stgy.OnData == nil {
+				return nil, cancel, errs.NewMsg(core.ErrBadConfig, "%s: derived subscriptions require OnData", stgy.Name)
+			}
+		}
 		prepared = append(prepared, preparedJob{account: account, job: job, allowOpen: allowOpen, subs: subs})
 	}
 	publish = func() {
@@ -912,8 +917,36 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 					lockInfoJobsWrite(strategyState)
 					defer unlockInfoJobsWrite(strategyState)
 					infoJobs := strategyState.infoJobsLocked(account)
+					jobKey := strings.Join([]string{stgy.Name, exs.Symbol}, "_")
+					if job.derivedSubs.Load() != nil {
+						for key, items := range infoJobs {
+							if strings.HasPrefix(key, orm.SeriesSourceDerived+":") || job.HiddenDataSub(key) {
+								if items[jobKey] == job {
+									delete(items, jobKey)
+								}
+							}
+						}
+					}
+					var derived *derivedJobSubs
+					for _, sub := range subs {
+						if bound, ok := sub.Derived.(*DerivedSubscription); ok {
+							if derived == nil {
+								derived = &derivedJobSubs{make(map[string]*DerivedSubscription), make(map[string]bool)}
+							}
+							derived.byDeclaration[bound.declarationID] = bound
+						}
+					}
+					if derived != nil {
+						for _, sub := range subs {
+							if sub.Hidden {
+								derived.hidden[sub.Key().String()] = true
+							}
+						}
+						strategyState.derivedDirty.Store(true)
+					}
+					job.derivedSubs.Store(derived)
 					for _, s := range subs {
-						if s == nil || s.ExSymbol == nil || s.ExSymbol.ID <= 0 {
+						if s == nil || s.ExSymbol == nil || (s.ExSymbol.ID <= 0 && s.Source != orm.SeriesSourceDerived) {
 							continue
 						}
 						hasInfoSubs = true
@@ -922,14 +955,14 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 							initBarEnvWithState(strategyState, state, s.ExSymbol, s.TimeFrame)
 							logWarm(pair, s.TimeFrame, s.WarmupNum)
 						}
-						jobKey := DataSubKey(s.Source, s.ExSymbol.ID, s.TimeFrame)
-						items, ok := infoJobs[jobKey]
+						subKey := s.Key().String()
+						items, ok := infoJobs[subKey]
 						if !ok {
 							items = make(map[string]*StratJob)
-							infoJobs[jobKey] = items
+							infoJobs[subKey] = items
 						}
 						// 这里需要stratID+pair作为键，否则多个品种订阅同一个额外品种数据时，只记录了最后一个
-						items[strings.Join([]string{stgy.Name, exs.Symbol}, "_")] = job
+						items[jobKey] = job
 					}
 				}()
 			}
@@ -1066,6 +1099,7 @@ func FinalizePairRotation(strategyState *State, coreStates ...*core.State) {
 				if job == nil || !job.PairRemovalPending() || jobHasOutstandingOrders(job) {
 					continue
 				}
+				strategyState.removeDerivedJob(account, job)
 				delete(envJobs, name)
 				if job.Symbol != nil {
 					if items := strategyState.pairStrats[job.Symbol.Symbol]; items != nil && items[name] == job.Strat {

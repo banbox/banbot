@@ -35,6 +35,8 @@ type Subscription struct {
 	SeriesFields []string
 	Frequency    FrequencyKind
 	Projection   FieldProjection
+	Derived      any  `json:"-"` // Strategy-owned derived declaration or resolved program.
+	Hidden       bool `json:"-"` // Fetch-only dependency of a derived subscription.
 }
 
 // StreamKey identifies a stream without including a consumer or account.
