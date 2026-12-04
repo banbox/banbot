@@ -221,6 +221,25 @@ bot series down --tables funding_rate,open_interest --pairs BTC --timerange 2024
 
 已注册的自定义数据可在 WebUI/Dashboard 的“数据”页面查看。查看器只读，支持按 source、sid、timeframe、时间范围和字段筛选，未指定起始时间时读取最近 30 天，单次默认返回 100 行、最多 1000 行；写入、补齐和删除应继续使用 `SeriesStore` 或数据源运行时。
 
+### 示例：外部采集的情绪数据
+
+[tap-adanos](https://github.com/adanos-software/tap-adanos/tree/v0.1.0) 是可选的 Singer 提取器。在 banbot 外运行，设置 `TAP_ADANOS_BASE_URL=https://api.adanos.com`、`TAP_ADANOS_ASSET_TYPE=crypto` 和 `TAP_ADANOS_SYMBOLS='["BTC"]'`。将 `TAP_ADANOS_START_DATE` 和 `TAP_ADANOS_END_DATE` 设为同一个已结束的 UTC 日期（`YYYY-MM-DD`），并从密钥存储注入 `TAP_ADANOS_API_KEY`。
+
+```shell
+uvx --from tap-adanos==0.1.0 tap-adanos --config ENV --discover |
+  jq -e '.streams |= map(select(.tap_stream_id == "asset_sentiment")) |
+    select(.streams | length == 1) |
+    .streams[0].metadata[] |=
+      if .breadcrumb[0] == "properties" and .metadata.inclusion == "available"
+      then .metadata.selected = (.breadcrumb[1] | IN("asset_type", "mentions", "sentiment_score"))
+      else . end' > asset-catalog.json
+uvx --from tap-adanos==0.1.0 tap-adanos --config ENV --catalog asset-catalog.json > snapshot.singer.jsonl
+```
+
+在自己的项目中[注册数据源](#注册数据源)：名称为 `adanos_reddit_sentiment`，周期为 `event`，浮点字段为 `sentiment_score`。若仅用于查看，历史回调返回错误，不提供实时订阅。采集成功后，将 BTC Reddit 的 `asset_sentiment` Singer `RECORD` 绑定到目标 BTC `ExSymbol`，通过 `SeriesStore` 写入已闭合的 `DataRecord`。仅在 `mentions > 0` 且分数为数值时保存分数，否则写入 NULL。有提及时，数值 0 表示中性，不表示缺失。
+
+`TimeMS` 使用采集结束后记录的 UTC 毫秒时间戳，`EndMS = TimeMS + 1`。请求日期和嵌套的 `daily_trend` 都不能证明数据首次可见的时间，不要回填到过去的时间点。在“数据”页面选择已注册的源、`event` 及 BTC 的 SID。
+
 ## 聚合、复权和生命周期
 
 自定义列随 Values 经过 feeder 和序列化，不应先缩成 K 线再恢复。`ExSymbol.AggRules` 配置列级 first/last/min/max/sum/avg/mid，扩展列默认 last；可用 `orm.RegisterAggRule` 注册规则。first/last 保留选中的原始值，数值规则有转换与 NULL 校验，业务应按字段语义选择。复权只调整支持的 open/high/low/close/volume/buy_volume，自定义字段原值仍保留，不自动使用价格倍率。

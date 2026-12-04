@@ -221,6 +221,25 @@ First check that the JSON from `list` contains your source definition. It lists 
 
 Registered custom data can be viewed on the Data page in WebUI/Dashboard. The viewer is read-only and supports filtering by source, sid, timeframe, time range, and fields. Without a start time it reads the last 30 days, returning 100 rows by default and at most 1000. Continue to use `SeriesStore` or the data-source runtime for writing, backfilling, and deleting data.
 
+### Example: externally collected sentiment
+
+[tap-adanos](https://github.com/adanos-software/tap-adanos/tree/v0.1.0) is an optional Singer extractor. Run it outside banbot with `TAP_ADANOS_BASE_URL=https://api.adanos.com`, `TAP_ADANOS_ASSET_TYPE=crypto`, and `TAP_ADANOS_SYMBOLS='["BTC"]'`. Set `TAP_ADANOS_START_DATE` and `TAP_ADANOS_END_DATE` to the same completed UTC date (`YYYY-MM-DD`), and inject `TAP_ADANOS_API_KEY` from your secret store.
+
+```shell
+uvx --from tap-adanos==0.1.0 tap-adanos --config ENV --discover |
+  jq -e '.streams |= map(select(.tap_stream_id == "asset_sentiment")) |
+    select(.streams | length == 1) |
+    .streams[0].metadata[] |=
+      if .breadcrumb[0] == "properties" and .metadata.inclusion == "available"
+      then .metadata.selected = (.breadcrumb[1] | IN("asset_type", "mentions", "sentiment_score"))
+      else . end' > asset-catalog.json
+uvx --from tap-adanos==0.1.0 tap-adanos --config ENV --catalog asset-catalog.json > snapshot.singer.jsonl
+```
+
+In your project, register `adanos_reddit_sentiment` with timeframe `event` and a float field `sentiment_score` using [the source registration above](#registering-a-data-source). For viewer-only use, return an error from the history callback and omit live subscription. After a successful capture, map the BTC Reddit `asset_sentiment` Singer `RECORD` to the intended BTC `ExSymbol` and write a closed `DataRecord` using `SeriesStore`. Store the score only when `mentions > 0` and the score is numeric; otherwise write NULL. A numeric zero with mentions is neutral, not missing.
+
+Set `TimeMS` to the UTC time you recorded after collecting the snapshot, in milliseconds, and `EndMS = TimeMS + 1`. The requested date window and nested `daily_trend` do not tell you when the values were first known; do not backdate the row. In the Data viewer, select the registered source, `event`, and the BTC SID.
+
 ## Aggregation, Adjustment, and Lifecycle
 
 Custom fields travel through feeders and serialization in Values; do not reduce them to K-lines and reconstruct them later. `ExSymbol.AggRules` configures first/last/min/max/sum/avg/mid per column, with last as the extension default; register custom rules through `orm.RegisterAggRule`. first/last preserve the selected original value; numeric rules convert and validate NULL according to their semantics. Adjustment changes supported open/high/low/close/volume/buy_volume fields only. Custom values remain present without automatic price-factor scaling.
