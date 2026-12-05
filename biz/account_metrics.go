@@ -3,7 +3,6 @@ package biz
 import (
 	"cmp"
 	"context"
-	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -109,7 +108,11 @@ func sumOpenContractProfits(orders []*ormo.InOutOrder) float64 {
 	if len(orders) == 0 {
 		return 0
 	}
-	live := make([]*ormo.InOutOrder, 0, len(orders))
+	var scratch [32]*ormo.InOutOrder
+	live := scratch[:0]
+	if len(orders) > len(scratch) {
+		live = make([]*ormo.InOutOrder, 0, len(orders))
+	}
 	for _, od := range orders {
 		if od != nil && od.Status < ormo.InOutStatusFullExit {
 			live = append(live, od)
@@ -189,7 +192,8 @@ func (w *BanWallets) AccountMetrics(open []*ormo.InOutOrder, ordersSynced bool) 
 		}
 	}
 
-	keys := slices.Sorted(maps.Keys(w.Items))
+	var scratch [16]string
+	keys := sortedWalletKeys(w.Items, scratch[:0])
 	var availableLegal, settledTotal, cachedUPol float64
 	var pricedCoins int
 	var hasNonZero bool

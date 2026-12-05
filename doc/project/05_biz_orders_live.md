@@ -209,6 +209,7 @@
 - 实盘（`w.envReal()`）：Confirm/Exit 直接返回，不做本地记账。execution 账户的余额与权益由账户 owner 的账本给出（`account_metrics.go`）。
 - 同步经 `SyncBalancesWith`、`FetchBalance` 到 `UpdateWalletByBalances`，`WalletStaleMS=1h` 供按需刷新。已应用的钱包金额发生变化时向仪表盘发布余额刷新通知。
 - 估值：`calcLegal` 以 `valuationPrice` 取价。标记价在最后一根 bar 后 60 秒过期；回测中（`bt_legacy_wallet_price`/`bt_strict` 的兼容钱包除外，保持旧行为）过期后回退到最后一根 bar 价，且持有的基础币（如 `BNB`）无同名 key 时依次尝试 `BNB/{USDT,USDC,FDUSD,BUSD,USD}` 及其永续 `:{quote}`（`lastBarPriceOfCoin`）。仍无价的币被跳过，`skipWarned` 保证每币只打一次 Info，之后降为 Debug。策略侧只读查询走 `BanWallets.AccountMetrics`（`account_metrics.go`）：模拟/回测合约以结清余额加当前未平订单 `Profit` 计算实时净值，不读取 `ItemWallet.UnrealizedPOL` 缓存以避免同时间步平仓后双计；现货可用余额扣除未平多单持有的基础币。
+- 估值按币种、余额键和订单 ID 保持稳定的求和顺序。钱包余额和账户指标对最多 16 个键、32 笔未平仓订单分别使用局部排序缓冲，超过容量时按集合大小分配。
 - 快照：钱包快照的写入（原 `StartLiveWalletSnapshots`）已随旧栈删除；`orm/ormo/wallet_snapshot.go` 的存储层保留，当前无写入方。
 
 ### 10. 共享检查点、接管与迁移

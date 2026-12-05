@@ -280,11 +280,23 @@ func (iw *ItemWallet) Used() float64 {
 }
 
 func sumWalletMap(values map[string]float64) float64 {
+	var scratch [16]string
 	var total float64
-	for _, key := range slices.Sorted(maps.Keys(values)) {
+	for _, key := range sortedWalletKeys(values, scratch[:0]) {
 		total += values[key]
 	}
 	return total
+}
+
+func sortedWalletKeys[V any](values map[string]V, keys []string) []string {
+	if len(values) > cap(keys) {
+		keys = make([]string, 0, len(values))
+	}
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 /*
