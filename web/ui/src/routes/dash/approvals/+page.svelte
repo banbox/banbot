@@ -9,6 +9,7 @@
   import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStrTZ } from '$lib/dateutil';
   import { isApprovalID } from '$lib/dash/approval-id';
+  import { canVerifyApproval, type ApprovalReconciliation } from '$lib/dash/approval-reconciliation';
   import { dashboardUser } from '$lib/dash/request-account';
   import {
     approvalList, decideApproval, getApproval, refreshApprovals, type Approval, type ApprovalDecision
@@ -22,15 +23,21 @@
   const list = $derived($approvalList?.data);
 
   let detail = $state<Approval>();
+  let detailSession = $state<string>();
   let detailCode = $state<number>();
   let password = $state('');
-  let busy = $state(false);
-  let refreshing = $state(false);
-  let notice = $state<'conflict' | 'denied' | 'uncertain'>();
+  let pendingDecision = $state.raw<{ session: string; decision: ApprovalDecision }>();
+  let pendingRefresh = $state.raw<{ session: string }>();
+  let notice = $state<{ kind: 'conflict' | 'denied' | 'uncertain'; decision: ApprovalDecision }>();
   let detailRequest = 0;
 
+  const busy = $derived(pendingDecision?.session === session);
+  const refreshing = $derived(pendingRefresh?.session === session);
+  const currentDetail = $derived(detailSession === session && detail?.id === selected ? detail : undefined);
   const canDecide = $derived(ready && list?.enabled && list.can_approve && !!user &&
-    detail?.id === selected && detail?.status === 'pending' && user !== detail.applicant);
+    currentDetail?.status === 'pending' && user !== currentDetail.applicant);
+  const canVerify = $derived(ready && !!user && user !== currentDetail?.applicant &&
+    canVerifyApproval(list?.can_verify, currentDetail?.reconciliation));
 
   const statuses = {
     pending: m.approvals_pending, rejected: m.approvals_rejected, expired: m.approvals_expired,
@@ -46,8 +53,22 @@
   };
 
   const hubStatuses: Record<string, () => string> = {
-    hub_pending: m.approvals_dispatching, hub_acknowledged: m.approvals_hub_acknowledged, hub_rejected: m.approvals_rejected
+    hub_pending: m.approvals_dispatching, hub_acknowledged: m.approvals_hub_acknowledged,
+    hub_rejected: m.approvals_rejected, not_executed: m.approvals_reconciliation_not_executed
   };
+
+  const reconciliationConclusions = {
+    executed: m.approvals_reconciliation_executed,
+    not_executed: m.approvals_reconciliation_not_executed,
+    needs_review: m.approvals_reconciliation_needs_review
+  } satisfies Record<ApprovalReconciliation['conclusion'], () => string>;
+
+  const reconciliationSources = {
+    remote_idempotency: m.approvals_reconciliation_remote_idempotency,
+    remote_audit: m.approvals_reconciliation_remote_audit,
+    order_manager: m.approvals_reconciliation_order_manager,
+    insufficient_evidence: m.approvals_reconciliation_insufficient_evidence
+  } satisfies Record<ApprovalReconciliation['source'], () => string>;
 
   function detailHref(id: string) {
     return localizeHref('/dash/approvals?id=' + id);
@@ -65,6 +86,7 @@
     const response = await getApproval(id);
     if (request !== detailRequest || id !== selected || session !== activeSession) return;
     detail = response.item;
+    detailSession = activeSession;
     detailCode = response.code;
   }
 
@@ -73,6 +95,8 @@
     const activeSession = session;
     const canLoad = ready;
     untrack(() => {
+      if (pendingDecision?.session !== activeSession) pendingDecision = undefined;
+      if (pendingRefresh?.session !== activeSession) pendingRefresh = undefined;
       detailRequest++;
       detail = undefined;
       detailCode = undefined;
@@ -85,41 +109,55 @@
 
   async function refresh() {
     if (!ready || busy || refreshing) return;
-    refreshing = true;
+    const pending = { session };
+    pendingRefresh = pending;
     password = '';
     const id = selected;
     try {
       await Promise.all([refreshApprovals(), isApprovalID(id) ? loadDetail(id) : undefined]);
     } finally {
-      refreshing = false;
+      if (pendingRefresh === pending) pendingRefresh = undefined;
     }
   }
 
   async function decide(decision: ApprovalDecision) {
     const id = selected;
-    if (!canDecide || busy || refreshing || !password || !isApprovalID(id)) return;
+    const allowed = decision === 'verify' ? canVerify : canDecide;
+    if (!allowed || busy || refreshing || !password || !isApprovalID(id)) return;
     const activeSession = session;
+    const request = detailRequest;
+    const pending = { session: activeSession, decision };
     const confirmation = password;
     password = '';
     notice = undefined;
-    busy = true;
+    pendingDecision = pending;
     try {
       const response = await decideApproval(id, decision, confirmation);
-      if (session !== activeSession) return;
-      if (id === selected) {
+      if (session !== activeSession || pendingDecision !== pending) return;
+      if (id === selected && request === detailRequest) {
         if (response.item) {
           detail = response.item;
         } else {
-          notice = response.code === 409 ? 'conflict' :
+          const kind = response.code === 409 ? 'conflict' :
             response.code === 401 || response.code === 403 ? 'denied' : 'uncertain';
+          notice = { kind, decision };
           await Promise.all([loadDetail(id), refreshApprovals()]);
           return;
         }
       }
-      await refreshApprovals();
+      await Promise.all([
+        refreshApprovals(),
+        id === selected && request !== detailRequest ? loadDetail(id) : undefined
+      ]);
     } finally {
-      busy = false;
+      if (pendingDecision === pending) pendingDecision = undefined;
     }
+  }
+
+  function noticeText({ kind, decision }: NonNullable<typeof notice>) {
+    if (kind === 'conflict') return m.approvals_conflict();
+    if (decision === 'verify') return kind === 'denied' ? m.approvals_verify_denied() : m.approvals_verify_uncertain();
+    return kind === 'denied' ? m.approvals_denied() : m.approvals_uncertain();
   }
 </script>
 
@@ -189,13 +227,13 @@
           </div>
           {#if notice}
             <p role="alert" class="mb-3 text-sm text-warning">
-              {notice === 'conflict' ? m.approvals_conflict() : notice === 'denied' ? m.approvals_denied() : m.approvals_uncertain()}
+              {noticeText(notice)}
             </p>
           {/if}
           {#if !isApprovalID(selected)}
             <p role="alert" class="text-sm text-error">{m.approvals_bad_id()}</p>
-          {:else if detail?.id === selected}
-            {@const item = detail}
+          {:else if currentDetail}
+            {@const item = currentDetail}
             <div class="mb-3 flex flex-wrap items-center gap-2">
               <span class="wrap-anywhere font-medium">{actions[item.action]?.() ?? item.action}</span>
               {@render statusBadge(item.status)}
@@ -243,7 +281,7 @@
                 {/each}
               </ul>
             </div>
-            {#if item.result || item.status === 'unknown' || item.status === 'dispatching'}
+            {#if item.result || item.evidence?.length || item.status === 'unknown' || item.status === 'dispatching'}
               <div class="mb-4 text-sm">
                 <h3 class="mb-2 font-semibold">{m.approvals_result()}</h3>
                 {#if item.status === 'unknown' || item.status === 'dispatching'}
@@ -267,7 +305,7 @@
                             {@render field(m.order_id(), target.order_id)}
                             {@render field(m.pair(), target.pair)}
                             {@render field(m.strategy(), target.strategy)}
-                            {@render field(m.status(), target.status)}
+                            {@render field(m.status(), hubStatuses[target.status]?.() ?? target.status)}
                           </dl>
                         </li>
                       {/each}
@@ -290,14 +328,36 @@
                 {/if}
               </div>
             {/if}
-            {#if canDecide}
+            {#if item.reconciliation}
+              {@const reconciliation = item.reconciliation}
+              <div class="mb-4 border-t border-base-300 pt-3 text-sm">
+                <h3 class="mb-2 font-semibold">{m.approvals_reconciliation()}</h3>
+                <dl class="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+                  {@render field(m.approvals_reconciliation_conclusion(), reconciliationConclusions[reconciliation.conclusion]?.())}
+                  {@render field(m.approvals_reconciliation_source(), reconciliationSources[reconciliation.source]?.())}
+                  {@render field(m.approvals_reconciliation_checked_at(), time(reconciliation.checked_at_ms))}
+                  {@render field(m.approvals_reconciliation_verified_by(), reconciliation.verified_by)}
+                  {@render field(m.approvals_reconciliation_verified_at(), reconciliation.verified_at_ms
+                    ? time(reconciliation.verified_at_ms) : undefined)}
+                </dl>
+              </div>
+            {/if}
+            {#if busy && pendingDecision?.decision === 'verify'}
+              <p role="status" class="mb-2 text-sm">{m.approvals_verifying()}</p>
+            {/if}
+            {#if canDecide || canVerify}
               <form class="space-y-2" onsubmit={(event) => event.preventDefault()}>
                 <label class="block text-sm" for="approval-password">{m.approvals_password({ user })}</label>
                 <input id="approval-password" type="password" autocomplete="current-password" required
                   class="input input-sm w-full sm:max-w-xs" bind:value={password} disabled={busy || refreshing} />
                 <div class="flex flex-wrap gap-2">
-                  <button type="button" class="btn btn-warning btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('approve')}>{m.approvals_approve()}</button>
-                  <button type="button" class="btn btn-outline btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('reject')}>{m.approvals_reject()}</button>
+                  {#if canDecide}
+                    <button type="button" class="btn btn-warning btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('approve')}>{m.approvals_approve()}</button>
+                    <button type="button" class="btn btn-outline btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('reject')}>{m.approvals_reject()}</button>
+                  {/if}
+                  {#if canVerify}
+                    <button type="button" class="btn btn-outline btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('verify')}>{m.approvals_verify()}</button>
+                  {/if}
                 </div>
               </form>
             {:else if item.status === 'pending' && list?.enabled && user === item.applicant}
