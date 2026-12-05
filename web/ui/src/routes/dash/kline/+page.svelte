@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { getContext } from 'svelte';
+  import { getContext, untrack } from 'svelte';
   import { agentContext, type SetAgentContext } from '$lib/agent/api';
   import { displayTimezone } from '$lib/stores/timezone';
-  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import Chart from '$lib/kline/Chart.svelte';
   import { getAccApi } from '$lib/netio';
@@ -10,10 +9,9 @@
   import type { OverlayCreate } from 'klinecharts';
   import { fmtDuration, fmtDateStr, parseInputTime } from '$lib/dateutil';
   import * as m from '$lib/paraglide/messages';
-  import { derived } from 'svelte/store';
   import { ChartCtx, ChartSave } from '$lib/kline/chart';
   import { persisted } from 'svelte-persisted-store';
-  import { writable } from 'svelte/store';
+  import { derived, writable } from 'svelte/store';
   import RangeSlider from '$lib/dev/RangeSlider.svelte';
   import type { InOutOrder, OdGroup } from '$lib/order/types';
   import type { TradeInfo } from '$lib/kline/types';
@@ -23,6 +21,10 @@
   import {InOutOrderDetail} from "$lib/order";
   import {getFirstValid} from "$lib/common";
   import _ from "lodash"
+  import { acc } from '$lib/dash/store';
+  import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
+  import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
+  import { diagnosticFailure, linkedOrderDiagnostics, readDiagnostics } from '$lib/dash/diagnostics';
 
   // 状态变量
   let search = $state({
@@ -64,6 +66,9 @@
 
   // 分组统计相关
   let groupStats = $state<OdGroup[]>([]);
+  let groupStatus = $state<'loading' | 'ready' | ReturnType<typeof diagnosticFailure>>('loading');
+  const linked = $derived(readDiagnostics(page.url.searchParams));
+  let groupRequest = 0;
 
   const kcCtx = writable<ChartCtx>(new ChartCtx());
   let saveRaw = new ChartSave();
@@ -82,30 +87,53 @@
   const TRADE_GROUP = 'ban_trades';
   let kc: Chart;
 
-  onMount(() => {
-    let pair = page.url.searchParams.get('pair');
-    if(pair){
-      search.symbol = pair;
-    }
-    loadGroupStats();
-    loadExsMap();
-    const initDone = derived(kcCtx, ($c) => $c.initDone)
-    initDone.subscribe(() => {
-      if(pair){
-        kcSave.update((s) => {
-          s.symbol.ticker = pair
-          s.symbol.shortName = pair
-          return s
-        })
-      }
-    })
+  $effect(() => {
+    const context = linked;
+    if (!$acc.token) return;
+    let active = true;
+    untrack(() => {
+      search.symbol = context.pair ?? '';
+      search.strategy = context.strategy ?? '';
+      search.startTime = context.start_ms ? String(context.start_ms) : '';
+      search.endTime = context.end_ms ? String(context.end_ms) : '';
+      groupStats = [];
+      tradeList = [];
+      clickOrder = drawOrder = null;
+      void loadGroupStats();
+      void getAccApi('/exs_map').then(rsp => {
+        if (active && rsp.code === 200) exsMap = rsp.data;
+      });
+    });
+    return () => { active = false; groupRequest++; };
   });
 
-  async function loadExsMap(){
-    const rsp = await getAccApi('/exs_map');
-    if(rsp.code == 200){
-      exsMap = rsp.data
-    }
+  $effect(() => {
+    const { pair, tf, start_ms, end_ms } = linked;
+    const exs = pair && exsMap && Object.hasOwn(exsMap, pair) ? exsMap[pair] : undefined;
+    if (!$kcCtx.initDone || !exs || !pair) return;
+    untrack(() => {
+      const period = tf && /^[1-9]\d{0,3}[smhdw]$/.test(tf) ? makePeriod(tf) : $kcSave.period;
+      const end = end_ms ?? Date.now();
+      const start = start_ms ?? end - period.secs * 1000 * 300;
+      if (start >= end) return;
+      focusChart(pair, exs, period, start, Math.min(end, start + period.secs * 1000 * 1000));
+    });
+  });
+
+  function focusChart(pair: string, exs: ExSymbol, period: ReturnType<typeof makePeriod>, start: number, end: number) {
+    kcSave.update(c => {
+      c.symbol = { market: exs.market, exchange: exs.exchange, ticker: pair, name: pair, shortName: pair };
+      c.period = period;
+      c.dateStart = fmtDateStr(start, 'YYYYMMDD', $displayTimezone);
+      c.dateEnd = fmtDateStr(end + 86_400_000, 'YYYYMMDD', $displayTimezone);
+      return c;
+    });
+    kcCtx.update(c => {
+      c.timeStart = start;
+      c.timeEnd = end;
+      c.fireOhlcv += 1;
+      return c;
+    });
   }
 
   async function loadOrders() {
@@ -149,11 +177,15 @@
       return;
     }
     // The API's optional string fields accept decimal Unix milliseconds.
+    groupStatus = 'loading';
+    const version = ++groupRequest;
     const rsp = await getAccApi('/group_sta', {
       ...search,
       startTime: search.startTime.trim() ? String(start) : '',
       endTime: search.endTime.trim() ? String(end) : ''
     });
+    if (version !== groupRequest) return;
+    groupStatus = rsp.code === 200 ? 'ready' : diagnosticFailure(rsp.code, rsp.msg);
 
     if (rsp.code === 200) {
       groupStats = rsp.data ?? [];
@@ -218,29 +250,10 @@
     const tfMSecs = period.secs * 1000;
     const showStartMS = order.enter_at - tfMSecs * 300;
     const showEndMS = order.exit_at + tfMSecs * 100;
-    const dayMs = 24 * 60 * 60 * 1000;
 
     function fireLoad() {
       if (!exs) return;
-      kcSave.update(c => {
-        c.symbol = {
-          market: exs.market,
-          exchange: exs.exchange,
-          ticker: order.symbol,
-          name: order.symbol,
-          shortName: order.symbol
-        };
-        c.period = period;
-        c.dateStart = fmtDateStr(showStartMS, 'YYYYMMDD', $displayTimezone);
-        c.dateEnd = fmtDateStr(showEndMS + dayMs, 'YYYYMMDD', $displayTimezone);
-        return c;
-      });
-      kcCtx.update(c => {
-        c.timeStart = showStartMS;
-        c.timeEnd = showEndMS;
-        c.fireOhlcv += 1;
-        return c;
-      });
+      focusChart(order.symbol, exs, period, showStartMS, showEndMS);
     }
 
     pairOrders = [drawOrder];
@@ -378,6 +391,12 @@ ${m.holding()}: ${fmtDuration(td.exit_at - enterMS)}`;
 
 </script>
 
+<div class="p-2">
+  <DiagnosticLinks current="kline" selection={clickOrder ? linkedOrderDiagnostics(clickOrder, linked) : {
+    pair: search.symbol || undefined, strategy: search.strategy || undefined,
+    start_ms: parseInputTime(search.startTime) || undefined, end_ms: parseInputTime(search.endTime) || undefined
+  }} />
+</div>
 <div class="flex flex-col gap-2 md:h-[calc(100vh-4rem)] md:flex-row">
   <!-- 左侧筛选和分组 -->
   <div class="order-2 flex w-full min-w-0 flex-col gap-2 p-2 md:order-1 md:h-full md:w-[200px] md:shrink-0">
@@ -413,6 +432,9 @@ ${m.holding()}: ${fmtDuration(td.exit_at - enterMS)}`;
     <!-- 分组统计 -->
     <div class="bg-base-100 flex-1 overflow-hidden flex flex-col">
       <div class="overflow-y-auto flex-1">
+        {#if groupStatus === 'loading'}<p class="p-2 text-sm" role="status">{m.loading()}</p>
+        {:else if groupStatus !== 'ready'}<DiagnosticError state={groupStatus} />
+        {:else if !groupStats.length}<p class="p-2 text-sm">{m.no_data()}</p>{/if}
         {#each groupStats as stat}
           <div class="card bg-base-200 mb-2 hover:bg-base-300 cursor-pointer"
                onclick={() => clickOdGroup(stat)}>
@@ -471,5 +493,9 @@ ${m.holding()}: ${fmtDuration(td.exit_at - enterMS)}`;
   </div>
 
   <!-- 订单详情弹窗 -->
-  <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false} />
+  <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}>
+    {#snippet diagnostics(order)}
+      <DiagnosticLinks current="kline" selection={linkedOrderDiagnostics(order, linked)} />
+    {/snippet}
+  </InOutOrderDetail>
 </div>

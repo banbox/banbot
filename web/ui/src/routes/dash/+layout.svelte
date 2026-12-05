@@ -31,6 +31,7 @@
       resetApprovals();
     };
   });
+  import { diagnosticScope, matchesDiagnosticScope } from '$lib/dash/diagnostics';
 
   let showAgent = $state(false);
   let agentButton = $state<HTMLButtonElement>();
@@ -49,6 +50,19 @@
   ];
   let collapsed = $state(false);
   let showAddBot = $state(false);
+  let accountsLoaded = $state(false);
+  const linkScope = $derived(typeof window !== 'undefined' ? diagnosticScope(page.url.searchParams) : undefined);
+  const scopeReady = $derived(!linkScope || (
+    accountsLoaded && $acc.token && matchesDiagnosticScope(linkScope, $acc)
+  ));
+  $effect(() => {
+    if (!accountsLoaded || !linkScope || scopeReady) return;
+    const target = $ctx.accounts.find(candidate => candidate.token && matchesDiagnosticScope(linkScope, candidate));
+    if (target) {
+      $site.apiHost = target.url;
+      activeAcc(target);
+    }
+  });
   $site.apiReady = false;
 
   // 检查是否在iframe中
@@ -81,7 +95,8 @@
 
   function clickAccount(acc: BotAccount) {
     activeAcc(acc)
-    location.reload();
+    if (linkScope) location.replace(page.url.pathname);
+    else location.reload();
   }
   
   function loginOk(info: BotTicket) {
@@ -108,6 +123,7 @@
       $site.apiReady = true;
       $site.apiReadyCbs.forEach(cb => cb());
       $site.apiReadyCbs = [];
+      accountsLoaded = true;
     });
     return () => {
       active = false;
@@ -223,7 +239,13 @@
 		
     <div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
 		<main class="flex-1 min-w-0 flex flex-col relative self-stretch">
-			{@render children()}
+      {#if scopeReady}
+        {@render children()}
+      {:else if accountsLoaded}
+        <p class="p-4 text-error" role="alert">{m.diag_scope_unavailable()}</p>
+      {:else}
+        <p class="p-4" role="status">{m.loading()}</p>
+      {/if}
 
 			<!-- 悬浮菜单控制按钮 - 仅在iframe模式下显示 -->
 			{#if $site.isInIframe}
@@ -236,7 +258,7 @@
 			</button>
 			{/if}
 		</main>
-      {#if showAgent && $acc.token}
+      {#if scopeReady && showAgent && $acc.token}
         {#key JSON.stringify([$acc.id, $acc.token])}
           <AgentPanel live={true} scope={agentScope($acc)} account={$acc.account} context={{ ...pageContext(page.url), ...selection }} close={closeAgent}/>
         {/key}

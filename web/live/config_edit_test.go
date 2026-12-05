@@ -74,7 +74,8 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 	}
 	call("/config_edit", "", "acc", "", 401)
 	reader := call("/config_edit", "reader", "acc", "", 200)
-	if !bytes.Contains(reader, []byte(`"can_write":false`)) || bytes.Contains(reader, []byte("overlay")) {
+	if !bytes.Contains(reader, []byte(`"can_write":false`)) || bytes.Contains(reader, []byte("overlay")) ||
+		!bytes.Contains(reader, []byte(`"restart_state":"unavailable"`)) {
 		t.Fatalf("unexpected reader response: %s", reader)
 	}
 	call("/config_edit_preview", "reader", "acc", "{}", 403)
@@ -101,6 +102,12 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 	call("/config_edit_apply", "another", "acc", body(id, "try"), 409)
 	call("/config_edit_apply", "operator", "other", body(id, "try"), 409)
 	call("/config_edit_apply", "operator", "acc", body(id, "config-edit-key"), 200)
+	edited := call("/config_edit", "operator", "acc", "", 200)
+	if !bytes.Contains(edited, []byte(`"overlay":"@`+filepath.Base(path)+`"`)) ||
+		!bytes.Contains(edited, []byte(`"restart_state":"differs_from_running"`)) ||
+		bytes.Contains(edited, []byte(dir)) {
+		t.Fatalf("unexpected saved overlay response: %s", edited)
+	}
 	call("/config_edit_apply", "operator", "acc", body(stale, "config-edit-key"), 409)
 	call("/config_edit_apply", "operator", "acc", body(stale, "another-idempotency-key"), 409)
 
@@ -142,6 +149,15 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 	if spec.Location().String() != "Asia/Shanghai" || spec.Config().Root.ShowLangCode != "en-US" ||
 		h.deps.Config.Location().String() != "UTC" || h.configView().ShowLangCode != "zh-CN" {
 		t.Fatal("overlay must load at restart and preserve the running snapshot")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"display_timezone", "show_lang_code"} {
+		if origin, ok := spec.Origin(field); !ok || origin.Kind != "file" || origin.Source != resolved {
+			t.Fatalf("wrong startup source for %s: %+v", field, origin)
+		}
 	}
 	original, err := os.ReadFile(basePath)
 	if err != nil || string(original) != base {

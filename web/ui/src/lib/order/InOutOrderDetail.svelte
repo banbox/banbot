@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStrTZ } from '$lib/dateutil';
   import * as m from '$lib/paraglide/messages';
@@ -15,6 +16,7 @@
     lifecycleExchange,
     recordedSignalsOnly = false,
     loadLifecycle,
+    diagnostics,
   }: {
     show?: boolean;
     order?: InOutOrder | null;
@@ -22,6 +24,7 @@
     lifecycleExchange?: string;
     recordedSignalsOnly?: boolean;
     loadLifecycle?: (id: number) => Promise<OrderEvent[]>;
+    diagnostics?: Snippet<[InOutOrder]>;
   } = $props();
   
   // 将 order 设置为可响应的状态
@@ -103,12 +106,12 @@
     <!-- 订单概览卡片 -->
     <div class="bg-base-100 rounded-lg shadow-sm border border-base-200">
       <!-- 卡片头部 -->
-      <div class="flex items-center justify-between px-3 py-2 bg-base-200/50 border-b border-base-300">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-base-200/50 border-b border-base-300">
         <div class="flex items-center gap-2">
           <div class="bg-primary/20 p-1.5 rounded-full">
             <span class="i-lucide-briefcase text-primary text-sm"></span>
           </div>
-          <div class="flex flex-row gap-0.5">
+          <div class="flex flex-wrap gap-0.5">
             <span class="text-md font-bold">{m.order_summary()}</span>
             <span class="ml-2 flex items-center gap-1 text-xs text-base-content/70">
               <span class="font-mono">{currentOrder.symbol}</span>
@@ -256,6 +259,7 @@
       </div>
     </div>
   
+    {@render diagnostics?.(currentOrder)}
     {#if lifecycleExchange !== undefined}
       {#key currentOrder.id}
         {#if show}

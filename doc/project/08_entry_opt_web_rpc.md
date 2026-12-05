@@ -329,14 +329,17 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 流水和交易历史工具先查询账户鉴权的 `GET /api/bot/private_exchange_data`。Hub 账户显示由 Hub 所有者查询的说明。旧节点缺少该路由时使用执行状态探测，模拟运行显示独立说明。
 
 - `GET /api/bot/exec_status` 返回进程、行情、执行连通、对账、策略五项信号（`normal`、`stalled`、`error`、`unknown` 及 Unix 毫秒时间），以及执行账本明细、恢复阶段、最近成功对账（`last_reconciliation`）、最近一次亏损熔断（`last_loss_stop`）和可用的 sender PID。行情由最近一次非预热收数判定，阈值为 15 秒和最短观测周期的两倍，两者取较大者。旧 Hub 保留可读取的账本与恢复信息。`/dash/exec` 使用 `factor_targets=1` 同时查询因子目标。
+- `/dash/exec` 显示当前机器人节点及账户，并以 `diagnostics=1` 扩展执行状态请求。服务端校验 JWT 账户权限及执行绑定，从现有账户快照读取在途订单、未确认订单及未归属的非零头寸计数，从生命周期记录读取机器人及 Hub 所有者的当前与上次运行证据。响应禁止缓存，只返回已知生命周期标签，不返回凭据、文件路径、RPC 错误或其他账户。未归属头寸及未确认订单是账本证据，精确的场所对账失败原因与机器人发件箱积压不在现有快照中。账本与停机证据区分缺失、未启用和离线，页面单独显示鉴权失败。
 - `strategy_jobs` 按品种、周期与策略列出最近处理的 K 线收盘时间 `last_bar_ms` 及预计下一根收盘时间 `expected_bar_ms`。连续交易市场根据已观测到的收盘加一周期计算预计值。下一根收盘逾期达到 `max(15 秒, 一周期)` 才标记停滞，追上最近已结束的 K 线后恢复。无观测、非连续交易日历和非 K 线任务保留未知。总览在任一任务停滞时显示停滞，有任务且全部正常时显示正常，其余情况显示未知。
 - `GET /api/bot/risk_summary` 返回标记价可用时的仓位名义金额与总敞口、账本可推导的保证金占用、距运行时峰值的回撤，以及账户入场状态。内嵌模式可从熔断采样记录读取 UTC 当日峰值和暂停截止时间。缺少依据的字段返回 `null`，页面以空值或未知状态呈现。
 - `GET /api/bot/ws?topics=orders,balance,jobs,logs,execution` 使用同一 JWT 和账户鉴权。浏览器在子协议列表提供 `banbot.events.v1`、`bearer.<JWT>` 和 `account.<无填充 base64url UTF-8 账户>`。响应仅协商固定协议。每次连接首包带 `snapshot: true`，客户端重取订阅主题的 HTTP 快照。后续订单和余额变动消息携带连接内递增的 `seq`，订单通知的 `change` 含字符串 `order_id` 和 `order_kind`（`strat.OdChg*`）。客户端跳过重复及旧序号，遇到跳号刷新快照。断线时自动重连并每 5 秒轮询。
 - 订单与执行主题每 2 秒发送无序号的兜底刷新提示，余额和任务每 6 秒发送，日志文件元数据变化时发送日志提示。订单页在当前筛选和分页游标上更新机器人订单，任务通知更新手动入场任务列表。总览以即时订单通知更新统计，以余额通知更新余额与统计，周期统计保留 6 秒刷新频率。交易所订单和仓位按页面操作查询。策略任务页刷新任务及操作权限时保留编辑草稿。日志页拉取最新尾部并在重叠时合并历史。
 - `POST /api/bot/exit_order` 的部分失败回包保留 `closeNum`、`failNum` 和 `errMsg`。同一命令使用相同 `Idempotency-Key` 重试时回传原始计数并标记 `idempotent`，单笔省略键时由订单 ID 派生。计数反映订单管理器的返回结果，成交以订单查询为准。
+- 订单页的开仓、平仓和盈亏更新，策略任务页的参数与启停操作，以及总览的延迟入场和余额刷新在对应控件附近显示双语回执。平仓显示处理与失败计数，交易所仓位平仓还显示已知成交数。重放标记来自现有接口的 `idempotent` 字段；开仓回执表示请求已提交。回执只保留在当前页面与登录会话中，切换节点、账户或 JWT 会清空回执并丢弃迟到结果。界面用本地化状态表示失败与权限不足，不展示这些操作的原始错误文本。
 - 登录配套仪表盘后，图表向选中的机器人发送 JWT。旧客户端可通过 `allow_unauthenticated_chart_api: true` 恢复公开访问。该开关同时开放 CSV 上传，适用于已有外层鉴权的部署或本机兼容迁移。在默认设置下，无登录的独立图表页面不能读取实盘数据。
 6. `GET /api/bot/ops` 提供账户写权限、入场暂停截止时间和任务参数定义。四个 POST 路由 `force_enter`、`set_job_params`、`set_job_enabled`、`set_entry_pause` 要求账户角色为 `admin`，经 `RemoteCommandService` 校验、限频和审计。HTTP 调用可传 `Idempotency-Key` 或 JSON `idempotency_key`。手动开仓确认展示账户、任务、方向及金额。
 7. `GET /api/bot/remote_audit` 和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action` 筛选，默认最近 100 条，最多 200 条。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。
+8. 策略任务、订单、K 线、时序、日志、审计和执行页的关联链接携带节点地址、账户、标的及绝对毫秒时间窗，并在可用时携带周期、策略、SID 和订单 ID。仪表盘仅从已登录的节点和账户解析链接身份。订单详情使用已有生命周期接口。关联审计从当前账户最多 200 条最近记录中匹配订单 ID 或任务身份。关联日志从已载入的进程日志按时间、标的或显式订单 ID 匹配，可向前分页。时序页从节点的标的目录解析 SID，优先打开对应 K 线序列，可切换到已有自定义数据源。
 
 #### 只读定时巡检
 
@@ -349,7 +352,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 #### 仪表盘重启配置
 
-- `GET /api/bot/config_edit` 读取 `display_timezone` 和 `show_lang_code` 的运行值。具有当前账户 `admin` 角色且账户可交易时，接口另返回已保存的覆盖值和文件名。配置文件浏览仍通过原有脱敏接口 `GET /api/bot/config`。
+- `GET /api/bot/config_edit` 读取 `display_timezone` 和 `show_lang_code` 的运行值。具有当前账户 `admin` 角色且账户可交易时，接口另返回已保存的覆盖值和文件名。逐字段的 `provenance` 区分默认通知语言、可识别的运行时区覆盖和缺少来源信息的启动值，并标明保存值缺失、匹配、有差异或不可读取。运行快照不保留配置文件的逐字段来源。设置页只展示白名单字段。
 - 管理员提交 `POST /api/bot/config_edit_preview`，请求体为 `{"changes":{"display_timezone":"Asia/Shanghai"}}`。服务端只接受 IANA 时区（含 `UTC`、`Local`）和 `zh-CN`、`en-US` 两种通知语言，返回字段差异及绑定用户、账户和文件版本的 10 分钟预览 ID。
 - `POST /api/bot/config_edit_apply` 接受 `preview_id` 与 `idempotency_key`，后者也可通过 `Idempotency-Key` 头发送。服务端使用共享原子配置写入边界，将白名单值和审计记录一并写入数据目录下按机器人与账户区分的 `ui-config-*.yml`。文件中的 `# config_edit` 注释记录操作者、账户、时间、字段及幂等键哈希。重复确认返回已提交结果，过期或基线变化返回冲突。
 - 配置在操作员以页面展示的 `-config @ui-config-….yml` 作为最后一层配置重启机器人后生效。CLI `-tz` 优先于 YAML 展示时区。运行中的快照、启动源文件和浏览器时区偏好各自保留。
@@ -377,6 +380,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 3. Telegram 有两种模式：仪表盘模式（`initDashBot`，`telegram.go:215`，通过 banconn 中转 `telegram_cmd`）与自建 bot 模式（`initCustomTgBot`，`:389`）。
 4. 异常日志：`ExcNotify`（`exc_notify.go`）作为 zap core 挂接，按 key 聚合后延迟发送（`sendExcAfter`）。
 5. Telegram 和异常通知的时间使用通知会话的展示时区。回测文字报告和订单导出使用运行时展示时区，供资产合并读取的无偏移图表标签按 UTC 编码。
+6. `GET /api/bot/settings_notifications` 校验登录和账户权限，返回当前账户可见的通知渠道类型、作用范围及配置启用状态。响应只投影这三项，禁止缓存。设置页标明测试投递不可用。RPC 通知会话的异步发送入口没有按渠道的测试命令或投递回执。
 
 ### 4.9 前端静态资源
 `ServeStaticAt`（`web/ui/run.go:29`）：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion` 不一致时，调用 `downNewUI`（:58）下载 `releases/download/{UIVersion}/dist.zip`（简体中文环境优先 Gitee），解压到 `uidist`。
@@ -602,4 +606,4 @@ MCP 申请人可用 `get_operation` 的 `id` 参数查询同一节点与账户�
   - Hub 机器人不持有账户凭据，`/orders?source=exchange|position`、`/incomes`、`/start_down_trade`、`/get_down_trade` 拒绝；内嵌 provider 路径仍可用。
   - `live.RegisterBotAPI` 把上述路由挂到任意 fiber 路由上（无鉴权），供嵌入与测试；机器人使用带鉴权的 `StartApiWithRuntimeDeps`。
 - Hub 时序订单的 facade ID 为 52 位随机正整数，保证在按 float64 读取数字的 JSON 消费方（浏览器）中精确。
-- 仪表盘配置页的账户入场开关即时生效。启动配置快照提供脱敏只读视图，两个白名单字段可单独保存为重启覆盖。任务参数热更依赖策略的明确确认，重启后按启动配置初始化。
+- 仪表盘配置页的账户入场开关即时生效，控件旁展示操作回执。两个白名单字段可单独保存为重启覆盖。任务参数热更依赖策略的明确确认，重启后按启动配置初始化。

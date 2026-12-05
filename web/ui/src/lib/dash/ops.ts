@@ -46,7 +46,7 @@ export function getOps() {
   return getAccApi('/ops');
 }
 
-export function remoteAudit(filters: { source: string; actor: string; action: string }) {
+export function remoteAudit(filters: { source: string; actor: string; action: string; limit?: number }) {
   return getAccApi('/remote_audit', filters);
 }
 

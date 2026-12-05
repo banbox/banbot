@@ -15,9 +15,11 @@
 
 	interface Props {
 		request: Request;
+		initial?: { sid?: number; tf?: string; start_ms?: number; end_ms?: number };
+		onQuery?: (selection: { sid: number; tf: string; start_ms: number; end_ms: number }) => void;
 	}
 
-	let { request }: Props = $props();
+	let { request, initial, onQuery }: Props = $props();
 	const stepMS = 60_000;
 	const endDefaultMS = Math.floor(Date.now() / stepMS) * stepMS;
 	const startDefaultMS = endDefaultMS - 30 * 24 * 60 * 60 * 1000;
@@ -28,10 +30,11 @@
 	let fields = $state('');
 	let startEdit = $state<string>();
 	let endEdit = $state<string>();
-	let start = $derived(startEdit ?? formatInstant(startDefaultMS, inputFormat, $displayTimezone));
-	let end = $derived(endEdit ?? formatInstant(endDefaultMS, inputFormat, $displayTimezone));
+	let start = $derived(startEdit ?? formatInstant(initial?.start_ms ?? startDefaultMS, inputFormat, $displayTimezone));
+	let end = $derived(endEdit ?? formatInstant(initial?.end_ms ?? endDefaultMS, inputFormat, $displayTimezone));
 	let limit = $state(100);
 	let loading = $state(false);
+	let failure = $state('');
 	let rows = $state<SeriesRow[]>([]);
 	let metadata = $state<SeriesField[]>([]);
 	let table = $state('');
@@ -85,21 +88,22 @@
 		if (!active) return;
 		const targetSID = Number(sid);
 		if (!source.trim() || !targetSID || !timeFrame.trim()) {
-			alerts.error('Source, SID and timeframe are required');
+			alerts.error(m.diag_series_required());
 			return;
 		}
-		const startMS = startEdit === undefined ? startDefaultMS : parseInputTime(startEdit);
-		const endMS = endEdit === undefined ? endDefaultMS : parseInputTime(endEdit);
+		const startMS = startEdit === undefined ? initial?.start_ms ?? startDefaultMS : parseInputTime(startEdit);
+		const endMS = endEdit === undefined ? initial?.end_ms ?? endDefaultMS : parseInputTime(endEdit);
 		if (Number.isNaN(startMS) || Number.isNaN(endMS)) {
 			alerts.error(m.invalid_input_time());
 			return;
 		}
 		if (!startMS || !endMS || startMS >= endMS) {
-			alerts.error('Choose a valid time range');
+			alerts.error(m.invalid_input_time());
 			return;
 		}
 
 		loading = true;
+		failure = '';
 		const version = ++queryVersion;
 		const rsp = await request('/kline/series', {
 			source: source.trim(),
@@ -113,19 +117,22 @@
 		if (!active || version !== queryVersion) return;
 		loading = false;
 		if (rsp.code !== 200) {
-			alerts.error(rsp.msg || 'load series failed');
+			failure = rsp.code === 401 || rsp.code === 403 ? m.diag_permission()
+				: /\[no response\]/i.test(rsp.msg || '') || [502, 503, 504].includes(rsp.code)
+					? m.diag_offline() : rsp.msg || m.live_operation_failed();
 			return;
 		}
 		rows = rsp.data ?? [];
 		metadata = rsp.fields ?? [];
 		table = rsp.table ?? '';
+		onQuery?.({ sid: targetSID, tf: timeFrame.trim(), start_ms: startMS, end_ms: endMS });
 	}
 
 	onMount(async () => {
-		source = page.url.searchParams.get('source') ?? source;
-		sid = page.url.searchParams.get('sid') ?? sid;
+		source = page.url.searchParams.get('source') ?? (initial?.sid ? 'kline' : source);
+		sid = initial?.sid ? String(initial.sid) : page.url.searchParams.get('sid') ?? sid;
 		timeFrame =
-			page.url.searchParams.get('tf') ?? page.url.searchParams.get('timeframe') ?? timeFrame;
+			initial?.tf ?? page.url.searchParams.get('tf') ?? page.url.searchParams.get('timeframe') ?? timeFrame;
 		fields = page.url.searchParams.get('fields') ?? fields;
 		await loadSources();
 		if (active && source && sid && timeFrame) {
@@ -137,57 +144,57 @@
 <div class="flex min-h-0 flex-1 flex-col gap-4 p-4">
 	<section class="border-b border-base-300 pb-4">
 		<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-			<h1 class="text-base font-semibold">Series Data</h1>
+			<h1 class="text-base font-semibold">{m.diag_series()}</h1>
 			<button
 				class="btn btn-sm btn-outline"
-				title="Refresh series data"
+				title={m.refresh()}
 				onclick={loadSeries}
-				disabled={loading}>Refresh</button
+				disabled={loading}>{m.refresh()}</button
 			>
 		</div>
 		<div class="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
 			<label class="fieldset">
-				<span class="fieldset-legend">Source</span>
+				<span class="fieldset-legend">{m.diag_source()}</span>
 				<input
 					class="input input-sm w-full"
 					list="series-sources"
 					bind:value={source}
-					placeholder="source"
+					placeholder={m.diag_source()}
 				/>
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">SID</span>
+				<span class="fieldset-legend">{m.diag_symbol_id()}</span>
 				<input
 					class="input input-sm w-full"
 					type="number"
 					min="1"
 					bind:value={sid}
-					placeholder="symbol id"
+					placeholder={m.diag_symbol_id()}
 				/>
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">Timeframe</span>
+				<span class="fieldset-legend">{m.timeframe()}</span>
 				<input class="input input-sm w-full" bind:value={timeFrame} placeholder="1h" />
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">Fields</span>
-				<input class="input input-sm w-full" bind:value={fields} placeholder="all fields" />
+				<span class="fieldset-legend">{m.diag_fields()}</span>
+				<input class="input input-sm w-full" bind:value={fields} placeholder={m.all()} />
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">Start ({$displayTimezone})</span>
+				<span class="fieldset-legend">{m.start_time()} ({$displayTimezone})</span>
 				<input class="input input-sm w-full" type="datetime-local" bind:value={() => start, (value) => (startEdit = value)} />
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">End ({$displayTimezone})</span>
+				<span class="fieldset-legend">{m.end_time()} ({$displayTimezone})</span>
 				<input class="input input-sm w-full" type="datetime-local" bind:value={() => end, (value) => (endEdit = value)} />
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">Rows</span>
+				<span class="fieldset-legend">{m.diag_row_limit()}</span>
 				<input class="input input-sm w-full" type="number" min="1" max="1000" bind:value={limit} />
 			</label>
 			<div class="flex items-end">
 				<button class="btn btn-sm btn-primary w-full" onclick={loadSeries} disabled={loading}
-					>{loading ? 'Loading' : 'Query'}</button
+					>{loading ? m.loading() : m.query()}</button
 				>
 			</div>
 		</div>
@@ -201,8 +208,7 @@
 
 	<section class="flex min-h-0 flex-1 flex-col gap-3">
 		<div class="flex flex-wrap items-center gap-2 text-sm text-base-content/70">
-			{#if table}<span>Table: {table}</span>{/if}
-			<span>{rows.length} rows</span>
+			{#if table}<span class="break-all">{table}</span>{/if}
 			{#each metadata as field (fieldName(field))}
 				<span class="badge badge-sm badge-outline"
 					>{fieldName(field)}{fieldType(field) ? ` (${fieldType(field)})` : ''}</span
@@ -213,19 +219,21 @@
 			<table class="table table-sm table-pin-rows">
 				<thead>
 					<tr>
-						<th>Start</th>
-						<th>End</th>
-						<th>Closed</th>
+						<th>{m.start_time()}</th>
+						<th>{m.end_time()}</th>
+						<th>{m.closed()}</th>
 						{#each visibleFields() as field (field)}
 							<th>{field}</th>
 						{/each}
 					</tr>
 				</thead>
 				<tbody>
-					{#if rows.length === 0}
+					{#if loading || failure || rows.length === 0}
 						<tr
 							><td colspan={3 + visibleFields().length} class="text-base-content/60"
-								>No data in this range.</td
+								>{#if loading}<span role="status">{m.loading()}</span>
+								{:else if failure}<span role="alert" class="text-error">{failure}</span>
+								{:else}{m.no_data()}{/if}</td
 							></tr
 						>
 					{:else}
@@ -233,7 +241,7 @@
 							<tr>
 								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'TimeMS'), undefined, $displayTimezone)}</td>
 								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'EndMS'), undefined, $displayTimezone)}</td>
-								<td>{(row.Closed ?? row.closed) ? 'yes' : 'no'}</td>
+								<td>{(row.Closed ?? row.closed) ? m.yes() : m.no()}</td>
 								{#each visibleFields() as field (field)}
 									<td class="max-w-80 break-all" title={seriesCell(rowValues(row), field).kind}
 										>{valueText(row, field)}</td

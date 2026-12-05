@@ -105,7 +105,8 @@ func (h *apiHandlers) configEditHandler(editor *configEditor, action string) fib
 			}
 			if path == "" {
 				if action == "read" {
-					return c.JSON(fiber.Map{"can_write": false, "running": running})
+					return c.JSON(fiber.Map{"can_write": false, "running": running,
+						"provenance": settingsConfigOrigins(cfg, running, nil, false)})
 				}
 				return fiber.NewError(fiber.StatusForbidden, "restart override is unavailable for this account")
 			}
@@ -123,7 +124,8 @@ func (h *apiHandlers) configEditHandler(editor *configEditor, action string) fib
 				return editor.apply(c, actor, account, path, overlay)
 			default:
 				name := "@" + filepath.Base(path)
-				return c.JSON(fiber.Map{"can_write": true, "running": running, "saved": overlay.values, "overlay": name})
+				return c.JSON(fiber.Map{"can_write": true, "running": running, "saved": overlay.values, "overlay": name,
+					"provenance": settingsConfigOrigins(cfg, running, overlay.values, true)})
 			}
 		})
 	}
