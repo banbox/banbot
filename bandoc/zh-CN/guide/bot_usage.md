@@ -49,6 +49,8 @@ bot hub --datadir /path/to/data
 
 直接执行 `bot` 也会启动开发 WebUI，默认地址为 `http://127.0.0.1:8000`。开发 Web 使用自己的 `--host`、`--port`、`--password`、`--tz` 参数（另支持 `--datadir`、`--config`、`--config-data`、`--level`、`--logfile`；容器内默认 `--host` 为 `0.0.0.0`，此时必须设置 `--password`）；它与交易时 `api_server` 配置的 Dashboard 不同。
 
+按 `Cmd/Ctrl+K` 或点击搜索图标打开命令面板。开发端可搜索页面、策略文件、回测、下载和优化任务、交易品种及帮助文档。任务可用类型或 ID 查找。「新建回测」打开表单，「打开日志」打开日志抽屉。交易仪表盘按当前选中的账户搜索策略任务、品种及可访问的页面。
+
 `hub`（兼容别名 `spider`）提供公共行情和本地账户执行服务。公共行情地址由 `spider_addr` 控制，默认 `127.0.0.1:6789`；私有执行 socket 默认位于 `<datadir>/execution/hub.sock`，可用 `--execution-socket` 覆盖。Hub 只接受 `prod` / `dry_run` 环境；回测在进程内运行。配置公共行情监听地址不能代替私有账户授权。
 
 ## 交易、回测与研究

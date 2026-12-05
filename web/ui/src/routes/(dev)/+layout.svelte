@@ -15,6 +15,7 @@
   import {clickCompile} from "$lib/dev/common";
   import { setContext, untrack } from 'svelte';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
+  import Palette from '../../lib/palette/Palette.svelte';
   import { agentContext, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
   import { browserTaskStorage, rememberOnboardingTask, taskAtRoute } from '../../lib/dev/onboarding';
 
@@ -96,6 +97,7 @@
       <a href={localizeHref("/")} class="text-xl font-bold text-primary">
         <img src="/banbot.png" alt="logo" class="w-24 h-10 object-contain"/>
       </a>
+      <Palette host={$site.apiHost} openLogs={() => { if (!showLogs) toggleLogs(); }} />
     </div>
     
     <div class="navbar-center">

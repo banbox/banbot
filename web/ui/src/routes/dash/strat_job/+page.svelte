@@ -1,7 +1,8 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
-  import * as m from '$lib/paraglide/messages';
+  import { page } from '$app/state';
+  import * as m from '../../../lib/paraglide/messages';
   import { getAccApi } from '$lib/netio';
   import { getOps, jobKey, remoteKey, runLiveAction, type JobControl } from '$lib/dash/ops';
   import OperationReceiptView from '$lib/dash/OperationReceipt.svelte';
@@ -10,7 +11,6 @@
   import { watchDashboard } from '$lib/dash/events';
   import Modal from '$lib/kline/Modal.svelte';
   import {fmtDateStrTZ} from '$lib/dateutil';
-  import { page } from '$app/state';
   import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
   import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
   import { diagnosticFailure, readDiagnostics } from '$lib/dash/diagnostics';
@@ -30,6 +30,8 @@
   }
 
   let selectedStrategy = $state('all');
+  let selectedPair = $state('');
+  let selectedTimeframe = $state('');
   let jobs = $state<PairStgyTf[]>([]);
   let stratList = $state<StgyVer[]>([]);
   let showJobEdit = $state(false);
@@ -47,12 +49,24 @@
   let dashboardAccount: typeof $acc | undefined;
   const linked = $derived(readDiagnostics(typeof window !== 'undefined' ? page.url.searchParams : new URLSearchParams()));
   let jobsStatus = $state<'loading' | 'ready' | ReturnType<typeof diagnosticFailure>>('loading');
-  $effect(() => { selectedStrategy = linked.strategy ?? 'all'; });
+  function restoreSelection() {
+    selectedStrategy = linked.strategy ?? 'all';
+    selectedPair = linked.pair ?? '';
+    selectedTimeframe = linked.tf ?? '';
+  }
+
+  $effect(restoreSelection);
+
+  function selectStrategy(strategy: string) {
+    selectedStrategy = strategy;
+    selectedPair = '';
+    selectedTimeframe = '';
+  }
 
   // 获取指定策略下的所有交易对信息
   function getPairsByStrategy(strategy: string) {
-    const selectedJobs = jobs.filter(job => (!linked.pair || linked.pair === job.pair) &&
-      (!linked.tf || linked.tf === job.tf));
+    const selectedJobs = jobs.filter(job => (!selectedPair || selectedPair === job.pair) &&
+      (!selectedTimeframe || selectedTimeframe === job.tf));
     if (strategy === 'all') {
       // 按交易对分组，合并信息
       const pairGroups = selectedJobs.reduce((acc, job) => {
@@ -99,7 +113,8 @@
     if(rsp.code === 200) {
       jobs = rsp.jobs ?? [];
       const strats: Record<string, number> = rsp.strats ?? {};
-      stratList = Object.entries(strats).map(([name, version]) => ({
+      const accountStrategies = new Set(jobs.map(job => job.strategy));
+      stratList = Object.entries(strats).filter(([name]) => accountStrategies.has(name)).map(([name, version]) => ({
         name,
         version
       }));
@@ -171,7 +186,7 @@
     const stop = watchDashboard(['jobs'], async (_, isCurrent) => {
       if (dashboardAccount !== $acc) {
         dashboardAccount = $acc;
-        selectedStrategy = 'all';
+        restoreSelection();
         jobs = [];
         stratList = [];
         canWrite = false;
@@ -207,20 +222,23 @@
 </Modal>
 
 <div class="px-4 pt-4">
-  <DiagnosticLinks current="strat_job" selection={{ strategy: selectedStrategy === 'all' ? undefined : selectedStrategy }} />
+  <DiagnosticLinks current="strat_job" selection={{
+    strategy: selectedStrategy === 'all' ? undefined : selectedStrategy,
+    pair: selectedPair || undefined, tf: selectedTimeframe || undefined
+  }} />
 </div>
-<div class="bg-base-100 p-4 min-h-[600px] border border-base-200 flex flex-col gap-3 sm:flex-row">
+<div class="bg-base-100 p-2 sm:p-4 min-h-[600px] border border-base-200 flex flex-col gap-2 md:flex-row">
   <!-- 左侧策略列表 -->
-  <div class="min-w-0 sm:w-1/5 sm:border-r sm:border-base-200 sm:pr-4">
-    <div class="flex flex-wrap gap-1 sm:block sm:space-y-1">
+  <div class="min-w-0 md:w-1/5 md:pr-4 md:border-r border-base-200">
+    <div class="flex flex-wrap gap-1 md:block md:space-y-1">
       <button 
-        class="text-left px-3 py-2 rounded-lg text-sm transition-colors sm:w-full {selectedStrategy === 'all' ? 'bg-primary/90 text-primary-content' : 'hover:bg-base-200'}"
-        onclick={() => selectedStrategy = 'all'}
+        class="md:w-full text-left px-3 py-2 rounded-lg text-sm transition-colors {selectedStrategy === 'all' ? 'bg-primary/90 text-primary-content' : 'hover:bg-base-200'}"
+        onclick={() => selectStrategy('all')}
       >{m.all()}</button>
       {#each stratList as stgy}
         <button 
-          class="break-all text-left px-3 py-2 rounded-lg text-sm transition-colors sm:w-full {selectedStrategy === stgy.name ? 'bg-primary/90 text-primary-content' : 'hover:bg-base-200'}"
-          onclick={() => selectedStrategy = stgy.name}
+          class="max-w-full break-all md:w-full text-left px-3 py-2 rounded-lg text-sm transition-colors {selectedStrategy === stgy.name ? 'bg-primary/90 text-primary-content' : 'hover:bg-base-200'}"
+          onclick={() => selectStrategy(stgy.name)}
         >
           {stgy.name}
         </button>
@@ -230,6 +248,12 @@
 
   <!-- 右侧交易对列表 -->
   <div class="min-w-0 flex-1">
+    {#if selectedPair || selectedTimeframe}
+      <div class="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
+        <span class="break-all font-mono">{[selectedPair, selectedTimeframe].filter(Boolean).join(' · ')}</span>
+        <button type="button" class="btn btn-ghost btn-xs" onclick={() => selectStrategy(selectedStrategy)}>{m.palette_clear_filter()}</button>
+      </div>
+    {/if}
     <div class="overflow-x-auto">
       <table class="table table-sm">
         <thead>

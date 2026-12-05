@@ -77,6 +77,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	api.Post("/delay_entry", h.requireLegacyWriteRole("trade"), h.postDelayEntry)
 	api.Get("/config", h.getConfig)
 	api.Get("/stg_jobs", h.getStratJobs)
+	api.Get("/palette", h.getPalette)
 	api.Get("/performance", h.getPerformance)
 	api.Post("/start_down_trade", h.requireLegacyWriteRole("operate"), h.postStartDownTrade)
 	api.Get("/get_down_trade", h.getDownTrade)

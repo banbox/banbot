@@ -48,6 +48,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	}
 	api.Get("/ws", websocket.New(s.onWsDev))
 	api.Get("/strat_tree", s.getStratTree)
+	api.Get("/palette", s.getPalette)
 	api.Get("/bt_tasks", s.getBtTasks)
 	api.Get("/bt_options", s.getBtOptions)
 	api.Get("/symbol_info", s.getSymbolInfo)

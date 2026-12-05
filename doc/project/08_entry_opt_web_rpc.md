@@ -121,6 +121,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 其他：`ws`、`logs`
 - 助手：`GET /api/dev/agent/status` 返回配置状态，`POST /api/dev/agent/chat` 以 SSE 返回对话和工具事件，沿用开发 Web 的鉴权。
 - 部署（`web/dev/deploy_*.go`）：`GET /api/dev/deploy/options`、`POST /api/dev/deploy/preview` 和 `POST /api/dev/deploy/start` 预检并启动模拟盘。用 `GET /api/dev/deploy/runs` 或 `GET /api/dev/deploy/run?id=…` 观察，`POST /api/dev/deploy/stop` 请求优雅停机，`POST /api/dev/deploy/live-preview` 生成实盘配置差异和检查单。
+- 命令面板：`GET /api/dev/palette?q=` 沿用开发 Web 的回环与 Basic Auth 策略。搜索工作区 Go 策略源码路径、SQLite 中的回测、下载和优化任务类型与 ID，以及已缓存的品种。查询按字面匹配，每类最多 8 条。工作区扫描有深度及条目上限，数据源不可用或扫描预算不足时通过 `partial` 提示，保留可用结果。
 
 #### 2.3.2 因子实盘视图
 
@@ -373,6 +374,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 | `/api/bot/openapi.json` | `X-Authorization: Bearer <JWT>`、用户 IP 规则和 `X-Account`。账户须在用户角色内，并符合当前机器人账户绑定。 | `/api/bot/version`、`/api/bot/risk_summary`。风险摘要同样校验 `X-Account`，版本只校验 JWT 和 IP。 |
 
 文档格式为 OpenAPI 3.0.3，`info.version` 从 `1.0.0` 起独立于 BanBot 发行版本。破坏性改动递增主版本，兼容增加递增次版本，描述修正递增补丁版本。路由与 schema 测试核对显式 GET 清单、请求参数、实际响应及鉴权。发布清单只包含已实现的只读操作。
+- `GET /api/bot/palette?q=` 校验 JWT、`X-Account` 和节点账户边界，从该账户的主策略任务快照查找策略任务及其标的，并返回该账户的入口。单次最多 24 条。响应带 `Cache-Control: no-store`，同时返回日志、配置、流水和工具的页面能力标记。模拟实盘与需要 Hub 私有凭据的节点隐藏流水及工具入口。
 
 ### 4.8 通知
 1. 业务调用 `rpc.SendMsg`（`notify.go:217`）：若未就绪则 `InitRPC`；用 `webhook[msgType]` 模板渲染 payload（`FormatWithMap`），写入 `msg["name"]`。
@@ -393,6 +395,7 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 - 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。恰好两次运行均完成时可以点击「两次运行是否一致」，查看投影版本、首个差异路径及对应任务的值。
 - 仪表盘侧栏依次提供总览、策略任务、订单、执行、风控、因子、K 线、数据、绩效、审计、日志、配置、流水、工具。因子按账户能力显示，流水和工具在模拟实盘隐藏。窄屏默认折叠侧栏并将筛选面板移到图表下方，K 线工具栏在自身容器内横向滚动。
 - 仪表盘首屏的只读账户请求等待已保存账户载入。带有已知账户身份的待发请求仍绑定原节点、账户与令牌。余额不可用、空日志和缺失的账户统计在页面上各有状态显示。订单页区分加载、失败和空结果，空页禁用下一页。
+- 两端用 `Cmd/Ctrl+K` 或导航栏搜索按钮打开命令面板，按 `Esc` 关闭。面板使用原生模态对话框，窄屏内列表独立滚动。页面与帮助目录同时匹配中英文标题，动态结果直达策略文件、任务、数据品种或当前账户的策略任务筛选。切换节点、账户或令牌会清除仪表盘面板状态，页面结果在账户授权后显示。新建回测打开表单，打开日志使用开发端抽屉或实盘日志页。订单预览继续使用订单页的确认流程。
 
 开发端数据诊断页 `/data/diagnostics` 使用 `GET /api/dev/data_derived_diagnostics` 预览派生表达式或 JSON 声明，展示声明与流标识、来源腿和字段、对齐规则及预热根数。依赖 Go 策略回调的声明可使用已编译策略的 `internal inspect-data-plan`。
 
