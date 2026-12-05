@@ -953,43 +953,6 @@ func (s *DevServer) getBtConfig(c *fiber.Ctx) error {
 	})
 }
 
-// getBtLogs 获取回测日志
-func (s *DevServer) getBtLogs(c *fiber.Ctx) error {
-	type LogArgs struct {
-		TaskID int64 `query:"task_id" validate:"required"`
-		End    int64 `query:"end"`
-		Limit  int64 `query:"limit"`
-	}
-	var args = new(LogArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	btPath, err := s.getBtReportPath(args.TaskID, "out.log")
-	if err != nil {
-		return fmt.Errorf("get backtest path failed: %v", err)
-	}
-
-	// 读取out.log
-	logPath := filepath.Join(btPath, "out.log")
-	if !utils.Exists(logPath) {
-		return c.JSON(fiber.Map{
-			"data":  "no logs",
-			"start": 0,
-		})
-	}
-
-	data, pos, err := utils.ReadFileTail(logPath, args.Limit, args.End)
-	if err != nil {
-		return fmt.Errorf("read log file failed: %v", err)
-	}
-
-	return c.JSON(fiber.Map{
-		"data":  string(data),
-		"start": pos,
-	})
-}
-
 // getBtHtml 获取回测HTML报告
 func (s *DevServer) getBtHtml(c *fiber.Ctx) error {
 	type HtmlArgs struct {

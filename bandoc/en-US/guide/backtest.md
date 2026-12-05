@@ -26,6 +26,13 @@ Then, configure the parameters and run the backtest in [Backtest].
 
 After the backtest is finished, you can go to the backtest report page to view the detailed backtest report.
 
+#### Drill into a report
+
+- Select a time window on the asset curve or enter start and end times. Run Logs, Orders, and Order Analysis use the same window. Logs match replay timestamps recognized in the message body. Clear the selection to see the full log.
+- Export metrics and group metrics from Overview, or export matching orders and cumulative fills from Orders. Each offers CSV and JSON. With `bt_record_signals` enabled, Order Analysis also exports recorded simulated fill events.
+- In Order Analysis, open **Additional time-series fields** to query local K-line columns or a registered custom source. Numeric values can be plotted, and the value table preserves NULL and field types.
+- Asset Curve and Compare show monthly returns, rolling 30-day Sharpe, and daily return distribution. Compare can use a local buy-and-hold benchmark to calculate excess return, tracking error, and information ratio over common UTC closes. Reports that lack daily equity or recorded fills display an availability message.
+
 ### Backtesting from the Command Line
 Open `config.local.yml` (or `config.yml`) in the directory pointed to by the `BanDataDir` environment variable, and configure the important backtesting parameters:
 
