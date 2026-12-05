@@ -128,10 +128,19 @@ def prepare_fixtures(output):
             source = replace_once(source, ":= newBLExchange()", ":= newPerfBLExchange()")
             name = TS_FIXTURE
         if name == "factor/runner/runner_test.go":
-            # Gob map iteration changes the archive digest embedded in the
-            # report. This fixture only needs the close column on kline rows.
-            source = replace_once(source, '{"close": price, "custom": int64(bar), "nullable": nil}',
-                                  '{"close": price}')
+            # Scale only the configured replay. Single-field gob maps keep its
+            # archive digest deterministic across runs.
+            start = source.index("func archiveConfig(")
+            end = source.index("\nfunc ", start + 1)
+            fixture = source[start:end]
+            for old, new in (("func archiveConfig(", "func perfConfiguredArchiveConfig("),
+                             ('{"close": price, "custom": int64(bar), "nullable": nil}', '{"close": price}'),
+                             ("NewVersionStore(3000)", "NewVersionStore(24000)"),
+                             ("bar <= 28", "bar <= 280"),
+                             ("28*hour + 2", "280*hour + 2"),
+                             ("MaxRecords: 3000", "MaxRecords: 24000")):
+                fixture = replace_once(fixture, old, new)
+            source += "\n" + fixture
         path = output / Path(name).name
         path.write_text(source + "\n", encoding="utf-8")
         fixtures[name] = path
@@ -144,7 +153,7 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def ts_feature_overlay(directory, fixture):
+def ts_feature_overlay(directory, fixture, candidate):
     # The pinned fixture uses exported biz APIs. Run the same code in opt
     # so it can call the real recorder startup and publication hooks.
     source = fixture.read_text()
@@ -152,11 +161,13 @@ def ts_feature_overlay(directory, fixture):
         ("package biz", "package opt"),
         ('"github.com/banbox/banbot/btime"', '"github.com/banbox/banbot/btime"\n\t. "github.com/banbox/banbot/biz"'),
         ("dump bool) perfBLResult", "dump bool, start func(Trader)) perfBLResult"),
-        ("BTStrict:           true,", "BTStrict:           true,\n\t\tBTRecordSignals:    perfRecordSignals(),"),
         ("\tInitOdSubsWithRuntimeDeps(&deps)\n", ""),
         ("\n\topenList := ", "\n\tstart(trader)\n\n\topenList := "),
     ):
         source = replace_once(source, old, new)
+    if candidate:
+        source = replace_once(source, "BTStrict:           true,",
+                              "BTStrict:           true,\n\t\tBTRecordSignals:    perfRecordSignals(),")
     path = directory / "timeseries_fixture.go"
     path.write_text(source, encoding="utf-8")
     probe = (HERE / "probes" / "backtest.go.txt").read_text()
@@ -168,20 +179,24 @@ def ts_feature_overlay(directory, fixture):
     return path, test
 
 
-def build(root, directory, fixtures, core=False):
+def build(root, directory, fixtures, core=False, candidate=True):
     directory.mkdir()
     overlay = directory / "overlay.json"
     files = {str(root / package / f"zz_perf_{name}_test.go"): str(HERE / "probes" / f"{name}.go.txt")
              for name, (package, feature) in PROBES.items() if feature is None or (root / feature).is_file()}
     files.update({str(root / name): str(path) for name, path in fixtures.items()})
     packages = dict(PACKAGES)
-    if core:
+    if core and candidate:
         for binary, (package, probe) in CORE_PROBES.items():
             files[str(root / package / f"zz_perf_{probe}_test.go")] = str(HERE / "probes" / f"{probe}.go.txt")
             packages[binary] = f"./{package}"
-        fixture, test = ts_feature_overlay(directory, fixtures[TS_FIXTURE])
+    if core:
+        fixture, test = ts_feature_overlay(directory, fixtures[TS_FIXTURE], candidate)
         files[str(root / "opt/zz_perf_timeseries_fixture_test.go")] = str(fixture)
         files[str(root / "opt/zz_perf_timeseries_test.go")] = str(test)
+        if not candidate:
+            files[str(root / "opt/zz_perf_timeseries_baseline_test.go")] = str(HERE / "probes" / "timeseries_baseline.go.txt")
+            packages["opt"] = "./opt"
     overlay.write_text(json.dumps({"Replace": files}), encoding="utf-8")
     for binary, package in packages.items():
         try:
@@ -492,7 +507,7 @@ def collect(args, out, roots):
     for side, root in roots.items():
         report["revisions"][side] = command(["git", "rev-parse", "HEAD"], root)
         report["dirty"][side] = bool(command(["git", "status", "--porcelain", "--untracked-files=no"], root))
-        build(root, out / side / "bin", fixtures, core=args.core_features and side == "candidate")
+        build(root, out / side / "bin", fixtures, core=args.core_features, candidate=side == "candidate")
     samples = {side: {} for side in roots}
 
     def one_round(index, order):
@@ -531,7 +546,7 @@ def collect(args, out, roots):
                          "BANBOT_BT_ORDER_LIFECYCLE": str(int("order-lifecycle.jsonl" in expected))}
                 for side in order:
                     if side == "baseline":
-                        run_replay(side, name, "biz", "TestPerfTimeSeries")
+                        run_replay(side, name, "opt", "TestPerfTimeSeries")
                     else:
                         run_replay(side, name, "opt", "TestPerfTimeSeries", flags)
             for name, binary in CORE_BENCHMARKS.items():

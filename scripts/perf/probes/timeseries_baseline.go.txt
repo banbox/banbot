@@ -1,0 +1,14 @@
+package opt
+
+import (
+	"testing"
+
+	"github.com/banbox/banbot/biz"
+)
+
+func perfRunTimeSeriesFeatures(t *testing.T) {
+	result := perfBLRun(t, perfBLGenBars(), true, func(trader biz.Trader) {
+		biz.InitOdSubsWithRuntimeDeps(trader.RuntimeDependencies())
+	})
+	perfWriteTimeSeries(t, result)
+}

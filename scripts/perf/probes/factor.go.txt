@@ -39,7 +39,7 @@ func TestPerfFactor(t *testing.T) {
 
 func TestPerfFactorConfigured(t *testing.T) {
 	perfFactorReplay(t, func() Config {
-		conf := archiveConfig(t, false)
+		conf := perfConfiguredArchiveConfig(t, false)
 		conf.Definition = "momentum-vol"
 		conf.Factor.Window = 12
 		conf.Manifest.Portfolio.K = 3

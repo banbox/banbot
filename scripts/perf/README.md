@@ -85,6 +85,7 @@ against matching workload names once the baseline supports them.
 
 ## Integrated core workloads
 
+Both sides run the four recorder comparisons in an `opt` test binary.
 The TS probes run the pinned replay with both recorders off, signals only,
 order diagnostics only, and both on. An `opt` overlay calls the production
 recorder startup and publication hooks around simulated Trader replay.
@@ -108,7 +109,9 @@ exists, the report shows the difference of medians in the metric's units.
 These controls are the recorder-off replay, regular Hub poll, and disabled
 journaling. The 5% comparison applies to the original matched workloads,
 the configured factor replay, and all four TS modes using the baseline TS
-replay. TS allocation counts include recorder construction and publication.
+replay in the same package. TS allocation counts include recorder construction
+and publication. The configured momentum-vol replay uses a pinned 280-bar
+archive to limit process-startup noise.
 Required artifact and stability checks also apply in core mode.
 Core mode also requires exact bytes for the default TS, factor, and paper
 artifacts and for the configured factor replay.
