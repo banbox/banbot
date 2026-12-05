@@ -1,7 +1,6 @@
 package entry
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,11 +10,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/banbox/banbot/web/dev"
-	"github.com/pelletier/go-toml/v2"
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/spf13/cobra"
 )
 
-const mcpManagedEnv = "BANBOT_MCP_MANAGED"
+const mcpManagedEnv = mcp.ManagedConfigEnv
 
 type mcpLaunchOptions struct {
 	binary, project, data string
@@ -23,11 +22,7 @@ type mcpLaunchOptions struct {
 	research              bool
 }
 
-type mcpClientEntry struct {
-	Command string            `json:"command" toml:"command"`
-	Args    []string          `json:"args" toml:"args"`
-	Env     map[string]string `json:"env" toml:"env"`
-}
+type mcpClientEntry = mcp.StdioConfig
 
 func (opts *mcpLaunchOptions) bind(cmd *cobra.Command) {
 	flags := cmd.Flags()
@@ -46,7 +41,7 @@ func (opts mcpLaunchOptions) projectDir() (string, error) {
 }
 
 func (opts mcpLaunchOptions) launch() (mcpClientEntry, error) {
-	entry := mcpClientEntry{Env: map[string]string{mcpManagedEnv: "1"}}
+	var entry mcpClientEntry
 	var err error
 	if opts.binary == "" {
 		opts.binary, err = os.Executable()
@@ -54,10 +49,11 @@ func (opts mcpLaunchOptions) launch() (mcpClientEntry, error) {
 			return entry, fmt.Errorf("find current executable: %w", err)
 		}
 	}
-	if entry.Command, err = mcpAbsolutePath(opts.binary, "--binary"); err != nil {
+	binary, err := mcpAbsolutePath(opts.binary, "--binary")
+	if err != nil {
 		return entry, err
 	}
-	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(entry.Command), ".exe") {
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(binary), ".exe") {
 		return entry, fmt.Errorf("--binary must be a compiled .exe on Windows")
 	}
 	project, err := opts.projectDir()
@@ -74,18 +70,15 @@ func (opts mcpLaunchOptions) launch() (mcpClientEntry, error) {
 	if err != nil {
 		return entry, err
 	}
-	entry.Args = []string{"mcp", "--project-dir", project, "--datadir", data}
-	if !opts.research {
-		entry.Args = append(entry.Args, "--read-only")
-	}
+	configs := make([]string, 0, len(opts.configs))
 	for _, path := range opts.configs {
 		path, err := mcpAbsolutePath(path, "--config")
 		if err != nil {
 			return entry, err
 		}
-		entry.Args = append(entry.Args, "--config", path)
+		configs = append(configs, path)
 	}
-	return entry, nil
+	return mcp.NewStdioConfig(binary, project, data, opts.research, configs), nil
 }
 
 func mcpAbsolutePath(path, flag string) (string, error) {
@@ -125,23 +118,6 @@ func validateMCPClient(client string) error {
 	}
 }
 
-func mcpClientSnippet(client string, entry mcpClientEntry) ([]byte, error) {
-	servers := map[string]mcpClientEntry{"banbot": entry}
-	if client == "codex" {
-		raw, err := toml.Marshal(map[string]any{"mcp_servers": servers})
-		if err != nil {
-			return nil, err
-		}
-		// Avoid redeclaring a parent table already present in the client config.
-		return []byte(strings.TrimPrefix(string(raw), "[mcp_servers]\n")), nil
-	}
-	raw, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return append(raw, '\n'), nil
-}
-
 func newMCPConfigCommand() *cobra.Command {
 	var opts mcpLaunchOptions
 	var client string
@@ -155,7 +131,7 @@ func newMCPConfigCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			snippet, err := mcpClientSnippet(client, entry)
+			snippet, err := entry.Snippet(client)
 			if err != nil {
 				return err
 			}

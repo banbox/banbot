@@ -25,31 +25,22 @@ test('MCP endpoints reject path overrides, credential-bearing URLs and config in
 	}
 });
 
-test('stdio snippets keep a fixed executable placeholder and discrete arguments', () => {
-	const stdio = { command: '/path/to/banbot', args: ['mcp', '--datadir', '/path/to/data'] };
-	for (const client of ['claude', 'cursor']) {
-		assert.deepEqual(JSON.parse(mcpSnippet(client)), { mcpServers: { 'banbot-research': stdio } });
-	}
-	assert.equal(mcpSnippet('codex'), '[mcp_servers.banbot-research]\ncommand = "/path/to/banbot"\nargs = ["mcp","--datadir","/path/to/data"]');
+test('the settings page copies local snippets as supplied by the server', () => {
+	const settings = { mcp_snippets: { stdio: { codex: 'stdio snippet' }, http: { cursor: 'HTTP snippet' } } };
+	assert.equal(mcpSnippet(settings, 'codex', 'stdio'), 'stdio snippet');
+	assert.equal(mcpSnippet(settings, 'cursor', 'http'), 'HTTP snippet');
+	assert.equal(mcpSnippet(settings, 'cursor', 'stdio'), '');
 });
 
-test('HTTP snippets supply only client-specific environment references for auth', () => {
-	const live = { url: 'https://bot.example/api/mcp', auth: 'account_jwt' };
-	const dev = { url: 'http://127.0.0.1:8001/api/mcp', auth: 'basic' };
-	const claude = JSON.parse(mcpSnippet('claude', live)).mcpServers['banbot-live'];
-	assert.deepEqual(claude, {
-		type: 'http',
-		url: live.url,
-		headers: { 'X-Authorization': '${BANBOT_MCP_AUTHORIZATION}', 'X-Account': '${BANBOT_MCP_ACCOUNT}' }
+test('live snippets bind the selected bot URL and preserve all other text', () => {
+	const cursor = '{"url":"/api/mcp","headers":{"X-Account":"${env:BANBOT_MCP_ACCOUNT}"}}';
+	const codex = "[mcp_servers.banbot-live]\nurl = '/api/mcp'\n";
+	const settings = { mcp: { url: '/api/mcp' }, mcp_snippets: { http: { cursor, codex } } };
+	const botURL = "https://bot.example/node/$&'/";
+	const expected = "https://bot.example/node/$&'/api/mcp";
+	assert.deepEqual(JSON.parse(mcpSnippet(settings, 'cursor', 'http', botURL)), {
+		url: expected, headers: { 'X-Account': '${env:BANBOT_MCP_ACCOUNT}' }
 	});
-	const cursor = JSON.parse(mcpSnippet('cursor', live)).mcpServers['banbot-live'];
-	assert.deepEqual(cursor, {
-		url: live.url,
-		headers: { 'X-Authorization': '${env:BANBOT_MCP_AUTHORIZATION}', 'X-Account': '${env:BANBOT_MCP_ACCOUNT}' }
-	});
-	assert.equal(mcpSnippet('codex', live), '[mcp_servers.banbot-live]\nurl = "https://bot.example/api/mcp"\nenv_http_headers = { "X-Authorization" = "BANBOT_MCP_AUTHORIZATION", "X-Account" = "BANBOT_MCP_ACCOUNT" }');
-	assert.deepEqual(JSON.parse(mcpSnippet('cursor', dev)).mcpServers['banbot-research'].headers, {
-		Authorization: '${env:BANBOT_MCP_AUTHORIZATION}'
-	});
-	assert.doesNotMatch(mcpSnippet('codex', { ...dev, auth: 'none' }), /headers/);
+	assert.equal(mcpSnippet(settings, 'codex', 'http', botURL), `[mcp_servers.banbot-live]\nurl = "${expected}"\n`);
+	assert.equal(mcpSnippet(settings, 'cursor', 'http', 'https://user:secret@bot.example'), '');
 });

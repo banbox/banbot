@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/web/agent"
+	"github.com/banbox/banbot/web/mcp"
 )
 
 func TestDevAgentSettingsAndModelTest(t *testing.T) {
@@ -21,7 +22,7 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 		level        string
 		auth         string
 	}{
-		{name: "default", level: "operate", auth: "none"},
+		{name: "http_disabled", level: "operate", auth: "none"},
 		{name: "run", level: "operate", auth: "none", enabled: true},
 		{name: "edit", level: "trade", auth: "basic", enabled: true, basic: true, write: true},
 	} {
@@ -102,6 +103,9 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 					Level      string
 					Tools      []struct{ Name, Level string }
 					MCP        agent.MCPSettings
+					Snippets   struct {
+						Stdio, HTTP map[string]string
+					} `json:"mcp_snippets"`
 				}
 				if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 					t.Fatal(err)
@@ -111,10 +115,25 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 					len(result.Tools) == 0 {
 					t.Fatalf("settings = %+v", result)
 				}
-				hasRun, hasEdit := false, false
+				for _, client := range []string{"claude-code", "codex", "cursor"} {
+					stdio := mcp.NewStdioConfig("/path/to/banbot", "/path/to/project", "/path/to/data", false, nil)
+					want, err := stdio.Snippet(client)
+					if err != nil || result.Snippets.Stdio[client] != string(want) {
+						t.Fatalf("%s stdio snippet = %q, want %q (%v)", client, result.Snippets.Stdio[client], want, err)
+					}
+					if tc.enabled {
+						want, err = mcp.HTTPConfigSnippet(client, s.mcpURL, tc.auth)
+						if err != nil || result.Snippets.HTTP[client] != string(want) {
+							t.Fatalf("%s HTTP snippet = %q, want %q (%v)", client, result.Snippets.HTTP[client], want, err)
+						}
+					} else if len(result.Snippets.HTTP) != 0 {
+						t.Fatalf("disabled HTTP returned snippets: %v", result.Snippets.HTTP)
+					}
+				}
+				var hasRun, hasEdit bool
 				for _, tool := range result.Tools {
-					hasRun = hasRun || tool.Level == "operate"
-					hasEdit = hasEdit || tool.Level == "trade"
+					hasRun = hasRun || (tool.Name == "submit_backtest" && tool.Level == "operate")
+					hasEdit = hasEdit || (tool.Name == "build" && tool.Level == "trade")
 				}
 				if !hasRun || hasEdit != tc.write {
 					t.Fatalf("unexpected tools: %+v", result.Tools)

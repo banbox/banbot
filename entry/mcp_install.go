@@ -83,7 +83,7 @@ func newMCPInstallCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				snippet, err = mcpClientSnippet(client, entry)
+				snippet, err = entry.Snippet(client)
 				if err != nil {
 					return err
 				}

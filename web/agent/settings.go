@@ -22,6 +22,11 @@ type MCPSettings struct {
 	Auth    string `json:"auth"`
 }
 
+type mcpSnippets struct {
+	Stdio map[string]string `json:"stdio,omitempty"`
+	HTTP  map[string]string `json:"http,omitempty"`
+}
+
 type toolSetting struct {
 	Name  string `json:"name"`
 	Level string `json:"level"`
@@ -30,6 +35,10 @@ type toolSetting struct {
 func (s *Server) Settings(c *fiber.Ctx, access Access, endpoint MCPSettings) error {
 	if hasSettingsInput(c) {
 		return invalidSettingsInput(c)
+	}
+	snippets, err := settingsMCPSnippets(access.Live, endpoint)
+	if err != nil {
+		return fiber.ErrInternalServerError
 	}
 	level := ""
 	tools := make([]toolSetting, 0)
@@ -47,7 +56,36 @@ func (s *Server) Settings(c *fiber.Ctx, access Access, endpoint MCPSettings) err
 		"level":              level,
 		"tools":              tools,
 		"mcp":                endpoint,
+		"mcp_snippets":       snippets,
 	})
+}
+
+func settingsMCPSnippets(live bool, endpoint MCPSettings) (mcpSnippets, error) {
+	var result mcpSnippets
+	if !live {
+		result.Stdio = make(map[string]string)
+	}
+	if endpoint.Enabled {
+		result.HTTP = make(map[string]string)
+	}
+	stdio := mcp.NewStdioConfig("/path/to/banbot", "/path/to/project", "/path/to/data", false, nil)
+	for _, client := range []string{"claude-code", "codex", "cursor"} {
+		if result.Stdio != nil {
+			snippet, err := stdio.Snippet(client)
+			if err != nil {
+				return result, err
+			}
+			result.Stdio[client] = string(snippet)
+		}
+		if result.HTTP != nil {
+			snippet, err := mcp.HTTPConfigSnippet(client, endpoint.URL, endpoint.Auth)
+			if err != nil {
+				return result, err
+			}
+			result.HTTP[client] = string(snippet)
+		}
+	}
+	return result, nil
 }
 
 func settingsLevel(level mcp.Level) string {

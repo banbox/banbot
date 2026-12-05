@@ -440,7 +440,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 浏览器助手
 
-开发端 `/agent` 与仪表盘 `/dash/agent` 提供 Agent 设置，从导航或助手面板进入。页面展示模型配置状态、交易数据外发状态、当前账户、可见工具及权限上限。仪表盘窄屏顶栏将机器人列表和添加入口显示为图标，截断过长的账户名称。开发端的浏览器工具目录在 HTTP MCP 关闭时仍可查看。开发 HTTP 显示已启用的回环监听地址，并可切换为本机 stdio。实盘 HTTP 从所选机器人地址解析 `/api/mcp`。页面生成 Claude Code、Codex 与 Cursor 接入片段，认证头通过客户端环境变量注入。
+开发端 `/agent` 与仪表盘 `/dash/agent` 提供 Agent 设置，从导航或助手面板进入。页面展示模型配置状态、交易数据外发状态、当前账户、可见工具及权限上限。仪表盘窄屏顶栏将机器人列表和添加入口显示为图标，截断过长的账户名称。开发端的浏览器工具目录在 HTTP MCP 关闭时仍可查看。设置 API 与 `mcp config/install` 共用 Go 配置生成器，页面提供 Claude Code、Codex 与 Cursor 片段。开发 HTTP 使用已启用的回环监听地址，本机 stdio 示例默认使用 `--read-only`，须填写本机二进制、项目和数据目录的绝对路径。实盘 HTTP 在浏览器内将所选机器人地址（含代理路径前缀）填入服务端生成的片段。认证头通过客户端环境变量注入。
 
 两端在各自 API 前缀下提供 `GET /agent/settings` 与无请求体的 `POST /agent/model_test`。设置响应包括 `model_configured`、`share_trading_data`、`account`、`level`、`tools` 与 `mcp`。开发请求沿用 Web Basic Auth 或无密码的回环访问，并拒绝跨源浏览器请求。实盘请求沿用 JWT 和当前账户授权。连通性测试使用助手选中的服务端模型，发送一条固定消息，使用助手的并发配额，受模型超时和 10 秒上限约束。结果仅含 `ok` 和 `reason`，失败原因区分未配置、凭据拒绝、限频、繁忙、超时、服务不可用和其他模型错误。
 

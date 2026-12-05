@@ -72,10 +72,13 @@ func TestLiveAgentSettingsAndModelTest(t *testing.T) {
 					continue
 				}
 				var result struct {
-					Account string
-					Level   string
-					Tools   []struct{ Name, Level string }
-					MCP     agent.MCPSettings
+					Account  string
+					Level    string
+					Tools    []struct{ Name, Level string }
+					MCP      agent.MCPSettings
+					Snippets struct {
+						Stdio, HTTP map[string]string
+					} `json:"mcp_snippets"`
 				}
 				if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 					t.Fatal(err)
@@ -87,6 +90,24 @@ func TestLiveAgentSettingsAndModelTest(t *testing.T) {
 				if result.Account != "acc" || result.Level != tc.level || result.MCP != wantEndpoint ||
 					result.Tools == nil || (len(result.Tools) > 0) != enabled {
 					t.Fatalf("settings = %+v", result)
+				}
+				if len(result.Snippets.Stdio) != 0 || enabled != (len(result.Snippets.HTTP) != 0) {
+					t.Fatalf("unexpected transports: %+v", result.Snippets)
+				}
+				if enabled {
+					for _, client := range []string{"claude-code", "codex", "cursor"} {
+						snippet := result.Snippets.HTTP[client]
+						marker := `"/api/mcp"`
+						if client == "codex" {
+							marker = "'/api/mcp'"
+						}
+						if !strings.Contains(snippet, marker) ||
+							!strings.Contains(snippet, "BANBOT_MCP_AUTHORIZATION") ||
+							!strings.Contains(snippet, "BANBOT_MCP_ACCOUNT") ||
+							strings.Contains(snippet, token) || strings.Contains(snippet, req.Host) {
+							t.Fatalf("%s live snippet = %q", client, snippet)
+						}
+					}
 				}
 				visible := map[string]string{}
 				for _, tool := range result.Tools {

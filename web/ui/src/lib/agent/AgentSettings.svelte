@@ -12,21 +12,21 @@
 	let loadError = $state('');
 	let testing = $state(false);
 	let probe = $state<{ ok: boolean; reason: string }>();
-	let client = $state<MCPClient>('claude');
+	let client = $state<MCPClient>('claude-code');
 	let transport = $state<'http' | 'stdio'>();
 	let clipboard = $state('');
 	let configField = $state<HTMLTextAreaElement>();
 	const docs = $derived(`https://docs.banbot.site/${getLocale()}/advanced/mcp.html`);
 	const endpoint = $derived(settings?.mcp.enabled ? mcpEndpoint(settings.mcp.url, botURL) : undefined);
 	const useHTTP = $derived(!!endpoint && transport !== 'stdio');
-	const snippet = $derived(mcpSnippet(client, useHTTP && endpoint && settings ? { url: endpoint, auth: settings.mcp.auth } : undefined));
+	const snippet = $derived(settings ? mcpSnippet(settings, client, useHTTP ? 'http' : 'stdio', botURL) : '');
 
 	onMount(load);
 
 	async function load() {
 		loading = true;
 		const result = live ? await getAccApi('/agent/settings') : await getApi('/dev/agent/settings');
-		if (result.code === 200 && typeof result.model_configured === 'boolean' && result.mcp && Array.isArray(result.tools)) {
+		if (result.code === 200 && typeof result.model_configured === 'boolean' && result.mcp && result.mcp_snippets && Array.isArray(result.tools)) {
 			settings = result as typeof result & AgentSettings;
 			loadError = '';
 		} else {
@@ -136,7 +136,7 @@
 					<p class="text-base-content/75">{live ? m.agent_live_mcp_disabled() : m.agent_dev_mcp_disabled()}</p>
 				{/if}
 			</div>
-			{#if endpoint || !live}
+			{#if snippet}
 				<div class="flex flex-wrap items-end gap-2">
 					{#if endpoint && !live}
 						<label class="fieldset p-0">
