@@ -116,6 +116,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 数据：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`
 - 其他：`ws`、`logs`
 - 助手：`GET /api/dev/agent/status` 返回配置状态，`POST /api/dev/agent/chat` 以 SSE 返回对话和工具事件，沿用开发 Web 的鉴权。
+- 部署（`web/dev/deploy_*.go`）：`GET /api/dev/deploy/options`、`POST /api/dev/deploy/preview` 和 `POST /api/dev/deploy/start` 预检并启动模拟盘。用 `GET /api/dev/deploy/runs` 或 `GET /api/dev/deploy/run?id=…` 观察，`POST /api/dev/deploy/stop` 请求优雅停机，`POST /api/dev/deploy/live-preview` 生成实盘配置差异和检查单。
 
 #### 2.3.2 因子实盘视图
 
@@ -227,6 +228,16 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 4. 通知：`attachRuntimeNotifications` 在 runtime 建立后后台启动 rpc 渠道（使 Telegram 命令从启动起可用）并把异常告警 core 并入 logger，`NotifyStarted` 发启动状态消息，返回的函数须在 runtime 的 Close/Join defer 之后 defer（先执行），以 3 秒上限等待 `bot stop` 消息入会话。通知前端是 `runtime.Notifier`：容量 256 的队列，满则丢弃并告警，单 worker 独占对 rpc `Session` 的全部调用（含可能慢或 panic 的渠道启动）；渠道启动失败只告警并禁用通知。成交通知由订单管理器回调 `Runtime.OrderNotifyCallback` 构建（`biz.NewOrderMessage`）并入队，非阻塞，故在管理器锁下调用也安全。
 5. 多账户：每个账户有自己的 runtime 配置；`mixedLiveAccountConfig` 经 `config.CopyNotifications` 带入通知段，`type: telegram` 渠道（一个 bot token 在一个进程内只能有一个命令监听）只保留给「第一个可交易账户」（`NoTrade` 之外按账户名排序最小者；只有一个账户时即该账户），其他账户去掉并告警；wework、mail 等仅出站渠道对每个账户都启用。
 6. 维护任务：`startExecutionRobotCrons`（见 `05_biz_orders_live.md`「execution 路径的维护任务」）。同时把 `rt.SetSeriesObserver` 接到 `(*CryptoTrader).PublishSeries`（仪表盘实时图表；无 API server 时空操作）和延迟监控的收数状态。
+
+#### 开发端受管模拟盘
+
+`/trade` 向导在回环地址且设置 Web Basic Auth 密码的开发服务上可用，所有请求校验本机连接和请求来源。管理范围是当前工作区内的单个受管子进程。配置源可以是当前二进制注册的时序策略、完成回测的配置快照或成功优化试验的参数与策略。历史产物由当前二进制执行，预检明确显示该限制。部署使用当前工作区的数据库、线性合约市场与 Hub 执行配置，限定已注册且就绪的模拟账户。模拟账户声明必须有 bcrypt `api_server.pwd_hash`，并且没有交易所凭据。
+
+生成的配置将策略绑定至选定账户，设置 `env: dry_run`、Hub provider 及回环只读 dash。配置预览脱敏。`entry/ui_deploy.go` 复用时序实盘配置校验，检查数据库、已加载的公开市场元数据、指定模拟账户的 Hub 状态及一条行情样本。启动前再次检查预检证据、二进制摘要和 dash 端口。预览 ID 有效 15 分钟，也是启动幂等键。
+
+受管进程通过同一二进制的 `trade --no-default` 启动。配置和记录在数据目录的私有 `deploy/runs/<id>` 下，机器人使用稳定的 `deploy/robot` 数据目录以保留投影检查点。dash 通过启动日志与本机 ping 确认监听后提供登录链接。进程输出映射为有界的脱敏诊断项。停止发送 SIGTERM，通过现有生命周期 journal 展示机器人阶段，Hub 保留账户执行所有权。运行终态、诊断和 lifecycle 可在开发服务重启后按 ID 查询。服务意外退出时，恢复记录提示子进程状态未知，文件租约避免重复启动，恢复端不向未知 PID 发信号。
+
+实盘预览要求另选目标账户和环境，展示账户绑定、Hub 执行和资金费配置的脱敏差异与人工检查单。生产权限、审计和行情由操作者单独确认。目标环境 `test` 标记为现有执行路径不支持。向导仅提供模拟盘启动。
 
 ### 4.4 Hub 守护进程 `hub`（别名 `spider`）
 1. `runHubWith`（`hub.go:52`）→ `openExplicitEntrySession` → `publicHubSnapshot`（:34）：仅允许 prod/dry_run，清空 accounts、exchange.items、run_policy。

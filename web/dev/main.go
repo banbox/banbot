@@ -118,6 +118,12 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 	}()
 	server.agentWrite = ag.MCPWrite
+	server.deployment.enabled = !server.setupOnly && ag.Password != "" && isDeployLoopback(ag.Host)
+	if server.deployment.enabled {
+		if err := server.deployment.runs.load(server.DataDir()); err != nil {
+			server.logger().Warn("managed deployment history is unavailable")
+		}
+	}
 	if !server.setupOnly {
 		if err := server.collectBtResults(); err != nil {
 			return err

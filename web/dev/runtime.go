@@ -35,6 +35,7 @@ type DevServer struct {
 	maintenance       DataToolsRunner
 	backtestPreflight func(*config.RunSpec) error
 	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
+	deployment        deploymentService
 
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -72,6 +73,8 @@ type DevDeps struct {
 	// BacktestPreflight validates engine configuration without opening services.
 	BacktestPreflight func(*config.RunSpec) error
 	InspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
+	DeploymentConfig  *config.RunSpec
+	InspectPaper      func(context.Context, *config.RunSpec, string) []DeployCheck
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
@@ -106,6 +109,7 @@ func newDevServer(deps DevDeps) *DevServer {
 		setupArgs:   setupArgs,
 		runtimeFor:  deps.RuntimeFor, maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
+		deployment:      deploymentService{base: deps.DeploymentConfig, inspect: deps.InspectPaper},
 		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), clients: make(map[*WsClient]struct{})}
 }
 
@@ -237,6 +241,7 @@ func (s *DevServer) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	s.deployment.runs.close()
 	s.wsMu.RLock()
 	clients := make([]*WsClient, 0, len(s.clients))
 	for client := range s.clients {
