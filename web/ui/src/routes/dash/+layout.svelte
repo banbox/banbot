@@ -3,7 +3,7 @@
   import Icon from '$lib/Icon.svelte';
   import {ctx, save, acc, loadAccounts, activeAcc} from '$lib/dash/store';
   import type { BotAccount, BotTicket } from '$lib/dash/types';
-  import * as m from '$lib/paraglide/messages.js';
+  import * as m from '../../lib/paraglide/messages.js';
   import { alerts } from '$lib/stores/alerts';
   import AddBot from '$lib/dash/AddBot.svelte';
   import Modal from '$lib/kline/Modal.svelte';
@@ -56,6 +56,7 @@
     { path: localizeHref('/dash/audit'), icon: 'document-text', text: m.live_audit() },
     { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() },
     { path: localizeHref('/dash/setting'), icon: 'setting', text: m.config() },
+    { path: localizeHref('/dash/agent'), icon: 'academic', text: m.agent_settings_title() },
     { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate(), hideInDryRun: true },
     { path: localizeHref('/dash/tool'), icon: 'tool', text: m.tools(), hideInDryRun: true },
   ].filter(item => $acc.env !== 'dry_run' || !item.hideInDryRun));
@@ -102,7 +103,7 @@
 </Modal>
 
 <div class="flex flex-1" onclick={() => $ctx.clickPage += 1}>
-  <aside class="bg-base-200 text-base-content shadow-lg {collapsed ? 'w-16' : 'w-64 min-w-[200px]'} transition-all duration-300 border-r border-base-300">
+  <aside class="bg-base-200 text-base-content shadow-lg {collapsed ? 'w-16' : 'w-44 md:w-64 md:min-w-[200px]'} transition-all duration-300 border-r border-base-300">
     <div class="py-3 px-4 flex justify-center items-center border-b border-base-300">
       <a href={localizeHref("/dash")} class="text-lg font-semibold hover:text-primary transition-colors">
         {#if collapsed}
@@ -135,42 +136,40 @@
 	
 	<div class="min-w-0 flex-1 flex flex-col bg-base-100">
     {#if !$site.isInIframe}
-    <header class="navbar bg-base-100 shadow-sm h-12 px-3 border-b border-base-200">
-      <div class="navbar-start">
+    <header class="navbar bg-base-100 shadow-sm h-12 min-h-12 gap-1 px-2 sm:px-3 border-b border-base-200">
+      <div class="navbar-start w-auto shrink-0">
         <button class="btn btn-ghost btn-sm btn-circle hover:bg-base-200 transition-colors"
           aria-label={m.menu()} aria-expanded={!collapsed} onclick={toggleCollapse}>
           <Icon name={collapsed ? 'double-right' : 'double-left'} class="w-4 h-4" />
         </button>
       </div>
       
-      <div class="navbar-center">
-        <ul class="menu w-full menu-horizontal px-1">
-          <li>
-            <details class="dropdown">
-              <summary class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200">{$acc.name+'/'+$acc.account}</summary>
-              <ul class="p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-48 border border-base-200">
-                {#each $ctx.accounts as acc}
-                  <li>
-                    <a 
-                      class={`rounded-md py-1.5 px-3 text-sm hover:bg-base-200 transition-colors ${acc.id === $save.current ? 'bg-primary/90 text-primary-content' : ''}`}
-                      onclick={() => clickAccount(acc)}
-                    >
-                      {acc.name}/{acc.account}
-                    </a>
-                  </li>
-                {/each}
-              </ul>
-            </details>
-          </li>
-        </ul>
+      <div class="navbar-center min-w-0 flex-1 justify-center">
+        <details class="dropdown dropdown-end min-w-0 max-w-full">
+          <summary class="btn btn-ghost btn-sm max-w-full px-1.5 normal-case text-sm hover:bg-base-200" title={`${$acc.name}/${$acc.account}`}>
+            <span class="min-w-0 truncate">{$acc.name+'/'+$acc.account}</span>
+          </summary>
+          <ul class="dropdown-content menu p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-48 border border-base-200">
+            {#each $ctx.accounts as acc}
+              <li>
+                <a
+                  class={`wrap-anywhere rounded-md py-1.5 px-3 text-sm hover:bg-base-200 transition-colors ${acc.id === $save.current ? 'bg-primary/90 text-primary-content' : ''}`}
+                  onclick={() => clickAccount(acc)}
+                >
+                  {acc.name}/{acc.account}
+                </a>
+              </li>
+            {/each}
+          </ul>
+        </details>
       </div>
       
-      <div class="navbar-end gap-1.5">
+      <div class="navbar-end w-auto shrink-0 gap-1 sm:gap-1.5">
         <details class="dropdown dropdown-end">
           <summary class="btn btn-ghost btn-sm btn-circle hover:bg-base-200" aria-label={m.theme()} title={m.theme()}>
             <Icon name="theme" class="w-4 h-4" />
           </summary>
-          <ul class="menu p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-40 border border-base-200">
+          <ul class="dropdown-content menu p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-40 border border-base-200">
             {#each themeOptions as option}
               <li>
                 <a class:active={$themeMode === option.key} onclick={() => setThemeMode(option.key)}>{option.text()}</a>
@@ -178,8 +177,14 @@
             {/each}
           </ul>
         </details>
-        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200">{m.bot_list()}</a>
-        <button class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200" onclick={() => showAddBot = true}>{m.add_bot()}</button>
+        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm max-sm:btn-square normal-case text-sm hover:bg-base-200"
+          aria-label={m.bot_list()} title={m.bot_list()}>
+          <Icon name="square-stack-3" class="size-4 sm:hidden"/><span class="hidden sm:inline">{m.bot_list()}</span>
+        </a>
+        <button class="btn btn-ghost btn-sm max-sm:btn-square normal-case text-sm hover:bg-base-200"
+          aria-label={m.add_bot()} title={m.add_bot()} onclick={() => showAddBot = true}>
+          <Icon name="plus" class="size-4 sm:hidden"/><span class="hidden sm:inline">{m.add_bot()}</span>
+        </button>
         <button type="button" class="btn btn-ghost btn-sm btn-circle" title={m.agent_title()} aria-label={m.agent_title()}
           aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
           disabled={!$acc.token} onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-4"/></button>

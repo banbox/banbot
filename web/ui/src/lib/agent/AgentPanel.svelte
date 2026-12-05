@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
-	import * as m from '$lib/paraglide/messages';
+	import * as m from '../paraglide/messages.js';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { agentStatus, chat, confirm, type ChatMessage, type PageContext } from './api';
 	import type { AgentEvent, AgentResult } from './stream';
@@ -214,6 +214,10 @@
 	onkeydown={(event) => { if (event.key === 'Escape') close(); }}>
 	<header class="flex items-center gap-2 border-b border-base-300 px-4 py-2">
 		<h2 id="agent-title" class="min-w-0 flex-1 text-sm font-semibold" tabindex="-1" bind:this={heading}>{m.agent_title()}</h2>
+		<a href={localizeHref(live ? '/dash/agent' : '/agent')} class="btn btn-ghost btn-square btn-sm"
+			title={m.agent_settings_title()} aria-label={m.agent_settings_title()} onclick={close}>
+			<Icon name="setting" class="size-4" />
+		</a>
 		<button type="button" title={m.agent_new_chat()} aria-label={m.agent_new_chat()} class="btn btn-ghost btn-square btn-sm"
 			onclick={reset} disabled={!entries.length || running || confirming}><Icon name="plus" class="size-4" /></button>
 		<button type="button" title={m.agent_close()} aria-label={m.agent_close()} class="btn btn-ghost btn-square btn-sm"

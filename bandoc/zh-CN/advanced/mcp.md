@@ -64,6 +64,12 @@ llm_models:
 
 助手默认在浏览器内显示订单、余额、持仓等交易数据。聊天消息仍发送给模型。需要让模型读取相关工具结果时，在助手选用的模型下显式设置 `agent_share_trading_data: true` 并重启服务。抽屉显示当前设置。开发助手的下载任务引用可打开品种、时间窗和状态详情。
 
+## Agent 设置
+
+从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、模型配置与交易数据外发状态。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。外部 MCP 客户端自行决定如何使用工具结果。
+
+选择 Claude Code、Codex 或 Cursor，将复制的条目合并到对应配置文件。开发端支持本机 stdio，使用 `--mcp` 启动后也可生成 Streamable HTTP 片段。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
+
 ## 策略项目 AGENTS.md
 
 ```markdown

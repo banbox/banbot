@@ -64,6 +64,12 @@ The assistant selects the first model by configuration key. The developer assist
 
 Orders, balances, positions and related tool results stay in the browser by default. Chat messages are sent to the model. To share the trading results, explicitly set `agent_share_trading_data: true` on the selected model and restart the server. The assistant shows the active setting. Developer assistant download references open the task status, symbols and requested time window.
 
+## Agent settings
+
+Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, model configuration and trading data sharing status. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.
+
+Select Claude Code, Codex or Cursor and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and, when started with `--mcp`, Streamable HTTP. For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
+
 ## Strategy project AGENTS.md
 
 ```markdown
