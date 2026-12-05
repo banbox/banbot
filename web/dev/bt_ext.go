@@ -44,6 +44,7 @@ func (s *DevServer) regBtExtAPI(api fiber.Router) {
 	api.Post("/run_backtest_grid", s.handleRunBacktestGrid)
 	api.Get("/backtest_batch", s.getBacktestBatch)
 	api.Get("/compare_metrics", s.getCompareMetrics)
+	api.Get("/compare_backtest_results", s.getBacktestDeterminism)
 	api.Get("/bt_benchmark", s.getBacktestBenchmark)
 	api.Get("/bt_research_curve", s.getResearchCurve)
 	api.Post("/bt_data_draft", s.getDataBacktestDraft)

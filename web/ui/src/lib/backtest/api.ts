@@ -28,4 +28,15 @@ export const rerunBacktest = (taskID: string) =>
 export const submitGrid = (body: { configs: Record<string, string>; paths: string[]; separate: boolean; grid: unknown }) =>
   postApi('/dev/run_backtest_grid', body);
 export const compareMetrics = (ids: string) => getApi('/dev/compare_metrics', { ids });
+export type DeterminismResult = {
+  version: number;
+  equal: boolean;
+  difference?: {
+    path: string;
+    left: { json: string; truncated?: boolean } | null;
+    right: { json: string; truncated?: boolean } | null;
+  };
+};
+export const compareBacktestResults = (left: number, right: number) =>
+  getApi('/dev/compare_backtest_results', { left_task_id: left, right_task_id: right });
 export const backtestBatch = (batchID: string) => getApi('/dev/backtest_batch', { batch_id: batchID });

@@ -1,5 +1,9 @@
 export const compareLimit = 8;
 
+export function canCompareResults(tasks: { status: number }[]): boolean {
+  return tasks.length === 2 && tasks.every(task => task.status === 3);
+}
+
 export function comparisonIDs(value: string): string | null {
   const ids = value.split(',').map(id => id.trim());
   if (ids.length < 2 || ids.length > compareLimit || !ids.every(id => /^\+?\d+$/.test(id))) return null;
