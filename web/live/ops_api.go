@@ -109,6 +109,9 @@ func (h *apiHandlers) getRemoteAudit(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		for i := range records {
+			records[i].ApprovalID = ""
+		}
 		return c.JSON(fiber.Map{"records": records, "dropped": h.remote.RemoteAuditDropped()})
 	})
 }

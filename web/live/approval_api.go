@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ func (h *apiHandlers) regApprovalAPI(api fiber.Router) {
 	api.Get("/approvals/:id", h.getApproval)
 	api.Post("/approvals/:id/approve", h.decideApproval(true))
 	api.Post("/approvals/:id/reject", h.decideApproval(false))
+	api.Post("/approvals/:id/verify", h.verifyApproval)
 }
 
 func (h *apiHandlers) withApprovalAccess(c *fiber.Ctx, fn func(account, user string, admin bool) error) error {
@@ -63,7 +65,35 @@ func (h *apiHandlers) getApprovals(c *fiber.Ctx) error {
 			}
 		}
 		enabled := h.approvalDryRun() && !a.blocked()
-		return c.JSON(fiber.Map{"enabled": enabled, "can_approve": admin && enabled, "pending_count": count, "items": items})
+		return c.JSON(fiber.Map{"enabled": enabled, "can_approve": admin && enabled, "can_verify": admin && a != nil,
+			"pending_count": count, "items": items})
+	})
+}
+
+func (h *apiHandlers) verifyApproval(c *fiber.Ctx) error {
+	return h.withApprovalAccess(c, func(account, user string, admin bool) error {
+		if !admin || !h.approvalDryRun() {
+			return fiber.ErrForbidden
+		}
+		a, id := h.approvals, c.Params("id")
+		if a == nil || !validApprovalID(id) {
+			return fiber.ErrNotFound
+		}
+		record, err := a.store.get(a.policy.Node, account, id)
+		if err != nil {
+			return approvalHTTPError(err)
+		}
+		if record.Applicant == user {
+			return fiber.ErrForbidden
+		}
+		if err := h.authenticateApprover(c, user); err != nil {
+			return err
+		}
+		verified, err := a.store.verify(record, user, time.Now().UnixMilli())
+		if err != nil {
+			return approvalHTTPError(err)
+		}
+		return c.JSON(h.approvalDetail(verified))
 	})
 }
 
@@ -176,15 +206,21 @@ func (h *apiHandlers) approveAndDispatch(c *fiber.Ctx, record approvalRecord) er
 	default:
 		return fiber.ErrTooManyRequests
 	}
+	guard, err := a.claimDispatchGuard(record.ID)
+	if err != nil {
+		<-a.dispatchSlots
+		return approvalHTTPError(err)
+	}
 	record.Status = "dispatching"
 	limits := approvalDispatchLimits{Window: approvalWindow, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight, MaxCumulative: rule.MaxCumulative}
 	if err := a.store.transition(record, "pending", &limits); err != nil {
+		_ = guard.Close()
 		<-a.dispatchSlots
 		return approvalHTTPError(err)
 	}
 	a.active.Store(record.ID, true)
 	a.workers.Add(1)
-	go h.dispatchApproval(record)
+	go h.dispatchApproval(record, guard)
 	claimed, err := a.store.get(record.Node, record.Account, record.ID)
 	if err != nil {
 		return approvalHTTPError(err)
@@ -192,11 +228,12 @@ func (h *apiHandlers) approveAndDispatch(c *fiber.Ctx, record approvalRecord) er
 	return c.JSON(a.view(claimed))
 }
 
-func (h *apiHandlers) dispatchApproval(record approvalRecord) {
+func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 	a := h.approvals
 	defer a.workers.Done()
 	defer a.active.Delete(record.ID)
 	defer func() { <-a.dispatchSlots }()
+	defer guard.Close()
 	defer func() {
 		if recover() != nil {
 			// Keep the durable dispatch claim. The action's outcome is unknown.
@@ -303,7 +340,10 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord) {
 	record.CompletedAtMS = time.Now().UnixMilli()
 	if err := a.store.transition(record, "dispatching", nil); err != nil {
 		logApprovalStoreError("save receipt", record.ID)
+		return
 	}
+	_ = guard.Close()
+	_ = os.Remove(guard.Name())
 }
 
 func (h *apiHandlers) currentApprovalWithin(record approvalRecord, rule *config.LiveMCPApprovalRule) bool {

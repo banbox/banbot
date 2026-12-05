@@ -25,24 +25,25 @@ import (
 )
 
 type RemoteAuditRecord struct {
-	TimeMS    int64        `json:"time_ms"`
-	Source    string       `json:"source"`
-	Actor     string       `json:"actor"`
-	Account   string       `json:"account"`
-	Action    string       `json:"action"`
-	Status    string       `json:"status"`
-	OrderID   int64        `json:"order_id,omitempty"`
-	All       bool         `json:"all,omitempty"`
-	Job       *RemoteJobID `json:"job,omitempty"`
-	Side      string       `json:"side,omitempty"`
-	Cost      float64      `json:"cost,omitempty"`
-	Params    []string     `json:"parameters,omitempty"`
-	Enabled   *bool        `json:"enabled,omitempty"`
-	UntilMS   int64        `json:"until_ms,omitempty"`
-	ErrCode   int          `json:"error_code,omitempty"`
-	Submitted bool         `json:"submitted,omitempty"`
-	CloseNum  int          `json:"close_num,omitempty"`
-	FailNum   int          `json:"fail_num,omitempty"`
+	TimeMS     int64        `json:"time_ms"`
+	Source     string       `json:"source"`
+	Actor      string       `json:"actor"`
+	Account    string       `json:"account"`
+	Action     string       `json:"action"`
+	Status     string       `json:"status"`
+	ApprovalID string       `json:"approval_id,omitempty"`
+	OrderID    int64        `json:"order_id,omitempty"`
+	All        bool         `json:"all,omitempty"`
+	Job        *RemoteJobID `json:"job,omitempty"`
+	Side       string       `json:"side,omitempty"`
+	Cost       float64      `json:"cost,omitempty"`
+	Params     []string     `json:"parameters,omitempty"`
+	Enabled    *bool        `json:"enabled,omitempty"`
+	UntilMS    int64        `json:"until_ms,omitempty"`
+	ErrCode    int          `json:"error_code,omitempty"`
+	Submitted  bool         `json:"submitted,omitempty"`
+	CloseNum   int          `json:"close_num,omitempty"`
+	FailNum    int          `json:"fail_num,omitempty"`
 }
 
 type RemoteAuditFilter struct {
@@ -125,11 +126,15 @@ func (s *RemoteCommandService) remoteAuditWriter() *remoteAuditWriter {
 	if s.deps != nil {
 		return s.audit
 	}
+	return getRemoteAuditWriter(nil, legacyRemoteAuditPath())
+}
+
+func legacyRemoteAuditPath() string {
 	dir := config.DataDir
 	if dir == "" {
 		dir = config.ResolveDataDir("")
 	}
-	return getRemoteAuditWriter(nil, remoteAuditPathForConfig(dir, &config.Data))
+	return remoteAuditPathForConfig(dir, &config.Data)
 }
 
 func remoteAuditPathForConfig(dir string, cfg *config.Config) string {
@@ -160,6 +165,9 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 	item := RemoteAuditRecord{
 		TimeMS: s.now().UnixMilli(), Source: cmd.Source, Actor: cmd.Actor, Account: cmd.Account,
 		Action: cmd.Action, Status: status, OrderID: cmd.OrderID, All: cmd.All,
+	}
+	if cmd.Source == RemoteSourceMCP && cmd.approval != nil {
+		item.ApprovalID = cmd.approval.id
 	}
 	if cmd.Job != (RemoteJobID{}) {
 		job := cmd.Job
@@ -372,6 +380,85 @@ func (s *RemoteCommandService) RemoteAuditDropped() uint64 {
 		return writer.dropped.Load()
 	}
 	return 0
+}
+
+const mcpApprovalAuditTailBytes = 1 << 20
+
+// MCPApprovalAudit reads definitive evidence from complete recent JSONL records.
+// It reads the appended file as-is, without waiting for the audit queue.
+func (s *RemoteCommandService) MCPApprovalAudit(account string, ids []string) (map[string]RemoteAuditRecord, error) {
+	if account == "" {
+		return nil, errors.New("audit account is required")
+	}
+	records := make(map[string]RemoteAuditRecord)
+	wanted := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			wanted[id] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return records, nil
+	}
+	var path string
+	if s.deps == nil {
+		path = legacyRemoteAuditPath()
+	} else if s.audit != nil {
+		path = s.audit.path
+	}
+	if path == "" {
+		return records, nil
+	}
+
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return records, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	start := max(int64(0), info.Size()-mcpApprovalAuditTailBytes)
+	// Include the preceding byte to recognize a line starting at the boundary.
+	offset := max(int64(0), start-1)
+	tail, err := io.ReadAll(io.NewSectionReader(file, offset, info.Size()-offset))
+	if err != nil {
+		return nil, err
+	}
+	if start > 0 {
+		_, rest, found := bytes.Cut(tail, []byte{'\n'})
+		if !found {
+			return records, nil
+		}
+		tail = rest
+	}
+	for len(tail) > 0 {
+		line, rest, complete := bytes.Cut(tail, []byte{'\n'})
+		if !complete {
+			break
+		}
+		tail = rest
+		var item RemoteAuditRecord
+		if json.Unmarshal(line, &item) != nil || item.Source != RemoteSourceMCP || item.Account != account {
+			continue
+		}
+		if _, ok := wanted[item.ApprovalID]; !ok {
+			continue
+		}
+		switch item.Status {
+		case "ok":
+			records[item.ApprovalID] = item
+		case "rejected", "rate_limited":
+			if records[item.ApprovalID].Status != "ok" {
+				records[item.ApprovalID] = item
+			}
+		}
+	}
+	return records, nil
 }
 
 // RemoteAudit returns the latest account-scoped records, newest first.
