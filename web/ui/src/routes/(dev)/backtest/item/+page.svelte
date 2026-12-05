@@ -31,7 +31,10 @@
   import type { UnifiedBacktestReport } from '$lib/dev/types';
   import UnifiedReport from '$lib/results/UnifiedReport.svelte';
   import { readUnifiedReport, riskMetric } from '$lib/results/report';
-  import { backtestSnapshot, cancelBacktest, cancelled, isActive } from '$lib/backtest/api';
+  import { backtestSignals, backtestSnapshot, cancelBacktest, cancelled, isActive } from '$lib/backtest/api';
+  import SignalLayers, { type SignalChartWindow } from '$lib/backtest/SignalLayers.svelte';
+  import SignalTable from '$lib/backtest/SignalTable.svelte';
+  import { signalBarTime, type SignalRecord } from '$lib/backtest/signals';
   import { localizeHref } from '$lib/paraglide/runtime';
   import { modals } from '$lib/stores/modals';
   import { agentContext, type SetAgentContext } from '$lib/agent/api';
@@ -117,6 +120,13 @@
   let timeRange = $state({ start: 0, end: 1000 });
   let showOrderModal = $state(false);
   let drawMultiple = $state(true);
+  let signalWindow = $state.raw<SignalChartWindow | null>(null);
+  let showSignals = $state(true);
+  let showFills = $state(true);
+  let signalAvailable = $state<boolean>();
+  let checkingSignals = false;
+  let focusTime: number | undefined;
+  let chartOrderRequest = 0;
   const TRADE_GROUP = 'ban_trades';
   
   const kcCtx = writable<ChartCtx>(new ChartCtx());
@@ -359,6 +369,8 @@
   function showKline(range: TimeWindow, exs?: ExSymbol, timeframe?: string) {
     if (!exs) exs = Object.values(exsMap ?? {}).find(item => task?.pairs.split(',').includes(item.symbol));
     if (!exs) return;
+    signalWindow = null;
+    chartOrderRequest++;
     const period = makePeriod(timeframe || task?.periods.split(',')[0] || '1h');
     kcSave.update(c => {
       c.symbol = { market: exs.market, exchange: exs.exchange, ticker: exs.symbol, name: exs.symbol, shortName: exs.symbol };
@@ -383,6 +395,7 @@
   }
 
   function onOrderAnalysis(order: InOutOrder) {
+    focusTime = undefined;
     clickOrder = order.id
     drawOrder = order;
     const exs = exsMap?.[order.symbol];
@@ -397,10 +410,29 @@
     showKline(selection ?? [showStartMS, showEndMS], exs, order.timeframe);
   }
 
+  function canFocusSignal(record: SignalRecord) {
+    const time = signalBarTime(record);
+    return Boolean(time && exsMap?.[record.symbol] && /^\d+[smhdw]$/.test(record.timeframe));
+  }
+
+  function focusSignal(record: SignalRecord) {
+    const exs = exsMap?.[record.symbol];
+    const time = signalBarTime(record);
+    if (!exs || time === undefined) return;
+    const step = makePeriod(record.timeframe).secs * 1000;
+    if (!(step > 0)) return;
+    drawOrder = null;
+    clickOrder = 0;
+    pairOrders = [];
+    focusTime = time;
+    showKline([Math.max(1, time - 60 * step), time + 61 * step], exs, record.timeframe);
+  }
+
   async function drawChartOrders(startMS: number, endMS: number){
     if(!drawOrder || !kc)return
     const chart = kc.getChart();
     if (!chart) return;
+    const request = ++chartOrderRequest;
     if (drawMultiple){
       // load orders for specified range
       const rsp = await getApi('/dev/bt_orders', {
@@ -411,6 +443,7 @@
         start_ms: startMS,
         end_ms: endMS
       })
+      if (request !== chartOrderRequest) return;
       if(rsp.code != 200) {
         alerts.error(rsp.msg || 'load orders failed');
         return;
@@ -489,6 +522,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
   function onOrderDetail(order: InOutOrder) {
     detailOrder = order;
     showOrderModal = true;
+    if (signalAvailable === undefined && !checkingSignals) {
+      checkingSignals = true;
+      void backtestSignals({ task_id: id }, undefined, 1).then(page => {
+        signalAvailable = page.available;
+      }).catch(() => {}).finally(() => { checkingSignals = false; });
+    }
   }
 
   function formatPercent(num: number, decimals = 1) {
@@ -514,25 +553,40 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
   }
 
   const klineLoad = storeDerived(kcCtx, ($ctx) => $ctx.klineLoaded);
+  $effect(() => {
+    const current = signalWindow;
+    if (!current) return;
+    const enabled = activeTab === 'analysis' && showFills && !!drawOrder;
+    if (enabled) void drawChartOrders(current.bars[0].timestamp, current.bars[current.bars.length - 1].timestamp);
+    return () => {
+      chartOrderRequest++;
+      current.chart.removeOverlay({ groupId: TRADE_GROUP });
+    };
+  });
+
   klineLoad.subscribe(val => {
-    if (!drawOrder || !kc) return;
-    const chart = kc.getChart();
+    const chart = kc?.getChart();
     if (!chart) return;
 
     chart.removeOverlay({ groupId: TRADE_GROUP });
     const klineDatas = chart.getDataList();
-    if (klineDatas.length == 0)return;
+    const tfMSecs = $kcSave.period.secs * 1000;
+    signalWindow = klineDatas.length && tfMSecs > 0 ? {
+      chart, bars: [...klineDatas], symbol: $kcSave.symbol.ticker,
+      timeframe: $kcSave.period.timeframe, step: tfMSecs
+    } : null;
+    if (!klineDatas.length) return;
 
-    if(pairOrders.length == 0){
-      console.log('no match orders to show')
-      return;
+    if (focusTime !== undefined) {
+      const rightEdge = Math.min(focusTime + 30 * tfMSecs, klineDatas[klineDatas.length - 1].timestamp);
+      focusTime = undefined;
+      chart.resize();
+      chart.scrollToTimestamp(rightEdge, 0);
     }
-    const startMS = klineDatas[0].timestamp;
-    const endMS = klineDatas[klineDatas.length-1].timestamp;
-    drawChartOrders(startMS, endMS);
+
+    if (!drawOrder || !pairOrders.length) return;
 
     // 计算缩放比例
-    const tfMSecs = $kcSave.period.secs * 1000;
     const range = chart.getVisibleRange();
     const showStartMS = drawOrder.enter_at - tfMSecs * 20;
     const showEndMS = drawOrder.exit_at + tfMSecs * 20;
@@ -774,8 +828,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
       {/if}
       <!-- K线图区域 -->
       <div class="h-[60vh] flex flex-col" class:hidden={activeTab !== 'analysis'}>
-        <Chart class="border" bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true}/>
-        <div class="flex justify-between">
+        {#if activeTab === 'analysis'}
+          <SignalLayers taskID={id} window={signalWindow} bind:signals={showSignals} bind:fills={showFills} />
+        {/if}
+        <Chart class="border min-h-0 overflow-hidden" bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true}/>
+        <div class="flex justify-between shrink-0">
           <RangeSlider class="mb-1 mt-3" data={odNums} bind:start={timeRange.start} bind:end={timeRange.end} change={changeTimeRange} />
           <label class="label cursor-pointer justify-end">
             <input type="checkbox" class="toggle toggle-primary" title={m.draw_multi_orders()} bind:checked={drawMultiple} 
@@ -1239,6 +1296,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
         </div>
 
       {:else if activeTab === 'analysis'}
+        <SignalTable taskID={id} focus={focusSignal} canFocus={canFocusSignal}
+          onAvailability={value => signalAvailable = value} />
         <!-- 订单列表区域 -->
         <div class="min-h-[20vh]">
           <div class="p-2 flex flex-wrap justify-between">
@@ -1277,7 +1336,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
   <!-- 订单详情弹窗 -->
   <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}
-    lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''} />
+    lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''} recordedSignalsOnly={signalAvailable === true} />
   {/if}
 </div>
 {/if}

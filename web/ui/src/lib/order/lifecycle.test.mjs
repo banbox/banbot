@@ -41,6 +41,15 @@ test('exit timestamps overwritten by the simulated fill are shown only as a fill
   assert.equal(events[9].tag, 'stop_loss');
 });
 
+test('backtest lifecycle leaves signal timestamps to recorded signal events', () => {
+  const events = orderLifecycle({ status: 3, exit_at: 2000, exit_tag: 'reduce',
+    exit: { create_at: 2100, update_at: 2400, filled: 1 } }, true);
+  assert.equal(events[6].time, undefined);
+  assert.equal(events[6].tag, 'reduce');
+  assert.equal(events[7].time, 2100);
+  assert.equal(events[8].time, 2400);
+});
+
 test('locates timestamps only inside an available candle', () => {
   const bars = [{ timestamp: 1000 }, { timestamp: 1200 }, { timestamp: 1300 }];
   for (const [time, index] of [[999, -1], [1000, 0], [1099, 0], [1100, -1], [1200, 1], [1300, 2], [1400, -1]]) {

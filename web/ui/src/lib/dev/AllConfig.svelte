@@ -31,6 +31,7 @@ open_vol_rate: 1  # ${m.cfg_open_vol_rate()}
 min_open_rate: 0.5  # ${m.cfg_min_open_rate()}
 low_cost_action: ignore  # ${m.cfg_low_cost_action()}
 bt_net_cost: 15  # ${m.cfg_bt_net_cost()}
+# bt_record_signals: true  # ${m.cfg_bt_record_signals()}
 relay_sim_unfinish: false  # ${m.cfg_relay_sim_unfinish()}
 order_bar_max: 500  # ${m.cfg_order_bar_max()}
 ntp_lang_code: none  # ${m.cfg_ntp_lang_code()}

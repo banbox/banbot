@@ -106,6 +106,7 @@
     let chartObj = $chart!;
     chartObj.setLoadMoreDataCallback(({type, data, callback}) => {
       if($ctx.loadingKLine)return;
+      const request = historyRequest;
       $ctx.loadingKLine = true
       let from = 0, to = 0;
       if (!!data){
@@ -126,6 +127,7 @@
         to, 
         strategy
       }).then((res) => {
+        if (request !== historyRequest) return;
         callback(res.data, res.data.length >= batchNum)
         $ctx.klineLoaded += 1;
         if (res.lays && res.lays.length > 0){
@@ -134,7 +136,7 @@
           });
         }
       }).finally(() => {
-        $ctx.loadingKLine = false;
+        if (request === historyRequest) $ctx.loadingKLine = false;
       });
     })
     const styles = getThemeStyles($save.theme)
@@ -171,12 +173,14 @@
                               loadMore: boolean = true) {
     const chartObj = $chart;
     if (!chartObj) return
+    const request = ++historyRequest
     $ctx.loadingKLine = true
     const strategy = page.url.searchParams.get('strategy');
     console.debug('loadKlineRange', {symbol, period, start_ms, stop_ms, strategy})
     const kdata = await datafeed.getHistoryKLineData({
       symbol, period, from: start_ms, to: stop_ms, strategy
     })
+    if (request !== historyRequest) return
     const klines = kdata.data
     if (klines.length > 0) {
       const pricePrec = GetNumberDotOffset(Math.min(klines[0].low, klines[klines.length - 1].low)) + 3
@@ -294,11 +298,13 @@
 
   // 监听数据加载动作
   const fireOhlcv = derived(ctx, ($ctx) => $ctx.fireOhlcv);
+  let historyRequest = 0;
   fireOhlcv.subscribe(async (val) => {
     if($ctx.timeStart && $ctx.timeEnd){
-      await loadKlineRange($save.symbol, $save.period, $ctx.timeStart, $ctx.timeEnd)
+      const { timeStart, timeEnd } = $ctx
       $ctx.timeStart = 0
       $ctx.timeEnd = 0
+      await loadKlineRange($save.symbol, $save.period, timeStart, timeEnd)
     }
     else{
       await customLoadKline()
