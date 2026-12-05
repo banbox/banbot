@@ -96,6 +96,8 @@ Declare the paper account and its execution settings in the workspace. The local
 
 After preflight passes, launch the robot and keep its run ID for status and diagnostics. Open the dashboard when it is ready and sign in with the paper account name and dashboard password. Stop requests go through graceful robot shutdown. The run view shows shutdown stages and retains run history in the workspace.
 
+After rebuilding the current strategy binary, restart the developer web server and create a new preview. If the dashboard is still unavailable after 30 seconds, the supervisor requests a graceful stop and records the startup failure when the robot exits.
+
 For production planning, select a separate target account and environment, review the configuration diff and checklist, then follow the CLI deployment procedure above.
 
 ## Order types in live trading

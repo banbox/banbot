@@ -23,6 +23,7 @@ const (
 	deployStopped      = "stopped"
 	deployStatusFailed = "failed"
 	deployExited       = "exited"
+	deployTimeoutError = "deployment dashboard startup timed out"
 )
 
 var (
@@ -46,14 +47,16 @@ type deployRun struct {
 }
 
 type deployManager struct {
-	mu     sync.Mutex
-	dir    string
-	runs   map[string]deployRecord
-	active *deployChild
-	closed bool
+	mu       sync.Mutex
+	dir      string
+	runs     map[string]deployRecord
+	active   *deployChild
+	closed   bool
+	revision string
 
 	// The zero value always launches the current executable.
-	command func(string, ...string) *exec.Cmd
+	command        func(string, ...string) *exec.Cmd
+	startupTimeout time.Duration
 }
 
 type deployChild struct {
@@ -151,6 +154,12 @@ func (m *deployManager) start(id, account string, port int, cfg []byte, dataDir,
 	if !writeDeployRecord(root, record) {
 		return m.failStart(root, record, "cannot record deployment start")
 	}
+	if m.revision != "" {
+		revision, err := deployFileRevision(exe)
+		if err != nil || revision != m.revision {
+			return m.failStart(root, record, "deployment binary revision changed")
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return m.failStart(root, record, "cannot launch deployment process")
 	}
@@ -200,6 +209,9 @@ func (m *deployManager) wait(child *deployChild, lease *os.File, stdout, stderr 
 		record.ExitCode = &code
 	}
 	switch {
+	case record.StartupTimedOut:
+		record.Status = deployStatusFailed
+		record.Failure = deployTimeoutError
 	case record.Status == deployStopping && (err == nil ||
 		(record.ExitCode != nil && *record.ExitCode == 1 && deployCleanShutdown(readDeployJournal(m.dir, record)))):
 		record.Status = deployStopped

@@ -2,6 +2,7 @@ package dev
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -82,8 +83,17 @@ func (s *deployStream) flush() {
 }
 
 func (m *deployManager) awaitDashboard(child *deployChild, address string) {
+	timeout := m.startupTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	select {
 	case <-child.done:
+		return
+	case <-ctx.Done():
+		m.dashboardTimedOut(child)
 		return
 	case <-child.output.bound:
 	}
@@ -97,7 +107,7 @@ func (m *deployManager) awaitDashboard(child *deployChild, address string) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if deployPing(client, address+"/api/ping") {
+		if deployPing(ctx, client, address+"/api/ping") {
 			m.mu.Lock()
 			run := m.runs[child.id]
 			if m.active == child && run.Status == deployStarting {
@@ -110,13 +120,36 @@ func (m *deployManager) awaitDashboard(child *deployChild, address string) {
 		select {
 		case <-child.done:
 			return
+		case <-ctx.Done():
+			m.dashboardTimedOut(child)
+			return
 		case <-ticker.C:
 		}
 	}
 }
 
-func deployPing(client *http.Client, url string) bool {
-	response, err := client.Get(url)
+func (m *deployManager) dashboardTimedOut(child *deployChild) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	run := m.runs[child.id]
+	if m.active != child || run.Status != deployStarting {
+		return
+	}
+	run.StartupTimedOut = true
+	run.Failure = deployTimeoutError
+	m.runs[child.id] = run
+	if err := m.stopLocked(child.id); err != nil {
+		run.Failure += ": " + err.Error()
+		m.runs[child.id] = run
+	}
+}
+
+func deployPing(ctx context.Context, client *http.Client, url string) bool {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return false
 	}

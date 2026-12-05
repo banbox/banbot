@@ -20,6 +20,7 @@ func TestDevOpenAPI(t *testing.T) {
 		request := func(path, user string, status int) *http.Response {
 			t.Helper()
 			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Host = "localhost:8000"
 			if user != "" {
 				req.SetBasicAuth(user, password)
 			}

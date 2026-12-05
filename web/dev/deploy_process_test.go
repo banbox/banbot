@@ -203,6 +203,33 @@ func TestDeployProcessDoesNotUseForeignDashboard(t *testing.T) {
 	}
 }
 
+func TestDeployProcessStopsWhenDashboardStartupTimesOut(t *testing.T) {
+	base := t.TempDir()
+	m := &deployManager{
+		startupTimeout: 300 * time.Millisecond,
+		command: func(exe string, _ ...string) *exec.Cmd {
+			return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "no-dashboard")
+		},
+	}
+	t.Cleanup(m.close)
+	const id = "slow-dashboard"
+	if _, err := m.start(id, "paper", 12781, deployFixture(id, 12781), base, ""); err != nil {
+		t.Fatal(err)
+	}
+	run := awaitDeployRun(t, m, id, func(run deployRun) bool { return run.Status == deployStatusFailed })
+	if run.DashURL != "" || run.Error != "deployment dashboard startup timed out" {
+		t.Fatalf("unexpected timeout result: %+v", run)
+	}
+	var restored deployManager
+	if err := restored.load(base); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := restored.get(id)
+	if err != nil || reopened.Status != run.Status || reopened.Error != run.Error {
+		t.Fatalf("restored result = %+v, %v", reopened, err)
+	}
+}
+
 func awaitDeployRun(t *testing.T, m *deployManager, id string, ready func(deployRun) bool) deployRun {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -231,6 +258,16 @@ func TestDeployProcessChild(t *testing.T) {
 		fmt.Fprintln(os.Stdout, strings.Repeat(deployFixtureSecret, 10000))
 		fmt.Fprint(os.Stderr, "Error: dial unix "+deployFixtureSecret)
 		os.Exit(7)
+	}
+	if os.Args[4] == "no-dashboard" {
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGTERM)
+		select {
+		case <-signals:
+			os.Exit(0)
+		case <-time.After(10 * time.Second):
+			os.Exit(10)
+		}
 	}
 	if os.Args[4] == "occupied" {
 		signals := make(chan os.Signal, 1)

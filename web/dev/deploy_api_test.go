@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,6 +80,22 @@ run_policy:
 		return []DeployCheck{{"data", "deploy_database", "fail"}}
 	}})
 	s.deployment.enabled = true
+	s.deployment.runs.revision = "sha256:previous-build"
+	optionsApp := fiber.New()
+	optionsApp.Get("/options", s.deployOptions)
+	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/options", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.Body.Close()
+	if stale.StatusCode != http.StatusConflict {
+		t.Fatalf("deployment options after rebuild = %d, want conflict", stale.StatusCode)
+	}
+	revision, err := deployBinaryRevision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.deployment.runs.revision = revision
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Use(webBasicAuth("dev-secret"))
 	s.regDeployAPI(app.Group("/api/dev"))
@@ -137,10 +154,6 @@ run_policy:
 	request("preview", `{"source":"trial","account":"paper","task_id":1,"trial":"../../outside","port":8808}`, "", origin, true, 422)
 	request("start", `{"id":"../../outside","args":["--config=/tmp/exploit"]}`, "", origin, true, 400)
 	request("run?id=../../outside", "", "", "", true, 404)
-	revision, err := deployBinaryRevision()
-	if err != nil {
-		t.Fatal(err)
-	}
 	body, err := json.Marshal(deployRequest{Source: "strategy", Strategy: "deploy-test", Revision: revision, Port: listener.Addr().(*net.TCPAddr).Port, Account: "paper"})
 	if err != nil {
 		t.Fatal(err)

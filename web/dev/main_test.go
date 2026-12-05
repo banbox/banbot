@@ -63,6 +63,34 @@ func TestValidateWebAuthRequiresPasswordOnPublicBind(t *testing.T) {
 	}
 }
 
+func TestDevHTTPPasswordlessAuthority(t *testing.T) {
+	for _, tc := range []struct {
+		host, password string
+		want           int
+	}{
+		{"localhost:8000", "", http.StatusOK},
+		{"127.0.0.1:8000", "", http.StatusOK},
+		{"[::1]:8000", "", http.StatusOK},
+		{"workspace.example", "", http.StatusForbidden},
+		{"workspace.example", "secret", http.StatusOK},
+	} {
+		app := newDevHTTPApp(tc.password)
+		req := httptest.NewRequest(http.MethodGet, "/api/dev/openapi.json", nil)
+		req.Host = tc.host
+		if tc.password != "" {
+			req.SetBasicAuth("banbot", tc.password)
+		}
+		rsp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rsp.Body.Close()
+		if rsp.StatusCode != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.host, rsp.StatusCode, tc.want)
+		}
+	}
+}
+
 func TestWP12WebBasicAuth(t *testing.T) {
 	app := newWebApp()
 	app.Use(webBasicAuth("secret"))

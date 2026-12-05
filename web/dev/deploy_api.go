@@ -164,7 +164,7 @@ func (s *DevServer) startDeploy(c *fiber.Ctx) error {
 		return fiber.ErrTooManyRequests
 	}
 	defer service.endCheck()
-	revision, err := deployBinaryRevision()
+	revision, err := service.checkedRevision()
 	if err != nil || revision != draft.revision {
 		return fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -126,6 +127,11 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	server.factorResearch.enabled = !server.setupOnly && ag.FactorResearch
 	server.deployment.enabled = !server.setupOnly && ag.Password != "" && isDeployLoopback(ag.Host)
 	if server.deployment.enabled {
+		revision, err := deployBinaryRevision()
+		if err != nil {
+			server.logger().Warn("managed deployment binary revision is unavailable")
+		}
+		server.deployment.runs.revision = revision
 		if err := server.deployment.runs.load(server.DataDir()); err != nil {
 			server.logger().Warn("managed deployment history is unavailable")
 		}
@@ -164,12 +170,28 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 
 func newDevHTTPApp(password string) *fiber.App {
 	app := newWebApp()
-	app.Use(cors.New(cors.Config{AllowOrigins: "*"}))
 	if password != "" {
+		app.Use(cors.New(cors.Config{AllowOrigins: "*"}))
 		app.Use(webBasicAuth(password))
+	} else {
+		app.Use(webLoopbackOnly)
 	}
 	app.Get("/api/dev/openapi.json", devOpenAPI(password != ""))
 	return app
+}
+
+func webLoopbackOnly(c *fiber.Ctx) error {
+	host := string(c.Context().Host())
+	authority, err := url.Parse("http://" + host)
+	if err != nil || authority.Host != host || authority.User != nil ||
+		!isDeployLoopback(authority.Hostname()) || devOriginPort(authority) == 0 {
+		return fiber.ErrForbidden
+	}
+	read := c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead
+	if (!read || strings.EqualFold(c.Get(fiber.HeaderUpgrade), "websocket")) && !sameOriginDevRequest(c) {
+		return fiber.ErrForbidden
+	}
+	return c.Next()
 }
 
 func webBasicAuth(password string) fiber.Handler {
