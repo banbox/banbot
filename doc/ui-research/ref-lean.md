@@ -222,28 +222,26 @@ REST 使用用户 ID 及 API Token 派生的带时间戳认证。回测通过 `p
 
 ## 5. 借鉴落地情况与后续工作
 
-核对基线：`proposal.md`、`result-wp1..9.md` 与当前工作区源码（2026-12-04 抽查）。
-WP1–WP9 的改动均在工作区、尚未提交，下表的「已落地」指工作区代码存在且各 WP 报告的测试通过。
-各 WP 均未连接真实交易所账户或真实行情库联调（见各 result 的未完成项），表中不再逐条重复。
+以本地 `main`（`4b2e533`）核对实现。环境验收与发版见 [proposal §0](proposal.md#0-实施状态总览)。
 
 ### 5.1 借鉴点落地对照
 
 | 借鉴点 | 状态 | 依据 |
 | --- | --- | --- |
-| 4.1.1 回测回到原始输入 | 部分（WP1） | 已有：详情页「用此配置新建」跳 `/backtest/new?from=`，后端 `backtest_snapshot`、`rerun_backtest`（`web/dev/bt_ext.go`）；取消为独立状态；列表按策略、周期、区间过滤（原有）；失败任务进详情默认打开日志页签。缺：列表无按状态过滤；快照只是配置 YAML，策略源码版本仅出现在 `compare_metrics` 的 `strategyVersion`，详情页没有汇总引擎版本、数据源、时区的输入快照面板 |
-| 4.1.2 指标异常处定位证据 | 部分（多为原有能力） | 已有：详情页订单在 K 线上定位（原有）、日志分页加载、MCP `get_backtest_orders` 与 `search_backtest_logs`。缺：权益或回撤选区联动订单与日志；回测页面无订单或成交导出（`routes/(dev)/backtest` 下未见 CSV 或下载入口）；页面日志无搜索 |
-| 4.1.3 Notebook 与 Web 共享数据入口 | 部分（WP6） | 已有：MCP `query_series`、`get_series_schema`、`get_data_coverage` 保留自定义字段与 NULL，返回带 `version`、`task_id`、`start_ms`、`end_ms`、游标（`web/mcp/registry.go` 的 `Source`）；数据工具有 export 动作（`web/dev/data_tools.go`）。缺：面向 Notebook 的客户端或示例、页面上「复制可复现查询参数」、数据版本引用 |
-| 4.2.1 总览回答是否可用 | 部分（WP4） | 已有：`/dash/board` 四项状态（进程、行情新鲜度、执行连通、对账），各四态并带更新时间，可点到 `/dash/log`、`/dash/exec`。缺：启动、断连、恢复、停止的统一事件时间轴；跳转不带预设筛选（日志页不读 URL 参数，WP4 报告亦列为未完成） |
-| 4.2.2 账户与订单排查连续 | 部分（WP3、WP4、WP9） | 已有：订单页含机器人订单、交易所订单与持仓三类及详情弹窗（原有）；事件 WebSocket 驱动订单、任务、日志刷新；`/dash/order?order_id=` 深链；`/dash/exec` 展示账本与在途订单。缺：委托行展开接受、成交、撤单、失败事件（WP4 推送未接逐笔生命周期事件）；订单到 K 线同一时间窗的跳转（`/dash/kline` 只读 `pair` 参数） |
-| 4.2.3 停止与仓位处置分别呈现 | 部分（WP3、WP7） | 已有：暂停入场（账户级 `set_entry_pause`、任务级 `set_job_enabled`）与平仓（`close_order`、全部平仓）是独立动作并各自确认；MCP 写工具不带确认只返回账户、订单数、名义金额预览；审计记录含 `submitted`、`close_num`、`fail_num`。缺：Web 端平仓确认仍是通用确认框，无影响范围预览；操作后「已受理、成交、剩余仓位」分阶段回执未见页面实现；进程停止按 proposal 不提供 |
-| 4.3.1 从只读与研究任务扩展工具 | 已落地（WP6、WP7、WP9） | 开发端工具见 `web/dev/mcp_tools.go` 等，写源码与构建需 `--mcp-write`；实盘 10 个读工具见 `web/live/mcp_tools.go`。偏离：原建议实盘首版只读，实际另有 6 个写工具（`web/live/mcp_writes.go`），默认关闭并受 `api_server.mcp.level` 分级 |
-| 4.3.2 共享任务 ID 与结果契约 | 部分（WP6、WP9） | 已有：提交返回任务 ID、`idempotency_key` 同键同参返回原任务、`get_task` 查询回测与优化、结构化错误（阶段、字段）、预检字段级诊断、来源信息。缺：完成事件推送（仅轮询，stdio 需保持进程存活）、产物索引、输入指纹；CLI 直接运行的回测是否与 Web 共用任务 ID 本次未核实 |
-| 4.3.3 实盘工具服从服务端授权 | 已落地大部（WP3、WP7、WP8） | 已有：JWT 与账户校验、全局与用户级别取较低者、低级别工具不出现在列表、`RemoteSourceMCP` 来源、JSONL 审计与 `/dash/audit` 按来源、操作者、动作筛选；助手面板确认用一次性凭证。缺：订单详情反查对应审计记录的入口 |
-| 4.4 行 1 Cloud IDE、节点、配额 | 不适用（维持） | proposal §1「不做的事」一致，未引入 |
-| 4.4 行 2 托管 Notebook、组织看板 | 不适用（维持） | 未引入；Research Pipeline 阶段卡片也未做，见 5.3 |
-| 4.4 行 3 C#/Python 策略模型、数据包 | 不适用（维持） | 新接口按 `DataSeries.Values` 透传（WP6、WP7 测试覆盖自定义字段与 NULL） |
-| 4.4 行 4 托管 Mia 与 MCP | 结论已变 | 原文写「是否附加 MCP 或对话面板取决于需求」，实际已做本机 MCP（WP6、WP7）与助手抽屉（WP8）；仍不做托管会话、组织级资源与 Agent 节点 |
-| 4.4 行 5 实盘平仓及停机流程 | 部分 | 平仓以预览加确认定义（WP7）；跨策略共享账户时操作者可处置范围的界定本次未在代码中核实 |
+| 4.1.1 回测回到原始输入 | 部分 | `web/dev/bt_ext.go` 支持读取快照与复跑，`web/ui/src/routes/(dev)/backtest/item/+page.svelte` 显示运行信息、配置和输入摘要指纹。主列表状态筛选及完整行情版本仍缺。 |
+| 4.1.2 指标异常处定位证据 | 部分 | `web/ui/src/routes/(dev)/backtest/item/+page.svelte` 共享权益、回撤与订单选区，订单和信号可定位 K 线。日志仍独立分页，订单／成交导出待办。 |
+| 4.1.3 Notebook 与 Web 共享数据入口 | 部分 | `web/dev/mcp_tools.go` 和 `web/mcp/registry.go` 提供时序查询、覆盖、schema 和来源，`web/dev/data_tools.go` 提供导出。Notebook 复现示例及数据版本引用待办。 |
+| 4.2.1 总览回答是否可用 | 已落地 | `web/live/status_api.go` 提供健康四态，`web/ui/src/routes/dash/board/+page.svelte` 的日志链接带主题，并接入 `web/ui/src/lib/dash/Lifecycle.svelte` 的启动、断连、恢复和停机记录。 |
+| 4.2.2 账户与订单排查连续 | 部分 | `web/live/order_lifecycle.go` 提供可读账本事件，`web/ui/src/lib/order/OrderLifecycle.svelte` 可在详情定位 K 线。完整的时间窗跨页、日志及审计关联仍缺。 |
+| 4.2.3 停止与仓位处置分别呈现 | 部分 | `web/live/order_api.go` 与 `web/ui/src/routes/dash/order/+page.svelte` 提供平仓影响预览。`internal/lifecycle/journal.go` 独立记录停机，三项清场检查标为未执行，平仓后仓位核实回执待补。 |
+| 4.3.1 从只读与研究任务扩展工具 | 已落地 | `web/dev/mcp_tools.go` 提供研究工具，`web/live/mcp_tools.go` 提供实盘只读工具，`web/live/mcp_writes.go` 的写工具受默认关闭、分级及确认约束。 |
+| 4.3.2 共享任务 ID 与结果契约 | 部分 | `web/dev/service_submit.go` 共用任务和幂等语义，`web/dev/research_report.go` 生成可用输入摘要指纹。任务完成推送、通用产物索引与完整数据身份待补，CLI 与 Web 共用任务 ID 待核实。 |
+| 4.3.3 实盘工具服从服务端授权 | 已落地 | `web/live/mcp_tools.go`、`mcp_writes.go` 与 `web/agent/confirm.go` 执行账户权限、分级和确认，`biz/remote_audit.go` 留痕。订单反查审计入口待补。 |
+| 4.4 行 1 Cloud IDE、节点、配额 | 未落地 | 方案 §1 排除云 IDE、节点池和配额，现有开发入口见 `web/dev/main.go`。 |
+| 4.4 行 2 托管 Notebook、组织看板 | 未落地 | 方案 §1 排除托管 Notebook 和组织看板。研究路由见 `web/ui/src/routes/(dev)/`，研究阶段卡片未落地。 |
+| 4.4 行 3 C#/Python 策略模型、数据包 | 未落地 | 仍使用 `orm.DataSeries.Values`，`web/dev/mcp_tools.go` 提供统一时序读取，未引入 Lean 的策略及数据包模型。 |
+| 4.4 行 4 托管 Mia 与 MCP | 部分 | `web/dev/agent_api.go`、`web/live/mcp_tools.go` 与 `web/agent/http.go` 已提供本机 MCP 和助手。托管会话及组织资源按方案 §1 范围排除。 |
+| 4.4 行 5 实盘平仓及停机流程 | 部分 | `web/live/order_api.go` 将平仓预览和执行分开，`web/live/lifecycle.go` 提供停机观测。共享账户跨策略处置边界待核实。 |
 
 ### 5.2 本调研文档还需补充的内容
 
@@ -286,12 +284,11 @@ WP1–WP9 的改动均在工作区、尚未提交，下表的「已落地」指�
 
 | 功能 | 来源 | 价值 | 是否涉及核心改动 |
 | --- | --- | --- | --- |
-| 详情页输入快照面板与输入指纹（banbot 版本、策略源码版本、数据范围、费用、时区） | 4.1.1、4.3.2 | 高，复现与对比的基础 | 轻度：若在回测产出中补写指纹需动回测输出；仅汇总已有字段则只改 `web/dev` 与前端 |
-| 权益或回撤选区联动订单与日志，订单与成交导出 | 4.1.2 | 高 | 否，前端加只读接口 |
+| 完整输入身份，含源码与行情内容版本 | 4.1.1、4.3.2 | 高，复现与对比的基础 | 是。`web/dev/research_report.go` 已展示摘要指纹，完整输入证据需随回测保存 |
+| 让日志共享权益与回撤选区，支持订单与成交导出 | 4.1.2 | 高 | 否。`web/ui/src/routes/(dev)/backtest/item/+page.svelte` 已联动订单与 K 线 |
 | 回测列表按状态过滤，`list_backtests` 同步加状态参数 | 4.1.1 | 低 | 否 |
-| Web 端平仓影响预览与分阶段回执（复用 MCP 预览逻辑） | 4.2.3 | 高，实盘安全 | 否，`web/live` 与前端；不改 `RemoteCommandService` 语义 |
-| 订单生命周期事件展开，订单到 K 线时间窗深链 | 4.2.2 | 高 | 深链不涉及；事件展开取决于订单事件是否已持久化，若无则涉及 `biz`、`orm` 订单路径（需先核实） |
-| 总览事件时间轴（启动、断连、恢复、异常、停止），日志与订单页支持 URL 预设筛选 | 4.2.1 | 中 | 筛选不涉及；时间轴需 `live`、`execution` 输出生命周期事件，属只读导出的轻度改动 |
+| 平仓后补分阶段回执及剩余仓位核实 | 4.2.3 | 高 | 部分。预览已由 `web/live/order_api.go` 提供，终态与仓位需可靠证据 |
+| 将订单详情的事件定位扩展为跨页时间窗与日志关联 | 4.2.2 | 高 | 否。`web/ui/src/lib/order/OrderLifecycle.svelte` 已支持详情内 K 线定位 |
 | 任务完成推送与产物索引（MCP 通知或开发端 WebSocket） | 4.3.2 | 中 | 否，`web/dev`、`web/mcp` |
 | 可分享的单文件回测报告（HTML 或 PDF），可合并实盘区间 | §2.1 `lean report` | 中 | 否，读取已有报告文件 |
 | 回测与实盘对照（同策略同窗口的权益与成交偏差） | §2.2 实盘详情（需先复核 Lean 做法） | 高，实盘可信度 | 否，只读两侧结果；口径对齐可能需订单字段补充 |
@@ -299,4 +296,4 @@ WP1–WP9 的改动均在工作区、尚未提交，下表的「已落地」指�
 | 订单详情反查审计记录 | 4.3.3 | 低到中 | 否 |
 | 按日程运行的巡检任务（复用 `banbot-live-ops`，只读） | §3 AI Tasks | 中 | 否；涉及模型外发数据范围，需显式开关 |
 | 策略研究阶段标记（想法、回测、模拟、实盘） | §2.2 Research Pipeline | 低 | 否 |
-| 真实环境联调：真实账户成交推送、真实行情库完整优化、真实模型供应商 | 各 WP 未完成项 | 高，上线前置 | 否，属验证 |
+| 真实环境联调，涵盖成交推送、完整优化和模型工具循环 | [WP19](result-wp19-qa.md#未完成与边界) | 高 | 否，属验证 |

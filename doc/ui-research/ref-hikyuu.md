@@ -202,39 +202,38 @@ B 由父级分配额度、子系统自主交易，C 由子系统直接共享父�
 
 ## 5. 借鉴落地情况与后续工作
 
-依据 `proposal.md`、`result-wp1..9.md` 和 2026-12-04 工作区源码抽查（未提交状态）。
-标「抽查」的结论看过对应源码，其余取自各 WP 结果文件的自述。各 WP 均未连接真实交易账户或真实行情库联调。
+以本地 `main`（`4b2e533`）核对实现。环境验收与发版见 [proposal §0](proposal.md#0-实施状态总览)。
 
 ### 5.1 借鉴点落地对照
 
 | 借鉴点 | 状态 | 依据 |
 | --- | --- | --- |
-| §2.1 任务终止与成功分开状态和文案 | 已落地（WP1、WP2、WP9） | 回测与优化有独立「已取消」状态，取消后的报告不被读取；`web/dev/bt_ext.go`、`service_cancel.go`。数据下载／导入任务未纳入同一状态模型。 |
-| §4.1-1 运行配置复用、「复制为新回测」、突出差异 | 已落地（WP1） | 详情页「用此配置新建」跳 `/backtest/new?from=`。抽查：`new/+page.svelte` 的 `changes` 只截取首尾相同行之间的改动块，是 YAML 文本级对比，非字段级差异。对比页另给输入差异。 |
-| §4.1-2 成交定位 K 线并展示标签、时间、价格、数量 | 部分（本轮之前已有） | 抽查：`backtest/item/+page.svelte` 的 `drawChartOrders` 把入场／出场叠到 K 线，订单表可按时间滑块过滤。本轮各 WP 未改这部分。 |
-| §4.1-2 资产图、订单、日志共享时间选区 | 未落地 | 抽查：`timeRange` 只驱动订单查询，日志与资产图不联动。 |
-| §4.1-2 信号标记与成交标记分层 | 未落地 | 回测报告只有订单数据，没有独立的信号序列输出。 |
-| §4.1-2 基准与计算口径随运行配置保存 | 未落地 | 抽查：`web/dev`、`web/ui/src` 无 benchmark 相关实现；WP1 对比页的成本、版本字段取自已有快照，旧报告留空。 |
-| §4.1-3 数据页到回测配置的入口 | 未落地 | 抽查：`(dev)/data` 各页只链到明细、序列查看和 K 线，没有「以此数据新建回测」。 |
-| §4.1-3 提交前展示覆盖区间、缺口、时区、扩展列 | 部分 | 覆盖与缺口可查（`/data/item` 缺口页、MCP `get_data_coverage`、`get_series_schema`），但未接入提交流程。抽查：预检的 `data_checked` 字段只有声明，`web/dev`、`opt`、`biz`、`entry` 内未见赋值。 |
-| §4.1-3 任务详情分阶段进度、记录数、失败原因 | 部分 | 回测与优化有单一进度值和结构化错误（WP2、WP6）；下载只有 `heavyPrg` 百分比广播，WP8 记明下载任务没有详情页。 |
-| §4.1-3 图与导出共用 `Values` 字段类型及 NULL，任意字段可叠加 | 部分 | 传输层已保留（WP6、WP7 的 `query_series`，既有 `lib/series/SeriesViewer.svelte`）。回测详情 K 线上叠加任意字段未做。 |
-| §4.2-1 首屏独立状态项（行情、连接、同步），四态 | 已落地（WP4） | 抽查：`web/live/status_api.go` 的 `process/market/connection/reconciliation`，各带 `state` 与 `updated_ms`；`dash/board` 四态渲染。 |
-| §4.2-1 策略最近一次执行与下一次调度 | 未落地 | 状态条无策略项；`strat_job` 仅有 `lastBarMS`。banbot 按 K 线事件驱动，「下一次调度」需换成预期下一根 K 线时间。 |
-| §4.2-1 故障直接跳到该节点日志 | 部分 | 抽查：状态项链到 `/dash/log`、`/dash/exec`，不带筛选（WP4 自述未实现预设筛选）。 |
-| §4.2-2 用策略、标的、时间窗串起任务→订单→K 线→日志 | 未落地 | 抽查：`dash/strat_job`、`dash/order` 无跨页链接；仅助手面板的订单引用可跳转（WP8）。 |
-| §4.2-2 事件链区分信号、提交、确认、部分／全部成交 | 未落地 | WP4 推送是周期性刷新提示，未接入交易生命周期逐笔事件；`dash/exec` 有在途订单状态与 `uncertain` 标记，但不是按订单的时间线。 |
-| §4.2-3 状态、操作按钮、最近操作结果相邻 | 部分（WP3） | 抽查：`strat_job` 行内并列入场状态与暂停／恢复按钮；最近一次操作结果在 `/dash/audit`，不在同处。 |
-| §4.2-3 区分暂停新开仓、停止任务、数据连接故障 | 部分（WP3、WP4） | 暂停新入场（账户级、任务级）与连接状态已分开；没有「停止任务」动作，任务暂停只控制新入场。 |
-| §4.2-3 交易所差异经 banexg | 已遵循 | proposal 原则；WP4 风控字段缺失时返回空，不写交易所分支。 |
-| §4.3-1 只读策略目录与参数描述接口 | 部分（WP6） | `list_strategies`、`get_strategy_params`、`get_config_schema` 已有。抽查：`strategyParams` 只覆盖已注册时序策略，返回名称、类型、默认值、上下界；无稳定 ID／版本／数据要求，因子策略靠预检返回。 |
-| §4.3-1 UI 表单与 Agent 读同一份定义 | 部分 | 实盘参数编辑（WP3）与 MCP `set_job_params` 共用策略声明校验；回测新建页仍是 YAML 编辑器，不由参数定义生成表单。 |
-| §4.3-2 校验→提交→查询，任务 ID、重试去重、结构化结果 | 已落地（WP6、WP9） | `backtest_preflight`、`submit_backtest`、`get_task`、`get_backtest_summary/orders`、`search_backtest_logs`、`compare_backtests`、`cancel_task`；同键同参返回原任务，异参冲突；MCP 为协议适配层（`web/mcp/`）。 |
-| §4.3-3 实盘独立只读能力，来源与权限分离 | 已落地（WP7） | 默认关闭、默认 `read`，全局与用户级取较低者；写操作经 `RemoteCommandService`，来源 `mcp` 进审计；dev 与 live 的 MCP 入口和鉴权各自独立。 |
-| §3 部件注册表元数据（`PartRegistry.to_json`） | 部分 | 同 §4.3-1；banbot 策略是整体注册，没有部件级（信号、资金管理、止损）目录。 |
-| §1.1 MultiFactor 评分与组合、子系统贡献口径（proposal D1 引用） | 部分（WP5） | 因子时间线、目标权重、`/dash/factor` 目标与实际对照已有；Hub 当前目标和配对状态缺失。子策略贡献的账本口径未在 UI 标注。 |
-| §4.4 数据模型、市场假设、生产系统形态 | 不适用（已遵循） | 未引入固定 OHLCV、全局标的或隐式复权；未引入桌面工具。 |
-| §4.4 自动化信任边界（Hub 动态导入） | 不适用（已遵循） | MCP 无任意代码执行；`save_strategy_source`、`build` 需 `--mcp-write` 且有路径约束。 |
+| §2.1 任务终止与成功分开状态和文案 | 已落地 | `web/dev/bt_ext.go`、`service_cancel.go` 区分回测／优化取消和成功，取消报告不可读。下载和导入的统一取消仍缺。 |
+| §4.1-1 运行配置复用、「复制为新回测」、突出差异 | 已落地 | `web/ui/src/routes/(dev)/backtest/item/+page.svelte` 可用历史配置新建，`new/+page.svelte` 做 YAML 文本差异，对比页展示输入差异。 |
+| §4.1-2 成交定位 K 线并展示标签、时间、价格、数量 | 已落地 | `web/ui/src/routes/(dev)/backtest/item/+page.svelte` 绘制入出场，`web/ui/src/lib/order/OrderLifecycle.svelte` 展示有证据的事件和成交时间、价格、数量并定位 K 线。 |
+| §4.1-2 资产图、订单、日志共享时间选区 | 部分 | `web/ui/src/routes/(dev)/backtest/item/+page.svelte` 共享权益、回撤、订单与图表选区，日志仍独立分页。 |
+| §4.1-2 信号标记与成交标记分层 | 已落地 | `opt/backtest_signals.go` 可选记录普通时序回测信号和模拟成交，`web/ui/src/lib/backtest/SignalLayers.svelte` 分层开关。混合、因子与优化试验未采集。 |
+| §4.1-2 基准与计算口径随运行配置保存 | 部分 | `web/dev/research_report.go` 按已完成任务读取现有行情计算持有基准，`web/dev/bt_ext.go` 提供费用和输入指纹。基准选择及完整指标口径未固化到运行产物。 |
+| §4.1-3 数据页到回测配置的入口 | 已落地 | `web/ui/src/routes/(dev)/data/item/+page.svelte` 带品种、周期和窗口建草稿，后端在 `web/dev/research_draft.go`。 |
+| §4.1-3 提交前展示覆盖区间、缺口、时区、扩展列 | 部分 | `web/dev/research_coverage.go` 与新建页展示显式时序覆盖、缺口与有效配置。动态／因子覆盖、扩展列与时区的集中呈现仍缺，schema 可经 `web/dev/mcp_tools.go` 单查。 |
+| §4.1-3 任务详情分阶段进度、记录数、失败原因 | 部分 | `web/dev/download_task.go` 与 `web/ui/src/routes/(dev)/data/download/+page.svelte` 展示任务状态、进度和错误，统一阶段、记录数和取消状态待补。 |
+| §4.1-3 图与导出共用 `Values` 字段类型及 NULL，任意字段可叠加 | 部分 | `web/ui/src/lib/series/SeriesViewer.svelte`、`web/dev/mcp_tools.go` 保留自定义字段、类型与 NULL。回测 K 线任意列叠加待补。 |
+| §4.2-1 首屏独立状态项（行情、连接、同步），四态 | 已落地 | `web/live/status_api.go` 与 `web/ui/src/routes/dash/board/+page.svelte` 有四项四态和时间。 |
+| §4.2-1 策略最近一次执行与下一次调度 | 已落地 | `web/live/strategy_status.go` 与 `web/ui/src/routes/dash/board/+page.svelte` 显示最近 K 线、停滞和连续交易市场的下根估算。交易时段日历待补。 |
+| §4.2-1 故障直接跳到该节点日志 | 已落地 | `web/ui/src/routes/dash/board/+page.svelte` 跳当前节点的日志主题，`web/ui/src/routes/dash/log/+page.svelte` 应用过滤并可下钻执行页。 |
+| §4.2-2 用策略、标的、时间窗串起任务→订单→K 线→日志 | 部分 | `web/ui/src/routes/dash/order/+page.svelte` 支持订单 ID 深链，`web/ui/src/lib/order/OrderLifecycle.svelte` 能定位 K 线。任务到订单及日志、时序仍缺连贯的 URL 上下文。 |
+| §4.2-2 事件链区分信号、提交、确认、部分／全部成交 | 部分 | `execution/order_lifecycle.go` 提供受理、提交、确认和部分／全部成交，普通时序回测信号见 `biz/backtest_signals.go`。实盘独立信号及部分原始时间未持久化。 |
+| §4.2-3 状态、操作按钮、最近操作结果相邻 | 部分 | `web/ui/src/routes/dash/strat_job/+page.svelte` 并列状态与暂停／恢复，历史操作结果在 `web/ui/src/routes/dash/audit/+page.svelte`。 |
+| §4.2-3 区分暂停新开仓、停止任务、数据连接故障 | 部分 | `biz/remote_command_job.go` 任务暂停限制新入场，`web/live/status_api.go` 独立报告连接故障，`web/live/lifecycle.go` 观测进程停机。独立的停止任务动作未落地。 |
+| §4.2-3 交易所差异经 banexg | 已落地 | `web/live/status_api.go` 使用统一接口和账本，缺失风控字段留空。全仓交易所分支审查待核实。 |
+| §4.3-1 只读策略目录与参数描述接口 | 已落地 | `factor/runner/definition_metadata.go` 提供因子稳定 ID、声明版本、类型和数据要求，`web/dev/service_preflight.go`、`mcp_tools.go` 接入目录和参数查询。旧注册的未声明元数据可能缺失。 |
+| §4.3-1 UI 表单与 Agent 读同一份定义 | 部分 | `web/ui/src/lib/backtest/FactorParameters.svelte` 与 `web/dev/mcp_tools.go` 共用因子声明，实盘任务复用 `biz/remote_command_job.go`。时序回测的新建参数仍以 YAML 为主。 |
+| §4.3-2 校验→提交→查询，任务 ID、重试去重、结构化结果 | 已落地 | `web/dev/service_submit.go`、`mcp_tools.go`、`mcp_research_tasks.go` 共用预检、提交、查询和幂等，返回任务 ID 与结构化错误。 |
+| §4.3-3 实盘独立只读能力，来源与权限分离 | 已落地 | `web/live/mcp_tools.go`、`mcp_writes.go` 提供独立鉴权和分级读写，`biz/remote_audit.go` 记录来源。 |
+| §3 部件注册表元数据（`PartRegistry.to_json`） | 部分 | `factor/runner/definition_metadata.go` 与 `web/dev/service_preflight.go` 提供策略级注册元数据，部件级目录待补。 |
+| §1.1 MultiFactor 评分与组合、子系统贡献口径（proposal D1 引用） | 部分 | `web/live/factor_api.go`、`factor/runner/live_dashboard.go` 和 `web/ui/src/routes/dash/factor/+page.svelte` 展示 Hub 已接受目标、虚拟持仓和配对，子策略贡献账本口径未单列。 |
+| §4.4 数据模型、市场假设、生产系统形态 | 未落地 | 固定 OHLCV 与桌面工具按方案 §1 排除，运行数据采用 `orm/series.go` 的 `DataSeries.Values`。 |
+| §4.4 自动化信任边界（Hub 动态导入） | 未落地 | Hub 动态导入按 §4.4 排除。`web/dev/agent_api.go`、`mcp_tools.go` 的源码保存和构建受 `--mcp-write` 及路径校验。 |
 
 ### 5.2 本调研文档待补充
 
@@ -277,16 +276,15 @@ B 由父级分配额度、子系统自主交易，C 由子系统直接共享父�
 
 | 功能 | 价值 | 是否涉及核心改动 |
 | --- | --- | --- |
-| 实盘跨页导航：任务→订单→K 线→日志，URL 带策略、标的、时间窗；状态条链接带筛选 | 高。排障路径最短，WP4 已留缺口 | 否。前端与只读查询参数 |
-| 回测提交前的数据覆盖检查：填充 `data_checked`，按标的列出覆盖区间与缺口；数据页加「以此新建回测」 | 高。避免跑完才发现缺数据 | 否。`web/dev` 预检复用 `ListSeriesRangeSummaries` 与缺口查询 |
-| 订单生命周期事件链（信号、提交、确认、部分／全部成交），并替换周期性刷新提示 | 高。区分策略问题与撮合问题 | 是。需 `biz` 订单管理器与 `execution` 输出逐笔事件 |
-| 回测信号与成交分层标记 | 中高。解释延迟、拒单和未成交信号 | 是。回测引擎需落盘信号记录 |
-| 策略目录补全：因子策略参数、稳定 ID、版本、数据要求；回测新建页按定义生成表单 | 中高。UI 与 Agent 真正同源 | 部分。时序策略只动 `web/dev`；因子侧需 `factor` 包暴露参数声明 |
-| 回测详情共享时间选区（资产图、订单、日志联动） | 中 | 否。前端为主，日志接口加时间过滤 |
-| 状态条增加策略项：各任务最近处理的 K 线时间与预期下一根 | 中。防止行情在线掩盖策略停滞 | 小。只读导出 `lastBarMS` 聚合 |
-| 数据下载／导入任务详情：阶段、记录数、失败原因、已取消状态 | 中。补齐 §2.1 的教训 | 小。`web/dev` 任务模型；写后读须遵循 QuestDB WAL 可见性等待 |
-| 基准与指标口径随运行配置保存，对比页显示口径差异 | 中 | 部分。报告生成处需写入基准与口径字段 |
+| 串联任务→订单→K 线→日志与扩展时序，保留策略、标的和窗口 | 高。`dash/board` 已带日志主题，`web/ui/src/lib/order/OrderLifecycle.svelte` 已能定位详情内 K 线 | 否，前端与只读查询参数 |
+| 预检扩大到动态、因子覆盖和扩展列 | 高。`web/dev/research_coverage.go` 已支持显式时序，数据详情可新建回测 | 部分，取决于动态品种和因子数据身份 |
+| 补实盘独立信号及原始确认、改单与分拆时间 | 高。`execution/order_lifecycle.go` 已提供可读账本证据，变更提示已接入 `web/live/events_ws.go` | 是 |
+| 扩展信号观测到混合、因子或优化试验 | 中高。普通时序回测已由 `opt/backtest_signals.go` 分层采集 | 是 |
+| 时序回测的声明驱动表单与策略目录完整度 | 中高。因子表单已在 `web/ui/src/lib/backtest/FactorParameters.svelte` 落地 | 部分，需要时序元数据时涉及核心 |
+| 日志共享权益与订单选区 | 中。`web/ui/src/routes/(dev)/backtest/item/+page.svelte` 已联动权益、回撤、订单和 K 线 | 否 |
+| 策略进度支持交易时段日历 | 中。`web/live/strategy_status.go` 已显示连续交易市场最近与预计下一根 K 线 | 部分，需要交易日历来源 |
+| 数据下载／导入补阶段、记录数和取消态 | 中。`web/dev/download_task.go` 已提供详情、进度与失败原因 | 部分，涉及任务状态与采集 |
+| 固化基准选择与指标口径 | 中。`web/dev/research_report.go` 已提供按窗口计算的持有基准 | 部分，涉及报告产物 |
 | 字段级配置差异（替代首尾行文本对比） | 低到中 | 否。前端解析 YAML 后比较 |
 | 最近一次操作结果显示在操作按钮旁 | 低到中 | 否。复用审计查询 |
-| Hub 当前目标与统计套利配对状态的只读输出（WP5 遗留） | 中。因子实盘视图才完整 | 是。因子实盘启动入口需输出只读状态 |
 | 回测详情 K 线叠加任意 `Values` 字段 | 中。发挥任意时序能力 | 否。前端复用 `query_series`，保持类型与 NULL |

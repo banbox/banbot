@@ -3,63 +3,72 @@
 > 依据：`current-state.md`、`ref-lean.md`、`ref-nautilus.md`、`ref-vectorbt.md`、`ref-hikyuu.md`，以及 `doc/project/README.md`、`08_entry_opt_web_rpc.md`、`web/ui/src`、`web/dev`、`web/live`、`biz/remote_command.go` 的现状。
 > 本文是方案，不是实现记录。标注「实现前核实」的条目是写作时没有在源码里确认的假设。
 
-> **状态更新**：第 0 节与文中「状态」「实际实现/偏离」小注是对照 `result-wp1.md`..`result-wp9.md` 并抽查源码后补记的实施情况；其余为原方案文字，未删改。
+> **状态更新**：第 0、7 节按本地 `main`（`4b2e533`）核对。第 1–6 节保留原方案及当时的状态小注。
 
 ## 0. 实施状态总览
 
-口径：**已完成**=方案功能已落地且有自动化测试；**部分完成**=主体落地但方案内有功能缺口；**偏离方案**=实现方式或范围与方案不同；**未完成**=未落地。
-共同前提（适用于所有条目）：全部改动仍是工作区未提交状态；验证以单元测试、本地模拟 API 和 Chrome 模拟为主，**没有任何一项连接过真实交易账户、真实模型供应商，也没有用真实行情库跑完一次 Web 优化**；前端未做真实后端下的人工点测；`core/data.go` 的 `Version`(v0.8.8)、`UIVersion`(v0.8.7) 未改，未打 tag。
+「已完成」指已交付的实现范围。「部分完成」表示原目标仍有缺口。环境验收和发版单独记账。
 
 ### 0.1 按改进点
 
-| # | 状态 | 依据 |
+| # | 状态 | 当前实现与边界 |
 | --- | --- | --- |
-| A1 回测取消与重跑 | 已完成 | `web/dev/bt_ext.go` 的 `cancel_backtest`、`rerun_backtest`、`backtest_snapshot`；取消状态独立，报告接口跳过（WP1、WP9） |
-| A2 指标并排对比 | 已完成 | `GET /api/dev/compare_metrics` 与 `(dev)/backtest/compare`；统一因子报告缺同口径指标时留空（WP1） |
-| A3 参数网格 | 已完成（范围收窄） | `run_backtest_grid` 上限 64、同事务登记、按批次折叠；只支持 `run_policy[].params` 的时序数值参数（WP1） |
-| A4 优化页 | 已完成（验收未实测） | `web/dev/optimize*.go`、`opt/web_trials.go`、`(dev)/optimize`，菜单已开放；只支持时序策略；「试验行数与 CLI 一致」未在真实库上核对（WP2） |
-| B1 修复 `/forceenter` | 已完成 | `POST /api/bot/force_enter` → `RemoteActionForceEnter` → `StratJob.OpenOrder`；前端已无旧路径调用（WP3） |
-| B2 任务参数与启停 | 已完成 | `set_job_params`（经 `OnPostApi`，仅声明的数值参数，需策略回调确认）、`set_job_enabled`（只控制新入场）（WP3） |
-| B3 配置在线修改 | 部分完成／偏离方案 | 只实现账户入场暂停与恢复（新增动作 `set_entry_pause`）；YAML 白名单键在线修改未实现，配置页仍是脱敏只读（WP3） |
-| B4 操作审计页 | 已完成 | `biz/remote_audit.go` 写 `logs/remote-audit-<hash>.jsonl`，`GET /api/bot/remote_audit`，`/dash/audit`（WP3） |
-| C1 实时推送 | 部分完成 | `web/live/events_ws.go` 鉴权 WebSocket、五个主题；推送是周期性刷新提示（订单与执行 2 秒、余额与任务 6 秒），未接逐笔交易事件；订单、任务、日志页已接入（WP4、WP9） |
-| C2 状态条 | 部分完成 | `dash/board` 四项状态已有；点击只跳 `/dash/log` 或 `/dash/exec`，没有预设筛选（WP4） |
-| C3 execution / Hub 状态页 | 部分完成 | `exec_status`、`/dash/exec`、`execution/dashboard_status.go`；Hub 下缺 sender PID、带时间的对账结果、熔断历史；交易所订单、流水、下载页未改成「不持有凭据」说明（WP4） |
-| C4 风控面板 | 已完成 | `risk_summary`、`/dash/risk`，缺失字段返回空（WP4） |
-| D1 因子策略视图 | 部分完成 | 报告再平衡时间线、`factor_state`、`/dash/factor` 已有；Hub 当前目标与统计套利配对状态拿不到，显示不可用（WP5） |
-| E1 MCP dev 工具 | 已完成（传输偏离） | 方案 3.2 的 25 个工具全部注册（抽查 `web/dev/mcp_*.go`、`agent_api.go`）；HTTP 走独立 `net/http` 端口 `127.0.0.1:8001`，不是挂在开发 Web 上（WP6、WP9） |
-| E2 MCP live 受控工具 | 已完成（传输偏离） | 10 读 6 写、三级权限、预览加确认、必填幂等键；无会话 JSON 响应，无 SSE（WP7） |
-| E3 Agent 面板与 skills | 已完成（一项未做） | `web/agent/`、`src/lib/agent/`、`kb/skills/` 三篇；第 6 节提出的「订单与余额数据外发显式开关」抽查未见实现（WP8） |
+| A1 回测取消与重跑 | 已完成 | `web/dev/bt_ext.go`、`service_cancel.go` 提供取消、配置快照与复跑。已取消任务不读报告。 |
+| A2 指标并排对比 | 已完成 | `web/dev/bt_ext.go` 与 `web/ui/src/routes/(dev)/backtest/compare/+page.svelte` 展示输入差异、指标和持有基准，旧快照缺字段时有提示。跨引擎同口径曲线仍受产物限制。 |
+| A3 参数网格 | 已完成（范围收窄） | `web/dev/bt_ext.go` 的 `run_backtest_grid` 最多 64 组，同事务登记，限时序策略的数值参数。 |
+| A4 优化页 | 已完成（真实行情验收待核实） | `web/dev/optimize.go`、`opt/web_trials.go` 和 `web/ui/src/routes/(dev)/optimize/+page.svelte` 提供时序试验、热力图和报告入口。[WP19](result-wp19-qa.md) 用合成行情跑通 2×2 网格。 |
+| B1 手工入场 | 已完成 | `web/live/ops_api.go` 的 `force_enter` 经 `biz/remote_command_enter.go` 调用 `StratJob.OpenOrder`。 |
+| B2 任务参数与启停 | 已完成（范围收窄） | `biz/remote_command_job.go` 经 `OnPostApi` 应用声明的数值参数，任务暂停只控制新入场。 |
+| B3 配置白名单 | 部分完成 | `biz/remote_command_enter.go` 的入场开关即时生效。 `web/live/config_edit.go` 保存展示时区与通知语言的重启覆盖文件。 |
+| B4 操作审计 | 已完成 | `biz/remote_audit.go` 有界异步追加 JSONL，`web/ui/src/routes/dash/audit/+page.svelte` 按账户查询并显示队列满丢弃数。 |
+| C1 实时推送 | 已完成（通知语义） | `biz/dashboard_events.go`、`web/live/events_ws.go` 按账户推送订单与余额变更提示，保留周期兜底，重连或跳号后重读 HTTP 快照。 |
+| C2 状态条 | 已完成 | `web/live/status_api.go`、`strategy_status.go` 与 `web/ui/src/routes/dash/board/+page.svelte` 展示四项健康状态、策略进度及带主题的日志入口。 |
+| C3 execution / Hub | 部分完成 | `execution/dashboard_status.go`、`biz/hub_account_reader.go`、`web/live/status_api.go` 提供 sender PID、带时间的对账、最近熔断及有权限的账户账本。熔断长历史与细粒度对账差异仍缺。 |
+| C4 风控 | 已完成 | `web/live/status_api.go` 与 `web/ui/src/routes/dash/risk/+page.svelte` 读取账本与风险快照，缺证据的指标留空。 |
+| D1 因子视图 | 已完成（只读） | `web/dev/unified_backtest_report.go` 的再平衡时间线，`web/live/factor_api.go` 与 `web/ui/src/routes/dash/factor/+page.svelte` 的已接受目标、虚拟持仓及配对／篮子状态。 |
+| E1 MCP dev | 已完成（传输偏离） | `web/dev/agent_api.go`、`mcp_tools.go`、`mcp_research_tasks.go` 提供研究工具，并接入因子参数、信号和确定性比对。HTTP 默认独立监听 `127.0.0.1:8001`，另有 stdio。 |
+| E2 MCP live | 已完成（传输偏离） | `web/live/mcp_tools.go`、`mcp_writes.go`、`web/mcp/stateless.go` 提供默认关闭的无会话 JSON 工具，有分级、预览确认和幂等；SSE 与事件订阅未落地。 |
+| E3 浏览器助手与 skills | 已完成 | `web/agent/http.go` 按模型配置控制交易工具结果外发，默认关闭。抽屉在 `web/ui/src/lib/agent/`，研究、优化、实盘说明在 `kb/skills/`。 |
 
 ### 0.2 按工作包
 
-| 工作包 | 状态 | 依据 |
+| 工作包 | 状态 | 落地与验收边界 |
 | --- | --- | --- |
-| WP1 | 已完成 | `result-wp1.md`；路由与测试文件存在 |
-| WP2 | 已完成（验收未实测，有偏离） | `result-wp2.md`；改了 `opt/hyper_opt.go`、`opt/common.go`（方案要求不改优化行为，汇报称保留原日志与明细）；优化调度独立启动 |
-| WP3 | 部分完成 | `result-wp3.md`；B3 的 YAML 键修改未做，其余完成 |
-| WP4 | 部分完成 | `result-wp4.md`；见 C1 到 C3 的缺口 |
-| WP5 | 部分完成 | `result-wp5.md`；Hub 目标与配对状态缺 |
-| WP6 | 已完成（传输偏离） | `result-wp6.md`；第二批工具由 WP9 补齐 |
-| WP7 | 已完成（传输偏离） | `result-wp7.md`；`web/mcp/stateless.go` |
-| WP8 | 已完成 | `result-wp8.md`；下载任务没有详情页可跳转 |
-| WP9（方案 5.3 的第二批收尾项，原方案未编号） | 已完成 | `result-wp9.md`；补注册 4 个 MCP 工具、统一取消、三页接入事件、修掉 14 条前端类型错误 |
-| 集成（5.3） | 未完成 | 未提交、未统一菜单顺序、未打包前端、未改版本号、未打 tag |
+| WP1 回测任务 | 已完成 | `web/dev/bt_ext.go`、`service_submit.go`。取消、复跑、输入对比、数值网格。 |
+| WP2 优化工作台 | 已完成（范围限定） | `web/dev/optimize.go`、`opt/hyper_opt.go`、`opt/web_trials.go`。Web worker 复用 CLI 入口并增加试验产物，真实行情库的 CLI 行数对照待核实。 |
+| WP3 实盘写操作 | 已完成（配置由 WP18 补充） | `web/live/biz.go`、`biz/remote_command_{enter,job}.go`、`biz/remote_audit.go`。 |
+| WP4 实时状态与风控 | 已完成（后续包补齐） | `web/live/events_ws.go`、`status_api.go`，后续的 Hub、推送和筛选见 WP13–WP16。 |
+| WP5 因子视图 | 已完成（核心功能补齐） | `web/dev/unified_backtest_report.go`、`web/live/factor_api.go`，Hub 和配对见 core-factor-hub。 |
+| WP6 dev MCP | 已完成（传输偏离） | `web/dev/agent_api.go`、`mcp_tools.go`、`web/mcp/registry.go`。 |
+| WP7 live MCP | 已完成（传输偏离） | `web/live/mcp_tools.go`、`mcp_writes.go`、`web/mcp/stateless.go`。 |
+| WP8 浏览器助手 | 已完成 | `web/agent/`、`web/ui/src/lib/agent/`，下载详情和外发开关由 WP15 补齐。 |
+| WP9 接线收尾 | 已完成 | `web/dev/mcp_research_tasks.go`、`service_cancel.go`、`web/ui/src/lib/dash/events.ts`。 |
+| WP10 集成与发版 | 部分完成 | 已合入 `main`（WP19 导航提交 `4c1ec18`，核心集成见 §0.3）。前端生产构建通过。`core/data.go` 仍为 `Version=v0.8.8`、`UIVersion=v0.8.7`，本地最新合入标签 `v0.8.8` 未覆盖这些提交，发布包与新标签待办。[集成记录](result-integrate.md) |
+| WP11 真实环境验收 | 部分完成 | 本地 MCP 冒烟及实际 Go 后端浏览器点测已有证据。真实交易账户、远端 Hub、外部模型工具循环和真实行情优化仍待核实。[WP15](result-wp15-uiagent.md)、[WP19](result-wp19-qa.md) |
+| WP12 鉴权加固 | 已完成 | `web/live/market_auth.go`、`auth.go`、`events_ws.go` 和 `web/dev/main.go`。图表与 CSV 默认鉴权，支持 bcrypt、JWT 到期断开、非回环开发端要求密码。旧写路由角色分级由 `enforce_legacy_write_roles` 显式开启。 |
+| WP13 Hub 与因子只读状态 | 已完成（核心功能补齐） | `execution/dashboard_status.go`、`biz/hub_account_reader.go`、`web/live/factor_api.go` 提供 sender、最近对账与熔断、因子目标及余额读取器模式的账本。配对由 core-factor-hub 交付。 |
+| WP14 逐笔通知与平仓重试 | 已完成 | `biz/dashboard_events.go`、`web/live/events_ws.go`；`biz/remote_command_closeall_test.go` 覆盖执行前失败可重试与执行后部分失败同键重放。跨进程重放仍缺。 |
+| WP15 UI 与 Agent 收尾 | 已完成 | `web/agent/http.go`、`web/dev/download_task.go`、`web/ui/src/routes/dash/log/+page.svelte`、`scripts/mcp-smoke/` 覆盖外发开关、下载详情、日志主题筛选和冒烟。Hub 凭据说明及 stdio 宿主提示见 [WP15](result-wp15-uiagent.md)。 |
+| WP16 订单与平仓预览 | 已完成 | `web/live/order_api.go`、`web/ui/src/lib/order/OrderLifecycle.svelte`、`web/ui/src/routes/dash/order/+page.svelte` 提供只读影响预览、私有数据说明和已知事件的 K 线定位。账本与回测事件由 core-orders 补充。 |
+| WP17 研究体验 | 已完成 | `web/dev/research_{coverage,report,draft}.go` 提供覆盖与缺口、运行信息、持有基准、资产和 K 线联动所需数据、试验和数据页回测入口。输入指纹未包含行情内容版本，历史试验逐笔订单缺失。 |
+| WP18 配置白名单 | 部分完成 | `web/live/config_edit.go` 支持管理员预览、版本校验、确认保存两个重启生效键，审计随覆盖文件保存。原启动 YAML 回写、热重载、自动重启及统一展示仍缺。 |
+| WP19 集成与前端点测 | 已完成（本地） | `web/ui/scripts/navigation.test.mjs`、`web/dev/main_test.go` 覆盖导航和 Basic Auth 等修复。生产构建连实际 Go Web、本地 TimescaleDB 和模拟账户，点测开发端与实盘桌面和窄屏。[WP19](result-wp19-qa.md) |
+| WP20 Go 与项目文档复核 | 已完成本地复核 | `web/dev/agent_api.go`、`web/live/mcp_writes.go`、`biz/dashboard_events.go` 可核对路径、主体及无订阅热路径收尾。独立合并评审待核实。[WP20](result-wp20-review.md) |
 
-### 0.3 WP12–WP18 实施状态
+### 0.3 六个核心功能与集成门禁
 
-下表补充同一工作区的后续验收记录。第 0.1、0.2 节保留 WP1–WP9 的阶段口径。相关包的具体测试与限制见各自报告及 [WP20 偏差复核](result-wp20-review.md)。
-
-| 工作包 | 状态 | 当前实现与剩余边界 |
+| 功能 | 状态 | 落地与边界 |
 | --- | --- | --- |
-| WP12 鉴权加固 | 已完成，兼容默认值 | 图表和 CSV 默认鉴权，WebSocket 按 JWT 到期断开，支持 bcrypt，非回环开发 Web 要求密码。旧写路由分级默认关闭，可按部署启用。见 [WP12](result-wp12-auth.md)。 |
-| WP13 Hub 与因子只读状态 | 部分完成 | Hub 导出 sender PID、最近成功对账、最近一次熔断及带订单桥机器人的因子目标。更长历史、余额读取器模式的完整状态和统计套利配对仍缺。见 [WP13](result-wp13-hubstate.md)。 |
-| WP14 逐笔事件与平仓重试 | 已完成，保留周期兜底 | 订单和余额通知按账户分发，跳号或重连重新读取 HTTP 快照。平仓执行边界后的同键重试回放原结果。事件历史与命令幂等跨进程仍有限。见 [WP14](result-wp14-events.md)。 |
-| WP15 UI 与 Agent 收尾 | 已完成 | 交易数据外发配置、Hub 凭据提示、状态筛选跳转、下载详情、stdio 宿主提示和本地 MCP 冒烟均落地。见 [WP15](result-wp15-uiagent.md)。 |
-| WP16 订单生命周期与平仓预览 | 已完成，受现有订单字段限制 | 有记录的事件可定位 K 线，平仓有只读影响预览，Hub 私有订单和持仓显示凭据说明。独立信号、委托确认和逐笔成交证据仍有限。见 [WP16](result-wp16-order.md)。 |
-| WP17 研究体验 | 已完成，真实库全流程待验收 | 覆盖预检、持有基准、运行信息、资产及 K 线联动、试验和数据回测草稿入口已落地。因子寻优、历史完整输入身份和试验逐笔订单仍在范围外。见 [WP17](result-wp17-research.md)。 |
-| WP18 配置白名单 | 部分完成，有偏离 | 管理员可预览并保存展示时区和通知语言的重启覆盖。入场暂停即时生效。现有启动源文件、热重载和自动重启保持原流程，配置审计写入覆盖文件。见 [WP18](result-wp18-config.md)。 |
-| WP10、WP11 | 未完成 | 发布动作与真实环境验收分别跟踪。第 7 节原拟 WP16 的配置工作由 WP18 承接，因子优化仍未排入实际交付。 |
+| core-signals | 已完成 | `biz/backtest_signals.go`、`opt/backtest_signals.go` 通过 `bt_record_signals` 可选落盘 `signals.jsonl`，普通时序回测默认关闭。 `web/dev/backtest_signals.go`、`mcp_tools.go` 和 `web/ui/src/lib/backtest/SignalLayers.svelte` 提供分页及信号／模拟成交分层。 |
+| core-factor-params | 已完成 | `factor/runner/definition_metadata.go`、`web/dev/service_preflight.go`、`mcp_tools.go` 与 `web/ui/src/lib/backtest/FactorParameters.svelte` 共用因子声明，支持稳定 ID 和类型化草稿。因子寻优和非数值网格仍缺。 |
+| core-factor-hub | 已完成 | `biz/hub_account_reader.go`、`factor/runner/live_dashboard.go`、`web/live/{factor_api,strategy_status}.go` 支持余额读取器、已接受目标、固定／滚动配对和篮子、策略最近 K 线和连续市场下根估算。旧 Hub 与缺日历场景有降级。 |
+| core-orders | 已完成（现有证据） | `execution/order_lifecycle.go` 读取实盘持久账本，`biz/backtest_lifecycle.go` 可选生成 `order-lifecycle.jsonl`，`web/ui/src/lib/order/OrderLifecycle.svelte` 与 `web/base/order_excursion.go` 提供事件定位和诊断。交易所原始确认／撤单时间、改单、完整分拆链仍有缺口。 |
+| core-shutdown | 已完成（只读观测） | `internal/lifecycle/journal.go`、`execution/lifecycle.go`、`web/live/lifecycle.go` 与 `web/ui/src/lib/dash/Lifecycle.svelte` 提供当次及上次的启动、停机、恢复和异常记录。停机撤单、订单终态回查与仓位核实明确标为「未执行」。 |
+| core-determinism | 已完成 | `opt/repro/` 定义 v1 产物投影。 `entry/backtest_compare.go` 提供 CLI，`web/dev/bt_determinism.go`、`mcp_research_tasks.go` 和回测对比页返回首个差异及两侧值。比较既有产物，六标的夹具原有末位差异仍可出现。 |
+
+- **集成验证**。六功能及门禁脚本已合入 `main`。记录中的 `go build ./...`、`go vet ./...`、指定 Go 套件、前端构建与检查通过。Svelte 0 错误、14 警告，Node 常规 59 项和时区 5 项通过。[集成记录](result-integrate.md#验证与依赖)
+- **性能验收**。单功能按各自报告的 5% 口径复核。以 `d3fda2b` 对 `a436e05` 的 7 组空闲终测按 10% 集成口径达标。信号单开时序回放峰值 RSS 为 +6.95%，是唯一越过脚本 5% 的指标。无订阅实盘 ns/bar 为 +4.91%，候选相对 MAD 为 8.05%。前一轮可比中位数均在 5% 内，455 项核心产物逐字节一致、104 项采集检查通过，脚本仍报 `unstable`。[集成复测与终测](result-integrate.md#性能复测)、[`scripts/perf/compare.py`](../../scripts/perf/compare.py)
+- **历史基线**。早期基线报告记录同步审计约 2.746 ms/op。当前 `biz/remote_audit.go` 使用有界队列，集成报告的成功入队路径中位数为 167.7 ns/op、3 allocs/op，队列满有丢弃计数，强杀仍可能丢失未同步记录。[历史测量](perf-baseline-report.md)、[集成审计](result-integrate.md#远程命令审计)
 
 ## 1. 目标与原则
 
@@ -396,60 +405,22 @@ api_server:
 
 ## 7. 剩余工作与建议
 
-### 7.1 未完成项与已知限制
+本地后端点测、菜单与构建、鉴权、逐笔变更提示、平仓同键重放、外发开关、下载详情、研究预检与联动，以及六个核心功能的已交付范围见 §0。以下按上线风险和使用价值排序。核心指 `web/`、`kb/`、文档和工具脚本之外的运行包。S 为局部改动或短时复测，M 为跨层改动或多环境验收，L 为涉及交易行为或多引擎的工作。
 
-按价值排序。「改核心」指是否要动 `web/`、`kb/`、文档以外的包：**不需要**=只动 Web 层与前端；**增量**=在 `biz`、`execution`、`live`、`opt`、Hub RPC 等处新增只读导出或钩子，不改现有交易行为。
+### 仍值得做
 
-| 优先级 | 事项 | 来源 | 改核心 |
-| --- | --- | --- | --- |
-| P0 | 真实环境验收：测试网或小额账户上走一遍 `force_enter`、平仓、任务启停、事件推送、实盘 MCP 写工具的预览与确认；真实行情库跑完一次 Web 优化并核对试验行数；真实模型供应商下的工具循环 | WP2、3、4、5、7、8、9 的「未验证」 | 不需要 |
-| P0 | 前端人工点测：各包只做过模拟 API、Chrome 模拟或 HTTP 200 冒烟，没有接真实后端逐页点过 | WP2、4、5、8、9 | 不需要 |
-| P0 | 集成发版：提交工作区改动、统一菜单顺序、编译打包前端、更新 `Version` 与 `UIVersion`、打 tag；确认 `project.inlang/.gitignore` 的自动改动 | 5.3 集成行、WP5 | 不需要 |
-| P1 | 原有实盘写路由补角色校验：只有 WP3 新增的四条要求 `admin`，`exit_order`、`close_exg_pos`、`delay_entry` 等抽查未见校验 | 3.3「实现前核实」 | 不需要 |
-| P1 | Hub 状态补齐：远端 sender PID、带时间的对账结果、熔断历史 | WP4 | 增量（Hub RPC 加只读字段） |
-| P1 | 因子实盘状态：Hub 当前目标、统计套利配对状态 | WP5 | 增量（因子实盘入口输出只读状态或事件） |
-| P1 | 推送接入逐笔交易事件，替代 2 秒与 6 秒的周期提示 | WP4 | 增量（订单管理器或 execution 加事件钩子） |
-| P1 | 平仓部分失败后的重试语义：现在由远程命令服务的幂等结果规则决定，没有明确定义和测试 | WP7 | 增量（`biz/remote_command.go`） |
-| P1 | Agent 数据外发显式开关（是否把订单与余额发给外部模型） | 第 6 节 | 不需要 |
-| P2 | B3 的 YAML 白名单键在线修改：先逐键核实热生效，核实不了就维持现状 | WP3 | 增量（视键而定，可能涉及配置重载） |
-| P2 | Hub 机器人下交易所订单、流水、下载页改为「不持有凭据」说明；状态条链接带预设筛选 | WP4 | 不需要 |
-| P2 | 优化工作台、网格、`get_strategy_params` 支持因子策略与非数值参数 | WP1、2、6 | 增量（`opt`、策略参数定义） |
-| P2 | 实盘 MCP 的 SSE 或会话：当前无会话 JSON 对工具调用够用，有长任务或进度通知需求再做。stdio 按方案本来就不提供 | WP7 | 不需要 |
-| P2 | 下载任务详情页；清理 15 条前端类型警告；旧报告缺快照时对比字段留空的提示 | WP1、8、9 | 不需要 |
-
-### 7.2 尚未覆盖但值得做的新点
-
-| 优先级 | 事项 | 理由 | 改核心 |
-| --- | --- | --- | --- |
-| P1 | 鉴权加固：`/api/kline`、`/api/ws/ohlcv`、CSV 上传加鉴权，登录密码哈希化 | 第 6 节已列为现状风险；开放实盘 MCP 写级别前应先做 | 不需要 |
-| P1 | MCP 与 Agent 的端到端冒烟脚本（起服务 → `tools/list` → 提交回测 → 轮询 → 取消），可进 CI | 现在只有单元级协议往返测试，偏离都出在传输层 | 不需要 |
-| P2 | 审计 JSONL 的轮转与保留期；只读 MCP 调用是否记审计 | 文件只追加，长期运行会增长；现在只有写操作留痕 | 增量（`biz/remote_audit.go`） |
-| P2 | stdio 模式的任务脱离宿主进程，或在工具返回里提示「进程退出任务即停」 | WP6 的已知限制，Agent 容易踩 | 不需要 |
-| P2 | 方案第 2 节「不纳入本轮」的六项（多账户仪表盘、多节点汇总、数据质量总览、告警渠道管理等） | 授权与任务底座已有，可重新排期 | 视项目而定 |
-
-### 7.3 建议的下一批工作包
-
-| 工作包 | 内容 | 依赖 | 改核心 |
-| --- | --- | --- | --- |
-| WP10 集成与发版 | 提交、菜单顺序、前端打包、版本号、tag、回写 `doc/project/README.md` | 无，先做 | 不需要 |
-| WP11 真实环境验收 | 7.1 的两条 P0 验收，按 4.1 到 4.5 的验收条目逐条记录结果，问题回流到对应包 | WP10 | 不需要 |
-| WP12 鉴权加固 | 原有写路由角色校验、无鉴权分组收口、密码哈希化 | 无 | 不需要 |
-| WP13 Hub 与因子只读状态 | Hub RPC 补 sender、对账、熔断字段；因子实盘输出目标与配对状态；`/dash/exec`、`/dash/factor` 接入 | 无 | 增量 |
-| WP14 逐笔事件推送 | 订单与余额变动事件钩子接到 `/api/bot/ws`，保留周期提示作兜底；顺带定义平仓部分失败的重试语义 | 无 | 增量 |
-| WP15 UI 与 Agent 收尾 | 数据外发开关、Hub 无凭据说明页、状态条筛选链接、下载任务详情、MCP 端到端冒烟脚本 | WP10 | 不需要 |
-| WP16 配置白名单与因子优化 | B3 的键核实与表单；优化与网格支持因子策略 | WP11 的结论 | 增量 |
-
-WP10、WP12、WP13、WP14 互不重叠，可并行；WP11 应在放开实盘 MCP `operate` 或 `trade` 级别之前完成。
-
-### 7.4 后续工作状态
-
-| 第 7.1–7.3 节事项 | 当前状态 |
-| --- | --- |
-| 真实环境验收、真实后端的人工点测、集成发版 | 继续保留。WP15 使用本地 TimescaleDB 完成 MCP 冒烟与任务取消。真实交易账户、真实模型供应商和完整 Web 优化未验收。 |
-| 角色、图表鉴权和登录凭据 | WP12 交付。旧写路由分级需显式启用，图表兼容开关也涵盖 CSV 上传。 |
-| Hub 状态、因子目标 | WP13 交付 sender PID、最近成功对账、最近一次熔断及有订单桥的因子目标。余额读取器机器人、配对状态与完整历史仍有缺口。 |
-| 逐笔交易提示及同键平仓重试 | WP14 交付。周期刷新与断线轮询继续作为兜底。历史回放需持久事件数据。 |
-| 助手数据外发、Hub 凭据说明、带筛选的状态跳转、下载详情、MCP 冒烟和 stdio 提示 | WP15 交付。外发设置是模型配置，Hub 私有订单和持仓页签由 WP16 补齐。 |
-| 订单生命周期、平仓预览、研究联动和旧快照提示 | WP16–WP17 交付。独立信号时间、逐笔成交、完整输入指纹和历史试验逐笔明细需要额外证据。 |
-| 配置白名单 | WP18 交付两个需重启的键。自动回写实际启动源、自动重启和统一审计页仍缺。 |
-| 因子优化与网格、非数值参数、审计轮转、实盘 MCP 会话/SSE、多账户及其它扩展 | 保持待排期。前端静态构建和类型告警见综合复核报告。 |
+| 顺序 | 剩余项 | 涉及核心 | 规模 | 依据 |
+| --- | --- | --- | --- | --- |
+| 1 | WP11 真实环境验收。逐项走通交易写操作、成交推送、远端 Hub 和恢复、MCP 预览确认、外部模型工具循环。用真实行情库核对 Web／CLI 优化、滚动窗口与采样器。 | 否，验收 | M | [WP19 未完成项](result-wp19-qa.md#未完成与边界)、[WP15](result-wp15-uiagent.md)、[core-orders](result-core-orders.md#未完成与风险) |
+| 2 | 在安静环境复核 5% 门禁的信号单开 RSS 与高 MAD 样本，补真实 Hub 和长时实盘资源验证。 | 否，复测 | M | `scripts/perf/compare.py`、[集成终测](result-integrate.md#空闲环境终测)、[core-factor-hub](result-core-factor-hub.md#未完成与风险) |
+| 3 | WP10 发版。核实发布包，更新版本与 UI 产物并打标签。WP20 的独立合并评审待核实。 | 是，仅版本常量 | S | `core/data.go`、`AGENTS.md`、本地标签 `v0.8.8`、[WP20](result-wp20-review.md) |
+| 4 | 实盘订单与停机证据补齐。明确并验证实际撤单、终态回查与仓位核实的停机行为，补可关联的实盘信号、原始确认与逐笔时间、改单和分拆链。 | 是 | L | `internal/lifecycle/journal.go`、`execution/order_lifecycle.go`、[core-shutdown](result-core-shutdown.md#未完成与风险)、[core-orders](result-core-orders.md#未完成与风险) |
+| 5 | 串起策略任务、订单、K 线、扩展时序、日志与审计。保留账户／标的／时间窗，近处显示操作回执。补 Hub 对账差异、积压、熔断历史与策略交易时段日历。 | 部分 | M | `web/ui/src/routes/dash/{strat_job,order,kline,log,audit}/+page.svelte`、`web/live/strategy_status.go`、`execution/dashboard_status.go` |
+| 6 | 让回测输入可复验。记录源码与行情内容版本、基准和指标口径，补因子／动态品种覆盖与可得时间。保留旧报告缺证据提示。 | 是 | L | `web/dev/research_{coverage,report}.go`、`opt/repro/artifacts.go` |
+| 7 | 因子寻优、非数值网格、滚动窗口预热与单窗指标、试验逐笔证据，以及声明驱动的时序参数表单。 | 是 | L | `web/dev/optimize.go`、`web/dev/bt_ext.go`、`opt/web_trials.go`、`web/ui/src/lib/backtest/FactorParameters.svelte` |
+| 8 | 研究报告继续下钻。让日志共享资产选区，支持订单／成交及指标表导出、任意 `Values` 叠图、收益统计及对比基准超额指标。 | 部分 | M | `web/ui/src/routes/(dev)/backtest/{item,compare}/+page.svelte`、`web/dev/research_report.go` |
+| 9 | 补跨进程命令幂等和可回放事件，制定审计轮转与保留期，并决定只读 MCP 留痕范围。 | 是 | L | `biz/remote_command.go`、`biz/remote_audit.go`、`web/live/events_ws.go` |
+| 10 | 配置治理。按键核实热生效，评估覆盖文件与启动源的管理、重启动作和配置审计统一查询。 | 部分 | M | `web/live/config_edit.go`、`web/ui/src/routes/dash/setting/+page.svelte` |
+| 11 | 补研究工具的事件查询、产物引用与任务完成通知。把已落地的 MCP 冒烟接入 CI；在需要长任务通知时再评估 live 会话或 SSE。 | 否 | M | `web/mcp/{registry,stateless}.go`、`web/dev/mcp_research_tasks.go`、`scripts/mcp-smoke/` |
+| 12 | 下载／导入补分阶段进度、记录数和取消态，逐步处理前端 14 条既有类型警告。 | 部分 | M | `web/dev/download_task.go`、`web/ui/src/routes/(dev)/data/download/+page.svelte`、[集成验证](result-integrate.md#验证与依赖) |
+| 13 | 另行评估多账户仪表盘、多节点汇总、数据质量总览、告警渠道等原范围外功能。 | 待核实 | L | 方案 §2「不纳入本轮」 |

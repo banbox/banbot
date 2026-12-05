@@ -161,24 +161,24 @@ Dash 示例的数据来源和表单围绕单一形态研究。源码提供实时
 
 ## 5. 借鉴落地情况与后续工作
 
-核对基准：`proposal.md`、`result-wp1..9.md` 与 2026-12-04 工作区源码（WP 改动尚未提交）。各 WP 均未连接真实账户、真实模型供应商或真实行情库完整联调，下表的「已落地」指代码与测试存在，不代表实盘验证通过。
+以本地 `main`（`4b2e533`）核对实现。环境验收与发版见 [proposal §0](proposal.md#0-实施状态总览)。
 
 ### 5.1 借鉴点逐条核对
 
 | 借鉴点 | 状态 | 依据 |
 | --- | --- | --- |
-| 4.1.1 双参数热力图，切换指标，其余维度固定，缺失点分类 | 部分（WP2） | `(dev)/optimize/+page.svelte` 可选 X/Y 轴，切换收益、回撤、成交数，其余参数用下拉固定，区分未采样、失败、样本不足。点击单元格只在页内展开试验明细（原始 JSON），没有跳到带订单和曲线的回测详情，也没有携带区间、品种、成本的跳转上下文 |
-| 4.1.2 同屏对照基准与可比运行，回撤/订单定位 K 线 | 部分（WP1） | `/backtest/compare` 与 `web/dev/bt_ext.go` 提供 2 至 8 个任务的输入差异和相对首项的指标差值，口径字段含时间窗、费用、数据源、策略版本。未落地：持有基准曲线（`web/dev`、`opt/reports.go` 中无 buy-and-hold 实现）、「上一可比运行」自动选取、同轴曲线（资产曲线仍是 iframe HTML）、回撤区间或订单行到 K 线的定位（详情页订单行点击打开弹窗） |
-| 4.1.3 样本外过程可下钻 | 部分（WP2） | `opt/web_trials.go` 的 `WorkbenchWindow` 含训练/测试区间、入选参数、测试成交数和累计指标，点窗口可把试验表与热力图过滤到该窗口；任务目录保存 `config.yml`。未落地：预热区间未单列，结果中没有 banbot 版本与数据范围戳，测试指标只有累计口径 |
-| 4.2.1 首屏聚焦当前账户并保留下钻上下文 | 部分（WP4） | `/dash/board` 有进程、行情新鲜度、执行连通、对账四项状态及更新时间，余额随事件刷新。持仓、在途订单、风险在 `/dash/exec`、`/dash/risk` 而非首屏；无日内权益曲线和风险事件列表；状态链接不带预设筛选（WP4 自述），`lib/dash/context.ts` 不保存时间上下文 |
-| 4.2.2 共享时间轴与事件关联 | 未落地（仅原有能力） | `/dash/kline` 原本就能选订单并定位 K 线，`/dash/perf` 有到 K 线的链接。订单到扩展时序和日志的联动、信号/委托/成交三个时刻的标注、回放时钟均未实现，也不在任何 WP 范围内 |
-| 4.2.3 区分结算事实与模拟，显示最后更新时间 | 已落地（WP4） | `web/live/status_api.go` 以账本和运行时为源，`dashboardSignal` 带 `updated_ms` 与正常/停滞/异常/未知四态，缺证据字段返回空值，`executionStatus` 带 `mode`、`environment`。纸面组合对照未引入，原文为条件句，相应部分不适用 |
-| 4.3.1 可定位的只读工具 | 部分（WP6、WP7） | 开发端有 `get_config_schema`、`get_kb`、`get_strategy_source`、`get_strategy_params`；`web/mcp/registry.go` 的 `Source` 带版本、时区、任务 ID、起止时间、分页游标。实盘 `list_orders` 按账户分页（`before_id`、`limit`）。未落地：文档/源码锚点、RunSpec 示例检索、结果更新时间与节点标识，`list_orders` 无绝对时间范围参数 |
-| 4.3.2 研究工具复用任务队列 | 已落地（WP6、WP9） | `backtest_preflight`、`submit_backtest`、`get_task`、`cancel_task`、`compare_backtests`、`submit_optimize`、`get_optimize_trials` 复用 `ormu.Task`，相同幂等键返回原任务，订单和日志分页，错误为阶段/字段/原因结构。边界：stdio 提交的任务依赖宿主进程存活，下载任务无详情页 |
-| 4.3.3 研究步骤写成可检索说明 | 已落地（WP8） | `kb/skills/banbot-{research,optimize,live-ops}.md` 经 `list_skills`、`get_skill` 提供，覆盖成本口径、预热、样本外、Unix 毫秒、NULL 含义和任务 ID 引用。未提供代码执行工具，「研究环境与凭据进程分开」因此不适用 |
-| 4.4 数组是分析视图 | 不适用（约束已遵守） | `query_series` 原样返回 `Values`，WP6、WP7 测试覆盖自定义字段与 NULL；未引入数组化模型或示例数据路径 |
-| 4.4 同步回调有规模边界 | 不适用（约束已遵守） | 回测、网格、优化均走异步任务。随机基线未引入，因此无种子与口径说明需求；`opt/hyper_opt.go` 采样器种子固定为 0 |
-| 4.4 模拟记录不承担订单状态机 | 不适用（约束已遵守） | 实盘写操作经 `biz.RemoteCommandService`（幂等、限频、审计），MCP 写工具需幂等键和确认，助手面板丢弃模型给出的确认字段 |
+| 4.1.1 双参数热力图，切换指标，其余维度固定，缺失点分类 | 部分 | `web/ui/src/routes/(dev)/optimize/+page.svelte` 支持双轴、指标切换、固定其他参数、缺失分类，单元格可打开试验报告或以试验配置新建回测。试验报告缺逐笔订单。 |
+| 4.1.2 同屏对照基准与可比运行，回撤/订单定位 K 线 | 部分 | `web/dev/research_report.go` 和回测详情／对比页支持持有基准、输入差异与曲线，`web/ui/src/routes/(dev)/backtest/item/+page.svelte` 联动回撤、订单与 K 线。自动选择上一可比运行及基准超额指标待补。 |
+| 4.1.3 样本外过程可下钻 | 部分 | `opt/web_trials.go` 保存训练／测试窗、参数与累计测试结果，`web/ui/src/routes/(dev)/optimize/+page.svelte` 可按窗下钻。预热、独立单窗指标和数据版本待补。 |
+| 4.2.1 首屏聚焦当前账户并保留下钻上下文 | 部分 | `web/ui/src/routes/dash/board/+page.svelte` 刷新当前账户状态和余额，链接带日志主题。持仓、在途订单仍需进执行页，首屏日内权益与跨页时间窗待补。 |
+| 4.2.2 共享时间轴与事件关联 | 部分 | `web/ui/src/lib/order/OrderLifecycle.svelte` 按已知事件定位 K 线，`execution/order_lifecycle.go` 读取委托及成交事实。实盘独立信号和部分原始时间缺失，日志与扩展时序未共享时间轴。 |
+| 4.2.3 区分结算事实与模拟，显示最后更新时间 | 已落地 | `web/live/status_api.go` 以账本与运行时区分 `mode`、`environment`，健康四态带更新时间，缺证据返回空或未知。纸面组合对照待办。 |
+| 4.3.1 可定位的只读工具 | 部分 | `web/dev/mcp_tools.go` 提供 schema、知识和策略读取，`web/mcp/registry.go` 附版本与时间窗。文档锚点、节点标识、新鲜度及 `web/live/mcp_tools.go` 的 `list_orders` 绝对时间范围待补。 |
+| 4.3.2 研究工具复用任务队列 | 已落地 | `web/dev/mcp_research_tasks.go` 与 `service_submit.go` 复用异步任务和幂等。`web/dev/download_task.go` 已提供下载详情。stdio 任务仍依赖宿主，工具有提示。 |
+| 4.3.3 研究步骤写成可检索说明 | 已落地 | `kb/skills/banbot-{research,optimize,live-ops}.md` 经 `web/dev/mcp_tools.go` 提供，说明费用、预热、样本外、时间和任务引用。 |
+| 4.4 数组是分析视图 | 已落地 | `web/dev/mcp_tools.go` 与 `web/live/mcp_tools.go` 透传 `DataSeries.Values`，保留字段类型和 NULL。 |
+| 4.4 同步回调有规模边界 | 已落地 | `web/dev/service_submit.go`、`optimize.go` 通过异步队列运行研究作业，`opt/hyper_opt.go` 固定采样器种子。随机入场基线待办。 |
+| 4.4 模拟记录不承担订单状态机 | 已落地 | `web/live/mcp_writes.go` 复用 `biz/remote_command.go` 的交易动作，`web/agent/confirm.go` 绑定一次性确认。 |
 
 ### 5.2 本调研文档待补充
 
@@ -216,15 +216,14 @@ Dash 示例的数据来源和表单围绕单一形态研究。源码提供实时
 
 | 功能 | 价值 | 是否涉及核心改动 |
 | --- | --- | --- |
-| 热力图单元格/试验行「以此参数建回测」，跳到带订单与曲线的回测详情，并携带区间、品种、成本 | 高。补齐 4.1.1 的下钻闭环 | 否。前端加 `web/dev` 复用 WP1 提交接口与优化任务的 `config.yml` |
-| 回测详情与对比页的持有基准曲线和超额指标 | 高。当前无任何基准参照 | 轻度。可在 `web/dev` 读报告时用已有 K 线计算；若要写入报告则改 `opt/reports.go` |
-| 原生资产/回撤曲线替换 iframe，点回撤区间或订单行定位 K 线 | 高。实现 4.1.2 的同轴联动 | 否。前端为主，需报告接口返回资产序列 |
+| 优化试验报告补逐笔订单 | 高，充实试验下钻 | 是。`web/ui/src/lib/optimize/TrialReport.svelte` 已读取可用曲线和指标，需由优化产出订单证据 |
+| 持有基准的超额指标与上一可比运行 | 中。`web/dev/research_report.go` 已提供基准序列 | 否，基于现有数据计算与筛选 |
 | 滚动优化窗口补预热区间、单窗口测试指标、版本与数据范围戳 | 中 | 轻度。`opt/web_trials.go` 增字段，不改优化行为 |
 | 试验与批次的指标分布和参数邻域稳健性（高原/孤峰提示） | 中。降低过拟合选参风险 | 否。基于现有试验表计算 |
 | 随机入场基线与 Z 分数，固定种子并标注口径 | 中。需先定义随机模型 | 否，若以内置随机策略加网格批次实现；进入报告口径则涉及 `opt` |
-| 交易级诊断：回撤 Top-N 与恢复时长、持仓时长分布、MAE/MFE | 中 | 前两项否；MAE/MFE 需订单记录持仓期极值，涉及 `biz`/`opt` 订单统计 |
-| 实盘订单的信号、委托、成交三时刻与延迟标注，订单联动日志和扩展时序 | 中高。实现 4.2.2 | 是。需确认订单模型是否保留三个时间，可能涉及 `ormo` 与 `biz` |
-| 总览状态项带筛选跳转，首屏并入持仓、在途订单与日内权益 | 中。WP4 遗留 | 否。日内权益若无现成序列需新增只读快照 |
+| 逐笔敞口下的精细 MAE/MFE | 中。`web/base/order_excursion.go` 已按完整 K 线计算，`orm/ormo/trade_summary.go` 已有持仓时长与回撤恢复 | 是。需要逐笔持仓及更细行情证据 |
+| 补实盘信号与原始事件时间，关联日志和扩展时序 | 中高。`execution/order_lifecycle.go` 已读取可用账本事件 | 部分。时间证据需核心支持，跨页串联主要在 Web |
+| 首屏并入持仓、在途订单与日内权益 | 中。主题筛选见 `web/ui/src/routes/dash/board/+page.svelte` | 部分。日内权益视现有快照而定 |
 | MCP 结果补更新时间和节点标识，`list_orders` 支持绝对时间范围，`get_config_schema` 附文档锚点，新增文档检索工具 | 中。补齐 4.3.1 | 否。限于 `web/mcp`、`web/dev`、`web/live` |
 | 回测报告头部明示信号 bar、撮合价格与估值价格口径，网格/对比页标注各组资金是否独立 | 低到中。防止误读 | 否。展示层 |
 | 纸面组合与实盘对账差异视图 | 低。依赖 dry_run 并行运行 | 是。涉及 `execution` 账本 |

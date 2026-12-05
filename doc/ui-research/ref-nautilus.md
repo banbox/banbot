@@ -167,33 +167,34 @@ NautilusTrader 以单个节点为运行边界。`NautilusKernel` 装配时钟、
 
 ## 5. 借鉴落地情况与后续工作
 
-依据 `proposal.md`、`result-wp1.md` 至 `result-wp9.md` 和当前工作区源码抽查。「已落地」指代码在工作区内且有单元测试；各 WP 均未做真实账户、真实模型供应商或真实行情库联调，下表不再逐条重复这一点。
+以本地 `main`（`4b2e533`）核对实现。环境验收与发版见 [proposal §0](proposal.md#0-实施状态总览)。
 
 ### 5.1 借鉴点落地对照
 
 | 借鉴点（§4） | 状态 | 依据 |
 | --- | --- | --- |
-| 研究 1：预检展示策略版本、解析后配置、时区与起止、费用假设 | 部分 | 预检返回 `resolved`、`origins`、`effective_config`（`web/dev/preflight.go`，新建页可展开）。策略版本和费用只出现在对比接口的输入摘要，预检页没有独立呈现。 |
-| 研究 1：数据来源与覆盖、缺口和可得时间明细 | 未落地 | `BacktestInspection.DataChecked` 只有字段声明，没有任何赋值处，页面固定提示「数据未检查」。覆盖查询只在 MCP `get_data_coverage` 和数据页；可得时间（同刻信号先后）没有任何呈现。 |
-| 研究 1：历史结果「复制参数」复跑 | 已落地 | WP1：`rerun_backtest`、详情页「用此配置新建」（`/backtest/new?from=`）、独立输出目录。 |
-| 研究 2：顶部并排运行信息与主要指标，下方权益、回撤、周期热图 | 部分 | 详情页原有指标卡、按品种和日期分组、资产曲线。未新增运行信息块（运行 ID、窗口、事件数、期初期末余额）、月收益热图、滚动 Sharpe、收益分布；本轮没有 WP 负责报告版式。 |
-| 研究 2：单击订单或异常区间跳到同窗口价格、成交、信号 | 部分 | 订单 → K 线定位是原有能力（`onOrderAnalysis`）。因子报告由 WP5 增加再平衡时间线到事件的定位（`FactorTimeline.svelte`）。「异常区间」入口和跨标签保留筛选上下文未做。 |
-| 研究 3：比较视图指出输入差异 | 已落地 | WP1：`compare_metrics` 返回 `inputs`（策略、周期、品种、时间窗、数据源、费用、参数、策略版本）和 `differences`；`/backtest/compare` 页；WP9 注册 MCP `compare_backtests`。旧报告缺快照时字段为空。 |
-| 研究 3：同窗口基准叠图、导出 HTML 或结构化表格 | 未落地 | 源码中没有基准序列输入，对比页没有导出；仍只有原有的 `compare_assets` HTML。 |
-| 研究 3：因子与混合回测从 `run.json`、`resolved.json`、`events.jsonl` 取元信息 | 部分 | WP5 的统一报告读取这些产物并容忍截断。对比接口对统一因子报告缺同口径指标和资产曲线，相应列为空（WP1 边界）。 |
-| 实盘 1：进程阶段、行情新鲜度、执行连通、对账四项独立状态 | 已落地 | WP4：`dashboardHealth` 的 `process`、`market`、`connection`、`reconciliation`，各带 `state` 和 `updated_ms`（`web/live/status_api.go`），总览状态条。Hub 机器人缺带时间的对账结果，显示未知。「受影响范围」未展示。 |
-| 实盘 2：异常摘要进入事件证据，带筛选跳转 | 部分 | `/dash/exec` 列出在途订单并标记 `uncertain`。总览四项只链接到 `/dash/log` 和 `/dash/exec`，没有预设筛选；订单页只支持 `order_id` 参数。没有对账差异和积压摘要。 |
-| 实盘 2：触发与恢复双阈值，减少抖动 | 未落地 | 行情停滞是单阈值判定（`dashboardMarketStaleAfter`），没有恢复阈值。 |
-| 实盘 3：停机、撤单、订单终态、仓位核实分别记录进度 | 未落地 | 没有停机阶段模型，远程动作中也没有进程停止；proposal 把进程启停列为「不提供」。审计记录有 `submitted`、`close_num`、`fail_num`，但不跟踪订单终态和仓位核实。 |
-| Agent 1：只读工具、结构化提交返回任务 ID、与浏览器共用服务端校验 | 已落地 | WP6、WP9：策略、预检、提交、任务、摘要、订单、日志、对比、优化、数据覆盖等工具，handler 复用 `web/dev/service_*.go`，幂等键返回同一任务。 |
-| Agent 1：获取指定时间的事件 | 未落地 | dev 工具没有读取 `events.jsonl` 的工具；只有订单分页和日志搜索。 |
-| Agent 2：返回值附带来源 | 部分 | `mcp.Source` 含 `version`、`timezone`、`task_id`、`start_ms`、`end_ms`、`next_cursor`。没有统一的账户范围、单位、新鲜度字段，也不引用产物路径或事件编号。凭据留在原环境已做到（`get_config` 只返回公开字段）。 |
-| Agent 3：MCP 作现有 API 外层适配，实盘首期只读，写操作沿用鉴权、风控、幂等和审计 | 已落地 | WP7：`/api/mcp` 默认关闭，`read`/`operate`/`trade` 分级，写工具必填幂等键、两段式确认，经 `RemoteCommandService`，审计落 JSONL（WP3）。WP8 的面板确认使用一次性凭证。 |
-| Agent 3：事件流用于提示，状态以查询为准 | 部分 | Web 侧 WP4 事件 WebSocket 只发刷新提示，符合该原则。MCP 侧是无会话 JSON 响应，没有事件订阅，Agent 只能轮询。 |
-| 不适用：Notebook | 已遵循 | proposal §1「不做的事」；研究流程由 Web 路由与 `kb/skills` 承载。 |
-| 不适用：保留 `DataSeries.Values` | 已遵循 | dev 与 live 的 `query_series` 保留自定义字段和 NULL，有测试（WP6、WP7）。 |
-| 不适用：保留 banexg 边界 | 已遵循 | 风控与状态字段取自账本和统一接口，缺失返回空（WP4）。未逐文件审查是否有交易所分支。 |
-| 不适用：沿用已有执行与存储 | 已遵循 | 未引入 Redis、redb、Parquet 目录；任务沿用 `ormu.Task`，审计用 JSONL。 |
+| 研究 1：预检展示策略版本、解析后配置、时区与起止、费用假设 | 部分 | `web/dev/preflight.go` 与 `web/ui/src/routes/(dev)/backtest/new/+page.svelte` 展示解析结果和生效配置。版本、费用独立展示在详情与对比输入中，预检尚未集中呈现。 |
+| 研究 1：数据来源与覆盖、缺口和可得时间明细 | 部分 | `web/dev/research_coverage.go` 对显式时序品种和周期填充覆盖、缺口及 `data_checked`。混合或动态选择可显示未检查，同刻可得时间未展示。 |
+| 研究 1：历史结果「复制参数」复跑 | 已落地 | `web/dev/bt_ext.go` 支持复跑，`web/ui/src/routes/(dev)/backtest/item/+page.svelte` 可用历史配置新建。 |
+| 研究 2：顶部并排运行信息与主要指标，下方权益、回撤、周期热图 | 部分 | `web/ui/src/routes/(dev)/backtest/item/+page.svelte` 已有运行信息、指标、权益和回撤，月收益热图、滚动 Sharpe 与收益分布待补。 |
+| 研究 2：单击订单或异常区间跳到同窗口价格、成交、信号 | 部分 | `web/ui/src/routes/(dev)/backtest/item/+page.svelte` 联动回撤选区与订单／K 线，选录的信号有独立图层。因子报告的 `FactorTimeline.svelte` 可定位再平衡，日志选区尚未联动。 |
+| 研究 3：比较视图指出输入差异 | 已落地 | `web/dev/bt_ext.go` 提供 `inputs` 和 `differences`，`web/dev/mcp_research_tasks.go` 注册 `compare_backtests`。Web 对比页提示旧报告快照缺失。 |
+| 研究 3：同窗口基准叠图、导出 HTML 或结构化表格 | 部分 | `web/dev/research_report.go` 与 `web/ui/src/routes/(dev)/backtest/compare/+page.svelte` 叠加同窗持有基准，旧 `compare_assets` 可输出 HTML，指标表结构化导出待补。 |
+| 研究 3：因子与混合回测从 `run.json`、`resolved.json`、`events.jsonl` 取元信息 | 已落地 | `web/dev/unified_backtest_report.go` 读取运行、配置与事件归档并容忍截断。跨引擎对比的同口径指标和曲线仍受产物限制。 |
+| 研究：确定性结果比对 | 已落地 | `opt/repro/` 定义 v1 投影，`entry/backtest_compare.go` 与 `web/dev/bt_determinism.go` 返回首个差异。比较范围为已保存的报告证据。 |
+| 实盘 1：进程阶段、行情新鲜度、执行连通、对账四项独立状态 | 已落地 | `web/live/status_api.go` 提供四项独立状态和时间，Hub 返回最近对账信息。总览在 `web/ui/src/routes/dash/board/+page.svelte`。 |
+| 实盘 2：异常摘要进入事件证据，带筛选跳转 | 部分 | `web/ui/src/routes/dash/board/+page.svelte` 按主题进日志，`web/ui/src/routes/dash/exec/+page.svelte` 显示在途及未确认提交。对账差异及积压摘要仍缺。 |
+| 实盘 2：触发与恢复双阈值，减少抖动 | 部分 | `web/live/strategy_status.go` 有策略 K 线停滞及追平恢复规则，`web/live/status_api.go` 的行情停滞仍用单阈值。 |
+| 实盘 3：停机、撤单、订单终态、仓位核实分别记录进度 | 部分 | `internal/lifecycle/journal.go`、`execution/lifecycle.go` 记录分阶段状态。启动恢复可记录回查与核实结果，停机三项清场检查显示未执行。 |
+| Agent 1：只读工具、结构化提交返回任务 ID、与浏览器共用服务端校验 | 已落地 | `web/dev/mcp_tools.go`、`mcp_research_tasks.go` 与 `service_submit.go` 共用研究校验和任务服务，幂等键可返回同一任务。 |
+| Agent 1：获取指定时间的事件 | 部分 | `web/dev/mcp_tools.go` 的 `get_backtest_signals` 支持普通时序信号和模拟成交的时间窗。通用 `events.jsonl` 查询工具待补。 |
+| Agent 2：返回值附带来源 | 部分 | `web/mcp/registry.go` 的 `Source` 提供版本、时区、任务、时间窗和游标，统一账户、单位、新鲜度及产物引用待补。 |
+| Agent 3：MCP 作现有 API 外层适配，实盘首期只读，写操作沿用鉴权、风控、幂等和审计 | 已落地 | `web/live/mcp_writes.go` 与 `web/mcp/stateless.go` 适配默认关闭的分级工具，写入需预览确认和幂等键，经 `biz/remote_command.go` 与 `biz/remote_audit.go`。 |
+| Agent 3：事件流用于提示，状态以查询为准 | 部分 | `web/live/events_ws.go` 推送账户内变更提示和周期兜底，前端重读快照。`web/mcp/stateless.go` 仍无事件订阅。 |
+| 不适用：Notebook | 未落地 | 方案 §1 排除托管 Notebook，研究入口由 `web/ui/src/routes/(dev)/` 与 `kb/skills/` 承载。 |
+| 不适用：保留 `DataSeries.Values` | 已落地 | `web/dev/mcp_tools.go`、`web/live/mcp_tools.go` 的 `query_series` 保留自定义字段和 NULL。 |
+| 不适用：保留 banexg 边界 | 已落地 | `web/live/status_api.go` 的风控与状态读取账本及统一接口。全仓交易所分支审查待核实。 |
+| 不适用：沿用已有执行与存储 | 已落地 | `web/dev/service_submit.go` 复用 `ormu.Task`，`biz/remote_audit.go` 使用 JSONL。 |
 
 正文 §3 中列为「已有接入点」但 §4 未转成建议、因此也没有落地的两项：`CanonicalBacktestResult` 式的确定性结果比对（首个差异的 JSON Pointer），以及按 run 存放的事件存储 manifest。
 
@@ -202,7 +203,7 @@ NautilusTrader 以单个节点为运行边界。`NautilusKernel` 装配时钟、
 **遗漏的维度**
 
 1. 撮合与成本假设的呈现。上游 `docs/concepts/backtesting/` 下有 `fill-models.md`、`fill-prices-and-matching.md`、`bar-execution.md`、`accounts-and-margin.md`、`simulation-modules.md`，以及 `behavioral_models.md`（可插拔的成交、费用、延迟模型）。本文只在流程第 4 步带过一句，而研究 1 的「撮合假设」建议正需要这些作为字段清单。
-2. 确定性与回归。`docs/concepts/dst.md`（种子控制的确定性模拟测试）没有引用。它与 `CanonicalBacktestResult` 一起，是「两次运行是否等价」的完整上游方案，对 banbot 的 `biz/determinism.go` 和复验流程有直接参考价值。
+2. 确定性与回归。`docs/concepts/dst.md`（种子控制的确定性模拟测试）没有引用。它与 `CanonicalBacktestResult` 一起，是「两次运行是否等价」的完整上游方案，对 banbot 的 `opt/repro/` 和复验流程有直接参考价值。
 3. 风控引擎。`RiskEngine` 只在组件表出现一行，没有展开交易状态（如 halted、reducing）与下单前检查项，而 proposal 的 C4 风控面板引用了它。
 4. 日志与可观测性。`docs/concepts/logging.md`、`live.md` 的队列深度采样（`data_queue_depth`、延迟执行事件计数）没有成表；实盘 2 的「双阈值」建议出处只给了页面链接，没有给出具体指标名和阈值语义。
 5. 配置体系。`docs/concepts/configuration.md` 未引用，配置的校验、序列化与配置 ID 如何支撑「可复跑输入」没有说明。
@@ -241,16 +242,14 @@ NautilusTrader 以单个节点为运行边界。`NautilusKernel` 装配时钟、
 
 | 功能 | 价值 | 涉及核心改动 | 说明 |
 | --- | --- | --- | --- |
-| 预检接入数据覆盖与缺口检查 | 高 | 否 | 补上 `DataChecked`：按解析后的品种、周期、时间窗查覆盖，缺口可展开。复用 `dataCoverage` 服务，Web 与 MCP `backtest_preflight` 同时受益。写后读需遵守 QuestDB 可见性规则，本项只读。 |
-| 报告首屏运行信息块与输入口径 | 高 | 否 | 详情页顶部固定显示运行 ID、时间窗、时区、数据源、费用、策略版本、订单数，数据取自对比接口已有的输入摘要。 |
+| 扩展预检覆盖范围与输入口径 | 高 | 部分 | `web/dev/research_coverage.go` 已检查显式时序覆盖与缺口，仍需动态及因子数据覆盖，预检集中展示策略版本、费用和时区。 |
+| 补运行输入的完整数据身份 | 高 | 是 | `web/dev/research_report.go` 与详情页已展示运行信息和摘要指纹，仍需数据内容版本。 |
 | MCP 来源字段补全 | 高 | 否 | `mcp.Source` 增加账户、单位、数据截至时间；回测类结果引用产物相对路径或事件序号。 |
 | 回测事件查询工具 | 中 | 否 | `get_backtest_events`：按时间窗和类型分页读 `events.jsonl`，沿用 WP5 的截断容错解析。让 Agent 能回答「依据哪条事件」。 |
-| 对比页基准叠图与导出 | 中 | 否 | 以同窗口某品种的买入持有为基准；导出指标表为 CSV 或 JSON。基准序列走现有 `query_series`。 |
+| 对比指标表结构化导出 | 中 | 否 | `web/dev/research_report.go` 已提供持有基准，CSV 或 JSON 指标表仍待办。 |
 | 月收益热图、滚动 Sharpe、收益分布 | 中 | 否 | 由已有逐日资产序列在前端或报告接口计算。统一因子报告需先补同口径日收益。 |
-| 状态判定加恢复阈值 | 中 | 否 | 行情停滞、对账停滞使用触发与恢复两个阈值，改 `status_api.go`，补抖动场景测试。 |
-| 总览状态带筛选跳转 | 中 | 否 | 日志页和订单页接受查询参数（时间窗、级别、状态、账户），状态条链接带上参数。WP4 已列为未完成。 |
-| 确定性结果比对 | 高 | 部分 | 定义带版本的回测结果规范化投影，两次运行输出首个差异的路径。读取层在 `web/dev` 或 `opt`，若要保证投影稳定可能需要报告落盘时固定字段顺序和精度，这一点会触及 `opt` 的报告输出。与多机复验流程直接相关。 |
-| 停机与收尾进度 | 中 | 是 | 记录停止请求、撤单、订单终态、仓位核实各自的时间与结果并展示。需要在实盘退出路径和 `execution` 恢复阶段埋点。 |
-| 未确认提交与对账差异摘要 | 中 | 是 | 总览仅在有数据时显示计数并可下钻。内嵌机器人可由现有快照导出；Hub 机器人需扩展 Hub RPC 提供带时间的对账结果与熔断历史（WP4、WP5 已指出该缺口）。 |
+| 行情与对账的恢复阈值 | 中 | 否 | `web/live/status_api.go` 的行情新鲜度仍按单阈值判定，策略追平已有独立规则。 |
+| 停机清场行为及验证 | 高 | 是 | `internal/lifecycle/journal.go` 已记录进度，实际撤单、订单终态查询、仓位核实仍待定义和验收。 |
+| 未确认提交、对账差异和积压摘要 | 中 | 是 | `web/live/status_api.go` 已提供最近对账及熔断，`/dash/exec` 有在途单，仍缺首屏可下钻的细粒度摘要。 |
 | 可得时间提示 | 低 | 是 | 标出同一时刻多数据流的先后与自定义信号的可得时间。需要回测数据装载层给出每个序列的可得时间，涉及 `DataSeries` 链路，须保持 `Values` 语义不变。建议先做调研再定。 |
 | 实盘 MCP 事件订阅 | 低 | 否 | 当前轮询已够用；若做，沿用「事件只作提示」的约定，复用 WP4 的主题。 |
