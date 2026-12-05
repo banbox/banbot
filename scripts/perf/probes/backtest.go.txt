@@ -8,9 +8,16 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sasha-s/go-deadlock"
 )
 
 func TestPerfTimeSeries(t *testing.T) {
+	// Match the default CLI and the repository's backtest benchmark.
+	previous := deadlock.Opts.Disable
+	deadlock.Opts.Disable = true
+	defer func() { deadlock.Opts.Disable = previous }()
+
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	perfWriteTimeSeries(t, perfBLRun(t, perfBLGenBars(), true))

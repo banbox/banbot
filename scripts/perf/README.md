@@ -47,7 +47,9 @@ Allocation counts cover the workload and artifact serialization up to the
 final memory counter. The TS fixture exercises the production Trader,
 strategies, fills and wallet on generated OHLCV. Its strict profile uses
 full periodic scalp exits for repeatable bytes and retains the pullback
-strategy's partial exits. Factor replay builds and reads a pinned 700-bar
+strategy's partial exits. Both sides use the CLI default for debug-only
+deadlock detection, matching the repository's time-series benchmark.
+Factor replay builds and reads a pinned 700-bar
 pairs archive through the factor runner and emits accepted targets, NAV,
 events and statistics. These probes bypass external data services and the
 interactive CLI. TS order and equity bytes use the existing fixture's
