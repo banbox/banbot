@@ -114,7 +114,7 @@
     return { min, max };
   });
 
-  const taskStatus = (code: number) => [m.opt_queued, m.opt_running, m.opt_done, m.opt_failed, m.opt_cancelled][code - 1]?.() ?? '';
+  const taskStatus = (code: number) => [m.opt_queued, m.opt_running, m.opt_done, m.opt_failed, m.opt_cancelled, m.task_interrupted][code - 1]?.() ?? '';
   const trialStatus = (status: Trial['status']) => ({ ok: m.opt_ok, failed: m.opt_failed, insufficient: m.opt_insufficient })[status]();
   const metricLabels = { return: m.opt_return, drawdown: m.opt_drawdown, orders: m.opt_orders, sharpe: m.opt_sharpe };
   const metrics: Metric[] = ['return', 'drawdown', 'orders', 'sharpe'];

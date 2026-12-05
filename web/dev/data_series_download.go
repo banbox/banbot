@@ -12,7 +12,6 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -311,11 +310,8 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 	})
 	details.Records = nil
 	params.Info = details.encode()
-	task, err = ormu.New(tx).AddTask(ctx, params)
+	task, lease, err := s.insertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.finish(ctx, tx, id) })
 	if err != nil {
-		return nil, err
-	}
-	if err := submission.finish(ctx, tx, task.ID); err != nil {
 		return nil, err
 	}
 	runCtx, cancel := context.WithTimeout(s.ctx, seriesDownloadTimeout)
@@ -323,6 +319,7 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 	go func() {
 		defer s.wg.Done()
 		defer s.dataTools.EndTask()
+		defer lease.close()
 		defer cancel()
 		run.stage(MaintenanceDownloading)
 		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, orm.NewSeriesRepo(deps.Storage),

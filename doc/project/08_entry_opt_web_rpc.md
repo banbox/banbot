@@ -115,6 +115,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
+- 开发 Web 和 MCP stdio 在接受请求前检查下载、导入、回测和优化的运行中记录。执行者在发布运行中状态前持有数据目录 `.dev-task-executions/` 下的任务锁。回测和优化子进程继承锁，启动时仍有执行者的记录继续保持原状态，并每五秒复查直至终止。无执行者的记录转为 `interrupted`（状态码 6），保留进度、配置和已有产物。任务中心可从保存的配置重跑回测，下载、导入和优化链接到原提交入口。工作区升级前应停止使用旧版本的开发 Web 与 MCP 实例。
+- 浏览器调用 `rerun_backtest` 时执行同源校验。
 - `cancel_task`、`cancel_backtest` 和 `cancel_optimize` 只接受 `application/json`。设置、引导状态、高级数据诊断、回测交接草稿和任务取消对请求中提供的 `Origin` 与 `Referer` 核对连接协议、主机和有效端口，并拒绝跨来源的 `Sec-Fetch-Site`。来源判断使用实际连接与 HTTP Host，不使用转发标头。CLI 可省略浏览器标头。
 - 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
@@ -365,7 +367,8 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 行情、策略、对账、熔断由执行快照判定。策略规则使用 `last_bar_ms`、`expected_bar_ms` 与节点的停滞状态。执行快照的非终态订单附带可用时的 `observed_at_ms`（原订单意图的行情观测时间），巡检以它近似订单年龄。审计的 `dropped` 是节点进程累计计数，日志探针读取最多 4 KiB，仅用读取结果判断日志文件是否存在。
 - 时序探针针对显式配置的连续交易 K 线 SID、周期和回看根数，在可见性宽限之后检查已收盘的 UTC 时间槽，仅查询存量数据。磁盘探针仅支持同机字面回环节点显式配置的文件系统，在 Linux 和 macOS 读取普通用户可用空间比例。缺少字段、读取失败和无法判定的信号列为证据不足。
 - 进程将每个账户的最新结果原子写到该节点的 `results_dir` 下，文件名为账户字符串的 SHA-256 十六进制值加 `.json`。启用 `BANBOT_INSPECT_RESULTS_DIR` 的实盘服务用 `GET /api/inspect_result?account=...` 返回同账户报告，复用 JWT、账号角色与机器人账户校验。仪表盘 `/dash/inspect` 在当前节点显示最新报告；告警链接按来源 origin 和账户匹配浏览器已登记的节点。远程部署可用该节点可见的专用挂载目录共享快照。服务端结果接口只读。
-- 常驻模式可通过 `--services-config` 配置 RPC 企业微信或邮件会话。告警含节点、账户、UTC 快照时间、规则和回跳链接；以节点、账户和规则去重，持续问题每 `repeat_after` 可重发，`silence_until` 前暂停该目标的投递。去重状态在进程内，重启后重新计时。`--once` 只执行一批巡检并发布快照。
+- 常驻模式可通过 `--services-config` 配置 RPC 企业微信或邮件会话。告警含节点、账户、UTC 快照时间、规则和回跳链接。每个节点和账户在 `results_dir` 下按组合摘要保存一个去重文件，最多读取 4 KiB，仅记录已知规则的最近登记时间。每轮移除已恢复或达到 `repeat_after` 的记录，证据不足时保留尚未过期的记录。`silence_until` 前暂停该目标的投递。
+- 去重记录经同目录临时文件同步后原子替换，再交给异步通知队列。重启时保留结果目录，单个目标由一个常驻进程写入。状态不可读、损坏或写入失败时，记录错误并暂停目标当轮告警，其余目标及快照继续处理。`--once` 只执行一批巡检并发布快照。
 - 可选 `--summary-model` 需要所选模型的 `agent_share_trading_data: true`。模型只接收规则代码和计数，摘要作为文本显示，模型输出不参与规则或通知。摘要默认关闭，巡检不启动交易运行时。
 
 #### 仪表盘重启配置
@@ -442,7 +445,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 工具结果保留 `structuredContent`、文本副本、`isError` 和 `source`，另带服务器生成的 `request_id`。固有来源字段包括版本、时区、任务 ID、Unix 毫秒时间窗和分页游标。失败保留 `stage`、`field`、`reason`，新增 `code`、`retryable`、`retry_after_ms`。稳定错误码为 `invalid_argument`、`not_found`、`forbidden`、`conflict`、`in_progress`、`rate_limited`、`unavailable` 和 `internal`。调用已经登记但无权访问的工具返回 `forbidden`，未登记的工具返回 `not_found`。HTTP 鉴权失败使用 HTTP 状态码。
 
-提交操作要求 `idempotency_key`。同一数据目录内相同操作、键与参数的重试返回原任务或批次，参数不同返回 `conflict`。`get_task` 按持久任务 ID 返回 `stage`（`queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `unknown`）、原有 `progress`、`terminal`、`updated_at_ms`、`artifacts` 和 `retry_suggestion`。SQLite 伴随表记录状态和进度更新时间，旧任务缺少历史更新时可为 `null`。客户端提供 `_meta.progressToken` 和 `wait_ms`（1–5000）后，可在单次请求内接收 `notifications/progress`，断线后按同一 ID 轮询。stdio 成功任务响应的 `notice` 提示宿主退出会中断在运行任务。宿主异常退出时，在执行的下载可能保留最后一次写入的 `running` 状态。开发 HTTP 检查参见 [scripts/mcp-smoke/README.md](../../scripts/mcp-smoke/README.md)。
+提交操作要求 `idempotency_key`。同一数据目录内相同操作、键与参数的重试返回原任务或批次，参数不同返回 `conflict`。`get_task` 按持久任务 ID 返回 `stage`（`queued`、`running`、`succeeded`、`failed`、`cancelled`、`interrupted` 或 `unknown`）、原有 `progress`、`terminal`、`updated_at_ms`、`artifacts` 和 `retry_suggestion`。SQLite 伴随表记录状态和进度更新时间，旧任务缺少历史更新时可为 `null`。客户端提供 `_meta.progressToken` 和 `wait_ms`（1–5000）后，可在单次请求内接收 `notifications/progress`，断线后按同一 ID 轮询。stdio 成功任务响应的 `notice` 提示宿主退出会中断在运行任务。中断是终态，客户端可按 `retry_suggestion` 使用新幂等键提交替代任务。开发 HTTP 检查参见 [scripts/mcp-smoke/README.md](../../scripts/mcp-smoke/README.md)。
 
 原生资源由 `resources/list`、`resources/templates/list`、`resources/read` 提供。静态 URI 包括 `banbot://knowledge/v1/{en|cn}/{topic}` 与 `banbot://config/v1/schema`。已授权研究客户端可在当前数据目录内通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读脱敏快照，报告 URI 的 `summary` 对应首个结果。`banbot://reports/v1/optimizations/{task_id}/trials` 返回优化试验首屏，后续读取使用工具 `get_optimize_trials`。工作流提示由 `prompts/list` 和 `prompts/get` 提供，开发端含 `backtest_review`、`optimization_review`，实盘端含 `readonly_inspection`。
 
@@ -595,9 +598,11 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 机器人通过 `api_server.mcp.gateway_read` 启用独立节点入口，配置 `token_env` 或 `token_file` 和 `grants` 主体到账户列表。只为显式绑定在单账户运行时的账户服务。节点独立校验专用凭据、原始主体、账户和工具白名单，账本绑定的账户也须一致。每节点同时最多处理四次读取。脱敏配置省略 `gateway_read`。普通仪表盘及嵌入式 MCP 继续使用原有 JWT 鉴权。
 
-`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用顶层 `source.next_cursor` 作为下一页的 `before_id`，游标为 `null` 表示已到末页。网关与节点分别校验绩效查询时间窗，最多 31 天。成功结果的 `data` 包含 `node`、`account`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。
+`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用顶层 `source.next_cursor` 作为下一页的 `before_id`，游标为 `null` 表示已到末页。网关与节点分别校验绩效查询时间窗，最多 31 天。成功结果的 `data` 包含 `node`、`account`、节点开始读取的 UTC 时间 `data_at`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。旧节点的 `data_at` 为 `null`。
 
-缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。缓存命中保留原更新时间，仍校验客户端授权。节点侧授权调整可能在 TTL 内命中旧读缓存，可将 TTL 设为 0。网关工具错误使用共用 MCP 错误契约。过载返回 `rate_limited`，超时或不可用节点返回 `unavailable`，两者都提供重试标记与间隔。节点错误详情在网关内脱敏。Docker 镜像与配置见 [docker/gateway.md](../../docker/gateway.md)。
+缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。命中时网关先校验客户端令牌，再向节点确认当前授权。节点拒绝授权时，立即清除该节点相同主体和账户的全部缓存，并丢弃该次授权失效前发起的在途结果。节点不可用时返回错误。通过确认的缓存结果保留原始 `data_at` 和 `updated_at`。旧节点收到确认请求后执行完整读取，网关返回最新结果并标记 `cached: false`。缓存确认计入网关节点并发配额。节点调整授权后需重新加载节点入口配置。
+
+网关工具错误使用共用 MCP 错误契约。过载返回 `rate_limited`，超时或不可用节点返回 `unavailable`，两者都提供重试标记与间隔。节点错误详情在网关内脱敏。Docker 镜像与配置见 [docker/gateway.md](../../docker/gateway.md)。
 
 ### 7.7 新增通知渠道
 - 实现 `IWebHook`（`webhook.go:178`），在 `buildChannels`（`notify.go:123`）中按 `type` 分支创建。

@@ -243,6 +243,8 @@ Set the optional `disk_path` for a same-host filesystem on Linux or macOS. An op
 
 To send alerts from the scheduled process, pass `--services-config inspect-services.yml`. The file accepts the existing `rpc_channels` and `mail` settings for WeWork and email. Scope recipients with each channel's `accounts` filter and inject secrets with `${ENV_VAR}`. Alerts include the source node, account, snapshot time and a link that resolves against the browser's registered robot accounts. The optional `--summary-model` uses `llm_models` from that file. It requires `agent_share_trading_data: true` on the selected model and sends only rule codes and counts.
 
+Keep `results_dir` across restarts and use one scheduled inspector per target. A persistent finding can alert again when `repeat_after` elapses. If the inspector cannot read or write deduplication state, it still publishes snapshots and skips alerts for that target in the current sweep.
+
 ## Factor and cross-sectional engine
 
 Factor/mixed live strategies also default to Hub. They do not require a factory named `verified-session`; that name is a custom production embedding example. Missing real execution, normalized metadata, data visibility/funding or reconciliation evidence fails startup. Provider registration and YAML validation do not establish real-venue acceptance.

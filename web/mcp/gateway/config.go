@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	NodeReadPath  = "/api/mcp/gateway-read"
-	SubjectHeader = "X-Gateway-Subject"
-	AccountHeader = "X-Account"
+	NodeReadPath        = "/api/mcp/gateway-read"
+	SubjectHeader       = "X-Gateway-Subject"
+	AccountHeader       = "X-Account"
+	AuthorizeOnlyHeader = "X-Gateway-Authorize-Only"
 )
 
 type ReadRequest struct {

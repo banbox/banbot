@@ -99,6 +99,15 @@ func (s *DevServer) executeBtTask(task *ormu.Task) {
 		s.wg.Done()
 	}()
 
+	lease, err := s.acquireTaskExecution(task.ID)
+	if err != nil {
+		if err != errTaskExecuting {
+			s.logger().Error("lock backtest execution", zap.Int64("task_id", task.ID), zap.Error(err))
+		}
+		return
+	}
+	defer lease.close()
+
 	// 获取当前执行文件路径
 	exePath, err := os.Executable()
 	if err != nil {
@@ -112,6 +121,7 @@ func (s *DevServer) executeBtTask(task *ormu.Task) {
 	cmd := exec.CommandContext(s.ctx, exePath, strings.Split(cmdArgsStr, " ")...)
 	cmd.Env = append(os.Environ(), "BanDataDir="+s.DataDir())
 	cmd.Env = append(cmd.Env, "BanStratDir="+s.StrategyDir())
+	lease.attach(cmd)
 
 	started := time.Now()
 	err = s.runBtCommand(cmd, task)
@@ -481,10 +491,14 @@ func (s *DevServer) collectBtResults() error {
 	if len(taskMap) > 0 {
 		delIds := make([]int64, 0, len(taskMap))
 		for _, t := range taskMap {
-			delIds = append(delIds, t.ID)
+			if t.Status != btStatusInterrupted && t.Status != ormu.BtStatusRunning {
+				delIds = append(delIds, t.ID)
+			}
 		}
-		delNum = len(delIds)
-		err = qu.DelTasks(context.Background(), delIds)
+		if len(delIds) > 0 {
+			delNum = len(delIds)
+			err = qu.DelTasks(context.Background(), delIds)
+		}
 	}
 
 	s.logger().Info("collect backtest tasks", zap.Int("add", addNum), zap.Int("del", delNum))

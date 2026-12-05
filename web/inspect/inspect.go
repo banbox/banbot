@@ -114,12 +114,7 @@ type Runner struct {
 	config    Config
 	targets   []target
 	options   Options
-	sent      map[alertKey]time.Time
 	transport *http.Transport
-}
-
-type alertKey struct {
-	node, account, code string
 }
 
 func NewRunner(cfg Config, options Options) (*Runner, error) {
@@ -135,7 +130,7 @@ func NewRunner(cfg Config, options Options) (*Runner, error) {
 		Transport: transport, Timeout: cfg.Timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	r := &Runner{config: cfg, options: options, sent: make(map[alertKey]time.Time), transport: transport}
+	r := &Runner{config: cfg, options: options, transport: transport}
 	for _, node := range cfg.Nodes {
 		token := os.Getenv(node.TokenEnv)
 		if len(token) > 4096 || !tokenPattern.MatchString(token) {
@@ -150,7 +145,7 @@ func NewRunner(cfg Config, options Options) (*Runner, error) {
 func (r *Runner) Run(ctx context.Context, once bool) error {
 	defer r.transport.CloseIdleConnections()
 	for ctx.Err() == nil {
-		err := r.sweep(ctx)
+		err := r.sweep(ctx, once)
 		if once {
 			return err
 		}
@@ -168,7 +163,7 @@ func (r *Runner) Run(ctx context.Context, once bool) error {
 	return nil
 }
 
-func (r *Runner) sweep(ctx context.Context) error {
+func (r *Runner) sweep(ctx context.Context, once bool) error {
 	var failures []error
 	for _, t := range r.targets {
 		if ctx.Err() != nil {
@@ -194,35 +189,13 @@ func (r *Runner) sweep(ctx context.Context) error {
 		if err := writeReport(t.ResultsDir, report); err != nil {
 			failures = append(failures, fmt.Errorf("cannot publish inspector result for node %q", t.ID))
 		}
-		r.notify(t.Node, report)
+		if !once && r.options.Notify != nil {
+			if err := r.notify(t.Node, report); err != nil {
+				failures = append(failures, fmt.Errorf("inspector alert state for node %q account %q: %w", t.ID, t.Account, err))
+			}
+		}
 	}
 	return errors.Join(failures...)
-}
-
-func (r *Runner) notify(node Node, report Report) {
-	if r.options.Notify == nil {
-		return
-	}
-	active := make(map[string]bool, len(report.Findings)+len(report.Unavailable))
-	for _, finding := range report.Unavailable {
-		active[finding.Code] = true
-	}
-	for _, finding := range report.Findings {
-		active[finding.Code] = true
-		key := alertKey{node.ID, node.Account, finding.Code}
-		if report.SnapshotAt.Before(node.SilenceUntil) || report.SnapshotAt.Sub(r.sent[key]) < r.config.RepeatAfter {
-			continue
-		}
-		query := url.Values{"account": {node.Account}}
-		link := node.Origin + "/dash/inspect?" + query.Encode()
-		r.options.Notify(Alert{Node: node.ID, Account: node.Account, SnapshotAt: report.SnapshotAt, Finding: finding, Link: link})
-		r.sent[key] = report.SnapshotAt
-	}
-	for key := range r.sent {
-		if key.node == node.ID && key.account == node.Account && !active[key.code] {
-			delete(r.sent, key)
-		}
-	}
 }
 
 func writeReport(dir string, report Report) error {

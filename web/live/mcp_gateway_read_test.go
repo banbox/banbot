@@ -57,6 +57,11 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 		want                                      string
 	}{
 		{"allowed", gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", gatewayRiskRequest, nil, 200, `"data":`},
+		{"probe allowed", gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", gatewayRiskRequest, http.Header{gateway.AuthorizeOnlyHeader: {"1"}}, 204, ""},
+		{"probe wrong credential", gateway.NodeReadPath, legacy, "gateway-reader", "acc", gatewayRiskRequest, http.Header{gateway.AuthorizeOnlyHeader: {"1"}}, 401, "unauthorized"},
+		{"probe wrong principal", gateway.NodeReadPath, gatewayTestSecret, "reader", "acc", gatewayRiskRequest, http.Header{gateway.AuthorizeOnlyHeader: {"1"}}, 403, "account unavailable"},
+		{"probe wrong account", gateway.NodeReadPath, gatewayTestSecret, "both-reader", "other", gatewayRiskRequest, http.Header{gateway.AuthorizeOnlyHeader: {"1"}}, 403, "account unavailable"},
+		{"probe write rejected", gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"close_all_orders","arguments":{}}`, http.Header{gateway.AuthorizeOnlyHeader: {"1"}}, 403, "tool is unavailable"},
 		{"no token", gateway.NodeReadPath, "", "gateway-reader", "acc", gatewayRiskRequest, nil, 401, "unauthorized"},
 		{"legacy JWT", gateway.NodeReadPath, legacy, "gateway-reader", "acc", gatewayRiskRequest, nil, 401, "unauthorized"},
 		{"legacy header", gateway.NodeReadPath, "", "gateway-reader", "acc", gatewayRiskRequest, http.Header{"X-Authorization": {"Bearer " + legacy}}, 401, "unauthorized"},
@@ -93,7 +98,11 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 			if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.want) {
 				t.Fatalf("status %d, body %s; want %d and %q", resp.StatusCode, body, tc.status, tc.want)
 			}
-			if tc.path == gateway.NodeReadPath && tc.name != "allowed" {
+			if tc.status == 204 && (len(body) != 0 || resp.Header.Get(gateway.AuthorizeOnlyHeader) != "1" ||
+				resp.Header.Get("Cache-Control") != "no-store") {
+				t.Fatalf("unexpected authorization confirmation: %v %s", resp.Header, body)
+			}
+			if tc.path == gateway.NodeReadPath && tc.want != `"data":` && tc.status != 204 {
 				var result mcp.Result
 				if err := json.Unmarshal(body, &result); err != nil || result.Error == nil {
 					t.Fatalf("missing structured node error: %s (%v)", body, err)

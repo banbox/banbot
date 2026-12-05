@@ -88,6 +88,9 @@ func (s *DevServer) maintenanceTaskDetails(task *ormu.Task) *taskCenterMaintenan
 	}
 	details := &taskCenterMaintenance{UpdatedAt: task.CreateAt}
 	_ = json.Unmarshal([]byte(task.Info), details)
+	if task.Status == btStatusInterrupted {
+		details.addEvent("interrupted")
+	}
 	if details.Stage == "" {
 		switch task.Status {
 		case ormu.BtStatusDone:

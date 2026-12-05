@@ -137,6 +137,9 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 	}
 	if !server.setupOnly {
+		if err := server.RecoverTaskExecutions(); err != nil {
+			return err
+		}
 		if err := server.collectBtResults(); err != nil {
 			return err
 		}

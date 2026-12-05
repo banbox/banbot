@@ -62,7 +62,7 @@ func (s *DevServer) listCenterTasks(c *fiber.Ctx) error {
 	status, statusErr := strconv.Atoi(c.Query("status", "0"))
 	before, beforeErr := strconv.ParseInt(c.Query("before", "0"), 10, 64)
 	limit, limitErr := strconv.Atoi(c.Query("limit", "30"))
-	if (mode != "" && !taskCenterMode(mode)) || statusErr != nil || status < 0 || status > btStatusCancelled ||
+	if (mode != "" && !taskCenterMode(mode)) || statusErr != nil || status < 0 || status > btStatusInterrupted ||
 		beforeErr != nil || before < 0 || limitErr != nil || limit < 1 || limit > 100 {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid task filters")
 	}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -94,6 +95,13 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 			if !gateway.IsAccountRead(request.Name) {
 				return gatewayReadError(c, fiber.StatusForbidden, "authorization", "tool is unavailable")
 			}
+			if values := headers.PeekAll(gateway.AuthorizeOnlyHeader); len(values) != 0 {
+				if len(values) != 1 || string(values[0]) != "1" {
+					return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid authorization check")
+				}
+				c.Set(gateway.AuthorizeOnlyHeader, "1")
+				return c.Status(fiber.StatusNoContent).Send(nil)
+			}
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
@@ -101,6 +109,7 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 				return gatewayReadError(c, fiber.StatusTooManyRequests, "rate_limit", "node is busy")
 			}
 			ctx := context.WithValue(c.UserContext(), liveMCPIdentityKey{}, liveMCPIdentity{account: account, actor: subject, user: subject})
+			dataAt := time.Now().UTC()
 			result := registry.Call(ctx, mcp.Read, request.Name, request.Arguments)
 			if result.Error != nil {
 				failure := &mcp.ToolError{
@@ -112,7 +121,10 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 				result.Error = failure
 				return c.JSON(result)
 			}
-			data, err := json.Marshal(result)
+			data, err := json.Marshal(struct {
+				mcp.Result
+				DataAt time.Time `json:"data_at"`
+			}{Result: result, DataAt: dataAt})
 			if err != nil || bytes.Contains(data, []byte(secret)) {
 				return gatewayReadError(c, fiber.StatusOK, "execution", "operation failed")
 			}

@@ -101,8 +101,13 @@ Configure the client for Streamable HTTP at `http://127.0.0.1:8010/api/mcp`
 and set its `Authorization` bearer from `client.token`. Place an HTTPS reverse
 proxy in front of the gateway for remote access. To revoke a bearer, add its
 lowercase hex digest to `revoked_sha256` or remove the record, then replace the
-registry atomically while preserving the container's read access.
+registry atomically while preserving the container's read access. After the node
+loads a changed grant, its next authorization denial invalidates cached data for
+that subject and account. Every cache hit requires live authorization from the node.
 
 Use the top-level `source.next_cursor` as `before_id` to fetch the next order
-page. A `null` cursor marks the final page. Gateway tool errors include the
+page. A `null` cursor marks the final page. The response includes `data_at`
+for the node's read time and `updated_at` for the gateway's fetch time. Cached
+results retain both timestamps. Older nodes return fresh responses with
+`data_at: null`. Gateway tool errors include the
 standard MCP error code and retry fields.

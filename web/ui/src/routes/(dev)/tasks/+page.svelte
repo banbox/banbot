@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { browser } from '$app/env';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { getApi, postApi } from '$lib/netio';
   import { localizeHref } from '$lib/paraglide/runtime';
@@ -16,12 +17,14 @@
     data_download: m.wp15_download_task, data_import: m.task_import,
     build: m.task_build, backtest: m.backtest, optimize: m.optimize,
   };
-  const statusLabels = [m.task_unknown, m.opt_queued, m.opt_running, m.opt_done, m.opt_failed, m.opt_cancelled];
-  const statusColors = ['', 'badge-ghost', 'badge-info', 'badge-success', 'badge-error', 'badge-warning'];
+  const interrupted = 6;
+  const statusLabels = [m.task_unknown, m.opt_queued, m.opt_running, m.opt_done, m.opt_failed, m.opt_cancelled, m.task_interrupted];
+  const statusColors = ['', 'badge-ghost', 'badge-info', 'badge-success', 'badge-error', 'badge-warning', 'badge-warning'];
   const stageLabels: Record<string, () => string> = {
     preparing: m.task_preparing, downloading: m.task_downloading, importing: m.task_importing,
     updating_ranges: m.task_updating_coverage,
     cancelling: m.task_cancelling, cancelled: m.opt_cancelled, completed: m.opt_done, failed: m.opt_failed,
+    interrupted: m.task_interrupted,
   };
   const maintenanceErrors: Record<string, () => string> = {
     archive_read: m.task_archive_read, archive_invalid: m.task_archive_invalid,
@@ -51,6 +54,7 @@
   let listBusy = $state(true);
   let detailBusy = $state(true);
   let cancelling = $state(false);
+  let rerunning = $state(false);
   let listError = $state('');
   let detailError = $state('');
   let notice = $state('');
@@ -129,6 +133,20 @@
       await loadDetail(taskID, true);
     }
     await loadList({ mode, status }, 0, true);
+  }
+
+  async function rerunBacktest(task: Task) {
+    if (rerunning) return;
+    rerunning = true;
+    notice = '';
+    try {
+      const res = await postApi('/dev/rerun_backtest', { task_id: task.id });
+      if (String(task.id) !== taskID) return;
+      if (res.code === 200 && res.data?.id) await goto(taskHref(res.data.id));
+      else notice = m.task_rerun_error();
+    } finally {
+      rerunning = false;
+    }
   }
 
   function refresh() {
@@ -210,6 +228,17 @@
                 <Icon name="x" class="size-4" />{m.cancel()}
               </button>
             {/if}
+            {#if task.status === interrupted}
+              {#if task.mode === 'backtest'}
+                <button class="btn btn-outline btn-sm" disabled={rerunning} onclick={() => rerunBacktest(task)}>
+                  <Icon name="refresh" class="size-4" />{rerunning ? m.loading() : m.task_rerun_backtest()}
+                </button>
+              {:else if task.mode === 'optimize'}
+                <a class="btn btn-outline btn-sm" href={localizeHref('/optimize')}>{m.task_restart_optimize()}</a>
+              {:else if task.maintenance}
+                <a class="btn btn-outline btn-sm" href={localizeHref('/data')}>{m.task_open_data_tools()}</a>
+              {/if}
+            {/if}
           </div>
           {#if notice}<p role="status" class="my-2 text-sm [overflow-wrap:anywhere]">{notice}</p>{/if}
           {#if task.status === 2 || task.progress > 0}
@@ -243,6 +272,8 @@
               {task.error || maintenanceErrors[task.maintenance?.failure_code ?? '']?.()
                 || task.maintenance?.failure || m.task_failure_unavailable()}
             </p>
+          {:else if task.status === interrupted}
+            <p class="alert alert-warning my-3 text-sm" role="status">{m.task_interrupted_detail()}</p>
           {/if}
 
           <h3 class="mt-5 mb-1 text-sm font-semibold">{m.task_artifacts()}</h3>

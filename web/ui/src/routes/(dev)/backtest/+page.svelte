@@ -359,6 +359,8 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
               <div class="text-2xl font-bold">{legacyMetric(task.profitRate, isUnified, 1, '%')}</div>
             {:else if task.status === cancelled}
               <span class="badge badge-neutral">{m.bt_cancelled()}</span>
+            {:else if task.status === 6}
+              <a class="badge badge-warning link" href={localizeHref(`/tasks?id=${task.id}`)} onclick={(event) => event.stopPropagation()}>{m.task_interrupted()}</a>
             {:else if task.status === 4}
               <Icon name="alert" class="size-6 text-red-700"/>
             {:else}

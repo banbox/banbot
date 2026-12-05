@@ -27,9 +27,19 @@ type node struct {
 	client               *http.Client
 	mu                   sync.Mutex
 	cache                map[cacheKey]snapshot
+	active               map[grantKey]*grantReads
 }
 
-type cacheKey struct{ digest, subject, account, tool, arguments string }
+type grantKey struct{ subject, account string }
+
+type cacheKey struct {
+	grantKey
+	digest, tool, arguments string
+}
+
+type grantReads struct {
+	count int
+}
 
 type snapshot struct {
 	result      nodeResult
@@ -40,6 +50,7 @@ type snapshot struct {
 type nodeResult struct {
 	Source json.RawMessage `json:"source"`
 	Data   json.RawMessage `json:"data"`
+	DataAt *time.Time      `json:"data_at"`
 	Error  *mcp.ToolError  `json:"error"`
 }
 
@@ -47,6 +58,7 @@ type response struct {
 	Node        string          `json:"node"`
 	Account     string          `json:"account"`
 	UpdatedAt   time.Time       `json:"updated_at"`
+	DataAt      *time.Time      `json:"data_at"`
 	Cached      bool            `json:"cached"`
 	Source      json.RawMessage `json:"source"`
 	Data        json.RawMessage `json:"data"`
@@ -64,15 +76,6 @@ func nodeClient(concurrency int) *http.Client {
 }
 
 func (n *node) read(ctx context.Context, token tokenRecord, account, tool string, args json.RawMessage) (response, error) {
-	key := cacheKey{token.Digest, token.Subject, account, tool, string(args)}
-	if n.ttl > 0 {
-		n.mu.Lock()
-		cached, ok := n.cache[key]
-		n.mu.Unlock()
-		if ok && time.Since(cached.updatedAt) < n.ttl {
-			return n.response(account, cached, true), nil
-		}
-	}
 	select {
 	case n.slots <- struct{}{}:
 		defer func() { <-n.slots }()
@@ -85,43 +88,56 @@ func (n *node) read(ctx context.Context, token tokenRecord, account, tool string
 	if err != nil || len(body) > maxNodeRequest {
 		return response{}, toolError("validation", "arguments", "invalid read arguments")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return response{}, unavailable()
+	key := cacheKey{grantKey{token.Subject, account}, token.Digest, tool, string(args)}
+	n.mu.Lock()
+	if n.active == nil {
+		n.active = make(map[grantKey]*grantReads)
 	}
-	req.Header.Set("Authorization", "Bearer "+n.secret)
-	req.Header.Set(SubjectHeader, token.Subject)
-	req.Header.Set(AccountHeader, account)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := n.client.Do(req)
-	if err != nil {
+	active := n.active[key.grantKey]
+	if active == nil {
+		active = &grantReads{}
+		n.active[key.grantKey] = active
+	}
+	active.count++
+	cached, ok := n.cache[key]
+	probe := ok && time.Since(cached.updatedAt) < n.ttl
+	n.mu.Unlock()
+	defer func() {
+		n.mu.Lock()
+		active.count--
+		if active.count == 0 && n.active[key.grantKey] == active {
+			delete(n.active, key.grantKey)
+		}
+		n.mu.Unlock()
+	}()
+
+	result, confirmed, failure := n.request(ctx, key.grantKey, body, probe)
+	if confirmed && time.Since(cached.updatedAt) >= n.ttl {
+		// The original TTL can expire while the authorization check is in flight.
+		result, confirmed, failure = n.request(ctx, key.grantKey, body, false)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if failure != nil {
+		if failure.Stage == "authorization" || probe && (failure.Code == mcp.CodeUnavailable || failure.Code == mcp.CodeInternal) {
+			// A node grant covers all tools and upstream tokens for this subject and account.
+			for entry := range n.cache {
+				if entry.grantKey == key.grantKey {
+					delete(n.cache, entry)
+				}
+			}
+			delete(n.active, key.grantKey)
+		}
+		return response{}, failure
+	}
+	if n.active[key.grantKey] != active {
+		return response{}, toolError("authorization", "account", "node authorization changed during the read")
+	}
+	if ctx.Err() != nil {
 		return response{}, nodeFailure(ctx)
 	}
-	defer res.Body.Close()
-	switch res.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return response{}, toolError("authorization", "account", "node denied the read")
-	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
-		return response{}, toolError("validation", "arguments", "node rejected read arguments")
-	case http.StatusTooManyRequests:
-		return response{}, nodeBusy()
-	default:
-		return response{}, unavailable()
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxNodeResponse+1))
-	if err != nil {
-		return response{}, nodeFailure(ctx)
-	}
-	var result nodeResult
-	if len(raw) > maxNodeResponse || bytes.Contains(raw, []byte(n.secret)) || json.Unmarshal(raw, &result) != nil {
-		return response{}, unavailable()
-	}
-	if result.Error != nil {
-		return response{}, nodeToolFailure(result.Error)
-	}
-	if !jsonObject(result.Source) || len(result.Data) == 0 {
-		return response{}, unavailable()
+	if confirmed {
+		return n.response(account, cached, true), nil
 	}
 	snap := snapshot{result: result, updatedAt: time.Now().UTC()}
 	if tool == listOrders {
@@ -139,15 +155,73 @@ func (n *node) read(ctx context.Context, token tokenRecord, account, tool string
 	return n.response(account, snap, false), nil
 }
 
+func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe bool) (nodeResult, bool, *mcp.ToolError) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nodeResult{}, false, unavailable()
+	}
+	req.Header.Set("Authorization", "Bearer "+n.secret)
+	req.Header.Set(SubjectHeader, grant.subject)
+	req.Header.Set(AccountHeader, grant.account)
+	req.Header.Set("Content-Type", "application/json")
+	if probe {
+		req.Header.Set(AuthorizeOnlyHeader, "1")
+		req.Header.Set("Cache-Control", "no-cache, no-store")
+	}
+	res, err := n.client.Do(req)
+	if err != nil {
+		return nodeResult{}, false, nodeFailure(ctx)
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+		// Older nodes ignore the probe header and return a newly authorized read.
+	case http.StatusNoContent:
+		if values := res.Header.Values(AuthorizeOnlyHeader); probe && len(values) == 1 && values[0] == "1" {
+			return nodeResult{}, true, nil
+		}
+		return nodeResult{}, false, unavailable()
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nodeResult{}, false, toolError("authorization", "account", "node denied the read")
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return nodeResult{}, false, toolError("validation", "arguments", "node rejected read arguments")
+	case http.StatusTooManyRequests:
+		return nodeResult{}, false, nodeBusy()
+	default:
+		return nodeResult{}, false, unavailable()
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxNodeResponse+1))
+	if err != nil {
+		return nodeResult{}, false, nodeFailure(ctx)
+	}
+	var result nodeResult
+	if len(raw) > maxNodeResponse || bytes.Contains(raw, []byte(n.secret)) || json.Unmarshal(raw, &result) != nil {
+		return nodeResult{}, false, unavailable()
+	}
+	if result.Error != nil {
+		return nodeResult{}, false, nodeToolFailure(result.Error)
+	}
+	if !jsonObject(result.Source) || len(result.Data) == 0 {
+		return nodeResult{}, false, unavailable()
+	}
+	if result.DataAt != nil {
+		if result.DataAt.IsZero() {
+			return nodeResult{}, false, unavailable()
+		}
+		utc := result.DataAt.UTC()
+		result.DataAt = &utc
+	}
+	return result, false, nil
+}
+
 func jsonObject(raw json.RawMessage) bool { return len(raw) != 0 && raw[0] == '{' }
 
 func (n *node) response(account string, snap snapshot, cached bool) response {
-	return response{n.id, account, snap.updatedAt, cached, snap.result.Source, snap.result.Data, snap.nextOrderID}
+	return response{n.id, account, snap.updatedAt, snap.result.DataAt, cached, snap.result.Source, snap.result.Data, snap.nextOrderID}
 }
 
+// store is called with n.mu held.
 func (n *node) store(key cacheKey, value snapshot) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	if _, exists := n.cache[key]; !exists && len(n.cache) >= maxCacheEntries {
 		oldest := key
 		for candidate, snap := range n.cache {
@@ -160,14 +234,14 @@ func (n *node) store(key cacheKey, value snapshot) {
 	n.cache[key] = value
 }
 
-func nodeFailure(ctx context.Context) error {
+func nodeFailure(ctx context.Context) *mcp.ToolError {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return retryableUnavailable("timeout", "node read exceeded its timeout")
 	}
 	return unavailable()
 }
 
-func unavailable() error {
+func unavailable() *mcp.ToolError {
 	return retryableUnavailable("unavailable", "node read endpoint is unavailable")
 }
 
@@ -181,10 +255,10 @@ func nodeBusy() *mcp.ToolError {
 
 func nodeToolFailure(failure *mcp.ToolError) *mcp.ToolError {
 	switch {
+	case failure.Code == mcp.CodeForbidden || failure.Stage == "authorization":
+		return toolError("authorization", "account", "node denied the read")
 	case failure.Code == mcp.CodeInvalidArgument || failure.Code == "" && failure.Stage == "validation":
 		return toolError("validation", "arguments", "node rejected read arguments")
-	case failure.Code == mcp.CodeForbidden:
-		return toolError("authorization", "account", "node denied the read")
 	case failure.Code == mcp.CodeRateLimited:
 		return nodeBusy()
 	case failure.Code == mcp.CodeUnavailable:
