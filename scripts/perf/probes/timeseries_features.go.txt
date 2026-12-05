@@ -1,0 +1,50 @@
+package opt
+
+import (
+	"os"
+	"testing"
+
+	"github.com/banbox/banbot/biz"
+)
+
+func perfRecordSignals() bool {
+	return os.Getenv("PERF_RECORD_SIGNALS") == "1"
+}
+
+func perfRunTimeSeriesFeatures(t *testing.T) {
+	dir := os.Getenv("PERF_ARTIFACT_DIR")
+	var closeSignals func(bool)
+	var lifecycle *backtestLifecycle
+	start := func(trader biz.Trader) {
+		bt := &BackTest{BackTestLite: &BackTestLite{Trader: trader, BTResult: &BTResult{OutDir: dir}}}
+		lifecycle = bt.startOrderLifecycle()
+		biz.InitOdSubsWithRuntimeDeps(trader.RuntimeDependencies())
+		closeSignals = bt.startSignalLog()
+		t.Cleanup(func() {
+			if closeSignals != nil {
+				closeSignals(false)
+			}
+			if lifecycle != nil {
+				_ = lifecycle.finish(false)
+			}
+		})
+		if (closeSignals != nil) != perfRecordSignals() ||
+			(lifecycle != nil) != (os.Getenv(backtestLifecycleEnv) == "1") {
+			t.Fatal("recorder state differs from requested mode")
+		}
+	}
+	result := perfBLRun(t, perfBLGenBars(), true, start)
+	// The probe writes its core artifacts before calling these publication
+	// hooks, just as the completed backtest report does.
+	perfWriteTimeSeries(t, result)
+	if lifecycle != nil {
+		if err := lifecycle.finish(true); err != nil {
+			t.Fatal(err)
+		}
+		lifecycle = nil
+	}
+	if closeSignals != nil {
+		closeSignals(true)
+		closeSignals = nil
+	}
+}

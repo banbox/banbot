@@ -1,0 +1,39 @@
+package lifecycle
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func perfShutdown(b *testing.B, path string) {
+	for b.Loop() {
+		journal := Open(path)
+		if (journal != nil) != (path != "") {
+			b.Fatal("unexpected shutdown journal state")
+		}
+		journal.Record("startup", "started")
+		journal.BeginStop()
+		journal.Finish(nil)
+	}
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var snapshot Snapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil || snapshot.Current == nil ||
+		snapshot.Current.StoppedMS == 0 || len(snapshot.Current.Events) != 6 ||
+		snapshot.Current.Events[1].Kind != "stop_requested" || snapshot.Current.Events[5].Kind != "stopped" {
+		b.Fatalf("incomplete persisted shutdown: %s (%v)", data, err)
+	}
+}
+
+func BenchmarkPerfShutdownDisabled(b *testing.B) { perfShutdown(b, "") }
+
+func BenchmarkPerfShutdownEnabled(b *testing.B) {
+	perfShutdown(b, filepath.Join(b.TempDir(), "journal.json"))
+}

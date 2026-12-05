@@ -32,6 +32,50 @@ BENCHMARKS = {
     "RemoteConfigured": ("biz", None),
     "RemoteAudit": ("biz", "biz/remote_audit.go"),
 }
+# Candidate-only operations with no equivalent baseline workload.
+CORE_BENCHMARKS = {
+    "FactorCatalog": "dev",
+    "FactorDraft": "dev",
+    "FactorHubPoll": "live",
+    "FactorHubTargets": "live",
+    "FactorHubDashboard": "live",
+    "OrderLifecycleRead": "execution",
+    "ShutdownDisabled": "lifecycle",
+    "ShutdownEnabled": "lifecycle",
+    "DeterminismCompare": "repro",
+}
+CORE_PROBES = {
+    "opt": ("opt", "timeseries_features"),
+    "dev": ("web/dev", "factor_params"),
+    "live": ("web/live", "factor_hub"),
+    "execution": ("execution", "order_lifecycle"),
+    "lifecycle": ("internal/lifecycle", "shutdown"),
+    "repro": ("opt/repro", "determinism"),
+}
+TS_CORE_FILES = ("orders.txt", "equity.txt", "statistics.json")
+FACTOR_CORE_FILES = ("orders.jsonl", "equity.jsonl", "events.jsonl", "statistics.json")
+CORE_FILES = {
+    "timeseries": TS_CORE_FILES,
+    "factor": FACTOR_CORE_FILES,
+    "factor_configured": FACTOR_CORE_FILES,
+    "paper": ("orders.json", "equity.json", "statistics.json"),
+}
+TS_MODES = {
+    "timeseries_recorders_off": (),
+    "timeseries_signals": ("signals.jsonl",),
+    "timeseries_order_diagnostics": ("order-lifecycle.jsonl",),
+    "timeseries_both": ("signals.jsonl", "order-lifecycle.jsonl"),
+}
+CORE_CONTROLS = {
+    **{mode: "timeseries_recorders_off" for mode, files in TS_MODES.items() if files},
+    "FactorHubTargets": "FactorHubPoll",
+    "ShutdownEnabled": "ShutdownDisabled",
+}
+BASELINE_CONTROLS = {"LiveSubscribed": "LiveNoSubscriber", **dict.fromkeys(TS_MODES, "timeseries")}
+WORKLOAD_NOTES = dict.fromkeys(
+    ("RemoteConfigured", "RemoteAudit"),
+    "Sustained overload on asynchronous audit implementations. Use BenchmarkRemoteConfiguredAccepted for accepted enqueue evidence.",
+)
 PROBES = {
     "backtest": ("biz", None),
     "factor": ("factor/runner", None),
@@ -41,6 +85,7 @@ PROBES = {
     "audit": ("biz", "biz/remote_audit.go"),
 }
 FIXTURE_REF = "d3fda2b0b14aaa2f7c20ccf9de64d46389e78ab6"
+TS_FIXTURE = "biz/zz_perf_baseline_fixture_test.go"
 FIXTURES = (
     "biz/bt_baseline_test.go",
     "factor/runner/report_run_test.go",
@@ -73,20 +118,72 @@ def prepare_fixtures(output):
                 if source.count(old) != 1:
                     raise ValueError(f"unexpected pinned fixture source: {old}")
                 source = source.replace(old, new)
+        if name == FIXTURES[0]:
+            # Keep the repository's fixture and its callers in the package.
+            source = source.split("func blSameLine(", 1)[0]
+            for package in ("bytes", "compress/gzip", "io", "os", "path/filepath", "github.com/sasha-s/go-deadlock"):
+                source = replace_once(source, f'\n\t"{package}"', "")
+            source = re.sub(r"\bbl(?=[A-Z])", "perfBL", source)
+            source = replace_once(source, "func newBLExchange(", "func newPerfBLExchange(")
+            source = replace_once(source, ":= newBLExchange()", ":= newPerfBLExchange()")
+            name = TS_FIXTURE
+        if name == "factor/runner/runner_test.go":
+            # Gob map iteration changes the archive digest embedded in the
+            # report. This fixture only needs the close column on kline rows.
+            source = replace_once(source, '{"close": price, "custom": int64(bar), "nullable": nil}',
+                                  '{"close": price}')
         path = output / Path(name).name
         path.write_text(source + "\n", encoding="utf-8")
         fixtures[name] = path
     return fixtures
 
 
-def build(root, directory, fixtures):
+def replace_once(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f"unexpected fixture source: {old}")
+    return source.replace(old, new)
+
+
+def ts_feature_overlay(directory, fixture):
+    # The pinned fixture uses exported biz APIs. Run the same code in opt
+    # so it can call the real recorder startup and publication hooks.
+    source = fixture.read_text()
+    for old, new in (
+        ("package biz", "package opt"),
+        ('"github.com/banbox/banbot/btime"', '"github.com/banbox/banbot/btime"\n\t. "github.com/banbox/banbot/biz"'),
+        ("dump bool) perfBLResult", "dump bool, start func(Trader)) perfBLResult"),
+        ("BTStrict:           true,", "BTStrict:           true,\n\t\tBTRecordSignals:    perfRecordSignals(),"),
+        ("\tInitOdSubsWithRuntimeDeps(&deps)\n", ""),
+        ("\n\topenList := ", "\n\tstart(trader)\n\n\topenList := "),
+    ):
+        source = replace_once(source, old, new)
+    path = directory / "timeseries_fixture.go"
+    path.write_text(source, encoding="utf-8")
+    probe = (HERE / "probes" / "backtest.go.txt").read_text()
+    probe = replace_once(probe, "package biz", "package opt")
+    probe = replace_once(probe, "perfWriteTimeSeries(t, perfBLRun(t, perfBLGenBars(), true))",
+                         "perfRunTimeSeriesFeatures(t)")
+    test = directory / "timeseries_test.go"
+    test.write_text(probe, encoding="utf-8")
+    return path, test
+
+
+def build(root, directory, fixtures, core=False):
     directory.mkdir()
     overlay = directory / "overlay.json"
     files = {str(root / package / f"zz_perf_{name}_test.go"): str(HERE / "probes" / f"{name}.go.txt")
              for name, (package, feature) in PROBES.items() if feature is None or (root / feature).is_file()}
     files.update({str(root / name): str(path) for name, path in fixtures.items()})
+    packages = dict(PACKAGES)
+    if core:
+        for binary, (package, probe) in CORE_PROBES.items():
+            files[str(root / package / f"zz_perf_{probe}_test.go")] = str(HERE / "probes" / f"{probe}.go.txt")
+            packages[binary] = f"./{package}"
+        fixture, test = ts_feature_overlay(directory, fixtures[TS_FIXTURE])
+        files[str(root / "opt/zz_perf_timeseries_fixture_test.go")] = str(fixture)
+        files[str(root / "opt/zz_perf_timeseries_test.go")] = str(test)
     overlay.write_text(json.dumps({"Replace": files}), encoding="utf-8")
-    for binary, package in PACKAGES.items():
+    for binary, package in packages.items():
         try:
             command(["go", "test", "-c", "-mod=readonly", "-pgo=off", f"-overlay={overlay}",
                      "-o", str(directory / binary), package], root)
@@ -94,12 +191,14 @@ def build(root, directory, fixtures):
             raise ValueError(f"build {root} {package}:\n{error.output}") from error
 
 
-def run(binary, args, log, scratch, artifacts=None):
+def run(binary, args, log, scratch, artifacts=None, extra_env=None):
     scratch.mkdir(exist_ok=True)
     env = dict(ENV, HOME=str(scratch), TMPDIR=str(scratch), XDG_CONFIG_HOME=str(scratch))
     if artifacts:
         artifacts.mkdir(parents=True)
         env["PERF_ARTIFACT_DIR"] = str(artifacts)
+    if extra_env:
+        env.update(extra_env)
     with log.open("wb") as output:
         started = time.perf_counter_ns()
         with subprocess.Popen([str(binary), "-test.timeout=4m", *args], env=env, cwd=scratch,
@@ -112,10 +211,10 @@ def run(binary, args, log, scratch, artifacts=None):
     return elapsed, usage
 
 
-def replay(binary, test, path, scratch, sampled):
+def replay(binary, test, path, scratch, sampled, extra_env=None):
     path.mkdir(parents=True)
     log = path / "run.log"
-    elapsed, usage = run(binary, [f"-test.run=^{test}$"], log, scratch, path / "artifacts")
+    elapsed, usage = run(binary, [f"-test.run=^{test}$"], log, scratch, path / "artifacts", extra_env)
     if not sampled:
         return {}
     allocations = re.findall(r"^PERF_MALLOCS (\d+)$", log.read_text(), re.MULTILINE)
@@ -206,9 +305,13 @@ def json_additions(base, candidate):
     return 0
 
 
-def compare_artifacts(base, candidate):
+def compare_artifacts(base, candidate, *, required=(), exact=False, only_required=False):
     results = []
-    for name in sorted({p.name for p in base.iterdir()} | {p.name for p in candidate.iterdir()}):
+    names = set(required)
+    if not only_required:
+        names.update(p.name for p in base.iterdir())
+        names.update(p.name for p in candidate.iterdir())
+    for name in sorted(names):
         old, new = base / name, candidate / name
         a = old.read_bytes() if old.is_file() else None
         b = new.read_bytes() if new.is_file() else None
@@ -216,9 +319,11 @@ def compare_artifacts(base, candidate):
                   for key, value in (("baseline", a), ("candidate", b))}
         status = "added" if a is None else "identical" if a == b else "changed"
         detail = ""
-        if status == "changed" and b is None:
+        if name in required and (a is None or b is None):
+            status, detail = "changed", "missing required file"
+        elif status == "changed" and b is None:
             detail = "missing file"
-        if status == "changed" and b is not None and old.suffix in (".json", ".jsonl"):
+        elif status == "changed" and not exact and old.suffix in (".json", ".jsonl"):
             try:
                 left, right = ([a], [b]) if old.suffix == ".json" else (
                     a.splitlines(keepends=True), b.splitlines(keepends=True))
@@ -243,6 +348,38 @@ def compare_artifacts(base, candidate):
     return results
 
 
+def check_ts_sidecars(folder, expected):
+    checks = []
+    for name, kinds in (
+        ("signals.jsonl", {"signal", "fill"}),
+        ("order-lifecycle.jsonl", {"entry_created", "entry_filled", "exit_filled"}),
+    ):
+        path = folder / name
+        detail, digest = "", None
+        if path.is_file():
+            raw = path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if name not in expected:
+                detail = "unexpected sidecar in disabled mode"
+            else:
+                try:
+                    records = [json.loads(line) for line in raw.splitlines()]
+                    if name == "signals.jsonl":
+                        if not records or records.pop(0) != {"version": 1}:
+                            raise ValueError("invalid signal header")
+                    found = {record["kind"] for record in records}
+                    if not raw.endswith(b"\n") or not kinds <= found:
+                        detail = "incomplete sidecar event stream"
+                except (ValueError, KeyError, TypeError):
+                    detail = "invalid sidecar JSONL"
+        elif name in expected:
+            detail = "missing required sidecar"
+        checks.append({"file": name, "status": "changed" if detail else "verified",
+                       "detail": detail or ("required events present" if digest else "absent as expected"),
+                       "sha256": {"baseline": None, "candidate": digest}})
+    return checks
+
+
 def distribution(values):
     median = statistics.median(values)
     mad = statistics.median(abs(value - median) for value in values)
@@ -256,10 +393,10 @@ def comparison(samples):
         first = samples["baseline"].get((name, metric))
         second = samples["candidate"].get((name, metric))
         reference = name
-        # The pre-dashboard revision can only run the no-subscriber control.
-        # A candidate subscriber still needs to prove the bar budget.
-        if first is None and name == "LiveSubscribed":
-            reference = "LiveNoSubscriber"
+        # Enabled TS recorder modes and the subscriber workload still
+        # have to meet the baseline hot-path budget.
+        if first is None and name in BASELINE_CONTROLS:
+            reference = BASELINE_CONTROLS[name]
             first = samples["baseline"].get((reference, metric))
         a, b = (distribution(values) if values else None for values in (first, second))
         change = None
@@ -271,9 +408,15 @@ def comparison(samples):
             else:
                 status = "pass"
         else:
-            status = "added" if a is None else "missing"
+            status = "absolute" if a is None and name not in BASELINE_CONTROLS else "missing"
+        control_name = CORE_CONTROLS.get(name)
+        control_values = samples["candidate"].get((control_name, metric))
+        control = distribution(control_values) if control_values else None
+        overhead = (b["median"] - control["median"]) if b is not None and control is not None else None
         rows.append({"workload": name, "metric": metric, "baseline_workload": reference, "baseline": a,
-                     "candidate": b, "change_pct": change, "status": status})
+                     "candidate": b, "change_pct": change, "status": status,
+                     "candidate_control_workload": control_name, "candidate_control_delta": overhead,
+                     "note": WORKLOAD_NOTES.get(name)})
     return rows
 
 
@@ -287,8 +430,8 @@ def markdown(report):
              "", f'{report["environment"]["cpu"]} | {report["environment"]["go"]} | '
              f'{report["environment"]["platform"]} | GOMAXPROCS={ENV["GOMAXPROCS"]}',
              "", f'{report["runs"]} samples per metric. Cells show median (relative MAD).',
-             "", "| Workload | Metric | Baseline | Candidate | Change | Gate |",
-             "|---|---|---:|---:|---:|---|"]
+             "", "| Workload | Metric | Baseline | Candidate | Change | Gate | Candidate control delta |",
+             "|---|---|---:|---:|---:|---|---|"]
     for row in report["metrics"]:
         workload = row["workload"]
         if workload != row["baseline_workload"]:
@@ -297,11 +440,15 @@ def markdown(report):
         delta = f"{change:+.2f}%" if change is not None else "-"
         if row["status"] == "regression":
             delta = f'<span style="color:red">**{delta}**</span>'
+        overhead = row["candidate_control_delta"]
+        control = f'{overhead:+.5g} vs {row["candidate_control_workload"]}' if overhead is not None else "-"
         lines.append(f'| {workload} | {row["metric"]} | {cell(row["baseline"])} | '
-                     f'{cell(row["candidate"])} | {delta} | {row["status"]} |')
+                     f'{cell(row["candidate"])} | {delta} | {row["status"]} | {control} |')
+    lines += ["", *[f'- {name}: {note}' for name, note in WORKLOAD_NOTES.items()
+                    if any(row["workload"] == name for row in report["metrics"])]]
     lines += ["", "## Artifact parity", "", "| Round | Replay | File | Result |", "|---:|---|---|---|"]
     for item in report["parity"]:
-        if item["round"] and item["status"] == "identical":
+        if item["round"] and item["status"] in ("identical", "verified"):
             continue
         detail = f' ({item["detail"]})' if item["detail"] else ""
         lines.append(f'| {item["round"]} | {item["replay"]} | {item["file"]} | {item["status"]}{detail} |')
@@ -329,6 +476,7 @@ def collect(args, out, roots):
          if line.startswith("model name")), platform.machine())
     cores = os.cpu_count()
     report = {"threshold_pct": LIMIT, "runs": args.runs, "benchtime": args.benchtime,
+              "core_features": args.core_features,
               "environment": {"cpu": cpu, "logical_cpus": cores, "platform": platform.platform(),
                               "go": command(["go", "version"]), "gomaxprocs": int(ENV["GOMAXPROCS"])},
               "revisions": {}, "dirty": {}, "load": [], "metrics": [], "parity": [],
@@ -338,10 +486,13 @@ def collect(args, out, roots):
     fixtures = prepare_fixtures(out / "fixtures")
     report["fixtures_sha256"] = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in fixtures.items()}
     report["fixture_revision"] = FIXTURE_REF
+    replays = dict(REPLAYS)
+    if args.core_features:
+        replays["factor_configured"] = ("runner", "TestPerfFactorConfigured")
     for side, root in roots.items():
         report["revisions"][side] = command(["git", "rev-parse", "HEAD"], root)
         report["dirty"][side] = bool(command(["git", "status", "--porcelain", "--untracked-files=no"], root))
-        build(root, out / side / "bin", fixtures)
+        build(root, out / side / "bin", fixtures, core=args.core_features and side == "candidate")
     samples = {side: {} for side in roots}
 
     def one_round(index, side):
@@ -350,10 +501,20 @@ def collect(args, out, roots):
         scratch = out / side / "scratch"
         binaries = out / side / "bin"
         values = {}
-        for name, (binary, test) in REPLAYS.items():
+        for name, (binary, test) in replays.items():
             values[name] = replay(binaries / binary, test, path / name, scratch, name != "paper")
         for name, (binary, feature) in BENCHMARKS.items():
             if not feature or (roots[side] / feature).is_file():
+                values[name] = benchmark(binaries / binary, name, path, scratch, args.benchtime)
+        if args.core_features and side == "candidate":
+            modes = list(TS_MODES.items())
+            if index % 2 == 0:
+                modes.reverse()
+            for name, expected in modes:
+                flags = {"PERF_RECORD_SIGNALS": str(int("signals.jsonl" in expected)),
+                         "BANBOT_BT_ORDER_LIFECYCLE": str(int("order-lifecycle.jsonl" in expected))}
+                values[name] = replay(binaries / "opt", "TestPerfTimeSeries", path / name, scratch, True, flags)
+            for name, binary in CORE_BENCHMARKS.items():
                 values[name] = benchmark(binaries / binary, name, path, scratch, args.benchtime)
         if index:
             for workload, metrics in values.items():
@@ -381,15 +542,31 @@ def collect(args, out, roots):
         if index and max(before[0], after[0]) > ceiling:
             report["unstable"].append(f"pair {index}: 1-minute load exceeded {ceiling:.2f}")
 
-    for name in REPLAYS:
+    for name in replays:
         for index in range(args.runs + 1):
             folders = [out / side / f"run-{index:02d}" / name / "artifacts" for side in roots]
-            report["parity"] += [dict(item, replay=name, round=index) for item in compare_artifacts(*folders)]
+            required = CORE_FILES.get(name, ()) if args.core_features else ()
+            report["parity"] += [dict(item, replay=name, round=index)
+                                 for item in compare_artifacts(*folders, required=required, exact=bool(required))]
             if index:
                 for side, folder in zip(roots, folders):
                     reference = out / side / "run-00" / name / "artifacts"
+                    checks = compare_artifacts(reference, folder, required=required, exact=bool(required))
                     report["parity"] += [dict(item, replay=f"{name} {side} repeat", round=index)
-                                         for item in compare_artifacts(reference, folder) if item["status"] != "identical"]
+                                         for item in checks if item["status"] != "identical"]
+    if args.core_features:
+        for index in range(args.runs + 1):
+            path = out / "candidate" / f"run-{index:02d}"
+            for name, expected in TS_MODES.items():
+                folder = path / name / "artifacts"
+                baseline = out / "baseline" / f"run-{index:02d}" / "timeseries" / "artifacts"
+                default = path / "timeseries_recorders_off" / "artifacts"
+                checks = compare_artifacts(baseline, folder, required=TS_CORE_FILES, exact=True, only_required=True)
+                report["parity"] += [dict(item, replay=f"{name} vs baseline", round=index) for item in checks]
+                if expected:
+                    checks = compare_artifacts(default, folder, required=TS_CORE_FILES, exact=True, only_required=True)
+                    report["parity"] += [dict(item, replay=f"{name} vs recorders off", round=index) for item in checks]
+                report["parity"] += [dict(item, replay=name, round=index) for item in check_ts_sidecars(folder, expected)]
     report["metrics"] = comparison(samples)
     for row in report["metrics"]:
         for side in roots:
@@ -412,6 +589,7 @@ def main():
     parser.add_argument("candidate")
     parser.add_argument("--out", required=True, help="new output directory outside both worktrees")
     parser.add_argument("--runs", type=int, default=7)
+    parser.add_argument("--core-features", action="store_true", help="require and measure the six integrated core features")
     parser.add_argument("--benchtime", default="350ms", help="Go benchmark time per sample")
     parser.add_argument("--max-load-per-cpu", type=float, default=1.0)
     parser.add_argument("--load-wait", type=float, default=10, help="seconds to wait per pair for load to settle")

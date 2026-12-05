@@ -1,0 +1,121 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/gofiber/fiber/v2"
+	"github.com/shopspring/decimal"
+)
+
+func perfFactorHub(b *testing.B, url string, wantsTargets bool) {
+	ctx := b.Context()
+	account := execution.AccountKey{VenueSessionIdentity: "perf-factor-hub", Account: "acc", SettlementDomain: "USDT"}
+	registry := &execution.AccountRegistry{}
+	b.Cleanup(registry.Close)
+	owner, err := registry.Acquire(account)
+	if err != nil {
+		b.Fatal(err)
+	}
+	paper, err := execution.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	if err != nil {
+		b.Fatal(err)
+	}
+	service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{Memory: true, Adapter: paper})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = service.Close() })
+	if err := service.Store().SavePlan(ctx, execution.Plan{
+		ID: "perf-targets", Sequence: 1, DecisionMS: 42, ExpiresMS: 100,
+		Targets: []execution.ExecutableTarget{{Strategy: "alpha", Lot: "factor:2", Instrument: "BTC", SignedSteps: 4}},
+	}); err != nil {
+		b.Fatal(err)
+	}
+	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
+		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = hub.Close() })
+	if err := hub.Register(ctx, execution.HubAccountRegistration{Account: account, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
+		b.Fatal(err)
+	}
+	state, stateErr := core.NewState(ctx)
+	if stateErr != nil {
+		b.Fatal(stateErr)
+	}
+	b.Cleanup(func() { state.Close() })
+	accounts := map[string]*config.AccountConfig{"acc": {}}
+	deps := biz.RuntimeDeps{
+		Core: state, Clock: btime.NewClockState(true, nil), Orders: ormo.NewOrderState(),
+		Trading: biz.NewTradingState(), Accounts: accounts, DefaultAccount: account.Account,
+		Config: config.NewSnapshot(&config.Config{
+			Accounts: accounts, RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
+		}),
+	}
+	client := execution.NewLocalHubPort(hub)
+	release, err := biz.BindHubAccountReader(deps, client, account, execution.PortfolioRisk{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(release)
+	app := fiber.New()
+	RegisterBotAPI(app, deps)
+	read := func() []byte {
+		req := httptest.NewRequest("GET", url, nil)
+		req.Header.Set("X-Account", account.Account)
+		res, err := app.Test(req, -1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != 200 {
+			b.Fatalf("%s returned %d: %s (%v)", url, res.StatusCode, raw, err)
+		}
+		return raw
+	}
+	check := func(raw []byte) {
+		var targets *factorDashboardState
+		if url == "/factor_state" {
+			targets = &factorDashboardState{}
+			if err := json.Unmarshal(raw, targets); err != nil {
+				b.Fatal(err)
+			}
+		} else {
+			var status executionStatus
+			if err := json.Unmarshal(raw, &status); err != nil || status.Mode != "hub" || status.Lots == nil {
+				b.Fatalf("invalid execution poll: %s (%v)", raw, err)
+			}
+			targets = status.FactorTargets
+		}
+		if (targets != nil) != wantsTargets ||
+			(wantsTargets && (!targets.LedgerReady || targets.RebalanceMS != 42 || len(targets.Positions) != 1 ||
+				targets.Positions[0].DeltaSteps == nil || *targets.Positions[0].DeltaSteps != "4")) {
+			b.Fatalf("unexpected factor targets: %s", raw)
+		}
+	}
+	check(read())
+	var last []byte
+	for b.Loop() {
+		last = read()
+	}
+	check(last)
+}
+
+func BenchmarkPerfFactorHubPoll(b *testing.B) { perfFactorHub(b, "/exec_status", false) }
+func BenchmarkPerfFactorHubTargets(b *testing.B) {
+	perfFactorHub(b, "/exec_status?factor_targets=1", true)
+}
+func BenchmarkPerfFactorHubDashboard(b *testing.B) { perfFactorHub(b, "/factor_state", true) }

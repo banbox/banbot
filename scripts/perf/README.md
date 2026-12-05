@@ -17,6 +17,12 @@ The driver compiles Go test binaries with overlays and leaves both worktrees
 untouched. Network traffic during measurement is limited to the dashboard
 benchmark's IPv4 loopback connection. All orders use offline simulation.
 
+For the six-feature integration, pass `--core-features` with the real
+`d3fda2b` worktree as baseline and the integrated worktree as candidate.
+This mode requires every candidate feature probe to build. It retains the
+default workloads and 5% gate and adds a matched configured momentum-vol
+archive replay with a 12-bar window and three positions per side.
+
 Each metric gets one discarded warmup and at least five paired samples.
 Execution is serial, the side running first alternates, and `GOMAXPROCS=1`,
 `GOGC=100`, `GOMEMLIMIT=off` and UTC are shared. Quit competing heavy jobs
@@ -58,15 +64,50 @@ IDs and emits Hub order views, account equity and callback/fill counts.
 
 Remote benchmarks toggle entry admission through the real command service.
 `RemoteDispatch` uses a runtime without an audit data directory.
-`RemoteConfigured` gives both revisions an audit directory and therefore
-includes the candidate's per-command JSONL append and sync. `RemoteAudit`
-isolates that append and sync on revisions with the feature. Console log
-output is suppressed for timing.
+`RemoteConfigured` gives both revisions an audit directory and drives
+the command service in a tight loop. `RemoteAudit` drives the audit writer
+directly on revisions with that feature. On asynchronous implementations
+the time-based loops can saturate the queue. Read these rows as sustained
+overload measurements. The separately run candidate
+`BenchmarkRemoteConfiguredAccepted` uses `-benchtime=32768x`, drains
+every 128 commands, and validates every expected JSONL entry. That run
+provides accepted-enqueue evidence. Console logging is suppressed for
+the harness benchmarks.
 
 Against the pre-dashboard baseline, `LiveSubscribed` is gated against its
 `LiveNoSubscriber` control. `LiveWebSocket` and `RemoteAudit` report absolute
 costs until the baseline contains those features. All three are gated
 against matching workload names once the baseline supports them.
+
+## Integrated core workloads
+
+The TS probes run the pinned replay with both recorders off, signals only,
+order diagnostics only, and both on. An `opt` overlay calls the production
+recorder startup and publication hooks around simulated Trader replay.
+Every mode requires exact order, equity, and statistics bytes against
+the baseline. Each enabled mode also compares against the same
+candidate's recorder-off control. Expected sidecars must contain required
+observed event kinds. A sidecar in a disabled mode fails parity.
+These probes bypass CLI, data provider setup, and the normal report writer.
+
+The candidate also measures catalog serialization, factor draft edit, normal
+Hub execution polling, polling with factor targets, the dedicated factor
+dashboard query, the live order lifecycle's SQLite read, shutdown journaling
+enabled and disabled, and explicit comparison of two on-disk TS reports
+with 2,048 orders each. Hub timing uses in-process Fiber requests and a local
+Hub port. Shutdown timing covers journal startup, stop request and
+completion, including persistence. The order read times the ledger
+operation behind the live endpoint.
+
+Rows labeled `absolute` show candidate-only costs. Where a candidate control
+exists, the report shows the difference of medians in the metric's units.
+These controls are the recorder-off replay, regular Hub poll, and disabled
+journaling. The 5% comparison applies to the original matched workloads,
+the configured factor replay, and all four TS modes using the baseline TS
+replay. TS allocation counts include recorder construction and publication.
+Required artifact and stability checks also apply in core mode.
+Core mode also requires exact bytes for the default TS, factor, and paper
+artifacts and for the configured factor replay.
 
 Parity checks every replay against the same round's other revision and checks
 each side against its own warmup. Text output is byte-compared. Compact JSON

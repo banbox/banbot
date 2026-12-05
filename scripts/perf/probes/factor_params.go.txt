@@ -1,0 +1,49 @@
+package dev
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/factor/runner"
+)
+
+func BenchmarkPerfFactorCatalog(b *testing.B) {
+	for b.Loop() {
+		catalog := strategyCatalog()
+		factors := catalog["factor_strategies"].([]runner.DefinitionMetadata)
+		if len(factors) == 0 {
+			b.Fatal("catalog has no factor definitions")
+		}
+		if _, err := json.Marshal(catalog); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkPerfFactorDraft(b *testing.B) {
+	const raw = "run_policy: [{engine: factor, name: momentum-vol, params: {window: 30, k: 3}}]"
+	index := 0
+	args := &factorDraftArgs{
+		preflightArgs: preflightArgs{Configs: map[string]string{"@config.yml": raw}},
+		Index:         &index,
+		Changes:       map[string]json.RawMessage{"k": json.RawMessage("5")},
+	}
+	check := func() {
+		result, err := editFactorDraft(args)
+		if err != nil {
+			b.Fatal(err)
+		}
+		spec, parseErr := config.ParseUnifiedYAML([]byte(result.Config), result.Path)
+		if parseErr != nil || spec.RunPolicy[0].Params["k"] != 5 || spec.RunPolicy[0].Params["window"] != 30 {
+			b.Fatalf("unexpected edited configuration: %s (%v)", result.Config, parseErr)
+		}
+	}
+	check()
+	for b.Loop() {
+		result, err := editFactorDraft(args)
+		if err != nil || result.Config == "" {
+			b.Fatalf("factor draft: %+v (%v)", result, err)
+		}
+	}
+}

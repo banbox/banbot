@@ -1,0 +1,36 @@
+package execution
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func BenchmarkPerfOrderLifecycleRead(b *testing.B) {
+	account := testIntent(Buy).Account
+	path := filepath.Join(b.TempDir(), "ledger.db")
+	store, err := OpenStore(path, account)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = store.Close() })
+	key := OrderLifecycleKey{Strategy: "alpha", Lot: "lot-alpha", OrderID: 21, StrategyName: "trend", Symbol: "BTC", TimeFrame: "1m"}
+	metadata := TimeSeriesMetadata{OrderID: key.OrderID, StrategyName: key.StrategyName, Symbol: key.Symbol, TimeFrame: key.TimeFrame}
+	checkpoint, err := timeSeriesMetadataCheckpoint(key.Strategy, key.Lot, metadata)
+	if err != nil {
+		b.Fatal(err)
+	}
+	checkpoint.Events = []StrategyAcceptedEvent{
+		{Strategy: key.Strategy, Lot: key.Lot, Kind: EntryIntent, CommandID: "enter", AtMS: 10},
+		{Strategy: key.Strategy, Lot: "unrelated", Kind: EntryIntent, CommandID: "other", AtMS: 11},
+	}
+	if err := store.saveAcceptedCheckpoint(b.Context(), checkpoint); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		result, err := ReadOrderLifecycle(b.Context(), path, account, key)
+		if err != nil || len(result.Events) != 1 || result.Events[0].Stage != "accepted" ||
+			result.Events[0].Time == nil || *result.Events[0].Time != 10 {
+			b.Fatalf("lifecycle read: %+v (%v)", result, err)
+		}
+	}
+}

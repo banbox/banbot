@@ -13,7 +13,13 @@ import (
 func TestPerfTimeSeries(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	result := blRun(t, blGenBars(), true)
+	perfWriteTimeSeries(t, perfBLRun(t, perfBLGenBars(), true))
+	runtime.ReadMemStats(&after)
+	fmt.Printf("PERF_MALLOCS %d\n", after.Mallocs-before.Mallocs)
+}
+
+func perfWriteTimeSeries(t *testing.T, result perfBLResult) {
+	t.Helper()
 	dir := os.Getenv("PERF_ARTIFACT_DIR")
 	orders := strings.Count(result.orders, "\n")
 	if orders < 500 || result.equity == "" {
@@ -37,12 +43,10 @@ func TestPerfTimeSeries(t *testing.T) {
 		"orders.txt": result.orders,
 		"equity.txt": result.equity,
 		"statistics.json": fmt.Sprintf("{\"orders\":%d,\"profitable_orders\":%d,\"net_profit\":%s}\n",
-			orders, wins, blNum(profit)),
+			orders, wins, perfBLNum(profit)),
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	runtime.ReadMemStats(&after)
-	fmt.Printf("PERF_MALLOCS %d\n", after.Mallocs-before.Mallocs)
 }

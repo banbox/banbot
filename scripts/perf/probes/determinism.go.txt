@@ -1,0 +1,43 @@
+package repro
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func BenchmarkPerfDeterminismCompare(b *testing.B) {
+	const count = 2048
+	var orders strings.Builder
+	orders.WriteString("sid,symbol,timeframe,direction,entAt,entTag,exitAt,profit,strategy\n")
+	for i := range count {
+		fmt.Fprintf(&orders, "1,BTC/USDT,1m,long,2024-01-01 00:00:00,entry-%d,2024-01-02 00:00:00,1.05,strategy\n", i)
+	}
+	left, right := b.TempDir(), b.TempDir()
+	for _, dir := range []string{left, right} {
+		for name, data := range map[string]string{
+			"orders.csv":  orders.String(),
+			"detail.json": fmt.Sprintf(`{"orderNum":%d,"plots":{"labels":["t1"],"real":[10000.5]}}`, count),
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	l, r := os.DirFS(left), os.DirFS(right)
+	for b.Loop() {
+		result, err := Compare(b.Context(), l, r)
+		if err != nil || !result.Equal || result.Version != Version || result.Difference != nil {
+			b.Fatalf("compare: %+v (%v)", result, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(right, "orders.csv"), []byte(strings.Replace(orders.String(), "1.05", "2.05", 1)), 0600); err != nil {
+		b.Fatal(err)
+	}
+	result, err := Compare(b.Context(), l, r)
+	if err != nil || result.Equal || result.Difference == nil {
+		b.Fatalf("changed report: %+v (%v)", result, err)
+	}
+}
