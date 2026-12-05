@@ -244,6 +244,12 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 实盘预览要求另选目标账户和环境，展示账户绑定、Hub 执行和资金费配置的脱敏差异与人工检查单。生产权限、审计和行情由操作者单独确认。目标环境 `test` 标记为现有执行路径不支持。向导仅提供模拟盘启动。
 
+受管子进程只接收服务端设置的 `BanStratDir`、`BANBOT_LIFECYCLE=on`，以及父进程已设置的 `LANG`、`LC_ALL`、`LC_CTYPE`、`LC_MESSAGES`、`TZ`。数据目录通过命令行传入。
+
+文件树隐藏数据目录中的 `deploy`。文件编辑拒绝访问该目录及其别名。`file_op` 和 `new_strat` 将操作路径限制在策略根目录内并拒绝符号链接。移动、复制、重命名和删除也拒绝包含私有部署目录的路径。
+
+回测和优化试验的配置快照读取供详情、草稿和部署预检共用，大小上限为 512 KiB。回测优先读取任务内保存的配置，缺失时从任务报告目录回读。磁盘快照从数据目录打开，只接受普通文件，拒绝报告路径中的符号链接。
+
 ### 4.4 Hub 守护进程 `hub`（别名 `spider`）
 1. `runHubWith`（`hub.go:52`）→ `openExplicitEntrySession` → `publicHubSnapshot`（:34）：仅允许 prod/dry_run，清空 accounts、exchange.items、run_policy。
 2. 以 Data 模式创建公共 Runtime，`spiderExchangeFactory` 生成子 Runtime 工厂。
@@ -320,6 +326,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 2. `/api/login` 检查密码及 `allow_ips`，签发 HS256 JWT，默认有效 168 小时。用户配置及账户自动生成用户均可用 `pwd_hash` 存储 bcrypt 哈希，客户端仍提交原密码，最多 72 字节。可运行 `htpasswd -nB -C 12 banbot` 交互生成哈希，复制冒号后的值并删除 `pwd`。`pwd_hash` 优先，旧 `pwd` 以固定长度摘要做常量时间比较，使用旧值时服务启动日志提示迁移。脱敏配置隐藏两种凭据。公开的 `/api/ping` 无需凭据，`/api/strat_call` 保持以请求中的密码 token 认证，兼容同一 bcrypt 配置。
 3. execution 机器人（时序、因子、混合）在恰有一个账户时启动本 API（`accountDashboardConfig`）。账户接口要求 `X-Account`，`wrapAccount` 从当前用户配置的 `acc_roles` 检查账户归属。
 4. `enforce_legacy_write_roles` 缺省为 `false`，旧写路由继续按账户归属授权。设为 `true` 后，`exit_order`、`close_exg_pos`、`delay_entry` 和会更新跟踪止损的 `calc_profits` 要求 `trade` 或 `admin`，`refresh_wallet` 和 `start_down_trade` 要求 `operate` 或 `admin`。角色值忽略大小写。其它角色仍可读取其账户数据。
+   受管模拟盘启用此设置。`/api/strat_call` 在该设置下只向回调及后续订单处理传递具有 `trade` 或 `admin` 权限的账户。只读仪表盘凭据调用该接口时返回 403。
 5. `/api/bot/performance` 接收 Unix 毫秒的 `start` 和 `stop`，兼容旧版的 Unix 秒参数。日、周、月分组使用查询的 `timezone`，缺省跟随服务端设置。周从当地日期的周一开始。订单分组统计和下载交易记录接口将无偏移的起止时间按请求的 `timezone` 或服务端展示时区解析为 Unix 毫秒。
 
 #### 仪表盘状态与刷新

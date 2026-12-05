@@ -137,59 +137,78 @@ func (s *DevServer) handleFileOp(c *fiber.Ctx) error {
 		return err
 	}
 
+	s.fileOpMu.Lock()
+	defer s.fileOpMu.Unlock()
 	baseDir, err := s.getRootDir()
 	if err != nil {
 		return err
 	}
-	srcPath := filepath.Join(baseDir, op.Path)
-	if !pathWithin(srcPath, baseDir) {
-		return fiber.NewError(fiber.StatusBadRequest, "path escapes root dir")
+	baseDir, err = filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return err
+	}
+	srcPath, err := s.editorFileOpPath(baseDir, filepath.Join(baseDir, op.Path), false)
+	if err != nil {
+		return err
 	}
 	// rename/cut/delete must not act on the root dir itself
 	if srcPath == filepath.Clean(baseDir) && (op.Op == "rename" || op.Op == "cut" || op.Op == "delete") {
 		return fiber.NewError(fiber.StatusBadRequest, "cannot modify root dir")
 	}
+	var targetPath string
 	switch op.Op {
-	case "newFile", "newFolder", "rename":
-		if !pathWithin(filepath.Join(srcPath, op.Target), baseDir) ||
-			(op.Op == "rename" && !pathWithin(filepath.Join(filepath.Dir(srcPath), op.Target), baseDir)) {
-			return fiber.NewError(fiber.StatusBadRequest, "target escapes root dir")
-		}
+	case "newFile", "newFolder":
+		targetPath = filepath.Join(srcPath, op.Target)
+	case "rename":
+		targetPath = filepath.Join(filepath.Dir(srcPath), op.Target)
 	case "cut", "copy":
-		if !pathWithin(filepath.Join(baseDir, op.Target, filepath.Base(srcPath)), baseDir) {
-			return fiber.NewError(fiber.StatusBadRequest, "target escapes root dir")
+		targetPath = filepath.Join(baseDir, op.Target, filepath.Base(srcPath))
+	}
+	switch op.Op {
+	case "rename", "cut", "copy", "delete":
+		if _, err := s.editorFileOpPath(baseDir, srcPath, true); err != nil {
+			return err
+		}
+	}
+	if targetPath != "" {
+		targetPath, err = s.editorFileOpPath(baseDir, targetPath, true)
+		if err != nil {
+			return err
+		}
+	}
+	if op.Op == "copy" || op.Op == "cut" {
+		if pathWithin(targetPath, srcPath) {
+			return fiber.NewError(fiber.StatusBadRequest, "target is inside source")
+		}
+		if err := s.checkEditorCopyPaths(baseDir, srcPath, targetPath); err != nil {
+			return err
 		}
 	}
 
 	switch op.Op {
 	case "newFile":
-		newPath := filepath.Join(srcPath, op.Target)
-		file, err := os.Create(newPath)
+		file, err := os.Create(targetPath)
 		if err != nil {
 			return err
 		}
 		file.Close()
 
 	case "newFolder":
-		newPath := filepath.Join(srcPath, op.Target)
-		if err = os.MkdirAll(newPath, 0755); err != nil {
+		if err = os.MkdirAll(targetPath, 0755); err != nil {
 			return err
 		}
 
 	case "rename":
-		newPath := filepath.Join(filepath.Dir(srcPath), op.Target)
-		if err = os.Rename(srcPath, newPath); err != nil {
+		if err = os.Rename(srcPath, targetPath); err != nil {
 			return err
 		}
 
 	case "cut":
-		targetPath := filepath.Join(baseDir, op.Target, filepath.Base(srcPath))
 		if err = utils.MovePath(srcPath, targetPath); err != nil {
 			return err
 		}
 
 	case "copy":
-		targetPath := filepath.Join(baseDir, op.Target, filepath.Base(srcPath))
 		if err = utils.CopyDir(srcPath, targetPath); err != nil {
 			return err
 		}

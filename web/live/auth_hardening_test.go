@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -144,6 +145,37 @@ func TestWP12LegacyWriteRouteRoles(t *testing.T) {
 						}
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestStrategyCallStrictWriteRoles(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		strict bool
+		role   string
+		want   int
+	}{
+		{"managed reader", true, "read", http.StatusForbidden},
+		{"operator", true, "operate", http.StatusForbidden},
+		{"trader", true, "TrAdE", http.StatusBadRequest},
+		{"admin", true, "admin", http.StatusBadRequest},
+		{"legacy reader", false, "read", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := testHandlerDeps(t)
+			deps.Strategies = strat.NewState()
+			deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{
+				EnforceLegacyWriteRoles: tc.strict,
+				Users:                   []*config.UserConfig{{Username: "fixture", Password: "fixture-password", AccRoles: map[string]string{"acc": tc.role}}},
+			}})
+			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
+			newAPIHandlers(deps).regApiPub(app.Group("/api"))
+			req := httptest.NewRequest(http.MethodPost, "/api/strat_call", strings.NewReader(`{"token":"fixture-password"}`))
+			response := wp12Request(t, app, req)
+			if response.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", response.StatusCode, tc.want)
 			}
 		})
 	}

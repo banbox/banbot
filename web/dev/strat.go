@@ -160,6 +160,11 @@ func (s *DevServer) makeNewStrat(folder, name string, agentScaffold bool) error 
 		return fmt.Errorf("invalid strategy package name: %s", pkgName)
 	}
 
+	s.fileOpMu.Lock()
+	defer s.fileOpMu.Unlock()
+	if err := s.checkNewStrategyPaths(folder); err != nil {
+		return err
+	}
 	baseDir, err := s.getRootDir()
 	if err != nil {
 		return err

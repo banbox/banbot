@@ -391,16 +391,7 @@ func (s *DevServer) getOptimizeTrialDraft(c *fiber.Ctx) error {
 	if index < 0 {
 		return fiber.NewError(fiber.StatusNotFound, "optimization trial not found")
 	}
-	dir, err := s.optimizeDir(task)
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	raw, err := root.ReadFile("config.yml")
+	raw, err := s.optimizeSnapshot(task)
 	if err != nil {
 		return err
 	}

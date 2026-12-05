@@ -138,7 +138,7 @@ func (m *deployManager) start(id, account string, port int, cfg []byte, dataDir,
 	}
 	cmd := command(exe, "trade", "--no-default", "--config", filepath.Join(m.dir, cfgPath),
 		"--datadir", filepath.Join(m.dir, "robot"))
-	cmd.Env = append(os.Environ(), "BanStratDir="+strategyDir, "BANBOT_LIFECYCLE=on")
+	cmd.Env = deployChildEnv(strategyDir)
 	address := fmt.Sprintf("http://127.0.0.1:%d", port)
 	output := &deployOutput{bound: make(chan struct{})}
 	stdout := &deployStream{output: output, address: address}
@@ -162,6 +162,16 @@ func (m *deployManager) start(id, account string, port int, cfg []byte, dataDir,
 	go m.awaitDashboard(child, address)
 	lease = nil
 	return m.view(record), nil
+}
+
+func deployChildEnv(strategyDir string) []string {
+	env := []string{"BanStratDir=" + strategyDir, "BANBOT_LIFECYCLE=on"}
+	for _, key := range []string{"LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
 }
 
 func (m *deployManager) failStart(root *os.Root, record deployRecord, message string) (deployRun, error) {

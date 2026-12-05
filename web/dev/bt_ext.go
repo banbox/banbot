@@ -103,6 +103,9 @@ func withBtBatch(task *ormu.Task, info string) string {
 
 func (s *DevServer) backtestSnapshot(task *ormu.Task) (string, error) {
 	if task.Config != "" {
+		if len(task.Config) > reportSnapshotLimit {
+			return "", errInvalidReportSnapshot
+		}
 		return task.Config, nil
 	}
 	dirs, err := s.taskReportDirs(task)
@@ -113,17 +116,16 @@ func (s *DevServer) backtestSnapshot(task *ormu.Task) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	root, err := os.OpenRoot(dir)
+	root, err := filepath.Abs(s.DataDir())
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
 	for _, candidate := range append([]string{dir}, dirs...) {
-		rel, relErr := filepath.Rel(dir, candidate)
+		rel, relErr := filepath.Rel(root, candidate)
 		if relErr != nil {
 			return "", relErr
 		}
-		raw, readErr := root.ReadFile(filepath.Join(rel, "config.yml"))
+		raw, readErr := readReportSnapshot(root, filepath.Join(rel, "config.yml"))
 		if !os.IsNotExist(readErr) {
 			return string(raw), readErr
 		}

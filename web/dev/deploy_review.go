@@ -3,7 +3,6 @@ package dev
 import (
 	"fmt"
 	"net"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -12,26 +11,7 @@ import (
 )
 
 func inPrivateDeployDir(path, dataDir string) bool {
-	if dataDir == "" {
-		return false
-	}
-	dir, err := filepath.Abs(filepath.Join(dataDir, "deploy"))
-	if err != nil {
-		return false
-	}
-	path, err = filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	if pathWithin(path, dir) {
-		return true
-	}
-	resolvedDir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return false
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	return err == nil && pathWithin(resolved, resolvedDir)
+	return deployPathConflict(path, dataDir, false)
 }
 
 func deployPortCheck(port int) DeployCheck {

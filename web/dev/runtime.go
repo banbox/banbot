@@ -52,11 +52,12 @@ type DevServer struct {
 	dataTools       DataToolsManager
 	factorResearch  factorResearchService
 
-	wsMu    sync.RWMutex
-	stopped atomic.Bool
-	status  ServerStatus
-	clients map[*WsClient]struct{}
-	buildMu sync.Mutex
+	wsMu     sync.RWMutex
+	stopped  atomic.Bool
+	status   ServerStatus
+	clients  map[*WsClient]struct{}
+	buildMu  sync.Mutex
+	fileOpMu sync.Mutex
 }
 
 // RuntimeFactory resolves one complete, identity-scoped data runtime.

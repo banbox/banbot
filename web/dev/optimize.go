@@ -431,6 +431,13 @@ func (s *DevServer) optimizeDir(task *ormu.Task) (string, error) {
 	return dir, nil
 }
 
+func (s *DevServer) optimizeSnapshot(task *ormu.Task) ([]byte, error) {
+	if !optimizeTaskPath.MatchString(task.Path) {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid optimization task path")
+	}
+	return readReportSnapshot(s.DataDir(), filepath.Join(optimizeMode, task.Path, "config.yml"))
+}
+
 func (s *DevServer) GetOptimizeTrials(ctx context.Context, id int64) (*OptimizeResults, error) {
 	return s.getOptimizeTrials(ctx, id, false)
 }

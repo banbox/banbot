@@ -38,6 +38,12 @@ func (s *DevServer) strategyTree() ([]FileNode, error) {
 		if err != nil {
 			return err
 		}
+		if (info.IsDir() || info.Mode()&os.ModeSymlink != 0) && inPrivateDeployDir(path, s.DataDir()) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if strings.HasPrefix(info.Name(), ".") {
 			return nil
 		}

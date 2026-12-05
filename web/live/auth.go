@@ -90,6 +90,18 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 	if user == nil {
 		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized token")
 	}
+	roles := user.AccRoles
+	if cfg := h.configView(); cfg != nil && cfg.APIServer != nil && cfg.APIServer.EnforceLegacyWriteRoles {
+		roles = make(map[string]string)
+		for account, role := range user.AccRoles {
+			if strings.EqualFold(role, "trade") || strings.EqualFold(role, "admin") {
+				roles[account] = role
+			}
+		}
+		if len(roles) == 0 {
+			return fiber.NewError(fiber.StatusForbidden, "trade or admin account role required")
+		}
+	}
 	if h.runtime() && h.deps.Strategies == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime strategy state is required")
 	}
@@ -101,7 +113,7 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 		IP:        clientIP,
 		UserAgent: c.Get("User-Agent"),
 		User:      user.Username,
-		AccRoles:  user.AccRoles,
+		AccRoles:  roles,
 		Token:     token,
 	}
 	jobs := make(map[string]map[string]*strat.StratJob)

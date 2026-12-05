@@ -22,7 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const deployConfigLimit = 512 * 1024
+const deployConfigLimit = reportSnapshotLimit
 
 var deployAccountName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
@@ -144,20 +144,7 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deployReque
 		if index < 0 || results.Trials[index].Status != "ok" {
 			return nil, fmt.Errorf("successful trial is unavailable")
 		}
-		dir, err := s.optimizeDir(task)
-		if err != nil {
-			return nil, err
-		}
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			return nil, err
-		}
-		defer root.Close()
-		info, err := root.Lstat("config.yml")
-		if err != nil || !info.Mode().IsRegular() || info.Size() > deployConfigLimit {
-			return nil, fmt.Errorf("trial configuration is unavailable")
-		}
-		input, err := root.ReadFile("config.yml")
+		input, err := s.optimizeSnapshot(task)
 		if err != nil {
 			return nil, err
 		}
