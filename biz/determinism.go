@@ -111,7 +111,11 @@ func executionOpenOrders(orders map[int64]*ormo.InOutOrder, deps ...*RuntimeDeps
 		ms, id int64
 		od     *ormo.InOutOrder
 	}
-	items := make([]keyed, 0, len(orders))
+	var scratch [32]keyed
+	items := scratch[:0]
+	if len(orders) > len(scratch) {
+		items = make([]keyed, 0, len(orders))
+	}
 	for _, od := range orders {
 		items = append(items, keyed{od.RealEnterMS(), od.ID, od})
 	}

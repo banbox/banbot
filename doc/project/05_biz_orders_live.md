@@ -126,7 +126,9 @@
 
 ### 3. 订单事件
 
-纯时序回测可选生命周期文件通过 `ObserveLocalBacktestOrders` 包装已有的创建回调，并订阅成交与终止回调。采集器只读订单视图，按实际订单 ID 记录已观察的阶段。实盘详情按当前账户和策略解析开放投影的 `shared_lot` 或历史行的 `archive_key`，再查询 execution 账本的持久事实。归档行 ID 与开放投影 ID 独立。
+纯时序回测可选生命周期文件通过 `ObserveLocalBacktestOrders` 包装已有的创建回调，并订阅成交与终止回调。采集器只读订单视图，按实际订单 ID 记录已观察的阶段，同一写入器在锁内复用编码缓冲。信号采集直接将关联订单 ID 写入 JSONL。实盘详情按当前账户和策略解析开放投影的 `shared_lot` 或历史行的 `archive_key`，再查询 execution 账本的持久事实。归档行 ID 与开放投影 ID 独立。
+
+确定性回放按实际入场时间与 ID 排序开放订单。最多 32 笔订单的排序键使用栈上缓冲，调用方仍收到独立的订单切片。
 
 - `biz/biz.go:InitOdSubsWithRuntimeDeps`（:367）→ 每账户 AddOdSub → LookupJob → 实盘刷新最新价 → HedgeOff 时 closeSideOrders → `OnOrderChange` → ProcessOrders → FinalizePairRotation。
 - execution 支撑的管理器（`SharedOrderMgr.dispatchOrderEvent`、`HubOrderMgr` 的 `deliverPending`）不经上述订阅，自行派发：`strat.FireOdChangeWithState` → （Hub 先 `refreshJobForCallback`）→ `applyHedgeOff`（`HedgeOff` 策略在入场成交事件上平掉反向订单，`closeSideOrders`，标签 `core.ExitTagHedgeOff`）→ `OnOrderChange`，整段在 `job.WithOrderEvent(事件ID, …)` 内执行；随后 `flushCallbackOrders` 在管理器互斥锁之外立即提交回调里排队的请求并收尾轮出的 pair（`ProcessOrders` 的递归调用在 drain 进行中立即返回，由外层 drain）。请求的命令 ID 由事件 ID 派生，投递在确认（`AdvanceProjection`）前崩溃重放时复用同一 ID，不会重复下单。

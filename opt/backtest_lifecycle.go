@@ -29,6 +29,7 @@ type backtestLifecycle struct {
 	mu      sync.Mutex
 	file    *os.File
 	buffer  *bufio.Writer
+	row     [128]byte
 	err     error
 	restore func()
 }
@@ -103,8 +104,7 @@ func (s *backtestLifecycle) observe(_ string, order *ormo.InOutOrder, change int
 	defer s.mu.Unlock()
 	if s.buffer != nil && s.err == nil {
 		// Kind is a constant selected above. Both other fields contain only digits.
-		var scratch [128]byte
-		line := append(scratch[:0], `{"order_id":"`...)
+		line := append(s.row[:0], `{"order_id":"`...)
 		line = strconv.AppendInt(line, order.ID, 10)
 		line = append(line, `","kind":"`...)
 		line = append(line, kind...)

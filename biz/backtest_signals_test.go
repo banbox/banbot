@@ -132,7 +132,7 @@ func TestBacktestSignalLogDiscardsFailedOrAbortedWrite(t *testing.T) {
 		dir := t.TempDir()
 		log := signalLogForTest(t, dir)
 		if publish {
-			log.write(BacktestSignalRecord{Price: math.NaN()}, 0)
+			log.write(BacktestSignalRecord{Price: math.NaN()}, 0, nil)
 		}
 		if err := log.Close(publish); (err != nil) != publish {
 			t.Fatalf("close(%t): %v", publish, err)
@@ -148,8 +148,8 @@ func TestBacktestSignalLogPreservesEscapedAndLongLabels(t *testing.T) {
 	log := signalLogForTest(t, dir)
 	t.Cleanup(func() { _ = log.Close(false) })
 	tag := strings.Repeat("策略 \"exit\"\n", 300)
-	log.write(BacktestSignalRecord{Kind: "signal", Reason: tag, Status: "accepted"}, 0)
-	log.write(BacktestSignalRecord{Kind: "signal", Reason: "next", Status: "accepted"}, 0)
+	log.write(BacktestSignalRecord{Kind: "signal", Reason: tag, Status: "accepted"}, 0, nil)
+	log.write(BacktestSignalRecord{Kind: "signal", Reason: "next", Status: "accepted"}, 0, nil)
 	if err := log.Close(true); err != nil {
 		t.Fatal(err)
 	}

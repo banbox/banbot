@@ -60,7 +60,7 @@ func OpenBacktestSignalLog(dir string) (*BacktestSignalLog, error) {
 	return log, nil
 }
 
-func (s *BacktestSignalLog) write(record BacktestSignalRecord, orderID int64) {
+func (s *BacktestSignalLog) write(record BacktestSignalRecord, orderID int64, orders []*ormo.InOutOrder) {
 	if s.err != nil {
 		return
 	}
@@ -109,15 +109,23 @@ func (s *BacktestSignalLog) write(record BacktestSignalRecord, orderID int64) {
 		w.RawString(`,"order_ids":[`)
 		w.Int64Str(orderID)
 		w.RawByte(']')
-	} else if len(record.OrderIDs) > 0 {
-		w.RawString(`,"order_ids":[`)
-		for i, id := range record.OrderIDs {
-			if i > 0 {
-				w.RawByte(',')
+	} else if len(orders) > 0 {
+		hasID := false
+		for _, order := range orders {
+			if order == nil || order.ID <= 0 {
+				continue
 			}
-			w.String(id)
+			if hasID {
+				w.RawByte(',')
+			} else {
+				w.RawString(`,"order_ids":[`)
+				hasID = true
+			}
+			w.Int64Str(order.ID)
 		}
-		w.RawByte(']')
+		if hasID {
+			w.RawByte(']')
+		}
 	}
 	w.RawString("}\n")
 	if w.Size() == len(w.Buffer.Buf) {
@@ -200,27 +208,17 @@ func (s *BacktestSignalLog) entry(record BacktestSignalRecord, req *strat.EnterR
 	if od != nil {
 		orderID = od.ID
 	}
-	s.write(record, orderID)
+	s.write(record, orderID, nil)
 }
 
 func (s *BacktestSignalLog) exit(record BacktestSignalRecord, req *strat.ExitReq, orders []*ormo.InOutOrder, rejection string) {
 	record.Direction, record.Reason = signalExitDirection(req.Dirt), req.Tag
 	record.Action = "exit"
-	var orderID int64
-	for _, od := range orders {
-		if od != nil && od.ID > 0 {
-			if len(orders) == 1 {
-				orderID = od.ID
-			} else {
-				record.OrderIDs = append(record.OrderIDs, strconv.FormatInt(od.ID, 10))
-			}
-		}
-	}
 	if rejection == "" && len(orders) == 0 {
 		rejection = "no_eligible_order"
 	}
 	record.setOutcome(rejection)
-	s.write(record, orderID)
+	s.write(record, 0, orders)
 }
 
 func (r *BacktestSignalRecord) setOutcome(rejection string) {
@@ -247,5 +245,5 @@ func (s *BacktestSignalLog) fill(account string, od *ormo.InOutOrder, event int)
 		Strategy: od.Strategy, Direction: signalDirection(od.Short), Action: action,
 		Reason: tag, TimeMS: leg.UpdateAt,
 		Price: leg.Average, Amount: leg.Filled,
-	}, od.ID)
+	}, od.ID, nil)
 }
