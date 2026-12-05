@@ -24,7 +24,9 @@ default workloads and 5% gate and adds a matched configured momentum-vol
 archive replay with a 12-bar window and three positions per side.
 
 Each metric gets one discarded warmup and at least five paired samples.
-Execution is serial, the side running first alternates, and `GOMAXPROCS=1`,
+Execution is serial. Matching workloads run back to back, and the side running
+first alternates each round. An even sample count balances the two orders.
+`GOMAXPROCS=1`,
 `GOGC=100`, `GOMEMLIMIT=off` and UTC are shared. Quit competing heavy jobs
 before running the gate. The driver samples load before and after each pair,
 waits up to `--load-wait` seconds for high load to settle before each pair,

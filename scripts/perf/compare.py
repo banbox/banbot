@@ -495,34 +495,49 @@ def collect(args, out, roots):
         build(root, out / side / "bin", fixtures, core=args.core_features and side == "candidate")
     samples = {side: {} for side in roots}
 
-    def one_round(index, side):
-        path = out / side / f"run-{index:02d}"
-        path.mkdir()
-        scratch = out / side / "scratch"
-        binaries = out / side / "bin"
-        values = {}
+    def one_round(index, order):
+        paths = {side: out / side / f"run-{index:02d}" for side in roots}
+        for path in paths.values():
+            path.mkdir()
+
+        def record(side, name, values):
+            if index:
+                for metric, value in values.items():
+                    samples[side].setdefault((name, metric), []).append(value)
+
+        def run_replay(side, name, binary, test, flags=None):
+            folder = out / side
+            record(side, name, replay(folder / "bin" / binary, test, paths[side] / name,
+                                      folder / "scratch", name != "paper", flags))
+
+        def run_benchmark(side, name, binary):
+            folder = out / side
+            record(side, name, benchmark(folder / "bin" / binary, name, paths[side],
+                                         folder / "scratch", args.benchtime))
+
         for name, (binary, test) in replays.items():
-            values[name] = replay(binaries / binary, test, path / name, scratch, name != "paper")
+            for side in order:
+                run_replay(side, name, binary, test)
         for name, (binary, feature) in BENCHMARKS.items():
-            if not feature or (roots[side] / feature).is_file():
-                values[name] = benchmark(binaries / binary, name, path, scratch, args.benchtime)
-        if args.core_features and side == "candidate":
+            for side in order:
+                if not feature or (roots[side] / feature).is_file():
+                    run_benchmark(side, name, binary)
+        if args.core_features:
             modes = list(TS_MODES.items())
             if index % 2 == 0:
                 modes.reverse()
             for name, expected in modes:
                 flags = {"PERF_RECORD_SIGNALS": str(int("signals.jsonl" in expected)),
                          "BANBOT_BT_ORDER_LIFECYCLE": str(int("order-lifecycle.jsonl" in expected))}
-                values[name] = replay(binaries / "opt", "TestPerfTimeSeries", path / name, scratch, True, flags)
+                for side in order:
+                    if side == "baseline":
+                        run_replay(side, name, "biz", "TestPerfTimeSeries")
+                    else:
+                        run_replay(side, name, "opt", "TestPerfTimeSeries", flags)
             for name, binary in CORE_BENCHMARKS.items():
-                values[name] = benchmark(binaries / binary, name, path, scratch, args.benchtime)
-        if index:
-            for workload, metrics in values.items():
-                for metric, value in metrics.items():
-                    samples[side].setdefault((workload, metric), []).append(value)
+                run_benchmark("candidate", name, binary)
 
-    # Discard a complete warmup. Alternate the measured pair order to
-    # counter drift in page cache, temperature and background activity.
+    # Pair workloads back to back and alternate sides within each pair.
     for index in range(args.runs + 1):
         order = list(roots)
         if index % 2 == 0:
@@ -535,8 +550,7 @@ def collect(args, out, roots):
         before = os.getloadavg()
         print(f'{"warmup" if index == 0 else f"pair {index}/{args.runs}"} '
               f'load={before[0]:.2f} order={",".join(order)}', flush=True)
-        for side in order:
-            one_round(index, side)
+        one_round(index, order)
         after = os.getloadavg()
         report["load"].append({"round": index, "before": before, "after": after})
         if index and max(before[0], after[0]) > ceiling:
@@ -559,7 +573,7 @@ def collect(args, out, roots):
             path = out / "candidate" / f"run-{index:02d}"
             for name, expected in TS_MODES.items():
                 folder = path / name / "artifacts"
-                baseline = out / "baseline" / f"run-{index:02d}" / "timeseries" / "artifacts"
+                baseline = out / "baseline" / f"run-{index:02d}" / name / "artifacts"
                 default = path / "timeseries_recorders_off" / "artifacts"
                 checks = compare_artifacts(baseline, folder, required=TS_CORE_FILES, exact=True, only_required=True)
                 report["parity"] += [dict(item, replay=f"{name} vs baseline", round=index) for item in checks]
