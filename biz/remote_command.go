@@ -74,14 +74,15 @@ type remoteCommandOutcome struct {
 }
 
 type RemoteCommandService struct {
-	deps    *RuntimeDeps
-	mu      sync.Mutex
-	seen    map[remoteCommandKey]remoteCommandOutcome
-	pending map[remoteCommandKey][32]byte
-	lastHit map[string]time.Time
-	now     func() time.Time
-	jobsMu  sync.Mutex
-	jobs    map[remoteJobKey]*remoteJobState
+	deps      *RuntimeDeps
+	auditPath string
+	mu        sync.Mutex
+	seen      map[remoteCommandKey]remoteCommandOutcome
+	pending   map[remoteCommandKey][32]byte
+	lastHit   map[string]time.Time
+	now       func() time.Time
+	jobsMu    sync.Mutex
+	jobs      map[remoteJobKey]*remoteJobState
 }
 
 func NewRemoteCommandService() *RemoteCommandService {
@@ -97,6 +98,9 @@ func NewRemoteCommandService() *RemoteCommandService {
 func NewRemoteCommandServiceWithRuntimeDeps(deps RuntimeDeps) *RemoteCommandService {
 	service := NewRemoteCommandService()
 	service.deps = &deps
+	if deps.Config != nil {
+		service.auditPath = remoteAuditPathForConfig(deps.Config.DataDir, deps.ConfigView())
+	}
 	return service
 }
 
@@ -315,27 +319,30 @@ func (s *RemoteCommandService) runTradingSwitch(cmd RemoteCommand) (*RemoteComma
 }
 
 func (s *RemoteCommandService) auditLocked(cmd RemoteCommand, status string, res *RemoteCommandResult, err *errs.Error) {
-	fields := []zap.Field{
-		zap.String("source", cmd.Source),
-		zap.String("actor", cmd.Actor),
-		zap.String("account", cmd.Account),
-		zap.String("action", cmd.Action),
-		zap.String("idempotency", cmd.Idempotency),
-		zap.String("status", status),
+	if log.L().Core().Enabled(zap.InfoLevel) {
+		var storage [12]zap.Field
+		fields := append(storage[:0],
+			zap.String("source", cmd.Source),
+			zap.String("actor", cmd.Actor),
+			zap.String("account", cmd.Account),
+			zap.String("action", cmd.Action),
+			zap.String("idempotency", cmd.Idempotency),
+			zap.String("status", status),
+		)
+		if cmd.OrderID > 0 {
+			fields = append(fields, zap.Int64("order_id", cmd.OrderID))
+		}
+		if cmd.All {
+			fields = append(fields, zap.Bool("all", true))
+		}
+		if res != nil {
+			fields = append(fields, zap.Int("close_num", res.CloseNum), zap.Int("fail_num", res.FailNum), zap.Int64("until_ms", res.UntilMS))
+		}
+		if err != nil {
+			fields = append(fields, zap.Error(err))
+		}
+		log.Info("remote command audit", fields...)
 	}
-	if cmd.OrderID > 0 {
-		fields = append(fields, zap.Int64("order_id", cmd.OrderID))
-	}
-	if cmd.All {
-		fields = append(fields, zap.Bool("all", true))
-	}
-	if res != nil {
-		fields = append(fields, zap.Int("close_num", res.CloseNum), zap.Int("fail_num", res.FailNum), zap.Int64("until_ms", res.UntilMS))
-	}
-	if err != nil {
-		fields = append(fields, zap.Error(err))
-	}
-	log.Info("remote command audit", fields...)
 	if auditErr := s.appendRemoteAudit(cmd, status, res, err); auditErr != nil {
 		log.Error("persist remote command audit", zap.Error(auditErr))
 	}

@@ -1,0 +1,57 @@
+package biz
+
+import (
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banexg/log"
+)
+
+func perfRemoteService(tb testing.TB, dir string) *RemoteCommandService {
+	tb.Helper()
+	state, err := core.NewState(nil)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(state.Close)
+	accounts := map[string]*config.AccountConfig{"default": {}}
+	snapshot := config.NewSnapshotWithDirs(&config.Config{Name: "perf-remote", Accounts: accounts}, dir, "")
+	service := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
+		Core: state, Clock: btime.NewClockState(true, nil), Config: snapshot, Accounts: accounts,
+	})
+	now := time.UnixMilli(blStartMS)
+	service.now = func() time.Time {
+		now = now.Add(time.Second)
+		return now
+	}
+	return service
+}
+
+func benchmarkPerfRemote(b *testing.B, dir string) {
+	log.Setup("error", "")
+	service := perfRemoteService(b, dir)
+	cmd := RemoteCommand{Source: RemoteSourceWeb, Actor: "perf", Account: "default",
+		Action: RemoteActionTradingSwitch}
+	b.ReportAllocs()
+	var i int64
+	for b.Loop() {
+		// Use the same two accepted, state-changing commands on both revisions.
+		cmd.Enable = i%2 == 1
+		cmd.UntilMS = 0
+		if !cmd.Enable {
+			cmd.UntilMS = blStartMS + 60_000
+		}
+		result, err := service.Run(cmd)
+		if err != nil || result == nil || result.UntilMS != cmd.UntilMS {
+			b.Fatalf("switch %s: result=%+v error=%v", strconv.FormatBool(cmd.Enable), result, err)
+		}
+		i++
+	}
+}
+
+func BenchmarkPerfRemoteDispatch(b *testing.B)   { benchmarkPerfRemote(b, "") }
+func BenchmarkPerfRemoteConfigured(b *testing.B) { benchmarkPerfRemote(b, b.TempDir()) }

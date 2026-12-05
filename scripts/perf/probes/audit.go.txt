@@ -1,0 +1,15 @@
+package biz
+
+import "testing"
+
+func BenchmarkPerfRemoteAudit(b *testing.B) {
+	service := perfRemoteService(b, b.TempDir())
+	cmd := RemoteCommand{Source: RemoteSourceWeb, Actor: "perf", Account: "default", Action: RemoteActionTradingSwitch, Enable: true}
+	result := &RemoteCommandResult{}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := service.appendRemoteAudit(cmd, "ok", result, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

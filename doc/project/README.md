@@ -36,7 +36,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、交易
 
 | 目录 | 一句话职责 | 详细文档 |
 |------|-----------|----------|
-| `core/ config/ utils/ btime/ com/ audit/ cmd/ scripts/ docker/` | 常量与全局状态、配置分层合并与 RunSpec、时钟、价格缓存、工具库、审计、启动入口 | [01_foundation.md](01_foundation.md) |
+| `core/ config/ utils/ btime/ com/ audit/ cmd/ scripts/ docker/` | 常量与全局状态、配置分层合并与 RunSpec、时钟、价格缓存、工具库、审计、启动入口、离线性能门禁 | [01_foundation.md](01_foundation.md) |
 | `orm/ data/` | DataSeries 模型、QuestDB/PG 读写与表替换、历史补齐、回放 feeder、实盘采集、逐笔归档、Web 与 MCP 的共用时序读取和下载 | [02_data_storage.md](02_data_storage.md) |
 | `exg/ goods/` | banexg 适配层与可选能力接口；品种筛选过滤器流水线；国内市场（仅文档） | [03_exchange_goods.md](03_exchange_goods.md) |
 | `strat/ runtime/ runtimeplan/` | 策略接口、StratJob、信号意图、Job 加载/轮换、Process→Runtime 所有权、数据计划编译 | [04_strategy_runtime.md](04_strategy_runtime.md) |

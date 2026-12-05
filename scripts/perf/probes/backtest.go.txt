@@ -1,0 +1,48 @@
+package biz
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestPerfTimeSeries(t *testing.T) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	result := blRun(t, blGenBars(), true)
+	dir := os.Getenv("PERF_ARTIFACT_DIR")
+	orders := strings.Count(result.orders, "\n")
+	if orders < 500 || result.equity == "" {
+		t.Fatalf("incomplete replay: %d orders", orders)
+	}
+	var wins int
+	var profit float64
+	for line := range strings.SplitSeq(strings.TrimSpace(result.orders), "\n") {
+		_, field, ok := strings.Cut(line, " profit=")
+		value, _, _ := strings.Cut(field, " ")
+		pnl, err := strconv.ParseFloat(value, 64)
+		if !ok || err != nil {
+			t.Fatalf("invalid order profit: %s", line)
+		}
+		if pnl > 0 {
+			wins++
+		}
+		profit += pnl
+	}
+	for name, data := range map[string]string{
+		"orders.txt": result.orders,
+		"equity.txt": result.equity,
+		"statistics.json": fmt.Sprintf("{\"orders\":%d,\"profitable_orders\":%d,\"net_profit\":%s}\n",
+			orders, wins, blNum(profit)),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	fmt.Printf("PERF_MALLOCS %d\n", after.Mallocs-before.Mallocs)
+}
