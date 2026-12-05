@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +92,75 @@ func (basicTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.SetBasicAuth("banbot", "secret")
 	return http.DefaultTransport.RoundTrip(req)
+}
+
+type forwardedTestTransport struct{}
+
+func (forwardedTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Forwarded", "for=192.0.2.10")
+	return basicTestTransport{}.RoundTrip(req)
+}
+
+func TestRemoteHTTPToolPermissions(t *testing.T) {
+	r := testRegistry()
+	server := httptest.NewServer(r.LocalHTTP(Run, "secret"))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	endpoint := server.URL + HTTPPath
+	connect := func(transport http.RoundTripper) *protocol.ClientSession {
+		t.Helper()
+		client := protocol.NewClient(&protocol.Implementation{Name: "test"}, nil)
+		session, err := client.Connect(ctx, &protocol.StreamableClientTransport{
+			Endpoint: endpoint, HTTPClient: &http.Client{Transport: transport},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	local := connect(basicTestTransport{})
+	defer local.Close()
+	tools, err := local.ListTools(ctx, nil)
+	if err != nil || len(tools.Tools) != 2 {
+		t.Fatalf("local run tools: %v, %v", tools, err)
+	}
+	remote := connect(forwardedTestTransport{})
+	defer remote.Close()
+	tools, err = remote.ListTools(ctx, nil)
+	if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "echo" {
+		t.Fatalf("remote tools: %v, %v", tools, err)
+	}
+	writeID := ""
+	for name, want := range map[string]string{"write": CodeForbidden, "missing": CodeNotFound} {
+		reply, err := remote.CallTool(ctx, &protocol.CallToolParams{Name: name})
+		if err != nil || !reply.IsError {
+			t.Fatalf("call %s: %v, %v", name, reply, err)
+		}
+		raw, _ := json.Marshal(reply.StructuredContent)
+		var result Result
+		if err := json.Unmarshal(raw, &result); err != nil || result.Error == nil || result.Error.Code != want ||
+			result.Error.Retryable || result.Error.RetryAfterMS != 0 || result.RequestID == "" || result.RequestID == writeID {
+			t.Fatalf("call %s: %s (%v)", name, raw, err)
+		}
+		writeID = result.RequestID
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"write"},"id":22}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Mcp-Session-Id", local.ID())
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Content-Type", "application/json")
+	res, err := forwardedTestTransport{}.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("forwarded client accepted a local session: %d", res.StatusCode)
+	}
 }
 
 func TestStreamableHTTPToolRoundTrip(t *testing.T) {
