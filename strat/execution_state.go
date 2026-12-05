@@ -131,6 +131,18 @@ func (s *StratJob) executionState() *executionStateMu {
 	return state
 }
 
+// LastBarEndMS returns the bar end recorded by InitBar for off-callback readers.
+func (s *StratJob) LastBarEndMS() int64 {
+	if s == nil {
+		return 0
+	}
+	state := s.executionState()
+	state.mu.Lock()
+	last := s.LastBarMS
+	state.mu.Unlock()
+	return last
+}
+
 // ExecutionSnapshot returns a coherent copy of the job's mutable execution
 // state. Returned order/request slices are independent from the job slice
 // headers, while their elements remain owned by the order manager/strategy.

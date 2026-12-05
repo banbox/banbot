@@ -3,6 +3,7 @@ import { site } from '$lib/stores/site';
 import { acc } from './store';
 import type { BotAccount } from './types';
 import { dashboardReceiver, type DashboardTopic } from './events-protocol';
+import type { FactorState } from '$lib/results/live-api';
 
 export type { DashboardTopic } from './events-protocol';
 export type DashboardSignal = {
@@ -11,7 +12,12 @@ export type DashboardSignal = {
 };
 
 export interface ExecutionStatus {
-  health: Record<'process' | 'market' | 'connection' | 'reconciliation', DashboardSignal>;
+  health: Record<'process' | 'market' | 'connection' | 'reconciliation', DashboardSignal> & {strategy?: DashboardSignal};
+  strategy_jobs?: {
+    pair: string; tf: string; strategy: string;
+    last_bar_ms: number; expected_bar_ms: number; state: DashboardSignal['state'];
+  }[];
+  factor_targets?: FactorState;
   mode: 'embedded' | 'hub' | 'legacy';
   environment: string;
   currency: string;
@@ -35,8 +41,8 @@ export interface RiskSummary {
   entry_until_ms: number;
 }
 
-export async function getExecutionStatus() {
-  const response = await getAccApi('/exec_status');
+export async function getExecutionStatus(includeFactorTargets = false) {
+  const response = await getAccApi(includeFactorTargets ? '/exec_status?factor_targets=1' : '/exec_status');
   return response.code === 200 ? response as unknown as ExecutionStatus : null;
 }
 

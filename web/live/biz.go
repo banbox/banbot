@@ -40,8 +40,9 @@ func regApiBiz(api fiber.Router) {
 // apiHandlers owns the concrete runtime dependencies used by one API server.
 // A nil deps value preserves the legacy process-global entrypoint only.
 type apiHandlers struct {
-	deps   *biz.RuntimeDeps
-	remote *biz.RemoteCommandService
+	deps           *biz.RuntimeDeps
+	remote         *biz.RemoteCommandService
+	strategyStatus strategyStatusTracker
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {

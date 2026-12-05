@@ -46,7 +46,7 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 	registerLiveRead(r, "tail_log", "Read a bounded page of the robot's process log", h.mcpTailLog)
 	registerLiveRead(r, "get_exec_status", "Read execution status for the selected account",
 		func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-			return h.readExecutionStatus(account, market), nil
+			return h.readExecutionStatus(account, market, false), nil
 		})
 	registerLiveRead(r, "get_risk_summary", "Read risk and exposure for the selected account",
 		func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {

@@ -17,10 +17,24 @@ export interface FactorState {
 	ledger_ready: boolean;
 	rebalance_ms: number;
 	positions: FactorPosition[];
+	hub?: boolean;
+	pair_states?: {
+		strategy: string;
+		available: boolean;
+		pairs: {
+			kind: 'static' | 'rolling' | 'basket';
+			id: string;
+			symbols: string[];
+			position: number;
+			exit_only: boolean;
+			unavailable?: string;
+			unavailable_leg?: string;
+		}[] | null;
+	}[];
 }
 
-export async function getFactorState(): Promise<FactorState> {
-	const response = await getAccApi('/factor_state');
+export async function getFactorState(includePairs = true): Promise<FactorState> {
+	const response = await getAccApi(includePairs ? '/factor_state' : '/factor_state?include_pairs=0');
 	if (response.code === 404) return { enabled: false, ledger_ready: false, rebalance_ms: 0, positions: [] };
 	if (response.code !== 200 || !Array.isArray(response.positions)) {
 		throw new Error(response.msg || String(response.code));
@@ -36,7 +50,7 @@ export const factorMenuEnabled = derived(readyAccount, (id, set) => {
 	let active = true;
 	set(false);
 	if (id) {
-		const refresh = () => getFactorState().then(
+		const refresh = () => getFactorState(false).then(
 			(state) => { if (active) set(state.enabled); },
 			() => {}
 		);
