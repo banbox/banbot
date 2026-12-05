@@ -50,7 +50,9 @@ const requestApi = async function (
 			body,
 			query,
 			headers,
-			...(url.endsWith('/kline/series') ? { parseResponse: parseSeriesJSON } : {})
+			...((url.endsWith('/kline/series') || url.endsWith('/dev/data_series_diagnostics'))
+				? { parseResponse: parseSeriesJSON }
+				: {})
 		});
 		site.update((s) => {
 			s.loading = false;

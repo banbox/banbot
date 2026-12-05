@@ -84,3 +84,11 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 `live down-order` also accepts `--exchange`, `--market` (`spot`, `linear`, `inverse`, `option`) and `--force`. Empty `--account`, `--pair`, or `--strat` on `live close-order` leaves that dimension unrestricted; `--exg` closes venue positions directly. Select the scope explicitly before execution. Custom factors for `tool bt-factor` register in `opt.RegisterFactor`, not the nonexistent `strat.FactorMap`.
 
 Standalone expressions use root `bot validate --spec formula.yml` / `bot explain --spec formula.yml`. See the [factor guide](./factor.md) for configuration and data requirements.
+
+### Data diagnostics in the developer Web UI
+
+Open **Data → Series data** to inspect a source's schema. Add a symbol ID and time range to see raw values, coverage and gaps. For supported sources in the active market, the download button queues a task and opens its status link. Use `series down` or the [K-line tools](../advanced/kline_tools.md) for expert maintenance.
+
+Open **Data → Derived series** to preview the legs, alignment and warm-up of an expression or JSON declaration. For declarations made by Go strategy callbacks, use the compiled strategy's `internal inspect-data-plan --help`.
+
+Save the JSON printed by `tool data-audit refresh-review` or `tool data-audit funding` as `<data directory>/audit-reports/<ID>.json` to view it under **Data → Audit reports**. Use letters, digits, underscores or hyphens in the report ID, beginning with a letter or digit. The report list supports a time range or the staged archive's filename. Reports are shared with authorized users of that developer Web instance.

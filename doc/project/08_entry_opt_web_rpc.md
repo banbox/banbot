@@ -314,6 +314,8 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 开发端数据诊断页 `/data/diagnostics` 使用 `GET /api/dev/data_derived_diagnostics` 预览派生表达式或 JSON 声明，展示声明与流标识、来源腿和字段、对齐规则及预热根数。依赖 Go 策略回调的声明可使用已编译策略的 `internal inspect-data-plan`。
 
+`/data` 的数据源目录显示历史可见性与下载能力，覆盖摘要可携带标的、周期和区间跳到 `/data/series`。序列页可单独读取 schema，也可按 SID 检查区间并查看原值。成功提交下载后显示可重新打开的任务链接。窄屏表格在各自容器内滚动。
+
 `/data/diagnostics/audit` 使用 `GET /api/dev/data_audit_reports` 按暂存归档文件名或证据时间窗筛选报告。`?id=<报告ID>` 使用 `GET /api/dev/data_audit_report` 打开已有刷新审核或资金费报告，展示计数、来源和 JSON 证据。时间筛选使用界面显示时区。运维人员将 CLI 的 JSON 输出保存至实例数据目录 `audit-reports/<ID>.json`，该目录下的报告共享给有权访问该开发端实例的用户。接口省略原始暂存路径与资金费账户标识。读取上限为每份 4 MiB，单次目录扫描最多 512 个条目与 32 MiB 文件内容。
 
 ### 开发端 MCP
