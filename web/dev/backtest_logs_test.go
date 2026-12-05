@@ -1,0 +1,197 @@
+package dev
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/ormu"
+	"github.com/gofiber/fiber/v2"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+)
+
+func TestBacktestLogsRoute(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	t.Cleanup(s.Stop)
+	queries, conn, connErr := s.Conn()
+	if connErr != nil {
+		t.Fatal(connErr)
+	}
+	task, err := queries.AddTask(t.Context(), ormu.AddTaskParams{
+		Mode: "backtest", Path: "run", Status: ormu.BtStatusDone,
+		Info:   `{"separate":true,"reportPaths":["run/policy_1"]}`,
+		Config: "display_timezone: UTC\n",
+	})
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	s.RegAPI(app.Group("/api/dev"))
+	baseURL := fmt.Sprintf("/api/dev/bt_logs?task_id=%d", task.ID)
+	request := func(query string, status int) backtestLogPage {
+		t.Helper()
+		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, baseURL+query, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rsp.Body.Close()
+		if rsp.StatusCode != status {
+			t.Fatalf("query %s returned %d, want %d", query, rsp.StatusCode, status)
+		}
+		var page backtestLogPage
+		if status == http.StatusOK {
+			if err := json.NewDecoder(rsp.Body).Decode(&page); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return page
+	}
+	if page := request("", http.StatusOK); page != (backtestLogPage{Data: "no logs", Status: "missing"}) {
+		t.Fatalf("missing raw log: %+v", page)
+	}
+	if page := request("&start_ms=1", http.StatusOK); page != (backtestLogPage{Status: "missing"}) {
+		t.Fatalf("missing filtered log: %+v", page)
+	}
+	dir := filepath.Join(s.BacktestDir(), "run")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "out.log")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if page := request("&start_ms=1", http.StatusOK); page.Status != "empty" || page.Start != 0 {
+		t.Fatalf("empty log: %+v", page)
+	}
+	if page := request("", http.StatusOK); page != (backtestLogPage{Status: "empty"}) {
+		t.Fatalf("empty raw log: %+v", page)
+	}
+	entry := "2026/12/05 12:00:00.000 +00:00 INFO opt/backtest.go:899 refreshed pairs at date=2020-01-01 12:00:00\n"
+	wall := "2026/12/05 12:00:01.000 +00:00 INFO opt/backtest.go:900 complete\n"
+	if err := os.WriteFile(path, []byte(entry+wall), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if page := request("&end=-1&limit=8", http.StatusOK); page.Data != wall[len(wall)-8:] || page.Start != int64(len(entry+wall)-8) {
+		t.Fatalf("raw tail: %+v", page)
+	}
+	start := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
+	window := fmt.Sprintf("&start_ms=%d&end_ms=%d&limit=8", start, start+1)
+	page := request(window, http.StatusOK)
+	if page.Status != "unparseable" || page.Start != int64(len(entry)) || page.Data != "" {
+		t.Fatalf("wall-clock page: %+v", page)
+	}
+	if older := request(fmt.Sprintf("%s&end=%d", window, page.Start), http.StatusOK); older != (backtestLogPage{Data: entry, Status: "ok"}) {
+		t.Fatalf("older log page: %+v", older)
+	}
+	if page := request(fmt.Sprintf("&end_ms=%d", start), http.StatusOK); page != (backtestLogPage{Status: "no_match"}) {
+		t.Fatalf("exclusive end: %+v", page)
+	}
+	request("&start_ms=10&end_ms=9", http.StatusBadRequest)
+	request("&end_ms=-1", http.StatusBadRequest)
+
+	// A stored report can never use out.log to read a sibling task's data.
+	other := filepath.Join(s.BacktestDir(), "other.log")
+	if err := os.WriteFile(other, []byte("private log"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../other.log", path); err != nil {
+		t.Fatal(err)
+	}
+	request("&start_ms=1", http.StatusInternalServerError)
+}
+
+func TestBacktestLogReplayTimestamps(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoder := config.NewDisplayLogEncoder(location)
+	wall := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	replay := time.Date(2020, 7, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		message string
+		fields  []zap.Field
+		want    int64
+	}{
+		{"late derived leg", []zap.Field{zap.Int32("sid", 5), zap.Int64("time_ms", replay.UnixMilli())}, replay.UnixMilli()},
+		{"runtime stake amount changed by stake_pct", []zap.Field{zap.Time("d", replay), zap.Float64("old", 2), zap.Float64("new", 3)}, replay.UnixMilli()},
+		{"refreshed pairs at", []zap.Field{zap.String("date", "2020-07-01 08:00:00")}, replay.UnixMilli()},
+		{"wallet BTC/USDT BOMB at 2020-07-01 08:00:00, exit", nil, replay.UnixMilli()},
+		{"refreshed pairs at", []zap.Field{zap.String("date", "2020-11-01 01:30:00")}, 0},
+		{"refreshed pairs at", []zap.Field{zap.String("date", "2020-03-08 02:30:00")}, 0},
+		{"arbitrary message", []zap.Field{zap.Int64("time_ms", replay.UnixMilli())}, 0},
+		{"complete", nil, 0},
+	} {
+		line, err := encoder.EncodeEntry(zapcore.Entry{Time: wall, Level: zapcore.InfoLevel, Message: tc.message,
+			Caller: zapcore.EntryCaller{Defined: true, File: "opt/backtest.go", Line: 899}}, tc.fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := backtestLogReplayTime(line.Bytes(), location)
+		if got != tc.want {
+			t.Errorf("%q: got %d, want %d", line.String(), got, tc.want)
+		}
+		line.Free()
+	}
+	for _, message := range []string{
+		"refreshed pairs at date=2020-07-01 12:00:00",
+		"stake amount changed by stake_pct d=2020/07/01 12:00:00.000 old=2 new=3",
+	} {
+		legacy := "2026/12/05 12:00:00.000 INFO " + message
+		if got := backtestLogReplayTime([]byte(legacy), location); got != replay.UnixMilli() {
+			t.Errorf("legacy %q: got %d, want %d", legacy, got, replay.UnixMilli())
+		}
+		modern := "2026/12/05 07:00:00.000 -05:00 INFO " + message
+		if got := backtestLogReplayTime([]byte(modern), nil); got != 0 {
+			t.Errorf("modern %q without a saved timezone: got %d, want 0", modern, got)
+		}
+	}
+}
+
+func TestBacktestLogPageBounds(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "out.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	match := "2026/12/05 12:00:00.000 INFO late derived leg sid=5 time_ms=100\n"
+	padding := strings.Repeat("x", 4*(backtestLogPageBytes+backtestLogLineLookback)) + "\n"
+	if _, err := file.WriteString(match + padding + match); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := readBacktestLogPage(file, backtestLogArgs{Limit: 1 << 40}, nil)
+	if err != nil || len(raw.Data) != backtestLogPageBytes {
+		t.Fatalf("raw page length %d: %v", len(raw.Data), err)
+	}
+	args := backtestLogArgs{StartMS: 100, EndMS: 101, Limit: 1 << 40}
+	previous := int64(len(match + padding + match))
+	pages, count := 0, 0
+	for previous > 0 && pages < 20 {
+		page, err := readBacktestLogPage(file, args, nil)
+		if err != nil || page.Start >= previous || previous-page.Start > backtestLogPageBytes+backtestLogLineLookback {
+			t.Fatalf("page from %d: %+v (%v)", previous, page, err)
+		}
+		if page.Data == match && page.Status == "ok" {
+			count++
+		} else if page.Data != "" || page.Status != "unparseable" {
+			t.Fatalf("unexpected oversized line page: %+v", page)
+		}
+		pages++
+		previous, args.End = page.Start, page.Start
+	}
+	if count != 2 || previous != 0 {
+		t.Fatalf("read %d matches in %d pages, stopped at %d", count, pages, previous)
+	}
+}
