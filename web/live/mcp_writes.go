@@ -117,7 +117,7 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 	cmd.Idempotency, cmd.Confirmed = confirmation.IdempotencyKey, confirmation.Confirm
 	if cmd.Action == biz.RemoteActionCloseOrder {
 		if err := h.requireDashboardOrderManager(cmd.Account); err != nil {
-			return nil, mcpCommandError(err)
+			return nil, mcpCommandError(err, nil)
 		}
 	}
 	if !cmd.Confirmed {
@@ -131,7 +131,7 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 		result, commandErr = h.remote.Run(cmd)
 	}
 	if commandErr != nil {
-		return nil, mcpCommandError(commandErr)
+		return nil, mcpCommandError(commandErr, result)
 	}
 	return map[string]any{
 		"account": cmd.Account, "confirmed": true, "idempotent": result.Idempotent, "submitted": result.Submitted,
@@ -139,23 +139,80 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 	}, nil
 }
 
-func mcpCommandError(err *errs.Error) *mcp.ToolError {
-	if err.Code == core.ErrOutOfResource {
-		return liveToolError("rate_limit", "action", err.Short())
+func mcpCommandError(err *errs.Error, result *biz.RemoteCommandResult) *mcp.ToolError {
+	failure := &mcp.ToolError{Code: mcp.CodeInternal, Stage: "execution", Field: "action", Reason: "remote command failed"}
+	switch err.Code {
+	case core.ErrOutOfResource:
+		switch err.Message() {
+		case "remote command already in progress":
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeInProgress, "execution", "remote command already in progress"
+			failure.Retryable, failure.RetryAfterMS = true, 1000
+		case "remote command rate limited":
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeRateLimited, "rate_limit", "remote command rate limited"
+			failure.Retryable, failure.RetryAfterMS = true, 1000
+		default:
+			failure.Code, failure.Reason = mcp.CodeUnavailable, "remote command resources unavailable"
+		}
+	case errs.CodeParamInvalid, errs.CodeParamRequired:
+		msg := err.Message()
+		switch {
+		case msg == "idempotency key already used with a different payload":
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeConflict, "conflict", msg
+		case strings.HasPrefix(msg, "account no trade permission:"):
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeForbidden, "authorization", "account has no trade permission"
+		case strings.HasPrefix(msg, "robot is read-only:"):
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeForbidden, "authorization", "robot is read-only: no order manager"
+		case strings.HasPrefix(msg, "account invalid:"):
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeForbidden, "authorization", "account is unavailable"
+		case strings.HasPrefix(msg, "order not found:"):
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeNotFound, "lookup", "order not found"
+		case msg == "strategy task is not available" || msg == "strategy task is no longer active":
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeNotFound, "lookup", msg
+		case msg == "strategy task is disabled by its runtime policy":
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeForbidden, "authorization", msg
+		case msg == "strategy task is paused or no longer active" || msg == "strategy task or account is paused or not ready for entry":
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeConflict, "conflict", msg
+		default:
+			failure.Code, failure.Stage, failure.Reason = mcp.CodeInvalidArgument, "validation", "invalid remote command arguments"
+		}
+	case errs.CodeOrderNotFound, errs.CodeDataNotFound:
+		failure.Code, failure.Stage, failure.Reason = mcp.CodeNotFound, "lookup", "remote command target not found"
+	case errs.CodeForbidden, errs.CodeUnauthorized, errs.CodeNoTrade, errs.CodeAccountRestricted, core.ErrAuthFail:
+		failure.Code, failure.Stage, failure.Reason = mcp.CodeForbidden, "authorization", "remote command access denied"
+	case errs.CodeDuplicateRequest, errs.CodeNoChange, errs.CodeOrderNotCancelable, errs.CodePositionModeConflict:
+		failure.Code, failure.Stage, failure.Reason = mcp.CodeConflict, "conflict", "remote command conflicts with current state"
+	case errs.CodeRateLimit:
+		failure.Code, failure.Stage, failure.Reason = mcp.CodeRateLimited, "rate_limit", "upstream rate limit"
+	case core.ErrBadConfig:
+		failure.Code, failure.Reason = mcp.CodeUnavailable, "remote command runtime is unavailable"
+		if err.Message() == errNoOrderManager {
+			failure.Reason = errNoOrderManager
+		}
+	case core.ErrRunTime, errs.CodeRunTime, core.ErrDbConnFail, core.ErrDbReadFail, core.ErrExgNotInit,
+		core.ErrTimeout, core.ErrNetTimeout, core.ErrNetConnect, errs.CodeNetFail, errs.CodeConnectFail,
+		errs.CodeTimeout, errs.CodeShutdown, errs.CodeSystemBusy, errs.CodeExecutionUnknown:
+		failure.Code, failure.Reason = mcp.CodeUnavailable, "remote command runtime is unavailable"
 	}
-	return liveToolError("execution", "action", err.Short())
+	if result != nil {
+		failure.Retryable, failure.RetryAfterMS = false, 0
+		failure.Details = map[string]any{
+			"confirmed": true, "idempotent": result.Idempotent, "submitted": result.Submitted,
+			"close_count": result.CloseNum, "failed_count": result.FailNum, "entry_until_ms": result.UntilMS,
+		}
+	}
+	return failure
 }
 
 func (h *apiHandlers) mcpPreview(cmd biz.RemoteCommand) (any, error) {
 	cfg := h.configView()
 	if cfg == nil || cfg.Accounts[cmd.Account] == nil {
-		return nil, liveToolError("execution", "account", "account invalid: "+cmd.Account)
+		return nil, liveToolError("authorization", "account", "account is unavailable")
 	}
 	if cfg.Accounts[cmd.Account].NoTrade {
-		return nil, liveToolError("execution", "account", "account no trade permission: "+cmd.Account)
+		return nil, liveToolError("authorization", "account", "account has no trade permission")
 	}
 	if cmd.Action != biz.RemoteActionCloseOrder && !h.remote.CanOperate(cmd.Account) {
-		return nil, liveToolError("execution", "account", "robot is read-only: no order manager for account "+cmd.Account)
+		return nil, liveToolError("authorization", "account", "robot is read-only: no order manager")
 	}
 	preview := map[string]any{
 		"account": cmd.Account, "confirmation_required": true, "idempotency_key": cmd.Idempotency,
@@ -165,7 +222,7 @@ func (h *apiHandlers) mcpPreview(cmd biz.RemoteCommand) (any, error) {
 	case biz.RemoteActionCloseOrder:
 		count, notional, err := h.mcpCloseImpact(cmd)
 		if err != nil {
-			return nil, mcpCommandError(err)
+			return nil, mcpCommandError(err, nil)
 		}
 		if cmd.All {
 			preview["action"] = "close_all_orders"

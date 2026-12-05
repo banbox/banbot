@@ -423,13 +423,15 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 | 最低级别 | 工具 |
 | --- | --- |
-| `read` | `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_risk_summary`、`query_series` |
+| `read` | `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_risk_summary`、`query_series`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit` |
 | `operate` | `set_trading_switch`、`close_order` |
 | `trade` | `close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled` |
 
 权限同时控制工具发现与调用。所有写工具需要 `idempotency_key`，省略 `confirm` 时返回 `confirmation_required` 和影响预览，经人工确认后用相同参数与键提交 `confirm: true`。入场开关支持恢复或暂停 1 至 168 小时。操作结果与审计复用远程命令服务。
 
 读结果的 `source` 包含版本、时区及适用的任务 ID、时间边界和下一页游标。`list_orders` 用 `before_id` 按 ID 倒序翻页，`query_series` 用 `after_ms` 翻页并保留原始 `Values`，`tail_log` 用 `end` 向前分页，内容是机器人的进程日志。配置工具只公开运行概要及所选账户的禁交易标记。
+
+新增诊断读取当前授权账户的订单、成交统计、因子状态、停机快照和远程命令审计。`get_order_lifecycle`、`get_factor_state` 和 `query_audit` 传 `offset` 与 `limit` 分页，单页最多 200 条。审计覆盖最近 200 条匹配记录并省略调用者字段。远程命令节流返回 `rate_limited`，幂等键对应的操作仍执行中返回 `in_progress`，部分提交失败时 `error.details` 保留计数与提交状态。
 
 ### 7.7 新增通知渠道
 - 实现 `IWebHook`（`webhook.go:178`），在 `buildChannels`（`notify.go:123`）中按 `type` 分支创建。

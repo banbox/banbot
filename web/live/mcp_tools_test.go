@@ -139,7 +139,8 @@ func TestLiveMCPEndpointAuthentication(t *testing.T) {
 
 func TestLiveMCPToolLevels(t *testing.T) {
 	read := []string{"get_balance", "get_bot_info", "get_config", "get_exec_status", "get_performance",
-		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log"}
+		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
+		"get_shutdown_progress", "get_factor_state", "get_order_detail", "get_trade_diagnostics", "query_audit"}
 	operate := append(slices.Clone(read), "close_order", "set_trading_switch")
 	trade := append(slices.Clone(operate), "close_all_orders", "force_enter", "set_job_enabled", "set_job_params")
 	for _, tc := range []struct {
@@ -246,7 +247,10 @@ func TestLiveMCPPreviewExecutionIdempotencyAndAudit(t *testing.T) {
 	pause["confirm"] = true
 	call("set_trading_switch", pause, false, `"idempotent":false`)
 	call("set_trading_switch", pause, false, `"idempotent":true`)
-	call("set_trading_switch", map[string]any{"enabled": true, "confirm": true, "idempotency_key": "resume"}, true, "rate limited")
+	rate := call("set_trading_switch", map[string]any{"enabled": true, "confirm": true, "idempotency_key": "resume"}, true, "rate limited")
+	if rate.Error.Code != mcp.CodeRateLimited || !rate.Error.Retryable || rate.Error.RetryAfterMS <= 0 {
+		t.Fatalf("unexpected rate limit: %+v", rate.Error)
+	}
 	if h.remote.EntryPauseUntil("acc") <= 0 {
 		t.Fatal("confirmed pause was not applied")
 	}
