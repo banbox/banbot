@@ -3,6 +3,7 @@ import _ from 'lodash';
 import { site } from './stores/site';
 import { get } from 'svelte/store';
 import { acc } from './dash/store';
+import type { BotAccount } from './dash/types';
 import { canResumeAccountRequest } from './dash/request-account';
 import { parseSeriesJSON } from './series/values';
 import { chartToken } from './kline/auth';
@@ -113,19 +114,33 @@ async function accApiRequest(
 			});
 		});
 	}
-	if (!accShot.account || !accShot.token) {
-		return { code: 401, msg: 'invalid account' };
+	return requestForAccount(accShot, method, `${accShot.url}/api/bot${path}`, query, body);
+}
+
+function requestForAccount(
+	account: Pick<BotAccount, 'account' | 'token'>,
+	method: ApiType,
+	url: string,
+	query?: SearchParameters,
+	body?: RequestInit['body'] | Record<string, any>
+): Promise<ApiResult> {
+	if (!account.account || !account.token) {
+		return Promise.resolve({ code: 401, msg: 'invalid account' });
 	}
-	const url = `${accShot.url}/api/bot${path}`;
 	const headers = {
-		'X-Account': accShot.account,
-		'X-Authorization': 'Bearer ' + accShot.token
+		'X-Account': account.account,
+		'X-Authorization': 'Bearer ' + account.token
 	};
 	return requestApi(method, url, query, body, headers);
 }
 
 export async function getAccApi(path: string, query?: SearchParameters): Promise<ApiResult> {
 	return accApiRequest('GET', path, null, query);
+}
+
+export function getInspectResult(target: BotAccount): Promise<ApiResult> {
+	const url = `${target.url.replace(/\/$/, '')}/api/inspect_result`;
+	return requestForAccount(target, 'GET', url, { account: target.account });
 }
 
 export async function postAccApi(
