@@ -5,6 +5,7 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { formatInstant, fmtDateStr, parseInputTime } from '$lib/dateutil';
 	import { seriesCell } from '$lib/series/values';
+	import { seriesCSV, type SeriesExportRow } from '$lib/series/export';
 	import * as m from '../../../../lib/paraglide/messages.js';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
 
@@ -21,7 +22,6 @@
 		stored_timeframe: string;
 		fields: { name: string; type: string; nullability: string; role?: string }[];
 	};
-	type Row = { time_ms: number; end_ms: number; closed: boolean; values: Record<string, unknown> };
 	type Span = { start_ms: number; end_ms: number; state: string };
 	type Coverage = { spans: Span[]; truncated: boolean; sparse: boolean };
 
@@ -43,7 +43,7 @@
 	let loading = $state(false);
 	let error = $state('');
 	let schema = $state<Schema>();
-	let rows = $state<Row[]>([]);
+	let rows = $state<SeriesExportRow[]>([]);
 	let columns = $state<string[]>([]);
 	let coverage = $state<Coverage>();
 	let coverageError = $state(false);
@@ -52,6 +52,10 @@
 	let inspectedSymbol = $state('');
 	let inspectedSource = $state('');
 	let inspectedFrame = $state('');
+	let inspectedLimit = $state(100);
+	let exportError = $state(false);
+	let exportView = $state(false);
+	$effect(() => { exportView = page.url.searchParams.get('view') === 'export'; });
 	let downloadAvailable = $state(false);
 	let downloadPending = $state(false);
 	let downloadError = $state('');
@@ -91,13 +95,15 @@
 
 	async function inspect() {
 		error = '';
+		exportError = false;
 		const query = selection();
 		if (!query) return;
+		const rowLimit = limit || 100;
 		loading = true;
 		schema = undefined;
 		coverage = undefined;
 		rows = [];
-		const res = await getApi('/dev/data_series_diagnostics', { ...query, fields, limit });
+		const res = await getApi('/dev/data_series_diagnostics', { ...query, fields, limit: rowLimit });
 		loading = false;
 		if (res.code !== 200) {
 			error = m.advanced_data_read_error();
@@ -113,7 +119,26 @@
 		inspectedSymbol = res.symbol ?? '';
 		inspectedSource = query.source;
 		inspectedFrame = query.timeframe;
+		inspectedLimit = rowLimit;
 		downloadAvailable = !!res.download_available;
+	}
+
+	function exportCSV() {
+		if (loading || valuesError || !inspectedSID || !rows.length) return;
+		exportError = false;
+		try {
+			const url = URL.createObjectURL(new Blob([seriesCSV(rows, columns)], { type: 'text/csv;charset=utf-8' }));
+			const link = document.createElement('a');
+			link.href = url;
+			link.download = `series-${inspectedSID}-${rows[0].time_ms}.csv`;
+			try {
+				link.click();
+			} finally {
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
+			}
+		} catch {
+			exportError = true;
+		}
 	}
 
 	async function download() {
@@ -173,7 +198,7 @@
 
 <div class="container mx-auto min-w-0 space-y-6 p-4">
 	<header class="flex flex-wrap items-center justify-between gap-2">
-		<h1 class="text-base font-semibold">{m.advanced_data_series()}</h1>
+		<h1 class="text-base font-semibold">{exportView ? m.series_export_title() : m.advanced_data_series()}</h1>
 		<div class="flex flex-wrap gap-2">
 			<a class="btn btn-sm btn-ghost" href={localizeHref('/data')}>{m.data()}</a>
 			<a class="btn btn-sm btn-ghost" href={localizeHref('/data/diagnostics')}>{m.advanced_data_diagnostics()}</a>
@@ -210,8 +235,8 @@
 				{/if}
 			</label>
 			<label class="fieldset">
-				<span class="fieldset-legend">{m.advanced_data_optional_sid()}</span>
-				<input class="input input-sm w-full" type="number" min="1" bind:value={sid} />
+				<span class="fieldset-legend">{exportView ? m.diag_symbol_id() : m.advanced_data_optional_sid()}</span>
+				<input class="input input-sm w-full" type="number" min="1" bind:value={sid} required={exportView} />
 			</label>
 			<label class="fieldset">
 				<span class="fieldset-legend">{m.advanced_data_rows()}</span>
@@ -232,6 +257,9 @@
 		</fieldset>
 		<div class="flex flex-wrap gap-2">
 			<button class="btn btn-sm btn-primary" type="submit" disabled={loading || !selected || downloadPending}>{m.query()}</button>
+			{#if exportView}
+				<button class="btn btn-sm btn-outline" type="button" onclick={exportCSV} disabled={loading || valuesError || !rows.length}>{m.series_export_csv()}</button>
+			{/if}
 			{#if selected?.download}
 				<button class="btn btn-sm btn-outline" type="button" onclick={download} disabled={!sid || knownDownloadUnavailable || downloadPending || loading}>
 					{downloadPending ? m.loading() : m.download()}
@@ -243,6 +271,7 @@
 		</div>
 		{#if error || downloadError}<p class="text-error" role="alert">{error || downloadError}</p>{/if}
 	</form>
+	{#if exportError}<p class="text-error" role="alert">{m.series_export_error()}</p>{/if}
 
 	{#if loading}
 		<p role="status">{m.loading()}</p>
@@ -253,6 +282,13 @@
 			{#if schema.fields.length === 0}
 				<p class="text-sm">{m.advanced_data_no_fields()}</p>
 			{:else}
+					<div class="flex flex-wrap items-center gap-2 text-sm">
+						<span>{m.series_export_count({ count: rows.length })} · {inspectedSource} · {inspectedFrame}</span>
+						{#if !exportView}
+							<button class="btn btn-sm btn-outline" type="button" onclick={exportCSV}>{m.series_export_csv()}</button>
+						{/if}
+					</div>
+					{#if rows.length >= inspectedLimit}<p class="text-sm">{m.series_export_limit({ count: inspectedLimit })}</p>{/if}
 				<div class="max-w-full overflow-x-auto">
 					<table class="table table-sm">
 						<thead><tr><th>{m.advanced_data_field()}</th><th>{m.advanced_data_type()}</th><th>{m.advanced_data_nullability()}</th></tr></thead>

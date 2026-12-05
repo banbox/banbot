@@ -11,6 +11,7 @@
   import { displayTimezone } from '$lib/stores/timezone';
   import { site } from '$lib/stores/site';
   import FactorPositions from '$lib/dash/FactorPositions.svelte';
+  import { readBotVersion } from './bot-version';
 
   type EvidenceState = 'ready' | 'missing' | 'disabled' | 'offline';
   type ShutdownEvidence = { state: EvidenceState; runs?: LifecycleScope };
@@ -43,6 +44,11 @@
     result : null);
   const status = $derived(current?.status ?? null);
   const nodeHost = $derived(displayHost($acc.url));
+  const versionScope = $derived($site.apiReady && $acc.account && $acc.token
+    ? JSON.stringify([$acc.url, $acc.account, $acc.token])
+    : undefined);
+  let versionResult = $state<{ scope: string; version: string | null }>();
+  const version = $derived(versionResult && versionResult.scope === versionScope ? versionResult.version : undefined);
   const modes = {embedded: m.exec_embedded, hub: m.exec_hub, legacy: m.exec_legacy};
   const health = {normal: m.live_normal, stalled: m.live_stalled, error: m.live_error, unknown: m.live_unknown};
   const recovery = {
@@ -89,6 +95,17 @@
       return '';
     }
   }
+
+  $effect(() => {
+    const scope = versionScope;
+    versionResult = undefined;
+    if (!scope) return;
+    const controller = new AbortController();
+    void readBotVersion(getAccApi, controller.signal, version => {
+      versionResult = { scope, version };
+    });
+    return () => controller.abort();
+  });
 
   onMount(() => watchDashboard(['execution', 'lifecycle'], async (_, isCurrent) => {
     if (!isCurrent()) return;
@@ -169,6 +186,14 @@
         <dt class="text-base-content/65">{m.u6_hub_account()}</dt>
         <dd class="break-all font-medium">{$acc.account}</dd>
       </div>
+      {#if $acc.token}
+        <div class="min-w-0">
+          <dt class="text-base-content/65">{m.version()}</dt>
+          <dd class="wrap-anywhere font-medium" aria-live="polite">
+            {version === undefined ? m.loading() : version ?? m.live_unknown()}
+          </dd>
+        </div>
+      {/if}
     </dl>
   {/if}
   {#if status}

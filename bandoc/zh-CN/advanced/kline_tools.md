@@ -62,6 +62,8 @@ klines:
 
 `bot kline export --out @data --timeframes 1h,1d --pairs BTC,ETH --adj none --tz UTC`
 
+小批量研究数据可在开发端使用 **数据 → 导出时序数据**，也可在命令面板搜索 **导出时序数据**。选数据源、SID、周期和区间，查询后点击 **下载 CSV**。文件包含本次返回的数据，单次查询最多 1,000 行。`values.` 开头的列使用 JSON 字面值，未提供的字段留空。批量、压缩和复权导出使用上述 CLI。
+
 其中`--out`和`--timeframes`是必填参数，`--out`应当是一个目录，当您未指定`pairs`时，banbot将使用当前yaml配置的交易所和市场下所有的品种。
 
 `--tz` 缺省时使用交易所默认时区：中国大陆交易所为 `Asia/Shanghai`，其余为 `UTC`；时间输出为 `YYYY-MM-DD HH:mm:ss`。`--adj none` 导出未复权价格，`pre`/`post` 分别选择前/后复权；建议显式设置。

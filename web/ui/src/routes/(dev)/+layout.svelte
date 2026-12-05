@@ -50,6 +50,7 @@
     { label: m.data(), items: [
       { href: localizeHref('/data'), label: m.data() },
       { href: localizeHref('/data/series'), label: m.palette_series() },
+      { href: localizeHref('/data/series?view=export'), label: m.series_export_title() },
       { href: localizeHref('/data/diagnostics'), label: m.u4_diagnostics_nav() },
       { href: localizeHref('/data/diagnostics/audit'), label: m.u4_audit_title() },
     ] },

@@ -56,7 +56,9 @@ Two types of data files will be exported: `exInfo1.dat` and `kline[num].dat`. Th
 This format preserves all supported physical K-line columns, scalar types, NULLs, timestamp gaps, and symbol Combined/AggRules metadata through a versioned generic payload. It reads storage directly without exchange requests. Keep the `complete` checksum manifest with all files and use a fresh output directory. Incomplete or empty archives are rejected before symbol writes. Legacy fixed-field archives remain readable but cannot recover omitted fields; new archives require an updated importer. Independent series tables are not included. Existing target column types/nullability and symbol aggregation metadata must be compatible. Imports are not atomic across files. Import cancellation reaches active writes and transactions; a canceled COPY does not trigger DELETE retries. Rollback cleanup survives caller cancellation with a five-second bound per stage (at most ten seconds for an owned root transaction). Earlier successful batches remain committed.
 
 ## Exporting Candlesticks (csv.zip)
-When you need to export candlesticks for further reading by other programs, it's recommended to export as zip-compressed csv format. This can be easily accessed programmatically.
+For a small research extract in the developer UI, open **Data → Export time series**, or search for **Export time series** in the command palette. Choose a source, SID, timeframe, and interval, then query and select **Download CSV**. The file contains the returned rows with a limit of 1,000 per query. Columns prefixed with `values.` contain JSON literals. A missing field produces an empty cell.
+
+Use the CLI below for batches, compressed files, or adjustment options.
 
 You can execute the following command to export:
 

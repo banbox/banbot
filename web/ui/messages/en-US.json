@@ -1,6 +1,11 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "time_": "Time",
+  "series_export_title": "Export time series",
+  "series_export_csv": "Download CSV",
+  "series_export_error": "Could not prepare the CSV file.",
+  "series_export_count": "{count} rows returned",
+  "series_export_limit": "Reached the {count}-row query limit. The interval may contain more rows.",
   "open_": "Open",
   "high_": "High",
   "low_": "Low",
