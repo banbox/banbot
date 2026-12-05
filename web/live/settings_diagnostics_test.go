@@ -2,12 +2,15 @@ package live
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/rpc"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -55,17 +58,130 @@ func TestSettingsNotificationsAccountIsolation(t *testing.T) {
 		t.Fatalf("notification configuration leaked: %s", raw)
 	}
 	var reply struct {
-		Channels     []settingsNotificationChannel `json:"channels"`
-		TestDelivery string                        `json:"test_delivery"`
+		Channels     []rpc.NotificationChannel `json:"channels"`
+		TestDelivery string                    `json:"test_delivery"`
 	}
-	want := []settingsNotificationChannel{
-		{Type: "email", Scope: "bot"},
-		{Type: "telegram", Scope: "bot", Enabled: true},
-		{Type: "unknown", Scope: "bot", Enabled: true},
-		{Type: "email", Scope: "account", Enabled: true},
+	want := []rpc.NotificationChannel{
+		{ID: 1, Type: "email", Scope: "bot"},
+		{ID: 2, Type: "telegram", Scope: "bot", Enabled: true},
+		{ID: 3, Type: "unknown", Scope: "bot", Enabled: true},
+		{ID: 4, Type: "email", Scope: "account", Enabled: true},
 	}
-	if err := json.Unmarshal(raw, &reply); err != nil || !slices.Equal(reply.Channels, want) || reply.TestDelivery != "unavailable" {
+	if err := json.Unmarshal(raw, &reply); err != nil || !slices.Equal(reply.Channels, want) || reply.TestDelivery != "forbidden" {
 		t.Fatalf("unexpected notification diagnostics: %s", raw)
+	}
+}
+
+func TestSettingsNotificationTestDispatch(t *testing.T) {
+	const secret = "test-notification-jwt"
+	const endpoint = "/api/bot/settings_notifications_test"
+	deps := testHandlerDeps(t)
+	deps.DefaultAccount = "acc"
+	deps.Accounts["other"] = &config.AccountConfig{}
+	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
+	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+		Accounts: deps.Accounts,
+		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
+			{Username: "admin", AccRoles: map[string]string{"acc": "admin", "other": "admin", "blocked": "admin"}},
+			{Username: "reader", AccRoles: map[string]string{"acc": "guest"}},
+		}},
+		RPCChannels: map[string]map[string]any{
+			"disabled-private": {"type": "wework", "disable": true, "corp_secret": "private-secret"},
+			"email-private":    {"type": "mail", "touser": "private-to"},
+			"relay-private":    {"type": "telegram"},
+			"other-private":    {"type": "wework", "accounts": []string{"other"}, "corp_secret": "never-send"},
+		},
+	}, t.TempDir(), "")
+	h := newAPIHandlers(deps)
+	app := fiber.New()
+	h.regAuthenticatedBotAPI(app, h.authMiddleware(secret))
+	admin, err := CreateAuthToken("admin", secret, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := CreateAuthToken("reader", secret, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"idempotency_key":"test-key-one"}`
+	configEditTestRequest(t, app, fiber.MethodPost, endpoint, "acc", "", body, 401)
+	configEditTestRequest(t, app, fiber.MethodPost, endpoint, "acc", reader, body, 403)
+	configEditTestRequest(t, app, fiber.MethodPost, endpoint, "other", admin, body, 403)
+	configEditTestRequest(t, app, fiber.MethodGet, "/api/bot/settings_notifications", "other", admin, "", 403)
+	deps.DefaultAccount = ""
+	configEditTestRequest(t, app, fiber.MethodPost, endpoint, "blocked", admin, body, 403)
+	deps.DefaultAccount = "acc"
+	req := httptest.NewRequest(fiber.MethodPost, endpoint, strings.NewReader(body))
+	req.Header.Set("X-Account", "acc")
+	req.Header.Set("X-Authorization", "Bearer "+admin)
+	req.Header.Set(fiber.HeaderContentType, "text/plain")
+	response, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != 415 {
+		t.Fatalf("non-JSON test returned %d", response.StatusCode)
+	}
+	for _, invalid := range []string{
+		`{}`, `{"idempotency_key":"../../etc/passwd"}`, `{"idempotency_key":"$(touch /tmp/notification)"}`,
+		`{"idempotency_key":"test-key-one","recipient":"attacker@example.test"}`,
+		`{"idempotency_key":"test-key-one","url":"http://127.0.0.1"}`,
+		body + ` {"unexpected":true}`,
+	} {
+		configEditTestRequest(t, app, fiber.MethodPost, endpoint, "acc", admin, invalid, 400)
+	}
+	configEditTestRequest(t, app, fiber.MethodPost, endpoint+"?channel=../../config.yml", "acc", admin, body, 400)
+	list := configEditTestRequest(t, app, fiber.MethodGet, "/api/bot/settings_notifications", "acc", admin, "", 200)
+	if !strings.Contains(string(list), `"test_delivery":"available"`) {
+		t.Fatalf("expected delivery capability: %s", list)
+	}
+	want := []rpc.NotificationTestResult{
+		{ID: 1, Status: "skipped", Reason: "disabled"},
+		{ID: 2, Status: "failed", Reason: "invalid_config"},
+		{ID: 3, Status: "skipped", Reason: "unverified_relay"},
+	}
+	for _, replay := range []bool{false, true} {
+		raw := configEditTestRequest(t, app, fiber.MethodPost, endpoint, "acc", admin, body, 200)
+		var reply struct {
+			Results    []rpc.NotificationTestResult `json:"results"`
+			Idempotent bool                         `json:"idempotent"`
+		}
+		if strings.Contains(string(raw), "private") || json.Unmarshal(raw, &reply) != nil ||
+			reply.Idempotent != replay || !slices.Equal(reply.Results, want) {
+			t.Fatalf("unexpected dispatch response: %s", raw)
+		}
+	}
+	configEditTestRequest(t, app, fiber.MethodPost, endpoint, "acc", admin, `{"idempotency_key":"another-key"}`, 429)
+	records := configEditTestRequest(t, app, fiber.MethodGet, "/api/bot/remote_audit?action="+biz.RemoteActionTestNotifications, "acc", admin, "", 200)
+	var audit struct {
+		Records []biz.RemoteAuditRecord `json:"records"`
+	}
+	if strings.Contains(string(records), "private") || strings.Contains(string(records), "test-key-one") ||
+		json.Unmarshal(records, &audit) != nil || len(audit.Records) != 3 {
+		t.Fatalf("unexpected audit: %s", records)
+	}
+	for i, status := range []string{"rate_limited", "idempotent", "ok"} {
+		record := audit.Records[i]
+		if record.Status != status || record.Account != "acc" || record.Actor != "admin" ||
+			record.Action != biz.RemoteActionTestNotifications || record.Source != biz.RemoteSourceWeb ||
+			(i > 0 && (record.NotificationSkipped != 2 || record.NotificationFailed != 1)) {
+			t.Fatalf("unexpected audit item: %+v", record)
+		}
+	}
+}
+
+func TestSettingsNotificationTestAbsentFromLiveMCP(t *testing.T) {
+	app, _ := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+	session, ctx := liveMCPSession(t, app, "trading-admin", "acc")
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if strings.Contains(tool.Name, "notification") {
+			t.Fatalf("unexpected live MCP tool: %s", tool.Name)
+		}
 	}
 }
 

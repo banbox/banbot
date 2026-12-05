@@ -1,9 +1,11 @@
 package biz
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -49,19 +52,21 @@ type RemoteCommand struct {
 	ExecClose    func() (int, int, *errs.Error)
 	// Principal is the authenticated identity for rate limits and idempotency.
 	// Actor can additionally include a client label for audit.
-	Principal string
-	Job       RemoteJobID
-	Entry     RemoteEntry
-	Params    map[string]float64
-	approval  *remoteMCPApproval
+	Principal           string
+	Job                 RemoteJobID
+	Entry               RemoteEntry
+	Params              map[string]float64
+	approval            *remoteMCPApproval
+	notificationContext context.Context
 }
 
 type RemoteCommandResult struct {
-	Idempotent bool
-	CloseNum   int
-	FailNum    int
-	UntilMS    int64
-	Submitted  bool
+	Idempotent    bool
+	CloseNum      int
+	FailNum       int
+	UntilMS       int64
+	Submitted     bool
+	Notifications []rpc.NotificationTestResult
 }
 
 type remoteCommandKey struct {
@@ -180,6 +185,7 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 			s.auditLocked(cmd, "idempotent", &outcome.result, outcome.err)
 			s.mu.Unlock()
 			cp := outcome.result
+			cp.Notifications = slices.Clone(cp.Notifications)
 			cp.Idempotent = true
 			return &cp, outcome.err
 		}
@@ -235,6 +241,8 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 		res, err = s.runJobControl(cmd)
 	case RemoteActionSetEntryPause:
 		res, err = s.runEntryPause(cmd)
+	case RemoteActionTestNotifications:
+		res, err = s.runNotificationTest(cmd)
 	default:
 		err = errs.NewMsg(errs.CodeParamInvalid, "invalid remote action: %s", cmd.Action)
 	}
@@ -243,7 +251,9 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 	if hasIdempotency && res != nil && (err == nil || res.Submitted || cmd.Action == RemoteActionCloseOrder) {
 		// Close results start at the dispatch boundary. An error there can
 		// follow submission even when the manager reports zero successes.
-		s.seen[key] = remoteCommandOutcome{payload: payload, result: *res, err: err}
+		cached := *res
+		cached.Notifications = slices.Clone(cached.Notifications)
+		s.seen[key] = remoteCommandOutcome{payload: payload, result: cached, err: err}
 	}
 	if err == nil {
 		s.auditLocked(cmd, "ok", res, nil)
