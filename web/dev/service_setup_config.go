@@ -432,6 +432,9 @@ func setupSameOrigin(c *fiber.Ctx) error {
 
 func (s *DevServer) regSetupConfigAPI(api fiber.Router) {
 	setup := api.Group("/setup", setupSameOrigin)
+	setup.Get("/mode", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"setup_only": s.setupOnly})
+	})
 	setup.Get("/config", s.getSetupConfig)
 	setup.Post("/config", s.postSetupConfig)
 	setup.Post("/test", s.postSetupTest)

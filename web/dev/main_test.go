@@ -31,9 +31,11 @@ func TestDevSetupModeMatchesWebSocketRegistration(t *testing.T) {
 	for _, setupOnly := range []bool{true, false} {
 		app := newDevHTTPApp("")
 		server := newTestDevServer(t.TempDir())
+		t.Cleanup(server.Stop)
 		server.setupOnly = setupOnly
 		server.RegAPI(app.Group("/api/dev"))
-		req := httptest.NewRequest(http.MethodGet, "http://localhost/api/dev/setup/mode", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/dev/setup/mode", nil)
+		req.Host = "localhost"
 		res, err := app.Test(req)
 		if err != nil {
 			t.Fatal(err)

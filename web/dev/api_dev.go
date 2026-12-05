@@ -45,10 +45,6 @@ type FileNode struct {
 func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regOnboardingAPI(api)
 	s.regSetupConfigAPI(api)
-	api.Get("/setup/mode", setupSameOrigin, func(c *fiber.Ctx) error {
-		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.JSON(fiber.Map{"setup_only": s.setupOnly})
-	})
 	if s.setupOnly {
 		return
 	}
