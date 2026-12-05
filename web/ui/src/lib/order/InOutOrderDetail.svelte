@@ -5,26 +5,46 @@
   import type { InOutOrder } from '$lib/order/types';
   import Modal from '../kline/Modal.svelte';
   import OrderLifecycle from './OrderLifecycle.svelte';
+  import OrderExcursion from './OrderExcursion.svelte';
+  import type { OrderEvent } from './lifecycle';
 
   let { 
     show=$bindable(false),
     order=undefined,
     editable=false,
     lifecycleExchange,
+    loadLifecycle,
   }: {
     show?: boolean;
     order?: InOutOrder | null;
     editable?: boolean;
     lifecycleExchange?: string;
+    loadLifecycle?: (id: number) => Promise<OrderEvent[]>;
   } = $props();
   
   // 将 order 设置为可响应的状态
   let currentOrder = $state<InOutOrder | null>(null);
   let isEditable = $derived(editable);
+  let recorded = $state.raw<OrderEvent[]>([]);
+  let lifecycleFailed = $state(false);
   
   // 监听 order 变化
   $effect(() => {
     currentOrder = order ?? null;
+  });
+
+  $effect(() => {
+    const id = order?.id;
+    recorded = [];
+    lifecycleFailed = false;
+    if (!show || !id || !loadLifecycle) return;
+    let active = true;
+    void loadLifecycle(id).then(events => {
+      if (active) recorded = events;
+    }).catch(() => {
+      if (active) lifecycleFailed = true;
+    });
+    return () => { active = false; };
   });
 
   // 订单状态数组
@@ -236,7 +256,13 @@
   
     {#if lifecycleExchange !== undefined}
       {#key currentOrder.id}
-        <OrderLifecycle order={currentOrder} exchange={lifecycleExchange} />
+        {#if show}
+          {#key currentOrder}
+            <OrderExcursion order={currentOrder} exchange={lifecycleExchange} />
+            {#if lifecycleFailed}<p class="text-xs text-warning">{m.order_event_history_unavailable()}</p>{/if}
+            <OrderLifecycle order={currentOrder} exchange={lifecycleExchange} {recorded} />
+          {/key}
+        {/if}
       {/key}
     {/if}
 

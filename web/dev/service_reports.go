@@ -164,17 +164,19 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 }
 
 type backtestOrderArgs struct {
-	TaskID    int64  `query:"task_id" validate:"required"`
-	Page      int    `query:"page"`
-	PageSize  int    `query:"page_size"`
-	Symbol    string `query:"symbol"`
-	Strategy  string `query:"strategy"`
-	EnterTag  string `query:"enter_tag"`
-	ExitTag   string `query:"exit_tag"`
-	StartMS   int64  `query:"start_ms"`
-	EndMS     int64  `query:"end_ms"`
-	SortField string `query:"sort_field"`
-	SortOrder string `query:"sort_order"`
+	TaskID             int64  `query:"task_id" validate:"required"`
+	Page               int    `query:"page"`
+	PageSize           int    `query:"page_size"`
+	Symbol             string `query:"symbol"`
+	Strategy           string `query:"strategy"`
+	EnterTag           string `query:"enter_tag"`
+	ExitTag            string `query:"exit_tag"`
+	StartMS            int64  `query:"start_ms"`
+	EndMS              int64  `query:"end_ms"`
+	SortField          string `query:"sort_field"`
+	SortOrder          string `query:"sort_order"`
+	Summary            bool   `query:"summary"`
+	IncludeResultIndex bool   `query:"include_result_index"`
 }
 
 func (s *DevServer) backtestOrders(ctx context.Context, args *backtestOrderArgs) (map[string]any, error) {
@@ -202,7 +204,11 @@ func (s *DevServer) backtestOrders(ctx context.Context, args *backtestOrderArgs)
 		return nil, pathErr
 	}
 	allOrders := make([]*ormo.InOutOrder, 0)
-	for _, reportDir := range reportDirs {
+	var resultIndex map[*ormo.InOutOrder]int
+	if args.IncludeResultIndex {
+		resultIndex = make(map[*ormo.InOutOrder]int)
+	}
+	for index, reportDir := range reportDirs {
 		dbPath := filepath.Join(reportDir, "orders.gob")
 		if _, statErr := os.Stat(dbPath); statErr != nil {
 			if os.IsNotExist(statErr) && len(reportDirs) > 1 {
@@ -215,6 +221,11 @@ func (s *DevServer) backtestOrders(ctx context.Context, args *backtestOrderArgs)
 			return nil, loadErr
 		}
 		allOrders = append(allOrders, cached...)
+		if resultIndex != nil {
+			for _, order := range cached {
+				resultIndex[order] = index
+			}
+		}
 	}
 
 	var orders = make([]*ormo.InOutOrder, 0, len(allOrders)/10)
@@ -239,6 +250,10 @@ func (s *DevServer) backtestOrders(ctx context.Context, args *backtestOrderArgs)
 			continue
 		}
 		orders = append(orders, od)
+	}
+
+	if args.Summary {
+		return map[string]any{"data": ormo.SummarizeTrades(orders)}, nil
 	}
 
 	// 排序处理
@@ -362,8 +377,16 @@ func (s *DevServer) backtestOrders(ctx context.Context, args *backtestOrderArgs)
 		orders = orders[start:end]
 	}
 
-	return map[string]any{
+	result := map[string]any{
 		"total":  total,
 		"orders": orders,
-	}, nil
+	}
+	if resultIndex != nil {
+		indices := make([]int, len(orders))
+		for i, order := range orders {
+			indices[i] = resultIndex[order]
+		}
+		result["result_indices"] = indices
+	}
+	return result, nil
 }

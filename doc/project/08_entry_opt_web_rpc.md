@@ -166,6 +166,10 @@
 2. 含 `factor` 引擎：`unifiedFactorBacktestOutputContext`（`unified_backtest.go:86`）→ `validatedFactorBacktestConfigs`（:51）→ `prepareFactorStorageInputs`（`factor_storage.go:146`）→ 写 `config.yml`、`resolved.json`、`events.jsonl`（`O_EXCL`）→ 混合走 `runMixedFactorConfigs`，纯因子走 `runFactorConfigs`（events.jsonl 一侧经 `bufferedEventFile` 1MiB 缓冲，stdout 一侧仍逐事件即时写出——bansite 依赖 stdout 的 decision 事件取进度与起算时间；缓冲在 `finishUnifiedFactorBacktest` 的 `Sync` 中先 flush 再关文件，覆盖正常/错误/panic 展开路径，字节与顺序不变） → `finishUnifiedFactorBacktest`（:195）写 `run.json`，状态为 `complete` 或 `incomplete`。
 3. 纯时序：`runExplicitBackTestSpecContext`（`runtime_entry.go:392`）→ 若 `args.Separate` 则按 policy 逐个运行 → `runExplicitBackTestOnce`（:480）→ `session.newRuntime(RunModeBackTest)` → `opt.NewBackTestWithRuntimeDeps`（`backtest.go:456`）→ `BackTest.RunContext`（`backtest.go:831`）。
 
+纯时序回测可通过环境变量 `BANBOT_BT_ORDER_LIFECYCLE=1` 在报告目录生成 `order-lifecycle.jsonl`。开发 Web 子进程继承该变量。每行包含订单 ID（字符串）、事件类型与可空的 Unix 毫秒时间戳。事件来自订单创建回调和模拟成交、终止回调。分拆订单按各自 ID 记录，只有实际观察到的事件才会出现。文件省略信号时间、数量与父子关联。写入使用 64 KiB 缓冲并在报告成功后发布。采集关闭时不访问诊断文件。启用后遇到诊断文件错误仅记告警，回测和主报告继续。回测结束时还原订单管理器回调并停用策略订阅，运行时关闭时回收订阅注册。
+
+开发 Web 的 `GET /api/dev/bt_order_lifecycle?task_id=&order_id=&result=` 按订单 ID 读取已完成的报告。`result` 是从 0 开始的报告索引，默认 0。订单列表查询传入 `include_result_index=true` 可取得同序的 `result_indices`。响应包含 `events` 和 `truncated`，最多返回 128 条事件。缺少文件、文件早于主报告或无匹配订单时返回 404。
+
 ### 4.3 实盘 `trade`
 1. `strategy_commands.go:60` `newStrategyTradeCommand`：`--dry-run` 只对因子/混合有效（改写为 events 模式回放）。
 2. 因子：`buildFactorConfigs(spec, runner.Trade)` → `runFactorLiveSpecWithArgs`（`factor_live.go:186`）。
@@ -251,7 +255,9 @@
 
 #### 订单详情与平仓预览
 
-- 实盘机器人订单和时序回测订单详情展示创建、入场与出场标签、委托创建记录、累计成交、止损和止盈价格及平仓原因。已知的信号、委托和成交时间分别标注，点击时间可查看对应 K 线。保护单价格取订单信息中的当前值和保留的原值，未记录的事件时间留空。回测出场的委托时间与出场时间被成交覆盖时，仅展示成交时间。
+- 实盘机器人订单和时序回测订单详情共用生命周期表。实盘通过账户鉴权的 `GET /api/bot/order_lifecycle?id=` 读取持久化事件，需由机器人只读打开对应账户的 execution SQLite 账本。回测的委托创建和成交事件可由可选文件提供。其余信息来自订单快照，包括累计成交、止损止盈价格和退出标签。命令受理时刻和策略信号时刻分别展示，未记录的时间留空。已知时间可点击查看对应 K 线。
+- 两处详情使用 `GET /api/kline/order_excursion` 读取本地已收盘行情，计算相对入场成交均价的无杠杆价格偏移。MAE 与 MFE 均为非负比例，使用仓位方向、完整持仓 K 线的最高最低价和两端成交均价。时间范围使用订单腿已记录的成交更新时间，部分成交历史可能只保留累计更新时间。行情缺口、无完整 K 线、无有效成交或超出 1,000 根上限时指标为空。
+- 两处订单页按需计算已平仓交易诊断。回测使用 `/api/dev/bt_orders?summary=true` 的当前筛选，实盘使用账户鉴权的 `/api/bot/trade_summary?source=bot`，最多处理 10,000 条。持仓时长取两条订单腿记录的成交时间差。回撤以累计已实现盈亏计量，同毫秒平仓先求和，按深度列出前十段及其恢复时刻。纳入盈亏计算的订单报价币种不同或未知时，金额回撤为空，持仓时长仍可读取。
 - 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
 - `GET /api/bot/close_preview` 在 JWT 与账户鉴权下返回账户和影响项。机器人订单使用 `source=bot&orderId=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算。缺少价格或必要字段时返回 `null`。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
 

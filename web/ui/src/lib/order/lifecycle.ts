@@ -1,16 +1,51 @@
 import type { ExOrder, InOutOrder } from './types';
 
-export type OrderStage = 'created' | 'signal' | 'submitted' | 'fill' | 'stopLoss' | 'takeProfit' | 'closeReason';
+export type OrderStage = 'created' | 'signal' | 'accepted' | 'submitted' | 'confirmed' | 'partialFill' |
+  'fill' | 'edit' | 'cancelRequested' | 'canceled' | 'stopLoss' | 'takeProfit' | 'closeReason';
 
 export interface OrderEvent {
   stage: OrderStage;
   side?: 'enter' | 'exit';
-  time?: number;
+  time?: number | null;
   tag?: string;
   orderId?: string;
   quantity?: number;
   prices?: number[];
   previousPrice?: number;
+}
+
+export interface SimulatedOrderEvent {
+  kind: string;
+  time_ms: number | null;
+}
+
+export function simulatedOrderLifecycle(records: readonly SimulatedOrderEvent[]): OrderEvent[] {
+  return records.flatMap((record): OrderEvent[] => {
+    const time = record.time_ms;
+    switch (record.kind) {
+      case 'entry_created': return [{ stage: 'submitted', side: 'enter', time }];
+      case 'entry_filled': return [{ stage: 'fill', side: 'enter', time }];
+      case 'exit_created': return [{ stage: 'submitted', side: 'exit', time }];
+      case 'exit_filled': return [{ stage: 'fill', side: 'exit', time }];
+      case 'closed_unfilled': return [{ stage: 'canceled', side: 'enter', time }];
+      default: return [];
+    }
+  });
+}
+
+export function mergeOrderLifecycle(order: InOutOrder, recorded: readonly OrderEvent[]): OrderEvent[] {
+  const snapshot = orderLifecycle(order);
+  const fallback = snapshot.filter(event => !recorded.some(fact => fact.side === event.side &&
+    (fact.stage === event.stage ||
+      fact.stage === 'accepted' && event.stage === 'signal' && event.time === undefined ||
+      fact.stage === 'partialFill' && event.stage === 'fill' && event.quantity === undefined)));
+  if (!recorded.length) return fallback;
+  const facts = recorded.map(fact => {
+    if (fact.stage !== 'fill' || fact.quantity !== undefined || fact.orderId) return fact;
+    const fill = snapshot.find(event => event.stage === 'fill' && event.side === fact.side && event.time === fact.time);
+    return fill ? { ...fact, quantity: fill.quantity, prices: fill.prices } : fact;
+  });
+  return [...facts, ...fallback].sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
 }
 
 function positive(value: unknown): value is number {
@@ -38,7 +73,7 @@ export function orderLifecycle(order: InOutOrder): OrderEvent[] {
   // Local fills overwrite exit.create_at and exit_at. Projections may also
   // store the fill in exit_at. These timestamps cannot recover an exit request.
   const hasExitRequestTime = exitRequested !== undefined &&
-    (exitFill.quantity === undefined || (exitFill.time !== undefined && exitRequested < exitFill.time));
+    (exitFill.quantity === undefined || (exitFill.time != null && exitRequested < exitFill.time));
   return [
     { stage: 'created', time: time(order.enter_at) },
     { stage: 'signal', side: 'enter', tag: order.enter_tag || undefined },
@@ -57,7 +92,7 @@ export function orderLifecycle(order: InOutOrder): OrderEvent[] {
       orderId: order.exit?.order_id || undefined
     },
     exitFill,
-    { stage: 'closeReason', tag: order.status >= 4 ? order.exit_tag || undefined : undefined }
+    { stage: 'closeReason', side: 'exit', tag: order.status >= 4 ? order.exit_tag || undefined : undefined }
   ];
 }
 

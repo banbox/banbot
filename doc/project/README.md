@@ -64,6 +64,8 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、交易
 5. 订单：回测用本地 odmgr，待成交单拒绝非有限候选成交价，OCO 组先校验所有已匹配候选再选成交腿；实盘与 dry_run 一律走 `execution`（`HubOrderMgr` / 共享账户 `execution.SharedAccount`，先落库、后发送的状态机），Hub 模式经本机 Unix socket RPC；旧的 `LiveOrderMgr` 已删除，仅旧栈支持的能力见 [05](05_biz_orders_live.md)「支持矩阵」。
 6. `orm` 持久化 K 线、时序、订单、任务；`web`/`rpc`/`live` 提供监控、控制与通知。实盘仪表盘按账户订阅订单和余额变动，按事件刷新 HTTP 快照。
 
+订单详情按需读取实盘账本或可选的纯时序回测生命周期文件。交易诊断使用本地历史行情与已平仓订单计算，见 [08](08_entry_opt_web_rpc.md)「订单详情与平仓预览」。
+
 ## 5. 关键约定与易踩坑
 
 - **交易所无关**：差异全部在 banexg；banbot 里不得出现 `if exchange == "xxx"`（已知例外见 [08](08_entry_opt_web_rpc.md) 已知限制：`web/base/indicators.go` 硬编码 binance）。
