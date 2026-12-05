@@ -1,0 +1,271 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"testing"
+	"testing/cryptotest"
+	"time"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+	"github.com/shopspring/decimal"
+)
+
+const perfLiveBars = 16
+const perfLiveStart int64 = 4_070_908_800_000 // 2099-01-01 UTC, ahead of the Hub's wall clock.
+const perfBarMS int64 = 15 * 60 * 1000
+const perfBarTF = "15m"
+
+type perfLive struct {
+	deps      biz.RuntimeDeps
+	trader    *biz.Trader
+	symbol    *orm.ExSymbol
+	account   *execution.SharedAccount
+	callbacks int
+	index     int
+	cleanup   func()
+}
+
+func newPerfLive(tb testing.TB) *perfLive {
+	tb.Helper()
+	f := &perfLive{}
+	check := func(err error) {
+		tb.Helper()
+		if err != nil {
+			tb.Fatal(err)
+		}
+	}
+	state, stateErr := core.NewState(nil)
+	if stateErr != nil {
+		tb.Fatal(stateErr)
+	}
+	state.SetRunMode(core.RunModeLive)
+	state.SetRunEnv(core.RunEnvDryRun)
+	state.Market, state.IsContract, state.ExgName = banexg.MarketLinear, true, "binance"
+	const symbol = "BTC/USDT:USDT"
+	pairs := []string{symbol}
+	state.SetPairs(pairs, nil)
+	clock := btime.NewClockState(true, nil)
+	clock.SetTimeMS(perfLiveStart)
+	market := &banexg.Market{ID: symbol, Symbol: symbol, Base: "BTC", Quote: "USDT", Settle: "USDT",
+		Type: banexg.MarketLinear, Contract: true, Linear: true, Swap: true, Active: true, ContractSize: 1}
+	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear,
+		Markets: map[string]*banexg.Market{symbol: market}}}
+	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
+	f.symbol = &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}
+	check(symbols.CacheExSymbolChecked(f.symbol))
+	const strategy = "perf-paper"
+	strat.RegisterStrategy(strategy, func(*config.RunPolicyConfig) *strat.TradeStrat {
+		return &strat.TradeStrat{RunTimeFrames: []string{perfBarTF}, OnBar: func(job *strat.StratJob) {
+			f.callbacks++
+			if f.index%4 == 1 {
+				if err := job.OpenOrder(&strat.EnterReq{Tag: "perf-entry", Amount: 1}); err != nil {
+					tb.Fatal(err)
+				}
+			}
+		}}
+	})
+	initial := decimal.NewFromInt(100_000)
+	unit := decimal.NewFromInt(1)
+	price := decimal.NewFromInt(100)
+	paper, err := execution.NewPaperAdapter(initial, decimal.RequireFromString("0.0005"), decimal.Zero)
+	check(err)
+	registry := &execution.AccountRegistry{}
+	key := execution.AccountKey{VenueSessionIdentity: "perf-paper", Account: "default", SettlementDomain: "USDT"}
+	owner, err := registry.Acquire(key)
+	check(err)
+	f.account, err = execution.NewSharedAccount(owner, execution.SharedExecutionOptions{Memory: true, Adapter: paper, AuthoritativeSnapshot: true})
+	check(err)
+	borrow := f.account.Borrow()
+	f.cleanup = func() {
+		borrow.Release()
+		_ = f.account.Close()
+		registry.Close()
+		state.Close()
+		strat.UnregisterStrategy(strategy)
+	}
+	instrument := execution.Instrument{ID: f.symbol.Symbol, Version: "v1", Valuation: "linear_perpetual",
+		SettlementCurrency: "USDT", QuantityStep: unit, ContractSize: unit, PriceTick: unit, MoneyScale: 8}
+	risk := execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"),
+		MaxAccountMargin: initial, MaxVirtualGross: initial,
+		StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{strategy: initial}}
+	quote := func(_ string, now int64) (execution.VisibleQuote, error) {
+		at := max(now, clock.TimeMS())
+		return execution.VisibleQuote{Bid: price, Ask: price, AtMS: at, ReceivedMS: at,
+			ValidUntilMS: at + perfBarMS, Bar: (at - perfLiveStart) / perfBarMS}, nil
+	}
+	check(borrow.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange,
+		AccountDelta: initial, Postings: []execution.CashPosting{{Amount: initial}}, AtMS: perfLiveStart}))
+	check(borrow.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer,
+		Postings: []execution.CashPosting{{Amount: initial.Neg()}, {Strategy: strategy, Amount: initial}}, AtMS: perfLiveStart}))
+	check(borrow.Reconcile("startup", perfLiveStart))
+	check(borrow.RegisterRiskPolicy("perf-paper", risk))
+	check(borrow.RegisterAccountQuotes([]execution.Instrument{instrument}, func(_ context.Context, symbol string, now int64) (execution.VisibleQuote, error) {
+		return quote(symbol, now)
+	}, clock.TimeMS))
+	accounts := map[string]*config.AccountConfig{"default": {Leverage: 1, MaxOpenOrders: 64}}
+	cfg := &config.Config{MarketType: banexg.MarketLinear, Leverage: 1, MaxOpenOrders: 64, MaxSimulOpen: 64,
+		Accounts: accounts, Pairs: pairs, RunTimeframes: []string{perfBarTF},
+		RunPolicy: []*config.RunPolicyConfig{{Name: strategy}}}
+	f.deps = biz.RuntimeDeps{
+		Core: state, Clock: clock, Market: com.NewMarketStateWithExchange("binance", exchange),
+		Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+		Trading: biz.NewTradingState(), Config: config.NewSnapshotWithDirs(cfg, "", ""),
+		Accounts: accounts, AccountsMu: &sync.RWMutex{}, Symbols: symbols, Exchange: exchange,
+		DefaultAccount: "default", SharedExecution: borrow,
+	}
+	if err := biz.BindRuntimeDeps(f.deps); err != nil {
+		tb.Fatal(err)
+	}
+	f.deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
+	embedded, err := execution.NewEmbeddedHub(state.Context(), f.account, time.Hour)
+	check(err)
+	dir, err := os.MkdirTemp("", "hub-")
+	check(err)
+	bridge := biz.SharedOrderBridgeConfig{
+		Version: "perf-paper", OrderPolicy: execution.OrderPolicy{Mode: execution.LocalFirst},
+		Instruments: map[string]execution.Instrument{f.symbol.Symbol: instrument},
+		Strategies:  map[string]biz.SharedStrategyBinding{strategy: {ID: strategy, StakeNAVFraction: unit, MaxNotional: initial}},
+		Risk:        risk, Quote: quote, IntentTTLMS: perfBarMS,
+	}
+	manager, err := biz.NewHubOrderMgr(f.deps, &biz.HubOrderBridgeConfig{
+		Client: embedded.Port(), Account: key, Bridge: bridge, WriterID: "perf-paper",
+		ExpectedEpoch: map[execution.StrategyID]uint64{strategy: 0},
+		StatePath:     filepath.Join(dir, "journal.json"), LocalAccount: true,
+	}, nil)
+	check(err)
+	cleanup := f.cleanup
+	f.cleanup = func() {
+		if err := manager.CleanUp(); err != nil {
+			tb.Error(err)
+		}
+		if err := embedded.Close(); err != nil {
+			tb.Error(err)
+		}
+		cleanup()
+		if err := os.RemoveAll(dir); err != nil {
+			tb.Error(err)
+		}
+	}
+	f.deps.Trading.SetOrderManager("default", manager)
+	_, _, loadErr := strat.LoadStratJobsWithState(f.deps.Strategies, state, symbols, pairs,
+		map[string]map[string]float64{f.symbol.Symbol: {perfBarTF: 1}}, f.deps.Orders)
+	if loadErr != nil {
+		tb.Fatal(loadErr)
+	}
+	check(manager.BindJobs(f.deps.Strategies.CollectJobs()))
+	trader, trErr := biz.NewTraderWithRuntimeDeps(f.deps)
+	if trErr != nil {
+		tb.Fatal(trErr)
+	}
+	f.trader = &trader
+	return f
+}
+
+func (f *perfLive) bar(tb testing.TB) {
+	f.index++
+	at := int64(f.index)*perfBarMS + perfLiveStart
+	f.trader.SetTimeMS(at + perfBarMS)
+	event := orm.NewDataSeriesFromKline(f.symbol, perfBarTF, &banexg.Kline{
+		Time: at, Open: 100, High: 100, Low: 100, Close: 100, Volume: 1_000,
+	}, nil, false, true)
+	if err := f.trader.FeedDataSeries(event); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+func (f *perfLive) orders(tb testing.TB) []*ormo.InOutOrder {
+	tb.Helper()
+	open, lock := f.deps.Orders.GetOpenODs("default")
+	lock.Lock()
+	defer lock.Unlock()
+	orders := make([]*ormo.InOutOrder, 0, len(open))
+	for _, order := range open {
+		if order.Enter == nil || order.Enter.Filled != 1 {
+			tb.Fatalf("paper order did not fill: %+v", order)
+		}
+		orders = append(orders, order)
+	}
+	if f.callbacks != perfLiveBars || len(orders) != perfLiveBars/4 {
+		tb.Fatalf("paper replay callbacks=%d orders=%d", f.callbacks, len(orders))
+	}
+	sort.Slice(orders, func(i, j int) bool { return orders[i].ID < orders[j].ID })
+	return orders
+}
+
+func benchmarkPerfLive(b *testing.B, subscribe func(*perfLive) (func(), func(testing.TB))) {
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		fixture := newPerfLive(b)
+		drain, finish := subscribe(fixture)
+		b.StartTimer()
+		for range perfLiveBars {
+			fixture.bar(b)
+			drain()
+		}
+		b.StopTimer()
+		finish(b)
+		fixture.orders(b)
+		fixture.cleanup()
+		b.StartTimer()
+	}
+	b.ReportMetric(perfLiveBars, "bars/op")
+}
+
+func BenchmarkPerfLiveNoSubscriber(b *testing.B) {
+	benchmarkPerfLive(b, func(*perfLive) (func(), func(testing.TB)) {
+		return func() {}, func(testing.TB) {}
+	})
+}
+
+func TestPerfLive(t *testing.T) {
+	cryptotest.SetGlobalRandom(t, 451)
+	fixture := newPerfLive(t)
+	defer fixture.cleanup()
+	dir := os.Getenv("PERF_ARTIFACT_DIR")
+	write := func(name string, data any) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.NewEncoder(f).Encode(data); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var equity []string
+	for range perfLiveBars {
+		fixture.bar(t)
+		snapshot, err := fixture.deps.SharedExecution.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := snapshot.Equity(map[string]decimal.Decimal{fixture.symbol.Symbol: decimal.NewFromInt(100)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		equity = append(equity, value.String())
+	}
+	orders := fixture.orders(t)
+	write("orders.json", orders)
+	write("equity.json", equity)
+	write("statistics.json", map[string]int{"callbacks": fixture.callbacks, "filled": len(orders)})
+}

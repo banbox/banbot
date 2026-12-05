@@ -16,7 +16,7 @@
 - **audit**：只读审计。数据刷新的差异分层（`StageRefresh`）、平盘告警（`DetectFlatMarket`）、历史资金费审计（`AuditFunding`）。只产出报告，不写库、不发单。
 - **internal/testutil**：仅测试使用的集成测试门槛（`BANBOT_TEST_INTEGRATION=1`）。
 - **cmd/ 与 main.go**：`main.go` 只调用 `entry.RunCmd()`。`cmd/orderinspect` 是一次性排查工具。
-- **scripts/、docker/**：验收/性能脚本、镜像构建与 compose 样例（非 Go 运行时代码）。
+- **scripts/、docker/**：验收/性能脚本、镜像构建与 compose 样例。[`scripts/perf/`](../../scripts/perf/README.md) 对任意兼容 worktree 串行运行同一离线回测与实盘探针，按中位数执行 5% 门禁，并检查订单、权益和统计的产物一致性。
 
 ## 目录/文件地图
 

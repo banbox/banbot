@@ -49,19 +49,17 @@ type RemoteAuditFilter struct {
 var remoteAuditMu sync.Mutex
 
 func (s *RemoteCommandService) remoteAuditPath() string {
-	var dir string
-	var cfg *config.Config
 	if s.deps != nil {
-		if s.deps.Config != nil {
-			dir = s.deps.Config.DataDir
-		}
-		cfg = s.deps.ConfigView()
-	} else {
-		dir, cfg = config.DataDir, &config.Data
-		if dir == "" {
-			dir = config.ResolveDataDir("")
-		}
+		return s.auditPath
 	}
+	dir := config.DataDir
+	if dir == "" {
+		dir = config.ResolveDataDir("")
+	}
+	return remoteAuditPathForConfig(dir, &config.Data)
+}
+
+func remoteAuditPathForConfig(dir string, cfg *config.Config) string {
 	if dir == "" {
 		return ""
 	}
@@ -90,7 +88,8 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 		Action: cmd.Action, Status: status, OrderID: cmd.OrderID, All: cmd.All,
 	}
 	if cmd.Job != (RemoteJobID{}) {
-		item.Job = &cmd.Job
+		job := cmd.Job
+		item.Job = &job
 	}
 	switch cmd.Action {
 	case RemoteActionForceEnter:
@@ -101,7 +100,8 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 	case RemoteActionSetJobParams:
 		item.Params = slices.Sorted(maps.Keys(cmd.Params))
 	case RemoteActionSetJobEnabled, RemoteActionSetEntryPause, RemoteActionTradingSwitch:
-		item.Enabled = &cmd.Enable
+		enabled := cmd.Enable
+		item.Enabled = &enabled
 	}
 	if res != nil {
 		item.UntilMS = res.UntilMS
@@ -118,10 +118,13 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 	}
 	remoteAuditMu.Lock()
 	defer remoteAuditMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	f, openErr := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if errors.Is(openErr, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		f, openErr = os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	}
 	if openErr != nil {
 		return openErr
 	}

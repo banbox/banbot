@@ -1,0 +1,74 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/factor/backtest"
+)
+
+type perfFactorOutput struct {
+	JSONOutput
+	orders, equity *os.File
+	fills, marks   int
+}
+
+func (o *perfFactorOutput) Executed(p *factor.TargetPortfolio, s backtest.State, at int64) error {
+	return o.TargetAccepted(p, s, at)
+}
+
+func (o *perfFactorOutput) TargetAccepted(p *factor.TargetPortfolio, s backtest.State, at int64) error {
+	o.fills++
+	return (&JSONOutput{Writer: o.orders}).TargetAccepted(p, s, at)
+}
+
+func (o *perfFactorOutput) Nav(s backtest.State, at int64) error {
+	o.marks++
+	return (&JSONOutput{Writer: o.equity}).Nav(s, at)
+}
+
+func TestPerfFactor(t *testing.T) {
+	dir := os.Getenv("PERF_ARTIFACT_DIR")
+	create := func(name string) *os.File {
+		t.Helper()
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := f.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return f
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	conf := pairsRunConfig(t, "perf-pairs", 700)
+	conf, err := PreparePortfolioConfig(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &perfFactorOutput{
+		JSONOutput: JSONOutput{Writer: create("events.jsonl"), NoPanel: true},
+		orders:     create("orders.jsonl"), equity: create("equity.jsonl"),
+	}
+	result, err := Run(context.Background(), conf, nil, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.fills == 0 || out.marks == 0 || len(result.Summary) == 0 || len(result.Pairs) != 1 || result.Pairs[0].Trades == 0 {
+		t.Fatalf("incomplete factor replay: %d target executions, %d marks, %d summaries", out.fills, out.marks, len(result.Summary))
+	}
+	if err := json.NewEncoder(create("statistics.json")).Encode(result); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	fmt.Printf("PERF_MALLOCS %d\n", after.Mallocs-before.Mallocs)
+}

@@ -1,0 +1,110 @@
+package live
+
+import (
+	"encoding/base64"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gorilla/websocket"
+)
+
+func BenchmarkPerfLiveSubscribed(b *testing.B) {
+	benchmarkPerfLive(b, func(f *perfLive) (func(), func(testing.TB)) {
+		events, unsubscribe := biz.SubscribeDashboardChanges(f.deps.Core, "default", true, true)
+		count := 0
+		return func() {
+				for {
+					select {
+					case _, open := <-events:
+						if !open {
+							b.Fatal("dashboard subscription overflow")
+						}
+						count++
+					default:
+						return
+					}
+				}
+			}, func(tb testing.TB) {
+				unsubscribe()
+				if count < perfLiveBars/4 {
+					tb.Fatalf("missing paper order publications: %d", count)
+				}
+			}
+	})
+}
+
+func BenchmarkPerfLiveWebSocket(b *testing.B) {
+	const secret = "loopback-perf-fixture"
+	benchmarkPerfLive(b, func(f *perfLive) (func(), func(testing.TB)) {
+		// Authenticate through the production dashboard route and negotiate
+		// the same subprotocol used by browsers.
+		deps := f.deps
+		deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: &config.APIServerConfig{
+			Users: []*config.UserConfig{{Username: "viewer", AccRoles: map[string]string{"default": "read"}}},
+		}}, "", "")
+		h := newAPIHandlers(&deps)
+		app := fiber.New(fiber.Config{DisableStartupMessage: true})
+		registerDashboardCredentials(app)
+		h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			b.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- app.Listener(listener) }()
+		token, err := CreateAuthToken("viewer", secret, 1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second, Subprotocols: []string{
+			dashboardProtocol, "bearer." + token, "account." + base64.RawURLEncoding.EncodeToString([]byte("default")),
+		}}
+		conn, _, err := dialer.Dial("ws://"+listener.Addr().String()+"/api/bot/ws?topics=orders", nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		read := func() dashboardEvent {
+			b.Helper()
+			var frame dashboardEvent
+			if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				b.Fatal(err)
+			}
+			if err := conn.ReadJSON(&frame); err != nil {
+				b.Fatal(err)
+			}
+			return frame
+		}
+		if frame := read(); !frame.Snapshot {
+			b.Fatalf("missing dashboard snapshot: %+v", frame)
+		}
+		seen := make(map[int64]bool)
+		return func() {
+				// The accepted order is published on its entry bar. Later fill
+				// events can already be buffered when the next entry is read.
+				if f.index%4 != 1 {
+					return
+				}
+				for {
+					frame := read()
+					if frame.Change != nil && !seen[frame.Change.OrderID] {
+						seen[frame.Change.OrderID] = true
+						return
+					}
+				}
+			}, func(tb testing.TB) {
+				_ = conn.Close()
+				if err := app.ShutdownWithTimeout(time.Second); err != nil {
+					tb.Fatal(err)
+				}
+				_ = listener.Close()
+				<-done
+				if len(seen) != perfLiveBars/4 {
+					tb.Fatalf("missing WebSocket orders: %d", len(seen))
+				}
+			}
+	})
+}
