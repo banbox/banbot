@@ -193,19 +193,26 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	}
 	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
 	startExecutionRobotCrons(rt, trader, provider, binding.Legacy.Subscriptions)
-	// The process exits when this returns, and a cancellation is reported
-	// upstream as a clean stop: record which side ended the robot.
 	defer journal.BeginStop()
 	select {
 	case <-ctx.Done():
-		log.Warn("time-series robot stopping: entry context ended", zap.String("account", c.AccountID), zap.Error(context.Cause(ctx)))
-		return ctx.Err()
 	case <-rt.Context().Done():
-		err := hubRobotRuntimeError(rt, c.AccountID)
-		log.Warn("time-series robot stopping: runtime ended", zap.String("account", c.AccountID), zap.Error(err), zap.NamedError("cause", context.Cause(rt.Context())))
-		return err
 	case err := <-installation.Errors():
 		log.Warn("time-series robot stopping: market data subscription ended", zap.String("account", c.AccountID), zap.Error(err))
 		return err
 	}
+	// Parent cancellation can make both contexts ready. Check the order
+	// manager in either case and let the deferred subscription join report
+	// any producer failure that raced with shutdown.
+	err = hubRobotRuntimeError(rt, c.AccountID)
+	if err == nil || err == context.Canceled {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+			if err == context.Canceled {
+				err = nil
+			}
+		}
+	}
+	log.Warn("time-series robot stopping: context ended", zap.String("account", c.AccountID), zap.Error(err), zap.NamedError("cause", context.Cause(rt.Context())))
+	return err
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
@@ -318,8 +321,32 @@ func TestTimeSeriesExecutionAccountInjectsQuoteAndCreatesLedgerParents(t *testin
 }
 
 func TestTimeSeriesHubAccountStartsWithoutLocalExecutionOrPrivateIO(t *testing.T) {
+	t.Run("startup failure", func(t *testing.T) { testTimeSeriesHubAccount(t, false) })
+	t.Run("requested shutdown", func(t *testing.T) { testTimeSeriesHubAccount(t, true) })
+}
+
+type timeSeriesHubShutdownSource struct {
+	liveEntrySource
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+func (s *timeSeriesHubShutdownSource) SubscribeManaged(ctx context.Context, _ []*orm.Subscription, sink data.DataSink) (data.LiveSourceSubscription, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	handle := &liveEntryHandle{cancel: cancel, done: s.done, failures: make(chan error)}
+	go func() {
+		defer close(s.done)
+		if err := sink.(interface{ AwaitLiveReady(context.Context) error }).AwaitLiveReady(ctx); err == nil {
+			s.stop()
+		}
+	}()
+	return handle, nil
+}
+
+func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 	session, snapshot, c, binding, exchange := timeSeriesAccountStartupFixture(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	registry := &execution.AccountRegistry{}
 	owner, err := registry.Acquire(binding.Account)
 	if err != nil {
@@ -376,11 +403,50 @@ func TestTimeSeriesHubAccountStartsWithoutLocalExecutionOrPrivateIO(t *testing.T
 		t.Fatal(err)
 	}
 	want := errors.New("remote startup reached")
+	if requestedStop {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		feedDone := make(chan struct{})
+		go func() {
+			defer close(feedDone)
+			conn, err := listener.Accept()
+			if err == nil {
+				defer conn.Close()
+				_, _ = io.Copy(io.Discard, conn)
+			}
+		}()
+		defer func() {
+			_ = listener.Close()
+			<-feedDone
+		}()
+		cfg := snapshot.View().Clone()
+		cfg.SpiderAddr = listener.Addr().String()
+		snapshot = config.NewSnapshotWithDirs(cfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location())
+		stopCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		ctx = stopCtx
+		source := &timeSeriesHubShutdownSource{
+			liveEntrySource: liveEntrySource{name: "startup-fixture"},
+			stop:            stop,
+			done:            make(chan struct{}),
+		}
+		binding.Sources = []data.DataSource{source}
+		want = nil
+		defer func() {
+			select {
+			case <-source.done:
+			default:
+				t.Error("shutdown returned before joining the source")
+			}
+		}()
+	}
 	err = session.runTimeSeriesHubAccount(ctx, snapshot, c, binding, client, func(_ context.Context, trader *live.CryptoTrader) error {
 		return want
 	})
 	if !errors.Is(err, want) {
-		t.Fatalf("remote account startup failed: %v", err)
+		t.Fatalf("remote account returned %v, want %v", err, want)
 	}
 	if exchange.snapshots.Load() != 0 {
 		t.Fatal("robot queried private exchange inventory")
