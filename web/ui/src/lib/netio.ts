@@ -21,6 +21,7 @@ const requestApi = async function (
 	body?: RequestInit['body'] | Record<string, any>,
 	headers?: Record<string, any>
 ): Promise<ApiResult> {
+	const setup = url.startsWith('/dev/setup/');
 	try {
 		if (url.startsWith('/')) {
 			const siteShot = get(site);
@@ -50,6 +51,7 @@ const requestApi = async function (
 			body,
 			query,
 			headers,
+			...(setup ? { cache: 'no-store', redirect: 'error', retry: 0 } : {}),
 			...(url.endsWith('/kline/series') ? { parseResponse: parseSeriesJSON } : {})
 		});
 		site.update((s) => {
@@ -67,6 +69,9 @@ const requestApi = async function (
 			return s;
 		});
 		const err = e as FetchError;
+		if (setup) {
+			return { code: err.status ?? 400, fields_errors: err.data?.fields_errors };
+		}
 		let msg = err.toString();
 		if (typeof err.data === 'string') {
 			msg = err.data;
