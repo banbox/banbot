@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/mcp/gateway"
 )
 
 func liveToolError(stage, field, reason string) *mcp.ToolError {
@@ -123,6 +124,9 @@ func (h *apiHandlers) mcpPerformance(_ context.Context, account string, args liv
 	}
 	if args.StartMS <= 0 || args.EndMS <= args.StartMS || len(args.Pairs) > 100 {
 		return nil, liveToolError("validation", "range", "provide a positive start before end and at most 100 pairs")
+	}
+	if h.gatewayRead && args.EndMS-args.StartMS > gateway.MaxPerformanceWindow.Milliseconds() {
+		return nil, liveToolError("validation", "range", "provide a time window of up to 31 days")
 	}
 	location, err := h.displayLocation(args.Timezone)
 	if err != nil {

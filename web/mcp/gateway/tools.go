@@ -20,6 +20,9 @@ var snapshotTools = []struct{ name, description string }{
 const listOrders = "list_orders"
 const getPerformance = "get_performance"
 
+// MaxPerformanceWindow also bounds reads at each robot's gateway endpoint.
+const MaxPerformanceWindow = 31 * 24 * time.Hour
+
 func IsAccountRead(name string) bool {
 	return name == listOrders || name == getPerformance || slices.ContainsFunc(snapshotTools, func(tool struct{ name, description string }) bool {
 		return name == tool.name
@@ -110,7 +113,7 @@ func (g *Gateway) performance(ctx context.Context, args performanceArgs, _ *mcp.
 	if err != nil {
 		return nil, err
 	}
-	if args.StartMS <= 0 || args.EndMS <= args.StartMS || args.EndMS-args.StartMS > (31*24*time.Hour).Milliseconds() || len(args.Pairs) > 100 {
+	if args.StartMS <= 0 || args.EndMS <= args.StartMS || args.EndMS-args.StartMS > MaxPerformanceWindow.Milliseconds() || len(args.Pairs) > 100 {
 		return nil, toolError("validation", "range", "provide a positive time window of up to 31 days and at most 100 pairs")
 	}
 	raw, err := json.Marshal(args.performanceFilters)

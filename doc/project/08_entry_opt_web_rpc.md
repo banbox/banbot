@@ -583,9 +583,9 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 客户端令牌清单只存 SHA-256 摘要。每条记录绑定 `subject`、`audience`、`issued_at`、`expires_at` 及 `grants` 节点到账户列表。允许最长一小时的令牌，每次请求重读清单并检查 `revoked_sha256`，文件不可读或无效时拒绝请求。部署者用原子替换更新清单。节点凭据加载于进程启动时，轮换需重新加载节点入口和网关。
 
-机器人通过 `api_server.mcp.gateway_read` 启用独立节点入口，配置 `token_env` 或 `token_file` 和 `grants` 主体到账户列表。只为显式绑定在单账户运行时的账户服务。节点独立校验专用凭据、原始主体、账户和工具白名单，同时最多处理四次读取。脱敏配置省略 `gateway_read`。普通仪表盘及嵌入式 MCP 继续使用原有 JWT 鉴权。
+机器人通过 `api_server.mcp.gateway_read` 启用独立节点入口，配置 `token_env` 或 `token_file` 和 `grants` 主体到账户列表。只为显式绑定在单账户运行时的账户服务。节点独立校验专用凭据、原始主体、账户和工具白名单，账本绑定的账户也须一致。每节点同时最多处理四次读取。脱敏配置省略 `gateway_read`。普通仪表盘及嵌入式 MCP 继续使用原有 JWT 鉴权。
 
-`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用顶层 `source.next_cursor` 作为下一页的 `before_id`，游标为 `null` 表示已到末页。绩效查询时间窗最多 31 天。成功结果的 `data` 包含 `node`、`account`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。
+`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用顶层 `source.next_cursor` 作为下一页的 `before_id`，游标为 `null` 表示已到末页。网关与节点分别校验绩效查询时间窗，最多 31 天。成功结果的 `data` 包含 `node`、`account`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。
 
 缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。缓存命中保留原更新时间，仍校验客户端授权。节点侧授权调整可能在 TTL 内命中旧读缓存，可将 TTL 设为 0。网关工具错误使用共用 MCP 错误契约。过载返回 `rate_limited`，超时或不可用节点返回 `unavailable`，两者都提供重试标记与间隔。节点错误详情在网关内脱敏。Docker 镜像与配置见 [docker/gateway.md](../../docker/gateway.md)。
 

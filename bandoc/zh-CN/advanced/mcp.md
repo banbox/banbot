@@ -73,7 +73,7 @@ api_server:
 
 用 `openssl rand -hex 32` 为每个机器人生成不同的随机凭据，再从该节点的 `token_file` 或 `token_env` 向网关注入相同值。远程机器人使用 HTTPS URL。网关另有客户端令牌清单，校验 SHA-256 摘要、audience 和最长一小时的有效期。客户端须获准访问目标节点和账户，且主体须获机器人授权。原子替换清单可轮换或撤销令牌。完整配置和生成命令见仓库的 `docker/gateway.md`。
 
-调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。订单下一页把顶层 `source.next_cursor` 传给 `before_id`，游标为 `null` 表示已到末页。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。工具错误使用共用 MCP 错误字段。过载返回 `rate_limited`，节点超时或不可用返回 `unavailable`，两者均提供重试建议。
+调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。节点检查已绑定的执行账本是否属于所选账户。订单下一页把顶层 `source.next_cursor` 传给 `before_id`，游标为 `null` 表示已到末页。网关绩效查询最多覆盖 31 天。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。工具错误使用共用 MCP 错误字段。过载返回 `rate_limited`，节点超时或不可用返回 `unavailable`，两者均提供重试建议。
 
 ## 研究流程
 

@@ -73,7 +73,7 @@ api_server:
 
 Use a different random node token for each robot, generated with `openssl rand -hex 32`. Give the gateway a matching token through `token_file` or `token_env` for that node. Use HTTPS for remote robot URLs. The gateway has its own client token registry. A client grant must name the node and account, and the subject must also be granted on the robot. The registry uses SHA-256 digests, an exact audience and an expiry of at most one hour. Replace the registry atomically to rotate or revoke tokens. See `docker/gateway.md` in the repository for sample configuration and provisioning commands.
 
-Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. For orders, pass the top-level `source.next_cursor` as `before_id` on the next call. A `null` cursor ends pagination. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. Tool errors use the standard MCP error fields. Overload returns `rate_limited`, and node timeouts or unavailability return `unavailable`, with retry guidance.
+Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. The node checks that any bound execution ledger belongs to the selected account. For orders, pass the top-level `source.next_cursor` as `before_id` on the next call. A `null` cursor ends pagination. Gateway performance queries cover up to 31 days. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. Tool errors use the standard MCP error fields. Overload returns `rate_limited`, and node timeouts or unavailability return `unavailable`, with retry guidance.
 
 ## Research workflow
 

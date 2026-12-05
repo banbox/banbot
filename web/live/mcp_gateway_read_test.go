@@ -72,6 +72,7 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 		{"config rejected", gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_config","arguments":{}}`, nil, 403, "tool is unavailable"},
 		{"arguments object required", gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_risk_summary","arguments":null}`, nil, 400, "invalid request"},
 		{"schema error", gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_risk_summary","arguments":{"private-input":"private-value"}}`, nil, 200, "invalid arguments"},
+		{"long performance window", gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_performance","arguments":{"group_by":"day","start_ms":1,"end_ms":2678400002}}`, nil, 200, "invalid arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := gatewayTestRequest(tc.path, tc.token, tc.subject, tc.account, tc.body)
@@ -147,6 +148,32 @@ type gatewayTestHub struct {
 	started           chan<- struct{}
 	release           <-chan struct{}
 	snapshot          execution.AccountSnapshot
+}
+
+func TestGatewayReadAPIRejectsMismatchedLedgerAccount(t *testing.T) {
+	deps := testHandlerDeps(t)
+	deps.DefaultAccount = "acc"
+	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{
+		Account: execution.AccountKey{VenueSessionIdentity: "venue", Account: "other", SettlementDomain: "USDT"},
+		Client:  &gatewayTestHub{},
+	}
+	app := fiber.New()
+	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", gatewayRiskRequest)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var result mcp.Result
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusForbidden || result.Error == nil || result.Error.Code != mcp.CodeForbidden || result.Data != nil {
+		t.Fatalf("status %d result %+v", resp.StatusCode, result)
+	}
 }
 
 func (h *gatewayTestHub) Snapshot(context.Context, execution.AccountKey) (execution.AccountSnapshot, error) {
