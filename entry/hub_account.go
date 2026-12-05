@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg"
 	"github.com/shopspring/decimal"
 )
@@ -122,8 +123,10 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		var market *execution.AccountMarketStream
 		var once sync.Once
 		var closeErr error
+		var journal *lifecycle.Journal
 		shutdown := func() error {
 			once.Do(func() {
+				journal.BeginStop()
 				if market != nil {
 					closeErr = errors.Join(closeErr, market.Close())
 				}
@@ -135,6 +138,7 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 				if err := exchange.Close(); err != nil {
 					closeErr = errors.Join(closeErr, err)
 				}
+				journal.Finish(errors.Join(result, closeErr))
 			})
 			return closeErr
 		}
@@ -193,6 +197,10 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		if err != nil {
 			return binding, err
 		}
+		if os.Getenv("BANBOT_LIFECYCLE") != "off" {
+			journal = lifecycle.Open(filepath.Join(directory, "lifecycle.json"))
+			journal.Record("startup", "started")
+		}
 		borrow := account.Borrow()
 		defer borrow.Release()
 		if err := borrow.RegisterRiskPolicy("hub-v1", c.Risk); err != nil {
@@ -203,7 +211,7 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		if err := borrow.BootstrapCapital(ctx, c.Capital, time.Now().UnixMilli()); err != nil {
 			return binding, err
 		}
-		if err := borrow.RecoverPersisted(ctx); err != nil {
+		if err := borrow.RecoverStartupOrders(ctx, journal); err != nil {
 			return binding, err
 		}
 		if live, ok := adapter.(*execution.BanexgAdapter); ok {
@@ -216,7 +224,7 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 				return binding, err
 			}
 		}
-		if err := borrow.Reconcile("hub-startup", time.Now().UnixMilli()); err != nil {
+		if err := borrow.ReconcileStartup("hub-startup", time.Now().UnixMilli(), journal); err != nil {
 			return binding, err
 		}
 		strategies := map[execution.StrategyID]bool{}
@@ -228,7 +236,7 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		}, func(account *execution.SharedAccountBorrow) error {
 			// dry_run runs the same worker against the paper venue so owner
 			// maintenance and fail-closed freezing match live.
-			return account.StartReportsContext(ctx)
+			return account.StartObservedReports(ctx, journal)
 		})
 		if err != nil {
 			return binding, err
@@ -237,7 +245,7 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		if err := additional(ctx, request); err != nil {
 			return binding, err
 		}
-		return execution.HubAccountBinding{Account: account, Shutdown: shutdown, RegisterAdditional: additional}, nil
+		return execution.HubAccountBinding{Account: account, Shutdown: shutdown, RegisterAdditional: additional, Lifecycle: journal}, nil
 	}
 }
 

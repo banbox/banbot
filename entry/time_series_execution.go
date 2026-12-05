@@ -158,6 +158,8 @@ func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *con
 }
 
 func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, startup live.CryptoTraderStartupFunc) (result error) {
+	journal := openRobotLifecycle(snapshot, binding.Account)
+	defer finishRobotLifecycle(journal, &result)
 	if binding.Legacy == nil || binding.Legacy.Bridge == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency || binding.VerifyFunding == nil {
 		return errors.New("time-series execution: complete verified account binding required")
 	}
@@ -301,16 +303,16 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 			return err
 		}
 	}
-	if err := account.RecoverPersisted(ctx); err != nil {
+	if err := account.RecoverStartupOrders(ctx, journal); err != nil {
 		return err
 	}
 	if err := adapter.RecoverCash(ctx, account); err != nil {
 		return err
 	}
-	if err := account.Reconcile("time-series-live-startup", rt.Clock.TimeMS()); err != nil {
+	if err := account.ReconcileStartup("time-series-live-startup", rt.Clock.TimeMS(), journal); err != nil {
 		return err
 	}
-	if err := account.StartReportsContext(ctx); err != nil {
+	if err := account.StartObservedReports(ctx, journal); err != nil {
 		return err
 	}
 	if err := bindTimeSeriesJobs(func() error {
@@ -326,6 +328,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 		return traderErr
 	}
 	// The dashboard reads this runtime's projected orders and archived history.
+	trader.SetDashboardLifecycle(c.AccountID, journal, nil)
 	if apiErr := trader.StartWebAPI(); apiErr != nil {
 		return apiErr
 	}
@@ -356,6 +359,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	//
 	// A failed HubOrderMgr stops the runtime; the account is frozen below.
 	runtimeDone := rt.Context().Done()
+	defer journal.BeginStop()
 	for {
 		select {
 		case <-ctx.Done():

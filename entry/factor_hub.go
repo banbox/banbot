@@ -106,6 +106,8 @@ func runFactorHubSpec(ctx context.Context, args *config.CmdArgs, spec *config.Ru
 }
 
 func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding, client *execution.HubClient, out io.Writer, startup live.CryptoTraderStartupFunc, sourceOptions data.SubscriptionPlanOptions) (result error) {
+	journal := openRobotLifecycle(snapshot, binding.Account)
+	defer finishRobotLifecycle(journal, &result)
 	c, err := factorLiveAccountConfig(configs)
 	if err != nil {
 		return err
@@ -170,6 +172,7 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 	if traderErr != nil {
 		return traderErr
 	}
+	trader.SetDashboardLifecycle(c.AccountID, journal, client.LifecycleReader(binding.Account))
 	if apiErr := trader.StartWebAPI(); apiErr != nil {
 		return apiErr
 	}
@@ -242,6 +245,7 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 		installation.ExposeDashboard()
 	}
 	startExecutionRobotCrons(rt, trader, provider, legacySubscriptions(&binding))
+	defer journal.BeginStop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

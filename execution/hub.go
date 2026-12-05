@@ -9,6 +9,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/internal/lifecycle"
 )
 
 // HubAccountRegistration is supplied by a robot, never loaded from hub YAML.
@@ -23,8 +25,9 @@ type HubAccountRegistration struct {
 // must stop and join its owner/workers before closing its store and transport.
 // It is called once, including when hub shutdown races successful registration.
 type HubAccountBinding struct {
-	Account  *SharedAccount
-	Shutdown func() error
+	Account   *SharedAccount
+	Shutdown  func() error
+	Lifecycle *lifecycle.Journal
 	// RegisterAdditional validates the immutable host baseline before admitting
 	// contributors from another robot. Opaque configurations stay host-owned.
 	RegisterAdditional func(context.Context, HubAccountRegistration) error

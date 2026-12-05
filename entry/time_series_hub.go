@@ -121,6 +121,8 @@ func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
 }
 
 func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, client *execution.HubClient, startup live.CryptoTraderStartupFunc) (result error) {
+	journal := openRobotLifecycle(snapshot, binding.Account)
+	defer finishRobotLifecycle(journal, &result)
 	bridge, err := robotTSHubBridge(snapshot, binding, client)
 	if err != nil {
 		return err
@@ -168,6 +170,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 		return traderErr
 	}
 	// The dashboard reads this runtime's projected orders and archived history.
+	trader.SetDashboardLifecycle(c.AccountID, journal, client.LifecycleReader(binding.Account))
 	if apiErr := trader.StartWebAPI(); apiErr != nil {
 		return apiErr
 	}
@@ -192,6 +195,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	startExecutionRobotCrons(rt, trader, provider, binding.Legacy.Subscriptions)
 	// The process exits when this returns, and a cancellation is reported
 	// upstream as a clean stop: record which side ended the robot.
+	defer journal.BeginStop()
 	select {
 	case <-ctx.Done():
 		log.Warn("time-series robot stopping: entry context ended", zap.String("account", c.AccountID), zap.Error(context.Cause(ctx)))

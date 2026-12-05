@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -69,6 +70,7 @@ func TransientVenueReadError(err error) bool { return transientAccountReadError(
 // transientOutage tracks one continuous run of transient read failures of the
 // report worker for logging. It is used by the worker goroutine only.
 type transientOutage struct {
+	journal *lifecycle.Journal
 	sinceMS int64
 	alarmed bool
 	// pauseUntilMS honours a venue rate limit: polling inside the venue's
@@ -112,6 +114,7 @@ func (o *transientOutage) transient(stage string, err error) bool {
 	if o.sinceMS == 0 {
 		o.sinceMS = now
 		log.Warn("account venue read failed transiently; account unready, retrying", zap.String("stage", stage), zap.Error(err))
+		o.journal.Record("disconnect", "failed")
 	} else if !o.alarmed && now-o.sinceMS >= transientOutageAlarm.Milliseconds() {
 		o.alarmed = true
 		log.Error("account venue reads keep failing; new entries are refused until they recover", zap.String("stage", stage), zap.Duration("for", time.Duration(now-o.sinceMS)*time.Millisecond), zap.Error(err))
@@ -122,6 +125,7 @@ func (o *transientOutage) transient(stage string, err error) bool {
 func (o *transientOutage) recovered() {
 	if o.sinceMS != 0 {
 		log.Info("account venue reads recovered", zap.Duration("after", time.Duration(time.Now().UnixMilli()-o.sinceMS)*time.Millisecond))
+		o.journal.Record("recovery", "ok")
 	}
-	*o = transientOutage{}
+	*o = transientOutage{journal: o.journal}
 }

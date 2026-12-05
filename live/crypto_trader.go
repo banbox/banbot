@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
 )
@@ -19,15 +20,18 @@ import (
 // removed, see doc/project/05_biz_orders_live.md.
 type CryptoTrader struct {
 	biz.Trader
-	dataDeps        *data.RuntimeDeps
-	apiServer       *web.ApiServer
-	scheduler       com.Scheduler
-	runtime         RuntimeLifecycle
-	shutdownLock    sync.Mutex
-	shutdownJoins   []func()
-	shutdownStops   []func()
-	shutdownStarted bool
-	nowMSFn         func() int64
+	dataDeps                  *data.RuntimeDeps
+	apiServer                 *web.ApiServer
+	scheduler                 com.Scheduler
+	runtime                   RuntimeLifecycle
+	shutdownLock              sync.Mutex
+	shutdownJoins             []func()
+	shutdownStops             []func()
+	shutdownStarted           bool
+	nowMSFn                   func() int64
+	dashboardLifecycleAccount string
+	dashboardLifecycleJournal *lifecycle.Journal
+	dashboardLifecycleOwner   func(context.Context) *lifecycle.Snapshot
 }
 
 // CryptoTraderStartupFunc is invoked by the entries once the trader exists and
@@ -46,6 +50,21 @@ type RuntimeLifecycle interface {
 // coupled to startup timing.
 type runtimeShutdownLifecycle struct {
 	owner *CryptoTrader
+}
+
+// SetDashboardLifecycle binds the read-only account timeline before StartWebAPI.
+func (t *CryptoTrader) SetDashboardLifecycle(account string, journal *lifecycle.Journal, owner func(context.Context) *lifecycle.Snapshot) {
+	t.dashboardLifecycleAccount = account
+	t.dashboardLifecycleJournal = journal
+	t.dashboardLifecycleOwner = owner
+}
+
+func (l *runtimeShutdownLifecycle) DashboardLifecycle(account string) (*lifecycle.Journal, func(context.Context) *lifecycle.Snapshot) {
+	t := l.owner
+	if account != t.dashboardLifecycleAccount {
+		return nil, nil
+	}
+	return t.dashboardLifecycleJournal, t.dashboardLifecycleOwner
 }
 
 func (l *runtimeShutdownLifecycle) Context() context.Context {

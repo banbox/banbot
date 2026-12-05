@@ -7,6 +7,7 @@
   import { acc } from '$lib/dash/store';
   import { localizeHref } from '$lib/paraglide/runtime';
   import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
+  import Lifecycle from '../../../lib/dash/Lifecycle.svelte';
   import { fmtDateStr, fmtDateStrTZ, getUTCStamp } from '$lib/dateutil';
   import Icon from '$lib/Icon.svelte';
 
@@ -266,6 +267,12 @@
       </div>
     </div>
   </div>
+
+  {#if $acc.account && $acc.token}
+    {#key JSON.stringify([$acc.url, $acc.account, $acc.token])}
+      <Lifecycle />
+    {/key}
+  {/if}
 
   <!-- Trading Stats -->
   <div class="card bg-base-100 shadow-md hover:shadow-lg transition-shadow rounded-lg border border-base-200">

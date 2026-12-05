@@ -43,6 +43,7 @@ type apiHandlers struct {
 	deps           *biz.RuntimeDeps
 	remote         *biz.RemoteCommandService
 	strategyStatus strategyStatusTracker
+	lifecycle      dashboardLifecycle
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
@@ -82,6 +83,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	api.Get("/bot_info", h.getBotInfo)
 	api.Get("/private_exchange_data", h.getPrivateExchangeData)
 	h.regStatusAPI(api)
+	api.Get("/lifecycle", h.getLifecycle)
 	h.regFactorAPI(api)
 	h.regOpsAPI(api)
 	h.regAgentAPI(api)

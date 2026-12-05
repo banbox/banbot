@@ -1,4 +1,4 @@
-export type DashboardTopic = 'orders' | 'balance' | 'jobs' | 'logs' | 'execution';
+export type DashboardTopic = 'orders' | 'balance' | 'jobs' | 'logs' | 'execution' | 'lifecycle';
 
 export function dashboardReceiver(topics: DashboardTopic[], eventOnly: DashboardTopic[] = []) {
   let first = true;

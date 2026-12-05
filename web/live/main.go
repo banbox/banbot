@@ -175,6 +175,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	}))
 
 	handlers := newAPIHandlers(deps)
+	handlers.lifecycle, _ = lifecycle.(dashboardLifecycle)
 	for _, user := range handlers.apiUsers() {
 		if user != nil && user.Password != "" && user.PasswordHash == "" {
 			log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash")

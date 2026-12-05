@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
@@ -86,19 +87,21 @@ func (h *apiHandlers) regEventsAPI(api fiber.Router) {
 	})
 }
 
-var dashboardTopicNames = []string{"orders", "balance", "jobs", "logs", "execution"}
+var dashboardTopicNames = []string{"orders", "balance", "jobs", "logs", "execution", "lifecycle"}
 
 func dashboardTopics(query string) (map[string]bool, bool) {
 	topics := make(map[string]bool)
 	if query == "" {
 		for _, topic := range dashboardTopicNames {
-			topics[topic] = true
+			if topic != "lifecycle" {
+				topics[topic] = true
+			}
 		}
 		return topics, true
 	}
 	for _, topic := range strings.Split(query, ",") {
 		switch topic {
-		case "orders", "balance", "jobs", "logs", "execution":
+		case "orders", "balance", "jobs", "logs", "execution", "lifecycle":
 			// Fiber query strings are request-backed.
 			topics[strings.Clone(topic)] = true
 		default:
@@ -158,16 +161,23 @@ func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
 		return conn.SetWriteDeadline(time.Now().Add(writeTimeout)) == nil && conn.WriteJSON(event) == nil
 	}
 	var changes <-chan biz.DashboardChange
+	account := conn.Locals("dashboardEventAccount").(string)
 	if (!h.runtime() || h.deps.Core != nil) && (topics["orders"] || topics["balance"]) {
 		var state *core.State
 		if h.runtime() {
 			state = h.deps.Core
 		}
-		account := conn.Locals("dashboardEventAccount").(string)
 		updates, unsubscribe := biz.SubscribeDashboardChanges(state, account, topics["orders"], topics["balance"])
 		defer unsubscribe()
 		changes = updates
 	}
+	var journal *lifecycle.Journal
+	var pollOwner bool
+	if topics["lifecycle"] {
+		source, readOwner := h.lifecycleSources(account)
+		journal, pollOwner = source, readOwner != nil
+	}
+	lifecycleChanges := journal.Changes()
 	var selected []string
 	for _, topic := range dashboardTopicNames {
 		if topics[topic] {
@@ -193,6 +203,11 @@ func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
 			return
 		case <-readDone:
 			return
+		case <-lifecycleChanges:
+			lifecycleChanges = journal.Changes()
+			if !writeEvent(dashboardEvent{Topics: []string{"lifecycle"}}) {
+				return
+			}
 		case change, ok := <-changes:
 			if !ok {
 				_ = conn.WriteControl(websocket.CloseMessage, nil, time.Now().Add(writeTimeout))
@@ -227,6 +242,10 @@ func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
 					continue
 				}
 				switch topic {
+				case "lifecycle":
+					if !pollOwner || tick%3 != 0 {
+						continue
+					}
 				case "balance", "jobs":
 					if tick%3 != 0 {
 						continue

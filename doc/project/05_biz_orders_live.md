@@ -111,6 +111,11 @@
 3. 实盘与 dry_run：由 `entry` 构造 execution 机器人（`HubOrderMgr` / 内嵌 `LocalAccount` 桥），`live.NewCryptoTraderWithRuntimeDeps` 只提供外壳；订单对账与恢复属于 execution 账户 owner（见 `06_execution.md`）。`env: test` 与非 linear 市场在启动时被拒绝（见「支持矩阵」）。
 4. 选币与任务（回测）：`biz/biz.go:RefreshPairsWithRuntimeDeps` → `goods.RefreshPairListWithRuntimeDeps` → `strat.CalcPairTfScoresWithState`；`RefreshJobsWithRuntimeDeps` → `strat.LoadStratJobsWithState`。轮出的 pair 经 `odMgr.ExitAndFill` 平仓。execution 实盘路径的 pair 在启动时固定，不做轮动。`RefreshPairsWithSymbolState` 在 symbols 非 nil 时直接报错（`biz/biz.go:123`），须用 RuntimeDeps 版本。
 
+### 实盘停机记录
+
+- 时序、因子与混合机器人的账户运行在 `entry` 记录启动时间、停机请求和原有退出清理的结果。机器人停机停止并等待原有组件，撤单、订单终态查询和仓位核实显示「未执行」。Hub 机器人和账户宿主分别记录。
+- `internal/lifecycle` 在 `<datadir>/execution/robot-lifecycle/` 按机器人和账户身份保存当次、上次各最多 64 条事件。文件使用独占锁和原子替换。重启后，上次缺少停止时间表示记录中断。文件写入错误由观测层处理。设置 `BANBOT_LIFECYCLE=off` 可关闭本进程采集。
+
 ### 2. 数据系列到策略
 
 - `biz/trader.go:FeedDataSeries`（:544）→ `ResolveDataSeriesSymbol`（:403）→ `feedClosedSeries`（:644，更新价格、`UpdateByDataSeries`、`OnEnvSeries`）→ 串行 `feedClosedSeriesSerial`（:731）或并行 `feedClosedSeriesParallel`（:774）→ `onAccountDataSeries`（:824）→ `onAccountDataSeriesJob`（:1059：OnData/OnBar → 批量任务 → CheckCustomExits → ProcessOrders）。
