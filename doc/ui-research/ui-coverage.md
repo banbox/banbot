@@ -1,6 +1,6 @@
 # banbot UI 能力覆盖审计
 
-复核基线为第二轮集成提交 `90fe496`，含 [f5 补缺](result-f5-coverage-gaps.md)。证据来自 Cobra 注册及配置结构、Web/MCP 服务注册与 Svelte 页面调用。浏览器点测范围见交付报告。外部策略项目自行注册的命令和数据源依各项目而定。页面路径以 `web/ui/src/routes/(dev)` 和 `web/ui/src/routes/dash` 为准。
+覆盖状态对应 `codex/integrate3`。证据来自 Cobra 注册及配置结构、Web/MCP 服务注册与 Svelte 页面调用。双语浏览器验证范围见 [集成报告](result-integrate3.md)。外部策略项目自行注册的命令和数据源依各项目而定。页面路径以 `web/ui/src/routes/(dev)` 和 `web/ui/src/routes/dash` 为准。
 
 ## 1. 能力覆盖矩阵
 
@@ -17,10 +17,10 @@
 | 因子表达式、组合与研究 | `validate/explain/research`、`run_policy`、旧 `tool bt-factor` | `/factor` 草稿、表达式校验与研究产物，`/backtest/new` 因子参数与统一预检 | `/dash/factor` 按能力显示账本、目标及配对 | 开发因子元数据/统一回测，实盘因子状态 | 完成限界工作台。研究运行需开启专用开关及开发端密码。自定义模型、复杂组合及旧订单样本筛选留在 YAML/Go/CLI。 |
 | 回测与报告 | `backtest`、`tool backtest-summary/compare-backtests/bt-result` | `/backtest/{new,item,compare}` 预检、网格、重跑、输入、对比、生命周期、日志、因子时间线、基准、任意 Values 叠图和导出 | 实盘对应订单、行情与绩效 | 开发回测、批次、确定性及报告 | 完成。高级运行参数仍可用 YAML。信号与旧产物缺失受落盘配置和版本影响。任意批次和报告重建留在工具或 CLI。 |
 | 优化及研究交接 | `optimize`、`bt-opt`、`tool collect-opt/test-pickers` | `/optimize` 时序优化及滚动窗口、试验、回测草稿，来源可交给部署 | — | 开发优化、试验、窗口 | 完成时序流程。picker 实验全参数和日志批处理保留 CLI。因子寻优及非数值网格排除。 |
-| 任务索引及回读 | `tool task-status` | `/tasks` 跨下载、导入、构建、回测、优化，详情状态、日志、产物和支持的取消，通过任务 ID 回读 | 部署对应 `/trade`，巡检及审批有各自页 | 开发任务中心、查询和取消 | 完成现有状态与浏览器续接。进程重启后的恢复范围以各任务实现为准。 |
+| 任务索引及回读 | `tool task-status` | `/tasks` 跨下载、导入、构建、回测、优化，详情状态、日志、产物和支持的取消，通过任务 ID 回读 | 部署对应 `/trade`，巡检及审批有各自页 | 开发任务中心、查询和取消 | 完成。服务启动后将无执行者的下载、导入、回测和优化标为中断，保留进度与已有产物。 |
 | 模拟盘与实盘部署 | `trade`、`hub`、`execution` | `/trade` 从策略、回测或试验预检、启动和停止受管 dry_run。生成实盘配置和检查单 | 连接既有节点，执行页查看生命周期和机器人版本 | 开发受管部署状态，实盘停机证据 | 完成方案范围。真实进程启停、Hub 注册/接管、执行账本修复保留运维侧。 |
 | 实盘只读与低风险运营 | `inspect`、`version`、`live down-order` | — | `/dash/{board,exec,risk,factor,log,order,series,perf,rebate,tool,audit,inspect}`。私有交易所历史受账户和 Hub 凭据边界约束 | 实盘状态、账本、诊断、巡检、审计 | 完成单节点、所选账户的读视图。未建设多账户/多节点汇总。历史诊断的已采集数据依节点能力。 |
-| 实盘操作、审批及通知 | `live close-order`、Telegram、`rpc_channels` | 部署停止请求仅供受管模拟进程 | `/dash/order` 平仓，`/dash/strat_job` Job 控制，`/dash/board` 入场暂停，`/dash/approvals` 审批，设置页渠道清单 | 外部写按角色申请，查询本人操作 | 部分。审批与交易状态有各自证据，通知测试与更多对账由并行任务负责。 |
+| 实盘操作、审批及通知 | `live close-order`、Telegram、`rpc_channels` | 部署停止请求仅供受管模拟进程 | `/dash/order` 平仓，`/dash/strat_job` Job 控制，`/dash/board` 入场暂停，`/dash/approvals` 审批、对账与核实，设置页通知测试及逐渠道回执 | 外部写按角色申请，查询本人操作及对账结论 | 完成本轮模拟盘审批与通知测试流程。真实交易验收另行进行。 |
 | 搜索、代理及接入 | `mcp`、客户端子命令、`inspect`、`llm_models` | 导航与命令面板，`/agent` 状态、工具、隐私、模型测试及当前客户端片段 | 命令面板、`/dash/agent`、`/dash/inspect` | 开发/实盘分离，远端白名单只读网关 | 完成方案范围。客户端安装/卸载、网关和巡检进程管理保留 CLI。 |
 
 ## 2. Cobra 命令与页面
@@ -77,7 +77,7 @@
 | --- | --- | --- |
 | `/` 与工作区首检 | `onboarding/status`、`backtest_snapshot`、`download_task` | — |
 | 布局、命令面板、日志、助手 | `ws`（升级）、`palette`、`logs`、`agent/status` | `build`、`agent/chat` |
-| `/setting` | `setup/config`、`setup/yaml`、`build_envs`、`download` | `setup/config`、`setup/yaml`、`setup/test`、`build` |
+| `/setting` 与开发端布局 | `setup/config`、`setup/yaml`、`setup/mode`、`build_envs`、`download` | `setup/config`、`setup/yaml`、`setup/test`、`build` |
 | `/strategy` | `strat_tree`、`text` | `file_op`、`new_strat`、`save_text` |
 | `/backtest` | `bt_tasks`、`bt_options` | `cancel_backtest`、`update_note`、`del_bt_reports` |
 | `/backtest/new` | `available_strats`、`strategy_catalog`、`texts`、`backtest_snapshot`、`opt_trial_draft` | `factor_params_draft`、`backtest_preflight`、`run_backtest`、`run_backtest_grid`、`rerun_backtest`、`bt_data_draft`、`build` |
@@ -105,11 +105,11 @@
 | `/dash/strat_job` | `stg_jobs`、`ops`（订单和设置页也用） | `set_job_params`、`set_job_enabled` |
 | `/dash/exec`、`/dash/risk`、`/dash/factor` | `exec_status`、`lifecycle`、`version`、`risk_summary`、`factor_state` | — |
 | `/dash/log`、`/dash/audit` | `log`、`remote_audit` | — |
-| `/dash/approvals` | `approvals`、`approvals/:id` | `approvals/:id/approve`、`approvals/:id/reject` |
+| `/dash/approvals` | `approvals`、`approvals/:id` | `approvals/:id/approve`、`approvals/:id/reject`、`approvals/:id/verify` |
 | `/dash/inspect` | `/api/inspect_result` | — |
 | `/dash/kline`、`/dash/series` | `group_sta`、`exs_map`、账户 `kline/data_sources` 和 `kline/series`，另见共用图表 | — |
 | `/dash/perf`、`/dash/rebate`、`/dash/tool` | `performance`、`task_pairs`、`incomes`、`get_down_trade`、`private_exchange_data` | `start_down_trade` |
-| `/dash/setting` | `config`、`config_edit`、`settings_notifications` | `config_edit_preview`、`config_edit_apply`、`set_entry_pause` |
+| `/dash/setting` | `config`、`config_edit`、`settings_notifications` | `config_edit_preview`、`config_edit_apply`、`set_entry_pause`、`settings_notifications_test` |
 | 布局/面板与 `/dash/agent` | `palette`、`ws`（升级）、`agent/status`、`agent/settings` | `agent/chat`、`agent/model_test` |
 | API 或策略客户端 | `/api/ping`（连通性）、`openapi.json`（发布版本和风险摘要） | `/api/strat_call`（策略扩展协议）、`/api/mcp/gateway-read`（专用节点认证） |
 
