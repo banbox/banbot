@@ -188,6 +188,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	dashboard := registerDashboardMarket(app, deps)
 	handlers.regApiBiz(app.Group("/api/bot", auth))
 	handlers.regApiPub(app.Group("/api"))
+	handlers.regInspectAPI(app, auth)
 	handlers.regMCP(app, auth, cfg.MCP, dashboard)
 
 	// 添加静态文件服务
