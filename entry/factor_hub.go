@@ -238,6 +238,9 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 		return err
 	}
 	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
+	if cfg.APIServer != nil && cfg.APIServer.Enable {
+		installation.ExposeDashboard()
+	}
 	startExecutionRobotCrons(rt, trader, provider, legacySubscriptions(&binding))
 	select {
 	case <-ctx.Done():

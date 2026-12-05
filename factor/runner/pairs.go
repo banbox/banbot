@@ -190,6 +190,7 @@ func RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error {
 		builder, tracker, err := newTrackedPairsBuilderWithSpots(spec, c.Snapshot.SIDMap, c.UnavailableSymbols, spotSet)
 		if err == nil && c.observe != nil {
 			c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
+			c.observe.dashboardPairs = tracker.dashboardPairs
 		}
 		return builder, err
 	}, func(c Config) error {

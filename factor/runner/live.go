@@ -43,6 +43,7 @@ type Live struct {
 	generation              uint64
 	lastDecision, lastClock int64
 	stopped                 bool
+	dashboardBuilderBusy    bool // guarded by mu, including the interval after a failed build
 	warmRows                map[factor.StreamKey][]factor.VersionRecord
 	lastWarmGrid            int64
 	warmGridCount           int
@@ -71,6 +72,9 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 	}
 	c.Manifest.ExecutionMode = "trade"
 	c.Manifest.LatencyAssumption = fmt.Sprintf("live completion clock; observable event after decision+%dms", c.LatencyMS)
+	if c.observe == nil {
+		c.observe = &runObservers{}
+	}
 	engine, err := newDecisionEngine(c, plan, combo)
 	if err != nil {
 		return nil, err
@@ -730,6 +734,7 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 	l.mu.Lock()
 	l.sequence++
 	sequence := l.sequence
+	l.dashboardBuilderBusy = true
 	l.mu.Unlock()
 	if l.policy != nil {
 		return l.proposePolicyRound(ctx, frame, spec.Universe, sequence, nav, completed, decision, token, diag)
@@ -760,6 +765,7 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 		return factor.ErrRoundExpired
 	}
 	l.lastDecision = decision
+	l.dashboardBuilderBusy = false
 	if p != nil {
 		l.pending = p
 	}

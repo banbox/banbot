@@ -815,6 +815,9 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if err != nil {
 		return err
 	}
+	if cfg.APIServer != nil && cfg.APIServer.Enable {
+		sourceOwner.ExposeDashboard()
+	}
 	startExecutionRobotCrons(rt, trader, provider, legacySubscriptions(&binding))
 	streamErrors := sourceOwner.Errors()
 	var result error

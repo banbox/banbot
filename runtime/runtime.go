@@ -596,6 +596,7 @@ type Runtime struct {
 	hubOrderBridge     *biz.HubOrderBridgeConfig
 	factorLegacyTrader *biz.Trader
 	factorLegacySubs   []*strat.DataSub
+	factorDashboard    atomic.Pointer[FactorLiveSubscription]
 
 	closeMu           sync.Mutex
 	closeDone         chan struct{}

@@ -143,6 +143,36 @@ func (s *FactorLiveSubscription) Errors() <-chan error { return s.errors }
 
 // Done belongs to the logical subscription lifetime, including replacements.
 func (s *FactorLiveSubscription) Done() <-chan struct{} { return s.ctx.Done() }
+
+// ExposeDashboard makes this live installation available to its runtime's
+// dashboard. The dashboard follows the active generation after replacement.
+func (s *FactorLiveSubscription) ExposeDashboard() {
+	s.runtime.factorDashboard.Store(s)
+}
+
+// DashboardFactorPairs reads model state from the account's active runners.
+func (r *Runtime) DashboardFactorPairs() []runner.DashboardStrategyPairs {
+	s := r.factorDashboard.Load()
+	if s == nil || s.ctx.Err() != nil {
+		return nil
+	}
+	g := s.current.Load()
+	if g == nil {
+		return nil
+	}
+	rows := make([]runner.DashboardStrategyPairs, 0, len(g.sink.consumers))
+	for _, consumer := range g.sink.consumers {
+		pairs, available := consumer.engine.DashboardPairs()
+		rows = append(rows, runner.DashboardStrategyPairs{
+			Strategy: consumer.cfg.StrategyID, Available: available, Pairs: pairs,
+		})
+	}
+	if s.current.Load() != g || s.ctx.Err() != nil {
+		return nil
+	}
+	return rows
+}
+
 func (s *FactorLiveSubscription) Plan() *data.SubscriptionPlan {
 	if current := s.current.Load(); current != nil {
 		return current.plan

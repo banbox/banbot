@@ -117,6 +117,7 @@ func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, erro
 			builder, tracker, err := newTrackedBasketsBuilder(norm, c.Snapshot.SIDMap, c.UnavailableSymbols)
 			if err == nil && c.observe != nil {
 				c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
+				c.observe.dashboardPairs = tracker.dashboardPairs
 			}
 			return builder, err
 		},
@@ -176,6 +177,7 @@ func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpe
 			builder, tracker, err := newTrackedBasketsBuilder(norm, c.Snapshot.SIDMap, c.UnavailableSymbols)
 			if err == nil && c.observe != nil {
 				c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
+				c.observe.dashboardPairs = tracker.dashboardPairs
 			}
 			return builder, err
 		},

@@ -31,7 +31,7 @@ type embeddedHubFixture struct {
 	price   decimal.Decimal
 }
 
-func newEmbeddedHubFixture(t *testing.T, mutate func(*biz.SharedOrderBridgeConfig)) *embeddedHubFixture {
+func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfig)) *embeddedHubFixture {
 	t.Helper()
 	f := &embeddedHubFixture{price: decimal.NewFromInt(100)}
 	dir := t.TempDir()

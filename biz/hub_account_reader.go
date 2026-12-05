@@ -20,10 +20,8 @@ const (
 )
 
 // HubAccountReader is a READ-ONLY view of a Hub account for a runtime that has
-// no time-series order manager (a factor-only Hub robot). It only issues
-// Snapshot and VisibleQuote queries; it never sends commands, claims writers or
-// keeps a journal. Reads are cached for a short TTL so metrics reads cannot
-// hammer the Hub.
+// no time-series order manager (a factor-only Hub robot). It never sends
+// commands, claims writers or keeps a journal. Metrics reads use a short TTL.
 type HubAccountReader struct {
 	client  execution.HubPort
 	account execution.AccountKey
@@ -98,6 +96,18 @@ func (r *HubAccountReader) RPCRounds() int64 {
 
 // Currency returns the settlement currency of the bound account.
 func (r *HubAccountReader) Currency() string { return r.account.SettlementDomain }
+
+// HubDashboardReader exposes ledger and mark reads. Newer ports can also
+// implement the optional DashboardStatus, DashboardTargets and recovery reads.
+type HubDashboardReader interface {
+	Snapshot(context.Context, execution.AccountKey) (execution.AccountSnapshot, error)
+	VisibleQuote(context.Context, execution.AccountKey, string) (execution.VisibleQuote, error)
+}
+
+// DashboardAccount returns the account and its read-only dashboard transport.
+func (r *HubAccountReader) DashboardAccount() (execution.AccountKey, HubDashboardReader) {
+	return r.account, r.client
+}
 
 func (r *HubAccountReader) read(deps RuntimeDeps) strat.AccountMetrics {
 	r.mu.Lock()

@@ -89,6 +89,7 @@
 |---|---|
 | `runner.go` | 回放入口 `Run`；`Config`、`Result`、`Mode`（Research/Weights/Events/Trade）；输出接口 `Sink`/`Output` |
 | `live.go` | 实盘 `Live`：`NewLive`、`Warmup`、`Observe`、`FlushAt`、`prepareRound`、`process`、`execute`、`Stop`/`Join` |
+| `live_dashboard.go` | `Live.DashboardPairs` 按需读取配对与篮子模型状态 |
 | `live_policy.go` | 实盘组合策略路径：`proposePolicyRound`、`monitorPolicy`、`executePolicy` |
 | `policy_run.go` / `risk_alloc.go` | 组合策略运行态 `policyRun`：`propose`、`refresh`、`proposalReady`、待提案 `pendingProposal`；PIT 决策网格滚动收益率/波动率/市场 Beta 缓冲 `riskHistoryTracker`，保留风险列绑定，以及桥接 `EqualRiskContribution`、`statistics.HierarchicalRiskParity`、`statistics.LongOnlyMinimumVariance` 与 `research.OptimizePortfolio` |
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换）、`FullZeroOmissions` |
@@ -213,6 +214,8 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 `NewLive`（`live.go:51`）→ `Warmup`（`:248`，加载历史）→ `Observe`（`:362`，provider 推送，在调用方 goroutine 同步 `process`）→ `FlushAt`（`:626`，外部 provider 驱动决策）→ `prepareRound` → `process` → `execute`（`:498`，普通策略）或 `executePolicy`（`live_policy.go:128`，组合策略）。唯一自起 goroutine 的是 `Join`（`:743`）；时间来自注入的 `clock`（`:51`），没有内部定时器。`Stop`（`:724`）结束运行。
 
+`Live.DashboardPairs` 按需复制固定配对、滚动配对或篮子的模型方向（`-1` 空、`0` 平、`1` 多）。滚动配对列出当期入选配对和仍在退场的配对。读请求尝试取得已有的状态锁，正在计算或提交决策、已停止或策略未提供配对时返回不可用。形成期可返回可用的空列表。
+
 ### 7. 账户接纳与 checkpoint
 
 组合策略提案经 `AccountPolicySink.AcceptProposal`（`account_policy_sink.go:196`）：计算 quote 与 steps，调用 `application().AcceptPolicyBatchContext`；远程 hub 由 `HubAccountApplication` 注入 epoch 与 sequence（`hub_account_application.go:124` 的同一 PlanID 序号固定）。持仓与 NAV 由 `PolicyEvidence`（`account_policy_sink.go:46`）与 `StrategyState`（`account_sink.go:124`）重建。普通再平衡走 `ProcessSnapshot`（`account_sink.go:168`）。
@@ -288,7 +291,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 开发端统一回测报告用 `run.json` 确定策略与账户，用 `resolved.json` 展示解析值及来源，并分页读取 `events.jsonl` 中的目标决策。选择一条决策可查看权重或分配值、按组合 ID 关联的接受事件，以及同快照的因子列。因子值保留产物中的 JSON 类型和有效性。损坏事件行会标记为部分可读。快照无法归属单一因子计划时，仅显示可确认的决策与接受事件。
 
-实盘 `/dash/factor` 从内嵌执行账本或 Hub 订单桥读取因子虚拟持仓与最近已接受计划中的目标步数。再平衡时间取最新计划中非沿用的因子目标对应的决策时间。仅绑定余额读取器的 Hub 机器人缺少完整账本视图。配对和篮子内部状态保留在组合 builder 中，页面显示为不可用。
+实盘 `/dash/factor` 和 `/dash/exec` 从内嵌账户或 Hub 只读传输取得因子虚拟持仓与最新已接受计划中的目标步数。再平衡时间取该计划中非沿用的因子目标对应的决策时间。实盘启动入口在启用 API 时发布当前订阅，`/dash/factor` 通过订阅当前代按策略查询配对模型状态。
 
 ## 配置项与外部依赖
 

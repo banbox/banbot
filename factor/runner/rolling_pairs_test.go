@@ -491,6 +491,24 @@ func TestRollingPairsGracefulVsImmediateHandoffAndGrossCap(t *testing.T) {
 		wG, _ := feedPairsBuilder(t, bGrace, uint64(bar), 1000, lp, []int32{1, 2, 3, 4})
 		wI, _ := feedPairsBuilder(t, bImm, uint64(bar), 1000, lp, []int32{1, 2, 3, 4})
 
+		switch bar {
+		case 1:
+			if rows := trGrace.dashboardPairs(); len(rows) != 0 {
+				t.Fatalf("formation snapshot = %+v", rows)
+			}
+		case 34:
+			grace, immediate := trGrace.dashboardPairs(), trImm.dashboardPairs()
+			if len(grace) != 2 || grace[0].Kind != "rolling" || grace[0].ExitOnly ||
+				!grace[1].ExitOnly || grace[1].Position == 0 ||
+				len(immediate) != 1 || immediate[0].ID != grace[0].ID {
+				t.Fatalf("handoff snapshots: graceful=%+v immediate=%+v", grace, immediate)
+			}
+		case 38:
+			if rows := trGrace.dashboardPairs(); len(rows) != 1 || rows[0].ExitOnly {
+				t.Fatalf("closed retiring pair in snapshot = %+v", rows)
+			}
+		}
+
 		for name, w := range map[string]map[int32]float64{"graceful": wG, "immediate": wI} {
 			gross := 0.0
 			for _, v := range w {
