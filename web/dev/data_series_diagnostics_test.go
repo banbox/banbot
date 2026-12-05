@@ -39,7 +39,9 @@ func TestDataDiagnosticRoutesHonorWebAuthAndOrigin(t *testing.T) {
 			s.RegAPI(app.Group("/api/dev"))
 			req := httptest.NewRequest(http.MethodGet, "/api/dev/data_source_capabilities", nil)
 			req.Host = tc.host
-			req.Header.Set("Origin", tc.origin)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
 			req.Header.Set("X-Forwarded-Host", "localhost:8000")
 			if tc.password != "" {
 				req.SetBasicAuth("banbot", tc.password)

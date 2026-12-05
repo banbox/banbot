@@ -143,17 +143,21 @@ type optimizeDraftSecret struct {
 }
 
 func redactOptimizeDraft(raw []byte) ([]byte, map[string]optimizeDraftSecret, error) {
+	return redactResearchDraft(raw, optimizeDraftRedaction, sensitiveOptimizeField)
+}
+
+func redactResearchDraft(raw []byte, prefix string, sensitive func(*yaml.Node, string, string) bool) ([]byte, map[string]optimizeDraftSecret, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, nil, err
 	}
 	secrets := make(map[string]optimizeDraftSecret)
 	err := walkOptimizeDraft(&doc, "", "", func(node *yaml.Node, path, key string) (bool, error) {
-		if !sensitiveOptimizeField(node, path, key) {
+		if !sensitive(node, path, key) {
 			return false, nil
 		}
 		digest := sha256.Sum256([]byte(path))
-		marker := fmt.Sprintf("%s%x>", optimizeDraftRedaction, digest[:8])
+		marker := fmt.Sprintf("%s%x>", prefix, digest[:8])
 		secrets[marker] = optimizeDraftSecret{path, *node}
 		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: marker}
 		return true, nil
@@ -265,19 +269,50 @@ func (s *DevServer) restoreOptimizeDraft(ctx context.Context, id int64, req *Opt
 }
 
 type dataDraftArgs struct {
-	preflightArgs
-	SID       int32  `json:"sid" validate:"gt=0"`
-	Exchange  string `json:"exchange" validate:"required"`
-	Market    string `json:"market" validate:"required"`
-	Timeframe string `json:"timeframe" validate:"required"`
-	StartMS   int64  `json:"start_ms" validate:"gt=0"`
-	EndMS     int64  `json:"end_ms" validate:"gt=0"`
+	Configs   map[string]string `json:"configs"`
+	Paths     []string          `json:"paths"`
+	SID       int32             `json:"sid" validate:"gt=0"`
+	Exchange  string            `json:"exchange" validate:"required"`
+	Market    string            `json:"market" validate:"required"`
+	Timeframe string            `json:"timeframe" validate:"required"`
+	StartMS   int64             `json:"start_ms" validate:"gt=0"`
+	EndMS     int64             `json:"end_ms" validate:"gt=0"`
 }
 
 func (s *DevServer) getDataBacktestDraft(c *fiber.Ctx) error {
 	var args dataDraftArgs
 	if err := base.VerifyArg(c, &args, base.ArgBody); err != nil {
 		return err
+	}
+	if len(args.Configs) == 0 && len(args.Paths) == 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
+	}
+	if len(args.Configs) == 0 {
+		var available []string
+		for _, path := range args.Paths {
+			if path != "@config.yml" && path != "@config.local.yml" {
+				return fiber.NewError(fiber.StatusBadRequest, "unsupported workspace configuration path")
+			}
+			file, err := s.parsePath(path)
+			if err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
+			}
+			if _, err := s.editorFileOpPath(s.DataDir(), file, false); err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
+			}
+			info, err := os.Lstat(file)
+			if os.IsNotExist(err) && path == "@config.local.yml" {
+				continue
+			}
+			if err != nil || !info.Mode().IsRegular() {
+				return fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration file")
+			}
+			available = append(available, path)
+		}
+		if len(available) == 0 {
+			return fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
+		}
+		args.Paths = available
 	}
 	if args.StartMS >= args.EndMS {
 		return fiber.NewError(fiber.StatusBadRequest, "start must precede end")
@@ -304,27 +339,30 @@ func (s *DevServer) getDataBacktestDraft(c *fiber.Ctx) error {
 	}
 	dir, paths, prepareErr := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
 	if prepareErr != nil {
-		return prepareErr
+		return fiber.NewError(fiber.StatusBadRequest, "could not read data draft configuration")
 	}
 	defer os.RemoveAll(dir)
 	spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if specErr != nil {
-		return fiber.NewError(fiber.StatusBadRequest, specErr.Error())
+		return fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration")
 	}
 	raw, yamlErr := spec.EffectiveYAML(false)
 	if yamlErr != nil {
-		return yamlErr
+		return fiber.NewError(fiber.StatusBadRequest, "could not resolve data draft configuration")
 	}
 	draft, draftErr := makeDataBacktestDraft(raw, &args, symbol.Symbol)
 	if draftErr != nil {
-		return fiber.NewError(fiber.StatusBadRequest, draftErr.Error())
+		return fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration: a time-series strategy is required")
+	}
+	draft, _, draftErr = s.draftSecrets.redact(draft)
+	if draftErr != nil {
+		return draftErr
 	}
 	source := researchDraftSource{SID: args.SID, Pair: symbol.Symbol, Timeframe: args.Timeframe,
 		StartMS: args.StartMS, EndMS: args.EndMS, DataSource: map[string]any{
 			"exchange": args.Exchange, "market": args.Market, "series": "kline",
-			"namespace": spec.Config().Data["namespace"],
+			"namespace": optimizeDraftEvidence(spec.Config().Data)["namespace"],
 		}}
-	c.Set(fiber.HeaderCacheControl, "no-store")
 	return c.JSON(fiber.Map{"data": fiber.Map{"config": string(draft), "source": source}})
 }
 
@@ -398,18 +436,21 @@ func (s *DevServer) getOptimizeTrialDraft(c *fiber.Ctx) error {
 	trial := results.Trials[index]
 	draft, err := makeTrialBacktestDraft(raw, trial)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnprocessableEntity, err.Error())
+		return fiber.NewError(fiber.StatusUnprocessableEntity, "invalid optimization trial draft configuration")
+	}
+	draft, fingerprint, err := s.draftSecrets.redact(draft)
+	if err != nil {
+		return err
 	}
 	source := researchDraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
-		ConfigFingerprint: researchConfigFingerprint(string(raw))}
+		ConfigFingerprint: fingerprint}
 	if cfg, err := config.ParseUnifiedYAML(raw, "config.yml"); err == nil {
-		data := map[string]any{"market": cfg.Root.MarketType, "namespace": cfg.Data["namespace"]}
+		data := map[string]any{"market": cfg.Root.MarketType, "namespace": optimizeDraftEvidence(cfg.Data)["namespace"]}
 		if cfg.Root.Exchange != nil {
 			data["exchange"] = cfg.Root.Exchange.Name
 		}
 		source.DataSource = data
 	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
 	return c.JSON(fiber.Map{"data": fiber.Map{"config": string(draft), "source": source, "legacy": trial.ReplayPolicy == ""}})
 }
 

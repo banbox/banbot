@@ -90,13 +90,12 @@
     const optimization = page.url.searchParams.get('optimization');
     const trial = page.url.searchParams.get('trial');
     const range = dataSelection(page.url.searchParams);
-    let arr = ['config.yml', 'config.local.yml'];
-    let paths = arr.map(v => "@" + v);
+    const paths = ['@config.yml', '@config.local.yml'];
     const [stratRsp, catalogRsp, rsp] = await Promise.all([
       getApi('/dev/available_strats'), getApi('/dev/strategy_catalog'),
       sourceID ? backtestSnapshot(sourceID, true) : optimization && trial
         ? getApi('/dev/opt_trial_draft', { id: optimization, trial })
-        : getApi('/dev/texts', {paths})
+        : range ? postApi('/dev/bt_data_draft', { paths, ...range }) : getApi('/dev/texts', {paths})
     ]);
     if (stratRsp.code === 200) strats = stratRsp.data;
     else alerts.error(stratRsp.msg || 'load strats failed');
@@ -105,11 +104,12 @@
       alerts.error(rsp.msg || 'load config failed');
       return;
     }
-    if (sourceID || (optimization && trial)) {
+    if (sourceID || (optimization && trial) || range) {
       sourceConfig = rsp.data.config;
       sourceSeparate = rsp.data.separate === true;
       draftSource = rsp.data.source;
       if (rsp.data.legacy) draftNotice = m.research_trial_legacy();
+      if (range && !sourceID && !(optimization && trial)) draftNotice = m.research_data_draft();
       separateStrat = sourceSeparate;
       tabs = { 'config.yml': sourceConfig };
       pickTab('config.yml');
@@ -122,17 +122,6 @@
         tabs[activeTab] = rsp[p];
       }
     })
-    if (range) {
-      const draft = await postApi('/dev/bt_data_draft', { ...editorConfigs(), ...range });
-      if (draft.code === 200) {
-        activeTab = 'config.yml';
-        tabs = { [activeTab]: draft.data.config };
-        draftSource = draft.data.source;
-        draftNotice = m.research_data_draft();
-      } else {
-        alerts.error(draft.msg || m.bt_request_failed());
-      }
-    }
     pickTab(activeTab);
     configReady = true;
   });

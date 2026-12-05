@@ -424,14 +424,7 @@ func setupError(c *fiber.Ctx, status int, msg string, fields map[string]string) 
 
 func setupSameOrigin(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
-	origin := c.Get("Origin")
-	if origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(u.Host, string(c.Request().Host())) || (u.Scheme != "http" && u.Scheme != "https") {
-			return setupError(c, 403, "Origin is outside this development workspace", nil)
-		}
-	}
-	if c.Get("Sec-Fetch-Site") == "cross-site" {
+	if !sameOriginDevRequest(c) {
 		return setupError(c, 403, "Origin is outside this development workspace", nil)
 	}
 	return c.Next()

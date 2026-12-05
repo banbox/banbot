@@ -51,6 +51,7 @@ type DevServer struct {
 	cachePath       string
 	dataTools       DataToolsManager
 	factorResearch  factorResearchService
+	draftSecrets    backtestDraftSecrets
 
 	wsMu     sync.RWMutex
 	stopped  atomic.Bool

@@ -46,7 +46,7 @@ func (s *DevServer) regTaskCenterAPI(api fiber.Router) {
 	api.Get("/tasks", s.listCenterTasks)
 	api.Get("/task", s.getCenterTask)
 	api.Get("/task_artifact", s.getBuildArtifact)
-	api.Post("/cancel_task", s.cancelCenterTask)
+	api.Post("/cancel_task", devSameOrigin, devCancellationRequest, s.cancelCenterTask)
 }
 
 func taskCenterMode(mode string) bool {

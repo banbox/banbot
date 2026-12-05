@@ -123,8 +123,8 @@ func (s *DevServer) regOptimizeAPI(api fiber.Router) {
 		return c.JSON(fiber.Map{"data": results})
 	})
 	api.Get("/opt_trial_detail", s.getOptimizeDetail)
-	api.Get("/opt_trial_draft", s.getOptimizeTrialDraft)
-	api.Post("/cancel_optimize", func(c *fiber.Ctx) error {
+	api.Get("/opt_trial_draft", devSameOrigin, s.getOptimizeTrialDraft)
+	api.Post("/cancel_optimize", devSameOrigin, devCancellationRequest, func(c *fiber.Ctx) error {
 		var req struct {
 			ID int64 `json:"id"`
 		}

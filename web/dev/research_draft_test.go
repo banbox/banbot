@@ -132,8 +132,10 @@ func TestBacktestOptimizeDraftImportedWindow(t *testing.T) {
 
 func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	s, app := optimizeTestServer(t)
+	app.Post("/api/dev/run_backtest", s.handleRunBacktest)
+	const secret = "trial-fixture-credential"
 	id, err := s.SubmitOptimize(t.Context(), OptimizeRequest{
-		Configs: map[string]string{"@config.yml": optimizeTestConfig},
+		Configs: map[string]string{"@config.yml": strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +166,18 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 		!strings.Contains(response.Data.Config, "lookback: 4") {
 		t.Fatalf("unexpected trial draft: %+v", response.Data)
 	}
+	if strings.Contains(response.Data.Config, secret) || !strings.Contains(response.Data.Config, backtestDraftMarker) {
+		t.Fatal("trial response did not replace the saved credential with a reference")
+	}
+	var submission struct{ Data string }
+	optimizeTestRequest(t, app, http.MethodPost, "run_backtest", runBacktestArgs{
+		Configs: map[string]string{"@config.yml": strings.Replace(response.Data.Config, "lookback: 4", "lookback: 5", 1)},
+		Paths:   []string{"@config.yml"},
+	}, 200, &submission)
+	raw, err := os.ReadFile(filepath.Join(s.BacktestDir(), strings.TrimPrefix(submission.Data, "$backtest/"), "config.yml"))
+	if err != nil || !strings.Contains(string(raw), secret) || !strings.Contains(string(raw), "lookback: 5") {
+		t.Fatalf("private submission did not preserve the credential and edit, read error: %v", err)
+	}
 }
 
 func TestDataBacktestDraftSourceIdentity(t *testing.T) {
@@ -175,7 +189,12 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.regBtExtAPI(app.Group("/api/dev"))
-	args := dataDraftArgs{preflightArgs: preflightArgs{Configs: map[string]string{"@config.yml": optimizeTestConfig}},
+	const secret = "data-fixture-credential"
+	config := strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)
+	if err := os.WriteFile(filepath.Join(s.DataDir(), "config.yml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := dataDraftArgs{Paths: []string{"@config.yml"},
 		SID: 7, Exchange: "binance", Market: "linear", Timeframe: "1m", StartMS: 1704067200123, EndMS: 1704153600456}
 	var response struct {
 		Data struct {
@@ -188,5 +207,27 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 	if source.SID != args.SID || source.Pair != pair || source.Timeframe != args.Timeframe ||
 		source.StartMS != args.StartMS || source.EndMS != args.EndMS || !strings.Contains(response.Data.Config, pair) {
 		t.Fatalf("unexpected data range draft: %+v", response.Data)
+	}
+	if strings.Contains(response.Data.Config, secret) || !strings.Contains(response.Data.Config, backtestDraftMarker) {
+		t.Fatal("data response did not replace the workspace credential with a reference")
+	}
+	var submission struct {
+		Data struct{ IDs []int64 }
+	}
+	optimizeTestRequest(t, app, http.MethodPost, "run_backtest_grid", map[string]any{
+		"configs": map[string]string{"@config.yml": response.Data.Config}, "paths": []string{"@config.yml"},
+		"grid": map[string][]float64{"lookback": {3}},
+	}, 200, &submission)
+	qu, conn, err := s.Conn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if len(submission.Data.IDs) != 1 {
+		t.Fatalf("expected one grid task, got %+v", submission.Data)
+	}
+	task, taskErr := qu.GetTask(t.Context(), submission.Data.IDs[0])
+	if taskErr != nil || !strings.Contains(task.Config, secret) || !strings.Contains(task.Config, pair) {
+		t.Fatalf("grid task did not preserve the credential and data selection, lookup error: %v", taskErr)
 	}
 }

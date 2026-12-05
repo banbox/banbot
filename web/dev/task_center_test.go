@@ -98,6 +98,55 @@ func TestTaskCenterRequiresConfiguredWebAuthentication(t *testing.T) {
 	}
 }
 
+func TestDevCancellationRequiresJSONAndSameOrigin(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	app := newWebApp()
+	s.regTaskCenterAPI(app.Group("/api/dev"))
+	s.regBtExtAPI(app.Group("/api/dev"))
+	s.regOptimizeAPI(app.Group("/api/dev"))
+	for _, tc := range []struct {
+		path, field, mode string
+	}{
+		{"cancel_task", "id", "backtest"},
+		{"cancel_backtest", "task_id", "backtest"},
+		{"cancel_optimize", "id", optimizeMode},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			task := addCenterTask(t, s, ormu.AddTaskParams{Mode: tc.mode, Status: ormu.BtStatusInit})
+			for _, check := range []struct {
+				origin, media, body string
+				status              int
+			}{
+				{"http://localhost:9999", "application/json", fmt.Sprintf(`{"%s":%d}`, tc.field, task.ID), 403},
+				{"http://localhost", "application/x-www-form-urlencoded", fmt.Sprintf("%s=%d", tc.field, task.ID), 415},
+				{"http://localhost", "application/json", "{", 400},
+				{"http://localhost", "application/json; charset=utf-8", fmt.Sprintf(`{"%s":%d}`, tc.field, task.ID), 200},
+			} {
+				req := httptest.NewRequest(http.MethodPost, "/api/dev/"+tc.path, strings.NewReader(check.body))
+				req.Host = "localhost"
+				req.Header.Set("Content-Type", check.media)
+				req.Header.Set("Origin", check.origin)
+				resp, err := app.Test(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != check.status {
+					t.Fatalf("status = %d, want %d", resp.StatusCode, check.status)
+				}
+				current, err := s.lookupCenterTask(t.Context(), task.ID)
+				want := int64(ormu.BtStatusInit)
+				if check.status == 200 {
+					want = btStatusCancelled
+				}
+				if err != nil || current.Status != want {
+					t.Fatalf("task after HTTP %d = %+v, want status %d, error %v", check.status, current, want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestTaskCenterLogBoundariesAndRedaction(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	dir := filepath.Join(s.BacktestDir(), "run")

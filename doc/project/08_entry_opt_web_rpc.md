@@ -113,6 +113,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
+- `cancel_task`、`cancel_backtest` 和 `cancel_optimize` 只接受 `application/json`。设置、引导状态、高级数据诊断、回测交接草稿和任务取消对请求中提供的 `Origin` 与 `Referer` 核对连接协议、主机和有效端口，并拒绝跨来源的 `Sec-Fetch-Site`。来源判断使用实际连接与 HTTP Host，不使用转发标头。CLI 可省略浏览器标头。
 - 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
 - 数据：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`
@@ -315,6 +316,9 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 优化结果表和热力图可进入已保存的试验报告。新试验记录当次策略与根品种的配置快照，供编辑器叠加到优化任务配置并设置训练时间窗。旧试验用已登记的组、参数和优化配置重建草稿。试验报告展示已有绩效与可用资产点，逐笔订单由新提交的独立回测产生。
 
 回测详情可打开 `/optimize?from_backtest=<任务 ID>`。`GET /api/dev/bt_optimize_draft?task_id=` 从已完成回测的配置快照预填脱敏 YAML 和绝对时间窗，并返回来源任务 ID、可用的策略修订、数据源和输入摘要。显式提交 `POST /api/dev/run_optimize` 时，使用 `source_task_id` 和编辑后的单份内联配置。服务端仅在原 YAML 位置还原保留的凭据占位符，再按普通优化流程验证并排队。试验和 K 线区段沿用 `opt_trial_draft` 与 `bt_data_draft`，同时返回试验 ID 或区段标识及时间窗。任务来源可经 `/tasks?id=` 返回任务中心。完成的回测可从任务中心或报告详情打开 `/trade?source=backtest&task_id=<任务 ID>`，预选部署向导的来源。预检和启动各由用户触发。
+
+`opt_trial_draft` 与 `bt_data_draft` 返回脱敏回测 YAML，以及试验 ID 或区段标识与时间窗。数据区段页面仅传工作区的 `@config.yml` 和可选的 `@config.local.yml` 配置标识。提交 `run_backtest` 或 `run_backtest_grid` 时，服务端在单份内联 `@config.yml` 的原位置还原保留的凭据引用。引用保存在当前开发服务进程内，最多保留 64 份草稿，每份有效期一小时。重启、过期或淘汰后需要重新打开草稿。
+
 试验视图显示 `*.trials.jsonl` 记录的训练区间、参数和试验指标来源。仅有一条训练起止完全匹配的 `windows.jsonl` 记录时，显示该滚动窗口的测试区间与跳过状态。测试区间归属于窗口，测试参数及累计指标在窗口表中展示。试验详情注明其独立结果文件来源。普通回测详情标记实际读取的 `run.json` 或 `detail.json`，独立回放的时间范围在运行输入中展示，缺失的训练或测试区间显示为未记录。
 
 普通时序回测配置 `bt_record_signals: true` 后，通过 32 KiB 缓冲将记录写入报告目录内的临时文件，完成报告后原子发布为 `signals.jsonl`。默认关闭。优化、只备数据、因子回测以及取消或失败的运行不发布该文件。写入失败仅记录告警。

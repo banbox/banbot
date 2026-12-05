@@ -216,7 +216,7 @@ func (s *DevServer) previewDeploy(c *fiber.Ctx) error {
 			NoDefault: true, ConfigData: string(draft.raw), DataDir: s.DataDir(),
 		}, false)
 		if loadErr != nil {
-			err = loadErr
+			err = fmt.Errorf("invalid deployment configuration")
 		} else {
 			draft.spec = spec
 		}

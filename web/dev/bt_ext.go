@@ -39,7 +39,7 @@ var errBacktestNotQueued = errors.New("backtest is no longer queued")
 
 func (s *DevServer) regBtExtAPI(api fiber.Router) {
 	api.Get("/backtest_snapshot", s.getBacktestSnapshot)
-	api.Post("/cancel_backtest", s.handleCancelBacktest)
+	api.Post("/cancel_backtest", devSameOrigin, devCancellationRequest, s.handleCancelBacktest)
 	api.Post("/rerun_backtest", s.handleRerunBacktest)
 	api.Post("/run_backtest_grid", s.handleRunBacktestGrid)
 	api.Get("/backtest_batch", s.getBacktestBatch)
@@ -47,7 +47,7 @@ func (s *DevServer) regBtExtAPI(api fiber.Router) {
 	api.Get("/compare_backtest_results", s.getBacktestDeterminism)
 	api.Get("/bt_benchmark", s.getBacktestBenchmark)
 	api.Get("/bt_research_curve", s.getResearchCurve)
-	api.Post("/bt_data_draft", s.getDataBacktestDraft)
+	api.Post("/bt_data_draft", devSameOrigin, s.getDataBacktestDraft)
 }
 
 type btTaskID struct {
@@ -426,13 +426,23 @@ func (s *DevServer) handleRunBacktestGrid(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
+	resolved, err := s.draftSecrets.resolve(c, args.Configs, args.Paths)
+	if err != nil {
+		return err
+	}
 	tempDir, paths, err := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
 	if err != nil {
+		if resolved {
+			return backtestDraftSubmitError(err)
+		}
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	defer os.RemoveAll(tempDir)
 	_, _, raw, err := s.loadBacktestRunSpec(paths)
 	if err != nil {
+		if resolved {
+			return backtestDraftSubmitError(err)
+		}
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	overridePath := filepath.Join(tempDir, "grid.yml")
@@ -448,6 +458,9 @@ func (s *DevServer) handleRunBacktestGrid(c *fiber.Ctx) error {
 		}
 		spec, cfg, effective, err := s.loadBacktestRunSpec([]string{overridePath})
 		if err != nil {
+			if resolved {
+				return backtestDraftSubmitError(err)
+			}
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("grid combination %d: %v", i+1, err))
 		}
 		submissions = append(submissions, btSubmission{spec: spec, cfg: cfg, raw: effective, separate: args.Separate,

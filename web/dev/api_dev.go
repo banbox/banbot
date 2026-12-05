@@ -859,8 +859,15 @@ func (s *DevServer) handleRunBacktest(c *fiber.Ctx) error {
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
+	resolved, err := s.draftSecrets.resolve(c, args.Configs, args.Paths)
+	if err != nil {
+		return err
+	}
 	task, err := s.submitBacktest(c.UserContext(), args, nil)
 	if err != nil {
+		if resolved {
+			return backtestDraftSubmitError(err)
+		}
 		return err
 	}
 	return c.JSON(fiber.Map{"code": 200, "data": task.Path})

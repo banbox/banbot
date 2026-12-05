@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -195,17 +194,10 @@ func sameOriginDataDiagnostic(next fiber.Handler) fiber.Handler {
 		if c.Locals(devWebAuthUserKey{}) != "banbot" && !localDiagnosticHost(host) {
 			return fiber.ErrUnauthorized
 		}
-		if c.Get("Sec-Fetch-Site") == "cross-site" {
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		if !sameOriginDevRequest(c) {
 			return fiber.ErrForbidden
 		}
-		if origin := c.Get(fiber.HeaderOrigin); origin != "" {
-			parsed, err := url.Parse(origin)
-			if err != nil || parsed.User != nil || parsed.Path != "" ||
-				(parsed.Scheme != "http" && parsed.Scheme != "https") || !strings.EqualFold(parsed.Host, host) {
-				return fiber.ErrForbidden
-			}
-		}
-		c.Set(fiber.HeaderCacheControl, "no-store")
 		return next(c)
 	}
 }
