@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "banbot-research": {
+      "type": "stdio",
+      "command": "${user_config.binary}",
+      "args": [
+        "mcp",
+        "--read-only",
+        "--project-dir",
+        "${user_config.project_dir}",
+        "--datadir",
+        "${user_config.data_dir}"
+      ]
+    }
+  }
+}

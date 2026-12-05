@@ -1,0 +1,28 @@
+{
+  "name": "banbot",
+  "version": "0.1.0",
+  "description": "Read-only local Banbot research MCP and Banbot workflow skills.",
+  "author": {
+    "name": "Banbox"
+  },
+  "userConfig": {
+    "binary": {
+      "type": "file",
+      "title": "Banbot executable",
+      "description": "Absolute path to the Banbot executable built with your strategy project.",
+      "required": true
+    },
+    "project_dir": {
+      "type": "directory",
+      "title": "Strategy project directory",
+      "description": "Absolute path to the strategy project root.",
+      "required": true
+    },
+    "data_dir": {
+      "type": "directory",
+      "title": "Research data directory",
+      "description": "Absolute path to your Banbot research data directory.",
+      "required": true
+    }
+  }
+}
