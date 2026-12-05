@@ -240,6 +240,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 	// 等待命令执行完成
 	err = cmd.Wait()
 	if err != nil {
+		s.recordBacktestFailureLog(task, b.String())
 		s.logger().Error("run backtest failed", zap.Int64("task", task.ID), zap.String("args", task.Args),
 			zap.String("path", task.Path), zap.String("output", b.String()), zap.Error(err))
 	} else {

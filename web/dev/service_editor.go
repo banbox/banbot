@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -128,20 +129,22 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (m
 		targetArch = runtime.GOARCH
 	}
 
-	// 设置输出路径
-	outputPath, err := s.parsePath(args.Path)
+	if !buildPlatform.MatchString(targetOS) || !buildPlatform.MatchString(targetArch) {
+		return nil, &editorError{400, "Invalid build target platform"}
+	}
+	outputPath, err := s.buildOutputPath(args.Path, targetOS)
 	if err != nil {
 		return nil, err
 	}
-	if outputPath == "" {
-		exePath, err := os.Executable()
-		if err != nil {
-			return nil, err
-		}
-		outputPath = exePath
-	} else if targetOS == "windows" && !strings.HasSuffix(outputPath, ".exe") {
-		outputPath = outputPath + ".exe"
+	info := buildTaskInfo{
+		taskCenterBuild: taskCenterBuild{OS: targetOS, Arch: targetArch, Name: filepath.Base(outputPath)},
+		Target:          args.Path,
 	}
+	task, err := s.registerBuildTask(ctx, &info)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"code": 200, "task_id": task.ID}
 
 	// 检测是否为国内网络环境，如果是则设置国内Go代理加速
 	conn, err := net.DialTimeout("tcp", "google.com:443", 3*time.Second)
@@ -161,10 +164,11 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (m
 
 	// 捕获命令输出
 	output, err := cmd.CombinedOutput()
+	s.finishBuildTask(task.ID, &info, output, outputPath, err)
 
 	if err != nil {
 		s.logger().Warn("Build failed", zap.Error(err), zap.String("output", string(output)))
-		return nil, &editorError{500, fmt.Sprintf("Build failed: %v", err)}
+		return result, &editorError{500, fmt.Sprintf("Build failed: %v", err)}
 	}
 
 	if len(output) > 0 {
@@ -173,7 +177,5 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (m
 		s.logger().Info("Build completed successfully")
 	}
 
-	return map[string]any{
-		"code": 200,
-	}, nil
+	return result, nil
 }
