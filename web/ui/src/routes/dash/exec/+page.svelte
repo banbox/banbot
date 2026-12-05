@@ -4,6 +4,7 @@
   import * as m from '$lib/paraglide/messages';
   import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
   import { displayTimezone } from '$lib/stores/timezone';
+  import FactorPositions from '$lib/dash/FactorPositions.svelte';
 
   type ExecutionDetails = ExecutionStatus & {
     last_reconciliation?: { updated_ms: number } | null;
@@ -32,7 +33,7 @@
 
   onMount(() => watchDashboard(['execution'], async (_, isCurrent) => {
     if (!isCurrent()) return;
-    const next = await getExecutionStatus();
+    const next = await getExecutionStatus(true);
     if (isCurrent()) {
       status = next;
       loaded = true;
@@ -70,6 +71,13 @@
         <div><dt class="text-base-content/65">{m.exec_environment()}</dt><dd>{status.environment}</dd></div>
       {/if}
     </dl>
+    {#if status.factor_targets}
+      <section class="space-y-2">
+        <h2 class="text-base font-semibold">{m.factor_targets()}</h2>
+        <p class="text-sm text-base-content/65">{m.factor_rebalance()} · {date(status.factor_targets.rebalance_ms)}</p>
+        <FactorPositions positions={status.factor_targets.positions} />
+      </section>
+    {/if}
     {#if status.mode !== 'legacy'}
       <section class="space-y-2">
         <h2 class="text-base font-semibold">{m.exec_last_loss_stop()}</h2>

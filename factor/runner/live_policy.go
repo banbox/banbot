@@ -53,6 +53,7 @@ func (l *Live) proposePolicyRound(ctx context.Context, frame factor.Frame, unive
 	}
 	l.sequence = sequence
 	l.lastDecision = decision
+	l.dashboardBuilderBusy = false
 	l.policyPending = pending
 	if pending.noop {
 		l.policyPending = nil

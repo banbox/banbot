@@ -24,6 +24,34 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+func TestDashboardFactorPairsFollowsCurrentGeneration(t *testing.T) {
+	rt := &Runtime{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sub := &FactorLiveSubscription{runtime: rt, ctx: ctx}
+	generation := func(id string) *factorLiveGeneration {
+		return &factorLiveGeneration{sink: &factorsLiveSourceSink{consumers: []*factorLiveSourceSink{
+			{engine: &runner.Live{}, cfg: runner.Config{StrategyID: id}},
+		}}}
+	}
+	sub.current.Store(generation("first"))
+	if rows := rt.DashboardFactorPairs(); rows != nil {
+		t.Fatalf("unpublished subscription: %+v", rows)
+	}
+	sub.ExposeDashboard()
+	if rows := rt.DashboardFactorPairs(); len(rows) != 1 || rows[0].Strategy != "first" {
+		t.Fatalf("first generation: %+v", rows)
+	}
+	sub.current.Store(generation("replacement"))
+	if rows := rt.DashboardFactorPairs(); len(rows) != 1 || rows[0].Strategy != "replacement" {
+		t.Fatalf("replacement generation: %+v", rows)
+	}
+	cancel()
+	if rows := rt.DashboardFactorPairs(); rows != nil {
+		t.Fatalf("stopped subscription: %+v", rows)
+	}
+}
+
 type replacementHandle struct {
 	cancel          context.CancelFunc
 	done            chan struct{}

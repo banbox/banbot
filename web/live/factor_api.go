@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/factor/runner"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -23,11 +23,12 @@ type factorPosition struct {
 }
 
 type factorDashboardState struct {
-	Enabled     bool             `json:"enabled"`
-	LedgerReady bool             `json:"ledger_ready"`
-	Hub         bool             `json:"hub"`
-	RebalanceMS int64            `json:"rebalance_ms"`
-	Positions   []factorPosition `json:"positions"`
+	Enabled     bool                            `json:"enabled"`
+	LedgerReady bool                            `json:"ledger_ready"`
+	Hub         bool                            `json:"hub"`
+	RebalanceMS int64                           `json:"rebalance_ms"`
+	Positions   []factorPosition                `json:"positions"`
+	PairStates  []runner.DashboardStrategyPairs `json:"pair_states,omitempty"`
 }
 
 func (h *apiHandlers) regFactorAPI(api fiber.Router) {
@@ -41,56 +42,55 @@ func (h *apiHandlers) getFactorState(c *fiber.Ctx) error {
 		}
 		ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
 		defer cancel()
-		return c.JSON(h.readFactorState(ctx))
+		state := h.readFactorState(ctx)
+		if state.Enabled && h.runtime() && c.Query("include_pairs") != "0" {
+			if source, ok := h.deps.Callbacks.(interface {
+				DashboardFactorPairs() []runner.DashboardStrategyPairs
+			}); ok {
+				state.PairStates = source.DashboardFactorPairs()
+			}
+		}
+		return c.JSON(state)
+	})
+}
+
+func (h *apiHandlers) factorConfigured() bool {
+	cfg := h.configView()
+	return cfg != nil && slices.ContainsFunc(cfg.RunPolicy, func(p *config.RunPolicyConfig) bool {
+		return p != nil && p.More["engine"] == config.EngineFactor
 	})
 }
 
 func (h *apiHandlers) readFactorState(ctx context.Context) factorDashboardState {
-	var plan *execution.DashboardTargetPlan
-	var snapshot *execution.AccountSnapshot
-	var remote bool
-	configured := false
-	if cfg := h.configView(); cfg != nil {
-		configured = slices.ContainsFunc(cfg.RunPolicy, func(p *config.RunPolicyConfig) bool {
-			return p != nil && p.More["engine"] == config.EngineFactor
-		})
+	configured := h.factorConfigured()
+	remote := h.runtime() && h.deps.SharedExecution == nil && h.deps.HubOrderBridge != nil
+	if remote && !configured {
+		state := factorStateFromLedger(false, nil, nil)
+		state.Hub = true
+		return state
 	}
-	if h.runtime() {
-		switch {
-		case h.deps.SharedExecution != nil:
-			owner := h.deps.SharedExecution
-			if view, err := owner.LatestPlan(ctx); err == nil {
-				plan = &execution.DashboardTargetPlan{
-					DecisionMS: view.DecisionMS, Targets: view.Targets, CarriedTargets: view.CarriedTargets,
-				}
+	ledger := h.readDashboardLedger(ctx, true)
+	state := factorStateFromLedger(configured || ledger.FactorOnly, h.readDashboardTargets(ctx, ledger), ledger.Snapshot)
+	state.Hub = ledger.Mode == "hub"
+	return state
+}
+
+func (h *apiHandlers) readDashboardTargets(ctx context.Context, ledger dashboardLedger) *execution.DashboardTargetPlan {
+	if ledger.Mode == "embedded" {
+		if view, err := h.deps.SharedExecution.LatestPlan(ctx); err == nil {
+			return &execution.DashboardTargetPlan{
+				DecisionMS: view.DecisionMS, Targets: view.Targets, CarriedTargets: view.CarriedTargets,
 			}
-			if view, err := owner.Snapshot(ctx); err == nil {
-				snapshot = &view
-			}
-		case h.deps.HubOrderBridge != nil:
-			bridge := h.deps.HubOrderBridge
-			remote = true
-			if configured && bridge.Client != nil {
-				if view, err := bridge.Client.Snapshot(ctx, bridge.Account); err == nil {
-					snapshot = &view
-				}
-				if hub, ok := bridge.Client.(interface {
-					DashboardTargets(context.Context, execution.AccountKey) (*execution.DashboardTargetPlan, error)
-				}); ok {
-					if view, err := hub.DashboardTargets(ctx, bridge.Account); err == nil {
-						plan = view
-					}
-				}
-			}
-		default:
-			// A standalone reader exists only for a bound factor-only Hub runtime.
-			remote = biz.BoundHubAccountReader(*h.deps) != nil
-			configured = configured || remote
 		}
 	}
-	state := factorStateFromLedger(configured, plan, snapshot)
-	state.Hub = remote
-	return state
+	if hub, ok := ledger.Hub.(interface {
+		DashboardTargets(context.Context, execution.AccountKey) (*execution.DashboardTargetPlan, error)
+	}); ok {
+		if plan, err := hub.DashboardTargets(ctx, ledger.Account); err == nil {
+			return plan
+		}
+	}
+	return nil
 }
 
 func factorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan, snapshot *execution.AccountSnapshot) factorDashboardState {

@@ -254,7 +254,7 @@ func (h *apiHandlers) readStratJobs(acc string) (map[string]any, error) {
 				Strategy:  stgName,
 				Price:     price,
 				OdNum:     odNum,
-				LastBarMS: job.LastBarMS,
+				LastBarMS: job.LastBarEndMS(),
 			}
 			items = append(items, item)
 		}

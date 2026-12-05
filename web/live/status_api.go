@@ -27,6 +27,7 @@ type dashboardHealth struct {
 	Market         dashboardSignal `json:"market"`
 	Connection     dashboardSignal `json:"connection"`
 	Reconciliation dashboardSignal `json:"reconciliation"`
+	Strategy       dashboardSignal `json:"strategy"`
 }
 
 type dashboardPosition struct {
@@ -67,6 +68,8 @@ type executionStatus struct {
 	RiskFrozen         *bool                        `json:"risk_frozen"`
 	LastReconciliation *dashboardSignal             `json:"last_reconciliation"`
 	LastLossStop       *execution.DashboardLossStop `json:"last_loss_stop"`
+	FactorTargets      *factorDashboardState        `json:"factor_targets,omitempty"`
+	StrategyJobs       []strategyJobStatus          `json:"strategy_jobs,omitempty"`
 }
 
 type riskSummary struct {
@@ -83,7 +86,8 @@ type riskSummary struct {
 type dashboardLedger struct {
 	Mode, Currency string
 	Account        execution.AccountKey
-	Hub            execution.HubPort
+	Hub            biz.HubDashboardReader
+	FactorOnly     bool
 	Snapshot       *execution.AccountSnapshot
 }
 
@@ -134,7 +138,7 @@ func (m *dashboardMarket) observe(msg *data.SeriesMsg) {
 	}
 }
 
-func (h *apiHandlers) readDashboardLedger(ctx context.Context) dashboardLedger {
+func (h *apiHandlers) readDashboardLedger(ctx context.Context, includeFactorOnly bool) dashboardLedger {
 	var ledger dashboardLedger
 	if !h.runtime() {
 		return ledger
@@ -154,10 +158,16 @@ func (h *apiHandlers) readDashboardLedger(ctx context.Context) dashboardLedger {
 		}
 		snapshot, err = ledger.Hub.Snapshot(ctx, ledger.Account)
 	default:
-		if reader := biz.BoundHubAccountReader(*h.deps); reader != nil {
-			ledger.Mode, ledger.Currency = "hub", reader.Currency()
+		reader := biz.BoundHubAccountReader(*h.deps)
+		if reader == nil {
+			return ledger
 		}
-		return ledger
+		ledger.Mode, ledger.Currency, ledger.FactorOnly = "hub", reader.Currency(), true
+		if !includeFactorOnly {
+			return ledger
+		}
+		ledger.Account, ledger.Hub = reader.DashboardAccount()
+		snapshot, err = ledger.Hub.Snapshot(ctx, ledger.Account)
 	}
 	ledger.Currency = ledger.Account.SettlementDomain
 	if err == nil {
@@ -168,7 +178,7 @@ func (h *apiHandlers) readDashboardLedger(ctx context.Context) dashboardLedger {
 
 func (h *apiHandlers) dashboardRuntimeHealth(now int64, market *dashboardMarket) dashboardHealth {
 	unknown := dashboardSignal{State: "unknown"}
-	health := dashboardHealth{unknown, unknown, unknown, unknown}
+	health := dashboardHealth{unknown, unknown, unknown, unknown, unknown}
 	if h.runtime() && h.deps.Core != nil {
 		health.Process = dashboardSignal{"normal", h.startAt()}
 		if !h.deps.Core.IsBotRunning() {
@@ -228,12 +238,14 @@ func (h *apiHandlers) dashboardContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, 3*time.Second)
 }
 
-func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarket) executionStatus {
+func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarket, includeFactorTargets bool) executionStatus {
 	ctx, cancel := h.dashboardContext()
 	defer cancel()
 	now := h.nowMS()
 	result := executionStatus{Health: h.dashboardRuntimeHealth(now, market), Mode: "legacy", Environment: h.runEnv()}
-	ledger := h.readDashboardLedger(ctx)
+	result.StrategyJobs = h.readStrategyStatus(account, now)
+	result.Health.Strategy = summarizeStrategyJobs(result.StrategyJobs)
+	ledger := h.readDashboardLedger(ctx, true)
 	if ledger.Mode == "" {
 		return result
 	}
@@ -272,6 +284,11 @@ func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarke
 			}
 		}
 	}
+	if includeFactorTargets && (ledger.FactorOnly || h.factorConfigured()) {
+		state := factorStateFromLedger(true, h.readDashboardTargets(ctx, ledger), snapshot)
+		state.Hub = ledger.Mode == "hub"
+		result.FactorTargets = &state
+	}
 	if snapshot == nil {
 		return result
 	}
@@ -305,6 +322,25 @@ func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarke
 	return result
 }
 
+func summarizeStrategyJobs(jobs []strategyJobStatus) dashboardSignal {
+	signal := dashboardSignal{State: "unknown"}
+	if len(jobs) > 0 {
+		signal.State = "normal"
+	}
+	for _, job := range jobs {
+		signal.UpdatedMS = max(signal.UpdatedMS, job.LastBarMS)
+		switch job.State {
+		case "stalled":
+			signal.State = "stalled"
+		case "unknown":
+			if signal.State == "normal" {
+				signal.State = "unknown"
+			}
+		}
+	}
+	return signal
+}
+
 func (s *executionStatus) applyAccountStatus(state execution.DashboardAccountStatus) {
 	if state.SenderPID > 0 {
 		s.SenderPID = &state.SenderPID
@@ -332,7 +368,7 @@ func (h *apiHandlers) readRiskSummary(account string) riskSummary {
 	ctx, cancel := h.dashboardContext()
 	defer cancel()
 	now := h.nowMS()
-	ledger := h.readDashboardLedger(ctx)
+	ledger := h.readDashboardLedger(ctx, false)
 	until := h.noEnterUntil(account)
 	result := riskSummary{Currency: ledger.Currency, EntryUntilMS: until}
 	enabled := until <= now
@@ -435,7 +471,7 @@ func (h *apiHandlers) regStatusAPI(api fiber.Router) {
 	api.Get("/exec_status", func(c *fiber.Ctx) error {
 		return h.withStatusAccount(c, func(account string) error {
 			market, _ := c.Locals("dashboardMarket").(*dashboardMarket)
-			return c.JSON(h.readExecutionStatus(account, market))
+			return c.JSON(h.readExecutionStatus(account, market, c.Query("factor_targets") == "1"))
 		})
 	})
 	api.Get("/risk_summary", func(c *fiber.Ctx) error {

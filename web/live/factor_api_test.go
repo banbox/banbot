@@ -4,14 +4,61 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/factor/runner"
 	"github.com/gofiber/fiber/v2"
 	"github.com/shopspring/decimal"
 )
+
+type dashboardPairSource struct {
+	data.CallbackTracker
+	reads int
+}
+
+func (s *dashboardPairSource) DashboardFactorPairs() []runner.DashboardStrategyPairs {
+	s.reads++
+	return []runner.DashboardStrategyPairs{
+		{Strategy: "spread", Available: true, Pairs: []runner.DashboardPair{{Kind: "static", Symbols: []string{"A", "B"}, Position: -1}}},
+		{Strategy: "busy"},
+	}
+}
+
+func TestFactorStatePairSourceScopeAndOptOut(t *testing.T) {
+	deps := testHandlerDeps(t)
+	deps.DefaultAccount = "acc"
+	deps.Config = config.NewSnapshot(&config.Config{
+		Accounts:  deps.Accounts,
+		RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
+	})
+	source := &dashboardPairSource{}
+	deps.Callbacks = source
+	app := fiber.New()
+	RegisterBotAPI(app, *deps)
+	status, body := doReq(t, app, http.MethodGet, "/factor_state", "")
+	var state factorDashboardState
+	if err := json.Unmarshal([]byte(body), &state); status != http.StatusOK || err != nil ||
+		len(state.PairStates) != 2 || !state.PairStates[0].Available || state.PairStates[0].Pairs[0].Position != -1 ||
+		state.PairStates[1].Available || source.reads != 1 {
+		t.Fatalf("pair state response %d: %s (%v)", status, body, err)
+	}
+	status, body = doReq(t, app, http.MethodGet, "/factor_state?include_pairs=0", "")
+	if status != http.StatusOK || strings.Contains(body, "pair_states") || source.reads != 1 {
+		t.Fatalf("capability request read pairs: %d %s", status, body)
+	}
+	deps.DefaultAccount = "different"
+	app = fiber.New()
+	RegisterBotAPI(app, *deps)
+	status, body = doReq(t, app, http.MethodGet, "/factor_state", "")
+	if status != http.StatusForbidden || source.reads != 1 {
+		t.Fatalf("foreign account could read pairs: %d %s", status, body)
+	}
+}
 
 func TestFactorStateTimeSeriesAndAccountScope(t *testing.T) {
 	deps := testHandlerDeps(t)
@@ -143,7 +190,38 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}
 	defer release()
 	result = read()
-	if !result.Enabled || !result.Hub || result.LedgerReady || result.RebalanceMS != 0 || len(result.Positions) != 0 {
-		t.Fatalf("reader-only robot returned unexpected state: %+v", result)
+	if !result.Enabled || !result.Hub || !result.LedgerReady || result.RebalanceMS != 42 || len(result.Positions) != 2 {
+		t.Fatalf("reader-only robot lost the accepted targets: %+v", result)
+	}
+	before, err := client.Snapshot(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	RegisterBotAPI(app, *deps)
+	status, body := doReq(t, app, http.MethodGet, "/exec_status?factor_targets=1", "")
+	var detail executionStatus
+	if err := json.Unmarshal([]byte(body), &detail); status != http.StatusOK || err != nil ||
+		detail.Mode != "hub" || detail.Lots == nil || detail.Orders == nil || detail.FactorTargets == nil ||
+		detail.FactorTargets.RebalanceMS != 42 || len(detail.FactorTargets.Positions) != 2 {
+		t.Fatalf("reader-only execution response %d: %s (%v)", status, body, err)
+	}
+	status, body = doReq(t, app, http.MethodGet, "/exec_status", "")
+	if status != http.StatusOK || strings.Contains(body, "factor_targets") {
+		t.Fatalf("regular execution poll included optional target details: %d %s", status, body)
+	}
+	after, err := client.Snapshot(ctx, key)
+	if err != nil || before.Checkpoint != after.Checkpoint {
+		t.Fatalf("dashboard reads advanced the ledger: %d -> %d (%v)", before.Checkpoint, after.Checkpoint, err)
+	}
+	release()
+	legacyClient := struct{ execution.HubPort }{client}
+	releaseOld, err := biz.BindHubAccountReader(*deps, legacyClient, key, execution.PortfolioRisk{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseOld()
+	if result = read(); !result.LedgerReady || result.RebalanceMS != 0 || len(result.Positions) != 0 {
+		t.Fatalf("old Hub reader lost its ledger fallback: %+v", result)
 	}
 }

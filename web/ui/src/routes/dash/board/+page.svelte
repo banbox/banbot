@@ -131,7 +131,8 @@
     {key: 'process', label: m.live_process},
     {key: 'market', label: m.live_market_freshness},
     {key: 'connection', label: m.live_execution_connection},
-    {key: 'reconciliation', label: m.live_reconciliation}
+    {key: 'reconciliation', label: m.live_reconciliation},
+    {key: 'strategy', label: m.live_strategy_progress}
   ] as const;
   const states = {
     normal: {label: m.live_normal, color: 'text-success'},
@@ -173,11 +174,11 @@
 </script>
 
 <div class="space-y-6 p-4">
-  <div class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-base-200 bg-base-200 lg:grid-cols-4">
+  <div class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-base-200 bg-base-200 lg:grid-cols-5">
     {#each checks as check (check.key)}
       {@const signal = execution?.health[check.key]}
       {@const state = states[signal?.state ?? 'unknown']}
-      <a class="min-w-0 bg-base-100 px-4 py-3 hover:bg-base-200/70" href={localizeHref('/dash/log?topic=' + check.key)}>
+      <a class="min-w-0 bg-base-100 px-4 py-3 hover:bg-base-200/70" href={check.key === 'strategy' ? '#strategy-bars' : localizeHref('/dash/log?topic=' + check.key)}>
         <div class="text-sm">{check.label()}</div>
         <div class="mt-1 font-medium {state.color}">{state.label()}</div>
         <div class="mt-1 text-xs text-base-content/60">
@@ -186,6 +187,28 @@
       </a>
     {/each}
   </div>
+  <section id="strategy-bars" class="space-y-2">
+    <h2 class="text-base font-semibold">{m.live_strategy_progress()}</h2>
+    {#if execution?.strategy_jobs?.length}
+      <div class="max-h-72 overflow-auto">
+        <table class="table table-sm table-pin-rows">
+          <thead><tr><th>{m.result_strategy_id()}</th><th>{m.factor_instrument()}</th><th>{m.status()}</th><th>{m.live_last_bar()}</th><th>{m.live_expected_bar()}</th></tr></thead>
+          <tbody>
+            {#each execution.strategy_jobs as job (JSON.stringify([job.pair, job.tf, job.strategy]))}
+              {@const state = states[job.state]}
+              <tr>
+                <td>{job.strategy}</td><td>{job.pair} · {job.tf}</td><td class={state.color}>{state.label()}</td>
+                <td class="whitespace-nowrap">{job.last_bar_ms ? fmtDateStr(job.last_bar_ms, undefined, $displayTimezone) : '—'}</td>
+                <td class="whitespace-nowrap">{job.expected_bar_ms ? fmtDateStr(job.expected_bar_ms, undefined, $displayTimezone) : '—'}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else}
+      <p class="text-sm text-base-content/65">{m.live_unknown()}</p>
+    {/if}
+  </section>
   <!-- Stats Row -->
   <div class="stats shadow-md bg-base-100 rounded-lg w-full border border-base-200">
     <div class="stat px-4">

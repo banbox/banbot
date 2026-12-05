@@ -144,6 +144,7 @@ func RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, er
 		builder, tracker, err := newTrackedRollingPairsBuilder(spec, c.Snapshot.Universe, c.Snapshot.SIDMap, c.UnavailableSymbols)
 		if err == nil && c.observe != nil {
 			c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
+			c.observe.dashboardPairs = tracker.dashboardPairs
 		}
 		return builder, err
 	}, func(c Config) error {
@@ -367,11 +368,12 @@ type activeRollingPair struct {
 }
 
 type rollingPairsTracker struct {
-	records     map[Pair]*rollingPairRecord
-	order       []Pair
-	unavailable []*rollingPairRecord
-	lastNAV     float64
-	lastMS      int64
+	dashboardPairs func() []DashboardPair
+	records        map[Pair]*rollingPairRecord
+	order          []Pair
+	unavailable    []*rollingPairRecord
+	lastNAV        float64
+	lastMS         int64
 }
 
 func newRollingPairsTracker() *rollingPairsTracker {
@@ -557,6 +559,16 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 		retiring        []*activeRollingPair
 		current         []*activeRollingPair
 	)
+	tracker.dashboardPairs = func() []DashboardPair {
+		rows := make([]DashboardPair, 0, len(current)+len(retiring))
+		for _, ap := range current {
+			rows = append(rows, dashboardPair("rolling", ap.pair, ap.state.pos, ap.exitOnly, ""))
+		}
+		for _, ap := range retiring {
+			rows = append(rows, dashboardPair("rolling", ap.pair, ap.state.pos, ap.exitOnly, ""))
+		}
+		return rows
+	}
 
 	// prewarmPairState feeds historical observations strictly prior to lastSlot in chronological order.
 	prewarmPairState := func(st *pairState, yIdx, xIdx, lastSlot int) {

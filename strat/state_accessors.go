@@ -253,6 +253,18 @@ func (s *State) JobMapsView(account string) map[string]map[string]*StratJob {
 	return accountJobs
 }
 
+// LegacyJobMapsSnapshot copies primary job membership for the exact account.
+func LegacyJobMapsSnapshot(account string) map[string]map[string]*StratJob {
+	LockJobsRead()
+	defer UnlockJobsRead()
+	jobs := AccJobs[account]
+	result := make(map[string]map[string]*StratJob, len(jobs))
+	for pairTF, members := range jobs {
+		result[pairTF] = maps.Clone(members)
+	}
+	return result
+}
+
 // InfoJobMap returns copied side-input job maps for one account. Use
 // InfoJobMapView on the event path when a read-only borrowed view is enough.
 func (s *State) InfoJobMap(account string) map[string]map[string]*StratJob {

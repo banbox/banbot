@@ -136,9 +136,9 @@ func buildAttribution(r *backtest.AttributionReport, symbols map[int32]string) *
 	return a
 }
 
-// runObservers lets strategy state created inside the portfolio factory report back into Result without
-// changing the builder's output. Set by Run before the factory is invoked; nil for live engines.
+// runObservers exposes private portfolio builder state to the run that owns it.
 type runObservers struct {
-	pairs func(initialNAV float64) []PairResult
-	reset func() // clears the pairs bookkeeping at the start of a Run
+	pairs          func(initialNAV float64) []PairResult
+	reset          func() // clears the pairs bookkeeping at the start of a Run
+	dashboardPairs func() []DashboardPair
 }

@@ -100,7 +100,7 @@
 
 #### 2.3.2 因子实盘视图
 
-`live/factor_api.go` 在账户鉴权下提供 `GET /api/bot/factor_state`。`/dash/factor` 由接口的 `enabled` 控制菜单项。内嵌 execution 和带订单桥的 Hub 使用最新已接受计划里的 `Targets` 与执行账本 `Lots`，按策略、品种和 SID 对齐。目标、实际和差值用有符号步数表示，JSON 用字符串保留整数精度。账本不可读或缺少对应计划数据时，相关字段为空。`hub` 标记表示该机器人使用 Hub，页面说明私有交易所数据需从 Hub 账户所有者获取。
+`live/factor_api.go` 在账户鉴权下提供 `GET /api/bot/factor_state`。`/dash/factor` 由接口的 `enabled` 控制菜单项。内嵌 execution、带订单桥的 Hub 和仅绑定账户读取器的 Hub 使用最新已接受计划里的 `Targets` 与执行账本 `Lots`，按策略、品种和 SID 对齐。目标、实际和差值用有符号步数表示，JSON 用字符串保留整数精度。账本不可读或缺少对应计划数据时，相关字段为空。`pair_states` 按策略报告固定配对、滚动配对和篮子的成员与模型方向。菜单查询可用 `include_pairs=0` 跳过配对读取。`hub` 标记表示该机器人使用 Hub，页面说明私有交易所数据需从 Hub 账户所有者获取。
 
 ### 2.4 rpc（约 12 个文件）
 
@@ -244,10 +244,11 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 #### 仪表盘状态与刷新
 
-- 总览四项健康信号链接到 `/dash/log?topic=process|market|connection|reconciliation`。日志主题对已加载的文本按关键词筛选，保留实时刷新与向前翻页。连接与对账主题页有执行面板入口。
+- 总览的进程、行情、执行连通与对账信号链接到 `/dash/log?topic=process|market|connection|reconciliation`，策略信号跳到同页的任务进度表。日志主题对已加载的文本按关键词筛选，保留实时刷新与向前翻页。连接与对账主题页有执行面板入口。
 - 流水和交易历史工具先查询账户鉴权的 `GET /api/bot/private_exchange_data`。Hub 账户显示由 Hub 所有者查询的说明。旧节点缺少该路由时使用执行状态探测，模拟运行显示独立说明。
 
-- `GET /api/bot/exec_status` 返回进程、行情、执行连通、对账的四个独立信号（`normal`、`stalled`、`error`、`unknown` 及 Unix 毫秒时间），以及 execution 模式、账本权益与可用额、虚拟持仓、在途单、恢复阶段和可用的 sender PID。Hub 的 PID 来自宿主。行情由最近一次非预热收数判定，阈值为 15 秒和各品种最近观测周期的最小值的两倍，两者取较大者。心跳和已登记品种的最新周期通过原子变量记录。总览展示四个信号，`/dash/exec` 另展示账本明细、最近成功对账时间（`last_reconciliation`）、最近一次亏损熔断（`last_loss_stop`）和 Hub 凭据说明。缺少证据时新增字段为 `null`。旧 Hub 或仅绑定余额读取器的机器人提供原有可读数据。
+- `GET /api/bot/exec_status` 返回进程、行情、执行连通、对账、策略五项信号（`normal`、`stalled`、`error`、`unknown` 及 Unix 毫秒时间），以及执行账本明细、恢复阶段、最近成功对账（`last_reconciliation`）、最近一次亏损熔断（`last_loss_stop`）和可用的 sender PID。行情由最近一次非预热收数判定，阈值为 15 秒和最短观测周期的两倍，两者取较大者。旧 Hub 保留可读取的账本与恢复信息。`/dash/exec` 使用 `factor_targets=1` 同时查询因子目标。
+- `strategy_jobs` 按品种、周期与策略列出最近处理的 K 线收盘时间 `last_bar_ms` 及预计下一根收盘时间 `expected_bar_ms`。连续交易市场根据已观测到的收盘加一周期计算预计值。下一根收盘逾期达到 `max(15 秒, 一周期)` 才标记停滞，追上最近已结束的 K 线后恢复。无观测、非连续交易日历和非 K 线任务保留未知。总览在任一任务停滞时显示停滞，有任务且全部正常时显示正常，其余情况显示未知。
 - `GET /api/bot/risk_summary` 返回标记价可用时的仓位名义金额与总敞口、账本可推导的保证金占用、距运行时峰值的回撤，以及账户入场状态。内嵌模式可从熔断采样记录读取 UTC 当日峰值和暂停截止时间。缺少依据的字段返回 `null`，页面以空值或未知状态呈现。
 - `GET /api/bot/ws?topics=orders,balance,jobs,logs,execution` 使用同一 JWT 和账户鉴权。浏览器在子协议列表提供 `banbot.events.v1`、`bearer.<JWT>` 和 `account.<无填充 base64url UTF-8 账户>`。响应仅协商固定协议。每次连接首包带 `snapshot: true`，客户端重取订阅主题的 HTTP 快照。后续订单和余额变动消息携带连接内递增的 `seq`，订单通知的 `change` 含字符串 `order_id` 和 `order_kind`（`strat.OdChg*`）。客户端跳过重复及旧序号，遇到跳号刷新快照。断线时自动重连并每 5 秒轮询。
 - 订单与执行主题每 2 秒发送无序号的兜底刷新提示，余额和任务每 6 秒发送，日志文件元数据变化时发送日志提示。订单页在当前筛选和分页游标上更新机器人订单，任务通知更新手动入场任务列表。总览以即时订单通知更新统计，以余额通知更新余额与统计，周期统计保留 6 秒刷新频率。交易所订单和仓位按页面操作查询。策略任务页刷新任务及操作权限时保留编辑草稿。日志页拉取最新尾部并在重叠时合并历史。
