@@ -197,6 +197,34 @@ Grant execution permissions to the script:
 chmod +x /ban/check_bot.sh
 ```
 
+### Scheduled inspections
+
+`banbot inspect` runs separately and reads market, strategy, reconciliation, circuit breaker, order, audit and log status for configured bot accounts. Create a dedicated dashboard user with access to the monitored account. Enable `api_server.enforce_legacy_write_roles: true` on the robot and restrict the user's account role and MCP access to `read`. Inject the user's JWT through an environment variable and rotate it before expiry. Use the browser-accessible HTTPS origin for a remote node or a literal loopback IP for local HTTP.
+
+```yaml
+# inspect.yml
+interval: 1m
+timeout: 10s
+repeat_after: 30m
+order_age: 10m
+disk_min_free_percent: 10
+nodes:
+  - id: local-paper
+    origin: http://127.0.0.1:8001
+    account: paper
+    token_env: PAPER_INSPECT_JWT
+    results_dir: /var/lib/banbot/inspect
+    disk_path: /var/lib/banbot
+    # silence_until: 2026-12-05T13:00:00Z
+    # series: [{sid: 123, timeframe: 1m, bars: 20, lag: 1m}]
+```
+
+Create a dedicated results directory that the inspector can write and the robot can read. Snapshot files are created with mode `0600`. Set `BANBOT_INSPECT_RESULTS_DIR=/var/lib/banbot/inspect` on the robot and open **Inspection** in the dashboard. For remote inspection, mount each node's results directory into its corresponding robot service. Start with `banbot inspect --config inspect.yml --once` to publish one batch, then omit `--once` to run on a schedule.
+
+Set the optional `disk_path` for a same-host filesystem on Linux or macOS. An optional `series` check uses the symbol SID for a continuously traded K-line series. It checks 20 bars by default and allows one bar period of lag for storage visibility. Order age uses the intent's market observation time, so long-lived working orders may also be flagged. Checks with insufficient evidence appear separately.
+
+To send alerts from the scheduled process, pass `--services-config inspect-services.yml`. The file accepts the existing `rpc_channels` and `mail` settings for WeWork and email. Scope recipients with each channel's `accounts` filter and inject secrets with `${ENV_VAR}`. Alerts include the source node, account, snapshot time and a link that resolves against the browser's registered robot accounts. The optional `--summary-model` uses `llm_models` from that file. It requires `agent_share_trading_data: true` on the selected model and sends only rule codes and counts.
+
 ## Factor and cross-sectional engine
 
 Factor/mixed live strategies also default to Hub. They do not require a factory named `verified-session`; that name is a custom production embedding example. Missing real execution, normalized metadata, data visibility/funding or reconciliation evidence fails startup. Provider registration and YAML validation do not establish real-venue acceptance.

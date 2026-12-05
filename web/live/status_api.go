@@ -45,6 +45,7 @@ type dashboardOrder struct {
 	Steps      int64                    `json:"steps"`
 	Filled     int64                    `json:"filled"`
 	Uncertain  bool                     `json:"uncertain"`
+	ObservedAt int64                    `json:"observed_at_ms,omitempty"`
 }
 
 type dashboardLot struct {
@@ -314,7 +315,7 @@ func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarke
 		uncertain := order.State == execution.OrderSending || order.State == execution.OrderUnknown || order.State == execution.OrderCancelPending
 		result.Orders = append(result.Orders, dashboardOrder{
 			order.Intent.ID, order.Intent.Instrument.ID, order.Intent.Side, order.State,
-			order.Intent.Steps, order.FilledSteps, uncertain,
+			order.Intent.Steps, order.FilledSteps, uncertain, order.Intent.Observation.AtMS,
 		})
 	}
 	if snapshot.RiskFrozen {

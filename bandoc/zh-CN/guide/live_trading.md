@@ -196,6 +196,34 @@ crontab -e
 chmod +x /ban/check_bot.sh
 ```
 
+### 定时巡检
+
+`banbot inspect` 从独立进程读取指定节点和账户的行情、策略、对账、熔断、订单、审计和日志状态。为每个目标使用专用仪表盘用户，仅授权待巡检账户，并在节点配置 `api_server.enforce_legacy_write_roles: true`，将该用户的账户角色和 MCP 权限限制为 `read`。通过环境变量传入该用户的 JWT，在过期前轮换。远程节点填写可从浏览器访问的 HTTPS origin，本机 HTTP 使用字面回环地址。
+
+```yaml
+# inspect.yml
+interval: 1m
+timeout: 10s
+repeat_after: 30m
+order_age: 10m
+disk_min_free_percent: 10
+nodes:
+  - id: local-paper
+    origin: http://127.0.0.1:8001
+    account: paper
+    token_env: PAPER_INSPECT_JWT
+    results_dir: /var/lib/banbot/inspect
+    disk_path: /var/lib/banbot
+    # silence_until: 2026-12-05T13:00:00Z
+    # series: [{sid: 123, timeframe: 1m, bars: 20, lag: 1m}]
+```
+
+预先创建专用结果目录，允许巡检进程写入和同一节点的实盘服务读取（快照文件权限为 `0600`）。给该节点的实盘服务设置 `BANBOT_INSPECT_RESULTS_DIR=/var/lib/banbot/inspect` 后，在仪表盘打开「巡检结果」。远程巡检时需将每个节点的结果目录分别挂载给对应实盘服务。通过 `banbot inspect --config inspect.yml --once` 可先生成一批快照，去掉 `--once` 后持续巡检。
+
+`disk_path` 为可选同机目录，支持 Linux 和 macOS。`series` 为可选的连续交易 K 线检查，以 SID 指定品种，`bars` 默认为 20，`lag` 默认为一个周期，为写入可见性留出宽限。订单年龄从订单意图的行情观测时间估算，长时间挂单也可能触发告警。证据不足的检查会单独显示。
+
+需要发送告警时，为常驻模式传入 `--services-config inspect-services.yml`。该文件使用现有的 `rpc_channels` 和 `mail` 格式，支持企业微信和邮件。可用渠道的 `accounts` 限定收件范围，凭据可用 `${ENV_VAR}` 注入。告警携带来源节点、账户、快照时间和回跳链接。回跳时浏览器须已登记相同 origin 和账户。可选的 `--summary-model` 使用该文件的 `llm_models`，要求选中模型显式设置 `agent_share_trading_data: true`，只发送规则代码和计数。
+
 ## 多因子与截面引擎
 
 因子/混合实时策略也默认使用 Hub，不要求另行注册名为 `verified-session` 的工厂；该名称只是自定义生产嵌入示例。缺真实执行、标准元数据、数据可见性/资金费和对账证据时明确拒绝启动。不要把 provider 注册或 YAML 校验当作真实交易所验收。

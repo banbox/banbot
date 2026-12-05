@@ -3,7 +3,7 @@
   import Icon from '$lib/Icon.svelte';
   import {ctx, save, acc, loadAccounts, activeAcc} from '$lib/dash/store';
   import type { BotAccount, BotTicket } from '$lib/dash/types';
-  import * as m from '$lib/paraglide/messages.js';
+  import * as m from '../../lib/paraglide/messages.js';
   import { alerts } from '$lib/stores/alerts';
   import AddBot from '$lib/dash/AddBot.svelte';
   import Modal from '$lib/kline/Modal.svelte';
@@ -70,6 +70,7 @@
     { path: localizeHref('/dash/kline'), icon: 'chart-bar', text: m.kline() },
     { path: localizeHref('/dash/series'), icon: 'chart-bar', text: m.data() },
     { path: localizeHref('/dash/perf'), icon: 'calender', text: m.perf() },
+    { path: localizeHref('/dash/inspect'), icon: 'document-text', text: m.inspect_title() },
     { path: localizeHref('/dash/audit'), icon: 'document-text', text: m.live_audit() },
     { path: localizeHref('/dash/approvals'), icon: 'clock', text: m.approvals_title(), pending: pendingApprovals },
     { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() },
@@ -158,20 +159,19 @@
 	<div class="min-w-0 flex-1 flex flex-col bg-base-100">
     {#if !$site.isInIframe}
     <header class="navbar bg-base-100 shadow-sm h-12 px-3 border-b border-base-200">
-      <div class="navbar-start max-sm:w-auto max-sm:shrink-0">
+      <div class="navbar-start max-md:w-auto">
         <button class="btn btn-ghost btn-sm btn-circle hover:bg-base-200 transition-colors"
           aria-label={m.menu()} aria-expanded={!collapsed} onclick={toggleCollapse}>
           <Icon name={collapsed ? 'double-right' : 'double-left'} class="w-4 h-4" />
         </button>
       </div>
       
-      <div class="navbar-center max-sm:min-w-0 max-sm:flex-1">
+      <div class="navbar-center min-w-0 max-md:flex-1">
         <ul class="menu w-full menu-horizontal px-1">
-          <li class="max-sm:min-w-0 max-sm:w-full">
-            <details class="dropdown max-sm:min-w-0 max-sm:block">
-              <summary class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-sm:max-w-full">
-                <span class="min-w-0 truncate">{$acc.name+'/'+$acc.account}</span>
-              </summary>
+          <li class="min-w-0">
+            <details class="dropdown min-w-0">
+              <summary class="btn btn-ghost btn-sm min-w-0 max-w-full normal-case text-sm hover:bg-base-200"
+                title={$acc.name+'/'+$acc.account}><span class="truncate">{$acc.name+'/'+$acc.account}</span></summary>
               <ul class="p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-48 border border-base-200">
                 {#each $ctx.accounts as acc}
                   <li>
@@ -191,7 +191,7 @@
         </ul>
       </div>
       
-      <div class="navbar-end gap-1.5 max-sm:w-auto max-sm:shrink-0">
+      <div class="navbar-end gap-1.5 max-md:w-auto max-md:shrink-0 max-md:gap-0">
         <details class="dropdown dropdown-end">
           <summary class="btn btn-ghost btn-sm btn-circle hover:bg-base-200" aria-label={m.theme()} title={m.theme()}>
             <Icon name="theme" class="w-4 h-4" />
@@ -204,8 +204,16 @@
             {/each}
           </ul>
         </details>
-        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-sm:hidden">{m.bot_list()}</a>
-        <button class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-sm:hidden" onclick={() => showAddBot = true}>{m.add_bot()}</button>
+        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-md:btn-circle"
+          aria-label={m.bot_list()} title={m.bot_list()}>
+          <span class="md:hidden"><Icon name="number-list" class="size-4" /></span>
+          <span class="hidden md:inline">{m.bot_list()}</span>
+        </a>
+        <button class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-md:btn-circle" onclick={() => showAddBot = true}
+          aria-label={m.add_bot()} title={m.add_bot()}>
+          <span class="md:hidden"><Icon name="plus" class="size-4" /></span>
+          <span class="hidden md:inline">{m.add_bot()}</span>
+        </button>
         <button type="button" class="btn btn-ghost btn-sm btn-circle" title={m.agent_title()} aria-label={m.agent_title()}
           aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
           disabled={!$acc.token} onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-4"/></button>

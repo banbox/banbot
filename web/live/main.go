@@ -192,6 +192,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	dashboard := registerDashboardMarket(app, deps)
 	handlers.regAuthenticatedBotAPI(app, auth)
 	handlers.regApiPub(app.Group("/api"))
+	handlers.regInspectAPI(app, auth)
 	handlers.regMCP(app, auth, cfg.MCP, dashboard)
 	if cfg.MCP.GatewayRead != nil {
 		if err := registerGatewayReadAPI(app, deps, *cfg.MCP.GatewayRead, dashboard); err != nil {

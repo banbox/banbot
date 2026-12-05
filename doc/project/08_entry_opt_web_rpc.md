@@ -302,6 +302,15 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 6. `GET /api/bot/ops` 提供账户写权限、入场暂停截止时间和任务参数定义。四个 POST 路由 `force_enter`、`set_job_params`、`set_job_enabled`、`set_entry_pause` 要求账户角色为 `admin`，经 `RemoteCommandService` 校验、限频和审计。HTTP 调用可传 `Idempotency-Key` 或 JSON `idempotency_key`。手动开仓确认展示账户、任务、方向及金额。
 7. `GET /api/bot/remote_audit` 和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action` 筛选，默认最近 100 条，最多 200 条。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。
 
+#### 只读定时巡检
+
+- `banbot inspect --config <文件>` 从独立进程按配置轮询固定节点及账户。它使用现有 JWT 和 `X-Account` 调用 `exec_status`、`remote_audit`、`log` 及可选的 `kline/series` GET。节点清单即白名单，HTTP 限字面回环 IP，远程使用 HTTPS，HTTP 客户端禁用代理和重定向。每目标使用独立环境变量提供 JWT，批次串行执行并为每目标设置请求总超时。
+- 行情、策略、对账、熔断由执行快照判定。策略规则使用 `last_bar_ms`、`expected_bar_ms` 与节点的停滞状态。执行快照的非终态订单附带可用时的 `observed_at_ms`（原订单意图的行情观测时间），巡检以它近似订单年龄。审计的 `dropped` 是节点进程累计计数，日志探针读取最多 4 KiB，仅用读取结果判断日志文件是否存在。
+- 时序探针针对显式配置的连续交易 K 线 SID、周期和回看根数，在可见性宽限之后检查已收盘的 UTC 时间槽，仅查询存量数据。磁盘探针仅支持同机字面回环节点显式配置的文件系统，在 Linux 和 macOS 读取普通用户可用空间比例。缺少字段、读取失败和无法判定的信号列为证据不足。
+- 进程将每个账户的最新结果原子写到该节点的 `results_dir` 下，文件名为账户字符串的 SHA-256 十六进制值加 `.json`。启用 `BANBOT_INSPECT_RESULTS_DIR` 的实盘服务用 `GET /api/inspect_result?account=...` 返回同账户报告，复用 JWT、账号角色与机器人账户校验。仪表盘 `/dash/inspect` 在当前节点显示最新报告；告警链接按来源 origin 和账户匹配浏览器已登记的节点。远程部署可用该节点可见的专用挂载目录共享快照。服务端结果接口只读。
+- 常驻模式可通过 `--services-config` 配置 RPC 企业微信或邮件会话。告警含节点、账户、UTC 快照时间、规则和回跳链接；以节点、账户和规则去重，持续问题每 `repeat_after` 可重发，`silence_until` 前暂停该目标的投递。去重状态在进程内，重启后重新计时。`--once` 只执行一批巡检并发布快照。
+- 可选 `--summary-model` 需要所选模型的 `agent_share_trading_data: true`。模型只接收规则代码和计数，摘要作为文本显示，模型输出不参与规则或通知。摘要默认关闭，巡检不启动交易运行时。
+
 #### 仪表盘重启配置
 
 - `GET /api/bot/config_edit` 读取 `display_timezone` 和 `show_lang_code` 的运行值。具有当前账户 `admin` 角色且账户可交易时，接口另返回已保存的覆盖值和文件名。配置文件浏览仍通过原有脱敏接口 `GET /api/bot/config`。
