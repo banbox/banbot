@@ -36,9 +36,10 @@ const (
 
 type botFixture struct {
 	*httptest.Server
-	calls atomic.Int64
-	stall atomic.Bool
-	ready chan struct{}
+	calls  atomic.Int64
+	probes atomic.Int64
+	stall  atomic.Bool
+	ready  chan struct{}
 }
 
 func startBot(t *testing.T, account, env, secret string) *botFixture {
@@ -57,7 +58,11 @@ func startBot(t *testing.T, account, env, secret string) *botFixture {
 	bot := &botFixture{ready: make(chan struct{}, 1)}
 	bot.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == gateway.NodeReadPath {
-			bot.calls.Add(1)
+			if r.Header.Get(gateway.AuthorizeOnlyHeader) == "1" {
+				bot.probes.Add(1)
+			} else {
+				bot.calls.Add(1)
+			}
 			if bot.stall.Load() {
 				_, _ = io.Copy(io.Discard, r.Body)
 				bot.ready <- struct{}{}
@@ -169,6 +174,7 @@ type readResult struct {
 		Account   string          `json:"account"`
 		Cached    bool            `json:"cached"`
 		UpdatedAt time.Time       `json:"updated_at"`
+		DataAt    *time.Time      `json:"data_at"`
 		Source    json.RawMessage `json:"source"`
 		Data      json.RawMessage `json:"data"`
 	} `json:"data"`
@@ -239,7 +245,9 @@ func TestTwoNodeGatewaySmoke(t *testing.T) {
 	first := call(t, session, "list_strat_jobs", e, "").Data
 	second := call(t, session, "list_strat_jobs", e, "").Data
 	if first.Node != "east" || first.Account != "paper" || first.UpdatedAt.IsZero() || len(first.Source) == 0 || first.Cached ||
-		!second.Cached || !first.UpdatedAt.Equal(second.UpdatedAt) || east.calls.Load() != 1 {
+		!second.Cached || !first.UpdatedAt.Equal(second.UpdatedAt) || east.calls.Load() != 1 || east.probes.Load() != 1 ||
+		first.DataAt == nil || first.DataAt.IsZero() || first.DataAt.After(first.UpdatedAt) ||
+		second.DataAt == nil || !first.DataAt.Equal(*second.DataAt) {
 		t.Fatalf("unexpected cache or provenance: %+v and %+v", first, second)
 	}
 	if result := call(t, session, "list_strat_jobs", w, "").Data; result.Node != "west" || result.Account != "hedge" || result.Cached {
@@ -384,6 +392,11 @@ func TestGatewayFixedTargetsAndPagination(t *testing.T) {
 		}
 		if req.Name != "list_orders" {
 			http.Redirect(w, r, sink.URL, http.StatusTemporaryRedirect)
+			return
+		}
+		if r.Header.Get(gateway.AuthorizeOnlyHeader) == "1" {
+			w.Header().Set(gateway.AuthorizeOnlyHeader, "1")
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		seq := requests.Add(1)
