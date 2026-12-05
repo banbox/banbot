@@ -13,6 +13,7 @@
   let mounted = false;
   let canWrite = $state(false);
   let running = $state<ConfigValues>();
+  let provenance = $state<Partial<Record<keyof ConfigValues, { running_source: string; restart_state: string }>>>({});
   let base = $state<ConfigValues>({ ...empty });
   let draft = $state<ConfigValues>({ ...empty });
   let overlay = $state('');
@@ -35,6 +36,7 @@
       return;
     }
     running = response.running;
+    provenance = response.provenance ?? {};
     canWrite = response.can_write === true;
     overlay = response.overlay ?? '';
     saved = Object.keys(response.saved ?? {}).length > 0;
@@ -92,6 +94,23 @@
     void load();
     return () => { mounted = false; };
   });
+
+  function runningSource(field: keyof ConfigValues) {
+    switch (provenance[field]?.running_source) {
+      case 'runtime_override': return m.u6_settings_runtime_override();
+      case 'default': return m.u6_settings_default();
+      default: return m.u6_settings_runtime();
+    }
+  }
+
+  function restartState(field: keyof ConfigValues) {
+    switch (provenance[field]?.restart_state) {
+      case 'unsaved': return m.u6_settings_override_unsaved();
+      case 'matches_running': return m.u6_settings_override_matches();
+      case 'differs_from_running': return m.u6_settings_override_differs({ value: base[field] });
+      default: return '';
+    }
+  }
 </script>
 
 {#if running || error}
@@ -104,8 +123,11 @@
             <span class="label">{m.live_config_display_timezone()}</span>
             <input class="input input-sm w-full" name="display_timezone" required maxlength="128"
               placeholder="Asia/Shanghai" bind:value={draft.display_timezone} disabled={!canWrite || busy || !!preview} />
-            {#if draft.display_timezone !== running.display_timezone}
-              <span class="text-xs text-base-content/70">{m.live_config_running({ value: running.display_timezone })}</span>
+            <span class="text-xs text-base-content/70">
+              {m.live_config_running({ value: running.display_timezone })} · {runningSource('display_timezone')}
+            </span>
+            {#if restartState('display_timezone')}
+              <span class="text-xs text-base-content/70">{restartState('display_timezone')}</span>
             {/if}
           </label>
           <label class="fieldset min-w-0">
@@ -115,8 +137,11 @@
               <option value="zh-CN">简体中文</option>
               <option value="en-US">English</option>
             </select>
-            {#if draft.show_lang_code !== running.show_lang_code}
-              <span class="text-xs text-base-content/70">{m.live_config_running({ value: running.show_lang_code })}</span>
+            <span class="text-xs text-base-content/70">
+              {m.live_config_running({ value: running.show_lang_code })} · {runningSource('show_lang_code')}
+            </span>
+            {#if restartState('show_lang_code')}
+              <span class="text-xs text-base-content/70">{restartState('show_lang_code')}</span>
             {/if}
           </label>
         </div>

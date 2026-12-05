@@ -88,6 +88,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regOpsAPI(api)
 	h.regAgentAPI(api)
 	h.regConfigEditAPI(api)
+	h.regSettingsDiagnosticsAPI(api)
 }
 
 func (h *apiHandlers) runtime() bool { return h != nil && h.deps != nil }

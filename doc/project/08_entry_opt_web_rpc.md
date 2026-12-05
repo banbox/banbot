@@ -284,7 +284,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 #### 仪表盘重启配置
 
-- `GET /api/bot/config_edit` 读取 `display_timezone` 和 `show_lang_code` 的运行值。具有当前账户 `admin` 角色且账户可交易时，接口另返回已保存的覆盖值和文件名。配置文件浏览仍通过原有脱敏接口 `GET /api/bot/config`。
+- `GET /api/bot/config_edit` 读取 `display_timezone` 和 `show_lang_code` 的运行值。具有当前账户 `admin` 角色且账户可交易时，接口另返回已保存的覆盖值和文件名。逐字段的 `provenance` 区分默认通知语言、可识别的运行时区覆盖和缺少来源信息的启动值，并标明保存值缺失、匹配、有差异或不可读取。运行快照不保留配置文件的逐字段来源。设置页只展示白名单字段。
 - 管理员提交 `POST /api/bot/config_edit_preview`，请求体为 `{"changes":{"display_timezone":"Asia/Shanghai"}}`。服务端只接受 IANA 时区（含 `UTC`、`Local`）和 `zh-CN`、`en-US` 两种通知语言，返回字段差异及绑定用户、账户和文件版本的 10 分钟预览 ID。
 - `POST /api/bot/config_edit_apply` 接受 `preview_id` 与 `idempotency_key`，后者也可通过 `Idempotency-Key` 头发送。服务端使用共享原子配置写入边界，将白名单值和审计记录一并写入数据目录下按机器人与账户区分的 `ui-config-*.yml`。文件中的 `# config_edit` 注释记录操作者、账户、时间、字段及幂等键哈希。重复确认返回已提交结果，过期或基线变化返回冲突。
 - 配置在操作员以页面展示的 `-config @ui-config-….yml` 作为最后一层配置重启机器人后生效。CLI `-tz` 优先于 YAML 展示时区。运行中的快照、启动源文件和浏览器时区偏好各自保留。
@@ -303,6 +303,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 3. Telegram 有两种模式：仪表盘模式（`initDashBot`，`telegram.go:215`，通过 banconn 中转 `telegram_cmd`）与自建 bot 模式（`initCustomTgBot`，`:389`）。
 4. 异常日志：`ExcNotify`（`exc_notify.go`）作为 zap core 挂接，按 key 聚合后延迟发送（`sendExcAfter`）。
 5. Telegram 和异常通知的时间使用通知会话的展示时区。回测文字报告和订单导出使用运行时展示时区，供资产合并读取的无偏移图表标签按 UTC 编码。
+6. `GET /api/bot/settings_notifications` 校验登录和账户权限，返回当前账户可见的通知渠道类型、作用范围及配置启用状态。响应只投影这三项，禁止缓存。设置页标明测试投递不可用。RPC 通知会话的异步发送入口没有按渠道的测试命令或投递回执。
 
 ### 4.9 前端静态资源
 `ServeStaticAt`（`web/ui/run.go:29`）：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion` 不一致时，调用 `downNewUI`（:58）下载 `releases/download/{UIVersion}/dist.zip`（简体中文环境优先 Gitee），解压到 `uidist`。
@@ -471,4 +472,4 @@ stdio 下，带任务 ID 的成功响应包含 `notice`，提示宿主进程退�
   - Hub 机器人不持有账户凭据，`/orders?source=exchange|position`、`/incomes`、`/start_down_trade`、`/get_down_trade` 拒绝；内嵌 provider 路径仍可用。
   - `live.RegisterBotAPI` 把上述路由挂到任意 fiber 路由上（无鉴权），供嵌入与测试；机器人使用带鉴权的 `StartApiWithRuntimeDeps`。
 - Hub 时序订单的 facade ID 为 52 位随机正整数，保证在按 float64 读取数字的 JSON 消费方（浏览器）中精确。
-- 仪表盘配置页的账户入场开关即时生效。启动配置快照提供脱敏只读视图，两个白名单字段可单独保存为重启覆盖。任务参数热更依赖策略的明确确认，重启后按启动配置初始化。
+- 仪表盘配置页的账户入场开关即时生效，控件旁展示操作回执。两个白名单字段可单独保存为重启覆盖。任务参数热更依赖策略的明确确认，重启后按启动配置初始化。
