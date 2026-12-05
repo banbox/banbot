@@ -34,6 +34,7 @@ exchange:
   name: demo
 database:
   url: postgresql://user:private-database@localhost/db
+spider_addr: 127.0.0.1:19223
 stake_currency: [USDT]
 wallet_amounts: {USDT: 1000}
 pairs: ["BTC/USDT:USDT"]
@@ -58,9 +59,19 @@ run_policy:
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
 	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
+	workspace, research := base.Config(), base.Config()
+	research.Root.SpiderAddr = "127.0.0.1:19224"
+	fields, err := managedDeployConfig(base, workspace, research, &deployDraft{
+		created: time.Now(),
+		request: deployRequest{Account: "paper", Port: 18081},
+	})
+	if err != nil || fields["spider_addr"] != "127.0.0.1:19223" {
+		t.Fatalf("deployment must use the workspace feed: %v (%v)", fields["spider_addr"], err)
+	}
 	s := newDevServer(DevDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.RunSpec, account string) []DeployCheck {
 		u := spec.Config()
-		if u.Root.Env != "dry_run" || account != "paper" || len(u.Root.Accounts) != 1 || u.Root.Accounts["paper"] == nil ||
+		if u.Root.Env != "dry_run" || u.Root.SpiderAddr != "127.0.0.1:19223" ||
+			account != "paper" || len(u.Root.Accounts) != 1 || u.Root.Accounts["paper"] == nil ||
 			u.RunPolicy[0].Account != "paper" || u.RunPolicy[0].Params["period"] != 7 ||
 			u.Root.Accounts["paper"].APIServer.Role != "read" || u.Root.Accounts["paper"].APIServer.PasswordHash != string(hash) {
 			t.Errorf("launch spec was not isolated to paper")

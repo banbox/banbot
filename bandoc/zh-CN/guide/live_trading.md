@@ -92,7 +92,7 @@ nohup /ban/bot trade --datadir /ban/data --config /ban/live.yml > /ban/data/trad
 
 用包含策略的二进制启动开发 Web，绑定 `127.0.0.1` 并设置 `--password`。以用户 `banbot` 登录，打开开发端的交易页。选择已编译的时序策略、完成的回测或成功的优化试验，再选择专用模拟账户和空闲的仪表盘端口。研究结果的配置和参数由当前运行的二进制执行。
 
-模拟账户须在当前工作区配置，且在同机 Hub 上以 `dry_run` 环境注册就绪。配置中填写 Hub socket 和模拟账户的执行声明，仅给该账户配置仪表盘登录用的 `api_server.pwd_hash`，省略交易所凭据。对于含 `$` 的 bcrypt 哈希，可让 YAML 引用环境变量，例如 `pwd_hash: "${PAPER_DASH_HASH}"`。
+模拟账户须在当前工作区配置，且在同机 Hub 上以 `dry_run` 环境注册就绪。配置中填写 Hub socket 和模拟账户的执行声明，仅给该账户配置仪表盘登录用的 `api_server.pwd_hash`，省略交易所凭据。受管机器人使用工作区的行情服务地址 `spider_addr`。对于含 `$` 的 bcrypt 哈希，可让 YAML 引用环境变量，例如 `pwd_hash: "${PAPER_DASH_HASH}"`。
 
 预检通过后启动机器人，保留运行 ID 以便回查。仪表盘就绪后使用模拟账户名和对应密码登录。运行页显示诊断日志和停机阶段，点击停止会请求机器人优雅退出。支持在同一工作区恢复查看历史运行。
 

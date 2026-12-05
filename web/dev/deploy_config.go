@@ -300,7 +300,7 @@ func managedDeployConfig(spec *config.RunSpec, base, source *config.UnifiedConfi
 		return nil, err
 	}
 	fields := make(map[string]any)
-	for _, key := range strings.Fields("database leverage limit_vol_secs stop_enter_bars concur_num order_type prefire stake_amount stake_pct max_stake_amt open_vol_rate max_open_orders max_simul_open wallet_amounts draw_balance_over stake_currency fatal_stop fatal_stop_hours show_lang_code display_timezone") {
+	for _, key := range strings.Fields("database spider_addr leverage limit_vol_secs stop_enter_bars concur_num order_type prefire stake_amount stake_pct max_stake_amt open_vol_rate max_open_orders max_simul_open wallet_amounts draw_balance_over stake_currency fatal_stop fatal_stop_hours show_lang_code display_timezone") {
 		if value, ok := workspace[key]; ok {
 			fields[key] = value
 		}
