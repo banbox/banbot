@@ -44,6 +44,7 @@ export type Request = {
   review_period: string;
   run_period: string;
   parameters: Record<string, Parameter>;
+  source_task_id?: number;
   paths?: string[];
   configs?: Record<string, string>;
 };

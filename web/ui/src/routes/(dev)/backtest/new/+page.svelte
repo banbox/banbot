@@ -6,6 +6,7 @@
   import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import { getApi, postApi } from '$lib/netio';
   import {alerts} from "$lib/stores/alerts"
   import AllConfig from '$lib/dev/AllConfig.svelte';
@@ -14,7 +15,7 @@
   import { site } from '$lib/stores/site';
   import {clickCompile} from "$lib/dev/common";
   import { backtestSnapshot, rerunBacktest, submitGrid } from '$lib/backtest/api';
-  import { dataSearch, dataSelection, type DataSelection } from '$lib/backtest/research';
+  import { dataSearch, dataSelection, researchEvidence, type DataSelection, type ResearchDraftSource } from '$lib/backtest/research';
   import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStr } from '$lib/dateutil';
   import FactorParameters from '$lib/backtest/FactorParameters.svelte';
@@ -63,6 +64,8 @@
   let useGrid = $state(false);
   let gridText = $state('');
   let draftNotice = $state('');
+  let draftSource = $state<ResearchDraftSource>();
+  const draftDate = (ms: number) => fmtDateStr(ms, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone);
   const changes = $derived.by(() => {
     if (!sourceConfig || configText === sourceConfig) return null;
     const before = sourceConfig.split('\n');
@@ -105,6 +108,7 @@
     if (sourceID || (optimization && trial)) {
       sourceConfig = rsp.data.config;
       sourceSeparate = rsp.data.separate === true;
+      draftSource = rsp.data.source;
       if (rsp.data.legacy) draftNotice = m.research_trial_legacy();
       separateStrat = sourceSeparate;
       tabs = { 'config.yml': sourceConfig };
@@ -123,6 +127,7 @@
       if (draft.code === 200) {
         activeTab = 'config.yml';
         tabs = { [activeTab]: draft.data.config };
+        draftSource = draft.data.source;
         draftNotice = m.research_data_draft();
       } else {
         alerts.error(draft.msg || m.bt_request_failed());
@@ -408,6 +413,20 @@ click={clickDuplicate} center={true} width={600}>
             {/if}
             <p class="text-sm opacity-70 mt-3">{m.catalog_factor_hint()}</p>
             {#if draftNotice}<p class="mt-2 text-sm" role="status">{draftNotice}</p>{/if}
+            {#if draftSource}
+              <dl class="mt-2 space-y-1 text-sm">
+                {#if draftSource.task_id}
+                  <div><dt class="inline"><a class="link" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${draftSource.task_id}`)}>{m.research_source_task({ id: String(draftSource.task_id) })}</a></dt>
+                    <dd class="inline font-mono text-xs">{draftSource.trial_id}</dd></div>
+                {/if}
+                <div><dt class="inline">{m.time_range()}</dt>
+                  <dd class="inline">{draftDate(draftSource.start_ms)} → {draftDate(draftSource.end_ms)}</dd>
+                </div>
+                <div><dt class="inline">{m.bt_data_source()}</dt>
+                  <dd class="inline break-all">{[researchEvidence(draftSource.data_source), draftSource.pair, draftSource.timeframe].filter(Boolean).join(' · ') || '—'}</dd>
+                </div>
+              </dl>
+            {/if}
             <section class="mt-4 rounded-lg bg-base-200 p-4" aria-label={m.preflight_static()}>
               <div class="flex items-center justify-between gap-3">
                 <h3 class="font-semibold">{m.preflight_static()}</h3>

@@ -81,6 +81,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regBtExtAPI(api)
 	s.regOptimizeAPI(api)
 	s.regAgentAPI(api)
+	s.regTaskCenterAPI(api)
 	api.Get("/download_task", s.getDownloadTask)
 }
 
@@ -574,7 +575,11 @@ func (s *DevServer) handleBuild(c *fiber.Ctx) error {
 	}
 	result, err := s.buildStrategy(c.UserContext(), args)
 	if failure, ok := err.(*editorError); ok {
-		return c.Status(failure.status).JSON(fiber.Map{"msg": failure.message})
+		body := fiber.Map{"msg": failure.message}
+		if id, ok := result["task_id"]; ok {
+			body["data"] = fiber.Map{"task_id": id}
+		}
+		return c.Status(failure.status).JSON(body)
 	}
 	if err != nil {
 		return err

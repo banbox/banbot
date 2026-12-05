@@ -113,6 +113,9 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 		}
 	}
 	for curSince < endMS {
+		if err := ctx.Err(); err != nil {
+			return errs.New(errs.CodeRunTime, err)
+		}
 		leftNum := (endMS - curSince) / tfMSecs
 		if leftNum <= 0 {
 			break
@@ -127,6 +130,9 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 		data, err := exchange.FetchOHLCV(pair, timeFrame, curSince, curSize, params)
 		if err != nil {
 			return contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, curSize, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return errs.New(errs.CodeRunTime, err)
 		}
 		retSize := len(data)
 		log.Debug("fetch kline", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Int("curSize", curSize), zap.Int64("since", curSince),
@@ -271,6 +277,13 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	if err := validateKlineRuntimeOptions(options); err != nil {
 		return 0, err
 	}
+	taskCtx := options.DownloadContext
+	if taskCtx == nil {
+		taskCtx = context.Background()
+	}
+	if err := taskCtx.Err(); err != nil {
+		return 0, errs.New(errs.CodeRunTime, err)
+	}
 	startMS, endMS = validKlineDownloadRange(exs, startMS, endMS)
 	if startMS >= endMS || exs.Combined || options.NetDisable {
 		if pBar != nil {
@@ -296,7 +309,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 				sess = options.Storage.NewQueries(options.Storage.Pool())
 			} else {
 				var conn *pgxpool.Conn
-				sess, conn, err = options.Storage.Conn(nil)
+				sess, conn, err = options.Storage.Conn(taskCtx)
 				if err != nil {
 					if pBar != nil {
 						pBar.Add(core.StepTotal)
@@ -350,7 +363,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	tfSecs := utils2.TFToSecs(timeFrame)
 	tfMSecs := int64(tfSecs * 1000)
 
-	covered, err_ := sess.getCoveredRanges(context.Background(), exs.ID, "kline_"+timeFrame, timeFrame, startMS, endMS)
+	covered, err_ := sess.getCoveredRanges(taskCtx, exs.ID, "kline_"+timeFrame, timeFrame, startMS, endMS)
 	if err_ != nil {
 		return 0, NewDbErr(core.ErrDbReadFail, err_)
 	}
@@ -360,6 +373,9 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 			pBar.Add(core.StepTotal)
 		}
 		return 0, nil
+	}
+	if err := taskCtx.Err(); err != nil {
+		return 0, errs.New(errs.CodeRunTime, err)
 	}
 
 	var (
@@ -393,7 +409,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	}
 	insTs := insTsValue
 	if insTs.IsZero() {
-		waitCtx, cancel := context.WithTimeout(context.Background(), klineInsertWaitTimeout)
+		waitCtx, cancel := context.WithTimeout(taskCtx, klineInsertWaitTimeout)
 		defer cancel()
 		grace := time.Duration(0)
 		if isQuestDB {
@@ -476,8 +492,9 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 		outErrMu.Unlock()
 	}
 	saveNum := 0
+	writeAttempted := false
 	succDown := make([]MSRange, 0, len(missing))
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(taskCtx)
 	defer cancel()
 
 	// downloader goroutine
@@ -523,7 +540,14 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 				if !ok {
 					return
 				}
+				if ctx.Err() != nil {
+					return
+				}
+				writeAttempted = true
 				num, err := sess.InsertKLines(timeFrame, exs.ID, batch)
+				if num > 0 && options.OnWriteRecords != nil && (err == nil || isQuestDB) {
+					options.OnWriteRecords(num)
+				}
 				if err != nil {
 					setOutErr(err)
 					cancel()
@@ -549,6 +573,11 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	if outErr != nil {
 		clearInsJob = false
 		return saveNum, outErr
+	}
+	if err := taskCtx.Err(); err != nil {
+		// Keep the recovery marker when a write may need reconciliation.
+		clearInsJob = !writeAttempted
+		return saveNum, errs.New(errs.CodeRunTime, err)
 	}
 
 	// Unfinished bar (best-effort).

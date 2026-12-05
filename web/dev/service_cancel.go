@@ -12,6 +12,12 @@ import (
 	"go.uber.org/zap"
 )
 
+// Caller holds taskMu so the same state check governs discovery and cancellation.
+func (s *DevServer) canCancelResearchTask(task *ormu.Task) bool {
+	_, owned := s.runningBtTasks[task.ID]
+	return task.Status == ormu.BtStatusInit || (task.Status == ormu.BtStatusRunning && owned)
+}
+
 // An empty mode permits both cancellable research task types.
 func (s *DevServer) cancelResearchTask(ctx context.Context, id int64, mode string) (*ormu.Task, error) {
 	s.taskMu.Lock()
@@ -33,8 +39,7 @@ func (s *DevServer) cancelResearchTask(ctx context.Context, id int64, mode strin
 	if task.Status == btStatusCancelled {
 		return task, nil
 	}
-	cmd, owned := s.runningBtTasks[id]
-	if task.Status != ormu.BtStatusInit && (task.Status != ormu.BtStatusRunning || !owned) {
+	if !s.canCancelResearchTask(task) {
 		return nil, fiber.NewError(fiber.StatusConflict, "task is not queued or running on this server")
 	}
 	if mode == "" {
@@ -42,6 +47,7 @@ func (s *DevServer) cancelResearchTask(ctx context.Context, id int64, mode strin
 			return nil, err
 		}
 	}
+	cmd := s.runningBtTasks[id]
 	info := task.Info
 	if task.Mode == "backtest" {
 		info = withBtBatch(task, "")

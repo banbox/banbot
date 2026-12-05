@@ -206,7 +206,11 @@ func (s *DevServer) Stop() {
 	if s == nil {
 		return
 	}
-	if !s.stopped.CompareAndSwap(false, true) {
+	// Maintenance admission registers in the wait group under this lock.
+	s.dataTools.runningMux.Lock()
+	firstStop := s.stopped.CompareAndSwap(false, true)
+	s.dataTools.runningMux.Unlock()
+	if !firstStop {
 		return
 	}
 	if s.cancel != nil {

@@ -16,8 +16,10 @@
 
   let {
     show=$bindable(false),
+    onTask,
   }: {
-    show: boolean
+    show: boolean;
+    onTask?: (id: number) => void;
   } = $props();
 
   let marketOptions = getMarkets();
@@ -143,7 +145,11 @@
       alerts.error(rsp.msg || 'Operation failed');
       return;
     }
-    alerts.success('Started successfully, please check the logs');
+    if (typeof rsp.task_id === 'number') {
+      onTask?.(rsp.task_id);
+    } else {
+      alerts.success('Started successfully, please check the logs');
+    }
     show = false;
   }
 

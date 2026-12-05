@@ -1,21 +1,29 @@
 package dev
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
 
-func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, after func(*errs.Error)) (int, string, error) {
+type dataToolSubmission struct {
+	code    int
+	message string
+	task    *ormu.Task
+}
+
+func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save func(ormu.AddTaskParams) (*ormu.Task, error)) (dataToolSubmission, error) {
 	if s.stopped.Load() {
-		return 0, "", errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
+		return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
 	}
 	if !validActions[args.Action] {
-		return 400, "invalid action", nil
+		return dataToolSubmission{code: 400, message: "invalid action"}, nil
 	}
 
 	// 验证必填参数
@@ -23,7 +31,7 @@ func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, afte
 		if s.Data != nil && s.Data.Clock != nil {
 			args.EndMs = s.Data.Clock.TimeMS()
 		} else {
-			return 0, "", errs.NewMsg(errs.CodeParamRequired, "dev server clock is required")
+			return dataToolSubmission{}, errs.NewMsg(errs.CodeParamRequired, "dev server clock is required")
 		}
 	}
 	var errMsg string
@@ -46,26 +54,50 @@ func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, afte
 		}
 	}
 	if errMsg != "" {
-		return 400, errMsg, nil
+		return dataToolSubmission{code: 400, message: errMsg}, nil
+	}
+	if args.Action == "download" {
+		for _, tf := range args.Periods {
+			seconds, err := utils2.TFToSecSafe(tf)
+			if err != nil || seconds <= 0 {
+				return dataToolSubmission{code: 400, message: "invalid download timeframe"}, nil
+			}
+		}
 	}
 
-	if err := s.dataTools.StartTask(); err != nil {
-		if before != nil {
-			return http.StatusConflict, err.Error(), nil
-		}
-		return http.StatusBadRequest, err.Error(), nil
+	s.dataTools.runningMux.Lock()
+	if s.stopped.Load() {
+		s.dataTools.runningMux.Unlock()
+		return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
 	}
+	if s.dataTools.running {
+		s.dataTools.runningMux.Unlock()
+		if save != nil {
+			return dataToolSubmission{code: http.StatusConflict, message: "another task is running, please wait"}, nil
+		}
+		return dataToolSubmission{code: 400, message: "another task is running, please wait"}, nil
+	}
+	s.dataTools.running = true
+	s.wg.Add(1)
+	s.dataTools.runningMux.Unlock()
 	// Keep the admission claim until the asynchronous task is handed off.
 	// Every synchronous failure path below must release it.
 	claimed := true
 	defer func() {
 		if claimed {
 			s.dataTools.EndTask()
+			s.wg.Done()
 		}
 	}()
-	deps, cleanup, err := s.dataFor(s.ctx, args.Exchange, args.Market)
+	runCtx, cancel := context.WithCancel(s.ctx)
+	defer func() {
+		if claimed {
+			cancel()
+		}
+	}()
+	deps, cleanup, err := s.dataFor(runCtx, args.Exchange, args.Market)
 	if err != nil {
-		return 0, "", err
+		return dataToolSubmission{}, err
 	}
 	defer func() {
 		if claimed {
@@ -79,7 +111,7 @@ func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, afte
 		if len(args.Pairs) == 0 {
 			symbols := deps.Symbols
 			if symbols == nil {
-				return 0, "", errs.NewMsg(errs.CodeParamRequired, "dev server symbol state is required")
+				return dataToolSubmission{}, errs.NewMsg(errs.CodeParamRequired, "dev server symbol state is required")
 			}
 			exsMap := symbols.GetExSymbols(args.Exchange, args.Market)
 			for _, exs := range exsMap {
@@ -95,7 +127,7 @@ func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, afte
 		if args.Action == "download" {
 			barNum := 0
 			for _, tf := range args.Periods {
-				tfMSec := int64(utils2.TFToSecs(tf) * 1000)
+				tfMSec := int64(utils2.TFToSecs(tf)) * 1000
 				singleNum := int((args.EndMs - args.StartMs) / tfMSec)
 				barNum += singleNum * len(args.Pairs)
 			}
@@ -108,7 +140,7 @@ func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, afte
 		} else if !mustMarket {
 			msg = fmt.Sprintf("\nFolder: %s", args.Folder)
 		}
-		return 401, msg, nil
+		return dataToolSubmission{code: 401, message: msg}, nil
 	}
 
 	// 尝试启动任务
@@ -116,29 +148,46 @@ func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, afte
 		args.Folder = s.ParsePath(args.Folder)
 	}
 
-	// The server owns the callback lifetime so Stop/Join cannot leave a
-	// maintenance action running against a closed entry session.
-	if before != nil {
-		if err := before(); err != nil {
-			return 0, "", err
+	result := dataToolSubmission{code: 200, message: "task started"}
+	if params, details := maintenanceTaskParams(args); details != nil {
+		if save == nil {
+			save = func(params ormu.AddTaskParams) (*ormu.Task, error) {
+				q, conn, err := s.Conn()
+				if err != nil {
+					return nil, err
+				}
+				defer conn.Close()
+				return q.AddTask(ctx, params)
+			}
 		}
+		task, err := save(params)
+		if err != nil {
+			return dataToolSubmission{}, err
+		}
+		result.task = task
+		args.run = s.trackMaintenanceTask(task, details, cancel)
 	}
-	s.wg.Add(1)
+
 	go func() {
 		defer s.wg.Done()
 		defer s.dataTools.EndTask()
+		defer cancel()
 		defer cleanup()
-		err := s.runDataTools(deps, args)
-		if after != nil {
-			after(err)
+		var runErr *errs.Error
+		if runCtx.Err() == nil {
+			runErr = s.runDataTools(runCtx, deps, args)
 		}
-		if err != nil {
+		if args.run != nil {
+			args.run.finish(runCtx.Err(), runErr)
+			s.BroadcastWS("", map[string]interface{}{"type": "heavyPrg", "name": "", "progress": 0})
+		}
+		if runErr != nil && runCtx.Err() == nil {
 			s.logger().Error("data tools task failed",
 				zap.String("action", args.Action),
-				zap.Error(err))
+				zap.Error(runErr))
 		}
 	}()
 	claimed = false
 
-	return 200, "task started", nil
+	return result, nil
 }

@@ -26,6 +26,7 @@
 
   // 工具抽屉状态
   let isDrawerOpen = $state(false);
+  let maintenanceTaskID = $state<number>();
 
   // 筛选条件
   let selectedExchange = $state('');
@@ -337,6 +338,9 @@
 
         <div class="flex items-center gap-2">
             <a href={localizeHref("/kline")} target="_blank" class="btn btn-primary btn-outline m-1">{m.kline()}</a>
+            {#if maintenanceTaskID}
+              <a class="link link-primary self-center text-sm" href={localizeHref(`/tasks?id=${maintenanceTaskID}`)}>{m.agent_task_ref({ id: maintenanceTaskID })}</a>
+            {/if}
             <button class="btn btn-primary m-1" onclick={toggleDrawer}>{m.tools()}</button>
         </div>
     </div>
@@ -381,4 +385,4 @@
     {@render pagination(totalCount, pageSize, currentPage, i => {currentPage = i}, i => {pageSize = i})}
 </div>
 
-<DrawerDataTools bind:show={isDrawerOpen} />
+<DrawerDataTools bind:show={isDrawerOpen} onTask={(id) => maintenanceTaskID = id} />

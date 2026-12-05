@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { browser } from '$app/env';
   import { page as route } from '$app/state';
+  import { resolve } from '$app/paths';
   import Icon from '$lib/Icon.svelte';
+  import { getApi } from '$lib/netio';
   import { displayTimezone } from '$lib/stores/timezone';
   import * as m from '$lib/paraglide/messages.js';
   import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
-  import { trialSearch } from '$lib/backtest/research';
+  import { researchEvidence, researchTaskID, trialSearch, type ResearchDraftSource } from '$lib/backtest/research';
   import {
     cancelRun, getOptions, getStrategies, getTrialDetail, getTrials, listTasks, submitRun,
     type Metric, type Metrics, type Parameter, type Request, type Results, type Task, type Trial
@@ -23,6 +26,13 @@
   let review = $state('3y');
   let run = $state('6M');
   let configText = $state('');
+  const draftRequest = $derived(browser ? route.url.searchParams.get('from_backtest') : null);
+  let previousDraftRequest: string | null = null;
+  let draftSource = $state<ResearchDraftSource>();
+  let draftError = $state('');
+  const draftLoading = $derived(draftRequest !== null && !draftSource && !draftError);
+  const draftReady = $derived(draftRequest === null ||
+    (draftSource?.task_id === researchTaskID(draftRequest) && configText.trim() !== ''));
   let nextParameter = 0;
   let parameters = $state<{ id: number; name: string; min: string; max: string; values: string }[]>([]);
   let tasks = $state<Task[]>([]);
@@ -132,6 +142,32 @@
     if (Number.isSafeInteger(id) && id > 0) void selectTask(id);
   });
 
+  $effect(() => {
+    const request = draftRequest;
+    if (previousDraftRequest !== null || request !== null) configText = '';
+    previousDraftRequest = request;
+    draftSource = undefined;
+    draftError = '';
+    if (request === null) return;
+    const id = researchTaskID(request);
+    if (id === null) {
+      draftError = m.bt_request_failed();
+      return;
+    }
+    strategy = '';
+    let current = true;
+    void getApi('/dev/bt_optimize_draft', { task_id: id }).then((response) => {
+      if (!current) return;
+      if (response.code !== 200 || response.data?.source?.task_id !== id || !response.data.config) {
+        draftError = response.msg || m.bt_request_failed();
+        return;
+      }
+      configText = response.data.config;
+      draftSource = response.data.source;
+    });
+    return () => { current = false; };
+  });
+
   async function refresh() {
     if (polling) return;
     polling = true;
@@ -173,6 +209,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (submitting || !draftReady) return;
     error = '';
     const entries: [string, Parameter][] = [];
     for (const row of parameters) {
@@ -194,6 +231,7 @@
       request.configs = { '@config.yml': configText };
       request.paths = ['@config.yml'];
     }
+    if (draftRequest !== null) request.source_task_id = draftSource?.task_id;
     submitting = true;
     const response = await submitRun(request);
     submitting = false;
@@ -308,12 +346,30 @@
           <Icon name="plus" class="size-4" />{m.opt_add_parameter()}
         </button>
       </fieldset>
-      <details>
+      {#if draftLoading}<p role="status">{m.loading()}</p>{/if}
+      {#if draftError}<p role="alert" class="break-words text-sm text-error">{draftError}</p>{/if}
+      {#if draftSource}
+        <section class="space-y-2 border-t border-base-300 pt-3 text-sm" aria-label={m.research_optimize_draft()}>
+          <a class="link" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${draftSource.task_id}`)}>{m.research_source_task({ id: String(draftSource.task_id) })}</a>
+          <dl class="grid grid-cols-1 gap-2">
+            <div><dt>{m.time_range()}</dt><dd>{date(draftSource.start_ms)} → {date(draftSource.end_ms)}</dd></div>
+            <div><dt>{m.bt_strategy_version()}</dt><dd class="break-all">{researchEvidence(draftSource.strategy_version) || '—'}</dd></div>
+            <div><dt>{m.bt_data_source()}</dt><dd class="break-all">{researchEvidence(draftSource.data_source) || '—'}</dd></div>
+            {#if draftSource.config_fingerprint}
+              <div><dt>{m.research_config_hash()}</dt><dd class="break-all font-mono text-xs">{draftSource.config_fingerprint}</dd></div>
+            {/if}
+            {#if draftSource.input_fingerprint}
+              <div><dt>{m.research_input_hash()}</dt><dd class="break-all font-mono text-xs">{draftSource.input_fingerprint}</dd></div>
+            {/if}
+          </dl>
+        </section>
+      {/if}
+      <details open={draftRequest !== null}>
         <summary class="cursor-pointer text-sm">{m.opt_config()}</summary>
-        <textarea aria-label={m.opt_config()} class="textarea mt-2 w-full font-mono text-xs" rows="9" bind:value={configText}></textarea>
+        <textarea aria-label={m.opt_config()} class="textarea mt-2 w-full font-mono text-xs" rows="9" bind:value={configText} disabled={draftLoading}></textarea>
       </details>
       {#if error}<p role="alert" class="break-words text-sm text-error">{error}</p>{/if}
-      <button class="btn btn-primary w-full" type="submit" disabled={submitting || !samplers.length}>{m.opt_submit()}</button>
+      <button class="btn btn-primary w-full" type="submit" disabled={submitting || !samplers.length || !draftReady}>{m.opt_submit()}</button>
     </form>
 
     <div class="min-w-0 space-y-7">
@@ -330,6 +386,7 @@
         {#if taskError}<p role="alert" class="break-words text-sm text-error">{taskError}</p>{/if}
         {#if result}
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <a class="link" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${result.task.id}`)}>{m.task_id()} #{result.task.id}</a>
             <span aria-live="polite" class="font-medium">{taskStatus(result.task.status)}</span>
             <time class="opacity-75" datetime={new Date(result.task.created_ms).toISOString()}>{date(result.task.created_ms)}</time>
             {#if result.task.status <= 2}

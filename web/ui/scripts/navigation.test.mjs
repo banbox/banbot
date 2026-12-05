@@ -10,7 +10,7 @@ test('navigation uses the same developer menu items on desktop and mobile and un
   const paths = (source, field) =>
     [...source.matchAll(new RegExp(field + ": localizeHref\\('([^']+)'\\)", 'g'))].map((match) => match[1]);
 
-  assert.deepEqual(paths(dev, 'href'), ['/strategy', '/backtest/new', '/optimize', '/data', '/trade']);
+  assert.deepEqual(paths(dev, 'href'), ['/strategy', '/backtest/new', '/optimize', '/data', '/tasks', '/trade']);
   assert.equal([...dev.matchAll(/#each menuItems as/g)].length, 2);
   assert.deepEqual(paths(dash, 'path'), [
     '/dash/board', '/dash/strat_job', '/dash/order', '/dash/exec', '/dash/risk', '/dash/factor',

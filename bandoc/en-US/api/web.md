@@ -8,6 +8,10 @@ web.NewDevCommandWithFactory(factory) injects the entry-owned server factory. we
 
 Development APIs use the same entry backtest preflight/execution factory. They do not rebuild unified configuration, field origins or TS/CS/mixed routing. Loading configuration is read-only; explicit editor saves use conflict checks and atomic writes. Reading old YAML never migrates production data.
 
+Open **Task center** in the development navigation to find downloads, archive imports, builds, backtests, and optimizations for the workspace. Filter by task type or status and open a task to see its inputs, progress, failure details, logs, and available artifacts. Copy the task link to reopen it in the same workspace. The cancel button appears when the server can cancel that task. Downloads and imports show their current phase and available count of written rows. Rows written before cancellation may remain.
+
+Start a backtest draft from a data range or from an optimization trial with its parameters and training window. A time-series backtest report can open an optimization draft with its saved configuration and research window. Review the draft before submitting it.
+
 ## Live monitoring
 
 web.StartApiWithRuntimeDeps(lifecycle, deps biz.RuntimeDeps) and web/live.StartApiWithRuntimeDeps bind the current task. HTTP/auth/WebSocket/order/wallet operations use instance state. The lifecycle owner stops admission then joins handlers/writers.

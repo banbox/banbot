@@ -173,11 +173,24 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 				}
 				exs[item.ID] = item
 			}
+			args.ReportMaintenanceStage(dev.MaintenanceDownloading)
+			options := klineOptionsFor(deps)
+			options.DownloadContext = ctx
+			options.OnWriteRecords = args.AddMaintenanceRecords
 			for i, tf := range args.Periods {
-				base := float64(i) / float64(len(args.Periods))
-				if err := orm.BulkDownOHLCVWithOptions(args.Exg, exs, tf, args.StartMs, args.EndMs, 0, func(done, total int) { pb.SetProgress("downKline", base+float64(done)/float64(total)) }, klineOptionsFor(deps)); err != nil {
+				if err := ctx.Err(); err != nil {
+					return errs.New(errs.CodeRunTime, err)
+				}
+				update := func(done, total int) {
+					if total > 0 {
+						fraction := min(1, float64(done)/float64(total))
+						pb.SetProgress("downKline", (float64(i)+fraction)/float64(len(args.Periods)))
+					}
+				}
+				if err := orm.BulkDownOHLCVWithOptions(args.Exg, exs, tf, args.StartMs, args.EndMs, 0, update, options); err != nil {
 					return err
 				}
+				update(1, 1)
 			}
 			return nil
 		case "export":
@@ -195,7 +208,17 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 			}
 			return orm.ExportKDataWithDeps(file.Name(), args.Folder, args.Concurrency, transferDepsFor(ctx, deps), pb)
 		case "import":
-			return orm.ImportDataWithDeps(args.Folder, args.Concurrency, transferDepsFor(ctx, deps), pb)
+			transfer := transferDepsFor(ctx, deps)
+			transfer.KlineOptions.OnWriteRecords = args.AddMaintenanceRecords
+			transfer.OnImportStage = func(stage string) {
+				switch stage {
+				case orm.ImportStageKline:
+					args.ReportMaintenanceStage(dev.MaintenanceImporting)
+				case orm.ImportStageRange:
+					args.ReportMaintenanceStage(dev.MaintenanceUpdatingRanges)
+				}
+			}
+			return orm.ImportDataWithDeps(args.Folder, args.Concurrency, transfer, pb)
 		case "purge":
 			exs := make([]*orm.ExSymbol, 0, len(args.Pairs))
 			for _, pair := range args.Pairs {
