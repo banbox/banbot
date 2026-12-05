@@ -11,6 +11,24 @@ bot --version
 
 Commands use hyphens, such as `bt-opt` and `collect-opt`. Some underscore names remain compatibility aliases; use canonical names and double-dash `--flag` options in new scripts. Each subcommand declares its own flags; flags from one command are not automatically supported by another.
 
+## Script queries
+
+The following commands accept `--json`. Stdout contains one JSON object and stderr carries diagnostics. Success returns `{"version":1,"data":...}`. Errors return `{"version":1,"error":{"code":"…","message":"…"}}`. Exit status `0` means success, `1` means backtest results differ and still returns `data`, and `2` means an argument, query, or output error.
+
+| Command | Reads |
+| --- | --- |
+| `bot version --json`, `bot tool doctor --json` | Versions, platform, and local directory status |
+| `bot tool validate-config --no-default --config config.yml --json` | Static backtest configuration checks |
+| `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
+| `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
+| `bot tool symbols --exchange binance --json` | Stored instruments, paginated with `--after-id` and `--limit` |
+| `bot kline ranges --sid 42 --json` | Stored coverage and gaps, paginated with `--offset` and `--limit` |
+| `bot tool task-status 123 --json` | Persisted development task status |
+| `bot tool backtest-summary path/to/report --json` | Existing backtest report summary |
+| `bot tool compare-backtests path/to/left path/to/right --json` | Determinism comparison and first difference |
+
+Use `--datadir` for instrument, coverage, and task queries. Instrument and coverage queries also accept `--no-default --config FILE`. Without `--json`, `series list`, `compare-backtests`, `validate`, and `explain` retain their legacy JSON formats.
+
 ## Configuration and common flags
 
 Configuration commands normally load data-directory `config.yml`, then `config.local.yml`, repeated `--config` files, inline `--config-data`, and explicit CLI overrides. `--datadir` takes precedence over `BanDataDir`. Missing default files are skipped; `--no-default` disables them. Explicit-file loading can work without a data directory, but storage and output may still require one. See [configuration](./configuration.md).

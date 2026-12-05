@@ -23,6 +23,7 @@
 | 主题 | 文件 | 作用 |
 | --- | --- | --- |
 | 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线）。 |
+| | `json_query.go`、`query_{commands,market,report}.go` | CLI JSON v1 输出、只读预检、元数据查询与报告摘要。 |
 | | `mcp.go` | 开发 MCP stdio 命令，复用开发 Web 会话和任务调度。 |
 | | `common.go` | 命令组注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`，`registerBuiltInCommands` 命令树，全部 `bind*` 参数绑定器。 |
 | | `entry.go` | 薄包装：`RunBackTest`、`RunTrade`、`RunDownData`、kline 维护（correct/adj/export/purge）、`RunSpider`（已不可达）、`runInit`、data export/import。 |
@@ -176,6 +177,28 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 2. 若首参数是非帮助/版本的 `-xxx`，`isImplicitWebInvocation` 把请求交给 `web.NewDevCommandWithFactory(newDevWebServer)`，即默认启动开发 Web。
 3. `NewRootCommand`（:100）先注册命令组（`commandGroups` 与扩展组），再由 `registerBuiltInCommands`（`common.go:122`）和 `registerExtraCommands` 挂载命令。`AddCommand`/`AddCommandFactory`（`common.go:65/72`）供外部嵌入注册。
 4. `normalizeLegacyFlags`（`main.go:321`）把单横线长参数（如 `-datadir`）改写为双横线。
+
+#### CLI 查询的 JSON 契约
+
+下列命令的 `--json` 在 stdout 输出一个以换行结尾的 JSON 对象，诊断输出到 stderr。成功返回 `{"version":1,"data":...}`，查询错误返回 `{"version":1,"error":{"code":"…","message":"…"}}`。调用方按 `error.code` 分支。退出码为 `0`（成功）、`1`（回测确定性比较发现差异，仍返回 `data`）、`2`（参数、查询或输出失败）。帮助仍使用 Cobra 的文本格式。兼容的字段可在 v1 中增补，破坏性变更提高整数 `version`。
+
+| 命令（加 `--json`） | `data` 内容 |
+| --- | --- |
+| `version` | `banbot` 和 `ui` 发布版本。 |
+| `tool doctor [--datadir DIR]` | Go 构建版本、OS、架构及数据和策略目录的存在状态。仅输出目录状态，省略路径和环境变量值。 |
+| `tool validate-config --config FILE` | 静态回测校验结果、引擎、策略数、警告码。配置来源遵循 `LoadRunSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。 |
+| `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
+| `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |
+| `series list` | 已注册数据源的名称、周期、表和字段定义。 |
+| `tool symbols --exchange ID [--market TYPE] [--symbol TEXT]` | 数据库中按 SID 排序的品种页，使用 `--limit`（1–500，默认 100）和 `--after-id` 翻页。`next_after_id: 0` 表示末页。 |
+| `kline ranges --sid ID` | 数据库中该 SID 的时序覆盖元数据（含缺口）。返回 `items` 和 `total`，使用 `--limit`（1–500，默认 100）和 `--offset` 翻页。 |
+| `tool task-status ID [--datadir DIR]` | `banpub.db` 中的开发任务 ID、模式、状态、进度和毫秒时间。状态 1–4 分别表示待运行、运行中、完成、失败。 |
+| `tool backtest-summary DIR` | 从现有 `detail.json`（含 `policy_N`）或 `run.json`（含 `run/run.json`）读取摘要。时序指标缺失时返回 `null`。每份报告最多 64 MiB，统一回测返回阶段、策略计数和错误条数。 |
+| `tool compare-backtests LEFT_DIR RIGHT_DIR` | `equal` 与可选的 `difference`。 |
+
+`tool symbols` 和 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。两个命令直接执行已有 ORM 元数据读查询，不启动 QuestDB 或初始化 schema，并在查询后分页。
+
+省略 `--json` 时，`series list` 继续返回原始数组，`compare-backtests` 继续返回顶层 `version/equal/difference` 或 `version/error`，`validate` 和 `explain` 继续返回原编译结果。原有 `--version` 保留文本输出。
 
 ### 4.2 时序/因子统一回测 `backtest`
 1. `strategy_commands.go:15` `newStrategyBacktestCommand`：`config.LoadRunSpec` 后判断 `spec.Engines()`。

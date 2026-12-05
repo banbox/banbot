@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/opt"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
@@ -131,7 +130,13 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("", newStrategyTradeCommand())
 	add("", newInternalCommand())
 	add("", newStrategyBacktestCommand(nil))
+	add("", newVersionCommand())
 	add("tool", newBacktestCompareCommand())
+	add("tool", newBacktestSummaryCommand())
+	add("tool", newDoctorCommand())
+	add("tool", newTaskStatusCommand())
+	add("tool", newValidateConfigCommand())
+	add("tool", newQuerySymbolsCommand())
 	add("", newResearchCommand())
 	addExpressionCommands(root)
 	add("", newHubCommand())
@@ -164,6 +169,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("kline", newRuntimeConfigCommand("correct", "synchronize klines between timeframes", runKlineCorrect, true, bindPairs))
 	add("kline", newRuntimeConfigCommand("verify", "verify kline data against series-range metadata", RunVerifyData, true,
 		bindPairs, bindTables, bindBatchSize))
+	add("kline", newQueryRangesCommand())
 	add("kline", withAliases(newRuntimeConfigCommand("adj-calc", "recalculate adjustment factors", runKlineAdjFactors, true,
 		bindOut, bindPairs), "adj_calc"))
 	add("kline", withAliases(newRuntimeConfigCommand("adj-export", "export adjustment factors to CSV", runExportAdjFactors, true,
@@ -192,7 +198,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("tool", newMergeAssetsCommand())
 	add("tool", newDataAuditCommand())
 	add("tool", NewRuntimeCompareExgBTOrdersCommand())
-	add("tool", strat.NewListStratsCommand())
+	add("tool", newQueryListStratsCommand())
 	add("tool", opt.NewBtFactorsCommandWithRun(runExplicitFactors))
 	add("tool", withAliases(newRuntimeConfigCommand("bt-result", "build a backtest result from orders.gob and config", runExplicitReport, true,
 		bindIn, bindOut, bindBTStrict), "bt_result"))
