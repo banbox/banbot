@@ -65,6 +65,21 @@
 | `tools.go`（1894 行） | 订单对比（`CompareExgBTOrdersWithRuntimeDeps`，旧版入口未接入 CLI）、`FacArgs`/`FactorFunc` 因子注册、`BtFactors`、`BuildBtResult`、资产报告合并、结果压缩（`ZipBacktestResult` 超过 `maxFileSize` 的文件一律略过；`ZipBacktestResultStrict` 供回传站点：`detail.json` 必须在场、不受 `maxFileSize` 约束而受 `maxDetailSize` 约束，缺失/超限/读写失败返回错误且不清理目录）。 |
 | `sim_bt.go` | `sim-bt`：从报告回放一段时间的回测。 |
 | `runtime_factory.go` | `BacktestFactory` 类型：`(snapshot, isOpt, outDir) -> (*BackTest, cleanup, err)`。 |
+| `repro/` | 按需读取已完成的回测产物，生成带版本的确定性投影并定位首个差异。 |
+
+#### 确定性结果比对
+
+```sh
+banbot tool compare-backtests /path/to/left-run /path/to/right-run
+```
+
+命令输出单行 JSON。退出码 `0` 对应 `{"version":1,"equal":true}`，`1` 对应 `equal:false` 及 `difference`，`2` 对应 `{"version":1,"error":"…"}`（例如目录不存在、产物无效或运行未完成）。`difference.path` 是规范化投影中的 JSON Pointer。`left` 和 `right` 是 `{"json":"…"}` 或表示路径缺失的 `null`。产物中的 JSON 空值编码为 `{"json":"null"}`。超过 512 字节的值预览带 `truncated:true`。
+
+- v1 投影含 `version` 和 `reports`。普通回测使用 `main`，`--separate` 回测包含全部连续编号的 `policy_N` 子报告。统一回测可传入产物目录，或包含 `run/` 的任务目录。
+- 时序回测使用 `detail.json`（含资产曲线）和 `orders.csv`。排除报告的 `createMS`、`outDir` 和订单表的本地 `sid`，保留模拟时间、标的及财务字段。CSV 订单时间以原报告记载的无时区文本比较，跨机器复验使用相同的显式 `display_timezone`（例如 `UTC`）。
+- 统一回测使用完整的 v1 `run.json`、`events.jsonl` 中按原顺序记录的 NAV 和已接受执行账本事件。排除 manifest、策略和组合指纹、容量高水位以及面板和评价事件。统一报告内引用的 SID 保持产物口径，跨机器复验使用同一归档和 SID 映射。
+- 对象键按字典序遍历。订单按入场时刻、标的、策略、周期、方向、入场标签和出场时刻排序，再用完整规范化记录消除并列。无序汇总分组和统一策略结果也固定排序。数字按产物中已有的十进制精度精确比较，去掉等价写法和负零，不使用浮点容差。对比保留缺失与空值的区别。
+- 每份输入文件上限为 64 MiB，单条事件上限为 4 MiB。缺少必需产物会返回错误。比较投影用于核对已保存的结果，配置和行情来源仍由现有输入对比提供。
 
 ### 2.3 web（约 30 个文件）
 
