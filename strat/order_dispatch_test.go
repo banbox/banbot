@@ -2,6 +2,7 @@ package strat
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -43,6 +44,24 @@ func TestFireOdChangeWithStateIsolatesCallbacks(t *testing.T) {
 	FireOdChangeWithState(nil, "runtime", order, OdChgEnter)
 	if legacyCalls != 1 {
 		t.Fatalf("nil state did not preserve legacy dispatch: legacy=%d", legacyCalls)
+	}
+}
+
+func TestFireOdChangeKeepsRegisteredCallbackRanges(t *testing.T) {
+	state := NewState()
+	var seen []string
+	next := func(string, *ormo.InOutOrder, int) { seen = append(seen, "next") }
+	state.AddOdSub("account", func(string, *ormo.InOutOrder, int) {
+		seen = append(seen, "account")
+		state.AddOdSub("account", next)
+	})
+	state.AddOdSub("*", func(string, *ormo.InOutOrder, int) { seen = append(seen, "wildcard") })
+	order := &ormo.InOutOrder{}
+	FireOdChangeWithState(state, "account", order, OdChgEnter)
+	FireOdChangeWithState(state, "account", order, OdChgEnter)
+	want := []string{"account", "wildcard", "account", "next", "wildcard"}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("callbacks = %v, want %v", seen, want)
 	}
 }
 

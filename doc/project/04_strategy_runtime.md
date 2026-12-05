@@ -110,7 +110,7 @@
 3. 其余 `enqueueExit`（`execution_state.go:291`）。
 
 ### 6. 订单事件与回调
-- 订单状态变化经 `FireOdChange`/`FireOdChangeWithState`（`strat/common.go:FireOdChange` / `FireOdChangeWithState`）广播到 `AccOdSubs`；`OrderEventTime` 决定事件时间戳（`strat/common.go:OrderEventTime`）。
+- 订单状态变化经 `FireOdChange`/`FireOdChangeWithState` 先投递账户回调，再投递通配回调。分发读取锁内取得的切片范围，回调期间追加的注册从下一次分发开始生效。`OrderEventTime` 决定事件时间戳。
 - `biz.InitOdSubs` / `biz.InitOdSubsWithRuntimeDeps` 在触发 `HedgeOff` 与 `OnOrderChange` 前刷新 `StratJob.UpdateOrders`，并在回调后调用 `ProcessOrders(job)`（`OrderMgr.ProcessOrders` 完成入单/出单后同步刷新 `StratJob` 订单快照），支持 `refine_tf` 子周期成交时在 `OnOrderChange` 中读取最新持仓快照并即时入队反向网格限价单或止盈单。
 - `OdChg*` 常量（`strat/types.go`）：`OdChgNew/Enter/EnterFill/Exit/ExitFill/OrderChanged`。
 

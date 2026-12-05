@@ -989,8 +989,10 @@ func FireOdChangeWithState(state *State, acc string, od *ormo.InOutOrder, evt in
 		return
 	}
 	state.orderSubLock.Lock()
-	subs := append([]FnOdChange(nil), state.AccOdSubs[acc]...)
-	subs2 := append([]FnOdChange(nil), state.AccOdSubs["*"]...)
+	// Registration only appends. Dispatch reads the captured ranges without
+	// copying the callbacks or modifying their backing arrays.
+	subs := state.AccOdSubs[acc]
+	subs2 := state.AccOdSubs["*"]
 	state.orderSubLock.Unlock()
 	fireOdChange(subs, subs2, acc, od, evt)
 }
@@ -1024,11 +1026,13 @@ func OrderEventTime(od *ormo.InOutOrder, evt int) int64 {
 }
 
 func fireOdChange(subs, wildcard []FnOdChange, acc string, od *ormo.InOutOrder, evt int) {
-	subs = append(subs, wildcard...)
 	if od == nil {
 		return
 	}
 	for _, cb := range subs {
+		cb(acc, od, evt)
+	}
+	for _, cb := range wildcard {
 		cb(acc, od, evt)
 	}
 }
