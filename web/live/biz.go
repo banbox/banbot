@@ -40,8 +40,9 @@ func regApiBiz(api fiber.Router) {
 // apiHandlers owns the concrete runtime dependencies used by one API server.
 // A nil deps value preserves the legacy process-global entrypoint only.
 type apiHandlers struct {
-	deps   *biz.RuntimeDeps
-	remote *biz.RemoteCommandService
+	deps      *biz.RuntimeDeps
+	remote    *biz.RemoteCommandService
+	lifecycle dashboardLifecycle
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
@@ -80,6 +81,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	api.Get("/bot_info", h.getBotInfo)
 	api.Get("/private_exchange_data", h.getPrivateExchangeData)
 	h.regStatusAPI(api)
+	api.Get("/lifecycle", h.getLifecycle)
 	h.regFactorAPI(api)
 	h.regOpsAPI(api)
 	h.regAgentAPI(api)

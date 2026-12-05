@@ -230,6 +230,9 @@
 
 #### 仪表盘状态与刷新
 
+- 总览的停机与收尾进度通过账户鉴权的 `GET /api/bot/lifecycle` 读取当前和上一次运行。响应包含机器人记录 `robot` 和可读时的 Hub 账户宿主记录 `owner`。启动、断连、恢复、异常、停止及收尾证据使用 Unix 毫秒并按仪表盘时区展示。上一次缺少停止时间时显示「中断」。
+- 显式订阅 `/api/bot/ws?topics=lifecycle` 时，首包、机器人记录变化及 Hub 宿主周期提示触发重取。它用同一账户授权规则，断开后由现有 WebSocket 客户端重连和轮询。
+
 - 总览四项健康信号链接到 `/dash/log?topic=process|market|connection|reconciliation`。日志主题对已加载的文本按关键词筛选，保留实时刷新与向前翻页。连接与对账主题页有执行面板入口。
 - 流水和交易历史工具先查询账户鉴权的 `GET /api/bot/private_exchange_data`。Hub 账户显示由 Hub 所有者查询的说明。旧节点缺少该路由时使用执行状态探测，模拟运行显示独立说明。
 

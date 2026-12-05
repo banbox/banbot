@@ -480,6 +480,8 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if snapshot == nil || snapshot.View() == nil || snapshot.View().Exchange == nil {
 		return errors.New("factor: live runtime exchange configuration required")
 	}
+	journal := openRobotLifecycle(snapshot, binding.Account)
+	defer finishRobotLifecycle(journal, &resultErr)
 	configs = append([]runner.Config(nil), configs...)
 	for index, cfg := range configs {
 		if err := runner.ValidateLiveConfig(cfg); err != nil {
@@ -706,16 +708,16 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 			return err
 		}
 	}
-	if err := account.RecoverPersisted(ctx); err != nil {
+	if err := account.RecoverStartupOrders(ctx, journal); err != nil {
 		return err
 	}
 	if err := adapter.RecoverCash(ctx, account); err != nil {
 		return err
 	}
-	if err := account.Reconcile("factor-live-startup", rt.Clock.TimeMS()); err != nil {
+	if err := account.ReconcileStartup("factor-live-startup", rt.Clock.TimeMS(), journal); err != nil {
 		return err
 	}
-	if err := account.StartReportsContext(ctx); err != nil {
+	if err := account.StartObservedReports(ctx, journal); err != nil {
 		return err
 	}
 	reports, err := account.ReportErrors()
@@ -737,6 +739,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if traderErr != nil {
 		return traderErr
 	}
+	trader.SetDashboardLifecycle(c.AccountID, journal, nil)
 	if apiErr := trader.StartWebAPI(); apiErr != nil {
 		return apiErr
 	}
@@ -837,6 +840,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	case <-ctx.Done():
 		result = ctx.Err()
 	}
+	journal.BeginStop()
 	rt.Stop()
 	if err := provider.Stop(); err != nil {
 		result = errors.Join(result, err)

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/banbox/banbot/internal/lifecycle"
 )
 
 const hubMaxRequestBytes = 4 << 20
@@ -209,6 +211,9 @@ func (s *HubServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		result.DashboardStatus = &status
 	case "/v1/dashboard-targets":
 		result.DashboardTargets, err = s.hub.DashboardTargets(r.Context(), request.Account)
+	case "/v1/lifecycle":
+		_ = json.NewEncoder(w).Encode(s.hub.lifecycleSnapshot(request.Account))
+		return
 	case "/v1/set-loss-stop":
 		if request.LossStop == nil {
 			err = errors.New("execution: loss stop policy required")
@@ -556,6 +561,30 @@ func (c *HubClient) DashboardStatus(ctx context.Context, account AccountKey, che
 func (c *HubClient) DashboardTargets(ctx context.Context, account AccountKey) (*DashboardTargetPlan, error) {
 	result, err := c.call(ctx, "dashboard-targets", hubRPCRequest{Account: account})
 	return result.DashboardTargets, err
+}
+
+func (c *HubClient) LifecycleReader(account AccountKey) func(context.Context) *lifecycle.Snapshot {
+	return func(ctx context.Context) *lifecycle.Snapshot {
+		body, err := json.Marshal(hubRPCRequest{Account: account})
+		if err != nil {
+			return nil
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://hub/v1/lifecycle", bytes.NewReader(body))
+		if err != nil {
+			return nil
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, err := c.client.Do(request)
+		if err != nil {
+			return nil
+		}
+		defer response.Body.Close()
+		var snapshot *lifecycle.Snapshot
+		if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&snapshot) != nil {
+			return nil
+		}
+		return snapshot
+	}
 }
 
 func (c *HubClient) SetLossStopPolicy(ctx context.Context, account AccountKey, policy LossStopPolicy) error {

@@ -234,6 +234,10 @@ func (b *SharedAccountBorrow) StrategyTotals(ctx context.Context, strategy Strat
 // unmatched/manual order persists a risk freeze before returning. A failed or
 // incomplete snapshot never publishes ready and never clears a prior freeze.
 func (b *SharedAccountBorrow) Reconcile(id string, nowMS int64) error {
+	return b.reconcile(id, nowMS, nil)
+}
+
+func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string) error {
 	adopted := false
 	err := b.use(func(s *SharedAccount) error {
 		s.ready = false
@@ -280,6 +284,15 @@ func (b *SharedAccountBorrow) Reconcile(id string, nowMS int64) error {
 			for exID := range known {
 				if !seen[exID] {
 					return fmt.Errorf("%w: order %s", ErrReconciliationOrderAbsent, exID)
+				}
+			}
+			if finality != nil {
+				*finality = "ok"
+				for _, order := range local.Orders {
+					if order.State != OrderPrepared && !terminalOrder(string(order.State)) {
+						*finality = "unconfirmed"
+						break
+					}
 				}
 			}
 			cash, err := decimal.NewFromString(venue.Cash)

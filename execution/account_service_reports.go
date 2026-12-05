@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/log"
 	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
-	"time"
 )
 
 const privateReportJoinTimeout = 15 * time.Second
@@ -99,6 +100,10 @@ func (b *SharedAccountBorrow) StartReports() error {
 // Startup cancellation applies only until registration completes. The accepted
 // stream then belongs to the account service, independently of its borrower.
 func (b *SharedAccountBorrow) StartReportsContext(callerCtx context.Context) error {
+	return b.StartObservedReports(callerCtx, nil)
+}
+
+func (b *SharedAccountBorrow) StartObservedReports(callerCtx context.Context, journal *lifecycle.Journal) error {
 	return b.use(func(s *SharedAccount) error {
 		if s.reportDone != nil {
 			select {
@@ -183,11 +188,15 @@ func (b *SharedAccountBorrow) StartReportsContext(callerCtx context.Context) err
 				case service.reportErrors <- errors.Join(cause, freezeErr):
 				default:
 				}
+				if id == "private-stream-closed" {
+					journal.Record("disconnect", "failed")
+				}
+				journal.Record("error", "failed")
 			}
 			ticker := time.NewTicker(tick)
 			defer ticker.Stop()
 			var lastFundingMS, lastReconcileMS int64
-			var outage transientOutage
+			outage := transientOutage{journal: journal}
 			// recoverCash fetches funding settlements. It is not run on every tick:
 			// a reconciliation cash mismatch fetches on demand (settleAndReconcile),
 			// and fundingRecoveryInterval keeps the watermark advancing. Polling it
