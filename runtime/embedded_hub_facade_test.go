@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,7 +29,15 @@ type embeddedHubFixture struct {
 	bridge  *biz.HubOrderBridgeConfig
 	rt      *Runtime
 	manager *biz.HubOrderMgr
+	// The Hub goroutine reads the quote while a test moves the price.
+	priceMu sync.Mutex
 	price   decimal.Decimal
+}
+
+func (f *embeddedHubFixture) setPrice(p decimal.Decimal) {
+	f.priceMu.Lock()
+	f.price = p
+	f.priceMu.Unlock()
 }
 
 func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfig)) *embeddedHubFixture {
@@ -47,7 +56,10 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	opts := &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
 	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(1000), MaxVirtualGross: decimal.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
 		now = time.Now().UnixMilli()
-		return execution.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 5000}, nil
+		f.priceMu.Lock()
+		price := f.price
+		f.priceMu.Unlock()
+		return execution.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 5000}, nil
 	}, IntentTTLMS: 5000}
 	if mutate != nil {
 		mutate(&bridge)
@@ -190,7 +202,7 @@ func TestEmbeddedHubFacadePendingTickFillsRestingLimit(t *testing.T) {
 	if err != nil || od == nil || od.Enter.Filled != 0 {
 		t.Fatalf("resting limit: %+v %v", od, err)
 	}
-	f.price = decimal.NewFromInt(90)
+	f.setPrice(decimal.NewFromInt(90))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if got := f.order(t, od.ID); got.Enter.Filled == 1 {

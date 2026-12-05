@@ -267,7 +267,9 @@ func TestSeriesObserverReceivesLiveRowsSkipsWarmupAndIsolatesFailures(t *testing
 	for i := 0; i < 2*seriesObserverQueueSize; i++ {
 		x.feed(t, x.bar(int64(180000+60000*i), false))
 	}
-	if time.Since(start) > 5*time.Second {
+	// A blocked feed never returns. The bound only has to absorb the race
+	// detector's slowdown of the feed loop itself.
+	if time.Since(start) > time.Minute {
 		t.Fatal("slow observer blocked the feed")
 	}
 	waitFor(t, "observer start", time.Second, func() bool { return calls.Load() >= 2 })

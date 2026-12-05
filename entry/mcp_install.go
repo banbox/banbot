@@ -178,7 +178,8 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 		lock := name + ".banbot.lock"
 		file, err := root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if errors.Is(err, os.ErrExist) {
-			return "", false, fmt.Errorf("client config is locked by a Banbot installation")
+			// A crashed installation leaves the lock behind. Name it so it can be removed.
+			return "", false, fmt.Errorf("client config is locked by a Banbot installation; if none is running, remove %s", filepath.Join(target.root, filepath.Dir(target.name), lock))
 		}
 		if err != nil {
 			return "", false, err

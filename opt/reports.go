@@ -2018,9 +2018,19 @@ func CalcMeasuresByReal(real []float64, rangeSecs int64, tf string, factor int, 
 		tfSecs = int(float64(tfSecs) / rate)
 	} else {
 		// 输入数量远多于给定周期，计算采样步长
-		step = max(1, int(math.Round(rate)))
+		// A range shorter than one period gives an infinite rate, whose
+		// integer conversion is platform dependent. Sample every input then.
+		if expNum > 0 {
+			step = max(1, int(math.Round(rate)))
+		}
 		smpNum = inLen / step
+		if smpNum <= 0 {
+			return 0, 0, nil
+		}
 		tfSecs = int(rangeSecs) / smpNum
+	}
+	if tfSecs <= 0 {
+		return 0, 0, nil
 	}
 	factor = yearSecs / tfSecs
 	prevVal := real[0]

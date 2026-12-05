@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -427,12 +428,13 @@ run_policy:
 	minute := int64(60_000)
 	anchor := snapshot.View().TimeRange.StartMS
 	end := snapshot.View().TimeRange.EndMS
-	sawQuoteProjection := false
+	// The storage input queries from its read-ahead goroutine as well.
+	var sawQuoteProjection atomic.Bool
 
 	query := func(ctx context.Context, sub orm.Subscription, start, stop int64, limit int) ([]*orm.DataSeries, error) {
 		if sub.TimeFrame == "1d" {
 			if slices.Contains(sub.Fields, "quote") && slices.Contains(sub.Fields, "volume") {
-				sawQuoteProjection = true
+				sawQuoteProjection.Store(true)
 			}
 			var rows []*orm.DataSeries
 			firstOpen := anchor - 12*day
@@ -522,7 +524,7 @@ run_policy:
 	if err != nil {
 		t.Fatalf("runFactorConfigs: %v", err)
 	}
-	if !sawQuoteProjection {
+	if !sawQuoteProjection.Load() {
 		t.Fatal("storage assembly did not project quote/volume for rolling universe on a close-only expression strategy")
 	}
 	res := results[0]
