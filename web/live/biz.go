@@ -41,6 +41,7 @@ func regApiBiz(api fiber.Router) {
 // A nil deps value preserves the legacy process-global entrypoint only.
 type apiHandlers struct {
 	deps           *biz.RuntimeDeps
+	gatewayRead    bool
 	remote         *biz.RemoteCommandService
 	strategyStatus strategyStatusTracker
 	lifecycle      dashboardLifecycle
@@ -297,7 +298,7 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 	if !h.runtime() {
 		return false
 	}
-	if _, _, backed, _ := h.executionAccount(account); backed {
+	if h.orderReadExecutionBacked(account) {
 		return false
 	}
 	// Only data-mode runtimes (no legacy trading composition at all) are refused;
@@ -306,6 +307,14 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 		return false
 	}
 	return h.deps.Trading == nil || h.deps.Trading.OrderManager(account) == nil
+}
+
+func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
+	if h.gatewayRead {
+		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || biz.BoundHubAccountReader(*h.deps) != nil
+	}
+	_, _, backed, _ := h.executionAccount(account)
+	return backed
 }
 
 func (h *apiHandlers) getBalance(c *fiber.Ctx) error {

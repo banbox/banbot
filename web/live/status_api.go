@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
 	"github.com/shopspring/decimal"
 )
@@ -250,7 +251,7 @@ func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarke
 		return result
 	}
 	result.Mode, result.Currency = ledger.Mode, ledger.Currency
-	_, metrics, _, _ := h.executionAccount(account)
+	metrics := h.dashboardMetrics(account, ledger.Snapshot)
 	if metrics.Valid {
 		result.Equity, result.Available = finiteNumber(metrics.Equity), finiteNumber(metrics.Available)
 	}
@@ -383,7 +384,7 @@ func (h *apiHandlers) readRiskSummary(account string) riskSummary {
 	if ledger.Mode == "" {
 		return result
 	}
-	_, metrics, _, _ := h.executionAccount(account)
+	metrics := h.dashboardMetrics(account, ledger.Snapshot)
 	if metrics.Valid {
 		if metrics.Equity >= metrics.Available && metrics.Available > 0 {
 			result.MarginUsed = finiteNumber(metrics.Equity - metrics.Available)
@@ -410,6 +411,28 @@ func (h *apiHandlers) readRiskSummary(account string) riskSummary {
 			}
 		}
 	}
+	instrumentSymbols := h.dashboardInstrumentSymbols()
+	result.Positions, result.GrossExposure = dashboardExposure(ledger.Snapshot.ActualPositions, func(inst execution.Instrument) decimal.Decimal {
+		if ledger.Hub != nil && !h.gatewayRead {
+			q, err := ledger.Hub.VisibleQuote(ctx, ledger.Account, inst.ID)
+			if err == nil && q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
+				return q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+			}
+		}
+		return h.dashboardLocalMark(instrumentSymbols, inst)
+	})
+	return result
+}
+
+func (h *apiHandlers) dashboardMetrics(account string, snapshot *execution.AccountSnapshot) strat.AccountMetrics {
+	if h.gatewayRead {
+		return h.gatewayExecutionMetrics(snapshot)
+	}
+	_, metrics, _, _ := h.executionAccount(account)
+	return metrics
+}
+
+func (h *apiHandlers) dashboardInstrumentSymbols() map[string]string {
 	instrumentSymbols := make(map[string]string)
 	bridge := h.deps.SharedOrderBridge
 	if bridge == nil && h.deps.HubOrderBridge != nil {
@@ -420,23 +443,18 @@ func (h *apiHandlers) readRiskSummary(account string) riskSummary {
 			instrumentSymbols[instrument.ID] = symbol
 		}
 	}
-	result.Positions, result.GrossExposure = dashboardExposure(ledger.Snapshot.ActualPositions, func(inst execution.Instrument) decimal.Decimal {
-		if ledger.Hub != nil {
-			q, err := ledger.Hub.VisibleQuote(ctx, ledger.Account, inst.ID)
-			if err == nil && q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
-				return q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+	return instrumentSymbols
+}
+
+func (h *apiHandlers) dashboardLocalMark(symbols map[string]string, inst execution.Instrument) decimal.Decimal {
+	for _, symbol := range []string{symbols[inst.ID], inst.ID} {
+		if symbol != "" {
+			if price := h.price(symbol); price > 0 && finiteNumber(price) != nil {
+				return decimal.NewFromFloat(price)
 			}
 		}
-		for _, symbol := range []string{instrumentSymbols[inst.ID], inst.ID} {
-			if symbol != "" {
-				if price := h.price(symbol); price > 0 && finiteNumber(price) != nil {
-					return decimal.NewFromFloat(price)
-				}
-			}
-		}
-		return decimal.Zero
-	})
-	return result
+	}
+	return decimal.Zero
 }
 
 func dashboardExposure(lots []execution.VirtualLot, mark func(execution.Instrument) decimal.Decimal) ([]dashboardPosition, *decimal.Decimal) {

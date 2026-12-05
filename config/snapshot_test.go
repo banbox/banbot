@@ -11,6 +11,21 @@ type snapshotTypedNode struct {
 	Next   *snapshotTypedNode
 }
 
+func TestSnapshotOwnsGatewayGrantsAndDesensitizesThem(t *testing.T) {
+	read := &GatewayReadConfig{TokenFile: "/run/secrets/node", Grants: map[string][]string{"subject": {"account"}}}
+	config := &Config{APIServer: &APIServerConfig{MCP: LiveMCPConfig{GatewayRead: read}}}
+	snapshot := NewSnapshot(config)
+	view := snapshot.View().APIServer.MCP.GatewayRead
+	view.Grants["subject"][0] = "other"
+	view.TokenFile = "/changed"
+	if read.Grants["subject"][0] != "account" || read.TokenFile != "/run/secrets/node" {
+		t.Fatal("snapshot shares gateway authorization configuration")
+	}
+	if config.Desensitize().APIServer.MCP.GatewayRead != nil || config.APIServer.MCP.GatewayRead != read {
+		t.Fatal("desensitized config exposed or mutated gateway authorization configuration")
+	}
+}
+
 func TestSnapshotOwnsMutableConfig(t *testing.T) {
 	source := &Config{
 		Pairs:     []string{"BTC/USDT"},

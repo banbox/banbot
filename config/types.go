@@ -237,8 +237,15 @@ type APIServerConfig struct {
 }
 
 type LiveMCPConfig struct {
-	Enable bool   `yaml:"enable" mapstructure:"enable"`
-	Level  string `yaml:"level,omitempty" mapstructure:"level"`
+	Enable      bool               `yaml:"enable" mapstructure:"enable"`
+	Level       string             `yaml:"level,omitempty" mapstructure:"level"`
+	GatewayRead *GatewayReadConfig `yaml:"gateway_read,omitempty" mapstructure:"gateway_read"`
+}
+
+type GatewayReadConfig struct {
+	TokenEnv  string              `yaml:"token_env,omitempty" mapstructure:"token_env"`
+	TokenFile string              `yaml:"token_file,omitempty" mapstructure:"token_file"`
+	Grants    map[string][]string `yaml:"grants" mapstructure:"grants"`
 }
 
 type UserConfig struct {

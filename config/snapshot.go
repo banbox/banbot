@@ -92,6 +92,11 @@ func cloneSnapshotConfig(c *Config) *Config {
 	if c.APIServer != nil {
 		item := *c.APIServer
 		item.CORSOrigins = slices.Clone(c.APIServer.CORSOrigins)
+		if c.APIServer.MCP.GatewayRead != nil {
+			gateway := *c.APIServer.MCP.GatewayRead
+			gateway.Grants = cloneWatchJobs(gateway.Grants)
+			item.MCP.GatewayRead = &gateway
+		}
 		item.Users = make([]*UserConfig, len(c.APIServer.Users))
 		for i, user := range c.APIServer.Users {
 			if user == nil {

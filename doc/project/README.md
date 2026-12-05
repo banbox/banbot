@@ -45,7 +45,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、交易
 | `execution/` | 账户级执行：单写入者 AccountOwner、VirtualLot/Plan/StoredOrder、账本、Hub RPC、恢复与对账、只读仪表盘状态 | [06_execution.md](06_execution.md) |
 | `factor/` | 因子 DAG 与表达式、Session/Batch、组合与生命周期策略、版本存储、统计套利、研究与回测 | [07_factor_engine.md](07_factor_engine.md) |
 | `kb/` | `GetKB` 读取时序、因子与统计套利知识库。`ListSkills` 和 `GetSkill` 读取供开发 MCP 与助手使用的嵌入式工作流 | [../README.md](../README.md)「AI 知识库」 |
-| `web/mcp/` | MCP 工具注册、参数 schema、授权过滤和 stdio/Streamable HTTP 传输 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发端 MCP」 |
+| `web/mcp/` | MCP 工具注册、参数 schema、授权过滤、stdio/Streamable HTTP 传输及独立实盘只读网关 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发端 MCP」「独立只读 MCP 网关」 |
 | `entry/ opt/ web/ rpc/ llm/` | CLI 与装配、回测与超参优化、开发/实盘 Web API 与鉴权、MCP 和浏览器助手、通知与 Telegram、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 
 既有的专题文档（保持独立）：

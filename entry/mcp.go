@@ -63,5 +63,6 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	flags.StringVar(&args.LogFile, "logfile", "", "log file path")
 	flags.StringVar(&args.TimeZone, "tz", "", "IANA display timezone; defaults to the host timezone")
 	flags.BoolVar(&args.MCPWrite, "mcp-write", false, "enable MCP source editing and builds")
+	command.AddCommand(newMCPGatewayCommand())
 	return command
 }

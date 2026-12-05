@@ -189,6 +189,11 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	handlers.regApiBiz(app.Group("/api/bot", auth))
 	handlers.regApiPub(app.Group("/api"))
 	handlers.regMCP(app, auth, cfg.MCP, dashboard)
+	if cfg.MCP.GatewayRead != nil {
+		if err := registerGatewayReadAPI(app, deps, *cfg.MCP.GatewayRead, dashboard); err != nil {
+			log.Warn("API gateway reads disabled", zap.Error(err))
+		}
+	}
 
 	// 添加静态文件服务
 	var err_ error
