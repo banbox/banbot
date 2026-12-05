@@ -73,6 +73,8 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 		Maintenance:       devMaintenanceRunner(exchangeFor),
 		BacktestPreflight: ValidateBacktestRunSpec,
 		InspectBacktest:   InspectBacktestRunSpec,
+		DeploymentConfig:  session.runSpec,
+		InspectPaper:      inspectManagedPaper(rt.BizDeps().DataDeps()),
 	})
 	if err != nil {
 		closeExchanges()

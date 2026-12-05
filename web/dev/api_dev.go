@@ -81,6 +81,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regBtExtAPI(api)
 	s.regOptimizeAPI(api)
 	s.regAgentAPI(api)
+	s.regDeployAPI(api)
 	api.Get("/download_task", s.getDownloadTask)
 }
 
@@ -232,6 +233,9 @@ func (s *DevServer) parsePath(curPath string) (string, error) {
 		if !pathWithin(curPath, filepath.Clean(baseDir)) {
 			return "", fmt.Errorf("path escapes root dir: %q", curPath)
 		}
+	}
+	if inPrivateDeployDir(curPath, s.DataDir()) {
+		return "", fmt.Errorf("managed deployment files are private")
 	}
 	return curPath, nil
 }
