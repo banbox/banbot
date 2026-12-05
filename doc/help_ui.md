@@ -112,7 +112,8 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/routes/dash/perf/+page.svelte**: 账户收益表现统计页面。
 - **src/routes/dash/order/+page.svelte**: 订单和持仓管理页面。
 - **src/routes/dash/rebate/+page.svelte**: 账户资金流水页面。Hub 账户显示凭据归属说明。
-- **src/routes/dash/setting/+page.svelte**: 查看机器人当前运行配置。
+- **src/routes/dash/setting/+page.svelte**: 查看白名单设置的运行值、已保存覆盖和重启状态，检查当前账户可见的通知渠道。
+- **仪表盘关联诊断**: 策略任务、订单、K 线、时序、日志、审计和执行页可保留节点、账户、标的与时间窗跳转。订单详情显示事件链，执行页显示账本及停机证据。
 - **src/routes/dash/tool/+page.svelte**: 交易所数据工具页面。Hub 账户显示凭据归属说明。
 - **src/routes/dash/log/+page.svelte**: 机器人实时日志页面。
 

@@ -3,8 +3,9 @@
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages.js';
   import { getAccApi, postAccApi } from '$lib/netio';
-  import { alerts } from '$lib/stores/alerts';
   import { acc } from '$lib/dash/store';
+  import OperationReceiptView from '$lib/dash/OperationReceipt.svelte';
+  import { createReceiptSession, operationReceipt, type OperationReceipt } from '$lib/dash/operation-receipt';
   import { localizeHref } from '$lib/paraglide/runtime';
   import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
   import Lifecycle from '../../../lib/dash/Lifecycle.svelte';
@@ -99,6 +100,9 @@
   });
 
   let delayHours = $state(3);
+  const receiptSession = createReceiptSession();
+  let timingReceipt = $state<OperationReceipt>();
+  let walletReceipt = $state<OperationReceipt>();
   let balanceState = $state<'loading' | 'ready' | 'unavailable'>('loading');
   let entryStatus = $derived(data.allowTradeAt <= getUTCStamp()
     ? m.allow_entry()
@@ -106,26 +110,33 @@
 
   async function saveAllowEntry() {
     const secs = delayHours * 3600;
+    const isCurrent = receiptSession.capture();
     const rsp = await postAccApi('/delay_entry', {secs});
-    
+    if (!isCurrent()) return;
+    timingReceipt = operationReceipt(rsp.code === 200 && !rsp.allowTradeAt ? { code: 400 } : rsp);
     if(rsp.code === 200 && rsp.allowTradeAt) {
       data.allowTradeAt = rsp.allowTradeAt;
-      alerts.success(m.save_success());
-      return;
     }
-    alerts.error(m.save_failed({msg: rsp.msg ?? ''}));
   }
 
   async function refreshWallet(){
+    const isCurrent = receiptSession.capture();
     const rsp = await postAccApi('/refresh_wallet', {});
+    if (!isCurrent()) return;
+    walletReceipt = operationReceipt(rsp);
     if(rsp.code === 200) {
       data.balanceTotal = rsp.total ?? 0;
       data.balanceItems = rsp.items ?? [];
       balanceState = 'ready';
-    }else{
-      alerts.error(rsp.msg ?? '');
     }
   }
+
+  onMount(() => {
+    const unsubscribe = acc.subscribe(account => {
+      if (receiptSession.select(account)) timingReceipt = walletReceipt = undefined;
+    });
+    return () => { receiptSession.select(); unsubscribe(); };
+  });
 
   let execution = $state<ExecutionStatus | null>(null);
   const checks = [
@@ -295,6 +306,7 @@
           </button>
         </div>
       </div>
+      <OperationReceiptView receipt={timingReceipt} action={m.delay_hours()} success={m.u6_receipt_entry_updated()} />
       <div class="overflow-x-auto">
         <table class="table table-sm">
           <tbody>
@@ -346,6 +358,7 @@
           <Icon name="refresh" class="size-6 cursor-pointer" onclick={refreshWallet}/>
         {/if}
       </h2>
+      <OperationReceiptView receipt={walletReceipt} action={m.refresh()} success={m.u6_receipt_wallet_refreshed()} />
       {#if balanceState !== 'ready' || !data.balanceItems.length}
         <p class="text-sm text-base-content/75" role="status">
           {balanceState === 'loading' ? m.loading() : balanceState === 'unavailable' ? m.live_balance_unavailable() : m.no_data()}

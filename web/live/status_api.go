@@ -70,6 +70,7 @@ type executionStatus struct {
 	LastLossStop       *execution.DashboardLossStop `json:"last_loss_stop"`
 	FactorTargets      *factorDashboardState        `json:"factor_targets,omitempty"`
 	StrategyJobs       []strategyJobStatus          `json:"strategy_jobs,omitempty"`
+	Diagnostics        *hubDiagnostics              `json:"diagnostics,omitempty"`
 }
 
 type riskSummary struct {
@@ -89,6 +90,7 @@ type dashboardLedger struct {
 	Hub            biz.HubDashboardReader
 	FactorOnly     bool
 	Snapshot       *execution.AccountSnapshot
+	SnapshotError  error
 }
 
 type dashboardMarket struct {
@@ -138,25 +140,18 @@ func (m *dashboardMarket) observe(msg *data.SeriesMsg) {
 	}
 }
 
-func (h *apiHandlers) readDashboardLedger(ctx context.Context, includeFactorOnly bool) dashboardLedger {
+func (h *apiHandlers) dashboardLedgerBinding(includeFactorOnly bool) dashboardLedger {
 	var ledger dashboardLedger
 	if !h.runtime() {
 		return ledger
 	}
-	var snapshot execution.AccountSnapshot
-	var err error
 	switch {
 	case h.deps.SharedExecution != nil:
 		account := h.deps.SharedExecution
 		ledger.Mode, ledger.Account = "embedded", account.AccountKey()
-		snapshot, err = account.Snapshot(ctx)
 	case h.deps.HubOrderBridge != nil:
 		bridge := h.deps.HubOrderBridge
 		ledger.Mode, ledger.Account, ledger.Hub = "hub", bridge.Account, bridge.Client
-		if ledger.Hub == nil {
-			return ledger
-		}
-		snapshot, err = ledger.Hub.Snapshot(ctx, ledger.Account)
 	default:
 		reader := biz.BoundHubAccountReader(*h.deps)
 		if reader == nil {
@@ -167,9 +162,24 @@ func (h *apiHandlers) readDashboardLedger(ctx context.Context, includeFactorOnly
 			return ledger
 		}
 		ledger.Account, ledger.Hub = reader.DashboardAccount()
+	}
+	return ledger
+}
+
+func (h *apiHandlers) readDashboardLedger(ctx context.Context, includeFactorOnly bool) dashboardLedger {
+	ledger := h.dashboardLedgerBinding(includeFactorOnly)
+	var snapshot execution.AccountSnapshot
+	var err error
+	switch {
+	case ledger.Mode == "embedded":
+		snapshot, err = h.deps.SharedExecution.Snapshot(ctx)
+	case ledger.Hub != nil:
 		snapshot, err = ledger.Hub.Snapshot(ctx, ledger.Account)
+	default:
+		return ledger
 	}
 	ledger.Currency = ledger.Account.SettlementDomain
+	ledger.SnapshotError = err
 	if err == nil {
 		ledger.Snapshot = &snapshot
 	}
@@ -239,6 +249,10 @@ func (h *apiHandlers) dashboardContext() (context.Context, context.CancelFunc) {
 }
 
 func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarket, includeFactorTargets bool) executionStatus {
+	return h.readExecutionStatusWithDiagnostics(account, market, includeFactorTargets, nil)
+}
+
+func (h *apiHandlers) readExecutionStatusWithDiagnostics(account string, market *dashboardMarket, includeFactorTargets bool, diagnostics *hubDiagnostics) executionStatus {
 	ctx, cancel := h.dashboardContext()
 	defer cancel()
 	now := h.nowMS()
@@ -246,6 +260,10 @@ func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarke
 	result.StrategyJobs = h.readStrategyStatus(account, now)
 	result.Health.Strategy = summarizeStrategyJobs(result.StrategyJobs)
 	ledger := h.readDashboardLedger(ctx, true)
+	result.Diagnostics = diagnostics
+	if diagnostics != nil {
+		diagnostics.applyLedger(ledger)
+	}
 	if ledger.Mode == "" {
 		return result
 	}
@@ -306,11 +324,10 @@ func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarke
 		result.Lots = append(result.Lots, dashboardLot{lot.ID, lot.Strategy, lot.Instrument.ID, lot.SignedSteps, lot.CostBasis})
 	}
 	for _, order := range snapshot.Orders {
-		switch order.State {
-		case execution.OrderFilled, execution.OrderCanceled, execution.OrderRejected:
+		open, uncertain := dashboardOrderProgress(order.State)
+		if !open {
 			continue
 		}
-		uncertain := order.State == execution.OrderSending || order.State == execution.OrderUnknown || order.State == execution.OrderCancelPending
 		result.Orders = append(result.Orders, dashboardOrder{
 			order.Intent.ID, order.Intent.Instrument.ID, order.Intent.Side, order.State,
 			order.Intent.Steps, order.FilledSteps, uncertain,
@@ -342,6 +359,9 @@ func summarizeStrategyJobs(jobs []strategyJobStatus) dashboardSignal {
 }
 
 func (s *executionStatus) applyAccountStatus(state execution.DashboardAccountStatus) {
+	if s.Diagnostics != nil {
+		s.Diagnostics.AccountStatus = "ready"
+	}
 	if state.SenderPID > 0 {
 		s.SenderPID = &state.SenderPID
 	}
@@ -471,6 +491,9 @@ func (h *apiHandlers) regStatusAPI(api fiber.Router) {
 	api.Get("/exec_status", func(c *fiber.Ctx) error {
 		return h.withStatusAccount(c, func(account string) error {
 			market, _ := c.Locals("dashboardMarket").(*dashboardMarket)
+			if c.Query("diagnostics") == "1" {
+				return h.getHubDiagnostics(c, account, market)
+			}
 			return c.JSON(h.readExecutionStatus(account, market, c.Query("factor_targets") == "1"))
 		})
 	})

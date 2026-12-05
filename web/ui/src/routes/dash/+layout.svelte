@@ -14,6 +14,7 @@
   import { factorMenuEnabled } from '$lib/results/live-api';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
   import { agentContext, agentScope, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
+  import { diagnosticScope, matchesDiagnosticScope } from '$lib/dash/diagnostics';
 
   let showAgent = $state(false);
   let agentButton = $state<HTMLButtonElement>();
@@ -32,6 +33,19 @@
   ];
   let collapsed = $state(false);
   let showAddBot = $state(false);
+  let accountsLoaded = $state(false);
+  const linkScope = $derived(typeof window !== 'undefined' ? diagnosticScope(page.url.searchParams) : undefined);
+  const scopeReady = $derived(!linkScope || (
+    accountsLoaded && $acc.token && matchesDiagnosticScope(linkScope, $acc)
+  ));
+  $effect(() => {
+    if (!accountsLoaded || !linkScope || scopeReady) return;
+    const target = $ctx.accounts.find(candidate => candidate.token && matchesDiagnosticScope(linkScope, candidate));
+    if (target) {
+      $site.apiHost = target.url;
+      activeAcc(target);
+    }
+  });
   $site.apiReady = false;
 
   // 检查是否在iframe中
@@ -62,7 +76,8 @@
 
   function clickAccount(acc: BotAccount) {
     activeAcc(acc)
-    location.reload();
+    if (linkScope) location.replace(page.url.pathname);
+    else location.reload();
   }
   
   function loginOk(info: BotTicket) {
@@ -89,6 +104,7 @@
       $site.apiReady = true;
       $site.apiReadyCbs.forEach(cb => cb());
       $site.apiReadyCbs = [];
+      accountsLoaded = true;
     });
     return () => {
       active = false;
@@ -145,9 +161,9 @@
       
       <div class="navbar-center">
         <ul class="menu w-full menu-horizontal px-1">
-          <li>
-            <details class="dropdown">
-              <summary class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200">{$acc.name+'/'+$acc.account}</summary>
+          <li class="min-w-0">
+            <details class="dropdown min-w-0">
+              <summary class="btn btn-ghost btn-sm block max-w-28 truncate normal-case text-sm hover:bg-base-200 sm:max-w-56">{$acc.name+'/'+$acc.account}</summary>
               <ul class="p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-48 border border-base-200">
                 {#each $ctx.accounts as acc}
                   <li>
@@ -178,8 +194,8 @@
             {/each}
           </ul>
         </details>
-        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200">{m.bot_list()}</a>
-        <button class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200" onclick={() => showAddBot = true}>{m.add_bot()}</button>
+        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-sm:hidden">{m.bot_list()}</a>
+        <button class="btn btn-ghost btn-sm btn-circle" title={m.add_bot()} aria-label={m.add_bot()} onclick={() => showAddBot = true}><Icon name="plus" class="size-4"/></button>
         <button type="button" class="btn btn-ghost btn-sm btn-circle" title={m.agent_title()} aria-label={m.agent_title()}
           aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
           disabled={!$acc.token} onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-4"/></button>
@@ -189,7 +205,13 @@
 		
     <div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
 		<main class="flex-1 min-w-0 flex flex-col relative self-stretch">
-			{@render children()}
+      {#if scopeReady}
+        {@render children()}
+      {:else if accountsLoaded}
+        <p class="p-4 text-error" role="alert">{m.diag_scope_unavailable()}</p>
+      {:else}
+        <p class="p-4" role="status">{m.loading()}</p>
+      {/if}
 
 			<!-- 悬浮菜单控制按钮 - 仅在iframe模式下显示 -->
 			{#if $site.isInIframe}
@@ -202,7 +224,7 @@
 			</button>
 			{/if}
 		</main>
-      {#if showAgent && $acc.token}
+      {#if scopeReady && showAgent && $acc.token}
         {#key JSON.stringify([$acc.id, $acc.token])}
           <AgentPanel live={true} scope={agentScope($acc)} account={$acc.account} context={{ ...pageContext(page.url), ...selection }} close={closeAgent}/>
         {/key}

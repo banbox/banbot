@@ -12,7 +12,7 @@
 </script>
 
 {#snippet pagination(total: number, pageSize: number, currentPage: number, onPageChange: (newPage: number) => void, onPageSizeChange: (newSize: number) => void, nextDisabled = false)}
-  <div class="flex justify-between items-center">
+  <div class="flex flex-wrap justify-between items-center gap-2">
     <div class="flex items-center gap-2">
       <span>{m.page_size()}: </span>
       <input type="number" class="input input-sm w-20" value={pageSize} onchange={e => onPageSizeChange(Number(e.currentTarget.value))} />

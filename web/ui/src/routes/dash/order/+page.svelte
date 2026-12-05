@@ -14,11 +14,17 @@
   import { pagination } from '$lib/Snippets.svelte';
   import { acc } from '$lib/dash/store';
   import { watchDashboard } from '$lib/dash/events';
+  import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
+  import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
+  import { diagnosticFailure, linkedOrderDiagnostics, readDiagnostics } from '$lib/dash/diagnostics';
   import { getOps, jobKey, remoteKey, runLiveAction, type JobControl } from '$lib/dash/ops';
+  import OperationReceiptView from '$lib/dash/OperationReceipt.svelte';
+  import { createReceiptSession, operationReceipt, type OperationReceipt } from '$lib/dash/operation-receipt';
 
   let tabName = $state('bot'); // bot/exchange/position
   let banodList = $state<InOutOrder[]>([]);
   let botOrderState = $state<'loading' | 'ready' | 'error'>('loading');
+  let orderFailure = $state<'permission' | 'offline' | 'failure'>();
   let exgodList = $state<BanExgOrder[]>([]);
   let exgposList = $state<Position[]>([]);
   let pageSize = $state(15);
@@ -31,6 +37,14 @@
   let showCloseExg = $state(false);
   let openingOd = $state(false);
   let closeSubmitting = $state(false);
+  const receiptSession = createReceiptSession();
+  let profitReceipt = $state<OperationReceipt>();
+  let updatedOrders = $state(0);
+  let entryReceipt = $state<{ result: OperationReceipt; target: string }>();
+  let botCloseReceipt = $state<{ result: OperationReceipt; id: string }>();
+  let positionCloseReceipt = $state<{ result: OperationReceipt; symbol: string; side?: string }>();
+  let botCloseInTable = $derived(banodList.some(order => String(order.id) === botCloseReceipt?.id));
+  let positionCloseInTable = $derived(exgposList.some(pos => pos.symbol === positionCloseReceipt?.symbol && pos.side === positionCloseReceipt?.side));
   let closeRequest = 0;
   let showCloseReview = $state(false);
   let closeReview = $state.raw<{
@@ -54,6 +68,7 @@
   let pendingOrders: Promise<unknown> | undefined;
   let botQuery: Record<string, any> | undefined;
   let dashboardAccount: typeof $acc | undefined;
+  const linked = $derived(readDiagnostics(page.url.searchParams));
 
   let search = $state({
     status: '',
@@ -148,7 +163,10 @@
       if (pendingOrders === pending) pendingOrders = undefined;
     }
     if (!isCurrent() || account !== $acc || request !== orderRequest || data.source !== tabName) return;
-    if (tabName === 'bot') botOrderState = rsp.code === 200 ? 'ready' : 'error';
+    if (tabName === 'bot') {
+      botOrderState = rsp.code === 200 ? 'ready' : 'error';
+      orderFailure = rsp.code === 200 ? undefined : diagnosticFailure(rsp.code, rsp.msg);
+    }
     if (rsp.code !== 200) return;
     let res = rsp.data ?? [];
     exFilter = '';
@@ -188,35 +206,36 @@
   async function previewClose(target: NonNullable<typeof closeReview>['target']) {
     if (!canWrite || closeSubmitting) return;
     const account = $acc;
+    const isCurrent = receiptSession.capture();
     const request = ++closeRequest;
+    if (target.source === 'bot') botCloseReceipt = undefined;
+    else positionCloseReceipt = undefined;
     closeReview = { account, target };
     showCloseReview = true;
     const rsp = await getAccApi('/close_preview', target);
-    if (request !== closeRequest || account !== $acc || !showCloseReview) return;
+    if (!isCurrent() || request !== closeRequest || account !== $acc || !showCloseReview) return;
     closeReview = rsp.code === 200 && rsp.account === account.account && Array.isArray(rsp.items)
       ? { account, target, items: rsp.items }
-      : { account, target, error: rsp.msg || m.wp16_preview_unavailable() };
+      : { account, target, error: rsp.code === 401 || rsp.code === 403
+        ? m.u6_receipt_forbidden() : m.wp16_preview_unavailable() };
   }
 
   async function submitClose() {
     const review = closeReview;
     if (!canWrite || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
     const { source, ...body } = review.target;
+    const isCurrent = receiptSession.capture();
     closeSubmitting = true;
     try {
       const rsp = await postAccApi(source === 'bot' ? '/exit_order' : '/close_exg_pos', body);
-      if (review.account !== $acc) return;
+      if (!isCurrent() || review.account !== $acc) return;
       showCloseReview = false;
-      if (rsp.code !== 200) {
-        alerts.error(rsp.msg || m.close_order_failed());
-        return;
-      }
+      const result = operationReceipt(rsp, true);
+      const target = review.target;
+      if (target.source === 'bot') botCloseReceipt = { result, id: target.orderId };
+      else positionCloseReceipt = { result, symbol: target.symbol, side: target.side };
+      if (rsp.code !== 200) return;
       if (source === 'position') showCloseExg = false;
-      const close = rsp.closeNum ?? 0;
-      const fail = rsp.failNum ?? 0;
-      let message: string = m.wp16_close_submitted({ close, fail });
-      if (source === 'position' && rsp.doneNum) message += ` ${m.filled_orders({ num: rsp.doneNum })}`;
-      alerts.addAlert(fail > 0 || rsp.errMsg ? 'warning' : 'success', rsp.errMsg ? `${message}\n${rsp.errMsg}` : message);
       await loadData(1);
     } finally {
       closeSubmitting = false;
@@ -255,6 +274,7 @@
   }
 
   function openEntryForm() {
+    entryReceipt = undefined;
     selectedJob = entryJobs[0] ? jobKey(entryJobs[0]) : '';
     entryReview = false;
     showOpenOrder = true;
@@ -263,6 +283,7 @@
   async function doOpenOrder() {
     if (openingOd || !canWrite || !entryReview || !entryJob || !entryCost) return;
     const { pair, strategy, tf } = entryJob;
+    const isCurrent = receiptSession.capture();
     const data = {
       pair, strategy, tf, side: entrySide, cost: entryCost,
       limit: entryType === 'limit' ? entryLimit : undefined,
@@ -273,16 +294,14 @@
     openingOd = true;
     try {
       const rsp = await runLiveAction('force_enter', data, entryAttempt.key);
-      if (rsp.code !== 200) {
-        alerts.error(rsp.msg || m.open_order_failed());
-        return;
-      }
+      if (!isCurrent()) return;
+      entryReceipt = { result: operationReceipt(rsp), target: `${pair} · ${tf} · ${strategy}` };
+      if (rsp.code !== 200) return;
       entryAttempt = undefined;
       entryCost = undefined;
       entryLimit = undefined;
       entryStopLoss = undefined;
       showOpenOrder = false;
-      alerts.success(m.live_entry_submitted());
       await loadData(1);
     } finally {
       openingOd = false;
@@ -290,18 +309,28 @@
   }
 
   async function clickCalcProfits() {
+    const isCurrent = receiptSession.capture();
     const rsp = await postAccApi('/calc_profits', {});
-    
-    if (rsp.code !== 200) {
-      alerts.error(m.update_failed({msg: rsp.msg ?? ''}));
-    } else {
-      alerts.success(m.updated_orders({num: rsp.num ?? 0}));
-      await loadData(currentPage);
-    }
+    if (!isCurrent()) return;
+    profitReceipt = operationReceipt(rsp);
+    updatedOrders = Number.isSafeInteger(rsp.num) && rsp.num >= 0 ? rsp.num : 0;
+    if (rsp.code === 200) await loadData(currentPage);
   }
 
   $effect(() => {
-    const id = page.url.searchParams.get('order_id');
+    const context = linked;
+    untrack(() => {
+      search.symbols = context.pair ?? '';
+      search.strategy = context.strategy ?? '';
+      search.startMs = context.start_ms ? String(context.start_ms) : '';
+      search.stopMs = context.end_ms ? String(context.end_ms) : '';
+      botQuery = undefined;
+      if ($acc.token && tabName === 'bot') void loadData(1);
+    });
+  });
+
+  $effect(() => {
+    const id = linked.order_id;
     const account = $acc;
     if (!id || !/^[1-9]\d*$/.test(id) || !account.token) return;
     let current = true;
@@ -354,6 +383,15 @@
   });
 
   onMount(() => {
+    const unsubscribeReceipts = acc.subscribe(account => {
+      if (!receiptSession.select(account)) return;
+      profitReceipt = entryReceipt = botCloseReceipt = positionCloseReceipt = undefined;
+      canWrite = false;
+      entryAttempt = undefined;
+      entryCost = entryLimit = entryStopLoss = undefined;
+      showOpenOrder = showCloseReview = showCloseExg = false;
+      closeReview = undefined;
+    });
     const stop = watchDashboard(['orders', 'jobs'], async (changed, isCurrent) => {
       if (dashboardAccount !== $acc) {
         dashboardAccount = $acc;
@@ -385,15 +423,19 @@
         }) : undefined
       ]);
     });
-    return () => { orderRequest++; stop(); };
+    return () => { orderRequest++; receiptSession.select(); unsubscribeReceipts(); stop(); };
   });
 </script>
 
 <!-- 主体内容 -->
 <div class="bg-base-100 p-4 min-h-[600px] border border-base-200">
   <div class="flex flex-col gap-4">
+    <DiagnosticLinks current="order" selection={{
+      pair: search.symbols || undefined, strategy: search.strategy || undefined,
+      start_ms: parseInputTime(search.startMs) || undefined, end_ms: parseInputTime(search.stopMs) || undefined
+    }} />
     <!-- Tab Menu -->
-    <div class="flex justify-between items-center">
+    <div class="flex flex-wrap justify-between items-center gap-2">
       <div class="tabs tabs-boxed bg-base-200/50 p-1 rounded-md">
         <button
           class="tab tab-sm transition-all duration-200 px-4 {tabName === 'bot' ? 'tab-active bg-primary/90 text-primary-content' : 'hover:bg-base-300'}"
@@ -454,6 +496,23 @@
           {/if}
         {/if}
       </div>
+      {/if}
+    </div>
+    <div class="space-y-1">
+      {#if tabName === 'bot'}
+        <OperationReceiptView receipt={profitReceipt} action={m.update_profits()} success={m.updated_orders({ num: updatedOrders })} />
+        <OperationReceiptView receipt={showOpenOrder ? undefined : entryReceipt?.result} action={m.open_order()}
+          target={entryReceipt?.target} success={m.live_entry_submitted()} />
+        {#if botCloseReceipt && !botCloseInTable}
+          <OperationReceiptView receipt={botCloseReceipt.result}
+            action={botCloseReceipt.id === 'all' ? m.close_all() : m.close_order()}
+            target={botCloseReceipt.id === 'all' ? undefined : `#${botCloseReceipt.id}`} />
+        {/if}
+      {:else if tabName === 'position' && positionCloseReceipt && !showCloseExg && !positionCloseInTable}
+        <OperationReceiptView receipt={positionCloseReceipt.result}
+          action={positionCloseReceipt.symbol === 'all' ? m.close_all() : m.close_position()}
+          target={positionCloseReceipt.symbol === 'all' ? undefined
+            : `${positionCloseReceipt.symbol} · ${positionCloseReceipt.side === 'short' ? m.short() : m.long()}`} />
       {/if}
     </div>
 
@@ -570,11 +629,16 @@
                       </button>
                     {/if}
                   </div>
+                  {#if botCloseReceipt?.id === String(order.id)}
+                    <OperationReceiptView receipt={botCloseReceipt?.result} action={m.close_order()} />
+                  {/if}
                 </td>
               </tr>
             {:else}
               <tr><td colspan="11" class="text-center" role="status">
-                {botOrderState === 'loading' ? m.loading() : botOrderState === 'error' ? m.live_operation_failed() : m.no_data()}
+                {#if botOrderState === 'loading'}{m.loading()}
+                {:else if orderFailure}<DiagnosticError state={orderFailure} />
+                {:else}{m.no_data()}{/if}
               </td></tr>
             {/each}
           </tbody>
@@ -657,6 +721,9 @@
                       </button>
                     {/if}
                   </div>
+                  {#if !showCloseExg && positionCloseReceipt?.symbol === pos.symbol && positionCloseReceipt?.side === pos.side}
+                    <OperationReceiptView receipt={positionCloseReceipt?.result} action={m.close_position()} />
+                  {/if}
                 </td>
               </tr>
             {/each}
@@ -674,7 +741,11 @@
 
 <!-- Modals -->
 <InOutOrderDetail bind:show={showOdDetail} order={selectedOrder} editable={(selectedOrder?.status ?? 0) < 4 }
-  lifecycleExchange={detailExchange} {loadLifecycle} />
+  lifecycleExchange={detailExchange} {loadLifecycle}>
+  {#snippet diagnostics(order)}
+    <DiagnosticLinks current="order" selection={linkedOrderDiagnostics(order, linked)} />
+  {/snippet}
+</InOutOrderDetail>
 {#if $acc.env !== 'dry_run'}
   <ExgOrderDetail bind:show={showExOdDetail} order={selectedExgOrder} />
   <ExgPositionDetail bind:show={showExgPosDetail} pos={selectedExgPos} />
@@ -692,6 +763,7 @@
         <dt>{m.stop_loss_price()}</dt><dd>{entryStopLoss}</dd>
       {/if}
     </dl>
+    <OperationReceiptView receipt={entryReceipt?.result} action={m.open_order()} success={m.live_entry_submitted()} />
     <div class="mt-4 flex justify-end gap-2">
       <button class="btn btn-sm btn-ghost" disabled={openingOd} onclick={() => entryReview = false}>{m.edit()}</button>
       <button class="btn btn-sm btn-primary" disabled={openingOd} onclick={doOpenOrder}>{m.confirm()}</button>
@@ -784,6 +856,9 @@
         </fieldset>
       {/if}
 
+      {#if positionCloseReceipt?.symbol === closeExgPos.symbol && positionCloseReceipt?.side === closeExgPos.side}
+        <OperationReceiptView receipt={positionCloseReceipt?.result} action={m.close_position()} />
+      {/if}
       <div class="flex justify-end mt-4">
         <button
           class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none"

@@ -12,15 +12,22 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { localizeHref } from '$lib/paraglide/runtime';
+  import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
+  import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
+  import { diagnosticFailure, readDiagnostics } from '$lib/dash/diagnostics';
+  import { filterDiagnosticLogs } from '$lib/dash/diagnostic-evidence';
 
   let logs = $state('');
   let logStart = $state(-1);
   let loadingLogs = $state(false);
+  let logStatus = $state<'loading' | 'ready' | 'disabled' | ReturnType<typeof diagnosticFailure>>('loading');
   let keepHistory = false;
   let request = 0;
   let dashboardAccount: typeof $acc | undefined;
   const topic = $derived(typeof window !== 'undefined' ? logTopic(page.url.searchParams.get('topic')) : '');
-  const visibleLogs = $derived(filterLogs(logs, topic));
+  const linked = $derived(readDiagnostics(typeof window !== 'undefined' ? page.url.searchParams : new URLSearchParams()));
+  const scoped = $derived(Boolean(linked.pair || linked.order_id || linked.start_ms || linked.end_ms));
+  const visibleLogs = $derived(filterDiagnosticLogs(filterLogs(logs, topic), linked));
   const topics = {
     process: m.live_process, market: m.live_market_freshness,
     connection: m.live_execution_connection, reconciliation: m.live_reconciliation
@@ -51,9 +58,10 @@
     });
     if (!isCurrent() || started !== request || account !== $acc) return;
     if(rsp.code != 200) {
-      if (mode !== 'live') alerts.error(rsp.msg || 'load logs failed');
+      logStatus = rsp.msg === 'no log file' ? 'disabled' : diagnosticFailure(rsp.code, rsp.msg);
       return;
     }
+    logStatus = 'ready';
     const slice = { start: rsp.start, text: rsp.data as string };
     const result = mode === 'live' && keepHistory ? mergeLogTail({ start: logStart, text: logs }, slice)
       : mode === 'older' && end >= 0 ? { start: slice.start, text: slice.text + logs } : slice;
@@ -69,6 +77,7 @@
         request++;
         loadingLogs = false;
         logs = '';
+        logStatus = 'loading';
         logStart = -1;
         keepHistory = false;
       }
@@ -100,12 +109,18 @@
         </button>
       </div>
     </div>
+    <DiagnosticLinks current="log" />
+    {#if scoped}<p class="text-xs text-base-content/70">{m.diag_log_scope()}</p>{/if}
     
     <div class="bg-base-200/50 rounded-lg p-4">
       {#if logStart > 0}
         <button class="link link-primary link-hover" onclick={() => loadLogs('older')} disabled={loadingLogs}>{loadingLogs ? m.loading() : m.load_more()}</button>
       {/if}
-      {#if topic && !visibleLogs}
+      {#if logStatus === 'loading'}
+        <p class="text-sm" role="status">{m.loading()}</p>
+      {:else if logStatus !== 'ready'}
+        <DiagnosticError state={logStatus} />
+      {:else if (topic || scoped) && !visibleLogs}
         <p class="mt-2 text-sm text-base-content/75">{m.wp15_log_no_matches()}</p>
       {:else if !visibleLogs}
         <p class="mt-2 text-sm text-base-content/75">{m.no_data()}</p>

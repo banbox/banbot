@@ -162,6 +162,12 @@ If you need to expose the dashboard to the Internet, it is strongly recommended 
 > When starting a live trading locally or after SSH port forwarding, the access URL for the robot is always 127.0.0.1:[port], where [port] is the value of `api_server.port`.  
 > If you use an nginx reverse proxy, these two addresses should be the ones accessed from nginx, such as "https://bot.myserver.com/8001"
 
+### Run diagnostics
+
+Use the links on strategy jobs and order details to open charts, series, logs, audit, or execution. Links retain the node, account, instrument, and selected time window. To open a shared link, sign in to the same node and account in your dashboard.
+
+Order details show the available lifecycle events. Logs match the loaded process log, and audit matches recent records for the account by order ID or job. Execution shows in-flight and unconfirmed orders, unassigned positions, the latest loss-stop trip, and recorded shutdown stages for the robot and Hub owner.
+
 ### Monitoring
 `check_bot.sh` checks only for a configuration filename in process arguments. The `live` argument below matches `live.yml`, not the `trade` subcommand. Also monitor Hub recovery warnings, account freezes and market-data availability; process liveness does not prove protection is active.
 
