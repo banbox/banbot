@@ -1,0 +1,16 @@
+{
+  "listen": "0.0.0.0:8010",
+  "audience": "banbot-mcp",
+  "token_file": "/run/gateway/tokens.json",
+  "nodes": [
+    {
+      "id": "paper-eu",
+      "url": "https://paper-eu.example.net",
+      "token_file": "/run/gateway/paper-eu.token",
+      "timeout_ms": 3000,
+      "max_concurrency": 4,
+      "max_page_size": 100,
+      "cache_ttl_ms": 2000
+    }
+  ]
+}

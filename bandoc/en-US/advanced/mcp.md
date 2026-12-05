@@ -36,6 +36,26 @@ Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.
 }
 ```
 
+## Read-only live gateway
+
+Run the gateway in a separate process with `banbot mcp gateway --config /run/gateway/gateway.json`. The default Streamable HTTP endpoint is `http://127.0.0.1:8010/api/mcp`. Configure clients to send `Authorization: Bearer <client-token>` on every request. For remote access, put an HTTPS reverse proxy in front of the gateway.
+
+On each robot, enable the private read endpoint with a separate node credential and an explicit grant for its bound account.
+
+```yaml
+api_server:
+  enable: true
+  mcp:
+    gateway_read:
+      token_file: /run/secrets/robot-read-token
+      grants:
+        observer: [paper]
+```
+
+Use a different random node token for each robot, generated with `openssl rand -hex 32`. Give the gateway a matching token through `token_file` or `token_env` for that node. Use HTTPS for remote robot URLs. The gateway has its own client token registry. A client grant must name the node and account, and the subject must also be granted on the robot. The registry uses SHA-256 digests, an exact audience and an expiry of at most one hour. Replace the registry atomically to rotate or revoke tokens. See `docker/gateway.md` in the repository for sample configuration and provisioning commands.
+
+Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. For orders, pass `data.source.next_cursor` as `before_id` on the next call. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. The catalog contains account monitoring tools.
+
 ## Research workflow
 
 1. Call `get_kb` and `list_strategies` to find engines and strategies. Use `get_config_schema` for configuration field types.

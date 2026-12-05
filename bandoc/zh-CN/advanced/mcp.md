@@ -36,6 +36,26 @@ banbot web --mcp --mcp-port 8001 --datadir /path/to/data
 }
 ```
 
+## 独立实盘只读网关
+
+用 `banbot mcp gateway --config /run/gateway/gateway.json` 启动独立进程。Streamable HTTP 的默认端点为 `http://127.0.0.1:8010/api/mcp`。客户端每次请求携带 `Authorization: Bearer <client-token>`。远程访问通过 HTTPS 反向代理接入。
+
+在每个机器人上启用专用只读入口，为绑定账户配置独立的节点凭据和主体授权。
+
+```yaml
+api_server:
+  enable: true
+  mcp:
+    gateway_read:
+      token_file: /run/secrets/robot-read-token
+      grants:
+        observer: [paper]
+```
+
+用 `openssl rand -hex 32` 为每个机器人生成不同的随机凭据，再从该节点的 `token_file` 或 `token_env` 向网关注入相同值。远程机器人使用 HTTPS URL。网关另有客户端令牌清单，校验 SHA-256 摘要、audience 和最长一小时的有效期。客户端须获准访问目标节点和账户，且主体须获机器人授权。原子替换清单可轮换或撤销令牌。完整配置和生成命令见仓库的 `docker/gateway.md`。
+
+调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。订单下一页把 `data.source.next_cursor` 传给 `before_id`。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。
+
 ## 研究流程
 
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。
