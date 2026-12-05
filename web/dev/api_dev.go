@@ -59,6 +59,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	api.Get("/logs", s.getLogs)
 	api.Get("/available_strats", getAvailableStrats)
 	api.Get("/strategy_catalog", getStrategyCatalog)
+	api.Post("/factor_params_draft", handleFactorParamsDraft)
 	api.Post("/backtest_preflight", s.handleBacktestPreflight)
 	api.Post("/run_backtest", s.handleRunBacktest)
 	api.Get("/bt_detail", s.getBtDetail)

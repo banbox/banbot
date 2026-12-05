@@ -21,10 +21,16 @@ type preflightArgs struct {
 
 func strategyCatalog() map[string]any {
 	definitions, portfolios := runner.DefinitionCatalog()
+	factors := make([]runner.DefinitionMetadata, 0, len(definitions))
+	for _, name := range definitions {
+		metadata, _ := runner.DescribeDefinition(name)
+		factors = append(factors, metadata)
+	}
 	return map[string]any{
 		"version": 1, "engines": []string{config.EngineTimeSeries, config.EngineFactor},
 		"definitions": definitions, "portfolio_builders": portfolios,
-		"backtest_modes": []runner.Mode{runner.Weights, runner.Events}, "mixed_mode": runner.Events,
+		"factor_strategies": factors,
+		"backtest_modes":    []runner.Mode{runner.Weights, runner.Events}, "mixed_mode": runner.Events,
 		"research_tasks": false, "live_binding_required": true,
 	}
 }

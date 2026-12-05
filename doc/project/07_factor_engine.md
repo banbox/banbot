@@ -94,6 +94,7 @@
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换）、`FullZeroOmissions` |
 | `policy_registry.go` | 组合策略注册表（内置 `lifecycle-v1` → `NewLifecyclePolicy`） |
 | `definition.go` | 全局 definition 注册表、builder 与 portfolio factory 注册；`PreparePortfolioConfig` |
+| `definition_metadata.go` | `DescribeDefinition` 读取策略 ID、版本、参数声明及默认数据要求；`RegisterDefinitionMetadata` 为已注册定义补充声明 |
 | `computation.go` | 共享计算：`ComputationGroup`、`sharedComputation`、`computationKey`、`RunMany`（多消费者 lockstep） |
 | `decision.go` | `compileDecision`（默认合成列自动剔除 `exposure_scale`/`long_scale`/`short_scale`/`volatility`/`beta` 及显式 `volatility_column`/`beta_column` 保留列）、`decisionEngine`（`evaluate`→`combine`→`buildPortfolio`，支持动态敞口缩放与绝对分数门控） |
 | `input.go` | 归档输入 `archiveInput`（`OpenVersionStore` 全量加载后分批）与 `replayInput` |
@@ -285,6 +286,8 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 **Panel 行开关**：`research.panel: none`（`Config.Panel`，默认 `all`）使 `JSONOutput` 不再写每个决策的“品种数×列数” panel 行（`Decision` 与 `DecisionAllocation`）；`{"Kind"...}` 事件行、`Result.Summary`（由 runner 的 `Accumulator` 在内存中累计，不读取已写出的行）与所有账本数值不受影响。
 
 ### 11. Web 因子视图
+
+因子目录用 `factor:<注册名>` 标识定义，独立于配置中的运行策略 ID。内置 `momentum-vol` 声明版本 `1`、默认决策周期的 `kline.close` 输入，以及窗口、组合规模、研究面板和源事件决策参数。扩展策略可以注册自己的声明。旧注册只有名称和 ID，声明查询返回独立的数据副本，不运行策略构造器。声明描述已有 YAML 字段，实际参数校验由各自的 CLI 解析器和策略定义执行。
 
 开发端统一回测报告用 `run.json` 确定策略与账户，用 `resolved.json` 展示解析值及来源，并分页读取 `events.jsonl` 中的目标决策。选择一条决策可查看权重或分配值、按组合 ID 关联的接受事件，以及同快照的因子列。因子值保留产物中的 JSON 类型和有效性。损坏事件行会标记为部分可读。快照无法归属单一因子计划时，仅显示可确认的决策与接受事件。
 
