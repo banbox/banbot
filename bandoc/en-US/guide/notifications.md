@@ -74,7 +74,7 @@ accounts:
 
 ## Shared-account (Hub) robots
 
-Dashboard configuration shows notification channel types visible to the selected account, including account overrides and configured status. It omits recipient and connection details. Test delivery is marked unavailable.
+Dashboard Configuration shows notification channel types visible to the selected account, including account overrides and configured status. Account administrators can select **Send test** to send a fixed message through enabled email, WeCom, and custom Telegram bot channels. The table shows each channel's result. Tests run independently of message filters and the async queue. Success means the provider or SMTP server accepted the message. The Dashboard shows sanitized failure reasons and skips the official Telegram relay because it cannot verify delivery.
 
 On the default prod / dry-run shared-account path every account of a robot has its own notification session. Telegram channels (`type: telegram`, including account references to them) are started only for the first tradable account (smallest account name, `no_trade` accounts excluded; with a single account, that account), because one bot token allows a single command listener per process; the other accounts skip them and a warning is logged. WeCom and email channels work for every account. Messages are asynchronous: they go through a bounded queue of 256 and are dropped, with a warning, when it is full. A startup status message is sent, and a `bot stop` message is sent on shutdown with a wait of at most 3 seconds; anything still queued is discarded. Exception alerts are sent through the same queue.
 
