@@ -23,7 +23,7 @@
 | 主题 | 文件 | 作用 |
 | --- | --- | --- |
 | 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线）。 |
-| | `mcp.go` | 开发 MCP stdio 命令，复用开发 Web 会话和任务调度。 |
+| | `mcp*.go` | 开发 MCP stdio、客户端配置与安装、诊断和项目脚手架命令。 |
 | | `common.go` | 命令组注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`，`registerBuiltInCommands` 命令树，全部 `bind*` 参数绑定器。 |
 | | `entry.go` | 薄包装：`RunBackTest`、`RunTrade`、`RunDownData`、kline 维护（correct/adj/export/purge）、`RunSpider`（已不可达）、`runInit`、data export/import。 |
 | | `runtime_logger.go`、`runtime_plan.go`、`runtime_tools.go`、`audit.go` | 日志装配、`internal inspect-data-plan`、data-server/corr/kline-consistency、数据审计。 |
@@ -314,6 +314,14 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 `banbot mcp` 通过 stdio 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。`banbot web --mcp` 在独立的 `net/http` 监听器提供 Streamable HTTP `/api/mcp`，默认地址为 `127.0.0.1:8001`。使用 `--mcp-port` 可改端口。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。
 
+`mcp config --client` 输出 Claude Code、Claude Desktop、Cursor 的 JSON 或 Codex TOML。配置使用绝对二进制、项目、数据和可选 YAML 路径。安装默认预览，`--apply` 应用，`--uninstall --apply` 删除。Claude Code 写项目 `.mcp.json`，其它客户端写用户配置。安装只编辑带归属标记的 `banbot` 条目，保留其它条目，写入前保存原文件备份。Codex 的管理区块之外保留原文本。已存在的非管理同名条目、外部符号链接及无法合并的配置返回错误。生成内容只有启动参数与管理标记。
+
+生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。诊断省略子进程日志及工具错误正文。
+
+`mcp scaffold` 在含普通文件 `main.go` 和 `go.mod` 的策略项目中补齐 `AGENTS.md` 与只读 `.mcp.json.example`。已鉴权的 `POST /api/dev/new_strat` 可通过 `agent_scaffold: true` 启用同一行为。开发 UI 默认不勾选，新建策略和生成文件限制在项目根目录内，已有 Agent 文件保留。
+
+Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/README.md)。生成器使用 `kb/skills` 内嵌工作流生成两个目录，支持只检查漂移。离线 CI 冒烟解析三种客户端配置，并通过 stdio 运行开发工具、任务调度器和 SQLite 状态存储。回测子进程使用可控 fixture。
+
 `web/mcp.Registry` 经官方 Go SDK 提供工具列表、JSON Schema、参数校验和调用。开发工具与 HTTP 处理器共用服务函数。工具覆盖策略目录、源码和时序策略参数定义、回测静态预检与任务提交、任务与报告查询、订单和日志分页、品种、时序 schema 与数据、覆盖范围、K 线下载及嵌入知识库和配置字段类型。K 线扩展列通过 `fields` 选择。自定义序列默认返回注册的全部字段。时序查询透传 `DataSeries.Values`，保留字段类型与 NULL。源码写入和构建需要 `--mcp-write`，源码写入要求读取时返回的摘要。源码和显式构建目标按策略项目根目录校验，解析符号链接后仍须位于根目录内。默认构建输出沿用当前可执行文件路径。
 
 提交回测和下载必须提供 `idempotency_key`。相同操作和键在同一数据目录重试时返回原 `ormu.Task` ID，参数不同时报冲突。回测和下载状态经 `get_task` 查询。工具结果的 `source` 含版本、时区、任务 ID、Unix 毫秒时间窗和分页游标，错误返回阶段、字段和原因。
@@ -356,7 +364,7 @@ stdio 下，带任务 ID 的成功响应包含 `notice`，提示宿主进程退�
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`common.go:305`）、`--opt-rounds`、`--concur`、`--picker`、`--each-pairs`、`--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web` 使用 `--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。`localhost` 和回环地址可省略 `--password`。其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
 - `hub`：`--execution-socket`（绝对路径，受 Unix socket 路径长度限制，见 `06_execution.md`）。
-- `web` 的 MCP 参数为 `--mcp`、`--mcp-port` 和 `--mcp-write`。`mcp` 命令接受 `--datadir`、`--config`、`--config-data`、`--tz`、`--logfile`、`--level` 和 `--mcp-write`。
+- `web` 的 MCP 参数为 `--mcp`、`--mcp-port` 和 `--mcp-write`。`mcp` stdio 接受 `--datadir`、`--project-dir`、`--config`、`--config-data`、`--tz`、`--logfile`、`--level` 和权限参数 `--read-only` 或 `--mcp-write`。
 - `hub` 与含时序策略的 `trade` 的配置必须含 `time_start`：`applyUnifiedArguments`（`config/run_spec.go`）在 `run_policy` 为空或含时序策略时调用 `Root.Apply`，缺少 `time_start`/`timerange` 时返回 `` `time_start` in yml is required ``。
 - 因子与时序：`backtest --mode weights|events`、`trade --dry-run --live-provider`。
 

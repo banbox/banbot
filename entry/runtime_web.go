@@ -28,6 +28,9 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if args.StrategyDir != "" {
+		snapshot = config.NewSnapshotWithDirs(snapshot.View(), snapshot.DataDir, args.StrategyDir, snapshot.Location())
+	}
 	if err := persistDockerWebConfig(snapshot, args); err != nil {
 		session.close()
 		return nil, nil, err

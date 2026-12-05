@@ -4,17 +4,36 @@ Start from the strategy project directory with the Banbot binary that contains i
 
 ## Local stdio
 
-For clients that accept JSON MCP configuration, set the executable and data directory paths.
+From your strategy project, build its binary and point it at an initialized research data directory and its database. Run these commands from the project root.
 
-```json
-{
-  "mcpServers": {
-    "banbot": {
-      "command": "/path/to/banbot",
-      "args": ["mcp", "--datadir", "/path/to/data"]
-    }
-  }
-}
+```sh
+go build -o bot .
+./bot mcp doctor --datadir /path/to/research-data
+./bot mcp install --client claude-code --datadir /path/to/research-data
+./bot mcp install --client claude-code --datadir /path/to/research-data --apply
+```
+
+The first `install` previews the change. Applying updates only the managed `banbot` entry and makes a private backup beside any existing file before replacement. Repeating an unchanged install is a no-op. Use `./bot mcp install --client claude-code --uninstall --apply` to remove the entry. A manually created server with the same name is left in place. Restart or reload the client after applying changes.
+
+| `--client` | Install location |
+| --- | --- |
+| `claude-code` | `.mcp.json` in the strategy project. Review the local paths before sharing this file and approve the project server in Claude Code. |
+| `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS or `%APPDATA%\Claude\claude_desktop_config.json` on Windows |
+| `codex` | `$CODEX_HOME/config.toml`, or `~/.codex/config.toml` when unset |
+| `cursor` | `~/.cursor/mcp.json` |
+
+Use `./bot mcp config --client codex --datadir /path/to/research-data` to print a TOML snippet. The other clients use JSON. `--project-dir` selects a different project, `--binary` selects its compiled binary, and repeatable `--config` supplies research YAML file paths. The generated entry carries paths and the permission selection. Keep credentials in the server-side research configuration or environment. On Windows, use the compiled `.exe` and invoke it with PowerShell syntax.
+
+`doctor` launches the specified executable, checks the project and data directories, negotiates MCP, and verifies tool permissions and strategy registration. Add `--strategy ma:demo` to require a particular registration. Use the same launch options as for installation.
+
+The generated stdio entries default to `--read-only`. To allow research submissions, downloads and task cancellation, add `--allow-research-run` to `install` or `config`, and use it with `doctor` to check that profile. Scope the data directory and database to research. Source editing, building and live trading are outside the generated configurations.
+
+The repository includes a [Claude Code plugin and standalone skills](../../../packaging/mcp/README.md). The plugin prompts for the strategy binary, project and data paths. Standalone skills can be installed separately in a client that supports `SKILL.md`.
+
+For optional project guidance and a read-only example, run the scaffold command from the strategy project or select **Add agent guide and read-only MCP example** in **New Strategy**.
+
+```sh
+./bot mcp scaffold --project-dir .
 ```
 
 ## Streamable HTTP

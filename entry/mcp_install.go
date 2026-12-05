@@ -1,0 +1,390 @@
+package entry
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+	"github.com/spf13/cobra"
+)
+
+const (
+	mcpMaxConfig = 16 << 20
+	mcpTOMLStart = "\n# BEGIN BANBOT MCP\n"
+	mcpTOMLEnd   = "# END BANBOT MCP\n"
+)
+
+type mcpConfigTarget struct{ root, name string }
+
+func mcpTarget(client, project string) (mcpConfigTarget, error) {
+	if client == "claude-code" {
+		return mcpConfigTarget{project, ".mcp.json"}, nil
+	}
+	if client == "codex" && os.Getenv("CODEX_HOME") != "" {
+		root, err := mcpAbsolutePath(os.Getenv("CODEX_HOME"), "CODEX_HOME")
+		return mcpConfigTarget{root, "config.toml"}, err
+	}
+	if client == "claude-desktop" && runtime.GOOS == "windows" {
+		root, err := mcpAbsolutePath(os.Getenv("APPDATA"), "APPDATA")
+		return mcpConfigTarget{root, filepath.Join("Claude", "claude_desktop_config.json")}, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return mcpConfigTarget{}, err
+	}
+	switch client {
+	case "codex":
+		return mcpConfigTarget{home, filepath.Join(".codex", "config.toml")}, nil
+	case "cursor":
+		return mcpConfigTarget{home, filepath.Join(".cursor", "mcp.json")}, nil
+	case "claude-desktop":
+		if runtime.GOOS == "darwin" {
+			return mcpConfigTarget{home, filepath.Join("Library", "Application Support", "Claude", "claude_desktop_config.json")}, nil
+		}
+		return mcpConfigTarget{}, fmt.Errorf("Claude Desktop install is supported on macOS and Windows; use mcp config to print the entry")
+	default:
+		return mcpConfigTarget{}, fmt.Errorf("unsupported MCP client")
+	}
+}
+
+func newMCPInstallCommand() *cobra.Command {
+	var opts mcpLaunchOptions
+	var client string
+	var dryRun, apply, uninstall bool
+	cmd := &cobra.Command{
+		Use: "install", Short: "preview, install or remove the managed Banbot MCP entry", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateMCPClient(client); err != nil {
+				return err
+			}
+			if apply && cmd.Flags().Changed("dry-run") && dryRun {
+				return fmt.Errorf("--apply and --dry-run cannot be combined")
+			}
+			project, err := opts.projectDir()
+			if err != nil {
+				return err
+			}
+			target, err := mcpTarget(client, project)
+			if err != nil {
+				return err
+			}
+			var snippet []byte
+			if !uninstall {
+				entry, err := opts.launch()
+				if err != nil {
+					return err
+				}
+				snippet, err = mcpClientSnippet(client, entry)
+				if err != nil {
+					return err
+				}
+			}
+			preview := dryRun && !apply
+			operation := "install"
+			if uninstall {
+				operation = "uninstall"
+			}
+			path := filepath.Join(target.root, target.name)
+			backup, changed, err := target.update(client == "codex", preview, snippet, client == "codex" && os.Getenv("CODEX_HOME") != "")
+			if err != nil {
+				return err
+			}
+			out := cmd.ErrOrStderr()
+			switch {
+			case !changed:
+				_, err = fmt.Fprintf(out, "No change needed for %s\n", path)
+			case preview:
+				_, err = fmt.Fprintf(out, "Dry run: would %s Banbot MCP in %s\n", operation, path)
+			default:
+				_, err = fmt.Fprintf(out, "Banbot MCP %s complete in %s\n", operation, path)
+			}
+			if err == nil && backup != "" {
+				_, err = fmt.Fprintf(out, "Backup: %s\n", filepath.Join(target.root, backup))
+			}
+			if err == nil && preview && snippet != nil {
+				_, err = cmd.OutOrStdout().Write(snippet)
+			}
+			return err
+		},
+	}
+	opts.bind(cmd)
+	flags := cmd.Flags()
+	flags.StringVar(&client, "client", "", "MCP client to configure")
+	flags.BoolVar(&dryRun, "dry-run", true, "preview without modifying files")
+	flags.BoolVar(&apply, "apply", false, "apply changes after backing up any existing config")
+	flags.BoolVar(&uninstall, "uninstall", false, "remove the managed Banbot entry")
+	return cmd
+}
+
+func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, createRoot bool) (backup string, changed bool, err error) {
+	root, err := os.OpenRoot(target.root)
+	if errors.Is(err, os.ErrNotExist) {
+		if snippet == nil {
+			return "", false, nil
+		}
+		if preview && createRoot {
+			return "", true, nil
+		}
+		if createRoot && !preview {
+			if err := os.MkdirAll(target.root, 0700); err != nil {
+				return "", false, err
+			}
+			root, err = os.OpenRoot(target.root)
+		}
+	}
+	if err != nil {
+		return "", false, err
+	}
+	defer root.Close()
+
+	parent := filepath.Dir(target.name)
+	if !preview {
+		if snippet != nil {
+			if err := root.MkdirAll(parent, 0700); err != nil {
+				return "", false, err
+			}
+		}
+		lock := target.name + ".banbot.lock"
+		file, err := root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if errors.Is(err, os.ErrNotExist) && snippet == nil {
+			return "", false, nil
+		}
+		if errors.Is(err, os.ErrExist) {
+			return "", false, fmt.Errorf("client config is locked by a Banbot installation")
+		}
+		if err != nil {
+			return "", false, err
+		}
+		_ = file.Close()
+		defer root.Remove(lock)
+	}
+
+	existing, err := readMCPConfig(root, target.name)
+	if err != nil {
+		return "", false, err
+	}
+	edit := editMCPJSON
+	if isTOML {
+		edit = editMCPTOML
+	}
+	next, err := edit(existing, snippet)
+	if err != nil || bytes.Equal(existing, next) {
+		return "", false, err
+	}
+	if preview {
+		return "", true, nil
+	}
+
+	temp := filepath.Join(parent, ".banbot-mcp-"+rand.Text()+".tmp")
+	if err := writeMCPConfig(root, temp, next); err != nil {
+		return "", false, err
+	}
+	defer root.Remove(temp)
+	current, err := readMCPConfig(root, target.name)
+	if err != nil {
+		return "", false, err
+	}
+	if (current == nil) != (existing == nil) || !bytes.Equal(current, existing) {
+		return "", false, fmt.Errorf("client config changed during installation; retry")
+	}
+	if existing != nil {
+		backup = target.name + ".banbot-" + rand.Text() + ".bak"
+		if err := writeMCPConfig(root, backup, existing); err != nil {
+			return "", false, err
+		}
+	}
+	if err := root.Rename(temp, target.name); err != nil {
+		return "", false, fmt.Errorf("replace client config: %w", err)
+	}
+	return backup, true, nil
+}
+
+func readMCPConfig(root *os.Root, name string) ([]byte, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("client config must be a regular file without a symlink")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, mcpMaxConfig+1))
+	if err == nil && len(raw) > mcpMaxConfig {
+		err = fmt.Errorf("client config exceeds 16 MiB")
+	}
+	return raw, err
+}
+
+func writeMCPConfig(root *os.Root, name string, data []byte) error {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		_ = root.Remove(name)
+	}
+	return err
+}
+
+func mcpJSONObject(raw []byte) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	opening, err := decoder.Token()
+	if err != nil || opening != json.Delim('{') {
+		return nil, fmt.Errorf("client config must contain a JSON object")
+	}
+	object := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || object[key] != nil {
+			return nil, fmt.Errorf("client config contains invalid or duplicate JSON keys")
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, fmt.Errorf("client config contains invalid JSON")
+		}
+		object[key] = value
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, fmt.Errorf("client config contains invalid JSON")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, fmt.Errorf("client config contains trailing JSON")
+	}
+	return object, nil
+}
+
+func editMCPJSON(existing, snippet []byte) ([]byte, error) {
+	config, servers := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	var err error
+	if existing != nil {
+		if config, err = mcpJSONObject(existing); err != nil {
+			return nil, err
+		}
+		if raw, found := config["mcpServers"]; found {
+			if servers, err = mcpJSONObject(raw); err != nil {
+				return nil, err
+			}
+		}
+	}
+	prior := servers["banbot"]
+	var prev mcpClientEntry
+	if prior == nil && snippet == nil {
+		return existing, nil
+	}
+	if prior != nil {
+		object, objectErr := mcpJSONObject(prior)
+		env, envErr := mcpJSONObject(object["env"])
+		if objectErr != nil || envErr != nil || len(object) != 3 || len(env) != 1 ||
+			json.Unmarshal(prior, &prev) != nil || prev.Env[mcpManagedEnv] != "1" ||
+			prev.Command == "" || len(prev.Args) == 0 || prev.Args[0] != "mcp" {
+			return nil, fmt.Errorf("existing JSON server banbot is unmanaged or customized")
+		}
+	}
+	if snippet == nil {
+		delete(servers, "banbot")
+	} else {
+		var next struct{ MCPServers map[string]mcpClientEntry }
+		if err := json.Unmarshal(snippet, &next); err != nil {
+			return nil, err
+		}
+		entry := next.MCPServers["banbot"]
+		if reflect.DeepEqual(prev, entry) {
+			return existing, nil
+		}
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return nil, err
+		}
+		servers["banbot"] = raw
+	}
+	config["mcpServers"], err = json.Marshal(servers)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.MarshalIndent(config, "", "  ")
+	return append(raw, '\n'), err
+}
+
+func editMCPTOML(existing, snippet []byte) ([]byte, error) {
+	parse := func(raw []byte) (map[string]any, error) {
+		out := make(map[string]any)
+		if err := toml.Unmarshal(raw, &out); err != nil {
+			return nil, fmt.Errorf("Codex config is invalid TOML")
+		}
+		return out, nil
+	}
+	config, err := parse(existing)
+	if err != nil {
+		return nil, err
+	}
+	servers, _ := config["mcp_servers"].(map[string]any)
+	prior, present := servers["banbot"]
+	base := existing
+	if present {
+		start := bytes.Index(existing, []byte(mcpTOMLStart))
+		end := bytes.Index(existing, []byte(mcpTOMLEnd))
+		entry, _ := prior.(map[string]any)
+		env, _ := entry["env"].(map[string]any)
+		if start < 0 || end < start || strings.Count(string(existing), mcpTOMLStart) != 1 ||
+			strings.Count(string(existing), mcpTOMLEnd) != 1 || len(entry) != 3 ||
+			len(env) != 1 || env[mcpManagedEnv] != "1" {
+			return nil, fmt.Errorf("existing Codex server banbot is unmanaged or customized")
+		}
+		end += len(mcpTOMLEnd)
+		if snippet != nil && bytes.Equal(existing[start:end], mcpTOMLBlock(snippet)) {
+			return existing, nil
+		}
+		base = bytes.Join([][]byte{existing[:start], existing[end:]}, nil)
+		delete(servers, "banbot")
+		if len(servers) == 0 {
+			delete(config, "mcp_servers")
+		}
+	}
+	if snippet == nil && !present {
+		return existing, nil
+	}
+	baseConfig, err := parse(base)
+	if empty, ok := config["mcp_servers"].(map[string]any); ok && len(empty) == 0 {
+		delete(config, "mcp_servers")
+	}
+	if empty, ok := baseConfig["mcp_servers"].(map[string]any); ok && len(empty) == 0 {
+		delete(baseConfig, "mcp_servers")
+	}
+	// Removing the marked block must not reparent or remove unrelated options.
+	if err != nil || !reflect.DeepEqual(baseConfig, config) {
+		return nil, fmt.Errorf("Codex managed block overlaps other settings")
+	}
+	if snippet == nil {
+		return base, nil
+	}
+	next := bytes.Join([][]byte{base, mcpTOMLBlock(snippet)}, nil)
+	if _, err := parse(next); err != nil {
+		return nil, fmt.Errorf("cannot append the managed entry to this Codex config")
+	}
+	return next, nil
+}
+
+func mcpTOMLBlock(snippet []byte) []byte {
+	return bytes.Join([][]byte{[]byte(mcpTOMLStart), snippet, []byte(mcpTOMLEnd)}, nil)
+}

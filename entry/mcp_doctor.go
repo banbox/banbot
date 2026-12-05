@@ -1,0 +1,132 @@
+package entry
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+
+	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
+)
+
+func newMCPDoctorCommand() *cobra.Command {
+	var opts mcpLaunchOptions
+	var strategy string
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use: "doctor", Short: "check the strategy binary, research paths, MCP handshake and permissions", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if timeout <= 0 {
+				return fmt.Errorf("--timeout must be positive")
+			}
+			entry, err := opts.launch()
+			if err != nil {
+				return err
+			}
+			if err := checkMCPDir(entry.Args[2], "--project-dir"); err != nil {
+				return err
+			}
+			if err := checkMCPDir(entry.Args[4], "--datadir"); err != nil {
+				return err
+			}
+			if _, err := exec.LookPath(entry.Command); err != nil {
+				return fmt.Errorf("--binary must point to an executable strategy binary")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+			defer cancel()
+			child := exec.CommandContext(ctx, entry.Command, entry.Args...)
+			child.Dir = entry.Args[2]
+			client := protocol.NewClient(&protocol.Implementation{Name: "banbot-mcp-doctor", Version: "1"}, nil)
+			session, err := client.Connect(ctx, &protocol.CommandTransport{
+				Command: child, TerminateDuration: time.Second, MaxLineLength: 4 << 20,
+			}, nil)
+			// Child logs and tool error messages can contain connection settings.
+			if err != nil {
+				return fmt.Errorf("MCP handshake failed; check that the strategy binary supports MCP and the research configuration and database are available")
+			}
+			defer session.Close()
+			identity := session.InitializeResult()
+			if identity == nil || identity.ServerInfo == nil || identity.ServerInfo.Name != "banbot" || identity.ProtocolVersion == "" {
+				return fmt.Errorf("MCP handshake did not identify a Banbot server")
+			}
+			count, err := checkMCPTools(ctx, session, opts.research)
+			if err != nil {
+				return err
+			}
+			if err := checkMCPStrategies(ctx, session, strategy); err != nil {
+				return err
+			}
+			mode := "read-only"
+			if opts.research {
+				mode = "research run"
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Strategy binary and research paths OK\nMCP handshake OK (%s)\nTool permissions OK (%s, %d tools)\n",
+				identity.ProtocolVersion, mode, count)
+			return err
+		},
+	}
+	opts.bind(cmd)
+	cmd.Flags().StringVar(&strategy, "strategy", "", "also require a specific registered strategy name")
+	cmd.Flags().DurationVar(&timeout, "timeout", 20*time.Second, "maximum time for MCP checks")
+	return cmd
+}
+
+func checkMCPTools(ctx context.Context, session *protocol.ClientSession, research bool) (int, error) {
+	tools := make(map[string]bool)
+	for tool, err := range session.Tools(ctx, nil) {
+		if err != nil {
+			return 0, fmt.Errorf("MCP tools/list failed")
+		}
+		if !mcpReadOnlyTool(tool.Name) && !(research && mcpResearchTaskTool(tool.Name)) {
+			return 0, fmt.Errorf("MCP exposes a tool outside the selected permissions")
+		}
+		tools[tool.Name] = true
+	}
+	for _, name := range []string{"list_strategies", "get_task", "get_kb"} {
+		if !tools[name] {
+			return 0, fmt.Errorf("MCP is missing required tool %s", name)
+		}
+	}
+	if research && (!tools["submit_backtest"] || !tools["cancel_task"]) {
+		return 0, fmt.Errorf("MCP is missing research submission or cancellation")
+	}
+	return len(tools), nil
+}
+
+func mcpResearchTaskTool(name string) bool {
+	switch name {
+	case "submit_backtest", "submit_optimize", "submit_data_download", "cancel_task":
+		return true
+	default:
+		return false
+	}
+}
+
+func checkMCPStrategies(ctx context.Context, session *protocol.ClientSession, wanted string) error {
+	result, err := session.CallTool(ctx, &protocol.CallToolParams{Name: "list_strategies"})
+	if err != nil || result == nil || result.IsError {
+		return fmt.Errorf("MCP cannot read strategy registrations; check the project directory and compiled binary")
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	var catalog struct {
+		Data struct {
+			TimeSeries  []string `json:"time_series"`
+			Definitions []string `json:"definitions"`
+		} `json:"data"`
+	}
+	if err != nil || json.Unmarshal(raw, &catalog) != nil {
+		return fmt.Errorf("MCP returned an invalid strategy catalog")
+	}
+	names := append(catalog.Data.TimeSeries, catalog.Data.Definitions...)
+	if !slices.ContainsFunc(names, func(name string) bool { return strings.TrimSpace(name) != "" }) {
+		return fmt.Errorf("no strategies registered; rebuild the binary with the strategy project")
+	}
+	if wanted != "" && !slices.Contains(names, wanted) {
+		return fmt.Errorf("the specified strategy is missing from the compiled binary")
+	}
+	return nil
+}

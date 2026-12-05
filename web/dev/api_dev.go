@@ -195,15 +195,16 @@ func (s *DevServer) handleFileOp(c *fiber.Ctx) error {
 
 func (s *DevServer) handleNewStrat(c *fiber.Ctx) error {
 	type NewStratArgs struct {
-		Folder string `json:"folder" validate:"required"`
-		Name   string `json:"name" validate:"required"`
+		Folder        string `json:"folder" validate:"required"`
+		Name          string `json:"name" validate:"required"`
+		AgentScaffold bool   `json:"agent_scaffold"`
 	}
 
 	var args = new(NewStratArgs)
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
-	err := s.makeNewStrat(args.Folder, args.Name)
+	err := s.makeNewStrat(args.Folder, args.Name, args.AgentScaffold)
 	if err != nil {
 		return err
 	}

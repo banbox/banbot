@@ -5,13 +5,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/token"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
-
-	"github.com/banbox/banbot/utils"
 )
 
 var (
@@ -49,10 +51,80 @@ func (s *DevServer) getRootDir() (string, error) {
 	return workDir, nil
 }
 
-func (s *DevServer) makeNewStrat(folder, name string) error {
+const agentScaffoldGuide = "# Banbot strategy project\n\n" +
+	"Build the strategy binary from the project root and verify the local research MCP setup:\n\n" +
+	"```sh\n" +
+	"go build -o bot .\n" +
+	"export BanDataDir=\"/path/to/research-data\"\n" +
+	"./bot mcp doctor --project-dir . --datadir \"$BanDataDir\"\n" +
+	"```\n\n" +
+	"Use `.mcp.json.example` as a read-only stdio configuration. Replace its placeholders " +
+	"with absolute paths to the built binary, this project, and a local research data directory. " +
+	"Keep credentials out of client configuration, source files, and research reports.\n\n" +
+	"Report task IDs, sample ranges, costs, data gaps, and permission limits when summarizing research.\n"
+
+const agentScaffoldMCP = `{
+  "mcpServers": {
+    "banbot-research": {
+      "command": "/path/to/strategy-project/bot",
+      "args": ["mcp", "--read-only", "--project-dir", "/path/to/strategy-project", "--datadir", "/path/to/research-data"]
+    }
+  }
+}
+`
+
+// WriteAgentScaffold adds the missing agent files to an existing strategy project.
+func WriteAgentScaffold(projectDir string) error {
+	root, err := os.OpenRoot(projectDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return writeAgentScaffold(root)
+}
+
+func writeAgentScaffold(root *os.Root) error {
+	for _, name := range []string{"go.mod", "main.go"} {
+		info, err := root.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: expected regular file %s", errBadRoot, name)
+		}
+	}
+	for _, file := range []struct{ name, contents string }{
+		{"AGENTS.md", agentScaffoldGuide},
+		{".mcp.json.example", agentScaffoldMCP},
+	} {
+		if err := writeNewProjectFile(root, file.name, file.contents); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeNewProjectFile(root *os.Root, name, contents string) error {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := io.WriteString(file, contents)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return errors.Join(err, root.Remove(name))
+	}
+	return nil
+}
+
+func (s *DevServer) makeNewStrat(folder, name string, agentScaffold bool) error {
 	// 验证策略名称格式
-	if ok := reStratName.MatchString(name); !ok {
+	if !reStratName.MatchString(name) || !token.IsIdentifier(name) || name == "init" {
 		return fmt.Errorf("invalid strategy name format")
+	}
+	if !filepath.IsLocal(folder) || strings.Contains(folder, `\`) || slices.Contains(strings.Split(folder, "/"), "..") {
+		return fmt.Errorf("invalid strategy folder: %s", folder)
+	}
+	folder = filepath.Clean(folder)
+	pkgName := filepath.Base(folder)
+	if !token.IsIdentifier(pkgName) || pkgName == "_" {
+		return fmt.Errorf("invalid strategy package name: %s", pkgName)
 	}
 
 	baseDir, err := s.getRootDir()
@@ -60,17 +132,28 @@ func (s *DevServer) makeNewStrat(folder, name string) error {
 		return err
 	}
 
-	// 检查并构建完整路径
-	stratDir := filepath.Join(baseDir, folder)
-	if _, err := os.Stat(stratDir); os.IsNotExist(err) {
-		return fmt.Errorf("strategy folder does not exist: %s", folder)
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return err
 	}
+	defer root.Close()
 
-	fullPath := filepath.Join(stratDir, name+".go")
+	stratDir, err := root.OpenRoot(folder)
+	if err != nil {
+		return fmt.Errorf("open strategy folder %s: %w", folder, err)
+	}
+	defer stratDir.Close()
 
-	// 检查文件是否已存在
-	if _, err := os.Stat(fullPath); err == nil {
+	filename := name + ".go"
+	if _, err := stratDir.Lstat(filename); err == nil {
 		return fmt.Errorf("strategy file already exists: %s", name)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if agentScaffold {
+		if err := writeAgentScaffold(root); err != nil {
+			return err
+		}
 	}
 
 	content := fmt.Sprintf(`package %s
@@ -87,29 +170,29 @@ func %s(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		},
 	}
 }
-`, filepath.Base(stratDir), name)
+`, pkgName, name)
 
-	if err := os.WriteFile(fullPath, []byte(content), 0644); err != nil {
+	if err := writeNewProjectFile(stratDir, filename, content); err != nil {
 		return err
 	}
 
-	if err := registerStrategyInInit(stratDir, name); err != nil {
+	if err := registerStrategyInInit(stratDir, pkgName, name); err != nil {
 		return err
 	}
 
-	return ensurePkgPack(baseDir, folder)
+	return ensurePkgPack(root, folder)
 }
 
-func registerStrategyInInit(stratDir, stratName string) error {
-	files, err := os.ReadDir(stratDir)
+func registerStrategyInInit(root *os.Root, pkgName, stratName string) error {
+	files, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
 
 	// 优先处理 main.go
-	mainGoPath := filepath.Join(stratDir, "main.go")
-	mainExists := utils.Exists(mainGoPath)
-	err = regGoInit(mainGoPath, stratDir, stratName)
+	const mainGoPath = "main.go"
+	err = regGoInit(root, mainGoPath, pkgName, stratName)
+	mainExists := errors.Is(err, errNoInit)
 	if err == nil {
 		return nil
 	} else if !errors.Is(err, errNoInit) && !os.IsNotExist(err) {
@@ -119,8 +202,7 @@ func registerStrategyInInit(stratDir, stratName string) error {
 	// 如果 main.go 不存在或处理失败，遍历其他 .go 文件
 	for _, file := range files {
 		if !file.IsDir() && strings.HasSuffix(file.Name(), ".go") && file.Name() != "main.go" {
-			filePath := filepath.Join(stratDir, file.Name())
-			err = regGoInit(filePath, stratDir, stratName)
+			err = regGoInit(root, file.Name(), pkgName, stratName)
 			if err == nil {
 				return nil
 			} else if !errors.Is(err, errNoInit) && !os.IsNotExist(err) {
@@ -130,7 +212,6 @@ func registerStrategyInInit(stratDir, stratName string) error {
 	}
 
 	// 如果没有找到合适的文件，创建或更新 main.go
-	pkgName := filepath.Base(stratDir)
 	initBody := fmt.Sprintf(`
 func init() {
 	strat.AddStratGroup("%s", map[string]strat.FuncMakeStrat{
@@ -144,17 +225,11 @@ func init() {
 
 import "github.com/banbox/banbot/strat"
 %v`, pkgName, initBody)
-		return os.WriteFile(mainGoPath, []byte(content), 0644)
+		return writeNewProjectFile(root, mainGoPath, content)
 	}
 
 	// 在 main.go 中添加 init 函数
-	file, err := os.OpenFile(mainGoPath, os.O_RDWR, 0644)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	content, err := io.ReadAll(file)
+	content, err := root.ReadFile(mainGoPath)
 	if err != nil {
 		return err
 	}
@@ -188,11 +263,11 @@ import "github.com/banbox/banbot/strat"
 		text += initBody
 	}
 
-	return os.WriteFile(mainGoPath, []byte(text), 0644)
+	return root.WriteFile(mainGoPath, []byte(text), 0644)
 }
 
-func regGoInit(filePath, stratDir, stratName string) error {
-	file, err := os.OpenFile(filePath, os.O_RDWR, 0644)
+func regGoInit(root *os.Root, filePath, baseName, stratName string) error {
+	file, err := root.Open(filePath)
 	if err != nil {
 		return err
 	}
@@ -203,7 +278,6 @@ func regGoInit(filePath, stratDir, stratName string) error {
 	var initFound bool
 	var inInit bool
 	var mapFound bool
-	var baseName = filepath.Base(stratDir)
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -232,17 +306,19 @@ func regGoInit(filePath, stratDir, stratName string) error {
 		}
 		lines = append(lines, line)
 	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
 	if !initFound {
 		return errNoInit
 	}
 
-	return os.WriteFile(filePath, []byte(strings.Join(lines, "\n")), 0644)
+	return root.WriteFile(filePath, []byte(strings.Join(lines, "\n")), 0644)
 }
 
-func ensurePkgPack(rootPath, stratDir string) error {
+func ensurePkgPack(root *os.Root, stratDir string) error {
 	// 读取 go.mod 文件
-	modPath := filepath.Join(rootPath, "go.mod")
-	modContent, err := os.ReadFile(modPath)
+	modContent, err := root.ReadFile("go.mod")
 	if err != nil {
 		return fmt.Errorf("failed to read go.mod: %v", err)
 	}
@@ -262,15 +338,11 @@ func ensurePkgPack(rootPath, stratDir string) error {
 	}
 
 	// 构建完整的包路径
-	pkgPath := appPkg + "/" + strings.TrimSuffix(stratDir, "/")
+	pkgPath := appPkg + "/" + filepath.ToSlash(stratDir)
 
 	// 读取 main.go
-	mainPath := filepath.Join(rootPath, "main.go")
-	if !utils.Exists(mainPath) {
-		return fmt.Errorf("main.go not found in root path")
-	}
-
-	mainContent, err := os.ReadFile(mainPath)
+	const mainPath = "main.go"
+	mainContent, err := root.ReadFile(mainPath)
 	if err != nil {
 		return fmt.Errorf("failed to read main.go: %v", err)
 	}
@@ -280,7 +352,7 @@ func ensurePkgPack(rootPath, stratDir string) error {
 	inImport := false
 	found := false
 	lastImportLine := -1
-	quotePkg := fmt.Sprintf(`"%s"`, pkgPath)
+	quotePkg := strconv.Quote(pkgPath)
 
 	for i, line := range lines {
 		if strings.HasPrefix(line, "import (") {
@@ -302,5 +374,5 @@ func ensurePkgPack(rootPath, stratDir string) error {
 		newLines = append(newLines[:lastImportLine], append([]string{importLine}, newLines[lastImportLine:]...)...)
 	}
 
-	return os.WriteFile(mainPath, []byte(strings.Join(newLines, "\n")), 0644)
+	return root.WriteFile(mainPath, []byte(strings.Join(newLines, "\n")), 0644)
 }
