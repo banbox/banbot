@@ -114,6 +114,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
 - 数据：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`
+- 高级数据：`GET data_source_capabilities` 列出当前开发端目录、时间周期、历史可见性与下载能力。以 `source`、`timeframe` 调用 `GET data_series_diagnostics` 查看 schema，增加 `sid`、`start`、`end` 可查最多 366 天的覆盖与原值（默认 100 行，最多 1000 行）。`POST data_series_download` 接收 `source`、`timeframe`、`sid`、`start_ms`、`end_ms` 和 `idempotency_key`，复用开发端任务库和数据工具单任务并发限制。下载仅面向当前交易所与市场中的正 SID，限制 366 天且最多 10 万根。任务 ID 可在 `/data/download?id=<ID>` 查询。
+- 数据诊断：`GET data_derived_diagnostics` 编译表达式或 JSON 声明，解析来源腿、对齐和预热。 `GET data_audit_reports` 按归档和半开时间范围查询实例报告，`GET data_audit_report?id=<ID>` 打开详情。这组高级数据和诊断路由使用开发 Web 的 Basic Auth 或匿名回环地址策略，并检查浏览器请求来源。开发端按实例数据目录授权。
 - 其他：`ws`、`logs`
 - 助手：`GET /api/dev/agent/status` 返回配置状态，`POST /api/dev/agent/chat` 以 SSE 返回对话和工具事件，沿用开发 Web 的鉴权。
 - 部署（`web/dev/deploy_*.go`）：`GET /api/dev/deploy/options`、`POST /api/dev/deploy/preview` 和 `POST /api/dev/deploy/start` 预检并启动模拟盘。用 `GET /api/dev/deploy/runs` 或 `GET /api/dev/deploy/run?id=…` 观察，`POST /api/dev/deploy/stop` 请求优雅停机，`POST /api/dev/deploy/live-preview` 生成实盘配置差异和检查单。
@@ -374,6 +376,12 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 - 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。恰好两次运行均完成时可以点击「两次运行是否一致」，查看投影版本、首个差异路径及对应任务的值。
 - 仪表盘侧栏依次提供总览、策略任务、订单、执行、风控、因子、K 线、数据、绩效、审计、日志、配置、流水、工具。因子按账户能力显示，流水和工具在模拟实盘隐藏。窄屏默认折叠侧栏并将筛选面板移到图表下方，K 线工具栏在自身容器内横向滚动。
 - 仪表盘首屏的只读账户请求等待已保存账户载入。带有已知账户身份的待发请求仍绑定原节点、账户与令牌。余额不可用、空日志和缺失的账户统计在页面上各有状态显示。订单页区分加载、失败和空结果，空页禁用下一页。
+
+开发端数据诊断页 `/data/diagnostics` 使用 `GET /api/dev/data_derived_diagnostics` 预览派生表达式或 JSON 声明，展示声明与流标识、来源腿和字段、对齐规则及预热根数。依赖 Go 策略回调的声明可使用已编译策略的 `internal inspect-data-plan`。
+
+`/data` 的数据源目录显示历史可见性与下载能力，覆盖摘要可携带标的、周期和区间跳到 `/data/series`。序列页可单独读取 schema，也可按 SID 检查区间并查看原值。成功提交下载后显示可重新打开的任务链接。窄屏表格在各自容器内滚动。
+
+`/data/diagnostics/audit` 使用 `GET /api/dev/data_audit_reports` 按暂存归档文件名或证据时间窗筛选报告。`?id=<报告ID>` 使用 `GET /api/dev/data_audit_report` 打开已有刷新审核或资金费报告，展示计数、来源和 JSON 证据。时间筛选使用界面显示时区。运维人员将 CLI 的 JSON 输出保存至实例数据目录 `audit-reports/<ID>.json`，该目录下的报告共享给有权访问该开发端实例的用户。接口省略原始暂存路径与资金费账户标识。读取上限为每份 4 MiB，单次目录扫描最多 512 个条目与 32 MiB 文件内容。
 
 ### 开发端 MCP
 

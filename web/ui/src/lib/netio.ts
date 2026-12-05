@@ -53,7 +53,9 @@ const requestApi = async function (
 			query,
 			headers,
 			...(setup ? { cache: 'no-store', redirect: 'error', retry: 0 } : {}),
-			...(url.endsWith('/kline/series') ? { parseResponse: parseSeriesJSON } : {})
+			...((url.endsWith('/kline/series') || url.endsWith('/dev/data_series_diagnostics'))
+				? { parseResponse: parseSeriesJSON }
+				: {})
 		});
 		site.update((s) => {
 			s.loading = false;

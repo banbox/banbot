@@ -89,6 +89,12 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regTaskCenterAPI(api)
 	s.regDeployAPI(api)
 	api.Get("/download_task", s.getDownloadTask)
+	api.Get("/data_source_capabilities", sameOriginDataDiagnostic(s.getDataSourceCapabilities))
+	api.Get("/data_series_diagnostics", sameOriginDataDiagnostic(s.getDataSeriesDiagnostics))
+	api.Post("/data_series_download", sameOriginDataDiagnostic(s.handleDataSeriesDownload))
+	api.Get("/data_derived_diagnostics", sameOriginDataDiagnostic(s.getDataDerivedDiagnostics))
+	api.Get("/data_audit_reports", sameOriginDataDiagnostic(s.getDataAuditReports))
+	api.Get("/data_audit_report", sameOriginDataDiagnostic(s.getDataAuditReport))
 }
 
 func (s *DevServer) onWsDev(c *websocket.Conn) {

@@ -169,6 +169,7 @@ func newDevHTTPApp(password string) *fiber.App {
 func webBasicAuth(password string) fiber.Handler {
 	expected := sha256.Sum256([]byte(password))
 	return basicauth.New(basicauth.Config{
+		ContextUsername: devWebAuthUserKey{},
 		Unauthorized: func(c *fiber.Ctx) error {
 			c.Set(fiber.HeaderWWWAuthenticate, `Basic realm="BanBot WebUI"`)
 			return c.SendStatus(fiber.StatusUnauthorized)

@@ -65,21 +65,15 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 		}
 	}
 
-	s.dataTools.runningMux.Lock()
-	if s.stopped.Load() {
-		s.dataTools.runningMux.Unlock()
-		return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
-	}
-	if s.dataTools.running {
-		s.dataTools.runningMux.Unlock()
-		if save != nil {
-			return dataToolSubmission{code: http.StatusConflict, message: "another task is running, please wait"}, nil
+	if code := s.claimMaintenance(); code != http.StatusOK {
+		if code == http.StatusServiceUnavailable {
+			return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
 		}
-		return dataToolSubmission{code: 400, message: "another task is running, please wait"}, nil
+		if save == nil {
+			code = http.StatusBadRequest
+		}
+		return dataToolSubmission{code: code, message: "another task is running, please wait"}, nil
 	}
-	s.dataTools.running = true
-	s.wg.Add(1)
-	s.dataTools.runningMux.Unlock()
 	// Keep the admission claim until the asynchronous task is handed off.
 	// Every synchronous failure path below must release it.
 	claimed := true
@@ -190,4 +184,18 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	claimed = false
 
 	return result, nil
+}
+
+func (s *DevServer) claimMaintenance() int {
+	s.dataTools.runningMux.Lock()
+	defer s.dataTools.runningMux.Unlock()
+	if s.stopped.Load() {
+		return http.StatusServiceUnavailable
+	}
+	if s.dataTools.running {
+		return http.StatusConflict
+	}
+	s.dataTools.running = true
+	s.wg.Add(1)
+	return http.StatusOK
 }

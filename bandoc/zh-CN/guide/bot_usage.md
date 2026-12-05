@@ -102,3 +102,11 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 `live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
 
 独立表达式检查使用根命令 `bot validate --spec formula.yml` / `bot explain --spec formula.yml`。更多因子配置和数据要求见[因子指南](./factor.md)。
+
+### 开发端数据诊断
+
+打开 **数据 → 序列数据** 查看数据源的字段结构。填写标的 ID 与时间区间后，可查看原值、覆盖与缺口。当前市场支持下载的序列可提交下载，页面提供任务状态链接。高级维护使用 `series down` 或 [K 线工具](../advanced/kline_tools.md)。
+
+打开 **数据 → 派生序列**，可用表达式或 JSON 声明预览来源腿、对齐和预热。通过 Go 策略回调声明的派生序列，使用已编译策略程序的 `internal inspect-data-plan --help` 查询。
+
+将 `tool data-audit refresh-review` 或 `tool data-audit funding` 输出的 JSON 保存为 `<数据目录>/audit-reports/<ID>.json`，即可在 **数据 → 审计报告** 打开。报告 ID 以字母或数字开始，可包含字母、数字、下划线和连字符。可按时间区间或暂存归档文件名筛选。报告对有权访问该开发端实例的用户可见。
