@@ -91,6 +91,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `dev/runtime.go` | `DevServer` 状态、`DevDeps`、按 `(exchange, market)` 解析 `data.RuntimeDeps` 的 `dataFor`。 |
 | `dev/main.go` | `web` 命令：host/port/password 参数、basic auth、静态资源、`listenWithContext`。 |
 | `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，支持按字节分页（`end`、`limit`）。 |
+| `dev/task_center.go`、`dev/task_build.go`、`dev/download_task.go` | 工作区任务查询、取消能力、构建记录与二进制读取、维护任务的阶段和记录统计。 |
 | `dev/common.go`（868 行） | 回测任务调度（`startBtTaskScheduler`）、子进程执行 `executeBtTask`、进度解析、结果收集 `collectBtResults`、报告目录与路径约束。 |
 | `dev/strat.go`、`dev/preflight.go`、`dev/unified_backtest_report.go`、`dev/data_tools.go`、`dev/websocket.go` | 策略模板与 Go 注册代码生成、回测预检、统一回测报告读取、数据工具任务、开发端 WebSocket 与构建状态。 |
 | `live/main.go` | `apiServer` 生命周期、`startAPIServer`（CORS、路由分组、静态资源、监听）。 |
@@ -108,6 +109,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 优化（`dev/optimize.go`）：`GET opt_options`、`GET opt_tasks`、`GET opt_trials?id=`、`GET opt_trial_detail?id=&trial=`、`POST run_optimize`、`POST cancel_optimize`。表单留空时采用当前运行配置，填写 YAML 时使用完整运行配置。无效配置返回简短的字段诊断。
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
+- 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
 - 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
 - 数据：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`
@@ -225,6 +227,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 开发 Web 的任务、构建、数据工具和 WebSocket 日志统一写入该实例的 logger。WebUI 的日志面板读取同一实例的日志文件。
 
+`/tasks?id=` 可以直接打开下载、导入、构建、回测或优化。接口使用开发端的回环监听或 Basic Auth，数据目录决定工作区边界。列表按任务 ID 倒序分页，详情根据任务与本实例对子进程的所有权计算可取消状态。日志预览读取工作区内固定报告文件的尾部或已保存的构建输出，每份最多 32 KiB，屏蔽凭据字段与 URL 用户信息。维护任务显示固定阶段事件。未生成报告的回测子进程失败可提供命令输出。构建详情只暴露目标平台和输出文件名，文件被删除或替换后下载失效。
+
 `strategy_catalog` 和开发 MCP 的 `list_strategies` 以 `factor_strategies` 返回因子定义声明，保留 `definitions` 的名称数组。MCP `get_strategy_params` 接受因子目录 ID，或传入注册名和 `engine: factor`。裸名称重名时沿用时序策略的查询结果。
 
 新建回测页用声明生成数值、布尔、文本和枚举控件。`POST /api/dev/factor_params_draft` 从最后指定 `run_policy` 的 YAML 配置层读取策略和显式参数。添加策略或应用参数后只返回该层的编辑器草稿。草稿只写入用户编辑的值，保留现有的 `params.k` 别名及 YAML 中其他策略。可选文本清空时删除相应键。表达式策略以及引用、锚点或合并而无法安全修改的节点可从 YAML 编辑器修改。普通提交仍将有效配置交给与 CLI 共用的因子校验。
@@ -250,6 +254,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 时序回测详情的分析页使用 `GET /api/dev/bt_signals` 读取可选的信号与模拟成交记录。事件表按品种和周期筛选，用原样游标翻页，并可筛选没有关联订单 ID 的信号。拒绝原因直接显示，接受信号按账户、品种、周期、进出场动作和订单 ID 关联后续模拟成交，出场还须匹配标签。仍有分页时，带订单 ID 但尚未关联成交的信号保留待确认状态。历史报告缺少记录时显示「无信号记录」。K 线图分别开关策略信号与模拟成交，成交开关也控制原有订单标记。信号按 `bar_ms` 定位，模拟成交按 `time_ms` 定位，图层请求使用半开毫秒区间。新建回测的完整配置参考提供 `bt_record_signals: true` 的 YAML 示例。
 
 优化结果表和热力图可进入已保存的试验报告。新试验记录当次策略与根品种的配置快照，供编辑器叠加到优化任务配置并设置训练时间窗。旧试验用已登记的组、参数和优化配置重建草稿。试验报告展示已有绩效与可用资产点，逐笔订单由新提交的独立回测产生。
+
+回测详情可打开 `/optimize?from_backtest=<任务 ID>`。`GET /api/dev/bt_optimize_draft?task_id=` 从已完成回测的配置快照预填脱敏 YAML 和绝对时间窗，并返回来源任务 ID、可用的策略修订、数据源和输入摘要。显式提交 `POST /api/dev/run_optimize` 时，使用 `source_task_id` 和编辑后的单份内联配置。服务端仅在原 YAML 位置还原保留的凭据占位符，再按普通优化流程验证并排队。试验和 K 线区段沿用 `opt_trial_draft` 与 `bt_data_draft`，同时返回试验 ID 或区段标识及时间窗。任务来源可经 `/tasks?id=` 返回任务中心。模拟盘预览链接携带来源 ID 和 `intent=paper-preview`，当前进入静态部署说明页。链接只携带来源标识。
 
 普通时序回测配置 `bt_record_signals: true` 后，通过 32 KiB 缓冲将记录写入报告目录内的临时文件，完成报告后原子发布为 `signals.jsonl`。默认关闭。优化、只备数据、因子回测以及取消或失败的运行不发布该文件。写入失败仅记录告警。
 
@@ -320,7 +326,11 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 stdio 下，带任务 ID 的成功响应包含 `notice`，提示宿主进程退出时运行中的任务会停止。开发 HTTP 端到端检查的本地用法见 [scripts/mcp-smoke/README.md](../../scripts/mcp-smoke/README.md)。
 
-开发 UI 从助手的下载任务引用进入 `/data/download?id=`，使用 `GET /api/dev/download_task` 读取 `data_download` 类型的任务。页面展示品种、周期、创建时间、数据时间窗和状态，运行中每三秒刷新。任务记录保存终态，失败详情查开发服务日志。
+开发 UI 从助手的下载任务引用进入 `/data/download?id=`，使用 `GET /api/dev/download_task` 读取 `data_download` 类型的任务。页面展示品种、周期、创建时间、数据时间窗和状态，运行中每三秒刷新，并可打开任务中心的同一任务。确认执行的 `POST /api/dev/data_tools` 下载和导入返回 `task_id`，分别以 `data_download`、`data_import` 写入数据目录的 SQLite。MCP 下载的任务与幂等索引在同一事务提交。
+
+维护任务详情记录阶段、综合进度、最近保存时间、写入记录数和最多八条固定事件代码。下载阶段为 `preparing` → `downloading` → `completed`，导入阶段为 `preparing` → `importing` → `updating_ranges` → `completed`。失败或取消保留最后执行阶段，并追加 `failed` 或 `cancelled`。记录数统计存储写入返回的已接收 K 线行，包含覆盖写入，不代表数据库的净增行数或 QuestDB WAL 的即时可见行数。旧任务的计数可能缺失。界面可按 `failure_code` 显示归档读取、归档兼容性、存储、交易所、数据选择或超时等错误类别，详细原因保留在开发服务日志。
+
+取消仅作用于当前实例正在执行的任务，重复取消返回原取消状态。下载在请求、批次和所有权等待边界检查取消，导入在归档预检之后及数据块和范围处理边界检查取消。正在执行的交易所 REST 调用、写入或归档预检可能先完成。已写入的数据保留，运行槽位在后台退出后释放。数据库记录可在重启后查询，异常退出的运行中任务不会自动续跑。
 
 - `cancel_task` 接收 `task_id`，通过 Web 取消服务处理排队或由当前实例运行的回测和优化。重复取消返回同一状态。
 - `compare_backtests` 接收 2 至 8 个互异的 `task_ids`，沿用 `compare_metrics` 的输入差异和指标，`metric_deltas` 按任务顺序给出相对首项的差值。缺失指标的差值为 `null`。

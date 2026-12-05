@@ -7,6 +7,34 @@ export type DataSelection = {
   end_ms: number;
 };
 
+export type ResearchDraftSource = {
+  task_id?: number;
+  trial_id?: string;
+  sid?: number;
+  pair?: string;
+  timeframe?: string;
+  start_ms: number;
+  end_ms: number;
+  data_source?: Record<string, string | null>;
+  strategy_version?: Record<string, string>;
+  config_fingerprint?: string;
+  input_fingerprint?: string;
+};
+
+export function researchTaskID(value: string | null): number | null {
+  if (!value || !/^[1-9]\d*$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+export function backtestDraftSearch(id: number | string): string {
+  return new URLSearchParams({ from_backtest: String(id) }).toString();
+}
+
+export function researchEvidence(fields?: Record<string, string | null>): string {
+  return Object.values(fields ?? {}).filter(Boolean).join(' · ');
+}
+
 export function dataSelection(params: Pick<URLSearchParams, 'get'>): DataSelection | null {
   const sid = Number(params.get('sid'));
   const start_ms = Number(params.get('start_ms'));

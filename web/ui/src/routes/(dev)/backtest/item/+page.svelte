@@ -1,6 +1,7 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
   import { page } from '$app/state';
+  import { resolve } from '$app/paths';
   import { browser } from '$app/env';
   import { getContext, onMount } from 'svelte';
   import { getApi } from '$lib/netio';
@@ -34,6 +35,7 @@
   import UnifiedReport from '$lib/results/UnifiedReport.svelte';
   import { readUnifiedReport, riskMetric } from '$lib/results/report';
   import { backtestSignals, backtestSnapshot, cancelBacktest, cancelled, isActive } from '$lib/backtest/api';
+  import { backtestDraftSearch, researchTaskID } from '$lib/backtest/research';
   import SignalLayers, { type SignalChartWindow } from '$lib/backtest/SignalLayers.svelte';
   import SignalTable from '$lib/backtest/SignalTable.svelte';
   import { signalBarTime, type SignalRecord } from '$lib/backtest/signals';
@@ -769,6 +771,13 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
     <div class="flex flex-wrap gap-2">
       {#if lifecycle}
         <a class="btn btn-sm btn-outline" href={localizeHref(`/backtest/new?from=${encodeURIComponent(id)}`)}>{m.bt_copy_config()}</a>
+      {/if}
+      {#if researchTaskID(id)}
+        <a class="btn btn-sm btn-ghost" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${id}`)}>{m.task_id()} #{id}</a>
+        {#if lifecycle === 3}
+          <a class="btn btn-sm btn-outline" href={localizeHref(`${resolve('/(dev)/optimize')}?${backtestDraftSearch(id)}`)}>{m.research_optimize_draft()}</a>
+          <a class="btn btn-sm btn-ghost" href={localizeHref(`${resolve('/(dev)/trade')}?intent=paper-preview&${backtestDraftSearch(id)}`)}>{m.research_paper_preview()}</a>
+        {/if}
       {/if}
       {#if isActive(lifecycle)}
         <button class="btn btn-sm btn-outline" disabled={cancelling} onclick={cancelTask}>{m.bt_cancel_task()}</button>

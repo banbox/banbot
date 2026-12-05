@@ -77,19 +77,35 @@ func optimizeTaskView(task *ormu.Task) OptimizeTask {
 }
 
 func (s *DevServer) regOptimizeAPI(api fiber.Router) {
+	api.Get("/bt_optimize_draft", s.getBacktestOptimizeDraft)
 	api.Get("/opt_options", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"data": fiber.Map{"samplers": optimizeSamplers, "pickers": slices.Sorted(maps.Keys(opt.MapCalcOptBest))}})
 	})
 	api.Post("/run_optimize", func(c *fiber.Ctx) error {
-		var req OptimizeRequest
+		var req struct {
+			OptimizeRequest
+			SourceTaskID int64 `json:"source_task_id"`
+		}
 		if err := c.BodyParser(&req); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid optimization request")
 		}
 		if key := c.Get("Idempotency-Key"); key != "" {
 			req.IdempotencyKey = key
 		}
-		id, err := s.SubmitOptimize(c.UserContext(), req)
+		if req.SourceTaskID != 0 {
+			if err := s.restoreOptimizeDraft(c.UserContext(), req.SourceTaskID, &req.OptimizeRequest); err != nil {
+				return err
+			}
+		}
+		id, err := s.SubmitOptimize(c.UserContext(), req.OptimizeRequest)
 		if err != nil {
+			if req.SourceTaskID != 0 {
+				var failure *fiber.Error
+				if errors.As(err, &failure) && failure.Code < 500 {
+					return fiber.NewError(failure.Code, "optimization draft failed validation")
+				}
+				return fiber.NewError(fiber.StatusInternalServerError, "could not submit optimization draft")
+			}
 			return err
 		}
 		return c.JSON(fiber.Map{"data": fiber.Map{"task_id": id}})

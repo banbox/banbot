@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { resolve } from '$app/paths';
   import * as m from '$lib/paraglide/messages.js';
   import { localizeHref } from '$lib/paraglide/runtime';
-  import { trialSearch } from '$lib/backtest/research';
+  import { researchTaskID, trialSearch } from '$lib/backtest/research';
   import { getTrialDetail } from './api';
   import { equityPoints, type Curve } from '$lib/results/research';
   import ResearchChart from '$lib/results/ResearchChart.svelte';
@@ -28,6 +29,9 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h1 class="text-xl font-semibold">{m.research_trial_report()} <span class="ml-1 font-mono text-sm">{trial}</span></h1>
     <div class="flex flex-wrap gap-2">
+      {#if researchTaskID(optimization)}
+        <a class="btn btn-sm btn-ghost" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${optimization}`)}>{m.research_source_task({ id: optimization })}</a>
+      {/if}
       <a class="btn btn-sm btn-ghost" href={localizeHref(`/optimize?id=${encodeURIComponent(optimization)}`)}>{m.back()}</a>
       <a class="btn btn-sm btn-primary" href={localizeHref(`/backtest/new?${trialSearch(optimization, trial)}`)}>{m.research_trial_new()}</a>
     </div>

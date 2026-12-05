@@ -8,6 +8,10 @@ web.NewDevCommandWithFactory(factory) 将 entry 提供的 server factory 注入�
 
 开发 API 调用同一 entry 回测预检和执行工厂，统一配置、字段来源和 TS/CS/mixed 路由不在 Web 重建。配置加载只读，显式编辑保存使用冲突检查和原子写；读取旧 YAML 不自动迁移生产数据。
 
+开发端导航的 **任务中心** 汇集本工作区的下载、归档导入、构建、回测与优化。按类型和状态筛选，打开任务可查看输入、进度、失败说明、日志及可用产物，也可复制任务链接，稍后在同一工作区重开。只有支持取消的任务显示取消按钮。下载和导入显示阶段及可用的写入行数，已写入的数据可能在取消后保留。
+
+在数据区段上可新建回测草稿，在优化试验上可用该试验的策略参数和训练区间新建回测草稿。时序回测报告可用已有配置和研究区间创建优化草稿。检查草稿后再提交运行。
+
 ## 实时监控
 
 web.StartApiWithRuntimeDeps(lifecycle, deps biz.RuntimeDeps) 与 web/live.StartApiWithRuntimeDeps 绑定当前任务。HTTP、认证、WebSocket、订单/钱包查询都使用实例状态；生命周期 owner 在取消时 Stop，然后 Join 等待 handler/writer。
