@@ -314,15 +314,21 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 `banbot mcp` 通过 stdio 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。`banbot web --mcp` 在独立的 `net/http` 监听器提供 Streamable HTTP `/api/mcp`，默认地址为 `127.0.0.1:8001`。使用 `--mcp-port` 可改端口。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。
 
-`web/mcp.Registry` 经官方 Go SDK 提供工具列表、JSON Schema、参数校验和调用。开发工具与 HTTP 处理器共用服务函数。工具覆盖策略目录、源码和时序策略参数定义、回测静态预检与任务提交、任务与报告查询、订单和日志分页、品种、时序 schema 与数据、覆盖范围、K 线下载及嵌入知识库和配置字段类型。K 线扩展列通过 `fields` 选择。自定义序列默认返回注册的全部字段。时序查询透传 `DataSeries.Values`，保留字段类型与 NULL。源码写入和构建需要 `--mcp-write`，源码写入要求读取时返回的摘要。源码和显式构建目标按策略项目根目录校验，解析符号链接后仍须位于根目录内。默认构建输出沿用当前可执行文件路径。
+`web/mcp.Registry` 经官方 Go SDK 提供工具发现、JSON Schema、参数校验和调用。研究权限按 `read < run < edit` 累加。`read` 可查询策略、配置 schema、预检、数据、任务与报告。`run` 可提交回测、优化、下载，重跑、批量提交和取消研究任务。`edit` 可保存已有 Go 源码及构建。本机 stdio 和直连回环 HTTP 默认 `run`，`--mcp-write` 开启 `edit`。专用 HTTP 监听器绑定回环地址，带转发标记或来自非回环连接的请求需要 Basic Auth，权限为 `read`，会话与本机隔离。外部反向代理须保留转发标记，例如 `Forwarded` 或 `X-Forwarded-For`。
 
-提交回测和下载必须提供 `idempotency_key`。相同操作和键在同一数据目录重试时返回原 `ormu.Task` ID，参数不同时报冲突。回测和下载状态经 `get_task` 查询。工具结果的 `source` 含版本、时区、任务 ID、Unix 毫秒时间窗和分页游标，错误返回阶段、字段和原因。
+源码写入要求读取时返回的摘要。源码和显式构建目标解析符号链接后仍须位于策略项目根目录内，默认构建输出沿用当前可执行文件路径。时序查询透传 `DataSeries.Values`，K 线扩展列通过 `fields` 选择，自定义序列默认返回全部注册字段。
 
-stdio 下，带任务 ID 的成功响应包含 `notice`，提示宿主进程退出时运行中的任务会停止。开发 HTTP 端到端检查的本地用法见 [scripts/mcp-smoke/README.md](../../scripts/mcp-smoke/README.md)。
+工具结果保留 `structuredContent`、文本副本、`isError` 和 `source`，另带服务器生成的 `request_id`。固有来源字段包括版本、时区、任务 ID、Unix 毫秒时间窗和分页游标。失败保留 `stage`、`field`、`reason`，新增 `code`、`retryable`、`retry_after_ms`。稳定错误码为 `invalid_argument`、`not_found`、`forbidden`、`conflict`、`in_progress`、`rate_limited`、`unavailable` 和 `internal`。调用已经登记但无权访问的工具返回 `forbidden`，未登记的工具返回 `not_found`。HTTP 鉴权失败使用 HTTP 状态码。
+
+提交操作要求 `idempotency_key`。同一数据目录内相同操作、键与参数的重试返回原任务或批次，参数不同返回 `conflict`。`get_task` 按持久任务 ID 返回 `stage`（`queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `unknown`）、原有 `progress`、`terminal`、`updated_at_ms`、`artifacts` 和 `retry_suggestion`。SQLite 伴随表记录状态和进度更新时间，旧任务缺少历史更新时可为 `null`。客户端提供 `_meta.progressToken` 和 `wait_ms`（1–5000）后，可在单次请求内接收 `notifications/progress`，断线后按同一 ID 轮询。stdio 成功任务响应的 `notice` 提示宿主退出会中断在运行任务。宿主异常退出时，在执行的下载可能保留最后一次写入的 `running` 状态。开发 HTTP 检查参见 [scripts/mcp-smoke/README.md](../../scripts/mcp-smoke/README.md)。
+
+原生资源由 `resources/list`、`resources/templates/list`、`resources/read` 提供。静态 URI 包括 `banbot://knowledge/v1/{en|cn}/{topic}` 与 `banbot://config/v1/schema`。已授权研究客户端可在当前数据目录内通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读脱敏快照，报告 URI 的 `summary` 对应首个结果。`banbot://reports/v1/optimizations/{task_id}/trials` 返回优化试验首屏，后续读取使用工具 `get_optimize_trials`。工作流提示由 `prompts/list` 和 `prompts/get` 提供，开发端含 `backtest_review`、`optimization_review`，实盘端含 `readonly_inspection`。
 
 开发 UI 从助手的下载任务引用进入 `/data/download?id=`，使用 `GET /api/dev/download_task` 读取 `data_download` 类型的任务。页面展示品种、周期、创建时间、数据时间窗和状态，运行中每三秒刷新。任务记录保存终态，失败详情查开发服务日志。
 
 - `cancel_task` 接收 `task_id`，通过 Web 取消服务处理排队或由当前实例运行的回测和优化。重复取消返回同一状态。
+- `rerun_backtest` 从已保存的配置快照新建任务。`submit_backtest_batch` 接收内联配置列表，`submit_backtest_grid` 展开时序数值参数网格，单批最多 64 个任务。批次收据和任务原子写入，`get_backtest_batch` 按 `batch_id` 查任务 ID。
+- `get_backtest_config_snapshot` 和 `get_backtest_report_snapshot` 提供脱敏产物。`get_backtest_order_lifecycle` 和 `get_backtest_factor_timeline` 支持按结果索引查询和有界翻页，旧产物缺失可单独辨认。
 - `compare_backtests` 接收 2 至 8 个互异的 `task_ids`，沿用 `compare_metrics` 的输入差异和指标，`metric_deltas` 按任务顺序给出相对首项的差值。缺失指标的差值为 `null`。
 - `compare_backtest_results` 是只读工具，接收 `left_task_id` 和 `right_task_id`，沿用开发 API 的任务状态和文件范围校验，返回规范化产物比较结果。
 - `submit_optimize` 复用工作台服务，要求 `idempotency_key`，可用实例配置或内联 YAML。重试同一键返回原任务 ID。`get_task` 可查询优化状态。`get_optimize_trials` 返回进度、试验和滚动窗口，按 `trial_offset`、`window_offset` 分页。运行中的结果会随子进程输出增长，终态结果可稳定分页。

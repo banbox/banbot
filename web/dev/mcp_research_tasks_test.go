@@ -26,13 +26,14 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	}
 	queued := btExtAddTask(t, s, ormu.AddTaskParams{Path: "queued", Status: ormu.BtStatusInit, Config: btExtTestConfig})
 	for range 2 {
-		result := callMCP(t, r, mcp.Read, "cancel_task", mcpTaskArgs{queued.ID})
+		result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{queued.ID})
 		if result.Error != nil || result.Source.TaskID == nil || *result.Source.TaskID != queued.ID ||
-			result.Data.(map[string]any)["status"] != int64(btStatusCancelled) {
+			result.Data.(map[string]any)["stage"] != "cancelled" || result.Data.(map[string]any)["terminal"] != true ||
+			result.Data.(map[string]any)["updated_at_ms"] == nil {
 			t.Fatalf("cancel queued: %+v", result)
 		}
 	}
-	if result := callMCP(t, r, mcp.Read, "cancel_task", mcpTaskArgs{complete[0]}); result.Error == nil || result.Error.Stage != "conflict" {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{complete[0]}); result.Error == nil || result.Error.Code != mcp.CodeConflict {
 		t.Fatalf("cancel completed: %+v", result)
 	}
 	qu, conn, connErr := s.Conn()
@@ -44,7 +45,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := callMCP(t, r, mcp.Read, "cancel_task", mcpTaskArgs{unsupported.ID}); result.Error == nil || result.Error.Stage != "lookup" {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{unsupported.ID}); result.Error == nil || result.Error.Code != mcp.CodeNotFound {
 		t.Fatalf("cancel download: %+v", result)
 	}
 	args := mcpCompareArgs{TaskIDs: append(complete, queued.ID)}
@@ -78,12 +79,16 @@ func TestMCPResearchOptimization(t *testing.T) {
 	s, _ := optimizeTestServer(t)
 	r := s.MCPRegistry()
 	input := OptimizeRequest{IdempotencyKey: "wp9-opt", Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
-	result := callMCP(t, r, mcp.Read, "submit_optimize", input)
-	if result.Error != nil || result.Source.TaskID == nil || result.Source.StartMS == nil {
+	if denied := callMCP(t, r, mcp.Read, "submit_optimize", input); denied.Error == nil || denied.Error.Code != mcp.CodeForbidden {
+		t.Fatalf("read-scoped submit: %+v", denied)
+	}
+	result := callMCP(t, r, mcp.Run, "submit_optimize", input)
+	if result.Error != nil || result.Source.TaskID == nil || result.Source.StartMS == nil ||
+		result.Data.(map[string]any)["stage"] != "queued" || result.Data.(map[string]any)["updated_at_ms"] == nil {
 		t.Fatalf("submit: %+v", result)
 	}
 	id := *result.Source.TaskID
-	if retry := callMCP(t, r, mcp.Read, "submit_optimize", input); retry.Error != nil ||
+	if retry := callMCP(t, r, mcp.Run, "submit_optimize", input); retry.Error != nil ||
 		retry.Source.TaskID == nil || *retry.Source.TaskID != id {
 		t.Fatalf("retry: %+v", retry)
 	}
@@ -92,7 +97,7 @@ func TestMCPResearchOptimization(t *testing.T) {
 	}
 	pathArgs := input
 	pathArgs.Paths = []string{"other.yml"}
-	if result := callMCP(t, r, mcp.Read, "submit_optimize", pathArgs); result.Error == nil || result.Error.Field != "paths" {
+	if result := callMCP(t, r, mcp.Run, "submit_optimize", pathArgs); result.Error == nil || result.Error.Field != "paths" {
 		t.Fatalf("submit without inline path contents: %+v", result)
 	}
 	task, err := s.getOptimizeTask(t.Context(), id)
@@ -120,7 +125,7 @@ func TestMCPResearchOptimization(t *testing.T) {
 	if trials := last.Data.(*OptimizeResults).Trials; len(trials) != 1 || trials[0].Status != "failed" {
 		t.Fatalf("last page trials: %+v", trials)
 	}
-	if result := callMCP(t, r, mcp.Read, "cancel_task", mcpTaskArgs{id}); result.Error != nil ||
+	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{id}); result.Error != nil ||
 		result.Data.(map[string]any)["status"] != int64(btStatusCancelled) {
 		t.Fatalf("cancel optimization: %+v", result)
 	}

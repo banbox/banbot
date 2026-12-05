@@ -45,7 +45,15 @@ Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.
 
 Keep the client's Banbot process open while stdio tasks run. To enable source editing and builds, start the server with `--mcp-write`. Pass the `digest` from `get_strategy_source` when saving source.
 
-Stdio task responses include a `notice` that running tasks stop when the host process exits.
+Local stdio and direct loopback HTTP clients get `run` access. This includes all `read` tools and lets clients submit, rerun, or cancel tasks. `--mcp-write` grants `edit` access. Forwarded HTTP requests require Basic Auth and receive `read` access. A reverse proxy must preserve a forwarding header such as `Forwarded` or `X-Forwarded-For`.
+
+Save the ID returned by `submit_backtest`, `rerun_backtest`, or `submit_optimize`. The same ID works with `get_task` after reconnecting. The response includes `stage`, `progress`, `updated_at_ms`, `terminal`, available artifact URIs and a retry suggestion. Clients can pass `_meta.progressToken` with `wait_ms` up to 5000 to receive progress notifications during that call. Polling recovers the latest saved state. Stdio tasks depend on the host process. An interrupted download can retain its last saved status.
+
+Use `submit_backtest_batch` or `submit_backtest_grid` for up to 64 runs and `get_backtest_batch` for their task IDs. Clients with resource support can discover versioned knowledge and schemas and read authorized snapshots at `banbot://reports/v1/backtests/{task_id}/config` and `/summary`. The knowledge and schema tools remain available. The server provides `backtest_review` and `optimization_review` prompts. The live MCP server provides `readonly_inspection` and account-scoped tools for orders, fills, factors, shutdown and audit history.
+
+For optimization trials, read `banbot://reports/v1/optimizations/{task_id}/trials` and use `get_optimize_trials` for subsequent pages.
+
+Tool responses include `request_id`. On error, inspect `error.code`, `error.retryable` and `error.retry_after_ms`. `in_progress` indicates an operation is still running, `rate_limited` indicates throttling, `not_found` indicates a missing resource, and `forbidden` indicates insufficient permission.
 
 ## Browser assistant
 

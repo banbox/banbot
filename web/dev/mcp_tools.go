@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,7 +34,9 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	s.registerMCPBacktest(r)
 	s.registerMCPResearchTasks(r)
 	s.registerMCPData(r)
+	s.registerArtifactTools(r)
 	registerMCPKnowledge(r)
+	s.registerMCPResources(r)
 	registerMCPSkills(r)
 	return r
 }
@@ -51,6 +55,8 @@ type mcpSaveArgs struct {
 	Content string `json:"content"`
 	Digest  string `json:"digest"`
 }
+
+var mcpBuildTarget = regexp.MustCompile(`^[a-z0-9]+$`)
 
 func mcpError(stage, field, reason string) error {
 	return &mcp.ToolError{Stage: stage, Field: field, Reason: reason}
@@ -142,7 +148,7 @@ func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
 		func(_ context.Context, args mcpStrategyArgs, _ *mcp.Source) (any, error) {
 			return strategyParams(args)
 		})
-	mcp.Register(r, "save_strategy_source", "Save an existing Go source file using its current digest", mcp.Operate,
+	mcp.Register(r, "save_strategy_source", "Save an existing Go source file using its current digest", mcp.Edit,
 		func(_ context.Context, args mcpSaveArgs, _ *mcp.Source) (any, error) {
 			path, err := s.mcpProjectPath(args.Path, true)
 			if err != nil {
@@ -150,12 +156,21 @@ func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
 			}
 			result, err := s.writeEditorText(&editorSaveArgs{Path: path, Content: args.Content, Digest: args.Digest})
 			if failure, ok := err.(*editorError); ok {
-				return nil, mcpError("save", "digest", failure.message)
+				code := mcp.CodeInvalidArgument
+				if failure.status == http.StatusConflict {
+					code = mcp.CodeConflict
+				}
+				return nil, &mcp.ToolError{Stage: "save", Field: "digest", Reason: failure.message, Code: code}
 			}
 			return result, err
 		})
-	mcp.Register(r, "build", "Build the strategy project using the Web build service", mcp.Operate,
+	mcp.Register(r, "build", "Build the strategy project using the Web build service", mcp.Edit,
 		func(ctx context.Context, args editorBuildArgs, _ *mcp.Source) (any, error) {
+			for field, target := range map[string]string{"os": args.OS, "arch": args.Arch} {
+				if target != "" && !mcpBuildTarget.MatchString(target) {
+					return nil, mcpError("validation", field, "expected a Go build target name")
+				}
+			}
 			if args.Path != "" {
 				// Validate the final output name that the build service will use.
 				if args.OS == "windows" && !strings.HasSuffix(args.Path, ".exe") {
@@ -170,7 +185,11 @@ func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
 				}
 				args.Path = path
 			}
-			return s.buildStrategy(ctx, &args)
+			result, err := s.buildStrategy(ctx, &args)
+			if failure, ok := err.(*editorError); ok && failure.status == http.StatusBadRequest {
+				return nil, &mcp.ToolError{Stage: "build", Reason: failure.message, Code: mcp.CodeInProgress, Retryable: true, RetryAfterMS: 1000}
+			}
+			return result, err
 		})
 }
 
@@ -191,7 +210,7 @@ func strategyParams(args mcpStrategyArgs) (result any, err error) {
 		}
 	case config.EngineTimeSeries:
 	default:
-		return nil, mcpError("lookup", "engine", "expected time_series or factor")
+		return nil, mcpError("validation", "engine", "expected time_series or factor")
 	}
 	if !ok {
 		return nil, mcpError("lookup", "name", "time-series strategy is not registered")
@@ -258,7 +277,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			report.EffectiveConfig = ""
 			return report, nil
 		})
-	mcp.Register(r, "submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID", mcp.Read,
+	mcp.Register(r, "submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID", mcp.Run,
 		func(ctx context.Context, args mcpBacktestSubmitArgs, source *mcp.Source) (any, error) {
 			if err := validateMCPConfigs(args.preflightArgs); err != nil {
 				return nil, err
@@ -273,23 +292,12 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			}
 			task, err := s.submitBacktest(ctx, payload, submission)
 			if err != nil {
-				var toolErr *mcp.ToolError
-				if errors.As(err, &toolErr) {
-					return nil, err
-				}
-				return nil, mcpError("submission", "configs", boundedDiagnostic(err.Error()))
+				return nil, mcpResearchTaskError(err, "submission", "configs")
 			}
 			setMCPTaskSource(source, task)
-			return mcpTaskView(task), nil
+			return s.mcpLoadTaskView(ctx, task)
 		})
-	mcp.Register(r, "get_task", "Read the state and progress of a research task by ID", mcp.Read,
-		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
-			task, err := s.mcpTask(ctx, args.TaskID, source, false)
-			if err != nil {
-				return nil, err
-			}
-			return mcpTaskView(task), nil
-		})
+	mcp.Register(r, "get_task", "Read a persistent task status, optionally waiting for progress notifications", mcp.Read, s.mcpGetTask)
 	mcp.Register(r, "list_backtests", "List backtest tasks newest first", mcp.Read,
 		func(ctx context.Context, args mcpBacktestListArgs, source *mcp.Source) (any, error) {
 			limit := pageLimit(args.Limit, 20, 100)
@@ -313,7 +321,11 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 				return nil, err
 			}
 			if task.Status != ormu.BtStatusDone {
-				return nil, mcpError("report", "task_id", "the backtest has no completed report")
+				stage, terminal := mcpTaskLifecycle(task.Status)
+				if !terminal && stage != "unknown" {
+					return nil, &mcp.ToolError{Code: mcp.CodeInProgress, Stage: "report", Field: "task_id", Reason: "the backtest is still in progress", Retryable: true, RetryAfterMS: 1000}
+				}
+				return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "report", Field: "task_id", Reason: "the backtest has no completed report"}
 			}
 			report, err := s.backtestSummary(ctx, &backtestTaskArgs{TaskID: args.TaskID})
 			if err != nil {

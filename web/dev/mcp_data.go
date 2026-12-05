@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -114,7 +115,7 @@ func (s *DevServer) registerMCPData(r *mcp.Registry) {
 			}
 			return result, nil
 		})
-	mcp.Register(r, "submit_data_download", "Queue an idempotent K-line download and return its research task ID", mcp.Read, s.mcpDownload)
+	mcp.Register(r, "submit_data_download", "Queue an idempotent K-line download and return its research task ID", mcp.Run, s.mcpDownload)
 }
 
 func (s *DevServer) mcpSeriesInfo(args mcpSeriesSchemaArgs) (*orm.SeriesInfo, error) {
@@ -251,14 +252,19 @@ func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, sourc
 			return submission.finish(ctx, tx, task.ID)
 		}, func(runErr *errs.Error) { s.finishMCPDownload(task.ID, runErr) })
 		if startErr != nil {
-			return nil, mcpError("submission", "exchange", boundedDiagnostic(startErr.Error()))
+			return nil, mcpResearchTaskError(startErr, "submission", "download")
 		}
-		if code != 200 {
+		if code != http.StatusOK {
+			if code == http.StatusConflict {
+				return nil, &mcp.ToolError{Code: mcp.CodeInProgress, Stage: "submission", Field: "download", Reason: message, Retryable: true, RetryAfterMS: 1000}
+			}
 			return nil, mcpError("submission", "download", message)
 		}
 	}
+	// A deduplicated lookup leaves its transaction open.
+	_ = tx.Rollback()
 	setMCPTaskSource(source, task)
-	return mcpTaskView(task), nil
+	return s.mcpLoadTaskView(ctx, task)
 }
 
 func (s *DevServer) finishMCPDownload(id int64, runErr *errs.Error) {

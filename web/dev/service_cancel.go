@@ -37,6 +37,11 @@ func (s *DevServer) cancelResearchTask(ctx context.Context, id int64, mode strin
 	if task.Status != ormu.BtStatusInit && (task.Status != ormu.BtStatusRunning || !owned) {
 		return nil, fiber.NewError(fiber.StatusConflict, "task is not queued or running on this server")
 	}
+	if mode == "" {
+		if err := ensureMCPTaskStatus(ctx, conn.DB); err != nil {
+			return nil, err
+		}
+	}
 	info := task.Info
 	if task.Mode == "backtest" {
 		info = withBtBatch(task, "")
@@ -51,6 +56,13 @@ func (s *DevServer) cancelResearchTask(ctx context.Context, id int64, mode strin
 		return nil, err
 	}
 	if changed == 0 {
+		current, err := qu.GetTask(ctx, id)
+		if err == nil && current.Mode == task.Mode && current.Status == btStatusCancelled {
+			return current, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 		return nil, fiber.NewError(fiber.StatusConflict, "task status changed")
 	}
 	task.Status, task.Info = btStatusCancelled, info
