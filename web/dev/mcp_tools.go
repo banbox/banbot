@@ -321,6 +321,25 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			}
 			return result, nil
 		})
+	mcp.Register(r, "get_backtest_signals", "Read a bounded page of backtest signals and fills. Continue with next_cursor even on an empty page", mcp.Read,
+		func(ctx context.Context, args backtestSignalArgs, source *mcp.Source) (any, error) {
+			task, err := s.mcpTask(ctx, args.TaskID, source, true)
+			if err != nil {
+				return nil, err
+			}
+			page, err := s.backtestSignals(ctx, task, args)
+			var invalid *backtestSignalArgError
+			if errors.As(err, &invalid) {
+				return nil, mcpError("validation", invalid.field, invalid.message)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if page.NextCursor != "" {
+				source.NextCursor = page.NextCursor
+			}
+			return page, nil
+		})
 	mcp.Register(r, "search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring", mcp.Read,
 		func(ctx context.Context, args mcpLogArgs, source *mcp.Source) (any, error) {
 			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {

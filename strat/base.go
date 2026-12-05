@@ -283,6 +283,9 @@ func (s *StratJob) OpenOrder(req *EnterReq) *errs.Error {
 		q = req.Clone()
 	}
 	err := s.openOrder(req)
+	if err != nil && req != nil && s.strategyState != nil && s.strategyState.orderRequestObserver != nil {
+		s.observeOrderRequest(req, nil, nil, err.Short())
+	}
 	if err != nil && q != nil {
 		fields := append(q.GetZapFields(s), zap.String("err", err.Short()))
 		s.runtimeCore.Log().Warn("OpenOrder fail", fields...)
@@ -660,6 +663,9 @@ func (s *StratJob) CloseOrders(req *ExitReq) *errs.Error {
 		q = req.Clone()
 	}
 	err := s.closeOrders(req)
+	if err != nil && req != nil && s.strategyState != nil && s.strategyState.orderRequestObserver != nil {
+		s.observeOrderRequest(nil, req, nil, err.Short())
+	}
 	if err != nil && q != nil {
 		fields := append(q.GetZapFields(s), zap.String("err", err.Short()))
 		s.runtimeCore.Log().Warn("CloseOrders fail", fields...)
@@ -672,6 +678,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 		return errs.NewMsg(errs.CodeParamRequired, "req cannot be nil")
 	}
 	if s.GetOrderNum(float64(req.Dirt)) == 0 {
+		s.observeOrderRequest(nil, req, nil, "no_position")
 		return nil
 	}
 	if req.Tag == "" {
@@ -748,6 +755,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 							return err
 						}
 					}
+					s.observeOrderRequest(nil, req, snapshot.ShortOrders, "")
 					return nil
 				}
 			} else if req.Limit < curPrice {
@@ -758,6 +766,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 						return err
 					}
 				}
+				s.observeOrderRequest(nil, req, snapshot.LongOrders, "")
 				return nil
 			}
 		}

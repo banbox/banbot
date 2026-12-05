@@ -41,6 +41,7 @@ type State struct {
 	runtimeAccountsMu     *sync.RWMutex
 	runtimeOrders         *ormo.OrderState
 	orderProcessor        FuncProcessOrders
+	orderRequestObserver  OrderRequestObserver
 	orderProcessorOwner   any
 	orderProcessorAccount string
 	accountMetrics        FuncAccountMetrics

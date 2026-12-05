@@ -11,11 +11,13 @@
     order=undefined,
     editable=false,
     lifecycleExchange,
+    recordedSignalsOnly = false,
   }: {
     show?: boolean;
     order?: InOutOrder | null;
     editable?: boolean;
     lifecycleExchange?: string;
+    recordedSignalsOnly?: boolean;
   } = $props();
   
   // 将 order 设置为可响应的状态
@@ -236,7 +238,7 @@
   
     {#if lifecycleExchange !== undefined}
       {#key currentOrder.id}
-        <OrderLifecycle order={currentOrder} exchange={lifecycleExchange} />
+        <OrderLifecycle order={currentOrder} exchange={lifecycleExchange} {recordedSignalsOnly} />
       {/key}
     {/if}
 

@@ -6,9 +6,11 @@
   import { orderLifecycle, type OrderEvent } from './lifecycle';
   import OrderEventChart from './OrderEventChart.svelte';
 
-  let { order, exchange }: { order: InOutOrder; exchange?: string } = $props();
+  let { order, exchange, recordedSignalsOnly = false }: {
+    order: InOutOrder; exchange?: string; recordedSignalsOnly?: boolean;
+  } = $props();
   let selected = $state<number>();
-  const events = $derived(orderLifecycle(order));
+  const events = $derived(orderLifecycle(order, recordedSignalsOnly));
   const canChart = $derived(Boolean(exchange && /^\d+[smhdw]$/.test(order.timeframe)));
   const markers = $derived(events.flatMap(event =>
     event.time && (event.stage === 'signal' || event.stage === 'submitted' || event.stage === 'fill')

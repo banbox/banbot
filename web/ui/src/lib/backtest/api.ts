@@ -1,5 +1,6 @@
 import { getApi, postApi } from '$lib/netio';
 import type { BtTask } from '$lib/dev/types';
+import { readSignalPage, type SignalQuery } from './signals';
 
 export const cancelled = 5;
 export { compareLimit } from './comparison';
@@ -29,3 +30,7 @@ export const submitGrid = (body: { configs: Record<string, string>; paths: strin
   postApi('/dev/run_backtest_grid', body);
 export const compareMetrics = (ids: string) => getApi('/dev/compare_metrics', { ids });
 export const backtestBatch = (batchID: string) => getApi('/dev/backtest_batch', { batch_id: batchID });
+
+export async function backtestSignals(query: SignalQuery, cursor?: string, limit = 100) {
+  return readSignalPage(await getApi('/dev/bt_signals', { ...query, cursor, limit }), cursor);
+}

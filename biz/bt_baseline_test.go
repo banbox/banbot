@@ -326,7 +326,7 @@ type blResult struct {
 
 // blRun executes the workload. dump=false skips building the text result so the
 // benchmark measures the engine only.
-func blRun(tb testing.TB, bars []blBar, dump bool) blResult {
+func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)) blResult {
 	tb.Helper()
 	blRegisterStrategies()
 	coreState, err := core.NewState(nil)
@@ -402,6 +402,9 @@ func blRun(tb testing.TB, bars []blBar, dump bool) blResult {
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	wallets := InitFakeWalletsWithRuntimeDeps(deps)
 	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+	for _, configure := range setup {
+		configure(deps.Trading.OrderManager("default").(*LocalOrderMgr))
+	}
 
 	tfScores := make(map[string]map[string]float64, len(blSymbols))
 	for _, sym := range blSymbols {

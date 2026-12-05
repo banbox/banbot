@@ -29,7 +29,7 @@ function fill(order: ExOrder | undefined, side: 'enter' | 'exit'): OrderEvent {
   };
 }
 
-export function orderLifecycle(order: InOutOrder): OrderEvent[] {
+export function orderLifecycle(order: InOutOrder, recordedSignalsOnly = false): OrderEvent[] {
   const entryFill = fill(order.enter, 'enter');
   const exitFill = fill(order.exit, 'exit');
   const entrySubmitted = time(order.enter?.create_at);
@@ -37,7 +37,7 @@ export function orderLifecycle(order: InOutOrder): OrderEvent[] {
   const exitRequested = time(order.exit_at);
   // Local fills overwrite exit.create_at and exit_at. Projections may also
   // store the fill in exit_at. These timestamps cannot recover an exit request.
-  const hasExitRequestTime = exitRequested !== undefined &&
+  const hasExitRequestTime = !recordedSignalsOnly && exitRequested !== undefined &&
     (exitFill.quantity === undefined || (exitFill.time !== undefined && exitRequested < exitFill.time));
   return [
     { stage: 'created', time: time(order.enter_at) },
