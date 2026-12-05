@@ -43,6 +43,12 @@ var findingPaths = map[string]string{
 	"node_unreachable": "/dash/inspect",
 }
 
+// KnownCode reports whether the inspector defines this finding code.
+func (f Finding) KnownCode() bool {
+	_, ok := findingPaths[f.Code]
+	return ok
+}
+
 func (r *Report) add(code string, count int, unavailable bool) {
 	if count <= 0 {
 		return

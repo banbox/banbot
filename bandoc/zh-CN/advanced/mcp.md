@@ -90,6 +90,10 @@ api_server:
 
 用 `submit_backtest_batch` 或 `submit_backtest_grid` 每批提交最多 64 个回测，再用 `get_backtest_batch` 查任务 ID。支持资源的客户端可发现版本化知识与配置 schema，通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读取已授权的脱敏快照。原有知识和 schema 工具仍可用。开发端提供 `backtest_review`、`optimization_review` 提示。实盘端提供 `readonly_inspection` 提示及账户隔离的订单、成交、因子、停机和审计工具。
 
+用 `list_tasks` 查找研究、构建、下载和导入任务，再用 `get_task_center_status` 或 `banbot://tasks/v1/{task_id}/status` 按 ID 查询状态。如果开发 Web 在回环地址启用密码保护与托管部署，直接连接并通过认证的 MCP HTTP 客户端还可用 `list_deployments` 和 `get_deployment` 查询模拟部署。
+
+在实盘 MCP 中，`get_inspect_result` 和 `banbot://live/v1/inspector/latest` 读取所选账户最近保存的巡检发现。`list_operations` 可查找自己近期的审批 ID，`get_operation` 返回指定审批详情。
+
 用 `banbot://reports/v1/optimizations/{task_id}/trials` 读取优化试验首屏，后续页使用 `get_optimize_trials`。
 
 工具响应含 `request_id`。调用失败时读取 `error.code`、`error.retryable` 和 `error.retry_after_ms`。`in_progress` 表示仍在执行，`rate_limited` 表示限流，`not_found` 表示未找到，`forbidden` 表示权限不足。

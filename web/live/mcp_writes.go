@@ -49,7 +49,7 @@ type liveMCPJobEnabled struct {
 }
 
 func (h *apiHandlers) registerMCPWrites(r *mcp.Registry) {
-	mcp.Register(r, "get_operation", "Read the status of your own approval operation by its ID", mcp.Read,
+	mcp.Register(r, "get_operation", "Read your own approval operation by ID from an approval request or list_operations", mcp.Read,
 		func(ctx context.Context, args struct {
 			ID string `json:"id"`
 		}, _ *mcp.Source) (any, error) {

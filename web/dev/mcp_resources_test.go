@@ -71,7 +71,7 @@ func TestMCPNativeResearchResources(t *testing.T) {
 		t.Fatalf("resources: %v, %v", resources, err)
 	}
 	templates, err := session.ListResourceTemplates(ctx, nil)
-	if err != nil || len(templates.ResourceTemplates) != 3 {
+	if err != nil || len(templates.ResourceTemplates) != 4 {
 		t.Fatalf("resource templates: %v, %v", templates, err)
 	}
 	prompts, err := session.ListPrompts(ctx, nil)

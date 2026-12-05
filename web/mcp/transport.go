@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,11 +32,25 @@ func (r *Registry) HTTP(level Level, password string) http.Handler {
 // LocalHTTP preserves local research privileges. Authenticated non-loopback
 // clients use a separate read-only session namespace.
 func (r *Registry) LocalHTTP(level Level, password string) http.Handler {
+	return r.LocalHTTPWithLoopbackRegistry(level, password, nil)
+}
+
+// LocalHTTPWithLoopbackRegistry uses an additional registry only for direct,
+// authenticated connections addressing a loopback host.
+func (r *Registry) LocalHTTPWithLoopbackRegistry(level Level, password string, loopback *Registry) http.Handler {
 	local, remote := r.streamable(level), r.streamable(Read)
+	var private http.Handler
+	if loopback != nil && password != "" {
+		private = loopback.streamable(level)
+	}
 	return authenticatedHTTP(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		host, _, _ := net.SplitHostPort(req.RemoteAddr)
 		if net.ParseIP(host).IsLoopback() && req.Header.Get("Forwarded") == "" &&
 			req.Header.Get("X-Forwarded-For") == "" && req.Header.Get("X-Real-IP") == "" {
+			if private != nil && isLoopbackHost(req.Host) {
+				private.ServeHTTP(w, req)
+				return
+			}
 			local.ServeHTTP(w, req)
 			return
 		}
@@ -45,6 +60,14 @@ func (r *Registry) LocalHTTP(level Level, password string) http.Handler {
 		}
 		remote.ServeHTTP(w, req)
 	}), password)
+}
+
+func isLoopbackHost(host string) bool {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.Trim(host, "[]")
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
 func (r *Registry) streamable(level Level) http.Handler {

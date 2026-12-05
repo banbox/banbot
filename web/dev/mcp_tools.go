@@ -33,6 +33,7 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	s.registerMCPStrategy(r)
 	s.registerMCPBacktest(r)
 	s.registerMCPResearchTasks(r)
+	s.registerMCPTaskCenter(r)
 	s.registerMCPData(r)
 	s.registerArtifactTools(r)
 	registerMCPKnowledge(r)

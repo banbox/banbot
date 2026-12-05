@@ -90,6 +90,10 @@ Save the ID returned by `submit_backtest`, `rerun_backtest`, or `submit_optimize
 
 Use `submit_backtest_batch` or `submit_backtest_grid` for up to 64 runs and `get_backtest_batch` for their task IDs. Clients with resource support can discover versioned knowledge and schemas and read authorized snapshots at `banbot://reports/v1/backtests/{task_id}/config` and `/summary`. The knowledge and schema tools remain available. The server provides `backtest_review` and `optimization_review` prompts. The live MCP server provides `readonly_inspection` and account-scoped tools for orders, fills, factors, shutdown and audit history.
 
+Use `list_tasks` to find research, build, download and import tasks. Read status by ID with `get_task_center_status` or `banbot://tasks/v1/{task_id}/status`. On a password-protected dev Web server bound to loopback with managed deployments enabled, direct authenticated MCP HTTP clients can also use `list_deployments` and `get_deployment` to check paper deployments.
+
+On live MCP, `get_inspect_result` and `banbot://live/v1/inspector/latest` show the last saved inspector findings for the selected account. Use `list_operations` to find your recent approval IDs and `get_operation` to read a specific approval.
+
 For optimization trials, read `banbot://reports/v1/optimizations/{task_id}/trials` and use `get_optimize_trials` for subsequent pages.
 
 Tool responses include `request_id`. On error, inspect `error.code`, `error.retryable` and `error.retry_after_ms`. `in_progress` indicates an operation is still running, `rate_limited` indicates throttling, `not_found` indicates a missing resource, and `forbidden` indicates insufficient permission.

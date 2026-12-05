@@ -432,6 +432,10 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 原生资源由 `resources/list`、`resources/templates/list`、`resources/read` 提供。静态 URI 包括 `banbot://knowledge/v1/{en|cn}/{topic}` 与 `banbot://config/v1/schema`。已授权研究客户端可在当前数据目录内通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读脱敏快照，报告 URI 的 `summary` 对应首个结果。`banbot://reports/v1/optimizations/{task_id}/trials` 返回优化试验首屏，后续读取使用工具 `get_optimize_trials`。工作流提示由 `prompts/list` 和 `prompts/get` 提供，开发端含 `backtest_review`、`optimization_review`，实盘端含 `readonly_inspection`。
 
+`list_tasks` 按任务 ID 倒序读取任务中心，可按 `mode` 和数值 `status` 过滤，翻页将 `source.next_cursor` 传为 `before_id`。`get_task_center_status` 用 `task_id` 查询单条记录，`banbot://tasks/v1/{task_id}/status` 提供同一状态快照。覆盖回测、优化、构建、数据下载和导入，返回 ID、类型、状态、阶段、进度和创建时间。日志、参数、配置和文件路径不在该视图中。`--read-only` stdio 白名单包含这两个工具。
+
+`list_deployments` 和 `get_deployment` 读取托管模拟部署最近 50 条记录或指定 `id` 的状态，返回 ID、账户、状态和可用的退出码。仅当开发 Web 在回环地址启用密码保护及部署功能时，直接连接回环 MCP HTTP 的认证客户端可发现和调用。转发请求、stdio 和浏览器助手无此入口。
+
 开发 UI 从助手的下载任务引用进入 `/data/download?id=`，使用 `GET /api/dev/download_task` 读取 `data_download` 类型的任务。页面展示品种、周期、创建时间、数据时间窗和状态，运行中每三秒刷新，并可打开任务中心的同一任务。确认执行的 `POST /api/dev/data_tools` 下载和导入返回 `task_id`，分别以 `data_download`、`data_import` 写入数据目录的 SQLite。MCP 下载的任务与幂等索引在同一事务提交。
 
 维护任务详情记录阶段、综合进度、最近保存时间、写入记录数和最多八条固定事件代码。下载阶段为 `preparing` → `downloading` → `completed`，导入阶段为 `preparing` → `importing` → `updating_ranges` → `completed`。失败或取消保留最后执行阶段，并追加 `failed` 或 `cancelled`。记录数统计存储写入返回的已接收 K 线行，包含覆盖写入，不代表数据库的净增行数或 QuestDB WAL 的即时可见行数。旧任务的计数可能缺失。界面可按 `failure_code` 显示归档读取、归档兼容性、存储、交易所、数据选择或超时等错误类别，详细原因保留在开发服务日志。
@@ -539,7 +543,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 | 最低级别 | 工具 | 写审批 `actions` 值 |
 | --- | --- | --- |
-| `read` | `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_risk_summary`、`query_series`、`get_operation`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit` | |
+| `read` | `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_risk_summary`、`query_series`、`get_operation`、`list_operations`、`get_inspect_result`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit` | |
 | `operate` | `set_trading_switch`、`close_order` | `pause_entries` / `resume_entries`、`close_order` |
 | `trade` | `close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled` | `close_all_orders`、`force_enter`、`set_job_params`、`enable_job` / `disable_job` |
 
@@ -563,7 +567,9 @@ MCP 级别控制工具发现与调用。写工具仅在启用审批、运行时�
 
 不可见或无效 ID 返回 `404`，权限不足或禁止批准返回 `403`，密码无效返回 `401`，请求体无效返回 `400`，过期、状态冲突或预览失效返回 `409`，超限返回 `429`，审批库故障返回 `503`。阻断时，已初始化审批库的记录仍可读取，符合条件的管理员仍可通过拒绝接口处理待审批记录。
 
-MCP 申请人可用 `get_operation` 的 `id` 参数查询同一节点与账户内自己的审批详情。状态包括 `pending`、`rejected`、`expired`、`stale`、`dispatching`、`succeeded`、`failed`、`partial` 和 `unknown`。`unknown` 或 `partial` 时，可用的本地 Hub 证据会显示 `hub_pending`、`hub_acknowledged` 或 `hub_rejected`。查询不会触发派发，重启也不会重放。执行和持久化细节见 [MCP 写入审批](05_biz_orders_live.md#mcp-写入审批)。
+MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近的 50 条审批记录，字段为 ID、动作、状态、创建和到期时间。再用 `get_operation` 的 `id` 参数查询详情。状态包括 `pending`、`rejected`、`expired`、`stale`、`dispatching`、`succeeded`、`failed`、`partial` 和 `unknown`。`unknown` 或 `partial` 时，可用的本地 Hub 证据会显示 `hub_pending`、`hub_acknowledged` 或 `hub_rejected`。查询不会触发派发，重启也不会重放。执行和持久化细节见 [MCP 写入审批](05_biz_orders_live.md#mcp-写入审批)。
+
+`get_inspect_result` 和 `banbot://live/v1/inspector/latest` 读取 `X-Account` 选定账户已保存的巡检快照。未配置或无快照时返回 `available: false`。有快照时返回采集时间、已知巡检代码与计数，区分巡检发现和不可用项。读取不触发巡检。
 
 #### 独立只读 MCP 网关
 

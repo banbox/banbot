@@ -102,7 +102,7 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 func mcpReadOnlyTool(name string) bool {
 	switch name {
 	case "list_strategies", "get_strategy_source", "get_strategy_params",
-		"backtest_preflight", "get_task", "list_backtests", "get_backtest_summary",
+		"backtest_preflight", "get_task", "list_tasks", "get_task_center_status", "list_backtests", "get_backtest_summary",
 		"get_backtest_orders", "get_backtest_signals", "search_backtest_logs",
 		"compare_backtest_results", "compare_backtests", "get_optimize_trials",
 		"list_symbols", "get_series_schema", "query_series", "get_data_coverage",

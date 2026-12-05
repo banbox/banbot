@@ -54,10 +54,12 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 		})
 	registerLiveRead(r, "query_series", "Read a page of raw time-series values, including custom fields and nulls", h.mcpQuerySeries)
 	h.registerMCPDiagnostics(r)
+	h.registerMCPInspection(r)
 	mcp.RegisterPrompt(r, "readonly_inspection", "Inspect the selected live account using read-only tools",
 		"Inspect the authenticated live account using read-only tools. Start with get_exec_status and get_risk_summary. "+
 			"Use get_shutdown_progress and get_factor_state for runtime details, get_order_detail and get_order_lifecycle for a specific bot order, "+
 			"and get_trade_diagnostics and query_audit for closed-order statistics and remote actions. "+
+			"Use get_inspect_result for the latest inspector snapshot and list_operations to find your approval IDs for get_operation. "+
 			"Follow source.next_cursor with offset to continue a page. Report the account scope, any missing or unavailable evidence, and the tools used. "+
 			"Do not call write tools or infer that an unavailable lifecycle means the order never existed.", mcp.Read)
 	h.registerMCPWrites(r)

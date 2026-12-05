@@ -252,7 +252,7 @@ func (r approvalRecord) command() biz.RemoteCommand {
 	return cmd
 }
 
-func (a *liveApprovals) view(r approvalRecord) map[string]any {
+func (a *liveApprovals) operationStatus(r approvalRecord) (string, string) {
 	status, reason := r.Status, r.Reason
 	if status == "pending" && time.Now().UnixMilli() >= r.ExpiresAtMS {
 		status = "expired"
@@ -262,6 +262,11 @@ func (a *liveApprovals) view(r approvalRecord) map[string]any {
 			status, reason = "unknown", "dispatch_interrupted"
 		}
 	}
+	return status, reason
+}
+
+func (a *liveApprovals) view(r approvalRecord) map[string]any {
+	status, reason := a.operationStatus(r)
 	view := map[string]any{"id": r.ID, "node": r.Node, "account": r.Account, "action": r.Action, "applicant": r.Applicant,
 		"status": status, "created_at_ms": r.CreatedAtMS, "expires_at_ms": r.ExpiresAtMS, "preview": r.Preview}
 	if r.Approver != "" {
