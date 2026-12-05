@@ -113,6 +113,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 数据：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`
 - 其他：`ws`、`logs`
 - 助手：`GET /api/dev/agent/status` 返回配置状态，`POST /api/dev/agent/chat` 以 SSE 返回对话和工具事件，沿用开发 Web 的鉴权。
+- 命令面板：`GET /api/dev/palette?q=` 沿用开发 Web 的回环与 Basic Auth 策略。搜索工作区 Go 策略源码路径、SQLite 中的回测、下载和优化任务类型与 ID，以及已缓存的品种。查询按字面匹配，每类最多 8 条。工作区扫描有深度及条目上限，数据源不可用或扫描预算不足时通过 `partial` 提示，保留可用结果。
 
 #### 2.3.2 因子实盘视图
 
@@ -294,6 +295,8 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
 - `GET /api/bot/close_preview` 在 JWT 与账户鉴权下返回账户和影响项。机器人订单使用 `source=bot&orderId=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算。缺少价格或必要字段时返回 `null`。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
 
+- `GET /api/bot/palette?q=` 校验 JWT、`X-Account` 和节点账户边界，从该账户的主策略任务快照查找策略任务及其标的，并返回该账户的入口。单次最多 24 条。响应带 `Cache-Control: no-store`，同时返回日志、配置、流水和工具的页面能力标记。模拟实盘与需要 Hub 私有凭据的节点隐藏流水及工具入口。
+
 ### 4.8 通知
 1. 业务调用 `rpc.SendMsg`（`notify.go:217`）：若未就绪则 `InitRPC`；用 `webhook[msgType]` 模板渲染 payload（`FormatWithMap`），写入 `msg["name"]`。
 2. 每个渠道的 `WebHook.SendMsg`（`webhook.go:236`）按过滤条件入队；`doSend`（:357）按 `min_intv_secs`/`retry_delay` 节流，失败消息保留重试。
@@ -309,6 +312,7 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 - 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。恰好两次运行均完成时可以点击「两次运行是否一致」，查看投影版本、首个差异路径及对应任务的值。
 - 仪表盘侧栏依次提供总览、策略任务、订单、执行、风控、因子、K 线、数据、绩效、审计、日志、配置、流水、工具。因子按账户能力显示，流水和工具在模拟实盘隐藏。窄屏默认折叠侧栏并将筛选面板移到图表下方，K 线工具栏在自身容器内横向滚动。
 - 仪表盘首屏的只读账户请求等待已保存账户载入。带有已知账户身份的待发请求仍绑定原节点、账户与令牌。余额不可用、空日志和缺失的账户统计在页面上各有状态显示。订单页区分加载、失败和空结果，空页禁用下一页。
+- 两端用 `Cmd/Ctrl+K` 或导航栏搜索按钮打开命令面板。页面与帮助目录同时匹配中英文标题，动态结果直达策略文件、任务、数据品种或当前账户的策略任务筛选。切换节点、账户或令牌会清除仪表盘面板状态，页面结果在账户授权后显示。新建回测打开表单，打开日志使用开发端抽屉或实盘日志页。订单预览继续使用订单页的确认流程。
 
 ### 开发端 MCP
 

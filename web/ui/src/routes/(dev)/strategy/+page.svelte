@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { page } from '$app/state';
   import { TreeView, type Tree, type Node, buildTree } from '$lib/treeview';
   import Icon from '$lib/Icon.svelte';
-  import * as m from '$lib/paraglide/messages.js'
+  import * as m from '../../../lib/paraglide/messages.js';
   import { getApi, postApi } from '$lib/netio';
   import { writable } from 'svelte/store';
   import { type Writable } from 'svelte/store';
@@ -12,6 +13,7 @@
   import { type Extension } from '@codemirror/state';
   import {oneDark} from '@codemirror/theme-one-dark';
   import { site } from '$lib/stores/site';
+  import { safeStrategyPath } from '../../../lib/palette/results';
 
   interface FileOp {
     op: string;
@@ -54,6 +56,7 @@
     children: []
   });
   let treeActive = $state('');
+  let treeLoaded = $state(false);
   let showCreateInput = $state(false);
   let strategyNameTip = $state('ex: Trend:MaCross');
   let foldName = $state('');
@@ -200,6 +203,7 @@
 
   onMount(async () => {
     await refreshTree();
+    treeLoaded = true;
     // 添加 Ctrl+S 保存事件监听
     window.addEventListener('keydown', async (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -207,6 +211,14 @@
         alerts.success(m.already_saved());
       }
     });
+  });
+
+  $effect(() => {
+    const path = page.url.searchParams.get('path');
+    if (!path || !treeLoaded) return;
+    const node = untrack(() => safeStrategyPath(path) ? $treeData[path] : undefined);
+    if (node) void untrack(() => onTreeClick({ node, collapsed: false }, () => page.url.searchParams.get('path') === path));
+    else untrack(() => alerts.error(m.palette_strategy_unavailable()));
   });
 
   onDestroy(() => {
@@ -217,7 +229,7 @@
     }
   });
 
-  async function onTreeClick(event: { node: Node; collapsed: boolean }) {
+  async function onTreeClick(event: { node: Node; collapsed: boolean }, isCurrent = () => true) {
     treeActive = event.node.id;
     if (treeActive.endsWith('/')) {
       foldName = treeActive.split('/').filter(Boolean).pop() || '';
@@ -233,19 +245,20 @@
     }
 
     if (!treeActive.endsWith('/')) {
-      await openFile(treeActive);
+      await openFile(treeActive, isCurrent);
     }
   }
 
-  async function openFile(path: string) {
+  async function openFile(path: string, isCurrent = () => true) {
     const tabIdx = $tabs.findIndex(tab => tab.path === path);
     const name = path.split('/').pop() || '';
     
     if (tabIdx === -1) {
       // 获取文件内容
       const result = await getApi('/dev/text', { path });
+      if (!isCurrent()) return;
       if (result.code !== 200) {
-        alerts.error(result.msg || 'load file failed');
+        alerts.error(m.palette_strategy_unavailable());
         return;
       }
       const content = result.data || '';

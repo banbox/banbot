@@ -393,8 +393,8 @@
 <div class="bg-base-100 p-4 min-h-[600px] border border-base-200">
   <div class="flex flex-col gap-4">
     <!-- Tab Menu -->
-    <div class="flex justify-between items-center">
-      <div class="tabs tabs-boxed bg-base-200/50 p-1 rounded-md">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="tabs tabs-boxed max-w-full bg-base-200/50 p-1 rounded-md">
         <button
           class="tab tab-sm transition-all duration-200 px-4 {tabName === 'bot' ? 'tab-active bg-primary/90 text-primary-content' : 'hover:bg-base-300'}"
           onclick={() => tabName = 'bot'}
@@ -418,7 +418,7 @@
       </div>
 
       {#if tabName === 'bot' || privateData === 'ready'}
-      <div class="flex gap-2 items-center">
+      <div class="flex flex-wrap items-center gap-2">
         <!-- 添加每页大小控制 -->
         <select 
           class="select select-sm focus:outline-none w-36 text-sm"

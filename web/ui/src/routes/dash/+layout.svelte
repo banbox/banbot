@@ -13,6 +13,7 @@
   import {themeMode, setThemeMode, type ThemeMode} from '$lib/stores/theme';
   import { factorMenuEnabled } from '$lib/results/live-api';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
+  import Palette from '../../lib/palette/Palette.svelte';
   import { agentContext, agentScope, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
 
   let showAgent = $state(false);
@@ -113,6 +114,11 @@
       </a>
     </div>
     
+    <div class="flex justify-center pt-2" data-dashboard-palette>
+      {#key JSON.stringify([$acc.id, $acc.url, $acc.account, $acc.token])}
+        <Palette live host={$acc.url} account={$acc} ready={$site.apiReady} hasFactor={$factorMenuEnabled} />
+      {/key}
+    </div>
     <ul class="menu w-full menu-vertical py-2 px-1.5 gap-1">
       {#each menuItems as {path, icon, text}}
         <li>

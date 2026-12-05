@@ -325,6 +325,7 @@ type AuthClaims struct {
 }
 
 type tokenExpiryKey struct{}
+type jwtVerifiedKey struct{}
 
 func CreateAuthToken(user string, secret string, expHours float64) (string, error) {
 	now := bntp.Now()
@@ -396,6 +397,7 @@ func (h *apiHandlers) authMiddleware(secret string) fiber.Handler {
 		} else {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid token claims")
 		}
+		c.Locals(jwtVerifiedKey{}, true)
 		return c.Next()
 	}
 }
