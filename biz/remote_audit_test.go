@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +18,62 @@ import (
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
+
+func TestMCPApprovalAudit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	writer := newRemoteAuditWriter(path, remoteAuditQueueSize)
+	service := &RemoteCommandService{deps: &RuntimeDeps{}, audit: writer, now: time.Now}
+	t.Cleanup(writer.stop)
+	const old = `{"source":"mcp","account":"acc","approval_id":"old","status":"ok"}`
+	// The window starts inside an oversized line.
+	if err := os.WriteFile(path, []byte(old+"\n"+strings.Repeat("x", mcpApprovalAuditTailBytes)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := RemoteCommand{Source: RemoteSourceMCP, Account: "acc", Action: RemoteActionCloseOrder}
+	for _, tc := range []struct {
+		id, source, account, status string
+	}{
+		{"ok", RemoteSourceMCP, "acc", "rejected"},
+		{"ok", RemoteSourceMCP, "acc", "ok"},
+		{"ok", RemoteSourceMCP, "acc", "rate_limited"},
+		{"rejected", RemoteSourceMCP, "acc", "rejected"},
+		{"limited", RemoteSourceMCP, "acc", "rate_limited"},
+		{"error", RemoteSourceMCP, "acc", "error"},
+		{"in_progress", RemoteSourceMCP, "acc", "in_progress"},
+		{"idempotent", RemoteSourceMCP, "acc", "idempotent"},
+		{"other_account", RemoteSourceMCP, "other", "ok"},
+		{"web", RemoteSourceWeb, "acc", "ok"},
+		{"", RemoteSourceMCP, "acc", "ok"},
+		{"different_id", RemoteSourceMCP, "acc", "ok"},
+	} {
+		cmd.Source, cmd.Account = tc.source, tc.account
+		cmd.approval = &remoteMCPApproval{id: tc.id}
+		_ = service.appendRemoteAudit(cmd, tc.status, nil, nil)
+	}
+	writer.stop()
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.WriteString(`{"source":"mcp","account":"acc","approval_id":"unterminated","status":"ok"}`)
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	// The reader must not request an append, even if a writer looks active.
+	service.audit = newRemoteAuditWriter(path, 1)
+	service.audit.started.Store(true)
+	got, err := service.MCPApprovalAudit("acc", []string{
+		"ok", "rejected", "limited", "error", "in_progress", "idempotent",
+		"other_account", "web", "old", "unterminated", "",
+	})
+	if err != nil || len(got) != 3 || got["ok"].Status != "ok" ||
+		got["rejected"].Status != "rejected" || got["limited"].Status != "rate_limited" {
+		t.Fatalf("approval audit = %+v, %v", got, err)
+	}
+}
 
 func TestRemoteAuditConcurrentStopAndRestart(t *testing.T) {
 	deps := RuntimeDeps{

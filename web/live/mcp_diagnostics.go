@@ -251,6 +251,8 @@ func (h *apiHandlers) mcpAudit(_ context.Context, account string, args liveMCPAu
 	for _, record := range records {
 		// Actor can contain client-supplied headers or private IP addresses.
 		record.Actor = ""
+		// Approval details are scoped to the applicant and dashboard admins.
+		record.ApprovalID = ""
 		safe = append(safe, auditRecord{RemoteAuditRecord: record})
 	}
 	return map[string]any{"records": safe}, nil

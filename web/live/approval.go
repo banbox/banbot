@@ -71,25 +71,26 @@ type approvalResult struct {
 }
 
 type approvalRecord struct {
-	ID             string          `json:"id"`
-	Node           string          `json:"node"`
-	Account        string          `json:"account"`
-	Action         string          `json:"action"`
-	Applicant      string          `json:"applicant"`
-	Actor          string          `json:"actor"`
-	IdempotencyKey string          `json:"idempotency_key"`
-	Fingerprint    string          `json:"fingerprint"`
-	Status         string          `json:"status"`
-	Approver       string          `json:"approver,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	CreatedAtMS    int64           `json:"created_at_ms"`
-	ExpiresAtMS    int64           `json:"expires_at_ms"`
-	ApprovedAtMS   int64           `json:"approved_at_ms,omitempty"`
-	DispatchedAtMS int64           `json:"dispatched_at_ms,omitempty"`
-	CompletedAtMS  int64           `json:"completed_at_ms,omitempty"`
-	Preview        approvalPreview `json:"preview"`
-	Result         *approvalResult `json:"result,omitempty"`
-	Command        approvalCommand `json:"command"`
+	ID             string                  `json:"id"`
+	Node           string                  `json:"node"`
+	Account        string                  `json:"account"`
+	Action         string                  `json:"action"`
+	Applicant      string                  `json:"applicant"`
+	Actor          string                  `json:"actor"`
+	IdempotencyKey string                  `json:"idempotency_key"`
+	Fingerprint    string                  `json:"fingerprint"`
+	Status         string                  `json:"status"`
+	Approver       string                  `json:"approver,omitempty"`
+	Reason         string                  `json:"reason,omitempty"`
+	CreatedAtMS    int64                   `json:"created_at_ms"`
+	ExpiresAtMS    int64                   `json:"expires_at_ms"`
+	ApprovedAtMS   int64                   `json:"approved_at_ms,omitempty"`
+	DispatchedAtMS int64                   `json:"dispatched_at_ms,omitempty"`
+	CompletedAtMS  int64                   `json:"completed_at_ms,omitempty"`
+	Preview        approvalPreview         `json:"preview"`
+	Result         *approvalResult         `json:"result,omitempty"`
+	Reconciliation *approvalReconciliation `json:"reconciliation,omitempty"`
+	Command        approvalCommand         `json:"command"`
 }
 
 type liveApprovals struct {
@@ -97,6 +98,8 @@ type liveApprovals struct {
 	level         mcp.Level
 	store         *approvalStore
 	blockFile     string
+	dispatchDir   string
+	stopReconcile chan struct{}
 	active        sync.Map
 	dispatchSlots chan struct{}
 	passwordSlots chan struct{}
@@ -119,7 +122,9 @@ func (h *apiHandlers) initApprovals(cfg config.LiveMCPConfig) {
 		return
 	}
 	h.approvals = &liveApprovals{policy: policy, level: liveMCPLevel(cfg.Level), store: store,
-		blockFile: filepath.Join(h.deps.Config.DataDir, "mcp-approvals.block"), dispatchSlots: make(chan struct{}, 8), passwordSlots: make(chan struct{}, 2)}
+		blockFile:     filepath.Join(h.deps.Config.DataDir, "mcp-approvals.block"),
+		dispatchDir:   filepath.Join(h.deps.Config.DataDir, ".live-approval-dispatch"),
+		dispatchSlots: make(chan struct{}, 8), passwordSlots: make(chan struct{}, 2)}
 }
 
 func (h *apiHandlers) approvalDryRun() bool {
@@ -142,6 +147,9 @@ func (a *liveApprovals) blocked() bool {
 
 func (a *liveApprovals) close() {
 	if a != nil {
+		if a.stopReconcile != nil {
+			close(a.stopReconcile)
+		}
 		a.workers.Wait()
 		_ = a.store.close()
 	}
@@ -287,15 +295,30 @@ func (a *liveApprovals) view(r approvalRecord) map[string]any {
 	if r.Result != nil {
 		view["result"] = r.Result
 	}
+	if r.Reconciliation != nil {
+		view["reconciliation"] = r.Reconciliation
+	}
 	return view
 }
 
 func (h *apiHandlers) approvalDetail(r approvalRecord) map[string]any {
 	view := h.approvals.view(r)
-	if r.DispatchedAtMS == 0 || (view["status"] != "unknown" && view["status"] != "partial") {
+	hasOrderConclusion := r.Reconciliation != nil && r.Reconciliation.Source == "order_manager"
+	if r.DispatchedAtMS == 0 || (!hasOrderConclusion && view["status"] != "unknown" && view["status"] != "partial") {
 		return view
 	}
-	evidence := make([]biz.RemoteApprovalEvidence, 0, len(r.Preview.Targets))
+	evidence := h.approvalOrderEvidence(r)
+	if len(evidence) > 0 {
+		view["evidence"] = evidence
+	}
+	return view
+}
+
+func (h *apiHandlers) approvalOrderEvidence(r approvalRecord) []biz.RemoteApprovalEvidence {
+	if !validApprovalID(r.ID) {
+		return nil
+	}
+	var evidence []biz.RemoteApprovalEvidence
 	for _, target := range r.Preview.Targets {
 		id := "approval/" + r.ID
 		if target.OrderID > 0 {
@@ -307,10 +330,7 @@ func (h *apiHandlers) approvalDetail(r approvalRecord) map[string]any {
 			evidence = append(evidence, item)
 		}
 	}
-	if len(evidence) > 0 {
-		view["evidence"] = evidence
-	}
-	return view
+	return evidence
 }
 
 func validApprovalKey(key string) bool {

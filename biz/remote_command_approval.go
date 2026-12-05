@@ -2,8 +2,10 @@ package biz
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -226,15 +228,41 @@ func (s *RemoteCommandService) runApprovedMCPEntryPause(cmd RemoteCommand) (*Rem
 	return &RemoteCommandResult{UntilMS: until}, nil
 }
 
-// MCPApprovalEvidence reads one command from the account's local Hub journal.
-// A busy owner or missing command leaves the result unresolved.
+// MCPApprovalOutcome returns a copy of the successful outcome for the command's
+// MCP idempotency key, scoped to its principal, account and action.
+func (s *RemoteCommandService) MCPApprovalOutcome(cmd RemoteCommand) (*RemoteCommandResult, bool) {
+	if cmd.Source != RemoteSourceMCP || cmd.Principal == "" || cmd.Account == "" || cmd.Action == "" || cmd.Idempotency == "" {
+		return nil, false
+	}
+	key := remoteCommandKey{cmd.Source, cmd.commandPrincipal(), cmd.Account, cmd.Action, cmd.Idempotency}
+	s.mu.Lock()
+	outcome, ok := s.seen[key]
+	s.mu.Unlock()
+	if !ok || outcome.err != nil {
+		return nil, false
+	}
+	return &outcome.result, true
+}
+
+// MCPApprovalEvidence reads the account's Hub journal.
+// A busy manager or missing command leaves it unresolved.
 func (s *RemoteCommandService) MCPApprovalEvidence(account, strategy, commandID string, orderID int64) (RemoteApprovalEvidence, bool) {
+	if account == "" || commandID == "" || orderID < 0 {
+		return RemoteApprovalEvidence{}, false
+	}
 	mgr, err := s.remoteOrderManager(account)
 	if err != nil {
 		return RemoteApprovalEvidence{}, false
 	}
 	hub, ok := mgr.(*HubOrderMgr)
-	if !ok || !hub.mu.TryLock() {
+	if !ok {
+		return RemoteApprovalEvidence{}, false
+	}
+	return hub.mcpApprovalEvidence(strategy, commandID, orderID)
+}
+
+func (hub *HubOrderMgr) mcpApprovalEvidence(strategy, commandID string, orderID int64) (RemoteApprovalEvidence, bool) {
+	if !hub.mu.TryLock() {
 		return RemoteApprovalEvidence{}, false
 	}
 	defer hub.mu.Unlock()
@@ -250,8 +278,29 @@ func (s *RemoteCommandService) MCPApprovalEvidence(account, strategy, commandID 
 	if command == nil {
 		return RemoteApprovalEvidence{}, false
 	}
-	if orderID == 0 {
+	switch {
+	case command.Imported:
+		orderID = acceptedApprovalOrder(command.OrderIDs, orderID)
+		if orderID == 0 {
+			return RemoteApprovalEvidence{}, false
+		}
+	case orderID == 0:
+		entry := command.Pending
+		if entry == nil || entry.Action != execution.PendingCreate || entry.ID != commandID ||
+			entry.Strategy != binding.ID || command.OrderID <= 0 {
+			return RemoteApprovalEvidence{}, false
+		}
 		orderID = command.OrderID
+	default:
+		exit := command.Exit
+		if exit == nil || exit.ID != commandID || exit.Strategy != binding.ID || exit.OrderID != orderID {
+			return RemoteApprovalEvidence{}, false
+		}
+		if command.Done && !command.Rejected && !slices.ContainsFunc(command.Results, func(result execution.TimeSeriesExitResult) bool {
+			return result.OrderID == orderID
+		}) {
+			return RemoteApprovalEvidence{}, false
+		}
 	}
 	status := "hub_pending"
 	if command.Done {
@@ -261,4 +310,14 @@ func (s *RemoteCommandService) MCPApprovalEvidence(account, strategy, commandID 
 		}
 	}
 	return RemoteApprovalEvidence{CommandID: commandID, OrderID: orderID, Status: status}, true
+}
+
+func acceptedApprovalOrder(orders []int64, orderID int64) int64 {
+	if orderID == 0 && len(orders) == 1 && orders[0] > 0 {
+		return orders[0]
+	}
+	if orderID > 0 && slices.Contains(orders, orderID) {
+		return orderID
+	}
+	return 0
 }

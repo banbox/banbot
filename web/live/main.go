@@ -222,6 +222,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 
 	addr := fmt.Sprintf("%s:%v", cfg.BindIPAddr, cfg.Port)
 	log.Info("serve bot api at", zap.String("addr", addr))
+	handlers.startApprovalReconciliation(approvalReconcileInterval)
 	server := newAPIServerWithHub(app, func() error { return app.Listen(addr) }, hub)
 	server.marketFeed = dashboard
 	server.approvals = handlers.approvals

@@ -578,13 +578,16 @@ MCP 级别控制工具发现与调用。写工具仅在启用审批、运行时�
 
 | 路由 | 契约 |
 | --- | --- |
-| `GET /api/bot/approvals` | 返回 `enabled`、`can_approve`、`pending_count` 和最近 50 条可见 `items`。`pending_count` 统计未过期的待审批记录。 |
-| `GET /api/bot/approvals/:id` | 按 32 位小写十六进制 ID 读取详情，包括预览、状态、时间戳、可用的回执及 `evidence`。 |
+| `GET /api/bot/approvals` | 返回 `enabled`、`can_approve`、`can_verify`、`pending_count` 和最近 50 条可见 `items`。`pending_count` 统计未过期的待审批记录。 |
+| `GET /api/bot/approvals/:id` | 按 32 位小写十六进制 ID 读取详情，包括预览、状态、时间戳、可用的回执、`evidence` 和 `reconciliation`。 |
 | `POST /api/bot/approvals/:id/approve`、`POST /api/bot/approvals/:id/reject` | 接受 `application/json`，请求体仅含非空 `password`，上限 4096 字节。批准先持久化派发状态再异步执行。拒绝记录 `rejected`。 |
+| `POST /api/bot/approvals/:id/verify` | 使用相同密码校验。与申请人不同的同账户 `admin` 可将尚待人工核实的记录标记已核实。响应返回更新后的详情。账本中同一事务写入核实人、时间和独立审计行。 |
 
-不可见或无效 ID 返回 `404`，权限不足或禁止批准返回 `403`，密码无效返回 `401`，请求体无效返回 `400`，过期、状态冲突或预览失效返回 `409`，超限返回 `429`，审批库故障返回 `503`。阻断时，已初始化审批库的记录仍可读取，符合条件的管理员仍可通过拒绝接口处理待审批记录。
+不可见或无效 ID 返回 `404`，权限不足或禁止批准返回 `403`，密码无效返回 `401`，请求体无效返回 `400`，过期、状态冲突或预览失效返回 `409`，超限返回 `429`，审批库故障返回 `503`。阻断时，已初始化审批库的记录仍可读取，符合条件的管理员仍可拒绝待审批记录或核实结果。
 
-MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近的 50 条审批记录，字段为 ID、动作、状态、创建和到期时间。再用 `get_operation` 的 `id` 参数查询详情。状态包括 `pending`、`rejected`、`expired`、`stale`、`dispatching`、`succeeded`、`failed`、`partial` 和 `unknown`。`unknown` 或 `partial` 时，可用的本地 Hub 证据会显示 `hub_pending`、`hub_acknowledged` 或 `hub_rejected`。查询不会触发派发，重启也不会重放。执行和持久化细节见 [MCP 写入审批](05_biz_orders_live.md#mcp-写入审批)。
+对账结论 `reconciliation.conclusion` 为 `executed`、`not_executed` 或 `needs_review`。结论包含 `source` 和 `checked_at_ms`，人工核实后包含 `verified_by` 和 `verified_at_ms`。人工标记保留 `unknown` 和原结论。已核实记录可查阅，重复核实返回 `409`。
+
+MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近的 50 条审批记录，字段为 ID、动作、状态、创建和到期时间。再用 `get_operation` 的 `id` 参数查询详情。状态包括 `pending`、`rejected`、`expired`、`stale`、`dispatching`、`succeeded`、`failed`、`partial` 和 `unknown`。`unknown`、`partial` 或由订单管理器结案时，详情展示可用的本地 Hub 证据。账户级审计查询省略审批 ID。批准、拒绝和人工核实均由仪表盘提交。查询与对账均不触发派发。执行和持久化细节见 [MCP 写入审批](05_biz_orders_live.md#mcp-写入审批)。
 
 `get_inspect_result` 和 `banbot://live/v1/inspector/latest` 读取 `X-Account` 选定账户已保存的巡检快照。未配置或无快照时返回 `available: false`。有快照时返回采集时间、已知巡检代码与计数，区分巡检发现和不可用项。读取不触发巡检。
 

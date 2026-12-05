@@ -48,6 +48,16 @@ CREATE INDEX IF NOT EXISTS approval_active ON approvals (node, account, applican
     WHERE status IN ('pending', 'approved', 'dispatching');
 CREATE INDEX IF NOT EXISTS approval_dispatched ON approvals (node, account, applicant, dispatched_at)
     WHERE dispatched_at > 0;
+CREATE TABLE IF NOT EXISTS approval_verification_audit (
+    node TEXT NOT NULL,
+    account TEXT NOT NULL,
+    approval_id TEXT NOT NULL,
+    verifier TEXT NOT NULL,
+    verified_at INTEGER NOT NULL,
+    PRIMARY KEY (node, account, approval_id)
+);
+CREATE INDEX IF NOT EXISTS approval_unresolved ON approvals (node)
+    WHERE status IN ('dispatching', 'unknown');
 `
 
 func openApprovalStore(dataDir string) (*approvalStore, error) {
@@ -286,16 +296,104 @@ func (s *approvalStore) transition(record approvalRecord, from string, limits *a
 		current.Reason = record.Reason
 		current.Result = record.Result
 		current.CompletedAtMS = record.CompletedAtMS
-		payload, err := json.Marshal(current)
+		return updateApproval(tx, current)
+	})
+}
+
+func updateApproval(tx *sql.Tx, record approvalRecord) error {
+	payload, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE approvals SET status=?, dispatched_at=?, payload=?
+		WHERE node=? AND account=? AND id=?`, record.Status, record.DispatchedAtMS,
+		string(payload), record.Node, record.Account, record.ID)
+	return err
+}
+
+func (s *approvalStore) unresolved(node, account string, afterRow, recentAfter int64) ([]approvalRecord, int64, error) {
+	const query = `SELECT rowid, payload FROM approvals
+		WHERE node=? AND (?='' OR account=?) AND rowid>? AND status IN ('dispatching','unknown')
+		AND (status='dispatching' OR (
+			json_extract(payload, '$.reconciliation.verified_at_ms') IS NULL AND
+			(dispatched_at>? OR json_extract(payload, '$.reconciliation') IS NULL)
+		))
+		ORDER BY rowid LIMIT ?`
+	rows, err := s.db.Query(query, node, account, account, afterRow, recentAfter, approvalReconcileBatch)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	records := make([]approvalRecord, 0, approvalReconcileBatch)
+	for rows.Next() {
+		var payload []byte
+		var record approvalRecord
+		if err := rows.Scan(&afterRow, &payload); err != nil {
+			return nil, 0, err
+		}
+		if err := json.Unmarshal(payload, &record); err != nil {
+			return nil, 0, err
+		}
+		records = append(records, record)
+	}
+	if len(records) < approvalReconcileBatch {
+		afterRow = 0
+	}
+	return records, afterRow, rows.Err()
+}
+
+func (s *approvalStore) reconcile(record approvalRecord, status string, outcome approvalReconciliation, result *approvalResult) error {
+	return s.write(func(tx *sql.Tx) error {
+		current, err := scanApprovalRecord(tx.QueryRow(approvalByID, record.Node, record.Account, record.ID))
 		if err != nil {
 			return err
 		}
-		// The status read above is protected by the immediate transaction.
-		_, err = tx.Exec(`UPDATE approvals SET status=?, dispatched_at=?, payload=?
-			WHERE node=? AND account=? AND id=?`, current.Status, current.DispatchedAtMS,
-			string(payload), current.Node, current.Account, current.ID)
-		return err
+		if (current.Status != "unknown" && current.Status != "dispatching") || current.Status != record.Status ||
+			(current.Reconciliation != nil && current.Reconciliation.VerifiedAtMS != 0) {
+			return errApprovalConflict
+		}
+		if current.Reconciliation != nil && outcome.Conclusion == "needs_review" {
+			return nil
+		}
+		current.Status = status
+		current.Reconciliation = &outcome
+		if current.CompletedAtMS == 0 {
+			current.CompletedAtMS = outcome.CheckedAtMS
+		}
+		if outcome.Conclusion != "needs_review" {
+			current.Reason = ""
+		} else if current.Reason == "" {
+			current.Reason = "dispatch_interrupted"
+		}
+		if result != nil {
+			current.Result = result
+		}
+		return updateApproval(tx, current)
 	})
+}
+
+func (s *approvalStore) verify(record approvalRecord, user string, now int64) (approvalRecord, error) {
+	var current approvalRecord
+	err := s.write(func(tx *sql.Tx) error {
+		var err error
+		current, err = scanApprovalRecord(tx.QueryRow(approvalByID, record.Node, record.Account, record.ID))
+		if err != nil {
+			return err
+		}
+		outcome := current.Reconciliation
+		if current.Status != "unknown" || outcome == nil || outcome.Conclusion != "needs_review" || outcome.VerifiedAtMS != 0 {
+			return errApprovalConflict
+		}
+		outcome.VerifiedBy, outcome.VerifiedAtMS = user, now
+		_, err = tx.Exec(`INSERT INTO approval_verification_audit
+			(node, account, approval_id, verifier, verified_at) VALUES (?, ?, ?, ?, ?)`,
+			current.Node, current.Account, current.ID, user, now)
+		if err != nil {
+			return err
+		}
+		return updateApproval(tx, current)
+	})
+	return current, err
 }
 
 func checkApprovalDispatchLimits(tx *sql.Tx, record approvalRecord, now time.Time, limits *approvalDispatchLimits) error {

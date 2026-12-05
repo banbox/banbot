@@ -84,7 +84,7 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 #### 实盘监控 (Dashboard)
 - **src/lib/dash/AddBot.svelte**: 添加（登录）新的机器人实例的组件。
 - **src/lib/dash/store.ts**: Dashboard的核心状态管理，包括机器人账户列表和当前活动账户。
-- **src/lib/dash/approvals.ts**：通过当前账户的仪表盘 API 读取审批列表与详情、提交批准或拒绝。`src/routes/dash/+layout.svelte` 在切换会话时清理列表，窗口重新聚焦或每 30 秒刷新待处理计数。审批功能停用时隐藏计数。
+- **src/lib/dash/approvals.ts**：通过当前账户的仪表盘 API 读取审批列表与详情、提交批准、拒绝或人工核实。`src/routes/dash/+layout.svelte` 在切换会话时清理列表，窗口重新聚焦或每 30 秒刷新待处理计数。审批功能停用时隐藏计数。
 - **src/lib/agent/AgentPanel.svelte**：在实盘助手中展示写工具的影响预览及「查看审批」链接，并刷新侧栏计数。
 - **src/lib/order/**: 用于展示订单和持仓详情的组件。
 
@@ -109,7 +109,7 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/routes/dash/+page@.svelte**: 机器人列表和登录入口。
 - **src/routes/dash/board/+page.svelte**: 机器人状态总览仪表盘。状态项可跳到预选日志主题。
 - **src/routes/dash/strat_job/+page.svelte**: 策略任务管理页面。
-- **src/routes/dash/approvals/+page.svelte**：侧栏「审批」打开当前账户的审批列表。`/dash/approvals?id=<审批 ID>` 打开对应详情，显示申请人、审批人、有效期、参数、目标、名义金额、派发结果及可用的 Hub 命令证据。启用审批时，待审批记录仅向申请人之外的同账户管理员显示批准和拒绝操作，提交时重新输入管理员自己的仪表盘密码。派发中或结果未确认时可刷新查看最新状态。
+- **src/routes/dash/approvals/+page.svelte**：侧栏「审批」打开当前账户的审批列表。`/dash/approvals?id=<审批 ID>` 打开对应详情，显示影响预览、派发结果、可用的 Hub 命令证据及对账结论。同账户管理员可刷新查看结论，并重新输入仪表盘密码标记需要人工核实的记录。详情保留核实人及时间。批准、拒绝和人工核实均要求操作者与申请人不同。
 - **src/routes/dash/kline/+page.svelte**: 实盘K线图页面。
 - **src/routes/dash/series/+page.svelte**: 当前机器人运行时的任意时序数据查询页。
 - **src/routes/dash/perf/+page.svelte**: 账户收益表现统计页面。
