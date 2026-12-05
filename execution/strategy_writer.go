@@ -10,6 +10,10 @@ import (
 
 const strategyWriterCheckpoint = "strategy-writer:v1"
 
+// ErrStaleStrategyWriter means the owner refused a new command because its
+// writer epoch or sequence is stale.
+var ErrStaleStrategyWriter = errors.New("execution: stale strategy writer epoch or sequence")
+
 type StrategyWriterClaim struct {
 	Strategy      StrategyID
 	WriterID      string
@@ -101,7 +105,7 @@ func (s *SharedAccount) strategyOrderingCheckpoints(ctx context.Context, updates
 			return nil, err
 		}
 		if update.StrategyEpoch == 0 || update.StrategyEpoch != state.Epoch || update.StrategySequence <= state.Sequence {
-			return nil, errors.New("execution: stale strategy writer epoch or sequence")
+			return nil, ErrStaleStrategyWriter
 		}
 		if update.ExpectedRevision != nil && *update.ExpectedRevision != state.Revision {
 			return nil, errors.New("execution: strategy target revision conflict")

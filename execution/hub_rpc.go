@@ -96,7 +96,10 @@ type hubRPCResponse struct {
 	Rejected string `json:",omitempty"`
 }
 
-const hubRejectedVenueMinimum = "venue_minimum"
+const (
+	hubRejectedVenueMinimum = "venue_minimum"
+	hubRejectedStaleWriter  = "stale_strategy_writer"
+)
 
 // HubServer uses a private local socket, not the spider's public subscription
 // broadcast. Possession of this same-user socket authorizes account operations.
@@ -394,6 +397,8 @@ func hubReplyError(result hubRPCResponse) error {
 	}
 	if err == nil && result.Rejected == hubRejectedVenueMinimum {
 		err = ErrVenueMinimum
+	} else if err == nil && result.Rejected == hubRejectedStaleWriter {
+		err = ErrStaleStrategyWriter
 	} else if err == nil && hubRejectCodes[result.Rejected] {
 		err = &RejectedError{Code: result.Rejected, Err: errors.New("execution: hub rejected the command: " + result.Rejected)}
 	} else if err == nil && result.Rejected != "" {

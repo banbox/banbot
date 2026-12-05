@@ -69,6 +69,8 @@ func classifyPortError(err error) string {
 		return "nil"
 	case errors.Is(err, ErrVenueMinimum):
 		return "venue_minimum"
+	case errors.Is(err, ErrStaleStrategyWriter):
+		return "stale_strategy_writer"
 	case errors.Is(err, ErrPolicyCancellationRecoveryRequired):
 		return "cancellation_recovery"
 	case errors.Is(err, context.Canceled):
@@ -143,6 +145,14 @@ func TestLocalHubPortMatchesSocketClassification(t *testing.T) {
 			_, err := p.ApplyTimeSeriesExit(context.Background(), h.key, TimeSeriesExitCommand{ID: "x", Strategy: "a"})
 			return err
 		}, genericHubFailure},
+		{"fenced time-series exit", nil, func(h *portHub, p HubPort) error {
+			ctx := context.Background()
+			if _, err := p.ClaimStrategyWriter(ctx, h.key, StrategyWriterClaim{Strategy: "a", WriterID: "replacement", ExpectedEpoch: 1}); err != nil {
+				return fmt.Errorf("setup: %w", err)
+			}
+			_, err := p.ApplyTimeSeriesExit(ctx, h.key, TimeSeriesExitCommand{ID: "fenced-exit", Strategy: "a", StrategyEpoch: 1, StrategySequence: 1})
+			return err
+		}, "stale_strategy_writer"},
 		{"unregistered account", nil, func(h *portHub, p HubPort) error {
 			other := h.key
 			other.Account = other.Account + "-unknown"

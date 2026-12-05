@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -186,7 +187,7 @@ func TestHubPortParityVenueMinimumDrop(t *testing.T) {
 	})
 }
 
-func TestHubPortParityUnclassifiedRefusalFailsClosed(t *testing.T) {
+func TestHubPortParityFencedWriterFailsClosed(t *testing.T) {
 	forBothPorts(t, func(t *testing.T, f *portFixture) {
 		symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
 		lease, err := f.client.WriterLease(context.Background(), f.owner.key, "ts")
@@ -197,9 +198,14 @@ func TestHubPortParityUnclassifiedRefusalFailsClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 		fills := f.owner.adapter.Metrics().Fills
+		refusals := f.countRefusals()
 		for _, id := range []string{"stale", "stale", "next"} {
-			if od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: id, Tag: id, Amount: 1}); e == nil || od != nil {
-				t.Fatalf("%s: unclassified refusal must be an error, got %v, %v", id, od, e)
+			before := refusals.Load()
+			if od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: id, Tag: id, Amount: 1}); !errors.Is(e, execution.ErrStaleStrategyWriter) || od != nil {
+				t.Fatalf("%s: want stale writer error and no order, got %v, %v", id, od, e)
+			}
+			if n := refusals.Load() - before; n != 1 {
+				t.Fatalf("%s: want one owner refusal, got %d", id, n)
 			}
 		}
 		if f.owner.adapter.Metrics().Fills != fills {

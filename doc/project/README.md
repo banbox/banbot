@@ -73,7 +73,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、交易
 - **DataSeries 兼容**：不引入 typed OHLCV 快速路径；聚合、复权、序列化、DataHub、feeder 必须保留自定义字段及其类型/NULL 语义。
 - **QuestDB WAL 写后读**：写入后不能凭一次即时读取做回退或破坏性操作；`DROP/RENAME` 表替换前必须验证替换表快照；可见性超时要保留恢复标记。相关改动必须带超时/轮询路径或删除前验证的回归测试（详见 [02](02_data_storage.md)、[../db.md](../db.md)）。
 - **Runtime 路径优先**：新代码用 `*WithRuntimeDeps` / `*WithState` 版本，避免读包级全局；旧门面（`GetOdMgr`、`strat.GetJobs`、`core.Legacy*`）仍并行存在。
-- **执行层单写入者**：同一物理账户只有一个 `AccountOwner`，网络写入只能经 `OwnerExecutor`。
+- **执行层单写入者**：同一物理账户只有一个 `AccountOwner`，网络写入只能经 `OwnerExecutor`。Hub 通过 epoch 与序号校验策略写者，并以固定码回传写者顺序拒绝。
 - **时区**：命令和依赖日志使用服务端展示时区，浏览器界面使用浏览器偏好。交互时间输入在查询前转换为 Unix 毫秒。
 - **发版**：先改 `core/data.go` 的 `Version`；若改了 `web/ui` 前端，编译打包后更新 `UIVersion`，再 `git tag`。
 - 不对 banbot/banexg/banta 使用 DeepWiki。

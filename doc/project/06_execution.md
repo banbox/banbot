@@ -55,7 +55,7 @@
 | `coordinator.go` | `Coordinate`：按账户快照与目标计算每个品种的增减量；`SubmitEligible` |
 | `rebalance.go` | `PrepareRebalance*`、`CombinedRebalance`、`PreparedRebalance`；内部对冲在中间价成交，只为真实残量建单；同一策略在同一计划内平多头 lot 与空头 lot（两侧都是退出意图，如“全部平仓”或多头止盈与空头止损同 tick 触发）也在内部互抵，两个 lot 同价平仓、不产生场所订单，其余同策略相反意图（双向开仓、翻转）仍以 `self_cross` 拒绝；净额后任一真实腿低于品种 `MinSteps`、或增加敞口的腿（含翻转的增加部分）低于 `MinNotional` 时在准备阶段（尚未提交任何状态）返回 `ErrVenueMinimum`；仅减少净持仓的腿（`ReduceOnly`）不检查 `MinNotional`（场所对 reduce-only 豁免最小名义额，由场所裁决，确定性拒绝记为 `Rejected`），`PrepareOrder` 同此规则，因此止损/退出不会因持仓贬值至最小名义额以下而被拒或冻结账户 |
 | `strategy_rebalance.go` | `StrategyRebalance`（Full/Patch 两种目标更新）、`PrepareStrategies*` |
-| `strategy_writer.go` | `ClaimStrategyWriter`：策略写者 epoch CAS 认领 |
+| `strategy_writer.go` | `ClaimStrategyWriter`：策略写者 epoch CAS 认领。新命令的 epoch 或序号不符合当前写者状态时返回 `ErrStaleStrategyWriter` |
 | `order_policy.go` | `OrderPolicy`：提交与内部撮合的划分（近价限价才可挂单、独占 lot 规则） |
 | `protection.go` | `PositionProtection`（软件止损/止盈/追踪）的准备与评估 |
 | `conditional.go` | `ConditionalOrder`/`ConditionalReservation`：原生休眠减仓单及其能力证明 |
@@ -279,6 +279,7 @@
 - **owner 拒绝分类**（`hub_rejection.go`、`hub_rpc.go`）：`PrepareRebalance` 在单个本地事务内准备计划时返回的拒绝没有留下回执、修订、计划或挂单定义，机器人不可原样重发。封闭码为 `limit_off_tick`（贡献者限价不在 tick 上）、`risk_limit`（超出策略/账户总敞口、NAV 或保证金预算，状态相关）、`spot_short`（不可做空的品种出现空头目标）、`self_cross`（同计划同策略相反意图，两侧都是退出的除外，那种情形内部互抵）、`admission_limit`（账户准入策略拒绝新入场）、`account_not_ready`（新入场到达时账户未对账，如瞬时故障或冻结期间；只拒 `create`，其余命令仍为硬错误）、`stale_entry`（时序 `create` 的信号时间 `Metadata.CreatedMS` 早于 max(2×周期, 2 分钟)，`ws` 或无法解析的周期取 2 分钟；已接受的命令重放仍幂等，只拒首次准入）；`RejectedError.Scope`（策略、lot、品种、意图类型）只供 owner 内部归因，从不序列化。服务端按 `hubRPCRejection` 选择回传码：`ErrVenueMinimum`（`venueMinimumError` 带品种，`errors.Is` 仍成立）对任意路径回传 `venue_minimum`；封闭码只对 `/v1/pending-command` 的 `PendingCreate` 回传，因为退出、改单、保护变更被拒可能来自同一联合计划里的另一个 lot，丢弃它会让持仓无人管理，这些仍走 409 与固定文本（`hub operation failed; ...`）。回传形式为 `hubRPCResponse.Rejected`（固定码，不含错误文本），`HubClient` 还原为 `ErrVenueMinimum` 或 `*RejectedError`（`errors.Is` 按码相等）；未知码还原为固定文本的通用错误；服务端对这些被拒仍调用 `SetErrorObserver` 的观察者。机器人对这些码的处理见 `05_biz_orders_live.md`。
 - **准入期 tick 校验**（`pending_command.go:checkOrderPriceTick`、`time_series_command.go`）：`PendingCreate`（入场限价 `Conditions.Limit` 与各保护的 `Limit`）、其余 `PendingCommand`（`Limit`、`Exit.Conditions.Limit`、`Protections[].Limit`，先于任何撤单或写入）与 `ApplyTimeSeriesExit` 的 `Conditions.Limit` 在准入时检查，非 tick 整数倍返回 `limit_off_tick`；否则它只会在自主 tick 中反复失败并冻结账户。只检查可能成为真实或场所订单价格的订单价；触发价、止损/止盈触发位、追踪激活价只与行情比较，不要求在 tick 上。原生条件单放置时若触发价或限价不在 tick 上，不放原生单，回退本地保护并记原因 `conditional_price_off_tick`（`pending_native.go`）。
 - Hub 私有 socket 是 Unix domain socket，路径受操作系统长度限制（macOS 约 104 字节，Linux 约 108 字节）；`ListenHubUnix` 要求绝对路径、父目录不得对组/其他用户可写，且不会删除已存在的路径。`HubServer.Close` 在关闭 Hub 后删除自己创建的 socket。数据目录较深时用 `--execution-socket` / `execution.hub_socket` 指向短路径。
+- **写者顺序拒绝**：owner 以固定码 `stale_strategy_writer` 回传 `ErrStaleStrategyWriter`，Unix socket 与进程内端口均还原为同一错误。已接受的开仓或平仓命令仍可按原身份重放，回执检查先于写者顺序校验。
 - Hub RPC 默认 30s 超时，多腿计划按腿串行提交，腿数较多时可能超过超时。
 - Hub 投影、回调为 at-least-once 语义，消费方需幂等；journal 重建时需关注事件去重。
 - `Reconcile` 不得冻结本地持有的 `CancelPending` 订单。

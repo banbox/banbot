@@ -99,13 +99,15 @@ func RejectionCode(err error) (string, bool) {
 }
 
 // hubRPCRejection chooses the fixed code reported for a failed hub operation.
-// The venue minimum keeps its historical behaviour. The remaining codes are
-// reported only for a new entry: refusing an exit, edit or protection change
-// can come from another lot in the same combined plan, and dropping it would
-// leave a position unmanaged, so those stay a generic failure.
+// Venue minimum and stale writer failures apply across operations. Plan
+// rejection codes are reported only for a new entry: a failed exit, edit or
+// protection change can come from another lot in the combined plan.
 func hubRPCRejection(path string, request hubRPCRequest, err error) string {
 	if errors.Is(err, ErrVenueMinimum) {
 		return hubRejectedVenueMinimum
+	}
+	if errors.Is(err, ErrStaleStrategyWriter) {
+		return hubRejectedStaleWriter
 	}
 	if path == "/v1/pending-command" && request.Pending != nil && request.Pending.Action == PendingCreate {
 		if code, ok := RejectionCode(err); ok {
