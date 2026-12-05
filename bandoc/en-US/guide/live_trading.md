@@ -88,6 +88,16 @@ Stopping one robot does not automatically close positions. Hub continues existin
 
 An embedded production time-series robot (custom `execution.live_provider`) runs its own account without a separate Hub process and always uses the in-process Hub order manager (`execution.ts_facade` was removed and is rejected); so does the time-series part of a mixed factor + time-series robot (`SharedOrderMgr` is backtest-only). Accounts upgraded from the legacy facade (mixed accounts included) have their legacy checkpoints imported automatically, once, on first start; legacy data is left untouched and rolling back to the old facade is no longer available. See [Execution](./execution.md).
 
+### Developer deployment wizard
+
+Start the strategy-enabled developer web server on `127.0.0.1` with `--password`. Sign in as `banbot` and open Trade. Select a compiled time-series strategy, a completed backtest, or a successful optimization trial. Choose a dedicated paper account and a free dashboard port. The running strategy binary executes the selected configuration and parameters.
+
+Declare the paper account and its execution settings in the workspace. The local Hub must already have the corresponding `dry_run` account registered and ready. Set the Hub socket and the account's dashboard `api_server.pwd_hash`. Leave the account's exchange credentials unset. Use an environment reference such as `pwd_hash: "${PAPER_DASH_HASH}"` to supply the bcrypt hash with its literal dollar signs.
+
+After preflight passes, launch the robot and keep its run ID for status and diagnostics. Open the dashboard when it is ready and sign in with the paper account name and dashboard password. Stop requests go through graceful robot shutdown. The run view shows shutdown stages and retains run history in the workspace.
+
+For production planning, select a separate target account and environment, review the configuration diff and checklist, then follow the CLI deployment procedure above.
+
 ## Order types in live trading
 
 Stop-Limit entries, OCO groups, multi-level take-profit and trailing stops work in both backtest and live trading (including live simulation). See [custom strategies](./strat_custom.md) for the fields and the [backtesting guide](./backtest.md#matching-semantics) for backtest matching. Live caveats:
