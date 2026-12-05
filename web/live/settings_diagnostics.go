@@ -1,24 +1,23 @@
 package live
 
 import (
-	"maps"
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banexg/utils"
-	"github.com/go-viper/mapstructure/v2"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/rpc"
 	"github.com/gofiber/fiber/v2"
 )
 
-type settingsNotificationChannel struct {
-	Type    string `json:"type"`
-	Scope   string `json:"scope"`
-	Enabled bool   `json:"enabled"`
-}
-
 func (h *apiHandlers) regSettingsDiagnosticsAPI(api fiber.Router) {
 	api.Get("/settings_notifications", h.getSettingsNotifications)
+	api.Post("/settings_notifications_test", h.postSettingsNotificationsTest)
 }
 
 func (h *apiHandlers) getSettingsNotifications(c *fiber.Ctx) error {
@@ -30,69 +29,68 @@ func (h *apiHandlers) getSettingsNotifications(c *fiber.Ctx) error {
 	if _, ok := c.Locals("accounts").(map[string]string); !ok {
 		return fiber.NewError(fiber.StatusForbidden, "account unauthorized")
 	}
-	return wrapAccount(c, func(account string) error {
+	return h.withStatusAccount(c, func(account string) error {
 		cfg := h.configView()
 		if cfg == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "runtime configuration is unavailable")
 		}
-		return c.JSON(fiber.Map{
-			"channels":      settingsNotificationChannels(cfg, account),
-			"test_delivery": "unavailable",
-		})
+		channels := rpc.NotificationChannels(cfg, account)
+		delivery := "unavailable"
+		if !canTestSettingsNotifications(c, cfg, account) {
+			delivery = "forbidden"
+		} else if slices.ContainsFunc(channels, func(channel rpc.NotificationChannel) bool { return channel.Enabled }) {
+			delivery = "available"
+		}
+		return c.JSON(fiber.Map{"channels": channels, "test_delivery": delivery})
 	})
 }
 
-func settingsNotificationChannels(cfg *config.Config, account string) []settingsNotificationChannel {
-	channels := make([]settingsNotificationChannel, 0)
-	for _, name := range slices.Sorted(maps.Keys(cfg.RPCChannels)) {
-		if row, ok := settingsNotificationRow(cfg.RPCChannels[name], "bot", account); ok {
-			channels = append(channels, row)
-		}
-	}
-	if acct := cfg.Accounts[account]; acct != nil && !acct.NoTrade {
-		overrides := make(map[string]map[string]any)
-		for _, raw := range acct.RPCChannels {
-			name := utils.GetMapVal(raw, "name", "")
-			if base := cfg.RPCChannels[name]; name != "" && base != nil {
-				effective := maps.Clone(base)
-				maps.Copy(effective, raw)
-				// The RPC builder supplies the owning account when the
-				// override does not declare an explicit account filter.
-				if _, explicit := raw["accounts"]; !explicit {
-					effective["accounts"] = []string{account}
-				}
-				overrides[name] = effective
-			}
-		}
-		for _, name := range slices.Sorted(maps.Keys(overrides)) {
-			if row, ok := settingsNotificationRow(overrides[name], "account", account); ok {
-				channels = append(channels, row)
-			}
-		}
-	}
-	return channels
+func canTestSettingsNotifications(c *fiber.Ctx, cfg *config.Config, account string) bool {
+	verified, _ := c.Locals(jwtVerifiedKey{}).(bool)
+	roles, _ := c.Locals("accounts").(map[string]string)
+	return verified && strings.EqualFold(roles[account], "admin") &&
+		cfg != nil && cfg.Accounts[account] != nil && !cfg.Accounts[account].NoTrade
 }
 
-func settingsNotificationRow(raw map[string]any, scope, account string) (settingsNotificationChannel, bool) {
-	var fields struct {
-		Accounts []string `mapstructure:"accounts"`
-		Disable  bool     `mapstructure:"disable"`
+var notificationTestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func (h *apiHandlers) postSettingsNotificationsTest(c *fiber.Ctx) error {
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	actor, _ := c.Locals("user").(string)
+	if verified, _ := c.Locals(jwtVerifiedKey{}).(bool); !verified || actor == "" {
+		return fiber.NewError(fiber.StatusUnauthorized, "authentication required")
 	}
-	if err := mapstructure.Decode(raw, &fields); err != nil {
-		return settingsNotificationChannel{}, false
-	}
-	if len(fields.Accounts) > 0 && !slices.Contains(fields.Accounts, account) {
-		return settingsNotificationChannel{}, false
-	}
-	channelType := utils.GetMapVal(raw, "type", "")
-	switch channelType {
-	case "mail", "email":
-		channelType = "email"
-	case "wework", "telegram":
-	default:
-		channelType = "unknown"
-	}
-	return settingsNotificationChannel{Type: channelType, Scope: scope, Enabled: !fields.Disable}, true
+	return h.withStatusAccount(c, func(account string) error {
+		if !canTestSettingsNotifications(c, h.configView(), account) {
+			return fiber.NewError(fiber.StatusForbidden, "administrator role required on this robot")
+		}
+		mediaType, _, _ := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
+		if mediaType != fiber.MIMEApplicationJSON {
+			return fiber.NewError(fiber.StatusUnsupportedMediaType, "application/json required")
+		}
+		body := c.Body()
+		if len(body) > 512 || len(c.Request().URI().QueryString()) > 0 {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid notification test request")
+		}
+		var request struct {
+			Key string `json:"idempotency_key"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF ||
+			!notificationTestKey.MatchString(request.Key) {
+			return fiber.NewError(fiber.StatusBadRequest, "a valid idempotency_key is required")
+		}
+
+		result, err := h.remote.TestNotifications(c.UserContext(), strings.Clone(actor), strings.Clone(account), request.Key)
+		if err != nil {
+			if err.Code == core.ErrOutOfResource {
+				return fiber.NewError(fiber.StatusTooManyRequests, err.Short())
+			}
+			return fiber.NewError(fiber.StatusForbidden, "notification test unavailable for this account")
+		}
+		return c.JSON(fiber.Map{"results": result.Notifications, "idempotent": result.Idempotent})
+	})
 }
 
 type settingsConfigOrigin struct {

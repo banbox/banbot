@@ -138,6 +138,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | --- | --- |
 | `notify.go` | 全局通知入口 `SendMsg`、`InitRPC*`、`buildChannels`、`Stop`/`Join`/`CleanUp`。包级状态（`channels`、`rpcReady`、`rpcName`、`rpcWebhook`）由 `channelsMu` 保护。 |
 | `session.go` | `Session`：一次运行的 RPC 生命周期 owner，`Start`/`Stop`/`Join`/`SendMsg`。 |
+| `notification_check.go`、`notification_test_delivery.go` | 账户渠道投影和独立的同步测试投递。由启动配置选择目标，使用固定消息、最多四个并发投递和 8 秒共享期限，返回渠道编号、状态和固定原因码。 |
 | `webhook.go` | `WebHook`：按 `msg_types`/`accounts`/`keywords` 过滤，队列发送，`min_intv_secs` 限速，`retry_delay` 重试，代理客户端缓存。 |
 | `wework.go`、`email.go` | 企业微信（access token 缓存、重试）与 SMTP 邮件（批量合并）。 |
 | `telegram.go`（1554 行）、`telegram_runtime.go` | Telegram 通知与命令：`initDashBot`（经 banconn 仪表盘中转）、`initCustomTgBot`（自建 bot）、命令处理（/orders、/close、/status、/disable、/enable、/help、/menu）、`isAuthorized`。 |
@@ -402,7 +403,8 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 3. Telegram 有两种模式：仪表盘模式（`initDashBot`，`telegram.go:215`，通过 banconn 中转 `telegram_cmd`）与自建 bot 模式（`initCustomTgBot`，`:389`）。
 4. 异常日志：`ExcNotify`（`exc_notify.go`）作为 zap core 挂接，按 key 聚合后延迟发送（`sendExcAfter`）。
 5. Telegram 和异常通知的时间使用通知会话的展示时区。回测文字报告和订单导出使用运行时展示时区，供资产合并读取的无偏移图表标签按 UTC 编码。
-6. `GET /api/bot/settings_notifications` 校验登录和账户权限，返回当前账户可见的通知渠道类型、作用范围及配置启用状态。响应只投影这三项，禁止缓存。设置页标明测试投递不可用。RPC 通知会话的异步发送入口没有按渠道的测试命令或投递回执。
+6. `GET /api/bot/settings_notifications` 校验 JWT 和机器人账户范围，返回当前账户可见的通知渠道编号、类型、作用范围、启用状态及测试权限。编号对应当前启动配置中的列表位置。账户管理员可用 `POST /api/bot/settings_notifications_test` 发起一批测试。请求只接受 JSON `idempotency_key`，由 `RemoteCommandService` 进行进程内去重、限频和审计。响应禁止缓存。
+7. 测试入口按当前账户的渠道白名单和覆盖配置选择目的地，直接测试邮件、企业微信和自建 Telegram Bot，独立于异步通知队列及事件过滤。它逐渠道报告 `sent`、`failed` 或 `skipped` 及脱敏原因。禁用渠道、未知渠道和无法验证接收结果的 Telegram 官方中转均跳过。成功表示服务商接受，超时后投递状态可能未知。实盘 MCP 工具清单仅提供既有操作。
 
 ### 4.9 前端静态资源
 `ServeStaticAt`（`web/ui/run.go:29`）：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion` 不一致时，调用 `downNewUI`（:58）下载 `releases/download/{UIVersion}/dist.zip`（简体中文环境优先 Gitee），解压到 `uidist`。

@@ -19,31 +19,35 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
 
 type RemoteAuditRecord struct {
-	TimeMS     int64        `json:"time_ms"`
-	Source     string       `json:"source"`
-	Actor      string       `json:"actor"`
-	Account    string       `json:"account"`
-	Action     string       `json:"action"`
-	Status     string       `json:"status"`
-	ApprovalID string       `json:"approval_id,omitempty"`
-	OrderID    int64        `json:"order_id,omitempty"`
-	All        bool         `json:"all,omitempty"`
-	Job        *RemoteJobID `json:"job,omitempty"`
-	Side       string       `json:"side,omitempty"`
-	Cost       float64      `json:"cost,omitempty"`
-	Params     []string     `json:"parameters,omitempty"`
-	Enabled    *bool        `json:"enabled,omitempty"`
-	UntilMS    int64        `json:"until_ms,omitempty"`
-	ErrCode    int          `json:"error_code,omitempty"`
-	Submitted  bool         `json:"submitted,omitempty"`
-	CloseNum   int          `json:"close_num,omitempty"`
-	FailNum    int          `json:"fail_num,omitempty"`
+	TimeMS              int64        `json:"time_ms"`
+	Source              string       `json:"source"`
+	Actor               string       `json:"actor"`
+	Account             string       `json:"account"`
+	Action              string       `json:"action"`
+	Status              string       `json:"status"`
+	ApprovalID          string       `json:"approval_id,omitempty"`
+	OrderID             int64        `json:"order_id,omitempty"`
+	All                 bool         `json:"all,omitempty"`
+	Job                 *RemoteJobID `json:"job,omitempty"`
+	Side                string       `json:"side,omitempty"`
+	Cost                float64      `json:"cost,omitempty"`
+	Params              []string     `json:"parameters,omitempty"`
+	Enabled             *bool        `json:"enabled,omitempty"`
+	UntilMS             int64        `json:"until_ms,omitempty"`
+	ErrCode             int          `json:"error_code,omitempty"`
+	Submitted           bool         `json:"submitted,omitempty"`
+	CloseNum            int          `json:"close_num,omitempty"`
+	FailNum             int          `json:"fail_num,omitempty"`
+	NotificationSent    int          `json:"notification_sent,omitempty"`
+	NotificationFailed  int          `json:"notification_failed,omitempty"`
+	NotificationSkipped int          `json:"notification_skipped,omitempty"`
 }
 
 type RemoteAuditFilter struct {
@@ -190,6 +194,16 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 		item.Submitted = res.Submitted
 		item.CloseNum = res.CloseNum
 		item.FailNum = res.FailNum
+		for _, result := range res.Notifications {
+			switch result.Status {
+			case rpc.NotificationTestSent:
+				item.NotificationSent++
+			case rpc.NotificationTestFailed:
+				item.NotificationFailed++
+			case rpc.NotificationTestSkipped:
+				item.NotificationSkipped++
+			}
+		}
 	}
 	if err != nil {
 		item.ErrCode = err.Code
