@@ -66,6 +66,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	api.Get("/task_pairs", h.getTaskPairs)
 	api.Get("/exs_map", h.getExsMap)
 	api.Get("/orders", h.getOrders)
+	api.Get("/trade_summary", h.getTradeSummary)
 	h.regOrderReadAPI(api)
 	api.Post("/calc_profits", h.requireLegacyWriteRole("trade"), h.postCalcProfits)
 	api.Post("/exit_order", h.requireLegacyWriteRole("trade"), h.postExitOrder)

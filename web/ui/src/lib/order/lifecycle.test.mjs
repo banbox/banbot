@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { eventCandleIndex, orderLifecycle } from './lifecycle.ts';
+import { eventCandleIndex, mergeOrderLifecycle, orderLifecycle, simulatedOrderLifecycle } from './lifecycle.ts';
 
 test('keeps missing signal times and unfilled orders empty', () => {
   const events = orderLifecycle({
@@ -55,4 +55,36 @@ test('locates timestamps only inside an available candle', () => {
   for (const [time, index] of [[999, -1], [1000, 0], [1099, 0], [1100, -1], [1200, 1], [1300, 2], [1400, -1]]) {
     assert.equal(eventCandleIndex(bars, time, 100), index);
   }
+});
+
+test('uses the separately recorded exit submission when the snapshot has only the fill', () => {
+  const order = { status: 4, exit_at: 2500, exit_tag: 'stop_loss',
+    exit: { create_at: 2500, update_at: 2500, filled: 3, average: 95 } };
+  const records = simulatedOrderLifecycle([
+    { kind: 'exit_created', time_ms: 2000 }, { kind: 'exit_filled', time_ms: 2500 }
+  ]);
+  const events = mergeOrderLifecycle(order, records);
+  assert.deepEqual(events.filter(row => row.side === 'exit' && row.stage === 'submitted'), [
+    { stage: 'submitted', side: 'exit', time: 2000 }
+  ]);
+  assert.equal(events.find(row => row.stage === 'fill' && row.side === 'exit').quantity, 3);
+});
+
+test('keeps untimed venue confirmations and real partial fills in the lifecycle', () => {
+  const records = [
+    { stage: 'confirmed', side: 'enter', time: null },
+    { stage: 'partialFill', side: 'enter', time: 1200, quantity: 1 }
+  ];
+  const events = mergeOrderLifecycle({ status: 0 }, records);
+  assert.equal(events.find(row => row.stage === 'confirmed').time, null);
+  assert.equal(events.find(row => row.stage === 'partialFill').quantity, 1);
+});
+
+test('keeps recorded submissions without inferring an exit signal timestamp', () => {
+  const order = { status: 3, exit_at: 2000, exit_tag: 'reduce',
+    exit: { create_at: 2100, update_at: 2400, filled: 1 } };
+  const recorded = simulatedOrderLifecycle([{ kind: 'exit_created', time_ms: 2100 }]);
+  const events = mergeOrderLifecycle(order, recorded, true);
+  assert.equal(events.find(row => row.side === 'exit' && row.stage === 'signal').time, undefined);
+  assert.equal(events.find(row => row.side === 'exit' && row.stage === 'submitted').time, 2100);
 });

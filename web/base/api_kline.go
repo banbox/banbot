@@ -18,6 +18,7 @@ func RegApiKline(api fiber.Router) {
 	api.Get("/data_sources", getDataSources)
 	api.Get("/series", getSeries)
 	api.Get("/hist", getHist)
+	api.Get("/order_excursion", getOrderExcursion)
 	api.Get("/all_inds", getTaInds)
 	api.Post("/calc_ind", postCalcInd)
 }
@@ -43,6 +44,7 @@ func RegApiKlineWithRuntimeDeps(api fiber.Router, deps data.RuntimeDeps) {
 	api.Get("/data_sources", h.getDataSources)
 	api.Get("/series", h.getSeries)
 	api.Get("/hist", h.getHist)
+	api.Get("/order_excursion", h.getOrderExcursion)
 	api.Get("/all_inds", getTaInds)
 	api.Post("/calc_ind", postCalcInd)
 }

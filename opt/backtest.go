@@ -966,6 +966,10 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 		b.Logger().Error("init pair cron fail", zap.Error(err))
 		return err
 	}
+	lifecycle := b.startOrderLifecycle()
+	if lifecycle != nil {
+		defer lifecycle.finish(false)
+	}
 	err = b.Init()
 	if err != nil {
 		b.Logger().Error("backtest init fail", zap.Error(err))
@@ -1066,6 +1070,11 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 		}
 		if err := b.printBtResult(true); err != nil {
 			return err
+		}
+	}
+	if lifecycle != nil {
+		if err := lifecycle.finish(ctx.Err() == nil); err != nil {
+			b.Logger().Warn("publish order lifecycle sidecar", zap.Error(err))
 		}
 	}
 	completed = true

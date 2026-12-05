@@ -9,6 +9,7 @@
   import { fmtDateStr, parseInputTime } from '$lib/dateutil';
   import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
   import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
+  import TradeSummary from '$lib/order/TradeSummary.svelte';
   import {getFirstValid} from "$lib/common";
   import { pagination } from '$lib/Snippets.svelte';
   import { acc } from '$lib/dash/store';
@@ -91,6 +92,21 @@
     let quote = arr[1];
     quote = quote.split('.')[0];
     return quote.split(':')[0];
+  }
+
+  async function loadLifecycle(id: number) {
+    const account = $acc;
+    const result = await getAccApi('/order_lifecycle', { id });
+    if (account !== $acc) return [];
+    if (result.code !== 200) throw new Error(result.msg);
+    return result.events ?? [];
+  }
+
+  async function loadTradeSummary() {
+    const startMs = parseInputTime(search.startMs);
+    const stopMs = parseInputTime(search.stopMs);
+    if (Number.isNaN(startMs) || Number.isNaN(stopMs)) return { code: 400, msg: m.invalid_input_time() };
+    return getAccApi('/trade_summary', { ...search, source: 'bot', startMs, stopMs });
   }
 
   async function loadData(page: number) {
@@ -505,6 +521,12 @@
       </div>
     {/if}
 
+    {#if tabName === 'bot'}
+      {#key JSON.stringify([$acc.account, $acc.url, search])}
+        <TradeSummary request={loadTradeSummary} />
+      {/key}
+    {/if}
+
     <!-- Data Tables -->
     <div class="overflow-x-auto">
       {#if tabName === 'bot'}
@@ -652,7 +674,7 @@
 
 <!-- Modals -->
 <InOutOrderDetail bind:show={showOdDetail} order={selectedOrder} editable={(selectedOrder?.status ?? 0) < 4 }
-  lifecycleExchange={detailExchange} />
+  lifecycleExchange={detailExchange} {loadLifecycle} />
 {#if $acc.env !== 'dry_run'}
   <ExgOrderDetail bind:show={showExOdDetail} order={selectedExgOrder} />
   <ExgPositionDetail bind:show={showExgPosDetail} pos={selectedExgPos} />

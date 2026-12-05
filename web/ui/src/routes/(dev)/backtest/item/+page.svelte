@@ -15,6 +15,8 @@
   import { showPairs } from '$lib/dev/common';
   import type { BacktestDetail, BackTestTask, ExSymbol } from '$lib/dev/common';
   import { InOutOrderDetail, type InOutOrder } from '$lib/order';
+  import TradeSummary from '$lib/order/TradeSummary.svelte';
+  import { simulatedOrderLifecycle } from '$lib/order/lifecycle';
   import { TreeView, type Tree, type Node, buildTree } from '$lib/treeview';
   import { writable } from 'svelte/store';
   import RangeSlider from '$lib/dev/RangeSlider.svelte';
@@ -80,7 +82,8 @@
   let stratCodeContent = $state('');
 
   // 订单列表相关状态
-  let orders = $state<InOutOrder[]>([]);
+  type ReportOrder = InOutOrder & { resultIndex?: number };
+  let orders = $state<ReportOrder[]>([]);
   let pairOrders = $state<InOutOrder[]>([]);
   let total = $state(0);
   let currentPage = $state(1);
@@ -114,7 +117,7 @@
   })
 
   // K线图相关状态
-  let detailOrder = $state<InOutOrder | null>(null);
+  let detailOrder = $state<ReportOrder | null>(null);
   let drawOrder = $state<InOutOrder | null>(null);
   let clickOrder = $state<number>(0);
   let timeRange = $state({ start: 0, end: 1000 });
@@ -221,6 +224,25 @@
     }
   }
 
+  async function loadLifecycle(orderId: number) {
+    const resultIndex = detailOrder?.resultIndex;
+    if (resultIndex === undefined) return [];
+    const result = await getApi('/dev/bt_order_lifecycle', { task_id: id, order_id: orderId, result: resultIndex });
+    if (result.code === 404) return [];
+    if (result.code !== 200) throw new Error(result.msg);
+    return simulatedOrderLifecycle(result.events ?? []);
+  }
+
+  async function loadTradeSummary() {
+    const start = startMS || parseInputTime(startDate);
+    const end = endMS || parseInputTime(endDate ? endDate + 'T23:59:59.999' : '');
+    if (Number.isNaN(start) || Number.isNaN(end)) return { code: 400, msg: m.invalid_input_time() };
+    return getApi('/dev/bt_orders', {
+      task_id: id, summary: true, symbol, strategy, enter_tag: enterTag, exit_tag: exitTag,
+      start_ms: start, end_ms: end
+    });
+  }
+
   async function loadOrders() {
     const request = ++orderRequest;
     const start = startMS || parseInputTime(startDate);
@@ -233,6 +255,7 @@
       task_id: id,
       page: currentPage,
       page_size: pageSize,
+      include_result_index: true,
       symbol,
       strategy,
       enter_tag: enterTag,
@@ -253,7 +276,9 @@
       alerts.error(rsp.msg || 'load orders failed');
       return;
     }
-    orders = rsp.orders;
+    orders = rsp.orders.map((order: InOutOrder, index: number) => ({
+      ...order, resultIndex: rsp.result_indices?.[index]
+    }));
     total = rsp.total;
   }
 
@@ -1142,6 +1167,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
       {:else if activeTab === 'orders'}
         <div class="flex flex-col gap-4 flex-1">
+          {#key JSON.stringify([id, symbol, strategy, enterTag, exitTag, startMS, endMS, startDate, endDate])}
+            <TradeSummary request={loadTradeSummary} />
+          {/key}
           <!-- 过滤器 -->
           <div class="flex flex-wrap gap-3 items-end">
             <div class="form-control">
@@ -1336,7 +1364,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
   <!-- 订单详情弹窗 -->
   <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}
-    lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''} recordedSignalsOnly={signalAvailable === true} />
+    lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''}
+    recordedSignalsOnly={signalAvailable === true} {loadLifecycle} />
   {/if}
 </div>
 {/if}
