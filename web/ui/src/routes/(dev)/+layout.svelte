@@ -13,9 +13,21 @@
   import { getApi } from '$lib/netio';
   import {localizeHref} from "$lib/paraglide/runtime";
   import {clickCompile} from "$lib/dev/common";
-  import { setContext } from 'svelte';
+  import { setContext, untrack } from 'svelte';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
   import { agentContext, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
+  import { browserTaskStorage, rememberOnboardingTask, taskAtRoute } from '../../lib/dev/onboarding';
+
+  $effect(() => {
+    const task = taskAtRoute(page.route.id, page.url.searchParams);
+    if (!task) return;
+    let active = true;
+    untrack(() => {
+      const host = $site.apiHost;
+      void rememberOnboardingTask(getApi, browserTaskStorage, task, () => active && $site.apiHost === host);
+    });
+    return () => { active = false; };
+  });
 
   let showAgent = $state(false);
   let agentButton = $state<HTMLButtonElement>();

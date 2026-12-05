@@ -105,7 +105,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 - 因子回测：`GET /api/dev/bt_factor_timeline?task_id=&result=&offset=&line=` 按运行结果索引读取因子目标持仓时间线。`offset` 按决策计数，每页最多 50 条。可用 `line` 查看指定事件行的目标、接受事件和因子快照。
 - 策略文件：`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`
-- 设置页读取尚未创建的 `$/config.local.yml` 时得到空内容和缺失版本标记。首次保存通过同一原子写入器创建覆盖文件，同时校验该文件仍缺失。已有文件仍按内容摘要校验。
+- 开发端的 `/api/dev/setup/{config,yaml,test}` 沿用开发 Web 鉴权并拒绝跨来源请求。表单原子更新 `config.local.yml` 中指定节点，原样保留未编辑节点的数据。摘要覆盖读取的配置层，启动参数指定的上层文件仍有优先权。高级 YAML 只接受 `base` 和 `local` 两个文件标识，按原位置恢复掩码对应的凭据。预览省略注释，含锚点、别名或合并键的文档由主机侧编辑。连接测试使用有限时的 PGWire 探测或 banexg 公共行情读取，数据库自动创建、账户认证与交易均不属于探测。
 - 构建：`build_envs`、`build`
 - 优化（`dev/optimize.go`）：`GET opt_options`、`GET opt_tasks`、`GET opt_trials?id=`、`GET opt_trial_detail?id=&trial=`、`POST run_optimize`、`POST cancel_optimize`。表单留空时采用当前运行配置，填写 YAML 时使用完整运行配置。无效配置返回简短的字段诊断。
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
@@ -252,6 +252,10 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 `/tasks?id=` 可以直接打开下载、导入、构建、回测或优化。接口使用开发端的回环监听或 Basic Auth，数据目录决定工作区边界。列表按任务 ID 倒序分页，详情根据任务与本实例对子进程的所有权计算可取消状态。日志预览读取工作区内固定报告文件的尾部或已保存的构建输出，每份最多 32 KiB，屏蔽凭据字段与 URL 用户信息。维护任务显示固定阶段事件。未生成报告的回测子进程失败可提供命令输出。构建详情只暴露目标平台和输出文件名，文件被删除或替换后下载失效。
 
+开发首页读取 `GET /api/dev/onboarding/status`，显示数据目录、数据库、行情、策略和首次回测的状态，并将用户引导至安装说明、配置、行情缺口、示例策略、构建和回测。运行配置或存储未就绪时，开发服务可进入仅设置模式，研究路由、任务调度和 MCP 等待重启后重新初始化。
+
+浏览器只保存最近一次经开发端确认的回测或下载任务类型、任务 ID 和工作区标识。首页按当前工作区匹配记录，通过现有详情接口重新确认后生成站内续接链接。无可续接记录时，首页也可验证并打开服务端返回的最近回测。
+
 `strategy_catalog` 和开发 MCP 的 `list_strategies` 以 `factor_strategies` 返回因子定义声明，保留 `definitions` 的名称数组。MCP `get_strategy_params` 接受因子目录 ID，或传入注册名和 `engine: factor`。裸名称重名时沿用时序策略的查询结果。
 
 新建回测页用声明生成数值、布尔、文本和枚举控件。`POST /api/dev/factor_params_draft` 从最后指定 `run_policy` 的 YAML 配置层读取策略和显式参数。添加策略或应用参数后只返回该层的编辑器草稿。草稿只写入用户编辑的值，保留现有的 `params.k` 别名及 YAML 中其他策略。可选文本清空时删除相应键。表达式策略以及引用、锚点或合并而无法安全修改的节点可从 YAML 编辑器修改。普通提交仍将有效配置交给与 CLI 共用的因子校验。
@@ -352,6 +356,9 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 `ServeStaticAt`（`web/ui/run.go:29`）：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion` 不一致时，调用 `downNewUI`（:58）下载 `releases/download/{UIVersion}/dist.zip`（简体中文环境优先 Gitee），解压到 `uidist`。
 
 K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标配置将图表参数收窄到输入控件支持的基本类型。`web/ui/src/vendor.d.ts` 声明 CSV 导入与 Paraglide 服务端使用的外部类型接口。
+
+- 开发端 `/setting` 默认显示配置表单，通过 `/api/dev/setup/config` 加载字段及摘要，显示配置来源、保存值、运行值和生效时机。保存只提交变更与摘要。切换账户保留非账户普通字段草稿并清除凭据输入。新账户默认禁止交易。API 密钥的替换针对所选交易所的生产环境配置。尚无运行策略且当前二进制已经注册时序策略时，表单可添加一条首个回测策略，并在没有模拟钱包配置时设置起始余额。
+- 密码字段仅在明确替换时可输入。设置模式下，回测开始日期提示新数据目录需要填写 `time_start`，例如 `20260101`。`time_end` 可选。高级 YAML 通过 `/api/dev/setup/yaml` 读取及提交 `local` 或 `base` 文件，使用摘要检测并发修改。设置页面使用开发端认证，凭据以掩码或环境变量引用展示。
 
 - 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。恰好两次运行均完成时可以点击「两次运行是否一致」，查看投影版本、首个差异路径及对应任务的值。
 - 仪表盘侧栏依次提供总览、策略任务、订单、执行、风控、因子、K 线、数据、绩效、审计、日志、配置、流水、工具。因子按账户能力显示，流水和工具在模拟实盘隐藏。窄屏默认折叠侧栏并将筛选面板移到图表下方，K 线工具栏在自身容器内横向滚动。

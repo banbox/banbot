@@ -127,6 +127,12 @@ Run `./bot web --datadir /path/to/bandata` on Linux/macOS or `.\bot.exe web --da
 
 You can also visit `http://127.0.0.1:8000/en-US` to experience it.
 
+For a new workspace, the home page checks the data directory, database, local candles, compiled strategies and backtest history. Open **Settings** to enter the database URL, exchange, market, stake currencies and backtest start date. You can test the database and public exchange connection before saving. Restart the development service after saving if it is in setup mode. The exchange check uses public market data.
+
+If the compiled bot has a time-series example and the workspace has no strategy configured, choose it under **First backtest strategy**. Set the pair, candle timeframe, stake amount and starting balance as needed. Use **Data** to download candles for that pair and period, then open **New backtest** and run the preflight before submitting. The home page can reopen the last verified download or backtest viewed in this browser.
+
+Use **Advanced YAML** for extensions and other settings. Keep masked values at their original positions and use environment variable references for new credentials. The YAML view omits comments. Edit files that use anchors, aliases or merge keys on the host.
+
 For more usage of the command line, [please refer to](./bot_usage.md).
 
 <img style="width:780px;margin-top:10px" src="/img/run_webui.jpg"/>

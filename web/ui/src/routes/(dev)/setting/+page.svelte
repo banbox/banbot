@@ -1,12 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getApi, postApi } from '$lib/netio';
-  import * as m from '$lib/paraglide/messages.js';
+  import * as m from '../../../lib/paraglide/messages.js';
   import { alerts } from "$lib/stores/alerts";
   import Icon from '$lib/Icon.svelte';
-  import CodeMirror from '$lib/dev/CodeMirror.svelte';
-  import { oneDark } from '@codemirror/theme-one-dark';
-  import { type Extension } from '@codemirror/state';
+  import SetupForm from '../../../lib/dev/SetupForm.svelte';
+  import SetupYaml from '../../../lib/dev/SetupYaml.svelte';
   import {site} from '$lib/stores/site';
   import { page } from '$app/state'
   import {modals} from '$lib/stores/modals';
@@ -21,14 +20,7 @@
     { key: 'system', text: () => m.theme_system() },
   ];
 
-  let activeTab = $state('config.local.yml');
-  let theme: Extension | null = $state(oneDark);
-  let editor: CodeMirror | null = $state(null);
-  let configText = $state('');
-  let configDigests: Record<string, string> = {};
-  let savingConfig = $state(false);
-  let loadedConfigPath = $state('');
-  let tabs: Record<string, string> = {'config.local.yml': '$/config.local.yml', 'config.yml': '$/config.yml'};
+  let configView = $state<'form' | 'yaml'>('form');
 
   // 构建相关状态
   let activePage = $state('config');
@@ -47,7 +39,10 @@
     if(tab){
       activePage = tab
     }
-    loadBuildEnvs();
+  });
+
+  $effect(() => {
+    if (activePage === 'build') void loadBuildEnvs();
   });
 
   async function loadBuildEnvs() {
@@ -137,59 +132,9 @@
     return `${$site.apiHost}/api/dev/download?path=${path}`;
   })
 
-  async function loadConfig(tab: string, target: CodeMirror, isCurrent: () => boolean) {
-    const path = tabs[tab] ?? '';
-    loadedConfigPath = '';
-    const rsp = await getApi('/dev/text', { path });
-    if (!isCurrent()) return;
-    if(rsp.code != 200) {
-      alerts.error(rsp.msg || 'load config failed');
-      return;
-    }
-    configDigests[path] = rsp.digest ?? '';
-    configText = rsp.data ?? '';
-    target.setValue(tab, configText);
-    loadedConfigPath = path;
-  }
-
-  async function saveConfig() {
-    if (savingConfig) return;
-    const path = tabs[activeTab] ?? '';
-    if (loadedConfigPath !== path) return;
-    savingConfig = true;
-    let rsp;
-    try {
-      rsp = await postApi('/dev/save_text', {
-        path, content: editor?.getValue() ?? configText, digest: configDigests[path]
-      });
-    } finally {
-      savingConfig = false;
-    }
-    if(rsp.code != 200) {
-      alerts.error(rsp.msg || 'save config failed');
-      return;
-    }
-    configDigests[path] = rsp.digest;
-    alerts.success(m.save_success());
-  }
-  
-  async function onTextChange(value: string, name?: string) {
-    if (name !== activeTab) return;
-    configText = value;
-  }
-
-  $effect(() => {
-    if (activePage !== 'config' || !editor) return;
-    let current = true;
-    void loadConfig(activeTab, editor, () => current);
-    return () => { current = false; };
-  });
-
   function setActivePage(page: string) {
     activePage = page;
-    if (page === 'config') {
-      activeTab = 'config.local.yml';
-    }
+    if (page === 'config') configView = 'form';
   }
 
   async function switchLanguage(lang: (typeof locales)[number]) {
@@ -208,10 +153,10 @@
   </div>
 
   <!-- 主体内容 -->
-  <div class="flex gap-6">
+  <div class="flex flex-col gap-6 md:flex-row">
     <!-- 左侧菜单 -->
-    <div class="w-[15%]">
-      <ul class="menu w-full bg-base-200 rounded-box">
+    <div class="md:w-48 md:shrink-0">
+      <ul class="menu menu-horizontal w-full flex-wrap bg-base-200 rounded-box md:menu-vertical">
         <li>
           <button class:menu-active={activePage === 'config'}
             onclick={() => setActivePage('config')}>
@@ -246,40 +191,19 @@
     </div>
 
     <!-- 右侧内容 -->
-    <div class="flex-1">
+    <div class="min-w-0 flex-1">
       {#if activePage === 'config'}
-        <!-- 配置页面内容 -->
-        <div>
-          <!-- 顶部控制区 -->
-          <div class="flex justify-between items-start mb-4">
-            <div>
-              <!-- 配置文件选择tabs -->
-              <div class="tabs tabs-box tabs-sm">
-                {#each Object.keys(tabs) as tab}
-                  <input type="radio" class="tab" aria-label={tab} checked={activeTab === tab}
-                    onclick={() => activeTab = tab}/>
-                {/each}
-              </div>
-              <!-- 说明文字 -->
-              <p class="mt-2 text-sm opacity-70">
-                {activeTab === 'config.local.yml' 
-                  ? m.local_config_desc() 
-                  : m.global_config_desc()}
-              </p>
-            </div>
-            
-            <!-- 保存按钮 -->
-            <button class="btn btn-primary" onclick={saveConfig}
-              disabled={savingConfig || loadedConfigPath !== tabs[activeTab] || !configText.trim()}>
-              {m.save()}
-            </button>
-          </div>
-
-          <!-- 配置编辑器 -->
-          <div class="border rounded-lg overflow-hidden">
-            <CodeMirror bind:this={editor} change={onTextChange} {theme} class="flex-1 h-full"/>
-          </div>
+        <div class="mb-4 flex flex-wrap gap-2">
+          <button type="button" class="btn btn-sm" class:btn-active={configView === 'form'}
+            aria-pressed={configView === 'form'} onclick={() => configView = 'form'}>{m.setup_form()}</button>
+          <button type="button" class="btn btn-sm" class:btn-active={configView === 'yaml'}
+            aria-pressed={configView === 'yaml'} onclick={() => configView = 'yaml'}>{m.setup_yaml()}</button>
         </div>
+        {#if configView === 'form'}
+          <SetupForm />
+        {:else}
+          <SetupYaml />
+        {/if}
       {:else if activePage === 'build'}
         <!-- 构建页面内容 -->
         <div class="space-y-6">
