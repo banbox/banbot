@@ -1,7 +1,9 @@
 package biz
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,8 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 func TestRemoteAuditConcurrentStopAndRestart(t *testing.T) {
@@ -149,5 +154,83 @@ func BenchmarkRemoteAuditEnqueue(b *testing.B) {
 	for b.Loop() {
 		_ = service.appendRemoteAudit(cmd, "ok", result, nil)
 		<-writer.queue
+	}
+}
+
+func BenchmarkRemoteConfiguredAccepted(b *testing.B) {
+	const burstSize = 128
+	const account = "default"
+	const untilMS = blStartMS + 60_000
+	level := log.GetLevel()
+	log.SetLevel(zap.ErrorLevel)
+	b.Cleanup(func() { log.SetLevel(level) })
+
+	dir := b.TempDir()
+	state, stateErr := core.NewState(nil)
+	if stateErr != nil {
+		b.Fatal(stateErr)
+	}
+	b.Cleanup(state.Close)
+	accounts := map[string]*config.AccountConfig{account: {}}
+	snapshot := config.NewSnapshotWithDirs(&config.Config{Name: "perf-remote", Accounts: accounts}, dir, "")
+	service := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
+		Core: state, Clock: btime.NewClockState(true, nil), Config: snapshot, Accounts: accounts,
+	})
+	now := time.UnixMilli(blStartMS)
+	service.now = func() time.Time {
+		now = now.Add(time.Second)
+		return now
+	}
+	enable := RemoteCommand{Source: RemoteSourceWeb, Actor: "perf", Account: account, Action: RemoteActionTradingSwitch, Enable: true}
+	pause := enable
+	pause.Enable, pause.UntilMS = false, untilMS
+
+	// Warm up the command path and wait for the worker to open the audit file.
+	if result, runErr := service.Run(enable); runErr != nil || result == nil || result.UntilMS != 0 {
+		b.Fatalf("warm-up: result=%+v error=%v", result, runErr)
+	}
+	service.audit.waitForAppend()
+
+	b.ReportAllocs()
+	n := 0
+	for b.Loop() {
+		cmd := pause
+		if n%2 == 1 {
+			cmd = enable
+		}
+		result, runErr := service.Run(cmd)
+		if runErr != nil || result == nil || result.UntilMS != cmd.UntilMS {
+			b.Fatalf("switch enable=%t: result=%+v error=%v", cmd.Enable, result, runErr)
+		}
+		n++
+		if n%burstSize == 0 {
+			b.StopTimer()
+			service.audit.waitForAppend()
+			b.StartTimer()
+		}
+	}
+
+	state.Stop()
+	if dropped := service.RemoteAuditDropped(); dropped != 0 {
+		b.Fatalf("audit queue dropped %d records", dropped)
+	}
+	file, err := os.Open(service.audit.path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	written := 0
+	for scanner.Scan() {
+		written++
+		if !json.Valid(scanner.Bytes()) {
+			b.Fatalf("invalid audit JSON at line %d", written)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		b.Fatal(err)
+	}
+	if written != b.N+1 {
+		b.Fatalf("audit file has %d records, want %d including warm-up", written, b.N+1)
 	}
 }
