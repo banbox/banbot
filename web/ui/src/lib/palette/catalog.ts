@@ -3,19 +3,20 @@ import { getLocale, localizeHref } from '../paraglide/runtime';
 import { hitDestination, type PaletteHit, type PaletteItem } from './results';
 
 type Message = (inputs?: {}, options?: { locale?: 'en-US' | 'zh-CN' }) => string;
-type Page = [path: string, title: Message];
+type Page = [path: string, title: Message, searchAlias?: Message];
 export type DashboardCapabilities = Partial<Record<'logs' | 'config' | 'rebate' | 'tools', boolean>>;
 
 const devPages: Page[] = [
   ['/', m.home], ['/strategy', m.strategy], ['/backtest', m.backtest_history],
   ['/backtest/compare', m.bt_compare], ['/optimize', m.optimize], ['/factor', m.u5_factor_nav],
   ['/data', m.data], ['/data/series', m.palette_series], ['/data/diagnostics', m.u4_diagnostics_nav],
+  ['/data/series?view=export', m.series_export_title],
   ['/data/diagnostics/audit', m.u4_audit_title], ['/tasks', m.task_center],
   ['/setting', m.setting], ['/agent', m.agent_settings_title]
 ];
 const dashPages: Page[] = [
   ['/dash/board', m.home], ['/dash/strat_job', m.strat_job], ['/dash/order', m.order],
-  ['/dash/exec', m.exec_title], ['/dash/risk', m.exec_risk_title], ['/dash/kline', m.kline],
+  ['/dash/exec', m.exec_title, m.version], ['/dash/risk', m.exec_risk_title], ['/dash/kline', m.kline],
   ['/dash/series', m.data], ['/dash/perf', m.perf], ['/dash/approvals', m.approvals_title],
   ['/dash/inspect', m.inspect_title], ['/dash/audit', m.live_audit],
   ['/dash/setting', m.config], ['/dash/agent', m.agent_settings_title], ['/dash/rebate', m.rebate],
@@ -31,8 +32,11 @@ const dashHelp: Page[] = [
   ['guide/execution', m.palette_help_execution]
 ];
 
-function namedItem(title: Message, category: Message, destination: Pick<PaletteItem, 'href' | 'action'>): PaletteItem {
-  const aliases = (['en-US', 'zh-CN'] as const).flatMap(locale => [title({}, { locale }), category({}, { locale })]);
+function namedItem(title: Message, category: Message, destination: Pick<PaletteItem, 'href' | 'action'>,
+  searchAlias?: Message): PaletteItem {
+  const messages = searchAlias ? [title, category, searchAlias] : [title, category];
+  const aliases = (['en-US', 'zh-CN'] as const).flatMap(locale =>
+    messages.map(message => message({}, { locale })));
   return { label: title(), category: category(), aliases, ...destination };
 }
 
@@ -59,7 +63,7 @@ export function localItems(live: boolean, capabilities: DashboardCapabilities, h
   }
   return [
     ...commands,
-    ...pages.map(([path, title]) => namedItem(title, m.palette_page, { href: localizeHref(path) })),
+    ...pages.map(([path, title, searchAlias]) => namedItem(title, m.palette_page, { href: localizeHref(path) }, searchAlias)),
     ...[['', m.document] satisfies Page, ...(live ? dashHelp : devHelp)].map(([path, title]) =>
       namedItem(title, m.palette_help, { href: `https://docs.banbot.site/${getLocale()}/${path}` }))
   ];

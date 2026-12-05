@@ -351,6 +351,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 - `GET /api/bot/exec_status` 返回进程、行情、执行连通、对账、策略五项信号（`normal`、`stalled`、`error`、`unknown` 及 Unix 毫秒时间），以及执行账本明细、恢复阶段、最近成功对账（`last_reconciliation`）、最近一次亏损熔断（`last_loss_stop`）和可用的 sender PID。行情由最近一次非预热收数判定，阈值为 15 秒和最短观测周期的两倍，两者取较大者。旧 Hub 保留可读取的账本与恢复信息。`/dash/exec` 使用 `factor_targets=1` 同时查询因子目标。
 - `/dash/exec` 显示当前机器人节点及账户，并以 `diagnostics=1` 扩展执行状态请求。服务端校验 JWT 账户权限及执行绑定，从现有账户快照读取在途订单、未确认订单及未归属的非零头寸计数，从生命周期记录读取机器人及 Hub 所有者的当前与上次运行证据。响应禁止缓存，只返回已知生命周期标签，不返回凭据、文件路径、RPC 错误或其他账户。未归属头寸及未确认订单是账本证据，精确的场所对账失败原因与机器人发件箱积压不在现有快照中。账本与停机证据区分缺失、未启用和离线，页面单独显示鉴权失败。
+- 执行页另用 JWT 调用所选机器人的 `GET /api/bot/version`。旧节点或读取失败时版本显示未知，切换节点、账户或令牌后丢弃迟到响应。命令面板用「版本」或 `Version` 查找执行页。
 - `strategy_jobs` 按品种、周期与策略列出最近处理的 K 线收盘时间 `last_bar_ms` 及预计下一根收盘时间 `expected_bar_ms`。连续交易市场根据已观测到的收盘加一周期计算预计值。下一根收盘逾期达到 `max(15 秒, 一周期)` 才标记停滞，追上最近已结束的 K 线后恢复。无观测、非连续交易日历和非 K 线任务保留未知。总览在任一任务停滞时显示停滞，有任务且全部正常时显示正常，其余情况显示未知。
 - `GET /api/bot/risk_summary` 返回标记价可用时的仓位名义金额与总敞口、账本可推导的保证金占用、距运行时峰值的回撤，以及账户入场状态。内嵌模式可从熔断采样记录读取 UTC 当日峰值和暂停截止时间。缺少依据的字段返回 `null`，页面以空值或未知状态呈现。
 - `GET /api/bot/ws?topics=orders,balance,jobs,logs,execution` 使用同一 JWT 和账户鉴权。浏览器在子协议列表提供 `banbot.events.v1`、`bearer.<JWT>` 和 `account.<无填充 base64url UTF-8 账户>`。响应仅协商固定协议。每次连接首包带 `snapshot: true`，客户端重取订阅主题的 HTTP 快照。后续订单和余额变动消息携带连接内递增的 `seq`，订单通知的 `change` 含字符串 `order_id` 和 `order_kind`（`strat.OdChg*`）。客户端跳过重复及旧序号，遇到跳号刷新快照。断线时自动重连并每 5 秒轮询。
@@ -424,6 +425,8 @@ K 线图在重新加载区间时关闭上一次实时订阅。加载数据达到
 开发端数据诊断页 `/data/diagnostics` 使用 `GET /api/dev/data_derived_diagnostics` 预览派生表达式或 JSON 声明，展示声明与流标识、来源腿和字段、对齐规则及预热根数。依赖 Go 策略回调的声明可使用已编译策略的 `internal inspect-data-plan`。
 
 `/data` 的数据源目录显示历史可见性与下载能力，覆盖摘要可携带标的、周期和区间跳到 `/data/series`。序列页可单独读取 schema，也可按 SID 检查区间并查看原值。成功提交下载后显示可重新打开的任务链接。窄屏表格在各自容器内滚动。
+
+序列查询结果可在浏览器下载 CSV，数据菜单和命令面板的「导出时序数据」打开 `/data/series?view=export`。导出读取已返回的至多 1,000 行及所选字段，沿用 `data_series_diagnostics` 的工作区访问边界。固定列 `time_ms,end_ms,closed` 后按投影顺序追加 `values.<字段>`。单元格用 JSON 字面值表达数值、字符串、布尔、对象和 `null`，保留大整数十进制文本，未提供的字段留空。
 
 `/data/diagnostics/audit` 使用 `GET /api/dev/data_audit_reports` 按暂存归档文件名或证据时间窗筛选报告。`?id=<报告ID>` 使用 `GET /api/dev/data_audit_report` 打开已有刷新审核或资金费报告，展示计数、来源和 JSON 证据。时间筛选使用界面显示时区。运维人员将 CLI 的 JSON 输出保存至实例数据目录 `audit-reports/<ID>.json`，该目录下的报告共享给有权访问该开发端实例的用户。接口省略原始暂存路径与资金费账户标识。读取上限为每份 4 MiB，单次目录扫描最多 512 个条目与 32 MiB 文件内容。
 

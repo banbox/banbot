@@ -1,4 +1,9 @@
 {
+  "series_export_title": "导出时序数据",
+  "series_export_csv": "下载 CSV",
+  "series_export_error": "无法生成 CSV 文件。",
+  "series_export_count": "已返回 {count} 行",
+  "series_export_limit": "已达本次查询的 {count} 行上限，所选区间内可能还有数据。",
   "task_archive_read": "无法读取导入归档。",
   "task_archive_invalid": "导入归档无效或不兼容。",
   "task_storage_failed": "行情数据存储操作失败。",
