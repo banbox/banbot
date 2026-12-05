@@ -44,8 +44,8 @@ export function inputMatch(reference: unknown, candidate: unknown): boolean | nu
   return typeof reference === 'string' && typeof candidate === 'string' ? reference === candidate : null;
 }
 
-function csvCell(value: string): string {
-  const safe = /^[=+@\-\t\r\n]/.test(value) ? "'" + value : value;
+export function csvCell(value: string): string {
+  const safe = /^(?:\s*[=+@\-＝＋＠－]|[\t\r\n])/.test(value) ? "'" + value : value;
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 

@@ -11,7 +11,13 @@
   import { getApi } from '$lib/netio';
   import ResearchChart from '$lib/results/ResearchChart.svelte';
   import BenchmarkControl from '$lib/results/BenchmarkControl.svelte';
-  import { equityPoints, inputMatch, returnPoints, type Benchmark, type Line, type TimeWindow } from '$lib/results/research';
+  import ReportDownload from '$lib/results/ReportDownload.svelte';
+  import ReturnAnalytics from '$lib/results/ReturnAnalytics.svelte';
+  import { equityPoints, inputMatch, returnPoints, type Benchmark, type Curve, type Line, type TimeWindow } from '$lib/results/research';
+  import type { ExportRow } from '$lib/results/report-download';
+  import { benchmarkExcess, savedReturnStats } from '$lib/results/return-stats';
+
+  type SavedCurve = { data: Curve | null; error?: string };
 
   let tasks = $state<ComparisonTask[]>([]);
   let differences = $state<string[]>([]);
@@ -20,13 +26,22 @@
   let loading = $state(true);
   let error = $state('');
   let benchmark = $state<Benchmark | null>(null);
-  let chartLines = $state<Line[]>([]);
-  let curveRequest = 0;
+  let curves = $state<Partial<Record<number, SavedCurve>>>({});
+  let curveRequest = $state(0);
   let resultsRequest = 0;
   let checkingResults = $state(false);
   let comparedResults = $state<DeterminismResult | null>(null);
   let resultsError = $state('');
-  const benchmarkBounds = $derived((tasks[0]?.inputs.timeWindow as TimeWindow | undefined) ?? null);
+  const chartLines = $derived.by((): Line[] => {
+    if (!benchmark) return [];
+    return [
+      ...tasks.map(task => ({
+        label: `#${task.id}`,
+        points: returnPoints(equityPoints(curves[task.id]?.data))
+      })).filter(line => line.points.length >= 2),
+      { label: `${m.research_benchmark()} · ${benchmark.symbol}`, points: benchmark.points }
+    ];
+  });
   const assetIDs = $derived(tasks.filter(task => task.hasAssets).map(task => task.id));
   const inputFields = [
     ['strategies', m.strategy], ['strategyVersion', m.bt_strategy_version], ['timeWindow', m.time_range],
@@ -43,6 +58,26 @@
     { key: 'orderNum', label: m.order_num, unit: '', direction: 0 },
     { key: 'totFee', label: m.tot_fee, unit: '', direction: 0 }
   ];
+  const metrics = $derived(metricFields.map(metric => ({
+    ...metric,
+    cells: tasks.map((task, index) => {
+      const value = task.metrics[metric.key] ?? null;
+      const baseline = tasks[0].metrics[metric.key];
+      return {
+        taskID: task.id,
+        value,
+        delta: index === 0 || value === null || baseline == null ? null : value - baseline
+      };
+    })
+  })));
+  const metricExport = $derived(metrics.flatMap(metric => metric.cells.map(cell => ({
+    metric: metric.key,
+    unit: metric.unit,
+    task_id: cell.taskID,
+    value: cell.value,
+    baseline_task_id: tasks[0].id,
+    delta_from_baseline: cell.delta
+  }))));
 
   onMount(async () => {
     const batch = page.url.searchParams.get('batch');
@@ -68,16 +103,18 @@
   });
 
   async function loadMetrics(ids: string) {
-    curveRequest++;
+    const request = ++curveRequest;
     resultsRequest++;
     checkingResults = false;
     comparedResults = null;
     resultsError = '';
     benchmark = null;
-    chartLines = [];
+    curves = {};
+    tasks = [];
     loading = true;
     error = '';
     const result = await compareMetrics(ids);
+    if (request !== curveRequest) return;
     loading = false;
     if (result.code !== 200) {
       error = result.msg || m.bt_request_failed();
@@ -85,6 +122,7 @@
     }
     tasks = result.data.tasks;
     differences = result.data.differences ?? [];
+    await Promise.all(tasks.filter(task => task.status === 3).map(task => loadCurve(task.id, request)));
   }
 
   async function checkResults() {
@@ -100,19 +138,61 @@
     else resultsError = response.msg || m.bt_request_failed();
   }
 
-  async function loadBenchmark(value: Benchmark | null) {
-    const request = ++curveRequest;
-    benchmark = value;
-    chartLines = [];
-    if (!value) return;
-    const lines = await Promise.all(tasks.map(async task => {
-      const response = await getApi('/dev/bt_research_curve', { task_id: task.id });
-      const points = returnPoints(equityPoints(response.data));
-      return { label: `#${task.id}`, points };
-    }));
+  async function loadCurve(id: number, request: number) {
+    const response = await getApi('/dev/bt_research_curve', { task_id: id });
     if (request !== curveRequest) return;
-    chartLines = [...lines.filter(line => line.points.length >= 2),
-      { label: `${m.research_benchmark()} · ${value.symbol}`, points: value.points }];
+    curves[id] = response.code === 200
+      ? { data: response.data }
+      : { data: null, error: response.msg || m.bt_request_failed() };
+  }
+
+  function timeWindow(task: ComparisonTask): TimeWindow | null {
+    const value = task.inputs.timeWindow;
+    return Array.isArray(value) && value.length === 2 &&
+      value.every(time => typeof time === 'number' && Number.isFinite(time)) && value[0] < value[1]
+      ? [value[0], value[1]] : null;
+  }
+
+  async function loadReturnExport(): Promise<ExportRow[]> {
+    const rows: ExportRow[] = [];
+    for (const task of tasks) {
+      const equity = curves[task.id]?.data?.dailyEquity;
+      const stats = savedReturnStats(equity);
+      if (stats.status !== 'ready' || !equity) continue;
+      const task_id = task.id;
+      const summary = {
+        total_return_pct: stats.total,
+        daily_return_count: stats.count,
+        mean_daily_return_pct: stats.mean,
+        daily_volatility_pct: stats.volatility,
+        positive_days_pct: stats.positive
+      };
+      for (const [metric, value] of Object.entries(summary)) rows.push({ task_id, metric, value });
+      for (const { month, value } of stats.monthly) rows.push({ task_id, metric: 'monthly_return_pct', month_utc: month, value });
+      for (const [time, value] of stats.rolling.flat()) {
+        rows.push({ task_id, metric: 'rolling_30_day_sharpe', end_utc: new Date(time).toISOString(), value });
+      }
+      for (const { min, max, count } of stats.histogram) {
+        rows.push({ task_id, metric: 'daily_return_histogram_count', min_pct: min, max_pct: max, value: count });
+      }
+      const excess = benchmark && benchmarkExcess(equity, benchmark.points, timeWindow(task));
+      if (benchmark && excess) {
+        const identity = {
+          task_id, exchange: benchmark.exchange, market: benchmark.market, symbol: benchmark.symbol,
+          start_utc: new Date(excess.start).toISOString(), end_utc: new Date(excess.end).toISOString()
+        };
+        const metrics = {
+          strategy_return_pct: excess.strategyReturn,
+          buy_hold_return_pct: excess.benchmarkReturn,
+          excess_return_pp: excess.excess,
+          aligned_daily_return_count: excess.activeCount,
+          annualized_tracking_error_pct: excess.trackingError,
+          annualized_information_ratio: excess.informationRatio
+        };
+        for (const [metric, value] of Object.entries(metrics)) rows.push({ ...identity, metric, value });
+      }
+    }
+    return rows;
   }
 
   function showInput(key: string, value: unknown, timezone: string) {
@@ -164,6 +244,7 @@
   {#if error}<p class="text-error" role="alert">{error}</p>{/if}
 
   {#if tasks.length}
+    {@const benchmarkBounds = timeWindow(tasks[0])}
     {#if canCompareResults(tasks) && !loading && !error}
       <div class="space-y-2">
         <button type="button" class="btn btn-outline btn-sm" disabled={checkingResults} onclick={checkResults}>
@@ -219,20 +300,20 @@
     </section>
 
     <section aria-labelledby="backtest-metrics">
-      <h2 id="backtest-metrics" class="text-lg font-semibold mb-2">{m.bt_metrics()}</h2>
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="backtest-metrics" class="text-lg font-semibold">{m.bt_metrics()}</h2>
+        <ReportDownload filename={`backtest-compare-${tasks.map(task => task.id).join('-')}-metrics`} rows={metricExport} />
+      </div>
       <div class="overflow-x-auto">
         <table class="table table-sm tabular-nums">
           <thead><tr><th scope="col">{m.bt_metrics()}</th>{#each tasks as task, index (task.id)}
             <th scope="col" class="min-w-32">#{task.id}{#if index === 0} · {m.bt_baseline()}{/if}</th>
           {/each}</tr></thead>
-          <tbody>{#each metricFields as metric (metric.key)}
-            <tr><th scope="row">{metric.label()}</th>{#each tasks as task, index (task.id)}
-              {@const value = task.metrics[metric.key]}
-              {@const baseline = tasks[0].metrics[metric.key]}
-              {@const delta = value == null || baseline == null ? null : value - baseline}
+          <tbody>{#each metrics as metric (metric.key)}
+            <tr><th scope="row">{metric.label()}</th>{#each metric.cells as { taskID, value, delta } (taskID)}
               <td>
                 {value == null ? '—' : `${showNumber(value)}${metric.unit}`}
-                {#if index > 0 && delta !== null}
+                {#if delta !== null}
                   <span class="ml-1 text-xs" class:text-success={delta * metric.direction > 0} class:text-error={delta * metric.direction < 0}>
                     ({delta > 0 ? '+' : ''}{showNumber(delta)}{metric.unit === '%' ? ' pp' : ''})
                   </span>
@@ -244,16 +325,38 @@
       </div>
     </section>
 
+    <section aria-labelledby="backtest-returns" class="min-w-0 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="backtest-returns" class="text-lg font-semibold">{m.research_return_stats()}</h2>
+        {#if tasks.some(task => curves[task.id]?.data?.dailyEquity?.length)}
+          <ReportDownload filename={`backtest-compare-${tasks.map(task => task.id).join('-')}-returns`}
+            label={m.research_export_returns()} load={loadReturnExport} />
+        {/if}
+      </div>
+      {#if tasks[0].status === 3 && benchmarkBounds}
+        {#key curveRequest}
+          {@const request = curveRequest}
+          <BenchmarkControl taskID={tasks[0].id} update={value => {
+            if (request === curveRequest) benchmark = value;
+          }} />
+        {/key}
+        {#if chartLines.length}
+          <ResearchChart label={m.research_return()} lines={chartLines} bounds={benchmarkBounds} />
+        {/if}
+      {/if}
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {#each tasks as task (task.id)}
+          <div class="min-w-0 border border-base-300 p-3">
+            <ReturnAnalytics title={`#${task.id}`} dailyEquity={curves[task.id]?.data?.dailyEquity}
+              {benchmark} bounds={timeWindow(task)} loading={task.status === 3 && !curves[task.id]}
+              error={curves[task.id]?.error} />
+          </div>
+        {/each}
+      </div>
+    </section>
+
     <section aria-labelledby="backtest-assets">
       <h2 id="backtest-assets" class="text-lg font-semibold mb-2">{m.compare_assets()}</h2>
-      {#if tasks[0].status === 3 && benchmarkBounds}
-        <div class="mb-4 space-y-2">
-          {#key tasks.map(task => task.id).join(',')}<BenchmarkControl taskID={tasks[0].id} update={loadBenchmark} />{/key}
-          {#if chartLines.length}
-            <ResearchChart label={m.research_return()} lines={chartLines} bounds={benchmarkBounds} />
-          {:else if benchmark}<p role="status">{m.loading()}</p>{/if}
-        </div>
-      {/if}
       {#if assetIDs.length >= 2}
         <iframe title={m.compare_assets()} class="h-[520px] w-full border border-base-300"
           src={`${$site.apiHost}/api/dev/compare_assets?ids=${assetIDs.join(',')}`}></iframe>
