@@ -92,6 +92,15 @@ func cloneSnapshotConfig(c *Config) *Config {
 	if c.APIServer != nil {
 		item := *c.APIServer
 		item.CORSOrigins = slices.Clone(c.APIServer.CORSOrigins)
+		item.MCP.Approvals.Rules = slices.Clone(c.APIServer.MCP.Approvals.Rules)
+		for i := range item.MCP.Approvals.Rules {
+			rule := &item.MCP.Approvals.Rules[i]
+			rule.Actions = slices.Clone(rule.Actions)
+			rule.Pairs = slices.Clone(rule.Pairs)
+			rule.Strategies = slices.Clone(rule.Strategies)
+			rule.MaxOrder = maps.Clone(rule.MaxOrder)
+			rule.MaxCumulative = maps.Clone(rule.MaxCumulative)
+		}
 		item.Users = make([]*UserConfig, len(c.APIServer.Users))
 		for i, user := range c.APIServer.Users {
 			if user == nil {

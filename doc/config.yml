@@ -231,6 +231,11 @@ api_server:  # 供外部通过api控制机器人
   mcp:
     enable: false
     level: read # read | operate | trade，全局上限
+    approvals:
+      enable: false # 仅支持 RuntimeDeps dry_run，须启用 enforce_legacy_write_roles 并配置 node 和精确规则
+      blocked: false # 也可在数据目录创建 mcp-approvals.block 即时阻断
+      node: "" # 开启时使用稳定标识，1–64 个 ASCII 字母、数字、下划线或连字符
+      rules: [] # 每条规则含 principal、account、actions、pairs、strategies、max_order、max_cumulative、max_calls、max_in_flight
   users:
     - user: ban
       pwd: "123" # 兼容明文。设置 pwd_hash 后删除 pwd。

@@ -24,8 +24,6 @@ type Server struct {
 	steps            int
 	shareTradingData bool
 	slots            chan struct{}
-	mu               sync.Mutex
-	pending          map[string]pendingWrite
 }
 
 // NewServer binds one agent to the owning Web server and config snapshot.
@@ -36,7 +34,7 @@ func NewServer(parent context.Context, cfg interface {
 	if parent == nil {
 		parent = context.Background()
 	}
-	s := &Server{parent: parent, timeout: 90 * time.Second, steps: 8, slots: make(chan struct{}, 4), pending: make(map[string]pendingWrite)}
+	s := &Server{parent: parent, timeout: 90 * time.Second, steps: 8, slots: make(chan struct{}, 4)}
 	for _, name := range cfg.GetLLMModelNames() {
 		item, err := cfg.GetLLMModel(name)
 		if err != nil || item == nil {
@@ -173,29 +171,6 @@ func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest) {
 			}
 		}
 	}
-}
-
-func (s *Server) Confirm(c *fiber.Ctx, access Access) error {
-	var req struct {
-		Token string `json:"token"`
-	}
-	if err := decode(c, &req, 1024); err != nil {
-		return err
-	}
-	if access.Registry == nil || len(req.Token) != 64 {
-		return fiber.NewError(fiber.StatusForbidden, "confirmation_unavailable")
-	}
-	p, ok := s.take(access, req.Token)
-	if !ok {
-		return fiber.NewError(fiber.StatusForbidden, "confirmation_unavailable")
-	}
-	parent := access.Context
-	if parent == nil {
-		parent = s.parent
-	}
-	ctx, cancel := context.WithTimeout(parent, s.timeout)
-	defer cancel()
-	return c.JSON(access.Registry.Call(ctx, access.Level, p.name, p.args))
 }
 
 func decode(c *fiber.Ctx, into any, limit int) error {

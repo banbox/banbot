@@ -40,7 +40,12 @@ func TestRemoteCloseAllPartialFailureReplaysOriginalOutcome(t *testing.T) {
 	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	now := time.Unix(1, 0)
 	svc.now = func() time.Time { return now }
-	cmd := RemoteCommand{Source: RemoteSourceMCP, Actor: "user", Account: "acc", All: true, Confirmed: true, Idempotency: "close"}
+	cmd := RemoteCommand{Source: RemoteSourceWeb, Actor: "user", Account: "acc", All: true, Confirmed: true, Idempotency: "close"}
+	withoutApproval := cmd
+	withoutApproval.Source = RemoteSourceMCP
+	if result, err := svc.CloseOrders(withoutApproval); result != nil || err == nil || len(manager.closed) != 0 {
+		t.Fatalf("unapproved MCP command = %+v, %v, calls = %v", result, err, manager.closed)
+	}
 
 	first, firstErr := svc.CloseOrders(cmd)
 	if firstErr == nil || first == nil || first.CloseNum != 1 || first.FailNum != 1 || !first.Submitted || first.Idempotent {

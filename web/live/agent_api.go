@@ -39,15 +39,13 @@ func (h *apiHandlers) regAgentAPI(api fiber.Router) {
 				})
 				access.Registry = registry
 				access.Level = min(liveMCPLevel(cfg.APIServer.MCP.Level), liveMCPLevel(userLevel))
-				access.Actor = user + "/browser-agent"
-				access.Context = context.WithValue(parent, liveMCPIdentityKey{}, liveMCPIdentity{account: access.Account, actor: access.Actor, user: user})
+				access.Context = context.WithValue(parent, liveMCPIdentityKey{}, liveMCPIdentity{account: access.Account, actor: user + "/browser-agent", user: user})
 				return handler(c, access)
 			})
 		}
 	}
 	api.Get("/agent/status", withAccess(chat.Status))
 	api.Post("/agent/chat", withAccess(chat.Chat))
-	api.Post("/agent/confirm", withAccess(chat.Confirm))
 	api.Get("/agent/order", h.getAgentOrder)
 }
 

@@ -7,8 +7,22 @@ import (
 )
 
 // Only reviewed results are forwarded by default. Logs, arbitrary series,
-// reports and write previews can contain trading data as well as raw orders.
-func (s *Server) modelToolResult(live bool, name string, result mcp.Result, full json.RawMessage) string {
+// reports and raw orders can contain trading data.
+func (s *Server) modelToolResult(live bool, tool mcp.Tool, result mcp.Result, full json.RawMessage) string {
+	if live && tool.Level > mcp.Read {
+		if result.Error != nil {
+			return `{"status":"failed","details":"visible_in_browser_only"}`
+		}
+		// call validates the envelope. Only the public approval reference
+		// is needed by the assistant to direct the user to the dashboard.
+		data := result.Data.(map[string]any)
+		raw, _ := json.Marshal(map[string]any{
+			"confirmation_required": true,
+			"approval_id":           data["approval_id"],
+			"approval_url":          data["approval_url"],
+		})
+		return string(raw)
+	}
 	if s.shareTradingData {
 		return string(full)
 	}
@@ -17,12 +31,12 @@ func (s *Server) modelToolResult(live bool, name string, result mcp.Result, full
 		return `{"status":"failed","details":"visible_in_browser_only"}`
 	}
 	if live {
-		if name == "get_config" || name == "get_bot_info" {
+		if tool.Name == "get_config" || tool.Name == "get_bot_info" {
 			return string(full)
 		}
 		return withheld
 	}
-	switch name {
+	switch tool.Name {
 	case "list_strategies", "get_strategy_params", "get_config_schema", "get_kb", "list_skills", "get_skill",
 		"list_symbols", "get_data_coverage":
 		return string(full)

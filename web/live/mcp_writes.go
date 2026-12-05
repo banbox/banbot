@@ -2,19 +2,18 @@ package live
 
 import (
 	"context"
-	"math"
-	"strings"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banexg/errs"
 )
 
 type liveMCPConfirmation struct {
-	IdempotencyKey string `json:"idempotency_key" jsonschema:"Required for preview and execution. Reuse the same key when retrying a confirmed call."`
-	Confirm        bool   `json:"confirm,omitempty" jsonschema:"Set true only with human approval. Omit to return the impact preview."`
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"Stable key for requesting this approval. Reuse only for the same action and parameters."`
+	Confirm        bool   `json:"confirm,omitempty" jsonschema:"Deprecated. True is always rejected. Approve through the dashboard."`
 }
 
 type liveMCPSwitch struct {
@@ -50,6 +49,27 @@ type liveMCPJobEnabled struct {
 }
 
 func (h *apiHandlers) registerMCPWrites(r *mcp.Registry) {
+	mcp.Register(r, "get_operation", "Read the status of your own approval operation by its ID", mcp.Read,
+		func(ctx context.Context, args struct {
+			ID string `json:"id"`
+		}, _ *mcp.Source) (any, error) {
+			identity, err := mcpIdentity(ctx)
+			if err != nil {
+				return nil, err
+			}
+			a := h.approvals
+			if a == nil || !validApprovalID(args.ID) {
+				return nil, liveToolError("not_found", "id", "operation not found")
+			}
+			record, err := a.store.get(a.policy.Node, identity.account, args.ID)
+			if errors.Is(err, errApprovalNotFound) || err == nil && record.Applicant != identity.user {
+				return nil, liveToolError("not_found", "id", "operation not found")
+			}
+			if err != nil {
+				return nil, liveToolError("execution", "id", "approval journal unavailable")
+			}
+			return h.approvalDetail(record), nil
+		})
 	mcp.Register(r, "set_trading_switch", "Resume new entries or pause them for 1 to 168 hours", mcp.Operate,
 		func(ctx context.Context, args liveMCPSwitch, _ *mcp.Source) (any, error) {
 			if args.Enabled && args.DisableHours != 0 || !args.Enabled && (args.DisableHours < 1 || args.DisableHours > 168) {
@@ -109,131 +129,87 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 	if err != nil {
 		return nil, err
 	}
-	if key := confirmation.IdempotencyKey; strings.TrimSpace(key) == "" || len(key) > 128 {
-		return nil, liveToolError("validation", "idempotency_key", "provide a nonblank key up to 128 bytes")
+	if confirmation.Confirm {
+		return nil, liveToolError("confirmation", "confirm", "approve through the dashboard")
 	}
-	cmd.Source, cmd.Actor, cmd.Account = biz.RemoteSourceMCP, identity.actor, identity.account
-	cmd.Principal = identity.user
-	cmd.Idempotency, cmd.Confirmed = confirmation.IdempotencyKey, confirmation.Confirm
-	if cmd.Action == biz.RemoteActionCloseOrder {
-		if err := h.requireDashboardOrderManager(cmd.Account); err != nil {
-			return nil, mcpCommandError(err)
-		}
+	if !validApprovalKey(confirmation.IdempotencyKey) {
+		return nil, liveToolError("validation", "idempotency_key", "provide a key up to 128 bytes without whitespace or control characters")
 	}
-	if !cmd.Confirmed {
-		return h.mcpPreview(cmd)
+	a := h.approvals
+	if !h.approvalDryRun() || a.blocked() {
+		return nil, liveToolError("authorization", "action", "dry-run approvals are disabled or blocked")
 	}
-	var result *biz.RemoteCommandResult
-	var commandErr *errs.Error
-	if cmd.Action == biz.RemoteActionCloseOrder {
-		result, commandErr = h.remote.CloseOrders(cmd)
-	} else {
-		result, commandErr = h.remote.Run(cmd)
+	now := time.Now()
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, liveToolError("execution", "action", "approval ID unavailable")
 	}
-	if commandErr != nil {
-		return nil, mcpCommandError(commandErr)
-	}
-	return map[string]any{
-		"account": cmd.Account, "confirmed": true, "idempotent": result.Idempotent, "submitted": result.Submitted,
-		"close_count": result.CloseNum, "failed_count": result.FailNum, "entry_until_ms": result.UntilMS,
-	}, nil
-}
-
-func mcpCommandError(err *errs.Error) *mcp.ToolError {
-	if err.Code == core.ErrOutOfResource {
-		return liveToolError("rate_limit", "action", err.Short())
-	}
-	return liveToolError("execution", "action", err.Short())
-}
-
-func (h *apiHandlers) mcpPreview(cmd biz.RemoteCommand) (any, error) {
-	cfg := h.configView()
-	if cfg == nil || cfg.Accounts[cmd.Account] == nil {
-		return nil, liveToolError("execution", "account", "account invalid: "+cmd.Account)
-	}
-	if cfg.Accounts[cmd.Account].NoTrade {
-		return nil, liveToolError("execution", "account", "account no trade permission: "+cmd.Account)
-	}
-	if cmd.Action != biz.RemoteActionCloseOrder && !h.remote.CanOperate(cmd.Account) {
-		return nil, liveToolError("execution", "account", "robot is read-only: no order manager for account "+cmd.Account)
-	}
-	preview := map[string]any{
-		"account": cmd.Account, "confirmation_required": true, "idempotency_key": cmd.Idempotency,
-		"action": cmd.Action, "order_count": 0, "notional": 0.0,
-	}
+	record := approvalRecord{ID: hex.EncodeToString(id[:]), Node: a.policy.Node, Account: identity.account,
+		Applicant: identity.user, Actor: identity.actor, IdempotencyKey: confirmation.IdempotencyKey, Status: "pending",
+		Action: cmd.Action, CreatedAtMS: now.UnixMilli(), ExpiresAtMS: now.Add(approvalTTL).UnixMilli()}
 	switch cmd.Action {
 	case biz.RemoteActionCloseOrder:
-		count, notional, err := h.mcpCloseImpact(cmd)
-		if err != nil {
-			return nil, mcpCommandError(err)
-		}
+		record.Command = approvalCommand{OrderID: cmd.OrderID, All: cmd.All}
 		if cmd.All {
-			preview["action"] = "close_all_orders"
-		} else {
-			preview["order_id"] = cmd.OrderID
+			record.Action = "close_all_orders"
 		}
-		preview["order_count"], preview["notional"] = count, notional
 	case biz.RemoteActionForceEnter:
-		preview["job"], preview["entry"] = cmd.Job, cmd.Entry
-		preview["order_count"], preview["notional"] = 1, map[string]float64{cmd.Job.Pair: cmd.Entry.Cost}
+		record.Command = approvalCommand{Job: &cmd.Job, Entry: &cmd.Entry}
 	case biz.RemoteActionSetJobParams:
-		preview["job"], preview["params"] = cmd.Job, cmd.Params
+		record.Command = approvalCommand{Job: &cmd.Job, Params: cmd.Params}
 	case biz.RemoteActionSetJobEnabled:
-		preview["job"], preview["enabled"] = cmd.Job, cmd.Enable
+		record.Command = approvalCommand{Job: &cmd.Job, Enable: cmd.Enable}
+		record.Action = "disable_job"
+		if cmd.Enable {
+			record.Action = "enable_job"
+		}
 	case biz.RemoteActionSetEntryPause:
-		preview["action"], preview["enabled"], preview["disable_hours"] = "set_trading_switch", cmd.Enable, cmd.DisableHours
+		record.Command = approvalCommand{Enable: cmd.Enable, DisableHours: cmd.DisableHours}
+		record.Action = "pause_entries"
+		if cmd.Enable {
+			record.Action = "resume_entries"
+		}
 	}
-	return preview, nil
+	rule := h.approvalRule(record)
+	if rule == nil {
+		return nil, liveToolError("authorization", "action", "action is not allowlisted for this principal and account")
+	}
+	record.Fingerprint = approvalFingerprint(record.Action, record.Command)
+	if record.Fingerprint == "" {
+		return nil, liveToolError("validation", "action", "invalid command parameters")
+	}
+	prior, err := a.store.getByKey(record)
+	if err == nil {
+		if prior.Fingerprint != record.Fingerprint {
+			return nil, liveToolError("conflict", "idempotency_key", "key already used with different parameters")
+		}
+		return a.mcpPreview(prior), nil
+	}
+	if !errors.Is(err, errApprovalNotFound) {
+		return nil, liveToolError("execution", "action", "approval journal unavailable")
+	}
+	preview, previewErr := h.readApprovalPreview(record)
+	if previewErr != nil {
+		return nil, previewErr
+	}
+	if !approvalAllowed(rule, preview) {
+		return nil, liveToolError("authorization", "targets", "target is not allowlisted or exceeds notional limits")
+	}
+	record.Preview = preview
+	record, err = a.store.create(record, approvalWindow, rule.MaxCalls, 10)
+	switch {
+	case errors.Is(err, errApprovalLimit):
+		return nil, liveToolError("rate_limit", "action", "approval request limit reached")
+	case errors.Is(err, errApprovalConflict):
+		return nil, liveToolError("conflict", "idempotency_key", "key already used with different parameters")
+	case err != nil:
+		return nil, liveToolError("execution", "action", "approval journal unavailable")
+	}
+	return a.mcpPreview(record), nil
 }
 
-func (h *apiHandlers) mcpCloseImpact(cmd biz.RemoteCommand) (int, map[string]float64, *errs.Error) {
-	count := 0
-	notional := make(map[string]float64)
-	add := func(order *ormo.InOutOrder) {
-		if order == nil || order.IOrder == nil || order.Status >= ormo.InOutStatusFullExit || !cmd.All && order.ID != cmd.OrderID {
-			return
-		}
-		count++
-		if order.Enter == nil {
-			return
-		}
-		qty := order.Enter.Filled
-		if order.Exit != nil {
-			qty -= order.Exit.Filled
-		}
-		price := h.price(order.Symbol)
-		if price <= 0 {
-			price = order.Enter.Average
-		}
-		if price <= 0 {
-			price = order.InitPrice
-		}
-		value := max(qty, 0) * price
-		if value >= 0 && !math.IsInf(value, 0) {
-			notional[order.Symbol] += value
-		}
-	}
-	if h.runtime() {
-		orders, lock := h.openOrders(cmd.Account)
-		if lock == nil {
-			return 0, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		lock.Lock()
-		for _, order := range orders {
-			add(order)
-		}
-		lock.Unlock()
-	} else {
-		orders, err := biz.FindOpenOrders(cmd.Account, cmd.OrderID)
-		if err != nil {
-			return 0, nil, err
-		}
-		for _, order := range orders {
-			add(order)
-		}
-	}
-	if !cmd.All && count == 0 {
-		return 0, nil, errs.NewMsg(errs.CodeParamInvalid, "order not found: %d", cmd.OrderID)
-	}
-	return count, notional, nil
+func (a *liveApprovals) mcpPreview(r approvalRecord) map[string]any {
+	return map[string]any{"account": r.Account, "node": r.Node, "action": r.Action, "confirmation_required": true,
+		"approval_id": r.ID, "approval_url": "/dash/approvals?id=" + r.ID, "expires_at_ms": r.ExpiresAtMS,
+		"preview": r.Preview, "status": a.view(r)["status"]}
 }

@@ -1,0 +1,319 @@
+package live
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
+)
+
+const (
+	approvalTTL        = 2 * time.Minute
+	approvalWindow     = time.Hour
+	approvalMaxTargets = 100
+)
+
+type approvalDispatchLimits struct {
+	Window                time.Duration
+	MaxCalls, MaxInFlight int
+	MaxCumulative         map[string]float64
+}
+
+type approvalCommand struct {
+	OrderID      int64              `json:"order_id,omitempty"`
+	All          bool               `json:"all,omitempty"`
+	Enable       bool               `json:"enabled"`
+	DisableHours int                `json:"disable_hours,omitempty"`
+	Job          *biz.RemoteJobID   `json:"job,omitempty"`
+	Entry        *biz.RemoteEntry   `json:"entry,omitempty"`
+	Params       map[string]float64 `json:"params,omitempty"`
+}
+
+type approvalTarget struct {
+	OrderID   int64   `json:"order_id,omitempty"`
+	Pair      string  `json:"pair,omitempty"`
+	Strategy  string  `json:"strategy,omitempty"`
+	Timeframe string  `json:"timeframe,omitempty"`
+	Notional  float64 `json:"notional"`
+	Currency  string  `json:"currency,omitempty"`
+	State     string  `json:"state"`
+	Quantity  float64 `json:"quantity,omitempty"`
+}
+
+type approvalPreview struct {
+	Parameters approvalCommand    `json:"parameters"`
+	Targets    []approvalTarget   `json:"targets"`
+	Notional   map[string]float64 `json:"notional"`
+}
+
+type approvalResult struct {
+	Submitted    bool                     `json:"submitted"`
+	CloseCount   int                      `json:"close_count"`
+	FailedCount  int                      `json:"failed_count"`
+	EntryUntilMS int64                    `json:"entry_until_ms,omitempty"`
+	Targets      []biz.RemoteCloseOutcome `json:"targets,omitempty"`
+}
+
+type approvalRecord struct {
+	ID             string          `json:"id"`
+	Node           string          `json:"node"`
+	Account        string          `json:"account"`
+	Action         string          `json:"action"`
+	Applicant      string          `json:"applicant"`
+	Actor          string          `json:"actor"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	Fingerprint    string          `json:"fingerprint"`
+	Status         string          `json:"status"`
+	Approver       string          `json:"approver,omitempty"`
+	Reason         string          `json:"reason,omitempty"`
+	CreatedAtMS    int64           `json:"created_at_ms"`
+	ExpiresAtMS    int64           `json:"expires_at_ms"`
+	ApprovedAtMS   int64           `json:"approved_at_ms,omitempty"`
+	DispatchedAtMS int64           `json:"dispatched_at_ms,omitempty"`
+	CompletedAtMS  int64           `json:"completed_at_ms,omitempty"`
+	Preview        approvalPreview `json:"preview"`
+	Result         *approvalResult `json:"result,omitempty"`
+	Command        approvalCommand `json:"command"`
+}
+
+type liveApprovals struct {
+	policy        config.LiveMCPApprovalConfig
+	level         mcp.Level
+	store         *approvalStore
+	blockFile     string
+	active        sync.Map
+	dispatchSlots chan struct{}
+	passwordSlots chan struct{}
+	workers       sync.WaitGroup
+}
+
+func (h *apiHandlers) initApprovals(cfg config.LiveMCPConfig) {
+	policy := cfg.Approvals
+	if !cfg.Enable || !policy.Enable || !validApprovalNode(policy.Node) || !h.approvalDryRun() || h.deps.Config == nil {
+		return
+	}
+	view := h.configView()
+	if view == nil || view.APIServer == nil || !view.APIServer.EnforceLegacyWriteRoles {
+		log.Warn("live approvals require api_server.enforce_legacy_write_roles")
+		return
+	}
+	store, err := openApprovalStore(h.deps.Config.DataDir)
+	if err != nil {
+		log.Warn("live approval journal unavailable")
+		return
+	}
+	h.approvals = &liveApprovals{policy: policy, level: liveMCPLevel(cfg.Level), store: store,
+		blockFile: filepath.Join(h.deps.Config.DataDir, "mcp-approvals.block"), dispatchSlots: make(chan struct{}, 8), passwordSlots: make(chan struct{}, 2)}
+}
+
+func (h *apiHandlers) approvalDryRun() bool {
+	return h.runtime() && h.deps.Core != nil && h.deps.Core.RunEnv == core.RunEnvDryRun && !h.deps.Core.EnvReal
+}
+
+func validApprovalNode(node string) bool {
+	return len(node) > 0 && len(node) <= 64 && strings.IndexFunc(node, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	}) < 0
+}
+
+func (a *liveApprovals) blocked() bool {
+	if a == nil || a.policy.Blocked {
+		return true
+	}
+	_, err := os.Lstat(a.blockFile)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+func (a *liveApprovals) close() {
+	if a != nil {
+		a.workers.Wait()
+		_ = a.store.close()
+	}
+}
+
+func (h *apiHandlers) approvalRule(r approvalRecord) *config.LiveMCPApprovalRule {
+	a := h.approvals
+	if a == nil || r.Node != a.policy.Node || r.Account == "" || r.Applicant == "" ||
+		h.deps.DefaultAccount != "" && h.deps.DefaultAccount != r.Account {
+		return nil
+	}
+	level := approvalActionLevel(r.Action)
+	if level == mcp.Read || level > a.level {
+		return nil
+	}
+	for _, u := range h.apiUsers() {
+		if u != nil && u.Username == r.Applicant {
+			if _, allowed := u.AccRoles[r.Account]; !allowed || liveMCPLevel(u.MCPLevel) < level {
+				return nil
+			}
+			for _, role := range u.AccRoles {
+				switch strings.ToLower(role) {
+				case "admin", "operate", "trade":
+					return nil
+				}
+			}
+			var matched *config.LiveMCPApprovalRule
+			for i := range a.policy.Rules {
+				rule := &a.policy.Rules[i]
+				if rule.Principal == r.Applicant && rule.Account == r.Account {
+					if matched != nil || !slices.Contains(rule.Actions, r.Action) || rule.MaxCalls <= 0 || rule.MaxCalls > 600 ||
+						rule.MaxInFlight <= 0 || rule.MaxInFlight > 8 {
+						return nil
+					}
+					matched = rule
+				}
+			}
+			return matched
+		}
+	}
+	return nil
+}
+
+func approvalActionLevel(action string) mcp.Level {
+	switch action {
+	case "pause_entries", "resume_entries", "close_order":
+		return mcp.Operate
+	case "close_all_orders", "force_enter", "set_job_params", "enable_job", "disable_job":
+		return mcp.Trade
+	default:
+		return mcp.Read
+	}
+}
+
+func approvalAllowed(rule *config.LiveMCPApprovalRule, p approvalPreview) bool {
+	for _, t := range p.Targets {
+		if t.Pair != "" && !slices.Contains(rule.Pairs, t.Pair) || t.Strategy != "" && !slices.Contains(rule.Strategies, t.Strategy) {
+			return false
+		}
+		if t.Currency != "" {
+			limit, cumulative := rule.MaxOrder[t.Currency], rule.MaxCumulative[t.Currency]
+			if !positiveFinite(limit) || !positiveFinite(cumulative) || t.Notional > limit {
+				return false
+			}
+		}
+	}
+	for currency, value := range p.Notional {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value > rule.MaxCumulative[currency] {
+			return false
+		}
+	}
+	return true
+}
+
+func positiveFinite(value float64) bool { return value > 0 && !math.IsInf(value, 0) }
+
+func approvalFingerprint(action string, cmd approvalCommand) string {
+	payload, err := json.Marshal(struct {
+		Action  string
+		Command approvalCommand
+	}{action, cmd})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+func (r approvalRecord) command() biz.RemoteCommand {
+	c := r.Command
+	cmd := biz.RemoteCommand{Source: biz.RemoteSourceMCP, Action: r.Action, Account: r.Account, Principal: r.Applicant,
+		Actor: r.Actor, Idempotency: r.IdempotencyKey, OrderID: c.OrderID, All: c.All,
+		Enable: c.Enable, DisableHours: c.DisableHours, Params: c.Params}
+	switch r.Action {
+	case "close_all_orders":
+		cmd.Action = biz.RemoteActionCloseOrder
+	case "pause_entries", "resume_entries":
+		cmd.Action = biz.RemoteActionSetEntryPause
+	case "enable_job", "disable_job":
+		cmd.Action = biz.RemoteActionSetJobEnabled
+	}
+	if c.Job != nil {
+		cmd.Job = *c.Job
+	}
+	if c.Entry != nil {
+		cmd.Entry = *c.Entry
+	}
+	return cmd
+}
+
+func (a *liveApprovals) view(r approvalRecord) map[string]any {
+	status, reason := r.Status, r.Reason
+	if status == "pending" && time.Now().UnixMilli() >= r.ExpiresAtMS {
+		status = "expired"
+	}
+	if status == "dispatching" {
+		if _, running := a.active.Load(r.ID); !running {
+			status, reason = "unknown", "dispatch_interrupted"
+		}
+	}
+	view := map[string]any{"id": r.ID, "node": r.Node, "account": r.Account, "action": r.Action, "applicant": r.Applicant,
+		"status": status, "created_at_ms": r.CreatedAtMS, "expires_at_ms": r.ExpiresAtMS, "preview": r.Preview}
+	if r.Approver != "" {
+		view["approver"] = r.Approver
+	}
+	if reason != "" {
+		view["reason"] = reason
+	}
+	if r.ApprovedAtMS > 0 {
+		view["approved_at_ms"] = r.ApprovedAtMS
+	}
+	if r.DispatchedAtMS > 0 {
+		view["dispatched_at_ms"] = r.DispatchedAtMS
+	}
+	if r.CompletedAtMS > 0 {
+		view["completed_at_ms"] = r.CompletedAtMS
+	}
+	if r.Result != nil {
+		view["result"] = r.Result
+	}
+	return view
+}
+
+func (h *apiHandlers) approvalDetail(r approvalRecord) map[string]any {
+	view := h.approvals.view(r)
+	if r.DispatchedAtMS == 0 || (view["status"] != "unknown" && view["status"] != "partial") {
+		return view
+	}
+	evidence := make([]biz.RemoteApprovalEvidence, 0, len(r.Preview.Targets))
+	for _, target := range r.Preview.Targets {
+		id := "approval/" + r.ID
+		if target.OrderID > 0 {
+			id = fmt.Sprintf("%s/%d", id, target.OrderID)
+		} else if r.Action != "force_enter" {
+			continue
+		}
+		if item, ok := h.remote.MCPApprovalEvidence(r.Account, target.Strategy, id, target.OrderID); ok {
+			evidence = append(evidence, item)
+		}
+	}
+	if len(evidence) > 0 {
+		view["evidence"] = evidence
+	}
+	return view
+}
+
+func validApprovalKey(key string) bool {
+	return len(key) > 0 && len(key) <= 128 && strings.IndexFunc(key, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r)
+	}) < 0
+}
+
+func logApprovalStoreError(operation string, id string) {
+	log.Warn("live approval journal operation failed", zap.String("operation", operation), zap.String("approval_id", id))
+}

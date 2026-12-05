@@ -237,8 +237,28 @@ type APIServerConfig struct {
 }
 
 type LiveMCPConfig struct {
-	Enable bool   `yaml:"enable" mapstructure:"enable"`
-	Level  string `yaml:"level,omitempty" mapstructure:"level"`
+	Enable    bool                  `yaml:"enable" mapstructure:"enable"`
+	Level     string                `yaml:"level,omitempty" mapstructure:"level"`
+	Approvals LiveMCPApprovalConfig `yaml:"approvals,omitempty" mapstructure:"approvals"`
+}
+
+type LiveMCPApprovalConfig struct {
+	Enable  bool                  `yaml:"enable" mapstructure:"enable"`
+	Blocked bool                  `yaml:"blocked,omitempty" mapstructure:"blocked"`
+	Node    string                `yaml:"node" mapstructure:"node"`
+	Rules   []LiveMCPApprovalRule `yaml:"rules" mapstructure:"rules"`
+}
+
+type LiveMCPApprovalRule struct {
+	Principal     string             `yaml:"principal" mapstructure:"principal"`
+	Account       string             `yaml:"account" mapstructure:"account"`
+	Actions       []string           `yaml:"actions" mapstructure:"actions"`
+	Pairs         []string           `yaml:"pairs" mapstructure:"pairs"`
+	Strategies    []string           `yaml:"strategies" mapstructure:"strategies"`
+	MaxOrder      map[string]float64 `yaml:"max_order" mapstructure:"max_order"`
+	MaxCumulative map[string]float64 `yaml:"max_cumulative" mapstructure:"max_cumulative"`
+	MaxCalls      int                `yaml:"max_calls" mapstructure:"max_calls"`
+	MaxInFlight   int                `yaml:"max_in_flight" mapstructure:"max_in_flight"`
 }
 
 type UserConfig struct {
