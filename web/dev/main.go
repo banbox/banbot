@@ -122,11 +122,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	}
 	server.startBtTaskScheduler()
 
-	app := newWebApp()
-	app.Use(cors.New(cors.Config{AllowOrigins: "*"}))
-	if ag.Password != "" {
-		app.Use(webBasicAuth(ag.Password))
-	}
+	app := newDevHTTPApp(ag.Password)
 	base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *server.Data)
 	base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
 	hub := base.NewWsHub(server.Data)
@@ -144,6 +140,16 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		defer stopMCP()
 	}
 	return listenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
+}
+
+func newDevHTTPApp(password string) *fiber.App {
+	app := newWebApp()
+	app.Use(cors.New(cors.Config{AllowOrigins: "*"}))
+	if password != "" {
+		app.Use(webBasicAuth(password))
+	}
+	app.Get("/api/dev/openapi.json", devOpenAPI(password != ""))
+	return app
 }
 
 func webBasicAuth(password string) fiber.Handler {

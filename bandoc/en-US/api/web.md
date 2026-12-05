@@ -18,6 +18,13 @@ OrderArgs, ForceExitArgs, CloseArgs, JobItem and LoginRequest belong to web/live
 
 See [entry](entry.md), [runtime](runtime.md) and [live trading](../guide/live_trading.md).
 
+## Read-only OpenAPI
+
+- `GET /api/dev/openapi.json` describes the strategy catalog and series coverage queries. When the dev server uses `--password`, send Basic Auth with username `banbot`. Passwordless access is limited to loopback listeners.
+- `GET /api/bot/openapi.json` describes the version and account risk summary. Fetch the document with `X-Authorization: Bearer <JWT>` and an authorized `X-Account`. The request must satisfy the user's IP policy and the robot's account binding. Risk summary also checks the account. Version checks the JWT and IP.
+
+Both documents use OpenAPI 3.0.3. The independent `info.version` starts at `1.0.0`. Breaking changes increment the major version, compatible additions increment the minor version, and documentation corrections increment the patch version.
+
 ## Access and authentication
 
 - Development WebUI: `bot web --host 127.0.0.1 --port 8000`. Binding to `0.0.0.0` or `::` requires `--password`; Basic Auth uses username `banbot`. The UI can edit strategy files and build code.

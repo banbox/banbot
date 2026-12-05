@@ -186,7 +186,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	hub := handlers.regChartAPI(app, auth, cfg)
 	registerDashboardCredentials(app)
 	dashboard := registerDashboardMarket(app, deps)
-	handlers.regApiBiz(app.Group("/api/bot", auth))
+	handlers.regAuthenticatedBotAPI(app, auth)
 	handlers.regApiPub(app.Group("/api"))
 	handlers.regMCP(app, auth, cfg.MCP, dashboard)
 

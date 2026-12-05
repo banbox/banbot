@@ -317,6 +317,15 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
 - `GET /api/bot/close_preview` 在 JWT 与账户鉴权下返回账户和影响项。机器人订单使用 `source=bot&orderId=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算。缺少价格或必要字段时返回 `null`。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
 
+#### 只读 OpenAPI
+
+| 获取文档 | 鉴权 | 发布的 GET 操作 |
+| --- | --- | --- |
+| `/api/dev/openapi.json` | 继承开发 WebUI 的 Basic Auth。启用 `--password` 时用户名为 `banbot`。未配置密码时限本机回环监听。 | `/api/dev/strategy_catalog`、`/api/dev/series_ranges` |
+| `/api/bot/openapi.json` | `X-Authorization: Bearer <JWT>`、用户 IP 规则和 `X-Account`。账户须在用户角色内，并符合当前机器人账户绑定。 | `/api/bot/version`、`/api/bot/risk_summary`。风险摘要同样校验 `X-Account`，版本只校验 JWT 和 IP。 |
+
+文档格式为 OpenAPI 3.0.3，`info.version` 从 `1.0.0` 起独立于 BanBot 发行版本。破坏性改动递增主版本，兼容增加递增次版本，描述修正递增补丁版本。路由与 schema 测试核对显式 GET 清单、请求参数、实际响应及鉴权。发布清单只包含已实现的只读操作。
+
 ### 4.8 通知
 1. 业务调用 `rpc.SendMsg`（`notify.go:217`）：若未就绪则 `InitRPC`；用 `webhook[msgType]` 模板渲染 payload（`FormatWithMap`），写入 `msg["name"]`。
 2. 每个渠道的 `WebHook.SendMsg`（`webhook.go:236`）按过滤条件入队；`doSend`（:357）按 `min_intv_secs`/`retry_delay` 节流，失败消息保留重试。

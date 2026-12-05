@@ -18,6 +18,13 @@ OrderArgs、ForceExitArgs、CloseArgs、JobItem、LoginRequest 等 API 请求/�
 
 见[entry](entry.md)、[runtime](runtime.md)、[实盘](../guide/live_trading.md)。
 
+## 只读 OpenAPI
+
+- `GET /api/dev/openapi.json` 描述策略目录和时序覆盖查询。开发端配置 `--password` 时，使用用户名 `banbot` 的 Basic Auth。无密码方式限本机回环监听。
+- `GET /api/bot/openapi.json` 描述版本和账户风险摘要。获取文档需提供 `X-Authorization: Bearer <JWT>` 和获授权的 `X-Account`，并满足用户 IP 规则和机器人的账户绑定。风险摘要同样校验账户，版本只校验 JWT 和 IP。
+
+两个文档均为 OpenAPI 3.0.3。`info.version` 从 `1.0.0` 起独立演进，破坏性变更更新主版本，兼容增加更新次版本，描述更正更新补丁版本。
+
 ## 访问与认证
 
 - 开发 WebUI：`bot web --host 127.0.0.1 --port 8000`；绑定 `0.0.0.0` 或 `::` 必须传 `--password`，Basic Auth 用户名为 `banbot`。界面包含策略文件编辑与构建能力。
