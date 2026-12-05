@@ -2,6 +2,7 @@ package entry
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -19,6 +20,14 @@ import (
 )
 
 func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
+	return newDevRuntimeServer(args, true)
+}
+
+func newDevMCPServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
+	return newDevRuntimeServer(args, false)
+}
+
+func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, func(), error) {
 	if args == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "web arguments are required")
 	}
@@ -29,8 +38,20 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 	}
 	fallback := config.NewSnapshotWithDirs(nil, configArgs.DataDir, os.Getenv("BanStratDir"))
 	configArgs.Configs = configPathsForSnapshot(fallback, args.Configs)
+	setup := func(snapshot *config.Snapshot, session *explicitEntrySession) (*dev.DevServer, func(), error) {
+		if allowSetup {
+			return newSetupDevWebServer(configArgs, snapshot, session)
+		}
+		if session != nil {
+			session.close()
+		}
+		return nil, nil, errors.New("MCP research runtime is unavailable")
+	}
 	spec, err := loadCommandRunSpec(configArgs)
 	if err != nil {
+		if !allowSetup {
+			return nil, nil, errors.New("MCP research configuration is invalid")
+		}
 		if len(configArgs.Configs) == 0 && configArgs.ConfigData == "" {
 			_, baseErr := os.Stat(filepath.Join(fallback.DataDir, "config.yml"))
 			_, localErr := os.Stat(filepath.Join(fallback.DataDir, "config.local.yml"))
@@ -46,7 +67,7 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 		if snapshotErr != nil {
 			snapshot = config.NewSnapshotWithDirs(spec.Config().Root, fallback.DataDir, fallback.StrategyDir, spec.Location())
 		}
-		return newSetupDevWebServer(configArgs, snapshot, nil)
+		return setup(snapshot, nil)
 	}
 	if args.StrategyDir != "" {
 		snapshot = config.NewSnapshotWithDirs(snapshot.View(), snapshot.DataDir, args.StrategyDir, snapshot.Location())
@@ -57,19 +78,19 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 	}
 	rt, err := session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp())
 	if err != nil {
-		return newSetupDevWebServer(configArgs, snapshot, session)
+		return setup(snapshot, session)
 	}
 	queries, conn, err := runtimeWebQueries(rt, snapshot)
 	if err != nil {
 		rt.Close()
 		rt.Join()
-		return newSetupDevWebServer(configArgs, snapshot, session)
+		return setup(snapshot, session)
 	}
 	if err := queries.LoadExgSymbols(snapshot.View().Exchange.Name); err != nil {
 		conn.Release()
 		rt.Close()
 		rt.Join()
-		return newSetupDevWebServer(configArgs, snapshot, session)
+		return setup(snapshot, session)
 	}
 	conn.Release()
 	exchangeFor, closeExchanges := session.spiderExchangeFactory(snapshot, rt.Exchange)

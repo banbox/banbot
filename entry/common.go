@@ -147,7 +147,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindPicker, bindEachPairs,
 		bindConcur, bindAlpha, bindPairPicker, bindBTStrict), "bt_opt"))
 	add("", web.NewDevCommandWithFactory(newDevWebServer))
-	add("", newMCPCommand(newDevWebServer))
+	add("", newMCPCommand(newDevMCPServer))
 	add("", newInspectCommand())
 
 	add("data", newRuntimeConfigCommand("export", "export data from the database to protobuf files", runDataExport, true,

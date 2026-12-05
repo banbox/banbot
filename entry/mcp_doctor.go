@@ -81,7 +81,7 @@ func checkMCPTools(ctx context.Context, session *protocol.ClientSession, researc
 		if err != nil {
 			return 0, fmt.Errorf("MCP tools/list failed")
 		}
-		if !mcpReadOnlyTool(tool.Name) && !(research && mcpResearchTaskTool(tool.Name)) {
+		if !mcpReadOnlyTool(tool.Name) && !(research && mcpResearchProfileTool(tool.Name)) {
 			return 0, fmt.Errorf("MCP exposes a tool outside the selected permissions")
 		}
 		tools[tool.Name] = true
@@ -97,9 +97,12 @@ func checkMCPTools(ctx context.Context, session *protocol.ClientSession, researc
 	return len(tools), nil
 }
 
-func mcpResearchTaskTool(name string) bool {
+func mcpResearchProfileTool(name string) bool {
 	switch name {
-	case "submit_backtest", "submit_optimize", "submit_data_download", "cancel_task":
+	case "submit_backtest", "submit_optimize", "submit_data_download", "cancel_task",
+		"submit_backtest_batch", "submit_backtest_grid", "rerun_backtest",
+		"get_backtest_batch", "get_backtest_config_snapshot", "get_backtest_report_snapshot",
+		"get_backtest_order_lifecycle", "get_backtest_factor_timeline":
 		return true
 	default:
 		return false

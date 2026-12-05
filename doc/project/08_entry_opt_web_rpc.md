@@ -418,9 +418,11 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 `banbot mcp` 通过 stdio 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。`banbot web --mcp` 在独立的 `net/http` 监听器提供 Streamable HTTP `/api/mcp`，默认地址为 `127.0.0.1:8001`。使用 `--mcp-port` 可改端口。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。
 
+stdio 初始化需要可用的研究配置和运行时。无效配置或无法装配运行时会终止启动并返回脱敏错误。仅开发 Web 提供配置恢复模式。
+
 `mcp config --client` 输出 Claude Code、Claude Desktop、Cursor 的 JSON 或 Codex TOML。配置使用绝对二进制、项目、数据和可选 YAML 路径。安装和卸载只有显式指定 `--apply` 才写入，单独指定 `--dry-run=false` 仍预览。Claude Code 写项目 `.mcp.json`，其它客户端写用户配置。安装只编辑带归属标记的 `banbot` 条目，保留其它条目，写入前保存原文件备份。Codex 的管理区块之外保留原文本。配置根目录、客户端子目录和目标文件拒绝符号链接，目标须为普通文件。已存在的非管理同名条目及无法合并的配置返回错误。生成内容只有启动参数与管理标记。
 
-生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。诊断省略子进程日志及工具错误正文。
+生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。研究模式的诊断白名单包含批量回测、参数网格、重跑及关联产物查询。诊断省略子进程日志及工具错误正文。
 
 `mcp scaffold --apply` 在含普通文件 `main.go` 和 `go.mod` 的策略项目中补齐 `AGENTS.md` 与只读 `.mcp.json.example`。已鉴权的 `POST /api/dev/new_strat` 可通过 `agent_scaffold: true` 启用同一行为。开发 UI 默认不勾选。脚手架保留已有普通文件，拒绝符号链接及其它特殊文件。
 
