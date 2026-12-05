@@ -121,7 +121,7 @@ func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.R
 	}
 	// Short fixture clocks and irregular events still have a valid first round.
 	barMS = max(int64(1), barMS)
-	allowed, _ := gate.allowOrderEnterWithCounts(exs, tf, []*strat.EnterReq{req}, openNum, counts, policies, barMS)
+	allowed, _ := gate.allowOrderEnterWithCounts(exs, tf, []*strat.EnterReq{req}, openNum, counts, policies, barMS, nil)
 	if len(allowed) == 0 {
 		return false, nil
 	}

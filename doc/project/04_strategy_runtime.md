@@ -48,6 +48,8 @@
 
 ## 核心类型与接口
 
+- `State.SetOrderRequestObserver` 供普通时序回测在回放边界绑定。策略 API 直接拒绝的入场和出场请求、无持仓的出场请求，以及转换为保护单的限价出场从这里导出。正常入队的请求由订单管理器记录。预热不产生信号记录。
+
 仪表盘和实盘 MCP 通过远程命令服务定位时序任务。参数修改仅接受策略声明的数值参数，调用既有 `OnPostApi`，由策略回调同步应用并设置 `applied`。任务暂停控制新入场，继续处理既有提交和退出。细节见 [远程命令](05_biz_orders_live.md#8-远程命令web--telegram--cli--mcp)。
 
 - **`TradeStrat`**（`strat/types.go`）：策略定义。配置字段（`WarmupNum`、`MinTfScore`、`StopLoss`、`StakeRate`、`EachMaxLong/Short`、`OrderOnRotation`、`BatchInOut/BatchInfo`、`RunTimeFrames`、`RefineTF`、`WsSubs` 等）与回调（`OnStartUp`、`OnDataSubs`、`OnSymbols`、`OnData`、`OnCheckExit`、`OnOrderChange`、`OnBatchJobs/OnBatchInfos`、`OnWs*`、`PickTimeFrame`、`GetDrawDownExitRate`、`OnShutDown`、`OnStratExit`）。当 YAML `run_policy[i].refine_tf` 未设置时，策略声明的 `TradeStrat.RefineTF`（如 `"5m"`、`12`、`"3-6"`）在 `State.newStrategy`、`ensureStratJobWithExchange` 与 `StratJob.BindRuntimeState` 中自动写入策略级默认撮合周期并由 `State.RefineTimeFrame` 解析（显式 `run_policy[i].refine_tf` 优先覆盖）。`OnBar`/`OnInfoBar` 为旧接口，与 `OnData` 同设会在构造时 panic（`strat/data_event.go:validateDataCallbacks`）。运行期实例按 policy 克隆（`strat/state.go:NewStrategy` → `cloneTradeStrat`）。

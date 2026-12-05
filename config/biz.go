@@ -926,6 +926,7 @@ func (c *Config) Clone() *Config {
 		BTDelistPenaltyBps:   c.BTDelistPenaltyBps,
 		BTFreshEquity:        cloneBoolPtr(c.BTFreshEquity),
 		BTStrict:             c.BTStrict,
+		BTRecordSignals:      c.BTRecordSignals,
 		HistoricalCoverage:   c.HistoricalCoverage.Clone(),
 		RelaySimUnFinish:     c.RelaySimUnFinish,
 		NTPLangCode:          c.NTPLangCode,

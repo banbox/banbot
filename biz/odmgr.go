@@ -91,6 +91,7 @@ type OrderMgr struct {
 	simulOpenSt     map[string]int
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[string]int64
+	signalLog       *BacktestSignalLog
 
 	fundingMu       sync.Mutex
 	fundingRepo     orm.SeriesRepo
@@ -826,6 +827,9 @@ func (o *OrderMgr) orderState() *ormo.OrderState {
 }
 
 func (o *OrderMgr) fireOdChange(od *ormo.InOutOrder, evt int) {
+	if o.signalLog != nil {
+		o.signalLog.fill(o.Account, od, evt)
+	}
 	dashboardStreamFor(o.runtimeCore, o.Account).order(od, evt, "", true)
 	if o != nil && o.runtimeDeps {
 		strat.FireOdChangeWithState(o.walletDeps.Strategies, o.Account, od, evt)
@@ -1066,6 +1070,10 @@ func CleanUpOdMgrWithState(state *TradingState) *errs.Error {
 }
 
 func (o *OrderMgr) allowOrderEnter(exs *orm.ExSymbol, tf string, enters []*strat.EnterReq) ([]*strat.EnterReq, map[string]int) {
+	return o.allowOrderEnterObserved(exs, tf, enters, nil)
+}
+
+func (o *OrderMgr) allowOrderEnterObserved(exs *orm.ExSymbol, tf string, enters []*strat.EnterReq, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
 	openOds, lock := o.openOrders()
 	lock.Lock()
 	openNum := len(openOds)
@@ -1074,18 +1082,28 @@ func (o *OrderMgr) allowOrderEnter(exs *orm.ExSymbol, tf string, enters []*strat
 		stratOdNum[od.Strategy]++
 	}
 	lock.Unlock()
-	return o.allowOrderEnterWithCounts(exs, tf, enters, openNum, stratOdNum, nil, 0)
+	return o.allowOrderEnterWithCounts(exs, tf, enters, openNum, stratOdNum, nil, 0, reject)
+}
+
+func rejectEntries(reject func(*strat.EnterReq, string), entries []*strat.EnterReq, reason string) {
+	if reject != nil {
+		for _, req := range entries {
+			reject(req, reason)
+		}
+	}
 }
 
 // allowOrderEnterWithCounts shares the admission rules with the account-owned
 // bridge. That path supplies committed counts instead of a Runtime projection.
-func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enters []*strat.EnterReq, openNum int, stratOdNum map[string]int, policies map[string]*config.RunPolicyConfig, barStopMS int64) ([]*strat.EnterReq, map[string]int) {
+func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enters []*strat.EnterReq, openNum int, stratOdNum map[string]int, policies map[string]*config.RunPolicyConfig, barStopMS int64, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
 	curMS := o.priceNow()
 	rawNum := len(enters)
 	if o.pairIsBanned(exs.Symbol, curMS) {
+		rejectEntries(reject, enters, "pair_banned")
 		return nil, map[string]int{"BanPair": rawNum}
 	}
 	if o.runMode() == core.RunModeOther {
+		rejectEntries(reject, enters, "no_order_mode")
 		// Does not involve order mode, prohibit opening orders
 		// 不涉及订单模式，禁止开单
 		return nil, map[string]int{"NoOrderMode": rawNum}
@@ -1093,6 +1111,7 @@ func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enter
 	pairZapField := zap.String("pair", exs.Symbol)
 	stopUntil, _ := o.noEnterUntilFor(o.Account)
 	if curMS < stopUntil {
+		rejectEntries(reject, enters, "account_entry_disabled")
 		if o.isLive() {
 			o.Logger().Warn("any enter forbid", pairZapField)
 		}
@@ -1110,9 +1129,17 @@ func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enter
 	}
 	maxOpenNum := o.maxOpenOrders()
 	orgNum := len(enters)
-	enters = o.checkOrderNum(enters, openNum, maxOpenNum, "max_open_orders")
+	allowed := o.checkOrderNum(enters, openNum, maxOpenNum, "max_open_orders")
+	if reject != nil {
+		rejectEntries(reject, enters[len(allowed):], "max_open_orders")
+	}
+	enters = allowed
 	if maxSimulOpen := o.maxSimulOpen(); len(enters) > 0 && maxSimulOpen > 0 {
-		enters = o.checkOrderNum(enters, o.simulOpen, maxSimulOpen, "max_simul_open")
+		allowed = o.checkOrderNum(enters, o.simulOpen, maxSimulOpen, "max_simul_open")
+		if reject != nil {
+			rejectEntries(reject, enters[len(allowed):], "max_simul_open")
+		}
+		enters = allowed
 	}
 	if orgNum > len(enters) {
 		o.addAccFailOpens(strat.FailOpenNumLimit, orgNum-len(enters))
@@ -1153,10 +1180,16 @@ func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enter
 		}
 		if pol != nil {
 			if pol.MaxOpen > 0 && num >= pol.MaxOpen {
+				if reject != nil {
+					reject(req, "strategy_max_open")
+				}
 				skipNum += 1
 				continue
 			}
 			if pol.MaxSimulOpen > 0 && simulNum >= pol.MaxSimulOpen {
+				if reject != nil {
+					reject(req, "strategy_max_simul_open")
+				}
 				skipNum += 1
 				continue
 			}
@@ -1250,6 +1283,15 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 			continue
 		}
 		var batchEntOrders, batchExtOrders []*ormo.InOutOrder
+		var signal BacktestSignalRecord
+		var reject func(*strat.EnterReq, string)
+		signalLog := o.signalLog
+		if signalLog != nil {
+			signal = signalAt(job, o.priceNow())
+			reject = func(req *strat.EnterReq, reason string) {
+				signalLog.entry(signal, req, nil, reason)
+			}
+		}
 		if len(enters) > 0 {
 			rawNum := len(enters)
 			logRejected := o.isLive()
@@ -1257,12 +1299,19 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 				logRejected = logRejected || req.Log
 			}
 			var reasons map[string]int
-			enters, reasons = o.allowOrderEnter(exs, job.TimeFrame, enters)
+			enters, reasons = o.allowOrderEnterObserved(exs, job.TimeFrame, enters, reject)
 			if logRejected && len(enters) < rawNum {
 				o.Logger().Warn("skip enters by allowOrderEnter", zap.Any("tags", reasons))
 			}
 			for _, ent := range enters {
 				iorder, err := o.enterOrder(exs, job.TimeFrame, ent, false)
+				if signalLog != nil {
+					reason := ""
+					if err != nil {
+						reason = err.Short()
+					}
+					signalLog.entry(signal, ent, iorder, reason)
+				}
 				if err != nil {
 					return entOrders, extOrders, err
 				}
@@ -1273,6 +1322,13 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 		if len(exits) > 0 {
 			for _, exit := range exits {
 				iorders, err := o.ExitOpenOrders(exs.Symbol, exit)
+				if signalLog != nil {
+					reason := ""
+					if err != nil {
+						reason = err.Short()
+					}
+					signalLog.exit(signal, exit, iorders, reason)
+				}
 				if err != nil {
 					return entOrders, extOrders, err
 				}

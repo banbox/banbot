@@ -974,6 +974,9 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
+	if closeSignals := b.startSignalLog(); closeSignals != nil {
+		defer func() { closeSignals(completed) }()
+	}
 	if !b.isOpt {
 		b.cronDumpBtStatus()
 		b.schedulerForRun().Start()

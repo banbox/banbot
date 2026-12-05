@@ -24,6 +24,8 @@
 | `biz/runtime_state.go` | `TradingState`：按账户注册 OrderManager / Wallet |
 | `biz/live_runtime.go` | 批量平单 `CloseAccOrdersWithState`（`close_on_stuck`、CLI 平仓共用） |
 | `biz/bt_baseline_test.go` | 回测引擎基准：合成行情下走完整 Trader→策略→订单管理→钱包路径；`TestBacktestBaselineGolden` 对比 `testdata/bt_baseline` 的订单明细与权益曲线（数值相对容差 1e-7，`BANBOT_UPDATE_BASELINE=1` 重建），`BenchmarkBacktestBaseline` 度量同一负载。改动回测撮合或记账必须保持其通过 |
+| `biz/core_signals_exact_test.go` | 单品种均线交叉回测，用固定 SHA-256 校验订单与权益文本的每个字节；设置 `BANBOT_CORE_SIGNALS_EXACT_DIR` 可将原始输出写入已有的临时目录，用于跨版本比较 |
+| `biz/backtest_signals.go` | 普通时序回测的可选信号记录。按批在分派请求前取模拟时钟和策略 bar，随后记录准入结果、拒绝原因与订单 ID。模拟成交来自本地订单事件中的正成交量，取消未成交单不会生成成交标记 |
 | `biz/determinism.go` | 回测确定性：**所有**回测（`config.OrderedBacktest()` / `RuntimeDeps.OrderedBacktest()`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/provider.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`executionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders` 取序，本地订单管理器缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用，返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`strictBacktestFor`） |
 | `biz/data_server.go` | gRPC FeaFeeder 服务（默认 `:6789`，收发上限 100MB 硬编码） |
 | `biz/remote_command.go` | `RemoteCommandService`：校验、幂等、1 秒限频、审计；平仓与交易开关 |

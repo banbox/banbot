@@ -117,6 +117,7 @@ type Config struct {
 	BTLegacyWallet       bool                              `yaml:"bt_legacy_wallet_price,omitempty" mapstructure:"bt_legacy_wallet_price"`
 	BTNoKlineDownload    bool                              `yaml:"bt_no_kline_download,omitempty" mapstructure:"bt_no_kline_download"`
 	BTStrict             bool                              `yaml:"bt_strict,omitempty" mapstructure:"bt_strict"`
+	BTRecordSignals      bool                              `yaml:"bt_record_signals,omitempty" mapstructure:"bt_record_signals"`
 	BTSlippageBps         float64                           `yaml:"bt_slippage_bps,omitempty" mapstructure:"bt_slippage_bps"`                         // 053: one-sided adverse slippage (bp) on market/stop fills in backtests, 0=off
 	BTFundingApr          float64                           `yaml:"bt_funding_apr,omitempty" mapstructure:"bt_funding_apr"`                           // 055/level 15: bilateral symmetric approximate funding rate for linear contract positions in backtests, percent per year (10 = +10%/y: longs pay, shorts receive; inverse skipped); 0=off
 	BTLegacyApproxFunding bool                              `yaml:"bt_legacy_approx_funding,omitempty" mapstructure:"bt_legacy_approx_funding"`       // level 15: true restores pre-level-15 unilateral long-only bt_funding_apr charging (shorts neither pay nor receive)
