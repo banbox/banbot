@@ -18,7 +18,7 @@ type backtestCompareExit struct {
 func (e backtestCompareExit) Error() string { return e.message }
 
 func newBacktestCompareCommand() *cobra.Command {
-	return &cobra.Command{
+	command := &cobra.Command{
 		Use:   "compare-backtests LEFT_DIR RIGHT_DIR",
 		Short: "Compare completed backtest artifacts (exit 0 equal, 1 different, 2 invalid)",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -42,6 +42,25 @@ func newBacktestCompareCommand() *cobra.Command {
 			return nil
 		},
 	}
+	addJSONQuery(command, func(cmd *cobra.Command, args []string) (any, error) {
+		if len(args) != 2 {
+			return nil, &queryError{"invalid_arguments", "Expected LEFT_DIR and RIGHT_DIR."}
+		}
+		result, err := compareBacktestDirs(cmd.Context(), args)
+		if err != nil {
+			return nil, &queryError{"invalid_artifact", "Check that both directories contain supported, completed backtest artifacts."}
+		}
+		data := struct {
+			Equal      bool `json:"equal"`
+			Difference any  `json:"difference,omitempty"`
+		}{Equal: result.Equal}
+		if !result.Equal {
+			data.Difference = result.Difference
+			return data, queryExit{1}
+		}
+		return data, nil
+	})
+	return command
 }
 
 func compareBacktestDirs(ctx context.Context, args []string) (repro.Comparison, error) {

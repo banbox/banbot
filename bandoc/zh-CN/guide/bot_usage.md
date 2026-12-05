@@ -11,6 +11,24 @@ bot --version
 
 命令采用连字符，如 `bt-opt`、`collect-opt`。部分旧下划线命令仍作为兼容别名；新脚本使用本页规范名称和 `--flag` 双横线长参数。参数由各子命令声明，不能把一个子命令的参数直接用于另一个。
 
+## 脚本查询
+
+下列命令支持 `--json`。stdout 输出一个 JSON 对象，诊断信息走 stderr。成功返回 `{"version":1,"data":...}`，失败返回 `{"version":1,"error":{"code":"…","message":"…"}}`。退出码 `0` 表示成功，`1` 表示回测比较发现差异且仍有 `data`，`2` 表示参数、查询或输出失败。
+
+| 命令 | 查询内容 |
+| --- | --- |
+| `bot version --json`、`bot tool doctor --json` | 版本、平台、目录状态 |
+| `bot tool validate-config --no-default --config config.yml --json` | 回测配置静态预检 |
+| `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
+| `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
+| `bot tool symbols --exchange binance --json` | 已存品种，使用 `--after-id` 和 `--limit` 翻页 |
+| `bot kline ranges --sid 42 --json` | 已存覆盖区间和缺口，使用 `--offset` 和 `--limit` 翻页 |
+| `bot tool task-status 123 --json` | 已持久化的开发任务状态 |
+| `bot tool backtest-summary path/to/report --json` | 已有回测报告摘要 |
+| `bot tool compare-backtests path/to/left path/to/right --json` | 确定性比较及首处差异 |
+
+`tool symbols`、`kline ranges` 和 `tool task-status` 可用 `--datadir` 指定数据目录。品种和覆盖范围查询也可传入 `--no-default --config FILE`。省略 `--json` 时，`series list`、`compare-backtests`、`validate` 和 `explain` 保留原有 JSON 格式。
+
 ## 配置与公共参数
 
 配置型命令通常先读数据目录中的 `config.yml`、`config.local.yml`，再读重复的 `--config` 和内联 `--config-data`，最后应用显式 CLI 覆盖。`--datadir` 优先于环境变量 `BanDataDir`。默认文件不存在时跳过；`--no-default` 禁用默认文件。仅加载显式文件可不设数据目录，但实际存储和输出仍可能需要它。详见[配置指南](./configuration.md)。

@@ -32,7 +32,7 @@ type seriesDefinition struct {
 }
 
 func newSeriesListCommand() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "list registered custom series as JSON",
 		Args:  cobra.NoArgs,
@@ -40,9 +40,17 @@ func newSeriesListCommand() *cobra.Command {
 			return writeSeriesDefinitions(command.OutOrStdout(), registeredSeriesSources())
 		},
 	}
+	addJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
+		return seriesDefinitions(registeredSeriesSources()), nil
+	})
+	return cmd
 }
 
 func writeSeriesDefinitions(out io.Writer, sources []data.DataSource) error {
+	return json.NewEncoder(out).Encode(seriesDefinitions(sources))
+}
+
+func seriesDefinitions(sources []data.DataSource) []seriesDefinition {
 	items := make([]seriesDefinition, 0, len(sources))
 	for _, source := range sources {
 		info := source.Info()
@@ -54,7 +62,7 @@ func writeSeriesDefinitions(out io.Writer, sources []data.DataSource) error {
 			Name: info.Name, TimeFrame: info.TimeFrame, Table: info.Binding.Table, Fields: fields,
 		})
 	}
-	return json.NewEncoder(out).Encode(items)
+	return items
 }
 
 func RunSeriesDown(args *config.CmdArgs) *errs.Error {

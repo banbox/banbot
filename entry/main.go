@@ -59,7 +59,10 @@ func RunCmd() {
 	if err := ExecuteContext(processMCPStdio(ctx, os.Args[1:]), os.Args[1:]); err != nil {
 		code := 1
 		var comparisonExit backtestCompareExit
-		if errors.As(err, &comparisonExit) {
+		var jsonExit queryExit
+		if errors.As(err, &jsonExit) {
+			code = jsonExit.code
+		} else if errors.As(err, &comparisonExit) {
 			code = comparisonExit.code
 			if comparisonExit.message != "" {
 				writeCommandError(os.Stderr, err)
@@ -113,7 +116,9 @@ func ExecuteContext(ctx context.Context, args []string) (execErr error) {
 		command.SilenceErrors = true
 		command.SilenceUsage = true
 	}
-	command.SetArgs(normalizeLegacyFlags(command, args))
+	args = normalizeLegacyFlags(command, args)
+	setJSONQueryInvocation(command, args)
+	command.SetArgs(args)
 	return command.ExecuteContext(ctx)
 }
 

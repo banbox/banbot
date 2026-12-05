@@ -23,6 +23,7 @@
 | 主题 | 文件 | 作用 |
 | --- | --- | --- |
 | 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线）。 |
+| | `json_query.go`、`query_{commands,market,report}.go` | CLI JSON v1 输出、只读预检、元数据查询与报告摘要。 |
 | | `mcp.go` | 开发 MCP stdio 命令，复用开发 Web 会话和任务调度。 |
 | | `common.go` | 命令组注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`，`registerBuiltInCommands` 命令树，全部 `bind*` 参数绑定器。 |
 | | `entry.go` | 薄包装：`RunBackTest`、`RunTrade`、`RunDownData`、kline 维护（correct/adj/export/purge）、`RunSpider`（已不可达）、`runInit`、data export/import。 |
@@ -177,6 +178,28 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 3. `NewRootCommand`（:100）先注册命令组（`commandGroups` 与扩展组），再由 `registerBuiltInCommands`（`common.go:122`）和 `registerExtraCommands` 挂载命令。`AddCommand`/`AddCommandFactory`（`common.go:65/72`）供外部嵌入注册。
 4. `normalizeLegacyFlags`（`main.go:321`）把单横线长参数（如 `-datadir`）改写为双横线。
 
+#### CLI 查询的 JSON 契约
+
+下列命令的 `--json` 在 stdout 输出一个以换行结尾的 JSON 对象，诊断输出到 stderr。成功返回 `{"version":1,"data":...}`，查询错误返回 `{"version":1,"error":{"code":"…","message":"…"}}`。调用方按 `error.code` 分支。退出码为 `0`（成功）、`1`（回测确定性比较发现差异，仍返回 `data`）、`2`（参数、查询或输出失败）。帮助仍使用 Cobra 的文本格式。兼容的字段可在 v1 中增补，破坏性变更提高整数 `version`。
+
+| 命令（加 `--json`） | `data` 内容 |
+| --- | --- |
+| `version` | `banbot` 和 `ui` 发布版本。 |
+| `tool doctor [--datadir DIR]` | Go 构建版本、OS、架构及数据和策略目录的存在状态。仅输出目录状态，省略路径和环境变量值。 |
+| `tool validate-config --config FILE` | 静态回测校验结果、引擎、策略数、警告码。配置来源遵循 `LoadRunSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。 |
+| `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
+| `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |
+| `series list` | 已注册数据源的名称、周期、表和字段定义。 |
+| `tool symbols --exchange ID [--market TYPE] [--symbol TEXT]` | 数据库中按 SID 排序的品种页，使用 `--limit`（1–500，默认 100）和 `--after-id` 翻页。`next_after_id: 0` 表示末页。 |
+| `kline ranges --sid ID` | 数据库中该 SID 的时序覆盖元数据（含缺口）。返回 `items` 和 `total`，使用 `--limit`（1–500，默认 100）和 `--offset` 翻页。 |
+| `tool task-status ID [--datadir DIR]` | `banpub.db` 中的开发任务 ID、模式、状态、进度和毫秒时间。状态 1–4 分别表示待运行、运行中、完成、失败。 |
+| `tool backtest-summary DIR` | 从现有 `detail.json`（含 `policy_N`）或 `run.json`（含 `run/run.json`）读取摘要。时序指标缺失时返回 `null`。每份报告最多 64 MiB，统一回测返回阶段、策略计数和错误条数。 |
+| `tool compare-backtests LEFT_DIR RIGHT_DIR` | `equal` 与可选的 `difference`。 |
+
+`tool symbols` 和 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。两个命令直接执行已有 ORM 元数据读查询，不启动 QuestDB 或初始化 schema，并在查询后分页。
+
+省略 `--json` 时，`series list` 继续返回原始数组，`compare-backtests` 继续返回顶层 `version/equal/difference` 或 `version/error`，`validate` 和 `explain` 继续返回原编译结果。原有 `--version` 保留文本输出。
+
 ### 4.2 时序/因子统一回测 `backtest`
 1. `strategy_commands.go:15` `newStrategyBacktestCommand`：`config.LoadRunSpec` 后判断 `spec.Engines()`。
 2. 含 `factor` 引擎：`unifiedFactorBacktestOutputContext`（`unified_backtest.go:86`）→ `validatedFactorBacktestConfigs`（:51）→ `prepareFactorStorageInputs`（`factor_storage.go:146`）→ 写 `config.yml`、`resolved.json`、`events.jsonl`（`O_EXCL`）→ 混合走 `runMixedFactorConfigs`，纯因子走 `runFactorConfigs`（events.jsonl 一侧经 `bufferedEventFile` 1MiB 缓冲，stdout 一侧仍逐事件即时写出——bansite 依赖 stdout 的 decision 事件取进度与起算时间；缓冲在 `finishUnifiedFactorBacktest` 的 `Sync` 中先 flush 再关文件，覆盖正常/错误/panic 展开路径，字节与顺序不变） → `finishUnifiedFactorBacktest`（:195）写 `run.json`，状态为 `complete` 或 `incomplete`。
@@ -293,6 +316,15 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 两处订单页按需计算已平仓交易诊断。回测使用 `/api/dev/bt_orders?summary=true` 的当前筛选，实盘使用账户鉴权的 `/api/bot/trade_summary?source=bot`，最多处理 10,000 条。持仓时长取两条订单腿记录的成交时间差。回撤以累计已实现盈亏计量，同毫秒平仓先求和，按深度列出前十段及其恢复时刻。纳入盈亏计算的订单报价币种不同或未知时，金额回撤为空，持仓时长仍可读取。
 - 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
 - `GET /api/bot/close_preview` 在 JWT 与账户鉴权下返回账户和影响项。机器人订单使用 `source=bot&orderId=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算。缺少价格或必要字段时返回 `null`。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
+
+#### 只读 OpenAPI
+
+| 获取文档 | 鉴权 | 发布的 GET 操作 |
+| --- | --- | --- |
+| `/api/dev/openapi.json` | 继承开发 WebUI 的 Basic Auth。启用 `--password` 时用户名为 `banbot`。未配置密码时限本机回环监听。 | `/api/dev/strategy_catalog`、`/api/dev/series_ranges` |
+| `/api/bot/openapi.json` | `X-Authorization: Bearer <JWT>`、用户 IP 规则和 `X-Account`。账户须在用户角色内，并符合当前机器人账户绑定。 | `/api/bot/version`、`/api/bot/risk_summary`。风险摘要同样校验 `X-Account`，版本只校验 JWT 和 IP。 |
+
+文档格式为 OpenAPI 3.0.3，`info.version` 从 `1.0.0` 起独立于 BanBot 发行版本。破坏性改动递增主版本，兼容增加递增次版本，描述修正递增补丁版本。路由与 schema 测试核对显式 GET 清单、请求参数、实际响应及鉴权。发布清单只包含已实现的只读操作。
 
 ### 4.8 通知
 1. 业务调用 `rpc.SendMsg`（`notify.go:217`）：若未就绪则 `InitRPC`；用 `webhook[msgType]` 模板渲染 payload（`FormatWithMap`），写入 `msg["name"]`。
