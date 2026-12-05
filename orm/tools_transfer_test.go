@@ -398,9 +398,15 @@ func TestTransferContextThroughRetryAndCommit(t *testing.T) {
 	defer cancel()
 	tx := &transferContextTx{duplicate: true}
 	root := &transferContextRoot{tx: tx}
-	q := NewWithStorage(&SubQueries{db: root}, &Storage{}).WithKlineRuntimeOptions(KlineRuntimeOptions{ClockValid: true, NowMS: 1736294400000})
+	var accepted int64
+	q := NewWithStorage(&SubQueries{db: root}, &Storage{}).WithKlineRuntimeOptions(KlineRuntimeOptions{
+		ClockValid: true, NowMS: 1736294400000, OnWriteRecords: func(count int64) { accepted += count },
+	})
 	if err := importKlines(q, ctx, 99, transferLegacyBlock()); err != nil {
 		t.Fatal(err)
+	}
+	if accepted != 1 {
+		t.Fatalf("import accepted %d rows, want 1 after retry", accepted)
 	}
 	if root.beginCtx != ctx {
 		t.Fatal("Begin lost caller context")
@@ -491,12 +497,18 @@ func TestTransferCommitCancellationRollsBackOwnedTransaction(t *testing.T) {
 	defer cancel()
 	tx := &transferContextTx{cancelCommit: cancel}
 	root := &transferContextRoot{tx: tx}
-	q := NewWithStorage(root, &Storage{}).WithKlineRuntimeOptions(KlineRuntimeOptions{ClockValid: true, NowMS: 1736294400000})
+	var accepted int64
+	q := NewWithStorage(root, &Storage{}).WithKlineRuntimeOptions(KlineRuntimeOptions{
+		ClockValid: true, NowMS: 1736294400000, OnWriteRecords: func(count int64) { accepted += count },
+	})
 	if err := importKlines(q, ctx, 99, transferLegacyBlock()); err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
 		t.Fatalf("Commit cancellation lost: %v", err)
 	}
 	last := tx.calls[len(tx.calls)-1]
 	if last.name != "ROLLBACK" || last.err != nil || last.ctx == ctx || last.deadline.IsZero() {
 		t.Fatalf("Commit failure cleanup unsafe: %+v", last)
+	}
+	if accepted != 0 {
+		t.Fatalf("import counted %d rows from a cancelled commit", accepted)
 	}
 }

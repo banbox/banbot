@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"context"
 	"time"
 
 	"github.com/banbox/banbot/btime"
@@ -28,6 +29,10 @@ type KlineRuntimeOptions struct {
 	ClockValid bool
 	Storage    *Storage
 	Sleep      func(time.Duration) bool
+	// Optional for maintenance callers. OnWriteRecords can run on several
+	// workers and reports accepted base rows, including partial batches.
+	DownloadContext context.Context
+	OnWriteRecords  func(int64)
 }
 
 // LegacyKlineRuntimeOptions snapshots the package facade for compatibility

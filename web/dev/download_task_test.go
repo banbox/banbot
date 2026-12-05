@@ -32,7 +32,9 @@ func TestDownloadTaskDetails(t *testing.T) {
 		body.Data["periods"] != "5m" || body.Data["config"] != nil || body.Data["startAt"] != float64(10) {
 		t.Fatalf("unexpected task details: %+v", body.Data)
 	}
-	s.finishMCPDownload(task.ID, nil)
+	if err := q.UpdateTask(t.Context(), ormu.UpdateTaskParams{ID: task.ID, Status: ormu.BtStatusDone, Progress: 1}); err != nil {
+		t.Fatal(err)
+	}
 	btExtRequest(t, s, http.MethodGet, path, nil, 200, &body)
 	if body.Data["status"] != float64(ormu.BtStatusDone) || body.Data["progress"] != float64(1) {
 		t.Fatalf("unexpected terminal task: %+v", body.Data)

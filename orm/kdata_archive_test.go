@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -22,6 +23,7 @@ type archiveTestExchange struct {
 	info         *banexg.ExgInfo
 	archiveCalls []archiveTestCall
 	apiCalls     []archiveTestCall
+	afterAPICall func()
 }
 
 func (e *archiveTestExchange) Info() *banexg.ExgInfo { return e.info }
@@ -33,11 +35,34 @@ func (e *archiveTestExchange) FetchOHLCVArchive(_ context.Context, _ string, _ s
 
 func (e *archiveTestExchange) FetchOHLCV(_ string, timeframe string, since int64, limit int, _ map[string]interface{}) ([]*banexg.Kline, *errs.Error) {
 	e.apiCalls = append(e.apiCalls, archiveTestCall{startMS: since})
+	if e.afterAPICall != nil {
+		e.afterAPICall()
+	}
 	tfMS := int64(utils2.TFToSecs(timeframe)) * 1000
 	if limit <= 0 {
 		limit = 1
 	}
 	return []*banexg.Kline{{Time: since + int64(limit-1)*tfMS}}, nil
+}
+
+func TestMaintenanceDownloadCancellationStopsFurtherAPIRequests(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := int64(1765008000000)
+	start := now - int64(60_000*core.KBatchSize*3)
+	exchange := &archiveTestExchange{afterAPICall: cancel}
+	out := make(chan []*banexg.Kline, 4)
+	options := KlineRuntimeOptions{ClockValid: true, NowMS: now}
+	if err := fetchApiOHLCVWithOptions(ctx, exchange, "TEST/USDT", "1m", start, now, out, false, options); err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Fatalf("fetch did not return cancellation: %v", err)
+	}
+	if len(exchange.apiCalls) != 1 || len(out) != 0 {
+		t.Fatalf("requests: %d, output batches: %d", len(exchange.apiCalls), len(out))
+	}
+	options.DownloadContext = ctx
+	if _, err := downOHLCV2DBRangeWithOptions(nil, exchange, nil, "1m", start, now, 0, nil, false, options); err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Fatalf("cancelled download entered storage: %v", err)
+	}
 }
 
 func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {

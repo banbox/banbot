@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,12 +42,18 @@ type ExportTask struct {
 // import/export. Symbols must contain the complete stored catalog referenced
 // by the transfer configuration, not merely the configured trading pairs.
 type KDataTransferDeps struct {
-	Context      context.Context
-	Storage      *Storage
-	Symbols      *SymbolState
-	Logger       *zap.Logger
-	KlineOptions *KlineRuntimeOptions
+	Context       context.Context
+	Storage       *Storage
+	Symbols       *SymbolState
+	Logger        *zap.Logger
+	KlineOptions  *KlineRuntimeOptions
+	OnImportStage func(string)
 }
+
+const (
+	ImportStageKline = "kline"
+	ImportStageRange = "range"
+)
 
 func (d KDataTransferDeps) context() context.Context {
 	if d.Context != nil {
@@ -712,6 +719,10 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	if deps.KlineOptions == nil {
 		return errs.NewMsg(core.ErrBadConfig, "data import kline runtime options are required")
 	}
+	parent := deps.context()
+	if err := parent.Err(); err != nil {
+		return errs.New(errs.CodeRunTime, err)
+	}
 	// 首先读取并处理exInfo文件
 	exInfoPath := filepath.Join(dataDir, "exInfo1.dat")
 	exInfoFile, err_ := os.Open(exInfoPath)
@@ -731,6 +742,9 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	}
 	if err := validateTransferArchive(dataDir, exInfo, files); err != nil {
 		return errs.New(core.ErrBadConfig, err)
+	}
+	if err := parent.Err(); err != nil {
+		return errs.New(errs.CodeRunTime, err)
 	}
 
 	if exInfo.ArchiveVersion > 0 {
@@ -760,6 +774,9 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	if len(files) == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "no .dat files found in directory: %s", dataDir)
 	}
+	if deps.OnImportStage != nil {
+		deps.OnImportStage(ImportStageKline)
+	}
 
 	// Create worker pool
 	numWorkers = max(1, numWorkers)
@@ -768,7 +785,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	errCh := make(chan error, numWorkers+2)
 	insRanges := make(map[int32]map[string][]MSRange)
 	insLock := deadlock.Mutex{}
-	ctx, cancel := context.WithCancel(deps.context())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	pBar := utils2.NewPrgBar(len(files)*core.StepTotal, "kLine")
 	if pb != nil {
@@ -811,10 +828,13 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 		defer release()
 
 		for {
+			if ctx.Err() != nil {
+				return
+			}
 			block := KlineBlock{}
 			err = readProtoMessage(file, &block)
 			if err != nil {
-				errCh <- fmt.Errorf("error reading block from %s: %v", path, err)
+				errCh <- fmt.Errorf("error reading block from %s: %w", path, err)
 				cancel()
 				return
 			}
@@ -829,7 +849,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 				return
 			}
 			if err := importKlines(sess2, ctx, sid, &block); err != nil {
-				errCh <- fmt.Errorf("error importing klines for symbol %d: %v", block.ExsId, err)
+				errCh <- fmt.Errorf("error importing klines for symbol %d: %w", block.ExsId, err)
 				cancel()
 				return
 			}
@@ -880,11 +900,18 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 
 	select {
 	case workerErr := <-errCh:
+		var typedErr *errs.Error
+		if errors.As(workerErr, &typedErr) {
+			return errs.New(typedErr.Code, workerErr)
+		}
 		return errs.New(errs.CodeRunTime, workerErr)
 	default:
 	}
 	if ctx.Err() != nil {
 		return errs.New(errs.CodeRunTime, ctx.Err())
+	}
+	if deps.OnImportStage != nil {
+		deps.OnImportStage(ImportStageRange)
 	}
 	// Large imports can outlive a server-side connection. Acquire a fresh
 	// connection for range metadata after all worker writes have completed.
@@ -909,6 +936,9 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	defer pBar2.Close()
 	for sid, tfMap := range insRanges {
 		for tf, rawRanges := range tfMap {
+			if err := ctx.Err(); err != nil {
+				return errs.New(errs.CodeRunTime, err)
+			}
 			newRanges := mergeMSRanges(rawRanges)
 			if len(newRanges) == 0 {
 				pBar2.Add(1)
@@ -1006,7 +1036,11 @@ func importKlines(sess *Queries, ctx context.Context, sid int32, block *KlineBlo
 		if err := ctx.Err(); err != nil {
 			return errs.New(errs.CodeRunTime, err)
 		}
-		if _, err := sess.InsertOHLCVSeriesContext(ctx, block.Timeframe, sid, rows[start:end]); err != nil {
+		count, err := sess.InsertOHLCVSeriesContext(ctx, block.Timeframe, sid, rows[start:end])
+		if count > 0 && sess.options != nil && sess.options.OnWriteRecords != nil && (err == nil || sess.isQuestDB()) {
+			sess.options.OnWriteRecords(count)
+		}
+		if err != nil {
 			return err
 		}
 		start = end

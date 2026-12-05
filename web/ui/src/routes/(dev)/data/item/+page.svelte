@@ -34,6 +34,7 @@
   let market = $state('');
   let downloadRange = $state<DataSelection | null>(null);
   let downloading = $state(false);
+  let maintenanceTaskID = $state<number>();
 
   // 数据列表
   let dataList = $state<any[]>([]);
@@ -79,6 +80,7 @@
       }
       if (response.code === 200) {
         alerts.success(m.research_download_queued());
+        if (typeof response.task_id === 'number') maintenanceTaskID = response.task_id;
         downloadRange = null;
       } else alerts.error(response.msg || m.bt_request_failed());
     } finally {
@@ -217,6 +219,9 @@
       <h1 class="text-2xl font-bold">{symbol.symbol} - {symbol.market} - {symbol.exchange}: {id}</h1>
       <button class="btn btn-primary m-1" onclick={() => isDrawerOpen = true}>{m.tools()}</button>
     </div>
+  {/if}
+  {#if maintenanceTaskID}
+    <a class="link link-primary text-sm" href={localizeHref(`/tasks?id=${maintenanceTaskID}`)}>{m.agent_task_ref({ id: maintenanceTaskID })}</a>
   {/if}
   {#if symbol && downloadRange?.sid === symbol.id}
     <div class="mb-4 flex flex-wrap items-center gap-3 border-b border-base-300 pb-4">
@@ -394,4 +399,4 @@
   </div>
 </div>
 
-<DrawerDataTools bind:show={isDrawerOpen} />
+<DrawerDataTools bind:show={isDrawerOpen} onTask={(id) => maintenanceTaskID = id} />

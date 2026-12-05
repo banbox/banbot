@@ -66,7 +66,12 @@
     <h1 class="text-xl font-semibold">
       {m.wp15_download_task()}{#if task}<span class="ml-1 tabular-nums">#{task.id}</span>{/if}
     </h1>
-    <button type="button" class="btn btn-sm" disabled={loading || !id} onclick={() => refresh++}>{m.refresh()}</button>
+    <div class="flex flex-wrap items-center gap-2">
+      {#if task}
+        <a class="btn btn-sm" href={localizeHref(`/tasks?id=${task.id}`)}>{m.details()}</a>
+      {/if}
+      <button type="button" class="btn btn-sm" disabled={loading || !id} onclick={() => refresh++}>{m.refresh()}</button>
+    </div>
   </div>
   {#if failure}
     <p role="alert" class="text-sm text-error">{failure === 'missing' ? m.wp15_download_missing() : m.wp15_download_unavailable()}</p>

@@ -1,7 +1,8 @@
 package dev
 
 import (
-	"fmt"
+	"context"
+	"sync"
 
 	"github.com/sasha-s/go-deadlock"
 
@@ -17,6 +18,8 @@ import (
 type DataToolsManager struct {
 	running    bool
 	runningMux deadlock.Mutex
+	taskMu     sync.Mutex
+	task       *maintenanceRun
 }
 
 type DataToolsArgs struct {
@@ -33,6 +36,22 @@ type DataToolsArgs struct {
 	Force       bool     `json:"force"`
 	Concurrency int      `json:"concurrency"`
 	Config      string   `json:"config"`
+	run         *maintenanceRun
+}
+
+// ReportMaintenanceStage updates the task center independently of the legacy
+// WebSocket progress stages.
+func (args *DataToolsArgs) ReportMaintenanceStage(stage string) {
+	if args.run != nil {
+		args.run.stage(stage)
+	}
+}
+
+// AddMaintenanceRecords counts rows accepted by a successful storage write.
+func (args *DataToolsArgs) AddMaintenanceRecords(count int64) {
+	if args.run != nil {
+		args.run.records(count)
+	}
 }
 
 var validActions = map[string]bool{
@@ -43,18 +62,6 @@ var validActions = map[string]bool{
 	"correct":  true,
 }
 
-// StartTask 开始一个任务
-func (m *DataToolsManager) StartTask() error {
-	m.runningMux.Lock()
-	defer m.runningMux.Unlock()
-
-	if m.running {
-		return fmt.Errorf("another task is running, please wait")
-	}
-	m.running = true
-	return nil
-}
-
 // EndTask 结束任务
 func (m *DataToolsManager) EndTask() {
 	m.runningMux.Lock()
@@ -62,16 +69,19 @@ func (m *DataToolsManager) EndTask() {
 	m.runningMux.Unlock()
 }
 
-func (s *DevServer) runDataTools(deps *data.RuntimeDeps, args *DataToolsArgs) *errs.Error {
+func (s *DevServer) runDataTools(ctx context.Context, deps *data.RuntimeDeps, args *DataToolsArgs) *errs.Error {
 	if s.maintenance == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "dev server maintenance runner is required")
 	}
 	tasks, weights := dataToolProgress(args.Action)
 	pBar := utils.NewStagedPrg(tasks, weights)
 	pBar.AddTrigger("", func(task string, progress float64) {
+		if args.run != nil {
+			args.run.progress(progress)
+		}
 		s.BroadcastWS("", map[string]interface{}{"type": "heavyPrg", "name": task, "progress": progress})
 	})
-	return s.maintenance(s.ctx, deps, args, pBar)
+	return s.maintenance(ctx, deps, args, pBar)
 }
 
 func dataToolProgress(action string) ([]string, []float64) {
@@ -95,12 +105,16 @@ func (s *DevServer) handleDataTools(c *fiber.Ctx) error {
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
-	code, message, err := s.startDataTool(args, nil, nil)
+	result, err := s.startDataTool(c.UserContext(), args, nil)
 	if err != nil {
 		return err
 	}
-	if code == 400 {
-		return c.Status(400).JSON(fiber.Map{"msg": message})
+	if result.code == 400 {
+		return c.Status(400).JSON(fiber.Map{"msg": result.message})
 	}
-	return c.JSON(fiber.Map{"code": code, "msg": message})
+	response := fiber.Map{"code": result.code, "msg": result.message}
+	if result.task != nil {
+		response["task_id"] = result.task.ID
+	}
+	return c.JSON(response)
 }

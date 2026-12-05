@@ -2,17 +2,12 @@ package dev
 
 import (
 	"context"
-	"fmt"
 	"strings"
-	"time"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banexg/errs"
-	"go.uber.org/zap"
 )
 
 type mcpSymbolsArgs struct {
@@ -196,8 +191,6 @@ func paginateMCPSeries(result *base.SeriesResult, source *mcp.Source, after int6
 	result.Data = rows
 }
 
-const mcpDownloadMode = "data_download"
-
 func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, source *mcp.Source) (any, error) {
 	if strings.TrimSpace(args.Exchange) == "" || strings.TrimSpace(args.Market) == "" {
 		return nil, mcpError("validation", "exchange", "exchange and market are required")
@@ -239,43 +232,21 @@ func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, sourc
 	if task == nil {
 		dataArgs := &DataToolsArgs{Action: "download", Force: true, Exchange: args.Exchange, Market: args.Market,
 			Pairs: args.Pairs, Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS}
-		code, message, startErr := s.startDataTool(dataArgs, func() error {
-			var addErr error
-			task, addErr = ormu.New(tx).AddTask(ctx, ormu.AddTaskParams{
-				Mode: mcpDownloadMode, Pairs: strings.Join(args.Pairs, ","), Periods: strings.Join(args.Periods, ","),
-				CreateAt: btime.UTCStamp(), StartAt: args.StartMS, StopAt: args.EndMS, Status: ormu.BtStatusRunning,
-			})
+		result, startErr := s.startDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, error) {
+			inserted, addErr := ormu.New(tx).AddTask(ctx, params)
 			if addErr != nil {
-				return addErr
+				return nil, addErr
 			}
-			return submission.finish(ctx, tx, task.ID)
-		}, func(runErr *errs.Error) { s.finishMCPDownload(task.ID, runErr) })
+			return inserted, submission.finish(ctx, tx, inserted.ID)
+		})
 		if startErr != nil {
 			return nil, mcpError("submission", "exchange", boundedDiagnostic(startErr.Error()))
 		}
-		if code != 200 {
-			return nil, mcpError("submission", "download", message)
+		if result.code != 200 {
+			return nil, mcpError("submission", "download", result.message)
 		}
+		task = result.task
 	}
 	setMCPTaskSource(source, task)
 	return mcpTaskView(task), nil
-}
-
-func (s *DevServer) finishMCPDownload(id int64, runErr *errs.Error) {
-	q, conn, err := s.Conn()
-	if err != nil {
-		s.logger().Error("open download task status", zap.Int64("task_id", id), zap.Error(err))
-		return
-	}
-	defer conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	params := ormu.UpdateTaskParams{ID: id, Status: ormu.BtStatusDone, Progress: 1}
-	if runErr != nil {
-		params.Status, params.Progress = ormu.BtStatusFail, 0
-		params.Info = fmt.Sprintf(`{"failure":%q}`, "download failed; see developer logs")
-	}
-	if err := q.UpdateTask(ctx, params); err != nil {
-		s.logger().Error("update download task status", zap.Int64("task_id", id), zap.Error(err))
-	}
 }
