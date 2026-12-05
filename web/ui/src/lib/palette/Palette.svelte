@@ -4,13 +4,14 @@
   import { localItems, remoteItems, type DashboardCapabilities } from './catalog';
   import { isPaletteShortcut, matchesPaletteItem, type PaletteHit } from './results';
 
-  let { live = false, host, ready = true, account, hasFactor = false, openLogs }: {
+  let { live = false, host, ready = true, account, hasFactor = false, openLogs, buildProject }: {
     live?: boolean;
     host: string;
     ready?: boolean;
     account?: { account: string; token: string; env?: string };
     hasFactor?: boolean;
     openLogs?: () => void;
+    buildProject?: () => void;
   } = $props();
 
   const titleId = $props.id();
@@ -29,7 +30,7 @@
   const showLocal = $derived(live ? capabilities !== undefined : phase !== 'denied');
   const entries = $derived([
     ...(result?.query === term ? remoteItems(result.hits, live) : []),
-    ...(showLocal ? localItems(live, capabilities ?? {}, hasFactor, openLogs)
+    ...(showLocal ? localItems(live, capabilities ?? {}, hasFactor, openLogs, buildProject)
       .filter(item => matchesPaletteItem(item, term)) : [])
   ]);
 

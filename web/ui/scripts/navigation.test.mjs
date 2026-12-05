@@ -10,13 +10,27 @@ test('navigation uses the same developer menu items on desktop and mobile and un
   const paths = (source, field) =>
     [...source.matchAll(new RegExp(field + ": localizeHref\\('([^']+)'\\)", 'g'))].map((match) => match[1]);
 
-  assert.deepEqual(paths(dev, 'href'), ['/strategy', '/backtest/new', '/factor', '/optimize', '/data', '/tasks', '/trade', '/agent']);
-  assert.equal([...dev.matchAll(/#each menuItems as/g)].length, 2);
+  assert.deepEqual(paths(dev, 'href'), [
+    '/', '/strategy', '/backtest', '/optimize', '/factor', '/data', '/data/series',
+    '/data/diagnostics', '/data/diagnostics/audit', '/trade', '/tasks', '/setting', '/agent',
+  ]);
+  assert.equal([...dev.matchAll(/#each menuGroups as/g)].length, 2);
   assert.deepEqual(paths(dash, 'path'), [
     '/dash/board', '/dash/strat_job', '/dash/order', '/dash/exec', '/dash/risk', '/dash/factor',
-    '/dash/kline', '/dash/series', '/dash/perf', '/dash/inspect', '/dash/audit', '/dash/approvals', '/dash/log', '/dash/setting', '/dash/agent', '/dash/rebate',
-    '/dash/tool',
+    '/dash/approvals', '/dash/inspect', '/dash/audit', '/dash/log', '/dash/kline', '/dash/series',
+    '/dash/perf', '/dash/setting', '/dash/agent', '/dash/rebate', '/dash/tool',
   ]);
+});
+
+test('the palette includes round-two navigation and workflow entry points', () => {
+  const catalog = read('../src/lib/palette/catalog.ts');
+  for (const route of [
+    '/', '/setting', '/tasks', '/trade', '/data/series', '/data/diagnostics', '/data/diagnostics/audit',
+    '/factor', '/backtest/compare', '/backtest/new', '/agent',
+    '/dash/exec', '/dash/approvals', '/dash/inspect', '/dash/agent',
+  ]) {
+    assert.ok(catalog.includes(`'${route}'`), route);
+  }
 });
 
 test('English and Chinese message catalogs have the same unique, nonempty keys', () => {

@@ -11,7 +11,7 @@
   import {browser} from '$app/env';
   import {alerts} from '$lib/stores/alerts';
   import { getApi } from '$lib/netio';
-  import {localizeHref} from "$lib/paraglide/runtime";
+  import {getLocale, localizeHref} from "$lib/paraglide/runtime";
   import {clickCompile} from "$lib/dev/common";
   import { setContext, untrack } from 'svelte';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
@@ -39,15 +39,27 @@
     agentButton?.focus();
   }
 
-  const menuItems = [
-    { href: localizeHref('/strategy'), icon: 'code', label: m.strategy(), tag: '/strategy' },
-    { href: localizeHref('/backtest/new'), icon: 'calculate', label: m.backtest(), tag: '/backtest' },
-    { href: localizeHref('/factor'), icon: 'chart-bar', label: m.u5_factor_nav(), tag: '/factor' },
-    { href: localizeHref('/optimize'), icon: 'cpu', label: m.optimize(), tag: '/optimize' },
-    { href: localizeHref('/data'), icon: 'chart-bar', label: m.data(), tag: '/data' },
-    { href: localizeHref('/tasks'), icon: 'document-text', label: m.task_center(), tag: '/tasks' },
-    { href: localizeHref('/trade'), icon: 'banknotes', label: m.live_trading(), tag: '/trade' },
-    { href: localizeHref('/agent'), icon: 'academic', label: m.agent_settings_title(), tag: '/agent' },
+  const menuGroups = [
+    { label: m.nav_start(), items: [{ href: localizeHref('/'), label: m.home() }] },
+    { label: m.nav_research(), items: [
+      { href: localizeHref('/strategy'), label: m.strategy() },
+      { href: localizeHref('/backtest'), label: m.backtest_history() },
+      { href: localizeHref('/optimize'), label: m.optimize() },
+      { href: localizeHref('/factor'), label: m.u5_factor_nav() },
+    ] },
+    { label: m.data(), items: [
+      { href: localizeHref('/data'), label: m.data() },
+      { href: localizeHref('/data/series'), label: m.palette_series() },
+      { href: localizeHref('/data/diagnostics'), label: m.u4_diagnostics_nav() },
+      { href: localizeHref('/data/diagnostics/audit'), label: m.u4_audit_title() },
+    ] },
+    { label: m.nav_run_deploy(), items: [{ href: localizeHref('/trade'), label: m.deploy_title() }] },
+    { label: m.task_center(), items: [{ href: localizeHref('/tasks'), label: m.task_center() }] },
+    { label: m.nav_settings_help(), items: [
+      { href: localizeHref('/setting'), label: m.setting() },
+      { href: localizeHref('/agent'), label: m.agent_settings_title() },
+      { href: `https://docs.banbot.site/${getLocale()}/`, label: m.document() },
+    ] },
   ];
   
   site.update((s) => {
@@ -92,54 +104,52 @@
 </script>
 
 <div class="flex flex-col min-h-screen">
-  <div class="navbar bg-base-100 shadow-md py-0 relative">
-    <div class="navbar-start">
+  <nav class="navbar bg-base-100 shadow-md py-0 relative gap-1 px-2">
+    <div class="navbar-start w-auto shrink-0">
       <a href={localizeHref("/")} class="text-xl font-bold text-primary">
-        <img src="/banbot.png" alt="logo" class="w-24 h-10 object-contain"/>
+        <img src="/banbot.png" alt="Banbot" class="w-14 sm:w-24 h-10 object-contain"/>
       </a>
-      <Palette host={$site.apiHost} openLogs={() => { if (!showLogs) toggleLogs(); }} />
+      <Palette host={$site.apiHost} buildProject={clickCompile} openLogs={() => { if (!showLogs) toggleLogs(); }} />
     </div>
     
-    <div class="navbar-center">
-      <!-- 移动端的下拉菜单 -->
-      <details class="dropdown lg:hidden">
-        <summary class="btn btn-ghost" aria-label={m.menu()}><Icon name="horz3"/></summary>
-        <ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-10 mt-3 w-52 p-2 shadow">
-          {#each menuItems as {href, icon, label, tag}}
-            <li>
-              <a href={href} class="py-3" class:text-primary={page.url.pathname.includes(tag)}
-                aria-current={page.url.pathname.includes(tag) ? 'location' : undefined}
-                onclick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>
-                <Icon name={icon}/>{label}
-              </a>
-            </li>
+    <div class="navbar-center min-w-0 flex-1 justify-start xl:justify-center">
+      <details class="dropdown xl:hidden">
+        <summary class="btn btn-ghost btn-sm btn-square" aria-label={m.menu()}><Icon name="horz3"/></summary>
+        <ul class="menu menu-sm dropdown-content flex-nowrap max-h-[70dvh] overflow-y-auto bg-base-100 rounded-box z-20 mt-2 w-52 p-2 shadow">
+          {#each menuGroups as {label, items}}
+            {#if items.length > 1}<li class="menu-title">{label}</li>{/if}
+            {#each items as {href, label}}
+              <li>{@render menuLink(href, label)}</li>
+            {/each}
           {/each}
         </ul>
       </details>
       
-      <!-- 桌面端的水平菜单 -->
-      <ul class="menu w-full menu-horizontal px-1 hidden lg:flex">
-        {#each menuItems as {href, icon, label, tag}}
+      <ul class="menu menu-horizontal px-1 hidden xl:flex">
+        {#each menuGroups as {label, items}}
           <li>
-            <a href={href} class:text-primary={page.url.pathname.includes(tag)}
-              aria-current={page.url.pathname.includes(tag) ? 'location' : undefined}>
-              <Icon name={icon}/>{label}
-            </a>
+            {#if items.length === 1}
+              {@render menuLink(items[0].href, label)}
+            {:else}
+              <details>
+                <summary>{label}</summary>
+                <ul class="z-20 min-w-max bg-base-100 shadow">
+                  {#each items as {href, label}}
+                    <li>{@render menuLink(href, label)}</li>
+                  {/each}
+                </ul>
+              </details>
+            {/if}
           </li>
         {/each}
       </ul>
     </div>
     
-    <div class="navbar-end">
+    <div class="navbar-end w-auto shrink-0">
       <div class="tooltip tooltip-bottom" data-tip={m.build()}>
         <button class="btn btn-ghost btn-circle" aria-label={m.build()} class:animate-spin={$site.building} onclick={clickCompile}>
           <Icon name="refresh" class={$site.compileNeed ? 'gradient size-6' : 'size-6'}/>
         </button>
-      </div>
-      <div class="tooltip tooltip-bottom" data-tip={m.setting()}>
-        <a href={localizeHref("/setting")} class="btn btn-ghost btn-circle" aria-label={m.setting()}>
-          <Icon name="setting"/>
-        </a>
       </div>
       <div class="tooltip tooltip-bottom" data-tip={m.logs()}>
         <button class="btn btn-ghost btn-circle" aria-label={m.logs()} onclick={toggleLogs}>
@@ -156,7 +166,7 @@
         <progress class="progress progress-info w-full h-[2px] opacity-80" value={$site.heavyProgress} max=1></progress>
       </div>
     {/if}
-  </div>
+  </nav>
 
   <!-- 添加日志抽屉 -->
   <div class="drawer drawer-end flex-1 flex flex-col">
@@ -176,7 +186,7 @@
     
     <div class="drawer-side">
       <label for="logs-drawer" aria-label="close logs" class="drawer-overlay"></label>
-      <div class="bg-base-200 w-2/3 h-full p-4 flex flex-col">
+      <div class="bg-base-200 w-full sm:w-2/3 h-full p-4 flex flex-col">
         <!-- 日志抽屉顶部按钮 -->
         <div class="flex justify-end gap-2 mb-4">
           <button class="btn btn-ghost btn-sm" 
@@ -195,3 +205,9 @@
     </div>
   </div>
 </div>
+
+{#snippet menuLink(href: string, label: string)}
+  <a href={href} class:text-primary={page.url.pathname.replace(/\/$/, '') === href.replace(/\/$/, '')}
+    aria-current={page.url.pathname.replace(/\/$/, '') === href.replace(/\/$/, '') ? 'page' : undefined}
+    onclick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>{label}</a>
+{/snippet}

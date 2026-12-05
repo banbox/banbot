@@ -9,7 +9,7 @@ export type AgentSettings = {
 	level: string;
 	tools: { name: string; level: string }[];
 	mcp: { enabled: boolean; url: string; auth: MCPAuth };
-	mcp_snippets: { stdio?: MCPSnippets; http?: MCPSnippets };
+	mcp_snippets?: { stdio?: MCPSnippets; http?: MCPSnippets };
 };
 
 export const mcpClients = [
@@ -38,7 +38,7 @@ export function mcpEndpoint(path: string, botURL?: string): string | undefined {
 }
 
 export function mcpSnippet(settings: AgentSettings, client: MCPClient, transport: 'http' | 'stdio', botURL?: string): string {
-	const snippet = settings.mcp_snippets[transport]?.[client] ?? '';
+	const snippet = settings.mcp_snippets?.[transport]?.[client] ?? '';
 	if (transport !== 'http' || botURL === undefined) return snippet;
 	const endpoint = mcpEndpoint(settings.mcp.url, botURL);
 	if (!endpoint) return '';

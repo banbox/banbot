@@ -82,13 +82,13 @@
     { path: localizeHref('/dash/exec'), icon: 'tool', text: m.exec_title() },
     { path: localizeHref('/dash/risk'), icon: 'chart-bar', text: m.exec_risk_title() },
     ...($factorMenuEnabled ? [{ path: localizeHref('/dash/factor'), icon: 'chart-bar', text: m.factor_title() }] : []),
+    { path: localizeHref('/dash/approvals'), icon: 'clock', text: m.approvals_title(), pending: pendingApprovals },
+    { path: localizeHref('/dash/inspect'), icon: 'document-text', text: m.inspect_title() },
+    { path: localizeHref('/dash/audit'), icon: 'document-text', text: m.live_audit() },
+    { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() },
     { path: localizeHref('/dash/kline'), icon: 'chart-bar', text: m.kline() },
     { path: localizeHref('/dash/series'), icon: 'chart-bar', text: m.data() },
     { path: localizeHref('/dash/perf'), icon: 'calender', text: m.perf() },
-    { path: localizeHref('/dash/inspect'), icon: 'document-text', text: m.inspect_title() },
-    { path: localizeHref('/dash/audit'), icon: 'document-text', text: m.live_audit() },
-    { path: localizeHref('/dash/approvals'), icon: 'clock', text: m.approvals_title(), pending: pendingApprovals },
-    { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() },
     { path: localizeHref('/dash/setting'), icon: 'setting', text: m.config() },
     { path: localizeHref('/dash/agent'), icon: 'academic', text: m.agent_settings_title() },
     { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate(), hideInDryRun: true },
@@ -139,8 +139,14 @@
 </Modal>
 
 <div class="flex flex-1" onclick={() => $ctx.clickPage += 1}>
-  <aside class="bg-base-200 text-base-content shadow-lg {collapsed ? 'w-16' : 'w-44 md:w-64 md:min-w-[200px]'} transition-all duration-300 border-r border-base-300">
+  <aside class="shrink-0 bg-base-200 text-base-content shadow-lg {collapsed ? 'w-16' : 'max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-30 max-sm:overflow-y-auto w-44 md:w-64'} transition-all duration-300 border-r border-base-300">
     <div class="py-3 px-4 flex justify-center items-center border-b border-base-300">
+      {#if !collapsed}
+        <button type="button" class="btn btn-ghost btn-sm btn-square sm:hidden" aria-label={m.menu()}
+          aria-expanded={true} onclick={toggleCollapse}>
+          <Icon name="double-left" class="size-4" />
+        </button>
+      {/if}
       <a href={localizeHref("/dash")} class="text-lg font-semibold hover:text-primary transition-colors">
         {#if collapsed}
           <img src="/favicon.png" alt="logo" class="w-10 h-10 object-contain"/>
@@ -160,6 +166,7 @@
         <li>
           <a
             href={path}
+            onclick={() => { if (window.matchMedia('(width < 640px)').matches) collapsed = true; }}
             aria-label={pending ? `${text} (${m.approvals_pending_count({ count: pending })})` : text}
             title={collapsed ? (pending ? `${text} (${pending})` : text) : undefined}
             aria-current={page.url.pathname.includes(path) ? 'page' : undefined}

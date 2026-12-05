@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backtestDraftSearch, dataSearch, dataSelection, researchEvidence, researchTaskID, trialSearch } from './research.ts';
+import { backtestDraftSearch, dataSearch, dataSelection, paperDeployHref, researchEvidence, researchTaskID, trialSearch } from './research.ts';
+import { preselection } from '../../routes/(dev)/trade/deploy.ts';
+
+test('paper deployment handoff preselects the source backtest in the wizard', () => {
+  const href = new URL(paperDeployHref(42), 'http://localhost');
+  assert.equal(href.pathname, '/trade');
+  assert.deepEqual(preselection(href.searchParams), { source: 'backtest', strategy: '', taskId: 42, trial: '' });
+});
 
 test('optimization draft links carry only a positive backtest task ID', () => {
   const params = new URLSearchParams(backtestDraftSearch(42));

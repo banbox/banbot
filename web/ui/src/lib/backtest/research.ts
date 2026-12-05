@@ -31,6 +31,10 @@ export function backtestDraftSearch(id: number | string): string {
   return new URLSearchParams({ from_backtest: String(id) }).toString();
 }
 
+export function paperDeployHref(id: number | string): string {
+  return `/trade?${new URLSearchParams({ source: 'backtest', task_id: String(id) })}`;
+}
+
 export function researchEvidence(fields?: Record<string, string | null>): string {
   return Object.values(fields ?? {}).filter(Boolean).join(' · ');
 }

@@ -10,6 +10,7 @@
   import { modals } from '$lib/stores/modals';
   import Icon from '$lib/Icon.svelte';
   import * as m from '$lib/paraglide/messages.js';
+  import { paperDeployHref } from '$lib/backtest/research';
 
   const modeLabels = {
     data_download: m.wp15_download_task, data_import: m.task_import,
@@ -248,7 +249,10 @@
           {#if task.mode === 'optimize'}
             <a class="link link-primary text-sm" href={localizeHref(`/optimize?id=${task.id}`)}>{m.task_trials()}</a>
           {:else if task.mode === 'backtest' && task.status === 3}
-            <a class="link link-primary text-sm" href={localizeHref(`/backtest/item?id=${task.id}`)}>{m.task_report()}</a>
+            <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+              <a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}>{m.task_report()}</a>
+              <a class="link link-primary" href={localizeHref(paperDeployHref(task.id))}>{m.research_paper_preview()}</a>
+            </div>
           {:else if task.build?.artifact}
             <a class="link link-primary text-sm break-all" href={`${$site.apiHost.replace(/\/$/, '')}/api/dev/task_artifact?id=${task.id}`} download>
               {m.download()} {task.build.name}

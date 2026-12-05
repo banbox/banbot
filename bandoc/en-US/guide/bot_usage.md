@@ -49,7 +49,9 @@ bot hub --datadir /path/to/data
 
 Running `bot` without a subcommand also opens the development WebUI, at `http://127.0.0.1:8000` by default. Development Web has its own `--host`, `--port`, `--password`, and `--tz` flags (plus `--datadir`, `--config`, `--config-data`, `--level` and `--logfile`; inside a container the default `--host` is `0.0.0.0`, which requires `--password`); it is separate from the trading Dashboard configured through `api_server`.
 
-Press `Cmd/Ctrl+K` or select the search icon to open the command palette. The development palette links to pages, strategy files, backtest, download and optimization tasks, instruments, and help. Search tasks by their type or ID. **New backtest** opens the form, and **Open logs** opens the log drawer. In the trading Dashboard, search uses the selected account and includes its strategy jobs, instruments, and available pages.
+The development menu groups Start, Strategy and research, Data, Run and deploy, Task center, and Settings and help. From a completed backtest in Task center, select **Paper deployment preview** to load that backtest in the deployment wizard.
+
+Press `Cmd/Ctrl+K` or select the search icon to open the command palette. Search for pages, strategy files, tasks by type or ID, instruments, and help. **New backtest** and **Paper deployment** open their forms. **Build** and **Open logs** invoke the corresponding development controls. Dashboard search uses the selected account and includes its strategy jobs, instruments, and available pages such as Approvals, Inspection, and Agent settings.
 
 `hub` (compatibility alias `spider`) provides public market data and local account execution. `spider_addr` controls public market-data listening, default `127.0.0.1:6789`. The private execution socket defaults to `<datadir>/execution/hub.sock`, overridable with `--execution-socket`. Hub accepts only `prod` / `dry_run`; backtests run in process. A public listening address does not grant private account authorization.
 

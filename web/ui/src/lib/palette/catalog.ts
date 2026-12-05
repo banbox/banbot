@@ -8,14 +8,17 @@ export type DashboardCapabilities = Partial<Record<'logs' | 'config' | 'rebate' 
 
 const devPages: Page[] = [
   ['/', m.home], ['/strategy', m.strategy], ['/backtest', m.backtest_history],
-  ['/optimize', m.optimize], ['/data', m.data], ['/data/series', m.palette_series],
-  ['/trade', m.live_trading], ['/setting', m.setting]
+  ['/backtest/compare', m.bt_compare], ['/optimize', m.optimize], ['/factor', m.u5_factor_nav],
+  ['/data', m.data], ['/data/series', m.palette_series], ['/data/diagnostics', m.u4_diagnostics_nav],
+  ['/data/diagnostics/audit', m.u4_audit_title], ['/tasks', m.task_center],
+  ['/setting', m.setting], ['/agent', m.agent_settings_title]
 ];
 const dashPages: Page[] = [
   ['/dash/board', m.home], ['/dash/strat_job', m.strat_job], ['/dash/order', m.order],
   ['/dash/exec', m.exec_title], ['/dash/risk', m.exec_risk_title], ['/dash/kline', m.kline],
-  ['/dash/series', m.data], ['/dash/perf', m.perf], ['/dash/audit', m.live_audit],
-  ['/dash/log', m.logs], ['/dash/setting', m.config], ['/dash/rebate', m.rebate],
+  ['/dash/series', m.data], ['/dash/perf', m.perf], ['/dash/approvals', m.approvals_title],
+  ['/dash/inspect', m.inspect_title], ['/dash/audit', m.live_audit],
+  ['/dash/setting', m.config], ['/dash/agent', m.agent_settings_title], ['/dash/rebate', m.rebate],
   ['/dash/tool', m.tools], ['/dash/factor', m.factor_title]
 ];
 const devHelp: Page[] = [
@@ -34,11 +37,10 @@ function namedItem(title: Message, category: Message, destination: Pick<PaletteI
 }
 
 export function localItems(live: boolean, capabilities: DashboardCapabilities, hasFactor: boolean,
-  openLogs?: () => void): PaletteItem[] {
+  openLogs?: () => void, buildProject?: () => void): PaletteItem[] {
   const pages = (live ? dashPages : devPages).filter(([path]) => {
     switch (path) {
       case '/dash/factor': return hasFactor;
-      case '/dash/log': return capabilities.logs === true;
       case '/dash/setting': return capabilities.config === true;
       case '/dash/rebate': return capabilities.rebate === true;
       case '/dash/tool': return capabilities.tools === true;
@@ -46,7 +48,11 @@ export function localItems(live: boolean, capabilities: DashboardCapabilities, h
     }
   });
   const commands: PaletteItem[] = [];
-  if (!live) commands.push(namedItem(m.palette_new_backtest, m.palette_action, { href: localizeHref('/backtest/new') }));
+  if (!live) {
+    commands.push(namedItem(m.palette_new_backtest, m.palette_action, { href: localizeHref('/backtest/new') }));
+    commands.push(namedItem(m.deploy_paper, m.palette_action, { href: localizeHref('/trade') }));
+    if (buildProject) commands.push(namedItem(m.build, m.palette_action, { action: buildProject }));
+  }
   if (openLogs) commands.push(namedItem(m.palette_open_logs, m.palette_action, { action: openLogs }));
   if (live && capabilities.logs === true) {
     commands.push(namedItem(m.palette_open_logs, m.palette_action, { href: localizeHref('/dash/log') }));

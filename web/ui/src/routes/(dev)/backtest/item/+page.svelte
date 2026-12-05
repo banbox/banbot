@@ -35,7 +35,7 @@
   import UnifiedReport from '$lib/results/UnifiedReport.svelte';
   import { readUnifiedReport, riskMetric } from '$lib/results/report';
   import { backtestSignals, backtestSnapshot, cancelBacktest, cancelled, isActive } from '$lib/backtest/api';
-  import { backtestDraftSearch, researchTaskID } from '$lib/backtest/research';
+  import { backtestDraftSearch, paperDeployHref, researchTaskID } from '$lib/backtest/research';
   import SignalLayers, { type SignalChartWindow } from '$lib/backtest/SignalLayers.svelte';
   import SignalTable from '$lib/backtest/SignalTable.svelte';
   import { signalBarTime, type SignalRecord } from '$lib/backtest/signals';
@@ -843,7 +843,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
         <a class="btn btn-sm btn-ghost" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${id}`)}>{m.task_id()} #{id}</a>
         {#if lifecycle === 3}
           <a class="btn btn-sm btn-outline" href={localizeHref(`${resolve('/(dev)/optimize')}?${backtestDraftSearch(id)}`)}>{m.research_optimize_draft()}</a>
-          <a class="btn btn-sm btn-ghost" href={localizeHref(`${resolve('/(dev)/trade')}?intent=paper-preview&${backtestDraftSearch(id)}`)}>{m.research_paper_preview()}</a>
+          <a class="btn btn-sm btn-ghost" href={localizeHref(paperDeployHref(id))}>{m.research_paper_preview()}</a>
         {/if}
       {/if}
       {#if isActive(lifecycle)}
