@@ -91,7 +91,7 @@
 - 设置页读取尚未创建的 `$/config.local.yml` 时得到空内容和缺失版本标记。首次保存通过同一原子写入器创建覆盖文件，同时校验该文件仍缺失。已有文件仍按内容摘要校验。
 - 构建：`build_envs`、`build`
 - 优化（`dev/optimize.go`）：`GET opt_options`、`GET opt_tasks`、`GET opt_trials?id=`、`GET opt_trial_detail?id=&trial=`、`POST run_optimize`、`POST cancel_optimize`。表单留空时采用当前运行配置，填写 YAML 时使用完整运行配置。无效配置返回简短的字段诊断。
-- 回测：`bt_tasks`、`bt_options`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
+- 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
 - 数据：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`
@@ -204,6 +204,10 @@
 ### 4.6 Web 开发回测任务
 
 开发 Web 的任务、构建、数据工具和 WebSocket 日志统一写入该实例的 logger。WebUI 的日志面板读取同一实例的日志文件。
+
+`strategy_catalog` 和开发 MCP 的 `list_strategies` 以 `factor_strategies` 返回因子定义声明，保留 `definitions` 的名称数组。MCP `get_strategy_params` 接受因子目录 ID，或传入注册名和 `engine: factor`。裸名称重名时沿用时序策略的查询结果。
+
+新建回测页用声明生成数值、布尔、文本和枚举控件。`POST /api/dev/factor_params_draft` 从最后指定 `run_policy` 的 YAML 配置层读取策略和显式参数。添加策略或应用参数后只返回该层的编辑器草稿。草稿只写入用户编辑的值，保留现有的 `params.k` 别名及 YAML 中其他策略。可选文本清空时删除相应键。表达式策略以及引用、锚点或合并而无法安全修改的节点可从 YAML 编辑器修改。普通提交仍将有效配置交给与 CLI 共用的因子校验。
 
 开发 Web 和实盘面板共用浏览器时区偏好，缺省取浏览器所在设备的时区。K 线和时序页面把本地输入转换成 Unix 毫秒后提交，图表用同一时区格式化时间轴和提示。Web 回测表单生成绝对时间边界，服务端按 UTC 时刻查询。运行命令的日志时间含数值偏移，Web 日志面板可按浏览器偏好换算带偏移的时间。CLI 配置加载时也为进程级 Banexg 和 Banta 日志安装相同的展示时区。
 

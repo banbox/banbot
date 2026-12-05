@@ -14,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/kb"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
@@ -41,7 +42,8 @@ type mcpPathArgs struct {
 }
 
 type mcpStrategyArgs struct {
-	Name string `json:"name" jsonschema:"Registered time-series strategy name"`
+	Name   string `json:"name" jsonschema:"Registered strategy name or factor catalog ID"`
+	Engine string `json:"engine,omitempty" jsonschema:"Optional engine: time_series or factor"`
 }
 
 type mcpSaveArgs struct {
@@ -136,9 +138,9 @@ func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
 			}
 			return s.readEditorText(path)
 		})
-	mcp.Register(r, "get_strategy_params", "Inspect declared time-series strategy parameter types, defaults and ranges", mcp.Read,
+	mcp.Register(r, "get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", mcp.Read,
 		func(_ context.Context, args mcpStrategyArgs, _ *mcp.Source) (any, error) {
-			return strategyParams(args.Name)
+			return strategyParams(args)
 		})
 	mcp.Register(r, "save_strategy_source", "Save an existing Go source file using its current digest", mcp.Operate,
 		func(_ context.Context, args mcpSaveArgs, _ *mcp.Source) (any, error) {
@@ -172,8 +174,25 @@ func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
 		})
 }
 
-func strategyParams(name string) (result any, err error) {
+func strategyParams(args mcpStrategyArgs) (result any, err error) {
+	name := args.Name
 	factory, ok := strat.GetStrategyFactory(name)
+	switch args.Engine {
+	case config.EngineFactor, "":
+		if args.Engine == config.EngineFactor || !ok || strings.HasPrefix(name, "factor:") {
+			factorName := strings.TrimPrefix(name, "factor:")
+			if name == "MomentumVol" {
+				factorName = "momentum-vol"
+			}
+			if metadata, found := runner.DescribeDefinition(factorName); found {
+				return metadata, nil
+			}
+			return nil, mcpError("lookup", "name", "strategy is not registered")
+		}
+	case config.EngineTimeSeries:
+	default:
+		return nil, mcpError("lookup", "engine", "expected time_series or factor")
+	}
 	if !ok {
 		return nil, mcpError("lookup", "name", "time-series strategy is not registered")
 	}

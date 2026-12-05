@@ -3,7 +3,7 @@
   import CodeMirror from '$lib/dev/CodeMirror.svelte';
   import { oneDark } from '@codemirror/theme-one-dark';
   import type { Extension } from '@codemirror/state';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { getApi, postApi } from '$lib/netio';
@@ -17,18 +17,21 @@
   import { dataSearch, dataSelection, type DataSelection } from '$lib/backtest/research';
   import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStr } from '$lib/dateutil';
+  import FactorParameters from '$lib/backtest/FactorParameters.svelte';
+  import { currentFactorDraft, type FactorDefinition, type FactorEdit, type FactorPolicy } from '$lib/backtest/factorParams';
 
   let separateStrat = $state(false);
   let theme: Extension | null = $state(oneDark);
   let editor: CodeMirror | null = $state(null);
   let configDrawer = $state(false);
-  let configText = $state('');
+  let configReady = $state(false);
   let showDuplicate = $state(false);
   let showCompile = $state(false);
   let disableMainBtn = $state(false);
   let dupMode = $state('');
   let activeTab = $state('');
   let tabs: Record<string, string> = $state({});
+  const configText = $derived(tabs[activeTab] ?? '');
   let strats: string[] = $state([]);
   let searchQuery = $state('');
   type Inspection = {
@@ -42,7 +45,13 @@
     origins: Record<string, {Source: string; Kind: string}>;
     effective_config: string;
   };
-  let catalog = $state<{definitions: string[]; portfolio_builders: string[]} | null>(null);
+  let catalog = $state<{definitions: string[]; portfolio_builders: string[]; factor_strategies?: FactorDefinition[] | null} | null>(null);
+  let configRevision = $state(0);
+  let factorsOpen = $state(false);
+  let factorResult = $state<{revision: number; policies: FactorPolicy[] | null; error: string} | null>(null);
+  const currentFactors = $derived(factorResult?.revision === configRevision ? factorResult : null);
+  let savingFactors = $state(false);
+  let factorEditStale = $state(false);
   let inspection = $state<Inspection | null>(null);
   let checking = $state(false);
   let checkedDraft = $state('');
@@ -98,16 +107,15 @@
       sourceSeparate = rsp.data.separate === true;
       if (rsp.data.legacy) draftNotice = m.research_trial_legacy();
       separateStrat = sourceSeparate;
-      activeTab = 'config.yml';
-      tabs[activeTab] = configText = sourceConfig;
-      editor?.setValue(activeTab, configText);
+      tabs = { 'config.yml': sourceConfig };
+      pickTab('config.yml');
+      configReady = true;
       return;
     }
     paths.forEach(p => {
       if(rsp[p]){
         activeTab = p.substring(1);
         tabs[activeTab] = rsp[p];
-        configText = rsp[p];
       }
     })
     if (range) {
@@ -115,29 +123,24 @@
       if (draft.code === 200) {
         activeTab = 'config.yml';
         tabs = { [activeTab]: draft.data.config };
-        configText = draft.data.config;
         draftNotice = m.research_data_draft();
       } else {
         alerts.error(draft.msg || m.bt_request_failed());
       }
     }
-    if (editor) {
-      editor.setValue(activeTab, configText);
-    }
+    pickTab(activeTab);
+    configReady = true;
   });
 
-  $effect(() => {
-    if(activeTab){
-      setTimeout(function () {
-        configText = tabs[activeTab];
-        editor?.setValue(activeTab, configText);
-      }, 100)
-    }
-  });
+  function pickTab(tab: string) {
+    activeTab = tab;
+    if (tab) editor?.setValue(tab, tabs[tab]);
+  }
 
-  async function onTextChange(value: string) {
-    configText = value;
-    tabs[activeTab] = value;
+  function onTextChange(value: string, tab?: string) {
+    if (!tab || tabs[tab] === value) return;
+    tabs[tab] = value;
+    configRevision++;
   }
 
   function editorConfigs() {
@@ -145,6 +148,59 @@
     const paths = Object.keys(tabs).map(key => `@${key}`);
     for (const key of Object.keys(tabs)) configs[`@${key}`] = tabs[key];
     return {configs, paths};
+  }
+
+  $effect(() => {
+    if (!factorsOpen || !configReady || !Array.isArray(catalog?.factor_strategies)) return;
+    const revision = configRevision;
+    if (untrack(() => factorResult?.revision === revision)) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      if (!factorsOpen || revision !== configRevision) return;
+      const request = editorConfigs();
+      const rsp = await postApi('/dev/factor_params_draft', request);
+      if (!active || !factorsOpen || revision !== configRevision) return;
+      const draft = rsp.code === 200 ? currentFactorDraft(rsp.data, revision, configRevision, request.paths) : null;
+      factorResult = {
+        revision,
+        policies: draft?.policies ?? null,
+        error: draft ? '' : factorDraftError(rsp.code, rsp.msg)
+      };
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  });
+
+  function factorDraftError(code: number, message?: string) {
+    if (code === 404 || code === 503) return m.factor_params_unavailable();
+    return message || m.factor_params_failed();
+  }
+
+  async function editFactorParams(edit: FactorEdit) {
+    if (savingFactors || !currentFactors?.policies) return false;
+    const revision = configRevision;
+    savingFactors = true;
+    factorEditStale = false;
+    const request = editorConfigs();
+    const rsp = await postApi('/dev/factor_params_draft', { ...request, ...edit });
+    savingFactors = false;
+    if (revision !== configRevision) {
+      factorEditStale = true;
+      return false;
+    }
+    const draft = rsp.code === 200 ? currentFactorDraft(rsp.data, revision, configRevision, request.paths, true) : null;
+    if (!draft || draft.config === undefined) {
+      factorResult = { revision, policies: currentFactors.policies, error: factorDraftError(rsp.code, rsp.msg) };
+      return false;
+    }
+    const tab = draft.path.slice(1);
+    if (tab in tabs) tabs[tab] = draft.config;
+    else tabs = { [tab]: draft.config, ...tabs };
+    if (!activeTab || activeTab === tab) pickTab(tab);
+    factorResult = { revision: ++configRevision, policies: draft.policies, error: '' };
+    return true;
   }
 
   async function checkConfig() {
@@ -165,7 +221,7 @@
   }
 
   async function startBacktest() {
-    if (submitting) return;
+    if (submitting || savingFactors) return;
     if (!configText) {
       alerts.error("config is empty");
       return;
@@ -262,9 +318,9 @@ click={clickDuplicate} center={true} width={600}>
   <input id="config-drawer" type="checkbox" class="drawer-toggle" bind:checked={configDrawer} />
   <div class="drawer-content">
     <div class="container mx-auto px-4 py-6">
-      <div class="flex gap-6">
+      <div class="flex flex-col gap-6 md:flex-row">
         <!-- 左侧策略列表 -->
-        <div class="w-[15%] bg-base-200 rounded-lg p-3">
+        <div class="order-last w-full shrink-0 bg-base-200 rounded-lg p-3 md:order-none md:w-40 lg:w-[15%]">
           <h2 class="text-lg font-bold mb-2 text-primary">{m.registered_strats()}</h2>
           <div class="mb-3">
             <input type="text" placeholder="Search ..." class="input input-sm" bind:value={searchQuery}/>
@@ -292,8 +348,8 @@ click={clickDuplicate} center={true} width={600}>
         </div>
 
         <!-- 右侧主内容区 -->
-        <div class="flex-1">
-          <div class="flex justify-between items-center mb-6">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
             <h2 class="text-2xl font-bold">{m.run_backtest()}</h2>
             <a class="btn btn-outline" href={localizeHref("/backtest")}>{m.backtest_history()}</a>
           </div>
@@ -304,7 +360,7 @@ click={clickDuplicate} center={true} width={600}>
                 <div class="tabs tabs-box tabs-sm">
                   {#each Object.keys(tabs) as tab}
                     <input type="radio" class="tab" aria-label={tab} checked={activeTab === tab}
-                           onclick={() => activeTab = tab}/>
+                           onclick={() => pickTab(tab)}/>
                   {/each}
                 </div>
                 <p class="mt-2 text-sm opacity-70">
@@ -315,7 +371,7 @@ click={clickDuplicate} center={true} width={600}>
               </div>
               <label for="config-drawer" class="link link-primary cursor-pointer">{m.full_config()}</label>
             </div>
-            <CodeMirror bind:this={editor} change={onTextChange} {theme} debounce_msecs={0} class="flex-1 h-full"/>
+            <CodeMirror bind:this={editor} change={onTextChange} {theme} editable={configReady} debounce_msecs={0} class="flex-1 h-full"/>
             {#if changes || (sourceConfig && separateStrat !== sourceSeparate)}
               <details class="mt-3" open>
                 <summary class="cursor-pointer font-medium">{m.bt_config_changes()}</summary>
@@ -341,6 +397,14 @@ click={clickDuplicate} center={true} width={600}>
                   placeholder={'{"lookback": [10, 20], "threshold": [0.2, 0.4]}'}></textarea>
               </label>
               <p class="text-sm opacity-70 mt-1">{m.bt_grid_limit()}</p>
+            {/if}
+            {#if configReady && Array.isArray(catalog?.factor_strategies)}
+              <details class="mt-4 overflow-hidden rounded-lg border border-base-300" bind:open={factorsOpen}>
+                <summary class="cursor-pointer bg-base-200 px-4 py-3 text-sm font-semibold">{m.factor_params_title()}</summary>
+                <FactorParameters definitions={catalog.factor_strategies} policies={currentFactors?.policies ?? null}
+                  loading={!currentFactors} saving={savingFactors}
+                  error={currentFactors?.error || (factorEditStale ? m.factor_params_stale() : '')} edit={editFactorParams} />
+              </details>
             {/if}
             <p class="text-sm opacity-70 mt-3">{m.catalog_factor_hint()}</p>
             {#if draftNotice}<p class="mt-2 text-sm" role="status">{draftNotice}</p>{/if}
@@ -405,7 +469,7 @@ click={clickDuplicate} center={true} width={600}>
           </div>
 
           <div class="flex gap-4 fixed bottom-0 left-0 right-0 p-2 w-[100%] bg-base-100 flex justify-center">
-            <button class="btn btn-primary w-[50%]" disabled={disableMainBtn || submitting || !configText} onclick={clickBacktest}>{useGrid ? m.bt_run_grid() : m.start_backtest()}</button>
+            <button class="btn btn-primary w-[50%]" disabled={disableMainBtn || submitting || savingFactors || !configText} onclick={clickBacktest}>{useGrid ? m.bt_run_grid() : m.start_backtest()}</button>
           </div>
         </div>
       </div>

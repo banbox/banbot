@@ -1218,5 +1218,18 @@
     "research_new_from_range": "New backtest for this range",
     "research_data_draft": "Draft populated from the selected K-line range. Review the strategy, wallet and costs before submitting.",
     "research_start": "Window start",
-    "research_end": "Window end"
+    "research_end": "Window end",
+    "factor_params_title": "Factor parameters",
+    "factor_params_strategy": "Select a factor strategy",
+    "factor_params_add": "Add strategy",
+    "factor_params_apply": "Apply to YAML",
+    "factor_params_applying": "Updating the YAML draft…",
+    "factor_params_loading": "Reading factor policies…",
+    "factor_params_empty": "No factor strategies in the YAML draft.",
+    "factor_params_data": "Required data",
+    "factor_params_no_override": "No override",
+    "factor_params_invalid": "Check the parameter types and allowed ranges.",
+    "factor_params_unavailable": "Factor parameters are unavailable. You can continue editing YAML.",
+    "factor_params_failed": "Could not load or update factor parameters. Check the YAML draft.",
+    "factor_params_stale": "The YAML changed before the factor update finished. Review the draft before applying again."
 }

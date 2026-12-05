@@ -1217,5 +1217,18 @@
     "research_new_from_range": "按此区间新建回测",
     "research_data_draft": "已按所选 K 线范围预填草稿。提交前请核对策略、钱包和成本。",
     "research_start": "选区起点",
-    "research_end": "选区终点"
+    "research_end": "选区终点",
+    "factor_params_title": "因子参数",
+    "factor_params_strategy": "选择因子策略",
+    "factor_params_add": "添加策略",
+    "factor_params_apply": "应用到 YAML",
+    "factor_params_applying": "正在更新 YAML 草稿…",
+    "factor_params_loading": "正在读取因子策略…",
+    "factor_params_empty": "YAML 草稿中暂无因子策略。",
+    "factor_params_data": "所需数据",
+    "factor_params_no_override": "不覆盖",
+    "factor_params_invalid": "请检查参数类型和允许范围。",
+    "factor_params_unavailable": "因子参数暂不可用，仍可直接编辑 YAML。",
+    "factor_params_failed": "无法读取或更新因子参数，请检查 YAML 草稿。",
+    "factor_params_stale": "因子更新完成前 YAML 已变更，请核对草稿后重新应用。"
 }
