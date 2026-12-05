@@ -9,6 +9,8 @@
   import * as m from '$lib/paraglide/messages.js';
   import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
   import { researchEvidence, researchTaskID, trialSearch, type ResearchDraftSource } from '$lib/backtest/research';
+  import RunProvenance from '$lib/backtest/RunProvenance.svelte';
+  import { trialWindows } from '$lib/backtest/provenance';
   import {
     cancelRun, getOptions, getStrategies, getTrialDetail, getTrials, listTasks, submitRun,
     type Metric, type Metrics, type Parameter, type Request, type Results, type Task, type Trial
@@ -63,6 +65,7 @@
   let yPage = $state(0);
 
   const groups = $derived([...new Set(result?.trials.map((trial) => trial.group))]);
+  const selectedWindows = $derived(selected && result ? trialWindows(selected, result.windows) : {});
   const windows = $derived([...new Set(result?.trials.map((trial) => trial.start_ms))].sort((a, b) => a - b));
   const windowTrials = $derived((result?.trials ?? []).filter((trial) =>
     !windowStart || trial.start_ms === Number(windowStart)
@@ -402,7 +405,8 @@
       {#if result}
         {#if result.windows.length}
           <section class="border-t border-base-300 pt-4">
-            <h2 class="mb-2 text-lg font-semibold">{m.opt_windows()}</h2>
+            <h2 class="text-lg font-semibold">{m.opt_windows()}</h2>
+            <p class="mb-2 text-sm">{m.u5_provenance_source()} <code>windows.jsonl</code></p>
             <div class="overflow-x-auto">
               <table class="table table-sm">
                 <thead><tr><th>{m.opt_training()}</th><th>{m.opt_testing()}</th><th>{m.opt_selected()}</th><th>{m.opt_test_orders()}</th><th>{m.opt_cumulative()}</th></tr></thead>
@@ -580,7 +584,8 @@
               <h2 class="text-lg font-semibold">{m.opt_trial_detail()} <span class="font-mono text-sm">{selected.id}</span></h2>
               <button class="btn btn-sm btn-ghost" onclick={() => selected = undefined}>{m.opt_close()}</button>
             </div>
-            <p class="text-sm">{selected.group} · {trialStatus(selected.status)} · {date(selected.start_ms)} – {date(selected.end_ms)}</p>
+            <p class="text-sm">{selected.group} · {trialStatus(selected.status)}</p>
+            <RunProvenance source={m.u5_provenance_trial_row()} {...selectedWindows} />
             <p class="break-words text-sm tabular-nums">{params(selected.params)}</p>
             {#if activeID}
               <a class="btn btn-sm btn-outline" href={localizeHref(`/backtest/new?${trialSearch(activeID, selected.id)}`)}>{m.research_trial_new()}</a>
@@ -590,7 +595,7 @@
             {#if detailError}<p role="alert" class="text-sm text-error">{detailError}</p>{/if}
             {#if detail}
               <details>
-                <summary class="cursor-pointer text-sm">{m.opt_details()}</summary>
+                <summary class="cursor-pointer text-sm">{m.opt_details()} · {m.u5_provenance_trial_detail()}</summary>
                 <pre class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(detail, null, 2)}</pre>
               </details>
             {:else if !detailError && selected.status !== 'failed'}<p class="text-sm opacity-75">{m.opt_loading()}</p>{/if}

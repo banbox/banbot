@@ -48,6 +48,7 @@ type DevServer struct {
 	cacheOrders     []*ormo.InOutOrder
 	cachePath       string
 	dataTools       DataToolsManager
+	factorResearch  factorResearchService
 
 	wsMu    sync.RWMutex
 	stopped atomic.Bool

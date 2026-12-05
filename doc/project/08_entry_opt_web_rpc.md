@@ -108,6 +108,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 开发端的 `/api/dev/setup/{config,yaml,test}` 沿用开发 Web 鉴权并拒绝跨来源请求。表单原子更新 `config.local.yml` 中指定节点，原样保留未编辑节点的数据。摘要覆盖读取的配置层，启动参数指定的上层文件仍有优先权。高级 YAML 只接受 `base` 和 `local` 两个文件标识，按原位置恢复掩码对应的凭据。预览省略注释，含锚点、别名或合并键的文档由主机侧编辑。连接测试使用有限时的 PGWire 探测或 banexg 公共行情读取，数据库自动创建、账户认证与交易均不属于探测。
 - 构建：`build_envs`、`build`
 - 优化（`dev/optimize.go`）：`GET opt_options`、`GET opt_tasks`、`GET opt_trials?id=`、`GET opt_trial_detail?id=&trial=`、`POST run_optimize`、`POST cancel_optimize`。表单留空时采用当前运行配置，填写 YAML 时使用完整运行配置。无效配置返回简短的字段诊断。
+- 因子工作台（`dev/factor_workbench_*.go`）使用开发端 Basic Auth。`POST factor_draft` 对提交的单文档 YAML 读取并回写所选因子策略的 definition、expressions、组合构造器、模式和名义额字段。返回草稿，保留未编辑的 YAML 节点。`POST factor_validate` 以 CLI 同款表达式编译器返回诊断或计划哈希、版本、输入、输出及状态预算。
+- `GET factor_research` 查询启用状态，`POST factor_research` 启动固定参数的历史 `research` 子进程，`GET factor_research/id` 查询任务，`GET factor_research/artifact` 按类别分页读取原有 CLI 产物。`--factor-research` 默认为关，开启时要求开发端 Basic Auth 密码。浏览器提交要求同源，任务使用隔离的默认研究账户。执行快照接收归档目录内的相对路径及有限的研究配置，不接收账户凭据或账户存储设置。
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
@@ -296,6 +298,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 优化结果表和热力图可进入已保存的试验报告。新试验记录当次策略与根品种的配置快照，供编辑器叠加到优化任务配置并设置训练时间窗。旧试验用已登记的组、参数和优化配置重建草稿。试验报告展示已有绩效与可用资产点，逐笔订单由新提交的独立回测产生。
 
 回测详情可打开 `/optimize?from_backtest=<任务 ID>`。`GET /api/dev/bt_optimize_draft?task_id=` 从已完成回测的配置快照预填脱敏 YAML 和绝对时间窗，并返回来源任务 ID、可用的策略修订、数据源和输入摘要。显式提交 `POST /api/dev/run_optimize` 时，使用 `source_task_id` 和编辑后的单份内联配置。服务端仅在原 YAML 位置还原保留的凭据占位符，再按普通优化流程验证并排队。试验和 K 线区段沿用 `opt_trial_draft` 与 `bt_data_draft`，同时返回试验 ID 或区段标识及时间窗。任务来源可经 `/tasks?id=` 返回任务中心。模拟盘预览链接携带来源 ID 和 `intent=paper-preview`，当前进入静态部署说明页。链接只携带来源标识。
+试验视图显示 `*.trials.jsonl` 记录的训练区间、参数和试验指标来源。仅有一条训练起止完全匹配的 `windows.jsonl` 记录时，显示该滚动窗口的测试区间与跳过状态。测试区间归属于窗口，测试参数及累计指标在窗口表中展示。试验详情注明其独立结果文件来源。普通回测详情标记实际读取的 `run.json` 或 `detail.json`，独立回放的时间范围在运行输入中展示，缺失的训练或测试区间显示为未记录。
 
 普通时序回测配置 `bt_record_signals: true` 后，通过 32 KiB 缓冲将记录写入报告目录内的临时文件，完成报告后原子发布为 `signals.jsonl`。默认关闭。优化、只备数据、因子回测以及取消或失败的运行不发布该文件。写入失败仅记录告警。
 
