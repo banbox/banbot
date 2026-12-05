@@ -294,6 +294,12 @@ func (a *liveApprovals) view(r approvalRecord) map[string]any {
 	}
 	if r.Result != nil {
 		view["result"] = r.Result
+		if status == "succeeded" && r.Action == "resume_entries" {
+			view["result"] = struct {
+				*approvalResult
+				EntryUntilMS int64 `json:"entry_until_ms"`
+			}{r.Result, r.Result.EntryUntilMS}
+		}
 	}
 	if r.Reconciliation != nil {
 		view["reconciliation"] = r.Reconciliation

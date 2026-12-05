@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,37 @@ func TestPublicCommandRequiresExplicitFactory(t *testing.T) {
 	command.SetArgs(nil)
 	if err := command.Execute(); err == nil || !strings.Contains(err.Error(), "typed dev server factory is required") {
 		t.Fatalf("NewCommand without factory error = %v", err)
+	}
+}
+
+func TestDevSetupModeMatchesWebSocketRegistration(t *testing.T) {
+	for _, setupOnly := range []bool{true, false} {
+		app := newDevHTTPApp("")
+		server := newTestDevServer(t.TempDir())
+		server.setupOnly = setupOnly
+		server.RegAPI(app.Group("/api/dev"))
+		req := httptest.NewRequest(http.MethodGet, "http://localhost/api/dev/setup/mode", nil)
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mode struct {
+			SetupOnly *bool `json:"setup_only"`
+		}
+		err = json.NewDecoder(res.Body).Decode(&mode)
+		res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK || mode.SetupOnly == nil || *mode.SetupOnly != setupOnly {
+			t.Fatalf("setup-only=%v: status=%d mode=%+v error=%v", setupOnly, res.StatusCode, mode, err)
+		}
+		hasWebSocket := false
+		for _, route := range app.GetRoutes() {
+			if route.Method == http.MethodGet && route.Path == "/api/dev/ws" {
+				hasWebSocket = true
+			}
+		}
+		if hasWebSocket == setupOnly {
+			t.Fatalf("setup-only=%v: WebSocket registration=%v", setupOnly, hasWebSocket)
+		}
 	}
 }
 

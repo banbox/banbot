@@ -8,12 +8,11 @@
   import {site} from '$lib/stores/site';
   import {dev} from '$app/env';
   import {initWsConn} from '$lib/dev/websocket';
-  import {browser} from '$app/env';
   import {alerts} from '$lib/stores/alerts';
   import { getApi } from '$lib/netio';
   import {getLocale, localizeHref} from "$lib/paraglide/runtime";
   import {clickCompile} from "$lib/dev/common";
-  import { setContext, untrack } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
   import Palette from '../../lib/palette/Palette.svelte';
   import { agentContext, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
@@ -71,9 +70,13 @@
     return s;
   });
   
-  if(browser){
-    initWsConn();
-  }
+  onMount(() => {
+    let active = true;
+    void getApi('/dev/setup/mode').then(response => {
+      if (active && response.code === 200 && response.setup_only === false) initWsConn();
+    });
+    return () => { active = false; };
+  });
   
   let showLogs = $state(false);
   let logs = $state('');

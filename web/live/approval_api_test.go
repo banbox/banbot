@@ -382,11 +382,17 @@ func TestLiveApprovalTradingSwitch(t *testing.T) {
 			if status != http.StatusOK && status != http.StatusAccepted {
 				t.Fatalf("approve returned %d: %s", status, body)
 			}
-			if record := waitLiveApproval(t, app, id); record["status"] != "succeeded" {
+			record := waitLiveApproval(t, app, id)
+			if record["status"] != "succeeded" {
 				t.Fatalf("unexpected completed switch approval: %+v", record)
 			}
-			if until := h.remote.EntryPauseUntil("acc"); tc.enabled && until != 0 || !tc.enabled && until <= h.nowMS() {
+			until := h.remote.EntryPauseUntil("acc")
+			if tc.enabled && until != 0 || !tc.enabled && until <= h.nowMS() {
 				t.Fatalf("enabled=%t produced entry pause %d", tc.enabled, until)
+			}
+			result, _ := record["result"].(map[string]any)
+			if got, ok := result["entry_until_ms"].(float64); !ok || got != float64(until) {
+				t.Fatalf("entry_until_ms = %v, want %d", result["entry_until_ms"], until)
 			}
 		})
 	}

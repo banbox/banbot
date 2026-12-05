@@ -54,7 +54,16 @@
 
   const hubStatuses: Record<string, () => string> = {
     hub_pending: m.approvals_dispatching, hub_acknowledged: m.approvals_hub_acknowledged,
-    hub_rejected: m.approvals_rejected, not_executed: m.approvals_reconciliation_not_executed
+    hub_rejected: m.approvals_rejected, not_executed: m.approvals_reconciliation_not_executed,
+    submitted: m.approvals_submitted, skipped: m.approvals_target_skipped,
+    stale: m.approvals_stale, unknown: m.approvals_unknown
+  };
+
+  const reasons: Record<string, () => string> = {
+    approval_expired: m.approvals_expired, authorization_changed: m.approvals_authorization_changed,
+    dispatch_interrupted: m.approvals_dispatch_interrupted, execution_unconfirmed: m.approvals_execution_unconfirmed,
+    preview_changed: m.approvals_preview_changed, remote_command_limit: m.approvals_remote_command_limit,
+    targets_unconfirmed: m.approvals_targets_unconfirmed
   };
 
   const reconciliationConclusions = {
@@ -76,6 +85,10 @@
 
   function time(ms: number) {
     return fmtDateStrTZ(ms, undefined, $displayTimezone);
+  }
+
+  function entryPauseTime(ms: number) {
+    return ms === 0 ? m.approvals_entries_active() : time(ms);
   }
 
   async function loadDetail(id: string) {
@@ -173,7 +186,7 @@
 {#snippet statusBadge(status: Approval['status'])}
   <span class="badge badge-sm {status === 'pending' || status === 'unknown' || status === 'partial' ? 'badge-warning'
     : status === 'succeeded' ? 'badge-success' : status === 'failed' || status === 'rejected' ? 'badge-error'
-    : 'badge-ghost'}">{statuses[status]?.() ?? status}</span>
+    : 'badge-ghost'}">{statuses[status]?.() ?? m.approvals_unknown()}</span>
 {/snippet}
 
 <section class="min-w-0 p-3 sm:p-4">
@@ -249,7 +262,7 @@
               {@render field(m.approvals_approved_at(), item.approved_at_ms ? time(item.approved_at_ms) : undefined)}
               {@render field(m.approvals_dispatched_at(), item.dispatched_at_ms ? time(item.dispatched_at_ms) : undefined)}
               {@render field(m.approvals_completed_at(), item.completed_at_ms ? time(item.completed_at_ms) : undefined)}
-              {@render field(m.approvals_reason(), item.reason)}
+              {@render field(m.approvals_reason(), item.reason && (reasons[item.reason]?.() ?? m.approvals_unknown()))}
             </dl>
             <div class="my-4 border-y border-base-300 py-3 text-sm">
               <h3 class="font-semibold">{m.approvals_preview()}</h3>
@@ -273,7 +286,10 @@
                       {@render field(m.strategy(), target.strategy)}
                       {@render field(m.timeframe(), target.timeframe)}
                       {@render field(m.approvals_notional(), target.notional === undefined ? undefined : `${target.notional} ${target.currency ?? ''}`)}
-                      {@render field(m.status(), target.state)}
+                      {#if (item.action === 'pause_entries' || item.action === 'resume_entries') &&
+                        target.state && /^\d+$/.test(target.state)}
+                        {@render field(m.approvals_entry_until(), entryPauseTime(Number(target.state)))}
+                      {/if}
                     </dl>
                   </li>
                 {:else}
@@ -294,7 +310,8 @@
                     {@render field(m.approvals_close_count(), item.result.close_count)}
                     {@render field(m.approvals_failed_count(), item.result.failed_count)}
                     {@render field(m.approvals_entry_until(), item.result.entry_until_ms === undefined
-                      ? undefined : item.result.entry_until_ms === 0 ? m.approvals_no() : time(item.result.entry_until_ms))}
+                      ? (item.action === 'resume_entries' && item.status === 'succeeded' ? entryPauseTime(0) : undefined)
+                      : entryPauseTime(item.result.entry_until_ms))}
                   </dl>
                   {#if item.result.targets?.length}
                     <h4 class="mt-3 mb-1 text-xs text-base-content/70">{m.approvals_targets()}</h4>
@@ -305,7 +322,7 @@
                             {@render field(m.order_id(), target.order_id)}
                             {@render field(m.pair(), target.pair)}
                             {@render field(m.strategy(), target.strategy)}
-                            {@render field(m.status(), hubStatuses[target.status]?.() ?? target.status)}
+                            {@render field(m.status(), hubStatuses[target.status]?.() ?? m.approvals_unknown())}
                           </dl>
                         </li>
                       {/each}
@@ -320,7 +337,7 @@
                         <dl class="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
                           {@render field(m.approvals_command_id(), evidence.command_id)}
                           {@render field(m.order_id(), evidence.order_id)}
-                          {@render field(m.status(), hubStatuses[evidence.status]?.() ?? evidence.status)}
+                          {@render field(m.status(), hubStatuses[evidence.status]?.() ?? m.approvals_unknown())}
                         </dl>
                       </li>
                     {/each}
