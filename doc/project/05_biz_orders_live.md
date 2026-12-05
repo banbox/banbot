@@ -144,6 +144,7 @@
 
 ### 5. 回测/模拟撮合（LocalOrderMgr）
 
+- 子周期观察进度以品种和周期为结构化键，保存该流已观察到的最晚收盘时间。
 - `odmgr_local.go:UpdateByDataSeries` → `fillPendingOrdersAll`（回调中新开单，最多 30 轮）→ `fillPendingOrdersPass`（经 `OrderMgr.effectiveMatchTimeFrame` 解析 `refine_tf` 子周期撮合，若合成单测未推送子周期 bar 则自动回退主周期且不重复撮合；经 `execution.OHLCProfile.MatchPending` 撮合，同一根 bar 内多笔非 OCO 待成交挂单按 `(fill.TimeMS, fill.Rate, origIdx)` 时间先后顺序成交，bar 内由 `OnOrderChange` 新建的挂单经 `OHLCProfile.matchMidBarPending` 仅在创建时刻加 `bt_net_cost` 之后的剩余 bar 路径上按严格因果序匹配；待成交子单在 `evt.EndMS <= CreateAt`（如收盘时刻创建、而 refine bar 恰在该时刻结束）时跳过该 bar，下一根 bar 才撮合；`OrderMgr.UpdateByDataSeries` 在入场未成交（`Status < InOutStatusPartEnter`）时不推进跟踪止损；支持 `Stop-Limit` 先按触发价激活再按限价成交或转为挂单；对同一 `(Account, Symbol, Strategy, OCOGroup)` 的待入场挂单组由 `matchOCOPendingGroup` 按 bar 内 OHLC 路径触发先后选出最早成交腿并由 `cancelOCOSiblings` 立即撤销其余未成交兄弟单）→ `fillPendingEnter`（`wallets.EnterOd`/`ConfirmOdEnter`、`od.ResolveTakeProfits`）或 `fillPendingExit`（`wallets.ExitOd`/`ConfirmOdExit`、`finishOrder`）。
 - 待成交入场单与出场单的候选成交价为 NaN 或 ±Inf 时，`LocalOrderMgr` 在更新订单或钱包、调用价格精度或计算费用之前返回错误。错误包含标的、候选成交价、成交时间，以及有 bar 时的时间、OHLC 和成交进度。非 OCO 的已匹配挂单在按序执行且通过价格校验后清除入场触发价。OCO 组在排序或更新组内订单前校验所有已匹配候选的成交价。
 - 止损止盈与阶梯止盈：`tryFillTriggers` → `MatchProtection`；若配置多级 `TakeProfits`（`ormo.TPLadderState`），按入场成交均价解析 `Val/Rate` 并按盈利方向由近及远逐级触发，部分平仓经 `CutOrder` 切分退出并在 `MoveSLToBreakeven` 为真时调用 `InOutOrder.TightenSLToBreakeven` 将剩余仓位止损收紧至不差于入场均价，随后在同一 bar 剩余价格路径上继续评估后续止盈级或保本止损。`tryFillTriggers` 接收完整撮合 bar 与起始进度 `afterRate`，非 legacy 路径在内部裁剪剩余段，并把剩余段内的成交进度换算回整根 bar；保护单成交时间不早于订单入场成交时间。

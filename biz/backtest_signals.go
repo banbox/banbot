@@ -50,7 +50,7 @@ func OpenBacktestSignalLog(dir string) (*BacktestSignalLog, error) {
 	if err != nil {
 		return nil, err
 	}
-	buffer := bufio.NewWriterSize(file, 256<<10)
+	buffer := bufio.NewWriterSize(file, 32<<10)
 	log := &BacktestSignalLog{file: file, buffer: buffer}
 	header := `{"version":` + strconv.Itoa(BacktestSignalsVersion) + "}\n"
 	if _, err := buffer.WriteString(header); err != nil {

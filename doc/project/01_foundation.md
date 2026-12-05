@@ -65,7 +65,7 @@
 | `com/cron.go` | `Scheduler` 接口与 `NewScheduler*`（隔离 cron 实例）；`Cron()` 为旧单例 |
 | `com/common.go` | 旧版 `PairCopied` 门面，`SetPairMs` 同时写 `core.LastBarMs` 全局 |
 | `utils/banio.go` | BanIO：`BanConn`、`ServerIO`、`ClientIO`，消息编解码、压缩、可选 AES、重连、心跳（详见 banio.md） |
-| `utils/misc.go` | `SplitSolid`、泛型集合工具、`ParallelRun`（按序返回最小出错索引）、AES-GCM 加解密、语言检测、CPU profile（fgprof）、cron 对齐 |
+| `utils/misc.go` | `SplitSolid`、泛型集合工具（有序 `MapKeys` 一次构建并排序键切片）、`ParallelRun`（按序返回最小出错索引）、AES-GCM 加解密、语言检测、CPU profile（fgprof）、cron 对齐 |
 | `utils/email.go` | 邮件队列 worker、`MailSender`（SMTP、附件、multipart） |
 | `utils/yaml_merge.go` | `MergeYamlStr`：基于文本规则合并多份 YAML（保留键顺序、深合并） |
 | `utils/file_util.go` | 目录复制/移动/删除、CSV 读写（可压缩）、通过 Excelize v2 读取 XLSX、K 线转字符串、文件尾部读取、gob 编解码 |

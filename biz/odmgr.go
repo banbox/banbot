@@ -71,6 +71,10 @@ type runtimeOrderConfig struct {
 
 type fundingRatePoint = execution.FundingPoint
 
+type observedSeriesKey struct {
+	symbol, timeframe string
+}
+
 type OrderMgr struct {
 	callBack        func(order *ormo.InOutOrder, isEnter bool)
 	afterEnter      FuncHandleIOrder
@@ -90,7 +94,7 @@ type OrderMgr struct {
 	simulOpen       int // Simultaneously open number in the current bar
 	simulOpenSt     map[string]int
 	seenSeriesMu    sync.RWMutex
-	seenSeriesEndMS map[string]int64
+	seenSeriesEndMS map[observedSeriesKey]int64
 	signalLog       *BacktestSignalLog
 
 	fundingMu       sync.Mutex
@@ -934,10 +938,10 @@ func (o *OrderMgr) recordSeriesObserved(symbol, tf string, endMS int64) {
 	if o == nil || symbol == "" || tf == "" || endMS <= 0 {
 		return
 	}
-	key := symbol + "\x00" + tf
+	key := observedSeriesKey{symbol, tf}
 	o.seenSeriesMu.Lock()
 	if o.seenSeriesEndMS == nil {
-		o.seenSeriesEndMS = make(map[string]int64)
+		o.seenSeriesEndMS = make(map[observedSeriesKey]int64)
 	}
 	if endMS > o.seenSeriesEndMS[key] {
 		o.seenSeriesEndMS[key] = endMS
@@ -949,7 +953,7 @@ func (o *OrderMgr) lastObservedSeriesEndMS(symbol, tf string) int64 {
 	if o == nil || symbol == "" || tf == "" {
 		return 0
 	}
-	key := symbol + "\x00" + tf
+	key := observedSeriesKey{symbol, tf}
 	o.seenSeriesMu.RLock()
 	endMS := o.seenSeriesEndMS[key]
 	o.seenSeriesMu.RUnlock()

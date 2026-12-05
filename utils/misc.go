@@ -88,11 +88,12 @@ func KeysOfMap[M ~map[K]V, K comparable, V any](m M) []K {
 }
 
 func MapKeys[M ~map[K]V, K cmp.Ordered, V any](m M, sorted bool) iter.Seq[K] {
-	keys := maps.Keys(m)
 	if sorted {
-		return slices.Values(slices.Sorted(keys))
+		keys := KeysOfMap(m)
+		slices.Sort(keys)
+		return slices.Values(keys)
 	}
-	return keys
+	return maps.Keys(m)
 }
 
 func ValsOfMap[M ~map[K]V, K comparable, V any](m M) []V {
