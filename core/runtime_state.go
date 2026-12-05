@@ -477,6 +477,21 @@ func (s *State) SetNoEnterUntil(account string, untilMS int64) {
 		return
 	}
 	s.flagsMu.Lock()
+	s.setNoEnterUntilLocked(account, untilMS)
+	s.flagsMu.Unlock()
+}
+
+// UpdateNoEnterUntil checks and updates the account switch under one lock.
+// The callback must not call back into the runtime flags.
+func (s *State) UpdateNoEnterUntil(account string, update func(current int64) (int64, bool)) {
+	s.flagsMu.Lock()
+	defer s.flagsMu.Unlock()
+	if untilMS, ok := update(s.noEnterUntil[account]); ok {
+		s.setNoEnterUntilLocked(account, untilMS)
+	}
+}
+
+func (s *State) setNoEnterUntilLocked(account string, untilMS int64) {
 	if s.noEnterUntil == nil {
 		s.noEnterUntil = make(map[string]int64)
 	}
@@ -485,7 +500,6 @@ func (s *State) SetNoEnterUntil(account string, untilMS int64) {
 	} else {
 		s.noEnterUntil[account] = untilMS
 	}
-	s.flagsMu.Unlock()
 }
 
 // StrategyTimeFrame returns the timeframe assigned to a strategy/pair in this

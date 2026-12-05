@@ -28,23 +28,30 @@ type RemoteApprovalEvidence struct {
 }
 
 type remoteMCPApproval struct {
-	id         string
-	closeIDs   []int64
-	check      func() *errs.Error
-	checkClose func(*ormo.InOutOrder) bool
-	targets    []RemoteCloseOutcome
+	id       string
+	closeIDs []int64
+	check    func() *errs.Error
+	boundary func(RemoteMCPDispatchState) *errs.Error
+	targets  []RemoteCloseOutcome
+}
+
+// RemoteMCPDispatchState describes the target at the approval write boundary.
+type RemoteMCPDispatchState struct {
+	Order        *ormo.InOutOrder
+	Job          *RemoteJobControl
+	EntryUntilMS int64
 }
 
 // DispatchApprovedMCP is the control-plane entry point after the approval
 // service durably claims the operation. The caller retains the durable receipt.
-func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string, closeIDs []int64, check func() *errs.Error, checkClose func(*ormo.InOutOrder) bool) (*RemoteMCPResult, *errs.Error) {
+func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string, closeIDs []int64, check func() *errs.Error, boundary func(RemoteMCPDispatchState) *errs.Error) (*RemoteMCPResult, *errs.Error) {
 	if s.deps == nil || s.deps.Core == nil || s.deps.Core.RunEnv != core.RunEnvDryRun || s.deps.Core.EnvReal ||
-		cmd.Source != RemoteSourceMCP || cmd.Principal == "" || cmd.Idempotency == "" || id == "" || check == nil {
+		cmd.Source != RemoteSourceMCP || cmd.Principal == "" || cmd.Idempotency == "" || id == "" || check == nil || boundary == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "dry-run server approval required")
 	}
 	switch cmd.Action {
 	case RemoteActionCloseOrder:
-		if s.deps.Orders == nil || len(closeIDs) == 0 || checkClose == nil || !cmd.All && (len(closeIDs) != 1 || closeIDs[0] != cmd.OrderID) {
+		if s.deps.Orders == nil || len(closeIDs) == 0 || !cmd.All && (len(closeIDs) != 1 || closeIDs[0] != cmd.OrderID) {
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "approved close targets required")
 		}
 	case RemoteActionForceEnter, RemoteActionSetJobParams, RemoteActionSetJobEnabled, RemoteActionSetEntryPause:
@@ -52,12 +59,22 @@ func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string,
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "unsupported approval action")
 	}
 	cmd.Confirmed = true
-	cmd.approval = &remoteMCPApproval{id: id, closeIDs: closeIDs, check: check, checkClose: checkClose}
+	cmd.approval = &remoteMCPApproval{id: id, closeIDs: closeIDs, check: check, boundary: boundary}
 	result, err := s.run(cmd, cmd.Action == RemoteActionCloseOrder)
 	if result == nil {
 		return nil, err
 	}
 	return &RemoteMCPResult{RemoteCommandResult: *result, Targets: cmd.approval.targets}, err
+}
+
+func (s *RemoteCommandService) checkMCPBoundary(cmd RemoteCommand, state RemoteMCPDispatchState) *errs.Error {
+	if s.deps.Core.RunEnv != core.RunEnvDryRun || s.deps.Core.EnvReal {
+		return errs.NewMsg(errs.CodeParamInvalid, "dry-run server approval required")
+	}
+	if err := s.checkAccount(cmd.Account); err != nil {
+		return err
+	}
+	return cmd.approval.boundary(state)
 }
 
 func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -72,15 +89,46 @@ func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCo
 		target := RemoteCloseOutcome{OrderID: id, Status: "stale"}
 		lock.Lock()
 		order := orders[id]
-		eligible := order != nil && order.IOrder != nil && cmd.approval.checkClose(order)
-		if eligible {
+		req := approvedCloseRequest(cmd, id, order)
+		var localExit *OrderMgr
+		if req != nil {
 			target.Pair, target.Strategy = order.Symbol, order.Strategy
+			switch mgr := manager.(type) {
+			case *LocalOrderMgr:
+				localExit = &mgr.OrderMgr
+			case *HubOrderMgr, *SharedOrderMgr:
+				// Execution-backed managers submit against this identity.
+				view, identity := *order, *order.IOrder
+				view.IOrder = &identity
+				order = &view
+			}
+		}
+		boundaryState := RemoteMCPDispatchState{}
+		if req != nil {
+			boundaryState.Order = order
+		}
+		if s.checkMCPBoundary(cmd, boundaryState) != nil {
+			req = nil
+		}
+		if req != nil && localExit != nil {
+			// The local manager's ordinary full exit does not read ExitReq.Amount.
+			// Freeze the approved amount before releasing the open-order lock.
+			if order.ExitTag != "" || order.Exit != nil {
+				target.Status, req = "skipped", nil
+			} else {
+				localExit.setExit(order, 0, req.Tag, localExit.orderType(), 0)
+				order.Exit.Amount = req.Amount
+			}
 		}
 		lock.Unlock()
-		if eligible {
-			req := &strat.ExitReq{Tag: core.ExitTagUserExit, Force: true, OrderID: id, StratName: target.Strategy,
-				CommandID: fmt.Sprintf("approval/%s/%d", cmd.approval.id, id)}
-			closed, exitErr := manager.ExitOrder(order, req)
+		if req != nil {
+			var closed *ormo.InOutOrder
+			var exitErr *errs.Error
+			if localExit != nil {
+				closed, exitErr = localExit.postOrderExit(order)
+			} else {
+				closed, exitErr = manager.ExitOrder(order, req)
+			}
 			switch {
 			case exitErr != nil:
 				target.Status = "unknown"
@@ -103,23 +151,79 @@ func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCo
 	return result, nil
 }
 
+func approvedCloseRequest(cmd RemoteCommand, id int64, order *ormo.InOutOrder) *strat.ExitReq {
+	if order == nil || order.IOrder == nil || order.ID != id || order.Enter == nil || order.Status >= ormo.InOutStatusFullExit {
+		return nil
+	}
+	quantity := order.Enter.Filled
+	if order.Exit != nil {
+		quantity -= order.Exit.Filled
+	}
+	if !remoteFinite(quantity) || quantity < 0 {
+		return nil
+	}
+	direction := core.OdDirtLong
+	if order.Short {
+		direction = core.OdDirtShort
+	}
+	return &strat.ExitReq{Tag: core.ExitTagUserExit, Force: true, OrderID: id, StratName: order.Strategy,
+		Dirt: direction, Amount: quantity, FilledOnly: quantity > 0, UnFillOnly: quantity == 0,
+		CommandID: fmt.Sprintf("approval/%s/%d", cmd.approval.id, id)}
+}
+
 // MCPApprovalJobState reads the precise job referenced by a preview.
 func (s *RemoteCommandService) MCPApprovalJobState(account string, id RemoteJobID) (RemoteJobControl, bool) {
 	if s.deps == nil || s.deps.Strategies == nil {
 		return RemoteJobControl{}, false
 	}
 	job := s.remoteJob(account, id)
-	if job == nil || job.Env == nil || job.IsWarmUpState() || job.PairRemovalPending() {
+	if job == nil {
 		return RemoteJobControl{}, false
 	}
 	state := s.jobControlState(account, id, job)
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	return s.mcpApprovalJobStateLocked(account, id, state)
+}
+
+func (s *RemoteCommandService) mcpApprovalJobStateLocked(account string, id RemoteJobID, state *remoteJobState) (RemoteJobControl, bool) {
+	job := state.job
+	if job.Env == nil || job.IsWarmUpState() || job.PairRemovalPending() || s.remoteJob(account, id) != job {
+		return RemoteJobControl{}, false
+	}
 	snap := job.ExecutionSnapshot()
 	enabled := !state.paused && (snap.MaxOpenLong >= 0 || snap.MaxOpenShort >= 0)
 	params := remoteJobParams(job, state.params)
 	return RemoteJobControl{RemoteJobID: id, Enabled: enabled, CanToggle: enabled || state.paused,
 		CanEdit: job.Strat.OnPostApi != nil && len(params) > 0, Params: params}, true
+}
+
+func (s *RemoteCommandService) checkMCPJobBoundary(cmd RemoteCommand, state *remoteJobState, until int64) *errs.Error {
+	snapshot, ok := s.mcpApprovalJobStateLocked(cmd.Account, cmd.Job, state)
+	var job *RemoteJobControl
+	if ok {
+		job = &snapshot
+	}
+	return s.checkMCPBoundary(cmd, RemoteMCPDispatchState{Job: job, EntryUntilMS: until})
+}
+
+func (s *RemoteCommandService) runApprovedMCPEntryPause(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	if s.deps.Clock == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime clock is required")
+	}
+	var until int64
+	if !cmd.Enable {
+		until = s.clockMS() + int64(cmd.DisableHours)*3600*1000
+	}
+	var err *errs.Error
+	s.deps.Core.UpdateNoEnterUntil(cmd.Account, func(current int64) (int64, bool) {
+		err = s.checkMCPBoundary(cmd, RemoteMCPDispatchState{EntryUntilMS: current})
+		return until, err == nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &RemoteCommandResult{UntilMS: until}, nil
 }
 
 // MCPApprovalEvidence reads one command from the account's local Hub journal.

@@ -4,14 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
@@ -210,25 +212,62 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord) {
 		}
 	}
 	reason := ""
-	check := func() *errs.Error {
-		rule := h.approvalRule(record)
+	var denied *errs.Error
+	authorize := func(rule *config.LiveMCPApprovalRule) *errs.Error {
+		if denied != nil {
+			return denied
+		}
 		switch {
 		case time.Now().UnixMilli() >= record.ExpiresAtMS:
 			reason = "approval_expired"
-		case a.blocked() || rule == nil:
+		case !h.approvalDryRun() || a.blocked() || rule == nil:
 			reason = "authorization_changed"
-		case !h.currentApprovalWithin(record, rule):
-			reason = "preview_changed"
 		default:
 			return nil
 		}
-		return errs.NewMsg(errs.CodeParamInvalid, "%s", reason)
+		denied = errs.NewMsg(errs.CodeParamInvalid, "%s", reason)
+		return denied
 	}
-	checkClose := func(order *ormo.InOutOrder) bool {
-		current, ok := h.approvalCloseTarget(order)
-		return ok && approvalTargetWithin(approvedTargets[order.ID], current)
+	stale := func() *errs.Error {
+		if reason == "" {
+			reason = "preview_changed"
+		}
+		return errs.NewMsg(errs.CodeParamInvalid, "preview_changed")
 	}
-	result, err := h.remote.DispatchApprovedMCP(record.command(), record.ID, closeIDs, check, checkClose)
+	check := func() *errs.Error {
+		rule := h.approvalRule(record)
+		if err := authorize(rule); err != nil {
+			return err
+		}
+		if !h.currentApprovalWithin(record, rule) {
+			return stale()
+		}
+		return nil
+	}
+	cmd := record.command()
+	boundary := func(state biz.RemoteMCPDispatchState) *errs.Error {
+		var approved, current approvalTarget
+		var ok bool
+		switch {
+		case cmd.Action == biz.RemoteActionCloseOrder && state.Order != nil:
+			approved = approvedTargets[state.Order.ID]
+			current, ok = h.approvalCloseTarget(state.Order)
+		case cmd.Action == biz.RemoteActionSetEntryPause && len(record.Preview.Targets) == 1:
+			approved = record.Preview.Targets[0]
+			current, ok = approvalTarget{State: fmt.Sprintf("%d", state.EntryUntilMS)}, true
+		case state.Job != nil && len(record.Preview.Targets) == 1:
+			approved = record.Preview.Targets[0]
+			current, ok = approvalJobTarget(cmd, *state.Job, state.EntryUntilMS)
+		}
+		if err := authorize(h.approvalRule(record)); err != nil {
+			return err
+		}
+		if !ok || !approvalTargetWithin(approved, current) {
+			return stale()
+		}
+		return nil
+	}
+	result, err := h.remote.DispatchApprovedMCP(cmd, record.ID, closeIDs, check, boundary)
 	record.Status = "succeeded"
 	if result != nil {
 		record.Result = &approvalResult{Submitted: result.Submitted, CloseCount: result.CloseNum,
@@ -241,14 +280,21 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord) {
 		}
 	}
 	switch {
+	case result != nil && result.FailNum > 0 && result.CloseNum > 0:
+		if reason == "" {
+			reason = "targets_unconfirmed"
+		}
+		record.Status, record.Reason = "partial", reason
+	case result != nil && slices.ContainsFunc(result.Targets, func(target biz.RemoteCloseOutcome) bool {
+		return target.Status == "unknown"
+	}):
+		record.Status, record.Reason = "unknown", "execution_unconfirmed"
 	case reason == "preview_changed":
 		record.Status, record.Reason = "stale", reason
 	case reason == "approval_expired":
 		record.Status, record.Reason = "expired", reason
 	case reason != "":
 		record.Status, record.Reason = "failed", reason
-	case result != nil && result.FailNum > 0 && result.CloseNum > 0:
-		record.Status, record.Reason = "partial", "targets_unconfirmed"
 	case err != nil && err.Code == core.ErrOutOfResource && result == nil:
 		record.Status, record.Reason = "failed", "remote_command_limit"
 	case err != nil:

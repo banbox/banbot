@@ -51,24 +51,37 @@ func (h *apiHandlers) readApprovalPreview(r approvalRecord) (approvalPreview, *m
 			cmd.Action == biz.RemoteActionSetJobParams && !validJobApprovalParams(cmd.Params, job) {
 			return p, liveToolError("validation", "job", "strategy task or parameters unavailable")
 		}
-		value, err := json.Marshal(job)
-		if err != nil {
-			return p, liveToolError("validation", "job", "strategy task state unavailable")
-		}
-		t := approvalTarget{Pair: cmd.Job.Pair, Strategy: cmd.Job.Strategy, Timeframe: cmd.Job.TF,
-			State: fmt.Sprintf("%x", sha256.Sum256(value))}
+		until := int64(0)
 		if cmd.Action == biz.RemoteActionForceEnter {
-			until := h.remote.EntryPauseUntil(r.Account)
+			until = h.remote.EntryPauseUntil(r.Account)
 			if !job.Enabled || until > h.nowMS() || !positiveFinite(cmd.Entry.Cost) {
 				return p, liveToolError("validation", "job", "strategy task or account is paused")
 			}
-			t.State = fmt.Sprintf("%s/%d", t.State, until)
-			t.Currency, t.Notional = "legal", cmd.Entry.Cost
+		}
+		t, ok := approvalJobTarget(cmd, job, until)
+		if !ok {
+			return p, liveToolError("validation", "job", "strategy task state unavailable")
+		}
+		if t.Currency != "" {
 			p.Notional[t.Currency] = t.Notional
 		}
 		p.Targets = append(p.Targets, t)
 	}
 	return p, nil
+}
+
+func approvalJobTarget(cmd biz.RemoteCommand, job biz.RemoteJobControl, until int64) (approvalTarget, bool) {
+	value, err := json.Marshal(job)
+	if err != nil {
+		return approvalTarget{}, false
+	}
+	t := approvalTarget{Pair: cmd.Job.Pair, Strategy: cmd.Job.Strategy, Timeframe: cmd.Job.TF,
+		State: fmt.Sprintf("%x", sha256.Sum256(value))}
+	if cmd.Action == biz.RemoteActionForceEnter {
+		t.State = fmt.Sprintf("%s/%d", t.State, until)
+		t.Currency, t.Notional = "legal", cmd.Entry.Cost
+	}
+	return t, true
 }
 
 func validJobApprovalParams(params map[string]float64, job biz.RemoteJobControl) bool {

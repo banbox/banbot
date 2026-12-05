@@ -39,12 +39,12 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if job == nil || job.Env == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is not available")
 	}
-	unlock, err := s.lockRemoteJob(cmd.Account, cmd.Job, job)
+	state, err := s.lockRemoteJob(cmd.Account, cmd.Job, job)
 	if err != nil {
 		return nil, err
 	}
 	if job.IsWarmUpState() || job.PairRemovalPending() || s.EntryPauseUntil(cmd.Account) > s.clockMS() {
-		unlock()
+		state.mu.Unlock()
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task or account is paused or not ready for entry")
 	}
 	req := &strat.EnterReq{
@@ -62,7 +62,13 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 		req.CommandID = "approval/" + cmd.approval.id
 	}
 	err = func() *errs.Error {
-		defer unlock()
+		defer state.mu.Unlock()
+		if cmd.approval != nil {
+			until := s.EntryPauseUntil(cmd.Account)
+			if err := s.checkMCPJobBoundary(cmd, state, until); err != nil {
+				return err
+			}
+		}
 		return job.OpenOrder(req)
 	}()
 	if err != nil {
@@ -101,6 +107,9 @@ func (s *RemoteCommandService) runEntryPause(cmd RemoteCommand) (*RemoteCommandR
 	}
 	if cmd.Enable && cmd.DisableHours != 0 || !cmd.Enable && (cmd.DisableHours < 1 || cmd.DisableHours > 168) || cmd.UntilMS != 0 {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "resume entry or pause it for 1 to 168 hours")
+	}
+	if cmd.approval != nil {
+		return s.runApprovedMCPEntryPause(cmd)
 	}
 	return s.runTradingSwitch(cmd)
 }

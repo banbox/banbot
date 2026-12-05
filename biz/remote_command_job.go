@@ -92,14 +92,14 @@ func (s *RemoteCommandService) jobControlState(account string, id RemoteJobID, j
 	return state
 }
 
-func (s *RemoteCommandService) lockRemoteJob(account string, id RemoteJobID, job *strat.StratJob) (func(), *errs.Error) {
+func (s *RemoteCommandService) lockRemoteJob(account string, id RemoteJobID, job *strat.StratJob) (*remoteJobState, *errs.Error) {
 	state := s.jobControlState(account, id, job)
 	state.mu.Lock()
 	if state.paused || s.remoteJob(account, id) != job {
 		state.mu.Unlock()
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is paused or no longer active")
 	}
-	return state.mu.Unlock, nil
+	return state, nil
 }
 
 func remoteJobParams(job *strat.StratJob, overrides map[string]float64) []RemoteJobParam {
@@ -169,10 +169,17 @@ func (s *RemoteCommandService) runJobControl(cmd RemoteCommand) (*RemoteCommandR
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is no longer active")
 	}
 	if cmd.Action == RemoteActionSetJobParams {
-		if err := applyRemoteJobParams(cmd, state); err != nil {
+		if err := s.applyRemoteJobParams(cmd, state); err != nil {
 			return nil, err
 		}
-	} else if cmd.Enable && state.paused {
+		return &RemoteCommandResult{}, nil
+	}
+	if cmd.approval != nil {
+		if err := s.checkMCPJobBoundary(cmd, state, 0); err != nil {
+			return nil, err
+		}
+	}
+	if cmd.Enable && state.paused {
 		job.SetOpenLimits(state.long, state.short)
 		state.paused = false
 	} else if !cmd.Enable && !state.paused {
@@ -191,7 +198,7 @@ func (s *RemoteCommandService) runJobControl(cmd RemoteCommand) (*RemoteCommandR
 	return &RemoteCommandResult{}, nil
 }
 
-func applyRemoteJobParams(cmd RemoteCommand, state *remoteJobState) *errs.Error {
+func (s *RemoteCommandService) applyRemoteJobParams(cmd RemoteCommand, state *remoteJobState) *errs.Error {
 	job := state.job
 	callback := job.Strat.OnPostApi
 	if callback == nil {
@@ -214,6 +221,11 @@ func applyRemoteJobParams(cmd RemoteCommand, state *remoteJobState) *errs.Error 
 	payload := map[string]any{
 		"action": RemoteActionSetJobParams, "params": maps.Clone(cmd.Params),
 		"applied": false,
+	}
+	if cmd.approval != nil {
+		if err := s.checkMCPJobBoundary(cmd, state, 0); err != nil {
+			return err
+		}
 	}
 	if err := callback(&core.ApiClient{User: cmd.Actor}, payload, scope); err != nil {
 		return errs.NewMsg(errs.CodeParamInvalid, "strategy rejected live parameters: %v", err)

@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/gofiber/fiber/v2"
 )
@@ -580,5 +581,54 @@ func TestLiveApprovalPartialCloseReceipt(t *testing.T) {
 	if failed || json.Unmarshal([]byte(raw), &receipt) != nil || receipt.Data.Result.CloseCount != 1 ||
 		receipt.Data.Result.FailedCount != 1 || !slices.Equal(receipt.Data.Result.Targets, want) {
 		t.Fatalf("unexpected partial receipt by ID: %s", raw)
+	}
+}
+
+func TestLiveApprovalRechecksEachCloseSubmission(t *testing.T) {
+	for _, change := range []string{"block", "quantity", "state"} {
+		t.Run(change, func(t *testing.T) {
+			app, h := liveMCPTestApp(t, liveApprovalTestConfig())
+			var callbackErr error
+			var firstReq strat.ExitReq
+			manager := &liveMCPOrderManager{onExit: func(order *ormo.InOutOrder, req *strat.ExitReq) {
+				if order.ID != 1 {
+					return
+				}
+				firstReq = *req
+				if change == "block" {
+					callbackErr = os.WriteFile(h.approvals.blockFile, nil, 0600)
+					return
+				}
+				orders, lock := h.openOrders("acc")
+				lock.Lock()
+				if change == "quantity" {
+					orders[2].Enter.Filled++
+				} else {
+					orders[2].Short = !orders[2].Short
+				}
+				lock.Unlock()
+			}}
+			seedLiveApprovalOrders(h, manager, 1, 2)
+			session, ctx := liveMCPSession(t, app, "trader", "acc")
+			_, failed, raw := callLiveMCP(t, ctx, session, "close_all_orders", map[string]any{"idempotency_key": change})
+			if failed {
+				t.Fatal(raw)
+			}
+			id, _ := liveApprovalCreation(t, raw)
+			status, body := liveApprovalRequest(t, app, http.MethodPost, "/"+id+"/approve", "approver", "acc", liveApprovalPassword)
+			if status != http.StatusOK {
+				t.Fatalf("approve returned %d: %s", status, body)
+			}
+			record := waitLiveApproval(t, app, id)
+			wantReason := "preview_changed"
+			if change == "block" {
+				wantReason = "authorization_changed"
+			}
+			if exits := manager.exitIDs(); callbackErr != nil || !slices.Equal(exits, []int64{1}) ||
+				record["status"] != "partial" || record["reason"] != wantReason ||
+				firstReq.Amount != 4 || !firstReq.FilledOnly || firstReq.UnFillOnly {
+				t.Fatalf("receipt=%+v exits=%v request=%+v callback error=%v", record, exits, firstReq, callbackErr)
+			}
+		})
 	}
 }
