@@ -59,22 +59,34 @@ func (s *DevServer) dispatchOptimize() error {
 	if taskErr != nil {
 		return taskErr
 	}
+	lease, errLease := s.acquireTaskExecution(id)
+	if errors.Is(errLease, errTaskExecuting) {
+		return nil
+	}
+	if errLease != nil {
+		return errLease
+	}
 	result, claimErr := conn.ExecContext(s.ctx, `UPDATE task SET status=?, progress=? WHERE id=? AND status=?`,
 		ormu.BtStatusRunning, 0.01, id, ormu.BtStatusInit)
 	if claimErr != nil {
+		lease.close()
 		return claimErr
 	}
 	claimed, claimErr := result.RowsAffected()
 	if claimErr != nil || claimed != 1 {
+		lease.close()
 		return claimErr
 	}
 	// The nil entry owns a slot until the process starts or setup fails.
 	s.runningBtTasks[id] = nil
-	s.wg.Go(func() { s.finishOptimize(id, s.runOptimizeTask(task)) })
+	s.wg.Go(func() {
+		defer lease.close()
+		s.finishOptimize(id, s.runOptimizeTask(task, lease))
+	})
 	return nil
 }
 
-func (s *DevServer) runOptimizeTask(task *ormu.Task) error {
+func (s *DevServer) runOptimizeTask(task *ormu.Task, lease *taskExecution) error {
 	var launch optimizeLaunch
 	if err := json.Unmarshal([]byte(task.Args), &launch); err != nil {
 		return err
@@ -97,6 +109,7 @@ func (s *DevServer) runOptimizeTask(task *ormu.Task) error {
 	}
 	defer log.Close()
 	cmd.Stdout, cmd.Stderr = log, log
+	lease.attach(cmd)
 	if err := s.startOptimizeCommand(task.ID, cmd); err != nil {
 		return err
 	}
@@ -161,4 +174,3 @@ func (s *DevServer) finishOptimize(id int64, runErr error) {
 		s.logger().Error("finish optimization", zap.Int64("task", id), zap.Error(err))
 	}
 }
-

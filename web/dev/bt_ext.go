@@ -40,7 +40,7 @@ var errBacktestNotQueued = errors.New("backtest is no longer queued")
 func (s *DevServer) regBtExtAPI(api fiber.Router) {
 	api.Get("/backtest_snapshot", s.getBacktestSnapshot)
 	api.Post("/cancel_backtest", devSameOrigin, devCancellationRequest, s.handleCancelBacktest)
-	api.Post("/rerun_backtest", s.handleRerunBacktest)
+	api.Post("/rerun_backtest", devSameOrigin, s.handleRerunBacktest)
 	api.Post("/run_backtest_grid", s.handleRunBacktestGrid)
 	api.Get("/backtest_batch", s.getBacktestBatch)
 	api.Get("/compare_metrics", s.getCompareMetrics)

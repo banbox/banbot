@@ -51,6 +51,8 @@ Running `bot` without a subcommand also opens the development WebUI, at `http://
 
 The development menu groups Start, Strategy and research, Data, Run and deploy, Task center, and Settings and help. From a completed backtest in Task center, select **Paper deployment preview** to load that backtest in the deployment wizard.
 
+After the development server restarts, downloads, imports, backtests, and optimizations whose executor exited appear as **Interrupted** in Task center. Rerun a backtest from its saved configuration, or open the data tools or optimization form to submit again. With MCP, use a new idempotency key to submit a replacement task.
+
 Press `Cmd/Ctrl+K` or select the search icon to open the command palette. Search for pages, strategy files, tasks by type or ID, instruments, and help. **New backtest** and **Paper deployment** open their forms. **Build** and **Open logs** invoke the corresponding development controls. Dashboard search uses the selected account and includes its strategy jobs, instruments, and available pages such as Approvals, Inspection, and Agent settings.
 
 `hub` (compatibility alias `spider`) provides public market data and local account execution. `spider_addr` controls public market-data listening, default `127.0.0.1:6789`. The private execution socket defaults to `<datadir>/execution/hub.sock`, overridable with `--execution-socket`. Hub accepts only `prod` / `dry_run`; backtests run in process. A public listening address does not grant private account authorization.

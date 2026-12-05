@@ -21,7 +21,13 @@ func mcpLevel(write bool) mcp.Level {
 }
 
 func (s *DevServer) RunMCPStdio(ctx context.Context, in io.ReadCloser, out io.Writer, write bool) error {
+	if err := s.RecoverTaskExecutions(); err != nil {
+		return err
+	}
 	s.startBtTaskScheduler()
+	if s.Data != nil && s.Data.Storage != nil {
+		s.startOptimizeScheduler()
+	}
 	err := s.MCPRegistry().RunStdio(ctx, in, out, mcpLevel(write))
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 		return nil

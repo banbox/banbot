@@ -185,6 +185,8 @@ func mcpTaskLifecycle(status int64) (stage string, terminal bool) {
 		return "failed", true
 	case btStatusCancelled:
 		return "cancelled", true
+	case btStatusInterrupted:
+		return "interrupted", true
 	default:
 		return "unknown", false
 	}
@@ -212,7 +214,7 @@ func mcpTaskRetry(mode, stage string) *mcpTaskRetrySuggestion {
 	case "queued", "running":
 		return &mcpTaskRetrySuggestion{Action: "poll", Tool: "get_task", AfterMS: 1000,
 			Reason: "Use the same task ID to check for updates."}
-	case "failed", "cancelled":
+	case "failed", "cancelled", "interrupted":
 		tool := "submit_backtest"
 		switch mode {
 		case optimizeMode:
@@ -223,6 +225,11 @@ func mcpTaskRetry(mode, stage string) *mcpTaskRetrySuggestion {
 		reason := "Review the failure before submitting a replacement with a new idempotency key."
 		if stage == "cancelled" {
 			reason = "Submit with a new idempotency key to start a replacement."
+		} else if stage == "interrupted" {
+			reason = "The executor exited. Submit with a new idempotency key to start a replacement."
+			if mode == "backtest" {
+				return &mcpTaskRetrySuggestion{Action: "rerun", Tool: "rerun_backtest", Reason: "Rerun from the saved configuration with a new idempotency key."}
+			}
 		}
 		return &mcpTaskRetrySuggestion{Action: "resubmit", Tool: tool, Reason: reason}
 	default:

@@ -18,7 +18,7 @@ type dataToolSubmission struct {
 	task    *ormu.Task
 }
 
-func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save func(ormu.AddTaskParams) (*ormu.Task, error)) (dataToolSubmission, error) {
+func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save func(ormu.AddTaskParams) (*ormu.Task, *taskExecution, error)) (dataToolSubmission, error) {
 	if s.stopped.Load() {
 		return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
 	}
@@ -143,21 +143,28 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	}
 
 	result := dataToolSubmission{code: 200, message: "task started"}
+	var lease *taskExecution
 	if params, details := maintenanceTaskParams(args); details != nil {
 		if save == nil {
-			save = func(params ormu.AddTaskParams) (*ormu.Task, error) {
-				q, conn, err := s.Conn()
+			save = func(params ormu.AddTaskParams) (*ormu.Task, *taskExecution, error) {
+				_, conn, err := s.Conn()
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				defer conn.Close()
-				return q.AddTask(ctx, params)
+				tx, txErr := conn.BeginTx(ctx, nil)
+				if txErr != nil {
+					return nil, nil, txErr
+				}
+				defer tx.Rollback()
+				return s.insertMaintenanceTask(ctx, tx, params, func(int64) error { return tx.Commit() })
 			}
 		}
-		task, err := save(params)
+		task, execution, err := save(params)
 		if err != nil {
 			return dataToolSubmission{}, err
 		}
+		lease = execution
 		result.task = task
 		args.run = s.trackMaintenanceTask(task, details, cancel)
 	}
@@ -165,6 +172,9 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	go func() {
 		defer s.wg.Done()
 		defer s.dataTools.EndTask()
+		if lease != nil {
+			defer lease.close()
+		}
 		defer cancel()
 		defer cleanup()
 		var runErr *errs.Error

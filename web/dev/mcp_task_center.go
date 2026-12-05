@@ -56,7 +56,7 @@ func (s *DevServer) mcpListCenterTasks(ctx context.Context, args mcpCenterTaskLi
 	switch {
 	case args.Mode != "" && !taskCenterMode(args.Mode):
 		return nil, mcpError("validation", "mode", "unknown task center mode")
-	case args.Status < 0 || args.Status > btStatusCancelled:
+	case args.Status < 0 || args.Status > btStatusInterrupted:
 		return nil, mcpError("validation", "status", "unknown task status")
 	case args.BeforeID < 0 || args.Limit < 0 || args.Limit > 100:
 		return nil, mcpError("validation", "pagination", "expected a nonnegative cursor and a limit from 1 to 100")

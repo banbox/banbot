@@ -113,6 +113,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
+- 开发 Web 和 MCP stdio 在接受请求前检查下载、导入、回测和优化的运行中记录。执行者在发布运行中状态前持有数据目录 `.dev-task-executions/` 下的任务锁。回测和优化子进程继承锁，启动时仍有执行者的记录继续保持原状态，并每五秒复查直至终止。无执行者的记录转为 `interrupted`（状态码 6），保留进度、配置和已有产物。任务中心可从保存的配置重跑回测，下载、导入和优化链接到原提交入口。工作区升级前应停止使用旧版本的开发 Web 与 MCP 实例。
+- 浏览器调用 `rerun_backtest` 时执行同源校验。
 - `cancel_task`、`cancel_backtest` 和 `cancel_optimize` 只接受 `application/json`。设置、引导状态、高级数据诊断、回测交接草稿和任务取消对请求中提供的 `Origin` 与 `Referer` 核对连接协议、主机和有效端口，并拒绝跨来源的 `Sec-Fetch-Site`。来源判断使用实际连接与 HTTP Host，不使用转发标头。CLI 可省略浏览器标头。
 - 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
@@ -432,7 +434,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 工具结果保留 `structuredContent`、文本副本、`isError` 和 `source`，另带服务器生成的 `request_id`。固有来源字段包括版本、时区、任务 ID、Unix 毫秒时间窗和分页游标。失败保留 `stage`、`field`、`reason`，新增 `code`、`retryable`、`retry_after_ms`。稳定错误码为 `invalid_argument`、`not_found`、`forbidden`、`conflict`、`in_progress`、`rate_limited`、`unavailable` 和 `internal`。调用已经登记但无权访问的工具返回 `forbidden`，未登记的工具返回 `not_found`。HTTP 鉴权失败使用 HTTP 状态码。
 
-提交操作要求 `idempotency_key`。同一数据目录内相同操作、键与参数的重试返回原任务或批次，参数不同返回 `conflict`。`get_task` 按持久任务 ID 返回 `stage`（`queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `unknown`）、原有 `progress`、`terminal`、`updated_at_ms`、`artifacts` 和 `retry_suggestion`。SQLite 伴随表记录状态和进度更新时间，旧任务缺少历史更新时可为 `null`。客户端提供 `_meta.progressToken` 和 `wait_ms`（1–5000）后，可在单次请求内接收 `notifications/progress`，断线后按同一 ID 轮询。stdio 成功任务响应的 `notice` 提示宿主退出会中断在运行任务。宿主异常退出时，在执行的下载可能保留最后一次写入的 `running` 状态。开发 HTTP 检查参见 [scripts/mcp-smoke/README.md](../../scripts/mcp-smoke/README.md)。
+提交操作要求 `idempotency_key`。同一数据目录内相同操作、键与参数的重试返回原任务或批次，参数不同返回 `conflict`。`get_task` 按持久任务 ID 返回 `stage`（`queued`、`running`、`succeeded`、`failed`、`cancelled`、`interrupted` 或 `unknown`）、原有 `progress`、`terminal`、`updated_at_ms`、`artifacts` 和 `retry_suggestion`。SQLite 伴随表记录状态和进度更新时间，旧任务缺少历史更新时可为 `null`。客户端提供 `_meta.progressToken` 和 `wait_ms`（1–5000）后，可在单次请求内接收 `notifications/progress`，断线后按同一 ID 轮询。stdio 成功任务响应的 `notice` 提示宿主退出会中断在运行任务。中断是终态，客户端可按 `retry_suggestion` 使用新幂等键提交替代任务。开发 HTTP 检查参见 [scripts/mcp-smoke/README.md](../../scripts/mcp-smoke/README.md)。
 
 原生资源由 `resources/list`、`resources/templates/list`、`resources/read` 提供。静态 URI 包括 `banbot://knowledge/v1/{en|cn}/{topic}` 与 `banbot://config/v1/schema`。已授权研究客户端可在当前数据目录内通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读脱敏快照，报告 URI 的 `summary` 对应首个结果。`banbot://reports/v1/optimizations/{task_id}/trials` 返回优化试验首屏，后续读取使用工具 `get_optimize_trials`。工作流提示由 `prompts/list` 和 `prompts/get` 提供，开发端含 `backtest_review`、`optimization_review`，实盘端含 `readonly_inspection`。
 

@@ -233,12 +233,8 @@ func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, sourc
 	if task == nil {
 		dataArgs := &DataToolsArgs{Action: "download", Force: true, Exchange: args.Exchange, Market: args.Market,
 			Pairs: args.Pairs, Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS}
-		result, startErr := s.startDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, error) {
-			inserted, addErr := ormu.New(tx).AddTask(ctx, params)
-			if addErr != nil {
-				return nil, addErr
-			}
-			return inserted, submission.finish(ctx, tx, inserted.ID)
+		result, startErr := s.startDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *taskExecution, error) {
+			return s.insertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.finish(ctx, tx, id) })
 		})
 		if startErr != nil {
 			return nil, mcpResearchTaskError(startErr, "submission", "download")

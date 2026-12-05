@@ -19,7 +19,7 @@
   };
   const labels: Record<number, () => string> = {
     1: m.pending, 2: m.running, 3: m.wp15_download_done,
-    4: m.wp15_download_failed, 5: m.wp15_download_cancelled
+    4: m.wp15_download_failed, 5: m.wp15_download_cancelled, 6: m.task_interrupted
   };
   let task = $state<Download>();
   let failure = $state<'missing' | 'request'>();
@@ -110,6 +110,9 @@
     </dl>
     {#if task.status === 4}
       <p role="status" class="text-sm">{m.wp15_download_failed_detail()}</p>
+    {:else if task.status === 6}
+      <p role="status" class="text-sm">{m.task_interrupted_detail()}</p>
+      <a class="btn btn-outline btn-sm" href={localizeHref('/data')}>{m.task_open_data_tools()}</a>
     {/if}
   {/if}
 </div>

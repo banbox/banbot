@@ -74,6 +74,9 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 				output = cmd.OutOrStdout()
 			}
 			if readOnly {
+				if err := server.RecoverTaskExecutions(); err != nil {
+					return err
+				}
 				registry := server.MCPRegistry().WithAllowedTools(mcpReadOnlyTool)
 				err := registry.RunStdio(cmd.Context(), input, output, mcp.Read)
 				if errors.Is(err, context.Canceled) && cmd.Context().Err() != nil {
