@@ -2,6 +2,8 @@ package dev
 
 import (
 	"context"
+	"net"
+	"strings"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/kb"
@@ -19,6 +21,37 @@ func (s *DevServer) regAgentAPI(api fiber.Router) {
 	access := agent.Access{Registry: s.MCPRegistry(), Level: mcpLevel(s.agentWrite)}
 	api.Get("/agent/status", func(c *fiber.Ctx) error { return chat.Status(c, access) })
 	api.Post("/agent/chat", func(c *fiber.Ctx) error { return chat.Chat(c, access) })
+	api.Get("/agent/settings", s.checkAgentLocalRequest, func(c *fiber.Ctx) error {
+		endpoint := agent.MCPSettings{Enabled: s.mcpURL != "", URL: s.mcpURL, Auth: "none"}
+		if endpoint.Enabled && s.webBasic {
+			endpoint.Auth = "basic"
+		}
+		return chat.Settings(c, access, endpoint)
+	})
+	api.Post("/agent/model_test", s.checkAgentLocalRequest, chat.ModelTest)
+}
+
+func (s *DevServer) checkAgentLocalRequest(c *fiber.Ctx) error {
+	host := string(c.Request().Header.Host())
+	if !s.webBasic {
+		name, _, err := net.SplitHostPort(host)
+		if err != nil {
+			name = host
+		}
+		if validateWebAuth(name, "") != nil {
+			return fiber.ErrForbidden
+		}
+	}
+	// Basic credentials may be sent automatically by the browser.
+	if origin := c.Get("Origin"); origin != "" && !strings.EqualFold(origin, c.Protocol()+"://"+host) {
+		return fiber.ErrForbidden
+	}
+	switch c.Get("Sec-Fetch-Site") {
+	case "", "none", "same-origin":
+		return c.Next()
+	default:
+		return fiber.ErrForbidden
+	}
 }
 
 func registerMCPSkills(r *mcp.Registry) {

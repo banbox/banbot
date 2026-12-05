@@ -47,6 +47,16 @@ func (h *apiHandlers) regAgentAPI(api fiber.Router) {
 	api.Get("/agent/status", withAccess(chat.Status))
 	api.Post("/agent/chat", withAccess(chat.Chat))
 	api.Get("/agent/order", h.getAgentOrder)
+	api.Get("/agent/settings", withAccess(func(c *fiber.Ctx, access agent.Access) error {
+		endpoint := agent.MCPSettings{Auth: "none"}
+		if access.Registry != nil {
+			endpoint = agent.MCPSettings{Enabled: true, URL: mcp.HTTPPath, Auth: "account_jwt"}
+		}
+		return chat.Settings(c, access, endpoint)
+	}))
+	api.Post("/agent/model_test", func(c *fiber.Ctx) error {
+		return h.withStatusAccount(c, func(_ string) error { return chat.ModelTest(c) })
+	})
 }
 
 func (h *apiHandlers) getAgentOrder(c *fiber.Ctx) error {

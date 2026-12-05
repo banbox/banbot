@@ -20,6 +20,7 @@ import (
 type Server struct {
 	parent           context.Context
 	factory          func() (model.ToolCallingChatModel, error)
+	probeFactory     func() (model.ToolCallingChatModel, error)
 	timeout          time.Duration
 	steps            int
 	shareTradingData bool
@@ -49,6 +50,15 @@ func NewServer(parent context.Context, cfg interface {
 		s.factory = sync.OnceValues(func() (model.ToolCallingChatModel, error) {
 			return llm.NewToolCallingChatModel(item)
 		})
+		s.probeFactory = s.factory
+		if len(item.Payload) > 0 {
+			// Provider overrides can replace messages or add tools.
+			probeConfig := *item
+			probeConfig.Payload = nil
+			s.probeFactory = sync.OnceValues(func() (model.ToolCallingChatModel, error) {
+				return llm.NewToolCallingChatModel(&probeConfig)
+			})
+		}
 		s.shareTradingData = item.AgentShareTradingData
 		break
 	}

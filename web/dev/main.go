@@ -122,6 +122,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 	}()
 	server.agentWrite = ag.MCPWrite
+	server.webBasic = ag.Password != ""
 	server.factorResearch.enabled = !server.setupOnly && ag.FactorResearch
 	server.deployment.enabled = !server.setupOnly && ag.Password != "" && isDeployLoopback(ag.Host)
 	if server.deployment.enabled {

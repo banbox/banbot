@@ -133,6 +133,11 @@ llm_models:
 3. 刷新审批详情，或由申请人使用 `get_operation` 查询，将 `approval_id` 作为 `id` 传入。派发状态为 `unknown` 或 `partial` 时，先核对审批详情和机器人订单，再发起其他操作。仪表盘和 `get_operation` 会显示可用的 Hub 命令证据。服务端将审批及结果持久化到磁盘，已占用派发额度的操作在重启后也不会自动重放。
 
 在机器人配置中设定 `api_server.mcp.approvals.blocked: true` 可阻止新申请和批准。机器人运行期间，可在数据目录创建 `mcp-approvals.block` 即时阻断，无须重启。审批库保持打开时仍可查看已有记录。
+## Agent 设置
+
+从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、模型配置与交易数据外发状态。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。外部 MCP 客户端自行决定如何使用工具结果。
+
+选择 Claude Code、Codex 或 Cursor，将复制的条目合并到对应配置文件。开发端支持本机 stdio，使用 `--mcp` 启动后也可生成 Streamable HTTP 片段。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
 
 ## 策略项目 AGENTS.md
 

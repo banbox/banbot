@@ -30,6 +30,8 @@ type DevServer struct {
 	agentWrite  bool
 	setupOnly   bool
 	setupArgs   *config.CmdArgs
+	webBasic    bool
+	mcpURL      string
 
 	runtimeFor        RuntimeFactory
 	maintenance       DataToolsRunner

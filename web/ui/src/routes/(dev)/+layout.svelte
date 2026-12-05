@@ -1,7 +1,7 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
   import { formatLogTimes } from '$lib/dateutil';
-  import * as m from '$lib/paraglide/messages.js'
+  import * as m from '../../lib/paraglide/messages.js'
   import Icon from '$lib/Icon.svelte';
   import {page} from '$app/state';
   let { children } = $props();
@@ -46,6 +46,7 @@
     { href: localizeHref('/data'), icon: 'chart-bar', label: m.data(), tag: '/data' },
     { href: localizeHref('/tasks'), icon: 'document-text', label: m.task_center(), tag: '/tasks' },
     { href: localizeHref('/trade'), icon: 'banknotes', label: m.live_trading(), tag: '/trade' },
+    { href: localizeHref('/agent'), icon: 'academic', label: m.agent_settings_title(), tag: '/agent' },
   ];
   
   site.update((s) => {

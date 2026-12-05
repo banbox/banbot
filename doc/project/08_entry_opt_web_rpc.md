@@ -437,6 +437,10 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 浏览器助手
 
+开发端 `/agent` 与仪表盘 `/dash/agent` 提供 Agent 设置，从导航或助手面板进入。页面展示模型配置状态、交易数据外发状态、当前账户、可见工具及权限上限。仪表盘窄屏顶栏将机器人列表和添加入口显示为图标，截断过长的账户名称。开发端的浏览器工具目录在 HTTP MCP 关闭时仍可查看。开发 HTTP 显示已启用的回环监听地址，并可切换为本机 stdio。实盘 HTTP 从所选机器人地址解析 `/api/mcp`。页面生成 Claude Code、Codex 与 Cursor 接入片段，认证头通过客户端环境变量注入。
+
+两端在各自 API 前缀下提供 `GET /agent/settings` 与无请求体的 `POST /agent/model_test`。设置响应包括 `model_configured`、`share_trading_data`、`account`、`level`、`tools` 与 `mcp`。开发请求沿用 Web Basic Auth 或无密码的回环访问，并拒绝跨源浏览器请求。实盘请求沿用 JWT 和当前账户授权。连通性测试使用助手选中的服务端模型，发送一条固定消息，使用助手的并发配额，受模型超时和 10 秒上限约束。结果仅含 `ok` 和 `reason`，失败原因区分未配置、凭据拒绝、限频、繁忙、超时、服务不可用和其他模型错误。
+
 `web/agent` 按 `llm_models` 配置键排序使用第一项有效配置，经 Eino 流式接口与 `web/mcp.Registry` 循环交互。单请求最多 8 轮模型调用、12 次工具调用，超时上限为 90 秒且可由模型配置缩短。开发 Web 沿用 `--mcp-write` 决定源码编辑与构建工具的可用性。无模型配置时，状态接口返回配置引导。
 
 实盘 `/api/bot/agent/{status,chat,order}` 沿用 JWT 和当前账户校验，助手工具沿用 MCP 权限上限。助手与直接 MCP 调用共用审批服务和当前登录用户身份。助手拒绝带 `confirm` 字段的写工具调用，通过 `tool_result` 事件将完整预览发给浏览器，即使开启交易数据外发，模型也只收到 `confirmation_required`、`approval_id` 和 `approval_url`。决定由仪表盘审批页提交。

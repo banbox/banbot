@@ -133,6 +133,11 @@ Allow exact symbol and strategy names through `pairs` and `strategies`. For acti
 3. Refresh the approval detail or use the applicant's `get_operation` tool with `id` equal to the `approval_id`. If dispatch is `unknown` or `partial`, check the approval detail and the bot's orders before requesting another operation. The dashboard and `get_operation` show Hub command evidence when available. The server keeps approvals and results on disk and never automatically replays a claimed dispatch, including after restart.
 
 To stop new requests and approvals, set `api_server.mcp.approvals.blocked: true` in the bot configuration. For a running bot, create `mcp-approvals.block` in its data directory to block them without restarting. Existing records remain available for review while the approval store is open.
+## Agent settings
+
+Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, model configuration and trading data sharing status. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.
+
+Select Claude Code, Codex or Cursor and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and, when started with `--mcp`, Streamable HTTP. For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
 
 ## Strategy project AGENTS.md
 

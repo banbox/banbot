@@ -37,6 +37,7 @@ func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for MCP HTTP: %w", err)
 	}
+	s.mcpURL = "http://" + listener.Addr().String() + mcp.HTTPPath
 	ctx, cancel := context.WithCancel(s.ctx)
 	server := &http.Server{
 		Handler:           s.MCPRegistry().LocalHTTP(mcpLevel(args.MCPWrite), args.Password),
