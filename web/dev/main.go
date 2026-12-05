@@ -91,6 +91,7 @@ func newCommand(factory ServerFactory) *cobra.Command {
 	command.Flags().StringVar(&ag.LogFile, "logfile", "", "log file path; defaults to the system temp directory")
 	command.Flags().BoolVar(&ag.MCP, "mcp", false, "enable the developer MCP HTTP endpoint")
 	command.Flags().BoolVar(&ag.MCPWrite, "mcp-write", false, "enable MCP source editing and builds")
+	command.Flags().BoolVar(&ag.FactorResearch, "factor-research", false, "enable archive research jobs in the developer Web UI (requires --password)")
 	command.Flags().IntVar(&ag.MCPPort, "mcp-port", 8001, "MCP HTTP port on 127.0.0.1")
 	return command
 }
@@ -98,6 +99,9 @@ func newCommand(factory ServerFactory) *cobra.Command {
 func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	if err := validateWebAuth(ag.Host, ag.Password); err != nil {
 		return err
+	}
+	if ag.FactorResearch && ag.Password == "" {
+		return fmt.Errorf("--factor-research requires --password")
 	}
 	server, cleanup, err := factory(ag)
 	if err != nil {
@@ -117,6 +121,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 	}()
 	server.agentWrite = ag.MCPWrite
+	server.factorResearch.enabled = ag.FactorResearch
 	if err := server.collectBtResults(); err != nil {
 		return err
 	}

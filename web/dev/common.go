@@ -27,18 +27,19 @@ import (
 )
 
 type CmdArgs struct {
-	Port       int
-	Host       string
-	Configs    config.ArrString
-	ConfigData string
-	DataDir    string
-	LogLevel   string
-	LogFile    string
-	TimeZone   string
-	Password   string
-	MCP        bool
-	MCPWrite   bool
-	MCPPort    int
+	Port           int
+	Host           string
+	Configs        config.ArrString
+	ConfigData     string
+	DataDir        string
+	LogLevel       string
+	LogFile        string
+	TimeZone       string
+	Password       string
+	MCP            bool
+	MCPWrite       bool
+	MCPPort        int
+	FactorResearch bool
 }
 
 func validateWebAuth(host, password string) error {

@@ -29,6 +29,7 @@
   const menuItems = [
     { href: localizeHref('/strategy'), icon: 'code', label: m.strategy(), tag: '/strategy' },
     { href: localizeHref('/backtest/new'), icon: 'calculate', label: m.backtest(), tag: '/backtest' },
+    { href: localizeHref('/factor'), icon: 'chart-bar', label: m.u5_factor_nav(), tag: '/factor' },
     { href: localizeHref('/optimize'), icon: 'cpu', label: m.optimize(), tag: '/optimize' },
     { href: localizeHref('/data'), icon: 'chart-bar', label: m.data(), tag: '/data' },
     { href: localizeHref('/trade'), icon: 'banknotes', label: m.live_trading(), tag: '/trade' },

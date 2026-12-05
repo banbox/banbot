@@ -229,6 +229,8 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - 实验：`TrialLedger.Append`（`experiment.go:188`）追加 JSONL 并 fsync；`SelectParameters`（`experiment.go:310`）→ `ResolveParameters`（`:438`）按 PIT 选择。
 - 落盘只发生在 `TrialLedger`、`PublishModel` 与 `WritePanel`（任意 writer）三处；Manifest 本身不在本包落盘。
 
+开发端 `/factor` 的预览编译独立表达式规格。启用研究后，工作台将 `BanDataDir/factor-archives` 中的归档快照传给现有 `research` 命令，使用表达式或内置 `momentum-vol` 定义及 `top-bottom-k-v1` 组合。默认执行账户隔离，资金费口径可声明 `execution.funding_policy: explicit-zero` 或 `required-stream`。结果查看器直接读 CLI 的清单与统计摘要、评估事件（标签名、IC、Rank IC、五分位收益）、组合事件与 panel 行。未成熟标签与关闭 panel 的行为遵循 CLI。任务上限为单个开发端实例同时运行一个，每任务 10 分钟、归档快照 128 MiB、输出 64 MiB，`BanDataDir/factor-research` 最多保留 32 个任务目录，由本地管理员清理。
+
 ### 9. 统计套利（配对、多腿篮子与截面残差套利）
 
 `runner/pairs.go`（固定配对 `RegisterPairs`）、`runner/rolling_pairs.go`（滚动重选配对 `RegisterRollingPairs`）、`runner/baskets.go`（多腿协整篮子 `RegisterBaskets` / `BuildBasketsRegistration`）与 `runner/pca_statarb.go`（截面残差 `RegisterResidualStatArb` / `BuildResidualStatArbRegistration`）共用 `compilePairsPlan` / `compilePairsLogPlan`（未挂载自定义特征时统一为 `pairs-log-v1` 对数价格节点，满足 CSE 与 `ComputationGroup` 共享计算要求）；两腿与多腿篮子共用 `statistics.NewBandTrader`/`statistics.NewCopulaTrader` 与统一在线价差估计器 `statistics.NewSpreadEstimator`（每个实例服务单一价差/篮子，Stop / MaxHold 平仓后阻塞再入场直到回到回归带）。`Registration`（`runner/baskets.go:Registration.Register`）封装定义编译、每运行私有组合工厂与校验器，便于在不改动全局注册表的前提下检查或单测策略装配。

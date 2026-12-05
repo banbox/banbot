@@ -358,6 +358,10 @@ FactorRegistry、JSONL TrialLedger、样本外比较、随机基线和有界 LRU
 
 ## 历史回测与研究
 
+以 `--password` 启动开发端，打开「因子研究」可读取 YAML 草稿、编辑定义与组合参数、校验表达式并下载回写后的 YAML。提交任务还需启用 `--factor-research`。将归档放在 `BanDataDir/factor-archives`，在 YAML 中填写相对于该目录的路径。归档没有资金费数据时，声明 `execution: {funding_policy: explicit-zero}`。
+
+结果链接可在同一开发端重开，查看标签定义、IC、Rank IC、五分位收益、组合目标与面板。连接存储的研究和自定义 Go 构造器使用 CLI。浏览器工作台使用隔离的默认研究账户。
+
 ```sh
 ./bot backtest --config base.yml --config factors.yml
 ./bot research --config base.yml --config factors.yml
