@@ -154,7 +154,7 @@
 3. 组装源文件列表：未设 `NoDefault` 时依次加入 `$DATA/config.yml`、`$DATA/config.local.yml`（存在才加）；再追加 `args.Configs`，`$` 或 `@` 前缀相对 DataDir 解析；`ConfigData`（stdin/内联）作为 inline 层。
 4. `loadUnifiedSources`（`config/migration.go`）读取文件，拒绝 `.json`；`parseUnifiedLayers`（`config/unified.go`）逐层处理：
    - `configDocument`：要求单个 YAML 文档、根为 mapping、不能有重复键。
-   - `extractLLMSection`：单独抽出 `llm_models`（经 `llm.SubstituteEnvValue`）。
+   - `extractLLMSection`：单独抽出 `llm_models`（经 `llm.SubstituteEnvValue`）。模型的 `agent_share_trading_data` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递此权限。
    - `os.ExpandEnv` 作用在整段原始文本上后再 Unmarshal（见文末“已知限制与设计取舍”）。
    - `normalizeConfigLayer`（`config/shallow.go`）：去掉 `config_version`，展开 `factor` 块为扁平键，处理 `execution.accounts` 别名，规范密码为文本。
    - `validateV2Fields`：data/execution/accounts/run_policy 的结构与允许键校验。
@@ -241,6 +241,8 @@
 - 回测：`timerange` 或 `time_start/time_end`、`bt_net_cost`、`bt_strict`、`bt_bar_order_seed`（uint64 盐，默认 0；回测中同一 bar 时间多品种处理顺序的哈希盐，改变它即换一种确定性的"抽签"）、`bt_no_kline_download`（回测不下载 K 线写回共享库，缺数据时静默使用库内已有数据；单独开启可用，`bt_strict` 才要求 `historical_coverage`）、`bt_legacy_*`（历史兼容开关，含 `bt_legacy_approx_funding` 单边近似资金费兼容开关）、`bt_slippage_bps`（市价/止损成交的单边不利滑点，bp，0=关）、`bt_funding_apr`（回测中线性永续合约持仓的双边对称近似资金费，年化百分比，正向时多头支付、空头收取，0=关）、`bt_gap_bars` / `bt_gap_min_hours`（K 线空洞守卫与退市判定，见 05）、`bt_delist_penalty_bps`（退市强平在 `bt_slippage_bps` 之外额外的不利 bp，0=关）、`bt_fresh_equity`（默认开；权益曲线〔plots、日权益、回撤、Ulcer〕按未平仓订单当下求和而不是钱包缓存的 `UnrealizedPOL`，见 `opt/reports.go:BTResult.equityNow`、`config.Config.FreshEquity`；`false` 仅用于与旧结果对照）、`historical_coverage`。解析时 `config/biz.go:warnUnknownBtKeys` 按 `Config` 结构体 yaml 标签（`knownBtKeys`）对本构建不认识的顶层 `bt_*` 键打 WARN（非严格解析会静默忽略它们，WARN 带 `BtFeatureLevel`）。
 - 时间与 K 线：`timeframes`、`run_timeframes`、`kline_source`、`concur_num`、`odbook_ttl`（execution 路径忽略）、`ntp_lang_code`、`show_lang_code`。
 - 服务：`database`（url、auto_create、db_type、sid_registry_url、max_pool_size、qdb_mem_pct、qdb_max_mem_mb）、`api_server`（bind_ip、port、jwt_secret_key、users、CORS_origins）、`spider_addr`（默认 127.0.0.1:6789）、`mail`、`webhook`、`rpc_channels`、`bt_in_live`、`llm_models`、`strat_perf`。
+- 实盘 API 用户和账户的登录配置支持 bcrypt `pwd_hash`，并兼容原有 `pwd`。脱敏配置隐藏这两个字段。旧写路由角色及图表鉴权开关见 [实盘 API](08_entry_opt_web_rpc.md#47-实盘-api)。
+- 实盘 MCP 由 `api_server.mcp.enable` 启用，默认关闭。`api_server.mcp.level` 和 `api_server.users[].mcp_level` 设定全局与用户上限，按 `read < operate < trade` 取较低者。缺省、未知级别及账户自动生成的登录用户均按 `read` 处理。
 - 策略：`run_policy[]`（见 `RunPolicyConfig`）。v2 额外支持 `engine`（time_series/factor）、`id`、`account`、`capital_weight`、`factor{...}`（展开为扁平键）。
 - 实盘（execution 路径）忽略或拒绝的键与能力：见 `05_biz_orders_live.md`「支持矩阵」。
 - 高级覆盖：`data`（namespace、page_rows、prefetch_rows、prefetch_concurrency、page_bytes、archive、max_records、pit_policy）、`execution`（mode、store、history、sender_lease_dir、hub_socket、live_provider、funding_policy、order_mode、paper_fill_model、instruments、margin_rate…）、`accounts.<name>.<exec key>`。白名单见 `config/advanced.go` 的 `validateAdvanced`。

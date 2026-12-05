@@ -284,6 +284,12 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 **Panel 行开关**：`research.panel: none`（`Config.Panel`，默认 `all`）使 `JSONOutput` 不再写每个决策的“品种数×列数” panel 行（`Decision` 与 `DecisionAllocation`）；`{"Kind"...}` 事件行、`Result.Summary`（由 runner 的 `Accumulator` 在内存中累计，不读取已写出的行）与所有账本数值不受影响。
 
+### 11. Web 因子视图
+
+开发端统一回测报告用 `run.json` 确定策略与账户，用 `resolved.json` 展示解析值及来源，并分页读取 `events.jsonl` 中的目标决策。选择一条决策可查看权重或分配值、按组合 ID 关联的接受事件，以及同快照的因子列。因子值保留产物中的 JSON 类型和有效性。损坏事件行会标记为部分可读。快照无法归属单一因子计划时，仅显示可确认的决策与接受事件。
+
+实盘 `/dash/factor` 从内嵌执行账本或 Hub 订单桥读取因子虚拟持仓与最近已接受计划中的目标步数。再平衡时间取最新计划中非沿用的因子目标对应的决策时间。仅绑定余额读取器的 Hub 机器人缺少完整账本视图。配对和篮子内部状态保留在组合 builder 中，页面显示为不可用。
+
 ## 配置项与外部依赖
 
 ### 配置来源

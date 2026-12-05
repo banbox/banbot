@@ -91,27 +91,29 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 #### 开发环境路由 `(dev)`
 - **src/routes/(dev)/+page.svelte**: 开发模式主页，包含快捷入口和文档链接，自动检测实盘模式并跳转。
 - **src/routes/(dev)/strategy/+page.svelte**: 策略开发页面，包含文件树和代码编辑器。
-- **src/routes/(dev)/backtest/new/+page.svelte**: 新建回测任务页面。
-- **src/routes/(dev)/backtest/+page.svelte**: 回测历史列表页面。
-- **src/routes/(dev)/backtest/item/+page.svelte**: 单个回测报告详情页。
+- **src/routes/(dev)/backtest/new/+page.svelte**: 新建回测，支持参数网格。输入参数名到数值数组的 JSON 对象，例如 `{"lookback":[10,20]}`，最多提交 64 个组合。多个策略用 `run_policy.0.params.lookback` 等零起始索引指定参数。
+- **src/routes/(dev)/backtest/+page.svelte**: 回测历史，支持取消排队或运行中的任务，按网格批次折叠，支持多选或从批次进入对比。
+- **src/routes/(dev)/backtest/item/+page.svelte**: 回测报告和任务状态。「用此配置新建」加载历史快照，可直接重跑或查看编辑差异后提交。
+- **src/routes/(dev)/backtest/compare/+page.svelte**: 对比 2 至 8 个任务的输入、绩效指标和可用的资产曲线。
 - **src/routes/(dev)/optimize/+page.svelte**: 超参数优化页面。
 - **src/routes/(dev)/data/+page.svelte**: 本地数据管理页面。
 - **src/routes/(dev)/data/item/+page.svelte**: 单个品种的数据详情页。
+- **src/routes/(dev)/data/download/+page.svelte**: 从助手的任务引用打开 K 线下载详情，查看品种、周期、时间窗和状态。
 - **src/routes/(dev)/data/series/+page.svelte**: 开发环境中的任意时序数据查询页。
 - **src/routes/(dev)/setting/+page.svelte**: 全局配置、编译、语言、时区、主题等设置页面（右上角齿轮进入）。
 - **src/routes/(dev)/trade/+page.svelte**: 实盘交易指引页面。
 
 #### 实盘监控路由 `dash`
 - **src/routes/dash/+page@.svelte**: 机器人列表和登录入口。
-- **src/routes/dash/board/+page.svelte**: 机器人状态总览仪表盘。
+- **src/routes/dash/board/+page.svelte**: 机器人状态总览仪表盘。状态项可跳到预选日志主题。
 - **src/routes/dash/strat_job/+page.svelte**: 策略任务管理页面。
 - **src/routes/dash/kline/+page.svelte**: 实盘K线图页面。
 - **src/routes/dash/series/+page.svelte**: 当前机器人运行时的任意时序数据查询页。
 - **src/routes/dash/perf/+page.svelte**: 账户收益表现统计页面。
 - **src/routes/dash/order/+page.svelte**: 订单和持仓管理页面。
-- **src/routes/dash/rebate/+page.svelte**: 账户资金流水页面。
+- **src/routes/dash/rebate/+page.svelte**: 账户资金流水页面。Hub 账户显示凭据归属说明。
 - **src/routes/dash/setting/+page.svelte**: 查看机器人当前运行配置。
-- **src/routes/dash/tool/+page.svelte**: 交易所数据工具页面。
+- **src/routes/dash/tool/+page.svelte**: 交易所数据工具页面。Hub 账户显示凭据归属说明。
 - **src/routes/dash/log/+page.svelte**: 机器人实时日志页面。
 
 #### 独立页面

@@ -27,6 +27,7 @@
 | `biz/determinism.go` | 回测确定性：**所有**回测（`config.OrderedBacktest()` / `RuntimeDeps.OrderedBacktest()`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/provider.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`executionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders` 取序，本地订单管理器缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用，返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`strictBacktestFor`） |
 | `biz/data_server.go` | gRPC FeaFeeder 服务（默认 `:6789`，收发上限 100MB 硬编码） |
 | `biz/remote_command.go` | `RemoteCommandService`：校验、幂等、1 秒限频、审计；平仓与交易开关 |
+| `biz/dashboard_events.go` | 按运行时和账户分发只读的订单与余额变动通知，供实盘 Web 订阅 |
 | `biz/job_orders.go` | `ProcessJobOrders`：策略异步回调发起下单；绑定订单处理器与账户资金读取器 |
 | `biz/account_metrics.go` | 账户实时权益、可用余额与峰值回撤读取（兼容 `BanWallets`、`SharedAccount`、`HubOrderMgr`、`HubAccountReader`），注入 `strat.State` 并在非预热 K 线推进时更新账户 HWM |
 | `biz/hub_account_reader.go` | `HubAccountReader`：Hub 账户的只读缓存视图（仅 `Snapshot` 与 `VisibleQuote` 查询），因子-only Hub 机器人经 `BindHubAccountReader` 绑定，时序 Hub 机器人经 `hubTSAccountReader` 惰性构建 |
@@ -123,6 +124,7 @@
 - 未成交入场的终止（`biz/hub_order_entry_end.go`）：`LocalOrderMgr` 对入场后未成交即终止的订单只触发 `OdChgExitFill`（`Status == Delete`，`ExitTag` 为原因），Hub 路径与之对齐，不再发同一转换的 `OdChgOrderChanged`（`poll` 对已终止未成交 lot 的 `OrderState` 事件不投递）。原因→标签：限价超时（owner 定义 `Entry.State == Expired`，或定义已消失且请求带 `StopBars`）→ `core.ExitTagEntExp`；OCO 败者（owner 的 `oco-*` 接受事件，或机器人 `/oco` 撤销）→ `oco_cancel`；策略对未成交入场的出场请求 → 该请求的 `Tag`（按事件命令 ID 在 journal 的 `Commands` 中取；与回测一致，只有此情形额外调用 `m.callback`，其余原因只触发策略回调）；owner 终止（隔离，接受事件带 `Rejected` 码）→ `force_exit`，码入 `Info["status_msg"]`；无法判别 → `force_exit`（`status_msg` 为 `entry ended`）。原因在重放接受事件时记入 `hubProjectedLot.EndTag/EndReason/EndCancel/EndMS`；整页回放完成后 `markEntryEndLocked` 判定“持仓为零、无成交且定义已撤销/消失”，同一次 `saveLocked` 写入 `EndNotified` 与 `PendingDeliveries`（ID `end/<策略>/<lot>`），经 `deliverPending` 派发，因此重启/重放后恰好一次。升级前的 journal（无 `EndNotifyInit`）首次整页回放只标记已终止的 lot，不补发。部分成交后撤销剩余部分不属此情形（视图为 `FullEnter`）。开放订单注册表仍保留这类 Delete 视图（带 `ExitTag` 与未成交的出场腿），但 `publishJobsLocked`/`refreshJobForCallback` 只发布 `Status < FullExit` 的订单，`CloseOrders` 跳过终态，所以它不会作为开放订单出现在策略的订单列表中。
 - Hub 管理器丢弃的入场（`enter`）：尺寸不合规（`size_rejected`）、阶梯/OCO 无法表达（`ladder_unsupported`）→ `fatal_err`；owner 拒绝入场（`sendLocked`，含重启时 `resumeCommands` 重发被拒）：`venue_minimum` → `fatal_err`，其余封闭码（`risk_limit`、`limit_off_tick`、`spot_short`、`self_cross`、`account_not_ready`、`stale_entry`）→ `force_exit`。管理器合成 Delete 状态订单（请求的品种/周期/策略/方向/入场标签/请求数量与价格，已分配时含订单 ID，`Info["reject_code"]`、`status_msg` 为原因）写入 journal 的 `EntryDrops` 发件箱，`enter` 在 `m.mu` 之外经 `deliverDrops` 派发 `OdChgExitFill`（先派发后移除，`dropMu.TryLock` 保证不嵌套，回调内排队的请求由所在的 `ProcessOrders` drain 或 `deliver` 内的 `flushCallbackOrders` 提交）；`poll` 开头也会派发遗留项（重启后）。回测里不产生订单也不回调的准入拒绝（`max_open_orders`/`max_simul_open`、禁入开关、亏损停止暂停，owner 的 `admission_limit`）在 Hub 保持静默，`enter` 仍返回 `nil, nil`。
 - `RemoteCommandService.CloseOrders` 跳过已处于终态（`Status >= InOutStatusFullExit`）的订单：execution 路径的开放订单注册表保留终态投影。
+- 仪表盘订阅接收本地订单提交与成交、内嵌与 Hub 时序订单投影通知。内嵌与 Hub 时序投影同时对携带账本分录的事实发出余额通知，本地成交也提示刷新余额。Hub 正常轮次在订单视图更新后发送该页通知，ACK 失败时仍发送已观察到的事实。按运行时及账户隔离订阅，使用投影事件 ID 和订单身份做有界去重，积压时断开订阅以便重新查询快照。 无事件订阅的进程只检查原子计数，跳过订阅表与发布锁，钱包余额同步跳过比较。
 
 ### 4. 策略意图进入订单管理器
 
@@ -165,6 +167,8 @@
 | 致命亏损熔断（`fatal_stop`） | 支持（语义变化） | 由账户 owner 按权益回落度量并持久化暂停（`ts_loss_stop.go`），不再按已平仓订单亏损求和 | 已在 execution 内；窗口与口径见 `06_execution.md` |
 | 接管策略（`take_over_strat`） | 支持（部分） | 外部接管记录经 `hub_order_takeover.go` 恢复为策略订单；旧栈自动把交易所用户持仓生成“用户开仓”跟踪单的流程不再存在 | owner 导入场所持仓并按接管策略分配 lot |
 | 改单 | 支持 | `hub_order_edit.go` 支持限价入场/出场、止损、止盈、追踪的改单；旧栈直接修改交易所条件单的路径已删除 | 已在 execution 内 |
+| 仪表盘手动入场 | 支持 | 时序任务经 `StratJob.OpenOrder` 和账户订单管理器提交市价或限价请求，可附止损。`NoTrade` 和无订单管理器的只读机器人拒绝 | 使用现有时序订单桥和账户准入 |
+| 仪表盘策略任务入场控制 | 支持 | 以账户、品种、周期与任务标识定位时序任务。暂停保存当前方向限制并阻止新入场，恢复还原原限制。既有挂单、持仓退出和策略回调继续处理 | 使用现有任务开仓限制 |
 | `close_on_stuck` | 支持 | 延迟监控经 `CloseAccOrdersWithState` 调用账户管理器 `ExitOrder`，只覆盖 runtime 已注册管理器的账户 | 多账户 runtime 需为每个账户注册管理器 |
 | 钱包快照落库 | 拒绝（不写入） | 不再写 `wallet_snapshot` 表；存储层保留 | 由账户 owner 周期写入权益与余额快照 |
 | `--out` 实盘 dump | 拒绝 | `rejectExecutionDump` 报错 | 把 dump sink 接到 execution 的行情与命令流 |
@@ -173,10 +177,17 @@
 
 - 账户 owner 按权益回落度量并持久化暂停状态（`SharedOrderMgr` / `HubOrderMgr` 构造时登记 `ts_loss_stop.go` 的策略），见 `06_execution.md` 的"亏损熔断"。旧的按已平仓订单亏损求和的 cron 熔断（`fatal_stop` 旧实现）已删除。
 
-### 8. 远程命令（web / telegram / cli）
+### 8. 远程命令（web / telegram / cli / mcp）
 
-- `rpc/telegram.go:1237` 解析订单 ID（仅 `ParseInt`）→ `t.orders().CloseOrder`（:1246）→ `TelegramOrderManager.CloseOrder`（`biz/telegram_order_manager.go:98`，硬编码 `ExitTag: telegram_close`、`Confirmed: true`）→ `RemoteCommandService.CloseOrders`（`biz/remote_command.go:236`）→ `Run`（:80：账户与 NoTrade 校验、幂等键、每 source:actor:action 1 秒限频、审计）→ `runClose`（:145）→ `ExecClose`：有 deps 时 `CloseAccOrdersWithState`（经账户注册的 `HubOrderMgr`/`SharedOrderMgr`），否则 `FindOpenOrders` + `CloseAccOrders`。Telegram 入口需要有人调用 `InitTelegramOrderManager`，当前 execution 路径未接线。
+- Telegram 单笔平仓解析订单 ID 后经 `TelegramOrderManager.CloseOrder` 调用 `RemoteCommandService.CloseOrders`，使用 `telegram_close` 标签并标记已确认。服务校验账户和 `NoTrade`，执行幂等检查、限频和审计。有运行时依赖时经 `CloseAccOrdersWithState` 调用该账户的订单管理器，旧入口经 `FindOpenOrders` 和 `CloseAccOrders`。
+- 带键平仓按来源、操作者、账户、动作和幂等键查找结果。同键异参拒绝，执行中的同键请求返回进行中。跨过平仓执行边界后，同键重试返回原始成功数、失败数和错误，包含部分失败及零笔确认的错误。订单查找等执行前失败可用同键重试，仍受限频约束。单笔默认使用订单 ID 派生键，无键全部平仓每次按当时的活动订单执行。需要继续平仓时先核实在途委托与仓位，再以新键和明确目标发起新命令。幂等结果保存在当前服务进程内。
 - 全部平仓 `CloseAllOrders`（:111）置 `All:true, Confirmed:true`。交易开关 `DisableTrading`/`EnableTrading`（:126/:140）→ `runTradingSwitch`（:156，`SetNoEnterUntil`）。
+- `force_enter` 要求显式确认、运行中的时序任务和正数报价币金额。它遵守任务方向限制、账户的入场开关及订单管理器准入。返回提交状态，成交以订单视图为准。带幂等键的请求生成稳定的订单命令 ID，Hub 可用现有日志防止重复执行。
+- `set_job_params` 校验策略声明的数值参数及范围、整数约束，然后调用该策略的 `OnPostApi`。消息含 `action: set_job_params` 和 `params: map[string]float64`，`jobs` 只包含指定账户下的一个任务。策略回调用自身的并发保护应用参数，成功后置 `msg["applied"] = true`。任务页展示已确认的值。
+- `set_job_enabled` 暂停或恢复任务入场。账户级 `set_entry_pause` 允许暂停 1 至 168 小时或清除手动暂停。任务控制、参数展示覆盖值和手动账户开关为运行时状态。
+- 新动作的幂等键按来源、操作者、账户和动作分隔，同键异参会被拒绝。审计同时写日志及数据目录下 `logs/remote-audit-<节点标识哈希>.jsonl`。节点标识由机器人名称、环境、市场、交易所与 API 地址构成。JSONL 记录动作状态、账户和目标，查询按账户隔离。持久化异常写错误日志。
+- 实盘 MCP 以 `mcp` 为来源，审计操作者记录 `JWT用户名/客户端名`。命令服务按 JWT 用户和动作限频，每秒最多执行一次。幂等键另按账户分隔，浏览器助手与直接 MCP 共用同一用户身份。平仓工具共用 `close_order` 动作，账户写入受 `NoTrade` 和订单管理器约束。
+- MCP 写工具要求幂等键。省略 `confirm` 或传 `false` 返回账户、影响订单数及名义金额预览。平仓金额按品种计，使用剩余成交量与可用报价估算。手动入场展示请求金额。确认后的实际范围以执行时的活动订单及策略校验为准。
 
 ### 9. 钱包记账
 
@@ -184,7 +195,7 @@
 - 缺资记录（`wallet_shortage.go`）：`EnterOd` 的入场拒绝（`entry_reject`）与按 `min_open_rate` 缩量（`entry_reduced`）、`UpdateOds` 补缴保证金失败（`margin_top_up`）计入 `BanWallets.FundShortage()`。每类首次打 WARN，其余 Debug；`marginTopUpFails` 按每单每 bar 计，`marginTopUpOrders` 与事件明细每单只记首次；明细上限 `FundShortageEventMax`（1000），计数不受限。被拒入场不进订单列表，此处是其唯一记录。
 - 拆单：`InOutOrder.CutPart` 把 `AmtDust` 以内的成交余量并入拆出部分，原单成交量归零时清零 `Profit/ProfitRate`；`ExitReq.FilledOnly/UnFillOnly` 判断部分成交同样用 `AmtDust` 容差。
 - 实盘（`w.envReal()`）：Confirm/Exit 直接返回，不做本地记账。execution 账户的余额与权益由账户 owner 的账本给出（`account_metrics.go`）。
-- 同步：`SyncBalancesWith` → `FetchBalance` → `UpdateWalletByBalances`；`WalletStaleMS=1h` 供按需刷新。旧的余额轮询与 WebSocket 余额推送（`StartLoopBalancePositions`、`WatchLiveBalances`）已删除。
+- 同步经 `SyncBalancesWith`、`FetchBalance` 到 `UpdateWalletByBalances`，`WalletStaleMS=1h` 供按需刷新。已应用的钱包金额发生变化时向仪表盘发布余额刷新通知。
 - 估值：`calcLegal` 以 `valuationPrice` 取价。标记价在最后一根 bar 后 60 秒过期；回测中（`bt_legacy_wallet_price`/`bt_strict` 的兼容钱包除外，保持旧行为）过期后回退到最后一根 bar 价，且持有的基础币（如 `BNB`）无同名 key 时依次尝试 `BNB/{USDT,USDC,FDUSD,BUSD,USD}` 及其永续 `:{quote}`（`lastBarPriceOfCoin`）。仍无价的币被跳过，`skipWarned` 保证每币只打一次 Info，之后降为 Debug。策略侧只读查询走 `BanWallets.AccountMetrics`（`account_metrics.go`）：模拟/回测合约以结清余额加当前未平订单 `Profit` 计算实时净值，不读取 `ItemWallet.UnrealizedPOL` 缓存以避免同时间步平仓后双计；现货可用余额扣除未平多单持有的基础币。
 - 快照：钱包快照的写入（原 `StartLiveWalletSnapshots`）已随旧栈删除；`orm/ormo/wallet_snapshot.go` 的存储层保留，当前无写入方。
 
@@ -249,6 +260,8 @@ execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 p
 2. 入口调用 `StartWebAPI`（`api_server` 启用时启动仪表盘；停止/等待钩子经 `runtimeShutdownLifecycle` 注册），再按需 `startup` 钩子、`StartExecutionRobotCrons`；`PublishSeries` 把行情行推给仪表盘订阅者。
 3. 账户检查：内嵌 provider 的机器人在 `entry/time_series_execution.go`、`entry/factor_live.go` 调 `live.VerifyLiveAccountsWithRuntimeDeps`，任一账户出错即返回 `live account check failed: …` 并终止启动（execution 管理器不识别 `NoTrade`，故不用置位方式）；Hub 生产账户注册时由 `entry/hub_account_check.go:verifyHubProductionAccount` 调 `live.CheckAccountWithExchange`（无副作用），在构造适配器、账本之前执行。Hub 检查的硬错误：无交易权限（交易所报告时）、余额/账户权限拉取失败、对冲（双向）持仓模式；仅告警：允许提币、IP 不受限；交易所不报告持仓模式时告警并依赖适配器对对冲持仓的拒绝。不重复的项：余额相对 `wallet_amounts` 的 1/3 规则（传入空预期；首次注册的 `BootstrapCapital` 已核对已结算现金与声明资金）；保证金模式（`marginAware=false`）。干跑（dry_run）账户无凭据，不检查。
 4. 停止：`Runtime.Close` 取消 → `OnClose` 停止钩子；`runShutdownPhases` 逆序执行 stop 与 join 钩子。外壳不做 `exitCleanUp`（订单管理器、策略、通知由 `Runtime` 自己关闭）。
+
+仪表盘从 `PublishSeries` 记录非预热行情到达时间，沿用对应运行时的进程状态。执行状态从内嵌账户或 Hub 账本快照读取。仅绑定 `HubAccountReader` 的因子机器人可显示权益和可用额，账本明细保留未知。状态和风险查询沿用账户鉴权。
 
 ## 配置项与外部依赖
 

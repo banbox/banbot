@@ -25,6 +25,7 @@
 | `account_transient.go` | 瞬时读失败分类 `transientAccountReadError`、`ErrAccountQuoteNotVisible`、停摆日志/限流暂停 `transientOutage`，及对账/资金费节拍常量 |
 | `account_service_policy.go` | 账户报价、`AccountRisk`、`RegisterAccountQuotes`、绑定校验 `ValidateAccountBindings` |
 | `account_service_state.go` | 借用者的只读/受控访问器（`WithState`、`ReadQuote`、`AdvancePaperQuote`） |
+| `dashboard_status.go` | 内嵌与 Hub 的账户只读状态。读取就绪标志、持久化账本的 sender 所在进程 PID、账本快照前最多 64 条已提交事件中的成功对账时间，以及检查点保留的最近一次亏损熔断。内嵌风控页还读取当日权益峰值。Hub 通过 `dashboard-status` 与 `dashboard-targets` RPC 提供该状态和最新已接受计划的目标子集。 |
 | `account_bootstrap.go` | `BootstrapCapital`：一次性导入已结算现金与策略分配 |
 | `account_recovery.go` | `RefreshWorkingOrders`：周期性修复漏掉的流更新，并撤销过期挂单 |
 | `account_policy.go` | `AccountPolicy`：不可变账户策略注册（限额、策略上限不可改） |

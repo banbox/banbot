@@ -138,6 +138,8 @@
 
 ## 关键流程
 
+Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取。接口使用注册的来源和字段，保留 `DataSeries.Values map[string]any` 中的扩展列、数值和 NULL。开发 Web 与 MCP 的下载任务共享 `entry/runtime_web.go` 的维护执行器。下载交给 ORM，在 QuestDB 中等待写入时间戳以及覆盖元数据可见后再报告完成。覆盖预检独立读取已登记区间。
+
 ### 派生 K 线表达式
 
 - `strat.CollectDataSubs` 展开表达式腿，合并 K 线字段投影和预热数量。派生源 `derived` 使用负 SID，仅纳入运行时策略路由。实际读取、下载和订阅仅针对 K 线腿。
