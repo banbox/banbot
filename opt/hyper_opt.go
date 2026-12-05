@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"math/rand"
 	"os"
@@ -43,6 +44,10 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	if err != nil || t == nil {
 		return err
 	}
+	workbench, err := workbenchOptions()
+	if err != nil {
+		return err
+	}
 	var lastWal map[string]float64
 	var lastRes *BTResult
 	var lastOrders []*ormo.InOutOrder
@@ -50,6 +55,8 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	pbar := utils.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "BtOpt")
 	defer pbar.Close()
 	for t.curMs < t.allEndMs {
+		window := WorkbenchWindow{TrainStartMS: t.curMs - t.reviewMSecs, TrainEndMS: t.curMs,
+			TestEndMS: min(t.curMs+t.runMSecs, t.allEndMs), Status: "skipped"}
 		pbar.Add(int(t.runMSecs / 1000))
 		polStr, err := t.next(args.PairPicker)
 		if err != nil {
@@ -62,6 +69,11 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 		if len(polList) == 0 {
 			log.Warn("no RunPolicy for ", zap.Int64("start", t.dateRange.StartMS/1000),
 				zap.Int64("end", t.curMs/1000))
+			if workbench != nil {
+				if err := appendWorkbenchRow(filepath.Join(t.outDir, WindowFile), window); err != nil {
+					return err
+				}
+			}
 			t.curMs += t.runMSecs
 			continue
 		}
@@ -74,6 +86,7 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 		if err != nil {
 			return err
 		}
+		previousOrders := len(lastOrders)
 		err = runWithCleanup(cleanup, func() *errs.Error {
 			deps := bt.RuntimeDependencies()
 			if deps == nil || deps.Trading == nil || deps.Orders == nil {
@@ -95,6 +108,18 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 		})
 		if err != nil {
 			return err
+		}
+		if workbench != nil {
+			window.Status = "ok"
+			window.Policies = make(map[string]map[string]float64, len(lastPols))
+			for i, policy := range lastPols {
+				window.Policies[fmt.Sprintf("%d · %s", i+1, policy.Key())] = policy.Params
+			}
+			window.Cumulative = trialMetrics(lastRes)
+			window.TestOrders = len(lastOrders) - previousOrders
+			if err := appendWorkbenchRow(filepath.Join(t.outDir, WindowFile), window); err != nil {
+				return err
+			}
 		}
 		t.curMs += t.runMSecs
 	}
@@ -779,6 +804,23 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 		return 0, err
 	}
 	params := pol.HyperParams()
+	workbench, workbenchErr := workbenchOptions()
+	if workbenchErr != nil {
+		return 0, workbenchErr
+	}
+	if workbench == nil && method == "grid" {
+		return 0, errs.NewMsg(errs.CodeParamInvalid, "grid requires optimization workbench options")
+	}
+	if workbench != nil {
+		space, count, spaceErr := WorkbenchSpace(method, params, workbench.Parameters)
+		if spaceErr != nil {
+			return 0, errs.New(errs.CodeParamInvalid, spaceErr)
+		}
+		params = space
+		if method == "grid" {
+			rounds = count
+		}
+	}
 	if len(params) == 0 {
 		log.Warn("no hyper params, skip optimize", zap.String("strat", title))
 		return 0, nil
@@ -791,8 +833,24 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 	}
 	flog.WriteString(fmt.Sprintf("\n============== %s =============\n", title))
 	var resList = make([]*OptInfo, 0, rounds)
+	idLength := 6
+	var fixedParams map[string]float64
+	if workbench != nil {
+		idLength = 12
+		if pol.Params == nil {
+			pol.Params = make(map[string]float64)
+		}
+		if method == "grid" {
+			fixedParams = maps.Clone(pol.Params)
+		}
+	}
 	runOptJob := func(data map[string]float64) (float64, *errs.Error) {
-		jobId := utils.RandomStr(6)
+		if len(fixedParams) != 0 {
+			merged := maps.Clone(fixedParams)
+			maps.Copy(merged, data)
+			data = merged
+		}
+		jobId := utils.RandomStr(idLength)
 		ints := make(map[string]bool)
 		for k, v := range data {
 			pol.Params[k] = v
@@ -800,25 +858,46 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 		}
 		bt, loss, err := runBTOnce(snapshot, factory, []*config.RunPolicyConfig{pol})
 		if err != nil {
+			if workbench != nil {
+				if writeErr := recordWorkbenchTrial(flog, pol, snapshot.View(), jobId, data, nil, err); writeErr != nil {
+					return 0, writeErr
+				}
+				if method == "grid" && err.Code == core.ErrBadConfig {
+					return 0, nil
+				}
+			}
 			return 0, err
 		}
 		o := &OptInfo{Score: -loss, Params: data, Ints: ints, BTResult: bt.BTResult, ID: jobId}
 		line := o.ToLine()
 		flog.WriteString(line + "\n")
 		log.Warn(line)
-		bt.dumpDetail(filepath.Join(detailDir, jobId+".json"))
+		detailErr := bt.dumpDetail(filepath.Join(detailDir, jobId+".json"))
+		if workbench != nil {
+			if writeErr := recordWorkbenchTrial(flog, pol, snapshot.View(), jobId, data, bt.BTResult, nil); writeErr != nil {
+				return 0, writeErr
+			}
+			if detailErr != nil {
+				return 0, detailErr
+			}
+		}
 		o.BTResult.DelBigObjects()
 		resList = append(resList, o)
 		return loss, nil
 	}
 	var err *errs.Error
-	if method == "bayes" {
+	if method == "grid" {
+		err = runWorkbenchGrid(workbench.Parameters, rounds, runOptJob)
+	} else if method == "bayes" {
 		err = runBayes(rounds, params, runOptJob)
 	} else {
 		err = runGOptuna(method, rounds, params, runOptJob)
 	}
 	if err != nil {
 		return 0, err
+	}
+	if workbench != nil && len(resList) == 0 {
+		return 0, errs.NewMsg(errs.CodeRunTime, "optimization produced no successful trials for %s", title)
 	}
 	best := calcBestBy(resList, picker)
 	if best.BTResult == nil {

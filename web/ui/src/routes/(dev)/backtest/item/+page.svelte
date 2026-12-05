@@ -1,7 +1,8 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
   import { page } from '$app/state';
-  import { onMount } from 'svelte';
+  import { browser } from '$app/env';
+  import { getContext, onMount } from 'svelte';
   import { getApi } from '$lib/netio';
   import { alerts } from "$lib/stores/alerts";
   import CodeMirror from '$lib/dev/CodeMirror.svelte';
@@ -30,6 +31,14 @@
   import type { UnifiedBacktestReport } from '$lib/dev/types';
   import UnifiedReport from '$lib/results/UnifiedReport.svelte';
   import { readUnifiedReport, riskMetric } from '$lib/results/report';
+  import { backtestSnapshot, cancelBacktest, cancelled, isActive } from '$lib/backtest/api';
+  import { localizeHref } from '$lib/paraglide/runtime';
+  import { modals } from '$lib/stores/modals';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import BenchmarkControl from '$lib/results/BenchmarkControl.svelte';
+  import ResearchChart from '$lib/results/ResearchChart.svelte';
+  import TrialReport from '$lib/optimize/TrialReport.svelte';
+  import { drawdownPoints, equityPoints, normalizeWindow, returnPoints, type Benchmark, type Point, type TimeWindow } from '$lib/results/research';
 
   let id = $state('');
   let btPath = $state('');
@@ -41,7 +50,26 @@
   let configText = $state('');
   let editor: CodeMirror | null = $state(null);
   let task = $state<BackTestTask | null>(null);
+  let lifecycle = $state(0);
+  let cancelling = $state(false);
+  let checkingStatus = false;
   let exsMap = $state<Record<string, ExSymbol> | null>(null);
+  let runInfo = $state<{ inputs: Record<string, unknown>; durationMS?: number; totalFee?: number }>();
+  let benchmark = $state<Benchmark | null>(null);
+  let windowStart = $state('');
+  let windowEnd = $state('');
+  let windowError = $state(false);
+  let orderRequest = 0;
+  const optimization = $derived(browser ? page.url.searchParams.get('optimization') ?? '' : '');
+  const trial = $derived(browser ? page.url.searchParams.get('trial') ?? '' : '');
+  const equity = $derived(equityPoints(detail as (BacktestDetail & { dailyEquity?: Point[] }) | null));
+  const bounds = $derived<TimeWindow>([task?.startAt || detail?.startMS || 0, task?.stopAt || detail?.endMS || 0]);
+  const selectedDate = (ms: number) => fmtDateStr(ms, 'YYYY-MM-DDTHH:mm:ss', $displayTimezone);
+
+  function showResearchValue(value: unknown) {
+    if (value == null || value === '') return '—';
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  }
 
   // 策略代码相关状态
   let treeData = writable<Tree>({ children: [] });
@@ -60,6 +88,7 @@
   let exitTag = $state('');
   let startMS = $state(0);
   let endMS = $state(0);
+  const selection = $derived<TimeWindow | null>(startMS > 0 && endMS > startMS ? [startMS, endMS] : null);
   let odNums = $state<number[]>();
   
   // 排序相关状态
@@ -85,7 +114,7 @@
   let detailOrder = $state<InOutOrder | null>(null);
   let drawOrder = $state<InOutOrder | null>(null);
   let clickOrder = $state<number>(0);
-  let timeRange = $state({ start: 0, end: 300 });
+  let timeRange = $state({ start: 0, end: 1000 });
   let showOrderModal = $state(false);
   let drawMultiple = $state(true);
   const TRADE_GROUP = 'ban_trades';
@@ -99,19 +128,64 @@
 
   let activeGroupTab = $state('pairs'); // 添加分组tab状态
 
-  onMount(async () => {
-    id = page.url.searchParams.get('id') || '';
-    await loadDetail();
-    if(task?.status !== 3 && !unified && !invalidUnified) {
-      setActiveTab('logs');
-    }
-    if(activeTab === 'strat_code') {
-      await loadStratTree();
-    }
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({
+      symbol: symbol || undefined,
+      start_ms: startMS || detail?.startMS || task?.startAt || undefined,
+      end_ms: endMS || detail?.endMS || task?.stopAt || undefined
+    });
+    return () => setAgentContext?.({});
   });
 
+  onMount(() => {
+    if (optimization && trial) return;
+    id = page.url.searchParams.get('id') || '';
+    void refreshStatus(true);
+    const timer = setInterval(() => {
+      if (isActive(lifecycle) && !cancelling) void refreshStatus();
+    }, 3000);
+    return () => clearInterval(timer);
+  });
+
+  async function refreshStatus(initial = false) {
+    if (checkingStatus) return;
+    checkingStatus = true;
+    try {
+      const rsp = await backtestSnapshot(id);
+      if (rsp.code !== 200) {
+        if (initial) alerts.error(rsp.msg || m.bt_request_failed());
+        return;
+      }
+      if (cancelling && !initial) return;
+      const old = lifecycle;
+      lifecycle = rsp.data.status;
+      if (lifecycle === cancelled) return;
+      if (isActive(lifecycle)) {
+        if (initial) setActiveTab('logs');
+      } else if (initial || old !== lifecycle) {
+        await loadDetail();
+      }
+    } finally {
+      checkingStatus = false;
+    }
+  }
+
+  async function cancelTask() {
+    if (!await modals.confirm(m.bt_confirm_cancel({ id }))) return;
+    cancelling = true;
+    const rsp = await cancelBacktest(Number(id));
+    cancelling = false;
+    if (rsp.code !== 200) {
+      alerts.error(rsp.msg || m.bt_request_failed());
+      await refreshStatus();
+      return;
+    }
+    lifecycle = cancelled;
+  }
+
   async function loadDetail() {
-    const rsp = await getApi('/dev/bt_detail', { task_id: id });
+    const rsp = await getApi('/dev/bt_detail', { task_id: id, research: true });
     if(rsp.code != 200) {
       alerts.error(rsp.msg || 'load detail failed');
       return;
@@ -123,9 +197,11 @@
     invalidUnified = rsp.unified && !unified ? rsp.unified : null;
     if (invalidUnified) alerts.error(m.result_invalid_report());
     task = rsp.task;
+    runInfo = rsp.research;
     exsMap = rsp.exsMap;
     if(detail) {
-      odNums = detail.plots.odNum;
+      odNums = detail.plots?.odNum;
+      if (task?.status === 3) activeTab = 'overview';
     }else if (unified || invalidUnified) {
       odNums = [];
       activeTab = 'overview';
@@ -136,6 +212,7 @@
   }
 
   async function loadOrders() {
+    const request = ++orderRequest;
     const start = startMS || parseInputTime(startDate);
     const end = endMS || parseInputTime(endDate ? endDate + 'T23:59:59.999' : '');
     if (Number.isNaN(start) || Number.isNaN(end)) {
@@ -161,6 +238,7 @@
     }
     
     const rsp = await getApi('/dev/bt_orders', params);
+    if (request !== orderRequest) return;
     if(rsp.code != 200) {
       alerts.error(rsp.msg || 'load orders failed');
       return;
@@ -236,11 +314,64 @@
   }
 
   function changeTimeRange(start: number, end: number) {
-    if(!task) return;
-    const totalMS = task.stopAt - task.startAt;
-    startMS = task.startAt + start * totalMS / 1000;
-    endMS = task.startAt + end * totalMS / 1000;
-    loadOrders();
+    const duration = bounds[1] - bounds[0];
+    const range = normalizeWindow(bounds, bounds[0] + start * duration / 1000, bounds[0] + end * duration / 1000);
+    if (range) selectWindow(range);
+  }
+
+  function selectWindow(range: TimeWindow | null) {
+    [startMS, endMS] = range ?? [0, 0];
+    windowStart = range ? selectedDate(range[0]) : '';
+    windowEnd = range ? selectedDate(range[1]) : '';
+    windowError = false;
+    startDate = endDate = '';
+    const duration = bounds[1] - bounds[0];
+    if (duration > 0) {
+      timeRange.start = range ? (range[0] - bounds[0]) * 1000 / duration : 0;
+      timeRange.end = range ? (range[1] - bounds[0]) * 1000 / duration : 1000;
+    }
+    currentPage = 1;
+    if (activeTab === 'orders' || activeTab === 'analysis') void loadOrders();
+    if (activeTab === 'analysis') {
+      if (drawOrder) onOrderAnalysis(drawOrder);
+      else if (range) showKline(range);
+    }
+  }
+
+  function applyWindow(event: SubmitEvent) {
+    event.preventDefault();
+    const start = parseInputTime(windowStart, $displayTimezone);
+    const end = parseInputTime(windowEnd, $displayTimezone);
+    const range = start > 0 && end > start ? normalizeWindow(bounds, start, end) : null;
+    if (range) selectWindow(range);
+    else windowError = true;
+  }
+
+  function focusOrder(order: InOutOrder) {
+    const step = makePeriod(order.timeframe).secs * 1000;
+    const range = normalizeWindow(bounds, order.enter_at - step * 30, (order.exit_at || order.enter_at) + step * 10);
+    if (range) selectWindow(range);
+    activeTab = 'analysis';
+    onOrderAnalysis(order);
+    void loadOrders();
+  }
+
+  function showKline(range: TimeWindow, exs?: ExSymbol, timeframe?: string) {
+    if (!exs) exs = Object.values(exsMap ?? {}).find(item => task?.pairs.split(',').includes(item.symbol));
+    if (!exs) return;
+    const period = makePeriod(timeframe || task?.periods.split(',')[0] || '1h');
+    kcSave.update(c => {
+      c.symbol = { market: exs.market, exchange: exs.exchange, ticker: exs.symbol, name: exs.symbol, shortName: exs.symbol };
+      c.period = period;
+      c.dateStart = fmtDateStr(range[0], 'YYYYMMDD', $displayTimezone);
+      c.dateEnd = fmtDateStr(range[1] + 86400000, 'YYYYMMDD', $displayTimezone);
+      return c;
+    });
+    kcCtx.update(c => {
+      [c.timeStart, c.timeEnd] = range;
+      c.fireOhlcv += 1;
+      return c;
+    });
   }
 
   function formatNumber(num: number, decimals = 2) {
@@ -261,22 +392,9 @@
     }
     const period = makePeriod(order.timeframe);
     const showStartMS = order.enter_at - period.secs * 1000 * 300;
-    const showEndMS = order.exit_at + period.secs * 1000 * 100;
-    const dayMs = 24 * 60 * 60 * 1000;
+    const showEndMS = (order.exit_at || order.enter_at) + period.secs * 1000 * 100;
     pairOrders = [drawOrder];
-    kcSave.update(c => {
-      c.symbol = { market: exs.market, exchange: exs.exchange, ticker: order.symbol, name: order.symbol, shortName: order.symbol };
-      c.period = period;
-      c.dateStart = fmtDateStr(showStartMS, 'YYYYMMDD', $displayTimezone);
-      c.dateEnd = fmtDateStr(showEndMS + dayMs, 'YYYYMMDD', $displayTimezone);
-      return c;
-    });
-    kcCtx.update(c => {
-      c.timeStart = showStartMS;
-      c.timeEnd = showEndMS;
-      c.fireOhlcv += 1;
-      return c;
-    });
+    showKline(selection ?? [showStartMS, showEndMS], exs, order.timeframe);
   }
 
   async function drawChartOrders(startMS: number, endMS: number){
@@ -546,8 +664,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
       loadStratTree();
     } else if(activeTab === 'analysis') {
       loadOrders().then(() => {
+        if (activeTab !== 'analysis') return;
         if(orders.length > 0) {
           onOrderAnalysis(orders[0]);
+        } else if (selection) {
+          showKline(selection);
         }
       });
       setTimeout(() => {
@@ -557,18 +678,50 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
   }
 </script>
 
+{#if optimization && trial}
+  {#key `${optimization}:${trial}`}<TrialReport {optimization} {trial} />{/key}
+{:else}
 <div class="px-4 py-6 flex-1 flex flex-col">
   <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
     <div class="flex flex-wrap items-center gap-4 min-w-0">
       <h1 class="text-2xl font-bold">{m.bt_report()}: {id}</h1>
       <div class="text-sm opacity-75 break-all">{btPath}</div>
     </div>
-    <button class="btn btn-sm btn-ghost gap-2" onclick={() => history.back()}>
-      <Icon name="double-left" class="size-4" />
-      {m.back()}
-    </button>
+    <div class="flex flex-wrap gap-2">
+      {#if lifecycle}
+        <a class="btn btn-sm btn-outline" href={localizeHref(`/backtest/new?from=${encodeURIComponent(id)}`)}>{m.bt_copy_config()}</a>
+      {/if}
+      {#if isActive(lifecycle)}
+        <button class="btn btn-sm btn-outline" disabled={cancelling} onclick={cancelTask}>{m.bt_cancel_task()}</button>
+      {/if}
+      <button class="btn btn-sm btn-ghost gap-2" onclick={() => history.back()}>
+        <Icon name="double-left" class="size-4" />
+        {m.back()}
+      </button>
+    </div>
   </div>
+  {#if runInfo}
+    <section class="mb-5 border-y border-base-300 py-3" aria-label={m.research_run_info()}>
+      <h2 class="mb-2 font-semibold">{m.research_run_info()}</h2>
+      <dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-4 xl:grid-cols-6">
+        <div><dt>{m.research_binary_version()}</dt><dd>{showResearchValue(runInfo.inputs.binaryVersion)}</dd></div>
+        <div><dt>{m.bt_strategy_version()}</dt><dd class="break-all">{showResearchValue(runInfo.inputs.strategyVersion)}</dd></div>
+        <div><dt>{m.time_range()}</dt><dd class="tabular-nums">{bounds[0] ? selectedDate(bounds[0]) + ' → ' + selectedDate(bounds[1]) : '—'}</dd></div>
+        <div><dt>{m.bt_data_source()}</dt><dd class="break-all">{showResearchValue(runInfo.inputs.dataSource)}</dd></div>
+        <div><dt>{m.research_runtime()}</dt><dd class="tabular-nums">{runInfo.durationMS == null ? '—' : formatDuration(runInfo.durationMS)}</dd></div>
+        <div><dt>{m.tot_fee()}</dt><dd class="tabular-nums">{runInfo.totalFee == null ? '—' : formatNumber(runInfo.totalFee)}</dd></div>
+        <div class="col-span-2"><dt>{m.research_config_hash()}</dt><dd class="break-all font-mono text-xs">{showResearchValue(runInfo.inputs.configFingerprint)}</dd></div>
+        <div class="col-span-2"><dt>{m.research_input_hash()}</dt><dd class="break-all font-mono text-xs">{showResearchValue(runInfo.inputs.inputFingerprint)}</dd></div>
+        <div><dt>{m.bt_costs()}</dt><dd class="break-all">{showResearchValue(runInfo.inputs.fees)}</dd></div>
+        <div><dt>{m.live_config_display_timezone()}</dt><dd>{showResearchValue(runInfo.inputs.displayTimezone)}</dd></div>
+      </dl>
+      <p class="mt-2 text-xs opacity-75">{m.research_input_scope()}</p>
+    </section>
+  {/if}
 
+  {#if lifecycle === cancelled}
+    <p class="rounded bg-base-200 p-4" role="status">{m.bt_cancelled()}</p>
+  {:else}
   <div class="flex flex-col md:flex-row gap-4 flex-1 min-w-0">
     <!-- 左侧导航 -->
     <div class="w-full md:w-[13%] flex-shrink-0">
@@ -613,6 +766,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
     <!-- 右侧内容 -->
     <div class="flex-1 flex flex-col min-w-0">
+      {#if selection && activeTab !== 'assets'}
+        <div class="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span>{m.research_selection()} · {selectedDate(selection[0])} – {selectedDate(selection[1])}</span>
+          <button class="btn btn-xs btn-ghost" onclick={() => selectWindow(null)}>{m.reset()}</button>
+        </div>
+      {/if}
       <!-- K线图区域 -->
       <div class="h-[60vh] flex flex-col" class:hidden={activeTab !== 'analysis'}>
         <Chart class="border" bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true}/>
@@ -885,7 +1044,38 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
         {/if}
 
       {:else if activeTab === 'assets'}
-        <iframe src={assetsUrl} class="w-full flex-1" title={m.bt_assets()} ></iframe>
+        {#if equity.length >= 2 && bounds[1] > bounds[0]}
+          <div class="space-y-4">
+            <BenchmarkControl taskID={id} update={value => benchmark = value} />
+            <form class="flex flex-wrap items-end gap-2" onsubmit={applyWindow}>
+              <label class="fieldset"><span>{m.research_start()} ({$displayTimezone})</span>
+                <input class="input input-sm" type="datetime-local" step="1" bind:value={windowStart} required />
+              </label>
+              <label class="fieldset"><span>{m.research_end()} ({$displayTimezone})</span>
+                <input class="input input-sm" type="datetime-local" step="1" bind:value={windowEnd} required />
+              </label>
+              <button class="btn btn-sm btn-outline">{m.query()}</button>
+              {#if selection}<button class="btn btn-sm btn-ghost" type="button" onclick={() => selectWindow(null)}>{m.reset()}</button>{/if}
+              {#if windowError}<p class="text-error" role="alert">{m.invalid_input_time()}</p>{/if}
+            </form>
+            <ResearchChart label={m.bt_assets()} lines={[{label: m.bt_assets(), points: equity}]}
+              {bounds} {selection} select={selectWindow} />
+            <ResearchChart label={m.research_drawdown()} lines={[{label: m.research_drawdown(), points: drawdownPoints(equity)}]}
+              {bounds} {selection} select={selectWindow} />
+            {#if benchmark}
+              <ResearchChart label={m.research_return()} lines={[
+                {label: m.research_return(), points: returnPoints(equity)},
+                {label: `${m.research_benchmark()} · ${benchmark.symbol}`, points: benchmark.points}
+              ]} {bounds} {selection} select={selectWindow} />
+            {/if}
+            <details>
+              <summary class="cursor-pointer">{m.research_original_assets()}</summary>
+              <iframe src={assetsUrl} class="h-[520px] w-full" title={m.bt_assets()} loading="lazy"></iframe>
+            </details>
+          </div>
+        {:else}
+          <iframe src={assetsUrl} class="w-full flex-1" title={m.bt_assets()}></iframe>
+        {/if}
 
       {:else if activeTab === 'enters'}
         <iframe src={entersUrl} class="w-full flex-1" title={m.bt_enters()} ></iframe>
@@ -934,7 +1124,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                 <span class="label-text text-xs">{m.start_time()}</span>
               </label>
               <input type="date" class="input input-sm w-36"
-                bind:value={startDate} onchange={loadOrders}
+                bind:value={startDate} disabled={!!selection} onchange={loadOrders}
               />
             </div>
             <div class="form-control">
@@ -942,7 +1132,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                 <span class="label-text text-xs">{m.end_time()}</span>
               </label>
               <input type="date" class="input input-sm w-36"
-                bind:value={endDate} onchange={loadOrders}
+                bind:value={endDate} disabled={!!selection} onchange={loadOrders}
               />
             </div>
             <button class="btn btn-sm btn-primary" onclick={loadOrders}>
@@ -957,7 +1147,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
               endDate = '';
               sortField = '';
               sortOrder = 'asc';
-              loadOrders();
+              selectWindow(null);
             }}>
               {m.reset()}
             </button>
@@ -1004,6 +1194,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                   <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('profit')}>
                     {m.profit()} <span class="text-xs opacity-60">{getSortIcon('profit')}</span>
                   </th>
+                  <th scope="col">{m.bt_analysis()}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1021,6 +1212,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
                     <td>{fmtNumber(order.exit?.average||order.exit?.price || 0)}</td>
                     <td>{fmtNumber(order.exit?.filled ||order.exit?.amount || 0)}</td>
                     <td>{formatNumber(order.profit)}</td>
+                    <td>
+                      <button class="btn btn-xs btn-ghost" title={m.bt_analysis()} aria-label={m.bt_analysis()}
+                        onclick={(event) => { event.stopPropagation(); focusOrder(order); }}>
+                        <Icon name="chart-bar" class="size-4" />
+                      </button>
+                    </td>
                   </tr>
                 {/each}
               </tbody>
@@ -1069,7 +1266,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
             <a class="link link-primary link-hover" onclick={() => loadLogs(false)}>{loadingLogs ? m.loading() : m.load_more()}</a>
             <br/>
             {formatLogTimes(logs, $displayTimezone)}
-            {#if task?.status == 2}
+            {#if isActive(lifecycle)}
               <a class="link link-primary link-hover" onclick={() => loadLogs(true)}>{loadingLogs ? m.refreshing() : m.refresh()}</a>
             {/if}
           </div>
@@ -1079,8 +1276,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
   </div>
 
   <!-- 订单详情弹窗 -->
-  <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false} />
+  <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}
+    lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''} />
+  {/if}
 </div>
+{/if}
 
 {#snippet statCard(title: string, claName: string, value: string | number, desc: string)}
   <div class="stat">

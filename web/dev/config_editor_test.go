@@ -129,6 +129,29 @@ func TestWebEditorConcurrentVersionedSavesKeepOneWinner(t *testing.T) {
 	}
 }
 
+func TestWebEditorCreatesOptionalLocalConfigOnlyFromMissingVersion(t *testing.T) {
+	app, _, basePath := editorTestApp(t, []byte("name: base\n"))
+	path := filepath.Join(filepath.Dir(basePath), "config.local.yml")
+	status, read, err := editorRequest(app, http.MethodGet, "/text?path="+url.QueryEscape(localEditorConfig), nil)
+	if err != nil || status != http.StatusOK || read["data"] != "" || read["digest"] != missingConfigDigest {
+		t.Fatalf("optional file read status=%d result=%v error=%v", status, read, err)
+	}
+	save := map[string]any{"path": localEditorConfig, "content": "name: local\n", "digest": read["digest"]}
+	status, _, err = editorRequest(app, http.MethodPost, "/save_text", save)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("create status=%d error=%v", status, err)
+	}
+	save["content"] = "name: stale\n"
+	status, _, err = editorRequest(app, http.MethodPost, "/save_text", save)
+	if err != nil || status != http.StatusConflict {
+		t.Fatalf("stale create status=%d error=%v", status, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "name: local\n" {
+		t.Fatalf("local config=%q error=%v", got, err)
+	}
+}
+
 func TestWebEditorDigestSurvivesReadOnlyConfigLoad(t *testing.T) {
 	raw := []byte(separateTestConfig)
 	app, server, path := editorTestApp(t, raw)

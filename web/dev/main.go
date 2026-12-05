@@ -2,8 +2,13 @@ package dev
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
+	"net"
 	"os"
+	"strconv"
+	"strings"
 
 	utils2 "github.com/banbox/banexg/utils"
 
@@ -84,6 +89,9 @@ func newCommand(factory ServerFactory) *cobra.Command {
 	command.Flags().StringVar(&ag.ConfigData, "config-data", "", "inline YAML config")
 	command.Flags().StringArrayVar((*[]string)(&ag.Configs), "config", nil, "config path; may be repeated")
 	command.Flags().StringVar(&ag.LogFile, "logfile", "", "log file path; defaults to the system temp directory")
+	command.Flags().BoolVar(&ag.MCP, "mcp", false, "enable the developer MCP HTTP endpoint")
+	command.Flags().BoolVar(&ag.MCPWrite, "mcp-write", false, "enable MCP source editing and builds")
+	command.Flags().IntVar(&ag.MCPPort, "mcp-port", 8001, "MCP HTTP port on 127.0.0.1")
 	return command
 }
 
@@ -108,6 +116,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			cleanup()
 		}
 	}()
+	server.agentWrite = ag.MCPWrite
 	if err := server.collectBtResults(); err != nil {
 		return err
 	}
@@ -116,7 +125,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	app := newWebApp()
 	app.Use(cors.New(cors.Config{AllowOrigins: "*"}))
 	if ag.Password != "" {
-		app.Use(basicauth.New(basicauth.Config{Users: map[string]string{"banbot": ag.Password}, Realm: "BanBot WebUI"}))
+		app.Use(webBasicAuth(ag.Password))
 	}
 	base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *server.Data)
 	base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
@@ -127,7 +136,28 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	if err := server.serveStatic(app); err != nil {
 		return err
 	}
-	return listenWithContext(server.ctx, app, fmt.Sprintf("%s:%v", ag.Host, ag.Port))
+	if ag.MCP {
+		stopMCP, err := server.listenMCP(ag)
+		if err != nil {
+			return err
+		}
+		defer stopMCP()
+	}
+	return listenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
+}
+
+func webBasicAuth(password string) fiber.Handler {
+	expected := sha256.Sum256([]byte(password))
+	return basicauth.New(basicauth.Config{
+		Unauthorized: func(c *fiber.Ctx) error {
+			c.Set(fiber.HeaderWWWAuthenticate, `Basic realm="BanBot WebUI"`)
+			return c.SendStatus(fiber.StatusUnauthorized)
+		},
+		Authorizer: func(user, supplied string) bool {
+			hash := sha256.Sum256([]byte(supplied))
+			return subtle.ConstantTimeCompare(expected[:], hash[:]) == 1 && user == "banbot"
+		},
+	})
 }
 
 func newWebApp() *fiber.App {

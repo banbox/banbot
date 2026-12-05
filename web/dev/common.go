@@ -23,6 +23,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banexg/utils"
+	"github.com/gofiber/fiber/v2"
 )
 
 type CmdArgs struct {
@@ -35,11 +36,14 @@ type CmdArgs struct {
 	LogFile    string
 	TimeZone   string
 	Password   string
+	MCP        bool
+	MCPWrite   bool
+	MCPPort    int
 }
 
 func validateWebAuth(host, password string) error {
 	ip := net.ParseIP(strings.Trim(host, "[]"))
-	if ip != nil && ip.IsUnspecified() && password == "" {
+	if password == "" && !strings.EqualFold(host, "localhost") && !ip.IsLoopback() {
 		return fmt.Errorf("web password is required when binding to %s", host)
 	}
 	return nil
@@ -55,9 +59,8 @@ var (
 )
 
 type taskStatusInfo struct {
-	status       int64
-	progress     float64
 	lastUpdateAt time.Time
+	forceKill    *time.Timer
 }
 
 func init() {
@@ -85,6 +88,10 @@ func (s *DevServer) getGobOrders(path string) ([]*ormo.InOutOrder, *errs.Error) 
 func (s *DevServer) executeBtTask(task *ormu.Task) {
 	defer func() {
 		s.taskMu.Lock()
+		if info := s.taskStatusCache[task.ID]; info != nil && info.forceKill != nil {
+			info.forceKill.Stop()
+		}
+		delete(s.taskStatusCache, task.ID)
 		delete(s.runningBtTasks, task.ID)
 		s.taskMu.Unlock()
 		s.wg.Done()
@@ -94,6 +101,7 @@ func (s *DevServer) executeBtTask(task *ormu.Task) {
 	exePath, err := os.Executable()
 	if err != nil {
 		s.logger().Error("get executable path failed", zap.Error(err))
+		s.updateBtTaskResult(task, err)
 		return
 	}
 
@@ -103,69 +111,59 @@ func (s *DevServer) executeBtTask(task *ormu.Task) {
 	cmd.Env = append(os.Environ(), "BanDataDir="+s.DataDir())
 	cmd.Env = append(cmd.Env, "BanStratDir="+s.StrategyDir())
 
-	// 添加到运行列表
-	s.taskMu.Lock()
-	s.runningBtTasks[task.ID] = cmd
-	s.taskMu.Unlock()
-
-	if err := s.updateTaskStatus(task.ID, int64(ormu.BtStatusRunning), 0); err != nil {
-		return
-	}
-
+	started := time.Now()
 	err = s.runBtCommand(cmd, task)
 
-	// 收集并更新任务结果
-	s.updateBtTaskResult(task, err)
+	s.updateBtTaskResult(task, err, time.Since(started))
+	s.BroadcastWS("", map[string]interface{}{"type": "btPrg", "taskId": task.ID, "progress": 1})
 }
 
 // 更新任务状态，基于taskID进行缓存，每个task间隔5s才更新一次数据库
-func (s *DevServer) updateTaskStatus(taskID int64, status int64, progress float64) error {
+func (s *DevServer) updateBtProgress(taskID int64, progress float64) error {
 	s.taskMu.Lock()
-	cached, exists := s.taskStatusCache[taskID]
+	defer s.taskMu.Unlock()
+	cached := s.taskStatusCache[taskID]
 	now := time.Now()
-
-	// 检查是否需要更新数据库
-	needUpdate := false
-	if !exists {
-		needUpdate = true
-		s.taskStatusCache[taskID] = &taskStatusInfo{
-			status:       status,
-			progress:     progress,
-			lastUpdateAt: now,
-		}
-	} else {
-		// 检查是否需要更新数据库：状态或进度有变化，且距离上次更新超过5秒
-		if (cached.status != status || cached.progress != progress) && now.Sub(cached.lastUpdateAt) >= 5*time.Second {
-			needUpdate = true
-			cached.lastUpdateAt = now
-		}
-		// 始终更新缓存为最新值，即使不写数据库
-		cached.status = status
-		cached.progress = progress
-	}
-	s.taskMu.Unlock()
-
-	if !needUpdate {
+	if cached == nil || cached.forceKill != nil || now.Sub(cached.lastUpdateAt) < 5*time.Second {
 		return nil
 	}
-
-	// 获取数据库连接并更新
-	qu, conn, err := s.Conn()
+	_, conn, err := s.Conn()
 	if err != nil {
-		s.logger().Error("connect to db failed", zap.Error(err))
 		return err
 	}
 	defer conn.Close()
-
-	err2 := qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
-		Status:   status,
-		Progress: progress,
-		ID:       taskID,
-	})
-	if err2 != nil {
-		s.logger().Error("update task status failed", zap.Error(err2))
+	_, updateErr := conn.Exec(`UPDATE task SET progress=? WHERE id=? AND status=?`, progress, taskID, ormu.BtStatusRunning)
+	if updateErr == nil {
+		cached.lastUpdateAt = now
 	}
-	return err2
+	return updateErr
+}
+
+func (s *DevServer) startBtCommand(cmd *exec.Cmd, taskID int64) error {
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
+	_, conn, connErr := s.Conn()
+	if connErr != nil {
+		return connErr
+	}
+	defer conn.Close()
+	res, err := conn.Exec(`UPDATE task SET status=? WHERE id=? AND mode='backtest' AND status=?`, ormu.BtStatusRunning, taskID, ormu.BtStatusInit)
+	if err != nil {
+		return err
+	}
+	count, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return errBacktestNotQueued
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	s.runningBtTasks[taskID] = cmd
+	s.taskStatusCache[taskID] = &taskStatusInfo{lastUpdateAt: time.Now()}
+	return nil
 }
 
 // 执行回测命令并处理输出
@@ -185,8 +183,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 	defer stdErr.Close()
 
 	s.logger().Info("start backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
-	if err := cmd.Start(); err != nil {
-		s.logger().Error("start backtest fail", zap.Error(err))
+	if err := s.startBtCommand(cmd, task.ID); err != nil {
 		return err
 	}
 
@@ -242,11 +239,6 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 
 	// 等待命令执行完成
 	err = cmd.Wait()
-	s.BroadcastWS("", map[string]interface{}{
-		"type":     "btPrg",
-		"taskId":   task.ID,
-		"progress": 1,
-	})
 	if err != nil {
 		s.logger().Error("run backtest failed", zap.Int64("task", task.ID), zap.String("args", task.Args),
 			zap.String("path", task.Path), zap.String("output", b.String()), zap.Error(err))
@@ -269,42 +261,45 @@ func (s *DevServer) handleProgress(progressStr string, taskID int64) error {
 		"taskId":   taskID,
 		"progress": prgVal,
 	})
-	return s.updateTaskStatus(taskID, int64(ormu.BtStatusRunning), prgVal)
+	return s.updateBtProgress(taskID, prgVal)
 }
 
 // 更新回测任务结果
-func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
+func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error, runtime ...time.Duration) {
+	if errTask == errBacktestNotQueued {
+		return
+	}
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
 	qu, conn, err2 := s.Conn()
 	if err2 != nil {
 		s.logger().Error("get dev conn fail", zap.Error(err2))
 		return
 	}
 	defer conn.Close()
+	current, queryErr := qu.GetTask(context.Background(), task.ID)
+	if queryErr != nil || (current.Status != ormu.BtStatusRunning && current.Status != ormu.BtStatusInit) {
+		return
+	}
 	btRoot := s.BacktestDir()
-	taskRes, err := collectBtTaskResult(btRoot, task.Path)
 	if errTask != nil {
 		if updateErr := qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
 			Status:   int64(ormu.BtStatusFail),
 			Progress: 1,
-			Info:     errTask.Error(),
+			Info:     withBtBatch(current, errTask.Error()),
 			ID:       task.ID,
 		}); updateErr != nil {
 			s.logger().Error("update failed backtest task status fail", zap.Error(updateErr))
 		}
 		return
 	}
+	taskRes, err := collectBtTaskResult(btRoot, current.Path)
 	if err != nil {
-		var errMsg string
-		if errTask != nil {
-			errMsg = errTask.Error()
-		} else {
-			errMsg = err.Error()
-		}
 		s.logger().Error("collect backtest task failed", zap.Error(err))
 		err = qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
 			Status:   int64(ormu.BtStatusFail),
 			Progress: 1,
-			Info:     errMsg,
+			Info:     withBtBatch(current, err.Error()),
 			ID:       task.ID,
 		})
 		if err != nil {
@@ -320,6 +315,10 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
 	if taskRes.Status < ormu.BtStatusDone {
 		taskRes.Status = ormu.BtStatusDone
 	}
+	info := withBtBatch(current, taskRes.Info)
+	if len(runtime) > 0 && taskRes.Status == ormu.BtStatusDone {
+		info = withResearchRuntime(info, runtime[0])
+	}
 	err = qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
 		Status:      taskRes.Status,
 		Progress:    1,
@@ -328,7 +327,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error) {
 		WinRate:     taskRes.WinRate,
 		MaxDrawdown: taskRes.MaxDrawdown,
 		Sharpe:      taskRes.Sharpe,
-		Info:        taskRes.Info,
+		Info:        info,
 		ID:          task.ID,
 	})
 	if err != nil {
@@ -395,8 +394,7 @@ func (s *DevServer) collectBtResults() error {
 	}
 	defer conn.Close()
 	tasks, err2 := qu.FindTasks(context.Background(), ormu.FindTasksParams{
-		Mode:  "backtest",
-		Limit: 1000,
+		Mode: "backtest",
 	})
 	if err2 != nil {
 		return err2
@@ -745,6 +743,9 @@ func pathWithin(path, parent string) bool {
 // Info.reportPaths; only paths below the task directory are accepted. The
 // order is stable so handlers consistently pick policy_1 as the summary view.
 func (s *DevServer) taskReportDirs(task *ormu.Task) ([]string, error) {
+	if task != nil && task.Status == btStatusCancelled {
+		return nil, fiber.NewError(fiber.StatusConflict, "backtest was cancelled")
+	}
 	base, err := s.taskBaseDir(task)
 	if err != nil {
 		return nil, err

@@ -9,6 +9,7 @@
   import {fmtDateStr, TFToSecs} from '$lib/dateutil';
   import { pagination } from '$lib/Snippets.svelte';
   import {localizeHref} from "$lib/paraglide/runtime";
+  import { dataSearch } from '$lib/backtest/research';
 
   // 状态变量
   let symbols: ExSymbol[] = $state([]);
@@ -211,7 +212,9 @@
                                 <td>{row.table}</td>
                                 <td>{row.timeframe}</td>
                                 <td>
-                                    <a class="link link-hover" href={localizeHref(`/data/item?id=${row.sid}`)}>
+                                    <a class="link link-hover" href={localizeHref(`/data/item?${new URLSearchParams({
+                                      id: String(row.sid), exchange: row.symbol?.exchange ?? '', market: row.symbol?.market ?? ''
+                                    })}`)}>
                                         {row.symbol?.symbol || row.sid}
                                     </a>
                                     <div class="text-xs text-base-content/60">{row.symbol?.exchange || ''} {row.symbol?.market || ''}</div>
@@ -223,6 +226,12 @@
                                 <td><span class="badge badge-sm {row.has_data ? 'badge-success' : 'badge-warning'}">{row.has_data ? 'data' : 'hole'}</span></td>
                                 <td>
                                     <a class="btn btn-xs btn-ghost" href={localizeHref(`/data/series?source=${encodeURIComponent(row.source)}&sid=${row.sid}&tf=${encodeURIComponent(row.timeframe)}`)}>View</a>
+                                    {#if row.source === 'kline' && row.symbol && row.has_data}
+                                      <a class="btn btn-xs btn-ghost" href={localizeHref(`/backtest/new?${dataSearch({
+                                        sid: row.sid, exchange: row.symbol.exchange, market: row.symbol.market,
+                                        timeframe: row.timeframe, start_ms: row.start_ms, end_ms: row.stop_ms
+                                      })}`)}>{m.research_new_from_range()}</a>
+                                    {/if}
                                 </td>
                             </tr>
                         {/each}
@@ -359,7 +368,9 @@
                         <td>{fmtDateStr(symbol.list_ms, undefined, $displayTimezone)}</td>
                         <td>{fmtDateStr(symbol.delist_ms, undefined, $displayTimezone)}</td>
                         <td>
-                            <a href={localizeHref(`/data/item?id=${symbol.id}`)} class="btn btn-xs btn-info btn-outline">{m.details()}</a>
+                            <a href={localizeHref(`/data/item?${new URLSearchParams({
+                              id: String(symbol.id), exchange: symbol.exchange, market: symbol.market
+                            })}`)} class="btn btn-xs btn-info btn-outline">{m.details()}</a>
                         </td>
                     </tr>
                 {/each}

@@ -4,6 +4,24 @@ function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function factorTargets(decision: unknown): { sid: string; basis: string; value: unknown }[] {
+	if (!object(decision)) return [];
+	if (object(decision.Targets)) {
+		return Object.entries(decision.Targets).map(([sid, value]) => ({ sid, basis: 'weight', value }));
+	}
+	const portfolio = decision.Portfolio;
+	if (!object(portfolio) || !object(portfolio.allocations)) return [];
+	return Object.entries(portfolio.allocations).flatMap(([sid, allocation]) =>
+		object(allocation) && typeof allocation.basis === 'string'
+			? [{ sid, basis: allocation.basis, value: allocation.value }]
+			: []
+	);
+}
+
+export function factorValue(value: unknown): string {
+	return value === undefined ? '—' : JSON.stringify(value);
+}
+
 function numeric(value: unknown): boolean {
 	return (
 		object(value) &&

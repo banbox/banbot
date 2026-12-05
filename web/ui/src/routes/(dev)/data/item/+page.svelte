@@ -2,7 +2,7 @@
   import { displayTimezone } from '$lib/stores/timezone';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
-  import { getApi } from '$lib/netio';
+  import { getApi, postApi } from '$lib/netio';
   import type { ExSymbol } from '$lib/dev/common';
   import * as m from '$lib/paraglide/messages.js';
   import { alerts } from "$lib/stores/alerts";
@@ -12,6 +12,9 @@
   import Icon2 from '$lib/kline/Icon.svelte';
   import DrawerDataTools from '$lib/dev/DrawerDataTools.svelte';
   import { pagination } from '$lib/Snippets.svelte';
+  import { localizeHref } from '$lib/paraglide/runtime';
+  import { modals } from '$lib/stores/modals';
+  import { dataSearch, dataSelection, type DataSelection } from '$lib/backtest/research';
 
   let symbol = $state<ExSymbol | null>(null);
   let sranges = $state<any[]>([]);
@@ -27,6 +30,10 @@
   let pageSize = $state(20);
 
   let isDrawerOpen = $state(false);
+  let exchange = $state('');
+  let market = $state('');
+  let downloadRange = $state<DataSelection | null>(null);
+  let downloading = $state(false);
 
   // 数据列表
   let dataList = $state<any[]>([]);
@@ -34,11 +41,14 @@
 
   onMount(() => {
     id = page.url.searchParams.get('id') || '';
+    exchange = page.url.searchParams.get('exchange') ?? '';
+    market = page.url.searchParams.get('market') ?? '';
+    if (page.url.searchParams.has('download')) downloadRange = dataSelection(page.url.searchParams);
     loadSymbolInfo();
   });
 
   async function loadSymbolInfo() {
-    const rsp = await getApi('/dev/symbol_info', { id });
+    const rsp = await getApi('/dev/symbol_info', { id, exchange, market });
     if(rsp.code != 200) {
       alerts.error(rsp.msg || 'load symbol info failed');
       return;
@@ -46,6 +56,34 @@
     symbol = rsp.symbol;
     sranges = rsp.sranges || [];
     adjFactors = rsp.adjFactors;
+  }
+
+  function backtestHref(tf: string, start: number, end: number) {
+    if (!symbol || !tf || !Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end <= start) return undefined;
+    return localizeHref(`/backtest/new?${dataSearch({ sid: symbol.id, exchange: symbol.exchange,
+      market: symbol.market, timeframe: tf, start_ms: start, end_ms: end })}`);
+  }
+  const customRangeHref = $derived(backtestHref(timeframe, parseInputTime(startDate, $displayTimezone), parseInputTime(endDate, $displayTimezone)));
+
+  async function downloadGap() {
+    if (!symbol || !downloadRange || downloadRange.sid !== symbol.id || downloading) return;
+    const range = downloadRange;
+    downloading = true;
+    try {
+      const args = { action: 'download', exchange: symbol.exchange, market: symbol.market, exgReal: symbol.exg_real,
+        pairs: [symbol.symbol], periods: [range.timeframe], startMs: range.start_ms, endMs: range.end_ms };
+      let response = await postApi('/dev/data_tools', args);
+      if (response.code === 401) {
+        if (!await modals.confirm(m.confirm_run() + (response.msg || '').replaceAll('\n', '<br>'))) return;
+        response = await postApi('/dev/data_tools', { ...args, force: true });
+      }
+      if (response.code === 200) {
+        alerts.success(m.research_download_queued());
+        downloadRange = null;
+      } else alerts.error(response.msg || m.bt_request_failed());
+    } finally {
+      downloading = false;
+    }
   }
 
   async function loadGaps() {
@@ -61,6 +99,7 @@
     }
     const rsp = await getApi('/dev/symbol_gaps', {
       id,
+      exchange, market,
       tf: timeframe,
       start, end,
       offset: (currentPage - 1) * pageSize,
@@ -90,7 +129,7 @@
       return;
     }
     const rsp = await getApi('/dev/symbol_data', {
-      id, tf: timeframe, start, end, limit: pageSize,
+      id, exchange, market, tf: timeframe, start, end, limit: pageSize,
     });
     if(rsp.code != 200) {
       alerts.error(rsp.msg || 'load data failed');
@@ -179,6 +218,13 @@
       <button class="btn btn-primary m-1" onclick={() => isDrawerOpen = true}>{m.tools()}</button>
     </div>
   {/if}
+  {#if symbol && downloadRange?.sid === symbol.id}
+    <div class="mb-4 flex flex-wrap items-center gap-3 border-b border-base-300 pb-4">
+      <span class="tabular-nums">{downloadRange.timeframe} · {fmtDateStr(downloadRange.start_ms, undefined, $displayTimezone)} –
+        {fmtDateStr(downloadRange.end_ms, undefined, $displayTimezone)}</span>
+      <button class="btn btn-sm btn-primary" disabled={downloading} onclick={downloadGap}>{m.research_gap()}</button>
+    </div>
+  {/if}
 
   <!-- 主体内容 -->
   <div class="flex gap-6">
@@ -237,7 +283,11 @@
                   <td>{fmtDateStr(info.start_ms, undefined, $displayTimezone)}</td>
                   <td>{fmtDateStr(info.stop_ms, undefined, $displayTimezone)}</td>
                   <td>{fmtDurationDays((info.stop_ms - info.start_ms)/1000)}</td>
-                  <td>{info.has_data ? 'data' : 'hole'}</td>
+                  <td>{info.has_data ? 'data' : 'hole'}
+                    {#if info.has_data && info.table === `kline_${info.timeframe}`}
+                      <a class="link link-primary ml-2" href={backtestHref(info.timeframe, info.start_ms, info.stop_ms)}>{m.research_new_from_range()}</a>
+                    {/if}
+                  </td>
                 </tr>
               {/each}
             </tbody>
@@ -288,6 +338,7 @@
           }}>
             {m.query()}
           </button>
+          {#if customRangeHref}<a class="btn btn-outline" href={customRangeHref}>{m.research_new_from_range()}</a>{/if}
         </div>
 
         <!-- 数据列表 -->

@@ -5,11 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,15 +16,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/banbox/banexg"
 	utils2 "github.com/banbox/banexg/utils"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
@@ -79,6 +74,11 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	api.Get("/compare_assets", s.getCompareAssets)
 	api.Post("/update_note", s.handleUpdateNote)
 	api.Post("/del_bt_reports", s.delBacktestReports)
+	s.regFactorReportAPI(api)
+	s.regBtExtAPI(api)
+	s.regOptimizeAPI(api)
+	s.regAgentAPI(api)
+	api.Get("/download_task", s.getDownloadTask)
 }
 
 func (s *DevServer) onWsDev(c *websocket.Conn) {
@@ -100,55 +100,11 @@ func (s *DevServer) onWsDev(c *websocket.Conn) {
 }
 
 func (s *DevServer) getStratTree(c *fiber.Ctx) error {
-	baseDir, err := s.getRootDir()
+	result, err := s.strategyTree()
 	if err != nil {
 		return err
 	}
-
-	var files []FileNode
-	// 遍历目录
-	err = filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(info.Name(), ".") {
-			return nil
-		}
-
-		// 计算相对路径
-		relPath, err := filepath.Rel(baseDir, path)
-		if err != nil {
-			return err
-		}
-
-		if relPath == "." {
-			return nil
-		}
-		relPath = strings.ReplaceAll(relPath, "\\", "/")
-
-		if info.IsDir() {
-			// 对于目录，添加末尾斜杠
-			files = append(files, FileNode{
-				Path: relPath + "/",
-			})
-		} else {
-			files = append(files, FileNode{
-				Path:  relPath,
-				Size:  info.Size(),
-				Stamp: info.ModTime().UnixMilli(),
-			})
-		}
-
-		return nil
-	})
-
-	if err != nil {
-		return err
-	}
-
-	return c.JSON(fiber.Map{
-		"data": files,
-	})
+	return c.JSON(fiber.Map{"data": result})
 }
 
 // handleFileOp 处理文件操作请求
@@ -540,30 +496,18 @@ func validateWebTimeSeriesBacktest(cfg *config.Config) error {
 }
 
 func (s *DevServer) getText(c *fiber.Ctx) error {
-	type TextArgs struct {
+	type textArgs struct {
 		Path string `query:"path" validate:"required"`
 	}
-
-	var args = new(TextArgs)
-	err := base.VerifyArg(c, args, base.ArgQuery)
+	args := new(textArgs)
+	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
+		return err
+	}
+	result, err := s.readEditorText(args.Path)
 	if err != nil {
 		return err
 	}
-
-	args.Path, err = s.parsePath(args.Path)
-	if err != nil {
-		return err
-	}
-
-	content, err2 := utils.ReadTextFile(args.Path)
-	if err2 != nil {
-		return err2
-	}
-
-	return c.JSON(fiber.Map{
-		"data":   content,
-		"digest": textDigest([]byte(content)),
-	})
+	return c.JSON(result)
 }
 
 func textDigest(content []byte) string {
@@ -604,150 +548,34 @@ func (s *DevServer) getTexts(c *fiber.Ctx) error {
 }
 
 func (s *DevServer) saveText(c *fiber.Ctx) error {
-	type SaveTextArgs struct {
-		Path    string `json:"path" validate:"required"`
-		Content string `json:"content" validate:"required"`
-		Digest  string `json:"digest"`
+	args := new(editorSaveArgs)
+	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
+		return err
 	}
-
-	var args = new(SaveTextArgs)
-	err := base.VerifyArg(c, args, base.ArgBody)
+	result, err := s.writeEditorText(args)
+	if failure, ok := err.(*editorError); ok {
+		return c.Status(failure.status).JSON(fiber.Map{"msg": failure.message})
+	}
 	if err != nil {
 		return err
 	}
-	if args.Digest == "" {
-		return c.Status(fiber.StatusPreconditionRequired).JSON(fiber.Map{"msg": "Read the file before saving; its original digest is required"})
-	}
-
-	// 检查内容是否为空
-	if len(strings.TrimSpace(args.Content)) == 0 {
-		return c.Status(400).JSON(fiber.Map{
-			"msg": "Content cannot be empty",
-		})
-	}
-
-	args.Path, err = s.parsePath(args.Path)
-	if err != nil {
-		return err
-	}
-
-	// Compare the browser's version first, then pass the exact bytes to the
-	// canonical-path writer, which rechecks them under the shared write lock.
-	expected, err := os.ReadFile(args.Path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return c.Status(400).JSON(fiber.Map{
-				"msg": "File not found",
-			})
-		}
-		return err
-	}
-	if textDigest(expected) != args.Digest {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"msg": "The file changed since it was read; reload it before saving"})
-	}
-	if writeErr := config.WriteConfigAtomic(args.Path, expected, []byte(args.Content)); writeErr != nil {
-		if strings.Contains(writeErr.Error(), "conflict") {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"msg": "The file changed while saving; reload it before saving"})
-		}
-		return writeErr
-	}
-	if strings.HasSuffix(args.Path, ".go") {
-		s.setDirtyBin()
-		s.BroadcastStatus()
-	}
-
-	return c.JSON(fiber.Map{
-		"code":   200,
-		"digest": textDigest([]byte(args.Content)),
-	})
+	return c.JSON(result)
 }
 
 // handleBuild 处理编译请求
 func (s *DevServer) handleBuild(c *fiber.Ctx) error {
-	type BuildArgs struct {
-		OS   string `json:"os"`
-		Arch string `json:"arch"`
-		Path string `json:"path"`
-	}
-	var args = new(BuildArgs)
+	args := new(editorBuildArgs)
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
-
-	// 检查是否正在编译
-	if !s.beginBuild() {
-		return c.Status(400).JSON(fiber.Map{
-			"msg": "Another build is in progress",
-		})
+	result, err := s.buildStrategy(c.UserContext(), args)
+	if failure, ok := err.(*editorError); ok {
+		return c.Status(failure.status).JSON(fiber.Map{"msg": failure.message})
 	}
-	s.BroadcastStatus()
-
-	// 在函数结束时确保重置编译状态
-	defer func() {
-		s.finishBuild()
-		s.BroadcastStatus()
-	}()
-
-	// 设置目标操作系统和架构
-	targetOS := args.OS
-	if targetOS == "" {
-		targetOS = runtime.GOOS
-	}
-	targetArch := args.Arch
-	if targetArch == "" {
-		targetArch = runtime.GOARCH
-	}
-
-	// 设置输出路径
-	outputPath, err := s.parsePath(args.Path)
 	if err != nil {
 		return err
 	}
-	if outputPath == "" {
-		exePath, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		outputPath = exePath
-	} else if targetOS == "windows" && !strings.HasSuffix(outputPath, ".exe") {
-		outputPath = outputPath + ".exe"
-	}
-
-	// 检测是否为国内网络环境，如果是则设置国内Go代理加速
-	conn, err := net.DialTimeout("tcp", "google.com:443", 3*time.Second)
-	isChinaNet := err != nil
-	if conn != nil {
-		conn.Close()
-	}
-
-	// 准备编译命令
-	cmd := exec.Command("go", "build", "-o", outputPath)
-	env := append(os.Environ(), fmt.Sprintf("GOARCH=%s", targetArch))
-	env = append(env, fmt.Sprintf("GOOS=%s", targetOS))
-	if isChinaNet && os.Getenv("GOPROXY") == "" {
-		env = append(env, "GO111MODULE=on", "GOPROXY=https://goproxy.cn,direct")
-	}
-	cmd.Env = env
-
-	// 捕获命令输出
-	output, err := cmd.CombinedOutput()
-
-	if err != nil {
-		s.logger().Warn("Build failed", zap.Error(err), zap.String("output", string(output)))
-		return c.Status(500).JSON(fiber.Map{
-			"msg": fmt.Sprintf("Build failed: %v", err),
-		})
-	}
-
-	if len(output) > 0 {
-		s.logger().Info("Build success", zap.String("output", string(output)))
-	} else {
-		s.logger().Info("Build completed successfully")
-	}
-
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
+	return c.JSON(result)
 }
 
 func (s *DevServer) getLogs(c *fiber.Ctx) error {
@@ -777,69 +605,17 @@ func (s *DevServer) getLogs(c *fiber.Ctx) error {
 
 // getBtTasks 获取回测任务列表
 func (s *DevServer) getBtTasks(c *fiber.Ctx) error {
-	type TaskArgs struct {
-		Mode     string `query:"mode"`
-		Path     string `query:"path"`
-		Strat    string `query:"strat"`
-		Period   string `query:"period"`
-		RangeStr string `query:"range"`
-		MinStart int64  `query:"minStart"`
-		MaxStart int64  `query:"maxStart"`
-		MaxID    int64  `query:"maxId"`
-		Limit    int64  `query:"limit"`
-		Assets   bool   `query:"assets"`
-	}
 
-	var args = new(TaskArgs)
+	var args = new(backtestListArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
 		return err
 	}
 
-	if args.Limit <= 0 {
-		args.Limit = 20
-	}
-
-	qu, conn, err := s.Conn()
+	result, err := s.listBacktests(c.UserContext(), args)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-
-	var startMS, endMS int64
-	if args.RangeStr != "" {
-		startMS, endMS, _ = config.ParseTimeRange(args.RangeStr)
-	}
-
-	tasks, err := qu.FindTasks(context.Background(), ormu.FindTasksParams{
-		Mode:     args.Mode,
-		Path:     args.Path,
-		Strat:    args.Strat,
-		Period:   args.Period,
-		StartAt:  startMS,
-		StopAt:   endMS,
-		MinStart: args.MinStart,
-		MaxStart: args.MaxStart,
-		MaxID:    args.MaxID,
-		Limit:    args.Limit,
-	})
-	if err != nil {
-		return err
-	}
-
-	// 处理返回数据
-	result := make([]map[string]interface{}, 0, len(tasks))
-	for _, task := range tasks {
-		taskMap := task.ToMap()
-		appendBacktestMetadata(task, taskMap)
-		if args.Assets {
-			s.appendTaskAssets(task, taskMap)
-		}
-		result = append(result, taskMap)
-	}
-
-	return c.JSON(fiber.Map{
-		"data": result,
-	})
+	return c.JSON(fiber.Map{"data": result})
 }
 
 const btCardAssetPoints = 160
@@ -1025,186 +801,24 @@ func (s *DevServer) getBtOptions(c *fiber.Ctx) error {
 }
 
 func getAvailableStrats(c *fiber.Ctx) error {
-	exePath, err := os.Executable()
+	strategies, err := availableStrategies(c.UserContext())
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exePath, "tool", "list_strats")
-	output, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("execute command failed: %v", err)
-	}
-	arr := strings.Split(strings.TrimSpace(string(output)), "\n")
-	return c.JSON(fiber.Map{
-		"data": arr,
-	})
+	return c.JSON(fiber.Map{"data": strategies})
 }
 
 // handleRunBacktest 处理回测请求
 func (s *DevServer) handleRunBacktest(c *fiber.Ctx) error {
-	type RunBtArgs struct {
-		Separate bool              `json:"separate"`
-		Configs  map[string]string `json:"configs" validate:"required"`
-		Paths    []string          `json:"paths"`
-		DupMode  string            `json:"dupMode"`
-	}
-
-	var args = new(RunBtArgs)
+	args := new(runBacktestArgs)
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
-
-	// Snapshot request-owned editor contents before parsing. In particular,
-	// @config.yml must never be written to the shared data directory because a
-	// concurrent request could otherwise change the file between hash and load.
-	configTempDir, paths, err := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
+	task, err := s.submitBacktest(c.UserContext(), args, nil)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(configTempDir)
-
-	spec, cfg, cfgData, err := s.loadBacktestRunSpec(paths)
-	if err != nil {
-		return err
-	}
-	hashVal := utils.MD5(cfgData)[:10]
-	backtestRoot := s.BacktestDir()
-	basePath := filepath.Join(backtestRoot, hashVal)
-	// Reserve the output before writing the config. Mkdir is the allocation
-	// operation, so concurrent submissions of the same configuration receive
-	// hash, hash_1, hash_2, ... without sharing report files.
-	absPath, err := config.AllocateOutputDir(basePath)
-	if err != nil {
-		return err
-	}
-	keepOutput := false
-	backupAbs := ""
-	backupOwned := false
-	defer func() {
-		if !keepOutput {
-			_ = os.RemoveAll(absPath)
-		}
-		if backupAbs != "" && !backupOwned {
-			_ = os.RemoveAll(backupAbs)
-		}
-	}()
-	relPath, err := filepath.Rel(backtestRoot, absPath)
-	if err != nil {
-		_ = os.RemoveAll(absPath)
-		return err
-	}
-	taskPath := filepath.ToSlash(relPath)
-	btPath := fmt.Sprintf("$backtest/%s", taskPath)
-
-	// 添加回测任务
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		return err2
-	}
-	defer conn.Close()
-
-	// Keep the old UI "backup" action useful: archive the original hash
-	// directory under a unique path before adding the newly allocated task.
-	// The new run always writes to its reserved directory, so backup/overwrite
-	// can never truncate another task's reports.
-	cfgPath := filepath.Join(absPath, "config.yml")
-	baseConfigPath := filepath.Join(basePath, "config.yml")
-	if utils.Exists(baseConfigPath) && args.DupMode == "backup" {
-		oldTasks, err2 := qu.FindTasks(context.Background(), ormu.FindTasksParams{
-			Mode: "backtest",
-			Path: hashVal,
-		})
-		if err2 != nil {
-			return err2
-		}
-		var old *ormu.Task
-		if len(oldTasks) > 0 {
-			old = oldTasks[0]
-		}
-		backupBase := hashVal + "_bak"
-		if old != nil {
-			backupBase = hashVal + "_" + strconv.FormatInt(old.ID, 10)
-		}
-		var allocErr error
-		backupAbs, allocErr = config.AllocateOutputDir(filepath.Join(backtestRoot, backupBase))
-		if allocErr != nil {
-			_ = os.RemoveAll(absPath)
-			return allocErr
-		}
-		backupPathRel, relErr := filepath.Rel(backtestRoot, backupAbs)
-		if relErr != nil {
-			_ = os.RemoveAll(absPath)
-			_ = os.RemoveAll(backupAbs)
-			return relErr
-		}
-		backupPath := filepath.ToSlash(backupPathRel)
-		if err = utils.CopyDir(basePath, backupAbs); err != nil {
-			_ = os.RemoveAll(absPath)
-			_ = os.RemoveAll(backupAbs)
-			return err
-		}
-		if old != nil {
-			err = qu.SetTaskPath(context.Background(), ormu.SetTaskPathParams{
-				ID:   old.ID,
-				Path: backupPath,
-			})
-			if err != nil {
-				return err
-			}
-			// Once the old row points at the copied directory, that row owns the
-			// backup even if registering the new task fails below. Keep it in that
-			// case; otherwise the old task would reference a deleted report.
-			backupOwned = true
-		}
-	}
-	if writeErr := config.WriteConfigAtomic(cfgPath, nil, cfgData); writeErr != nil {
-		return writeErr
-	}
-
-	// 构建回测参数
-	btArgs := webBacktestArgs(spec, btPath, args.Separate)
-
-	startAt, stopAt := int64(0), int64(0)
-	if cfg.TimeRange != nil {
-		startAt, stopAt = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
-	}
-	task, err := qu.AddTask(context.Background(), ormu.AddTaskParams{
-		Mode:     "backtest",
-		Path:     taskPath,
-		Args:     btArgs,
-		Config:   string(cfgData),
-		Strats:   strings.Join(cfg.Strats(), ","),
-		Periods:  strings.Join(cfg.RunTimeFrames(), ","),
-		Pairs:    cfg.ShowPairs(),
-		CreateAt: btime.UTCStamp(),
-		StartAt:  startAt,
-		StopAt:   stopAt,
-		Status:   ormu.BtStatusInit,
-		Progress: 0,
-	})
-	if err != nil {
-		return err
-	}
-	s.logger().Info("add backtest", zap.Int64("id", task.ID), zap.String("path", taskPath))
-
-	// 通知任务调度器有新任务
-	// If there was no old database row, the backup has no owner until this new
-	// task is accepted. Preserve it only after AddTask succeeds; failures before
-	// that point are cleaned by the defer above.
-	if backupAbs != "" && !backupOwned {
-		backupOwned = true
-	}
-	keepOutput = true
-	select {
-	case <-s.ctx.Done():
-		return context.Canceled
-	case s.notify <- task:
-	}
-
-	return c.JSON(fiber.Map{
-		"code": 200,
-		"data": taskPath,
-	})
+	return c.JSON(fiber.Map{"code": 200, "data": task.Path})
 }
 
 // getBtPath 获取回测输出目录
@@ -1254,291 +868,30 @@ func parseBtResult(path string) (*opt.BTResult, error) {
 
 // getBtDetail 获取回测详情
 func (s *DevServer) getBtDetail(c *fiber.Ctx) error {
-	type DetailArgs struct {
-		TaskID int64 `query:"task_id" validate:"required"`
-	}
-	var args = new(DetailArgs)
+	var args = new(backtestTaskArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
 		return err
 	}
 
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		return err2
-	}
-	defer conn.Close()
-	task, err := qu.GetTask(context.Background(), args.TaskID)
+	result, err := s.backtestSummary(c.UserContext(), args)
 	if err != nil {
-		return fmt.Errorf("query task failed: %v", err)
+		return err
 	}
-	basePath, pathErr := s.taskBaseDir(task)
-	if pathErr != nil {
-		return pathErr
-	}
-	reportDirs, pathErr := s.taskReportDirs(task)
-	if pathErr != nil {
-		return pathErr
-	}
-	btPath := firstReportDir(reportDirs, "detail.json")
-	unified, unifiedPath, unifiedErr := readUnifiedBacktestReport(basePath)
-	if unifiedErr != nil {
-		return unifiedErr
-	}
-	if unified != nil {
-		taskMap := task.ToMap()
-		appendBacktestMetadata(task, taskMap)
-		return c.JSON(fiber.Map{"path": unifiedPath, "task": taskMap, "unified": unified})
-	}
-
-	configPath := filepath.Join(basePath, "config.yml")
-	if !utils.Exists(configPath) {
-		configPath = filepath.Join(btPath, "config.yml")
-	}
-	var cfg *config.Config
-	if utils.Exists(configPath) {
-		spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: s.DataDir()}, false)
-		if specErr != nil {
-			return specErr
-		}
-		cfg = backtestTaskConfig(spec)
-	}
-
-	// 读取detail.json
-	detailPath := filepath.Join(btPath, "detail.json")
-	var detail *opt.BTResult
-	if utils.Exists(detailPath) {
-		detail, err = parseBtResult(detailPath)
-		if err != nil {
-			return fmt.Errorf("parse backtest result failed: %v", err)
-		}
-	} else if cfg != nil && cfg.TimeRange != nil {
-		detail = &opt.BTResult{
-			StartMS: cfg.TimeRange.StartMS,
-			EndMS:   cfg.TimeRange.EndMS,
-			OutDir:  btPath,
-		}
-	}
-	var exsMap map[string]*orm.ExSymbol
-	if cfg != nil && cfg.Exchange != nil {
-		if symbols := s.symbols(); symbols != nil {
-			exsMap = symbols.GetExSymbolMap(cfg.Exchange.Name, cfg.MarketType)
-		}
-	}
-
-	taskMap := task.ToMap()
-	appendBacktestMetadata(task, taskMap)
-	return c.JSON(fiber.Map{
-		"path":   btPath,
-		"detail": detail,
-		"task":   taskMap,
-		"exsMap": exsMap,
-	})
+	return c.JSON(result)
 }
 
 // getBtOrders 获取回测订单
 func (s *DevServer) getBtOrders(c *fiber.Ctx) error {
-	type OrderArgs struct {
-		TaskID    int64  `query:"task_id" validate:"required"`
-		Page      int    `query:"page"`
-		PageSize  int    `query:"page_size"`
-		Symbol    string `query:"symbol"`
-		Strategy  string `query:"strategy"`
-		EnterTag  string `query:"enter_tag"`
-		ExitTag   string `query:"exit_tag"`
-		StartMS   int64  `query:"start_ms"`
-		EndMS     int64  `query:"end_ms"`
-		SortField string `query:"sort_field"`
-		SortOrder string `query:"sort_order"`
-	}
-	var args = new(OrderArgs)
+	var args = new(backtestOrderArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
 		return err
 	}
 
-	if args.Page <= 0 {
-		args.Page = 1
-	}
-	if args.PageSize <= 0 {
-		args.PageSize = 20
-	}
-
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		return err2
-	}
-	defer conn.Close()
-
-	task, err := qu.GetTask(context.Background(), args.TaskID)
+	result, err := s.backtestOrders(c.UserContext(), args)
 	if err != nil {
-		return fmt.Errorf("query task failed: %v", err)
+		return err
 	}
-
-	reportDirs, pathErr := s.taskReportDirs(task)
-	if pathErr != nil {
-		return pathErr
-	}
-	allOrders := make([]*ormo.InOutOrder, 0)
-	for _, reportDir := range reportDirs {
-		dbPath := filepath.Join(reportDir, "orders.gob")
-		if _, statErr := os.Stat(dbPath); statErr != nil {
-			if os.IsNotExist(statErr) && len(reportDirs) > 1 {
-				continue
-			}
-			return statErr
-		}
-		cached, loadErr := s.getGobOrders(dbPath)
-		if loadErr != nil {
-			return loadErr
-		}
-		allOrders = append(allOrders, cached...)
-	}
-
-	var orders = make([]*ormo.InOutOrder, 0, len(allOrders)/10)
-	for _, od := range allOrders {
-		if args.Symbol != "" && od.Symbol != args.Symbol {
-			continue
-		}
-		if args.Strategy != "" && od.Strategy != args.Strategy {
-			continue
-		}
-		if args.EnterTag != "" && od.EnterTag != args.EnterTag {
-			continue
-		}
-		if args.ExitTag != "" && od.ExitTag != args.ExitTag {
-			continue
-		}
-		// 时间筛选逻辑：EnterAt < endTime && ExitAt > startTime
-		if args.StartMS > 0 && od.ExitAt < args.StartMS {
-			continue
-		}
-		if args.EndMS > 0 && od.EnterAt > args.EndMS {
-			continue
-		}
-		orders = append(orders, od)
-	}
-
-	// 排序处理
-	if args.SortField != "" {
-		sort.Slice(orders, func(i, j int) bool {
-			var less bool
-			switch args.SortField {
-			case "symbol":
-				less = orders[i].Symbol < orders[j].Symbol
-			case "direction":
-				less = !orders[i].Short && orders[j].Short // long < short
-			case "leverage":
-				less = orders[i].Leverage < orders[j].Leverage
-			case "enter_at":
-				less = orders[i].EnterAt < orders[j].EnterAt
-			case "enter_tag":
-				less = orders[i].EnterTag < orders[j].EnterTag
-			case "enter_price":
-				enterPriceI := float64(0)
-				enterPriceJ := float64(0)
-				if orders[i].Enter != nil {
-					if orders[i].Enter.Average > 0 {
-						enterPriceI = orders[i].Enter.Average
-					} else {
-						enterPriceI = orders[i].Enter.Price
-					}
-				}
-				if orders[j].Enter != nil {
-					if orders[j].Enter.Average > 0 {
-						enterPriceJ = orders[j].Enter.Average
-					} else {
-						enterPriceJ = orders[j].Enter.Price
-					}
-				}
-				less = enterPriceI < enterPriceJ
-			case "enter_amount":
-				enterAmountI := float64(0)
-				enterAmountJ := float64(0)
-				if orders[i].Enter != nil {
-					if orders[i].Enter.Filled > 0 {
-						enterAmountI = orders[i].Enter.Filled
-					} else {
-						enterAmountI = orders[i].Enter.Amount
-					}
-				}
-				if orders[j].Enter != nil {
-					if orders[j].Enter.Filled > 0 {
-						enterAmountJ = orders[j].Enter.Filled
-					} else {
-						enterAmountJ = orders[j].Enter.Amount
-					}
-				}
-				less = enterAmountI < enterAmountJ
-			case "exit_at":
-				less = orders[i].ExitAt < orders[j].ExitAt
-			case "exit_tag":
-				less = orders[i].ExitTag < orders[j].ExitTag
-			case "exit_price":
-				exitPriceI := float64(0)
-				exitPriceJ := float64(0)
-				if orders[i].Exit != nil {
-					if orders[i].Exit.Average > 0 {
-						exitPriceI = orders[i].Exit.Average
-					} else {
-						exitPriceI = orders[i].Exit.Price
-					}
-				}
-				if orders[j].Exit != nil {
-					if orders[j].Exit.Average > 0 {
-						exitPriceJ = orders[j].Exit.Average
-					} else {
-						exitPriceJ = orders[j].Exit.Price
-					}
-				}
-				less = exitPriceI < exitPriceJ
-			case "exit_amount":
-				exitAmountI := float64(0)
-				exitAmountJ := float64(0)
-				if orders[i].Exit != nil {
-					if orders[i].Exit.Filled > 0 {
-						exitAmountI = orders[i].Exit.Filled
-					} else {
-						exitAmountI = orders[i].Exit.Amount
-					}
-				}
-				if orders[j].Exit != nil {
-					if orders[j].Exit.Filled > 0 {
-						exitAmountJ = orders[j].Exit.Filled
-					} else {
-						exitAmountJ = orders[j].Exit.Amount
-					}
-				}
-				less = exitAmountI < exitAmountJ
-			case "profit":
-				less = orders[i].Profit < orders[j].Profit
-			default:
-				// 默认按时间排序
-				less = orders[i].EnterAt < orders[j].EnterAt
-			}
-
-			// 如果是降序，反转结果
-			if args.SortOrder == "desc" {
-				return !less
-			}
-			return less
-		})
-	}
-
-	total := len(orders)
-	start := (args.Page - 1) * args.PageSize
-	end := start + args.PageSize
-	if end > total {
-		end = total
-	}
-	if start >= total {
-		orders = []*ormo.InOutOrder{}
-	} else {
-		orders = orders[start:end]
-	}
-
-	return c.JSON(fiber.Map{
-		"total":  total,
-		"orders": orders,
-	})
+	return c.JSON(result)
 }
 
 // getBtConfig 获取回测配置
@@ -1747,112 +1100,17 @@ func (s *DevServer) getBtStratText(c *fiber.Ctx) error {
 
 // GetSymbolsHandler 获取交易品种列表
 func (s *DevServer) getSymbolsHandler(c *fiber.Ctx) error {
-	type SymbolArgs struct {
-		Exchange string `query:"exchange"`
-		Market   string `query:"market"`
-		Symbol   string `query:"symbol"`
-		Settle   string `query:"settle"`
-		Limit    int    `query:"limit"`
-		AfterID  int32  `query:"after_id"`
-		Short    bool   `query:"short"`
-	}
 
-	var args = new(SymbolArgs)
+	var args = new(symbolListArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
 		return err
 	}
-	if strings.TrimSpace(args.Exchange) == "" {
-		args.Exchange, args.Market, _ = s.identity()
-	}
-	if strings.TrimSpace(args.Market) == "" {
-		_, args.Market, _ = s.identity()
-	}
 
-	if !exg.IsAllowedExgID(args.Exchange) && args.Exchange != "" {
-		return fmt.Errorf("invalid exchange: %s", args.Exchange)
-	}
-	if _, ok := banexg.AllMarketTypes[args.Market]; !ok && args.Market != "" {
-		return fmt.Errorf("invalid market: %s", args.Market)
-	}
-
-	if args.Limit <= 0 && !args.Short {
-		args.Limit = 20
-	}
-
-	deps, cleanup, err := s.dataFor(c.Context(), args.Exchange, args.Market)
+	result, err := s.listSymbols(c.UserContext(), args)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-	// 获取所有品种
-	symbols := deps.Symbols
-	if symbols == nil {
-		return fmt.Errorf("dev server symbol state is required")
-	}
-	allSymbols := symbols.GetExSymbols(args.Exchange, args.Market)
-
-	// 过滤
-	var filtered []*orm.ExSymbol
-	if args.Symbol != "" || args.Settle != "" {
-		lowSymbol := strings.ToLower(args.Symbol)
-		for _, s := range allSymbols {
-			if lowSymbol != "" && !strings.Contains(strings.ToLower(s.Symbol), lowSymbol) {
-				continue
-			}
-			if args.Settle != "" && !strings.HasSuffix(s.Symbol, args.Settle) {
-				continue
-			}
-			filtered = append(filtered, s)
-		}
-	} else {
-		filtered = make([]*orm.ExSymbol, 0, len(allSymbols))
-		for _, exs := range allSymbols {
-			filtered = append(filtered, exs)
-		}
-	}
-
-	// 按ID排序
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].ID < filtered[j].ID
-	})
-
-	// 获取总数
-	total := len(filtered)
-
-	// 根据afterId过滤
-	if args.AfterID > 0 {
-		for i, s := range filtered {
-			if s.ID > args.AfterID {
-				filtered = filtered[i:]
-				break
-			}
-		}
-	}
-
-	// 截取limit个
-	if args.Limit > 0 && len(filtered) > args.Limit {
-		filtered = filtered[:args.Limit]
-	}
-
-	if args.Short {
-		dataMap := make(map[string]int32)
-		for _, exs := range filtered {
-			dataMap[exs.Symbol] = exs.ID
-		}
-		return c.JSON(fiber.Map{
-			"total":    total,
-			"data":     dataMap,
-			"exchange": args.Exchange,
-			"market":   args.Market,
-		})
-	}
-
-	return c.JSON(fiber.Map{
-		"total":    total,
-		"data":     filtered,
-		"exchange": args.Exchange,
-		"market":   args.Market,
-	})
+	return c.JSON(result)
 }
 
 // getSymbolInfo 获取品种详情
@@ -2045,49 +1303,16 @@ func (s *DevServer) getSymbolData(c *fiber.Ctx) error {
 }
 
 func (s *DevServer) getSeriesRanges(c *fiber.Ctx) error {
-	type Args struct {
-		Source    string `query:"source"`
-		Table     string `query:"table"`
-		TimeFrame string `query:"tf"`
-		Sid       int32  `query:"sid"`
-		HasData   string `query:"has_data"`
-		Offset    int    `query:"offset"`
-		Limit     int    `query:"limit"`
-		Exchange  string `query:"exchange"`
-		Market    string `query:"market"`
-	}
-	var args Args
+	var args dataCoverageArgs
 	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
 		return err
 	}
-	var hasData *bool
-	if args.HasData != "" && args.HasData != "all" {
-		val := args.HasData == "true" || args.HasData == "1"
-		hasData = &val
-	}
-	deps, cleanup, err := s.dataFor(c.Context(), args.Exchange, args.Market)
+
+	result, err := s.dataCoverage(c.UserContext(), &args)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-	sess, conn, err := dataConnFor(c.Context(), deps)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	ranges, total, err2 := sess.ListSeriesRangeSummaries(orm.ListSeriesRangeSummariesArgs{
-		Source:    args.Source,
-		Table:     args.Table,
-		TimeFrame: args.TimeFrame,
-		Sid:       args.Sid,
-		HasData:   hasData,
-		Offset:    args.Offset,
-		Limit:     args.Limit,
-	})
-	if err2 != nil {
-		return err2
-	}
-	return c.JSON(fiber.Map{"data": ranges, "total": total})
+	return c.JSON(result)
 }
 
 // getBuildEnvs 获取Go支持的所有构建环境

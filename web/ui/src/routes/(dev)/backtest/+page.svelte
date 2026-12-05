@@ -3,13 +3,11 @@
   import { onMount } from 'svelte';
   import { getApi, postApi } from '$lib/netio';
   import {alerts} from '$lib/stores/alerts';
-  import type {BtTask} from "$lib/dev/types"
+  import { cancelBacktest, cancelled, compareLimit, isActive, type BacktestTask as BtTask } from '$lib/backtest/api';
   import * as m from '$lib/paraglide/messages.js'
   import { goto } from '$app/navigation';
   import { showPairs } from '$lib/dev/common';
   import { fmtDateStr } from '$lib/dateutil';
-  import {addListener} from '$lib/dev/websocket';
-  import {site} from "$lib/stores/site";
   import Icon from "$lib/Icon.svelte";
   import LinePath from "$lib/LinePath.svelte";
   import {localizeHref} from "$lib/paraglide/runtime";
@@ -33,15 +31,42 @@
 
   let isMultiSelect = $state(false);
   let selectedTasks = $state<BtTask[]>([]);
-  let compareUrl = $state('');
+  const compareUrl = $derived(selectedTasks.length >= 2 && selectedTasks.length <= compareLimit
+    ? localizeHref(`/backtest/compare?ids=${selectedTasks.map(task => task.id).join(',')}`) : '');
+  const groups = $derived.by(() => {
+    const batches = new Map<string, BtTask[]>();
+    const result: { batchId?: string; tasks: BtTask[] }[] = [];
+    for (const task of tasks) {
+      if (!task.batchId) {
+        result.push({ tasks: [task] });
+      } else {
+        let batch = batches.get(task.batchId);
+        if (!batch) {
+          batch = [];
+          batches.set(task.batchId, batch);
+          result.push({ batchId: task.batchId, tasks: batch });
+        }
+        batch.push(task);
+      }
+    }
+    return result;
+  });
+  let pageCursor: number | undefined;
+  let fetching = false;
+  let requestSequence = 0;
+  let cancelling = $state<number[]>([]);
 
   let pageSize = 12;
 
   let editingTask = $state<BtTask|null>(null);
   let editingNote = $state('');
 
-  onMount(async () => {
-    await loadOptions();
+  onMount(() => {
+    void loadOptions();
+    const timer = setInterval(() => {
+      if (!fetching && tasks.some(task => isActive(task.status))) void doFetchTasks(pageCursor, false);
+    }, 3000);
+    return () => clearInterval(timer);
   });
 
   async function loadOptions() {
@@ -71,7 +96,9 @@
   }
 
   async function doFetchTasks(maxId?: number, show: boolean = true) {
-    if(show) loading = true;
+    const request = ++requestSequence;
+    fetching = true;
+    if (show) loading = true;
     const rsp = await getApi('/dev/bt_tasks', {
       mode: 'backtest',
       strat: selectedStrat,
@@ -81,40 +108,18 @@
       limit: pageSize,
       maxId: maxId || 0
     });
-    if(show) loading = false;
+    if (request !== requestSequence) return;
+    fetching = false;
+    if (show) loading = false;
     if(rsp.code != 200) {
       console.error('load backtest tasks failed', rsp);
-      alerts.error(rsp.msg || 'load backtest tasks failed');
+      if (show) alerts.error(rsp.msg || 'load backtest tasks failed');
       return;
     }
     tasks = rsp.data;
+    pageCursor = maxId;
     hasPrev = !!(maxId && maxId > 0);
     hasNext = tasks.length >= pageSize;
-    let nearDone = false;
-    tasks.forEach(task => {
-      if(task.status >= 3)return;
-      if(task.progress >= 0.99999){
-        nearDone = true;
-      }
-      if(show){
-        addListener(`btPrg_${task.id}`, (res) => {
-          task.progress = res.progress;
-          if(task.status == 1){
-            task.status = 2
-          }
-          if(task.progress >= 0.99999){
-            setTimeout(() => {
-              doFetchTasks(undefined, false);
-            }, 300);
-          }
-        });
-      }
-    });
-    if(nearDone){
-      setTimeout(() => {
-        doFetchTasks(undefined, false);
-      }, 300);
-    }
   }
 
   function showStrats(name: string) {
@@ -162,7 +167,6 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
   function toggleMultiSelect() {
     isMultiSelect = !isMultiSelect;
     selectedTasks = [];
-    compareUrl = '';
   }
 
   function toggleTaskSelection(task: BtTask, event: MouseEvent) {
@@ -177,13 +181,19 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
       selectedTasks = [...selectedTasks, task];
     }
     
-    // 更新对比URL
-    if (selectedTasks.length >= 2) {
-      const ids = selectedTasks.map(t => t.id).join(',');
-      compareUrl = `${$site.apiHost}/api/dev/compare_assets?ids=${ids}`;
-    } else {
-      compareUrl = '';
+  }
+
+  async function cancelTask(task: BtTask) {
+    if (!await modals.confirm(m.bt_confirm_cancel({ id: task.id }))) return;
+    cancelling = [...cancelling, task.id];
+    const result = await cancelBacktest(task.id);
+    cancelling = cancelling.filter(id => id !== task.id);
+    if (result.code !== 200) {
+      alerts.error(result.msg || m.bt_request_failed());
+      return;
     }
+    const current = tasks.find(item => item.id === task.id);
+    if (current) current.status = cancelled;
   }
 
   async function delActiveReports(){
@@ -305,16 +315,16 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
         <a class="btn btn-primary" href={localizeHref("/backtest/new")}>{m.run_backtest()}</a>
       {:else}
         {#if compareUrl}
-          <a class="btn btn-primary" href={compareUrl} target="_blank">{m.compare_assets()}</a>
+          <a class="btn btn-primary" href={compareUrl}>{m.bt_compare()}</a>
+        {:else if selectedTasks.length > compareLimit}
+          <span class="self-center text-sm text-warning">{m.bt_compare_limit()}</span>
         {/if}
         <a class="btn btn-error" onclick={delActiveReports}>{m.delete_()}</a>
       {/if}
     </div>
   </div>
 
-  <!-- 结果列表 -->
-  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 mb-6">
-    {#each tasks as task, tidx}
+  {#snippet taskCard(task: BtTask, tidx: number)}
       {@const metadata = taskReport(task)}
       {@const identity = metadata.report ? reportIdentity(metadata.report) : null}
       {@const isUnified = metadata.unified || !!task.engines?.includes('factor')}
@@ -347,6 +357,8 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
             </div>
             {#if task.status === 3}
               <div class="text-2xl font-bold">{legacyMetric(task.profitRate, isUnified, 1, '%')}</div>
+            {:else if task.status === cancelled}
+              <span class="badge badge-neutral">{m.bt_cancelled()}</span>
             {:else if task.status === 4}
               <Icon name="alert" class="size-6 text-red-700"/>
             {:else}
@@ -391,6 +403,10 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
             {/if}
           </div>
         
+          {#if task.batchParams}
+            <p class="text-xs break-all">{Object.entries(task.batchParams).map(([key, value]) => `${key} = ${value}`).join(' · ')}</p>
+          {/if}
+          {#if task.status === 3}
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-4">
             <div>
               <div class="text-xs opacity-60 mb-1">{m.sharpe_ratio()}</div>
@@ -423,6 +439,7 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
             <div>{m.init_amount()}: {legacyMetric(task.walletAmount, isUnified)}</div>
             <div>{m.stake_amount()}: {legacyMetric(task.stakeAmount, isUnified)}</div>
           </div>
+          {/if}
 
           <div class="flex justify-between items-center text-xs opacity-60 pt-3 border-t border-base-200">
             <div class="min-w-[150px]">{fmtDateStr(task.createAt, 'YYYY-MM-DD HH:mm:ss', $displayTimezone)}</div>
@@ -431,8 +448,37 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
               {task.note || m.edit_note()}
             </div>
           </div>
+          {#if isActive(task.status) && !isMultiSelect}
+            <div class="card-actions justify-end">
+              <button class="btn btn-outline btn-sm" disabled={cancelling.includes(task.id)}
+                onclick={(event) => { event.stopPropagation(); void cancelTask(task); }}>{m.bt_cancel_task()}</button>
+            </div>
+          {/if}
         </div>
       </div>
+  {/snippet}
+
+  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 mb-6">
+    {#each groups as group (group.batchId ?? group.tasks[0].id)}
+      {#if group.batchId}
+        <div class="col-span-full flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-base-300 py-2">
+          <details class="flex-1 min-w-0">
+            <summary class="cursor-pointer py-1 font-medium">
+              {m.bt_batch({ id: group.batchId.slice(0, 8), count: group.tasks[0].batchSize ?? group.tasks.length })}
+            </summary>
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mt-3">
+              {#each group.tasks as task (task.id)}
+                {@render taskCard(task, tasks.indexOf(task))}
+              {/each}
+            </div>
+          </details>
+          {#if (group.tasks[0].batchSize ?? group.tasks.length) >= 2}
+            <a class="btn btn-outline btn-sm" href={localizeHref(`/backtest/compare?batch=${encodeURIComponent(group.batchId)}`)}>{m.bt_compare_batch()}</a>
+          {/if}
+        </div>
+      {:else}
+        {@render taskCard(group.tasks[0], tasks.indexOf(group.tasks[0]))}
+      {/if}
     {/each}
   </div>
 

@@ -167,7 +167,10 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	if runMSecs < utils2.SecsHour*1000 {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "`run-period` cannot be less than 1 hour")
 	}
-	outDir := filepath.Join(snapshot.DataDir, "backtest", "bt_opt_"+btOptHash(args, snapshot))
+	outDir, outErr := workbenchRollingDir(filepath.Join(snapshot.DataDir, "backtest", "bt_opt_"+btOptHash(args, snapshot)))
+	if outErr != nil {
+		return nil, outErr
+	}
 	err_ := utils.EnsureDir(outDir, 0755)
 	if err_ != nil {
 		return nil, errs.New(errs.CodeIOWriteFail, err_)

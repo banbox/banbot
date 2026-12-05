@@ -2,6 +2,8 @@ package dev
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,14 +48,53 @@ func TestListenWithContextStopsFiber(t *testing.T) {
 }
 
 func TestValidateWebAuthRequiresPasswordOnPublicBind(t *testing.T) {
-	if err := validateWebAuth("0.0.0.0", ""); err == nil {
-		t.Fatal("expected password requirement for 0.0.0.0")
+	for _, host := range []string{"0.0.0.0", "::", "", "192.0.2.1", "dev.example"} {
+		if err := validateWebAuth(host, ""); err == nil {
+			t.Errorf("expected password requirement for %q", host)
+		}
+		if err := validateWebAuth(host, "secret"); err != nil {
+			t.Error(err)
+		}
 	}
-	if err := validateWebAuth("0.0.0.0", "secret"); err != nil {
-		t.Fatal(err)
+	for _, host := range []string{"localhost", "127.0.0.1", "::1", "[::1]"} {
+		if err := validateWebAuth(host, ""); err != nil {
+			t.Error(err)
+		}
 	}
-	if err := validateWebAuth("127.0.0.1", ""); err != nil {
-		t.Fatal(err)
+}
+
+func TestWP12WebBasicAuth(t *testing.T) {
+	app := newWebApp()
+	app.Use(webBasicAuth("secret"))
+	app.Post("/api/kline/csv/upload", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusNoContent) })
+	for _, tc := range []struct {
+		user, password string
+		want           int
+	}{
+		{"", "", http.StatusUnauthorized},
+		{"other", "secret", http.StatusUnauthorized},
+		{"banbot", "secreT", http.StatusUnauthorized},
+		{"banbot", "secret", http.StatusNoContent},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/kline/csv/upload", nil)
+		if tc.user != "" {
+			req.SetBasicAuth(tc.user, tc.password)
+		}
+		rsp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = rsp.Body.Close()
+		if rsp.StatusCode != tc.want {
+			t.Errorf("user %q: status = %d, want %d", tc.user, rsp.StatusCode, tc.want)
+		}
+		if tc.want == http.StatusUnauthorized {
+			challenge := rsp.Header.Get("WWW-Authenticate")
+			scheme, realm, _ := strings.Cut(challenge, " ")
+			if !strings.EqualFold(scheme, "Basic") || realm != `realm="BanBot WebUI"` {
+				t.Errorf("challenge = %q", challenge)
+			}
+		}
 	}
 }
 

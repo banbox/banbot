@@ -4,6 +4,7 @@
   import { oneDark } from '@codemirror/theme-one-dark';
   import type { Extension } from '@codemirror/state';
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { getApi, postApi } from '$lib/netio';
   import {alerts} from "$lib/stores/alerts"
@@ -12,6 +13,10 @@
   import {localizeHref} from "$lib/paraglide/runtime";
   import { site } from '$lib/stores/site';
   import {clickCompile} from "$lib/dev/common";
+  import { backtestSnapshot, rerunBacktest, submitGrid } from '$lib/backtest/api';
+  import { dataSearch, dataSelection, type DataSelection } from '$lib/backtest/research';
+  import { displayTimezone } from '$lib/stores/timezone';
+  import { fmtDateStr } from '$lib/dateutil';
 
   let separateStrat = $state(false);
   let theme: Extension | null = $state(oneDark);
@@ -31,6 +36,7 @@
     engines: string[];
     execution_mode: string;
     data_checked: boolean;
+    data_coverage?: (DataSelection & { pair: string; gaps?: [number, number][]; unchecked?: boolean })[];
     strategies: {engine: string; name: string; id: string; account: string; timeframe?: string; resolved?: Record<string, unknown>}[];
     warnings: {code: string; message: string}[];
     origins: Record<string, {Source: string; Kind: string}>;
@@ -41,6 +47,23 @@
   let checking = $state(false);
   let checkedDraft = $state('');
   let checkError = $state('');
+  let sourceID = $state('');
+  let sourceConfig = $state('');
+  let sourceSeparate = $state(false);
+  let submitting = $state(false);
+  let useGrid = $state(false);
+  let gridText = $state('');
+  let draftNotice = $state('');
+  const changes = $derived.by(() => {
+    if (!sourceConfig || configText === sourceConfig) return null;
+    const before = sourceConfig.split('\n');
+    const after = configText.split('\n');
+    let start = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    let end = 0;
+    while (end < before.length - start && end < after.length - start && before[before.length - end - 1] === after[after.length - end - 1]) end++;
+    return { before: before.slice(start, before.length - end), after: after.slice(start, after.length - end) };
+  });
   const currentDraft = $derived(JSON.stringify(tabs));
 
   let filteredStrats: string[] = $derived.by(() => {
@@ -51,16 +74,33 @@
   });
 
   onMount(async () => {
+    sourceID = page.url.searchParams.get('from') || '';
+    const optimization = page.url.searchParams.get('optimization');
+    const trial = page.url.searchParams.get('trial');
+    const range = dataSelection(page.url.searchParams);
     let arr = ['config.yml', 'config.local.yml'];
     let paths = arr.map(v => "@" + v);
     const [stratRsp, catalogRsp, rsp] = await Promise.all([
-      getApi('/dev/available_strats'), getApi('/dev/strategy_catalog'), getApi('/dev/texts', {paths})
+      getApi('/dev/available_strats'), getApi('/dev/strategy_catalog'),
+      sourceID ? backtestSnapshot(sourceID, true) : optimization && trial
+        ? getApi('/dev/opt_trial_draft', { id: optimization, trial })
+        : getApi('/dev/texts', {paths})
     ]);
     if (stratRsp.code === 200) strats = stratRsp.data;
     else alerts.error(stratRsp.msg || 'load strats failed');
     if (catalogRsp.code === 200 && catalogRsp.data?.version === 1) catalog = catalogRsp.data;
     if(rsp.code != 200) {
       alerts.error(rsp.msg || 'load config failed');
+      return;
+    }
+    if (sourceID || (optimization && trial)) {
+      sourceConfig = rsp.data.config;
+      sourceSeparate = rsp.data.separate === true;
+      if (rsp.data.legacy) draftNotice = m.research_trial_legacy();
+      separateStrat = sourceSeparate;
+      activeTab = 'config.yml';
+      tabs[activeTab] = configText = sourceConfig;
+      editor?.setValue(activeTab, configText);
       return;
     }
     paths.forEach(p => {
@@ -70,6 +110,17 @@
         configText = rsp[p];
       }
     })
+    if (range) {
+      const draft = await postApi('/dev/bt_data_draft', { ...editorConfigs(), ...range });
+      if (draft.code === 200) {
+        activeTab = 'config.yml';
+        tabs = { [activeTab]: draft.data.config };
+        configText = draft.data.config;
+        draftNotice = m.research_data_draft();
+      } else {
+        alerts.error(draft.msg || m.bt_request_failed());
+      }
+    }
     if (editor) {
       editor.setValue(activeTab, configText);
     }
@@ -114,19 +165,36 @@
   }
 
   async function startBacktest() {
+    if (submitting) return;
     if (!configText) {
       alerts.error("config is empty");
       return;
     }
 
-    // 可以同时开始多个，后端会逐个启动执行
     const {configs, paths} = editorConfigs();
-    const rsp = await postApi('/dev/run_backtest', {
+    let grid: unknown;
+    if (useGrid) {
+      try {
+        grid = JSON.parse(gridText);
+      } catch {
+        alerts.error(m.bt_invalid_grid());
+        return;
+      }
+      if (!grid || typeof grid !== 'object' || Array.isArray(grid)) {
+        alerts.error(m.bt_invalid_grid());
+        return;
+      }
+    }
+    submitting = true;
+    const rsp = useGrid ? await submitGrid({ configs, paths, separate: separateStrat, grid })
+      : sourceID && sourceConfig === configText && sourceSeparate === separateStrat ? await rerunBacktest(sourceID)
+      : await postApi('/dev/run_backtest', {
       separate: separateStrat,
       configs: configs,
       paths: paths,
       dupMode: dupMode
     });
+    submitting = false;
     if (rsp.code >= 400 && rsp.msg && rsp.msg.indexOf("already_exist") >= 0) {
       showDuplicate = true;
       return;
@@ -240,15 +308,42 @@ click={clickDuplicate} center={true} width={600}>
                   {/each}
                 </div>
                 <p class="mt-2 text-sm opacity-70">
-                  {activeTab === 'config.local.yml'
+                  {sourceID ? m.bt_source_config({ id: sourceID }) : activeTab === 'config.local.yml'
                           ? m.local_config_desc()
                           : m.global_config_desc()}
                 </p>
               </div>
               <label for="config-drawer" class="link link-primary cursor-pointer">{m.full_config()}</label>
             </div>
-            <CodeMirror bind:this={editor} change={onTextChange} {theme} class="flex-1 h-full"/>
+            <CodeMirror bind:this={editor} change={onTextChange} {theme} debounce_msecs={0} class="flex-1 h-full"/>
+            {#if changes || (sourceConfig && separateStrat !== sourceSeparate)}
+              <details class="mt-3" open>
+                <summary class="cursor-pointer font-medium">{m.bt_config_changes()}</summary>
+                {#if sourceConfig && separateStrat !== sourceSeparate}
+                  <p class="mt-2 text-sm">{m.bt_separate_policies()}: {sourceSeparate ? m.yes() : m.no()} → {separateStrat ? m.yes() : m.no()}</p>
+                {/if}
+                {#if changes}
+                  <div class="mt-2 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
+                    {#each changes.before as line}<div class="text-error">− {line}</div>{/each}
+                    {#each changes.after as line}<div class="text-success">+ {line}</div>{/each}
+                  </div>
+                {/if}
+              </details>
+            {/if}
+            <div class="flex flex-wrap gap-x-6 gap-y-2 my-4">
+              <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" bind:checked={separateStrat}/> {m.bt_separate_policies()}</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" bind:checked={useGrid}/> {m.bt_run_grid()}</label>
+            </div>
+            {#if useGrid}
+              <label class="block">
+                <span class="text-sm">{m.bt_grid_parameters()}</span>
+                <textarea class="textarea w-full font-mono mt-1" rows="4" bind:value={gridText}
+                  placeholder={'{"lookback": [10, 20], "threshold": [0.2, 0.4]}'}></textarea>
+              </label>
+              <p class="text-sm opacity-70 mt-1">{m.bt_grid_limit()}</p>
+            {/if}
             <p class="text-sm opacity-70 mt-3">{m.catalog_factor_hint()}</p>
+            {#if draftNotice}<p class="mt-2 text-sm" role="status">{draftNotice}</p>{/if}
             <section class="mt-4 rounded-lg bg-base-200 p-4" aria-label={m.preflight_static()}>
               <div class="flex items-center justify-between gap-3">
                 <h3 class="font-semibold">{m.preflight_static()}</h3>
@@ -264,7 +359,29 @@ click={clickDuplicate} center={true} width={600}>
                     {#each inspection.engines as engine (engine)}<span class="badge badge-outline">{engine}</span>{/each}
                     {#if inspection.execution_mode}<span class="badge">{inspection.execution_mode}</span>{/if}
                   </div>
-                  <p class="text-sm mt-2">{m.preflight_data_unchecked()}</p>
+                  <div class="mt-3 space-y-1">
+                    <h4 class="font-medium">{m.research_coverage()}</h4>
+                    {#if !inspection.data_checked}<p class="text-sm text-warning">{m.research_coverage_partial()}</p>
+                    {:else if !inspection.data_coverage?.some(row => row.gaps?.length)}<p class="text-sm">{m.research_coverage_ok()}</p>{/if}
+                    {#each inspection.data_coverage ?? [] as row (`${row.pair}:${row.timeframe}`)}
+                      {#if row.gaps?.length}
+                        <details class="text-sm">
+                          <summary class="cursor-pointer">{row.pair} · {row.timeframe} · {row.gaps.length}</summary>
+                          <ul class="ml-4 space-y-1">
+                            {#each row.gaps as [start, end] (start)}
+                              <li>{fmtDateStr(start, undefined, $displayTimezone)} – {fmtDateStr(end, undefined, $displayTimezone)}
+                                <a class="link link-primary ml-2" href={localizeHref(`/data/item?id=${row.sid}&download=1&${dataSearch({
+                                  sid: row.sid, exchange: row.exchange, market: row.market, timeframe: row.timeframe, start_ms: start, end_ms: end
+                                })}`)}>{m.research_gap()}</a>
+                              </li>
+                            {/each}
+                          </ul>
+                        </details>
+                      {:else if row.unchecked}
+                        <p class="text-sm">{row.pair} · {row.timeframe} · —</p>
+                      {/if}
+                    {/each}
+                  </div>
                   <div class="overflow-auto mt-3"><table class="table table-sm">
                     <thead><tr><th>{m.result_engine()}</th><th>{m.result_strategy_id()}</th><th>{m.result_account_id()}</th><th>{m.timeframe()}</th></tr></thead>
                     <tbody>{#each inspection.strategies as strategy, strategyIndex (strategyIndex)}
@@ -288,7 +405,7 @@ click={clickDuplicate} center={true} width={600}>
           </div>
 
           <div class="flex gap-4 fixed bottom-0 left-0 right-0 p-2 w-[100%] bg-base-100 flex justify-center">
-            <button class="btn btn-primary w-[50%]" disabled={disableMainBtn} onclick={clickBacktest}>{m.start_backtest()}</button>
+            <button class="btn btn-primary w-[50%]" disabled={disableMainBtn || submitting || !configText} onclick={clickBacktest}>{useGrid ? m.bt_run_grid() : m.start_backtest()}</button>
           </div>
         </div>
       </div>

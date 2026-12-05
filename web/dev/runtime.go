@@ -25,6 +25,7 @@ import (
 type DevServer struct {
 	Data        *data.RuntimeDeps
 	configPaths []string
+	agentWrite  bool
 
 	runtimeFor        RuntimeFactory
 	maintenance       DataToolsRunner

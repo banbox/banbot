@@ -1,11 +1,14 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { UnifiedBacktestReport } from '$lib/dev/types';
 	import { numericText, reportIdentity, reportStatus, reportBookAvailable } from './report';
+	import FactorTimeline from './FactorTimeline.svelte';
 
 	let { report }: { report: UnifiedBacktestReport } = $props();
 	const identity = $derived(reportIdentity(report));
 	const status = $derived(reportStatus(report));
+	const taskID = $derived(page.url.searchParams.get('id'));
 </script>
 
 <div class="flex flex-col gap-4">
@@ -115,6 +118,9 @@
 					</div>
 				{:else}<p class="text-sm opacity-60">{m.result_no_summary()}</p>{/if}
 
+				{#if result.Engine === 'factor' && taskID}
+					<FactorTimeline {taskID} {resultIndex} />
+				{/if}
 				<h4 class="font-semibold">{m.result_manifest()}</h4>
 				<dl class="grid gap-2 text-sm break-all">
 					{#each [['ManifestID', result.ManifestID], ['StrategyHash', result.StrategyHash], ['CodeRevision', result.Manifest.CodeRevision], ['FactorPlanHash', result.Manifest.FactorPlanHash], ['UniverseVersion', result.Manifest.UniverseVersion], ['VisibilityPolicy', result.Manifest.VisibilityPolicy], ['StaticUniverse', String(result.Manifest.StaticUniverse)], ['LatencyAssumption', result.Manifest.LatencyAssumption]] as [label, value] (label)}<div
