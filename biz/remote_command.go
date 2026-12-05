@@ -74,15 +74,15 @@ type remoteCommandOutcome struct {
 }
 
 type RemoteCommandService struct {
-	deps      *RuntimeDeps
-	auditPath string
-	mu        sync.Mutex
-	seen      map[remoteCommandKey]remoteCommandOutcome
-	pending   map[remoteCommandKey][32]byte
-	lastHit   map[string]time.Time
-	now       func() time.Time
-	jobsMu    sync.Mutex
-	jobs      map[remoteJobKey]*remoteJobState
+	deps    *RuntimeDeps
+	audit   *remoteAuditWriter
+	mu      sync.Mutex
+	seen    map[remoteCommandKey]remoteCommandOutcome
+	pending map[remoteCommandKey][32]byte
+	lastHit map[string]time.Time
+	now     func() time.Time
+	jobsMu  sync.Mutex
+	jobs    map[remoteJobKey]*remoteJobState
 }
 
 func NewRemoteCommandService() *RemoteCommandService {
@@ -99,7 +99,8 @@ func NewRemoteCommandServiceWithRuntimeDeps(deps RuntimeDeps) *RemoteCommandServ
 	service := NewRemoteCommandService()
 	service.deps = &deps
 	if deps.Config != nil {
-		service.auditPath = remoteAuditPathForConfig(deps.Config.DataDir, deps.ConfigView())
+		path := remoteAuditPathForConfig(deps.Config.DataDir, deps.ConfigView())
+		service.audit = getRemoteAuditWriter(deps.Core, path)
 	}
 	return service
 }
@@ -343,9 +344,7 @@ func (s *RemoteCommandService) auditLocked(cmd RemoteCommand, status string, res
 		}
 		log.Info("remote command audit", fields...)
 	}
-	if auditErr := s.appendRemoteAudit(cmd, status, res, err); auditErr != nil {
-		log.Error("persist remote command audit", zap.Error(auditErr))
-	}
+	_ = s.appendRemoteAudit(cmd, status, res, err)
 }
 
 func (cmd RemoteCommand) defaultKey() string {

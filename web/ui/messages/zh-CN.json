@@ -1168,6 +1168,7 @@
     "bt_different": "有差异",
     "bt_request_failed": "回测请求失败。",
     "live_audit": "操作审计",
+    "live_audit_dropped": "启动后丢弃的审计记录：{count}",
     "live_audit_source": "来源",
     "live_audit_actor": "操作者",
     "live_audit_target": "对象",

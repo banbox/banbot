@@ -763,8 +763,8 @@ func (h *apiHandlers) postExitOrder(c *fiber.Ctx) error {
 		}
 		res, err := h.remote.CloseOrders(biz.RemoteCommand{
 			Source:      biz.RemoteSourceWeb,
-			Actor:       c.IP(),
-			Account:     acc,
+			Actor:       strings.Clone(c.IP()),
+			Account:     strings.Clone(acc),
 			Idempotency: c.Get("Idempotency-Key"),
 			OrderID:     orderID,
 			All:         all,
@@ -813,8 +813,8 @@ func (h *apiHandlers) postCloseExgPos(c *fiber.Ctx) error {
 		doneNum := 0
 		res, err := h.remote.Run(biz.RemoteCommand{
 			Source:      biz.RemoteSourceWeb,
-			Actor:       c.IP(),
-			Account:     acc,
+			Actor:       strings.Clone(c.IP()),
+			Account:     strings.Clone(acc),
 			Action:      biz.RemoteActionCloseOrder,
 			Idempotency: c.Get("Idempotency-Key"),
 			All:         data.Symbol == "all",
@@ -929,8 +929,8 @@ func (h *apiHandlers) postDelayEntry(c *fiber.Ctx) error {
 		untilMS := h.nowMS() + int64(data.Secs*1000)
 		res, err := h.remote.Run(biz.RemoteCommand{
 			Source:      biz.RemoteSourceWeb,
-			Actor:       c.IP(),
-			Account:     acc,
+			Actor:       strings.Clone(c.IP()),
+			Account:     strings.Clone(acc),
 			Action:      biz.RemoteActionTradingSwitch,
 			Idempotency: c.Get("Idempotency-Key"),
 			UntilMS:     untilMS,

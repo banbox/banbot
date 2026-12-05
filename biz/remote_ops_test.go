@@ -62,6 +62,7 @@ func remoteOpsFixture(t *testing.T) (*RemoteCommandService, *strat.StratJob, *re
 	manager := &remoteTestManager{}
 	deps.Trading.SetOrderManager("acc", manager)
 	service := NewRemoteCommandServiceWithRuntimeDeps(deps)
+	t.Cleanup(deps.Core.Stop)
 	service.now = func() time.Time { return time.Unix(1, 0) }
 	command := RemoteCommand{
 		Source: RemoteSourceWeb, Actor: "admin", Account: "acc", Job: jobID, Idempotency: "test-key",
@@ -174,7 +175,11 @@ func TestRemoteOpsParameterValidationAndDurableAudit(t *testing.T) {
 	if value := service.JobControls("acc")[0].Params[0].Value; value != 5 {
 		t.Fatalf("rejected update changed displayed parameter: %v", value)
 	}
-	reopened := NewRemoteCommandServiceWithRuntimeDeps(*service.deps)
+	service.deps.Core.Stop()
+	deps := *service.deps
+	deps.Core = &core.State{}
+	t.Cleanup(deps.Core.Stop)
+	reopened := NewRemoteCommandServiceWithRuntimeDeps(deps)
 	records, err := reopened.RemoteAudit(RemoteAuditFilter{Account: "acc", Action: command.Action, Source: "web", Actor: "FRACTION"})
 	if err != nil || len(records) != 1 || records[0].Status != "error" || records[0].Job == nil ||
 		*records[0].Job != command.Job || len(records[0].Params) != 1 || records[0].Params[0] != "period" {

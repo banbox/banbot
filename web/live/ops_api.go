@@ -68,7 +68,7 @@ func (h *apiHandlers) postOps(action string) fiber.Handler {
 			}
 			actor, _ := c.Locals("user").(string)
 			if actor == "" {
-				actor = c.IP()
+				actor = strings.Clone(c.IP())
 			}
 			params := make(map[string]float64, len(body.Params))
 			for name, value := range body.Params {
@@ -78,7 +78,7 @@ func (h *apiHandlers) postOps(action string) fiber.Handler {
 				params[name] = *value
 			}
 			res, err := h.remote.Run(biz.RemoteCommand{
-				Source: biz.RemoteSourceWeb, Actor: actor, Account: account, Action: action, Idempotency: key,
+				Source: biz.RemoteSourceWeb, Actor: actor, Account: strings.Clone(account), Action: action, Idempotency: key,
 				Job: body.RemoteJobID, Entry: body.RemoteEntry, Params: params, Confirmed: body.Confirm,
 				Enable: body.Enabled != nil && *body.Enabled, DisableHours: body.DisableHours,
 			})
@@ -109,6 +109,6 @@ func (h *apiHandlers) getRemoteAudit(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"records": records})
+		return c.JSON(fiber.Map{"records": records, "dropped": h.remote.RemoteAuditDropped()})
 	})
 }

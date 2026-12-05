@@ -2,19 +2,26 @@ package biz
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 type RemoteAuditRecord struct {
@@ -46,17 +53,83 @@ type RemoteAuditFilter struct {
 	Limit   int
 }
 
-var remoteAuditMu sync.Mutex
+const (
+	remoteAuditQueueSize     = 1024
+	remoteAuditBatchSize     = 64
+	remoteAuditFlushInterval = 100 * time.Millisecond
+	remoteAuditSyncInterval  = time.Second
+)
 
-func (s *RemoteCommandService) remoteAuditPath() string {
+type remoteAuditOwner struct {
+	core *core.State
+	path string
+}
+
+var remoteAuditWriters = struct {
+	sync.Mutex
+	byOwner map[remoteAuditOwner]*remoteAuditWriter
+}{byOwner: make(map[remoteAuditOwner]*remoteAuditWriter)}
+
+// File appends and read snapshots share this lock even when two runtime
+// instances are configured to use the same file.
+var remoteAuditFileMu sync.Mutex
+
+type remoteAuditWriter struct {
+	path    string
+	queue   chan RemoteAuditRecord
+	flush   chan chan struct{}
+	done    chan struct{}
+	started atomic.Bool
+	mu      sync.RWMutex
+	stopped bool
+	dropped atomic.Uint64
+}
+
+func newRemoteAuditWriter(path string, capacity int) *remoteAuditWriter {
+	return &remoteAuditWriter{
+		path: path, queue: make(chan RemoteAuditRecord, capacity),
+		flush: make(chan chan struct{}), done: make(chan struct{}),
+	}
+}
+
+func getRemoteAuditWriter(state *core.State, path string) *remoteAuditWriter {
+	if path == "" {
+		return nil
+	}
+	key := remoteAuditOwner{core: state, path: path}
+	remoteAuditWriters.Lock()
+	writer := remoteAuditWriters.byOwner[key]
+	if writer != nil {
+		remoteAuditWriters.Unlock()
+		return writer
+	}
+	writer = newRemoteAuditWriter(path, remoteAuditQueueSize)
+	remoteAuditWriters.byOwner[key] = writer
+	stop := func() {
+		writer.stop()
+		remoteAuditWriters.Lock()
+		delete(remoteAuditWriters.byOwner, key)
+		remoteAuditWriters.Unlock()
+	}
+	if state == nil {
+		core.AddExitCall(stop)
+	}
+	remoteAuditWriters.Unlock()
+	if state != nil {
+		state.OnExit(stop)
+	}
+	return writer
+}
+
+func (s *RemoteCommandService) remoteAuditWriter() *remoteAuditWriter {
 	if s.deps != nil {
-		return s.auditPath
+		return s.audit
 	}
 	dir := config.DataDir
 	if dir == "" {
 		dir = config.ResolveDataDir("")
 	}
-	return remoteAuditPathForConfig(dir, &config.Data)
+	return getRemoteAuditWriter(nil, remoteAuditPathForConfig(dir, &config.Data))
 }
 
 func remoteAuditPathForConfig(dir string, cfg *config.Config) string {
@@ -78,9 +151,10 @@ func remoteAuditPathForConfig(dir string, cfg *config.Config) string {
 	return filepath.Join(dir, "logs", fmt.Sprintf("remote-audit-%x.jsonl", hash[:16]))
 }
 
+// Keep the perf probe signature. Persistence errors are reported by the writer.
 func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status string, res *RemoteCommandResult, err *errs.Error) error {
-	path := s.remoteAuditPath()
-	if path == "" {
+	writer := s.remoteAuditWriter()
+	if writer == nil {
 		return nil
 	}
 	item := RemoteAuditRecord{
@@ -112,24 +186,156 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 	if err != nil {
 		item.ErrCode = err.Code
 	}
-	encoded, marshalErr := json.Marshal(item)
-	if marshalErr != nil {
-		return marshalErr
+	writer.enqueue(item)
+	return nil
+}
+
+func (w *remoteAuditWriter) enqueue(item RemoteAuditRecord) {
+	if !w.mu.TryRLock() {
+		return
 	}
-	remoteAuditMu.Lock()
-	defer remoteAuditMu.Unlock()
-	f, openErr := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-	if errors.Is(openErr, os.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
+	defer w.mu.RUnlock()
+	if w.stopped {
+		return
+	}
+	if !w.started.Load() && w.started.CompareAndSwap(false, true) {
+		go w.run()
+	}
+	select {
+	case w.queue <- item:
+	default:
+		w.dropped.Add(1)
+	}
+}
+
+func (w *remoteAuditWriter) stop() {
+	w.mu.Lock()
+	if !w.stopped {
+		w.stopped = true
+		close(w.queue)
+		if !w.started.Load() {
+			close(w.done)
 		}
-		f, openErr = os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	}
-	if openErr != nil {
-		return openErr
+	w.mu.Unlock()
+	<-w.done
+}
+
+func (w *remoteAuditWriter) waitForAppend() {
+	if !w.started.Load() {
+		return
 	}
-	_, writeErr := f.Write(append(encoded, '\n'))
-	return errors.Join(writeErr, f.Sync(), f.Close())
+	ack := make(chan struct{})
+	select {
+	case w.flush <- ack:
+		<-ack
+	case <-w.done:
+	}
+}
+
+func (w *remoteAuditWriter) run() {
+	defer close(w.done)
+	flushTicker := time.NewTicker(remoteAuditFlushInterval)
+	defer flushTicker.Stop()
+	syncTicker := time.NewTicker(remoteAuditSyncInterval)
+	defer syncTicker.Stop()
+
+	var batch bytes.Buffer
+	enc := json.NewEncoder(&batch)
+	var file *os.File
+	var dirty bool
+	var count int
+	var reported uint64
+	report := func(err error) {
+		if err != nil {
+			log.Error("persist remote command audit", zap.String("path", w.path), zap.Error(err))
+		}
+	}
+	reportDrops := func() {
+		total := w.dropped.Load()
+		if total != reported {
+			log.Error("remote command audit queue full", zap.String("path", w.path),
+				zap.Uint64("dropped", total-reported), zap.Uint64("dropped_total", total))
+			reported = total
+		}
+	}
+	appendBatch := func() {
+		if count == 0 {
+			return
+		}
+		defer batch.Reset()
+		count = 0
+		if file == nil {
+			if err := os.MkdirAll(filepath.Dir(w.path), 0o700); err != nil {
+				report(err)
+				return
+			}
+			var err error
+			file, err = os.OpenFile(w.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+			if err != nil {
+				report(err)
+				return
+			}
+		}
+		remoteAuditFileMu.Lock()
+		n, err := file.Write(batch.Bytes())
+		remoteAuditFileMu.Unlock()
+		dirty = dirty || n > 0
+		report(err)
+	}
+	syncFile := func() {
+		if dirty {
+			err := file.Sync()
+			report(err)
+			dirty = err != nil
+		}
+	}
+	add := func(item RemoteAuditRecord) {
+		if err := enc.Encode(item); err != nil {
+			report(err)
+			return
+		}
+		count++
+		if count == remoteAuditBatchSize {
+			appendBatch()
+		}
+	}
+	for {
+		select {
+		case item, ok := <-w.queue:
+			if !ok {
+				appendBatch()
+				syncFile()
+				if file != nil {
+					report(file.Close())
+				}
+				reportDrops()
+				return
+			}
+			add(item)
+		case ack := <-w.flush:
+			// Drain the queued prefix without waiting for later producers.
+			for range len(w.queue) {
+				add(<-w.queue)
+			}
+			appendBatch()
+			close(ack)
+		case <-flushTicker.C:
+			appendBatch()
+			reportDrops()
+		case <-syncTicker.C:
+			appendBatch()
+			syncFile()
+		}
+	}
+}
+
+// RemoteAuditDropped returns this writer's cumulative queue overflow count.
+func (s *RemoteCommandService) RemoteAuditDropped() uint64 {
+	if writer := s.remoteAuditWriter(); writer != nil {
+		return writer.dropped.Load()
+	}
+	return 0
 }
 
 // RemoteAudit returns the latest account-scoped records, newest first.
@@ -143,21 +349,28 @@ func (s *RemoteCommandService) RemoteAudit(filter RemoteAuditFilter) ([]RemoteAu
 	}
 	limit = min(limit, 200)
 	records := make([]RemoteAuditRecord, 0, limit)
-	path := s.remoteAuditPath()
-	if path == "" {
+	writer := s.remoteAuditWriter()
+	if writer == nil {
 		return records, nil
 	}
-	remoteAuditMu.Lock()
-	f, err := os.Open(path)
-	remoteAuditMu.Unlock()
+	writer.waitForAppend()
+	remoteAuditFileMu.Lock()
+	f, err := os.Open(writer.path)
+	var info os.FileInfo
+	if err == nil {
+		info, err = f.Stat()
+	}
+	remoteAuditFileMu.Unlock()
+	if f != nil {
+		defer f.Close()
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return records, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, info.Size()))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	next := 0
 	for scanner.Scan() {

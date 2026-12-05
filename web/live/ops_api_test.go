@@ -82,5 +82,6 @@ func TestLiveOpsAuthenticationAndAccountRoles(t *testing.T) {
 	request(http.MethodPost, "/set_entry_pause", "acc", admin, `{"enabled":false,"disable_hours":2}`, "pause", 400, "different payload")
 	request(http.MethodPost, "/set_entry_pause", "acc", admin, `{"enabled":true}`, "other", 429, "rate limited")
 	request(http.MethodGet, "/remote_audit?source=web&actor=operator&action=set_entry_pause", "acc", guest, "", "", 200, `"status":"idempotent"`)
+	request(http.MethodGet, "/remote_audit", "acc", guest, "", "", 200, `"dropped":0`)
 	request(http.MethodGet, "/remote_audit?action=set_entry_pause", "read-only", admin, "", "", 200, `"records":[]`)
 }

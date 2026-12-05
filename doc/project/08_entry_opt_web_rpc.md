@@ -277,7 +277,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - `POST /api/bot/exit_order` 的部分失败回包保留 `closeNum`、`failNum` 和 `errMsg`。同一命令使用相同 `Idempotency-Key` 重试时回传原始计数并标记 `idempotent`，单笔省略键时由订单 ID 派生。计数反映订单管理器的返回结果，成交以订单查询为准。
 - 登录配套仪表盘后，图表向选中的机器人发送 JWT。旧客户端可通过 `allow_unauthenticated_chart_api: true` 恢复公开访问。该开关同时开放 CSV 上传，适用于已有外层鉴权的部署或本机兼容迁移。在默认设置下，无登录的独立图表页面不能读取实盘数据。
 6. `GET /api/bot/ops` 提供账户写权限、入场暂停截止时间和任务参数定义。四个 POST 路由 `force_enter`、`set_job_params`、`set_job_enabled`、`set_entry_pause` 要求账户角色为 `admin`，经 `RemoteCommandService` 校验、限频和审计。HTTP 调用可传 `Idempotency-Key` 或 JSON `idempotency_key`。手动开仓确认展示账户、任务、方向及金额。
-7. `GET /api/bot/remote_audit` 和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action` 筛选，默认最近 100 条，最多 200 条。
+7. `GET /api/bot/remote_audit` 和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action` 筛选，默认最近 100 条，最多 200 条。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。
 
 #### 仪表盘重启配置
 

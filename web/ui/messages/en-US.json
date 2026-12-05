@@ -1169,6 +1169,7 @@
     "bt_different": "Differs",
     "bt_request_failed": "Backtest request failed.",
     "live_audit": "Operations audit",
+    "live_audit_dropped": "Audit records dropped since start: {count}",
     "live_audit_source": "Source",
     "live_audit_actor": "Operator",
     "live_audit_target": "Target",

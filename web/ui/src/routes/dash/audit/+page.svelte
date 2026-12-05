@@ -9,6 +9,7 @@
   const actions = ['close_order', 'trading_switch', ...liveActions];
   let filters = $state({ source: '', actor: '', action: '' });
   let records = $state<AuditRecord[]>([]);
+  let dropped = $state<number>();
   let loading = $state(true);
   let error = $state('');
 
@@ -17,6 +18,7 @@
     error = '';
     const rsp = await remoteAudit({ ...filters, actor: filters.actor.trim() });
     records = rsp.code === 200 && Array.isArray(rsp.records) ? rsp.records : [];
+    dropped = rsp.code === 200 && typeof rsp.dropped === 'number' ? rsp.dropped : undefined;
     if (rsp.code !== 200) error = rsp.msg || m.live_operation_failed();
     loading = false;
   }
@@ -26,6 +28,9 @@
 
 <section class="min-w-0 p-4">
   <h1 class="mb-3 text-lg font-semibold">{m.live_audit()}</h1>
+  {#if dropped !== undefined}
+    <p class:text-warning={dropped > 0} class="mb-3 text-sm" role="status">{m.live_audit_dropped({ count: dropped })}</p>
+  {/if}
   <form class="flex flex-wrap items-end gap-3" onsubmit={event => { event.preventDefault(); loadAudit(); }}>
     <label class="fieldset">
       <span class="label">{m.live_audit_source()}</span>
