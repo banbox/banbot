@@ -87,3 +87,7 @@ go build -o bot
 将生成的 `config.local.yml` 中 `run_policy` 设置为 `name: ma:demo`、`engine: time_series` 和 `run_timeframes: [15m]`，并配置钱包、品种与回测时间范围，再执行 `./bot backtest --datadir /path/to/bandata`。Windows 使用 `go build -o bot.exe` 编译，并在 PowerShell 中将 `./bot` 替换为 `.\bot.exe`。
 
 `OnData` 统一接收主周期、辅助周期和自定义序列事件；此示例仅处理主周期。它不能与 `OnBar` 或 `OnInfoBar` 同时设置。`OpenOrder`/`CloseOrders` 将请求入队，由订单管理器处理；返回成功不代表已成交。更多订阅与错误处理见[自定义策略](./strat_custom.md)。
+
+## 可选的 Agent 脚手架
+
+编译后执行 `./bot mcp scaffold --project-dir .`。它会补齐含验证命令的 `AGENTS.md` 和使用占位路径的只读 stdio 示例 `.mcp.json.example`，保留已有文件。开发 Web 的「新建策略」也提供此选项。安装和验证见 [MCP 接入指南](../advanced/mcp.md)。

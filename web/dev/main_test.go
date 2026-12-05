@@ -141,7 +141,7 @@ func TestMakeNewStratGeneratesCompilableProject(t *testing.T) {
 	t.Setenv("BanStratDir", "")
 
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, "", "")}})
-	if err := server.makeNewStrat("scratch", "Demo"); err != nil {
+	if err := server.makeNewStrat("scratch", "Demo", false); err != nil {
 		t.Fatal(err)
 	}
 	generatedTest := `package scratch

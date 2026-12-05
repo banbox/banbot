@@ -1,5 +1,22 @@
 # 开发端 MCP 冒烟
 
+## 离线客户端配置
+
+在仓库根目录编译后运行。已有 Go 模块缓存时可在断网环境下编译和检查。
+
+```sh
+tmp="$(mktemp -d)"
+GOPROXY=off go build -o "$tmp/banbot" .
+GOPROXY=off go build -o "$tmp/mcp-smoke" ./scripts/mcp-smoke
+"$tmp/mcp-smoke" --clients --bin "$tmp/banbot"
+```
+
+脚本通过 Banbot CLI 生成 Claude Code、Codex 和 Cursor 的默认只读配置及开启研究任务的配置，解析 JSON/TOML 后按输出的命令和参数启动 stdio。检查使用 Go MCP 客户端和独立的本地 fixture。fixture 复用开发端工具、调度器和 SQLite 任务存储，回测子进程仅等待取消。只读分支使用 fixture 的工具过滤。CI 在禁用网络的环境中运行检查，无需安装上述客户端、准备行情或启动数据库服务。
+
+最后运行 `banbot mcp doctor`，验证它可通过 stdio 找到已注册的 fixture 策略。缺少 `--bin` 或可执行文件时输出 `SKIP`。CI 要求六种配置及 doctor 均输出 `PASS`。
+
+## HTTP 回放 fixture
+
 在 Banbot 仓库根目录运行。使用当前源码编译并包含所需策略的 Banbot，以及一份可独立回放的 YAML。fixture 的数据库需监听本机回环地址，且已准备回测时间窗所需的本地数据。配置交易所的 `market_snapshot` 和 `market_snapshot_sha256`。快照路径可以是绝对路径，也可以是相对于 YAML 所在目录的 `@markets.json`。
 
 ```sh

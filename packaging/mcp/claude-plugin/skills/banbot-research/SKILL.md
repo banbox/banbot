@@ -1,0 +1,18 @@
+---
+name: banbot-research
+description: "Review Banbot strategy parameters and data coverage, plan backtests, and compare research results and assumptions."
+metadata:
+  version: "0.1.0"
+---
+
+<!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
+
+With the packaged read-only research server, use the available read tools. For submission, cancellation, downloads, and other writes, ask the user to run the action in Banbot and provide the resulting task ID or output before continuing.
+
+# Banbot research
+
+1. Call `get_kb` for the relevant engine (`ts`, `factor`, or `statarb`). Use `list_strategies` and `get_strategy_params` to establish strategy and parameter definitions. Use preflight diagnostics for factor run configuration.
+2. Check symbols, source, timeframe, schema, and coverage using `get_data_coverage` and `get_series_schema`. Pass timestamps as Unix milliseconds and report the timezone for display. Use `query_series` to inspect representative pages. Custom fields carry their original types. A missing field or NULL indicates unavailable data and should never be interpreted as a numeric zero.
+3. Run `backtest_preflight` on credential-free inline YAML. Resolve data gaps, declare warmup before evaluation, and record exchange, fee, slippage, funding and capital assumptions when applicable. Compare results with the same costs and metric definitions.
+4. Submit once with `submit_backtest` and an `idempotency_key`. Poll `get_task` with the returned task ID. Reuse the key and identical arguments when retrying a submission. Read `get_backtest_summary` after successful completion.
+5. Compare task IDs using `compare_backtests` when available, or compare the summaries and their input snapshots. Evaluate the selected settings on a later untouched window. Report task IDs, periods, costs, drawdown, sample size and any missing metrics.

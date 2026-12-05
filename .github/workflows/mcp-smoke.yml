@@ -1,0 +1,35 @@
+name: MCP Smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test and build
+        run: |
+          go test ./scripts/mcp-smoke
+          go build -o "$RUNNER_TEMP/banbot" .
+          go build -o "$RUNNER_TEMP/mcp-smoke" ./scripts/mcp-smoke
+      - name: Smoke test generated client configs with networking disabled
+        run: |
+          output="$(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            "$RUNNER_TEMP/mcp-smoke" --clients --bin "$RUNNER_TEMP/banbot" --verbose)"
+          printf '%s\n' "$output"
+          for client in claude-code codex cursor; do
+            for mode in read-only research-run; do
+              grep -Fx "PASS: $client $mode config and stdio" <<< "$output"
+            done
+          done
+          grep -Fx "PASS: MCP doctor and fixture strategy" <<< "$output"

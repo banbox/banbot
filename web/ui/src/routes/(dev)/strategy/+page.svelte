@@ -55,6 +55,8 @@
   });
   let treeActive = $state('');
   let showCreateInput = $state(false);
+  let agentScaffold = $state(false);
+  let creatingStrategy = $state(false);
   let strategyNameTip = $state('ex: Trend:MaCross');
   let foldName = $state('');
   let strategyNameInput = $state<HTMLInputElement>();
@@ -275,12 +277,14 @@
   }
 
   function handleCreateClick() {
+    agentScaffold = false;
     showCreateInput = true;
     // 等待DOM更新后聚焦输入框
     setTimeout(() => strategyNameInput?.focus(), 0);
   }
 
   async function onCreateStrategy() {
+    if (creatingStrategy) return;
     const input = strategyNameInput?.value ?? '';
     const parts = input.split(':');
     
@@ -330,17 +334,22 @@
       return;
     }
 
-    const rsp = await postApi('/dev/new_strat', {folder: targetFolder, name: strategyName});
-
-    if (rsp.code === 200) {
+    creatingStrategy = true;
+    try {
+      const rsp = await postApi('/dev/new_strat', {
+        folder: targetFolder, name: strategyName, agent_scaffold: agentScaffold
+      });
+      if (rsp.code !== 200) {
+        alerts.error(rsp.msg || m.create_strat_failed());
+        return;
+      }
+      showCreateInput = false;
       alerts.success(m.create_strat_ok());
       await refreshTree();
       await openFile(targetFolder+strategyName+".go");
-    } else {
-      alerts.error(rsp.msg || 'create strategy failed');
+    } finally {
+      creatingStrategy = false;
     }
-
-    showCreateInput = false;
   }
 
   function onTextChange(value: string, path?: string) {
@@ -400,7 +409,7 @@
 
 <div class="flex h-svh">
   <!-- 左侧面板 -->
-  <div class="w-1/5 border-r border-base-300 flex flex-col p-4 overflow-y-auto">
+  <div class="w-1/5 border-r border-base-300 flex flex-col p-2 overflow-y-auto sm:p-4">
     <!-- 搜索框 -->
     <fieldset class="fieldset mb-4">
       <div class="input flex items-center gap-2">
@@ -408,7 +417,7 @@
           type="text" 
           id="search"
           placeholder={m.search()} 
-          class="grow bg-transparent border-none outline-none p-0"
+          class="min-w-0 grow bg-transparent border-none outline-none p-0"
           bind:value={searchText}
         />
       </div>
@@ -472,8 +481,8 @@
 
     <!-- 创建策略界面 -->
     {#if $tabs.length === 0}
-      <div class="flex-1 flex flex-col items-center justify-center p-8 gap-4">
-        <div class="w-[35%] flex flex-col items-center justify-center">
+      <div class="flex-1 flex flex-col items-center justify-center p-4 gap-4 sm:p-8">
+        <div class="w-full max-w-xs flex flex-col items-center justify-center">
           <h1 class="text-3xl font-bold text-center my-8">{m.strategy()}</h1>
           
           {#if !showCreateInput}
@@ -483,12 +492,19 @@
             </button>
           {:else}
             <div class="join w-full">
-              <label class="input gap-1 flex items-center w-full !outline-none">
+              <label class="input gap-1 flex items-center min-w-0 w-full !outline-none">
                 {#if foldName}{foldName}:{/if}
-                <input bind:this={strategyNameInput} type="text" placeholder={strategyNameTip} />
+                <input class="min-w-0" bind:this={strategyNameInput} type="text" placeholder={strategyNameTip} disabled={creatingStrategy} />
               </label>
-              <button class="btn btn-primary join-item" onclick={onCreateStrategy}>{m.create()}</button>
+              <button class="btn btn-primary join-item relative" onclick={onCreateStrategy} disabled={creatingStrategy} aria-busy={creatingStrategy}>
+                <span class:invisible={creatingStrategy}>{m.create()}</span>
+                {#if creatingStrategy}<span class="loading loading-spinner loading-xs absolute" aria-hidden="true"></span>{/if}
+              </button>
             </div>
+            <label class="flex min-h-11 w-full items-center gap-2 py-2 text-sm">
+              <input class="checkbox checkbox-sm shrink-0" type="checkbox" bind:checked={agentScaffold} disabled={creatingStrategy} />
+              {m.add_agent_scaffold()}
+            </label>
           {/if}
           
           <div class="divider">{m.or()}</div>

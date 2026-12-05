@@ -4,17 +4,36 @@
 
 ## 本机 stdio
 
-支持 JSON MCP 配置的客户端可使用以下配置。路径替换成实际的可执行文件和数据目录。
+在策略项目根目录编译，使用已初始化的研究数据目录及其数据库。
 
-```json
-{
-  "mcpServers": {
-    "banbot": {
-      "command": "/path/to/banbot",
-      "args": ["mcp", "--datadir", "/path/to/data"]
-    }
-  }
-}
+```sh
+go build -o bot .
+./bot mcp doctor --datadir /path/to/research-data
+./bot mcp install --client claude-code --datadir /path/to/research-data
+./bot mcp install --client claude-code --datadir /path/to/research-data --apply
+```
+
+第一条 `install` 只预览。应用时仅更新受 Banbot 管理的 `banbot` 条目，替换已有文件前会在同目录创建私有备份。相同参数重复安装时跳过写入。用 `./bot mcp install --client claude-code --uninstall --apply` 删除受管理条目。手工创建的同名服务器会保留。应用后重启或重新加载客户端。
+
+| `--client` | 安装位置 |
+| --- | --- |
+| `claude-code` | 策略项目根目录的 `.mcp.json`。共享前检查其中的本机路径，并在 Claude Code 中批准项目服务器。 |
+| `claude-desktop` | macOS 为 `~/Library/Application Support/Claude/claude_desktop_config.json`，Windows 为 `%APPDATA%\Claude\claude_desktop_config.json` |
+| `codex` | `$CODEX_HOME/config.toml`，未设置时为 `~/.codex/config.toml` |
+| `cursor` | `~/.cursor/mcp.json` |
+
+`./bot mcp config --client codex --datadir /path/to/research-data` 只打印 TOML 片段，其它客户端使用 JSON。用 `--project-dir` 指定其它策略项目，用 `--binary` 选择已编译的策略二进制，用可重复的 `--config` 指定研究 YAML 文件路径。生成的配置只带路径和权限选择。凭据留在服务端的研究配置或环境变量中。Windows 使用编译后的 `.exe` 和 PowerShell 调用语法。
+
+`doctor` 启动指定的二进制，检查项目和数据目录、MCP 握手、工具权限和策略注册。可加 `--strategy ma:demo` 核对特定策略。启动参数应与安装时一致。
+
+生成的 stdio 配置默认带 `--read-only`。需要提交研究任务、下载或取消时，给 `install` 或 `config` 加 `--allow-research-run`，诊断该权限时也给 `doctor` 加同一参数。使用单独的研究数据目录和数据库。生成的配置不开放源码编辑、构建和实盘交易。
+
+仓库提供 [Claude Code 插件和独立 skills](../../../packaging/mcp/README.md)。插件会提示填写策略二进制、项目和数据目录。独立 skills 可装入支持 `SKILL.md` 的客户端。
+
+需要项目指南和只读示例时，可在项目根目录执行以下命令，也可以在「新建策略」时勾选「添加 Agent 指南和只读 MCP 示例」。
+
+```sh
+./bot mcp scaffold --project-dir .
 ```
 
 ## Streamable HTTP

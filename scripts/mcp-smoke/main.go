@@ -1,4 +1,4 @@
-// Command mcp-smoke exercises the developer MCP task lifecycle over HTTP.
+// Command mcp-smoke exercises developer MCP over stdio or HTTP.
 package main
 
 import (
@@ -328,16 +328,42 @@ func run(ctx context.Context, bin, path string, verbose bool) error {
 }
 
 func main() {
+	if os.Getenv(stdioFixtureEnv) == "1" && len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "mcp":
+			if err := runStdioFixture(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case "tool":
+			if err := listFixtureStrategies(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case "backtest":
+			// The scheduler owns this child and can interrupt it at any point.
+			time.Sleep(time.Minute)
+			os.Exit(1)
+		}
+	}
 	bin := flag.String("bin", "", "path to Banbot with the fixture strategy compiled in")
 	config := flag.String("config", "", "offline fixture YAML with loopback database and a market snapshot")
-	timeout := flag.Duration("timeout", 30*time.Second, "time limit including dev web startup")
+	clients := flag.Bool("clients", false, "check generated Claude Code, Codex and Cursor stdio configs offline")
+	timeout := flag.Duration("timeout", 30*time.Second, "time limit including server startup")
 	verbose := flag.Bool("verbose", false, "show developer server logs")
 	flag.Parse()
 	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
-	err := run(ctx, *bin, *config, *verbose)
+	var err error
+	if *clients {
+		err = runClients(ctx, *bin, *verbose)
+	} else {
+		err = run(ctx, *bin, *config, *verbose)
+	}
 	switch {
 	case errors.Is(err, errSkip):
 		fmt.Printf("SKIP: %v\n", err)

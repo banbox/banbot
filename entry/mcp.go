@@ -2,10 +2,14 @@ package entry
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/banbox/banbot/web/dev"
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg/log"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap/zapcore"
@@ -17,6 +21,9 @@ type mcpStdoutKey struct{}
 // streams, while a stdio child reserves its original stdout for the SDK.
 func processMCPStdio(ctx context.Context, args []string) context.Context {
 	if len(args) == 0 || args[0] != "mcp" {
+		return ctx
+	}
+	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 		return ctx
 	}
 	for _, arg := range args[1:] {
@@ -36,9 +43,23 @@ func processMCPStdio(ctx context.Context, args []string) context.Context {
 
 func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	args := &dev.CmdArgs{}
+	var readOnly bool
 	command := &cobra.Command{
 		Use: "mcp", Short: "serve developer research tools over MCP stdio", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if readOnly && args.MCPWrite {
+				return fmt.Errorf("--read-only and --mcp-write cannot be combined")
+			}
+			if args.StrategyDir != "" {
+				var err error
+				args.StrategyDir, err = mcpAbsolutePath(args.StrategyDir, "--project-dir")
+				if err != nil {
+					return err
+				}
+				if err := checkMCPDir(args.StrategyDir, "--project-dir"); err != nil {
+					return err
+				}
+			}
 			server, cleanup, err := factory(args)
 			if err != nil {
 				return err
@@ -52,6 +73,14 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 			if !ok {
 				output = cmd.OutOrStdout()
 			}
+			if readOnly {
+				registry := server.MCPRegistry().WithAllowedTools(mcpReadOnlyTool)
+				err := registry.RunStdio(cmd.Context(), input, output, mcp.Read)
+				if errors.Is(err, context.Canceled) && cmd.Context().Err() != nil {
+					return nil
+				}
+				return err
+			}
 			return server.RunMCPStdio(cmd.Context(), input, output, args.MCPWrite)
 		},
 	}
@@ -63,5 +92,22 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	flags.StringVar(&args.LogFile, "logfile", "", "log file path")
 	flags.StringVar(&args.TimeZone, "tz", "", "IANA display timezone; defaults to the host timezone")
 	flags.BoolVar(&args.MCPWrite, "mcp-write", false, "enable MCP source editing and builds")
+	flags.BoolVar(&readOnly, "read-only", false, "only expose read-only research tools")
+	flags.StringVar(&args.StrategyDir, "project-dir", "", "strategy project directory")
+	command.AddCommand(newMCPConfigCommand(), newMCPInstallCommand(), newMCPDoctorCommand(), newMCPScaffoldCommand())
 	return command
+}
+
+func mcpReadOnlyTool(name string) bool {
+	switch name {
+	case "list_strategies", "get_strategy_source", "get_strategy_params",
+		"backtest_preflight", "get_task", "list_backtests", "get_backtest_summary",
+		"get_backtest_orders", "get_backtest_signals", "search_backtest_logs",
+		"compare_backtest_results", "compare_backtests", "get_optimize_trials",
+		"list_symbols", "get_series_schema", "query_series", "get_data_coverage",
+		"get_kb", "get_config_schema", "list_skills", "get_skill":
+		return true
+	default:
+		return false
+	}
 }

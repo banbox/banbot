@@ -89,3 +89,7 @@ go build -o bot
 In the generated `config.local.yml`, set `run_policy` to `name: ma:demo`, `engine: time_series` and `run_timeframes: [15m]`. Configure the wallet, symbols and backtest range, then run `./bot backtest --datadir /path/to/bandata`. On Windows, compile with `go build -o bot.exe` and replace `./bot` with `.\bot.exe` in PowerShell.
 
 `OnData` receives main, auxiliary and custom-series events; this example handles only main events. Do not also set `OnBar` or `OnInfoBar`. `OpenOrder`/`CloseOrders` enqueue requests for the order manager; success does not mean a fill. See [Custom strategy](./strat_custom.md) for subscriptions and error handling.
+
+## Optional agent scaffold
+
+Run `./bot mcp scaffold --project-dir .` after building. This adds any missing `AGENTS.md` with verification commands and `.mcp.json.example` with placeholder paths for read-only stdio. Existing files are preserved. The developer Web **New Strategy** form offers the same option. See the [MCP guide](../advanced/mcp.md) for installation and verification.
