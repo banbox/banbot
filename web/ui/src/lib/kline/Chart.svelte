@@ -93,16 +93,18 @@
     loadCloudInds()
   }
 
-  onMount(async () => {
-    chart.set(kc.init(chartRef, {
+  onMount(() => {
+    const element = chartRef
+    chart.set(kc.init(element, {
       timezone: $displayTimezone,
       customApi: {
         formatDate: makeFormatDate($save.period.timespan, $displayTimezone)
       }
     }))
-    window.addEventListener('resize', () => {
+    const resize = () => {
       $chart?.resize()
-    })
+    }
+    window.addEventListener('resize', resize)
     let chartObj = $chart!;
     chartObj.setLoadMoreDataCallback(({type, data, callback}) => {
       if($ctx.loadingKLine)return;
@@ -147,6 +149,18 @@
       loadSymbolPeriod()
     }
     loadSymbols();
+    return () => {
+      historyRequest++
+      datafeed.unsubscribe()
+      stopPeriod()
+      stopSymbol()
+      stopTheme()
+      stopOhlcv()
+      stopResize()
+      clearTimeout(loadBumpTimer)
+      window.removeEventListener('resize', resize)
+      kc.dispose(element)
+    }
   })
 
   async function loadSymbols(){
@@ -174,6 +188,7 @@
     const chartObj = $chart;
     if (!chartObj) return
     const request = ++historyRequest
+    datafeed.unsubscribe()
     $ctx.loadingKLine = true
     const strategy = page.url.searchParams.get('strategy');
     console.debug('loadKlineRange', {symbol, period, start_ms, stop_ms, strategy})
@@ -241,16 +256,18 @@
     loadKlineRange(s, p, from, curTime, !customLoad)
   }
 
+  let loadBumpTimer: ReturnType<typeof setTimeout>
   function fireLoadBump(){
     if($ctx.clickSymbolPeriod > $ctx.lastSymbolPeriod){
-      setTimeout(() => {loadBump += 1;}, 500);
+      clearTimeout(loadBumpTimer);
+      loadBumpTimer = setTimeout(() => {loadBump += 1;}, 500);
       $ctx.lastSymbolPeriod = $ctx.clickSymbolPeriod;
     }
   }
 
   // 监听周期变化
   const period = derived(save, ($save) => $save.period.timeframe);
-  period.subscribe(() => {
+  const stopPeriod = period.subscribe(() => {
     if ($ctx.loadingKLine) return
     if(customLoad){
       fireLoadBump();
@@ -261,19 +278,18 @@
   
   // 监听币种变化
   const symbol = derived(save, ($save) => $save.symbol.ticker);
-  symbol.subscribe((val) => {
+  const stopSymbol = symbol.subscribe(() => {
     if ($ctx.loadingKLine) return
     if(customLoad){
       fireLoadBump();
       return;
     }
-    datafeed.unsubscribe()
     loadSymbolPeriod()
   })
 
   // 监听主题变化
   const theme = derived(save, ($save) => $save.theme);
-  theme.subscribe((new_val) => {
+  const stopTheme = theme.subscribe((new_val) => {
     console.log('theme change', new_val)
     // 加载新指标时，修改默认颜色
     if(new_val == 'light'){
@@ -299,7 +315,7 @@
   // 监听数据加载动作
   const fireOhlcv = derived(ctx, ($ctx) => $ctx.fireOhlcv);
   let historyRequest = 0;
-  fireOhlcv.subscribe(async (val) => {
+  const stopOhlcv = fireOhlcv.subscribe(async () => {
     if($ctx.timeStart && $ctx.timeEnd){
       const { timeStart, timeEnd } = $ctx
       $ctx.timeStart = 0
@@ -312,7 +328,7 @@
   })
 
   const fireResize = derived(ctx, ($ctx) => $ctx.fireResize);
-  fireResize.subscribe(async (val) => {
+  const stopResize = fireResize.subscribe(() => {
     $chart?.resize();
   })
 
