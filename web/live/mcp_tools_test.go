@@ -194,16 +194,17 @@ func TestLiveMCPToolLevels(t *testing.T) {
 
 type liveMCPOrderManager struct {
 	biz.IOrderMgr
-	mu    sync.Mutex
-	exits []int64
-	fail  bool
+	mu     sync.Mutex
+	exits  []int64
+	fail   bool
+	failID int64
 }
 
 func (m *liveMCPOrderManager) ExitOrder(order *ormo.InOutOrder, _ *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.exits = append(m.exits, order.ID)
-	if m.fail {
+	if m.fail || m.failID == order.ID {
 		return nil, errs.NewMsg(core.ErrRunTime, "mock exit failed")
 	}
 	return order, nil

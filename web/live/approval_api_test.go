@@ -548,3 +548,36 @@ func TestLiveApprovalFailedDispatchCannotReplay(t *testing.T) {
 		t.Fatalf("failed dispatch attempts = %v, want [1]", exits)
 	}
 }
+
+func TestLiveApprovalPartialCloseReceipt(t *testing.T) {
+	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
+	manager := &liveMCPOrderManager{failID: 2}
+	seedLiveApprovalOrders(h, manager, 1, 2)
+	session, ctx := liveMCPSession(t, app, "trader", "acc")
+	_, failed, raw := callLiveMCP(t, ctx, session, "close_all_orders", map[string]any{"idempotency_key": "partial"})
+	if failed {
+		t.Fatal(raw)
+	}
+	id, _ := liveApprovalCreation(t, raw)
+	status, body := liveApprovalRequest(t, app, http.MethodPost, "/"+id+"/approve", "approver", "acc", liveApprovalPassword)
+	if status != http.StatusOK {
+		t.Fatalf("approve returned %d: %s", status, body)
+	}
+	if record := waitLiveApproval(t, app, id); record["status"] != "partial" {
+		t.Fatalf("expected partial dispatch: %+v", record)
+	}
+	_, failed, raw = callLiveMCP(t, ctx, session, "get_operation", map[string]any{"id": id})
+	var receipt struct {
+		Data struct {
+			Result approvalResult `json:"result"`
+		} `json:"data"`
+	}
+	want := []biz.RemoteCloseOutcome{
+		{OrderID: 1, Pair: "ETH/USDT", Strategy: "test-strategy", Status: "submitted"},
+		{OrderID: 2, Pair: "ETH/USDT", Strategy: "test-strategy", Status: "unknown"},
+	}
+	if failed || json.Unmarshal([]byte(raw), &receipt) != nil || receipt.Data.Result.CloseCount != 1 ||
+		receipt.Data.Result.FailedCount != 1 || !slices.Equal(receipt.Data.Result.Targets, want) {
+		t.Fatalf("unexpected partial receipt by ID: %s", raw)
+	}
+}

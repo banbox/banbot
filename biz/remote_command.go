@@ -62,7 +62,6 @@ type RemoteCommandResult struct {
 	FailNum    int
 	UntilMS    int64
 	Submitted  bool
-	Targets    []RemoteCloseOutcome
 }
 
 type remoteCommandKey struct {

@@ -16,6 +16,11 @@ type RemoteCloseOutcome struct {
 	Status   string `json:"status"`
 }
 
+type RemoteMCPResult struct {
+	RemoteCommandResult
+	Targets []RemoteCloseOutcome
+}
+
 type RemoteApprovalEvidence struct {
 	CommandID string `json:"command_id"`
 	OrderID   int64  `json:"order_id,omitempty"`
@@ -27,11 +32,12 @@ type remoteMCPApproval struct {
 	closeIDs   []int64
 	check      func() *errs.Error
 	checkClose func(*ormo.InOutOrder) bool
+	targets    []RemoteCloseOutcome
 }
 
 // DispatchApprovedMCP is the control-plane entry point after the approval
 // service durably claims the operation. The caller retains the durable receipt.
-func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string, closeIDs []int64, check func() *errs.Error, checkClose func(*ormo.InOutOrder) bool) (*RemoteCommandResult, *errs.Error) {
+func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string, closeIDs []int64, check func() *errs.Error, checkClose func(*ormo.InOutOrder) bool) (*RemoteMCPResult, *errs.Error) {
 	if s.deps == nil || s.deps.Core == nil || s.deps.Core.RunEnv != core.RunEnvDryRun || s.deps.Core.EnvReal ||
 		cmd.Source != RemoteSourceMCP || cmd.Principal == "" || cmd.Idempotency == "" || id == "" || check == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "dry-run server approval required")
@@ -47,7 +53,11 @@ func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string,
 	}
 	cmd.Confirmed = true
 	cmd.approval = &remoteMCPApproval{id: id, closeIDs: closeIDs, check: check, checkClose: checkClose}
-	return s.run(cmd, cmd.Action == RemoteActionCloseOrder)
+	result, err := s.run(cmd, cmd.Action == RemoteActionCloseOrder)
+	if result == nil {
+		return nil, err
+	}
+	return &RemoteMCPResult{RemoteCommandResult: *result, Targets: cmd.approval.targets}, err
 }
 
 func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -56,7 +66,8 @@ func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCo
 		return nil, err
 	}
 	orders, lock := s.deps.Orders.GetOpenODs(cmd.Account)
-	result := &RemoteCommandResult{Targets: make([]RemoteCloseOutcome, 0, len(cmd.approval.closeIDs))}
+	result := &RemoteCommandResult{}
+	cmd.approval.targets = make([]RemoteCloseOutcome, 0, len(cmd.approval.closeIDs))
 	for _, id := range cmd.approval.closeIDs {
 		target := RemoteCloseOutcome{OrderID: id, Status: "stale"}
 		lock.Lock()
@@ -83,7 +94,7 @@ func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCo
 		if target.Status != "submitted" {
 			result.FailNum++
 		}
-		result.Targets = append(result.Targets, target)
+		cmd.approval.targets = append(cmd.approval.targets, target)
 	}
 	result.Submitted = result.CloseNum > 0
 	if result.FailNum > 0 {
