@@ -173,6 +173,8 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 - `EnsureSeriesRange`（series_source.go）：校验 source 与 TF、计算缺口、`FetchHistory`、归一化 Sid、写入、更新覆盖。
 - 内置 `funding_rate`（data/funding_rate_source.go）、`open_interest`（data/open_interest_source.go）与 `mark_kline` / `index_kline` / `premium_kline`（data/price_kline_source.go）数据源：进程启动时默认通过 `RegisterDataSourceFactory` 注册到目录，每个 `Runtime` 获得独立实例并绑定 `RuntimeDeps`；支持 `./bot series list` 与 `./bot series down -tables funding_rate,open_interest,premium_kline ...`。每条记录的区间为 `[TimeMS, EndMS)`，仅在闭合时刻 `EndMS` 及之后对回测与因子快照可见。
 - 显式补齐 CLI：`./bot series list`、`./bot series down -pairs ... -tables ... -timestart ... -timeend ...`（data 的 `series down` 按 source 名过滤）。
+- 开发端序列诊断从当前数据源目录解析周期与表。K 线查询物理表类型及可空性，并包含扩展列。自定义序列使用注册字段定义，值列可为 NULL。原值查询保留 `DataSeries.Values` 的字段与值，浏览器区分缺失字段、NULL 和空值，并精确保留大整数。
+- 区间诊断读取持久化的 `sranges` 或 QuestDB 已可见的 `sranges_q`。页面区分有数据覆盖、已登记的无数据段和未核实段，并标明裁切到前 200 个记录段的结果。事件流不推断连续覆盖。下载调用既有补齐写入器，任务结束表示写入流程完成。QuestDB 的覆盖快照可能仍在等待 WAL 应用。
 
 ### 5. 回测回放
 
