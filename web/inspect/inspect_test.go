@@ -84,39 +84,50 @@ func TestRunnerDoesNotFollowRedirect(t *testing.T) {
 
 func TestNotificationDedupAndSilence(t *testing.T) {
 	now := time.Now().UTC()
-	node := Node{ID: "one", Account: "desk&qa", Origin: "https://bot.example", SilenceUntil: now.Add(time.Minute)}
+	node := Node{ID: "one", Account: "desk&qa", Origin: "https://bot.example", SilenceUntil: now.Add(time.Minute), ResultsDir: t.TempDir()}
 	var alerts []Alert
-	r := Runner{config: Config{RepeatAfter: time.Hour}, sent: make(map[alertKey]time.Time),
-		options: Options{Notify: func(a Alert) { alerts = append(alerts, a) }}}
+	notify := func(node Node, report Report) {
+		t.Helper()
+		r := Runner{config: Config{RepeatAfter: time.Hour}, options: Options{Notify: func(a Alert) { alerts = append(alerts, a) }}}
+		if err := r.notify(node, report); err != nil {
+			t.Fatal(err)
+		}
+	}
 	report := Report{SnapshotAt: now}
 	report.add("order_pending", 1, false)
-	r.notify(node, report)
+	notify(node, report)
 	if len(alerts) != 0 {
 		t.Fatal("silenced finding generated a notification")
 	}
 	report.SnapshotAt = node.SilenceUntil
-	r.notify(node, report)
-	r.notify(node, report)
+	notify(node, report)
+	notify(node, report)
 	other := node
 	other.ID = "two"
-	r.notify(other, report)
+	notify(other, report)
 	if len(alerts) != 2 || alerts[0].Link != "https://bot.example/dash/inspect?account=desk%26qa" ||
 		alerts[0].Account != node.Account || alerts[0].Node != node.ID || !alerts[0].SnapshotAt.Equal(report.SnapshotAt) {
 		t.Fatalf("dedup, scope or link mismatch: %+v", alerts)
 	}
 	unavailable := Report{SnapshotAt: report.SnapshotAt.Add(time.Second)}
 	unavailable.add("order_pending", 1, true)
-	r.notify(node, unavailable)
-	r.notify(node, report)
+	notify(node, unavailable)
+	notify(node, report)
 	if len(alerts) != 2 {
 		t.Fatal("lost evidence re-armed the notification")
 	}
-	r.notify(node, Report{SnapshotAt: report.SnapshotAt.Add(2 * time.Second)})
+	notify(node, Report{SnapshotAt: report.SnapshotAt.Add(2 * time.Second)})
 	report.SnapshotAt = report.SnapshotAt.Add(3 * time.Second)
-	r.notify(node, report)
+	notify(node, report)
 	report.SnapshotAt = report.SnapshotAt.Add(time.Hour)
-	r.notify(node, report)
+	notify(node, report)
 	if len(alerts) != 4 {
 		t.Fatalf("expected alert after recovery and one repeat: %+v", alerts)
+	}
+	otherAccount := node
+	otherAccount.Account = "ops"
+	notify(otherAccount, report)
+	if len(alerts) != 5 || alerts[4].Account != "ops" {
+		t.Fatalf("expected separate alert state by account: %+v", alerts)
 	}
 }

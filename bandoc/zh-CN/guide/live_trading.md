@@ -240,6 +240,8 @@ nodes:
 
 需要发送告警时，为常驻模式传入 `--services-config inspect-services.yml`。该文件使用现有的 `rpc_channels` 和 `mail` 格式，支持企业微信和邮件。可用渠道的 `accounts` 限定收件范围，凭据可用 `${ENV_VAR}` 注入。告警携带来源节点、账户、快照时间和回跳链接。回跳时浏览器须已登记相同 origin 和账户。可选的 `--summary-model` 使用该文件的 `llm_models`，要求选中模型显式设置 `agent_share_trading_data: true`，只发送规则代码和计数。
 
+重启巡检时保留 `results_dir`，同一目标由一个常驻巡检进程写入。持续异常在 `repeat_after` 到期后可以再次告警。去重状态无法读写时，巡检继续发布快照，该目标暂停本轮告警。
+
 ## 多因子与截面引擎
 
 因子/混合实时策略也默认使用 Hub，不要求另行注册名为 `verified-session` 的工厂；该名称只是自定义生产嵌入示例。缺真实执行、标准元数据、数据可见性/资金费和对账证据时明确拒绝启动。不要把 provider 注册或 YAML 校验当作真实交易所验收。
