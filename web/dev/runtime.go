@@ -26,6 +26,8 @@ type DevServer struct {
 	Data        *data.RuntimeDeps
 	configPaths []string
 	agentWrite  bool
+	webBasic    bool
+	mcpURL      string
 
 	runtimeFor        RuntimeFactory
 	maintenance       DataToolsRunner

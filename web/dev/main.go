@@ -117,6 +117,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 	}()
 	server.agentWrite = ag.MCPWrite
+	server.webBasic = ag.Password != ""
 	if err := server.collectBtResults(); err != nil {
 		return err
 	}
