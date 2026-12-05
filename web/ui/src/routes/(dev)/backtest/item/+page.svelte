@@ -43,6 +43,7 @@
   import BenchmarkControl from '$lib/results/BenchmarkControl.svelte';
   import ResearchChart from '$lib/results/ResearchChart.svelte';
   import TrialReport from '$lib/optimize/TrialReport.svelte';
+  import RunProvenance from '$lib/backtest/RunProvenance.svelte';
   import { drawdownPoints, equityPoints, normalizeWindow, returnPoints, type Benchmark, type Point, type TimeWindow } from '$lib/results/research';
 
   let id = $state('');
@@ -60,6 +61,7 @@
   let checkingStatus = false;
   let exsMap = $state<Record<string, ExSymbol> | null>(null);
   let runInfo = $state<{ inputs: Record<string, unknown>; durationMS?: number; totalFee?: number }>();
+  let resultSource = $state('');
   let benchmark = $state<Benchmark | null>(null);
   let windowStart = $state('');
   let windowEnd = $state('');
@@ -211,6 +213,7 @@
     if (invalidUnified) alerts.error(m.result_invalid_report());
     task = rsp.task;
     runInfo = rsp.research;
+    resultSource = rsp.result_source === 'run.json' || rsp.result_source === 'detail.json' ? rsp.result_source : '';
     exsMap = rsp.exsMap;
     if(detail) {
       odNums = detail.plots?.odNum;
@@ -795,6 +798,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
         <div><dt>{m.live_config_display_timezone()}</dt><dd>{showResearchValue(runInfo.inputs.displayTimezone)}</dd></div>
       </dl>
       <p class="mt-2 text-xs opacity-75">{m.research_input_scope()}</p>
+      <div class="mt-3 border-t border-base-300 pt-3"><RunProvenance source={resultSource} /></div>
     </section>
   {/if}
 

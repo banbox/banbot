@@ -110,6 +110,7 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 		result := map[string]any{"path": unifiedPath, "task": taskMap, "unified": unified}
 		if args.Research {
 			result["research"] = s.researchRunInfo(task)
+			result["result_source"] = "run.json"
 		}
 		return result, nil
 	}
@@ -130,11 +131,13 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 	// 读取detail.json
 	detailPath := filepath.Join(btPath, "detail.json")
 	var detail *opt.BTResult
+	resultSource := ""
 	if utils.Exists(detailPath) {
 		detail, err = parseBtResult(detailPath)
 		if err != nil {
 			return nil, fmt.Errorf("parse backtest result failed: %v", err)
 		}
+		resultSource = "detail.json"
 	} else if cfg != nil && cfg.TimeRange != nil {
 		detail = &opt.BTResult{
 			StartMS: cfg.TimeRange.StartMS,
@@ -159,6 +162,7 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 	}
 	if args.Research {
 		result["research"] = s.researchRunInfo(task)
+		result["result_source"] = resultSource
 	}
 	return result, nil
 }

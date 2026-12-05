@@ -106,6 +106,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 设置页读取尚未创建的 `$/config.local.yml` 时得到空内容和缺失版本标记。首次保存通过同一原子写入器创建覆盖文件，同时校验该文件仍缺失。已有文件仍按内容摘要校验。
 - 构建：`build_envs`、`build`
 - 优化（`dev/optimize.go`）：`GET opt_options`、`GET opt_tasks`、`GET opt_trials?id=`、`GET opt_trial_detail?id=&trial=`、`POST run_optimize`、`POST cancel_optimize`。表单留空时采用当前运行配置，填写 YAML 时使用完整运行配置。无效配置返回简短的字段诊断。
+- 因子工作台（`dev/factor_workbench_*.go`）使用开发端 Basic Auth。`POST factor_draft` 对提交的单文档 YAML 读取并回写所选因子策略的 definition、expressions、组合构造器、模式和名义额字段。返回草稿，保留未编辑的 YAML 节点。`POST factor_validate` 以 CLI 同款表达式编译器返回诊断或计划哈希、版本、输入、输出及状态预算。
+- `GET factor_research` 查询启用状态，`POST factor_research` 启动固定参数的历史 `research` 子进程，`GET factor_research/id` 查询任务，`GET factor_research/artifact` 按类别分页读取原有 CLI 产物。`--factor-research` 默认为关，开启时要求开发端 Basic Auth 密码。浏览器提交要求同源，任务使用隔离的默认研究账户。执行快照接收归档目录内的相对路径及有限的研究配置，不接收账户凭据或账户存储设置。
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
@@ -251,6 +253,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 优化结果表和热力图可进入已保存的试验报告。新试验记录当次策略与根品种的配置快照，供编辑器叠加到优化任务配置并设置训练时间窗。旧试验用已登记的组、参数和优化配置重建草稿。试验报告展示已有绩效与可用资产点，逐笔订单由新提交的独立回测产生。
 
+试验视图显示 `*.trials.jsonl` 记录的训练区间、参数和试验指标来源。仅有一条训练起止完全匹配的 `windows.jsonl` 记录时，显示该滚动窗口的测试区间与跳过状态。测试区间归属于窗口，测试参数及累计指标在窗口表中展示。试验详情注明其独立结果文件来源。普通回测详情标记实际读取的 `run.json` 或 `detail.json`，独立回放的时间范围在运行输入中展示，缺失的训练或测试区间显示为未记录。
+
 普通时序回测配置 `bt_record_signals: true` 后，通过 32 KiB 缓冲将记录写入报告目录内的临时文件，完成报告后原子发布为 `signals.jsonl`。默认关闭。优化、只备数据、因子回测以及取消或失败的运行不发布该文件。写入失败仅记录告警。
 
 JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`，均带有品种、周期、策略、账户、方向、进出场动作、标签 `reason` 和毫秒时间 `time_ms`。信号记录带有策略 bar 的起始毫秒 `bar_ms`（可得时）、准入状态和拒绝原因。排队信号的时刻取分派该批请求之前的模拟时钟，策略 API 直接处理的请求取当时的模拟时钟。订单 ID 以字符串数组表示。成交记录提供实际模拟成交量和价格，并保留保护单和平仓的成交标签。接受只表示请求通过准入，独立成交记录说明其后是否有模拟成交。
@@ -306,7 +310,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标配置将图表参数收窄到输入控件支持的基本类型。`web/ui/src/vendor.d.ts` 声明 CSV 导入与 Paraglide 服务端使用的外部类型接口。
 
-- 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。恰好两次运行均完成时可以点击「两次运行是否一致」，查看投影版本、首个差异路径及对应任务的值。
+- 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、因子研究、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。恰好两次运行均完成时可以点击「两次运行是否一致」，查看投影版本、首个差异路径及对应任务的值。
 - 仪表盘侧栏依次提供总览、策略任务、订单、执行、风控、因子、K 线、数据、绩效、审计、日志、配置、流水、工具。因子按账户能力显示，流水和工具在模拟实盘隐藏。窄屏默认折叠侧栏并将筛选面板移到图表下方，K 线工具栏在自身容器内横向滚动。
 - 仪表盘首屏的只读账户请求等待已保存账户载入。带有已知账户身份的待发请求仍绑定原节点、账户与令牌。余额不可用、空日志和缺失的账户统计在页面上各有状态显示。订单页区分加载、失败和空结果，空页禁用下一页。
 

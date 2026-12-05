@@ -3,7 +3,9 @@
   import * as m from '$lib/paraglide/messages.js';
   import { localizeHref } from '$lib/paraglide/runtime';
   import { trialSearch } from '$lib/backtest/research';
-  import { getTrialDetail } from './api';
+  import { getTrialDetail, getTrials, type Results } from './api';
+  import RunProvenance from '$lib/backtest/RunProvenance.svelte';
+  import { trialWindows } from '$lib/backtest/provenance';
   import { equityPoints, type Curve } from '$lib/results/research';
   import ResearchChart from '$lib/results/ResearchChart.svelte';
 
@@ -11,16 +13,28 @@
   let detail = $state<(Curve & Record<string, unknown>) | null>(null);
   let error = $state('');
   let loading = $state(true);
+  let results = $state.raw<Results>();
+  let fetchingWindows = $state(true);
+  let lookupFailed = $state(false);
+  const row = $derived(results?.trials.find((entry) => entry.id === trial));
+  const windows = $derived(row && results ? trialWindows(row, results.windows) : {});
   const points = $derived(equityPoints(detail));
   const fields = [
     ['totProfitPct', m.profit_rate, '%'], ['showDrawDownPct', m.max_drawdown, '%'],
     ['orderNum', m.order_num, ''], ['sharpeRatio', m.sharpe_ratio, ''], ['totFee', m.tot_fee, '']
   ] as const;
-  onMount(async () => {
-    const response = await getTrialDetail(Number(optimization), trial);
-    if (response.code === 200 && response.data) detail = response.data;
-    else error = response.msg || m.bt_request_failed();
-    loading = false;
+  onMount(() => {
+    const id = Number(optimization);
+    void getTrials(id).then((response) => {
+      if (response.code === 200 && response.data) results = response.data;
+      else lookupFailed = true;
+      fetchingWindows = false;
+    });
+    void getTrialDetail(id, trial).then((response) => {
+      if (response.code === 200 && response.data) detail = response.data;
+      else error = response.msg || m.bt_request_failed();
+      loading = false;
+    });
   });
 </script>
 
@@ -34,6 +48,15 @@
   </div>
   {#if loading}<p role="status">{m.loading()}</p>{/if}
   {#if error}<p class="text-error" role="alert">{error}</p>{/if}
+  <div class="border-t border-base-300 pt-3">
+    <RunProvenance source={detail ? m.u5_provenance_trial_detail() : row ? m.u5_provenance_trial_row() : undefined}
+      {...windows} loading={fetchingWindows || loading} {lookupFailed} />
+  </div>
+  {#if row}
+    <p class="break-words text-sm tabular-nums"><span class="font-medium">{m.u5_provenance_parameters()}</span>
+      {Object.entries(row.params).map(([name, value]) => `${name}=${value}`).join(', ') || m.u5_provenance_missing()}
+    </p>
+  {/if}
   {#if detail}
     <p class="text-sm">{m.research_trial_scope()}</p>
     <dl class="grid grid-cols-2 gap-4 border-y border-base-300 py-4 sm:grid-cols-5">
