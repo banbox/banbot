@@ -41,6 +41,11 @@ type FileNode struct {
 }
 
 func (s *DevServer) RegAPI(api fiber.Router) {
+	s.regOnboardingAPI(api)
+	s.regSetupConfigAPI(api)
+	if s.setupOnly {
+		return
+	}
 	api.Get("/ws", websocket.New(s.onWsDev))
 	api.Get("/strat_tree", s.getStratTree)
 	api.Get("/bt_tasks", s.getBtTasks)

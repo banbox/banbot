@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	utils2 "github.com/banbox/banexg/utils"
+	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/utils"
 
@@ -117,26 +118,33 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 	}()
 	server.agentWrite = ag.MCPWrite
-	if err := server.collectBtResults(); err != nil {
-		return err
+	if !server.setupOnly {
+		if err := server.collectBtResults(); err != nil {
+			return err
+		}
+		server.startBtTaskScheduler()
 	}
-	server.startBtTaskScheduler()
 
 	app := newWebApp()
 	app.Use(cors.New(cors.Config{AllowOrigins: "*"}))
 	if ag.Password != "" {
 		app.Use(webBasicAuth(ag.Password))
 	}
-	base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *server.Data)
-	base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
-	hub := base.NewWsHub(server.Data)
-	defer func() { hub.Close(); hub.Join() }()
-	base.RegApiWebsocketWithHub(app.Group("/api/ws"), hub)
+	if !server.setupOnly {
+		base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *server.Data)
+		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
+		hub := base.NewWsHub(server.Data)
+		defer func() { hub.Close(); hub.Join() }()
+		base.RegApiWebsocketWithHub(app.Group("/api/ws"), hub)
+	}
 	server.RegAPI(app.Group("/api/dev"))
 	if err := server.serveStatic(app); err != nil {
-		return err
+		if !server.setupOnly {
+			return err
+		}
+		server.logger().Warn("setup API is available without Web UI assets", zap.Error(err))
 	}
-	if ag.MCP {
+	if ag.MCP && !server.setupOnly {
 		stopMCP, err := server.listenMCP(ag)
 		if err != nil {
 			return err

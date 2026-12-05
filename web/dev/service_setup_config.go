@@ -1,0 +1,573 @@
+package dev
+
+import (
+	"errors"
+	"math"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banexg"
+	"github.com/gofiber/fiber/v2"
+	"gopkg.in/yaml.v3"
+)
+
+type setupField struct {
+	Key     string   `json:"key"`
+	Kind    string   `json:"kind"`
+	Group   string   `json:"group"`
+	Options []string `json:"options,omitempty"`
+	Effect  string   `json:"effect"`
+	Value   any      `json:"value,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Running any      `json:"running,omitempty"`
+}
+
+func setupFields() []setupField {
+	return []setupField{
+		{Key: "database.url", Kind: "secret", Group: "database", Effect: "restart"},
+		{Key: "database.db_type", Kind: "select", Group: "database", Effect: "restart", Options: []string{"", "questdb", "timescale"}},
+		{Key: "database.max_pool_size", Kind: "number", Group: "database", Effect: "restart"},
+		{Key: "database.auto_create", Kind: "boolean", Group: "database", Effect: "restart"},
+		{Key: "exchange.name", Kind: "text", Group: "market", Effect: "restart"},
+		{Key: "market_type", Kind: "select", Group: "market", Effect: "restart", Options: []string{banexg.MarketSpot, banexg.MarketMargin, banexg.MarketLinear, banexg.MarketInverse, banexg.MarketOption}},
+		{Key: "contract_type", Kind: "select", Group: "market", Effect: "restart", Options: []string{"", banexg.MarketSwap, banexg.MarketFuture}},
+		{Key: "account.name", Kind: "text", Group: "account", Effect: "restart"},
+		{Key: "account.no_trade", Kind: "boolean", Group: "account", Effect: "restart"},
+		{Key: "account.api_key", Kind: "secret", Group: "account", Effect: "restart"},
+		{Key: "account.api_secret", Kind: "secret", Group: "account", Effect: "restart"},
+		{Key: "display_timezone", Kind: "text", Group: "display", Effect: "restart"},
+		{Key: "time_start", Kind: "text", Group: "backtest", Effect: "next_run"},
+		{Key: "time_end", Kind: "text", Group: "backtest", Effect: "next_run"},
+		{Key: "stake_currency", Kind: "text", Group: "backtest", Effect: "restart"},
+		{Key: "stake_amount", Kind: "number", Group: "backtest", Effect: "next_run"},
+		{Key: "bt_strict", Kind: "boolean", Group: "backtest", Effect: "next_run"},
+		{Key: "bt_no_kline_download", Kind: "boolean", Group: "backtest", Effect: "next_run"},
+	}
+}
+
+type setupLayer struct {
+	name string
+	raw  []byte
+	root *yaml.Node
+}
+
+type setupDraft struct {
+	base, local setupLayer
+	overrides   []setupLayer
+	path        string
+	digest      string
+}
+
+func setupLayerAt(name, path string, optional bool) (setupLayer, error) {
+	raw, err := readSetupFile(path)
+	if err != nil && !(optional && os.IsNotExist(err)) {
+		return setupLayer{}, errors.New("Unable to read configuration layer")
+	}
+	root, err := setupYAML(raw)
+	return setupLayer{name: name, raw: raw, root: root}, err
+}
+
+func (s *DevServer) loadSetupDraft() (*setupDraft, error) {
+	basePath, err := s.setupPath("base")
+	if err != nil {
+		return nil, err
+	}
+	localPath, err := s.setupPath("local")
+	if err != nil {
+		return nil, err
+	}
+	base, err := setupLayerAt("config.yml", basePath, true)
+	if err != nil {
+		return nil, err
+	}
+	local, err := setupLayerAt("config.local.yml", localPath, true)
+	if err != nil {
+		return nil, err
+	}
+	draft := &setupDraft{base: base, local: local, path: localPath}
+	parts := [][]byte{[]byte(localPath), base.raw, local.raw}
+	for _, path := range s.configPaths {
+		layer, err := setupLayerAt("--config", path, false)
+		if err != nil {
+			return nil, err
+		}
+		draft.overrides = append(draft.overrides, layer)
+		parts = append(parts, layer.raw)
+	}
+	if s.setupArgs != nil && s.setupArgs.ConfigData != "" {
+		raw := []byte(s.setupArgs.ConfigData)
+		root, err := setupYAML(raw)
+		if err != nil {
+			return nil, err
+		}
+		draft.overrides = append(draft.overrides, setupLayer{name: "--config-data", raw: raw, root: root})
+		parts = append(parts, raw)
+	}
+	draft.digest = setupDigest(parts...)
+	return draft, nil
+}
+
+func (d *setupDraft) layers() []setupLayer {
+	return append([]setupLayer{d.base, d.local}, d.overrides...)
+}
+
+func (d *setupDraft) lookup(path ...string) (*yaml.Node, string) {
+	layers := d.layers()
+	for i := len(layers) - 1; i >= 0; i-- {
+		if node := setupLookup(layers[i].root, path); node != nil {
+			if node.Kind == yaml.AliasNode {
+				node = node.Alias
+			}
+			return node, layers[i].name
+		}
+	}
+	return nil, ""
+}
+
+var setupName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+func (d *setupDraft) accounts() []string {
+	names := map[string]bool{}
+	for _, layer := range d.layers() {
+		node := setupLookup(layer.root, []string{"accounts"})
+		if node != nil && node.Kind == yaml.MappingNode {
+			for i := 0; i < len(node.Content); i += 2 {
+				if name := node.Content[i].Value; setupName.MatchString(name) {
+					names[name] = true
+				}
+			}
+		}
+	}
+	keys := make([]string, 0, len(names))
+	for name := range names {
+		keys = append(keys, name)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func (d *setupDraft) exchangeName() string {
+	node, _ := d.lookup("exchange", "name")
+	if node == nil || node.Kind != yaml.ScalarNode {
+		return ""
+	}
+	return node.Value
+}
+
+func setupFieldPath(key, account, exchange string) []string {
+	switch key {
+	case "account.name":
+		return nil
+	case "account.no_trade":
+		return []string{"accounts", account, "no_trade"}
+	case "account.api_key", "account.api_secret":
+		return []string{"accounts", account, exchange, "prod", strings.TrimPrefix(key, "account.")}
+	default:
+		return strings.Split(key, ".")
+	}
+}
+
+func readSetupValue(field setupField, node *yaml.Node) any {
+	if field.Key == "stake_currency" && node != nil && node.Kind == yaml.SequenceNode {
+		var values []string
+		if node.Decode(&values) == nil {
+			return strings.Join(values, ", ")
+		}
+	}
+	if node == nil || node.Kind != yaml.ScalarNode || node.Tag == "!!null" {
+		return nil
+	}
+	if field.Kind == "secret" {
+		return setupSecretValue(node.Value)
+	}
+	if setupSensitiveValue(node.Value) {
+		return nil
+	}
+	switch field.Kind {
+	case "number":
+		var value float64
+		if node.Decode(&value) == nil && !math.IsNaN(value) && !math.IsInf(value, 0) {
+			return value
+		}
+	case "boolean":
+		var value bool
+		if node.Decode(&value) == nil {
+			return value
+		}
+	default:
+		return node.Value
+	}
+	return nil
+}
+
+func (s *DevServer) setupResponse(draft *setupDraft, account string) fiber.Map {
+	accounts := draft.accounts()
+	if account == "" {
+		account = "default"
+		if len(accounts) > 0 && !slices.Contains(accounts, account) {
+			account = accounts[0]
+		}
+	}
+	exchange := draft.exchangeName()
+	var running *config.Config
+	if !s.setupOnly && s.Data != nil && s.Data.Config != nil {
+		running = s.Data.Config.View()
+	}
+	fields := append(setupFields(), draft.starterFields()...)
+	for i := range fields {
+		field := &fields[i]
+		if field.Key == "account.name" {
+			field.Value, field.Options = account, accounts
+			continue
+		}
+		node, source := draft.lookup(setupFieldPath(field.Key, account, exchange)...)
+		field.Value, field.Source = readSetupValue(*field, node), source
+		if field.Key == "account.no_trade" && !slices.Contains(accounts, account) && field.Value == nil {
+			field.Value = true
+		}
+		if field.Key == "display_timezone" && s.setupArgs != nil && s.setupArgs.TimeZone != "" {
+			field.Source, field.Value = "--tz", s.setupArgs.TimeZone
+		}
+		field.Running = runningSetupValue(running, field.Key, account)
+	}
+	return fiber.Map{"fields": fields, "digest": draft.digest, "setup_only": s.setupOnly}
+}
+
+func runningSetupValue(cfg *config.Config, key, account string) any {
+	if cfg == nil {
+		return nil
+	}
+	switch key {
+	case "database.url", "database.db_type", "database.max_pool_size", "database.auto_create":
+		if cfg.Database == nil {
+			return nil
+		}
+		return map[string]any{
+			"database.url": setupSecretValue(cfg.Database.Url), "database.db_type": cfg.Database.DbType,
+			"database.max_pool_size": cfg.Database.MaxPoolSize, "database.auto_create": cfg.Database.AutoCreate,
+		}[key]
+	case "exchange.name":
+		if cfg.Exchange != nil {
+			return cfg.Exchange.Name
+		}
+	case "market_type":
+		return cfg.MarketType
+	case "contract_type":
+		return cfg.ContractType
+	case "display_timezone":
+		return cfg.DisplayTimezone
+	case "time_start":
+		return cfg.TimeStart
+	case "time_end":
+		return cfg.TimeEnd
+	case "stake_amount":
+		return cfg.StakeAmount
+	case "stake_currency":
+		return strings.Join(cfg.StakeCurrency, ", ")
+	case "bt_strict":
+		return cfg.BTStrict
+	case "bt_no_kline_download":
+		return cfg.BTNoKlineDownload
+	case "account.no_trade":
+		if item := cfg.Accounts[account]; item != nil {
+			return item.NoTrade
+		}
+	}
+	return nil
+}
+
+type setupChangeRequest struct {
+	Digest  string         `json:"digest"`
+	Changes map[string]any `json:"changes"`
+	Target  string         `json:"target"`
+}
+
+func validateSetupField(field setupField, value any) bool {
+	switch field.Kind {
+	case "boolean":
+		_, ok := value.(bool)
+		return ok
+	case "number":
+		num, ok := value.(float64)
+		if !ok || num < 0 || math.IsInf(num, 0) || math.IsNaN(num) {
+			return false
+		}
+		return field.Key != "database.max_pool_size" || num == math.Trunc(num) && num <= math.MaxInt32
+	case "text", "select", "secret":
+		text, ok := value.(string)
+		if !ok || len(text) > 4096 || strings.ContainsAny(text, "\x00\r\n") || text == setupMask {
+			return false
+		}
+		if field.Kind == "select" {
+			return slices.Contains(field.Options, text)
+		}
+		switch field.Key {
+		case "account.name", "exchange.name":
+			return setupName.MatchString(text)
+		case "display_timezone":
+			if text != "" {
+				_, err := time.LoadLocation(text)
+				return err == nil
+			}
+		case "time_start", "time_end":
+			if text != "" {
+				_, err := btime.ParseTimeMSInLocation(text, time.UTC)
+				return err == nil
+			}
+		case "stake_currency":
+			return len(setupCurrencies(text)) != 0
+		case "database.url":
+			if text != "" && !setupEnvRef.MatchString(text) {
+				_, ok := parseSetupDBURL(text)
+				return ok
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func applySetupChanges(draft *setupDraft, changes map[string]any) (string, map[string]string) {
+	errorsByKey := map[string]string{}
+	account, _ := changes["account.name"].(string)
+	var accountChanged bool
+	fields := setupFields()
+	starter := draft.starterFields()
+	for _, field := range starter {
+		if value, found := changes[field.Key]; found && !validateSetupField(field, value) {
+			errorsByKey[field.Key] = "invalid"
+		}
+	}
+	for _, field := range fields {
+		if value, found := changes[field.Key]; found {
+			if !validateSetupField(field, value) {
+				errorsByKey[field.Key] = "invalid"
+			}
+			accountChanged = accountChanged || field.Group == "account"
+		}
+	}
+	if accountChanged && account == "" {
+		errorsByKey["account.name"] = "required"
+	}
+	if len(errorsByKey) > 0 {
+		return account, errorsByKey
+	}
+	used := 0
+	priorAccounts := draft.accounts()
+	for _, field := range fields {
+		value, found := changes[field.Key]
+		if !found {
+			continue
+		}
+		used++
+		path := setupFieldPath(field.Key, account, draft.exchangeName())
+		if len(path) == 0 {
+			continue
+		}
+		if field.Group == "account" && field.Kind == "secret" && !setupName.MatchString(path[2]) {
+			errorsByKey["exchange.name"] = "required"
+			continue
+		}
+		_, source := draft.lookup(path...)
+		if strings.HasPrefix(source, "--") {
+			errorsByKey[field.Key] = "conflict"
+			continue
+		}
+		if field.Key == "stake_currency" {
+			value = setupCurrencies(value.(string))
+		}
+		if err := setSetupValue(draft.local.root, path, value); err != nil {
+			errorsByKey[field.Key] = "invalid"
+		}
+	}
+	used += draft.applyStarter(starter, changes, errorsByKey)
+	if used != len(changes) {
+		errorsByKey["_form"] = "invalid"
+	}
+	if accountChanged && !slices.Contains(priorAccounts, account) {
+		if _, set := changes["account.no_trade"]; !set {
+			if err := setSetupValue(draft.local.root, []string{"accounts", account, "no_trade"}, true); err != nil {
+				errorsByKey["account.name"] = "invalid"
+			}
+		}
+	}
+	return account, errorsByKey
+}
+
+func parseSetupDBURL(value string) (*url.URL, bool) {
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" ||
+		u.Fragment != "" || strings.ContainsAny(u.Hostname(), ",/ \\;\r\n\t") {
+		return nil, false
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, false
+	}
+	for key, values := range query {
+		if len(values) != 1 || (key != "sslmode" && key != "connect_timeout") {
+			return nil, false
+		}
+	}
+	return u, true
+}
+
+func setupError(c *fiber.Ctx, status int, msg string, fields map[string]string) error {
+	return c.Status(status).JSON(fiber.Map{"msg": msg, "fields_errors": fields})
+}
+
+func setupSameOrigin(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	origin := c.Get("Origin")
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, string(c.Request().Host())) || (u.Scheme != "http" && u.Scheme != "https") {
+			return setupError(c, 403, "Origin is outside this development workspace", nil)
+		}
+	}
+	if c.Get("Sec-Fetch-Site") == "cross-site" {
+		return setupError(c, 403, "Origin is outside this development workspace", nil)
+	}
+	return c.Next()
+}
+
+func (s *DevServer) regSetupConfigAPI(api fiber.Router) {
+	setup := api.Group("/setup", setupSameOrigin)
+	setup.Get("/config", s.getSetupConfig)
+	setup.Post("/config", s.postSetupConfig)
+	setup.Post("/test", s.postSetupTest)
+	setup.Get("/yaml", s.getSetupYAML)
+	setup.Post("/yaml", s.postSetupYAML)
+}
+
+func (s *DevServer) getSetupConfig(c *fiber.Ctx) error {
+	account := c.Query("account")
+	if account != "" && !setupName.MatchString(account) {
+		return setupError(c, 400, "Invalid account name", map[string]string{"account.name": "invalid"})
+	}
+	draft, err := s.loadSetupDraft()
+	if err != nil {
+		return setupError(c, 400, err.Error(), nil)
+	}
+	return c.JSON(s.setupResponse(draft, account))
+}
+
+func readSetupChange(c *fiber.Ctx) (setupChangeRequest, bool) {
+	var request setupChangeRequest
+	ok := len(c.Body()) <= setupFileLimit && c.Is("json") && c.BodyParser(&request) == nil
+	return request, ok
+}
+
+func (s *DevServer) setupCandidate(c *fiber.Ctx, request setupChangeRequest) (*setupDraft, string, error) {
+	draft, err := s.loadSetupDraft()
+	if err != nil {
+		return nil, "", setupError(c, 400, err.Error(), nil)
+	}
+	if request.Digest == "" || request.Digest != draft.digest {
+		return nil, "", setupError(c, 409, "Configuration changed. Reload it before saving.", nil)
+	}
+	account, invalid := applySetupChanges(draft, request.Changes)
+	if _, changed := request.Changes["display_timezone"]; changed && s.setupArgs != nil && s.setupArgs.TimeZone != "" {
+		invalid["display_timezone"] = "conflict"
+	}
+	if len(invalid) != 0 {
+		return nil, "", setupError(c, 400, "Check the identified fields", invalid)
+	}
+	return draft, account, nil
+}
+
+func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
+	request, ok := readSetupChange(c)
+	if !ok {
+		return setupError(c, 400, "Invalid configuration request", nil)
+	}
+	draft, account, response := s.setupCandidate(c, request)
+	if draft == nil {
+		return response
+	}
+	if len(request.Changes) > 0 {
+		candidate, err := yaml.Marshal(draft.local.root)
+		if err != nil || len(candidate) > setupFileLimit {
+			return setupError(c, 400, "Invalid configuration YAML", nil)
+		}
+		if err = saveSetupFile(draft.path, draft.local.raw, candidate); err != nil {
+			return respondSetupWriteError(c, err)
+		}
+		draft, err = s.loadSetupDraft()
+		if err != nil {
+			return setupError(c, 400, err.Error(), nil)
+		}
+	}
+	return c.JSON(s.setupResponse(draft, account))
+}
+
+func (s *DevServer) getSetupYAML(c *fiber.Ctx) error {
+	path, err := s.setupPath(c.Query("file"))
+	if err != nil {
+		return setupError(c, 400, err.Error(), nil)
+	}
+	layer, err := setupLayerAt("", path, true)
+	if err != nil || projectSetupYAML(layer.root, "") != nil {
+		return setupError(c, 400, "Unable to display this YAML safely", nil)
+	}
+	var content []byte
+	if len(layer.raw) != 0 {
+		content, err = yaml.Marshal(layer.root)
+		if err != nil {
+			return setupError(c, 400, "Unable to display this YAML safely", nil)
+		}
+	}
+	return c.JSON(fiber.Map{"data": string(content), "digest": setupDigest([]byte(path), layer.raw)})
+}
+
+func (s *DevServer) postSetupYAML(c *fiber.Ctx) error {
+	var request struct {
+		File    string `json:"file"`
+		Content string `json:"content"`
+		Digest  string `json:"digest"`
+	}
+	if len(c.Body()) > setupFileLimit || !c.Is("json") || c.BodyParser(&request) != nil {
+		return setupError(c, 400, "Invalid configuration request", nil)
+	}
+	path, err := s.setupPath(request.File)
+	if err != nil {
+		return setupError(c, 400, err.Error(), nil)
+	}
+	layer, err := setupLayerAt("", path, true)
+	if err != nil {
+		return setupError(c, 400, err.Error(), nil)
+	}
+	if request.Digest != setupDigest([]byte(path), layer.raw) {
+		return setupError(c, 409, "Configuration changed. Reload it before saving.", nil)
+	}
+	candidate, err := setupYAML([]byte(request.Content))
+	if err != nil {
+		return setupError(c, 400, err.Error(), nil)
+	}
+	projected, _ := setupYAML(layer.raw)
+	if err := projectSetupYAML(projected, ""); err != nil || restoreSetupYAML(candidate, layer.root, projected) != nil {
+		return setupError(c, 400, "Unable to preserve masked values at their original positions", nil)
+	}
+	out, err := yaml.Marshal(candidate)
+	if err != nil || len(out) > setupFileLimit {
+		return setupError(c, 400, "Invalid configuration YAML", nil)
+	}
+	if err = saveSetupFile(path, layer.raw, out); err != nil {
+		return respondSetupWriteError(c, err)
+	}
+	return c.JSON(fiber.Map{"digest": setupDigest([]byte(path), out)})
+}
+
+func respondSetupWriteError(c *fiber.Ctx, err error) error {
+	var failure *editorError
+	if errors.As(err, &failure) {
+		return setupError(c, failure.status, failure.message, nil)
+	}
+	return setupError(c, 500, "Unable to save configuration", nil)
+}

@@ -1,0 +1,213 @@
+package dev
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/strat"
+	"github.com/gofiber/fiber/v2"
+	"github.com/jackc/pgx/v5/pgproto3"
+)
+
+func setupTestApp(t *testing.T) (*fiber.App, string) {
+	t.Helper()
+	dir := t.TempDir()
+	server := newTestDevServer(dir)
+	server.setupOnly = true
+	t.Cleanup(server.Stop)
+	app := fiber.New()
+	server.regSetupConfigAPI(app)
+	return app, dir
+}
+
+func setupRequest(t *testing.T, app *fiber.App, method, path string, payload any, expected int) map[string]any {
+	t.Helper()
+	status, result, err := editorRequest(app, method, "/setup"+path, payload)
+	if err != nil || status != expected {
+		t.Fatalf("%s %s: status=%d expected=%d %v", method, path, status, expected, err)
+	}
+	return result
+}
+
+func TestSetupConfigEditsOnlySelectedFields(t *testing.T) {
+	app, dir := setupTestApp(t)
+	path := filepath.Join(dir, "config.local.yml")
+	before := "exchange: {name: binance, binance: {fees: {spot: {taker: 0.001}}}}\n" +
+		"accounts: {alice: {binance: {prod: {api_key: '${ALICE_KEY}', api_secret: alice-private}}}, bob: {no_trade: false}}\n" +
+		"third_party: {custom: [0, false, null, '1']}\n"
+	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := setupRequest(t, app, http.MethodGet, "/config?account=alice", nil, 200)
+	raw, _ := json.Marshal(data)
+	if strings.Contains(string(raw), "alice-private") || !strings.Contains(string(raw), "${ALICE_KEY}") {
+		t.Fatal("secret projection is incorrect")
+	}
+	change := map[string]any{"digest": data["digest"], "changes": map[string]any{
+		"database.url": "postgresql://test:database-private@127.0.0.1:5432/qdb?sslmode=disable",
+		"market_type":  "spot", "time_start": "20260101",
+		"account.name": "new_account", "account.api_secret": "${NEW_ACCOUNT_SECRET}",
+	}}
+	saved := setupRequest(t, app, http.MethodPost, "/config", change, 200)
+	encoded, _ := json.Marshal(saved)
+	if strings.Contains(string(encoded), "database-private") || strings.Contains(string(encoded), "alice-private") {
+		t.Fatal("save response exposed a credential")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := setupYAML(after)
+	if err != nil || setupLookup(root, []string{"accounts", "new_account", "no_trade"}).Value != "true" {
+		t.Fatal("new account must default to no_trade")
+	}
+	for _, fragment := range []string{"alice-private", "bob: {no_trade: false}", "custom: [0, false, null, '1']", "taker: 0.001"} {
+		if !strings.Contains(string(after), fragment) {
+			t.Fatalf("save lost untouched field %q", fragment)
+		}
+	}
+	setupRequest(t, app, http.MethodPost, "/config", change, 409)
+}
+
+func TestSetupYAMLReservedPathsAndCredentialRoundTrip(t *testing.T) {
+	app, dir := setupTestApp(t)
+	path := filepath.Join(dir, "config.yml")
+	initial := "# copied-password\ndatabase: {url: 'postgres://user:db-plain@host:5432/data'}\n" +
+		"plugins: {data_provider: {proxy: 'https://user:proxy-plain@host', custom: null, access_token: '${PROVIDER_TOKEN}'}}\n"
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := setupRequest(t, app, http.MethodGet, "/yaml?file=base", nil, 200)
+	projected := data["data"].(string)
+	if strings.Contains(projected, "plain") || strings.Contains(projected, "copied-password") || !strings.Contains(projected, "${PROVIDER_TOKEN}") {
+		t.Fatal("YAML exposed credentials or removed a reference")
+	}
+	payload := map[string]any{"file": "base", "content": strings.Replace(projected, "custom: null", "custom: false", 1), "digest": data["digest"]}
+	setupRequest(t, app, http.MethodPost, "/yaml", payload, 200)
+	after, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(after), "custom: false") || !strings.Contains(string(after), "db-plain") || !strings.Contains(string(after), "proxy-plain") {
+		t.Fatal("YAML edit lost a masked value or extension field")
+	}
+	for _, bad := range []string{"../config.yml", "/config.yml", "local/../base"} {
+		setupRequest(t, app, http.MethodGet, "/yaml?file="+bad, nil, 400)
+	}
+	outside := filepath.Join(t.TempDir(), "config.local.yml")
+	if err := os.WriteFile(outside, []byte("outside: private\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "config.local.yml")); err != nil {
+		t.Fatal(err)
+	}
+	setupRequest(t, app, http.MethodGet, "/yaml?file=local", nil, 400)
+	payload["file"] = "local"
+	setupRequest(t, app, http.MethodPost, "/yaml", payload, 400)
+}
+
+func TestSetupRejectsCrossOriginAndInvalidProbeFields(t *testing.T) {
+	app, _ := setupTestApp(t)
+	req := httptest.NewRequest(http.MethodGet, "/setup/config", nil)
+	req.Header.Set("Host", "dev.local")
+	req.Header.Set("Origin", "https://other.local")
+	rsp, err := app.Test(req)
+	if err != nil || rsp.StatusCode != 403 {
+		t.Fatalf("setup accepted cross-origin request: %v", err)
+	}
+	rsp.Body.Close()
+	read := setupRequest(t, app, http.MethodGet, "/config", nil, 200)
+	raw := setupRequest(t, app, http.MethodPost, "/test", map[string]any{
+		"digest": read["digest"], "target": "exchange", "changes": map[string]any{
+			"exchange.name": "binance; touch marker", "market_type": "spot",
+		},
+	}, 400)
+	if raw["fields_errors"].(map[string]any)["exchange.name"] != "invalid" {
+		t.Fatal("invalid exchange name did not identify the form field")
+	}
+	setupRequest(t, app, http.MethodPost, "/test", map[string]any{
+		"digest": read["digest"], "target": "database", "changes": map[string]any{
+			"database.url": "postgres://ignored/db?host=%2Ftmp",
+		},
+	}, 400)
+}
+
+func TestSetupProbeRetriesCorrectedDatabaseDraft(t *testing.T) {
+	app, dir := setupTestApp(t)
+	read := setupRequest(t, app, http.MethodGet, "/config", nil, 200)
+	data := map[string]any{"digest": read["digest"], "target": "database", "changes": map[string]any{}}
+	missing := setupRequest(t, app, http.MethodPost, "/test", data, 422)
+	if missing["fields_errors"].(map[string]any)["database.url"] != "required" {
+		t.Fatal("missing URL did not identify the database field")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		backend := pgproto3.NewBackend(conn, conn)
+		if _, err := backend.ReceiveStartupMessage(); err != nil {
+			return
+		}
+		backend.Send(&pgproto3.AuthenticationOk{})
+		backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		if backend.Flush() != nil {
+			return
+		}
+		if _, err := backend.Receive(); err != nil {
+			return
+		}
+		backend.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+		backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		_ = backend.Flush()
+	}()
+	data["changes"] = map[string]any{"database.url": "postgres://user@" + listener.Addr().String() + "/test?sslmode=disable"}
+	success := setupRequest(t, app, http.MethodPost, "/test", data, 200)
+	if success["ok"] != true {
+		t.Fatal("database probe failed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config.local.yml")); !os.IsNotExist(err) {
+		t.Fatal("connection test persisted the candidate")
+	}
+}
+
+func TestSetupCreatesFirstBacktestPolicyWithoutReplacingExistingPolicy(t *testing.T) {
+	const name = "onboarding:example"
+	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat { return nil })
+	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	app, dir := setupTestApp(t)
+	read := setupRequest(t, app, http.MethodGet, "/config", nil, 200)
+	payload := map[string]any{"digest": read["digest"], "changes": map[string]any{
+		"exchange.name": "binance", "market_type": "spot", "time_start": "20260101",
+		"stake_currency": "USDT", "stake_amount": 15, "starter.strategy": name,
+		"starter.pair": "BTC/USDT", "starter.balance": 1000,
+	}}
+	saved := setupRequest(t, app, http.MethodPost, "/config", payload, 200)
+	spec, err := config.LoadRunSpec(&config.CmdArgs{DataDir: dir}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := spec.RuntimeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := snapshot.View()
+	if cfg.WalletAmounts["USDT"] != 1000 || len(cfg.RunPolicy) != 1 || cfg.RunPolicy[0].Name != name ||
+		cfg.RunPolicy[0].RunTimeframes[0] != "5m" || cfg.RunPolicy[0].Pairs[0] != "BTC/USDT" {
+		t.Fatal("saved values did not produce a normalized example backtest")
+	}
+	payload["digest"] = saved["digest"]
+	setupRequest(t, app, http.MethodPost, "/config", payload, 400)
+}

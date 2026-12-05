@@ -22,11 +22,31 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 	if args == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "web arguments are required")
 	}
-	configArgs := &config.CmdArgs{DataDir: args.DataDir, LogLevel: args.LogLevel, TimeZone: args.TimeZone,
+	configArgs := &config.CmdArgs{DataDir: config.ResolveDataDir(args.DataDir), LogLevel: args.LogLevel, TimeZone: args.TimeZone,
 		Configs: args.Configs, ConfigData: args.ConfigData, Logfile: args.LogFile, AutoCompact: true}
-	session, snapshot, err := openExplicitEntrySession(configArgs)
+	if configArgs.DataDir == "" {
+		return nil, nil, errs.NewMsg(core.ErrBadConfig, "-datadir or env BanDataDir is required")
+	}
+	fallback := config.NewSnapshotWithDirs(nil, configArgs.DataDir, os.Getenv("BanStratDir"))
+	configArgs.Configs = configPathsForSnapshot(fallback, args.Configs)
+	spec, err := loadCommandRunSpec(configArgs)
 	if err != nil {
-		return nil, nil, err
+		if len(configArgs.Configs) == 0 && configArgs.ConfigData == "" {
+			_, baseErr := os.Stat(filepath.Join(fallback.DataDir, "config.yml"))
+			_, localErr := os.Stat(filepath.Join(fallback.DataDir, "config.local.yml"))
+			if os.IsNotExist(baseErr) && os.IsNotExist(localErr) {
+				fallback = config.NewSnapshotWithDirs(&config.Config{}, fallback.DataDir, fallback.StrategyDir)
+			}
+		}
+		return newSetupDevWebServer(configArgs, fallback, nil)
+	}
+	session, snapshot, err := openExplicitEntrySessionFromSpec(configArgs, spec)
+	if err != nil {
+		snapshot, snapshotErr := spec.RuntimeSnapshot()
+		if snapshotErr != nil {
+			snapshot = config.NewSnapshotWithDirs(spec.Config().Root, fallback.DataDir, fallback.StrategyDir, spec.Location())
+		}
+		return newSetupDevWebServer(configArgs, snapshot, nil)
 	}
 	if err := persistDockerWebConfig(snapshot, args); err != nil {
 		session.close()
@@ -34,29 +54,19 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 	}
 	rt, err := session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp())
 	if err != nil {
-		session.close()
-		return nil, nil, err
+		return newSetupDevWebServer(configArgs, snapshot, session)
 	}
 	queries, conn, err := runtimeWebQueries(rt, snapshot)
 	if err != nil {
 		rt.Close()
 		rt.Join()
-		session.close()
-		return nil, nil, err
-	}
-	if snapshot.View().Exchange == nil {
-		conn.Release()
-		rt.Close()
-		rt.Join()
-		session.close()
-		return nil, nil, errs.NewMsg(core.ErrBadConfig, "exchange config is required")
+		return newSetupDevWebServer(configArgs, snapshot, session)
 	}
 	if err := queries.LoadExgSymbols(snapshot.View().Exchange.Name); err != nil {
 		conn.Release()
 		rt.Close()
 		rt.Join()
-		session.close()
-		return nil, nil, err
+		return newSetupDevWebServer(configArgs, snapshot, session)
 	}
 	conn.Release()
 	exchangeFor, closeExchanges := session.spiderExchangeFactory(snapshot, rt.Exchange)
@@ -68,7 +78,8 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 	})
 	server, err := dev.NewDevServer(dev.DevDeps{
 		Data:              rt.BizDeps().DataDeps(),
-		ConfigPaths:       configPathsForSnapshot(snapshot, args.Configs),
+		ConfigPaths:       configArgs.Configs,
+		SetupArgs:         configArgs,
 		RuntimeFor:        runtimeFor,
 		Maintenance:       devMaintenanceRunner(exchangeFor),
 		BacktestPreflight: ValidateBacktestRunSpec,
@@ -92,10 +103,37 @@ func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 	return server, cleanup, nil
 }
 
+func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Snapshot, session *explicitEntrySession) (*dev.DevServer, func(), error) {
+	deps := &data.RuntimeDeps{Config: snapshot}
+	var cleanup func()
+	if session != nil {
+		deps.Storage = session.storage
+		cleanup = session.close
+	}
+	if err := os.MkdirAll(snapshot.DataDir, 0755); err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return nil, nil, err
+	}
+	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: args.Configs, SetupOnly: true, SetupArgs: args})
+	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return nil, nil, err
+	}
+	return server, cleanup, nil
+}
+
 func configPathsForSnapshot(snapshot *config.Snapshot, paths []string) []string {
 	result := make([]string, 0, len(paths))
 	for _, path := range paths {
-		result = append(result, snapshot.ParsePath(path))
+		path = snapshot.ParsePath(path)
+		if abs, err := filepath.Abs(path); err == nil && path != "" {
+			path = abs
+		}
+		result = append(result, path)
 	}
 	return result
 }
