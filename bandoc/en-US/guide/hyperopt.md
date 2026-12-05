@@ -4,6 +4,10 @@
 
 ## Run a search
 
+Open **Optimization** in the development web UI and select a configured strategy, sampler, and result picker. Use the strategy defaults, narrow a parameter range, or select `grid` and enter discrete values for up to 256 combinations per policy group. You can cancel runs, filter trials, and open trial details from the two-parameter heatmap. Rolling runs show the training and test intervals, selected parameters, new trades in each test window, and cumulative test metrics.
+
+### Command line
+
 Compile and register the strategy, then configure `run_policy`, symbols, a historical interval, and a backtest wallet. Prepare training and warmup data coverage, and create the output file's parent directory:
 
 ```bash

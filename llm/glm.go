@@ -283,7 +283,7 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 		common.Tools = g.boundTools
 	}
 
-	msgs := make([]map[string]string, 0, len(input))
+	msgs := make([]map[string]any, 0, len(input))
 	for _, m := range input {
 		if m == nil {
 			continue
@@ -292,17 +292,25 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 		if role == "" {
 			role = "user"
 		}
-		msgs = append(msgs, map[string]string{
+		msg := map[string]any{
 			"role":    role,
 			"content": m.Content,
-		})
+		}
+		if len(m.ToolCalls) > 0 {
+			msg["tool_calls"] = m.ToolCalls
+		}
+		if m.Role == schema.Tool {
+			msg["tool_call_id"] = m.ToolCallID
+		}
+		msgs = append(msgs, msg)
 	}
 
 	if impl.ReasoningEffort == "" {
 		for i := len(msgs) - 1; i >= 0; i-- {
 			if msgs[i]["role"] == "user" {
-				if !strings.HasSuffix(msgs[i]["content"], " /nothink") {
-					msgs[i]["content"] = msgs[i]["content"] + " /nothink"
+				content := msgs[i]["content"].(string)
+				if !strings.HasSuffix(content, " /nothink") {
+					msgs[i]["content"] = content + " /nothink"
 				}
 				break
 			}
@@ -398,33 +406,32 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 			if payload == "[DONE]" {
 				return
 			}
-			var m map[string]any
-			if err = json.Unmarshal([]byte(payload), &m); err != nil {
+			var chunk struct {
+				Choices []struct {
+					Delta struct {
+						Content   string            `json:"content"`
+						Reasoning string            `json:"reasoning_content"`
+						ToolCalls []schema.ToolCall `json:"tool_calls"`
+					} `json:"delta"`
+				} `json:"choices"`
+			}
+			if json.Unmarshal([]byte(payload), &chunk) != nil || len(chunk.Choices) == 0 {
 				continue
 			}
-			choices, ok := m["choices"].([]any)
-			if !ok || len(choices) == 0 {
-				continue
+			delta := chunk.Choices[0].Delta
+			content := delta.Content
+			if content == "" && impl.ReasoningEffort == "" && !impl.ToolStream {
+				content = strings.TrimSpace(delta.Reasoning)
 			}
-			ch, _ := choices[0].(map[string]any)
-			delta, _ := ch["delta"].(map[string]any)
-			if delta == nil {
-				continue
-			}
-			content, _ := delta["content"].(string)
-			if content == "" && impl.ReasoningEffort == "" {
-				if rc, ok := delta["reasoning_content"].(string); ok && rc != "" {
-					content = strings.TrimSpace(rc)
+			if content != "" || len(delta.ToolCalls) > 0 {
+				if writer.Send(&schema.Message{Role: schema.Assistant, Content: content, ToolCalls: delta.ToolCalls}, nil) {
+					return
 				}
-			}
-			if content != "" {
-				_ = writer.Send(&schema.Message{Role: schema.Assistant, Content: content}, nil)
 			}
 		}
 
 		if err := scanner.Err(); err != nil {
 			writer.Send(nil, err)
-			writer.Close()
 		}
 	}()
 

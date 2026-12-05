@@ -1,0 +1,95 @@
+package dev
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/factor/runner"
+)
+
+var errPreflightUnavailable = errors.New("static preflight is not configured")
+
+type preflightArgs struct {
+	Configs map[string]string `json:"configs" validate:"required"`
+	Paths   []string          `json:"paths,omitempty"`
+}
+
+func strategyCatalog() map[string]any {
+	definitions, portfolios := runner.DefinitionCatalog()
+	return map[string]any{
+		"version": 1, "engines": []string{config.EngineTimeSeries, config.EngineFactor},
+		"definitions": definitions, "portfolio_builders": portfolios,
+		"backtest_modes": []runner.Mode{runner.Weights, runner.Events}, "mixed_mode": runner.Events,
+		"research_tasks": false, "live_binding_required": true,
+	}
+}
+
+func (s *DevServer) backtestPreflightInspection(ctx context.Context, args *preflightArgs) (*BacktestInspection, error) {
+	if s.inspectBacktest == nil {
+		return nil, errPreflightUnavailable
+	}
+	if len(args.Paths) == 0 {
+		args.Paths = defaultConfigPaths(args.Configs)
+	}
+	dir, paths, err := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
+	if specErr != nil {
+		return nil, specErr
+	}
+	inspection, err := s.inspectBacktest(spec)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(spec.Engines(), config.EngineTimeSeries) {
+		if err := validateWebTimeSeriesBacktest(backtestTaskConfig(spec)); err != nil {
+			return nil, err
+		}
+	}
+	inspection.Origins = spec.Origins()
+	// LoadRunSpec may record symlink-resolved sources (e.g. /var -> /private/var on macOS).
+	resolved := make([]string, len(paths))
+	for index, path := range paths {
+		resolved[index] = path
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			resolved[index] = real
+		}
+	}
+	remap := func(origin config.FieldOrigin) config.FieldOrigin {
+		for index, path := range paths {
+			if origin.Source == path || origin.Source == resolved[index] {
+				origin.Source = args.Paths[index]
+				break
+			}
+		}
+		return origin
+	}
+	for field, origin := range inspection.Origins {
+		inspection.Origins[field] = remap(origin)
+	}
+	for _, strategy := range inspection.Strategies {
+		for field, value := range strategy.Resolved {
+			value.Origin = remap(value.Origin)
+			strategy.Resolved[field] = value
+		}
+	}
+	s.inspectBacktestCoverage(ctx, spec, inspection)
+	return inspection, nil
+}
+
+func defaultConfigPaths(configs map[string]string) []string {
+	paths := make([]string, 0, len(configs))
+	for path := range configs {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
+}

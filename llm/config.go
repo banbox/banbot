@@ -8,19 +8,20 @@ import (
 
 // LLMModelConfig represents a single LLM model configuration.
 type LLMModelConfig struct {
-	Name            string                 `yaml:"name,omitempty" mapstructure:"name"`
-	Extend          interface{}            `yaml:"extend,omitempty" mapstructure:"extend"` // string or []string
-	APIType         string                 `yaml:"api_type,omitempty" mapstructure:"api_type"`
-	APIKey          string                 `yaml:"api_key,omitempty" mapstructure:"api_key"`
-	BaseURL         string                 `yaml:"base_url,omitempty" mapstructure:"base_url"`
-	Timeout         int                    `yaml:"timeout,omitempty" mapstructure:"timeout"`
-	TimeoutRate     float64                `yaml:"timeout_rate,omitempty" mapstructure:"timeout_rate"`
-	Temperature     *float64               `yaml:"temperature,omitempty" mapstructure:"temperature"`
-	Concurrency     int                    `yaml:"concurrency,omitempty" mapstructure:"concurrency"`
-	PromptPrice     float64                `yaml:"prompt_price,omitempty" mapstructure:"prompt_price"`
-	CompletionPrice float64                `yaml:"completion_price,omitempty" mapstructure:"completion_price"`
-	CachePrice      float64                `yaml:"cache_price,omitempty" mapstructure:"cache_price"`
-	Payload         map[string]interface{} `yaml:"payload,omitempty" mapstructure:"payload"`
+	Name                  string                 `yaml:"name,omitempty" mapstructure:"name"`
+	Extend                interface{}            `yaml:"extend,omitempty" mapstructure:"extend"` // string or []string
+	APIType               string                 `yaml:"api_type,omitempty" mapstructure:"api_type"`
+	APIKey                string                 `yaml:"api_key,omitempty" mapstructure:"api_key"`
+	BaseURL               string                 `yaml:"base_url,omitempty" mapstructure:"base_url"`
+	Timeout               int                    `yaml:"timeout,omitempty" mapstructure:"timeout"`
+	TimeoutRate           float64                `yaml:"timeout_rate,omitempty" mapstructure:"timeout_rate"`
+	Temperature           *float64               `yaml:"temperature,omitempty" mapstructure:"temperature"`
+	Concurrency           int                    `yaml:"concurrency,omitempty" mapstructure:"concurrency"`
+	PromptPrice           float64                `yaml:"prompt_price,omitempty" mapstructure:"prompt_price"`
+	CompletionPrice       float64                `yaml:"completion_price,omitempty" mapstructure:"completion_price"`
+	CachePrice            float64                `yaml:"cache_price,omitempty" mapstructure:"cache_price"`
+	Payload               map[string]interface{} `yaml:"payload,omitempty" mapstructure:"payload"`
+	AgentShareTradingData bool                   `yaml:"agent_share_trading_data,omitempty" mapstructure:"agent_share_trading_data"`
 }
 
 // ResolveModels resolves the 'extend' field in LLM model configurations.
@@ -165,6 +166,8 @@ func resolveModel(models map[string]*LLMModelConfig, name string, resolved map[s
 		mergeModelConfig(merged, parent)
 	}
 	mergeModelConfig(merged, model)
+	// Sharing trading data requires an explicit opt-in on the selected model.
+	merged.AgentShareTradingData = model.AgentShareTradingData
 
 	models[name] = merged
 	resolved[name] = true

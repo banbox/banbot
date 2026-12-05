@@ -41,7 +41,8 @@ export default defineConfig({
                         {text: 'CandleStick Tools', link: '/en-US/advanced/kline_tools'},
                         { text: 'Hyperparameter optimization', link: '/en-US/guide/hyperopt' },
                         { text: 'Rolling optimization backtesting', link: '/en-US/guide/roll_btopt' },
-                        {text: 'AI', link: '/en-US/advanced/ai'}
+                        {text: 'AI', link: '/en-US/advanced/ai'},
+                        { text: 'MCP research tools', link: '/en-US/advanced/mcp' }
                     ]
                 }
             ],

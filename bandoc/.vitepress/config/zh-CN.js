@@ -43,7 +43,8 @@ export default defineConfig({
                         {text: 'K线工具', link: '/zh-CN/advanced/kline_tools'},
                         { text: '超参数优化', link: '/zh-CN/guide/hyperopt' },
                         { text: '滚动优化回测', link: '/zh-CN/guide/roll_btopt' },
-                        {text: 'AI', link: '/zh-CN/advanced/ai'}
+                        {text: 'AI', link: '/zh-CN/advanced/ai'},
+                        { text: 'MCP 研究工具', link: '/zh-CN/advanced/mcp' }
                     ]
                 }
             ],

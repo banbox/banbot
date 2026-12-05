@@ -55,7 +55,7 @@ func RunCmd() {
 	deadlock.Opts.Disable = true
 	commandOwnsProcessDisplay.Store(true)
 	cobra.MousetrapHelpText = ""
-	if err := ExecuteContext(ctx, os.Args[1:]); err != nil {
+	if err := ExecuteContext(processMCPStdio(ctx, os.Args[1:]), os.Args[1:]); err != nil {
 		writeCommandError(os.Stderr, err)
 		core.RunExitCalls()
 		os.Exit(1)

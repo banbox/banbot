@@ -1,0 +1,219 @@
+package live
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/mcp"
+)
+
+func liveToolError(stage, field, reason string) *mcp.ToolError {
+	return &mcp.ToolError{Stage: stage, Field: field, Reason: reason}
+}
+
+type liveMCPEmpty struct{}
+
+func registerLiveRead[Args any](registry *mcp.Registry, name, description string, read func(context.Context, string, Args, *mcp.Source) (any, error)) {
+	mcp.Register(registry, name, description, mcp.Read, func(ctx context.Context, args Args, source *mcp.Source) (any, error) {
+		identity, err := mcpIdentity(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return read(ctx, identity.account, args, source)
+	})
+}
+
+func liveAccountRead[T any](read func(string) (T, error)) func(context.Context, string, liveMCPEmpty, *mcp.Source) (any, error) {
+	return func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+		return read(account)
+	}
+}
+
+func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
+	location, _ := h.displayLocation("")
+	r := mcp.NewRegistry(core.Version, location.String())
+	registerLiveRead(r, "get_bot_info", "Read process and account entry status", liveAccountRead(h.readBotInfo))
+	registerLiveRead(r, "get_balance", "Read the selected account balance", liveAccountRead(h.readBalance))
+	registerLiveRead(r, "list_orders", "List bot orders by descending ID for the selected account", h.mcpListOrders)
+	registerLiveRead(r, "get_performance", "Read closed-order performance grouped by symbol or calendar period", h.mcpPerformance)
+	registerLiveRead(r, "list_strat_jobs", "List strategy tasks for the selected account", liveAccountRead(h.readStratJobs))
+	registerLiveRead(r, "get_config", "Read the credential-free operational configuration for the selected account", liveAccountRead(h.mcpConfig))
+	registerLiveRead(r, "tail_log", "Read a bounded page of the robot's process log", h.mcpTailLog)
+	registerLiveRead(r, "get_exec_status", "Read execution status for the selected account",
+		func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+			return h.readExecutionStatus(account, market), nil
+		})
+	registerLiveRead(r, "get_risk_summary", "Read risk and exposure for the selected account",
+		func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+			return h.readRiskSummary(account), nil
+		})
+	registerLiveRead(r, "query_series", "Read a page of raw time-series values, including custom fields and nulls", h.mcpQuerySeries)
+	h.registerMCPWrites(r)
+	return r
+}
+
+type liveMCPOrderArgs struct {
+	Status   string `json:"status,omitempty" jsonschema:"all, active, or closed"`
+	Symbol   string `json:"symbol,omitempty"`
+	Strategy string `json:"strategy,omitempty"`
+	BeforeID int    `json:"before_id,omitempty" jsonschema:"Exclusive cursor from the previous page"`
+	Limit    int    `json:"limit,omitempty"`
+}
+
+func (h *apiHandlers) mcpListOrders(_ context.Context, account string, args liveMCPOrderArgs, source *mcp.Source) (any, error) {
+	status := args.Status
+	switch status {
+	case "", "all", "active":
+	case "closed":
+		status = "his"
+	default:
+		return nil, liveToolError("validation", "status", "expected all, active, or closed")
+	}
+	if args.BeforeID < 0 || args.Limit < 0 || args.Limit > 200 {
+		return nil, liveToolError("validation", "pagination", "before_id must be positive when supplied and limit must be 1 to 200")
+	}
+	if h.unboundAccount(account) {
+		return nil, liveToolError("execution", "account", errNoAccountBinding)
+	}
+	limit := args.Limit
+	if limit == 0 {
+		limit = 50
+	}
+	orders, err := h.readBotOrders(account, botOrderArgs{
+		Status: status, Symbols: args.Symbol, Strategy: args.Strategy, AfterID: -args.BeforeID, Limit: limit + 1,
+	}, true)
+	if err != nil {
+		return nil, err
+	}
+	if task := h.taskID(account); task > 0 {
+		source.TaskID = &task
+	}
+	if len(orders) > limit {
+		orders = orders[:limit]
+		source.NextCursor = orders[limit-1].ID
+	}
+	return map[string]any{"data": orders}, nil
+}
+
+type liveMCPPerformanceArgs struct {
+	GroupBy  string   `json:"group_by" jsonschema:"symbol, month, week, or day"`
+	Pairs    []string `json:"pairs,omitempty"`
+	StartMS  int64    `json:"start_ms"`
+	EndMS    int64    `json:"end_ms"`
+	Timezone string   `json:"timezone,omitempty"`
+}
+
+func (h *apiHandlers) mcpPerformance(_ context.Context, account string, args liveMCPPerformanceArgs, source *mcp.Source) (any, error) {
+	if !slices.Contains([]string{"symbol", "month", "week", "day"}, args.GroupBy) {
+		return nil, liveToolError("validation", "group_by", "expected symbol, month, week, or day")
+	}
+	if args.StartMS <= 0 || args.EndMS <= args.StartMS || len(args.Pairs) > 100 {
+		return nil, liveToolError("validation", "range", "provide a positive start before end and at most 100 pairs")
+	}
+	location, err := h.displayLocation(args.Timezone)
+	if err != nil {
+		return nil, liveToolError("validation", "timezone", "invalid display timezone")
+	}
+	if task := h.taskID(account); task > 0 {
+		source.TaskID = &task
+	}
+	source.Timezone, source.StartMS, source.EndMS = location.String(), &args.StartMS, &args.EndMS
+	return h.readPerformance(account, performanceArgs{
+		GroupBy: args.GroupBy, Pairs: args.Pairs, Start: args.StartMS, Stop: args.EndMS,
+	}, location, true)
+}
+
+func (h *apiHandlers) mcpConfig(account string) (any, error) {
+	cfg := h.configView()
+	if cfg == nil {
+		return nil, liveToolError("execution", "config", "runtime configuration is required")
+	}
+	info := map[string]any{
+		"name": cfg.Name, "account": account, "exchange": h.exchangeName(), "market": h.market(),
+		"pairs": cfg.Pairs, "timeframes": cfg.RunTimeframes, "strategies": cfg.Strats(),
+		"stake_currency": cfg.StakeCurrency, "max_open_orders": cfg.MaxOpenOrders,
+		"max_simul_open": cfg.MaxSimulOpen, "display_timezone": cfg.DisplayTimezone,
+	}
+	if acc := cfg.Accounts[account]; acc != nil {
+		info["no_trade"] = acc.NoTrade
+	}
+	return info, nil
+}
+
+type liveMCPLogArgs struct {
+	End   int64 `json:"end,omitempty" jsonschema:"Exclusive byte offset from the previous page, or zero for the file tail"`
+	Limit int64 `json:"limit,omitempty" jsonschema:"Maximum bytes, 1 to 16384"`
+}
+
+func (h *apiHandlers) mcpTailLog(_ context.Context, _ string, args liveMCPLogArgs, source *mcp.Source) (any, error) {
+	if args.End < 0 || args.Limit < 0 || args.Limit > 16384 {
+		return nil, liveToolError("validation", "pagination", "invalid log offset or byte limit")
+	}
+	buf, start, err := h.readLog(args.Limit, args.End)
+	if err != nil {
+		return nil, liveToolError("execution", "log", "robot log is unavailable")
+	}
+	if start > 0 {
+		source.NextCursor = start
+	}
+	return map[string]any{"data": string(buf), "start": start}, nil
+}
+
+type liveMCPSeriesArgs struct {
+	Source    string   `json:"source"`
+	TimeFrame string   `json:"timeframe,omitempty"`
+	Fields    []string `json:"fields,omitempty"`
+	SID       int32    `json:"sid"`
+	StartMS   int64    `json:"start_ms"`
+	EndMS     int64    `json:"end_ms"`
+	AfterMS   int64    `json:"after_ms,omitempty"`
+	Limit     int      `json:"limit,omitempty"`
+}
+
+func (h *apiHandlers) mcpQuerySeries(ctx context.Context, _ string, args liveMCPSeriesArgs, source *mcp.Source) (any, error) {
+	if args.SID <= 0 || strings.TrimSpace(args.Source) == "" || args.StartMS <= 0 || args.EndMS <= args.StartMS {
+		return nil, liveToolError("validation", "range", "provide a source, a positive sid and a positive start before end")
+	}
+	if args.AfterMS != 0 && (args.AfterMS < args.StartMS || args.AfterMS >= args.EndMS) || args.Limit < 0 || args.Limit > 998 {
+		return nil, liveToolError("validation", "pagination", "cursor outside the query window or limit outside 1 to 998")
+	}
+	for _, field := range args.Fields {
+		if strings.TrimSpace(field) == "" || strings.Contains(field, ",") {
+			return nil, liveToolError("validation", "fields", "use one nonempty name per field")
+		}
+	}
+	limit := args.Limit
+	if limit == 0 {
+		limit = 100
+	}
+	source.StartMS, source.EndMS = &args.StartMS, &args.EndMS
+	var deps *data.RuntimeDeps
+	if h.runtime() {
+		deps = h.deps.DataDeps()
+	}
+	result, err := base.QuerySeries(ctx, deps, base.SeriesArgs{
+		Source: args.Source, TimeFrame: args.TimeFrame, SID: args.SID, Fields: strings.Join(args.Fields, ","),
+		StartMS: max(args.StartMS, args.AfterMS), EndMS: args.EndMS, Limit: limit + 2,
+	})
+	if err != nil {
+		return nil, liveToolError("query", "source", "could not read the requested series")
+	}
+	rows := result.Data
+	for len(rows) > 0 && rows[0].TimeMS <= args.AfterMS {
+		rows = rows[1:]
+	}
+	if len(rows) > limit {
+		rows = rows[:limit]
+		source.NextCursor = rows[limit-1].TimeMS
+	}
+	if rows == nil {
+		rows = []*orm.DataSeries{}
+	}
+	result.Data = rows
+	return result, nil
+}
