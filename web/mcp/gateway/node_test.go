@@ -13,6 +13,24 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 )
 
+func TestGatewayNodePreservesPerformanceLimitError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"error":{"code":"invalid_argument","stage":"read_limit","reason":"private diagnostic"}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("TEST_NODE_SECRET", "node_secret_0123456789_abcdefghijklmn")
+	n, err := loadNode(nodeSettings{ID: "east", URL: srv.URL, TokenEnv: "TEST_NODE_SECRET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := n.read(t.Context(), tokenRecord{Subject: "reader"}, "paper", getPerformance, json.RawMessage("{}"))
+	var failure *mcp.ToolError
+	if !errors.As(err, &failure) || failure.Stage != "read_limit" || failure.Reason != PerformanceRowLimitError().Reason ||
+		failure.Retryable || result.Data != nil {
+		t.Fatalf("expected sanitized row limit error without data, got %+v, %+v", result, failure)
+	}
+}
+
 func TestGatewayNodeRevocationInvalidatesGrantAndPendingReads(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusOK} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

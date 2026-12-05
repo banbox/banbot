@@ -35,23 +35,35 @@ func liveAccountRead[T any](read func(string) (T, error)) func(context.Context, 
 	}
 }
 
+func liveContextRead[T any](read func(context.Context, string) (T, error)) func(context.Context, string, liveMCPEmpty, *mcp.Source) (any, error) {
+	return func(ctx context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+		return read(ctx, account)
+	}
+}
+
 func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 	location, _ := h.displayLocation("")
 	r := mcp.NewRegistry(core.Version, location.String())
-	registerLiveRead(r, "get_bot_info", "Read process and account entry status", liveAccountRead(h.readBotInfo))
-	registerLiveRead(r, "get_balance", "Read the selected account balance", liveAccountRead(h.readBalance))
+	registerLiveRead(r, "get_bot_info", "Read process and account entry status", liveContextRead(h.readBotInfo))
+	registerLiveRead(r, "get_balance", "Read the selected account balance", liveContextRead(h.readBalance))
 	registerLiveRead(r, "list_orders", "List bot orders by descending ID for the selected account", h.mcpListOrders)
 	registerLiveRead(r, "get_performance", "Read closed-order performance grouped by symbol or calendar period", h.mcpPerformance)
-	registerLiveRead(r, "list_strat_jobs", "List strategy tasks for the selected account", liveAccountRead(h.readStratJobs))
+	registerLiveRead(r, "list_strat_jobs", "List strategy tasks for the selected account", liveContextRead(h.readStratJobs))
 	registerLiveRead(r, "get_config", "Read the credential-free operational configuration for the selected account", liveAccountRead(h.mcpConfig))
 	registerLiveRead(r, "tail_log", "Read a bounded page of the robot's process log", h.mcpTailLog)
 	registerLiveRead(r, "get_exec_status", "Read execution status for the selected account",
-		func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-			return h.readExecutionStatus(account, market, false), nil
+		func(ctx context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+			if !h.gatewayRead {
+				return h.readExecutionStatus(account, market, false), nil
+			}
+			return h.readExecutionStatusWithContext(ctx, account, market, false, nil), nil
 		})
 	registerLiveRead(r, "get_risk_summary", "Read risk and exposure for the selected account",
-		func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-			return h.readRiskSummary(account), nil
+		func(ctx context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+			if !h.gatewayRead {
+				return h.readRiskSummary(account), nil
+			}
+			return h.readRiskSummaryWithContext(ctx, account), nil
 		})
 	registerLiveRead(r, "query_series", "Read a page of raw time-series values, including custom fields and nulls", h.mcpQuerySeries)
 	h.registerMCPDiagnostics(r)
@@ -75,7 +87,7 @@ type liveMCPOrderArgs struct {
 	Limit    int    `json:"limit,omitempty"`
 }
 
-func (h *apiHandlers) mcpListOrders(_ context.Context, account string, args liveMCPOrderArgs, source *mcp.Source) (any, error) {
+func (h *apiHandlers) mcpListOrders(ctx context.Context, account string, args liveMCPOrderArgs, source *mcp.Source) (any, error) {
 	status := args.Status
 	switch status {
 	case "", "all", "active":
@@ -94,7 +106,7 @@ func (h *apiHandlers) mcpListOrders(_ context.Context, account string, args live
 	if limit == 0 {
 		limit = 50
 	}
-	orders, err := h.readBotOrders(account, botOrderArgs{
+	orders, err := h.readBotOrders(ctx, account, botOrderArgs{
 		Status: status, Symbols: args.Symbol, Strategy: args.Strategy, AfterID: -args.BeforeID, Limit: limit + 1,
 	}, true)
 	if err != nil {
@@ -118,7 +130,7 @@ type liveMCPPerformanceArgs struct {
 	Timezone string   `json:"timezone,omitempty"`
 }
 
-func (h *apiHandlers) mcpPerformance(_ context.Context, account string, args liveMCPPerformanceArgs, source *mcp.Source) (any, error) {
+func (h *apiHandlers) mcpPerformance(ctx context.Context, account string, args liveMCPPerformanceArgs, source *mcp.Source) (any, error) {
 	if !slices.Contains([]string{"symbol", "month", "week", "day"}, args.GroupBy) {
 		return nil, liveToolError("validation", "group_by", "expected symbol, month, week, or day")
 	}
@@ -136,7 +148,7 @@ func (h *apiHandlers) mcpPerformance(_ context.Context, account string, args liv
 		source.TaskID = &task
 	}
 	source.Timezone, source.StartMS, source.EndMS = location.String(), &args.StartMS, &args.EndMS
-	return h.readPerformance(account, performanceArgs{
+	return h.readPerformance(ctx, account, performanceArgs{
 		GroupBy: args.GroupBy, Pairs: args.Pairs, Start: args.StartMS, Stop: args.EndMS,
 	}, location, true)
 }

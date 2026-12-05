@@ -164,6 +164,9 @@ func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe b
 	req.Header.Set(SubjectHeader, grant.subject)
 	req.Header.Set(AccountHeader, grant.account)
 	req.Header.Set("Content-Type", "application/json")
+	if deadline, ok := ctx.Deadline(); ok {
+		req.Header.Set(DeadlineHeader, deadline.UTC().Format(time.RFC3339Nano))
+	}
 	if probe {
 		req.Header.Set(AuthorizeOnlyHeader, "1")
 		req.Header.Set("Cache-Control", "no-cache, no-store")
@@ -257,10 +260,14 @@ func nodeToolFailure(failure *mcp.ToolError) *mcp.ToolError {
 	switch {
 	case failure.Code == mcp.CodeForbidden || failure.Stage == "authorization":
 		return toolError("authorization", "account", "node denied the read")
+	case failure.Code == mcp.CodeInvalidArgument && failure.Stage == "read_limit":
+		return PerformanceRowLimitError()
 	case failure.Code == mcp.CodeInvalidArgument || failure.Code == "" && failure.Stage == "validation":
 		return toolError("validation", "arguments", "node rejected read arguments")
 	case failure.Code == mcp.CodeRateLimited:
 		return nodeBusy()
+	case failure.Code == mcp.CodeUnavailable && failure.Stage == "timeout":
+		return retryableUnavailable("timeout", "node read exceeded its timeout")
 	case failure.Code == mcp.CodeUnavailable:
 		return retryableUnavailable("execution", "node could not complete the read")
 	default:

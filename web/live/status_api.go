@@ -257,6 +257,10 @@ func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarke
 func (h *apiHandlers) readExecutionStatusWithDiagnostics(account string, market *dashboardMarket, includeFactorTargets bool, diagnostics *hubDiagnostics) executionStatus {
 	ctx, cancel := h.dashboardContext()
 	defer cancel()
+	return h.readExecutionStatusWithContext(ctx, account, market, includeFactorTargets, diagnostics)
+}
+
+func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, account string, market *dashboardMarket, includeFactorTargets bool, diagnostics *hubDiagnostics) executionStatus {
 	now := h.nowMS()
 	result := executionStatus{Health: h.dashboardRuntimeHealth(now, market), Mode: "legacy", Environment: h.runEnv()}
 	result.StrategyJobs = h.readStrategyStatus(account, now)
@@ -389,6 +393,10 @@ func finiteNumber(value float64) *float64 {
 func (h *apiHandlers) readRiskSummary(account string) riskSummary {
 	ctx, cancel := h.dashboardContext()
 	defer cancel()
+	return h.readRiskSummaryWithContext(ctx, account)
+}
+
+func (h *apiHandlers) readRiskSummaryWithContext(ctx context.Context, account string) riskSummary {
 	now := h.nowMS()
 	ledger := h.readDashboardLedger(ctx, false)
 	until := h.noEnterUntil(account)

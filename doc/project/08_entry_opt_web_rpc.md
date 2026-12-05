@@ -608,7 +608,9 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 机器人通过 `api_server.mcp.gateway_read` 启用独立节点入口，配置 `token_env` 或 `token_file` 和 `grants` 主体到账户列表。只为显式绑定在单账户运行时的账户服务。节点独立校验专用凭据、原始主体、账户和工具白名单，账本绑定的账户也须一致。每节点同时最多处理四次读取。脱敏配置省略 `gateway_read`。普通仪表盘及嵌入式 MCP 继续使用原有 JWT 鉴权。
 
-`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用顶层 `source.next_cursor` 作为下一页的 `before_id`，游标为 `null` 表示已到末页。网关与节点分别校验绩效查询时间窗，最多 31 天。成功结果的 `data` 包含 `node`、`account`、节点开始读取的 UTC 时间 `data_at`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。旧节点的 `data_at` 为 `null`。
+`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围，未平订单按品种、周期和策略一次遍历计数。订单使用顶层 `source.next_cursor` 作为下一页的 `before_id`，游标为 `null` 表示已到末页。成功结果的 `data` 包含 `node`、`account`、节点开始读取的 UTC 时间 `data_at`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。旧节点的 `data_at` 为 `null`。
+
+节点读取使用网关发来的 UTC 截止时间，同时限制本地执行最多 3 秒，SQLite 订单读取沿用这一 context。未发送截止时间的网关使用节点本地上限。网关与节点分别校验绩效查询时间窗，最多 31 天。节点最多读取 5,000 条匹配订单和 10,000 条关联子订单，超额时返回 `read_limit`，可缩短查询时间或筛选交易对。范围内的查询使用全部匹配结果计算绩效。
 
 缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。命中时网关先校验客户端令牌，再向节点确认当前授权。节点拒绝授权时，立即清除该节点相同主体和账户的全部缓存，并丢弃该次授权失效前发起的在途结果。节点不可用时返回错误。通过确认的缓存结果保留原始 `data_at` 和 `updated_at`。旧节点收到确认请求后执行完整读取，网关返回最新结果并标记 `cached: false`。缓存确认计入网关节点并发配额。节点调整授权后需重新加载节点入口配置。
 

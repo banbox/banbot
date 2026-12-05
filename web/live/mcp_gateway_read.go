@@ -22,6 +22,8 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const gatewayReadTimeout = 3 * time.Second
+
 // RegisterGatewayReadAPI mounts the dedicated gateway transport for one robot.
 func RegisterGatewayReadAPI(router fiber.Router, deps biz.RuntimeDeps, cfg config.GatewayReadConfig) error {
 	return registerGatewayReadAPI(router, &deps, cfg, nil)
@@ -108,15 +110,38 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 			default:
 				return gatewayReadError(c, fiber.StatusTooManyRequests, "rate_limit", "node is busy")
 			}
-			ctx := context.WithValue(c.UserContext(), liveMCPIdentityKey{}, liveMCPIdentity{account: account, actor: subject, user: subject})
 			dataAt := time.Now().UTC()
-			result := registry.Call(ctx, mcp.Read, request.Name, request.Arguments)
+			deadline := dataAt.Add(gatewayReadTimeout)
+			if values := headers.PeekAll(gateway.DeadlineHeader); len(values) != 0 {
+				upstream, parseErr := time.Parse(time.RFC3339Nano, string(values[0]))
+				if len(values) != 1 || parseErr != nil {
+					return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid read deadline")
+				}
+				if upstream.Before(deadline) {
+					deadline = upstream
+				}
+			}
+			ctx, cancel := context.WithDeadline(c.UserContext(), deadline)
+			defer cancel()
+			ctx = context.WithValue(ctx, liveMCPIdentityKey{}, liveMCPIdentity{account: account, actor: subject, user: subject})
+			var result mcp.Result
+			if ctx.Err() == nil {
+				result = registry.Call(ctx, mcp.Read, request.Name, request.Arguments)
+			}
+			if ctx.Err() != nil {
+				result.Data = nil
+				result.Error = &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "timeout", Reason: "node read was interrupted", Retryable: true, RetryAfterMS: 1000}
+				return c.JSON(result)
+			}
 			if result.Error != nil {
 				failure := &mcp.ToolError{
 					Code: result.Error.Code, Stage: "execution", Reason: "operation failed",
 				}
 				if failure.Code == mcp.CodeInvalidArgument {
 					failure.Stage, failure.Field, failure.Reason = "validation", "arguments", "invalid arguments"
+				}
+				if request.Name == "get_performance" && failure.Code == mcp.CodeInvalidArgument && result.Error.Stage == "read_limit" {
+					failure = gateway.PerformanceRowLimitError()
 				}
 				result.Error = failure
 				return c.JSON(result)

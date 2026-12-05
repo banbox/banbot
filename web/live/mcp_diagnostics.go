@@ -60,11 +60,11 @@ func liveDiagnosticError(code, stage, field, reason string) *mcp.ToolError {
 	return &mcp.ToolError{Code: code, Stage: stage, Field: field, Reason: reason}
 }
 
-func (h *apiHandlers) mcpOrderDetail(_ context.Context, account string, args liveMCPOrderID, source *mcp.Source) (any, error) {
+func (h *apiHandlers) mcpOrderDetail(ctx context.Context, account string, args liveMCPOrderID, source *mcp.Source) (any, error) {
 	if args.OrderID <= 0 || args.OrderID >= int64(math.MaxInt) {
 		return nil, liveToolError("validation", "order_id", "invalid order ID")
 	}
-	order, err := h.readOrderDetail(account, int(args.OrderID))
+	order, err := h.readOrderDetail(ctx, account, int(args.OrderID))
 	switch {
 	case errors.Is(err, fiber.ErrNotFound):
 		return nil, liveDiagnosticError(mcp.CodeNotFound, "lookup", "order_id", "order not found")

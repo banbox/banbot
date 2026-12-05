@@ -1,6 +1,7 @@
 package ormo
 
 import (
+	"context"
 	"maps"
 
 	"github.com/banbox/banbot/btime"
@@ -19,7 +20,11 @@ var (
 )
 
 func Conn(path string, write bool) (*Queries, *orm.TrackedDB, *errs.Error) {
-	db, err := orm.DbLite(orm.DbTrades, path, write, 10000)
+	return connContext(context.Background(), path, write)
+}
+
+func connContext(ctx context.Context, path string, write bool) (*Queries, *orm.TrackedDB, *errs.Error) {
+	db, err := orm.DbLiteContext(ctx, orm.DbTrades, path, write, 10000)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -31,13 +36,21 @@ func (s *OrderState) BindTradesPath(path string) {
 }
 
 func (s *OrderState) Conn(write bool) (*Queries, *orm.TrackedDB, *errs.Error) {
+	return s.connContext(context.Background(), write)
+}
+
+func (s *OrderState) ReadConn(ctx context.Context) (*Queries, *orm.TrackedDB, *errs.Error) {
+	return s.connContext(ctx, false)
+}
+
+func (s *OrderState) connContext(ctx context.Context, write bool) (*Queries, *orm.TrackedDB, *errs.Error) {
 	if s == nil || s == legacyOrderState {
-		return Conn(orm.DbTrades, write)
+		return connContext(ctx, orm.DbTrades, write)
 	}
 	if s.tradesPath == "" {
 		return nil, nil, errs.NewMsg(core.ErrDbConnFail, "runtime trades database path is required")
 	}
-	return Conn(s.tradesPath, write)
+	return connContext(ctx, s.tradesPath, write)
 }
 
 func GetTaskID(account string) int64 {

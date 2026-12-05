@@ -377,6 +377,10 @@ func TestGatewayFixedTargetsAndPagination(t *testing.T) {
 	defer sink.Close()
 	var requests atomic.Int64
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deadline, err := time.Parse(time.RFC3339Nano, r.Header.Get(gateway.DeadlineHeader))
+		if err != nil || !deadline.After(time.Now()) || time.Until(deadline) > 3*time.Second {
+			t.Errorf("gateway deadline: %v (%v)", deadline, err)
+		}
 		if r.URL.Path != gateway.NodeReadPath || r.URL.RawQuery != "" || r.Method != http.MethodPost ||
 			r.Header.Get("Authorization") != "Bearer "+eastSecret || r.Header.Get(gateway.SubjectHeader) != "operator" || r.Header.Get(gateway.AccountHeader) != "paper" {
 			w.WriteHeader(http.StatusForbidden)

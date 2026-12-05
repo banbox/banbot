@@ -421,6 +421,10 @@ func (t *TrackedDB) IsClosed() bool {
 }
 
 func DbLite(src string, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error) {
+	return DbLiteContext(context.Background(), src, path, write, timeoutMs)
+}
+
+func DbLiteContext(ctx context.Context, src string, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error) {
 	dbPathLock.Lock()
 	if target, ok := dbPathMap[path]; ok {
 		path = target
@@ -439,10 +443,14 @@ func DbLite(src string, path string, write bool, timeoutMs int64) (*TrackedDB, *
 
 	// 从缓存获取或创建连接池
 	sqlitePoolsLock.Lock()
+	if err := ctx.Err(); err != nil {
+		sqlitePoolsLock.Unlock()
+		return nil, errs.New(core.ErrDbConnFail, err)
+	}
 	db, exists := sqlitePools[cacheKey]
 	if !exists {
 		var err *errs.Error
-		db, err = newDbLite(src, path, write, timeoutMs)
+		db, err = newDbLiteContext(ctx, src, path, write, timeoutMs)
 		if err != nil {
 			sqlitePoolsLock.Unlock()
 			return nil, err
@@ -476,6 +484,10 @@ func DbLite(src string, path string, write bool, timeoutMs int64) (*TrackedDB, *
 }
 
 func newDbLite(src, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Error) {
+	return newDbLiteContext(context.Background(), src, path, write, timeoutMs)
+}
+
+func newDbLiteContext(ctx context.Context, src, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Error) {
 	if timeoutMs <= 0 {
 		timeoutMs = 5000 // 默认5秒超时
 	}
@@ -528,7 +540,7 @@ func newDbLite(src, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Er
 		}
 		checkSql := "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?;"
 		var count int
-		err_ = db.QueryRow(checkSql, tbl).Scan(&count)
+		err_ = db.QueryRowContext(ctx, checkSql, tbl).Scan(&count)
 		if err_ != nil || count == 0 {
 			if write {
 				// 数据库不存在，创建表
@@ -537,8 +549,10 @@ func newDbLite(src, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Er
 					return nil, errs.New(core.ErrDbExecFail, err_)
 				}
 			} else if err_ != nil {
+				_ = db.Close()
 				return nil, errs.New(core.ErrDbExecFail, err_)
 			} else {
+				_ = db.Close()
 				return nil, errs.NewMsg(core.ErrDbExecFail, "db is empty: %v", path)
 			}
 		} else if write && src == DbPub {

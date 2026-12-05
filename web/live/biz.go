@@ -137,6 +137,16 @@ func (h *apiHandlers) orderConn(write bool) (*ormo.Queries, *orm.TrackedDB, *err
 	return ormo.Conn(orm.DbTrades, write)
 }
 
+func (h *apiHandlers) orderReadConn(ctx context.Context) (*ormo.Queries, *orm.TrackedDB, *errs.Error) {
+	if h.runtime() {
+		if h.deps.Orders == nil {
+			return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+		}
+		return h.deps.Orders.ReadConn(ctx)
+	}
+	return (*ormo.OrderState)(nil).ReadConn(ctx)
+}
+
 func (h *apiHandlers) exchange() banexg.BanExchange {
 	if h.runtime() {
 		return h.deps.Exchange
@@ -323,7 +333,7 @@ func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
 
 func (h *apiHandlers) getBalance(c *fiber.Ctx) error {
 	return wrapAccount(c, func(account string) error {
-		result, err := h.readBalance(account)
+		result, err := h.readBalance(c.UserContext(), account)
 		if err != nil {
 			return err
 		}
@@ -681,7 +691,7 @@ func (h *apiHandlers) getOrders(c *fiber.Ctx) error {
 	}
 	return wrapAccount(c, func(acc string) error {
 		if data.Source == "bot" {
-			orders, err := h.readBotOrders(acc, *data, false)
+			orders, err := h.readBotOrders(c.UserContext(), acc, *data, false)
 			if err != nil {
 				return err
 			}
@@ -968,7 +978,7 @@ func (h *apiHandlers) getConfig(c *fiber.Ctx) error {
 
 func (h *apiHandlers) getStratJobs(c *fiber.Ctx) error {
 	return wrapAccount(c, func(account string) error {
-		result, err := h.readStratJobs(account)
+		result, err := h.readStratJobs(c.UserContext(), account)
 		if err != nil {
 			return err
 		}
@@ -1068,7 +1078,7 @@ func (h *apiHandlers) getPerformance(c *fiber.Ctx) error {
 		data.Stop = data.StopSecs * 1000
 	}
 	return wrapAccount(c, func(account string) error {
-		result, err := h.readPerformance(account, *data, location, false)
+		result, err := h.readPerformance(c.UserContext(), account, *data, location, false)
 		if err != nil {
 			return err
 		}
@@ -1295,7 +1305,7 @@ func (h *apiHandlers) getLog(c *fiber.Ctx) error {
 
 func (h *apiHandlers) getBotInfo(c *fiber.Ctx) error {
 	return wrapAccount(c, func(account string) error {
-		result, err := h.readBotInfo(account)
+		result, err := h.readBotInfo(c.UserContext(), account)
 		if err != nil {
 			return err
 		}

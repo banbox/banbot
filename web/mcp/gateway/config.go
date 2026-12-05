@@ -20,6 +20,7 @@ const (
 	SubjectHeader       = "X-Gateway-Subject"
 	AccountHeader       = "X-Account"
 	AuthorizeOnlyHeader = "X-Gateway-Authorize-Only"
+	DeadlineHeader      = "X-Gateway-Deadline"
 )
 
 type ReadRequest struct {

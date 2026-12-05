@@ -2,6 +2,7 @@ package ormo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -1547,8 +1548,8 @@ func (i *ExOrder) Clone() *ExOrder {
 	}
 }
 
-func (q *Queries) getIOrders(sql string, args []interface{}) ([]*IOrder, *errs.Error) {
-	rows, err_ := q.db.QueryContext(context.Background(), sql, args...)
+func (q *Queries) getIOrders(ctx context.Context, sql string, args []interface{}) ([]*IOrder, *errs.Error) {
+	rows, err_ := q.db.QueryContext(ctx, sql, args...)
 	if err_ != nil {
 		return nil, errs.New(core.ErrDbReadFail, err_)
 	}
@@ -1584,11 +1585,17 @@ func (q *Queries) getIOrders(sql string, args []interface{}) ([]*IOrder, *errs.E
 		}
 		res = append(res, &iod)
 	}
+	if err_ = rows.Err(); err_ != nil {
+		return nil, errs.New(core.ErrDbReadFail, err_)
+	}
+	if err_ = ctx.Err(); err_ != nil {
+		return nil, errs.New(core.ErrDbReadFail, err_)
+	}
 	return res, nil
 }
 
-func (q *Queries) getExOrders(sql string, args []interface{}) ([]*ExOrder, *errs.Error) {
-	rows, err_ := q.db.QueryContext(context.Background(), sql, args...)
+func (q *Queries) getExOrders(ctx context.Context, sql string, args []interface{}) ([]*ExOrder, *errs.Error) {
+	rows, err_ := q.db.QueryContext(ctx, sql, args...)
 	if err_ != nil {
 		return nil, errs.New(core.ErrDbReadFail, err_)
 	}
@@ -1621,6 +1628,12 @@ func (q *Queries) getExOrders(sql string, args []interface{}) ([]*ExOrder, *errs
 		}
 		res = append(res, &iod)
 	}
+	if err_ = rows.Err(); err_ != nil {
+		return nil, errs.New(core.ErrDbReadFail, err_)
+	}
+	if err_ = ctx.Err(); err_ != nil {
+		return nil, errs.New(core.ErrDbReadFail, err_)
+	}
 	return res, nil
 }
 
@@ -1651,12 +1664,19 @@ type GetOrdersArgs struct {
 	CloseBefore int64 // End timestamp 结束时间戳
 	Limit       int
 	AfterID     int // position means after; negative means before
+	MaxRows     int // Fail above this many matching parent rows or twice as many exchange rows.
 
 	Status  int // 0 represents all, 1 represents open interest, 2 represents historical orders 0表示所有，1表示未平仓，2表示历史订单
 	OrderBy string
 }
 
 func (q *Queries) GetOrders(args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
+	return q.GetOrdersContext(context.Background(), args)
+}
+
+var ErrOrderReadLimit = errors.New("order history exceeds the row limit")
+
+func (q *Queries) GetOrdersContext(ctx context.Context, args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
 	if args.TaskID < 0 {
 		return nil, nil
 	}
@@ -1733,13 +1753,20 @@ func (q *Queries) GetOrders(args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
 		args.OrderBy = "id desc"
 	}
 	b.WriteString("order by " + args.OrderBy)
-	if args.Limit > 0 {
-		b.WriteString(fmt.Sprintf(" limit $%v ", len(sqlParams)+1))
-		sqlParams = append(sqlParams, args.Limit)
+	limit := args.Limit
+	if args.MaxRows > 0 && (limit <= 0 || limit > args.MaxRows) {
+		limit = args.MaxRows + 1
 	}
-	iorders, err := q.getIOrders(b.String(), sqlParams)
+	if limit > 0 {
+		b.WriteString(fmt.Sprintf(" limit $%v ", len(sqlParams)+1))
+		sqlParams = append(sqlParams, limit)
+	}
+	iorders, err := q.getIOrders(ctx, b.String(), sqlParams)
 	if err != nil || len(iorders) == 0 {
 		return nil, err
+	}
+	if args.MaxRows > 0 && len(iorders) > args.MaxRows {
+		return nil, errs.New(core.ErrDbReadFail, ErrOrderReadLimit)
 	}
 	var itemMap = make(map[int64]*InOutOrder)
 	b = strings.Builder{}
@@ -1755,6 +1782,9 @@ func (q *Queries) GetOrders(args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
 	isFirst := true
 	res := make([]*InOutOrder, 0, len(iorders))
 	for _, od := range iorders {
+		if err := ctx.Err(); err != nil {
+			return nil, errs.New(core.ErrDbReadFail, err)
+		}
 		iod := &InOutOrder{
 			IOrder: od,
 		}
@@ -1769,9 +1799,16 @@ func (q *Queries) GetOrders(args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
 		isFirst = false
 	}
 	b.WriteString(")")
-	exOrders, err := q.getExOrders(b.String(), sqlParams)
+	if args.MaxRows > 0 {
+		b.WriteString(fmt.Sprintf(" limit $%v", len(sqlParams)+1))
+		sqlParams = append(sqlParams, 2*args.MaxRows+1)
+	}
+	exOrders, err := q.getExOrders(ctx, b.String(), sqlParams)
 	if err != nil {
 		return nil, err
+	}
+	if args.MaxRows > 0 && len(exOrders) > 2*args.MaxRows {
+		return nil, errs.New(core.ErrDbReadFail, ErrOrderReadLimit)
 	}
 	for _, od := range exOrders {
 		iod, ok := itemMap[od.InoutID]

@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/web/mcp/gateway"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
@@ -52,8 +53,8 @@ type botOrder struct {
 	CurPrice float64 `json:"curPrice"`
 }
 
-func (h *apiHandlers) readOrderDetail(account string, id int) (*botOrder, error) {
-	orders, err := h.readBotOrders(account, botOrderArgs{AfterID: -(id + 1), Limit: 1}, true)
+func (h *apiHandlers) readOrderDetail(ctx context.Context, account string, id int) (*botOrder, error) {
+	orders, err := h.readBotOrders(ctx, account, botOrderArgs{AfterID: -(id + 1), Limit: 1}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +102,7 @@ func (h *apiHandlers) readFactorDetails(ctx context.Context, account string) (fa
 	return state, nil
 }
 
-func (h *apiHandlers) readBotOrders(acc string, data botOrderArgs, scoped bool) ([]*botOrder, error) {
+func (h *apiHandlers) readBotOrders(ctx context.Context, acc string, data botOrderArgs, scoped bool) ([]*botOrder, error) {
 	taskID := h.taskID(acc)
 	var symbols []string
 	if data.Symbols != "" {
@@ -136,13 +137,13 @@ func (h *apiHandlers) readBotOrders(acc string, data botOrderArgs, scoped bool) 
 	// A nonpositive task ID does not identify this account's history.
 	var orders []*ormo.InOutOrder
 	if !scoped || taskID > 0 {
-		sess, conn, openErr := h.orderConn(false)
+		sess, conn, openErr := h.orderReadConn(ctx)
 		if openErr != nil {
 			return nil, openErr
 		}
 		defer conn.Close()
 		var err *errs.Error
-		orders, err = sess.GetOrders(query)
+		orders, err = sess.GetOrdersContext(ctx, query)
 		if err != nil {
 			return nil, err
 		}
@@ -154,6 +155,10 @@ func (h *apiHandlers) readBotOrders(acc string, data botOrderArgs, scoped bool) 
 		if open, lock := h.openOrders(acc); open != nil {
 			lock.Lock()
 			for _, od := range open {
+				if err := ctx.Err(); err != nil {
+					lock.Unlock()
+					return nil, err
+				}
 				if od == nil || od.Status >= ormo.InOutStatusFullExit ||
 					data.Strategy != "" && od.Strategy != data.Strategy ||
 					data.TimeFrame != "" && od.Timeframe != data.TimeFrame ||
@@ -177,6 +182,9 @@ func (h *apiHandlers) readBotOrders(acc string, data botOrderArgs, scoped bool) 
 		maxStatus = ormo.InOutStatusInit
 	}
 	for _, od := range orders {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if od.Status < minStatus || od.Status > maxStatus {
 			continue
 		}
@@ -241,10 +249,8 @@ func executionBalanceData(currency string, metrics strat.AccountMetrics) (map[st
 	}, nil
 }
 
-func (h *apiHandlers) readBalance(account string) (map[string]any, error) {
+func (h *apiHandlers) readBalance(ctx context.Context, account string) (map[string]any, error) {
 	if h.gatewayRead {
-		ctx, cancel := h.dashboardContext()
-		defer cancel()
 		ledger := h.readDashboardLedger(ctx, true)
 		if ledger.Mode != "" {
 			return executionBalanceData(ledger.Currency, h.gatewayExecutionMetrics(ledger.Snapshot))
@@ -292,7 +298,7 @@ func (h *apiHandlers) readConfig() ([]byte, error) {
 	return data, nil
 }
 
-func (h *apiHandlers) readStratJobs(acc string) (map[string]any, error) {
+func (h *apiHandlers) readStratJobs(ctx context.Context, acc string) (map[string]any, error) {
 	type JobItem struct {
 		Pair      string  `json:"pair"`
 		Strategy  string  `json:"strategy"`
@@ -303,47 +309,56 @@ func (h *apiHandlers) readStratJobs(acc string) (map[string]any, error) {
 	}
 	jobs := h.jobs(acc)
 	versions := h.strategyVersions()
-	if h.gatewayRead {
-		accountVersions := make(map[string]int)
-		for _, members := range jobs {
-			for name := range members {
-				if version, ok := versions[name]; ok {
-					accountVersions[name] = version
-				}
-			}
-		}
-		versions = accountVersions
-	}
+	accountVersions := make(map[string]int)
 	items := make([]*JobItem, 0, len(jobs))
 	openOds, lock := h.openOrders(acc)
 	if lock == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
+	type orderKey struct{ symbol, timeframe, strategy string }
+	counts := make(map[orderKey]int)
 	lock.Lock()
-	defer lock.Unlock()
-	for pairTF, jobMap := range jobs {
-		arr := strings.Split(pairTF, "_")
-		if len(arr) < 2 {
-			continue
+	for _, od := range openOds {
+		if err := ctx.Err(); err != nil {
+			lock.Unlock()
+			return nil, err
 		}
-		price := h.price(arr[0])
+		if od != nil {
+			counts[orderKey{od.Symbol, od.Timeframe, od.Strategy}]++
+		}
+	}
+	lock.Unlock()
+	for pairTF, jobMap := range jobs {
+		arr := strings.SplitN(pairTF, "_", 3)
+		var price float64
+		if len(arr) >= 2 {
+			price = h.price(arr[0])
+		}
 		for stgName, job := range jobMap {
-			var odNum = 0
-			for _, od := range openOds {
-				if od.Symbol == arr[0] && od.Timeframe == arr[1] && od.Strategy == stgName {
-					odNum += 1
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if h.gatewayRead {
+				if version, ok := versions[stgName]; ok {
+					accountVersions[stgName] = version
 				}
+			}
+			if len(arr) < 2 {
+				continue
 			}
 			item := &JobItem{
 				Pair:      arr[0],
 				TF:        arr[1],
 				Strategy:  stgName,
 				Price:     price,
-				OdNum:     odNum,
+				OdNum:     counts[orderKey{arr[0], arr[1], stgName}],
 				LastBarMS: job.LastBarEndMS(),
 			}
 			items = append(items, item)
 		}
+	}
+	if h.gatewayRead {
+		versions = accountVersions
 	}
 	return map[string]any{
 		"jobs":   items,
@@ -351,24 +366,31 @@ func (h *apiHandlers) readStratJobs(acc string) (map[string]any, error) {
 	}, nil
 }
 
-func (h *apiHandlers) readPerformance(acc string, data performanceArgs, location *time.Location, requireTask bool) (map[string]any, error) {
+func (h *apiHandlers) readPerformance(ctx context.Context, acc string, data performanceArgs, location *time.Location, requireTask bool) (map[string]any, error) {
 	taskID := h.taskID(acc)
 	if requireTask && taskID <= 0 {
 		return map[string]any{"items": []*GroupItem{}, "enters": []*GroupItem{}, "exits": []*GroupItem{}}, nil
 	}
-	sess, conn, err := h.orderConn(false)
+	sess, conn, err := h.orderReadConn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+	query := ormo.GetOrdersArgs{
 		TaskID:      taskID,
 		Pairs:       data.Pairs,
 		Status:      2,
 		CloseAfter:  data.Start,
 		CloseBefore: data.Stop,
-	})
+	}
+	if h.gatewayRead {
+		query.MaxRows = gateway.MaxPerformanceRows
+	}
+	orders, err := sess.GetOrdersContext(ctx, query)
 	if err != nil {
+		if errors.Is(err, ormo.ErrOrderReadLimit) {
+			return nil, gateway.PerformanceRowLimitError()
+		}
 		return nil, err
 	}
 	var odKey func(od *ormo.InOutOrder) string
@@ -421,12 +443,12 @@ func (h *apiHandlers) readLog(limit, end int64) ([]byte, int64, error) {
 	return utils.ReadFileTail(logFile, limit, end)
 }
 
-func (h *apiHandlers) readBotInfo(account string) (map[string]any, error) {
-	percent, err := cpu.Percent(time.Second, false)
+func (h *apiHandlers) readBotInfo(ctx context.Context, account string) (map[string]any, error) {
+	percent, err := cpu.PercentWithContext(ctx, time.Second, false)
 	if err != nil {
 		return nil, err
 	}
-	v, err := mem.VirtualMemory()
+	v, err := mem.VirtualMemoryWithContext(ctx)
 	if err != nil {
 		return nil, err
 	}

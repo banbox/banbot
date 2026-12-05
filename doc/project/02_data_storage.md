@@ -241,6 +241,7 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 - QuestDB（PGWire 8812，使用 `LATEST BY`、`WAL DEDUP UPSERT KEYS`、`wal_tables()`、`tables()`）。
 - TimescaleDB / PostgreSQL（pgxpool、COPY、ON CONFLICT、timescaledb_information、`add/remove_compression_policy`；无扩展时压缩逻辑为 no-op）。
 - SQLite：banpub.db 与 trades，单写连接（base.go:423）。
+- 网关订单历史使用 `OrderState.ReadConn` 与 `GetOrdersContext`，将调用方的取消与截止时间传给 SQLite 连接初始化、订单和子订单查询。中断返回错误，绩效路径超过行数上限时也返回错误。
 - banexg：`WatchTrades` / `WatchOHLCVs` / `WatchOrderBooks` / `WatchMarkPrices` / `FetchOHLCV` / `CheckSymbols` / `GetMarket` / `HasApi`；`exg.BuildArchiveURL*`；`exg.GetAlignOffForExchange`。
 - 其他：zap、`sasha-s/go-deadlock`（data/common.go:16）、HTTP 归档下载、`utils.ServerIO` socket。
 

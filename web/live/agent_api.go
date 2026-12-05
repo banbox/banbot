@@ -65,13 +65,10 @@ func (h *apiHandlers) getAgentOrder(c *fiber.Ctx) error {
 		if err != nil || id <= 0 || id == math.MaxInt {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid order ID")
 		}
-		orders, err := h.readBotOrders(account, botOrderArgs{AfterID: -(id + 1), Limit: 1}, true)
+		order, err := h.readOrderDetail(c.UserContext(), account, id)
 		if err != nil {
 			return err
 		}
-		if len(orders) != 1 || orders[0].ID != int64(id) {
-			return fiber.ErrNotFound
-		}
-		return c.JSON(fiber.Map{"data": orders[0]})
+		return c.JSON(fiber.Map{"data": order})
 	})
 }

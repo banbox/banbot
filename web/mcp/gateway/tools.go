@@ -22,6 +22,12 @@ const getPerformance = "get_performance"
 
 // MaxPerformanceWindow also bounds reads at each robot's gateway endpoint.
 const MaxPerformanceWindow = 31 * 24 * time.Hour
+const MaxPerformanceRows = 5000
+
+func PerformanceRowLimitError() *mcp.ToolError {
+	return &mcp.ToolError{Code: mcp.CodeInvalidArgument, Stage: "read_limit", Field: "range",
+		Reason: "performance history exceeds the row limit; narrow the time window or filter by pair"}
+}
 
 func IsAccountRead(name string) bool {
 	return name == listOrders || name == getPerformance || slices.ContainsFunc(snapshotTools, func(tool struct{ name, description string }) bool {

@@ -3,9 +3,11 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
@@ -41,6 +44,30 @@ func gatewayTestRequest(path, token, subject, account, body string) *http.Reques
 	req.Header.Set(gateway.SubjectHeader, subject)
 	req.Header.Set(gateway.AccountHeader, account)
 	return req
+}
+
+func TestGatewayReadUsesUpstreamDeadline(t *testing.T) {
+	app, h := liveMCPTestApp(t, config.LiveMCPConfig{})
+	h.deps.DefaultAccount = "acc"
+	if err := RegisterGatewayReadAPI(app, *h.deps, gatewayTestConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	// get_bot_info samples CPU over a full second without a deadline.
+	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc",
+		`{"name":"get_bot_info","arguments":{}}`)
+	req.Header.Set(gateway.DeadlineHeader, time.Now().Add(100*time.Millisecond).UTC().Format(time.RFC3339Nano))
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var result mcp.Result
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || result.Error == nil || result.Error.Stage != "timeout" || result.Data != nil {
+		t.Fatalf("status=%d result=%+v", resp.StatusCode, result)
+	}
 }
 
 func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
@@ -133,7 +160,15 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	deps.Strategies.SetVersion("account-strategy", 1)
 	deps.Strategies.SetVersion("other-account-strategy", 2)
 	deps.Strategies.SetJobMap("acc", "BTC_1m", map[string]*strat.StratJob{"account-strategy": {}})
+	deps.Strategies.SetJobMap("acc", "BTC_5m", map[string]*strat.StratJob{"account-strategy": {}})
 	deps.Strategies.SetJobMap("other", "ETH_1m", map[string]*strat.StratJob{"other-account-strategy": {}})
+	open, lock := deps.Orders.GetOpenODs("acc")
+	lock.Lock()
+	for i, tf := range []string{"1m", "1m", "5m", "15m"} {
+		open[int64(i)] = &ormo.InOutOrder{IOrder: &ormo.IOrder{Symbol: "BTC", Timeframe: tf, Strategy: "account-strategy"}}
+	}
+	open[4] = &ormo.InOutOrder{IOrder: &ormo.IOrder{Symbol: "BTC", Timeframe: "1m", Strategy: "other-account-strategy"}}
+	lock.Unlock()
 	app := fiber.New()
 	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
@@ -149,6 +184,140 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 		if err != nil || resp.StatusCode != 200 || !strings.Contains(string(body), want) || strings.Contains(string(body), "other-account-strategy") {
 			t.Fatalf("%s returned %d %s (%v)", tool, resp.StatusCode, body, err)
 		}
+		if tool == "list_strat_jobs" {
+			var result struct {
+				Data struct {
+					Jobs []struct {
+						TF    string `json:"tf"`
+						OdNum int    `json:"odNum"`
+					} `json:"jobs"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(body, &result); err != nil || len(result.Data.Jobs) != 2 {
+				t.Fatalf("unexpected jobs: %s (%v)", body, err)
+			}
+			for _, job := range result.Data.Jobs {
+				if job.OdNum != map[string]int{"1m": 2, "5m": 1}[job.TF] || job.OdNum == 0 {
+					t.Fatalf("unexpected job count: %+v", job)
+				}
+			}
+		}
+	}
+}
+
+func TestGatewayPerformanceRowLimit(t *testing.T) {
+	deps := testHandlerDeps(t)
+	deps.DefaultAccount = "acc"
+	deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
+	deps.Orders.SetTask("acc", &ormo.BotTask{ID: 1})
+	_, db, err := deps.Orders.Conn(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	addOrders := func(taskID, count int, symbol string) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), `
+			WITH RECURSIVE orders(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM orders WHERE n < ?)
+			INSERT INTO iorder (task_id,symbol,sid,timeframe,short,status,enter_tag,stop,init_price,quote_cost,exit_tag,leverage,enter_at,exit_at,strategy,stg_ver,max_pft_rate,max_draw_down,profit_rate,profit,info)
+			SELECT ?,?,1,'1m',0,?,'signal',0,100,100,'target',1,1000,2000,'demo',1,0,0,0.1,10,'' FROM orders`,
+			count, taskID, symbol, ormo.InOutStatusFullExit); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(t.Context(), `
+			INSERT INTO exorder (task_id,inout_id,symbol,enter,order_type,order_id,side,create_at,price,average,amount,filled,status,fee,fee_quote,fee_type,update_at)
+			SELECT task_id,id,symbol,is_entry,'market','',CASE WHEN is_entry THEN 'buy' ELSE 'sell' END,
+				CASE WHEN is_entry THEN enter_at ELSE exit_at END,100,100,1,1,0,0,0,'',0
+			FROM iorder CROSS JOIN (SELECT 1 AS is_entry UNION ALL SELECT 0)
+			WHERE task_id=? AND symbol=?`, taskID, symbol); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addOrders(1, gateway.MaxPerformanceRows, "BTC")
+	addOrders(2, 1, "BTC")
+	app := fiber.New()
+	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	type performanceResult struct {
+		Data  *struct{ Items, Enters, Exits []GroupItem }
+		Error *mcp.ToolError
+	}
+	read := func(pairs string) performanceResult {
+		t.Helper()
+		body := fmt.Sprintf(`{"name":"get_performance","arguments":{"group_by":"symbol","start_ms":1000,"end_ms":3000,"pairs":%s}}`, pairs)
+		req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", body)
+		resp, err := app.Test(req, 5000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var result performanceResult
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("status %d result %+v, decode error %v", resp.StatusCode, result, err)
+		}
+		return result
+	}
+	assertComplete := func(result performanceResult) {
+		t.Helper()
+		if result.Error != nil || result.Data == nil {
+			t.Fatalf("expected complete performance: %+v", result.Error)
+		}
+		for _, groups := range [][]GroupItem{result.Data.Items, result.Data.Enters, result.Data.Exits} {
+			if len(groups) != 1 || groups[0].CloseNum != gateway.MaxPerformanceRows || groups[0].WinNum != gateway.MaxPerformanceRows ||
+				groups[0].ProfitSum != gateway.MaxPerformanceRows*10 || groups[0].TotalCost != gateway.MaxPerformanceRows*100 {
+				t.Fatalf("unexpected performance groups: %+v", groups)
+			}
+		}
+	}
+	assertComplete(read("[]"))
+	addOrders(1, 1, "ETH")
+	assertOverLimit := func(result performanceResult) {
+		t.Helper()
+		if result.Data != nil || result.Error == nil || result.Error.Stage != "read_limit" ||
+			result.Error.Code != mcp.CodeInvalidArgument || result.Error.Retryable || !strings.Contains(result.Error.Reason, "narrow") {
+			t.Fatalf("expected a row limit error without data: %+v", result)
+		}
+	}
+	assertOverLimit(read("[]"))
+	assertComplete(read(`["BTC"]`))
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO exorder (task_id,inout_id,symbol,enter,order_type,order_id,side,create_at,price,average,amount,filled,status,fee,fee_quote,fee_type,update_at)
+		SELECT task_id,inout_id,symbol,enter,order_type,order_id,side,create_at,price,average,amount,filled,status,fee,fee_quote,fee_type,update_at
+		FROM exorder WHERE task_id=1 AND symbol='BTC' LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	assertOverLimit(read(`["BTC"]`))
+}
+
+func TestGatewayReadAPICanceledRequestReturnsNoData(t *testing.T) {
+	deps := testHandlerDeps(t)
+	deps.DefaultAccount = "acc"
+	app := fiber.New()
+	app.Use(func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithCancel(c.UserContext())
+		cancel()
+		c.SetUserContext(ctx)
+		return c.Next()
+	})
+	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_bot_info","arguments":{}}`)
+	resp, err := app.Test(req, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var result mcp.Result
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || result.Data != nil || result.Error == nil ||
+		result.Error.Stage != "timeout" || !result.Error.Retryable {
+		t.Fatalf("expected interruption without data, got status %d result %+v", resp.StatusCode, result)
 	}
 }
 
