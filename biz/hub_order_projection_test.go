@@ -56,6 +56,8 @@ func TestHubProjectionExactCumulativeNotionalExcludesAccountPostings(t *testing.
 }
 func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) {
 	m := hubProjectionTestManager(t)
+	dashboard, stopDashboard := SubscribeDashboardChanges(m.deps.Core, m.deps.DefaultAccount, true, true)
+	defer stopDashboard()
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1})
 	entry := execution.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "1m", Payload: payload}
 	exit := entry
@@ -128,6 +130,22 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 	}
 	if len(callbacks) != 2 {
 		t.Fatal("lost ACK duplicated fill callbacks", len(callbacks))
+	}
+	for _, want := range []DashboardChange{
+		{OrderID: 1, Kind: strat.OdChgEnter}, {Balance: true}, {OrderID: 1, Kind: strat.OdChgEnterFill},
+		{OrderID: 1, Kind: strat.OdChgExit}, {Balance: true}, {OrderID: 1, Kind: strat.OdChgExitFill},
+	} {
+		select {
+		case got := <-dashboard:
+			if got != want {
+				t.Fatalf("dashboard change = %+v, want %+v", got, want)
+			}
+		default:
+			t.Fatalf("missing dashboard change %+v", want)
+		}
+	}
+	if len(dashboard) != 0 {
+		t.Fatal("lost ACK duplicated dashboard changes")
 	}
 	if callbacks[0].Exit != nil || callbacks[0].Enter.Average != 100 || callbacks[0].Enter.Filled != 1 || callbacks[0].Profit != 0 {
 		t.Fatal("entry callback saw later exit snapshot", callbacks[0])

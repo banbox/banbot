@@ -25,6 +25,7 @@ import (
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func regApiPub(api fiber.Router) {
@@ -50,7 +51,10 @@ func (h *apiHandlers) apiUsers() []*config.UserConfig {
 		if account == nil || account.NoTrade || account.APIServer == nil {
 			continue
 		}
-		users = append(users, &config.UserConfig{Username: name, Password: account.APIServer.Pwd, AccRoles: map[string]string{name: account.APIServer.Role}})
+		users = append(users, &config.UserConfig{
+			Username: name, Password: account.APIServer.Pwd, PasswordHash: account.APIServer.PasswordHash,
+			AccRoles: map[string]string{name: account.APIServer.Role},
+		})
 	}
 	return append(users, cfg.APIServer.Users...)
 }
@@ -74,7 +78,7 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 	clientIP := c.IP()
 	var user *config.UserConfig
 	for _, u := range users {
-		if u.Password != "" && secureEqual(u.Password, token) {
+		if u != nil && verifyAPIPassword(u, token) {
 			if len(u.AllowIPs) == 0 || utils.ArrContains(u.AllowIPs, clientIP) {
 				user = u
 			} else {
@@ -192,6 +196,16 @@ func secureEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
 }
 
+func verifyAPIPassword(user *config.UserConfig, supplied string) bool {
+	if supplied == "" {
+		return false
+	}
+	if user.PasswordHash != "" {
+		return len(supplied) <= 72 && bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(supplied)) == nil
+	}
+	return user.Password != "" && secureEqual(user.Password, supplied)
+}
+
 func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 	type LoginRequest struct {
 		Username string `json:"username" validate:"required"`
@@ -205,7 +219,7 @@ func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 	clientIP := c.IP()
 	users := h.apiUsers()
 	for _, u := range users {
-		if !secureEqual(u.Username, req.Username) || !secureEqual(u.Password, req.Password) {
+		if u == nil || !secureEqual(u.Username, req.Username) || !verifyAPIPassword(u, req.Password) {
 			continue
 		}
 		if len(u.AllowIPs) > 0 && !utils.ArrContains(u.AllowIPs, clientIP) {
@@ -310,6 +324,8 @@ type AuthClaims struct {
 	jwt.RegisteredClaims
 }
 
+type tokenExpiryKey struct{}
+
 func CreateAuthToken(user string, secret string, expHours float64) (string, error) {
 	now := bntp.Now()
 	claims := AuthClaims{
@@ -357,16 +373,20 @@ func (h *apiHandlers) authMiddleware(secret string) fiber.Handler {
 				return fiber.NewError(fiber.StatusUnauthorized, "invalid token user")
 			}
 			c.Locals("user", user)
+			if expires, _ := claims.GetExpirationTime(); expires != nil {
+				c.Locals(tokenExpiryKey{}, expires.Time)
+			}
 			clientIP := c.IP()
 			users := h.apiUsers()
 			matched := false
 			for _, u := range users {
-				if u.Username == user {
+				if u != nil && u.Username == user {
 					matched = true
 					if len(u.AllowIPs) > 0 && !utils.ArrContains(u.AllowIPs, clientIP) {
 						return fiber.NewError(fiber.StatusUnauthorized, "unauthorized from ip: "+clientIP)
 					}
 					c.Locals("accounts", u.AccRoles)
+					c.Locals("mcp_level", u.MCPLevel)
 					break
 				}
 			}

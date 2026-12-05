@@ -4,7 +4,9 @@
   import * as m from '$lib/paraglide/messages.js';
   import { getAccApi, postAccApi } from '$lib/netio';
   import { alerts } from '$lib/stores/alerts';
-  import { acc, loadAccounts } from '$lib/dash/store';
+  import { acc } from '$lib/dash/store';
+  import { localizeHref } from '$lib/paraglide/runtime';
+  import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
   import { fmtDateStr, fmtDateStrTZ, getUTCStamp } from '$lib/dateutil';
   import Icon from '$lib/Icon.svelte';
 
@@ -96,6 +98,7 @@
   });
 
   let delayHours = $state(3);
+  let balanceState = $state<'loading' | 'ready' | 'unavailable'>('loading');
   let entryStatus = $derived(data.allowTradeAt <= getUTCStamp()
     ? m.allow_entry()
     : m.no_entry_until({date: fmtDateStr(data.allowTradeAt, 'MM-DD HH:mm', $displayTimezone)}));
@@ -117,37 +120,72 @@
     if(rsp.code === 200) {
       data.balanceTotal = rsp.total ?? 0;
       data.balanceItems = rsp.items ?? [];
+      balanceState = 'ready';
     }else{
       alerts.error(rsp.msg ?? '');
     }
   }
 
-  onMount(async () => {
-    await loadAccounts(false)
+  let execution = $state<ExecutionStatus | null>(null);
+  const checks = [
+    {key: 'process', label: m.live_process},
+    {key: 'market', label: m.live_market_freshness},
+    {key: 'connection', label: m.live_execution_connection},
+    {key: 'reconciliation', label: m.live_reconciliation}
+  ] as const;
+  const states = {
+    normal: {label: m.live_normal, color: 'text-success'},
+    stalled: {label: m.live_stalled, color: 'text-warning'},
+    error: {label: m.live_error, color: 'text-error'},
+    unknown: {label: m.live_unknown, color: 'text-base-content/60'}
+  };
 
-    // 系统信息：CPU内存，上次处理时间
-    let rsp = await getAccApi('/bot_info');
-    if(rsp.code === 200) {
-      Object.assign(data, rsp);
+  onMount(() => watchDashboard(['execution', 'orders', 'balance'], async (changed, isCurrent) => {
+    if (!isCurrent()) return;
+    const requests: Promise<void>[] = [];
+    if (changed.has('execution')) {
+      requests.push(getExecutionStatus().then(status => {
+        if (isCurrent()) execution = status;
+      }));
     }
-    
-    // 整体详细概况
-    rsp = await getAccApi('/statistics');
-    if(rsp.code === 200) {
-      Object.assign(data, rsp);
+    if (changed.has('orders') || changed.has('balance')) {
+      requests.push(getAccApi('/statistics').then(response => {
+        if (isCurrent() && response.code === 200) Object.assign(data, response);
+      }));
     }
-    
-    // 显示余额情况
-    rsp = await getAccApi('/balance');
-    if(rsp.code === 200) {
-      data.balanceTotal = rsp.total ?? 0;
-      data.balanceItems = rsp.items ?? [];
+    if (changed.has('balance')) {
+      requests.push(
+        getAccApi('/bot_info').then(response => {
+          if (isCurrent() && response.code === 200) Object.assign(data, response);
+        }),
+        getAccApi('/balance').then(response => {
+          if (!isCurrent()) return;
+          balanceState = response.code === 200 ? 'ready' : 'unavailable';
+          if (response.code === 200) {
+            data.balanceTotal = response.total ?? 0;
+            data.balanceItems = response.items ?? [];
+          }
+        })
+      );
     }
-
-  });
+    await Promise.all(requests);
+  }, ['orders']));
 </script>
 
 <div class="space-y-6 p-4">
+  <div class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-base-200 bg-base-200 lg:grid-cols-4">
+    {#each checks as check (check.key)}
+      {@const signal = execution?.health[check.key]}
+      {@const state = states[signal?.state ?? 'unknown']}
+      <a class="min-w-0 bg-base-100 px-4 py-3 hover:bg-base-200/70" href={localizeHref('/dash/log?topic=' + check.key)}>
+        <div class="text-sm">{check.label()}</div>
+        <div class="mt-1 font-medium {state.color}">{state.label()}</div>
+        <div class="mt-1 text-xs text-base-content/60">
+          {signal?.updated_ms ? fmtDateStrTZ(signal.updated_ms, 'YYYY-MM-DD HH:mm:ssZZ', $displayTimezone) : '—'}
+        </div>
+      </a>
+    {/each}
+  </div>
   <!-- Stats Row -->
   <div class="stats shadow-md bg-base-100 rounded-lg w-full border border-base-200">
     <div class="stat px-4">
@@ -278,6 +316,11 @@
           <Icon name="refresh" class="size-6 cursor-pointer" onclick={refreshWallet}/>
         {/if}
       </h2>
+      {#if balanceState !== 'ready' || !data.balanceItems.length}
+        <p class="text-sm text-base-content/75" role="status">
+          {balanceState === 'loading' ? m.loading() : balanceState === 'unavailable' ? m.live_balance_unavailable() : m.no_data()}
+        </p>
+      {/if}
       {#if data.balanceItems.length > 1}
         <div class="text-base font-medium mb-3 text-primary">{m.total()}: {data.balanceTotal.toFixed(4)}</div>
       {/if}
@@ -293,4 +336,4 @@
       </div>
     </div>
   </div>
-</div> 
+</div>

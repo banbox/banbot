@@ -2,6 +2,7 @@ package biz
 
 import (
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
@@ -12,11 +13,82 @@ import (
 type closeAllRecorder struct {
 	IOrderMgr
 	closed []int64
+	failID int64
 }
 
 func (m *closeAllRecorder) ExitOrder(od *ormo.InOutOrder, _ *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
 	m.closed = append(m.closed, od.ID)
+	if od.ID == m.failID {
+		return nil, errs.NewMsg(errs.CodeRunTime, "submission was not confirmed")
+	}
 	return od, nil
+}
+
+func TestRemoteCloseAllPartialFailureReplaysOriginalOutcome(t *testing.T) {
+	orders := ormo.NewOrderState()
+	open, lock := orders.GetOpenODs("acc")
+	add := func(id int64) {
+		lock.Lock()
+		defer lock.Unlock()
+		open[id] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id, Status: ormo.InOutStatusFullEnter}}
+	}
+	add(1)
+	add(2)
+	trading := NewTradingState()
+	manager := &closeAllRecorder{failID: 2}
+	trading.SetOrderManager("acc", manager)
+	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	now := time.Unix(1, 0)
+	svc.now = func() time.Time { return now }
+	cmd := RemoteCommand{Source: RemoteSourceMCP, Actor: "user", Account: "acc", All: true, Confirmed: true, Idempotency: "close"}
+
+	first, firstErr := svc.CloseOrders(cmd)
+	if firstErr == nil || first == nil || first.CloseNum != 1 || first.FailNum != 1 || !first.Submitted || first.Idempotent {
+		t.Fatalf("first close = %+v, %v", first, firstErr)
+	}
+	add(3)
+	now = now.Add(time.Second)
+	replay, replayErr := svc.CloseOrders(cmd)
+	if replayErr != firstErr || replay == nil || !replay.Idempotent || replay.CloseNum != 1 || replay.FailNum != 1 || !replay.Submitted || len(manager.closed) != 2 {
+		t.Fatalf("replay = %+v, %v, calls = %v", replay, replayErr, manager.closed)
+	}
+	changed := cmd
+	changed.All = false
+	changed.OrderID = 3
+	if result, err := svc.CloseOrders(changed); result != nil || err == nil || err.Code != errs.CodeParamInvalid {
+		t.Fatalf("same key different target = %+v, %v", result, err)
+	}
+	changed.Idempotency = "new-close"
+	if result, err := svc.CloseOrders(changed); err != nil || result == nil || result.CloseNum != 1 || result.Idempotent || len(manager.closed) != 3 || manager.closed[2] != 3 {
+		t.Fatalf("new command = %+v, %v, calls = %v", result, err, manager.closed)
+	}
+}
+
+func TestRemoteCloseSingleRetriesOnlyBeforeDispatch(t *testing.T) {
+	orders := ormo.NewOrderState()
+	trading := NewTradingState()
+	manager := &closeAllRecorder{failID: 1}
+	trading.SetOrderManager("acc", manager)
+	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	now := time.Unix(1, 0)
+	svc.now = func() time.Time { return now }
+	cmd := RemoteCommand{Source: RemoteSourceWeb, Account: "acc", OrderID: 1, Confirmed: true}
+	if result, err := svc.CloseOrders(cmd); result != nil || err == nil || len(manager.closed) != 0 {
+		t.Fatalf("preflight = %+v, %v, calls = %v", result, err, manager.closed)
+	}
+	open, lock := orders.GetOpenODs("acc")
+	lock.Lock()
+	open[1] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 1, Status: ormo.InOutStatusFullEnter}}
+	lock.Unlock()
+	now = now.Add(time.Second)
+	first, firstErr := svc.CloseOrders(cmd)
+	if firstErr == nil || first == nil || first.CloseNum != 0 || first.FailNum != 1 || first.Submitted || first.Idempotent {
+		t.Fatalf("failed dispatch = %+v, %v", first, firstErr)
+	}
+	replay, replayErr := svc.CloseOrders(cmd)
+	if replayErr != firstErr || replay == nil || !replay.Idempotent || replay.FailNum != 1 || len(manager.closed) != 1 {
+		t.Fatalf("replay = %+v, %v, calls = %v", replay, replayErr, manager.closed)
+	}
 }
 
 // Execution-backed managers keep terminal projections in the open-order

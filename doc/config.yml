@@ -159,7 +159,8 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # 通过Dashboard访问的密码和角色
-      pwd: abc
+      pwd: abc # 旧配置明文。部署时可用 pwd_hash 替换。
+      # pwd_hash: "<bcrypt hash>" # 与全局用户的 pwd_hash 格式相同
       role: admin
 exchange:  # 交易所配置
   name: binance  # 当前使用的交易所
@@ -224,13 +225,20 @@ api_server:  # 供外部通过api控制机器人
   port: 8001
   verbosity: info # 保留的 API 详细程度字段
   CORS_origins: [] # 外部 Dashboard 的允许来源，例如 http://localhost:3000
+  enforce_legacy_write_roles: false # 启用后，旧写路由按下方账户角色分级
+  allow_unauthenticated_chart_api: false # 旧客户端兼容。true 会开放 K 线、OHLCV WebSocket 及 CSV（含上传）
   jwt_secret_key: nj234hujivhguih2rj3y4234nkjoghfy9088weurt
+  mcp:
+    enable: false
+    level: read # read | operate | trade，全局上限
   users:
     - user: ban
-      pwd: "123"
+      pwd: "123" # 兼容明文。设置 pwd_hash 后删除 pwd。
+      # pwd_hash: "<bcrypt hash>" # 用 htpasswd -nB -C 12 banbot 交互生成，填冒号后的哈希，登录仍输入原密码
       exp_hours: 168 # 登录 token 有效小时数
       allow_ips: []
-      acc_roles: {user1: admin}
+      acc_roles: {user1: admin} # 严格模式：admin 可执行全部旧写动作，trade 可平仓、延迟入场、重算盈亏，operate 可刷新钱包及发起交易记录下载。
+      mcp_level: read # 用户上限，与全局上限取较低者
 
 llm_models:
   base:
@@ -239,6 +247,7 @@ llm_models:
     timeout_rate: 1.0
   gpt4:
     name: gpt-4
+    agent_share_trading_data: false # 浏览器助手默认仅在本地显示交易类工具结果。仅在助手使用的模型上显式设 true 才可外发。
     extend: base
     api_type: openai
     api_key: ${OPENAI_API_KEY}

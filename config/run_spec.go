@@ -232,7 +232,7 @@ func redactConfigFields(value any) {
 	case map[string]any:
 		for key, child := range item {
 			lower := strings.ToLower(key)
-			if strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || lower == "pwd" || lower == "apikey" || lower == "api_key" || lower == "private_key" {
+			if strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || lower == "pwd" || lower == "pwd_hash" || lower == "apikey" || lower == "api_key" || lower == "private_key" {
 				item[key] = "<redacted>"
 			} else {
 				redactConfigFields(child)

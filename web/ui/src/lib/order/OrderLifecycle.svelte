@@ -1,0 +1,81 @@
+<script lang="ts">
+  import { displayTimezone } from '$lib/stores/timezone';
+  import { fmtDateStrTZ } from '$lib/dateutil';
+  import * as m from '$lib/paraglide/messages';
+  import type { InOutOrder } from './types';
+  import { orderLifecycle, type OrderEvent } from './lifecycle';
+  import OrderEventChart from './OrderEventChart.svelte';
+
+  let { order, exchange }: { order: InOutOrder; exchange?: string } = $props();
+  let selected = $state<number>();
+  const events = $derived(orderLifecycle(order));
+  const canChart = $derived(Boolean(exchange && /^\d+[smhdw]$/.test(order.timeframe)));
+  const markers = $derived(events.flatMap(event =>
+    event.time && (event.stage === 'signal' || event.stage === 'submitted' || event.stage === 'fill')
+      ? [{ time: event.time, label: eventName(event) }]
+      : []));
+
+  function eventName(event: OrderEvent): string {
+    switch (event.stage) {
+      case 'created': return m.wp16_order_created();
+      case 'signal': return event.side === 'enter' ? m.wp16_entry_signal() : m.wp16_exit_signal();
+      case 'submitted': return event.side === 'enter' ? m.wp16_entry_submitted() : m.wp16_exit_submitted();
+      case 'fill': return event.side === 'enter' ? m.wp16_entry_fill() : m.wp16_exit_fill();
+      case 'stopLoss': return m.wp16_stop_loss_edits();
+      case 'takeProfit': return m.wp16_take_profit_edits();
+      case 'closeReason': return m.wp16_close_reason();
+    }
+  }
+</script>
+
+<section class="border border-base-200 rounded-lg">
+  <div class="px-3 py-2 bg-base-200/50">
+    <h3 class="text-sm font-semibold">{m.wp16_lifecycle()}</h3>
+    <p class="mt-1 text-xs text-base-content/70">{m.wp16_lifecycle_basis()}</p>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="table table-xs">
+      <thead>
+        <tr><th>{m.wp16_event()}</th><th>{m.time()} ({$displayTimezone})</th><th>{m.order_details()}</th></tr>
+      </thead>
+      <tbody>
+        {#each events as event, index}
+          <tr class:bg-base-200={index === selected}>
+            <th scope="row" class="font-medium">{eventName(event)}</th>
+            <td class="font-mono whitespace-nowrap">
+              {#if event.time && canChart}
+                <button type="button" class="btn btn-ghost btn-xs gap-1 font-mono" aria-pressed={index === selected}
+                  title={m.wp16_event_candles()} onclick={() => selected = index}>
+                  <span class="i-lucide-chart-candlestick" aria-hidden="true"></span>
+                  {fmtDateStrTZ(event.time, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}
+                </button>
+              {:else if event.time}
+                {fmtDateStrTZ(event.time, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}
+              {:else}
+                –
+              {/if}
+            </td>
+            <td class="break-all">
+              {#if event.tag || event.orderId || event.prices || event.quantity !== undefined || event.previousPrice !== undefined}
+                <div class="flex flex-wrap gap-x-2">
+                  {#if event.tag}<span>{event.tag}</span>{/if}
+                  {#if event.orderId}<span class="font-mono">{event.orderId}</span>{/if}
+                  {#if event.quantity !== undefined}<span>{m.filled_amount()} {event.quantity}</span>{/if}
+                  {#if event.previousPrice !== undefined}<span>{m.wp16_previous_price()} {event.previousPrice}</span>{/if}
+                  {#if event.prices}<span>{m.price()} {event.prices.join(' / ')}</span>{/if}
+                </div>
+              {:else}
+                –
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+  {#if selected !== undefined && events[selected]?.time && exchange && canChart}
+    <div class="px-3 pb-3">
+      <OrderEventChart symbol={order.symbol} {exchange} timeframe={order.timeframe} events={markers} focus={events[selected].time!} />
+    </div>
+  {/if}
+</section>

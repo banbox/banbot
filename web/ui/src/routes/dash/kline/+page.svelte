@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
   import { displayTimezone } from '$lib/stores/timezone';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
@@ -67,6 +69,16 @@
   let saveRaw = new ChartSave();
   saveRaw.key = 'chart';
   const kcSave = persisted(saveRaw.key, saveRaw);
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({
+      symbol: $kcSave.symbol.ticker || undefined,
+      timeframe: $kcSave.period.timeframe || undefined,
+      start_ms: $kcCtx.timeStart || undefined,
+      end_ms: $kcCtx.timeEnd || undefined
+    });
+    return () => setAgentContext?.({});
+  });
   const TRADE_GROUP = 'ban_trades';
   let kc: Chart;
 
@@ -366,9 +378,9 @@ ${m.holding()}: ${fmtDuration(td.exit_at - enterMS)}`;
 
 </script>
 
-<div class="flex gap-2 h-[calc(100vh-4rem)]">
+<div class="flex flex-col gap-2 md:h-[calc(100vh-4rem)] md:flex-row">
   <!-- 左侧筛选和分组 -->
-  <div class="w-[200px] flex flex-col gap-2 p-2 h-full">
+  <div class="order-2 flex w-full min-w-0 flex-col gap-2 p-2 md:order-1 md:h-full md:w-[200px] md:shrink-0">
     <!-- 筛选条件 -->
     <div class="card bg-base-100 shrink-0">
       <div class="card-body p-0">
@@ -419,7 +431,7 @@ ${m.holding()}: ${fmtDuration(td.exit_at - enterMS)}`;
   </div>
 
   <!-- 右侧K线和订单列表 -->
-  <div class="flex-1 flex flex-col gap-2 h-full">
+  <div class="order-1 flex min-w-0 flex-1 flex-col gap-2 md:order-2 md:h-full">
     <!-- K线图区域 -->
     <div class="shrink-0">
       <Chart bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true} />

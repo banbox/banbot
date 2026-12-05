@@ -1,0 +1,59 @@
+import { getAccApi, postAccApi } from '$lib/netio';
+
+export interface JobIdentity {
+  pair: string;
+  tf: string;
+  strategy: string;
+}
+
+export interface JobParam {
+  name: string;
+  value: number;
+  min: number;
+  max: number;
+  integer: boolean;
+}
+
+export interface JobControl extends JobIdentity {
+  enabled: boolean;
+  can_toggle: boolean;
+  can_edit: boolean;
+  params: JobParam[];
+}
+
+export interface AuditRecord {
+  time_ms: number;
+  source: string;
+  actor: string;
+  action: string;
+  status: string;
+  order_id?: number;
+  job?: JobIdentity;
+  parameters?: string[];
+  enabled?: boolean;
+  side?: string;
+  cost?: number;
+  until_ms?: number;
+}
+
+export const liveActions = ['force_enter', 'set_job_params', 'set_job_enabled', 'set_entry_pause'] as const;
+
+export function jobKey(job: JobIdentity) {
+  return JSON.stringify([job.pair, job.tf, job.strategy]);
+}
+
+export function getOps() {
+  return getAccApi('/ops');
+}
+
+export function remoteAudit(filters: { source: string; actor: string; action: string }) {
+  return getAccApi('/remote_audit', filters);
+}
+
+export function remoteKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+export function runLiveAction(action: typeof liveActions[number], data: Record<string, unknown>, key: string) {
+  return postAccApi(`/${action}`, { ...data, idempotency_key: key });
+}

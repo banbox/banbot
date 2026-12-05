@@ -993,7 +993,7 @@ database.url
 exchange.account_*.*.(api_key|api_secret)
 rpc_channels.*.*secret
 api_server.jwt_secret_key
-api_server.users[*].pwd
+api_server.users[*].{pwd,pwd_hash}
 llm_models.*.api_key
 */
 func (c *Config) Desensitize() *Config {
@@ -1048,6 +1048,7 @@ func (c *Config) Desensitize() *Config {
 				if user != nil {
 					userCopy := *user
 					userCopy.Password = ""
+					userCopy.PasswordHash = ""
 					userCopy.AllowIPs = slices.Clone(user.AllowIPs)
 					userCopy.AccRoles = maps.Clone(user.AccRoles)
 					item.Users[i] = &userCopy
@@ -1698,12 +1699,13 @@ func (tr *TimeTuple) Clone() *TimeTuple {
 func GetApiUsers() []*UserConfig {
 	res := make([]*UserConfig, 0)
 	for name, acc := range Accounts {
-		if acc.APIServer == nil || acc.NoTrade {
+		if acc == nil || acc.APIServer == nil || acc.NoTrade {
 			continue
 		}
 		res = append(res, &UserConfig{
-			Username: name,
-			Password: acc.APIServer.Pwd,
+			Username:     name,
+			Password:     acc.APIServer.Pwd,
+			PasswordHash: acc.APIServer.PasswordHash,
 			AccRoles: map[string]string{
 				name: acc.APIServer.Role,
 			},

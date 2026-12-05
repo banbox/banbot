@@ -1,10 +1,10 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { page } from '$app/state';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi, postAccApi } from '$lib/netio';
   import { alerts } from '$lib/stores/alerts';
-  import {modals} from '$lib/stores/modals';
   import Modal from '$lib/kline/Modal.svelte';
   import { fmtDateStr, parseInputTime } from '$lib/dateutil';
   import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
@@ -12,9 +12,12 @@
   import {getFirstValid} from "$lib/common";
   import { pagination } from '$lib/Snippets.svelte';
   import { acc } from '$lib/dash/store';
+  import { watchDashboard } from '$lib/dash/events';
+  import { getOps, jobKey, remoteKey, runLiveAction, type JobControl } from '$lib/dash/ops';
 
   let tabName = $state('bot'); // bot/exchange/position
   let banodList = $state<InOutOrder[]>([]);
+  let botOrderState = $state<'loading' | 'ready' | 'error'>('loading');
   let exgodList = $state<BanExgOrder[]>([]);
   let exgposList = $state<Position[]>([]);
   let pageSize = $state(15);
@@ -26,13 +29,30 @@
   let showOpenOrder = $state(false);
   let showCloseExg = $state(false);
   let openingOd = $state(false);
-  let closingExgPos = $state(false);
+  let closeSubmitting = $state(false);
+  let closeRequest = 0;
+  let showCloseReview = $state(false);
+  let closeReview = $state.raw<{
+    account: typeof $acc;
+    target: { source: 'bot'; orderId: string } |
+      { source: 'position'; symbol: string; side?: string; amount?: number; orderType?: string; price?: number };
+    items?: { order_id?: string; symbol: string; side: string; quantity: number | null; notional: number | null; pnl: number | null }[];
+    error?: string;
+  }>();
+  let privateData = $state<'loading' | 'hub' | 'ready' | 'error'>('loading');
+  let privateRetry = $state(0);
+  let detailExchange = $state('');
   let exFilter = $state('');
   let selectedOrder = $state<InOutOrder|null>(null);
   let selectedExgOrder = $state<BanExgOrder|null>(null);
   let selectedExgPos = $state<Position|null>(null);
   let pageFirst = $state(0);
   let pageLast = $state(0);
+  let pageCursor: number | undefined;
+  let orderRequest = 0;
+  let pendingOrders: Promise<unknown> | undefined;
+  let botQuery: Record<string, any> | undefined;
+  let dashboardAccount: typeof $acc | undefined;
 
   let search = $state({
     status: '',
@@ -43,17 +63,17 @@
     stopMs: ''
   });
 
-  let openOd = $state({
-    pair: '',
-    side: 'long',
-    orderType: 'market',
-    price: undefined,
-    stopLossPrice: undefined,
-    enterCost: undefined,
-    enterTag: undefined,
-    leverage: undefined,
-    strategy: undefined
-  });
+  let canWrite = $state(false);
+  let entryJobs = $state<JobControl[]>([]);
+  let selectedJob = $state('');
+  let entryJob = $derived(entryJobs.find(job => jobKey(job) === selectedJob));
+  let entrySide = $state('long');
+  let entryType = $state('market');
+  let entryCost = $state<number | undefined>();
+  let entryLimit = $state<number | undefined>();
+  let entryStopLoss = $state<number | undefined>();
+  let entryReview = $state(false);
+  let entryAttempt: { body: string; key: string } | undefined;
 
   let closeExgPos = $state({
     symbol: '',
@@ -62,7 +82,7 @@
     amount: 0,
     percent: 100,
     orderType: 'market',
-    price: undefined
+    price: undefined as number | undefined
   });
 
   function getQuoteCode(symbol: string) {
@@ -74,11 +94,7 @@
   }
 
   async function loadData(page: number) {
-    let afterDirt = -1;
-    if (currentPage > page){
-      afterDirt = 1;
-    }
-    currentPage = page;
+    if (tabName !== 'bot' && privateData !== 'ready') return;
     const data: Record<string, any> = {...search};
     data.startMs = parseInputTime(data.startMs);
     data.stopMs = parseInputTime(data.stopMs);
@@ -90,13 +106,8 @@
     
     if (tabName === 'bot') {
       data.limit = pageSize;
-      if (page > 1) {
-        if(afterDirt > 0){
-          data.afterId = pageFirst * afterDirt;
-        }else{
-          data.afterId = pageLast * afterDirt;
-        }
-      }
+      data.afterId = page === 1 ? undefined
+        : page < currentPage ? pageFirst : page > currentPage ? -pageLast : pageCursor;
     } else if (tabName === 'exchange') {
       // exchange和position必须传symbols
       if (!data.symbols) {
@@ -106,18 +117,38 @@
       data.limit = limitSize;
     }
 
-    const rsp = await getAccApi('/orders', data);
+    await fetchOrders(page, data);
+  }
+
+  async function fetchOrders(page: number, data: Record<string, any>, isCurrent = () => true) {
+    const account = $acc;
+    const request = ++orderRequest;
+    const pending = getAccApi('/orders', data);
+    pendingOrders = pending;
+    let rsp: Awaited<typeof pending>;
+    try {
+      rsp = await pending;
+    } finally {
+      if (pendingOrders === pending) pendingOrders = undefined;
+    }
+    if (!isCurrent() || account !== $acc || request !== orderRequest || data.source !== tabName) return;
+    if (tabName === 'bot') botOrderState = rsp.code === 200 ? 'ready' : 'error';
+    if (rsp.code !== 200) return;
     let res = rsp.data ?? [];
     exFilter = '';
 
     if (tabName === 'bot') {
+      if (res.length === 0 && page > currentPage) return;
+      currentPage = page;
+      pageCursor = data.afterId;
+      botQuery = data;
       banodList = res;
       if (res.length > 0) {
-        pageLast = res[res.length - 1].id;
         pageFirst = res[0].id;
+        pageLast = res[res.length - 1].id;
       }
     } else if (tabName === 'exchange') {
-      if (search.status) {
+      if (data.status) {
         const oldNum = res.length;
         res = res.filter((od: any) => od.filled);
         exFilter = `已筛选：${res.length}/${oldNum}`;
@@ -128,25 +159,52 @@
     }
   }
 
-  async function closeOrder(orderId: string) {
-    if (!await modals.confirm(m.confirm_close_position())) return;
-    
-    const rsp = await postAccApi('/exit_order', {orderId});
-    if(rsp.code !== 200){
-      console.error('close order failed', rsp);
-      alerts.error(rsp.msg ?? m.close_order_failed());
-      return;
+  async function refreshBotOrders(isCurrent: () => boolean) {
+    if (tabName !== 'bot') return;
+    while (pendingOrders && isCurrent() && tabName === 'bot') {
+      await pendingOrders.catch(() => {});
     }
-    
-    const closeNum = rsp.closeNum ?? 0;
-    const failNum = rsp.failNum ?? 0;
-    
-    let message: string = m.closed_positions({close: closeNum, fail: failNum});
-    if (rsp.errMsg) {
-      message += `\n${rsp.errMsg}`;
+    if (isCurrent() && tabName === 'bot') {
+      await fetchOrders(currentPage, botQuery ?? { source: 'bot', limit: pageSize }, isCurrent);
     }
-    alerts.addAlert(failNum > 0 ? 'warning' : 'success', message);
-    await loadData(1);
+  }
+
+  async function previewClose(target: NonNullable<typeof closeReview>['target']) {
+    if (!canWrite || closeSubmitting) return;
+    const account = $acc;
+    const request = ++closeRequest;
+    closeReview = { account, target };
+    showCloseReview = true;
+    const rsp = await getAccApi('/close_preview', target);
+    if (request !== closeRequest || account !== $acc || !showCloseReview) return;
+    closeReview = rsp.code === 200 && rsp.account === account.account && Array.isArray(rsp.items)
+      ? { account, target, items: rsp.items }
+      : { account, target, error: rsp.msg || m.wp16_preview_unavailable() };
+  }
+
+  async function submitClose() {
+    const review = closeReview;
+    if (!canWrite || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
+    const { source, ...body } = review.target;
+    closeSubmitting = true;
+    try {
+      const rsp = await postAccApi(source === 'bot' ? '/exit_order' : '/close_exg_pos', body);
+      if (review.account !== $acc) return;
+      showCloseReview = false;
+      if (rsp.code !== 200) {
+        alerts.error(rsp.msg || m.close_order_failed());
+        return;
+      }
+      if (source === 'position') showCloseExg = false;
+      const close = rsp.closeNum ?? 0;
+      const fail = rsp.failNum ?? 0;
+      let message: string = m.wp16_close_submitted({ close, fail });
+      if (source === 'position' && rsp.doneNum) message += ` ${m.filled_orders({ num: rsp.doneNum })}`;
+      alerts.addAlert(fail > 0 || rsp.errMsg ? 'warning' : 'success', rsp.errMsg ? `${message}\n${rsp.errMsg}` : message);
+      await loadData(1);
+    } finally {
+      closeSubmitting = false;
+    }
   }
 
   function onPosAmountChg(percent: number) {
@@ -180,36 +238,38 @@
     showCloseExg = true;
   }
 
-  async function closeExgPosition(all: boolean = false) {
-    let data = {...closeExgPos};
-    if (all) {
-      if (!await modals.confirm(m.confirm_close_all_positions())) return;
-      data.symbol = 'all';
-    }
-
-    const rsp = await postAccApi('/close_exg_pos', data);
-
-    const closeNum = rsp.close_num ?? 0;
-    const doneNum = rsp.done_num ?? 0;
-    let message: string = m.closed_orders({num: closeNum});
-    if (doneNum) {
-      message += m.filled_orders({num: doneNum});
-    }
-    showCloseExg = false;
-    alerts.success(message);
-    await loadData(1);
+  function openEntryForm() {
+    selectedJob = entryJobs[0] ? jobKey(entryJobs[0]) : '';
+    entryReview = false;
+    showOpenOrder = true;
   }
 
   async function doOpenOrder() {
+    if (openingOd || !canWrite || !entryReview || !entryJob || !entryCost) return;
+    const { pair, strategy, tf } = entryJob;
+    const data = {
+      pair, strategy, tf, side: entrySide, cost: entryCost,
+      limit: entryType === 'limit' ? entryLimit : undefined,
+      stop_loss: entryStopLoss, confirm: true
+    };
+    const body = JSON.stringify([$acc.url, $acc.account, data]);
+    if (entryAttempt?.body !== body) entryAttempt = { body, key: remoteKey() };
     openingOd = true;
-    const rsp = await postAccApi('/forceenter', openOd);
-    openingOd = false;
-    
-    if (rsp.code !== 200) {
-      alerts.error(rsp.msg ?? m.open_order_failed());
-    } else {
-      alerts.success(m.open_order_success());
+    try {
+      const rsp = await runLiveAction('force_enter', data, entryAttempt.key);
+      if (rsp.code !== 200) {
+        alerts.error(rsp.msg || m.open_order_failed());
+        return;
+      }
+      entryAttempt = undefined;
+      entryCost = undefined;
+      entryLimit = undefined;
+      entryStopLoss = undefined;
       showOpenOrder = false;
+      alerts.success(m.live_entry_submitted());
+      await loadData(1);
+    } finally {
+      openingOd = false;
     }
   }
 
@@ -224,8 +284,92 @@
     }
   }
 
+  $effect(() => {
+    const id = page.url.searchParams.get('order_id');
+    const account = $acc;
+    if (!id || !/^[1-9]\d*$/.test(id) || !account.token) return;
+    let current = true;
+    void getAccApi('/agent/order', { id }).then((response) => {
+      if (!current) return;
+      if (response.code === 200 && response.data) {
+        selectedOrder = response.data;
+        showOdDetail = true;
+      } else {
+        alerts.error(m.agent_order_missing());
+      }
+    });
+    return () => { current = false; };
+  });
+
+  $effect(() => {
+    const tab = tabName;
+    const account = $acc;
+    void privateRetry;
+    privateData = 'loading';
+    if (tab === 'bot' || !account.token || account.env === 'dry_run') return;
+    let current = true;
+    void checkPrivateData();
+    return () => { current = false; };
+
+    async function checkPrivateData() {
+      let rsp = await getAccApi('/private_exchange_data');
+      if (!current) return;
+      if (rsp.code === 404) {
+        rsp = await getAccApi('/exec_status');
+        if (!current) return;
+        privateData = rsp.code === 200 && rsp.mode === 'hub' ? 'hub'
+          : rsp.code === 200 || rsp.code === 404 ? 'ready' : 'error';
+      } else {
+        privateData = rsp.code !== 200 ? 'error' : rsp.hub_credentials_required ? 'hub' : 'ready';
+      }
+      if (tab === 'position' && privateData === 'ready') void loadData(1);
+    }
+  });
+
+  $effect(() => {
+    if (!showOdDetail || !selectedOrder || !$acc.token) return;
+    const symbol = selectedOrder.symbol;
+    detailExchange = '';
+    let current = true;
+    void untrack(() => getAccApi('/exs_map')).then(rsp => {
+      if (current && rsp.code === 200) detailExchange = rsp.data?.[symbol]?.exchange ?? '';
+    });
+    return () => { current = false; };
+  });
+
   onMount(() => {
-    loadData(1);
+    const stop = watchDashboard(['orders', 'jobs'], async (changed, isCurrent) => {
+      if (dashboardAccount !== $acc) {
+        dashboardAccount = $acc;
+        orderRequest++;
+        pendingOrders = undefined;
+        botQuery = undefined;
+        currentPage = 1;
+        pageCursor = undefined;
+        pageFirst = pageLast = 0;
+        banodList = [];
+        botOrderState = 'loading';
+        exgodList = [];
+        exgposList = [];
+        canWrite = false;
+        entryJobs = [];
+        closeRequest++;
+        closeReview = undefined;
+        showOpenOrder = showOdDetail = showExOdDetail = showExgPosDetail = showCloseExg = showCloseReview = false;
+      }
+      await Promise.all([
+        changed.has('orders') ? refreshBotOrders(isCurrent) : undefined,
+        changed.has('jobs') ? getOps().then(rsp => {
+          if (!isCurrent()) return;
+          canWrite = rsp.code === 200 && rsp.can_write === true;
+          entryJobs = rsp.code === 200
+            ? (rsp.jobs as JobControl[]).filter(job => job.enabled)
+              .sort((a, b) => jobKey(a).localeCompare(jobKey(b)))
+            : [];
+        }) : undefined
+      ]);
+    });
+    return () => { orderRequest++; stop(); };
   });
 </script>
 
@@ -250,16 +394,14 @@
           </button>
           <button
             class="tab tab-sm transition-all duration-200 px-4 {tabName === 'position' ? 'tab-active bg-primary/90 text-primary-content' : 'hover:bg-base-300'}"
-            onclick={() => {
-              tabName = 'position';
-              loadData(1);
-            }}
+            onclick={() => tabName = 'position'}
           >
             {m.exchange_positions()}
           </button>
         {/if}
       </div>
 
+      {#if tabName === 'bot' || privateData === 'ready'}
       <div class="flex gap-2 items-center">
         <!-- 添加每页大小控制 -->
         <select 
@@ -275,29 +417,45 @@
         </select>
 
         <!-- 现有的操作按钮 -->
-        {#if tabName === 'bot'}
+        {#if tabName === 'bot' && canWrite}
           <button class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none" onclick={clickCalcProfits}>
             {m.update_profits()}
           </button>
-          <button class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none" onclick={() => showOpenOrder = true}>
-            {m.open_order()}
-          </button>
-          <button class="btn btn-sm bg-error/90 hover:bg-error text-error-content border-none" onclick={() => closeOrder('all')}>
+          {#if entryJobs.length > 0}
+            <button class="btn btn-sm btn-primary" onclick={openEntryForm}>{m.open_order()}</button>
+          {/if}
+          <button class="btn btn-sm bg-error/90 hover:bg-error text-error-content border-none" onclick={() => previewClose({source: 'bot', orderId: 'all'})}>
             {m.close_all()}
           </button>
         {:else if tabName === 'position'}
           <button class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none" onclick={() => loadData(1)}>
             {m.refresh()}
           </button>
-          <button class="btn btn-sm bg-error/90 hover:bg-error text-error-content border-none" onclick={() => closeExgPosition(true)}>
-            {m.close_all()}
-          </button>
+          {#if canWrite}
+            <button class="btn btn-sm bg-error/90 hover:bg-error text-error-content border-none" onclick={() => previewClose({source: 'position', symbol: 'all'})}>
+              {m.close_all()}
+            </button>
+          {/if}
         {/if}
       </div>
+      {/if}
     </div>
 
+    {#if tabName !== 'bot' && privateData !== 'ready'}
+      {#if privateData === 'hub'}
+        <p role="status" class="max-w-prose text-sm">{m.exec_hub_credentials()}</p>
+      {:else if privateData === 'error'}
+        <div class="flex items-center gap-2">
+          <p role="alert" class="text-sm">{m.wp16_private_data_unavailable()}</p>
+          <button class="btn btn-sm" onclick={() => privateRetry++}>{m.refresh()}</button>
+        </div>
+      {:else if $acc.env !== 'dry_run'}
+        <p role="status" class="text-sm">{m.loading()}</p>
+      {/if}
+    {/if}
+
     <!-- Search Form -->
-    {#if tabName !== 'position'}
+    {#if tabName === 'bot' || (tabName === 'exchange' && privateData === 'ready')}
       <div class="flex flex-wrap gap-4">
         {#if tabName === 'bot'}
           <select class="select select-sm focus:outline-none text-sm w-24" bind:value={search.status}>
@@ -384,18 +542,22 @@
                     <button class="btn btn-xs bg-primary/90 hover:bg-primary text-primary-content border-none" onclick={() => showOrder(i)}>
                       {m.view()}
                     </button>
-                    {#if order.status !== 4}
-                      <button class="btn btn-xs bg-error/90 hover:bg-error text-error-content border-none" onclick={() => closeOrder(order.id.toString())}>
+                    {#if canWrite && order.status < 4}
+                      <button class="btn btn-xs bg-error/90 hover:bg-error text-error-content border-none" onclick={() => previewClose({source: 'bot', orderId: order.id.toString()})}>
                         {m.close_order()}
                       </button>
                     {/if}
                   </div>
                 </td>
               </tr>
+            {:else}
+              <tr><td colspan="11" class="text-center" role="status">
+                {botOrderState === 'loading' ? m.loading() : botOrderState === 'error' ? m.live_operation_failed() : m.no_data()}
+              </td></tr>
             {/each}
           </tbody>
         </table>
-      {:else if tabName === 'exchange' && $acc.env !== 'dry_run'}
+      {:else if tabName === 'exchange' && $acc.env !== 'dry_run' && privateData === 'ready'}
         <table class="table table-sm">
           <thead>
             <tr>
@@ -432,7 +594,7 @@
             {/each}
           </tbody>
         </table>
-      {:else if tabName === 'position' && $acc.env !== 'dry_run'}
+      {:else if tabName === 'position' && $acc.env !== 'dry_run' && privateData === 'ready'}
         <table class="table table-sm">
           <thead>
             <tr>
@@ -467,9 +629,11 @@
                     <button class="btn btn-xs bg-primary/90 hover:bg-primary text-primary-content border-none" onclick={() => showOrder(i)}>
                       {m.view()}
                     </button>
-                    <button class="btn btn-xs bg-error/90 hover:bg-error text-error-content border-none" onclick={() => clickCloseExgPos(i)}>
-                      {m.close_position()}
-                    </button>
+                    {#if canWrite}
+                      <button class="btn btn-xs bg-error/90 hover:bg-error text-error-content border-none" onclick={() => clickCloseExgPos(i)}>
+                        {m.close_position()}
+                      </button>
+                    {/if}
                   </div>
                 </td>
               </tr>
@@ -481,102 +645,84 @@
 
     <!-- 修改分页控制 -->
     {#if tabName === 'bot'}
-      {@render pagination(0, pageSize, currentPage, loadData, pSize => {pageSize = pSize })}
+      {@render pagination(0, pageSize, currentPage, loadData, pSize => {pageSize = pSize }, !banodList.length)}
     {/if}
   </div>
 </div>
 
 <!-- Modals -->
-<InOutOrderDetail bind:show={showOdDetail} order={selectedOrder} editable={(selectedOrder?.status ?? 0) < 4 } />
+<InOutOrderDetail bind:show={showOdDetail} order={selectedOrder} editable={(selectedOrder?.status ?? 0) < 4 }
+  lifecycleExchange={detailExchange} />
 {#if $acc.env !== 'dry_run'}
   <ExgOrderDetail bind:show={showExOdDetail} order={selectedExgOrder} />
   <ExgPositionDetail bind:show={showExgPosDetail} pos={selectedExgPos} />
 {/if}
 
-<Modal title={m.open_order()} bind:show={showOpenOrder} width={800} buttons={[]}>
-  <div class="p-4">
-    <div class="grid grid-cols-2 gap-4">
-      <fieldset class="fieldset">
-        <label class="label" for="pair">{m.pair()}</label>
-        <input id="pair" type="text" class="input input-sm focus:outline-none text-sm font-mono" placeholder={m.enter_symbol_placeholder()} bind:value={openOd.pair} />
-      </fieldset>
-
-      <fieldset class="fieldset">
-        <label class="label">{m.side()}</label>
-        <div class="flex gap-4 flex-1">
-          <label class="label cursor-pointer">
-            <input type="radio" class="radio" bind:group={openOd.side} value="long" />
-            <span class="ml-2">{m.long()}</span>
-          </label>
-          <label class="label cursor-pointer">
-            <input type="radio" class="radio" bind:group={openOd.side} value="short" />
-            <span class="ml-2">{m.short()}</span>
-          </label>
-        </div>
-      </fieldset>
-
-      <fieldset class="fieldset col-span-2">
-        <label class="label">{m.order_type()}</label>
-        <div class="flex gap-4 flex-1">
-          <label class="label cursor-pointer">
-            <input type="radio" class="radio" bind:group={openOd.orderType} value="market" />
-            <span class="ml-2">{m.market_order()}</span>
-          </label>
-          <label class="label cursor-pointer">
-            <input type="radio" class="radio" bind:group={openOd.orderType} value="limit" />
-            <span class="ml-2">{m.limit_order()}</span>
-          </label>
-        </div>
-      </fieldset>
-
-      {#if openOd.orderType === 'limit'}
-        <fieldset class="fieldset">
-          <label class="label" for="price">{m.price()}</label>
-          <input id="price" type="number" class="input input-sm focus:outline-none text-sm font-mono" bind:value={openOd.price} step="0.00000001" />
-        </fieldset>
-
-        <fieldset class="fieldset">
-          <label class="label" for="stopLossPrice">{m.stop_loss_price()}</label>
-          <input id="stopLossPrice" type="number" class="input input-sm focus:outline-none text-sm font-mono" bind:value={openOd.stopLossPrice} step="0.00000001" />
-        </fieldset>
+<Modal title={entryReview ? m.live_review_entry() : m.open_order()} bind:show={showOpenOrder} width={560} buttons={[]}>
+  {#if entryReview && entryJob}
+    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+      <dt>{m.live_account()}</dt><dd class="break-all">{$acc.account}</dd>
+      <dt>{m.strat_job()}</dt><dd class="break-all">{entryJob.pair} · {entryJob.tf} · {entryJob.strategy}</dd>
+      <dt>{m.side()}</dt><dd>{entrySide === 'long' ? m.long() : m.short()}</dd>
+      <dt>{m.enter_cost()}</dt><dd>{entryCost} {getQuoteCode(entryJob.pair)}</dd>
+      <dt>{m.order_type()}</dt><dd>{entryType === 'limit' ? `${m.limit_order()} · ${entryLimit}` : m.market_order()}</dd>
+      {#if entryStopLoss}
+        <dt>{m.stop_loss_price()}</dt><dd>{entryStopLoss}</dd>
       {/if}
-
-      <fieldset class="fieldset">
-        <label class="label" for="enterCost">{m.enter_cost()}</label>
-        <div class="input-group">
-          <input id="enterCost" type="number" class="input input-sm focus:outline-none text-sm font-mono" bind:value={openOd.enterCost} step="0.00000001" />
-          <span class="input-group-addon">{getQuoteCode(openOd.pair)}</span>
-        </div>
-      </fieldset>
-
-      <fieldset class="fieldset">
-        <label class="label" for="enterTag">{m.enter_tag()}</label>
-        <input id="enterTag" type="text" class="input input-sm focus:outline-none text-sm font-mono" bind:value={openOd.enterTag} />
-      </fieldset>
-
-      <fieldset class="fieldset">
-        <label class="label" for="leverage">{m.leverage()}</label>
-        <input id="leverage" type="number" class="input input-sm focus:outline-none text-sm font-mono" bind:value={openOd.leverage} min="1" max="200" step="1" />
-      </fieldset>
-
-      <fieldset class="fieldset">
-        <label class="label" for="strategy">{m.strategy()}</label>
-        <input id="strategy" type="text" class="input input-sm focus:outline-none text-sm font-mono" placeholder={m.enter_strategy_placeholder()} bind:value={openOd.strategy} />
-      </fieldset>
+    </dl>
+    <div class="mt-4 flex justify-end gap-2">
+      <button class="btn btn-sm btn-ghost" disabled={openingOd} onclick={() => entryReview = false}>{m.edit()}</button>
+      <button class="btn btn-sm btn-primary" disabled={openingOd} onclick={doOpenOrder}>{m.confirm()}</button>
     </div>
-
-    <div class="flex justify-end mt-4">
-      <button class="btn btn-sm btn-primary border-none" disabled={!openOd.pair || !openOd.enterCost} onclick={doOpenOrder}>
-        {#if openingOd}
-          <span class="loading loading-spinner"></span>
-        {/if}
-        {m.save()}
-      </button>
-    </div>
-  </div>
+  {:else}
+    <form class="grid gap-3 sm:grid-cols-2" onsubmit={event => {
+      event.preventDefault();
+      if (entryJob && entryCost && (entryType !== 'limit' || entryLimit)) entryReview = true;
+    }}>
+      <label class="fieldset sm:col-span-2">
+        <span class="label">{m.strat_job()}</span>
+        <select class="select select-sm w-full" bind:value={selectedJob} required>
+          {#each entryJobs as job (jobKey(job))}
+            <option value={jobKey(job)}>{job.pair} · {job.tf} · {job.strategy}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="fieldset">
+        <span class="label">{m.side()}</span>
+        <select class="select select-sm w-full" bind:value={entrySide}>
+          <option value="long">{m.long()}</option>
+          <option value="short">{m.short()}</option>
+        </select>
+      </label>
+      <label class="fieldset">
+        <span class="label">{m.enter_cost()} {entryJob ? getQuoteCode(entryJob.pair) : ''}</span>
+        <input class="input input-sm w-full" type="number" min="0.00000001" step="any" bind:value={entryCost} required />
+      </label>
+      <label class="fieldset">
+        <span class="label">{m.order_type()}</span>
+        <select class="select select-sm w-full" bind:value={entryType}>
+          <option value="market">{m.market_order()}</option>
+          <option value="limit">{m.limit_order()}</option>
+        </select>
+      </label>
+      {#if entryType === 'limit'}
+        <label class="fieldset">
+          <span class="label">{m.price()}</span>
+          <input class="input input-sm w-full" type="number" min="0.00000001" step="any" bind:value={entryLimit} required />
+        </label>
+      {/if}
+      <label class="fieldset">
+        <span class="label">{m.stop_loss_price()}</span>
+        <input class="input input-sm w-full" type="number" min="0.00000001" step="any" bind:value={entryStopLoss} />
+      </label>
+      <div class="flex justify-end sm:col-span-2">
+        <button type="submit" class="btn btn-sm btn-primary" disabled={openingOd}>{m.live_review_entry()}</button>
+      </div>
+    </form>
+  {/if}
 </Modal>
 
-{#if $acc.env !== 'dry_run'}
+{#if $acc.env !== 'dry_run' && !showCloseReview}
   <Modal title={m.close_position()} bind:show={showCloseExg} width={800} buttons={[]}>
     <div class="space-y-4 p-4">
       <fieldset class="fieldset">
@@ -619,15 +765,60 @@
       <div class="flex justify-end mt-4">
         <button
           class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none"
-          disabled={!closeExgPos.symbol || !closeExgPos.amount}
-          onclick={() => closeExgPosition(false)}
+          disabled={!closeExgPos.symbol || !(closeExgPos.amount > 0) || (closeExgPos.orderType === 'limit' && !closeExgPos.price)}
+          onclick={() => previewClose({
+            source: 'position', symbol: closeExgPos.symbol, side: closeExgPos.side,
+            amount: closeExgPos.amount, orderType: closeExgPos.orderType, price: closeExgPos.price
+          })}
         >
-          {#if closingExgPos}
-            <span class="loading loading-spinner"></span>
-          {/if}
-          {m.save()}
+          {m.wp16_close_preview()}
         </button>
       </div>
     </div>
   </Modal>
 {/if}
+
+<Modal title={m.wp16_close_preview()} bind:show={showCloseReview} width={720} buttons={[]}>
+  {#if closeReview && closeReview.account === $acc}
+    {@const target = closeReview.target}
+    <div class="space-y-3">
+      <p class="text-sm">{m.live_account()} <strong>{closeReview.account.account}</strong></p>
+      {#if target.source === 'position' && target.symbol !== 'all'}
+        <p class="text-sm">{m.order_type()} <strong>{target.orderType === 'limit' ? `${m.limit_order()} · ${target.price}` : m.market_order()}</strong></p>
+      {/if}
+      {#if closeReview.error}
+        <p class="text-error text-sm" role="alert">{closeReview.error}</p>
+      {:else if !closeReview.items}
+        <p class="text-sm" role="status">{m.loading()}</p>
+      {:else if !closeReview.items.length}
+        <p class="text-sm" role="status">{m.wp16_no_close_items()}</p>
+      {:else}
+        <div class="overflow-x-auto max-h-80">
+          <table class="table table-sm">
+            <thead><tr><th>{m.symbol()}</th><th>{m.side()}</th><th>{m.amount()}</th><th>{m.notional()}</th><th>{m.wp16_estimated_pnl()}</th></tr></thead>
+            <tbody>
+              {#each closeReview.items as row}
+                <tr>
+                  <th scope="row" class="font-mono whitespace-nowrap">
+                    {row.symbol} {#if row.order_id}<span class="opacity-70">#{row.order_id}</span>{/if}
+                  </th>
+                  <td>{row.side === 'short' ? m.short() : m.long()}</td>
+                  <td class="font-mono">{row.quantity ?? '–'}</td>
+                  <td class="font-mono">{row.notional?.toLocaleString(undefined, { maximumSignificantDigits: 10 }) ?? '–'}</td>
+                  <td class="font-mono">{row.pnl?.toLocaleString(undefined, { maximumSignificantDigits: 10 }) ?? '–'}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <p class="text-xs text-base-content/70">{m.wp16_close_preview_basis()}</p>
+      {/if}
+      <div class="flex justify-end gap-2">
+        <button class="btn btn-sm btn-ghost" disabled={closeSubmitting} onclick={() => showCloseReview = false}>{m.cancel()}</button>
+        <button class="btn btn-sm btn-error" disabled={closeSubmitting || !canWrite || !closeReview.items?.length} onclick={submitClose}>
+          {closeSubmitting ? m.loading() : m.confirm()}
+        </button>
+      </div>
+    </div>
+  {/if}
+</Modal>

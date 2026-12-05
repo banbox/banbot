@@ -1,0 +1,454 @@
+package live
+
+import (
+	"context"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/execution"
+	"github.com/gofiber/fiber/v2"
+	"github.com/shopspring/decimal"
+)
+
+type dashboardSignal struct {
+	State     string `json:"state"`
+	UpdatedMS int64  `json:"updated_ms"`
+}
+
+type dashboardHealth struct {
+	Process        dashboardSignal `json:"process"`
+	Market         dashboardSignal `json:"market"`
+	Connection     dashboardSignal `json:"connection"`
+	Reconciliation dashboardSignal `json:"reconciliation"`
+}
+
+type dashboardPosition struct {
+	Instrument string           `json:"instrument"`
+	Direction  string           `json:"direction"`
+	Notional   *decimal.Decimal `json:"notional"`
+}
+
+type dashboardOrder struct {
+	ID         string                   `json:"id"`
+	Instrument string                   `json:"instrument"`
+	Side       execution.OrderSide      `json:"side"`
+	State      execution.RealOrderState `json:"state"`
+	Steps      int64                    `json:"steps"`
+	Filled     int64                    `json:"filled"`
+	Uncertain  bool                     `json:"uncertain"`
+}
+
+type dashboardLot struct {
+	ID         execution.VirtualLotID `json:"id"`
+	Strategy   execution.StrategyID   `json:"strategy"`
+	Instrument string                 `json:"instrument"`
+	Steps      int64                  `json:"steps"`
+	Cost       decimal.Decimal        `json:"cost"`
+}
+
+type executionStatus struct {
+	Health             dashboardHealth              `json:"health"`
+	Mode               string                       `json:"mode"`
+	Environment        string                       `json:"environment"`
+	Currency           string                       `json:"currency"`
+	Equity             *float64                     `json:"equity"`
+	Available          *float64                     `json:"available"`
+	Lots               []dashboardLot               `json:"lots"`
+	Orders             []dashboardOrder             `json:"orders"`
+	Recovery           string                       `json:"recovery"`
+	SenderPID          *int                         `json:"sender_pid"`
+	RiskFrozen         *bool                        `json:"risk_frozen"`
+	LastReconciliation *dashboardSignal             `json:"last_reconciliation"`
+	LastLossStop       *execution.DashboardLossStop `json:"last_loss_stop"`
+}
+
+type riskSummary struct {
+	Currency        string              `json:"currency"`
+	GrossExposure   *decimal.Decimal    `json:"gross_exposure"`
+	Positions       []dashboardPosition `json:"positions"`
+	MarginUsed      *float64            `json:"margin_used"`
+	DailyDrawdown   *float64            `json:"daily_drawdown"`
+	AccountDrawdown *float64            `json:"account_drawdown"`
+	EntryEnabled    *bool               `json:"entry_enabled"`
+	EntryUntilMS    int64               `json:"entry_until_ms"`
+}
+
+type dashboardLedger struct {
+	Mode, Currency string
+	Account        execution.AccountKey
+	Hub            execution.HubPort
+	Snapshot       *execution.AccountSnapshot
+}
+
+type dashboardMarket struct {
+	lastMS  atomic.Int64
+	periods sync.Map // pair -> *atomic.Int64, latest positive period in milliseconds
+	nowMS   func() int64
+}
+
+func registerDashboardMarket(app *fiber.App, deps *biz.RuntimeDeps) *dashboardMarket {
+	if deps == nil || deps.Clock == nil {
+		return nil
+	}
+	tracker := &dashboardMarket{nowMS: deps.Clock.TimeMS}
+	app.Use("/api/bot", func(c *fiber.Ctx) error {
+		c.Locals("dashboardMarket", tracker)
+		return c.Next()
+	})
+	return tracker
+}
+
+func (m *dashboardMarket) observe(msg *data.SeriesMsg) {
+	if m == nil || msg == nil || len(msg.Rows) == 0 {
+		return
+	}
+	for i := len(msg.Rows) - 1; i >= 0; i-- {
+		row := msg.Rows[i]
+		if row == nil || row.IsWarmUp {
+			continue
+		}
+		now := m.nowMS()
+		if msg.TFSecs > 0 {
+			period := int64(msg.TFSecs) * 1000
+			value, ok := m.periods.Load(msg.Pair)
+			if !ok {
+				initial := new(atomic.Int64)
+				initial.Store(period)
+				value, _ = m.periods.LoadOrStore(msg.Pair, initial)
+			}
+			value.(*atomic.Int64).Store(period)
+		}
+		for last := m.lastMS.Load(); now > last; last = m.lastMS.Load() {
+			if m.lastMS.CompareAndSwap(last, now) {
+				break
+			}
+		}
+		return
+	}
+}
+
+func (h *apiHandlers) readDashboardLedger(ctx context.Context) dashboardLedger {
+	var ledger dashboardLedger
+	if !h.runtime() {
+		return ledger
+	}
+	var snapshot execution.AccountSnapshot
+	var err error
+	switch {
+	case h.deps.SharedExecution != nil:
+		account := h.deps.SharedExecution
+		ledger.Mode, ledger.Account = "embedded", account.AccountKey()
+		snapshot, err = account.Snapshot(ctx)
+	case h.deps.HubOrderBridge != nil:
+		bridge := h.deps.HubOrderBridge
+		ledger.Mode, ledger.Account, ledger.Hub = "hub", bridge.Account, bridge.Client
+		if ledger.Hub == nil {
+			return ledger
+		}
+		snapshot, err = ledger.Hub.Snapshot(ctx, ledger.Account)
+	default:
+		if reader := biz.BoundHubAccountReader(*h.deps); reader != nil {
+			ledger.Mode, ledger.Currency = "hub", reader.Currency()
+		}
+		return ledger
+	}
+	ledger.Currency = ledger.Account.SettlementDomain
+	if err == nil {
+		ledger.Snapshot = &snapshot
+	}
+	return ledger
+}
+
+func (h *apiHandlers) dashboardRuntimeHealth(now int64, market *dashboardMarket) dashboardHealth {
+	unknown := dashboardSignal{State: "unknown"}
+	health := dashboardHealth{unknown, unknown, unknown, unknown}
+	if h.runtime() && h.deps.Core != nil {
+		health.Process = dashboardSignal{"normal", h.startAt()}
+		if !h.deps.Core.IsBotRunning() {
+			health.Process = dashboardSignal{"stalled", now}
+		}
+		if ctx := h.deps.Core.Context(); ctx != nil && ctx.Err() != nil {
+			health.Process = dashboardSignal{"error", now}
+		}
+	}
+	var last, staleAfter int64
+	if market != nil {
+		last = market.lastMS.Load()
+		if last > 0 {
+			var interval int64
+			market.periods.Range(func(_, period any) bool {
+				interval = shortestDashboardPeriod(interval, period.(*atomic.Int64).Load())
+				return true
+			})
+			staleAfter = max(15_000, 2*interval)
+		}
+	}
+	if last == 0 && h.runtime() && h.deps.Market != nil {
+		copied := h.deps.Market.PairCopied
+		last = copied.LastCopiedMs()
+		staleAfter = dashboardMarketStaleAfter(copied)
+	}
+	if last > 0 {
+		health.Market = dashboardSignal{"normal", last}
+		if now-last > staleAfter {
+			health.Market.State = "stalled"
+		}
+	}
+	return health
+}
+
+func dashboardMarketStaleAfter(copied *com.PairCopiedState) int64 {
+	const minimum = int64(15_000)
+	var interval int64
+	for _, progress := range copied.GetPairCopieds() {
+		interval = shortestDashboardPeriod(interval, progress[1])
+	}
+	return max(minimum, 2*interval)
+}
+
+func shortestDashboardPeriod(current, candidate int64) int64 {
+	if candidate > 0 && (current == 0 || candidate < current) {
+		return candidate
+	}
+	return current
+}
+
+func (h *apiHandlers) dashboardContext() (context.Context, context.CancelFunc) {
+	ctx := context.Background()
+	if h.runtime() && h.deps.Core != nil && h.deps.Core.Context() != nil {
+		ctx = h.deps.Core.Context()
+	}
+	return context.WithTimeout(ctx, 3*time.Second)
+}
+
+func (h *apiHandlers) readExecutionStatus(account string, market *dashboardMarket) executionStatus {
+	ctx, cancel := h.dashboardContext()
+	defer cancel()
+	now := h.nowMS()
+	result := executionStatus{Health: h.dashboardRuntimeHealth(now, market), Mode: "legacy", Environment: h.runEnv()}
+	ledger := h.readDashboardLedger(ctx)
+	if ledger.Mode == "" {
+		return result
+	}
+	result.Mode, result.Currency = ledger.Mode, ledger.Currency
+	_, metrics, _, _ := h.executionAccount(account)
+	if metrics.Valid {
+		result.Equity, result.Available = finiteNumber(metrics.Equity), finiteNumber(metrics.Available)
+	}
+	snapshot := ledger.Snapshot
+	switch {
+	case snapshot != nil || metrics.Valid:
+		result.Health.Connection = dashboardSignal{"normal", now}
+	case ledger.Hub != nil || ledger.Mode == "embedded":
+		result.Health.Connection = dashboardSignal{"error", now}
+	}
+	if ledger.Mode == "embedded" && snapshot != nil {
+		if state, err := h.deps.SharedExecution.DashboardStatus(ctx, snapshot.Checkpoint, 0); err == nil {
+			result.applyAccountStatus(state)
+			if state.Ready {
+				result.Recovery = "active"
+			} else {
+				result.Recovery = "initializing"
+			}
+		}
+	}
+	if hub, ok := ledger.Hub.(interface {
+		RecoveryStatuses(context.Context) ([]execution.HubRecoveryStatus, error)
+	}); ok {
+		if rows, err := hub.RecoveryStatuses(ctx); err == nil {
+			for _, row := range rows {
+				if row.Account == ledger.Account {
+					result.Recovery = row.State
+					result.Health.Connection = dashboardSignal{"normal", now}
+					break
+				}
+			}
+		}
+	}
+	if snapshot == nil {
+		return result
+	}
+	if hub, ok := ledger.Hub.(interface {
+		DashboardStatus(context.Context, execution.AccountKey, int64) (execution.DashboardAccountStatus, error)
+	}); ok {
+		if state, err := hub.DashboardStatus(ctx, ledger.Account, snapshot.Checkpoint); err == nil {
+			result.applyAccountStatus(state)
+		}
+	}
+	result.RiskFrozen = &snapshot.RiskFrozen
+	result.Lots = make([]dashboardLot, 0, len(snapshot.Lots))
+	result.Orders = make([]dashboardOrder, 0, len(snapshot.Orders))
+	for _, lot := range snapshot.Lots {
+		result.Lots = append(result.Lots, dashboardLot{lot.ID, lot.Strategy, lot.Instrument.ID, lot.SignedSteps, lot.CostBasis})
+	}
+	for _, order := range snapshot.Orders {
+		switch order.State {
+		case execution.OrderFilled, execution.OrderCanceled, execution.OrderRejected:
+			continue
+		}
+		uncertain := order.State == execution.OrderSending || order.State == execution.OrderUnknown || order.State == execution.OrderCancelPending
+		result.Orders = append(result.Orders, dashboardOrder{
+			order.Intent.ID, order.Intent.Instrument.ID, order.Intent.Side, order.State,
+			order.Intent.Steps, order.FilledSteps, uncertain,
+		})
+	}
+	if snapshot.RiskFrozen {
+		result.Health.Reconciliation = dashboardSignal{State: "error"}
+	}
+	return result
+}
+
+func (s *executionStatus) applyAccountStatus(state execution.DashboardAccountStatus) {
+	if state.SenderPID > 0 {
+		s.SenderPID = &state.SenderPID
+	}
+	s.LastLossStop = state.LastLossStop
+	if !state.Ready {
+		s.Health.Reconciliation = dashboardSignal{State: "stalled"}
+	}
+	if state.ReconciledAt > 0 {
+		s.LastReconciliation = &dashboardSignal{"normal", state.ReconciledAt}
+		if state.Ready {
+			s.Health.Reconciliation = *s.LastReconciliation
+		}
+	}
+}
+
+func finiteNumber(value float64) *float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	return &value
+}
+
+func (h *apiHandlers) readRiskSummary(account string) riskSummary {
+	ctx, cancel := h.dashboardContext()
+	defer cancel()
+	now := h.nowMS()
+	ledger := h.readDashboardLedger(ctx)
+	until := h.noEnterUntil(account)
+	result := riskSummary{Currency: ledger.Currency, EntryUntilMS: until}
+	enabled := until <= now
+	if h.runtime() {
+		if cfg := h.deps.AccountConfigs()[account]; cfg != nil && cfg.NoTrade {
+			enabled = false
+		}
+	}
+	if !enabled || ledger.Mode == "" {
+		result.EntryEnabled = &enabled
+	}
+	if ledger.Mode == "" {
+		return result
+	}
+	_, metrics, _, _ := h.executionAccount(account)
+	if metrics.Valid {
+		if metrics.Equity >= metrics.Available && metrics.Available > 0 {
+			result.MarginUsed = finiteNumber(metrics.Equity - metrics.Available)
+		}
+		if peak := h.deps.Strategies.AccountPeakEquity(account); peak > 0 {
+			result.AccountDrawdown = finiteNumber(max(0, 1-metrics.Equity/peak))
+		}
+	}
+	if ledger.Snapshot == nil {
+		return result
+	}
+	if ledger.Snapshot.RiskFrozen {
+		enabled = false
+		result.EntryEnabled = &enabled
+	}
+	if owner := h.deps.SharedExecution; owner != nil {
+		dayStart := time.UnixMilli(now).UTC().Truncate(24 * time.Hour).UnixMilli()
+		if state, err := owner.DashboardStatus(ctx, 0, dayStart); err == nil {
+			result.EntryUntilMS = max(result.EntryUntilMS, state.PausedUntilMS)
+			enabled = enabled && result.EntryUntilMS <= now
+			result.EntryEnabled = &enabled
+			if metrics.Valid && state.DailyPeak != nil {
+				result.DailyDrawdown = finiteNumber(max(0, 1-metrics.Equity/state.DailyPeak.InexactFloat64()))
+			}
+		}
+	}
+	instrumentSymbols := make(map[string]string)
+	bridge := h.deps.SharedOrderBridge
+	if bridge == nil && h.deps.HubOrderBridge != nil {
+		bridge = &h.deps.HubOrderBridge.Bridge
+	}
+	if bridge != nil {
+		for symbol, instrument := range bridge.Instruments {
+			instrumentSymbols[instrument.ID] = symbol
+		}
+	}
+	result.Positions, result.GrossExposure = dashboardExposure(ledger.Snapshot.ActualPositions, func(inst execution.Instrument) decimal.Decimal {
+		if ledger.Hub != nil {
+			q, err := ledger.Hub.VisibleQuote(ctx, ledger.Account, inst.ID)
+			if err == nil && q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
+				return q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+			}
+		}
+		for _, symbol := range []string{instrumentSymbols[inst.ID], inst.ID} {
+			if symbol != "" {
+				if price := h.price(symbol); price > 0 && finiteNumber(price) != nil {
+					return decimal.NewFromFloat(price)
+				}
+			}
+		}
+		return decimal.Zero
+	})
+	return result
+}
+
+func dashboardExposure(lots []execution.VirtualLot, mark func(execution.Instrument) decimal.Decimal) ([]dashboardPosition, *decimal.Decimal) {
+	positions := make([]dashboardPosition, 0, len(lots))
+	gross := decimal.Zero
+	complete := true
+	for _, lot := range lots {
+		if lot.SignedSteps == 0 {
+			continue
+		}
+		row := dashboardPosition{Instrument: lot.Instrument.ID, Direction: "long"}
+		if lot.SignedSteps < 0 {
+			row.Direction = "short"
+		}
+		if price := mark(lot.Instrument); price.IsPositive() && lot.Instrument.ValidMark(price) {
+			value := lot.Instrument.Notional(lot.SignedSteps, price).Abs()
+			row.Notional = &value
+			gross = gross.Add(value)
+		} else {
+			complete = false
+		}
+		positions = append(positions, row)
+	}
+	slices.SortFunc(positions, func(a, b dashboardPosition) int { return strings.Compare(a.Instrument, b.Instrument) })
+	if !complete {
+		return positions, nil
+	}
+	return positions, &gross
+}
+
+func (h *apiHandlers) regStatusAPI(api fiber.Router) {
+	api.Get("/exec_status", func(c *fiber.Ctx) error {
+		return h.withStatusAccount(c, func(account string) error {
+			market, _ := c.Locals("dashboardMarket").(*dashboardMarket)
+			return c.JSON(h.readExecutionStatus(account, market))
+		})
+	})
+	api.Get("/risk_summary", func(c *fiber.Ctx) error {
+		return h.withStatusAccount(c, func(account string) error { return c.JSON(h.readRiskSummary(account)) })
+	})
+	h.regEventsAPI(api)
+}
+
+func (h *apiHandlers) withStatusAccount(c *fiber.Ctx, handler FnAccCB) error {
+	return wrapAccount(c, func(account string) error {
+		if h.runtime() && h.deps.DefaultAccount != "" && account != h.deps.DefaultAccount {
+			return fiber.NewError(fiber.StatusForbidden, "account unavailable on this robot")
+		}
+		return handler(account)
+	})
+}

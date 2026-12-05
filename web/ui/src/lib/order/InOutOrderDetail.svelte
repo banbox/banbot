@@ -4,21 +4,27 @@
   import * as m from '$lib/paraglide/messages';
   import type { InOutOrder } from '$lib/order/types';
   import Modal from '../kline/Modal.svelte';
+  import OrderLifecycle from './OrderLifecycle.svelte';
 
   let { 
     show=$bindable(false),
     order=undefined,
     editable=false,
+    lifecycleExchange,
+  }: {
+    show?: boolean;
+    order?: InOutOrder | null;
+    editable?: boolean;
+    lifecycleExchange?: string;
   } = $props();
   
   // 将 order 设置为可响应的状态
   let currentOrder = $state<InOutOrder | null>(null);
-  let isEditable = $state(editable);
+  let isEditable = $derived(editable);
   
   // 监听 order 变化
   $effect(() => {
-    currentOrder = order;
-    isEditable = editable;
+    currentOrder = order ?? null;
   });
 
   // 订单状态数组
@@ -228,6 +234,12 @@
       </div>
     </div>
   
+    {#if lifecycleExchange !== undefined}
+      {#key currentOrder.id}
+        <OrderLifecycle order={currentOrder} exchange={lifecycleExchange} />
+      {/key}
+    {/if}
+
     <!-- 入场订单详情 -->
     {#if currentOrder.enter}
     <div class="bg-base-100 rounded-lg shadow-sm border border-base-200">

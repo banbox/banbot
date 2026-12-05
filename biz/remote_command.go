@@ -1,6 +1,8 @@
 package biz
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -21,9 +23,14 @@ const (
 	RemoteSourceWeb      = "web"
 	RemoteSourceTelegram = "telegram"
 	RemoteSourceCLI      = "cli"
+	RemoteSourceMCP      = "mcp"
 
 	RemoteActionCloseOrder    = "close_order"
 	RemoteActionTradingSwitch = "trading_switch"
+	RemoteActionForceEnter    = "force_enter"
+	RemoteActionSetJobParams  = "set_job_params"
+	RemoteActionSetJobEnabled = "set_job_enabled"
+	RemoteActionSetEntryPause = "set_entry_pause"
 )
 
 type RemoteCommand struct {
@@ -40,6 +47,12 @@ type RemoteCommand struct {
 	UntilMS      int64
 	ExitTag      string
 	ExecClose    func() (int, int, *errs.Error)
+	// Principal is the authenticated identity for rate limits and idempotency.
+	// Actor can additionally include a client label for audit.
+	Principal string
+	Job       RemoteJobID
+	Entry     RemoteEntry
+	Params    map[string]float64
 }
 
 type RemoteCommandResult struct {
@@ -47,23 +60,37 @@ type RemoteCommandResult struct {
 	CloseNum   int
 	FailNum    int
 	UntilMS    int64
+	Submitted  bool
+}
+
+type remoteCommandKey struct {
+	source, actor, account, action, key string
+}
+
+type remoteCommandOutcome struct {
+	payload [32]byte
+	result  RemoteCommandResult
+	err     *errs.Error
 }
 
 type RemoteCommandService struct {
 	deps    *RuntimeDeps
 	mu      sync.Mutex
-	seen    map[string]*RemoteCommandResult
-	pending map[string]bool // idempotency keys currently executing
+	seen    map[remoteCommandKey]remoteCommandOutcome
+	pending map[remoteCommandKey][32]byte
 	lastHit map[string]time.Time
 	now     func() time.Time
+	jobsMu  sync.Mutex
+	jobs    map[remoteJobKey]*remoteJobState
 }
 
 func NewRemoteCommandService() *RemoteCommandService {
 	return &RemoteCommandService{
-		seen:    make(map[string]*RemoteCommandResult),
-		pending: make(map[string]bool),
+		seen:    make(map[remoteCommandKey]remoteCommandOutcome),
+		pending: make(map[remoteCommandKey][32]byte),
 		lastHit: make(map[string]time.Time),
 		now:     time.Now,
+		jobs:    make(map[remoteJobKey]*remoteJobState),
 	}
 }
 
@@ -80,36 +107,74 @@ func RunRemoteCommand(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
 }
 
 func (s *RemoteCommandService) Run(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	return s.run(cmd, false)
+}
+
+func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCommandResult, *errs.Error) {
 	if cmd.Source == "" || cmd.Action == "" || cmd.Account == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "source/action/account required")
 	}
-	accounts := config.Accounts
-	if s.deps != nil {
-		accounts = s.deps.AccountConfigs()
-	}
-	if cfg, ok := accounts[cmd.Account]; !ok || cfg == nil {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "account invalid: %s", cmd.Account)
-	} else if cfg.NoTrade {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "account no trade permission: %s", cmd.Account)
-	}
 	if cmd.Actor == "" {
 		cmd.Actor = cmd.Source
+	}
+	if err := s.checkAccount(cmd.Account); err != nil {
+		s.mu.Lock()
+		s.auditLocked(cmd, "rejected", nil, err)
+		s.mu.Unlock()
+		return nil, err
 	}
 	hasIdempotency := cmd.Idempotency != "" || (cmd.Action == RemoteActionCloseOrder && cmd.OrderID > 0)
 	if hasIdempotency && cmd.Idempotency == "" {
 		cmd.Idempotency = cmd.defaultKey()
 	}
+	key := remoteCommandKey{cmd.Source, cmd.commandPrincipal(), cmd.Account, cmd.Action, cmd.Idempotency}
+	var payload [32]byte
+	if hasIdempotency {
+		switch cmd.Action {
+		case RemoteActionCloseOrder:
+			encoded, _ := json.Marshal(struct {
+				OrderID   int64
+				All       bool
+				Confirmed bool
+				ExitTag   string
+				BotOrders bool
+			}{cmd.OrderID, cmd.All, cmd.Confirmed, cmd.ExitTag, botClose})
+			payload = sha256.Sum256(encoded)
+		case RemoteActionForceEnter, RemoteActionSetJobParams, RemoteActionSetJobEnabled, RemoteActionSetEntryPause:
+			encoded, err := json.Marshal(struct {
+				Job          RemoteJobID
+				Entry        RemoteEntry
+				Params       map[string]float64
+				Confirmed    bool
+				Enable       bool
+				DisableHours int
+				UntilMS      int64
+			}{cmd.Job, cmd.Entry, cmd.Params, cmd.Confirmed, cmd.Enable, cmd.DisableHours, cmd.UntilMS})
+			if err != nil {
+				return nil, errs.NewMsg(errs.CodeParamInvalid, "invalid command payload")
+			}
+			payload = sha256.Sum256(encoded)
+		}
+	}
 
 	s.mu.Lock()
 	if hasIdempotency {
-		if res, ok := s.seen[cmd.Idempotency]; ok {
-			s.auditLocked(cmd, "idempotent", res, nil)
+		outcome, seen := s.seen[key]
+		pending, inProgress := s.pending[key]
+		if seen && outcome.payload != payload || inProgress && pending != payload {
+			err := errs.NewMsg(errs.CodeParamInvalid, "idempotency key already used with a different payload")
+			s.auditLocked(cmd, "rejected", nil, err)
 			s.mu.Unlock()
-			cp := *res
-			cp.Idempotent = true
-			return &cp, nil
+			return nil, err
 		}
-		if s.pending[cmd.Idempotency] {
+		if seen {
+			s.auditLocked(cmd, "idempotent", &outcome.result, outcome.err)
+			s.mu.Unlock()
+			cp := outcome.result
+			cp.Idempotent = true
+			return &cp, outcome.err
+		}
+		if inProgress {
 			// the same command is still executing; never run it twice concurrently
 			s.auditLocked(cmd, "in_progress", nil, nil)
 			s.mu.Unlock()
@@ -117,7 +182,7 @@ func (s *RemoteCommandService) Run(cmd RemoteCommand) (*RemoteCommandResult, *er
 		}
 	}
 	now := s.now()
-	rateKey := cmd.Source + ":" + cmd.Actor + ":" + cmd.Action
+	rateKey := cmd.Source + ":" + cmd.commandPrincipal() + ":" + cmd.Action
 	if last, ok := s.lastHit[rateKey]; ok && now.Sub(last) < time.Second {
 		s.auditLocked(cmd, "rate_limited", nil, nil)
 		s.mu.Unlock()
@@ -125,29 +190,45 @@ func (s *RemoteCommandService) Run(cmd RemoteCommand) (*RemoteCommandResult, *er
 	}
 	s.lastHit[rateKey] = now
 	if hasIdempotency {
-		s.pending[cmd.Idempotency] = true
+		// Web callers can pass strings backed by a pooled request buffer.
+		key.actor = strings.Clone(key.actor)
+		key.account = strings.Clone(key.account)
+		key.key = strings.Clone(key.key)
+		s.pending[key] = payload
 	}
 	s.mu.Unlock()
 
+	if hasIdempotency {
+		defer func() {
+			s.mu.Lock()
+			delete(s.pending, key)
+			s.mu.Unlock()
+		}()
+	}
 	var res *RemoteCommandResult
 	var err *errs.Error
 	switch cmd.Action {
 	case RemoteActionCloseOrder:
-		res, err = s.runClose(cmd)
+		res, err = s.runClose(cmd, botClose)
 	case RemoteActionTradingSwitch:
 		res, err = s.runTradingSwitch(cmd)
+	case RemoteActionForceEnter:
+		res, err = s.runForceEnter(cmd)
+	case RemoteActionSetJobParams, RemoteActionSetJobEnabled:
+		res, err = s.runJobControl(cmd)
+	case RemoteActionSetEntryPause:
+		res, err = s.runEntryPause(cmd)
 	default:
 		err = errs.NewMsg(errs.CodeParamInvalid, "invalid remote action: %s", cmd.Action)
 	}
 
 	s.mu.Lock()
-	if hasIdempotency {
-		delete(s.pending, cmd.Idempotency)
+	if hasIdempotency && res != nil && (err == nil || res.Submitted || cmd.Action == RemoteActionCloseOrder) {
+		// Close results start at the dispatch boundary. An error there can
+		// follow submission even when the manager reports zero successes.
+		s.seen[key] = remoteCommandOutcome{payload: payload, result: *res, err: err}
 	}
 	if err == nil {
-		if hasIdempotency {
-			s.seen[cmd.Idempotency] = res
-		}
 		s.auditLocked(cmd, "ok", res, nil)
 	} else {
 		s.auditLocked(cmd, "error", res, err)
@@ -156,7 +237,29 @@ func (s *RemoteCommandService) Run(cmd RemoteCommand) (*RemoteCommandResult, *er
 	return res, err
 }
 
-func (s *RemoteCommandService) runClose(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+func (cmd RemoteCommand) commandPrincipal() string {
+	if cmd.Principal != "" {
+		return cmd.Principal
+	}
+	return cmd.Actor
+}
+
+func (s *RemoteCommandService) checkAccount(account string) *errs.Error {
+	accounts := config.Accounts
+	if s.deps != nil {
+		accounts = s.deps.AccountConfigs()
+	}
+	cfg := accounts[account]
+	if cfg == nil {
+		return errs.NewMsg(errs.CodeParamInvalid, "account invalid: %s", account)
+	}
+	if cfg.NoTrade {
+		return errs.NewMsg(errs.CodeParamInvalid, "account no trade permission: %s", account)
+	}
+	return nil
+}
+
+func (s *RemoteCommandService) runClose(cmd RemoteCommand, botClose bool) (*RemoteCommandResult, *errs.Error) {
 	if cmd.All && !cmd.Confirmed {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "close all requires confirmation")
 	}
@@ -164,11 +267,19 @@ func (s *RemoteCommandService) runClose(cmd RemoteCommand) (*RemoteCommandResult
 		// OrderID<=0 must never fall through to "close every order"; that needs explicit All.
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "invalid order id: %d", cmd.OrderID)
 	}
-	if cmd.ExecClose == nil {
+	exec := cmd.ExecClose
+	if botClose {
+		var err *errs.Error
+		exec, err = s.prepareBotClose(cmd)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if exec == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "close executor required")
 	}
-	closeNum, failNum, err := cmd.ExecClose()
-	return &RemoteCommandResult{CloseNum: closeNum, FailNum: failNum}, err
+	closeNum, failNum, err := exec()
+	return &RemoteCommandResult{CloseNum: closeNum, FailNum: failNum, Submitted: closeNum > 0}, err
 }
 
 func (s *RemoteCommandService) runTradingSwitch(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -225,6 +336,9 @@ func (s *RemoteCommandService) auditLocked(cmd RemoteCommand, status string, res
 		fields = append(fields, zap.Error(err))
 	}
 	log.Info("remote command audit", fields...)
+	if auditErr := s.appendRemoteAudit(cmd, status, res, err); auditErr != nil {
+		log.Error("persist remote command audit", zap.Error(auditErr))
+	}
 }
 
 func (cmd RemoteCommand) defaultKey() string {
@@ -256,36 +370,48 @@ func (s *RemoteCommandService) CloseOrders(cmd RemoteCommand) (*RemoteCommandRes
 		cmd.ExitTag = core.ExitTagUserExit
 	}
 	cmd.Action = RemoteActionCloseOrder
-	cmd.ExecClose = func() (int, int, *errs.Error) {
-		if s.deps != nil {
-			if s.deps.Orders == nil {
-				return 0, 0, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-			}
-			openOrders, lock := s.deps.Orders.GetOpenODs(cmd.Account)
-			lock.Lock()
-			orders := make([]*ormo.InOutOrder, 0, len(openOrders))
-			for _, order := range openOrders {
-				// Terminal projections stay in the registry on execution-backed managers.
-				if order == nil || order.Status >= ormo.InOutStatusFullExit {
-					continue
-				}
-				if cmd.OrderID <= 0 || order.ID == cmd.OrderID {
-					orders = append(orders, order)
-				}
-			}
-			lock.Unlock()
-			if cmd.OrderID > 0 && len(orders) == 0 {
-				return 0, 0, errs.NewMsg(errs.CodeParamInvalid, "order not found: %d", cmd.OrderID)
-			}
-			return CloseAccOrdersWithState(s.deps.Trading, cmd.Account, orders, &strat.ExitReq{Tag: cmd.ExitTag, Force: true})
+	return s.run(cmd, true)
+}
+
+func (s *RemoteCommandService) prepareBotClose(cmd RemoteCommand) (func() (int, int, *errs.Error), *errs.Error) {
+	req := &strat.ExitReq{Tag: cmd.ExitTag, Force: true}
+	if s.deps != nil {
+		if s.deps.Orders == nil {
+			return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 		}
-		orders, err := FindOpenOrders(cmd.Account, cmd.OrderID)
-		if err != nil {
-			return 0, 0, err
+		openOrders, lock := s.deps.Orders.GetOpenODs(cmd.Account)
+		lock.Lock()
+		orders := make([]*ormo.InOutOrder, 0, len(openOrders))
+		for _, order := range openOrders {
+			// Terminal projections stay in the registry on execution-backed managers.
+			if order == nil || order.Status >= ormo.InOutStatusFullExit {
+				continue
+			}
+			if cmd.OrderID <= 0 || order.ID == cmd.OrderID {
+				orders = append(orders, order)
+			}
 		}
-		return CloseAccOrders(cmd.Account, orders, &strat.ExitReq{Tag: cmd.ExitTag, Force: true})
+		lock.Unlock()
+		if cmd.OrderID > 0 && len(orders) == 0 {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "order not found: %d", cmd.OrderID)
+		}
+		if s.deps.Trading == nil || s.deps.Trading.OrderManager(cmd.Account) == nil {
+			return nil, errs.NewMsg(core.ErrRunTime, "order manager is not initialized: %s", cmd.Account)
+		}
+		return func() (int, int, *errs.Error) {
+			return CloseAccOrdersWithState(s.deps.Trading, cmd.Account, orders, req)
+		}, nil
 	}
-	return s.Run(cmd)
+	orders, err := FindOpenOrders(cmd.Account, cmd.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	if GetOdMgr(cmd.Account) == nil {
+		return nil, errs.NewMsg(errs.CodeRunTime, "order manager not found for account: %s", cmd.Account)
+	}
+	return func() (int, int, *errs.Error) {
+		return CloseAccOrders(cmd.Account, orders, req)
+	}, nil
 }
 
 func FindOpenOrders(account string, orderID int64) ([]*ormo.InOutOrder, *errs.Error) {

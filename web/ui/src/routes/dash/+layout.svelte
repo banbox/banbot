@@ -9,8 +9,20 @@
   import Modal from '$lib/kline/Modal.svelte';
   import {site} from '$lib/stores/site';
   import {localizeHref} from "$lib/paraglide/runtime";
-  import {onMount} from "svelte";
+  import {onMount, setContext} from "svelte";
   import {themeMode, setThemeMode, type ThemeMode} from '$lib/stores/theme';
+  import { factorMenuEnabled } from '$lib/results/live-api';
+  import AgentPanel from '$lib/agent/AgentPanel.svelte';
+  import { agentContext, agentScope, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
+
+  let showAgent = $state(false);
+  let agentButton = $state<HTMLButtonElement>();
+  let selection = $state<Partial<PageContext>>({});
+  setContext<SetAgentContext>(agentContext, (value) => { selection = value; });
+  function closeAgent() {
+    showAgent = false;
+    agentButton?.focus();
+  }
 
   let { children } = $props();
   const themeOptions: { key: ThemeMode; text: () => string }[] = [
@@ -34,14 +46,18 @@
   const menuItems = $derived([
     { path: localizeHref('/dash/board'), icon: 'home', text: m.home() },
     { path: localizeHref('/dash/strat_job'), icon: 'square-stack-3', text: m.strat_job() },
+    { path: localizeHref('/dash/order'), icon: 'number-list', text: m.order() },
+    { path: localizeHref('/dash/exec'), icon: 'tool', text: m.exec_title() },
+    { path: localizeHref('/dash/risk'), icon: 'chart-bar', text: m.exec_risk_title() },
+    ...($factorMenuEnabled ? [{ path: localizeHref('/dash/factor'), icon: 'chart-bar', text: m.factor_title() }] : []),
     { path: localizeHref('/dash/kline'), icon: 'chart-bar', text: m.kline() },
     { path: localizeHref('/dash/series'), icon: 'chart-bar', text: m.data() },
     { path: localizeHref('/dash/perf'), icon: 'calender', text: m.perf() },
-    { path: localizeHref('/dash/order'), icon: 'number-list', text: m.order() },
-    { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate(), hideInDryRun: true },
+    { path: localizeHref('/dash/audit'), icon: 'document-text', text: m.live_audit() },
+    { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() },
     { path: localizeHref('/dash/setting'), icon: 'setting', text: m.config() },
+    { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate(), hideInDryRun: true },
     { path: localizeHref('/dash/tool'), icon: 'tool', text: m.tools(), hideInDryRun: true },
-    { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() }
   ].filter(item => $acc.env !== 'dry_run' || !item.hideInDryRun));
 
   function clickAccount(acc: BotAccount) {
@@ -62,14 +78,22 @@
     }, 500)
   }
 
-  onMount(async () => {
+  onMount(() => {
+    let active = true;
+    collapsed = window.matchMedia('(max-width: 767px)').matches;
     checkIfInIframe();
     loadAccounts().then(() => {
+      if (!active) return;
       $site.apiHost = $acc.url;
+      $site.liveChart = true;
       $site.apiReady = true;
       $site.apiReadyCbs.forEach(cb => cb());
       $site.apiReadyCbs = [];
-    })
+    });
+    return () => {
+      active = false;
+      $site.liveChart = false;
+    };
   });
 </script>
 
@@ -92,8 +116,11 @@
     <ul class="menu w-full menu-vertical py-2 px-1.5 gap-1">
       {#each menuItems as {path, icon, text}}
         <li>
-          <a 
-            href={path} 
+          <a
+            href={path}
+            aria-label={text}
+            title={collapsed ? text : undefined}
+            aria-current={page.url.pathname.includes(path) ? 'page' : undefined}
             class="rounded-md transition-all duration-200 {page.url.pathname.includes(path) ? 'bg-primary text-primary-content font-medium shadow-sm hover:bg-primary' : 'hover:bg-primary/20 hover:text-primary'}"
           >
             <Icon name={icon} class="size-5" />
@@ -106,11 +133,12 @@
     </ul>
   </aside> 
 	
-	<div class="flex-1 flex flex-col bg-base-100">
+	<div class="min-w-0 flex-1 flex flex-col bg-base-100">
     {#if !$site.isInIframe}
     <header class="navbar bg-base-100 shadow-sm h-12 px-3 border-b border-base-200">
       <div class="navbar-start">
-        <button class="btn btn-ghost btn-sm btn-circle hover:bg-base-200 transition-colors" onclick={toggleCollapse}>
+        <button class="btn btn-ghost btn-sm btn-circle hover:bg-base-200 transition-colors"
+          aria-label={m.menu()} aria-expanded={!collapsed} onclick={toggleCollapse}>
           <Icon name={collapsed ? 'double-right' : 'double-left'} class="w-4 h-4" />
         </button>
       </div>
@@ -152,22 +180,33 @@
         </details>
         <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200">{m.bot_list()}</a>
         <button class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200" onclick={() => showAddBot = true}>{m.add_bot()}</button>
+        <button type="button" class="btn btn-ghost btn-sm btn-circle" title={m.agent_title()} aria-label={m.agent_title()}
+          aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
+          disabled={!$acc.token} onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-4"/></button>
       </div>
     </header>
     {/if}
 		
-		<main class="flex-1 flex flex-col relative">
+    <div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
+		<main class="flex-1 min-w-0 flex flex-col relative self-stretch">
 			{@render children()}
 
 			<!-- 悬浮菜单控制按钮 - 仅在iframe模式下显示 -->
 			{#if $site.isInIframe}
 			<button
 				class="fixed bottom-4 left-4 z-50 btn btn-circle btn-primary shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-105"
+				aria-label={m.menu()} aria-expanded={!collapsed}
 				onclick={toggleCollapse}
 			>
 				<Icon name={collapsed ? 'double-right' : 'double-left'} class="w-5 h-5" />
 			</button>
 			{/if}
 		</main>
+      {#if showAgent && $acc.token}
+        {#key JSON.stringify([$acc.id, $acc.token])}
+          <AgentPanel live={true} scope={agentScope($acc)} account={$acc.account} context={{ ...pageContext(page.url), ...selection }} close={closeAgent}/>
+        {/key}
+      {/if}
+    </div>
 	</div>
 </div>

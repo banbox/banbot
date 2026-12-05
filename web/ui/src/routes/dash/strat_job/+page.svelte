@@ -3,6 +3,10 @@
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi } from '$lib/netio';
+  import { alerts } from '$lib/stores/alerts';
+  import { getOps, jobKey, remoteKey, runLiveAction, type JobControl } from '$lib/dash/ops';
+  import { acc } from '$lib/dash/store';
+  import { watchDashboard } from '$lib/dash/events';
   import Modal from '$lib/kline/Modal.svelte';
   import {fmtDateStrTZ} from '$lib/dateutil';
 
@@ -18,26 +22,20 @@
     price: number;
     odNum: number;
     lastBarMS: number;
-    args: Array<{title: string, value: any}>;
   }
 
   let selectedStrategy = $state('all');
   let jobs = $state<PairStgyTf[]>([]);
   let stratList = $state<StgyVer[]>([]);
   let showJobEdit = $state(false);
-  let showCode = $state(false);
-  let activeStgy = $state('');
-  let stgyContent = $state('');
-  
-  let job = $state<PairStgyTf>({
-    pair: '',
-    strategy: '',
-    tf: '',
-    price: 0,
-    odNum: 0,
-    lastBarMS: 0,
-    args: []
-  });
+  let canWrite = $state(false);
+  let controls = $state<Record<string, JobControl>>({});
+  let activeJob = $state<JobControl>();
+  let draft = $state<Record<string, number | undefined>>({});
+  let busy = $state(false);
+  let paramAttempt: { body: string; key: string } | undefined;
+  let request = 0;
+  let dashboardAccount: typeof $acc | undefined;
 
   // 获取指定策略下的所有交易对信息
   function getPairsByStrategy(strategy: string) {
@@ -78,8 +76,11 @@
     }
   }
 
-  async function loadData() {
-    const rsp = await getAccApi('/stg_jobs');
+  async function loadData(isCurrent = () => true) {
+    const account = $acc;
+    const started = ++request;
+    const [rsp, ops] = await Promise.all([getAccApi('/stg_jobs'), getOps()]);
+    if (!isCurrent() || started !== request || account !== $acc) return;
     if(rsp.code === 200) {
       jobs = rsp.jobs ?? [];
       const strats: Record<string, number> = rsp.strats ?? {};
@@ -88,28 +89,92 @@
         version
       }));
     }
+    canWrite = ops.code === 200 && ops.can_write === true;
+    controls = ops.code === 200
+      ? Object.fromEntries((ops.jobs as JobControl[]).map(item => [jobKey(item), item]))
+      : {};
   }
 
-  function editJobArgs(row: PairStgyTf) {
-    job = {...row};
+  function editJobArgs(row: JobControl) {
+    activeJob = row;
+    draft = Object.fromEntries(row.params.map(param => [param.name, param.value]));
     showJobEdit = true;
   }
 
-  function showJobArgs(row: PairStgyTf) {
-    if(!Array.isArray(row.args)) return '';
-    return row.args
-      .filter(item => item.value)
-      .map(item => item.title)
-      .join(', ');
+  async function saveParams() {
+    if (!activeJob || busy || !canWrite) return;
+    const { pair, tf, strategy, params } = activeJob;
+    const changes = params.filter(param => draft[param.name] !== param.value);
+    if (!changes.length) {
+      showJobEdit = false;
+      return;
+    }
+    const payload = { pair, tf, strategy, params: Object.fromEntries(changes.map(param => [param.name, draft[param.name]])) };
+    const body = JSON.stringify(payload);
+    if (paramAttempt?.body !== body) paramAttempt = { body, key: remoteKey() };
+    busy = true;
+    try {
+      const rsp = await runLiveAction('set_job_params', payload, paramAttempt.key);
+      if (rsp.code !== 200) {
+        alerts.error(rsp.msg || m.live_operation_failed());
+        return;
+      }
+      paramAttempt = undefined;
+      showJobEdit = false;
+      await loadData();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function toggleJob(job: JobControl) {
+    if (!canWrite || busy) return;
+    const { pair, tf, strategy, enabled } = job;
+    busy = true;
+    try {
+      const rsp = await runLiveAction('set_job_enabled', { pair, tf, strategy, enabled: !enabled }, remoteKey());
+      if (rsp.code !== 200) alerts.error(rsp.msg || m.live_operation_failed());
+      await loadData();
+    } finally {
+      busy = false;
+    }
   }
 
   onMount(() => {
-    loadData();
+    const stop = watchDashboard(['jobs'], async (_, isCurrent) => {
+      if (dashboardAccount !== $acc) {
+        dashboardAccount = $acc;
+        selectedStrategy = 'all';
+        jobs = [];
+        stratList = [];
+        canWrite = false;
+        controls = {};
+        showJobEdit = false;
+        activeJob = undefined;
+        paramAttempt = undefined;
+      }
+      await loadData(isCurrent);
+    });
+    return () => { request++; stop(); };
   });
 </script>
 
-<Modal title={activeStgy} bind:show={showCode}>
-  <pre class="overflow-auto max-h-[63vh] h-[800px] p-3 bg-base-200/70 rounded-lg text-sm font-mono break-all">{stgyContent}</pre>
+<Modal title={m.live_job_parameters()} bind:show={showJobEdit} width={520} buttons={[]}>
+  {#if activeJob}
+    <p class="mb-3 break-all font-mono text-sm">{activeJob.pair} · {activeJob.tf} · {activeJob.strategy}</p>
+    <form class="space-y-3" onsubmit={event => { event.preventDefault(); saveParams(); }}>
+      {#each activeJob.params as param (param.name)}
+        <label class="fieldset">
+          <span class="label break-all">{param.name} ({param.min} – {param.max})</span>
+          <input class="input input-sm w-full" type="number" min={param.min} max={param.max}
+            step={param.integer ? 1 : 'any'} bind:value={draft[param.name]} required />
+        </label>
+      {/each}
+      <div class="flex justify-end">
+        <button class="btn btn-sm btn-primary" type="submit" disabled={busy || !canWrite}>{m.save()}</button>
+      </div>
+    </form>
+  {/if}
 </Modal>
 
 <div class="bg-base-100 p-4 min-h-[600px] border border-base-200 flex">
@@ -152,20 +217,34 @@
         </thead>
         <tbody>
           {#each getPairsByStrategy(selectedStrategy) as item}
+            {@const control = selectedStrategy === 'all' ? undefined : controls[jobKey(item)]}
             <tr class="hover:bg-base-200/50 transition-colors">
               <td class="text-sm font-mono">{item.pair}</td>
               <td class="text-sm">{item.tf || item.tfs}</td>
               <td class="text-sm font-mono text-right">{item.price}</td>
-              <td class="text-sm font-mono text-right">{item.odNum || item.totalOdNum}</td>
+              <td class="text-sm font-mono text-right">{item.odNum ?? item.totalOdNum}</td>
               <td class="text-sm font-mono text-right">{fmtDateStrTZ(item.lastBarMS, undefined, $displayTimezone)}</td>
               {#if selectedStrategy !== 'all'}
-                <td class="text-sm text-base-content/70">{showJobArgs(item)}</td>
+                <td class="text-sm text-base-content/70">
+                  {#if control}
+                    <div>{control.enabled ? m.live_entry_enabled() : m.live_entry_paused()}</div>
+                    {#each control.params as param (param.name)}
+                      <div class="font-mono">{param.name} = {param.value}</div>
+                    {/each}
+                  {/if}
+                </td>
                 <td>
-                  {#if Array.isArray(item.args)}
-                    <button class="btn btn-xs bg-primary/90 hover:bg-primary text-primary-content border-none" 
-                            onclick={() => editJobArgs(item)}>
-                      {m.edit()}
-                    </button>
+                  {#if canWrite && control}
+                    <div class="flex flex-wrap gap-2">
+                      {#if control.can_edit}
+                        <button class="btn btn-xs btn-primary" disabled={busy} onclick={() => editJobArgs(control)}>{m.edit()}</button>
+                      {/if}
+                      {#if control.can_toggle}
+                        <button class="btn btn-xs btn-outline" disabled={busy} onclick={() => toggleJob(control)}>
+                          {control.enabled ? m.live_pause_entry() : m.live_resume_entry()}
+                        </button>
+                      {/if}
+                    </div>
                   {/if}
                 </td>
               {:else}

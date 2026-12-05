@@ -52,7 +52,7 @@
       case 'running': return m.running();
       case 'stopped': return m.stopped();
       case 'disconnected': return m.disconnected();
-      default: return "unknown";
+      default: return m.live_unknown();
     }
   }
 
@@ -407,8 +407,8 @@
                         {accStateText(acc.status)}
                       </span>
                   </td>
-                  <td class="text-right font-mono text-sm">{acc.dayDonePft?.toFixed(2)}[{acc.dayDoneNum}]</td>
-                  <td class="text-right font-mono text-sm">{acc.dayOpenPft?.toFixed(2)}[{acc.dayOpenNum}]</td>
+                  <td class="text-right font-mono text-sm">{acc.dayDoneNum == null ? '—' : `${acc.dayDonePft?.toFixed(2) ?? '—'}[${acc.dayDoneNum}]`}</td>
+                  <td class="text-right font-mono text-sm">{acc.dayOpenNum == null ? '—' : `${acc.dayOpenPft?.toFixed(2) ?? '—'}[${acc.dayOpenNum}]`}</td>
                   <td>
                     {#if acc.status !== 'disconnected'}
                       <a class="btn btn-xs btn-primary" href={localizeHref("/dash/board")} onclick={() => activeAcc(acc)}>

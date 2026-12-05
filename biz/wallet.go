@@ -1371,6 +1371,8 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 	}
 	var items []*banexg.Asset
 	var skips []string
+	dashboard := dashboardStreamFor(wallets.runtimeCore, wallets.Account)
+	changed := false
 	for coin, it := range item.Assets {
 		if it.Total == 0 {
 			continue
@@ -1378,10 +1380,12 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 		record, ok := wallets.Items[coin]
 		if ok {
 			record.lock.Lock()
+			changed = changed || dashboard != nil && (record.Available != it.Free || record.UnrealizedPOL != it.UPol)
 			record.Available = it.Free
 			record.UnrealizedPOL = it.UPol
 			record.lock.Unlock()
 		} else {
+			changed = dashboard != nil
 			record = &ItemWallet{
 				Coin:          coin,
 				Available:     it.Free,
@@ -1399,9 +1403,11 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 			isContract = core.IsContract
 		}
 		if isContract {
+			changed = changed || dashboard != nil && (record.Pendings["*"] != it.Used || record.Frozens["*"] != 0)
 			record.Pendings["*"] = it.Used
 			record.Frozens["*"] = 0
 		} else {
+			changed = changed || dashboard != nil && (record.Pendings["*"] != 0 || record.Frozens["*"] != it.Used)
 			record.Pendings["*"] = 0
 			record.Frozens["*"] = it.Used
 		}
@@ -1423,6 +1429,9 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 	// 更新单笔开单金额
 	wallets.TryUpdateStakePctAmt()
 	wallets.observeWalletMetrics(nil, false)
+	if changed {
+		dashboard.publish(DashboardChange{Balance: true}, "")
+	}
 	slices.SortFunc(items, func(a, b *banexg.Asset) int {
 		return -int((a.Total - b.Total) * 100)
 	})

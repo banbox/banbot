@@ -12,6 +12,48 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestWP12APIServerConfigAndRedaction(t *testing.T) {
+	spec, err := LoadRunSpec(&CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: `
+time_start: '20240101'
+time_end: '20240201'
+accounts:
+  acc:
+    api_server:
+      pwd_hash: account-hash
+      role: trade
+api_server:
+  enforce_legacy_write_roles: true
+  allow_unauthenticated_chart_api: true
+  users:
+    - user: old
+      pwd: 123
+    - user: new
+      pwd_hash: user-hash
+`}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := spec.Config().Root
+	server := cfg.APIServer
+	if server == nil || !server.EnforceLegacyWriteRoles || !server.AllowUnauthenticatedChartAPI ||
+		server.Users[0].Password != "123" || server.Users[1].PasswordHash != "user-hash" ||
+		cfg.Accounts["acc"].APIServer.PasswordHash != "account-hash" {
+		t.Fatal("API credential and compatibility settings failed to decode")
+	}
+	safe := cfg.Desensitize()
+	if safe.APIServer.Users[0].Password != "" || safe.APIServer.Users[1].PasswordHash != "" ||
+		safe.Accounts["acc"].APIServer != nil {
+		t.Fatal("sanitized config exposed API credentials")
+	}
+	public, yamlErr := spec.EffectiveYAML(true)
+	if yamlErr != nil {
+		t.Fatal(yamlErr)
+	}
+	if bytes.Contains(public, []byte("user-hash")) || bytes.Contains(public, []byte("account-hash")) {
+		t.Fatal("sanitized RunSpec exposed a password hash")
+	}
+}
+
 func TestRunSpecDisplayTimezoneAndCLIRange(t *testing.T) {
 	args := &CmdArgs{
 		NoDefault:  true,

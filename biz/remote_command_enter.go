@@ -1,0 +1,103 @@
+package biz
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"math"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg/errs"
+)
+
+type RemoteEntry struct {
+	Side     string  `json:"side"`
+	Cost     float64 `json:"cost"`
+	Limit    float64 `json:"limit"`
+	StopLoss float64 `json:"stop_loss"`
+}
+
+func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	if !cmd.Confirmed {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "manual entry requires confirmation")
+	}
+	entry := cmd.Entry
+	if entry.Side != "long" && entry.Side != "short" {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "side must be long or short")
+	}
+	if !remoteFinite(entry.Cost) || entry.Cost <= 0 || !remoteFinite(entry.Limit) || entry.Limit < 0 ||
+		!remoteFinite(entry.StopLoss) || entry.StopLoss < 0 {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "entry cost must be positive; limit and stop loss must be nonnegative")
+	}
+	mgr, err := s.remoteOrderManager(cmd.Account)
+	if err != nil {
+		return nil, err
+	}
+	job := s.remoteJob(cmd.Account, cmd.Job)
+	if job == nil || job.Env == nil {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is not available")
+	}
+	unlock, err := s.lockRemoteJob(cmd.Account, cmd.Job, job)
+	if err != nil {
+		return nil, err
+	}
+	if job.IsWarmUpState() || job.PairRemovalPending() || s.EntryPauseUntil(cmd.Account) > s.clockMS() {
+		unlock()
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task or account is paused or not ready for entry")
+	}
+	req := &strat.EnterReq{
+		Tag: core.EnterTagUserOpen, Short: entry.Side == "short", LegalCost: entry.Cost,
+		Limit: entry.Limit, StopLoss: entry.StopLoss, OrderType: core.OrderTypeMarket,
+	}
+	if entry.Limit > 0 {
+		req.OrderType = core.OrderTypeLimit
+	}
+	if cmd.Idempotency != "" {
+		scope, _ := json.Marshal([]string{cmd.Source, cmd.commandPrincipal(), cmd.Account, cmd.Action, cmd.Idempotency})
+		req.CommandID = fmt.Sprintf("remote/%x", sha256.Sum256(scope))
+	}
+	err = func() *errs.Error {
+		defer unlock()
+		return job.OpenOrder(req)
+	}()
+	if err != nil {
+		return nil, err
+	}
+	// Another dispatch may already be processing this job and drain the request.
+	// Report submission here. A fill is only observable through the order view.
+	res := &RemoteCommandResult{Submitted: true}
+	_, _, err = mgr.ProcessOrders(job)
+	return res, err
+}
+
+func remoteFinite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+func (s *RemoteCommandService) clockMS() int64 {
+	if s.deps != nil && s.deps.Clock != nil {
+		return s.deps.Clock.TimeMS()
+	}
+	return btime.TimeMS()
+}
+
+func (s *RemoteCommandService) EntryPauseUntil(account string) int64 {
+	if s.deps != nil {
+		until, _ := s.deps.Core.NoEnterUntilFor(account)
+		return until
+	}
+	until, _ := core.LegacyNoEnterUntilFor(account)
+	return until
+}
+
+func (s *RemoteCommandService) runEntryPause(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	if _, err := s.remoteOrderManager(cmd.Account); err != nil {
+		return nil, err
+	}
+	if cmd.Enable && cmd.DisableHours != 0 || !cmd.Enable && (cmd.DisableHours < 1 || cmd.DisableHours > 168) || cmd.UntilMS != 0 {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "resume entry or pause it for 1 to 168 hours")
+	}
+	return s.runTradingSwitch(cmd)
+}

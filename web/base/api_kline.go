@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
@@ -81,77 +80,15 @@ func (h klineHandlers) getSeries(c *fiber.Ctx) error {
 	if err := h.validate(); err != nil {
 		return err
 	}
-	type SeriesArgs struct {
-		Source    string `query:"source" validate:"required"`
-		SID       int32  `query:"sid" validate:"required"`
-		TimeFrame string `query:"timeframe"`
-		Fields    string `query:"fields"`
-		StartMS   int64  `query:"start"`
-		EndMS     int64  `query:"end"`
-		Limit     int    `query:"limit"`
-	}
 	args := new(SeriesArgs)
 	if err := VerifyArg(c, args, ArgQuery); err != nil {
 		return err
 	}
-	if args.Limit <= 0 {
-		args.Limit = 100
-	}
-	if args.Limit > 1000 {
-		args.Limit = 1000
-	}
-	if args.EndMS <= 0 {
-		args.EndMS = time.Now().UnixMilli()
-		if h.deps != nil {
-			args.EndMS = h.deps.Clock.TimeMS()
-		}
-	}
-	if args.StartMS <= 0 {
-		args.StartMS = args.EndMS - 30*24*time.Hour.Milliseconds()
-	}
-	if args.StartMS >= args.EndMS {
-		return fmt.Errorf("`start` must be less than `end`")
-	}
-
-	var target *orm.ExSymbol
-	if h.deps == nil {
-		target = orm.GetSymbolByID(args.SID)
-	} else {
-		target = h.deps.Symbols.GetSymbolByID(args.SID)
-	}
-	if target == nil {
-		return fmt.Errorf("symbol sid %d not found", args.SID)
-	}
-	info, queryFields, err := resolveSeriesQueryInfoWithCatalog(h.catalog(), args.Source, args.TimeFrame, splitSeriesFields(args.Fields))
+	result, err := h.querySeries(h.context(), *args)
 	if err != nil {
 		return err
 	}
-
-	var rows []*orm.DataSeries
-	if info.Name == orm.SeriesSourceKline {
-		sess, release, err := h.queries()
-		if err != nil {
-			return err
-		}
-		defer release()
-		rows, err = sess.QuerySeriesFields(target, info.TimeFrame, queryFields, args.StartMS, args.EndMS, args.Limit, false)
-		if err != nil {
-			return err
-		}
-	} else {
-		var readErr *errs.Error
-		rows, readErr = h.seriesStore().Read(h.context(), info, target, args.StartMS, args.EndMS, args.Limit)
-		if readErr != nil {
-			return readErr
-		}
-	}
-	return c.JSON(fiber.Map{
-		"source":    info.Name,
-		"timeframe": info.TimeFrame,
-		"table":     info.Binding.Table,
-		"fields":    info.Binding.Fields,
-		"data":      rows,
-	})
+	return c.JSON(result)
 }
 
 func resolveSeriesQueryInfo(source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {

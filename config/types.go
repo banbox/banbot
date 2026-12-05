@@ -223,21 +223,31 @@ type DatabaseConfig struct {
 }
 
 type APIServerConfig struct {
-	Enable       bool          `yaml:"enable" mapstructure:"enable"`                           // Whether to enable 是否启用
-	BindIPAddr   string        `yaml:"bind_ip" mapstructure:"bind_ip"`                         // Binding address, 0.0.0.0 means exposed to the public network 绑定地址，0.0.0.0表示暴露到公网
-	Port         int           `yaml:"port" mapstructure:"port"`                               // LOCAL LISTENING PORT 本地监听端口
-	Verbosity    string        `yaml:"verbosity" mapstructure:"verbosity"`                     // Detail level 详细程度
-	JWTSecretKey string        `yaml:"jwt_secret_key,omitempty" mapstructure:"jwt_secret_key"` // Key used for password encryption 用于密码加密的密钥
-	CORSOrigins  []string      `yaml:"CORS_origins,flow" mapstructure:"CORS_origins"`          // When accessing banweb, you need to add the address of banweb here to allow access. banweb访问时，要这里添加banweb的地址放行
-	Users        []*UserConfig `yaml:"users" mapstructure:"users"`                             // Login user 登录用户
+	Enable                       bool          `yaml:"enable" mapstructure:"enable"`                           // Whether to enable 是否启用
+	BindIPAddr                   string        `yaml:"bind_ip" mapstructure:"bind_ip"`                         // Binding address, 0.0.0.0 means exposed to the public network 绑定地址，0.0.0.0表示暴露到公网
+	Port                         int           `yaml:"port" mapstructure:"port"`                               // LOCAL LISTENING PORT 本地监听端口
+	Verbosity                    string        `yaml:"verbosity" mapstructure:"verbosity"`                     // Detail level 详细程度
+	JWTSecretKey                 string        `yaml:"jwt_secret_key,omitempty" mapstructure:"jwt_secret_key"` // Key used for password encryption 用于密码加密的密钥
+	CORSOrigins                  []string      `yaml:"CORS_origins,flow" mapstructure:"CORS_origins"`          // When accessing banweb, you need to add the address of banweb here to allow access. banweb访问时，要这里添加banweb的地址放行
+	Users                        []*UserConfig `yaml:"users" mapstructure:"users"`                             // Login user 登录用户
+	MCP                          LiveMCPConfig `yaml:"mcp,omitempty" mapstructure:"mcp"`
+	EnforceLegacyWriteRoles      bool          `yaml:"enforce_legacy_write_roles,omitempty" mapstructure:"enforce_legacy_write_roles"`
+	AllowUnauthenticatedChartAPI bool          `yaml:"allow_unauthenticated_chart_api,omitempty" mapstructure:"allow_unauthenticated_chart_api"`
+}
+
+type LiveMCPConfig struct {
+	Enable bool   `yaml:"enable" mapstructure:"enable"`
+	Level  string `yaml:"level,omitempty" mapstructure:"level"`
 }
 
 type UserConfig struct {
-	Username    string            `yaml:"user,omitempty" mapstructure:"user"`           // 用户名
-	Password    string            `yaml:"pwd,omitempty" mapstructure:"pwd"`             // 密码
-	AllowIPs    []string          `yaml:"allow_ips" mapstructure:"allow_ips"`           // Allow access from specific IP addresses 允许从特定IP地址访问
-	AccRoles    map[string]string `yaml:"acc_roles,omitempty" mapstructure:"acc_roles"` // Role permissions for different accounts 对不同账户的角色权限
-	ExpireHours float64           `yaml:"exp_hours" mapstructure:"exp_hours"`           // Token expiration time, default 168 hours token过期时间，默认168小时
+	Username     string            `yaml:"user,omitempty" mapstructure:"user"` // 用户名
+	Password     string            `yaml:"pwd,omitempty" mapstructure:"pwd"`   // 密码
+	PasswordHash string            `yaml:"pwd_hash,omitempty" mapstructure:"pwd_hash"`
+	AllowIPs     []string          `yaml:"allow_ips" mapstructure:"allow_ips"`           // Allow access from specific IP addresses 允许从特定IP地址访问
+	AccRoles     map[string]string `yaml:"acc_roles,omitempty" mapstructure:"acc_roles"` // Role permissions for different accounts 对不同账户的角色权限
+	ExpireHours  float64           `yaml:"exp_hours" mapstructure:"exp_hours"`           // Token expiration time, default 168 hours token过期时间，默认168小时
+	MCPLevel     string            `yaml:"mcp_level,omitempty" mapstructure:"mcp_level"`
 }
 
 /** ********************************** RPC Channel Configuration 渠道配置 ******************************** */
@@ -305,8 +315,9 @@ type ApiSecretConfig struct {
 }
 
 type AccPwdRole struct {
-	Pwd  string `yaml:"pwd,omitempty" mapstructure:"pwd"`
-	Role string `yaml:"role,omitempty" mapstructure:"role"`
+	Pwd          string `yaml:"pwd,omitempty" mapstructure:"pwd"`
+	PasswordHash string `yaml:"pwd_hash,omitempty" mapstructure:"pwd_hash"`
+	Role         string `yaml:"role,omitempty" mapstructure:"role"`
 }
 
 type TimeTuple struct {

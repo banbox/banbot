@@ -31,6 +31,7 @@ type ServerLifecycle interface {
 type apiServer struct {
 	app            *fiber.App
 	hub            *base.WsHub
+	marketFeed     *dashboardMarket
 	done           chan struct{}
 	shutdownDone   chan struct{}
 	stopOnce       sync.Once
@@ -173,30 +174,20 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 		ExposeHeaders:    "*",
 	}))
 
-	// register routes 注册路由
-	if deps == nil {
-		base.RegApiKline(app.Group("/api/kline"))
-		base.RegApiCsv(app.Group("/api/kline"))
-	} else {
-		base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *deps.DataDeps())
-		dataDir := deps.Config.DataDir
-		base.RegApiCsvAt(app.Group("/api/kline"), dataDir)
+	handlers := newAPIHandlers(deps)
+	for _, user := range handlers.apiUsers() {
+		if user != nil && user.Password != "" && user.PasswordHash == "" {
+			log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash")
+			break
+		}
 	}
-	var hub *base.WsHub
-	if deps == nil {
-		base.RegApiWebsocket(app.Group("/api/ws"))
-	} else {
-		hub = base.NewWsHub(deps.DataDeps())
-		base.RegApiWebsocketWithHub(app.Group("/api/ws"), hub)
-	}
-	if deps == nil {
-		regApiBiz(app.Group("/api/bot", AuthMiddleware(cfg.JWTSecretKey)))
-		regApiPub(app.Group("/api"))
-	} else {
-		handlers := newAPIHandlers(deps)
-		handlers.regApiBiz(app.Group("/api/bot", handlers.authMiddleware(cfg.JWTSecretKey)))
-		handlers.regApiPub(app.Group("/api"))
-	}
+	auth := handlers.authMiddleware(cfg.JWTSecretKey)
+	hub := handlers.regChartAPI(app, auth, cfg)
+	registerDashboardCredentials(app)
+	dashboard := registerDashboardMarket(app, deps)
+	handlers.regApiBiz(app.Group("/api/bot", auth))
+	handlers.regApiPub(app.Group("/api"))
+	handlers.regMCP(app, auth, cfg.MCP, dashboard)
 
 	// 添加静态文件服务
 	var err_ error
@@ -220,6 +211,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	addr := fmt.Sprintf("%s:%v", cfg.BindIPAddr, cfg.Port)
 	log.Info("serve bot api at", zap.String("addr", addr))
 	server := newAPIServerWithHub(app, func() error { return app.Listen(addr) }, hub)
+	server.marketFeed = dashboard
 	if lifecycle != nil {
 		lifecycle.OnClose(server.Stop)
 		lifecycle.OnCloseWait(server.Join)
@@ -239,6 +231,9 @@ func StartApi() *errs.Error {
 }
 
 func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
+	if s != nil {
+		s.marketFeed.observe(msg)
+	}
 	if s != nil && s.hub != nil {
 		s.hub.Publish(msg)
 	}

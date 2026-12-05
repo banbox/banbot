@@ -45,7 +45,10 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 	}
 	port := reservation.Addr().(*net.TCPAddr).Port
 	_ = reservation.Close()
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: &config.APIServerConfig{Enable: true, BindIPAddr: "127.0.0.1", Port: port, JWTSecretKey: "test-secret"}}, dataDir, "")
+	deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: &config.APIServerConfig{
+		Enable: true, BindIPAddr: "127.0.0.1", Port: port, JWTSecretKey: wp12Secret,
+		Users: []*config.UserConfig{{Username: "reader"}},
+	}}, dataDir, "")
 	deps.Core.ExgName, deps.Core.Market = "runtime-api", "spot"
 	deps.Symbols = orm.NewSymbolStateWithIdentity("runtime-api", "spot")
 	if err := deps.Symbols.SetExSymbols([]*orm.ExSymbol{{ID: 10, Exchange: "runtime-api", Market: "spot", Symbol: "OWNED/USDT"}}); err != nil {
@@ -71,13 +74,9 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 	for {
 		response, err := client.Get(url)
 		if err == nil {
-			body, readErr := io.ReadAll(response.Body)
 			_ = response.Body.Close()
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
-			if response.StatusCode != http.StatusOK || !strings.Contains(string(body), "OWNED/USDT") {
-				t.Fatalf("owned symbols response: %d %s", response.StatusCode, body)
+			if response.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("unauthenticated symbols response: %d", response.StatusCode)
 			}
 			break
 		}
@@ -86,6 +85,24 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+	request, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Authorization", "Bearer "+wp12Token(t, "reader", time.Now().Add(time.Hour)))
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(body), "OWNED/USDT") {
+		t.Fatalf("owned symbols response: %d %s", response.StatusCode, body)
+	}
+	client.CloseIdleConnections()
 	server.Stop()
 	joined := make(chan struct{})
 	go func() { server.Join(); close(joined) }()

@@ -826,6 +826,7 @@ func (o *OrderMgr) orderState() *ormo.OrderState {
 }
 
 func (o *OrderMgr) fireOdChange(od *ormo.InOutOrder, evt int) {
+	dashboardStreamFor(o.runtimeCore, o.Account).order(od, evt, "", true)
 	if o != nil && o.runtimeDeps {
 		strat.FireOdChangeWithState(o.walletDeps.Strategies, o.Account, od, evt)
 		return
@@ -1547,6 +1548,7 @@ func (o *OrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq,
 	if err != nil {
 		return od, err
 	}
+	dashboardStreamFor(o.runtimeCore, o.Account).order(od, strat.OdChgEnter, "", false)
 	if o.afterEnter != nil {
 		err = o.afterEnter(od)
 	}
@@ -1859,6 +1861,7 @@ func (o *OrderMgr) postOrderExit(od *ormo.InOutOrder) (*ormo.InOutOrder, *errs.E
 	if err != nil {
 		return od, err
 	}
+	dashboardStreamFor(o.runtimeCore, o.Account).order(od, strat.OdChgExit, "", false)
 	if o.afterExit != nil {
 		err = o.afterExit(od)
 	}

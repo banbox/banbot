@@ -1,6 +1,6 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
-  import { onMount } from 'svelte';
+  import PrivateExchangeData from '$lib/dash/PrivateExchangeData.svelte';
   import * as m from '$lib/paraglide/messages';
   import { getAccApi } from '$lib/netio';
   import { alerts } from '$lib/stores/alerts';
@@ -72,7 +72,13 @@
       limit: parseInt(searchData.limit)
     };
 
+    const account = $acc;
     const rsp = await getAccApi('/incomes', data);
+    if ($acc !== account) return;
+    if (rsp.code !== 200) {
+      alerts.error(rsp.msg || m.wp15_private_data_unavailable());
+      return;
+    }
     let res = [...(rsp.data ?? [])];
     const orgNum = res.length;
 
@@ -102,12 +108,9 @@
     itemList = res;
   }
 
-  onMount(() => {
-    loadData();
-  });
 </script>
 
-{#if $acc.env !== 'dry_run'}
+<PrivateExchangeData onReady={loadData}>
 <div class="flex flex-col gap-4">
   <!-- Search Form -->
   <div class="card bg-base-100">
@@ -218,16 +221,4 @@
     </div>
   </div>
 </div>
-{:else}
-  <div class="flex flex-col items-center justify-center min-h-[400px] text-center">
-    <div class="text-base-content/60">
-      <svg class="w-16 h-16 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-      </svg>
-      <h3 class="text-lg font-medium mb-2">DryRun Mode</h3>
-      <p class="text-sm text-base-content/50 max-w-md">
-        Rebate information is not available in dry_run mode as no real exchange transactions occur.
-      </p>
-    </div>
-  </div>
-{/if}
+</PrivateExchangeData>

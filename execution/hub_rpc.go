@@ -77,6 +77,8 @@ type hubRPCResponse struct {
 	EvidenceChanged              bool                      `json:",omitempty"`
 	WriterLease                  *StrategyWriterLease      `json:",omitempty"`
 	Recovery                     []HubRecoveryStatus       `json:",omitempty"`
+	DashboardStatus              *DashboardAccountStatus   `json:",omitempty"`
+	DashboardTargets             *DashboardTargetPlan      `json:",omitempty"`
 	Risk                         *PortfolioRisk            `json:",omitempty"`
 	Totals                       *StrategyTotals           `json:",omitempty"`
 	Quote                        *VisibleQuote             `json:",omitempty"`
@@ -201,6 +203,12 @@ func (s *HubServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		result.Snapshot = &snapshot
 	case "/v1/recovery_status":
 		result.Recovery, err = s.hub.RecoveryStatuses(r.Context())
+	case "/v1/dashboard-status":
+		var status DashboardAccountStatus
+		status, err = s.hub.DashboardStatus(r.Context(), request.Account, request.Through)
+		result.DashboardStatus = &status
+	case "/v1/dashboard-targets":
+		result.DashboardTargets, err = s.hub.DashboardTargets(r.Context(), request.Account)
 	case "/v1/set-loss-stop":
 		if request.LossStop == nil {
 			err = errors.New("execution: loss stop policy required")
@@ -532,6 +540,22 @@ func (c *HubClient) ClaimStrategyWriter(ctx context.Context, account AccountKey,
 func (c *HubClient) RecoveryStatuses(ctx context.Context) ([]HubRecoveryStatus, error) {
 	result, err := c.call(ctx, "recovery_status", hubRPCRequest{})
 	return result.Recovery, err
+}
+
+func (c *HubClient) DashboardStatus(ctx context.Context, account AccountKey, checkpoint int64) (DashboardAccountStatus, error) {
+	result, err := c.call(ctx, "dashboard-status", hubRPCRequest{Account: account, Through: checkpoint})
+	if err != nil {
+		return DashboardAccountStatus{}, err
+	}
+	if result.DashboardStatus == nil {
+		return DashboardAccountStatus{}, errors.New("execution: hub returned no dashboard status")
+	}
+	return *result.DashboardStatus, nil
+}
+
+func (c *HubClient) DashboardTargets(ctx context.Context, account AccountKey) (*DashboardTargetPlan, error) {
+	result, err := c.call(ctx, "dashboard-targets", hubRPCRequest{Account: account})
+	return result.DashboardTargets, err
 }
 
 func (c *HubClient) SetLossStopPolicy(ctx context.Context, account AccountKey, policy LossStopPolicy) error {

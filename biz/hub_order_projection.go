@@ -129,6 +129,17 @@ func (m *HubOrderMgr) poll(restore bool) error {
 	if err := m.deliverPending(); err != nil {
 		return err
 	}
+	var dashboard *dashboardStream
+	var dashboardChanges []dashboardProjectionChange
+	flushDashboardChanges := func() {
+		for _, delivery := range dashboardChanges {
+			dashboard.publish(delivery.change, delivery.sourceID)
+		}
+		dashboardChanges = dashboardChanges[:0]
+	}
+	// The Hub cursor may already be durable when an acknowledgement fails.
+	// Flush observed changes on that path too, since retry skips that cursor.
+	defer flushDashboardChanges()
 	for {
 		m.mu.Lock()
 		keys := make([]execution.TimeSeriesLotKey, 0, len(m.journal.Lots))
@@ -151,6 +162,7 @@ func (m *HubOrderMgr) poll(restore bool) error {
 		if err != nil {
 			return err
 		}
+		dashboard = dashboardStreamFor(m.deps.Core, m.deps.DefaultAccount)
 		m.mu.Lock()
 		if page.Cursor > m.journal.Cursor {
 			m.mu.Unlock()
@@ -339,6 +351,14 @@ func (m *HubOrderMgr) poll(restore bool) error {
 			if err != nil {
 				return err
 			}
+			if dashboard != nil && !restore {
+				if len(event.Ledger) > 0 {
+					dashboardChanges = append(dashboardChanges, dashboardProjectionChange{
+						change: DashboardChange{Balance: true}, sourceID: event.ID,
+					})
+				}
+				dashboardChanges = appendDashboardDeliveries(dashboardChanges, deliveries)
+			}
 			if err = m.deliverPending(); err != nil {
 				return err
 			}
@@ -419,6 +439,10 @@ func (m *HubOrderMgr) poll(restore bool) error {
 		m.mu.Unlock()
 		if err != nil {
 			return err
+		}
+		if dashboard != nil && !restore {
+			dashboardChanges = appendDashboardDeliveries(dashboardChanges, endDeliveries)
+			flushDashboardChanges()
 		}
 		if len(endDeliveries) > 0 {
 			if err := m.deliverPending(); err != nil {
@@ -578,6 +602,22 @@ type hubOrderDelivery struct {
 	Kind          int
 	ID            string
 	Fill, IsEnter bool
+}
+
+type dashboardProjectionChange struct {
+	change   DashboardChange
+	sourceID string
+}
+
+func appendDashboardDeliveries(changes []dashboardProjectionChange, deliveries []hubOrderDelivery) []dashboardProjectionChange {
+	for _, delivery := range deliveries {
+		if delivery.Order.ID > 0 {
+			changes = append(changes, dashboardProjectionChange{
+				change: DashboardChange{OrderID: delivery.Order.ID, Kind: delivery.Kind}, sourceID: delivery.ID,
+			})
+		}
+	}
+	return changes
 }
 
 func (m *HubOrderMgr) deliver(d hubOrderDelivery) {
