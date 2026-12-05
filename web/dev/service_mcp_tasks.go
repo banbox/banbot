@@ -19,7 +19,7 @@ type mcpSubmission struct {
 
 func newMCPSubmission(mode, key string, input any) (*mcpSubmission, error) {
 	if strings.TrimSpace(key) == "" || len(key) > 128 {
-		return nil, &mcp.ToolError{Stage: "validation", Field: "idempotency_key", Reason: "expected a nonempty key of at most 128 bytes"}
+		return nil, &mcp.ToolError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: "idempotency_key", Reason: "expected a nonempty key of at most 128 bytes"}
 	}
 	raw, err := json.Marshal(input)
 	if err != nil {
@@ -29,6 +29,9 @@ func newMCPSubmission(mode, key string, input any) (*mcpSubmission, error) {
 }
 
 func (s *mcpSubmission) begin(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+	if err := ensureMCPTaskStatus(ctx, db); err != nil {
+		return nil, err
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -57,14 +60,14 @@ func (s *mcpSubmission) lookup(ctx context.Context, tx *sql.Tx) (*ormu.Task, err
 		return nil, err
 	}
 	if digest != s.digest {
-		return nil, &mcp.ToolError{Stage: "conflict", Field: "idempotency_key", Reason: "key already used with different arguments"}
+		return nil, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "idempotency_key", Reason: "key already used with different arguments"}
 	}
 	if !id.Valid {
 		return nil, nil
 	}
 	task, err := ormu.New(tx).GetTask(ctx, id.Int64)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, &mcp.ToolError{Stage: "lookup", Field: "idempotency_key", Reason: fmt.Sprintf("original task %d was removed", id.Int64)}
+		return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "idempotency_key", Reason: fmt.Sprintf("original task %d was removed", id.Int64)}
 	}
 	return task, err
 }

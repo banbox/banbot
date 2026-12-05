@@ -45,7 +45,15 @@ banbot web --mcp --mcp-port 8001 --datadir /path/to/data
 
 使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。需要编辑策略源码或触发构建时，在服务器启动参数中加入 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。
 
-stdio 的任务工具响应附带 `notice`，提示宿主退出后运行中的任务会停止。
+本机 stdio 和直连回环 HTTP 默认具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`--mcp-write` 开启 `edit`。经转发的 HTTP 请求须通过 Basic Auth，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
+
+保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。
+
+用 `submit_backtest_batch` 或 `submit_backtest_grid` 每批提交最多 64 个回测，再用 `get_backtest_batch` 查任务 ID。支持资源的客户端可发现版本化知识与配置 schema，通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读取已授权的脱敏快照。原有知识和 schema 工具仍可用。开发端提供 `backtest_review`、`optimization_review` 提示。实盘端提供 `readonly_inspection` 提示及账户隔离的订单、成交、因子、停机和审计工具。
+
+用 `banbot://reports/v1/optimizations/{task_id}/trials` 读取优化试验首屏，后续页使用 `get_optimize_trials`。
+
+工具响应含 `request_id`。调用失败时读取 `error.code`、`error.retryable` 和 `error.retry_after_ms`。`in_progress` 表示仍在执行，`rate_limited` 表示限流，`not_found` 表示未找到，`forbidden` 表示权限不足。
 
 ## 浏览器助手
 

@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sort"
@@ -9,11 +10,13 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+	"github.com/gofiber/fiber/v2"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/mem"
 	"go.uber.org/zap"
@@ -46,6 +49,55 @@ type botOrderArgs struct {
 type botOrder struct {
 	*ormo.InOutOrder
 	CurPrice float64 `json:"curPrice"`
+}
+
+func (h *apiHandlers) readOrderDetail(account string, id int) (*botOrder, error) {
+	orders, err := h.readBotOrders(account, botOrderArgs{AfterID: -(id + 1), Limit: 1}, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(orders) != 1 || orders[0].ID != int64(id) {
+		return nil, fiber.ErrNotFound
+	}
+	return orders[0], nil
+}
+
+func (h *apiHandlers) readShutdownProgress(ctx context.Context, account string) map[string]any {
+	journal, readOwner := h.lifecycleSources(account)
+	result := map[string]any{"code": 200, "robot": journal.Snapshot()}
+	if readOwner != nil {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if owner := readOwner(ctx); owner != nil {
+			result["owner"] = owner
+		}
+	}
+	return result
+}
+
+func (h *apiHandlers) readFactorDetails(ctx context.Context, account string) (factorDashboardState, error) {
+	// The dashboard snapshot and pair callback are robot-wide. Require a
+	// provable account binding before exposing them through MCP.
+	if h.runtime() {
+		if owner := h.deps.DefaultAccount; owner != "" {
+			if owner != account {
+				return factorDashboardState{}, fiber.ErrForbidden
+			}
+		} else if accounts := h.deps.AccountConfigs(); len(accounts) != 1 || accounts[account] == nil {
+			return factorDashboardState{}, fiber.ErrForbidden
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	state := h.readFactorState(ctx)
+	if state.Enabled && h.runtime() {
+		if callback, ok := h.deps.Callbacks.(interface {
+			DashboardFactorPairs() []runner.DashboardStrategyPairs
+		}); ok {
+			state.PairStates = callback.DashboardFactorPairs()
+		}
+	}
+	return state, nil
 }
 
 func (h *apiHandlers) readBotOrders(acc string, data botOrderArgs, scoped bool) ([]*botOrder, error) {

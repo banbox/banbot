@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"io"
+	"net"
 	"net/http"
 	"time"
 
@@ -24,11 +25,35 @@ func (writer) Close() error { return nil }
 // HTTP exposes a fixed privilege level. Authenticate every request, including
 // stream connections and session termination, before handing it to the SDK.
 func (r *Registry) HTTP(level Level, password string) http.Handler {
+	return authenticatedHTTP(r.streamable(level), password)
+}
+
+// LocalHTTP preserves local research privileges. Authenticated non-loopback
+// clients use a separate read-only session namespace.
+func (r *Registry) LocalHTTP(level Level, password string) http.Handler {
+	local, remote := r.streamable(level), r.streamable(Read)
+	return authenticatedHTTP(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		host, _, _ := net.SplitHostPort(req.RemoteAddr)
+		if net.ParseIP(host).IsLoopback() && req.Header.Get("Forwarded") == "" &&
+			req.Header.Get("X-Forwarded-For") == "" && req.Header.Get("X-Real-IP") == "" {
+			local.ServeHTTP(w, req)
+			return
+		}
+		if password == "" {
+			http.Error(w, "Remote requests require authentication", http.StatusUnauthorized)
+			return
+		}
+		remote.ServeHTTP(w, req)
+	}), password)
+}
+
+func (r *Registry) streamable(level Level) http.Handler {
 	server := r.server(level, false)
-	handler := protocol.NewStreamableHTTPHandler(func(*http.Request) *protocol.Server { return server },
-		&protocol.StreamableHTTPOptions{
-			SessionTimeout: 10 * time.Minute,
-		})
+	return protocol.NewStreamableHTTPHandler(func(*http.Request) *protocol.Server { return server },
+		&protocol.StreamableHTTPOptions{SessionTimeout: 10 * time.Minute})
+}
+
+func authenticatedHTTP(handler http.Handler, password string) http.Handler {
 	mux := http.NewServeMux()
 	expected := sha256.Sum256([]byte(password))
 	mux.Handle(HTTPPath, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

@@ -2,6 +2,7 @@ package dev
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
@@ -49,7 +50,10 @@ func (s *DevServer) startDataTool(args *DataToolsArgs, before func() error, afte
 	}
 
 	if err := s.dataTools.StartTask(); err != nil {
-		return 400, err.Error(), nil
+		if before != nil {
+			return http.StatusConflict, err.Error(), nil
+		}
+		return http.StatusBadRequest, err.Error(), nil
 	}
 	// Keep the admission claim until the asynchronous task is handed off.
 	// Every synchronous failure path below must release it.

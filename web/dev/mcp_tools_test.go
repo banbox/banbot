@@ -46,7 +46,7 @@ func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 	var wg sync.WaitGroup
 	var results [callers]mcp.Result
 	for index := range results {
-		wg.Go(func() { results[index] = r.Call(t.Context(), mcp.Read, "submit_backtest", raw) })
+		wg.Go(func() { results[index] = r.Call(t.Context(), mcp.Run, "submit_backtest", raw) })
 	}
 	wg.Wait()
 	var id int64
@@ -68,7 +68,7 @@ func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 	}
 	reopened := newTestDevServer(dir)
 	defer reopened.Stop()
-	replayed := callMCP(t, reopened.MCPRegistry(), mcp.Read, "submit_backtest", input)
+	replayed := callMCP(t, reopened.MCPRegistry(), mcp.Run, "submit_backtest", input)
 	if replayed.Error != nil || replayed.Source.TaskID == nil || *replayed.Source.TaskID != id || len(reopened.notify) != 0 {
 		t.Fatalf("persisted retry: %+v", replayed)
 	}
@@ -77,8 +77,8 @@ func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 		t.Fatalf("get task: %+v", found)
 	}
 	input["separate"] = true
-	conflict := callMCP(t, r, mcp.Read, "submit_backtest", input)
-	if conflict.Error == nil || conflict.Error.Stage != "conflict" || conflict.Error.Field != "idempotency_key" {
+	conflict := callMCP(t, r, mcp.Run, "submit_backtest", input)
+	if conflict.Error == nil || conflict.Error.Code != mcp.CodeConflict || conflict.Error.Field != "idempotency_key" {
 		t.Fatalf("changed request accepted: %+v", conflict)
 	}
 }
@@ -132,11 +132,11 @@ func TestMCPDevPathsAndEditorWrite(t *testing.T) {
 	if write.Error == nil || write.Error.Stage != "authorization" {
 		t.Fatalf("write permitted by default: %+v", write)
 	}
-	write = callMCP(t, r, mcp.Operate, "save_strategy_source", args)
+	write = callMCP(t, r, mcp.Edit, "save_strategy_source", args)
 	if write.Error != nil {
 		t.Fatalf("authorized write failed: %+v", write)
 	}
-	stale := callMCP(t, r, mcp.Operate, "save_strategy_source", args)
+	stale := callMCP(t, r, mcp.Edit, "save_strategy_source", args)
 	if stale.Error == nil || stale.Error.Field != "digest" {
 		t.Fatalf("stale write accepted: %+v", stale)
 	}
@@ -184,11 +184,11 @@ func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
 	args := map[string]any{"idempotency_key": "download-1", "exchange": "fixture", "market": "spot",
 		"pairs": []string{"BTC/USDT"}, "periods": []string{"1m"}, "start_ms": 60000, "end_ms": 180000}
 	registry := s.MCPRegistry()
-	submitted := callMCP(t, registry, mcp.Read, "submit_data_download", args)
+	submitted := callMCP(t, registry, mcp.Run, "submit_data_download", args)
 	if submitted.Error != nil || submitted.Source.TaskID == nil {
 		t.Fatalf("submit download: %+v", submitted)
 	}
-	retried := callMCP(t, registry, mcp.Read, "submit_data_download", args)
+	retried := callMCP(t, registry, mcp.Run, "submit_data_download", args)
 	if retried.Error != nil || retried.Source.TaskID == nil || *submitted.Source.TaskID != *retried.Source.TaskID {
 		t.Fatalf("retry download: %+v", retried)
 	}
@@ -196,5 +196,26 @@ func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
 	found := callMCP(t, registry, mcp.Read, "get_task", map[string]any{"task_id": *submitted.Source.TaskID})
 	if found.Error != nil || found.Data.(map[string]any)["status"] != int64(ormu.BtStatusDone) || calls != 1 {
 		t.Fatalf("download result: %+v (worker calls: %d)", found, calls)
+	}
+}
+
+func TestMCPResearchPermissionAndBuildInput(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	defer s.Stop()
+	r := s.MCPRegistry()
+	for _, name := range []string{"submit_backtest", "submit_backtest_batch", "submit_backtest_grid", "rerun_backtest",
+		"submit_optimize", "submit_data_download", "cancel_task", "build", "save_strategy_source"} {
+		result := r.Call(t.Context(), mcp.Read, name, nil)
+		if result.Error == nil || result.Error.Code != mcp.CodeForbidden {
+			t.Errorf("%s: read scope returned %+v", name, result)
+		}
+	}
+	for _, args := range []map[string]any{
+		{"os": "linux;touch /tmp/payload"}, {"arch": "$(touch /tmp/payload)"}, {"path": "../escape"},
+	} {
+		result := callMCP(t, r, mcp.Edit, "build", args)
+		if result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument {
+			t.Errorf("unsafe build input returned %+v", result)
+		}
 	}
 }

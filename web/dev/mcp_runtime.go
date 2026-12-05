@@ -15,9 +15,9 @@ import (
 
 func mcpLevel(write bool) mcp.Level {
 	if write {
-		return mcp.Operate
+		return mcp.Edit
 	}
-	return mcp.Read
+	return mcp.Run
 }
 
 func (s *DevServer) RunMCPStdio(ctx context.Context, in io.ReadCloser, out io.Writer, write bool) error {
@@ -39,7 +39,7 @@ func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	server := &http.Server{
-		Handler:           s.MCPRegistry().HTTP(mcpLevel(args.MCPWrite), args.Password),
+		Handler:           s.MCPRegistry().LocalHTTP(mcpLevel(args.MCPWrite), args.Password),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
