@@ -64,7 +64,9 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer cleanup()
+			if cleanup != nil {
+				defer cleanup()
+			}
 			input, ok := cmd.InOrStdin().(io.ReadCloser)
 			if !ok {
 				input = io.NopCloser(cmd.InOrStdin())

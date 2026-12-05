@@ -20,13 +20,14 @@ var (
 )
 
 type deployRecord struct {
-	ID          string `json:"id"`
-	Account     string `json:"account"`
-	Status      string `json:"status"`
-	Journal     string `json:"journal"`
-	StartedMS   int64  `json:"started_ms"`
-	ExitCode    *int   `json:"exit_code,omitempty"`
-	Diagnostics uint32 `json:"diagnostics,omitempty"`
+	ID              string `json:"id"`
+	Account         string `json:"account"`
+	Status          string `json:"status"`
+	Journal         string `json:"journal"`
+	StartedMS       int64  `json:"started_ms"`
+	ExitCode        *int   `json:"exit_code,omitempty"`
+	Diagnostics     uint32 `json:"diagnostics,omitempty"`
+	StartupTimedOut bool   `json:"startup_timed_out,omitempty"`
 
 	Port              int    `json:"-"`
 	Failure           string `json:"-"`
@@ -166,6 +167,9 @@ func readDeployRecord(root *os.Root, id string) (deployRecord, bool) {
 		return record, true
 	case deployStatusFailed:
 		record.Failure = "deployment failed"
+		if record.StartupTimedOut {
+			record.Failure = deployTimeoutError
+		}
 		return record, true
 	default:
 		return deployRecord{}, false

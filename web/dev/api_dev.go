@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"mime"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -970,7 +972,15 @@ func (s *DevServer) getBtConfig(c *fiber.Ctx) error {
 		}
 		configPath = filepath.Join(btPath, "config.yml")
 	}
-	content, err := os.ReadFile(configPath)
+	baseDir, err := filepath.Abs(s.DataDir())
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(baseDir, configPath)
+	if err != nil {
+		return err
+	}
+	content, err := readReportSnapshot(baseDir, rel)
 	if err != nil {
 		return fmt.Errorf("read config file failed: %v", err)
 	}
@@ -1009,13 +1019,24 @@ func (s *DevServer) getBtHtml(c *fiber.Ctx) error {
 		return fmt.Errorf("invalid type: %s", args.Type)
 	}
 
-	content, err := os.ReadFile(htmlPath)
+	file, err := s.openBacktestReportFile(htmlPath)
 	if err != nil {
 		return fmt.Errorf("read html file failed: %v", err)
 	}
-
 	c.Set("Content-Type", "text/html")
-	return c.Send(content)
+	return c.SendStream(file)
+}
+
+func (s *DevServer) openBacktestReportFile(path string) (*os.File, error) {
+	baseDir, err := filepath.Abs(s.DataDir())
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(baseDir, path)
+	if err != nil {
+		return nil, err
+	}
+	return openWorkspaceFile(baseDir, rel)
 }
 
 // getBtStratTree 获取回测策略代码文件树
@@ -1103,13 +1124,21 @@ func (s *DevServer) getBtStratText(c *fiber.Ctx) error {
 	if pathErr != nil {
 		return pathErr
 	}
-	content, err2 := utils.ReadTextFile(filePath)
-	if err2 != nil {
-		return err2
+	file, err := s.openBacktestReportFile(filePath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	content, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	if !utils.IsTextContent(content) {
+		return fiber.NewError(fiber.StatusBadRequest, "report file is not text")
 	}
 
 	return c.JSON(fiber.Map{
-		"data": content,
+		"data": string(content),
 	})
 }
 
@@ -1363,25 +1392,28 @@ func (s *DevServer) handleDownload(c *fiber.Ctx) error {
 		return err
 	}
 
-	// 检查文件是否存在
-	if _, err := os.Stat(absPath); err != nil {
-		if os.IsNotExist(err) {
-			return c.Status(404).JSON(fiber.Map{
-				"msg": "File not found",
-			})
+	baseDir := s.DataDir()
+	if !strings.HasPrefix(args.Path, "$") && !strings.HasPrefix(args.Path, "@") {
+		baseDir, err = s.getRootDir()
+		if err != nil {
+			return err
 		}
+	}
+	baseDir, err = filepath.Abs(baseDir)
+	if err != nil {
 		return err
 	}
-
-	// 获取文件名
-	fileName := filepath.Base(absPath)
-
-	// 设置下载头
-	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fileName))
-	c.Set("Content-Type", "application/octet-stream")
-
-	// 发送文件
-	return c.SendFile(absPath)
+	rel, err := filepath.Rel(baseDir, absPath)
+	if err != nil {
+		return fiber.ErrNotFound
+	}
+	file, err := openWorkspaceFile(baseDir, rel)
+	if err != nil {
+		return fiber.ErrNotFound
+	}
+	c.Set(fiber.HeaderContentDisposition, mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(rel)}))
+	c.Set(fiber.HeaderContentType, fiber.MIMEOctetStream)
+	return c.SendStream(file)
 }
 
 func (s *DevServer) getCompareAssets(c *fiber.Ctx) error {

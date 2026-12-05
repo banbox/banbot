@@ -1552,7 +1552,7 @@
   "deploy_live_audit_review": "Review live trading audit settings",
   "deploy_local_auth_required": "Open the loopback Dev UI started with --password and sign in to manage deployments.",
   "deploy_preflight_required": "Create a fresh paper preview before continuing.",
-  "deploy_revision_changed": "The binary revision changed. Reload options and create a new preview.",
+  "deploy_revision_changed": "The binary revision changed. Restart the development server and create a new preview.",
   "deploy_revision_unavailable": "The current binary revision is unavailable.",
   "deploy_preflight_changed": "Preflight checks changed. Create a new preview and review the results.",
   "deploy_start_unavailable": "The paper run could not start. Check current runs and dashboard port availability.",

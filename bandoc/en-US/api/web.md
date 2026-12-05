@@ -24,7 +24,7 @@ See [entry](entry.md), [runtime](runtime.md) and [live trading](../guide/live_tr
 
 ## Read-only OpenAPI
 
-- `GET /api/dev/openapi.json` describes the strategy catalog and series coverage queries. When the dev server uses `--password`, send Basic Auth with username `banbot`. Passwordless access is limited to loopback listeners.
+- `GET /api/dev/openapi.json` describes the strategy catalog and series coverage queries. When the dev server uses `--password`, send Basic Auth with username `banbot`. Passwordless access requires a loopback listener and a loopback request host such as `localhost` or `127.0.0.1`.
 - `GET /api/bot/openapi.json` describes the version and account risk summary. Fetch the document with `X-Authorization: Bearer <JWT>` and an authorized `X-Account`. The request must satisfy the user's IP policy and the robot's account binding. Risk summary also checks the account. Version checks the JWT and IP.
 
 Both documents use OpenAPI 3.0.3. The independent `info.version` starts at `1.0.0`. Breaking changes increment the major version, compatible additions increment the minor version, and documentation corrections increment the patch version.

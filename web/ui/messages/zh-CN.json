@@ -1552,7 +1552,7 @@
   "deploy_live_audit_review": "请检查实盘审计设置",
   "deploy_local_auth_required": "请打开使用 --password 启动的本机 Dev UI，登录后管理部署。",
   "deploy_preflight_required": "请重新预览模拟盘部署后继续。",
-  "deploy_revision_changed": "二进制版本已更改。请刷新部署选项并重新预览。",
+  "deploy_revision_changed": "二进制版本已更改。请重启开发服务并重新预览。",
   "deploy_revision_unavailable": "当前二进制版本不可用。",
   "deploy_preflight_changed": "预检结果已变化，请重新预览并检查结果。",
   "deploy_start_unavailable": "无法启动模拟盘。请检查现有运行记录和仪表盘端口。",

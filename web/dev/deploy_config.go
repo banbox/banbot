@@ -69,6 +69,10 @@ func deployBinaryRevision() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return deployFileRevision(path)
+}
+
+func deployFileRevision(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -81,6 +85,17 @@ func deployBinaryRevision() (string, error) {
 	return fmt.Sprintf("sha256:%x", digest.Sum(nil)), nil
 }
 
+func (d *deploymentService) checkedRevision() (string, error) {
+	current, err := deployBinaryRevision()
+	if err != nil || d.runs.revision == "" {
+		return "", fiber.NewError(fiber.StatusServiceUnavailable, "deploy_revision_unavailable")
+	}
+	if current != d.runs.revision {
+		return "", fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
+	}
+	return current, nil
+}
+
 func paperDeployAccount(name string, account *config.AccountConfig) bool {
 	if !deployAccountName.MatchString(name) || account == nil || account.NoTrade || account.APIServer == nil ||
 		account.APIServer.Pwd != "" || len(account.Exchanges) != 0 {
@@ -91,9 +106,9 @@ func paperDeployAccount(name string, account *config.AccountConfig) bool {
 }
 
 func (s *DevServer) deployOptions(c *fiber.Ctx) error {
-	revision, err := deployBinaryRevision()
+	revision, err := s.deployment.checkedRevision()
 	if err != nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "deploy_revision_unavailable")
+		return err
 	}
 	base := s.deployment.base.Config().Root
 	paper, live := []string{}, []string{}
@@ -185,9 +200,9 @@ func (s *DevServer) previewDeploy(c *fiber.Ctx) error {
 	if !paperDeployAccount(request.Account, account) {
 		return fiber.NewError(fiber.StatusForbidden, "deploy_paper_account_required")
 	}
-	revision, err := deployBinaryRevision()
+	revision, err := d.checkedRevision()
 	if err != nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "deploy_revision_unavailable")
+		return err
 	}
 	ctx, cancel := context.WithTimeout(c.UserContext(), 5*time.Second)
 	defer cancel()

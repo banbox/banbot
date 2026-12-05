@@ -103,6 +103,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 #### 2.3.1 开发 API 路由（`web/dev/api_dev.go:49` `RegAPI`）
 
+无密码开发 Web 仅允许回环监听及回环请求主机名，不提供跨域访问。写请求和 WebSocket 升级还须通过同源检查。使用非回环主机名访问时需要配置 Web Basic Auth。
+
 - 因子回测：`GET /api/dev/bt_factor_timeline?task_id=&result=&offset=&line=` 按运行结果索引读取因子目标持仓时间线。`offset` 按决策计数，每页最多 50 条。可用 `line` 查看指定事件行的目标、接受事件和因子快照。
 - 策略文件：`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`
 - 开发端的 `/api/dev/setup/{config,yaml,test}` 沿用开发 Web 鉴权并拒绝跨来源请求。表单原子更新 `config.local.yml` 中指定节点，原样保留未编辑节点的数据。摘要覆盖读取的配置层，启动参数指定的上层文件仍有优先权。高级 YAML 只接受 `base` 和 `local` 两个文件标识，按原位置恢复掩码对应的凭据。预览省略注释，含锚点、别名或合并键的文档由主机侧编辑。连接测试使用有限时的 PGWire 探测或 banexg 公共行情读取，数据库自动创建、账户认证与交易均不属于探测。
@@ -245,11 +247,15 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 实盘预览要求另选目标账户和环境，展示账户绑定、Hub 执行和资金费配置的脱敏差异与人工检查单。生产权限、审计和行情由操作者单独确认。目标环境 `test` 标记为现有执行路径不支持。向导仅提供模拟盘启动。
 
+部署选项和预检校验开发服务启动时记录的二进制摘要。向导在创建子进程前再次校验摘要。重新构建当前二进制后，需要重启开发服务并重新预览。受管启动等待仪表盘就绪最多 30 秒。超时后请求子进程优雅停止，子进程退出后记录并保留启动失败原因。
+
 受管子进程只接收服务端设置的 `BanStratDir`、`BANBOT_LIFECYCLE=on`，以及父进程已设置的 `LANG`、`LC_ALL`、`LC_CTYPE`、`LC_MESSAGES`、`TZ`。数据目录通过命令行传入。
 
 文件树隐藏数据目录中的 `deploy`。文件编辑拒绝访问该目录及其别名。`file_op` 和 `new_strat` 将操作路径限制在策略根目录内并拒绝符号链接。移动、复制、重命名和删除也拒绝包含私有部署目录的路径。
 
 回测和优化试验的配置快照读取供详情、草稿和部署预检共用，大小上限为 512 KiB。回测优先读取任务内保存的配置，缺失时从任务报告目录回读。磁盘快照从数据目录打开，只接受普通文件，拒绝报告路径中的符号链接。
+
+开发端通用下载和回测配置、HTML、策略文本从数据目录或策略根目录逐级打开普通文件，拒绝路径中的符号链接。下载与 HTML 响应直接使用已打开的文件句柄，下载文件名采用 MIME 附件编码。
 
 ### 4.4 Hub 守护进程 `hub`（别名 `spider`）
 1. `runHubWith`（`hub.go:52`）→ `openExplicitEntrySession` → `publicHubSnapshot`（:34）：仅允许 prod/dry_run，清空 accounts、exchange.items、run_policy。
@@ -400,6 +406,8 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标配置将图表参数收窄到输入控件支持的基本类型。`web/ui/src/vendor.d.ts` 声明 CSV 导入与 Paraglide 服务端使用的外部类型接口。
 
+K 线图在重新加载区间时关闭上一次实时订阅。加载数据达到最新区间时，使用当前节点、交易对及周期的回调连接行情。卸载图表会关闭连接并释放图表实例和监听器。
+
 - 开发端 `/setting` 默认显示配置表单，通过 `/api/dev/setup/config` 加载字段及摘要，显示配置来源、保存值、运行值和生效时机。保存只提交变更与摘要。切换账户保留非账户普通字段草稿并清除凭据输入。新账户默认禁止交易。API 密钥的替换针对所选交易所的生产环境配置。尚无运行策略且当前二进制已经注册时序策略时，表单可添加一条首个回测策略，并在没有模拟钱包配置时设置起始余额。
 - 密码字段仅在明确替换时可输入。设置模式下，回测开始日期提示新数据目录需要填写 `time_start`，例如 `20260101`。`time_end` 可选。高级 YAML 通过 `/api/dev/setup/yaml` 读取及提交 `local` 或 `base` 文件，使用摘要检测并发修改。设置页面使用开发端认证，凭据以掩码或环境变量引用展示。
 
@@ -418,9 +426,11 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 `banbot mcp` 通过 stdio 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。`banbot web --mcp` 在独立的 `net/http` 监听器提供 Streamable HTTP `/api/mcp`，默认地址为 `127.0.0.1:8001`。使用 `--mcp-port` 可改端口。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。
 
+stdio 初始化需要可用的研究配置和运行时。无效配置或无法装配运行时会终止启动并返回脱敏错误。仅开发 Web 提供配置恢复模式。
+
 `mcp config --client` 输出 Claude Code、Claude Desktop、Cursor 的 JSON 或 Codex TOML。配置使用绝对二进制、项目、数据和可选 YAML 路径。安装和卸载只有显式指定 `--apply` 才写入，单独指定 `--dry-run=false` 仍预览。Claude Code 写项目 `.mcp.json`，其它客户端写用户配置。安装只编辑带归属标记的 `banbot` 条目，保留其它条目，写入前保存原文件备份。Codex 的管理区块之外保留原文本。配置根目录、客户端子目录和目标文件拒绝符号链接，目标须为普通文件。已存在的非管理同名条目及无法合并的配置返回错误。生成内容只有启动参数与管理标记。
 
-生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。诊断省略子进程日志及工具错误正文。
+生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。研究模式的诊断白名单包含批量回测、参数网格、重跑及关联产物查询。诊断省略子进程日志及工具错误正文。
 
 `mcp scaffold --apply` 在含普通文件 `main.go` 和 `go.mod` 的策略项目中补齐 `AGENTS.md` 与只读 `.mcp.json.example`。已鉴权的 `POST /api/dev/new_strat` 可通过 `agent_scaffold: true` 启用同一行为。开发 UI 默认不勾选。脚手架保留已有普通文件，拒绝符号链接及其它特殊文件。
 

@@ -19,7 +19,6 @@ function seriesToBar(row: any): BarArr {
 
 export default class MyDatafeed implements Datafeed {
 
-  private _prevSymbol?: SymbolInfo
   private _ws?: WebSocket
   private listens: Record<string, any> = {}
 
@@ -65,22 +64,20 @@ export default class MyDatafeed implements Datafeed {
   }
 
   subscribe(symbol: SymbolInfo, callback: DatafeedWatchCallback): void {
-    if (this._prevSymbol && this._prevSymbol.ticker === symbol.ticker) return
+    this.unsubscribe()
     const {apiHost, liveChart} = get(site);
     const token = chartToken(liveChart, apiHost, get(acc));
     const {url, protocols} = ohlcvSocketOptions(apiHost, window.location.origin, token);
-    this._prevSymbol = symbol
-    this._ws?.close()
-    this._ws = new WebSocket(url, protocols)
-    this._ws.onopen = () => {
-      this._ws?.send(JSON.stringify({
+    const socket = this._ws = new WebSocket(url, protocols)
+    socket.onopen = () => {
+      socket.send(JSON.stringify({
         action: 'subscribe',
         exchange: symbol.exchange,
         symbol: symbol.ticker
       }))
     }
     let last_bar: BarArr | null = null;
-    this._ws.onmessage = event => {
+    socket.onmessage = event => {
       const result = JSON.parse(event.data)
       const action = result.a as string
       if (action == 'subscribe' && result.series && result.series.length) {
@@ -104,13 +101,13 @@ export default class MyDatafeed implements Datafeed {
   }
 
   unsubscribe(): void {
-    if(!this._ws || !this._prevSymbol)return
-    let symbol = this._prevSymbol!
-    this._ws?.send(JSON.stringify({
-      action: 'unsubscribe',
-      exchange: symbol.exchange,
-      symbol: symbol.ticker
-    }))
+    const socket = this._ws
+    if (!socket) return
+    this._ws = undefined
+    this.listens = {}
+    socket.onopen = null
+    socket.onmessage = null
+    socket.close()
   }
 
 }
