@@ -33,6 +33,7 @@ type closeImpact struct {
 
 func (h *apiHandlers) regOrderReadAPI(api fiber.Router) {
 	api.Get("/close_preview", h.getClosePreview)
+	api.Get("/order_lifecycle", h.getOrderLifecycle)
 }
 
 func (h *apiHandlers) getClosePreview(c *fiber.Ctx) error {

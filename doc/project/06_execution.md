@@ -127,6 +127,8 @@
 | `crossvenue.go` / `CROSSVENUE.md` | `CrossVenuePaper`：独立 SQLite 的跨场现货模拟（非 Store，不共享永续 lot） |
 
 ### 存储与迁移（`store*.go`、`storage_*.go`、`migration.go`、`archive.go`）
+
+订单详情通过 `ReadOrderLifecycle` 在独立 SQLite 只读连接上核对账户和策略 lot 元数据，并读取已持久化的命令受理、提交及撤单尝试、委托状态和成交入账。查询上限为一秒及 512 条匹配事实，且可能扫描同账户的历史事件。查询不经过账户执行队列。提交与撤单请求使用尝试开始时间，确认和交易所撤单状态的时间保持为 `null`。累计回报的价格可能是均价，逐笔明细省略该价格。内存账本和无法读取 SQLite 文件的机器人使用订单快照。
 | 文件 | 作用 |
 |---|---|
 | `store.go` | `Store`：SQLite 账户级记录门面；`OpenStoreWithLeaseDir`、`SavePlan`、`PrepareOrder`、`Order`、`Plan` |
