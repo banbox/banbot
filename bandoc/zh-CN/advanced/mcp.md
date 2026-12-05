@@ -13,7 +13,7 @@ go build -o bot .
 ./bot mcp install --client claude-code --datadir /path/to/research-data --apply
 ```
 
-第一条 `install` 只预览。应用时仅更新受 Banbot 管理的 `banbot` 条目，替换已有文件前会在同目录创建私有备份。相同参数重复安装时跳过写入。用 `./bot mcp install --client claude-code --uninstall --apply` 删除受管理条目。手工创建的同名服务器会保留。应用后重启或重新加载客户端。
+安装和卸载默认预览，单独指定 `--dry-run=false` 也只预览。只有显式指定 `--apply` 才写入。应用时仅更新受 Banbot 管理的 `banbot` 条目，替换已有文件前会在同目录创建私有备份。配置根目录、客户端子目录和目标文件拒绝符号链接，已有目标须为普通文件。相同参数重复安装时跳过写入。用 `./bot mcp install --client claude-code --uninstall --apply` 删除受管理条目。手工创建的同名服务器会保留。应用后重启或重新加载客户端。
 
 | `--client` | 安装位置 |
 | --- | --- |
@@ -33,7 +33,7 @@ go build -o bot .
 需要项目指南和只读示例时，可在项目根目录执行以下命令，也可以在「新建策略」时勾选「添加 Agent 指南和只读 MCP 示例」。
 
 ```sh
-./bot mcp scaffold --project-dir .
+./bot mcp scaffold --project-dir . --apply
 ```
 
 ## Streamable HTTP
@@ -57,7 +57,7 @@ banbot web --mcp --mcp-port 8001 --datadir /path/to/data
 
 ## 独立实盘只读网关
 
-用 `banbot mcp gateway --config /run/gateway/gateway.json` 启动独立进程。Streamable HTTP 的默认端点为 `http://127.0.0.1:8010/api/mcp`。客户端每次请求携带 `Authorization: Bearer <client-token>`。远程访问通过 HTTPS 反向代理接入。
+用 `banbot mcp gateway --config /run/gateway/gateway.json` 启动独立进程。Streamable HTTP 的默认端点为 `http://127.0.0.1:8010/api/mcp`。非回环监听须显式配置 `"behind_trusted_proxy": true`，并在部署网络中限制为仅可信代理可达。客户端每次请求携带 `Authorization: Bearer <client-token>`。远程访问通过 HTTPS 反向代理接入。
 
 在每个机器人上启用专用只读入口，为绑定账户配置独立的节点凭据和主体授权。
 
@@ -73,7 +73,7 @@ api_server:
 
 用 `openssl rand -hex 32` 为每个机器人生成不同的随机凭据，再从该节点的 `token_file` 或 `token_env` 向网关注入相同值。远程机器人使用 HTTPS URL。网关另有客户端令牌清单，校验 SHA-256 摘要、audience 和最长一小时的有效期。客户端须获准访问目标节点和账户，且主体须获机器人授权。原子替换清单可轮换或撤销令牌。完整配置和生成命令见仓库的 `docker/gateway.md`。
 
-调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。订单下一页把 `data.source.next_cursor` 传给 `before_id`。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。
+调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。订单下一页把顶层 `source.next_cursor` 传给 `before_id`，游标为 `null` 表示已到末页。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。工具错误使用共用 MCP 错误字段。过载返回 `rate_limited`，节点超时或不可用返回 `unavailable`，两者均提供重试建议。
 
 ## 研究流程
 

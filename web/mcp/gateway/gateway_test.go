@@ -160,6 +160,10 @@ func connect(t *testing.T, url, bearer string) *protocol.ClientSession {
 }
 
 type readResult struct {
+	RequestID string `json:"request_id"`
+	Source    struct {
+		NextCursor *int `json:"next_cursor"`
+	} `json:"source"`
 	Data struct {
 		Node      string          `json:"node"`
 		Account   string          `json:"account"`
@@ -259,7 +263,8 @@ func TestTwoNodeGatewaySmoke(t *testing.T) {
 	timed := make(chan error, 1)
 	go func() {
 		res, err := read(t.Context(), session, "get_balance", e)
-		if err == nil && (res.Error == nil || res.Error.Stage != "timeout") {
+		if err == nil && (res.Error == nil || res.Error.Stage != "timeout" ||
+			res.Error.Code != mcp.CodeUnavailable || !res.Error.Retryable || res.Error.RetryAfterMS <= 0) {
 			err = fmt.Errorf("expected timeout, got %+v", res.Error)
 		}
 		timed <- err
@@ -269,7 +274,10 @@ func TestTwoNodeGatewaySmoke(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("slow node did not start")
 	}
-	call(t, session, "get_risk_summary", e, "busy")
+	busy := call(t, session, "get_risk_summary", e, "rate_limit").Error
+	if busy.Code != mcp.CodeRateLimited || !busy.Retryable || busy.RetryAfterMS <= 0 {
+		t.Fatalf("missing retry contract: %+v", busy)
+	}
 	call(t, session, "list_strat_jobs", w, "")
 	if err := <-timed; err != nil {
 		t.Fatal(err)
@@ -383,7 +391,11 @@ func TestGatewayFixedTargetsAndPagination(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		_, _ = io.WriteString(w, `{"source":{"next_cursor":42},"data":{"orders":[9007199254740993]}}`)
+		if seq == 1 {
+			_, _ = io.WriteString(w, `{"source":{"next_cursor":42},"data":{"orders":[9007199254740993]}}`)
+		} else {
+			_, _ = io.WriteString(w, `{"source":{"next_cursor":null},"data":{"orders":[]}}`)
+		}
 	}))
 	defer node.Close()
 	secretFile := filepath.Join(t.TempDir(), "node.token")
@@ -401,17 +413,74 @@ func TestGatewayFixedTargetsAndPagination(t *testing.T) {
 	srv := serveGateway(t, path)
 	session := connect(t, srv.URL, clientToken)
 	args := map[string]any{"node": "east", "account": "paper"}
-	first := call(t, session, "list_orders", args, "").Data
-	if string(first.Source) != `{"next_cursor":42}` {
-		t.Fatalf("cursor unavailable: %s", first.Source)
+	first := call(t, session, "list_orders", args, "")
+	if first.RequestID == "" || first.Source.NextCursor == nil || *first.Source.NextCursor != 42 ||
+		string(first.Data.Source) != `{"next_cursor":42}` || string(first.Data.Data) != `{"orders":[9007199254740993]}` {
+		t.Fatalf("unexpected first page: %+v", first)
+	}
+	cached := call(t, session, "list_orders", args, "")
+	if !cached.Data.Cached || cached.Source.NextCursor == nil || *cached.Source.NextCursor != 42 {
+		t.Fatalf("cached page lost its cursor: %+v", cached)
 	}
 	args["before_id"] = 42
-	call(t, session, "list_orders", args, "")
+	last := call(t, session, "list_orders", args, "")
+	if last.Source.NextCursor != nil {
+		t.Fatalf("terminal page has a cursor: %+v", last)
+	}
 	if requests.Load() != 2 {
 		t.Fatal("next page reused previous page's cache")
 	}
 	call(t, session, "get_exec_status", map[string]any{"node": "east", "account": "paper"}, "unavailable")
 	if redirected.Load() {
 		t.Fatal("gateway followed a redirect beyond the node allowlist")
+	}
+}
+
+func TestGatewayListenerPolicy(t *testing.T) {
+	t.Setenv("EAST_NODE_TOKEN", eastSecret)
+	dir := t.TempDir()
+	store := filepath.Join(dir, "tokens.json")
+	writeRegistry(t, store, nil)
+	path := filepath.Join(dir, "gateway.json")
+	for _, test := range []struct {
+		listen string
+		proxy  bool
+		valid  bool
+	}{
+		{"", false, true},
+		{"127.0.0.2:8010", false, true},
+		{"[::1]:8010", false, true},
+		{"localhost:8010", false, false},
+		{":8010", false, false},
+		{"0.0.0.0:8010", false, false},
+		{"[::]:8010", false, false},
+		{"192.0.2.1:8010", false, false},
+		{"0.0.0.0:8010", true, true},
+		{"broken", true, false},
+	} {
+		writeJSON(t, path, map[string]any{
+			"listen": test.listen, "behind_trusted_proxy": test.proxy, "audience": audience, "token_file": store,
+			"nodes": []map[string]string{{"id": "east", "url": "http://127.0.0.1:8011", "token_env": "EAST_NODE_TOKEN"}},
+		})
+		if _, err := gateway.Load(path); (err == nil) != test.valid {
+			t.Errorf("listen %q, proxy %v: %v", test.listen, test.proxy, err)
+		}
+	}
+}
+
+func TestGatewayRedactsNodeToolError(t *testing.T) {
+	t.Setenv("EAST_NODE_TOKEN", eastSecret)
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"error":{"code":"invalid_argument","stage":"private-stage","field":"private-field","reason":"private-reason","retryable":true,"retry_after_ms":5,"details":"private-details"}}`)
+	}))
+	defer node.Close()
+	path, store := createGateway(t, map[string]any{"id": "east", "url": node.URL, "token_env": "EAST_NODE_TOKEN"})
+	writeRegistry(t, store, []clientGrant{grant(clientToken, map[string][]string{"east": {"paper"}})})
+	session := connect(t, serveGateway(t, path).URL, clientToken)
+	result := call(t, session, "get_balance", map[string]any{"node": "east", "account": "paper"}, "validation")
+	failure := result.Error
+	if result.RequestID == "" || failure.Code != mcp.CodeInvalidArgument || failure.Field != "arguments" ||
+		failure.Reason != "node rejected read arguments" || failure.Retryable || failure.RetryAfterMS != 0 || failure.Details != nil {
+		t.Fatalf("unexpected public error: %+v", failure)
 	}
 }

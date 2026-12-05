@@ -84,14 +84,14 @@ func TestWriteAgentScaffoldRootAndSymlink(t *testing.T) {
 	if err := os.Symlink(out, filepath.Join(root, "AGENTS.md")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if err := WriteAgentScaffold(root); err != nil {
-		t.Fatal(err)
+	if err := WriteAgentScaffold(root); err == nil {
+		t.Fatal("accepted a symlink as a scaffold file")
 	}
 	if _, err := os.Lstat(out); !os.IsNotExist(err) {
 		t.Fatalf("scaffold followed dangling symlink: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".mcp.json.example")); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(root, ".mcp.json.example")); !os.IsNotExist(err) {
+		t.Fatalf("scaffold wrote another file after rejecting the symlink: %v", err)
 	}
 }
 

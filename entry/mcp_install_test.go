@@ -152,6 +152,92 @@ func TestMCPInstallRejectsEscapingSymlinks(t *testing.T) {
 	assertMCPFile(t, path, "{}")
 }
 
+func TestMCPInstallRequiresApply(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "new-config")
+	t.Setenv("CODEX_HOME", root)
+	args := []string{"install", "--client", "codex", "--datadir", t.TempDir(), "--dry-run=false"}
+	if _, log, err := runMCPCommand(t, args...); err != nil || !strings.Contains(log, "Dry run:") {
+		t.Fatalf("expected preview without --apply: %q, %v", log, err)
+	}
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("preview created the config directory: %v", err)
+	}
+	if _, _, err := runMCPCommand(t, append(slices.Clone(args), "--apply")...); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(root, "config.toml")
+	prior, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, log, err := runMCPCommand(t, "install", "--client", "codex", "--uninstall", "--dry-run=false"); err != nil ||
+		!strings.Contains(log, "Dry run:") {
+		t.Fatalf("expected uninstall preview without --apply: %q, %v", log, err)
+	}
+	assertMCPFile(t, cfg, string(prior))
+	files, err := os.ReadDir(root)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("unexpected preview artifacts: %v (%v)", files, err)
+	}
+}
+
+func TestMCPInstallRejectsUnsafePaths(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".mcp.json")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"install", "--client", "claude-code", "--project-dir", dir, "--datadir", dir}
+	for _, flags := range [][]string{nil, {"--apply"}, {"--uninstall", "--apply"}} {
+		if _, _, err := runMCPCommand(t, append(slices.Clone(args), flags...)...); err == nil {
+			t.Fatalf("accepted a config directory with flags %v", flags)
+		}
+	}
+	cfgDir := t.TempDir()
+	t.Setenv("HOME", cfgDir)
+	t.Setenv("USERPROFILE", cfgDir)
+	if err := os.Mkdir(filepath.Join(cfgDir, "inside"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("inside", filepath.Join(cfgDir, ".cursor")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	for _, flags := range [][]string{nil, {"--apply"}} {
+		if _, _, err := runMCPCommand(t, append([]string{"install", "--client", "cursor", "--datadir", dir}, flags...)...); err == nil {
+			t.Fatalf("accepted an in-root config directory symlink with flags %v", flags)
+		}
+	}
+	t.Setenv("CODEX_HOME", filepath.Join(cfgDir, ".cursor"))
+	if _, _, err := runMCPCommand(t, "install", "--client", "codex", "--datadir", dir, "--apply"); err == nil {
+		t.Fatal("accepted a symlink as CODEX_HOME")
+	}
+	files, err := os.ReadDir(filepath.Join(cfgDir, "inside"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("wrote through directory symlink: %v (%v)", files, err)
+	}
+}
+
+func TestMCPScaffoldRequiresApply(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"go.mod", "main.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"scaffold", "--project-dir", dir}
+	if _, _, err := runMCPCommand(t, args...); err == nil {
+		t.Fatal("scaffold accepted missing --apply")
+	}
+	for _, name := range []string{"AGENTS.md", ".mcp.json.example"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("scaffold touched %s: %v", name, err)
+		}
+	}
+	if _, _, err := runMCPCommand(t, append(args, "--apply")...); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMCPConfigLiteralArguments(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "path with spaces;touch sentinel.yml")

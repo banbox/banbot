@@ -13,7 +13,7 @@ go build -o bot .
 ./bot mcp install --client claude-code --datadir /path/to/research-data --apply
 ```
 
-The first `install` previews the change. Applying updates only the managed `banbot` entry and makes a private backup beside any existing file before replacement. Repeating an unchanged install is a no-op. Use `./bot mcp install --client claude-code --uninstall --apply` to remove the entry. A manually created server with the same name is left in place. Restart or reload the client after applying changes.
+Install and uninstall preview by default, including with `--dry-run=false`. Only `--apply` enables writes. Applying updates only the managed `banbot` entry and makes a private backup beside any existing file before replacement. The installer rejects symlinks at the config root, client subdirectories and target file, and requires a regular target file if one exists. Repeating an unchanged install is a no-op. Use `./bot mcp install --client claude-code --uninstall --apply` to remove the entry. A manually created server with the same name is left in place. Restart or reload the client after applying changes.
 
 | `--client` | Install location |
 | --- | --- |
@@ -33,7 +33,7 @@ The repository includes a [Claude Code plugin and standalone skills](../../../pa
 For optional project guidance and a read-only example, run the scaffold command from the strategy project or select **Add agent guide and read-only MCP example** in **New Strategy**.
 
 ```sh
-./bot mcp scaffold --project-dir .
+./bot mcp scaffold --project-dir . --apply
 ```
 
 ## Streamable HTTP
@@ -57,7 +57,7 @@ Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.
 
 ## Read-only live gateway
 
-Run the gateway in a separate process with `banbot mcp gateway --config /run/gateway/gateway.json`. The default Streamable HTTP endpoint is `http://127.0.0.1:8010/api/mcp`. Configure clients to send `Authorization: Bearer <client-token>` on every request. For remote access, put an HTTPS reverse proxy in front of the gateway.
+Run the gateway in a separate process with `banbot mcp gateway --config /run/gateway/gateway.json`. The default Streamable HTTP endpoint is `http://127.0.0.1:8010/api/mcp`. The listener requires a numeric loopback address unless the gateway config sets `"behind_trusted_proxy": true`. Use that setting only where the deployment restricts access to a trusted reverse proxy. Configure clients to send `Authorization: Bearer <client-token>` on every request. For remote access, put an HTTPS reverse proxy in front of the gateway.
 
 On each robot, enable the private read endpoint with a separate node credential and an explicit grant for its bound account.
 
@@ -73,7 +73,7 @@ api_server:
 
 Use a different random node token for each robot, generated with `openssl rand -hex 32`. Give the gateway a matching token through `token_file` or `token_env` for that node. Use HTTPS for remote robot URLs. The gateway has its own client token registry. A client grant must name the node and account, and the subject must also be granted on the robot. The registry uses SHA-256 digests, an exact audience and an expiry of at most one hour. Replace the registry atomically to rotate or revoke tokens. See `docker/gateway.md` in the repository for sample configuration and provisioning commands.
 
-Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. For orders, pass `data.source.next_cursor` as `before_id` on the next call. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. The catalog contains account monitoring tools.
+Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. For orders, pass the top-level `source.next_cursor` as `before_id` on the next call. A `null` cursor ends pagination. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. Tool errors use the standard MCP error fields. Overload returns `rate_limited`, and node timeouts or unavailability return `unavailable`, with retry guidance.
 
 ## Research workflow
 

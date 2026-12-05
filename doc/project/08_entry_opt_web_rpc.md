@@ -407,11 +407,11 @@ K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标�
 
 `banbot mcp` 通过 stdio 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。`banbot web --mcp` 在独立的 `net/http` 监听器提供 Streamable HTTP `/api/mcp`，默认地址为 `127.0.0.1:8001`。使用 `--mcp-port` 可改端口。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。
 
-`mcp config --client` 输出 Claude Code、Claude Desktop、Cursor 的 JSON 或 Codex TOML。配置使用绝对二进制、项目、数据和可选 YAML 路径。安装默认预览，`--apply` 应用，`--uninstall --apply` 删除。Claude Code 写项目 `.mcp.json`，其它客户端写用户配置。安装只编辑带归属标记的 `banbot` 条目，保留其它条目，写入前保存原文件备份。Codex 的管理区块之外保留原文本。已存在的非管理同名条目、外部符号链接及无法合并的配置返回错误。生成内容只有启动参数与管理标记。
+`mcp config --client` 输出 Claude Code、Claude Desktop、Cursor 的 JSON 或 Codex TOML。配置使用绝对二进制、项目、数据和可选 YAML 路径。安装和卸载只有显式指定 `--apply` 才写入，单独指定 `--dry-run=false` 仍预览。Claude Code 写项目 `.mcp.json`，其它客户端写用户配置。安装只编辑带归属标记的 `banbot` 条目，保留其它条目，写入前保存原文件备份。Codex 的管理区块之外保留原文本。配置根目录、客户端子目录和目标文件拒绝符号链接，目标须为普通文件。已存在的非管理同名条目及无法合并的配置返回错误。生成内容只有启动参数与管理标记。
 
 生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。诊断省略子进程日志及工具错误正文。
 
-`mcp scaffold` 在含普通文件 `main.go` 和 `go.mod` 的策略项目中补齐 `AGENTS.md` 与只读 `.mcp.json.example`。已鉴权的 `POST /api/dev/new_strat` 可通过 `agent_scaffold: true` 启用同一行为。开发 UI 默认不勾选，新建策略和生成文件限制在项目根目录内，已有 Agent 文件保留。
+`mcp scaffold --apply` 在含普通文件 `main.go` 和 `go.mod` 的策略项目中补齐 `AGENTS.md` 与只读 `.mcp.json.example`。已鉴权的 `POST /api/dev/new_strat` 可通过 `agent_scaffold: true` 启用同一行为。开发 UI 默认不勾选。脚手架保留已有普通文件，拒绝符号链接及其它特殊文件。
 
 Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/README.md)。生成器使用 `kb/skills` 内嵌工作流生成两个目录，支持只检查漂移。离线 CI 冒烟解析三种客户端配置，并通过 stdio 运行开发工具、任务调度器和 SQLite 状态存储。回测子进程使用可控 fixture。
 
@@ -558,7 +558,7 @@ MCP 申请人可用 `get_operation` 的 `id` 参数查询同一节点与账户�
 
 #### 独立只读 MCP 网关
 
-`banbot mcp gateway --config /path/to/gateway.json` 只加载网关 JSON，监听默认 `127.0.0.1:8010`。`POST /api/mcp` 使用无会话的 Streamable HTTP JSON 响应，每个请求携带 `Authorization: Bearer <token>`，带 `Origin` 的请求被拒绝。远程客户端通过 HTTPS 反向代理接入。
+`banbot mcp gateway --config /path/to/gateway.json` 只加载网关 JSON，监听默认 `127.0.0.1:8010`，仅允许数字回环地址。非回环监听须显式设置 `behind_trusted_proxy: true`，并在部署网络中限制为仅可信代理可达。`POST /api/mcp` 使用无会话的 Streamable HTTP JSON 响应，每个请求携带 `Authorization: Bearer <token>`，带 `Origin` 的请求被拒绝。远程客户端通过 HTTPS 反向代理接入。
 
 网关配置包含 `listen`、`audience`、`token_file` 及 1 至 32 个 `nodes`。每个节点有唯一 `id`、`url` 和独立凭据来源 `token_env` 或 `token_file`。URL 必须为 HTTPS origin 或数字回环地址的 HTTP origin。网关拼接固定的 `/api/mcp/gateway-read`，禁用代理环境变量及重定向。`timeout_ms` 默认 3000，范围 1–15000。`max_concurrency` 默认 4，范围 1–16。`max_page_size` 默认 100，范围 1–200。`cache_ttl_ms` 默认 2000，范围 0–30000，设为 0 时禁用缓存。
 
@@ -566,9 +566,9 @@ MCP 申请人可用 `get_operation` 的 `id` 参数查询同一节点与账户�
 
 机器人通过 `api_server.mcp.gateway_read` 启用独立节点入口，配置 `token_env` 或 `token_file` 和 `grants` 主体到账户列表。只为显式绑定在单账户运行时的账户服务。节点独立校验专用凭据、原始主体、账户和工具白名单，同时最多处理四次读取。脱敏配置省略 `gateway_read`。普通仪表盘及嵌入式 MCP 继续使用原有 JWT 鉴权。
 
-`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用 `data.source.next_cursor` 作为下一页的 `before_id`，绩效查询时间窗最多 31 天。成功结果的 `data` 包含 `node`、`account`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。
+`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用顶层 `source.next_cursor` 作为下一页的 `before_id`，游标为 `null` 表示已到末页。绩效查询时间窗最多 31 天。成功结果的 `data` 包含 `node`、`account`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。
 
-缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。缓存命中保留原更新时间，仍校验客户端授权。节点侧授权调整可能在 TTL 内命中旧读缓存，可将 TTL 设为 0。过载和网络失败以 `busy`、`timeout`、`unavailable` 返回，节点间的连接、并发槽和缓存相互独立。Docker 镜像与配置见 [docker/gateway.md](../../docker/gateway.md)。
+缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。缓存命中保留原更新时间，仍校验客户端授权。节点侧授权调整可能在 TTL 内命中旧读缓存，可将 TTL 设为 0。网关工具错误使用共用 MCP 错误契约。过载返回 `rate_limited`，超时或不可用节点返回 `unavailable`，两者都提供重试标记与间隔。节点错误详情在网关内脱敏。Docker 镜像与配置见 [docker/gateway.md](../../docker/gateway.md)。
 
 ### 7.7 新增通知渠道
 - 实现 `IWebHook`（`webhook.go:178`），在 `buildChannels`（`notify.go:123`）中按 `type` 分支创建。

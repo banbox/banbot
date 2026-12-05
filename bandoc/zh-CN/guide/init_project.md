@@ -90,4 +90,4 @@ go build -o bot
 
 ## 可选的 Agent 脚手架
 
-编译后执行 `./bot mcp scaffold --project-dir .`。它会补齐含验证命令的 `AGENTS.md` 和使用占位路径的只读 stdio 示例 `.mcp.json.example`，保留已有文件。开发 Web 的「新建策略」也提供此选项。安装和验证见 [MCP 接入指南](../advanced/mcp.md)。
+编译后执行 `./bot mcp scaffold --project-dir . --apply`。它会补齐含验证命令的 `AGENTS.md` 和使用占位路径的只读 stdio 示例 `.mcp.json.example`，保留已有普通文件。开发 Web 的「新建策略」也提供此选项。安装和验证见 [MCP 接入指南](../advanced/mcp.md)。

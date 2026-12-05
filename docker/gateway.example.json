@@ -1,5 +1,6 @@
 {
   "listen": "0.0.0.0:8010",
+  "behind_trusted_proxy": true,
   "audience": "banbot-mcp",
   "token_file": "/run/gateway/tokens.json",
   "nodes": [

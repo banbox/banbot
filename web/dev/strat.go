@@ -75,11 +75,20 @@ const agentScaffoldMCP = `{
 
 // WriteAgentScaffold adds the missing agent files to an existing strategy project.
 func WriteAgentScaffold(projectDir string) error {
+	info, err := os.Lstat(projectDir)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("%w: expected a project directory without a symlink", errBadRoot)
+	}
 	root, err := os.OpenRoot(projectDir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	opened, err := root.Stat(".")
+	current, pathErr := os.Lstat(projectDir)
+	if err != nil || pathErr != nil || !os.SameFile(info, opened) || !os.SameFile(info, current) {
+		return fmt.Errorf("%w: project directory changed", errBadRoot)
+	}
 	return writeAgentScaffold(root)
 }
 
@@ -90,13 +99,37 @@ func writeAgentScaffold(root *os.Root) error {
 			return fmt.Errorf("%w: expected regular file %s", errBadRoot, name)
 		}
 	}
-	for _, file := range []struct{ name, contents string }{
+	files := []struct{ name, contents string }{
 		{"AGENTS.md", agentScaffoldGuide},
 		{".mcp.json.example", agentScaffoldMCP},
-	} {
-		if err := writeNewProjectFile(root, file.name, file.contents); err != nil && !errors.Is(err, os.ErrExist) {
+	}
+	for _, file := range files {
+		if err := checkScaffoldFile(root, file.name); err != nil {
 			return err
 		}
+	}
+	for _, file := range files {
+		err := writeNewProjectFile(root, file.name, file.contents)
+		if errors.Is(err, os.ErrExist) {
+			err = checkScaffoldFile(root, file.name)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkScaffoldFile(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: expected regular file %s", errBadRoot, name)
 	}
 	return nil
 }

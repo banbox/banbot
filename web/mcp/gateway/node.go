@@ -32,8 +32,9 @@ type node struct {
 type cacheKey struct{ digest, subject, account, tool, arguments string }
 
 type snapshot struct {
-	result    nodeResult
-	updatedAt time.Time
+	result      nodeResult
+	updatedAt   time.Time
+	nextOrderID *int
 }
 
 type nodeResult struct {
@@ -43,12 +44,13 @@ type nodeResult struct {
 }
 
 type response struct {
-	Node      string          `json:"node"`
-	Account   string          `json:"account"`
-	UpdatedAt time.Time       `json:"updated_at"`
-	Cached    bool            `json:"cached"`
-	Source    json.RawMessage `json:"source"`
-	Data      json.RawMessage `json:"data"`
+	Node        string          `json:"node"`
+	Account     string          `json:"account"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	Cached      bool            `json:"cached"`
+	Source      json.RawMessage `json:"source"`
+	Data        json.RawMessage `json:"data"`
+	nextOrderID *int
 }
 
 func nodeClient(concurrency int) *http.Client {
@@ -61,7 +63,7 @@ func nodeClient(concurrency int) *http.Client {
 	}
 }
 
-func (n *node) read(ctx context.Context, token tokenRecord, account, tool string, args json.RawMessage) (any, error) {
+func (n *node) read(ctx context.Context, token tokenRecord, account, tool string, args json.RawMessage) (response, error) {
 	key := cacheKey{token.Digest, token.Subject, account, tool, string(args)}
 	if n.ttl > 0 {
 		n.mu.Lock()
@@ -75,17 +77,17 @@ func (n *node) read(ctx context.Context, token tokenRecord, account, tool string
 	case n.slots <- struct{}{}:
 		defer func() { <-n.slots }()
 	default:
-		return nil, toolError("busy", "node", "node concurrent request limit reached")
+		return response{}, nodeBusy()
 	}
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 	body, err := json.Marshal(ReadRequest{tool, args})
 	if err != nil || len(body) > maxNodeRequest {
-		return nil, toolError("validation", "arguments", "invalid read arguments")
+		return response{}, toolError("validation", "arguments", "invalid read arguments")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, unavailable()
+		return response{}, unavailable()
 	}
 	req.Header.Set("Authorization", "Bearer "+n.secret)
 	req.Header.Set(SubjectHeader, token.Subject)
@@ -93,36 +95,44 @@ func (n *node) read(ctx context.Context, token tokenRecord, account, tool string
 	req.Header.Set("Content-Type", "application/json")
 	res, err := n.client.Do(req)
 	if err != nil {
-		return nil, nodeFailure(ctx)
+		return response{}, nodeFailure(ctx)
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case http.StatusOK:
-	case http.StatusForbidden:
-		return nil, toolError("authorization", "account", "node denied the subject or account")
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return response{}, toolError("authorization", "account", "node denied the read")
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return response{}, toolError("validation", "arguments", "node rejected read arguments")
 	case http.StatusTooManyRequests:
-		return nil, toolError("busy", "node", "node concurrent request limit reached")
+		return response{}, nodeBusy()
 	default:
-		return nil, unavailable()
+		return response{}, unavailable()
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxNodeResponse+1))
 	if err != nil {
-		return nil, nodeFailure(ctx)
+		return response{}, nodeFailure(ctx)
 	}
 	var result nodeResult
-	if len(raw) > maxNodeResponse || bytes.Contains(raw, []byte(n.secret)) || json.Unmarshal(raw, &result) != nil || !jsonObject(result.Source) {
-		return nil, unavailable()
+	if len(raw) > maxNodeResponse || bytes.Contains(raw, []byte(n.secret)) || json.Unmarshal(raw, &result) != nil {
+		return response{}, unavailable()
 	}
 	if result.Error != nil {
-		if result.Error.Stage == "validation" {
-			return nil, toolError("validation", "arguments", "node rejected read arguments")
+		return response{}, nodeToolFailure(result.Error)
+	}
+	if !jsonObject(result.Source) || len(result.Data) == 0 {
+		return response{}, unavailable()
+	}
+	snap := snapshot{result: result, updatedAt: time.Now().UTC()}
+	if tool == listOrders {
+		var page struct {
+			NextCursor *int `json:"next_cursor"`
 		}
-		return nil, toolError("execution", "node", "node could not complete the read")
+		if err := json.Unmarshal(result.Source, &page); err != nil || page.NextCursor != nil && *page.NextCursor <= 0 {
+			return response{}, unavailable()
+		}
+		snap.nextOrderID = page.NextCursor
 	}
-	if len(result.Data) == 0 {
-		return nil, unavailable()
-	}
-	snap := snapshot{result, time.Now().UTC()}
 	if n.ttl > 0 {
 		n.store(key, snap)
 	}
@@ -132,7 +142,7 @@ func (n *node) read(ctx context.Context, token tokenRecord, account, tool string
 func jsonObject(raw json.RawMessage) bool { return len(raw) != 0 && raw[0] == '{' }
 
 func (n *node) response(account string, snap snapshot, cached bool) response {
-	return response{n.id, account, snap.updatedAt, cached, snap.result.Source, snap.result.Data}
+	return response{n.id, account, snap.updatedAt, cached, snap.result.Source, snap.result.Data, snap.nextOrderID}
 }
 
 func (n *node) store(key cacheKey, value snapshot) {
@@ -152,13 +162,36 @@ func (n *node) store(key cacheKey, value snapshot) {
 
 func nodeFailure(ctx context.Context) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return toolError("timeout", "node", "node read exceeded its timeout")
+		return retryableUnavailable("timeout", "node read exceeded its timeout")
 	}
 	return unavailable()
 }
 
 func unavailable() error {
-	return toolError("unavailable", "node", "node read endpoint is unavailable")
+	return retryableUnavailable("unavailable", "node read endpoint is unavailable")
+}
+
+func retryableUnavailable(stage, reason string) *mcp.ToolError {
+	return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: stage, Field: "node", Reason: reason, Retryable: true, RetryAfterMS: 1000}
+}
+
+func nodeBusy() *mcp.ToolError {
+	return toolError("rate_limit", "node", "node concurrent request limit reached")
+}
+
+func nodeToolFailure(failure *mcp.ToolError) *mcp.ToolError {
+	switch {
+	case failure.Code == mcp.CodeInvalidArgument || failure.Code == "" && failure.Stage == "validation":
+		return toolError("validation", "arguments", "node rejected read arguments")
+	case failure.Code == mcp.CodeForbidden:
+		return toolError("authorization", "account", "node denied the read")
+	case failure.Code == mcp.CodeRateLimited:
+		return nodeBusy()
+	case failure.Code == mcp.CodeUnavailable:
+		return retryableUnavailable("execution", "node could not complete the read")
+	default:
+		return &mcp.ToolError{Code: mcp.CodeInternal, Stage: "execution", Field: "node", Reason: "node could not complete the read"}
+	}
 }
 
 func toolError(stage, field, reason string) *mcp.ToolError {

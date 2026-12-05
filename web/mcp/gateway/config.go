@@ -27,10 +27,11 @@ type ReadRequest struct {
 }
 
 type settings struct {
-	Listen    string         `json:"listen"`
-	Audience  string         `json:"audience"`
-	TokenFile string         `json:"token_file"`
-	Nodes     []nodeSettings `json:"nodes"`
+	Listen             string         `json:"listen"`
+	BehindTrustedProxy bool           `json:"behind_trusted_proxy"`
+	Audience           string         `json:"audience"`
+	TokenFile          string         `json:"token_file"`
+	Nodes              []nodeSettings `json:"nodes"`
 }
 
 type nodeSettings struct {
@@ -52,8 +53,13 @@ func Load(path string) (*Gateway, error) {
 	if cfg.Listen == "" {
 		cfg.Listen = "127.0.0.1:8010"
 	}
-	if _, _, err := net.SplitHostPort(cfg.Listen); err != nil {
+	host, _, err := net.SplitHostPort(cfg.Listen)
+	if err != nil {
 		return nil, errors.New("invalid gateway listen address")
+	}
+	ip, _ := netip.ParseAddr(host)
+	if !cfg.BehindTrustedProxy && !ip.Unmap().IsLoopback() {
+		return nil, errors.New("gateway listen address must be a numeric loopback address unless behind_trusted_proxy is enabled")
 	}
 	if !ValidIdentity(cfg.Audience) || cfg.TokenFile == "" || len(cfg.Nodes) < 1 || len(cfg.Nodes) > 32 {
 		return nil, errors.New("gateway requires an audience, token file and 1 to 32 nodes")

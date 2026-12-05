@@ -80,7 +80,7 @@ func (g *Gateway) authorize(ctx context.Context, target targetArgs) (*node, toke
 	return n, token, nil
 }
 
-func (g *Gateway) orders(ctx context.Context, args orderArgs, _ *mcp.Source) (any, error) {
+func (g *Gateway) orders(ctx context.Context, args orderArgs, source *mcp.Source) (any, error) {
 	n, token, err := g.authorize(ctx, args.targetArgs)
 	if err != nil {
 		return nil, err
@@ -95,7 +95,14 @@ func (g *Gateway) orders(ctx context.Context, args orderArgs, _ *mcp.Source) (an
 	if err != nil {
 		return nil, toolError("validation", "arguments", "invalid order filters")
 	}
-	return n.read(ctx, token, args.Account, listOrders, raw)
+	result, err := n.read(ctx, token, args.Account, listOrders, raw)
+	if err != nil {
+		return nil, err
+	}
+	if result.nextOrderID != nil {
+		source.NextCursor = *result.nextOrderID
+	}
+	return result, nil
 }
 
 func (g *Gateway) performance(ctx context.Context, args performanceArgs, _ *mcp.Source) (any, error) {

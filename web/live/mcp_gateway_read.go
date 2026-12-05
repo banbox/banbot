@@ -95,15 +95,19 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
 			default:
-				return gatewayReadError(c, fiber.StatusTooManyRequests, "execution", "node is busy")
+				return gatewayReadError(c, fiber.StatusTooManyRequests, "rate_limit", "node is busy")
 			}
 			ctx := context.WithValue(c.UserContext(), liveMCPIdentityKey{}, liveMCPIdentity{account: account, actor: subject, user: subject})
 			result := registry.Call(ctx, mcp.Read, request.Name, request.Arguments)
 			if result.Error != nil {
-				if result.Error.Stage == "validation" {
-					return gatewayReadError(c, fiber.StatusOK, "validation", "invalid arguments")
+				failure := &mcp.ToolError{
+					Code: result.Error.Code, Stage: "execution", Reason: "operation failed",
 				}
-				return gatewayReadError(c, fiber.StatusOK, "execution", "operation failed")
+				if failure.Code == mcp.CodeInvalidArgument {
+					failure.Stage, failure.Field, failure.Reason = "validation", "arguments", "invalid arguments"
+				}
+				result.Error = failure
+				return c.JSON(result)
 			}
 			data, err := json.Marshal(result)
 			if err != nil || bytes.Contains(data, []byte(secret)) {
@@ -131,7 +135,16 @@ func matchesGatewayCredential(header []byte, expected [sha256.Size]byte) bool {
 }
 
 func gatewayReadError(c *fiber.Ctx, status int, stage, reason string) error {
-	return c.Status(status).JSON(mcp.Result{Error: liveToolError(stage, "", reason)})
+	failure := &mcp.ToolError{Code: mcp.CodeInternal, Stage: stage, Reason: reason}
+	switch stage {
+	case "validation":
+		failure.Code = mcp.CodeInvalidArgument
+	case "authorization":
+		failure.Code = mcp.CodeForbidden
+	case "rate_limit":
+		failure.Code, failure.Retryable, failure.RetryAfterMS = mcp.CodeRateLimited, true, 1000
+	}
+	return c.Status(status).JSON(mcp.Result{Error: failure})
 }
 
 // gatewayExecutionMetrics values an existing ledger snapshot using local marks.

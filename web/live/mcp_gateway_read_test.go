@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,6 +91,19 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 			}
 			if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.want) {
 				t.Fatalf("status %d, body %s; want %d and %q", resp.StatusCode, body, tc.status, tc.want)
+			}
+			if tc.path == gateway.NodeReadPath && tc.name != "allowed" {
+				var result mcp.Result
+				if err := json.Unmarshal(body, &result); err != nil || result.Error == nil {
+					t.Fatalf("missing structured node error: %s (%v)", body, err)
+				}
+				wantCode := mcp.CodeForbidden
+				if tc.status == 400 || tc.status == 200 {
+					wantCode = mcp.CodeInvalidArgument
+				}
+				if result.Error.Code != wantCode || result.Error.Retryable || tc.status == 200 && result.RequestID == "" {
+					t.Fatalf("unexpected node error: %+v", result)
+				}
 			}
 			for _, private := range []string{gatewayTestSecret, legacy, "private-input", "private-value", "private-origin"} {
 				if strings.Contains(string(body), private) {

@@ -92,4 +92,4 @@ In the generated `config.local.yml`, set `run_policy` to `name: ma:demo`, `engin
 
 ## Optional agent scaffold
 
-Run `./bot mcp scaffold --project-dir .` after building. This adds any missing `AGENTS.md` with verification commands and `.mcp.json.example` with placeholder paths for read-only stdio. Existing files are preserved. The developer Web **New Strategy** form offers the same option. See the [MCP guide](../advanced/mcp.md) for installation and verification.
+Run `./bot mcp scaffold --project-dir . --apply` after building. This adds any missing `AGENTS.md` with verification commands and `.mcp.json.example` with placeholder paths for read-only stdio. Existing regular files are preserved. The developer Web **New Strategy** form offers the same option. See the [MCP guide](../advanced/mcp.md) for installation and verification.

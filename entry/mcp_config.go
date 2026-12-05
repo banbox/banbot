@@ -146,9 +146,13 @@ func newMCPConfigCommand() *cobra.Command {
 
 func newMCPScaffoldCommand() *cobra.Command {
 	var opts mcpLaunchOptions
+	var apply bool
 	cmd := &cobra.Command{
 		Use: "scaffold", Short: "add agent guidance and a read-only MCP example to a strategy project", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !apply {
+				return fmt.Errorf("--apply is required to write scaffold files")
+			}
 			project, err := opts.projectDir()
 			if err != nil {
 				return err
@@ -161,5 +165,6 @@ func newMCPScaffoldCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.project, "project-dir", "", "strategy project directory (defaults to the working directory)")
+	cmd.Flags().BoolVar(&apply, "apply", false, "write missing scaffold files")
 	return cmd
 }

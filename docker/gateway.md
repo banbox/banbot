@@ -36,8 +36,15 @@ chmod 0640 "$BANBOT_GATEWAY_DIR"/*
 docker compose -f docker/gateway.compose.yml up --build
 ```
 
-Compose publishes `127.0.0.1:8010` and mounts the directory read-only. For
-atomic client credential rotation, create the replacement `tokens.json` in the
+Compose publishes `127.0.0.1:8010` and mounts the directory read-only. The
+example sets `"behind_trusted_proxy": true` so the listener can bind to
+`0.0.0.0:8010` inside the container. Keep the host port loopback-only and
+allow only trusted services on the container network. Outside Docker, the
+gateway defaults to a numeric loopback listener. Enable the proxy setting
+for other bind addresses only when deployment networking restricts access to
+the trusted proxy.
+
+For atomic client credential rotation, create the replacement `tokens.json` in the
 same host directory with the correct permissions, then rename it over the old
 file. The directory mount lets the gateway open the replacement by name.
 
@@ -95,3 +102,7 @@ and set its `Authorization` bearer from `client.token`. Place an HTTPS reverse
 proxy in front of the gateway for remote access. To revoke a bearer, add its
 lowercase hex digest to `revoked_sha256` or remove the record, then replace the
 registry atomically while preserving the container's read access.
+
+Use the top-level `source.next_cursor` as `before_id` to fetch the next order
+page. A `null` cursor marks the final page. Gateway tool errors include the
+standard MCP error code and retry fields.

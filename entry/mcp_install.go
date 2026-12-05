@@ -88,7 +88,7 @@ func newMCPInstallCommand() *cobra.Command {
 					return err
 				}
 			}
-			preview := dryRun && !apply
+			preview := !apply
 			operation := "install"
 			if uninstall {
 				operation = "uninstall"
@@ -126,7 +126,7 @@ func newMCPInstallCommand() *cobra.Command {
 }
 
 func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, createRoot bool) (backup string, changed bool, err error) {
-	root, err := os.OpenRoot(target.root)
+	root, err := openMCPConfigRoot(target.root)
 	if errors.Is(err, os.ErrNotExist) {
 		if snippet == nil {
 			return "", false, nil
@@ -138,7 +138,7 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 			if err := os.MkdirAll(target.root, 0700); err != nil {
 				return "", false, err
 			}
-			root, err = os.OpenRoot(target.root)
+			root, err = openMCPConfigRoot(target.root)
 		}
 	}
 	if err != nil {
@@ -146,18 +146,37 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 	}
 	defer root.Close()
 
-	parent := filepath.Dir(target.name)
-	if !preview {
-		if snippet != nil {
-			if err := root.MkdirAll(parent, 0700); err != nil {
-				return "", false, err
-			}
+	name := filepath.Base(target.name)
+	// Pin each client-owned directory before opening or creating files in it.
+	for dir := range strings.SplitSeq(filepath.Dir(target.name), string(filepath.Separator)) {
+		if dir == "." {
+			continue
 		}
-		lock := target.name + ".banbot.lock"
-		file, err := root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if errors.Is(err, os.ErrNotExist) && snippet == nil {
+		child, err := openMCPConfigDir(root, dir, !preview && snippet != nil)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", snippet != nil, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		defer child.Close()
+		root = child
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return "", false, err
+	}
+	defer dir.Close()
+	existing, err := readMCPConfig(root, dir, name)
+	if err != nil {
+		return "", false, err
+	}
+	if !preview {
+		if snippet == nil && existing == nil {
 			return "", false, nil
 		}
+		lock := name + ".banbot.lock"
+		file, err := root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if errors.Is(err, os.ErrExist) {
 			return "", false, fmt.Errorf("client config is locked by a Banbot installation")
 		}
@@ -166,11 +185,10 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 		}
 		_ = file.Close()
 		defer root.Remove(lock)
-	}
-
-	existing, err := readMCPConfig(root, target.name)
-	if err != nil {
-		return "", false, err
+		existing, err = readMCPConfig(root, dir, name)
+		if err != nil {
+			return "", false, err
+		}
 	}
 	edit := editMCPJSON
 	if isTOML {
@@ -184,12 +202,12 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 		return "", true, nil
 	}
 
-	temp := filepath.Join(parent, ".banbot-mcp-"+rand.Text()+".tmp")
+	temp := ".banbot-mcp-" + rand.Text() + ".tmp"
 	if err := writeMCPConfig(root, temp, next); err != nil {
 		return "", false, err
 	}
 	defer root.Remove(temp)
-	current, err := readMCPConfig(root, target.name)
+	current, err := readMCPConfig(root, dir, name)
 	if err != nil {
 		return "", false, err
 	}
@@ -197,18 +215,57 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 		return "", false, fmt.Errorf("client config changed during installation; retry")
 	}
 	if existing != nil {
-		backup = target.name + ".banbot-" + rand.Text() + ".bak"
+		backup = name + ".banbot-" + rand.Text() + ".bak"
 		if err := writeMCPConfig(root, backup, existing); err != nil {
 			return "", false, err
 		}
 	}
-	if err := root.Rename(temp, target.name); err != nil {
+	if err := root.Rename(temp, name); err != nil {
 		return "", false, fmt.Errorf("replace client config: %w", err)
+	}
+	if backup != "" {
+		backup = filepath.Join(filepath.Dir(target.name), backup)
 	}
 	return backup, true, nil
 }
 
-func readMCPConfig(root *os.Root, name string) ([]byte, error) {
+func openMCPConfigRoot(path string) (*os.Root, error) {
+	return openCheckedMCPDir(os.Lstat, os.OpenRoot, path)
+}
+
+func openMCPConfigDir(root *os.Root, name string, create bool) (*os.Root, error) {
+	child, err := openCheckedMCPDir(root.Lstat, root.OpenRoot, name)
+	if create && errors.Is(err, os.ErrNotExist) {
+		if err := root.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		return openCheckedMCPDir(root.Lstat, root.OpenRoot, name)
+	}
+	return child, err
+}
+
+func openCheckedMCPDir(lstat func(string) (os.FileInfo, error), open func(string) (*os.Root, error), name string) (*os.Root, error) {
+	info, err := lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("client config directory must be a directory without a symlink")
+	}
+	dir, err := open(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, statErr := dir.Stat(".")
+	current, pathErr := lstat(name)
+	if statErr != nil || pathErr != nil || !os.SameFile(info, opened) || !current.IsDir() || !os.SameFile(info, current) {
+		dir.Close()
+		return nil, fmt.Errorf("client config directory changed during installation; retry")
+	}
+	return dir, nil
+}
+
+func readMCPConfig(root *os.Root, dir *os.File, name string) ([]byte, error) {
 	info, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -219,11 +276,17 @@ func readMCPConfig(root *os.Root, name string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("client config must be a regular file without a symlink")
 	}
-	file, err := root.Open(name)
+	file, err := openMCPConfigFile(root, dir, name)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	opened, statErr := file.Stat()
+	current, pathErr := root.Lstat(name)
+	if statErr != nil || pathErr != nil || !opened.Mode().IsRegular() || !current.Mode().IsRegular() ||
+		!os.SameFile(info, opened) || !os.SameFile(info, current) {
+		return nil, fmt.Errorf("client config changed during installation; retry")
+	}
 	raw, err := io.ReadAll(io.LimitReader(file, mcpMaxConfig+1))
 	if err == nil && len(raw) > mcpMaxConfig {
 		err = fmt.Errorf("client config exceeds 16 MiB")
