@@ -41,6 +41,11 @@
     }
   }
 
+  function getButtonLabel(type: string): string {
+    const message = m[type as keyof typeof m];
+    return typeof message === 'function' ? (message as () => string)() : type;
+  }
+
   function close(e: MouseEvent){
     show = false
     e.stopPropagation()
@@ -71,7 +76,7 @@
         <div class="modal-action">
           {#each buttons as btn}
             <button class="btn {getButtonClass(btn)}"
-              onclick={(e) => handleButtonClick(btn, e)}>{m[btn]()}</button>
+              onclick={(e) => handleButtonClick(btn, e)}>{getButtonLabel(btn)}</button>
           {/each}
         </div>
       {/if}

@@ -12,7 +12,7 @@
   const save = getContext('save') as Writable<ChartSave>;
   const ctx = getContext('ctx') as Writable<ChartCtx>;
   
-  const periods: Period[] = [
+  const periods = [
     { timeframe: '1m', multiplier: 1, timespan: 'minute', secs: 60 },
     { timeframe: '5m', multiplier: 5, timespan: 'minute', secs: 300 },
     { timeframe: '15m', multiplier: 15, timespan: 'minute', secs: 900 },
@@ -22,7 +22,7 @@
     { timeframe: '1d', multiplier: 1, timespan: 'day', secs: 86400 },
     { timeframe: '1w', multiplier: 1, timespan: 'week', secs: 604800 },
     { timeframe: '1M', multiplier: 1, timespan: 'month', secs: 2592000 },
-  ];
+  ] as const satisfies readonly Period[];
 
   function handlePeriodClick(period: Period) {
     $ctx.clickSymbolPeriod += 1;

@@ -11,7 +11,7 @@
   }
 </script>
 
-{#snippet pagination(total: number, pageSize: number, currentPage: number, onPageChange: (newPage: number) => void, onPageSizeChange: (newSize: number) => void)}
+{#snippet pagination(total: number, pageSize: number, currentPage: number, onPageChange: (newPage: number) => void, onPageSizeChange: (newSize: number) => void, nextDisabled = false)}
   <div class="flex justify-between items-center">
     <div class="flex items-center gap-2">
       <span>{m.page_size()}: </span>
@@ -27,7 +27,7 @@
         {currentPage} / {Math.ceil(total / pageSize)}
       </button>
       {/if}
-      <button class="join-item btn btn-sm" disabled={total > 0 && currentPage >= Math.ceil(total / pageSize)}
+      <button class="join-item btn btn-sm" disabled={nextDisabled || (total > 0 && currentPage >= Math.ceil(total / pageSize))}
               onclick={() => onPageChange(currentPage + 1)}>
         {m.next_page()}
       </button>

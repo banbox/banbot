@@ -6,6 +6,7 @@ class SiteState {
   compileNeed: boolean = false
   apiHost: string = ''
   apiReady: boolean = true
+  liveChart: boolean = false
   apiReadyCbs: (() => void)[] = []
   heavyName: string = ''
   heavyProgress: number = 0

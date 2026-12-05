@@ -3,7 +3,9 @@ import _ from 'lodash';
 import { site } from './stores/site';
 import { get } from 'svelte/store';
 import { acc } from './dash/store';
+import { canResumeAccountRequest } from './dash/request-account';
 import { parseSeriesJSON } from './series/values';
+import { chartToken } from './kline/auth';
 
 export type ApiResult = Record<string, any> & {
 	code: number;
@@ -33,7 +35,11 @@ const requestApi = async function (
 					});
 				});
 			}
-			url = `${siteShot.apiHost}/api${url}`;
+			if (url.startsWith('/kline/')) {
+				const token = chartToken(siteShot.liveChart, siteShot.apiHost, get(acc));
+				if (token) headers = { ...headers, 'X-Authorization': 'Bearer ' + token };
+			}
+			url = `${siteShot.apiHost.replace(/\/$/, '')}/api${url}`;
 		}
 		site.update((s) => {
 			s.loading = true;
@@ -97,11 +103,7 @@ async function accApiRequest(
 			site.update((s) => {
 				s.apiReadyCbs.push(() => {
 					const current = get(acc);
-					if (
-						current.url !== accShot.url ||
-						current.account !== accShot.account ||
-						current.token !== accShot.token
-					) {
+					if (!canResumeAccountRequest(method === 'GET', accShot, current)) {
 						resolve({ code: 409, msg: 'account changed before request' });
 						return;
 					}
@@ -112,8 +114,7 @@ async function accApiRequest(
 		});
 	}
 	if (!accShot.account || !accShot.token) {
-		console.error(new Error('invalid account'), accShot);
-		return { code: 401, msg: `invalid account: ${accShot}` };
+		return { code: 401, msg: 'invalid account' };
 	}
 	const url = `${accShot.url}/api/bot${path}`;
 	const headers = {

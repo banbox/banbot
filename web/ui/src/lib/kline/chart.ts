@@ -10,10 +10,10 @@ export type SaveInd = {
 }
 
 
-const local_mains = ['MA', 'EMA', 'SMA', 'BOLL', 'SAR', 'BBI']
+const local_mains = ['MA', 'EMA', 'SMA', 'BOLL', 'SAR', 'BBI'] as const
 const local_subs = ['VOL', 'MACD', 'KDJ', 'RSI', 'BIAS', 'BRAR',
   'CCI', 'DMI', 'CR', 'PSY', 'DMA', 'TRIX', 'OBV', 'VR', 'WR', 'MTM', 'EMV',
-  'SAR', 'ROC', 'PVT', 'AO']
+  'SAR', 'ROC', 'PVT', 'AO'] as const
 
 export class ChartCtx {
   editPaneId: string

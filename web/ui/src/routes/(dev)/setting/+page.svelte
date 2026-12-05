@@ -26,8 +26,8 @@
   let editor: CodeMirror | null = $state(null);
   let configText = $state('');
   let configDigests: Record<string, string> = {};
-  let savingConfig = false;
-  let loadedConfigPath = '';
+  let savingConfig = $state(false);
+  let loadedConfigPath = $state('');
   let tabs: Record<string, string> = {'config.local.yml': '$/config.local.yml', 'config.yml': '$/config.yml'};
 
   // 构建相关状态
@@ -47,7 +47,6 @@
     if(tab){
       activePage = tab
     }
-    loadConfig();
     loadBuildEnvs();
   });
 
@@ -138,31 +137,25 @@
     return `${$site.apiHost}/api/dev/download?path=${path}`;
   })
 
-  async function loadConfig() {
-    const tab = activeTab;
+  async function loadConfig(tab: string, target: CodeMirror, isCurrent: () => boolean) {
     const path = tabs[tab] ?? '';
     loadedConfigPath = '';
     const rsp = await getApi('/dev/text', { path });
+    if (!isCurrent()) return;
     if(rsp.code != 200) {
       alerts.error(rsp.msg || 'load config failed');
       return;
     }
-    if (activeTab !== tab) return;
     configDigests[path] = rsp.digest ?? '';
     configText = rsp.data ?? '';
-    if (editor) {
-      editor.setValue(tab, configText);
-    }
+    target.setValue(tab, configText);
     loadedConfigPath = path;
   }
 
   async function saveConfig() {
     if (savingConfig) return;
     const path = tabs[activeTab] ?? '';
-    if (loadedConfigPath !== path) {
-      alerts.error('Wait for the file to load before saving');
-      return;
-    }
+    if (loadedConfigPath !== path) return;
     savingConfig = true;
     let rsp;
     try {
@@ -186,16 +179,16 @@
   }
 
   $effect(() => {
-    if(activeTab){
-      setTimeout(loadConfig, 100)
-    }
+    if (activePage !== 'config' || !editor) return;
+    let current = true;
+    void loadConfig(activeTab, editor, () => current);
+    return () => { current = false; };
   });
 
   function setActivePage(page: string) {
     activePage = page;
     if (page === 'config') {
       activeTab = 'config.local.yml';
-      loadConfig();
     }
   }
 
@@ -276,7 +269,8 @@
             </div>
             
             <!-- 保存按钮 -->
-            <button class="btn btn-primary" onclick={saveConfig}>
+            <button class="btn btn-primary" onclick={saveConfig}
+              disabled={savingConfig || loadedConfigPath !== tabs[activeTab] || !configText.trim()}>
               {m.save()}
             </button>
           </div>

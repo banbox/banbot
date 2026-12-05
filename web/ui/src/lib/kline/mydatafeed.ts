@@ -2,6 +2,8 @@ import type {Datafeed, SymbolInfo, BarArr, DatafeedWatchCallback, KData, GetKlin
 import {getApi} from "../netio";
 import {site} from "$lib/stores/site";
 import {get} from "svelte/store";
+import {acc} from '$lib/dash/store';
+import {chartToken, ohlcvSocketOptions} from './auth';
 
 function seriesToBar(row: any): BarArr {
   const values = row.Values ?? row.values ?? {}
@@ -64,17 +66,12 @@ export default class MyDatafeed implements Datafeed {
 
   subscribe(symbol: SymbolInfo, callback: DatafeedWatchCallback): void {
     if (this._prevSymbol && this._prevSymbol.ticker === symbol.ticker) return
-    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    let host = get(site).apiHost;
-    if(!host){
-      host = location.host;
-    }else{
-      host = host.replace(/^https?:\/\//, '');
-    }
-    let ws_url = `${protocol}://${host}/api`
+    const {apiHost, liveChart} = get(site);
+    const token = chartToken(liveChart, apiHost, get(acc));
+    const {url, protocols} = ohlcvSocketOptions(apiHost, window.location.origin, token);
     this._prevSymbol = symbol
     this._ws?.close()
-    this._ws = new WebSocket(`${ws_url}/ws/ohlcv`)
+    this._ws = new WebSocket(url, protocols)
     this._ws.onopen = () => {
       this._ws?.send(JSON.stringify({
         action: 'subscribe',

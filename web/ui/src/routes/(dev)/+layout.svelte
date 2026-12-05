@@ -13,14 +13,25 @@
   import { getApi } from '$lib/netio';
   import {localizeHref} from "$lib/paraglide/runtime";
   import {clickCompile} from "$lib/dev/common";
+  import { setContext } from 'svelte';
+  import AgentPanel from '$lib/agent/AgentPanel.svelte';
+  import { agentContext, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
+
+  let showAgent = $state(false);
+  let agentButton = $state<HTMLButtonElement>();
+  let selection = $state<Partial<PageContext>>({});
+  setContext<SetAgentContext>(agentContext, (value) => { selection = value; });
+  function closeAgent() {
+    showAgent = false;
+    agentButton?.focus();
+  }
 
   const menuItems = [
     { href: localizeHref('/strategy'), icon: 'code', label: m.strategy(), tag: '/strategy' },
     { href: localizeHref('/backtest/new'), icon: 'calculate', label: m.backtest(), tag: '/backtest' },
+    { href: localizeHref('/optimize'), icon: 'cpu', label: m.optimize(), tag: '/optimize' },
     { href: localizeHref('/data'), icon: 'chart-bar', label: m.data(), tag: '/data' },
     { href: localizeHref('/trade'), icon: 'banknotes', label: m.live_trading(), tag: '/trade' },
-    //{ href: localizeHref('/tools'), icon: 'tool', label: m.tools() },
-    //{ href: localizeHref('/optimize'), icon: 'cpu', label: m.optimize() },
   ];
   
   site.update((s) => {
@@ -74,26 +85,27 @@
     
     <div class="navbar-center">
       <!-- 移动端的下拉菜单 -->
-      <div class="dropdown lg:hidden">
-        <div tabindex="0" role="button" class="btn btn-ghost">
-          <Icon name="horz3"/>
-        </div>
-        <ul tabindex="0" class="menu w-full menu-sm dropdown-content bg-base-100 rounded-box z-[1] mt-3 w-52 p-2 shadow">
+      <details class="dropdown lg:hidden">
+        <summary class="btn btn-ghost" aria-label={m.menu()}><Icon name="horz3"/></summary>
+        <ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-10 mt-3 w-52 p-2 shadow">
           {#each menuItems as {href, icon, label, tag}}
             <li>
-              <a href={href} class="py-3" class:text-primary={page.url.pathname.includes(tag)}>
+              <a href={href} class="py-3" class:text-primary={page.url.pathname.includes(tag)}
+                aria-current={page.url.pathname.includes(tag) ? 'location' : undefined}
+                onclick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>
                 <Icon name={icon}/>{label}
               </a>
             </li>
           {/each}
         </ul>
-      </div>
+      </details>
       
       <!-- 桌面端的水平菜单 -->
       <ul class="menu w-full menu-horizontal px-1 hidden lg:flex">
         {#each menuItems as {href, icon, label, tag}}
           <li>
-            <a href={href} class:text-primary={page.url.pathname.includes(tag)}>
+            <a href={href} class:text-primary={page.url.pathname.includes(tag)}
+              aria-current={page.url.pathname.includes(tag) ? 'location' : undefined}>
               <Icon name={icon}/>{label}
             </a>
           </li>
@@ -103,20 +115,23 @@
     
     <div class="navbar-end">
       <div class="tooltip tooltip-bottom" data-tip={m.build()}>
-        <button class="btn btn-ghost btn-circle" class:animate-spin={$site.building} onclick={clickCompile}>
+        <button class="btn btn-ghost btn-circle" aria-label={m.build()} class:animate-spin={$site.building} onclick={clickCompile}>
           <Icon name="refresh" class={$site.compileNeed ? 'gradient size-6' : 'size-6'}/>
         </button>
       </div>
       <div class="tooltip tooltip-bottom" data-tip={m.setting()}>
-        <a href={localizeHref("/setting")} class="btn btn-ghost btn-circle">
+        <a href={localizeHref("/setting")} class="btn btn-ghost btn-circle" aria-label={m.setting()}>
           <Icon name="setting"/>
         </a>
       </div>
       <div class="tooltip tooltip-bottom" data-tip={m.logs()}>
-        <button class="btn btn-ghost btn-circle" onclick={toggleLogs}>
+        <button class="btn btn-ghost btn-circle" aria-label={m.logs()} onclick={toggleLogs}>
           <Icon name="document-text"/>
         </button>
       </div>
+      <button type="button" class="btn btn-ghost btn-circle" title={m.agent_title()} aria-label={m.agent_title()}
+        aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
+        onclick={() => showAgent = !showAgent}><Icon name="academic"/></button>
     </div>
 
     {#if $site.heavyProgress > 0 && $site.heavyProgress < 1 }
@@ -132,9 +147,14 @@
     
     <div class="drawer-content flex-1 flex flex-col">
       <!-- 主页面内容 -->
-      <main class="flex-1 flex flex-col">
-        {@render children()}
-      </main>
+      <div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
+        <main class="flex min-w-0 flex-1 flex-col self-stretch">
+          {@render children()}
+        </main>
+        {#if showAgent}
+          <AgentPanel live={false} scope={`dev/${$site.apiHost}`} context={{ ...pageContext(page.url), ...selection }} close={closeAgent}/>
+        {/if}
+      </div>
     </div>
     
     <div class="drawer-side">

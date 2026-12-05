@@ -80,15 +80,15 @@
     $ctx.fireOhlcv += 1;
   }
 
-  function loadDataFile(e: any) {
-    if (!e.target.files || !e.target.files.length) return;
-    const file = e.target.files[0];
-    const name = file.name.split('.').shift(0);
+  function loadDataFile(e: Event & { currentTarget: HTMLInputElement }) {
+    const file = e.currentTarget.files?.[0];
+    if (!file) return;
+    const name = file.name.split('.')[0];
     
     Papa.parse(file, {
       skipEmptyLines: true,
-      complete: (data: any) => {
-        const karr = (data.data || []).map((data: any) => ({
+      complete: result => {
+        const karr = result.data.map(data => ({
           timestamp: parseInt(data[0]),
           open: parseFloat(data[1]),
           high: parseFloat(data[2]),
@@ -192,7 +192,7 @@
 <ModalScreenShot bind:show={showScreenShotModal} bind:url={screenShotUrl} />
 <ModalTimezone bind:show={showTimezoneModal} />
 
-<div bind:this={periodBarRef} class="flex flex-row items-center w-full h-12 border-b border-base-300">
+<div bind:this={periodBarRef} class="flex flex-row items-center w-full h-12 overflow-x-auto [&>*]:shrink-0 border-b border-base-300">
   <div class="flex items-center justify-center w-12 border-r border-base-300">
     <svg class:rotate={!$save.showDrawBar} class="w-7 h-7 cursor-pointer fill-current transition-all duration-200" 
       onclick={toggleLeftBar} viewBox="0 0 1024 1024">
@@ -252,4 +252,4 @@
   50% { transform: scale(1.1); }
   100% { transform: scale(1); }
 }
-</style> 
+</style>

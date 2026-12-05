@@ -9,6 +9,7 @@
   import { getThemeStyles } from "./coms";
   import { derived, writable } from "svelte/store";
   import { SvelteMap } from "svelte/reactivity"
+  import type { ChartLabel } from './labels';
   let { show = $bindable() } = $props();
   
   const tmp = new SvelteMap<string, any>();
@@ -17,7 +18,14 @@
   const chart = getContext('chart') as Writable<Nullable<Chart>>;
   
   // 样式配置选项
-  const options: Record<string, any>[] = [
+  type SettingLabel = {
+    key: string;
+    text: ChartLabel;
+  };
+  type SettingOption = SettingLabel & (
+    { component: 'select'; dataSource: SettingLabel[] } | { component: 'switch' }
+  );
+  const options: SettingOption[] = [
     {
       key: 'candle.type',
       text: 'candle_type',

@@ -22,7 +22,9 @@
     const inds = $chart?.getIndicators({name: $ctx.editIndName, paneId: $ctx.editPaneId}) ?? [];
     const calcParams = inds[0]?.calcParams ?? [];
     return baseFields.map((field, index) => {
-      const baseValue = calcParams[index] !== undefined ? calcParams[index] : field.default;
+      const param = calcParams[index];
+      const baseValue = typeof param === 'string' || typeof param === 'number' || typeof param === 'boolean'
+        ? param : field.default;
       const type = inferIndFieldType(field, baseValue);
       const value = baseValue !== undefined ? baseValue : getIndFieldDefaultValue({ ...field, type });
       return { ...field, type, value };
@@ -137,7 +139,7 @@
           </select>
         {:else if field.type === 'switch'}
           <div class="col-span-3 flex items-center">
-            <input type="checkbox" class="toggle" bind:checked={field.value} />
+            <input type="checkbox" class="toggle" bind:checked={() => Boolean(field.value), value => field.value = value} />
           </div>
         {:else if field.type === 'text'}
           <input

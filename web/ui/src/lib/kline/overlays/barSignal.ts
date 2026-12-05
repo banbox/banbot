@@ -19,7 +19,12 @@ const barSignal: OverlayTemplate = {
   name: 'barSignal',
   totalStep: 2,
   createPointFigures: ({ overlay, coordinates }) => {
-    let {postion, text, bgColor} = overlay.extendData;
+    const data = overlay.extendData;
+    if (typeof data !== 'object' || data === null ||
+        !('postion' in data) || (data.postion !== 'top' && data.postion !== 'bottom') ||
+        !('text' in data) || typeof data.text !== 'string' ||
+        !('bgColor' in data) || typeof data.bgColor !== 'string') return [];
+    const { postion, text, bgColor } = data;
     let result: OverlayFigure[] = []
     coordinates.forEach(coord => {
       result.push(...getTagFigures(coord, postion, text, bgColor))

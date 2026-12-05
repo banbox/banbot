@@ -14,6 +14,7 @@ import type {ChartCtx} from './chart';
 import _ from 'lodash';
 import { overlayMap } from './overlays'
 import {getFirstValid} from "$lib/common";
+import type { ChartLabel } from './labels';
 
 let popoverKey = $state('');
 let modeIcon = $state('weakMagnet')
@@ -36,7 +37,9 @@ function getOverlayKey(overlayId: string): string {
   return `${symbol}_${$save.period.timeframe}_${overlayId}`
 }
 
-const singleLineOpts = [
+type DrawOption = { key: string; text: ChartLabel };
+
+const singleLineOpts: DrawOption[] = [
   { key: 'segment', text: 'segment' },
   { key: 'arrow', text: 'arrow' },
   { key: 'rayLine', text: 'ray_line' },
@@ -50,19 +53,19 @@ const singleLineOpts = [
   { key: 'verticalSegment', text: 'vertical_segment' },
 ]
 
-const moreLineOpts = [
+const moreLineOpts: DrawOption[] = [
   { key: 'priceChannelLine', text: 'price_channel_line' },
   { key: 'parallelStraightLine', text: 'parallel_straight_line' }
 ]
 
-const polygonOpts = [
+const polygonOpts: DrawOption[] = [
   { key: 'circle', text: 'circle' },
   { key: 'rect', text: 'rect' },
   { key: 'parallelogram', text: 'parallelogram' },
   { key: 'triangle', text: 'triangle' }
 ]
 
-const fibonacciOpts = [
+const fibonacciOpts: DrawOption[] = [
   { key: 'fibonacciLine', text: 'fibonacci_line' },
   { key: 'fibonacciSegment', text: 'fibonacci_segment' },
   { key: 'fibonacciCircle', text: 'fibonacci_circle' },
@@ -72,7 +75,7 @@ const fibonacciOpts = [
   { key: 'gannBox', text: 'gann_box' }
 ]
 
-const waveOpts = [
+const waveOpts: DrawOption[] = [
   { key: 'xabcd', text: 'xabcd' },
   { key: 'abcd', text: 'abcd' },
   { key: 'threeWaves', text: 'three_waves' },
@@ -89,7 +92,7 @@ const subMenu = $state([
   { key: 'wave', icon: 'xabcd', list: waveOpts }
 ])
 
-const modes = $state([
+const modes = $state<DrawOption[]>([
   { key: 'weakMagnet', text: 'weakMagnet' },
   { key: 'strongMagnet', text: 'strongMagnet' }
 ])
@@ -255,7 +258,7 @@ cloudIndLoaded.subscribe(() => {
 })
 </script>
 
-{#snippet DrawButton(onClick: () => void, icon: string, itemKey: string = '', subItems: {key: string, text: string}[] = [])}
+{#snippet DrawButton(onClick: () => void, icon: string, itemKey: string = '', subItems: DrawOption[] = [])}
   <div class="flex flex-row items-center justify-center relative w-full mt-2 cursor-pointer text-base-content/70">
     <span class="w-8 h-8 hover:text-primary" onclick={onClick}>
       <KlineIcon name={icon} active={itemKey === 'mode' && mode === modeIcon}/>
