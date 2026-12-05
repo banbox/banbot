@@ -220,7 +220,7 @@ func TestApprovalReconcileRemoteCommandOutcome(t *testing.T) {
 	h.deps.Core.SetNoEnterUntil(record.Account, h.nowMS()+60_000)
 	allow := func() *errs.Error { return nil }
 	boundary := func(biz.RemoteMCPDispatchState) *errs.Error { return nil }
-	if _, err := h.remote.DispatchApprovedMCP(record.command(), record.ID, nil, allow, boundary); err != nil {
+	if _, err := h.remote.DispatchApprovedMCP(record.command(), record.ID, nil, allow, allow, boundary); err != nil {
 		t.Fatal(err)
 	}
 	// A later operator changed the account state. Reconciliation only reads.
@@ -258,7 +258,7 @@ func TestApprovalReconcileAuditAfterRestart(t *testing.T) {
 				return nil
 			}
 			boundary := func(biz.RemoteMCPDispatchState) *errs.Error { return nil }
-			_, dispatchErr := original.remote.DispatchApprovedMCP(record.command(), record.ID, nil, check, boundary)
+			_, dispatchErr := original.remote.DispatchApprovedMCP(record.command(), record.ID, nil, check, check, boundary)
 			if (dispatchErr != nil) != tc.deny {
 				t.Fatalf("dispatch = %v", dispatchErr)
 			}

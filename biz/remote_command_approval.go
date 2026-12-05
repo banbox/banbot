@@ -33,6 +33,7 @@ type remoteMCPApproval struct {
 	id       string
 	closeIDs []int64
 	check    func() *errs.Error
+	admit    func() *errs.Error
 	boundary func(RemoteMCPDispatchState) *errs.Error
 	targets  []RemoteCloseOutcome
 }
@@ -46,9 +47,11 @@ type RemoteMCPDispatchState struct {
 
 // DispatchApprovedMCP is the control-plane entry point after the approval
 // service durably claims the operation. The caller retains the durable receipt.
-func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string, closeIDs []int64, check func() *errs.Error, boundary func(RemoteMCPDispatchState) *errs.Error) (*RemoteMCPResult, *errs.Error) {
+// admit can do I/O and runs without the trading lock at each write boundary.
+// boundary runs with the trading lock held and must only check in-memory state.
+func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string, closeIDs []int64, check, admit func() *errs.Error, boundary func(RemoteMCPDispatchState) *errs.Error) (*RemoteMCPResult, *errs.Error) {
 	if s.deps == nil || s.deps.Core == nil || s.deps.Core.RunEnv != core.RunEnvDryRun || s.deps.Core.EnvReal ||
-		cmd.Source != RemoteSourceMCP || cmd.Principal == "" || cmd.Idempotency == "" || id == "" || check == nil || boundary == nil {
+		cmd.Source != RemoteSourceMCP || cmd.Principal == "" || cmd.Idempotency == "" || id == "" || check == nil || admit == nil || boundary == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "dry-run server approval required")
 	}
 	switch cmd.Action {
@@ -61,12 +64,35 @@ func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string,
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "unsupported approval action")
 	}
 	cmd.Confirmed = true
-	cmd.approval = &remoteMCPApproval{id: id, closeIDs: closeIDs, check: check, boundary: boundary}
+	cmd.approval = &remoteMCPApproval{id: id, closeIDs: closeIDs, check: check, admit: admit, boundary: boundary}
 	result, err := s.run(cmd, cmd.Action == RemoteActionCloseOrder)
 	if result == nil {
 		return nil, err
 	}
 	return &RemoteMCPResult{RemoteCommandResult: *result, Targets: cmd.approval.targets}, err
+}
+
+// Wait for the trading lock before sampling the marker. If the subsequent
+// lock attempt would wait, discard the sample and try again after the wait.
+func (a *remoteMCPApproval) lockBoundary(lock interface {
+	Lock()
+	TryLock() bool
+	Unlock()
+}) *errs.Error {
+	if a == nil {
+		lock.Lock()
+		return nil
+	}
+	for {
+		lock.Lock()
+		lock.Unlock()
+		if err := a.admit(); err != nil {
+			return err
+		}
+		if lock.TryLock() {
+			return nil
+		}
+	}
 }
 
 func (s *RemoteCommandService) checkMCPBoundary(cmd RemoteCommand, state RemoteMCPDispatchState) *errs.Error {
@@ -89,7 +115,11 @@ func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCo
 	cmd.approval.targets = make([]RemoteCloseOutcome, 0, len(cmd.approval.closeIDs))
 	for _, id := range cmd.approval.closeIDs {
 		target := RemoteCloseOutcome{OrderID: id, Status: "stale"}
-		lock.Lock()
+		if err := cmd.approval.lockBoundary(lock); err != nil {
+			result.FailNum++
+			cmd.approval.targets = append(cmd.approval.targets, target)
+			continue
+		}
 		order := orders[id]
 		req := approvedCloseRequest(cmd, id, order)
 		var localExit *OrderMgr
@@ -218,10 +248,19 @@ func (s *RemoteCommandService) runApprovedMCPEntryPause(cmd RemoteCommand) (*Rem
 		until = s.clockMS() + int64(cmd.DisableHours)*3600*1000
 	}
 	var err *errs.Error
-	s.deps.Core.UpdateNoEnterUntil(cmd.Account, func(current int64) (int64, bool) {
+	update := func(current int64) (int64, bool) {
 		err = s.checkMCPBoundary(cmd, RemoteMCPDispatchState{EntryUntilMS: current})
 		return until, err == nil
-	})
+	}
+	for {
+		s.deps.Core.UpdateNoEnterUntil(cmd.Account, func(int64) (int64, bool) { return 0, false })
+		if err := cmd.approval.admit(); err != nil {
+			return nil, err
+		}
+		if s.deps.Core.TryUpdateNoEnterUntil(cmd.Account, update) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

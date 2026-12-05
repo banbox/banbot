@@ -1,7 +1,13 @@
 package biz
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -18,14 +24,15 @@ func TestMCPApprovalOutcome(t *testing.T) {
 	if _, ok := service.MCPApprovalOutcome(cmd); ok {
 		t.Fatal("unexpected outcome before dispatch")
 	}
-	result, err := service.DispatchApprovedMCP(cmd, "approval-1", nil, func() *errs.Error { return nil },
+	allow := func() *errs.Error { return nil }
+	result, err := service.DispatchApprovedMCP(cmd, "approval-1", nil, allow, allow,
 		func(RemoteMCPDispatchState) *errs.Error { return nil })
 	if err != nil || result == nil {
 		t.Fatalf("dispatch: %+v, %v", result, err)
 	}
 	cmd.Actor = "different-client"
 	outcome, ok := service.MCPApprovalOutcome(cmd)
-	if !ok || *outcome != result.RemoteCommandResult {
+	if !ok || !reflect.DeepEqual(*outcome, result.RemoteCommandResult) {
 		t.Fatalf("outcome: %+v, %v", outcome, ok)
 	}
 	outcome.FailNum = 99
@@ -91,7 +98,8 @@ func TestApprovedMCPRejectsExpiredJobMutation(t *testing.T) {
 				return nil
 			}
 			expired := errs.NewMsg(errs.CodeParamInvalid, "approval expired")
-			result, err := service.DispatchApprovedMCP(cmd, "test", nil, func() *errs.Error { return nil },
+			allow := func() *errs.Error { return nil }
+			result, err := service.DispatchApprovedMCP(cmd, "test", nil, allow, allow,
 				func(state RemoteMCPDispatchState) *errs.Error {
 					if state.Job == nil || !state.Job.Enabled {
 						t.Fatal("expected a current job snapshot at the boundary")
@@ -115,7 +123,7 @@ func TestApprovedMCPResumeChecksPauseAtMutation(t *testing.T) {
 	result, err := service.DispatchApprovedMCP(cmd, "test", nil, func() *errs.Error {
 		service.deps.Core.SetNoEnterUntil(cmd.Account, 500000)
 		return nil
-	}, func(state RemoteMCPDispatchState) *errs.Error {
+	}, func() *errs.Error { return nil }, func(state RemoteMCPDispatchState) *errs.Error {
 		if state.EntryUntilMS != 0 {
 			return stale
 		}
@@ -123,6 +131,151 @@ func TestApprovedMCPResumeChecksPauseAtMutation(t *testing.T) {
 	})
 	if result != nil || err != stale || service.EntryPauseUntil(cmd.Account) != 500000 {
 		t.Fatalf("resume overwrote a newer pause: result=%+v err=%v", result, err)
+	}
+}
+
+func TestApprovedMCPMarkerReadAllowsTradingLock(t *testing.T) {
+	for _, action := range []string{RemoteActionCloseOrder, RemoteActionForceEnter, RemoteActionSetJobParams,
+		RemoteActionSetJobEnabled, RemoteActionSetEntryPause} {
+		t.Run(action, func(t *testing.T) {
+			service, job, manager, cmd := remoteOpsFixture(t)
+			service.deps.Core.SetRunEnv(core.RunEnvDryRun)
+			cmd.Action, cmd.Source, cmd.Principal = action, RemoteSourceMCP, "requester"
+			var closeIDs []int64
+			hold := func(write func()) {
+				state := service.jobControlState(cmd.Account, cmd.Job, job)
+				state.mu.Lock()
+				defer state.mu.Unlock()
+				write()
+			}
+			var closeManager *closeAllRecorder
+			switch action {
+			case RemoteActionCloseOrder:
+				service.deps.Orders = ormo.NewOrderState()
+				orders, lock := service.deps.Orders.GetOpenODs(cmd.Account)
+				cmd.OrderID, closeIDs = 1, []int64{1}
+				orders[1] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 1}, Enter: &ormo.ExOrder{Filled: 1}}
+				closeManager = &closeAllRecorder{}
+				service.deps.Trading.SetOrderManager(cmd.Account, closeManager)
+				hold = func(write func()) {
+					lock.Lock()
+					defer lock.Unlock()
+					write()
+				}
+			case RemoteActionSetEntryPause:
+				hold = func(write func()) {
+					service.deps.Core.UpdateNoEnterUntil(cmd.Account, func(int64) (int64, bool) {
+						write()
+						return 0, false
+					})
+				}
+			}
+			callbacks := 0
+			job.Strat.OnPostApi = func(*core.ApiClient, map[string]any, map[string]map[string]*strat.StratJob) error {
+				callbacks++
+				return nil
+			}
+			marker := filepath.Join(t.TempDir(), "mcp-approvals.block")
+			denied := errs.NewMsg(errs.CodeParamInvalid, "marker present")
+			admit := func() *errs.Error {
+				done := make(chan error, 1)
+				go func() {
+					var err error
+					hold(func() { err = os.WriteFile(marker, nil, 0600) })
+					done <- err
+				}()
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("trading lock held during final marker read")
+				}
+				if _, err := os.Lstat(marker); err != nil {
+					t.Fatal(err)
+				}
+				return denied
+			}
+			result, err := service.DispatchApprovedMCP(cmd, "test", closeIDs, func() *errs.Error { return nil }, admit,
+				func(RemoteMCPDispatchState) *errs.Error {
+					t.Error("locked boundary ran after denial")
+					return nil
+				})
+			if action == RemoteActionCloseOrder {
+				if err == nil || result == nil || result.FailNum != 1 || result.CloseNum != 0 || len(closeManager.closed) != 0 {
+					t.Fatalf("blocked close: result=%+v err=%v exits=%v", result, err, closeManager.closed)
+				}
+			} else if result != nil || err != denied || callbacks != 0 || manager.entries.Load() != 0 ||
+				job.PendingEntryCount() != 0 || job.ExecutionSnapshot().MaxOpenLong != 3 || service.EntryPauseUntil(cmd.Account) != 0 {
+				t.Fatalf("blocked dispatch: result=%+v err=%v callbacks=%d", result, err, callbacks)
+			}
+		})
+	}
+}
+
+type mcpBoundaryTestLock struct {
+	sync.Mutex
+	beforeTry func()
+	afterTry  func()
+}
+
+func (l *mcpBoundaryTestLock) TryLock() bool {
+	l.beforeTry()
+	locked := l.Mutex.TryLock()
+	l.afterTry()
+	return locked
+}
+
+func TestApprovedMCPMarkerSampleOrdering(t *testing.T) {
+	for _, contend := range []bool{false, true} {
+		name := "sample wins"
+		if contend {
+			name = "retry observes block"
+		}
+		t.Run(name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "mcp-approvals.block")
+			denied := errs.NewMsg(errs.CodeParamInvalid, "marker present")
+			reads := 0
+			approval := &remoteMCPApproval{admit: func() *errs.Error {
+				reads++
+				if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+					return denied
+				}
+				return nil
+			}}
+			var lock mcpBoundaryTestLock
+			written := make(chan error, 1)
+			release := make(chan struct{})
+			released := make(chan struct{})
+			lock.afterTry = func() {
+				close(release)
+				<-released
+			}
+			lock.beforeTry = func() {
+				lock.beforeTry = func() { t.Fatal("unexpected second lock attempt") }
+				go func() {
+					defer close(released)
+					if contend {
+						lock.Lock()
+						defer lock.Unlock()
+					}
+					written <- os.WriteFile(marker, nil, 0600)
+					<-release
+				}()
+				if err := <-written; err != nil {
+					lock.afterTry()
+					t.Fatal(err)
+				}
+			}
+			err := approval.lockBoundary(&lock)
+			if err == nil {
+				lock.Unlock()
+			}
+			if contend && (err != denied || reads != 2) || !contend && (err != nil || reads != 1) {
+				t.Fatalf("admission error=%v reads=%d", err, reads)
+			}
+		})
 	}
 }
 

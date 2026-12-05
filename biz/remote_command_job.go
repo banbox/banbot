@@ -92,10 +92,12 @@ func (s *RemoteCommandService) jobControlState(account string, id RemoteJobID, j
 	return state
 }
 
-func (s *RemoteCommandService) lockRemoteJob(account string, id RemoteJobID, job *strat.StratJob) (*remoteJobState, *errs.Error) {
-	state := s.jobControlState(account, id, job)
-	state.mu.Lock()
-	if state.paused || s.remoteJob(account, id) != job {
+func (s *RemoteCommandService) lockRemoteJob(cmd RemoteCommand, job *strat.StratJob) (*remoteJobState, *errs.Error) {
+	state := s.jobControlState(cmd.Account, cmd.Job, job)
+	if err := cmd.approval.lockBoundary(&state.mu); err != nil {
+		return nil, err
+	}
+	if state.paused || s.remoteJob(cmd.Account, cmd.Job) != job {
 		state.mu.Unlock()
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is paused or no longer active")
 	}
@@ -163,7 +165,9 @@ func (s *RemoteCommandService) runJobControl(cmd RemoteCommand) (*RemoteCommandR
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is not available")
 	}
 	state := s.jobControlState(cmd.Account, cmd.Job, job)
-	state.mu.Lock()
+	if err := cmd.approval.lockBoundary(&state.mu); err != nil {
+		return nil, err
+	}
 	defer state.mu.Unlock()
 	if s.remoteJob(cmd.Account, cmd.Job) != job || job.PairRemovalPending() {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is no longer active")

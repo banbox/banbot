@@ -486,6 +486,21 @@ func (s *State) SetNoEnterUntil(account string, untilMS int64) {
 func (s *State) UpdateNoEnterUntil(account string, update func(current int64) (int64, bool)) {
 	s.flagsMu.Lock()
 	defer s.flagsMu.Unlock()
+	s.updateNoEnterUntilLocked(account, update)
+}
+
+// TryUpdateNoEnterUntil reports whether the update callback ran without
+// waiting for the runtime flags lock.
+func (s *State) TryUpdateNoEnterUntil(account string, update func(current int64) (int64, bool)) bool {
+	if !s.flagsMu.TryLock() {
+		return false
+	}
+	defer s.flagsMu.Unlock()
+	s.updateNoEnterUntilLocked(account, update)
+	return true
+}
+
+func (s *State) updateNoEnterUntilLocked(account string, update func(current int64) (int64, bool)) {
 	if untilMS, ok := update(s.noEnterUntil[account]); ok {
 		s.setNoEnterUntilLocked(account, untilMS)
 	}

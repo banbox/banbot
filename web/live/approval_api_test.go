@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -197,6 +198,45 @@ func TestLiveApprovalDispatchFailsClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveApprovalMarkerMutationPaths(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "mcp-approvals.block")
+	a := &liveApprovals{blockFile: marker}
+	check := func(err error, blocked bool) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := a.blocked(); got != blocked {
+			t.Fatalf("blocked = %t, want %t", got, blocked)
+		}
+	}
+	check(nil, false)
+	check(os.WriteFile(marker, nil, 0600), true)
+	check(os.Remove(marker), false)
+	staged := filepath.Join(dir, "staged")
+	check(os.WriteFile(staged, nil, 0600), false)
+	check(os.Rename(staged, marker), true)
+	check(os.Rename(marker, staged), false)
+	check(os.Mkdir(marker, 0700), true)
+	check(os.Remove(marker), false)
+
+	if err := os.Symlink(filepath.Base(marker), marker); err == nil {
+		check(nil, true)
+		check(os.Remove(marker), false)
+	}
+	// A symlink loop in the parent path makes Lstat fail with an error
+	// other than ErrNotExist.
+	loop := filepath.Join(dir, "loop")
+	if err := os.Symlink(filepath.Base(loop), loop); err == nil {
+		a.blockFile = filepath.Join(loop, filepath.Base(marker))
+		check(nil, true)
+	}
+	a.blockFile = marker
+	a.policy.Blocked = true
+	check(nil, true)
 }
 
 func TestLiveApprovalCloseLifecycle(t *testing.T) {

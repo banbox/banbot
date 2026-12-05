@@ -250,20 +250,26 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 	}
 	reason := ""
 	var denied *errs.Error
-	authorize := func(rule *config.LiveMCPApprovalRule) *errs.Error {
+	authorize := func(rule *config.LiveMCPApprovalRule, blocked bool) *errs.Error {
 		if denied != nil {
 			return denied
 		}
 		switch {
 		case time.Now().UnixMilli() >= record.ExpiresAtMS:
 			reason = "approval_expired"
-		case !h.approvalDryRun() || a.blocked() || rule == nil:
+		case !h.approvalDryRun() || blocked || rule == nil:
 			reason = "authorization_changed"
 		default:
 			return nil
 		}
 		denied = errs.NewMsg(errs.CodeParamInvalid, "%s", reason)
 		return denied
+	}
+	checkMarker := func(rule *config.LiveMCPApprovalRule) *errs.Error {
+		if err := authorize(rule, false); err != nil {
+			return err
+		}
+		return authorize(rule, a.blocked())
 	}
 	stale := func() *errs.Error {
 		if reason == "" {
@@ -273,7 +279,7 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 	}
 	check := func() *errs.Error {
 		rule := h.approvalRule(record)
-		if err := authorize(rule); err != nil {
+		if err := checkMarker(rule); err != nil {
 			return err
 		}
 		if !h.currentApprovalWithin(record, rule) {
@@ -296,7 +302,7 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 			approved = record.Preview.Targets[0]
 			current, ok = approvalJobTarget(cmd, *state.Job, state.EntryUntilMS)
 		}
-		if err := authorize(h.approvalRule(record)); err != nil {
+		if err := authorize(h.approvalRule(record), false); err != nil {
 			return err
 		}
 		if !ok || !approvalTargetWithin(approved, current) {
@@ -304,7 +310,8 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 		}
 		return nil
 	}
-	result, err := h.remote.DispatchApprovedMCP(cmd, record.ID, closeIDs, check, boundary)
+	admit := func() *errs.Error { return checkMarker(h.approvalRule(record)) }
+	result, err := h.remote.DispatchApprovedMCP(cmd, record.ID, closeIDs, check, admit, boundary)
 	record.Status = "succeeded"
 	if result != nil {
 		record.Result = &approvalResult{Submitted: result.Submitted, CloseCount: result.CloseNum,

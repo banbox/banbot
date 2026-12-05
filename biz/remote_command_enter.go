@@ -39,7 +39,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if job == nil || job.Env == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is not available")
 	}
-	state, err := s.lockRemoteJob(cmd.Account, cmd.Job, job)
+	state, err := s.lockRemoteJob(cmd, job)
 	if err != nil {
 		return nil, err
 	}
