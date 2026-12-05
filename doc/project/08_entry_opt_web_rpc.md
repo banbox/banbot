@@ -65,6 +65,21 @@
 | `tools.go`（1894 行） | 订单对比（`CompareExgBTOrdersWithRuntimeDeps`，旧版入口未接入 CLI）、`FacArgs`/`FactorFunc` 因子注册、`BtFactors`、`BuildBtResult`、资产报告合并、结果压缩（`ZipBacktestResult` 超过 `maxFileSize` 的文件一律略过；`ZipBacktestResultStrict` 供回传站点：`detail.json` 必须在场、不受 `maxFileSize` 约束而受 `maxDetailSize` 约束，缺失/超限/读写失败返回错误且不清理目录）。 |
 | `sim_bt.go` | `sim-bt`：从报告回放一段时间的回测。 |
 | `runtime_factory.go` | `BacktestFactory` 类型：`(snapshot, isOpt, outDir) -> (*BackTest, cleanup, err)`。 |
+| `repro/` | 按需读取已完成的回测产物，生成带版本的确定性投影并定位首个差异。 |
+
+#### 确定性结果比对
+
+```sh
+banbot tool compare-backtests /path/to/left-run /path/to/right-run
+```
+
+命令输出单行 JSON。退出码 `0` 对应 `{"version":1,"equal":true}`，`1` 对应 `equal:false` 及 `difference`，`2` 对应 `{"version":1,"error":"…"}`（例如目录不存在、产物无效或运行未完成）。`difference.path` 是规范化投影中的 JSON Pointer。`left` 和 `right` 是 `{"json":"…"}` 或表示路径缺失的 `null`。产物中的 JSON 空值编码为 `{"json":"null"}`。超过 512 字节的值预览带 `truncated:true`。
+
+- v1 投影含 `version` 和 `reports`。普通回测使用 `main`，`--separate` 回测包含全部连续编号的 `policy_N` 子报告。统一回测可传入产物目录，或包含 `run/` 的任务目录。
+- 时序回测使用 `detail.json`（含资产曲线）和 `orders.csv`。排除报告的 `createMS`、`outDir` 和订单表的本地 `sid`，保留模拟时间、标的及财务字段。CSV 订单时间以原报告记载的无时区文本比较，跨机器复验使用相同的显式 `display_timezone`（例如 `UTC`）。
+- 统一回测使用完整的 v1 `run.json`、`events.jsonl` 中按原顺序记录的 NAV 和已接受执行账本事件。排除 manifest、策略和组合指纹、容量高水位以及面板和评价事件。统一报告内引用的 SID 保持产物口径，跨机器复验使用同一归档和 SID 映射。
+- 对象键按字典序遍历。订单按入场时刻、标的、策略、周期、方向、入场标签和出场时刻排序，再用完整规范化记录消除并列。无序汇总分组和统一策略结果也固定排序。数字按产物中已有的十进制精度精确比较，去掉等价写法和负零，不使用浮点容差。对比保留缺失与空值的区别。
+- 每份输入文件上限为 64 MiB，单条事件上限为 4 MiB。缺少必需产物会返回错误。比较投影用于核对已保存的结果，配置和行情来源仍由现有输入对比提供。
 
 ### 2.3 web（约 30 个文件）
 
@@ -93,6 +108,7 @@
 - 优化（`dev/optimize.go`）：`GET opt_options`、`GET opt_tasks`、`GET opt_trials?id=`、`GET opt_trial_detail?id=&trial=`、`POST run_optimize`、`POST cancel_optimize`。表单留空时采用当前运行配置，填写 YAML 时使用完整运行配置。无效配置返回简短的字段诊断。
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
+- 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
 - 数据：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`
 - 其他：`ws`、`logs`
@@ -290,7 +306,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 K 线界面的静态翻译键由 Paraglide 生成的消息类型约束，指标配置将图表参数收窄到输入控件支持的基本类型。`web/ui/src/vendor.d.ts` 声明 CSV 导入与 Paraglide 服务端使用的外部类型接口。
 
-- 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。
+- 开发端桌面与移动菜单使用同一顺序：策略、回测、优化、数据、实盘。回测对比页面先检查是否选择了 2 至 8 个不同的正整数任务 ID，再请求指标。恰好两次运行均完成时可以点击「两次运行是否一致」，查看投影版本、首个差异路径及对应任务的值。
 - 仪表盘侧栏依次提供总览、策略任务、订单、执行、风控、因子、K 线、数据、绩效、审计、日志、配置、流水、工具。因子按账户能力显示，流水和工具在模拟实盘隐藏。窄屏默认折叠侧栏并将筛选面板移到图表下方，K 线工具栏在自身容器内横向滚动。
 - 仪表盘首屏的只读账户请求等待已保存账户载入。带有已知账户身份的待发请求仍绑定原节点、账户与令牌。余额不可用、空日志和缺失的账户统计在页面上各有状态显示。订单页区分加载、失败和空结果，空页禁用下一页。
 
@@ -308,6 +324,7 @@ stdio 下，带任务 ID 的成功响应包含 `notice`，提示宿主进程退�
 
 - `cancel_task` 接收 `task_id`，通过 Web 取消服务处理排队或由当前实例运行的回测和优化。重复取消返回同一状态。
 - `compare_backtests` 接收 2 至 8 个互异的 `task_ids`，沿用 `compare_metrics` 的输入差异和指标，`metric_deltas` 按任务顺序给出相对首项的差值。缺失指标的差值为 `null`。
+- `compare_backtest_results` 是只读工具，接收 `left_task_id` 和 `right_task_id`，沿用开发 API 的任务状态和文件范围校验，返回规范化产物比较结果。
 - `submit_optimize` 复用工作台服务，要求 `idempotency_key`，可用实例配置或内联 YAML。重试同一键返回原任务 ID。`get_task` 可查询优化状态。`get_optimize_trials` 返回进度、试验和滚动窗口，按 `trial_offset`、`window_offset` 分页。运行中的结果会随子进程输出增长，终态结果可稳定分页。
 
 ### 浏览器助手

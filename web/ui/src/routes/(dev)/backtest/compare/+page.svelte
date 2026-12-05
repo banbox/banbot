@@ -6,8 +6,8 @@
   import { fmtDateStr } from '$lib/dateutil';
   import { localizeHref } from '$lib/paraglide/runtime';
   import * as m from '$lib/paraglide/messages.js';
-  import { backtestBatch, cancelled, compareLimit, compareMetrics, type ComparisonTask } from '$lib/backtest/api';
-  import { comparisonIDs } from '$lib/backtest/comparison';
+  import { backtestBatch, cancelled, compareBacktestResults, compareLimit, compareMetrics, type ComparisonTask, type DeterminismResult } from '$lib/backtest/api';
+  import { canCompareResults, comparisonIDs } from '$lib/backtest/comparison';
   import { getApi } from '$lib/netio';
   import ResearchChart from '$lib/results/ResearchChart.svelte';
   import BenchmarkControl from '$lib/results/BenchmarkControl.svelte';
@@ -22,6 +22,10 @@
   let benchmark = $state<Benchmark | null>(null);
   let chartLines = $state<Line[]>([]);
   let curveRequest = 0;
+  let resultsRequest = 0;
+  let checkingResults = $state(false);
+  let comparedResults = $state<DeterminismResult | null>(null);
+  let resultsError = $state('');
   const benchmarkBounds = $derived((tasks[0]?.inputs.timeWindow as TimeWindow | undefined) ?? null);
   const assetIDs = $derived(tasks.filter(task => task.hasAssets).map(task => task.id));
   const inputFields = [
@@ -65,6 +69,10 @@
 
   async function loadMetrics(ids: string) {
     curveRequest++;
+    resultsRequest++;
+    checkingResults = false;
+    comparedResults = null;
+    resultsError = '';
     benchmark = null;
     chartLines = [];
     loading = true;
@@ -77,6 +85,19 @@
     }
     tasks = result.data.tasks;
     differences = result.data.differences ?? [];
+  }
+
+  async function checkResults() {
+    if (!canCompareResults(tasks)) return;
+    const request = ++resultsRequest;
+    checkingResults = true;
+    comparedResults = null;
+    resultsError = '';
+    const response = await compareBacktestResults(tasks[0].id, tasks[1].id);
+    if (request !== resultsRequest) return;
+    checkingResults = false;
+    if (response.code === 200) comparedResults = response.data;
+    else resultsError = response.msg || m.bt_request_failed();
   }
 
   async function loadBenchmark(value: Benchmark | null) {
@@ -143,6 +164,29 @@
   {#if error}<p class="text-error" role="alert">{error}</p>{/if}
 
   {#if tasks.length}
+    {#if canCompareResults(tasks) && !loading && !error}
+      <div class="space-y-2">
+        <button type="button" class="btn btn-outline btn-sm" disabled={checkingResults} onclick={checkResults}>
+          {m.bt_check_results()}
+        </button>
+        {#if checkingResults}<p role="status">{m.loading()}</p>{/if}
+        {#if resultsError}<p class="text-error" role="alert">{resultsError}</p>{/if}
+        {#if comparedResults}
+          <p role="status">{comparedResults.equal ? m.bt_results_equal() : m.bt_results_differ()}
+            <span class="text-xs opacity-70">v{comparedResults.version}</span>
+          </p>
+          {#if comparedResults.difference}
+            <code class="break-all">{comparedResults.difference.path}</code>
+            <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+              {#each [comparedResults.difference.left, comparedResults.difference.right] as value, i (i)}
+                <dt>#{tasks[i].id}</dt>
+                <dd class="break-all font-mono">{value ? value.json + (value.truncated ? '…' : '') : m.bt_result_missing()}</dd>
+              {/each}
+            </dl>
+          {/if}
+        {/if}
+      </div>
+    {/if}
     <section aria-labelledby="backtest-inputs">
       <h2 id="backtest-inputs" class="text-lg font-semibold mb-2">{m.bt_input_differences()}</h2>
       <div class="overflow-x-auto">

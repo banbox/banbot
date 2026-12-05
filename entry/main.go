@@ -2,6 +2,7 @@ package entry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,9 +57,18 @@ func RunCmd() {
 	commandOwnsProcessDisplay.Store(true)
 	cobra.MousetrapHelpText = ""
 	if err := ExecuteContext(processMCPStdio(ctx, os.Args[1:]), os.Args[1:]); err != nil {
-		writeCommandError(os.Stderr, err)
+		code := 1
+		var comparisonExit backtestCompareExit
+		if errors.As(err, &comparisonExit) {
+			code = comparisonExit.code
+			if comparisonExit.message != "" {
+				writeCommandError(os.Stderr, err)
+			}
+		} else {
+			writeCommandError(os.Stderr, err)
+		}
 		core.RunExitCalls()
-		os.Exit(1)
+		os.Exit(code)
 	}
 }
 

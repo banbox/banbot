@@ -25,6 +25,14 @@ type mcpOptimizeTrialsArgs struct {
 }
 
 func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
+	mcp.Register(r, "compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", mcp.Read,
+		func(ctx context.Context, args btDeterminismArgs, _ *mcp.Source) (any, error) {
+			comparison, err := s.compareBacktestResults(ctx, args)
+			if err != nil {
+				return nil, mcpResearchTaskError(err, "comparison", "left_task_id,right_task_id")
+			}
+			return comparison, nil
+		})
 	mcp.Register(r, "cancel_task", "Cancel a queued or locally running backtest or optimization", mcp.Read,
 		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
 			if args.TaskID <= 0 {

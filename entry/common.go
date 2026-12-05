@@ -131,6 +131,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("", newStrategyTradeCommand())
 	add("", newInternalCommand())
 	add("", newStrategyBacktestCommand(nil))
+	add("tool", newBacktestCompareCommand())
 	add("", newResearchCommand())
 	addExpressionCommands(root)
 	add("", newHubCommand())
