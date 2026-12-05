@@ -35,3 +35,13 @@ test('an immediate order subscription can use another topic for periodic refresh
   assert.deepEqual(receive({ topics: ['orders'], seq: 1 }), ['orders']);
   assert.deepEqual(receive({ topics }), ['balance']);
 });
+
+test('lifecycle changes refresh only the lifecycle subscription', () => {
+  const receiveLifecycle = dashboardReceiver(['lifecycle']);
+  const receiveBoard = dashboardReceiver(['execution', 'orders', 'balance'], ['orders']);
+  assert.deepEqual(receiveLifecycle({ topics: ['lifecycle'], snapshot: true }), ['lifecycle']);
+  receiveBoard({ topics: ['execution', 'orders', 'balance'], snapshot: true });
+  const change = { topics: ['lifecycle'], seq: 1 };
+  assert.deepEqual(receiveLifecycle(change), ['lifecycle']);
+  assert.deepEqual(receiveBoard(change), []);
+});
