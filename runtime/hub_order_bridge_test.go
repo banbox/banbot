@@ -16,6 +16,8 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/shopspring/decimal"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type hubTSFixture struct {
@@ -29,6 +31,11 @@ type hubTSFixture struct {
 }
 
 func newHubTSFixture(t *testing.T, callback biz.FnOdCb) *hubTSFixture {
+	t.Helper()
+	return newHubTSFixtureWithLogger(t, callback, nil)
+}
+
+func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Logger) *hubTSFixture {
 	t.Helper()
 	owner := newSharedTriggerFixtureWithAdapter(t, nil, true)
 	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
@@ -55,7 +62,7 @@ func newHubTSFixture(t *testing.T, callback biz.FnOdCb) *hubTSFixture {
 		t.Fatal(err)
 	}
 	bridge := &biz.HubOrderBridgeConfig{Client: client, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json")}
-	rt, err := owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: bridge})
+	rt, err := owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: bridge, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,18 +301,37 @@ func TestHubOrderBridgeLostOutboxAckRestartsWithoutDuplicateFill(t *testing.T) {
 		t.Fatal("lost ACK resubmitted a second fill", again, e)
 	}
 }
-func TestHubOrderBridgeDisconnectStopsRobotAndExposesFailure(t *testing.T) {
-	f := newHubTSFixture(t, nil)
-	if err := f.server.Close(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-f.rt.Core.Context().Done():
-	case <-time.After(3 * time.Second):
-		t.Fatal("robot ignored disconnected Hub")
-	}
-	if f.manager.LastError() == nil {
-		t.Fatal("Hub disconnect failure was swallowed")
+func TestHubOrderBridgeRetriesDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		bindJobs bool
+		warning  string
+	}{
+		{name: "before job binding", warning: "hub snapshot failed, will retry"},
+		{name: "after job binding", bindJobs: true, warning: "hub operation failed, retrying"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logCore, logs := observer.New(zap.WarnLevel)
+			f := newHubTSFixtureWithLogger(t, nil, zap.New(logCore))
+			if tc.bindJobs {
+				job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: "ws"}
+				if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.server.Close(); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "two failed Hub requests", 5*time.Second, func() bool {
+				if err := f.rt.Context().Err(); err != nil {
+					t.Fatalf("robot stopped after Hub disconnect: %v (Hub error: %v)", err, f.manager.LastError())
+				}
+				return logs.FilterMessage(tc.warning).FilterField(zap.Error(execution.ErrHubRequestFailed)).Len() >= 2
+			})
+			if err := f.manager.LastError(); err != nil {
+				t.Fatalf("Hub disconnect recorded as a fatal error: %v", err)
+			}
+		})
 	}
 }
 
