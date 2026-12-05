@@ -14,6 +14,23 @@
   import { factorMenuEnabled } from '$lib/results/live-api';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
   import { agentContext, agentScope, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
+  import { approvalList, refreshApprovals, resetApprovals } from '$lib/dash/approvals';
+
+  const pendingApprovals = $derived($approvalList?.data?.enabled ? $approvalList.data.pending_count : 0);
+  const apiReady = $derived($site.apiReady);
+  $effect(() => {
+    resetApprovals();
+    if (!apiReady || !$acc.token || !$acc.account) return;
+    const refresh = () => { void refreshApprovals(); };
+    refresh();
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, 30_000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(timer);
+      resetApprovals();
+    };
+  });
 
   let showAgent = $state(false);
   let agentButton = $state<HTMLButtonElement>();
@@ -54,6 +71,7 @@
     { path: localizeHref('/dash/series'), icon: 'chart-bar', text: m.data() },
     { path: localizeHref('/dash/perf'), icon: 'calender', text: m.perf() },
     { path: localizeHref('/dash/audit'), icon: 'document-text', text: m.live_audit() },
+    { path: localizeHref('/dash/approvals'), icon: 'clock', text: m.approvals_title(), pending: pendingApprovals },
     { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() },
     { path: localizeHref('/dash/setting'), icon: 'setting', text: m.config() },
     { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate(), hideInDryRun: true },
@@ -102,7 +120,7 @@
 </Modal>
 
 <div class="flex flex-1" onclick={() => $ctx.clickPage += 1}>
-  <aside class="bg-base-200 text-base-content shadow-lg {collapsed ? 'w-16' : 'w-64 min-w-[200px]'} transition-all duration-300 border-r border-base-300">
+  <aside class="bg-base-200 text-base-content shadow-lg {collapsed ? 'w-16' : 'w-36 sm:w-64 sm:min-w-[200px]'} transition-all duration-300 border-r border-base-300">
     <div class="py-3 px-4 flex justify-center items-center border-b border-base-300">
       <a href={localizeHref("/dash")} class="text-lg font-semibold hover:text-primary transition-colors">
         {#if collapsed}
@@ -114,18 +132,22 @@
     </div>
     
     <ul class="menu w-full menu-vertical py-2 px-1.5 gap-1">
-      {#each menuItems as {path, icon, text}}
+      {#each menuItems as {path, icon, text, pending}}
         <li>
           <a
             href={path}
-            aria-label={text}
-            title={collapsed ? text : undefined}
+            aria-label={pending ? `${text} (${m.approvals_pending_count({ count: pending })})` : text}
+            title={collapsed ? (pending ? `${text} (${pending})` : text) : undefined}
             aria-current={page.url.pathname.includes(path) ? 'page' : undefined}
             class="rounded-md transition-all duration-200 {page.url.pathname.includes(path) ? 'bg-primary text-primary-content font-medium shadow-sm hover:bg-primary' : 'hover:bg-primary/20 hover:text-primary'}"
           >
-            <Icon name={icon} class="size-5" />
+            <span class="relative">
+              <Icon name={icon} class="size-5" />
+              {#if collapsed && pending}<span class="badge badge-warning badge-xs absolute -top-1 -right-3" aria-hidden="true">{pending > 99 ? '99+' : pending}</span>{/if}
+            </span>
             {#if !collapsed}
               <span class="ml-1.5 text-sm">{text}</span>
+              {#if pending}<span class="badge badge-warning badge-sm" aria-hidden="true">{pending}</span>{/if}
             {/if}
           </a>
         </li>
@@ -136,18 +158,20 @@
 	<div class="min-w-0 flex-1 flex flex-col bg-base-100">
     {#if !$site.isInIframe}
     <header class="navbar bg-base-100 shadow-sm h-12 px-3 border-b border-base-200">
-      <div class="navbar-start">
+      <div class="navbar-start max-sm:w-auto max-sm:shrink-0">
         <button class="btn btn-ghost btn-sm btn-circle hover:bg-base-200 transition-colors"
           aria-label={m.menu()} aria-expanded={!collapsed} onclick={toggleCollapse}>
           <Icon name={collapsed ? 'double-right' : 'double-left'} class="w-4 h-4" />
         </button>
       </div>
       
-      <div class="navbar-center">
+      <div class="navbar-center max-sm:min-w-0 max-sm:flex-1">
         <ul class="menu w-full menu-horizontal px-1">
-          <li>
-            <details class="dropdown">
-              <summary class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200">{$acc.name+'/'+$acc.account}</summary>
+          <li class="max-sm:min-w-0 max-sm:w-full">
+            <details class="dropdown max-sm:min-w-0 max-sm:block">
+              <summary class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-sm:max-w-full">
+                <span class="min-w-0 truncate">{$acc.name+'/'+$acc.account}</span>
+              </summary>
               <ul class="p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-48 border border-base-200">
                 {#each $ctx.accounts as acc}
                   <li>
@@ -159,13 +183,15 @@
                     </a>
                   </li>
                 {/each}
+                <li class="sm:hidden"><a href={localizeHref("/dash")}>{m.bot_list()}</a></li>
+                <li class="sm:hidden"><button type="button" onclick={() => showAddBot = true}>{m.add_bot()}</button></li>
               </ul>
             </details>
           </li>
         </ul>
       </div>
       
-      <div class="navbar-end gap-1.5">
+      <div class="navbar-end gap-1.5 max-sm:w-auto max-sm:shrink-0">
         <details class="dropdown dropdown-end">
           <summary class="btn btn-ghost btn-sm btn-circle hover:bg-base-200" aria-label={m.theme()} title={m.theme()}>
             <Icon name="theme" class="w-4 h-4" />
@@ -178,8 +204,8 @@
             {/each}
           </ul>
         </details>
-        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200">{m.bot_list()}</a>
-        <button class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200" onclick={() => showAddBot = true}>{m.add_bot()}</button>
+        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-sm:hidden">{m.bot_list()}</a>
+        <button class="btn btn-ghost btn-sm normal-case text-sm hover:bg-base-200 max-sm:hidden" onclick={() => showAddBot = true}>{m.add_bot()}</button>
         <button type="button" class="btn btn-ghost btn-sm btn-circle" title={m.agent_title()} aria-label={m.agent_title()}
           aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
           disabled={!$acc.token} onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-4"/></button>

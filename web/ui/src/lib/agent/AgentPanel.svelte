@@ -3,7 +3,9 @@
 	import Icon from '$lib/Icon.svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { localizeHref } from '$lib/paraglide/runtime';
-	import { agentStatus, chat, confirm, type ChatMessage, type PageContext } from './api';
+	import { isApprovalID } from '$lib/dash/approval-id';
+	import { refreshApprovals } from '$lib/dash/approvals';
+	import { agentStatus, chat, type ChatMessage, type PageContext } from './api';
 	import type { AgentEvent, AgentResult } from './stream';
 
 	let { live, scope, account = '', context, close }: {
@@ -14,15 +16,13 @@
 		close: () => void;
 	} = $props();
 
-	type ToolEvent = AgentEvent & { state?: 'pending' | 'sent' | 'discarded' };
-	type Entry = { message: ChatMessage } | { tool: ToolEvent };
+	type Entry = { message: ChatMessage } | { tool: AgentEvent };
 	let entries = $state<Entry[]>([]);
 	let draft = $state('');
 	let status = $state('loading');
 	let shareTradingData = $state<boolean>();
 	let failure = $state('');
 	let running = $state(false);
-	let confirming = $state(false);
 	let log = $state<HTMLDivElement>();
 	let composer = $state<HTMLTextAreaElement>();
 	let heading = $state<HTMLHeadingElement>();
@@ -102,7 +102,7 @@
 
 	async function send(event: SubmitEvent) {
 		event.preventDefault();
-		if (running || confirming || status || !draft.trim()) return;
+		if (running || status || !draft.trim()) return;
 		entries.push({ message: { role: 'user', content: draft.trim() } });
 		draft = '';
 		failure = '';
@@ -125,6 +125,8 @@
 				} else if (event.type === 'tool_result') {
 					const matching = entries.findLast((entry) => 'tool' in entry && entry.tool.id === event.id);
 					if (matching && 'tool' in matching) matching.tool = event;
+					else entries.push({ tool: event });
+					if (live && approvalID(event)) void refreshApprovals();
 				} else if (event.type === 'error') {
 					failure = event.code || 'chat_failed';
 				} else if (event.type === 'status') {
@@ -153,21 +155,11 @@
 		}
 	}
 
-	async function approve(event: MouseEvent, tool: ToolEvent) {
-		if (!event.isTrusted || !live || !tool.token || !account || tool.account !== account || tool.state || running || confirming) return;
-		confirming = true;
-		tool.state = 'pending';
-		failure = '';
-		try {
-			const result = await confirm(tool.token);
-			entries.push({ tool: { type: 'tool_result', name: tool.name, result } });
-		} catch {
-			failure = 'confirmation_unavailable';
-		} finally {
-			tool.state = 'sent';
-			confirming = false;
-			void scroll();
-		}
+	function approvalID(tool: AgentEvent) {
+		const data = tool.result?.data as { approval_id?: unknown; confirmation_required?: unknown } | null;
+		return !tool.result?.error && data?.confirmation_required === true && isApprovalID(data.approval_id)
+			? data.approval_id
+			: undefined;
 	}
 
 	function positiveID(value: unknown): string {
@@ -175,7 +167,7 @@
 			? String(value) : '';
 	}
 
-	function references(tool: ToolEvent) {
+	function references(tool: AgentEvent) {
 		const result: AgentResult | undefined = tool.result;
 		if (!result || result.error) return [];
 		const task = positiveID(result.source?.task_id);
@@ -188,6 +180,8 @@
 			if (path) return [{ label: m.agent_task_ref({ id: task }), href: localizeHref(path + task) }];
 		}
 		if (!live) return [];
+		const approval = approvalID(tool);
+		if (approval) return [{ label: m.approvals_review(), href: localizeHref('/dash/approvals?id=' + approval) }];
 		const data = result.data as { order_id?: unknown; data?: { id?: unknown }[] } | null;
 		const orders = data?.data || [];
 		const ids = [...new Set([positiveID(data?.order_id), ...(Array.isArray(orders) && tool.name === 'list_orders'
@@ -199,7 +193,6 @@
 		switch (code) {
 			case 'model_unconfigured': return m.agent_model_unconfigured();
 			case 'access_disabled': return m.agent_access_disabled();
-			case 'confirmation_unavailable': return m.agent_confirmation_unavailable();
 			case 'timeout': return m.agent_timeout();
 			case 'busy': return m.agent_busy();
 			case 'step_limit': return m.agent_step_limit();
@@ -215,7 +208,7 @@
 	<header class="flex items-center gap-2 border-b border-base-300 px-4 py-2">
 		<h2 id="agent-title" class="min-w-0 flex-1 text-sm font-semibold" tabindex="-1" bind:this={heading}>{m.agent_title()}</h2>
 		<button type="button" title={m.agent_new_chat()} aria-label={m.agent_new_chat()} class="btn btn-ghost btn-square btn-sm"
-			onclick={reset} disabled={!entries.length || running || confirming}><Icon name="plus" class="size-4" /></button>
+			onclick={reset} disabled={!entries.length || running}><Icon name="plus" class="size-4" /></button>
 		<button type="button" title={m.agent_close()} aria-label={m.agent_close()} class="btn btn-ghost btn-square btn-sm"
 			onclick={close}><Icon name="x" class="size-4" /></button>
 	</header>
@@ -249,7 +242,7 @@
 				{@const tool = entry.tool}
 				<div class="rounded-lg border border-base-300 px-3 py-2">
 					{#if tool.result}
-						<details open={!!tool.token && !tool.state}>
+						<details open={live && !!approvalID(tool)}>
 							<summary class="cursor-pointer wrap-anywhere font-medium">{tool.name}</summary>
 							<pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(tool.result, null, 2)}</pre>
 						</details>
@@ -259,16 +252,6 @@
 						{/each}
 					{:else}
 						<span class="wrap-anywhere">{tool.name} · {m.agent_loading()}</span>
-					{/if}
-					{#if tool.token && !tool.state}
-						<p class="my-2 text-xs">{m.agent_preview({ account: tool.account || account })}</p>
-						<div class="flex flex-wrap gap-2">
-							<button type="button" class="btn btn-warning btn-sm" disabled={confirming || running}
-								onclick={(event) => approve(event, tool)}>{m.agent_confirm()}</button>
-							<button type="button" class="btn btn-ghost btn-sm" onclick={() => (tool.state = 'discarded')}>{m.agent_discard()}</button>
-						</div>
-					{:else if tool.state}
-						<p class="mt-2 text-xs">{tool.state === 'discarded' ? m.agent_discarded() : tool.state === 'pending' ? m.agent_loading() : m.agent_submitted()}</p>
 					{/if}
 				</div>
 			{/if}
@@ -282,7 +265,7 @@
 			{#if running}
 				<button type="button" class="btn btn-sm" onclick={() => request?.abort()}>{m.agent_stop()}</button>
 			{:else}
-				<button type="submit" class="btn btn-primary btn-sm" disabled={!!status || !draft.trim() || confirming}>{m.agent_send()}</button>
+				<button type="submit" class="btn btn-primary btn-sm" disabled={!!status || !draft.trim()}>{m.agent_send()}</button>
 			{/if}
 		</div>
 	</form>

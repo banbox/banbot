@@ -5,7 +5,6 @@ export type AgentEvent = {
 	id?: string;
 	name?: string;
 	account?: string;
-	token?: string;
 	result?: AgentResult;
 };
 

@@ -32,6 +32,8 @@ type apiServer struct {
 	app            *fiber.App
 	hub            *base.WsHub
 	marketFeed     *dashboardMarket
+	approvals      *liveApprovals
+	approvalClose  sync.Once
 	done           chan struct{}
 	shutdownDone   chan struct{}
 	stopOnce       sync.Once
@@ -76,6 +78,7 @@ func (s *apiServer) Join() {
 		if s.hub != nil {
 			s.hub.Join()
 		}
+		s.approvalClose.Do(s.approvals.close)
 	}
 }
 
@@ -175,6 +178,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	}))
 
 	handlers := newAPIHandlers(deps)
+	handlers.initApprovals(cfg.MCP)
 	handlers.lifecycle, _ = lifecycle.(dashboardLifecycle)
 	for _, user := range handlers.apiUsers() {
 		if user != nil && user.Password != "" && user.PasswordHash == "" {
@@ -207,6 +211,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 		err_ = ui.ServeStaticAt(app, deps.Config.DataDir, sysLang)
 	}
 	if err_ != nil {
+		handlers.approvals.close()
 		if hub != nil {
 			hub.Close()
 			hub.Join()
@@ -218,6 +223,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	log.Info("serve bot api at", zap.String("addr", addr))
 	server := newAPIServerWithHub(app, func() error { return app.Listen(addr) }, hub)
 	server.marketFeed = dashboard
+	server.approvals = handlers.approvals
 	if lifecycle != nil {
 		lifecycle.OnClose(server.Stop)
 		lifecycle.OnCloseWait(server.Join)

@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
@@ -39,7 +41,14 @@ func (t liveMCPTestTransport) RoundTrip(req *http.Request) (*http.Response, erro
 
 func liveMCPTestApp(t *testing.T, cfg config.LiveMCPConfig) (*fiber.App, *apiHandlers) {
 	t.Helper()
+	return liveMCPTestAppInDir(t, cfg, t.TempDir())
+}
+
+func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string) (*fiber.App, *apiHandlers) {
+	t.Helper()
 	deps := testHandlerDeps(t)
+	deps.Core.RunMode, deps.Core.RunEnv, deps.Core.EnvReal = core.RunModeLive, core.RunEnvDryRun, false
+	deps.Market = com.NewMarketState("test")
 	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
 	deps.Accounts["no-manager"] = &config.AccountConfig{}
 	deps.Accounts["foreign"] = &config.AccountConfig{}
@@ -48,16 +57,25 @@ func liveMCPTestApp(t *testing.T, cfg config.LiveMCPConfig) (*fiber.App, *apiHan
 		Name: "mcp-test", Accounts: deps.Accounts,
 		Webhook: map[string]map[string]string{"webhook": {"url": "private-webhook"}},
 		APIServer: &config.APIServerConfig{
-			JWTSecretKey: liveMCPSecret, MCP: cfg,
+			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: cfg.Approvals.Enable,
 			Users: []*config.UserConfig{
 				{Username: "reader", Password: "private-password", AccRoles: roles},
 				{Username: "operator", MCPLevel: "operate", AccRoles: roles},
-				{Username: "trader", MCPLevel: "trade", AccRoles: roles},
+				{Username: "trader", Password: "requester-password", MCPLevel: "trade", AccRoles: roles},
+				{Username: "trading-admin", Password: "mock-admin-password", MCPLevel: "trade", AccRoles: map[string]string{"acc": "admin", "no-manager": "admin"}},
+				{Username: "approver", Password: liveApprovalPassword, AccRoles: map[string]string{"acc": "admin"}},
+				{Username: "foreign-admin", Password: liveApprovalPassword, AccRoles: map[string]string{"foreign": "admin"}},
 				{Username: "typo", MCPLevel: "write", AccRoles: roles},
 			},
 		},
-	}, t.TempDir(), "")
+	}, dataDir, "")
 	h := newAPIHandlers(deps)
+	h.initApprovals(cfg)
+	if h.approvals != nil && h.approvals.store != nil {
+		t.Cleanup(h.approvals.close)
+	} else if cfg.Enable && cfg.Approvals.Enable {
+		t.Fatal("expected the approval store to initialize")
+	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	auth := h.authMiddleware(liveMCPSecret)
 	h.regApiBiz(app.Group("/api/bot", auth))
@@ -138,7 +156,7 @@ func TestLiveMCPEndpointAuthentication(t *testing.T) {
 }
 
 func TestLiveMCPToolLevels(t *testing.T) {
-	read := []string{"get_balance", "get_bot_info", "get_config", "get_exec_status", "get_performance",
+	read := []string{"get_balance", "get_bot_info", "get_config", "get_exec_status", "get_operation", "get_performance",
 		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
 		"get_shutdown_progress", "get_factor_state", "get_order_detail", "get_trade_diagnostics", "query_audit"}
 	operate := append(slices.Clone(read), "close_order", "set_trading_switch")
@@ -166,7 +184,7 @@ func TestLiveMCPToolLevels(t *testing.T) {
 				t.Fatalf("tools = %v, want %v", names, want)
 			}
 			if len(names) < len(trade) {
-				result, err := session.CallTool(ctx, &protocol.CallToolParams{Name: "close_all_orders", Arguments: map[string]any{"idempotency_key": "x", "confirm": true}})
+				result, err := session.CallTool(ctx, &protocol.CallToolParams{Name: "close_all_orders", Arguments: map[string]any{"idempotency_key": "x"}})
 				if err == nil && !result.IsError {
 					t.Fatal("hidden tool was callable")
 				}
@@ -177,12 +195,26 @@ func TestLiveMCPToolLevels(t *testing.T) {
 
 type liveMCPOrderManager struct {
 	biz.IOrderMgr
-	exits []int64
+	mu     sync.Mutex
+	exits  []int64
+	fail   bool
+	failID int64
 }
 
 func (m *liveMCPOrderManager) ExitOrder(order *ormo.InOutOrder, _ *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.exits = append(m.exits, order.ID)
+	if m.fail || m.failID == order.ID {
+		return nil, errs.NewMsg(core.ErrRunTime, "mock exit failed")
+	}
 	return order, nil
+}
+
+func (m *liveMCPOrderManager) exitIDs() []int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.exits)
 }
 
 func callLiveMCP(t *testing.T, ctx context.Context, session *protocol.ClientSession, name string, args map[string]any) (mcp.Result, bool, string) {
@@ -205,19 +237,9 @@ func callLiveMCP(t *testing.T, ctx context.Context, session *protocol.ClientSess
 	return result, reply.IsError, string(raw)
 }
 
-func TestLiveMCPPreviewExecutionIdempotencyAndAudit(t *testing.T) {
-	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
-	manager := &liveMCPOrderManager{}
-	h.deps.Trading.SetOrderManager("acc", manager)
-	orders, lock := h.openOrders("acc")
-	lock.Lock()
-	for id := range int64(3) {
-		orders[id+1] = &ormo.InOutOrder{
-			IOrder: &ormo.IOrder{ID: id + 1, Symbol: "ETH/USDT", Status: ormo.InOutStatusFullEnter},
-			Enter:  &ormo.ExOrder{Average: 25, Filled: 4},
-		}
-	}
-	lock.Unlock()
+func TestLiveMCPReadTools(t *testing.T) {
+	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
+	seedLiveApprovalOrders(h, &liveMCPOrderManager{}, 1, 2, 3)
 	session, ctx := liveMCPSession(t, app, "trader", "acc")
 	call := func(name string, args map[string]any, failed bool, want string) mcp.Result {
 		t.Helper()
@@ -229,83 +251,44 @@ func TestLiveMCPPreviewExecutionIdempotencyAndAudit(t *testing.T) {
 	}
 	call("get_config", nil, false, `"name":"mcp-test"`)
 	_, _, safeConfig := callLiveMCP(t, ctx, session, "get_config", nil)
-	for _, secret := range []string{liveMCPSecret, "private-webhook", "private-password"} {
+	for _, secret := range []string{liveMCPSecret, "private-webhook", "private-password", liveApprovalPassword} {
 		if strings.Contains(safeConfig, secret) {
 			t.Fatal("configuration contains a credential")
 		}
 	}
 	first := call("list_orders", map[string]any{"limit": 2}, false, `"next_cursor":2`)
 	call("list_orders", map[string]any{"limit": 2, "before_id": first.Source.NextCursor}, false, `"next_cursor":null`)
-	call("set_trading_switch", map[string]any{"enabled": false, "disable_hours": 2, "confirm": true}, true, "idempotency_key")
-	pause := map[string]any{"enabled": false, "disable_hours": 2, "idempotency_key": "pause"}
-	call("set_trading_switch", pause, false, `"confirmation_required":true`)
-	close := map[string]any{"idempotency_key": "close"}
-	call("close_all_orders", close, false, `"notional":{"ETH/USDT":300},"order_count":3`)
-	if len(manager.exits) != 0 || h.remote.EntryPauseUntil("acc") != 0 {
-		t.Fatal("preview changed trading state")
-	}
-	pause["confirm"] = true
-	call("set_trading_switch", pause, false, `"idempotent":false`)
-	call("set_trading_switch", pause, false, `"idempotent":true`)
-	rate := call("set_trading_switch", map[string]any{"enabled": true, "confirm": true, "idempotency_key": "resume"}, true, "rate limited")
-	if rate.Error.Code != mcp.CodeRateLimited || !rate.Error.Retryable || rate.Error.RetryAfterMS <= 0 {
-		t.Fatalf("unexpected rate limit: %+v", rate.Error)
-	}
-	if h.remote.EntryPauseUntil("acc") <= 0 {
-		t.Fatal("confirmed pause was not applied")
-	}
-	close["confirm"] = true
-	call("close_all_orders", close, false, `"close_count":3`)
-	call("close_all_orders", close, false, `"idempotent":true`)
-	if len(manager.exits) != 3 {
-		t.Fatalf("expected one exit per order, got %v", manager.exits)
-	}
-	rows, err := h.remote.RemoteAudit(biz.RemoteAuditFilter{Account: "acc", Source: biz.RemoteSourceMCP, Actor: "trader/test-client", Limit: 10})
-	if err != nil || len(rows) != 5 {
-		t.Fatalf("MCP audit records = %+v, %v", rows, err)
-	}
-	second, secondCtx := liveMCPSessionWithClient(t, app, "trader", "acc", "replacement-client")
-	_, failed, raw := callLiveMCP(t, secondCtx, second, "close_all_orders", close)
-	if failed || !strings.Contains(raw, `"idempotent":true`) || len(manager.exits) != 3 {
-		t.Fatalf("same principal replay = %s, exits %v", raw, manager.exits)
-	}
-	_, failed, raw = callLiveMCP(t, secondCtx, second, "close_all_orders", map[string]any{
-		"confirm": true, "idempotency_key": "second-close",
-	})
-	if !failed || !strings.Contains(raw, "rate limited") {
-		t.Fatalf("same principal rate limit = %s", raw)
-	}
-	rows, err = h.remote.RemoteAudit(biz.RemoteAuditFilter{Account: "acc", Source: biz.RemoteSourceMCP, Actor: "trader/replacement-client", Limit: 10})
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("MCP audit records for second client = %+v, %v", rows, err)
-	}
 }
 
 func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
-	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+	cfg := liveApprovalTestConfig()
+	for _, account := range []string{"blocked", "no-manager"} {
+		rule := cfg.Approvals.Rules[0]
+		rule.Account = account
+		cfg.Approvals.Rules = append(cfg.Approvals.Rules, rule)
+	}
+	app, h := liveMCPTestApp(t, cfg)
 	h.deps.Core.RunMode = core.RunModeData
 	h.deps.Trading.SetOrderManager("blocked", &liveMCPOrderManager{})
 	for _, tc := range []struct{ account, tool, reason string }{
-		{"blocked", "close_all_orders", "no trade permission"},
-		{"no-manager", "close_all_orders", errNoOrderManager},
-		{"no-manager", "set_trading_switch", "robot is read-only: no order manager"},
+		{"blocked", "close_all_orders", "account cannot operate"},
+		{"no-manager", "close_all_orders", "account cannot operate"},
+		{"no-manager", "set_trading_switch", "account cannot operate"},
 	} {
 		t.Run(tc.account+"/"+tc.tool, func(t *testing.T) {
 			session, ctx := liveMCPSession(t, app, "trader", tc.account)
-			for _, confirm := range []bool{false, true} {
-				args := map[string]any{"idempotency_key": "reject", "confirm": confirm}
-				if tc.tool == "set_trading_switch" {
-					args["enabled"] = true
-				}
-				_, failed, raw := callLiveMCP(t, ctx, session, tc.tool, args)
-				if !failed || !strings.Contains(raw, tc.reason) {
-					t.Fatalf("expected %q, got %s", tc.reason, raw)
-				}
+			args := map[string]any{"idempotency_key": "reject"}
+			if tc.tool == "set_trading_switch" {
+				args["enabled"] = true
+			}
+			_, failed, raw := callLiveMCP(t, ctx, session, tc.tool, args)
+			if !failed || !strings.Contains(raw, tc.reason) {
+				t.Fatalf("expected %q, got %s", tc.reason, raw)
 			}
 		})
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"orderId":"all"}`))
-	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "trader"))
+	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "trading-admin"))
 	req.Header.Set("X-Account", "no-manager")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -315,6 +298,6 @@ func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(raw), errNoOrderManager) {
-		t.Fatalf("HTTP refusal differs from MCP: %s", raw)
+		t.Fatalf("expected HTTP order-manager refusal: %s", raw)
 	}
 }

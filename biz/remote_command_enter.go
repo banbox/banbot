@@ -58,6 +58,9 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 		scope, _ := json.Marshal([]string{cmd.Source, cmd.commandPrincipal(), cmd.Account, cmd.Action, cmd.Idempotency})
 		req.CommandID = fmt.Sprintf("remote/%x", sha256.Sum256(scope))
 	}
+	if cmd.approval != nil {
+		req.CommandID = "approval/" + cmd.approval.id
+	}
 	err = func() *errs.Error {
 		defer unlock()
 		return job.OpenOrder(req)

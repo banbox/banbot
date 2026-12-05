@@ -30,6 +30,12 @@ npx @inlang/paraglide-js compile --project ./project.inlang --outdir ./src/lib/p
 npm run dev
 ```
 
+## 实盘审批
+
+控制台的审批入口显示当前机器人账户的待处理数。`/dash/approvals?id=<32 位十六进制编号>` 打开审批详情，展示影响预览与执行结果。与申请人不同的控制台管理员需重新输入自己的密码才能批准或拒绝。遇到审批冲突会重新加载状态，派发中或结果未知时可刷新同一条记录。
+
+内置助手在 `tool_result.result.data.confirmation_required` 为 `true` 时，使用同一结果中的 `approval_id` 显示审批入口。
+
 ## Building
 已创建github workflow，在修改前端资源文件后自动执行编译，下载dist.zip即可。 
 ```bash

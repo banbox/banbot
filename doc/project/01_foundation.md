@@ -245,6 +245,9 @@
 - 实盘 API 用户和账户的登录配置支持 bcrypt `pwd_hash`，并兼容原有 `pwd`。脱敏配置隐藏这两个字段。旧写路由角色及图表鉴权开关见 [实盘 API](08_entry_opt_web_rpc.md#47-实盘-api)。
 - 实盘 MCP 由 `api_server.mcp.enable` 启用，默认关闭。`api_server.mcp.level` 和 `api_server.users[].mcp_level` 设定全局与用户上限，按 `read < operate < trade` 取较低者。缺省、未知级别及账户自动生成的登录用户均按 `read` 处理。
 - `api_server.mcp.gateway_read` 单独启用节点侧只读入口。`token_env` 与 `token_file` 二选一，`grants` 为网关主体到账户列表，路由仅接受机器人运行时绑定的账户。网关进程使用独立 JSON 配置，见 [独立只读 MCP 网关](08_entry_opt_web_rpc.md#独立只读-mcp-网关)。
+- MCP 写审批需要 `api_server.mcp.approvals.enable: true` 和 `api_server.enforce_legacy_write_roles: true`，仅支持 `RuntimeDeps` 的 `env: dry_run`。申请人在所有可访问账户上均须使用只读仪表盘角色，例如 `guest`。`approvals.node` 为稳定的节点标识，长度 1–64，仅允许 ASCII 字母、数字、`_` 和 `-`。每个账户和 JWT 用户名须恰好匹配一条 `rules` 规则，其中 `account` 和 `principal` 精确匹配，`actions`、`pairs`、`strategies` 分别精确列出允许的动作、品种和策略。审批配置及规则列表、白名单、额度映射随运行时配置快照复制。
+- 规则的 `max_calls`（1–600）分别限制滚动一小时内新建的审批数和派发次数，`max_in_flight`（1–8）限制尚未记录回执的派发数。每个节点、账户和申请人最多同时有 10 条未过期的待审批请求。`max_order` 与 `max_cumulative` 按币种分别限制单目标和滚动一小时的派发预览名义金额，涉及金额的币种须提供正有限值。平仓使用报价币，`force_enter` 使用 `legal`。已占用的派发额度按审批预览计入，包括派发后结果不明的记录。
+- `api_server.mcp.approvals.blocked: true` 阻止新申请和批准派发。在运行中的数据目录下创建固定文件 `mcp-approvals.block` 也会立即阻止这些操作，无需重启。文件存在或检查失败均按阻断处理。启用审批要求绝对数据目录路径和可用的本地审批库。动作映射及接口见 [实盘 MCP](08_entry_opt_web_rpc.md#实盘-mcp)。
 - 策略：`run_policy[]`（见 `RunPolicyConfig`）。v2 额外支持 `engine`（time_series/factor）、`id`、`account`、`capital_weight`、`factor{...}`（展开为扁平键）。
 - 实盘（execution 路径）忽略或拒绝的键与能力：见 `05_biz_orders_live.md`「支持矩阵」。
 - 高级覆盖：`data`（namespace、page_rows、prefetch_rows、prefetch_concurrency、page_bytes、archive、max_records、pit_policy）、`execution`（mode、store、history、sender_lease_dir、hub_socket、live_provider、funding_policy、order_mode、paper_fill_model、instruments、margin_rate…）、`accounts.<name>.<exec key>`。白名单见 `config/advanced.go` 的 `validateAdvanced`。

@@ -377,11 +377,11 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 `web/agent` 按 `llm_models` 配置键排序使用第一项有效配置，经 Eino 流式接口与 `web/mcp.Registry` 循环交互。单请求最多 8 轮模型调用、12 次工具调用，超时上限为 90 秒且可由模型配置缩短。开发 Web 沿用 `--mcp-write` 决定源码编辑与构建工具的可用性。无模型配置时，状态接口返回配置引导。
 
-实盘 `/api/bot/agent/{status,chat,confirm}` 沿用 JWT、当前账户校验和 MCP 权限上限。写工具的模型参数会移除 `confirm` 并先获取预览。预览凭证绑定用户、账户、动作和参数，2 分钟内一次有效。浏览器确认通过独立请求提交，服务端重新校验权限。令牌仅用于确认接口，工具结果交给模型时省略令牌。
+实盘 `/api/bot/agent/{status,chat,order}` 沿用 JWT 和当前账户校验，助手工具沿用 MCP 权限上限。助手与直接 MCP 调用共用审批服务和当前登录用户身份。助手拒绝带 `confirm` 字段的写工具调用，通过 `tool_result` 事件将完整预览发给浏览器，即使开启交易数据外发，模型也只收到 `confirmation_required`、`approval_id` 和 `approval_url`。决定由仪表盘审批页提交。
 
 默认关闭交易数据外发。关闭时，服务端将订单、余额、持仓、风险、日志、时序、报告及操作预览等工具结果保留在浏览器。模型侧可接收已审核的配置、目录、知识、覆盖结果和任务状态等字段。实盘页面上下文也留在浏览器。用户输入的聊天消息仍发送给模型。需共享时，在实际选用的 `llm_models.<模型>.agent_share_trading_data` 设为 `true` 并重启。状态接口和面板显示当前设定，浏览器在设定切换时分开保存对话；旧对话保留在开启外发的历史中。
 
-聊天文本按开发端地址或实盘机器人、账户与用户保存在浏览器。工具事件及待确认凭证仅保存在打开的面板内。回测、优化和下载引用跳转到对应任务，实盘订单引用经 `GET /api/bot/agent/order?id=` 读取当前账户下的订单详情。`list_skills` 与 `get_skill` 通过开发 MCP 注册表提供嵌入工作流。
+聊天文本按开发端地址或实盘机器人、账户与用户保存在浏览器。工具事件仅保存在打开的面板内，审批记录由服务器持久化。回测、优化和下载引用跳转到对应任务，实盘订单引用经 `GET /api/bot/agent/order?id=` 读取当前账户下的订单详情。`list_skills` 与 `get_skill` 通过开发 MCP 注册表提供嵌入工作流。
 
 ## 5. 配置项与外部依赖
 
@@ -393,7 +393,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `execution.sender_lease_dir`、`execution.store`（`time_series_execution.go` 预检使用；`env: dry_run` 同样要求二者，缺失即报 `requires a durable live ledger`）。相对路径相对于声明该键的配置文件所在目录解析（`RunSpec.ResolvePath`；`$`/`@` 前缀相对数据目录）。
 - `data.pit_policy`：归档的可见性策略（`factor_config.go:269`，默认 `available-at`，`:389`）。
 - `api_server` 包含 `bind_ip`、`port`、`jwt_secret_key`、`CORS_origins`、`enforce_legacy_write_roles`、`allow_unauthenticated_chart_api` 和 `users[].{user,pwd,pwd_hash,allow_ips,acc_roles,exp_hours}`。账户下的 `api_server` 支持 `{pwd,pwd_hash,role}`。
-- 实盘 MCP 配置为 `api_server.mcp.{enable,level}` 与 `api_server.users[].mcp_level`。端点默认关闭，启用后权限按全局和当前用户的最低上限计算。默认级别为 `read`，`acc_roles` 验证账户归属，MCP 动作用 `mcp_level` 分级。
+- 实盘 MCP 配置为 `api_server.mcp.{enable,level}` 与 `api_server.users[].mcp_level`。端点默认关闭，启用后权限按全局和当前用户的最低上限计算。默认级别为 `read`，`acc_roles` 验证账户归属，MCP 动作用 `mcp_level` 分级。写审批另需配置 `api_server.mcp.approvals`，见 [配置项](01_foundation.md#配置项与外部依赖)。
 - `rpc_channels.*`：`type`、`msg_types`、`accounts`、`keywords`、`retry_delay`、`min_intv_secs`、`disable`、`proxy`；Telegram 另有 `token`、`chat_id`。
 - `llm_models.*`：`api_type`（`glm-plan` 或 OpenAI 兼容）、`name`、`base_url`、`api_key`、`timeout`、`timeout_rate`、`concurrency`、`temperature`、`payload`。
 
@@ -461,17 +461,31 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 `POST /api/mcp` 使用实盘 API 的同一监听地址。每个请求携带 `X-Authorization: Bearer <JWT>` 和 `X-Account`，复用 JWT 用户、允许 IP、账户权限及单账户机器人校验。`MCP-Client-Name` 可指定审计客户端名，缺省使用 `User-Agent`，两者皆空时使用 `mcp`。注册入口在 `web/live/mcp_auth.go`，工具通过 `web/mcp.Registry` 直接调用 live 服务。
 
-| 最低级别 | 工具 |
-| --- | --- |
-| `read` | `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_risk_summary`、`query_series`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit` |
-| `operate` | `set_trading_switch`、`close_order` |
-| `trade` | `close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled` |
+| 最低级别 | 工具 | 写审批 `actions` 值 |
+| --- | --- | --- |
+| `read` | `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_risk_summary`、`query_series`、`get_operation`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit` | |
+| `operate` | `set_trading_switch`、`close_order` | `pause_entries` / `resume_entries`、`close_order` |
+| `trade` | `close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled` | `close_all_orders`、`force_enter`、`set_job_params`、`enable_job` / `disable_job` |
 
-权限同时控制工具发现与调用。所有写工具需要 `idempotency_key`，省略 `confirm` 时返回 `confirmation_required` 和影响预览，经人工确认后用相同参数与键提交 `confirm: true`。入场开关支持恢复或暂停 1 至 168 小时。操作结果与审计复用远程命令服务。
+MCP 级别控制工具发现与调用。写工具仅在启用审批、运行时为 `dry_run` 且精确规则放行时创建审批记录。传入 `confirm: true` 会被拒绝。`idempotency_key` 为 1–128 字节，不能包含空白或控制字符。节点、账户和申请人相同的同键、同动作、同参数请求返回原审批，异参返回冲突。预览响应包括 `account`、`node`、`action`、`confirmation_required`、`approval_id`、`approval_url`、`expires_at_ms`、`preview` 和 `status`。审批有效期为两分钟。账户入场开关支持恢复或暂停 1 至 168 小时。
 
 读结果的 `source` 包含版本、时区及适用的任务 ID、时间边界和下一页游标。`list_orders` 用 `before_id` 按 ID 倒序翻页，`query_series` 用 `after_ms` 翻页并保留原始 `Values`，`tail_log` 用 `end` 向前分页，内容是机器人的进程日志。配置工具只公开运行概要及所选账户的禁交易标记。
 
-新增诊断读取当前授权账户的订单、成交统计、因子状态、停机快照和远程命令审计。`get_order_lifecycle`、`get_factor_state` 和 `query_audit` 传 `offset` 与 `limit` 分页，单页最多 200 条。审计覆盖最近 200 条匹配记录并省略调用者字段。远程命令节流返回 `rate_limited`，幂等键对应的操作仍执行中返回 `in_progress`，部分提交失败时 `error.details` 保留计数与提交状态。
+新增诊断读取当前授权账户的订单、成交统计、因子状态、停机快照和远程命令审计。`get_order_lifecycle`、`get_factor_state` 和 `query_audit` 传 `offset` 与 `limit` 分页，单页最多 200 条。审计覆盖最近 200 条匹配记录并省略调用者字段。
+
+#### 审批 JSON API
+
+`/api/bot/approvals` 使用仪表盘 JWT 和 `X-Account`。账户 `admin` 可查看当前节点与账户的审批记录，其余用户仅可查看自己申请的记录。审批人必须是区别于申请人的同账户 `admin`，批准及拒绝均需重新输入审批人自己的仪表盘密码。
+
+| 路由 | 契约 |
+| --- | --- |
+| `GET /api/bot/approvals` | 返回 `enabled`、`can_approve`、`pending_count` 和最近 50 条可见 `items`。`pending_count` 统计未过期的待审批记录。 |
+| `GET /api/bot/approvals/:id` | 按 32 位小写十六进制 ID 读取详情，包括预览、状态、时间戳、可用的回执及 `evidence`。 |
+| `POST /api/bot/approvals/:id/approve`、`POST /api/bot/approvals/:id/reject` | 接受 `application/json`，请求体仅含非空 `password`，上限 4096 字节。批准先持久化派发状态再异步执行。拒绝记录 `rejected`。 |
+
+不可见或无效 ID 返回 `404`，权限不足或禁止批准返回 `403`，密码无效返回 `401`，请求体无效返回 `400`，过期、状态冲突或预览失效返回 `409`，超限返回 `429`，审批库故障返回 `503`。阻断时，已初始化审批库的记录仍可读取，符合条件的管理员仍可通过拒绝接口处理待审批记录。
+
+MCP 申请人可用 `get_operation` 的 `id` 参数查询同一节点与账户内自己的审批详情。状态包括 `pending`、`rejected`、`expired`、`stale`、`dispatching`、`succeeded`、`failed`、`partial` 和 `unknown`。`unknown` 或 `partial` 时，可用的本地 Hub 证据会显示 `hub_pending`、`hub_acknowledged` 或 `hub_rejected`。查询不会触发派发，重启也不会重放。执行和持久化细节见 [MCP 写入审批](05_biz_orders_live.md#mcp-写入审批)。
 
 #### 独立只读 MCP 网关
 
@@ -511,7 +525,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ## 8. 已知限制与设计取舍
 
-- 实盘 MCP 在 Fiber 的同端口路由使用无会话 Streamable HTTP 的 JSON 响应。GET 和 DELETE 返回 405，不提供 SSE 推送或 stdio。确认由调用端获取人工授权，服务端依据 `confirm: true` 执行，预览不保留订单快照或确认状态。
+- 实盘 MCP 在 Fiber 的同端口路由使用无会话 Streamable HTTP 的 JSON 响应。GET 和 DELETE 返回 405，不提供 SSE 推送或 stdio。审批写入仅支持 `RuntimeDeps` 的 `dry_run` 运行时，生产环境仅可读取。
 
 - dry_run 的 paper 成本由 `entry/hub_robot_config.go:registerRobotHubAccount` 写入账户注册：纯时序账户（全部 `runner.Config.StrategyID` 为空）在 `Manifest.Costs.FeeRate` 为 0 时取 `configuredTakerFee`（`exchange.<name>.fees.<market>.taker`），未配置则为 0 并告警；含因子策略的账户沿用策略的 `fee_rate`/`slippage_rate`。滑点不另设：Hub 的 dry_run 使用 `PaperBidAsk` 按买一/卖一成交。费率属于注册内容，变更后既有 dry_run 账本因注册不一致而拒绝启动。
 

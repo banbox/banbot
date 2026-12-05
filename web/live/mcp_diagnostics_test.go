@@ -8,11 +8,9 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banexg/errs"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -133,35 +131,5 @@ func TestLiveMCPFactorPairPages(t *testing.T) {
 		if failed || !strings.Contains(raw, expected) || result.Source.NextCursor != next {
 			t.Fatalf("factor page %d: %s", offset, raw)
 		}
-	}
-}
-
-func TestLiveMCPCommandErrors(t *testing.T) {
-	for _, tc := range []struct {
-		code          int
-		message, want string
-		retryable     bool
-	}{
-		{core.ErrOutOfResource, "remote command already in progress", mcp.CodeInProgress, true},
-		{core.ErrOutOfResource, "remote command rate limited", mcp.CodeRateLimited, true},
-		{errs.CodeParamInvalid, "idempotency key already used with a different payload", mcp.CodeConflict, false},
-		{errs.CodeParamInvalid, "order not found: 12", mcp.CodeNotFound, false},
-		{errs.CodeParamInvalid, "account no trade permission: secret", mcp.CodeForbidden, false},
-		{errs.CodeParamInvalid, "strategy rejected live parameters: secret", mcp.CodeInvalidArgument, false},
-		{errs.CodeTimeout, "remote URL with secret", mcp.CodeUnavailable, false},
-		{errs.CodeServerError, "upstream response with secret", mcp.CodeInternal, false},
-	} {
-		failure := mcpCommandError(errs.NewMsg(tc.code, "%s", tc.message), nil)
-		if failure.Code != tc.want || failure.Retryable != tc.retryable || strings.Contains(failure.Reason, "secret") {
-			t.Errorf("%s: %+v", tc.want, failure)
-		}
-	}
-	failure := mcpCommandError(errs.NewMsg(errs.CodeRateLimit, "upstream payload"), &biz.RemoteCommandResult{
-		Idempotent: true, Submitted: true, CloseNum: 2, FailNum: 1,
-	})
-	details, ok := failure.Details.(map[string]any)
-	if !ok || details["close_count"] != 2 || details["failed_count"] != 1 || details["idempotent"] != true ||
-		details["submitted"] != true || failure.Retryable || failure.RetryAfterMS != 0 {
-		t.Fatalf("partial close: %+v", failure)
 	}
 }

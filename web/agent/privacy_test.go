@@ -70,11 +70,11 @@ func TestAgentPrivateResearchTaskResult(t *testing.T) {
 	result := mcp.Result{Source: mcp.Source{TaskID: &id}, Data: map[string]any{
 		"mode": "backtest", "status": 2, "progress": 0.25, "profitRate": 21,
 	}}
-	body := s.modelToolResult(false, "get_task", result, encodeResult(result))
+	body := s.modelToolResult(false, mcp.Tool{Name: "get_task"}, result, encodeResult(result))
 	if !strings.Contains(body, `"task_id":23`) || !strings.Contains(body, `"progress":0.25`) || strings.Contains(body, "profitRate") {
 		t.Fatalf("unexpected task metadata: %s", body)
 	}
-	if body := s.modelToolResult(false, "get_backtest_orders", result, encodeResult(result)); !strings.Contains(body, "visible_in_browser_only") {
+	if body := s.modelToolResult(false, mcp.Tool{Name: "get_backtest_orders"}, result, encodeResult(result)); !strings.Contains(body, "visible_in_browser_only") {
 		t.Fatalf("backtest orders sent to model: %s", body)
 	}
 }

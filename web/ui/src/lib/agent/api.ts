@@ -1,8 +1,9 @@
 import { get } from 'svelte/store';
 import { acc } from '$lib/dash/store';
 import { site } from '$lib/stores/site';
-import { getAccApi, getApi, postAccApi } from '$lib/netio';
-import { readAgentStream, type AgentEvent, type AgentResult } from './stream';
+import { getAccApi, getApi } from '$lib/netio';
+import { dashboardUser } from '$lib/dash/request-account';
+import { readAgentStream, type AgentEvent } from './stream';
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 export type PageContext = {
@@ -20,15 +21,7 @@ export type SetAgentContext = (value: Partial<PageContext>) => void;
 
 export function agentScope(account: { id: string; token: string }) {
 	// JWT claims are used here only to namespace local display history.
-	let user = '';
-	try {
-		const payload = account.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-		const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
-		user = JSON.parse(new TextDecoder().decode(bytes)).user || '';
-	} catch {
-		// Invalid tickets cannot make authenticated requests.
-	}
-	return JSON.stringify(['live', account.id, user]);
+	return JSON.stringify(['live', account.id, dashboardUser(account.token)]);
 }
 
 export function pageContext(url: { pathname: string; searchParams: Pick<URLSearchParams, 'get'> }): PageContext {
@@ -83,10 +76,4 @@ export async function chat(
 		throw new Error('chat_failed');
 	}
 	await readAgentStream(response.body, receive);
-}
-
-export async function confirm(token: string): Promise<AgentResult> {
-	const result = await postAccApi('/agent/confirm', { token });
-	if (result.code !== 200) throw new Error('confirmation_unavailable');
-	return { source: result.source, data: result.data, error: result.error };
 }

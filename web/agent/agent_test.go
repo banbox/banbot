@@ -134,61 +134,133 @@ func TestAgentLimitsAndUnconfigured(t *testing.T) {
 	}
 }
 
-func TestAgentConfirmRequiresSeparateAuthorizedRequest(t *testing.T) {
+const testApprovalID = "0123456789abcdef0123456789abcdef"
+
+func testApprovalData() map[string]any {
+	return map[string]any{
+		"confirmation_required": true, "account": "paper",
+		"approval_id": testApprovalID, "approval_url": "/dash/approvals?id=" + testApprovalID,
+		"preview": struct {
+			OrderID int `json:"order_id"`
+		}{OrderID: 42},
+	}
+}
+
+func TestAgentStreamsLiveApprovalPreview(t *testing.T) {
+	for _, share := range []bool{false, true} {
+		name := "private"
+		if share {
+			name = "sharing_enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			testAgentStreamsLiveApprovalPreview(t, share)
+		})
+	}
+}
+
+func testAgentStreamsLiveApprovalPreview(t *testing.T, share bool) {
+	t.Helper()
 	reg := mcp.NewRegistry("test", "UTC")
-	var previews, writes atomic.Int32
+	var previews atomic.Int32
 	type input struct {
-		ID      int  `json:"id"`
-		Confirm bool `json:"confirm,omitempty"`
+		ID int `json:"id"`
 	}
 	mcp.Register(reg, "inspect", "Test write", mcp.Operate, func(_ context.Context, args input, _ *mcp.Source) (any, error) {
-		if args.Confirm {
-			writes.Add(1)
-			return args.ID, nil
+		if args.ID != 42 {
+			t.Errorf("unexpected preview arguments: %+v", args)
 		}
 		previews.Add(1)
-		return map[string]any{"confirmation_required": true, "account": "paper"}, nil
+		data := testApprovalData()
+		data["token"] = "credential-sentinel"
+		return data, nil
 	})
 	s := NewServer(context.Background(), &config.Config{})
+	s.shareTradingData = share
 	s.withModel(scriptedModel{next: func(_ context.Context, history []*schema.Message) (*schema.StreamReader[*schema.Message], error) {
 		if last := history[len(history)-1]; last.Role == schema.Tool {
-			if strings.Contains(last.Content, "token") {
-				return nil, context.Canceled
+			var projected map[string]any
+			if err := json.Unmarshal([]byte(last.Content), &projected); err != nil || len(projected) != 3 ||
+				projected["approval_id"] != testApprovalID || projected["approval_url"] != "/dash/approvals?id="+testApprovalID ||
+				projected["confirmation_required"] != true {
+				t.Errorf("unexpected model projection: %s", last.Content)
 			}
 			return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "Please review."}}), nil
 		}
-		return schema.StreamReaderFromArray([]*schema.Message{callChunk(`{"id":42,"confirm":true,"CoNfIrM":true}`)}), nil
+		return schema.StreamReaderFromArray([]*schema.Message{callChunk(`{"id":42}`)}), nil
 	}})
 	app := fiber.New()
-	access := func(c *fiber.Ctx) Access {
-		return Access{Registry: reg, Level: mcp.Operate, Live: true, Account: strings.Clone(c.Get("X-Account")), Actor: "alice"}
+	access := Access{Registry: reg, Level: mcp.Operate, Live: true, Account: "paper"}
+	app.Post("/chat", func(c *fiber.Ctx) error { return s.Chat(c, access) })
+	status, body := post(t, app, "/chat", question, "paper")
+	if status != 200 || previews.Load() != 1 || !strings.Contains(body, "event: done") {
+		t.Fatalf("preview job did not finish: status %d, previews %d, body %s", status, previews.Load(), body)
 	}
-	app.Post("/chat", func(c *fiber.Ctx) error { return s.Chat(c, access(c)) })
-	app.Post("/confirm", func(c *fiber.Ctx) error { return s.Confirm(c, access(c)) })
-	_, body := post(t, app, "/chat", question, "paper")
-	var token string
-	for _, line := range strings.Split(body, "\n") {
-		if raw, ok := strings.CutPrefix(line, "data: "); ok {
-			var event event
-			if json.Unmarshal([]byte(raw), &event) == nil && event.Token != "" {
-				token = event.Token
-			}
+	for _, want := range []string{"event: tool_result", `"account":"paper"`, `"confirmation_required":true`,
+		`"approval_id":"` + testApprovalID + `"`, `"approval_url":"/dash/approvals?id=` + testApprovalID + `"`, `"preview":{"order_id":42}`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in %s", want, body)
 		}
 	}
-	if len(token) != 64 || previews.Load() != 1 || writes.Load() != 0 || !strings.Contains(body, "Please review.") {
-		t.Fatalf("unsafe or missing preview: %s", body)
+	if strings.Contains(body, `"token"`) || strings.Contains(body, "credential-sentinel") {
+		t.Fatalf("unexpected credential in browser event: %s", body)
 	}
-	confirm := `{"token":"` + token + `"}`
-	if code, _ := post(t, app, "/confirm", confirm, "other"); code != 403 {
-		t.Fatalf("other account status %d", code)
+}
+
+func TestAgentRejectsLiveConfirmBeforeRegistry(t *testing.T) {
+	reg := mcp.NewRegistry("test", "UTC")
+	var calls int
+	type input struct {
+		Confirm bool `json:"confirm,omitempty"`
 	}
-	if code, _ := post(t, app, "/confirm", `{"token":"`+token+`","id":43}`, "paper"); code != 400 {
-		t.Fatalf("tampered request status %d", code)
+	mcp.Register(reg, "inspect", "Test legacy write", mcp.Trade, func(context.Context, input, *mcp.Source) (any, error) {
+		calls++
+		return testApprovalData(), nil
+	})
+	s := &Server{}
+	access := Access{Registry: reg, Level: mcp.Trade, Live: true, Account: "paper"}
+	available := map[string]mcp.Tool{"inspect": reg.List(access.Level)[0]}
+	for _, args := range []string{`{"confirm":true}`, `{"CoNfIrM":true}`, `{"confi\u0072m":true}`,
+		`{"confirm":true,"confirm":false}`, `{"confirm":true,"CoNfIrM":false}`} {
+		result := s.call(t.Context(), access, available, callChunk(args).ToolCalls[0])
+		if result.Error == nil || result.Error.Stage != "confirmation" || calls != 0 {
+			t.Fatalf("live confirm %s: result = %+v, registry calls = %d", args, result, calls)
+		}
 	}
-	if code, result := post(t, app, "/confirm", confirm, "paper"); code != 200 || !strings.Contains(result, `"data":42`) {
-		t.Fatalf("confirmed status %d, result %s", code, result)
+	access.Live = false
+	if result := s.call(t.Context(), access, available, callChunk(`{"confirm":true}`).ToolCalls[0]); result.Error != nil || calls != 1 {
+		t.Fatalf("dev call: result = %+v, registry calls = %d", result, calls)
 	}
-	if code, _ := post(t, app, "/confirm", confirm, "paper"); code != 403 || writes.Load() != 1 {
-		t.Fatalf("replay status %d, writes %d", code, writes.Load())
+}
+
+func TestAgentRejectsInvalidLiveApprovalEnvelopes(t *testing.T) {
+	for _, tt := range []struct {
+		name, field string
+		value       any
+	}{
+		{"unconfirmed", "confirmation_required", false},
+		{"other_account", "account", "other"},
+		{"missing_id", "approval_id", nil},
+		{"uppercase_id", "approval_id", strings.ToUpper(testApprovalID)},
+		{"invalid_hex", "approval_id", strings.Repeat("z", 32)},
+		{"wrong_url", "approval_url", "/dash/approvals?id=" + strings.Repeat("a", 32)},
+		{"external_url", "approval_url", "https://example.invalid/dash/approvals?id=" + testApprovalID},
+		{"missing_preview", "preview", nil},
+		{"non_object_preview", "preview", []int{42}},
+		{"oversized_preview", "preview", map[string]string{"notes": strings.Repeat("x", maxResult)}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := testApprovalData()
+			data[tt.field] = tt.value
+			reg := mcp.NewRegistry("test", "UTC")
+			mcp.Register(reg, "inspect", "Test write", mcp.Operate, func(context.Context, struct{}, *mcp.Source) (any, error) {
+				return data, nil
+			})
+			access := Access{Registry: reg, Level: mcp.Operate, Live: true, Account: "paper"}
+			available := map[string]mcp.Tool{"inspect": reg.List(access.Level)[0]}
+			result := (&Server{}).call(t.Context(), access, available, callChunk("{}").ToolCalls[0])
+			if result.Error == nil || result.Error.Stage != "confirmation" || result.Data != nil {
+				t.Fatalf("invalid envelope was accepted: %+v", result)
+			}
+		})
 	}
 }

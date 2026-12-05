@@ -47,7 +47,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、交易
 | `kb/` | `GetKB` 读取时序、因子与统计套利知识库。`ListSkills` 和 `GetSkill` 读取供开发 MCP 与助手使用的嵌入式工作流 | [../README.md](../README.md)「AI 知识库」 |
 | `web/mcp/` | MCP 工具、资源与提示注册，参数 schema、授权过滤、结构化错误、任务进度通知和独立实盘只读网关 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发端 MCP」 |
 | `web/openapi/` | 开发端与实盘 HTTP 只读操作的 OpenAPI 文档构件 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「只读 OpenAPI」 |
-| `entry/ opt/ web/ rpc/ llm/` | CLI 与装配、回测与超参优化、开发/实盘 Web API 与鉴权、MCP 和浏览器助手、通知与 Telegram、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
+| `entry/ opt/ web/ rpc/ llm/` | CLI 与装配、回测与超参优化、开发/实盘 Web API 与鉴权、MCP 和浏览器助手、dry_run 写审批、通知与 Telegram、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 
 既有的专题文档（保持独立）：
 

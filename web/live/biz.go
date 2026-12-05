@@ -45,6 +45,7 @@ type apiHandlers struct {
 	remote         *biz.RemoteCommandService
 	strategyStatus strategyStatusTracker
 	lifecycle      dashboardLifecycle
+	approvals      *liveApprovals
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
@@ -88,6 +89,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regFactorAPI(api)
 	h.regOpsAPI(api)
 	h.regAgentAPI(api)
+	h.regApprovalAPI(api)
 	h.regConfigEditAPI(api)
 }
 

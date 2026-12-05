@@ -53,6 +53,7 @@ type RemoteCommand struct {
 	Job       RemoteJobID
 	Entry     RemoteEntry
 	Params    map[string]float64
+	approval  *remoteMCPApproval
 }
 
 type RemoteCommandResult struct {
@@ -116,6 +117,9 @@ func (s *RemoteCommandService) Run(cmd RemoteCommand) (*RemoteCommandResult, *er
 }
 
 func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCommandResult, *errs.Error) {
+	if cmd.Source == RemoteSourceMCP && cmd.approval == nil {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "server approval required")
+	}
 	if cmd.Source == "" || cmd.Action == "" || cmd.Account == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "source/action/account required")
 	}
@@ -210,6 +214,14 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 			s.mu.Unlock()
 		}()
 	}
+	if cmd.approval != nil {
+		if err := cmd.approval.check(); err != nil {
+			s.mu.Lock()
+			s.auditLocked(cmd, "rejected", nil, err)
+			s.mu.Unlock()
+			return nil, err
+		}
+	}
 	var res *RemoteCommandResult
 	var err *errs.Error
 	switch cmd.Action {
@@ -265,6 +277,9 @@ func (s *RemoteCommandService) checkAccount(account string) *errs.Error {
 }
 
 func (s *RemoteCommandService) runClose(cmd RemoteCommand, botClose bool) (*RemoteCommandResult, *errs.Error) {
+	if cmd.approval != nil {
+		return s.runApprovedMCPClose(cmd)
+	}
 	if cmd.All && !cmd.Confirmed {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "close all requires confirmation")
 	}

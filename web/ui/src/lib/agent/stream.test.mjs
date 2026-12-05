@@ -5,7 +5,7 @@ import { readAgentStream } from './stream.ts';
 test('reads split UTF-8, CRLF, comments, and tool preview events', async () => {
 	const raw = new TextEncoder().encode(
 		': connected\n\nevent: text\r\ndata: {"text":"助手"}\r\n\r\n' +
-		'event: tool_result\ndata: {"token":"human-only","result":{"data":5}}\n\n' +
+		'event: tool_result\ndata: {"id":"preview","result":{"data":{"confirmation_required":true,"approval_id":"abcdef0123456789abcdef0123456789"}}}\n\n' +
 		'event: done\ndata: {}\n\n'
 	);
 	const stream = new ReadableStream({
@@ -18,7 +18,7 @@ test('reads split UTF-8, CRLF, comments, and tool preview events', async () => {
 	await readAgentStream(stream, (event) => messages.push(event));
 	assert.deepEqual(messages, [
 		{ type: 'text', text: '助手' },
-		{ type: 'tool_result', token: 'human-only', result: { data: 5 } },
+		{ type: 'tool_result', id: 'preview', result: { data: { confirmation_required: true, approval_id: 'abcdef0123456789abcdef0123456789' } } },
 		{ type: 'done' }
 	]);
 });
