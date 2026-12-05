@@ -131,6 +131,55 @@ func TestRemoteAuditAppendsIdleBatch(t *testing.T) {
 	}
 }
 
+func TestRemoteAuditReopenAfterUnterminatedTail(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tail string
+		want []int64
+	}{
+		{"torn record", `{"account":"acc","order_id":`, []int64{4, 3, 1}},
+		{"valid record", `{"account":"acc","order_id":2}`, []int64{4, 3, 2, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			deps := RuntimeDeps{
+				Core:   &core.State{},
+				Config: config.NewSnapshotWithDirs(&config.Config{Name: "audit-tail"}, dir, ""),
+			}
+			t.Cleanup(deps.Core.Stop)
+			service := NewRemoteCommandServiceWithRuntimeDeps(deps)
+			path := service.audit.path
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			history := "{\"account\":\"acc\",\"order_id\":1}\n" + tc.tail
+			if err := os.WriteFile(path, []byte(history), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			service.audit.enqueue(RemoteAuditRecord{Account: "acc", OrderID: 3})
+			service.audit.enqueue(RemoteAuditRecord{Account: "acc", OrderID: 4})
+			deps.Core.Stop()
+
+			deps.Core = &core.State{}
+			t.Cleanup(deps.Core.Stop)
+			reopened := NewRemoteCommandServiceWithRuntimeDeps(deps)
+			rows, err := reopened.RemoteAudit(RemoteAuditFilter{Account: "acc"})
+			if err != nil || len(rows) != len(tc.want) {
+				t.Fatalf("rows = %+v, want order IDs %v, error = %v", rows, tc.want, err)
+			}
+			for i, orderID := range tc.want {
+				if rows[i].OrderID != orderID {
+					t.Fatalf("row %d order ID = %d, want %d", i, rows[i].OrderID, orderID)
+				}
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || !bytes.HasPrefix(data, []byte(history+"\n")) {
+				t.Fatalf("original audit bytes were changed: %q, error = %v", data, err)
+			}
+		})
+	}
+}
+
 func TestRemoteAuditLegacyExitFlush(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	writer := getRemoteAuditWriter(nil, path)

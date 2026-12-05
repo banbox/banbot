@@ -233,6 +233,16 @@ func (w *remoteAuditWriter) waitForAppend() {
 	}
 }
 
+func remoteAuditNeedsNewline(file *os.File) (bool, error) {
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return false, err
+	}
+	var last [1]byte
+	_, err = file.ReadAt(last[:], info.Size()-1)
+	return last[0] != '\n', err
+}
+
 func (w *remoteAuditWriter) run() {
 	defer close(w.done)
 	flushTicker := time.NewTicker(remoteAuditFlushInterval)
@@ -243,6 +253,8 @@ func (w *remoteAuditWriter) run() {
 	var batch bytes.Buffer
 	enc := json.NewEncoder(&batch)
 	var file *os.File
+	dir := filepath.Dir(w.path)
+	checkTail, syncDirectory := true, true
 	var dirty bool
 	var count int
 	var reported uint64
@@ -266,19 +278,33 @@ func (w *remoteAuditWriter) run() {
 		defer batch.Reset()
 		count = 0
 		if file == nil {
-			if err := os.MkdirAll(filepath.Dir(w.path), 0o700); err != nil {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				report(err)
 				return
 			}
 			var err error
-			file, err = os.OpenFile(w.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+			file, err = os.OpenFile(w.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 			if err != nil {
 				report(err)
 				return
 			}
 		}
+		data := batch.Bytes()
 		remoteAuditFileMu.Lock()
-		n, err := file.Write(batch.Bytes())
+		if checkTail {
+			needsNewline, err := remoteAuditNeedsNewline(file)
+			if err != nil {
+				remoteAuditFileMu.Unlock()
+				report(err)
+				return
+			}
+			if needsNewline {
+				// Keep the existing tail and isolate it from the next record.
+				data = append([]byte{'\n'}, data...)
+			}
+		}
+		n, err := file.Write(data)
+		checkTail = err != nil
 		remoteAuditFileMu.Unlock()
 		dirty = dirty || n > 0
 		report(err)
@@ -288,6 +314,16 @@ func (w *remoteAuditWriter) run() {
 			err := file.Sync()
 			report(err)
 			dirty = err != nil
+			if err == nil && syncDirectory {
+				syncDirectory = false
+				// Persist the file entry and the logs directory entry where supported.
+				for _, path := range []string{dir, filepath.Dir(dir)} {
+					if parent, err := os.Open(path); err == nil {
+						_ = parent.Sync()
+						_ = parent.Close()
+					}
+				}
+			}
 		}
 	}
 	add := func(item RemoteAuditRecord) {
