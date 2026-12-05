@@ -108,7 +108,13 @@
   }
 
   function navigateResults(event: KeyboardEvent) {
-    if (event.isComposing || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
     const choices = [...(list?.querySelectorAll<HTMLElement>('[data-palette-result]') ?? [])];
     if (event.key === 'Enter') {
       if (event.target === input && choices.length) {
@@ -132,9 +138,10 @@
   <Icon name="search" class="size-5" />
 </button>
 
-<dialog bind:this={dialog} class="modal modal-top px-3 pt-3 sm:pt-[12vh]" aria-labelledby={titleId}
-  onkeydown={navigateResults} onclose={() => { if (!dialog.open) open = false; }}>
-  <div class="modal-box flex max-h-[min(32rem,calc(100dvh-1.5rem))] w-full max-w-xl flex-col gap-2 overflow-hidden rounded-lg p-3 sm:p-4">
+<dialog bind:this={dialog} class="palette-dialog px-3 pt-3 sm:pt-[12vh]" aria-labelledby={titleId}
+  onkeydown={navigateResults} onclose={() => { if (!dialog.open) open = false; }}
+  onclick={event => { if (event.target === dialog) dismiss(); }}>
+  <div class="flex max-h-[min(32rem,calc(100dvh-1.5rem))] w-full max-w-xl flex-col gap-2 overflow-hidden rounded-lg bg-base-100 p-3 text-base-content shadow-xl sm:p-4">
     <div class="flex items-center justify-between gap-2">
       <h2 id={titleId} class="text-base font-semibold">{m.palette_title()}</h2>
       <button type="button" class="btn btn-ghost btn-sm btn-circle" aria-label={m.close()} onclick={dismiss}>
@@ -186,10 +193,31 @@
       </ul>
     </div>
   </div>
-  <form method="dialog" class="modal-backdrop"><button aria-label={m.close()} tabindex="-1"></button></form>
 </dialog>
 
 <style>
+  .palette-dialog {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    overflow: hidden;
+    background: transparent;
+  }
+
+  .palette-dialog[open] {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .palette-dialog::backdrop {
+    background: rgb(0 0 0 / 45%);
+  }
+
   :global {
     aside:has([data-dashboard-palette]) + div > header.navbar {
       position: relative;
