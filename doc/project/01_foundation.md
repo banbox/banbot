@@ -244,6 +244,7 @@
 - 服务：`database`（url、auto_create、db_type、sid_registry_url、max_pool_size、qdb_mem_pct、qdb_max_mem_mb）、`api_server`（bind_ip、port、jwt_secret_key、users、CORS_origins）、`spider_addr`（默认 127.0.0.1:6789）、`mail`、`webhook`、`rpc_channels`、`bt_in_live`、`llm_models`、`strat_perf`。
 - 实盘 API 用户和账户的登录配置支持 bcrypt `pwd_hash`，并兼容原有 `pwd`。脱敏配置隐藏这两个字段。旧写路由角色及图表鉴权开关见 [实盘 API](08_entry_opt_web_rpc.md#47-实盘-api)。
 - 实盘 MCP 由 `api_server.mcp.enable` 启用，默认关闭。`api_server.mcp.level` 和 `api_server.users[].mcp_level` 设定全局与用户上限，按 `read < operate < trade` 取较低者。缺省、未知级别及账户自动生成的登录用户均按 `read` 处理。
+- `api_server.mcp.gateway_read` 单独启用节点侧只读入口。`token_env` 与 `token_file` 二选一，`grants` 为网关主体到账户列表，路由仅接受机器人运行时绑定的账户。网关进程使用独立 JSON 配置，见 [独立只读 MCP 网关](08_entry_opt_web_rpc.md#独立只读-mcp-网关)。
 - 策略：`run_policy[]`（见 `RunPolicyConfig`）。v2 额外支持 `engine`（time_series/factor）、`id`、`account`、`capital_weight`、`factor{...}`（展开为扁平键）。
 - 实盘（execution 路径）忽略或拒绝的键与能力：见 `05_biz_orders_live.md`「支持矩阵」。
 - 高级覆盖：`data`（namespace、page_rows、prefetch_rows、prefetch_concurrency、page_bytes、archive、max_records、pit_policy）、`execution`（mode、store、history、sender_lease_dir、hub_socket、live_provider、funding_policy、order_mode、paper_fill_model、instruments、margin_rate…）、`accounts.<name>.<exec key>`。白名单见 `config/advanced.go` 的 `validateAdvanced`。

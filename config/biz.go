@@ -1042,6 +1042,7 @@ func (c *Config) Desensitize() *Config {
 	if c.APIServer != nil {
 		item := *c.APIServer
 		item.JWTSecretKey = ""
+		item.MCP.GatewayRead = nil
 		item.CORSOrigins = slices.Clone(c.APIServer.CORSOrigins)
 		if c.APIServer.Users != nil {
 			item.Users = make([]*UserConfig, len(c.APIServer.Users))

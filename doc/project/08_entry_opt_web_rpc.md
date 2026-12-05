@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线）。 |
 | | `json_query.go`、`query_{commands,market,report}.go` | CLI JSON v1 输出、只读预检、元数据查询与报告摘要。 |
-| | `mcp*.go` | 开发 MCP stdio、客户端配置与安装、诊断和项目脚手架命令。 |
+| | `mcp*.go` | 开发 MCP stdio、客户端配置与安装、诊断、项目脚手架，以及独立只读网关。 |
 | | `common.go` | 命令组注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`，`registerBuiltInCommands` 命令树，全部 `bind*` 参数绑定器。 |
 | | `entry.go` | 薄包装：`RunBackTest`、`RunTrade`、`RunDownData`、kline 维护（correct/adj/export/purge）、`RunSpider`（已不可达）、`runInit`、data export/import。 |
 | | `runtime_logger.go`、`runtime_plan.go`、`runtime_tools.go`、`audit.go` | 日志装配、`internal inspect-data-plan`、data-server/corr/kline-consistency、数据审计。 |
@@ -472,6 +472,20 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 读结果的 `source` 包含版本、时区及适用的任务 ID、时间边界和下一页游标。`list_orders` 用 `before_id` 按 ID 倒序翻页，`query_series` 用 `after_ms` 翻页并保留原始 `Values`，`tail_log` 用 `end` 向前分页，内容是机器人的进程日志。配置工具只公开运行概要及所选账户的禁交易标记。
 
 新增诊断读取当前授权账户的订单、成交统计、因子状态、停机快照和远程命令审计。`get_order_lifecycle`、`get_factor_state` 和 `query_audit` 传 `offset` 与 `limit` 分页，单页最多 200 条。审计覆盖最近 200 条匹配记录并省略调用者字段。远程命令节流返回 `rate_limited`，幂等键对应的操作仍执行中返回 `in_progress`，部分提交失败时 `error.details` 保留计数与提交状态。
+
+#### 独立只读 MCP 网关
+
+`banbot mcp gateway --config /path/to/gateway.json` 只加载网关 JSON，监听默认 `127.0.0.1:8010`。`POST /api/mcp` 使用无会话的 Streamable HTTP JSON 响应，每个请求携带 `Authorization: Bearer <token>`，带 `Origin` 的请求被拒绝。远程客户端通过 HTTPS 反向代理接入。
+
+网关配置包含 `listen`、`audience`、`token_file` 及 1 至 32 个 `nodes`。每个节点有唯一 `id`、`url` 和独立凭据来源 `token_env` 或 `token_file`。URL 必须为 HTTPS origin 或数字回环地址的 HTTP origin。网关拼接固定的 `/api/mcp/gateway-read`，禁用代理环境变量及重定向。`timeout_ms` 默认 3000，范围 1–15000。`max_concurrency` 默认 4，范围 1–16。`max_page_size` 默认 100，范围 1–200。`cache_ttl_ms` 默认 2000，范围 0–30000，设为 0 时禁用缓存。
+
+客户端令牌清单只存 SHA-256 摘要。每条记录绑定 `subject`、`audience`、`issued_at`、`expires_at` 及 `grants` 节点到账户列表。允许最长一小时的令牌，每次请求重读清单并检查 `revoked_sha256`，文件不可读或无效时拒绝请求。部署者用原子替换更新清单。节点凭据加载于进程启动时，轮换需重新加载节点入口和网关。
+
+机器人通过 `api_server.mcp.gateway_read` 启用独立节点入口，配置 `token_env` 或 `token_file` 和 `grants` 主体到账户列表。只为显式绑定在单账户运行时的账户服务。节点独立校验专用凭据、原始主体、账户和工具白名单，同时最多处理四次读取。脱敏配置省略 `gateway_read`。普通仪表盘及嵌入式 MCP 继续使用原有 JWT 鉴权。
+
+`list_nodes` 列出客户端获准的节点和账户及各节点配额。其余工具要求显式 `node`、`account`，包括 `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_exec_status`、`get_risk_summary`。余额读取现有快照，账本估值依赖本地价格。订单省略策略自定义元数据，策略版本限定在账户的任务范围。订单使用 `data.source.next_cursor` 作为下一页的 `before_id`，绩效查询时间窗最多 31 天。成功结果的 `data` 包含 `node`、`account`、网关完成取数的 UTC 时间 `updated_at`、`cached`、节点 `source` 及节点 `data`。
+
+缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。缓存命中保留原更新时间，仍校验客户端授权。节点侧授权调整可能在 TTL 内命中旧读缓存，可将 TTL 设为 0。过载和网络失败以 `busy`、`timeout`、`unavailable` 返回，节点间的连接、并发槽和缓存相互独立。Docker 镜像与配置见 [docker/gateway.md](../../docker/gateway.md)。
 
 ### 7.7 新增通知渠道
 - 实现 `IWebHook`（`webhook.go:178`），在 `buildChannels`（`notify.go:123`）中按 `type` 分支创建。

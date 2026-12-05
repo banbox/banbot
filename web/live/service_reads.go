@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
@@ -149,7 +150,7 @@ func (h *apiHandlers) readBotOrders(acc string, data botOrderArgs, scoped bool) 
 	// An execution-backed runtime stores closed orders only; its open orders
 	// are projections of the account ledger held in memory. They are listed
 	// from copies because pricing below updates the order it is given.
-	if _, _, backed, _ := h.executionAccount(acc); (backed || scoped && taskID <= 0) && status != 2 {
+	if (h.orderReadExecutionBacked(acc) || scoped && taskID <= 0) && status != 2 {
 		if open, lock := h.openOrders(acc); open != nil {
 			lock.Lock()
 			for _, od := range open {
@@ -199,6 +200,10 @@ func (h *apiHandlers) readBotOrders(acc string, data botOrderArgs, scoped bool) 
 			}
 		}
 		od.NanInfTo(0)
+		if h.gatewayRead {
+			// Order info is an open-ended strategy metadata map.
+			od.Info = nil
+		}
 		odList = append(odList, &botOrder{
 			InOutOrder: od,
 			CurPrice:   price,
@@ -237,6 +242,19 @@ func executionBalanceData(currency string, metrics strat.AccountMetrics) (map[st
 }
 
 func (h *apiHandlers) readBalance(account string) (map[string]any, error) {
+	if h.gatewayRead {
+		ctx, cancel := h.dashboardContext()
+		defer cancel()
+		ledger := h.readDashboardLedger(ctx, true)
+		if ledger.Mode != "" {
+			return executionBalanceData(ledger.Currency, h.gatewayExecutionMetrics(ledger.Snapshot))
+		}
+		wallet := h.deps.Trading.LookupWallet(account)
+		if wallet == nil {
+			return nil, errs.NewMsg(core.ErrBadConfig, "wallet snapshot is unavailable")
+		}
+		return h.walletBalance(wallet), nil
+	}
 	if currency, metrics, backed, _ := h.executionAccount(account); backed {
 		return executionBalanceData(currency, metrics)
 	}
@@ -251,10 +269,14 @@ func (h *apiHandlers) readBalance(account string) (map[string]any, error) {
 	if err := h.syncWallet(wallet, false); err != nil {
 		log.Warn("refresh stale wallet fail", zap.String("acc", account), zap.Error(err))
 	}
+	return h.walletBalance(wallet), nil
+}
+
+func (h *apiHandlers) walletBalance(wallet *biz.BanWallets) map[string]any {
 	return map[string]any{
 		"items": h.walletItems(wallet),
 		"total": wallet.FiatValue(true),
-	}, nil
+	}
 }
 
 func (h *apiHandlers) readConfig() ([]byte, error) {
@@ -280,6 +302,18 @@ func (h *apiHandlers) readStratJobs(acc string) (map[string]any, error) {
 		LastBarMS int64   `json:"lastBarMS"`
 	}
 	jobs := h.jobs(acc)
+	versions := h.strategyVersions()
+	if h.gatewayRead {
+		accountVersions := make(map[string]int)
+		for _, members := range jobs {
+			for name := range members {
+				if version, ok := versions[name]; ok {
+					accountVersions[name] = version
+				}
+			}
+		}
+		versions = accountVersions
+	}
 	items := make([]*JobItem, 0, len(jobs))
 	openOds, lock := h.openOrders(acc)
 	if lock == nil {
@@ -313,7 +347,7 @@ func (h *apiHandlers) readStratJobs(acc string) (map[string]any, error) {
 	}
 	return map[string]any{
 		"jobs":   items,
-		"strats": h.strategyVersions(),
+		"strats": versions,
 	}, nil
 }
 

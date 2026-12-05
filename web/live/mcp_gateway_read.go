@@ -1,0 +1,200 @@
+package live
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/mcp/gateway"
+	"github.com/gofiber/fiber/v2"
+	"github.com/shopspring/decimal"
+)
+
+// RegisterGatewayReadAPI mounts the dedicated gateway transport for one robot.
+func RegisterGatewayReadAPI(router fiber.Router, deps biz.RuntimeDeps, cfg config.GatewayReadConfig) error {
+	return registerGatewayReadAPI(router, &deps, cfg, nil)
+}
+
+func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, market *dashboardMarket) error {
+	if deps == nil || !gateway.ValidIdentity(deps.DefaultAccount) {
+		return errors.New("gateway reads require a bound runtime account")
+	}
+	secret, err := gateway.ReadSecret(cfg.TokenEnv, cfg.TokenFile)
+	if err != nil {
+		return err
+	}
+	if view := deps.ConfigView(); view != nil && view.APIServer != nil && secret == view.APIServer.JWTSecretKey {
+		return errors.New("gateway reads require a separate credential")
+	}
+	boundAccount := deps.DefaultAccount
+	subjects := make(map[string]bool)
+	for subject, accounts := range cfg.Grants {
+		if !gateway.ValidIdentity(subject) {
+			return errors.New("invalid gateway grant subject")
+		}
+		for _, account := range accounts {
+			if !gateway.ValidIdentity(account) {
+				return errors.New("invalid gateway grant account")
+			}
+		}
+		subjects[subject] = slices.Contains(accounts, boundAccount)
+	}
+	expected := sha256.Sum256([]byte(secret))
+	h := newAPIHandlers(deps)
+	h.gatewayRead = true
+	registry := h.liveMCPRegistry(market)
+	slots := make(chan struct{}, 4)
+
+	router.Post(gateway.NodeReadPath, func(c *fiber.Ctx) (err error) {
+		defer func() {
+			if recover() != nil {
+				err = gatewayReadError(c, fiber.StatusInternalServerError, "execution", "operation failed")
+			}
+		}()
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		headers := &c.Request().Header
+		if len(headers.PeekAll(fiber.HeaderOrigin)) != 0 {
+			return gatewayReadError(c, fiber.StatusForbidden, "authorization", "origin is not allowed")
+		}
+		auth := headers.PeekAll(fiber.HeaderAuthorization)
+		if len(auth) != 1 || !matchesGatewayCredential(auth[0], expected) {
+			return gatewayReadError(c, fiber.StatusUnauthorized, "authorization", "unauthorized")
+		}
+		subject := c.Get(gateway.SubjectHeader)
+		if len(headers.PeekAll(gateway.SubjectHeader)) != 1 || len(headers.PeekAll(gateway.AccountHeader)) != 1 ||
+			!subjects[subject] || c.Get(gateway.AccountHeader) != boundAccount {
+			return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
+		}
+		err = h.withStatusAccount(c, func(account string) error {
+			var request gateway.ReadRequest
+			body := c.BodyRaw()
+			if len(body) > 64<<10 {
+				return gatewayReadError(c, fiber.StatusRequestEntityTooLarge, "validation", "request is too large")
+			}
+			decoder := json.NewDecoder(bytes.NewReader(body))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF ||
+				len(request.Arguments) == 0 || request.Arguments[0] != '{' {
+				return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid request")
+			}
+			if !gateway.IsAccountRead(request.Name) {
+				return gatewayReadError(c, fiber.StatusForbidden, "authorization", "tool is unavailable")
+			}
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				return gatewayReadError(c, fiber.StatusTooManyRequests, "execution", "node is busy")
+			}
+			ctx := context.WithValue(c.UserContext(), liveMCPIdentityKey{}, liveMCPIdentity{account: account, actor: subject, user: subject})
+			result := registry.Call(ctx, mcp.Read, request.Name, request.Arguments)
+			if result.Error != nil {
+				if result.Error.Stage == "validation" {
+					return gatewayReadError(c, fiber.StatusOK, "validation", "invalid arguments")
+				}
+				return gatewayReadError(c, fiber.StatusOK, "execution", "operation failed")
+			}
+			data, err := json.Marshal(result)
+			if err != nil || bytes.Contains(data, []byte(secret)) {
+				return gatewayReadError(c, fiber.StatusOK, "execution", "operation failed")
+			}
+			c.Type("json")
+			return c.Send(data)
+		})
+		if err == nil {
+			return nil
+		}
+		var httpErr *fiber.Error
+		if errors.As(err, &httpErr) && httpErr.Code == fiber.StatusForbidden {
+			return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
+		}
+		return gatewayReadError(c, fiber.StatusInternalServerError, "execution", "operation failed")
+	})
+	return nil
+}
+
+func matchesGatewayCredential(header []byte, expected [sha256.Size]byte) bool {
+	scheme, credential, ok := bytes.Cut(header, []byte(" "))
+	supplied := sha256.Sum256(credential)
+	return ok && strings.EqualFold(string(scheme), "Bearer") && subtle.ConstantTimeCompare(expected[:], supplied[:]) == 1
+}
+
+func gatewayReadError(c *fiber.Ctx, status int, stage, reason string) error {
+	return c.Status(status).JSON(mcp.Result{Error: liveToolError(stage, "", reason)})
+}
+
+// gatewayExecutionMetrics values an existing ledger snapshot using local marks.
+// Missing collateral marks make the balance unavailable.
+func (h *apiHandlers) gatewayExecutionMetrics(snapshot *execution.AccountSnapshot) strat.AccountMetrics {
+	if snapshot == nil || snapshot.Checkpoint <= 0 && snapshot.AccountSettledCash.IsZero() &&
+		len(snapshot.ActualPositions) == 0 && len(snapshot.Lots) == 0 {
+		return strat.AccountMetrics{}
+	}
+	bridge := h.deps.SharedOrderBridge
+	if bridge == nil && h.deps.HubOrderBridge != nil {
+		bridge = &h.deps.HubOrderBridge.Bridge
+	}
+	marginRate := decimal.NewFromInt(1)
+	if bridge != nil && bridge.Risk.MarginRate.IsPositive() {
+		marginRate = bridge.Risk.MarginRate
+	} else if acc := h.deps.AccountConfigs()[h.deps.DefaultAccount]; acc != nil && acc.Leverage > 0 {
+		marginRate = marginRate.Div(decimal.NewFromFloat(acc.Leverage))
+	}
+	symbols := h.dashboardInstrumentSymbols()
+	marks := make(map[string]decimal.Decimal)
+	instruments := make(map[string]execution.Instrument)
+	steps := make(map[string]int64)
+	for _, position := range snapshot.ActualPositions {
+		if position.SignedSteps == 0 {
+			continue
+		}
+		inst := position.Instrument
+		instruments[inst.ID], steps[inst.ID] = inst, position.SignedSteps
+	}
+	for _, order := range snapshot.Orders {
+		intent := order.Intent
+		remaining := intent.Steps - order.FilledSteps
+		if remaining <= 0 || intent.Conditional != nil ||
+			order.State != execution.OrderAcknowledged && order.State != execution.OrderPartial {
+			continue
+		}
+		if intent.Side == execution.Sell {
+			remaining = -remaining
+		}
+		inst := intent.Instrument
+		instruments[inst.ID] = inst
+		steps[inst.ID] += remaining
+	}
+	for id, inst := range instruments {
+		mark := h.dashboardLocalMark(symbols, inst)
+		if !inst.ValidMark(mark) && bridge != nil {
+			mark = bridge.Risk.Marks[id]
+		}
+		if !inst.ValidMark(mark) {
+			return strat.AccountMetrics{}
+		}
+		marks[id] = mark
+	}
+	equity, err := snapshot.Equity(marks)
+	if err != nil {
+		return strat.AccountMetrics{}
+	}
+	collateral := decimal.Zero
+	for id, count := range steps {
+		collateral = collateral.Add(instruments[id].Collateral(count, marks[id], marginRate))
+	}
+	return strat.AccountMetrics{
+		Equity: equity.InexactFloat64(), Available: decimal.Max(decimal.Zero, equity.Sub(collateral)).InexactFloat64(), Valid: true,
+	}
+}

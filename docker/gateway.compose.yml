@@ -1,0 +1,19 @@
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: docker/gateway.Dockerfile
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8010:8010"
+    volumes:
+      - type: bind
+        source: ${BANBOT_GATEWAY_DIR:?Set BANBOT_GATEWAY_DIR to an absolute path outside the repository}
+        target: /run/gateway
+        read_only: true
+        bind:
+          create_host_path: false

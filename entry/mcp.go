@@ -95,6 +95,7 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	flags.BoolVar(&readOnly, "read-only", false, "only expose read-only research tools")
 	flags.StringVar(&args.StrategyDir, "project-dir", "", "strategy project directory")
 	command.AddCommand(newMCPConfigCommand(), newMCPInstallCommand(), newMCPDoctorCommand(), newMCPScaffoldCommand())
+	command.AddCommand(newMCPGatewayCommand())
 	return command
 }
 
