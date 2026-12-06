@@ -6,9 +6,10 @@
   import * as m from '$lib/paraglide/messages.js'
   import type { BotTicket } from '$lib/dash/types';
   import AddBot from '$lib/dash/AddBot.svelte';
+  import ConnectBot from '$lib/dash/ConnectBot.svelte';
   import { alerts } from '$lib/stores/alerts';
   import { modals } from '$lib/stores/modals';
-  import {ctx, save, loadAccounts, activeAcc} from '$lib/dash/store';
+  import {ctx, save, loadAccounts, activeAcc, removeTicket} from '$lib/dash/store';
   import {localizeHref, getLocale} from "$lib/paraglide/runtime";
   import { goto } from '$app/navigation';
   import Icon from '$lib/Icon.svelte';
@@ -17,6 +18,8 @@
   import type { BotAccount } from '$lib/dash/types';
 
   let showAdd = $state(false);
+  let reloginTicket = $state<BotTicket | null>(null);
+  let showRelogin = $state(false);
   // 独立模式下首次读取各账户状态期间显示骨架
   let loading = $state(true);
   let pendingAuthData: any = null;
@@ -36,20 +39,19 @@
     const num = Object.keys(info.accounts!).length
     alerts.success(`${m.add_bot_ok()}: ${info.name} (${num} accounts)`);
     showAdd = false;
+    showRelogin = false;
+    reloginTicket = null;
+  }
+
+  function relogin(ticket: BotTicket) {
+    reloginTicket = ticket;
+    showRelogin = true;
   }
 
   async function delTicket(ticket: BotTicket) {
     if (!await modals.confirm(m.confirm_logout_bot())) return;
     
-    save.update(s => {
-      s.tickets = s.tickets.filter(t => t.url !== ticket.url);
-      return s;
-    });
-    
-    ctx.update(c => {
-      c.accounts = [];
-      return c;
-    });
+    removeTicket(ticket);
     await loadAccounts(true);
   }
 
@@ -157,7 +159,6 @@
       const ticket: BotTicket = {
         url: location.origin,
         user_name: pendingAuthData.username,
-        password: '', // 不需要密码
         env: pendingAuthData.env,
         market: pendingAuthData.market,
         name: pendingAuthData.name,
@@ -377,6 +378,10 @@
                     {#if ticket.env}
                       <span class="badge badge-soft badge-sm {ticket.env === 'dry_run' ? '' : 'badge-error'}">{envLabel(ticket.env)}</span>
                     {/if}
+                    {#if ticket.needs_login}
+                      <span class="badge badge-soft badge-sm badge-warning">{m.lb_status_relogin()}</span>
+                      <button type="button" class="btn btn-xs btn-primary" onclick={() => relogin(ticket)}>{m.lb_relogin()}</button>
+                    {/if}
                     <span class="font-mono text-xs font-normal bb-muted wrap-anywhere">{ticket.url}</span>
                     <span class="text-xs font-normal bb-subtle wrap-anywhere">{m.username()}: {ticket.user_name || '-'}</span>
                   </div>
@@ -387,6 +392,11 @@
                   </button>
                 </th>
               </tr>
+              {#if ticket.needs_login}
+                <tr>
+                  <td colspan="6" class="text-[0.8125rem] bb-muted">{m.lb_relogin_row()}</td>
+                </tr>
+              {:else}
               {#each rows as row (row.account)}
                 <tr>
                   <td class="font-medium whitespace-nowrap">{row.account}</td>
@@ -428,6 +438,7 @@
               {:else}
                 <tr><td colspan="6" class="bb-muted">{m.dashm_no_accounts()}</td></tr>
               {/each}
+              {/if}
             </tbody>
           {/each}
         </table>
@@ -455,8 +466,14 @@
   </main>
 </div>
 
-<Modal title={m.add_bot()} bind:show={showAdd} buttons={[]}>
+<Modal title={m.lb_connect_title()} width={460} bind:show={showAdd} buttons={[]}>
   <AddBot newBot={loginOk} />
+</Modal>
+
+<Modal title={m.lb_relogin()} width={440} bind:show={showRelogin} buttons={[]}>
+  {#if reloginTicket}
+    <ConnectBot relogin initial={{ url: reloginTicket.url, user: reloginTicket.user_name }} newBot={loginOk} />
+  {/if}
 </Modal>
 {/if}
 

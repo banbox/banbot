@@ -21,10 +21,13 @@ export interface BotAccount{
 export interface BotTicket{
   url: string
   user_name: string
-  password: string
+  /** 仅旧版本保存过明文密码：读取时仍可用，写回时会被清除，新数据不再包含该字段 */
+  password?: string
   env: string
   market: string
   name?: string // bot name
   token?: string
   accounts?: Record<string, string>
+  /** token 失效或需要验证码，需用户重新登录；凭证（地址、用户名）保留 */
+  needs_login?: boolean
 }

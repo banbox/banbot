@@ -123,3 +123,19 @@ func TestStartExecutionRobotCronsRejectsMissingInputs(t *testing.T) {
 		t.Fatal("nil provider must be rejected")
 	}
 }
+
+func TestExecutionRobotCronsRegisterEquityCurveOnlyWithRecorder(t *testing.T) {
+	scheduler := &recordingScheduler{}
+	deps := executionCronDeps()
+	opts := ExecutionRobotCronOptions{equity: biz.NewEquityRecorder(*deps, deps.Clock.TimeMS)}
+	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, com.NewPairCopiedState(), deps.Clock.TimeMS, opts)
+	found := 0
+	for _, spec := range scheduler.specs {
+		if spec == "20 */5 * * * *" {
+			found++
+		}
+	}
+	if found != 1 || len(scheduler.specs) != 6 {
+		t.Fatalf("specs = %v", scheduler.specs)
+	}
+}

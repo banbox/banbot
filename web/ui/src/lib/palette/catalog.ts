@@ -12,7 +12,7 @@ const devPages: Page[] = [
   ['/data', m.data], ['/data/series', m.palette_series], ['/data/diagnostics', m.u4_diagnostics_nav],
   ['/kline', m.kline],
   ['/data/series?view=export', m.series_export_title],
-  ['/data/diagnostics/audit', m.u4_audit_title], ['/tasks', m.task_center],
+  ['/data/diagnostics/audit', m.u4_audit_title], ['/tasks', m.task_center], ['/bots', m.lb_nav_bots, m.nav_live_dashboard],
   ['/setting', m.setting], ['/agent', m.agent_settings_title]
 ];
 const dashPages: Page[] = [

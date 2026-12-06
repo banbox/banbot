@@ -388,6 +388,11 @@ func ApplyConfig(args *CmdArgs, c *Config) *errs.Error {
 	if err := validateTimeSeriesPolicies(c.RunPolicy); err != nil {
 		return err
 	}
+	if c.APIServer != nil && c.APIServer.Enable {
+		if err := c.APIServer.Validate(); err != nil {
+			return errs.New(core.ErrBadConfig, err)
+		}
+	}
 	location, timeErr := c.ResolveDisplayLocation(args.TimeZone)
 	if timeErr != nil {
 		return errs.New(core.ErrBadConfig, timeErr)
@@ -1042,6 +1047,7 @@ func (c *Config) Desensitize() *Config {
 	if c.APIServer != nil {
 		item := *c.APIServer
 		item.JWTSecretKey = ""
+		item.Turnstile.SecretKey = ""
 		item.MCP.GatewayRead = nil
 		item.CORSOrigins = slices.Clone(c.APIServer.CORSOrigins)
 		if c.APIServer.Users != nil {

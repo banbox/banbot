@@ -6,7 +6,10 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/banbox/banbot/biz"
@@ -34,6 +37,8 @@ func regApiPub(api fiber.Router) {
 
 func (h *apiHandlers) regApiPub(api fiber.Router) {
 	api.Post("/login", h.postLogin)
+	api.Get("/auth_options", h.getAuthOptions)
+	api.Get("/captcha_challenge", h.getCaptchaChallenge)
 	api.Get("/ping", getPing)
 	api.Post("/strat_call", h.postStratCall)
 }
@@ -75,21 +80,31 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "token required")
 	}
 	users := h.apiUsers()
-	clientIP := c.IP()
+	clientIP := h.clientIP(c)
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	guard, guardCfg := h.stratLimiter(), h.guardConfig()
+	if wait, global := guard.allow(guardCfg, clientIP, ""); wait > 0 {
+		return tooManyAttempts(c, "strat_call", clientIP, "", wait, global)
+	}
 	var user *config.UserConfig
 	for _, u := range users {
 		if u != nil && verifyAPIPassword(u, token) {
 			if len(u.AllowIPs) == 0 || utils.ArrContains(u.AllowIPs, clientIP) {
 				user = u
 			} else {
+				guard.fail(guardCfg, clientIP, "")
 				return fiber.NewError(fiber.StatusUnauthorized, "unauthorized from ip: "+clientIP)
 			}
 			break
 		}
 	}
 	if user == nil {
+		if lock := guard.fail(guardCfg, clientIP, ""); lock > 0 {
+			log.Warn("strat_call locked after repeated token failures", zap.String("ip", clientIP), zap.Int("lock_sec", lock))
+		}
 		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized token")
 	}
+	guard.success(clientIP, "")
 	roles := user.AccRoles
 	if cfg := h.configView(); cfg != nil && cfg.APIServer != nil && cfg.APIServer.EnforceLegacyWriteRoles {
 		roles = make(map[string]string)
@@ -218,32 +233,93 @@ func verifyAPIPassword(user *config.UserConfig, supplied string) bool {
 	return user.Password != "" && secureEqual(user.Password, supplied)
 }
 
+var (
+	dummyHashMu sync.Mutex
+	dummyHashes = map[int][]byte{}
+)
+
+// dummyBcrypt burns one bcrypt comparison (at the cost used by configured users) so that unknown
+// usernames cost the same as wrong passwords.
+func dummyBcrypt(users []*config.UserConfig, supplied string) {
+	cost := 0
+	for _, u := range users {
+		if u != nil && u.PasswordHash != "" {
+			if c, err := bcrypt.Cost([]byte(u.PasswordHash)); err == nil {
+				cost = c
+				break
+			}
+		}
+	}
+	if cost == 0 {
+		return
+	}
+	dummyHashMu.Lock()
+	hash, ok := dummyHashes[cost]
+	if !ok {
+		hash, _ = bcrypt.GenerateFromPassword([]byte("banbot-dummy-password"), cost)
+		dummyHashes[cost] = hash
+	}
+	dummyHashMu.Unlock()
+	if len(supplied) > 72 {
+		supplied = supplied[:72]
+	}
+	_ = bcrypt.CompareHashAndPassword(hash, []byte(supplied))
+}
+
+func tooManyAttempts(c *fiber.Ctx, scope, ip, user string, wait int, global bool) error {
+	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(wait))
+	kind := "locked"
+	if global {
+		kind = "global limit"
+	}
+	log.Warn(scope+" attempt rejected", zap.String("kind", kind), zap.String("ip", ip), zap.String("user", user), zap.Int("retry_after", wait))
+	return fiber.NewError(fiber.StatusTooManyRequests, fmt.Sprintf("too many attempts, retry after %d seconds", wait))
+}
+
 func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 	type LoginRequest struct {
-		Username string `json:"username" validate:"required"`
-		Password string `json:"password" validate:"required"`
+		Username       string `json:"username" validate:"required"`
+		Password       string `json:"password" validate:"required"`
+		TurnstileToken string `json:"turnstile_token"`
+		PowToken       string `json:"pow_token"`
 	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	var req = new(LoginRequest)
 	if err := base.VerifyArg(c, req, base.ArgBody); err != nil {
 		return err
 	}
 
-	clientIP := c.IP()
+	clientIP := h.clientIP(c)
+	cfg := h.configView()
+	if cfg == nil || cfg.APIServer == nil {
+		return errs.NewMsg(core.ErrBadConfig, "runtime api configuration is required")
+	}
+	guard, guardCfg := h.loginLimiter(), cfg.APIServer.LoginGuard
+	// Locks are checked before any credential or captcha work, so a locked client learns nothing.
+	if wait, global := guard.allow(guardCfg, clientIP, req.Username); wait > 0 {
+		return tooManyAttempts(c, "login", clientIP, req.Username, wait, global)
+	}
+	if err := h.checkCaptcha(c, cfg.APIServer, req.TurnstileToken, req.PowToken, clientIP); err != nil {
+		return err
+	}
 	users := h.apiUsers()
+	var matched bool
 	for _, u := range users {
-		if u == nil || !secureEqual(u.Username, req.Username) || !verifyAPIPassword(u, req.Password) {
+		if u == nil || !secureEqual(u.Username, req.Username) {
+			continue
+		}
+		matched = true
+		if !verifyAPIPassword(u, req.Password) {
 			continue
 		}
 		if len(u.AllowIPs) > 0 && !utils.ArrContains(u.AllowIPs, clientIP) {
+			guard.fail(guardCfg, clientIP, req.Username)
+			log.Warn("login rejected: ip not allowed", zap.String("ip", clientIP), zap.String("user", req.Username))
 			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized from ip: "+clientIP)
 		}
 		expHours := u.ExpireHours
 		if expHours == 0 {
 			expHours = 168
-		}
-		cfg := h.configView()
-		if cfg == nil || cfg.APIServer == nil {
-			return errs.NewMsg(core.ErrBadConfig, "runtime api configuration is required")
 		}
 		token, err := CreateAuthToken(u.Username, cfg.APIServer.JWTSecretKey, expHours)
 		if err != nil {
@@ -260,6 +336,8 @@ func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 				accRoles[acc] = role
 			}
 		}
+		guard.success(clientIP, req.Username)
+		log.Info("login ok", zap.String("ip", clientIP), zap.String("user", u.Username))
 		return c.JSON(fiber.Map{
 			"name":     cfg.Name,
 			"token":    token,
@@ -268,6 +346,11 @@ func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 			"accounts": accRoles,
 		})
 	}
+	if !matched {
+		dummyBcrypt(users, req.Password)
+	}
+	lock := guard.fail(guardCfg, clientIP, req.Username)
+	log.Warn("login failed", zap.String("ip", clientIP), zap.String("user", req.Username), zap.Int("lock_sec", lock))
 	return fiber.NewError(fiber.StatusUnauthorized, "invalid username or password")
 }
 
@@ -359,6 +442,9 @@ func AuthMiddleware(secret string) fiber.Handler {
 func (h *apiHandlers) authMiddleware(secret string) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		tokenStr := c.Get("X-Authorization")
+		if secret == "" {
+			return fiber.NewError(fiber.StatusUnauthorized, "invalid token3")
+		}
 		if tokenStr == "" {
 			return fiber.NewError(fiber.StatusUnauthorized, "missing token")
 		}
@@ -372,7 +458,7 @@ func (h *apiHandlers) authMiddleware(secret string) fiber.Handler {
 				return nil, fiber.NewError(fiber.StatusUnauthorized, "invalid token2")
 			}
 			return []byte(secret), nil
-		})
+		}, jwt.WithValidMethods([]string{"HS256", "HS384", "HS512"}))
 
 		if err != nil || !token.Valid {
 			if err != nil {
@@ -389,7 +475,7 @@ func (h *apiHandlers) authMiddleware(secret string) fiber.Handler {
 			if expires, _ := claims.GetExpirationTime(); expires != nil {
 				c.Locals(tokenExpiryKey{}, expires.Time)
 			}
-			clientIP := c.IP()
+			clientIP := h.clientIP(c)
 			users := h.apiUsers()
 			matched := false
 			for _, u := range users {

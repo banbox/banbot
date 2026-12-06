@@ -88,6 +88,24 @@ Stopping one robot does not automatically close positions. Hub continues existin
 
 An embedded production time-series robot (custom `execution.live_provider`) runs its own account without a separate Hub process and always uses the in-process Hub order manager (`execution.ts_facade` was removed and is rejected); so does the time-series part of a mixed factor + time-series robot (`SharedOrderMgr` is backtest-only). Accounts upgraded from the legacy facade (mixed accounts included) have their legacy checkpoints imported automatically, once, on first start; legacy data is left untouched and rolling back to the old facade is no longer available. See [Execution](./execution.md).
 
+### Export a deployment package from the development WebUI
+
+The development WebUI can export a ready-to-run live package, so you do not have to compile and write the configuration by hand. Choose the target system (Linux or Windows) and architecture (amd64 or arm64). Optionally enter the server domain or IP, the dashboard port, the user name, the login captcha (built-in proof of work by default, no registration needed; Cloudflare Turnstile keys optional, or none), and whether the exchange credentials go into the package (off by default). The export runs in the background: it cross-compiles the current strategy project and packs the zip. Progress appears in the task center; download the zip when it finishes.
+
+The access key (starts with `bbk_`), an address hint and a connection code are shown **only once** at export time. The package and the development server keep only the bcrypt hash, so the key cannot be recovered; export again if it is lost. Only one build runs at a time, a build times out after 10 minutes and can be cancelled. Packages live in `deploy-packages/` under the data directory and are removed after 24 hours.
+
+The zip has a single top-level `banbot-live/` directory with:
+
+- the binary for the target platform (including all current strategies) and the `data/` directory;
+- `config.yml`: a prod live configuration generated from the workspace. `api_server` listens on `0.0.0.0` with a random JWT secret, one user (default `bot`, role `trade` on every tradable account) and `CORS_origins`. Exchange credentials, the database URL and notification tokens are `${BANBOT_...}` environment placeholders, and development-only settings are removed;
+- `config.local.yml`: only present when credentials are included or a Turnstile secret is given, mode 0600. The README starts with a prominent warning when credentials are included;
+- Linux: `start.sh` (foreground), `banbot.service` and `install-service.sh` (systemd, `--uninstall` to remove); Windows: `start.bat` and `install-service.ps1` (boot-time scheduled task, `-Uninstall` to remove);
+- Chinese and English `README` files, `MANIFEST.json` and `SHA256SUMS`.
+
+On the server, unpack, fill in the credential variables as the README describes (`banbot.env`, `env.bat` or `config.local.yml`), make sure the database is reachable and the port is open, then run the start script. You still provide the database, Hub and market feed yourself; the exported configuration keeps the development workspace settings.
+
+Open `http://SERVER:PORT/dash` in a browser and sign in with the user name and access key, or fill the Connect form in the development WebUI with the address, user name and key, or paste the connection code. Add the development WebUI origin (for example `http://127.0.0.1:8000`) to `api_server.CORS_origins` yourself. The dashboard speaks plain HTTP by default; put it behind Cloudflare or a reverse proxy with HTTPS. The package enables the built-in proof-of-work login captcha (`api_server.pow_captcha`), which only raises the cost of password guessing and does not prove the visitor is human; keep the lockout and a strong access key. Turnstile is an optional alternative. To upgrade, export again and replace only the binary, keeping `data/` and `config.local.yml`. To rotate the access key, export again, or set `pwd_hash` to `"${BANBOT_DASH_PWD_HASH}"` and provide a new bcrypt hash in that environment variable.
+
 ### Developer deployment wizard
 
 Start the strategy-enabled developer web server on `127.0.0.1` with `--password`. Sign in as `banbot` and open Trade. Select a compiled time-series strategy, a completed backtest, or a successful optimization trial. Choose a dedicated paper account and a free dashboard port. The running strategy binary executes the selected configuration and parameters.

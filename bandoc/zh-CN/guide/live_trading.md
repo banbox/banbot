@@ -88,6 +88,24 @@ nohup /ban/bot trade --datadir /ban/data --config /ban/live.yml > /ban/data/trad
 
 内嵌生产时序机器人（自定义 `execution.live_provider`）无需单独的 Hub 进程，恒使用进程内 Hub 订单管理器（`execution.ts_facade` 已移除，配置它会报错）；同账户混合因子+时序机器人的时序部分也使用它（`SharedOrderMgr` 仅用于回测）。从旧门面升级的账户（含混合账户）在首次启动时自动一次性导入旧检查点，旧数据保持不动，不能再回滚到旧门面。详见[执行](./execution.md)。
 
+### 用开发端导出部署包
+
+开发端 WebUI 可以一键导出可直接部署的实盘包，无需手工编译和编写配置。选择目标系统（Linux 或 Windows）与架构（amd64 或 arm64），可选填服务器域名或 IP、Dashboard 端口、用户名、登录验证码（默认内置工作量证明，无需注册任何服务；可选 Cloudflare Turnstile 密钥，或不启用），以及是否把交易所密钥写入包内（默认不写）。导出任务在后台交叉编译当前策略工程并打包，进度可在任务中心查看，完成后下载 zip。
+
+导出时界面**只显示一次**访问密钥（`bbk_` 开头）、访问地址提示和连接码；包内与开发端只保存它的 bcrypt 哈希，无法找回，丢失需重新导出。同一时刻只允许一个构建，超过 10 分钟会超时，可手动取消。包保存在数据目录的 `deploy-packages/`，24 小时后自动清理。
+
+zip 顶层为 `banbot-live/`，包含：
+
+- 目标平台的二进制（含当前全部策略）和 `data/` 数据目录；
+- `config.yml`：由当前工作区配置生成的 `env: prod` 实盘配置，`api_server` 监听 `0.0.0.0`，带随机 JWT 密钥、一个用户（默认 `bot`，对所有可交易账户拥有 `trade` 角色）和 `CORS_origins`；交易所密钥、数据库连接串、通知令牌均为 `${BANBOT_...}` 环境变量占位，开发端专属项已移除；
+- `config.local.yml`：仅在勾选写入密钥或提供 Turnstile 密钥时出现，权限 0600；勾选写入密钥时 README 顶部有醒目警告；
+- Linux：`start.sh`（前台运行）、`banbot.service` 与 `install-service.sh`（安装 systemd 服务，可 `--uninstall`）；Windows：`start.bat` 与 `install-service.ps1`（注册开机启动的计划任务，可 `-Uninstall`）；
+- 中英文 `README`、`MANIFEST.json` 和 `SHA256SUMS`。
+
+在服务器上解压后，按 README 填写密钥环境变量（`banbot.env` 或 `env.bat`，或 `config.local.yml`），确保数据库可达并放行端口，运行启动脚本即可。数据库、Hub 与行情服务需要自行准备，导出的配置沿用开发端的设置。
+
+启动后可在浏览器直接打开 `http://服务器地址:端口/dash`，用用户名和访问密钥登录；也可在开发端 WebUI 的「接入」表单填入地址、用户名和访问密钥，或粘贴连接码。开发端 WebUI 的来源（如 `http://127.0.0.1:8000`）需自行加入 `api_server.CORS_origins`。默认是明文 HTTP，建议放到 Cloudflare 或反向代理的 HTTPS 之后。导出包默认启用内置工作量证明登录验证码（`api_server.pow_captcha`），它只抬高猜密码的算力成本，不能证明访问者是真人，需与登录锁定和强访问密钥一起使用；Turnstile 为可选替代方案。升级时重新导出并只替换二进制，保留 `data/` 与 `config.local.yml`；更换访问密钥可重新导出，或把 `pwd_hash` 改为 `"${BANBOT_DASH_PWD_HASH}"` 并在环境变量中提供新的 bcrypt 哈希。
+
 ### 开发端部署向导
 
 用包含策略的二进制启动开发 Web，绑定 `127.0.0.1` 并设置 `--password`。以用户 `banbot` 登录，打开开发端的交易页。选择已编译的时序策略、完成的回测或成功的优化试验，再选择专用模拟账户和空闲的仪表盘端口。研究结果的配置和参数由当前运行的二进制执行。

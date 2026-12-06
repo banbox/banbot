@@ -92,6 +92,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regAgentAPI(api)
 	s.regTaskCenterAPI(api)
 	s.regDeployAPI(api)
+	s.regPackageAPI(api)
 	api.Get("/download_task", s.getDownloadTask)
 	api.Get("/data_source_capabilities", sameOriginDataDiagnostic(s.getDataSourceCapabilities))
 	api.Get("/data_series_diagnostics", sameOriginDataDiagnostic(s.getDataSeriesDiagnostics))

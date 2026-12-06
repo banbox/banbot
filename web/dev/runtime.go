@@ -38,6 +38,7 @@ type DevServer struct {
 	backtestPreflight func(*config.RunSpec) error
 	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
 	deployment        deploymentService
+	packages          packageService
 
 	ctx             context.Context
 	cancel          context.CancelFunc

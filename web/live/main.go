@@ -162,6 +162,10 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	if strings.TrimSpace(cfg.JWTSecretKey) == "" {
 		return nil, errs.NewMsg(core.ErrBadConfig, "api_server.jwt_secret_key is required when api_server.enable is true")
 	}
+	if err := cfg.Validate(); err != nil {
+		return nil, errs.New(core.ErrBadConfig, err)
+	}
+	cfg.LogSecurityWarnings()
 	app := fiber.New(fiber.Config{
 		AppName:      "banbot",
 		ErrorHandler: base.ErrHandler,
@@ -182,8 +186,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	handlers.lifecycle, _ = lifecycle.(dashboardLifecycle)
 	for _, user := range handlers.apiUsers() {
 		if user != nil && user.Password != "" && user.PasswordHash == "" {
-			log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash")
-			break
+			log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash", zap.String("user", user.Username))
 		}
 	}
 	auth := handlers.authMiddleware(cfg.JWTSecretKey)

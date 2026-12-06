@@ -224,16 +224,53 @@ type DatabaseConfig struct {
 }
 
 type APIServerConfig struct {
-	Enable                       bool          `yaml:"enable" mapstructure:"enable"`                           // Whether to enable 是否启用
-	BindIPAddr                   string        `yaml:"bind_ip" mapstructure:"bind_ip"`                         // Binding address, 0.0.0.0 means exposed to the public network 绑定地址，0.0.0.0表示暴露到公网
-	Port                         int           `yaml:"port" mapstructure:"port"`                               // LOCAL LISTENING PORT 本地监听端口
-	Verbosity                    string        `yaml:"verbosity" mapstructure:"verbosity"`                     // Detail level 详细程度
-	JWTSecretKey                 string        `yaml:"jwt_secret_key,omitempty" mapstructure:"jwt_secret_key"` // Key used for password encryption 用于密码加密的密钥
-	CORSOrigins                  []string      `yaml:"CORS_origins,flow" mapstructure:"CORS_origins"`          // When accessing banweb, you need to add the address of banweb here to allow access. banweb访问时，要这里添加banweb的地址放行
-	Users                        []*UserConfig `yaml:"users" mapstructure:"users"`                             // Login user 登录用户
-	MCP                          LiveMCPConfig `yaml:"mcp,omitempty" mapstructure:"mcp"`
-	EnforceLegacyWriteRoles      bool          `yaml:"enforce_legacy_write_roles,omitempty" mapstructure:"enforce_legacy_write_roles"`
-	AllowUnauthenticatedChartAPI bool          `yaml:"allow_unauthenticated_chart_api,omitempty" mapstructure:"allow_unauthenticated_chart_api"`
+	Enable                       bool            `yaml:"enable" mapstructure:"enable"`                           // Whether to enable 是否启用
+	BindIPAddr                   string          `yaml:"bind_ip" mapstructure:"bind_ip"`                         // Binding address, 0.0.0.0 means exposed to the public network 绑定地址，0.0.0.0表示暴露到公网
+	Port                         int             `yaml:"port" mapstructure:"port"`                               // LOCAL LISTENING PORT 本地监听端口
+	Verbosity                    string          `yaml:"verbosity" mapstructure:"verbosity"`                     // Detail level 详细程度
+	JWTSecretKey                 string          `yaml:"jwt_secret_key,omitempty" mapstructure:"jwt_secret_key"` // Key used for password encryption 用于密码加密的密钥
+	CORSOrigins                  []string        `yaml:"CORS_origins,flow" mapstructure:"CORS_origins"`          // When accessing banweb, you need to add the address of banweb here to allow access. banweb访问时，要这里添加banweb的地址放行
+	Users                        []*UserConfig   `yaml:"users" mapstructure:"users"`                             // Login user 登录用户
+	MCP                          LiveMCPConfig   `yaml:"mcp,omitempty" mapstructure:"mcp"`
+	EnforceLegacyWriteRoles      bool            `yaml:"enforce_legacy_write_roles,omitempty" mapstructure:"enforce_legacy_write_roles"`
+	AllowUnauthenticatedChartAPI bool            `yaml:"allow_unauthenticated_chart_api,omitempty" mapstructure:"allow_unauthenticated_chart_api"`
+	Turnstile                    TurnstileConfig `yaml:"turnstile,omitempty" mapstructure:"turnstile"`
+	// PowCaptcha is the built-in proof-of-work login captcha (no registration, no third-party service); mutually exclusive with Turnstile.
+	// 内置工作量证明登录验证码（无需注册、无第三方依赖），与 Turnstile 互斥。
+	PowCaptcha PowCaptchaConfig `yaml:"pow_captcha,omitempty" mapstructure:"pow_captcha"`
+	// TrustedProxyHeader names the request header that carries the real client IP when a trusted reverse proxy
+	// (Cloudflare: CF-Connecting-IP, nginx: X-Forwarded-For) sits in front. Empty trusts no header.
+	// 可信反向代理传递真实客户端IP的请求头；为空表示不信任任何头。仅在确有可信代理时配置，否则客户端可伪造IP绕过限流。
+	TrustedProxyHeader string `yaml:"trusted_proxy_header,omitempty" mapstructure:"trusted_proxy_header"`
+	// LoginGuard tunes login brute-force protection; zero values use safe defaults.
+	// 登录防暴力破解参数，零值使用安全默认值。
+	LoginGuard LoginGuardConfig `yaml:"login_guard,omitempty" mapstructure:"login_guard"`
+}
+
+// LoginGuardConfig tunes the in-process login rate limiter and exponential lockout.
+type LoginGuardConfig struct {
+	MaxFailures    int `yaml:"max_failures,omitempty" mapstructure:"max_failures"`           // failures within the window before lockout, default 5
+	WindowSeconds  int `yaml:"window_seconds,omitempty" mapstructure:"window_seconds"`       // failure counting window, default 900
+	LockSeconds    int `yaml:"lock_seconds,omitempty" mapstructure:"lock_seconds"`           // first lock duration, doubles each time, default 30
+	MaxLockSeconds int `yaml:"max_lock_seconds,omitempty" mapstructure:"max_lock_seconds"`   // lock duration cap, default 3600
+	GlobalPerMin   int `yaml:"global_per_minute,omitempty" mapstructure:"global_per_minute"` // site-wide login attempts per minute, default 120
+}
+
+// PowCaptchaConfig tunes the built-in proof-of-work login captcha; zero values use defaults.
+type PowCaptchaConfig struct {
+	Enable             bool `yaml:"enable" mapstructure:"enable"`
+	MaxNumber          int  `yaml:"max_number,omitempty" mapstructure:"max_number"`                     // base difficulty: client tries 0..max_number, default 300000, range [1000, 5000000]
+	TTLSeconds         int  `yaml:"ttl_seconds,omitempty" mapstructure:"ttl_seconds"`                   // challenge validity, default 120, range [30, 600]
+	ChallengePerMinute int  `yaml:"challenge_per_minute,omitempty" mapstructure:"challenge_per_minute"` // challenges issued per client IP per minute, default 30
+}
+
+// TurnstileConfig enables Cloudflare Turnstile (free CAPTCHA) on the login endpoint.
+// 在登录接口启用 Cloudflare Turnstile（免费验证码）。
+type TurnstileConfig struct {
+	Enable    bool   `yaml:"enable" mapstructure:"enable"`
+	SiteKey   string `yaml:"site_key,omitempty" mapstructure:"site_key"`     // public key rendered in the login page 登录页使用的公开站点密钥
+	SecretKey string `yaml:"secret_key,omitempty" mapstructure:"secret_key"` // server-side secret used to verify tokens 服务端校验用的密钥
+	SecretEnv string `yaml:"secret_env,omitempty" mapstructure:"secret_env"` // environment variable holding the secret, preferred over secret_key 存放密钥的环境变量名，优先于 secret_key
 }
 
 type LiveMCPConfig struct {

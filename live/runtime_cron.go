@@ -270,3 +270,19 @@ func sendRuntimeMessage(deps *biz.RuntimeDeps, message map[string]interface{}) {
 		deps.Notifications.SendMsg(message)
 	}
 }
+
+// cronEquityCurve records the live equity curve every biz.EquityIntervalMS
+// (5 minutes, at second 20 to stay clear of the minute-edge jobs). The recorder
+// serializes its own runs, and a failure only logs.
+func cronEquityCurve(scheduler com.Scheduler, rec *biz.EquityRecorder, deps *biz.RuntimeDeps) {
+	if scheduler == nil || rec == nil {
+		return
+	}
+	var gate runtimeRunGate
+	_, err := scheduler.AddFunc("20 */5 * * * *", func() {
+		gate.run(func() { rec.RecordAll(true) })
+	})
+	if err != nil {
+		deps.Logger().Error("add runtime equity curve cron fail", zap.Error(err))
+	}
+}

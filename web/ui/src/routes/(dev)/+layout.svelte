@@ -58,7 +58,7 @@
     { label: m.nav_run(), items: [
       { href: localizeHref('/trade'), label: m.deploy_title(), icon: 'play' },
       { href: localizeHref('/tasks'), label: m.task_center(), icon: 'number-list' },
-      { href: localizeHref('/dash'), label: m.nav_live_dashboard(), icon: 'cpu' },
+      { href: localizeHref('/bots'), label: m.lb_nav_bots(), icon: 'cpu' },
     ] },
     { label: m.nav_system(), items: [
       { href: localizeHref('/setting'), label: m.setting(), icon: 'setting' },

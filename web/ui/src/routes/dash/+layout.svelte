@@ -136,7 +136,7 @@
   });
 </script>
 
-<Modal title={m.add_bot()} bind:show={showAddBot} buttons={[]}>
+<Modal title={m.lb_connect_title()} width={460} bind:show={showAddBot} buttons={[]}>
   <AddBot newBot={loginOk}/>
 </Modal>
 

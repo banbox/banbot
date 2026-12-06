@@ -25,6 +25,8 @@ type ExecutionRobotCronOptions struct {
 	// permanent timeout and, through close_on_stuck, close every open order.
 	// Nil disables the delay monitor.
 	Received *com.PairCopiedState
+	// equity is the live equity-curve recorder; set by StartExecutionRobotCrons.
+	equity *biz.EquityRecorder
 }
 
 // StartExecutionRobotCrons registers the maintenance jobs that are meaningful
@@ -33,7 +35,8 @@ type ExecutionRobotCronOptions struct {
 //
 // Only jobs that need nothing beyond public market data and the runtime's own
 // strategy state are registered: hourly kline repair, market reload, kline
-// delay monitor, receive summary and strategy output dump. Pair rotation,
+// delay monitor, receive summary, strategy output dump and the live equity
+// curve recorder (when the runtime has an order state). Pair rotation,
 // fatal-loss check, trigger-order verification, balance/position polling,
 // wallet snapshots and the live-vs-backtest comparison depend on the legacy
 // wallet/order manager or on private exchange endpoints and are never
@@ -57,7 +60,16 @@ func StartExecutionRobotCrons(trader *CryptoTrader, dp *data.LiveProvider, opts 
 	if trader.dataDeps != nil {
 		catalog = trader.dataDeps.Catalog
 	}
+	if deps.Orders != nil {
+		opts.equity = biz.NewEquityRecorder(*deps, trader.currentTimeMS)
+	}
 	runExecutionRobotCrons(scheduler, deps, dp, catalog, opts.Received, trader.currentTimeMS, opts)
+	if rec := opts.equity; rec != nil {
+		// Record once right away, and once more while shutting down. The final
+		// record skips wallet sync so it cannot delay the stop.
+		go rec.RecordAll(true)
+		trader.registerShutdownStop(func() { rec.RecordAll(false) })
+	}
 	return nil
 }
 
@@ -77,6 +89,7 @@ func registerExecutionRobotCrons(scheduler com.Scheduler, deps *biz.RuntimeDeps,
 	cronLoadMarketsWithRuntime(scheduler, deps.Exchange, deps.Symbols, deps.Config, deps.Core)
 	cronKlineDelaysWithRuntime(scheduler, dp, copied, clock, *deps)
 	cronKlineSummaryWithRuntime(scheduler, deps.Core)
+	cronEquityCurve(scheduler, opts.equity, deps)
 	if cfg := runtimeConfig(deps); cfg != nil {
 		dataDir := ""
 		if deps.Config != nil {

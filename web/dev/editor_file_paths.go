@@ -84,10 +84,15 @@ func (s *DevServer) checkNewStrategyPaths(folder string) error {
 }
 
 func deployPathConflict(path, dataDir string, protectParent bool) bool {
+	return privateDataPathConflict(path, dataDir, "deploy", protectParent) ||
+		privateDataPathConflict(path, dataDir, packageDirName, protectParent)
+}
+
+func privateDataPathConflict(path, dataDir, name string, protectParent bool) bool {
 	if dataDir == "" {
 		return false
 	}
-	dir := filepath.Join(dataDir, "deploy")
+	dir := filepath.Join(dataDir, name)
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return true
@@ -99,7 +104,7 @@ func deployPathConflict(path, dataDir string, protectParent bool) bool {
 	// Resolve the data directory even before the deployment directory exists.
 	paths := []string{dir}
 	if base, err := filepath.EvalSymlinks(filepath.Dir(dir)); err == nil {
-		paths = append(paths, filepath.Join(base, "deploy"))
+		paths = append(paths, filepath.Join(base, name))
 	}
 	resolved, resolveErr := filepath.EvalSymlinks(path)
 	for _, private := range paths {

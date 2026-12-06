@@ -270,7 +270,24 @@ api_server:  # 供外部通过api控制机器人
   enable: true
   bind_ip: 0.0.0.0
   port: 8081
-  jwt_secret_key: bnlkrehnt40uyvjgnb234ro97gvb24
+  jwt_secret_key: bnlkrehnt40uyvjgnb234ro97gvb24  # 至少 32 位随机串，可用 openssl rand -base64 48 生成
+  trusted_proxy_header: ""  # 部署在 Cloudflare/反向代理后时填 CF-Connecting-IP 或 X-Forwarded-For，默认空=不信任任何头。仅在确有可信代理时配置，否则客户端可伪造 IP 绕过限流
+  login_guard:  # 登录防暴力破解（按 IP 与用户名统计，指数退避锁定），均可省略
+    max_failures: 5  # 窗口内失败次数达到后锁定
+    window_seconds: 900  # 统计窗口
+    lock_seconds: 30  # 首次锁定时长，之后每次翻倍
+    max_lock_seconds: 3600  # 锁定时长上限
+    global_per_minute: 120  # 全站每分钟登录尝试上限
+  pow_captcha:  # 内置工作量证明验证码：无需注册、无第三方依赖；与 turnstile 互斥，默认关闭
+    enable: false
+    max_number: 300000  # 基础难度，浏览器平均尝试 max_number/2 次哈希；范围 1000~5000000，持续失败的 IP 会被自动加倍（最多 8 倍）
+    ttl_seconds: 120  # 题目有效期，范围 30~600
+    challenge_per_minute: 30  # 每个 IP 每分钟可领取的题目数
+  turnstile:  # Cloudflare Turnstile 验证码，默认关闭
+    enable: false
+    site_key: ""  # 公开站点密钥；测试用 1x00000000000000000000AA（永远通过）、2x00000000000000000000AB（永远失败）
+    secret_env: BANBOT_TURNSTILE_SECRET  # 优先从该环境变量读取服务端密钥
+    secret_key: ""  # 或直接填写；测试用 1x0000000000000000000000000000000AA
   verbosity: ""  # 详细程度
   CORS_origins: []  # 通过 banweb 访问时，需在此加入其来源地址
   users:

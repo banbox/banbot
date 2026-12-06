@@ -57,7 +57,7 @@ func TestWP12LoginPasswordAndHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := string(rawHash)
-	cfg := &config.APIServerConfig{JWTSecretKey: wp12Secret, Users: []*config.UserConfig{
+	cfg := &config.APIServerConfig{JWTSecretKey: wp12Secret, LoginGuard: config.LoginGuardConfig{MaxFailures: 1000}, Users: []*config.UserConfig{
 		nil,
 		{Username: "legacy", Password: "old", AccRoles: map[string]string{"acc": "legacy"}},
 		{Username: "hashed", Password: "stale", PasswordHash: hash, AccRoles: map[string]string{"acc": "admin"}},

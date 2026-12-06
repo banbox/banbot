@@ -12,7 +12,12 @@
   import { fmtTime, getUTCStamp } from '$lib/dateutil';
   import { fmtAmount } from '$lib/common';
   import Icon from '$lib/Icon.svelte';
-  import { EmptyState, Kpi, PageHeader, Panel } from '$lib/ui';
+  import { EmptyState, Kpi, PageHeader, Panel, PnlCurve } from '$lib/ui';
+  import {
+    buildEquityCurve, curvePrefsKey, parseCurvePrefs, pnlRangeStart, refreshWait, resolveKind,
+    type Availability, type EquityKind, type PnlRange,
+  } from '$lib/dash/pnl-curve';
+  import type { EquityPoint } from '$lib/ui/PnlCurve.svelte';
   import { approvalList } from '$lib/dash/approvals';
 
   interface BalanceItem{
@@ -137,8 +142,9 @@
   onMount(() => {
     const unsubscribe = acc.subscribe(account => {
       if (receiptSession.select(account)) timingReceipt = walletReceipt = undefined;
+      selectCurveAccount(account.id);
     });
-    return () => { receiptSession.select(); unsubscribe(); };
+    return () => { receiptSession.select(); unsubscribe(); clearTimeout(curveTimer); curveRequest++; };
   });
 
   let execution = $state<ExecutionStatus | null>(null);
@@ -173,6 +179,116 @@
     return (value > 0 ? '+' : '') + fmtAmount(value, digits, digits);
   }
 
+  // 权益曲线：数据来自 /equity_curve；数据源与区间按机器人账户保存在 localStorage
+  type CurveState = 'loading' | 'ready' | 'failed' | 'unsupported';
+  const CURVE_GAP_MS = 30_000;
+  let curveKind = $state<EquityKind>('bot');
+  let curveRange = $state<PnlRange>('30');
+  let curveAvail = $state<Availability>({});
+  let curvePoints = $state<EquityPoint[]>([]);
+  let curveCurrency = $state('');
+  let curveState = $state<CurveState>('loading');
+  let curveAccount = '';
+  let curveRequest = 0;
+  let curveLoadedAt: Partial<Record<EquityKind, number>> = {};
+  let curveTimer: ReturnType<typeof setTimeout> | undefined;
+  const curveRanges: { key: PnlRange; label: () => string }[] = [
+    { key: '7', label: m.rv_pnl_range_7 },
+    { key: '30', label: m.rv_pnl_range_30 },
+    { key: '90', label: m.rv_pnl_range_90 },
+    { key: 'all', label: m.all },
+  ];
+  const curveKinds: { key: EquityKind; label: () => string }[] = [
+    { key: 'bot', label: m.eq_kind_bot },
+    { key: 'exchange', label: m.eq_kind_exchange },
+  ];
+  const curveBlocked = (kind: EquityKind) => curveAvail[kind] === false;
+  const curveBlockedReason = (kind: EquityKind) =>
+    kind === 'exchange' && $acc.env === 'dry_run' ? m.eq_no_exchange() : m.eq_no_records();
+
+  function saveCurvePrefs() {
+    try { localStorage.setItem(curvePrefsKey(curveAccount), JSON.stringify({ kind: curveKind, range: curveRange })); } catch { /* 存储不可用时只在本次会话生效 */ }
+  }
+
+  // 切换账户：读取该账户保存的选择，并丢弃上一个账户的曲线与定时器
+  function selectCurveAccount(id: string) {
+    if (id === curveAccount) return;
+    curveAccount = id;
+    clearTimeout(curveTimer);
+    curveTimer = undefined;
+    curveRequest++;
+    let raw: string | null = null;
+    try { raw = localStorage.getItem(curvePrefsKey(id)); } catch { /* 读取失败使用默认值 */ }
+    const prefs = parseCurvePrefs(raw);
+    curveKind = prefs.kind;
+    curveRange = prefs.range;
+    curveAvail = {};
+    curvePoints = [];
+    curveState = 'loading';
+    curveLoadedAt = {};
+  }
+
+  async function loadCurve(isCurrent: () => boolean = () => true, allowFallback = true) {
+    const request = ++curveRequest;
+    const account = curveAccount;
+    const kind = curveKind;
+    const response = await getAccApi('/equity_curve', {
+      kind,
+      start: pnlRangeStart(curveRange, Date.now()),
+      stop: 0,
+      max_points: 600,
+    });
+    if (request !== curveRequest || account !== curveAccount || !isCurrent()) return;
+    if (response.code === 404 || response.code === 405) {
+      curvePoints = [];
+      curveState = 'unsupported';
+      return;
+    }
+    if (response.code !== 200) {
+      curveState = 'failed';
+      return;
+    }
+    const curve = buildEquityCurve(response);
+    curveAvail = curve.available;
+    const resolved = resolveKind(kind, curve.available);
+    if (resolved !== kind && allowFallback) {
+      curveKind = resolved;
+      curvePoints = [];
+      curveState = 'loading';
+      await loadCurve(isCurrent, false);
+      return;
+    }
+    curveLoadedAt[kind] = Date.now();
+    curvePoints = curve.points;
+    curveCurrency = curve.currency;
+    curveState = 'ready';
+  }
+
+  // 订单与余额事件触发的刷新：同一数据源 30 秒内只请求一次，期间的事件合并为到期后的一次请求
+  function refreshCurve(isCurrent: () => boolean): Promise<void> | undefined {
+    if (curveState === 'unsupported') return;
+    const wait = refreshWait(curveLoadedAt[curveKind] ?? 0, Date.now(), CURVE_GAP_MS);
+    if (wait === 0) {
+      clearTimeout(curveTimer);
+      curveTimer = undefined;
+      return loadCurve(isCurrent);
+    }
+    curveTimer ??= setTimeout(() => {
+      curveTimer = undefined;
+      if (isCurrent()) void loadCurve(isCurrent);
+    }, wait);
+  }
+
+  function pickCurve(patch: { kind?: EquityKind; range?: PnlRange }) {
+    if ((patch.kind ?? curveKind) === curveKind && (patch.range ?? curveRange) === curveRange) return;
+    curveKind = patch.kind ?? curveKind;
+    curveRange = patch.range ?? curveRange;
+    saveCurvePrefs();
+    curvePoints = [];
+    curveState = 'loading';
+    void loadCurve();
+  }
+
   onMount(() => watchDashboard(['execution', 'orders', 'balance'], async (changed, isCurrent) => {
     if (!isCurrent()) return;
     const requests: Promise<void>[] = [];
@@ -185,6 +301,7 @@
       requests.push(getAccApi('/statistics').then(response => {
         if (isCurrent() && response.code === 200) Object.assign(data, response);
       }));
+      { const refresh = refreshCurve(isCurrent); if (refresh) requests.push(refresh); }
     }
     if (changed.has('balance')) {
       requests.push(
@@ -252,6 +369,42 @@
 
   <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
     <div class="flex min-w-0 flex-col gap-4">
+      <Panel title={m.eq_title()}>
+        {#snippet actions()}
+          {#if curveState !== 'unsupported'}
+            <div class="join" role="group" aria-label={m.eq_kind()}>
+              {#each curveKinds as option (option.key)}
+                <button type="button" class="btn btn-xs join-item {curveKind === option.key ? 'is-on' : ''}"
+                  aria-pressed={curveKind === option.key} disabled={curveBlocked(option.key)}
+                  title={curveBlocked(option.key) ? curveBlockedReason(option.key) : undefined}
+                  onclick={() => pickCurve({ kind: option.key })}>{option.label()}</button>
+              {/each}
+            </div>
+            <div class="join" role="group" aria-label={m.rv_pnl_range()}>
+              {#each curveRanges as option (option.key)}
+                <button type="button" class="btn btn-xs join-item {curveRange === option.key ? 'is-on' : ''}"
+                  aria-pressed={curveRange === option.key} onclick={() => pickCurve({ range: option.key })}>{option.label()}</button>
+              {/each}
+            </div>
+          {/if}
+        {/snippet}
+        {#if curveState === 'unsupported'}
+          <EmptyState title={m.eq_unsupported()} />
+        {:else}
+          {#if curveState === 'loading' && !curvePoints.length}
+            <div class="skeleton h-[220px] w-full" aria-hidden="true"></div>
+          {:else if curveState === 'failed' && !curvePoints.length}
+            <EmptyState tone="error" title={m.eq_failed()} />
+          {:else if curveBlocked('bot') && curveBlocked('exchange')}
+            <EmptyState title={m.eq_unavailable()} />
+          {:else if !curvePoints.length}
+            <EmptyState title={m.eq_empty()} />
+          {:else}
+            <PnlCurve points={curvePoints} kind={curveKind} currency={curveCurrency} zone={$displayTimezone} />
+          {/if}
+          <p class="mt-2 text-xs bb-subtle">{curveKind === 'bot' ? m.eq_note_bot() : m.eq_note_exchange()}</p>
+        {/if}
+      </Panel>
       <section id="strategy-bars" class="scroll-mt-16">
         <Panel title={m.live_strategy_progress()} count={execution?.strategy_jobs?.length || undefined} flush>
           {#if execution?.strategy_jobs?.length}
@@ -450,6 +603,12 @@
 </div>
 
 <style>
+  .join .btn.is-on {
+    background: var(--bb-selected);
+    border-color: var(--bb-link);
+    color: var(--bb-link);
+    font-weight: 600;
+  }
   .bb-health {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));

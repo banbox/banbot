@@ -32,7 +32,20 @@ OrderArgs、ForceExitArgs、CloseArgs、JobItem、LoginRequest 等 API 请求/�
 ## 访问与认证
 
 - 开发 WebUI：`bot web --host 127.0.0.1 --port 8000`；绑定 `0.0.0.0` 或 `::` 必须传 `--password`，Basic Auth 用户名为 `banbot`。界面包含策略文件编辑与构建能力。
-- 实盘 Dashboard：由 `api_server` 启用，登录和账户角色通过 `users` 配置；`enable: true` 时必须设置非空 `api_server.jwt_secret_key`（JWT 签名密钥，请勿泄露），否则拒绝启动。它与开发 WebUI 的 Basic Auth 相互独立。
+- 实盘 Dashboard：由 `api_server` 启用，登录和账户角色通过 `users` 配置；`enable: true` 时必须设置非空 `api_server.jwt_secret_key`（JWT 签名密钥，请勿泄露），否则拒绝启动。它与开发 WebUI 的 Basic Auth 相互独立。登录自带防暴力破解：按 IP 与用户名统计失败，默认 5 次后锁定 30 秒并指数退避（上限 1 小时），锁定期间密码正确也返回 429 和 `Retry-After`；`api_server.pow_captcha` 可启用内置工作量证明验证码（见下），`api_server.turnstile` 可启用 Cloudflare Turnstile 验证码，二者互斥（`GET /api/auth_options` 返回是否启用与 site_key，登录体附带 `turnstile_token`，Cloudflare 不可达时拒绝登录）；部署在反向代理后须配置 `api_server.trusted_proxy_header`，否则所有用户共享代理 IP 的计数。`jwt_secret_key` 建议至少 32 位随机串，短于 32 位会警告。
 - 实盘 `/api/kline`、`/api/kline/csv/upload`、`/api/ws` 不在 JWT 分组内；远程部署应限制监听或通过反向代理认证，不能仅凭 Dashboard 登录认为所有路由已受保护。
+
+#### 登录验证码：内置工作量证明（PoW）
+
+`api_server.pow_captcha.enable: true` 启用，无需注册任何服务、不依赖外部网络，是实盘 Dashboard 导出包的默认方案；与 `turnstile` 互斥（同时启用拒绝启动）。
+
+- 它**不能证明访问者是真人**：每次登录尝试前，客户端要先花一小段 CPU 时间做哈希碰撞，攻击者每猜一次密码都有算力成本。只能提高暴力破解成本，不能阻止有算力的定向攻击；请与登录锁定、强访问密钥和 HTTPS 一起使用。明文 HTTP 下传输的密码可被窃听，请把 Dashboard 放在 HTTPS 反向代理之后。
+- 配置：`max_number`（默认 300000，范围 1000~5000000）、`ttl_seconds`（默认 120，范围 30~600）、`challenge_per_minute`（每 IP 每分钟领题数，默认 30）。
+- `GET /api/auth_options` 返回 `{"captcha":"none|pow|turnstile","turnstile":{"enabled":false,"site_key":""},"pow":{"enabled":true,"max_number":300000}}`。
+- `GET /api/captcha_challenge`（公开、`Cache-Control: no-store`）返回 `{"algorithm":"SHA-256","challenge":"<hex sha256(salt+number)>","maxnumber":300000,"salt":"<32位hex>?expires=<unix秒>&","signature":"<hex hmac-sha256(secretKey, challenge)>"}`。服务端随机取 `number∈[0,maxnumber]`，不返回；服务端不保存已颁发的题目。按 IP 每分钟限 `challenge_per_minute` 次，超过返回 429 与 `Retry-After`，并计入全站登录限速。
+- 客户端从 0 到 `maxnumber` 找到使 `hex(sha256(salt + 十进制字符串(n))) == challenge` 的 `n`，登录体附带 `pow_token` = 标准 base64（含填充）(JSON `{"algorithm":"SHA-256","challenge":...,"number":n,"salt":...,"signature":...}`)，长度不超过 2048 字节。
+- 校验（先于密码比对）：算法必须为 `SHA-256`；用 `secretKey = HMAC-SHA256(jwt_secret_key, "banbot-pow-captcha")` 重算 `signature` 并常量时间比较；`salt` 中的 `expires` 缺失或已过期则拒绝；重算哈希与 `challenge` 常量时间比较；`number` 须在 `[0, 5000000]`；同一 `signature` 只能使用一次（进程内上限 20000 项的防重放集合，满时先清过期项，再淘汰最旧项）。
+- 错误：未带 `pow_token` 返回 403 `captcha_required: pow_token is required`；校验失败（签名错、过期、number 不对、重放）403 `captcha_failed: captcha verification failed`。验证码失败不计入密码失败次数，但计入全站限速。
+- 自适应加难：颁发题目时，对近期（`login_guard.window_seconds` 内）有失败记录的 IP，`maxnumber` 乘以 `2^n`（上限 8 倍，不超过 5000000），其中 `n = min(3, 该 IP 已触发的锁定次数 + 窗口内失败数 // ceil(max_failures/2))`；默认配置下 3 次失败 2 倍，锁定一次后 2 倍，之后逐级到 4、8 倍；窗口内无新失败或登录成功后恢复。正常用户不受影响。
 
 普通用户通过[快速开始](../guide/quick_local.md)和[实时交易](../guide/live_trading.md)配置服务。开发 API 的回测任务启动子进程，当前任务参数按空格拆分，相关输入/输出路径应避免空格。

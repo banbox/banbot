@@ -20,7 +20,7 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/routes/+layout.svelte**: 全局布局，处理全局消息提醒和模态框。
 - **src/routes/(dev)/+layout.svelte**: 开发环境布局，在共用外壳上登记分组导航、编译、日志抽屉和助手开关。
 - **src/routes/dash/+layout.svelte**: 实盘监控环境布局，在共用外壳上登记分组导航和账户切换器。
-- **src/lib/ui/**: 共用外壳与页面骨架组件（AppShell、PageHeader、Panel、Kpi、EmptyState、ThemeSwitch）。
+- **src/lib/ui/**: 共用外壳与页面骨架组件（AppShell、PageHeader、Panel、Kpi、EmptyState、ThemeSwitch、PowCaptcha、Turnstile）。
 - **src/style.css**: 全局样式文件，引入TailwindCSS和DaisyUI，定义明暗两套自定义主题、设计令牌以及表格、表单、面板的全局规则。
 
 ### 核心服务层
@@ -83,7 +83,13 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/lib/series/SeriesViewer.svelte**: 任意时序数据查看器，选择数据源、SID、周期、字段与时间范围，以表格展示字段值。
 
 #### 实盘监控 (Dashboard)
-- **src/lib/dash/AddBot.svelte**: 添加（登录）新的机器人实例的组件。
+- **src/lib/dash/AddBot.svelte**: 添加（登录）机器人的入口，包装 `ConnectBot.svelte`，供 `/dash` 列表与仪表盘外壳使用。
+- **src/lib/dash/ConnectBot.svelte**: 接入机器人对话框表单：连接码、地址、用户名、密钥，按 `auth_options` 的 `captcha` 字段显示内置 PoW 验证码或 Turnstile，分类显示登录错误与 429 倒计时，也用于重新登录。不保存密码。
+- **src/lib/dash/connect.ts**: 连接码解析、地址规范化、登录错误分类、倒计时、凭证清理等纯函数（`connect.test.mjs`）。
+- **src/lib/dash/connect-net.ts**: 读取 `auth_options`、登录请求（从 ofetch 错误取状态码、正文和 `Retry-After`）、机器人连通性探测、判断页面是否由机器人提供。
+- **src/lib/dash/ExportPackage.svelte**: 导出部署包对话框：表单（含验证码方案单选：内置、Turnstile、不启用）、访问信息、构建进度、下载与部署步骤（`export-package.ts` 放请求构造与状态归一，`export-package.test.mjs`）。
+- **src/lib/ui/PowCaptcha.svelte**: 内置工作量证明验证码：自动取题并求解，显示进度与已验证状态，过期前自动重新出题，登录后调用 `reset()` 重新出题；求解与 SHA-256 在 `src/lib/dash/pow.ts`（Worker 优先，失败回退主线程）。
+- **src/lib/ui/Turnstile.svelte**: Cloudflare Turnstile 验证码组件（脚本加载在 `turnstile-loader.ts`）。
 - **src/lib/dash/store.ts**: Dashboard的核心状态管理，包括机器人账户列表和当前活动账户。
 - **src/lib/dash/approvals.ts**：通过当前账户的仪表盘 API 读取审批列表与详情、提交批准、拒绝或人工核实。`src/routes/dash/+layout.svelte` 在切换会话时清理列表，窗口重新聚焦或每 30 秒刷新待处理计数。审批功能停用时隐藏计数。
 - **src/lib/agent/AgentPanel.svelte**：在实盘助手中展示写工具的影响预览及「查看审批」链接，并刷新侧栏计数。
@@ -107,7 +113,8 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/routes/(dev)/trade/+page.svelte**: 实盘交易指引页面。
 
 #### 实盘监控路由 `dash`
-- **src/routes/dash/+page@.svelte**: 机器人列表和登录入口。
+- **src/routes/dash/+page@.svelte**: 机器人列表和登录入口，需要重新登录的机器人显示重新登录入口。
+- **src/routes/(dev)/bots/+page.svelte**: 开发端「实盘机器人」页：已接入机器人表格与连接状态、接入与重新登录对话框、导出部署包入口。
 - **src/routes/dash/board/+page.svelte**: 机器人状态总览仪表盘。状态项可跳到预选日志主题。
 - **src/routes/dash/strat_job/+page.svelte**: 策略任务管理页面。
 - **src/routes/dash/approvals/+page.svelte**：侧栏「审批」打开当前账户的审批列表。`/dash/approvals?id=<审批 ID>` 打开对应详情，显示影响预览、派发结果、可用的 Hub 命令证据及对账结论。同账户管理员可刷新查看结论，并重新输入仪表盘密码标记需要人工核实的记录。详情保留核实人及时间。批准、拒绝和人工核实均要求操作者与申请人不同。

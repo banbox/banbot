@@ -140,7 +140,11 @@ api_server:
   enable: false
   bind_ip: 127.0.0.1
   port: 8001
-  jwt_secret_key: '123456789'
+  jwt_secret_key: '123456789'  # demo only; use 32+ random chars (openssl rand -base64 48)
+  # trusted_proxy_header: CF-Connecting-IP  # only behind a trusted proxy
+  # pow_captcha: {enable: false, max_number: 300000, ttl_seconds: 120, challenge_per_minute: 30}  # built-in proof-of-work login captcha, no registration; mutually exclusive with turnstile
+  # turnstile: {enable: false, site_key: '', secret_env: BANBOT_TURNSTILE_SECRET}
+  # login_guard: {max_failures: 5, window_seconds: 900, lock_seconds: 30, max_lock_seconds: 3600, global_per_minute: 120}
   users:
     - user: ban
       pwd: '123'

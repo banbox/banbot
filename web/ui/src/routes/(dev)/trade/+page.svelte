@@ -9,6 +9,7 @@
   import { getTrials, listTasks, type Task, type Trial } from '$lib/optimize/api';
   import type { BtTask } from '$lib/dev/types';
   import Icon from '$lib/Icon.svelte';
+  import ExportPackage from '$lib/dash/ExportPackage.svelte';
   import { PageHeader, EmptyState } from '$lib/ui';
   import { modals } from '$lib/stores/modals';
   import {
@@ -62,6 +63,7 @@
   let options = $state<Options>();
   let optionsError = $state('');
   let loadingOptions = $state(true);
+  let showExport = $state(false);
   let source = $state<Source>('strategy');
   let strategy = $state('');
   let backtestId = $state<number>();
@@ -373,8 +375,8 @@
 <div class="bb-page bb-page-mid">
   <PageHeader title={m.deploy_title()} description={m.dev_deploy_desc()}>
     {#snippet actions()}
-      <a class="btn btn-sm" href={localizeHref('/dash')}>
-        <Icon name="cpu" class="size-4" />{m.nav_live_dashboard()}
+      <a class="btn btn-sm" href={localizeHref('/bots')}>
+        <Icon name="cpu" class="size-4" />{m.lb_nav_bots()}
       </a>
     {/snippet}
   </PageHeader>
@@ -755,11 +757,21 @@
       <li>
         <h3>{m.dashboard()}</h3>
         <p>{m.dashboard_desc()}</p>
-        <a href={localizeHref('/dash')} class="link link-primary">{m.dev_open_dashboard()}</a>
+        <span class="flex flex-wrap gap-x-3">
+          <a href={localizeHref('/dash')} class="link link-primary">{m.dev_open_dashboard()}</a>
+          <a href={localizeHref('/bots')} class="link link-primary">{m.lb_next_bots()}</a>
+        </span>
+      </li>
+      <li>
+        <h3>{m.lb_export_title()}</h3>
+        <p>{m.lb_export_desc()}</p>
+        <button type="button" class="link link-primary" onclick={() => (showExport = true)}>{m.lb_next_export()}</button>
       </li>
     </ol>
   </details>
 </div>
+
+<ExportPackage bind:show={showExport} />
 
 <style>
   .deploy-target {

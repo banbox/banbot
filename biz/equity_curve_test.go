@@ -1,0 +1,109 @@
+package biz
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg/errs"
+)
+
+func equityRecorderFixture(t *testing.T) (*EquityRecorder, *ormo.OrderState, int64, *EquityInputs, *int64) {
+	t.Helper()
+	state := ormo.NewOrderState()
+	state.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
+	if err := ormo.InitLiveTasksWithState(state, []string{"acc"}, "bot", true); err != nil {
+		t.Fatal(err)
+	}
+	task := state.GetTaskID("acc")
+	deps := RuntimeDeps{Orders: state, Accounts: map[string]*config.AccountConfig{"acc": {}}}
+	now := new(int64)
+	rec := NewEquityRecorder(deps, func() int64 { return *now })
+	in := &EquityInputs{Account: "acc", TaskID: task, Currency: "USDT", Real: true}
+	rec.collect = func(context.Context, string, bool) (EquityInputs, *errs.Error) { return *in, nil }
+	return rec, state, task, in, now
+}
+
+func readEquityRows(t *testing.T, state *ormo.OrderState, task int64) []*ormo.EquitySnapshot {
+	t.Helper()
+	_, conn, err := state.ReadConn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rows, err := ormo.ListEquitySnapshots(context.Background(), conn, task, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func TestEquityRecorderAnchorsBaseAndIgnoresDeposits(t *testing.T) {
+	rec, state, task, in, now := equityRecorderFixture(t)
+	// First record: account holds 10050 of which the bot made 50 -> base 10000.
+	in.Equity, in.EquityValid, in.BotPnL, in.OpenOrders = 10050, true, 50, 2
+	*now = 1000
+	rec.RecordAll(true)
+	// A 5000 deposit and an unrelated trade move the account, not the bot.
+	in.Equity, in.BotPnL = 15200, 70
+	*now = 2000
+	rec.RecordAll(true)
+	rows := readEquityRows(t, state, task)
+	if len(rows) != 2 {
+		t.Fatalf("rows=%d", len(rows))
+	}
+	if rows[0].BotEquity != 10050 || rows[1].BotEquity != 10070 || rows[1].BotPnL != 70 {
+		t.Fatalf("bot curve follows the account instead of the bot: %+v %+v", rows[0], rows[1])
+	}
+	if rows[1].AccountEquity == nil || *rows[1].AccountEquity != 15200 || rows[0].OpenOrders != 2 {
+		t.Fatalf("account series wrong: %+v", rows[1])
+	}
+}
+
+func TestEquityRecorderWaitsForAnchorAndSkipsExchangeInDryRun(t *testing.T) {
+	rec, state, task, in, now := equityRecorderFixture(t)
+	in.EquityValid, in.BotPnL = false, 5
+	*now = 1000
+	rec.RecordAll(true)
+	if rows := readEquityRows(t, state, task); len(rows) != 0 {
+		t.Fatalf("recorded without anchor: %+v", rows)
+	}
+	// dry_run: simulated equity anchors the bot curve but is no exchange equity.
+	in.Real, in.Equity, in.EquityValid = false, 1000, true
+	*now = 2000
+	rec.RecordAll(true)
+	rows := readEquityRows(t, state, task)
+	if len(rows) != 1 || rows[0].AccountEquity != nil || rows[0].BotEquity != 1000 {
+		t.Fatalf("dry_run row: %+v", rows)
+	}
+	// Exchange read failure later: bot series continues, account equity empty.
+	in.Real, in.EquityValid, in.BotPnL = true, false, 9
+	*now = 3000
+	rec.RecordAll(true)
+	rows = readEquityRows(t, state, task)
+	if len(rows) != 2 || rows[1].AccountEquity != nil || rows[1].BotEquity != 1004 {
+		t.Fatalf("failed sync row: %+v", rows[1])
+	}
+}
+
+func TestEquityRecorderSkipsUnrecordedTasksAndPrunesHourly(t *testing.T) {
+	rec, state, task, in, now := equityRecorderFixture(t)
+	in.TaskID = -1
+	rec.RecordAll(true)
+	in.TaskID, in.Equity, in.EquityValid = task, 100, true
+	// An old full-resolution burst gets thinned by the next record.
+	*now = ormo.EquityFullResMS + 3*3600*1000
+	_, conn, _ := state.Conn(true)
+	_ = ormo.EnsureEquitySnapshotTable(context.Background(), conn)
+	for ts := int64(1); ts <= 12; ts++ {
+		_ = ormo.InsertEquitySnapshot(context.Background(), conn, &ormo.EquitySnapshot{TaskID: task, TsMS: ts * 60000})
+	}
+	conn.Close()
+	rec.RecordAll(true)
+	rows := readEquityRows(t, state, task)
+	if len(rows) != 2 {
+		t.Fatalf("want 1 hourly + 1 new, got %d", len(rows))
+	}
+}

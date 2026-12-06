@@ -57,6 +57,7 @@
 | `biz/telegram_order_manager.go` | 实现 `rpc.OrderManagerInterface`，Telegram 命令转 `RemoteCommandService`；经 `NewRuntimeNotifications` 装入 `rpc.Session`（包级 `InitTelegramOrderManager` 随旧栈删除） |
 | `biz/tools.go` | 离线工具：zip K 线导入、日历导入、K 线导出/清理/聚合、相关性、历史回放、交易所订单缓存（gob；条件单历史查询返回 `CodeNotSupport` 的市场视为没有条件单，普通订单照常下载） |
 | `biz/wallet.go` | `BanWallets`/`ItemWallet`：余额、pending/frozen 占用、成交结算、保证金、爆仓、同步（回测/模拟记账；实盘余额快照写入已随旧栈删除，`orm/ormo/wallet_snapshot.go` 仅保留存储层） |
+| `biz/equity_curve.go` | 实盘权益曲线：`CollectEquityInputs`（本 bot 订单净盈亏 + 账户权益读数）与 `EquityRecorder`（逐账户定时写 `equity_snapshot`），见「实盘权益曲线」 |
 | `biz/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（不纳入人工维护） |
 | `biz/config.yml`、`biz/config.local.yml` | 嵌入二进制的默认配置（首次写入数据目录） |
 | `biz/zh-CN/`、`biz/en-US/` | 文案与 `messages.json`（两份 key 集合一致，各 154 个） |
@@ -273,10 +274,20 @@ owner 在准入时拒绝不是价格 tick 整数倍的订单价（`limit_off_tic
 
 #### execution 路径的维护任务（`live/execution_crons.go`）
 
-execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 provider 就绪后调用 `live.StartExecutionRobotCrons`（失败只记告警，不停止交易），并启动 runtime 自己的 scheduler（随 `Runtime.Close` 停止）。只注册仅依赖公共行情与 runtime 自身策略状态的任务：小时线补齐（`fetchHourKlinesFromWithRuntime`）、市场重载、K 线延迟监控、收数汇总、策略输出落盘（有运行配置时）。旧任务（选币轮动、致命亏损检查、触发单校验、余额/仓位轮询、钱包快照、实盘与回测对比）随旧栈删除，对应配置键的处理见「支持矩阵」。`close_on_stuck`：延迟监控判定停滞后经 `biz.CloseAccOrdersWithState(deps.Trading, account, …)` 平仓，账户管理器即 `HubOrderMgr`/`SharedOrderMgr`（`ExitOrder`，`ExitTagDataStuck`、`Force`）；只处理 runtime 已注册管理器的账户（默认账户），其余账户记错误日志。
+execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 provider 就绪后调用 `live.StartExecutionRobotCrons`（失败只记告警，不停止交易），并启动 runtime 自己的 scheduler（随 `Runtime.Close` 停止）。只注册仅依赖公共行情与 runtime 自身策略状态的任务：小时线补齐（`fetchHourKlinesFromWithRuntime`）、市场重载、K 线延迟监控、收数汇总、策略输出落盘（有运行配置时）。另外在订单库可用（`deps.Orders` 非空）时注册权益曲线记录（见「实盘权益曲线」）。旧任务（选币轮动、致命亏损检查、触发单校验、余额/仓位轮询、钱包快照、实盘与回测对比）随旧栈删除，对应配置键的处理见「支持矩阵」。`close_on_stuck`：延迟监控判定停滞后经 `biz.CloseAccOrdersWithState(deps.Trading, account, …)` 平仓，账户管理器即 `HubOrderMgr`/`SharedOrderMgr`（`ExitOrder`，`ExitTagDataStuck`、`Force`）；只处理 runtime 已注册管理器的账户（默认账户），其余账户记错误日志。
 
 - `ExecutionRobotCronOptions.HourOnlySymbols`：最细订阅周期为 1h 及以上的品种集合（provider 只监听亚小时 K 线，它们的实盘 bar 只能来自小时线补齐任务）。execution provider 的符号状态是隔离的，不会列出它们，入口用 `hourOnlySymbolsFromSubs` 从旧订阅（仅 K 线源）算出，并与 `rt.Symbols.GetHourOnlySymbols()` 取并集；为 nil 时回退 runtime 符号状态。没有旧订阅的纯因子入口因此得不到小时线补齐。
 - `ExecutionRobotCronOptions.Received`（`com.PairCopiedState`）：延迟监控读取的收数进度（最后一行到达时间；按 pair 的 bar 结束与周期）。入口用 `rt.SetSeriesObserver` 的非预热行更新它，因为 execution provider 的行情状态与 trader 隔离，读 trader 的状态会永久报超时，并经 `close_on_stuck` 平掉所有订单。为 nil 时不注册延迟监控。
+
+#### 实盘权益曲线
+
+`orm/ormo/equity_snapshot.go` 在订单 SQLite（`orders_<name>.db`）里维护 `equity_snapshot` 表：主键 `(task_id, ts_ms)`，列 `bot_pnl`、`bot_equity`、`account_equity`（可空）、`currency`、`open_orders`。键用 `task_id`（每账户一个实盘任务，重启后沿用），多账户互不混淆。表用 `CREATE TABLE IF NOT EXISTS` 在每次写入前确保存在，旧库首次写入即建表，只读查询遇到无表按无数据处理。
+
+- 机器人序列：`bot_pnl` = 本任务已平仓订单（`iorder.status=FullExit`）的 `Profit` 之和 + 内存中未平仓订单的 `Profit` 之和，忽略充提和本 bot 以外的交易。基准资金 `base` 由首次记录固定为「账户当时权益 − 当时 bot 累计盈亏」，之后 `bot_equity = base + bot_pnl`；每行的 `bot_equity − bot_pnl` 恒等于 base，因此不另存 base。首次记录时账户权益不可读则不写，等下一轮。
+- 账户序列：仅真实环境（`core.EnvReal`）写 `account_equity`，取 execution 账本权益（`biz.ExecutionAccountBalance`，Hub/共享账户同一路径）或钱包 `AccountMetrics.Equity`（钱包路径先 `RefreshIfStaleWith`）；同步失败只告警，该点 `account_equity` 为空，机器人序列照常记录。dry_run 不写该列，其模拟权益只用于锚定 base。
+- 记录：`live.StartExecutionRobotCrons` 创建 `biz.EquityRecorder`，启动后立即异步记一次，之后 cron `20 */5 * * * *` 每 5 分钟一次，停机时（`registerShutdownStop`）再记一次（不触发钱包同步）。记录器对多账户逐个记录，相互独立，失败只记日志。
+- 保留：每个任务至少每小时（记录时顺带）清理一次，14 天内保留全部，更早的每小时只留第一条，超过 2 年的删除；清理幂等。
+- 读取见 [08](08_entry_opt_web_rpc.md)「实盘 API」的 `GET /api/bot/equity_curve`。
 
 ### 12. live 外壳生命周期（live/crypto_trader.go）
 

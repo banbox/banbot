@@ -12,7 +12,7 @@ test('both shells register grouped navigation with unique routes on the shared A
 
   assert.deepEqual(paths(dev), [
     '/', '/strategy', '/backtest', '/optimize', '/factor', '/data', '/data/series', '/data/diagnostics',
-    '/kline', '/trade', '/tasks', '/dash', '/setting', '/agent',
+    '/kline', '/trade', '/tasks', '/bots', '/setting', '/agent',
   ]);
   assert.deepEqual(paths(dash), [
     '/dash/board', '/dash/strat_job', '/dash/order', '/dash/perf', '/dash/factor',
@@ -32,7 +32,7 @@ test('both shells register grouped navigation with unique routes on the shared A
 test('the palette includes round-two navigation and workflow entry points', () => {
   const catalog = read('../src/lib/palette/catalog.ts');
   for (const route of [
-    '/', '/setting', '/tasks', '/trade', '/data/series', '/data/series?view=export', '/data/diagnostics', '/data/diagnostics/audit',
+    '/', '/setting', '/tasks', '/trade', '/bots', '/data/series', '/data/series?view=export', '/data/diagnostics', '/data/diagnostics/audit',
     '/factor', '/backtest/compare', '/backtest/new', '/agent',
     '/dash/exec', '/dash/approvals', '/dash/inspect', '/dash/agent',
   ]) {

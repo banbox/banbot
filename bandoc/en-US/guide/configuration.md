@@ -272,7 +272,24 @@ api_server:  # For external control of the bot or access to dashboard via API
   enable: true
   bind_ip: 0.0.0.0
   port: 8001
-  jwt_secret_key: fn234njkcu89234nbf
+  jwt_secret_key: fn234njkcu89234nbf  # Use a random string of at least 32 chars, e.g. `openssl rand -base64 48`
+  trusted_proxy_header: ""  # Behind Cloudflare/a reverse proxy set CF-Connecting-IP or X-Forwarded-For. Empty trusts no header. Only set it when a trusted proxy really sits in front; otherwise clients can spoof their IP and bypass rate limits
+  login_guard:  # Brute-force protection (per IP and per username, exponential lockout), all optional
+    max_failures: 5  # Failures within the window before lockout
+    window_seconds: 900  # Counting window
+    lock_seconds: 30  # First lock duration, doubles each time
+    max_lock_seconds: 3600  # Lock duration cap
+    global_per_minute: 120  # Site-wide login attempts per minute
+  pow_captcha:  # Built-in proof-of-work captcha: no registration, no third-party service; mutually exclusive with turnstile, disabled by default
+    enable: false
+    max_number: 300000  # Base difficulty; the browser tries max_number/2 hashes on average. Range 1000-5000000; IPs that keep failing are made up to 8x harder automatically
+    ttl_seconds: 120  # Challenge validity, range 30-600
+    challenge_per_minute: 30  # Challenges per IP per minute
+  turnstile:  # Cloudflare Turnstile CAPTCHA, disabled by default
+    enable: false
+    site_key: ""  # Public site key; test keys: 1x00000000000000000000AA (always passes), 2x00000000000000000000AB (always fails)
+    secret_env: BANBOT_TURNSTILE_SECRET  # Server secret is read from this environment variable first
+    secret_key: ""  # Or set it here; test secret 1x0000000000000000000000000000000AA
   verbosity: ""  # Detail level
   CORS_origins: []  # When accessed through banweb, add banweb's origin here
   users:
