@@ -76,7 +76,7 @@ bot mcp skills install --client claude-code                          # install s
 
 Without a code you can install by hand: `bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply` (`--yes` equals `--apply`, `--uninstall --apply` removes it). `bot mcp config --url ...` only prints a snippet. Local research tokens: `bot mcp token create|list|revoke --datadir ...`; raising to `operate` needs an interactive terminal. The installer only edits `banbot-*` HTTP entries it created and keeps (and refuses to overwrite) hand-written entries with the same name.
 
-If `bot` is missing: `curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh` (Windows: `install.ps1`; both support `--dry-run` / `-DryRun` and verify `checksums.txt`). Releases must attach `banbot_<tag>_<os>_<arch>.tar.gz` (`.zip` on Windows) and `checksums.txt`.
+If `bot` is missing: `curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh` (Windows: `install.ps1`; both support `--dry-run` / `-DryRun` and verify `checksums.txt`). Releases must attach `banbot_<tag>_<os>_<arch>.tar.gz` (`.zip` on Windows) and `checksums.txt`; the `Release Binaries` workflow (`.github/workflows/release-binaries.yml`) builds and uploads them when a `v*` tag is pushed, and can be run manually to backfill a release. Without them the installer fails with 404.
 
 ## Read-only live gateway
 

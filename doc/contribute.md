@@ -47,6 +47,7 @@ git tag -a v1.0.0 -m "Release v1.0.0"
 git push origin HEAD
 git push origin v1.0.0
 ```
+推送标签会触发 `.github/workflows/release-binaries.yml`，为该 Release 构建并上传 `banbot_<tag>_<os>_<arch>.tar.gz`（Windows 为 `.zip`，内含 `bot`/`bot.exe`）与 `checksums.txt`；`scripts/install/install.{sh,ps1}` 依赖这些资产，缺失会导致安装 404。发布后须核对 `gh release view <tag> --json assets` 含 6 个平台包（linux、darwin、windows × amd64、arm64）及 `checksums.txt`，并在干净环境执行 `sh scripts/install/install.sh --version <tag>` 验证；补发旧 Release 用 Actions 手动触发该工作流并填入标签。若手工 `gh release create`，同样须等该工作流完成。
 beta 标签在 GitHub 上创建 prerelease；发布说明应列出配置兼容性、验证范围及前端资源版本。本地存在 `go.work` 时，发布验证应设置 `GOWORK=off`，并用 `go list -m -json` 确认依赖来自远程模块缓存，而非相邻开发目录。
 ### 如何引用本地go模块？
 1. 被引用模块执行`go mod init`添加`go.mod`文件，修改`module`后的模块名

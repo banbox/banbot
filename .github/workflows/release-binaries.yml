@@ -1,0 +1,53 @@
+name: Release Binaries
+
+# Builds the generic `bot` binaries that scripts/install/install.{sh,ps1} download:
+#   banbot_<tag>_<os>_<arch>.tar.gz (zip on windows) + checksums.txt
+# Run automatically on version tags, or manually to backfill an existing release.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to (re)build assets for, e.g. v0.9.3
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build archives
+        run: |
+          set -eu
+          mkdir -p out
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${t%/*}"; arch="${t#*/}"
+            stage="$(mktemp -d)"
+            exe=bot; [ "$os" = windows ] && exe=bot.exe
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" -o "$stage/$exe" .
+            name="banbot_${TAG}_${os}_${arch}"
+            if [ "$os" = windows ]; then
+              (cd "$stage" && zip -q "$GITHUB_WORKSPACE/out/$name.zip" "$exe")
+            else
+              tar -czf "out/$name.tar.gz" -C "$stage" "$exe"
+            fi
+          done
+          (cd out && sha256sum banbot_* > checksums.txt && cat checksums.txt)
+      - name: Attach to release
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "Release $TAG"
+          gh release upload "$TAG" out/* --clobber

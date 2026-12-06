@@ -85,7 +85,7 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-fetch "${BASE}/${ASSET}" "${TMP}/${ASSET}" || die "download failed. This release may not publish a generic binary named ${ASSET}; ask the maintainer to attach it, or build from source: go build -o bot ."
+fetch "${BASE}/${ASSET}" "${TMP}/${ASSET}" || die "download failed (HTTP 404 means ${VERSION} has no generic binary ${ASSET}). Try an older release with --version vX.Y.Z (see https://github.com/${REPO}/releases), or build from source: go install github.com/${REPO}@${VERSION} (binary is named banbot; copy it to ${DIR}/bot)"
 
 if fetch "${BASE}/checksums.txt" "${TMP}/checksums.txt" 2>/dev/null; then
   WANT="$(grep " ${ASSET}\$" "${TMP}/checksums.txt" | awk '{print $1}' | head -n1)"

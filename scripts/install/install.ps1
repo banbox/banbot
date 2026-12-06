@@ -42,7 +42,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("banbot-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   try { Invoke-WebRequest "$base/$asset" -OutFile (Join-Path $tmp $asset) -UseBasicParsing }
-  catch { Fail "download failed. This release may not publish a generic binary named $asset; ask the maintainer to attach it, or build from source: go build -o bot.exe ." }
+  catch { Fail "download failed (a 404 means $Version has no generic binary $asset). Try an older release with -Version vX.Y.Z (see https://github.com/$Repo/releases), or build from source: go install github.com/$Repo@$Version (binary is named banbot.exe; copy it to $Dir\bot.exe)" }
   try { Invoke-WebRequest "$base/checksums.txt" -OutFile (Join-Path $tmp "checksums.txt") -UseBasicParsing }
   catch { Fail "checksums.txt is not published for $Version; refusing to install an unverified binary" }
   $line = Get-Content (Join-Path $tmp "checksums.txt") | Where-Object { $_ -match "\s\*?$([regex]::Escape($asset))$" } | Select-Object -First 1
