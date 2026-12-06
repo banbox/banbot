@@ -35,6 +35,7 @@
 | `biz.go` | `Setup`（legacy 全局）、`GetPairFiltersWithConfig`、`RefreshPairList`、`RefreshPairListWithRuntimeDeps`（runtime 主入口）、`FilterPairsWithRuntimeDeps`、static pairs 辅助函数 |
 | `types.go` | `IFilter` 及可选接口、`RuntimeDeps`、各过滤器配置结构体、注册表（`RegisterFilter` / `CreateFilter`）、`init()` 注册内置过滤器 |
 | `filters.go` | 所有过滤器的实现、`getSymbolVolsWithOptions`（历史量计算）、`filterByMinCostWithRuntime`（最小下单额过滤）、`CorrelationFilter` 聚类排序 |
+| `script_filter.go` | 固定名过滤器 `ScriptFilter`：把候选品种交给 filter 槽脚本，宿主经 `SetScriptFilterHost` 注入 |
 | `biz_test.go` | 刷新与过滤流程测试 |
 
 ### doc/cn_markets/
@@ -90,6 +91,7 @@
 | `OffsetFilter` | `OffsetFilter` | reverse / offset / rate / limit | `Offset >= len` 返回空；不修改入参（复制后处理） |
 | `ShuffleFilter` | `ShuffleFilter` | 按 seed 洗牌 | 复制后洗牌，不修改入参 |
 
+- **`ScriptFilter`**（script_filter.go，名称 `ScriptFilter`）：yaml 项只写 `script`（脚本名）、`params`（覆盖 `meta.params`）、`top_n`、`on_error`。实现 `IFilter` + `SymbolStateFilter` + `RuntimeFilter`。每次过滤都经 `ScriptFilterHost.Program(name)` 取当前生效版本（激活/回滚无需重建过滤器），入口 `filter(ctx)`，输入 `ctx.pairs`/`ctx.symbols`（候选）、`ctx.asof`（=`timeMS`），仅授予 `data.read`，`Seed=timeMS`，`Backtest` 跟随 `deps.Core.BackTestMode`。输出 `string[]` 或 `[{symbol,score}]`：只保留候选内品种并去重；有分数时按 score 降序、symbol 升序排序，再取 `top_n`；同一 `(脚本哈希, timeMS, 候选, params)` 命中单项缓存，输出确定。脚本失败、未激活或未注入宿主时默认透传候选列表并记录 `LastError()`，只有 `on_error: empty` 且 `AllowEmpty` 为真才返回空，绝不因脚本故障清空实盘品种。`goods` 不能引用 `script/hosts`（其依赖 `goods`），宿主（含 `data.read` Providers）由入口层注入。回测超参的品种挑选可用 `hosts.RegisterScriptPairPicker(name, src, params)` 注册为 `opt.RegisterPairPicker("script:<name>")`，脚本失败时挑选为空而非全选。
 - **`SymbolVol`**（filters.go）：`Symbol`、`Vol`（近 N 根的 mean(close*volume)）、`Price`（最新收盘价）。
 
 ## 关键流程

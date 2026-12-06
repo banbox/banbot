@@ -102,7 +102,7 @@ func mcpResearchProfileTool(name string) bool {
 	case "submit_backtest", "submit_optimize", "submit_data_download", "cancel_task",
 		"submit_backtest_batch", "submit_backtest_grid", "rerun_backtest",
 		"get_backtest_batch", "get_backtest_config_snapshot", "get_backtest_report_snapshot",
-		"get_backtest_order_lifecycle", "get_backtest_factor_timeline":
+		"get_backtest_order_lifecycle", "get_backtest_factor_timeline", "script_run":
 		return true
 	default:
 		return false

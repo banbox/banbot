@@ -6,6 +6,8 @@ export type AgentEvent = {
 	name?: string;
 	account?: string;
 	result?: AgentResult;
+	op?: string;
+	args?: Record<string, unknown>;
 };
 
 export type AgentResult = {

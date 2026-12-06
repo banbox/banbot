@@ -91,6 +91,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regFactorAPI(api)
 	h.regOpsAPI(api)
 	h.regAgentAPI(api)
+	h.regScriptAPI(api)
 	h.regApprovalAPI(api)
 	h.regConfigEditAPI(api)
 	h.regSettingsDiagnosticsAPI(api)

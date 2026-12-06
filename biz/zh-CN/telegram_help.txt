@@ -17,6 +17,10 @@
 <b>钱包信息:</b>
 • <code>/wallet</code> - 查看当前账户钱包总额/可用/未实现盈亏
 
+<b>信号脚本:</b>
+• <code>/scripts</code> - 查看当前账户已启用的脚本与最近运行状态
+• <code>/script_off [脚本ID]</code> - 停用脚本（启用含交易能力的脚本需在 Web/MCP 确认）
+
 <b>其他:</b>
 • <code>/help</code> - 显示此帮助信息
 

@@ -41,6 +41,9 @@ type ChatRequest struct {
 	Messages         []Message   `json:"messages"`
 	Context          PageContext `json:"context"`
 	ShareTradingData *bool       `json:"share_trading_data,omitempty"`
+	// UI announces that the page can execute ui_cmd events (protocol v1).
+	// Without it the ui_* tools are not offered to the model.
+	UI *UICaps `json:"ui,omitempty"`
 }
 
 // Access is resolved by the HTTP surface for chat.
@@ -61,6 +64,8 @@ type event struct {
 	ID      string          `json:"id,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Account string          `json:"account,omitempty"`
+	Op      string          `json:"op,omitempty"`
+	Args    json.RawMessage `json:"args,omitempty"`
 }
 
 var errSteps = errors.New("step_limit")
@@ -68,7 +73,7 @@ var errSteps = errors.New("step_limit")
 func (r ChatRequest) valid() bool {
 	if len(r.Messages) == 0 || len(r.Messages) > maxMessages ||
 		r.Messages[len(r.Messages)-1].Role != schema.User ||
-		len(r.Context.Page) > 256 || len(r.Context.Symbol) > 100 || len(r.Context.Timeframe) > 20 {
+		len(r.Context.Page) > 256 || len(r.Context.Symbol) > 100 || len(r.Context.Timeframe) > 20 || !r.UI.valid() {
 		return false
 	}
 	for _, msg := range r.Messages {
@@ -97,6 +102,8 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 			Name: tool.Name, Desc: tool.Description, ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&input),
 		})
 	}
+	infos = append(infos, uiToolInfos(req.UI, access.Live)...)
+	infos = append(infos, resultPageInfo())
 	chat, err := chat.WithTools(infos)
 	if err != nil {
 		return err
@@ -122,6 +129,7 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 		history = append(history, &schema.Message{Role: msg.Role, Content: msg.Content})
 	}
 	var calls int
+	stash := resultStash{}
 	for step := 0; step < s.steps; step++ {
 		reply, err := streamReply(ctx, chat, history, emit)
 		if err != nil {
@@ -143,12 +151,30 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 			if err := emit(event{Type: "tool_call", Name: name, ID: call.ID}); err != nil {
 				return err
 			}
-			result := s.call(ctx, access, available, call)
+			var text string
+			var result mcp.Result
+			switch {
+			case findUITool(name) != nil:
+				result = s.callUI(ctx, access, req.UI, call, emit)
+				text = s.modelUIResult(result)
+			case name == resultPageTool:
+				var ok bool
+				if text, ok = stash.page(call.Function.Arguments); !ok {
+					result = rejected("unknown result reference")
+					text = `{"error":"unknown result reference"}`
+				} else {
+					result = mcp.Result{Data: map[string]any{"paged": true}}
+				}
+			default:
+				result = s.call(ctx, access, available, call)
+				full := marshalResult(result)
+				text = stash.fit(s.modelToolResult(access.Live, available[name], result, full))
+			}
 			data := encodeResult(result)
 			if err := emit(event{Type: "tool_result", Name: name, ID: call.ID, Result: data, Account: access.Account}); err != nil {
 				return err
 			}
-			history = append(history, schema.ToolMessage(s.modelToolResult(access.Live, available[name], result, data), call.ID))
+			history = append(history, schema.ToolMessage(text, call.ID))
 		}
 	}
 	return errSteps
@@ -200,6 +226,17 @@ func streamReply(ctx context.Context, chat model.ToolCallingChatModel, history [
 		reply.ToolCalls[i].Index = nil
 	}
 	return reply, nil
+}
+
+// marshalResult returns the complete JSON of a result without the browser
+// size cap.
+func marshalResult(result mcp.Result) json.RawMessage {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		raw, _ = json.Marshal(mcp.Result{Source: result.Source,
+			Error: &mcp.ToolError{Stage: "result", Reason: "Result is unavailable."}})
+	}
+	return raw
 }
 
 func encodeResult(result mcp.Result) json.RawMessage {

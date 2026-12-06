@@ -246,6 +246,9 @@ func SendMsg(msg map[string]interface{}) {
 	msgType := utils.GetMapVal(msg, "type", "")
 	item, ok := webhook[msgType]
 	if !ok {
+		item, ok = DefaultWebhook(msgType)
+	}
+	if !ok {
 		log.Error(fmt.Sprintf("webhook for %v not found!", msgType))
 		return
 	}

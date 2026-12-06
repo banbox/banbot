@@ -7,7 +7,7 @@ import (
 )
 
 func TestEmbeddedSkills(t *testing.T) {
-	want := []string{"banbot-live-ops", "banbot-optimize", "banbot-research"}
+	want := []string{"banbot-live-ops", "banbot-optimize", "banbot-research", "banbot-script-ops", "banbot-script-write"}
 	if got := ListSkills(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("skills %v", got)
 	}

@@ -39,6 +39,7 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	registerMCPKnowledge(r)
 	s.registerMCPResources(r)
 	registerMCPSkills(r)
+	s.registerMCPScript(r)
 	return r
 }
 
@@ -468,7 +469,7 @@ func registerMCPKnowledge(r *mcp.Registry) {
 		Lang  string   `json:"lang,omitempty"`
 		Names []string `json:"names,omitempty"`
 	}
-	mcp.Register(r, "get_kb", "Read embedded strategy knowledge for ts, factor, or statarb", mcp.Read,
+	mcp.Register(r, "get_kb", "Read embedded strategy knowledge for ts, factor, statarb, or script", mcp.Read,
 		func(_ context.Context, args kbArgs, _ *mcp.Source) (any, error) {
 			if args.Lang == "" {
 				args.Lang = "en"

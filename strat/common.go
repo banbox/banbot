@@ -84,6 +84,7 @@ func NewChecked(pol *config.RunPolicyConfig) (*TradeStrat, *errs.Error) {
 }
 
 func newLegacyStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *config.BadParamError) {
+	prepareStratPolicy(pol)
 	polID := pol.ID()
 	cacheKey := utils.MD5([]byte(polID + "\n" + pol.ToYaml()))
 	cacheMu.Lock()
@@ -101,7 +102,7 @@ func newLegacyStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *config.BadPar
 		return obj, nil
 	}
 	stratMakeMu.RLock()
-	makeFn, ok := stratFactories[pol.Name]
+	makeFn, ok := lookupStratFactoryLocked(stratFactories, pol.Name)
 	stratMakeMu.RUnlock()
 	if !ok {
 		panic("strategy not found: " + pol.Name)
@@ -1065,9 +1066,71 @@ func RegisterStrategy(name string, factory FuncMakeStrat) {
 // GetStrategyFactory returns a registered process-wide strategy definition.
 func GetStrategyFactory(name string) (FuncMakeStrat, bool) {
 	stratMakeMu.RLock()
-	factory, ok := stratFactories[name]
+	factory, ok := lookupStratFactoryLocked(stratFactories, name)
 	stratMakeMu.RUnlock()
 	return factory, ok
+}
+
+// StrategyResolver provides strategy factories for a dynamic name prefix such as
+// "js:" whose definitions can appear or change after a Runtime was created.
+// Resolve is consulted only when the name is not in the factory table.
+// Prepare stamps content fingerprints into pol.More before the cache key
+// (pol.ID()+pol.ToYaml()) is computed, so a changed definition never hits a
+// stale cached TradeStrat. It must not change pol.ID().
+type StrategyResolver struct {
+	Resolve func(name string) (FuncMakeStrat, bool)
+	Prepare func(pol *config.RunPolicyConfig)
+}
+
+var stratResolvers = make(map[string]StrategyResolver)
+
+// RegisterStrategyResolver registers (or replaces) the resolver of a name prefix.
+func RegisterStrategyResolver(prefix string, r StrategyResolver) {
+	if prefix == "" || r.Resolve == nil {
+		panic("strategy resolver requires prefix and Resolve")
+	}
+	stratMakeMu.Lock()
+	stratResolvers[prefix] = r
+	stratMakeMu.Unlock()
+}
+
+// lookupStratFactoryLocked requires stratMakeMu to be held (read or write).
+func lookupStratFactoryLocked(table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
+	if fn, ok := table[name]; ok {
+		return fn, true
+	}
+	for prefix, r := range stratResolvers {
+		if strings.HasPrefix(name, prefix) {
+			if fn, ok := r.Resolve(name); ok && fn != nil {
+				return fn, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func lookupStratFactory(table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
+	stratMakeMu.RLock()
+	defer stratMakeMu.RUnlock()
+	return lookupStratFactoryLocked(table, name)
+}
+
+func prepareStratPolicy(pol *config.RunPolicyConfig) {
+	if pol == nil {
+		return
+	}
+	stratMakeMu.RLock()
+	var prepare func(*config.RunPolicyConfig)
+	for prefix, r := range stratResolvers {
+		if r.Prepare != nil && strings.HasPrefix(pol.Name, prefix) {
+			prepare = r.Prepare
+			break
+		}
+	}
+	stratMakeMu.RUnlock()
+	if prepare != nil {
+		prepare(pol)
+	}
 }
 
 // UnregisterStrategy removes a process-wide strategy definition. Callers must

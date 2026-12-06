@@ -198,6 +198,8 @@ run_policy:
 3. 构造器：`func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, def research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error)`；输出 `factor.NewTargetPortfolio(spec, weights)`，`spec` 用入参。
 4. YAML：`portfolio: {builder: <name>-v1}`（显式值优先）。
 
+**脚本版 `EntryFilter`（slot=`entry_filter`）**：`runner.RegisterScriptPairs(base, ref, opts, build)` / `RegisterScriptRollingPairs(...)` 以 `<base>-js-<identity12>` 注册同一 `build`，并把脚本 `allow(ctx)->bool` 作为 `EntryFilter`（若 `build` 已设原生 `EntryFilter`，先原生后脚本，二者 AND）；YAML `definition` 填返回的名字。脚本版本/`Params`/`OnError` 变化即新名字（新哈希，旧持仓按旧名恢复）；`meta.params` 的键视为已读，不触发拼写告警。只在平仓态拟开仓时调用，平仓/止损不受影响。纯函数：无任何能力，时钟=`DecisionTime`，种子由身份+决策时间+配对推导。`ctx` 字段：`decisionTime/y/x/proposedSide/z/beta/halfLife/rollingCorr/hurst/spreadRSI/copulaProbYGivenX/copulaProbXGivenY/featuresY/featuresX`，NaN/Inf 导出为 `null`。脚本报错、超时、panic、产生副作用或返回非布尔时，默认拒绝本次开仓（`OnError: "deny"`，`"allow"` 需显式配置），并写入 `audit.Snapshot()` 的事件（最近 64 条，含决策时间/配对/原因/处理）。不提供脚本退场与脚本标量因子。
+
 有状态构造器每决策轮只能调用一次（重复会重复推进滤波状态），状态须每次运行私有。
 
 ### 2.8 滚动重选配对策略：`runner.RegisterRollingPairs`

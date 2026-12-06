@@ -158,6 +158,14 @@ Custom Telegram mode uses `token` and `chat_id`. Dashboard relay mode without a 
 
 Commands including `/orders`, `/close`, `/status`, `/disable` and `/enable` can affect trading. Confirm the selected account in multi-account operation. Channel authorization differs from Dashboard account roles; test delivery and control scope with a test account first. See [Notifications](./notifications.md) and [RPC API](../api/rpc.md) for configuration.
 
+### Signal scripts
+
+Scripts with `slot: signal` are triggered by the live signal runner after a bar closes (waiting `DelayBatchMS`) or by a cron schedule, read closed bars only, and can be enabled, hot-updated, rolled back and disabled while running, without a restart. Scripts run concurrently with each other and serially within one script; a failing or slow script does not affect the others, and repeated failures roll back to the previous healthy version automatically. Activation settings and `ctx.state` live under `scripts/signal/` in the data directory and are restored after a restart.
+
+- Scripts that only use `notify` can be enabled directly. Scripts with `trade` can only be enabled on dry_run/paper accounts, must be confirmed in Web or MCP, and need a carrier strategy (`carrier`) and a per-order cap (`max_cost`). **Trade capability is always rejected on real accounts (prod/test)**, and likewise on takeover, read-only and no-trade accounts.
+- `ctx.enter/ctx.exit` only produce intents; the remote command service executes them (idempotent, audited, accounts checked again). At most 3 intents are accepted per call.
+- See [Notifications](./notifications.md) for the message type and Telegram commands. The robot startup code must call `live.StartScriptSignal`.
+
 ### DashBoard UI
 You can configure `api_server` in the yml file. This will start a web service simultaneously when the bot is launched. After the bot is started, you can access the bot's DashBoard using the configured username and password to view the trading overview and manage the bot.
 ```yaml

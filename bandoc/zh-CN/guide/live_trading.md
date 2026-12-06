@@ -158,6 +158,14 @@ Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘
 
 `/orders`、`/close`、`/status`、`/disable`、`/enable` 等命令可能影响交易。多账户先确认当前选择的账户；通道授权不等同于 Dashboard 账户角色。先在测试账户验证通知和控制范围。完整配置见[通知指南](./notifications.md)及 [RPC API](../api/rpc.md)。
 
+### 信号脚本
+
+`slot: signal` 的脚本由实盘信号运行器在 bar 收盘后（沿用 `DelayBatchMS` 等待）或按 cron 触发，只读取已收盘 K 线，可在运行中启用、热更新、回滚和停用，无需重启；脚本之间并发、单脚本串行，一个脚本失败或超时不影响其他脚本，连续失败会自动回滚到上一个健康版本。启用配置与 `ctx.state` 保存在数据目录 `scripts/signal/` 下，重启后自动恢复。
+
+- 只含 `notify` 的脚本可直接启用；含 `trade` 的脚本只能在 dry_run/paper 账户启用，必须在 Web 或 MCP 确认，且需指定承载策略（`carrier`）与单笔上限（`max_cost`）。**真实账户（prod/test）上交易能力一律被拒绝**，接管、只读和禁止交易的账户同样如此。
+- `ctx.enter/ctx.exit` 只产生意图，由远程命令服务执行（幂等、审计、再次检查账户）；每次调用最多接受 3 个意图。
+- 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `live.StartScriptSignal`。
+
 ### DashBoard UI
 您可在yml中配置`api_server`，这将会在启动机器人时同时启动一个web服务，然后您可在机器人启动后通过配置的账号密码访问机器人的DashBoard，查看交易概况并管理机器人。
 ```yaml

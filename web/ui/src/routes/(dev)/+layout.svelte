@@ -48,6 +48,7 @@
       { href: localizeHref('/backtest'), label: m.backtest(), icon: 'trend' },
       { href: localizeHref('/optimize'), label: m.optimize(), icon: 'sliders' },
       { href: localizeHref('/factor'), label: m.u5_factor_nav(), icon: 'flask' },
+      { href: localizeHref('/script'), label: m.sc_nav(), icon: 'terminal' },
     ] },
     { label: m.nav_data(), items: [
       { href: localizeHref('/data'), label: m.nav_market_data(), icon: 'candles' },

@@ -599,6 +599,8 @@ func (t *Telegram) setupUpdateHandlers() {
 	t.registerHandler(handlerTypeMessageText, "/switch", matchTypePrefix, t.handleSwitchCommand)
 	t.registerHandler(handlerTypeMessageText, "/help", matchTypeExact, t.handleHelpCommand)
 	t.registerHandler(handlerTypeMessageText, "/menu", matchTypeExact, t.handleMenuCommand)
+	t.registerHandler(handlerTypeMessageText, "/scripts", matchTypeExact, t.handleScriptsCommand)
+	t.registerHandler(handlerTypeMessageText, "/script_off", matchTypePrefix, t.handleScriptOffCommand)
 
 	// 注册键盘按钮处理器
 	viewOrders := t.langMsg("view_orders", "📊 查看订单")

@@ -219,6 +219,14 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 - 按当前市场表登记：`EnsureCurSymbols*`（`ensureCurSymbolsWithRuntimeConfig`）只接受交易所当前市场表里的品种，否则 `symbol ... not found in the exchange market table`；例外仅限 `EnsureCurSymbolsWithRuntimeConfigRetired(allowRetired=true)`（因子存储回放且全部 run_policy 为 factor、全部配置为 Weights 时由 `entry/factor_storage.go:weightsOnlyFactorRun` 经 `goods.RuntimeDeps.AllowRetiredPairs` 打开）：库内有该品种、且其 1d/1h/15m/5m/1m 的 K 线 range 元数据与回测窗口 `TimeRange` 相交（`RetiredSymbolReplayable`；不看可能是合成标记的 `DelistMs`）时，按库内记录原样解析（复制存量 ListMs/DelistMs，不改写目录行）；数据早于窗口开始（或晚于窗口结束）的、未知的品种仍报错。因子 Weights 回放改走 `EnsureCurSymbolsSkippingUnavailable`（`resolveEnsureList`，BtFeatureLevel 9）：库内已知、但窗口内没有任何已存 K 线的退市/未上市品种不报错，而是不登记并返回 `skipped`（调用方 `goods.RefreshPairListWithRuntimeDeps` 把它们从池中拿掉、记 WARN 与 `RuntimeDeps.SkippedPairs`，即 PIT 规则下“本窗口不可用”）；库里不认识的品种和“全部成员都不可用”仍报 `ErrInvalidSymbol`；所有成员都有数据时结果与此前逐字节一致。statarb 的腿：池刷新同样把窗口内无数据的腿拿掉，由因子 runner 把含该腿的配对整次运行跳过（BtFeatureLevel 11，见 07_factor_engine），不再报错。品种目录的查找不依赖 `SymbolState` 是否为空：状态里没有该品种时（只登记了部分品种），`storedRetiredLookup` 经 `catalogSymbolLookup` 直接读 `exsymbol` 目录行（不写入状态）判断“库内已知”。被跳过的成员记入 `RuntimeDeps.SkippedPairs`（`orm.SkippedPair{Symbol, Reason}`，原因 `data_ends_before_window`/`data_starts_after_window`/`no_stored_data`），`entry/unified_backtest.go` 把它写成 `run.json` 的 `skipped_pairs`（只在有跳过时出现，无跳过时 run.json 字节不变）；statarb 被跳过的配对另以同一数组里的条目出现（`orm.SkippedPair.Pair` 为 `Y/X`，`Symbol` 为缺数据的腿，原因 `leg_unavailable`），全部配对被跳过时 `run.json` 带 `all_pairs_unavailable: true`（均仅在发生时出现）。窗口部分覆盖的退市成员保留，由因子 runner 的 PIT 规则在其数据结束时平仓（`run.json` 的 `DelistExits`/`UniverseDropLog`），其余成员继续。
 - SID 分配：`SIDAllocator`（symbol_state.go:15）原子递增；reservation 通过 `reservationKeys` 反查，保证同一 SID 不被两个逻辑键占用。PG 下由 `SymbolSIDRegistry.Reserve`（sid_registry.go:193，ON CONFLICT 返回既有行）保证唯一。
 
+### 脚本只读数据面（script/hosts）
+
+- `hosts.NewDataReader(DataDeps, DataOptions)` 实现 `script.DataReader`，依赖经构造函数注入（`data.RuntimeDeps`，可覆盖 `Series/Symbols/Vols/Clock`），不读全局。`Series` 封装 `web/base.QuerySeries`（内部 `Queries.WithReadContext(ctx)`，取消即中止查询），只读本地库，不触发下载。
+- PIT：`end` 钳制到 `AsOfMS`（脚本传入更晚值被忽略），并丢弃在 asof 时尚未收盘的行；默认取 end 前最近 `limit` 根。单次 ≤1000 行，读取器累计行数有上限（默认 20 万），超限返回 `limit` 错误。行为 `map[string]any`，自定义字段、整型/浮点类型与 NULL 原样保留，另补 `time`（及非零的 `end`）。
+- 读空不等于不存在（QuestDB WAL 写后读）：返回可重试的 `data_missing{pair,tf,range}`，只提示先用 download 任务补数据再重跑，读取路径不做任何回退/清理。
+- `RankByVolume` 默认用日线读取（与 `goods.GetSymbolVolsWithRuntimeDeps` 同公式：近 N 根 mean(close*volume)，不足 N 根的品种跳过），不会下载；`hosts.GoodsVols(deps)` 仅在无下载的回测运行时才复用 goods 实现。
+- `hosts.NewQuerier` 实现 `script.Querier`：订单经 `ormo.GetOrdersContext`（带 `MaxRows`，超限映射为 `limit` 错误）；持仓/余额由实盘侧注入 `AccountSource`，研究端返回 unavailable。
+
 ## 配置项与外部依赖
 
 ### 配置（`database` 段，config/types.go:194-203）

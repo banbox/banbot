@@ -822,3 +822,12 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 - 旧 `OnInfoBar(s, e, pair, tf)`：放入 `Info` 处理器，用 `data.Series("close")` 等替代 `e.Close`，并在 `OnDataSubs` 声明 `{Source:"kline", TimeFrame: tf}`。
 - 旧 `OnPairInfos`：改为 `OnDataSubs`（`ExSymbol` nil=当前品种）。
 - 旧 `ta.Cross(a, b)`：改为 `a.Cross(b)`。
+
+## 11. 脚本策略（`js:<name>`，JavaScript，无需重编译）
+- `run_policy` 写 `name: js:<script>`；脚本须为 `slot:'strategy'`，入口 `onData(ctx)` 与 `onBar(ctx)` 二选一（同时存在启动报 BadConfig），可选 `onOrder(ctx)`；`onCheckExit`/`onInfoBar`/`migrate` 仅在引擎识别时启用。`meta.timeframes/warmup/subs` 静态映射为 `TimeFrames/WarmupNum/OnPairInfos`（Inspect 阶段不执行 JS）。
+- `ctx` 字段：`bar`（DataEvent 字段 map，自定义列与 NULL 原样保留；onBar 为 OHLCV map）、`symbol/tf/role/event/position/orders/params/state/asof/backtest/warmup`。开平仓只能用 `ctx.enter({side,tag,stopLossPct,takeProfitPct,leverage,costRate,legalCost,riskRate,amount,limit,stop,orderType,stopBars})` / `ctx.exit({side,tag,rate,limit,enterTag,force})`，转为 `EnterReq/ExitReq` 入队，全部风控照旧；`CommandID=js/<name>/<hash12>/<symbol:tf:barMS:role>/<序号>`，重放幂等。脚本只能交易自己所在品种；预热期不下单不通知。
+- 指标 `ctx.ta`：`sma/ema/rma/wma/rsi/highest/lowest/atr(period[,field])`、`macd(fast,slow,signal[,field])`→`{macd,signal,hist}`、`boll(period,std[,field])`→`{upper,mid,lower}`、`cross(a,b)`（`['sma',5]`/`'close'`/数字）→1/-1/0、`get(field,back)`。指标状态在 Job 的 `ta.BarEnv` 中，**必须每根 bar 无条件调用**（不要放进条件分支）。Go 侧用 `strat.RegisterScriptTA(name, fn)` 扩展。
+- 参数：`meta.params` 中数字为默认值；`{default,min,max,int,dist}` 经 `RunPolicyConfig.Def/DefInt` 声明为超参，可被 `params:` 与优化器覆盖。回测确定性：`Backtest=true`、`ctx.asof`=bar 结束时间、`Math.random` 种子由脚本/品种/周期/时间派生。
+- 状态：`ctx.state` 由 Go 按 Job 保存在内存（不进检查点，重启后随预热重建）；`meta.stateVersion` 变化时调用 `migrate(ctx)`（`ctx.fromVersion/toVersion`），无 migrate 则清空。
+- 热更新：回调是固定闭包，每次调用读取 Registry 当前版本，逻辑与参数可热切换且不影响已开订单；`timeframes/warmup/subs/回调集合` 变化被拒绝（日志 `hot update ... rejected`，继续用旧版本），需重启或重载 policy。缓存键含 `More.script_hash`，新建 Job 用新版本；`run_policy[].id` 不随版本变化。
+- 保护：任一调用失败不产生任何意图；实盘 `ReportFailure`（连续 N 次自动回滚），**回测中脚本报错直接中止本次回测**（报错含脚本、品种、周期与原因，不上报注册表、不回滚，保证结果可复现）；`onCheckExit` 失败回退默认止损；实盘真实账户默认拒绝脚本交易，需 `strat.SetScriptTradeAuthorizer` 注入授权规则。

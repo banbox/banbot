@@ -930,6 +930,7 @@ func (state *State) NewStrategyChecked(pol *config.RunPolicyConfig) (*TradeStrat
 }
 
 func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *config.BadParamError) {
+	prepareStratPolicy(pol)
 	key := pol.ID() + "\n" + pol.ToYaml()
 	if stgy, ok := state.GetCachedStrategy(key); ok {
 		if stgy != nil {
@@ -944,7 +945,7 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 
 	localPol := pol.Clone()
 	state.ensureMaps()
-	makeFn, ok := state.factories[localPol.Name]
+	makeFn, ok := lookupStratFactory(state.factories, localPol.Name)
 	if !ok {
 		panic("strategy not found: " + localPol.Name)
 	}

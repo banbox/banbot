@@ -97,6 +97,12 @@ signal_push:
 - 消息进入容量 1024 的队列（满则丢最旧），由后台独立连接发送；发送失败按退避重试，重连后重发。每个腿有稳定的 `local_id`（`<订单Key>#enter`、`<订单Key>#exit#<出场时间>`），重发是幂等的。重启后会重发未平仓订单的入场腿。
 - 只推送完全成交的腿，不推送入场的部分成交。
 
+## 脚本通知（script_notify）
+
+信号脚本（`slot: signal`）调用 `ctx.notify` 时发送类型为 `script_notify` 的消息，内容带脚本名、版本、哈希前 8 位、品种、周期与级别。未配置 `webhook.script_notify` 时使用内置模板；渠道设置了 `msg_types` 白名单时需加入 `script_notify`。同一脚本、同一品种默认 60 秒内只发一条，被抑制的条数附在下一条消息末尾。启用含交易能力的脚本需要确认时，也会发一条同类型预览消息，提示到 Web 或 MCP 确认。
+
+Telegram 增加 `/scripts`（列出当前账户已启用脚本与最近运行状态）和 `/script_off <id>`（停用）。Telegram 不能启用脚本，也不能批准交易能力。
+
 ## 企业微信与 Telegram
 
 企业微信使用 `type: wework`，填写 `corp_id`、`agent_id`、`corp_secret`、`touser`。Telegram 自建机器人使用 `type: telegram`，填写 `token`、`chat_id` 等字段；全部配置形式见配置模板。

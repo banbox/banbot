@@ -61,7 +61,8 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 ## 功能模块组件
 
 #### K线图表系统 (KLine)
-- **src/lib/kline/Chart.svelte**: K线图主组件，封装了KlineCharts库。
+- **src/lib/kline/Chart.svelte**: K线图主组件，封装了KlineCharts库。同时向 `src/lib/agent/uibus.ts` 登记助手 `ui_cmd` 处理器（navigate、setWatchlist、addOverlay、highlight、clear），助手绘制的内容统一放在 `agent_ui` 分组，`clear` 或换品种时整体移除；自选品种以按钮条显示在工具栏下方（存于 `ChartSave.curSymbols`）。
+- **src/lib/kline/agentui.ts**: 结果协议到图表的纯函数映射：`markers` 变为 `barSignal` overlay（extendData 沿用既有拼写 `postion`，多空取最低/最高价定位，颜色经校验），`overlays` 只接受白名单名称（不含 trade、ruler、barSignal），`series` 按时间戳放入 `AgentSeriesValues` 指标的 `extendData`，另含高亮、时间范围限幅和品种宽松匹配。
 - **src/lib/kline/MenuBar.svelte**: 图表菜单栏，提供周期、指标、设置等功能。
 - **src/lib/kline/DrawBar.svelte**: 图表绘制工具栏。
 - **src/lib/kline/mydatafeed.ts**: K线图数据源适配器，负责从后端获取数据。
@@ -73,7 +74,7 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/lib/kline/Modal*.svelte**: K线图相关的各种设置模态框。
 
 #### 开发与回测 (Dev)
-- **src/lib/dev/CodeMirror.svelte**: 用于策略和配置编辑的代码编辑器,支持Go和YAML语法高亮。
+- **src/lib/dev/CodeMirror.svelte**: 用于策略和配置编辑的代码编辑器,支持Go和YAML语法高亮。`.js`/`.mjs` 文件当前以无高亮、无 Go 补全显示（未安装 `@codemirror/lang-javascript`，安装后在 `setValue` 中替换 `lang` 即可）。
 - **src/lib/dev/AllConfig.svelte**: 展示所有配置项的抽屉组件。
 - **src/lib/dev/DrawerDataTools.svelte**: 数据工具抽屉，提供数据下载、导入、导出等功能。
 - **src/lib/dev/RangeSlider.svelte**: 范围选择滑块组件。
@@ -92,7 +93,10 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/lib/ui/Turnstile.svelte**: Cloudflare Turnstile 验证码组件（脚本加载在 `turnstile-loader.ts`）。
 - **src/lib/dash/store.ts**: Dashboard的核心状态管理，包括机器人账户列表和当前活动账户。
 - **src/lib/dash/approvals.ts**：通过当前账户的仪表盘 API 读取审批列表与详情、提交批准、拒绝或人工核实。`src/routes/dash/+layout.svelte` 在切换会话时清理列表，窗口重新聚焦或每 30 秒刷新待处理计数。审批功能停用时隐藏计数。
-- **src/lib/agent/AgentPanel.svelte**：在实盘助手中展示写工具的影响预览及「查看审批」链接，并刷新侧栏计数。
+- **src/lib/agent/AgentPanel.svelte**：在实盘助手中展示写工具的影响预览及「查看审批」链接，并刷新侧栏计数。发送对话时带上 `ui:{v:1,ops}` 声明自己能执行 `ui_cmd`；收到 `ui_cmd{id,op,args}` 事件后交给 `uibus.ts` 执行，并以 `POST .../agent/ui_result {id,applied,reason,detail}` 回传结果。
+- **src/lib/agent/uibus.ts**：页面 UI 命令总线。页面（目前是 K 线图）登记能处理的 op，面板与结果卡片调用 `runUICmd`；无处理器返回 `no_chart`，实盘页拒绝 `setWatchlist`（`readonly_live`），只做展示，不触发交易。
+- **src/lib/agent/result.ts、ResultView.svelte**：解析工具或脚本结果里的 `{markers,overlays,series,symbols,table}`（也接受 `[{kind,...}]` 形式，并在 `data`、`data.output`、`data.result`、`data.ui_result` 中查找）。表格最多显示 50 行 12 列；品种列表复用 `PickList`，点选后跳转 K 线；有图表内容时提供「在图表上显示」「清除标注」。
+- **src/lib/script/**：脚本管理。`api.ts` 是页面所需的最小 REST 约定（开发端 `/api/dev/script/*`，实盘只读 `/api/bot/script/*`），`diff.ts` 做行级差异，`ScriptManager.svelte` 展示脚本列表、版本、差异、能力清单、试跑，以及启用、回滚、停用（先取 `confirm_preview`，显示 `reasons`/`preview_hints`，勾选确认后才提交）。实盘版只读，提供审批页入口和待审批计数。
 - **src/lib/order/**: 用于展示订单和持仓详情的组件。
 
 ## 路由页面
@@ -119,6 +123,8 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/routes/dash/strat_job/+page.svelte**: 策略任务管理页面。
 - **src/routes/dash/approvals/+page.svelte**：侧栏「审批」打开当前账户的审批列表。`/dash/approvals?id=<审批 ID>` 打开对应详情，显示影响预览、派发结果、可用的 Hub 命令证据及对账结论。同账户管理员可刷新查看结论，并重新输入仪表盘密码标记需要人工核实的记录。详情保留核实人及时间。批准、拒绝和人工核实均要求操作者与申请人不同。
 - **src/routes/dash/kline/+page.svelte**: 实盘K线图页面。
+- **src/routes/dash/script/+page.svelte**: 实盘脚本只读列表、版本与差异，以及审批入口；启用、回滚、停用需要在审批页确认。
+- **src/routes/(dev)/script/+page.svelte**: 研究端脚本管理页（`ScriptManager`，可试跑与启用）。
 - **src/routes/dash/series/+page.svelte**: 当前机器人运行时的任意时序数据查询页。
 - **src/routes/dash/perf/+page.svelte**: 账户收益表现统计页面。
 - **src/routes/dash/order/+page.svelte**: 订单和持仓管理页面。

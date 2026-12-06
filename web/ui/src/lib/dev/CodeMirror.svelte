@@ -41,6 +41,7 @@
   let lang: LanguageSupport | undefined = $state(go());
   let useTab = $state(true);
   let langCode = $state('');
+  let plainJs = $state(false);
 
   // 跟随界面主题：深色用 one-dark 语法配色，浅色用默认高亮；底色与边线取自主题变量
   let dark = $state(browser && document.documentElement.getAttribute('data-theme') === 'dark');
@@ -128,6 +129,9 @@
 
   // 监听value变化，根据内容设置语言
   $effect(() => {
+    // JavaScript files (scripts page) keep their own language code: lang-javascript is not installed,
+    // so they are shown without highlighting and without the Go completions.
+    if (plainJs) return;
     if (value) {
       const funcRegex = /\bfunc\s/;
       if (funcRegex.test(value)) {
@@ -315,6 +319,8 @@
     } else {
       lang = undefined;
     }
+    plainJs = ext === 'js' || ext === 'mjs';
+    if (plainJs) langCode = 'js';
     value = text;
 
     update_from_prop = true;

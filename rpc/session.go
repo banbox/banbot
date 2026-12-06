@@ -33,6 +33,7 @@ type Session struct {
 	stopDone chan struct{}
 	Orders   OrderManagerInterface
 	Wallets  WalletInfoProvider
+	scripts  ScriptCommandProvider
 }
 
 func NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountConfig) *Session {
@@ -115,6 +116,9 @@ func (s *Session) SendMsg(msg map[string]interface{}) {
 	values["name"] = name
 	msgType := utils.GetMapVal(values, "type", "")
 	template := s.config.Webhook[msgType]
+	if template == nil {
+		template, _ = DefaultWebhook(msgType)
+	}
 	if template == nil {
 		return
 	}

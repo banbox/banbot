@@ -1,0 +1,630 @@
+package strat
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/script"
+	ta "github.com/banbox/banta"
+)
+
+const dualMAScript = `const meta = {name:'dual_ma', slot:'strategy', capabilities:['trade'], timeframes:['1h'], warmup:30,
+  stateVersion:1, params:{fast:{default:5,min:2,max:30,int:true}, slow:{default:20,min:10,max:100,int:true}}};
+function onData(ctx){
+  const c = ctx.ta.cross(['sma', ctx.params.fast], ['sma', ctx.params.slow]);
+  if (c === 1) ctx.enter({side:'long', tag:'ma_up'});
+  else if (c === -1) ctx.exit({side:'long', tag:'ma_dn'});
+}`
+
+type scriptTestEnv struct {
+	t   *testing.T
+	reg *script.Registry
+}
+
+func (e *scriptTestEnv) put(name, src string) *script.Program {
+	e.t.Helper()
+	p, err := scriptPutActivate(e.reg, name, src)
+	if err != nil {
+		e.t.Fatalf("activate %s: %v", name, err)
+	}
+	return p
+}
+
+// putters keep one FileStore per registry so versions append.
+var scriptStores sync.Map
+
+func scriptPutActivate(reg *script.Registry, name, src string) (*script.Program, error) {
+	st, _ := scriptStores.Load(reg)
+	if st == nil {
+		return nil, errors.New("store missing")
+	}
+	store := st.(script.Store)
+	if _, _, err := store.Put(name, src, "", "test"); err != nil {
+		return nil, err
+	}
+	return reg.Activate(name, 0)
+}
+
+func newScriptEnv(t *testing.T) *scriptTestEnv {
+	t.Helper()
+	store := script.NewFileStore(t.TempDir())
+	reg := script.NewRegistry(store)
+	scriptStores.Store(reg, store)
+	SetScriptSource(NewScriptRegistrySource(reg))
+	t.Cleanup(func() {
+		scriptStores.Delete(reg)
+		SetScriptSource(nil)
+		SetScriptTradeAuthorizer(nil)
+		SetScriptNotifier(nil)
+	})
+	return &scriptTestEnv{t: t, reg: reg}
+}
+
+type intentRec struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (r *intentRec) add(s string) {
+	r.mu.Lock()
+	r.list = append(r.list, s)
+	r.mu.Unlock()
+}
+
+func (r *intentRec) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.list...)
+}
+
+// recordIntents installs an authorizer that records every intent and rejects
+// it, so no order machinery is touched.
+func recordIntents(rec *intentRec) {
+	SetScriptTradeAuthorizer(func(job *StratJob, name, hash string, in script.Intent) error {
+		rec.add(fmt.Sprintf("%s/%s/%s", in.Action, in.Side, in.Tag))
+		return errors.New("recorded")
+	})
+}
+
+func newScriptJob(t *testing.T, ts *TradeStrat, sym string) *StratJob {
+	t.Helper()
+	symbol := &orm.ExSymbol{ID: 1, Symbol: sym}
+	env, err := ta.NewBarEnv("fixture", "linear", sym, "1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.MaxCache = 512
+	return &StratJob{Symbol: symbol, Env: env, TimeFrame: "1h", DataHub: NewDataHub(512), Strat: ts,
+		TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true}
+}
+
+const hourMS int64 = 3600000
+
+func scriptPrice(bar int) float64 { return 100 + math.Sin(float64(bar)/8)*10 }
+
+// feedBar pushes one closed 1h bar through the job like the benchmark harness.
+func feedBar(t testing.TB, job *StratJob, bar int) {
+	t.Helper()
+	price := scriptPrice(bar)
+	at := int64(bar) * hourMS
+	event := &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: "1h", TimeMS: at, EndMS: at + hourMS, Closed: true,
+		Values: map[string]any{"open": price, "high": price + 1, "low": price - 1, "close": price, "volume": 100.0}}
+	if err := job.Env.OnBar(at, price, price+1, price-1, price, 100, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	fields := job.SetData(event)
+	job.Strat.OnData(job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: job.Symbol})
+}
+
+func TestScriptDualMAMatchesGoVersion(t *testing.T) {
+	env := newScriptEnv(t)
+	env.put("dual_ma", dualMAScript)
+	rec := &intentRec{}
+	recordIntents(rec)
+
+	pol := &config.RunPolicyConfig{Name: "js:dual_ma"}
+	ts, bad := NewState().NewStrategyChecked(pol)
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	if ts.OnData == nil || ts.OnBar != nil || ts.WarmupNum != 30 || ts.TimeFrames != "1h" {
+		t.Fatalf("meta not mapped: %+v", ts)
+	}
+	if len(pol.HyperParams()) != 0 { // defs live on the cloned policy held by the strategy
+		t.Log("pol defs merged")
+	}
+	if got := len(ts.Policy.HyperParams()); got != 2 {
+		t.Fatalf("meta.params with range should become 2 hyper params, got %d", got)
+	}
+	job := newScriptJob(t, ts, "BTC/USDT")
+
+	// Go reference on its own env.
+	refEnv, _ := ta.NewBarEnv("fixture", "linear", "REF", "1h")
+	refEnv.MaxCache = 512
+	var want []string
+	var got []string
+	for bar := 1; bar <= 400; bar++ {
+		price := scriptPrice(bar)
+		at := int64(bar) * hourMS
+		if err := refEnv.OnBar(at, price, price+1, price-1, price, 100, 0, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		switch ta.Cross(ta.SMA(refEnv.Close, 5), ta.SMA(refEnv.Close, 20)) {
+		case 1:
+			want = append(want, fmt.Sprintf("%d:enter/long/ma_up", bar))
+		case -1:
+			want = append(want, fmt.Sprintf("%d:exit/long/ma_dn", bar))
+		}
+		before := len(rec.snapshot())
+		feedBar(t, job, bar)
+		for _, s := range rec.snapshot()[before:] {
+			got = append(got, fmt.Sprintf("%d:%s", bar, s))
+		}
+	}
+	if len(want) < 6 {
+		t.Fatalf("reference produced too few signals: %v", want)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("script signals differ from Go version\nscript: %v\ngo:     %v", got, want)
+	}
+}
+
+func TestScriptPolicyHashInCacheKey(t *testing.T) {
+	env := newScriptEnv(t)
+	env.put("dual_ma", dualMAScript)
+	state := NewState() // created before any later registration
+	pol := func() *config.RunPolicyConfig { return &config.RunPolicyConfig{Name: "js:dual_ma"} }
+
+	p1 := pol()
+	s1, bad := state.NewStrategyChecked(p1)
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	id1, yaml1 := p1.ID(), p1.ToYaml()
+	if !strings.Contains(yaml1, ScriptHashKey) {
+		t.Fatalf("hash missing from yaml: %s", yaml1)
+	}
+	again, _ := state.NewStrategyChecked(pol())
+	if again != s1 {
+		t.Fatal("same script hash must hit the strategy cache")
+	}
+
+	env.put("dual_ma", strings.Replace(dualMAScript, "'ma_up'", "'ma_up2'", 1))
+	p2 := pol()
+	s2, bad := state.NewStrategyChecked(p2)
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	if s2 == s1 || p2.ToYaml() == yaml1 {
+		t.Fatal("changed script content must change the cache key")
+	}
+	if p2.ID() != id1 {
+		t.Fatalf("policy id must not change with script version: %s vs %s", p2.ID(), id1)
+	}
+	func() {
+		defer func() {
+			if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "strategy not found: js:missing") {
+				t.Fatalf("unknown script must fail like an unknown strategy, got %v", r)
+			}
+		}()
+		_, _ = state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:missing"})
+	}()
+}
+
+func TestScriptHotSwapAndRejectIncompatible(t *testing.T) {
+	env := newScriptEnv(t)
+	env.put("hs", `const meta={name:'hs',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ ctx.enter({side:'long', tag:'v1'}); }`)
+	rec := &intentRec{}
+	recordIntents(rec)
+	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:hs"})
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	job := newScriptJob(t, ts, "BTC/USDT")
+	feedBar(t, job, 1)
+	env.put("hs", `const meta={name:'hs',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ ctx.enter({side:'long', tag:'v2'}); }`)
+	feedBar(t, job, 2)
+	// incompatible: timeframe change must keep the pinned/previous logic
+	env.put("hs", `const meta={name:'hs',slot:'strategy',capabilities:['trade'],timeframes:['4h']};
+function onData(ctx){ ctx.enter({side:'long', tag:'v3'}); }`)
+	feedBar(t, job, 3)
+	if got := strings.Join(rec.snapshot(), ","); got != "enter/long/v1,enter/long/v2,enter/long/v1" {
+		t.Fatalf("hot swap sequence: %s", got)
+	}
+}
+
+func TestScriptConcurrentHotSwapRace(t *testing.T) {
+	env := newScriptEnv(t)
+	const a = `const meta={name:'cr',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ const s=ctx.state; s.n=(s.n||0)+1; if (s.n%3===0) ctx.enter({side:'long', tag:'a'}); }`
+	b := strings.Replace(a, "'a'", "'b'", 1)
+	env.put("cr", a)
+	var calls atomic.Int64
+	SetScriptTradeAuthorizer(func(job *StratJob, name, hash string, in script.Intent) error {
+		calls.Add(1)
+		if in.Tag != "a" && in.Tag != "b" {
+			t.Errorf("unexpected tag %q", in.Tag)
+		}
+		return errors.New("recorded")
+	})
+	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:cr"})
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ { // jobs share one TradeStrat
+		job := newScriptJob(t, ts, fmt.Sprintf("P%d/USDT", i))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for bar := 1; bar <= 150; bar++ {
+				feedBar(t, job, bar)
+			}
+		}()
+	}
+	swapDone := make(chan struct{})
+	go func() {
+		defer close(swapDone)
+		for i := 0; i < 60; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			next := b
+			if i%2 == 1 {
+				next = a
+			}
+			if _, err := scriptPutActivate(env.reg, "cr", next); err != nil {
+				t.Errorf("swap: %v", err)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	wg.Wait()
+	close(stop)
+	<-swapDone
+	if calls.Load() == 0 {
+		t.Fatal("no intents observed")
+	}
+}
+
+func TestScriptFailureNoOrderAndAutoRollback(t *testing.T) {
+	env := newScriptEnv(t)
+	good := `const meta={name:'fl',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ ctx.enter({side:'long', tag:'good'}); }`
+	bad := `const meta={name:'fl',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ ctx.enter({side:'long', tag:'half'}); throw new Error('boom'); }`
+	env.put("fl", good)
+	ts, berr := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fl"})
+	if berr != nil {
+		t.Fatal(berr)
+	}
+	rec := &intentRec{}
+	recordIntents(rec)
+	job := newScriptJob(t, ts, "BTC/USDT")
+	feedBar(t, job, 1)
+	env.put("fl", bad)
+	for bar := 2; bar < 2+script.DefaultMaxFailures; bar++ {
+		feedBar(t, job, bar)
+	}
+	if got := strings.Join(rec.snapshot(), ","); got != "enter/long/good" {
+		t.Fatalf("failing script must not queue half-done intents: %s", got)
+	}
+	if len(job.Entrys) != 0 {
+		t.Fatal("no EnterReq may be queued")
+	}
+	if v := env.reg.Version("fl"); v != 1 {
+		t.Fatalf("expected auto rollback to version 1, live version %d", v)
+	}
+	feedBar(t, job, 50)
+	if got := strings.Join(rec.snapshot(), ","); got != "enter/long/good,enter/long/good" {
+		t.Fatalf("after rollback good logic must run again: %s", got)
+	}
+}
+
+func TestScriptBacktestDeterministic(t *testing.T) {
+	env := newScriptEnv(t)
+	env.put("rnd", `const meta={name:'rnd',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ if (Math.random() > 0.5) ctx.enter({side:'long', tag:'r'+Math.floor(ctx.asof/1000)+'_'+Math.random().toFixed(6)}); }`)
+	run := func() string {
+		rec := &intentRec{}
+		recordIntents(rec)
+		ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:rnd"})
+		if bad != nil {
+			t.Fatal(bad)
+		}
+		job := newScriptJob(t, ts, "BTC/USDT")
+		for bar := 1; bar <= 80; bar++ {
+			feedBar(t, job, bar)
+		}
+		return strings.Join(rec.snapshot(), ",")
+	}
+	a, b := run(), run()
+	if a == "" || a != b {
+		t.Fatalf("backtest runs differ or empty:\n%s\n%s", a, b)
+	}
+}
+
+type fakeScriptSource struct {
+	cur   atomic.Pointer[ScriptVersion]
+	fails atomic.Int32
+}
+
+func (f *fakeScriptSource) Active(string) (*ScriptVersion, bool) {
+	v := f.cur.Load()
+	return v, v != nil
+}
+func (f *fakeScriptSource) ReportFailure(string, string, error) { f.fails.Add(1) }
+
+func fakeVersion(hash string, stateVer int, entries map[string]bool, call func(in script.CallInput) (*script.Result, error)) *ScriptVersion {
+	return &ScriptVersion{
+		Meta:    script.Meta{Name: "fake", Slot: script.SlotStrategy, StateVersion: stateVer, TimeFrames: []string{"1h"}},
+		Hash:    hash,
+		Entries: entries,
+		Call: func(_ context.Context, in script.CallInput) (*script.Result, error) {
+			return call(in)
+		},
+	}
+}
+
+func TestScriptStateVersionMigrateAndReset(t *testing.T) {
+	src := &fakeScriptSource{}
+	SetScriptSource(src)
+	t.Cleanup(func() { SetScriptSource(nil) })
+	var seen []string
+	call := func(in script.CallInput) (*script.Result, error) {
+		switch in.Entry {
+		case "migrate":
+			seen = append(seen, fmt.Sprintf("migrate:%v->%v", in.Input["fromVersion"], in.Input["toVersion"]))
+			in.State["migrated"] = true
+		default:
+			in.State["n"] = float64FromState(in.State["n"]) + 1
+			seen = append(seen, fmt.Sprintf("bar:n=%v,migrated=%v", in.State["n"], in.State["migrated"]))
+		}
+		return &script.Result{}, nil
+	}
+	src.cur.Store(fakeVersion("h1", 1, map[string]bool{"onData": true}, call))
+	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	job := newScriptJob(t, ts, "BTC/USDT")
+	feedBar(t, job, 1)
+	feedBar(t, job, 2)
+	// same shape, new stateVersion, no migrate entry: state resets
+	src.cur.Store(fakeVersion("h2", 2, map[string]bool{"onData": true}, call))
+	feedBar(t, job, 3)
+	// third version declares migrate
+	src.cur.Store(fakeVersion("h3", 3, map[string]bool{"onData": true, "migrate": true}, call))
+	feedBar(t, job, 4)
+	want := "bar:n=1,migrated=<nil>|bar:n=2,migrated=<nil>|bar:n=1,migrated=<nil>|migrate:2->3|bar:n=2,migrated=true"
+	if got := strings.Join(seen, "|"); got != want {
+		t.Fatalf("state handling:\n got %s\nwant %s", got, want)
+	}
+}
+
+func float64FromState(v any) float64 {
+	f, _ := scriptFloat(v)
+	return f
+}
+
+func TestScriptCheckExitFallbackAndOutput(t *testing.T) {
+	src := &fakeScriptSource{}
+	SetScriptSource(src)
+	t.Cleanup(func() { SetScriptSource(nil) })
+	mode := "exit"
+	src.cur.Store(fakeVersion("c1", 0, map[string]bool{"onData": true, "onCheckExit": true}, func(in script.CallInput) (*script.Result, error) {
+		if in.Entry != "onCheckExit" {
+			return &script.Result{}, nil
+		}
+		switch mode {
+		case "err":
+			return nil, &script.ScriptError{Kind: "runtime", Message: "boom"}
+		case "tag":
+			return &script.Result{Output: "my_tag"}, nil
+		case "none":
+			return &script.Result{Output: false}, nil
+		}
+		return &script.Result{Output: map[string]any{"tag": "tp", "rate": 0.5}}, nil
+	}))
+	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	if ts.OnCheckExit == nil {
+		t.Fatal("onCheckExit should be wired")
+	}
+	job := newScriptJob(t, ts, "BTC/USDT")
+	feedBar(t, job, 1)
+	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 7}}
+	if r := ts.OnCheckExit(job, od); r == nil || r.Tag != "tp" || r.ExitRate != 0.5 || r.OrderID != 7 {
+		t.Fatalf("object output: %+v", r)
+	}
+	mode = "tag"
+	if r := ts.OnCheckExit(job, od); r == nil || r.Tag != "my_tag" {
+		t.Fatalf("string output: %+v", r)
+	}
+	mode = "none"
+	if r := ts.OnCheckExit(job, od); r != nil {
+		t.Fatalf("false output must keep default logic: %+v", r)
+	}
+	mode = "err"
+	if r := ts.OnCheckExit(job, od); r != nil {
+		t.Fatalf("failure must fall back to default stop: %+v", r)
+	}
+	if src.fails.Load() != 1 {
+		t.Fatalf("failure not reported: %d", src.fails.Load())
+	}
+}
+
+func TestScriptFactoryRejectsBadScripts(t *testing.T) {
+	src := &fakeScriptSource{}
+	SetScriptSource(src)
+	t.Cleanup(func() { SetScriptSource(nil) })
+	noop := func(script.CallInput) (*script.Result, error) { return &script.Result{}, nil }
+	for name, v := range map[string]*ScriptVersion{
+		"both":    fakeVersion("x", 0, map[string]bool{"onData": true, "onBar": true}, noop),
+		"neither": fakeVersion("x", 0, map[string]bool{"onOrder": true}, noop),
+	} {
+		src.cur.Store(v)
+		_, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:" + name})
+		if bad == nil {
+			t.Fatalf("%s: want BadConfig", name)
+		}
+	}
+	other := fakeVersion("x", 0, map[string]bool{"onData": true}, noop)
+	other.Meta.Slot = script.SlotSignal
+	src.cur.Store(other)
+	if _, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:sig"}); bad == nil {
+		t.Fatal("non strategy slot must be rejected")
+	}
+}
+
+func TestScriptIntentConversionAndIdempotentID(t *testing.T) {
+	job := newScriptJob(t, &TradeStrat{}, "BTC/USDT")
+	feedBarEnv := func() {
+		_ = job.Env.OnBar(hourMS, 100, 101, 99, 100, 10, 0, 0, 0)
+	}
+	feedBarEnv()
+	req, err := scriptEnterReq(job, script.Intent{Action: "enter", Side: "short", Tag: "t",
+		Args: map[string]any{"stopLossPct": 0.02, "takeProfitPct": 0.05, "leverage": int64(3), "orderType": "limit", "limit": 99.5}})
+	if err != nil || !req.Short || req.Tag != "t" || req.Leverage != 3 || req.OrderType != core.OrderTypeLimit ||
+		req.Limit != 99.5 || math.Abs(req.StopLossVal-2) > 1e-9 || math.Abs(req.TakeProfitVal-5) > 1e-9 {
+		t.Fatalf("enter conversion: %+v err=%v", req, err)
+	}
+	if _, err := scriptEnterReq(job, script.Intent{Action: "enter", Side: "both"}); err == nil {
+		t.Fatal("bad side must fail")
+	}
+	ex, err := scriptExitReq(script.Intent{Action: "exit", Side: "long", Args: map[string]any{"rate": 0.5, "enterTag": "x"}})
+	if err != nil || ex.Dirt != core.OdDirtLong || ex.ExitRate != 0.5 || ex.EnterTag != "x" || ex.Tag != "script_exit" {
+		t.Fatalf("exit conversion: %+v err=%v", ex, err)
+	}
+	if scriptCommandID("n", "0123456789abcdef", "BTC:1h:1:main", 2) != "js/n/0123456789ab/BTC:1h:1:main/2" {
+		t.Fatal("command id format changed")
+	}
+}
+
+func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
+	src := &fakeScriptSource{}
+	SetScriptSource(src)
+	t.Cleanup(func() { SetScriptSource(nil); SetScriptTradeAuthorizer(nil) })
+	src.cur.Store(fakeVersion("r", 0, map[string]bool{"onData": true}, func(script.CallInput) (*script.Result, error) {
+		return &script.Result{}, nil
+	}))
+	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	job := newScriptJob(t, ts, "BTC/USDT")
+	cs := &core.State{LiveMode: true, EnvReal: true}
+	job.runtimeCore = cs
+	h := &scriptStrat{name: "fake"}
+	sink := &scriptIntentSink{h: h, job: job, hash: "r", evKey: "e"}
+	if err := sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Tag: "x"}); err != nil {
+		t.Fatalf("rejections must not surface as script failures: %v", err)
+	}
+	if len(job.Entrys) != 0 {
+		t.Fatal("real-money live trade must be rejected without authorizer")
+	}
+	// foreign symbol is rejected too
+	cs.EnvReal = false
+	SetScriptTradeAuthorizer(func(*StratJob, string, string, script.Intent) error { return errors.New("recorded") })
+	_ = sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Symbol: "ETH/USDT"})
+}
+
+func TestScriptParamSpecAndTADefaults(t *testing.T) {
+	sp := parseScriptParam(map[string]any{"default": 5.0, "min": 2.0, "max": 30.0, "int": true, "dist": "norm"})
+	if !sp.hasDef || !sp.hasRange || !sp.isInt || !sp.norm || sp.def != 5 {
+		t.Fatalf("%+v", sp)
+	}
+	if sp := parseScriptParam(7); !sp.hasDef || sp.hasRange || sp.def != 7 {
+		t.Fatalf("%+v", sp)
+	}
+	env, _ := ta.NewBarEnv("fixture", "linear", "X", "1h")
+	env.MaxCache = 512
+	names := []string{"sma", "ema", "rsi", "atr", "highest", "lowest", "wma", "rma"}
+	var fns map[string]any
+	var m, b any
+	for bar := 1; bar <= 60; bar++ { // banta indicators are streaming: call them every bar
+		p := scriptPrice(bar)
+		_ = env.OnBar(int64(bar)*hourMS, p, p+1, p-1, p, 100, 0, 0, 0)
+		fns = buildScriptTA(env)
+		for _, name := range names {
+			v := fns[name].(func(...any) any)(int64(14))
+			if f, ok := v.(float64); bar == 60 && (!ok || math.IsNaN(f)) {
+				t.Fatalf("%s -> %v", name, v)
+			}
+		}
+		m = fns["macd"].(func(...any) any)()
+		b = fns["boll"].(func(...any) any)(int64(20), 2.0)
+	}
+	if mm, ok := m.(map[string]any); !ok || math.IsNaN(mm["hist"].(float64)) {
+		t.Fatalf("macd %v", m)
+	}
+	if bb := b.(map[string]any); bb["upper"].(float64) <= bb["lower"].(float64) {
+		t.Fatalf("boll %v", b)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("bad ta args must panic into a script error")
+		}
+	}()
+	fns["sma"].(func(...any) any)("x")
+}
+
+// In a backtest a failing script must fail the run loudly and must NOT touch
+// the registry: no auto rollback, so the run is reproducible and the active
+// version stays what the user activated.
+func TestScriptBacktestFailureAbortsWithoutRollback(t *testing.T) {
+	env := newScriptEnv(t)
+	good := `const meta={name:'bf',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ ctx.enter({side:'long', tag:'good'}); }`
+	bad := `const meta={name:'bf',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
+function onData(ctx){ throw new Error('boom'); }`
+	env.put("bf", good)
+	env.put("bf", bad)
+	ts, berr := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:bf"})
+	if berr != nil {
+		t.Fatal(berr)
+	}
+	recordIntents(&intentRec{})
+	job := newScriptJob(t, ts, "BTC/USDT")
+	job.runtimeCore = &core.State{BackTestMode: true}
+	var msg string
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				msg = fmt.Sprint(r)
+			}
+		}()
+		feedBar(t, job, 1)
+	}()
+	if !strings.Contains(msg, "bf") || !strings.Contains(msg, "boom") {
+		t.Fatalf("backtest must abort with the script error, got %q", msg)
+	}
+	for bar := 2; bar < 2+script.DefaultMaxFailures+2; bar++ {
+		func() {
+			defer func() { _ = recover() }()
+			feedBar(t, job, bar)
+		}()
+	}
+	if v := env.reg.Version("bf"); v != 2 {
+		t.Fatalf("a backtest must never roll the live version back, got %d", v)
+	}
+}

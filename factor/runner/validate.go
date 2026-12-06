@@ -220,7 +220,7 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 			return c, err
 		}
 		if !ok {
-			return c, fmt.Errorf("runner: unregistered portfolio builder %q", c.Manifest.Portfolio.Builder)
+			return c, fmt.Errorf("runner: unregistered portfolio builder %q%s", c.Manifest.Portfolio.Builder, scriptHookHint(c.Manifest.Portfolio.Builder, "js-"))
 		}
 		customBuilder = true
 	}

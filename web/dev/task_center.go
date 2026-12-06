@@ -16,7 +16,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-const taskCenterModes = "('data_download','data_import','build','backtest','optimize')"
+const taskCenterModes = "('data_download','data_import','build','backtest','optimize','script_run')"
 const taskLogLimit = 32 << 10
 
 type taskCenterRow struct {
@@ -40,6 +40,7 @@ type taskCenterDetail struct {
 	LogPartial  bool                   `json:"logPartial,omitempty"`
 	Build       *taskCenterBuild       `json:"build,omitempty"`
 	Maintenance *taskCenterMaintenance `json:"maintenance,omitempty"`
+	Script      *scriptRunInfo         `json:"script,omitempty"`
 }
 
 func (s *DevServer) regTaskCenterAPI(api fiber.Router) {
@@ -51,7 +52,7 @@ func (s *DevServer) regTaskCenterAPI(api fiber.Router) {
 
 func taskCenterMode(mode string) bool {
 	switch mode {
-	case mcpDownloadMode, dataImportMode, buildTaskMode, "backtest", optimizeMode:
+	case mcpDownloadMode, dataImportMode, buildTaskMode, "backtest", optimizeMode, scriptRunMode:
 		return true
 	}
 	return false
@@ -140,6 +141,12 @@ func (s *DevServer) getCenterTask(c *fiber.Ctx) error {
 		s.taskMu.Unlock()
 		view.Error = taskFailure(task)
 		view.Log, view.LogPartial = s.researchTaskLog(task)
+	case scriptRunMode:
+		sv := scriptRunView(task)
+		view.Script, view.CanCancel = &sv.Info, s.canCancelScriptRun(task.ID)
+		if sv.Info.Error != nil {
+			view.Error = sv.Info.Error.Message
+		}
 	case buildTaskMode:
 		view.Build, view.Error, view.Log, view.LogPartial = s.buildTaskDetails(task)
 	case mcpDownloadMode, dataImportMode:
@@ -171,6 +178,11 @@ func (s *DevServer) cancelCenterTask(c *fiber.Ctx) error {
 		task, err = s.cancelResearchTask(ctx, task.ID, task.Mode)
 	case mcpDownloadMode, dataImportMode:
 		task, err = s.cancelMaintenanceTask(ctx, task.ID, task.Mode)
+	case scriptRunMode:
+		var view *ScriptRunView
+		if view, err = s.CancelScriptRun(ctx, task.ID); err == nil {
+			task.Status = view.Status
+		}
 	default:
 		return fiber.NewError(fiber.StatusConflict, "this task does not support cancellation")
 	}

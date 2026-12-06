@@ -2,6 +2,7 @@ package strat
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"sync"
@@ -603,6 +604,17 @@ func (d *DataFields) RawValue(name string) (any, bool) {
 	defer d.mu.RUnlock()
 	value, ok := d.rawMap[name]
 	return value, ok
+}
+
+// RawValues returns a shallow copy of the latest event's field map. Explicit
+// NULL fields stay present with a nil value; arbitrary field types are kept.
+func (d *DataFields) RawValues() map[string]any {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return maps.Clone(d.rawMap)
 }
 
 // Has reports whether the latest event contained name, including when its

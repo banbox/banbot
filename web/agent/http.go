@@ -25,6 +25,8 @@ type Server struct {
 	steps            int
 	shareTradingData bool
 	slots            chan struct{}
+	ui               uiHub
+	uiTimeout        time.Duration // tests only; 0 uses uiWait
 }
 
 // NewServer binds one agent to the owning Web server and config snapshot.

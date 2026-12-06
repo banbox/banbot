@@ -76,6 +76,7 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 			"Follow source.next_cursor with offset to continue a page. Report the account scope, any missing or unavailable evidence, and the tools used. "+
 			"Do not call write tools or infer that an unavailable lifecycle means the order never existed.", mcp.Read)
 	h.registerMCPWrites(r)
+	h.registerMCPScripts(r)
 	return r
 }
 

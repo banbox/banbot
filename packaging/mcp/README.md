@@ -23,7 +23,8 @@ arguments.
 
 The plugin includes research, optimization, and live operations workflow
 skills, available as `/banbot:banbot-research`, `/banbot:banbot-optimize`, and
-`/banbot:banbot-live-ops`. Live diagnostics require a separate authorized live
+`/banbot:banbot-live-ops`, plus `/banbot:banbot-script-write` and
+`/banbot:banbot-script-ops` for scripts. Live diagnostics require a separate authorized live
 connection. See the Claude Code [plugin manifest] and [MCP configuration]
 references for how `userConfig` and `${user_config.KEY}` work.
 

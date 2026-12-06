@@ -1,5 +1,5 @@
 // Package kb embeds the banbot strategy-engine knowledge base documents
-// (time-series, factor, statarb) in Chinese and English, so they can be
+// (time-series, factor, statarb, script) in Chinese and English, so they can be
 // loaded from code (e.g. to feed AI agents or serve over an API).
 package kb
 
@@ -40,7 +40,7 @@ func Names() []string {
 	return res
 }
 
-// GetKB returns the content of the given knowledge base topics (e.g. "ts", "factor", "statarb")
+// GetKB returns the content of the given knowledge base topics (e.g. "ts", "factor", "statarb", "script")
 // in the given language ("cn" or "en"). Multiple topics are joined by Separator.
 //
 //	kb.GetKB("cn", "ts", "factor")
@@ -57,7 +57,11 @@ func GetKB(lang string, names ...string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("kb: unknown name %q, available: %s", name, strings.Join(Names(), ","))
 		}
-		parts = append(parts, strings.TrimSpace(string(data)))
+		text := strings.TrimSpace(string(data))
+		if strings.ToLower(strings.TrimSpace(name)) == "script" {
+			text = strings.Replace(text, scriptRefMarker, strings.TrimSpace(scriptAPIRef(lang)), 1)
+		}
+		parts = append(parts, text)
 	}
 	return strings.Join(parts, Separator) + "\n", nil
 }

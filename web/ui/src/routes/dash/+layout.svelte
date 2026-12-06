@@ -91,6 +91,7 @@
     { label: m.nav_market(), items: [
       { href: localizeHref('/dash/kline'), label: m.kline(), icon: 'candles' },
       { href: localizeHref('/dash/series'), label: m.palette_series(), icon: 'table' },
+      { href: localizeHref('/dash/script'), label: m.sc_nav(), icon: 'terminal' },
     ] },
     { label: m.nav_diagnose(), items: [
       { href: localizeHref('/dash/inspect'), label: m.inspect_title(), icon: 'pulse' },

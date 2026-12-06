@@ -22,9 +22,11 @@ const researchAccess = "With the packaged read-only research server, use the ava
 const liveAccess = "Live diagnostics require a separately configured, authorized live MCP connection. The packaged server serves local read-only research. If no authorized live connection is available, ask the operator to provide the diagnostic results."
 
 var skillDescriptions = map[string]string{
-	"banbot-live-ops": "Review Banbot live status, risks, orders, and logs with an authorized live connection. Follow the operator approval workflow for live changes.",
-	"banbot-optimize": "Plan and review Banbot parameter searches, optimization trials, rolling windows, and out-of-sample robustness.",
-	"banbot-research": "Review Banbot strategy parameters and data coverage, plan backtests, and compare research results and assumptions.",
+	"banbot-live-ops":     "Review Banbot live status, risks, orders, and logs with an authorized live connection. Follow the operator approval workflow for live changes.",
+	"banbot-optimize":     "Plan and review Banbot parameter searches, optimization trials, rolling windows, and out-of-sample robustness.",
+	"banbot-script-ops":   "Activate, roll back, disable and monitor Banbot scripts, following confirmation, approval and blocked-operation responses.",
+	"banbot-script-write": "Write, validate and trial-run Banbot JavaScript scripts for research, filters and signals, then save a version.",
+	"banbot-research":     "Review Banbot strategy parameters and data coverage, plan backtests, and compare research results and assumptions.",
 }
 
 var skillDirs = []string{"claude-plugin/skills", "skills"}

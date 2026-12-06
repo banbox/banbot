@@ -168,7 +168,21 @@ const (
 	MsgTypeEntry  = "entry"
 	MsgTypeExit   = "exit"
 	MsgTypeMarket = "market"
+
+	// MsgTypeScriptNotify is sent by signal-slot scripts (ctx.notify).
+	MsgTypeScriptNotify = "script_notify"
 )
+
+// DefaultWebhook returns the built-in template of a message type that works
+// without any `webhook` configuration (currently script_notify only).
+func DefaultWebhook(msgType string) (map[string]string, bool) {
+	if msgType == MsgTypeScriptNotify {
+		return map[string]string{
+			"content": "{name} [script {script} v{version} {hash}]\n{symbol} {timeframe} {level}\n{text}{extra}",
+		}, true
+	}
+	return nil, false
+}
 
 var (
 	clientMap   = make(map[string]*http.Client)

@@ -15,13 +15,19 @@
   import {getApi} from '../netio';
   import {makeCloudInds} from './indicators/cloudInds';
   import {browser} from '$app/env';
-  import {build_ohlcvs, chartPalette, GetNumberDotOffset, getThemeStyles} from './coms';
+  import {build_ohlcvs, chartPalette, GetNumberDotOffset, getThemeStyles, makePeriod} from './coms';
   import {createAlertStore} from '../stores/alerts';
   import Alert from '../Alert.svelte';
   import type {Writable} from 'svelte/store';
   import {derived, writable} from 'svelte/store';
   import MenuBar from './MenuBar.svelte';
   import _ from 'lodash';
+  import {get} from 'svelte/store';
+  import {registerUIHandler, UI_OPS, type UIOutcome} from '../agent/uibus';
+  import {
+    AGENT_GROUP, AGENT_SERIES_INDICATOR, TIMEFRAME_PATTERN, buildHighlight, buildMarkers, buildOverlays,
+    buildSeries, clampRange, findSymbol, finite
+  } from './agentui';
 
   import { displayTimezone } from '$lib/stores/timezone';
   import * as m from '$lib/paraglide/messages';
@@ -29,6 +35,13 @@
   const datafeed = new MyDatafeed()
   overlays.forEach(o => kc.registerOverlay(o))
   figures.forEach(f => kc.registerFigure(f))
+  // 助手/脚本结果里的折线序列：数值按时间戳放在 extendData 中，与回测序列叠加同一思路
+  kc.registerIndicator<{value?: number}, unknown, Record<number, number>>({
+    name: AGENT_SERIES_INDICATOR,
+    precision: 6,
+    figures: [{key: 'value', type: 'line'}],
+    calc: (bars, ind) => bars.map(({timestamp}) => ({value: ind.extendData?.[timestamp]}))
+  })
   indicators.forEach((o: any) => {
     if(o.extendData == 'datafeed'){
       o.extendData = datafeed
@@ -157,7 +170,9 @@
       loadSymbolPeriod()
     }
     loadSymbols();
+    const stopAgentUI = registerUIHandler({ops: UI_OPS, run: runAgentCmd})
     return () => {
+      stopAgentUI()
       historyRequest++
       datafeed.unsubscribe()
       stopPeriod()
@@ -367,6 +382,120 @@
     $chart?.resize();
   })
 
+  // ---- 助手 ui_cmd：只做展示，不触发交易；绘制内容统一放在 AGENT_GROUP，clear 时整体移除 ----
+  let agentInds: string[] = []
+
+  function agentClear(){
+    $chart?.removeOverlay({groupId: AGENT_GROUP})
+    agentInds.forEach(id => $chart?.removeIndicator({id}))
+    agentInds = []
+  }
+
+  function waitKlineLoaded(since: number, ms = 8000): Promise<boolean>{
+    return new Promise(resolve => {
+      const t0 = Date.now()
+      const timer = setInterval(() => {
+        const loaded = get(ctx).klineLoaded > since
+        if(loaded || Date.now() - t0 > ms){
+          clearInterval(timer)
+          resolve(loaded)
+        }
+      }, 50)
+    })
+  }
+
+  async function agentNavigate(args: Record<string, any>): Promise<UIOutcome>{
+    const tf = typeof args.tf === 'string' ? args.tf : ''
+    const text = typeof args.symbol === 'string' ? args.symbol.trim() : ''
+    if((tf && !TIMEFRAME_PATTERN.test(tf)) || (!tf && !text && !args.range)) return {applied: false, reason: 'invalid_args'}
+    if($save.allSymbols.length === 0) await loadSymbols()
+    let info = $save.symbol
+    if(text){
+      const found = findSymbol($save.allSymbols, text, $save.symbol, args)
+      if(!found) return {applied: false, reason: 'symbol_not_found'}
+      info = found
+    }
+    const period = tf ? makePeriod(tf) : $save.period
+    const end = finite(args.range?.end_ms) ?? Date.now()
+    const start = finite(args.range?.start_ms) ?? adjustFromTo(period, end, batchNum)[0]
+    if(!(start < end)) return {applied: false, reason: 'invalid_args'}
+    const [from, to] = clampRange(start, end, period.secs, maxBarNum)
+    if(info.ticker !== $save.symbol.ticker) agentClear()
+    const since = get(ctx).klineLoaded
+    save.update(c => {
+      c.symbol = info
+      c.period = period
+      c.dateStart = fmtDateStr(from, 'YYYYMMDD', $displayTimezone)
+      c.dateEnd = fmtDateStr(to + 86400000, 'YYYYMMDD', $displayTimezone)
+      return c
+    })
+    ctx.update(c => {
+      c.timeStart = from
+      c.timeEnd = to
+      c.fireOhlcv += 1
+      return c
+    })
+    const ok = await waitKlineLoaded(since)
+    return {applied: ok, reason: ok ? undefined : 'load_timeout', detail: `${info.ticker} ${period.timeframe}`}
+  }
+
+  function agentAddOverlay(args: Record<string, any>): UIOutcome{
+    const chartObj = $chart
+    if(!chartObj) return {applied: false, reason: 'no_chart'}
+    const bars = chartObj.getDataList()
+    if(!bars.length) return {applied: false, reason: 'no_data'}
+    const marks = buildMarkers(args.markers, bars, {long: $save.colorLong, short: $save.colorShort})
+    const shapes = buildOverlays(args.overlays, bars)
+    const lines = buildSeries(args.series, bars)
+    marks.items.concat(shapes.items).forEach(o => chartObj.createOverlay(o as any))
+    lines.items.forEach(line => {
+      const id = chartObj.createIndicator({
+        name: AGENT_SERIES_INDICATOR, shortName: line.name, extendData: line.values
+      }, line.pane === 'main', line.pane === 'main' ? {id: 'candle_pane'} : {height: 86, minHeight: 64})
+      if(id) agentInds.push(id)
+    })
+    const drawn = marks.items.length + shapes.items.length + lines.items.length
+    const skipped = marks.skipped + shapes.skipped + lines.skipped
+    return {applied: drawn > 0, reason: drawn > 0 ? undefined : 'nothing_drawn', detail: `drawn ${drawn}, skipped ${skipped}`}
+  }
+
+  function agentHighlight(args: Record<string, any>): UIOutcome{
+    const chartObj = $chart
+    if(!chartObj) return {applied: false, reason: 'no_chart'}
+    const spec = buildHighlight(args, chartObj.getDataList())
+    if(!spec) return {applied: false, reason: 'out_of_range'}
+    chartObj.createOverlay(spec as any)
+    chartObj.scrollToTimestamp(spec.points[0].timestamp)
+    return {applied: true}
+  }
+
+  function agentWatchlist(args: Record<string, any>): UIOutcome{
+    const wanted: string[] = Array.isArray(args.symbols) ? args.symbols.filter((v: unknown) => typeof v === 'string').slice(0, 50) : []
+    const found = wanted.map(t => findSymbol($save.allSymbols, t, $save.symbol)).filter((v): v is SymbolInfo => !!v)
+    if(!found.length) return {applied: false, reason: 'symbol_not_found'}
+    save.update(c => {
+      c.curSymbols = _.uniqBy(found, s => `${s.exchange}/${s.market}/${s.ticker}`)
+      return c
+    })
+    return {applied: true, detail: `${found.length}/${wanted.length}`}
+  }
+
+  async function runAgentCmd(op: string, args: Record<string, any>): Promise<UIOutcome>{
+    switch(op){
+      case 'navigate': return agentNavigate(args)
+      case 'addOverlay': return agentAddOverlay(args)
+      case 'highlight': return agentHighlight(args)
+      case 'setWatchlist': return agentWatchlist(args)
+      case 'clear': agentClear(); return {applied: true}
+    }
+    return {applied: false, reason: 'ui_op_unsupported'}
+  }
+
+  function pickWatch(item: SymbolInfo){
+    $ctx.clickSymbolPeriod += 1
+    $save.symbol = item
+  }
+
   export function getChart(): Nullable<kc.Chart>{
     return $chart
   }
@@ -380,6 +509,16 @@
     {/each}
   </div>
   <MenuBar customLoad={customLoad} loadBump={loadBump} homeLink={homeLink}/>
+  {#if $save.curSymbols?.length}
+    <div class="agent-watch" role="group" aria-label={m.sc_watchlist()}>
+      {#each $save.curSymbols as item (`${item.exchange}/${item.market}/${item.ticker}`)}
+        <button type="button" class="btn btn-ghost btn-xs" class:btn-active={item.ticker === $save.symbol.ticker}
+          onclick={() => pickWatch(item)}>{item.shortName ?? item.ticker}</button>
+      {/each}
+      <button type="button" class="btn btn-ghost btn-xs btn-square" aria-label={m.sc_watchlist_clear()}
+        title={m.sc_watchlist_clear()} onclick={() => { $save.curSymbols = [] }}>×</button>
+    </div>
+  {/if}
   <div class="kline-content">
     {#if $save.showDrawBar}
       <DrawBar bind:this={drawBarRef}/>
@@ -399,6 +538,15 @@
     min-height: 0;
     color: var(--color-base-content);
     background-color: var(--color-base-100);
+  }
+
+  .agent-watch{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
+    border-bottom: 1px solid var(--color-base-300);
   }
 
   .kline-content{

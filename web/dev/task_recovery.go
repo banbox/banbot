@@ -16,7 +16,7 @@ import (
 
 const (
 	btStatusInterrupted  = btStatusCancelled + 1
-	recoverableTaskModes = "('data_download','data_import','backtest','optimize')"
+	recoverableTaskModes = "('data_download','data_import','backtest','optimize','script_run')"
 	taskExecutionDir     = ".dev-task-executions"
 )
 

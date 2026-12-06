@@ -4,6 +4,7 @@ import { site } from '$lib/stores/site';
 import { getAccApi, getApi } from '$lib/netio';
 import { dashboardUser } from '$lib/dash/request-account';
 import { readAgentStream, type AgentEvent } from './stream';
+import { uiCaps, type UIOutcome } from './uibus';
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 export type PageContext = {
@@ -48,6 +49,26 @@ export async function agentStatus(live: boolean) {
 	};
 }
 
+function agentEndpoint(live: boolean, name: 'chat' | 'ui_result') {
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	if (!live) return { url: get(site).apiHost + '/api/dev/agent/' + name, headers };
+	const account = get(acc);
+	if (!account.account || !account.token) throw new Error('chat_failed');
+	headers['X-Account'] = account.account;
+	headers['X-Authorization'] = 'Bearer ' + account.token;
+	return { url: account.url + '/api/bot/agent/' + name, headers };
+}
+
+/** Reports the outcome of a ui_cmd so the backend can answer the waiting tool call. */
+export async function reportUIResult(live: boolean, id: string, outcome: UIOutcome) {
+	try {
+		const { url, headers } = agentEndpoint(live, 'ui_result');
+		await fetch(url, { method: 'POST', headers, body: JSON.stringify({ id, ...outcome }) });
+	} catch {
+		// The backend times the command out; nothing else to do here.
+	}
+}
+
 export async function chat(
 	live: boolean,
 	messages: ChatMessage[],
@@ -56,19 +77,12 @@ export async function chat(
 	signal: AbortSignal,
 	receive: (event: AgentEvent) => void
 ) {
-	const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
-	let url = get(site).apiHost + '/api/dev/agent/chat';
-	if (live) {
-		const account = get(acc);
-		if (!account.account || !account.token) throw new Error('chat_failed');
-		url = account.url + '/api/bot/agent/chat';
-		headers['X-Account'] = account.account;
-		headers['X-Authorization'] = 'Bearer ' + account.token;
-	}
+	const { url, headers } = agentEndpoint(live, 'chat');
+	headers.Accept = 'text/event-stream';
 	const response = await fetch(url, {
 		method: 'POST',
 		headers,
-		body: JSON.stringify({ messages, context, share_trading_data: shareTradingData }),
+		body: JSON.stringify({ messages, context, share_trading_data: shareTradingData, ui: uiCaps() }),
 		signal
 	});
 	if (response.status === 409) throw new Error('sharing_policy_changed');

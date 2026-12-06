@@ -56,6 +56,7 @@ type RemoteCommand struct {
 	Job                 RemoteJobID
 	Entry               RemoteEntry
 	Params              map[string]float64
+	Script              *RemoteScript
 	approval            *remoteMCPApproval
 	notificationContext context.Context
 }
@@ -89,6 +90,7 @@ type RemoteCommandService struct {
 	now     func() time.Time
 	jobsMu  sync.Mutex
 	jobs    map[remoteJobKey]*remoteJobState
+	scripts RemoteScriptController
 }
 
 func NewRemoteCommandService() *RemoteCommandService {
@@ -137,6 +139,9 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 		s.mu.Unlock()
 		return nil, err
 	}
+	if isScriptAction(cmd.Action) && cmd.Idempotency == "" {
+		cmd.Idempotency = s.scriptDefaultKey(cmd)
+	}
 	hasIdempotency := cmd.Idempotency != "" || (cmd.Action == RemoteActionCloseOrder && cmd.OrderID > 0)
 	if hasIdempotency && cmd.Idempotency == "" {
 		cmd.Idempotency = cmd.defaultKey()
@@ -168,6 +173,9 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 				return nil, errs.NewMsg(errs.CodeParamInvalid, "invalid command payload")
 			}
 			payload = sha256.Sum256(encoded)
+		case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback,
+			RemoteActionScriptEnter, RemoteActionScriptExit:
+			payload = scriptPayloadDigest(cmd)
 		}
 	}
 
@@ -197,13 +205,15 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 		}
 	}
 	now := s.now()
-	rateKey := cmd.Source + ":" + cmd.commandPrincipal() + ":" + cmd.Action
-	if last, ok := s.lastHit[rateKey]; ok && now.Sub(last) < time.Second {
+	rateKey, minGap := cmd.rateLimit()
+	if last, ok := s.lastHit[rateKey]; minGap > 0 && ok && now.Sub(last) < minGap {
 		s.auditLocked(cmd, "rate_limited", nil, nil)
 		s.mu.Unlock()
 		return nil, errs.NewMsg(core.ErrOutOfResource, "remote command rate limited")
 	}
-	s.lastHit[rateKey] = now
+	if minGap > 0 {
+		s.lastHit[rateKey] = now
+	}
 	if hasIdempotency {
 		// Web callers can pass strings backed by a pooled request buffer.
 		key.actor = strings.Clone(key.actor)
@@ -243,6 +253,10 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 		res, err = s.runEntryPause(cmd)
 	case RemoteActionTestNotifications:
 		res, err = s.runNotificationTest(cmd)
+	case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback:
+		res, err = s.runScriptControl(cmd)
+	case RemoteActionScriptEnter, RemoteActionScriptExit:
+		res, err = s.runScriptIntent(cmd)
 	default:
 		err = errs.NewMsg(errs.CodeParamInvalid, "invalid remote action: %s", cmd.Action)
 	}

@@ -19,6 +19,7 @@
 | `strat/state_accessors.go` | `State` 的 job 注册表读写、快照（`CollectJobs`、`LookupJob`、`SetJobMap`）、env/version 访问 |
 | `strat/common.go` | 策略注册表（`RegisterStrategy`/`GetStrategyFactory`）、`New`/`NewChecked`（legacy 实例化与工厂参数错误包装）、`UpdateOrders`/`InitBar`、`CheckCustomExits`、订单事件 `FireOdChange`、历史订单与 Job 评分、fail-open 计数 |
 | `strat/base.go` | `StratJob` 开单/平仓校验与入队（`OpenOrder`/`openOrder`、`CloseOrders`/`closeOrders`）、仓位查询、`SetAllStopLoss`、回撤平仓 `drawDownExit`、自定义退出 `customExit` |
+| `strat/script_strat.go` | 脚本策略适配（`js:<name>`）：`StrategyResolver` 前缀工厂、`ScriptSource`/`ScriptRegistrySource`、固定闭包回调（`onData/onBar/onOrder/onCheckExit`）、意图→`EnterReq/ExitReq` 入队、`ctx.ta` 指标表（`RegisterScriptTA`）；见下文“脚本策略” |
 | `strat/account_state.go` | `StratJob` 只读账户状态（`AccountEquity`、`AvailableBalance`、`AccountDrawdown`）、`FuncAccountMetrics` 绑定与峰值净值（HWM）跟踪 |
 | `strat/intraday_session.go` | 按 `StratJob` 隔离的无前视日内会话与多日区间组件：`OpeningRangeTracker`/`StratJob.OpeningRange(WithOpts)`、`SessionRangeTracker`/`StratJob.SessionRange`、`PrevPeriodTracker`/`StratJob.PrevDayOHLC`/`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` |
 | `strat/execution_state.go` | Job 执行状态（`executionStateMu`）、请求队列（`enqueueEntry/Exit`、`DrainOrderRequests`）、订单处理互斥（`Begin/FinishOrderProcessing`）、`ProcessRuntimeOrders`、`WithOrderEvent`（CommandID 派生） |
@@ -80,6 +81,14 @@
 2. 运行期 `State.NewStrategy` / `State.NewStrategyChecked`（`state.go`）：按 `pol.ID()+ToYaml` 缓存；经 `invokeStratFactory` 调用工厂 → `cloneTradeStrat` → `validateDataCallbacks` → 默认值（`MinTfScore=0.75`、`StopLoss`、`RunTimeFrames`、`OdBarMax`）→ 绑定 runtime 依赖（`runtimeConfig/Accounts/Core/Clock/runtimeExplicit`）。当工厂通过 `pol.Require`/`Requiref` 或显式非 `runtime.Error` panic 拒绝参数时，归一为 `*config.BadParamError`（`core.ErrBadConfig`）：`*Checked` 直接返回 `*errs.Error` 且不写入策略缓存，无后缀 `NewStrategy`/`New` 继续抛出 `*config.BadParamError`；真正的 Go `runtime.Error`（空指针、越界、除零、类型断言失败等）原样向上 panic，不会伪装成 `BadConfig`。
 3. legacy 路径使用 `common.go` 的 `New` / `NewChecked`，缓存在包级 `cacheStrats`（命中时跳过工厂，会把上一个 Policy 的超参定义 `MergeDefsFrom` 到调用方 pol，保证 `HyperParams()` 可用）；两套实现的默认值逻辑重复。
 4. `CalcPairTfScores*`（`goods.go:allAllowTFsForStateChecked`）与 `LoadStratJobs*`（`main.go:loadStratJobsWithExchange`，含 `PairDup` 专属参数）均调用 `NewStrategyChecked` 向上透传 `core.ErrBadConfig`；`runtimeplan/inspect.go:makeStrategy` 调用 `NewStrategyChecked`，参数约束错误以 `[BadConfig] <msg>` 记入 `Unsupported`（`constructor_panic`），真实 `runtime.Error` 仍由 `recover` 保留原始 `runtime error:` 文本。
+
+### 脚本策略（`js:<name>`，`strat/script_strat.go`）
+- **工厂解析**：`RegisterStrategyResolver(prefix, StrategyResolver{Resolve, Prepare})`（`common.go`）。`State.newStrategy`/`newLegacyStrategy` 先调 `prepareStratPolicy`（把脚本哈希写入 `pol.More["script_hash"]`，使 `pol.ID()+ToYaml()` 随脚本内容变化而 `ID()` 不变），工厂表未命中时再走前缀解析器，所以 Runtime 创建后才激活的脚本也可见。`SetScriptSource(src)` 安装版本源并注册 `js:` 解析器；`NewScriptRegistrySource(reg)` 适配 `script.Registry`。
+- **构造**：只读 meta，不执行 JS。槽位须为 strategy，`onData`/`onBar` 二选一；`meta.timeframes/warmup/version/subs` → `TimeFrames/WarmupNum/Version/OnPairInfos`；带范围的 `meta.params` 经 `Def/DefInt` 声明超参。
+- **回调**：`OnData/OnBar/OnOrderChange/OnCheckExit` 是固定闭包；每次调用 `resolve()` 读取 Registry 当前版本，与构造时版本比较 `timeframes/warmup/subs/回调集合`，兼容则热切换，否则保持旧版本并记一次告警。`ctx.state` 与 `stateVersion` 按 `*StratJob` 存在 Go 内存（`StratJob.More` 不被检查点保存，脚本状态也不进检查点，重启靠预热重建）；调用串行化于 Job 状态锁。
+- **意图**：`scriptIntentSink` 实现 `script.IntentSink`，调用 `job.OpenOrder/CloseOrders`（即原有校验与入队），`CommandID=js/<name>/<hash12>/<event>/<seq>`；拒绝只记日志，不算脚本失败。真实账户实盘默认拒绝，`SetScriptTradeAuthorizer` 注入预授权；`SetScriptNotifier` 注入 `ctx.notify` 投递（策略层不依赖 biz/rpc）。
+- **失败保护**：调用失败 → 实盘 `ScriptSource.ReportFailure`（Registry 连续 N 次自动回滚）；回测中调用失败直接 panic 中止本次回测（不上报、不回滚）；成功 → `ReportSuccess`；`onCheckExit` 失败返回 nil 走默认止损。
+- `DataFields.RawValues()` 提供事件字段 map 的浅拷贝，供脚本 `ctx.bar` 使用。
 
 ### 2. 加载 Job（`strat/main.go:57 LoadStratJobsWithState` → `loadStratJobsWithExchange` `main.go:90`）
 1. 显式状态下整体持有 `lockJobsWriteForState`，结束后再回调 `OnShutDown` 与 WS 退订（`main.go:105-120` 附近的 defer），避免回调在锁内执行。

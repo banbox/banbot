@@ -40,6 +40,10 @@ type RemoteAuditRecord struct {
 	Cost                float64      `json:"cost,omitempty"`
 	Params              []string     `json:"parameters,omitempty"`
 	Enabled             *bool        `json:"enabled,omitempty"`
+	Script              string       `json:"script,omitempty"`
+	ScriptHash          string       `json:"script_hash,omitempty"`
+	ScriptSymbol        string       `json:"script_symbol,omitempty"`
+	ScriptCommandID     string       `json:"script_command_id,omitempty"`
 	UntilMS             int64        `json:"until_ms,omitempty"`
 	ErrCode             int          `json:"error_code,omitempty"`
 	Submitted           bool         `json:"submitted,omitempty"`
@@ -182,6 +186,15 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 		item.Side = cmd.Entry.Side
 		if remoteFinite(cmd.Entry.Cost) {
 			item.Cost = cmd.Entry.Cost
+		}
+	case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback,
+		RemoteActionScriptEnter, RemoteActionScriptExit:
+		if sc := cmd.Script; sc != nil {
+			item.Script, item.ScriptHash, item.ScriptSymbol, item.ScriptCommandID = sc.ID, sc.Hash, sc.Symbol, sc.CommandID
+			item.Side = sc.Side
+			if remoteFinite(sc.Cost) {
+				item.Cost = sc.Cost
+			}
 		}
 	case RemoteActionSetJobParams:
 		item.Params = slices.Sorted(maps.Keys(cmd.Params))

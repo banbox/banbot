@@ -29,6 +29,7 @@
 | `biz/determinism.go` | 回测确定性：**所有**回测（`config.OrderedBacktest()` / `RuntimeDeps.OrderedBacktest()`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/provider.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`executionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders` 取序，本地订单管理器缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用，返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`strictBacktestFor`） |
 | `biz/data_server.go` | gRPC FeaFeeder 服务（默认 `:6789`，收发上限 100MB 硬编码） |
 | `biz/remote_command.go` | `RemoteCommandService`：校验、幂等、1 秒限频、审计；平仓与交易开关 |
+| `biz/remote_command_script.go` | 脚本动作：`script_activate/disable/rollback`（控制信号运行器）与 `script_enter/exit`（脚本交易意图）；`RemoteScriptController` 接口、`BindScriptController`、账户模式与交易闸门 |
 | `biz/dashboard_events.go` | 按运行时和账户分发只读的订单与余额变动通知，供实盘 Web 订阅 |
 | `biz/job_orders.go` | `ProcessJobOrders`：策略异步回调发起下单；绑定订单处理器与账户资金读取器 |
 | `biz/account_metrics.go` | 账户实时权益、可用余额与峰值回撤读取（兼容 `BanWallets`、`SharedAccount`、`HubOrderMgr`、`HubAccountReader`），注入 `strat.State` 并在非预热 K 线推进时更新账户 HWM |
@@ -69,6 +70,8 @@
 | `live/crypto_trader.go` | `CryptoTrader`：execution 机器人借用的外壳。`NewCryptoTraderWithRuntimeDeps` 绑定 `biz.Trader` 与 lifecycle；`StartWebAPI`/`PublishSeries` 管理仪表盘 API；`schedulerForRun`/`currentTimeMS` 供维护任务取用；`runtimeShutdownLifecycle` 把停止/等待钩子接入 `runtime`；关停相位 `runShutdownPhases`（先逆序 stop 再 join）。不下单、不驱动行情 provider |
 | `live/account_check.go` | 启动前账户体检：`VerifyLiveAccountsWithRuntimeDeps` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccountWithExchange` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式 |
 | `live/execution_crons.go` | `StartExecutionRobotCrons`/`ExecutionRobotCronOptions`：execution 路径的维护任务，见「execution 路径的维护任务」 |
+| `live/script_signal.go` / `script_signal_reader.go` | `StartScriptSignal`：把 `live/scriptsignal` 信号运行器接入运行时（注册表订阅、远程命令控制器、Telegram 提供者、通知与意图出口、已收盘 K 线读取器） |
+| `live/scriptsignal/` | 信号运行器内核：bar 收盘/cron 触发、每脚本串行队列、全局并发上限、通知节流、交易闸门、ctx.state 文件存储、启用配置存储；只依赖 `script` 契约与小接口 |
 | `live/runtime_cron.go` | cron 注册（`*WithRuntime` 版本）：小时线补齐 `fetchHourKlinesFromWithRuntime`、市场加载、K 线延迟监控（含 `close_on_stuck`）、10 分钟收数汇总、策略输出落盘；`runtimeRunGate` 防止同一任务重入；`sendRuntimeMessage` |
 | `live/tools.go` | CLI/运维平仓 `CloseOrdersWithRuntimeDeps` 经 `biz.RemoteCommandService` 执行；只接受已绑定 execution 账户（内嵌 `SharedExecution` 或 Hub 桥）的 runtime，否则报 `closing orders requires a bound execution account`；`closeLocalOrdersWithRuntimeDeps` 经账户 `SharedOrderMgr`/`HubOrderMgr` 的 `ExitOrder` 平仓，不触碰交易所原始持仓 |
 
@@ -212,6 +215,17 @@
 - 启用审批的 dry_run API 在启动时及每 10 秒对账，每批最多 64 条。订单证据以审批命令 ID 和账户读取本地 Hub 日志。手动开仓需要 Hub 回执才能确认下游执行。全量平仓提交可由远程幂等结果或带审批 ID 的审计确认。控制命令可用远程幂等成功结果及审计，派发前拒绝或限频可由审计确认。读取最近 1 MiB 的完整远程审计记录，历史无审批 ID 的审计无法归因。订单提交或接受以命令回执为准，成交以订单视图为准。
 - 有证据时将 `dispatching` 或 `unknown` 归结为已执行或未执行，全部目标明确的混合结果保留逐目标 `partial` 回执。证据不足的中断派发在认领两分钟后归为待人工核实并释放并发额度。原审批 ID、派发时间、滚动调用及名义金额额度保留。待人工核实的结果在派发后一小时内继续查证，人工标记后停止。对账只读取命令及订单管理器证据，写入审批账本及核实审计。Hub 自身冻结命令恢复沿用原有命令 ID 和序号。接口见 [实盘 MCP](08_entry_opt_web_rpc.md#实盘-mcp)。
 
+#### 脚本信号运行器与脚本动作
+
+- **触发**：`live/scriptsignal.Runner` 管理 slot=signal 且已启用的脚本。每个脚本按启用配置的 `pairs`×`timeframes`（缺省取 meta.timeframes / meta.subs）在 bar 收盘并等待 `core.DelayBatchMS` 后触发，只读已收盘 K 线；激活前已收盘的 bar 不补触发，停顿后只触发最新一根。可选 `cron`（6 段，秒在前）经运行时调度器触发，回调只入队，脚本在脚本自己的工作协程内运行；上一轮 cron 未结束则跳过（`runGate` 语义）。cron 触发的脚本同样只产出通知与意图，不碰运行时状态。
+- **并发**：每个脚本一个队列（默认 64，满则丢弃并计数）和一个工作协程，因此单脚本串行；脚本之间并发，全局信号量限制同时运行的脚本数（默认 4），单次调用超时默认 5s，等待 K 线最多 20s。失败、panic、超时只影响该脚本；`data_missing` 不计为脚本失败。失败经 `registryFailures` 汇报到 `script.Registry`（只算当前 live 版本），连续失败达阈值由注册表自动回滚，运行器通过注册表订阅热切换到回滚后的版本，无需重启。运行中新增、更新、移除脚本通过 `Apply/Remove/Sync` 完成，正在执行的调用沿用启动时的版本。
+- **已收盘 K 线读取**（`script_signal_reader.go`）：先读本地存储（只读，不下载；spider 已采集的品种命中这里，不产生交易所请求）。首次缺失 5 秒后，对该 {品种,周期,bar} 最多一次经交易所 REST 拉取窗口（`orm.FetchApiOHLCVWithOptions`，走 banexg 限速，并发上限 2），结果只返回给脚本，不写 K 线表，因此不涉及 QuestDB WAL 可见性，也不改变策略订阅。脚本里 `ctx.data` 仍是只读本地读取。
+- **通知**：`ctx.notify` 经 `rpc` 发送 `script_notify` 消息（脚本名、版本、哈希前 8 位、品种、周期、级别、正文）。无 `webhook.script_notify` 配置时使用内置模板（`rpc.DefaultWebhook`）；渠道的 `msg_types` 若有白名单需加入 `script_notify`。按脚本+品种节流（默认 60s），被抑制的条数附在下一条消息上；运行器自身的失败与交易被拒通知使用独立的节流键。
+- **交易意图**：`ctx.enter/exit` 不直接下单。运行器先做本地闸门（有 `trade` 授权、账户非只读/接管/NoTrade、非真实账户、`script.Confirm(run_effects)` 未 Blocked 且已确认启用、品种在启用的 pairs 内、每次最多 3 个意图），再生成 `script_enter/script_exit` 远程命令（`Source=script`，`CommandID=script/<id>/<哈希前12位>/<bar 开盘或 cron 时刻>/<序号>/<品种>` 同时作为幂等键）。`RemoteCommandService` 在执行前再次独立检查：真实账户（`EnvReal`）一律拒绝（预授权规则未实现），无订单管理器/Hub 管理账户视为只读，`Confirm` 的 Blocked/Required 同样生效，入场金额不得超过启用时的 `max_cost`。入场经承载策略（启用时的 `carrier`）在该品种上的策略任务走 `runForceEnter` 路径；平仓只平承载策略在该品种上的未平订单（可按 side 过滤）。
+- **控制动作**：`script_activate/disable/rollback` 的幂等键默认为 `script:<id>:<哈希>:<动作>:<代数>`，代数在每次状态变化后递增（相同请求重试被去重，状态变化后的重复请求会重新执行）；限频按脚本单独计（同一脚本 100ms，不同脚本互不影响），`script_enter/exit` 不限频（由幂等 CommandID 与运行器单次上限约束）。启用需 `Confirm(activate)`：含 trade 的启用在 dry_run 需 `Confirmed`，真实账户直接 Blocked；停用永不被阻止。需要确认而未确认时向通知渠道发送预览（`script_notify`，提示去 Web/MCP 确认；Telegram 没有审批原语，不能确认）。动作写入既有远程审计（附 `script/script_hash/script_symbol/script_command_id`）。`BindScriptController` 以 `*core.State` 为键绑定控制器，同一运行时的所有 `RemoteCommandService` 都能找到它。
+- **状态与恢复**：`ctx.state` 按脚本与 {品种,周期} 存于 `<data_dir>/scripts/signal/state/<id>.json`，只在调用成功后写入（失败回滚到调用前），meta.stateVersion 变化时丢弃旧状态；既有检查点（`shared_checkpoint`）只覆盖订单/账户，不含脚本状态。启用配置（账户、pairs、周期、cron、能力、承载策略、max_cost、是否已确认）存于 `activations.json`；重启时对每条记录读取注册表的 live 版本并重新启用（真实账户上交易仍被闸门拒绝）。
+- **Telegram**：`/scripts` 列出当前账户已启用脚本与最近运行状态；`/script_off <id>` 经 `RemoteCommandService`（`script_disable`，来源 `telegram`）停用。不提供启用命令，含交易能力的启用与变更只能在 Web/MCP 确认。
+
 ### 9. 钱包记账
 
 - 回测/模拟：`EnterOd`（wallet.go:1099）→ 成交后 `ConfirmOdEnter`（:1199）；出场 `ExitOd`（:1235）→ `ConfirmOdExit`（:1287）；部分平仓 `CutPart`（:1344）；保证金与爆仓 `UpdateOds`（:1378，`marginRatio > 0.99` 返回 `ErrLiquidation` 并 Reset）。
@@ -354,6 +368,9 @@ execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 p
 - Hub 订单视图是重建对象而非回测中持久的同一对象：策略对 `od` 的字段直接赋值（非 `SetInfo`）会在下次投影丢失；`ProfitRate` 等按 bar 收盘价与最近视图刷新计算，浮盈精度为 bar 级；`MaxDrawDown` 沿用回测 `UpdateProfits` 的定义；重启后 `Info` 中的策略值是 JSON 形态。
 - Hub 路径的阶梯止盈/OCO 与进程内 `SharedOrderMgr` 的行为差异见「Hub 阶梯止盈与 OCO」。
 - 未成交入场终止的回调（见 §3）与回测的剩余差异：开放订单注册表保留带标签的 Delete 视图（不进入策略订单列表）；owner 隔离终止与无法判别的原因统一为 `force_exit`；策略用 `ExitRate<1` 只撤销部分未成交数量而入场继续时，其标签会作为该订单之后终止的候选原因，可能把稍后的超时误标为该标签；丢弃入场的回调为先派发后移除（崩溃于两者之间可能重复一次）。
+- `live.StartScriptSignal` 需由入口在 trader 与脚本注册表就绪后调用（需要运行时绑定的 `CryptoTrader`），当前入口尚未接线；未调用时 `script_*` 动作返回 "script runner is not available"。
+- 信号运行器的交易意图仅支持 dry_run/paper 且需要承载策略任务；`script_enter` 的 `stopLossPct/takeProfitPct/leverage` 等 args 暂未映射，只识别 `cost/limit/stopLoss`。
+- 注册表的自动回滚回调在持有注册表锁时触发；订阅回调只做热更新，移除脚本异步完成。
 - Telegram 订单管理器固定 `Confirmed: true`，因此 `remote_command` 的二次确认对 Telegram 通道不生效。
 - `RemoteCommandService` 的幂等记录（seen）无淘汰。
 - 配置示例文件中的数据库 URL、`corp_secret` 仅为示例值。

@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banexg/log"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap/zapcore"
@@ -114,6 +115,6 @@ func mcpReadOnlyTool(name string) bool {
 		"get_kb", "get_config_schema", "list_skills", "get_skill":
 		return true
 	default:
-		return false
+		return scriptmcp.IsReadTool(name)
 	}
 }

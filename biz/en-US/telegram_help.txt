@@ -17,6 +17,10 @@
 <b>Wallet Information:</b>
 • <code>/wallet</code> - View current account wallet total/available/unrealized PnL
 
+<b>Signal scripts:</b>
+• <code>/scripts</code> - List enabled scripts of the current account and their latest run status
+• <code>/script_off [script id]</code> - Disable a script (enabling scripts with trade capability must be confirmed in Web/MCP)
+
 <b>Other:</b>
 • <code>/help</code> - Show this help information
 

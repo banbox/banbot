@@ -169,6 +169,10 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	if traderErr != nil {
 		return traderErr
 	}
+	// Scripts must be installed before StartWebAPI: the MCP registry is built there.
+	if err := startScriptHost(trader); err != nil {
+		return err
+	}
 	// The dashboard reads this runtime's projected orders and archived history.
 	trader.SetDashboardLifecycle(c.AccountID, journal, client.LifecycleReader(binding.Account))
 	if apiErr := trader.StartWebAPI(); apiErr != nil {

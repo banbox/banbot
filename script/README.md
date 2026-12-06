@@ -1,0 +1,52 @@
+# script：沙箱 JS 引擎内核
+
+基于 goja（纯 Go）。所有接入点都是固定 `Slot`（入口函数、输入输出契约、能力上限固定），能力只能由 Go 宿主在绑定 `ctx` 时授予，脚本无法自行提权。契约见 `api.go`，设计见 `doc/script_agent_integration_plan.md`。
+
+## 文件
+
+| 文件 | 内容 |
+|---|---|
+| `api.go` | 导出类型与接口契约（只做向后兼容增补） |
+| `engine.go` | `Compile`、`(*Program).Call`、运行时池、错误转换、`DataMissing` |
+| `ctx.go` | `ctx.*` 模块绑定（data/query/notify/enter/exit/ui/kv/log）与 console |
+| `slots.go` | 7 个 `SlotSpec`（`Spec/Specs`）、输出规范化、写给 Agent 的 InputDoc/OutputDoc |
+| `confirm.go` | `Confirm(Operation)` 纯函数确认策略 |
+| `store.go` | `Store` 接口与 `NewFileStore`：追加版本 + `index.json`，原子写 |
+| `registry.go` | `Registry`：原子热切换、回滚、健康守护自动回滚、订阅 |
+
+## 脚本约定
+
+```js
+const meta = {name:'my_script', slot:'research', capabilities:['data.read'], params:{n:5}};
+function run(ctx) { /* ... */ }
+```
+
+- 严格模式，单文件，无 import/require/网络/文件/定时器；`eval` 与 `Function` 构造器被禁用。
+- 顶层只能定义 `meta` 与函数，Compile 时会在“裸运行时”（不含任何宿主函数，200ms 预算）里运行一次顶层来读取 `meta`。**不要依赖顶层可变全局变量**：每个 Program 有一个运行时池（上限 `min(GOMAXPROCS,8)`），实例间不共享顶层状态，状态只能放 `ctx.state`。
+- `meta` 允许字段：name、version、stateVersion、slot、doc、capabilities、params、timeframes、warmup、subs。未知字段报 `meta` 错误。`meta.name` 为空时取 `Compile` 的 name 参数，须匹配 `[a-z0-9_\-]{1,64}`。
+- strategy 槽 `onBar` 与 `onData` 互斥，`onOrder` 可选（未定义时 `Call` 直接返回空 Result）。入口可以是函数声明或顶层 const 箭头函数。
+
+## 能力与确定性
+
+- 有效能力 = `CallInput.Granted ∩ SlotSpec.Allowed ∩ Meta.Capabilities`。未授予的模块访问抛 `capability not granted: xxx`（`kind=capability`，Hint 说明是 meta 未声明、slot 不允许还是宿主未授权）。非 dry-run 且缺少对应 Provider（Notify/Intents/UI/KV）同样视为不可用。
+- `ctx.net` 目前不提供（Providers 无网络后端），`net` 能力只通过 `Confirm` 的确认策略约束。
+- `Math.random` 由 `CallInput.Seed` 确定性生成；`Date.now()/new Date()` 取 `AsOfMS`（为 0 且非回测时取真实时间）。同 seed/asof/输入的两次调用结果一致（前提是脚本不依赖顶层可变状态）。
+- 输入字段（`CallInput.Input`）以 goja 对 Go `map[string]any` 的包装暴露，保留自定义字段与 NULL（`null`），不走 typed OHLCV 快速路径。需要指标等宿主函数时，宿主可在 `Input["ta"]` 放入 `map[string]any{"rsi": func(...)}`。
+- `ctx.state` 是调用方传入的 map，就地修改，脚本失败时已做的修改**不会回滚**（宿主应在失败时丢弃该 state 或自行快照）。
+- PIT：`ctx.data.series` 把 `end` 钳制到 `AsOfMS`，并把 `AsOfMS` 写入 `SeriesReq`；DataReader 仍须自行强制并禁止触发下载，缺数据返回 `DataMissing(...)`（脚本原样得到 `kind=data_missing`）。
+
+## 效应与失败语义
+
+- ctx.notify/enter/exit/ui/kv.set 只收集进 `Result`。`dryRun=false` 且调用成功后才按 KV → Notify → Intents → UI 顺序分发；失败/超时/limit 的调用不产生任何分发。`dryRun=true` 永不调用 Providers 的写接口。KV 在同一次调用内读自己的写入。
+- 限制：Notice/Intent/UI/KV 写各 100 条；日志 200 行/16KiB（Pure 槽丢弃日志）；输出 JSON ≤1MiB；调用栈深 1000；单次读取行数 50 万；源码 256KiB。超限为 `kind=limit`，且不可被脚本 try/catch 吞掉。
+- 超时用 `time.AfterFunc + vm.Interrupt`（`kind=timeout`，运行时实例被丢弃重建）；宿主 panic 被回收为 `kind=runtime`。
+- `ScriptError.Kind`：syntax / meta / capability / timeout / runtime / output / data_missing / limit，带行列与可操作 Hint。
+
+## Store / Registry
+
+- Store 的 hash 是规范化源码的 sha256（用于幂等：与最新版本相同则返回已有版本）；`Program.Hash` 是 sha256(规范化源码 + meta JSON)，二者不同。
+- Registry 用 `atomic.Pointer` 切换，进行中的调用持有旧 `*Program` 不受影响。`ReportFailure` 连续 `MaxFailures`（默认 5）次后回滚到更早的健康版本；没有可用版本则停用。被判坏的版本不会被再次自动回滚到，显式 `Activate` 会清除其坏标记。
+
+## 性能
+
+`go test -bench . ./script/`：strategy 槽每 bar 回调（含 ctx 构建、状态读写）约 4µs/op、53 allocs。

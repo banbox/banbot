@@ -4,11 +4,21 @@ import (
 	"encoding/json"
 
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/scriptmcp"
 )
 
 // Only reviewed results are forwarded by default. Logs, arbitrary series,
 // reports and raw orders can contain trading data.
 func (s *Server) modelToolResult(live bool, tool mcp.Tool, result mcp.Result, full json.RawMessage) string {
+	if scriptmcp.IsTool(tool.Name) {
+		// Script tools return their own structured failures and approval
+		// previews. Contracts, sources and errors are not trading data, but
+		// run outputs, logs and effects are withheld unless sharing is on.
+		if result.Error != nil || s.shareTradingData {
+			return string(full)
+		}
+		return scriptmcp.ModelView(tool.Name, result.Data, full)
+	}
 	if live && tool.Level > mcp.Read {
 		if result.Error != nil {
 			return `{"status":"failed","details":"visible_in_browser_only"}`

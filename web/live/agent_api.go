@@ -46,6 +46,7 @@ func (h *apiHandlers) regAgentAPI(api fiber.Router) {
 	}
 	api.Get("/agent/status", withAccess(chat.Status))
 	api.Post("/agent/chat", withAccess(chat.Chat))
+	api.Post("/agent/ui_result", withAccess(chat.UIResult))
 	api.Get("/agent/order", h.getAgentOrder)
 	api.Get("/agent/settings", withAccess(func(c *fiber.Ctx, access agent.Access) error {
 		endpoint := agent.MCPSettings{Auth: "none"}

@@ -97,6 +97,12 @@ signal_push:
 - Messages are queued (1024, oldest dropped when full) and sent by a background connection; failed sends are retried with backoff and re-sent after a reconnect. Each leg has a stable `local_id` (`<order key>#enter`, `<order key>#exit#<exit time>`), so re-sends are idempotent. After a restart the entry legs of open orders are sent again.
 - Only fully filled legs are pushed; partial entry fills are not.
 
+## Script notifications (`script_notify`)
+
+Signal scripts (`slot: signal`) send messages of type `script_notify` through `ctx.notify`, carrying the script name, version, the first 8 characters of the hash, symbol, timeframe and level. Without a `webhook.script_notify` entry a built-in template is used; if a channel sets a `msg_types` allow-list, add `script_notify`. Per script and symbol only one message is sent per 60 seconds by default; the number of suppressed messages is appended to the next one. When enabling a script with trade capability needs confirmation, a preview message of the same type points to Web or MCP.
+
+Telegram adds `/scripts` (enabled scripts of the current account with their latest run status) and `/script_off <id>` (disable). Telegram cannot enable scripts or approve trade capability.
+
 ## WeCom and Telegram
 
 WeCom uses `type: wework` with `corp_id`, `agent_id`, `corp_secret` and `touser`. A custom Telegram bot uses `type: telegram` with `token`, `chat_id` and related settings. See the configuration template for all forms.

@@ -34,6 +34,7 @@ require (
 require (
 	github.com/banbox/bntp v0.1.0
 	github.com/banbox/cron/v3 v3.1.2
+	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
 	github.com/fasthttp/websocket v1.5.12
 	github.com/felixge/fgprof v0.9.5
 	github.com/flopp/go-findfont v0.1.0
@@ -54,6 +55,11 @@ require (
 	golang.org/x/sys v0.49.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	modernc.org/sqlite v1.61.1
+)
+
+require (
+	github.com/dlclark/regexp2/v2 v2.11.0 // indirect
+	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
 )
 
 require (

@@ -1,0 +1,444 @@
+package biz
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/script"
+	"github.com/banbox/banexg/errs"
+)
+
+// Script actions share the remote command service (idempotency, rate limit,
+// audit) with manual operations. Activate/Disable/Rollback control the live
+// signal runner; Enter/Exit carry trade INTENTS produced by a script and are
+// executed only after the pre-authorization checks below.
+const (
+	RemoteActionScriptActivate = "script_activate"
+	RemoteActionScriptDisable  = "script_disable"
+	RemoteActionScriptRollback = "script_rollback"
+	RemoteActionScriptEnter    = "script_enter"
+	RemoteActionScriptExit     = "script_exit"
+
+	// RemoteSourceScript marks commands emitted by the signal runner itself.
+	RemoteSourceScript = "script"
+
+	// control actions are limited per script; intents are not rate limited here
+	// (idempotent CommandID plus the runner's per-run cap bound them).
+	remoteScriptControlGap = 100 * time.Millisecond
+)
+
+// RemoteScript is the payload of every script action.
+type RemoteScript struct {
+	ID           string              `json:"id"`
+	Hash         string              `json:"hash,omitempty"` // version hash the caller reviewed
+	Pairs        []string            `json:"pairs,omitempty"`
+	TimeFrames   []string            `json:"timeframes,omitempty"`
+	Cron         string              `json:"cron,omitempty"`
+	Capabilities []script.Capability `json:"capabilities,omitempty"`
+	Carrier      string              `json:"carrier,omitempty"` // strategy job that carries entries/exits
+	MaxCost      float64             `json:"max_cost,omitempty"`
+
+	// intents
+	Event     string  `json:"event,omitempty"` // bar open ms or cron fire ms
+	Seq       int     `json:"seq,omitempty"`
+	Symbol    string  `json:"symbol,omitempty"`
+	Side      string  `json:"side,omitempty"`
+	Cost      float64 `json:"cost,omitempty"`
+	Limit     float64 `json:"limit,omitempty"`
+	StopLoss  float64 `json:"stop_loss,omitempty"`
+	CommandID string  `json:"command_id,omitempty"`
+}
+
+// RemoteScriptInfo describes one enabled script for Telegram/Web/MCP.
+type RemoteScriptInfo struct {
+	ID           string              `json:"id"`
+	Hash         string              `json:"hash"`
+	Version      int                 `json:"version"`
+	Account      string              `json:"account,omitempty"`
+	Pairs        []string            `json:"pairs,omitempty"`
+	TimeFrames   []string            `json:"timeframes,omitempty"`
+	Cron         string              `json:"cron,omitempty"`
+	Capabilities []script.Capability `json:"capabilities,omitempty"`
+	Confirmed    bool                `json:"confirmed"`
+	CanTrade     bool                `json:"can_trade"`
+	TradeNote    string              `json:"trade_note,omitempty"`
+	Runs         int64               `json:"runs"`
+	Failures     int64               `json:"failures"`
+	Notices      int64               `json:"notices"`
+	Intents      int64               `json:"intents"`
+	Blocked      int64               `json:"blocked_intents"`
+	LastRunMS    int64               `json:"last_run_ms,omitempty"`
+	LastOK       bool                `json:"last_ok"`
+	LastErr      string              `json:"last_error,omitempty"`
+}
+
+// RemoteScriptController is implemented by the live signal runner wiring.
+type RemoteScriptController interface {
+	// Info returns the enabled script, if any.
+	Info(id string) (RemoteScriptInfo, bool)
+	// List returns every enabled script, sorted by id.
+	List() []RemoteScriptInfo
+	// Generation changes after every successful state change of id, so a
+	// default idempotency key never replays an outdated outcome.
+	Generation(id string) int64
+	// Activate enables version Hash (empty: latest) of id with the given run
+	// configuration, hot-swapping a running version.
+	Activate(req RemoteScript, account, actor string, confirmed bool) (RemoteScriptInfo, error)
+	Disable(id string) error
+	Rollback(id string) (RemoteScriptInfo, error)
+}
+
+// SetScriptController binds the signal runner to this service.
+func (s *RemoteCommandService) SetScriptController(c RemoteScriptController) {
+	s.mu.Lock()
+	s.scripts = c
+	s.mu.Unlock()
+}
+
+// scriptControllers binds one controller per runtime (nil key: legacy single
+// runtime), so every RemoteCommandService of that runtime reaches the same
+// signal runner without being constructed after it.
+var scriptControllers sync.Map // *core.State -> RemoteScriptController
+
+// BindScriptController attaches c to the runtime owned by state (nil: legacy
+// runtime) and returns the function that detaches it.
+func BindScriptController(state *core.State, c RemoteScriptController) (unbind func()) {
+	scriptControllers.Store(state, c)
+	return func() { scriptControllers.CompareAndDelete(state, c) }
+}
+
+func (s *RemoteCommandService) scriptController() RemoteScriptController {
+	s.mu.Lock()
+	own := s.scripts
+	s.mu.Unlock()
+	if own != nil {
+		return own
+	}
+	var state *core.State
+	if s.deps != nil {
+		state = s.deps.Core
+	}
+	if v, ok := scriptControllers.Load(state); ok {
+		return v.(RemoteScriptController)
+	}
+	return nil
+}
+
+func isScriptAction(action string) bool {
+	switch action {
+	case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback,
+		RemoteActionScriptEnter, RemoteActionScriptExit:
+		return true
+	}
+	return false
+}
+
+// rateLimit returns the rate-limit bucket and the minimum gap between two
+// calls. Script control actions are limited per script (not per action type),
+// so an Agent can update several scripts back to back; intents are unlimited.
+func (cmd RemoteCommand) rateLimit() (string, time.Duration) {
+	base := cmd.Source + ":" + cmd.commandPrincipal() + ":" + cmd.Action
+	if !isScriptAction(cmd.Action) {
+		return base, time.Second
+	}
+	switch cmd.Action {
+	case RemoteActionScriptEnter, RemoteActionScriptExit:
+		return base, 0
+	}
+	id := ""
+	if cmd.Script != nil {
+		id = cmd.Script.ID
+	}
+	return base + ":" + id, remoteScriptControlGap
+}
+
+// scriptPayloadDigest is stable for identical requests.
+func scriptPayloadDigest(cmd RemoteCommand) [32]byte {
+	encoded, _ := json.Marshal(struct {
+		Script    *RemoteScript
+		Confirmed bool
+	}{cmd.Script, cmd.Confirmed})
+	return sha256.Sum256(encoded)
+}
+
+// scriptDefaultKey is id + version hash (+ action, + generation for control
+// actions). Intents carry their CommandID (script/hash/event/seq).
+func (s *RemoteCommandService) scriptDefaultKey(cmd RemoteCommand) string {
+	sc := cmd.Script
+	if sc == nil {
+		return ""
+	}
+	switch cmd.Action {
+	case RemoteActionScriptEnter, RemoteActionScriptExit:
+		return sc.CommandID
+	}
+	var gen int64
+	if c := s.scriptController(); c != nil {
+		gen = c.Generation(sc.ID)
+	}
+	return fmt.Sprintf("script:%s:%s:%s:%d", sc.ID, sc.Hash, cmd.Action, gen)
+}
+
+// ScriptAccountMode describes how script trading would behave on account.
+// readOnly covers accounts without an order manager and hub-managed
+// (takeover) accounts; they never trade for scripts.
+func (s *RemoteCommandService) ScriptAccountMode(account string) (real, dry, readOnly bool) {
+	real, dry = s.scriptEnvFlags(account)
+	mgr, err := s.remoteOrderManager(account)
+	if err != nil || s.checkAccount(account) != nil {
+		return real, dry, true
+	}
+	_, hub := mgr.(*HubOrderMgr)
+	return real, dry, hub
+}
+
+func (s *RemoteCommandService) scriptEnvFlags(account string) (real, dry bool) {
+	if s.deps != nil && s.deps.Core != nil {
+		return s.deps.Core.EnvReal, s.deps.Core.RunEnv == core.RunEnvDryRun
+	}
+	return core.EnvReal, core.RunEnv == core.RunEnvDryRun
+}
+
+// scriptTradeBlock reports why script trading is not allowed on account, or "".
+// It is enforced here as well as in the runner, so a forged command cannot
+// bypass it.
+func (s *RemoteCommandService) scriptTradeBlock(account string) string {
+	real, dry, readOnly := s.ScriptAccountMode(account)
+	if readOnly {
+		return "read-only, takeover or no-trade account"
+	}
+	if real {
+		return "trade on a real account is blocked until pre-authorization rules exist"
+	}
+	d := script.Confirm(script.Operation{
+		Kind: script.OpRunEffects, Slot: script.SlotSignal, Capabilities: []script.Capability{script.CapTrade},
+		LiveAccount: real, DryRunEnv: dry,
+	})
+	if d.Blocked {
+		return d.BlockedWhy
+	}
+	return ""
+}
+
+func (s *RemoteCommandService) runScriptControl(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	sc := cmd.Script
+	if sc == nil || sc.ID == "" {
+		return nil, errs.NewMsg(errs.CodeParamRequired, "script id required")
+	}
+	ctl := s.scriptController()
+	if ctl == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "script runner is not available in this runtime")
+	}
+	switch cmd.Action {
+	case RemoteActionScriptDisable:
+		// Disabling is never blocked or confirmed: it only removes capability.
+		if err := ctl.Disable(sc.ID); err != nil {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "disable script: %v", err)
+		}
+		return &RemoteCommandResult{}, nil
+	case RemoteActionScriptRollback:
+		info, ok := ctl.Info(sc.ID)
+		if !ok {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "script is not enabled: %s", sc.ID)
+		}
+		if err := s.scriptConfirm(cmd, script.OpRollback, info.Capabilities, true); err != nil {
+			return nil, err
+		}
+		if _, err := ctl.Rollback(sc.ID); err != nil {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "rollback script: %v", err)
+		}
+		return &RemoteCommandResult{}, nil
+	}
+	// activate
+	if len(sc.Pairs) == 0 && sc.Cron == "" && len(sc.TimeFrames) == 0 {
+		return nil, errs.NewMsg(errs.CodeParamRequired, "pairs/timeframes or cron required")
+	}
+	if slices.Contains(sc.Capabilities, script.CapTrade) {
+		if reason := s.scriptTradeBlock(cmd.Account); reason != "" {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "script trade blocked: %s", reason)
+		}
+		if sc.Carrier == "" || sc.MaxCost <= 0 {
+			return nil, errs.NewMsg(errs.CodeParamRequired, "trade scripts need carrier strategy and max_cost")
+		}
+	}
+	_, replacing := ctl.Info(sc.ID)
+	if err := s.scriptConfirm(cmd, script.OpActivate, sc.Capabilities, replacing); err != nil {
+		return nil, err
+	}
+	if _, err := ctl.Activate(*sc, cmd.Account, cmd.Actor, cmd.Confirmed); err != nil {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "activate script: %v", err)
+	}
+	return &RemoteCommandResult{}, nil
+}
+
+func (s *RemoteCommandService) scriptConfirm(cmd RemoteCommand, kind string, caps []script.Capability, replacing bool) *errs.Error {
+	real, dry := s.scriptEnvFlags(cmd.Account)
+	d := script.Confirm(script.Operation{
+		Kind: kind, Slot: script.SlotSignal, Capabilities: caps, LiveAccount: real, DryRunEnv: dry, Replacing: replacing,
+	})
+	if d.Blocked {
+		return errs.NewMsg(errs.CodeParamInvalid, "script operation blocked: %s", d.BlockedWhy)
+	}
+	if d.Required && !cmd.Confirmed {
+		s.sendScriptPreview(cmd, kind, caps, d)
+		return errs.NewMsg(errs.CodeParamInvalid, "script operation requires confirmation: %s", strings.Join(d.Reasons, "; "))
+	}
+	return nil
+}
+
+// sendScriptPreview tells the owner (Telegram and other channels) that an
+// operation is waiting for confirmation. Telegram has no approval primitive,
+// so the text only points to Web/MCP; nothing is executed from the channel.
+func (s *RemoteCommandService) sendScriptPreview(cmd RemoteCommand, kind string, caps []script.Capability, d script.ConfirmDecision) {
+	sc := cmd.Script
+	if sc == nil || cmd.Source == RemoteSourceScript {
+		return
+	}
+	capText := make([]string, len(caps))
+	for i, c := range caps {
+		capText[i] = string(c)
+	}
+	hash := sc.Hash
+	if len(hash) > 8 {
+		hash = hash[:8]
+	}
+	msg := map[string]interface{}{
+		"type": rpc.MsgTypeScriptNotify, "account": cmd.Account, "script": sc.ID, "version": "?", "hash": hash,
+		"symbol": strings.Join(sc.Pairs, ","), "timeframe": strings.Join(sc.TimeFrames, ","), "level": "warn",
+		"text": fmt.Sprintf("%s needs confirmation (%s). capabilities: %s. Confirm in Web or MCP; Telegram cannot approve.",
+			kind, strings.Join(d.Reasons, "; "), strings.Join(capText, ",")),
+		"extra": "",
+	}
+	if s.deps != nil {
+		if s.deps.Notifications != nil {
+			s.deps.Notifications.SendMsg(msg)
+		}
+		return
+	}
+	rpc.SendMsg(msg)
+}
+
+func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	sc := cmd.Script
+	if sc == nil || sc.ID == "" || sc.Symbol == "" {
+		return nil, errs.NewMsg(errs.CodeParamRequired, "script intent needs script id and symbol")
+	}
+	if cmd.Source != RemoteSourceScript {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "script intents can only come from the signal runner")
+	}
+	if sc.Carrier == "" {
+		return nil, errs.NewMsg(errs.CodeParamRequired, "carrier strategy required")
+	}
+	if reason := s.scriptTradeBlock(cmd.Account); reason != "" {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "script trade blocked: %s", reason)
+	}
+	// Confirmed carries the activation confirmation; run_effects with trade
+	// always requires it.
+	if err := s.scriptConfirm(cmd, script.OpRunEffects, []script.Capability{script.CapTrade}, false); err != nil {
+		return nil, err
+	}
+	if cmd.Action == RemoteActionScriptExit {
+		return s.runScriptExit(cmd)
+	}
+	if sc.Side != "long" && sc.Side != "short" {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "side must be long or short")
+	}
+	if sc.MaxCost > 0 && sc.Cost > sc.MaxCost {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "intent cost exceeds the activation max_cost")
+	}
+	jobID, ok := s.scriptCarrierJob(cmd.Account, sc.Symbol, sc.Carrier)
+	if !ok {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "no %s strategy task for %s", sc.Carrier, sc.Symbol)
+	}
+	enter := cmd
+	enter.Job = jobID
+	enter.Entry = RemoteEntry{Side: sc.Side, Cost: sc.Cost, Limit: sc.Limit, StopLoss: sc.StopLoss}
+	enter.Confirmed = true // checked above; runForceEnter needs the flag
+	return s.runForceEnter(enter)
+}
+
+// scriptCarrierJob picks the strategy task that carries script orders: the
+// named strategy on the symbol, lowest timeframe key first for determinism.
+func (s *RemoteCommandService) scriptCarrierJob(account, symbol, strategy string) (RemoteJobID, bool) {
+	var keys []string
+	jobs := s.remoteJobs(account)
+	for key, byStrat := range jobs {
+		if job := byStrat[strategy]; job != nil && job.Symbol != nil && job.Symbol.Symbol == symbol && job.Strat != nil {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return RemoteJobID{}, false
+	}
+	sort.Strings(keys)
+	job := jobs[keys[0]][strategy]
+	return RemoteJobID{Pair: symbol, TF: job.TimeFrame, Strategy: strategy}, true
+}
+
+func (s *RemoteCommandService) runScriptExit(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	sc := cmd.Script
+	ids, err := s.scriptOpenOrderIDs(cmd.Account, sc.Symbol, sc.Carrier, sc.Side)
+	if err != nil {
+		return nil, err
+	}
+	res := &RemoteCommandResult{}
+	var lastErr *errs.Error
+	for _, id := range ids {
+		exec, perr := s.prepareBotClose(RemoteCommand{Account: cmd.Account, OrderID: id, ExitTag: core.ExitTagUserExit})
+		if perr != nil {
+			res.FailNum++
+			lastErr = perr
+			continue
+		}
+		closed, failed, cerr := exec()
+		res.CloseNum += closed
+		res.FailNum += failed
+		if cerr != nil {
+			lastErr = cerr
+		}
+	}
+	res.Submitted = res.CloseNum > 0
+	return res, lastErr
+}
+
+func (s *RemoteCommandService) scriptOpenOrderIDs(account, symbol, strategy, side string) ([]int64, *errs.Error) {
+	var orders []*ormo.InOutOrder
+	if s.deps != nil {
+		if s.deps.Orders == nil {
+			return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+		}
+		open, lock := s.deps.Orders.GetOpenODs(account)
+		lock.Lock()
+		for _, od := range open {
+			orders = append(orders, od)
+		}
+		lock.Unlock()
+	} else {
+		var err *errs.Error
+		if orders, err = FindOpenOrders(account, 0); err != nil {
+			return nil, err
+		}
+	}
+	var ids []int64
+	for _, od := range orders {
+		if od == nil || od.IOrder == nil || od.Status >= ormo.InOutStatusFullExit ||
+			od.Symbol != symbol || od.Strategy != strategy {
+			continue
+		}
+		if side != "" && od.Short != (side == "short") {
+			continue
+		}
+		ids = append(ids, od.ID)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}

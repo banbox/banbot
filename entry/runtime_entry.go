@@ -80,6 +80,11 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 	if cfg == nil || cfg.Database == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "database config is required")
 	}
+	// Scripts (js: strategies, ScriptFilter) resolve from the shared registry
+	// in every command: backtest, optimize, dev server and live.
+	if _, scriptErr := installScriptHost(snapshot.DataDir); scriptErr != nil {
+		return nil, nil, errs.New(core.ErrRunTime, scriptErr)
+	}
 	logArgs := runtimeLogArgs(*args, snapshot, commands...)
 	logger, closeLogger, logErr := openEntryLogger(logArgs, snapshot.Location())
 	if logErr != nil {

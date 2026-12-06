@@ -5,7 +5,10 @@
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { isApprovalID } from '$lib/dash/approval-id';
 	import { refreshApprovals } from '$lib/dash/approvals';
-	import { agentStatus, chat, type ChatMessage, type PageContext } from './api';
+	import { agentStatus, chat, reportUIResult, type ChatMessage, type PageContext } from './api';
+	import ResultView from './ResultView.svelte';
+	import { parseResultView } from './result';
+	import { runUICmd } from './uibus';
 	import type { AgentEvent, AgentResult } from './stream';
 
 	let { live, scope, account = '', context, close }: {
@@ -127,6 +130,10 @@
 					if (matching && 'tool' in matching) matching.tool = event;
 					else entries.push({ tool: event });
 					if (live && approvalID(event)) void refreshApprovals();
+				} else if (event.type === 'ui_cmd' && event.id && event.op) {
+					// Display commands from the assistant; the outcome answers the waiting tool call.
+					const { id, op, args } = event;
+					void runUICmd({ id, op, args }, { live }).then((outcome) => reportUIResult(live, id, outcome));
 				} else if (event.type === 'error') {
 					failure = event.code || 'chat_failed';
 				} else if (event.type === 'status') {
@@ -284,6 +291,8 @@
 							</summary>
 							<pre class="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere border-t border-base-300 bg-base-200 px-2.5 py-2 text-xs leading-relaxed">{JSON.stringify(tool.result, null, 2)}</pre>
 						</details>
+						{@const view = tool.result.error ? undefined : parseResultView(tool.result.data)}
+						{#if view}<ResultView {view} {live} />{/if}
 						{@const refs = references(tool)}
 						{#if refs.length}
 							<div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-base-300 px-2.5 py-1.5">

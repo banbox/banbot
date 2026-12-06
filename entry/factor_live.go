@@ -739,6 +739,10 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if traderErr != nil {
 		return traderErr
 	}
+	// Scripts must be installed before StartWebAPI: the MCP registry is built there.
+	if err := startScriptHost(trader); err != nil {
+		return err
+	}
 	trader.SetDashboardLifecycle(c.AccountID, journal, nil)
 	if apiErr := trader.StartWebAPI(); apiErr != nil {
 		return apiErr
