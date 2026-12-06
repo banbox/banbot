@@ -15,7 +15,7 @@
   import {getApi} from '../netio';
   import {makeCloudInds} from './indicators/cloudInds';
   import {browser} from '$app/env';
-  import {build_ohlcvs, GetNumberDotOffset, getThemeStyles} from './coms';
+  import {build_ohlcvs, chartPalette, GetNumberDotOffset, getThemeStyles} from './coms';
   import {createAlertStore} from '../stores/alerts';
   import Alert from '../Alert.svelte';
   import type {Writable} from 'svelte/store';
@@ -41,11 +41,14 @@
     save = persisted('chart', new ChartSave()),
     class: className = '',
     customLoad=false,
+    homeLink=false,
   }: {
     ctx: Writable<ChartCtx>,
     save: Writable<ChartSave>,
     class?: string,
-    customLoad?: boolean
+    customLoad?: boolean,
+    /** 独立 /kline 页没有外壳，工具条最左侧显示回研究端首页的 Logo 链接 */
+    homeLink?: boolean
   } = $props()
 
   const maxBarNum = 5000;
@@ -105,6 +108,9 @@
       $chart?.resize()
     }
     window.addEventListener('resize', resize)
+    // 侧栏、助手面板、画线栏开合都会改变图表区域尺寸，不只是窗口缩放
+    const sizeWatch = new ResizeObserver(resize)
+    sizeWatch.observe(element)
     let chartObj = $chart!;
     chartObj.setLoadMoreDataCallback(({type, data, callback}) => {
       if($ctx.loadingKLine)return;
@@ -141,9 +147,11 @@
         if (request === historyRequest) $ctx.loadingKLine = false;
       });
     })
-    const styles = getThemeStyles($save.theme)
-    _.merge(styles, $state.snapshot($save.styles))
-    chartObj.setStyles(styles)
+    applyTheme()
+    chartObj.subscribeAction(kc.ActionType.OnVisibleRangeChange, avoidLegend)
+    // 图表配色跟随界面主题：html 的 data-theme 变化时重新读取令牌并套用
+    const themeWatch = new MutationObserver(applyTheme)
+    themeWatch.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']})
     $ctx.initDone += 1
     if (!customLoad){
       loadSymbolPeriod()
@@ -154,7 +162,8 @@
       datafeed.unsubscribe()
       stopPeriod()
       stopSymbol()
-      stopTheme()
+      themeWatch.disconnect()
+      sizeWatch.disconnect()
       stopOhlcv()
       stopResize()
       clearTimeout(loadBumpTimer)
@@ -203,6 +212,7 @@
     }
     const hasMore = loadMore && klines.length > 0;
     chartObj.applyNewData(klines, hasMore)
+    avoidLegend()
     if(kdata.lays && kdata.lays.length > 0 && !!drawBarRef){
       kdata.lays.forEach(o => {
         drawBarRef!.addOverlay(o)
@@ -287,24 +297,49 @@
     loadSymbolPeriod()
   })
 
-  // 监听主题变化
-  const theme = derived(save, ($save) => $save.theme);
-  const stopTheme = theme.subscribe((new_val) => {
-    console.log('theme change', new_val)
-    // 加载新指标时，修改默认颜色
-    if(new_val == 'light'){
-      $save.colorLong = 'green'
-      $save.colorShort = 'red'
+  // 套用当前界面主题的图表配色，用户在设置里保存的样式覆盖其上
+  function applyTheme(){
+    const palette = chartPalette(true)
+    if($save.theme !== palette.theme || $save.colorLong !== palette.up || $save.colorShort !== palette.down){
+      save.update(s => {
+        s.theme = palette.theme
+        // 加载新指标时使用的默认多空颜色
+        s.colorLong = palette.up
+        s.colorShort = palette.down
+        return s
+      })
     }
-    else{
-      $save.colorLong = 'green'
-      $save.colorShort = 'rgb(255,135,8)'
-    }
-    const styles = getThemeStyles($save.theme)
+    const styles = getThemeStyles()
     _.merge(styles, $state.snapshot($save.styles))
     $chart?.setStyles(styles)
-  })
-  
+    lastLineShown = _.get(styles, 'candle.priceMark.last.line.show') !== false
+    avoidLegend()
+  }
+
+  // 最新价超出可见价格区间时，klinecharts 把最新价虚线钳在图表顶部，正好穿过左上角的 OHLC 悬浮信息。
+  // 这时隐藏虚线，只保留价格轴上的最新价标签；回到可见区间后恢复。
+  let lastLineShown = true
+  let legendCheck: ReturnType<typeof setTimeout> | undefined
+  function avoidLegend(){
+    // 等数据载入引起的价格轴重新布局完成后再改样式：klinecharts 的画布在同一帧里收到重绘请求时会丢掉尺寸更新，轴文字会被拉伸
+    clearTimeout(legendCheck)
+    legendCheck = setTimeout(() => {
+      const obj = $chart
+      if(!obj) return
+      const list = obj.getDataList()
+      const last = list[list.length - 1]
+      const height = obj.getSize('candle_pane', kc.DomPosition.Main)?.height ?? 0
+      if(!last || !height) return
+      const y = (obj.convertToPixel({value: last.close}, {paneId: 'candle_pane'}) as Partial<kc.Coordinate>).y
+      if(typeof y !== 'number' || !Number.isFinite(y)) return
+      const wanted = _.get($state.snapshot($save.styles), 'candle.priceMark.last.line.show') !== false
+      const show = wanted && y > Math.max(height * 0.05, 40)
+      if(show === lastLineShown) return
+      lastLineShown = show
+      obj.setStyles({candle: {priceMark: {last: {line: {show}}}}})
+    }, 300)
+  }
+
   const timespan = derived(save, ($save) => $save.period.timespan);
   $effect(() => {
     if (!$chart) return;
@@ -338,18 +373,18 @@
 
 </script>
 
-<div class="kline-main {className}" data-theme="{$save.theme}" onclick={() => $ctx.clickChart += 1}>
+<div class="kline-main {className}" onclick={() => $ctx.clickChart += 1}>
   <div class="alerts-container">
     {#each $alerts as alert (alert.id)}
       <Alert type={alert.type} text={alert.text}/>
     {/each}
   </div>
-  <MenuBar customLoad={customLoad} loadBump={loadBump}/>
+  <MenuBar customLoad={customLoad} loadBump={loadBump} homeLink={homeLink}/>
   <div class="kline-content">
     {#if $save.showDrawBar}
       <DrawBar bind:this={drawBarRef}/>
     {/if}
-    <div bind:this={chartRef} class="kline-widget" role="application"
+    <div bind:this={chartRef} class="kline-widget" role="application" aria-label={m.kline()}
          onkeydown={(e) => e.key === 'Delete' && drawBarRef?.clickRemove()}></div>
   </div>
 </div>
@@ -360,8 +395,10 @@
     display: flex;
     flex-direction: column;
     position: relative;
-    color: var(--text-color);
-    background-color: var(--background-color);
+    min-width: 0;
+    min-height: 0;
+    color: var(--color-base-content);
+    background-color: var(--color-base-100);
   }
 
   .kline-content{
@@ -369,46 +406,17 @@
     display: flex;
     flex-direction: row;
     width: 100%;
-    height: var(--widget-height);
+    min-height: 0;
   }
 
   .kline-widget{
     flex: 1;
-    width: var(--widget-width);
-    height: var(--widget-height);
-    margin-left: 0;
+    min-width: 0;
+    min-height: 0;
     overflow: hidden;
   }
 
-  :host {
-    --period-bar-height: 38px;
-    --drawing-bar-width: 52px;
-    --widget-width: calc(100% - var(--drawing-bar-width));
-    --widget-height: calc(100% - var(--period-bar-height));
-  }
-
-  [data-theme="light"] {
-    --primary-color: #1677ff;
-    --selected-color: fade(#1677ff, 15%);
-    --hover-background-color: rgba(22, 119, 255, 0.15);
-    --background-color: #ffffff;
-    --popover-background-color: #ffffff;
-    --text-color: #051441;
-    --text-second-color: #76808F;
-    --border-color: #ebedf1;
-  }
-  [data-theme="dark"] {
-    --primary-color: #1677ff;
-    --selected-color: fade(#1677ff, 15%);
-    --hover-background-color: rgba(22, 119, 255, 0.15);
-    --background-color: #151517;
-    --popover-background-color: #1c1c1f;
-    --text-color: #cccccc;
-    --text-second-color: #929AA5;
-    --border-color: #292929;
-  }
-
-
+  /* 指标标题旁的图标（显示、隐藏、设置、移除）由 klinecharts 以字体方式绘制 */
   @font-face {
     font-family: 'icomoon';
     src:  url('/fonts/icomoon.eot?f4efml');
@@ -420,37 +428,4 @@
     font-style: normal;
     font-display: block;
   }
-
-  [class^="icon-"], [class*=" icon-"] {
-    /* use !important to prevent issues with browser extensions that change fonts */
-    font-family: 'icomoon' !important;
-    speak: never;
-    font-style: normal;
-    font-weight: normal;
-    font-variant: normal;
-    text-transform: none;
-    line-height: 1;
-
-    /* Better Font Rendering =========== */
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-  }
-
-  .icon-icon-close:before {
-    content: "\e900";
-    color: #fff;
-  }
-  .icon-icon-invisible:before {
-    content: "\e901";
-    color: #fff;
-  }
-  .icon-icon-setting:before {
-    content: "\e902";
-    color: #fff;
-  }
-  .icon-icon-visible:before {
-    content: "\e903";
-    color: #fff;
-  }
-
 </style>

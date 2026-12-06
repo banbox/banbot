@@ -10,6 +10,7 @@ const devPages: Page[] = [
   ['/', m.home], ['/strategy', m.strategy], ['/backtest', m.backtest_history],
   ['/backtest/compare', m.bt_compare], ['/optimize', m.optimize], ['/factor', m.u5_factor_nav],
   ['/data', m.data], ['/data/series', m.palette_series], ['/data/diagnostics', m.u4_diagnostics_nav],
+  ['/kline', m.kline],
   ['/data/series?view=export', m.series_export_title],
   ['/data/diagnostics/audit', m.u4_audit_title], ['/tasks', m.task_center],
   ['/setting', m.setting], ['/agent', m.agent_settings_title]

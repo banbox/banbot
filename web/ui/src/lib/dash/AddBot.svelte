@@ -6,7 +6,8 @@
   import {loadBotAccounts, save} from '$lib/dash/store';
 
   let submitting = $state(false);
-  let errorMsg = $state('');
+  let errorLines = $state<string[]>([]);
+  let fieldErrors = $state<{ url?: string | null; user?: string | null; pass?: string | null }>({});
   let urlPlaceholder = $state('');
 
   let {newBot}: {newBot: (m: BotTicket) => void} = $props()
@@ -44,13 +45,11 @@
     const userError = validateRequired(model.user_name);
     const passError = validateRequired(model.password);
 
-    if (urlError || userError || passError) {
-      errorMsg = [urlError, userError, passError].filter(Boolean)[0] || '';
-      return;
-    }
+    fieldErrors = { url: urlError, user: userError, pass: passError };
+    errorLines = [];
+    if (urlError || userError || passError) return;
 
     submitting = true;
-    errorMsg = '';
 
     try {
       const data = await postApi(`${model.url}/api/login`, {
@@ -74,15 +73,15 @@
         await loadBotAccounts(info);
         newBot(info);
       } else if (data.code === 401) {
-        errorMsg = m.bad_user_pwd();
+        errorLines = [m.bad_user_pwd()];
       } else {
-        errorMsg = m.bad_url({url: model.url});
+        errorLines = [m.bad_url({url: model.url})];
         if (model.url !== window?.location.origin) {
-          errorMsg += `<br>${m.bad_url_cors({url: window.location.origin})}`;
+          errorLines.push(m.bad_url_cors({url: window.location.origin}));
         }
       }
     } catch (error) {
-      errorMsg = m.connect_failed({err: error as string});
+      errorLines = [m.connect_failed({err: error as string})];
       console.error('login error', error);
     } finally {
       submitting = false;
@@ -90,62 +89,67 @@
   }
 </script>
 
-<div class="max-w-md mx-auto">
-  <form onsubmit={handleSubmit} class="space-y-4">
-    <fieldset class="fieldset">
-      <label class="label" for="bot_url">
-        <span>{m.bot_url()}</span>
-      </label>
-      <input
-        id="bot_url"
-        type="text"
-        bind:value={model.url}
-        placeholder={urlPlaceholder}
-        class="input w-full"
-      />
-    </fieldset>
+<form onsubmit={handleSubmit} class="flex flex-col gap-3" novalidate>
+  <label class="flex flex-col gap-1 text-sm" for="bot_url">
+    <span class="bb-muted">{m.bot_url()}</span>
+    <input
+      id="bot_url"
+      type="url"
+      inputmode="url"
+      autocomplete="url"
+      bind:value={model.url}
+      placeholder={urlPlaceholder}
+      aria-invalid={fieldErrors.url ? 'true' : undefined}
+      aria-describedby="bot_url_hint"
+      class="input input-sm w-full"
+    />
+    {#if fieldErrors.url}
+      <span id="bot_url_hint" class="text-error text-xs" role="alert">{fieldErrors.url}</span>
+    {:else}
+      <span id="bot_url_hint" class="bb-subtle text-xs">{m.dashm_add_bot_hint()}</span>
+    {/if}
+  </label>
 
-    <fieldset class="fieldset">
-      <label class="label" for="user_name">
-        <span>{m.user_name()}</span>
-      </label>
-      <input
-        id="user_name"
-        type="text"
-        bind:value={model.user_name}
-        placeholder={m.input_username()}
-        class="input w-full"
-      />
-    </fieldset>
+  <label class="flex flex-col gap-1 text-sm" for="user_name">
+    <span class="bb-muted">{m.user_name()}</span>
+    <input
+      id="user_name"
+      type="text"
+      autocomplete="username"
+      bind:value={model.user_name}
+      placeholder={m.input_username()}
+      aria-invalid={fieldErrors.user ? 'true' : undefined}
+      class="input input-sm w-full"
+    />
+    {#if fieldErrors.user}<span class="text-error text-xs" role="alert">{fieldErrors.user}</span>{/if}
+  </label>
 
-    <fieldset class="fieldset">
-      <label class="label" for="password">
-        <span>{m.password()}</span>
-      </label>
-      <input
-        id="password"
-        type="password"
-        bind:value={model.password}
-        placeholder={m.input_password()}
-        class="input w-full"
-      />
-    </fieldset>
+  <label class="flex flex-col gap-1 text-sm" for="password">
+    <span class="bb-muted">{m.password()}</span>
+    <input
+      id="password"
+      type="password"
+      autocomplete="current-password"
+      bind:value={model.password}
+      placeholder={m.input_password()}
+      aria-invalid={fieldErrors.pass ? 'true' : undefined}
+      class="input input-sm w-full"
+    />
+    {#if fieldErrors.pass}<span class="text-error text-xs" role="alert">{fieldErrors.pass}</span>{/if}
+  </label>
 
-    <button
-      type="submit"
-      class="btn btn-primary btn-block"
-      disabled={submitting}
-    >
+  {#if errorLines.length}
+    <div class="text-error text-[0.8125rem] wrap-anywhere" role="alert">
+      {#each errorLines as line}<p>{line}</p>{/each}
+    </div>
+  {/if}
+
+  <div class="mt-1 flex justify-end">
+    <button type="submit" class="btn btn-sm btn-primary" disabled={submitting}>
       {#if submitting}
-        <span class="loading loading-spinner"></span>
+        <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
       {/if}
       {m.login_bot()}
     </button>
-  </form>
-
-  {#if errorMsg}
-    <div class="mt-4 text-center text-error text-sm whitespace-pre-line">
-      {@html errorMsg}
-    </div>
-  {/if}
-</div> 
+  </div>
+</form>

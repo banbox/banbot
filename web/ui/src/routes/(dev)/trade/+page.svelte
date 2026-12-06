@@ -2,10 +2,15 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import * as m from '../../../lib/paraglide/messages.js';
+  import { fmtTime } from '$lib/dateutil';
+  import { displayTimezone } from '$lib/stores/timezone';
   import { getLocale, localizeHref } from '$lib/paraglide/runtime.js'
   import { getApi, postApi, type ApiResult } from '$lib/netio';
   import { getTrials, listTasks, type Task, type Trial } from '$lib/optimize/api';
   import type { BtTask } from '$lib/dev/types';
+  import Icon from '$lib/Icon.svelte';
+  import { PageHeader, EmptyState } from '$lib/ui';
+  import { modals } from '$lib/stores/modals';
   import {
     canStop, dashboardHref, isActive, preselection, previewRequest,
     type Check, type Environment, type LivePreview, type Options, type Preview, type Run, type Source
@@ -16,7 +21,11 @@
   const sourceLabels = { strategy: m.strategy, backtest: m.backtest, trial: m.deploy_trial };
   const areas = { config: m.config, data: m.data, account: m.account };
   const checkLabels = { pass: m.deploy_pass, warn: m.deploy_warn, fail: m.deploy_fail };
-  const checkStyles = { pass: 'border-success', warn: 'border-warning', fail: 'border-error' };
+  const checkStyles = { pass: 'badge-success', warn: 'badge-warning', fail: 'badge-error' };
+  const runStyles: Record<Run['status'], string> = {
+    starting: 'badge-info', running: 'badge-success', stopping: 'badge-warning',
+    stopped: '', exited: '', failed: 'badge-error'
+  };
   const checkMessages: Record<string, () => string> = {
     deploy_configuration: m.deploy_configuration,
     deploy_dashboard_port: m.deploy_dashboard_port,
@@ -297,180 +306,370 @@
   }
 
   let startedPreview = $state('');
+
+  // 以下只服务于展示：目标概要、检查汇总、主按钮归属、危险操作确认
+  const sourceSummary = $derived.by(() => {
+    if (source === 'strategy') return strategy;
+    if (source === 'backtest') return backtestId ? `#${backtestId}` : '';
+    return optimizationId ? `#${optimizationId}${trial ? ` · ${trial}` : ''}` : '';
+  });
+  const canStart = $derived(!!preview?.can_start && startedPreview !== preview.id);
+  const runLive = $derived(!!run && run.status === 'running' && !!dashHref);
+  const primary = $derived(!preview ? 'preview' : canStart ? 'start' : runLive ? 'dash' : '');
+
+  function tally(items: Check[]) {
+    const count = (status: Check['status']) => items.filter(item => item.status === status).length;
+    return m.dev_deploy_checks_summary({ pass: count('pass'), warn: count('warn'), fail: count('fail') });
+  }
+
+  async function confirmStart() {
+    if (!preview?.can_start || action) return;
+    if (!await modals.confirm(m.dev_deploy_confirm_start({ account, port: port ?? '' }), m.deploy_start())) return;
+    await changeRun('start');
+  }
+
+  async function confirmStop() {
+    if (!run || !canStop(run.status) || action) return;
+    if (!await modals.confirm(m.dev_deploy_confirm_stop({ account: run.account, id: run.id }), m.deploy_stop())) return;
+    await changeRun('stop');
+  }
 </script>
 
+<svelte:head><title>{m.deploy_title()} · Banbot</title></svelte:head>
+
 {#snippet checks(items: Check[])}
-  <ul class="divide-y divide-base-300 border-y border-base-300">
+  <ul class="divide-y divide-base-300">
     {#each items as check}
-      <li class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-2 text-sm">
+      <li class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 text-[0.8125rem]">
+        <span class="bb-subtle">{areas[check.area]()}</span>
         <span class="min-w-0 wrap-anywhere">
-          <span class="me-2 text-base-content/75">{areas[check.area]()}</span>
           {#if Object.hasOwn(checkMessages, check.code)}
             {checkMessages[check.code]()}
           {:else}
-            <code>{check.code}</code>
+            <code class="text-xs">{check.code}</code>
           {/if}
         </span>
-        <span class="badge badge-outline text-base-content {checkStyles[check.status]}">{checkLabels[check.status]()}</span>
+        <span class="badge badge-sm badge-soft {checkStyles[check.status]}">{checkLabels[check.status]()}</span>
       </li>
     {:else}
-      <li class="py-2 text-sm">{m.deploy_no_checks()}</li>
+      <li class="px-4 py-2 text-[0.8125rem] bb-muted">{m.deploy_no_checks()}</li>
     {/each}
   </ul>
 {/snippet}
 
-<main class="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
-  <h1 class="mb-5 text-2xl font-bold">{m.deploy_title()}</h1>
-  <div class="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-    <section class="min-w-0 space-y-4" aria-labelledby="paper-title">
-      <h2 id="paper-title" class="text-lg font-semibold">{m.deploy_paper()}</h2>
-      {#if loadingOptions}
-        <p role="status">{m.loading()}</p>
-      {:else if optionsError}
-        <p class="text-error wrap-anywhere" role="alert">{optionsError}</p>
-        <button class="btn btn-sm" onclick={loadOptions}>{m.refresh()}</button>
-      {:else if options}
-        <form class="space-y-3" onsubmit={makePreview}>
-          <fieldset class="grid min-w-0 gap-3" disabled={workingPaper || workingLive || action === 'start'}>
-            <label class="grid min-w-0 gap-1 text-sm">
-              {m.deploy_source()}
-              <select class="select w-full" value={source} disabled={loadingSource}
-                onchange={event => { source = event.currentTarget.value as Source; clearPaper(); sourceError = ''; void loadSource(); }}>
-                {#each Object.entries(sourceLabels) as [value, label] (value)}
-                  <option {value}>{label()}</option>
-                {/each}
-              </select>
-            </label>
-            {#if source === 'strategy'}
-              <label class="grid min-w-0 gap-1 text-sm">
-                {m.strategy()}
-                <select class="select w-full" bind:value={strategy} onchange={clearPaper} required>
-                  <option value="">{m.deploy_choose()}</option>
-                  {#each options.strategies as name (name)}<option value={name}>{name}</option>{/each}
+{#snippet busyRow()}
+  <p class="flex items-center gap-2 text-[0.8125rem] bb-muted" role="status">
+    <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+  </p>
+{/snippet}
+
+{#snippet fieldError(text: string, retry: () => void)}
+  <p class="flex flex-wrap items-center gap-2 text-xs text-error wrap-anywhere" role="alert">
+    {text}
+    <button type="button" class="btn btn-xs" onclick={retry}>{m.refresh()}</button>
+  </p>
+{/snippet}
+
+<div class="bb-page bb-page-mid">
+  <PageHeader title={m.deploy_title()} description={m.dev_deploy_desc()}>
+    {#snippet actions()}
+      <a class="btn btn-sm" href={localizeHref('/dash')}>
+        <Icon name="cpu" class="size-4" />{m.nav_live_dashboard()}
+      </a>
+    {/snippet}
+  </PageHeader>
+
+  <!-- 当前环境与目标：滚动时保持可见 -->
+  <dl class="deploy-target" aria-label={m.dev_deploy_target()}>
+    <div>
+      <dt>{m.exec_environment()}</dt>
+      <dd><span class="badge badge-sm badge-soft badge-info">{m.dev_deploy_env_paper()}</span></dd>
+    </div>
+    <div>
+      <dt>{m.deploy_source()}</dt>
+      <dd>
+        {sourceLabels[source]()}
+        {#if sourceSummary}<span class="font-medium wrap-anywhere">{sourceSummary}</span>{:else}<span class="bb-subtle">{m.dev_deploy_not_selected()}</span>{/if}
+      </dd>
+    </div>
+    <div>
+      <dt>{m.account()}</dt>
+      <dd>{#if account}<span class="font-medium wrap-anywhere">{account}</span>{:else}<span class="bb-subtle">{m.dev_deploy_not_selected()}</span>{/if}</dd>
+    </div>
+    <div>
+      <dt>{m.deploy_port()}</dt>
+      <dd class="num">{port ?? '-'}</dd>
+    </div>
+    {#if options?.revision}
+      <div class="min-w-0">
+        <dt>{m.deploy_revision()}</dt>
+        <dd class="min-w-0"><code class="block max-w-56 truncate text-xs" title={options.revision}>{options.revision}</code></dd>
+      </div>
+    {/if}
+  </dl>
+
+  <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
+    <div class="flex min-w-0 flex-col gap-4">
+      <!-- 1 选择策略与配置 -->
+      <section class="bb-panel" aria-labelledby="paper-title">
+        <div class="bb-panel-head">
+          <h2 id="paper-title" class="bb-panel-title"><span class="deploy-no">1</span>{m.dev_deploy_step_select()}</h2>
+        </div>
+        {#if loadingOptions}
+          <div class="bb-panel-body grid gap-x-4 gap-y-3 sm:grid-cols-2" role="status" aria-label={m.loading()}>
+            {#each Array(4) as _}
+              <div class="flex flex-col gap-2"><span class="skeleton h-3 w-20"></span><span class="skeleton h-8 w-full"></span></div>
+            {/each}
+          </div>
+        {:else if optionsError}
+          <EmptyState tone="error" icon="alert" title={optionsError}>
+            <button type="button" class="btn btn-sm" onclick={loadOptions}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
+          </EmptyState>
+        {:else if options}
+          <form onsubmit={makePreview}>
+            <fieldset class="bb-panel-body grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2" disabled={workingPaper || workingLive || action === 'start'}>
+              <label class="flex min-w-0 flex-col gap-1 text-sm">
+                <span class="bb-muted">{m.deploy_source()}</span>
+                <select class="select select-sm w-full" value={source} disabled={loadingSource}
+                  onchange={event => { source = event.currentTarget.value as Source; clearPaper(); sourceError = ''; void loadSource(); }}>
+                  {#each Object.entries(sourceLabels) as [value, label] (value)}
+                    <option {value}>{label()}</option>
+                  {/each}
                 </select>
               </label>
-              {#if !options.strategies.length}<p class="text-sm">{m.deploy_no_strategies()}</p>{/if}
-              {#if options.revision}<p class="text-sm wrap-anywhere">{m.deploy_revision()} <code>{options.revision}</code></p>{/if}
-            {:else}
-              {#if loadingSource}<p role="status">{m.loading()}</p>{/if}
-              {#if sourceError}
-                <p class="text-error wrap-anywhere" role="alert">{sourceError}</p>
-                <button type="button" class="btn btn-sm justify-self-start" onclick={() => loadSource(source === 'backtest' && !!backtestCursor)}>{m.refresh()}</button>
-              {/if}
-              {#if source === 'backtest'}
-                <label class="grid min-w-0 gap-1 text-sm">
-                  {m.backtest()}
-                  <select class="select w-full" bind:value={backtestId} onchange={clearPaper} required>
+              {#if source === 'strategy'}
+                <div class="flex min-w-0 flex-col gap-1 text-sm">
+                  <label class="bb-muted" for="deploy-strategy">{m.strategy()}</label>
+                  <select id="deploy-strategy" class="select select-sm w-full" bind:value={strategy} onchange={clearPaper} required>
+                    <option value="">{m.deploy_choose()}</option>
+                    {#each options.strategies as name (name)}<option value={name}>{name}</option>{/each}
+                  </select>
+                  {#if !options.strategies.length}
+                    <p class="text-xs bb-muted">
+                      {m.deploy_no_strategies()}
+                      <a class="link link-primary" href={localizeHref('/strategy')}>{m.dev_open_editor()}</a>
+                    </p>
+                  {/if}
+                </div>
+              {:else if source === 'backtest'}
+                <div class="flex min-w-0 flex-col gap-1 text-sm">
+                  <label class="bb-muted" for="deploy-backtest">{m.backtest()}</label>
+                  <select id="deploy-backtest" class="select select-sm w-full" bind:value={backtestId} onchange={clearPaper} required>
                     <option value={undefined}>{m.deploy_choose()}</option>
                     {#if backtestId && !backtests.some(task => task.id === backtestId)}
                       <option value={backtestId}>#{backtestId}</option>
                     {/if}
                     {#each backtests as task (task.id)}<option value={task.id}>#{task.id} · {task.strats}</option>{/each}
                   </select>
-                </label>
-                {#if !loadingSource && !sourceError && !backtests.length && !backtestId}
-                  <p class="text-sm">{m.deploy_no_backtests()}</p>
-                {/if}
-                {#if backtestCursor && !sourceError}
-                  <button type="button" class="btn btn-sm justify-self-start" disabled={loadingSource} onclick={() => loadSource(true)}>{m.deploy_older()}</button>
-                {/if}
+                  {#if loadingSource}{@render busyRow()}{/if}
+                  {#if sourceError}
+                    {@render fieldError(sourceError, () => loadSource(source === 'backtest' && !!backtestCursor))}
+                  {/if}
+                  {#if !loadingSource && !sourceError && !backtests.length && !backtestId}
+                    <p class="text-xs bb-muted">
+                      {m.deploy_no_backtests()}
+                      <a class="link link-primary" href={localizeHref('/backtest/new')}>{m.onboarding_new_backtest()}</a>
+                    </p>
+                  {/if}
+                  {#if backtestCursor && !sourceError}
+                    <button type="button" class="btn btn-ghost btn-xs self-start" disabled={loadingSource} onclick={() => loadSource(true)}>{m.deploy_older()}</button>
+                  {/if}
+                </div>
               {:else}
-                <label class="grid min-w-0 gap-1 text-sm">
-                  {m.optimize()}
-                  <select class="select w-full" bind:value={optimizationId} onchange={() => { trial = ''; clearPaper(); }} required>
+                <div class="flex min-w-0 flex-col gap-1 text-sm">
+                  <label class="bb-muted" for="deploy-optimization">{m.optimize()}</label>
+                  <select id="deploy-optimization" class="select select-sm w-full" bind:value={optimizationId} onchange={() => { trial = ''; clearPaper(); }} required>
                     <option value={undefined}>{m.deploy_choose()}</option>
                     {#if optimizationId && !optimizations.some(task => task.id === optimizationId)}
                       <option value={optimizationId}>#{optimizationId}</option>
                     {/if}
                     {#each optimizations as task (task.id)}<option value={task.id}>#{task.id} · {task.strategy}</option>{/each}
                   </select>
-                </label>
-                {#if !loadingSource && !sourceError && !optimizations.length && !optimizationId}
-                  <p class="text-sm">{m.deploy_no_optimizations()}</p>
-                {/if}
+                  {#if loadingSource}{@render busyRow()}{/if}
+                  {#if sourceError}
+                    {@render fieldError(sourceError, () => loadSource(false))}
+                  {/if}
+                  {#if !loadingSource && !sourceError && !optimizations.length && !optimizationId}
+                    <p class="text-xs bb-muted">
+                      {m.deploy_no_optimizations()}
+                      <a class="link link-primary" href={localizeHref('/optimize')}>{m.opt_workbench()}</a>
+                    </p>
+                  {/if}
+                </div>
                 {#if optimizationId}
-                  <label class="grid min-w-0 gap-1 text-sm">
-                    {m.deploy_trial()}
-                    <select class="select w-full" bind:value={trial} onchange={clearPaper} disabled={loadingTrials} required>
+                  <div class="flex min-w-0 flex-col gap-1 text-sm">
+                    <label class="bb-muted" for="deploy-trial">{m.deploy_trial()}</label>
+                    <select id="deploy-trial" class="select select-sm w-full" bind:value={trial} onchange={clearPaper} disabled={loadingTrials} required>
                       <option value="">{m.deploy_choose()}</option>
                       {#each trials as item (item.id)}<option value={item.id}>{item.id} · {item.group}</option>{/each}
                     </select>
-                  </label>
-                  {#if loadingTrials}
-                    <p role="status">{m.loading()}</p>
-                  {:else if trialError}
-                    <p class="text-error wrap-anywhere" role="alert">{trialError}</p>
-                    <button type="button" class="btn btn-sm justify-self-start" onclick={() => optimizationId && loadTrials(optimizationId)}>{m.refresh()}</button>
-                  {:else if !trials.length}
-                    <p class="text-sm">{m.deploy_no_trials()}</p>
-                  {/if}
+                    {#if loadingTrials}
+                      {@render busyRow()}
+                    {:else if trialError}
+                      {@render fieldError(trialError, () => { if (optimizationId) void loadTrials(optimizationId); })}
+                    {:else if !trials.length}
+                      <p class="text-xs bb-muted">{m.deploy_no_trials()}</p>
+                    {/if}
+                  </div>
                 {/if}
               {/if}
-            {/if}
-            <label class="grid min-w-0 gap-1 text-sm">
-              {m.account()}
-              <select class="select w-full" bind:value={account} onchange={clearPaper} required>
-                <option value="">{m.deploy_choose()}</option>
-                {#each options.paper_accounts as name (name)}<option value={name}>{name}</option>{/each}
-              </select>
-            </label>
-            {#if !options.paper_accounts.length}
-              <p class="text-sm">{m.deploy_no_paper_accounts()} {m.deploy_paper_account_required()}</p>
-            {/if}
-            <label class="grid gap-1 text-sm">
-              {m.deploy_port()}
-              <input class="input w-full" type="number" min="1024" max="65535" bind:value={port} oninput={clearPaper} required />
-              <span>{m.deploy_port_range()}</span>
-            </label>
-            <button class="btn btn-primary justify-self-start" type="submit" disabled={!request}>
-              {workingPaper ? m.loading() : m.deploy_review_paper()}
-            </button>
-          </fieldset>
-        </form>
-        {#if paperError}<p class="text-error wrap-anywhere" role="alert">{paperError}</p>{/if}
-      {/if}
-    </section>
-
-    <div class="min-w-0 space-y-7">
-      <section class="min-w-0 space-y-3 border-b border-base-300 pb-6" aria-labelledby="preview-title" aria-busy={workingPaper}>
-        <h2 id="preview-title" class="text-lg font-semibold">{m.deploy_preflight()}</h2>
-        {#if preview}
-          {@render checks(preview.checks)}
-          {#if preview.config}
-            <details class="min-w-0 rounded-box bg-base-200 px-3 py-2">
-              <summary class="cursor-pointer font-medium">{m.deploy_generated_config()}</summary>
-              <pre class="mt-2 max-h-64 overflow-auto text-xs" tabindex="0" aria-label={m.deploy_generated_config()}>{preview.config}</pre>
-            </details>
-          {/if}
-          {#if !preview.can_start}
-            <p class="text-sm">{m.deploy_blocked()}</p>
-          {:else if startedPreview === preview.id}
-            <p class="text-sm">{m.deploy_submitted()}</p>
-          {:else}
-            <button class="btn btn-primary" disabled={!!action || workingPaper || workingLive} onclick={() => changeRun('start')}>
-              {action === 'start' ? m.deploy_starting() : m.deploy_start()}
-            </button>
-          {/if}
-        {:else}
-          <p class="text-sm" role="status">{workingPaper ? m.loading() : m.deploy_no_preview()}</p>
+              <div class="flex min-w-0 flex-col gap-1 text-sm">
+                <label class="bb-muted" for="deploy-account">{m.account()}</label>
+                <select id="deploy-account" class="select select-sm w-full" bind:value={account} onchange={clearPaper} required>
+                  <option value="">{m.deploy_choose()}</option>
+                  {#each options.paper_accounts as name (name)}<option value={name}>{name}</option>{/each}
+                </select>
+                {#if !options.paper_accounts.length}
+                  <p class="text-xs bb-muted">
+                    {m.deploy_no_paper_accounts()} {m.deploy_paper_account_required()}
+                    <a class="link link-primary" href={localizeHref('/setting')}>{m.onboarding_setup()}</a>
+                  </p>
+                {/if}
+              </div>
+              <div class="flex flex-col gap-1 text-sm">
+                <label class="bb-muted" for="deploy-port">{m.deploy_port()}</label>
+                <input id="deploy-port" class="input input-sm w-full" type="number" min="1024" max="65535" bind:value={port} oninput={clearPaper}
+                  aria-describedby="deploy-port-help" required />
+                <span id="deploy-port-help" class="text-xs bb-subtle">{m.deploy_port_range()}</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-2 border-t border-base-300 pt-3 sm:col-span-2">
+                {#if paperError}<p class="mr-auto min-w-0 text-xs text-error wrap-anywhere" role="alert">{paperError}</p>{/if}
+                <button class="btn btn-sm" class:btn-primary={primary === 'preview'} type="submit" disabled={!request}>
+                  {#if workingPaper}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+                  {workingPaper ? m.loading() : preview ? m.dev_deploy_recheck() : m.deploy_review_paper()}
+                </button>
+              </div>
+            </fieldset>
+          </form>
         {/if}
       </section>
 
-      <section class="min-w-0 space-y-3 border-b border-base-300 pb-6" aria-labelledby="runs-title">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="runs-title" class="text-lg font-semibold">{m.deploy_runs()}</h2>
-          <button class="btn btn-sm btn-outline" disabled={loadingRuns || !!action} onclick={() => {
-            void loadRuns(true);
-            if (runId) void loadRun(runId, true);
-          }}>{m.refresh()}</button>
+      <!-- 2 检查 -->
+      <section class="bb-panel" aria-labelledby="preview-title" aria-busy={workingPaper}>
+        <div class="bb-panel-head">
+          <h2 id="preview-title" class="bb-panel-title"><span class="deploy-no">2</span>{m.dev_deploy_step_check()}</h2>
+          {#if preview}<span class="text-xs bb-muted">{tally(preview.checks)}</span>{/if}
         </div>
-        {#if runsError}<p class="text-error wrap-anywhere" role="alert">{runsError}</p>{/if}
-        {#if actionError}<p class="text-error wrap-anywhere" role="alert">{actionError}</p>{/if}
-        {#if runError}<p class="text-error wrap-anywhere" role="alert">{runError}</p>{/if}
+        {#if preview}
+          {@render checks(preview.checks)}
+          {#if preview.config}
+            <details class="border-t border-base-300 px-4 py-2">
+              <summary class="cursor-pointer text-[0.8125rem] font-medium">{m.deploy_generated_config()}</summary>
+              <pre class="mt-2 max-h-64 overflow-auto rounded bg-base-200 p-3 text-xs" tabindex="0" aria-label={m.deploy_generated_config()}>{preview.config}</pre>
+            </details>
+          {/if}
+        {:else}
+          <div class="bb-panel-body">
+            {#if workingPaper}
+              {@render busyRow()}
+            {:else}
+              <p class="text-[0.8125rem] bb-muted" role="status">{m.deploy_no_preview()}</p>
+            {/if}
+          </div>
+        {/if}
+      </section>
+
+      <!-- 3 部署 -->
+      <section class="bb-panel" aria-labelledby="start-title">
+        <div class="bb-panel-head">
+          <h2 id="start-title" class="bb-panel-title"><span class="deploy-no">3</span>{m.dev_deploy_step_start()}</h2>
+        </div>
+        <div class="bb-panel-body flex flex-wrap items-center gap-x-4 gap-y-2 text-[0.8125rem]">
+          {#if !preview}
+            <p class="bb-muted">{m.dev_deploy_start_wait()}</p>
+          {:else if !preview.can_start}
+            <p class="flex items-center gap-2 text-error"><Icon name="alert" class="size-4 shrink-0" />{m.deploy_blocked()}</p>
+          {:else if startedPreview === preview.id}
+            <p class="mr-auto flex items-center gap-2 text-success" role="status">
+              <Icon name="check-circle" class="size-4 shrink-0" />{m.deploy_submitted()}
+            </p>
+            <a class="link link-primary" href="#runs-title">{m.deploy_runs()}</a>
+          {:else}
+            <p class="mr-auto min-w-0 flex-1 basis-64 bb-muted">{m.dev_deploy_start_note({ account, port: port ?? '' })}</p>
+            <button type="button" class="btn btn-sm btn-primary" disabled={!!action || workingPaper || workingLive} onclick={confirmStart}>
+              {#if action === 'start'}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{:else}<Icon name="play" class="size-4" />{/if}
+              {action === 'start' ? m.deploy_starting() : m.deploy_start()}
+            </button>
+          {/if}
+        </div>
+      </section>
+
+      <!-- 实盘配置预览：只读 -->
+      <section class="bb-panel" aria-labelledby="live-title" aria-busy={workingLive}>
+        <div class="bb-panel-head">
+          <h2 id="live-title" class="bb-panel-title">{m.deploy_live()}</h2>
+          {#if liveResult}<span class="text-xs bb-muted">{tally(liveResult.checks)}</span>{/if}
+        </div>
+        <div class="bb-panel-body flex flex-col gap-3">
+          <p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.dev_deploy_live_desc()}</p>
+          {#if options && !options.live_accounts.length}
+            <p class="text-[0.8125rem]">{m.deploy_no_live_accounts()}</p>
+          {:else if !preview}
+            <p class="text-[0.8125rem]">{m.deploy_live_needs_preview()}</p>
+          {:else if options}
+            <form onsubmit={makeLivePreview}>
+              <fieldset class="grid min-w-0 items-end gap-x-4 gap-y-3 sm:grid-cols-[1fr_1fr_auto]" disabled={workingLive}>
+                <label class="flex min-w-0 flex-col gap-1 text-sm">
+                  <span class="bb-muted">{m.account()}</span>
+                  <select class="select select-sm w-full" bind:value={liveAccount} onchange={clearLive} required>
+                    <option value="">{m.deploy_choose()}</option>
+                    {#each options.live_accounts as name (name)}<option value={name}>{name}</option>{/each}
+                  </select>
+                </label>
+                <label class="flex min-w-0 flex-col gap-1 text-sm">
+                  <span class="bb-muted">{m.exec_environment()}</span>
+                  <select class="select select-sm w-full" bind:value={env} onchange={clearLive}>
+                    <option value="prod">{m.deploy_prod()}</option>
+                    <option value="test">{m.deploy_test()}</option>
+                  </select>
+                </label>
+                <button class="btn btn-sm justify-self-start" type="submit" disabled={!liveAccount}>
+                  {#if workingLive}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+                  {workingLive ? m.loading() : m.deploy_review_live()}
+                </button>
+              </fieldset>
+            </form>
+            {#if liveError}<p class="text-xs text-error wrap-anywhere" role="alert">{liveError}</p>{/if}
+          {/if}
+        </div>
+        {#if preview && liveResult}
+          <div class="flex flex-wrap items-center gap-2 border-t border-base-300 px-4 py-2 text-[0.8125rem]">
+            <span class="badge badge-sm badge-soft {env === 'prod' ? 'badge-warning' : 'badge-info'}">{env === 'prod' ? m.deploy_prod() : m.deploy_test()}</span>
+            <span class="font-medium wrap-anywhere">{liveAccount}</span>
+            {#if env === 'prod'}<span class="text-warning">{m.dev_deploy_live_env_warn()}</span>{/if}
+          </div>
+          <div class="border-t border-base-300">{@render checks(liveResult.checks)}</div>
+          <div class="border-t border-base-300 px-4 py-3">
+            <h3 class="mb-1.5 text-sm font-semibold">{m.deploy_config_diff()}</h3>
+            {#if liveResult.diff}
+              <pre class="max-h-64 overflow-auto rounded bg-base-200 p-3 text-xs" tabindex="0" aria-label={m.deploy_config_diff()}>{liveResult.diff}</pre>
+            {:else}
+              <p class="text-[0.8125rem] bb-muted">{m.deploy_no_diff()}</p>
+            {/if}
+          </div>
+        {/if}
+      </section>
+    </div>
+
+    <!-- 运行记录 -->
+    <section class="bb-panel min-w-0 lg:sticky lg:top-[calc(var(--bb-topbar-h)+3.75rem)]" aria-labelledby="runs-title">
+      <div class="bb-panel-head">
+        <h2 id="runs-title" class="bb-panel-title scroll-mt-28">
+          {m.deploy_runs()}{#if runs.length}<span class="ml-2 font-normal bb-subtle num">{runs.length}</span>{/if}
+        </h2>
+        <button type="button" class="btn btn-ghost btn-sm" disabled={loadingRuns || !!action} onclick={() => {
+          void loadRuns(true);
+          if (runId) void loadRun(runId, true);
+        }}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
+      </div>
+      <div class="bb-panel-body flex flex-col gap-3">
+        {#if runsError}<p class="text-[0.8125rem] text-error wrap-anywhere" role="alert">{runsError}</p>{/if}
+        {#if actionError}<p class="text-[0.8125rem] text-error wrap-anywhere" role="alert">{actionError}</p>{/if}
+        {#if runError}<p class="text-[0.8125rem] text-error wrap-anywhere" role="alert">{runError}</p>{/if}
         {#if runs.length || runId}
-          <label class="grid min-w-0 gap-1 text-sm">
-            {m.deploy_run()}
-            <select class="select w-full" value={runId} disabled={!!action} onchange={event => selectRun(event.currentTarget.value)}>
+          <label class="flex min-w-0 flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.deploy_run()}</span>
+            <select class="select select-sm w-full" value={runId} disabled={!!action} onchange={event => selectRun(event.currentTarget.value)}>
               {#if runId && !runs.some(item => item.id === runId)}<option value={runId}>{runId}</option>{/if}
               {#each runs as item (item.id)}
                 <option value={item.id}>{item.account} · {runLabels[item.status]()} · {item.id}</option>
@@ -478,197 +677,135 @@
             </select>
           </label>
         {:else if loadingRuns}
-          <p class="text-sm" role="status">{m.loading()}</p>
+          {@render busyRow()}
         {:else if !runsError}
-          <p class="text-sm">{m.deploy_no_runs()}</p>
+          <p class="text-[0.8125rem] bb-muted">{m.deploy_no_runs()}</p>
         {/if}
         {#if run}
           <div class="flex flex-wrap items-center gap-2">
-            <span class="badge badge-outline" role="status">{runLabels[run.status]()}</span>
-            {#if run.exit_code != null}<span class="text-sm">{m.deploy_exit_code({ code: run.exit_code })}</span>{/if}
-            {#if canStop(run.status)}
-              <button class="btn btn-sm btn-error btn-outline" disabled={!!action} onclick={() => changeRun('stop')}>
-                {action === 'stop' ? m.deploy_stopping() : m.deploy_stop()}
-              </button>
-            {/if}
-            {#if dashHref}<a class="btn btn-sm btn-outline" href={dashHref} target="_blank" rel="noopener noreferrer">{m.dashboard()}</a>{/if}
+            <span class="badge badge-soft {runStyles[run.status]}" role="status">{runLabels[run.status]()}</span>
+            <span class="text-[0.8125rem] font-medium wrap-anywhere">{run.account}</span>
+            {#if run.exit_code != null}<span class="text-[0.8125rem] bb-muted">{m.deploy_exit_code({ code: run.exit_code })}</span>{/if}
+            <span class="ml-auto flex flex-wrap items-center gap-2">
+              {#if canStop(run.status)}
+                <button type="button" class="btn btn-sm btn-error btn-outline" disabled={!!action} onclick={confirmStop}>
+                  {action === 'stop' ? m.deploy_stopping() : m.deploy_stop()}
+                </button>
+              {/if}
+              {#if dashHref}
+                <a class="btn btn-sm" class:btn-primary={primary === 'dash'} href={dashHref} target="_blank" rel="noopener noreferrer">
+                  {m.dev_open_dashboard()}<Icon name="external" class="size-3.5" />
+                </a>
+              {/if}
+            </span>
           </div>
-          {#if run.error}<p class="text-error wrap-anywhere" role="alert">{run.error}</p>{/if}
+          {#if runLive}<p class="text-[0.8125rem] bb-muted">{m.dev_deploy_running_hint()}</p>{/if}
+          {#if run.error}<p class="text-[0.8125rem] text-error wrap-anywhere" role="alert">{run.error}</p>{/if}
           {#if run.lifecycle?.current?.events?.length}
-            <details class="rounded-box bg-base-200 px-3 py-2" open>
-              <summary class="cursor-pointer font-medium">{m.deploy_lifecycle()}</summary>
-              <ul class="mt-2 space-y-1 text-sm">
+            <details class="border-t border-base-300 pt-3" open>
+              <summary class="cursor-pointer text-sm font-semibold">{m.deploy_lifecycle()}</summary>
+              <ul class="mt-2 space-y-1 text-[0.8125rem]">
                 {#each run.lifecycle.current.events as event}
-                  <li class="flex flex-wrap gap-x-2 wrap-anywhere">
+                  <li class="flex flex-wrap justify-between gap-x-3 wrap-anywhere">
                     <span>{event.kind} · {event.result}</span>
-                    {#if event.at_ms}<time>{new Date(event.at_ms).toLocaleString(getLocale())}</time>{/if}
+                    {#if event.at_ms}<time class="num bb-subtle">{fmtTime(event.at_ms, $displayTimezone)}</time>{/if}
                   </li>
                 {/each}
               </ul>
             </details>
           {/if}
-          <div class="space-y-2">
-            <h3 class="font-medium">{m.logs()}</h3>
+          <div class="border-t border-base-300 pt-3">
+            <h3 class="mb-1.5 text-sm font-semibold">{m.logs()}</h3>
             {#if run.log}
-              <pre class="max-h-72 overflow-auto rounded-box bg-base-200 p-3 text-xs" tabindex="0" aria-label={m.logs()}>{run.log}</pre>
+              <pre class="max-h-80 overflow-auto rounded bg-base-200 p-3 text-xs leading-relaxed" tabindex="0" aria-label={m.logs()}>{run.log}</pre>
             {:else}
-              <p class="text-sm">{m.deploy_no_logs()}</p>
+              <p class="text-[0.8125rem] bb-muted">{m.deploy_no_logs()}</p>
             {/if}
           </div>
         {:else if runId && !runError}
-          <p class="text-sm" role="status">{m.loading()}</p>
+          {@render busyRow()}
         {/if}
-      </section>
-
-      <section class="min-w-0 space-y-3" aria-labelledby="live-title" aria-busy={workingLive}>
-        <h2 id="live-title" class="text-lg font-semibold">{m.deploy_live()}</h2>
-        {#if options && !options.live_accounts.length}
-          <p class="text-sm">{m.deploy_no_live_accounts()}</p>
-        {:else if !preview}
-          <p class="text-sm">{m.deploy_live_needs_preview()}</p>
-        {:else if options}
-          <form onsubmit={makeLivePreview}>
-            <fieldset class="grid min-w-0 gap-3 sm:grid-cols-2" disabled={workingLive}>
-              <label class="grid min-w-0 gap-1 text-sm">
-                {m.account()}
-                <select class="select w-full" bind:value={liveAccount} onchange={clearLive} required>
-                  <option value="">{m.deploy_choose()}</option>
-                  {#each options.live_accounts as name (name)}<option value={name}>{name}</option>{/each}
-                </select>
-              </label>
-              <label class="grid min-w-0 gap-1 text-sm">
-                {m.exec_environment()}
-                <select class="select w-full" bind:value={env} onchange={clearLive}>
-                  <option value="prod">{m.deploy_prod()}</option>
-                  <option value="test">{m.deploy_test()}</option>
-                </select>
-              </label>
-              <button class="btn btn-outline justify-self-start" type="submit" disabled={!liveAccount}>
-                {workingLive ? m.loading() : m.deploy_review_live()}
-              </button>
-            </fieldset>
-          </form>
-          {#if liveError}<p class="text-error wrap-anywhere" role="alert">{liveError}</p>{/if}
-          {#if liveResult}
-            {@render checks(liveResult.checks)}
-            <h3 class="font-medium">{m.deploy_config_diff()}</h3>
-            {#if liveResult.diff}
-              <pre class="max-h-64 overflow-auto rounded-box bg-base-200 p-3 text-xs" tabindex="0" aria-label={m.deploy_config_diff()}>{liveResult.diff}</pre>
-            {:else}
-              <p class="text-sm">{m.deploy_no_diff()}</p>
-            {/if}
-          {/if}
-        {/if}
-      </section>
-    </div>
+      </div>
+    </section>
   </div>
 
-  <details class="mt-8 border-t border-base-300 pt-4">
-    <summary class="cursor-pointer font-medium">{m.deploy_manual()}</summary>
-  <div class="w-full py-4">
-    <div class="steps-container relative flex flex-col gap-4">
-      <!-- 垂直连接线 -->
-      <div class="absolute left-[1rem] top-[40px] bottom-[40px] w-[0.5rem] bg-base-300"></div>
-
-      <!-- Download bin -->
-      <div class="step-item flex items-start relative">
-        <div class="step-circle-container flex-none relative">
-          <div class="step-circle w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-content font-bold">
-            1
-          </div>
-        </div>
-        <div class="step-content flex min-w-0 flex-1 flex-col gap-2 pl-3 sm:flex-row sm:gap-4">
-          <h3 class="step-title text-xl font-bold w-[13rem]">{m.compile()}</h3>
-          <div class="content-block flex-1 p-6 bg-base-200 rounded-lg">
-            <p>{m.trade_compile()}</p>
-            <a href={localizeHref("/setting?tab=build")} class="btn btn-primary mt-2 btn-outline btn-sm">
-              {m.go_compile()}
-            </a>
-          </div>
-        </div>
-      </div>
-
-      <!-- DataBase -->
-      <div class="step-item flex items-start relative">
-        <div class="step-circle-container flex-none relative">
-          <div class="step-circle w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-content font-bold">
-            2
-          </div>
-        </div>
-        <div class="step-content flex min-w-0 flex-1 flex-col gap-2 pl-3 sm:flex-row sm:gap-4">
-          <h3 class="step-title text-xl font-bold w-[13rem]">{m.database()}</h3>
-          <div class="content-block flex-1 p-6 bg-base-200 rounded-lg">
-            <p>{m.database_desc()}</p>
-            <a href="https://questdb.io/docs/" class="btn btn-primary mt-2 btn-outline btn-sm">{m.document()}</a>
-          </div>
-        </div>
-      </div>
-
-      <!-- Edit Config -->
-      <div class="step-item flex items-start relative">
-        <div class="step-circle-container flex-none relative">
-          <div class="step-circle w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-content font-bold">
-            3
-          </div>
-        </div>
-        <div class="step-content flex min-w-0 flex-1 flex-col gap-2 pl-3 sm:flex-row sm:gap-4">
-          <h3 class="step-title text-xl font-bold w-[13rem]">{m.edit_config()}</h3>
-          <div class="content-block flex-1 p-6 bg-base-200 rounded-lg">
-            <p>{m.trade_edit_config_desc()}</p>
-            <a href="https://docs.banbot.site/{getLocale()}/guide/configuration.html" target="_blank" class="btn btn-primary mt-2 btn-outline btn-sm">{m.document()}</a>
-          </div>
-        </div>
-      </div>
-
-      <!-- Run Spider & Trader -->
-      <div class="step-item flex items-start relative">
-        <div class="step-circle-container flex-none relative">
-          <div class="step-circle w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-content font-bold">
-            4
-          </div>
-        </div>
-        <div class="step-content flex min-w-0 flex-1 flex-col gap-2 pl-3 sm:flex-row sm:gap-4">
-          <h3 class="step-title text-xl font-bold w-[13rem]">{m.run_banbot()}</h3>
-          <div class="content-block flex-1 p-6 bg-base-200 rounded-lg">
-            <p>{m.run_banbot_desc()}</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- DashBoard -->
-      <div class="step-item flex items-start relative">
-        <div class="step-circle-container flex-none relative">
-          <div class="step-circle w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-content font-bold">
-            5
-          </div>
-        </div>
-        <div class="step-content flex min-w-0 flex-1 flex-col gap-2 pl-3 sm:flex-row sm:gap-4">
-          <h3 class="step-title text-xl font-bold w-[13rem]">{m.dashboard()}</h3>
-          <div class="content-block flex-1 p-6 bg-base-200 rounded-lg">
-            <p>{m.dashboard_desc()}</p>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="flex mt-7 justify-center">
-      <a class="link" href="https://docs.banbot.site/{getLocale()}/guide/live_trading" target="_blank">{m.document()}</a>
-    </div>
-  </div>
+  <details class="bb-panel">
+    <summary class="cursor-pointer px-4 py-2.5 text-sm font-semibold">{m.deploy_manual()}</summary>
+    <ol class="deploy-manual border-t border-base-300">
+      <li>
+        <h3>{m.compile()}</h3>
+        <p>{m.trade_compile()}</p>
+        <a href={localizeHref("/setting?tab=build")} class="link link-primary">{m.go_compile()}</a>
+      </li>
+      <li>
+        <h3>{m.database()}</h3>
+        <p>{m.database_desc()}</p>
+        <a href="https://questdb.io/docs/" target="_blank" rel="noreferrer" class="link link-primary">{m.document()}</a>
+      </li>
+      <li>
+        <h3>{m.edit_config()}</h3>
+        <p>{m.trade_edit_config_desc()}</p>
+        <a href="https://docs.banbot.site/{getLocale()}/guide/configuration.html" target="_blank" rel="noreferrer" class="link link-primary">{m.document()}</a>
+      </li>
+      <li>
+        <h3>{m.run_banbot()}</h3>
+        <p>{m.run_banbot_desc()}</p>
+        <a href="https://docs.banbot.site/{getLocale()}/guide/live_trading" target="_blank" rel="noreferrer" class="link link-primary">{m.document()}</a>
+      </li>
+      <li>
+        <h3>{m.dashboard()}</h3>
+        <p>{m.dashboard_desc()}</p>
+        <a href={localizeHref('/dash')} class="link link-primary">{m.dev_open_dashboard()}</a>
+      </li>
+    </ol>
   </details>
-</main>
+</div>
 
 <style>
-  .step-circle-container {
-    width: 40px;
+  .deploy-target {
+    position: sticky;
+    top: var(--bb-topbar-h);
+    z-index: 5;
     display: flex;
-    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.375rem 1.75rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: var(--radius-box);
+    background: var(--color-base-200);
+    font-size: 0.8125rem;
   }
-
-  .step-circle {
-    z-index: 10;
+  .deploy-target > div { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+  .deploy-target dt { color: var(--bb-subtle); white-space: nowrap; }
+  .deploy-target dd { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
+  .deploy-no {
+    display: inline-block;
+    min-width: 1.25rem;
+    color: var(--bb-subtle);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
-  .step-title{
-    line-height: 2.5rem;
+  .deploy-manual { counter-reset: step; }
+  .deploy-manual > li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 1.5rem 10rem minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    padding: 0.5rem 1rem;
+    font-size: 0.8125rem;
   }
-
+  .deploy-manual > li + li { border-top: 1px solid var(--color-base-300); }
+  .deploy-manual > li::before {
+    content: counter(step);
+    color: var(--bb-subtle);
+    font-variant-numeric: tabular-nums;
+  }
+  .deploy-manual h3 { font-weight: 600; }
+  .deploy-manual p { color: var(--bb-muted); overflow-wrap: anywhere; }
+  @media (max-width: 767px) {
+    .deploy-target { position: static; }
+    .deploy-manual > li { grid-template-columns: 1.5rem minmax(0, 1fr); }
+    .deploy-manual > li > :not(h3) { grid-column: 2; }
+  }
 </style>

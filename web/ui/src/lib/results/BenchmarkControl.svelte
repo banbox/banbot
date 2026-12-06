@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getApi } from '$lib/netio';
   import * as m from '$lib/paraglide/messages.js';
+  import Icon from '$lib/Icon.svelte';
   import { benchmarkCSV, type Benchmark } from './research';
 
   let { taskID, update }: { taskID: number | string; update: (value: Benchmark | null) => void } = $props();
@@ -31,15 +32,22 @@
   }
 </script>
 
-<form class="flex flex-wrap items-end gap-2" onsubmit={load}>
-  <label class="fieldset">
-    <span>{m.research_benchmark_symbol()}</span>
-    <input class="input input-sm max-w-52" placeholder="BTC/USDT" bind:value={symbol} />
-  </label>
-  <button class="btn btn-sm btn-outline" disabled={loading}>{loading ? m.loading() : m.research_benchmark()}</button>
-  {#if result}
-    <button class="btn btn-sm btn-ghost" type="button" onclick={download}>{m.research_export_benchmark()}</button>
-  {/if}
-</form>
-<p class="text-xs opacity-75">{m.research_benchmark_basis()}</p>
-{#if error}<p class="text-sm text-error" role="alert">{error}</p>{/if}
+<div class="flex min-w-0 flex-col gap-1.5">
+  <form class="flex flex-wrap items-end gap-2" onsubmit={load}>
+    <label class="flex flex-col gap-1 text-sm">
+      <span class="bb-muted text-xs">{m.research_benchmark_symbol()}</span>
+      <input class="input input-sm w-44" placeholder="BTC/USDT" bind:value={symbol} />
+    </label>
+    <button class="btn btn-sm" disabled={loading}>
+      {#if loading}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+      {m.research_benchmark()}
+    </button>
+    {#if result}
+      <button class="btn btn-sm btn-ghost" type="button" onclick={download}>
+        <Icon name="download" class="size-3.5" />{m.research_export_benchmark()}
+      </button>
+    {/if}
+  </form>
+  {#if error}<p class="text-xs text-error" role="alert">{error}</p>{/if}
+  <p class="bb-subtle max-w-[80ch] text-xs">{m.research_benchmark_basis()}</p>
+</div>

@@ -1,6 +1,7 @@
 import * as kc from 'klinecharts';
 import type {IndicatorDrawParams, KLineData, OverlayStyle} from 'klinecharts';
 import {getTagFigures} from "./ktools";
+import {chartPalette} from "../coms";
 const LineType = kc.LineType;
 const PolygonType = kc.PolygonType;
 
@@ -148,28 +149,32 @@ export function drawFigures({ctx, chart, indicator, xAxis, yAxis}: IndicatorDraw
  * 复制自KlineCharts的同名函数
  */
 function getDefaultOverlayStyle (): OverlayStyle {
+  const palette = chartPalette()
+  const primary = palette.primary
+  const pointBorder = palette.alpha('primary', 0.35)
+  const fill = palette.alpha('primary', 0.25)
   return {
     point: {
-      color: '#1677FF',
-      borderColor: 'rgba(22, 119, 255, 0.35)',
+      color: primary,
+      borderColor: pointBorder,
       borderSize: 1,
       radius: 5,
-      activeColor: '#1677FF',
-      activeBorderColor: 'rgba(22, 119, 255, 0.35)',
+      activeColor: primary,
+      activeBorderColor: pointBorder,
       activeBorderSize: 3,
       activeRadius: 5
     },
     line: {
       style: LineType.Solid,
       smooth: false,
-      color: '#1677FF',
+      color: primary,
       size: 1,
       dashedValue: [2, 2]
     },
     rect: {
       style: PolygonType.Fill,
-      color: 'rgba(22, 119, 255, 0.25)',
-      borderColor: '#1677FF',
+      color: fill,
+      borderColor: primary,
       borderSize: 1,
       borderRadius: 0,
       borderStyle: LineType.Solid,
@@ -177,29 +182,29 @@ function getDefaultOverlayStyle (): OverlayStyle {
     },
     polygon: {
       style: PolygonType.Fill,
-      color: '#1677FF',
-      borderColor: '#1677FF',
+      color: primary,
+      borderColor: primary,
       borderSize: 1,
       borderStyle: LineType.Solid,
       borderDashedValue: [2, 2]
     },
     circle: {
       style: PolygonType.Fill,
-      color: 'rgba(22, 119, 255, 0.25)',
-      borderColor: '#1677FF',
+      color: fill,
+      borderColor: primary,
       borderSize: 1,
       borderStyle: LineType.Solid,
       borderDashedValue: [2, 2]
     },
     arc: {
       style: LineType.Solid,
-      color: '#1677FF',
+      color: primary,
       size: 1,
       dashedValue: [2, 2]
     },
     text: {
       style: PolygonType.Fill,
-      color: '#FFFFFF',
+      color: palette.onPrimary,
       size: 12,
       family: 'Helvetica Neue',
       weight: 'normal',
@@ -207,7 +212,7 @@ function getDefaultOverlayStyle (): OverlayStyle {
       borderDashedValue: [2, 2],
       borderSize: 0,
       borderRadius: 2,
-      borderColor: '#1677FF',
+      borderColor: primary,
       paddingLeft: 0,
       paddingRight: 0,
       paddingTop: 0,
@@ -216,7 +221,7 @@ function getDefaultOverlayStyle (): OverlayStyle {
     },
     rectText: {
       style: PolygonType.Fill,
-      color: '#FFFFFF',
+      color: palette.onPrimary,
       size: 12,
       family: 'Helvetica Neue',
       weight: 'normal',
@@ -224,12 +229,12 @@ function getDefaultOverlayStyle (): OverlayStyle {
       borderDashedValue: [2, 2],
       borderSize: 1,
       borderRadius: 2,
-      borderColor: '#1677FF',
+      borderColor: primary,
       paddingLeft: 4,
       paddingRight: 4,
       paddingTop: 4,
       paddingBottom: 4,
-      backgroundColor: '#1677FF'
+      backgroundColor: primary
     }
   }
 }

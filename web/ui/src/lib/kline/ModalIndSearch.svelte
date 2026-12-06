@@ -1,5 +1,7 @@
 <script lang="ts">
   import Modal from "./Modal.svelte"
+  import PickList from "./PickList.svelte"
+  import Icon from '$lib/Icon.svelte';
   import { getContext } from "svelte";
   import * as m from '$lib/paraglide/messages.js'
   import { ChartSave, ChartCtx } from "./chart";
@@ -15,26 +17,14 @@
   import { registerIndicator } from 'klinecharts';
   let { show = $bindable() } = $props();
   
-  let fileInput: HTMLInputElement;
+  let fileInput = $state<HTMLInputElement>();
   let uploading = $state(false);
   
   const ctx = getContext('ctx') as Writable<ChartCtx>;
   const save = getContext('save') as Writable<ChartSave>;
   const chart = getContext('chart') as Writable<Nullable<Chart>>;
   
-  let keyword = $state('');
   let checked = $state<Record<string, boolean>>({})
-
-  let showInds = $derived.by(() => {
-    if (keyword) {
-      const keywordLow = keyword.toLowerCase();
-      return $ctx.allInds.filter(i => 
-        i.name.toLowerCase().includes(keywordLow) || 
-        i.title.toLowerCase().includes(keywordLow)
-      )
-    }
-    return $ctx.allInds;
-  })
 
   let saveInds = derived(save, ($save) => $save.saveInds)
   saveInds.subscribe((new_val) => {
@@ -202,60 +192,31 @@
 
 </script>
 
-<Modal title={m.indicator()} width={550} bind:show={show}>
-  <div class="flex flex-col gap-4">
-    <div class="flex gap-2">
-      <input
-        type="text"
-        class="input flex-1"
-        placeholder={m.search()}
-        bind:value={keyword}
-      />
-      <input
-        type="file"
-        accept=".csv"
-        class="hidden"
-        bind:this={fileInput}
-        onchange={handleFileSelect}
-      />
-      <button 
-        class="btn btn-outline btn-sm"
-        onclick={() => fileInput?.click()}
-        disabled={uploading}
-      >
+<Modal title={m.indicator()} width={480} bind:show={show} buttons={[]}>
+  <PickList items={$ctx.allInds} key={(ind) => `${ind.is_main ? 'main' : 'sub'}/${ind.name}`} hint="toggle"
+    filter={(ind, keyword) => ind.name.toLowerCase().includes(keyword) || ind.title.toLowerCase().includes(keyword)}
+    pick={(ind) => toggleInd(ind.is_main, ind.name, !checked[ind.name])}
+    selected={(ind) => !!checked[ind.name]} placeholder={m.kline_search_indicator()} limit={500}>
+    {#snippet actions()}
+      <input type="file" accept=".csv" class="hidden" bind:this={fileInput} onchange={handleFileSelect} />
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => fileInput?.click()} disabled={uploading}>
         {#if uploading}
-          <span class="loading loading-spinner loading-xs"></span>
+          <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
         {/if}
         {m.import_csv()}
       </button>
-      <button 
-        class="btn btn-outline btn-sm btn-square"
-        onclick={() => refreshCsvList()}
-        title={m.refresh_cloud_inds()}
-      >
-        ↻
+      <button type="button" class="btn btn-ghost btn-sm btn-square" onclick={() => refreshCsvList()}
+        title={m.refresh_cloud_inds()} aria-label={m.refresh_cloud_inds()}>
+        <Icon name="refresh" class="size-4" />
       </button>
-    </div>
-    
-    <div class="flex h-[400px]">
-      <div class="flex-1 overflow-y-auto">
-        {#each showInds as ind}
-          <div class="flex items-center h-10 px-5 hover:bg-base-200">
-            <label class="label cursor-pointer flex justify-between flex-1">
-              <div class="flex items-center flex-1">
-                <span class="icon-overlay w-6 mr-3">
-                  {#if ind.cloud}
-                    <KlineIcon name="cloud" size={24} />
-                  {/if}
-                </span>
-                <span class="label-text flex-1">{ind.title}</span>
-              </div>
-              <input type="checkbox" class="checkbox" checked={!!checked[ind.name]} 
-              onchange={(e) => toggleInd(ind.is_main, ind.name, e.currentTarget.checked)} />
-            </label>
-          </div>
-        {/each}
-      </div>
-    </div>
-  </div>
-</Modal> 
+    {/snippet}
+    {#snippet row(ind)}
+      <span class="flex size-4 shrink-0 items-center justify-center text-primary">
+        {#if checked[ind.name]}<Icon name="check" class="size-4" />{/if}
+      </span>
+      <span class="min-w-0 flex-1 truncate" class:font-semibold={!!checked[ind.name]}>{ind.title}</span>
+      {#if ind.cloud}<span class="shrink-0 bb-subtle"><KlineIcon name="cloud" size={16} /></span>{/if}
+      <span class="shrink-0 text-xs bb-subtle">{ind.is_main ? m.kline_main_pane() : m.kline_sub_pane()}</span>
+    {/snippet}
+  </PickList>
+</Modal>

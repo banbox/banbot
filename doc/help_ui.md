@@ -18,9 +18,10 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 ### 应用程序入口
 - **src/app.html**: 主HTML模板文件，定义网页基本结构。
 - **src/routes/+layout.svelte**: 全局布局，处理全局消息提醒和模态框。
-- **src/routes/(dev)/+layout.svelte**: 开发环境布局，包含左侧主菜单和顶部导航。
-- **src/routes/dash/+layout.svelte**: 实盘监控环境布局，包含机器人账户管理。
-- **src/style.css**: 全局样式文件，引入TailwindCSS和DaisyUI。
+- **src/routes/(dev)/+layout.svelte**: 开发环境布局，在共用外壳上登记分组导航、编译、日志抽屉和助手开关。
+- **src/routes/dash/+layout.svelte**: 实盘监控环境布局，在共用外壳上登记分组导航和账户切换器。
+- **src/lib/ui/**: 共用外壳与页面骨架组件（AppShell、PageHeader、Panel、Kpi、EmptyState、ThemeSwitch）。
+- **src/style.css**: 全局样式文件，引入TailwindCSS和DaisyUI，定义明暗两套自定义主题、设计令牌以及表格、表单、面板的全局规则。
 
 ### 核心服务层
 - **src/lib/netio.ts**: API通信核心,封装了 `getApi`、`postApi`、`getAccApi`、`postAccApi` 等函数,支持开发模式和实盘模式API调用,基于ofetch。
@@ -129,11 +130,11 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 
 ### 1. 框架技术与基础风格
 - **技术栈**: 采用 SvelteKit + TypeScript，组件化开发，利用 Svelte 5 的符文（Runes）进行状态管理。
-- **UI风格**: 基于 DaisyUI 和 TailwindCSS，整体风格简洁、功能化。大量使用 `card`, `btn`, `input`, `select`, `table` 等 DaisyUI 组件，保持了高度的视觉一致性。
-- **布局**: 多采用卡片式（Card）布局来组织信息模块，页面结构清晰。使用 Flexbox 和 Grid 进行灵活布局。
+- **UI风格**: 基于 DaisyUI 和 TailwindCSS，采用交易工作台的行业通行做法：中性面板、1px 边线分层、紧凑控件。主色只用于主操作、当前选中和链接，涨跌色只用于会涨跌的数值。颜色一律取自 `src/style.css` 的主题令牌。
+- **布局**: 页面由页头（PageHeader）、指标行（Kpi）和带边线的面板（Panel）组成，表格与图表占据主区；代码编辑器、K 线和日志是铺满主区的全屏工作区。
 
 ### 2. 结构与交互
-- **导航**: 主要功能通过固定的侧边栏菜单进行导航，分为`(dev)`和`dash`两大模块，逻辑清晰。
+- **导航**: 两大模块 `(dev)` 和 `dash` 共用左侧分组导航栏加顶栏的外壳，命令面板（Cmd/Ctrl+K）可到达所有页面与常用操作。
 - **交互组件**: 广泛使用模态框（Modal）和抽屉（Drawer）进行复杂交互，如设置、添加机器人、查看详情等，避免页面跳转。
 - **状态提示**: 通过全局的 `Alert` 系统提供实时的操作反馈（成功、失败、警告）。加载状态通过全局 `loading` 指示器展示。
 

@@ -64,41 +64,47 @@
   }
 </script>
 
-<section class="border-b border-base-300 pb-3" aria-label={m.bt_signal_events()}>
-  <h2 class="text-sm font-semibold mb-2">{m.bt_signal_events()}</h2>
-  {#if available !== false}
-    <form class="flex items-end flex-wrap gap-2 mb-2" onsubmit={apply}>
-      <label class="fieldset py-0">{m.symbol()}<input class="input input-sm w-36" bind:value={symbol} /></label>
-      <label class="fieldset py-0">{m.timeframe()}<input class="input input-sm w-24" bind:value={timeframe} /></label>
-      <button type="submit" class="btn btn-sm btn-outline">{m.query()}</button>
-      <label class="label text-sm"><input type="checkbox" class="checkbox checkbox-sm" bind:checked={withoutOrder} />{m.bt_signals_without_order()}</label>
-    </form>
-  {/if}
+<section class="bb-panel" aria-label={m.bt_signal_events()}>
+  <div class="bb-panel-head">
+    <h2 class="bb-panel-title">
+      {m.bt_signal_events()}{#if rows.length}<span class="bb-subtle ml-2 font-normal tabular-nums">{rows.length}{cursor ? '+' : ''}</span>{/if}
+    </h2>
+    {#if available !== false}
+      <form class="bb-toolbar" onsubmit={apply}>
+        <input class="input input-sm w-32" placeholder={m.symbol()} aria-label={m.symbol()} bind:value={symbol} />
+        <input class="input input-sm w-24" placeholder={m.timeframe()} aria-label={m.timeframe()} bind:value={timeframe} />
+        <button type="submit" class="btn btn-sm">{m.query()}</button>
+        <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs">
+          <input type="checkbox" class="checkbox checkbox-xs" bind:checked={withoutOrder} />{m.bt_signals_without_order()}
+        </label>
+      </form>
+    {/if}
+  </div>
   {#if available === false}
-    <p class="text-sm" role="status">{m.bt_signals_unavailable()}</p>
+    <p class="bb-muted px-4 py-6 text-center text-[0.8125rem]" role="status">{m.bt_signals_unavailable()}</p>
   {:else if rows.length}
-    <div class="overflow-x-auto max-h-80">
+    <div class="bb-scroll-x max-h-80 overflow-auto">
       <table class="table table-xs table-pin-rows">
         <thead><tr>
           <th>{m.time()} ({$displayTimezone})</th><th>{m.wp16_event()}</th><th>{m.symbol()}</th>
           <th>{m.strategy()} / {m.account()}</th><th>{m.direction()}</th><th>{m.bt_signal_reason()}</th>
-          <th>{m.status()}</th><th>{m.order_id()}</th><th>{m.price()} / {m.amount()}</th>
+          <th>{m.status()}</th><th>{m.order_id()}</th><th class="num">{m.price()} / {m.amount()}</th>
         </tr></thead>
         <tbody>
           {#each rows as row}
             {@const time = fmtDateStrTZ(row.time_ms, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}
             {@const delay = delays.get(row)}
             <tr>
-              <td class="font-mono whitespace-nowrap">
+              <td class="whitespace-nowrap">
                 {#if canFocus(row)}
                   <button type="button" class="link link-primary" title={m.wp16_event_candles()} onclick={() => focus(row)}>{time}</button>
                 {:else}{time}{/if}
               </td>
-              <td>{row.kind === 'signal' ? (row.action === 'entry' ? m.wp16_entry_signal() : m.wp16_exit_signal()) : (row.action === 'entry' ? m.wp16_entry_fill() : m.wp16_exit_fill())}</td>
-              <td>{row.symbol} · {row.timeframe}</td>
+              <td class="whitespace-nowrap">{row.kind === 'signal' ? (row.action === 'entry' ? m.wp16_entry_signal() : m.wp16_exit_signal()) : (row.action === 'entry' ? m.wp16_entry_fill() : m.wp16_exit_fill())}</td>
+              <td class="whitespace-nowrap">{row.symbol} · {row.timeframe}</td>
               <td>{row.strategy} / {row.account}</td>
-              <td>{row.direction === 'long' ? m.long() : row.direction === 'short' ? m.short() : m.bt_signal_both()}</td>
-              <td>{row.reason || '–'}</td>
+              <td class="whitespace-nowrap">{row.direction === 'long' ? m.long() : row.direction === 'short' ? m.short() : m.bt_signal_both()}</td>
+              <td>{row.reason || '-'}</td>
               <td>
                 {#if row.status === 'rejected'}
                   <span class="text-error">{m.bt_signal_rejected()}</span>{row.rejection ? ` · ${row.rejection}` : ''}
@@ -107,22 +113,27 @@
                   {#if delay !== undefined} · {m.bt_signal_fill_delay({ ms: delay })}
                   {:else if !row.order_ids?.some(Boolean) || !cursor} · {m.bt_signal_unfilled()}
                   {:else} · {m.bt_signal_fill_pending()}{/if}
-                {:else}–{/if}
+                {:else}-{/if}
               </td>
-              <td>{row.order_ids?.filter(Boolean).join(', ') || '–'}</td>
-              <td>{row.kind === 'fill' ? `${row.price ?? '–'} / ${row.amount ?? '–'}` : '–'}</td>
+              <td>{row.order_ids?.filter(Boolean).join(', ') || '-'}</td>
+              <td class="num">{row.kind === 'fill' ? `${row.price ?? '-'} / ${row.amount ?? '-'}` : '-'}</td>
             </tr>
           {/each}
         </tbody>
       </table>
     </div>
   {:else if !cursor && !loading && !failed}
-    <p class="text-sm" role="status">{m.bt_signals_empty()}</p>
+    <p class="bb-muted px-4 py-6 text-center text-[0.8125rem]" role="status">{m.bt_signals_empty()}</p>
   {/if}
-  {#if failed}<p class="text-error text-sm" role="alert">{m.bt_signals_failed()}</p>{/if}
-  {#if query && (cursor || loading || failed)}
-    <button type="button" class="btn btn-sm btn-ghost" disabled={loading} onclick={() => query && load(query, cursor)}>
-      {loading ? m.loading() : failed ? m.query() : m.load_more()}
-    </button>
+  {#if failed || (query && (cursor || loading))}
+    <div class="flex flex-wrap items-center gap-2 border-t border-base-300 px-3 py-2 text-[0.8125rem]">
+      {#if failed}<p class="text-error" role="alert">{m.bt_signals_failed()}</p>{/if}
+      {#if query && (cursor || loading || failed)}
+        <button type="button" class="btn btn-xs btn-ghost" disabled={loading} onclick={() => query && load(query, cursor)}>
+          {#if loading}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+          {loading ? m.loading() : failed ? m.query() : m.load_more()}
+        </button>
+      {/if}
+    </div>
   {/if}
 </section>

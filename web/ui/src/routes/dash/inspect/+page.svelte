@@ -3,12 +3,15 @@
   import { page } from '$app/state';
   import { readInspectionResult, resolveInspectionAccount, type InspectionState } from '../../../lib/dash/inspect';
   import { acc, activeAcc, ctx } from '$lib/dash/store';
-  import { formatInstant } from '$lib/dateutil';
+  import { fmtTime } from '$lib/dateutil';
+  import { fmtAmount } from '$lib/common';
   import { getInspectResult } from '../../../lib/netio';
   import * as m from '../../../lib/paraglide/messages.js';
-  import { getLocale, localizeHref } from '$lib/paraglide/runtime';
+  import { localizeHref } from '$lib/paraglide/runtime';
   import { site } from '$lib/stores/site';
   import { displayTimezone } from '$lib/stores/timezone';
+  import Icon from '$lib/Icon.svelte';
+  import { PageHeader, Panel, EmptyState, Kpi } from '$lib/ui';
 
   let result = $state<InspectionState>({ state: 'loading' });
   let refresh = $state(0);
@@ -53,6 +56,15 @@
     return () => { active = false; };
   });
 
+  type Level = 'finding' | 'unchecked';
+  let level = $state<Level | ''>('');
+  const rows = $derived(result.state === 'report' ? [
+    ...result.report.findings.map(item => ({ ...item, level: 'finding' as Level })),
+    ...result.report.unavailable.map(item => ({ ...item, level: 'unchecked' as Level }))
+  ] : []);
+  const visibleRows = $derived(level ? rows.filter(row => row.level === level) : rows);
+  const idle = $derived(result.state === 'loading' || result.state === 'no-account' || result.state === 'unregistered');
+
   function selectTarget() {
     if (!target) return;
     activeAcc(target);
@@ -60,81 +72,119 @@
   }
 </script>
 
-<div class="space-y-5 p-4">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h1 class="text-xl font-semibold">{m.inspect_title()}</h1>
-    <button type="button" class="btn btn-sm btn-ghost"
-      disabled={result.state === 'loading' || result.state === 'no-account' || result.state === 'unregistered'}
-      onclick={() => refresh += 1}>{m.refresh()}</button>
-  </div>
+<div class="bb-page bb-page-mid">
+  <PageHeader title={m.inspect_title()}>
+    {#snippet meta()}
+      {#if result.state === 'report'}
+        {#if result.report.findings.length}
+          <span class="badge badge-soft badge-warning badge-sm">{m.inspect_findings()} {result.report.findings.length}</span>
+        {:else}
+          <span class="badge badge-soft badge-success badge-sm">{m.live_normal()}</span>
+        {/if}
+      {/if}
+    {/snippet}
+    {#snippet actions()}
+      <button type="button" class="btn btn-sm" disabled={idle} onclick={() => refresh += 1}>
+        <Icon name="refresh" class="size-4" />{m.refresh()}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   {#if result.state === 'report'}
     {@const { report } = result}
-    <dl class="grid gap-3 border-y border-base-200 py-4 text-sm sm:grid-cols-3">
-      <div class="min-w-0">
-        <dt class="text-base-content/65">{m.inspect_node()}</dt>
-        <dd class="mt-0.5 wrap-anywhere font-medium">{report.node}</dd>
-      </div>
-      <div class="min-w-0">
-        <dt class="text-base-content/65">{m.account()}</dt>
-        <dd class="mt-0.5 wrap-anywhere font-medium">{report.account}</dd>
-      </div>
-      <div class="min-w-0">
-        <dt class="text-base-content/65">{m.inspect_snapshot_at()}</dt>
-        <dd class="mt-0.5 wrap-anywhere font-medium tabular-nums">
-          <time datetime={report.snapshot_at}>{formatInstant(Date.parse(report.snapshot_at), 'YYYY-MM-DD HH:mm:ss Z', $displayTimezone)}</time>
-        </dd>
-      </div>
-    </dl>
+    <div class="bb-kpis">
+      <Kpi label={m.inspect_findings()}>
+        <span class:text-warning={report.findings.length > 0}>{report.findings.length}</span>
+      </Kpi>
+      <Kpi label={m.inspect_unavailable_checks()} value={report.unavailable.length} />
+      <Kpi compact label={m.inspect_snapshot_at()}>
+        <time class="whitespace-nowrap" datetime={report.snapshot_at}>{fmtTime(report.snapshot_at, $displayTimezone)}</time>
+      </Kpi>
+      <Kpi compact label={m.inspect_node()}><span>{report.node}</span></Kpi>
+      <Kpi compact label={m.account()}><span>{report.account}</span></Kpi>
+    </div>
 
     {#if report.summary}
-      <section class="space-y-2">
-        <h2 class="text-base font-semibold">{m.inspect_summary()}</h2>
-        <p class="whitespace-pre-wrap wrap-anywhere text-sm">{report.summary}</p>
-      </section>
+      <Panel title={m.inspect_summary()}>
+        <p class="max-w-[80ch] whitespace-pre-wrap wrap-anywhere text-sm">{report.summary}</p>
+      </Panel>
     {/if}
 
     {#if !targetIsActive && (report.findings.some(item => item.path) || report.unavailable.some(item => item.path))}
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-        <p>{m.inspect_select_for_details()}</p>
-        <button type="button" class="btn btn-outline btn-sm" onclick={selectTarget}>{m.inspect_select_account()}</button>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-base-300 bg-base-200 px-4 py-2.5 text-[0.8125rem]">
+        <Icon name="info" class="size-4 shrink-0 text-info" />
+        <p class="min-w-0 flex-1">{m.inspect_select_for_details()}</p>
+        <button type="button" class="btn btn-sm" onclick={selectTarget}>{m.inspect_select_account()}</button>
       </div>
     {/if}
 
-    {#each [
-      { title: m.inspect_findings(), items: report.findings, empty: m.inspect_no_findings() },
-      { title: m.inspect_unavailable_checks(), items: report.unavailable, empty: m.inspect_no_unavailable() }
-    ] as { title, items, empty }}
-      <section class="space-y-2">
-        <h2 class="text-base font-semibold">{title}</h2>
-        {#if items.length}
-          <ul class="divide-y divide-base-200 border-y border-base-200">
-            {#each items as { code, count, path }}
+    <Panel title={m.inspect_findings()} count={visibleRows.length} flush>
+      {#snippet actions()}
+        <div class="join" role="group" aria-label={m.dash_log_level()}>
+          {#each [
+            { value: '', label: m.all(), count: rows.length },
+            { value: 'finding', label: m.inspect_findings(), count: report.findings.length },
+            { value: 'unchecked', label: m.inspect_unavailable_checks(), count: report.unavailable.length }
+          ] as option (option.value)}
+            <button type="button" class="btn btn-xs join-item" class:btn-active={level === option.value}
+              aria-pressed={level === option.value} onclick={() => level = option.value as Level | ''}>
+              {option.label}<span class="tabular-nums bb-subtle">{option.count}</span>
+            </button>
+          {/each}
+        </div>
+      {/snippet}
+      {#if visibleRows.length}
+        <table class="table table-sm">
+          <thead>
+            <tr>
+              <th>{m.dash_log_level()}</th><th>{m.dash_inspect_check()}</th><th>{m.dash_inspect_code()}</th>
+              <th class="num">{m.count()}</th><th class="w-0"><span class="sr-only">{m.details()}</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each visibleRows as { code, count, path, level: rowLevel }}
               {@const label = labels.get(code)?.() ?? code}
-              <li class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
-                <span class="min-w-0 wrap-anywhere">{label}</span>
-                <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span class="tabular-nums">{m.inspect_count({ count: count.toLocaleString(getLocale()) })}</span>
+              <tr>
+                <td>
+                  <span class="badge badge-soft badge-sm whitespace-nowrap {rowLevel === 'finding' ? 'badge-warning' : ''}">
+                    {rowLevel === 'finding' ? m.live_error() : m.dash_inspect_unchecked()}
+                  </span>
+                </td>
+                <td class="min-w-40 wrap-anywhere">{label}</td>
+                <td class="font-mono text-xs whitespace-nowrap bb-muted">{code}</td>
+                <td class="num">{fmtAmount(count, 0)}</td>
+                <td class="text-right">
                   {#if path && targetIsActive}
-                    <a href={localizeHref(path)} class="link link-primary"
-                      aria-label={m.inspect_details_for({ label })}>{m.details()}</a>
+                    <a href={localizeHref(path)} class="btn btn-ghost btn-xs whitespace-nowrap"
+                      aria-label={m.inspect_details_for({ label })}>{m.details()}<Icon name="chevron-right" class="size-3.5" /></a>
                   {/if}
-                </div>
-              </li>
+                </td>
+              </tr>
             {/each}
-          </ul>
-        {:else}
-          <p class="text-sm text-base-content/65">{empty}</p>
-        {/if}
-      </section>
-    {/each}
+          </tbody>
+        </table>
+      {:else if level === 'unchecked'}
+        <EmptyState title={m.inspect_no_unavailable()} />
+      {:else}
+        <EmptyState icon="check-circle" title={m.inspect_no_findings()}
+          description={level === '' ? m.inspect_no_unavailable() : undefined} />
+      {/if}
+    </Panel>
   {:else if result.state === 'error'}
-    <p role="alert" class="text-sm text-error">{m.inspect_load_error()}</p>
-  {:else if result.state === 'unregistered'}
-    <p role="status" class="text-sm text-base-content/65">{m.inspect_unregistered_account()}</p>
+    <EmptyState tone="error" title={m.inspect_load_error()}>
+      <button type="button" class="btn btn-sm" onclick={() => refresh += 1}>{m.refresh()}</button>
+    </EmptyState>
+  {:else if result.state === 'loading'}
+    <div class="bb-kpis" role="status" aria-label={m.loading()}>
+      {#each Array(5) as _}
+        <div class="bb-kpi"><span class="skeleton h-3 w-20"></span><span class="skeleton mt-1.5 h-6 w-28"></span></div>
+      {/each}
+    </div>
   {:else}
-    <p role="status" class="text-sm text-base-content/65">
-      {result.state === 'loading' ? m.loading() : result.state === 'no-account' ? m.inspect_no_account() : m.inspect_no_report()}
-    </p>
+    <EmptyState icon="pulse"
+      title={result.state === 'unregistered' ? m.inspect_unregistered_account()
+        : result.state === 'no-account' ? m.inspect_no_account() : m.inspect_no_report()}>
+      {#if result.state !== 'unavailable'}<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>{/if}
+    </EmptyState>
   {/if}
 </div>

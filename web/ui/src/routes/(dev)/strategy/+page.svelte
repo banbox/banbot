@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import { TreeView, type Tree, type Node, buildTree } from '$lib/treeview';
   import Icon from '$lib/Icon.svelte';
+  import { EmptyState } from '$lib/ui';
   import * as m from '../../../lib/paraglide/messages.js';
   import { getApi, postApi } from '$lib/netio';
   import { writable } from 'svelte/store';
@@ -10,9 +11,8 @@
   import { alerts } from '$lib/stores/alerts';
   import { modals } from '$lib/stores/modals';
   import CodeMirror from '$lib/dev/CodeMirror.svelte';
-  import { type Extension } from '@codemirror/state';
-  import {oneDark} from '@codemirror/theme-one-dark';
   import { site } from '$lib/stores/site';
+  import { localizeHref } from '$lib/paraglide/runtime';
   import { safeStrategyPath } from '../../../lib/palette/results';
 
   interface FileOp {
@@ -66,10 +66,14 @@
   let clipboardOp: { op: 'cut' | 'copy', sourceId: string } | null = $state(null);
   let tabs: Writable<EditTab[]> = writable([]);
   let activeTab: Writable<number> = writable(0);
-  let theme: Extension | null = $state(oneDark);
   let editor: CodeMirror | null = $state(null);
-  let showSaveIndicator = $state(false);
-  let saveIndicatorTimer: number | null = $state(null);
+  // 保存状态只用于工具条展示；pendingSaves 统计排队中的自动保存
+  let saveState = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  let pendingSaves = 0;
+  let showTree = $state(true);
+  const activePath = $derived($tabs[$activeTab]?.path ?? '');
+  const activeDir = $derived(activePath.includes('/') ? activePath.slice(0, activePath.lastIndexOf('/') + 1) : '');
+  const needBuild = $derived($site.dirtyBin || $site.compileNeed);
 
   // 在 interface EditTab 后添加常量
   const MAX_TABS = 7;
@@ -223,6 +227,29 @@
     else untrack(() => alerts.error(m.palette_strategy_unavailable()));
   });
 
+  // 当前打开的文件在文件树里可见并高亮：展开它的各级祖先目录。
+  // TreeNode 只在挂载时读取 collapsed，所以展开状态有变化时重建一次文件树。
+  let treeRevision = $state(0);
+  $effect(() => {
+    const path = activePath;
+    const tree = $treeData;
+    if (!path || !treeLoaded || !tree[path]) return;
+    untrack(() => {
+      treeActive = path;
+      const parts = path.split('/').slice(0, -1);
+      let opened = false;
+      for (let depth = 1; depth <= parts.length; depth++) {
+        const dir = tree[parts.slice(0, depth).join('/') + '/'];
+        if (dir?.collapsed) {
+          dir.collapsed = false;
+          opened = true;
+        }
+      }
+      if (opened) treeRevision += 1;
+      setTimeout(() => document.querySelector('#strategy-tree .tree-view_content.active')?.scrollIntoView({ block: 'nearest' }), 50);
+    });
+  });
+
   onDestroy(() => {
     editor?.flushChanges();
     if ($site.dirtyBin){
@@ -247,6 +274,8 @@
     }
 
     if (!treeActive.endsWith('/')) {
+      // 窄屏下文件树覆盖在编辑器上，选中文件后收起
+      if (window.matchMedia('(max-width: 767px)').matches) showTree = false;
       await openFile(treeActive, isCurrent);
     }
   }
@@ -292,6 +321,7 @@
   function handleCreateClick() {
     agentScaffold = false;
     showCreateInput = true;
+    showTree = true;
     // 等待DOM更新后聚焦输入框
     setTimeout(() => strategyNameInput?.focus(), 0);
   }
@@ -369,25 +399,22 @@
     const tab = $tabs.find(tab => tab.path === path);
     if(tab){
       tab.content = value;
+      pendingSaves++;
+      saveState = 'saving';
       // Serialize this tab's autosaves so each edit uses the last accepted version.
       tab.saveQueue = (tab.saveQueue ?? Promise.resolve()).then(async () => {
         const rsp = await postApi('/dev/save_text', { path: tab.path, content: value, digest: tab.digest });
+        pendingSaves--;
         if (rsp.code !== 200) {
           console.error('save file failed', rsp);
           alerts.error(rsp.msg || 'save file failed');
+          saveState = 'failed';
         }else{
           tab.digest = rsp.digest;
           if(tab.path.endsWith('.go')){
             $site.dirtyBin = true;
           }
-          // 显示保存提示
-          showSaveIndicator = true;
-          if (saveIndicatorTimer) {
-            clearTimeout(saveIndicatorTimer);
-          }
-          saveIndicatorTimer = setTimeout(() => {
-            showSaveIndicator = false;
-          }, 2000) as unknown as number;
+          if (saveState !== 'failed' || pendingSaves === 0) saveState = pendingSaves > 0 ? 'saving' : 'saved';
         }
       });
     }
@@ -420,151 +447,194 @@
 
 </script>
 
-<div class="flex h-svh">
-  <!-- 左侧面板 -->
-  <div class="w-1/5 border-r border-base-300 flex flex-col p-2 overflow-y-auto sm:p-4">
-    <!-- 搜索框 -->
-    <fieldset class="fieldset mb-4">
-      <div class="input flex items-center gap-2">
-        <input 
-          type="text" 
-          id="search"
-          placeholder={m.search()} 
-          class="min-w-0 grow bg-transparent border-none outline-none p-0"
-          bind:value={searchText}
-        />
-      </div>
-    </fieldset>
-    
-    <!-- 树形视图 -->
-    <div class="flex-1 overflow-y-auto flex flex-col">
-      <TreeView 
-        tree={$filteredTreeData} 
-        active={treeActive} 
-        click={onTreeClick} 
-        treeClass="gap-1"
-        onMenu={handleTreeMenu}
-        onMenuClick={handleTreeMenuClick}
-      />
+<svelte:head><title>{m.strategy()} · Banbot</title></svelte:head>
+
+<div class="flex h-[calc(100dvh-var(--bb-topbar-h))] min-h-0 min-w-0 flex-col">
+  <!-- 工具条：文件路径、保存状态、编译、去回测 -->
+  <div class="flex h-10 shrink-0 items-center gap-2 border-b border-base-300 px-2">
+    <button type="button" class="btn btn-ghost btn-sm btn-square" aria-label={m.dev_strat_toggle_files()}
+      title={m.dev_strat_toggle_files()} aria-expanded={showTree} aria-controls="strategy-tree"
+      onclick={() => showTree = !showTree}>
+      <Icon name="panel-left" class="size-[1.125rem]" />
+    </button>
+    <div class="flex min-w-0 flex-1 items-center gap-3">
+      {#if activePath}
+        <span class="min-w-0 truncate font-mono text-xs" title={activePath}>
+          <span class="bb-subtle">{activeDir}</span>{activePath.slice(activeDir.length)}
+        </span>
+        <span class="flex shrink-0 items-center gap-1 text-xs" role="status"
+          class:text-error={saveState === 'failed'} class:bb-subtle={saveState !== 'failed'}>
+          {#if saveState === 'saving'}
+            <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+            <span class="max-sm:sr-only">{m.dev_strat_saving()}</span>
+          {:else if saveState === 'saved'}
+            <Icon name="check" class="size-3.5" /><span class="max-sm:sr-only">{m.dev_strat_saved()}</span>
+          {:else if saveState === 'failed'}
+            <Icon name="alert" class="size-3.5" /><span>{m.dev_strat_save_failed()}</span>
+          {:else}
+            <span class="max-sm:hidden">{m.dev_strat_autosave()}</span>
+          {/if}
+        </span>
+      {:else}
+        <span class="text-sm font-semibold">{m.strategy()}</span>
+      {/if}
     </div>
+    {#if needBuild}
+      <span class="badge badge-soft badge-warning badge-sm shrink-0 max-sm:hidden">{m.dev_strat_need_build()}</span>
+    {/if}
+    <a class="btn btn-sm" href={localizeHref('/backtest/new')}>
+      <span>{m.dev_strat_go_backtest()}</span><Icon name="arrow-right" class="size-4" />
+    </a>
   </div>
 
-  <!-- 右侧内容 -->
-  <div class="w-4/5 flex flex-col overflow-y-auto">
-    <!-- 编辑器始终渲染，但通过CSS控制显示/隐藏 -->
-    <div class="flex-1 flex flex-col" class:hidden={$tabs.length === 0}>
-      <div class="tabs-container border-b border-base-300">
-        <div class="tabs flex items-center justify-between">
-          <div class="flex items-center gap-[1px]">
-            {#each $tabs as tab, i}
-              <button 
-                class="editor-tab group relative px-4 py-2 border border-base-300 hover:bg-base-200 
-                       {i === $activeTab ? 'active bg-base-200 border-t-2 border-t-primary' : 'bg-base-100'}"
-                onclick={() => clickTab(i)}
-              >
-                <span class="text-sm">{tab.name}</span>
-                {#if i === $activeTab}
-                  <span class="ml-2 text-error" onclick={(e) => closeTab(i, e)}>
-                    <Icon name="x" class="w-4 h-4" />
-                  </span>
-                {/if}
-              </button>
+  <div class="relative flex min-h-0 flex-1">
+    <!-- 文件树 -->
+    <aside id="strategy-tree" aria-label={m.dev_strat_files()} class:hidden={!showTree}
+      class="flex w-64 shrink-0 flex-col border-r border-base-300 bg-base-100 max-md:absolute max-md:inset-0 max-md:z-10 max-md:w-auto max-md:border-r-0">
+      <div class="flex shrink-0 items-center gap-1 border-b border-base-300 p-2">
+        <label class="input input-sm flex min-w-0 flex-1 items-center gap-1.5">
+          <Icon name="search" class="size-3.5 shrink-0 bb-subtle" />
+          <input type="search" id="search" class="min-w-0 grow" placeholder={m.dev_strat_search_files()}
+            aria-label={m.dev_strat_search_files()} bind:value={searchText} />
+        </label>
+        <button type="button" class="btn btn-ghost btn-sm btn-square" aria-label={m.create_new_strategy()}
+          title={m.create_new_strategy()} aria-expanded={showCreateInput} onclick={handleCreateClick}>
+          <Icon name="plus" class="size-4" />
+        </button>
+      </div>
+
+      {#if showCreateInput}
+        <form class="flex shrink-0 flex-col gap-2 border-b border-base-300 bg-base-200 p-2"
+          onsubmit={event => { event.preventDefault(); void onCreateStrategy(); }}>
+          <label class="flex flex-col gap-1 text-[0.8125rem]">
+            <span class="bb-muted">{m.dev_strat_name_label()}</span>
+            <span class="input input-sm flex w-full min-w-0 items-center gap-1">
+              {#if foldName}<span class="shrink-0 font-mono text-xs bb-subtle">{foldName}:</span>{/if}
+              <input class="min-w-0 grow font-mono text-xs" bind:this={strategyNameInput} type="text"
+                placeholder={strategyNameTip} disabled={creatingStrategy} spellcheck="false" autocomplete="off" />
+            </span>
+          </label>
+          <label class="flex items-start gap-2 text-xs">
+            <input class="checkbox checkbox-xs mt-0.5 shrink-0" type="checkbox" bind:checked={agentScaffold} disabled={creatingStrategy} />
+            <span>{m.add_agent_scaffold()}</span>
+          </label>
+          <div class="flex justify-end gap-2">
+            <button type="button" class="btn btn-ghost btn-xs" disabled={creatingStrategy}
+              onclick={() => showCreateInput = false}>{m.cancel()}</button>
+            <button type="submit" class="btn btn-xs relative" disabled={creatingStrategy} aria-busy={creatingStrategy}>
+              <span class:invisible={creatingStrategy}>{m.create()}</span>
+              {#if creatingStrategy}<span class="loading loading-spinner loading-xs absolute" aria-hidden="true"></span>{/if}
+            </button>
+          </div>
+        </form>
+      {/if}
+
+      <div class="flex min-h-0 flex-1 flex-col overflow-auto p-1.5">
+        {#if !treeLoaded}
+          <div class="flex flex-col gap-2 p-2" role="status" aria-label={m.loading()}>
+            <span class="skeleton h-4 w-32"></span>
+            <span class="skeleton h-4 w-40"></span>
+            <span class="skeleton h-4 w-28"></span>
+          </div>
+        {:else if !$filteredTreeData.children.length}
+          <p class="p-2 text-[0.8125rem] bb-muted">
+            {searchText ? m.dev_strat_tree_no_match() : m.dev_strat_tree_empty()}
+          </p>
+        {/if}
+        {#key treeRevision}
+          <TreeView
+            tree={$filteredTreeData}
+            active={treeActive}
+            click={onTreeClick}
+            treeClass="gap-px"
+            onMenu={handleTreeMenu}
+            onMenuClick={handleTreeMenuClick}
+          />
+        {/key}
+      </div>
+    </aside>
+
+    <!-- 编辑区 -->
+    <div class="flex min-w-0 flex-1 flex-col">
+      <!-- 编辑器始终渲染，但通过CSS控制显示/隐藏 -->
+      <div class="flex min-h-0 flex-1 flex-col" class:hidden={$tabs.length === 0}>
+        <div class="flex h-8 shrink-0 items-stretch border-b border-base-300 bg-base-200">
+          <div class="flex min-w-0 flex-1 items-stretch overflow-x-auto" role="tablist">
+            {#each $tabs as tab, i (tab.path)}
+              <div class="editor-tab group" class:active={i === $activeTab}>
+                <button type="button" role="tab" aria-selected={i === $activeTab} title={tab.path}
+                  class="min-w-0 truncate py-1 pl-3 text-[0.8125rem]" onclick={() => clickTab(i)}>{tab.name}</button>
+                <button type="button" class="editor-tab-close" aria-label={m.dev_strat_close_tab({ name: tab.name })}
+                  title={m.close()} onclick={(e) => closeTab(i, e)}>
+                  <Icon name="x" class="size-3.5" />
+                </button>
+              </div>
             {/each}
           </div>
-          <div class="flex items-center gap-2">
-            {#if showSaveIndicator}
-              <span class="text-primary text-sm">Saved</span>
-            {/if}
-            {#if $tabs.length > 0}
-              <button 
-                class="p-2 hover:bg-base-200 rounded-md tooltip tooltip-left" 
-                data-tip={m.close_all()}
-                onclick={closeAllTabs}
-              >
-                <Icon name="x" class="w-4 h-4" />
-              </button>
-            {/if}
+          {#if $tabs.length > 1}
+            <button type="button" class="btn btn-ghost btn-xs my-auto mr-1 shrink-0" onclick={closeAllTabs}>
+              {m.dev_strat_close_all_tabs()}
+            </button>
+          {/if}
+        </div>
+        <div class="relative min-h-0 flex-1">
+          <div class="absolute inset-0">
+            <CodeMirror bind:this={editor} change={onTextChange} class="h-full"/>
           </div>
         </div>
       </div>
-      <div class="flex-1 flex flex-col">
-        <CodeMirror bind:this={editor} change={onTextChange} {theme} class="flex-1 h-full"/>
-      </div>
-    </div>
 
-    <!-- 创建策略界面 -->
-    {#if $tabs.length === 0}
-      <div class="flex-1 flex flex-col items-center justify-center p-4 gap-4 sm:p-8">
-        <div class="w-full max-w-xs flex flex-col items-center justify-center">
-          <h1 class="text-3xl font-bold text-center my-8">{m.strategy()}</h1>
-          
-          {#if !showCreateInput}
-            <button class="btn btn-primary" onclick={handleCreateClick}>
-              <Icon name="plus" />
-              {m.create_new_strategy()}
+      <!-- 空状态：没有打开的文件 -->
+      {#if $tabs.length === 0}
+        <div class="flex flex-1 flex-col items-center justify-center overflow-auto p-4">
+          <EmptyState icon="code" title={m.dev_strat_empty_title()} description={m.dev_strat_empty_desc()}>
+            <button type="button" class="btn btn-sm btn-primary" onclick={handleCreateClick}>
+              <Icon name="plus" class="size-4" />{m.create_new_strategy()}
             </button>
-          {:else}
-            <div class="join w-full">
-              <label class="input gap-1 flex items-center min-w-0 w-full !outline-none">
-                {#if foldName}{foldName}:{/if}
-                <input class="min-w-0" bind:this={strategyNameInput} type="text" placeholder={strategyNameTip} disabled={creatingStrategy} />
-              </label>
-              <button class="btn btn-primary join-item relative" onclick={onCreateStrategy} disabled={creatingStrategy} aria-busy={creatingStrategy}>
-                <span class:invisible={creatingStrategy}>{m.create()}</span>
-                {#if creatingStrategy}<span class="loading loading-spinner loading-xs absolute" aria-hidden="true"></span>{/if}
-              </button>
-            </div>
-            <label class="flex min-h-11 w-full items-center gap-2 py-2 text-sm">
-              <input class="checkbox checkbox-sm shrink-0" type="checkbox" bind:checked={agentScaffold} disabled={creatingStrategy} />
-              {m.add_agent_scaffold()}
-            </label>
-          {/if}
-          
-          <div class="divider">{m.or()}</div>
-          
-          <a href="https://github.com/banbox/banstrats" class="link text-base-content/60 text-center block">
-            {m.browse_example_strategy()}
-          </a>
+            <a href="https://github.com/banbox/banstrats" target="_blank" rel="noreferrer" class="btn btn-sm">
+              {m.browse_example_strategy()}<Icon name="external" class="size-3.5" />
+            </a>
+          </EmptyState>
         </div>
-      </div>
-    {/if}
+      {/if}
+    </div>
   </div>
 </div>
 
 <style>
-  :global(main) {
-    height: calc(100vh - 4rem);
-  }
-
-  .tabs-container {
-    background-color: hsl(var(--b1));
-  }
-
-  .tabs {
-    display: flex;
-    gap: 1px;
-    padding: 0.5rem 0.5rem 0;
-    background-color: hsl(var(--b1));
-  }
-
   .editor-tab {
     display: flex;
     align-items: center;
-    max-width: 200px;
-    height: 2.25rem;
-    transition: all 0.2s;
-    position: relative;
-    margin-bottom: -1px;
-    border-bottom: none;
+    flex: none;
+    max-width: 14rem;
+    border-right: 1px solid var(--color-base-300);
+    color: var(--bb-muted);
+    transition: background-color 150ms var(--bb-ease), color 150ms var(--bb-ease);
   }
-
+  .editor-tab:hover { background: var(--bb-hover); color: var(--color-base-content); }
   .editor-tab.active {
-    border-bottom: 1px solid hsl(var(--b2));
+    background: var(--color-base-100);
+    color: var(--bb-link);
+    font-weight: 600;
   }
-
-  .editor-tab span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .editor-tab-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-inline: 0.25rem 0.375rem;
+    border-radius: var(--radius-field);
+    color: var(--bb-subtle);
+    opacity: 0;
+    transition: opacity 150ms var(--bb-ease), background-color 150ms var(--bb-ease);
+  }
+  .editor-tab.active .editor-tab-close,
+  .editor-tab:hover .editor-tab-close,
+  .editor-tab-close:focus-visible { opacity: 1; }
+  .editor-tab-close:hover { background: var(--color-base-300); color: var(--color-base-content); }
+  @media (hover: none) {
+    .editor-tab-close { opacity: 1; }
   }
 </style>

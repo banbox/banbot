@@ -203,10 +203,10 @@
 </script>
 
 <aside id="agent-panel" aria-labelledby="agent-title"
-	class="flex h-[min(75dvh,38rem)] w-full shrink-0 flex-col border-b border-base-300 bg-base-100 lg:sticky lg:top-0 lg:h-[calc(100dvh-3.5rem)] lg:w-92 lg:border-b-0 lg:border-l xl:w-104"
+	class="flex h-[min(75dvh,38rem)] w-full shrink-0 flex-col border-b border-base-300 bg-base-100 lg:sticky lg:top-[var(--bb-topbar-h)] lg:h-[calc(100dvh-var(--bb-topbar-h))] lg:w-92 lg:border-b-0 lg:border-l xl:w-104"
 	onkeydown={(event) => { if (event.key === 'Escape') close(); }}>
-	<header class="flex items-center gap-2 border-b border-base-300 px-4 py-2">
-		<h2 id="agent-title" class="min-w-0 flex-1 text-sm font-semibold" tabindex="-1" bind:this={heading}>{m.agent_title()}</h2>
+	<header class="flex h-10 shrink-0 items-center gap-1 border-b border-base-300 pr-1 pl-3">
+		<h2 id="agent-title" class="min-w-0 flex-1 truncate text-sm font-semibold" tabindex="-1" bind:this={heading}>{m.agent_title()}</h2>
 		<a href={localizeHref(live ? '/dash/agent' : '/agent')} class="btn btn-ghost btn-square btn-sm"
 			title={m.agent_settings_title()} aria-label={m.agent_settings_title()} onclick={close}>
 			<Icon name="setting" class="size-4" />
@@ -216,61 +216,120 @@
 		<button type="button" title={m.agent_close()} aria-label={m.agent_close()} class="btn btn-ghost btn-square btn-sm"
 			onclick={close}><Icon name="x" class="size-4" /></button>
 	</header>
-	{#if !status && shareTradingData !== undefined}
-		<p class="border-b border-base-200 px-4 py-2 text-xs text-base-content/75">
-			{shareTradingData ? m.wp15_agent_sharing_on() : m.wp15_agent_sharing_off()}
-		</p>
-	{/if}
-	{#if account || context.task_id || context.symbol}
-		<div class="flex flex-wrap gap-x-2 gap-y-1 border-b border-base-200 px-4 py-2 text-xs text-base-content/75">
-			{#if account}<span class="wrap-anywhere">{account}</span>{/if}
-			{#if context.task_id}<span>{m.agent_task_ref({ id: String(context.task_id) })}</span>{/if}
-			{#if context.symbol}<span class="wrap-anywhere">{context.symbol} {context.timeframe || ''}</span>{/if}
+	{#if account || context.task_id || context.symbol || (!status && shareTradingData !== undefined)}
+		<div class="shrink-0 space-y-1 border-b border-base-300 bg-base-200 px-3 py-2 text-xs">
+			{#if account || context.task_id || context.symbol}
+				<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+					<span class="bb-subtle">{m.agent_context()}</span>
+					{#if account}<span class="wrap-anywhere font-medium">{account}</span>{/if}
+					{#if context.task_id}<span class="font-medium">{m.agent_task_ref({ id: String(context.task_id) })}</span>{/if}
+					{#if context.symbol}<span class="wrap-anywhere font-medium">{context.symbol} {context.timeframe || ''}</span>{/if}
+				</div>
+			{/if}
+			{#if !status && shareTradingData !== undefined}
+				<p class="flex items-start gap-1.5 bb-muted">
+					<Icon name="shield" class="mt-px size-3.5 shrink-0 {shareTradingData ? 'text-warning' : ''}" />
+					<span class="min-w-0">{shareTradingData ? m.wp15_agent_sharing_on() : m.wp15_agent_sharing_off()}</span>
+				</p>
+			{/if}
 		</div>
 	{/if}
-	<div class="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-sm" role="log" aria-label={m.agent_title()}
+	<div class="min-h-0 flex-1 space-y-3 overflow-auto overscroll-contain px-3 py-3 text-sm" role="log" aria-label={m.agent_title()}
 		aria-live={running ? 'off' : 'polite'} bind:this={log}>
 		{#if status === 'loading'}
-			<p role="status">{m.agent_loading()}</p>
+			<p role="status" class="flex items-center gap-2 text-[0.8125rem] bb-muted">
+				<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.agent_loading()}
+			</p>
 		{:else if status}
-			<p role="status" class="wrap-anywhere">{label(status)}</p>
-			<button type="button" class="btn btn-sm mt-2" onclick={refreshStatus}>{m.agent_retry()}</button>
+			<div class="space-y-2">
+				<p role="status" class="flex items-start gap-1.5 wrap-anywhere text-[0.8125rem]">
+					<Icon name="alert" class="mt-0.5 size-4 shrink-0 text-warning" /><span class="min-w-0">{label(status)}</span>
+				</p>
+				<button type="button" class="btn btn-sm" onclick={refreshStatus}>
+					<Icon name="refresh" class="size-4" />{m.agent_retry()}
+				</button>
+			</div>
+		{:else if !entries.length}
+			<div class="px-2 pt-8 text-center">
+				<p class="text-sm font-semibold">{m.agent_empty_title()}</p>
+				<p class="mx-auto mt-1 max-w-[36ch] text-[0.8125rem] bb-muted">{m.agent_empty_desc()}</p>
+			</div>
 		{/if}
 		{#each entries as entry}
 			{#if 'message' in entry}
-				<p class="whitespace-pre-wrap wrap-anywhere px-3 py-2 {entry.message.role === 'user' ? 'ml-6 rounded-lg bg-base-200' : 'mr-3'}">
-					<span class="sr-only">{entry.message.role === 'user' ? m.agent_you() : m.agent_title()}</span>
-					{entry.message.content}
-				</p>
+				{#if entry.message.role === 'user'}
+					<!-- pre-wrap 会保留模板里的换行与缩进，标签之间不能留空白 -->
+					<p class="agent-user w-fit max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-md bg-base-200 px-3 py-2"
+						><span class="sr-only">{m.agent_you()}: </span>{entry.message.content}</p>
+				{:else}
+					<p class="whitespace-pre-wrap wrap-anywhere leading-relaxed"
+						><span class="sr-only">{m.agent_title()}: </span>{entry.message.content}</p>
+				{/if}
 			{:else}
 				{@const tool = entry.tool}
-				<div class="rounded-lg border border-base-300 px-3 py-2">
+				{@const approval = live ? approvalID(tool) : undefined}
+				<div class="rounded-md border border-base-300 text-[0.8125rem]">
 					{#if tool.result}
-						<details open={live && !!approvalID(tool)}>
-							<summary class="cursor-pointer wrap-anywhere font-medium">{tool.name}</summary>
-							<pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(tool.result, null, 2)}</pre>
+						<details class="agent-tool" open={!!approval}>
+							<summary class="flex min-h-8 cursor-pointer items-center gap-2 px-2.5 py-1">
+								<Icon name="chevron-right" class="agent-tool-caret size-3 shrink-0 bb-subtle" lineWidth="2.5" />
+								<code class="min-w-0 flex-1 wrap-anywhere text-xs font-medium">{tool.name}</code>
+								{#if tool.result.error}
+									<span class="badge badge-soft badge-error badge-sm shrink-0">{m.agent_tool_failed()}</span>
+								{:else if approval}
+									<span class="badge badge-soft badge-warning badge-sm shrink-0">{m.agent_needs_approval()}</span>
+								{:else}
+									<span class="shrink-0 text-xs bb-subtle">{m.agent_tool_done()}</span>
+								{/if}
+							</summary>
+							<pre class="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere border-t border-base-300 bg-base-200 px-2.5 py-2 text-xs leading-relaxed">{JSON.stringify(tool.result, null, 2)}</pre>
 						</details>
-						{#each references(tool) as ref (ref.href)}
-							<a class="link link-primary mt-1 mr-2 inline-block" href={ref.href}
-								data-sveltekit-reload={!!context.task_id && ref.href.includes('/backtest/item?')}>{ref.label}</a>
-						{/each}
+						{@const refs = references(tool)}
+						{#if refs.length}
+							<div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-base-300 px-2.5 py-1.5">
+								{#each refs as ref (ref.href)}
+									<a class={approval ? 'btn btn-sm' : 'link link-primary'} href={ref.href}
+										data-sveltekit-reload={!!context.task_id && ref.href.includes('/backtest/item?')}>
+										{#if approval}<Icon name="clipboard-check" class="size-4" />{/if}{ref.label}</a>
+								{/each}
+							</div>
+						{/if}
 					{:else}
-						<span class="wrap-anywhere">{tool.name} · {m.agent_loading()}</span>
+						<div class="flex min-h-8 items-center gap-2 px-2.5 py-1">
+							<span class="loading loading-spinner loading-xs shrink-0" aria-hidden="true"></span>
+							<code class="min-w-0 flex-1 wrap-anywhere text-xs font-medium">{tool.name}</code>
+							<span class="shrink-0 text-xs bb-subtle">{m.agent_tool_running()}</span>
+						</div>
 					{/if}
 				</div>
 			{/if}
 		{/each}
 	</div>
-	{#if failure}<p role="alert" class="border-t border-base-200 px-4 py-2 text-sm text-error">{label(failure)}</p>{/if}
-	<form class="grid gap-2 border-t border-base-300 p-3" onsubmit={send}>
+	{#if failure}
+		<p role="alert" class="flex shrink-0 items-start gap-1.5 border-t border-base-300 px-3 py-2 text-[0.8125rem] text-error">
+			<Icon name="alert" class="mt-0.5 size-4 shrink-0" /><span class="min-w-0 wrap-anywhere">{label(failure)}</span>
+		</p>
+	{/if}
+	<form class="flex shrink-0 items-end gap-2 border-t border-base-300 p-2" onsubmit={send}>
 		<textarea bind:this={composer} bind:value={draft} maxlength="4000" rows="2" disabled={!!status}
-			class="textarea w-full resize-y text-sm" aria-label={m.agent_prompt()} placeholder={m.agent_prompt()}></textarea>
-		<div class="flex justify-end">
-			{#if running}
-				<button type="button" class="btn btn-sm" onclick={() => request?.abort()}>{m.agent_stop()}</button>
-			{:else}
-				<button type="submit" class="btn btn-primary btn-sm" disabled={!!status || !draft.trim()}>{m.agent_send()}</button>
-			{/if}
-		</div>
+			class="textarea min-h-0 w-full flex-1 resize-none px-2.5 py-1.5 text-sm leading-snug" aria-label={m.agent_prompt()} placeholder={m.agent_prompt()}
+			onkeydown={(event) => {
+				if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+				event.preventDefault();
+				event.currentTarget.form?.requestSubmit();
+			}}></textarea>
+		{#if running}
+			<button type="button" class="btn btn-sm" onclick={() => request?.abort()}>{m.agent_stop()}</button>
+		{:else}
+			<button type="submit" class="btn btn-primary btn-sm" disabled={!!status || !draft.trim()}>{m.agent_send()}</button>
+		{/if}
 	</form>
 </aside>
+
+<style>
+	/* 用户消息靠右；助手回复与工具结果占满宽度 */
+	.agent-user { margin-left: auto; }
+	.agent-tool > summary { list-style: none; }
+	.agent-tool > summary::-webkit-details-marker { display: none; }
+	.agent-tool[open] :global(.agent-tool-caret) { transform: rotate(90deg); }
+</style>

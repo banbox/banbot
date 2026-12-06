@@ -28,7 +28,7 @@
   });
 
   function percent(value: number | undefined) {
-    return value === undefined ? '–' : (value * 100).toFixed(2) + '%';
+    return value === undefined ? '-' : (value * 100).toFixed(2) + '%';
   }
 </script>
 
@@ -36,15 +36,15 @@
   <dl class="mb-2 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm" aria-busy={loading}
     title={m.order_excursion_basis()}>
     <div class="flex items-baseline gap-1.5">
-      <dt>{m.order_mae()}</dt><dd class="font-mono text-error">{percent(excursion?.mae)}</dd>
+      <dt class="bb-muted">{m.order_mae()}</dt><dd class="tabular-nums text-error">{percent(excursion?.mae)}</dd>
     </div>
     <div class="flex items-baseline gap-1.5">
-      <dt>{m.order_mfe()}</dt><dd class="font-mono text-success">{percent(excursion?.mfe)}</dd>
+      <dt class="bb-muted">{m.order_mfe()}</dt><dd class="tabular-nums text-success">{percent(excursion?.mfe)}</dd>
     </div>
     {#if loading}
-      <span class="text-xs opacity-70" role="status">{m.loading()}</span>
+      <span class="bb-subtle text-xs" role="status">{m.loading()}</span>
     {:else if !excursion}
-      <span class="text-xs opacity-70">{m.order_excursion_unavailable()}</span>
+      <span class="bb-subtle text-xs">{m.order_excursion_unavailable()}</span>
     {/if}
   </dl>
 {/if}

@@ -1,10 +1,11 @@
 <script lang="ts">
   import Modal from "./Modal.svelte"
+  import * as m from '$lib/paraglide/messages.js'
   
   let { show = $bindable(), url = $bindable() } = $props();
 
   function handleConfirm(from: string) {
-    if (from === 'confirm') {
+    if (from === 'download') {
       const a = document.createElement('a');
       a.download = 'screenshot';
       a.href = url;
@@ -16,10 +17,6 @@
   }
 </script>
 
-<Modal title="Screenshot" width={540} bind:show={show} click={handleConfirm}>
-  <img 
-    src={url} 
-    alt="screenshot" 
-    class="w-[500px] mt-5"
-  />
+<Modal title={m.screenshot()} width={640} bind:show={show} click={handleConfirm} buttons={['download', 'cancel']}>
+  <img src={url} alt={m.screenshot()} class="block w-full rounded border border-base-300" />
 </Modal>

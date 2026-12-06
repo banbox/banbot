@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { DateTimeInput } from '$lib/ui';
+  import { untrack } from 'svelte';
   import { getApi, postApi } from '$lib/netio';
   import SuggestTags from '$lib/SuggestTags.svelte';
   import { periods, exchanges, getMarkets } from '$lib/common';
@@ -10,21 +12,21 @@
   import * as m from '$lib/paraglide/messages.js';
   import {site} from "$lib/stores/site";
   import CodeMirror from './CodeMirror.svelte';
-  import { oneDark } from '@codemirror/theme-one-dark';
-  import type { Extension } from '@codemirror/state';
   import Icon from "$lib/Icon.svelte";
 
   let {
     show=$bindable(false),
     onTask,
+    initialTab,
   }: {
     show: boolean;
     onTask?: (id: number) => void;
+    /** 每次打开抽屉时落在的标签；不传则保留上次所在的标签 */
+    initialTab?: 'download' | 'export' | 'import' | 'purge' | 'correct';
   } = $props();
 
   let marketOptions = getMarkets();
   
-  let theme: Extension | null = $state(oneDark);
   let editor: CodeMirror | null = $state(null);
   let activeTab = $state('download');
   let symbols = $state<string[]>([]);
@@ -71,6 +73,10 @@
       }, 500)
     }
   }
+
+  $effect(() => {
+    if (show && initialTab) untrack(() => setActiveTab(initialTab));
+  });
 
   $effect(() => {
     const exchange = form.exchange;
@@ -155,158 +161,154 @@
 
 </script>
 
+{#snippet tab(key: string, text: string)}
+  <button type="button" role="tab" class="tab" class:tab-active={activeTab === key}
+    aria-selected={activeTab === key} onclick={() => setActiveTab(key)}>{text}</button>
+{/snippet}
+
 <div class="drawer drawer-end">
   <input id="tool-drawer" type="checkbox" class="drawer-toggle" bind:checked={show} />
   <div class="drawer-side z-[100]">
-    <label for="tool-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
-    <div class="bg-base-200 min-h-full w-[50%] p-4 pr-8">
-      <!-- 工具内容 -->
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="text-xl font-bold">{m.data_tools()}</h2>
-        <button class="btn btn-ghost btn-sm" onclick={() => show = false}>✕</button>
+    <label for="tool-drawer" aria-label={m.close()} class="drawer-overlay"></label>
+    <div class="flex min-h-full w-[min(40rem,100vw)] flex-col border-l border-base-300 bg-base-100">
+      <div class="bb-panel-head shrink-0">
+        <h2 class="bb-panel-title">{m.data_tools()}</h2>
+        <button type="button" class="btn btn-ghost btn-sm btn-square" aria-label={m.close()} title={m.close()} onclick={() => show = false}>
+          <Icon name="x" class="size-4" />
+        </button>
       </div>
 
       {#if $site.heavyProgress > 0 && $site.heavyProgress < 1}
-        <div class="flex items-center gap-2 mb-4 pr-4">
-          <span>{$site.heavyName}</span>
-          <progress class="flex-1 progress progress-info w-56" value={$site.heavyProgress} max=1></progress>
-          <span>{($site.heavyProgress * 100).toFixed(1)}%</span>
+        <div class="flex items-center gap-3 border-b border-base-300 px-4 py-2 text-[0.8125rem]">
+          <span class="min-w-0 truncate">{$site.heavyName}</span>
+          <progress class="progress progress-primary h-1 flex-1" value={$site.heavyProgress} max="1" aria-label={$site.heavyName || m.loading()}></progress>
+          <span class="num bb-muted">{($site.heavyProgress * 100).toFixed(1)}%</span>
         </div>
       {/if}
 
-      <div role="tablist" class="tabs tabs-boxed mb-4">
-        <a role="tab" 
-           class="tab {activeTab === 'download' ? 'tab-active' : ''}"
-           onclick={() => setActiveTab('download')}>{m.download()}</a>
-        <a role="tab" 
-           class="tab {activeTab === 'export' ? 'tab-active' : ''}"
-           onclick={() => setActiveTab('export')}>{m.export_()}</a>
-        <a role="tab"
-           class="tab {activeTab === 'import' ? 'tab-active' : ''}"
-           onclick={() => setActiveTab('import')}>{m.import_()}</a>
-        <a role="tab" 
-           class="tab {activeTab === 'purge' ? 'tab-active' : ''}"
-           onclick={() => setActiveTab('purge')}>{m.purge()}</a>
-        <a role="tab" 
-           class="tab {activeTab === 'correct' ? 'tab-active' : ''}"
-           onclick={() => setActiveTab('correct')}>{m.correct()}</a>
+      <div role="tablist" class="tabs tabs-border shrink-0 border-b border-base-300 px-2">
+        {@render tab('download', m.download())}
+        {@render tab('export', m.export_())}
+        {@render tab('import', m.import_())}
+        {@render tab('purge', m.purge())}
+        {@render tab('correct', m.correct())}
       </div>
 
-      <div class="gap-4">
+      <div class="flex flex-1 flex-col gap-3 p-4">
         {#if activeTab === 'export'}
-          <fieldset class="fieldset">
-            <label class="label" for="exportDir">{m.export_dir()}</label>
-            <input id="exportDir" type="text" class="input w-full" placeholder={m.tip_export_data_dir()} bind:value={form.exportDir} />
-          </fieldset>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.export_dir()}</span>
+            <input id="exportDir" type="text" class="input input-sm w-full" placeholder={m.tip_export_data_dir()} bind:value={form.exportDir} />
+          </label>
 
-          <fieldset class="fieldset">
-            <label class="label" for="concurrency">{m.concurrency()}</label>
-            <input id="concurrency" type="number" class="input" bind:value={form.concurrency} min="1" max="30"/>
-          </fieldset>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.concurrency()}</span>
+            <input id="concurrency" type="number" class="input input-sm w-32" bind:value={form.concurrency} min="1" max="30"/>
+          </label>
 
-          <fieldset class="fieldset">
-            <div class="h-[400px]">
-              <CodeMirror bind:this={editor} change={(v) => form.yamlConfig = v} {theme}/>
-            </div>
-          </fieldset>
-
-          <div role="alert" class="alert">
-            <Icon name="info"/>
-            <span>{m.export_desc()}</span>
+          <div class="h-[25rem] overflow-hidden rounded border border-base-300">
+            <CodeMirror bind:this={editor} change={(v) => form.yamlConfig = v}/>
           </div>
+
+          <p class="flex items-start gap-2 text-[0.8125rem] bb-muted">
+            <Icon name="info" class="mt-0.5 size-4 shrink-0"/>
+            <span>{m.export_desc()}</span>
+          </p>
         {/if}
 
         {#if activeTab === 'import'}
-          <fieldset class="fieldset">
-            <label class="label" for="importDir">{m.import_dir()}</label>
-            <input id="importDir" type="text" class="input w-full" placeholder={m.tip_import_data_dir()} bind:value={form.importDir} />
-          </fieldset>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.import_dir()}</span>
+            <input id="importDir" type="text" class="input input-sm w-full" placeholder={m.tip_import_data_dir()} bind:value={form.importDir} />
+          </label>
 
-          <fieldset class="fieldset">
-            <label class="label" for="importConcurrency">{m.concurrency()}</label>
-            <input id="importConcurrency" type="number" class="input" bind:value={form.concurrency} min="1" max="30"/>
-          </fieldset>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.concurrency()}</span>
+            <input id="importConcurrency" type="number" class="input input-sm w-32" bind:value={form.concurrency} min="1" max="30"/>
+          </label>
 
-          <div role="alert" class="alert">
-            <Icon name="info"/>
+          <p class="flex items-start gap-2 text-[0.8125rem] bb-muted">
+            <Icon name="info" class="mt-0.5 size-4 shrink-0"/>
             <span>{m.import_desc()}</span>
-          </div>
+          </p>
         {/if}
 
         {#if ['download', 'purge', 'correct'].includes(activeTab)}
-          <div class="flex gap-4">
-            <fieldset class="fieldset flex-1">
-              <label class="label" for="exchange">{m.exchange()}</label>
-              <select id="exchange" class="select" required bind:value={form.exchange}>
+          <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+            <label class="flex flex-col gap-1 text-sm">
+              <span class="bb-muted">{m.exchange()}</span>
+              <select id="exchange" class="select select-sm w-full" required bind:value={form.exchange}>
                 {#each exchanges as exchange}
                   <option value={exchange}>{exchange}</option>
                 {/each}
               </select>
-            </fieldset>
+            </label>
 
             {#if form.exchange == 'china'}
-            <fieldset class="fieldset flex-1">
-              <label class="label" for="exgReal">{m.exg_real()}</label>
-              <input id="exgReal" type="text" class="input" bind:value={form.exgReal} />
-            </fieldset>
+            <label class="flex flex-col gap-1 text-sm">
+              <span class="bb-muted">{m.exg_real()}</span>
+              <input id="exgReal" type="text" class="input input-sm w-full" bind:value={form.exgReal} />
+            </label>
             {/if}
+
+            <label class="flex flex-col gap-1 text-sm">
+              <span class="bb-muted">{m.market()}</span>
+              <select id="market" class="select select-sm w-full" required bind:value={form.market}>
+                <option value="">{m.any()}</option>
+                {#each marketOptions as market}
+                  <option value={market.value}>{market.title}</option>
+                {/each}
+              </select>
+            </label>
           </div>
 
-          <fieldset class="fieldset">
-            <label class="label" for="market">{m.market()}</label>
-            <select id="market" class="select" required bind:value={form.market}>
-              <option value="">{m.any()}</option>
-              {#each marketOptions as market}
-                <option value={market.value}>{market.title}</option>
-              {/each}
-            </select>
-          </fieldset>
-
-          <fieldset class="fieldset">
-            <label class="label" for="symbols">{m.symbols_default_all()}</label>
+          <div class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.symbols_default_all()}</span>
             <SuggestTags bind:values={form.symbols} items={symbols} allowAny={true} />
-          </fieldset>
+          </div>
         {/if}
 
         {#if ['download', 'purge'].includes(activeTab)}
-          <fieldset class="fieldset">
-            <legend>{m.periods()}</legend>
-            <div class="flex flex-wrap gap-2">
+          <fieldset class="flex flex-col gap-1 text-sm">
+            <legend class="bb-muted mb-1">{m.periods()}</legend>
+            <div class="flex flex-wrap gap-x-4 gap-y-1.5">
               {#each periods as period}
-                <label class="label cursor-pointer">
-                  <input 
-                    type="checkbox" 
-                    class="checkbox checkbox-sm" 
-                    bind:group={form.periods} 
+                <label class="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    class="checkbox checkbox-sm"
+                    bind:group={form.periods}
                     value={period}
                   />
-                  <span class="label-text ml-2">{period}</span>
+                  <span>{period}</span>
                 </label>
               {/each}
             </div>
-            <label class="label" for="symbols">{m.timeframe_save_desc()}</label>
+            <p class="text-xs bb-subtle">{m.timeframe_save_desc()}</p>
           </fieldset>
 
-          <fieldset class="fieldset">
-            <legend>{m.time_range()} ({$displayTimezone})</legend>
-            <div class="flex gap-2">
-              <input 
-                type="datetime-local" 
-                class="input w-full"
+          <fieldset class="flex flex-col gap-1 text-sm">
+            <legend class="bb-muted mb-1">{m.time_range()} ({$displayTimezone})</legend>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <DateTimeInput
+                class="input input-sm w-full"
+                aria-label={m.start_time()}
                 bind:value={form.startTime}
               />
-              <input 
-                type="datetime-local" 
-                class="input w-full"
+              <DateTimeInput
+                class="input input-sm w-full"
+                aria-label={m.end_time()}
                 bind:value={form.endTime}
               />
             </div>
           </fieldset>
         {/if}
 
-        <button class="btn btn-primary mt-4" onclick={handleExecute}>
-          {m.execute()}
-        </button>
+        <div class="mt-auto flex justify-end border-t border-base-300 pt-3">
+          <button type="button" class="btn btn-sm {activeTab === 'purge' ? 'btn-error' : 'btn-primary'}" onclick={handleExecute}>
+            {m.execute()}
+          </button>
+        </div>
       </div>
     </div>
   </div>

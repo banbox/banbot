@@ -44,7 +44,7 @@
 
 <div>
   {#if definitions.length}
-    <div class="flex justify-end border-t border-base-300 px-4 py-2">
+    <div class="flex justify-end px-4 py-2">
       <form class="flex min-w-0 max-w-full items-center gap-2" onsubmit={add}>
         <select class="select select-sm min-w-0" aria-label={m.factor_params_strategy()} bind:value={selected} disabled={!policies || saving}>
           <option value="" disabled>{m.factor_params_strategy()}</option>
@@ -52,7 +52,7 @@
             <option value={definition.name}>{definition.name}</option>
           {/each}
         </select>
-        <button class="btn btn-outline btn-sm shrink-0" disabled={!selected || !policies || saving}>
+        <button class="btn btn-sm shrink-0" disabled={!selected || !policies || saving}>
           {m.factor_params_add()}
         </button>
       </form>
@@ -60,31 +60,31 @@
   {/if}
 
   {#if loading || saving}
-    <p class="flex items-center gap-2 px-4 py-2 text-sm text-base-content/80" role="status">
+    <p class="bb-muted flex items-center gap-2 px-4 py-2 text-[0.8125rem]" role="status">
       <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
       {saving ? m.factor_params_applying() : m.factor_params_loading()}
     </p>
   {/if}
   {#if error}
-    <p class="wrap-anywhere px-4 py-2 text-sm text-error" role="alert">{error}</p>
+    <p class="wrap-anywhere px-4 py-2 text-[0.8125rem] text-error" role="alert">{error}</p>
   {/if}
   {#if policies?.length === 0}
-    <p class="px-4 py-3 text-sm text-base-content/80">{m.factor_params_empty()}</p>
+    <p class="bb-muted px-4 py-3 text-[0.8125rem]">{m.factor_params_empty()}</p>
   {/if}
 
   {#each policies ?? [] as policy (policy.index)}
     {@const definition = policy.definition}
     <article class="border-t border-base-300 px-4 py-3">
       <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h4 class="wrap-anywhere font-semibold">{policy.name || definition.name}</h4>
-        <code class="wrap-anywhere text-xs text-base-content/75">{definition.id}</code>
+        <h4 class="wrap-anywhere text-sm font-semibold">{policy.name || definition.name}</h4>
+        <code class="bb-muted wrap-anywhere text-xs">{definition.id}</code>
         {#if definition.version}
-          <span class="wrap-anywhere text-xs text-base-content/75">{m.version()} {definition.version}</span>
+          <span class="bb-muted wrap-anywhere text-xs">{m.version()} {definition.version}</span>
         {/if}
-        <span class="font-mono text-xs text-base-content/75">run_policy[{policy.index}]</span>
+        <span class="bb-subtle font-mono text-xs">run_policy[{policy.index}]</span>
       </div>
       {#if definition.data_requirements?.length}
-        <dl class="mt-1 text-xs text-base-content/80">
+        <dl class="bb-muted mt-1 text-xs">
           <dt class="inline font-medium">{m.factor_params_data()} · </dt>
           {#each definition.data_requirements as requirement, index (index)}
             <dd class="wrap-anywhere inline">
@@ -105,7 +105,7 @@
                   {@const numeric = parameter.type === 'integer' || parameter.type === 'number'}
                   <div class="min-w-0">
                     <div class={parameter.type === 'boolean' ? 'flex min-h-8 items-center gap-2' : 'space-y-1'}>
-                      <label class="wrap-anywhere block text-sm font-medium" for={fieldId}>{parameter.name}</label>
+                      <label class="bb-muted wrap-anywhere block text-sm" for={fieldId}>{parameter.name}</label>
                       {#if parameter.type === 'boolean'}
                         <input id={fieldId} name={parameter.name} aria-describedby={fieldId + '-help'}
                           class="checkbox checkbox-sm shrink-0" type="checkbox" checked={value === true} />
@@ -129,7 +129,7 @@
                           required={numeric && value !== undefined} />
                       {/if}
                     </div>
-                    <p id={fieldId + '-help'} class="wrap-anywhere mt-1 text-xs text-base-content/75">
+                    <p id={fieldId + '-help'} class="bb-subtle wrap-anywhere mt-1 text-xs">
                       {parameter.description}
                       {#if numeric && parameter.minimum !== undefined && parameter.maximum !== undefined}
                         <span class="whitespace-nowrap tabular-nums">{parameter.minimum}–{parameter.maximum}</span>
@@ -144,9 +144,9 @@
               </div>
               <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
                 {#if invalidPolicy === policy.index}
-                  <p class="text-sm text-error" role="alert">{m.factor_params_invalid()}</p>
+                  <p class="text-xs text-error" role="alert">{m.factor_params_invalid()}</p>
                 {/if}
-                <button class="btn btn-outline btn-sm">{m.factor_params_apply()}</button>
+                <button class="btn btn-sm">{m.factor_params_apply()}</button>
               </div>
             </fieldset>
           </form>

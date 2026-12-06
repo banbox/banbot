@@ -5,6 +5,7 @@
   import { getAccApi } from '$lib/netio';
   import { acc } from '$lib/dash/store';
   import { site } from '$lib/stores/site';
+  import { EmptyState } from '$lib/ui';
 
   let { children, onReady }: { children: Snippet; onReady?: () => void } = $props();
   const apiReady = derived(site, (value) => value.apiReady);
@@ -42,19 +43,23 @@
 </script>
 
 {#if $acc.env === 'dry_run'}
-  <p class="p-4 text-sm text-base-content/75">{m.wp15_private_data_dry_run()}</p>
+  <div class="bb-page"><EmptyState icon="info" title={m.wp15_private_data_dry_run()} /></div>
 {:else if capability === 'hub'}
-  <div class="space-y-2 p-4" role="status">
-    <h1 class="text-lg font-semibold">{m.wp15_hub_credentials_title()}</h1>
-    <p class="max-w-prose text-sm text-base-content/75">{m.wp15_hub_credentials_detail()}</p>
+  <div class="bb-page">
+    <EmptyState icon="shield" title={m.wp15_hub_credentials_title()} description={m.wp15_hub_credentials_detail()} />
   </div>
 {:else if capability === 'ready'}
   {@render children()}
 {:else if capability === 'error'}
-  <div class="flex flex-wrap items-center gap-3 p-4">
-    <p role="alert" class="text-sm">{m.wp15_private_data_unavailable()}</p>
-    <button type="button" class="btn btn-sm" onclick={() => retry++}>{m.refresh()}</button>
+  <div class="bb-page">
+    <EmptyState tone="error" icon="alert" title={m.wp15_private_data_unavailable()}>
+      <button type="button" class="btn btn-sm" onclick={() => retry++}>
+        {m.refresh()}
+      </button>
+    </EmptyState>
   </div>
 {:else if $acc.account}
-  <p class="p-4 text-sm" role="status">{m.loading()}</p>
+  <p class="flex items-center gap-2 p-4 text-sm bb-muted" role="status">
+    <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+  </p>
 {/if}

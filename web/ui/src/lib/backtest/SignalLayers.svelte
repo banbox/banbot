@@ -1,5 +1,6 @@
 <script module lang="ts">
   import { registerOverlay, type Chart, type KLineData } from 'klinecharts';
+  import { chartPalette } from '$lib/kline/coms';
 
   export interface SignalChartWindow {
     chart: Chart;
@@ -9,9 +10,10 @@
     step: number;
   }
 
-  const signalColor = '#526ed3';
-  const rejectedColor = '#db5261';
-  const fillColor = '#0d917a';
+  // 图例用 CSS 变量；图上的标记在每次绘制时从 chartPalette() 取同一组令牌，主题切换后随图表重绘更新
+  const signalColor = 'var(--bb-series-1)';
+  const rejectedColor = 'var(--color-error)';
+  const fillColor = 'var(--bb-series-3)';
   const group = 'backtest_signal_events';
 
   registerOverlay({
@@ -23,10 +25,11 @@
       if (!point) return [];
       const { kind, rejected } = overlay.extendData as { kind: 'signal' | 'fill'; rejected: number };
       const { x, y } = point;
+      const palette = chartPalette();
       if (kind === 'fill') {
-        return [{ type: 'rect', attrs: { x: x - 3, y: y + 4, width: 6, height: 6 }, styles: { color: fillColor }, ignoreEvent: true }];
+        return [{ type: 'rect', attrs: { x: x - 3, y: y + 4, width: 6, height: 6 }, styles: { color: palette.series[2] }, ignoreEvent: true }];
       }
-      return [{ type: 'circle', attrs: { x, y: y - 7, r: 3.5 }, styles: { color: rejected ? rejectedColor : signalColor }, ignoreEvent: true }];
+      return [{ type: 'circle', attrs: { x, y: y - 7, r: 3.5 }, styles: { color: rejected ? palette.error : palette.series[0] }, ignoreEvent: true }];
     }
   });
 </script>
@@ -97,14 +100,20 @@
   });
 </script>
 
-<div class="flex shrink-0 flex-wrap gap-x-3 gap-y-1 items-center text-sm">
-  <label class="label"><input type="checkbox" class="checkbox checkbox-xs" bind:checked={signals} />
+<div class="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+  <label class="inline-flex cursor-pointer items-center gap-1.5">
+    <input type="checkbox" class="checkbox checkbox-xs" bind:checked={signals} />
     <span class="size-2 rounded-full" style:background={signalColor} aria-hidden="true"></span>{m.bt_signals_layer()}
   </label>
-  {#if signals}<span class="inline-flex items-center gap-1"><span class="size-2 rounded-full" style:background={rejectedColor} aria-hidden="true"></span>{m.bt_signal_rejected()}</span>{/if}
-  <label class="label"><input type="checkbox" class="checkbox checkbox-xs" bind:checked={fills} />
+  {#if signals}
+    <span class="bb-muted inline-flex items-center gap-1.5">
+      <span class="size-2 rounded-full" style:background={rejectedColor} aria-hidden="true"></span>{m.bt_signal_rejected()}
+    </span>
+  {/if}
+  <label class="inline-flex cursor-pointer items-center gap-1.5">
+    <input type="checkbox" class="checkbox checkbox-xs" bind:checked={fills} />
     <span class="size-2" style:background={fillColor} aria-hidden="true"></span>{m.bt_simulated_fills()}
   </label>
-  {#if loading}<span role="status">{m.loading()}</span>{/if}
+  {#if loading}<span class="loading loading-spinner loading-xs" role="status" aria-label={m.loading()}></span>{/if}
   {#if failed}<span class="text-error" role="alert">{m.bt_signals_failed()}</span>{/if}
 </div>

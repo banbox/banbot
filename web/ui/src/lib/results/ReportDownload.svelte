@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as m from '$lib/paraglide/messages.js';
+  import Icon from '$lib/Icon.svelte';
   import { serializeReport, type ExportFormat, type ExportRow } from './report-download';
 
   let { filename, label = m.research_export_metrics(), rows, load }: {
@@ -39,12 +40,14 @@
   }
 </script>
 
-<div class="flex min-w-0 flex-wrap items-center gap-2 text-sm" role="group" aria-label={label}>
-  <span>{label}</span>
-  {#each ['csv', 'json'] as const as format}
-    <button class="btn btn-sm btn-outline" type="button" disabled={busy}
-      aria-label={`${label} · ${format.toUpperCase()}`} onclick={() => download(format)}>{format.toUpperCase()}</button>
-  {/each}
-  {#if busy}<span role="status">{m.loading()}</span>{/if}
-  {#if status}<span role={failed ? 'alert' : 'status'} class:text-error={failed}>{status}</span>{/if}
+<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs" role="group" aria-label={label}>
+  <span class="bb-muted inline-flex items-center gap-1"><Icon name="download" class="size-3.5" />{label}</span>
+  <span class="join">
+    {#each ['csv', 'json'] as const as format}
+      <button class="btn btn-xs join-item" type="button" disabled={busy}
+        aria-label={`${label} · ${format.toUpperCase()}`} onclick={() => download(format)}>{format.toUpperCase()}</button>
+    {/each}
+  </span>
+  {#if busy}<span class="loading loading-spinner loading-xs" role="status" aria-label={m.loading()}></span>{/if}
+  {#if status}<span role={failed ? 'alert' : 'status'} class={failed ? 'text-error' : 'bb-muted'}>{status}</span>{/if}
 </div>

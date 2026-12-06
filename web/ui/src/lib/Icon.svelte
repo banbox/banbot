@@ -91,29 +91,61 @@
     <path stroke-linecap="round" stroke-linejoin="round" d="M9.53 16.122a3 3 0 0 0-5.78 1.128 2.25 2.25 0 0 1-2.4 2.245 4.5 4.5 0 0 0 8.4-2.245c0-.399-.078-.78-.22-1.128Zm0 0a15.998 15.998 0 0 0 3.388-1.62m-5.043-.025a15.994 15.994 0 0 1 1.622-3.395m3.42 3.42a15.995 15.995 0 0 0 4.764-4.648l3.876-5.814a1.151 1.151 0 0 0-1.597-1.597L14.146 6.32a15.996 15.996 0 0 0-4.649 4.763m3.42 3.42a6.776 6.776 0 0 0-3.42-3.42" />
   {:else if name === 'alert'}
     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
+  {:else if name === 'table'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 5.25h16.5v13.5H3.75zM3.75 9.75h16.5M3.75 14.25h16.5M9 5.25v13.5" />
+  {:else if name === 'shield'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M12 3 4.5 6v5.25c0 4.6 3.1 8.2 7.5 9.75 4.4-1.55 7.5-5.15 7.5-9.75V6L12 3Zm-3 9 2.25 2.25L15 10.5" />
+  {:else if name === 'terminal'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 5.25h16.5v13.5H3.75zM7.5 9.75l3 2.25-3 2.25M12.75 14.25h3.75" />
+  {:else if name === 'pulse'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M3 12h4.5l2.25-6 4.5 12 2.25-6H21" />
+  {:else if name === 'clipboard-check'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M9 4.5h6v3H9zM9 6H6.75v14.25h10.5V6H15M9.75 13.5l1.5 1.5 3-3.75" />
+  {:else if name === 'sliders'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 7.5h9m4.5 0h1.5M4.5 16.5h1.5m4.5 0h9M15.75 5.25v4.5M8.25 14.25v4.5" />
+  {:else if name === 'sun'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25M12 18.75V21M3 12h2.25M18.75 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z" />
+  {:else if name === 'moon'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 14.6A8.25 8.25 0 0 1 9.4 3.75 8.25 8.25 0 1 0 20.25 14.6Z" />
+  {:else if name === 'external'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5h6v6M19.5 4.5l-8.25 8.25M10.5 6.75H5.25v12h12V13.5" />
+  {:else if name === 'book'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.75c-1.8-1.2-4.2-1.5-7.5-1.5v12.75c3.3 0 5.7.3 7.5 1.5m0-12.75c1.8-1.2 4.2-1.5 7.5-1.5v12.75c-3.3 0-5.7.3-7.5 1.5m0-12.75V19.5" />
+  {:else if name === 'bolt'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="m3.75 13.5 10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75Z" />
+  {:else if name === 'check-circle'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+  {:else if name === 'candles'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 3.75v3m0 9v4.5m-2.25-13.5h4.5v9h-4.5zM16.5 3.75v6m0 6v4.5m-2.25-10.5h4.5v6h-4.5z" />
+  {:else if name === 'panel-left'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 5.25h16.5v13.5H3.75zM9 5.25v13.5" />
+  {:else if name === 'chevron-updown'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 15 12 18.75 15.75 15M8.25 9 12 5.25 15.75 9" />
+  {:else if name === 'trend'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M3 17.25l6-6 3.75 3.75L21 6.75M15.75 6.75H21V12" />
+  {:else if name === 'download'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M12 3.75v11.25m0 0-4.5-4.5m4.5 4.5 4.5-4.5M4.5 19.5h15" />
+  {:else if name === 'flask'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.75h4.5M10.5 3.75v5.5L5.2 18a1.5 1.5 0 0 0 1.3 2.25h11a1.5 1.5 0 0 0 1.3-2.25L13.5 9.25v-5.5M7.9 14.25h8.2" />
+  {:else if name === 'arrow-left'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
+  {:else if name === 'arrow-right'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+  {:else if name === 'check'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+  {:else if name === 'filter'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 5.25h16.5L14.25 12.75v6l-4.5-2.25v-3.75L3.75 5.25Z" />
+  {:else if name === 'compare'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 4.5 3.75 8.25 7.5 12M3.75 8.25h12M16.5 12l3.75 3.75-3.75 3.75M20.25 15.75h-12" />
+  {:else if name === 'pause'}
+  <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 5.25v13.5M15.75 5.25v13.5" />
   {/if}
 </svg>
 
 <style>
   @keyframes colorPulse {
-    0% {
-      stroke: oklch(var(--n));
-      color: oklch(var(--n))red;
-    }
-    50% {
-      stroke: oklch(var(--p));
-      color: oklch(var(--p));
-    }
-    100% {
-      stroke: oklch(var(--n));
-      color: oklch(var(--n));
-    }
+    0%, 100% { color: currentColor; }
+    50% { color: var(--color-warning); }
   }
-  
-  svg.gradient {
-    animation: colorPulse 2s ease-in-out infinite;
-  }
-  :global(svg.gradient path){
-    animation: colorPulse 2s ease-in-out infinite;
-  }
+  svg.gradient { animation: colorPulse 2s ease-in-out infinite; }
 </style>

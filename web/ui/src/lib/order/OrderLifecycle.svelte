@@ -1,10 +1,12 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStrTZ } from '$lib/dateutil';
+  import { fmtAmount } from '$lib/common';
   import * as m from '$lib/paraglide/messages';
   import type { InOutOrder } from './types';
   import { mergeOrderLifecycle, type OrderEvent } from './lifecycle';
   import OrderEventChart from './OrderEventChart.svelte';
+  import Icon from '$lib/Icon.svelte';
 
   let { order, exchange, recorded = [], recordedSignalsOnly = false }: {
     order: InOutOrder;
@@ -39,31 +41,29 @@
   }
 </script>
 
-<section class="border border-base-200 rounded-lg">
-  <div class="px-3 py-2 bg-base-200/50">
-    <h3 class="text-sm font-semibold">{m.wp16_lifecycle()}</h3>
-    <p class="mt-1 text-xs text-base-content/70">{m.wp16_lifecycle_basis()}</p>
-  </div>
-  <div class="overflow-x-auto">
+<section>
+  <h3 class="text-[0.8125rem] font-semibold">{m.wp16_lifecycle()}</h3>
+  <p class="bb-subtle mt-0.5 mb-2 text-xs">{m.wp16_lifecycle_basis()}</p>
+  <div class="bb-scroll-x overflow-x-auto">
     <table class="table table-xs">
       <thead>
         <tr><th>{m.wp16_event()}</th><th>{m.time()} ({$displayTimezone})</th><th>{m.order_details()}</th></tr>
       </thead>
       <tbody>
         {#each events as event}
-          <tr class:bg-base-200={event === selected}>
+          <tr class={event === selected ? 'bg-(--bb-selected)' : ''}>
             <th scope="row" class="font-medium">{eventName(event)}</th>
-            <td class="font-mono whitespace-nowrap">
+            <td class="whitespace-nowrap">
               {#if event.time && canChart}
-                <button type="button" class="btn btn-ghost btn-xs gap-1 font-mono" aria-pressed={event === selected}
+                <button type="button" class="btn btn-ghost btn-xs gap-1 tabular-nums" aria-pressed={event === selected}
                   title={m.wp16_event_candles()} onclick={() => selected = event}>
-                  <span class="i-lucide-chart-candlestick" aria-hidden="true"></span>
+                  <Icon name="candles" class="size-3.5" />
                   {fmtDateStrTZ(event.time, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}
                 </button>
               {:else if event.time}
                 {fmtDateStrTZ(event.time, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}
               {:else}
-                –
+                -
               {/if}
             </td>
             <td class="break-all">
@@ -71,12 +71,12 @@
                 <div class="flex flex-wrap gap-x-2">
                   {#if event.tag}<span>{event.tag}</span>{/if}
                   {#if event.orderId}<span class="font-mono">{event.orderId}</span>{/if}
-                  {#if event.quantity !== undefined}<span>{m.filled_amount()} {event.quantity}</span>{/if}
-                  {#if event.previousPrice !== undefined}<span>{m.wp16_previous_price()} {event.previousPrice}</span>{/if}
-                  {#if event.prices}<span>{m.price()} {event.prices.join(' / ')}</span>{/if}
+                  {#if event.quantity !== undefined}<span>{m.filled_amount()} {fmtAmount(event.quantity, 8, 0, String(event.quantity))}</span>{/if}
+                  {#if event.previousPrice !== undefined}<span>{m.wp16_previous_price()} {fmtAmount(event.previousPrice, 8, 0, String(event.previousPrice))}</span>{/if}
+                  {#if event.prices}<span>{m.price()} {event.prices.map(price => fmtAmount(price, 8, 0, String(price))).join(' / ')}</span>{/if}
                 </div>
               {:else}
-                –
+                -
               {/if}
             </td>
           </tr>
@@ -85,7 +85,7 @@
     </table>
   </div>
   {#if selected?.time && exchange && canChart}
-    <div class="px-3 pb-3">
+    <div class="mt-2">
       <OrderEventChart symbol={order.symbol} {exchange} timeframe={order.timeframe} events={markers} focus={selected.time} />
     </div>
   {/if}

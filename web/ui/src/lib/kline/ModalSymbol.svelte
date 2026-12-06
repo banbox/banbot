@@ -1,89 +1,48 @@
 <script lang="ts">
   import Modal from "./Modal.svelte"
+  import PickList from "./PickList.svelte"
+  import Icon from '$lib/Icon.svelte';
   import { getContext } from "svelte";
   import * as m from '$lib/paraglide/messages.js'
 	import { ChartSave, ChartCtx } from "./chart";
-  import { writable, type Writable } from "svelte/store";
+  import type { Writable } from "svelte/store";
 	import type { SymbolInfo } from "./types";
 
   let { show = $bindable() } = $props();
 
   const title = m.symbol_search();
-  let keyword = writable("");
-  let showList = $state<SymbolInfo[]>([]);
 
   const ctx = getContext('ctx') as Writable<ChartCtx>;
   const save = getContext('save') as Writable<ChartSave>;
-  
-  keyword.subscribe(value => {
-    if (!value) {
-      showList = $save.allSymbols;
-      return;
-    }
-    
-    const searchTerm = $keyword.toLowerCase();
-    showList = $save.allSymbols.filter(symbol => 
-      symbol.ticker.toLowerCase().includes(searchTerm)
-    );
-  });
+
+  function matches(symbol: SymbolInfo, keyword: string) {
+    return symbol.ticker.toLowerCase().includes(keyword)
+      || !!symbol.shortName?.toLowerCase().includes(keyword)
+      || !!symbol.name?.toLowerCase().includes(keyword);
+  }
+
+  function isCurrent(symbol: SymbolInfo) {
+    return symbol.ticker === $save.symbol.ticker && symbol.exchange === $save.symbol.exchange
+      && symbol.market === $save.symbol.market;
+  }
 
   function clickItem(item: SymbolInfo){
     $ctx.clickSymbolPeriod += 1;
     $save.symbol = item;
+    show = false;
   }
 </script>
 
-<Modal {title} width=460 bind:show={show}>
-  <label class="input flex items-center gap-2 my-5 h-10">
-    <input 
-      type="text" 
-      class="grow text-base" 
-      bind:value={$keyword} 
-    />
-    <svg 
-      xmlns="http://www.w3.org/2000/svg" 
-      viewBox="0 0 16 16" 
-      fill="currentColor" 
-      class="h-4 w-4 opacity-70"
-    >
-      <path 
-        fill-rule="evenodd"
-        d="M9.965 11.026a5 5 0 1 1 1.06-1.06l2.755 2.754a.75.75 0 1 1-1.06 1.06l-2.755-2.754ZM10.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z"
-        clip-rule="evenodd" 
-      />
-    </svg>
-  </label>
-  
-  <ul class="h-[400px] overflow-y-auto -mx-5">
-    {#if $ctx.loadingPairs}
-      <div class="flex justify-center items-center h-full">
-        <span class="loading loading-spinner loading-md"></span>
-      </div>
-    {:else}
-      {#each showList as symbol, i}
-        <li 
-          class="px-5 py-3 flex justify-between items-center hover:bg-base-200 cursor-pointer"
-          onclick={() => {clickItem(symbol)}}
-        >
-          <div class="flex items-center">
-            {#if symbol.logo}
-              <img 
-                src={symbol.logo} 
-                alt={symbol.ticker}
-                class="w-4 h-4 mr-2" 
-              />
-            {/if}
-            <span class="max-w-[300px] truncate">
-              {symbol.shortName ?? symbol.ticker}
-            </span>
-          </div>
-          <span class="text-base-content/70">{symbol.exchange}</span>
-        </li>
-      {:else}
-        <li class="px-5 py-3 text-center text-base-content/70">
-          {m.no_data()}
-        </li>
-      {/each}
-    {/if}
-  </ul>
+<Modal {title} width={460} bind:show={show} buttons={[]}>
+  <PickList items={$save.allSymbols} key={(s) => `${s.exchange}/${s.market}/${s.ticker}`} filter={matches} pick={clickItem}
+    selected={isCurrent} loading={$ctx.loadingPairs} placeholder={m.kline_search_symbol()}>
+    {#snippet row(symbol)}
+      {#if symbol.logo}
+        <img src={symbol.logo} alt="" class="size-4 shrink-0 rounded-full" />
+      {/if}
+      <span class="min-w-0 flex-1 truncate" class:font-semibold={isCurrent(symbol)}>{symbol.shortName ?? symbol.ticker}</span>
+      {#if isCurrent(symbol)}<Icon name="check" class="size-4 shrink-0 text-primary" />{/if}
+      <span class="shrink-0 text-xs bb-subtle">{[symbol.exchange, symbol.market].filter(Boolean).join(' · ')}</span>
+    {/snippet}
+  </PickList>
 </Modal>

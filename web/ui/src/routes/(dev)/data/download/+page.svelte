@@ -6,6 +6,8 @@
   import { displayTimezone } from '$lib/stores/timezone';
   import * as m from '$lib/paraglide/messages';
   import { localizeHref } from '$lib/paraglide/runtime';
+  import Icon from '$lib/Icon.svelte';
+  import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
   type Download = {
     id: number;
@@ -20,6 +22,9 @@
   const labels: Record<number, () => string> = {
     1: m.pending, 2: m.running, 3: m.wp15_download_done,
     4: m.wp15_download_failed, 5: m.wp15_download_cancelled, 6: m.task_interrupted
+  };
+  const tones: Record<number, string> = {
+    2: 'badge-info', 3: 'badge-success', 4: 'badge-error', 6: 'badge-warning'
   };
   let task = $state<Download>();
   let failure = $state<'missing' | 'request'>();
@@ -60,59 +65,91 @@
   });
 </script>
 
-<div class="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
-  <a class="link link-primary text-sm" href={localizeHref('/data')}>{m.data()}</a>
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h1 class="text-xl font-semibold">
-      {m.wp15_download_task()}{#if task}<span class="ml-1 tabular-nums">#{task.id}</span>{/if}
-    </h1>
-    <div class="flex flex-wrap items-center gap-2">
+<div class="bb-page bb-page-narrow">
+  <PageHeader title={task ? `${m.wp15_download_task()} #${task.id}` : m.wp15_download_task()}
+    backHref={localizeHref('/data')} backLabel={m.nav_market_data()}>
+    {#snippet meta()}
       {#if task}
-        <a class="btn btn-sm" href={localizeHref(`/tasks?id=${task.id}`)}>{m.details()}</a>
+        <span class="badge badge-sm badge-soft {tones[task.status] ?? ''}" aria-live="polite">
+          {#if task.status === 2}<span class="loading loading-spinner loading-xs"></span>{/if}
+          {labels[task.status]?.() ?? m.live_unknown()}
+        </span>
       {/if}
-      <button type="button" class="btn btn-sm" disabled={loading || !id} onclick={() => refresh++}>{m.refresh()}</button>
-    </div>
-  </div>
-  {#if failure}
-    <p role="alert" class="text-sm text-error">{failure === 'missing' ? m.wp15_download_missing() : m.wp15_download_unavailable()}</p>
+    {/snippet}
+    {#snippet actions()}
+      <button type="button" class="btn btn-sm btn-ghost" disabled={loading || !id} onclick={() => refresh++}>
+        <Icon name="refresh" class="size-4" />{m.refresh()}
+      </button>
+      <a class="btn btn-sm" href={localizeHref(task ? `/tasks?id=${task.id}` : '/tasks')}>{m.task_center()}</a>
+    {/snippet}
+  </PageHeader>
+
+  {#if failure && !id}
+    <Panel>
+      <EmptyState icon="download" title={m.dr_download_idle()} description={m.dr_download_idle_desc()}>
+        <a class="btn btn-sm" href={localizeHref('/data?tools=1')}>{m.task_open_data_tools()}</a>
+        <a class="btn btn-sm" href={localizeHref('/data/series')}>{m.palette_series()}</a>
+      </EmptyState>
+    </Panel>
+  {:else if failure}
+    <Panel>
+      <EmptyState tone="error" title={failure === 'missing' ? m.wp15_download_missing() : m.wp15_download_unavailable()}
+        description={failure === 'missing' ? m.dr_download_idle_desc() : m.dr_retry_hint()}>
+        {#if failure === 'request'}<button type="button" class="btn btn-sm" onclick={() => refresh++}>{m.refresh()}</button>{/if}
+        <a class="btn btn-sm" href={localizeHref('/tasks')}>{m.task_center()}</a>
+      </EmptyState>
+    </Panel>
   {:else if loading && !task}
-    <p role="status" class="text-sm">{m.loading()}</p>
+    <Panel>
+      <div class="space-y-3" role="status" aria-label={m.loading()}>
+        <div class="skeleton h-4 w-48"></div>
+        <div class="skeleton h-4 w-72"></div>
+        <div class="skeleton h-4 w-64"></div>
+      </div>
+    </Panel>
   {/if}
   {#if task}
-    <dl class="grid gap-x-6 gap-y-4 border-y border-base-200 py-4 text-sm sm:grid-cols-2">
-      <div>
-        <dt class="text-base-content/75">{m.status()}</dt>
-        <dd class="mt-1 font-medium">
+    <Panel title={m.details()}>
+      {#if task.status === 1 || task.status === 2}
+        <div class="mb-4 flex items-center gap-3 text-sm">
+          <span class="bb-muted">{m.dr_progress()}</span>
+          <progress class="progress progress-primary h-1.5 flex-1" aria-label={m.dr_progress()}
+            value={task.progress > 0 ? task.progress : undefined} max="1"></progress>
+          <span class="num w-10">{Math.round(task.progress * 100)}%</span>
+        </div>
+      {/if}
+      <dl class="bb-dl">
+        <dt>{m.status()}</dt>
+        <dd class="font-medium">
           {labels[task.status]?.() ?? m.live_unknown()}
           {#if task.progress > 0}<span class="tabular-nums">· {Math.round(task.progress * 100)}%</span>{/if}
         </dd>
-      </div>
-      <div>
-        <dt class="text-base-content/75">{m.wp15_download_submitted()}</dt>
-        <dd class="mt-1 tabular-nums">{fmtDateStr(task.createAt, undefined, $displayTimezone)}</dd>
-      </div>
-      <div>
-        <dt class="text-base-content/75">{m.symbol()}</dt>
-        <dd class="mt-1 wrap-anywhere">{task.pairs || '—'}</dd>
-      </div>
-      <div>
-        <dt class="text-base-content/75">{m.timeframe()}</dt>
-        <dd class="mt-1 wrap-anywhere">{task.periods || '—'}</dd>
-      </div>
-      <div>
-        <dt class="text-base-content/75">{m.start_time()} ({$displayTimezone})</dt>
-        <dd class="mt-1 tabular-nums">{fmtDateStr(task.startAt, undefined, $displayTimezone)}</dd>
-      </div>
-      <div>
-        <dt class="text-base-content/75">{m.end_time()} ({$displayTimezone})</dt>
-        <dd class="mt-1 tabular-nums">{fmtDateStr(task.stopAt, undefined, $displayTimezone)}</dd>
-      </div>
-    </dl>
-    {#if task.status === 4}
-      <p role="status" class="text-sm">{m.wp15_download_failed_detail()}</p>
-    {:else if task.status === 6}
-      <p role="status" class="text-sm">{m.task_interrupted_detail()}</p>
-      <a class="btn btn-outline btn-sm" href={localizeHref('/data')}>{m.task_open_data_tools()}</a>
-    {/if}
+        <dt>{m.wp15_download_submitted()}</dt>
+        <dd>{fmtDateStr(task.createAt, undefined, $displayTimezone)}</dd>
+        <dt>{m.symbol()}</dt>
+        <dd>{task.pairs || '-'}</dd>
+        <dt>{m.timeframe()}</dt>
+        <dd>{task.periods || '-'}</dd>
+        <dt>{m.start_time()} ({$displayTimezone})</dt>
+        <dd>{fmtDateStr(task.startAt, undefined, $displayTimezone)}</dd>
+        <dt>{m.end_time()} ({$displayTimezone})</dt>
+        <dd>{fmtDateStr(task.stopAt, undefined, $displayTimezone)}</dd>
+      </dl>
+      {#if task.status === 4 || task.status === 6}
+        <div class="mt-4 flex flex-wrap items-center gap-3 border-t border-base-300 pt-3 text-sm">
+          <Icon name="alert" class="size-4 {task.status === 4 ? 'text-error' : 'text-warning'}" />
+          <p role="status" class="min-w-0 flex-1">{task.status === 4 ? m.wp15_download_failed_detail() : m.task_interrupted_detail()}</p>
+          {#if task.status === 6}
+            <a class="btn btn-sm" href={localizeHref('/data?tools=1')}>{m.task_open_data_tools()}</a>
+          {/if}
+        </div>
+      {:else if task.status === 3}
+        <div class="mt-4 flex flex-wrap items-center gap-3 border-t border-base-300 pt-3 text-sm">
+          <Icon name="check-circle" class="size-4 text-success" />
+          <p class="min-w-0 flex-1">{m.wp15_download_done()}</p>
+          <a class="btn btn-sm" href={localizeHref('/data')}>{m.nav_market_data()}</a>
+        </div>
+      {/if}
+    </Panel>
   {/if}
 </div>

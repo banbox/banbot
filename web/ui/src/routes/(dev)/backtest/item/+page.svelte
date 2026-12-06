@@ -1,9 +1,11 @@
 <script lang="ts">
+  import FramePanel from '$lib/backtest/FramePanel.svelte';
   import { displayTimezone } from '$lib/stores/timezone';
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
   import { browser } from '$app/env';
-  import { getContext, onMount } from 'svelte';
+  import { getContext, onMount, untrack } from 'svelte';
+  import { replaceState } from '$app/navigation';
   import { getApi } from '$lib/netio';
   import { alerts } from "$lib/stores/alerts";
   import CodeMirror from '$lib/dev/CodeMirror.svelte';
@@ -12,7 +14,6 @@
   import type { Extension } from '@codemirror/state';
   import * as m from '$lib/paraglide/messages.js';
   import Chart from '$lib/kline/Chart.svelte';
-  import { site } from '$lib/stores/site';
   import { showPairs } from '$lib/dev/common';
   import type { BacktestDetail, BackTestTask, ExSymbol } from '$lib/dev/common';
   import { InOutOrderDetail, type InOutOrder } from '$lib/order';
@@ -23,12 +24,12 @@
   import RangeSlider from '$lib/dev/RangeSlider.svelte';
   import { ChartCtx, ChartSave } from '$lib/kline/chart';
   import { persisted } from 'svelte-persisted-store';
-  import { makePeriod } from '$lib/kline/coms';
+  import { chartPalette, makePeriod } from '$lib/kline/coms';
   import { derived as storeDerived } from 'svelte/store';
   import { fmtDateStr, fmtDuration, parseInputTime, formatLogTimes } from '$lib/dateutil';
   import type { OverlayCreate } from 'klinecharts';
   import type { TradeInfo } from '$lib/kline/types';
-  import { pagination, orderCard } from '$lib/Snippets.svelte';
+  import { pagination } from '$lib/Snippets.svelte';
   import {getFirstValid, fmtNumber} from "$lib/common";
 
   import type { UnifiedBacktestReport } from '$lib/dev/types';
@@ -50,6 +51,7 @@
   import ReturnAnalytics from '$lib/results/ReturnAnalytics.svelte';
   import SeriesOverlay from '$lib/results/SeriesOverlay.svelte';
   import { fillSummaryRows, metricExportRows, orderExportRows, recordedFillRows, type ReportOrder } from '$lib/results/report-download';
+  import { PageHeader, Panel, EmptyState, Kpi, DateTimeInput } from '$lib/ui';
   import { drawdownPoints, equityPoints, normalizeWindow, returnPoints, type Benchmark, type Point, type TimeWindow } from '$lib/results/research';
 
   let id = $state('');
@@ -65,6 +67,10 @@
   let lifecycle = $state(0);
   let cancelling = $state(false);
   let checkingStatus = false;
+  // 首次读取状态失败时的提示；loadingDetail 期间显示骨架；tabSynced 之后才把当前 tab 写回地址栏
+  let statusError = $state('');
+  let loadingDetail = $state(false);
+  let tabSynced = $state(false);
   let exsMap = $state<Record<string, ExSymbol> | null>(null);
   let runInfo = $state<{ inputs: Record<string, unknown>; durationMS?: number; totalFee?: number }>();
   let resultSource = $state('');
@@ -81,7 +87,7 @@
   const selectedDate = (ms: number) => fmtDateStr(ms, 'YYYY-MM-DDTHH:mm:ss', $displayTimezone);
 
   function showResearchValue(value: unknown) {
-    if (value == null || value === '') return '—';
+    if (value == null || value === '') return '-';
     return typeof value === 'object' ? JSON.stringify(value) : String(value);
   }
 
@@ -123,12 +129,7 @@
   let logError = $state(false);
   let datedLogs = $state(false);
   let logRequest = 0;
-  let assetsUrl = $derived.by(() => {
-    return `${$site.apiHost}/api/dev/bt_html?task_id=${id}&type=assets`;
-  })
-  let entersUrl = $derived.by(() => {
-    return `${$site.apiHost}/api/dev/bt_html?task_id=${id}&type=enters`;
-  })
+  let assetsOpen = $state(false);
 
   // K线图相关状态
   let detailOrder = $state<ReportOrder | null>(null);
@@ -144,6 +145,7 @@
   let checkingSignals = false;
   let focusTime: number | undefined;
   let chartOrderRequest = 0;
+  let ordersDrawn = false;
   const TRADE_GROUP = 'ban_trades';
   
   const kcCtx = writable<ChartCtx>(new ChartCtx());
@@ -199,9 +201,13 @@
     try {
       const rsp = await backtestSnapshot(id);
       if (rsp.code !== 200) {
-        if (initial) alerts.error(rsp.msg || m.bt_request_failed());
+        if (initial) {
+          statusError = rsp.msg || m.bt_request_failed();
+          alerts.error(statusError);
+        }
         return;
       }
+      statusError = '';
       if (cancelling && !initial) return;
       const old = lifecycle;
       lifecycle = rsp.data.status;
@@ -209,12 +215,42 @@
       if (isActive(lifecycle)) {
         if (initial) setActiveTab('logs');
       } else if (initial || old !== lifecycle) {
-        await loadDetail();
+        loadingDetail = true;
+        try {
+          await loadDetail();
+        } finally {
+          loadingDetail = false;
+        }
+        if (initial) applyUrlTab();
       }
+      if (initial) tabSynced = true;
     } finally {
       checkingStatus = false;
     }
   }
+
+  // 深链：?tab=orders 之类直接打开对应页签；旧的 enters 页签已并入收益分析
+  function applyUrlTab() {
+    let tab = page.url.searchParams.get('tab');
+    if (tab === 'enters') tab = 'assets';
+    if (tab && tab !== activeTab && navItems.some(item => item.id === tab)) setActiveTab(tab);
+  }
+
+  $effect(() => {
+    const tab = activeTab;
+    if (!tabSynced) return;
+    untrack(() => {
+      const url = new URL(page.url.href);
+      if ((url.searchParams.get('tab') ?? 'overview') === tab) return;
+      if (tab === 'overview') url.searchParams.delete('tab');
+      else url.searchParams.set('tab', tab);
+      try {
+        replaceState(url, page.state);
+      } catch {
+        // 路由尚未就绪时忽略，下次切换页签再同步
+      }
+    });
+  });
 
   async function cancelTask() {
     if (!await modals.confirm(m.bt_confirm_cancel({ id }))) return;
@@ -544,11 +580,16 @@
       }
       pairOrders = rsp.orders;
     }
+    renderChartOrders(chart);
+  }
 
-    // 绘制筛选后的订单
+  // 绘制筛选后的订单，颜色取自主题令牌：多单入场主色、空单入场警告色，出场用信息色与中性色
+  function renderChartOrders(chart: NonNullable<ReturnType<Chart['getChart']>>) {
+    const palette = chartPalette();
+    ordersDrawn = true;
     pairOrders.forEach(td => {
-      const color = td.short ? '#FF9600' : '#1677FF';
-      const exitColor = td.short ? '#935EBD' : '#01C5C4';
+      const color = td.short ? palette.warning : palette.primary;
+      const exitColor = td.short ? palette.neutral : palette.info;
       const inAction = `${td.short ? m.open_short() : m.open_long()}`;
       const outAction = `${td.short ? m.close_short() : m.close_long()}`;
       const isActive = td.id === drawOrder?.id;
@@ -593,6 +634,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
             in_text: inText,
             out_color: exitColor,
             out_text: outText,
+            out_pnl_line: 6,
+            out_pnl: td.profit,
             active: isActive,
           } as TradeInfo
         } as OverlayCreate)
@@ -654,8 +697,23 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
     if (enabled) void drawChartOrders(current.bars[0].timestamp, current.bars[current.bars.length - 1].timestamp);
     return () => {
       chartOrderRequest++;
+      ordersDrawn = false;
       current.chart.removeOverlay({ groupId: TRADE_GROUP });
     };
+  });
+
+  // 主题切换后订单标记按新令牌重画（不重新请求订单）
+  $effect(() => {
+    if (!browser) return;
+    const watch = new MutationObserver(() => {
+      chartPalette(true);
+      const current = untrack(() => signalWindow);
+      if (!current || !ordersDrawn) return;
+      current.chart.removeOverlay({ groupId: TRADE_GROUP });
+      renderChartOrders(current.chart);
+    });
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => watch.disconnect();
   });
 
   klineLoad.subscribe(val => {
@@ -663,6 +721,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
     if (!chart) return;
 
     chart.removeOverlay({ groupId: TRADE_GROUP });
+    ordersDrawn = false;
     const klineDatas = chart.getDataList();
     const tfMSecs = $kcSave.period.secs * 1000;
     signalWindow = klineDatas.length && tfMSecs > 0 ? {
@@ -693,12 +752,6 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
       chart.zoomAtTimestamp(scale, showEndMS, 0);
     }, 10);
   });
-
-  interface TableColumn {
-    title: string;
-    field: keyof GroupData;
-    format?: (value: any, row: GroupData) => string;
-  }
 
   interface GroupData {
     title: string;
@@ -736,46 +789,87 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
     loadOrders();
   }
   
-  // 获取排序图标
-  function getSortIcon(field: string): string {
-    if (sortField !== field) return '↕';
-    return sortOrder === 'asc' ? '↑' : '↓';
+  function resetOrderFilters() {
+    symbol = '';
+    strategy = '';
+    enterTag = '';
+    exitTag = '';
+    startDate = '';
+    endDate = '';
+    sortField = '';
+    sortOrder = 'asc';
+    selectWindow(null);
   }
 
-  // 定义导航菜单项
+  function orderProfitRate(order: InOutOrder) {
+    return order.profit * 100 / ((order.enter?.filled || 0) * (order.enter?.average || 1));
+  }
+
+  // 页签：概览 / 订单 / 订单分析 / 收益分析 / 配置与来源 / 策略代码 / 运行日志，按结果实际包含的内容出现
   let navItems = $derived.by(() => {
-    const items = []
+    const items: { id: string; label: string }[] = [];
     if ((unified || invalidUnified) && !detail) {
       return [
-        { id: 'overview', label: m.overview(), icon: 'home' },
-        { id: 'config', label: m.configuration(), icon: 'config' },
-        { id: 'logs', label: m.bt_logs(), icon: 'document-text' }
+        { id: 'overview', label: m.overview() },
+        { id: 'config', label: m.bt_tab_config() },
+        { id: 'logs', label: m.bt_logs() }
       ];
     }
-    
+
     if (task?.status == 3) {
       if (detail) {
         items.push(
-          { id: 'overview', label: m.overview(), icon: 'home' },
-          { id: 'assets', label: m.bt_assets(), icon: 'chart-bar' },
-          { id: 'enters', label: m.bt_enters(), icon: 'double-right' }
+          { id: 'overview', label: m.overview() },
+          { id: 'orders', label: m.orders() },
+          { id: 'analysis', label: m.bt_analysis() },
+          { id: 'assets', label: m.bt_tab_returns() }
         );
       }
-      
-      items.push({ id: 'config', label: m.configuration(), icon: 'config' });
-      
-      if (detail) {
-        items.push(
-          { id: 'orders', label: m.orders(), icon: 'number-list' },
-          { id: 'analysis', label: m.bt_analysis(), icon: 'calculate' },
-          { id: 'strat_code', label: m.bt_strat_code(), icon: 'code' }
-        );
-      }
+
+      items.push({ id: 'config', label: m.bt_tab_config() });
+
+      if (detail) items.push({ id: 'strat_code', label: m.bt_strat_code() });
     }
-    
-    items.push({ id: 'logs', label: m.bt_logs(), icon: 'document-text' });
+
+    items.push({ id: 'logs', label: m.bt_logs() });
     return items;
   });
+
+  const statusBadge = $derived.by(() => {
+    switch (lifecycle) {
+      case 1: return { label: m.pending(), tone: 'badge-ghost' };
+      case 2: return { label: m.running(), tone: 'badge-soft badge-info' };
+      case 3: return { label: m.bt_completed(), tone: 'badge-soft badge-success' };
+      case 4: return { label: m.bt_failed(), tone: 'badge-soft badge-error' };
+      case cancelled: return { label: m.bt_cancelled(), tone: 'badge-ghost' };
+      case 6: return { label: m.task_interrupted(), tone: 'badge-soft badge-warning' };
+      default: return null;
+    }
+  });
+
+  // 标题：策略与回测区间；任务信息未到时退回报告编号
+  const pageTitle = $derived.by(() => {
+    if (!task) return `${m.bt_report()} #${id}`;
+    const names = (task.strats || '').split(',').filter(Boolean);
+    const name = names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] || `${m.bt_report()} #${id}`;
+    if (!(bounds[0] > 0 && bounds[1] > bounds[0])) return name;
+    // 日期区间作为不可拆分的整体换行：连字符与短横后加 U+2060（否则其后允许断行），短横两侧用不换行空格
+    const day = (ms: number) => fmtDateStr(ms, 'YYYY-MM-DD', $displayTimezone).replaceAll('-', '-\u2060');
+    return `${name} · ${day(bounds[0])}\u00a0–\u2060\u00a0${day(bounds[1])}`;
+  });
+
+  const groupLabels = $derived({
+    pairs: m.stat_by_pairs(), dates: m.stat_by_dates(), profits: m.stat_by_profits(),
+    enters: m.stat_by_enters(), exits: m.stat_by_exits()
+  });
+  const groupTitle = $derived({
+    pairs: m.symbol(), dates: m.date(), profits: m.profit_range(), enters: m.enter_tag(), exits: m.exit_tag()
+  }[activeGroupTab]);
+  const groupHasRisk = $derived(activeGroupTab !== 'dates' && activeGroupTab !== 'profits');
+  const activeGroups = $derived(({
+    pairs: detail?.pairGrps, dates: detail?.dateGrps, profits: detail?.profitGrps,
+    enters: detail?.enterGrps, exits: detail?.exitGrps
+  }[activeGroupTab] ?? []) as GroupData[]);
 
   // 组织次要统计信息的数据，返回最大3列的二维数组
   function getInfoColumns() {
@@ -826,740 +920,594 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
   }
 </script>
 
+{#snippet runInfoPanel()}
+  {#if runInfo}
+    <section class="bb-panel" aria-label={m.research_run_info()}>
+      <div class="bb-panel-head"><h2 class="bb-panel-title">{m.research_run_info()}</h2></div>
+      <div class="bb-panel-body flex flex-col gap-3">
+        <dl class="info-grid">
+          <div><dt>{m.research_binary_version()}</dt><dd>{showResearchValue(runInfo.inputs.binaryVersion)}</dd></div>
+          <div><dt>{m.bt_strategy_version()}</dt><dd>{showResearchValue(runInfo.inputs.strategyVersion)}</dd></div>
+          <div><dt>{m.time_range()}</dt><dd>{bounds[0] ? selectedDate(bounds[0]) + ' – ' + selectedDate(bounds[1]) : '-'}</dd></div>
+          <div><dt>{m.bt_data_source()}</dt><dd>{showResearchValue(runInfo.inputs.dataSource)}</dd></div>
+          <div><dt>{m.research_runtime()}</dt><dd>{runInfo.durationMS == null ? '-' : formatDuration(runInfo.durationMS)}</dd></div>
+          <div><dt>{m.tot_fee()}</dt><dd>{runInfo.totalFee == null ? '-' : formatNumber(runInfo.totalFee)}</dd></div>
+          <div><dt>{m.bt_costs()}</dt><dd>{showResearchValue(runInfo.inputs.fees)}</dd></div>
+          <div><dt>{m.live_config_display_timezone()}</dt><dd>{showResearchValue(runInfo.inputs.displayTimezone)}</dd></div>
+          <div class="wide"><dt>{m.research_config_hash()}</dt><dd class="font-mono text-xs">{showResearchValue(runInfo.inputs.configFingerprint)}</dd></div>
+          <div class="wide"><dt>{m.research_input_hash()}</dt><dd class="font-mono text-xs">{showResearchValue(runInfo.inputs.inputFingerprint)}</dd></div>
+        </dl>
+        <p class="bb-subtle max-w-[90ch] text-xs">{m.research_input_scope()}</p>
+        <div class="border-t border-base-300 pt-3"><RunProvenance source={resultSource} /></div>
+      </div>
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet sortTh(field: string, label: string, numeric = false)}
+  <th class:num={numeric} aria-sort={sortField === field ? (sortOrder === 'asc' ? 'ascending' : 'descending') : undefined}>
+    <button class="sort-btn" class:is-sorted={sortField === field} title={m.bt_sort_by({ field: label })} onclick={() => handleSort(field)}>
+      {label}
+      <Icon name={sortField === field ? 'chevron-down' : 'chevron-updown'}
+        class="size-3 shrink-0 {sortField === field && sortOrder === 'asc' ? 'rotate-180' : ''}" />
+    </button>
+  </th>
+{/snippet}
+
+{#snippet orderStatus()}
+  {#if loadingOrders}
+    <p class="bb-muted flex items-center gap-2 px-4 py-3 text-[0.8125rem]" role="status">
+      <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+    </p>
+  {:else if orderError}
+    <p role="alert" class="px-4 py-3 text-[0.8125rem] text-error">{orderError}</p>
+  {:else if !orders.length}
+    <p role="status" class="bb-muted px-4 py-6 text-center text-[0.8125rem]">{m.no_data()}</p>
+  {/if}
+{/snippet}
+
+{#snippet skeleton()}
+  <div class="flex flex-col gap-4" role="status" aria-label={m.loading()}>
+    <div class="skeleton h-[4.5rem] w-full"></div>
+    <div class="skeleton h-56 w-full"></div>
+    <div class="skeleton h-4 w-1/2"></div>
+    <div class="skeleton h-4 w-1/3"></div>
+  </div>
+{/snippet}
+
 {#if optimization && trial}
   {#key `${optimization}:${trial}`}<TrialReport {optimization} {trial} />{/key}
 {:else}
-<div class="min-w-0 px-4 py-6 flex-1 flex flex-col">
-  <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
-    <div class="flex flex-wrap items-center gap-4 min-w-0">
-      <h1 class="text-2xl font-bold">{m.bt_report()}: {id}</h1>
-      <div class="text-sm opacity-75 break-all">{btPath}</div>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      {#if lifecycle}
-        <a class="btn btn-sm btn-outline" href={localizeHref(`/backtest/new?from=${encodeURIComponent(id)}`)}>{m.bt_copy_config()}</a>
+<div class="bb-page">
+  <PageHeader title={pageTitle} description={btPath || undefined}
+    backHref={localizeHref('/backtest')} backLabel={m.backtest_history()}>
+    {#snippet meta()}
+      {#if statusBadge}<span class="badge badge-sm {statusBadge.tone}">{statusBadge.label}</span>{/if}
+      {#if task}
+        <span class="bb-muted text-[0.8125rem] tabular-nums">#{id} · {task.periods || '-'} · {task.pairs ? showPairs(task.pairs) : '-'}</span>
+      {/if}
+    {/snippet}
+    {#snippet actions()}
+      {#if isActive(lifecycle)}
+        <button class="btn btn-sm btn-outline btn-error" disabled={cancelling} onclick={cancelTask}>{m.bt_cancel_task()}</button>
       {/if}
       {#if researchTaskID(id)}
         <a class="btn btn-sm btn-ghost" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${id}`)}>{m.task_id()} #{id}</a>
-        {#if lifecycle === 3}
-          <a class="btn btn-sm btn-outline" href={localizeHref(`${resolve('/(dev)/optimize')}?${backtestDraftSearch(id)}`)}>{m.research_optimize_draft()}</a>
-          <a class="btn btn-sm btn-ghost" href={localizeHref(paperDeployHref(id))}>{m.research_paper_preview()}</a>
-        {/if}
       {/if}
-      {#if isActive(lifecycle)}
-        <button class="btn btn-sm btn-outline" disabled={cancelling} onclick={cancelTask}>{m.bt_cancel_task()}</button>
+      {#if lifecycle}
+        <a class="btn btn-sm" href={localizeHref(`/backtest/new?from=${encodeURIComponent(id)}`)}>
+          <Icon name="doc-copy" class="size-4" />{m.bt_copy_config()}
+        </a>
       {/if}
-      <button class="btn btn-sm btn-ghost gap-2" onclick={() => history.back()}>
-        <Icon name="double-left" class="size-4" />
-        {m.back()}
-      </button>
-    </div>
-  </div>
-  {#if runInfo}
-    <section class="mb-5 border-y border-base-300 py-3" aria-label={m.research_run_info()}>
-      <h2 class="mb-2 font-semibold">{m.research_run_info()}</h2>
-      <dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-4 xl:grid-cols-6">
-        <div><dt>{m.research_binary_version()}</dt><dd>{showResearchValue(runInfo.inputs.binaryVersion)}</dd></div>
-        <div><dt>{m.bt_strategy_version()}</dt><dd class="break-all">{showResearchValue(runInfo.inputs.strategyVersion)}</dd></div>
-        <div><dt>{m.time_range()}</dt><dd class="tabular-nums">{bounds[0] ? selectedDate(bounds[0]) + ' → ' + selectedDate(bounds[1]) : '—'}</dd></div>
-        <div><dt>{m.bt_data_source()}</dt><dd class="break-all">{showResearchValue(runInfo.inputs.dataSource)}</dd></div>
-        <div><dt>{m.research_runtime()}</dt><dd class="tabular-nums">{runInfo.durationMS == null ? '—' : formatDuration(runInfo.durationMS)}</dd></div>
-        <div><dt>{m.tot_fee()}</dt><dd class="tabular-nums">{runInfo.totalFee == null ? '—' : formatNumber(runInfo.totalFee)}</dd></div>
-        <div class="col-span-2"><dt>{m.research_config_hash()}</dt><dd class="break-all font-mono text-xs">{showResearchValue(runInfo.inputs.configFingerprint)}</dd></div>
-        <div class="col-span-2"><dt>{m.research_input_hash()}</dt><dd class="break-all font-mono text-xs">{showResearchValue(runInfo.inputs.inputFingerprint)}</dd></div>
-        <div><dt>{m.bt_costs()}</dt><dd class="break-all">{showResearchValue(runInfo.inputs.fees)}</dd></div>
-        <div><dt>{m.live_config_display_timezone()}</dt><dd>{showResearchValue(runInfo.inputs.displayTimezone)}</dd></div>
-      </dl>
-      <p class="mt-2 text-xs opacity-75">{m.research_input_scope()}</p>
-      <div class="mt-3 border-t border-base-300 pt-3"><RunProvenance source={resultSource} /></div>
-    </section>
-  {/if}
-
-  {#if lifecycle === cancelled}
-    <p class="rounded bg-base-200 p-4" role="status">{m.bt_cancelled()}</p>
-  {:else}
-  <div class="flex flex-col md:flex-row gap-4 flex-1 min-w-0">
-    <!-- 左侧导航 -->
-    <div class="w-full md:w-[13%] flex-shrink-0">
-      <ul class="menu w-full bg-base-200 rounded-box">
-        {#each navItems as item}
-          <li>
-            <button class:menu-active={activeTab === item.id} onclick={() => setActiveTab(item.id)}>
-              <Icon name={item.icon} class="size-4" />
-              {item.label}
-            </button>
-          </li>
+      {#if researchTaskID(id) && lifecycle === 3}
+        <a class="btn btn-sm" href={localizeHref(`${resolve('/(dev)/optimize')}?${backtestDraftSearch(id)}`)}>
+          <Icon name="sliders" class="size-4" />{m.research_optimize_draft()}
+        </a>
+        <a class="btn btn-sm btn-primary" href={localizeHref(paperDeployHref(id))}>
+          {m.research_paper_preview()}<Icon name="arrow-right" class="size-4" />
+        </a>
+      {/if}
+    {/snippet}
+    {#if lifecycle && lifecycle !== cancelled && !statusError}
+      <div class="tabs tabs-border flex-nowrap overflow-x-auto" role="tablist">
+        {#each navItems as item (item.id)}
+          <button role="tab" class="tab whitespace-nowrap" class:tab-active={activeTab === item.id}
+            aria-selected={activeTab === item.id} onclick={() => setActiveTab(item.id)}>{item.label}</button>
         {/each}
-      </ul>
-      {#if activeTab == 'analysis'}
-      <div class="flex flex-col gap-3 bg-base-200 mt-4 p-4 rounded-box">
-        <fieldset class="fieldset">
-          <input id="symbol" type="text" class="input w-full"
-            bind:value={symbol} onchange={loadOrders} placeholder={m.symbol()}
-          />
-        </fieldset>
-        <fieldset class="fieldset">
-          <input id="strategy" type="text" class="input w-full"
-            bind:value={strategy} onchange={loadOrders} placeholder={m.strategy()}
-          />
-        </fieldset>
-        <fieldset class="fieldset">
-          <input id="enterTag" type="text" class="input w-full"
-            bind:value={enterTag} onchange={loadOrders} placeholder={m.enter_tag()}
-          />
-        </fieldset>
-        <fieldset class="fieldset">
-          <input id="exitTag" type="text" class="input w-full"
-            bind:value={exitTag} onchange={loadOrders} placeholder={m.exit_tag()}
-          />
-        </fieldset>
-        <button class="btn btn-sm btn-primary mt-2" onclick={loadOrders}>
-          {m.load_orders()}
-        </button>
       </div>
-      {/if}
-    </div>
+    {/if}
+  </PageHeader>
 
-    <!-- 右侧内容 -->
-    <div class="flex-1 flex flex-col min-w-0">
-      {#if selection && activeTab !== 'assets'}
-        <div class="mb-3 flex flex-wrap items-center gap-2 text-sm">
-          <span>{m.research_selection()} · {selectedDate(selection[0])} – {selectedDate(selection[1])}</span>
-          <button class="btn btn-xs btn-ghost" onclick={() => selectWindow(null)}>{m.reset()}</button>
-        </div>
-      {/if}
-      <!-- K线图区域 -->
-      <div class="h-[60vh] flex flex-col" class:hidden={activeTab !== 'analysis'}>
+  {#if statusError}
+    <div class="bb-panel">
+      <EmptyState tone="error" icon="alert" title={m.bt_status_failed()} description={`${statusError} ${m.bt_backend_hint()}`}>
+        <button class="btn btn-sm" onclick={() => refreshStatus(true)}>{m.palette_retry()}</button>
+        <a class="btn btn-sm btn-ghost" href={localizeHref('/backtest')}>{m.backtest_history()}</a>
+      </EmptyState>
+    </div>
+  {:else if lifecycle === cancelled}
+    <div class="bb-panel" role="status">
+      <EmptyState icon="x" title={m.bt_cancelled()} description={m.bt_cancelled_desc()}>
+        <a class="btn btn-sm" href={localizeHref(`/backtest/new?from=${encodeURIComponent(id)}`)}>{m.bt_copy_config()}</a>
+      </EmptyState>
+    </div>
+  {:else if !lifecycle}
+    {@render skeleton()}
+  {:else}
+    {#if selection && activeTab !== 'overview'}
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-base-300 bg-base-200 px-3 py-1.5 text-[0.8125rem]">
+        <Icon name="clock" class="size-4 shrink-0 bb-muted" />
+        <span class="bb-muted">{m.research_selection()}</span>
+        <span class="font-medium tabular-nums">{selectedDate(selection[0])} – {selectedDate(selection[1])}</span>
+        <button class="btn btn-xs btn-ghost ml-auto" onclick={() => selectWindow(null)}><Icon name="x" class="size-3.5" />{m.reset()}</button>
+      </div>
+    {/if}
+    {#if lifecycle === 4 && !detail && !unified && !invalidUnified && !loadingDetail}
+      <p class="flex items-start gap-2 rounded-md border border-error/40 bg-error/10 px-3 py-2 text-[0.8125rem]" role="status">
+        <Icon name="alert" class="mt-0.5 size-4 shrink-0 text-error" />{m.bt_no_result_desc()}
+      </p>
+    {/if}
+
+    <!-- K 线图区域：始终挂载，只在订单分析页签显示 -->
+    <section class="bb-panel h-[60vh] min-h-[24rem] flex flex-col overflow-hidden" class:hidden={activeTab !== 'analysis'}>
+      <div class="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-base-300 px-3 py-1.5">
         {#if activeTab === 'analysis'}
           <SignalLayers taskID={id} window={signalWindow} bind:signals={showSignals} bind:fills={showFills} />
         {/if}
-        <Chart class="border min-h-0 overflow-hidden" bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true}/>
-        <div class="flex justify-between shrink-0">
-          <RangeSlider class="mb-1 mt-3" data={odNums} bind:start={timeRange.start} bind:end={timeRange.end} change={changeTimeRange} />
-          <label class="label cursor-pointer justify-end">
-            <input type="checkbox" class="toggle toggle-primary" title={m.draw_multi_orders()} bind:checked={drawMultiple} 
-              onchange={() => {
-                drawOrder && onOrderAnalysis(drawOrder)
-              }}/>
-          </label>
-        </div>
+        <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-xs">
+          <input type="checkbox" class="toggle toggle-xs toggle-primary" title={m.draw_multi_orders()} bind:checked={drawMultiple}
+            onchange={() => {
+              drawOrder && onOrderAnalysis(drawOrder)
+            }}/>
+          {m.draw_multi_orders()}
+        </label>
       </div>
-      {#if activeTab === 'overview' && unified}
-        <UnifiedReport report={unified} />
-      {:else if activeTab === 'overview' && invalidUnified}
-        <div role="alert" class="alert alert-error">{m.result_invalid_report()}</div>
-        <pre class="overflow-auto max-h-[60vh] rounded-box bg-base-100 p-4 text-sm">{JSON.stringify(invalidUnified, null, 2)}</pre>
-      {:else if activeTab === 'overview' && detail}
-        {#if task?.status == 3}
-        <!-- 重要统计信息 -->
-        {@const startMS = detail.startMS || task?.startAt || 0}
-        {@const endMS = detail.endMS || task?.stopAt || 0}
-        {@const durationDays = (endMS - startMS) / (24 * 60 * 60 * 1000)}
-        {@const annualizedReturnPct = calcAnnualizedReturnPct(startMS, endMS, detail.totProfitPct)}
-        <div class="mb-3">
-          <ReportDownload filename={`backtest-${id}-metrics`} rows={metricExportRows({
-            initial_equity: task?.walletAmount || detail.totalInvest,
-            final_balance: detail.finBalance,
-            total_withdrawn: detail.finWithdraw,
-            total_profit: detail.totProfit,
-            total_return_pct: detail.totProfitPct,
-            annualized_return_pct: durationDays > 0 && Number.isFinite(annualizedReturnPct) ? annualizedReturnPct : null,
-            win_rate_pct: detail.winRatePct,
-            order_count: detail.orderNum,
-            max_open_orders: detail.maxOpenOrders,
-            bar_count: detail.barNum,
-            max_drawdown_pct: detail.maxDrawDownPct,
-            max_drawdown_amount: detail.maxDrawDownVal,
-            sampled_max_drawdown_pct: detail.showDrawDownPct,
-            sampled_max_drawdown_amount: detail.showDrawDownVal,
-            sharpe: detail.sharpeRatio,
-            sortino: detail.sortinoRatio,
-            ulcer_index_pct: detail.ulcerIndex,
-            ulcer_performance_index: detail.ulcerPerformanceIndex,
-            total_fee: detail.totFee
-          })} />
-        </div>
-        <div class="grid grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8 bg-base-100 shadow mb-6">
-          {@render statCard(
-            m.init_amount(),
-            'text-success',
-            formatNumber(task?.walletAmount || 0, 0),
-            `${m.leverage()} ${task?.leverage}x${task?.stakeAmount ? ` · ${m.stake_amt()} ${formatNumber(task.stakeAmount, 0)}` : ''}`
-          )}
+      <Chart class="min-h-0 overflow-hidden" bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true}/>
+      <div class="shrink-0 border-t border-base-300 px-3 py-2">
+        <RangeSlider data={odNums} bind:start={timeRange.start} bind:end={timeRange.end} change={changeTimeRange} />
+      </div>
+    </section>
 
-          {@render statCard(
-            m.profit_rate(),
-            'text-success',
-            formatPercent(detail.totProfitPct, 1),
-            `${m.tot_profit()} ${formatNumber(detail.totProfit, 2)}`
-          )}
+    {#if loadingDetail}
+      {@render skeleton()}
+    {:else if activeTab === 'overview' && unified}
+      <UnifiedReport report={unified} />
+      {@render runInfoPanel()}
+    {:else if activeTab === 'overview' && invalidUnified}
+      <div role="alert" class="flex items-start gap-2 rounded-md border border-error/40 bg-error/10 px-3 py-2 text-[0.8125rem] text-error">
+        <Icon name="alert" class="mt-0.5 size-4 shrink-0" />{m.result_invalid_report()}
+      </div>
+      <Panel title={m.result_raw_json()} flush>
+        <pre class="max-h-[60vh] overflow-auto p-4 text-xs">{JSON.stringify(invalidUnified, null, 2)}</pre>
+      </Panel>
+      {@render runInfoPanel()}
+    {:else if activeTab === 'overview' && detail}
+      {#if task?.status == 3}
+      {@const startMS = detail.startMS || task?.startAt || 0}
+      {@const endMS = detail.endMS || task?.stopAt || 0}
+      {@const durationDays = (endMS - startMS) / (24 * 60 * 60 * 1000)}
+      {@const annualizedReturnPct = calcAnnualizedReturnPct(startMS, endMS, detail.totProfitPct)}
+      {@const metricRows = metricExportRows({
+        initial_equity: task?.walletAmount || detail.totalInvest,
+        final_balance: detail.finBalance,
+        total_withdrawn: detail.finWithdraw,
+        total_profit: detail.totProfit,
+        total_return_pct: detail.totProfitPct,
+        annualized_return_pct: durationDays > 0 && Number.isFinite(annualizedReturnPct) ? annualizedReturnPct : null,
+        win_rate_pct: detail.winRatePct,
+        order_count: detail.orderNum,
+        max_open_orders: detail.maxOpenOrders,
+        bar_count: detail.barNum,
+        max_drawdown_pct: detail.maxDrawDownPct,
+        max_drawdown_amount: detail.maxDrawDownVal,
+        sampled_max_drawdown_pct: detail.showDrawDownPct,
+        sampled_max_drawdown_amount: detail.showDrawDownVal,
+        sharpe: detail.sharpeRatio,
+        sortino: detail.sortinoRatio,
+        ulcer_index_pct: detail.ulcerIndex,
+        ulcer_performance_index: detail.ulcerPerformanceIndex,
+        total_fee: detail.totFee
+      })}
+      <div class="bb-kpis kpi-grid">
+        <Kpi label={m.profit_rate()} value={formatPercent(detail.totProfitPct, 1)} trend={detail.totProfitPct}
+          sub={`${m.tot_profit()} ${formatNumber(detail.totProfit, 2)}`} />
+        <Kpi label={m.annualized_return()} value={formatPercent(annualizedReturnPct, 1)} trend={annualizedReturnPct}
+          sub={durationDays > 0 ? `${formatNumber(durationDays, 1)}d` : undefined} />
+        <Kpi label={m.max_drawdown()} value={formatPercent(detail.showDrawDownPct)}
+          sub={`${formatNumber(detail.showDrawDownVal)} USD`} />
+        <Kpi label={m.sharpe_sortino()} value={`${formatNumber(detail.sharpeRatio, 2)} / ${formatNumber(detail.sortinoRatio, 2)}`} />
+        <Kpi label={m.win_rate()} value={formatPercent(detail.winRatePct)} sub={`${m.order_num()} ${detail.orderNum}`} />
+        <Kpi label={m.init_amount()} value={formatNumber(task?.walletAmount || 0, 0)}
+          sub={`${m.leverage()} ${task?.leverage}x${task?.stakeAmount ? ` · ${m.stake_amt()} ${formatNumber(task.stakeAmount, 0)}` : ''}`} />
+        <Kpi label={m.ulcer_index()} value={riskMetric(detail.ulcerIndex, '%')} />
+        <Kpi label={m.ulcer_performance_index()} value={riskMetric(detail.ulcerPerformanceIndex)} />
+      </div>
 
-          {@render statCard(
-            m.annualized_return(),
-            'text-success',
-            formatPercent(annualizedReturnPct, 1),
-            durationDays > 0 ? `${formatNumber(durationDays, 1)}d` : ''
-          )}
-
-          {@render statCard(
-            m.win_rate(), '',
-            formatPercent(detail.winRatePct),
-            `${m.order_num()} ${detail.orderNum}`
-          )}
-          
-          {@render statCard(
-            m.max_drawdown(),
-            'text-warning',
-            formatPercent(detail.showDrawDownPct),
-            `${formatNumber(detail.showDrawDownVal)} USD`
-          )}
-
-          {@render statCard(
-            m.sharpe_sortino(), '',
-            formatNumber(detail.sharpeRatio, 2),
-            formatNumber(detail.sortinoRatio, 2)
-          )}
-          {@render statCard(m.ulcer_index(), '', riskMetric(detail.ulcerIndex, '%'), '')}
-          {@render statCard(m.ulcer_performance_index(), '', riskMetric(detail.ulcerPerformanceIndex), '')}
-        </div>
-
-        <!-- 次要统计信息 -->
-        {@const infoColumns = getInfoColumns()}
-        <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 mb-6">
-          {#each infoColumns as column, idx}
-            <!-- 使用响应式类控制显示 -->
-            <div class="bg-base-200 rounded-box p-4 
-                        {idx === 2 ? 'lg:col-span-2 xl:col-span-1' : ''}">
-              <div class="space-y-3">
-                {#each column as item}
-                  <div class="flex justify-between items-center">
-                    <span class="text-sm opacity-75">{item.label}</span>
-                    <span class="text-sm font-medium" title="{item.value_tip}">{item.value}</span>
-                  </div>
-                {/each}
-              </div>
-            </div>
-          {/each}
-        </div>
-
-        <!-- 分组统计 -->
-        <div class="card bg-base-200 mb-6">
-          <div class="card-body">
-            <div role="tablist" class="tabs tabs-boxed mb-4 flex-wrap">
-              <button role="tab" 
-                class="tab" 
-                class:tab-active={activeGroupTab === 'pairs'}
-                onclick={() => activeGroupTab = 'pairs'}>
-                <Icon name="chart-bar" class="size-4 mr-2" />
-                {m.stat_by_pairs()}
-              </button>
-              <button role="tab" 
-                class="tab"
-                class:tab-active={activeGroupTab === 'dates'}
-                onclick={() => activeGroupTab = 'dates'}>
-                <Icon name="calender" class="size-4 mr-2" />
-                {m.stat_by_dates()}
-              </button>
-              <button role="tab" 
-                class="tab"
-                class:tab-active={activeGroupTab === 'profits'}
-                onclick={() => activeGroupTab = 'profits'}>
-                <Icon name="dollar" class="size-4 mr-2" />
-                {m.stat_by_profits()}
-              </button>
-              <button role="tab" 
-                class="tab"
-                class:tab-active={activeGroupTab === 'enters'}
-                onclick={() => activeGroupTab = 'enters'}>
-                <Icon name="chevron-right" class="size-4 mr-2" />
-                {m.stat_by_enters()}
-              </button>
-              <button role="tab" 
-                class="tab"
-                class:tab-active={activeGroupTab === 'exits'}
-                onclick={() => activeGroupTab = 'exits'}>
-                <Icon name="chevron-down" class="size-4 mr-2" />
-                {m.stat_by_exits()}
-              </button>
-            </div>
-
-            {#key activeGroupTab}
-              {#if groupRows.length}
-                <ReportDownload filename={`backtest-${id}-groups-${activeGroupTab}`}
-                  label={m.research_export_groups()} rows={groupRows} />
-              {:else}
-                <p role="status" class="text-sm opacity-75">{m.no_data()}</p>
-              {/if}
-            {/key}
-
-            <!-- 按品种统计 -->
-            {#if activeGroupTab === 'pairs' && detail.pairGrps?.length > 0}
-              {@render groupTable(detail.pairGrps as GroupData[], [
-                { title: m.symbol(), field: 'title' },
-                { title: m.order_num(), field: 'orderNum' },
-                { title: m.win_rate(), field: 'winCount', format: (v, g) => formatPercent(v * 100 / (g.orderNum || 1)) },
-                { title: m.tot_profit(), field: 'profitSum', format: v => formatNumber(v) },
-                { title: m.profit_rate(), field: 'profitSum', format: (v, g) => formatPercent(v * 100 / g.costSum) },
-                { title: m.sharpe_ratio() + '/' + m.sortino_ratio(), field: 'sharpe', format: (v, g) => `${formatNumber(v, 2)} / ${formatNumber(g.sortino, 2)}` },
-                { title: m.ulcer_index(), field: 'ulcerIndex', format: v => riskMetric(v, '%') },
-                { title: m.ulcer_performance_index(), field: 'ulcerPerformanceIndex', format: v => riskMetric(v) }
-              ])}
-            {/if}
-
-            <!-- 按日期统计 -->
-            {#if activeGroupTab === 'dates' && detail.dateGrps?.length > 0}
-              <div class="overflow-x-auto">
-                <table class="table">
-                  <thead>
-                    <tr>
-                      <th>{m.date()}</th>
-                      <th>{m.order_num()}</th>
-                      <th>{m.win_rate()}</th>
-                      <th>{m.tot_profit()}</th>
-                      <th>{m.profit_rate()}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {#each detail.dateGrps as group}
-                      <tr>
-                        <td>{group.title}</td>
-                        <td>{group.orderNum || 0}</td>
-                        <td>{formatPercent(group.winCount * 100 / (group.orderNum || 1))}</td>
-                        <td>{formatNumber(group.profitSum)}</td>
-                        <td>{formatPercent(group.profitSum * 100 / group.costSum)}</td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                </table>
-              </div>
-            {/if}
-
-            <!-- 按收益区间统计 -->
-            {#if activeGroupTab === 'profits' && detail.profitGrps?.length > 0}
-              <div class="overflow-x-auto">
-                <table class="table">
-                  <thead>
-                    <tr>
-                      <th>{m.profit_range()}</th>
-                      <th>{m.order_num()}</th>
-                      <th>{m.win_rate()}</th>
-                      <th>{m.tot_profit()}</th>
-                      <th>{m.profit_rate()}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {#each detail.profitGrps as group}
-                      <tr>
-                        <td>{group.title}</td>
-                        <td>{group.orderNum || 0}</td>
-                        <td>{formatPercent(group.winCount * 100 / (group.orderNum || 1))}</td>
-                        <td>{formatNumber(group.profitSum)}</td>
-                        <td>{formatPercent(group.profitSum * 100 / group.costSum)}</td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                </table>
-              </div>
-            {/if}
-
-            <!-- 按入场信号统计 -->
-            {#if activeGroupTab === 'enters' && detail.enterGrps?.length > 0}
-              <div class="overflow-x-auto">
-                <table class="table">
-                  <thead>
-                    <tr>
-                      <th>{m.enter_tag()}</th>
-                      <th>{m.order_num()}</th>
-                      <th>{m.win_rate()}</th>
-                      <th>{m.tot_profit()}</th>
-                      <th>{m.profit_rate()}</th>
-                      <th>{m.sharpe_ratio()}/{m.sortino_ratio()}</th>
-                      <th>{m.ulcer_index()}</th>
-                      <th>{m.ulcer_performance_index()}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {#each detail.enterGrps as group}
-                      <tr>
-                        <td>{group.title}</td>
-                        <td>{group.orderNum || 0}</td>
-                        <td>{formatPercent(group.winCount * 100 / (group.orderNum || 1))}</td>
-                        <td>{formatNumber(group.profitSum)}</td>
-                        <td>{formatPercent(group.profitSum * 100 / group.costSum)}</td>
-                        <td>{formatNumber(group.sharpe, 2)} / {formatNumber(group.sortino, 2)}</td>
-                        <td>{riskMetric(group.ulcerIndex, '%')}</td>
-                        <td>{riskMetric(group.ulcerPerformanceIndex)}</td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                </table>
-              </div>
-            {/if}
-
-            <!-- 按出场信号统计 -->
-            {#if activeGroupTab === 'exits' && detail.exitGrps?.length > 0}
-              <div class="overflow-x-auto">
-                <table class="table">
-                  <thead>
-                    <tr>
-                      <th>{m.exit_tag()}</th>
-                      <th>{m.order_num()}</th>
-                      <th>{m.win_rate()}</th>
-                      <th>{m.tot_profit()}</th>
-                      <th>{m.profit_rate()}</th>
-                      <th>{m.sharpe_ratio()}/{m.sortino_ratio()}</th>
-                      <th>{m.ulcer_index()}</th>
-                      <th>{m.ulcer_performance_index()}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {#each detail.exitGrps as group}
-                      <tr>
-                        <td>{group.title}</td>
-                        <td>{group.orderNum || 0}</td>
-                        <td>{formatPercent(group.winCount * 100 / (group.orderNum || 1))}</td>
-                        <td>{formatNumber(group.profitSum)}</td>
-                        <td>{formatPercent(group.profitSum * 100 / group.costSum)}</td>
-                        <td>{formatNumber(group.sharpe, 2)} / {formatNumber(group.sortino, 2)}</td>
-                        <td>{riskMetric(group.ulcerIndex, '%')}</td>
-                        <td>{riskMetric(group.ulcerPerformanceIndex)}</td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                </table>
-              </div>
-            {/if}
-
-          </div>
-        </div>
-        {/if}
-
-      {:else if activeTab === 'assets'}
-        {#if equity.length >= 2 && bounds[1] > bounds[0]}
-          <div class="space-y-4">
-            <BenchmarkControl taskID={id} update={value => benchmark = value} />
-            <form class="flex flex-wrap items-end gap-2" onsubmit={applyWindow}>
-              <label class="fieldset"><span>{m.research_start()} ({$displayTimezone})</span>
-                <input class="input input-sm" type="datetime-local" step="1" bind:value={windowStart} required />
-              </label>
-              <label class="fieldset"><span>{m.research_end()} ({$displayTimezone})</span>
-                <input class="input input-sm" type="datetime-local" step="1" bind:value={windowEnd} required />
-              </label>
-              <button class="btn btn-sm btn-outline">{m.query()}</button>
+      <Panel title={m.bt_assets()}>
+        {#snippet actions()}
+          {#if equity.length >= 2 && bounds[1] > bounds[0]}
+            <form class="bb-toolbar" onsubmit={applyWindow}>
+              <DateTimeInput class="input input-sm w-44" step="1" bind:value={windowStart} required
+                aria-label={`${m.research_start()} (${$displayTimezone})`} title={`${m.research_start()} (${$displayTimezone})`} />
+              <span class="bb-subtle text-xs" aria-hidden="true">–</span>
+              <DateTimeInput class="input input-sm w-44" step="1" bind:value={windowEnd} required
+                aria-label={`${m.research_end()} (${$displayTimezone})`} title={`${m.research_end()} (${$displayTimezone})`} />
+              <button class="btn btn-sm">{m.bt_apply_window()}</button>
               {#if selection}<button class="btn btn-sm btn-ghost" type="button" onclick={() => selectWindow(null)}>{m.reset()}</button>{/if}
-              {#if windowError}<p class="text-error" role="alert">{m.invalid_input_time()}</p>{/if}
             </form>
+          {/if}
+        {/snippet}
+        {#if equity.length >= 2 && bounds[1] > bounds[0]}
+          <div class="flex min-w-0 flex-col gap-3">
+            {#if windowError}<p class="text-xs text-error" role="alert">{m.invalid_input_time()}</p>{/if}
             <ResearchChart label={m.bt_assets()} lines={[{label: m.bt_assets(), points: equity}]}
               {bounds} {selection} select={selectWindow} />
-            <ResearchChart label={m.research_drawdown()} lines={[{label: m.research_drawdown(), points: drawdownPoints(equity)}]}
-              {bounds} {selection} select={selectWindow} />
-            {#if benchmark}
-              <ResearchChart label={m.research_return()} lines={[
-                {label: m.research_return(), points: returnPoints(equity)},
-                {label: `${m.research_benchmark()} · ${benchmark.symbol}`, points: benchmark.points}
-              ]} {bounds} {selection} select={selectWindow} />
-            {/if}
-            <details>
-              <summary class="cursor-pointer">{m.research_original_assets()}</summary>
-              <iframe src={assetsUrl} class="h-[520px] w-full" title={m.bt_assets()} loading="lazy"></iframe>
-            </details>
+            <div class="flex min-w-0 flex-col gap-2 border-t border-base-300 pt-3">
+              <ResearchChart label={m.research_drawdown()} lines={[{label: m.research_drawdown(), points: drawdownPoints(equity)}]}
+                {bounds} {selection} select={selectWindow} />
+            </div>
           </div>
         {:else}
-          <p class="mb-3 text-sm opacity-75" role="status">{m.research_curve_missing()}</p>
-          <details>
-            <summary class="cursor-pointer">{m.research_original_assets()}</summary>
-            <iframe src={assetsUrl} class="h-[520px] w-full" title={m.bt_assets()} loading="lazy"></iframe>
-          </details>
+          <div class="flex flex-wrap items-center gap-3 text-[0.8125rem]">
+            <p class="bb-muted" role="status">{m.research_curve_missing()}</p>
+            <button class="btn btn-xs" onclick={() => setActiveTab('assets')}>{m.research_original_assets()}</button>
+          </div>
         {/if}
-        <div class="my-4 border-t border-base-300 pt-4">
-          <ReturnAnalytics {dailyEquity} />
+      </Panel>
+
+      <Panel title={m.bt_summary()}>
+        {#snippet actions()}
+          <ReportDownload filename={`backtest-${id}-metrics`} rows={metricRows} />
+        {/snippet}
+        <div class="grid gap-x-10 gap-y-3 md:grid-cols-2 xl:grid-cols-3">
+          {#each getInfoColumns() as column, idx (idx)}
+            <dl class="bb-dl content-start">
+              {#each column as item (item.label)}
+                <dt>{item.label}</dt>
+                <dd title={item.value_tip}>{item.value}</dd>
+              {/each}
+            </dl>
+          {/each}
         </div>
+      </Panel>
 
-      {:else if activeTab === 'enters'}
-        <iframe src={entersUrl} class="w-full flex-1" title={m.bt_enters()} ></iframe>
+      {@render runInfoPanel()}
 
-      {:else if activeTab === 'config'}
-        <CodeMirror bind:this={editor} {theme} readonly={true} class="flex-1" />
-
-      {:else if activeTab === 'orders'}
-        <div class="flex flex-col gap-4 flex-1">
-          {#key JSON.stringify([id, symbol, strategy, enterTag, exitTag, startMS, endMS, startDate, endDate])}
-            <TradeSummary request={loadTradeSummary} />
+      <Panel title={m.bt_group_stats()} flush>
+        {#snippet actions()}
+          {#key activeGroupTab}
+            {#if groupRows.length}
+              <ReportDownload filename={`backtest-${id}-groups-${activeGroupTab}`}
+                label={m.research_export_groups()} rows={groupRows} />
+            {/if}
           {/key}
-          <!-- 过滤器 -->
-          <div class="flex flex-wrap gap-3 items-end">
-            <div class="form-control">
-              <label class="label py-1">
-                <span class="label-text text-xs">{m.symbol()}</span>
-              </label>
-              <input type="text" placeholder={m.symbol()} class="input input-sm w-28"
-                bind:value={symbol} onchange={loadOrders}
-              />
-            </div>
-            <div class="form-control">
-              <label class="label py-1">
-                <span class="label-text text-xs">{m.strategy()}</span>
-              </label>
-              <input type="text" placeholder={m.strategy()} class="input input-sm w-28"
-                bind:value={strategy} onchange={loadOrders}
-              />
-            </div>
-            <div class="form-control">
-              <label class="label py-1">
-                <span class="label-text text-xs">{m.enter_tag()}</span>
-              </label>
-              <input type="text" placeholder={m.enter_tag()} class="input input-sm w-28"
-                bind:value={enterTag} onchange={loadOrders}
-              />
-            </div>
-            <div class="form-control">
-              <label class="label py-1">
-                <span class="label-text text-xs">{m.exit_tag()}</span>
-              </label>
-              <input type="text" placeholder={m.exit_tag()} class="input input-sm w-28"
-                bind:value={exitTag} onchange={loadOrders}
-              />
-            </div>
-            <div class="form-control">
-              <label class="label py-1">
-                <span class="label-text text-xs">{m.start_time()}</span>
-              </label>
-              <input type="date" class="input input-sm w-36"
-                bind:value={startDate} disabled={!!selection} onchange={loadOrders}
-              />
-            </div>
-            <div class="form-control">
-              <label class="label py-1">
-                <span class="label-text text-xs">{m.end_time()}</span>
-              </label>
-              <input type="date" class="input input-sm w-36"
-                bind:value={endDate} disabled={!!selection} onchange={loadOrders}
-              />
-            </div>
-            <button class="btn btn-sm btn-primary" onclick={loadOrders}>
-              {m.query()}
-            </button>
-            <button class="btn btn-sm btn-ghost" onclick={() => {
-              symbol = '';
-              strategy = '';
-              enterTag = '';
-              exitTag = '';
-              startDate = '';
-              endDate = '';
-              sortField = '';
-              sortOrder = 'asc';
-              selectWindow(null);
-            }}>
-              {m.reset()}
-            </button>
+        {/snippet}
+        <div class="sticky left-0 border-b border-base-300 px-2">
+          <div role="tablist" class="tabs tabs-border tabs-sm flex-nowrap overflow-x-auto">
+            {#each ['pairs', 'dates', 'profits', 'enters', 'exits'] as const as key (key)}
+              <button role="tab" class="tab whitespace-nowrap" class:tab-active={activeGroupTab === key}
+                aria-selected={activeGroupTab === key} onclick={() => activeGroupTab = key}>{groupLabels[key]}</button>
+            {/each}
           </div>
+        </div>
+        {#if activeGroups.length}
+          <table class="table table-sm">
+            <thead>
+              <tr>
+                <th>{groupTitle}</th>
+                <th class="num">{m.order_num()}</th>
+                <th class="num">{m.win_rate()}</th>
+                <th class="num">{m.tot_profit()}</th>
+                <th class="num">{m.profit_rate()}</th>
+                {#if groupHasRisk}
+                  <th class="num">{m.sharpe_ratio()} / {m.sortino_ratio()}</th>
+                  <th class="num">{m.ulcer_index()}</th>
+                  <th class="num">{m.ulcer_performance_index()}</th>
+                {/if}
+              </tr>
+            </thead>
+            <tbody>
+              {#each activeGroups as group, groupIndex (groupIndex)}
+                <tr>
+                  <td class="whitespace-nowrap">{group.title}</td>
+                  <td class="num">{group.orderNum || 0}</td>
+                  <td class="num">{formatPercent(group.winCount * 100 / (group.orderNum || 1))}</td>
+                  <td class="num" class:up={group.profitSum > 0} class:down={group.profitSum < 0}>{formatNumber(group.profitSum)}</td>
+                  <td class="num" class:up={group.profitSum > 0} class:down={group.profitSum < 0}>{formatPercent(group.profitSum * 100 / group.costSum)}</td>
+                  {#if groupHasRisk}
+                    <td class="num">{formatNumber(group.sharpe, 2)} / {formatNumber(group.sortino, 2)}</td>
+                    <td class="num">{riskMetric(group.ulcerIndex, '%')}</td>
+                    <td class="num">{riskMetric(group.ulcerPerformanceIndex)}</td>
+                  {/if}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}
+          <p role="status" class="bb-muted px-4 py-6 text-center text-[0.8125rem]">{m.no_data()}</p>
+        {/if}
+      </Panel>
+      {/if}
 
-          <div class="flex flex-wrap gap-x-6 gap-y-3">
-            <ReportDownload filename={`backtest-${id}-orders`} label={m.research_export_orders()} load={loadOrderExport} />
-            <ReportDownload filename={`backtest-${id}-fill-summary`} label={m.research_export_fill_summary()}
-              load={() => loadOrderExport(true)} />
+    {:else if activeTab === 'assets'}
+      {#if equity.length >= 2 && bounds[1] > bounds[0]}
+        <Panel title={m.research_benchmark()}>
+          <div class="flex min-w-0 flex-col gap-3">
+            <BenchmarkControl taskID={id} update={value => benchmark = value} />
+            {#if benchmark}
+              <div class="border-t border-base-300 pt-3">
+                <ResearchChart label={m.research_return()} lines={[
+                  {label: m.research_return(), points: returnPoints(equity)},
+                  {label: `${m.research_benchmark()} · ${benchmark.symbol}`, points: benchmark.points}
+                ]} {bounds} {selection} select={selectWindow} />
+              </div>
+            {/if}
           </div>
-          {#if loadingOrders}
-            <p role="status">{m.loading()}</p>
-          {:else if orderError}
-            <p role="alert" class="text-error">{orderError}</p>
-          {:else if !orders.length}
-            <p role="status">{m.no_data()}</p>
-          {/if}
-          <!-- 订单表格 -->
-          <div class="overflow-x-auto">
-            <table class="table table-sm">
+        </Panel>
+      {:else}
+        <p class="bb-muted rounded-md border border-base-300 bg-base-200 px-3 py-2 text-[0.8125rem]" role="status">{m.research_curve_missing()}</p>
+      {/if}
+      <div class="bb-panel p-4">
+        <ReturnAnalytics {dailyEquity} />
+      </div>
+      <Panel title={m.bt_enters()} flush>
+        <FramePanel path={`/dev/bt_html?task_id=${id}&type=enters`} title={m.bt_enters()} />
+      </Panel>
+      <details class="bb-panel" ontoggle={(event) => assetsOpen = (event.currentTarget as HTMLDetailsElement).open}>
+        <summary class="flex min-h-11 cursor-pointer items-center px-4 text-sm font-semibold">{m.research_original_assets()}</summary>
+        <FramePanel path={`/dev/bt_html?task_id=${id}&type=assets`} title={m.bt_assets()} active={assetsOpen}
+          class="overflow-hidden rounded-b-md border-t border-base-300" />
+      </details>
+
+    {:else if activeTab === 'config'}
+      {@render runInfoPanel()}
+      <Panel title="config.yml" flush>
+        <div class="h-[70vh] min-h-80">
+          <CodeMirror bind:this={editor} {theme} readonly={true} class="h-full" />
+        </div>
+      </Panel>
+
+    {:else if activeTab === 'orders'}
+      {#key JSON.stringify([id, symbol, strategy, enterTag, exitTag, startMS, endMS, startDate, endDate])}
+        <TradeSummary request={loadTradeSummary} />
+      {/key}
+      <Panel title={m.orders()} count={total} flush>
+        {#snippet actions()}
+          <ReportDownload filename={`backtest-${id}-orders`} label={m.research_export_orders()} load={loadOrderExport} />
+          <ReportDownload filename={`backtest-${id}-fill-summary`} label={m.research_export_fill_summary()}
+            load={() => loadOrderExport(true)} />
+        {/snippet}
+        <div class="bb-toolbar sticky left-0 border-b border-base-300 px-3 py-2">
+          <input type="text" placeholder={m.symbol()} aria-label={m.symbol()} class="input input-sm w-32"
+            bind:value={symbol} onchange={loadOrders} />
+          <input type="text" placeholder={m.strategy()} aria-label={m.strategy()} class="input input-sm w-32"
+            bind:value={strategy} onchange={loadOrders} />
+          <input type="text" placeholder={m.enter_tag()} aria-label={m.enter_tag()} class="input input-sm w-28"
+            bind:value={enterTag} onchange={loadOrders} />
+          <input type="text" placeholder={m.exit_tag()} aria-label={m.exit_tag()} class="input input-sm w-28"
+            bind:value={exitTag} onchange={loadOrders} />
+          <input type="date" class="input input-sm w-36" aria-label={m.start_time()} title={m.start_time()}
+            bind:value={startDate} disabled={!!selection} onchange={loadOrders} />
+          <span class="bb-subtle text-xs" aria-hidden="true">–</span>
+          <input type="date" class="input input-sm w-36" aria-label={m.end_time()} title={m.end_time()}
+            bind:value={endDate} disabled={!!selection} onchange={loadOrders} />
+          <button class="btn btn-sm btn-ghost btn-square" aria-label={m.refresh()} title={m.refresh()} onclick={loadOrders}>
+            <Icon name="refresh" class="size-4" />
+          </button>
+          <button class="btn btn-sm btn-ghost" onclick={resetOrderFilters}>{m.reset()}</button>
+          <span class="bb-subtle ml-auto text-xs">{m.timezone()}: {$displayTimezone}</span>
+        </div>
+        {#if orders.length}
+          <table class="table table-sm" class:is-loading={loadingOrders}>
+            <thead>
+              <tr>
+                {@render sortTh('symbol', m.symbol())}
+                {@render sortTh('direction', m.direction())}
+                {@render sortTh('leverage', m.leverage(), true)}
+                {@render sortTh('enter_at', m.enter_at())}
+                {@render sortTh('enter_tag', m.enter_tag())}
+                {@render sortTh('enter_price', m.enter_price(), true)}
+                {@render sortTh('enter_amount', m.enter_amount(), true)}
+                {@render sortTh('exit_at', m.exit_at())}
+                {@render sortTh('exit_tag', m.exit_tag())}
+                {@render sortTh('exit_price', m.exit_price(), true)}
+                {@render sortTh('exit_amount', m.exit_amount(), true)}
+                {@render sortTh('profit', m.profit(), true)}
+                <th scope="col" class="text-right">{m.bt_analysis()}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each orders as order}
+                <tr class="cursor-pointer" onclick={() => onOrderDetail(order)}>
+                  <td class="whitespace-nowrap font-medium">{order.symbol}</td>
+                  <td class="whitespace-nowrap">{order.short ? m.short() : m.long()}</td>
+                  <td class="num">{order.leverage}x</td>
+                  <td class="whitespace-nowrap">{fmtDateStr(order.enter_at, undefined, $displayTimezone)}</td>
+                  <td>{order.enter_tag}</td>
+                  <td class="num">{fmtNumber(order.enter?.average||order.enter?.price || 0)}</td>
+                  <td class="num">{fmtNumber(order.enter?.filled ||order.enter?.amount || 0)}</td>
+                  <td class="whitespace-nowrap">{fmtDateStr(order.exit_at, undefined, $displayTimezone)}</td>
+                  <td>{order.exit_tag}</td>
+                  <td class="num">{fmtNumber(order.exit?.average||order.exit?.price || 0)}</td>
+                  <td class="num">{fmtNumber(order.exit?.filled ||order.exit?.amount || 0)}</td>
+                  <td class="num font-medium" class:up={order.profit > 0} class:down={order.profit < 0}>{formatNumber(order.profit)}</td>
+                  <td class="text-right">
+                    <button class="btn btn-xs btn-ghost btn-square" title={m.bt_analysis()} aria-label={m.bt_analysis()}
+                      onclick={(event) => { event.stopPropagation(); focusOrder(order); }}>
+                      <Icon name="candles" class="size-4" />
+                    </button>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+        {@render orderStatus()}
+        <div class="sticky left-0 border-t border-base-300 px-3 py-2 text-[0.8125rem]">
+          {@render pagination(total, pageSize, currentPage, handlePageChange, handlePageSizeChange)}
+        </div>
+      </Panel>
+
+    {:else if activeTab === 'strat_code'}
+      <Panel title={m.bt_strat_code()} flush>
+        <div class="grid h-[70vh] min-h-80 grid-rows-[minmax(0,12rem)_minmax(0,1fr)] md:grid-cols-[16rem_minmax(0,1fr)] md:grid-rows-1">
+          <div class="overflow-auto border-b border-base-300 p-3 md:border-r md:border-b-0">
+            <TreeView tree={$treeData} active={treeActive} click={onTreeClick} treeClass="gap-1" />
+          </div>
+          <div class="min-h-0 min-w-0">
+            <CodeMirror bind:this={editor} {theme} readonly={true} class="h-full" />
+          </div>
+        </div>
+      </Panel>
+
+    {:else if activeTab === 'analysis'}
+      <div class="bb-panel px-4 py-1.5">
+        <SeriesOverlay window={signalWindow} sid={signalWindow ? exsMap?.[signalWindow.symbol]?.id : undefined} />
+      </div>
+      <SignalTable taskID={id} focus={focusSignal} canFocus={canFocusSignal}
+        onAvailability={value => signalAvailable = value} />
+      {#if signalAvailable}
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <ReportDownload filename={`backtest-${id}-fills`} label={m.research_export_recorded_fills()}
+            load={loadRecordedFillsExport} />
+          <p class="bb-subtle text-xs">{m.research_export_recorded_scope()}</p>
+        </div>
+      {/if}
+      <!-- 订单列表区域：点击行在图上定位，右侧按钮看详情 -->
+      <Panel title={m.orders()} count={total} flush>
+        {#snippet actions()}
+          <input id="symbol" type="text" class="input input-sm w-28"
+            bind:value={symbol} onchange={loadOrders} placeholder={m.symbol()} aria-label={m.symbol()} />
+          <input id="strategy" type="text" class="input input-sm w-28"
+            bind:value={strategy} onchange={loadOrders} placeholder={m.strategy()} aria-label={m.strategy()} />
+          <input id="enterTag" type="text" class="input input-sm w-28"
+            bind:value={enterTag} onchange={loadOrders} placeholder={m.enter_tag()} aria-label={m.enter_tag()} />
+          <input id="exitTag" type="text" class="input input-sm w-28"
+            bind:value={exitTag} onchange={loadOrders} placeholder={m.exit_tag()} aria-label={m.exit_tag()} />
+          <button class="btn btn-sm" onclick={loadOrders}>{m.load_orders()}</button>
+        {/snippet}
+        {#if orders.length}
+          <div class="max-h-[26rem] overflow-y-auto">
+            <table class="table table-sm table-pin-rows" class:is-loading={loadingOrders}>
               <thead>
                 <tr>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('symbol')}>
-                    {m.symbol()} <span class="text-xs opacity-60">{getSortIcon('symbol')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('direction')}>
-                    {m.direction()} <span class="text-xs opacity-60">{getSortIcon('direction')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('leverage')}>
-                    {m.leverage()} <span class="text-xs opacity-60">{getSortIcon('leverage')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('enter_at')}>
-                    {m.enter_at()}({$displayTimezone}) <span class="text-xs opacity-60">{getSortIcon('enter_at')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('enter_tag')}>
-                    {m.enter_tag()} <span class="text-xs opacity-60">{getSortIcon('enter_tag')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('enter_price')}>
-                    {m.enter_price()} <span class="text-xs opacity-60">{getSortIcon('enter_price')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('enter_amount')}>
-                    {m.enter_amount()} <span class="text-xs opacity-60">{getSortIcon('enter_amount')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('exit_at')}>
-                    {m.exit_at()}({$displayTimezone}) <span class="text-xs opacity-60">{getSortIcon('exit_at')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('exit_tag')}>
-                    {m.exit_tag()} <span class="text-xs opacity-60">{getSortIcon('exit_tag')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('exit_price')}>
-                    {m.exit_price()} <span class="text-xs opacity-60">{getSortIcon('exit_price')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('exit_amount')}>
-                    {m.exit_amount()} <span class="text-xs opacity-60">{getSortIcon('exit_amount')}</span>
-                  </th>
-                  <th class="cursor-pointer hover:bg-base-200" onclick={() => handleSort('profit')}>
-                    {m.profit()} <span class="text-xs opacity-60">{getSortIcon('profit')}</span>
-                  </th>
-                  <th scope="col">{m.bt_analysis()}</th>
+                  <th>{m.symbol()}</th>
+                  <th>{m.direction()}</th>
+                  <th>{m.strategy()}</th>
+                  <th>{m.enter_time()} ({$displayTimezone})</th>
+                  <th>{m.enter_tag()}</th>
+                  <th class="num">{m.enter_price()}</th>
+                  <th>{m.exit_tag()}</th>
+                  <th class="num">{m.profit_rate()}</th>
+                  <th class="text-right">{m.details()}</th>
                 </tr>
               </thead>
               <tbody>
                 {#each orders as order}
-                  <tr class="hover:bg-base-300 cursor-pointer" onclick={() => onOrderDetail(order)}>
-                    <td>{order.symbol}</td>
-                    <td>{order.short ? m.short() : m.long()}</td>
-                    <td>{order.leverage}x</td>
-                    <td>{fmtDateStr(order.enter_at, undefined, $displayTimezone)}</td>
+                  {@const rate = orderProfitRate(order)}
+                  <tr class="cursor-pointer" class:is-selected={clickOrder === order.id}
+                    aria-selected={clickOrder === order.id} onclick={() => onOrderAnalysis(order)}>
+                    <td class="whitespace-nowrap font-medium">{order.symbol}</td>
+                    <td class="whitespace-nowrap">{order.short ? m.short() : m.long()} {order.leverage}x</td>
+                    <td>{order.strategy}</td>
+                    <td class="whitespace-nowrap">{fmtDateStr(order.enter_at, undefined, $displayTimezone)}</td>
                     <td>{order.enter_tag}</td>
-                    <td>{fmtNumber(order.enter?.average||order.enter?.price || 0)}</td>
-                    <td>{fmtNumber(order.enter?.filled ||order.enter?.amount || 0)}</td>
-                    <td>{fmtDateStr(order.exit_at, undefined, $displayTimezone)}</td>
+                    <td class="num">{fmtNumber(order.enter?.average||order.enter?.price || 0)}</td>
                     <td>{order.exit_tag}</td>
-                    <td>{fmtNumber(order.exit?.average||order.exit?.price || 0)}</td>
-                    <td>{fmtNumber(order.exit?.filled ||order.exit?.amount || 0)}</td>
-                    <td>{formatNumber(order.profit)}</td>
-                    <td>
-                      <button class="btn btn-xs btn-ghost" title={m.bt_analysis()} aria-label={m.bt_analysis()}
-                        onclick={(event) => { event.stopPropagation(); focusOrder(order); }}>
-                        <Icon name="chart-bar" class="size-4" />
-                      </button>
+                    <td class="num font-medium" class:up={order.profit > 0} class:down={order.profit < 0}>{formatPercent(rate)}</td>
+                    <td class="text-right">
+                      <button class="btn btn-xs btn-ghost"
+                        onclick={(event) => { event.stopPropagation(); onOrderDetail(order); }}>{m.details()}</button>
                     </td>
                   </tr>
                 {/each}
               </tbody>
             </table>
           </div>
-
+        {/if}
+        {@render orderStatus()}
+        <div class="sticky left-0 border-t border-base-300 px-3 py-2 text-[0.8125rem]">
           {@render pagination(total, pageSize, currentPage, handlePageChange, handlePageSizeChange)}
         </div>
+      </Panel>
 
-      {:else if activeTab === 'strat_code'}
-        <div class="flex flex-1">
-          <div class="w-1/5 border-r border-base-300 flex flex-col p-4">
-            <TreeView tree={$treeData} active={treeActive} click={onTreeClick} treeClass="gap-1" />
-          </div>
-          
-          <div class="flex-1">
-            <CodeMirror bind:this={editor} {theme} readonly={true} class="h-full" />
-          </div>
-        </div>
-
-      {:else if activeTab === 'analysis'}
-        <SeriesOverlay window={signalWindow} sid={signalWindow ? exsMap?.[signalWindow.symbol]?.id : undefined} />
-        <SignalTable taskID={id} focus={focusSignal} canFocus={canFocusSignal}
-          onAvailability={value => signalAvailable = value} />
-        <div class="my-3">
-          {#if signalAvailable}
-            <ReportDownload filename={`backtest-${id}-fills`} label={m.research_export_recorded_fills()}
-              load={loadRecordedFillsExport} />
-            <p class="mt-1 text-xs opacity-75">{m.research_export_recorded_scope()}</p>
+    {:else if activeTab === 'logs'}
+      <Panel title={m.bt_logs()} flush>
+        {#snippet actions()}
+          {#if loadingLogs}<span class="loading loading-spinner loading-xs" role="status" aria-label={m.loading()}></span>{/if}
+          {#if logStart !== 0 && !logError}
+            <button class="btn btn-sm" type="button" disabled={loadingLogs}
+              onclick={() => loadLogs()}>{m.load_more()}</button>
           {/if}
-        </div>
-        <!-- 订单列表区域 -->
-        <div class="min-h-[20vh]">
-          <div class="p-2 flex flex-wrap justify-between">
-            {#each orders as order}
-              {@render orderCard(
-                order,
-                clickOrder === order.id,
-                () => onOrderAnalysis(order),
-                () => onOrderDetail(order),
-                $displayTimezone
-              )}
-            {/each}
-            <!-- 添加占位元素 -->
-            {#each Array(10) as _}
-              <div class="w-[15em] mr-2 h-0 invisible"></div>
-            {/each}
-          </div>
-          <!-- 分页器 -->
-          {@render pagination(total, pageSize, currentPage, handlePageChange, handlePageSizeChange)}
-        </div>
-
-      {:else if activeTab === 'logs'}
-        <div class="flex min-w-0 flex-1 flex-col gap-3">
-          {#if selection}<p class="text-sm opacity-75">{m.research_log_window_basis()}</p>{/if}
-          <div class="flex flex-wrap gap-2">
-            {#if logStart !== 0 && !logError}
-              <button class="btn btn-sm btn-outline" type="button" disabled={loadingLogs}
-                onclick={() => loadLogs()}>{m.load_more()}</button>
-            {/if}
-            {#if isActive(lifecycle) || logError}
-              <button class="btn btn-sm btn-ghost" type="button" disabled={loadingLogs}
-                onclick={() => loadLogs(true)}>{m.refresh()}</button>
-            {/if}
-          </div>
-          {#if loadingLogs}
-            <p role="status">{m.loading()}</p>
+          {#if isActive(lifecycle) || logError}
+            <button class="btn btn-sm btn-ghost" type="button" disabled={loadingLogs}
+              onclick={() => loadLogs(true)}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
+          {/if}
+        {/snippet}
+        <div class="flex min-w-0 flex-col">
+          {#if selection}<p class="bb-subtle border-b border-base-300 px-4 py-2 text-xs">{m.research_log_window_basis()}</p>{/if}
+          {#if loadingLogs && !logs}
+            <div class="flex flex-col gap-2 p-4" role="status" aria-label={m.loading()}>
+              <div class="skeleton h-3 w-3/4"></div><div class="skeleton h-3 w-2/3"></div><div class="skeleton h-3 w-4/5"></div>
+            </div>
           {:else if logError}
-            <p class="text-error" role="alert">{m.research_log_error()}</p>
+            <p class="px-4 py-3 text-[0.8125rem] text-error" role="alert">{m.research_log_error()}</p>
           {:else if logStatus === 'missing'}
-            <p role="status">{m.research_log_missing()}</p>
+            <p class="bb-muted px-4 py-6 text-center text-[0.8125rem]" role="status">{m.research_log_missing()}</p>
           {:else if logStatus === 'empty'}
-            <p role="status">{m.research_log_empty()}</p>
-          {:else if selection && !logs}
-            <p role="status">{logStart > 0 ? m.research_log_scan_more() :
+            <p class="bb-muted px-4 py-6 text-center text-[0.8125rem]" role="status">{m.research_log_empty()}</p>
+          {:else if selection && !logs && !loadingLogs}
+            <p class="bb-muted px-4 py-6 text-center text-[0.8125rem]" role="status">{logStart > 0 ? m.research_log_scan_more() :
               datedLogs ? m.research_log_no_match() : m.research_log_no_time()}</p>
           {/if}
           {#if logs}
-            <pre class="max-h-[65vh] overflow-auto whitespace-pre-wrap break-all rounded-box bg-base-200 p-4 font-mono text-sm">{formatLogTimes(logs, $displayTimezone)}</pre>
+            <pre class="max-h-[70vh] overflow-auto whitespace-pre-wrap break-all bg-base-200 p-4 font-mono text-xs leading-relaxed">{formatLogTimes(logs, $displayTimezone)}</pre>
           {/if}
         </div>
+      </Panel>
+      {#if !navItems.some(item => item.id === 'overview' || item.id === 'config')}
+        {@render runInfoPanel()}
       {/if}
-    </div>
-  </div>
+    {/if}
 
-  <!-- 订单详情弹窗 -->
-  <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}
-    lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''}
-    recordedSignalsOnly={signalAvailable === true} {loadLifecycle} />
+    <!-- 订单详情弹窗 -->
+    <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}
+      lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''}
+      recordedSignalsOnly={signalAvailable === true} {loadLifecycle} />
   {/if}
 </div>
 {/if}
 
-{#snippet statCard(title: string, claName: string, value: string | number, desc: string)}
-  <div class="stat">
-    <div class="stat-title">{title}</div>
-    <div class="stat-value {claName}">{value}</div>
-    <div class="stat-desc">{desc}</div>
-  </div>
-{/snippet}
+<style>
+  /* 8 项 KPI：按断点取能整除的列数，每行排满 */
+  .bb-kpis.kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (min-width: 768px) { .bb-kpis.kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 1536px) { .bb-kpis.kpi-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
 
-{#snippet infoCard(title: string, content: string)}
-  <div class="card bg-base-200">
-    <div class="card-body">
-      <h3 class="card-title text-sm">{title}</h3>
-      <p class="break-all">{content}</p>
-    </div>
-  </div>
-{/snippet}
+  .info-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.625rem 1.5rem;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .info-grid > div { min-width: 0; }
+  .info-grid > .wide { grid-column: span 2; }
+  .info-grid dt { font-size: 0.75rem; color: var(--bb-subtle); }
+  .info-grid dd { overflow-wrap: anywhere; }
+  @media (max-width: 420px) { .info-grid > .wide { grid-column: auto; } }
 
-{#snippet groupTable(groups: GroupData[], columns: TableColumn[])}
-  <div class="overflow-x-auto">
-    <table class="table">
-      <thead>
-        <tr>
-          {#each columns as col}
-            <th>{col.title}</th>
-          {/each}
-        </tr>
-      </thead>
-      <tbody>
-        {#each groups as group}
-          <tr>
-            {#each columns as col}
-              <td>{col.format ? col.format(group[col.field], group) : group[col.field]}</td>
-            {/each}
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-{/snippet}
+  .sort-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sort-btn:hover, .sort-btn.is-sorted { color: var(--color-base-content); }
+  th.num .sort-btn { flex-direction: row-reverse; }
+  .is-selected > td { background: var(--bb-selected); }
+  .is-loading { opacity: 0.6; transition: opacity 150ms var(--bb-ease); }
+</style>

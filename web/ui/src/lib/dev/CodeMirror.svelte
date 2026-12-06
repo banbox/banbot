@@ -30,7 +30,9 @@
   import {yaml} from '@codemirror/lang-yaml';
   import {type KeyBinding} from '@codemirror/view';
   import _ from 'lodash';
+  import * as m from '$lib/paraglide/messages.js';
   import {createBanBotCompletionSource} from "$lib/dev/ban_hints";
+  import {oneDark} from '@codemirror/theme-one-dark';
 
   let element: HTMLDivElement | undefined = $state(undefined);
   let editor = $state<EditorView | null>(null);
@@ -39,6 +41,48 @@
   let lang: LanguageSupport | undefined = $state(go());
   let useTab = $state(true);
   let langCode = $state('');
+
+  // 跟随界面主题：深色用 one-dark 语法配色，浅色用默认高亮；底色与边线取自主题变量
+  let dark = $state(browser && document.documentElement.getAttribute('data-theme') === 'dark');
+
+  function surfaceTheme(isDark: boolean): Extension {
+    return EditorView.theme({
+      '&': {backgroundColor: 'var(--color-base-100)', color: 'var(--color-base-content)'},
+      '&.cm-focused': {outline: 'none'},
+      '.cm-content': {caretColor: 'var(--color-primary)'},
+      '.cm-cursor, .cm-dropCursor': {borderLeftColor: 'var(--color-primary)'},
+      '.cm-gutters': {
+        backgroundColor: 'var(--color-base-100)',
+        color: 'var(--bb-subtle)',
+        border: 'none',
+        borderRight: '1px solid var(--color-base-300)'
+      },
+      '.cm-activeLine': {backgroundColor: 'color-mix(in oklab, var(--bb-hover) 60%, transparent)'},
+      '.cm-activeLineGutter': {backgroundColor: 'var(--bb-hover)', color: 'var(--color-base-content)'},
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+        backgroundColor: 'color-mix(in oklab, var(--color-primary) 28%, transparent)'
+      },
+      '.cm-selectionMatch': {backgroundColor: 'color-mix(in oklab, var(--color-primary) 16%, transparent)'},
+      '.cm-panels': {backgroundColor: 'var(--color-base-200)', color: 'var(--color-base-content)'},
+      '.cm-panels.cm-panels-top': {borderBottom: '1px solid var(--color-base-300)'},
+      '.cm-panels.cm-panels-bottom': {borderTop: '1px solid var(--color-base-300)'},
+      '.cm-tooltip': {
+        backgroundColor: isDark ? 'var(--color-base-200)' : 'var(--color-base-100)',
+        color: 'var(--color-base-content)',
+        border: '1px solid var(--color-base-300)',
+        borderRadius: 'var(--radius-field)'
+      },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+        backgroundColor: 'var(--bb-selected)',
+        color: 'var(--color-base-content)'
+      },
+      '.cm-foldPlaceholder': {
+        backgroundColor: 'var(--color-base-200)',
+        border: '1px solid var(--color-base-300)',
+        color: 'var(--bb-muted)'
+      }
+    }, {dark: isDark});
+  }
 
   let update_from_prop = false;
   let first_config = true;
@@ -141,8 +185,9 @@
     closeOnBlur: true,
   });
 
-  // 监听 fontSize 的变化
+  // 监听 fontSize 与明暗主题的变化
   $effect(() => {
+    void dark;
     if (!editor || !fontSize) return;
     editor.dispatch({
       effects: StateEffect.reconfigure.of(calcExtensions())
@@ -182,8 +227,11 @@
     if (lineWrapping) exts.push(EditorView.lineWrapping);
 
     // 主题和样式
+    // 调用方传入的 one-dark 视为「自动」：由 dark 状态决定是否启用
     if (styles) exts.push(EditorView.theme(styles));
-    if (theme) exts.push(theme);
+    exts.push(surfaceTheme(dark));
+    if (dark) exts.push(oneDark);
+    if (theme && theme !== oneDark) exts.push(theme);
 
     // 额外的扩展
     if (extensions) exts.push(...extensions);
@@ -234,6 +282,10 @@
       }
     });
     ready?.(editor);
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => { dark = root.getAttribute('data-theme') === 'dark'; });
+    observer.observe(root, {attributes: true, attributeFilter: ['data-theme']});
+    return () => observer.disconnect();
   });
 
   onDestroy(() => {
@@ -322,7 +374,7 @@
     <div class="scm-waiting {classes}">
         <div class="scm-waiting__loading scm-loading">
             <div class="scm-loading__spinner"></div>
-            <p class="scm-loading__text">Loading editor...</p>
+            <p class="scm-loading__text">{m.loading()}</p>
         </div>
 
         <pre class="scm-pre cm-editor">{value}</pre>
@@ -354,7 +406,7 @@
         left: 0;
         bottom: 0;
         right: 0;
-        background-color: rgba(255, 255, 255, 0.5);
+        background-color: color-mix(in oklab, var(--color-base-100) 50%, transparent);
     }
 
     .scm-loading {
@@ -367,19 +419,19 @@
         width: 1rem;
         height: 1rem;
         border-radius: 100%;
-        border: solid 2px #000;
+        border: solid 2px var(--color-base-content);
         border-top-color: transparent;
         margin-right: 0.75rem;
         animation: spin 1s linear infinite;
     }
 
     .scm-loading__text {
-        font-family: sans-serif;
+        font-size: 0.8125rem;
+        color: var(--bb-muted);
     }
 
     .scm-pre {
         font-size: 0.85rem;
-        font-family: monospace;
         tab-size: 2;
         -moz-tab-size: 2;
         resize: none;

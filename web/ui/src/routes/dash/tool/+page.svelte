@@ -3,8 +3,8 @@
   import * as m from '$lib/paraglide/messages';
   import { getAccApi, postAccApi } from '$lib/netio';
   import { parseInputTime } from '$lib/dateutil';
-  import { alerts } from '$lib/stores/alerts';
   import PrivateExchangeData from '$lib/dash/PrivateExchangeData.svelte';
+  import { PageHeader, Panel } from '$lib/ui';
 
   let currentTool = $state('download_history');
   let searchData = $state({
@@ -14,6 +14,8 @@
     downloadId: ''
   });
   let response = $state('');
+  let busy = $state(false);
+  let fieldError = $state<'time' | 'id'>();
 
   const menuItems = [
     {
@@ -31,33 +33,52 @@
   ];
 
   async function downloadHistory() {
+    if (busy) return;
     const start = parseInputTime(searchData.startTime);
     const end = parseInputTime(searchData.endTime);
     if (!start || !end || start >= end) {
-      alerts.error(m.invalid_input_time());
+      fieldError = 'time';
       return;
     }
+    fieldError = undefined;
     const data = {
       source: searchData.source,
       startTime: String(start),
       endTime: String(end)
     };
-    const rsp = await postAccApi('/start_down_trade', data);
-    response = JSON.stringify(rsp, null, 2);
+    busy = true;
+    try {
+      const rsp = await postAccApi('/start_down_trade', data);
+      response = JSON.stringify(rsp, null, 2);
+    } finally {
+      busy = false;
+    }
   }
 
   async function getDownloadResult() {
+    if (busy) return;
+    if (!searchData.downloadId.trim()) {
+      fieldError = 'id';
+      return;
+    }
+    fieldError = undefined;
     const data = {
       source: searchData.source,
       id: searchData.downloadId
     };
-    const rsp = await getAccApi('/get_down_trade', data);
-    response = JSON.stringify(rsp, null, 2);
+    busy = true;
+    try {
+      const rsp = await getAccApi('/get_down_trade', data);
+      response = JSON.stringify(rsp, null, 2);
+    } finally {
+      busy = false;
+    }
   }
 
   function switchTool(tool: string) {
     currentTool = tool;
     response = '';
+    fieldError = undefined;
     searchData = {
       source: 'order',
       startTime: '',
@@ -68,94 +89,89 @@
 </script>
 
 <PrivateExchangeData>
-<div class="flex gap-4 p-4 min-h-screen">
-  <!-- Left Menu -->
-  <div class="w-[260px]">
-    <ul class="menu bg-base-200 rounded-box w-full">
+<div class="bb-page bb-page-narrow">
+  <PageHeader title={m.tools()}>
+    <div class="tabs tabs-border" role="tablist" aria-label={menuItems[0].title}>
       {#each menuItems as menuItem}
-        <li>
-          <details open>
-            <summary>{menuItem.title}</summary>
-            <ul>
-              {#each menuItem.children as child}
-                <li>
-                  <a 
-                    class={currentTool === child.id ? 'menu-active' : ''}
-                    onclick={() => switchTool(child.id)}
-                  >
-                    {child.text}
-                  </a>
-                </li>
-              {/each}
-            </ul>
-          </details>
-        </li>
+        {#each menuItem.children as child}
+          <button type="button" role="tab" class="tab" class:tab-active={currentTool === child.id}
+            aria-selected={currentTool === child.id} onclick={() => switchTool(child.id)}>{child.text}</button>
+        {/each}
       {/each}
-    </ul>
-  </div>
-
-  <!-- Right Content -->
-  <div class="flex-1">
-    <div class="card bg-base-100">
-      <div class="card-body">
-        {#if currentTool === 'download_history'}
-          <h2 class="card-title text-lg mb-4">{m.download_history()}</h2>
-          <div class="flex gap-4 items-center mb-6">
-            <select class="select select-sm focus:outline-none w-36" bind:value={searchData.source}>
-              {#each sourceTypes as type}
-                <option value={type.value}>{type.label}</option>
-              {/each}
-            </select>
-            <input 
-              type="text"
-              class="input input-sm focus:outline-none text-sm font-mono w-56"
-              bind:value={searchData.startTime}
-              placeholder={m.start_time() + ` (${$displayTimezone})`}
-            />
-            <input 
-              type="text"
-              class="input input-sm focus:outline-none text-sm font-mono w-56"
-              bind:value={searchData.endTime}
-              placeholder={m.end_time() + ` (${$displayTimezone})`}
-            />
-            <button 
-              class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none" 
-              onclick={downloadHistory}
-            >
-              {m.download()}
-            </button>
-          </div>
-        {:else if currentTool === 'download_result'}
-          <h2 class="card-title text-lg mb-4">{m.get_download_result()}</h2>
-          <div class="flex gap-4 items-center mb-6">
-            <select class="select select-sm focus:outline-none w-36" bind:value={searchData.source}>
-              {#each sourceTypes as type}
-                <option value={type.value}>{type.label}</option>
-              {/each}
-            </select>
-            <input 
-              type="text" 
-              class="input input-sm focus:outline-none text-sm font-mono"
-              bind:value={searchData.downloadId}
-              placeholder={m.download_id()}
-            />
-            <button 
-              class="btn btn-sm bg-primary/90 hover:bg-primary text-primary-content border-none" 
-              onclick={getDownloadResult}
-            >
-              {m.query()}
-            </button>
-          </div>
-        {/if}
-
-        {#if response}
-          <div class="divider">{m.response()}</div>
-          <pre class="bg-base-200 p-4 rounded-lg overflow-x-auto">
-            {response}
-          </pre>
-        {/if}
-      </div>
     </div>
-  </div>
+  </PageHeader>
+
+  {#if currentTool === 'download_history'}
+    <Panel title={m.download_history()}>
+      <form class="flex flex-col gap-4" onsubmit={(event) => { event.preventDefault(); downloadHistory(); }}>
+        <p class="max-w-prose text-[0.8125rem] bb-muted">{m.dash_tool_download_desc()}</p>
+        <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.dash_tool_source()}</span>
+            <select class="select select-sm w-full" bind:value={searchData.source}>
+              {#each sourceTypes as type}
+                <option value={type.value}>{type.label}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.start_time()} ({$displayTimezone})</span>
+            <input type="text" class="input input-sm w-full" bind:value={searchData.startTime} placeholder="20231012"
+              aria-invalid={fieldError === 'time' ? 'true' : undefined} />
+          </label>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.end_time()} ({$displayTimezone})</span>
+            <input type="text" class="input input-sm w-full" bind:value={searchData.endTime} placeholder="20231112"
+              aria-invalid={fieldError === 'time' ? 'true' : undefined} />
+          </label>
+          {#if fieldError === 'time'}
+            <p class="text-xs text-error sm:col-span-2 lg:col-span-3" role="alert">{m.invalid_input_time()}</p>
+          {/if}
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="btn btn-sm btn-primary" disabled={busy}>
+            {#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+            {m.download()}
+          </button>
+        </div>
+      </form>
+    </Panel>
+  {:else if currentTool === 'download_result'}
+    <Panel title={m.get_download_result()}>
+      <form class="flex flex-col gap-4" onsubmit={(event) => { event.preventDefault(); getDownloadResult(); }}>
+        <p class="max-w-prose text-[0.8125rem] bb-muted">{m.dash_tool_result_desc()}</p>
+        <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.dash_tool_source()}</span>
+            <select class="select select-sm w-full" bind:value={searchData.source}>
+              {#each sourceTypes as type}
+                <option value={type.value}>{type.label}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-sm lg:col-span-2">
+            <span class="bb-muted">{m.download_id()}</span>
+            <input type="text" class="input input-sm w-full font-mono" bind:value={searchData.downloadId}
+              aria-invalid={fieldError === 'id' ? 'true' : undefined} />
+            {#if fieldError === 'id'}
+              <span class="text-xs text-error" role="alert">{m.dash_tool_id_required()}</span>
+            {/if}
+          </label>
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="btn btn-sm btn-primary" disabled={busy}>
+            {#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+            {m.query()}
+          </button>
+        </div>
+      </form>
+    </Panel>
+  {/if}
+
+  {#if response}
+    <Panel title={m.response()} flush>
+      <pre class="max-h-[60vh] overflow-auto p-4 font-mono text-xs whitespace-pre-wrap wrap-anywhere" aria-live="polite">{response}</pre>
+    </Panel>
+  {/if}
 </div>
 </PrivateExchangeData>

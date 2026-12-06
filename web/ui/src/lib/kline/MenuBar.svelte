@@ -2,13 +2,16 @@
   import { getContext } from 'svelte';
   import type { Chart, Nullable } from 'klinecharts';
   import KlineIcon from './Icon.svelte';
+  import Icon from '$lib/Icon.svelte';
+  import { setThemeMode } from '$lib/stores/theme';
   import { browser } from '$app/env';
   import type {Writable} from 'svelte/store';
   import {ChartSave, ChartCtx} from './chart';
-  import {GetNumberDotOffset, makePeriod} from './coms';
+  import {chartPalette, GetNumberDotOffset, makePeriod} from './coms';
   import {secsToTF} from '../dateutil';
   import { derived } from 'svelte/store';
   import * as m from '$lib/paraglide/messages.js';
+  import { localizeHref } from '$lib/paraglide/runtime';
   import Papa from 'papaparse';
   import ModalSymbol from './ModalSymbol.svelte';
   import ModalPeriod from './ModalPeriod.svelte';
@@ -18,7 +21,7 @@
   import ModalScreenShot from './ModalScreenShot.svelte';
   import ModalTimezone from './ModalTimezone.svelte';
   // Props
-  let {customLoad = false, loadBump = 0} = $props();
+  let {customLoad = false, loadBump = 0, homeLink = false} = $props();
 
   // Context
   const chart = getContext('chart') as Writable<Nullable<Chart>>;
@@ -70,8 +73,19 @@
     }
   })
 
+  // 图表跟随界面主题，这里切换的是整个界面的明暗
   function toggleTheme() {
-    $save.theme = $save.theme === 'dark' ? 'light' : 'dark';
+    setThemeMode(chartPalette().theme === 'dark' ? 'light' : 'dark');
+  }
+
+  // 工具条上直接可点的常用周期，其余在周期弹窗里
+  const quickPeriods = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
+  const inQuick = $derived(quickPeriods.includes($save.period.timeframe));
+
+  function pickPeriod(timeframe: string) {
+    if (timeframe === $save.period.timeframe) return;
+    $ctx.clickSymbolPeriod += 1;
+    $save.period = makePeriod(timeframe);
   }
 
   function clickLoadData() {
@@ -115,14 +129,15 @@
   }
   
   function clickScreenShot(){
-    let bgColor = $save.theme === 'dark' ? '#151517' : '#ffffff'
+    const bgColor = chartPalette().bg
     screenShotUrl = $chart?.getConvertPictureUrl(true, 'jpeg', bgColor) ?? ''
     showScreenShotModal = true
   }
   
   function enterFullscreen() {
     if(!browser)return;
-    let elem = (periodBarRef.parentElement?.parentElement as any);
+    let elem = (periodBarRef.closest('.kline-main') ?? periodBarRef.parentElement) as any;
+    if (!elem) return;
     if (elem.requestFullscreen) {
       elem.requestFullscreen();
     } else if (elem.mozRequestFullScreen) { /* Firefox */
@@ -148,7 +163,11 @@
     } else {
       enterFullscreen()
     }
-    fullScreen = !fullScreen
+  }
+
+  // 用 Esc 退出全屏时浏览器不会经过上面的按钮，这里统一同步状态
+  function syncFullscreen() {
+    fullScreen = isFullscreen()
     setTimeout(() => {
       $chart?.resize()
     }, 100)
@@ -166,22 +185,19 @@
       loadBtnAnimating = true;
       setTimeout(() => {
         loadBtnAnimating = false;
-      }, 200);
+      }, 700);
     }
   });
 
 </script>
 
-{#snippet MenuButton(onClick: () => void, icon: string = "", text: string = "", size: number = 16)}
-  <div class="flex items-center justify-center h-full px-3 border-r border-base-300 cursor-pointer hover:text-primary hover:fill-primary" 
+<svelte:document onfullscreenchange={syncFullscreen} />
+
+{#snippet IconButton(onClick: () => void, icon: string, label: string, pressed: boolean | undefined = undefined)}
+  <button type="button" class="btn btn-ghost btn-sm btn-square" title={label} aria-label={label} aria-pressed={pressed}
     onclick={onClick}>
-    {#if icon}
-      <KlineIcon name={icon} size={size}/>
-    {/if}
-    {#if text}
-      <span class="ml-1">{text}</span>
-    {/if}
-  </div>
+    <KlineIcon name={icon} size={18}/>
+  </button>
 {/snippet}
 
 <ModalSymbol bind:show={showSymbolModal} />
@@ -192,64 +208,128 @@
 <ModalScreenShot bind:show={showScreenShotModal} bind:url={screenShotUrl} />
 <ModalTimezone bind:show={showTimezoneModal} />
 
-<div bind:this={periodBarRef} class="flex flex-row items-center w-full h-12 overflow-x-auto [&>*]:shrink-0 border-b border-base-300">
-  <div class="flex items-center justify-center w-12 border-r border-base-300">
-    <svg class:rotate={!$save.showDrawBar} class="w-7 h-7 cursor-pointer fill-current transition-all duration-200" 
-      onclick={toggleLeftBar} viewBox="0 0 1024 1024">
-      <path d="M192.037 287.953h640.124c17.673 0 32-14.327 32-32s-14.327-32-32-32H192.037c-17.673 0-32 14.327-32 32s14.327 32 32 32zM832.161 479.169H438.553c-17.673 0-32 14.327-32 32s14.327 32 32 32h393.608c17.673 0 32-14.327 32-32s-14.327-32-32-32zM832.161 735.802H192.037c-17.673 0-32 14.327-32 32s14.327 32 32 32h640.124c17.673 0 32-14.327 32-32s-14.327-32-32-32zM319.028 351.594l-160 160 160 160z"/>
-    </svg>
-  </div>
+<div bind:this={periodBarRef} class="kl-bar-wrap">
+<div class="kl-bar" role="toolbar" aria-label={m.kline()}>
+  {#if homeLink}
+    <a href={localizeHref('/')} class="btn btn-ghost btn-sm btn-square" aria-label={m.home()} title={m.home()}>
+      <img src="/favicon.png" alt="" class="size-5 rounded-sm" />
+    </a>
+  {/if}
+  <button type="button" class="btn btn-ghost btn-sm btn-square" class:is-on={$save.showDrawBar}
+    title={m.kline_toggle_drawbar()} aria-label={m.kline_toggle_drawbar()} aria-pressed={$save.showDrawBar}
+    onclick={toggleLeftBar}>
+    <Icon name="panel-left" class="size-[1.125rem]" />
+  </button>
+
+  <span class="kl-sep"></span>
 
   {#if customLoad}
-  <span class="p-0 m-0">
     <input type="file" bind:this={fileRef} class="hidden" accept="text/csv" onchange={loadDataFile}/>
-    <button class="btn btn-primary w-[70px]" onclick={() => fileRef?.click()}>{m.open()}</button>
-  </span>
+    <button type="button" class="btn btn-ghost btn-sm" onclick={() => fileRef?.click()}>{m.open()}</button>
   {/if}
 
-  <div class="flex items-center h-full px-3 text-lg font-bold border-r border-base-300 cursor-pointer" 
-    onclick={() => showSymbolModal = true}>
-    <span>{showName}</span>
-  </div>
+  <button type="button" class="btn btn-ghost btn-sm max-w-56 gap-1.5 font-semibold" title={m.symbol_search()}
+    aria-haspopup="dialog" onclick={() => showSymbolModal = true}>
+    <Icon name="search" class="size-4 shrink-0 bb-subtle" />
+    <span class="truncate">{showName}</span>
+  </button>
 
-  <span class="flex items-center h-full px-3 hover:bg-base-200 border-r border-base-300 cursor-pointer" 
+  <span class="kl-sep"></span>
+
+  <div class="kl-quick">
+    {#each quickPeriods as timeframe}
+      <button type="button" class="btn btn-ghost btn-sm px-2" class:is-on={timeframe === $save.period.timeframe}
+        aria-pressed={timeframe === $save.period.timeframe} onclick={() => pickPeriod(timeframe)}>{timeframe}</button>
+    {/each}
+  </div>
+  <button type="button" class="btn btn-ghost btn-sm gap-0.5 px-1.5" class:is-on={!inQuick} class:kl-period-compact={inQuick}
+    title={m.kline_more_periods()} aria-label={m.kline_more_periods()} aria-haspopup="dialog"
     onclick={() => showPeriodModal = true}>
-    {$save.period.timeframe}
-  </span>
+    <span class="kl-period-current">{$save.period.timeframe}</span>
+    <Icon name="chevron-down" class="size-3.5" />
+  </button>
 
   {#if customLoad}
-    <div class="w-[150px] p-0">
-      <input bind:value={$save.dateStart} placeholder="%Y%m%d" class="input w-full"/>
-    </div>
-    <span class="w-[150px] ml-0 p-0">
-      <input bind:value={$save.dateEnd} placeholder="%Y%m%d" class="input w-full"/>
-    </span>
-    <span class="p-0 m-0">
-      <button class="btn btn-primary w-[70px] {loadBtnAnimating ? 'bump-animation' : ''}" 
+    <span class="kl-sep"></span>
+    <div class="flex items-center gap-0.5">
+      <input bind:value={$save.dateStart} placeholder="YYYYMMDD" aria-label={m.kline_date_start()} title={m.kline_date_start()}
+        class="input input-sm w-26 tabular-nums" inputmode="numeric" autocomplete="off"/>
+      <input bind:value={$save.dateEnd} placeholder="YYYYMMDD" aria-label={m.kline_date_end()} title={m.kline_date_end()}
+        class="input input-sm w-26 tabular-nums" inputmode="numeric" autocomplete="off"/>
+      <button type="button" class="btn btn-primary btn-sm {loadBtnAnimating ? 'kl-nudge' : ''}"
         bind:this={loadBtnRef}
         onclick={clickLoadData}>{m.load()}</button>
-    </span>
+    </div>
   {/if}
-  {@render MenuButton(() => showIndSearchModal = true, "indicator", m.indicator())}
-  {@render MenuButton(() => showTimezoneModal = true, "timezone", m.timezone())}
-  {@render MenuButton(() => showSettingModal = true, "setting", m.setting())}
-  {@render MenuButton(clickScreenShot, "screenShot", "", 20)}
-  {@render MenuButton(toggleFullscreen, fullScreen ? "exitFullScreen" : "fullScreen", "", 18)}
-  {@render MenuButton(toggleTheme, "theme", "", 22)}
+
+  <span class="kl-sep"></span>
+
+  <button type="button" class="btn btn-ghost btn-sm gap-1.5 px-2" aria-haspopup="dialog" title={m.indicator()}
+    onclick={() => showIndSearchModal = true}>
+    <KlineIcon name="indicator" size={18}/>
+    <span class="hidden sm:inline">{m.indicator()}</span>
+  </button>
+  {@render IconButton(() => showTimezoneModal = true, 'timezone', m.timezone())}
+  {@render IconButton(() => showSettingModal = true, 'setting', m.setting())}
+
+  <span class="ml-auto"></span>
+
+  {@render IconButton(clickScreenShot, 'screenShot', m.screenshot())}
+  {@render IconButton(toggleFullscreen, fullScreen ? 'exitFullScreen' : 'fullScreen',
+    fullScreen ? m.kline_exit_fullscreen() : m.kline_fullscreen(), fullScreen)}
+  {@render IconButton(toggleTheme, 'theme', m.theme())}
+</div>
 </div>
 
 <style>
-.rotate {
-  @apply rotate-180 transform-gpu;
-}
+  /* 按工具条自身宽度响应（图表可能嵌在带侧栏的页面里），不看视口 */
+  .kl-bar-wrap {
+    flex: none;
+    width: 100%;
+    container-type: inline-size;
+  }
+  .kl-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.125rem;
+    min-height: 2.5rem;
+    padding: 0.25rem;
+    border-bottom: 1px solid var(--color-base-300);
+    background: var(--color-base-100);
+    font-size: 0.8125rem;
+  }
+  .kl-bar > :global(*) { flex-shrink: 0; }
+  .kl-sep {
+    width: 1px;
+    height: 1.25rem;
+    margin-inline: 0.25rem;
+    background: var(--color-base-300);
+  }
+  .kl-bar .btn { font-size: 0.8125rem; }
+  /* 当前周期、已展开的画线栏 */
+  .kl-bar .btn.is-on,
+  .kl-bar .btn.is-on:hover {
+    background: var(--bb-selected);
+    color: var(--bb-link);
+  }
+  /* 常用周期只在工具条足够宽时直接列出；较窄时由周期按钮显示当前周期 */
+  .kl-quick { display: none; align-items: center; gap: 0.125rem; }
+  .kl-bar .btn.kl-period-compact {
+    background: var(--bb-selected);
+    color: var(--bb-link);
+  }
+  @container (min-width: 78rem) {
+    .kl-quick { display: flex; }
+    .kl-bar .btn.kl-period-compact { background: transparent; color: inherit; }
+    .kl-bar .btn.kl-period-compact:hover { background: var(--bb-hover); }
+    .kl-period-compact .kl-period-current { display: none; }
+  }
 
-.bump-animation {
-  animation: bump 0.2s ease-in-out;
-}
-
-@keyframes bump {
-  0% { transform: scale(1); }
-  50% { transform: scale(1.1); }
-  100% { transform: scale(1); }
-}
+  /* 切换品种或周期后提示需要重新加载：只变化光环颜色 */
+  .kl-nudge { animation: kl-nudge 700ms var(--bb-ease) 1; }
+  @keyframes kl-nudge {
+    from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-primary) 55%, transparent); }
+    to { box-shadow: 0 0 0 0.5rem transparent; }
+  }
 </style>

@@ -20,12 +20,15 @@
   import { fmtDateStr } from '$lib/dateutil';
   import FactorParameters from '$lib/backtest/FactorParameters.svelte';
   import { currentFactorDraft, type FactorDefinition, type FactorEdit, type FactorPolicy } from '$lib/backtest/factorParams';
+  import Icon from '$lib/Icon.svelte';
+  import { PageHeader, Panel } from '$lib/ui';
 
   let separateStrat = $state(false);
   let theme: Extension | null = $state(oneDark);
   let editor: CodeMirror | null = $state(null);
   let configDrawer = $state(false);
   let configReady = $state(false);
+  let configFailed = $state(false);
   let showDuplicate = $state(false);
   let showCompile = $state(false);
   let disableMainBtn = $state(false);
@@ -101,6 +104,7 @@
     else alerts.error(stratRsp.msg || 'load strats failed');
     if (catalogRsp.code === 200 && catalogRsp.data?.version === 1) catalog = catalogRsp.data;
     if(rsp.code != 200) {
+      configFailed = true;
       alerts.error(rsp.msg || 'load config failed');
       return;
     }
@@ -310,184 +314,271 @@ click={clickDuplicate} center={true} width={600}>
 
 <div class="drawer drawer-end">
   <input id="config-drawer" type="checkbox" class="drawer-toggle" bind:checked={configDrawer} />
-  <div class="drawer-content">
-    <div class="container mx-auto px-4 py-6">
-      <div class="flex flex-col gap-6 md:flex-row">
-        <!-- 左侧策略列表 -->
-        <div class="order-last w-full shrink-0 bg-base-200 rounded-lg p-3 md:order-none md:w-40 lg:w-[15%]">
-          <h2 class="text-lg font-bold mb-2 text-primary">{m.registered_strats()}</h2>
-          <div class="mb-3">
-            <input type="text" placeholder="Search ..." class="input input-sm" bind:value={searchQuery}/>
-          </div>
-          <div class="space-y-0.5">
-            {#each filteredStrats as strat}
-              <div 
-                class="px-2 py-1 rounded cursor-pointer hover:bg-primary hover:bg-opacity-10 transition-all duration-200 text-sm"
-                onclick={() => copyToClipboard(strat)}
-              >
-                {strat}
-              </div>
-            {/each}
-          </div>
-          {#if catalog}
-            <h3 class="font-semibold mt-6 mb-2">{m.catalog_definitions()}</h3>
-            {#each catalog.definitions as definition (definition)}
-              <button class="btn btn-ghost btn-sm w-full justify-start" onclick={() => copyToClipboard(definition)}>{definition}</button>
-            {/each}
-            <h3 class="font-semibold mt-4 mb-2">{m.catalog_builders()}</h3>
-            {#each catalog.portfolio_builders as builder (builder)}
-              <button class="btn btn-ghost btn-sm w-full justify-start" onclick={() => copyToClipboard(builder)}>{builder}</button>
-            {/each}
+  <div class="drawer-content min-w-0">
+    <div class="bb-page bb-page-mid">
+      <PageHeader title={m.run_backtest()} backHref={localizeHref("/backtest")} backLabel={m.backtest_history()}>
+        {#snippet actions()}
+          <label for="config-drawer" class="btn btn-sm btn-ghost"><Icon name="book" class="size-4" />{m.full_config()}</label>
+        {/snippet}
+      </PageHeader>
+
+      {#if draftNotice || draftSource}
+        <section class="rounded-md border border-base-300 bg-base-200 px-4 py-3 text-[0.8125rem]" aria-label={m.bt_new_draft_source()}>
+          {#if draftNotice}<p class="flex items-start gap-2" role="status"><Icon name="info" class="mt-0.5 size-4 shrink-0 text-info" />{draftNotice}</p>{/if}
+          {#if draftSource}
+            <dl class="bb-dl" class:mt-2={!!draftNotice}>
+              {#if draftSource.task_id}
+                <dt><a class="link link-primary" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${draftSource.task_id}`)}>{m.research_source_task({ id: String(draftSource.task_id) })}</a></dt>
+                <dd class="font-mono text-xs">{draftSource.trial_id}</dd>
+              {/if}
+              <dt>{m.time_range()}</dt>
+              <dd>{draftDate(draftSource.start_ms)} – {draftDate(draftSource.end_ms)}</dd>
+              <dt>{m.bt_data_source()}</dt>
+              <dd>{[researchEvidence(draftSource.data_source), draftSource.pair, draftSource.timeframe].filter(Boolean).join(' · ') || '-'}</dd>
+            </dl>
           {/if}
-        </div>
+        </section>
+      {/if}
 
-        <!-- 右侧主内容区 -->
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
-            <h2 class="text-2xl font-bold">{m.run_backtest()}</h2>
-            <a class="btn btn-outline" href={localizeHref("/backtest")}>{m.backtest_history()}</a>
-          </div>
-
-          <div class="mb-12">
-            <div class="flex justify-between items-center mb-2">
-              <div>
-                <div class="tabs tabs-box tabs-sm">
-                  {#each Object.keys(tabs) as tab}
-                    <input type="radio" class="tab" aria-label={tab} checked={activeTab === tab}
-                           onclick={() => pickTab(tab)}/>
-                  {/each}
-                </div>
-                <p class="mt-2 text-sm opacity-70">
-                  {sourceID ? m.bt_source_config({ id: sourceID }) : activeTab === 'config.local.yml'
-                          ? m.local_config_desc()
-                          : m.global_config_desc()}
-                </p>
+      <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <div class="flex min-w-0 flex-col gap-4">
+          <Panel title={m.bt_new_config()} flush>
+            {#snippet actions()}
+              <div class="tabs tabs-border tabs-sm" role="tablist">
+                {#each Object.keys(tabs) as tab}
+                  <input type="radio" name="bt-config-file" class="tab" aria-label={tab} checked={activeTab === tab}
+                         onclick={() => pickTab(tab)}/>
+                {/each}
               </div>
-              <label for="config-drawer" class="link link-primary cursor-pointer">{m.full_config()}</label>
+            {/snippet}
+            <div class="relative h-[26rem] min-h-64 resize-y overflow-hidden">
+              <CodeMirror bind:this={editor} change={onTextChange} {theme} editable={configReady} debounce_msecs={0} class="h-full"/>
+              {#if configFailed}
+                <p class="absolute inset-x-0 top-0 flex items-start gap-2 bg-base-100 px-4 py-3 text-[0.8125rem] text-error" role="alert">
+                  <Icon name="alert" class="mt-0.5 size-4 shrink-0" />{m.bt_new_config_failed()}
+                </p>
+              {:else if !configReady}
+                <p class="bb-muted absolute inset-x-0 top-0 flex items-center gap-2 bg-base-100 px-4 py-3 text-[0.8125rem]" role="status">
+                  <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+                </p>
+              {/if}
             </div>
-            <CodeMirror bind:this={editor} change={onTextChange} {theme} editable={configReady} debounce_msecs={0} class="flex-1 h-full"/>
+            <p class="bb-muted border-t border-base-300 px-4 py-2 text-xs">
+              {sourceID ? m.bt_source_config({ id: sourceID }) : activeTab === 'config.local.yml'
+                      ? m.local_config_desc()
+                      : m.global_config_desc()}
+            </p>
             {#if changes || (sourceConfig && separateStrat !== sourceSeparate)}
-              <details class="mt-3" open>
+              <details class="border-t border-base-300 px-4 py-2 text-[0.8125rem]" open>
                 <summary class="cursor-pointer font-medium">{m.bt_config_changes()}</summary>
                 {#if sourceConfig && separateStrat !== sourceSeparate}
-                  <p class="mt-2 text-sm">{m.bt_separate_policies()}: {sourceSeparate ? m.yes() : m.no()} → {separateStrat ? m.yes() : m.no()}</p>
+                  <p class="mt-2 flex flex-wrap items-center gap-1.5">{m.bt_separate_policies()}:
+                    <span class="bb-muted">{sourceSeparate ? m.yes() : m.no()}</span>
+                    <Icon name="arrow-right" class="size-3.5" />
+                    <span class="font-medium">{separateStrat ? m.yes() : m.no()}</span>
+                  </p>
                 {/if}
                 {#if changes}
-                  <div class="mt-2 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
-                    {#each changes.before as line}<div class="text-error">− {line}</div>{/each}
+                  <div class="mt-2 max-h-64 overflow-auto rounded bg-base-200 p-2 font-mono text-xs whitespace-pre-wrap break-all">
+                    {#each changes.before as line}<div class="text-error">- {line}</div>{/each}
                     {#each changes.after as line}<div class="text-success">+ {line}</div>{/each}
                   </div>
                 {/if}
               </details>
             {/if}
-            <div class="flex flex-wrap gap-x-6 gap-y-2 my-4">
-              <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" bind:checked={separateStrat}/> {m.bt_separate_policies()}</label>
-              <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" bind:checked={useGrid}/> {m.bt_run_grid()}</label>
+          </Panel>
+
+          <Panel title={m.bt_new_options()}>
+            <div class="flex flex-col gap-3 text-sm">
+              <div class="flex flex-wrap gap-x-8 gap-y-2">
+                <label class="flex cursor-pointer items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" bind:checked={separateStrat}/> {m.bt_separate_policies()}</label>
+                <label class="flex cursor-pointer items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" bind:checked={useGrid}/> {m.bt_run_grid()}</label>
+              </div>
+              {#if useGrid}
+                <label class="flex flex-col gap-1">
+                  <span class="bb-muted">{m.bt_grid_parameters()}</span>
+                  <textarea class="textarea w-full font-mono text-xs" rows="4" bind:value={gridText}
+                    placeholder={'{"lookback": [10, 20], "threshold": [0.2, 0.4]}'}></textarea>
+                  <span class="bb-subtle text-xs">{m.bt_grid_limit()}</span>
+                </label>
+              {/if}
             </div>
-            {#if useGrid}
-              <label class="block">
-                <span class="text-sm">{m.bt_grid_parameters()}</span>
-                <textarea class="textarea w-full font-mono mt-1" rows="4" bind:value={gridText}
-                  placeholder={'{"lookback": [10, 20], "threshold": [0.2, 0.4]}'}></textarea>
-              </label>
-              <p class="text-sm opacity-70 mt-1">{m.bt_grid_limit()}</p>
-            {/if}
-            {#if configReady && Array.isArray(catalog?.factor_strategies)}
-              <details class="mt-4 overflow-hidden rounded-lg border border-base-300" bind:open={factorsOpen}>
-                <summary class="cursor-pointer bg-base-200 px-4 py-3 text-sm font-semibold">{m.factor_params_title()}</summary>
+          </Panel>
+
+          {#if configReady && Array.isArray(catalog?.factor_strategies)}
+            <details class="bb-panel overflow-hidden" bind:open={factorsOpen}>
+              <summary class="flex min-h-11 cursor-pointer items-center gap-2 px-4 text-sm font-semibold">
+                <Icon name={factorsOpen ? 'chevron-down' : 'chevron-right'} class="size-3.5" />{m.factor_params_title()}
+              </summary>
+              <div class="border-t border-base-300">
                 <FactorParameters definitions={catalog.factor_strategies} policies={currentFactors?.policies ?? null}
                   loading={!currentFactors} saving={savingFactors}
                   error={currentFactors?.error || (factorEditStale ? m.factor_params_stale() : '')} edit={editFactorParams} />
-              </details>
-            {/if}
-            <p class="text-sm opacity-70 mt-3">{m.catalog_factor_hint()}</p>
-            {#if draftNotice}<p class="mt-2 text-sm" role="status">{draftNotice}</p>{/if}
-            {#if draftSource}
-              <dl class="mt-2 space-y-1 text-sm">
-                {#if draftSource.task_id}
-                  <div><dt class="inline"><a class="link" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${draftSource.task_id}`)}>{m.research_source_task({ id: String(draftSource.task_id) })}</a></dt>
-                    <dd class="inline font-mono text-xs">{draftSource.trial_id}</dd></div>
-                {/if}
-                <div><dt class="inline">{m.time_range()}</dt>
-                  <dd class="inline">{draftDate(draftSource.start_ms)} → {draftDate(draftSource.end_ms)}</dd>
-                </div>
-                <div><dt class="inline">{m.bt_data_source()}</dt>
-                  <dd class="inline break-all">{[researchEvidence(draftSource.data_source), draftSource.pair, draftSource.timeframe].filter(Boolean).join(' · ') || '—'}</dd>
-                </div>
-              </dl>
-            {/if}
-            <section class="mt-4 rounded-lg bg-base-200 p-4" aria-label={m.preflight_static()}>
-              <div class="flex items-center justify-between gap-3">
-                <h3 class="font-semibold">{m.preflight_static()}</h3>
-                <button class="btn btn-outline btn-sm" disabled={checking} onclick={checkConfig}>{m.preflight_check()}</button>
               </div>
-              {#if checkError}<p class="text-error mt-3" role="alert">{checkError}</p>{/if}
-              {#if inspection}
-                {#if checkedDraft !== currentDraft}
-                  <p class="text-warning mt-3" role="status">{m.preflight_stale()}</p>
-                {:else}
-                  <p class="text-success mt-3" role="status">{m.preflight_passed()}</p>
-                  <div class="flex gap-2 mt-2 flex-wrap">
-                    {#each inspection.engines as engine (engine)}<span class="badge badge-outline">{engine}</span>{/each}
-                    {#if inspection.execution_mode}<span class="badge">{inspection.execution_mode}</span>{/if}
-                  </div>
-                  <div class="mt-3 space-y-1">
-                    <h4 class="font-medium">{m.research_coverage()}</h4>
-                    {#if !inspection.data_checked}<p class="text-sm text-warning">{m.research_coverage_partial()}</p>
-                    {:else if !inspection.data_coverage?.some(row => row.gaps?.length)}<p class="text-sm">{m.research_coverage_ok()}</p>{/if}
-                    {#each inspection.data_coverage ?? [] as row (`${row.pair}:${row.timeframe}`)}
-                      {#if row.gaps?.length}
-                        <details class="text-sm">
-                          <summary class="cursor-pointer">{row.pair} · {row.timeframe} · {row.gaps.length}</summary>
-                          <ul class="ml-4 space-y-1">
-                            {#each row.gaps as [start, end] (start)}
-                              <li>{fmtDateStr(start, undefined, $displayTimezone)} – {fmtDateStr(end, undefined, $displayTimezone)}
-                                <a class="link link-primary ml-2" href={localizeHref(`/data/item?id=${row.sid}&download=1&${dataSearch({
-                                  sid: row.sid, exchange: row.exchange, market: row.market, timeframe: row.timeframe, start_ms: start, end_ms: end
-                                })}`)}>{m.research_gap()}</a>
-                              </li>
-                            {/each}
-                          </ul>
-                        </details>
-                      {:else if row.unchecked}
-                        <p class="text-sm">{row.pair} · {row.timeframe} · —</p>
-                      {/if}
-                    {/each}
-                  </div>
-                  <div class="overflow-auto mt-3"><table class="table table-sm">
-                    <thead><tr><th>{m.result_engine()}</th><th>{m.result_strategy_id()}</th><th>{m.result_account_id()}</th><th>{m.timeframe()}</th></tr></thead>
-                    <tbody>{#each inspection.strategies as strategy, strategyIndex (strategyIndex)}
-                      <tr><td>{strategy.engine}</td><td>{strategy.id}</td><td>{strategy.account || '-'}</td><td>{strategy.timeframe || '-'}</td></tr>
-                    {/each}</tbody>
-                  </table></div>
-                  <details class="mt-3"><summary class="cursor-pointer">{m.preflight_resolved()}</summary>
-                    <pre class="text-xs overflow-auto max-h-80 mt-2">{JSON.stringify(inspection.strategies, null, 2)}</pre>
-                  </details>
-                  <details class="mt-3"><summary class="cursor-pointer">{m.preflight_origins()}</summary>
-                    <div class="overflow-auto"><table class="table table-xs"><tbody>
-                      {#each Object.entries(inspection.origins) as [field, origin] (field)}<tr><td>{field}</td><td>{origin.Kind}</td><td>{origin.Source}</td></tr>{/each}
-                    </tbody></table></div>
-                  </details>
-                  <details class="mt-3"><summary class="cursor-pointer">{m.preflight_effective()}</summary>
-                    <pre class="text-xs overflow-auto max-h-96 mt-2">{inspection.effective_config}</pre>
-                  </details>
-                {/if}
-              {/if}
-            </section>
-          </div>
+            </details>
+          {/if}
 
-          <div class="flex gap-4 fixed bottom-0 left-0 right-0 p-2 w-[100%] bg-base-100 flex justify-center">
-            <button class="btn btn-primary w-[50%]" disabled={disableMainBtn || submitting || savingFactors || !configText} onclick={clickBacktest}>{useGrid ? m.bt_run_grid() : m.start_backtest()}</button>
-          </div>
+          <section class="bb-panel" aria-label={m.preflight_static()}>
+            <div class="bb-panel-head">
+              <h2 class="bb-panel-title">{m.preflight_static()}</h2>
+              <div class="bb-toolbar">
+                {#if inspection && checkedDraft === currentDraft}
+                  <span class="badge badge-sm badge-soft badge-success" role="status"><Icon name="check" class="size-3" />{m.preflight_passed()}</span>
+                {:else if inspection}
+                  <span class="badge badge-sm badge-soft badge-warning" role="status">{m.preflight_stale()}</span>
+                {/if}
+                <button class="btn btn-sm" disabled={checking} onclick={checkConfig}>
+                  {#if checking}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{:else}<Icon name="clipboard-check" class="size-4" />{/if}
+                  {m.preflight_check()}
+                </button>
+              </div>
+            </div>
+            <div class="bb-panel-body flex flex-col gap-3 text-[0.8125rem]">
+              <p class="bb-muted max-w-[80ch]">{m.catalog_factor_hint()}</p>
+              {#if checkError}<p class="text-error" role="alert">{checkError}</p>{/if}
+              {#if inspection && checkedDraft === currentDraft}
+                <div class="flex flex-wrap gap-2">
+                  {#each inspection.engines as engine (engine)}<span class="badge badge-sm badge-ghost">{engine}</span>{/each}
+                  {#if inspection.execution_mode}<span class="badge badge-sm badge-ghost">{inspection.execution_mode}</span>{/if}
+                </div>
+                <div class="flex flex-col gap-1 border-t border-base-300 pt-3">
+                  <h3 class="text-xs font-semibold">{m.research_coverage()}</h3>
+                  {#if !inspection.data_checked}<p class="text-warning">{m.research_coverage_partial()}</p>
+                  {:else if !inspection.data_coverage?.some(row => row.gaps?.length)}<p class="bb-muted">{m.research_coverage_ok()}</p>{/if}
+                  {#each inspection.data_coverage ?? [] as row (`${row.pair}:${row.timeframe}`)}
+                    {#if row.gaps?.length}
+                      <details>
+                        <summary class="cursor-pointer">{row.pair} · {row.timeframe} · <span class="text-warning">{row.gaps.length}</span></summary>
+                        <ul class="mt-1 ml-4 flex flex-col gap-1">
+                          {#each row.gaps as [start, end] (start)}
+                            <li class="tabular-nums">{fmtDateStr(start, undefined, $displayTimezone)} – {fmtDateStr(end, undefined, $displayTimezone)}
+                              <a class="link link-primary ml-2" href={localizeHref(`/data/item?id=${row.sid}&download=1&${dataSearch({
+                                sid: row.sid, exchange: row.exchange, market: row.market, timeframe: row.timeframe, start_ms: start, end_ms: end
+                              })}`)}>{m.research_gap()}</a>
+                            </li>
+                          {/each}
+                        </ul>
+                      </details>
+                    {:else if row.unchecked}
+                      <p class="bb-muted">{row.pair} · {row.timeframe} · -</p>
+                    {/if}
+                  {/each}
+                </div>
+                <div class="overflow-x-auto rounded border border-base-300"><table class="table table-sm">
+                  <thead><tr><th>{m.result_engine()}</th><th>{m.result_strategy_id()}</th><th>{m.result_account_id()}</th><th>{m.timeframe()}</th></tr></thead>
+                  <tbody>{#each inspection.strategies as strategy, strategyIndex (strategyIndex)}
+                    <tr><td>{strategy.engine}</td><td class="break-all">{strategy.id}</td><td>{strategy.account || '-'}</td><td>{strategy.timeframe || '-'}</td></tr>
+                  {/each}</tbody>
+                </table></div>
+                <details><summary class="cursor-pointer">{m.preflight_resolved()}</summary>
+                  <pre class="mt-2 max-h-80 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(inspection.strategies, null, 2)}</pre>
+                </details>
+                <details><summary class="cursor-pointer">{m.preflight_origins()}</summary>
+                  <div class="mt-2 max-h-80 overflow-auto rounded border border-base-300"><table class="table table-xs"><tbody>
+                    {#each Object.entries(inspection.origins) as [field, origin] (field)}<tr><td class="font-mono">{field}</td><td>{origin.Kind}</td><td class="break-all">{origin.Source}</td></tr>{/each}
+                  </tbody></table></div>
+                </details>
+                <details><summary class="cursor-pointer">{m.preflight_effective()}</summary>
+                  <pre class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{inspection.effective_config}</pre>
+                </details>
+              {/if}
+            </div>
+          </section>
         </div>
+
+        <!-- 可用策略与因子：点击复制名称 -->
+        <aside class="bb-panel order-last min-w-0 lg:sticky lg:top-[calc(var(--bb-topbar-h)+1rem)] lg:max-h-[calc(100dvh-var(--bb-topbar-h)-6rem)] lg:overflow-y-auto">
+          <div class="bb-panel-head"><h2 class="bb-panel-title">{m.bt_new_reference()}</h2></div>
+          <div class="flex flex-col gap-3 p-3 text-[0.8125rem]">
+            <p class="bb-subtle text-xs">{m.bt_new_reference_hint()}</p>
+            <div>
+              <h3 class="bb-muted mb-1 text-xs font-semibold">{m.registered_strats()} <span class="bb-subtle font-normal tabular-nums">{filteredStrats.length}</span></h3>
+              <input type="search" placeholder={m.bt_new_search()} aria-label={m.bt_new_search()} class="input input-sm mb-1 w-full" bind:value={searchQuery}/>
+              <ul class="max-h-64 overflow-y-auto lg:max-h-none">
+                {#each filteredStrats as strat}
+                  <li><button class="copy-item" title={m.copy()} onclick={() => copyToClipboard(strat)}>
+                    <span class="truncate">{strat}</span><Icon name="doc-copy" class="copy-icon size-3.5" />
+                  </button></li>
+                {:else}
+                  <li class="bb-subtle px-2 py-1 text-xs">{m.bt_new_no_match()}</li>
+                {/each}
+              </ul>
+            </div>
+            {#if catalog}
+              <div class="border-t border-base-300 pt-3">
+                <h3 class="bb-muted mb-1 text-xs font-semibold">{m.catalog_definitions()}</h3>
+                <ul>
+                  {#each catalog.definitions as definition (definition)}
+                    <li><button class="copy-item" title={m.copy()} onclick={() => copyToClipboard(definition)}>
+                      <span class="truncate">{definition}</span><Icon name="doc-copy" class="copy-icon size-3.5" />
+                    </button></li>
+                  {/each}
+                </ul>
+              </div>
+              <div class="border-t border-base-300 pt-3">
+                <h3 class="bb-muted mb-1 text-xs font-semibold">{m.catalog_builders()}</h3>
+                <ul>
+                  {#each catalog.portfolio_builders as builder (builder)}
+                    <li><button class="copy-item" title={m.copy()} onclick={() => copyToClipboard(builder)}>
+                      <span class="truncate">{builder}</span><Icon name="doc-copy" class="copy-icon size-3.5" />
+                    </button></li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
+        </aside>
+      </div>
+
+      <div class="submit-bar">
+        <a class="btn btn-sm btn-ghost" href={localizeHref("/backtest")}>{m.cancel()}</a>
+        <button class="btn btn-sm btn-primary min-w-32" disabled={disableMainBtn || submitting || savingFactors || !configText} onclick={clickBacktest}>
+          {#if submitting}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{:else}<Icon name="play" class="size-4" />{/if}
+          {useGrid ? m.bt_run_grid() : m.start_backtest()}
+        </button>
       </div>
     </div>
   </div>
 
-  <div class="drawer-side">
-    <label for="config-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
-    <div class="bg-base-200 min-h-full w-2/3 p-4">
+  <div class="drawer-side z-40">
+    <label for="config-drawer" aria-label={m.close()} class="drawer-overlay"></label>
+    <div class="min-h-full w-full max-w-3xl border-l border-base-300 bg-base-100 p-4 md:w-2/3">
       <AllConfig />
     </div>
   </div>
 </div>
+
+<style>
+  .copy-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 150ms var(--bb-ease);
+  }
+  .copy-item:hover { background: var(--bb-hover); }
+  .copy-item :global(.copy-icon) { flex-shrink: 0; color: var(--bb-subtle); opacity: 0; transition: opacity 150ms var(--bb-ease); }
+  .copy-item:hover :global(.copy-icon), .copy-item:focus-visible :global(.copy-icon) { opacity: 1; }
+  .submit-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.5rem;
+    margin-inline: -1.5rem;
+    margin-bottom: -2.5rem;
+    padding: 0.625rem 1.5rem;
+    border-top: 1px solid var(--color-base-300);
+    background: var(--color-base-100);
+  }
+  @media (max-width: 767px) {
+    .submit-bar { margin-inline: -0.75rem; margin-bottom: -2rem; padding-inline: 0.75rem; }
+  }
+</style>

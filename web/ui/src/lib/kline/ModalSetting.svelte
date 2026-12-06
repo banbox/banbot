@@ -123,7 +123,7 @@
 
   function click(from: string) {
     if (from === 'reset') {
-      $chart?.setStyles(getThemeStyles($save.theme));
+      $chart?.setStyles(getThemeStyles());
       $chart?.setPaneOptions({id: 'candle_pane', axis: {name: 'normal', reverse: false}});
       resetFromChart();
       const styles = $save.styles;
@@ -163,25 +163,29 @@
   chartInit.subscribe(resetFromChart)
 </script>
 
-<Modal title={m.settings()} width={760} bind:show={show} click={click} buttons={['confirm', 'reset']}>
-  <div class="grid grid-cols-[3fr_2fr_3fr_2fr] gap-5 mx-7 my-5 items-center">
-    {#each options as item}
-      <span class="text-base-content/70 text-right">{m[item.text]?.()}</span>
-      {#if item.component === 'select'}
-        <select 
-          class="select select-sm w-full"
-          value={tmp.get(item.key)}
-          onchange={(e) => update(item.key, e.currentTarget.value)}
-        >
-          {#each item.dataSource as option}
-            <option value={option.key}>{m[option.text]?.()}</option>
-          {/each}
-        </select>
-      {:else if item.component === 'switch'}
-        <input type="checkbox" class="toggle toggle-sm"
-          checked={!!tmp.get(item.key)}
-          onchange={(e) => update(item.key, e.currentTarget.checked)}/>
-      {/if}
+<Modal title={m.settings()} width={400} bind:show={show} click={click} buttons={['confirm', 'reset']}>
+  <ul class="bb-modal-bleed py-1 text-sm">
+    {#each options as item, i}
+      {@const fieldId = `chart-setting-${i}`}
+      <li class="flex min-h-10 items-center justify-between gap-4 px-4">
+        <label class="min-w-0 flex-1" for={fieldId}>{m[item.text]?.()}</label>
+        {#if item.component === 'select'}
+          <select
+            id={fieldId}
+            class="select select-sm w-40 shrink-0"
+            value={tmp.get(item.key)}
+            onchange={(e) => update(item.key, e.currentTarget.value)}
+          >
+            {#each item.dataSource as option}
+              <option value={option.key}>{m[option.text]?.()}</option>
+            {/each}
+          </select>
+        {:else if item.component === 'switch'}
+          <input id={fieldId} type="checkbox" class="toggle toggle-sm shrink-0"
+            checked={!!tmp.get(item.key)}
+            onchange={(e) => update(item.key, e.currentTarget.checked)}/>
+        {/if}
+      </li>
     {/each}
-  </div>
+  </ul>
 </Modal>

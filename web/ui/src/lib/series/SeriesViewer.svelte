@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, type Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { alerts } from '$lib/stores/alerts';
 	import { displayTimezone } from '$lib/stores/timezone';
-	import { formatInstant, fmtDateStr, parseInputTime } from '$lib/dateutil';
+	import { formatInstant, fmtTime, parseInputTime } from '$lib/dateutil';
 	import type { ApiResult } from '$lib/netio';
 	import { seriesCell } from './values';
 	import * as m from '$lib/paraglide/messages';
+	import Icon from '$lib/Icon.svelte';
+	import { PageHeader, Panel, EmptyState, DateTimeInput } from '$lib/ui';
 
 	type Request = (path: string, query?: Record<string, unknown>) => Promise<ApiResult>;
 	type SourceStatus = { name: string; timeframe: string; table: string };
@@ -17,9 +19,11 @@
 		request: Request;
 		initial?: { sid?: number; tf?: string; start_ms?: number; end_ms?: number };
 		onQuery?: (selection: { sid: number; tf: string; start_ms: number; end_ms: number }) => void;
+		/** 渲染在页面标题下方的内容，例如关联诊断链接 */
+		below?: Snippet;
 	}
 
-	let { request, initial, onQuery }: Props = $props();
+	let { request, initial, onQuery, below }: Props = $props();
 	const stepMS = 60_000;
 	const endDefaultMS = Math.floor(Date.now() / stepMS) * stepMS;
 	const startDefaultMS = endDefaultMS - 30 * 24 * 60 * 60 * 1000;
@@ -35,6 +39,7 @@
 	let limit = $state(100);
 	let loading = $state(false);
 	let failure = $state('');
+	let queried = $state(false);
 	let rows = $state<SeriesRow[]>([]);
 	let metadata = $state<SeriesField[]>([]);
 	let table = $state('');
@@ -69,6 +74,22 @@
 		if (cell.kind === 'missing') return m.series_missing();
 		if (cell.kind === 'null') return m.series_null();
 		return cell.text;
+	}
+
+	// 仅用于对齐：一列里已载入的非空值全是数字时右对齐，不改变任何取值
+	function numericFields(names: string[]) {
+		const result = new Set<string>();
+		for (const field of names) {
+			let numeric = false;
+			for (const row of rows) {
+				const kind = seriesCell(rowValues(row), field).kind;
+				if (kind === 'missing' || kind === 'null') continue;
+				numeric = kind === 'number' || kind === 'bigint';
+				if (!numeric) break;
+			}
+			if (numeric) result.add(field);
+		}
+		return result;
 	}
 
 	function rowTime(row: SeriesRow, key: 'TimeMS' | 'EndMS') {
@@ -122,6 +143,7 @@
 					? m.diag_offline() : rsp.msg || m.live_operation_failed();
 			return;
 		}
+		queried = true;
 		rows = rsp.data ?? [];
 		metadata = rsp.fields ?? [];
 		table = rsp.table ?? '';
@@ -141,20 +163,20 @@
 	});
 </script>
 
-<div class="flex min-h-0 flex-1 flex-col gap-4 p-4">
-	<section class="border-b border-base-300 pb-4">
-		<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-			<h1 class="text-base font-semibold">{m.diag_series()}</h1>
-			<button
-				class="btn btn-sm btn-outline"
-				title={m.refresh()}
-				onclick={loadSeries}
-				disabled={loading}>{m.refresh()}</button
-			>
-		</div>
-		<div class="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
-			<label class="fieldset">
-				<span class="fieldset-legend">{m.diag_source()}</span>
+<div class="bb-page min-h-0 min-w-0 flex-1">
+	<PageHeader title={m.diag_series()}>
+		{#snippet actions()}
+			<button class="btn btn-sm btn-ghost" title={m.refresh()} onclick={loadSeries} disabled={loading}>
+				<Icon name="refresh" class="size-4" />{m.refresh()}
+			</button>
+		{/snippet}
+		{#if below}{@render below()}{/if}
+	</PageHeader>
+
+	<Panel>
+		<div class="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
+			<label class="flex min-w-0 flex-col gap-1 text-sm">
+				<span class="bb-muted">{m.diag_source()}</span>
 				<input
 					class="input input-sm w-full"
 					list="series-sources"
@@ -162,8 +184,8 @@
 					placeholder={m.diag_source()}
 				/>
 			</label>
-			<label class="fieldset">
-				<span class="fieldset-legend">{m.diag_symbol_id()}</span>
+			<label class="flex min-w-0 flex-col gap-1 text-sm">
+				<span class="bb-muted">{m.diag_symbol_id()}</span>
 				<input
 					class="input input-sm w-full"
 					type="number"
@@ -172,30 +194,30 @@
 					placeholder={m.diag_symbol_id()}
 				/>
 			</label>
-			<label class="fieldset">
-				<span class="fieldset-legend">{m.timeframe()}</span>
+			<label class="flex min-w-0 flex-col gap-1 text-sm">
+				<span class="bb-muted">{m.timeframe()}</span>
 				<input class="input input-sm w-full" bind:value={timeFrame} placeholder="1h" />
 			</label>
-			<label class="fieldset">
-				<span class="fieldset-legend">{m.diag_fields()}</span>
+			<label class="flex min-w-0 flex-col gap-1 text-sm">
+				<span class="bb-muted">{m.diag_fields()}</span>
 				<input class="input input-sm w-full" bind:value={fields} placeholder={m.all()} />
 			</label>
-			<label class="fieldset">
-				<span class="fieldset-legend">{m.start_time()} ({$displayTimezone})</span>
-				<input class="input input-sm w-full" type="datetime-local" bind:value={() => start, (value) => (startEdit = value)} />
+			<label class="flex min-w-0 flex-col gap-1 text-sm">
+				<span class="bb-muted">{m.start_time()} ({$displayTimezone})</span>
+				<DateTimeInput class="input input-sm w-full" bind:value={() => start, (value) => (startEdit = value)} />
 			</label>
-			<label class="fieldset">
-				<span class="fieldset-legend">{m.end_time()} ({$displayTimezone})</span>
-				<input class="input input-sm w-full" type="datetime-local" bind:value={() => end, (value) => (endEdit = value)} />
+			<label class="flex min-w-0 flex-col gap-1 text-sm">
+				<span class="bb-muted">{m.end_time()} ({$displayTimezone})</span>
+				<DateTimeInput class="input input-sm w-full" bind:value={() => end, (value) => (endEdit = value)} />
 			</label>
-			<label class="fieldset">
-				<span class="fieldset-legend">{m.diag_row_limit()}</span>
+			<label class="flex min-w-0 flex-col gap-1 text-sm">
+				<span class="bb-muted">{m.diag_row_limit()}</span>
 				<input class="input input-sm w-full" type="number" min="1" max="1000" bind:value={limit} />
 			</label>
-			<div class="flex items-end">
-				<button class="btn btn-sm btn-primary w-full" onclick={loadSeries} disabled={loading}
-					>{loading ? m.loading() : m.query()}</button
-				>
+			<div class="flex items-end justify-end">
+				<button class="btn btn-sm btn-primary" onclick={loadSeries} disabled={loading}>
+					{#if loading}<span class="loading loading-spinner loading-xs"></span>{/if}{loading ? m.loading() : m.query()}
+				</button>
 			</div>
 		</div>
 		<datalist id="series-sources">
@@ -204,54 +226,70 @@
 				<option value={item.name}>{item.name} ({item.timeframe})</option>
 			{/each}
 		</datalist>
-	</section>
+	</Panel>
 
-	<section class="flex min-h-0 flex-1 flex-col gap-3">
-		<div class="flex flex-wrap items-center gap-2 text-sm text-base-content/70">
-			{#if table}<span class="break-all">{table}</span>{/if}
-			{#each metadata as field (fieldName(field))}
-				<span class="badge badge-sm badge-outline"
-					>{fieldName(field)}{fieldType(field) ? ` (${fieldType(field)})` : ''}</span
-				>
-			{/each}
-		</div>
-		<div class="min-h-0 overflow-auto border border-base-300">
-			<table class="table table-sm table-pin-rows">
-				<thead>
-					<tr>
-						<th>{m.start_time()}</th>
-						<th>{m.end_time()}</th>
-						<th>{m.closed()}</th>
-						{#each visibleFields() as field (field)}
-							<th>{field}</th>
-						{/each}
-					</tr>
-				</thead>
-				<tbody>
-					{#if loading || failure || rows.length === 0}
-						<tr
-							><td colspan={3 + visibleFields().length} class="text-base-content/60"
-								>{#if loading}<span role="status">{m.loading()}</span>
-								{:else if failure}<span role="alert" class="text-error">{failure}</span>
-								{:else}{m.no_data()}{/if}</td
-							></tr
-						>
-					{:else}
+	<section class="bb-panel flex min-h-0 flex-col">
+		{#if table || metadata.length}
+			<div class="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2 text-xs">
+				{#if table}<span class="bb-muted break-all">{table}</span>{/if}
+				{#each metadata as field (fieldName(field))}
+					<span class="badge badge-sm badge-soft"
+						>{fieldName(field)}{fieldType(field) ? ` (${fieldType(field)})` : ''}</span
+					>
+				{/each}
+				{#if rows.length}<span class="bb-subtle ml-auto tabular-nums">{rows.length}</span>{/if}
+			</div>
+		{/if}
+		{#if loading}
+			<div class="space-y-3 p-4">
+				<span class="sr-only" role="status">{m.loading()}</span>
+				<div class="skeleton h-4 w-full max-w-2xl"></div>
+				<div class="skeleton h-4 w-full max-w-xl"></div>
+				<div class="skeleton h-4 w-full max-w-2xl"></div>
+			</div>
+		{:else if failure}
+			<EmptyState tone="error" title={failure}>
+				<button class="btn btn-sm" onclick={loadSeries}>{m.refresh()}</button>
+			</EmptyState>
+		{:else if rows.length === 0}
+			<EmptyState icon="table" title={queried ? m.no_data() : m.diag_series_required()} />
+		{:else}
+			{@const names = visibleFields()}
+			{@const numeric = numericFields(names)}
+			<div class="bb-scroll-x min-h-0 max-h-[70dvh] overflow-auto">
+				<table class="table table-sm table-pin-rows">
+					<thead>
+						<tr>
+							<th>{m.start_time()}</th>
+							<th>{m.end_time()}</th>
+							<th>{m.series_col_closed()}</th>
+							{#each names as field (field)}
+								<th class:num={numeric.has(field)}>{field}</th>
+							{/each}
+						</tr>
+					</thead>
+					<tbody>
 						{#each rows as row (row)}
 							<tr>
-								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'TimeMS'), undefined, $displayTimezone)}</td>
-								<td class="whitespace-nowrap">{fmtDateStr(rowTime(row, 'EndMS'), undefined, $displayTimezone)}</td>
+								<td class="whitespace-nowrap">{fmtTime(rowTime(row, 'TimeMS'), $displayTimezone)}</td>
+								<td class="whitespace-nowrap">{fmtTime(rowTime(row, 'EndMS'), $displayTimezone)}</td>
 								<td>{(row.Closed ?? row.closed) ? m.yes() : m.no()}</td>
-								{#each visibleFields() as field (field)}
-									<td class="max-w-80 break-all" title={seriesCell(rowValues(row), field).kind}
-										>{valueText(row, field)}</td
-									>
+								{#each names as field (field)}
+									{@const kind = seriesCell(rowValues(row), field).kind}
+									{#if kind === 'missing' || kind === 'null'}
+										<td class="bb-subtle text-xs" class:num={numeric.has(field)} title={kind}>{valueText(row, field)}</td>
+									{:else if numeric.has(field)}
+										<td class="num" title={kind}>{valueText(row, field)}</td>
+									{:else}
+										<td title={kind}><div class="w-max max-w-64 wrap-anywhere">{valueText(row, field)}</div></td>
+									{/if}
 								{/each}
 							</tr>
 						{/each}
-					{/if}
-				</tbody>
-			</table>
-		</div>
+					</tbody>
+				</table>
+			</div>
+		{/if}
 	</section>
 </div>
+

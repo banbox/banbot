@@ -13,6 +13,7 @@
   import { goto } from '$app/navigation'
   import TimezoneSelect from '$lib/TimezoneSelect.svelte';
   import { themeMode, setThemeMode, type ThemeMode } from '$lib/stores/theme';
+  import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
   const themeOptions: { key: ThemeMode; text: () => string }[] = [
     { key: 'light', text: () => m.theme_light() },
@@ -25,6 +26,7 @@
   // 构建相关状态
   let activePage = $state('config');
   let buildEnvs: string[] = $state([]);
+  let buildEnvsLoaded = $state(false);
   let osMap = $state(new Map<string, string[]>());
   let selectedOS = $state('');
   let selectedArch = $state('');
@@ -47,6 +49,7 @@
 
   async function loadBuildEnvs() {
     const rsp = await getApi('/dev/build_envs');
+    buildEnvsLoaded = true;
     if(rsp.code != 200) {
       alerts.error(rsp.msg || 'load build envs failed');
       return;
@@ -137,6 +140,14 @@
     if (page === 'config') configView = 'form';
   }
 
+  // language / timezone / theme 三个旧标签合并为「界面」，旧的 ?tab= 深链仍落在这里
+  const section = $derived(activePage === 'config' || activePage === 'build' ? activePage : 'interface');
+  const tabs = [
+    { key: 'config', text: () => m.global_config() },
+    { key: 'build', text: () => m.build() },
+    { key: 'interface', text: () => m.dev_set_tab_interface() },
+  ];
+
   async function switchLanguage(lang: (typeof locales)[number]) {
     if (lang === selectedLang) return;
     selectedLang = lang;
@@ -146,200 +157,112 @@
 
 </script>
 
-<div class="container mx-auto max-w-[1500px] px-4 py-6">
-  <!-- 顶部标题 -->
-  <div class="flex justify-between items-center mb-6">
-    <h1 class="text-2xl font-bold">{m.setting()}</h1>
-  </div>
+<svelte:head><title>{m.setting()} · Banbot</title></svelte:head>
 
-  <!-- 主体内容 -->
-  <div class="flex flex-col gap-6 md:flex-row">
-    <!-- 左侧菜单 -->
-    <div class="md:w-48 md:shrink-0">
-      <ul class="menu menu-horizontal w-full flex-wrap bg-base-200 rounded-box md:menu-vertical">
-        <li>
-          <button class:menu-active={activePage === 'config'}
-            onclick={() => setActivePage('config')}>
-            <Icon name="config" />{m.global_config()}
-          </button>
-        </li>
-        <li>
-          <button class:menu-active={activePage === 'build'}
-            onclick={() => setActivePage('build')}>
-            <Icon name="play" />{m.build()}
-          </button>
-        </li>
-        <li>
-          <button class:menu-active={activePage === 'language'}
-            onclick={() => setActivePage('language')}>
-            <Icon name="language" />{m.language()}
-          </button>
-        </li>
-        <li>
-          <button class:menu-active={activePage === 'timezone'}
-            onclick={() => setActivePage('timezone')}>
-            <Icon name="clock" />{m.timezone()}
-          </button>
-        </li>
-        <li>
-          <button class:menu-active={activePage === 'theme'}
-            onclick={() => setActivePage('theme')}>
-            <Icon name="theme" />{m.theme()}
-          </button>
-        </li>
-      </ul>
+<div class="bb-page bb-page-narrow">
+  <PageHeader title={m.setting()} description={m.dev_set_desc()}>
+    <div role="tablist" class="tabs tabs-border">
+      {#each tabs as tab (tab.key)}
+        <button type="button" role="tab" class="tab" class:tab-active={section === tab.key}
+          aria-selected={section === tab.key} onclick={() => setActivePage(tab.key)}>{tab.text()}</button>
+      {/each}
     </div>
+  </PageHeader>
 
-    <!-- 右侧内容 -->
-    <div class="min-w-0 flex-1">
-      {#if activePage === 'config'}
-        <div class="mb-4 flex flex-wrap gap-2">
-          <button type="button" class="btn btn-sm" class:btn-active={configView === 'form'}
-            aria-pressed={configView === 'form'} onclick={() => configView = 'form'}>{m.setup_form()}</button>
-          <button type="button" class="btn btn-sm" class:btn-active={configView === 'yaml'}
-            aria-pressed={configView === 'yaml'} onclick={() => configView = 'yaml'}>{m.setup_yaml()}</button>
+  {#if section === 'config'}
+    <div class="bb-toolbar">
+      <div class="join">
+        <button type="button" class="btn btn-sm join-item" class:btn-active={configView === 'form'}
+          aria-pressed={configView === 'form'} onclick={() => configView = 'form'}>{m.setup_form()}</button>
+        <button type="button" class="btn btn-sm join-item" class:btn-active={configView === 'yaml'}
+          aria-pressed={configView === 'yaml'} onclick={() => configView = 'yaml'}>{m.setup_yaml()}</button>
+      </div>
+    </div>
+    {#if configView === 'form'}
+      <SetupForm />
+    {:else}
+      <SetupYaml />
+    {/if}
+  {:else if section === 'build'}
+    <Panel title={m.dev_set_build_target()}>
+      <p class="mb-4 max-w-[72ch] text-[0.8125rem] bb-muted">{m.build_desc()}</p>
+      {#if !buildEnvsLoaded}
+        <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2" role="status" aria-label={m.loading()}>
+          <span class="skeleton h-8 w-full"></span><span class="skeleton h-8 w-full"></span>
         </div>
-        {#if configView === 'form'}
-          <SetupForm />
-        {:else}
-          <SetupYaml />
-        {/if}
-      {:else if activePage === 'build'}
-        <!-- 构建页面内容 -->
-        <div class="space-y-6">
-          <div class="alert">
-            {m.build_desc()}
-          </div>
-          <!-- 操作系统选择 -->
-          <div class="flex">
-            <div class="w-[10rem]">
-              <label class="label">
-                <span class="label-text">{m.select_os()}</span>
-              </label>
-            </div>
-            <div class="flex-1">
-              <div class="flex flex-wrap gap-2">
-                {#each osList as os}
-                  <label class="label cursor-pointer">
-                    <input type="radio" name="os" class="radio radio-primary"
-                      checked={selectedOS === os}
-                      onchange={() => {
-                        selectedOS = os;
-                        selectedArch = '';
-                      }}
-                    />
-                    <span class="label-text ml-2">{os}</span>
-                  </label>
-                {/each}
-              </div>
-            </div>
-          </div>
-
-          <!-- 架构选择 -->
-          {#if selectedOS}
-            <div class="flex">
-              <div class="w-[10rem]">
-                <label class="label">
-                  <span class="label-text">{m.select_arch()}</span>
-                </label>
-              </div>
-              <div class="flex-1">
-                <div class="flex flex-wrap gap-2">
-                  {#each getArchList() as arch}
-                    <label class="label cursor-pointer">
-                      <input type="radio" name="arch" class="radio radio-primary"
-                        checked={selectedArch === arch}
-                        onchange={() => selectedArch = arch}
-                      />
-                      <span class="label-text ml-2">{arch}</span>
-                    </label>
-                  {/each}
-                </div>
-              </div>
-            </div>
-          {/if}
-
-          <!-- 编译按钮 -->
-          {#if selectedOS && selectedArch}
-            <div class="flex">
-              <div class="w-[10rem]"></div>
-              <div class="flex-1">
-                <button class="btn btn-primary"  class:loading={isBuilding} onclick={startBuild}>
-                  {isBuilding ? m.compiling() : m.compile()}
-                </button>
-                {#if buildOk}
-                  <a href={downloadUrl} class="btn btn-primary btn-outline" target="_blank" data-no-translate>
-                    {m.download()}
-                  </a>
-                {/if}
-              </div>
-            </div>
-          {/if}
-        </div>
-      {:else if activePage === 'language'}
-        <!-- 语言设置页面 -->
-        <div class="space-y-6">
-          <!-- 语言选择 -->
-          <div class="flex">
-            <div class="w-[10rem]">
-              <label class="label">
-                <span class="label-text">{m.language()}</span>
-              </label>
-            </div>
-            <div class="flex-1">
-              <div class="flex flex-wrap gap-2">
-                {#each locales as lang}
-                  <label class="label cursor-pointer">
-                    <input type="radio" name="lang" class="radio radio-primary"
-                      checked={selectedLang === lang}
-                      onchange={() => switchLanguage(lang)}
-                    />
-                    <span class="label-text ml-2">{lang}</span>
-                  </label>
-                {/each}
-              </div>
-            </div>
-          </div>
-        </div>
-      {:else if activePage === 'theme'}
-        <!-- 主题设置页面 -->
-        <div class="space-y-6">
-          <div class="flex">
-            <div class="w-[10rem]">
-              <label class="label">
-                <span class="label-text">{m.theme()}</span>
-              </label>
-            </div>
-            <div class="flex-1">
-              <div class="flex flex-wrap gap-2">
-                {#each themeOptions as option}
-                  <label class="label cursor-pointer">
-                    <input type="radio" name="theme" class="radio radio-primary"
-                      checked={$themeMode === option.key}
-                      onchange={() => setThemeMode(option.key)}
-                    />
-                    <span class="label-text ml-2">{option.text()}</span>
-                  </label>
-                {/each}
-              </div>
-            </div>
-          </div>
-        </div>
+      {:else if !osList.length}
+        <EmptyState icon="tool" title={m.dev_set_build_envs_empty()}>
+          <button type="button" class="btn btn-sm" onclick={loadBuildEnvs}>
+            <Icon name="refresh" class="size-4" />{m.refresh()}
+          </button>
+        </EmptyState>
       {:else}
-        <div class="space-y-6">
-          <!-- 时区设置 -->
-          <div class="flex">
-            <div class="w-[10rem]">
-              <label class="label">
-                <span class="label-text">{m.timezone()}</span>
-              </label>
-            </div>
-            <div class="flex-1">
-              <TimezoneSelect onChange={() => alerts.success(m.save_success())}/>
-            </div>
-          </div>
+        <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.select_os()}</span>
+            <select class="select select-sm w-full" name="os" value={selectedOS} disabled={isBuilding}
+              onchange={event => { selectedOS = event.currentTarget.value; selectedArch = ''; buildOk = false; }}>
+              <option value="">{m.deploy_choose()}</option>
+              {#each osList as os (os)}<option value={os}>{os}</option>{/each}
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.select_arch()}</span>
+            <select class="select select-sm w-full" name="arch" value={selectedArch} disabled={!selectedOS || isBuilding}
+              onchange={event => { selectedArch = event.currentTarget.value; buildOk = false; }}>
+              <option value="">{m.deploy_choose()}</option>
+              {#each getArchList() as arch (arch)}<option value={arch}>{arch}</option>{/each}
+            </select>
+          </label>
+        </div>
+        <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-base-300 pt-3">
+          <p class="mr-auto min-w-0 text-[0.8125rem] bb-muted">
+            {#if downPath}
+              {m.dev_set_build_output()}: <code class="text-xs break-all">{downPath.replace('$/', '')}</code>
+            {:else}
+              {m.dev_set_build_pick()}
+            {/if}
+          </p>
+          {#if buildOk && downPath}
+            <a href={downloadUrl} class="btn btn-sm" target="_blank" data-no-translate>
+              <Icon name="download" class="size-4" />{m.download()}
+            </a>
+          {/if}
+          <button type="button" class="btn btn-sm btn-primary" disabled={!downPath || isBuilding} aria-busy={isBuilding} onclick={startBuild}>
+            {#if isBuilding}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+            {isBuilding ? m.compiling() : m.compile()}
+          </button>
         </div>
       {/if}
-    </div>
-  </div>
+    </Panel>
+    <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
+      <span class="bb-muted">{m.dev_next_step()}</span>
+      <a class="link link-primary" href={localizeHref('/trade')}>{m.deploy_title()}</a>
+      <a class="link link-primary" href={localizeHref('/tasks')}>{m.task_center()}</a>
+    </p>
+  {:else}
+    <Panel title={m.dev_set_tab_interface()}>
+      <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="bb-muted">{m.language()}</span>
+          <select class="select select-sm w-full" name="lang" value={selectedLang}
+            onchange={event => switchLanguage(event.currentTarget.value as (typeof locales)[number])}>
+            {#each locales as lang (lang)}<option value={lang}>{lang}</option>{/each}
+          </select>
+        </label>
+        <div class="flex flex-col gap-1 text-sm">
+          <span class="bb-muted">{m.timezone()}</span>
+          <TimezoneSelect class="select-sm w-full" onChange={() => alerts.success(m.save_success())}/>
+        </div>
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="bb-muted">{m.theme()}</span>
+          <select class="select select-sm w-full" name="theme" value={$themeMode}
+            onchange={event => setThemeMode(event.currentTarget.value as ThemeMode)}>
+            {#each themeOptions as option (option.key)}<option value={option.key}>{option.text()}</option>{/each}
+          </select>
+        </label>
+      </div>
+      <p class="mt-3 text-xs bb-subtle">{m.dev_set_interface_note()}</p>
+    </Panel>
+  {/if}
 </div>

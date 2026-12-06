@@ -10,10 +10,11 @@
   import { acc } from '$lib/dash/store';
   import { watchDashboard } from '$lib/dash/events';
   import Modal from '$lib/kline/Modal.svelte';
-  import {fmtDateStrTZ} from '$lib/dateutil';
+  import { fmtTime } from '$lib/dateutil';
   import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
   import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
   import { diagnosticFailure, readDiagnostics } from '$lib/dash/diagnostics';
+  import { EmptyState, PageHeader, Panel } from '$lib/ui';
 
   interface StgyVer {
     name: string;
@@ -63,46 +64,27 @@
     selectedTimeframe = '';
   }
 
-  // 获取指定策略下的所有交易对信息
-  function getPairsByStrategy(strategy: string) {
-    const selectedJobs = jobs.filter(job => (!selectedPair || selectedPair === job.pair) &&
-      (!selectedTimeframe || selectedTimeframe === job.tf));
-    if (strategy === 'all') {
-      // 按交易对分组，合并信息
-      const pairGroups = selectedJobs.reduce((acc, job) => {
-        if (!acc[job.pair]) {
-          acc[job.pair] = {
-            pair: job.pair,
-            tfs: new Set([job.tf]),
-            price: job.price,
-            totalOdNum: job.odNum,
-            lastBarMS: job.lastBarMS,
-            strategies: new Set([job.strategy])
-          };
-        } else {
-          acc[job.pair].tfs.add(job.tf);
-          acc[job.pair].totalOdNum += job.odNum;
-          acc[job.pair].lastBarMS = Math.max(job.lastBarMS, acc[job.pair].lastBarMS);
-          acc[job.pair].strategies.add(job.strategy);
-        }
-        return acc;
-      }, {} as Record<string, any>);
-
-      return Object.values(pairGroups)
-        .map(group => ({
-          ...group,
-          tfs: Array.from(group.tfs).join(', '),
-          strategies: Array.from(group.strategies),
-          strategyCount: group.strategies.size
-        }))
-        .sort((a, b) => a.pair.localeCompare(b.pair));
-    } else {
-      // 返回特定策略的jobs，按pair排序
-      return selectedJobs
-        .filter(job => job.strategy === strategy)
-        .sort((a, b) => a.pair.localeCompare(b.pair));
+  // 一行一个任务（币对 + 周期 + 策略），按策略分组；每行都带各自的入场开关与参数
+  const visibleJobs = $derived(jobs.filter(job =>
+    (selectedStrategy === 'all' || job.strategy === selectedStrategy) &&
+    (!selectedPair || selectedPair === job.pair) &&
+    (!selectedTimeframe || selectedTimeframe === job.tf)));
+  const groups = $derived.by(() => {
+    const byStrategy = new Map<string, PairStgyTf[]>();
+    for (const job of visibleJobs) {
+      const rows = byStrategy.get(job.strategy);
+      if (rows) rows.push(job);
+      else byStrategy.set(job.strategy, [job]);
     }
-  }
+    return [...byStrategy].sort(([a], [b]) => a.localeCompare(b)).map(([name, rows]) => ({
+      name,
+      version: stratList.find(item => item.name === name)?.version,
+      rows: rows.sort((a, b) => a.pair.localeCompare(b.pair) || a.tf.localeCompare(b.tf))
+    }));
+  });
+  const strategyOptions = $derived(selectedStrategy === 'all' || stratList.some(item => item.name === selectedStrategy)
+    ? stratList.map(item => item.name)
+    : [selectedStrategy, ...stratList.map(item => item.name)]);
 
   async function loadData(isCurrent = () => true) {
     const account = $acc;
@@ -203,134 +185,157 @@
 
 <Modal title={m.live_job_parameters()} bind:show={showJobEdit} width={520} buttons={[]}>
   {#if activeJob}
-    <p class="mb-3 break-all font-mono text-sm">{activeJob.pair} · {activeJob.tf} · {activeJob.strategy}</p>
-    <form class="space-y-3" onsubmit={event => { event.preventDefault(); saveParams(); }}>
-      {#each activeJob.params as param (param.name)}
-        <label class="fieldset">
-          <span class="label break-all">{param.name} ({param.min} – {param.max})</span>
-          <input class="input input-sm w-full" type="number" min={param.min} max={param.max}
-            step={param.integer ? 1 : 'any'} bind:value={draft[param.name]} required />
-        </label>
-      {/each}
+    <p class="mb-3 text-[0.8125rem] bb-muted wrap-anywhere">{activeJob.pair} · {activeJob.tf} · {activeJob.strategy}</p>
+    <form class="flex flex-col gap-3" onsubmit={event => { event.preventDefault(); saveParams(); }}>
+      <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+        {#each activeJob.params as param (param.name)}
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="bb-muted wrap-anywhere">{param.name}</span>
+            <input class="input input-sm w-full" type="number" min={param.min} max={param.max}
+              step={param.integer ? 1 : 'any'} bind:value={draft[param.name]} required />
+            <span class="text-xs bb-subtle">{m.dashm_param_range({ min: param.min, max: param.max })}</span>
+          </label>
+        {/each}
+      </div>
       <OperationReceiptView receipt={jobReceipt?.key === jobKey(activeJob) ? jobReceipt?.result : undefined}
         action={receiptAction} success={m.save_success()} />
-      <div class="flex justify-end">
+      <div class="flex justify-end gap-2">
+        <button class="btn btn-sm btn-ghost" type="button" onclick={() => showJobEdit = false}>{m.cancel()}</button>
         <button class="btn btn-sm btn-primary" type="submit" disabled={busy || !canWrite}>{m.save()}</button>
       </div>
     </form>
   {/if}
 </Modal>
 
-<div class="px-4 pt-4">
-  <DiagnosticLinks current="strat_job" selection={{
-    strategy: selectedStrategy === 'all' ? undefined : selectedStrategy,
-    pair: selectedPair || undefined, tf: selectedTimeframe || undefined
-  }} />
-</div>
-<div class="bg-base-100 p-2 sm:p-4 min-h-[600px] border border-base-200 flex flex-col gap-2 md:flex-row">
-  <!-- 左侧策略列表 -->
-  <div class="min-w-0 md:w-1/5 md:pr-4 md:border-r border-base-200">
-    <div class="flex flex-wrap gap-1 md:block md:space-y-1">
-      <button 
-        class="md:w-full text-left px-3 py-2 rounded-lg text-sm transition-colors {selectedStrategy === 'all' ? 'bg-primary/90 text-primary-content' : 'hover:bg-base-200'}"
-        onclick={() => selectStrategy('all')}
-      >{m.all()}</button>
-      {#each stratList as stgy}
-        <button 
-          class="max-w-full break-all md:w-full text-left px-3 py-2 rounded-lg text-sm transition-colors {selectedStrategy === stgy.name ? 'bg-primary/90 text-primary-content' : 'hover:bg-base-200'}"
-          onclick={() => selectStrategy(stgy.name)}
-        >
-          {stgy.name}
-        </button>
-      {/each}
-    </div>
-  </div>
+<div class="bb-page">
+  <PageHeader title={m.strat_job()}>
+    <DiagnosticLinks current="strat_job" selection={{
+      strategy: selectedStrategy === 'all' ? undefined : selectedStrategy,
+      pair: selectedPair || undefined, tf: selectedTimeframe || undefined
+    }} />
+  </PageHeader>
 
-  <!-- 右侧交易对列表 -->
-  <div class="min-w-0 flex-1">
-    {#if selectedPair || selectedTimeframe}
-      <div class="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
-        <span class="break-all font-mono">{[selectedPair, selectedTimeframe].filter(Boolean).join(' · ')}</span>
-        <button type="button" class="btn btn-ghost btn-xs" onclick={() => selectStrategy(selectedStrategy)}>{m.palette_clear_filter()}</button>
+  <Panel title={m.strat_job()} count={jobsStatus === 'ready' ? visibleJobs.length : undefined} flush>
+    {#snippet actions()}
+      {#if selectedPair || selectedTimeframe}
+        <span class="badge badge-soft gap-1 wrap-anywhere">
+          {[selectedPair, selectedTimeframe].filter(Boolean).join(' · ')}
+        </span>
+        <button type="button" class="btn btn-ghost btn-xs" onclick={() => selectStrategy(selectedStrategy)}>
+          {m.palette_clear_filter()}
+        </button>
+      {/if}
+      <select class="select select-sm w-48 max-w-full" aria-label={m.strategy()} value={selectedStrategy}
+        onchange={event => selectStrategy(event.currentTarget.value)}>
+        <option value="all">{m.all()} · {m.strategy()}</option>
+        {#each strategyOptions as name (name)}
+          <option value={name}>{name}</option>
+        {/each}
+      </select>
+    {/snippet}
+
+    {#if jobsStatus === 'loading'}
+      <div class="flex flex-col gap-2.5 px-4 py-4" role="status" aria-label={m.loading()}>
+        <span class="skeleton h-4 w-full"></span><span class="skeleton h-4 w-5/6"></span><span class="skeleton h-4 w-2/3"></span>
       </div>
-    {/if}
-    <div class="overflow-x-auto">
+    {:else if jobsStatus !== 'ready'}
+      <div class="px-4 py-6"><DiagnosticError state={jobsStatus} /></div>
+    {:else if !groups.length}
+      <EmptyState icon="square-stack-3" title={m.dashm_jobs_empty_title()} description={m.dashm_jobs_empty_desc()}>
+        {#if selectedStrategy !== 'all' || selectedPair || selectedTimeframe}
+          <button type="button" class="btn btn-sm" onclick={() => selectStrategy('all')}>{m.palette_clear_filter()}</button>
+        {/if}
+      </EmptyState>
+    {:else}
       <table class="table table-sm">
         <thead>
           <tr>
-            <th class="bg-base-200/30 font-medium text-sm">{m.pair()}</th>
-            <th class="bg-base-200/30 font-medium text-sm">{m.timeframe()}</th>
-            <th class="bg-base-200/30 font-medium text-sm text-right">{m.price()}</th>
-            <th class="bg-base-200/30 font-medium text-sm text-right">{m.order_num()}</th>
-            <th class="bg-base-200/30 font-medium text-sm text-right">{m.recent_time()}({$displayTimezone})</th>
-            {#if selectedStrategy !== 'all'}
-              <th class="bg-base-200/30 font-medium text-sm">{m.settings()}</th>
-              <th class="bg-base-200/30 font-medium text-sm">{m.actions()}</th>
-            {:else}
-              <th class="bg-base-200/30 font-medium text-sm">{m.strategy()}</th>
-            {/if}
+            <th>{m.pair()}</th>
+            <th>{m.timeframe()}</th>
+            <th class="num">{m.price()}</th>
+            <th class="num">{m.order_num()}</th>
+            <th>{m.recent_time()} ({$displayTimezone})</th>
+            <th>{m.status()}</th>
+            <th>{m.live_job_parameters()}</th>
+            <th class="w-0"><span class="sr-only">{m.actions()}</span></th>
           </tr>
         </thead>
-        <tbody>
-          {#if jobsStatus !== 'ready' || !getPairsByStrategy(selectedStrategy).length}
-            <tr><td colspan={7}>
-              {#if jobsStatus === 'loading'}<p role="status">{m.loading()}</p>
-              {:else if jobsStatus === 'ready'}{m.no_data()}
-              {:else}<DiagnosticError state={jobsStatus} />{/if}
-            </td></tr>
-          {/if}
-          {#each getPairsByStrategy(selectedStrategy) as item}
-            {@const control = selectedStrategy === 'all' ? undefined : controls[jobKey(item)]}
-            <tr class="hover:bg-base-200/50 transition-colors">
-              <td class="text-sm">
-                <div class="font-mono">{item.pair}</div>
-                <DiagnosticLinks current="strat_job" compact targets={['order', 'kline', 'series']}
-                  selection={{ pair: item.pair, tf: item.tf || undefined, strategy: item.strategy || undefined,
-                    sid: undefined, order_id: undefined }} />
-              </td>
-              <td class="text-sm">{item.tf || item.tfs}</td>
-              <td class="text-sm font-mono text-right">{item.price}</td>
-              <td class="text-sm font-mono text-right">{item.odNum ?? item.totalOdNum}</td>
-              <td class="text-sm font-mono text-right">{fmtDateStrTZ(item.lastBarMS, undefined, $displayTimezone)}</td>
-              {#if selectedStrategy !== 'all'}
-                <td class="text-sm text-base-content/70">
+        {#each groups as group (group.name)}
+          <tbody>
+            <tr class="bb-group-row">
+              <th colspan="8" scope="rowgroup">
+                <span class="text-[0.8125rem] font-semibold text-base-content wrap-anywhere">{group.name}</span>
+                {#if group.version !== undefined}<span class="ml-1.5 font-normal bb-subtle">v{group.version}</span>{/if}
+                <span class="ml-3 font-normal bb-subtle">{m.dashm_jobs_count({ num: group.rows.length })}</span>
+              </th>
+            </tr>
+            {#each group.rows as item (jobKey(item))}
+              {@const control = controls[jobKey(item)]}
+              <tr>
+                <td>
+                  <div class="font-medium">{item.pair}</div>
+                  <DiagnosticLinks current="strat_job" compact targets={['order', 'kline', 'series']}
+                    selection={{ pair: item.pair, tf: item.tf || undefined, strategy: item.strategy || undefined,
+                      sid: undefined, order_id: undefined }} />
+                </td>
+                <td class="bb-muted">{item.tf}</td>
+                <td class="num">{item.price}</td>
+                <td class="num">{item.odNum}</td>
+                <td class="whitespace-nowrap">{fmtTime(item.lastBarMS, $displayTimezone)}</td>
+                <td>
                   {#if control}
-                    <div>{control.enabled ? m.live_entry_enabled() : m.live_entry_paused()}</div>
-                    {#each control.params as param (param.name)}
-                      <div class="font-mono">{param.name} = {param.value}</div>
-                    {/each}
+                    <span class="badge badge-soft badge-sm {control.enabled ? 'badge-success' : 'badge-warning'}">
+                      {control.enabled ? m.live_entry_enabled() : m.live_entry_paused()}
+                    </span>
+                  {:else}
+                    <span class="bb-subtle">-</span>
                   {/if}
                 </td>
-                <td>
+                <td class="max-w-[22rem]">
+                  {#if control?.params.length}
+                    <div class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs bb-muted">
+                      {#each control.params as param (param.name)}
+                        <span class="wrap-anywhere">{param.name}={param.value}</span>
+                      {/each}
+                    </div>
+                  {:else}
+                    <span class="bb-subtle">-</span>
+                  {/if}
+                </td>
+                <td class="text-right">
                   {#if canWrite && control}
-                    <div class="flex flex-wrap gap-2">
+                    <div class="flex justify-end gap-1 whitespace-nowrap">
                       {#if control.can_edit}
-                        <button class="btn btn-xs btn-primary" disabled={busy} onclick={() => editJobArgs(control)}>{m.edit()}</button>
+                        <button class="btn btn-ghost btn-xs" disabled={busy} onclick={() => editJobArgs(control)}>{m.edit()}</button>
                       {/if}
                       {#if control.can_toggle}
-                        <button class="btn btn-xs btn-outline" disabled={busy} onclick={() => toggleJob(control)}>
+                        <button class="btn btn-ghost btn-xs" disabled={busy} onclick={() => toggleJob(control)}>
                           {control.enabled ? m.live_pause_entry() : m.live_resume_entry()}
                         </button>
                       {/if}
                     </div>
                   {/if}
                   {#if (!showJobEdit || !activeJob || jobKey(activeJob) !== jobKey(item)) && jobReceipt?.key === jobKey(item)}
-                    <OperationReceiptView receipt={jobReceipt?.result} action={receiptAction}
-                      success={jobReceipt?.action === 'params' ? m.save_success()
-                        : jobReceipt?.action === 'pause' ? m.live_entry_paused() : m.live_entry_enabled()} />
+                    <div class="min-w-48 text-left">
+                      <OperationReceiptView receipt={jobReceipt?.result} action={receiptAction}
+                        success={jobReceipt?.action === 'params' ? m.save_success()
+                          : jobReceipt?.action === 'pause' ? m.live_entry_paused() : m.live_entry_enabled()} />
+                    </div>
                   {/if}
                 </td>
-              {:else}
-                <td class="text-sm">
-                  <div title={item.strategies.join(', ')}>
-                    {item.strategyCount}
-                  </div>
-                </td>
-              {/if}
-            </tr>
-          {/each}
-        </tbody>
+              </tr>
+            {/each}
+          </tbody>
+        {/each}
       </table>
-    </div>
-  </div>
+    {/if}
+  </Panel>
 </div>
+
+<style>
+  .bb-group-row > th {
+    background: var(--color-base-200);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+</style>

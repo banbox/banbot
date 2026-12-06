@@ -56,24 +56,37 @@
 	}
 </script>
 
-<div class="space-y-3">
-	<div class="flex flex-wrap gap-2">
-		{#each Object.entries(files) as [key, name]}
-			<button type="button" class="btn btn-sm" class:btn-active={file === key} aria-pressed={file === key}
-				disabled={busy} onclick={() => load(key as File)}>{name}</button>
-		{/each}
+<section class="bb-panel">
+	<div class="bb-panel-head">
+		<h2 class="bb-panel-title">{m.dev_set_config_file()}</h2>
+		<div class="join">
+			{#each Object.entries(files) as [key, name]}
+				<button type="button" class="btn btn-sm join-item font-mono text-xs" class:btn-active={file === key} aria-pressed={file === key}
+					disabled={busy} onclick={() => load(key as File)}>{name}</button>
+			{/each}
+		</div>
 	</div>
-	<p class="text-sm text-base-content/70">{file === 'local' ? m.local_config_desc() : m.global_config_desc()}</p>
-	<p class="text-sm text-base-content/70" id="setup-yaml-help">{m.setup_yaml_help()}</p>
-	{#if digest !== undefined}
-		<label class="sr-only" for="setup-yaml">{m.setup_yaml()}</label>
-		<textarea id="setup-yaml" class="textarea min-h-80 w-full resize-y font-mono" bind:value={content}
-			aria-describedby="setup-yaml-help" spellcheck={false} autocomplete="off" autocapitalize="off"
-			disabled={busy}></textarea>
-	{/if}
-	<div class="flex flex-wrap gap-2">
-		<button class="btn btn-primary" type="button" disabled={busy || digest === undefined} onclick={save}>{m.save()}</button>
-		<button class="btn btn-ghost" type="button" disabled={busy} onclick={() => load(file)}>{m.setup_reload()}</button>
+	<div class="bb-panel-body flex flex-col gap-2">
+		<p class="text-[0.8125rem] bb-muted">{file === 'local' ? m.local_config_desc() : m.global_config_desc()}</p>
+		<p class="text-[0.8125rem] bb-muted" id="setup-yaml-help">{m.setup_yaml_help()}</p>
+		{#if digest !== undefined}
+			<label class="sr-only" for="setup-yaml">{m.setup_yaml()}</label>
+			<textarea id="setup-yaml" class="textarea min-h-[28rem] w-full resize-y font-mono text-xs leading-relaxed" bind:value={content}
+				aria-describedby="setup-yaml-help" spellcheck={false} autocomplete="off" autocapitalize="off"
+				disabled={busy}></textarea>
+		{:else if busy}
+			<div class="skeleton h-64 w-full" role="status" aria-label={m.loading()}></div>
+		{/if}
 	</div>
-	<p class="text-sm" class:text-error={failed} role="status">{busy ? m.loading() : status}</p>
-</div>
+	<div class="flex flex-wrap items-center gap-2 border-t border-base-300 px-4 py-2.5">
+		<p class="mr-auto min-w-0 text-[0.8125rem]" class:text-error={failed} class:bb-muted={!failed} role="status">
+			{#if busy}
+				<span class="inline-flex items-center gap-2"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}</span>
+			{:else}
+				{status}
+			{/if}
+		</p>
+		<button class="btn btn-sm btn-ghost" type="button" disabled={busy} onclick={() => load(file)}>{m.setup_reload()}</button>
+		<button class="btn btn-sm btn-primary" type="button" disabled={busy || digest === undefined} onclick={save}>{m.save()}</button>
+	</div>
+</section>

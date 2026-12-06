@@ -113,7 +113,7 @@
 				<Icon name="chevron-down" class="h-4 w-4" />
 			{:else if node.type === 'leaf'}
 				{#if node.name.endsWith('.go')}
-				<img src="/img/gopher_38.png" class="h-4 w-4" />
+				<img src="/img/gopher_38.png" class="h-4 w-4" alt="" />
 				{:else}
 				<Icon name="document" class="h-4 w-4" />
 				{/if}
@@ -139,12 +139,12 @@
 
 {#if showMenu}
 	<div 
-		class="context-menu px-4" 
+		class="context-menu" role="menu" 
 		style="left: {menuX}px; top: {menuY}px"
 	>
 		{#each menuItems as item}
 			<div 
-				class="menu-item" 
+				class="menu-item" role="menuitem" tabindex="-1"
 				onclick={(e) => handleMenuClick(e, item.key)}
 			>
 				{#if item.icon}
@@ -165,11 +165,13 @@
 	}
 
 	.tree-view_node > .tree-view_content:hover {
-		background-color: rgba(0, 0, 0, 0.05);
+		background-color: var(--bb-hover);
 	}
 
 	.tree-view_node > .tree-view_content.active {
-		background-color: rgba(0, 0, 0, 0.08);
+		background-color: var(--bb-selected);
+		color: var(--bb-link);
+		font-weight: 500;
 	}
 
 	.tree-view_content {
@@ -178,18 +180,21 @@
 		gap: 0.4rem;
 		padding: 0 0.55rem;
 		width: 100%;
-		height: 1.8rem;
+		height: 1.75rem;
 		color: inherit;
 		text-align: left;
-		font-size: 0.85rem;
-		border-radius: .35rem;
+		font-size: 0.8125rem;
+		border-radius: var(--radius-field);
+		transition: background-color 150ms var(--bb-ease);
 	}
 
 	.tree-view_arrow {
 		align-items: center;
 		display: flex;
+		flex: none;
 		width: 1rem;
 		height: 1rem;
+		color: var(--bb-subtle);
 	}
 
 	.tree-view_children {
@@ -205,19 +210,23 @@
 		inset-inline-start: 0;
 		top: 0;
 		width: 1px;
-		background-color: oklch(0.278078 0.029596 256.848);
-		opacity: 0.1;
+		background-color: var(--color-base-300);
 		content: "";
 	}
 
 	.context-menu {
 		position: fixed;
 		background: var(--color-base-100);
-		border-radius: var(--rounded-lg, 0.5rem);
+		border: 1px solid var(--color-base-300);
+		border-radius: var(--radius-box);
 		padding: 0.25rem;
-		min-width: 120px;
-		box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+		min-width: 10rem;
+		box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3);
 		z-index: 1000;
+	}
+
+	:global(:root[data-theme="dark"]) .context-menu {
+		background: var(--color-base-200);
 	}
 
 	.menu-icon {
@@ -234,14 +243,14 @@
 		align-items: center;
 		gap: 0.5rem;
 		cursor: pointer;
-		border-radius: var(--rounded-btn, 0.5rem);
+		border-radius: var(--radius-field);
 		height: 1.75rem;
-		font-size: 0.75rem;
+		font-size: 0.8125rem;
 		line-height: 1rem;
 	}
 
 	.menu-item:hover {
-		background-color: rgba(0,0,0,0.05);
+		background-color: var(--bb-hover);
 	}
 
 	.disabled {

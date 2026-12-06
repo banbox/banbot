@@ -24,33 +24,62 @@
     { timeframe: '1M', multiplier: 1, timespan: 'month', secs: 2592000 },
   ] as const satisfies readonly Period[];
 
+  // 数量为 1 时用单数文案（英文 1 Minute / 5 Minutes；中文两者相同）
+  const singular = {
+    minute: m.kline_period_minute, hour: m.kline_period_hour, day: m.kline_period_day,
+    week: m.kline_period_week, month: m.kline_period_month,
+  };
+  const unitName = (period: (typeof periods)[number]) =>
+    (period.multiplier === 1 ? singular[period.timespan] : m[period.timespan])().trim();
+
   function handlePeriodClick(period: Period) {
     $ctx.clickSymbolPeriod += 1;
     $save.period = period;
     show = false;
   }
+
+  // 方向键在周期之间移动焦点
+  function moveFocus(event: KeyboardEvent) {
+    const step = { ArrowRight: 1, ArrowDown: 3, ArrowLeft: -1, ArrowUp: -3 }[event.key];
+    if (!step) return;
+    const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button')];
+    const next = buttons[buttons.indexOf(document.activeElement as HTMLButtonElement) + step];
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  }
 </script>
 
-<Modal {title} width={500} bind:show={show} buttons={[]}>
-  <div class="p-2">
-    <ul class="flex flex-wrap justify-center gap-2">
-      {#each periods as period}
-        <li 
-          class="w-[140px] h-[85px] flex items-center justify-center cursor-pointer rounded-lg"
-          class:hover:bg-base-200={period.timeframe !== $save.period?.timeframe}
-          class:bg-primary={period.timeframe === $save.period?.timeframe}
-          class:text-primary-content={period.timeframe === $save.period?.timeframe}
-          onclick={() => handlePeriodClick(period)}
-        >
-          <span>{period.multiplier} {m[period.timespan]()}</span>
-        </li>
-      {/each}
-    </ul>
+<Modal {title} width={340} bind:show={show} buttons={[]}>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="grid grid-cols-3 gap-1" onkeydown={moveFocus}>
+    {#each periods as period}
+      {@const current = period.timeframe === $save.period?.timeframe}
+      <button type="button" class="period" class:is-current={current} aria-pressed={current}
+        data-autofocus={current ? '' : undefined} onclick={() => handlePeriodClick(period)}>
+        <span class="font-medium">{period.timeframe}</span>
+        <span class="period-name">{period.multiplier} {unitName(period)}</span>
+      </button>
+    {/each}
   </div>
 </Modal>
 
 <style>
-  li {
-    border: 1px solid hsl(var(--bc) / 0.1);
+  .period {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0.375rem 0.625rem;
+    border-radius: var(--radius-field);
+    font-size: 0.8125rem;
+    line-height: 1.3;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 150ms var(--bb-ease);
   }
+  .period:hover { background: var(--bb-hover); }
+  .period-name { font-size: 0.75rem; color: var(--bb-subtle); }
+  .period.is-current { background: var(--bb-selected); color: var(--bb-link); }
+  .period.is-current .period-name { color: inherit; }
 </style>

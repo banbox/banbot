@@ -1,7 +1,7 @@
 <script lang="ts">
+  import FramePanel from '$lib/backtest/FramePanel.svelte';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { site } from '$lib/stores/site';
   import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStr } from '$lib/dateutil';
   import { localizeHref } from '$lib/paraglide/runtime';
@@ -16,6 +16,8 @@
   import { equityPoints, inputMatch, returnPoints, type Benchmark, type Curve, type Line, type TimeWindow } from '$lib/results/research';
   import type { ExportRow } from '$lib/results/report-download';
   import { benchmarkExcess, savedReturnStats } from '$lib/results/return-stats';
+  import Icon from '$lib/Icon.svelte';
+  import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
   type SavedCurve = { data: Curve | null; error?: string };
 
@@ -32,16 +34,16 @@
   let checkingResults = $state(false);
   let comparedResults = $state<DeterminismResult | null>(null);
   let resultsError = $state('');
+  // 各回测的收益率曲线叠加；选了基准后再叠一条买入持有
   const chartLines = $derived.by((): Line[] => {
-    if (!benchmark) return [];
-    return [
-      ...tasks.map(task => ({
-        label: `#${task.id}`,
-        points: returnPoints(equityPoints(curves[task.id]?.data))
-      })).filter(line => line.points.length >= 2),
-      { label: `${m.research_benchmark()} · ${benchmark.symbol}`, points: benchmark.points }
-    ];
+    const lines: Line[] = tasks.map(task => ({
+      label: `#${task.id}`,
+      points: returnPoints(equityPoints(curves[task.id]?.data))
+    })).filter(line => line.points.length >= 2);
+    if (benchmark) lines.push({ label: `${m.research_benchmark()} · ${benchmark.symbol}`, points: benchmark.points });
+    return lines;
   });
+  const curvesLoading = $derived(tasks.some(task => task.status === 3 && !curves[task.id]));
   const assetIDs = $derived(tasks.filter(task => task.hasAssets).map(task => task.id));
   const inputFields = [
     ['strategies', m.strategy], ['strategyVersion', m.bt_strategy_version], ['timeWindow', m.time_range],
@@ -58,18 +60,25 @@
     { key: 'orderNum', label: m.order_num, unit: '', direction: 0 },
     { key: 'totFee', label: m.tot_fee, unit: '', direction: 0 }
   ];
-  const metrics = $derived(metricFields.map(metric => ({
-    ...metric,
-    cells: tasks.map((task, index) => {
-      const value = task.metrics[metric.key] ?? null;
-      const baseline = tasks[0].metrics[metric.key];
-      return {
-        taskID: task.id,
-        value,
-        delta: index === 0 || value === null || baseline == null ? null : value - baseline
-      };
-    })
-  })));
+  const metrics = $derived(metricFields.map(metric => {
+    const values = tasks.map(task => task.metrics[metric.key] ?? null).filter((value): value is number => value !== null);
+    // 有方向的指标标出最优值；全部相同或只有一个值时不标
+    const best = metric.direction && values.length >= 2 && new Set(values).size > 1
+      ? (metric.direction > 0 ? Math.max(...values) : Math.min(...values)) : null;
+    return {
+      ...metric,
+      cells: tasks.map((task, index) => {
+        const value = task.metrics[metric.key] ?? null;
+        const baseline = tasks[0].metrics[metric.key];
+        return {
+          taskID: task.id,
+          value,
+          best: best !== null && value === best,
+          delta: index === 0 || value === null || baseline == null ? null : value - baseline
+        };
+      })
+    };
+  }));
   const metricExport = $derived(metrics.flatMap(metric => metric.cells.map(cell => ({
     metric: metric.key,
     unit: metric.unit,
@@ -196,9 +205,9 @@
   }
 
   function showInput(key: string, value: unknown, timezone: string) {
-    if (value === null || value === undefined || value === '') return '—';
+    if (value === null || value === undefined || value === '') return '-';
     if (key === 'timeWindow' && Array.isArray(value)) {
-      return value.map(ms => fmtDateStr(ms, 'YYYY-MM-DD HH:mm:ss', timezone)).join(' → ');
+      return value.map(ms => fmtDateStr(ms, 'YYYY-MM-DD HH:mm:ss', timezone)).join(' – ');
     }
     if (typeof value === 'boolean') return value ? m.yes() : m.no();
     return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
@@ -211,80 +220,186 @@
       case 3: return m.bt_completed();
       case 4: return m.bt_failed();
       case cancelled: return m.bt_cancelled();
-      default: return '—';
+      default: return '-';
     }
   }
+
+  function statusTone(status: number) {
+    return status === 3 ? 'badge-success' : status === 4 ? 'badge-error' : status === 2 ? 'badge-info' : 'badge-ghost';
+  }
+
+  const monoInputs = ['configFingerprint', 'inputFingerprint', 'strategyVersion', 'parameters', 'fees'];
 
   function showNumber(value: number) {
     return new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(value);
   }
 </script>
 
-<div class="container mx-auto max-w-[1500px] px-4 py-6 space-y-6">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <h1 class="text-2xl font-bold">{m.bt_compare()}</h1>
-    <a class="btn btn-outline btn-sm" href={localizeHref('/backtest')}>{m.backtest_history()}</a>
-  </div>
+<div class="bb-page">
+  <PageHeader title={m.bt_compare()} backHref={localizeHref('/backtest')} backLabel={m.backtest_history()}>
+    {#snippet meta()}
+      {#if tasks.length}
+        <span class="bb-muted text-[0.8125rem] tabular-nums">{tasks.map(task => `#${task.id}`).join(' · ')}</span>
+      {/if}
+    {/snippet}
+  </PageHeader>
 
   {#if batchIDs.length > compareLimit}
-    <fieldset class="flex flex-wrap items-center gap-3 text-sm">
-      <legend class="font-medium mb-2">{m.bt_compare_limit()}</legend>
-      {#each batchIDs as id (id)}
-        <label class="flex items-center gap-1.5">
-          <input class="checkbox checkbox-sm" type="checkbox" value={id} bind:group={selected}
-            disabled={loading || (selected.length >= compareLimit && !selected.includes(id))}/>
-          #{id}
-        </label>
-      {/each}
-      <button class="btn btn-primary btn-sm" disabled={loading || selected.length < 2} onclick={() => loadMetrics(selected.join(','))}>{m.bt_compare()}</button>
-    </fieldset>
+    <Panel title={m.bt_compare_pick()} count={`${selected.length} / ${compareLimit}`}>
+      {#snippet actions()}
+        <button class="btn btn-sm" disabled={loading || selected.length < 2} onclick={() => loadMetrics(selected.join(','))}>
+          <Icon name="compare" class="size-4" />{m.bt_compare()}
+        </button>
+      {/snippet}
+      <fieldset class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[0.8125rem]">
+        <legend class="bb-muted mb-2 text-xs">{m.bt_compare_limit()}</legend>
+        {#each batchIDs as id (id)}
+          <label class="flex cursor-pointer items-center gap-1.5 tabular-nums">
+            <input class="checkbox checkbox-xs" type="checkbox" value={id} bind:group={selected}
+              disabled={loading || (selected.length >= compareLimit && !selected.includes(id))}/>
+            #{id}
+          </label>
+        {/each}
+      </fieldset>
+    </Panel>
   {/if}
 
-  {#if loading}<p role="status">{m.loading()}</p>{/if}
-  {#if error}<p class="text-error" role="alert">{error}</p>{/if}
+  {#if loading}
+    <div class="bb-panel flex flex-col gap-3 p-4" role="status" aria-label={m.loading()}>
+      <div class="skeleton h-4 w-48"></div>
+      <div class="skeleton h-40 w-full"></div>
+      <div class="skeleton h-4 w-2/3"></div>
+      <div class="skeleton h-4 w-1/2"></div>
+    </div>
+  {/if}
+  {#if error}
+    <div class="bb-panel">
+      <EmptyState tone="error" icon="alert" title={m.bt_compare_failed()} description={error}>
+        <a class="btn btn-sm" href={localizeHref('/backtest')}>{m.backtest_history()}</a>
+      </EmptyState>
+    </div>
+  {:else if !loading && !tasks.length}
+    <div class="bb-panel">
+      <EmptyState icon="compare" title={m.bt_compare_empty()} description={m.bt_compare_empty_desc()}>
+        <a class="btn btn-sm" href={localizeHref('/backtest')}>{m.backtest_history()}</a>
+      </EmptyState>
+    </div>
+  {/if}
 
   {#if tasks.length}
     {@const benchmarkBounds = timeWindow(tasks[0])}
-    {#if canCompareResults(tasks) && !loading && !error}
-      <div class="space-y-2">
-        <button type="button" class="btn btn-outline btn-sm" disabled={checkingResults} onclick={checkResults}>
-          {m.bt_check_results()}
-        </button>
-        {#if checkingResults}<p role="status">{m.loading()}</p>{/if}
-        {#if resultsError}<p class="text-error" role="alert">{resultsError}</p>{/if}
-        {#if comparedResults}
-          <p role="status">{comparedResults.equal ? m.bt_results_equal() : m.bt_results_differ()}
-            <span class="text-xs opacity-70">v{comparedResults.version}</span>
-          </p>
-          {#if comparedResults.difference}
-            <code class="break-all">{comparedResults.difference.path}</code>
-            <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+    <section class="bb-panel" aria-labelledby="backtest-returns">
+      <div class="bb-panel-head">
+        <h2 id="backtest-returns" class="bb-panel-title">{m.research_return()}</h2>
+        {#if tasks.some(task => curves[task.id]?.data?.dailyEquity?.length)}
+          <ReportDownload filename={`backtest-compare-${tasks.map(task => task.id).join('-')}-returns`}
+            label={m.research_export_returns()} load={loadReturnExport} />
+        {/if}
+      </div>
+      <div class="bb-panel-body flex min-w-0 flex-col gap-3">
+        {#if benchmarkBounds && chartLines.length}
+          <ResearchChart label={m.research_return()} lines={chartLines} bounds={benchmarkBounds} />
+        {:else if curvesLoading}
+          <div class="skeleton h-[190px] w-full" role="status" aria-label={m.loading()}></div>
+        {:else}
+          <p class="bb-muted text-[0.8125rem]" role="status">{m.research_curve_missing()}</p>
+        {/if}
+        {#if tasks[0].status === 3 && benchmarkBounds}
+          <div class="border-t border-base-300 pt-3">
+            {#key curveRequest}
+              {@const request = curveRequest}
+              <BenchmarkControl taskID={tasks[0].id} update={value => {
+                if (request === curveRequest) benchmark = value;
+              }} />
+            {/key}
+          </div>
+        {/if}
+      </div>
+    </section>
+
+    <section class="bb-panel" aria-labelledby="backtest-metrics">
+      <div class="bb-panel-head">
+        <h2 id="backtest-metrics" class="bb-panel-title">{m.bt_metrics()}</h2>
+        <ReportDownload filename={`backtest-compare-${tasks.map(task => task.id).join('-')}-metrics`} rows={metricExport} />
+      </div>
+      <div class="bb-panel-flush">
+        <table class="table table-sm">
+          <thead><tr><th scope="col" class="w-40">{m.bt_metrics()}</th>{#each tasks as task, index (task.id)}
+            <th scope="col" class="num min-w-32">
+              <a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}>#{task.id}</a>{#if index === 0}<span class="ml-1.5 font-normal">{m.bt_baseline()}</span>{/if}
+            </th>
+          {/each}</tr></thead>
+          <tbody>{#each metrics as metric (metric.key)}
+            <tr><th scope="row" class="bb-muted font-normal">{metric.label()}</th>{#each metric.cells as { taskID, value, delta, best } (taskID)}
+              <td class="num" class:font-semibold={best}>
+                {value == null ? '-' : `${showNumber(value)}${metric.unit}`}{#if best}<span class="sr-only"> ({m.bt_best()})</span>{/if}
+                {#if delta !== null}
+                  <span class="delta" class:up={delta * metric.direction > 0} class:down={delta * metric.direction < 0}>
+                    {delta > 0 ? '+' : ''}{showNumber(delta)}{metric.unit === '%' ? ' pp' : ''}
+                  </span>
+                {/if}
+              </td>
+            {/each}</tr>
+          {/each}</tbody>
+        </table>
+      </div>
+      {#if canCompareResults(tasks) && !loading && !error}
+        <div class="flex flex-col gap-2 border-t border-base-300 px-4 py-2.5 text-[0.8125rem]">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span class="bb-muted">{m.bt_consistency()}</span>
+            <button type="button" class="btn btn-xs" disabled={checkingResults} onclick={checkResults}>
+              {#if checkingResults}<span class="loading loading-spinner loading-xs" role="status" aria-label={m.loading()}></span>{/if}
+              {m.bt_check_results()}
+            </button>
+            {#if comparedResults}
+              <span role="status" class="inline-flex items-center gap-2">
+                <span class="badge badge-sm badge-soft {comparedResults.equal ? 'badge-success' : 'badge-warning'}">
+                  {comparedResults.equal ? m.bt_results_equal() : m.bt_results_differ()}
+                </span>
+                <span class="bb-subtle text-xs">v{comparedResults.version}</span>
+              </span>
+            {/if}
+            {#if resultsError}<span class="text-error" role="alert">{resultsError}</span>{/if}
+          </div>
+          {#if comparedResults?.difference}
+            <code class="break-all text-xs">{comparedResults.difference.path}</code>
+            <dl class="bb-dl">
               {#each [comparedResults.difference.left, comparedResults.difference.right] as value, i (i)}
                 <dt>#{tasks[i].id}</dt>
-                <dd class="break-all font-mono">{value ? value.json + (value.truncated ? '…' : '') : m.bt_result_missing()}</dd>
+                <dd class="font-mono text-xs">{value ? value.json + (value.truncated ? '…' : '') : m.bt_result_missing()}</dd>
               {/each}
             </dl>
           {/if}
-        {/if}
+        </div>
+      {/if}
+    </section>
+
+    <section class="bb-panel" aria-labelledby="backtest-inputs">
+      <div class="bb-panel-head">
+        <h2 id="backtest-inputs" class="bb-panel-title">
+          {m.bt_input_differences()}{#if differences.length}<span class="bb-subtle ml-2 font-normal tabular-nums">{differences.length}</span>{/if}
+        </h2>
       </div>
-    {/if}
-    <section aria-labelledby="backtest-inputs">
-      <h2 id="backtest-inputs" class="text-lg font-semibold mb-2">{m.bt_input_differences()}</h2>
-      <div class="overflow-x-auto">
+      <div class="bb-panel-flush">
         <table class="table table-sm">
-          <thead><tr><th scope="col">{m.configuration()}</th>{#each tasks as task (task.id)}
-            <th scope="col" class="min-w-32"><a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}>#{task.id}</a></th>
+          <thead><tr><th scope="col" class="w-40">{m.configuration()}</th>{#each tasks as task (task.id)}
+            <th scope="col" class="min-w-40"><a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}>#{task.id}</a></th>
           {/each}</tr></thead>
           <tbody>
-            <tr><th scope="row">{m.status()}</th>{#each tasks as task (task.id)}<td>{showStatus(task.status)}</td>{/each}</tr>
+            <tr><th scope="row" class="bb-muted font-normal">{m.status()}</th>{#each tasks as task (task.id)}
+              <td><span class="badge badge-sm badge-soft {statusTone(task.status)}">{showStatus(task.status)}</span></td>
+            {/each}</tr>
             {#each inputFields as [key, label] (key)}
-              <tr class={differences.includes(key) ? 'bg-warning/10' : ''}>
-                <th scope="row">{label()}{#if differences.includes(key)}<span class="sr-only"> {m.bt_different()}</span>{/if}</th>
+              {@const differs = differences.includes(key)}
+              <tr class:differs>
+                <th scope="row" class="font-normal" class:bb-muted={!differs}>
+                  <span class="inline-flex items-center gap-1.5">{label()}{#if differs}<span class="badge badge-xs badge-soft badge-warning">{m.bt_different()}</span>{/if}</span>
+                </th>
                 {#each tasks as task (task.id)}
                   {@const match = inputMatch(tasks[0].inputs.inputFingerprint, task.inputs.inputFingerprint)}
-                  <td><div class="max-h-40 overflow-auto whitespace-pre-wrap break-all">{showInput(key, task.inputs[key], $displayTimezone)}</div>
+                  <td class="align-top"><div class="max-h-40 overflow-auto whitespace-pre-wrap break-all {monoInputs.includes(key) ? 'font-mono text-xs' : ''}">{showInput(key, task.inputs[key], $displayTimezone)}</div>
                     {#if key === 'inputFingerprint' && task.id !== tasks[0].id && match !== null}
-                      <span class="text-xs">{match ? m.research_input_same() : m.research_input_different()}</span>
+                      <span class="text-xs {match ? 'text-success' : 'text-warning'}">{match ? m.research_input_same() : m.research_input_different()}</span>
                     {/if}
                   </td>
                 {/each}
@@ -293,76 +408,47 @@
           </tbody>
         </table>
       </div>
-      <p class="mt-2 text-sm opacity-75">{m.research_input_scope()}</p>
-      {#if tasks.some(task => task.inputs.inputFingerprint == null)}
-        <p class="mt-1 text-sm opacity-75">{m.research_missing_snapshot()}</p>
-      {/if}
-    </section>
-
-    <section aria-labelledby="backtest-metrics">
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="backtest-metrics" class="text-lg font-semibold">{m.bt_metrics()}</h2>
-        <ReportDownload filename={`backtest-compare-${tasks.map(task => task.id).join('-')}-metrics`} rows={metricExport} />
-      </div>
-      <div class="overflow-x-auto">
-        <table class="table table-sm tabular-nums">
-          <thead><tr><th scope="col">{m.bt_metrics()}</th>{#each tasks as task, index (task.id)}
-            <th scope="col" class="min-w-32">#{task.id}{#if index === 0} · {m.bt_baseline()}{/if}</th>
-          {/each}</tr></thead>
-          <tbody>{#each metrics as metric (metric.key)}
-            <tr><th scope="row">{metric.label()}</th>{#each metric.cells as { taskID, value, delta } (taskID)}
-              <td>
-                {value == null ? '—' : `${showNumber(value)}${metric.unit}`}
-                {#if delta !== null}
-                  <span class="ml-1 text-xs" class:text-success={delta * metric.direction > 0} class:text-error={delta * metric.direction < 0}>
-                    ({delta > 0 ? '+' : ''}{showNumber(delta)}{metric.unit === '%' ? ' pp' : ''})
-                  </span>
-                {/if}
-              </td>
-            {/each}</tr>
-          {/each}</tbody>
-        </table>
+      <div class="bb-subtle flex flex-col gap-1 border-t border-base-300 px-4 py-2 text-xs">
+        <p>{m.research_input_scope()}</p>
+        {#if tasks.some(task => task.inputs.inputFingerprint == null)}
+          <p>{m.research_missing_snapshot()}</p>
+        {/if}
       </div>
     </section>
 
-    <section aria-labelledby="backtest-returns" class="min-w-0 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="backtest-returns" class="text-lg font-semibold">{m.research_return_stats()}</h2>
-        {#if tasks.some(task => curves[task.id]?.data?.dailyEquity?.length)}
-          <ReportDownload filename={`backtest-compare-${tasks.map(task => task.id).join('-')}-returns`}
-            label={m.research_export_returns()} load={loadReturnExport} />
-        {/if}
-      </div>
-      {#if tasks[0].status === 3 && benchmarkBounds}
-        {#key curveRequest}
-          {@const request = curveRequest}
-          <BenchmarkControl taskID={tasks[0].id} update={value => {
-            if (request === curveRequest) benchmark = value;
-          }} />
-        {/key}
-        {#if chartLines.length}
-          <ResearchChart label={m.research_return()} lines={chartLines} bounds={benchmarkBounds} />
-        {/if}
-      {/if}
-      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <Panel title={m.research_return_stats()} flush>
+      <div class="overflow-hidden"><div class="analytics-grid">
         {#each tasks as task (task.id)}
-          <div class="min-w-0 border border-base-300 p-3">
+          <div class="min-w-0 p-4">
             <ReturnAnalytics title={`#${task.id}`} dailyEquity={curves[task.id]?.data?.dailyEquity}
               {benchmark} bounds={timeWindow(task)} loading={task.status === 3 && !curves[task.id]}
               error={curves[task.id]?.error} />
           </div>
         {/each}
-      </div>
-    </section>
+      </div></div>
+    </Panel>
 
-    <section aria-labelledby="backtest-assets">
-      <h2 id="backtest-assets" class="text-lg font-semibold mb-2">{m.compare_assets()}</h2>
+    <section class="bb-panel" aria-labelledby="backtest-assets">
+      <div class="bb-panel-head"><h2 id="backtest-assets" class="bb-panel-title">{m.compare_assets()}</h2></div>
       {#if assetIDs.length >= 2}
-        <iframe title={m.compare_assets()} class="h-[520px] w-full border border-base-300"
-          src={`${$site.apiHost}/api/dev/compare_assets?ids=${assetIDs.join(',')}`}></iframe>
+        <FramePanel title={m.compare_assets()} class="overflow-hidden rounded-b-md"
+          path={`/dev/compare_assets?ids=${assetIDs.join(',')}`} />
       {:else}
-        <p class="text-sm opacity-70">{m.bt_assets_unavailable()}</p>
+        <p class="bb-muted px-4 py-6 text-center text-[0.8125rem]">{m.bt_assets_unavailable()}</p>
       {/if}
     </section>
   {/if}
 </div>
+
+<style>
+  .delta { display: block; font-size: 0.75rem; font-weight: 400; color: var(--bb-subtle); }
+  .delta:global(.up) { color: var(--bb-up); }
+  .delta:global(.down) { color: var(--bb-down); }
+  tr.differs > :is(th, td) { background: color-mix(in oklab, var(--color-warning) 9%, transparent); }
+  .analytics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    margin: 0 -1px -1px 0;
+  }
+  .analytics-grid > div { border-right: 1px solid var(--color-base-300); border-bottom: 1px solid var(--color-base-300); }
+</style>

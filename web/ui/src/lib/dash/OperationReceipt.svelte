@@ -10,19 +10,23 @@
   } = $props();
 </script>
 
-<div class="text-sm break-words" role="status">
+<div class="text-[0.8125rem] wrap-anywhere" role="status">
   {#if receipt}
     {@const { status, counts, replayed } = receipt}
-    <p class:text-success={status === 'success'} class:text-warning={status === 'warning'}
-      class:text-error={status === 'error' || status === 'forbidden'}>
-      <span class="font-medium">{action}</span>{#if target} · {target}{/if}
-      <span> · {status === 'forbidden' ? m.u6_receipt_forbidden()
-        : status === 'error' ? m.live_operation_failed()
-        : status === 'warning' ? m.u6_receipt_partial()
-        : counts ? m.wp16_close_submitted(counts) : success}</span>
-      {#if counts && status !== 'success'} {m.wp16_close_submitted(counts)}{/if}
-      {#if counts?.filled} {m.filled_orders({ num: counts.filled })}{/if}
-      {#if replayed} {m.u6_receipt_replayed()}{/if}
+    <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span class="badge badge-soft badge-sm whitespace-nowrap" class:badge-success={status === 'success'}
+        class:badge-warning={status === 'warning'} class:badge-error={status === 'error' || status === 'forbidden'}>{action}</span>
+      {#if target}<span class="font-medium">{target}</span>{/if}
+      <span class:text-success={status === 'success'} class:text-warning={status === 'warning'}
+        class:text-error={status === 'error' || status === 'forbidden'}>
+        {status === 'forbidden' ? m.u6_receipt_forbidden()
+          : status === 'error' ? m.live_operation_failed()
+          : status === 'warning' ? m.u6_receipt_partial()
+          : counts ? m.wp16_close_submitted(counts) : success ?? m.lifecycle_ok()}
+      </span>
+      {#if counts && status !== 'success'}<span>{m.wp16_close_submitted(counts)}</span>{/if}
+      {#if counts?.filled}<span>{m.filled_orders({ num: counts.filled })}</span>{/if}
+      {#if replayed}<span class="bb-muted">{m.u6_receipt_replayed()}</span>{/if}
     </p>
   {/if}
 </div>

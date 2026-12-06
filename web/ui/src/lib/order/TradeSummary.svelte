@@ -2,6 +2,7 @@
   import { fmtDateStr } from '$lib/dateutil';
   import { displayTimezone } from '$lib/stores/timezone';
   import * as m from '$lib/paraglide/messages';
+  import Icon from '$lib/Icon.svelte';
 
   interface Summary {
     drawdowns: { peak_ms: number; trough_ms: number; recovery_ms: number; depth: number }[] | null;
@@ -31,7 +32,7 @@
   }
 
   function date(ms: number, tz: string) {
-    return ms ? fmtDateStr(ms, 'YYYY-MM-DD HH:mm:ss', tz) : '–';
+    return ms ? fmtDateStr(ms, 'YYYY-MM-DD HH:mm:ss', tz) : '-';
   }
 
   function duration(ms: number) {
@@ -43,43 +44,43 @@
   }
 </script>
 
-<div class="my-2">
-  <button class="btn btn-sm btn-outline" type="button" disabled={loading} onclick={load}>
-    <span class="i-lucide-chart-no-axes-column" aria-hidden="true"></span>
+<div>
+  <button class="btn btn-sm" type="button" disabled={loading} onclick={load}>
+    <Icon name="chart-bar" class="size-4" />
     {loading ? m.loading() : m.order_diagnostics()}
   </button>
-  {#if error}<p class="mt-2 text-sm text-error" role="alert">{error}</p>{/if}
+  {#if error}<p class="mt-2 text-xs text-error" role="alert">{error}</p>{/if}
   {#if data}
-    <div class="mt-2 grid gap-3 lg:grid-cols-[1fr_auto]">
-      <div class="overflow-x-auto">
-        <h3 class="text-sm font-semibold">{m.order_drawdown_top()}</h3>
+    <div class="mt-3 grid gap-x-6 gap-y-3 lg:grid-cols-[1fr_auto]">
+      <div class="min-w-0 overflow-x-auto">
+        <h3 class="mb-1 text-sm font-semibold">{m.order_drawdown_top()}</h3>
         {#if data.drawdowns?.length}
           <table class="table table-xs">
             <thead><tr><th>{m.order_drawdown_peak()}</th><th>{m.order_drawdown_trough()}</th>
-              <th>{m.order_drawdown_depth()}</th><th>{m.exec_recovery()}</th><th>{m.order_recovery_duration()}</th></tr></thead>
+              <th class="num">{m.order_drawdown_depth()}</th><th>{m.exec_recovery()}</th><th>{m.order_recovery_duration()}</th></tr></thead>
             <tbody>
               {#each data.drawdowns as row}
                 <tr>
                   <td>{date(row.peak_ms, $displayTimezone)}</td>
                   <td>{date(row.trough_ms, $displayTimezone)}</td>
-                  <td class="font-mono">{row.depth.toPrecision(6)}</td>
+                  <td class="num">{row.depth.toPrecision(6)}</td>
                   <td>{date(row.recovery_ms, $displayTimezone)}</td>
-                  <td>{row.recovery_ms ? duration(row.recovery_ms - row.trough_ms) : '–'}</td>
+                  <td>{row.recovery_ms ? duration(row.recovery_ms - row.trough_ms) : '-'}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
         {:else if data.drawdowns === null}
-          <p class="text-xs opacity-70">{m.order_drawdown_currency_unavailable()}</p>
+          <p class="bb-subtle text-xs">{m.order_drawdown_currency_unavailable()}</p>
         {:else}
-          <p class="text-xs opacity-70">–</p>
+          <p class="bb-subtle text-xs">-</p>
         {/if}
       </div>
       <div>
-        <h3 class="text-sm font-semibold">{m.order_holding_distribution()}</h3>
-        <dl class="grid grid-cols-[auto_auto] gap-x-4 text-xs tabular-nums">
+        <h3 class="mb-1 text-sm font-semibold">{m.order_holding_distribution()}</h3>
+        <dl class="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 text-xs tabular-nums">
           {#each data.holding_duration as row}
-            <dt>{row.to_ms ? `${duration(row.from_ms)} – ${duration(row.to_ms)}` : `≥ ${duration(row.from_ms)}`}</dt>
+            <dt class="bb-muted">{row.to_ms ? `${duration(row.from_ms)} – ${duration(row.to_ms)}` : `≥ ${duration(row.from_ms)}`}</dt>
             <dd class="text-right">{row.count}</dd>
           {/each}
         </dl>

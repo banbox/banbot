@@ -117,12 +117,12 @@
 
 {#if showMenu}
 	<div 
-		class="context-menu px-4" 
+		class="context-menu" role="menu" 
 		style="left: {menuX}px; top: {menuY}px"
 	>
 		{#each menuItems as item}
 			<div 
-				class="menu-item" 
+				class="menu-item" role="menuitem" tabindex="-1"
 				onclick={(e) => handleMenuClick(e, item.key)}
 			>
 				{#if item.icon}
@@ -139,12 +139,17 @@
 <style>
 	.context-menu {
 		position: fixed;
-		background: hsl(var(--b1));
-		border-radius: var(--rounded-lg, 0.5rem);
+		background: var(--color-base-100);
+		border: 1px solid var(--color-base-300);
+		border-radius: var(--radius-box);
 		padding: 0.25rem;
-		min-width: 14rem;
-		box-shadow: var(--shadow-lg);
+		min-width: 10rem;
+		box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3);
 		z-index: 1000;
+	}
+
+	:global(:root[data-theme="dark"]) .context-menu {
+		background: var(--color-base-200);
 	}
 
 	.menu-icon {
@@ -161,13 +166,13 @@
 		align-items: center;
 		gap: 0.5rem;
 		cursor: pointer;
-		border-radius: var(--rounded-btn, 0.5rem);
+		border-radius: var(--radius-field);
 		height: 1.75rem;
-		font-size: 0.75rem;
+		font-size: 0.8125rem;
 		line-height: 1rem;
 	}
 
 	.menu-item:hover {
-		background-color: hsl(var(--bc) / 0.1);
+		background-color: var(--bb-hover);
 	}
 </style>

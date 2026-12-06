@@ -43,9 +43,13 @@
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        // 画布颜色取自主题变量，明暗主题下都可读
+        const rootStyle = getComputedStyle(document.documentElement);
+        const primary = rootStyle.getPropertyValue('--color-primary').trim() || 'CanvasText';
 
         const width = canvas.width;
         const height = canvas.height;
+        ctx.globalAlpha = 1;
         ctx.clearRect(0, 0, width, height);
 
         if (data.length === 0) return;
@@ -62,7 +66,8 @@
             data.forEach((value, index) => {
                 const x = index * barWidth;
                 const y = height - ((value - min) / range) * height;
-                ctx.fillStyle = 'rgba(135, 206, 235, 0.6)';
+                ctx.globalAlpha = 0.45;
+                ctx.fillStyle = primary;
                 ctx.fillRect(x, y, barWidth, height - y);
             });
         } else {
@@ -77,12 +82,14 @@
             ctx.lineTo(width, height);
             ctx.lineTo(0, height);
             ctx.closePath();
-            ctx.fillStyle = 'rgba(135, 206, 235, 0.2)';
+            ctx.globalAlpha = 0.14;
+            ctx.fillStyle = primary;
             ctx.fill();
 
             // 绘制线条
-            ctx.strokeStyle = 'rgb(30, 144, 255)';
-            ctx.lineWidth = 2;
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = primary;
+            ctx.lineWidth = 1.5;
             ctx.stroke();
         }
     }
@@ -173,7 +180,7 @@
 </script>
 
 <div 
-    class="container {className}" 
+    class="range-slider {className}" 
     bind:this={container}
     style="height: {height}px;"
     onmousemove={handleMouseMove}
@@ -193,11 +200,12 @@
 </div>
 
 <style>
-    .container {
+    .range-slider {
         position: relative;
         width: 100%;
-        background: #f5f5f5;
-        border-radius: 4px;
+        background: var(--color-base-200);
+        border: 1px solid var(--color-base-300);
+        border-radius: var(--radius-field);
         overflow: hidden;
     }
 
@@ -213,7 +221,7 @@
         position: absolute;
         top: 0;
         height: 100%;
-        background: rgba(30, 144, 255, 0.3);
+        background: color-mix(in oklab, var(--color-primary) 22%, transparent);
         cursor: grab;
         touch-action: none;
     }
@@ -227,23 +235,20 @@
         top: 0;
         width: 8px;
         height: 100%;
-        background: rgba(30, 144, 255, 0.5);
+        background: color-mix(in oklab, var(--color-primary) 55%, transparent);
+        transition: background-color 150ms var(--bb-ease);
         cursor: ew-resize;
     }
 
     .handle:hover {
-        background: rgba(30, 144, 255, 0.7);
+        background: var(--color-primary);
     }
 
     .handle.left {
         left: 0;
-        border-top-left-radius: 4px;
-        border-bottom-left-radius: 4px;
     }
 
     .handle.right {
         right: 0;
-        border-top-right-radius: 4px;
-        border-bottom-right-radius: 4px;
     }
 </style> 

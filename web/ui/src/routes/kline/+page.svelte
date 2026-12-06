@@ -28,4 +28,7 @@
   })
 </script>
 
-<Chart bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true} />
+<!-- 独立 K 线页：没有外壳，图表工作区铺满整个视口 -->
+<div class="flex h-dvh min-h-80 flex-col bg-base-100">
+  <Chart bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true} homeLink={true} />
+</div>

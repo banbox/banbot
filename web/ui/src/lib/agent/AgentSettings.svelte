@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '../Icon.svelte';
+	import { EmptyState, PageHeader } from '../ui';
 	import { getAccApi, getApi, postAccApi, postApi } from '../netio';
 	import * as m from '../paraglide/messages.js';
 	import { getLocale } from '../paraglide/runtime';
@@ -82,118 +83,155 @@
 	}
 </script>
 
-<div class="mx-auto w-full max-w-4xl space-y-5 px-3 py-5 sm:px-6 sm:py-7">
-	<header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-		<h1 class="text-xl font-semibold">{m.agent_settings_title()}</h1>
-		<a class="link link-primary text-sm" href={docs} target="_blank" rel="noreferrer">{m.agent_setup_guide()}</a>
-	</header>
+<div class="bb-page bb-page-narrow">
+	<PageHeader title={m.agent_settings_title()}>
+		{#snippet actions()}
+			<a class="btn btn-sm" href={docs} target="_blank" rel="noreferrer">
+				<Icon name="book" class="size-4" />{m.agent_setup_guide()}<Icon name="external" class="size-3.5 bb-subtle" />
+			</a>
+		{/snippet}
+	</PageHeader>
 
 	{#if loading}
-		<p role="status" class="flex items-center gap-2 text-sm">
+		<p role="status" class="flex items-center gap-2 text-[0.8125rem] bb-muted">
 			<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.agent_loading()}
 		</p>
 	{:else if loadError}
-		<p role="alert" class="text-sm text-error">{loadError}</p>
-		<button type="button" class="btn btn-outline btn-sm" onclick={load}>{m.agent_retry()}</button>
+		<EmptyState tone="error" icon="alert" title={loadError}>
+			<button type="button" class="btn btn-sm" onclick={load}><Icon name="refresh" class="size-4" />{m.agent_retry()}</button>
+		</EmptyState>
 	{:else if settings}
-		<section aria-labelledby="agent-model" class="space-y-3 border-t border-base-300 pt-4">
-			<h2 id="agent-model" class="font-semibold">{m.agent_model_heading()}</h2>
-			<dl class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 text-sm">
-				<dt>{m.account()}</dt>
-				<dd class="wrap-anywhere font-medium">{settings.account || m.agent_workspace()}</dd>
-				<dt>{m.agent_model_heading()}</dt>
-				<dd class="font-medium">{settings.model_configured ? m.agent_model_configured() : m.agent_model_missing()}</dd>
-				<dt>{m.agent_sharing_label()}</dt>
-				<dd class="font-medium">{settings.share_trading_data ? m.agent_setting_on() : m.agent_setting_off()}</dd>
-			</dl>
-			<p class="text-sm text-base-content/75">{settings.share_trading_data ? m.wp15_agent_sharing_on() : m.wp15_agent_sharing_off()}</p>
-			<p class="text-sm text-base-content/75">{m.agent_sharing_scope()}</p>
-			{#if settings.model_configured}
-				<div class="flex flex-wrap items-center gap-2">
-					<button type="button" class="btn btn-outline btn-sm" onclick={testModel} disabled={testing}>
-						{#if testing}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
-						{testing ? m.agent_probe_loading() : m.agent_probe_button()}
-					</button>
-					{#if probe}
-						<p role="status" class={probe.ok ? 'text-sm text-success' : 'text-sm text-error'}>{probe.ok ? m.agent_probe_success() : probe.reason}</p>
-					{/if}
-				</div>
-				<p class="text-xs text-base-content/75">{m.agent_probe_scope()}</p>
-			{:else}
-				<p class="text-sm">{m.agent_model_unconfigured()}</p>
-			{/if}
-		</section>
-
-		<section aria-labelledby="agent-mcp" class="space-y-3 border-t border-base-300 pt-4">
-			<h2 id="agent-mcp" class="font-semibold">{m.agent_mcp_heading()}</h2>
-			<div class="space-y-1 text-sm">
-				<p>{m.agent_mcp_http()} · {settings.mcp.enabled ? m.agent_setting_on() : m.agent_setting_off()}</p>
-				{#if endpoint}
-					<code class="block wrap-anywhere font-mono text-xs">{endpoint}</code>
-				{:else if settings.mcp.enabled}
-					<p class="text-error">{m.agent_mcp_endpoint_unavailable()}</p>
-				{:else}
-					<p class="text-base-content/75">{live ? m.agent_live_mcp_disabled() : m.agent_dev_mcp_disabled()}</p>
+		<section aria-labelledby="agent-model" class="bb-panel">
+			<div class="bb-panel-head">
+				<h2 id="agent-model" class="bb-panel-title">{m.agent_model_heading()}</h2>
+				{#if settings.model_configured}
+					<div class="bb-toolbar">
+						{#if probe}
+							<p role="status" class="flex items-center gap-1 text-[0.8125rem] {probe.ok ? 'text-success' : 'text-error'}">
+								<Icon name={probe.ok ? 'check-circle' : 'alert'} class="size-4 shrink-0" />{probe.ok ? m.agent_probe_success() : probe.reason}
+							</p>
+						{/if}
+						<button type="button" class="btn btn-sm" onclick={testModel} disabled={testing}>
+							{#if testing}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+							{testing ? m.agent_probe_loading() : m.agent_probe_button()}
+						</button>
+					</div>
 				{/if}
 			</div>
-			{#if snippet}
-				<div class="flex flex-wrap items-end gap-2">
-					{#if endpoint && !live}
-						<label class="fieldset p-0">
-							<span class="fieldset-legend">{m.agent_mcp_transport()}</span>
-							<select class="select select-sm w-auto" value={useHTTP ? 'http' : 'stdio'}
-								onchange={(e) => { transport = e.currentTarget.value === 'stdio' ? 'stdio' : 'http'; clipboard = ''; }}>
-								<option value="http">{m.agent_mcp_http()}</option>
-								<option value="stdio">{m.agent_mcp_stdio()}</option>
-							</select>
-						</label>
+			<div class="bb-panel-body space-y-3">
+				<dl class="bb-dl">
+					<dt>{m.account()}</dt>
+					<dd class="font-medium">{settings.account || m.agent_workspace()}</dd>
+					<dt>{m.agent_model_heading()}</dt>
+					<dd>
+						<span class="badge badge-soft badge-sm {settings.model_configured ? 'badge-success' : 'badge-warning'}">
+							{settings.model_configured ? m.agent_model_configured() : m.agent_model_missing()}
+						</span>
+					</dd>
+					<dt>{m.agent_sharing_label()}</dt>
+					<dd>
+						<span class="badge badge-soft badge-sm {settings.share_trading_data ? 'badge-warning' : ''}">
+							{settings.share_trading_data ? m.agent_setting_on() : m.agent_setting_off()}
+						</span>
+					</dd>
+				</dl>
+				<div class="max-w-[72ch] space-y-1 text-[0.8125rem] bb-muted">
+					<p>{settings.share_trading_data ? m.wp15_agent_sharing_on() : m.wp15_agent_sharing_off()}</p>
+					<p>{m.agent_sharing_scope()}</p>
+					{#if settings.model_configured}
+						<p>{m.agent_probe_scope()}</p>
+					{:else}
+						<p class="text-base-content">{m.agent_model_unconfigured()}</p>
 					{/if}
-					<label class="fieldset p-0">
-						<span class="fieldset-legend">{m.agent_mcp_client()}</span>
-						<select class="select select-sm w-auto" bind:value={client} onchange={() => clipboard = ''}>
-							{#each mcpClients as entry (entry.id)}
-								<option value={entry.id}>{entry.name}</option>
-							{/each}
-						</select>
-					</label>
-					<button type="button" class="btn btn-outline btn-sm" onclick={(e) => copy(e.currentTarget)}>
-						<Icon name="doc-copy" class="size-4" />{m.copy()}
-					</button>
 				</div>
-				<label class="block">
-					<span class="mb-1 block text-sm font-medium">{mcpClients.find((entry) => entry.id === client)?.file}</span>
-					<textarea bind:this={configField} class="textarea block min-h-32 w-full resize-y bg-base-200 font-mono text-xs"
-						value={snippet} readonly spellcheck="false"></textarea>
-				</label>
-				<p role="status" class="text-sm">{clipboard}</p>
-				{#if useHTTP && settings.mcp.auth === 'account_jwt'}
-					<p class="wrap-anywhere text-sm text-base-content/75">{m.agent_mcp_jwt_help()}</p>
-				{:else if useHTTP && settings.mcp.auth === 'basic'}
-					<p class="wrap-anywhere text-sm text-base-content/75">{m.agent_mcp_basic_help()}</p>
-				{:else if !useHTTP}
-					<p class="text-sm text-base-content/75">{m.agent_mcp_stdio_help()}</p>
-				{/if}
-			{/if}
+			</div>
 		</section>
 
-		<section aria-labelledby="agent-tools" class="space-y-3 border-t border-base-300 pt-4">
-			<h2 id="agent-tools" class="font-semibold">{m.agent_tools_heading()}</h2>
-			{#if settings.level}
-				<p class="text-sm">{m.agent_tools_level()} · <code>{settings.level}</code></p>
-			{/if}
+		<section aria-labelledby="agent-mcp" class="bb-panel">
+			<div class="bb-panel-head">
+				<h2 id="agent-mcp" class="bb-panel-title">{m.agent_mcp_heading()}</h2>
+			</div>
+			<div class="bb-panel-body space-y-3">
+				<dl class="bb-dl">
+					<dt>{m.agent_mcp_http()}</dt>
+					<dd>
+						<span class="badge badge-soft badge-sm {settings.mcp.enabled ? 'badge-success' : ''}">
+							{settings.mcp.enabled ? m.agent_setting_on() : m.agent_setting_off()}
+						</span>
+					</dd>
+				</dl>
+				{#if endpoint}
+					<code class="block wrap-anywhere rounded bg-base-200 px-2.5 py-1.5 text-xs">{endpoint}</code>
+				{/if}
+				{#if !endpoint && settings.mcp.enabled}
+					<p class="text-[0.8125rem] text-error">{m.agent_mcp_endpoint_unavailable()}</p>
+				{:else if !endpoint}
+					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{live ? m.agent_live_mcp_disabled() : m.agent_dev_mcp_disabled()}</p>
+				{/if}
+				{#if snippet}
+					<div class="space-y-3 border-t border-base-300 pt-3">
+						<div class="flex flex-wrap items-end gap-x-3 gap-y-2">
+							{#if endpoint && !live}
+								<label class="flex flex-col gap-1 text-sm">
+									<span class="bb-muted">{m.agent_mcp_transport()}</span>
+									<select class="select select-sm w-44" value={useHTTP ? 'http' : 'stdio'}
+										onchange={(e) => { transport = e.currentTarget.value === 'stdio' ? 'stdio' : 'http'; clipboard = ''; }}>
+										<option value="http">{m.agent_mcp_http()}</option>
+										<option value="stdio">{m.agent_mcp_stdio()}</option>
+									</select>
+								</label>
+							{/if}
+							<label class="flex flex-col gap-1 text-sm">
+								<span class="bb-muted">{m.agent_mcp_client()}</span>
+								<select class="select select-sm w-44" bind:value={client} onchange={() => clipboard = ''}>
+									{#each mcpClients as entry (entry.id)}
+										<option value={entry.id}>{entry.name}</option>
+									{/each}
+								</select>
+							</label>
+							<button type="button" class="btn btn-sm" onclick={(e) => copy(e.currentTarget)}>
+								<Icon name="doc-copy" class="size-4" />{m.copy()}
+							</button>
+							<p role="status" class="pb-1.5 text-[0.8125rem] bb-muted">{clipboard}</p>
+						</div>
+						<label class="block">
+							<code class="mb-1 block wrap-anywhere text-xs bb-muted">{mcpClients.find((entry) => entry.id === client)?.file}</code>
+							<textarea bind:this={configField} class="textarea block min-h-36 w-full resize-y bg-base-200 font-mono text-xs leading-relaxed"
+								value={snippet} readonly spellcheck="false"></textarea>
+						</label>
+						{#if useHTTP && settings.mcp.auth === 'account_jwt'}
+							<p class="max-w-[72ch] wrap-anywhere text-[0.8125rem] bb-muted">{m.agent_mcp_jwt_help()}</p>
+						{:else if useHTTP && settings.mcp.auth === 'basic'}
+							<p class="max-w-[72ch] wrap-anywhere text-[0.8125rem] bb-muted">{m.agent_mcp_basic_help()}</p>
+						{:else if !useHTTP}
+							<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.agent_mcp_stdio_help()}</p>
+						{/if}
+					</div>
+				{/if}
+			</div>
+		</section>
+
+		<section aria-labelledby="agent-tools" class="bb-panel">
+			<div class="bb-panel-head">
+				<h2 id="agent-tools" class="bb-panel-title">
+					{m.agent_tools_heading()}{#if settings.tools.length}<span class="ml-2 font-normal tabular-nums bb-subtle">{settings.tools.length}</span>{/if}
+				</h2>
+				{#if settings.level}
+					<p class="text-[0.8125rem] bb-muted">{m.agent_tools_level()} <code class="ml-1 text-xs text-base-content">{settings.level}</code></p>
+				{/if}
+			</div>
 			{#if settings.tools.length}
-				{#if !live}<p class="text-sm text-base-content/75">{m.agent_dev_level_help()}</p>{/if}
-				<ul class="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+				<p class="max-w-[72ch] px-4 pt-3 text-[0.8125rem] bb-muted">{live ? m.agent_live_permissions_help() : m.agent_dev_level_help()}</p>
+				<ul class="grid grid-cols-1 gap-x-8 px-4 pt-1 pb-3 sm:grid-cols-2">
 					{#each settings.tools as tool (tool.name)}
-						<li class="flex items-baseline justify-between gap-2 border-b border-base-200 py-2 text-xs">
+						<li class="flex items-baseline justify-between gap-3 border-b border-base-300 py-1.5 text-xs">
 							<code class="min-w-0 wrap-anywhere">{tool.name}</code>
-							<code class="shrink-0 text-base-content/75">{tool.level}</code>
+							<code class="shrink-0 bb-subtle">{tool.level}</code>
 						</li>
 					{/each}
 				</ul>
-				{#if live}<p class="text-sm text-base-content/75">{m.agent_live_permissions_help()}</p>{/if}
 			{:else}
-				<p class="text-sm text-base-content/75">{m.agent_tools_empty()}</p>
+				<EmptyState title={m.agent_tools_empty()} />
 			{/if}
 		</section>
 	{/if}

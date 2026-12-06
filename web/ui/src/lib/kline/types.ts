@@ -153,6 +153,9 @@ export interface TradeInfo {
   in_text: string,
   out_color: string,
   out_text: string,
+  /** 出场文本中盈亏行的序号（从 0 起）与盈亏值：该行按涨跌色显示，其余文字用面板文字色 */
+  out_pnl_line?: number,
+  out_pnl?: number,
   active?: boolean,
   selected?: boolean,
   distance?: number

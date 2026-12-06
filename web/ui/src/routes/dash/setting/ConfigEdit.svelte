@@ -7,6 +7,7 @@
   import * as m from '$lib/paraglide/messages';
   import { configAccountIdentity, configChanges, configFields, discardConfigPreview } from './config-edit';
   import type { ConfigDiff, ConfigValues } from './config-edit';
+  import { Panel, EmptyState } from '$lib/ui';
 
   const account = configAccountIdentity(get(acc));
   const empty: ConfigValues = { display_timezone: '', show_lang_code: '' };
@@ -22,6 +23,8 @@
   let busy = $state(false);
   let error = $state('');
   let confirmation = $state('');
+  let loaded = $state(false);
+  let unsupported = $state(false);
   const changes = $derived(configChanges(draft, base));
 
   function isCurrentAccount() {
@@ -31,6 +34,8 @@
   async function load() {
     const response = await getAccApi('/config_edit');
     if (!isCurrentAccount()) return;
+    loaded = true;
+    unsupported = response.code === 404;
     if (response.code !== 200) {
       if (response.code !== 404) error = response.msg || m.live_operation_failed();
       return;
@@ -113,74 +118,101 @@
   }
 </script>
 
+{#snippet provenanceNote(field: keyof ConfigValues)}
+  {#if running}
+    <span class="text-xs wrap-anywhere bb-subtle">
+      {m.live_config_running({ value: running[field] })} ({runningSource(field)})
+    </span>
+    {#if restartState(field)}
+      <span class="text-xs wrap-anywhere bb-subtle">{restartState(field)}</span>
+    {/if}
+  {/if}
+{/snippet}
+
 {#if running || error}
-  <section class="border-b border-base-300 pb-3 mb-3 space-y-2">
-    <h3 class="font-semibold text-sm">{m.live_config_restart_fields()}</h3>
+  <Panel title={m.live_config_restart_fields()}>
     {#if running}
-      <form class="space-y-2" onsubmit={showPreview}>
-        <div class="grid gap-2 sm:grid-cols-2 max-w-xl">
-          <label class="fieldset min-w-0">
-            <span class="label">{m.live_config_display_timezone()}</span>
+      <form class="flex flex-col gap-4" onsubmit={showPreview}>
+        <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+          <label class="flex min-w-0 flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.live_config_display_timezone()}</span>
             <input class="input input-sm w-full" name="display_timezone" required maxlength="128"
               placeholder="Asia/Shanghai" bind:value={draft.display_timezone} disabled={!canWrite || busy || !!preview} />
-            <span class="text-xs text-base-content/70">
-              {m.live_config_running({ value: running.display_timezone })} · {runningSource('display_timezone')}
-            </span>
-            {#if restartState('display_timezone')}
-              <span class="text-xs text-base-content/70">{restartState('display_timezone')}</span>
-            {/if}
+            {@render provenanceNote('display_timezone')}
           </label>
-          <label class="fieldset min-w-0">
-            <span class="label">{m.live_config_notice_language()}</span>
+          <label class="flex min-w-0 flex-col gap-1 text-sm">
+            <span class="bb-muted">{m.live_config_notice_language()}</span>
             <select class="select select-sm w-full" name="show_lang_code" bind:value={draft.show_lang_code}
               disabled={!canWrite || busy || !!preview}>
               <option value="zh-CN">简体中文</option>
               <option value="en-US">English</option>
             </select>
-            <span class="text-xs text-base-content/70">
-              {m.live_config_running({ value: running.show_lang_code })} · {runningSource('show_lang_code')}
-            </span>
-            {#if restartState('show_lang_code')}
-              <span class="text-xs text-base-content/70">{restartState('show_lang_code')}</span>
-            {/if}
+            {@render provenanceNote('show_lang_code')}
           </label>
         </div>
         {#if canWrite && !preview}
-          <button type="submit" class="btn btn-sm btn-outline" disabled={busy || !Object.keys(changes).length}>
-            {m.live_config_preview_changes()}
-          </button>
+          <div class="flex justify-end">
+            <button type="submit" class="btn btn-sm btn-primary" disabled={busy || !Object.keys(changes).length}>
+              {#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+              {m.live_config_preview_changes()}
+            </button>
+          </div>
+        {:else if !canWrite}
+          <p class="text-[0.8125rem] bb-muted">{m.dash_settings_readonly()}</p>
         {/if}
       </form>
     {/if}
     {#if preview}
-      <div class="space-y-2">
-        <h4 class="text-sm font-medium">{m.live_config_preview_changes()}</h4>
-        <div class="overflow-x-auto">
-          <table class="table table-sm w-auto">
+      <div class="mt-4 space-y-3 border-t border-base-300 pt-4">
+        <h3 class="text-sm font-semibold">{m.live_config_preview_changes()}</h3>
+        <p class="max-w-prose text-[0.8125rem] bb-muted">{m.dash_config_confirm_desc()}</p>
+        <div class="bb-scroll-x -mx-4 overflow-x-auto">
+          <table class="table table-sm">
             <thead>
-              <tr><th scope="col">{m.config()}</th><th scope="col">{m.live_config_before()}</th><th scope="col">{m.live_config_after()}</th></tr>
+              <tr><th scope="col">{m.dash_config_field()}</th><th scope="col">{m.live_config_before()}</th><th scope="col">{m.live_config_after()}</th></tr>
             </thead>
             <tbody>
               {#each preview.diff as change (change.field)}
                 {#if configFields.includes(change.field)}
-                  <tr><th scope="row"><code>{change.field}</code></th><td>{change.before}</td><td>{change.after}</td></tr>
+                  <tr>
+                    <th scope="row" class="font-normal"><code class="font-mono text-xs">{change.field}</code></th>
+                    <td class="max-w-64 wrap-anywhere bb-muted">{change.before}</td>
+                    <td class="max-w-64 wrap-anywhere font-medium">{change.after}</td>
+                  </tr>
                 {/if}
               {/each}
             </tbody>
           </table>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" class="btn btn-sm btn-primary" onclick={apply} disabled={busy}>{m.live_config_confirm_save()}</button>
-          <button type="button" class="btn btn-sm btn-ghost" onclick={() => { preview = undefined; error = ''; }} disabled={busy}>
-            {m.agent_discard()}
-          </button>
-        </div>
       </div>
     {/if}
     {#if (preview || saved) && overlay}
-      <p class="text-sm text-base-content/70">{m.live_config_restart_with()} <code class="break-all">-config {overlay}</code></p>
+      <p class="mt-3 text-[0.8125rem] bb-muted">{m.live_config_restart_with()} <code class="rounded bg-base-200 px-1 py-0.5 font-mono text-xs break-all text-base-content">-config {overlay}</code></p>
     {/if}
-    {#if confirmation}<p class="text-sm" role="status">{confirmation}</p>{/if}
-    {#if error}<p class="text-sm text-error" role="alert">{error}</p>{/if}
-  </section>
+    {#if confirmation}
+      <p class="mt-3 text-[0.8125rem] text-success" role="status">{confirmation}</p>
+    {/if}
+    {#if error}<p class="mt-3 text-[0.8125rem] text-error" role="alert">{error}</p>{/if}
+    {#if preview}
+      <div class="mt-4 flex flex-wrap justify-end gap-2">
+        <button type="button" class="btn btn-sm btn-ghost" onclick={() => { preview = undefined; error = ''; }} disabled={busy}>
+          {m.agent_discard()}
+        </button>
+        <button type="button" class="btn btn-sm btn-primary" onclick={apply} disabled={busy}>
+          {#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+          {m.live_config_confirm_save()}
+        </button>
+      </div>
+    {/if}
+  </Panel>
+{:else if unsupported}
+  <Panel>
+    <EmptyState icon="setting" title={m.dash_config_unsupported_title()} description={m.dash_config_unsupported_desc()} />
+  </Panel>
+{:else if !loaded}
+  <Panel>
+    <p class="flex items-center gap-2 text-[0.8125rem] bb-muted" role="status">
+      <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+    </p>
+  </Panel>
 {/if}

@@ -15,6 +15,7 @@
 import type { OverlayTemplate } from 'klinecharts'
 import {getArrowLine, getPrecision} from './utils'
 import * as m from '$lib/paraglide/messages.js';
+import {chartPalette} from '../coms';
 
 
 function getIntervalText(interval: number){
@@ -50,11 +51,6 @@ const ruler: OverlayTemplate = {
   needDefaultPointFigure: true,
   needDefaultXAxisFigure: true,
   needDefaultYAxisFigure: true,
-  styles: {
-    polygon: {
-      color: 'rgba(22, 119, 255, 0.15)'
-    }
-  },
   onDeselected: (event) => {
     // 失去焦点时移除该overlay
     event.chart?.removeOverlay({
@@ -72,9 +68,11 @@ const ruler: OverlayTemplate = {
       const vertArrow = getArrowLine({x: midX, y: pt1.y}, {x: midX, y: pt2.y})
       const horzArrow = getArrowLine({x: pt1.x, y: midY}, {x: pt2.x, y: midY})
 
-      const bgColor = pt1.y > pt2.y ? '#F7525F' : '#2962FF'
+      const palette = chartPalette()
+      const falling = pt1.y > pt2.y
+      const bgColor = falling ? palette.down : palette.primary
       const textStyles = {
-        color: '#ffffff',
+        color: falling ? palette.onDown : palette.onPrimary,
         backgroundColor: bgColor,
         borderColor: bgColor,
         paddingLeft: 6,

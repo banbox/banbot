@@ -17,6 +17,7 @@
 	import type { SignalChartWindow } from '$lib/backtest/SignalLayers.svelte';
 	import { fmtDateStr } from '$lib/dateutil';
 	import { getApi } from '$lib/netio';
+	import Icon from '$lib/Icon.svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { seriesCell } from '$lib/series/values';
 	import { displayTimezone } from '$lib/stores/timezone';
@@ -143,16 +144,16 @@
 	});
 </script>
 
-<details class="min-w-0 shrink-0 text-sm" bind:open>
-	<summary class="cursor-pointer py-1">{m.bt_series_overlay()}</summary>
+<details class="min-w-0 shrink-0 text-[0.8125rem]" bind:open>
+	<summary class="cursor-pointer py-1 font-medium">{m.bt_series_overlay()}</summary>
 	{#if !window}
-		<p role="status">{m.bt_series_waiting()}</p>
+		<p class="bb-muted pb-1" role="status">{m.bt_series_waiting()}</p>
 	{:else if !sid}
-		<p role="status">{m.bt_series_unavailable()}</p>
+		<p class="bb-muted pb-1" role="status">{m.bt_series_unavailable()}</p>
 	{:else if open}
-		<form class="flex flex-wrap items-end gap-2 pb-1" onsubmit={submit}>
-			<label class="fieldset min-w-0 w-44 max-w-full py-0">
-				{m.bt_series_source()}
+		<form class="flex flex-wrap items-end gap-2 py-1" onsubmit={submit}>
+			<label class="flex min-w-0 w-44 max-w-full flex-col gap-1">
+				<span class="bb-muted text-xs">{m.bt_series_source()}</span>
 				<select
 					class="select select-sm w-full"
 					bind:value={source}
@@ -167,13 +168,13 @@
 				</select>
 			</label>
 			{#if source === 'kline'}
-				<label class="fieldset min-w-0 w-44 max-w-full py-0">
-					{m.bt_series_kline_fields()}
+				<label class="flex min-w-0 w-56 max-w-full flex-col gap-1">
+					<span class="bb-muted text-xs">{m.bt_series_kline_fields()}</span>
 					<input class="input input-sm w-full" bind:value={extensions} required />
 				</label>
 			{/if}
 			<button
-				class="btn btn-sm btn-outline"
+				class="btn btn-sm"
 				disabled={loading || (source === 'kline' && !extensions.trim())}>{m.query()}</button
 			>
 			{#if query}
@@ -186,16 +187,20 @@
 				>
 			{/if}
 		</form>
-		{#if catalogLoading || loading}<p role="status">{m.loading()}</p>{/if}
+		{#if catalogLoading || loading}
+			<p class="bb-muted flex items-center gap-2" role="status">
+				<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+			</p>
+		{/if}
 		{#if catalogFailed || failed}<p class="text-error" role="alert">{m.bt_series_failed()}</p>{/if}
 		{#if result?.limited}
-			<p role="status">{m.bt_series_limit()}</p>
+			<p class="text-warning" role="status">{m.bt_series_limit()}</p>
 		{:else if result && !result.rows.length}
-			<p role="status">{m.bt_series_empty()}</p>
+			<p class="bb-muted" role="status">{m.bt_series_empty()}</p>
 		{:else if result && aligned}
 			<div class="flex flex-wrap items-end gap-2">
-				<label class="fieldset min-w-0 w-44 max-w-full py-0">
-					{m.bt_series_field()}
+				<label class="flex min-w-0 w-44 max-w-full flex-col gap-1">
+					<span class="bb-muted text-xs">{m.bt_series_field()}</span>
 					<select
 						class="select select-sm w-full"
 						bind:value={field}
@@ -206,12 +211,12 @@
 						{#each result.fields as name (name)}<option value={name}>{name}</option>{/each}
 					</select>
 				</label>
-				{#if !aligned.values.size}<p role="status">{m.bt_series_no_plot()}</p>{/if}
+				{#if !aligned.values.size}<p class="bb-muted" role="status">{m.bt_series_no_plot()}</p>{/if}
 			</div>
 			<details>
 				<summary class="cursor-pointer py-1">{m.bt_series_inspect()}</summary>
-				<div class="max-h-28 overflow-auto">
-					<table class="table table-xs table-fixed w-full">
+				<div class="max-h-40 overflow-auto rounded border border-base-300">
+					<table class="table table-xs table-pin-rows table-fixed w-full">
 						<thead
 							><tr><th>{m.time()} ({$displayTimezone})</th><th class="break-all">{field}</th></tr
 							></thead
@@ -222,9 +227,9 @@
 								<tr>
 									<td>{fmtDateStr(row.TimeMS, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}</td>
 									<td class="break-all font-mono">
-										{#if cell.kind === 'missing'}{m.series_missing()}
-										{:else if cell.kind === 'null'}{m.series_null()}
-										{:else}<span class="text-xs opacity-70">{cell.kind}</span>
+										{#if cell.kind === 'missing'}<span class="bb-subtle">{m.series_missing()}</span>
+										{:else if cell.kind === 'null'}<span class="bb-subtle">{m.series_null()}</span>
+										{:else}<span class="bb-subtle text-xs">{cell.kind}</span>
 											<code>{cell.text}</code>{/if}
 									</td>
 								</tr>
@@ -233,22 +238,22 @@
 					</table>
 				</div>
 				{#if aligned.inspection.length > inspectPageSize}
-					<div class="flex items-center gap-2 pb-1">
+					<div class="flex items-center gap-2 py-1">
 						<button
-							class="btn btn-xs"
+							class="btn btn-xs btn-ghost btn-square"
 							type="button"
 							aria-label={m.prev_page()}
 							disabled={inspectPage === 0}
-							onclick={() => inspectPage--}>&lsaquo;</button
+							onclick={() => inspectPage--}><Icon name="chevron-right" class="size-3.5 rotate-180" /></button
 						>
-						<span>{inspectPage + 1} / {Math.ceil(aligned.inspection.length / inspectPageSize)}</span
+						<span class="bb-muted text-xs tabular-nums">{inspectPage + 1} / {Math.ceil(aligned.inspection.length / inspectPageSize)}</span
 						>
 						<button
-							class="btn btn-xs"
+							class="btn btn-xs btn-ghost btn-square"
 							type="button"
 							aria-label={m.next_page()}
 							disabled={(inspectPage + 1) * inspectPageSize >= aligned.inspection.length}
-							onclick={() => inspectPage++}>&rsaquo;</button
+							onclick={() => inspectPage++}><Icon name="chevron-right" class="size-3.5" /></button
 						>
 					</div>
 				{/if}

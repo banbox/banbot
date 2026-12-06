@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import Icon from '../Icon.svelte';
+	import { EmptyState } from '../ui';
 	import { getApi, postApi, type ApiResult } from '../netio';
 	import * as m from '../paraglide/messages.js';
 	import {
@@ -56,7 +58,19 @@
 	let exchange = $derived(display(draft['exchange.name'] ?? config?.fields.find(({ key }) =>
 		key === 'exchange.name')?.value));
 
-	onMount(() => { void load(); });
+	// 仅用于保存栏提示：与提交时相同的差异计算，不含密码输入框里的内容
+	let dirty = $derived(!!config && (Object.keys(replacing).length > 0 ||
+		Object.keys(setupChanges(config.fields, draft, {}, account, newAccount).changes).length > 0));
+
+	onMount(() => {
+		void load().then(async () => {
+			// 支持 /setting#setup-group-starter 这类深链：配置载入后滚动到对应分区
+			const anchor = window.location.hash.slice(1);
+			if (!anchor.startsWith('setup-group-')) return;
+			await tick();
+			document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
+		});
+	});
 
 	function setStatus(text: string, error = false) {
 		status = text;
@@ -204,7 +218,7 @@
 
 {#snippet accountSelector(field: SetupField)}
 	<div class="flex flex-wrap gap-2">
-		<input id="setup-{field.key}" class="input min-w-0 flex-1" type="text" bind:value={accountInput}
+		<input id="setup-{field.key}" class="input input-sm min-w-0 flex-1" type="text" bind:value={accountInput}
 			list={field.options?.length ? 'setup-accounts' : undefined}
 			autocomplete="off" spellcheck={false} aria-invalid={!!errors[field.key]} aria-describedby="setup-meta-{field.key}" />
 		{#if field.options?.length}
@@ -212,12 +226,11 @@
 				{#each field.options as option}<option value={String(option)}></option>{/each}
 			</datalist>
 		{/if}
-		<button type="button" class="btn" disabled={!accountInput.trim() ||
+		<button type="button" class="btn btn-sm" disabled={!accountInput.trim() ||
 			(accountInput.trim() === account && (newAccount || field.options?.includes(account)))}
 			onclick={() => load(accountInput.trim(), true)}>{m.setup_select_account()}</button>
 	</div>
-	<p class="text-sm text-base-content/70">{m.setup_selected_account({ account: display(account) })}</p>
-	<p class="text-sm text-base-content/70">{m.setup_account_help()}</p>
+	<p class="text-xs bb-muted">{m.setup_selected_account({ account: display(account) })} {m.setup_account_help()}</p>
 {/snippet}
 
 {#snippet control(field: SetupField)}
@@ -228,15 +241,12 @@
 		{@render accountSelector(field)}
 	{:else if isSecret(field)}
 		{@const exchangeCredential = field.key.startsWith('account.')}
-		<p class="text-sm text-base-content/70">
-			{#if exchangeCredential}{m.setup_credential_help({ exchange })}{:else}{m.setup_secret_help()}{/if}
-		</p>
 		{#if replacing[field.key]}
 			<div class="flex flex-wrap gap-2">
-				<input {id} name={field.key} type="password" class="input min-w-0 flex-1" autocomplete="new-password"
+				<input {id} name={field.key} type="password" class="input input-sm min-w-0 flex-1" autocomplete="new-password"
 					spellcheck={false} aria-describedby={meta} aria-invalid={!!errors[field.key]}
 					oninput={() => { delete errors[field.key]; setStatus(''); }} />
-				<button type="button" class="btn" onclick={() => {
+				<button type="button" class="btn btn-sm" onclick={() => {
 					const input = password(field.key);
 					if (input) input.value = '';
 					delete replacing[field.key];
@@ -245,13 +255,16 @@
 				}}>{m.cancel()}</button>
 			</div>
 		{:else}
-			<button {id} type="button" class="btn btn-outline btn-sm self-start" aria-describedby={meta}
+			<button {id} type="button" class="btn btn-sm self-start" aria-describedby={meta}
 				disabled={exchangeCredential && (!account || accountInput.trim() !== account)}
 				onclick={() => { replacing[field.key] = true; }}>{m.setup_replace()}</button>
 		{/if}
+		<p class="text-xs bb-muted">
+			{#if exchangeCredential}{m.setup_credential_help({ exchange })}{:else}{m.setup_secret_help()}{/if}
+		</p>
 	{:else if field.kind === 'select'}
 		{@const selectedIndex = (field.options ?? []).findIndex((option) => option === value)}
-		<select {id} class="select w-full" value={selectedIndex < 0 ? '' : String(selectedIndex)}
+		<select {id} class="select select-sm w-full" value={selectedIndex < 0 ? '' : String(selectedIndex)}
 			aria-describedby={meta} aria-invalid={!!errors[field.key]}
 			onchange={(event) => update(field.key, event.currentTarget.value === '' ?
 				'' : (field.options ?? [])[Number(event.currentTarget.value)])}>
@@ -263,41 +276,46 @@
 			{/each}
 		</select>
 	{:else if field.kind === 'boolean'}
-		<input {id} type="checkbox" class="checkbox checkbox-primary" aria-describedby={meta}
+		<input {id} type="checkbox" class="toggle toggle-sm toggle-primary" aria-describedby={meta}
 			aria-invalid={!!errors[field.key]} checked={value === true || (value === undefined && field.key === 'account.no_trade' && newAccount)}
 			onchange={(event) => update(field.key, event.currentTarget.checked)} />
 	{:else}
 		<input {id} type={field.kind === 'number' ? 'number' : 'text'} step={field.kind === 'number' ? 'any' : undefined}
 			placeholder={field.key === 'time_start' || field.key === 'time_end' ? 'YYYYMMDD' : undefined}
-			class="input w-full" value={String(value ?? '')} autocomplete="off" spellcheck={false}
+			class="input input-sm w-full" value={String(value ?? '')} autocomplete="off" spellcheck={false}
 			aria-describedby={meta} aria-invalid={!!errors[field.key]}
 			oninput={(event) => update(field.key, event.currentTarget.value)} />
 	{/if}
 {/snippet}
 
 {#if config?.setup_only}
-	<p class="alert alert-warning mb-4">{m.setup_only_mode()}</p>
+	<p class="alert alert-warning alert-soft text-sm"><Icon name="alert" class="size-4" />{m.setup_only_mode()}</p>
 {/if}
 {#if config}
 	<form bind:this={form} autocomplete="off" novalidate onsubmit={(event) => { event.preventDefault(); void submit(); }}>
-		<fieldset disabled={busy} class="min-w-0">
+		<fieldset disabled={busy} class="flex min-w-0 flex-col gap-4">
 			{#each groups as group (group.key)}
 				{@const fields = config.fields.filter((field) => field.group === group.key)}
 				{#if fields.length}
-					<section class="border-b border-base-300 pb-5 pt-4" aria-labelledby="setup-group-{group.key}">
-						<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-							<h2 id="setup-group-{group.key}" class="text-lg font-semibold">{group.label()}</h2>
+					<section class="bb-panel scroll-mt-16" aria-labelledby="setup-group-{group.key}">
+						<div class="bb-panel-head">
+							<h2 id="setup-group-{group.key}" class="bb-panel-title scroll-mt-16">{group.label()}</h2>
 							{#if group.key === 'database'}
 								<button type="button" class="btn btn-sm" onclick={() => submit('database')}>{m.setup_test_database()}</button>
+							{:else if group.key === 'account'}
+								<button type="button" class="btn btn-sm" disabled={accountInput.trim() !== account}
+									onclick={() => submit('exchange')}>{m.setup_test_exchange()}</button>
 							{/if}
 						</div>
-						<div class="grid gap-x-6 gap-y-4 lg:grid-cols-2">
+						<div class="bb-panel-body grid gap-x-6 gap-y-4 sm:grid-cols-2">
 							{#each fields as field (field.key)}
 								{@const hidePrevious = exchangeChanged && isSecret(field) && field.key.startsWith('account.')}
-								<div class="flex min-w-0 flex-col gap-1.5">
-									<label class="font-medium" for="setup-{field.key}">{labels[field.key]()}</label>
+								<div class="flex min-w-0 flex-col gap-1 text-sm"
+									class:sm:col-span-2={field.key === 'database.url' || field.key === 'account.name'}>
+									<label class="bb-muted" for="setup-{field.key}">{labels[field.key]()}</label>
 									{@render control(field)}
-									<div id="setup-meta-{field.key}" class="flex flex-wrap gap-x-3 gap-y-1 break-all text-xs text-base-content/70">
+									<div id="setup-meta-{field.key}" class="flex flex-wrap gap-x-3 gap-y-0.5 break-all text-xs bb-subtle">
+										{#if errors[field.key]}<span class="basis-full text-error">{errorText(errors[field.key])}</span>{/if}
 										{#if field.key === 'time_start' && config.setup_only}
 											<span class="basis-full">{m.setup_time_start_help()}</span>
 										{/if}
@@ -305,25 +323,58 @@
 										{#if field.source && !hidePrevious}<span>{m.setup_source({ source: field.source })}</span>{/if}
 										{#if field.value !== undefined && !hidePrevious}<span>{m.setup_saved({ value: display(field.value) })}</span>{/if}
 										{#if field.running !== undefined && !hidePrevious}<span>{m.setup_running({ value: display(field.running) })}</span>{/if}
-										{#if errors[field.key]}<span class="basis-full text-sm text-error">{errorText(errors[field.key])}</span>{/if}
 									</div>
 								</div>
 							{/each}
 						</div>
-						{#if group.key === 'account'}
-							<button type="button" class="btn btn-sm mt-4" disabled={accountInput.trim() !== account}
-								onclick={() => submit('exchange')}>{m.setup_test_exchange()}</button>
-						{/if}
 					</section>
 				{/if}
 			{/each}
-			<div class="mt-4 flex flex-wrap gap-2">
-				<button class="btn btn-primary" type="submit" disabled={accountInput.trim() !== account}>{m.save()}</button>
-				<button class="btn btn-ghost" type="button" onclick={() => load(account || undefined)}>{m.setup_reload()}</button>
-			</div>
 		</fieldset>
+		<!-- 保存栏固定在视口底部，长表单滚动时始终可见 -->
+		<div class="setup-savebar">
+			<p class="mr-auto min-w-0 text-[0.8125rem]" class:text-error={failed} class:bb-muted={!failed} role="status">
+				{#if busy}
+					<span class="inline-flex items-center gap-2"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}</span>
+				{:else if status}
+					{status}
+				{:else if dirty}
+					{m.dev_set_unsaved()}
+				{/if}
+			</p>
+			<button class="btn btn-sm btn-ghost" type="button" disabled={busy} onclick={() => load(account || undefined)}>{m.setup_reload()}</button>
+			<button class="btn btn-sm btn-primary" type="submit" disabled={busy || accountInput.trim() !== account}>{m.save()}</button>
+		</div>
 	</form>
-{:else if !busy}
-	<button class="btn" type="button" onclick={() => load()}>{m.setup_reload()}</button>
+{:else if busy}
+	<div class="bb-panel" role="status" aria-label={m.loading()}>
+		<div class="bb-panel-head"><span class="skeleton h-4 w-24"></span></div>
+		<div class="bb-panel-body grid gap-x-6 gap-y-4 sm:grid-cols-2">
+			{#each Array(4) as _}
+				<div class="flex flex-col gap-2"><span class="skeleton h-3 w-24"></span><span class="skeleton h-8 w-full"></span></div>
+			{/each}
+		</div>
+	</div>
+{:else}
+	<div class="bb-panel">
+		<EmptyState tone="error" icon="alert" title={status || m.setup_load_failed()} description={m.dev_set_load_failed_desc()}>
+			<button class="btn btn-sm" type="button" onclick={() => load()}>{m.setup_reload()}</button>
+		</EmptyState>
+	</div>
 {/if}
-<p class="mt-3 text-sm" class:text-error={failed} role="status">{busy ? m.loading() : status}</p>
+
+<style>
+	.setup-savebar {
+		position: sticky;
+		bottom: 0;
+		z-index: 5;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 1rem;
+		padding-block: 0.625rem;
+		border-top: 1px solid var(--color-base-300);
+		background: var(--color-base-100);
+	}
+</style>

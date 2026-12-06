@@ -140,3 +140,21 @@ function addThousandsSeparator(value: string): string {
   return decimalPart !== undefined ? `${withSeparator}.${decimalPart}` : withSeparator;
 }
 
+
+/**
+ * 金额与数量的统一写法：千分位分组，最多 maxDecimals 位小数并去掉尾随零，不使用科学计数法。
+ * minDecimals 用于同一列需要固定小数位的场合。空值与非数值返回 fallback。
+ */
+export function fmtAmount(value: unknown, maxDecimals = 8, minDecimals = 0, fallback = '-'): string {
+  if (value === null || value === undefined || value === '') return fallback;
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  const max = Math.max(0, Math.min(20, maxDecimals));
+  const min = Math.max(0, Math.min(max, minDecimals));
+  // 超出 toFixed 精确范围的极大值按整数写出
+  let text = Math.abs(num) >= 1e21 ? BigInt(Math.trunc(Math.abs(num))).toString() : Math.abs(num).toFixed(max);
+  let [integer, fraction = ''] = text.split('.');
+  fraction = fraction.replace(/0+$/, '').padEnd(min, '0');
+  const negative = num < 0 && (Number(integer) !== 0 || /[1-9]/.test(fraction));
+  return (negative ? '-' : '') + addThousandsSeparator(integer) + (fraction ? `.${fraction}` : '');
+}

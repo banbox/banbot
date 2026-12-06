@@ -122,40 +122,43 @@
 
 </script>
 
-<Modal title={$ctx.editIndName} width={360} bind:show={show} click={handleConfirm}>
+<Modal title={$ctx.editIndName} width={340} bind:show={show} click={handleConfirm} buttons={['confirm', 'cancel']}>
   {#if !fields.length}
-    <div class="flex justify-center items-center min-h-[120px]">
-      <div class="text-base-content/70">{m.no_ind_params()}</div>
-    </div>
+    <p class="py-4 text-center text-sm bb-muted">{m.no_ind_params()}</p>
   {:else}
-    <div class="grid grid-cols-5 gap-5 mt-5">
+    <div class="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-x-3 gap-y-2 text-sm">
       {#each fields as field, i}
-        <span class="col-span-2 text-base-content/70 flex items-center justify-center">{field.title}</span>
+        {@const fieldId = `ind-cfg-${i}`}
+        <label class="min-w-0 truncate bb-muted" for={fieldId}>{field.title}</label>
         {#if field.type === 'select'}
-          <select class="col-span-3 select w-full" bind:value={field.value}>
+          <select id={fieldId} class="select select-sm w-full" bind:value={field.value} data-autofocus={i === 0 ? '' : undefined}>
             {#each getOptions(field) as opt}
               <option value={opt.value}>{opt.label}</option>
             {/each}
           </select>
         {:else if field.type === 'switch'}
-          <div class="col-span-3 flex items-center">
-            <input type="checkbox" class="toggle" bind:checked={() => Boolean(field.value), value => field.value = value} />
+          <div class="flex h-8 items-center justify-end">
+            <input id={fieldId} type="checkbox" class="toggle toggle-sm" bind:checked={() => Boolean(field.value), value => field.value = value} />
           </div>
         {:else if field.type === 'text'}
           <input
+            id={fieldId}
             type="text"
-            class="col-span-3 input w-full"
+            class="input input-sm w-full"
             bind:value={field.value}
             placeholder={field.placeholder ?? ''}
+            data-autofocus={i === 0 ? '' : undefined}
           />
         {:else}
           <input
+            id={fieldId}
             type="number"
-            class="col-span-3 input w-full"
+            class="input input-sm w-full text-right tabular-nums"
             bind:value={field.value}
             min={field.min}
             max={field.max}
             step={getStep(field)}
+            data-autofocus={i === 0 ? '' : undefined}
           />
         {/if}
       {/each}

@@ -1,13 +1,6 @@
 import type {OverlayTemplate} from 'klinecharts';
 import type {TradeInfo} from "../types";
-
-const textStyles = {
-  color: '#ffffff',
-  paddingLeft: 6,
-  paddingTop: 6,
-  paddingRight: 6,
-  paddingBottom: 6,
-}
+import {measureBox, pickEdge, tradeBox} from "./tradeBox";
 
 const trade: OverlayTemplate = {
   name: 'trade',
@@ -16,7 +9,7 @@ const trade: OverlayTemplate = {
   needDefaultPointFigure: true,
   needDefaultXAxisFigure: true,
   needDefaultYAxisFigure: true,
-  createPointFigures: ({coordinates, overlay}) => {
+  createPointFigures: ({coordinates, overlay, bounding}) => {
     if (coordinates.length <= 1) return []
     const data = overlay.extendData as TradeInfo;
     const pt1 = coordinates[0]
@@ -31,44 +24,18 @@ const trade: OverlayTemplate = {
       styles: line_styles
     }
     if(!data.active && !data.selected)return [line_fig]
-    const distance = data.distance ?? 15
-    let startBase = 'bottom'
-    let startY = pt1.y - distance
-    let stopBase = 'top'
-    let stopY = pt2.y + distance
-    if(pt1.y > pt2.y){
-      startBase = 'top'
-      startY = pt1.y + distance
-      stopBase = 'bottom'
-      stopY = pt2.y - distance
+    // 被选中，显示提示框：靠图表上/下边缘，入场与出场尽量分居两侧
+    const inEdge = pickEdge(pt1, measureBox(data.in_text, bounding), bounding)
+    const inBox = tradeBox(data.in_text, pt1, bounding, inEdge, data.in_color)
+    let outEdge = pickEdge(pt2, measureBox(data.out_text, bounding), bounding)
+    let outBox = tradeBox(data.out_text, pt2, bounding, outEdge, data.out_color,
+      data.out_pnl_line === undefined ? undefined : {line: data.out_pnl_line, value: data.out_pnl ?? 0})
+    if (outEdge === inEdge && outBox.left < inBox.right && inBox.left < outBox.right) {
+      outEdge = inEdge === 'top' ? 'bottom' : 'top'
+      outBox = tradeBox(data.out_text, pt2, bounding, outEdge, data.out_color,
+        data.out_pnl_line === undefined ? undefined : {line: data.out_pnl_line, value: data.out_pnl ?? 0})
     }
-    // 被选中，显示提示框
-    const in_fig = {
-      type: 'textBox',
-      attrs: { x: pt1.x, y: startY, text: data.in_text, align: 'center', baseline: startBase},
-      ignoreEvent: true,
-      styles: {...textStyles, backgroundColor: data.in_color, borderColor: data.in_color,}
-    }
-    const out_fig = {
-      type: 'textBox',
-      attrs: { x: pt2.x, y: stopY, text: data.out_text, align: 'center', baseline: stopBase},
-      ignoreEvent: true,
-      styles: {...textStyles, backgroundColor: data.out_color, borderColor: data.out_color,}
-    }
-    // 入场点出场点到文本框的线
-    const vert_start = {
-      type: 'line',
-      attrs: {coordinates: [pt1, {x: pt1.x, y: startY}]},
-      ignoreEvent: true,
-      styles: line_styles
-    }
-    const vert_stop = {
-      type: 'line',
-      attrs: {coordinates: [pt2, {x: pt2.x, y: stopY}]},
-      ignoreEvent: true,
-      styles: line_styles
-    }
-    return [line_fig, in_fig, out_fig, vert_start, vert_stop]
+    return [line_fig, ...inBox.figures, ...outBox.figures]
   },
   onSelected: (e: any) => {
     const data = e.overlay.extendData as TradeInfo;

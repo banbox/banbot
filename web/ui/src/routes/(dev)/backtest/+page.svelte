@@ -13,6 +13,7 @@
   import {localizeHref} from "$lib/paraglide/runtime";
   import {modals} from "$lib/stores/modals";
   import type {StrVal} from "$lib/common";
+  import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
   import { taskReport, reportIdentity, legacyMetric, riskMetric } from '$lib/results/report';
 
@@ -20,7 +21,6 @@
   let strats = $state<StrVal[]>([]);
   let periods = $state<string[]>([]);
   let ranges = $state<string[]>([]);
-  let hoveredCard = $state<number|null>(null);
 
   let selectedStrat = $state('');
   let selectedPeriod = $state('');
@@ -28,9 +28,16 @@
   let hasPrev = $state(false);
   let hasNext = $state(true);
   let loading = $state(false);
+  let loaded = $state(false);
+  let loadError = $state('');
+  // 展开的行（查看次要指标与备注）和展开的批次
+  let expandedRows = $state<number[]>([]);
+  let expandedBatches = $state<string[]>([]);
+  const filtered = $derived(!!selectedStrat || !!selectedPeriod || selectedRange !== null);
+  const columnCount = 13;
 
-  let isMultiSelect = $state(false);
   let selectedTasks = $state<BtTask[]>([]);
+  const pageSelected = $derived(tasks.length > 0 && tasks.every(task => selectedTasks.some(item => item.id === task.id)));
   const compareUrl = $derived(selectedTasks.length >= 2 && selectedTasks.length <= compareLimit
     ? localizeHref(`/backtest/compare?ids=${selectedTasks.map(task => task.id).join(',')}`) : '');
   const groups = $derived.by(() => {
@@ -110,13 +117,18 @@
     });
     if (request !== requestSequence) return;
     fetching = false;
-    if (show) loading = false;
+    loading = false;
     if(rsp.code != 200) {
       console.error('load backtest tasks failed', rsp);
-      if (show) alerts.error(rsp.msg || 'load backtest tasks failed');
+      if (show) {
+        if (loaded) alerts.error(rsp.msg || 'load backtest tasks failed');
+        else loadError = rsp.msg || m.bt_backend_hint();
+      }
       return;
     }
-    tasks = rsp.data;
+    loaded = true;
+    loadError = '';
+    tasks = rsp.data ?? [];
     pageCursor = maxId;
     hasPrev = !!(maxId && maxId > 0);
     hasNext = tasks.length >= pageSize;
@@ -130,31 +142,58 @@
     return name;
   }
 
-  function taskTooltip(task: BtTask){
-    var base = `ID: ${task.id}
-Path: $/backtest/${task.path}`
-    if(task.status === 3 && !taskReport(task).unified && !task.engines?.includes('factor')){
-      return base + `
-${m.max_open_orders()}: ${task.maxOpenOrders || '-'}
-${m.bar_num()}: ${task.barNum || '-'}
-${m.max_drawdown_val()}: ${task.maxDrawDownVal?.toFixed(2) || '-'}
-${m.show_drawdown_val()}: ${task.showDrawDownVal?.toFixed(2) || '-'}
-${m.show_drawdown()}: ${task.showDrawDownPct?.toFixed(2) || '-'}%
-${m.tot_fee()}: ${task.totFee?.toFixed(2) || '-'}`
-    }else if(task.status === 4){
-      return base + `
-Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
+  function taskError(task: BtTask) {
+    const report = taskReport(task).report;
+    return report?.Errors?.join('; ') || task.info || report?.Status || '-';
+  }
+
+  // 主表之外的次要字段，展开行时显示
+  function taskFacts(task: BtTask): [string, string][] {
+    const metadata = taskReport(task);
+    const identity = metadata.report ? reportIdentity(metadata.report) : null;
+    const isUnified = metadata.unified || !!task.engines?.includes('factor');
+    const facts: [string, string][] = [
+      [m.result_engine(), identity?.engines || task.engines?.join(', ') || 'time_series']
+    ];
+    const executionMode = identity?.modes || task.executionMode || '-';
+    if (executionMode !== '-') facts.push([m.result_execution_mode(), executionMode]);
+    if (identity) facts.push([m.result_account_id(), identity.accounts]);
+    if (task.status === 3) {
+      facts.push(
+        [m.sortino_ratio(), legacyMetric(task.sortinoRatio, isUnified, 2)],
+        [m.ulcer_index(), riskMetric(task.ulcerIndex, '%', isUnified)],
+        [m.ulcer_performance_index(), riskMetric(task.ulcerPerformanceIndex, '', isUnified)],
+        [m.leverage(), legacyMetric(task.leverage, isUnified, undefined, 'x')],
+        [m.init_amount(), legacyMetric(task.walletAmount, isUnified)],
+        [m.stake_amount(), legacyMetric(task.stakeAmount, isUnified)]
+      );
+      if (!isUnified) {
+        facts.push(
+          [m.max_open_orders(), String(task.maxOpenOrders || '-')],
+          [m.bar_num(), String(task.barNum || '-')],
+          [m.max_drawdown_val(), task.maxDrawDownVal?.toFixed(2) || '-'],
+          [m.show_drawdown_val(), task.showDrawDownVal?.toFixed(2) || '-'],
+          [m.show_drawdown(), (task.showDrawDownPct?.toFixed(2) || '-') + '%'],
+          [m.tot_fee(), task.totFee?.toFixed(2) || '-']
+        );
+      }
     }
-    return base
+    return facts;
   }
 
   $effect(() => {
-    // 这行不能删除，用于监控变化
-    console.log('filter changed', selectedStrat, selectedPeriod, selectedRange);
+    // 读取三个筛选值以建立依赖，任一变化都立即重新请求；过期的响应由 requestSequence 丢弃
+    void [selectedStrat, selectedPeriod, selectedRange];
     setTimeout(() => {
-      fetchTasks();
+      void doFetchTasks(undefined, true);
     }, 0)
   });
+
+  function clearFilters() {
+    selectedStrat = '';
+    selectedPeriod = '';
+    selectedRange = null;
+  }
 
   function clickTask(task: BtTask) {
     if(!task.path) {
@@ -164,23 +203,28 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
     }
   }
 
-  function toggleMultiSelect() {
-    isMultiSelect = !isMultiSelect;
-    selectedTasks = [];
-  }
-
-  function toggleTaskSelection(task: BtTask, event: MouseEvent) {
-    if (!isMultiSelect) return;
-    event.preventDefault();
-    event.stopPropagation();
-    
-    const idx = selectedTasks.findIndex(t => t.id === task.id);
-    if (idx >= 0) {
+  function toggleTaskSelection(task: BtTask) {
+    if (selectedTasks.some(t => t.id === task.id)) {
       selectedTasks = selectedTasks.filter(t => t.id !== task.id);
     } else {
       selectedTasks = [...selectedTasks, task];
     }
-    
+  }
+
+  function togglePageSelection() {
+    if (pageSelected) {
+      selectedTasks = selectedTasks.filter(item => !tasks.some(task => task.id === item.id));
+    } else {
+      selectedTasks = [...selectedTasks, ...tasks.filter(task => !selectedTasks.some(item => item.id === task.id))];
+    }
+  }
+
+  function toggleRow(id: number) {
+    expandedRows = expandedRows.includes(id) ? expandedRows.filter(item => item !== id) : [...expandedRows, id];
+  }
+
+  function toggleBatch(id: string) {
+    expandedBatches = expandedBatches.includes(id) ? expandedBatches.filter(item => item !== id) : [...expandedBatches, id];
   }
 
   async function cancelTask(task: BtTask) {
@@ -228,6 +272,7 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
     e.stopPropagation();
     editingTask = task;
     editingNote = task.note || '';
+    if (!expandedRows.includes(task.id)) expandedRows = [...expandedRows, task.id];
   }
 
   function closeNoteDialog() {
@@ -249,265 +294,352 @@ Error: ${taskReport(task).report?.Errors?.join('\n') || task.info}`
     }
 
     editingTask.note = editingNote;
+    // 列表可能已被自动刷新替换，同步更新当前行
+    const current = tasks.find(item => item.id === editingTask?.id);
+    if (current) current.note = editingNote;
     closeNoteDialog();
   }
 </script>
 
-<style>
-  .custom-tooltip {
-    position: absolute;
-    background: #333;
-    color: white;
-    padding: 8px;
-    border-radius: 4px;
-    font-size: 14px;
-    z-index: 1000;
-    white-space: pre-line;
-    pointer-events: none;
-    max-width: 300px;
-    top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-  }
-  .loc-top {
-    top: auto;
-    bottom: 100%;
-  }
-</style>
+{#snippet statusBadge(task: BtTask)}
+  {#if task.status === 3}
+    <span class="badge badge-sm badge-soft badge-success">{m.bt_completed()}</span>
+  {:else if task.status === cancelled}
+    <span class="badge badge-sm badge-ghost">{m.bt_cancelled()}</span>
+  {:else if task.status === 6}
+    <a class="badge badge-sm badge-soft badge-warning" href={localizeHref(`/tasks?id=${task.id}`)}
+      onclick={(event) => event.stopPropagation()}>{m.task_interrupted()}</a>
+  {:else if task.status === 4}
+    <span class="badge badge-sm badge-soft badge-error" title={taskError(task)}>{m.bt_failed()}</span>
+  {:else if task.status === 1}
+    <span class="badge badge-sm badge-ghost">{m.pending()}</span>
+  {:else}
+    <span class="badge badge-sm badge-soft badge-info tabular-nums" role="progressbar"
+      aria-valuenow={Math.round((task.progress || 0) * 100)} aria-valuemin="0" aria-valuemax="100">
+      {m.running()} {((task.progress || 0) * 100).toFixed(0)}%
+    </span>
+  {/if}
+{/snippet}
 
-<div class="container mx-auto max-w-[1500px] px-4 py-6">
-  <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
-    <div class="flex flex-wrap gap-4">
-      <select class="select" bind:value={selectedStrat}>
+{#snippet statusCell(task: BtTask)}
+  {@render statusBadge(task)}
+  {#if isActive(task.status)}
+    <button class="btn btn-ghost btn-xs btn-square align-middle" disabled={cancelling.includes(task.id)}
+      aria-label={m.bt_cancel_task()} title={m.bt_cancel_task()} onclick={() => void cancelTask(task)}>
+      <Icon name="x" class="size-3.5" />
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet taskRow(task: BtTask, nested: boolean)}
+  {@const metadata = taskReport(task)}
+  {@const isUnified = metadata.unified || !!task.engines?.includes('factor')}
+  {@const done = task.status === 3}
+  {@const selected = isTaskSelected(task)}
+  {@const expanded = expandedRows.includes(task.id)}
+  <tr class="cursor-pointer" class:is-selected={selected} onclick={() => clickTask(task)}>
+    <td class="w-8" onclick={(event) => event.stopPropagation()}>
+      <input type="checkbox" class="checkbox checkbox-xs" checked={selected}
+        aria-label={m.bt_select_row({ id: task.id })} onchange={() => toggleTaskSelection(task)} />
+    </td>
+    <td class="w-8 px-0!" onclick={(event) => event.stopPropagation()}>
+      <button class="btn btn-ghost btn-xs btn-square" aria-expanded={expanded}
+        aria-label={expanded ? m.bt_row_collapse() : m.bt_row_expand()}
+        title={expanded ? m.bt_row_collapse() : m.bt_row_expand()} onclick={() => toggleRow(task.id)}>
+        <Icon name={expanded ? 'chevron-down' : 'chevron-right'} class="size-3.5" />
+      </button>
+    </td>
+    <td class="max-w-[16.5rem] min-w-44 sm:max-w-64" class:nested-cell={nested}>
+      <div class="flex items-baseline gap-2">
+        {#if task.path}
+          <a class="truncate font-medium hover:underline" title={task.strats} href={localizeHref(`/backtest/item?id=${task.id}`)}
+            onclick={(event) => event.stopPropagation()}>{showStrats(task.strats)}</a>
+        {:else}
+          <span class="truncate font-medium" title={task.strats}>{showStrats(task.strats)}</span>
+        {/if}
+        <span class="bb-subtle shrink-0 text-xs tabular-nums">#{task.id}</span>
+      </div>
+      <p class="bb-muted truncate text-xs" title={`${task.periods} · ${task.pairs}`}>{task.periods} · {showPairs(task.pairs)}</p>
+      {#if task.batchParams}
+        <p class="bb-muted truncate text-xs" title={Object.entries(task.batchParams).map(([key, value]) => `${key} = ${value}`).join(', ')}>
+          {Object.entries(task.batchParams).map(([key, value]) => `${key} = ${value}`).join(', ')}
+        </p>
+      {/if}
+      {#if task.status === 4}
+        <p class="truncate text-xs text-error" title={taskError(task)}>{taskError(task)}</p>
+      {/if}
+      <!-- 手机宽度：状态与收益率并入标识列，其余列横向滚动 -->
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="mt-1 flex items-center gap-2 sm:hidden" onclick={(event) => { if (isActive(task.status)) event.stopPropagation(); }}>
+        {@render statusCell(task)}
+        {#if done}
+          <span class="ml-auto text-xs font-medium tabular-nums whitespace-nowrap" class:up={!isUnified && task.profitRate > 0} class:down={!isUnified && task.profitRate < 0}>
+            <span class="bb-subtle font-normal">{m.profit_rate()}</span> {legacyMetric(task.profitRate, isUnified, 1, '%')}
+          </span>
+        {/if}
+      </div>
+    </td>
+    <td class="whitespace-nowrap">
+      {fmtDateStr(task.startAt, 'YYYYMMDD', $displayTimezone)} – {fmtDateStr(task.stopAt, 'YYYYMMDD', $displayTimezone)}
+    </td>
+    <td class="whitespace-nowrap max-sm:hidden" onclick={(event) => { if (isActive(task.status)) event.stopPropagation(); }}>
+      {@render statusCell(task)}
+    </td>
+    <td class="col-equity">
+      {#if task.reals && task.reals.length > 0}
+        <div class="relative h-6 w-20" title={m.bt_equity_legend()}>
+          <LinePath reals={task.reals} used={task.used || []} width={80} height={24}
+            realsColor="var(--bb-link)" usedColor="var(--bb-subtle)" strokeWidth={1.25} className="opacity-100!" />
+        </div>
+      {/if}
+    </td>
+    <td class="num font-medium max-sm:hidden" class:up={done && !isUnified && task.profitRate > 0} class:down={done && !isUnified && task.profitRate < 0}>
+      {done ? legacyMetric(task.profitRate, isUnified, 1, '%') : '-'}
+    </td>
+    <td class="num">{done ? legacyMetric(task.maxDrawdown, isUnified, 1, '%') : '-'}</td>
+    <td class="num">{done ? legacyMetric(task.sharpe, isUnified, 2) : '-'}</td>
+    <td class="num">{done ? legacyMetric(task.winRate, isUnified, 1, '%') : '-'}</td>
+    <td class="num">{done ? legacyMetric(task.orderNum, isUnified) : '-'}</td>
+    <td class="whitespace-nowrap leading-tight" title={fmtDateStr(task.createAt, 'YYYY-MM-DD HH:mm:ss', $displayTimezone)}>
+      <span class="block">{fmtDateStr(task.createAt, 'YYYY-MM-DD', $displayTimezone)}</span>
+      <span class="bb-subtle block text-xs">{task.createAt ? fmtDateStr(task.createAt, 'HH:mm:ss', $displayTimezone) : ''}</span>
+    </td>
+    <td class="col-note max-w-36" onclick={(event) => event.stopPropagation()}>
+      <button class="note-cell" class:bb-subtle={!task.note} title={task.note || m.edit_note()}
+        onclick={(e) => openNoteDialog(e, task)}>
+        {#if task.note}{task.note}{:else}<span class="inline-flex items-center gap-1"><Icon name="plus" class="size-3" />{m.bt_note()}</span>{/if}
+      </button>
+    </td>
+  </tr>
+  {#if expanded}
+    <tr class="detail-row">
+      <td colspan={columnCount}>
+        <div class="grid gap-x-10 gap-y-3 py-1 pl-16 lg:grid-cols-[minmax(0,3fr)_minmax(16rem,1fr)]">
+          <div class="flex min-w-0 flex-col gap-3">
+            <dl class="fact-grid">
+              {#each taskFacts(task) as [label, value] (label)}
+                <div class="min-w-0"><dt>{label}</dt><dd>{value}</dd></div>
+              {/each}
+            </dl>
+            {#if metadata.report?.Results?.some(result => result.Engine === 'factor')}
+              <ul class="flex flex-col gap-1 text-xs">
+                {#each metadata.report.Results || [] as result, resultIndex (resultIndex)}
+                  {#if result.Engine === 'factor'}
+                    <li class="flex flex-wrap gap-x-3 gap-y-1">
+                      <span class="font-medium break-all">{result.StrategyID}</span>
+                      <span class="bb-muted">{m.result_decisions()}: {result.Decisions}</span>
+                      <span class={result.Unresolved > 0 ? 'text-error' : 'bb-muted'}>{m.result_unresolved()}: {result.Unresolved}</span>
+                    </li>
+                  {/if}
+                {/each}
+              </ul>
+            {/if}
+            <dl class="bb-dl text-xs!">
+              <dt>{m.strategy()}</dt><dd>{task.strats}</dd>
+              <dt>{m.time_period()}</dt><dd>{task.periods || '-'}</dd>
+              <dt>{m.symbol()}</dt><dd>{task.pairs || '-'}</dd>
+              <dt>{m.bt_result_path()}</dt><dd class="font-mono">{task.path ? `$/backtest/${task.path}` : '-'}</dd>
+              {#if task.status === 4}
+                <dt>{m.bt_error()}</dt><dd class="whitespace-pre-wrap text-error">{metadata.report?.Errors?.join('\n') || task.info || '-'}</dd>
+              {/if}
+            </dl>
+          </div>
+          <div class="flex min-w-0 flex-col gap-1.5">
+            <span class="bb-subtle text-xs">{m.bt_note()}</span>
+            {#if editingTask?.id === task.id}
+              <!-- svelte-ignore a11y_autofocus -->
+              <textarea class="textarea textarea-sm w-full" rows="3" bind:value={editingNote} autofocus
+                placeholder={m.enter_note()} aria-label={m.edit_note()}
+                onkeydown={(event) => {
+                  if (event.key === 'Escape') closeNoteDialog();
+                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void saveNote();
+                }}></textarea>
+              <div class="flex justify-end gap-2">
+                <button class="btn btn-xs btn-ghost" onclick={closeNoteDialog}>{m.cancel()}</button>
+                <button class="btn btn-xs" onclick={saveNote}>{m.save()}</button>
+              </div>
+            {:else}
+              <p class="text-[0.8125rem] whitespace-pre-wrap break-words" class:bb-muted={!task.note}>{task.note || '-'}</p>
+              <button class="btn btn-xs btn-ghost self-start" onclick={(e) => openNoteDialog(e, task)}>{m.edit_note()}</button>
+            {/if}
+          </div>
+        </div>
+      </td>
+    </tr>
+  {/if}
+{/snippet}
+
+<div class="bb-page">
+  <PageHeader title={m.backtest()}>
+    {#snippet actions()}
+      <button class="btn btn-sm btn-ghost btn-square" disabled={loading} onclick={() => fetchTasks()}
+        aria-label={m.refresh()} title={m.refresh()}>
+        {#if loading}<span class="loading loading-spinner loading-xs"></span>{:else}<Icon name="refresh" class="size-4" />{/if}
+      </button>
+      {#if compareUrl}
+        <a class="btn btn-sm" href={compareUrl}><Icon name="compare" class="size-4" />{m.bt_compare()}</a>
+      {:else}
+        <button class="btn btn-sm" disabled title={m.bt_compare_limit()}><Icon name="compare" class="size-4" />{m.bt_compare()}</button>
+      {/if}
+      <a class="btn btn-sm btn-primary" href={localizeHref("/backtest/new")}><Icon name="play" class="size-4" />{m.run_backtest()}</a>
+    {/snippet}
+    <div class="bb-toolbar">
+      <select class="select select-sm w-auto max-w-full" aria-label={m.strategy()} bind:value={selectedStrat}>
         <option value="">{m.all_strats()}</option>
         {#each strats as item}
           <option value={item.str}>{item.str}({item.val})</option>
         {/each}
       </select>
-
-      <select class="select" bind:value={selectedPeriod}>
+      <select class="select select-sm w-auto max-w-full" aria-label={m.time_period()} bind:value={selectedPeriod}>
         <option value="">{m.all_periods()}</option>
         {#each periods as period}
           <option value={period}>{period}</option>
         {/each}
       </select>
-
-      <select class="select" bind:value={selectedRange}>
+      <select class="select select-sm w-auto max-w-full" aria-label={m.time_range()} bind:value={selectedRange}>
         <option value={null}>{m.all_ranges()} (UTC)</option>
         {#each ranges as range}
           <option value={range}>{range} (UTC)</option>
         {/each}
       </select>
-
-      <button class="btn" disabled={loading} onclick={() => fetchTasks()}>
-        {#if loading}
-        <span class="loading loading-spinner"></span>
-        {/if}
-        {m.refresh()}
-      </button>
-    </div>
-
-    <div class="flex gap-4">
-      <button class="btn" onclick={toggleMultiSelect}>
-        {isMultiSelect ? m.exit_select() : m.multi_select()}
-      </button>
-      {#if !isMultiSelect}
-        <a class="btn btn-primary" href={localizeHref("/backtest/new")}>{m.run_backtest()}</a>
-      {:else}
-        {#if compareUrl}
-          <a class="btn btn-primary" href={compareUrl}>{m.bt_compare()}</a>
-        {:else if selectedTasks.length > compareLimit}
-          <span class="self-center text-sm text-warning">{m.bt_compare_limit()}</span>
-        {/if}
-        <a class="btn btn-error" onclick={delActiveReports}>{m.delete_()}</a>
+      {#if filtered}
+        <button class="btn btn-sm btn-ghost" onclick={clearFilters}><Icon name="x" class="size-3.5" />{m.palette_clear_filter()}</button>
       {/if}
     </div>
-  </div>
+  </PageHeader>
 
-  {#snippet taskCard(task: BtTask, tidx: number)}
-      {@const metadata = taskReport(task)}
-      {@const identity = metadata.report ? reportIdentity(metadata.report) : null}
-      {@const isUnified = metadata.unified || !!task.engines?.includes('factor')}
-      {@const engines = identity?.engines || task.engines?.join(', ') || 'time_series'}
-      {@const executionMode = identity?.modes || task.executionMode || '-'}
-      <div class="card bg-base-100 shadow hover:shadow-lg transition-shadow duration-200 cursor-pointer relative overflow-hidden {isTaskSelected(task) ? 'ring-2 ring-primary' : ''}"
-           onclick={(e) => isMultiSelect ? toggleTaskSelection(task, e) : clickTask(task)} 
-           onmouseenter={() => hoveredCard = tidx}
-           onmouseleave={() => hoveredCard = null}>
-        {#if task.reals && task.reals.length > 0}
-          <LinePath
-            reals={task.reals}
-            used={task.used || []}
-            realsColor="#36A2EB"
-            usedColor="#FF6384"
-            strokeWidth={1}
-          />
+  <Panel title={m.backtest_history()} count={loaded ? tasks.length : undefined} flush>
+    {#snippet actions()}
+      {#if selectedTasks.length}
+        <span class="text-[0.8125rem] font-medium tabular-nums" role="status">{m.bt_selected_count({ count: selectedTasks.length })}</span>
+        {#if selectedTasks.length < 2 || selectedTasks.length > compareLimit}
+          <span class="text-xs" class:text-warning={selectedTasks.length > compareLimit} class:bb-subtle={selectedTasks.length <= compareLimit}>{m.bt_compare_limit()}</span>
         {/if}
-        {#if hoveredCard === tidx}
-          <div class="custom-tooltip {tidx >= 3 ? 'loc-top' : ''}">{taskTooltip(task)}</div>
-        {/if}
-        <div class="card-body p-5 relative" style="z-index: 1;">
-          <!-- 第一行 -->
-          <div class="flex justify-between items-center mb-3">
-            <div class="flex items-center gap-3">
-              <h2 class="text-lg font-bold" title={task.strats}>
-                {showStrats(task.strats)}
-              </h2>
-              <div class="text-sm opacity-60">{task.periods}</div>
-            </div>
-            {#if task.status === 3}
-              <div class="text-2xl font-bold">{legacyMetric(task.profitRate, isUnified, 1, '%')}</div>
-            {:else if task.status === cancelled}
-              <span class="badge badge-neutral">{m.bt_cancelled()}</span>
-            {:else if task.status === 6}
-              <a class="badge badge-warning link" href={localizeHref(`/tasks?id=${task.id}`)} onclick={(event) => event.stopPropagation()}>{m.task_interrupted()}</a>
-            {:else if task.status === 4}
-              <Icon name="alert" class="size-6 text-red-700"/>
-            {:else}
-              {#if task.status === 1}
-                <div class="badge badge-lg badge-neutral">{m.pending()}</div>
-              {:else}
-                <div class="radial-progress text-primary" style="--value:{(task.progress || 0) * 100}; --size:2.5rem; --thickness: 2px;" role="progressbar">
-                  {((task.progress || 0) * 100).toFixed(0)}%
-                </div>
-              {/if}
-            {/if}
-          </div>
+        <button class="btn btn-xs btn-ghost" onclick={() => selectedTasks = []}>{m.bt_clear_selection()}</button>
+        <button class="btn btn-xs btn-outline btn-error" onclick={delActiveReports}><Icon name="trash" class="size-3.5" />{m.delete_()}</button>
+      {/if}
+    {/snippet}
 
-          <!-- 第二行 -->
-          <div class="flex flex-wrap gap-2 mb-3 text-xs">
-            <span class="badge badge-outline">{m.result_engine()}: {engines}</span>
-            {#if executionMode !== '-'}<span class="badge badge-outline">{m.result_execution_mode()}: {executionMode}</span>{/if}
-            {#if identity}<span class="badge badge-outline">{m.result_account_id()}: {identity.accounts}</span>{/if}
+    {#if loadError}
+      <EmptyState tone="error" icon="alert" title={m.bt_list_failed()} description={loadError}>
+        <button class="btn btn-sm" onclick={() => doFetchTasks(undefined, true)}>{m.palette_retry()}</button>
+      </EmptyState>
+    {:else if !loaded}
+      <div class="flex flex-col gap-3 p-4" role="status" aria-label={m.loading()}>
+        {#each Array(6) as _, index (index)}
+          <div class="flex gap-4">
+            <div class="skeleton h-4 w-40"></div><div class="skeleton h-4 w-16"></div>
+            <div class="skeleton h-4 w-32"></div><div class="skeleton h-4 flex-1"></div>
           </div>
-          {#if metadata.report}
-            <div class="space-y-1 mb-3 text-xs">
-              {#each metadata.report.Results || [] as result, resultIndex (resultIndex)}
-                {#if result.Engine === 'factor'}
-                  <div class="flex flex-wrap gap-x-3 gap-y-1">
-                    <span class="font-semibold">{result.StrategyID}</span>
-                    <span>{m.result_decisions()}: {result.Decisions}</span>
-                    <span class:text-error={result.Unresolved > 0}>{m.result_unresolved()}: {result.Unresolved}</span>
+        {/each}
+      </div>
+    {:else if !tasks.length}
+      {#if filtered}
+        <EmptyState icon="filter" title={m.bt_empty_filtered()} description={m.bt_empty_filtered_desc()}>
+          <button class="btn btn-sm" onclick={clearFilters}>{m.palette_clear_filter()}</button>
+        </EmptyState>
+      {:else}
+        <EmptyState icon="flask" title={m.bt_empty_title()} description={m.bt_empty_desc()}>
+          <a class="btn btn-sm" href={localizeHref("/backtest/new")}>{m.run_backtest()}</a>
+        </EmptyState>
+      {/if}
+    {:else}
+      <table class="table table-sm" class:is-loading={loading}>
+        <thead>
+          <tr>
+            <th class="w-8">
+              <input type="checkbox" class="checkbox checkbox-xs" checked={pageSelected}
+                aria-label={m.bt_select_all()} title={m.bt_select_all()} onchange={togglePageSelection} />
+            </th>
+            <th class="w-8 px-0!"></th>
+            <th>{m.strategy()}</th>
+            <th>{m.time_range()}</th>
+            <th class="max-sm:hidden">{m.status()}</th>
+            <th class="col-equity">{m.bt_equity()}</th>
+            <th class="num max-sm:hidden">{m.profit_rate()}</th>
+            <th class="num">{m.max_drawdown_short()}</th>
+            <th class="num">{m.sharpe_ratio()}</th>
+            <th class="num">{m.win_rate()}</th>
+            <th class="num">{m.order_num()}</th>
+            <th>{m.create_time()}</th>
+            <th class="col-note">{m.bt_note()}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each groups as group (group.batchId ?? group.tasks[0].id)}
+            {#if group.batchId}
+              {@const batchId = group.batchId}
+              {@const open = expandedBatches.includes(batchId)}
+              {@const size = group.tasks[0].batchSize ?? group.tasks.length}
+              <tr class="batch-row">
+                <td colspan={columnCount}>
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <button class="btn btn-ghost btn-xs" aria-expanded={open} onclick={() => toggleBatch(batchId)}>
+                      <Icon name={open ? 'chevron-down' : 'chevron-right'} class="size-3.5" />
+                      <span class="font-medium">{m.bt_batch({ id: batchId.slice(0, 8), count: size })}</span>
+                    </button>
+                    {#if size >= 2}
+                      <a class="btn btn-ghost btn-xs" href={localizeHref(`/backtest/compare?batch=${encodeURIComponent(batchId)}`)}>
+                        <Icon name="compare" class="size-3.5" />{m.bt_compare_batch()}
+                      </a>
+                    {/if}
                   </div>
-                {/if}
-              {/each}
-            </div>
-          {/if}
-          <div class="flex justify-between items-center mb-5">
-            <div class="text-sm opacity-60">
-              {fmtDateStr(task.startAt, 'YYYYMMDD', $displayTimezone)} - {fmtDateStr(task.stopAt, 'YYYYMMDD', $displayTimezone)}
-            </div>
-            <div class="text-sm opacity-60">{showPairs(task.pairs)}</div>
-            {#if task.status === 3}
-              <div class="text-sm opacity-80">{m.max_drawdown_short()}: {legacyMetric(task.maxDrawdown, isUnified, 1, '%')}</div>
-            {:else if task.status === 4}
-              <div class="text-sm text-error">{metadata.report?.Errors?.join('; ') || task.info || metadata.report?.Status || '-'}</div>
+                </td>
+              </tr>
+              {#if open}
+                {#each group.tasks as task (task.id)}
+                  {@render taskRow(task, true)}
+                {/each}
+              {/if}
+            {:else}
+              {@render taskRow(group.tasks[0], false)}
             {/if}
-          </div>
-        
-          {#if task.batchParams}
-            <p class="text-xs break-all">{Object.entries(task.batchParams).map(([key, value]) => `${key} = ${value}`).join(' · ')}</p>
-          {/if}
-          {#if task.status === 3}
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-4">
-            <div>
-              <div class="text-xs opacity-60 mb-1">{m.sharpe_ratio()}</div>
-              <div class="text-base font-medium">{legacyMetric(task.sharpe, isUnified, 2)}</div>
-            </div>
-            <div>
-              <div class="text-xs opacity-60 mb-1">{m.sortino_ratio()}</div>
-              <div class="text-base font-medium">{legacyMetric(task.sortinoRatio, isUnified, 2)}</div>
-            </div>
-            <div>
-              <div class="text-xs opacity-60 mb-1">{m.ulcer_index()}</div>
-              <div class="text-base font-medium">{riskMetric(task.ulcerIndex, '%', isUnified)}</div>
-            </div>
-            <div>
-              <div class="text-xs opacity-60 mb-1">{m.ulcer_performance_index()}</div>
-              <div class="text-base font-medium">{riskMetric(task.ulcerPerformanceIndex, '', isUnified)}</div>
-            </div>
-            <div>
-              <div class="text-xs opacity-60 mb-1">{m.order_num()}</div>
-              <div class="text-base font-medium">{legacyMetric(task.orderNum, isUnified)}</div>
-            </div>
-            <div>
-              <div class="text-xs opacity-60 mb-1">{m.win_rate()}</div>
-              <div class="text-base font-medium">{legacyMetric(task.winRate, isUnified, 1, '%')}</div>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-3 gap-2 text-xs opacity-60 pt-3 border-t border-base-200">
-            <div>{m.leverage()}: {legacyMetric(task.leverage, isUnified, undefined, 'x')}</div>
-            <div>{m.init_amount()}: {legacyMetric(task.walletAmount, isUnified)}</div>
-            <div>{m.stake_amount()}: {legacyMetric(task.stakeAmount, isUnified)}</div>
-          </div>
-          {/if}
-
-          <div class="flex justify-between items-center text-xs opacity-60 pt-3 border-t border-base-200">
-            <div class="min-w-[150px]">{fmtDateStr(task.createAt, 'YYYY-MM-DD HH:mm:ss', $displayTimezone)}</div>
-            <div class="truncate hover:cursor-pointer"
-                 title={task.note || ''} onclick={(e) => openNoteDialog(e, task)}>
-              {task.note || m.edit_note()}
-            </div>
-          </div>
-          {#if isActive(task.status) && !isMultiSelect}
-            <div class="card-actions justify-end">
-              <button class="btn btn-outline btn-sm" disabled={cancelling.includes(task.id)}
-                onclick={(event) => { event.stopPropagation(); void cancelTask(task); }}>{m.bt_cancel_task()}</button>
-            </div>
-          {/if}
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+    {#if loaded && !loadError && (hasPrev || (hasNext && tasks.length > 0))}
+      <div class="sticky left-0 flex items-center justify-end gap-2 border-t border-base-300 px-3 py-2">
+        <div class="join">
+          <button class="btn btn-sm join-item" onclick={() => loadPage(false)} disabled={!hasPrev || loading}>
+            <Icon name="double-left" class="size-3.5" />{m.bt_latest_page()}
+          </button>
+          <button class="btn btn-sm join-item" onclick={() => loadPage(true)} disabled={!hasNext || loading || !tasks.length}>
+            {m.next_page()}<Icon name="chevron-right" class="size-3.5" />
+          </button>
         </div>
       </div>
-  {/snippet}
-
-  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 mb-6">
-    {#each groups as group (group.batchId ?? group.tasks[0].id)}
-      {#if group.batchId}
-        <div class="col-span-full flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-base-300 py-2">
-          <details class="flex-1 min-w-0">
-            <summary class="cursor-pointer py-1 font-medium">
-              {m.bt_batch({ id: group.batchId.slice(0, 8), count: group.tasks[0].batchSize ?? group.tasks.length })}
-            </summary>
-            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mt-3">
-              {#each group.tasks as task (task.id)}
-                {@render taskCard(task, tasks.indexOf(task))}
-              {/each}
-            </div>
-          </details>
-          {#if (group.tasks[0].batchSize ?? group.tasks.length) >= 2}
-            <a class="btn btn-outline btn-sm" href={localizeHref(`/backtest/compare?batch=${encodeURIComponent(group.batchId)}`)}>{m.bt_compare_batch()}</a>
-          {/if}
-        </div>
-      {:else}
-        {@render taskCard(group.tasks[0], tasks.indexOf(group.tasks[0]))}
-      {/if}
-    {/each}
-  </div>
-
-  <!-- 备注编辑对话框 -->
-  {#if editingTask}
-    <div class="modal modal-open">
-      <div class="modal-box">
-        <h3 class="font-bold text-lg mb-4">{m.edit_note()}</h3>
-        <textarea class="textarea textarea-bordered w-full h-32" 
-                  bind:value={editingNote} 
-                  placeholder={m.enter_note()}></textarea>
-        <div class="modal-action">
-          <button class="btn" onclick={closeNoteDialog}>{m.cancel()}</button>
-          <button class="btn btn-primary" onclick={saveNote}>{m.save()}</button>
-        </div>
-      </div>
-      <div class="modal-backdrop" onclick={closeNoteDialog}></div>
-    </div>
-  {/if}
-
-  <!-- 分页器 -->
-  {#if hasPrev || hasNext}
-    <div class="flex justify-center">
-      <div class="join">
-        <button class="join-item btn" onclick={() => loadPage(false)} disabled={!hasPrev}>«</button>
-        <button class="join-item btn" onclick={() => loadPage(true)} disabled={!hasNext}>»</button>
-      </div>
-    </div>
-  {/if}
+    {/if}
+  </Panel>
 </div>
+
+<style>
+  td.nested-cell { padding-left: 1.5rem; }
+  /* 次要列在放不下的宽度隐藏：备注在展开行里可见可改，净值曲线在详情页 */
+  @media (min-width: 640px) and (max-width: 1699px) { .col-note { display: none; } }
+  @media (min-width: 640px) and (max-width: 1359px) { .col-equity { display: none; } }
+  .is-selected > td { background: var(--bb-selected); }
+  .is-loading { opacity: 0.6; transition: opacity 150ms var(--bb-ease); }
+  .batch-row > td { background: var(--color-base-200); padding-block: 0.125rem; }
+  .detail-row > td, .detail-row:hover > td { background: var(--color-base-200); cursor: default; }
+  .note-cell {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    cursor: pointer;
+    border-radius: 0.25rem;
+  }
+  .note-cell:hover { color: var(--bb-link); }
+  .fact-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+    gap: 0.5rem 1.5rem;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .fact-grid dt { font-size: 0.75rem; color: var(--bb-subtle); }
+  .fact-grid dd { overflow-wrap: anywhere; }
+</style>

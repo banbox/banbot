@@ -1,6 +1,12 @@
 # BanBot UI
 这是交易机器人banbot的前端部分；K线使用Klinecharts；基于sveltekit架构；ui使用daisyUI+tailwind
 
+## 界面约定
+- 主题令牌与全局规则在 `src/style.css`（明暗两套 daisyUI 自定义主题）。页面不写死色值。
+- 外壳与页面骨架在 `src/lib/ui/`：`AppShell`（分组导航栏加顶栏）、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、`ThemeSwitch`。
+- 导航入口在 `src/routes/(dev)/+layout.svelte` 与 `src/routes/dash/+layout.svelte` 的 `navGroups` 中登记。
+- 新增文案：`node scripts/add-msg.mjs <key> "<中文>" "<English>"`，同时写入两种语言。
+
 ## 开发笔记
 **国际化**  
 使用inlang的国际化[插件](https://inlang.com/m/gerre34r/library-inlang-paraglideJs/sveltekit)

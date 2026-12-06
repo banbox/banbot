@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatInstant } from '$lib/dateutil';
+  import { fmtAmount } from '$lib/common';
   import { displayTimezone } from '$lib/stores/timezone';
   import { onMount, onDestroy } from 'svelte';
   import * as m from '$lib/paraglide/messages.js'
@@ -10,9 +11,14 @@
   import {ctx, save, loadAccounts, activeAcc} from '$lib/dash/store';
   import {localizeHref, getLocale} from "$lib/paraglide/runtime";
   import { goto } from '$app/navigation';
+  import Icon from '$lib/Icon.svelte';
+  import Modal from '$lib/kline/Modal.svelte';
+  import { EmptyState, PageHeader, Panel, ThemeSwitch } from '$lib/ui';
+  import type { BotAccount } from '$lib/dash/types';
 
   let showAdd = $state(false);
-  let activeTab = $state('accounts');
+  // 独立模式下首次读取各账户状态期间显示骨架
+  let loading = $state(true);
   let pendingAuthData: any = null;
 
   // iframe 通信状态管理
@@ -47,6 +53,21 @@
     await loadAccounts(true);
   }
 
+  // 某个登录凭证下的账户：优先用已读取状态的账户，读取完成前退回凭证里记录的账户名
+  function ticketAccounts(ticket: BotTicket, accounts: BotAccount[]): (BotAccount | { account: string; role: string; pending: true })[] {
+    const names = Object.entries(ticket.accounts ?? {});
+    return names.map(([account, role]) =>
+      accounts.find(item => item.url === ticket.url && item.account === account) ?? { account, role, pending: true as const });
+  }
+
+  function envLabel(env: string | undefined): string {
+    return env === 'dry_run' ? m.env_dry_run() : env === 'prod' ? m.env_prod() : env ?? '';
+  }
+
+  function fmtPnl(value: number | undefined): string {
+    return fmtAmount(value, 2, 2);
+  }
+
   function accStateText(status: string | undefined): string{
     switch(status){
       case 'running': return m.running();
@@ -60,7 +81,7 @@
     switch(status){
       case 'running': return 'badge-success';
       case 'stopped': return 'badge-warning';
-      case 'disconnected': return 'badge-neutral';
+      case 'disconnected': return 'badge-error';
       default: return "";
     }
   }
@@ -124,7 +145,7 @@
   // 处理自动登录
   async function handleAutoLogin() {
     if (!pendingAuthData || !pendingAuthData.dashKey) {
-      iframeCommStatus.error = 'No auth data or dashKey missing';
+      iframeCommStatus.error = m.dashm_embed_no_auth();
       logDebug('Auto login failed: missing auth data or dashKey', pendingAuthData);
       return;
     }
@@ -254,14 +275,18 @@
       // 设置超时检测
       setTimeout(() => {
         if (!iframeCommStatus.authReceived) {
-          iframeCommStatus.error = 'Timeout: No response from parent window after 10 seconds';
+          iframeCommStatus.error = m.dashm_embed_timeout();
           logDebug('Auth request timeout');
         }
       }, 10000);
     } else {
       logDebug('Running in standalone mode');
       // 不在 iframe 中，正常加载
-      await loadAccounts(true);
+      try {
+        await loadAccounts(true);
+      } finally {
+        loading = false;
+      }
     }
   });
 
@@ -273,210 +298,174 @@
   });
 </script>
 
+{#snippet step(label: string, done: boolean)}
+  <dt>{label}</dt>
+  <dd>
+    <span class="badge badge-soft badge-sm {done ? 'badge-success' : 'badge-warning'}">
+      {done ? m.dashm_embed_done() : m.dashm_embed_waiting()}
+    </span>
+  </dd>
+{/snippet}
+
 {#if iframeCommStatus.isInIframe}
-<!-- iframe 模式下的特殊界面 -->
-<div class="min-h-screen bg-base-100 flex items-center justify-center py-12">
-  <div class="container max-w-[600px] mx-auto px-3">
-    <div class="text-center space-y-6">
-      <!-- Logo -->
-      <div class="flex justify-center">
-        <img src="/banbot.png" alt="BanBot Logo" class="h-16 object-contain"/>
-      </div>
-
-      <!-- 通信状态显示 -->
-      <div class="card bg-base-200 shadow-sm">
-        <div class="card-body p-6">
-          <h2 class="card-title text-lg mb-4 justify-center">Dashboard Communication Status</h2>
-
-          <div class="space-y-3">
-            <!-- 基本状态 -->
-            <div class="flex items-center justify-between">
-              <span class="text-sm">In iframe:</span>
-              <div class="badge badge-success badge-sm">✓ Yes</div>
-            </div>
-
-            <div class="flex items-center justify-between">
-              <span class="text-sm">Auth request sent:</span>
-              <div class="badge {iframeCommStatus.requestSent ? 'badge-success' : 'badge-warning'} badge-sm">
-                {iframeCommStatus.requestSent ? '✓ Sent' : '⏳ Pending'}
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between">
-              <span class="text-sm">Auth data received:</span>
-              <div class="badge {iframeCommStatus.authReceived ? 'badge-success' : 'badge-warning'} badge-sm">
-                {iframeCommStatus.authReceived ? '✓ Received' : '⏳ Waiting'}
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between">
-              <span class="text-sm">Auth processed:</span>
-              <div class="badge {iframeCommStatus.authProcessed ? 'badge-success' : 'badge-warning'} badge-sm">
-                {iframeCommStatus.authProcessed ? '✓ Processed' : '⏳ Processing'}
-              </div>
-            </div>
-
-            <!-- 错误信息 -->
-            {#if iframeCommStatus.error}
-            <div class="alert alert-error alert-sm">
-              <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-4 w-4" fill="none" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <span class="text-xs">{iframeCommStatus.error}</span>
-            </div>
-            {/if}
-
-            <!-- 最后消息时间 -->
-            {#if iframeCommStatus.lastMessageTime}
-            <div class="text-xs text-base-content/60 text-center">
-              Last message: {formatInstant(iframeCommStatus.lastMessageTime, 'HH:mm:ss', $displayTimezone)}
-            </div>
-            {/if}
-          </div>
+<!-- iframe 模式：登录信息由上级页面提供，这里只显示握手进度 -->
+<div class="bb-page bb-page-narrow">
+  <PageHeader title={m.dashm_embed_title()} description={m.dashm_embed_desc()} />
+  <Panel>
+    <dl class="bb-dl">
+      {@render step(m.dashm_embed_step_request(), iframeCommStatus.requestSent)}
+      {@render step(m.dashm_embed_step_received(), iframeCommStatus.authReceived)}
+      {@render step(m.dashm_embed_step_processed(), iframeCommStatus.authProcessed)}
+      {#if iframeCommStatus.lastMessageTime}
+        <dt>{m.dashm_embed_last_message()}</dt>
+        <dd>{formatInstant(iframeCommStatus.lastMessageTime, 'HH:mm:ss', $displayTimezone)}</dd>
+      {/if}
+    </dl>
+    {#if iframeCommStatus.error}
+      <p class="mt-3 text-[0.8125rem] text-error" role="alert">{iframeCommStatus.error}</p>
+    {/if}
+  </Panel>
+  <details class="text-[0.8125rem]">
+    <summary class="cursor-pointer bb-muted">{m.dashm_embed_debug()}</summary>
+    <div class="mt-2 max-h-60 overflow-y-auto rounded-md border border-base-300 bg-base-200 p-2 font-mono text-xs">
+      {#each iframeCommStatus.messageHistory.slice(-10) as msg}
+        <div class="border-b border-base-300 py-1 last:border-b-0 wrap-anywhere whitespace-pre-wrap">
+          <span class="bb-subtle">{formatInstant(msg.timestamp, 'HH:mm:ss', $displayTimezone)}</span>
+          [{msg.type.toUpperCase()}] {JSON.stringify(msg.data, null, 2)}
         </div>
-      </div>
-
-      <!-- Debug信息 (可折叠) -->
-      <details class="collapse collapse-arrow bg-base-200">
-        <summary class="collapse-title text-sm font-medium">Debug Information</summary>
-        <div class="collapse-content">
-          <div class="text-xs space-y-2 max-h-60 overflow-y-auto">
-            {#each iframeCommStatus.messageHistory.slice(-10) as msg}
-            <div class="bg-base-300 p-2 rounded text-left">
-              <div class="font-mono text-xs opacity-60">
-                {formatInstant(msg.timestamp, 'HH:mm:ss', $displayTimezone)}
-              </div>
-              <div class="font-mono text-xs">
-                [{msg.type.toUpperCase()}] {JSON.stringify(msg.data, null, 2)}
-              </div>
-            </div>
-            {/each}
-          </div>
-        </div>
-      </details>
+      {/each}
     </div>
-  </div>
+  </details>
 </div>
 {:else}
-<!-- 正常模式下的界面 -->
-<div class="min-h-screen bg-base-100 flex items-center justify-center py-12">
-  <div class="container max-w-[1100px] mx-auto px-3">
-    <div class="text-center space-y-4 mb-10">
-      <h1 class="flex justify-center flex-row">
-        <img src="/banbot.png" alt="logo" class="h-14 object-contain"/>
-      </h1>
-      <div class="space-y-3">
-        <p class="text-lg text-base-content/80 my-6">{m.dash_desc()}</p>
-        <div class="flex justify-center items-center gap-2 text-sm text-base-content/70">
-          <span>{m.dash_help()}</span>
-          <a class="link link-primary hover:link-accent transition-colors duration-200"
-             href="https://docs.banbot.site/{getLocale()}">{m.our_doc()}</a>
-        </div>
-      </div>
-    </div>
+<!-- 独立模式：机器人列表 -->
+<div class="flex min-h-dvh flex-col bg-[var(--bb-ground)]">
+  <header class="sticky top-0 z-20 flex h-[var(--bb-topbar-h)] flex-none items-center gap-2 border-b border-base-300 bg-base-100 px-4 max-sm:px-3">
+    <a href={localizeHref('/dash')} aria-label="Banbot" class="mr-auto flex items-center">
+      <img src="/banbot.png" alt="Banbot" class="h-7 w-auto" />
+    </a>
+    <a class="btn btn-ghost btn-sm" href={localizeHref('/')}>{m.nav_dev_workbench()}</a>
+    <ThemeSwitch />
+    <button type="button" class="btn btn-sm {$save.tickets.length ? 'btn-primary' : ''}" onclick={() => showAdd = true}>
+      <Icon name="plus" class="size-4" />{m.add_bot()}
+    </button>
+  </header>
+
+  <main class="bb-page bb-page-mid">
+    <PageHeader title={m.bot_list()} description={m.dashm_bots_desc()} />
 
     {#if $save.tickets.length > 0}
-    <div class="card bg-base-100 shadow-md border border-base-200 rounded-lg">
-      <div class="card-body p-4">
-        <div class="tabs tabs-border">
-          <input type="radio" name="accounts" class="tab" aria-label={m.trading_accounts()}
-                 checked={activeTab === 'accounts'} onclick={() => activeTab = 'accounts'} />
-          <div class="tab-content bg-base-100 mt-3">
-            <table class="table table-sm">
-              <thead>
-              <tr class="bg-base-200/30 text-sm">
-                <th class="font-medium">{m.account()}</th>
-                <th class="font-medium">{m.role()}</th>
-                <th class="font-medium">{m.status()}</th>
-                <th class="font-medium text-right">{m.today_done()}</th>
-                <th class="font-medium text-right">{m.hold_pos()}</th>
-                <th class="font-medium">{m.actions()}</th>
-              </tr>
-              </thead>
-              <tbody>
-              {#each $ctx.accounts as acc}
-                <tr class="hover:bg-base-200/50">
-                  <td>
-                    <div class="tooltip tooltip-right" data-tip={acc.url}>
-                      <span class="font-mono text-sm">{acc.name}/{acc.account}</span>
-                    </div>
-                  </td>
-                  <td class="text-sm">{acc.role}</td>
-                  <td>
-                      <span class="badge badge-sm {accStateClass(acc.status)} font-normal">
-                        {accStateText(acc.status)}
-                      </span>
-                  </td>
-                  <td class="text-right font-mono text-sm">{acc.dayDoneNum == null ? '—' : `${acc.dayDonePft?.toFixed(2) ?? '—'}[${acc.dayDoneNum}]`}</td>
-                  <td class="text-right font-mono text-sm">{acc.dayOpenNum == null ? '—' : `${acc.dayOpenPft?.toFixed(2) ?? '—'}[${acc.dayOpenNum}]`}</td>
-                  <td>
-                    {#if acc.status !== 'disconnected'}
-                      <a class="btn btn-xs btn-primary" href={localizeHref("/dash/board")} onclick={() => activeAcc(acc)}>
-                        {m.view()}
-                      </a>
+      <Panel title={m.trading_accounts()} count={$ctx.accounts.length || undefined} flush>
+        <table class="table table-sm">
+          <thead>
+            <tr>
+              <th>{m.account()}</th>
+              <th>{m.role()}</th>
+              <th>{m.status()}</th>
+              <th class="num">{m.today_done()}</th>
+              <th class="num">{m.hold_pos()}</th>
+              <th class="w-0"><span class="sr-only">{m.actions()}</span></th>
+            </tr>
+          </thead>
+          {#each $save.tickets as ticket (ticket.url + '|' + ticket.user_name)}
+            {@const rows = ticketAccounts(ticket, $ctx.accounts)}
+            <tbody>
+              <tr class="bb-bot-row">
+                <th colspan="5" scope="rowgroup">
+                  <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                    <span class="text-sm font-semibold text-base-content wrap-anywhere">{ticket.name || '-'}</span>
+                    {#if ticket.env}
+                      <span class="badge badge-soft badge-sm {ticket.env === 'dry_run' ? '' : 'badge-error'}">{envLabel(ticket.env)}</span>
                     {/if}
-                  </td>
-                </tr>
-              {/each}
-              </tbody>
-            </table>
-          </div>
-          <input type="radio" name="tickets" class="tab" aria-label={m.login_credentials()}
-                 checked={activeTab === 'tickets'} onclick={() => activeTab = 'tickets'}/>
-          <div class="tab-content bg-base-100 mt-3">
-            <table class="table table-sm">
-              <thead>
-              <tr class="bg-base-200/30 text-sm">
-                <th class="font-medium">{m.username()}</th>
-                <th class="font-medium">{m.bot_name()}</th>
-                <th class="font-medium">{m.account()}</th>
-                <th class="font-medium">{m.actions()}</th>
+                    <span class="font-mono text-xs font-normal bb-muted wrap-anywhere">{ticket.url}</span>
+                    <span class="text-xs font-normal bb-subtle wrap-anywhere">{m.username()}: {ticket.user_name || '-'}</span>
+                  </div>
+                </th>
+                <th class="text-right">
+                  <button type="button" class="btn btn-ghost btn-xs text-error" onclick={() => delTicket(ticket)}>
+                    <Icon name="trash" class="size-3.5" />{m.remove()}
+                  </button>
+                </th>
               </tr>
-              </thead>
-              <tbody>
-              {#each $save.tickets as ticket}
-                <tr class="hover:bg-base-200/50">
-                  <td>
-                    <div class="tooltip tooltip-right" data-tip={ticket.url}>
-                      <span class="font-mono text-sm">{ticket.user_name}</span>
-                    </div>
-                  </td>
-                  <td class="text-sm">{ticket.name}</td>
-                  <td>
-                    {#if ticket.accounts}
-                      <div class="whitespace-pre-wrap font-mono text-xs opacity-80">
-                        {Object.entries(ticket.accounts)
-                                .map(([acc, role]) => `${acc}: ${role}`)
-                                .join('\n')}
-                      </div>
+              {#each rows as row (row.account)}
+                <tr>
+                  <td class="font-medium whitespace-nowrap">{row.account}</td>
+                  <td class="bb-muted">{row.role}</td>
+                  {#if 'pending' in row}
+                    {#if loading}
+                      <td><span class="skeleton block h-4 w-14"></span></td>
+                      <td class="num"><span class="skeleton ml-auto block h-4 w-16"></span></td>
+                      <td class="num"><span class="skeleton ml-auto block h-4 w-16"></span></td>
+                    {:else}
+                      <td><span class="badge badge-soft badge-sm">{m.live_unknown()}</span></td>
+                      <td class="num">-</td>
+                      <td class="num">-</td>
                     {/if}
-                  </td>
-                  <td class="flex gap-1.5">
-                    <button class="btn btn-xs btn-error" onclick={() => delTicket(ticket)}>
-                      {m.remove()}
-                    </button>
-                  </td>
+                    <td></td>
+                  {:else}
+                    <td><span class="badge badge-soft badge-sm {accStateClass(row.status)}">{accStateText(row.status)}</span></td>
+                    <td class="num">
+                      {#if row.dayDoneNum == null}-{:else}
+                        <span class:up={(row.dayDonePft ?? 0) > 0} class:down={(row.dayDonePft ?? 0) < 0}>{fmtPnl(row.dayDonePft)}</span>
+                        <span class="bb-subtle">({row.dayDoneNum})</span>
+                      {/if}
+                    </td>
+                    <td class="num">
+                      {#if row.dayOpenNum == null}-{:else}
+                        <span class:up={(row.dayOpenPft ?? 0) > 0} class:down={(row.dayOpenPft ?? 0) < 0}>{fmtPnl(row.dayOpenPft)}</span>
+                        <span class="bb-subtle">({row.dayOpenNum})</span>
+                      {/if}
+                    </td>
+                    <td class="text-right">
+                      {#if row.status !== 'disconnected'}
+                        <a class="btn btn-xs" href={localizeHref("/dash/board")} onclick={() => activeAcc(row)}>
+                          {m.dashm_enter()}<Icon name="arrow-right" class="size-3.5" />
+                        </a>
+                      {/if}
+                    </td>
+                  {/if}
                 </tr>
+              {:else}
+                <tr><td colspan="6" class="bb-muted">{m.dashm_no_accounts()}</td></tr>
               {/each}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
+            </tbody>
+          {/each}
+        </table>
+      </Panel>
+    {:else}
+      <Panel>
+        <EmptyState icon="cpu" title={m.dashm_no_bots_title()} description={m.dashm_no_bots_desc()}>
+          <button type="button" class="btn btn-sm btn-primary" onclick={() => showAdd = true}>
+            <Icon name="plus" class="size-4" />{m.add_bot()}
+          </button>
+          <a class="btn btn-sm btn-ghost" href={localizeHref('/')}>{m.nav_dev_workbench()}</a>
+          <a class="btn btn-sm btn-ghost" href="https://docs.banbot.site/{getLocale()}" target="_blank" rel="noopener">
+            <Icon name="book" class="size-4" />{m.our_doc()}
+          </a>
+        </EmptyState>
+      </Panel>
     {/if}
 
-    <div class="text-center mt-6">
-      {#if !showAdd}
-        <button class="btn btn-primary btn-sm gap-1.5 px-6" onclick={() => showAdd = true}>
-          <i class="fas fa-plus text-xs"></i>
-          {m.login_bot()}
-        </button>
-      {:else}
-        <AddBot newBot={loginOk} />
-      {/if}
-    </div>
-  </div>
+    {#if $save.tickets.length > 0}
+      <p class="text-xs bb-subtle">
+        {m.dash_help()}
+        <a class="link link-primary" href="https://docs.banbot.site/{getLocale()}" target="_blank" rel="noopener">{m.our_doc()}</a>
+      </p>
+    {/if}
+  </main>
 </div>
+
+<Modal title={m.add_bot()} bind:show={showAdd} buttons={[]}>
+  <AddBot newBot={loginOk} />
+</Modal>
 {/if}
 
+<style>
+  .bb-bot-row > th {
+    background: var(--color-base-200);
+    border-top: 1px solid var(--color-base-300);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  tbody:first-of-type > .bb-bot-row > th { border-top: 0; }
+</style>

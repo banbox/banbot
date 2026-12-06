@@ -17,8 +17,8 @@
 </script>
 
 {#if $site.loading}
-<div class="fixed inset-0 bg-base-100/20 z-50 flex items-center justify-center">
-  <span class="loading loading-spinner loading-lg"></span>
+<div class="fixed inset-0 bg-base-100/40 z-50 flex items-center justify-center" role="status" aria-live="polite">
+  <span class="loading loading-spinner loading-md text-primary"></span>
 </div>
 {/if}
 <!-- 添加alerts显示区域 -->
@@ -40,47 +40,12 @@
 	{/each}
 </div>
 
-<style global>
+<style>
   .alerts-container {
-    position: absolute;
+    position: fixed;
     top: 0;
     left: 0;
     right: 0;
     pointer-events: none; /* 允许点击alerts下面的元素 */
   }
-  /*滚动条*/
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: #777 #ddd;
-  }
-	/*Chrome  Safari*/
-	*::-webkit-scrollbar {
-			width: 8px;
-			height: 8px;
-	}
-	*::-webkit-scrollbar-track {
-			background: #f5f5f5;
-			border-radius: 10px;
-	}
-	*::-webkit-scrollbar-thumb {
-			background: #c0c0c0;
-			border-radius: 10px;
-	}
-	*::-webkit-scrollbar-thumb:hover {
-			background: #a0a0a0;
-	}
-	/*深色主题下的滚动条*/
-	:root[data-theme="dark"] * {
-    scrollbar-color: #555 #1d232a;
-	}
-	:root[data-theme="dark"] *::-webkit-scrollbar-track {
-			background: #1d232a;
-	}
-	:root[data-theme="dark"] *::-webkit-scrollbar-thumb {
-			background: #4a4a4a;
-	}
-	:root[data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
-			background: #666;
-	}
-
 </style>

@@ -20,11 +20,6 @@ const xabcd: OverlayTemplate = {
   needDefaultPointFigure: true,
   needDefaultXAxisFigure: true,
   needDefaultYAxisFigure: true,
-  styles: {
-    polygon: {
-      color: 'rgba(22, 119, 255, 0.15)'
-    }
-  },
   createPointFigures: ({ coordinates, overlay }) => {
     const dashedLines: LineAttrs[] = []
     const polygons: PolygonAttrs[] = []

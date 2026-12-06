@@ -1,7 +1,9 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
   import { formatLogTimes } from '$lib/dateutil';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import Icon from '$lib/Icon.svelte';
+  import { EmptyState } from '$lib/ui';
   import {getAccApi} from '$lib/netio';
   import * as m from '$lib/paraglide/messages';
   import {alerts} from "$lib/stores/alerts";
@@ -32,6 +34,59 @@
     process: m.live_process, market: m.live_market_freshness,
     connection: m.live_execution_connection, reconciliation: m.live_reconciliation
   };
+
+  // 以下均为展示层状态：级别与关键字只过滤已载入的文本，不改变请求
+  const levels = ['DEBUG', 'INFO', 'WARN', 'ERROR'] as const;
+  type Level = typeof levels[number];
+  const levelRank: Record<Level, number> = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
+  const levelPattern = /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}\.\d{3}(?: [+-]\d{2}:\d{2})?\s+\[?(DEBUG|INFO|WARN|WARNING|ERROR|DPANIC|PANIC|FATAL)\b/;
+  const columnPattern = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}\.\d{3})(?: [+-]\d{2}:\d{2})?[ \t]+(\[?[A-Z]+\]?)[ \t]+(.*)$/;
+  let minLevel = $state<Level | ''>('');
+  let keyword = $state('');
+  let follow = $state(true);
+  let paused = $state(false);
+  let viewport = $state<HTMLDivElement>();
+
+  const lines = $derived.by(() => {
+    if (!visibleLogs) return [];
+    // 没有时间戳前缀的行（堆栈、多行消息）沿用上一行的级别
+    let current: Level | '' = '';
+    return formatLogTimes(visibleLogs, $displayTimezone).split('\n').map(raw => {
+      const found = levelPattern.exec(raw)?.[1];
+      if (found) current = found === 'WARNING' ? 'WARN' : found === 'DPANIC' || found === 'PANIC' || found === 'FATAL' ? 'ERROR' : found as Level;
+      // 带时间前缀的行拆成 时间 / 级别 / 消息 三列对齐；时间已换算到显示时区，写成 YYYY-MM-DD HH:mm:ss.SSS
+      const cols = found ? columnPattern.exec(raw) : null;
+      if (!cols) return { text: raw, level: current, cols: undefined };
+      const time = cols[1].replaceAll('/', '-');
+      return { text: `${time}\t${cols[2]}\t${cols[3]}`, level: current, cols: { time, level: cols[2], message: cols[3] } };
+    });
+  });
+  const shownLines = $derived.by(() => {
+    const needle = keyword.trim().toLowerCase();
+    if (!minLevel && !needle) return lines;
+    const floor = minLevel ? levelRank[minLevel] : -1;
+    return lines.filter(line => (floor < 0 || (line.level !== '' && levelRank[line.level] >= floor)) &&
+      (!needle || line.text.toLowerCase().includes(needle)));
+  });
+
+  $effect(() => {
+    void shownLines;
+    if (!follow || !viewport) return;
+    void tick().then(() => { if (viewport) viewport.scrollTop = viewport.scrollHeight; });
+  });
+
+  function onScroll() {
+    if (!viewport) return;
+    follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24;
+  }
+
+  async function loadOlder() {
+    const fromBottom = viewport ? viewport.scrollHeight - viewport.scrollTop : 0;
+    follow = false;
+    await loadLogs('older');
+    await tick();
+    if (viewport) viewport.scrollTop = viewport.scrollHeight - fromBottom;
+  }
 
   function selectTopic(value: string) {
     const url = new URL(page.url.href);
@@ -80,53 +135,111 @@
         logStatus = 'loading';
         logStart = -1;
         keepHistory = false;
+        paused = false;
       }
+      if (paused) return;
       await loadLogs('live', isCurrent);
     });
     return () => { request++; stop(); };
   });
 </script>
 
-<div class="card bg-base-100">
-  <div class="card-body p-4">
-    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-xl font-semibold text-base-content">{m.system_logs()}</h2>
-      <div class="flex flex-wrap items-center gap-2">
-        {#if topic === 'connection' || topic === 'reconciliation'}
-          <a class="link link-primary text-sm" href={localizeHref('/dash/exec')}>{m.exec_title()}</a>
-        {/if}
-        <label class="flex items-center gap-2 text-sm">
-          {m.wp15_log_topic()}
-          <select class="select select-sm w-auto" value={topic} onchange={(event) => selectTopic(event.currentTarget.value)}>
-            <option value="">{m.all()}</option>
-            {#each Object.entries(topics) as [value, label] (value)}
-              <option {value}>{label()}</option>
-            {/each}
-          </select>
-        </label>
-        <button class="btn btn-sm btn-primary" onclick={() => loadLogs('manual')} disabled={loadingLogs}>
-          {m.refresh()}
-        </button>
-      </div>
-    </div>
-    <DiagnosticLinks current="log" />
-    {#if scoped}<p class="text-xs text-base-content/70">{m.diag_log_scope()}</p>{/if}
-    
-    <div class="bg-base-200/50 rounded-lg p-4">
-      {#if logStart > 0}
-        <button class="link link-primary link-hover" onclick={() => loadLogs('older')} disabled={loadingLogs}>{loadingLogs ? m.loading() : m.load_more()}</button>
+<div class="flex h-[calc(100dvh-var(--bb-topbar-h))] min-h-0 flex-col">
+  <div class="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-base-300 px-3 py-1">
+    <h1 class="text-sm font-semibold">{m.system_logs()}</h1>
+    <label class="flex items-center gap-1.5 text-xs">
+      <span class="bb-muted">{m.wp15_log_topic()}</span>
+      <select class="select select-xs w-auto" value={topic} onchange={(event) => selectTopic(event.currentTarget.value)}>
+        <option value="">{m.all()}</option>
+        {#each Object.entries(topics) as [value, label] (value)}
+          <option {value}>{label()}</option>
+        {/each}
+      </select>
+    </label>
+    <label class="flex items-center gap-1.5 text-xs">
+      <span class="bb-muted">{m.dash_log_level()}</span>
+      <select class="select select-xs w-auto" bind:value={minLevel}>
+        <option value="">{m.all()}</option>
+        {#each levels as level (level)}
+          <option value={level}>{level === 'ERROR' ? level : `${level}+`}</option>
+        {/each}
+      </select>
+    </label>
+    <label class="input input-xs w-44">
+      <Icon name="search" class="size-3.5 shrink-0 bb-subtle" />
+      <input type="search" bind:value={keyword} placeholder={m.dash_log_search()} aria-label={m.dash_log_search()} />
+    </label>
+    {#if topic === 'connection' || topic === 'reconciliation'}
+      <a class="link link-primary text-xs" href={localizeHref('/dash/exec')}>{m.exec_title()}</a>
+    {/if}
+    <div class="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      {#if logStatus === 'ready'}
+        <span class="text-xs tabular-nums bb-subtle" role="status">{m.dash_log_lines({ count: shownLines.length.toLocaleString('en-US') })}</span>
+        <span class="text-xs bb-subtle" title={m.timezone()}>{$displayTimezone}</span>
       {/if}
-      {#if logStatus === 'loading'}
-        <p class="text-sm" role="status">{m.loading()}</p>
-      {:else if logStatus !== 'ready'}
-        <DiagnosticError state={logStatus} />
-      {:else if (topic || scoped) && !visibleLogs}
-        <p class="mt-2 text-sm text-base-content/75">{m.wp15_log_no_matches()}</p>
-      {:else if !visibleLogs}
-        <p class="mt-2 text-sm text-base-content/75">{m.no_data()}</p>
-      {:else}
-        <pre class="whitespace-pre-wrap break-all font-mono text-sm text-base-content/80">{formatLogTimes(visibleLogs, $displayTimezone)}</pre>
-      {/if}
+      <label class="flex cursor-pointer items-center gap-1.5 text-xs">
+        <input type="checkbox" class="checkbox checkbox-xs" bind:checked={follow} />{m.dash_log_follow()}
+      </label>
+      <button type="button" class="btn btn-xs" aria-pressed={paused} title={paused ? m.dash_log_paused() : undefined}
+        onclick={() => paused = !paused}>
+        {#if paused}<Icon name="play" class="size-3.5" />{/if}{paused ? m.dash_log_resume() : m.dash_log_pause()}
+      </button>
+      <button type="button" class="btn btn-xs" onclick={() => loadLogs('manual')} disabled={loadingLogs}>
+        {#if loadingLogs}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{:else}<Icon name="refresh" class="size-3.5" />{/if}
+        {m.refresh()}
+      </button>
     </div>
   </div>
+
+  {#if $acc.token || scoped || paused}
+    <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-base-300 bg-base-200 px-3 py-1.5">
+      <div class="min-w-0"><DiagnosticLinks current="log" /></div>
+      {#if scoped}<p class="text-xs bb-muted">{m.diag_log_scope()}</p>{/if}
+      {#if paused}<span class="badge badge-soft badge-warning badge-sm ml-auto">{m.dash_log_paused()}</span>{/if}
+    </div>
+  {/if}
+
+  <div class="min-h-0 flex-1 overflow-auto bg-base-100" bind:this={viewport} onscroll={onScroll}>
+    {#if logStart > 0}
+      <div class="border-b border-base-300 px-3 py-1.5">
+        <button type="button" class="btn btn-ghost btn-xs" onclick={loadOlder} disabled={loadingLogs}>
+          {loadingLogs ? m.loading() : m.dash_log_load_older()}
+        </button>
+      </div>
+    {/if}
+    {#if logStatus === 'loading'}
+      <p class="flex items-center gap-2 p-3 text-[0.8125rem] bb-muted" role="status">
+        <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+      </p>
+    {:else if logStatus !== 'ready'}
+      <div class="p-3"><DiagnosticError state={logStatus} /></div>
+    {:else if !shownLines.length}
+      {#if topic || scoped || minLevel || keyword.trim()}
+        <EmptyState icon="filter" title={m.wp15_log_no_matches()} />
+      {:else}
+        <EmptyState icon="terminal" title={m.no_data()} description={m.dash_log_empty_desc()} />
+      {/if}
+    {:else}
+      <pre class="bb-log px-3 py-2 font-mono text-xs leading-[1.45]">{#each shownLines as line}<span class="bb-log-line"
+        class:text-error={line.level === 'ERROR'} class:text-warning={line.level === 'WARN'}
+        class:is-cols={line.cols}
+        class:bb-subtle={line.level === 'DEBUG'}>{#if line.cols}<span class="bb-log-cell">{line.cols.time}{'\t'}</span><span class="bb-log-cell">{line.cols.level}{'\t'}</span><span class="bb-log-msg">{line.cols.message}{'\n'}</span>{:else}{line.text}{'\n'}{/if}</span>{/each}</pre>
+    {/if}
+  </div>
 </div>
+
+<style>
+  .bb-log { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+  .bb-log-line { display: block; min-height: 1.45em; }
+  /* 列之间的制表符保留在文本里（整行复制仍是制表符分隔），对齐交给栅格，制表符自身不占宽度 */
+  .bb-log-cell { tab-size: 1; }
+  .bb-log-msg { tab-size: 2; }
+  @media (min-width: 640px) {
+    .bb-log-line.is-cols {
+      display: grid;
+      grid-template-columns: max-content 5ch minmax(0, 1fr);
+      column-gap: 1.5ch;
+    }
+    .bb-log-cell { white-space: pre; tab-size: 0; }
+  }
+</style>

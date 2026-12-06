@@ -4,22 +4,29 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('navigation uses the same developer menu items on desktop and mobile and unique dashboard routes', () => {
+test('both shells register grouped navigation with unique routes on the shared AppShell', () => {
   const dev = read('../src/routes/(dev)/+layout.svelte');
   const dash = read('../src/routes/dash/+layout.svelte');
-  const paths = (source, field) =>
-    [...source.matchAll(new RegExp(field + ": localizeHref\\('([^']+)'\\)", 'g'))].map((match) => match[1]);
+  const paths = (source) =>
+    [...source.matchAll(/href: localizeHref\('([^']+)'\)/g)].map((match) => match[1]);
 
-  assert.deepEqual(paths(dev, 'href'), [
-    '/', '/strategy', '/backtest', '/optimize', '/factor', '/data', '/data/series', '/data/series?view=export',
-    '/data/diagnostics', '/data/diagnostics/audit', '/trade', '/tasks', '/setting', '/agent',
+  assert.deepEqual(paths(dev), [
+    '/', '/strategy', '/backtest', '/optimize', '/factor', '/data', '/data/series', '/data/diagnostics',
+    '/kline', '/trade', '/tasks', '/dash', '/setting', '/agent',
   ]);
-  assert.equal([...dev.matchAll(/#each menuGroups as/g)].length, 2);
-  assert.deepEqual(paths(dash, 'path'), [
-    '/dash/board', '/dash/strat_job', '/dash/order', '/dash/exec', '/dash/risk', '/dash/factor',
-    '/dash/approvals', '/dash/inspect', '/dash/audit', '/dash/log', '/dash/kline', '/dash/series',
-    '/dash/perf', '/dash/setting', '/dash/agent', '/dash/rebate', '/dash/tool',
+  assert.deepEqual(paths(dash), [
+    '/dash/board', '/dash/strat_job', '/dash/order', '/dash/perf', '/dash/factor',
+    '/dash/exec', '/dash/risk', '/dash/approvals', '/dash/tool', '/dash/rebate',
+    '/dash/kline', '/dash/series', '/dash/inspect', '/dash/audit', '/dash/log',
+    '/dash/setting', '/dash/agent', '/',
   ]);
+  for (const source of [dev, dash]) {
+    assert.match(source, /<AppShell groups=\{navGroups\}/);
+    assert.equal(new Set(paths(source)).size, paths(source).length);
+  }
+  // 导出与审计由页面内的标签页承接
+  assert.match(read('../src/routes/(dev)/data/series/+page.svelte'), /view=export|'export'/);
+  assert.match(read('../src/routes/(dev)/data/diagnostics/+layout.svelte'), /diagnostics\/audit/);
 });
 
 test('the palette includes round-two navigation and workflow entry points', () => {

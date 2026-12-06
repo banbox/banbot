@@ -8,6 +8,7 @@
   import { configAccountIdentity } from './config-edit';
   import { diagnosticFailure } from '$lib/dash/diagnostics';
   import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
+  import { Panel, EmptyState } from '$lib/ui';
   import {
     canSendNotificationTest, notificationTestResults, type NotificationChannel, type NotificationTestReason
   } from './notification-test';
@@ -97,6 +98,12 @@
     partial_delivery: m.u6_settings_test_partial_delivery
   };
 
+  const notice = $derived(sending ? undefined
+    : testNotice ? testNotices[testNotice]()
+    : testDelivery === 'forbidden' || testDelivery === 'unavailable' ? testNotices[testDelivery]()
+    : testDelivery === 'available' && !canTest && channels?.length ? m.u6_settings_test_no_testable()
+    : undefined);
+
   function channelType(type: string) {
     switch (type) {
       case 'email': return m.u6_settings_email();
@@ -107,19 +114,28 @@
   }
 </script>
 
-<section class="border-b border-base-300 pb-3 mb-3 space-y-2">
-  <h3 class="font-semibold text-sm">{m.u6_settings_notifications()}</h3>
+<Panel title={m.u6_settings_notifications()} count={channels?.length || undefined} flush>
+  {#snippet actions()}
+    {#if canTest}
+      <button type="button" class="btn btn-sm" onclick={sendTest} disabled={sending}>
+        {#if sending}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+        {sending ? m.u6_settings_test_sending() : m.u6_settings_send_test()}
+      </button>
+    {/if}
+  {/snippet}
   {#if status === undefined}
-    <p class="text-sm" role="status">{m.loading()}</p>
+    <p class="flex items-center gap-2 p-4 text-[0.8125rem] bb-muted" role="status">
+      <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+    </p>
   {:else if status === 404}
-    <p class="text-sm text-base-content/70" role="status">{m.u6_settings_notifications_unsupported()}</p>
+    <EmptyState title={m.u6_settings_notifications_unsupported()} />
   {:else if failure}
-    <DiagnosticError state={failure} />
+    <div class="p-4"><DiagnosticError state={failure} /></div>
   {:else if channels !== undefined}
     {#if channels.length === 0}
-      <p class="text-sm">{m.u6_settings_no_channels()}</p>
+      <EmptyState title={m.u6_settings_no_channels()} />
     {:else}
-      <table class="table table-sm table-fixed max-w-xl wrap-anywhere [&_th]:px-1.5 [&_td]:px-1.5 sm:[&_th]:px-3 sm:[&_td]:px-3">
+      <table class="table table-sm">
         <thead>
           <tr>
             <th scope="col">{m.u6_settings_channel_type()}</th>
@@ -132,18 +148,23 @@
           {#each channels as channel}
             {@const result = channel.id === undefined ? undefined : results?.[channel.id]}
             <tr>
-              <th scope="row">{channelType(channel.type)}</th>
+              <th scope="row" class="font-medium whitespace-nowrap">{channelType(channel.type)}</th>
               <td>{channel.scope === 'account' ? m.u6_settings_account_override() : m.u6_settings_bot_config()}</td>
-              <td>{channel.enabled ? m.u6_settings_enabled() : m.u6_settings_disabled()}</td>
+              <td>
+                <span class="badge badge-soft badge-sm whitespace-nowrap {channel.enabled ? 'badge-success' : ''}">
+                  {channel.enabled ? m.u6_settings_enabled() : m.u6_settings_disabled()}
+                </span>
+              </td>
               {#if results}
-                <td>
+                <td class="min-w-40">
                   {#if result}
-                    {resultStatuses[result.status]()}
+                    <span class="badge badge-soft badge-sm whitespace-nowrap {result.status === 'sent' ? 'badge-success'
+                      : result.status === 'failed' ? 'badge-error' : ''}">{resultStatuses[result.status]()}</span>
                     {#if result.reason}
-                      <span class="block text-xs text-base-content/70">{resultReasons[result.reason]()}</span>
+                      <span class="mt-0.5 block text-xs wrap-anywhere bb-muted">{resultReasons[result.reason]()}</span>
                     {/if}
                   {:else}
-                    {m.u6_settings_test_no_result()}
+                    <span class="bb-subtle">{m.u6_settings_test_no_result()}</span>
                   {/if}
                 </td>
               {/if}
@@ -152,21 +173,8 @@
         </tbody>
       </table>
     {/if}
-    {#if canTest}
-      <button type="button" class="btn btn-sm btn-outline" onclick={sendTest} disabled={sending}>
-        {sending ? m.u6_settings_test_sending() : m.u6_settings_send_test()}
-      </button>
-    {/if}
-    <div role="status" class="text-sm text-base-content/70">
-      {#if sending}
-        <span class="sr-only">{m.u6_settings_test_sending()}</span>
-      {:else if testNotice}
-        {testNotices[testNotice]()}
-      {:else if testDelivery === 'forbidden' || testDelivery === 'unavailable'}
-        {testNotices[testDelivery]()}
-      {:else if testDelivery === 'available' && !canTest && channels.length}
-        {m.u6_settings_test_no_testable()}
-      {/if}
+    <div role="status" class="px-4 text-[0.8125rem] bb-muted {notice ? 'py-2.5' : ''} {notice && channels.length ? 'border-t border-base-300' : ''}">
+      {#if sending}<span class="sr-only">{m.u6_settings_test_sending()}</span>{:else if notice}{notice}{/if}
     </div>
   {/if}
-</section>
+</Panel>

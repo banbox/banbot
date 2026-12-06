@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import Icon from '$lib/Icon.svelte';
+  import { PageHeader, EmptyState } from '$lib/ui';
   import { browser } from '$app/env';
   import { page } from '$app/state';
   import { localizeHref } from '$lib/paraglide/runtime';
@@ -7,7 +9,8 @@
   import { acc } from '$lib/dash/store';
   import { site } from '$lib/stores/site';
   import { displayTimezone } from '$lib/stores/timezone';
-  import { fmtDateStrTZ } from '$lib/dateutil';
+  import { fmtTime } from '$lib/dateutil';
+  import { fmtAmount } from '$lib/common';
   import { isApprovalID } from '$lib/dash/approval-id';
   import { canVerifyApproval, type ApprovalReconciliation } from '$lib/dash/approval-reconciliation';
   import { dashboardUser } from '$lib/dash/request-account';
@@ -21,6 +24,10 @@
   const session = $derived(JSON.stringify([$acc.url, $acc.account, $acc.token]));
   const user = $derived(dashboardUser($acc.token));
   const list = $derived($approvalList?.data);
+
+  // 待审批的排在前面，其余保持后端顺序
+  const items = $derived(list ? [...list.items].sort((a, b) =>
+    Number(b.status === 'pending') - Number(a.status === 'pending')) : []);
 
   let detail = $state<Approval>();
   let detailSession = $state<string>();
@@ -79,12 +86,21 @@
     insufficient_evidence: m.approvals_reconciliation_insufficient_evidence
   } satisfies Record<ApprovalReconciliation['source'], () => string>;
 
+  const statusTone = (status: Approval['status']) =>
+    status === 'pending' || status === 'unknown' || status === 'partial' ? 'badge-warning'
+      : status === 'succeeded' ? 'badge-success' : status === 'failed' || status === 'rejected' ? 'badge-error' : '';
+  const hubTone = (status: string) => status === 'hub_rejected' ? 'badge-error'
+    : status === 'unknown' || status === 'stale' ? 'badge-warning'
+    : status === 'submitted' || status === 'hub_acknowledged' ? 'badge-success' : '';
+  const conclusionTone = (conclusion: ApprovalReconciliation['conclusion']) =>
+    conclusion === 'executed' ? 'badge-success' : conclusion === 'needs_review' ? 'badge-warning' : '';
+
   function detailHref(id: string) {
     return localizeHref('/dash/approvals?id=' + id);
   }
 
   function time(ms: number) {
-    return fmtDateStrTZ(ms, undefined, $displayTimezone);
+    return fmtTime(ms, $displayTimezone);
   }
 
   function entryPauseTime(ms: number) {
@@ -176,135 +192,175 @@
 
 {#snippet field(label: string, value: string | number | undefined)}
   {#if value !== undefined && value !== ''}
-    <div class="min-w-0">
-      <dt class="text-xs text-base-content/70">{label}</dt>
-      <dd class="wrap-anywhere">{value}</dd>
-    </div>
+    <dt>{label}</dt>
+    <dd>{value}</dd>
   {/if}
 {/snippet}
 
 {#snippet statusBadge(status: Approval['status'])}
-  <span class="badge badge-sm {status === 'pending' || status === 'unknown' || status === 'partial' ? 'badge-warning'
-    : status === 'succeeded' ? 'badge-success' : status === 'failed' || status === 'rejected' ? 'badge-error'
-    : 'badge-ghost'}">{statuses[status]?.() ?? m.approvals_unknown()}</span>
+  <span class="badge badge-soft badge-sm whitespace-nowrap {statusTone(status)}">{statuses[status]?.() ?? m.approvals_unknown()}</span>
 {/snippet}
 
-<section class="min-w-0 p-3 sm:p-4">
-  <header class="mb-4 flex flex-wrap items-center justify-between gap-2">
-    <div>
-      <h1 class="text-lg font-semibold">{m.approvals_title()}</h1>
+{#snippet hubBadge(status: string)}
+  <span class="badge badge-soft badge-sm whitespace-nowrap {hubTone(status)}">{hubStatuses[status]?.() ?? m.approvals_unknown()}</span>
+{/snippet}
+
+<div class="bb-page">
+  <PageHeader title={m.approvals_title()}>
+    {#snippet meta()}
       {#if list?.enabled}
-        <p class="text-sm text-base-content/70">{m.approvals_pending_count({ count: list.pending_count })}</p>
+        <span class="badge badge-soft badge-sm {list.pending_count ? 'badge-warning' : ''}">{m.approvals_pending_count({ count: list.pending_count })}</span>
+      {:else if list}
+        <span class="badge badge-soft badge-sm">{m.u6_hub_disabled()}</span>
       {/if}
-    </div>
-    <button type="button" class="btn btn-sm" onclick={refresh} disabled={!ready || busy || refreshing}>{m.refresh()}</button>
-  </header>
+    {/snippet}
+    {#snippet actions()}
+      <a class="btn btn-sm btn-ghost" href={localizeHref('/dash/exec')}>{m.exec_title()}</a>
+      <a class="btn btn-sm btn-ghost" href={localizeHref('/dash/audit')}>{m.live_audit()}</a>
+      <button type="button" class="btn btn-sm" onclick={refresh} disabled={!ready || busy || refreshing}>
+        {#if refreshing}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{:else}<Icon name="refresh" class="size-4" />{/if}
+        {m.refresh()}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   {#if !ready && $site.apiReady}
-    <p role="status" class="text-sm">{m.approvals_sign_in()}</p>
+    <EmptyState title={m.approvals_sign_in()}>
+      <a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
+    </EmptyState>
   {:else}
-    <div class="grid min-w-0 gap-5 xl:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]">
-      <div class:order-2={selected !== null} class="min-w-0 xl:order-0">
+    <div class="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]">
+      <section class="bb-panel lg:sticky lg:top-[calc(var(--bb-topbar-h)+1rem)]" aria-label={m.dash_approvals_list()}>
+        <div class="bb-panel-head">
+          <h2 class="bb-panel-title">{m.dash_approvals_list()}{#if items.length}<span class="ml-2 font-normal tabular-nums bb-subtle">{items.length}</span>{/if}</h2>
+        </div>
         {#if !$approvalList}
-          <p role="status" class="text-sm">{m.loading()}</p>
+          <p role="status" class="flex items-center gap-2 p-4 text-[0.8125rem] bb-muted">
+            <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+          </p>
         {:else if !list}
-          <p role="alert" class="text-sm text-error">{m.approvals_load_error()}</p>
-        {:else if list.items.length}
-          <ul class="divide-y divide-base-300 border-y border-base-300">
-            {#each list.items as item (item.id)}
+          <EmptyState tone="error" title={m.approvals_load_error()}>
+            <button type="button" class="btn btn-sm" onclick={refresh} disabled={!ready || busy || refreshing}>{m.refresh()}</button>
+          </EmptyState>
+        {:else if items.length}
+          <ul class="max-h-72 divide-y divide-base-300 overflow-y-auto lg:max-h-[calc(100dvh-var(--bb-topbar-h)-8rem)]">
+            {#each items as item (item.id)}
               <li>
                 <a href={detailHref(item.id)} aria-current={selected === item.id ? 'true' : undefined}
-                  class="block px-2 py-2.5 text-sm hover:bg-base-200 {selected === item.id ? 'bg-base-200' : ''}">
-                  <div class="flex flex-wrap items-center justify-between gap-1.5">
+                  class="block px-4 py-2.5 text-[0.8125rem] transition-colors duration-150 {selected === item.id ? 'bg-[var(--bb-selected)]' : 'hover:bg-[var(--bb-hover)]'}">
+                  <div class="flex items-start justify-between gap-2">
                     <span class="min-w-0 wrap-anywhere font-medium">{actions[item.action]?.() ?? item.action}</span>
                     {@render statusBadge(item.status)}
                   </div>
-                  <p class="mt-1 wrap-anywhere text-xs text-base-content/70">{item.account} · {item.applicant} · {time(item.created_at_ms)}</p>
+                  <p class="mt-1 wrap-anywhere text-xs bb-muted">{item.account} · {item.applicant}</p>
+                  <p class="text-xs tabular-nums bb-subtle">{time(item.created_at_ms)}</p>
                 </a>
               </li>
             {/each}
           </ul>
         {:else if list.enabled}
-          <p class="text-sm">{m.no_data()}</p>
+          <EmptyState title={m.no_data()} description={m.dash_approvals_empty_desc()} />
         {/if}
         {#if list && !list.enabled}
-          <p role="status" class="mt-2 text-sm">{m.approvals_disabled()}</p>
+          <p role="status" class="p-4 text-[0.8125rem] bb-muted">{m.approvals_disabled()}</p>
         {/if}
-      </div>
+      </section>
 
-      {#if selected !== null}
-        <section class="min-w-0 xl:border-l xl:border-base-300 xl:pl-5" aria-labelledby="approval-review-title">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 id="approval-review-title" class="font-semibold">{m.approvals_review()}</h2>
-            <a class="link link-primary text-sm" href={listHref}>{m.approvals_back()}</a>
+      {#if selected === null}
+        <section class="bb-panel hidden lg:block">
+          <EmptyState icon="check-circle" title={m.dash_approvals_select_title()} description={m.dash_approvals_select_desc()} />
+        </section>
+      {:else}
+        <section class="bb-panel" aria-labelledby="approval-review-title">
+          <div class="bb-panel-head">
+            <h2 id="approval-review-title" class="bb-panel-title">{m.approvals_review()}</h2>
+            <a class="btn btn-ghost btn-xs" href={listHref}><Icon name="x" class="size-3.5" />{m.approvals_back()}</a>
           </div>
           {#if notice}
-            <p role="alert" class="mb-3 text-sm text-warning">
-              {noticeText(notice)}
+            <p role="alert" class="flex items-start gap-1.5 border-b border-base-300 px-4 py-2.5 text-[0.8125rem] text-warning">
+              <Icon name="alert" class="mt-0.5 size-4 shrink-0" />
+              <span class="min-w-0">{noticeText(notice)}</span>
             </p>
           {/if}
           {#if !isApprovalID(selected)}
-            <p role="alert" class="text-sm text-error">{m.approvals_bad_id()}</p>
+            <EmptyState tone="error" title={m.approvals_bad_id()}>
+              <a class="btn btn-sm" href={listHref}>{m.approvals_back()}</a>
+            </EmptyState>
           {:else if currentDetail}
             {@const item = currentDetail}
-            <div class="mb-3 flex flex-wrap items-center gap-2">
-              <span class="wrap-anywhere font-medium">{actions[item.action]?.() ?? item.action}</span>
-              {@render statusBadge(item.status)}
+            <div class="space-y-3 p-4">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="wrap-anywhere text-sm font-semibold">{actions[item.action]?.() ?? item.action}</span>
+                {@render statusBadge(item.status)}
+              </div>
+              <dl class="bb-dl">
+                {@render field(m.approvals_id(), item.id)}
+                {@render field(m.approvals_node(), item.node)}
+                {@render field(m.account(), item.account)}
+                {@render field(m.approvals_applicant(), item.applicant)}
+                {@render field(m.approvals_approver(), item.approver)}
+                {@render field(m.approvals_created(), time(item.created_at_ms))}
+                {@render field(m.approvals_expires(), time(item.expires_at_ms))}
+                {@render field(m.approvals_approved_at(), item.approved_at_ms ? time(item.approved_at_ms) : undefined)}
+                {@render field(m.approvals_dispatched_at(), item.dispatched_at_ms ? time(item.dispatched_at_ms) : undefined)}
+                {@render field(m.approvals_completed_at(), item.completed_at_ms ? time(item.completed_at_ms) : undefined)}
+                {@render field(m.approvals_reason(), item.reason && (reasons[item.reason]?.() ?? m.approvals_unknown()))}
+              </dl>
             </div>
-            <dl class="grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
-              {@render field(m.approvals_id(), item.id)}
-              {@render field(m.approvals_node(), item.node)}
-              {@render field(m.account(), item.account)}
-              {@render field(m.approvals_applicant(), item.applicant)}
-              {@render field(m.approvals_approver(), item.approver)}
-              {@render field(m.approvals_created(), time(item.created_at_ms))}
-              {@render field(m.approvals_expires(), time(item.expires_at_ms))}
-              {@render field(m.approvals_approved_at(), item.approved_at_ms ? time(item.approved_at_ms) : undefined)}
-              {@render field(m.approvals_dispatched_at(), item.dispatched_at_ms ? time(item.dispatched_at_ms) : undefined)}
-              {@render field(m.approvals_completed_at(), item.completed_at_ms ? time(item.completed_at_ms) : undefined)}
-              {@render field(m.approvals_reason(), item.reason && (reasons[item.reason]?.() ?? m.approvals_unknown()))}
-            </dl>
-            <div class="my-4 border-y border-base-300 py-3 text-sm">
-              <h3 class="font-semibold">{m.approvals_preview()}</h3>
-              <h4 class="mt-3 mb-1 text-xs text-base-content/70">{m.approvals_parameters()}</h4>
-              <pre class="rounded bg-base-200 p-2 text-xs whitespace-pre-wrap wrap-anywhere">{JSON.stringify(item.preview.parameters, null, 2)}</pre>
-              <h4 class="mt-3 mb-1 text-xs text-base-content/70">{m.approvals_notional()}</h4>
-              <ul class="flex flex-wrap gap-x-4 gap-y-1">
+
+            <div class="border-t border-base-300 p-4 text-[0.8125rem]">
+              <h3 class="text-sm font-semibold">{m.approvals_preview()}</h3>
+              <h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_parameters()}</h4>
+              <pre class="max-h-64 overflow-auto rounded bg-base-200 p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{JSON.stringify(item.preview.parameters, null, 2)}</pre>
+              <h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_notional()}</h4>
+              <ul class="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
                 {#each Object.entries(item.preview.notional ?? {}) as [currency, amount] (currency)}
-                  <li class="wrap-anywhere">{amount} {currency}</li>
+                  <li class="wrap-anywhere"><span class="font-medium">{fmtAmount(amount, 8, 0, String(amount))}</span> {currency}</li>
                 {:else}
-                  <li>—</li>
+                  <li class="bb-subtle">-</li>
                 {/each}
               </ul>
-              <h4 class="mt-3 mb-1 text-xs text-base-content/70">{m.approvals_targets()}</h4>
-              <ul class="divide-y divide-base-300">
-                {#each item.preview.targets ?? [] as target}
-                  <li class="py-2">
-                    <dl class="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-3">
-                      {@render field(m.order_id(), target.order_id)}
-                      {@render field(m.pair(), target.pair)}
-                      {@render field(m.strategy(), target.strategy)}
-                      {@render field(m.timeframe(), target.timeframe)}
-                      {@render field(m.approvals_notional(), target.notional === undefined ? undefined : `${target.notional} ${target.currency ?? ''}`)}
-                      {#if (item.action === 'pause_entries' || item.action === 'resume_entries') &&
-                        target.state && /^\d+$/.test(target.state)}
-                        {@render field(m.approvals_entry_until(), entryPauseTime(Number(target.state)))}
-                      {/if}
-                    </dl>
-                  </li>
-                {:else}
-                  <li>—</li>
-                {/each}
-              </ul>
+              <h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_targets()}</h4>
+              {#if item.preview.targets?.length}
+                {@const showUntil = item.action === 'pause_entries' || item.action === 'resume_entries'}
+                <div class="bb-scroll-x -mx-4 max-h-80 overflow-auto">
+                  <table class="table table-sm table-pin-rows">
+                    <thead>
+                      <tr>
+                        <th>{m.order_id()}</th><th>{m.pair()}</th><th>{m.strategy()}</th><th>{m.timeframe()}</th>
+                        <th class="num">{m.approvals_notional()}</th>
+                        {#if showUntil}<th>{m.approvals_entry_until()}</th>{/if}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {#each item.preview.targets as target}
+                        <tr>
+                          <td class="wrap-anywhere">{target.order_id ?? '-'}</td>
+                          <td class="whitespace-nowrap">{target.pair || '-'}</td>
+                          <td class="max-w-40 truncate sm:max-w-56" title={target.strategy}>{target.strategy || '-'}</td>
+                          <td>{target.timeframe || '-'}</td>
+                          <td class="num">{target.notional === undefined ? '-' : `${fmtAmount(target.notional, 8, 0, String(target.notional))} ${target.currency ?? ''}`}</td>
+                          {#if showUntil}
+                            <td class="whitespace-nowrap">{target.state && /^\d+$/.test(target.state) ? entryPauseTime(Number(target.state)) : '-'}</td>
+                          {/if}
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+              {:else}
+                <p class="bb-subtle">-</p>
+              {/if}
             </div>
+
             {#if item.result || item.evidence?.length || item.status === 'unknown' || item.status === 'dispatching'}
-              <div class="mb-4 text-sm">
-                <h3 class="mb-2 font-semibold">{m.approvals_result()}</h3>
+              <div class="border-t border-base-300 p-4 text-[0.8125rem]">
+                <h3 class="mb-2 text-sm font-semibold">{m.approvals_result()}</h3>
                 {#if item.status === 'unknown' || item.status === 'dispatching'}
-                  <p role="status" class="mb-2">{item.status === 'unknown' ? m.approvals_unknown_help() : m.approvals_dispatching_help()}</p>
+                  <p role="status" class="mb-2 {item.status === 'unknown' ? 'text-warning' : 'bb-muted'}">{item.status === 'unknown' ? m.approvals_unknown_help() : m.approvals_dispatching_help()}</p>
                 {/if}
                 {#if item.result}
-                  <dl class="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+                  <dl class="bb-dl">
                     {@render field(m.approvals_submitted(), typeof item.result.submitted === 'boolean'
                       ? (item.result.submitted ? m.approvals_yes() : m.approvals_no()) : item.result.submitted)}
                     {@render field(m.approvals_close_count(), item.result.close_count)}
@@ -314,43 +370,53 @@
                       : entryPauseTime(item.result.entry_until_ms))}
                   </dl>
                   {#if item.result.targets?.length}
-                    <h4 class="mt-3 mb-1 text-xs text-base-content/70">{m.approvals_targets()}</h4>
-                    <ul class="divide-y divide-base-300">
-                      {#each item.result.targets as target}
-                        <li class="py-2">
-                          <dl class="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
-                            {@render field(m.order_id(), target.order_id)}
-                            {@render field(m.pair(), target.pair)}
-                            {@render field(m.strategy(), target.strategy)}
-                            {@render field(m.status(), hubStatuses[target.status]?.() ?? m.approvals_unknown())}
-                          </dl>
-                        </li>
-                      {/each}
-                    </ul>
+                    <h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_targets()}</h4>
+                    <div class="bb-scroll-x -mx-4 max-h-80 overflow-auto">
+                      <table class="table table-sm table-pin-rows">
+                        <thead><tr><th>{m.order_id()}</th><th>{m.pair()}</th><th>{m.strategy()}</th><th>{m.status()}</th></tr></thead>
+                        <tbody>
+                          {#each item.result.targets as target}
+                            <tr>
+                              <td class="wrap-anywhere">{target.order_id ?? '-'}</td>
+                              <td class="whitespace-nowrap">{target.pair || '-'}</td>
+                              <td class="max-w-40 truncate sm:max-w-56" title={target.strategy}>{target.strategy || '-'}</td>
+                              <td>{@render hubBadge(target.status)}</td>
+                            </tr>
+                          {/each}
+                        </tbody>
+                      </table>
+                    </div>
                   {/if}
                 {/if}
                 {#if item.evidence?.length}
-                  <h4 class="mt-3 mb-1 text-xs text-base-content/70">{m.approvals_hub_evidence()}</h4>
-                  <ul class="divide-y divide-base-300">
-                    {#each item.evidence as evidence (evidence.command_id)}
-                      <li class="py-2">
-                        <dl class="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
-                          {@render field(m.approvals_command_id(), evidence.command_id)}
-                          {@render field(m.order_id(), evidence.order_id)}
-                          {@render field(m.status(), hubStatuses[evidence.status]?.() ?? m.approvals_unknown())}
-                        </dl>
-                      </li>
-                    {/each}
-                  </ul>
+                  <h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_hub_evidence()}</h4>
+                  <div class="bb-scroll-x -mx-4 max-h-80 overflow-auto">
+                    <table class="table table-sm table-pin-rows">
+                      <thead><tr><th>{m.approvals_command_id()}</th><th>{m.order_id()}</th><th>{m.status()}</th></tr></thead>
+                      <tbody>
+                        {#each item.evidence as evidence (evidence.command_id)}
+                          <tr>
+                            <td class="max-w-72 font-mono text-xs wrap-anywhere">{evidence.command_id}</td>
+                            <td class="wrap-anywhere">{evidence.order_id ?? '-'}</td>
+                            <td>{@render hubBadge(evidence.status)}</td>
+                          </tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
                 {/if}
               </div>
             {/if}
+
             {#if item.reconciliation}
               {@const reconciliation = item.reconciliation}
-              <div class="mb-4 border-t border-base-300 pt-3 text-sm">
-                <h3 class="mb-2 font-semibold">{m.approvals_reconciliation()}</h3>
-                <dl class="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
-                  {@render field(m.approvals_reconciliation_conclusion(), reconciliationConclusions[reconciliation.conclusion]?.())}
+              <div class="border-t border-base-300 p-4 text-[0.8125rem]">
+                <h3 class="mb-2 text-sm font-semibold">{m.approvals_reconciliation()}</h3>
+                <dl class="bb-dl">
+                  {#if reconciliationConclusions[reconciliation.conclusion]}
+                    <dt>{m.approvals_reconciliation_conclusion()}</dt>
+                    <dd><span class="badge badge-soft badge-sm {conclusionTone(reconciliation.conclusion)}">{reconciliationConclusions[reconciliation.conclusion]()}</span></dd>
+                  {/if}
                   {@render field(m.approvals_reconciliation_source(), reconciliationSources[reconciliation.source]?.())}
                   {@render field(m.approvals_reconciliation_checked_at(), time(reconciliation.checked_at_ms))}
                   {@render field(m.approvals_reconciliation_verified_by(), reconciliation.verified_by)}
@@ -359,36 +425,57 @@
                 </dl>
               </div>
             {/if}
-            {#if busy && pendingDecision?.decision === 'verify'}
-              <p role="status" class="mb-2 text-sm">{m.approvals_verifying()}</p>
-            {/if}
-            {#if canDecide || canVerify}
-              <form class="space-y-2" onsubmit={(event) => event.preventDefault()}>
-                <label class="block text-sm" for="approval-password">{m.approvals_password({ user })}</label>
-                <input id="approval-password" type="password" autocomplete="current-password" required
-                  class="input input-sm w-full sm:max-w-xs" bind:value={password} disabled={busy || refreshing} />
-                <div class="flex flex-wrap gap-2">
-                  {#if canDecide}
-                    <button type="button" class="btn btn-warning btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('approve')}>{m.approvals_approve()}</button>
-                    <button type="button" class="btn btn-outline btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('reject')}>{m.approvals_reject()}</button>
-                  {/if}
-                  {#if canVerify}
-                    <button type="button" class="btn btn-outline btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('verify')}>{m.approvals_verify()}</button>
-                  {/if}
-                </div>
-              </form>
-            {:else if item.status === 'pending' && list?.enabled && user === item.applicant}
-              <p class="text-sm" role="status">{m.approvals_self()}</p>
-            {:else if item.status === 'pending' && list?.enabled && !list.can_approve}
-              <p class="text-sm" role="status">{m.approvals_admin_required()}</p>
+
+            {#if canDecide || canVerify || (busy && pendingDecision?.decision === 'verify') ||
+              (item.status === 'pending' && list?.enabled && (user === item.applicant || !list.can_approve))}
+              <!-- 小屏不吸附，紧跟详情内容，避免盖住影响预览 -->
+              <div class="rounded-b-md border-t border-base-300 bg-base-100 p-4 md:sticky md:bottom-0 md:z-10">
+                {#if busy && pendingDecision?.decision === 'verify'}
+                  <p role="status" class="mb-2 flex items-center gap-2 text-[0.8125rem] bb-muted">
+                    <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.approvals_verifying()}
+                  </p>
+                {/if}
+                {#if canDecide || canVerify}
+                  <form class="flex flex-wrap items-end justify-between gap-x-4 gap-y-3" onsubmit={(event) => event.preventDefault()}>
+                    <label class="flex min-w-0 flex-1 flex-col gap-1 text-sm sm:max-w-xs" for="approval-password">
+                      <span class="bb-muted">{m.approvals_password({ user })}</span>
+                      <input id="approval-password" type="password" autocomplete="current-password" required
+                        class="input input-sm w-full" bind:value={password} disabled={busy || refreshing} />
+                    </label>
+                    <div class="flex flex-wrap justify-end gap-2">
+                      {#if canVerify}
+                        <button type="button" class="btn btn-sm" disabled={!password || busy || refreshing} onclick={() => decide('verify')}>{m.approvals_verify()}</button>
+                      {/if}
+                      {#if canDecide}
+                        <button type="button" class="btn btn-sm btn-outline btn-error" disabled={!password || busy || refreshing} onclick={() => decide('reject')}>{m.approvals_reject()}</button>
+                        <button type="button" class="btn btn-sm btn-primary" disabled={!password || busy || refreshing} onclick={() => decide('approve')}>{m.approvals_approve()}</button>
+                      {/if}
+                    </div>
+                  </form>
+                {:else if item.status === 'pending' && list?.enabled && user === item.applicant}
+                  <p class="text-[0.8125rem] bb-muted" role="status">{m.approvals_self()}</p>
+                {:else if item.status === 'pending' && list?.enabled && !list.can_approve}
+                  <p class="text-[0.8125rem] bb-muted" role="status">{m.approvals_admin_required()}</p>
+                {/if}
+              </div>
             {/if}
           {:else if detailCode !== undefined}
-            <p role="alert" class="text-sm text-error">{detailCode === 404 ? m.approvals_not_found() : m.approvals_detail_error()}</p>
+            <EmptyState tone="error" title={detailCode === 404 ? m.approvals_not_found() : m.approvals_detail_error()}>
+              {#if detailCode !== 404}
+                <button type="button" class="btn btn-sm" onclick={refresh} disabled={!ready || busy || refreshing}>{m.refresh()}</button>
+              {/if}
+              <a class="btn btn-sm btn-ghost" href={listHref}>{m.approvals_back()}</a>
+            </EmptyState>
           {:else}
-            <p role="status" class="text-sm">{m.loading()}</p>
+            <div class="space-y-2.5 p-4" role="status" aria-label={m.loading()}>
+              <div class="skeleton h-4 w-40"></div>
+              <div class="skeleton h-4 w-64 max-w-full"></div>
+              <div class="skeleton h-4 w-56 max-w-full"></div>
+              <div class="skeleton h-4 w-48 max-w-full"></div>
+            </div>
           {/if}
         </section>
       {/if}
     </div>
   {/if}
-</section>
+</div>

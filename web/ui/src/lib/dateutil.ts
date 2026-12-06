@@ -106,7 +106,7 @@ export function parseServerUTC(value: string): number {
 }
 
 export function formatInstant(ms: number, template: string, zone: string): string {
-  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return '--';
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return '-';
   const offset = offsetAt(ms, zone);
   const absMinutes = Math.trunc(Math.abs(offset) / 60000);
   const hours = String(Math.floor(absMinutes / 60)).padStart(2, '0');
@@ -132,13 +132,32 @@ export function formatLogTimes(text: string, zone: string): string {
 }
 
 export function fmtDateStr(date_ts: number, template = 'YYYY-MM-DD HH:mm:ss', zone = curTZ()): string {
-  if (!date_ts) return '--';
+  if (!date_ts) return '-';
   const ms = Math.abs(date_ts) >= 1e11 ? date_ts : date_ts * 1000;
   return formatInstant(ms, template, zone);
 }
 
 export function fmtDateStrTZ(date_ts: number, template = 'YYYY-MM-DD HH:mm:ssZZ', zone = curTZ()): string {
   return fmtDateStr(date_ts, template, zone);
+}
+
+/**
+ * 界面统一的时间写法：按显示时区写成 YYYY-MM-DD HH:mm:ss；compact 为 MM-DD HH:mm:ss（同年同屏的紧凑位置）。
+ * 接受毫秒/秒时间戳或带时区的服务端时间字符串；空值与无法解析的值返回 fallback。
+ * 模板里把 $displayTimezone 作为 zone 传入，切换时区时才会重新渲染。
+ */
+export function fmtTime(value: unknown, zone = curTZ(), compact = false, fallback = '-'): string {
+  if (value === null || value === undefined || value === '' || value === 0) return fallback;
+  let ms: number;
+  if (typeof value === 'number') ms = Math.abs(value) >= 1e11 ? value : value * 1000;
+  else if (value instanceof Date) ms = value.getTime();
+  else {
+    const text = String(value).trim();
+    ms = parseServerUTC(text);
+    if (!Number.isFinite(ms)) ms = Date.parse(text);
+  }
+  if (!Number.isFinite(ms) || ms === 0) return fallback;
+  return formatInstant(ms, compact ? 'MM-DD HH:mm:ss' : 'YYYY-MM-DD HH:mm:ss', zone);
 }
 
 export function fmtDuration(cost_secs: number){

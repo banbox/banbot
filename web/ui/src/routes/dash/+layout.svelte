@@ -10,7 +10,7 @@
   import {site} from '$lib/stores/site';
   import {localizeHref} from "$lib/paraglide/runtime";
   import {onMount, setContext} from "svelte";
-  import {themeMode, setThemeMode, type ThemeMode} from '$lib/stores/theme';
+  import { AppShell, EmptyState, ThemeSwitch, type NavGroup } from '$lib/ui';
   import { factorMenuEnabled } from '$lib/results/live-api';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
   import Palette from '../../lib/palette/Palette.svelte';
@@ -44,11 +44,6 @@
   }
 
   let { children } = $props();
-  const themeOptions: { key: ThemeMode; text: () => string }[] = [
-    { key: 'light', text: () => m.theme_light() },
-    { key: 'dark', text: () => m.theme_dark() },
-    { key: 'system', text: () => m.theme_system() },
-  ];
   let collapsed = $state(false);
   let showAddBot = $state(false);
   let accountsLoaded = $state(false);
@@ -75,25 +70,40 @@
     }
   }
   
-  const menuItems = $derived([
-    { path: localizeHref('/dash/board'), icon: 'home', text: m.home() },
-    { path: localizeHref('/dash/strat_job'), icon: 'square-stack-3', text: m.strat_job() },
-    { path: localizeHref('/dash/order'), icon: 'number-list', text: m.order() },
-    { path: localizeHref('/dash/exec'), icon: 'tool', text: m.exec_title() },
-    { path: localizeHref('/dash/risk'), icon: 'chart-bar', text: m.exec_risk_title() },
-    ...($factorMenuEnabled ? [{ path: localizeHref('/dash/factor'), icon: 'chart-bar', text: m.factor_title() }] : []),
-    { path: localizeHref('/dash/approvals'), icon: 'clock', text: m.approvals_title(), pending: pendingApprovals },
-    { path: localizeHref('/dash/inspect'), icon: 'document-text', text: m.inspect_title() },
-    { path: localizeHref('/dash/audit'), icon: 'document-text', text: m.live_audit() },
-    { path: localizeHref('/dash/log'), icon: 'document-text', text: m.logs() },
-    { path: localizeHref('/dash/kline'), icon: 'chart-bar', text: m.kline() },
-    { path: localizeHref('/dash/series'), icon: 'chart-bar', text: m.data() },
-    { path: localizeHref('/dash/perf'), icon: 'calender', text: m.perf() },
-    { path: localizeHref('/dash/setting'), icon: 'setting', text: m.config() },
-    { path: localizeHref('/dash/agent'), icon: 'academic', text: m.agent_settings_title() },
-    { path: localizeHref('/dash/rebate'), icon: 'dollar', text: m.rebate(), hideInDryRun: true },
-    { path: localizeHref('/dash/tool'), icon: 'tool', text: m.tools(), hideInDryRun: true },
-  ].filter(item => $acc.env !== 'dry_run' || !item.hideInDryRun));
+  const dryRun = $derived($acc.env === 'dry_run');
+  const navGroups = $derived<NavGroup[]>([
+    { label: m.nav_monitor(), items: [
+      { href: localizeHref('/dash/board'), label: m.nav_overview(), icon: 'home' },
+      { href: localizeHref('/dash/strat_job'), label: m.strat_job(), icon: 'square-stack-3' },
+      { href: localizeHref('/dash/order'), label: m.order(), icon: 'number-list' },
+      { href: localizeHref('/dash/perf'), label: m.perf(), icon: 'trend' },
+      ...($factorMenuEnabled ? [{ href: localizeHref('/dash/factor'), label: m.factor_title(), icon: 'flask' }] : []),
+    ] },
+    { label: m.nav_trading(), items: [
+      { href: localizeHref('/dash/exec'), label: m.exec_title(), icon: 'bolt' },
+      { href: localizeHref('/dash/risk'), label: m.exec_risk_title(), icon: 'shield' },
+      { href: localizeHref('/dash/approvals'), label: m.approvals_title(), icon: 'check-circle', badge: pendingApprovals || undefined },
+      ...(dryRun ? [] : [
+        { href: localizeHref('/dash/tool'), label: m.tools(), icon: 'tool' },
+        { href: localizeHref('/dash/rebate'), label: m.rebate(), icon: 'dollar' },
+      ]),
+    ] },
+    { label: m.nav_market(), items: [
+      { href: localizeHref('/dash/kline'), label: m.kline(), icon: 'candles' },
+      { href: localizeHref('/dash/series'), label: m.palette_series(), icon: 'table' },
+    ] },
+    { label: m.nav_diagnose(), items: [
+      { href: localizeHref('/dash/inspect'), label: m.inspect_title(), icon: 'pulse' },
+      { href: localizeHref('/dash/audit'), label: m.live_audit(), icon: 'clipboard-check' },
+      { href: localizeHref('/dash/log'), label: m.logs(), icon: 'terminal' },
+    ] },
+    { label: m.nav_system(), items: [
+      { href: localizeHref('/dash/setting'), label: m.config(), icon: 'setting' },
+      { href: localizeHref('/dash/agent'), label: m.agent_settings_title(), icon: 'academic' },
+      { href: localizeHref('/'), label: m.nav_dev_workbench(), icon: 'code' },
+    ] },
+  ]);
+  let accountMenu = $state<HTMLDetailsElement>();
 
   function clickAccount(acc: BotAccount) {
     activeAcc(acc)
@@ -107,16 +117,8 @@
     showAddBot = false;
   }
 
-  function toggleCollapse(){
-    collapsed = !collapsed;
-    setTimeout(() => {
-      window.dispatchEvent(new Event('resize'));
-    }, 500)
-  }
-
   onMount(() => {
     let active = true;
-    collapsed = window.matchMedia('(max-width: 767px)').matches;
     checkIfInIframe();
     loadAccounts().then(() => {
       if (!active) return;
@@ -138,138 +140,111 @@
   <AddBot newBot={loginOk}/>
 </Modal>
 
-<div class="flex flex-1" onclick={() => $ctx.clickPage += 1}>
-  <aside class="shrink-0 bg-base-200 text-base-content shadow-lg {collapsed ? 'w-16' : 'max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-30 max-sm:overflow-y-auto w-44 md:w-64'} transition-all duration-300 border-r border-base-300">
-    <div class="py-3 px-4 flex justify-center items-center border-b border-base-300">
-      {#if !collapsed}
-        <button type="button" class="btn btn-ghost btn-sm btn-square sm:hidden" aria-label={m.menu()}
-          aria-expanded={true} onclick={toggleCollapse}>
-          <Icon name="double-left" class="size-4" />
-        </button>
-      {/if}
-      <a href={localizeHref("/dash")} class="text-lg font-semibold hover:text-primary transition-colors">
-        {#if collapsed}
-          <img src="/favicon.png" alt="logo" class="w-10 h-10 object-contain"/>
-        {:else}
-          <img src="/banbot.png" alt="logo" class="w-24 h-10 object-contain"/>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="contents" onclick={() => $ctx.clickPage += 1}>
+<AppShell groups={navGroups} homeHref={localizeHref('/dash')} storageKey="banbot-dash-rail"
+  hideTopbar={$site.isInIframe} bind:collapsed>
+  {#snippet topStart()}
+    <details class="dropdown min-w-0" bind:this={accountMenu}>
+      <summary class="bb-account" aria-label={m.nav_switch_account()} title={`${$acc.name}/${$acc.account}`}>
+        <span class="bb-account-name">{$acc.name || '-'}<span class="bb-account-sep">/</span>{$acc.account || '-'}</span>
+        {#if $acc.env}
+          <span class="bb-env" class:is-prod={!dryRun}>{dryRun ? m.env_dry_run() : m.env_prod()}</span>
         {/if}
-      </a>
-    </div>
-    
-    <div class="flex justify-center pt-2" data-dashboard-palette>
-      {#key JSON.stringify([$acc.id, $acc.url, $acc.account, $acc.token])}
-        <Palette live host={$acc.url} account={$acc} ready={$site.apiReady} hasFactor={$factorMenuEnabled} />
-      {/key}
-    </div>
-    <ul class="menu w-full menu-vertical py-2 px-1.5 gap-1">
-      {#each menuItems as {path, icon, text, pending}}
-        <li>
-          <a
-            href={path}
-            onclick={() => { if (window.matchMedia('(width < 640px)').matches) collapsed = true; }}
-            aria-label={pending ? `${text} (${m.approvals_pending_count({ count: pending })})` : text}
-            title={collapsed ? (pending ? `${text} (${pending})` : text) : undefined}
-            aria-current={page.url.pathname.includes(path) ? 'page' : undefined}
-            class="rounded-md transition-all duration-200 {page.url.pathname.includes(path) ? 'bg-primary text-primary-content font-medium shadow-sm hover:bg-primary' : 'hover:bg-primary/20 hover:text-primary'}"
-          >
-            <span class="relative">
-              <Icon name={icon} class="size-5" />
-              {#if collapsed && pending}<span class="badge badge-warning badge-xs absolute -top-1 -right-3" aria-hidden="true">{pending > 99 ? '99+' : pending}</span>{/if}
-            </span>
-            {#if !collapsed}
-              <span class="ml-1.5 text-sm">{text}</span>
-              {#if pending}<span class="badge badge-warning badge-sm" aria-hidden="true">{pending}</span>{/if}
-            {/if}
-          </a>
+        <Icon name="chevron-updown" class="size-3.5 shrink-0" />
+      </summary>
+      <ul class="dropdown-content menu menu-sm z-30 mt-1 max-h-[70dvh] w-64 flex-nowrap overflow-y-auto rounded-md bg-base-100 p-1">
+        {#each $ctx.accounts as item (item.id)}
+          <li>
+            <button type="button" class="justify-between gap-2 {item.id === $save.current ? 'font-semibold text-primary' : ''}"
+              aria-current={item.id === $save.current ? 'true' : undefined}
+              onclick={() => { accountMenu?.removeAttribute('open'); clickAccount(item); }}>
+              <span class="wrap-anywhere text-left">{item.name}/{item.account}</span>
+              {#if item.id === $save.current}<Icon name="check" class="size-4 shrink-0" />{/if}
+            </button>
+          </li>
+        {/each}
+        <li class="mt-1 border-t border-base-300 pt-1">
+          <a href={localizeHref('/dash')}><Icon name="square-stack-3" class="size-4" />{m.bot_list()}</a>
         </li>
-      {/each}
-    </ul>
-  </aside> 
-	
-	<div class="min-w-0 flex-1 flex flex-col bg-base-100">
-    {#if !$site.isInIframe}
-    <header class="navbar bg-base-100 shadow-sm h-12 min-h-12 gap-1 px-2 sm:px-3 border-b border-base-200">
-      <div class="navbar-start w-auto shrink-0">
-        <button class="btn btn-ghost btn-sm btn-circle hover:bg-base-200 transition-colors"
-          aria-label={m.menu()} aria-expanded={!collapsed} onclick={toggleCollapse}>
-          <Icon name={collapsed ? 'double-right' : 'double-left'} class="w-4 h-4" />
-        </button>
-      </div>
-      
-      <div class="navbar-center min-w-0 flex-1 justify-center">
-        <details class="dropdown dropdown-end min-w-0 max-w-full">
-          <summary class="btn btn-ghost btn-sm max-w-full px-1.5 normal-case text-sm hover:bg-base-200" title={`${$acc.name}/${$acc.account}`}>
-            <span class="min-w-0 truncate">{$acc.name+'/'+$acc.account}</span>
-          </summary>
-          <ul class="dropdown-content menu p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-48 border border-base-200">
-            {#each $ctx.accounts as acc}
-              <li>
-                <a
-                  class={`wrap-anywhere rounded-md py-1.5 px-3 text-sm hover:bg-base-200 transition-colors ${acc.id === $save.current ? 'bg-primary/90 text-primary-content' : ''}`}
-                  onclick={() => clickAccount(acc)}
-                >
-                  {acc.name}/{acc.account}
-                </a>
-              </li>
-            {/each}
-          </ul>
-        </details>
-      </div>
-      
-      <div class="navbar-end w-auto shrink-0 gap-1 sm:gap-1.5">
-        <details class="dropdown dropdown-end">
-          <summary class="btn btn-ghost btn-sm btn-circle hover:bg-base-200" aria-label={m.theme()} title={m.theme()}>
-            <Icon name="theme" class="w-4 h-4" />
-          </summary>
-          <ul class="dropdown-content menu p-1.5 bg-base-100 rounded-md shadow-lg z-10 mt-1 w-40 border border-base-200">
-            {#each themeOptions as option}
-              <li>
-                <a class:active={$themeMode === option.key} onclick={() => setThemeMode(option.key)}>{option.text()}</a>
-              </li>
-            {/each}
-          </ul>
-        </details>
-        <a href={localizeHref("/dash")} class="btn btn-ghost btn-sm max-sm:btn-square normal-case text-sm hover:bg-base-200"
-          aria-label={m.bot_list()} title={m.bot_list()}>
-          <Icon name="square-stack-3" class="size-4 sm:hidden"/><span class="hidden sm:inline">{m.bot_list()}</span>
-        </a>
-        <button class="btn btn-ghost btn-sm max-sm:btn-square normal-case text-sm hover:bg-base-200"
-          aria-label={m.add_bot()} title={m.add_bot()} onclick={() => showAddBot = true}>
-          <Icon name="plus" class="size-4 sm:hidden"/><span class="hidden sm:inline">{m.add_bot()}</span>
-        </button>
-        <button type="button" class="btn btn-ghost btn-sm btn-circle" title={m.agent_title()} aria-label={m.agent_title()}
-          aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
-          disabled={!$acc.token} onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-4"/></button>
-      </div>
-    </header>
-    {/if}
-		
-    <div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
-		<main class="flex-1 min-w-0 flex flex-col relative self-stretch">
-      {#if scopeReady}
+        <li>
+          <button type="button" onclick={() => { accountMenu?.removeAttribute('open'); showAddBot = true; }}>
+            <Icon name="plus" class="size-4" />{m.add_bot()}
+          </button>
+        </li>
+      </ul>
+    </details>
+    {#key JSON.stringify([$acc.id, $acc.url, $acc.account, $acc.token])}
+      <Palette live host={$acc.url} account={$acc} ready={$site.apiReady} hasFactor={$factorMenuEnabled} />
+    {/key}
+  {/snippet}
+  {#snippet topEnd()}
+    <ThemeSwitch />
+    <button type="button" class="btn btn-sm btn-square {showAgent ? 'btn-primary' : 'btn-ghost'}" title={m.agent_title()} aria-label={m.agent_title()}
+      aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
+      disabled={!$acc.token} onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-[1.125rem]" /></button>
+  {/snippet}
+
+  <div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
+    <main class="flex-1 min-w-0 flex flex-col relative self-stretch">
+      {#if accountsLoaded && scopeReady && !$acc.token}
+        <div class="bb-page">
+          <EmptyState icon="cpu" title={m.dash_no_account_title()} description={m.dash_no_account_desc()}>
+            <a class="btn btn-sm btn-primary" href={localizeHref('/dash')}>{m.bot_list()}</a>
+          </EmptyState>
+        </div>
+      {:else if scopeReady}
         {@render children()}
       {:else if accountsLoaded}
         <p class="p-4 text-error" role="alert">{m.diag_scope_unavailable()}</p>
       {:else}
-        <p class="p-4" role="status">{m.loading()}</p>
+        <p class="flex items-center gap-2 p-4 bb-muted" role="status">
+          <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
+        </p>
       {/if}
-
-			<!-- 悬浮菜单控制按钮 - 仅在iframe模式下显示 -->
-			{#if $site.isInIframe}
-			<button
-				class="fixed bottom-4 left-4 z-50 btn btn-circle btn-primary shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-105"
-				aria-label={m.menu()} aria-expanded={!collapsed}
-				onclick={toggleCollapse}
-			>
-				<Icon name={collapsed ? 'double-right' : 'double-left'} class="w-5 h-5" />
-			</button>
-			{/if}
-		</main>
-      {#if scopeReady && showAgent && $acc.token}
-        {#key JSON.stringify([$acc.id, $acc.token])}
-          <AgentPanel live={true} scope={agentScope($acc)} account={$acc.account} context={{ ...pageContext(page.url), ...selection }} close={closeAgent}/>
-        {/key}
-      {/if}
-    </div>
-	</div>
+    </main>
+    {#if scopeReady && showAgent && $acc.token}
+      {#key JSON.stringify([$acc.id, $acc.token])}
+        <AgentPanel live={true} scope={agentScope($acc)} account={$acc.account} context={{ ...pageContext(page.url), ...selection }} close={closeAgent}/>
+      {/key}
+    {/if}
+  </div>
+</AppShell>
 </div>
+
+<style>
+  .bb-account {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    height: 2rem;
+    padding-inline: 0.625rem 0.5rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: var(--radius-field);
+    color: var(--color-base-content);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+    transition: border-color 150ms var(--bb-ease), background-color 150ms var(--bb-ease);
+  }
+  .bb-account::-webkit-details-marker { display: none; }
+  .bb-account:hover { background: var(--bb-hover); border-color: var(--bb-subtle); }
+  .bb-account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bb-account-sep { margin-inline: 0.25rem; color: var(--bb-subtle); font-weight: 400; }
+  .bb-env {
+    flex: none;
+    padding: 0 0.375rem;
+    border-radius: 0.1875rem;
+    background: var(--color-base-200);
+    color: var(--bb-muted);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+  }
+  .bb-env.is-prod {
+    background: color-mix(in oklab, var(--bb-down) 14%, transparent);
+    color: var(--bb-down);
+  }
+</style>

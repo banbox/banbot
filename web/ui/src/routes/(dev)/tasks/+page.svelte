@@ -12,6 +12,7 @@
   import Icon from '$lib/Icon.svelte';
   import * as m from '$lib/paraglide/messages.js';
   import { paperDeployHref } from '$lib/backtest/research';
+  import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
   const modeLabels = {
     data_download: m.wp15_download_task, data_import: m.task_import,
@@ -19,7 +20,7 @@
   };
   const interrupted = 6;
   const statusLabels = [m.task_unknown, m.opt_queued, m.opt_running, m.opt_done, m.opt_failed, m.opt_cancelled, m.task_interrupted];
-  const statusColors = ['', 'badge-ghost', 'badge-info', 'badge-success', 'badge-error', 'badge-warning', 'badge-warning'];
+  const statusColors = ['', '', 'badge-info', 'badge-success', 'badge-error', 'badge-warning', 'badge-warning'];
   const stageLabels: Record<string, () => string> = {
     preparing: m.task_preparing, downloading: m.task_downloading, importing: m.task_importing,
     updating_ranges: m.task_updating_coverage,
@@ -149,6 +150,18 @@
     }
   }
 
+  const filtered = $derived(!!mode || status !== 0);
+  function clearFilters() {
+    mode = '';
+    status = 0;
+  }
+
+  function openRow(event: MouseEvent, id: number) {
+    // 行内的链接和按钮自己处理点击
+    if ((event.target as HTMLElement).closest('a, button')) return;
+    void goto(taskHref(id));
+  }
+
   function refresh() {
     void loadList({ mode, status });
     if (taskID) void loadDetail(taskID);
@@ -157,161 +170,279 @@
 
 <svelte:head><title>{m.task_center()} · BanBot</title></svelte:head>
 
-<div class="mx-auto w-full max-w-screen-xl p-3 sm:p-6">
-  <header class="mb-4 flex items-center justify-between gap-2">
-    <h1 class="text-xl font-semibold">{m.task_center()}</h1>
-    <button class="btn btn-ghost btn-sm" onclick={refresh}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
-  </header>
+{#snippet statusBadge(task: Task)}
+  <span class="badge badge-sm badge-soft {statusColors[task.status] || ''}">{(statusLabels[task.status] ?? m.task_unknown)()}</span>
+{/snippet}
 
-  <div class="grid min-w-0 gap-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-    <section class="min-w-0" class:hidden={!!taskID} class:md:block={!!taskID} aria-label={m.task_center()}>
-      <div class="mb-2 grid grid-cols-2 gap-2">
-        <select class="select select-sm w-full" aria-label={m.task_type()} bind:value={mode}>
-          <option value="">{m.task_all_types()}</option>
-          {#each Object.entries(modeLabels) as [type, title] (type)}
-            <option value={type}>{title()}</option>
-          {/each}
-        </select>
-        <select class="select select-sm w-full" aria-label={m.status()} bind:value={status}>
-          <option value={0}>{m.any_status()}</option>
-          {#each statusLabels.slice(1) as statusLabel, index (index)}
-            <option value={index + 1}>{statusLabel()}</option>
-          {/each}
-        </select>
-      </div>
-      {#if listBusy && !tasks.length}
-        <p class="p-3 text-sm" role="status">{m.loading()}</p>
-      {:else if listError}
-        <p class="alert alert-error" role="alert">{listError}</p>
-      {:else if !tasks.length}
-        <p class="p-3 text-sm opacity-70">{m.task_empty()}</p>
-      {:else}
-        <ul class="divide-y divide-base-300 border-y border-base-300">
-          {#each tasks as task (task.id)}
-            <li>
-              <a href={taskHref(task.id)} class="block px-2 py-3 hover:bg-base-200"
-                class:bg-base-200={taskID === String(task.id)} aria-current={taskID === String(task.id) ? 'page' : undefined}>
-                <div class="flex flex-wrap items-center justify-between gap-1">
-                  <span class="font-medium">{label(task)} <span class="font-mono text-xs opacity-70">#{task.id}</span></span>
-                  <span class="badge badge-sm {statusColors[task.status] || ''}">{(statusLabels[task.status] ?? m.task_unknown)()}</span>
-                </div>
-                <p class="mt-1 text-xs opacity-70 [overflow-wrap:anywhere]">{task.strats || task.pairs || stamp(task.createAt)}</p>
-              </a>
-            </li>
-          {/each}
-        </ul>
-        {#if next}
-          <button class="btn btn-ghost btn-sm mt-2" disabled={listBusy} onclick={() => loadList({ mode, status }, next)}>{m.load_more()}</button>
-        {/if}
+{#snippet progressBar(task: Task)}
+  {#if task.status === 2 || task.progress > 0}
+    <span class="flex items-center justify-end gap-2">
+      <progress class="progress progress-primary h-1 w-16 max-sm:hidden" value={task.progress} max={1} aria-label={m.task_progress()}></progress>
+      <span class="num w-9 text-xs">{percent(task.progress)}</span>
+    </span>
+  {:else}
+    <span class="bb-subtle">-</span>
+  {/if}
+{/snippet}
+
+<div class="bb-page">
+  <PageHeader title={m.task_center()} description={m.dev_task_desc()}>
+    {#snippet actions()}
+      <button type="button" class="btn btn-sm" onclick={refresh}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
+    {/snippet}
+    <div class="bb-toolbar">
+      <select class="select select-sm w-auto" aria-label={m.task_type()} bind:value={mode}>
+        <option value="">{m.task_all_types()}</option>
+        {#each Object.entries(modeLabels) as [type, title] (type)}
+          <option value={type}>{title()}</option>
+        {/each}
+      </select>
+      <select class="select select-sm w-auto" aria-label={m.status()} bind:value={status}>
+        <option value={0}>{m.any_status()}</option>
+        {#each statusLabels.slice(1) as statusLabel, index (index)}
+          <option value={index + 1}>{statusLabel()}</option>
+        {/each}
+      </select>
+      {#if filtered}
+        <button type="button" class="btn btn-ghost btn-sm" onclick={clearFilters}>
+          <Icon name="x" class="size-4" />{m.dev_task_clear_filters()}
+        </button>
       {/if}
+    </div>
+  </PageHeader>
+
+  <div class="grid min-w-0 items-start gap-4" class:lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]={!!taskID}>
+    <section class="min-w-0" class:max-lg:hidden={!!taskID} aria-label={m.task_center()}>
+      <Panel flush>
+        {#if listBusy && !tasks.length}
+          <ul class="divide-y divide-base-300" role="status" aria-label={m.loading()}>
+            {#each Array(6) as _}
+              <li class="flex items-center gap-4 px-3 py-2.5">
+                <span class="skeleton h-4 w-28"></span>
+                <span class="skeleton h-4 w-40 max-sm:hidden"></span>
+                <span class="skeleton ml-auto h-4 w-14"></span>
+              </li>
+            {/each}
+          </ul>
+        {:else if listError}
+          <EmptyState tone="error" icon="alert" title={listError} description={m.dev_task_load_failed_desc()}>
+            <button type="button" class="btn btn-sm" onclick={refresh}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
+          </EmptyState>
+        {:else if !tasks.length}
+          {#if filtered}
+            <EmptyState icon="filter" title={m.task_empty()}>
+              <button type="button" class="btn btn-sm" onclick={clearFilters}>{m.dev_task_clear_filters()}</button>
+            </EmptyState>
+          {:else}
+            <EmptyState icon="number-list" title={m.dev_task_empty_title()} description={m.dev_task_empty_desc()}>
+              <a class="btn btn-sm" href={localizeHref('/data')}>{m.nav_market_data()}</a>
+              <a class="btn btn-sm" href={localizeHref('/optimize')}>{m.optimize()}</a>
+              <a class="btn btn-sm btn-primary" href={localizeHref('/backtest/new')}>{m.onboarding_new_backtest()}</a>
+            </EmptyState>
+          {/if}
+        {:else}
+          <table class="table table-sm table-pin-rows">
+            <thead>
+              <tr>
+                <th>{m.dev_task_col_task()}</th>
+                {#if !taskID}<th class="max-sm:hidden">{m.dev_task_col_target()}</th>{/if}
+                <th>{m.status()}</th>
+                <th class="num">{m.task_progress()}</th>
+                {#if !taskID}
+                  <th class="max-md:hidden">{m.wp15_download_submitted()}</th>
+                  <th class="num max-sm:hidden">{m.actions()}</th>
+                {/if}
+              </tr>
+            </thead>
+            <tbody>
+              {#each tasks as task (task.id)}
+                {@const current = taskID === String(task.id)}
+                <tr class="cursor-pointer" class:is-current={current} onclick={event => openRow(event, task.id)}>
+                  <td class="whitespace-nowrap">
+                    <a href={taskHref(task.id)} class="font-medium hover:text-primary" aria-current={current ? 'page' : undefined}>
+                      {label(task)} <span class="num text-xs font-normal bb-subtle">#{task.id}</span>
+                    </a>
+                    {#if task.strats || task.pairs}
+                      <p class="max-w-36 truncate text-xs bb-subtle sm:max-w-56" class:sm:hidden={!taskID} title={task.strats || task.pairs}>{task.strats || task.pairs}</p>
+                    {/if}
+                  </td>
+                  {#if !taskID}
+                    <td class="max-w-80 max-sm:hidden">
+                      {#if task.strats || task.pairs}
+                        <span class="block truncate" title={task.strats || task.pairs}>{task.strats || task.pairs}</span>
+                      {:else}
+                        <span class="bb-subtle">-</span>
+                      {/if}
+                    </td>
+                  {/if}
+                  <td>{@render statusBadge(task)}</td>
+                  <td class="num">{@render progressBar(task)}</td>
+                  {#if !taskID}
+                    <td class="whitespace-nowrap bb-muted max-md:hidden">{stamp(task.createAt)}</td>
+                    <td class="num max-sm:hidden">
+                      <span class="inline-flex items-center justify-end gap-1">
+                        {#if task.mode === 'optimize'}
+                          <a class="btn btn-ghost btn-xs" href={localizeHref(`/optimize?id=${task.id}`)} aria-label={m.task_trials()}>{m.opt_trials()}</a>
+                        {:else if task.mode === 'backtest' && task.status === 3}
+                          <a class="btn btn-ghost btn-xs" href={localizeHref(`/backtest/item?id=${task.id}`)} aria-label={m.task_report()}>{m.dev_task_report()}</a>
+                        {/if}
+                        {#if task.canCancel}
+                          <button type="button" class="btn btn-ghost btn-xs text-error" disabled={cancelling} onclick={() => cancelTask(task)}>{m.cancel()}</button>
+                        {/if}
+                        <a class="btn btn-ghost btn-xs" href={taskHref(task.id)}>{m.details()}</a>
+                      </span>
+                    </td>
+                  {/if}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          {#if next}
+            <div class="border-t border-base-300 p-2 text-center">
+              <button type="button" class="btn btn-ghost btn-sm" disabled={listBusy} onclick={() => loadList({ mode, status }, next)}>
+                {#if listBusy}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}{m.load_more()}
+              </button>
+            </div>
+          {/if}
+        {/if}
+      </Panel>
     </section>
 
-    <section class="min-w-0" aria-label={m.task_details()}>
-      {#if taskID}
-        <a href={localizeHref('/tasks')} class="btn btn-ghost btn-sm mb-2 md:hidden">{m.back()}</a>
+    {#if taskID}
+      <section class="bb-panel min-w-0" aria-label={m.task_details()}>
         {#if detailError}
-          <p class="alert alert-error" role="alert">{detailError}</p>
+          <EmptyState tone="error" icon="alert" title={detailError}>
+            <a class="btn btn-sm" href={localizeHref('/tasks')}>{m.back()}</a>
+            <button type="button" class="btn btn-sm" onclick={() => loadDetail(taskID)}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
+          </EmptyState>
         {:else if detailBusy && !selected}
-          <p class="text-sm" role="status">{m.loading()}</p>
+          <div class="flex flex-col gap-3 p-4" role="status" aria-label={m.loading()}>
+            <span class="skeleton h-5 w-48"></span>
+            <span class="skeleton h-4 w-full"></span>
+            <span class="skeleton h-4 w-2/3"></span>
+            <span class="skeleton h-32 w-full"></span>
+          </div>
         {:else if selected}
           {@const task = selected}
-          <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-base-300 pb-2">
-            <h2 class="font-semibold">{label(task)} <span class="font-mono">#{task.id}</span></h2>
-            <span class="badge badge-sm {statusColors[task.status] || ''}">{(statusLabels[task.status] ?? m.task_unknown)()}</span>
-          </div>
-          <div class="my-3 flex flex-wrap gap-2">
-            <button class="btn btn-outline btn-sm" onclick={() => copyLink(task.id)}>
-              <Icon name="doc-copy" class="size-4" />{m.task_copy_link()}
-            </button>
-            {#if task.canCancel}
-              <button class="btn btn-outline btn-error btn-sm" disabled={cancelling} onclick={() => cancelTask(task)}>
-                <Icon name="x" class="size-4" />{m.cancel()}
-              </button>
-            {/if}
-            {#if task.status === interrupted}
-              {#if task.mode === 'backtest'}
-                <button class="btn btn-outline btn-sm" disabled={rerunning} onclick={() => rerunBacktest(task)}>
-                  <Icon name="refresh" class="size-4" />{rerunning ? m.loading() : m.task_rerun_backtest()}
-                </button>
-              {:else if task.mode === 'optimize'}
-                <a class="btn btn-outline btn-sm" href={localizeHref('/optimize')}>{m.task_restart_optimize()}</a>
-              {:else if task.maintenance}
-                <a class="btn btn-outline btn-sm" href={localizeHref('/data')}>{m.task_open_data_tools()}</a>
-              {/if}
-            {/if}
-          </div>
-          {#if notice}<p role="status" class="my-2 text-sm [overflow-wrap:anywhere]">{notice}</p>{/if}
-          {#if task.status === 2 || task.progress > 0}
-            <div class="my-3 flex items-center gap-3">
-              <progress class="progress progress-primary grow" value={task.progress} max={1} aria-label={m.task_progress()}></progress>
-              <span class="text-xs tabular-nums">{percent(task.progress)}</span>
-            </div>
-          {/if}
-
-          <h3 class="mt-4 mb-1 text-sm font-semibold">{m.task_inputs()}</h3>
-          <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm [overflow-wrap:anywhere] [&_dt]:opacity-70">
-            <dt>{m.wp15_download_submitted()}</dt><dd>{stamp(task.createAt)}</dd>
-            {#if task.strats}<dt>{m.strategy()}</dt><dd>{task.strats}</dd>{/if}
-            {#if task.pairs}<dt>{m.symbols()}</dt><dd>{task.pairs}</dd>{/if}
-            {#if task.periods}<dt>{m.timeframe()}</dt><dd>{task.periods}</dd>{/if}
-            {#if task.startAt && task.stopAt}<dt>{m.time_range()}</dt><dd>{stamp(task.startAt)} – {stamp(task.stopAt)}</dd>{/if}
-            {#if task.build}<dt>{m.task_platform()}</dt><dd>{task.build.os}/{task.build.arch}</dd>{/if}
-            {#if task.maintenance}
-              {@const data = task.maintenance}
-              {#if data.exchange || data.market}
-                <dt>{m.task_market()}</dt><dd>{[data.exchange, data.market].filter(Boolean).join(' / ')}</dd>
-              {/if}
-              {#if data.archive}<dt>{m.task_archive()}</dt><dd>{data.archive}</dd>{/if}
-              <dt>{m.task_stage()}</dt><dd>{(stageLabels[data.stage] ?? m.task_unknown)()}</dd>
-              <dt>{m.task_records()}</dt><dd>{data.records ?? '—'}</dd>
-              {#if data.updated_at}<dt>{m.task_updated()}</dt><dd>{stamp(data.updated_at)}</dd>{/if}
-            {/if}
-          </dl>
-          {#if task.status === 4}
-            <p class="alert alert-error my-3 text-sm [overflow-wrap:anywhere]" role="alert">
-              {task.error || maintenanceErrors[task.maintenance?.failure_code ?? '']?.()
-                || task.maintenance?.failure || m.task_failure_unavailable()}
-            </p>
-          {:else if task.status === interrupted}
-            <p class="alert alert-warning my-3 text-sm" role="status">{m.task_interrupted_detail()}</p>
-          {/if}
-
-          <h3 class="mt-5 mb-1 text-sm font-semibold">{m.task_artifacts()}</h3>
-          {#if task.mode === 'optimize'}
-            <a class="link link-primary text-sm" href={localizeHref(`/optimize?id=${task.id}`)}>{m.task_trials()}</a>
-          {:else if task.mode === 'backtest' && task.status === 3}
-            <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-              <a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}>{m.task_report()}</a>
-              <a class="link link-primary" href={localizeHref(paperDeployHref(task.id))}>{m.research_paper_preview()}</a>
-            </div>
-          {:else if task.build?.artifact}
-            <a class="link link-primary text-sm break-all" href={`${$site.apiHost.replace(/\/$/, '')}/api/dev/task_artifact?id=${task.id}`} download>
-              {m.download()} {task.build.name}
+          <div class="bb-panel-head">
+            <a href={localizeHref('/tasks')} class="btn btn-ghost btn-sm btn-square lg:hidden" aria-label={m.back()} title={m.back()}>
+              <Icon name="arrow-left" class="size-4" />
             </a>
-          {:else if task.maintenance && (task.status === 3 || (task.maintenance.records ?? 0) > 0)}
-            <a class="link link-primary text-sm" href={localizeHref('/data')}>{m.task_data_output()}</a>
-          {:else}
-            <p class="text-sm opacity-70">{m.task_no_artifacts()}</p>
-          {/if}
+            <h2 class="bb-panel-title flex flex-wrap items-center gap-2">
+              <span>{label(task)} <span class="num font-normal bb-subtle">#{task.id}</span></span>
+              {@render statusBadge(task)}
+            </h2>
+            <div class="bb-toolbar">
+              {#if task.status === interrupted}
+                {#if task.mode === 'backtest'}
+                  <button type="button" class="btn btn-sm" disabled={rerunning} onclick={() => rerunBacktest(task)}>
+                    <Icon name="refresh" class="size-4" />{rerunning ? m.loading() : m.task_rerun_backtest()}
+                  </button>
+                {:else if task.mode === 'optimize'}
+                  <a class="btn btn-sm" href={localizeHref('/optimize')}>{m.task_restart_optimize()}</a>
+                {:else if task.maintenance}
+                  <a class="btn btn-sm" href={localizeHref('/data')}>{m.task_open_data_tools()}</a>
+                {/if}
+              {/if}
+              {#if task.canCancel}
+                <button type="button" class="btn btn-outline btn-error btn-sm" disabled={cancelling} onclick={() => cancelTask(task)}>
+                  <Icon name="x" class="size-4" />{m.cancel()}
+                </button>
+              {/if}
+              <button type="button" class="btn btn-ghost btn-sm" onclick={() => copyLink(task.id)}>
+                <Icon name="doc-copy" class="size-4" />{m.task_copy_link()}
+              </button>
+              <a href={localizeHref('/tasks')} class="btn btn-ghost btn-sm btn-square max-lg:hidden" aria-label={m.dev_task_close_detail()} title={m.dev_task_close_detail()}>
+                <Icon name="x" class="size-4" />
+              </a>
+            </div>
+          </div>
 
-          <h3 class="mt-5 mb-1 text-sm font-semibold">{task.logPartial ? m.task_log_tail() : m.logs()}</h3>
-          {#if task.log}
-            <pre class="max-h-80 overflow-auto bg-base-200 p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{formatLogTimes(task.log, $displayTimezone)}</pre>
-          {:else if task.maintenance?.events?.length}
-            <ol class="list-decimal space-y-1 pl-6 text-sm">
-              {#each task.maintenance.events as event}
-                <li>{(stageLabels[event] ?? m.task_unknown)()}</li>
-              {/each}
-            </ol>
-          {:else if task.maintenance}
-            <p class="text-sm opacity-70">{m.task_maintenance_logs()}</p>
-          {:else}
-            <p class="text-sm opacity-70">{m.task_no_logs()}</p>
-          {/if}
+          <div class="flex flex-col gap-3 p-4">
+            {#if notice}<p role="status" class="text-[0.8125rem] bb-muted [overflow-wrap:anywhere]">{notice}</p>{/if}
+            {#if task.status === 2 || task.progress > 0}
+              <div class="flex items-center gap-3">
+                <progress class="progress progress-primary h-1 grow" value={task.progress} max={1} aria-label={m.task_progress()}></progress>
+                <span class="num text-xs">{percent(task.progress)}</span>
+              </div>
+            {/if}
+            {#if task.status === 4}
+              <p class="alert alert-error alert-soft text-sm [overflow-wrap:anywhere]" role="alert">
+                {task.error || maintenanceErrors[task.maintenance?.failure_code ?? '']?.()
+                  || task.maintenance?.failure || m.task_failure_unavailable()}
+              </p>
+            {:else if task.status === interrupted}
+              <p class="alert alert-warning alert-soft text-sm" role="status">{m.task_interrupted_detail()}</p>
+            {/if}
+
+            <div>
+              <h3 class="mb-1.5 text-sm font-semibold">{m.task_inputs()}</h3>
+              <dl class="bb-dl">
+                <dt>{m.wp15_download_submitted()}</dt><dd>{stamp(task.createAt)}</dd>
+                {#if task.strats}<dt>{m.strategy()}</dt><dd>{task.strats}</dd>{/if}
+                {#if task.pairs}<dt>{m.symbols()}</dt><dd>{task.pairs}</dd>{/if}
+                {#if task.periods}<dt>{m.timeframe()}</dt><dd>{task.periods}</dd>{/if}
+                {#if task.startAt && task.stopAt}<dt>{m.time_range()}</dt><dd>{stamp(task.startAt)} ~ {stamp(task.stopAt)}</dd>{/if}
+                {#if task.build}<dt>{m.task_platform()}</dt><dd>{task.build.os}/{task.build.arch}</dd>{/if}
+                {#if task.maintenance}
+                  {@const data = task.maintenance}
+                  {#if data.exchange || data.market}
+                    <dt>{m.task_market()}</dt><dd>{[data.exchange, data.market].filter(Boolean).join(' / ')}</dd>
+                  {/if}
+                  {#if data.archive}<dt>{m.task_archive()}</dt><dd>{data.archive}</dd>{/if}
+                  <dt>{m.task_stage()}</dt><dd>{(stageLabels[data.stage] ?? m.task_unknown)()}</dd>
+                  <dt>{m.task_records()}</dt><dd>{data.records ?? '-'}</dd>
+                  {#if data.updated_at}<dt>{m.task_updated()}</dt><dd>{stamp(data.updated_at)}</dd>{/if}
+                {/if}
+              </dl>
+            </div>
+
+            <div class="border-t border-base-300 pt-3">
+              <h3 class="mb-1.5 text-sm font-semibold">{m.task_artifacts()}</h3>
+              {#if task.mode === 'optimize'}
+                <a class="link link-primary text-[0.8125rem]" href={localizeHref(`/optimize?id=${task.id}`)}>{m.task_trials()}</a>
+              {:else if task.mode === 'backtest' && task.status === 3}
+                <div class="flex flex-wrap gap-x-4 gap-y-2 text-[0.8125rem]">
+                  <a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}>{m.task_report()}</a>
+                  <a class="link link-primary" href={localizeHref(paperDeployHref(task.id))}>{m.research_paper_preview()}</a>
+                </div>
+              {:else if task.build?.artifact}
+                <div class="flex flex-wrap gap-x-4 gap-y-2 text-[0.8125rem]">
+                  <a class="link link-primary break-all" href={`${$site.apiHost.replace(/\/$/, '')}/api/dev/task_artifact?id=${task.id}`} download>
+                    {m.download()} {task.build.name}
+                  </a>
+                  <a class="link link-primary" href={localizeHref('/trade')}>{m.dev_open_deploy()}</a>
+                </div>
+              {:else if task.maintenance && (task.status === 3 || (task.maintenance.records ?? 0) > 0)}
+                <a class="link link-primary text-[0.8125rem]" href={localizeHref('/data')}>{m.task_data_output()}</a>
+              {:else}
+                <p class="text-[0.8125rem] bb-muted">{m.task_no_artifacts()}</p>
+              {/if}
+            </div>
+
+            <div class="border-t border-base-300 pt-3">
+              <h3 class="mb-1.5 text-sm font-semibold">{task.logPartial ? m.task_log_tail() : m.logs()}</h3>
+              {#if task.log}
+                <pre class="max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]" tabindex="0">{formatLogTimes(task.log, $displayTimezone)}</pre>
+              {:else if task.maintenance?.events?.length}
+                <ol class="list-decimal space-y-1 pl-6 text-[0.8125rem]">
+                  {#each task.maintenance.events as event}
+                    <li>{(stageLabels[event] ?? m.task_unknown)()}</li>
+                  {/each}
+                </ol>
+              {:else if task.maintenance}
+                <p class="text-[0.8125rem] bb-muted">{m.task_maintenance_logs()}</p>
+              {:else}
+                <p class="text-[0.8125rem] bb-muted">{m.task_no_logs()}</p>
+              {/if}
+            </div>
+          </div>
         {/if}
-      {:else}
-        <p class="hidden py-3 text-sm opacity-70 md:block">{m.task_select()}</p>
-      {/if}
-    </section>
+      </section>
+    {/if}
   </div>
 </div>
+
+<style>
+  tr.is-current > :global(*) { background: var(--bb-selected); }
+</style>

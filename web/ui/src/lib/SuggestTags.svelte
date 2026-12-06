@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from '$lib/Icon.svelte';
+  import * as m from '$lib/paraglide/messages.js';
 
   let {
     values = $bindable([]),
@@ -94,17 +96,19 @@
 </script>
 
 <div class="relative w-full">
-  <div class="flex flex-wrap items-center gap-1 px-2 bg-base-100 rounded-lg border border-base-300 focus-within:border-primary {size === 'small' ? 'py-1 min-h-8' : size === 'medium' ? 'py-1.5 min-h-10' : 'py-2 min-h-12 gap-2'}">
+  <div class="flex flex-wrap items-center gap-1 rounded border border-base-300 bg-base-100 px-2 transition-colors duration-150 hover:border-(--bb-subtle) focus-within:border-primary {size === 'small' ? 'min-h-7 py-0.5' : size === 'medium' ? 'min-h-8 py-1' : 'min-h-10 gap-2 py-1.5'}">
     {#each values as tag}
-      <div class="badge badge-outline bg-primary-content/70 gap-1 pr-0 {size === 'small' ? 'text-xs' : size === 'medium' ? 'text-sm' : 'badge-lg'}">
-        {tag}
-        <button class="btn btn-ghost btn-xs px-1.5 py-0" onclick={() => removeTag(tag)}>×</button>
-      </div>
+      <span class="badge badge-soft gap-0.5 pr-0.5 {size === 'large' ? 'badge-md' : 'badge-sm'}">
+        <span class="max-w-48 truncate">{tag}</span>
+        <button type="button" class="btn btn-ghost btn-xs btn-square size-4 min-h-0" aria-label="{m.remove()} {tag}" onclick={() => removeTag(tag)}>
+          <Icon name="x" class="size-3" />
+        </button>
+      </span>
     {/each}
-    
+
     <input
       type="text"
-      class="flex-1 min-w-[120px] bg-transparent border-none focus:outline-none {size === 'small' ? 'text-xs' : size === 'medium' ? 'text-sm' : ''}"
+      class="min-w-[7.5rem] flex-1 border-none bg-transparent focus:outline-none {size === 'large' ? 'text-sm' : 'text-[0.8125rem]'}"
       bind:value={inputValue}
       onkeydown={handleKeydown}
       onfocus={handleFocus}
@@ -115,14 +119,15 @@
   </div>
 
   {#if showSuggestions && (suggestions.length > 0 || (allowAny && inputValue))}
-    <div class="absolute z-50 w-full mt-1 bg-base-100 rounded-lg shadow-lg border border-base-300">
-      <ul class="menu p-0 w-full">
+    <div class="dropdown-content absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-md bg-base-100">
+      <ul class="menu menu-sm w-full p-1">
         {#each suggestions as suggestion, index}
           <li class="w-full">
-            <button
-              class="px-4 py-2 hover:bg-base-200 {index === selectedIndex ? 'bg-base-200' : ''}"
+            <button type="button"
+              class={index === selectedIndex ? 'bg-(--bb-selected)' : ''}
               onmousedown={() => addTag(suggestion)}
               onmouseover={() => selectedIndex = index}
+              onfocus={() => selectedIndex = index}
             >
               {suggestion}
             </button>
@@ -130,10 +135,11 @@
         {/each}
         {#if allowAny && inputValue && !suggestions.includes(inputValue)}
           <li class="w-full">
-            <button
-              class="px-4 py-2 hover:bg-base-200 {selectedIndex === suggestions.length ? 'bg-base-200' : ''}"
+            <button type="button"
+              class={selectedIndex === suggestions.length ? 'bg-(--bb-selected)' : ''}
               onmousedown={() => addTag(inputValue)}
               onmouseover={() => selectedIndex = suggestions.length}
+              onfocus={() => selectedIndex = suggestions.length}
             >
               {inputValue}
             </button>
@@ -142,4 +148,4 @@
       </ul>
     </div>
   {/if}
-</div> 
+</div>

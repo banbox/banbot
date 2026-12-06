@@ -1,8 +1,7 @@
 <script lang="ts">
   import * as m from '$lib/paraglide/messages.js'
   import CodeMirror from '$lib/dev/CodeMirror.svelte';
-  import { oneDark } from '@codemirror/theme-one-dark';
-  import type { Extension } from '@codemirror/state';
+  import Icon from '$lib/Icon.svelte';
   import { onMount } from 'svelte';
   import {getLocale} from "$lib/paraglide/runtime";
 
@@ -189,7 +188,6 @@ api_server:  # ${m.cfg_api_server()}
       allow_ips: []
       acc_roles: {user1: admin}
 `
-  let theme: Extension | null = $state(oneDark);
   let editor: CodeMirror | null = $state(null);
 
   onMount(() => {
@@ -203,9 +201,16 @@ api_server:  # ${m.cfg_api_server()}
   });
 </script>
 
-<div class="flex justify-between items-center mb-4">
-  <h3 class="text-lg font-semibold">{m.full_config()}</h3>
-  <label for="config-drawer" class="btn btn-sm btn-circle">✕</label>
+<div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+  <h3 class="mr-auto text-sm font-semibold">{m.full_config()}</h3>
+  <a href="https://docs.banbot.site/{getLocale()}/guide/configuration.html" target="_blank" rel="noreferrer"
+    class="link link-primary inline-flex items-center gap-1 text-[0.8125rem]">
+    {m.doc_config()}<Icon name="external" class="size-3.5" />
+  </a>
+  <label for="config-drawer" class="btn btn-ghost btn-sm btn-square" aria-label={m.close()} title={m.close()}>
+    <Icon name="x" class="size-4" />
+  </label>
 </div>
-<a href="https://docs.banbot.site/{getLocale()}/guide/configuration.html" target="_blank" class="link">{m.doc_config()}</a>
-<CodeMirror bind:this={editor} {theme} editable={false}/>
+<div class="h-[calc(100dvh-5.5rem)] overflow-hidden rounded border border-base-300">
+  <CodeMirror bind:this={editor} editable={false}/>
+</div>

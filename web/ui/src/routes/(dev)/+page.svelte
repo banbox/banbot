@@ -9,6 +9,8 @@
   import { getApi } from '../../lib/netio';
   import * as m from '../../lib/paraglide/messages.js';
   import { getLocale, localizeHref } from '$lib/paraglide/runtime';
+  import { PageHeader, Panel, EmptyState } from '$lib/ui';
+  import { paperDeployHref } from '$lib/backtest/research';
 
   const checks = {
     data_dir: m.onboarding_data_dir,
@@ -24,8 +26,11 @@
     blocked: m.onboarding_blocked
   };
   const stateClasses: Record<CheckState, string> = {
-    ready: 'badge-success', missing: 'badge-warning', error: 'badge-error', blocked: 'badge-neutral'
+    ready: 'badge-success', missing: 'badge-warning', error: 'badge-error', blocked: 'badge-ghost'
   };
+  // 环境检查留在就绪面板；策略与回测的状态并入下方链路
+  const envChecks = checkNames.filter(name => name !== 'strategy' && name !== 'backtest');
+  const docsHref = $derived(`https://docs.banbot.site/${getLocale()}/guide/quick_local`);
 
   let probing = $state(true);
   let loading = $state(true);
@@ -33,6 +38,9 @@
   let status = $state<ReturnType<typeof readOnboardingStatus>>();
   let continuation = $state<Awaited<ReturnType<typeof continuationTask>>>();
   let revision = 0;
+  const readyCount = $derived(status ? checkNames.filter(name => status?.[name] === 'ready').length : 0);
+  // 设置模式下研究功能不可用，链路只保留说明
+  const research = $derived(!status?.setupOnly);
 
   async function refresh() {
     const current = ++revision;
@@ -68,80 +76,218 @@
   });
 </script>
 
-<div class="mx-auto w-full max-w-3xl min-w-0 space-y-5 px-4 py-6 sm:px-6 sm:py-10">
-  {#if probing}
-    <p role="status">{m.loading()}</p>
-  {:else}
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-2xl font-semibold">{m.onboarding_title()}</h1>
-      <button type="button" class="btn btn-outline btn-sm" disabled={loading} onclick={refresh}>
-        <Icon name="refresh" />{m.refresh()}
-      </button>
-    </div>
+<svelte:head><title>{m.nav_overview()} · Banbot</title></svelte:head>
 
-    {#if loading}
-      <p role="status">{m.loading()}</p>
+{#snippet stateBadge(state: CheckState)}
+  <span class={'badge badge-sm badge-soft ' + stateClasses[state]}>{stateLabels[state]()}</span>
+{/snippet}
+
+{#snippet skeletonRows(count: number)}
+  <ul class="divide-y divide-base-300" role="status" aria-label={m.loading()}>
+    {#each Array(count) as _}
+      <li class="flex items-center gap-3 px-4 py-2.5">
+        <span class="skeleton h-4 w-28"></span>
+        <span class="skeleton h-4 w-12"></span>
+        <span class="skeleton ml-auto h-4 w-24"></span>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
+<div class="bb-page bb-page-narrow">
+  <PageHeader title={m.nav_overview()} description={m.dev_home_desc()}>
+    {#snippet meta()}
+      {#if status}
+        <span class="badge badge-soft {readyCount === checkNames.length ? 'badge-success' : 'badge-warning'}">
+          {m.dev_home_ready_count({ ready: readyCount, total: checkNames.length })}
+        </span>
+      {/if}
+    {/snippet}
+    {#snippet actions()}
+      <button type="button" class="btn btn-sm" disabled={probing || loading} onclick={refresh}>
+        <Icon name="refresh" class="size-4" />{m.refresh()}
+      </button>
+    {/snippet}
+  </PageHeader>
+
+  {#if status?.setupOnly}
+    <p class="alert alert-info alert-soft text-sm" role="status">
+      <Icon name="info" class="size-4" />{m.onboarding_setup_only()}
+    </p>
+  {/if}
+
+  {#if continuation}
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-base-300 px-4 py-2.5">
+      <p class="text-sm font-medium">{m.onboarding_resume()}</p>
+      <a class="btn btn-primary btn-sm" href={localizeHref(onboardingTaskHref(continuation))}>
+        {continuation.kind === 'download' ? m.wp15_download_task() : m.backtest()} #{continuation.id}
+        <Icon name="arrow-right" class="size-4" />
+      </a>
+    </div>
+  {/if}
+
+  <Panel title={m.dev_home_readiness()} flush>
+    {#if probing || loading}
+      {@render skeletonRows(envChecks.length)}
     {:else if failure}
-      <p class="text-sm text-error" role="alert">
-        {failure === 'access' ? m.onboarding_access() : m.onboarding_unavailable()}
-      </p>
-      <div class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-        <a class="link link-primary" href="https://docs.banbot.site/{getLocale()}/guide/quick_local">
-          {m.onboarding_install()}
+      <EmptyState tone="error" icon="alert"
+        title={failure === 'access' ? m.onboarding_access() : m.onboarding_unavailable()}>
+        <a class="btn btn-sm" href={docsHref} target="_blank" rel="noreferrer">
+          {m.onboarding_install()}<Icon name="external" class="size-3.5" />
         </a>
         {#if failure === 'request'}
-          <a class="link link-primary" href={localizeHref('/setting')}>{m.onboarding_setup()}</a>
+          <a class="btn btn-sm" href={localizeHref('/setting')}>{m.onboarding_setup()}</a>
         {/if}
-      </div>
+      </EmptyState>
     {:else if status}
-      {#if status.setupOnly}
-        <p class="alert alert-info text-sm" role="status">{m.onboarding_setup_only()}</p>
-      {/if}
-      {#if continuation}
-        <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-base-300 p-3">
-          <p class="text-sm font-medium">{m.onboarding_resume()}</p>
-          <a class="btn btn-primary btn-sm" href={localizeHref(onboardingTaskHref(continuation))}>
-            {continuation.kind === 'download' ? m.wp15_download_task() : m.backtest()} #{continuation.id}
-          </a>
-        </div>
-      {/if}
-
-      <ol class="divide-y divide-base-300 border-y border-base-300">
-        {#each checkNames as name (name)}
-          <li class="grid min-w-0 gap-2 py-3 sm:grid-cols-[1fr_auto] sm:items-center">
-            <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <h2 class="font-medium">{checks[name]()}</h2>
-              <span class={'badge badge-sm badge-soft ' + stateClasses[status[name]]}>
-                {stateLabels[status[name]]()}
-              </span>
-            </div>
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+      <ul class="divide-y divide-base-300">
+        {#each envChecks as name (name)}
+          <li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+            <h3 class="text-sm font-medium">{checks[name]()}</h3>
+            {@render stateBadge(status[name])}
+            <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
               {#if name === 'data_dir'}
-                <a class="link link-primary" href="https://docs.banbot.site/{getLocale()}/guide/quick_local">
-                  {m.onboarding_install()}
+                <a class="link link-primary inline-flex items-center gap-1" href={docsHref} target="_blank" rel="noreferrer">
+                  {m.onboarding_install()}<Icon name="external" class="size-3.5" />
                 </a>
               {:else if name === 'database'}
                 <a class="link link-primary" href={localizeHref('/setting')}>{m.onboarding_setup()}</a>
-              {:else if name === 'strategy'}
-                <a class="link link-primary" href="https://github.com/banbox/banstrats">
-                  {m.browse_example_strategy()}
-                </a>
-                {#if !status.setupOnly}
-                  <a class="link link-primary" href={localizeHref('/strategy')}>{m.strategy()}</a>
-                  <a class="link link-primary" href={localizeHref('/setting?tab=build')}>{m.build()}</a>
-                {/if}
               {:else if !status.setupOnly && name === 'market_data'}
                 <a class="link link-primary" href={localizeHref('/data')}>{m.onboarding_data_gaps()}</a>
-              {:else if !status.setupOnly && name === 'backtest'}
-                {#if status.backtest !== 'ready' && status.strategy === 'ready'}
-                  <a class="link link-primary" href={localizeHref('/setting#setup-group-starter')}>{m.setup_first_strategy()}</a>
-                {/if}
-                <a class="link link-primary" href={localizeHref('/backtest/new')}>{m.onboarding_new_backtest()}</a>
               {/if}
             </div>
           </li>
         {/each}
-      </ol>
+      </ul>
     {/if}
+  </Panel>
+
+  {#if !probing}
+    <Panel title={m.dev_home_pipeline()} flush>
+      <ol class="bb-chain divide-y divide-base-300">
+        <li>
+          <span class="bb-chain-no" aria-hidden="true">1</span>
+          <div class="bb-chain-main">
+            <h3>{m.strategy()}</h3>
+            {#if status}{@render stateBadge(status.strategy)}{/if}
+            <p>{m.dev_home_strategy_desc()}</p>
+          </div>
+          <div class="bb-chain-links">
+            <a class="link link-primary inline-flex items-center gap-1" href="https://github.com/banbox/banstrats" target="_blank" rel="noreferrer">
+              {m.browse_example_strategy()}<Icon name="external" class="size-3.5" />
+            </a>
+            {#if research}
+              <a class="link link-primary" href={localizeHref('/setting?tab=build')}>{m.build()}</a>
+              <a class="btn btn-sm" href={localizeHref('/strategy')}>{m.dev_open_editor()}</a>
+            {/if}
+          </div>
+        </li>
+        <li>
+          <span class="bb-chain-no" aria-hidden="true">2</span>
+          <div class="bb-chain-main">
+            <h3>{m.backtest()}</h3>
+            {#if status}{@render stateBadge(status.backtest)}{/if}
+            <p>
+              {m.dev_home_backtest_desc()}
+              {#if research && status?.latestBacktest}
+                <a class="link link-primary ml-1" href={localizeHref(onboardingTaskHref(status.latestBacktest))}>
+                  {m.dev_home_latest_backtest({ id: status.latestBacktest.id })}
+                </a>
+              {/if}
+            </p>
+          </div>
+          <div class="bb-chain-links">
+            {#if research}
+              {#if status && status.backtest !== 'ready' && status.strategy === 'ready'}
+                <a class="link link-primary" href={localizeHref('/setting#setup-group-starter')}>{m.setup_first_strategy()}</a>
+              {/if}
+              <a class="link link-primary" href={localizeHref('/backtest')}>{m.backtest_history()}</a>
+              <a class="btn btn-sm" href={localizeHref('/backtest/new')}>{m.onboarding_new_backtest()}</a>
+            {/if}
+          </div>
+        </li>
+        <li>
+          <span class="bb-chain-no" aria-hidden="true">3</span>
+          <div class="bb-chain-main">
+            <h3>{m.optimize()}</h3>
+            <p>{m.dev_home_optimize_desc()}</p>
+          </div>
+          <div class="bb-chain-links">
+            {#if research}
+              <a class="btn btn-sm" href={localizeHref('/optimize')}>{m.opt_workbench()}</a>
+            {/if}
+          </div>
+        </li>
+        <li>
+          <span class="bb-chain-no" aria-hidden="true">4</span>
+          <div class="bb-chain-main">
+            <h3>{m.deploy_title()}</h3>
+            <p>{m.dev_home_deploy_desc()}</p>
+          </div>
+          <div class="bb-chain-links">
+            {#if research}
+              {#if status?.latestBacktest && status.backtest === 'ready'}
+                <a class="link link-primary" href={localizeHref(paperDeployHref(status.latestBacktest.id))}>
+                  {m.research_paper_preview()} #{status.latestBacktest.id}
+                </a>
+              {/if}
+              <a class="link link-primary" href={localizeHref('/tasks')}>{m.task_center()}</a>
+              <a class="btn btn-sm" href={localizeHref('/trade')}>{m.dev_open_deploy()}</a>
+            {/if}
+          </div>
+        </li>
+        <li>
+          <span class="bb-chain-no" aria-hidden="true">5</span>
+          <div class="bb-chain-main">
+            <h3>{m.nav_live_dashboard()}</h3>
+            <p>{m.dev_home_dash_desc()}</p>
+          </div>
+          <div class="bb-chain-links">
+            <a class="btn btn-sm" href={localizeHref('/dash')}>{m.dev_open_dashboard()}</a>
+          </div>
+        </li>
+      </ol>
+    </Panel>
   {/if}
 </div>
+
+<style>
+  .bb-chain > li {
+    display: grid;
+    grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    padding: 0.625rem 1rem;
+  }
+  .bb-chain-no {
+    color: var(--bb-subtle);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .bb-chain-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.125rem 0.625rem;
+    min-width: 0;
+  }
+  .bb-chain-main h3 { font-size: 0.875rem; font-weight: 600; }
+  .bb-chain-main p {
+    flex-basis: 100%;
+    font-size: 0.8125rem;
+    color: var(--bb-muted);
+  }
+  .bb-chain-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem 1rem;
+    font-size: 0.8125rem;
+  }
+  @media (max-width: 639px) {
+    .bb-chain > li { grid-template-columns: 1.5rem minmax(0, 1fr); align-items: start; }
+    .bb-chain-no { padding-top: 0.0625rem; }
+    .bb-chain-links { grid-column: 2; justify-content: flex-start; }
+  }
+</style>

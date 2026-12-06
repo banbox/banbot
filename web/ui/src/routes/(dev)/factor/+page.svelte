@@ -9,6 +9,7 @@
   import * as m from '$lib/paraglide/messages.js';
   import { localizeHref } from '$lib/paraglide/runtime';
   import { onMount } from 'svelte';
+  import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
   let config = $state('');
   let inspected = $state<{ config: string; draft: Draft }>();
@@ -116,125 +117,149 @@
   <title>{m.u5_factor_title()} - Banbot</title>
 </svelte:head>
 
-<div class="mx-auto w-full max-w-6xl min-w-0 space-y-6 px-4 py-6 sm:px-6">
-  <h1 class="text-2xl font-semibold">{m.u5_factor_title()}</h1>
+<div class="bb-page min-w-0">
+  <PageHeader title={m.u5_factor_title()} description={m.dr_factor_desc()}>
+    {#snippet actions()}
+      <a class="btn btn-sm" href={localizeHref('/tasks')}>{m.task_center()}</a>
+    {/snippet}
+  </PageHeader>
 
-  {#if runId}
-    {#key runId}
-      <ResearchResults id={runId}/>
-    {/key}
-  {/if}
-
-  <section class="space-y-4" aria-labelledby="factor-config-heading">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="factor-config-heading" class="text-lg font-semibold">{m.u5_factor_config()}</h2>
-      <div class="flex flex-wrap gap-2">
-        <button class="btn btn-sm" disabled={busy || dirty} onclick={() => replaceConfig(sampleConfig)}>
-          {m.u5_factor_sample()}
-        </button>
-        <label class="btn btn-sm focus-within:outline-2" class:btn-disabled={busy || dirty}>
-          <Icon name="arrow-up" class="size-4"/>
-          {m.u5_factor_import()}
-          <input type="file" accept=".yaml,.yml,text/yaml,application/yaml" class="sr-only"
-            disabled={busy || dirty} onchange={importYaml}/>
-        </label>
-        <button class="btn btn-sm" disabled={busy || dirty || !config.trim()} onclick={downloadYaml}>
-          <Icon name="arrow-down" class="size-4"/>
-          {m.u5_factor_download()}
-        </button>
-      </div>
-    </div>
-
-    <p class="text-sm text-base-content/70">{m.u5_factor_archive_hint()}</p>
-    <textarea class="textarea field-sizing-fixed h-64 w-full min-w-0 font-mono text-sm" wrap="off"
-      spellcheck="false" aria-labelledby="factor-config-heading" readonly={busy || dirty}
-      value={config} oninput={(event) => replaceConfig(event.currentTarget.value)}></textarea>
-
-    <div class="flex flex-wrap gap-2">
-      <button class="btn btn-sm" disabled={busy || dirty || !config.trim()} onclick={readPolicies}>
-        {m.u5_factor_read()}
-      </button>
-      <button class="btn btn-sm btn-primary" disabled={busy || dirty || !enabled || !config.trim()} onclick={run}>
-        {m.u5_factor_run()}
-      </button>
-    </div>
-    {#if availabilityError}
-      <p role="alert" class="break-words text-sm text-error">{availabilityError}</p>
-      <button class="btn btn-sm" onclick={checkAvailability}>{m.u5_factor_retry()}</button>
-    {:else if enabled === undefined}
-      <p role="status" class="text-sm">{m.u5_factor_loading()}</p>
-    {:else if !enabled}
-      <p class="break-words text-sm text-base-content/70">{m.u5_factor_disabled()}</p>
-    {/if}
-  </section>
-
-  {#if busy}
-    <p role="status">{m.u5_factor_loading()}</p>
-  {/if}
-  {#if error}
-    <p role="alert" class="whitespace-pre-wrap break-words text-error">{error}</p>
-  {/if}
-
-  {#if draft}
-    <section class="space-y-4 border-t border-base-300 pt-4" aria-labelledby="factor-policy-heading">
-      <h2 id="factor-policy-heading" class="text-lg font-semibold">{m.u5_factor_policy()}</h2>
-      {#if policy}
-        <label class="flex flex-wrap items-center gap-2 text-sm">
-          {m.u5_factor_select_policy()}
-          <select class="select select-sm w-auto max-w-full" value={policy.index} disabled={busy || dirty}
-            onchange={(event) => selectPolicy(Number(event.currentTarget.value))}>
-            {#each draft.policies as entry (entry.index)}
-              <option value={entry.index}>{entry.index + 1}. {entry.name}</option>
-            {/each}
-          </select>
-        </label>
-        <div class="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {#each fieldKeys as key (key)}
-            <label class="grid min-w-0 gap-1 text-sm" class:sm:col-span-2={key === 'expressions'}
-              class:lg:col-span-3={key === 'expressions'}>
-              <code>{key}</code>
-              {#if key === 'expressions'}
-                <textarea class="textarea field-sizing-fixed h-48 w-full min-w-0 font-mono" wrap="off"
-                  spellcheck="false" disabled={busy} bind:value={fields[key]}
-                  oninput={() => validation = undefined}></textarea>
-              {:else}
-                <input class="input input-sm w-full min-w-0 font-mono" disabled={busy} bind:value={fields[key]}/>
-              {/if}
-            </label>
-          {/each}
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button class="btn btn-sm" disabled={busy || !fields.expressions?.trim()} onclick={validate}>
-            {m.u5_factor_validate()}
-          </button>
-          <button class="btn btn-sm" disabled={busy || !dirty} onclick={applyChanges}>
-            {m.u5_factor_apply()}
-          </button>
-          {#if dirty}
-            <button class="btn btn-sm btn-ghost" disabled={busy} onclick={() => selectPolicy(index)}>
-              {m.u5_factor_discard()}
+  <div class="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+    <div class="flex min-w-0 flex-col gap-4">
+      <section class="bb-panel" aria-labelledby="factor-config-heading">
+        <div class="bb-panel-head">
+          <h2 id="factor-config-heading" class="bb-panel-title">{m.u5_factor_config()}</h2>
+          <div class="bb-toolbar">
+            <button class="btn btn-xs btn-ghost" disabled={busy || dirty} onclick={() => replaceConfig(sampleConfig)}>
+              {m.u5_factor_sample()}
             </button>
-          {/if}
-        </div>
-        {#if dirty}
-          <p class="text-sm text-base-content/70">{m.u5_factor_pending()}</p>
-        {/if}
-        {#if validation}
-          <div role="status" class="space-y-2">
-            <h3 class="font-medium">{m.u5_factor_validated()}</h3>
-            <dl class="grid min-w-0 gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-              {#each Object.entries(validation) as [key, value] (key)}
-                <div class="min-w-0 border-t border-base-300 py-2">
-                  <dt class="font-mono font-medium">{key}</dt>
-                  <dd class="break-all font-mono">{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
-                </div>
-              {/each}
-            </dl>
+            <label class="btn btn-xs btn-ghost focus-within:outline-2" class:btn-disabled={busy || dirty}>
+              {m.u5_factor_import()}
+              <input type="file" accept=".yaml,.yml,text/yaml,application/yaml" class="sr-only"
+                disabled={busy || dirty} onchange={importYaml}/>
+            </label>
+            <button class="btn btn-xs btn-ghost" disabled={busy || dirty || !config.trim()} onclick={downloadYaml}>
+              <Icon name="download" class="size-3.5"/>
+              {m.u5_factor_download()}
+            </button>
           </div>
-        {/if}
-      {:else}
-        <p role="status">{m.u5_factor_empty_policy()}</p>
+        </div>
+        <div class="bb-panel-body flex flex-col gap-3">
+          <textarea class="textarea field-sizing-fixed h-72 w-full min-w-0 font-mono text-[0.8125rem]" wrap="off"
+            spellcheck="false" aria-labelledby="factor-config-heading" readonly={busy || dirty}
+            value={config} oninput={(event) => replaceConfig(event.currentTarget.value)}></textarea>
+          <p class="bb-muted text-xs">{m.u5_factor_archive_hint()}</p>
+
+          {#if availabilityError}
+            <div class="flex flex-wrap items-center gap-3">
+              <p role="alert" class="min-w-0 flex-1 break-words text-xs text-error">{availabilityError}</p>
+              <button class="btn btn-sm" onclick={checkAvailability}>{m.u5_factor_retry()}</button>
+            </div>
+          {:else if enabled === undefined}
+            <p role="status" class="bb-muted flex items-center gap-2 text-xs">
+              <span class="loading loading-spinner loading-xs"></span>{m.u5_factor_loading()}
+            </p>
+          {:else if !enabled}
+            <p class="flex items-start gap-2 break-words text-xs">
+              <Icon name="info" class="size-4 shrink-0 text-warning"/><span class="bb-muted min-w-0">{m.u5_factor_disabled()}</span>
+            </p>
+          {/if}
+          {#if error}
+            <p role="alert" class="whitespace-pre-wrap break-words text-xs text-error">{error}</p>
+          {/if}
+
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            {#if busy}
+              <p role="status" class="bb-muted mr-auto flex items-center gap-2 text-xs">
+                <span class="loading loading-spinner loading-xs"></span>{m.u5_factor_loading()}
+              </p>
+            {/if}
+            <button class="btn btn-sm" disabled={busy || dirty || !config.trim()} onclick={readPolicies}>
+              {m.u5_factor_read()}
+            </button>
+            <button class="btn btn-sm btn-primary" disabled={busy || dirty || !enabled || !config.trim()} onclick={run}>
+              <Icon name="play" class="size-4"/>{m.u5_factor_run()}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {#if draft}
+        <section class="bb-panel" aria-labelledby="factor-policy-heading">
+          <div class="bb-panel-head">
+            <h2 id="factor-policy-heading" class="bb-panel-title">{m.u5_factor_policy()}</h2>
+            {#if policy}
+              <select class="select select-sm w-auto max-w-56" aria-label={m.u5_factor_select_policy()} value={policy.index} disabled={busy || dirty}
+                onchange={(event) => selectPolicy(Number(event.currentTarget.value))}>
+                {#each draft.policies as entry (entry.index)}
+                  <option value={entry.index}>{entry.index + 1}. {entry.name}</option>
+                {/each}
+              </select>
+            {/if}
+          </div>
+          {#if policy}
+            <div class="bb-panel-body flex flex-col gap-3">
+              <div class="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2">
+                {#each fieldKeys as key (key)}
+                  <label class="flex min-w-0 flex-col gap-1 text-sm" class:sm:col-span-2={key === 'expressions'}>
+                    <code class="bb-muted text-xs">{key}</code>
+                    {#if key === 'expressions'}
+                      <textarea class="textarea field-sizing-fixed h-48 w-full min-w-0 font-mono text-[0.8125rem]" wrap="off"
+                        spellcheck="false" disabled={busy} bind:value={fields[key]}
+                        oninput={() => validation = undefined}></textarea>
+                    {:else}
+                      <input class="input input-sm w-full min-w-0 font-mono" disabled={busy} bind:value={fields[key]}/>
+                    {/if}
+                  </label>
+                {/each}
+              </div>
+              {#if dirty}
+                <p class="bb-muted text-xs">{m.u5_factor_pending()}</p>
+              {/if}
+              <div class="flex flex-wrap justify-end gap-2">
+                {#if dirty}
+                  <button class="btn btn-sm btn-ghost" disabled={busy} onclick={() => selectPolicy(index)}>
+                    {m.u5_factor_discard()}
+                  </button>
+                {/if}
+                <button class="btn btn-sm" disabled={busy || !fields.expressions?.trim()} onclick={validate}>
+                  {m.u5_factor_validate()}
+                </button>
+                <button class="btn btn-sm" disabled={busy || !dirty} onclick={applyChanges}>
+                  {m.u5_factor_apply()}
+                </button>
+              </div>
+              {#if validation}
+                <div role="status" class="space-y-2 border-t border-base-300 pt-3">
+                  <h3 class="flex items-center gap-1.5 text-sm font-semibold">
+                    <Icon name="check-circle" class="size-4 text-success"/>{m.u5_factor_validated()}
+                  </h3>
+                  <dl class="bb-dl">
+                    {#each Object.entries(validation) as [key, value] (key)}
+                      <dt class="font-mono text-xs">{key}</dt>
+                      <dd class="break-all font-mono text-xs">{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
+                    {/each}
+                  </dl>
+                </div>
+              {/if}
+            </div>
+          {:else}
+            <EmptyState title={m.u5_factor_empty_policy()}/>
+          {/if}
+        </section>
       {/if}
-    </section>
-  {/if}
+    </div>
+
+    <div class="min-w-0">
+      {#if runId}
+        {#key runId}
+          <ResearchResults id={runId}/>
+        {/key}
+      {:else}
+        <Panel title={m.u5_factor_results()}>
+          <EmptyState icon="flask" title={m.dr_factor_idle()} description={m.dr_factor_idle_desc()}/>
+        </Panel>
+      {/if}
+    </div>
+  </div>
 </div>
