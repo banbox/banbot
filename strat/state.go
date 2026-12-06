@@ -916,7 +916,7 @@ func (state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat {
 }
 
 // NewStrategyChecked constructs a strategy in state's isolated cache and returns
-// a BadConfig error when the strategy constructor rejects its policy parameters.
+// a BadConfig error for an unknown strategy or rejected policy parameters.
 // Genuine Go runtime.Error panics still propagate unchanged.
 func (state *State) NewStrategyChecked(pol *config.RunPolicyConfig) (*TradeStrat, *errs.Error) {
 	if state == nil || state == legacyState {
@@ -947,7 +947,7 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 	state.ensureMaps()
 	makeFn, ok := lookupStratFactory(state.factories, localPol.Name)
 	if !ok {
-		panic("strategy not found: " + localPol.Name)
+		return nil, config.NewBadParamError(localPol.ID(), "strategy not found: "+localPol.Name)
 	}
 	raw, badParam := invokeStratFactory(makeFn, localPol)
 	if badParam != nil || raw == nil {

@@ -55,7 +55,7 @@ func (s *DevServer) mcpTokenVerifier() mcp.TokenVerifier {
 
 // withConnectExchange mounts POST /api/connect/exchange next to the MCP
 // endpoint. The exchange is unauthenticated by design: the pairing code is the
-// credential, single use, five minutes, rate limited per source.
+// credential, single use, fifteen minutes, rate limited per source.
 func (s *DevServer) withConnectExchange(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", next)

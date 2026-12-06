@@ -114,6 +114,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 因子工作台（`dev/factor_workbench_*.go`）使用开发端 Basic Auth。`POST factor_draft` 对提交的单文档 YAML 读取并回写所选因子策略的 definition、expressions、组合构造器、模式和名义额字段。返回草稿，保留未编辑的 YAML 节点。`POST factor_validate` 以 CLI 同款表达式编译器返回诊断或计划哈希、版本、输入、输出及状态预算。
 - `GET factor_research` 查询启用状态，`POST factor_research` 启动固定参数的历史 `research` 子进程，`GET factor_research/id` 查询任务，`GET factor_research/artifact` 按类别分页读取原有 CLI 产物。`--factor-research` 默认为关，开启时要求开发端 Basic Auth 密码。浏览器提交要求同源，任务使用隔离的默认研究账户。执行快照接收归档目录内的相对路径及有限的研究配置，不接收账户凭据或账户存储设置。
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
+- 回测预检和 Web/MCP 提交前校验当前二进制是否注册配置中的时序策略。`js:` 策略由执行时的工作区脚本库解析。失败回测的任务详情和 `bt_logs` 原始视图优先展示脱敏后的子进程输出 `command-error.log`，缺失时读取 `out.log`。按回放时间筛选的 `bt_logs` 读取报告日志 `out.log`。
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
 - 开发 Web 和 MCP stdio 在接受请求前检查下载、导入、回测和优化的运行中记录。执行者在发布运行中状态前持有数据目录 `.dev-task-executions/` 下的任务锁。回测和优化子进程继承锁，启动时仍有执行者的记录继续保持原状态，并每五秒复查直至终止。无执行者的记录转为 `interrupted`（状态码 6），保留进度、配置和已有产物。任务中心可从保存的配置重跑回测，下载、导入和优化链接到原提交入口。工作区升级前应停止使用旧版本的开发 Web 与 MCP 实例。
@@ -465,7 +466,7 @@ stdio 初始化需要可用的研究配置和运行时。无效配置或无法�
 
 #### 一键连接（配对码与令牌）
 
-共享包 `web/mcp/pairing` 提供令牌存储（仅存 SHA-256，字段 id/label/level/audience/scope/owner/created/expires/last_used/revoked，JSON 文件 0600、目录 0700，进程内加锁并在文件变化时重载）、一次性配对码（80 位、5 分钟、内存存放、成功或失败均不可重放，按来源 8 次失败锁 5 分钟并有全局上限）、TTL 策略（`read` 7 天、`operate` 24 小时、`trade` 8 小时，`operate`/`trade` 上限 24 小时）、条目命名（`banbot-research`、`banbot-live-<name>`、`banbot-fleet`）和一句话提示词模板 `BuildPrompt`（只含配对码，中英文）。创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`，研究端不接受 `trade`。令牌前缀 `bbk_`，只是通道，不绕过实盘审批与真实账户限制。
+共享包 `web/mcp/pairing` 提供令牌存储（仅存 SHA-256，字段 id/label/level/audience/scope/owner/created/expires/last_used/revoked，JSON 文件 0600、目录 0700，进程内加锁并在文件变化时重载）、一次性配对码（80 位、15 分钟、内存存放、成功或失败均不可重放，按来源 8 次失败锁 5 分钟并有全局上限）、TTL 策略（`read` 7 天、`operate` 24 小时、`trade` 8 小时，`operate`/`trade` 上限 24 小时）、条目命名（`banbot-research`、`banbot-live-<name>`、`banbot-fleet`）和一句话提示词模板 `BuildPrompt`（只含配对码，中英文；提示 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills 与自检，中途不向用户确认）。创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`，研究端不接受 `trade`。令牌前缀 `bbk_`，只是通道，不绕过实盘审批与真实账户限制。
 
 统一交换接口 `POST {base}/api/connect/exchange`，请求 `{code, preview?}`，响应 `{server_name,url,auth:{type,token},level,role,node?,account?,expires_at}`；`preview:true` 只返回将授予的内容而不消耗配对码、不含令牌。研究端交换接口挂在 `--mcp` 监听器上（`web/dev/connect_api.go`），实盘端为公开的 `/api/connect/exchange`（`web/live/connect_api.go`）。管理接口：研究端 `POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（沿用 Web 登录与同源检查）；实盘端 `POST /api/bot/connect/code`（JWT，账户 `admin`，body 带 `password` 重新验证，级别不超过 `min(api_server.mcp.level, 用户 mcp_level)`，scope 默认当前账户）、`GET /api/bot/connect/tokens`（仅自己创建的）、`POST /api/bot/connect/revoke`。创建响应 `{code,expires_at,token_ttl_seconds,level,role,client,server_name,url,prompt}`。MCP 传输接受 `Authorization: Bearer bbk_...`：研究端经 `Registry.LocalHTTPWithTokens`（令牌级别只会收窄路由级别，非回环仍受 Basic/只读规则），实盘端经 `mcpTokenAuth`（仅用于 `/api/mcp`，以创建者身份运行，受用户 `allow_ips`、`mcp_level`、`acc_roles`、令牌 scope 与 `mcp.level` 约束，无 JWT 过期/验证标记，因而不能审批、创建令牌或访问其它仪表盘接口）。
 
@@ -549,6 +550,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `cancel_task` 接收 `task_id`，通过 Web 取消服务处理排队或由当前实例运行的回测和优化。重复取消返回同一状态。
 - `rerun_backtest` 从已保存的配置快照新建任务。`submit_backtest_batch` 接收内联配置列表，`submit_backtest_grid` 展开时序数值参数网格，单批最多 64 个任务。批次收据和任务原子写入，`get_backtest_batch` 按 `batch_id` 查任务 ID。
 - `get_backtest_config_snapshot` 和 `get_backtest_report_snapshot` 提供脱敏产物。`get_backtest_order_lifecycle` 和 `get_backtest_factor_timeline` 支持按结果索引查询和有界翻页，旧产物缺失可单独辨认。
+- `search_backtest_logs` 按 `before` 字节游标分页搜索日志。失败任务优先搜索脱敏的子进程输出 `command-error.log`，缺失时搜索报告日志 `out.log`。
 - `compare_backtests` 接收 2 至 8 个互异的 `task_ids`，沿用 `compare_metrics` 的输入差异和指标，`metric_deltas` 按任务顺序给出相对首项的差值。缺失指标的差值为 `null`。
 - `compare_backtest_results` 是只读工具，接收 `left_task_id` 和 `right_task_id`，沿用开发 API 的任务状态和文件范围校验，返回规范化产物比较结果。
 - `submit_optimize` 复用工作台服务，要求 `idempotency_key`，可用实例配置或内联 YAML。重试同一键返回原任务 ID。`get_task` 可查询优化状态。`get_optimize_trials` 返回进度、试验和滚动窗口，按 `trial_offset`、`window_offset` 分页。运行中的结果会随子进程输出增长，终态结果可稳定分页。

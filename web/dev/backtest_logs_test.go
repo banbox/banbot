@@ -112,6 +112,57 @@ func TestBacktestLogsRoute(t *testing.T) {
 	request("&start_ms=1", http.StatusInternalServerError)
 }
 
+func TestFailedBacktestLogsShowCommandErrorAlongsideReportLog(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	t.Cleanup(s.Stop)
+	queries, conn, connErr := s.Conn()
+	if connErr != nil {
+		t.Fatal(connErr)
+	}
+	task, err := queries.AddTask(t.Context(), ormu.AddTaskParams{
+		Mode: "backtest", Path: "failed", Status: ormu.BtStatusFail,
+	})
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.BacktestDir(), task.Path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	reportLine := "2026/12/06 06:56:40.000 INFO refreshed pairs at date=2025-01-01 12:00:00\n"
+	if err := os.WriteFile(filepath.Join(dir, "out.log"), []byte(reportLine), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const failure = "strategy not found: ma:demo"
+	s.recordBacktestFailureLog(task, "Error: [BadConfig] "+failure+" token=private-value\n")
+	if log, _ := s.researchTaskLog(task); !strings.Contains(log, failure) || strings.Contains(log, "private-value") {
+		t.Errorf("task center log = %q", log)
+	}
+	lines, _, err := s.searchBacktestLogs(task, failure, 0, 8192)
+	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "token=[redacted]") {
+		t.Errorf("MCP log = %v, error = %v", lines, err)
+	}
+	app := fiber.New()
+	s.RegAPI(app.Group("/api/dev"))
+	for _, check := range []struct{ query, want string }{
+		{"", failure},
+		{"&start_ms=1735689600000", reportLine},
+	} {
+		url := fmt.Sprintf("/api/dev/bt_logs?task_id=%d%s", task.ID, check.query)
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page backtestLogPage
+		decodeErr := json.NewDecoder(resp.Body).Decode(&page)
+		resp.Body.Close()
+		if decodeErr != nil || resp.StatusCode != http.StatusOK || !strings.Contains(page.Data, check.want) || strings.Contains(page.Data, "private-value") {
+			t.Errorf("GET %s = %d, %+v, decode error %v", url, resp.StatusCode, page, decodeErr)
+		}
+	}
+}
+
 func TestBacktestLogReplayTimestamps(t *testing.T) {
 	location, err := time.LoadLocation("America/New_York")
 	if err != nil {

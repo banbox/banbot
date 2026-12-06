@@ -73,7 +73,7 @@ func New(pol *config.RunPolicyConfig) *TradeStrat {
 }
 
 // NewChecked constructs a strategy via the legacy package cache, returning a
-// BadConfig error when the strategy constructor rejects its policy parameters.
+// BadConfig error for an unknown strategy or rejected policy parameters.
 // Genuine Go runtime.Error panics still propagate unchanged.
 func NewChecked(pol *config.RunPolicyConfig) (*TradeStrat, *errs.Error) {
 	stgy, badParam := newLegacyStrategy(pol)
@@ -105,8 +105,7 @@ func newLegacyStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *config.BadPar
 	makeFn, ok := lookupStratFactoryLocked(stratFactories, pol.Name)
 	stratMakeMu.RUnlock()
 	if !ok {
-		panic("strategy not found: " + pol.Name)
-		// stgy = loadNative(pol.Name)
+		return nil, config.NewBadParamError(polID, "strategy not found: "+pol.Name)
 	}
 	stgy, badParam := invokeStratFactory(makeFn, pol)
 	if badParam != nil || stgy == nil {

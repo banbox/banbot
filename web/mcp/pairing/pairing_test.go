@@ -337,16 +337,13 @@ func TestPromptSnapshotHasNoLongLivedToken(t *testing.T) {
 		Code: "ABCD-EFGH-JKLM-NPQR", Client: ClientCodex, Level: LevelRead, Account: "main",
 		ExpiresAt: time.Date(2026, 1, 2, 3, 9, 5, 0, time.UTC), ExchangeBase: "https://bot.example"}
 	got := BuildPrompt(spec)
-	want := `Please connect Banbot live trading robot (account main) to Codex for me. Do every step yourself, and tell me in one plain sentence what you are about to do before each step.
+	want := `Please connect Banbot live trading robot (account main) to Codex for me. Do every step yourself in one go, without asking me to confirm anything along the way; only report the result at the end.
 
 Connection: name banbot-live-main, address https://bot.example/api/mcp, access level read, one-time pairing code ABCD-EFGH-JKLM-NPQR (valid until 03:09:05 UTC, single use; if it expired ask me for a new one).
 
-1. Run ` + "`bot mcp connect ABCD-EFGH-JKLM-NPQR --client codex --from https://bot.example`" + `. If the ` + "`bot`" + ` command is missing, install it first (macOS/Linux: ` + "`curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh`" + `; Windows PowerShell: ` + "`irm https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.ps1 | iex`" + `) and retry. This first run only previews.
-2. Tell me in one sentence what it will write (file, entry name banbot-live-main, address, access level read), and wait for my consent.
-3. After I agree, re-run the same command with ` + "`--apply`" + `.
-4. Run ` + "`bot mcp doctor --name banbot-live-main --client codex`" + ` and confirm it passes; if not, read the hint and fix it, or tell me what is wrong.
-5. Run ` + "`bot mcp skills install --client codex`" + ` to install the Banbot skills.
-6. Tell me to restart Codex, then after the restart demonstrate with one sentence: "show my robot status".
+1. Run ` + "`bot mcp connect ABCD-EFGH-JKLM-NPQR --client codex --apply --skills --from https://bot.example`" + `. It redeems the code, writes the configuration, installs the Banbot skills and runs the connection check. If the ` + "`bot`" + ` command is missing, install it first (macOS/Linux: ` + "`curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh`" + `; Windows PowerShell: ` + "`irm https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.ps1 | iex`" + `) and retry.
+2. Run ` + "`bot mcp doctor --name banbot-live-main --client codex`" + ` and confirm it passes; if not, read the hint and fix it, or tell me what is wrong.
+3. Tell me to restart Codex, then after the restart demonstrate with one sentence: "show my robot status".
 
 Rules: never raise the access level for me and never ask for more than read; never print or save any token in chat; this pairing code is the only secret in this message. Before any write operation on a live robot (orders, closing positions, switches), restate exactly what will happen and wait for my explicit confirmation; if an approval is required, tell me where to approve it.
 `
@@ -357,7 +354,7 @@ Rules: never raise the access level for me and never ask for more than read; nev
 		t.Fatal("prompt must never contain a token")
 	}
 	zh := BuildPrompt(PromptSpec{Role: AudienceFleet, ServerName: "banbot-fleet", URL: "u/api/mcp", Code: "C", Client: ClientVSCode, Level: LevelOperate})
-	for _, must := range []string{"多机器人网关", "VS Code", "--apply", "bot mcp doctor", "bot mcp skills install", "不要替我提升权限", "明确确认"} {
+	for _, must := range []string{"多机器人网关", "VS Code", "--apply", "bot mcp doctor", "--skills", "不要替我提升权限", "明确确认"} {
 		if !strings.Contains(zh, must) {
 			t.Fatalf("zh prompt lacks %q", must)
 		}

@@ -9,8 +9,36 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
 	"gopkg.in/yaml.v3"
 )
+
+func TestBacktestPreflightChecksRegisteredTimeSeriesStrategy(t *testing.T) {
+	const name = "ma:demo"
+	dir := t.TempDir()
+	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir,
+		ConfigData: "time_start: '20250101'\ntime_end: '20250701'\nrun_policy: [{name: ma:demo, run_timeframes: [1h]}]\n"}, false)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if _, err := InspectBacktestRunSpec(spec); err == nil || !strings.Contains(err.Error(), "strategy not found: "+name) {
+		t.Fatalf("inspect error = %v, want missing strategy", err)
+	}
+	if err := ValidateBacktestRunSpec(spec); err == nil || !strings.Contains(err.Error(), "strategy not found: "+name) {
+		t.Fatalf("submission preflight error = %v, want missing strategy", err)
+	}
+	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat {
+		t.Fatal("preflight ran the strategy constructor")
+		return nil
+	})
+	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	if _, err := InspectBacktestRunSpec(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateBacktestRunSpec(spec); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestUIStaticPreflightDoesNotReadArchive(t *testing.T) {
 	dir, path := factorYAMLFixture(t)

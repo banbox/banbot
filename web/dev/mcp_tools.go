@@ -378,10 +378,11 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 		})
 	mcp.Register(r, "search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring", mcp.Read,
 		func(ctx context.Context, args mcpLogArgs, source *mcp.Source) (any, error) {
-			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
+			task, err := s.mcpTask(ctx, args.TaskID, source, true)
+			if err != nil {
 				return nil, err
 			}
-			lines, before, err := s.searchBacktestLogs(args.TaskID, args.Query, args.Before, pageLimit(args.Limit, 8192, 32768))
+			lines, before, err := s.searchBacktestLogs(task, args.Query, args.Before, pageLimit(args.Limit, 8192, 32768))
 			if before > 0 {
 				source.NextCursor = before
 			}
@@ -490,20 +491,23 @@ func registerMCPKnowledge(r *mcp.Registry) {
 		func(_ context.Context, _ struct{}, _ *mcp.Source) (any, error) { return mcpConfigSchema(), nil })
 }
 
-func (s *DevServer) searchBacktestLogs(id int64, query string, before, limit int64) ([]string, int64, error) {
+func (s *DevServer) searchBacktestLogs(task *ormu.Task, query string, before, limit int64) ([]string, int64, error) {
 	if before < 0 {
 		return nil, 0, mcpError("validation", "before", "expected a nonnegative byte cursor")
 	}
-	root, err := s.getBtReportPath(id, "out.log")
+	file, err := s.openBacktestLog(task, true)
 	if err != nil {
 		return nil, 0, err
 	}
-	logPath := filepath.Join(root, "out.log")
 	lines := make([]string, 0)
-	if !utils.Exists(logPath) {
+	if file == nil {
 		return lines, 0, nil
 	}
-	contents, next, err := utils.ReadFileTail(logPath, limit, before)
+	defer file.Close()
+	if before == 0 {
+		before = -1
+	}
+	contents, next, err := utils.ReadFileObjRange(file, -limit, before)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read backtest log: %w", err)
 	}

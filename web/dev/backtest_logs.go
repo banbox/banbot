@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
@@ -59,22 +60,7 @@ func (s *DevServer) getBtLogs(c *fiber.Ctx) error {
 	if lookupErr != nil {
 		return lookupErr
 	}
-	dirs, dirErr := s.taskReportDirs(task)
-	if dirErr != nil {
-		return dirErr
-	}
-	taskDir, dirErr := s.taskBaseDir(task)
-	if dirErr != nil {
-		return dirErr
-	}
-	if !slices.Contains(dirs, taskDir) {
-		dirs = append(dirs, taskDir)
-	}
-	rootDir, dirErr := filepath.Abs(s.BacktestDir())
-	if dirErr != nil {
-		return dirErr
-	}
-	file, openErr := openBacktestLog(rootDir, taskDir, dirs)
+	file, openErr := s.openBacktestLog(task, !args.filtered())
 	if openErr != nil {
 		return openErr
 	}
@@ -102,7 +88,22 @@ func (s *DevServer) getBtLogs(c *fiber.Ctx) error {
 	return c.JSON(page)
 }
 
-func openBacktestLog(rootDir, taskDir string, dirs []string) (*os.File, error) {
+func (s *DevServer) openBacktestLog(task *ormu.Task, preferFailure bool) (*os.File, error) {
+	dirs, err := s.taskReportDirs(task)
+	if err != nil {
+		return nil, err
+	}
+	taskDir, err := s.taskBaseDir(task)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(dirs, taskDir) {
+		dirs = append(dirs, taskDir)
+	}
+	rootDir, err := filepath.Abs(s.BacktestDir())
+	if err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(rootDir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -130,8 +131,15 @@ func openBacktestLog(rootDir, taskDir string, dirs []string) (*os.File, error) {
 		return nil, err
 	}
 	defer taskRoot.Close()
+	var candidates []string
+	if preferFailure && task.Status == ormu.BtStatusFail {
+		candidates = append(candidates, filepath.Join(taskDir, backtestFailureLog))
+	}
 	for _, dir := range dirs {
-		path, err := filepath.Rel(taskDir, filepath.Join(dir, "out.log"))
+		candidates = append(candidates, filepath.Join(dir, "out.log"))
+	}
+	for _, candidate := range candidates {
+		path, err := filepath.Rel(taskDir, candidate)
 		if err != nil {
 			return nil, err
 		}
@@ -144,6 +152,9 @@ func openBacktestLog(rootDir, taskDir string, dirs []string) (*os.File, error) {
 		}
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("backtest log is not a regular file")
+		}
+		if path == backtestFailureLog && info.Size() == 0 {
+			continue
 		}
 		return taskRoot.Open(path)
 	}

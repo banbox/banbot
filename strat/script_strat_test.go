@@ -219,14 +219,10 @@ func TestScriptPolicyHashInCacheKey(t *testing.T) {
 	if p2.ID() != id1 {
 		t.Fatalf("policy id must not change with script version: %s vs %s", p2.ID(), id1)
 	}
-	func() {
-		defer func() {
-			if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "strategy not found: js:missing") {
-				t.Fatalf("unknown script must fail like an unknown strategy, got %v", r)
-			}
-		}()
-		_, _ = state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:missing"})
-	}()
+	if _, err := state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:missing"}); err == nil ||
+		err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "strategy not found: js:missing") {
+		t.Fatalf("unknown script must fail like an unknown strategy, got %v", err)
+	}
 }
 
 func TestScriptHotSwapAndRejectIncompatible(t *testing.T) {

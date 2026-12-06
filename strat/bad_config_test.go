@@ -73,6 +73,19 @@ func TestNewStrategyExplicitConstructorPanicBecomesBadConfig(t *testing.T) {
 	}
 }
 
+func TestUnknownStrategyReturnsBadConfigDuringPairScoring(t *testing.T) {
+	const name = "ma:demo"
+	cfg := &config.Config{RunPolicy: []*config.RunPolicyConfig{{Name: name, RunTimeframes: []string{"1h"}}}}
+	state := NewState()
+	if _, err := calcPairTfScoresWithConfig(state, cfg, nil, nil, 0, []string{"BTC/USDT:USDT"}); err == nil ||
+		err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "strategy not found: "+name) {
+		t.Fatalf("pair scoring error = %v, want BadConfig for %s", err, name)
+	}
+	if _, err := NewChecked(cfg.RunPolicy[0]); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("legacy constructor error = %v, want BadConfig", err)
+	}
+}
+
 func TestRuntimeErrorsInConstructorAreNeverClassifiedAsBadConfig(t *testing.T) {
 	cases := []struct {
 		name string

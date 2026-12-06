@@ -271,7 +271,11 @@ func (s *DevServer) researchTaskLog(task *ormu.Task) (string, bool) {
 
 	candidates := []string{"command.log"}
 	if task.Mode == "backtest" {
-		candidates = []string{"out.log"}
+		candidates = nil
+		if task.Status == ormu.BtStatusFail {
+			candidates = append(candidates, backtestFailureLog)
+		}
+		candidates = append(candidates, "out.log")
 		var info struct {
 			ReportPaths []string `json:"reportPaths"`
 		}
@@ -285,7 +289,9 @@ func (s *DevServer) researchTaskLog(task *ormu.Task) (string, bool) {
 				}
 			}
 		}
-		candidates = append(candidates, backtestFailureLog)
+		if task.Status != ormu.BtStatusFail {
+			candidates = append(candidates, backtestFailureLog)
+		}
 	}
 	for _, name := range candidates {
 		if log, partial := readCenterLog(root, name); log != "" {

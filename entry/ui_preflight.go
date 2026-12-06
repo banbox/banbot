@@ -51,6 +51,9 @@ func InspectBacktestRunSpec(spec *config.RunSpec) (*dev.BacktestInspection, erro
 	} else if err := validateLegacyHistory(spec); err != nil {
 		return nil, err
 	}
+	if err := validateBacktestStrategyNames(spec); err != nil {
+		return nil, err
+	}
 	position := 0
 	for _, policy := range u.RunPolicy {
 		item := dev.StrategyInspection{Engine: policy.Engine, Name: policy.Name, ID: policy.ID, Account: policy.Account}

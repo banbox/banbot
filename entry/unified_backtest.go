@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -34,18 +35,33 @@ func factorBacktestMode(spec *config.RunSpec) (runner.Mode, error) {
 	return mode, nil
 }
 
-// ValidateBacktestRunSpec lets Web and CLI share factor preflight without
-// creating an exchange, storage connection or account. Pure TS keeps its
-// existing validation and execution profile at the caller.
+// ValidateBacktestRunSpec checks replay inputs and strategy registration before
+// Web or MCP queues the backtest.
 func ValidateBacktestRunSpec(spec *config.RunSpec) error {
 	if spec == nil {
 		return errors.New("backtest RunSpec is required")
 	}
 	if !slices.Contains(spec.Engines(), config.EngineFactor) {
-		return validateLegacyHistory(spec)
+		if err := validateLegacyHistory(spec); err != nil {
+			return err
+		}
+	} else if _, err := validatedFactorBacktestConfigs(spec); err != nil {
+		return err
 	}
-	_, err := validatedFactorBacktestConfigs(spec)
-	return err
+	return validateBacktestStrategyNames(spec)
+}
+
+func validateBacktestStrategyNames(spec *config.RunSpec) error {
+	for _, policy := range spec.Config().RunPolicy {
+		// Script strategies resolve against the active workspace store at runtime.
+		if policy.Engine != config.EngineTimeSeries || strings.HasPrefix(policy.Name, strat.ScriptStratPrefix) {
+			continue
+		}
+		if _, ok := strat.GetStrategyFactory(policy.Name); !ok {
+			return errs.NewMsg(core.ErrBadConfig, "strategy not found: %s (build and run the strategy project that registers it)", policy.Name)
+		}
+	}
+	return nil
 }
 
 // validatedFactorBacktestConfigs is the resource-free boundary shared by

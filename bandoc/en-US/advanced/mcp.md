@@ -57,7 +57,7 @@ Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.
 
 ## One-click connection (pairing code)
 
-A non-technical user opens "Agent settings" in the research Web UI or the live dashboard, picks an access level and a client, and pastes the generated one-sentence prompt into Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI, Windsurf or any other MCP-capable Agent. The Agent configures everything itself. The prompt contains only a pairing code that is valid for 5 minutes and works once, never a long-lived token.
+A non-technical user opens "Agent settings" in the research Web UI or the live dashboard, picks an access level and a client, and pastes the generated one-sentence prompt into Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI, Windsurf or any other MCP-capable Agent. The Agent configures everything itself. The prompt contains only a pairing code that is valid for 15 minutes and works once, never a long-lived token.
 
 - Fixed entry names keep several servers apart in one Agent: `banbot-research`, `banbot-live-<name>` for one live robot, `banbot-fleet` for the gateway.
 - A pairing code must be created by a signed-in person: the research Web UI (`banbot web --mcp`), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`), so an Agent cannot escalate. Research tokens top out at `operate`. A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.

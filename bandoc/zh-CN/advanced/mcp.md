@@ -57,7 +57,7 @@ banbot web --mcp --mcp-port 8001 --datadir /path/to/data
 
 ## 一键连接（配对码）
 
-不懂技术的用户只需在研究端 Web 或实盘仪表盘的「Agent 设置」里选择权限级别和客户端，复制生成的「一句话提示词」粘贴给 Claude Code、Codex、Cursor、Claude Desktop、VS Code、Gemini CLI、Windsurf 或其它支持 MCP 的 Agent，Agent 会自己完成配置。提示词里只有 5 分钟有效、只能用一次的配对码，不含长期令牌。
+不懂技术的用户只需在研究端 Web 或实盘仪表盘的「Agent 设置」里选择权限级别和客户端，复制生成的「一句话提示词」粘贴给 Claude Code、Codex、Cursor、Claude Desktop、VS Code、Gemini CLI、Windsurf 或其它支持 MCP 的 Agent，Agent 会自己完成配置。提示词里只有 15 分钟有效、只能用一次的配对码，不含长期令牌。
 
 - 条目名固定：研究端 `banbot-research`，单个实盘机器人 `banbot-live-<名称>`，网关 `banbot-fleet`，同一 Agent 同时接入多端互不覆盖。
 - 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web --mcp`），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值），Agent 无法自行升级。研究端令牌最高 `operate`。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。

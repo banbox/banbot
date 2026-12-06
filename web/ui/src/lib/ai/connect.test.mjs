@@ -27,21 +27,21 @@ test('trade level is offered on the live side only; all eight clients exist', ()
 });
 
 test('code response needs a prompt and a valid expiry', () => {
-	const ok = parseCode({ code: 'c', expires_at: '2026-01-01T00:05:00Z', prompt: 'hi', server_name: 'banbot-research', url: 'u', level: 'read' });
+	const ok = parseCode({ code: 'c', expires_at: '2026-01-01T00:15:00Z', prompt: 'hi', server_name: 'banbot-research', url: 'u', level: 'read' });
 	assert.equal(ok?.prompt, 'hi');
-	assert.equal(ok?.expiresAt, Date.parse('2026-01-01T00:05:00Z'));
+	assert.equal(ok?.expiresAt, Date.parse('2026-01-01T00:15:00Z'));
 	assert.equal(ok?.serverName, 'banbot-research');
-	assert.equal(parseCode({ expires_at: '2026-01-01T00:05:00Z' }), undefined);
+	assert.equal(parseCode({ expires_at: '2026-01-01T00:15:00Z' }), undefined);
 	assert.equal(parseCode({ prompt: 'x', expires_at: 'nope' }), undefined);
 	assert.equal(parseCode(null), undefined);
 });
 
 test('countdown clamps at zero and formats m:ss', () => {
 	const at = 1_000_000;
-	assert.equal(remainingSeconds(at + 299_100, at), 300);
+	assert.equal(remainingSeconds(at + 899_100, at), 900);
 	assert.equal(remainingSeconds(at + 1, at), 1);
 	assert.equal(remainingSeconds(at - 5, at), 0);
-	assert.equal(formatCountdown(300), '5:00');
+	assert.equal(formatCountdown(900), '15:00');
 	assert.equal(formatCountdown(65), '1:05');
 	assert.equal(formatCountdown(-3), '0:00');
 });

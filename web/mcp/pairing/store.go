@@ -112,7 +112,7 @@ const (
 	// APIKeyPrefix marks Banbot API-key tokens so servers can tell them from JWTs.
 	APIKeyPrefix = "bbk_"
 	// CodeTTL is the validity of a pairing code.
-	CodeTTL = 5 * time.Minute
+	CodeTTL = 15 * time.Minute
 
 	maxLabel       = 64
 	maxScope       = 64
