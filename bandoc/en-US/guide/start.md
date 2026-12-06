@@ -14,6 +14,7 @@ We strongly recommend that you have basic golang programming knowledge and under
 
 | Goal | Start here |
 | --- | --- |
+| See the full path from install to live trading and AI | [Typical workflow](./workflow.md) |
 | Install and run a first backtest | [Quick start](./quick_local.md), [Configuration](./configuration.md), [Backtesting](./backtest.md) |
 | Write Go strategies or add data | [Initialize a project](./init_project.md), [Custom strategy](./strat_custom.md), [Custom time-series data](./custom_data.md) |
 | Research factors, pairs and portfolios | [Multi-factor strategies](./factor.md) |
@@ -39,9 +40,11 @@ We strongly recommend that you have basic golang programming knowledge and under
 * Built-in derivatives data: `funding_rate`, `open_interest` (with long/short ratios) and mark/index/premium klines; see [Custom data](./custom_data.md)
 * Advanced orders: limit/stop entries, exchange-side stop-loss and take-profit, trailing stop; see [Custom strategy](./strat_custom.md)
 * LLM extension: an application-invoked model management library; see [AI](../advanced/ai.md)
+* AI access (MCP): `bot web` serves the developer MCP at `127.0.0.1:8001/api/mcp` by default; Claude Code, Codex, Cursor and others pair in one sentence with read/operate/trade permission tiers; see [Operating Banbot with AI](../advanced/ai_operate.md) and the [MCP guide](../advanced/mcp.md)
+* Scripts: sandboxed JS scripts for research and live signal notifications; see [Live trading](./live_trading.md)
 
 ## WebUI
-For strategy editing, data management and backtesting. `bot web` defaults to `127.0.0.1:8000`, where a password is optional. Binding to `0.0.0.0` or `::` requires `--password` (Basic Auth username: `banbot`).
+For strategy editing, data management, backtesting, optimization, the task center and paper deployment, with a built-in AI assistant and **Connect AI**. For the end-to-end journey see [Typical workflow](./workflow.md). `bot web` defaults to `127.0.0.1:8000`, where a password is optional. Binding to `0.0.0.0` or `::` requires `--password` (Basic Auth username: `banbot`).
 
 The Settings page has a "Theme" option for light, dark or follow-system; the preference is stored in the browser.
 

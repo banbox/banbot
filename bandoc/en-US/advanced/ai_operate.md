@@ -12,7 +12,7 @@ Connect Banbot to your AI assistant (Claude, Codex, Cursor and others) and descr
 
 > Screenshot placeholder: the Connect AI page with the Copy button highlighted.
 
-After the restart, ask the AI "What can Banbot do now?". It runs a read-only demo and changes nothing. The sentence expires quickly; copy a fresh one from the page if it stops working. For manual setup and diagnostics see the [MCP guide](./mcp.md).
+After the restart, ask the AI "What can Banbot do now?". It runs a read-only demo and changes nothing. The sentence expires quickly; copy a fresh one from the page if it stops working. `bot web` already serves the developer MCP by default (`127.0.0.1:8001`), so no extra flag is needed. For manual setup and diagnostics see the [MCP guide](./mcp.md). For the overall journey see the [Typical workflow](../guide/workflow.md).
 
 ## What you can say
 
@@ -72,7 +72,7 @@ Scripts:
 
 **Can the AI place real-money orders automatically?** Not by default. You must enable it yourself as described above, and key actions need your approval each time.
 
-**Will it change my strategies without asking?** Editing strategy source and building are writes that you must enable and confirm. Backtesting and viewing are safe.
+**Will it change my strategies without asking?** Editing strategy source and building are writes. Local `bot web` lets loopback AI clients edit source and build by default (`--mcp-write=false` turns this off), and the AI explains what it will change first; forwarded remote connections stay read-only. Backtesting and viewing are safe.
 
 **I have research and live bots connected. Will it mix them up?** No. It picks the bot from what you say, and for writes it restates which bot and account it is acting on.
 

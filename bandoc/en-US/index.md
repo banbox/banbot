@@ -28,4 +28,8 @@ features:
     details: Read K-lines, extension fields and external series while preserving types and NULL
   - title: Hyperparameter tuning
     details: Support bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes
+  - title: AI and MCP
+    details: bot web serves the developer MCP by default; pair Claude Code, Codex or Cursor in one sentence with three permission tiers
+  - title: Web UI and scripts
+    details: Strategies, data, backtests, task center, optimization and paper deployment; sandboxed JS scripts
 ---

@@ -49,6 +49,17 @@ bot hub --datadir /path/to/data
 
 直接执行 `bot` 也会启动开发 WebUI，默认地址为 `http://127.0.0.1:8000`。开发 Web 使用自己的 `--host`、`--port`、`--password`、`--tz` 参数（另支持 `--datadir`、`--config`、`--config-data`、`--level`、`--logfile`；容器内默认 `--host` 为 `0.0.0.0`，此时必须设置 `--password`）；它与交易时 `api_server` 配置的 Dashboard 不同。
 
+开发端 MCP 参数：
+
+| 参数 | 默认 | 作用 |
+| --- | --- | --- |
+| `--mcp` | 开启 | 在 `127.0.0.1:<mcp-port>/api/mcp` 提供开发端 MCP（Streamable HTTP）；`--mcp=false` 关闭 |
+| `--mcp-port` | `8001` | MCP 端口。仅默认端口被占用时只告警，Web 照常启动；显式指定 `--mcp` 或 `--mcp-port` 时冲突则启动失败 |
+| `--mcp-write` | 开启 | 允许回环 MCP 客户端编辑策略源码和触发构建；`--mcp-write=false` 仅读取/运行。经转发或非回环的 HTTP 请求始终只读并需 Basic Auth |
+| `--factor-research` | 关闭 | 在开发 Web 中启用归档研究任务，需 `--password` |
+
+stdio 命令 `bot mcp` 的 `--mcp-write` 仍默认关闭。接入方式见 [MCP 接入指南](../advanced/mcp.md)。
+
 开发端菜单分为开始、策略与研究、数据、运行与部署、任务中心、设置与帮助。任务中心的已完成回测可通过「模拟盘部署预览」打开向导并预选该次回测。
 
 开发服务重启后，失去执行者的下载、导入、回测和优化会在任务中心显示为「已中断」。可从原配置重跑回测，或打开数据工具与优化表单重新提交。使用 MCP 时，用新幂等键提交替代任务。

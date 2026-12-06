@@ -16,6 +16,10 @@ The current source requires Go 1.26.0 in `go.mod` and declares toolchain Go 1.26
 You may also refer to the installation tutorial video on Bilibili:  
 https://www.bilibili.com/video/BV1QuLozqEzg/
 
+::: tip Generic binary vs. strategy binary
+Each release ships generic prebuilt binaries (`banbot_<tag>_<os>_<arch>.tar.gz`, `.zip` on Windows, plus `checksums.txt`), installed with `scripts/install/install.sh` (`install.ps1` on Windows). They are enough for `bot mcp connect`, `bot mcp doctor` and `bot mcp skills`, which connect an AI assistant to an existing service. Strategy work (editing and backtesting your own strategies) still needs a `bot` you compile inside your strategy project, as in Step 2 below. See the [MCP guide](../advanced/mcp.md).
+:::
+
 ### Install Golang
 
 Download and install Golang from the official website:
@@ -130,6 +134,8 @@ You can also visit `http://127.0.0.1:8000/en-US` to experience it.
 For a new workspace, the home page checks the data directory, database, local candles, compiled strategies and backtest history. Open **Settings** to enter the database URL, exchange, market, stake currencies and backtest start date. You can test the database and public exchange connection before saving. Restart the development service after saving if it is in setup mode. The exchange check uses public market data.
 
 If the compiled bot has a time-series example and the workspace has no strategy configured, choose it under **First backtest strategy**. Set the pair, candle timeframe, stake amount and starting balance as needed. Use **Data** to download candles for that pair and period, then open **New backtest** and run the preflight before submitting. The home page can reopen the last verified download or backtest viewed in this browser.
+
+`bot web` also starts the developer MCP at `127.0.0.1:8001/api/mcp` (on by default; `--mcp=false` disables it and `--mcp-port` changes the port). Local AI clients can read data and submit backtests, and by default edit strategy source and trigger builds (`--mcp-write=false` limits them to read/run). Click **Connect AI** in the Web UI to pair in one sentence; see [Operating Banbot with AI](../advanced/ai_operate.md). For the whole journey see the [Typical workflow](./workflow.md).
 
 Use **Advanced YAML** for extensions and other settings. Keep masked values at their original positions and use environment variable references for new credentials. The YAML view omits comments. Edit files that use anchors, aliases or merge keys on the host.
 

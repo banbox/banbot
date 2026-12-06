@@ -28,7 +28,7 @@ Use `./bot mcp config --client codex --datadir /path/to/research-data` to print 
 
 The generated stdio entries default to `--read-only`. To allow research submissions, downloads and task cancellation, add `--allow-research-run` to `install` or `config`, and use it with `doctor` to check that profile. Scope the data directory and database to research. Source editing, building and live trading are outside the generated configurations.
 
-The repository includes a [Claude Code plugin and standalone skills](../../../packaging/mcp/README.md). The plugin prompts for the strategy binary, project and data paths. Standalone skills can be installed separately in a client that supports `SKILL.md`.
+The repository includes a [Claude Code plugin and standalone skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md). The plugin prompts for the strategy binary, project and data paths. Standalone skills can be installed separately in a client that supports `SKILL.md`.
 
 For optional project guidance and a read-only example, run the scaffold command from the strategy project or select **Add agent guide and read-only MCP example** in **New Strategy**.
 
@@ -39,8 +39,10 @@ For optional project guidance and a read-only example, run the scaffold command 
 ## Streamable HTTP
 
 ```sh
-banbot web --mcp-port 8001 --datadir /path/to/data
+banbot web --datadir /path/to/data
 ```
+
+`banbot web` serves the developer MCP at `127.0.0.1:8001/api/mcp` by default, with no extra flag. Use `--mcp-port` to change the port and `--mcp=false` to disable it. If only the default port is busy, Web warns and still starts; a port conflict with an explicit `--mcp` or `--mcp-port` fails startup.
 
 Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.1:8001/api/mcp`. When Web starts with `--password`, configure HTTP Basic Auth on every request using the username `banbot` and the same password.
 
@@ -60,7 +62,7 @@ Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.
 A non-technical user opens "Agent settings" in the research Web UI or the live dashboard, picks an access level and a client, and pastes the generated one-sentence prompt into Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI, Windsurf or any other MCP-capable Agent. The Agent configures everything itself. The prompt contains only a pairing code that is valid for 15 minutes and works once, never a long-lived token.
 
 - Fixed entry names keep several servers apart in one Agent: `banbot-research`, `banbot-live-<name>` for one live robot, `banbot-fleet` for the gateway.
-- A pairing code must be created by a signed-in person: the research Web UI (`banbot web --mcp`), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`), so an Agent cannot escalate. Research tokens top out at `operate`. A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
+- A pairing code must be created by a signed-in person: the research Web UI (`banbot web`, MCP is on by default), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`), so an Agent cannot escalate. Research tokens top out at `operate`. A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
 - Default lifetimes: `read` 7 days, `operate` 24 hours, `trade` 8 hours; `operate`/`trade` are capped at 24 hours. Only SHA-256 digests are stored in `mcp/tokens.json` under the data directory (0600). The UI lists tokens redacted and revokes them immediately. Live tokens also honor the user's `allow_ips`.
 
 Commands the Agent runs:
@@ -136,9 +138,9 @@ With `pairing_file`, `public_url` and `admin_token_file` configured, an operator
 3. Pass inline YAML in `configs` to `backtest_preflight`. Queue a run with `submit_backtest` and poll its task ID with `get_task`. Use `submit_data_download` for downloads. Reuse the same `idempotency_key` and arguments when retrying a submission.
 4. Call `compare_backtests` with two to eight backtest IDs. Queue optimization with `submit_optimize` and read trials and rolling windows with `get_optimize_trials`. Pass the offset fields from `source.next_cursor` to read the next page. Use `cancel_task` for a queued or locally running backtest or optimization.
 
-Keep the client's Banbot process open while stdio tasks run. To enable source editing and builds, start the server with `--mcp-write`. Pass the `digest` from `get_strategy_source` when saving source.
+Keep the client's Banbot process open while stdio tasks run. `banbot web` lets loopback clients edit strategy source and trigger builds by default (`--mcp-write` defaults to on; pass `--mcp-write=false` for read/run only). The stdio command `bot mcp` keeps this off unless you pass `--mcp-write`. Pass the `digest` from `get_strategy_source` when saving source.
 
-Local stdio and direct loopback HTTP clients get `run` access. This includes all `read` tools and lets clients submit, rerun, or cancel tasks. `--mcp-write` grants `edit` access. Forwarded HTTP requests require Basic Auth and receive `read` access. A reverse proxy must preserve a forwarding header such as `Forwarded` or `X-Forwarded-For`.
+Local stdio and direct loopback HTTP clients get `run` access. This includes all `read` tools and lets clients submit, rerun, or cancel tasks. `--mcp-write` controls `edit` access: on by default for `web`, off by default for the `bot mcp` stdio command. Forwarded HTTP requests require Basic Auth and receive `read` access. A reverse proxy must preserve a forwarding header such as `Forwarded` or `X-Forwarded-For`.
 
 Save the ID returned by `submit_backtest`, `rerun_backtest`, or `submit_optimize`. The same ID works with `get_task` after reconnecting. The response includes `stage`, `progress`, `updated_at_ms`, `terminal`, available artifact URIs and a retry suggestion. Clients can pass `_meta.progressToken` with `wait_ms` up to 5000 to receive progress notifications during that call. Polling recovers the latest saved state. Stdio tasks depend on the host process. An interrupted download can retain its last saved status.
 

@@ -28,4 +28,8 @@ features:
     details: 统一读取 K 线、自定义字段与第三方序列，保留字段类型和 NULL
   - title: 超参数调优
     details: 支持bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes
+  - title: AI 与 MCP
+    details: bot web 默认提供开发端 MCP，一句话连接 Claude Code、Codex、Cursor，分三档权限
+  - title: Web UI 与脚本
+    details: 策略编辑、数据、回测、任务中心、优化与模拟盘部署；沙箱 JS 脚本
 ---

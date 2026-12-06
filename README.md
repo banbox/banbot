@@ -15,7 +15,8 @@ banbot is a high-performance, easy-to-use, multi-symbol, multi-strategy, multi-p
 [discord-url]: https://discord.com/invite/XXjA8ctqga
 
 ### Main Features
-* web ui: write strategy, backtest, and deploy without IDE.
+* web ui: write strategy, download data, backtest, optimize and deploy paper/live bots without an IDE.
+* AI-ready: the Web UI starts a local MCP endpoint by default, so Claude Code, Codex or Cursor can research, backtest and edit strategies; an embedded assistant and sandboxed JS scripts are built in. See [AI and MCP](bandoc/en-US/advanced/ai_operate.md).
 * high-performance: backtest for 1 year klines in seconds.
 * easy-to-use: write once, support both backtesting and real trading.
 * flexible: free combination of symbols, strategies and time frames.
@@ -37,11 +38,32 @@ banbot supports exchanges powered by [banexg](https://github.com/banbox/banexg).
 |-----------------------------------------------------------------------------------------------------------------|---------|-------------------|-----|-----------|
 | ![binance](https://user-images.githubusercontent.com/1294454/29604020-d5483cdc-87ee-11e7-94c7-d1a8d9169293.jpg) | binance | spot/usd-m/coin-m | *   | Y         |
 | ![okx](https://user-images.githubusercontent.com/1294454/152485636-38b19e4a-bece-4dec-979a-5982859ffc04.jpg) | okx | spot/usd-m/coin-m | *   | Y         |
-| ![bybit](https://private-user-images.githubusercontent.com/81727607/382500134-97a5d0b3-de10-423d-90e1-6620960025ed.png?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3NjkyNTM1NjgsIm5iZiI6MTc2OTI1MzI2OCwicGF0aCI6Ii84MTcyNzYwNy8zODI1MDAxMzQtOTdhNWQwYjMtZGUxMC00MjNkLTkwZTEtNjYyMDk2MDAyNWVkLnBuZz9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPUFLSUFWQ09EWUxTQTUzUFFLNFpBJTJGMjAyNjAxMjQlMkZ1cy1lYXN0LTElMkZzMyUyRmF3czRfcmVxdWVzdCZYLUFtei1EYXRlPTIwMjYwMTI0VDExMTQyOFomWC1BbXotRXhwaXJlcz0zMDAmWC1BbXotU2lnbmF0dXJlPTQwODM4YThmMTU2ZmIyMGI1YjRmYWU0MGVkYzJhN2YyMmYzYzhmNTJjZDM1YzFmYzdjNGRlMGY4OTlmM2RmODMmWC1BbXotU2lnbmVkSGVhZGVycz1ob3N0In0.3I9CvGTqWpZcZaDBV0_tFQFbOoPyCOxaZ1c6o7q6tMQ) | bybit | spot/usd-m/coin-m | *   | Y         |
+| bybit | bybit | spot/usd-m/coin-m | *   | Y         |
 
 ### Quick start
 
-go [runbanbot](https://github.com/banbox/runbanbot) to get started with Docker in minutes!
+Fastest: use Docker via [runbanbot](https://github.com/banbox/runbanbot). To build from source (Go 1.26+):
+
+```shell
+git clone https://github.com/banbox/banstrats && cd banstrats   # example strategy project
+go mod tidy && go build -o bot
+./bot init --datadir ~/bandata        # writes config.yml / config.local.yml
+./bot web  --datadir ~/bandata        # Web UI http://127.0.0.1:8000 + MCP http://127.0.0.1:8001/api/mcp
+```
+
+A generic prebuilt `bot` (enough for `bot mcp connect/doctor`) is attached to every release; install it with `scripts/install/install.sh` or `install.ps1`. Strategy work needs the binary compiled from your own strategy project.
+
+`bot web` serves the Web UI plus a local MCP endpoint. Both are loopback-only by default; binding `--host 0.0.0.0` requires `--password`. Disable MCP with `--mcp=false`, or restrict it to read/run with `--mcp-write=false`.
+
+### Typical workflow
+1. **Set up** – open the Web UI; the home page checks data directory, database, candles, compiled strategies and backtests, and guides you through settings.
+2. **Strategy** – edit Go strategies in the UI, ask an AI client over MCP, or use JS scripts; compile from the Web UI.
+3. **Data** – download candles and other time series (funding rate, open interest, custom series); inspect coverage and gaps.
+4. **Backtest and optimize** – submit tasks, follow them in the task center, review signals/fills/equity, compare runs, tune parameters.
+5. **Paper and live** – preview and deploy a paper bot from a finished backtest, then run live through the shared-account Hub with the dashboard, approvals and notifications.
+6. **Operate with AI** – click "Connect AI" in the Web UI or dashboard and paste one sentence into your AI client; permissions are read / operate / trade, and real-account writes need approval.
+
+Details: [Typical workflow](bandoc/en-US/guide/workflow.md) · [Quick start](bandoc/en-US/guide/quick_local.md) · [MCP guide](bandoc/en-US/advanced/mcp.md).
 
 ### Work with AI
 Attach the knowledge base that matches your strategy engine (Chinese / English) to any AI conversation to tell it the strategy you want to test:
@@ -63,8 +85,10 @@ More docs: [doc/README.md](doc/README.md).
 
 Or immediately test your idea using the [Banbot Workflow](https://www.banbot.site/zh-CN/ai).
 
+For live or research servers, `bot mcp connect <code>` pairs an AI client with one sentence; see [Work with AI](bandoc/en-US/advanced/ai_operate.md).
+
 ### Document
-Please go to [BanBot Website](https://www.banbot.site/) for documents.
+Please go to [BanBot Website](https://www.banbot.site/) and the [documentation site](https://docs.banbot.site/) for documents; maintainers' module docs are in [doc/project](doc/project/README.md).
 
 ### Contributing
 Follow [How to Contribute](doc/contribute.md). Get in touch via [Discord](https://discord.com/invite/XXjA8ctqga) to discuss development, new features, and the roadmap.

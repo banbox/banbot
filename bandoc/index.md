@@ -27,5 +27,8 @@ features:
     details: A batch of strategies can be applied to multiple exchange accounts at the same time
   - title: Hyperparameter tuning
     details: Support bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes
+  - title: AI and MCP
+    details: bot web serves the developer MCP by default; pair Claude Code, Codex or Cursor in one sentence with three permission tiers
+  - title: Web UI and scripts
+    details: Strategies, data, backtests, task center, optimization and paper deployment; sandboxed JS scripts
 ---
-

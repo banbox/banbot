@@ -28,7 +28,7 @@ go build -o bot .
 
 生成的 stdio 配置默认带 `--read-only`。需要提交研究任务、下载或取消时，给 `install` 或 `config` 加 `--allow-research-run`，诊断该权限时也给 `doctor` 加同一参数。使用单独的研究数据目录和数据库。生成的配置不开放源码编辑、构建和实盘交易。
 
-仓库提供 [Claude Code 插件和独立 skills](../../../packaging/mcp/README.md)。插件会提示填写策略二进制、项目和数据目录。独立 skills 可装入支持 `SKILL.md` 的客户端。
+仓库提供 [Claude Code 插件和独立 skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md)。插件会提示填写策略二进制、项目和数据目录。独立 skills 可装入支持 `SKILL.md` 的客户端。
 
 需要项目指南和只读示例时，可在项目根目录执行以下命令，也可以在「新建策略」时勾选「添加 Agent 指南和只读 MCP 示例」。
 
@@ -39,8 +39,10 @@ go build -o bot .
 ## Streamable HTTP
 
 ```sh
-banbot web --mcp-port 8001 --datadir /path/to/data
+banbot web --datadir /path/to/data
 ```
+
+`banbot web` 默认在 `127.0.0.1:8001/api/mcp` 提供开发端 MCP，无需额外参数。`--mcp-port` 修改端口，`--mcp=false` 关闭。仅默认端口被占用时只告警，Web 仍会启动；显式指定 `--mcp` 或 `--mcp-port` 时端口冲突会导致启动失败。
 
 客户端类型选 Streamable HTTP，地址填 `http://127.0.0.1:8001/api/mcp`。如果 Web 启动参数带有 `--password`，客户端需为每个请求配置 HTTP Basic Auth，用户名为 `banbot`，密码与开发 Web 相同。
 
@@ -60,7 +62,7 @@ banbot web --mcp-port 8001 --datadir /path/to/data
 不懂技术的用户只需在研究端 Web 或实盘仪表盘的「Agent 设置」里选择权限级别和客户端，复制生成的「一句话提示词」粘贴给 Claude Code、Codex、Cursor、Claude Desktop、VS Code、Gemini CLI、Windsurf 或其它支持 MCP 的 Agent，Agent 会自己完成配置。提示词里只有 15 分钟有效、只能用一次的配对码，不含长期令牌。
 
 - 条目名固定：研究端 `banbot-research`，单个实盘机器人 `banbot-live-<名称>`，网关 `banbot-fleet`，同一 Agent 同时接入多端互不覆盖。
-- 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web --mcp`），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值），Agent 无法自行升级。研究端令牌最高 `operate`。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
+- 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web`，MCP 默认开启），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值），Agent 无法自行升级。研究端令牌最高 `operate`。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
 - 令牌默认有效期：`read` 7 天，`operate` 24 小时，`trade` 8 小时，`operate`/`trade` 最长 24 小时。令牌只以 SHA-256 摘要存放在数据目录 `mcp/tokens.json`（0600），可在 UI 中查看（脱敏）并撤销，撤销立即生效。令牌也受实盘用户的 `allow_ips` 约束。
 
 Agent 执行的命令：
@@ -136,9 +138,9 @@ api_server:
 3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。
 4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 的偏移字段传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。
 
-使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。需要编辑策略源码或触发构建时，在服务器启动参数中加入 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。
+使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。
 
-本机 stdio 和直连回环 HTTP 默认具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`--mcp-write` 开启 `edit`。经转发的 HTTP 请求须通过 Basic Auth，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
+本机 stdio 和直连回环 HTTP 具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`edit` 由 `--mcp-write` 控制：`web` 默认开启，`bot mcp` stdio 默认关闭。经转发的 HTTP 请求须通过 Basic Auth，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
 
 保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。
 

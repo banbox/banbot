@@ -18,6 +18,7 @@ export default defineConfig({
                     items: [
                         { text: 'Introduce', link: '/en-US/guide/start' },
                         { text: 'Quick Start', link: '/en-US/guide/quick_local' },
+                        { text: 'Typical workflow', link: '/en-US/guide/workflow' },
                         { text: 'Banbot Basics', link: '/en-US/guide/basic' },
                         { text: 'Commands', link: '/en-US/guide/bot_usage' },
                         { text: 'Configuration', link: '/en-US/guide/configuration' },

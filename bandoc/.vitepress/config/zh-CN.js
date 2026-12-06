@@ -20,6 +20,7 @@ export default defineConfig({
                     items: [
                         { text: '介绍', link: '/zh-CN/guide/start' },
                         { text: '快速开始', link: '/zh-CN/guide/quick_local' },
+                        { text: '典型使用流程', link: '/zh-CN/guide/workflow' },
                         { text: 'Banbot基础', link: '/zh-CN/guide/basic' },
                         { text: '命令行', link: '/zh-CN/guide/bot_usage' },
                         { text: '配置', link: '/zh-CN/guide/configuration' },

@@ -14,6 +14,7 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 
 | 您要做什么 | 阅读入口 |
 | --- | --- |
+| 了解从安装到实盘与 AI 协作的完整路径 | [典型使用流程](./workflow.md) |
 | 安装并完成第一次回测 | [快速开始](./quick_local.md)、[配置](./configuration.md)、[回测](./backtest.md) |
 | 编写 Go 时序策略或接入自定义数据 | [初始化项目](./init_project.md)、[自定义策略](./strat_custom.md)、[自定义时序数据](./custom_data.md) |
 | 研究截面因子、配对与组合 | [多因子与截面](./factor.md) |
@@ -39,9 +40,11 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 * 内置衍生品数据：`funding_rate`（资金费率）、`open_interest`（持仓量与多空比）及标记/指数/溢价 K 线，见[自定义数据](./custom_data.md)
 * 高级订单：限价/触发入场、交易所端止损止盈、跟踪止损，见[自定义策略](./strat_custom.md)
 * LLM 扩展：提供可由策略项目主动调用的模型管理库，见[AI](../advanced/ai.md)
+* AI 接入（MCP）：`bot web` 默认在 `127.0.0.1:8001/api/mcp` 提供开发端 MCP，Claude Code、Codex、Cursor 等可一句话配对，分只读/操作/交易三档权限，见[用 AI 操作 Banbot](../advanced/ai_operate.md)、[MCP 接入指南](../advanced/mcp.md)
+* 脚本：沙箱 JS 脚本用于研究和实盘信号通知，见[实时交易](./live_trading.md)
 
 ## WebUI
-用于策略编辑、数据管理和回测。`bot web` 默认本机 `127.0.0.1:8000`，可不设密码；绑定 `0.0.0.0` 或 `::` 必须传 `--password`（Basic Auth 用户名为 `banbot`）。
+用于策略编辑、数据管理、回测、优化、任务中心和模拟盘部署，并内置 AI 助手与「连接 AI」。流程概览见[典型使用流程](./workflow.md)。`bot web` 默认本机 `127.0.0.1:8000`，可不设密码；绑定 `0.0.0.0` 或 `::` 必须传 `--password`（Basic Auth 用户名为 `banbot`）。
 
 在设置页的“主题”中可切换亮色、暗色或跟随系统，偏好保存在浏览器本地。
 

@@ -14,6 +14,10 @@
 
 您也可以查看B站的[安装教程视频](https://www.bilibili.com/video/BV1QuLozqEzg/)
 
+::: tip 通用二进制与策略二进制
+每个 Release 会附带通用预编译二进制（`banbot_<tag>_<os>_<arch>.tar.gz`，Windows 为 `.zip`，另有 `checksums.txt`），可用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装，足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，让 AI 助手接入已有服务。策略研究（编辑、回测自己的策略）仍需在策略项目中自行编译包含策略的 `bot`，即下面 Step 2。详见 [MCP 接入指南](../advanced/mcp.md)。
+:::
+
 ### 安装golang
 请从golang的官网下载[安装](https://go.dev/doc/install)
 
@@ -127,6 +131,8 @@ database:
 若当前二进制已编入时序示例且工作区尚无策略配置，可在「首次回测策略」选择示例，并填写交易对、K 线周期、默认下单本金和起始余额。到「数据」下载对应交易对和时段的 K 线，再打开「新建回测」预检并提交。首页可续接当前浏览器中最近查看且经工作区验证的下载或回测。
 
 扩展配置可在「高级 YAML」编辑。已有掩码请留在原位置，新凭据可使用环境变量引用。YAML 预览省略注释，使用锚点、别名或合并键的文件在主机侧编辑。
+
+`bot web` 同时在 `127.0.0.1:8001/api/mcp` 启动开发端 MCP（默认开启，`--mcp=false` 关闭，`--mcp-port` 改端口）。本机 AI 客户端可据此读取数据、提交回测，并默认可编辑策略源码和触发构建（`--mcp-write=false` 改为只读/运行）。在 Web 中点击「连接 AI」即可一句话接入，见[用 AI 操作 Banbot](../advanced/ai_operate.md)。完整流程见[典型使用流程](./workflow.md)。
 
 WebUI 设置页的「主题」可切换亮色、暗色或跟随系统，偏好保存在浏览器本地。
 

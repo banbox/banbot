@@ -49,6 +49,17 @@ bot hub --datadir /path/to/data
 
 Running `bot` without a subcommand also opens the development WebUI, at `http://127.0.0.1:8000` by default. Development Web has its own `--host`, `--port`, `--password`, and `--tz` flags (plus `--datadir`, `--config`, `--config-data`, `--level` and `--logfile`; inside a container the default `--host` is `0.0.0.0`, which requires `--password`); it is separate from the trading Dashboard configured through `api_server`.
 
+Developer MCP flags:
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--mcp` | on | Serve the developer MCP (Streamable HTTP) at `127.0.0.1:<mcp-port>/api/mcp`; `--mcp=false` disables it |
+| `--mcp-port` | `8001` | MCP port. If only the default port is busy Web warns and still starts; a conflict with an explicit `--mcp` or `--mcp-port` fails startup |
+| `--mcp-write` | on | Let loopback MCP clients edit strategy source and trigger builds; `--mcp-write=false` keeps read/run only. Forwarded or non-loopback HTTP requests are always read-only and need Basic Auth |
+| `--factor-research` | off | Enable archive research jobs in the developer Web UI; requires `--password` |
+
+The stdio command `bot mcp` still defaults `--mcp-write` to off. See the [MCP guide](../advanced/mcp.md) for client setup.
+
 The development menu groups Start, Strategy and research, Data, Run and deploy, Task center, and Settings and help. From a completed backtest in Task center, select **Paper deployment preview** to load that backtest in the deployment wizard.
 
 After the development server restarts, downloads, imports, backtests, and optimizations whose executor exited appear as **Interrupted** in Task center. Rerun a backtest from its saved configuration, or open the data tools or optimization form to submit again. With MCP, use a new idempotency key to submit a replacement task.

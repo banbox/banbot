@@ -531,7 +531,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 实盘预授权 REST（`web/live/script_preauth_api.go`，前缀 `/api/bot`）：`GET /script_preauth[?script=&include_inactive=1]` 返回 `{enabled, real_account, can_create, items[], kill_switch, latched, paused, max_valid_hours}`；`POST /script_preauth`（admin + `password`）创建规则，体 `{script, hash, carrier?, symbols[], max_cost, daily_max_notional, daily_max_count, reduce_only?, valid_hours | valid_until_ms, valid_from_ms?, password}`；`POST /script_preauth/:id/revoke`（写角色）；`POST /script_preauth/resume`（admin + `password`，熔断复位后恢复脚本交易）；`GET /script_approvals` 列出待批准项（提案与激活/回滚审批，非 admin 只见自己的）；`POST /script_approvals/:id/approve`（admin + `password`，不得自批）与 `/reject`（admin）。
 
-开发端 `edit` 级别随 `--mcp-write` 开启，实盘端 `edit` 对应 `trade` 级别且 `script_run` 对应 `operate`。写工具要求 `idempotency_key`（1–128 字节，无空白），同键同参数重放原结果（进程内账本，限 2048 条），异参返回 `conflict`；只读白名单（`entry/mcp.go`）仅含六个读工具，研究档诊断白名单额外含 `script_run`。指纹覆盖环境、操作类型、脚本哈希、槽位、能力清单、meta 订阅与周期、触发的品种、周期与 cron。每次状态变更、拒绝和待确认都写审计（默认日志，可由 `Env.Audit` 接入）。
+开发端 `edit` 级别随 `--mcp-write` 开启（`web` 默认开启，`--mcp-write=false` 关闭；`mcp` stdio 默认关闭），实盘端 `edit` 对应 `trade` 级别且 `script_run` 对应 `operate`。写工具要求 `idempotency_key`（1–128 字节，无空白），同键同参数重放原结果（进程内账本，限 2048 条），异参返回 `conflict`；只读白名单（`entry/mcp.go`）仅含六个读工具，研究档诊断白名单额外含 `script_run`。指纹覆盖环境、操作类型、脚本哈希、槽位、能力清单、meta 订阅与周期、触发的品种、周期与 cron。每次状态变更、拒绝和待确认都写审计（默认日志，可由 `Env.Audit` 接入）。
 
 浏览器助手对脚本工具的外发规则在 `web/agent/privacy.go`：未开启交易数据外发时，`script_run` 只向模型返回结构、摘要、错误与修复建议，输出、日志、通知与意图留在浏览器；`get_script_runs` 去除输出与日志；契约、源码、版本与确认预览不含交易数据，原样外发。
 
@@ -592,7 +592,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`common.go:305`）、`--opt-rounds`、`--concur`、`--picker`、`--each-pairs`、`--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web` 使用 `--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。`localhost` 和回环地址可省略 `--password`。其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
 - `hub`：`--execution-socket`（绝对路径，受 Unix socket 路径长度限制，见 `06_execution.md`）。
-- `web` 的 MCP 参数为 `--mcp`、`--mcp-port` 和 `--mcp-write`。`mcp` stdio 接受 `--datadir`、`--project-dir`、`--config`、`--config-data`、`--tz`、`--logfile`、`--level` 和权限参数 `--read-only` 或 `--mcp-write`。
+- `web` 的 MCP 参数为 `--mcp`（默认开）、`--mcp-port` 和 `--mcp-write`（默认开）。`mcp` stdio 接受 `--datadir`、`--project-dir`、`--config`、`--config-data`、`--tz`、`--logfile`、`--level` 和权限参数 `--read-only` 或 `--mcp-write`。
 - `hub` 与含时序策略的 `trade` 的配置必须含 `time_start`：`applyUnifiedArguments`（`config/run_spec.go`）在 `run_policy` 为空或含时序策略时调用 `Root.Apply`，缺少 `time_start`/`timerange` 时返回 `` `time_start` in yml is required ``。
 - 因子与时序：`backtest --mode weights|events`、`trade --dry-run --live-provider`。
 
