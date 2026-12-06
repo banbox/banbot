@@ -962,6 +962,7 @@ func (c *Config) Clone() *Config {
 		Webhook:              c.Webhook,
 		Accounts:             c.Accounts,
 		Exchange:             c.Exchange,
+		SignalPush:           c.SignalPush.Clone(),
 	}
 	if c.BTInLive != nil {
 		item := *c.BTInLive
@@ -998,6 +999,7 @@ Desensitize
 database.url
 exchange.account_*.*.(api_key|api_secret)
 rpc_channels.*.*secret
+signal_push.secret
 api_server.jwt_secret_key
 api_server.users[*].{pwd,pwd_hash}
 llm_models.*.api_key
@@ -1042,6 +1044,9 @@ func (c *Config) Desensitize() *Config {
 	}
 
 	res.Mail = nil
+	if res.SignalPush != nil {
+		res.SignalPush.Secret = ""
+	}
 
 	// 处理API服务器配置
 	if c.APIServer != nil {
@@ -1920,4 +1925,24 @@ func parsePairs(exchangeName, market string, stakeCurrency []string, pairs ...st
 		}
 	}
 	return result, nil
+}
+
+// Clone returns a deep copy; a nil receiver gives nil.
+func (c *SignalPushConfig) Clone() *SignalPushConfig {
+	if c == nil {
+		return nil
+	}
+	res := *c
+	res.Accounts = slices.Clone(c.Accounts)
+	res.Strategies = slices.Clone(c.Strategies)
+	return &res
+}
+
+// String never includes the secret, so a logged config can not leak it.
+func (c *SignalPushConfig) String() string {
+	if c == nil {
+		return "signal_push<nil>"
+	}
+	return fmt.Sprintf("signal_push{enable:%v addr:%s accounts:%v strategies:%v max_delay_secs:%d}",
+		c.Enable, c.Addr, c.Accounts, c.Strategies, c.MaxDelaySecs)
 }

@@ -1,6 +1,11 @@
 package biz
 
 import (
+	"encoding/json"
+	"math"
+	"strconv"
+	"strings"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 )
@@ -51,5 +56,129 @@ func NewOrderMessage(od *ormo.InOutOrder, isEnter bool, account string) (msg map
 		"profit_rate":   od.ProfitRate,
 		"max_pft_rate":  od.MaxPftRate,
 		"max_draw_down": od.MaxDrawDown,
+	}, true
+}
+
+// SignalMaxDelayInfoKey is the EnterReq.Infos key that sets the per-signal max
+// follow delay (seconds); Infos are copied into the order's Info on creation.
+const SignalMaxDelayInfoKey = "max_delay_secs"
+
+// ResolveSignalMaxDelay picks the follow delay in seconds by priority: the
+// order's own Info["max_delay_secs"] (single signal) > strategy > config > 0.
+// A non-positive value at one level falls through to the next; 0 lets bansite
+// use the signal's default delay.
+func ResolveSignalMaxDelay(od *ormo.InOutOrder, stratSecs, cfgSecs int32) int32 {
+	if od != nil {
+		_ = od.GetInfoFloat64(SignalMaxDelayInfoKey) // loads Info lazily; the raw value is parsed below
+		raw := od.Info[SignalMaxDelayInfoKey]
+		if v := parseSecs(raw); v > 0 {
+			return v
+		}
+	}
+	if stratSecs > 0 {
+		return stratSecs
+	}
+	if cfgSecs > 0 {
+		return cfgSecs
+	}
+	return 0
+}
+
+func parseSecs(raw interface{}) int32 {
+	var f float64
+	switch v := raw.(type) {
+	case string:
+		n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil {
+			return 0
+		}
+		f = n
+	case float64:
+		f = v
+	case float32:
+		f = float64(v)
+	case int:
+		f = float64(v)
+	case int32:
+		f = float64(v)
+	case int64:
+		f = float64(v)
+	case json.Number:
+		n, err := v.Float64()
+		if err != nil {
+			return 0
+		}
+		f = n
+	default:
+		return 0
+	}
+	if f <= 0 || f > math.MaxInt32 {
+		return 0
+	}
+	return int32(f)
+}
+
+// SignalEnterLocalID is the stable local_id of an order's entry leg.
+func SignalEnterLocalID(od *ormo.InOutOrder) string {
+	return od.Key() + "#enter"
+}
+
+// SignalExitLocalID is the stable local_id of one exit leg. A partial exit
+// shares Key() with its parent, so ExitAt tells the legs apart.
+func SignalExitLocalID(od *ormo.InOutOrder) string {
+	return od.Key() + "#exit#" + strconv.FormatInt(od.ExitAt, 10)
+}
+
+// NewSignalOrderMsg builds the bansite signalOrder payload for a filled order
+// leg. ok is false when the leg is missing, not closed or has no fill, or the
+// order is not a real-money live order (realLive false).
+func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDelaySecs int32, realLive bool) (msg *rpc.SignalOrderMsg, ok bool) {
+	if od == nil || od.IOrder == nil || !realLive {
+		return nil, false
+	}
+	leg, tag := od.Exit, od.ExitTag
+	localID, entryID := "", ""
+	if isEnter {
+		leg, tag = od.Enter, od.EnterTag
+		localID = SignalEnterLocalID(od)
+	} else {
+		localID = SignalExitLocalID(od)
+		entryID = SignalEnterLocalID(od)
+	}
+	if leg == nil || leg.Status != ormo.OdStatusClosed || leg.Filled <= 0 {
+		return nil, false
+	}
+	tradedAt := leg.UpdateAt
+	if tradedAt <= 0 {
+		tradedAt = leg.CreateAt
+	}
+	if tradedAt <= 0 {
+		tradedAt = od.EnterAt
+		if !isEnter && od.ExitAt > 0 {
+			tradedAt = od.ExitAt
+		}
+	}
+	return &rpc.SignalOrderMsg{
+		Secret:       secret,
+		LocalID:      localID,
+		OrderID:      leg.OrderID,
+		EntryLocalID: entryID,
+		Symbol:       od.Symbol,
+		Timeframe:    od.Timeframe,
+		Side:         leg.Side,
+		IsShort:      od.Short,
+		Leverage:     od.Leverage,
+		Strategy:     od.Strategy,
+		Tag:          tag,
+		MaxDelaySecs: maxDelaySecs,
+		Price:        leg.Price,
+		Amount:       leg.Amount,
+		Filled:       leg.Filled,
+		Average:      leg.Average,
+		Cost:         leg.Filled * leg.Average,
+		Fee:          leg.Fee,
+		FeeAsset:     leg.FeeType,
+		Status:       int32(leg.Status),
+		TradedAt:     tradedAt,
 	}, true
 }

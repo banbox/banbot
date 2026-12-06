@@ -246,6 +246,13 @@ rpc_channels:  # RPC channels for sending message notifications
     keywords: []  # Message filter keywords
     retry_delay: 5  # Retry interval in seconds (current sender behavior)
     disable: true  # Whether to disable
+signal_push:  # Push filled live order legs to a bansite signal (copy trading); live only, see Notifications
+  enable: false
+  addr: www.banbot.site:6788  # optional
+  secret: ""  # bansite signal secret; never logged, hidden in config views
+  accounts: []  # empty = all accounts
+  strategies: []  # empty = all strategies
+  max_delay_secs: 0  # default max follow delay; 0 = bansite signal default
 webhook:  # Message types that can be sent via RPC
   entry:
     content: "{name} {action}\\nSymbol: {pair} {timeframe}\\nTag: {strategy}  {enter_tag}\\nPrice: {price:.5f}\\nCost: {value:.2f}"

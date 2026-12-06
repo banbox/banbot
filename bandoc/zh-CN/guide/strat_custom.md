@@ -123,6 +123,7 @@ type TradeStrat struct {
 	BatchInOut    bool    // 是否在主周期OnData(RoleMain)/OnBar后批量执行入场/出场
 	BatchInfo     bool    // 是否在辅助周期OnData(RoleInfo)/OnInfoBar后执行批量处理
 	StakeRate     float64 // 相对基础金额开单倍率
+	SignalMaxDelaySecs int32 // 信号推送：此策略信号的最大跟单延迟（秒），0 用 signal_push.max_delay_secs；单个订单可用 EnterReq.Infos["max_delay_secs"] 覆盖
     StopLoss      float64 // 此策略打开所有订单的默认止损比率（不带杠杆）
 	StopEnterBars int // 限价单如果超过给定K线仍未入场则取消
 	OrderOnRotation string // 品种被轮换移出后的旧任务：open表示有订单时仍允许继续开单；平仓与否见pairmgr.pos_on_rotation

@@ -197,6 +197,7 @@ func (r *Runtime) OrderNotifyCallback() biz.FnOdCb {
 		defer func() { _ = recover() }()
 		// Score update for strat_perf: inert unless enabled for the job.
 		r.observeClosedOrder(od, isEnter)
+		r.pushSignalOrder(od, isEnter, account)
 		msg, ok := biz.NewOrderMessage(od, isEnter, account)
 		if !ok {
 			return
@@ -235,6 +236,7 @@ func (r *Runtime) NotifyStarted() {
 		return
 	}
 	cnt := r.openOrderCount()
+	r.resendOpenSignalEntries()
 	n.Post(map[string]interface{}{
 		"type": rpc.MsgTypeStatus, "account": r.defaultAccount,
 		"status": fmt.Sprintf("orders: %d restored, %d deleted, %d added, %d opened", cnt, 0, 0, cnt),

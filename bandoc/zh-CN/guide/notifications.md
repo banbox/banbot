@@ -78,6 +78,25 @@ accounts:
 
 在默认的 prod/dry-run 共享账户路径上，机器人的每个账户都有自己的通知会话。Telegram 渠道（`type: telegram`，包括账户对它的引用）只为第一个可交易账户启动（账户名最小者，排除 `no_trade` 账户；只有一个账户时即该账户），因为一个 bot token 在一个进程内只允许一个命令监听；其他账户跳过并记告警。企业微信和邮件渠道对每个账户都有效。消息异步发送：经容量 256 的有界队列，队列满时丢弃并告警。启动时发送状态消息，关停时发送 `bot stop` 消息并最多等待 3 秒，仍在队列中的消息会被丢弃。异常告警走同一队列。
 
+## 信号推送
+
+`signal_push` 把实盘订单每个成交腿（入场、出场、部分平仓）推送到 bansite 信号，供跟单者复制。仅真实实盘（`env: prod/test`）生效；dry-run 和回测不推送。
+
+```yml
+signal_push:
+  enable: true
+  addr: www.banbot.site:6788   # 可省略
+  secret: "<bansite 信号密钥>"
+  accounts: []                 # 空表示全部账户
+  strategies: []               # 空表示全部策略
+  max_delay_secs: 0            # 默认最大跟单延迟，0 表示用 bansite 信号默认值
+```
+
+- 密钥不会写入日志，配置展示时会被屏蔽。
+- `max_delay_secs` 优先级：`EnterReq.Infos["max_delay_secs"]`（单个信号）> `TradeStrat.SignalMaxDelaySecs`（策略）> `signal_push.max_delay_secs` > 0。
+- 消息进入容量 1024 的队列（满则丢最旧），由后台独立连接发送；发送失败按退避重试，重连后重发。每个腿有稳定的 `local_id`（`<订单Key>#enter`、`<订单Key>#exit#<出场时间>`），重发是幂等的。重启后会重发未平仓订单的入场腿。
+- 只推送完全成交的腿，不推送入场的部分成交。
+
 ## 企业微信与 Telegram
 
 企业微信使用 `type: wework`，填写 `corp_id`、`agent_id`、`corp_secret`、`touser`。Telegram 自建机器人使用 `type: telegram`，填写 `token`、`chat_id` 等字段；全部配置形式见配置模板。

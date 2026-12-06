@@ -244,6 +244,13 @@ rpc_channels:  # 支持的全部rpc渠道
     keywords: []  # 消息过滤关键词
     retry_delay: 5  # 重试间隔，秒（按当前发送实现）
     disable: true  # 是否禁用
+signal_push:  # 把实盘订单成交腿推送到 bansite 信号（跟单）；仅实盘，详见消息通知
+  enable: false
+  addr: www.banbot.site:6788  # 可省略
+  secret: ""  # bansite 信号密钥；不写日志，配置展示时屏蔽
+  accounts: []  # 空表示全部账户
+  strategies: []  # 空表示全部策略
+  max_delay_secs: 0  # 默认最大跟单延迟；0 表示用 bansite 信号默认值
 webhook:  # 发送消息的配置
   entry:  # 入场消息
     content: "{name} {action}\n标的：{pair} {timeframe}\n信号：{strategy}  {enter_tag}\n价格：{price:.5f}\n花费：{value:.2f}"

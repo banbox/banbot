@@ -44,6 +44,10 @@ type TradeStrat struct {
 	Outputs         []string    // The content of the text file output by the strategy, where each string is one line 策略输出的文本文件内容，每个字符串是一行
 	Policy          *config.RunPolicyConfig
 
+	// SignalMaxDelaySecs is the max follow delay (seconds) of this strategy's pushed signals; 0 uses signal_push.max_delay_secs. One order overrides it via EnterReq.Infos["max_delay_secs"].
+	// 信号推送：此策略信号的最大跟单延迟秒数，0用配置默认值；单个订单可通过EnterReq.Infos["max_delay_secs"]覆盖
+	SignalMaxDelaySecs int32
+
 	// Explicit runtimes bind these concrete dependencies once while loading a
 	// strategy. Legacy strategies leave them nil and keep the compatibility
 	// facade behavior.

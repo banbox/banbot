@@ -161,6 +161,7 @@ type Config struct {
 	RPCChannels           map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels"`
 	Mail                  *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail"`
 	Webhook               map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook"`
+	SignalPush            *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push"`
 	LLMModels             map[string]*llm.LLMModelConfig    `yaml:"llm_models" mapstructure:"llm_models"`
 }
 
@@ -201,6 +202,17 @@ type BtInLiveConfig struct {
 	Cron   string   `yaml:"cron" mapstructure:"cron"`
 	Acount string   `yaml:"account" mapstructure:"account"`
 	MailTo []string `yaml:"mail_to" mapstructure:"mail_to"`
+}
+
+// SignalPushConfig pushes filled live order legs to a bansite signal (copy trading).
+// SignalPushConfig 把实盘订单成交腿推送到bansite信号（用于跟单）
+type SignalPushConfig struct {
+	Enable       bool     `yaml:"enable" mapstructure:"enable"`
+	Addr         string   `yaml:"addr,omitempty" mapstructure:"addr"`                     // BanConn address, default www.banbot.site:6788
+	Secret       string   `yaml:"secret,omitempty" mapstructure:"secret"`                 // signal secret issued by bansite
+	Accounts     []string `yaml:"accounts,omitempty,flow" mapstructure:"accounts"`        // only push these accounts, empty=all
+	Strategies   []string `yaml:"strategies,omitempty,flow" mapstructure:"strategies"`    // only push these strategies, empty=all
+	MaxDelaySecs int32    `yaml:"max_delay_secs,omitempty" mapstructure:"max_delay_secs"` // default max follow delay, 0=use the signal default on bansite
 }
 
 type StratPerfConfig struct {

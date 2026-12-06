@@ -78,6 +78,25 @@ Dashboard Configuration shows notification channel types visible to the selected
 
 On the default prod / dry-run shared-account path every account of a robot has its own notification session. Telegram channels (`type: telegram`, including account references to them) are started only for the first tradable account (smallest account name, `no_trade` accounts excluded; with a single account, that account), because one bot token allows a single command listener per process; the other accounts skip them and a warning is logged. WeCom and email channels work for every account. Messages are asynchronous: they go through a bounded queue of 256 and are dropped, with a warning, when it is full. A startup status message is sent, and a `bot stop` message is sent on shutdown with a wait of at most 3 seconds; anything still queued is discarded. Exception alerts are sent through the same queue.
 
+## Signal push
+
+`signal_push` pushes every filled live order leg (entry, exit, partial exit) to a bansite signal so followers can copy it. It only runs for real live trading (`env: prod/test`); dry-run and backtests never push.
+
+```yml
+signal_push:
+  enable: true
+  addr: www.banbot.site:6788   # optional
+  secret: "<signal secret from bansite>"
+  accounts: []                 # empty = all accounts
+  strategies: []               # empty = all strategies
+  max_delay_secs: 0            # default max follow delay, 0 = bansite signal default
+```
+
+- The secret is never written to logs and is hidden in config views.
+- `max_delay_secs` priority: `EnterReq.Infos["max_delay_secs"]` (one signal) > `TradeStrat.SignalMaxDelaySecs` (strategy) > `signal_push.max_delay_secs` > 0.
+- Messages are queued (1024, oldest dropped when full) and sent by a background connection; failed sends are retried with backoff and re-sent after a reconnect. Each leg has a stable `local_id` (`<order key>#enter`, `<order key>#exit#<exit time>`), so re-sends are idempotent. After a restart the entry legs of open orders are sent again.
+- Only fully filled legs are pushed; partial entry fills are not.
+
 ## WeCom and Telegram
 
 WeCom uses `type: wework` with `corp_id`, `agent_id`, `corp_secret` and `touser`. A custom Telegram bot uses `type: telegram` with `token`, `chat_id` and related settings. See the configuration template for all forms.

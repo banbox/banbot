@@ -123,6 +123,7 @@ type TradeStrat struct {
 	BatchInOut    bool    // Whether to batch execute entry/exit after main OnData(RoleMain)/OnBar
 	BatchInfo     bool    // Whether to batch process after auxiliary OnData(RoleInfo)/OnInfoBar
 	StakeRate     float64 // Relative basic amount billing rate
+	SignalMaxDelaySecs int32 // signal_push: max follow delay (seconds) of this strategy's signals, 0 = use signal_push.max_delay_secs; one order overrides it with EnterReq.Infos["max_delay_secs"]
     StopLoss      float64 // Default stop loss rate for all orders opened by this strategy (without leverage).
 	StopEnterBars int     // If the limit order exceeds the given K line and still does not enter the market, it will be cancelled
 	OrderOnRotation string // Old job after its symbol is rotated out: "open" keeps allowing new orders while it holds orders; whether positions are closed is set by pairmgr.pos_on_rotation

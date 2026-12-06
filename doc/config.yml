@@ -210,6 +210,13 @@ mail:  # 发送邮件配置
   port: 465
   username: user1
   password: pwd
+signal_push:  # 信号推送：实盘订单成交后推送到 bansite 信号，供跟单使用（仅 env 为 prod/test 的实盘；dry_run/回测不推送）
+  enable: false
+  addr: www.banbot.site:6788  # bansite BanConn 地址，可省略
+  secret: ""  # bansite 信号密钥，勿写入日志；配置展示时会被屏蔽
+  accounts: []  # 只推送这些账户，空表示全部
+  strategies: []  # 只推送这些策略，空表示全部
+  max_delay_secs: 0  # 默认最大跟单延迟（秒），0 表示用 bansite 信号自身的默认值；优先级：EnterReq.Infos["max_delay_secs"] > TradeStrat.SignalMaxDelaySecs > 本配置
 webhook:  # 发送消息的配置
   entry:  # 入场消息
     content: "{name} {action}\n标的：{pair} {timeframe}\n信号：{strategy}  {enter_tag}\n价格：{price:.5f}\n花费：{value:.2f}"
