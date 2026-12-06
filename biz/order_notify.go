@@ -118,15 +118,32 @@ func parseSecs(raw interface{}) int32 {
 	return int32(f)
 }
 
-// SignalEnterLocalID is the stable local_id of an order's entry leg.
-func SignalEnterLocalID(od *ormo.InOutOrder) string {
-	return od.Key() + "#enter"
+// signalOrderBase identifies the position independent of order splits.
+// CutPart bumps the remaining order's EnterAt (and so its Key()) after every
+// partial exit, so Key() cannot link a later exit to the entry that was sent
+// earlier; Enter.CreateAt survives splits and restarts.
+func signalOrderBase(od *ormo.InOutOrder) string {
+	side := "long"
+	if od.Short {
+		side = "short"
+	}
+	at := od.EnterAt
+	if od.Enter != nil && od.Enter.CreateAt > 0 {
+		at = od.Enter.CreateAt
+	}
+	return strings.Join([]string{od.Symbol, od.Strategy, side, od.EnterTag, strconv.FormatInt(at, 10)}, "|")
 }
 
-// SignalExitLocalID is the stable local_id of one exit leg. A partial exit
-// shares Key() with its parent, so ExitAt tells the legs apart.
+// SignalEnterLocalID is the stable local_id of an order's entry leg; it stays
+// the same after partial exits split the order.
+func SignalEnterLocalID(od *ormo.InOutOrder) string {
+	return signalOrderBase(od) + "#enter"
+}
+
+// SignalExitLocalID is the stable local_id of one exit leg. Partial exits share
+// the entry base, so ExitAt tells the legs apart.
 func SignalExitLocalID(od *ormo.InOutOrder) string {
-	return od.Key() + "#exit#" + strconv.FormatInt(od.ExitAt, 10)
+	return signalOrderBase(od) + "#exit#" + strconv.FormatInt(od.ExitAt, 10)
 }
 
 // NewSignalOrderMsg builds the bansite signalOrder payload for a filled order

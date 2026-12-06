@@ -58,6 +58,10 @@ type SignalOrderMsg struct {
 	TradedAt     int64   `json:"traded_at"`
 }
 
+// SignalTokenFetcher obtains the BanConn AES key for a connection name from
+// bansite (/api/banconn/token); replaced in tests that run a local bansite.
+var SignalTokenFetcher = getSessionSecretForName
+
 // SignalPusher is the bounded, re-sending queue in front of one connection.
 type SignalPusher struct {
 	send   func(*SignalOrderMsg) error
@@ -288,7 +292,7 @@ func StartSignalPush(state *core.State, cfg *config.SignalPushConfig, botName, p
 		if client != nil {
 			return client, nil
 		}
-		aesKey, err := getSessionSecretForName(proxy, name)
+		aesKey, err := SignalTokenFetcher(proxy, name)
 		if err != nil {
 			return nil, fmt.Errorf("get banconn token: %s", err.Short())
 		}
@@ -309,7 +313,7 @@ func StartSignalPush(state *core.State, cfg *config.SignalPushConfig, botName, p
 		}
 		cli.ReInitConn = func() {
 			ready.Store(false)
-			key, err2 := getSessionSecretForName(proxy, name)
+			key, err2 := SignalTokenFetcher(proxy, name)
 			if err2 != nil {
 				log.Error("signal push: re-init failed, get banconn token fail", zap.String("err", err2.Short()))
 				return

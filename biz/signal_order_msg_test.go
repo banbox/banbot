@@ -21,7 +21,7 @@ func TestNewSignalOrderMsgLegs(t *testing.T) {
 	if !ok {
 		t.Fatal("enter leg rejected")
 	}
-	if enter.LocalID != od.Key()+"#enter" || enter.EntryLocalID != "" || enter.Tag != "long1" || enter.Side != "buy" ||
+	if enter.LocalID != signalOrderBase(od)+"#enter" || enter.EntryLocalID != "" || enter.Tag != "long1" || enter.Side != "buy" ||
 		enter.Timeframe != "1h" || enter.FeeAsset != "USDT" || enter.TradedAt != 1500 || enter.MaxDelaySecs != 9 ||
 		enter.Cost != 202 || enter.Secret != "sec" || enter.Status != int32(ormo.OdStatusClosed) {
 		t.Fatalf("enter: %+v", enter)
@@ -30,7 +30,7 @@ func TestNewSignalOrderMsgLegs(t *testing.T) {
 	if !ok {
 		t.Fatal("exit leg rejected")
 	}
-	if exit.LocalID != od.Key()+"#exit#2000" || exit.EntryLocalID != enter.LocalID || exit.Tag != "tp" || exit.Side != "sell" || exit.Filled != 1 || exit.TradedAt != 2500 {
+	if exit.LocalID != signalOrderBase(od)+"#exit#2000" || exit.EntryLocalID != enter.LocalID || exit.Tag != "tp" || exit.Side != "sell" || exit.Filled != 1 || exit.TradedAt != 2500 {
 		t.Fatalf("exit: %+v", exit)
 	}
 }
@@ -90,5 +90,22 @@ func TestResolveSignalMaxDelayPriority(t *testing.T) {
 	od.SetInfo(SignalMaxDelayInfoKey, "bad")
 	if got := ResolveSignalMaxDelay(od, 20, 30); got != 20 {
 		t.Fatalf("invalid falls through %d", got)
+	}
+}
+
+// CutPart bumps the remaining order's EnterAt (hence Key()); the entry leg id
+// sent before the split must still match the later exit's entry_local_id.
+func TestSignalLocalIDsSurvivePartialExitSplit(t *testing.T) {
+	od := signalTestOrder()
+	od.Enter.CreateAt = 900
+	entryID := SignalEnterLocalID(od)
+	od.EnterAt++ // what CutPart does to the parent
+	od.ExitAt = 3000
+	exit, ok := NewSignalOrderMsg(od, false, "s", 0, true)
+	if !ok || exit.EntryLocalID != entryID {
+		t.Fatalf("exit entry id %q, want %q", exit.EntryLocalID, entryID)
+	}
+	if enter, _ := NewSignalOrderMsg(od, true, "s", 0, true); enter.LocalID != entryID {
+		t.Fatalf("entry id changed after split: %q vs %q", enter.LocalID, entryID)
 	}
 }
