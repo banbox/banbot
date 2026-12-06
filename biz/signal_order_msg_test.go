@@ -109,3 +109,18 @@ func TestSignalLocalIDsSurvivePartialExitSplit(t *testing.T) {
 		t.Fatalf("entry id changed after split: %q vs %q", enter.LocalID, entryID)
 	}
 }
+
+func TestNewSignalOrderMsgMarginMode(t *testing.T) {
+	od := signalTestOrder()
+	msg, _ := NewSignalOrderMsg(od, true, "s", 0, true)
+	if msg.MarginMode != "" {
+		t.Fatalf("undeclared must be empty: %q", msg.MarginMode)
+	}
+	for in, want := range map[string]string{"isolated": "isolated", " Cross ": "cross", "CROSSED": "cross", "portfolio": "", "": ""} {
+		od.Info = map[string]interface{}{SignalMarginModeInfoKey: in}
+		msg, _ = NewSignalOrderMsg(od, true, "s", 0, true)
+		if msg.MarginMode != want {
+			t.Fatalf("%q -> %q want %q", in, msg.MarginMode, want)
+		}
+	}
+}

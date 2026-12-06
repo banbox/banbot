@@ -1,7 +1,9 @@
 package rpc
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -95,5 +97,16 @@ func TestSignalPusherEnqueueNeverBlocksAfterStop(t *testing.T) {
 	var nilP *SignalPusher
 	if nilP.Enqueue(&SignalOrderMsg{}) {
 		t.Fatal("nil pusher")
+	}
+}
+
+func TestSignalOrderMsgMarginModeJSON(t *testing.T) {
+	b, err := json.Marshal(&SignalOrderMsg{MarginMode: "isolated"})
+	if err != nil || !strings.Contains(string(b), `"margin_mode":"isolated"`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	var got SignalOrderMsg
+	if err := json.Unmarshal([]byte(`{"local_id":"a"}`), &got); err != nil || got.MarginMode != "" {
+		t.Fatalf("%+v %v", got, err)
 	}
 }

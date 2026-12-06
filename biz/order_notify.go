@@ -63,6 +63,28 @@ func NewOrderMessage(od *ormo.InOutOrder, isEnter bool, account string) (msg map
 // follow delay (seconds); Infos are copied into the order's Info on creation.
 const SignalMaxDelayInfoKey = "max_delay_secs"
 
+// SignalMarginModeInfoKey is the EnterReq.Infos key a strategy sets to declare
+// the margin mode (cross/isolated) its order trades under; Infos are copied
+// into the order's Info on creation. The order itself carries no margin mode
+// (the exchange account setting applies), so without this key the signal's
+// margin_mode is empty rather than guessed.
+const SignalMarginModeInfoKey = "margin_mode"
+
+// SignalMarginMode returns the declared margin mode of the order, normalized to
+// "cross" or "isolated"; any other or missing value yields "".
+func SignalMarginMode(od *ormo.InOutOrder) string {
+	if od == nil || od.IOrder == nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(od.GetInfoString(SignalMarginModeInfoKey))) {
+	case "cross", "crossed":
+		return "cross"
+	case "isolated":
+		return "isolated"
+	}
+	return ""
+}
+
 // ResolveSignalMaxDelay picks the follow delay in seconds by priority: the
 // order's own Info["max_delay_secs"] (single signal) > strategy > config > 0.
 // A non-positive value at one level falls through to the next; 0 lets bansite
@@ -185,6 +207,7 @@ func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDela
 		Side:         leg.Side,
 		IsShort:      od.Short,
 		Leverage:     od.Leverage,
+		MarginMode:   SignalMarginMode(od),
 		Strategy:     od.Strategy,
 		Tag:          tag,
 		MaxDelaySecs: maxDelaySecs,

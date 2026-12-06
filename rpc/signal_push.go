@@ -44,6 +44,7 @@ type SignalOrderMsg struct {
 	Side         string  `json:"side"`
 	IsShort      bool    `json:"is_short"`
 	Leverage     float64 `json:"leverage"`
+	MarginMode   string  `json:"margin_mode"` // "", cross or isolated; empty = unknown, followers must not set it
 	Strategy     string  `json:"strategy"`
 	Tag          string  `json:"tag"`
 	MaxDelaySecs int32   `json:"max_delay_secs"`
