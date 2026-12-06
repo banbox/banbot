@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/llm"
@@ -35,6 +37,60 @@ type PageContext struct {
 	Timeframe string `json:"timeframe,omitempty"`
 	StartMS   int64  `json:"start_ms,omitempty"`
 	EndMS     int64  `json:"end_ms,omitempty"`
+	// Selection is the record the user has picked on the page, and Draft is
+	// an unsaved form in progress. Both are bounded and treated as data.
+	Selection *PageSelection `json:"selection,omitempty"`
+	Draft     *PageDraft     `json:"draft,omitempty"`
+}
+
+// PageSelection names one selected record, such as an optimization trial.
+type PageSelection struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+// PageDraft summarizes an unsaved form. The summary is dropped before the
+// model sees it unless the user allowed sharing trading data.
+type PageDraft struct {
+	Kind    string `json:"kind"`
+	Summary string `json:"summary,omitempty"`
+}
+
+const (
+	maxSelectionID  = 128
+	maxDraftSummary = 2000
+)
+
+var (
+	selectionKinds = []string{"opt_trial", "factor_draft", "order", "approval", "compare_batch", "data_source", "symbol", "bt_task", "bt_draft"}
+	draftKinds     = []string{"backtest_yaml", "optimize", "factor", "deploy"}
+	selectionID    = regexp.MustCompile(`^[A-Za-z0-9_.:/@,+-]{1,128}$`)
+)
+
+// valid bounds the page-reported selection and draft.
+func (c PageContext) valid() bool {
+	if sel := c.Selection; sel != nil &&
+		(!slices.Contains(selectionKinds, sel.Kind) || len(sel.ID) > maxSelectionID || !selectionID.MatchString(sel.ID)) {
+		return false
+	}
+	if d := c.Draft; d != nil && (!slices.Contains(draftKinds, d.Kind) || len(d.Summary) > maxDraftSummary) {
+		return false
+	}
+	return true
+}
+
+// forModel removes what the user has not allowed the model to read.
+func (c PageContext) forModel(live, share bool) PageContext {
+	if share {
+		return c
+	}
+	if live {
+		return PageContext{}
+	}
+	if c.Draft != nil {
+		c.Draft = &PageDraft{Kind: c.Draft.Kind}
+	}
+	return c
 }
 
 type ChatRequest struct {
@@ -73,7 +129,7 @@ var errSteps = errors.New("step_limit")
 func (r ChatRequest) valid() bool {
 	if len(r.Messages) == 0 || len(r.Messages) > maxMessages ||
 		r.Messages[len(r.Messages)-1].Role != schema.User ||
-		len(r.Context.Page) > 256 || len(r.Context.Symbol) > 100 || len(r.Context.Timeframe) > 20 || !r.UI.valid() {
+		len(r.Context.Page) > 256 || len(r.Context.Symbol) > 100 || len(r.Context.Timeframe) > 20 || !r.Context.valid() || !r.UI.valid() {
 		return false
 	}
 	for _, msg := range r.Messages {
@@ -110,11 +166,9 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 	}
 	pageContext, account := req.Context, access.Account
 	privacy := ""
+	pageContext = pageContext.forModel(access.Live, s.shareTradingData)
 	if !s.shareTradingData {
 		account = ""
-		if access.Live {
-			pageContext = PageContext{}
-		}
 		privacy = "Trading data sharing is off. Some tool results are visible only in the browser. " +
 			"Do not ask the user to copy withheld data into the chat. "
 	}

@@ -27,10 +27,12 @@ func validApprovalID(id string) bool {
 
 func (h *apiHandlers) regApprovalAPI(api fiber.Router) {
 	api.Get("/approvals", h.getApprovals)
+	api.Get("/approval_rules", h.getApprovalRules)
 	api.Get("/approvals/:id", h.getApproval)
 	api.Post("/approvals/:id/approve", h.decideApproval(true))
 	api.Post("/approvals/:id/reject", h.decideApproval(false))
 	api.Post("/approvals/:id/verify", h.verifyApproval)
+	h.regKillSwitchAPI(api)
 }
 
 func (h *apiHandlers) withApprovalAccess(c *fiber.Ctx, fn func(account, user string, admin bool) error) error {
@@ -61,18 +63,19 @@ func (h *apiHandlers) getApprovals(c *fiber.Ctx) error {
 			}
 			count = pending
 			for _, record := range records {
-				items = append(items, a.view(record))
+				items = append(items, h.approvalView(record))
 			}
 		}
-		enabled := h.approvalDryRun() && !a.blocked()
+		enabled := h.approvalEnvOK() && !a.blocked()
 		return c.JSON(fiber.Map{"enabled": enabled, "can_approve": admin && enabled, "can_verify": admin && a != nil,
-			"pending_count": count, "items": items})
+			"pending_count": count, "items": items, "real_account": a != nil && a.real,
+			"kill_switch": core.KillSwitch()})
 	})
 }
 
 func (h *apiHandlers) verifyApproval(c *fiber.Ctx) error {
 	return h.withApprovalAccess(c, func(account, user string, admin bool) error {
-		if !admin || !h.approvalDryRun() {
+		if !admin || !h.approvalEnvOK() {
 			return fiber.ErrForbidden
 		}
 		a, id := h.approvals, c.Params("id")
@@ -143,7 +146,8 @@ func (h *apiHandlers) decideApproval(approve bool) fiber.Handler {
 				if err := a.store.transition(record, "pending", nil); err != nil {
 					return approvalHTTPError(err)
 				}
-				return c.JSON(a.view(record))
+				h.notifyApproval("rejected", record, "rejected by "+user)
+				return c.JSON(h.approvalView(record))
 			}
 			return h.approveAndDispatch(c, record)
 		})
@@ -163,20 +167,28 @@ func (h *apiHandlers) authenticateApprover(c *fiber.Ctx, user string) error {
 	if d.Decode(&request) != nil || d.Decode(new(any)) != io.EOF || request.Password == "" {
 		return fiber.ErrBadRequest
 	}
+	return h.authenticatePassword(c, user, request.Password)
+}
+
+// authenticatePassword re-verifies the logged-in user's password against a still-valid token.
+func (h *apiHandlers) authenticatePassword(c *fiber.Ctx, user, password string) error {
 	expires, _ := c.Locals(tokenExpiryKey{}).(time.Time)
 	if !time.Now().Before(expires) {
 		return fiber.ErrUnauthorized
 	}
-	a := h.approvals
+	slots := killPasswordSlots
+	if a := h.approvals; a != nil {
+		slots = a.passwordSlots
+	}
 	select {
-	case a.passwordSlots <- struct{}{}:
-		defer func() { <-a.passwordSlots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	default:
 		return fiber.ErrTooManyRequests
 	}
 	for _, candidate := range h.apiUsers() {
 		if candidate != nil && candidate.Username == user {
-			if verifyAPIPassword(candidate, request.Password) {
+			if verifyAPIPassword(candidate, password) {
 				return nil
 			}
 			break
@@ -187,19 +199,29 @@ func (h *apiHandlers) authenticateApprover(c *fiber.Ctx, user string) error {
 
 func (h *apiHandlers) approveAndDispatch(c *fiber.Ctx, record approvalRecord) error {
 	a := h.approvals
-	if !h.approvalDryRun() || a.blocked() {
+	if !h.approvalEnvOK() || a.blocked() {
+		if core.KillSwitchTripped() {
+			return fiber.NewError(fiber.StatusLocked, "kill_switch")
+		}
 		return fiber.ErrForbidden
 	}
 	rule := h.approvalRule(record)
 	if rule == nil {
 		return fiber.ErrForbidden
 	}
-	if !h.currentApprovalWithin(record, rule) {
-		record.Status, record.Reason, record.CompletedAtMS = "stale", "preview_changed", time.Now().UnixMilli()
+	if paused := h.principalPaused(record); paused != "" {
+		return fiber.NewError(fiber.StatusLocked, "principal_paused:"+paused)
+	}
+	if reason := h.currentApprovalCheck(record, rule); reason != "" {
+		record.Status, record.Reason, record.CompletedAtMS = "stale", reason, time.Now().UnixMilli()
+		if reason != "preview_changed" {
+			record.Status = "failed"
+			h.notifyApproval("rule_limit", record, "refused before dispatch: "+reason)
+		}
 		if err := a.store.transition(record, "pending", nil); err != nil {
 			return approvalHTTPError(err)
 		}
-		return fiber.ErrConflict
+		return fiber.NewError(fiber.StatusConflict, reason)
 	}
 	select {
 	case a.dispatchSlots <- struct{}{}:
@@ -212,12 +234,17 @@ func (h *apiHandlers) approveAndDispatch(c *fiber.Ctx, record approvalRecord) er
 		return approvalHTTPError(err)
 	}
 	record.Status = "dispatching"
-	limits := approvalDispatchLimits{Window: approvalWindow, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight, MaxCumulative: rule.MaxCumulative}
+	limits := approvalDispatchLimits{Window: approvalWindow, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight,
+		MaxCumulative: rule.MaxCumulative, DailyCalls: rule.DailyMaxCalls, DailyNotional: rule.DailyMaxNotional}
 	if err := a.store.transition(record, "pending", &limits); err != nil {
 		_ = guard.Close()
 		<-a.dispatchSlots
+		if errors.Is(err, errApprovalLimit) {
+			h.notifyApproval("rule_limit", record, "approval limit reached: "+err.Error())
+		}
 		return approvalHTTPError(err)
 	}
+	h.notifyApproval("approved", record, "approved by "+record.Approver+", dispatching")
 	a.active.Store(record.ID, true)
 	a.workers.Add(1)
 	go h.dispatchApproval(record, guard)
@@ -225,7 +252,7 @@ func (h *apiHandlers) approveAndDispatch(c *fiber.Ctx, record approvalRecord) er
 	if err != nil {
 		return approvalHTTPError(err)
 	}
-	return c.JSON(a.view(claimed))
+	return c.JSON(h.approvalView(claimed))
 }
 
 func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
@@ -257,7 +284,9 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 		switch {
 		case time.Now().UnixMilli() >= record.ExpiresAtMS:
 			reason = "approval_expired"
-		case !h.approvalDryRun() || blocked || rule == nil:
+		case core.KillSwitchTripped():
+			reason = "kill_switch"
+		case !h.approvalEnvOK() || blocked || rule == nil:
 			reason = "authorization_changed"
 		default:
 			return nil
@@ -271,19 +300,21 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 		}
 		return authorize(rule, a.blocked())
 	}
-	stale := func() *errs.Error {
+	refuse := func(why string) *errs.Error {
 		if reason == "" {
-			reason = "preview_changed"
+			reason = why
 		}
-		return errs.NewMsg(errs.CodeParamInvalid, "preview_changed")
+		return errs.NewMsg(errs.CodeParamInvalid, "%s", why)
 	}
+	stale := func() *errs.Error { return refuse("preview_changed") }
 	check := func() *errs.Error {
 		rule := h.approvalRule(record)
 		if err := checkMarker(rule); err != nil {
 			return err
 		}
-		if !h.currentApprovalWithin(record, rule) {
-			return stale()
+		// The preview is recomputed from the latest prices here, before anything is written.
+		if why := h.currentApprovalCheck(record, rule); why != "" {
+			return refuse(why)
 		}
 		return nil
 	}
@@ -351,13 +382,30 @@ func (h *apiHandlers) dispatchApproval(record approvalRecord, guard *os.File) {
 	}
 	_ = guard.Close()
 	_ = os.Remove(guard.Name())
+	h.afterDispatch(record)
+}
+
+// currentApprovalCheck re-reads the preview with the latest prices and returns "" when the approval may still
+// run, "preview_changed" when the target moved past what was approved, or "rule_<code>" for a rule violation.
+func (h *apiHandlers) currentApprovalCheck(record approvalRecord, rule *config.LiveMCPApprovalRule) string {
+	current, err := h.readApprovalPreview(record)
+	if err != nil || record.Fingerprint == "" || record.Fingerprint != approvalFingerprint(record.Action, record.Command) ||
+		record.Fingerprint != approvalFingerprint(record.Action, record.Preview.Parameters) ||
+		!approvalPreviewWithin(record.Preview, current) {
+		return "preview_changed"
+	}
+	now := time.Now()
+	if v := approvalViolation(rule, record.Action, current, now); v != "" {
+		return "rule_" + v
+	}
+	if v := approvalViolation(rule, record.Action, record.Preview, now); v != "" {
+		return "rule_" + v
+	}
+	return ""
 }
 
 func (h *apiHandlers) currentApprovalWithin(record approvalRecord, rule *config.LiveMCPApprovalRule) bool {
-	current, err := h.readApprovalPreview(record)
-	return err == nil && record.Fingerprint != "" && record.Fingerprint == approvalFingerprint(record.Action, record.Command) &&
-		record.Fingerprint == approvalFingerprint(record.Action, record.Preview.Parameters) &&
-		approvalAllowed(rule, current) && approvalAllowed(rule, record.Preview) && approvalPreviewWithin(record.Preview, current)
+	return h.currentApprovalCheck(record, rule) == ""
 }
 
 func approvalHTTPError(err error) error {
@@ -366,6 +414,8 @@ func approvalHTTPError(err error) error {
 		return fiber.ErrNotFound
 	case errors.Is(err, errApprovalConflict), errors.Is(err, errApprovalExpired):
 		return fiber.ErrConflict
+	case errors.Is(err, errApprovalDaily):
+		return fiber.NewError(fiber.StatusTooManyRequests, "daily_limit")
 	case errors.Is(err, errApprovalLimit):
 		return fiber.ErrTooManyRequests
 	default:

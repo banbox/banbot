@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -21,6 +22,9 @@ const (
 
 type node struct {
 	id, endpoint, secret string
+	label                string
+	link                 *link // non-nil for a node that registered over the reverse WebSocket
+	lastOK               atomic.Int64
 	timeout, ttl         time.Duration
 	pageSize             int
 	slots                chan struct{}
@@ -155,10 +159,26 @@ func (n *node) read(ctx context.Context, token tokenRecord, account, tool string
 	return n.response(account, snap, false), nil
 }
 
-func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe bool) (nodeResult, bool, *mcp.ToolError) {
+// reply is a transport-independent node answer that mirrors the HTTP read endpoint.
+type reply struct {
+	status int
+	ack    bool
+	body   []byte
+}
+
+func (n *node) exchange(ctx context.Context, grant grantKey, body []byte, probe bool) (reply, error) {
+	if n.link != nil {
+		var request ReadRequest
+		if err := json.Unmarshal(body, &request); err != nil {
+			return reply{}, err
+		}
+		deadline, _ := ctx.Deadline()
+		return n.link.call(ctx, Frame{Type: FrameReq, Name: request.Name, Arguments: request.Arguments,
+			Subject: grant.subject, Account: grant.account, AuthorizeOnly: probe, Deadline: deadlineText(deadline)})
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nodeResult{}, false, unavailable()
+		return reply{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+n.secret)
 	req.Header.Set(SubjectHeader, grant.subject)
@@ -173,14 +193,39 @@ func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe b
 	}
 	res, err := n.client.Do(req)
 	if err != nil {
-		return nodeResult{}, false, nodeFailure(ctx)
+		return reply{}, err
 	}
 	defer res.Body.Close()
-	switch res.StatusCode {
+	out := reply{status: res.StatusCode}
+	if values := res.Header.Values(AuthorizeOnlyHeader); len(values) == 1 && values[0] == "1" {
+		out.ack = true
+	}
+	if res.StatusCode == http.StatusOK {
+		out.body, err = io.ReadAll(io.LimitReader(res.Body, maxNodeResponse+1))
+		if err != nil {
+			return reply{}, err
+		}
+	}
+	return out, nil
+}
+
+func deadlineText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe bool) (nodeResult, bool, *mcp.ToolError) {
+	rep, err := n.exchange(ctx, grant, body, probe)
+	if err != nil {
+		return nodeResult{}, false, nodeFailure(ctx)
+	}
+	switch rep.status {
 	case http.StatusOK:
 		// Older nodes ignore the probe header and return a newly authorized read.
 	case http.StatusNoContent:
-		if values := res.Header.Values(AuthorizeOnlyHeader); probe && len(values) == 1 && values[0] == "1" {
+		if probe && rep.ack {
 			return nodeResult{}, true, nil
 		}
 		return nodeResult{}, false, unavailable()
@@ -193,12 +238,9 @@ func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe b
 	default:
 		return nodeResult{}, false, unavailable()
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxNodeResponse+1))
-	if err != nil {
-		return nodeResult{}, false, nodeFailure(ctx)
-	}
+	raw := rep.body
 	var result nodeResult
-	if len(raw) > maxNodeResponse || bytes.Contains(raw, []byte(n.secret)) || json.Unmarshal(raw, &result) != nil {
+	if len(raw) > maxNodeResponse || n.secret != "" && bytes.Contains(raw, []byte(n.secret)) || json.Unmarshal(raw, &result) != nil {
 		return nodeResult{}, false, unavailable()
 	}
 	if result.Error != nil {
@@ -214,6 +256,7 @@ func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe b
 		utc := result.DataAt.UTC()
 		result.DataAt = &utc
 	}
+	n.lastOK.Store(time.Now().UnixMilli())
 	return result, false, nil
 }
 
@@ -277,4 +320,8 @@ func nodeToolFailure(failure *mcp.ToolError) *mcp.ToolError {
 
 func toolError(stage, field, reason string) *mcp.ToolError {
 	return &mcp.ToolError{Stage: stage, Field: field, Reason: reason}
+}
+
+func offlineError() *mcp.ToolError {
+	return retryableUnavailable("offline", "node is offline; it will be reachable again when the robot reconnects")
 }

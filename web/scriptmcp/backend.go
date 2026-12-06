@@ -29,7 +29,7 @@ type scopeInfo struct {
 // NewBackend builds the adapter. r may be nil, in which case a registry over s is created.
 func NewBackend(s script.Store, r *script.Registry) *Backend {
 	if r == nil {
-		r = script.NewRegistry(s)
+		r = script.NewRegistry(s, script.RegistryOptions{OnAutoRollback: script.RecordAutoRollbacks(s, nil)})
 	}
 	return &Backend{S: s, R: r, Eng: DefaultEngine(), scopes: map[string]scopeInfo{}, metas: map[string]progInfo{}}
 }
@@ -62,7 +62,7 @@ func (b *Backend) version(name string, info script.VersionInfo, source string, w
 	pi := b.meta(name, info.Hash, source)
 	m := pi.meta
 	v := Version{Name: name, Version: info.N, Hash: pi.hash, Slot: m.Slot, Capabilities: m.Capabilities, Meta: m,
-		Note: info.Note, CreatedMS: info.CreatedMS}
+		Note: info.Note, Author: info.Author, CreatedMS: info.CreatedMS}
 	if withSource {
 		v.Source = source
 	}
@@ -145,7 +145,7 @@ func (b *Backend) Active(name string) (Active, bool) {
 	sc := b.scopes[name]
 	b.mu.Unlock()
 	return Active{Name: name, Version: ver, Hash: pi.hash, Slot: m.Slot, Capabilities: m.Capabilities,
-		Symbols: sc.act.Symbols, Timeframes: sc.act.Timeframes, Cron: sc.act.Cron, ActivatedMS: sc.at}, true
+		Symbols: sc.act.Symbols, Timeframes: sc.act.Timeframes, Cron: sc.act.Cron, ActivatedMS: max(info.ActivatedMS, sc.at)}, true
 }
 
 func (b *Backend) ActiveAll() []Active {

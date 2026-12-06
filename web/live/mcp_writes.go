@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 )
 
@@ -49,6 +50,7 @@ type liveMCPJobEnabled struct {
 }
 
 func (h *apiHandlers) registerMCPWrites(r *mcp.Registry) {
+	h.registerKillSwitchTools(r)
 	mcp.Register(r, "get_operation", "Read your own approval operation by ID from an approval request or list_operations", mcp.Read,
 		func(ctx context.Context, args struct {
 			ID string `json:"id"`
@@ -136,8 +138,11 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 		return nil, liveToolError("validation", "idempotency_key", "provide a key up to 128 bytes without whitespace or control characters")
 	}
 	a := h.approvals
-	if !h.approvalDryRun() || a.blocked() {
-		return nil, liveToolError("authorization", "action", "dry-run approvals are disabled or blocked")
+	if core.KillSwitchTripped() {
+		return nil, liveToolError("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
+	}
+	if !h.approvalEnvOK() || a.blocked() {
+		return nil, liveToolError("authorization", "action", "approvals are disabled or blocked for this account")
 	}
 	now := time.Now()
 	var id [16]byte
@@ -178,6 +183,9 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 	if record.Fingerprint == "" {
 		return nil, liveToolError("validation", "action", "invalid command parameters")
 	}
+	if paused := h.principalPaused(record); paused != "" {
+		return nil, liveToolError("authorization", "principal", "paused: unresolved approval "+paused+" needs admin verification")
+	}
 	prior, err := a.store.getByKey(record)
 	if err == nil {
 		if prior.Fingerprint != record.Fingerprint {
@@ -192,10 +200,13 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 	if previewErr != nil {
 		return nil, previewErr
 	}
-	if !approvalAllowed(rule, preview) {
-		return nil, liveToolError("authorization", "targets", "target is not allowlisted or exceeds notional limits")
+	if violation := approvalViolation(rule, record.Action, preview, now); violation != "" {
+		record.Preview = preview
+		h.notifyApproval("rule_limit", record, "refused: "+violation)
+		return nil, liveToolError("authorization", "targets", "target is not allowlisted or exceeds the rule limits ("+violation+")")
 	}
 	record.Preview = preview
+	candidateID := record.ID
 	record, err = a.store.create(record, approvalWindow, rule.MaxCalls, 10)
 	switch {
 	case errors.Is(err, errApprovalLimit):
@@ -204,6 +215,9 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 		return nil, liveToolError("conflict", "idempotency_key", "key already used with different parameters")
 	case err != nil:
 		return nil, liveToolError("execution", "action", "approval journal unavailable")
+	}
+	if record.ID == candidateID {
+		h.notifyApproval("requested", record, "waiting for an admin; expires in 2 minutes")
 	}
 	return a.mcpPreview(record), nil
 }

@@ -17,11 +17,15 @@ func newMCPDoctorCommand() *cobra.Command {
 	var opts mcpLaunchOptions
 	var strategy string
 	var timeout time.Duration
+	var mcpURL, name, tokenEnv, tokenFile, account, client string
 	cmd := &cobra.Command{
 		Use: "doctor", Short: "check the strategy binary, research paths, MCP handshake and permissions", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if timeout <= 0 {
 				return fmt.Errorf("--timeout must be positive")
+			}
+			if mcpURL != "" || name != "" {
+				return runHTTPDoctorCommand(cmd, mcpURL, name, tokenEnv, tokenFile, account, client, timeout)
 			}
 			entry, err := opts.launch()
 			if err != nil {
@@ -50,7 +54,7 @@ func newMCPDoctorCommand() *cobra.Command {
 			}
 			defer session.Close()
 			identity := session.InitializeResult()
-			if identity == nil || identity.ServerInfo == nil || identity.ServerInfo.Name != "banbot" || identity.ProtocolVersion == "" {
+			if identity == nil || identity.ServerInfo == nil || !(identity.ServerInfo.Name == "banbot" || strings.HasPrefix(identity.ServerInfo.Name, "banbot-")) || identity.ProtocolVersion == "" {
 				return fmt.Errorf("MCP handshake did not identify a Banbot server")
 			}
 			count, err := checkMCPTools(ctx, session, opts.research)
@@ -71,6 +75,12 @@ func newMCPDoctorCommand() *cobra.Command {
 	}
 	opts.bind(cmd)
 	cmd.Flags().StringVar(&strategy, "strategy", "", "also require a specific registered strategy name")
+	cmd.Flags().StringVar(&mcpURL, "url", "", "check a remote Streamable HTTP endpoint instead of the stdio binary")
+	cmd.Flags().StringVar(&name, "name", "", "check a saved connection (created by `bot mcp connect`)")
+	cmd.Flags().StringVar(&tokenEnv, "token-env", "", "environment variable holding the bearer token")
+	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding the bearer token")
+	cmd.Flags().StringVar(&account, "account", "", "live account sent as X-Account")
+	cmd.Flags().StringVar(&client, "client", "", "also check that this client's configuration contains the saved connection (with --name)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 20*time.Second, "maximum time for MCP checks")
 	return cmd
 }
@@ -102,7 +112,8 @@ func mcpResearchProfileTool(name string) bool {
 	case "submit_backtest", "submit_optimize", "submit_data_download", "cancel_task",
 		"submit_backtest_batch", "submit_backtest_grid", "rerun_backtest",
 		"get_backtest_batch", "get_backtest_config_snapshot", "get_backtest_report_snapshot",
-		"get_backtest_order_lifecycle", "get_backtest_factor_timeline", "script_run":
+		"get_backtest_order_lifecycle", "get_backtest_factor_timeline", "script_run",
+		"test_setup", "factor_research_submit":
 		return true
 	default:
 		return false

@@ -1,5 +1,7 @@
 # Banbot script writing
 
+If no script tools are visible, follow `banbot-onboarding` and `banbot-connect`. Describe what the script will do to the user in plain words before saving; saving and activating are writes handled by `banbot-risk-confirm`.
+
 1. Call `get_kb` with `names: ["script"]` once, or `script_api_ref` with the target `slot`, to read the slot contract, entry function, capability ceiling and runnable examples. Pick the smallest slot and capability set that does the job: `research` and `ui` for one-off analysis, `filter` for symbol selection, `signal` for periodic notifications. Prefer notify-only over `trade`.
 2. Write the complete source with a literal top-level `const meta = {name, slot, capabilities, params}` and the slot's fixed entry function. Keep state in `ctx.state`. Read data only through `ctx.data`. Custom columns can be NULL, so never treat a missing value as zero.
 3. Call `script_run` with `source`, optional `params`, `input` and `asof_ms`. It validates and trial-runs in one call as a dry run, so notifications, intents and UI commands are captured and never sent. Browser assistant requests allow at most 12 tool calls, so do not spend them on separate validation.

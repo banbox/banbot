@@ -106,6 +106,125 @@ var uiTools = []uiTool{
 	{Tool: "ui_clear", Op: "clear", Keys: nil,
 		Desc: "Display only. Remove everything previously drawn by the assistant on the chart.",
 		Make: func() map[string]*schema.ParameterInfo { return map[string]*schema.ParameterInfo{} }},
+	{Tool: "ui_open_page", Op: "openPage", Keys: []string{"route", "id"},
+		Desc: "Display only. Open a page of this Web UI for the user. Research routes: backtest_item (needs numeric id), backtest, backtest_new, tasks, strategy, data, optimize, factor, deploy, script, setting. " +
+			"Live routes: order (optional numeric id), approvals (optional approval id), script, setting. Opening a page never submits or approves anything.",
+		Make: func() map[string]*schema.ParameterInfo {
+			return map[string]*schema.ParameterInfo{
+				"route": {Type: schema.String, Required: true, Desc: "Route name from the list above"},
+				"id":    {Type: schema.String, Desc: "Record ID for backtest_item, order or approvals"}}
+		}},
+	{Tool: "ui_focus_item", Op: "focusItem", Keys: []string{"kind", "id"},
+		Desc: "Display only. Scroll to and highlight one row in the table on the current page: an optimization trial (opt_trial), order, approval, backtest task or symbol. Does not open or change the record.",
+		Make: func() map[string]*schema.ParameterInfo {
+			return map[string]*schema.ParameterInfo{
+				"kind": {Type: schema.String, Required: true, Desc: "opt_trial, order, approval, bt_task, factor_draft or symbol"},
+				"id":   {Type: schema.String, Required: true, Desc: "Row ID"}}
+		}},
+	{Tool: "ui_prefill_form", Op: "prefillForm", Keys: []string{"form", "fields"},
+		Desc: "Display only. Fill a form on the current research page with draft values and leave it for the user to review. It never submits. Forms: backtest_new (field yaml), optimize, factor, deploy. Open the page first with ui_open_page.",
+		Make: func() map[string]*schema.ParameterInfo {
+			return map[string]*schema.ParameterInfo{
+				"form":   {Type: schema.String, Required: true, Desc: "backtest_new, optimize, factor or deploy"},
+				"fields": {Type: schema.Object, Required: true, Desc: "Field names mapped to string, number or boolean values (at most 32)"}}
+		}},
+	{Tool: "ui_open_task_panel", Op: "openTaskPanel", Keys: nil,
+		Desc: "Display only. Open the task center panel so the user can watch running research tasks (not available on live pages).",
+		Make: func() map[string]*schema.ParameterInfo { return map[string]*schema.ParameterInfo{} }},
+}
+
+// Display routes. The page maps a route name to its own URL; the backend
+// only decides which names a session may use and what an ID may look like.
+var (
+	uiResearchRoutes = map[string]string{"backtest_item": "id", "backtest": "", "backtest_new": "", "tasks": "", "strategy": "",
+		"data": "", "optimize": "", "factor": "", "deploy": "", "script": "", "setting": ""}
+	uiLiveRoutes  = map[string]string{"order": "optional", "approvals": "optional", "script": "", "setting": ""}
+	uiRouteIDText = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	uiNumericID   = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
+	uiFormNames   = []string{"backtest_new", "optimize", "factor", "deploy"}
+	uiFocusKinds  = []string{"opt_trial", "order", "approval", "bt_task", "factor_draft", "symbol"}
+	uiFieldName   = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
+	uiFocusIDText = regexp.MustCompile(`^[A-Za-z0-9_.:/@-]{1,128}$`)
+)
+
+const (
+	maxUIFields     = 32
+	maxUIFieldValue = 32 << 10
+)
+
+// validateUIDisplayOp checks the arguments of the page navigation ops. They
+// are display only, so the checks bound shapes and sizes rather than meaning.
+func validateUIDisplayOp(op string, obj map[string]json.RawMessage, live bool) bool {
+	str := func(key string) (string, bool) {
+		var v string
+		raw, ok := obj[key]
+		return v, ok && json.Unmarshal(raw, &v) == nil
+	}
+	switch op {
+	case "openPage":
+		route, ok := str("route")
+		if !ok {
+			return false
+		}
+		routes := uiResearchRoutes
+		if live {
+			routes = uiLiveRoutes
+		}
+		rule, known := routes[route]
+		if !known {
+			return false
+		}
+		id, hasID := str("id")
+		if _, present := obj["id"]; present && !hasID {
+			return false
+		}
+		switch {
+		case rule == "id" && !uiNumericID.MatchString(id):
+			return false
+		case rule == "" && id != "":
+			return false
+		case rule == "optional" && id != "":
+			// Orders use numeric IDs, approvals use opaque hex IDs.
+			if route == "order" && !uiNumericID.MatchString(id) || route == "approvals" && !uiRouteIDText.MatchString(id) {
+				return false
+			}
+		}
+		return true
+	case "focusItem":
+		kind, okKind := str("kind")
+		id, okID := str("id")
+		return okKind && okID && slices.Contains(uiFocusKinds, kind) && uiFocusIDText.MatchString(id)
+	case "prefillForm":
+		form, ok := str("form")
+		if !ok || !slices.Contains(uiFormNames, form) {
+			return false
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(obj["fields"], &fields) != nil || len(fields) == 0 || len(fields) > maxUIFields {
+			return false
+		}
+		for name, raw := range fields {
+			if !uiFieldName.MatchString(name) || len(raw) > maxUIFieldValue {
+				return false
+			}
+			var scalar any
+			if json.Unmarshal(raw, &scalar) != nil {
+				return false
+			}
+			switch scalar.(type) {
+			case string, float64, bool:
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	return true
+}
+
+// readonlyLiveOps never run on live pages: they change form or panel state.
+func readonlyLiveOp(op string) bool {
+	return op == "setWatchlist" || op == "prefillForm" || op == "openTaskPanel"
 }
 
 func findUITool(name string) *uiTool {
@@ -143,7 +262,7 @@ func (c *UICaps) valid() bool {
 func uiToolInfos(caps *UICaps, live bool) []*schema.ToolInfo {
 	var infos []*schema.ToolInfo
 	for _, t := range uiTools {
-		if !caps.supports(t.Op) || (live && t.Op == "setWatchlist") {
+		if !caps.supports(t.Op) || (live && readonlyLiveOp(t.Op)) {
 			continue
 		}
 		infos = append(infos, &schema.ToolInfo{Name: t.Tool, Desc: t.Desc,
@@ -237,7 +356,7 @@ func uiResult(applied bool, reason, detail string) mcp.Result {
 }
 
 // sanitizeUIArgs validates a model supplied argument object.
-func sanitizeUIArgs(t *uiTool, raw string) (json.RawMessage, bool) {
+func sanitizeUIArgs(t *uiTool, raw string, live bool) (json.RawMessage, bool) {
 	if raw == "" {
 		raw = "{}"
 	}
@@ -284,6 +403,9 @@ func sanitizeUIArgs(t *uiTool, raw string) (json.RawMessage, bool) {
 			return nil, false
 		}
 	}
+	if !validateUIDisplayOp(t.Op, obj, live) {
+		return nil, false
+	}
 	return json.RawMessage(raw), true
 }
 
@@ -299,10 +421,10 @@ func (s *Server) callUI(ctx context.Context, access Access, caps *UICaps, call s
 	if !caps.supports(t.Op) {
 		return uiResult(false, reasonUnsupport, "")
 	}
-	if access.Live && t.Op == "setWatchlist" {
+	if access.Live && readonlyLiveOp(t.Op) {
 		return uiResult(false, reasonReadonly, "")
 	}
-	args, ok := sanitizeUIArgs(t, call.Function.Arguments)
+	args, ok := sanitizeUIArgs(t, call.Function.Arguments, access.Live)
 	if !ok {
 		return uiResult(false, reasonBadArgs, "")
 	}

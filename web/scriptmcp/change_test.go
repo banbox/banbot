@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/mcp"
 )
 
@@ -213,5 +214,121 @@ func TestFingerprintCoversContent(t *testing.T) {
 	}
 	if fp(func(_ *Version, a *Activation) { a.Symbols = []string{"A", "B"} }, "dev") != ref {
 		t.Error("symbol order must not matter")
+	}
+}
+
+func TestRealAccountTradeNeedsPreAuthRule(t *testing.T) {
+	var rules []string
+	ap := &fakeApprover{}
+	te := newTestEnv(t, func(e *Env) {
+		e.Kind = "live"
+		e.LiveAccount = func(context.Context) bool { return true }
+		e.Account = func(context.Context) string { return "acc" }
+		e.PreAuth = func(account, name, hash string) ([]string, string) {
+			if account != "acc" || len(rules) == 0 {
+				return nil, ""
+			}
+			return rules, "limits"
+		}
+		e.Approver = ap
+	})
+	put(t, te, "strat", strategySrc, "p1")
+	// no rule: blocked, never an approval request
+	te.fail(t, mcp.Edit, "activate_script", map[string]any{"name": "strat", "idempotency_key": "a1"}, mcp.CodeForbidden)
+	if len(ap.reqs) != 0 {
+		t.Fatal("a blocked operation must not reach the approver")
+	}
+	if _, ok := te.env.Registry.Active("strat"); ok {
+		t.Fatal("activated without a rule")
+	}
+	// with a rule: pending approval carrying apply/recheck, still not active
+	rules = []string{"spa_1"}
+	out := te.ok(t, mcp.Edit, "activate_script", map[string]any{"name": "strat", "idempotency_key": "a2"})
+	if out["status"] != "confirmation_required" || len(ap.reqs) != 1 {
+		t.Fatalf("%v", out)
+	}
+	req := ap.reqs[0]
+	if req.Apply == nil || req.Recheck == nil || req.Account != "acc" {
+		t.Fatalf("approval request lacks apply/recheck/account: %+v", req)
+	}
+	if !strings.Contains(strings.Join(req.Hints, "|"), "预授权规则：limits") {
+		t.Fatalf("hints %v", req.Hints)
+	}
+	if _, ok := te.env.Registry.Active("strat"); ok {
+		t.Fatal("active before approval")
+	}
+	if fp, _ := req.Recheck(context.Background()); fp != req.Fingerprint {
+		t.Fatal("unchanged state must recheck equal")
+	}
+	// the rule set changing makes the approval stale
+	rules = []string{"spa_2"}
+	if fp, _ := req.Recheck(context.Background()); fp == req.Fingerprint {
+		t.Fatal("fingerprint must cover the pre-authorization rule ids")
+	}
+	rules = []string{"spa_1"}
+	if err := req.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := te.env.Registry.Active("strat"); !ok {
+		t.Fatal("approved change not applied")
+	}
+}
+
+func TestRESTAutoRollbackAuthorRuns(t *testing.T) {
+	te := newTestEnv(t, nil)
+	b := te.env.Store.(*Backend)
+	ctx := context.Background()
+	if _, _, err := b.Put(ctx, PutRequest{Name: "plain", Source: researchSrc, Author: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.S.(script.EventStore).AppendAutoRollback("plain", script.AutoRollbackEvent{AtMS: 123, From: 2, To: 1}); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() map[string]any {
+		out, err := te.env.APIList(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := out.([]map[string]any)
+		if len(items) != 1 {
+			t.Fatalf("%v", items)
+		}
+		return items[0]
+	}
+	// To=1 but nothing active: the flag is off.
+	if it := listed(); it["auto_rolled_back"] != false || it["auto_rolled_back_at_ms"] != nil {
+		t.Fatalf("%v", it)
+	}
+	if err := b.Activate(ctx, Version{Name: "plain", Version: 1}, Activation{}); err != nil {
+		t.Fatal(err)
+	}
+	it := listed()
+	if it["auto_rolled_back"] != true || it["auto_rolled_back_at_ms"] != int64(123) || it["auto_rolled_back_from"] != 2 {
+		t.Fatalf("%v", it)
+	}
+	if act := it["active"].(map[string]any); act["activated_ms"].(int64) == 0 {
+		t.Fatalf("activated_ms: %v", act)
+	}
+	hist, err := te.env.APIHistory(ctx, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hist.([]map[string]any)[0]
+	if h["author"] != "alice" || h["activated_ms"].(int64) == 0 {
+		t.Fatalf("%v", h)
+	}
+	for i := 0; i < 3; i++ {
+		te.env.runs().Append(RunRecord{Name: "plain", OK: true})
+	}
+	te.env.runs().Append(RunRecord{Name: "other", OK: true})
+	runs, next := te.env.APIRuns("plain", 2, 0)
+	if len(runs) != 2 || next == 0 || runs[0].ID < runs[1].ID {
+		t.Fatalf("%v %d", runs, next)
+	}
+	if rest, _ := te.env.APIRuns("plain", 0, next); len(rest) != 1 {
+		t.Fatalf("%v", rest)
+	}
+	if none, _ := te.env.APIRuns("zzz", 0, 0); none == nil || len(none) != 0 {
+		t.Fatalf("%v", none)
 	}
 }

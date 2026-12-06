@@ -24,7 +24,7 @@ func Shared(dir string) (Store, *Registry, error) {
 		return s.store, s.reg, nil
 	}
 	store := NewFileStore(dir)
-	reg := NewRegistry(store)
+	reg := NewRegistry(store, RegistryOptions{OnAutoRollback: RecordAutoRollbacks(store, nil)})
 	loadErr := reg.LoadAll()
 	actual, loaded := sharedByDir.LoadOrStore(dir, &shared{store: store, reg: reg})
 	s := actual.(*shared)

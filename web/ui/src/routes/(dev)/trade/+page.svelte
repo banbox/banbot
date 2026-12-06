@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageDraft } from '$lib/agent/context';
+  import { mapDeployPrefill, deploySummary } from '$lib/agent/prefill';
+  import { registerFormPrefill } from '$lib/agent/uibus';
+  import PrefillNote from '$lib/agent/PrefillNote.svelte';
   import { page } from '$app/state';
   import * as m from '../../../lib/paraglide/messages.js';
   import { fmtTime } from '$lib/dateutil';
@@ -112,6 +117,50 @@
   let runRequest = 0;
   let mounted = false;
   const dashHref = $derived(dashboardHref(run?.dash_url));
+
+  // The assistant sees a short summary of the choices (no account name or port) and may fill them
+  // in. It cannot start anything: previewing and starting stay with the person. Paper accounts only.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({
+      draft: pageDraft('deploy', deploySummary({
+        source, strategy, taskId: source === 'backtest' ? backtestId : optimizationId, trial, hasAccount: !!account
+      }))
+    });
+    return () => setAgentContext?.({});
+  });
+  let prefilled = $state(false);
+  let restorePrefill = $state<() => void>();
+  $effect(() => registerFormPrefill('deploy', (fields) => {
+    if (!options) return { applied: false, reason: 'form_not_open', detail: 'deployment options are not loaded' };
+    const mapped = mapDeployPrefill(fields, { strategies: options.strategies, paperAccounts: options.paper_accounts });
+    if (!mapped.ok) return { applied: false, reason: mapped.reason, detail: mapped.detail };
+    const before = { source, strategy, backtestId, optimizationId, trial, account, port };
+    const next = mapped.values;
+    if (next.source !== undefined && next.source !== source) {
+      source = next.source;
+      void loadSource();
+    }
+    if (next.strategy !== undefined) strategy = next.strategy;
+    if (next.taskId !== undefined) {
+      if (source === 'backtest') backtestId = next.taskId;
+      else if (source === 'trial') optimizationId = next.taskId;
+    }
+    if (next.trial !== undefined) trial = next.trial;
+    if (next.account !== undefined) account = next.account;
+    if (next.port !== undefined) port = next.port;
+    clearPaper();
+    const restore = () => {
+      const reload = before.source !== source;
+      ({ source, strategy, backtestId, optimizationId, trial, account, port } = before);
+      clearPaper();
+      prefilled = false;
+      if (reload) void loadSource();
+    };
+    prefilled = true;
+    restorePrefill = restore;
+    return { applied: true, detail: `filled ${mapped.fields.join(', ')}`, undo: restore };
+  }));
 
   function errorText(result: ApiResult) {
     const code = result.msg?.match(/\bdeploy_[a-z_]+\b/)?.[0];
@@ -428,7 +477,10 @@
             <button type="button" class="btn btn-sm" onclick={loadOptions}><Icon name="refresh" class="size-4" />{m.refresh()}</button>
           </EmptyState>
         {:else if options}
-          <form onsubmit={makePreview}>
+          <form onsubmit={event => { prefilled = false; void makePreview(event); }}>
+            {#if prefilled}
+              <div class="px-4 pt-3"><PrefillNote show={prefilled} onundo={restorePrefill} ondismiss={() => (prefilled = false)} /></div>
+            {/if}
             <fieldset class="bb-panel-body grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2" disabled={workingPaper || workingLive || action === 'start'}>
               <label class="flex min-w-0 flex-col gap-1 text-sm">
                 <span class="bb-muted">{m.deploy_source()}</span>

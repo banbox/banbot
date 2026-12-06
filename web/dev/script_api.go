@@ -40,6 +40,16 @@ func (s *DevServer) regScriptAPI(api fiber.Router) {
 		data, err := e.APIHistory(c.UserContext(), c.Query("name"))
 		return reply(c, data, err)
 	})
+	g.Get("/runs", func(c *fiber.Ctx) error {
+		e, err := env(c)
+		if err != nil {
+			return err
+		}
+		limit, _ := strconv.Atoi(c.Query("limit"))
+		before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
+		runs, _ := e.APIRuns(c.Query("name"), limit, before)
+		return c.JSON(fiber.Map{"data": runs})
+	})
 	g.Get("/get", func(c *fiber.Ctx) error {
 		e, err := env(c)
 		if err != nil {

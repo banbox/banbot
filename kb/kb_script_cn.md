@@ -6,7 +6,7 @@ banbot 内嵌沙箱化的 JavaScript 引擎（goja），用户或 Agent 无需�
 1. 调一次 `script_api_ref`（或 `get_kb script`）获取最新槽位契约。
 2. `script_run` 传 `source`：一次完成校验和试跑（dry run：通知、交易意图、UI 命令只捕获不发送）。失败时读 `error.hint` 与 `suggestion`，修正后重发完整源码。
 3. `put_script {name, source, idempotency_key}` 追加不可变版本，返回 `version` 与 `hash`。
-4. `activate_script`。可能返回 `confirmation_required`（把预览展示给用户，研究端经用户同意后带 `confirm_fingerprint` 重发）或带 `blocked_why` 的 `forbidden`。实盘需要操作员审批，无审批通道时返回 `unavailable`，不要换新 key 绕过。
+4. `activate_script`。可能返回 `confirmation_required`（把预览展示给用户，研究端经用户同意后带 `confirm_fingerprint` 重发）或带 `blocked_why` 的 `forbidden`。实盘上需要确认的操作会生成待批准项（返回 `approval_id`），只有人在 dashboard 输入密码才能批准，你不能自批；不要换新 key 绕过。
 5. `get_script_runs` 观察结果；`rollback_script {to_version}` 或 `disable_script` 回退。
 `script_validate` 仅做静态检查；`list_scripts` / `get_script` / `get_script_history` 用于查看。
 
@@ -28,7 +28,8 @@ function run(ctx) { /* ... */ }
 - 效应（通知、意图、UI 命令、KV 写）每次最多 100 条；日志最多 200 行 / 16 KiB；源码上限 256 KiB，结果上限 1 MiB。
 - 数据读取被钳制到 `ctx.asof`（无前视），不会触发下载，本地缺数据抛 `data_missing`：用 `submit_data_download` 下载，等任务完成后重跑。
 - `Math.random` 由 seed 决定，`Date.now()` 等于 `ctx.asof`。
-- `trade` 只产生意图。真实账户激活含 `trade` 的脚本在预授权规则落地前被禁止；dry_run/paper 需确认。
+- `trade` 只产生意图。dry_run/paper 激活需确认；**真实账户**默认禁止（`forbidden` + `blocked_why`），仅当人工批准的预授权规则覆盖该脚本哈希时才可激活（仍需确认），且 `api_server.mcp.allow_real_account` 须为 true、熔断未触发。
+- 预授权流程：`put_script` -> `script_run` 试跑 -> `propose_script_preauth {script, hash, symbols, carrier, max_cost, daily_max_notional, daily_max_count, valid_hours(<=168), reduce_only?}`。它只生成待批准提案；你必须向用户复述脚本、哈希、品种、单笔/每日限额与有效期，请用户（管理员）在 dashboard 的脚本审批页输入密码批准，然后等待。批准后再 `activate_script`，其确认同样要人在 dashboard 批准。`list_script_preauth` 查看规则与当日用量，`revoke_script_preauth` 可随时撤销（降权）。脚本改动后哈希变化，规则自动失效，需要重新提案。超限或被拒的意图不算脚本失败，也不会触发回滚；熔断触发后脚本交易暂停，复位后仍需人在 dashboard 恢复。
 
 ## 4. 可运行样例
 研究：30 天成交额前 5 的品种。

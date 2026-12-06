@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -208,16 +209,18 @@ func (s *RemoteCommandService) scriptEnvFlags(account string) (real, dry bool) {
 	return core.EnvReal, core.RunEnv == core.RunEnvDryRun
 }
 
-// scriptTradeBlock reports why script trading is not allowed on account, or "".
-// It is enforced here as well as in the runner, so a forged command cannot
-// bypass it.
-func (s *RemoteCommandService) scriptTradeBlock(account string) string {
+// scriptTradeBlock reports why script trading is not allowed on account for
+// this script version, or "". It is enforced here as well as in the runner, so
+// a forged command cannot bypass it. On a real account the pre-authorization
+// guard decides (allow_real_account, kill switch, a valid rule for hash);
+// per-intent limits are checked again for every intent in runScriptIntent.
+func (s *RemoteCommandService) scriptTradeBlock(account, scriptName, hash string) string {
 	real, dry, readOnly := s.ScriptAccountMode(account)
 	if readOnly {
 		return "read-only, takeover or no-trade account"
 	}
 	if real {
-		return "trade on a real account is blocked until pre-authorization rules exist"
+		return ScriptRealTradeBlock(account, scriptName, hash)
 	}
 	d := script.Confirm(script.Operation{
 		Kind: script.OpRunEffects, Slot: script.SlotSignal, Capabilities: []script.Capability{script.CapTrade},
@@ -263,7 +266,7 @@ func (s *RemoteCommandService) runScriptControl(cmd RemoteCommand) (*RemoteComma
 		return nil, errs.NewMsg(errs.CodeParamRequired, "pairs/timeframes or cron required")
 	}
 	if slices.Contains(sc.Capabilities, script.CapTrade) {
-		if reason := s.scriptTradeBlock(cmd.Account); reason != "" {
+		if reason := s.scriptTradeBlock(cmd.Account, sc.ID, sc.Hash); reason != "" {
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "script trade blocked: %s", reason)
 		}
 		if sc.Carrier == "" || sc.MaxCost <= 0 {
@@ -281,10 +284,27 @@ func (s *RemoteCommandService) runScriptControl(cmd RemoteCommand) (*RemoteComma
 }
 
 func (s *RemoteCommandService) scriptConfirm(cmd RemoteCommand, kind string, caps []script.Capability, replacing bool) *errs.Error {
+	hash := ""
+	if cmd.Script != nil {
+		hash = cmd.Script.Hash
+	}
+	return s.scriptConfirmFor(cmd, kind, caps, replacing, hash)
+}
+
+// scriptConfirmFor applies the confirmation policy; on a real account a valid
+// pre-authorization rule for hash turns "blocked" into "needs confirmation".
+func (s *RemoteCommandService) scriptConfirmFor(cmd RemoteCommand, kind string, caps []script.Capability, replacing bool, hash string) *errs.Error {
 	real, dry := s.scriptEnvFlags(cmd.Account)
-	d := script.Confirm(script.Operation{
+	op := script.Operation{
 		Kind: kind, Slot: script.SlotSignal, Capabilities: caps, LiveAccount: real, DryRunEnv: dry, Replacing: replacing,
-	})
+	}
+	if real && cmd.Script != nil {
+		if g := DefaultScriptPreAuth(); g != nil && g.Paused() == "" {
+			ids, summary := g.ScriptPreAuthSummary(cmd.Account, cmd.Script.ID, hash)
+			op.PreAuthorized, op.PreAuthSummary = len(ids) > 0, summary
+		}
+	}
+	d := script.Confirm(op)
 	if d.Blocked {
 		return errs.NewMsg(errs.CodeParamInvalid, "script operation blocked: %s", d.BlockedWhy)
 	}
@@ -338,14 +358,55 @@ func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteComman
 	if sc.Carrier == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "carrier strategy required")
 	}
-	if reason := s.scriptTradeBlock(cmd.Account); reason != "" {
+	real, _ := s.scriptEnvFlags(cmd.Account)
+	if reason := s.scriptTradeBlock(cmd.Account, sc.ID, sc.Hash); reason != "" {
+		s.noteScriptDenied(cmd, "script trade blocked: "+reason)
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "script trade blocked: %s", reason)
 	}
 	// Confirmed carries the activation confirmation; run_effects with trade
 	// always requires it.
-	if err := s.scriptConfirm(cmd, script.OpRunEffects, []script.Capability{script.CapTrade}, false); err != nil {
+	if err := s.scriptConfirmFor(cmd, script.OpRunEffects, []script.Capability{script.CapTrade}, false, sc.Hash); err != nil {
 		return nil, err
 	}
+	var resv *ScriptReservation
+	if real {
+		// Every intent is checked against the rule limits; the quota is
+		// reserved here and released if the order is not queued.
+		intent := script.Intent{Action: "enter", Symbol: sc.Symbol, Side: sc.Side}
+		if cmd.Action == RemoteActionScriptExit {
+			intent.Action = "exit"
+		}
+		var derr error
+		resv, derr = CheckScriptIntent(context.Background(), intent, cmd.Account, sc.ID, sc.Hash, sc.Cost, sc.Carrier)
+		if derr != nil {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "script trade blocked: %s", derr.Error())
+		}
+	}
+	res, err := s.runScriptIntentChecked(cmd)
+	if err != nil || res == nil || !res.Submitted && cmd.Action != RemoteActionScriptExit {
+		resv.Release()
+	}
+	return res, err
+}
+
+// noteScriptDenied tells the owner a script intent was refused.
+func (s *RemoteCommandService) noteScriptDenied(cmd RemoteCommand, text string) {
+	if cmd.Script == nil {
+		return
+	}
+	msg := map[string]interface{}{
+		"type": rpc.MsgTypeScriptNotify, "account": cmd.Account, "script": cmd.Script.ID, "version": "?",
+		"hash": shortScriptHash(cmd.Script.Hash), "symbol": cmd.Script.Symbol, "timeframe": "", "level": "warn", "text": text, "extra": "",
+	}
+	if s.deps != nil && s.deps.Notifications != nil {
+		s.deps.Notifications.SendMsg(msg)
+		return
+	}
+	rpc.SendMsg(msg)
+}
+
+func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	sc := cmd.Script
 	if cmd.Action == RemoteActionScriptExit {
 		return s.runScriptExit(cmd)
 	}

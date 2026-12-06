@@ -126,6 +126,16 @@ func TestRemoteHTTPToolPermissions(t *testing.T) {
 	if err != nil || len(tools.Tools) != 2 {
 		t.Fatalf("local run tools: %v, %v", tools, err)
 	}
+	// Every tool declares readOnlyHint from its level: clients and
+	// `bot mcp doctor` rely on it instead of guessing from names.
+	for _, tool := range tools.Tools {
+		if tool.Annotations == nil {
+			t.Fatalf("tool %s has no annotations", tool.Name)
+		}
+		if want := tool.Name == "echo"; tool.Annotations.ReadOnlyHint != want {
+			t.Fatalf("tool %s readOnlyHint=%v, want %v", tool.Name, tool.Annotations.ReadOnlyHint, want)
+		}
+	}
 	remote := connect(forwardedTestTransport{})
 	defer remote.Close()
 	tools, err = remote.ListTools(ctx, nil)

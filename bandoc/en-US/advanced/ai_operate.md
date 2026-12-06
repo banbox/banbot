@@ -1,0 +1,79 @@
+# Operating Banbot with AI (beginner guide)
+
+## What is this
+
+Connect Banbot to your AI assistant (Claude, Codex, Cursor and others) and describe what you want in plain words. The AI can backtest strategies, inspect live trading, write scripts and run risk checks. You do not need commands or code, and the AI asks you before it changes anything.
+
+## Three steps
+
+1. Open the Banbot Web UI (research) or the live dashboard (live trading) and click **Connect AI**.
+2. Copy the single sentence shown on the page.
+3. Paste it into your AI assistant. When it says it is done, restart that AI app.
+
+> Screenshot placeholder: the Connect AI page with the Copy button highlighted.
+
+After the restart, ask the AI "What can Banbot do now?". It runs a read-only demo and changes nothing. The sentence expires quickly; copy a fresh one from the page if it stops working. For manual setup and diagnostics see the [MCP guide](./mcp.md).
+
+## What you can say
+
+Research (Web UI):
+
+1. "Backtest the ma:demo strategy on BTC and ETH for the last six months."
+2. "What parameters does this strategy have, and what are the defaults?"
+3. "Do I have enough data to backtest? Download whatever is missing."
+4. "Compare my last two backtests. Which one is steadier?"
+5. "Find a more robust set of parameters, not just the highest return."
+6. "I want to try a multi-factor portfolio. Check the configuration first."
+
+Live trading (dashboard):
+
+7. "Is the bot healthy today? Give me a daily report."
+8. "What is my account equity and risk right now?"
+9. "Any abnormal orders or reconciliation mismatches?"
+10. "Why did I lose money last week, and how does it compare to the backtest?"
+11. "Close order #123." (the AI restates it and waits for your confirmation and approval)
+12. "Stop the bot from opening new positions."
+
+Multiple bots:
+
+13. "How much total risk do all my bots carry right now?"
+14. "Which bot placed the most orders recently?"
+15. "Compare this week's performance across my bots."
+16. "Which bot is not running?"
+
+Scripts:
+
+17. "Write a script that sends me the top 10 gainers every morning at 8."
+18. "Which scripts are installed? Are any failing?"
+19. "Roll that script back to the previous version."
+20. "Write a script that finds symbols with a sudden volume spike. Trial-run it without sending real notifications."
+
+## Safety
+
+**Three permission levels.**
+
+| Level | What it allows |
+| --- | --- |
+| Read | View data, status, orders and risk. Changes nothing. This is the default |
+| Operate | Small changes such as pausing new entries or closing one order |
+| Trade | Actions that move money, such as opening positions, closing everything or changing strategy parameters |
+
+**Real accounts are off by default.** Even with Operate or Trade, the AI cannot touch a real account unless you enable it. It works with paper trading (dry_run) only. To enable: run stably on paper first, confirm the exchange API key has no withdrawal permission, set `api_server.mcp.allow_real_account` to `true` in the live config, restart the bot, and start with the Operate level. Ask the AI "run the go-live checklist" to be walked through each item.
+
+**You are always the final approver.** Before any change the AI states what it will do (symbol, amount, account), what will happen, and asks whether to proceed. For key real-account actions you must also click confirm on the dashboard approval page. The AI cannot click it for you.
+
+**Emergency stop (kill switch).** If something looks wrong, tell the AI "emergency stop" or press the emergency stop button on the dashboard. After that the AI performs no trading writes, and only you can release it on the dashboard. Find out why before releasing.
+
+**Other.** The AI never needs to show you secrets. Do not share the connection sentence with anyone, it expires after use.
+
+## FAQ
+
+**The AI says it has no Banbot tools.** Restart the AI app. If that fails, ask "check my Banbot connection" and it will follow the troubleshooting flow.
+
+**Can the AI place real-money orders automatically?** Not by default. You must enable it yourself as described above, and key actions need your approval each time.
+
+**Will it change my strategies without asking?** Editing strategy source and building are writes that you must enable and confirm. Backtesting and viewing are safe.
+
+**I have research and live bots connected. Will it mix them up?** No. It picks the bot from what you say, and for writes it restates which bot and account it is acting on.
+
+**How do I switch AI apps?** Go back to the Connect AI page and copy a new sentence into the new app.

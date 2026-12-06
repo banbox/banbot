@@ -1,5 +1,7 @@
 # Banbot optimization
 
+If no Banbot tools are visible, follow `banbot-onboarding` and `banbot-connect`. Submitting an optimization is a write: restate the parameter ranges and trial budget and confirm with `banbot-risk-confirm`. Before using results on a live account follow `banbot-deploy-check`.
+
 1. Use `get_strategy_params` to check parameter types, bounds and defaults. Begin with a small domain informed by strategy semantics. Record the baseline, objective, costs, warmup, sample budget and minimum trades before selection.
 2. Use a small grid for discrete combinations and a bounded sampler for larger spaces. When the registry exposes `submit_optimize`, submit with an idempotency key and track the returned task ID. Otherwise use the Optimize workbench. Wait for completion, then read the trial table or `get_optimize_trials` when available.
 3. Inspect nearby settings on the heatmap. Unrun, failed and no-trade trials require separate interpretation. Favor a range of stable parameters with enough trades and tolerable drawdown across market regimes.

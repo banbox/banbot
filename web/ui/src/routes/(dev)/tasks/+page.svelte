@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageSelection } from '$lib/agent/context';
+  import { registerFocusTarget } from '$lib/agent/uibus';
   import { browser } from '$app/env';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -46,6 +49,19 @@
   const label = (task: Task) => (modeLabels[task.mode] ?? m.task_unknown)();
   const stamp = (time: number) => fmtDateStr(time, 'YYYY-MM-DD HH:mm:ss', $displayTimezone);
   const percent = (progress: number) => `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
+  // The assistant sees which task is open and can point at one.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({ selection: pageSelection('bt_task', taskID) });
+    return () => setAgentContext?.({});
+  });
+  for (const kind of ['task', 'bt_task']) {
+    $effect(() => registerFocusTarget(kind, async (id) => {
+      if (!/^[1-9]\d{0,17}$/.test(id)) return false;
+      await goto(taskHref(id));
+      return true;
+    }));
+  }
   let mode = $state('');
   let status = $state(0);
   let tasks = $state<Task[]>([]);

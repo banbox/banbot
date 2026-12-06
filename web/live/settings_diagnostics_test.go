@@ -179,7 +179,8 @@ func TestSettingsNotificationTestAbsentFromLiveMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range list.Tools {
-		if strings.Contains(tool.Name, "notification") {
+		// The read-only status tool is allowed; sending a test is dashboard-only.
+		if strings.Contains(tool.Name, "notification") && strings.Contains(tool.Name, "test") {
 			t.Fatalf("unexpected live MCP tool: %s", tool.Name)
 		}
 	}

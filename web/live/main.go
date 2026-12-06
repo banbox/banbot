@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -200,6 +201,17 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	if cfg.MCP.GatewayRead != nil {
 		if err := registerGatewayReadAPI(app, deps, *cfg.MCP.GatewayRead, dashboard); err != nil {
 			log.Warn("API gateway reads disabled", zap.Error(err))
+		}
+	}
+	if link := cfg.MCP.GatewayLink; link != nil && link.Enable {
+		linkCtx, stopLink := context.WithCancel(context.Background())
+		app.Hooks().OnShutdown(func() error {
+			stopLink()
+			return nil
+		})
+		if err := handlers.startGatewayLink(linkCtx, *link, dashboard); err != nil {
+			stopLink()
+			log.Warn("API gateway link disabled", zap.Error(err))
 		}
 	}
 

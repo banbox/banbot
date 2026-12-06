@@ -8,12 +8,29 @@
   import { changedFields, fieldKeys, sampleConfig, type Draft, type Fields } from '$lib/factor/workbench';
   import * as m from '$lib/paraglide/messages.js';
   import { localizeHref } from '$lib/paraglide/runtime';
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageDraft, pageSelection } from '$lib/agent/context';
+  import { registerFormPrefill } from '$lib/agent/uibus';
   import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
   let config = $state('');
   let inspected = $state<{ config: string; draft: Draft }>();
   let index = $state<number>();
+  // The assistant sees the selected policy and a bounded summary of the config,
+  // and may fill the config box with a draft for the user to review.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({ selection: index === undefined ? undefined : pageSelection('factor_draft', index), draft: pageDraft('factor', config) });
+    return () => setAgentContext?.({});
+  });
+  $effect(() => registerFormPrefill('factor', (fields) => {
+    if (typeof fields.config !== 'string' || !fields.config.trim() || Object.keys(fields).some((key) => key !== 'config')) {
+      return { applied: false, reason: 'invalid_fields', detail: 'expected a config string' };
+    }
+    config = fields.config;
+    return { applied: true, detail: 'config draft filled' };
+  }));
   let fields = $state<Fields>({});
   let validation = $state<Validation>();
   let busy = $state(false);

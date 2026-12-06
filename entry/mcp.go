@@ -101,7 +101,7 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	flags.BoolVar(&readOnly, "read-only", false, "only expose read-only research tools")
 	flags.StringVar(&args.StrategyDir, "project-dir", "", "strategy project directory")
 	command.AddCommand(newMCPConfigCommand(), newMCPInstallCommand(), newMCPDoctorCommand(), newMCPScaffoldCommand())
-	command.AddCommand(newMCPGatewayCommand())
+	command.AddCommand(newMCPGatewayCommand(), newMCPConnectCommand(), newMCPTokenCommand(), newMCPSkillsCommand())
 	return command
 }
 
@@ -112,7 +112,15 @@ func mcpReadOnlyTool(name string) bool {
 		"get_backtest_orders", "get_backtest_signals", "search_backtest_logs",
 		"compare_backtest_results", "compare_backtests", "get_optimize_trials",
 		"list_symbols", "get_series_schema", "query_series", "get_data_coverage",
-		"get_kb", "get_config_schema", "list_skills", "get_skill":
+		"get_kb", "get_config_schema", "list_skills", "get_skill",
+		// Coverage reads of the research Web UI. Setup reads are masked by the service.
+		"get_kline", "get_indicator_catalog", "calc_indicator", "get_symbol_info", "get_symbol_gaps",
+		"get_backtest_benchmark", "get_opt_trial_detail", "get_task_artifact",
+		"get_onboarding_status", "get_setup_config", "get_setup_yaml", "preview_setup_config",
+		"factor_validate", "factor_draft", "factor_params_draft", "factor_research_status", "factor_research_artifact",
+		"get_deploy_package_status",
+		// Live approval limits: read-only, credential-free.
+		"list_approval_rules":
 		return true
 	default:
 		return scriptmcp.IsReadTool(name)

@@ -126,6 +126,12 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	ropt.State = scriptsignal.NewFileStateStore(filepath.Join(dir, "state"))
 	ropt.Scheduler = p.scheduler
 	ropt.Confirm = script.Confirm
+	if ropt.PreAuth == nil {
+		ropt.PreAuth = s.preAuthorized
+	}
+	if ropt.Paused == nil {
+		ropt.Paused = func() string { return biz.DefaultScriptPreAuth().KillSwitchPaused() }
+	}
 	ropt.OnRollback = s.syncAll
 	runner, err := scriptsignal.New(ropt)
 	if err != nil {
@@ -183,6 +189,20 @@ func (s *ScriptSignal) accountOf(a scriptsignal.Activation) string {
 func (s *ScriptSignal) envFor(a scriptsignal.Activation) scriptsignal.Env {
 	real, dry, readOnly := s.svc.ScriptAccountMode(s.accountOf(a))
 	return scriptsignal.Env{Real: real, DryRun: dry, ReadOnly: readOnly}
+}
+
+// preAuthorized reports whether a valid pre-authorization rule covers spec on
+// its real account (allow_real_account on, kill switch off, rule active, hash
+// equal). The per-intent limits are enforced again for every intent by the
+// remote command service, so this only decides whether the intents may leave
+// the runner at all.
+func (s *ScriptSignal) preAuthorized(spec scriptsignal.Spec) (bool, string) {
+	g := biz.DefaultScriptPreAuth()
+	if g == nil || g.Paused() != "" {
+		return false, ""
+	}
+	ids, summary := g.ScriptPreAuthSummary(s.accountOf(spec.Act), spec.ID, spec.Hash)
+	return len(ids) > 0, summary
 }
 
 // restore re-enables every persisted activation whose script is still live.
@@ -463,10 +483,10 @@ func (s *ScriptSignal) accountForCommand(account string) string {
 }
 
 func errToError(err *errs.Error) error {
-	if err == nil {
-		return nil
+	if err != nil {
+		return err
 	}
-	return err
+	return nil
 }
 
 // --- effect sinks -----------------------------------------------------------

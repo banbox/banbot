@@ -171,14 +171,21 @@ const (
 
 	// MsgTypeScriptNotify is sent by signal-slot scripts (ctx.notify).
 	MsgTypeScriptNotify = "script_notify"
+	// MsgTypeApprovalNotify reports Agent approval requests, decisions, dispatch results and kill switch changes.
+	MsgTypeApprovalNotify = "approval_notify"
 )
 
 // DefaultWebhook returns the built-in template of a message type that works
-// without any `webhook` configuration (currently script_notify only).
+// without any `webhook` configuration (script_notify and approval_notify).
 func DefaultWebhook(msgType string) (map[string]string, bool) {
 	if msgType == MsgTypeScriptNotify {
 		return map[string]string{
 			"content": "{name} [script {script} v{version} {hash}]\n{symbol} {timeframe} {level}\n{text}{extra}",
+		}, true
+	}
+	if msgType == MsgTypeApprovalNotify {
+		return map[string]string{
+			"content": "{name} [approval {event}]\n{text}",
 		}, true
 	}
 	return nil, false

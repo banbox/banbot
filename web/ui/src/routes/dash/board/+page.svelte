@@ -12,6 +12,7 @@
   import { fmtTime, getUTCStamp } from '$lib/dateutil';
   import { fmtAmount } from '$lib/common';
   import Icon from '$lib/Icon.svelte';
+  import ConnectHint from '$lib/ai/ConnectHint.svelte';
   import { EmptyState, Kpi, PageHeader, Panel, PnlCurve } from '$lib/ui';
   import {
     buildEquityCurve, curvePrefsKey, parseCurvePrefs, pnlRangeStart, refreshWait, resolveKind,
@@ -329,6 +330,7 @@
       {#if data.exchange}<span class="text-[0.8125rem] bb-muted">{data.exchange}.{data.market}</span>{/if}
     {/snippet}
   </PageHeader>
+  <ConnectHint live={true} />
 
   <nav class="bb-health" aria-label={m.dashm_health()}>
     {#each checks as check (check.key)}

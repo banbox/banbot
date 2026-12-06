@@ -111,6 +111,9 @@ func (c *APIServerConfig) Validate() error {
 			}
 		}
 	}
+	if err := c.MCP.Approvals.ValidateStatic(); err != nil {
+		return err
+	}
 	g := c.LoginGuard
 	if g.MaxFailures < 0 || g.WindowSeconds < 0 || g.LockSeconds < 0 || g.MaxLockSeconds < 0 || g.GlobalPerMin < 0 {
 		return fmt.Errorf("api_server.login_guard values must not be negative")

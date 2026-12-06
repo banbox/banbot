@@ -43,6 +43,7 @@ type Version struct {
 	Meta         script.Meta         `json:"meta"`
 	Source       string              `json:"source,omitempty"`
 	Note         string              `json:"note,omitempty"`
+	Author       string              `json:"author,omitempty"`
 	CreatedMS    int64               `json:"created_ms"`
 }
 
@@ -83,6 +84,14 @@ type Activation struct {
 	Symbols    []string
 	Timeframes []string
 	Cron       string
+	// Fields below only bind a confirmation to its context; the registry
+	// ignores them. PrevHash is the hash of the version being replaced (the
+	// diff the reviewer saw), PreAuthRules the covering rule ids.
+	Account      string
+	Carrier      string
+	MaxCost      float64
+	PrevHash     string
+	PreAuthRules []string
 }
 
 // Registry holds the live version per script name.
@@ -106,6 +115,16 @@ type ApprovalRequest struct {
 	Hints       []string
 	Principal   string
 	Idempotency string
+	// Account is the real account the operation concerns.
+	Account string
+	// Apply performs the change once a human approved it (the same closure the
+	// tool would run for a confirmed change). Nil when the operation cannot be
+	// deferred.
+	Apply func(ctx context.Context) error
+	// Recheck recomputes the fingerprint from the CURRENT script, registry and
+	// pre-authorization state; the approver refuses to apply when it differs
+	// from Fingerprint (stale approval).
+	Recheck func(ctx context.Context) (string, error)
 }
 
 // Approver turns a Required confirmation into a pending operator approval and
@@ -144,6 +163,13 @@ type Env struct {
 	LiveAccount func(ctx context.Context) bool
 	// DryRunEnv marks paper/dry_run/backtest style environments.
 	DryRunEnv bool
+	// PreAuth reports the valid pre-authorization rules (ids and a one-line
+	// summary) that cover this script version on the real account. nil or no
+	// ids keeps trade on a real account blocked. Rules are created by humans
+	// only; this hook is read-only.
+	PreAuth func(account, name, hash string) (ids []string, summary string)
+	// Account names the real account of this host (for fingerprints/approvals).
+	Account func(ctx context.Context) string
 	// Principal identifies the caller for idempotency scoping and audit. An
 	// error denies the call.
 	Principal func(ctx context.Context) (string, error)
@@ -236,5 +262,5 @@ func LiveEnv() *Env     { return liveEnv.Load() }
 func (e *Env) Derive() *Env {
 	return &Env{Kind: e.Kind, Engine: e.Engine, Store: e.Store, Registry: e.Registry, Runs: e.runs(),
 		Providers: e.Providers, Ceiling: e.Ceiling, LiveAccount: e.LiveAccount, DryRunEnv: e.DryRunEnv,
-		Principal: e.Principal, Approver: e.Approver, Audit: e.Audit, Now: e.Now}
+		Principal: e.Principal, Approver: e.Approver, Audit: e.Audit, Now: e.Now, PreAuth: e.PreAuth, Account: e.Account}
 }

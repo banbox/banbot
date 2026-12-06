@@ -55,6 +55,29 @@ Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.
 }
 ```
 
+## One-click connection (pairing code)
+
+A non-technical user opens "Agent settings" in the research Web UI or the live dashboard, picks an access level and a client, and pastes the generated one-sentence prompt into Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI, Windsurf or any other MCP-capable Agent. The Agent configures everything itself. The prompt contains only a pairing code that is valid for 5 minutes and works once, never a long-lived token.
+
+- Fixed entry names keep several servers apart in one Agent: `banbot-research`, `banbot-live-<name>` for one live robot, `banbot-fleet` for the gateway.
+- A pairing code must be created by a signed-in person: the research Web UI (`banbot web --mcp`), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`), so an Agent cannot escalate. Research tokens top out at `operate`. A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
+- Default lifetimes: `read` 7 days, `operate` 24 hours, `trade` 8 hours; `operate`/`trade` are capped at 24 hours. Only SHA-256 digests are stored in `mcp/tokens.json` under the data directory (0600). The UI lists tokens redacted and revokes them immediately. Live tokens also honor the user's `allow_ips`.
+
+Commands the Agent runs:
+
+```sh
+bot mcp connect <code> --client auto --from <server URL>            # preview, does not consume the code
+bot mcp connect <code> --client auto --from <server URL> --apply    # redeem, write the config, then self-check
+bot mcp doctor --name banbot-research [--client codex]               # handshake, server name, tools and level, token expiry; with --client it also confirms that AI client's config lists the connection
+bot mcp skills install --client claude-code                          # install skills (codex too; other clients need --dir)
+```
+
+`--client` is `claude-code`, `codex`, `cursor`, `claude-desktop`, `vscode`, `gemini`, `windsurf`, `generic` (prints a snippet) or `auto` (detect installed clients). By default the token is written in plain text to the client's user-level config (mode 0600) and to `~/.banbot/mcp/<name>.token`; `--token-env VAR` writes only an environment-variable reference. Project-level configs (VS Code `.vscode/mcp.json`, ...) may be committed, so a plain token needs an explicit `--force`. Plain http to a non-local host needs `--allow-insecure-http`; prefer https.
+
+Without a code you can install by hand: `bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply` (`--yes` equals `--apply`, `--uninstall --apply` removes it). `bot mcp config --url ...` only prints a snippet. Local research tokens: `bot mcp token create|list|revoke --datadir ...`; raising to `operate` needs an interactive terminal. The installer only edits `banbot-*` HTTP entries it created and keeps (and refuses to overwrite) hand-written entries with the same name.
+
+If `bot` is missing: `curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh` (Windows: `install.ps1`; both support `--dry-run` / `-DryRun` and verify `checksums.txt`). Releases must attach `banbot_<tag>_<os>_<arch>.tar.gz` (`.zip` on Windows) and `checksums.txt`.
+
 ## Read-only live gateway
 
 Run the gateway in a separate process with `banbot mcp gateway --config /run/gateway/gateway.json`. The default Streamable HTTP endpoint is `http://127.0.0.1:8010/api/mcp`. The listener requires a numeric loopback address unless the gateway config sets `"behind_trusted_proxy": true`. Use that setting only where the deployment restricts access to a trusted reverse proxy. Configure clients to send `Authorization: Bearer <client-token>` on every request. For remote access, put an HTTPS reverse proxy in front of the gateway.
@@ -71,9 +94,40 @@ api_server:
         observer: [paper]
 ```
 
-Use a different random node token for each robot, generated with `openssl rand -hex 32`. Give the gateway a matching token through `token_file` or `token_env` for that node. Use HTTPS for remote robot URLs. The gateway has its own client token registry. A client grant must name the node and account, and the subject must also be granted on the robot. The registry uses SHA-256 digests, an exact audience and an expiry of at most one hour. Replace the registry atomically to rotate or revoke tokens. See `docker/gateway.md` in the repository for sample configuration and provisioning commands.
+Use a different random node token for each robot, generated with `openssl rand -hex 32`. Give the gateway a matching token through `token_file` or `token_env` for that node. Use HTTPS for remote robot URLs. The gateway has its own client token registry. A client grant must name the node and account, and the subject must also be granted on the robot. The registry uses SHA-256 digests, an exact audience and an expiry bounded by the gateway's `max_token_hours` (default 24, at most 720); tokens stay revocable. Replace the registry atomically to rotate or revoke tokens. See `docker/gateway.md` in the repository for sample configuration and provisioning commands.
 
 Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. The node checks that any bound execution ledger belongs to the selected account. For orders, pass the top-level `source.next_cursor` as `before_id` on the next call. A `null` cursor ends pagination. Gateway performance queries cover up to 31 days. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. Tool errors use the standard MCP error fields. Overload returns `rate_limited`, and node timeouts or unavailability return `unavailable`, with retry guidance.
+
+### Robots that dial out, and one entry for many robots
+
+A robot behind NAT can connect to the gateway instead of being polled. On the gateway host, issue one node token per robot. The secret is shown once:
+
+```bash
+banbot mcp gateway node-token issue --file node-tokens.json --node-id paper-eu --account paper --label "Paper EU" --days 90
+```
+
+Add `"node_token_file": "/run/gateway/node-tokens.json"` to the gateway configuration and this to the robot:
+
+```yaml
+api_server:
+  mcp:
+    gateway_link:
+      enable: true
+      url: wss://gateway.example.net
+      node_id: paper-eu
+      token_file: /run/secrets/paper-eu.nodetoken
+      dashboard_url: https://paper-eu.example.net
+```
+
+The link starts only when the robot is bound to one account, so run one node per account on a multi-account robot. The robot reconnects with exponential backoff. The gateway marks a node offline after 45 seconds without a heartbeat, and revoking its token (`node-token revoke`) disconnects it within seconds. `list_nodes` reports each robot's `label`, `online` and `last_seen`. An Agent needs only the `banbot-fleet` entry: `get_fleet_overview`, `get_fleet_risk` and `list_fleet_orders` summarize every online robot and return `partial: true` with per-node errors when some fail.
+
+#### Writes only file requests
+
+Add `write_actions` to a client token and list the same actions in the robot's `gateway_link.write_actions` to let an Agent file approval requests such as `set_trading_switch` or `close_order` through the gateway. The gateway never approves, rejects or executes. The request enters the robot's local approval flow as the local user `gateway:<subject>`, and an administrator must still approve it in that robot's dashboard; the returned `approval_url` points there. `trip_kill_switch` may be triggered through the gateway as self-protection, but only the robot can reset it.
+
+#### Pairing codes
+
+With `pairing_file`, `public_url` and `admin_token_file` configured, an operator runs `banbot mcp gateway pair --config gateway.json --level read --client claude-code` to get a one-time code and a paste-ready prompt. The Agent exchanges the code for a token, so a non-technical user installs once and keeps using it.
 
 ## Research workflow
 

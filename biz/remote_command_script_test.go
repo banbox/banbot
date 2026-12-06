@@ -227,7 +227,7 @@ func TestScriptActivateTradeMatrix(t *testing.T) {
 		cmd     RemoteCommand
 		wantErr string
 	}{
-		{"real account is blocked even when confirmed", true, core.RunEnvProd, &fakeMgr{}, tradeActivate("s", 10, true), "real account"},
+		{"real account is blocked even when confirmed", true, core.RunEnvProd, &fakeMgr{}, tradeActivate("s", 10, true), "pre-authorization"},
 		{"read-only account (no order manager)", false, core.RunEnvDryRun, nil, tradeActivate("s", 10, true), "read-only"},
 		{"dry run needs confirmation", false, core.RunEnvDryRun, &fakeMgr{}, tradeActivate("s", 10, false), "requires confirmation"},
 		{"trade needs carrier and max cost", false, core.RunEnvDryRun, &fakeMgr{}, tradeActivate("", 10, true), "carrier"},
@@ -283,7 +283,7 @@ func TestScriptIntentGuards(t *testing.T) {
 		mod     func(*RemoteCommand)
 		wantErr string
 	}{
-		{"real blocked", true, core.RunEnvProd, &fakeMgr{}, nil, "real account"},
+		{"real blocked", true, core.RunEnvProd, &fakeMgr{}, nil, "pre-authorization"},
 		{"read only", false, core.RunEnvDryRun, nil, nil, "read-only"},
 		{"unconfirmed activation", false, core.RunEnvDryRun, &fakeMgr{}, func(c *RemoteCommand) { c.Confirmed = false }, "requires confirmation"},
 		{"only the runner may submit", false, core.RunEnvDryRun, &fakeMgr{}, func(c *RemoteCommand) { c.Source = RemoteSourceWeb }, "signal runner"},

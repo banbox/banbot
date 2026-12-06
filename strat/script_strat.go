@@ -102,8 +102,25 @@ type ScriptSuccessReporter interface {
 // (e.g. a closure over rpc.SendMsg); strat must not import biz/rpc.
 type ScriptNotifier func(ctx context.Context, scriptName string, job *StratJob, n script.Notice) error
 
-// ScriptTradeAuthorizer decides whether one trade intent may be queued.
-type ScriptTradeAuthorizer func(job *StratJob, scriptName, hash string, in script.Intent) error
+// ScriptTradeRequest is one trade intent awaiting authorization.
+type ScriptTradeRequest struct {
+	Job     *StratJob
+	Script  string
+	Hash    string
+	Intent  script.Intent
+	Account string
+	Symbol  string // the job's symbol
+	Carrier string // "js:<script>": the strategy that carries the order
+	Real    bool   // real-money live account
+	// Notional is the estimated order notional in quote currency (legalCost,
+	// or amount*price, times leverage); 0 when the intent does not bound it.
+	Notional float64
+}
+
+// ScriptTradeAuthorizer decides whether one trade intent may be queued. A
+// nil error allows it; the optional release function returns reserved quota
+// when the order is then not queued. A refusal is never a script failure.
+type ScriptTradeAuthorizer func(req ScriptTradeRequest) (release func(), err error)
 
 type scriptHostState struct {
 	src        ScriptSource
@@ -734,38 +751,73 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 	if in.Symbol != "" && in.Symbol != jobSymbol(job) {
 		return reject("script strategy can only trade its own symbol " + jobSymbol(job))
 	}
+	real := scriptRealLive(job)
+	var release func()
 	if auth := scriptAuthorizer(); auth != nil {
-		if err := auth(job, k.h.name, k.hash, in); err != nil {
+		fn, err := auth(ScriptTradeRequest{
+			Job: job, Script: k.h.name, Hash: k.hash, Intent: in, Account: job.Account, Symbol: jobSymbol(job),
+			Carrier: ScriptStratPrefix + k.h.name, Real: real, Notional: scriptNotional(job, in),
+		})
+		if err != nil {
 			return reject("not authorized: " + err.Error())
 		}
-	} else if scriptRealLive(job) {
+		release = fn
+	} else if real {
 		return reject("script trade on a real-money live account needs a pre-authorization rule (SetScriptTradeAuthorizer)")
 	}
 	k.seq++
 	cmdID := scriptCommandID(k.h.name, k.hash, k.evKey, k.seq)
+	// failed releases the reserved quota: the order never reached the manager.
+	failed := func(reason string) error {
+		if release != nil {
+			release()
+		}
+		return reject(reason)
+	}
 	switch in.Action {
 	case "enter":
 		req, err := scriptEnterReq(job, in)
 		if err != nil {
-			return reject(err.Error())
+			return failed(err.Error())
 		}
 		req.CommandID = cmdID
 		if err := job.OpenOrder(req); err != nil {
-			return reject(err.Short())
+			return failed(err.Short())
 		}
 	case "exit":
 		req, err := scriptExitReq(in)
 		if err != nil {
-			return reject(err.Error())
+			return failed(err.Error())
 		}
 		req.CommandID = cmdID
 		if err := job.CloseOrders(req); err != nil {
-			return reject(err.Short())
+			return failed(err.Short())
 		}
 	default:
-		return reject("unknown action " + in.Action)
+		return failed("unknown action " + in.Action)
 	}
 	return nil
+}
+
+// scriptNotional bounds the notional of an entry intent: legalCost, else
+// amount*price, scaled by leverage. 0 means the intent does not bound it.
+func scriptNotional(job *StratJob, in script.Intent) float64 {
+	if in.Action != "enter" {
+		return 0
+	}
+	n := argFloat(in.Args, "legalCost")
+	if n <= 0 {
+		if amt := argFloat(in.Args, "amount"); amt > 0 && job != nil && job.Env != nil && job.Env.Close != nil {
+			n = amt * job.Env.Close.Get(0)
+		}
+	}
+	if lev := argFloat(in.Args, "leverage"); n > 0 && lev > 1 {
+		n *= lev
+	}
+	if n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0
+	}
+	return n
 }
 
 // scriptCommandID derives the idempotent request identity from script name,

@@ -399,6 +399,48 @@ func TestTradeBlockedMatrix(t *testing.T) {
 	}
 }
 
+func TestRealAccountTradeNeedsPreAuthAndPause(t *testing.T) {
+	cases := []struct {
+		name      string
+		preAuth   func(Spec) (bool, string)
+		paused    string
+		confirmed bool
+		sinkErr   error
+		want      int
+	}{
+		{"no wiring blocks", nil, "", true, nil, 0},
+		{"no rule blocks", func(Spec) (bool, string) { return false, "" }, "", true, nil, 0},
+		{"rule but unconfirmed", func(Spec) (bool, string) { return true, "r1" }, "", false, nil, 0},
+		{"rule and confirmed passes", func(Spec) (bool, string) { return true, "r1" }, "", true, nil, 1},
+		{"paused blocks despite rule", func(Spec) (bool, string) { return true, "r1" }, "kill switch", true, nil, 0},
+		{"sink denial is blocked, not a failure", func(Spec) (bool, string) { return true, "r1" }, "", true, errors.New("denied (no_rule)"), 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sink := &sinkRec{err: c.sinkErr}
+			msgs := &msgRec{}
+			fail := &failRec{}
+			r, clk := newRunner(t, func(o *Options) {
+				o.Env, o.Intents, o.Notify, o.Confirm, o.PreAuth, o.Failures = Env{Real: true}, sink, msgs.send, script.Confirm, c.preAuth, fail
+				o.Paused = func() string { return c.paused }
+			})
+			_ = r.Apply(tradeSpec(okCall(tradeRes(1)), c.confirmed))
+			advance(r, clk, 1)
+			waitFor(t, "run", func() bool { return r.Status()[0].Runs == 1 })
+			if c.sinkErr == nil && sink.n() != c.want {
+				t.Fatalf("submitted=%d want %d", sink.n(), c.want)
+			}
+			st := r.Status()[0]
+			if c.want == 0 && (st.Blocked != 1 || st.Failures != 0) {
+				t.Fatalf("status=%+v", st)
+			}
+			if fail.nf() != 0 {
+				t.Fatal("a refused intent must not count as a script failure")
+			}
+		})
+	}
+}
+
 func TestIntentCommandIDAndLimits(t *testing.T) {
 	sink := &sinkRec{}
 	res := tradeRes(5)

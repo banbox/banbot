@@ -17,14 +17,16 @@ type mcpDeploymentStatus struct {
 func (s *DevServer) mcpHTTPHandler(level mcp.Level, password string) http.Handler {
 	registry := s.MCPRegistry()
 	if password == "" || !s.deployment.enabled || s.deployment.base == nil || s.deployment.inspect == nil {
-		return registry.LocalHTTP(level, password)
+		return registry.LocalHTTPWithTokens(level, password, nil, s.mcpTokenVerifier())
 	}
 	local := s.MCPRegistry()
 	s.registerMCPDeployments(local)
-	return registry.LocalHTTPWithLoopbackRegistry(level, password, local)
+	return registry.LocalHTTPWithTokens(level, password, local, s.mcpTokenVerifier())
 }
 
 func (s *DevServer) registerMCPDeployments(r *mcp.Registry) {
+	s.registerMCPDeployControls(r)
+	defer r.LabelDescriptions("[research]")
 	mcp.Register(r, "list_deployments", "List the latest 50 managed paper deployments", mcp.Read,
 		func(_ context.Context, _ struct{}, _ *mcp.Source) (any, error) {
 			runs := s.deployment.runs.list()

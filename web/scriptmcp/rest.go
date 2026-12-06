@@ -143,3 +143,55 @@ func (e *Env) APIChange(ctx context.Context, kind, name string, version int, con
 	fp, _ := m["fingerprint"].(string)
 	return call(fp)
 }
+
+// autoRollbackSource is implemented by stores that persist auto-rollback
+// events (Backend, over script.EventStore).
+type autoRollbackSource interface {
+	AutoRollbacks(name string) []script.AutoRollbackEvent
+}
+
+// AutoRollbacks returns the persisted auto-rollback events, oldest first.
+func (b *Backend) AutoRollbacks(name string) []script.AutoRollbackEvent {
+	if es, ok := b.S.(script.EventStore); ok {
+		evs, _ := es.AutoRollbacks(name)
+		return evs
+	}
+	return nil
+}
+
+// addAutoRollback marks a list item whose current state (active version, or
+// disabled) is the outcome of the latest automatic rollback. A later manual
+// activation, rollback or disable clears the flag.
+func (e *Env) addAutoRollback(it map[string]any, name string) {
+	it["auto_rolled_back"] = false
+	src, ok := e.Store.(autoRollbackSource)
+	if !ok {
+		return
+	}
+	evs := src.AutoRollbacks(name)
+	if len(evs) == 0 {
+		return
+	}
+	last := evs[len(evs)-1]
+	cur := 0
+	if act, ok := e.Registry.Active(name); ok {
+		cur = act.Version
+	}
+	if last.To != cur {
+		return
+	}
+	it["auto_rolled_back"] = true
+	it["auto_rolled_back_at_ms"] = last.AtMS
+	it["auto_rolled_back_from"] = last.From
+}
+
+// APIRuns returns recent runs newest first (name optional, limit default 50
+// and at most 200, before = exclusive ID cursor). It reuses the get_script_runs
+// log; next is the cursor of the following page (0 when exhausted).
+func (e *Env) APIRuns(name string, limit int, before int64) (runs []RunRecord, next int64) {
+	runs, next = e.runs().Page(name, false, false, before, clamp(limit, 50, 200))
+	if runs == nil {
+		runs = []RunRecord{}
+	}
+	return runs, next
+}

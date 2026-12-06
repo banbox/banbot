@@ -36,7 +36,7 @@ func IsAccountRead(name string) bool {
 }
 
 type targetArgs struct {
-	Node    string `json:"node" jsonschema:"Authorized node ID from list_nodes"`
+	Node    string `json:"node" jsonschema:"Node ID taken from list_nodes"`
 	Account string `json:"account" jsonschema:"Exact account name authorized on the node"`
 }
 
@@ -82,8 +82,17 @@ func registerTools(g *Gateway, r *mcp.Registry) {
 
 func (g *Gateway) authorize(ctx context.Context, target targetArgs) (*node, tokenRecord, error) {
 	token, _ := ctx.Value(principalKey{}).(tokenRecord)
-	n := g.nodes[target.Node]
-	if n == nil || !slices.Contains(token.Grants[target.Node], target.Account) {
+	if !ValidIdentity(target.Node) || !slices.Contains(token.Grants[target.Node], target.Account) {
+		return nil, tokenRecord{}, toolError("authorization", "target", "node or account is not authorized")
+	}
+	n, _ := g.target(target.Node)
+	if n == nil {
+		if g.nodeAuth == nil {
+			return nil, tokenRecord{}, toolError("authorization", "target", "node or account is not authorized")
+		}
+		return nil, tokenRecord{}, offlineError()
+	}
+	if n.link != nil && !slices.Contains(n.link.accounts, target.Account) {
 		return nil, tokenRecord{}, toolError("authorization", "target", "node or account is not authorized")
 	}
 	return n, token, nil

@@ -1,7 +1,7 @@
 {
   "name": "banbot",
-  "version": "0.1.0",
-  "description": "Read-only local Banbot research MCP and Banbot workflow skills.",
+  "version": "0.2.0",
+  "description": "Local read-only Banbot research MCP and Banbot workflow skills for non-technical users, including connection, routing, risk confirmation and daily checks.",
   "author": {
     "name": "Banbox"
   },

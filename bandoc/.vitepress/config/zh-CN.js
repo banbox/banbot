@@ -44,6 +44,7 @@ export default defineConfig({
                         { text: '超参数优化', link: '/zh-CN/guide/hyperopt' },
                         { text: '滚动优化回测', link: '/zh-CN/guide/roll_btopt' },
                         {text: 'AI', link: '/zh-CN/advanced/ai'},
+                        { text: '用 AI 操作 Banbot', link: '/zh-CN/advanced/ai_operate' },
                         { text: 'MCP 研究工具', link: '/zh-CN/advanced/mcp' }
                     ]
                 }

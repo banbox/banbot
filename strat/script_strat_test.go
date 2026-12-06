@@ -88,10 +88,17 @@ func (r *intentRec) snapshot() []string {
 	return append([]string(nil), r.list...)
 }
 
+// setLegacyAuth adapts a simple allow/deny function to the request form.
+func setLegacyAuth(fn func(job *StratJob, name, hash string, in script.Intent) error) {
+	SetScriptTradeAuthorizer(func(r ScriptTradeRequest) (func(), error) {
+		return nil, fn(r.Job, r.Script, r.Hash, r.Intent)
+	})
+}
+
 // recordIntents installs an authorizer that records every intent and rejects
 // it, so no order machinery is touched.
 func recordIntents(rec *intentRec) {
-	SetScriptTradeAuthorizer(func(job *StratJob, name, hash string, in script.Intent) error {
+	setLegacyAuth(func(job *StratJob, name, hash string, in script.Intent) error {
 		rec.add(fmt.Sprintf("%s/%s/%s", in.Action, in.Side, in.Tag))
 		return errors.New("recorded")
 	})
@@ -253,7 +260,7 @@ function onData(ctx){ const s=ctx.state; s.n=(s.n||0)+1; if (s.n%3===0) ctx.ente
 	b := strings.Replace(a, "'a'", "'b'", 1)
 	env.put("cr", a)
 	var calls atomic.Int64
-	SetScriptTradeAuthorizer(func(job *StratJob, name, hash string, in script.Intent) error {
+	setLegacyAuth(func(job *StratJob, name, hash string, in script.Intent) error {
 		calls.Add(1)
 		if in.Tag != "a" && in.Tag != "b" {
 			t.Errorf("unexpected tag %q", in.Tag)
@@ -544,7 +551,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	}
 	// foreign symbol is rejected too
 	cs.EnvReal = false
-	SetScriptTradeAuthorizer(func(*StratJob, string, string, script.Intent) error { return errors.New("recorded") })
+	setLegacyAuth(func(*StratJob, string, string, script.Intent) error { return errors.New("recorded") })
 	_ = sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Symbol: "ETH/USDT"})
 }
 
@@ -626,5 +633,52 @@ function onData(ctx){ throw new Error('boom'); }`
 	}
 	if v := env.reg.Version("bf"); v != 2 {
 		t.Fatalf("a backtest must never roll the live version back, got %d", v)
+	}
+}
+
+func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
+	src := &fakeScriptSource{}
+	SetScriptSource(src)
+	t.Cleanup(func() { SetScriptSource(nil); SetScriptTradeAuthorizer(nil) })
+	src.cur.Store(fakeVersion("r", 0, map[string]bool{"onData": true}, func(script.CallInput) (*script.Result, error) {
+		return &script.Result{}, nil
+	}))
+	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	if bad != nil {
+		t.Fatal(bad)
+	}
+	job := newScriptJob(t, ts, "BTC/USDT")
+	job.Account = "acc"
+	job.runtimeCore = &core.State{LiveMode: true, EnvReal: true}
+	var got ScriptTradeRequest
+	released := 0
+	var denyErr error
+	SetScriptTradeAuthorizer(func(r ScriptTradeRequest) (func(), error) {
+		got = r
+		if denyErr != nil {
+			return nil, denyErr
+		}
+		return func() { released++ }, nil
+	})
+	sink := &scriptIntentSink{h: &scriptStrat{name: "fake"}, job: job, hash: "hh", evKey: "e"}
+	// invalid side: authorizer allowed (quota reserved) but the order is not
+	// queued, so the quota is released; the rejection is not a script failure.
+	in := script.Intent{Action: "enter", Side: "bogus", Args: map[string]any{"legalCost": 50.0, "leverage": 2.0}}
+	if err := sink.Submit(context.Background(), "fake", "hh", in); err != nil {
+		t.Fatalf("rejection must not be a script failure: %v", err)
+	}
+	if !got.Real || got.Account != "acc" || got.Symbol != "BTC/USDT" || got.Carrier != "js:fake" || got.Notional != 100 || got.Hash != "hh" {
+		t.Fatalf("request %+v", got)
+	}
+	if released != 1 {
+		t.Fatalf("released=%d", released)
+	}
+	// denial: nothing queued, no error surfaced
+	denyErr = errors.New("denied")
+	if err := sink.Submit(context.Background(), "fake", "hh", script.Intent{Action: "enter"}); err != nil || len(job.Entrys) != 0 {
+		t.Fatalf("err=%v entries=%d", err, len(job.Entrys))
+	}
+	if released != 1 {
+		t.Fatal("a denial reserved nothing")
 	}
 }

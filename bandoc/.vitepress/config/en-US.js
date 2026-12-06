@@ -42,6 +42,7 @@ export default defineConfig({
                         { text: 'Hyperparameter optimization', link: '/en-US/guide/hyperopt' },
                         { text: 'Rolling optimization backtesting', link: '/en-US/guide/roll_btopt' },
                         {text: 'AI', link: '/en-US/advanced/ai'},
+                        { text: 'Operate Banbot with AI', link: '/en-US/advanced/ai_operate' },
                         { text: 'MCP research tools', link: '/en-US/advanced/mcp' }
                     ]
                 }

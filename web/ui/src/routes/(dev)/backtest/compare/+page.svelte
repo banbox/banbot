@@ -1,6 +1,8 @@
 <script lang="ts">
   import FramePanel from '$lib/backtest/FramePanel.svelte';
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageSelection } from '$lib/agent/context';
   import { page } from '$app/state';
   import { displayTimezone } from '$lib/stores/timezone';
   import { fmtDateStr } from '$lib/dateutil';
@@ -87,6 +89,15 @@
     baseline_task_id: tasks[0].id,
     delta_from_baseline: cell.delta
   }))));
+
+  // Report the compared task IDs (or the batch) so the assistant can reason about them.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    const ids = page.url.searchParams.get('ids') ?? '';
+    const batch = page.url.searchParams.get('batch') ?? '';
+    setAgentContext?.({ selection: pageSelection('compare_batch', ids || batch) });
+    return () => setAgentContext?.({});
+  });
 
   onMount(async () => {
     const batch = page.url.searchParams.get('batch');

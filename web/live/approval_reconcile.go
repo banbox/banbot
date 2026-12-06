@@ -71,6 +71,7 @@ func (h *apiHandlers) startApprovalReconciliation(interval time.Duration) {
 			case <-a.stopReconcile:
 				return
 			case <-ticker.C:
+				h.syncBlockMarker()
 				cursor = h.reconcileApprovals(time.Now(), cursor)
 			}
 		}
@@ -79,7 +80,7 @@ func (h *apiHandlers) startApprovalReconciliation(interval time.Duration) {
 
 func (h *apiHandlers) reconcileApprovals(now time.Time, cursor int64) int64 {
 	a := h.approvals
-	if a == nil || !h.approvalDryRun() {
+	if a == nil || !h.approvalEnvOK() {
 		return 0
 	}
 	records, next, err := a.store.unresolved(a.policy.Node, h.deps.DefaultAccount, cursor, now.Add(-approvalWindow).UnixMilli())
@@ -131,6 +132,15 @@ func (h *apiHandlers) reconcileApproval(record approvalRecord, audit biz.RemoteA
 	err := a.store.reconcile(record, status, outcome, result)
 	if err != nil && !errors.Is(err, errApprovalConflict) {
 		logApprovalStoreError("reconcile approval", record.ID)
+	}
+	if err == nil && record.Status == "dispatching" && status == "unknown" {
+		// An interrupted dispatch has no evidence: say so loudly; the principal stays paused on real accounts.
+		record.Status = status
+		h.notifyApproval("unknown", record, "dispatch interrupted and no order evidence found; this principal is paused until an admin verifies the outcome")
+	}
+	if err == nil && status != "unknown" && record.Status == "dispatching" {
+		record.Status = status
+		h.notifyApproval("reconciled", record, "reconciled from "+source+": "+conclusion)
 	}
 	if err == nil && guard != nil {
 		_ = guard.Close()

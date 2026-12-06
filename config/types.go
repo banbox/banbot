@@ -286,10 +286,16 @@ type TurnstileConfig struct {
 }
 
 type LiveMCPConfig struct {
-	Enable      bool                  `yaml:"enable" mapstructure:"enable"`
-	Level       string                `yaml:"level,omitempty" mapstructure:"level"`
-	Approvals   LiveMCPApprovalConfig `yaml:"approvals,omitempty" mapstructure:"approvals"`
-	GatewayRead *GatewayReadConfig    `yaml:"gateway_read,omitempty" mapstructure:"gateway_read"`
+	Enable bool   `yaml:"enable" mapstructure:"enable"`
+	Level  string `yaml:"level,omitempty" mapstructure:"level"`
+	// AllowRealAccount lets approvals operate a real (non dry_run) account. Default false. It only takes effect when
+	// approvals.enable, api_server.enforce_legacy_write_roles and a single tradable account are all satisfied, and every
+	// rule carries the hard limits checked by LiveMCPApprovalRule.ValidateReal.
+	// 允许审批流操作真实账户，默认关闭；还需 approvals.enable、enforce_legacy_write_roles、单账户同时满足。
+	AllowRealAccount bool                  `yaml:"allow_real_account,omitempty" mapstructure:"allow_real_account"`
+	Approvals        LiveMCPApprovalConfig `yaml:"approvals,omitempty" mapstructure:"approvals"`
+	GatewayRead      *GatewayReadConfig    `yaml:"gateway_read,omitempty" mapstructure:"gateway_read"`
+	GatewayLink      *GatewayLinkConfig    `yaml:"gateway_link,omitempty" mapstructure:"gateway_link"`
 }
 
 type LiveMCPApprovalConfig struct {
@@ -297,6 +303,10 @@ type LiveMCPApprovalConfig struct {
 	Blocked bool                  `yaml:"blocked,omitempty" mapstructure:"blocked"`
 	Node    string                `yaml:"node" mapstructure:"node"`
 	Rules   []LiveMCPApprovalRule `yaml:"rules" mapstructure:"rules"`
+	// SlippageBuffer is added to estimated notionals (price * (1+buffer)). 0 means none on dry_run and 0.005 on real accounts.
+	SlippageBuffer float64 `yaml:"slippage_buffer,omitempty" mapstructure:"slippage_buffer"`
+	// MaxConsecutiveFailures trips the kill switch after N failed/unknown dispatches in a row. 0 means 3 on real accounts and off on dry_run.
+	MaxConsecutiveFailures int `yaml:"max_consecutive_failures,omitempty" mapstructure:"max_consecutive_failures"`
 }
 
 type LiveMCPApprovalRule struct {
@@ -309,12 +319,44 @@ type LiveMCPApprovalRule struct {
 	MaxCumulative map[string]float64 `yaml:"max_cumulative" mapstructure:"max_cumulative"`
 	MaxCalls      int                `yaml:"max_calls" mapstructure:"max_calls"`
 	MaxInFlight   int                `yaml:"max_in_flight" mapstructure:"max_in_flight"`
+	// ValidFrom/ValidUntil bound the rule in time (RFC3339). ValidUntil is mandatory on real accounts (at most 30 days ahead).
+	ValidFrom  string `yaml:"valid_from,omitempty" mapstructure:"valid_from"`
+	ValidUntil string `yaml:"valid_until,omitempty" mapstructure:"valid_until"`
+	// ReduceOnly restricts the rule to position-reducing actions (close_*, pause_entries, disable_job).
+	ReduceOnly bool `yaml:"reduce_only,omitempty" mapstructure:"reduce_only"`
+	// DailyMaxCalls/DailyMaxNotional cap dispatches per UTC day, checked in the same store transaction as the dispatch claim.
+	DailyMaxCalls    int                `yaml:"daily_max_calls,omitempty" mapstructure:"daily_max_calls"`
+	DailyMaxNotional map[string]float64 `yaml:"daily_max_notional,omitempty" mapstructure:"daily_max_notional"`
+	// AllowSymbols is an optional extra whitelist of pairs on top of Pairs.
+	AllowSymbols []string `yaml:"allow_symbols,omitempty" mapstructure:"allow_symbols"`
+	// AllowParams optionally narrows set_job_params: only listed names, within [min,max] (and the strategy's declared range).
+	AllowParams map[string]ParamRange `yaml:"allow_params,omitempty" mapstructure:"allow_params"`
+}
+
+// ParamRange is an inclusive numeric interval.
+type ParamRange struct {
+	Min float64 `yaml:"min" mapstructure:"min"`
+	Max float64 `yaml:"max" mapstructure:"max"`
 }
 
 type GatewayReadConfig struct {
 	TokenEnv  string              `yaml:"token_env,omitempty" mapstructure:"token_env"`
 	TokenFile string              `yaml:"token_file,omitempty" mapstructure:"token_file"`
 	Grants    map[string][]string `yaml:"grants" mapstructure:"grants"`
+}
+
+// GatewayLinkConfig makes the robot dial out to a fleet gateway (banbot.node.v1 over WebSocket).
+// One node serves one runtime-bound account. The credential is a node token issued by the gateway.
+type GatewayLinkConfig struct {
+	Enable       bool                `yaml:"enable" mapstructure:"enable"`
+	URL          string              `yaml:"url" mapstructure:"url"`                               // gateway origin, wss:// (ws:// only for loopback) 网关地址
+	NodeID       string              `yaml:"node_id" mapstructure:"node_id"`                       // node ID bound to the node token 节点ID
+	Label        string              `yaml:"label,omitempty" mapstructure:"label"`                 // display name shown by list_nodes 显示名
+	TokenEnv     string              `yaml:"token_env,omitempty" mapstructure:"token_env"`         // environment variable holding the node token 节点令牌环境变量
+	TokenFile    string              `yaml:"token_file,omitempty" mapstructure:"token_file"`       // file holding the node token 节点令牌文件
+	DashboardURL string              `yaml:"dashboard_url,omitempty" mapstructure:"dashboard_url"` // public dashboard origin used in approval links 审批链接使用的dashboard地址
+	Grants       map[string][]string `yaml:"grants,omitempty" mapstructure:"grants"`               // optional subject to account allowlist; empty accepts any subject the gateway authorizes 可选的主体白名单
+	WriteActions []string            `yaml:"write_actions,omitempty" mapstructure:"write_actions"` // approval-request tools accepted from the gateway; empty disables writes 允许经网关提交申请的写工具
 }
 
 type UserConfig struct {

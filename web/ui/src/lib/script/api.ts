@@ -15,13 +15,30 @@ export type ScriptVersion = {
 	created_ms: number;
 };
 export type ScriptActive = { version: number; hash: string; activated_ms: number };
-export type ScriptRow = ScriptVersion & { active?: ScriptActive | null };
+/** One recorded run (GET .../script/runs). Optional: older servers do not serve it. */
+export type RunRecord = {
+	id: number; time_ms: number; name: string; version?: number; hash?: string; slot?: string; origin?: string;
+	ok: boolean; error_kind?: string; error?: string; duration_ms?: number; output?: string; logs?: string[];
+	notices?: number; intents?: number;
+};
+export type ScriptRow = ScriptVersion & {
+	active?: ScriptActive | null;
+	/** Optional, filled by the page from the run log, or by the server when it knows. */
+	last_run?: RunRecord | null;
+	auto_rolled_back?: boolean;
+	auto_rolled_back_at_ms?: number;
+	auto_rolled_back_from?: number;
+};
+export type HistoryVersion = ScriptVersion & { author?: string; active?: boolean };
 export type ConfirmDecision = {
 	required: boolean;
 	reasons?: string[];
+	reason_codes?: string[];
 	blocked?: boolean;
 	blocked_why?: string;
+	blocked_code?: string;
 	preview_hints?: string[];
+	hint_codes?: string[];
 };
 export type RunOutput = {
 	output?: unknown;
@@ -43,6 +60,11 @@ export function scriptApi(live: boolean) {
 		list: () => read('/list'),
 		history: (name: string) => read('/history', { name }),
 		get: (name: string, version: number) => read('/get', { name, version }),
+		// newest first; `before` is the id cursor of the previous page. limit: default 50, at most 200.
+		runs: (name?: string, limit = 100, before?: number): Promise<ApiResult> =>
+			read('/runs', { ...(name ? { name } : {}), limit, ...(before ? { before } : {}) }),
+		// live only: pending activate/rollback proposals of scripts that can trade
+		approvals: (): Promise<ApiResult> => getAccApi('/script_approvals'),
 		// research only
 		run: (body: Record<string, unknown>): Promise<ApiResult> => postApi('/dev/script/run', body),
 		preview: (action: ScriptAction, name: string, version: number): Promise<ApiResult> =>

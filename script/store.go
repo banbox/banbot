@@ -20,6 +20,10 @@ type VersionInfo struct {
 	CreatedMS int64  `json:"createdMS"`
 	Note      string `json:"note,omitempty"`
 	Author    string `json:"author,omitempty"`
+	// ActivatedMS is when this version was last made active; only set on the
+	// currently active version (Active/History), 0 otherwise or for indexes
+	// written before activation times were persisted.
+	ActivatedMS int64 `json:"activatedMS,omitempty"`
 }
 
 // Store persists append-only script versions. Versions are numbered from 1
@@ -43,6 +47,8 @@ var ErrNotFound = errors.New("script: not found")
 type storeIndex struct {
 	Versions []VersionInfo `json:"versions"`
 	Active   int           `json:"active"`
+	// ActivatedMS is when Active was set (absent in older index files).
+	ActivatedMS int64 `json:"activatedMS,omitempty"`
 }
 
 type fileStore struct {
@@ -229,6 +235,10 @@ func (s *fileStore) SetActive(name string, version int) error {
 		}
 	}
 	ix.Active = version
+	ix.ActivatedMS = 0
+	if version != 0 {
+		ix.ActivatedMS = time.Now().UnixMilli()
+	}
 	return s.save(name, ix)
 }
 
@@ -249,6 +259,7 @@ func (s *fileStore) Active(name string) (int, VersionInfo, error) {
 	if !ok {
 		return 0, VersionInfo{}, ErrNotFound
 	}
+	vi.ActivatedMS = ix.ActivatedMS
 	return ix.Active, vi, nil
 }
 
@@ -262,5 +273,11 @@ func (s *fileStore) History(name string) ([]VersionInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append([]VersionInfo(nil), ix.Versions...), nil
+	out := append([]VersionInfo(nil), ix.Versions...)
+	for i := range out {
+		if out[i].N == ix.Active {
+			out[i].ActivatedMS = ix.ActivatedMS
+		}
+	}
+	return out, nil
 }

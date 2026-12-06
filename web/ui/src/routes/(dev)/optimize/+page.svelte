@@ -1,6 +1,11 @@
 <script lang="ts">
   import { fmtTime } from '$lib/dateutil';
-  import { onMount, tick } from 'svelte';
+  import { getContext, onMount, tick } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageSelection, pageDraft } from '$lib/agent/context';
+  import { mapOptimizePrefill, optimizeSummary } from '$lib/agent/prefill';
+  import PrefillNote from '$lib/agent/PrefillNote.svelte';
+  import { registerFocusTarget, registerFormPrefill } from '$lib/agent/uibus';
   import { browser } from '$app/env';
   import { goto } from '$app/navigation';
   import { PageHeader, Panel, EmptyState } from '$lib/ui';
@@ -231,6 +236,7 @@
     event.preventDefault();
     if (submitting || !draftReady) return;
     error = '';
+    prefilled = false;
     const entries: [string, Parameter][] = [];
     for (const row of parameters) {
       const name = row.name.trim();
@@ -283,6 +289,51 @@
     if (response.code === 200) detail = response.data;
     else detailError = response.msg ?? '';
   }
+
+  // The assistant sees which trial is open and can scroll the user to one.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({
+      selection: selected ? pageSelection('opt_trial', selected.id) : undefined,
+      draft: pageDraft('optimize', optimizeSummary({
+        strategy, sampler, picker, rounds, concurrency, rolling, review, run, parameters, config: configText
+      }))
+    });
+    return () => setAgentContext?.({});
+  });
+  // The assistant may fill this form with a draft. It never submits: the person checks it first.
+  let prefilled = $state(false);
+  let restorePrefill = $state<() => void>();
+  $effect(() => registerFormPrefill('optimize', (fields) => {
+    const mapped = mapOptimizePrefill(fields, { strategies, samplers, pickers });
+    if (!mapped.ok) return { applied: false, reason: mapped.reason, detail: mapped.detail };
+    const before = { strategy, sampler, picker, rounds, concurrency, rolling, review, run, configText, parameters: parameters.map((row) => ({ ...row })) };
+    const next = mapped.values;
+    if (next.strategy !== undefined) strategy = next.strategy;
+    if (next.sampler !== undefined) sampler = next.sampler;
+    if (next.picker !== undefined) picker = next.picker;
+    if (next.rounds !== undefined) rounds = next.rounds;
+    if (next.concurrency !== undefined) concurrency = next.concurrency;
+    if (next.rolling !== undefined) rolling = next.rolling;
+    if (next.review !== undefined) review = next.review;
+    if (next.run !== undefined) run = next.run;
+    if (next.config !== undefined) configText = next.config;
+    if (next.parameters) parameters = next.parameters.map((row) => ({ id: nextParameter++, ...row }));
+    const restore = () => {
+      ({ strategy, sampler, picker, rounds, concurrency, rolling, review, run, configText } = before);
+      parameters = before.parameters;
+      prefilled = false;
+    };
+    prefilled = true;
+    restorePrefill = restore;
+    return { applied: true, detail: `filled ${mapped.fields.join(', ')}`, undo: restore };
+  }));
+  $effect(() => registerFocusTarget('opt_trial', (id) => {
+    const trial = result?.trials.find((item) => item.id === id);
+    if (!trial) return false;
+    void openTrial(trial);
+    return true;
+  }));
 
   function openRow(event: MouseEvent, trial: Trial) {
     if ((event.target as HTMLElement).closest('a, button')) return;
@@ -343,6 +394,7 @@
   <div class="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]">
     <Panel title={m.opt_new()}>
       <form class="flex flex-col gap-3" onsubmit={submit}>
+        <PrefillNote show={prefilled} onundo={restorePrefill} ondismiss={() => (prefilled = false)} />
         <label class="flex flex-col gap-1 text-sm">
           <span class="bb-muted">{m.strategy()}</span>
           <select class="select select-sm w-full" bind:value={strategy}>

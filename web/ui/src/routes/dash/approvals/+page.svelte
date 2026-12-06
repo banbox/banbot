@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { getContext, untrack } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { registerFocusTarget } from '$lib/agent/uibus';
+  import { pageSelection } from '$lib/agent/context';
   import Icon from '$lib/Icon.svelte';
   import { PageHeader, EmptyState } from '$lib/ui';
   import { browser } from '$app/env';
   import { page } from '$app/state';
+  import { goto } from '$app/navigation';
   import { localizeHref } from '$lib/paraglide/runtime';
   import * as m from '$lib/paraglide/messages';
   import { acc } from '$lib/dash/store';
@@ -13,6 +17,8 @@
   import { fmtAmount } from '$lib/common';
   import { isApprovalID } from '$lib/dash/approval-id';
   import { canVerifyApproval, type ApprovalReconciliation } from '$lib/dash/approval-reconciliation';
+  import { decisionErrorKey, ruleCode, KNOWN_RULE_CODES, approvalDailyUsage, type DecisionErrorKey } from '$lib/dash/ai-safety-logic';
+  import { reasonCodeText } from '$lib/dash/reason-text';
   import { dashboardUser } from '$lib/dash/request-account';
   import {
     approvalList, decideApproval, getApproval, refreshApprovals, type Approval, type ApprovalDecision
@@ -20,6 +26,17 @@
 
   const listHref = $derived(localizeHref('/dash/approvals'));
   const selected = $derived(browser ? page.url.searchParams.get('id')?.toLowerCase() ?? null : null);
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({ selection: selected ? pageSelection('approval', selected) : undefined });
+    return () => setAgentContext?.({});
+  });
+  // The assistant can point at one approval; it opens the page, the decision stays with the person.
+  $effect(() => registerFocusTarget('approval', async (id) => {
+    if (!isApprovalID(id)) return false;
+    await goto(localizeHref('/dash/approvals?id=' + id.toLowerCase()));
+    return true;
+  }));
   const ready = $derived($site.apiReady && !!$acc.token && !!$acc.account);
   const session = $derived(JSON.stringify([$acc.url, $acc.account, $acc.token]));
   const user = $derived(dashboardUser($acc.token));
@@ -35,7 +52,7 @@
   let password = $state('');
   let pendingDecision = $state.raw<{ session: string; decision: ApprovalDecision }>();
   let pendingRefresh = $state.raw<{ session: string }>();
-  let notice = $state<{ kind: 'conflict' | 'denied' | 'uncertain'; decision: ApprovalDecision }>();
+  let notice = $state<{ kind: 'conflict' | 'denied' | 'uncertain' | 'blocked'; decision: ApprovalDecision; key?: DecisionErrorKey; rule?: string }>();
   let detailRequest = 0;
 
   const busy = $derived(pendingDecision?.session === session);
@@ -64,13 +81,6 @@
     hub_rejected: m.approvals_rejected, not_executed: m.approvals_reconciliation_not_executed,
     submitted: m.approvals_submitted, skipped: m.approvals_target_skipped,
     stale: m.approvals_stale, unknown: m.approvals_unknown
-  };
-
-  const reasons: Record<string, () => string> = {
-    approval_expired: m.approvals_expired, authorization_changed: m.approvals_authorization_changed,
-    dispatch_interrupted: m.approvals_dispatch_interrupted, execution_unconfirmed: m.approvals_execution_unconfirmed,
-    preview_changed: m.approvals_preview_changed, remote_command_limit: m.approvals_remote_command_limit,
-    targets_unconfirmed: m.approvals_targets_unconfirmed
   };
 
   const reconciliationConclusions = {
@@ -167,9 +177,10 @@
         if (response.item) {
           detail = response.item;
         } else {
-          const kind = response.code === 409 ? 'conflict' :
+          const key = decisionErrorKey(response.code, response.msg);
+          const kind = key ? 'blocked' : response.code === 409 ? 'conflict' :
             response.code === 401 || response.code === 403 ? 'denied' : 'uncertain';
-          notice = { kind, decision };
+          notice = { kind, decision, key, rule: ruleCode(response.msg) };
           await Promise.all([loadDetail(id), refreshApprovals()]);
           return;
         }
@@ -183,7 +194,23 @@
     }
   }
 
-  function noticeText({ kind, decision }: NonNullable<typeof notice>) {
+  const ruleTexts: Record<string, () => string> = {
+    not_active: m.ais_rule_not_active, reduce_only: m.ais_rule_reduce_only, pair_not_allowed: m.ais_rule_pair_not_allowed,
+    symbol_not_allowed: m.ais_rule_pair_not_allowed, strategy_not_allowed: m.ais_rule_strategy_not_allowed,
+    order_limit: m.ais_rule_order_limit, cumulative_limit: m.ais_rule_cumulative_limit, daily_limit: m.ais_rule_daily_limit,
+    param_not_allowed: m.ais_rule_param_not_allowed, no_rule: m.ais_rule_no_rule
+  };
+  const ruleText = (code: string | undefined) =>
+    (code && (KNOWN_RULE_CODES as readonly string[]).includes(code) ? ruleTexts[code]?.() : undefined) ?? m.ais_rule_other();
+  const blockedTexts: Record<DecisionErrorKey, (rule?: string) => string> = {
+    kill_switch: () => m.ais_err_kill_switch(), principal_paused: () => m.ais_err_paused(),
+    daily_limit: () => m.ais_err_daily(), preview_changed: () => m.ais_err_preview(),
+    rule: (rule) => m.ais_err_rule({ rule: ruleText(rule) }), busy: () => m.ais_err_approve_busy(),
+    unavailable: () => m.ais_err_approve_unavailable()
+  };
+
+  function noticeText({ kind, decision, key, rule }: NonNullable<typeof notice>) {
+    if (kind === 'blocked' && key) return blockedTexts[key](rule);
     if (kind === 'conflict') return m.approvals_conflict();
     if (decision === 'verify') return kind === 'denied' ? m.approvals_verify_denied() : m.approvals_verify_uncertain();
     return kind === 'denied' ? m.approvals_denied() : m.approvals_uncertain();
@@ -224,6 +251,14 @@
     {/snippet}
   </PageHeader>
 
+  {#if list?.kill_switch?.on}
+    <p role="alert" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-error px-3 py-2 text-[0.8125rem]">
+      <Icon name="alert" class="size-4 shrink-0 text-error" />
+      <span class="min-w-0 flex-1">{m.ais_ap_kill_banner()}</span>
+      <a class="btn btn-xs" href={localizeHref('/dash/ai/safety')}>{m.ais_ap_open_safety()}</a>
+    </p>
+  {/if}
+
   {#if !ready && $site.apiReady}
     <EmptyState title={m.approvals_sign_in()}>
       <a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
@@ -250,7 +285,10 @@
                   class="block px-4 py-2.5 text-[0.8125rem] transition-colors duration-150 {selected === item.id ? 'bg-[var(--bb-selected)]' : 'hover:bg-[var(--bb-hover)]'}">
                   <div class="flex items-start justify-between gap-2">
                     <span class="min-w-0 wrap-anywhere font-medium">{actions[item.action]?.() ?? item.action}</span>
-                    {@render statusBadge(item.status)}
+                    <span class="flex shrink-0 flex-wrap justify-end gap-1">
+                      {@render statusBadge(item.status)}
+                      {#if item.status === 'unknown'}<span class="badge badge-warning badge-sm whitespace-nowrap">{m.ais_needs_verify()}</span>{/if}
+                    </span>
                   </div>
                   <p class="mt-1 wrap-anywhere text-xs bb-muted">{item.account} · {item.applicant}</p>
                   <p class="text-xs tabular-nums bb-subtle">{time(item.created_at_ms)}</p>
@@ -279,7 +317,11 @@
           {#if notice}
             <p role="alert" class="flex items-start gap-1.5 border-b border-base-300 px-4 py-2.5 text-[0.8125rem] text-warning">
               <Icon name="alert" class="mt-0.5 size-4 shrink-0" />
-              <span class="min-w-0">{noticeText(notice)}</span>
+              <span class="min-w-0">{noticeText(notice)}
+                {#if notice.kind === 'blocked' && (notice.key === 'kill_switch' || notice.key === 'principal_paused')}
+                  <a class="link link-primary ml-1" href={localizeHref('/dash/ai/safety')}>{m.ais_ap_open_safety()}</a>
+                {/if}
+              </span>
             </p>
           {/if}
           {#if !isApprovalID(selected)}
@@ -288,11 +330,17 @@
             </EmptyState>
           {:else if currentDetail}
             {@const item = currentDetail}
+            {@const daily = approvalDailyUsage(item.daily_used, item.daily_limit)}
             <div class="space-y-3 p-4">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="wrap-anywhere text-sm font-semibold">{actions[item.action]?.() ?? item.action}</span>
                 {@render statusBadge(item.status)}
+                {#if item.status === 'unknown'}<span class="badge badge-warning badge-sm whitespace-nowrap">{m.ais_needs_verify()}</span>{/if}
+                {#if list?.real_account}<span class="badge badge-soft badge-sm whitespace-nowrap">{m.ais_real_tag()}</span>{/if}
               </div>
+              {#if list?.real_account}
+                <p class="text-xs bb-subtle">{m.ais_real_usage()}</p>
+              {/if}
               <dl class="bb-dl">
                 {@render field(m.approvals_id(), item.id)}
                 {@render field(m.approvals_node(), item.node)}
@@ -304,7 +352,17 @@
                 {@render field(m.approvals_approved_at(), item.approved_at_ms ? time(item.approved_at_ms) : undefined)}
                 {@render field(m.approvals_dispatched_at(), item.dispatched_at_ms ? time(item.dispatched_at_ms) : undefined)}
                 {@render field(m.approvals_completed_at(), item.completed_at_ms ? time(item.completed_at_ms) : undefined)}
-                {@render field(m.approvals_reason(), item.reason && (reasons[item.reason]?.() ?? m.approvals_unknown()))}
+                {@render field(m.approvals_reason(), (item.reason || item.reason_code) ? reasonCodeText(item.reason_code, item.reason) : undefined)}
+                {#if daily && (daily.amounts.length || daily.calls)}
+                  <dt>{m.ais_daily_used()}</dt>
+                  <dd class="num text-left">
+                    {#each daily.amounts as use (use.currency)}
+                      <span class="block {use.near ? 'text-warning' : ''}">{fmtAmount(use.used, 8, 0, String(use.used))} / {fmtAmount(use.limit, 8, 0, String(use.limit))} {use.currency}<span class="bb-subtle"> · {m.ais_daily_left({ n: fmtAmount(use.remaining, 8, 0, String(use.remaining)) })}</span></span>
+                    {/each}
+                    {#if daily.calls}<span class="block {daily.calls.near ? 'text-warning' : ''}">{m.ais_daily_times({ used: daily.calls.used, limit: daily.calls.limit })}<span class="bb-subtle"> · {m.ais_daily_left({ n: daily.calls.remaining })}</span></span>{/if}
+                    {#if item.rule_ref}<span class="block text-xs bb-subtle">{m.ais_daily_rule({ ref: item.rule_ref })}</span>{/if}
+                  </dd>
+                {/if}
               </dl>
             </div>
 
@@ -358,6 +416,14 @@
                 <h3 class="mb-2 text-sm font-semibold">{m.approvals_result()}</h3>
                 {#if item.status === 'unknown' || item.status === 'dispatching'}
                   <p role="status" class="mb-2 {item.status === 'unknown' ? 'text-warning' : 'bb-muted'}">{item.status === 'unknown' ? m.approvals_unknown_help() : m.approvals_dispatching_help()}</p>
+                  {#if item.status === 'unknown'}
+                    <p class="mb-2 font-medium">{m.ais_unknown_banner()}</p>
+                    {#if canVerify}
+                      <p class="mb-2 bb-muted">{m.ais_unknown_how()}</p>
+                    {:else if !list?.can_verify || user === item.applicant}
+                      <p class="mb-2 bb-muted">{m.ais_unknown_who()}</p>
+                    {/if}
+                  {/if}
                 {/if}
                 {#if item.result}
                   <dl class="bb-dl">

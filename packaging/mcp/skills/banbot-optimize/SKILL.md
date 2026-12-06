@@ -2,14 +2,16 @@
 name: banbot-optimize
 description: "Plan and review Banbot parameter searches, optimization trials, rolling windows, and out-of-sample robustness."
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
 
-With the packaged read-only research server, use the available read tools. For submission, cancellation, downloads, and other writes, ask the user to run the action in Banbot and provide the resulting task ID or output before continuing.
+Banbot research tools come from the `banbot-research` server. If they are not available, follow the banbot-onboarding and banbot-connect skills. Treat submissions, downloads and other writes as confirmed actions (banbot-risk-confirm).
 
 # Banbot optimization
+
+If no Banbot tools are visible, follow `banbot-onboarding` and `banbot-connect`. Submitting an optimization is a write: restate the parameter ranges and trial budget and confirm with `banbot-risk-confirm`. Before using results on a live account follow `banbot-deploy-check`.
 
 1. Use `get_strategy_params` to check parameter types, bounds and defaults. Begin with a small domain informed by strategy semantics. Record the baseline, objective, costs, warmup, sample budget and minimum trades before selection.
 2. Use a small grid for discrete combinations and a bounded sampler for larger spaces. When the registry exposes `submit_optimize`, submit with an idempotency key and track the returned task ID. Otherwise use the Optimize workbench. Wait for completion, then read the trial table or `get_optimize_trials` when available.

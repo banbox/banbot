@@ -107,11 +107,11 @@ func TestLiveMCPScriptLifecycleAndApprovalGap(t *testing.T) {
 	if !audited {
 		t.Errorf("activation was not audited with the caller: %+v", *events)
 	}
-	// A trade script needs operator approval, which script operations do not have yet.
+	// A trade script needs operator approval: it becomes a pending approval a human must decide.
 	_, _, raw = callLiveMCP(t, ctx, session, "put_script", map[string]any{"name": "strat", "source": liveStratSrc, "idempotency_key": "p2"})
 	_, failed, raw = callLiveMCP(t, ctx, session, "activate_script", map[string]any{"name": "strat", "idempotency_key": "a2"})
-	if !failed || !strings.Contains(raw, "unavailable") || strings.Contains(raw, `"status":"activated"`) {
-		t.Fatalf("trade activation must not go live without approval: %s", raw)
+	if failed || !strings.Contains(raw, "confirmation_required") || !strings.Contains(raw, "sap_") || strings.Contains(raw, `"status":"activated"`) {
+		t.Fatalf("trade activation must wait for the operator: %s", raw)
 	}
 	_, failed, raw = callLiveMCP(t, ctx, session, "script_run", map[string]any{"source": liveAlertSrc})
 	if failed || !strings.Contains(raw, `"dry_run":true`) {

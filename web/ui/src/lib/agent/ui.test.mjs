@@ -115,3 +115,19 @@ test('line diff', () => {
 	assert.equal(changedLines(rows), 3);
 	assert.equal(changedLines(diffLines('x', 'x')), 0);
 });
+
+test('script output reads columns and rows at the top level, tool results do not', async () => {
+	const { parseScriptOutput, parseResultView, scriptNotes } = await import('./result.ts');
+	const out = { columns: ['symbol', 'rsi'], rows: [['BTC/USDT', 28.4]], notes: ['done', ''] };
+	const view = parseScriptOutput(out);
+	assert.equal(view.tables.length, 1);
+	assert.deepEqual(view.tables[0].columns, ['symbol', 'rsi']);
+	assert.equal(parseResultView(out), undefined);
+	assert.deepEqual(scriptNotes(out), ['done']);
+	assert.deepEqual(scriptNotes({ notes: 'one' }), ['one']);
+	assert.equal(parseScriptOutput({ rsi: 3 }), undefined);
+	assert.equal(parseScriptOutput(null), undefined);
+	const mixed = parseScriptOutput({ rows: [{ a: 1 }], markers: [{ ts: 1 }] });
+	assert.equal(mixed.tables.length, 1);
+	assert.equal(mixed.markers.length, 1);
+});

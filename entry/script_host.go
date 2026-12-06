@@ -2,8 +2,10 @@ package entry
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/goods"
@@ -94,6 +96,9 @@ func startScriptHost(trader *live.CryptoTrader) error {
 	if err != nil || sh == nil {
 		return err
 	}
+	if err := installScriptPreAuth(deps); err != nil {
+		return err
+	}
 	scriptmcp.SetLiveEnv(&scriptmcp.Env{
 		Kind: "live", Store: sh.backend, Registry: sh.backend,
 		Providers: func(context.Context) script.Providers { return scriptReadProviders(0) },
@@ -134,4 +139,67 @@ func (h scriptFilterHost) Program(name string) (*script.Program, bool) {
 
 func (h scriptFilterHost) Providers(deps *goods.RuntimeDeps, timeMS int64) script.Providers {
 	return scriptReadProviders(timeMS)
+}
+
+var scriptPreAuthMu sync.Mutex
+
+// scriptAllowRealAccount mirrors api_server.mcp.allow_real_account of the
+// latest started runtime (default false: real-account script trade stays off).
+var scriptAllowRealAccount atomic.Pointer[func() bool]
+
+// installScriptPreAuth opens the pre-authorization store under the data dir
+// (once per process), binds allow_real_account and injects the strategy-slot
+// authorizer. The signal-slot path reaches the same guard through the remote
+// command service.
+func installScriptPreAuth(deps *biz.RuntimeDeps) error {
+	cfg := deps.Config
+	allow := func() bool {
+		v := deps.ConfigView()
+		return v != nil && v.APIServer != nil && v.APIServer.MCP.AllowRealAccount
+	}
+	scriptAllowRealAccount.Store(&allow)
+	scriptPreAuthMu.Lock()
+	defer scriptPreAuthMu.Unlock()
+	if biz.DefaultScriptPreAuth() != nil {
+		return nil
+	}
+	dir, err := filepath.Abs(filepath.Join(cfg.DataDir, "scripts"))
+	if err != nil {
+		return err
+	}
+	g, err := biz.OpenScriptPreAuthGuard(dir)
+	if err != nil {
+		return err
+	}
+	g.AllowRealAccount = func() bool {
+		if fn := scriptAllowRealAccount.Load(); fn != nil {
+			return (*fn)()
+		}
+		return false
+	}
+	biz.InstallScriptPreAuth(g)
+	strat.SetScriptTradeAuthorizer(scriptTradeAuthorizer)
+	return nil
+}
+
+// scriptTradeAuthorizer is the strategy-slot entry of biz.CheckScriptIntent.
+// Paper and dry_run accounts only honor the kill-switch pause; a refusal is
+// an error the strategy adapter logs without counting a script failure.
+func scriptTradeAuthorizer(req strat.ScriptTradeRequest) (func(), error) {
+	g := biz.DefaultScriptPreAuth()
+	if !req.Real {
+		if why := g.KillSwitchPaused(); why != "" {
+			return nil, errors.New("script trade paused: " + why)
+		}
+		return nil, nil
+	}
+	in := req.Intent
+	if in.Symbol == "" {
+		in.Symbol = req.Symbol
+	}
+	resv, err := biz.CheckScriptIntent(context.Background(), in, req.Account, req.Script, req.Hash, req.Notional, req.Carrier)
+	if err != nil {
+		return nil, err
+	}
+	return resv.Release, nil
 }

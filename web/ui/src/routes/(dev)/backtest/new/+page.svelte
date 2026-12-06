@@ -3,7 +3,10 @@
   import CodeMirror from '$lib/dev/CodeMirror.svelte';
   import { oneDark } from '@codemirror/theme-one-dark';
   import type { Extension } from '@codemirror/state';
-  import { onMount, untrack } from 'svelte';
+  import { getContext, onMount, untrack } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageDraft } from '$lib/agent/context';
+  import { registerFormPrefill } from '$lib/agent/uibus';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
@@ -134,6 +137,25 @@
     activeTab = tab;
     if (tab) editor?.setValue(tab, tabs[tab]);
   }
+
+  // The assistant sees a bounded summary of the unsaved YAML and may fill the
+  // open tab with a draft. It never runs or submits: the user reviews first.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({ draft: pageDraft('backtest_yaml', configText) });
+    return () => setAgentContext?.({});
+  });
+  $effect(() => registerFormPrefill('backtest_new', (fields) => {
+    const yaml = fields.yaml;
+    const tab = activeTab || (Object.keys(tabs)[0] ?? '');
+    if (typeof yaml !== 'string' || !yaml.trim() || !tab || Object.keys(fields).some((key) => key !== 'yaml')) {
+      return { applied: false, reason: 'invalid_fields', detail: 'expected a yaml string for an open config tab' };
+    }
+    tabs[tab] = yaml;
+    configRevision++;
+    pickTab(tab);
+    return { applied: true, detail: `draft written to ${tab}` };
+  }));
 
   function onTextChange(value: string, tab?: string) {
     if (!tab || tabs[tab] === value) return;

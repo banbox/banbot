@@ -21,11 +21,17 @@ arguments.
 <binary> mcp --read-only --project-dir <project_dir> --datadir <data_dir>
 ```
 
-The plugin includes research, optimization, and live operations workflow
-skills, available as `/banbot:banbot-research`, `/banbot:banbot-optimize`, and
-`/banbot:banbot-live-ops`, plus `/banbot:banbot-script-write` and
-`/banbot:banbot-script-ops` for scripts. Live diagnostics require a separate authorized live
-connection. See the Claude Code [plugin manifest] and [MCP configuration]
+The plugin ships 15 workflow skills, available as `/banbot:<name>`:
+`banbot-onboarding` (first connection), `banbot-connect` (clients, doctor,
+update, uninstall), `banbot-router` (research, live or fleet server choice),
+`banbot-risk-confirm` (restate, impact, confirm for every write),
+`banbot-daily-check`, `banbot-review`, `banbot-troubleshoot`,
+`banbot-deploy-check`, `banbot-research`, `banbot-optimize`,
+`banbot-factor-research`, `banbot-data-maintenance`, `banbot-live-ops`,
+`banbot-script-write` and `banbot-script-ops`. They are written for users with
+no technical background. Live diagnostics and the fleet gateway are separate
+connections (`banbot-live-<name>`, `banbot-fleet`) set up with `banbot-connect`.
+See the Claude Code [plugin manifest] and [MCP configuration]
 references for how `userConfig` and `${user_config.KEY}` work.
 
 ## Standalone skills
@@ -50,7 +56,7 @@ claude plugin validate packaging/mcp/claude-plugin --strict
 ```
 
 Edit the source workflow in `kb/skills/` and regenerate its distributed
-copies. For a new workflow, add its description in `generate.go`. When a
+copies. For a new workflow, add its description in `generate.go` (and to `liveSkills` there if it belongs with live connections). `kb/skills_test.go` checks the registered list and that every `banbot-*` cross reference resolves. When a
 workflow is removed, remove its distributed directories before regenerating.
 Bump the plugin manifest version and regenerate when releasing updated contents.
 

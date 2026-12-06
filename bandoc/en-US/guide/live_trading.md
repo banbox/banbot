@@ -200,6 +200,62 @@ If you need to expose the dashboard to the Internet, it is strongly recommended 
 > When starting a live trading locally or after SSH port forwarding, the access URL for the robot is always 127.0.0.1:[port], where [port] is the value of `api_server.port`.  
 > If you use an nginx reverse proxy, these two addresses should be the ones accessed from nginx, such as "https://bot.myserver.com/8001"
 
+### Letting an AI operate a real account (advanced, off by default)
+
+> **Read this fully before turning it on.** An AI can be wrong, misled, or caught by abnormal markets. Every real-account action moves real money, so this feature is off by default and several safeguards must be in place before it opens.
+
+**How you are protected**
+
+1. The AI can only *request* an action. A different admin must approve it in the dashboard and **re-enter their password**. An unapproved request expires after 2 minutes.
+2. Every rule must state: a per-order cap, a rolling one-hour cap, **maximum calls per day**, **maximum notional per day**, an **expiry date** (30 days at most), and the allowed pairs and strategies. A rule missing any of them is not loaded.
+3. Notional is estimated as "price plus a 0.5% slippage buffer" and is recomputed with the latest price at approval time and again right before each order. If the price moved too far the request is voided.
+4. Anything odd (an uncertain outcome, 3 failures in a row) **pauses that AI** or trips the **kill switch**, and sends you a notification.
+5. **Kill switch**: once tripped, every AI write is refused (your own manual closes in the dashboard still work). The AI can trip it to protect itself, but **only an admin who re-enters their password can reset it**.
+
+**Steps to enable**
+
+1. **Rehearse fully on paper (`env: dry_run`) first**: configure rules, let the AI request, approve it yourself, confirm it executes, then try the kill switch and a reset. Do not go live without this rehearsal.
+2. Keep exactly **one** tradable account in the live config (multi-account bots will not enable it).
+3. Under `api_server` set `enforce_legacy_write_roles: true`, `mcp.enable: true`, `mcp.approvals.enable: true`, then `mcp.allow_real_account: true`.
+4. Example rule (shrink the amounts to fit your capital):
+
+```yaml
+api_server:
+  enforce_legacy_write_roles: true
+  mcp:
+    enable: true
+    level: operate            # start with operate (close, pause entries); add trade only if you need it
+    allow_real_account: true
+    approvals:
+      enable: true
+      node: my-bot-1
+      slippage_buffer: 0.005
+      rules:
+        - principal: agent1          # the login used by the AI; its account role must be read-only such as guest
+          account: my_account
+          actions: [close_order, pause_entries]
+          pairs: [BTC/USDT]
+          strategies: [my_strategy]
+          max_order: {USDT: 200}            # per order
+          max_cumulative: {USDT: 500}       # rolling hour
+          daily_max_notional: {USDT: 1000}  # per day
+          daily_max_calls: 5                # per day
+          max_calls: 10
+          max_in_flight: 1
+          valid_until: "2026-12-31T00:00:00Z"   # at most 30 days ahead; renew when it lapses
+```
+
+5. Restart the bot and read the startup log. `agent approvals are ENABLED on a real account` means it is on; if the log lists missing items it stays off.
+6. Start small: allow only risk-reducing actions such as `close_order` and `pause_entries` first. Consider `force_enter` only after a week without surprises.
+
+**Suggested limits**: per order at most 2% of capital, per day at most 5%, expiry about one week, renewed when used up.
+
+**In an emergency**
+
+- Call `POST /api/bot/kill_switch` with `{"action":"trip","reason":"why"}` and a dashboard token of an admin/trade/operate role. It takes effect at once and survives a restart.
+- Creating an empty file `mcp-approvals.block` in the data directory also trips it; remove the file before you can reset.
+- Resetting needs an admin to re-enter their password. Find out why it tripped before you reset.
+
 ### Run diagnostics
 
 Use the links on strategy jobs and order details to open charts, series, logs, audit, or execution. Links retain the node, account, instrument, and selected time window. To open a shared link, sign in to the same node and account in your dashboard.

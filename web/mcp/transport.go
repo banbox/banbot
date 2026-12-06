@@ -38,28 +38,60 @@ func (r *Registry) LocalHTTP(level Level, password string) http.Handler {
 // LocalHTTPWithLoopbackRegistry uses an additional registry only for direct,
 // authenticated connections addressing a loopback host.
 func (r *Registry) LocalHTTPWithLoopbackRegistry(level Level, password string, loopback *Registry) http.Handler {
-	local, remote := r.streamable(level), r.streamable(Read)
-	var private http.Handler
+	return r.LocalHTTPWithTokens(level, password, loopback, nil)
+}
+
+// TokenVerifier validates an API-key bearer token (see web/mcp/pairing) and
+// returns the highest level the token may use.
+type TokenVerifier func(secret string) (Level, bool)
+
+type tokenCapKey struct{}
+
+// LocalHTTPWithTokens behaves like LocalHTTPWithLoopbackRegistry and also
+// accepts `Authorization: Bearer bbk_...` API keys checked by verify. A token
+// never exceeds the level the route would give a Basic-authenticated client.
+func (r *Registry) LocalHTTPWithTokens(level Level, password string, loopback *Registry, verify TokenVerifier) http.Handler {
+	local, remote := r.leveled(level), r.leveled(Read)
+	var private leveledHandlers
 	if loopback != nil && password != "" {
-		private = loopback.streamable(level)
+		private = loopback.leveled(level)
 	}
 	return authenticatedHTTP(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		capLevel := level
+		if v, ok := req.Context().Value(tokenCapKey{}).(Level); ok {
+			capLevel = v
+		}
 		host, _, _ := net.SplitHostPort(req.RemoteAddr)
 		if net.ParseIP(host).IsLoopback() && req.Header.Get("Forwarded") == "" &&
 			req.Header.Get("X-Forwarded-For") == "" && req.Header.Get("X-Real-IP") == "" {
 			if private != nil && isLoopbackHost(req.Host) {
-				private.ServeHTTP(w, req)
+				private.at(capLevel).ServeHTTP(w, req)
 				return
 			}
-			local.ServeHTTP(w, req)
+			local.at(capLevel).ServeHTTP(w, req)
 			return
 		}
-		if password == "" {
+		if _, tokenAuth := req.Context().Value(tokenCapKey{}).(Level); password == "" && !tokenAuth {
 			http.Error(w, "Remote requests require authentication", http.StatusUnauthorized)
 			return
 		}
-		remote.ServeHTTP(w, req)
-	}), password)
+		remote.at(capLevel).ServeHTTP(w, req)
+	}), password, verify)
+}
+
+// leveledHandlers holds one Streamable HTTP handler per level up to a ceiling.
+type leveledHandlers []http.Handler
+
+func (r *Registry) leveled(max Level) leveledHandlers {
+	out := make(leveledHandlers, max+1)
+	for l := Read; l <= max; l++ {
+		out[l] = r.streamable(l)
+	}
+	return out
+}
+
+func (h leveledHandlers) at(level Level) http.Handler {
+	return h[max(Read, min(level, Level(len(h)-1)))]
 }
 
 func isLoopbackHost(host string) bool {
@@ -76,11 +108,23 @@ func (r *Registry) streamable(level Level) http.Handler {
 		&protocol.StreamableHTTPOptions{SessionTimeout: 10 * time.Minute})
 }
 
-func authenticatedHTTP(handler http.Handler, password string) http.Handler {
+func authenticatedHTTP(handler http.Handler, password string, verify ...TokenVerifier) http.Handler {
+	var verifier TokenVerifier
+	if len(verify) > 0 {
+		verifier = verify[0]
+	}
 	mux := http.NewServeMux()
 	expected := sha256.Sum256([]byte(password))
 	mux.Handle(HTTPPath, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if password != "" {
+		if secret, ok := apiKeyBearer(req); ok && verifier != nil {
+			capLevel, valid := verifier(secret)
+			if !valid {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="BanBot MCP"`)
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			req = req.WithContext(context.WithValue(req.Context(), tokenCapKey{}, capLevel))
+		} else if password != "" {
 			user, supplied, ok := req.BasicAuth()
 			hash := sha256.Sum256([]byte(supplied))
 			if !ok || user != "banbot" || subtle.ConstantTimeCompare(expected[:], hash[:]) != 1 {
@@ -99,4 +143,17 @@ func authenticatedHTTP(handler http.Handler, password string) http.Handler {
 		handler.ServeHTTP(w, req)
 	}))
 	return mux
+}
+
+// apiKeyBearer extracts a Banbot API key from a single Authorization header.
+func apiKeyBearer(req *http.Request) (string, bool) {
+	values := req.Header.Values("Authorization")
+	if len(values) != 1 {
+		return "", false
+	}
+	scheme, secret, ok := strings.Cut(values[0], " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(secret, "bbk_") {
+		return "", false
+	}
+	return secret, true
 }

@@ -94,6 +94,7 @@ signal_push:
 
 - 密钥不会写入日志，配置展示时会被屏蔽。
 - `max_delay_secs` 优先级：`EnterReq.Infos["max_delay_secs"]`（单个信号）> `TradeStrat.SignalMaxDelaySecs`（策略）> `signal_push.max_delay_secs` > 0。
+- 保证金模式：策略可在 `EnterReq.Infos["margin_mode"]` 声明 `cross` 或 `isolated`，随信号的 `margin_mode` 字段推送，bansite 上选择“跟随带单者”的跟单者据此设置保证金模式。订单本身不记录保证金模式（沿用交易所账户设置），未声明或取值无效时推送空串，跟单者不会设置。
 - 消息进入容量 1024 的队列（满则丢最旧），由后台独立连接发送；发送失败按退避重试，重连后重发。每个腿有稳定的 `local_id`（`<订单Key>#enter`、`<订单Key>#exit#<出场时间>`），重发是幂等的。重启后会重发未平仓订单的入场腿。
 - 只推送完全成交的腿，不推送入场的部分成交。
 

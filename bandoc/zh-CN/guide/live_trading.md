@@ -199,6 +199,62 @@ ssh -L 8001:127.0.0.1:8001 your_username@remote_server_address
 > 本地启动实盘，或ssh端口转发后，机器人的访问url都是127.0.0.1:[port]，其中port是`api_server.port`的值。  
 > 如果您通过nginx反向代理，这两个地址应当是从nginx访问的地址，比如"https://bot.myserver.com/8001"
 
+### 让 AI 操作真实账户（高级，默认关闭）
+
+> **请先读完再开启。** AI 可能判断错误、被误导或遇到行情异常。真实账户的每一次操作都会动用真金白银，所以这个功能默认关闭，并且打开前必须满足一整套保护条件。
+
+**它是怎么保护你的**
+
+1. AI 只能"提申请"，不能自己下单。每个申请都要由另一位管理员在仪表盘里**重新输入密码**批准，申请 2 分钟内不批准就作废。
+2. 每条规则必须写明：单笔上限、滚动一小时累计上限、**每天最多几次**、**每天累计金额上限**、规则**到期时间**（最长 30 天）、允许的交易对和策略。缺任何一项，这条规则不会被加载。
+3. 金额按"价格加 0.5% 滑点缓冲"估算，批准时和真正下单前都会用最新价格重新计算，价格变化太大就自动作废。
+4. 任何异常（结果不确定、连续失败 3 次）会自动**暂停该 AI** 或触发**熔断**，并给你发通知。
+5. **熔断开关**：一旦触发，所有 AI 的写操作立即被拒绝（你自己在仪表盘上的平仓不受影响）。AI 自己也能触发熔断来自保，但**只有管理员输入密码才能复位**。
+
+**开启步骤**
+
+1. **先在模拟盘（`env: dry_run`）完整演练**：配置审批规则、让 AI 提申请、你批准、确认能成交、再试熔断与复位。没有演练过不要上实盘。
+2. 实盘配置里只保留**一个**可交易账户（多账户的机器人不会生效）。
+3. 在配置文件 `api_server` 下开启：`enforce_legacy_write_roles: true`、`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
+4. 规则示例（金额请按你的资金自行缩小）：
+
+```yaml
+api_server:
+  enforce_legacy_write_roles: true
+  mcp:
+    enable: true
+    level: operate            # 先只给 operate（平仓、暂停开仓），确有需要再开 trade
+    allow_real_account: true
+    approvals:
+      enable: true
+      node: my-bot-1
+      slippage_buffer: 0.005
+      rules:
+        - principal: agent1          # 给 AI 用的登录用户，账户角色必须是 guest 等只读角色
+          account: my_account
+          actions: [close_order, pause_entries]
+          pairs: [BTC/USDT]
+          strategies: [my_strategy]
+          max_order: {USDT: 200}            # 单笔
+          max_cumulative: {USDT: 500}       # 一小时累计
+          daily_max_notional: {USDT: 1000}  # 每天累计
+          daily_max_calls: 5                # 每天次数
+          max_calls: 10
+          max_in_flight: 1
+          valid_until: "2026-12-31T00:00:00Z"   # 最长 30 天，到期需要重新设置
+```
+
+5. 重启机器人，看启动日志。出现 `agent approvals are ENABLED on a real account` 才算开启；如果日志列出缺项，会保持关闭。
+6. 小额起步：先只放 `close_order`、`pause_entries` 这类**减仓/暂停**动作，运行一周没问题再考虑 `force_enter`。
+
+**限额建议**：单笔不超过总资金的 2%，每天累计不超过 5%，到期时间设一周左右，用完了再续。
+
+**紧急情况**
+
+- 接口 `POST /api/bot/kill_switch`（请求体 `{"action":"trip","reason":"原因"}`，需要带管理员或交易角色的仪表盘登录令牌）：触发立即生效，重启后仍保持。
+- 在数据目录创建空文件 `mcp-approvals.block` 同样会触发熔断；要复位必须先删掉该文件。
+- 复位需要管理员重新输入密码。复位前先查清 AI 为什么被熔断。
+
 ### 查询运行证据
 
 从策略任务或订单详情的关联链接进入 K 线、时序、日志、审计或执行页。链接保留所属节点、账户、标的和选中的时间窗。打开分享链接前，需要在自己的仪表盘登录同一节点及账户。

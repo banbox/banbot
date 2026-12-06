@@ -18,16 +18,28 @@ import (
 )
 
 const generatedNotice = "<!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->\n\n"
-const researchAccess = "With the packaged read-only research server, use the available read tools. For submission, cancellation, downloads, and other writes, ask the user to run the action in Banbot and provide the resulting task ID or output before continuing."
-const liveAccess = "Live diagnostics require a separately configured, authorized live MCP connection. The packaged server serves local read-only research. If no authorized live connection is available, ask the operator to provide the diagnostic results."
+const researchAccess = "Banbot research tools come from the `banbot-research` server. If they are not available, follow the banbot-onboarding and banbot-connect skills. Treat submissions, downloads and other writes as confirmed actions (banbot-risk-confirm)."
+const liveAccess = "Banbot live tools come from a `banbot-live-<name>` server and fleet tools from `banbot-fleet`. If they are not available, follow the banbot-onboarding and banbot-connect skills. Every write follows banbot-risk-confirm; real-account approvals are made by the human in the dashboard."
 
 var skillDescriptions = map[string]string{
-	"banbot-live-ops":     "Review Banbot live status, risks, orders, and logs with an authorized live connection. Follow the operator approval workflow for live changes.",
-	"banbot-optimize":     "Plan and review Banbot parameter searches, optimization trials, rolling windows, and out-of-sample robustness.",
-	"banbot-script-ops":   "Activate, roll back, disable and monitor Banbot scripts, following confirmation, approval and blocked-operation responses.",
-	"banbot-script-write": "Write, validate and trial-run Banbot JavaScript scripts for research, filters and signals, then save a version.",
-	"banbot-research":     "Review Banbot strategy parameters and data coverage, plan backtests, and compare research results and assumptions.",
+	"banbot-onboarding":       "First-time Banbot setup for non-technical users: detect the connection, guide the one-sentence Connect AI flow, then give a read-only demo.",
+	"banbot-connect":          "Connect an AI client to Banbot research, live or fleet servers, run doctor, update or uninstall.",
+	"banbot-router":           "Choose the right Banbot server and tools (research, live, fleet) for the user's intent when several are connected.",
+	"banbot-risk-confirm":     "Restate, explain impact and get explicit confirmation before any Banbot write; extra rules for real accounts, approvals and the kill switch.",
+	"banbot-daily-check":      "Run the daily Banbot inspection (equity, risk, abnormal orders, reconciliation, logs, data gaps) and write the daily report.",
+	"banbot-review":           "Review Banbot trading results: orders, performance, attribution and comparison with backtests.",
+	"banbot-troubleshoot":     "Decision tree for Banbot connection, permission, data, build, reconciliation and kill-switch problems.",
+	"banbot-deploy-check":     "Checklist for taking a Banbot strategy from backtest to dry_run to a real account, including enabling real-account actions safely.",
+	"banbot-factor-research":  "Research Banbot factor and statistical-arbitrage strategies: data, preflight, backtests, interpretation and robustness.",
+	"banbot-data-maintenance": "Check Banbot data coverage and gaps, download missing data safely and verify the result.",
+	"banbot-live-ops":         "Review Banbot live status, risks, orders, and logs. Follow the operator approval workflow for live changes.",
+	"banbot-optimize":         "Plan and review Banbot parameter searches, optimization trials, rolling windows, and out-of-sample robustness.",
+	"banbot-script-ops":       "Activate, roll back, disable and monitor Banbot scripts, following confirmation, approval and blocked-operation responses.",
+	"banbot-script-write":     "Write, validate and trial-run Banbot JavaScript scripts for research, filters and signals, then save a version.",
+	"banbot-research":         "Review Banbot strategy parameters and data coverage, plan backtests, and compare research results and assumptions.",
 }
+
+var liveSkills = map[string]bool{"banbot-live-ops": true, "banbot-daily-check": true, "banbot-review": true}
 
 var skillDirs = []string{"claude-plugin/skills", "skills"}
 var skillVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -79,7 +91,7 @@ func syncSkills(dir string, check bool) error {
 			return err
 		}
 		access := researchAccess
-		if name == "banbot-live-ops" {
+		if liveSkills[name] {
 			access = liveAccess
 		}
 		contents[name] = fmt.Appendf(nil, "---\nname: %s\ndescription: %q\nmetadata:\n  version: %q\n---\n\n%s%s\n\n%s",

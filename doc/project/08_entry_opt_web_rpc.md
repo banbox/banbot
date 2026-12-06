@@ -239,7 +239,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 1. 启动前：`rejectExecutionDump` 拒绝 `--out`（K 线/API dump 只被已删除的旧实盘栈消费，接受它只会写出空文件）；`warnIgnoredExecutionConfig` 对 `ignoredExecutionConfigKeys` 列出的键各记一条告警，不使启动失败（现有配置常带这些键）。
 2. 被忽略的键（仅当值被用户改动时报告，零值与加载器填入的默认值不报）：`pairlists`（仅当旧路径下它会选品，即没有静态 `pairs`（根级或任一 `run_policy`）或 `pairmgr.force_filters` 为真）、`pairmgr.cron`、`min_open_rate`（≠0.5）、`charge_on_bomb`、`margin_add_rate`（≠0.66）、`put_limit_secs`（≠180）、`odbook_ttl`（≠500）、`account_pull_secs`（≠60）、`bt_in_live`（`cron` 非空）。它们属于已删除的旧钱包、限价摆放与选币机制，完整清单见 `05_biz_orders_live.md`「支持矩阵」。
 3. 账户体检：内嵌 provider 的机器人在 `verifyEmbeddedAccounts` 失败时终止启动；Hub 机器人没有凭据，体检在 Hub 侧账户注册时进行（见 `05_biz_orders_live.md`）。
-4. 通知：`attachRuntimeNotifications` 在 runtime 建立后后台启动 rpc 渠道（使 Telegram 命令从启动起可用）并把异常告警 core 并入 logger，`NotifyStarted` 发启动状态消息，返回的函数须在 runtime 的 Close/Join defer 之后 defer（先执行），以 3 秒上限等待 `bot stop` 消息入会话。通知前端是 `runtime.Notifier`：容量 256 的队列，满则丢弃并告警，单 worker 独占对 rpc `Session` 的全部调用（含可能慢或 panic 的渠道启动）；渠道启动失败只告警并禁用通知。成交通知由订单管理器回调 `Runtime.OrderNotifyCallback` 构建（`biz.NewOrderMessage`）并入队，非阻塞，故在管理器锁下调用也安全。信号推送挂在同一回调：`Runtime.pushSignalOrder`（`runtime/signal_push.go`）仅在 `Core.EnvReal` 且 `signal_push.enable` 有 secret、账户/策略命中过滤时，用 `biz.NewSignalOrderMsg` 构造并入队 `rpc.SignalPusher`。`local_id` 按腿：入场 `Key()+"#enter"`，出场 `Key()+"#exit#"+ExitAt`（部分平仓与母单同 `Key()`，靠 `ExitAt` 区分），出场带 `entry_local_id`；仅 leg 已 `Closed` 且 `Filled>0`。`max_delay_secs` 优先级：`EnterReq.Infos["max_delay_secs"]` > `TradeStrat.SignalMaxDelaySecs` > `signal_push.max_delay_secs` > 0（`biz.ResolveSignalMaxDelay`）。`NotifyStarted` 会重发未平仓订单的入场腿。
+4. 通知：`attachRuntimeNotifications` 在 runtime 建立后后台启动 rpc 渠道（使 Telegram 命令从启动起可用）并把异常告警 core 并入 logger，`NotifyStarted` 发启动状态消息，返回的函数须在 runtime 的 Close/Join defer 之后 defer（先执行），以 3 秒上限等待 `bot stop` 消息入会话。通知前端是 `runtime.Notifier`：容量 256 的队列，满则丢弃并告警，单 worker 独占对 rpc `Session` 的全部调用（含可能慢或 panic 的渠道启动）；渠道启动失败只告警并禁用通知。成交通知由订单管理器回调 `Runtime.OrderNotifyCallback` 构建（`biz.NewOrderMessage`）并入队，非阻塞，故在管理器锁下调用也安全。信号推送挂在同一回调：`Runtime.pushSignalOrder`（`runtime/signal_push.go`）仅在 `Core.EnvReal` 且 `signal_push.enable` 有 secret、账户/策略命中过滤时，用 `biz.NewSignalOrderMsg` 构造并入队 `rpc.SignalPusher`。`local_id` 按腿：入场 `Key()+"#enter"`，出场 `Key()+"#exit#"+ExitAt`（部分平仓与母单同 `Key()`，靠 `ExitAt` 区分），出场带 `entry_local_id`；仅 leg 已 `Closed` 且 `Filled>0`。`max_delay_secs` 优先级：`EnterReq.Infos["max_delay_secs"]` > `TradeStrat.SignalMaxDelaySecs` > `signal_push.max_delay_secs` > 0（`biz.ResolveSignalMaxDelay`）。`margin_mode`（""/cross/isolated）来自 `EnterReq.Infos["margin_mode"]`（`biz.SignalMarginMode` 归一化，订单本身不记录保证金模式，未声明或非法则为空串，不猜测）。`NotifyStarted` 会重发未平仓订单的入场腿。
 5. 多账户：每个账户有自己的 runtime 配置；`mixedLiveAccountConfig` 经 `config.CopyNotifications` 带入通知段，`type: telegram` 渠道（一个 bot token 在一个进程内只能有一个命令监听）只保留给「第一个可交易账户」（`NoTrade` 之外按账户名排序最小者；只有一个账户时即该账户），其他账户去掉并告警；wework、mail 等仅出站渠道对每个账户都启用。
 6. 维护任务：`startExecutionRobotCrons`（见 `05_biz_orders_live.md`「execution 路径的维护任务」）。同时把 `rt.SetSeriesObserver` 接到 `(*CryptoTrader).PublishSeries`（仪表盘实时图表；无 API server 时空操作）和延迟监控的收数状态。
 
@@ -440,7 +440,7 @@ K 线图在重新加载区间时关闭上一次实时订阅。加载数据达到
 - 仪表盘导航分为监控（概览、策略任务、订单、收益统计、因子）、交易（执行状态、风控、审批、工具、流水）、行情（K 线、时序数据）、诊断（巡检、操作审计、日志）、系统（配置、Agent 设置）五组。因子按账户能力显示，流水和工具在模拟实盘隐藏，审批入口显示待处理数。顶栏的账户切换器显示当前机器人、账户和环境（实盘或模拟盘），并包含机器人列表与添加机器人入口。嵌入 iframe 时隐藏顶栏，改用悬浮按钮开关导航栏。K 线工具栏在自身容器内横向滚动。
 - 开发端页面组织：首页列出工作区就绪状态和「策略、回测、优化、部署、实盘面板」五步链路的入口。`/backtest` 用一张可多选的表格列出任务，选中 2 至 8 个可对比；`/backtest/item` 用 `?tab=` 切换概览、订单、订单分析、收益分析、配置与来源、策略代码、运行日志。`/data` 用 `?tab=` 切换覆盖范围、品种、数据源，`?tools=1` 直接打开数据工具抽屉并落在下载标签（`DrawerDataTools` 的可选属性 `initialTab`）。`/setting` 的语言、时区、主题合并为「界面」标签页，旧的 `?tab=` 取值仍然有效。`/trade` 按选择、检查、部署三步排列，启动和停止模拟盘前需要确认。回测详情与对比页里由后端生成的 HTML 图表面板统一用 `src/lib/backtest/FramePanel.svelte`：先用现有请求封装检查同一地址可用，再渲染 iframe；加载中显示骨架，失败显示可重试的错误状态。`/data/series?view=export` 是导出视图：勾选字段、查看范围与行数说明后下载 CSV，数据预览只显示前几行。`/strategy?path=` 打开文件时文件树展开其祖先目录并高亮该文件。`/bots`（实盘机器人）列出浏览器里已接入的机器人（名称、地址、账户、实盘或模拟盘、连接状态），页面可见时每 30 秒用保存的 token 探测一次（`src/lib/dash/connect-net.ts` 的 `probeBot`，不改全局账户与 `apiHost`）；401 标记为「需要重新登录」，不通显示「无法连接」。操作有打开面板（设为当前账户后进入 `/dash/board`）、重新登录、移除。空状态引导先导出部署包再接入。「接入机器人」对话框是 `src/lib/dash/ConnectBot.svelte`（`AddBot.svelte` 是它的包装，`/dash` 列表与仪表盘外壳沿用）：可粘贴连接码（`banbot-connect:v1:` 加 base64url 的 `{u,k,h}`，解析与地址规范化在 `src/lib/dash/connect.ts`）预填用户名、密钥和地址；输入地址后 500ms 防抖请求机器人的 `GET /api/auth_options`，按 `captcha` 字段（`none|pow|turnstile`；旧版本没有该字段时按 `turnstile.enabled` 判断，没有该接口视为无验证码，解析在 `connect.ts` 的 `parseAuthOptions`）渲染验证码，验证通过前登录按钮禁用，登录体按类型带 `pow_token` 或 `turnstile_token`。内置 PoW 用 `src/lib/ui/PowCaptcha.svelte`：挂载后自动 `GET /api/captcha_challenge` 并求解，不需要点击，状态为验证中（进度条）、已验证、失败（重试按钮）或颁发被限速（按 `Retry-After` 倒计时后自动重试）；token 在 salt 的 `expires` 前 10 秒作废并重新出题（本机时钟与服务端相差过大时按默认 120 秒估算），一个解只能用一次，所以每次登录尝试之后（无论成败）都由 `reset()` 重新出题。求解在 `src/lib/dash/pow.ts`：纯 JS SHA-256（不用 `crypto.subtle`，明文 HTTP 下也能工作），对 salt 的整块部分只算一次，十进制数字用进位计数器原地递增，用内联源码的 Blob Worker 运行，创建失败、被 `worker-src` 拒绝或 2 秒内无响应时回退到主线程分片求解（每约 30ms 让出事件循环）。Turnstile 用 `src/lib/ui/Turnstile.svelte`（脚本动态加载一次，加载失败给出提示和重载按钮，token 一次性，失败后自动重置）。登录错误是纯文本，按状态码、正文（`captcha_required`、`captcha_failed`、`captcha_unavailable`）和 `Retry-After` 响应头分类，429 显示倒计时并禁用按钮，401 统一提示用户名或密码错误。「导出部署包」对话框是 `src/lib/dash/ExportPackage.svelte`，在 `/bots` 与 `/trade` 都能打开：调用 `POST /api/dev/deploy_package` 后立即显示用户名、访问密钥和连接码（访问密钥只在内存里，不写 localStorage、URL 或日志，关闭即清除；密钥未复制且未开始下载、或构建未完成时关闭需二次确认），每 1.5 秒轮询 `deploy_package_status` 显示进度，可取消，完成后给出下载按钮、体积和部署步骤；409 提示已有构建在进行，失败可重试。表单里的「验证码」是单选：内置验证码（默认，推荐）、Cloudflare Turnstile、不启用；只有选 Turnstile 才显示并校验站点密钥与私钥（两项都必填），请求体带 `captcha`（`pow|turnstile|none`），仅 Turnstile 时才带 `turnstile` 对象。请求体构造与状态归一在 `src/lib/dash/export-package.ts`。
 - 仪表盘概览（`/dash/board`）首屏是五项健康状态条和五个指标，下面是「权益曲线」：读取 `GET /equity_curve`（参数 `kind=bot|exchange`、`start`/`stop` 毫秒、`max_points` 默认 600），标题栏有数据源（机器人权益、交易所账户权益）和区间（7、30、90 天、全部）两组分段按钮。机器人权益是本 bot 所有策略合并后的权益（含未平仓浮盈，不含充提和其他交易），读数含累计盈亏与未平仓数；交易所账户权益是真实净值，只有权益值。响应的 `available.<kind>=false` 时对应按钮禁用并说明原因（模拟盘没有交易所权益、暂无记录），当前选择不可用时自动退回另一个。选择按账户保存在 localStorage 的 `banbot-dash-curve:<账户 id>`，默认机器人权益、30 天。曲线按真实时间排布，y 轴自适应不含强制 0 线，读数为界面时区的分钟时间、权益、相对区间起点的变动与百分比，线与面积的涨跌色取区间末值相对起点。请求用序号丢弃过期响应；订单和余额事件触发的刷新同一数据源 30 秒内只请求一次，期间的事件合并为到期后的一次。接口返回 404 或 405 时（旧版机器人）显示「当前机器人版本不支持权益曲线」。曲线组件是 `src/lib/ui/PnlCurve.svelte`，转换、数据源回退、坐标刻度与节流的纯函数在 `src/lib/dash/pnl-curve.ts`。
-- 仪表盘页面组织：`/dash` 按机器人分组列出账户；「添加机器人」打开同一个接入对话框，若当前页面由实盘机器人自己提供（`GET {origin}/api/auth_options` 有应答，开发端为 404，结果按页面缓存且失败静默）则地址默认预填 `window.location.origin` 并提示。机器人连接信息保存在 localStorage 的 `dash` 键（`BotTicket`：地址、用户名、token、账户、`needs_login`），**不再保存密码**：密码只在登录对话框内存里使用一次；旧版本遗留的明文 `password` 在加载时立即写回去除。token 失效（账户请求返回 401）时凭证保留并标记 `needs_login`，列表页显示「需要重新登录」入口（弹出带验证码的登录表单，用户名预填，地址只读），不再把凭证删除；程序不会用保存的凭证在后台自动重新登录。`/dash/order` 用 `?tab=exchange|position` 切换交易所订单与持仓，订单详情在右侧抽屉（`src/lib/order/DetailDrawer.svelte`）中打开，平仓仍走预览加确认。`/dash/approvals` 是左列表右详情的主从布局，操作区在 768px 以上吸附在详情底部，窄屏紧跟详情内容。`/dash/log` 的级别筛选、关键字搜索、自动滚动和暂停只作用于已载入的文本；带时间前缀的行按时间、级别、消息三列对齐，时间换算到显示时区，整行复制仍以制表符分隔。`/dash/kline` 选中未平仓订单时图表加载到当前最新 K 线。`/dash/series` 的关联诊断链接位于页面标题下方（`SeriesViewer` 的 `below` 片段）。`/dash/setting` 分为基本设置、配置文件编辑、通知三个标签页。
+- 仪表盘页面组织：`/dash` 按机器人分组列出账户；「添加机器人」打开同一个接入对话框，若当前页面由实盘机器人自己提供（`GET {origin}/api/auth_options` 有应答，开发端为 404，结果按页面缓存且失败静默）则地址默认预填 `window.location.origin` 并提示。机器人连接信息保存在 localStorage 的 `dash` 键（`BotTicket`：地址、用户名、token、账户、`needs_login`），**不再保存密码**：密码只在登录对话框内存里使用一次；旧版本遗留的明文 `password` 在加载时立即写回去除。token 失效（账户请求返回 401）时凭证保留并标记 `needs_login`，列表页显示「需要重新登录」入口（弹出带验证码的登录表单，用户名预填，地址只读），不再把凭证删除；程序不会用保存的凭证在后台自动重新登录。`/dash/order` 用 `?tab=exchange|position` 切换交易所订单与持仓，订单详情在右侧抽屉（`src/lib/order/DetailDrawer.svelte`）中打开，平仓仍走预览加确认。`/dash/approvals` 是左列表右详情的主从布局，操作区在 768px 以上吸附在详情底部，窄屏紧跟详情内容。`/dash/log` 的级别筛选、关键字搜索、自动滚动和暂停只作用于已载入的文本；带时间前缀的行按时间、级别、消息三列对齐，时间换算到显示时区，整行复制仍以制表符分隔。`/dash/kline` 选中未平仓订单时图表加载到当前最新 K 线。`/dash/series` 的关联诊断链接位于页面标题下方（`SeriesViewer` 的 `below` 片段）。`/dash/setting` 分为基本设置、配置文件编辑、通知三个标签页。`/dash/ai/safety`（导航“AI 安全”）是 AI 操作安全面板：状态条（真实账户 AI 交易 已关闭/已开启/模拟账户，紧急停止 正常/已触发）、紧急停止与密码恢复（`/api/bot/kill_switch`）、订单审批与脚本提案合并的待批准列表（`/approvals`、`/script_approvals`，申请人不能批自己的申请）、脚本预授权规则的列表/新建/撤销/熔断后恢复（`/script_preauth*`，新建表单提交前复述限额）和开启指南；顶栏在紧急停止触发时显示“AI 已暂停”入口，状态由 `src/lib/dash/ai-safety.ts` 每 20 秒轮询（页面不可见时暂停），纯函数在 `ai-safety-logic.ts`。`/dash/approvals` 在紧急停止时显示提示条，并把 423/429/409 与 `rule_*` 原因转为可操作的说明。
 - K 线图配色由 `src/lib/kline/coms.ts` 的 `chartPalette()` 在运行时读取主题令牌（含 `--bb-series-1` 到 `--bb-series-8` 的序列色 `series`），`html[data-theme]` 变化时重新套用；回测详情的订单标记、信号层与研究曲线画布使用同一组令牌并随主题重画；图表容器尺寸变化时自动重排。品种、指标、时区弹窗共用 `src/lib/kline/PickList.svelte` 的搜索列表。通用弹窗 `src/lib/kline/Modal.svelte` 的 `buttons` 第一项显示在最右，打开时焦点移入弹窗，`Esc` 关闭最上层；`title` 为空时不渲染标题栏，只有内容和操作区。
 - 仪表盘首屏的只读账户请求等待已保存账户载入。带有已知账户身份的待发请求仍绑定原节点、账户与令牌。余额不可用、空日志和缺失的账户统计在页面上各有状态显示。订单页区分加载、失败和空结果，空页禁用下一页。
 - 两端用 `Cmd/Ctrl+K` 或顶栏搜索框打开命令面板，按 `Esc` 关闭。面板使用原生模态对话框，窄屏内列表独立滚动。页面与帮助目录同时匹配中英文标题，动态结果直达策略文件、任务、数据品种或当前账户的策略任务筛选。切换节点、账户或令牌会清除仪表盘面板状态，页面结果在账户授权后显示。新建回测和模拟部署打开对应表单，构建复用开发端现有操作，打开日志使用开发端抽屉或实盘日志页。订单预览继续使用订单页的确认流程。
@@ -463,6 +463,16 @@ stdio 初始化需要可用的研究配置和运行时。无效配置或无法�
 
 生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。研究模式的诊断白名单包含批量回测、参数网格、重跑及关联产物查询。诊断省略子进程日志及工具错误正文。
 
+#### 一键连接（配对码与令牌）
+
+共享包 `web/mcp/pairing` 提供令牌存储（仅存 SHA-256，字段 id/label/level/audience/scope/owner/created/expires/last_used/revoked，JSON 文件 0600、目录 0700，进程内加锁并在文件变化时重载）、一次性配对码（80 位、5 分钟、内存存放、成功或失败均不可重放，按来源 8 次失败锁 5 分钟并有全局上限）、TTL 策略（`read` 7 天、`operate` 24 小时、`trade` 8 小时，`operate`/`trade` 上限 24 小时）、条目命名（`banbot-research`、`banbot-live-<name>`、`banbot-fleet`）和一句话提示词模板 `BuildPrompt`（只含配对码，中英文）。创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`，研究端不接受 `trade`。令牌前缀 `bbk_`，只是通道，不绕过实盘审批与真实账户限制。
+
+统一交换接口 `POST {base}/api/connect/exchange`，请求 `{code, preview?}`，响应 `{server_name,url,auth:{type,token},level,role,node?,account?,expires_at}`；`preview:true` 只返回将授予的内容而不消耗配对码、不含令牌。研究端交换接口挂在 `--mcp` 监听器上（`web/dev/connect_api.go`），实盘端为公开的 `/api/connect/exchange`（`web/live/connect_api.go`）。管理接口：研究端 `POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（沿用 Web 登录与同源检查）；实盘端 `POST /api/bot/connect/code`（JWT，账户 `admin`，body 带 `password` 重新验证，级别不超过 `min(api_server.mcp.level, 用户 mcp_level)`，scope 默认当前账户）、`GET /api/bot/connect/tokens`（仅自己创建的）、`POST /api/bot/connect/revoke`。创建响应 `{code,expires_at,token_ttl_seconds,level,role,client,server_name,url,prompt}`。MCP 传输接受 `Authorization: Bearer bbk_...`：研究端经 `Registry.LocalHTTPWithTokens`（令牌级别只会收窄路由级别，非回环仍受 Basic/只读规则），实盘端经 `mcpTokenAuth`（仅用于 `/api/mcp`，以创建者身份运行，受用户 `allow_ips`、`mcp_level`、`acc_roles`、令牌 scope 与 `mcp.level` 约束，无 JWT 过期/验证标记，因而不能审批、创建令牌或访问其它仪表盘接口）。
+
+CLI：`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]` 先预览（不消耗配对码），应用时先对所有目标做预检再兑换，令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`，并记录 `connections/<name>.json`（不含令牌）；服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`。`bot mcp install --role/--name/--url/--token-env/--token-file/--scope --client auto|vscode|gemini|windsurf|…` 复用同一安全编辑器（拒绝符号链接、锁文件、备份、原子替换），HTTP 条目仅在名称为 `banbot-*` 且 URL 以 `/api/mcp` 结尾时视为受管，其它同名条目保留并报错；Codex 用 `# BEGIN/END BANBOT MCP <name>` 标记块；项目级配置写明文令牌须 `--force`。客户端格式：Claude Code `{type:http,url,headers}`（用户级 `~/.claude.json`、项目级 `.mcp.json`）、Cursor `{url,headers}`、VS Code `.vscode/mcp.json` 的 `servers`（`type:http`，已核实）、Gemini CLI `~/.gemini/settings.json` 的 `httpUrl`+`headers`（已核实，headers 中环境变量展开未核实）、Windsurf `~/.codeium/windsurf/mcp_config.json` 的 `serverUrl`+`headers`（未核实）、Claude Desktop 经 `npx mcp-remote` 桥接（未核实）、Codex `url`+`bearer_token_env_var`/`http_headers`。`bot mcp doctor --url/--name` 检查 HTTP 握手、服务名前缀 `banbot`、工具集（非只读白名单工具计入可写）和令牌有效期。`bot mcp token create|list|revoke` 管理本机研究端令牌，提升到 `operate` 需要交互式终端。`bot mcp skills install` 把内嵌 skills 写入 Claude Code/Codex 的 skills 目录（其它客户端需 `--dir`），不覆盖手写目录。安装脚本在 `scripts/install/`（`install.sh`、`install.ps1`，支持 dry-run、校验 `checksums.txt`、不默认使用 sudo），依赖 Release 附带 `banbot_<tag>_<os>_<arch>.tar.gz`（Windows `.zip`）与 `checksums.txt`。
+
+每个 MCP 工具在 `tools/list` 里带 `annotations.readOnlyHint`（等于其权限级别是否为 `read`），客户端和 `bot mcp doctor` 据此区分只读与可变更工具，不再靠工具名猜测；旧服务端没有该声明时 doctor 回退到只读白名单。`bot mcp doctor --name <条目> --client <客户端>` 在握手通过后还会确认该客户端自己的配置文件里确实包含该条目（`generic`/`auto` 无固定文件则跳过）。
+
 `mcp scaffold --apply` 在含普通文件 `main.go` 和 `go.mod` 的策略项目中补齐 `AGENTS.md` 与只读 `.mcp.json.example`。已鉴权的 `POST /api/dev/new_strat` 可通过 `agent_scaffold: true` 启用同一行为。开发 UI 默认不勾选。脚手架保留已有普通文件，拒绝符号链接及其它特殊文件。
 
 Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/README.md)。生成器使用 `kb/skills` 内嵌工作流生成两个目录，支持只检查漂移。离线 CI 冒烟解析三种客户端配置，并通过 stdio 运行开发工具、任务调度器和 SQLite 状态存储。回测子进程使用可控 fixture。
@@ -477,6 +487,31 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 原生资源由 `resources/list`、`resources/templates/list`、`resources/read` 提供。静态 URI 包括 `banbot://knowledge/v1/{en|cn}/{topic}` 与 `banbot://config/v1/schema`。已授权研究客户端可在当前数据目录内通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读脱敏快照，报告 URI 的 `summary` 对应首个结果。`banbot://reports/v1/optimizations/{task_id}/trials` 返回优化试验首屏，后续读取使用工具 `get_optimize_trials`。工作流提示由 `prompts/list` 和 `prompts/get` 提供，开发端含 `backtest_review`、`optimization_review`，实盘端含 `readonly_inspection`。
 
+#### Web UI 覆盖工具
+
+两端的工具描述统一以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。这些工具复用 REST 背后的同一处理函数或服务函数：`web/mcp/fiberbridge.go` 的 `CallFiber` 在私有 Fiber 应用中执行路由处理器（不经路由中间件，鉴权由 MCP 传输层和各工具负责），响应上限 512KB，非 2xx 映射为 `ToolError`（400 `invalid_argument`、401/403 `forbidden`、404 `not_found`、409 `conflict`、429 `rate_limited`，其余 `unavailable`，原因取首行并截断到 240 字符）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。
+
+研究端（`web/dev/mcp_{kline,data_maint,bt_manage,setup,deploy,factor}.go`，在 `mcp_coverage.go` 汇总注册）：
+
+| 工具 | 级别 | 说明 |
+|---|---|---|
+| `get_kline`、`get_indicator_catalog`、`calc_indicator` | read | K 线读取（范围至多 1500 根，复用 `base.HistHandler`）与纯计算指标（至多 5000 行）。 |
+| `get_symbol_info`、`get_symbol_gaps` | read | 品种数据范围与缺口分页（`limit` ≤ 200）。 |
+| `run_data_maintenance` | edit | `export`/`import`/`purge`/`correct`，任务化，`folder` 须在数据目录内。不带 `confirm` 只返回计划（`startDataTool` 的非强制路径），`confirm=true` 加 `idempotency_key` 才创建任务；下载仍用 `submit_data_download`。 |
+| `get_backtest_benchmark`、`get_opt_trial_detail`、`get_task_artifact` | read | 基准对比、优化 trial 详情、构建产物名称与大小（不返回文件）。 |
+| `update_bt_note`、`delete_bt_reports` | edit | 备注（≤ 2000 字符）与删除已结束回测（≤ 50 个；运行中拒绝；先不带 `confirm` 列出目标）。 |
+| `create_strategy`、`manage_strategy_file` | edit | 新建策略（固定模板，不生成 agent 脚手架）；`.go` 文件重命名或删除（删除须 `confirm`）。 |
+| `get_onboarding_status`、`get_setup_config`、`get_setup_yaml` | read | 首检状态与脱敏配置，密钥保持脱敏。 |
+| `preview_setup_config`、`apply_setup_config`、`test_setup` | read、edit、run | 配置 YAML 编辑须先预览（校验与行 diff，不写入）再 `confirm=true` 应用，摘要过期返回 `conflict`；`test_setup` 检查数据库或交易所连通性。校验共用 `prepareSetupYAML`。 |
+| `factor_validate`、`factor_draft`、`factor_params_draft` | read | 因子表达式编译、草稿编辑与参数草稿，只返回文本。 |
+| `factor_research_submit`、`factor_research_status`、`factor_research_artifact` | run、read、read | 因子研究任务，须开启研究开关（未开启返回 `forbidden`），一次一个任务，结果分页。 |
+| `get_deploy_options`、`preview_deploy`、`start_deploy`、`stop_deploy` | read、run、edit、edit | 仅模拟盘部署，注册在回环认证注册表（同 `list_deployments`）。`start_deploy` 不带 `confirm` 返回脱敏预览，`confirm=true` 才启动，实盘账户由预览服务拒绝。 |
+| `get_deploy_package_status` | read | 只读服务器包构建状态。不提供包创建：响应带一次性访问密钥，不能进入模型上下文。 |
+
+研究端只读白名单（`entry/mcp.go`）按下表同步：上表所有 read 工具（`factor_research_*`、`get_deploy_package_status` 在白名单内，仍受研究开关约束），`test_setup` 与 `factor_research_submit` 属研究档额外白名单；`entry/mcp_coverage_test.go` 断言写工具不进只读白名单、读工具必在其一。模型外发白名单（`web/agent/privacy.go`）只含元数据：`get_onboarding_status`、`get_symbol_gaps`、`get_symbol_info`、`get_indicator_catalog`、`factor_validate`，`factor_research_submit/status` 只回传任务 ID 与状态，其余结果（配置、K 线、报告、部署预览）仅在浏览器可见。
+
+实盘端（`web/live/mcp_{equity,incomes,positions,settings,kline}.go`，在 `mcp_coverage.go` 汇总注册，账户取自 MCP 身份并经 `X-Account` 传给处理器）：`get_equity_curve`（直接调用 `readEquityCurve`）、`get_today_stats`、`get_statistics`、`get_group_stats`（`group_by` 为 `symbol`、`strategy`、`enter_tag`、`exit_tag`）、`get_task_pairs`、`get_incomes`（收益与返佣页的收益历史，`type` 如 `REALIZED_PNL`）、`get_exchange_positions`、`get_close_preview`（平仓前预览，不平仓）、`get_trade_download`、`get_notification_status`（只返回渠道状态，不含凭据）、`get_kline` 均为 `read`；`refresh_wallet` 与 `start_trade_download`（须 `idempotency_key`）为 `operate`。`close_exchange_position`、`apply_config_edit`、`test_notification` 与 `calc_profits` 未提供：它们须经审批流（新增审批动作，属审批模块），且 `calc_profits` 会更新订单浮盈与移动止损，并非只读；通知测试按既有约定仅限仪表盘管理员。实盘写工具（`refresh_wallet`、`start_trade_download`）只读取交易所数据，不下单。
+
 #### 脚本 MCP 工具与确认
 
 脚本工具由 `web/scriptmcp` 提供，开发端（`web/dev/mcp_script.go`）与实盘端（`web/live/mcp_script.go`）共用同一实现，并注册到各自的 `mcp.Registry`；实盘只读网关不含任何脚本工具（`gateway.IsAccountRead` 白名单不包含）。存储、版本注册表、Providers、审批与审计经 `scriptmcp.Env` 注入：开发端默认使用 `<data_dir>/scripts` 文件库（`Backend` 适配 `script.Store` 与 `script.Registry`），实盘端须在构建 MCP 注册表前调用 `scriptmcp.SetLiveEnv`，否则不注册脚本工具。`GetKB`/`get_kb` 的 `script` 主题由 `script.Specs()` 生成槽位契约，样例在 `kb` 测试中经 `script.Compile` 验证。
@@ -488,13 +523,18 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 | `script_run` | run | 校验加试跑一步完成，恒为 dry run（通知、意图、UI 命令只捕获）。入参为 `source` 或 `name`+`version`，加 `slot`、`params`、`input`、`asof_ms`。同步预算约 8 秒、结果约 1 MiB（非 research/ui 槽位按槽位自身预算试跑）。research/ui 超时或结果过大时返回 `limit` 与 `task_id`（经 `scriptmcp.SetTaskSubmitter` 注册的任务档提交，幂等键由请求内容派生），未注册返回 `unavailable`；`async:true` 直接走任务档 |
 | `put_script` | edit | 校验后追加版本，返回 `version` 与 `hash`；源码相同于最新版本时不新增 |
 | `get_script`、`list_scripts`、`get_script_history`、`get_script_runs` | read | 读取版本源码、列表（含 `active`）、历史和最近运行记录（游标分页，`source.next_cursor`） |
-| `activate_script`、`rollback_script`、`disable_script` | edit | 先调用 `script.Confirm`：`Blocked` 返回 `forbidden` 并带 `blocked_why`；`Required` 在研究端返回 `confirmation_required`、`fingerprint`、原因与预览提示，用户同意后以相同参数加 `confirm_fingerprint` 重发；实盘端交给 `Env.Approver`，没有审批通道时返回 `unavailable`（真实账户审批当前不可用），不接受指纹回填；无需确认则直接生效并在结果里附 `notify_user` 提示 |
+| `activate_script`、`rollback_script`、`disable_script` | edit | 先调用 `script.Confirm`：`Blocked` 返回 `forbidden` 并带 `blocked_why`；`Required` 在研究端返回 `confirmation_required`、`fingerprint`、原因与预览提示，用户同意后以相同参数加 `confirm_fingerprint` 重发；实盘端交给 `Env.Approver`（`web/live` 的 `liveScriptApprover`：生成待批准项，返回 `approval_id`、`approve_path`，只有 admin 输入密码经 `POST /api/bot/script_approvals/:id/approve` 才执行），未接入审批通道的节点返回 `unavailable`，不接受指纹回填；真实账户含 trade 且无覆盖该脚本哈希的预授权规则时 `Blocked`；无需确认则直接生效并在结果里附 `notify_user` 提示 |
+
+| `propose_script_preauth` | edit | 实盘端专有：提出预授权规则提案（脚本、哈希、品种、carrier、`max_cost`、每日名义与次数、`valid_hours`≤168、`reduce_only`），只生成待批准项，返回 `approval_id` 与限额摘要；Agent 无法创建或批准规则 |
+| `list_script_preauth`、`revoke_script_preauth` | read / operate | 列出规则（含当日用量、待批准提案）；撤销规则（降权，允许 Agent） |
+
+实盘预授权 REST（`web/live/script_preauth_api.go`，前缀 `/api/bot`）：`GET /script_preauth[?script=&include_inactive=1]` 返回 `{enabled, real_account, can_create, items[], kill_switch, latched, paused, max_valid_hours}`；`POST /script_preauth`（admin + `password`）创建规则，体 `{script, hash, carrier?, symbols[], max_cost, daily_max_notional, daily_max_count, reduce_only?, valid_hours | valid_until_ms, valid_from_ms?, password}`；`POST /script_preauth/:id/revoke`（写角色）；`POST /script_preauth/resume`（admin + `password`，熔断复位后恢复脚本交易）；`GET /script_approvals` 列出待批准项（提案与激活/回滚审批，非 admin 只见自己的）；`POST /script_approvals/:id/approve`（admin + `password`，不得自批）与 `/reject`（admin）。
 
 开发端 `edit` 级别随 `--mcp-write` 开启，实盘端 `edit` 对应 `trade` 级别且 `script_run` 对应 `operate`。写工具要求 `idempotency_key`（1–128 字节，无空白），同键同参数重放原结果（进程内账本，限 2048 条），异参返回 `conflict`；只读白名单（`entry/mcp.go`）仅含六个读工具，研究档诊断白名单额外含 `script_run`。指纹覆盖环境、操作类型、脚本哈希、槽位、能力清单、meta 订阅与周期、触发的品种、周期与 cron。每次状态变更、拒绝和待确认都写审计（默认日志，可由 `Env.Audit` 接入）。
 
 浏览器助手对脚本工具的外发规则在 `web/agent/privacy.go`：未开启交易数据外发时，`script_run` 只向模型返回结构、摘要、错误与修复建议，输出、日志、通知与意图留在浏览器；`get_script_runs` 去除输出与日志；契约、源码、版本与确认预览不含交易数据，原样外发。
 
-脚本管理页 REST（`web/dev/script_api.go`，研究端沿用开发鉴权）：`GET /api/dev/script/{list,history?name=,get?name=&version=}`，`POST /run`（`{name,version?|source,slot,params}`，用户可修复的失败以顶层 `error` 返回）、`/confirm_preview`（`{kind,name,version}` 返回 `ConfirmDecision`）、`/{activate,rollback,disable}`（`{name,version,confirmed}`，需要确认时 `confirmed` 为 false 返回 409，`Blocked` 返回 403，登录用户即确认人）。实盘端 `GET /api/bot/script/{list,history,get}`（`web/live/script_api.go`）只读，沿用账户状态鉴权；节点未安装脚本环境时 `list` 返回空数组，其余返回 404。`script_run` 的 Providers 与任务档一致：数据读取加一个对订单、持仓、余额报告不可用的 `Querier`；`ctx.orders` 尚未按 `asof` 过滤，research 槽的 `query` 能力因此不可用于回测式复现。
+脚本管理页 REST（`web/dev/script_api.go`，研究端沿用开发鉴权）：`GET /api/dev/script/{list,history?name=,get?name=&version=}`，`POST /run`（`{name,version?|source,slot,params}`，用户可修复的失败以顶层 `error` 返回）、`/confirm_preview`（`{kind,name,version}` 返回 `ConfirmDecision`）、`/{activate,rollback,disable}`（`{name,version,confirmed}`，需要确认时 `confirmed` 为 false 返回 409，`Blocked` 返回 403，登录用户即确认人）。实盘端 `GET /api/bot/script/{list,history,get}`（`web/live/script_api.go`）只读，沿用账户状态鉴权；节点未安装脚本环境时 `list`/`runs` 返回空数组，其余返回 404。两端另有 `GET /script/runs?name=&limit=&before=`（`limit` 默认 50、最大 200，`before` 为运行 ID 游标，复用 `get_script_runs` 的 `RunLog`，返回 `{data: RunRecord[]}`）。`list` 项含 `auto_rolled_back`（当前状态是否为最近一次自动回滚的结果，真时带 `auto_rolled_back_at_ms`、`auto_rolled_back_from`），`active.activated_ms` 与 `history` 项的 `activated_ms`（仅生效版本）取自 `index.json` 的 `activatedMS`；`history` 项含 `author`。自动回滚事件由 `script.Shared` 的 `RecordAutoRollbacks` 写入 `<name>/events.json`（最多 50 条，原子写）。`confirm_preview` 的 `ConfirmDecision` 另含与 `reasons`/`preview_hints` 平行的 `reason_codes`/`hint_codes` 及 `blocked_code`。`script_run` 的 Providers 与任务档一致：数据读取加一个对订单、持仓、余额报告不可用的 `Querier`；`ctx.orders` 尚未按 `asof` 过滤，research 槽的 `query` 能力因此不可用于回测式复现。
 
 `list_tasks` 按任务 ID 倒序读取任务中心，可按 `mode` 和数值 `status` 过滤，翻页将 `source.next_cursor` 传为 `before_id`。`get_task_center_status` 用 `task_id` 查询单条记录，`banbot://tasks/v1/{task_id}/status` 提供同一状态快照。覆盖回测、优化、构建、数据下载和导入，返回 ID、类型、状态、阶段、进度和创建时间。日志、参数、配置和文件路径不在该视图中。`--read-only` stdio 白名单包含这两个工具。
 
@@ -525,7 +565,9 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 默认关闭交易数据外发。关闭时，服务端将订单、余额、持仓、风险、日志、时序、报告及操作预览等工具结果保留在浏览器。模型侧可接收已审核的配置、目录、知识、覆盖结果和任务状态等字段。实盘页面上下文也留在浏览器。用户输入的聊天消息仍发送给模型。需共享时，在实际选用的 `llm_models.<模型>.agent_share_trading_data` 设为 `true` 并重启。状态接口和面板显示当前设定，浏览器在设定切换时分开保存对话；旧对话保留在开启外发的历史中。
 
-页面 UI 通道：聊天请求可带 `ui:{v:1,ops:[...]}`，表示页面能执行 `ui_cmd`。仅在协商成功时，`web/agent` 才向模型提供 `ui_navigate`、`ui_set_watchlist`、`ui_add_overlay`、`ui_highlight`、`ui_clear` 与 `agent_result_page`；这些工具不进 MCP 注册表。旧页面不带 `ui`，模型看不到这些工具，若强行调用则返回 `{applied:false,reason:"no_ui_session"}`。调用时服务端校验参数（只接受已知键、`tf` 格式、最多 500 项、参数不超过 32KB），发出 SSE 事件 `ui_cmd{id,op,args}`（`id` 为随机 128 位，op 为 `navigate`、`setWatchlist`、`addOverlay`、`highlight`、`clear`），等待页面经 `POST /agent/ui_result {id,applied,reason,detail}` 回传，最长 10 秒，超时为 `ui_timeout`。结果接口按账户匹配待决命令，未知或他人账户的 `id` 返回 404。命令只做展示，从不下单；实盘页拒绝 `ui_set_watchlist`（`readonly_live`）。模型只收到 `applied` 与 `reason`，页面返回的 `detail` 仅在开启交易数据外发时才给模型。模型可见的工具结果超过 64KB 时，服务端按单次对话暂存（单项最多 4MB、最多 4 项），返回首页和 `ref`，模型用 `agent_result_page{ref,offset,limit}` 以 UTF-8 边界分页读取（单页最多 16KB）；浏览器事件仍受 64KB 上限。页面侧的 `{markers,overlays,series,symbols,table}` 结果协议与 K 线映射见 `doc/help_ui.md`。
+页面 UI 通道：聊天请求可带 `ui:{v:1,ops:[...]}`，表示页面能执行 `ui_cmd`。仅在协商成功时，`web/agent` 才向模型提供 `ui_navigate`、`ui_set_watchlist`、`ui_add_overlay`、`ui_highlight`、`ui_clear` 与 `agent_result_page`；这些工具不进 MCP 注册表。旧页面不带 `ui`，模型看不到这些工具，若强行调用则返回 `{applied:false,reason:"no_ui_session"}`。调用时服务端校验参数（只接受已知键、`tf` 格式、最多 500 项、参数不超过 32KB），发出 SSE 事件 `ui_cmd{id,op,args}`（`id` 为随机 128 位，op 为 `navigate`、`setWatchlist`、`addOverlay`、`highlight`、`clear`、`openPage`、`focusItem`、`prefillForm`、`openTaskPanel`），等待页面经 `POST /agent/ui_result {id,applied,reason,detail}` 回传，最长 10 秒，超时为 `ui_timeout`。结果接口按账户匹配待决命令，未知或他人账户的 `id` 返回 404。命令只做展示，从不下单、提交或批准；实盘页拒绝 `ui_set_watchlist`、`ui_prefill_form`、`ui_open_task_panel`（`readonly_live`，实盘端不向模型提供这些工具）。导航类工具：`ui_open_page{route,id}` 只接受固定路由名（研究端 `backtest_item`（须数字 `id`）、`backtest`、`backtest_new`、`tasks`、`strategy`、`data`、`optimize`、`factor`、`deploy`、`script`、`setting`；实盘端 `order`（可选数字 `id`）、`approvals`（可选 `[A-Za-z0-9_-]{1,64}` 的 `id`）、`script`、`setting`），不接受 URL 或路径，页面再经 `uiroutes.ts` 映射为应用内路径并用 `goto` 打开；`ui_focus_item{kind,id}` 在当前页高亮一行（`opt_trial`、`order`、`approval`、`bt_task`、`factor_draft`、`symbol`），页面用 `registerFocusTarget` 登记，未登记返回 `no_target`；`ui_prefill_form{form,fields}` 只把草稿填入当前页已打开的表单（`backtest_new` 的 `yaml`、`factor` 的 `config`，其余表单页面未登记时返回 `form_not_open`），`fields` 至多 32 个标量（字符串、数字、布尔），键为 `[a-z][a-z0-9_.]{0,63}`，不提交；`ui_open_task_panel` 打开 `/tasks`。无页面处理器时返回 `ui_op_unsupported`，无会话时仍为 `no_ui_session`。模型只收到 `applied` 与 `reason`，页面返回的 `detail` 仅在开启交易数据外发时才给模型。模型可见的工具结果超过 64KB 时，服务端按单次对话暂存（单项最多 4MB、最多 4 项），返回首页和 `ref`，模型用 `agent_result_page{ref,offset,limit}` 以 UTF-8 边界分页读取（单页最多 16KB）；浏览器事件仍受 64KB 上限。页面侧的 `{markers,overlays,series,symbols,table}` 结果协议与 K 线映射见 `doc/help_ui.md`。
+
+聊天请求的 `context` 除页面、任务、品种和时间窗外，还可带 `selection{kind,id}` 与 `draft{kind,summary}`。`selection.kind` 为 `opt_trial`、`factor_draft`、`order`、`approval`、`compare_batch`、`data_source`、`symbol`、`bt_task`、`bt_draft`，`id` 匹配 `[A-Za-z0-9_.:/@,+-]{1,128}`；`draft.kind` 为 `backtest_yaml`、`optimize`、`factor`、`deploy`，`summary` 不超过 2000 字节，非法值使整个请求返回 400。未开启交易数据外发时，实盘端整个页面上下文（含选中项）不进入模型，研究端保留选中项但去掉 `draft.summary`。前端 `lib/agent/context.ts` 在上报前裁剪，优化页上报所选 trial，回测新建页上报 YAML 草稿摘要，因子页上报所选策略序号与配置摘要，对比页上报批次或任务 ID，实盘订单与审批页上报所选 ID。
 
 聊天文本按开发端地址或实盘机器人、账户与用户保存在浏览器。工具事件仅保存在打开的面板内，审批记录由服务器持久化。回测、优化和下载引用跳转到对应任务，实盘订单引用经 `GET /api/bot/agent/order?id=` 读取当前账户下的订单详情。`list_skills` 与 `get_skill` 通过开发 MCP 注册表提供嵌入工作流。
 
@@ -610,6 +652,8 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 | 最低级别 | 工具 | 写审批 `actions` 值 |
 | --- | --- | --- |
 | `read` | `get_bot_info`、`get_balance`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_risk_summary`、`query_series`、`get_operation`、`list_operations`、`get_inspect_result`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit` | |
+| `read` | `get_kill_switch` | |
+| `operate` | `trip_kill_switch` | |
 | `operate` | `set_trading_switch`、`close_order` | `pause_entries` / `resume_entries`、`close_order` |
 | `trade` | `close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled` | `close_all_orders`、`force_enter`、`set_job_params`、`enable_job` / `disable_job` |
 
@@ -629,7 +673,8 @@ MCP 级别控制工具发现与调用。写工具仅在启用审批、运行时�
 
 | 路由 | 契约 |
 | --- | --- |
-| `GET /api/bot/approvals` | 返回 `enabled`、`can_approve`、`can_verify`、`pending_count` 和最近 50 条可见 `items`。`pending_count` 统计未过期的待审批记录。 |
+| `GET /api/bot/approvals` | 每项（含详情与决定响应）另有 `rule_ref`（匹配规则 id，未匹配为 null）、`daily_used{notional,calls}`（申请人当日已用）、`daily_limit{notional,calls}`（规则未配置日限额时为 null）与稳定的 `reason_code`（有 `reason` 时给出：`kill_switch`、`principal_paused`、`daily_limit`、`rule_order_limit`、`rule_cumulative_limit`、`rule_reduce_only`、`rule_not_active`、`rule_symbol`、`rule_strategy`、`rule_param`、`preview_changed`、`approval_expired`、`authorization_changed`、`targets_unconfirmed`、`execution_unconfirmed`、`dispatch_interrupted`、`remote_command_limit`，其余为 `other`），`reason` 文本不变。返回 `enabled`、`can_approve`、`can_verify`、`pending_count` 和最近 50 条可见 `items`。`pending_count` 统计未过期的待审批记录。 |
+| `GET /api/bot/approval_rules` | 当前账户适用的审批规则只读视图（任意可访问该账户的登录用户，不含密钥，`Cache-Control: no-store`）：`{account, real_account, approvals_enabled, kill_switch, slippage_buffer, ttl_seconds, window_seconds, rules[]}`。每条规则 `{id:"rule-N", index, principal, account, actions[], pairs[], strategies[], max_order, max_cumulative, daily_max_notional|null, daily_max_calls|null, max_calls, max_in_flight, valid_from_ms|null, valid_until_ms|null, reduce_only, allow_symbols[]|null, allow_params|null, status:"active|not_started|expired", used_today:{notional,calls}, used_window:{notional,calls}}`。用量由 `approval_store` 的 `approvalDailyRecords`/`approvalWindowRecords` 汇总，与派发认领事务扣额用同一查询（UTC 日，已失败/失效/过期/拒绝的不计；窗口为滚动 1 小时，所有状态都计）。MCP 同名只读工具 `list_approval_rules`（`read`）返回相同内容（包在 `data` 中），实盘 Agent 的模型可直接看到（仅限额，不含持仓）。 |
 | `GET /api/bot/approvals/:id` | 按 32 位小写十六进制 ID 读取详情，包括预览、状态、时间戳、可用的回执、`evidence` 和 `reconciliation`。 |
 | `POST /api/bot/approvals/:id/approve`、`POST /api/bot/approvals/:id/reject` | 接受 `application/json`，请求体仅含非空 `password`，上限 4096 字节。批准先持久化派发状态再异步执行。拒绝记录 `rejected`。 |
 | `POST /api/bot/approvals/:id/verify` | 使用相同密码校验。与申请人不同的同账户 `admin` 可将尚待人工核实的记录标记已核实。响应返回更新后的详情。账本中同一事务写入核实人、时间和独立审计行。 |
@@ -637,6 +682,15 @@ MCP 级别控制工具发现与调用。写工具仅在启用审批、运行时�
 不可见或无效 ID 返回 `404`，权限不足或禁止批准返回 `403`，密码无效返回 `401`，请求体无效返回 `400`，过期、状态冲突或预览失效返回 `409`，超限返回 `429`，审批库故障返回 `503`。阻断时，已初始化审批库的记录仍可读取，符合条件的管理员仍可拒绝待审批记录或核实结果。
 
 对账结论 `reconciliation.conclusion` 为 `executed`、`not_executed` 或 `needs_review`。结论包含 `source` 和 `checked_at_ms`，人工核实后包含 `verified_by` 和 `verified_at_ms`。人工标记保留 `unknown` 和原结论。已核实记录可查阅，重复核实返回 `409`。
+
+#### 真实账户审批与熔断
+
+默认关闭。`api_server.mcp.allow_real_account: true` 且 `approvals.enable`、`enforce_legacy_write_roles`、单一可交易账户同时满足时，`web/live` 才对真实账户放行（`approvalEnvOK`；`approvalDryRun` 仍只表示模拟盘，脚本环境依赖其原意）。放行的闸门：审批服务初始化、`reconcileApprovals`、`GET approvals` 的 `enabled`/`can_approve`、`verify`、批准与派发的 `authorize`、`mcpWrite`、`DispatchApprovedMCP` 与 `checkMCPBoundary`。任一前置条件缺失或规则缺少硬限额时，启动日志逐条给出原因并保持关闭，不阻止 API 启动。配置键与限额见 [配置项](01_foundation.md#配置项与外部依赖)。
+
+- **额度**：`max_order`（单笔）、`max_cumulative`（滚动一小时）校验在 `approvalViolation`；`daily_max_calls`、`daily_max_notional`（UTC 日）在 `approval_store.go` 的派发认领事务内检查，并发批准不会超额。`failed`、`stale`、`expired`、`rejected` 释放日额度，`dispatching`、`unknown` 继续占用至对账。名义金额含滑点缓冲，批准前与每笔写入前用最新价重算，超出已批准预览即 `stale`（`preview_changed`），违反规则则 `failed`，原因形如 `rule_order_limit`、`rule_reduce_only`、`rule_not_active`、`rule_param_range`。
+- **自动保护**：真实账户上，存在未核实的 `unknown`，或 `dispatching` 超过两分钟的审批时，该申请人的新请求与批准返回 `principal_paused`（HTTP `423`），由管理员 `verify` 后解除。对账只认订单管理器、远程幂等结果和审计证据，没有证据保持 `unknown` 并发 `unknown` 通知。连续失败触发熔断见配置键说明。
+- **熔断**：`GET /api/bot/kill_switch` 返回 `{on, reason, by, at_ms, can_trip, can_reset, block_marker, approvals_enabled, real_account}`。`POST /api/bot/kill_switch` 请求体 `{"action":"trip","reason":"…"}`（任意 `admin`/`operate`/`trade` 账户角色）或 `{"action":"reset","password":"…"}`（仅 `admin`，重新输入自己的密码；真实账户上 `blocked` 配置或 `mcp-approvals.block` 仍存在时返回 `409`）。其它状态码：无写角色触发 `403`，密码错 `401`，缺密码或未知动作 `400`。`GET /api/bot/approvals` 另附 `real_account` 与 `kill_switch`。MCP 工具 `get_kill_switch`（`read`）、`trip_kill_switch`（`operate`，参数 `reason`）供 Agent 自我保护，没有复位工具。熔断期间 MCP/脚本写入、审批创建、批准（`423 kill_switch`）和派发（`kill_switch`，批次中途触发时后续目标不再提交）均被拒绝；仪表盘与 Telegram 的人工平仓不受影响。真实账户启动时 `blocked` 配置或阻断文件存在即触发熔断，运行中文件出现由 10 秒对账循环触发。
+- **真实账户上的写工具**：`force_enter` 必须有正的 `legal` 单笔与累计上限并要求交易对有当前价，`reduce_only` 规则不放行；`set_job_params` 仅限策略声明区间，规则可用 `allow_params` 进一步限定；`close_*` 只减仓；`resume_entries`、`enable_job` 同样受熔断约束。
 
 MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近的 50 条审批记录，字段为 ID、动作、状态、创建和到期时间。再用 `get_operation` 的 `id` 参数查询详情。状态包括 `pending`、`rejected`、`expired`、`stale`、`dispatching`、`succeeded`、`failed`、`partial` 和 `unknown`。`unknown`、`partial` 或由订单管理器结案时，详情展示可用的本地 Hub 证据。账户级审计查询省略审批 ID。批准、拒绝和人工核实均由仪表盘提交。查询与对账均不触发派发。执行和持久化细节见 [MCP 写入审批](05_biz_orders_live.md#mcp-写入审批)。
 
@@ -648,7 +702,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 网关配置包含 `listen`、`audience`、`token_file` 及 1 至 32 个 `nodes`。每个节点有唯一 `id`、`url` 和独立凭据来源 `token_env` 或 `token_file`。URL 必须为 HTTPS origin 或数字回环地址的 HTTP origin。网关拼接固定的 `/api/mcp/gateway-read`，禁用代理环境变量及重定向。`timeout_ms` 默认 3000，范围 1–15000。`max_concurrency` 默认 4，范围 1–16。`max_page_size` 默认 100，范围 1–200。`cache_ttl_ms` 默认 2000，范围 0–30000，设为 0 时禁用缓存。
 
-客户端令牌清单只存 SHA-256 摘要。每条记录绑定 `subject`、`audience`、`issued_at`、`expires_at` 及 `grants` 节点到账户列表。允许最长一小时的令牌，每次请求重读清单并检查 `revoked_sha256`，文件不可读或无效时拒绝请求。部署者用原子替换更新清单。节点凭据加载于进程启动时，轮换需重新加载节点入口和网关。
+客户端令牌清单只存 SHA-256 摘要。每条记录绑定 `subject`、`audience`、`issued_at`、`expires_at` 及 `grants` 节点到账户列表。令牌最长有效期由网关配置 `max_token_hours` 决定（默认 24，范围 1–720，即最长 30 天），超出的记录使清单无效；每次请求重读清单并检查 `revoked_sha256`，文件不可读或无效时拒绝请求。记录可选 `write_actions`（节点到写工具名列表，键必须出现在 `grants`），见下文写申请透传。客户端令牌不得带节点令牌前缀 `bbn_`。部署者用原子替换更新清单。节点凭据加载于进程启动时，轮换需重新加载节点入口和网关。
 
 机器人通过 `api_server.mcp.gateway_read` 启用独立节点入口，配置 `token_env` 或 `token_file` 和 `grants` 主体到账户列表。只为显式绑定在单账户运行时的账户服务。节点独立校验专用凭据、原始主体、账户和工具白名单，账本绑定的账户也须一致。每节点同时最多处理四次读取。脱敏配置省略 `gateway_read`。普通仪表盘及嵌入式 MCP 继续使用原有 JWT 鉴权。
 
@@ -659,6 +713,38 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 缓存按节点、令牌摘要、主体、账户、工具和参数隔离，每节点最多八个成功结果，每个节点响应最多 1 MiB。命中时网关先校验客户端令牌，再向节点确认当前授权。节点拒绝授权时，立即清除该节点相同主体和账户的全部缓存，并丢弃该次授权失效前发起的在途结果。节点不可用时返回错误。通过确认的缓存结果保留原始 `data_at` 和 `updated_at`。旧节点收到确认请求后执行完整读取，网关返回最新结果并标记 `cached: false`。缓存确认计入网关节点并发配额。节点调整授权后需重新加载节点入口配置。
 
 网关工具错误使用共用 MCP 错误契约。过载返回 `rate_limited`，超时或不可用节点返回 `unavailable`，两者都提供重试标记与间隔。节点错误详情在网关内脱敏。Docker 镜像与配置见 [docker/gateway.md](../../docker/gateway.md)。
+
+##### 反向注册节点（`banbot.node.v1`）
+
+网关配置可加 `node_token_file`（节点令牌清单，文件缺失视为空清单）使机器人主动出站注册，静态 `nodes` 拉取模式与之并存，二者至少配置一个，注册节点 ID 不得与静态节点相同。`GET /api/node/ws`（WebSocket，子协议 `banbot.node.v1`）用 `Authorization: Bearer bbn_…`（无法设头时可用 `bearer.<token>` 子协议）认证；带 `Origin` 的请求被拒绝。WebSocket 路径不受 `Serve` 的 Read/WriteTimeout 约束：升级后清除连接期限，改用帧级读写期限与心跳。
+
+节点令牌清单为 `{"node_tokens":[{sha256,node_id,accounts,label,dashboard_url,issued_at,expires_at}],"revoked_sha256":[]}`，只存 SHA-256，最长 366 天，与客户端令牌清单分文件、分前缀（节点 `bbn_`、客户端建议 `bbc_`），且不得与静态节点凭据相同。`banbot mcp gateway node-token issue --file F --node-id ID --account A [--label L --dashboard-url U --days 90]` 创建并仅打印一次明文；`node-token revoke --file F --node-id ID` 撤销该节点全部令牌。握手后每 5 秒复检令牌，撤销、过期、节点或账户变化会发送 `bye{code:"revoked"}` 并断开。
+
+帧为单个 JSON 文本帧（≤2 MiB）`{type,id,...}`：
+- `hello`：节点先发 `{v:1,node_id,label,accounts,dashboard_url,bot_version,write_actions,max_inflight}`，`node_id`/`accounts` 须落在令牌绑定内，否则 `bye{code:"rejected"}`；网关应答 `{v:1,node_id,label,accounts,ping_interval_ms,offline_after_ms,max_inflight,server_time_ms}`。令牌清单中的 `label` 优先于节点自报的 label。
+- `req`（网关到节点）：`{id,name,arguments,subject,account,authorize_only,write,deadline,nonce,ts}`。`id` 为连接内唯一，`res` 靠 `id` 关联，可乱序并发。
+- `res`（节点到网关）：`{id,status,ack,body}`，`status` 沿用只读 HTTP 端点语义（200、204 加 `ack:true`、400、403、409、413、429、500），`body` 为 `mcp.Result` 加 `data_at`。
+- `ping`/`pong`：网关每 15 秒 ping，超过 45 秒无任何帧判离线；节点同样以 45 秒无帧判断网关失联。`bye{code,reason}` 任一方可发。
+
+同一 `node_id` 再次上线时，网关向旧连接发 `bye{code:"replaced"}` 并断开。离线时清除该节点缓存，在途请求返回可重试 `unavailable`（`stage:"offline"` 或 `execution`）。每次上线新建节点对象，并发槽取节点 `max_inflight` 与 4 的较小值，沿用只读路径的缓存与授权确认逻辑。`list_nodes` 每项含 `node`、`label`、`mode`（`pull`/`link`）、`online`、`last_seen`、`accounts`、`write_actions`（令牌被授予的写工具）及限额。
+
+机器人侧 `api_server.mcp.gateway_link`：`enable`、`url`（`wss://` 来源，仅回环允许 `ws://`，`https://` 自动转 `wss://`）、`node_id`、`label`、`token_env`/`token_file`（须为 `bbn_` 节点令牌，且不得等于 `jwt_secret_key`）、`dashboard_url`、可选 `grants`（主体到账户白名单，空表示接受网关已授权的任何主体）、`write_actions`（接受转发的写工具，空表示不接受写）。仅在运行时绑定单账户时启用，多账户机器人每账户运行一个节点进程各用一个节点 ID 与令牌。连接实现位于 `web/live/gateway_link.go`，指数退避 1 秒至 60 秒并带抖动，稳定 30 秒后复位，令牌每次连接重新读取。脱敏配置省略 `gateway_link`。读请求复用 `registry.Call(mcp.Read)`，只放行 `gateway.IsAccountRead` 工具，沿用 `gateway_read` 的账户、账本绑定与错误脱敏规则。
+
+##### 聚合只读工具
+
+`get_fleet_overview`（在线状态、余额、风险）、`get_fleet_risk`、`list_fleet_orders`（每节点最近订单，`status`、`limit≤50`）并发扇出（全局并发 8，且各自占用节点并发槽），可用 `nodes` 限定子集。结果 `{partial, nodes:[{node,account,label,online,last_seen,data_at,data,error}]}`；节点离线、忙或失败时该项带 `error`、`partial:true`，其他节点结果照常返回。
+
+##### 写申请透传
+
+令牌 `write_actions` 非空时网关额外暴露写申请工具：`set_trading_switch`、`close_order`、`close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled`、`propose_script_preauth`、`trip_kill_switch`，以及 `get_operation`、`list_operations`（任一写授权即隐含）。工具集为封闭集合，网关不提供也不转发 approve、reject、execute 或重置熔断。`trip_kill_switch` 作为自我保护允许经网关触发。网关拒绝 `confirm:true`。
+
+转发帧带 `write:true`、随机 `nonce` 与 `ts`。机器人先校验 `ts` 与（以 hello 的 `server_time_ms` 校正后的）本地时间相差不超过 60 秒，再对帧 `id` 与 `nonce` 做两分钟去重（重复返回 409），然后按 `write_actions` 配置放行，最后以 `mcp.Trade` 调用本地注册表。申请人为 `gateway:<subject>`（actor 为 `gateway:<subject>/<node_id>`），由本机 `api_server.users` 中同名用户与 `approvals.rules` 的 `principal` 决定能否建立申请，审批仍须本地管理员在 dashboard 完成。响应中的 `approval_url` 由网关改写为 `dashboard_url`（令牌清单优先，其次 hello）加原路径，并附 `approval_notice`；无 `dashboard_url` 时去掉该链接。写调用超时返回可重试错误，以 `idempotency_key` 安全重试。节点错误只保留 `code/stage/field/reason`（截断）。静态拉取节点不支持写。
+
+##### 配对令牌
+
+网关配置 `pairing_file`、`public_url`（对外来源）与 `admin_token_env`/`admin_token_file` 后启用 `web/mcp/pairing` 令牌：`POST /api/connect/exchange` 兑换一次性配对码（限速由配对包负责，`behind_trusted_proxy` 时取最后一个 `X-Forwarded-For`）；`POST /api/connect/code` 需管理员令牌，请求体为 `pairing.CodeRequest`（`level`、`client`、`ttl_hours`、`lang`、`label`、`scope`=节点 ID），返回 `pairing.CodeResponse`（含可粘贴提示词、`server_name:"banbot-fleet"`、`url:<public_url>/api/mcp`）。命令行 `banbot mcp gateway pair --config F --level read|operate|trade --client C [--node N]` 调用后者。配对令牌受众为 fleet，按注册节点令牌清单授予账户，`scope` 为空表示全部注册节点，不覆盖静态拉取节点。`operate` 授予 `set_trading_switch`、`close_order`、`trip_kill_switch`、`get_operation`、`list_operations`，`trade` 授予全部写申请工具，`read` 无写入。令牌寿命受 `max_token_hours` 限制，每次请求由配对包校验与撤销。
+
+协议 serverInfo 名与客户端条目名一致：研究端 `banbot-research`，单机器人 `banbot-live-<账户名>`，网关 `banbot-fleet`（`mcp.Registry.SetServerName`），`banbot mcp doctor` 接受 `banbot` 与 `banbot-*`。
 
 ### 7.7 新增通知渠道
 - 实现 `IWebHook`（`webhook.go:178`），在 `buildChannels`（`notify.go:123`）中按 `type` 分支创建。
@@ -685,7 +771,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 ## 8. 已知限制与设计取舍
 
-- 实盘 MCP 在 Fiber 的同端口路由使用无会话 Streamable HTTP 的 JSON 响应。GET 和 DELETE 返回 405，不提供 SSE 推送或 stdio。审批写入仅支持 `RuntimeDeps` 的 `dry_run` 运行时，生产环境仅可读取。
+- 实盘 MCP 在 Fiber 的同端口路由使用无会话 Streamable HTTP 的 JSON 响应。GET 和 DELETE 返回 405，不提供 SSE 推送或 stdio。审批写入默认仅支持 `RuntimeDeps` 的 `dry_run` 运行时，真实账户须按下文「真实账户审批」显式开启，否则仅可读取。
 
 - dry_run 的 paper 成本由 `entry/hub_robot_config.go:registerRobotHubAccount` 写入账户注册：纯时序账户（全部 `runner.Config.StrategyID` 为空）在 `Manifest.Costs.FeeRate` 为 0 时取 `configuredTakerFee`（`exchange.<name>.fees.<market>.taker`），未配置则为 0 并告警；含因子策略的账户沿用策略的 `fee_rate`/`slippage_rate`。滑点不另设：Hub 的 dry_run 使用 `PaperBidAsk` 按买一/卖一成交。费率属于注册内容，变更后既有 dry_run 账本因注册不一致而拒绝启动。
 

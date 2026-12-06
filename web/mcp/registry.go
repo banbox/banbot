@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -57,10 +58,36 @@ type registeredTool struct {
 
 // Assemble a registry before sharing it with transports or in-process callers.
 type Registry struct {
-	tools    map[string]registeredTool
-	defaults Source
-	content  []func(*protocol.Server, Level)
+	tools      map[string]registeredTool
+	defaults   Source
+	content    []func(*protocol.Server, Level)
+	serverName string
 }
+
+// Protocol server names match the client configuration entry names.
+const (
+	ServerDefault  = "banbot"
+	ServerResearch = "banbot-research"
+	ServerFleet    = "banbot-fleet"
+)
+
+// LiveServerName returns the protocol name of a single-robot live server.
+func LiveServerName(name string) string {
+	var b strings.Builder
+	for _, c := range name {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+			b.WriteRune(c)
+		}
+	}
+	if b.Len() == 0 || b.Len() > 64 {
+		return "banbot-live"
+	}
+	return "banbot-live-" + b.String()
+}
+
+// SetServerName sets the serverInfo name advertised by transports built afterwards.
+// An empty name restores the default.
+func (r *Registry) SetServerName(name string) { r.serverName = name }
 
 func NewRegistry(version, timezone string) *Registry {
 	return &Registry{tools: make(map[string]registeredTool), defaults: Source{Version: version, Timezone: timezone}}
@@ -132,7 +159,11 @@ func (r *Registry) Call(ctx context.Context, level Level, name string, args json
 }
 
 func (r *Registry) server(level Level, stdio bool) *protocol.Server {
-	server := protocol.NewServer(&protocol.Implementation{Name: "banbot", Version: r.defaults.Version}, nil)
+	name := r.serverName
+	if name == "" {
+		name = ServerDefault
+	}
+	server := protocol.NewServer(&protocol.Implementation{Name: name, Version: r.defaults.Version}, nil)
 	// The SDK only routes advertised tools. Handle direct calls to hidden and
 	// unknown tools here so wire clients also get the stable error envelope.
 	server.AddReceivingMiddleware(func(next protocol.MethodHandler) protocol.MethodHandler {
@@ -147,7 +178,10 @@ func (r *Registry) server(level Level, stdio bool) *protocol.Server {
 		}
 	})
 	for _, tool := range r.List(level) {
-		server.AddTool(&protocol.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema},
+		// ReadOnlyHint lets clients (and `bot mcp doctor`) tell read-level tools
+		// from tools that can change things without guessing from names.
+		server.AddTool(&protocol.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
+			Annotations: &protocol.ToolAnnotations{ReadOnlyHint: tool.Level == Read}},
 			func(ctx context.Context, req *protocol.CallToolRequest) (*protocol.CallToolResult, error) {
 				result := r.Call(withProgress(ctx, req), level, tool.Name, req.Params.Arguments)
 				if stdio && result.Error == nil && result.Source.TaskID != nil {

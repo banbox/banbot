@@ -62,6 +62,14 @@ func (h *apiHandlers) readApprovalPreview(r approvalRecord) (approvalPreview, *m
 		if !ok {
 			return p, liveToolError("validation", "job", "strategy task state unavailable")
 		}
+		if cmd.Action == biz.RemoteActionForceEnter {
+			// The notional is priced with a slippage buffer, and the pair must have a live price to
+			// re-check against at dispatch time.
+			if h.approvals != nil && h.approvals.real && !positiveFinite(h.price(cmd.Job.Pair)) {
+				return p, liveToolError("validation", "job", "no current price for the pair")
+			}
+			t.Notional *= 1 + h.approvalSlippage()
+		}
 		if t.Currency != "" {
 			p.Notional[t.Currency] = t.Notional
 		}
@@ -119,7 +127,7 @@ func (h *apiHandlers) approvalCloseTarget(order *ormo.InOutOrder) (approvalTarge
 		if !positiveFinite(price) {
 			return approvalTarget{}, false
 		}
-		notional = quantity * price
+		notional = quantity * price * (1 + h.approvalSlippage())
 		if !positiveFinite(notional) {
 			return approvalTarget{}, false
 		}

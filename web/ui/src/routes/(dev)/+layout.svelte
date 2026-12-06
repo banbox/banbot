@@ -14,6 +14,7 @@
   import {clickCompile} from "$lib/dev/common";
   import { onMount, setContext, untrack } from 'svelte';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
+  import { agentAsk } from '$lib/agent/ask';
   import { AppShell, ThemeSwitch, type NavGroup } from '$lib/ui';
   import Palette from '../../lib/palette/Palette.svelte';
   import { agentContext, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
@@ -38,6 +39,8 @@
     showAgent = false;
     agentButton?.focus();
   }
+  // A question from the palette or a page opens the assistant, which sends it.
+  $effect(() => { if ($agentAsk) showAgent = true; });
 
   const navGroups: NavGroup[] = [
     { label: m.nav_start(), items: [
@@ -64,6 +67,7 @@
     { label: m.nav_system(), items: [
       { href: localizeHref('/setting'), label: m.setting(), icon: 'setting' },
       { href: localizeHref('/agent'), label: m.agent_settings_title(), icon: 'academic' },
+      { href: localizeHref('/ai'), label: m.ai_title(), icon: 'link' },
       { href: `https://docs.banbot.site/${getLocale()}/`, label: m.document(), icon: 'book', external: true },
     ] },
   ];

@@ -5,6 +5,7 @@ import { getAccApi, getApi } from '$lib/netio';
 import { dashboardUser } from '$lib/dash/request-account';
 import { readAgentStream, type AgentEvent } from './stream';
 import { uiCaps, type UIOutcome } from './uibus';
+import type { PageDraft, PageSelection } from './context';
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 export type PageContext = {
@@ -14,6 +15,8 @@ export type PageContext = {
 	timeframe?: string;
 	start_ms?: number;
 	end_ms?: number;
+	selection?: PageSelection;
+	draft?: PageDraft;
 };
 
 // In-memory page selections can supplement the current route URL.
@@ -63,7 +66,7 @@ function agentEndpoint(live: boolean, name: 'chat' | 'ui_result') {
 export async function reportUIResult(live: boolean, id: string, outcome: UIOutcome) {
 	try {
 		const { url, headers } = agentEndpoint(live, 'ui_result');
-		await fetch(url, { method: 'POST', headers, body: JSON.stringify({ id, ...outcome }) });
+		await fetch(url, { method: 'POST', headers, body: JSON.stringify({ id, applied: outcome.applied, reason: outcome.reason, detail: outcome.detail }) });
 	} catch {
 		// The backend times the command out; nothing else to do here.
 	}

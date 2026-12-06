@@ -1,7 +1,9 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
   import { page } from '$app/state';
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageSelection } from '$lib/agent/context';
   import { getApi, postApi } from '$lib/netio';
   import type { ExSymbol } from '$lib/dev/common';
   import * as m from '$lib/paraglide/messages.js';
@@ -18,6 +20,12 @@
 
   let symbol = $state<ExSymbol | null>(null);
   let symbolLoading = $state(true);
+  // The assistant sees which symbol is open.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({ selection: symbol ? pageSelection('symbol', symbol.symbol) : undefined });
+    return () => setAgentContext?.({});
+  });
   let symbolError = $state('');
   let listLoading = $state(false);
   let sranges = $state<any[]>([]);

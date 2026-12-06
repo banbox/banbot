@@ -120,10 +120,13 @@ func validateMCPClient(client string) error {
 
 func newMCPConfigCommand() *cobra.Command {
 	var opts mcpLaunchOptions
-	var client string
+	var client, mcpURL, role, name, account, tokenEnv string
 	cmd := &cobra.Command{
 		Use: "config", Short: "print a Banbot MCP client configuration", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if mcpURL != "" {
+				return printRemoteSnippet(cmd, client, mcpURL, role, name, account, tokenEnv)
+			}
 			if err := validateMCPClient(client); err != nil {
 				return err
 			}
@@ -141,6 +144,11 @@ func newMCPConfigCommand() *cobra.Command {
 	}
 	opts.bind(cmd)
 	cmd.Flags().StringVar(&client, "client", "", "MCP client to configure")
+	cmd.Flags().StringVar(&mcpURL, "url", "", "print a remote HTTP entry for this MCP endpoint instead of stdio")
+	cmd.Flags().StringVar(&role, "role", "research", "remote entry role: research, live or fleet")
+	cmd.Flags().StringVar(&name, "name", "", "remote live entry robot name")
+	cmd.Flags().StringVar(&account, "account", "", "remote live entry account (X-Account)")
+	cmd.Flags().StringVar(&tokenEnv, "token-env", "BANBOT_MCP_TOKEN", "environment variable the snippet references")
 	return cmd
 }
 

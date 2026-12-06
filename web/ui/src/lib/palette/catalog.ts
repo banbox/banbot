@@ -13,14 +13,15 @@ const devPages: Page[] = [
   ['/kline', m.kline],
   ['/data/series?view=export', m.series_export_title],
   ['/data/diagnostics/audit', m.u4_audit_title], ['/tasks', m.task_center], ['/bots', m.lb_nav_bots, m.nav_live_dashboard],
-  ['/setting', m.setting], ['/agent', m.agent_settings_title]
+  ['/setting', m.setting], ['/agent', m.agent_settings_title], ['/ai', m.ai_title, m.ai_hint_text],
+  ['/script', m.palette_scripts, m.sc_nav]
 ];
 const dashPages: Page[] = [
   ['/dash/board', m.home], ['/dash/strat_job', m.strat_job], ['/dash/order', m.order],
   ['/dash/exec', m.exec_title, m.version], ['/dash/risk', m.exec_risk_title], ['/dash/kline', m.kline],
   ['/dash/series', m.data], ['/dash/perf', m.perf], ['/dash/approvals', m.approvals_title],
   ['/dash/inspect', m.inspect_title], ['/dash/audit', m.live_audit],
-  ['/dash/setting', m.config], ['/dash/agent', m.agent_settings_title], ['/dash/rebate', m.rebate],
+  ['/dash/setting', m.config], ['/dash/agent', m.agent_settings_title], ['/dash/ai', m.ai_title, m.ai_hint_text], ['/dash/ai/safety', m.ais_nav, m.ais_title], ['/dash/script', m.palette_scripts, m.sc_nav], ['/dash/rebate', m.rebate],
   ['/dash/tool', m.tools], ['/dash/factor', m.factor_title]
 ];
 const devHelp: Page[] = [
@@ -68,6 +69,14 @@ export function localItems(live: boolean, capabilities: DashboardCapabilities, h
     ...[['', m.document] satisfies Page, ...(live ? dashHelp : devHelp)].map(([path, title]) =>
       namedItem(title, m.palette_help, { href: `https://docs.banbot.site/${getLocale()}/${path}` }))
   ];
+}
+
+/** "Ask the assistant: <what was typed>" as the last row, so a page match still wins Enter. */
+export function askItem(query: string, ask: (text: string) => void): PaletteItem | undefined {
+  const text = query.replace(/\s+/g, ' ').trim();
+  if (!text) return undefined;
+  const shown = text.length > 60 ? text.slice(0, 59) + '…' : text;
+  return { label: m.palette_ask_ai({ text: shown }), category: m.palette_category_ai(), action: () => ask(text) };
 }
 
 export function remoteItems(hits: PaletteHit[], live: boolean): PaletteItem[] {

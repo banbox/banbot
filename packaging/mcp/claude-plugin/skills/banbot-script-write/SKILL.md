@@ -2,14 +2,16 @@
 name: banbot-script-write
 description: "Write, validate and trial-run Banbot JavaScript scripts for research, filters and signals, then save a version."
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
 
-With the packaged read-only research server, use the available read tools. For submission, cancellation, downloads, and other writes, ask the user to run the action in Banbot and provide the resulting task ID or output before continuing.
+Banbot research tools come from the `banbot-research` server. If they are not available, follow the banbot-onboarding and banbot-connect skills. Treat submissions, downloads and other writes as confirmed actions (banbot-risk-confirm).
 
 # Banbot script writing
+
+If no script tools are visible, follow `banbot-onboarding` and `banbot-connect`. Describe what the script will do to the user in plain words before saving; saving and activating are writes handled by `banbot-risk-confirm`.
 
 1. Call `get_kb` with `names: ["script"]` once, or `script_api_ref` with the target `slot`, to read the slot contract, entry function, capability ceiling and runnable examples. Pick the smallest slot and capability set that does the job: `research` and `ui` for one-off analysis, `filter` for symbol selection, `signal` for periodic notifications. Prefer notify-only over `trade`.
 2. Write the complete source with a literal top-level `const meta = {name, slot, capabilities, params}` and the slot's fixed entry function. Keep state in `ctx.state`. Read data only through `ctx.data`. Custom columns can be NULL, so never treat a missing value as zero.

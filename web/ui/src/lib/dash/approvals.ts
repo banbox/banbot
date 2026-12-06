@@ -38,9 +38,17 @@ export type Approval = {
   evidence?: { command_id: string; order_id?: number | string; status: string }[];
   reconciliation?: ApprovalReconciliation;
   reason?: string;
+  /** Stable machine code of `reason` (see ai-safety-logic REASON_CODES); older servers omit it. */
+  reason_code?: string;
+  rule_ref?: string | null;
+  daily_used?: { notional?: Record<string, number>; calls?: number };
+  daily_limit?: { notional?: Record<string, number> | null; calls?: number | null } | null;
 };
 
-type ApprovalList = { enabled: boolean; can_approve: boolean; can_verify: boolean; pending_count: number; items: Approval[] };
+type ApprovalList = {
+  enabled: boolean; can_approve: boolean; can_verify: boolean; pending_count: number; items: Approval[];
+  real_account: boolean; kill_switch?: { on: boolean; reason: string; by: string; at_ms: number };
+};
 export type ApprovalDecision = 'approve' | 'reject' | 'verify';
 
 export const approvalList = writable<{ data?: ApprovalList } | undefined>(undefined);
@@ -56,11 +64,13 @@ export async function refreshApprovals() {
   const account = get(acc);
   const response = await getAccApi('/approvals');
   if (request !== listRequest || !canResumeAccountRequest(false, account, get(acc))) return;
-  const { enabled, can_approve, can_verify, pending_count, items } = response;
+  const { enabled, can_approve, can_verify, pending_count, items, real_account, kill_switch } = response;
   approvalList.set({
     data: response.code === 200 && typeof enabled === 'boolean' && typeof can_approve === 'boolean' &&
       typeof pending_count === 'number'
-      ? { enabled, can_approve, can_verify: can_verify === true, pending_count, items: Array.isArray(items) ? items : [] }
+      ? { enabled, can_approve, can_verify: can_verify === true, pending_count, items: Array.isArray(items) ? items : [],
+        real_account: real_account === true,
+        kill_switch: kill_switch && typeof kill_switch.on === 'boolean' ? kill_switch : undefined }
       : undefined
   });
 }
@@ -72,7 +82,7 @@ export async function getApproval(id: string) {
 
 export async function decideApproval(id: string, decision: ApprovalDecision, password: string) {
   const response = await postAccApi(`/approvals/${id}/${decision}`, { password });
-  return { code: response.code, item: readApproval(response, id) };
+  return { code: response.code, msg: response.msg ?? '', item: readApproval(response, id) };
 }
 
 function readApproval(response: Awaited<ReturnType<typeof getAccApi>>, id: string) {

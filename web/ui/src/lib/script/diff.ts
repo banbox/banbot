@@ -45,3 +45,25 @@ export function diffLines(before: string, after: string): DiffRow[] {
 }
 
 export const changedLines = (rows: DiffRow[]) => rows.filter((r) => r.kind !== 'same').length;
+
+export type DiffView = DiffRow | { kind: 'skip'; count: number };
+
+/** Keeps `context` unchanged lines around each change and folds the rest into one skip row. */
+export function collapseDiff(rows: DiffRow[], context = 3): DiffView[] {
+	const keep = new Array<boolean>(rows.length).fill(false);
+	rows.forEach((row, i) => {
+		if (row.kind === 'same') return;
+		for (let k = Math.max(0, i - context); k <= Math.min(rows.length - 1, i + context); k++) keep[k] = true;
+	});
+	const out: DiffView[] = [];
+	let skipped = 0;
+	rows.forEach((row, i) => {
+		if (keep[i]) {
+			if (skipped) out.push({ kind: 'skip', count: skipped });
+			skipped = 0;
+			out.push(row);
+		} else skipped++;
+	});
+	if (skipped) out.push({ kind: 'skip', count: skipped });
+	return out;
+}

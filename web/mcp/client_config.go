@@ -69,6 +69,28 @@ func HTTPConfigSnippet(client, url, auth string) ([]byte, error) {
 			entry["headers"] = headers
 		}
 		return clientSnippet(client, server, entry)
+	case "vscode", "gemini-cli", "windsurf", "generic":
+		// These formats use the same ${env:V}/$V reference style as RemoteEntry.
+		entry := RemoteEntry{Name: server, URL: url, TokenEnv: "BANBOT_MCP_AUTHORIZATION"}
+		if len(headers) == 0 {
+			return clientSnippet(client, server, map[string]any{"url": url})
+		}
+		built, err := entry.Entry(client)
+		if err != nil {
+			return nil, err
+		}
+		// The environment variable holds the complete header value here.
+		hdr := map[string]string{}
+		for name, key := range headers {
+			switch client {
+			case "gemini-cli":
+				hdr[name] = "$" + key
+			default:
+				hdr[name] = "${env:" + key + "}"
+			}
+		}
+		built["headers"] = hdr
+		return clientSnippet(client, server, built)
 	default:
 		return nil, fmt.Errorf("unsupported HTTP MCP client %q", client)
 	}
@@ -84,8 +106,8 @@ func clientSnippet(client, server string, entry any) ([]byte, error) {
 		}
 		// Avoid redeclaring a parent table already present in the client config.
 		return []byte(strings.TrimPrefix(string(raw), "[mcp_servers]\n")), nil
-	case "claude-code", "claude-desktop", "cursor":
-		raw, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
+	case "claude-code", "claude-desktop", "cursor", "vscode", "gemini-cli", "windsurf", "generic":
+		raw, err := json.MarshalIndent(map[string]any{ServersKey(client): servers}, "", "  ")
 		if err != nil {
 			return nil, err
 		}

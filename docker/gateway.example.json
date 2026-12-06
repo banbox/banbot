@@ -3,6 +3,8 @@
   "behind_trusted_proxy": true,
   "audience": "banbot-mcp",
   "token_file": "/run/gateway/tokens.json",
+  "node_token_file": "/run/gateway/node-tokens.json",
+  "max_token_hours": 24,
   "nodes": [
     {
       "id": "paper-eu",

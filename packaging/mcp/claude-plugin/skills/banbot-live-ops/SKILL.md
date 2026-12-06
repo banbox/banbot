@@ -1,15 +1,17 @@
 ---
 name: banbot-live-ops
-description: "Review Banbot live status, risks, orders, and logs with an authorized live connection. Follow the operator approval workflow for live changes."
+description: "Review Banbot live status, risks, orders, and logs. Follow the operator approval workflow for live changes."
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
 
-Live diagnostics require a separately configured, authorized live MCP connection. The packaged server serves local read-only research. If no authorized live connection is available, ask the operator to provide the diagnostic results.
+Banbot live tools come from a `banbot-live-<name>` server and fleet tools from `banbot-fleet`. If they are not available, follow the banbot-onboarding and banbot-connect skills. Every write follows banbot-risk-confirm; real-account approvals are made by the human in the dashboard.
 
 # Banbot live operations
+
+If no live tools (`get_bot_info`) are visible, follow `banbot-onboarding` and `banbot-connect`. Real-account writes are off by default (`api_server.mcp.allow_real_account`) and approvals are made by the human in the dashboard; follow `banbot-risk-confirm` for every write, including its kill-switch rule, and `banbot-daily-check` for routine inspection. When several Banbot servers are connected, pick the right one with `banbot-router`.
 
 1. Verify the bot and selected account with `get_bot_info`. Read `get_exec_status`, `get_risk_summary`, `list_orders` and `tail_log` in that order. Record timestamps, health and exposure, and cite order IDs.
 2. Use read tools by default. For an authorized write, include a fresh `idempotency_key` and request the preview with confirmation omitted. Review the account, affected orders, notional and requested parameters with the operator. In the browser only the operator uses the confirmation card. For an external MCP client, wait for explicit human approval before repeating the exact preview arguments and same key with `confirm: true`.

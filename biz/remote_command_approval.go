@@ -50,7 +50,7 @@ type RemoteMCPDispatchState struct {
 // admit can do I/O and runs without the trading lock at each write boundary.
 // boundary runs with the trading lock held and must only check in-memory state.
 func (s *RemoteCommandService) DispatchApprovedMCP(cmd RemoteCommand, id string, closeIDs []int64, check, admit func() *errs.Error, boundary func(RemoteMCPDispatchState) *errs.Error) (*RemoteMCPResult, *errs.Error) {
-	if s.deps == nil || s.deps.Core == nil || s.deps.Core.RunEnv != core.RunEnvDryRun || s.deps.Core.EnvReal ||
+	if !s.approvalEnvOK() ||
 		cmd.Source != RemoteSourceMCP || cmd.Principal == "" || cmd.Idempotency == "" || id == "" || check == nil || admit == nil || boundary == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "dry-run server approval required")
 	}
@@ -96,8 +96,11 @@ func (a *remoteMCPApproval) lockBoundary(lock interface {
 }
 
 func (s *RemoteCommandService) checkMCPBoundary(cmd RemoteCommand, state RemoteMCPDispatchState) *errs.Error {
-	if s.deps.Core.RunEnv != core.RunEnvDryRun || s.deps.Core.EnvReal {
+	if !s.approvalEnvOK() {
 		return errs.NewMsg(errs.CodeParamInvalid, "dry-run server approval required")
+	}
+	if err := CheckKillSwitch(cmd.Source); err != nil {
+		return err
 	}
 	if err := s.checkAccount(cmd.Account); err != nil {
 		return err

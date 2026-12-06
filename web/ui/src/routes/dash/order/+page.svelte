@@ -1,6 +1,9 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
-  import { onMount, untrack } from 'svelte';
+  import { getContext, onMount, untrack } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { registerFocusTarget } from '$lib/agent/uibus';
+  import { pageSelection } from '$lib/agent/context';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import * as m from '$lib/paraglide/messages';
@@ -63,6 +66,20 @@
   let detailExchange = $state('');
   let exFilter = $state('');
   let selectedOrder = $state<InOutOrder|null>(null);
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({ selection: selectedOrder ? pageSelection('order', selectedOrder.id) : undefined });
+    return () => setAgentContext?.({});
+  });
+  // The assistant can point at one order; it opens the detail, nothing else.
+  $effect(() => registerFocusTarget('order', async (id) => {
+    if (!/^[1-9]\d{0,17}$/.test(id) || !$acc.token) return false;
+    const response = await getAccApi('/agent/order', { id });
+    if (response.code !== 200 || !response.data) return false;
+    selectedOrder = response.data;
+    showOdDetail = true;
+    return true;
+  }));
   let selectedExgOrder = $state<BanExgOrder|null>(null);
   let selectedExgPos = $state<Position|null>(null);
   let pageFirst = $state(0);

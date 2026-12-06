@@ -13,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/web/mcp/pairing"
 )
 
 const (
@@ -33,11 +35,18 @@ type settings struct {
 	BehindTrustedProxy bool           `json:"behind_trusted_proxy"`
 	Audience           string         `json:"audience"`
 	TokenFile          string         `json:"token_file"`
+	NodeTokenFile      string         `json:"node_token_file"`
+	MaxTokenHours      int            `json:"max_token_hours"`
+	PairingFile        string         `json:"pairing_file"`
+	PublicURL          string         `json:"public_url"`
+	AdminTokenEnv      string         `json:"admin_token_env"`
+	AdminTokenFile     string         `json:"admin_token_file"`
 	Nodes              []nodeSettings `json:"nodes"`
 }
 
 type nodeSettings struct {
 	ID             string `json:"id"`
+	Label          string `json:"label"`
 	URL            string `json:"url"`
 	TokenEnv       string `json:"token_env"`
 	TokenFile      string `json:"token_file"`
@@ -63,12 +72,18 @@ func Load(path string) (*Gateway, error) {
 	if !cfg.BehindTrustedProxy && !ip.Unmap().IsLoopback() {
 		return nil, errors.New("gateway listen address must be a numeric loopback address unless behind_trusted_proxy is enabled")
 	}
-	if !ValidIdentity(cfg.Audience) || cfg.TokenFile == "" || len(cfg.Nodes) < 1 || len(cfg.Nodes) > 32 {
-		return nil, errors.New("gateway requires an audience, token file and 1 to 32 nodes")
+	if !ValidIdentity(cfg.Audience) || cfg.TokenFile == "" || len(cfg.Nodes) > 32 || len(cfg.Nodes) < 1 && cfg.NodeTokenFile == "" {
+		return nil, errors.New("gateway requires an audience, token file and either 1 to 32 nodes or a node token file")
 	}
-	g := &Gateway{listen: cfg.Listen, nodes: make(map[string]*node), auth: tokenStore{
-		path: cfg.TokenFile, audience: cfg.Audience, nodeSecrets: make(map[[sha256.Size]byte]bool),
-	}}
+	lifetime := defaultTokenLifetime
+	if cfg.MaxTokenHours != 0 {
+		lifetime = time.Duration(cfg.MaxTokenHours) * time.Hour
+		if cfg.MaxTokenHours < 1 || lifetime > maxTokenLifetimeCap {
+			return nil, errors.New("max_token_hours must be between 1 and 720")
+		}
+	}
+	g := &Gateway{listen: cfg.Listen, nodes: make(map[string]*node), links: make(map[string]*link), memo: make(map[string]nodeMemo),
+		auth: tokenStore{path: cfg.TokenFile, audience: cfg.Audience, maxLifetime: lifetime, nodeSecrets: make(map[[sha256.Size]byte]bool)}}
 	endpoints := make(map[string]bool)
 	for i, item := range cfg.Nodes {
 		n, err := loadNode(item)
@@ -85,6 +100,49 @@ func Load(path string) (*Gateway, error) {
 	}
 	if _, err := g.auth.read(); err != nil {
 		return nil, errors.New("cannot read gateway token registry")
+	}
+	if cfg.NodeTokenFile != "" {
+		if cfg.NodeTokenFile == cfg.TokenFile {
+			return nil, errors.New("node and client tokens must use different files")
+		}
+		store := &nodeTokenStore{path: cfg.NodeTokenFile, staticDigest: g.auth.nodeSecrets}
+		reg, err := store.read()
+		if err != nil {
+			return nil, errors.New("cannot read gateway node token registry")
+		}
+		for _, entry := range reg.Tokens {
+			if g.nodes[entry.NodeID] != nil {
+				return nil, errors.New("registered node IDs must differ from configured node IDs")
+			}
+		}
+		g.nodeAuth = store
+	}
+	g.proxied = cfg.BehindTrustedProxy
+	g.ping, g.offline, g.recheck = PingInterval, OfflineAfter, recheckPeriod
+	if cfg.PairingFile != "" {
+		if cfg.PairingFile == cfg.TokenFile || cfg.PairingFile == cfg.NodeTokenFile {
+			return nil, errors.New("pairing tokens need their own file")
+		}
+		base, err := pairing.ValidBaseURL(cfg.PublicURL)
+		if err != nil {
+			return nil, errors.New("pairing requires a public_url origin")
+		}
+		g.public = base
+		policy := pairing.DefaultPolicy()
+		policy.ReadTTL, policy.MaxRead = min(policy.ReadTTL, lifetime), lifetime
+		policy.OperateTTL, policy.MaxOperate = min(policy.OperateTTL, lifetime), min(policy.MaxOperate, lifetime)
+		policy.TradeTTL, policy.MaxTrade = min(policy.TradeTTL, lifetime), min(policy.MaxTrade, lifetime)
+		if g.pairing, err = pairing.OpenStore(cfg.PairingFile, policy); err != nil {
+			return nil, errors.New("cannot open gateway pairing token file")
+		}
+		admin, err := ReadSecret(cfg.AdminTokenEnv, cfg.AdminTokenFile)
+		if err != nil {
+			return nil, errors.New("pairing requires an admin token (admin_token_env or admin_token_file)")
+		}
+		g.adminDigest = sha256.Sum256([]byte(admin))
+		if g.nodeAuth != nil && g.nodeAuth.staticDigest[g.adminDigest] || g.auth.nodeSecrets[g.adminDigest] {
+			return nil, errors.New("admin token must differ from node credentials")
+		}
 	}
 	return g, nil
 }
@@ -119,7 +177,7 @@ func loadNode(cfg nodeSettings) (*node, error) {
 		return nil, errors.New("node timeout, concurrency, page size or cache TTL is out of range")
 	}
 	return &node{
-		id: cfg.ID, endpoint: endpoint, secret: secret, timeout: time.Duration(cfg.TimeoutMS) * time.Millisecond,
+		id: cfg.ID, label: cleanLabel(cfg.Label), endpoint: endpoint, secret: secret, timeout: time.Duration(cfg.TimeoutMS) * time.Millisecond,
 		slots: make(chan struct{}, cfg.MaxConcurrency), pageSize: cfg.MaxPageSize, ttl: time.Duration(ttl) * time.Millisecond,
 		client: nodeClient(cfg.MaxConcurrency), cache: make(map[cacheKey]snapshot),
 	}, nil

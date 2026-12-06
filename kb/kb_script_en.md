@@ -6,7 +6,7 @@ Banbot embeds a sandboxed JavaScript engine (goja) so a user or Agent can run sm
 1. `script_api_ref` once (or `get_kb script`) for the current slot contracts.
 2. `script_run` with `source`: validates AND trial-runs in one call (dry run: notifications, trade intents and UI commands are captured, never sent). On failure read `error.hint` and `suggestion`, fix, and resend the complete source.
 3. `put_script {name, source, idempotency_key}` appends an immutable version and returns `version` and `hash`.
-4. `activate_script`. The response may be `confirmation_required` (show the preview to the user, then repeat with `confirm_fingerprint` on research nodes) or `forbidden` with `blocked_why`. Live nodes need operator approval; if none is available the call is `unavailable`. Never retry with new keys to get around it.
+4. `activate_script`. The response may be `confirmation_required` (show the preview to the user, then repeat with `confirm_fingerprint` on research nodes) or `forbidden` with `blocked_why`. On live nodes a confirmation-required change becomes a pending approval (`approval_id`) that only a human can approve in the dashboard with a password; you cannot approve it. Never retry with new keys to get around it.
 5. `get_script_runs` to watch results. `rollback_script {to_version}` or `disable_script` to back out.
 Use `script_validate` only for a static check, `list_scripts` / `get_script` / `get_script_history` to inspect.
 
@@ -28,7 +28,8 @@ function run(ctx) { /* ... */ }
 - Effects (notifications, intents, UI commands, KV writes) are limited to 100 per call; logs to 200 lines / 16 KiB. Source is limited to 256 KiB, results to 1 MiB.
 - Data reads are clamped to `ctx.asof` (no look-ahead), never trigger downloads, and fail with `data_missing` when local data is absent: download via `submit_data_download`, wait, rerun.
 - `Math.random` is deterministic per seed and `Date.now()` equals `ctx.asof`. Never use them to derive real-time behavior.
-- `trade` only produces intents. On a real account, activating a script with `trade` is blocked until pre-authorization rules exist; dry_run/paper needs confirmation.
+- `trade` only produces intents. dry_run/paper needs confirmation; on a **real account** it is blocked (`forbidden` with `blocked_why`) unless a human-approved pre-authorization rule covers the exact script hash (activation still needs confirmation), `api_server.mcp.allow_real_account` is true and the kill switch is off.
+- Pre-authorization flow: `put_script` -> `script_run` -> `propose_script_preauth {script, hash, symbols, carrier, max_cost, daily_max_notional, daily_max_count, valid_hours (<=168), reduce_only?}`. It only creates a pending proposal. Restate the script, hash, symbols, per-order and daily limits and validity to the user, ask an administrator to approve it in the dashboard (password), then wait. Only afterwards call `activate_script`, which again needs human approval. `list_script_preauth` shows rules and today's usage; `revoke_script_preauth` revokes at any time. A changed script hash invalidates the rule (propose again). Refused or over-limit intents are not script failures and never trigger a rollback; after a kill switch trip script trading stays paused until a human resumes it in the dashboard.
 
 ## 4. Runnable examples
 Research: top 5 symbols by 30 day volume.

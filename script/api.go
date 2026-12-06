@@ -279,14 +279,26 @@ type Operation struct {
 	LiveAccount  bool // real money account involved
 	DryRunEnv    bool // paper/dry_run/backtest environment
 	Replacing    bool // replaces an active version
+	// PreAuthorized reports that a valid, human-created pre-authorization
+	// rule covers this script version on the account. Only meaningful with
+	// LiveAccount; without it trade on a real account stays blocked.
+	PreAuthorized bool
+	// PreAuthSummary is a one-line description of the covering rule(s)
+	// (ids and limits) shown in the confirmation preview.
+	PreAuthSummary string
 }
 
 type ConfirmDecision struct {
 	Required bool     `json:"required"`
 	Reasons  []string `json:"reasons,omitempty"`
+	// ReasonCodes is parallel to Reasons: stable machine-readable codes.
+	ReasonCodes []string `json:"reason_codes,omitempty"`
 	// Blocked means not allowed at all in this environment (e.g. trade on a
 	// real account before pre-authorization rules exist).
 	Blocked      bool     `json:"blocked,omitempty"`
 	BlockedWhy   string   `json:"blocked_why,omitempty"`
+	BlockedCode  string   `json:"blocked_code,omitempty"`
 	PreviewHints []string `json:"preview_hints,omitempty"` // what the confirmation UI must show
+	// HintCodes is parallel to PreviewHints.
+	HintCodes []string `json:"hint_codes,omitempty"`
 }

@@ -24,7 +24,7 @@ var ErrDataNotReady = errors.New("closed bar not ready")
 
 // Env describes the account the signal runner is bound to.
 type Env struct {
-	Real     bool // real-money env (run_env prod/test): trade stays blocked until pre-authorization rules exist
+	Real     bool // real-money env (run_env prod/test): trade needs a valid pre-authorization rule
 	DryRun   bool // paper / dry_run
 	ReadOnly bool // no order manager, no-trade or takeover account: trade is always disabled
 }

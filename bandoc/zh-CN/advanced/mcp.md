@@ -55,6 +55,29 @@ banbot web --mcp --mcp-port 8001 --datadir /path/to/data
 }
 ```
 
+## 一键连接（配对码）
+
+不懂技术的用户只需在研究端 Web 或实盘仪表盘的「Agent 设置」里选择权限级别和客户端，复制生成的「一句话提示词」粘贴给 Claude Code、Codex、Cursor、Claude Desktop、VS Code、Gemini CLI、Windsurf 或其它支持 MCP 的 Agent，Agent 会自己完成配置。提示词里只有 5 分钟有效、只能用一次的配对码，不含长期令牌。
+
+- 条目名固定：研究端 `banbot-research`，单个实盘机器人 `banbot-live-<名称>`，网关 `banbot-fleet`，同一 Agent 同时接入多端互不覆盖。
+- 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web --mcp`），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值），Agent 无法自行升级。研究端令牌最高 `operate`。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
+- 令牌默认有效期：`read` 7 天，`operate` 24 小时，`trade` 8 小时，`operate`/`trade` 最长 24 小时。令牌只以 SHA-256 摘要存放在数据目录 `mcp/tokens.json`（0600），可在 UI 中查看（脱敏）并撤销，撤销立即生效。令牌也受实盘用户的 `allow_ips` 约束。
+
+Agent 执行的命令：
+
+```sh
+bot mcp connect <配对码> --client auto --from <服务地址>            # 预览，不消耗配对码
+bot mcp connect <配对码> --client auto --from <服务地址> --apply    # 换取令牌并写入配置，随后自检
+bot mcp doctor --name banbot-research [--client codex]               # 再次检查：握手、服务名、工具集与级别、令牌有效期；加 --client 会同时确认该 AI 客户端的配置里确实有这个连接
+bot mcp skills install --client claude-code                          # 安装 skills（codex 同理，其它客户端用 --dir）
+```
+
+`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置（VS Code 的 `.vscode/mcp.json` 等）可能被提交到 git，明文令牌须显式加 `--force`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
+
+没有配对码时可手动安装：`bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply`（`--yes` 等同 `--apply`，`--uninstall --apply` 卸载）。`bot mcp config --url ...` 只打印片段。研究端本机令牌：`bot mcp token create|list|revoke --datadir ...`，提升到 `operate` 需要交互式终端。安装器只修改自己创建的 `banbot-*` HTTP 条目，手写的同名条目保留并报错。
+
+本机没有 `bot` 时：`curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh`（Windows 用 `install.ps1`，均支持 `--dry-run`/`-DryRun`，校验 `checksums.txt`）。需要 Release 附带 `banbot_<tag>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）和 `checksums.txt`。
+
 ## 独立实盘只读网关
 
 用 `banbot mcp gateway --config /run/gateway/gateway.json` 启动独立进程。Streamable HTTP 的默认端点为 `http://127.0.0.1:8010/api/mcp`。非回环监听须显式配置 `"behind_trusted_proxy": true`，并在部署网络中限制为仅可信代理可达。客户端每次请求携带 `Authorization: Bearer <client-token>`。远程访问通过 HTTPS 反向代理接入。
@@ -71,9 +94,40 @@ api_server:
         observer: [paper]
 ```
 
-用 `openssl rand -hex 32` 为每个机器人生成不同的随机凭据，再从该节点的 `token_file` 或 `token_env` 向网关注入相同值。远程机器人使用 HTTPS URL。网关另有客户端令牌清单，校验 SHA-256 摘要、audience 和最长一小时的有效期。客户端须获准访问目标节点和账户，且主体须获机器人授权。原子替换清单可轮换或撤销令牌。完整配置和生成命令见仓库的 `docker/gateway.md`。
+用 `openssl rand -hex 32` 为每个机器人生成不同的随机凭据，再从该节点的 `token_file` 或 `token_env` 向网关注入相同值。远程机器人使用 HTTPS URL。网关另有客户端令牌清单，校验 SHA-256 摘要、audience 和有效期（上限由网关配置 `max_token_hours` 决定，默认 24 小时，最长 720 小时，可随时撤销）。客户端须获准访问目标节点和账户，且主体须获机器人授权。原子替换清单可轮换或撤销令牌。完整配置和生成命令见仓库的 `docker/gateway.md`。
 
 调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。节点检查已绑定的执行账本是否属于所选账户。订单下一页把顶层 `source.next_cursor` 传给 `before_id`，游标为 `null` 表示已到末页。网关绩效查询最多覆盖 31 天。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。工具错误使用共用 MCP 错误字段。过载返回 `rate_limited`，节点超时或不可用返回 `unavailable`，两者均提供重试建议。
+
+### 机器人主动注册与一个入口管理多台机器人
+
+机器人在 NAT 后时，可让机器人主动连到网关。在网关主机为每个机器人签发一个节点令牌，明文只显示一次：
+
+```bash
+banbot mcp gateway node-token issue --file node-tokens.json --node-id paper-eu --account paper --label "Paper EU" --days 90
+```
+
+网关配置加入 `"node_token_file": "/run/gateway/node-tokens.json"`，机器人配置：
+
+```yaml
+api_server:
+  mcp:
+    gateway_link:
+      enable: true
+      url: wss://gateway.example.net
+      node_id: paper-eu
+      token_file: /run/secrets/paper-eu.nodetoken
+      dashboard_url: https://paper-eu.example.net
+```
+
+机器人只在绑定单账户时启用，多账户机器人每个账户一个节点。机器人断线会自动退避重连，网关 45 秒收不到心跳判离线，撤销节点令牌（`node-token revoke`）后连接在数秒内断开。`list_nodes` 显示每台机器人的 `label`、`online`、`last_seen`。Agent 只需连接一个 `banbot-fleet` 入口：`get_fleet_overview`、`get_fleet_risk`、`list_fleet_orders` 一次汇总所有在线机器人，部分机器人失败时返回 `partial: true` 和各自的错误。
+
+#### 写操作只提交申请
+
+给客户端令牌加 `write_actions`，并在机器人 `gateway_link.write_actions` 列出同样的动作，Agent 才能通过网关提交 `set_trading_switch`、`close_order` 等审批申请。网关不提供批准、拒绝或执行：申请以本机用户 `gateway:<主体>` 的身份进入机器人本地审批，仍须管理员在该机器人的 dashboard 批准，返回的 `approval_url` 指向该机器人的 dashboard。`trip_kill_switch` 可经网关触发以自我保护，重置只能在机器人本地完成。
+
+#### 配对码
+
+网关配置 `pairing_file`、`public_url`、`admin_token_file` 后，运维用 `banbot mcp gateway pair --config gateway.json --level read --client claude-code` 生成一次性配对码和可粘贴的提示词，Agent 凭配对码换取令牌，一次安装即可长期使用。
 
 ## 研究流程
 

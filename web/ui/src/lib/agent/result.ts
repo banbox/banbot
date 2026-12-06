@@ -110,3 +110,27 @@ export function parseResultView(data: unknown): ResultView | undefined {
 }
 
 export const hasChartContent = (v: ResultView) => v.markers.length + v.overlays.length + v.series.length > 0;
+
+/**
+ * Output of a script run. Slots return {columns, rows, series, symbols, markers, overlays, notes}:
+ * columns and rows sit at the top level, not under `table`. Tool results never get this reading.
+ */
+export function parseScriptOutput(output: unknown): ResultView | undefined {
+	const view = parseResultView(output) ?? { markers: [], overlays: [], series: [], symbols: [], tables: [] };
+	let found = view.markers.length + view.overlays.length + view.series.length + view.symbols.length + view.tables.length > 0;
+	if (isObject(output) && output.table === undefined && Array.isArray(output.rows)) {
+		const table = parseTable(output);
+		if (table) {
+			view.tables.unshift(table);
+			found = true;
+		}
+	}
+	return found ? view : undefined;
+}
+
+/** Notes of a script output as plain lines. */
+export function scriptNotes(output: unknown): string[] {
+	if (!isObject(output)) return [];
+	const notes = typeof output.notes === 'string' ? [output.notes] : Array.isArray(output.notes) ? output.notes : [];
+	return notes.filter((n): n is string => typeof n === 'string' && n.trim() !== '').slice(0, 20).map((n) => n.slice(0, 400));
+}

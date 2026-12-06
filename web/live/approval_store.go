@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/url"
 	"os"
@@ -19,6 +20,8 @@ var (
 	errApprovalConflict = errors.New("approval conflict")
 	errApprovalLimit    = errors.New("approval limit reached")
 	errApprovalExpired  = errors.New("approval expired")
+	// errApprovalDaily is a daily quota refusal; it is also an errApprovalLimit.
+	errApprovalDaily = fmt.Errorf("%w (daily)", errApprovalLimit)
 )
 
 type approvalStore struct {
@@ -400,6 +403,9 @@ func checkApprovalDispatchLimits(tx *sql.Tx, record approvalRecord, now time.Tim
 	if limits == nil {
 		return nil
 	}
+	if err := checkApprovalDailyLimits(tx, record, now, limits); err != nil {
+		return err
+	}
 	const scope = ` FROM approvals WHERE node=? AND account=? AND applicant=? AND dispatched_at>0 AND dispatched_at>?`
 	if limits.MaxInFlight > 0 {
 		var count int
@@ -457,23 +463,153 @@ func checkApprovalDispatchLimits(tx *sql.Tx, record approvalRecord, now time.Tim
 	if err := subtract(record.Preview.Notional); err != nil {
 		return err
 	}
-	rows, err := tx.Query(`SELECT payload`+scope, record.Node, record.Account, record.Applicant, after)
+	priors, err := approvalWindowRecords(tx, record.Node, record.Account, record.Applicant, after)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var payload []byte
-		var prior approvalRecord
-		if err := rows.Scan(&payload); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(payload, &prior); err != nil {
-			return err
-		}
+	for _, prior := range priors {
 		if err := subtract(prior.Preview.Notional); err != nil {
 			return err
 		}
 	}
-	return rows.Err()
+	return nil
+}
+
+// approvalQuerier is satisfied by *sql.DB and *sql.Tx, so the dispatch check and the read-only usage views share
+// one definition of "what counts against a quota".
+type approvalQuerier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+func scanApprovalRecords(rows *sql.Rows) ([]approvalRecord, error) {
+	defer rows.Close()
+	var records []approvalRecord
+	for rows.Next() {
+		var payload []byte
+		var record approvalRecord
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(payload, &record); err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, rows.Err()
+}
+
+// approvalWindowRecords lists the principal's dispatches after the rolling-window start; every status counts.
+func approvalWindowRecords(q approvalQuerier, node, account, applicant string, after int64) ([]approvalRecord, error) {
+	rows, err := q.Query(`SELECT payload FROM approvals WHERE node=? AND account=? AND applicant=? AND dispatched_at>0 AND dispatched_at>?`,
+		node, account, applicant, after)
+	if err != nil {
+		return nil, err
+	}
+	return scanApprovalRecords(rows)
+}
+
+// approvalDailyRecords lists the dispatches charged to the UTC day of now. Dispatches that provably did not
+// execute are released.
+func approvalDailyRecords(q approvalQuerier, node, account, applicant string, now time.Time) ([]approvalRecord, error) {
+	rows, err := q.Query(`SELECT payload FROM approvals WHERE node=? AND account=? AND applicant=?
+		AND dispatched_at>=? AND dispatched_at>0 AND status NOT IN ('failed','stale','expired','rejected')`,
+		node, account, applicant, now.UTC().Truncate(24*time.Hour).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	return scanApprovalRecords(rows)
+}
+
+// approvalUsage is the sum of previewed notionals (decimal-exact) and call count over a set of dispatches.
+type approvalUsage struct {
+	Notional map[string]float64 `json:"notional"`
+	Calls    int                `json:"calls"`
+}
+
+func sumApprovalUsage(records []approvalRecord) approvalUsage {
+	sums := map[string]decimal.Decimal{}
+	for _, r := range records {
+		for currency, amount := range r.Preview.Notional {
+			if amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+				continue
+			}
+			sums[currency] = sums[currency].Add(decimal.NewFromFloat(amount))
+		}
+	}
+	usage := approvalUsage{Notional: make(map[string]float64, len(sums)), Calls: len(records)}
+	for currency, sum := range sums {
+		usage.Notional[currency], _ = sum.Float64()
+	}
+	return usage
+}
+
+// dailyUsage and windowUsage read the same records the dispatch claim charges against.
+func (s *approvalStore) dailyUsage(node, account, applicant string, now time.Time) (approvalUsage, error) {
+	records, err := approvalDailyRecords(s.db, node, account, applicant, now)
+	return sumApprovalUsage(records), err
+}
+
+func (s *approvalStore) windowUsage(node, account, applicant string, window time.Duration, now time.Time) (approvalUsage, error) {
+	records, err := approvalWindowRecords(s.db, node, account, applicant, now.Add(-window).UnixMilli())
+	return sumApprovalUsage(records), err
+}
+
+// checkApprovalDailyLimits enforces the per-UTC-day call and notional caps inside the dispatch-claim transaction,
+// so concurrent approvals cannot overshoot them.
+func checkApprovalDailyLimits(tx *sql.Tx, record approvalRecord, now time.Time, limits *approvalDispatchLimits) error {
+	if limits.DailyCalls <= 0 && len(limits.DailyNotional) == 0 {
+		return nil
+	}
+	priors, err := approvalDailyRecords(tx, record.Node, record.Account, record.Applicant, now)
+	if err != nil {
+		return err
+	}
+	remaining := make(map[string]decimal.Decimal, len(limits.DailyNotional))
+	for currency, maximum := range limits.DailyNotional {
+		if maximum < 0 || math.IsNaN(maximum) || math.IsInf(maximum, 0) {
+			return errApprovalDaily
+		}
+		remaining[currency] = decimal.NewFromFloat(maximum)
+	}
+	subtract := func(notional map[string]float64) error {
+		for currency, amount := range notional {
+			if amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+				return errApprovalDaily
+			}
+			if len(limits.DailyNotional) == 0 {
+				continue
+			}
+			// A currency without a daily cap is refused outright: remaining defaults to zero.
+			left := remaining[currency].Sub(decimal.NewFromFloat(amount))
+			if left.IsNegative() {
+				return errApprovalDaily
+			}
+			remaining[currency] = left
+		}
+		return nil
+	}
+	calls := len(priors)
+	for _, prior := range priors {
+		if err := subtract(prior.Preview.Notional); err != nil {
+			return err
+		}
+	}
+	if limits.DailyCalls > 0 && calls >= limits.DailyCalls {
+		return errApprovalDaily
+	}
+	return subtract(record.Preview.Notional)
+}
+
+// pausedApproval returns the ID of an unresolved approval that must pause its principal on a real account:
+// an unknown outcome nobody has verified, or a dispatch that has been "dispatching" longer than the timeout.
+func (s *approvalStore) pausedApproval(node, account, applicant, exceptID string, now time.Time, timeout time.Duration) (string, error) {
+	var id string
+	err := s.db.QueryRow(`SELECT id FROM approvals WHERE node=? AND account=? AND applicant=? AND id<>? AND (
+		(status='unknown' AND json_extract(payload, '$.reconciliation.verified_at_ms') IS NULL)
+		OR (status='dispatching' AND dispatched_at>0 AND dispatched_at<?)) LIMIT 1`,
+		node, account, applicant, exceptID, now.Add(-timeout).UnixMilli()).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }

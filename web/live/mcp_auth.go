@@ -39,7 +39,8 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 	for level := mcp.Read; level <= maxLevel; level++ {
 		transports[level] = adaptor.HTTPHandler(registry.StatelessHTTP(level))
 	}
-	app.All(mcp.HTTPPath, auth, func(c *fiber.Ctx) error {
+	h.regConnectAPI(app, auth, cfg)
+	app.All(mcp.HTTPPath, h.mcpTokenAuth(auth), func(c *fiber.Ctx) error {
 		if c.Get("Origin") != "" {
 			return fiber.NewError(fiber.StatusForbidden, "Origin is not allowed")
 		}

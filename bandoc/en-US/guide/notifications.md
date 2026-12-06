@@ -94,6 +94,7 @@ signal_push:
 
 - The secret is never written to logs and is hidden in config views.
 - `max_delay_secs` priority: `EnterReq.Infos["max_delay_secs"]` (one signal) > `TradeStrat.SignalMaxDelaySecs` (strategy) > `signal_push.max_delay_secs` > 0.
+- Margin mode: a strategy may declare `cross` or `isolated` in `EnterReq.Infos["margin_mode"]`; it is pushed as the signal's `margin_mode` field, and followers set to "follow the leader" on bansite use it. Orders do not record a margin mode themselves (the exchange account setting applies); when undeclared or invalid an empty string is pushed and followers set nothing.
 - Messages are queued (1024, oldest dropped when full) and sent by a background connection; failed sends are retried with backoff and re-sent after a reconnect. Each leg has a stable `local_id` (`<order key>#enter`, `<order key>#exit#<exit time>`), so re-sends are idempotent. After a restart the entry legs of open orders are sent again.
 - Only fully filled legs are pushed; partial entry fills are not.
 

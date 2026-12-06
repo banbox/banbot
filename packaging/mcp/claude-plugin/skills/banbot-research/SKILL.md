@@ -2,14 +2,16 @@
 name: banbot-research
 description: "Review Banbot strategy parameters and data coverage, plan backtests, and compare research results and assumptions."
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
 
-With the packaged read-only research server, use the available read tools. For submission, cancellation, downloads, and other writes, ask the user to run the action in Banbot and provide the resulting task ID or output before continuing.
+Banbot research tools come from the `banbot-research` server. If they are not available, follow the banbot-onboarding and banbot-connect skills. Treat submissions, downloads and other writes as confirmed actions (banbot-risk-confirm).
 
 # Banbot research
+
+If no Banbot tools are visible, follow `banbot-onboarding` and `banbot-connect` first. Explain results to non-technical users in plain language, conclusion first. Treat submissions, downloads and cancellations as writes: restate and confirm them with `banbot-risk-confirm`. Pick servers with `banbot-router`.
 
 1. Call `get_kb` for the relevant engine (`ts`, `factor`, or `statarb`). Use `list_strategies` and `get_strategy_params` to establish strategy and parameter definitions. Use preflight diagnostics for factor run configuration.
 2. Check symbols, source, timeframe, schema, and coverage using `get_data_coverage` and `get_series_schema`. Pass timestamps as Unix milliseconds and report the timezone for display. Use `query_series` to inspect representative pages. Custom fields carry their original types. A missing field or NULL indicates unavailable data and should never be interpreted as a numeric zero.

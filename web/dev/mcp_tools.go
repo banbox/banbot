@@ -30,6 +30,7 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 		location = s.Data.Clock.DisplayLocation()
 	}
 	r := mcp.NewRegistry(core.Version, location.String())
+	r.SetServerName(mcp.ServerResearch)
 	s.registerMCPStrategy(r)
 	s.registerMCPBacktest(r)
 	s.registerMCPResearchTasks(r)
@@ -40,6 +41,8 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	s.registerMCPResources(r)
 	registerMCPSkills(r)
 	s.registerMCPScript(r)
+	s.registerMCPCoverage(r)
+	r.LabelDescriptions("[research]")
 	return r
 }
 

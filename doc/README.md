@@ -15,6 +15,14 @@
 | [kb_statarb_cn.md](../kb/kb_statarb_cn.md) / [en](../kb/kb_statarb_en.md) | 统计套利、配对策略与研究运行合同 |
 | [banbot.md](banbot.md) | 旧版英文单文件（基线 v0.6.0-beta.8，已被 `kb_*_en.md` 取代） |
 
+## AI 操作 Banbot（skills 与用户指南）
+
+| 文件 | 内容 |
+|------|------|
+| [kb/skills/](../kb/skills/) | 15 个内置工作流 skill（接入、连接、路由、写操作确认、巡检、复盘、排障、上线检查、研究、优化、因子、数据维护、实盘、脚本），经 `list_skills`/`get_skill` 提供，并由 `go run ./packaging/mcp` 生成 Claude 插件与独立 skills |
+| [packaging/mcp/README.md](../packaging/mcp/README.md) | 插件与独立 skills 的分发、再生成与校验 |
+| [bandoc 用户指南](../bandoc/zh-CN/advanced/ai_operate.md) | 面向零基础用户的“用 AI 操作 Banbot”指南（中英文） |
+
 知识库文件位于 `kb/` 目录，并通过 `go:embed` 内置于 Go 包 `github.com/banbox/banbot/kb`，可在代码中读取：
 
 ```go

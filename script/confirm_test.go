@@ -1,6 +1,7 @@
 package script
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,11 @@ func TestConfirmTable(t *testing.T) {
 		{"run_effects notify", Operation{Kind: OpRunEffects, Slot: SlotSignal, Capabilities: caps(CapNotify)}, false, false, "", ""},
 		{"run_effects trade", Operation{Kind: OpRunEffects, Slot: SlotSignal, Capabilities: caps(CapTrade), DryRunEnv: true}, true, false, "run_effects", ""},
 		{"run_effects trade live", Operation{Kind: OpRunEffects, Slot: SlotSignal, Capabilities: caps(CapTrade), LiveAccount: true}, true, true, "", ""},
+		{"signal trade live preauthorized", Operation{Kind: OpActivate, Slot: SlotSignal, LiveAccount: true, PreAuthorized: true, PreAuthSummary: "r1", Capabilities: caps(CapTrade)}, true, false, "预授权", "预授权规则：r1"},
+		{"rollback trade live preauthorized", Operation{Kind: OpRollback, Slot: SlotSignal, LiveAccount: true, PreAuthorized: true, Capabilities: caps(CapTrade)}, true, false, "", "carrier"},
+		{"run_effects trade live preauthorized", Operation{Kind: OpRunEffects, Slot: SlotSignal, LiveAccount: true, PreAuthorized: true, Capabilities: caps(CapTrade)}, true, false, "run_effects", ""},
+		{"strategy live trade preauthorized", Operation{Kind: OpActivate, Slot: SlotStrategy, LiveAccount: true, PreAuthorized: true, Capabilities: caps(CapTrade)}, true, false, "strategy", ""},
+		{"preauth ignored off live", Operation{Kind: OpActivate, Slot: SlotSignal, DryRunEnv: true, PreAuthorized: true, Capabilities: caps(CapTrade)}, true, false, "trade", ""},
 		{"net", Operation{Kind: OpActivate, Slot: SlotResearch, Capabilities: caps(CapNet)}, true, false, "net", ""},
 		{"unknown op", Operation{Kind: "wat"}, true, false, "未知", ""},
 	}
@@ -64,5 +70,35 @@ func TestConfirmTable(t *testing.T) {
 				t.Fatal("required without reasons")
 			}
 		})
+	}
+}
+
+func TestConfirmCodes(t *testing.T) {
+	caps := func(cs ...Capability) []Capability { return cs }
+	cases := []struct {
+		name    string
+		op      Operation
+		reasons []string
+		blocked string
+		hint    string
+	}{
+		{"strategy replacing", Operation{Kind: OpActivate, Slot: SlotStrategy, Replacing: true}, []string{"strategy_affects_orders", "replaces_active"}, "", "show_diff"},
+		{"dry trade", Operation{Kind: OpActivate, Slot: SlotSignal, DryRunEnv: true, Capabilities: caps(CapTrade)}, []string{"has_trade_capability", "dry_run_trade_needs_confirm"}, "", "show_diff"},
+		{"live blocked", Operation{Kind: OpActivate, Slot: SlotSignal, LiveAccount: true, Capabilities: caps(CapTrade)}, []string{"has_trade_capability"}, "live_trade_blocked", ""},
+		{"preauth", Operation{Kind: OpActivate, Slot: SlotSignal, LiveAccount: true, PreAuthorized: true, Capabilities: caps(CapTrade)}, []string{"has_trade_capability", "live_trade_preauthorized"}, "", "preauth_rule_id"},
+		{"notify", Operation{Kind: OpActivate, Slot: SlotSignal, Capabilities: caps(CapNotify)}, nil, "", "signal_notify_audit"},
+		{"unknown", Operation{Kind: "wat"}, []string{"unknown_operation"}, "", "script_hash"},
+	}
+	for _, c := range cases {
+		d := Confirm(c.op)
+		if strings.Join(d.ReasonCodes, ",") != strings.Join(c.reasons, ",") || len(d.ReasonCodes) != len(d.Reasons) {
+			t.Fatalf("%s: codes %v reasons %v", c.name, d.ReasonCodes, d.Reasons)
+		}
+		if d.BlockedCode != c.blocked || len(d.HintCodes) != len(d.PreviewHints) {
+			t.Fatalf("%s: blocked %q hints %v/%v", c.name, d.BlockedCode, d.HintCodes, d.PreviewHints)
+		}
+		if c.hint != "" && !slices.Contains(d.HintCodes, c.hint) {
+			t.Fatalf("%s: hint codes %v lack %s", c.name, d.HintCodes, c.hint)
+		}
 	}
 }

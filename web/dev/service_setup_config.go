@@ -522,6 +522,42 @@ func (s *DevServer) getSetupYAML(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"data": string(content), "digest": setupDigest([]byte(path), layer.raw)})
 }
 
+// setupYAMLUpdate is a validated replacement of one setup YAML file.
+type setupYAMLUpdate struct {
+	path string
+	raw  []byte
+	out  []byte
+}
+
+// prepareSetupYAML validates a masked YAML edit against the stored file and
+// returns the bytes to write. It never writes, so previews share this path.
+func (s *DevServer) prepareSetupYAML(file, content, digest string) (*setupYAMLUpdate, int, string) {
+	path, err := s.setupPath(file)
+	if err != nil {
+		return nil, 400, err.Error()
+	}
+	layer, err := setupLayerAt("", path, true)
+	if err != nil {
+		return nil, 400, err.Error()
+	}
+	if digest != setupDigest([]byte(path), layer.raw) {
+		return nil, 409, "Configuration changed. Reload it before saving."
+	}
+	candidate, err := setupYAML([]byte(content))
+	if err != nil {
+		return nil, 400, err.Error()
+	}
+	projected, _ := setupYAML(layer.raw)
+	if err := projectSetupYAML(projected, ""); err != nil || restoreSetupYAML(candidate, layer.root, projected) != nil {
+		return nil, 400, "Unable to preserve masked values at their original positions"
+	}
+	out, err := yaml.Marshal(candidate)
+	if err != nil || len(out) > setupFileLimit {
+		return nil, 400, "Invalid configuration YAML"
+	}
+	return &setupYAMLUpdate{path: path, raw: layer.raw, out: out}, 0, ""
+}
+
 func (s *DevServer) postSetupYAML(c *fiber.Ctx) error {
 	var request struct {
 		File    string `json:"file"`
@@ -531,33 +567,14 @@ func (s *DevServer) postSetupYAML(c *fiber.Ctx) error {
 	if len(c.Body()) > setupFileLimit || !c.Is("json") || c.BodyParser(&request) != nil {
 		return setupError(c, 400, "Invalid configuration request", nil)
 	}
-	path, err := s.setupPath(request.File)
-	if err != nil {
-		return setupError(c, 400, err.Error(), nil)
+	update, status, msg := s.prepareSetupYAML(request.File, request.Content, request.Digest)
+	if update == nil {
+		return setupError(c, status, msg, nil)
 	}
-	layer, err := setupLayerAt("", path, true)
-	if err != nil {
-		return setupError(c, 400, err.Error(), nil)
-	}
-	if request.Digest != setupDigest([]byte(path), layer.raw) {
-		return setupError(c, 409, "Configuration changed. Reload it before saving.", nil)
-	}
-	candidate, err := setupYAML([]byte(request.Content))
-	if err != nil {
-		return setupError(c, 400, err.Error(), nil)
-	}
-	projected, _ := setupYAML(layer.raw)
-	if err := projectSetupYAML(projected, ""); err != nil || restoreSetupYAML(candidate, layer.root, projected) != nil {
-		return setupError(c, 400, "Unable to preserve masked values at their original positions", nil)
-	}
-	out, err := yaml.Marshal(candidate)
-	if err != nil || len(out) > setupFileLimit {
-		return setupError(c, 400, "Invalid configuration YAML", nil)
-	}
-	if err = saveSetupFile(path, layer.raw, out); err != nil {
+	if err := saveSetupFile(update.path, update.raw, update.out); err != nil {
 		return respondSetupWriteError(c, err)
 	}
-	return c.JSON(fiber.Map{"digest": setupDigest([]byte(path), out)})
+	return c.JSON(fiber.Map{"digest": setupDigest([]byte(update.path), update.out)})
 }
 
 func respondSetupWriteError(c *fiber.Ctx, err error) error {

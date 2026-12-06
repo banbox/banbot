@@ -44,6 +44,13 @@ type Options struct {
 	Scheduler com.Scheduler
 	// Confirm is script.Confirm in live wiring. Nil means "confirmation required".
 	Confirm func(script.Operation) script.ConfirmDecision
+	// PreAuth reports whether a valid, human-created pre-authorization rule
+	// covers spec on its real account (with a summary for the preview). Nil
+	// keeps real accounts blocked. Per-intent limits are enforced by the sink.
+	PreAuth func(spec Spec) (ok bool, summary string)
+	// Paused returns a non-empty reason while every trade intent must be held
+	// back (kill switch). Refusals never count as script failures.
+	Paused func() string
 	// OnRollback runs (in its own goroutine) after the failure reporter rolled
 	// a script back, so the owner can re-read the enabled set and call Sync.
 	OnRollback func()

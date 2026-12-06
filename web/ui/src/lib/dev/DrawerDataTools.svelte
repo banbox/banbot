@@ -13,6 +13,9 @@
   import {site} from "$lib/stores/site";
   import CodeMirror from './CodeMirror.svelte';
   import Icon from "$lib/Icon.svelte";
+  import { registerFormPrefill } from '$lib/agent/uibus';
+  import { mapDownloadPrefill } from '$lib/agent/prefill';
+  import PrefillNote from '$lib/agent/PrefillNote.svelte';
 
   let {
     show=$bindable(false),
@@ -62,6 +65,34 @@
 #    market: ''
 #    time_range: '20210101-20250101'`
   });
+
+  // The assistant may open the download tab with a draft. It never presses Execute.
+  let prefilled = $state(false);
+  let restorePrefill = $state<() => void>();
+  $effect(() => registerFormPrefill('data_download', (fields) => {
+    const mapped = mapDownloadPrefill(fields, { exchanges, markets: marketOptions.map(item => item.value), periods });
+    if (!mapped.ok) return { applied: false, reason: mapped.reason, detail: mapped.detail };
+    const before = { ...form, symbols: [...form.symbols], periods: [...form.periods] };
+    const wasOpen = show, tab = activeTab;
+    const next = mapped.values;
+    setActiveTab('download');
+    if (next.exchange !== undefined) form.exchange = next.exchange;
+    if (next.market !== undefined) form.market = next.market;
+    if (next.symbols !== undefined) form.symbols = next.symbols;
+    if (next.periods !== undefined) form.periods = next.periods;
+    if (next.startTime !== undefined) form.startTime = next.startTime;
+    if (next.endTime !== undefined) form.endTime = next.endTime;
+    show = true;
+    const restore = () => {
+      Object.assign(form, before);
+      setActiveTab(tab);
+      show = wasOpen;
+      prefilled = false;
+    };
+    prefilled = true;
+    restorePrefill = restore;
+    return { applied: true, detail: `filled ${mapped.fields.join(', ')}`, undo: restore };
+  }));
 
   function setActiveTab(tab: string){
     activeTab = tab;
@@ -119,6 +150,7 @@
       alerts.error(m.invalid_input_time());
       return;
     }
+    prefilled = false;
     // 构建请求参数
     let params: Record<string, any> = {
       action: activeTab,
@@ -195,6 +227,9 @@
       </div>
 
       <div class="flex flex-1 flex-col gap-3 p-4">
+        {#if prefilled && activeTab === 'download'}
+          <PrefillNote show={prefilled} onundo={restorePrefill} ondismiss={() => (prefilled = false)} />
+        {/if}
         {#if activeTab === 'export'}
           <label class="flex flex-col gap-1 text-sm">
             <span class="bb-muted">{m.export_dir()}</span>

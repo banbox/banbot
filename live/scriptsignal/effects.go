@@ -10,10 +10,11 @@ import (
 )
 
 // tradeAllowed decides whether the intents of spec may leave the runner. The
-// answer is conservative: real-money accounts stay blocked until
-// pre-authorization rules exist, read-only/takeover/no-trade accounts never
-// trade, and paper accounts need a confirmed activation when the confirmation
-// policy asks for one.
+// answer is conservative: real-money accounts need a valid human-created
+// pre-authorization rule (Options.PreAuth; per-intent limits are enforced
+// again by the sink), read-only/takeover/no-trade accounts never trade, a
+// paused runner (kill switch) never trades, and every account needs a
+// confirmed activation when the confirmation policy asks for one.
 func (r *Runner) env(act Activation) Env {
 	if r.opt.EnvFor != nil {
 		return r.opt.EnvFor(act)
@@ -29,8 +30,19 @@ func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
 	if env.ReadOnly {
 		return false, "read-only, takeover or no-trade account"
 	}
+	if r.opt.Paused != nil {
+		if why := r.opt.Paused(); why != "" {
+			return false, "script trade is paused: " + why
+		}
+	}
+	preAuthorized, summary := false, ""
 	if env.Real {
-		return false, "trade on a real account is blocked until pre-authorization rules exist"
+		if r.opt.PreAuth == nil {
+			return false, "trade on a real account needs a pre-authorization rule (not wired)"
+		}
+		if preAuthorized, summary = r.opt.PreAuth(spec); !preAuthorized {
+			return false, "no valid pre-authorization rule for this script version on a real account"
+		}
 	}
 	if r.opt.Intents == nil {
 		return false, "no intent sink bound"
@@ -43,7 +55,7 @@ func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
 	}
 	d := r.opt.Confirm(script.Operation{
 		Kind: "run_effects", Slot: script.SlotSignal, Capabilities: []script.Capability{script.CapTrade},
-		LiveAccount: env.Real, DryRunEnv: env.DryRun,
+		LiveAccount: env.Real, DryRunEnv: env.DryRun, PreAuthorized: preAuthorized, PreAuthSummary: summary,
 	})
 	if d.Blocked {
 		return false, d.BlockedWhy

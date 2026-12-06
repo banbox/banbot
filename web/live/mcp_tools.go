@@ -44,6 +44,7 @@ func liveContextRead[T any](read func(context.Context, string) (T, error)) func(
 func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 	location, _ := h.displayLocation("")
 	r := mcp.NewRegistry(core.Version, location.String())
+	r.SetServerName(mcp.LiveServerName(h.liveServerLabel()))
 	registerLiveRead(r, "get_bot_info", "Read process and account entry status", liveContextRead(h.readBotInfo))
 	registerLiveRead(r, "get_balance", "Read the selected account balance", liveContextRead(h.readBalance))
 	registerLiveRead(r, "list_orders", "List bot orders by descending ID for the selected account", h.mcpListOrders)
@@ -66,6 +67,7 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 			return h.readRiskSummaryWithContext(ctx, account), nil
 		})
 	registerLiveRead(r, "query_series", "Read a page of raw time-series values, including custom fields and nulls", h.mcpQuerySeries)
+	h.registerMCPApprovalRules(r)
 	h.registerMCPDiagnostics(r)
 	h.registerMCPInspection(r)
 	mcp.RegisterPrompt(r, "readonly_inspection", "Inspect the selected live account using read-only tools",
@@ -77,6 +79,8 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 			"Do not call write tools or infer that an unavailable lifecycle means the order never existed.", mcp.Read)
 	h.registerMCPWrites(r)
 	h.registerMCPScripts(r)
+	h.registerMCPCoverage(r)
+	r.LabelDescriptions("[live]")
 	return r
 }
 
@@ -242,4 +246,12 @@ func (h *apiHandlers) mcpQuerySeries(ctx context.Context, _ string, args liveMCP
 	}
 	result.Data = rows
 	return result, nil
+}
+
+// liveServerLabel names the single-robot MCP server after its bound account.
+func (h *apiHandlers) liveServerLabel() string {
+	if h.runtime() {
+		return h.deps.DefaultAccount
+	}
+	return ""
 }

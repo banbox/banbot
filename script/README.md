@@ -10,8 +10,9 @@
 | `engine.go` | `Compile`、`(*Program).Call`、运行时池、错误转换、`DataMissing` |
 | `ctx.go` | `ctx.*` 模块绑定（data/query/notify/enter/exit/ui/kv/log）与 console |
 | `slots.go` | 7 个 `SlotSpec`（`Spec/Specs`）、输出规范化、写给 Agent 的 InputDoc/OutputDoc |
-| `confirm.go` | `Confirm(Operation)` 纯函数确认策略 |
+| `confirm.go` | `Confirm(Operation)` 纯函数确认策略（真实账户含 trade：无 `PreAuthorized` 即 Blocked，有预授权规则则需确认并附规则摘要） |
 | `store.go` | `Store` 接口与 `NewFileStore`：追加版本 + `index.json`，原子写 |
+| `events.go` | `EventStore`：自动回滚事件持久化到 `<name>/events.json`（上限 50，原子写）；`RecordAutoRollbacks` 供 `RegistryOptions.OnAutoRollback`，`Shared` 默认挂载；`index.json` 含 `activatedMS` 激活时间 |
 | `registry.go` | `Registry`：原子热切换、回滚、健康守护自动回滚、订阅 |
 
 ## 脚本约定
@@ -50,3 +51,7 @@ function run(ctx) { /* ... */ }
 ## 性能
 
 `go test -bench . ./script/`：strategy 槽每 bar 回调（含 ctx 构建、状态读写）约 4µs/op、53 allocs。
+
+## 真实账户交易（预授权规则）
+
+真实账户上脚本 trade 默认 Blocked（`Operation.LiveAccount && !PreAuthorized`）。解除的唯一途径是**人工创建的预授权规则**（`biz/script_preauth.go`，存于 `<data_dir>/scripts/script-preauth.sqlite`）：绑定脚本名与程序哈希（哈希变化即失效）、账户、carrier、品种白名单、单笔上限 `max_cost`、每日名义额与次数、`reduce_only`、有效期（至多 7 天）。`Confirm` 只看宿主传入的 `PreAuthorized/PreAuthSummary`，不读规则存储；有规则时仍 `Required`，预览提示含规则摘要、账户、carrier 与 max_cost。意图级检查与额度预占由 `biz.CheckScriptIntent` 完成（`api_server.mcp.allow_real_account`、熔断、规则、品种、金额均在其中），被拒绝的意图不算脚本失败，不触发自动回滚。Agent 只能 `propose_script_preauth`，由人在 dashboard 输入密码批准。

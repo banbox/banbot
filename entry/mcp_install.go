@@ -59,10 +59,20 @@ func mcpTarget(client, project string) (mcpConfigTarget, error) {
 func newMCPInstallCommand() *cobra.Command {
 	var opts mcpLaunchOptions
 	var client string
-	var dryRun, apply, uninstall bool
+	var dryRun, apply, uninstall, yes, force bool
+	var role, name, mcpURL, tokenEnv, tokenFile, scope, account string
 	cmd := &cobra.Command{
 		Use: "install", Short: "preview, install or remove the managed Banbot MCP entry", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			apply = apply || yes
+			if role != "" || mcpURL != "" || name != "" {
+				return runRemoteInstallCommand(cmd, remoteInstallFlags{client: client, role: role, name: name, url: mcpURL,
+					tokenEnv: tokenEnv, tokenFile: tokenFile, scope: scope, account: account, project: opts.project,
+					apply: apply, uninstall: uninstall, force: force})
+			}
+			if client == "auto" {
+				return runAutoStdioInstall(cmd, opts, apply, uninstall)
+			}
 			if err := validateMCPClient(client); err != nil {
 				return err
 			}
@@ -118,7 +128,16 @@ func newMCPInstallCommand() *cobra.Command {
 	}
 	opts.bind(cmd)
 	flags := cmd.Flags()
-	flags.StringVar(&client, "client", "", "MCP client to configure")
+	flags.StringVar(&client, "client", "", "claude-code, codex, cursor, claude-desktop, vscode, gemini, windsurf, generic or auto")
+	flags.BoolVar(&yes, "yes", false, "same as --apply (never prompts)")
+	flags.StringVar(&role, "role", "", "remote HTTP entry: research, live or fleet (see also --url)")
+	flags.StringVar(&name, "name", "", "remote HTTP entry: robot name for live (entry banbot-live-NAME)")
+	flags.StringVar(&mcpURL, "url", "", "remote HTTP entry: MCP endpoint URL")
+	flags.StringVar(&tokenEnv, "token-env", "", "remote HTTP entry: environment variable holding the token (preferred)")
+	flags.StringVar(&tokenFile, "token-file", "", "remote HTTP entry: file holding the token (written into the client config)")
+	flags.StringVar(&scope, "scope", "", "remote HTTP entry: user or project")
+	flags.StringVar(&account, "account", "", "remote HTTP entry: live account sent as X-Account")
+	flags.BoolVar(&force, "force", false, "remote HTTP entry: allow a plaintext token in a project-level config")
 	flags.BoolVar(&dryRun, "dry-run", true, "preview without modifying files")
 	flags.BoolVar(&apply, "apply", false, "apply changes after backing up any existing config")
 	flags.BoolVar(&uninstall, "uninstall", false, "remove the managed Banbot entry")
@@ -126,9 +145,20 @@ func newMCPInstallCommand() *cobra.Command {
 }
 
 func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, createRoot bool) (backup string, changed bool, err error) {
+	edit := editMCPJSON
+	if isTOML {
+		edit = editMCPTOML
+	}
+	return target.updateWith(func(existing []byte) ([]byte, error) { return edit(existing, snippet) }, preview, snippet != nil, createRoot)
+}
+
+// updateWith applies edit to the client config under the same safety rules as
+// update (symlink refusal, lock file, backup, atomic replace, 0600). install is
+// false for removals, which never create missing files or directories.
+func (target mcpConfigTarget) updateWith(edit func(existing []byte) ([]byte, error), preview, install, createRoot bool) (backup string, changed bool, err error) {
 	root, err := openMCPConfigRoot(target.root)
 	if errors.Is(err, os.ErrNotExist) {
-		if snippet == nil {
+		if !install {
 			return "", false, nil
 		}
 		if preview && createRoot {
@@ -152,9 +182,9 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 		if dir == "." {
 			continue
 		}
-		child, err := openMCPConfigDir(root, dir, !preview && snippet != nil)
+		child, err := openMCPConfigDir(root, dir, !preview && install)
 		if errors.Is(err, os.ErrNotExist) {
-			return "", snippet != nil, nil
+			return "", install, nil
 		}
 		if err != nil {
 			return "", false, err
@@ -172,7 +202,7 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 		return "", false, err
 	}
 	if !preview {
-		if snippet == nil && existing == nil {
+		if !install && existing == nil {
 			return "", false, nil
 		}
 		lock := name + ".banbot.lock"
@@ -191,11 +221,7 @@ func (target mcpConfigTarget) update(isTOML, preview bool, snippet []byte, creat
 			return "", false, err
 		}
 	}
-	edit := editMCPJSON
-	if isTOML {
-		edit = editMCPTOML
-	}
-	next, err := edit(existing, snippet)
+	next, err := edit(existing)
 	if err != nil || bytes.Equal(existing, next) {
 		return "", false, err
 	}

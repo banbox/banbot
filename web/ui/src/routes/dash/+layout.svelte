@@ -13,9 +13,19 @@
   import { AppShell, EmptyState, ThemeSwitch, type NavGroup } from '$lib/ui';
   import { factorMenuEnabled } from '$lib/results/live-api';
   import AgentPanel from '$lib/agent/AgentPanel.svelte';
+  import { agentAsk } from '$lib/agent/ask';
   import Palette from '../../lib/palette/Palette.svelte';
   import { agentContext, agentScope, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
   import { approvalList, refreshApprovals, resetApprovals } from '$lib/dash/approvals';
+  import { killSwitch, resetKillSwitch, watchKillSwitch } from '$lib/dash/ai-safety';
+
+  const aiPaused = $derived($killSwitch?.data?.on === true);
+  $effect(() => {
+    resetKillSwitch();
+    if (!apiReady || !$acc.token || !$acc.account) return;
+    const stop = watchKillSwitch();
+    return () => { stop(); resetKillSwitch(); };
+  });
 
   const pendingApprovals = $derived($approvalList?.data?.enabled ? $approvalList.data.pending_count : 0);
   const apiReady = $derived($site.apiReady);
@@ -42,6 +52,12 @@
     showAgent = false;
     agentButton?.focus();
   }
+  // A question from the palette or a page opens the assistant, which sends it.
+  $effect(() => {
+    if (!$agentAsk) return;
+    if ($acc.token) showAgent = true;
+    else agentAsk.set(undefined);
+  });
 
   let { children } = $props();
   let collapsed = $state(false);
@@ -101,6 +117,8 @@
     { label: m.nav_system(), items: [
       { href: localizeHref('/dash/setting'), label: m.config(), icon: 'setting' },
       { href: localizeHref('/dash/agent'), label: m.agent_settings_title(), icon: 'academic' },
+      { href: localizeHref('/dash/ai'), label: m.ai_title(), icon: 'link' },
+      { href: localizeHref('/dash/ai/safety'), label: m.ais_nav(), icon: 'shield' },
       { href: localizeHref('/'), label: m.nav_dev_workbench(), icon: 'code' },
     ] },
   ]);
@@ -175,6 +193,11 @@
         </li>
       </ul>
     </details>
+    {#if aiPaused}
+      <a class="bb-ai-paused" href={localizeHref('/dash/ai/safety')} title={m.ais_pill_title()}>
+        <span class="bb-ai-dot" aria-hidden="true"></span>{m.ais_pill()}
+      </a>
+    {/if}
     {#key JSON.stringify([$acc.id, $acc.url, $acc.account, $acc.token])}
       <Palette live host={$acc.url} account={$acc} ready={$site.apiReady} hasFactor={$factorMenuEnabled} />
     {/key}
@@ -244,6 +267,24 @@
     font-weight: 600;
     line-height: 1.25rem;
   }
+  .bb-ai-paused {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.375rem;
+    height: 2rem;
+    padding-inline: 0.5rem;
+    border: 1px solid var(--color-error);
+    border-radius: var(--radius-field);
+    color: var(--color-error);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background-color 150ms var(--bb-ease);
+  }
+  .bb-ai-paused:hover { background: color-mix(in oklab, var(--color-error) 10%, transparent); }
+  .bb-ai-paused:focus-visible { outline: 2px solid var(--color-error); outline-offset: 2px; }
+  .bb-ai-dot { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: currentColor; }
   .bb-env.is-prod {
     background: color-mix(in oklab, var(--bb-down) 14%, transparent);
     color: var(--bb-down);

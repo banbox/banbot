@@ -226,7 +226,7 @@ func TestTwoNodeGatewaySmoke(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	if want := []string{"get_balance", "get_bot_info", "get_exec_status", "get_performance", "get_risk_summary", "list_nodes", "list_orders", "list_strat_jobs"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"get_balance", "get_bot_info", "get_exec_status", "get_fleet_overview", "get_fleet_risk", "get_performance", "get_risk_summary", "list_fleet_orders", "list_nodes", "list_orders", "list_strat_jobs"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("tools: %v", names)
 	}
 	listing, err := session.CallTool(t.Context(), &protocol.CallToolParams{Name: "list_nodes"})
@@ -353,7 +353,7 @@ func TestGatewayTokenChecks(t *testing.T) {
 		{"wrong audience", func() clientGrant { g := valid; g.Audience = "another-gateway"; return g }()},
 		{"expired", func() clientGrant { g := valid; g.ExpiresAt = g.IssuedAt.Add(time.Second); return g }()},
 		{"future", func() clientGrant { g := valid; g.IssuedAt = g.IssuedAt.Add(5 * time.Minute); return g }()},
-		{"excess lifetime", func() clientGrant { g := valid; g.ExpiresAt = g.IssuedAt.Add(2 * time.Hour); return g }()},
+		{"excess lifetime", func() clientGrant { g := valid; g.ExpiresAt = g.IssuedAt.Add(25 * time.Hour); return g }()},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			writeRegistry(t, store, []clientGrant{check.token})

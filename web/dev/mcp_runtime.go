@@ -46,7 +46,7 @@ func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
 	s.mcpURL = "http://" + listener.Addr().String() + mcp.HTTPPath
 	ctx, cancel := context.WithCancel(s.ctx)
 	server := &http.Server{
-		Handler:           s.mcpHTTPHandler(mcpLevel(args.MCPWrite), args.Password),
+		Handler:           s.withConnectExchange(s.mcpHTTPHandler(mcpLevel(args.MCPWrite), args.Password)),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 		BaseContext:       func(net.Listener) context.Context { return ctx },

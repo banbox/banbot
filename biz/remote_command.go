@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/btime"
@@ -91,6 +92,32 @@ type RemoteCommandService struct {
 	jobsMu  sync.Mutex
 	jobs    map[remoteJobKey]*remoteJobState
 	scripts RemoteScriptController
+	// realApprovals is set by the API layer only when allow_real_account and every prerequisite hold.
+	realApprovals atomic.Bool
+}
+
+// SetRealAccountApprovals opens the approval dispatch path to a real (non dry_run) account. Default closed.
+func (s *RemoteCommandService) SetRealAccountApprovals(on bool) { s.realApprovals.Store(on) }
+
+// approvalEnvOK reports whether approved MCP commands may be dispatched here: always on dry_run, and on a
+// real account only when explicitly enabled and the runtime has exactly one tradable account.
+func (s *RemoteCommandService) approvalEnvOK() bool {
+	if s.deps == nil || s.deps.Core == nil {
+		return false
+	}
+	if s.deps.Core.RunEnv == core.RunEnvDryRun && !s.deps.Core.EnvReal {
+		return true
+	}
+	if !s.realApprovals.Load() {
+		return false
+	}
+	tradable := 0
+	for _, acc := range s.deps.AccountConfigs() {
+		if acc != nil && !acc.NoTrade {
+			tradable++
+		}
+	}
+	return tradable == 1
 }
 
 func NewRemoteCommandService() *RemoteCommandService {
@@ -132,6 +159,12 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 	}
 	if cmd.Actor == "" {
 		cmd.Actor = cmd.Source
+	}
+	if err := CheckKillSwitch(cmd.Source); err != nil {
+		s.mu.Lock()
+		s.auditLocked(cmd, "rejected", nil, err)
+		s.mu.Unlock()
+		return nil, err
 	}
 	if err := s.checkAccount(cmd.Account); err != nil {
 		s.mu.Lock()

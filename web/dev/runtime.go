@@ -39,6 +39,7 @@ type DevServer struct {
 	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
 	deployment        deploymentService
 	packages          packageService
+	mcpWrites         mcpIdem
 
 	ctx             context.Context
 	cancel          context.CancelFunc

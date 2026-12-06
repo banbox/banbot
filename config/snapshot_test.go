@@ -194,3 +194,16 @@ func TestCloneConfigValuePreservesTypedContainers(t *testing.T) {
 		t.Fatalf("nil typed pointer clone = %#v (%T)", clone["nil_node"], clone["nil_node"])
 	}
 }
+
+func TestSnapshotOwnsGatewayLinkAndDesensitizesIt(t *testing.T) {
+	link := &GatewayLinkConfig{Enable: true, NodeID: "n", TokenFile: "/run/secrets/node", Grants: map[string][]string{"s": {"a"}}, WriteActions: []string{"close_order"}}
+	config := &Config{APIServer: &APIServerConfig{MCP: LiveMCPConfig{GatewayLink: link}}}
+	view := NewSnapshot(config).View().APIServer.MCP.GatewayLink
+	view.Grants["s"][0], view.WriteActions[0], view.TokenFile = "x", "y", "/changed"
+	if link.Grants["s"][0] != "a" || link.WriteActions[0] != "close_order" || link.TokenFile != "/run/secrets/node" {
+		t.Fatal("snapshot shares gateway link configuration")
+	}
+	if config.Desensitize().APIServer.MCP.GatewayLink != nil || config.APIServer.MCP.GatewayLink != link {
+		t.Fatal("desensitized config exposed or mutated the gateway link configuration")
+	}
+}

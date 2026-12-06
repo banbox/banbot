@@ -45,6 +45,7 @@ type FileNode struct {
 func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regOnboardingAPI(api)
 	s.regSetupConfigAPI(api)
+	s.regConnectAPI(api)
 	if s.setupOnly {
 		return
 	}

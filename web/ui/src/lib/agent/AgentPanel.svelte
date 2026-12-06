@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
 	import * as m from '../paraglide/messages.js';
 	import { localizeHref } from '$lib/paraglide/runtime';
@@ -8,7 +8,13 @@
 	import { agentStatus, chat, reportUIResult, type ChatMessage, type PageContext } from './api';
 	import ResultView from './ResultView.svelte';
 	import { parseResultView } from './result';
-	import { runUICmd } from './uibus';
+	import { goto } from '$app/navigation';
+	import { registerUIHandler, runUICmd, type UIOutcome } from './uibus';
+	import { getAccApi } from '$lib/netio';
+	import { agentAsk } from './ask';
+	import { suggestionKeys } from './suggest';
+	import { describeTool, isKillSwitchResult, type ToolInfo } from './humanize';
+	import { resolveUIRoute } from './uiroutes';
 	import type { AgentEvent, AgentResult } from './stream';
 
 	let { live, scope, account = '', context, close }: {
@@ -19,18 +25,30 @@
 		close: () => void;
 	} = $props();
 
-	type Entry = { message: ChatMessage } | { tool: AgentEvent };
+	type UIEntry = { id: string; op: string; args: Record<string, unknown>; outcome?: UIOutcome; state: 'done' | 'undone'; busy?: boolean };
+	type Entry = { message: ChatMessage } | { tool: AgentEvent } | { ui: UIEntry };
 	let entries = $state<Entry[]>([]);
 	let draft = $state('');
 	let status = $state('loading');
 	let shareTradingData = $state<boolean>();
 	let failure = $state('');
+	let killed = $state(false);
 	let running = $state(false);
 	let log = $state<HTMLDivElement>();
 	let composer = $state<HTMLTextAreaElement>();
 	let heading = $state<HTMLHeadingElement>();
 	let request: AbortController | undefined;
 	let mounted = false;
+
+	const text = (key: string) => (m as unknown as Record<string, (() => string) | undefined>)[key]?.() ?? '';
+	const suggestions = $derived(suggestionKeys(context.page, live));
+
+	// Live only: the kill switch stops every write by the assistant. Shown at the top while it is on.
+	async function refreshKill() {
+		if (!live) return;
+		const rsp = await getAccApi('/kill_switch');
+		if (mounted && rsp.code === 200) killed = rsp.on === true;
+	}
 
 	const storageKey = () => shareTradingData === undefined ? undefined
 		: (shareTradingData ? 'banbot.agent.v1/' : 'banbot.agent.private.v1/') + scope;
@@ -90,8 +108,21 @@
 		mounted = true;
 		heading?.focus();
 		void refreshStatus();
+		void refreshKill();
 		void scroll();
+		// Display-only navigation. Route names come from a fixed table, so the
+		// assistant cannot reach any other URL or submit anything by opening a page.
+		const offPages = registerUIHandler({
+			ops: ['openPage', 'openTaskPanel'],
+			run: async (op, args) => {
+				const target = op === 'openTaskPanel' ? '/tasks' : resolveUIRoute(args.route, args.id, live);
+				if (!target) return { applied: false, reason: 'invalid_args' };
+				await goto(localizeHref(target));
+				return { applied: true, undo: () => window.history.back() };
+			}
+		});
 		return () => {
+			offPages();
 			if (request) persist();
 			mounted = false;
 			request?.abort();
@@ -103,10 +134,28 @@
 		if (log) log.scrollTop = log.scrollHeight;
 	}
 
-	async function send(event: SubmitEvent) {
+	function send(event: SubmitEvent) {
 		event.preventDefault();
-		if (running || status || !draft.trim()) return;
-		entries.push({ message: { role: 'user', content: draft.trim() } });
+		void submit(draft);
+	}
+
+	// A question handed over by the palette or a page: send it once the assistant is ready.
+	$effect(() => {
+		const ask = $agentAsk;
+		if (!ask || status === 'loading') return;
+		untrack(() => {
+			agentAsk.set(undefined);
+			if (status || running) {
+				draft = ask.text;
+				composer?.focus();
+			} else void submit(ask.text);
+		});
+	});
+
+	async function submit(raw: string) {
+		const question = raw.trim();
+		if (running || status || !question) return;
+		entries.push({ message: { role: 'user', content: question } });
 		draft = '';
 		failure = '';
 		running = true;
@@ -130,10 +179,17 @@
 					if (matching && 'tool' in matching) matching.tool = event;
 					else entries.push({ tool: event });
 					if (live && approvalID(event)) void refreshApprovals();
+					if (isKillSwitchResult(event.result)) killed = true;
+					else if (live && describeTool(event.name).write) void refreshKill();
 				} else if (event.type === 'ui_cmd' && event.id && event.op) {
 					// Display commands from the assistant; the outcome answers the waiting tool call.
 					const { id, op, args } = event;
-					void runUICmd({ id, op, args }, { live }).then((outcome) => reportUIResult(live, id, outcome));
+					entries.push({ ui: { id, op, args: args ?? {}, state: 'done' } });
+					const slot = entries.at(-1) as { ui: UIEntry };
+					void runUICmd({ id, op, args }, { live }).then((outcome) => {
+						slot.ui.outcome = outcome;
+						return reportUIResult(live, id, outcome);
+					});
 				} else if (event.type === 'error') {
 					failure = event.code || 'chat_failed';
 				} else if (event.type === 'status') {
@@ -159,6 +215,55 @@
 				await tick();
 				if (document.activeElement === document.body) composer?.focus();
 			}
+		}
+	}
+
+	const FORMS: Record<string, string> = {
+		optimize: 'agent_ui_form_optimize', deploy: 'agent_ui_form_deploy', data_download: 'agent_ui_form_data_download',
+		backtest_new: 'agent_ui_form_backtest_new', factor: 'agent_ui_form_factor'
+	};
+
+	function toolText(tool: AgentEvent, info: ToolInfo) {
+		if (!tool.result) return text(`agent_tg_${info.group}_run`);
+		if (isKillSwitchResult(tool.result)) return m.agent_tool_blocked();
+		return tool.result.error ? m.agent_tool_error_line() : text(`agent_tg_${info.group}_done`);
+	}
+
+	function uiText(ui: UIEntry) {
+		const args = ui.args;
+		if (!ui.outcome) return m.agent_tool_running();
+		if (!ui.outcome.applied) {
+			const reason = ui.outcome.reason ?? '';
+			return m.agent_ui_failed({ reason: text('agent_ui_reason_' + reason) || m.agent_ui_reason_other() });
+		}
+		if (ui.op === 'openPage' || ui.op === 'openTaskPanel') {
+			return m.agent_ui_page({ page: String(args.route ?? 'tasks').replaceAll('_', ' ') });
+		}
+		if (ui.op === 'prefillForm') return m.agent_ui_prefill({ form: text(FORMS[String(args.form)] ?? '') || String(args.form ?? '') });
+		if (ui.op === 'focusItem') return m.agent_ui_focus({ kind: String(args.kind ?? ''), id: String(args.id ?? '') });
+		return m.agent_ui_chart();
+	}
+
+	async function undoUI(ui: UIEntry) {
+		if (!ui.outcome?.undo || ui.busy) return;
+		ui.busy = true;
+		try {
+			await ui.outcome.undo();
+			ui.state = 'undone';
+		} finally {
+			ui.busy = false;
+		}
+	}
+
+	async function redoUI(ui: UIEntry) {
+		if (ui.busy) return;
+		ui.busy = true;
+		try {
+			const outcome = await runUICmd({ id: 'local', op: ui.op, args: ui.args }, { live });
+			ui.outcome = outcome;
+			ui.state = outcome.applied ? 'done' : 'undone';
+		} finally {
+			ui.busy = false;
 		}
 	}
 
@@ -223,6 +328,13 @@
 		<button type="button" title={m.agent_close()} aria-label={m.agent_close()} class="btn btn-ghost btn-square btn-sm"
 			onclick={close}><Icon name="x" class="size-4" /></button>
 	</header>
+	{#if killed}
+		<p role="alert" class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-error px-3 py-2 text-[0.8125rem]">
+			<Icon name="alert" class="size-4 shrink-0 text-error" />
+			<span class="min-w-0 flex-1">{m.agent_kill_banner()}</span>
+			<a class="link link-primary" href={localizeHref('/dash/ai/safety')} onclick={close}>{m.agent_kill_open()}</a>
+		</p>
+	{/if}
 	{#if account || context.task_id || context.symbol || (!status && shareTradingData !== undefined)}
 		<div class="shrink-0 space-y-1 border-b border-base-300 bg-base-200 px-3 py-2 text-xs">
 			{#if account || context.task_id || context.symbol}
@@ -261,6 +373,20 @@
 				<p class="text-sm font-semibold">{m.agent_empty_title()}</p>
 				<p class="mx-auto mt-1 max-w-[36ch] text-[0.8125rem] bb-muted">{m.agent_empty_desc()}</p>
 			</div>
+			<div class="pt-2">
+				<p class="bb-subtle mb-1 text-xs">{m.sg_title()}</p>
+				<ul class="divide-y divide-base-300 rounded-md border border-base-300">
+					{#each suggestions as key (key)}
+						<li>
+							<button type="button" class="agent-suggest flex min-h-9 w-full items-center gap-2 px-2.5 py-1.5 text-left text-[0.8125rem]"
+								onclick={() => void submit(text('sg_' + key))}>
+								<span class="min-w-0 flex-1 wrap-anywhere">{text('sg_' + key)}</span>
+								<Icon name="arrow-right" class="size-3.5 shrink-0 bb-subtle" />
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</div>
 		{/if}
 		{#each entries as entry}
 			{#if 'message' in entry}
@@ -272,43 +398,59 @@
 					<p class="whitespace-pre-wrap wrap-anywhere leading-relaxed"
 						><span class="sr-only">{m.agent_title()}: </span>{entry.message.content}</p>
 				{/if}
+			{:else if 'ui' in entry}
+				{@const ui = entry.ui}
+				<p class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs bb-muted" role="status">
+					<Icon name={ui.outcome && !ui.outcome.applied ? 'alert' : 'check'} class="size-3.5 shrink-0 {ui.outcome && !ui.outcome.applied ? 'text-warning' : ''}" />
+					<span class="min-w-0 wrap-anywhere">{ui.state === 'undone' && ui.outcome?.applied !== false ? m.agent_ui_undone() : uiText(ui)}</span>
+					{#if ui.outcome?.applied && ui.state === 'done' && ui.outcome.undo}
+						<button type="button" class="btn btn-ghost btn-xs" disabled={ui.busy} onclick={() => undoUI(ui)}>
+							{ui.op === 'openPage' ? m.agent_ui_back() : m.agent_ui_undo()}</button>
+					{:else if ui.state === 'undone'}
+						<button type="button" class="btn btn-ghost btn-xs" disabled={ui.busy} onclick={() => redoUI(ui)}>{m.agent_ui_redo()}</button>
+					{/if}
+				</p>
 			{:else}
 				{@const tool = entry.tool}
+				{@const info = describeTool(tool.name)}
 				{@const approval = live ? approvalID(tool) : undefined}
-				<div class="rounded-md border border-base-300 text-[0.8125rem]">
+				{@const blocked = isKillSwitchResult(tool.result)}
+				<div class="rounded-md border text-[0.8125rem] {info.write && !blocked ? 'border-warning' : 'border-base-300'}">
+					<div class="flex min-h-8 items-center gap-2 px-2.5 py-1.5">
+						{#if !tool.result}
+							<span class="loading loading-spinner loading-xs shrink-0" aria-hidden="true"></span>
+						{:else if tool.result.error}
+							<Icon name="alert" class="size-4 shrink-0 {blocked ? 'text-error' : 'text-warning'}" />
+						{:else}
+							<Icon name="check" class="size-4 shrink-0 bb-subtle" />
+						{/if}
+						<span class="min-w-0 flex-1 wrap-anywhere {tool.result ? '' : 'bb-muted'}">{toolText(tool, info)}</span>
+						{#if info.write && !blocked}
+							<span class="badge badge-soft badge-warning badge-sm shrink-0">{info.trading ? m.agent_tool_trading() : m.agent_tool_write()}</span>
+						{/if}
+						{#if approval}<span class="badge badge-soft badge-warning badge-sm shrink-0">{m.agent_needs_approval()}</span>{/if}
+					</div>
 					{#if tool.result}
-						<details class="agent-tool" open={!!approval}>
-							<summary class="flex min-h-8 cursor-pointer items-center gap-2 px-2.5 py-1">
-								<Icon name="chevron-right" class="agent-tool-caret size-3 shrink-0 bb-subtle" lineWidth="2.5" />
-								<code class="min-w-0 flex-1 wrap-anywhere text-xs font-medium">{tool.name}</code>
-								{#if tool.result.error}
-									<span class="badge badge-soft badge-error badge-sm shrink-0">{m.agent_tool_failed()}</span>
-								{:else if approval}
-									<span class="badge badge-soft badge-warning badge-sm shrink-0">{m.agent_needs_approval()}</span>
-								{:else}
-									<span class="shrink-0 text-xs bb-subtle">{m.agent_tool_done()}</span>
-								{/if}
-							</summary>
-							<pre class="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere border-t border-base-300 bg-base-200 px-2.5 py-2 text-xs leading-relaxed">{JSON.stringify(tool.result, null, 2)}</pre>
-						</details>
+						{#if approval}<p class="px-2.5 pb-1.5 text-xs">{m.agent_approval_submitted()}</p>{/if}
 						{@const view = tool.result.error ? undefined : parseResultView(tool.result.data)}
 						{#if view}<ResultView {view} {live} />{/if}
 						{@const refs = references(tool)}
 						{#if refs.length}
 							<div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-base-300 px-2.5 py-1.5">
 								{#each refs as ref (ref.href)}
-									<a class={approval ? 'btn btn-sm' : 'link link-primary'} href={ref.href}
+									<a class={approval ? 'btn btn-sm btn-primary' : 'link link-primary'} href={ref.href}
 										data-sveltekit-reload={!!context.task_id && ref.href.includes('/backtest/item?')}>
-										{#if approval}<Icon name="clipboard-check" class="size-4" />{/if}{ref.label}</a>
+										{#if approval}<Icon name="clipboard-check" class="size-4" />{m.agent_approve_go()}{:else}{ref.label}{/if}</a>
 								{/each}
 							</div>
 						{/if}
-					{:else}
-						<div class="flex min-h-8 items-center gap-2 px-2.5 py-1">
-							<span class="loading loading-spinner loading-xs shrink-0" aria-hidden="true"></span>
-							<code class="min-w-0 flex-1 wrap-anywhere text-xs font-medium">{tool.name}</code>
-							<span class="shrink-0 text-xs bb-subtle">{m.agent_tool_running()}</span>
-						</div>
+						<details class="agent-tool border-t border-base-300">
+							<summary class="flex min-h-7 cursor-pointer items-center gap-1.5 px-2.5 py-1 text-xs bb-subtle">
+								<Icon name="chevron-right" class="agent-tool-caret size-3 shrink-0" lineWidth="2.5" />{m.agent_tool_details()}
+							</summary>
+							<code class="block px-2.5 pb-1 text-xs wrap-anywhere">{tool.name}</code>
+							<pre class="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere border-t border-base-300 bg-base-200 px-2.5 py-2 text-xs leading-relaxed">{JSON.stringify(tool.result, null, 2)}</pre>
+						</details>
 					{/if}
 				</div>
 			{/if}
@@ -338,6 +480,9 @@
 <style>
 	/* 用户消息靠右；助手回复与工具结果占满宽度 */
 	.agent-user { margin-left: auto; }
+	.agent-suggest { transition: background-color 150ms var(--bb-ease); }
+	.agent-suggest:hover { background: var(--bb-hover); }
+	.agent-suggest:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 	.agent-tool > summary { list-style: none; }
 	.agent-tool > summary::-webkit-details-marker { display: none; }
 	.agent-tool[open] :global(.agent-tool-caret) { transform: rotate(90deg); }

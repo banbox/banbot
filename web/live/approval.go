@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -33,6 +34,10 @@ type approvalDispatchLimits struct {
 	Window                time.Duration
 	MaxCalls, MaxInFlight int
 	MaxCumulative         map[string]float64
+	// DailyCalls/DailyNotional cap the UTC day. Dispatches that provably did not execute (failed, stale, expired)
+	// are released from the quota; unresolved ones (dispatching, unknown) stay charged until reconciled.
+	DailyCalls    int
+	DailyNotional map[string]float64
 }
 
 type approvalCommand struct {
@@ -104,12 +109,24 @@ type liveApprovals struct {
 	dispatchSlots chan struct{}
 	passwordSlots chan struct{}
 	workers       sync.WaitGroup
+	// real marks a real (non dry_run) account that passed every prerequisite; realAccount is its only tradable account.
+	real        bool
+	realAccount string
+	failStreak  atomic.Int32
 }
 
 func (h *apiHandlers) initApprovals(cfg config.LiveMCPConfig) {
+	h.initKillSwitch()
 	policy := cfg.Approvals
-	if !cfg.Enable || !policy.Enable || !validApprovalNode(policy.Node) || !h.approvalDryRun() || h.deps.Config == nil {
+	if !cfg.Enable || !policy.Enable || !validApprovalNode(policy.Node) || !h.runtime() || h.deps.Core == nil || h.deps.Config == nil {
 		return
+	}
+	real := !h.approvalDryRun()
+	realAccount := ""
+	if real {
+		if policy.Rules, realAccount = h.realApprovalPolicy(cfg); realAccount == "" {
+			return
+		}
 	}
 	view := h.configView()
 	if view == nil || view.APIServer == nil || !view.APIServer.EnforceLegacyWriteRoles {
@@ -124,11 +141,92 @@ func (h *apiHandlers) initApprovals(cfg config.LiveMCPConfig) {
 	h.approvals = &liveApprovals{policy: policy, level: liveMCPLevel(cfg.Level), store: store,
 		blockFile:     filepath.Join(h.deps.Config.DataDir, "mcp-approvals.block"),
 		dispatchDir:   filepath.Join(h.deps.Config.DataDir, ".live-approval-dispatch"),
-		dispatchSlots: make(chan struct{}, 8), passwordSlots: make(chan struct{}, 2)}
+		dispatchSlots: make(chan struct{}, 8), passwordSlots: make(chan struct{}, 2),
+		real: real, realAccount: realAccount}
+	if real {
+		h.remote.SetRealAccountApprovals(true)
+		h.syncBlockMarker()
+		log.Warn("agent approvals are ENABLED on a real account", zap.String("account", realAccount), zap.Int("rules", len(policy.Rules)))
+	}
 }
 
+// tradableAccounts lists the accounts that can trade in this runtime.
+func (h *apiHandlers) tradableAccounts() []string {
+	var names []string
+	for name, acc := range h.deps.AccountConfigs() {
+		if acc != nil && !acc.NoTrade {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// realApprovalPolicy applies the real-account switch: every prerequisite must hold and every rule must carry the
+// hard limits, otherwise approvals stay off (prerequisites) or the rule is not loaded (limits). It returns the
+// accepted rules and the single account, or "" when approvals must stay closed.
+func (h *apiHandlers) realApprovalPolicy(cfg config.LiveMCPConfig) ([]config.LiveMCPApprovalRule, string) {
+	view := h.configView()
+	if !cfg.AllowRealAccount {
+		log.Warn("agent approvals stay off on this real account: set api_server.mcp.allow_real_account to opt in")
+		return nil, ""
+	}
+	accounts := h.tradableAccounts()
+	api := &config.APIServerConfig{}
+	if view != nil && view.APIServer != nil {
+		copied := *view.APIServer
+		api = &copied
+	}
+	api.MCP = cfg
+	if problems := api.RealAccountProblems(len(accounts)); len(problems) > 0 {
+		for _, problem := range problems {
+			log.Warn("agent approvals stay off on this real account", zap.String("reason", problem))
+		}
+		return nil, ""
+	}
+	now := time.Now()
+	var rules []config.LiveMCPApprovalRule
+	for i, rule := range cfg.Approvals.Rules {
+		err := rule.ValidateReal(now)
+		if err == nil && rule.Account != accounts[0] {
+			err = fmt.Errorf("account must be the only tradable account %q", accounts[0])
+		}
+		if err != nil {
+			log.Warn("real-account approval rule rejected", zap.Int("rule", i), zap.String("principal", rule.Principal), zap.Error(err))
+			continue
+		}
+		rules = append(rules, rule)
+	}
+	if len(rules) == 0 {
+		log.Warn("agent approvals stay off on this real account: no rule satisfies the real-account requirements")
+		return nil, ""
+	}
+	return rules, accounts[0]
+}
+
+// approvalDryRun reports a paper (dry_run) runtime. Scripts and other callers rely on this exact meaning.
+// approvalDryRun reports a paper (dry_run) runtime. Scripts and other callers rely on this exact meaning.
 func (h *apiHandlers) approvalDryRun() bool {
 	return h.runtime() && h.deps.Core != nil && h.deps.Core.RunEnv == core.RunEnvDryRun && !h.deps.Core.EnvReal
+}
+
+// approvalEnvOK is the gate for the approval service: dry_run always, a real account only once initApprovals
+// accepted it (allow_real_account and every prerequisite).
+func (h *apiHandlers) approvalEnvOK() bool {
+	if h.approvalDryRun() {
+		return true
+	}
+	a := h.approvals
+	return a != nil && a.real && h.runtime() && h.deps.Core != nil
+}
+
+// approvalSlippage is the buffer added to estimated notionals.
+func (h *apiHandlers) approvalSlippage() float64 {
+	a := h.approvals
+	if a == nil {
+		return 0
+	}
+	return a.policy.Slippage(a.real)
 }
 
 func validApprovalNode(node string) bool {
@@ -137,7 +235,16 @@ func validApprovalNode(node string) bool {
 	}) < 0
 }
 
+// blocked is true while the kill switch is tripped, the config sets blocked, or the marker file exists.
 func (a *liveApprovals) blocked() bool {
+	if a == nil || core.KillSwitchTripped() {
+		return true
+	}
+	return a.markerBlocked()
+}
+
+// markerBlocked covers the blocked config key and the mcp-approvals.block marker file.
+func (a *liveApprovals) markerBlocked() bool {
 	if a == nil || a.policy.Blocked {
 		return true
 	}
@@ -159,6 +266,9 @@ func (h *apiHandlers) approvalRule(r approvalRecord) *config.LiveMCPApprovalRule
 	a := h.approvals
 	if a == nil || r.Node != a.policy.Node || r.Account == "" || r.Applicant == "" ||
 		h.deps.DefaultAccount != "" && h.deps.DefaultAccount != r.Account {
+		return nil
+	}
+	if a.real && r.Account != a.realAccount {
 		return nil
 	}
 	level := approvalActionLevel(r.Action)
@@ -205,23 +315,61 @@ func approvalActionLevel(action string) mcp.Level {
 }
 
 func approvalAllowed(rule *config.LiveMCPApprovalRule, p approvalPreview) bool {
+	return approvalViolation(rule, "", p, time.Now()) == ""
+}
+
+// approvalViolation returns "" when the preview fits the rule, otherwise a short code naming the first broken
+// limit. Quotas that depend on past dispatches (daily calls/notional, rolling window) live in the store
+// transaction, not here.
+func approvalViolation(rule *config.LiveMCPApprovalRule, action string, p approvalPreview, now time.Time) string {
+	if rule == nil {
+		return "no_rule"
+	}
+	if !rule.ActiveAt(now) {
+		return "rule_not_active"
+	}
+	if rule.ReduceOnly && action != "" && !slices.Contains(config.ApprovalReducingActions, action) {
+		return "reduce_only"
+	}
 	for _, t := range p.Targets {
-		if t.Pair != "" && !slices.Contains(rule.Pairs, t.Pair) || t.Strategy != "" && !slices.Contains(rule.Strategies, t.Strategy) {
-			return false
+		if t.Pair != "" {
+			if !slices.Contains(rule.Pairs, t.Pair) {
+				return "pair_not_allowed"
+			}
+			if len(rule.AllowSymbols) > 0 && !slices.Contains(rule.AllowSymbols, t.Pair) {
+				return "symbol_not_allowed"
+			}
+		}
+		if t.Strategy != "" && !slices.Contains(rule.Strategies, t.Strategy) {
+			return "strategy_not_allowed"
 		}
 		if t.Currency != "" {
 			limit, cumulative := rule.MaxOrder[t.Currency], rule.MaxCumulative[t.Currency]
 			if !positiveFinite(limit) || !positiveFinite(cumulative) || t.Notional > limit {
-				return false
+				return "order_limit"
 			}
 		}
 	}
 	for currency, value := range p.Notional {
 		if math.IsNaN(value) || math.IsInf(value, 0) || value > rule.MaxCumulative[currency] {
-			return false
+			return "cumulative_limit"
+		}
+		if len(rule.DailyMaxNotional) > 0 && value > rule.DailyMaxNotional[currency] {
+			return "daily_limit"
 		}
 	}
-	return true
+	if len(rule.AllowParams) > 0 {
+		for name, value := range p.Parameters.Params {
+			allowed, ok := rule.AllowParams[name]
+			if !ok {
+				return "param_not_allowed"
+			}
+			if value < allowed.Min || value > allowed.Max {
+				return "param_range"
+			}
+		}
+	}
+	return ""
 }
 
 func positiveFinite(value float64) bool { return value > 0 && !math.IsInf(value, 0) }
@@ -282,6 +430,7 @@ func (a *liveApprovals) view(r approvalRecord) map[string]any {
 	}
 	if reason != "" {
 		view["reason"] = reason
+		view["reason_code"] = approvalReasonCode(reason)
 	}
 	if r.ApprovedAtMS > 0 {
 		view["approved_at_ms"] = r.ApprovedAtMS
@@ -308,7 +457,7 @@ func (a *liveApprovals) view(r approvalRecord) map[string]any {
 }
 
 func (h *apiHandlers) approvalDetail(r approvalRecord) map[string]any {
-	view := h.approvals.view(r)
+	view := h.approvalView(r)
 	hasOrderConclusion := r.Reconciliation != nil && r.Reconciliation.Source == "order_manager"
 	if r.DispatchedAtMS == 0 || (!hasOrderConclusion && view["status"] != "unknown" && view["status"] != "partial") {
 		return view

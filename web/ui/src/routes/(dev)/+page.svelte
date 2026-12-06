@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import Icon from '$lib/Icon.svelte';
+  import ConnectHint from '$lib/ai/ConnectHint.svelte';
   import {
     browserTaskStorage, checkNames, continuationTask, onboardingTaskHref, readOnboardingStatus,
     type CheckState
@@ -109,6 +110,7 @@
       </button>
     {/snippet}
   </PageHeader>
+  <ConnectHint live={false} />
 
   {#if status?.setupOnly}
     <p class="alert alert-info alert-soft text-sm" role="status">

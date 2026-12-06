@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from '$lib/Icon.svelte';
   import * as m from '../paraglide/messages';
-  import { localItems, remoteItems, type DashboardCapabilities } from './catalog';
+  import { askItem, localItems, remoteItems, type DashboardCapabilities } from './catalog';
+  import { askAssistant } from '$lib/agent/ask';
   import { isPaletteShortcut, matchesPaletteItem, type PaletteHit } from './results';
 
   let { live = false, host, ready = true, account, hasFactor = false, openLogs, buildProject }: {
@@ -32,7 +33,8 @@
   const entries = $derived([
     ...(result?.query === term ? remoteItems(result.hits, live) : []),
     ...(showLocal ? localItems(live, capabilities ?? {}, hasFactor, openLogs, buildProject)
-      .filter(item => matchesPaletteItem(item, term)) : [])
+      .filter(item => matchesPaletteItem(item, term)) : []),
+    ...[askItem(term, askAssistant)].flatMap(item => item ? [item] : [])
   ]);
 
   $effect(() => {

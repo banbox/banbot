@@ -111,3 +111,60 @@ for the node's read time and `updated_at` for the gateway's fetch time. Cached
 results retain both timestamps. Older nodes return fresh responses with
 `data_at: null`. Gateway tool errors include the
 standard MCP error code and retry fields.
+
+## Robots that dial out (reverse registration)
+
+A robot behind NAT cannot be reached by the gateway. Let it connect out instead:
+the gateway then needs no `nodes` entry (the example keeps one pull node; remove
+it if you only use registered robots, but keep `node_token_file`).
+
+Issue one node token per robot on the host (the container mounts the directory
+read-only). The command prints the secret once and stores only its digest.
+
+```sh
+banbot mcp gateway node-token issue --file "$BANBOT_GATEWAY_DIR/node-tokens.json" \
+  --node-id paper-eu --account paper --label "Paper EU" \
+  --dashboard-url https://paper-eu.example.net --days 90
+```
+
+On the robot (it must run bound to exactly one account; run one process per
+account for multi-account setups), store the token in a secret file and add:
+
+```yaml
+api_server:
+  enable: true
+  mcp:
+    gateway_link:
+      enable: true
+      url: wss://gateway.example.net
+      node_id: paper-eu
+      label: Paper EU
+      token_file: /run/secrets/paper-eu.nodetoken
+      dashboard_url: https://paper-eu.example.net
+      # write_actions: [set_trading_switch, close_order]   # optional, see below
+```
+
+Revoke with `banbot mcp gateway node-token revoke --file ... --node-id paper-eu`;
+a connected robot is disconnected within about five seconds. The reverse proxy
+must pass WebSocket upgrades on `/api/node/ws`, keep idle connections open for
+at least 60 seconds and not buffer them.
+
+Client tokens may live up to `max_token_hours` (default 24, at most 720). Add
+`pairing_file`, `public_url` and `admin_token_file` to let people connect an Agent
+with a one-time code instead of copying tokens:
+
+```sh
+banbot mcp gateway pair --config "$BANBOT_GATEWAY_DIR/gateway.json" --level read --client claude-code
+```
+
+Restrict `POST /api/connect/code` (admin token) to the operator network at your proxy.
+
+### Approval requests through the gateway
+
+A client token record may add `"write_actions": {"paper-eu": ["set_trading_switch"]}`.
+The robot must also list the action in `gateway_link.write_actions`. The gateway
+only files an approval request as the local principal `gateway:<subject>`; create
+a matching `api_server.users` entry named `gateway:<subject>` (no password, role
+without admin) and an `approvals.rules` rule with that `principal`. A local
+administrator still approves in the robot dashboard.
+

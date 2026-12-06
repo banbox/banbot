@@ -1,6 +1,8 @@
 <script lang="ts">
   import { displayTimezone } from '$lib/stores/timezone';
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  import { agentContext, type SetAgentContext } from '$lib/agent/api';
+  import { pageSelection } from '$lib/agent/context';
   import { browser } from '$app/env';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -217,6 +219,13 @@
         fetchSymbols();
       }, 10);
     }
+  });
+
+  // The assistant sees the data source (or symbol) the person is filtering by.
+  const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
+  $effect(() => {
+    setAgentContext?.({ selection: pageSelection('data_source', seriesSource.trim()) ?? pageSelection('symbol', symbolFilter.trim()) });
+    return () => setAgentContext?.({});
   });
 
   function toggleDrawer() {

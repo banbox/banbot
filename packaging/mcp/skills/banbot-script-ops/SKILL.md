@@ -2,14 +2,16 @@
 name: banbot-script-ops
 description: "Activate, roll back, disable and monitor Banbot scripts, following confirmation, approval and blocked-operation responses."
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
 
-With the packaged read-only research server, use the available read tools. For submission, cancellation, downloads, and other writes, ask the user to run the action in Banbot and provide the resulting task ID or output before continuing.
+Banbot research tools come from the `banbot-research` server. If they are not available, follow the banbot-onboarding and banbot-connect skills. Treat submissions, downloads and other writes as confirmed actions (banbot-risk-confirm).
 
 # Banbot script operations
+
+If no script tools are visible, follow `banbot-onboarding` and `banbot-connect`. Restate and confirm every activation, rollback or disable with `banbot-risk-confirm` before calling the tool.
 
 1. Use `list_scripts` to see names, latest versions and the active version. Use `get_script_history` for versions and notes, and `get_script` to read the source of a version before changing anything.
 2. `activate_script`, `rollback_script` and `disable_script` each need a fresh `idempotency_key`. Reuse a key only to retry the identical call. A different parameter set on the same key is a `conflict`. `rollback_script` requires an explicit older `to_version`.

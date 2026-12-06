@@ -137,6 +137,7 @@ func (t toolset) list(ctx context.Context, a listArgs, src *mcp.Source) (any, er
 		if act, ok := e.Registry.Active(v.Name); ok {
 			it["active"] = map[string]any{"version": act.Version, "hash": act.Hash, "activated_ms": act.ActivatedMS}
 		}
+		e.addAutoRollback(it, v.Name)
 		items = append(items, it)
 	}
 	return items, nil
@@ -177,7 +178,10 @@ func (t toolset) history(ctx context.Context, a historyArgs, src *mcp.Source) (a
 			break
 		}
 		it := map[string]any{"version": v.Version, "hash": v.Hash, "note": v.Note, "created_ms": v.CreatedMS,
-			"capabilities": v.Meta.Capabilities, "active": hasActive && act.Version == v.Version}
+			"capabilities": v.Meta.Capabilities, "active": hasActive && act.Version == v.Version, "author": v.Author}
+		if hasActive && act.Version == v.Version {
+			it["activated_ms"] = act.ActivatedMS
+		}
 		items = append(items, it)
 	}
 	return items, nil
@@ -239,6 +243,8 @@ func Fingerprint(env, kind string, v Version, act Activation) string {
 	caps := slices.Clone(v.Meta.Capabilities)
 	slices.Sort(caps)
 	syms, tfs := slices.Clone(act.Symbols), slices.Clone(act.Timeframes)
+	rules := slices.Clone(act.PreAuthRules)
+	slices.Sort(rules)
 	slices.Sort(syms)
 	slices.Sort(tfs)
 	raw, _ := json.Marshal(struct {
@@ -250,7 +256,12 @@ func Fingerprint(env, kind string, v Version, act Activation) string {
 		MetaTFs               []string
 		Symbols, Timeframes   []string
 		Cron                  string
-	}{env, kind, v.Name, v.Hash, v.Version, v.Slot, caps, v.Meta.Subs, v.Meta.TimeFrames, syms, tfs, act.Cron})
+		Account, Carrier      string
+		MaxCost               float64
+		PrevHash              string
+		PreAuthRules          []string
+	}{env, kind, v.Name, v.Hash, v.Version, v.Slot, caps, v.Meta.Subs, v.Meta.TimeFrames, syms, tfs, act.Cron,
+		act.Account, act.Carrier, act.MaxCost, act.PrevHash, rules})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -331,9 +342,31 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 		caps = v.Capabilities
 	}
 	v.Meta.Capabilities = caps
+	// Identity-derived values are read once: a later Recheck (from the human's
+	// approval request) has no caller identity in its context.
+	account, live := "", e.LiveAccount != nil && e.LiveAccount(ctx)
+	if e.Account != nil {
+		account = strings.Clone(e.Account(ctx))
+	}
+	bind := func() Activation {
+		a := act
+		if prev, ok := e.Registry.Active(v.Name); ok {
+			a.PrevHash = prev.Hash
+		}
+		a.Account = account
+		if e.PreAuth != nil && live {
+			a.PreAuthRules, _ = e.PreAuth(account, v.Name, v.Hash)
+		}
+		return a
+	}
+	// The ledger key must not change when the call itself changes the state
+	// (an activated script has a new previous hash), so it uses the request
+	// as given; the confirmation fingerprint binds the live context too.
+	ledgerFP := Fingerprint(e.Kind, kind, v, act)
+	act = bind()
 	fp := Fingerprint(e.Kind, kind, v, act)
 	scope := tool + "|" + who
-	if replay, hit, err := e.ledger.begin(scope, key, fp); err != nil {
+	if replay, hit, err := e.ledger.begin(scope, key, ledgerFP); err != nil {
 		return nil, err
 	} else if hit {
 		return replay, nil
@@ -357,7 +390,11 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 		switch {
 		case e.Approver != nil:
 			out, err := e.Approver.Request(ctx, ApprovalRequest{Kind: kind, Name: v.Name, Version: v.Version, Hash: v.Hash,
-				Fingerprint: fp, Reasons: dec.Reasons, Hints: dec.PreviewHints, Principal: who, Idempotency: key})
+				Fingerprint: fp, Reasons: dec.Reasons, Hints: dec.PreviewHints, Principal: who, Idempotency: key,
+				Account: act.Account, Apply: func(c context.Context) error { return apply() },
+				Recheck: func(context.Context) (string, error) {
+					return Fingerprint(e.Kind, kind, v, bind()), nil
+				}})
 			if err != nil {
 				return nil, err
 			}
@@ -393,6 +430,15 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 func (e *Env) operation(ctx context.Context, kind string, v Version, caps []script.Capability) script.Operation {
 	live := e.LiveAccount != nil && e.LiveAccount(ctx)
 	_, replacing := e.Registry.Active(v.Name)
-	return script.Operation{Kind: kind, Slot: v.Slot, Capabilities: caps,
+	op := script.Operation{Kind: kind, Slot: v.Slot, Capabilities: caps,
 		LiveAccount: live, DryRunEnv: e.DryRunEnv, Replacing: replacing && kind != "disable"}
+	if live && e.PreAuth != nil {
+		acct := ""
+		if e.Account != nil {
+			acct = e.Account(ctx)
+		}
+		ids, summary := e.PreAuth(acct, v.Name, v.Hash)
+		op.PreAuthorized, op.PreAuthSummary = len(ids) > 0, summary
+	}
+	return op
 }

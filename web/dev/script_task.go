@@ -279,7 +279,7 @@ func (s *DevServer) executeScriptRun(ctx context.Context, task *ormu.Task, info 
 	raw, _ := json.Marshal(info)
 	var saveErr error
 	if _, conn, openErr := s.Conn(); openErr != nil {
-		saveErr = openErr
+		saveErr = errors.New(openErr.Error())
 	} else {
 		defer conn.Close()
 		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

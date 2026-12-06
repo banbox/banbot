@@ -97,6 +97,12 @@ func cloneSnapshotConfig(c *Config) *Config {
 			gateway.Grants = cloneWatchJobs(gateway.Grants)
 			item.MCP.GatewayRead = &gateway
 		}
+		if c.APIServer.MCP.GatewayLink != nil {
+			link := *c.APIServer.MCP.GatewayLink
+			link.Grants = cloneWatchJobs(link.Grants)
+			link.WriteActions = slices.Clone(link.WriteActions)
+			item.MCP.GatewayLink = &link
+		}
 		item.MCP.Approvals.Rules = slices.Clone(c.APIServer.MCP.Approvals.Rules)
 		for i := range item.MCP.Approvals.Rules {
 			rule := &item.MCP.Approvals.Rules[i]
