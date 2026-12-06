@@ -75,10 +75,12 @@ func newCommand(factory ServerFactory) *cobra.Command {
 		Use:   "web",
 		Short: "run the Web UI",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if factory == nil {
 				return fmt.Errorf("typed dev server factory is required")
 			}
+			// MCP is on by default; a busy default port only warns, an explicit choice still fails.
+			ag.MCPOptional = ag.MCP && !cmd.Flags().Changed("mcp") && !cmd.Flags().Changed("mcp-port")
 			return runWebWithFactory(ag, factory)
 		},
 	}
@@ -91,7 +93,7 @@ func newCommand(factory ServerFactory) *cobra.Command {
 	command.Flags().StringVar(&ag.ConfigData, "config-data", "", "inline YAML config")
 	command.Flags().StringArrayVar((*[]string)(&ag.Configs), "config", nil, "config path; may be repeated")
 	command.Flags().StringVar(&ag.LogFile, "logfile", "", "log file path; defaults to the system temp directory")
-	command.Flags().BoolVar(&ag.MCP, "mcp", false, "enable the developer MCP HTTP endpoint")
+	command.Flags().BoolVar(&ag.MCP, "mcp", true, "serve the developer MCP HTTP endpoint (use --mcp=false to disable)")
 	command.Flags().BoolVar(&ag.MCPWrite, "mcp-write", false, "enable MCP source editing and builds")
 	command.Flags().BoolVar(&ag.FactorResearch, "factor-research", false, "enable archive research jobs in the developer Web UI (requires --password)")
 	command.Flags().IntVar(&ag.MCPPort, "mcp-port", 8001, "MCP HTTP port on 127.0.0.1")
@@ -163,10 +165,13 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	}
 	if ag.MCP && !server.setupOnly {
 		stopMCP, err := server.listenMCP(ag)
-		if err != nil {
+		if err != nil && ag.MCPOptional {
+			server.logger().Warn("default MCP HTTP endpoint unavailable; continuing without it", zap.Error(err))
+		} else if err != nil {
 			return err
+		} else {
+			defer stopMCP()
 		}
-		defer stopMCP()
 	}
 	return listenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
 }

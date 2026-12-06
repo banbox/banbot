@@ -39,7 +39,7 @@ For optional project guidance and a read-only example, run the scaffold command 
 ## Streamable HTTP
 
 ```sh
-banbot web --mcp --mcp-port 8001 --datadir /path/to/data
+banbot web --mcp-port 8001 --datadir /path/to/data
 ```
 
 Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.1:8001/api/mcp`. When Web starts with `--password`, configure HTTP Basic Auth on every request using the username `banbot` and the same password.
@@ -196,7 +196,7 @@ To stop new requests and approvals, set `api_server.mcp.approvals.blocked: true`
 
 Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, model configuration and trading data sharing status. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.
 
-Select Claude Code, Codex or Cursor and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and, when started with `--mcp`, Streamable HTTP. For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
+Select Claude Code, Codex or Cursor and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and, Streamable HTTP (on by default; disable with `--mcp=false`). For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
 
 ## Strategy project AGENTS.md
 

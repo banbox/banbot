@@ -84,7 +84,7 @@ func researchCreator() pairing.Creator {
 
 func (s *DevServer) postConnectCode(c *fiber.Ctx) error {
 	if s.mcpURL == "" {
-		return fiber.NewError(fiber.StatusConflict, "MCP HTTP is not enabled; start the web server with --mcp")
+		return fiber.NewError(fiber.StatusConflict, "MCP HTTP is not enabled; start the web server without --mcp=false")
 	}
 	var req pairing.CodeRequest
 	if json.Unmarshal(c.Body(), &req) != nil {

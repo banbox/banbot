@@ -456,7 +456,7 @@ K 线图在重新加载区间时关闭上一次实时订阅。加载数据达到
 
 ### 开发端 MCP
 
-`banbot mcp` 通过 stdio 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。`banbot web --mcp` 在独立的 `net/http` 监听器提供 Streamable HTTP `/api/mcp`，默认地址为 `127.0.0.1:8001`。使用 `--mcp-port` 可改端口。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。
+`banbot mcp` 通过 stdio 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。`banbot web` 默认在独立的 `net/http` 监听器提供 Streamable HTTP `/api/mcp`，默认地址为 `127.0.0.1:8001`。使用 `--mcp-port` 可改端口，`--mcp=false` 关闭。默认端口被占用时仅告警并继续启动 Web，显式指定 `--mcp` 或 `--mcp-port` 时占用则启动失败。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。
 
 stdio 初始化需要可用的研究配置和运行时。无效配置或无法装配运行时会终止启动并返回脱敏错误。仅开发 Web 提供配置恢复模式。
 

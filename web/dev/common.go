@@ -38,6 +38,7 @@ type CmdArgs struct {
 	TimeZone       string
 	Password       string
 	MCP            bool
+	MCPOptional    bool // MCP enabled only by default: a listen failure is not fatal
 	MCPWrite       bool
 	MCPPort        int
 	FactorResearch bool

@@ -39,7 +39,7 @@ go build -o bot .
 ## Streamable HTTP
 
 ```sh
-banbot web --mcp --mcp-port 8001 --datadir /path/to/data
+banbot web --mcp-port 8001 --datadir /path/to/data
 ```
 
 客户端类型选 Streamable HTTP，地址填 `http://127.0.0.1:8001/api/mcp`。如果 Web 启动参数带有 `--password`，客户端需为每个请求配置 HTTP Basic Auth，用户名为 `banbot`，密码与开发 Web 相同。
@@ -196,7 +196,7 @@ llm_models:
 
 从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、模型配置与交易数据外发状态。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。外部 MCP 客户端自行决定如何使用工具结果。
 
-选择 Claude Code、Codex 或 Cursor，将复制的条目合并到对应配置文件。开发端支持本机 stdio，使用 `--mcp` 启动后也可生成 Streamable HTTP 片段。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
+选择 Claude Code、Codex 或 Cursor，将复制的条目合并到对应配置文件。开发端支持本机 stdio，默认启动的 Streamable HTTP 也可生成片段（`--mcp=false` 关闭）。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
 
 ## 策略项目 AGENTS.md
 
