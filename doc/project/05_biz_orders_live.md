@@ -26,7 +26,7 @@
 | `biz/bt_baseline_test.go` | 回测引擎基准：合成行情下走完整 Trader→策略→订单管理→钱包路径；`TestBacktestBaselineGolden` 对比 `testdata/bt_baseline` 的订单明细与权益曲线（数值相对容差 1e-7，`BANBOT_UPDATE_BASELINE=1` 重建），`BenchmarkBacktestBaseline` 度量同一负载。改动回测撮合或记账必须保持其通过 |
 | `biz/core_signals_exact_test.go` | 单品种均线交叉回测，用固定 SHA-256 校验订单与权益文本的每个字节；设置 `BANBOT_CORE_SIGNALS_EXACT_DIR` 可将原始输出写入已有的临时目录，用于跨版本比较 |
 | `biz/backtest_signals.go` | 普通时序回测的可选信号记录。按批在分派请求前取模拟时钟和策略 bar，随后记录准入结果、拒绝原因与订单 ID。模拟成交来自本地订单事件中的正成交量，取消未成交单不会生成成交标记 |
-| `biz/determinism.go` | 回测确定性：**所有**回测（`config.OrderedBacktest()` / `RuntimeDeps.OrderedBacktest()`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/provider.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`executionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders`、策略 job 同步经 `syncJobOrders` 取序，二者共用订单管理器的 `cachedOpenOrders`：缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用，返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`strictBacktestFor`） |
+| `biz/determinism.go` | 回测确定性：**所有**回测（`config.OrderedBacktest()` / `RuntimeDeps.OrderedBacktest()`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/provider.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`executionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders`、策略 job 同步经 `syncJobOrders` 取序，二者共用订单管理器的 `cachedOpenOrders`：缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用；成员只增删少量（≤8）时由上次结果打补丁（`patchExecutionOrder`），其余回退全量排序，结果恒等于重新排序；返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`strictBacktestFor`） |
 | `biz/data_server.go` | gRPC FeaFeeder 服务（默认 `:6789`，收发上限 100MB 硬编码） |
 | `biz/remote_command.go` | `RemoteCommandService`：校验、幂等、1 秒限频、审计；平仓与交易开关 |
 | `biz/remote_command_script.go` | 脚本动作：`script_activate/disable/rollback`（控制信号运行器）与 `script_enter/exit`（脚本交易意图）；`RemoteScriptController` 接口、`BindScriptController`、账户模式与交易闸门 |
@@ -57,7 +57,7 @@
 | `biz/time_series_projection.go` | 时序“已提交事件”投影消费者 `TimeSeriesProjectionConsumer`（非测试代码无调用） |
 | `biz/telegram_order_manager.go` | 实现 `rpc.OrderManagerInterface`，Telegram 命令转 `RemoteCommandService`；经 `NewRuntimeNotifications` 装入 `rpc.Session`（包级 `InitTelegramOrderManager` 随旧栈删除） |
 | `biz/tools.go` | 离线工具：zip K 线导入、日历导入、K 线导出/清理/聚合、相关性、历史回放、交易所订单缓存（gob；条件单历史查询返回 `CodeNotSupport` 的市场视为没有条件单，普通订单照常下载） |
-| `biz/wallet.go` | `BanWallets`/`ItemWallet`：余额、pending/frozen 占用、成交结算、保证金、爆仓、同步（回测/模拟记账；实盘余额快照写入已随旧栈删除，`orm/ormo/wallet_snapshot.go` 仅保留存储层）。`ItemWallet.Used` 按 key 升序累加 Pendings/Frozens（固定浮点求和顺序），升序 key 缓存在 `ItemWallet` 中并在每次使用时对照当前 map（长度相同且全部命中）校验；`UpdateOds`、`EquityWithOrders`、`AccountMetrics` 按订单 ID 升序累加，经 `idOrderCache` 复用上次的 ID 序（成员相同且 ID 互不重复才复用，等价于重新排序） |
+| `biz/wallet.go` | `BanWallets`/`ItemWallet`：余额、pending/frozen 占用、成交结算、保证金、爆仓、同步（回测/模拟记账；实盘余额快照写入已随旧栈删除，`orm/ormo/wallet_snapshot.go` 仅保留存储层）。`ItemWallet.Used` 按 key 升序累加 Pendings/Frozens（固定浮点求和顺序），升序 key 缓存在 `ItemWallet` 中并在每次使用时对照当前 map（长度相同且全部命中）校验；`UpdateOds`、`EquityWithOrders`、`AccountMetrics` 按订单 ID 升序累加，经 `idOrderCache` 复用上次的 ID 序（输入相同直接复用；仅增删少量订单时打补丁；其余回退排序；仅当 ID 互不重复才缓存，结果恒等于重新排序）；`UpdateOds` 的保证金补足失败只记缺资事件，走不生成错误栈的 `ItemWallet.setMargin`（公开的 `SetMargin` 仍返回 `ErrLowFunds`） |
 | `biz/equity_curve.go` | 实盘权益曲线：`CollectEquityInputs`（本 bot 订单净盈亏 + 账户权益读数）与 `EquityRecorder`（逐账户定时写 `equity_snapshot`），见「实盘权益曲线」 |
 | `biz/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（不纳入人工维护） |
 | `biz/config.yml`、`biz/config.local.yml` | 嵌入二进制的默认配置（首次写入数据目录） |

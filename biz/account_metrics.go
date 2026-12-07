@@ -96,13 +96,22 @@ func snapshotOpenOrdersSlice(openOds map[int64]*ormo.InOutOrder) []*ormo.InOutOr
 	if len(openOds) == 0 {
 		return nil
 	}
-	res := make([]*ormo.InOutOrder, 0, len(openOds))
+	return appendOpenOrders(make([]*ormo.InOutOrder, 0, len(openOds)), openOds)
+}
+
+// openSnapshotPool recycles the per-bar open-order snapshot buffers of observeAccountsEquity.
+var openSnapshotPool = sync.Pool{New: func() any {
+	buf := make([]*ormo.InOutOrder, 0, 64)
+	return &buf
+}}
+
+func appendOpenOrders(dst []*ormo.InOutOrder, openOds map[int64]*ormo.InOutOrder) []*ormo.InOutOrder {
 	for _, od := range openOds {
 		if od != nil && od.Status < ormo.InOutStatusFullExit {
-			res = append(res, od)
+			dst = append(dst, od)
 		}
 	}
-	return res
+	return dst
 }
 
 func sumOpenContractProfits(orders []*ormo.InOutOrder) float64 {
@@ -155,6 +164,78 @@ type idOrderCache struct {
 	// in/inIDs are the last input (pointer and ID per position) that produced ods; an identical input needs no search.
 	in    []*ormo.InOutOrder
 	inIDs []int64
+	// scratch for patch
+	addBuf []*ormo.InOutOrder
+	rmIDs  []int64
+	rmBuf  []*ormo.InOutOrder
+}
+
+func (c *idOrderCache) invalidate() {
+	c.ods, c.ids, c.in, c.inIDs = c.ods[:0], c.ids[:0], c.in[:0], c.inIDs[:0]
+}
+
+// idOrderPatchMax bounds how many inserted plus removed orders patch applies before falling back to a sort.
+const idOrderPatchMax = 8
+
+// patch turns the cached ID order into the order of orders when the input differs from the previous input only by
+// a few inserted or removed orders (the common case bar over bar). It returns false, leaving the cache to be
+// rebuilt, when the difference is larger, an ID changed, or an inserted ID is already present.
+func (c *idOrderCache) patch(orders []*ormo.InOutOrder) bool {
+	old := c.in
+	if len(old) == 0 {
+		return false
+	}
+	added, rmIDs, rmBuf := c.addBuf[:0], c.rmIDs[:0], c.rmBuf[:0]
+	i, j := 0, 0
+	for i < len(old) && j < len(orders) {
+		if old[i] == orders[j] && c.inIDs[i] == orders[j].ID {
+			i++
+			j++
+			continue
+		}
+		if len(added)+len(rmBuf) >= idOrderPatchMax {
+			return false
+		}
+		if j+1 < len(orders) && old[i] == orders[j+1] && c.inIDs[i] == orders[j+1].ID {
+			added = append(added, orders[j]) // orders[j] was inserted
+			j++
+		} else if i+1 < len(old) && old[i+1] == orders[j] && c.inIDs[i+1] == orders[j].ID {
+			rmBuf = append(rmBuf, old[i]) // old[i] was removed
+			rmIDs = append(rmIDs, c.inIDs[i])
+			i++
+		} else {
+			return false
+		}
+	}
+	for ; i < len(old); i++ {
+		rmBuf = append(rmBuf, old[i])
+		rmIDs = append(rmIDs, c.inIDs[i])
+	}
+	added = append(added, orders[j:]...)
+	c.addBuf, c.rmIDs, c.rmBuf = added, rmIDs, rmBuf
+	if len(added)+len(rmBuf) > idOrderPatchMax {
+		return false
+	}
+	for k, id := range rmIDs {
+		idx, found := slices.BinarySearch(c.ids, id)
+		if !found || c.ods[idx] != rmBuf[k] {
+			c.invalidate()
+			return false
+		}
+		c.ods = slices.Delete(c.ods, idx, idx+1)
+		c.ids = slices.Delete(c.ids, idx, idx+1)
+	}
+	for _, od := range added {
+		idx, found := slices.BinarySearch(c.ids, od.ID)
+		if found {
+			c.invalidate()
+			return false
+		}
+		c.ods = slices.Insert(c.ods, idx, od)
+		c.ids = slices.Insert(c.ids, idx, od.ID)
+	}
+	c.remember(orders)
+	return true
 }
 
 func (c *idOrderCache) remember(orders []*ormo.InOutOrder) {
@@ -199,6 +280,10 @@ func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InO
 		return
 	}
 	if c.sameInput(orders) {
+		fn(c.ods)
+		return
+	}
+	if c.patch(orders) {
 		fn(c.ods)
 		return
 	}
@@ -610,17 +695,25 @@ func (t *Trader) observeAccountsEquity(odMatch bool, accOrders map[string][]*orm
 				continue
 			}
 			var open []*ormo.InOutOrder
+			var snapBuf *[]*ormo.InOutOrder
 			if odMatch {
 				open = accOrders[account]
 			} else {
 				openOds, lock := t.openOrders(account)
 				lock.Lock()
-				open = snapshotOpenOrdersSlice(openOds)
+				snapBuf = openSnapshotPool.Get().(*[]*ormo.InOutOrder)
+				open = appendOpenOrders((*snapBuf)[:0], openOds)
 				lock.Unlock()
 			}
 			ordersSynced := t.runtime.Core == nil || !t.runtime.Core.EnvReal ||
 				(t.runtime.Orders != nil && t.runtime.Orders.GetSyncStamp(accName) > 0)
 			m := wallet.AccountMetrics(open, ordersSynced)
+			if snapBuf != nil {
+				// AccountMetrics does not retain the slice.
+				clear(open)
+				*snapBuf = open[:0]
+				openSnapshotPool.Put(snapBuf)
+			}
 			if m.Valid && m.Equity > 0 {
 				if state := t.strategyState(); state != nil {
 					state.ObserveAccountEquity(accName, m.Equity)

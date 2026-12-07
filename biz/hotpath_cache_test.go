@@ -38,7 +38,13 @@ func TestSumWalletMapCachedMatchesSorted(t *testing.T) {
 // idOrderCache must hand out the same sequence as sorting the input by ID, whatever the input order, set changes
 // and duplicate IDs, and never modify its input.
 func TestIDOrderCacheMatchesSort(t *testing.T) {
-	rng := rand.New(rand.NewSource(11))
+	for seed := int64(11); seed < 31; seed++ {
+		checkIDOrderCache(t, seed)
+	}
+}
+
+func checkIDOrderCache(t *testing.T, seed int64) {
+	rng := rand.New(rand.NewSource(seed))
 	pool := make([]*ormo.InOutOrder, 60)
 	for i := range pool {
 		pool[i] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: int64(i + 1)}}
@@ -48,7 +54,9 @@ func TestIDOrderCacheMatchesSort(t *testing.T) {
 	for step := 0; step < 3000; step++ {
 		switch rng.Intn(5) {
 		case 0:
-			cur = append(cur, pool[rng.Intn(len(pool))])
+			od := pool[rng.Intn(len(pool))]
+			at := rng.Intn(len(cur) + 1) // keep the input order stable across steps so the patch path is used
+			cur = slices.Insert(cur, at, od)
 		case 1:
 			if len(cur) > 0 {
 				i := rng.Intn(len(cur))
@@ -59,7 +67,7 @@ func TestIDOrderCacheMatchesSort(t *testing.T) {
 				cur[rng.Intn(len(cur))].ID = int64(rng.Intn(70) + 1) // duplicate / changed IDs
 			}
 		}
-		if rng.Intn(2) == 0 {
+		if rng.Intn(8) == 0 {
 			rng.Shuffle(len(cur), func(i, j int) { cur[i], cur[j] = cur[j], cur[i] })
 		}
 		in := slices.Clone(cur)
@@ -67,7 +75,7 @@ func TestIDOrderCacheMatchesSort(t *testing.T) {
 		slices.SortFunc(want, func(a, b *ormo.InOutOrder) int { return int(a.ID - b.ID) })
 		cache.withSorted(in, func(got []*ormo.InOutOrder) {
 			if len(got) != len(want) {
-				t.Fatalf("step %d: len %d != %d", step, len(got), len(want))
+				t.Fatalf("seed %d step %d: len %d != %d", seed, step, len(got), len(want))
 			}
 			dup := false
 			for i := range got {
@@ -83,6 +91,64 @@ func TestIDOrderCacheMatchesSort(t *testing.T) {
 		})
 		if !slices.Equal(in, cur) {
 			t.Fatalf("step %d: input modified", step)
+		}
+	}
+}
+
+// cachedOpenOrders (cache hit, patch and full sort paths) must equal a naive (enter time, id) sort after any
+// mutation of the open-order map.
+func TestCachedOpenOrdersMatchesNaiveSort(t *testing.T) {
+	enableStrictBacktest(t)
+	fresh := func(m map[int64]*ormo.InOutOrder) []*ormo.InOutOrder {
+		list := make([]*ormo.InOutOrder, 0, len(m))
+		for _, od := range m {
+			list = append(list, od)
+		}
+		slices.SortFunc(list, func(a, b *ormo.InOutOrder) int {
+			if a.RealEnterMS() != b.RealEnterMS() {
+				return int(a.RealEnterMS() - b.RealEnterMS())
+			}
+			return int(a.ID - b.ID)
+		})
+		return list
+	}
+	mgr := &OrderMgr{}
+	open := map[int64]*ormo.InOutOrder{}
+	var next int64 = 1
+	rng := rand.New(rand.NewSource(5))
+	for step := 0; step < 6000; step++ {
+		switch rng.Intn(7) {
+		case 0, 1:
+			for n := 1 + rng.Intn(3); n > 0; n-- {
+				open[next] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: next, EnterAt: int64(rng.Intn(40))}}
+				next++
+			}
+		case 2, 3:
+			for id := range open {
+				delete(open, id)
+				break
+			}
+		case 4:
+			for _, od := range open {
+				od.EnterAt = int64(rng.Intn(40))
+				break
+			}
+		case 5:
+			for id, od := range open {
+				open[id] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: od.ID, EnterAt: od.EnterAt}}
+				break
+			}
+		case 6:
+			if rng.Intn(30) == 0 { // large burst: beyond the patch limit
+				for n := 0; n < 20; n++ {
+					open[next] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: next, EnterAt: int64(rng.Intn(40))}}
+					next++
+				}
+			}
+		}
+		got, want := mgr.cachedOpenOrders(open), fresh(open)
+		if len(got) != len(want) || (len(got) > 0 && !slices.Equal(got, want)) {
+			t.Fatalf("step %d: cached %v != fresh %v", step, orderIDs(got), orderIDs(want))
 		}
 	}
 }

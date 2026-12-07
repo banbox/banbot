@@ -160,11 +160,94 @@ func (o *OrderMgr) cachedOpenOrders(orders map[int64]*ormo.InOutOrder) []*ormo.I
 		return executionOpenOrders(orders, deps)
 	}
 	if !isExecutionOrderOf(o.sortedOpens, orders) {
-		sorted := executionOpenOrders(orders, deps)
+		sorted := patchExecutionOrder(o.sortedOpens, orders)
+		if sorted == nil {
+			sorted = executionOpenOrders(orders, deps)
+		}
 		// Appending to a shared snapshot must always reallocate.
 		o.sortedOpens = sorted[:len(sorted):len(sorted)]
 	}
 	return o.sortedOpens
+}
+
+// patchExecutionOrder derives the (real enter time, id) order of orders from the previous sorted result when only
+// a few orders were removed or added since (the usual change from one bar to the next). It returns a new slice
+// equal to what executionOpenOrders returns, or nil when the change is too large or inconsistent.
+func patchExecutionOrder(prev []*ormo.InOutOrder, orders map[int64]*ormo.InOutOrder) []*ormo.InOutOrder {
+	const maxNew = 8
+	if len(prev) == 0 || len(orders) < 2 || len(orders)-len(prev) > maxNew {
+		return nil
+	}
+	kept := make([]*ormo.InOutOrder, 0, len(orders))
+	var scratch [64]int64
+	keptMS := scratch[:0]
+	if len(orders) > len(scratch) {
+		keptMS = make([]int64, 0, len(orders))
+	}
+	var prevMS, prevID int64
+	for _, od := range prev {
+		if orders[od.ID] != od {
+			continue // closed or removed
+		}
+		ms, id := od.RealEnterMS(), od.ID
+		if len(kept) > 0 && (ms < prevMS || ms == prevMS && id <= prevID) {
+			return nil // an enter time changed: let the full sort decide
+		}
+		kept = append(kept, od)
+		keptMS = append(keptMS, ms)
+		prevMS, prevID = ms, id
+	}
+	need := len(orders) - len(kept)
+	if need == 0 {
+		return kept
+	}
+	if need < 0 || need > maxNew {
+		return nil
+	}
+	var news [maxNew]*ormo.InOutOrder
+	found := 0
+	for _, od := range orders {
+		ms, id := od.RealEnterMS(), od.ID
+		// position of the first kept order not before (ms, id)
+		lo, hi := 0, len(kept)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if keptMS[mid] < ms || keptMS[mid] == ms && kept[mid].ID < id {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if lo < len(kept) && kept[lo] == od {
+			continue
+		}
+		if found == maxNew {
+			return nil
+		}
+		news[found] = od
+		found++
+	}
+	if found != need {
+		return nil
+	}
+	for _, od := range news[:found] {
+		ms, id := od.RealEnterMS(), od.ID
+		lo, hi := 0, len(kept)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if keptMS[mid] < ms || keptMS[mid] == ms && kept[mid].ID < id {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if lo < len(kept) && kept[lo].ID == id {
+			return nil
+		}
+		kept = slices.Insert(kept, lo, od)
+		keptMS = slices.Insert(keptMS, lo, ms)
+	}
+	return kept
 }
 
 // isExecutionOrderOf reports whether sorted holds exactly the orders of the map in strictly increasing
