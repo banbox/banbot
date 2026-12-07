@@ -16,6 +16,7 @@ type CmdArgs struct {
 	Configs       ArrString
 	ConfigData    string
 	Logfile       string
+	BufferedLog   bool // Batch log lines into few writes (flushed within 100ms and on close); set by explicit backtests. 日志批量写出
 	DataDir       string
 	NoCompress    bool
 	NoDefault     bool

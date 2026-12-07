@@ -27,7 +27,7 @@
 | | `mcp*.go` | 开发 MCP stdio、客户端配置与安装、诊断、项目脚手架，以及独立只读网关。 |
 | | `common.go` | 命令组注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`，`registerBuiltInCommands` 命令树，全部 `bind*` 参数绑定器。 |
 | | `entry.go` | 薄包装：`RunBackTest`、`RunTrade`、`RunDownData`、kline 维护（correct/adj/export/purge）、`RunSpider`（已不可达）、`runInit`、data export/import。 |
-| | `runtime_logger.go`、`runtime_plan.go`、`runtime_tools.go`、`audit.go` | 日志装配、`internal inspect-data-plan`、data-server/corr/kline-consistency、数据审计。 |
+| | `runtime_logger.go`、`buffered_log.go`、`runtime_plan.go`、`runtime_tools.go`、`audit.go` | 日志装配（显式回测会话置 `CmdArgs.BufferedLog`，经 `bufferedLogSyncer` 把日志行批量成 ≤4 KiB 的写入，行序与内容不变，满块、100 ms 定时、`Sync`（错误级日志、关闭）时落盘）、`internal inspect-data-plan`、data-server/corr/kline-consistency、数据审计。 |
 | 会话与运行时 | `runtime_entry.go` | `explicitEntrySession`；`openExplicitEntrySession*`；`newRuntime`/`newStorageRuntime`；时序回测/实盘/下载/模拟/优化工厂（`runExplicitBackTest*`、`runExplicitTrade*`、`backtestFactory`）。 |
 | | `runtime_maintenance.go`、`runtime_orders.go`、`runtime_web.go` | 日历加载、数据导入导出、订单对账 (`cmp-orders`)、下载交易所订单、`live trade-close`、开发 Web 子 Runtime 工厂。 |
 | 时序路径 | `unified_backtest.go` | 因子回测统一入口（`unifiedFactorBacktestOutputContext`），输出 `config.yml`、`resolved.json`、`events.jsonl`、`run.json`。 |
