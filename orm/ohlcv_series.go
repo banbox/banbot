@@ -163,6 +163,23 @@ func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, pre
 	return result, lastFinished, nil
 }
 
+// OHLCVBucketStep reports where one source bar lands when it is aggregated into
+// toTFMS buckets exactly as resampleOHLCVSeries does: bucketStart is the aligned
+// start of the target bucket and finishes tells whether the bar closes that
+// bucket. ok is false when the bar is not a valid OHLCV row, in which case the
+// caller must take the regular resample path (which reports the error).
+func OHLCVBucketStep(row *DataSeries, toTFMS int64, preFire float64, fromTFMS, offMS int64) (bucketStart int64, finishes, ok bool) {
+	if row == nil || toTFMS <= 0 || fromTFMS <= 0 || validateOHLCVSeries(row) != nil {
+		return 0, false, false
+	}
+	_, offset := utils2.GetTfAlignOrigin(int(toTFMS / 1000))
+	alignOffMS := int64(offset * 1000)
+	offsetMS := int64(float64(toTFMS)*preFire) + offMS
+	bucketStart = utils2.AlignTfMSecsOffset(row.TimeMS+offsetMS, toTFMS, alignOffMS)
+	finishMS := utils2.AlignTfMSecsOffset(row.TimeMS+fromTFMS+offsetMS, toTFMS, alignOffMS)
+	return bucketStart, finishMS > bucketStart, true
+}
+
 func cloneOHLCVSeries(state *SymbolState, row *DataSeries, exs *ExSymbol, tf string, toTFMS int64, isWarmUp bool) (*DataSeries, error) {
 	if row == nil {
 		return nil, fmt.Errorf("series event is nil")
