@@ -141,7 +141,6 @@ func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, pre
 		big.TimeMS = timeAlign
 		big.EndMS = timeAlign + toTFMS
 		bucketRows = []*DataSeries{row}
-		big.aggRows = append([]*DataSeries(nil), bucketRows...)
 		aggCnt = 1
 	}
 	if err := flushExtra(); err != nil {
@@ -184,7 +183,8 @@ func cloneOHLCVSeries(state *SymbolState, row *DataSeries, exs *ExSymbol, tf str
 	for key, val := range row.Values {
 		cp.Values[key] = val
 	}
-	cp.aggRows = aggregationRows(row)
+	// The caller (resampleOHLCVSeries) owns the bucket's source rows and assigns aggRows itself.
+	cp.aggRows = nil
 	return &cp, nil
 }
 
