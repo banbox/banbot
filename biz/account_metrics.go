@@ -217,7 +217,7 @@ func (c *idOrderCache) patch(orders []*ormo.InOutOrder) bool {
 		return false
 	}
 	for k, id := range rmIDs {
-		idx, found := slices.BinarySearch(c.ids, id)
+		idx, found := searchID(c.ids, id)
 		if !found || c.ods[idx] != rmBuf[k] {
 			c.invalidate()
 			return false
@@ -226,7 +226,7 @@ func (c *idOrderCache) patch(orders []*ormo.InOutOrder) bool {
 		c.ids = slices.Delete(c.ids, idx, idx+1)
 	}
 	for _, od := range added {
-		idx, found := slices.BinarySearch(c.ids, od.ID)
+		idx, found := searchID(c.ids, od.ID)
 		if found {
 			c.invalidate()
 			return false
@@ -255,6 +255,92 @@ func (c *idOrderCache) sameInput(orders []*ormo.InOutOrder) bool {
 			return false
 		}
 	}
+	return true
+}
+
+// searchID finds id in the ascending ids. Order IDs of open orders are nearly consecutive, so an interpolated
+// guess usually hits directly; otherwise it falls back to a binary search.
+func searchID(ids []int64, id int64) (int, bool) {
+	if n := len(ids); n > 8 {
+		lo, hi := ids[0], ids[n-1]
+		if id >= lo && id <= hi && hi > lo && uint64(hi-lo) < 1<<40 && n < 1<<20 {
+			g := int((id - lo) * int64(n-1) / (hi - lo))
+			if ids[g] == id {
+				return g, true
+			}
+		}
+	}
+	return slices.BinarySearch(ids, id)
+}
+
+// setDiff handles an input whose order differs arbitrarily from the previous one but whose members differ by at
+// most idOrderPatchMax inserted and idOrderPatchMax removed orders: the cached ID order is updated in place.
+// It returns false when that does not apply (the cache is then rebuilt by the caller).
+func (c *idOrderCache) setDiff(orders []*ormo.InOutOrder) bool {
+	n := len(c.ods)
+	if n == 0 {
+		return false
+	}
+	if cap(c.seen) < n {
+		c.seen = make([]bool, n)
+	}
+	seen := c.seen[:n]
+	clear(seen)
+	added := c.addBuf[:0]
+	next := 0 // inputs are often in nearly ascending ID order: try the following slot first
+	for _, od := range orders {
+		idx := next
+		if idx >= n || c.ods[idx] != od || c.ids[idx] != od.ID {
+			var found bool
+			idx, found = searchID(c.ids, od.ID)
+			if !found {
+				if len(added) >= idOrderPatchMax {
+					return false
+				}
+				added = append(added, od)
+				continue
+			}
+			if c.ods[idx] != od {
+				return false
+			}
+		}
+		if seen[idx] {
+			return false
+		}
+		seen[idx] = true
+		next = idx + 1
+	}
+	c.addBuf = added
+	removed := 0
+	for _, ok := range seen {
+		if !ok {
+			removed++
+		}
+	}
+	if removed > idOrderPatchMax {
+		return false
+	}
+	if removed > 0 {
+		w := 0
+		for i := 0; i < n; i++ {
+			if seen[i] {
+				c.ods[w], c.ids[w] = c.ods[i], c.ids[i]
+				w++
+			}
+		}
+		clear(c.ods[w:n])
+		c.ods, c.ids = c.ods[:w], c.ids[:w]
+	}
+	for _, od := range added {
+		idx, found := searchID(c.ids, od.ID)
+		if found {
+			c.invalidate()
+			return false
+		}
+		c.ods = slices.Insert(c.ods, idx, od)
+		c.ids = slices.Insert(c.ids, idx, od.ID)
+	}
+	c.remember(orders)
 	return true
 }
 
@@ -287,36 +373,9 @@ func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InO
 		fn(c.ods)
 		return
 	}
-	if len(c.ods) == len(orders) {
-		if cap(c.seen) < len(orders) {
-			c.seen = make([]bool, len(orders))
-		}
-		seen := c.seen[:len(orders)]
-		clear(seen)
-		hit := true
-		next := 0 // inputs are usually in nearly ascending ID order: try the following slot first
-		for _, od := range orders {
-			idx := next
-			if idx >= len(c.ods) || c.ods[idx] != od || c.ids[idx] != od.ID {
-				var found bool
-				idx, found = slices.BinarySearch(c.ids, od.ID)
-				if !found || c.ods[idx] != od {
-					hit = false
-					break
-				}
-			}
-			if seen[idx] {
-				hit = false
-				break
-			}
-			seen[idx] = true
-			next = idx + 1
-		}
-		if hit {
-			c.remember(orders)
-			fn(c.ods)
-			return
-		}
+	if c.setDiff(orders) {
+		fn(c.ods)
+		return
 	}
 	tmp := append(c.tmp[:0], orders...)
 	c.tmp = tmp

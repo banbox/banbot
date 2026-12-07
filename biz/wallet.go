@@ -72,12 +72,13 @@ type BanWallets struct {
 	syncLock sync.Mutex
 	// skipWarned records coins already reported by calcLegal as having no valid
 	// mark price, so the (per-bar, high frequency) warning is emitted once per coin.
-	skipWarned  sync.Map
-	peakMu      sync.Mutex
-	peakEquity  float64
-	shortage    fundShortageLog
-	odIDCache   idOrderCache
-	odViewCache idOrderCache
+	skipWarned    sync.Map
+	peakMu        sync.Mutex
+	peakEquity    float64
+	shortage      fundShortageLog
+	odIDCache     idOrderCache
+	odViewCache   idOrderCache
+	odEquityCache idOrderCache
 }
 
 // WalletStaleMS is the max age of exchange balances before they are fetched
@@ -1289,7 +1290,7 @@ func (w *BanWallets) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
 			live = append(live, od)
 		}
 	}
-	w.odIDCache.withSorted(live, func(sorted []*ormo.InOutOrder) {
+	w.odEquityCache.withSorted(live, func(sorted []*ormo.InOutOrder) {
 		for _, od := range sorted {
 			equity += od.Profit
 		}

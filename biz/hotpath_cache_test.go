@@ -45,9 +45,13 @@ func TestIDOrderCacheMatchesSort(t *testing.T) {
 
 func checkIDOrderCache(t *testing.T, seed int64) {
 	rng := rand.New(rand.NewSource(seed))
+	stride := int64(1)
+	if seed%2 == 1 {
+		stride = 977 // sparse IDs defeat the interpolated lookup guess
+	}
 	pool := make([]*ormo.InOutOrder, 60)
 	for i := range pool {
-		pool[i] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: int64(i + 1)}}
+		pool[i] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: int64(i+1) * stride}}
 	}
 	var cache idOrderCache
 	var cur []*ormo.InOutOrder
@@ -64,7 +68,7 @@ func checkIDOrderCache(t *testing.T, seed int64) {
 			}
 		case 2:
 			if len(cur) > 0 && rng.Intn(20) == 0 {
-				cur[rng.Intn(len(cur))].ID = int64(rng.Intn(70) + 1) // duplicate / changed IDs
+				cur[rng.Intn(len(cur))].ID = int64(rng.Intn(70)+1) * stride // duplicate / changed IDs
 			}
 		}
 		if rng.Intn(8) == 0 {
