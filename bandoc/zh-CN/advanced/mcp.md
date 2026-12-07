@@ -154,6 +154,48 @@ api_server:
 
 工具响应含 `request_id`。调用失败时读取 `error.code`、`error.retryable` 和 `error.retry_after_ms`。`in_progress` 表示仍在执行，`rate_limited` 表示限流，`not_found` 表示未找到，`forbidden` 表示权限不足。
 
+## 从外部源码研究策略
+
+准备本地只读历史行情、同市场的 Banbot JSON 规则快照和 Go 工具链。用 CLI 或 `research_init` 生成 schema 3 的私有 Go 工作区。使用本地 Banbot checkout 时，在初始化命令加 `--banbot-source /abs/banbot`。
+
+```sh
+banbot research init ./external.pine ./research-run --config ./research.yml --markets ./markets.json --protocol default
+./research-run/workspace/build.sh
+cd ./research-run/workspace
+```
+
+Codex 已可从 `.agents/skills/strategy-research` 加载，工作区的 `.codex/config.toml` 加入以下内容。把 `/abs/research-run` 换成实际路径。
+
+```toml
+[mcp_servers.banbot]
+command = "/abs/research-run/workspace/banbot"
+cwd = "/abs/research-run/workspace"
+args = ["mcp", "--datadir", "/abs/research-run/workspace/data", "--project-dir", "/abs/research-run/workspace", "--mcp-write"]
+```
+
+Claude Code 从工作区运行 `banbot research install .claude/skills`，将以下条目合并至项目 `.mcp.json`。
+
+```json
+{
+  "mcpServers": {
+    "banbot": {
+      "command": "/abs/research-run/workspace/banbot",
+      "args": ["mcp", "--datadir", "/abs/research-run/workspace/data", "--project-dir", "/abs/research-run/workspace", "--mcp-write"]
+    }
+  }
+}
+```
+
+> 用 Banbot 的 strategy-research skill，把 ../source.md 实现并完整研究，输出通过 check 的 UPI 报告。
+
+也可在常用项目执行 `banbot research install .agents/skills`。用 `get_strategy_research_guide` 读取技能和参考。MCP 从策略项目父目录访问 run。初次用 `research_init` 创建目录时，启动参数须给出允许位置 `--research-root /abs/research-runs`。回测从新工作区连接，使用私有任务库。构建后重新连接工作区二进制。
+
+默认路径依次做转换、编译、短跑、跨周期筛选、调参、冻结留出与报告。`smoke` 减少试验预算，`light` 只做转换、编译、短跑和报告。用 `research_set_protocol` 或 CLI `research set-protocol` 带理由调整。偏离记录进指标和报告，并影响评级与置信度。`timeframes_changed` 表示候选周期列表变化，`screen_minimum_reduced` 表示筛选下限低于默认值。
+
+用 `research_plan` 的 `plan` 或 `banbot research plan RUN_DIR PLAN.json` 单独提交 `{"withdraw":{"id":"screen-15m","reason":"候选周期已移除"}}`，可撤销没有任务或预检等产物的行。撤销理由写入历史，名额重新可用。`research_advance` 和 `research_revalidate` 每次提交或轮询一个试验。在线 `research_audit` 同步查询成交价域，每根 K 线各有 5 秒超时，整个审计遵从客户端的取消或截止时间。超时后可用相同参数重试。
+
+用自己信任的官方二进制运行 `banbot research check RUN_DIR`，只需要 run 产物即可复算可离线部分，并看到跳过的外部检查。验收以时序回测账本为准。指标登记保存在每个 run 的 `metrics-registration.json`，可用 `banbot research summary --registered RUN_DIR [RUN_DIR...]` 汇总。随技能安装的可选 Python 分析工具包括成交分析 `verify_fills.py`、TimescaleDB 覆盖检查 `coverage.py` 和随机入场基准 `random_entry_baseline.py`。
+
 ## 浏览器助手
 
 在开发 Web 或实盘仪表盘右上角打开「助手」。在服务器配置的 `llm_models` 中添加一个 GLM 或 OpenAI 兼容模型，将密钥通过环境变量配置，然后重启服务器。

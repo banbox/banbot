@@ -287,14 +287,18 @@ func (h klineHandlers) seriesStore() *orm.SeriesStore {
 	return orm.DefaultSeriesStore()
 }
 func (h klineHandlers) queries() (*orm.Queries, func(), *errs.Error) {
+	return h.queriesWithContext(h.context())
+}
+
+func (h klineHandlers) queriesWithContext(ctx context.Context) (*orm.Queries, func(), *errs.Error) {
 	if h.deps == nil {
-		q, conn, err := orm.Conn(nil)
+		q, conn, err := orm.Conn(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
 		return q, conn.Release, nil
 	}
-	q, conn, err := h.deps.Storage.Conn(h.context())
+	q, conn, err := h.deps.Storage.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

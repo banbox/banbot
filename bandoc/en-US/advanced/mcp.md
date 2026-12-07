@@ -154,6 +154,48 @@ For optimization trials, read `banbot://reports/v1/optimizations/{task_id}/trial
 
 Tool responses include `request_id`. On error, inspect `error.code`, `error.retryable` and `error.retry_after_ms`. `in_progress` indicates an operation is still running, `rate_limited` indicates throttling, `not_found` indicates a missing resource, and `forbidden` indicates insufficient permission.
 
+## Research a strategy from external source
+
+Prepare local read-only historical data, a Banbot JSON market snapshot for the same venue and market, and a Go toolchain. Use the CLI or `research_init` to create a private schema 3 Go workspace. Add `--banbot-source /abs/banbot` to initialize against a local checkout.
+
+```sh
+banbot research init ./external.pine ./research-run --config ./research.yml --markets ./markets.json --protocol default
+./research-run/workspace/build.sh
+cd ./research-run/workspace
+```
+
+Codex can load the skill from `.agents/skills/strategy-research`. Add this entry to the workspace's `.codex/config.toml`, replacing `/abs/research-run` with the absolute run path.
+
+```toml
+[mcp_servers.banbot]
+command = "/abs/research-run/workspace/banbot"
+cwd = "/abs/research-run/workspace"
+args = ["mcp", "--datadir", "/abs/research-run/workspace/data", "--project-dir", "/abs/research-run/workspace", "--mcp-write"]
+```
+
+For Claude Code, run `banbot research install .claude/skills` from the workspace and merge this entry into the project's `.mcp.json`.
+
+```json
+{
+  "mcpServers": {
+    "banbot": {
+      "command": "/abs/research-run/workspace/banbot",
+      "args": ["mcp", "--datadir", "/abs/research-run/workspace/data", "--project-dir", "/abs/research-run/workspace", "--mcp-write"]
+    }
+  }
+}
+```
+
+> Use Banbot's strategy-research skill to implement and fully research ../source.md and deliver a checked UPI report.
+
+Install the skill in your usual project with `banbot research install .agents/skills`, or read it and its references with `get_strategy_research_guide`. MCP can access the run at the strategy project's parent. To create a run with `research_init`, start MCP with an allowed destination such as `--research-root /abs/research-runs`. Connect to the new workspace and its private data directory for backtests. Reconnect to the rebuilt workspace executable after each build.
+
+The default workflow covers conversion, build, probe, timeframe screening, parameter search, frozen holdout and reporting. `smoke` reduces the trial budget. `light` runs conversion, build, probe and reporting. Change the protocol with a recorded reason using `research_set_protocol` or CLI `research set-protocol`. Reports and metrics include deviations that affect the grade and confidence. `timeframes_changed` records a change to the candidate list. `screen_minimum_reduced` records a screening minimum below the default.
+
+Send `{"withdraw":{"id":"screen-15m","reason":"Removed this candidate"}}` as a standalone plan in `research_plan` or through `banbot research plan RUN_DIR PLAN.json` to withdraw a row with no task or trial artifacts such as a preflight record. The withdrawal history records the reason, and the trial slot becomes available again. `research_advance` and `research_revalidate` submit or poll one trial per call. Online `research_audit` reads fill price ranges synchronously. Each bar query has a five-second timeout, and the audit follows the client deadline and cancellation. Repeat the same call after a timeout to recompute.
+
+Run `banbot research check RUN_DIR` with an official binary you trust. It verifies the portable evidence in the run and lists skipped external checks. Automated order audit uses the time-series backtest ledger. Each run records its registered metrics in `metrics-registration.json`. Combine them with `banbot research summary --registered RUN_DIR [RUN_DIR...]`. The skill includes three optional Python tools for fill analysis (`verify_fills.py`), TimescaleDB coverage (`coverage.py`), and a randomized entry baseline (`random_entry_baseline.py`).
+
 ## Browser assistant
 
 Open **Assistant** in the developer Web or dashboard toolbar. Add a GLM or OpenAI-compatible model under `llm_models` in the server configuration, set its key through the environment, and restart the server.

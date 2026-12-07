@@ -77,7 +77,7 @@ func (h klineHandlers) querySeries(ctx context.Context, args SeriesArgs) (*Serie
 
 	var rows []*orm.DataSeries
 	if info.Name == orm.SeriesSourceKline {
-		sess, release, err := h.queries()
+		sess, release, err := h.queriesWithContext(ctx)
 		if err != nil {
 			return nil, err
 		}

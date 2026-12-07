@@ -113,7 +113,7 @@ func mcpResearchProfileTool(name string) bool {
 		"submit_backtest_batch", "submit_backtest_grid", "rerun_backtest",
 		"get_backtest_batch", "get_backtest_config_snapshot", "get_backtest_report_snapshot",
 		"get_backtest_order_lifecycle", "get_backtest_factor_timeline", "script_run",
-		"test_setup", "factor_research_submit":
+		"test_setup", "factor_research_submit", "research_advance":
 		return true
 	default:
 		return false

@@ -40,6 +40,8 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	registerMCPKnowledge(r)
 	s.registerMCPResources(r)
 	registerMCPSkills(r)
+	registerMCPStrategyResearch(r)
+	s.registerResearchWorkflow(r)
 	s.registerMCPScript(r)
 	s.registerMCPCoverage(r)
 	r.LabelDescriptions("[research]")

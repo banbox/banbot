@@ -1,0 +1,1157 @@
+{
+  "experiment": {
+    "train_start": "2023-01-01",
+    "train_end": "2024-01-01",
+    "holdout_start": "2024-01-01",
+    "holdout_end": "2024-07-01",
+    "skipped_timeframes": {
+      "1m": "outside strategy schedule",
+      "1h": "outside strategy schedule",
+      "4h": "outside strategy schedule",
+      "8h": "outside strategy schedule",
+      "1d": "outside strategy schedule"
+    },
+    "visibility_sources": [
+      "funding"
+    ],
+    "selected_timeframe": "5m",
+    "selection_reason": "Higher UPI, steadier segments and more trades.",
+    "frozen_trial": "tune"
+  },
+  "trials": [
+    {
+      "id": "probe",
+      "phase": "probe",
+      "config": {
+        "time_start": "2023-01-01",
+        "time_end": "2023-02-01",
+        "run_policy": [
+          {
+            "name": "example",
+            "run_timeframes": [
+              "5m"
+            ]
+          }
+        ],
+        "bt_slippage_bps": 2
+      }
+    },
+    {
+      "id": "screen",
+      "phase": "screen",
+      "config": {
+        "time_start": "2023-01-01",
+        "time_end": "2024-01-01",
+        "run_policy": [
+          {
+            "name": "example",
+            "run_timeframes": [
+              "5m"
+            ]
+          }
+        ],
+        "bt_slippage_bps": 2
+      }
+    },
+    {
+      "id": "screen_15m",
+      "phase": "screen",
+      "config": {
+        "time_start": "2023-01-01",
+        "time_end": "2024-01-01",
+        "run_policy": [
+          {
+            "name": "example",
+            "run_timeframes": [
+              "15m"
+            ]
+          }
+        ],
+        "bt_slippage_bps": 2
+      }
+    },
+    {
+      "id": "tune",
+      "phase": "tune",
+      "config": {
+        "time_start": "2023-01-01",
+        "time_end": "2024-01-01",
+        "run_policy": [
+          {
+            "name": "example",
+            "run_timeframes": [
+              "5m"
+            ],
+            "params": {
+              "length": 20
+            }
+          }
+        ],
+        "bt_slippage_bps": 2
+      }
+    },
+    {
+      "id": "holdout",
+      "phase": "holdout",
+      "config": {
+        "time_start": "2024-01-01",
+        "time_end": "2024-07-01",
+        "run_policy": [
+          {
+            "name": "example",
+            "run_timeframes": [
+              "5m"
+            ],
+            "params": {
+              "length": 20
+            }
+          }
+        ],
+        "bt_slippage_bps": 2
+      }
+    },
+    {
+      "id": "stress",
+      "phase": "stress",
+      "config": {
+        "time_start": "2024-01-01",
+        "time_end": "2024-07-01",
+        "run_policy": [
+          {
+            "name": "example",
+            "run_timeframes": [
+              "5m"
+            ],
+            "params": {
+              "length": 20
+            }
+          }
+        ],
+        "bt_slippage_bps": 10
+      }
+    },
+    {
+      "id": "prefix",
+      "phase": "prefix",
+      "config": {
+        "time_start": "2024-01-01",
+        "time_end": "2024-06-01",
+        "run_policy": [
+          {
+            "name": "example",
+            "run_timeframes": [
+              "5m"
+            ],
+            "params": {
+              "length": 20
+            }
+          }
+        ],
+        "bt_slippage_bps": 2
+      }
+    }
+  ],
+  "protocol_cases": {
+    "valid": {
+      "valid": true,
+      "snapshots": [
+        {},
+        {
+          "train_start": "2023-01-01",
+          "train_end": "2024-01-01",
+          "holdout_start": "2024-01-01",
+          "holdout_end": "2024-07-01",
+          "skipped_timeframes": {
+            "1m": "outside strategy schedule",
+            "1h": "outside strategy schedule",
+            "4h": "outside strategy schedule",
+            "8h": "outside strategy schedule",
+            "1d": "outside strategy schedule"
+          },
+          "visibility_sources": [
+            "funding"
+          ]
+        },
+        {
+          "train_start": "2023-01-01",
+          "train_end": "2024-01-01",
+          "holdout_start": "2024-01-01",
+          "holdout_end": "2024-07-01",
+          "skipped_timeframes": {
+            "1m": "outside strategy schedule",
+            "1h": "outside strategy schedule",
+            "4h": "outside strategy schedule",
+            "8h": "outside strategy schedule",
+            "1d": "outside strategy schedule"
+          },
+          "visibility_sources": [
+            "funding"
+          ]
+        },
+        {
+          "train_start": "2023-01-01",
+          "train_end": "2024-01-01",
+          "holdout_start": "2024-01-01",
+          "holdout_end": "2024-07-01",
+          "skipped_timeframes": {
+            "1m": "outside strategy schedule",
+            "1h": "outside strategy schedule",
+            "4h": "outside strategy schedule",
+            "8h": "outside strategy schedule",
+            "1d": "outside strategy schedule"
+          },
+          "visibility_sources": [
+            "funding"
+          ],
+          "selected_timeframe": "5m",
+          "selection_reason": "Higher UPI, steadier segments and more trades."
+        },
+        {
+          "train_start": "2023-01-01",
+          "train_end": "2024-01-01",
+          "holdout_start": "2024-01-01",
+          "holdout_end": "2024-07-01",
+          "skipped_timeframes": {
+            "1m": "outside strategy schedule",
+            "1h": "outside strategy schedule",
+            "4h": "outside strategy schedule",
+            "8h": "outside strategy schedule",
+            "1d": "outside strategy schedule"
+          },
+          "visibility_sources": [
+            "funding"
+          ],
+          "selected_timeframe": "5m",
+          "selection_reason": "Higher UPI, steadier segments and more trades.",
+          "frozen_trial": "tune"
+        },
+        {
+          "train_start": "2023-01-01",
+          "train_end": "2024-01-01",
+          "holdout_start": "2024-01-01",
+          "holdout_end": "2024-07-01",
+          "skipped_timeframes": {
+            "1m": "outside strategy schedule",
+            "1h": "outside strategy schedule",
+            "4h": "outside strategy schedule",
+            "8h": "outside strategy schedule",
+            "1d": "outside strategy schedule"
+          },
+          "visibility_sources": [
+            "funding"
+          ],
+          "selected_timeframe": "5m",
+          "selection_reason": "Higher UPI, steadier segments and more trades.",
+          "frozen_trial": "tune"
+        },
+        {
+          "train_start": "2023-01-01",
+          "train_end": "2024-01-01",
+          "holdout_start": "2024-01-01",
+          "holdout_end": "2024-07-01",
+          "skipped_timeframes": {
+            "1m": "outside strategy schedule",
+            "1h": "outside strategy schedule",
+            "4h": "outside strategy schedule",
+            "8h": "outside strategy schedule",
+            "1d": "outside strategy schedule"
+          },
+          "visibility_sources": [
+            "funding"
+          ],
+          "selected_timeframe": "5m",
+          "selection_reason": "Higher UPI, steadier segments and more trades.",
+          "frozen_trial": "tune"
+        }
+      ]
+    },
+    "missing_screen": {
+      "valid": false
+    },
+    "late_tune": {
+      "valid": false
+    },
+    "shortened_outside_window": {
+      "valid": false
+    }
+  },
+  "equity": [
+    {
+      "marks": [
+        [
+          0,
+          100
+        ],
+        [
+          15552000000,
+          90
+        ],
+        [
+          31536000000,
+          105
+        ]
+      ],
+      "liquidated": false,
+      "ui": 5.773502691896256,
+      "upi": 0.8666149367883365,
+      "upi_text": "0.867"
+    },
+    {
+      "marks": [
+        [
+          0,
+          100
+        ],
+        [
+          31536000000,
+          100
+        ]
+      ],
+      "liquidated": false,
+      "ui": 0.0,
+      "upi": null,
+      "upi_text": "—"
+    },
+    {
+      "marks": [
+        [
+          0,
+          100
+        ],
+        [
+          31536000000,
+          0
+        ]
+      ],
+      "liquidated": true,
+      "ui": 70.71067811865476,
+      "upi": -1.414213562373095,
+      "upi_text": "-1.414"
+    }
+  ],
+  "ratings": [
+    {
+      "name": "normal",
+      "metrics": {
+        "run_id": "gold",
+        "primary_trial": "holdout",
+        "trials": [
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "tune",
+            "phase": "tune",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "holdout",
+            "phase": "holdout",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "stress",
+            "phase": "stress",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n10",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 10
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n15",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 15
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n25",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 25
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n30",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 30
+                }
+              }
+            ]
+          }
+        ],
+        "parameter_group_count": 5,
+        "lookahead": {
+          "prefixes": [
+            {
+              "status": "match"
+            }
+          ]
+        }
+      },
+      "grade": "A",
+      "flags": [],
+      "risk_flags": []
+    },
+    {
+      "name": "zero_trade",
+      "metrics": {
+        "run_id": "gold",
+        "primary_trial": "holdout",
+        "trials": [
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "tune",
+            "phase": "tune",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 0,
+            "id": "holdout",
+            "phase": "holdout",
+            "upi": null,
+            "return_pct": 0,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "stress",
+            "phase": "stress",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n10",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 10
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n15",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 15
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n25",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 25
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n30",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 30
+                }
+              }
+            ]
+          }
+        ],
+        "parameter_group_count": 5,
+        "lookahead": {
+          "prefixes": [
+            {
+              "status": "match"
+            }
+          ]
+        },
+        "outcome": "no_trade_holdout"
+      },
+      "grade": "C",
+      "flags": [
+        "low_trade_count",
+        "no_trade"
+      ],
+      "risk_flags": []
+    },
+    {
+      "name": "prefix_mismatch",
+      "metrics": {
+        "run_id": "gold",
+        "primary_trial": "holdout",
+        "trials": [
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "tune",
+            "phase": "tune",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "holdout",
+            "phase": "holdout",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "stress",
+            "phase": "stress",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n10",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 10
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n15",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 15
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n25",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 25
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n30",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 30
+                }
+              }
+            ]
+          }
+        ],
+        "parameter_group_count": 5,
+        "lookahead": {
+          "prefixes": [
+            {
+              "status": "mismatch"
+            }
+          ]
+        }
+      },
+      "grade": "D",
+      "flags": [
+        "lookahead_mismatch"
+      ],
+      "risk_flags": [
+        "lookahead_mismatch"
+      ]
+    },
+    {
+      "name": "cost_flip",
+      "metrics": {
+        "run_id": "gold",
+        "primary_trial": "holdout",
+        "trials": [
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "tune",
+            "phase": "tune",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "holdout",
+            "phase": "holdout",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "stress",
+            "phase": "stress",
+            "upi": -1,
+            "return_pct": -2,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n10",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 10
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n15",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 15
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n25",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 25
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n30",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 30
+                }
+              }
+            ]
+          }
+        ],
+        "parameter_group_count": 5,
+        "lookahead": {
+          "prefixes": [
+            {
+              "status": "match"
+            }
+          ]
+        }
+      },
+      "grade": "D",
+      "flags": [
+        "negative_after_cost_stress"
+      ],
+      "risk_flags": [
+        "negative_after_cost_stress"
+      ]
+    },
+    {
+      "name": "unstable",
+      "metrics": {
+        "run_id": "gold",
+        "primary_trial": "holdout",
+        "trials": [
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "tune",
+            "phase": "tune",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "holdout",
+            "phase": "holdout",
+            "upi": 2,
+            "return_pct": 5,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "stress",
+            "phase": "stress",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 20
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n10",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 10
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n15",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 15
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n25",
+            "phase": "tune",
+            "upi": 1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 25
+                }
+              }
+            ]
+          },
+          {
+            "start_ms": 1704067200000,
+            "end_ms": 1719792000000,
+            "trades": 130,
+            "id": "n30",
+            "phase": "tune",
+            "upi": -1,
+            "return_pct": 1,
+            "timeframes": [
+              "5m"
+            ],
+            "parameters": [
+              {
+                "params": {
+                  "length": 30
+                }
+              }
+            ]
+          }
+        ],
+        "parameter_group_count": 5,
+        "lookahead": {
+          "prefixes": [
+            {
+              "status": "match"
+            }
+          ]
+        }
+      },
+      "grade": "D",
+      "flags": [
+        "unstable_neighborhood"
+      ],
+      "risk_flags": [
+        "unstable_neighborhood"
+      ]
+    }
+  ],
+  "rating_plan": {
+    "train_start": "2023-01-01",
+    "train_end": "2024-01-01",
+    "holdout_start": "2024-01-01",
+    "holdout_end": "2024-07-01",
+    "skipped_timeframes": {
+      "1m": "outside strategy schedule",
+      "1h": "outside strategy schedule",
+      "4h": "outside strategy schedule",
+      "8h": "outside strategy schedule",
+      "1d": "outside strategy schedule"
+    },
+    "visibility_sources": [
+      "funding"
+    ],
+    "selected_timeframe": "5m",
+    "selection_reason": "Higher UPI, steadier segments and more trades.",
+    "frozen_trial": "tune",
+    "neighborhood_grids": {
+      "0:length": [
+        10,
+        15,
+        20,
+        25,
+        30
+      ]
+    }
+  },
+  "revalidation": [
+    {
+      "start_ms": 1704067200000,
+      "end_ms": 1719792000000,
+      "trades": 130,
+      "upi": 2
+    },
+    {
+      "start_ms": 1704067200000,
+      "end_ms": 1719792000000,
+      "trades": 130,
+      "upi": 3
+    }
+  ]
+}

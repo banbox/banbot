@@ -25,13 +25,14 @@ import (
 // DevServer owns mutable developer-web state for one configured runtime.
 // Route migration can bind existing handlers to this instance incrementally.
 type DevServer struct {
-	Data        *data.RuntimeDeps
-	configPaths []string
-	agentWrite  bool
-	setupOnly   bool
-	setupArgs   *config.CmdArgs
-	webBasic    bool
-	mcpURL      string
+	Data         *data.RuntimeDeps
+	configPaths  []string
+	agentWrite   bool
+	setupOnly    bool
+	setupArgs    *config.CmdArgs
+	webBasic     bool
+	mcpURL       string
+	researchRoot string
 
 	runtimeFor        RuntimeFactory
 	maintenance       DataToolsRunner

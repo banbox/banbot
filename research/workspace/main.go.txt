@@ -1,0 +1,46 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/banbox/banbot/entry"
+)
+
+func run() error {
+	if len(os.Args) < 2 {
+		os.Args = append(os.Args, "--help")
+	}
+	switch os.Args[1] {
+	case "backtest":
+		os.Args = append(os.Args, "--net-off")
+	case "mcp":
+		root, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+			return fmt.Errorf("start MCP with the strategy workspace as cwd: %w", err)
+		}
+		if err := os.Setenv("BanStratDir", root); err != nil {
+			return err
+		}
+	case "-h", "--help", "help", "version", "research":
+	case "tool":
+		if len(os.Args) != 3 || os.Args[2] != "list_strats" {
+			return fmt.Errorf("only tool list_strats is available in this workspace")
+		}
+	default:
+		return fmt.Errorf("this workspace executable supports mcp, backtest and research")
+	}
+	entry.RunCmd()
+	return nil
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

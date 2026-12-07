@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
@@ -45,11 +46,15 @@ func processMCPStdio(ctx context.Context, args []string) context.Context {
 func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	args := &dev.CmdArgs{}
 	var readOnly bool
+	var researchRoot string
 	command := &cobra.Command{
 		Use: "mcp", Short: "serve developer research tools over MCP stdio", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if readOnly && args.MCPWrite {
 				return fmt.Errorf("--read-only and --mcp-write cannot be combined")
+			}
+			if err := research.CaptureExecutable(); err != nil {
+				return err
 			}
 			if args.StrategyDir != "" {
 				var err error
@@ -67,6 +72,9 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 			}
 			if cleanup != nil {
 				defer cleanup()
+			}
+			if err := server.SetResearchRoot(researchRoot); err != nil {
+				return err
 			}
 			input, ok := cmd.InOrStdin().(io.ReadCloser)
 			if !ok {
@@ -100,6 +108,7 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	flags.BoolVar(&args.MCPWrite, "mcp-write", false, "enable MCP source editing and builds")
 	flags.BoolVar(&readOnly, "read-only", false, "only expose read-only research tools")
 	flags.StringVar(&args.StrategyDir, "project-dir", "", "strategy project directory")
+	flags.StringVar(&researchRoot, "research-root", "", "explicit root for external strategy research runs")
 	command.AddCommand(newMCPConfigCommand(), newMCPInstallCommand(), newMCPDoctorCommand(), newMCPScaffoldCommand())
 	command.AddCommand(newMCPGatewayCommand(), newMCPConnectCommand(), newMCPTokenCommand(), newMCPSkillsCommand())
 	return command
@@ -112,7 +121,8 @@ func mcpReadOnlyTool(name string) bool {
 		"get_backtest_orders", "get_backtest_signals", "search_backtest_logs",
 		"compare_backtest_results", "compare_backtests", "get_optimize_trials",
 		"list_symbols", "get_series_schema", "query_series", "get_data_coverage",
-		"get_kb", "get_config_schema", "list_skills", "get_skill",
+		"get_kb", "get_config_schema", "list_skills", "get_skill", "get_strategy_research_guide",
+		"research_status", "research_protocol", "research_check", "research_summary", "research_prune_preview",
 		// Coverage reads of the research Web UI. Setup reads are masked by the service.
 		"get_kline", "get_indicator_catalog", "calc_indicator", "get_symbol_info", "get_symbol_gaps",
 		"get_backtest_benchmark", "get_opt_trial_detail", "get_task_artifact",

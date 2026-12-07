@@ -1,0 +1,19 @@
+package main
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("ResearchStrategy", newStrategy)
+}
+
+func newStrategy(_ *config.RunPolicyConfig) *strat.TradeStrat {
+	return &strat.TradeStrat{
+		WarmupNum: 1,
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(_ *strat.StratJob, _ strat.DataEvent) {},
+		}),
+	}
+}

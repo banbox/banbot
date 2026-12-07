@@ -112,6 +112,7 @@ func newResearchCommand() *cobra.Command {
 		}
 		return runFactorReplayCommand(ctx, args, spec, configs, nil, command.OutOrStdout())
 	}, true, bindTimeRange, bindTimeStart, bindTimeEnd, bindStakeAmount, bindPairs)
+	addResearchWorkflowCommands(command)
 	return command
 }
 

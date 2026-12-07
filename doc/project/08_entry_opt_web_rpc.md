@@ -464,6 +464,24 @@ stdio 初始化需要可用的研究配置和运行时。无效配置或无法�
 
 生成的 stdio 配置默认启用 `--read-only`。该模式使用只读工具白名单，不启动研究调度器，并在注册时移除提交、下载、取消、源码写入和构建工具。`--allow-research-run` 生成现有研究任务模式的配置，仍关闭源码写入和构建。`--project-dir` 显式设置策略项目目录。手动调用原 stdio 命令仍沿用原权限。诊断启动指定策略二进制，检查目录、协议、工具清单和策略注册，可用 `--strategy` 检查注册名。研究模式的诊断白名单包含批量回测、参数网格、重跑及关联产物查询。诊断省略子进程日志及工具错误正文。
 
+#### 外部策略研究支持包
+
+`research/` 内嵌 [strategy-research](../../research/strategy-research/SKILL.md)、参考、可选分析工具及工作区模板。`banbot research init SOURCE RUN_DIR --config YAML --markets JSON --protocol PRESET_OR_FILE` 冻结源码、基础配置与市场快照，暂存后发布 schema 3 的私有 Go 工作区。`research install` 发布技能。现有因子回放参数继续有效。
+
+`protocol.json` 包含当前声明式协议、带理由的修改历史和相对默认路径的偏离。协议描述阶段开关、必需和可选 phase、试验预算、目标指标、候选周期、训练和留出窗、压力档、复验数量及评级阈值。`default` 提供完整路径，`smoke` 缩减预算，`light` 启用转换、编译、探测和报告。`timeframes_changed` 对应候选周期列表变化，`screen_minimum_reduced` 对应筛选下限低于默认值。读取旧 schema 3 协议时会修正合并标签，已有审计和指标可用原始证据重新生成与登记。已完成试验可按历史协议核对，当前协议决定必需证据。冻结输入、留出顺序、trial ID 和路径边界始终校验。
+
+初始化在原子发布的 `run.json` 中记录 `research_snapshot.init_binary_sha256` 与 `research_snapshot.skill_tree_sha256`，分别对应初始化程序和实际安装的技能树。技能摘要按目录深度优先、同层名称字节序遍历文件，对每个文件依次写入相对 POSIX 路径、NUL、内容 SHA-256 小写十六进制和换行，再对整段计算 SHA-256。试验记录单独追踪用于回测的工作区二进制。
+
+MCP `research_*` 调用与 CLI 共用 schema 3 清单校验及阶段、矩阵、复验和验收函数。回测适配器复用 DevServer 预检、提交、任务查询及摘要，MCP 单次推进一步，运行进程与工作区二进制摘要不一致时返回结构化错误。规划操作 `replace_failed` 归档终态失败记录并以新 ID 补跑，归档仍占矩阵预算。`--research-root` 可允许额外的 run 根。只读查询进入 stdio 白名单。`get_strategy_research_guide` 返回技能内容及可用参考。
+
+单独向 `research_plan` 的 `plan` 或 `banbot research plan RUN_DIR PLAN.json` 提交 `{"withdraw":{"id":"试验 ID","reason":"撤销理由"}}` 可撤销无提交或产物的矩阵行。预检落盘后的行保留原输入与任务恢复入口。撤销记录的时间、理由和原行写入 `matrix-withdrawals.json`，由矩阵写入确认撤销，后续规划会处理未完成的历史写入。撤销释放预算，ID 可重新规划。推进遇到不符合当前协议且可撤销的行时提示使用此操作。
+
+`research audit` 从时序账本复算费用、归因、UI、UPI、前缀、成本与成交时序，并比对冻结费率和可配对的压力入场。在线价域使用与 `query_series` 共用的数据层，单根查询（含连接获取）各有 5 秒超时，整个审计遵从调用上下文。在线审计同步执行，耗时随待查询 K 线数量增加，取消或超时后可用相同参数重新计算。离线 `research check` 重算并比对发布的指标、评级与报告证据，列出缺少二进制或数据源时跳过的检查。`research register-metrics` 写入每 run 指标登记，可由 `research summary --registered` 汇总。`research prune` 用可恢复的收据清理工作区二进制和未引用的冗余试验结果，并压缩大体积信号和可见性证据。产物路径由 `os.Root` 限制，写操作使用 SQLite 事务互斥和原子发布。
+
+`verify_fills.py`、`coverage.py`、`random_entry_baseline.py` 随技能安装，分别用于补充成交分析、TimescaleDB 覆盖检查和随机入场基准。`run_io.py` 提供分析文件读写，`mcp_stdio.py` 为成交工具提供可选的只读行情连接。Go 自动核查读取时序 `detail.json`、订单 CSV 和信号日志。统一因子引擎的组合账本使用原有报告路径。
+
+工作区研究指南要求短跑核对生效的初始权益和到期回调的实效。固定保护价按实际订单保留恰触与未触一档的对照。能在最短持仓门槛内到期的策略需核对实际入场成交、到期准入和退出成交。覆盖不足记入研究报告。见 [回放](../../research/strategy-research/references/replay.md#试验协议)和 [BanBot API](../../research/strategy-research/references/banbot-api.md#按策略核对首笔)。
+
 #### 一键连接（配对码与令牌）
 
 共享包 `web/mcp/pairing` 提供令牌存储（仅存 SHA-256，字段 id/label/level/audience/scope/owner/created/expires/last_used/revoked，JSON 文件 0600、目录 0700，进程内加锁并在文件变化时重载）、一次性配对码（80 位、15 分钟、内存存放、成功或失败均不可重放，按来源 8 次失败锁 5 分钟并有全局上限）、TTL 策略（`read` 7 天、`operate` 24 小时、`trade` 8 小时，`operate`/`trade` 上限 24 小时）、条目命名（`banbot-research`、`banbot-live-<name>`、`banbot-fleet`）和一句话提示词模板 `BuildPrompt`（只含配对码，中英文；提示 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills 与自检，中途不向用户确认）。创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`，研究端不接受 `trade`。令牌前缀 `bbk_`，只是通道，不绕过实盘审批与真实账户限制。
