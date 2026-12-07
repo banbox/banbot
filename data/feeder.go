@@ -48,6 +48,7 @@ type PairTFCache struct {
 	NextMS       int64 // 当前周期下一个K线期望的时间戳
 	WaitBar      *orm.DataSeries
 	Latest       *orm.DataSeries
+	pend         []*orm.DataSeries // source bars of the open bucket not yet merged into WaitBar (see deferOpenBucket)
 	AlignOffMS   int64
 }
 
@@ -1091,14 +1092,28 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 				srcMSecs, srcAlignOff = hourMSecs, hourAlignOff
 			}
 			subEndMS := curRows[len(curRows)-1].TimeMS + srcMSecs
+			waitBefore := state.WaitBar
 			olds, err := state.fillLacksWithRuntimeDeps(f.deps, f.ExSymbol, int(srcMSecs/1000), curRows[0].TimeMS, subEndMS)
 			if err != nil {
 				return false, err
 			}
+			if state.WaitBar != waitBefore {
+				// Gap recovery rebuilt the open bucket from stored bars, which already include the deferred rows.
+				state.pend = nil
+			}
+			bigTfMSecs := int64(state.TFSecs * 1000)
+			if len(olds) == 0 && f.deferOpenBucket(state, curRows, bigTfMSecs, srcMSecs, srcAlignOff) {
+				state.pend = append(state.pend, curRows[0])
+				continue
+			}
+			if len(state.pend) > 0 {
+				merged := make([]*orm.DataSeries, 0, len(state.pend)+len(curRows))
+				merged = append(append(merged, state.pend...), curRows...)
+				curRows, state.pend = merged, state.pend[:0]
+			}
 			if state.WaitBar != nil {
 				olds = append(olds, state.WaitBar)
 			}
-			bigTfMSecs := int64(state.TFSecs * 1000)
 			curOhlcvs, lastDone, err := buildAggSeriesWithRuntimeDeps(f.deps, f.ExSymbol, state.TimeFrame,
 				curRows, bigTfMSecs, f.PreFire, olds, srcMSecs, srcAlignOff, false, f.isWarmUp)
 			if err != nil {
@@ -1132,6 +1147,28 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 		f.isWarmUp = false
 	}
 	return len(doneBars) > 0, nil
+}
+
+// deferOpenBucket reports whether the source bar only extends the open bucket of a
+// coarse state without finishing it, so that aggregating it can wait until the
+// bucket closes. Re-aggregating the whole open bucket on every source bar costs
+// O(bar count) per bucket for a result nobody reads: an unfinished bucket is
+// only kept in state.WaitBar and the next call resumes from it. Deferring and
+// resampling all the bars of the bucket in one call performs the same merges in
+// the same order, so the finished bar is identical. Only plain backtest replay
+// qualifies (no coverage rules, no isolated subscriptions), and the state must
+// already hold the open bucket the bar belongs to.
+var deferOpenBuckets = true // switched off by tests to compare against per-bar aggregation
+
+func (f *SeriesFeeder) deferOpenBucket(state *PairTFCache, rows []*orm.DataSeries, toTFMS, fromTFMS, offMS int64) bool {
+	if !deferOpenBuckets || state.WaitBar == nil || len(rows) != 1 || f.coverage != nil {
+		return false
+	}
+	if f.deps == nil || f.deps.IsolatedSubscriptions || !f.deps.isBacktest() {
+		return false
+	}
+	start, finishes, ok := orm.OHLCVBucketStep(rows[0], toTFMS, f.PreFire, fromTFMS, offMS)
+	return ok && !finishes && start == state.WaitBar.TimeMS
 }
 
 type Batch interface {
