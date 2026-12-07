@@ -152,6 +152,29 @@ type idOrderCache struct {
 	tmp  []*ormo.InOutOrder
 	ids  []int64
 	seen []bool
+	// in/inIDs are the last input (pointer and ID per position) that produced ods; an identical input needs no search.
+	in    []*ormo.InOutOrder
+	inIDs []int64
+}
+
+func (c *idOrderCache) remember(orders []*ormo.InOutOrder) {
+	c.in = append(c.in[:0], orders...)
+	c.inIDs = c.inIDs[:0]
+	for _, od := range orders {
+		c.inIDs = append(c.inIDs, od.ID)
+	}
+}
+
+func (c *idOrderCache) sameInput(orders []*ormo.InOutOrder) bool {
+	if len(c.in) != len(orders) {
+		return false
+	}
+	for i, od := range orders {
+		if c.in[i] != od || c.inIDs[i] != od.ID {
+			return false
+		}
+	}
+	return true
 }
 
 // withSorted calls fn with the orders in ascending ID order, under the cache lock. fn must treat the slice as
@@ -173,6 +196,10 @@ func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InO
 	}
 	if asc {
 		fn(orders)
+		return
+	}
+	if c.sameInput(orders) {
+		fn(c.ods)
 		return
 	}
 	if len(c.ods) == len(orders) {
@@ -201,6 +228,7 @@ func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InO
 			next = idx + 1
 		}
 		if hit {
+			c.remember(orders)
 			fn(c.ods)
 			return
 		}
@@ -224,9 +252,12 @@ func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InO
 		for i, od := range tmp {
 			c.ids[i] = od.ID
 		}
+		c.remember(orders)
 	} else {
 		c.ods = c.ods[:0]
 		c.ids = c.ids[:0]
+		c.in = c.in[:0]
+		c.inIDs = c.inIDs[:0]
 	}
 	fn(tmp)
 }
