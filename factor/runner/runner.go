@@ -234,8 +234,7 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 	result.Engine, result.StrategyID, result.AccountID = "factor", c.StrategyID, c.AccountID
 	c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
 	c.Snapshot.TrackedQuotesOnly = true
-	inputDigest := sha256.New()
-	var recordHasher factor.RecordHasher
+	inputDigest := newInputDigester(c.HistoricalInput != nil && c.ObserveBatch == nil)
 	incompleteIndexes := make(map[factor.StreamKey]int)
 	defer func() {
 		sort.Slice(result.IncompleteStreams, func(i, j int) bool {
@@ -248,10 +247,14 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 			}
 			return a.TimeFrame < b.TimeFrame
 		})
+		digestBytes, digestErr := inputDigest.Finish()
+		if runErr == nil {
+			runErr = digestErr
+		}
 		if c.HistoricalInput != nil && result.Manifest.Currency != "" {
 			ref := research.SnapshotReference{ID: c.HistoricalInput.Identity(), AdjustmentVersion: c.Snapshot.AdjustmentVersion, Schemas: c.Snapshot.Schemas, SourceVersions: c.Snapshot.SourceVersions}
 			if runErr == nil {
-				ref.ContentDigest = hex.EncodeToString(inputDigest.Sum(nil))
+				ref.ContentDigest = hex.EncodeToString(digestBytes)
 			}
 			result.Manifest.Snapshots = append(result.Manifest.Snapshots, ref)
 			result.ManifestID = ""
@@ -566,6 +569,13 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 		if err = seedArchiveRollingUniverse(c, chunk, rolling); err != nil {
 			return result, err
 		}
+		if c.ObserveBatch == nil {
+			// Run only reads batch records (digest, quotes, funding, rolling universe),
+			// so the input may retain the very same Values maps.
+			if sharer, ok := input.(interface{ ShareBatchRecords() }); ok {
+				sharer.ShareBatchRecords()
+			}
+		}
 		driver := newReplayInput(input, c, chunk)
 		for {
 			batch, nextErr := driver.Next(ctx)
@@ -587,12 +597,8 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 				}
 			}
 			if c.HistoricalInput != nil {
-				for i := range batch.Records {
-					digest, hashErr := recordHasher.Digest(&batch.Records[i])
-					if hashErr != nil {
-						return result, hashErr
-					}
-					_, _ = inputDigest.Write(digest[:])
+				if hashErr := inputDigest.Add(batch.Records); hashErr != nil {
+					return result, hashErr
 				}
 			}
 			warming := now-c.DecisionDelayMS < chunk.From
