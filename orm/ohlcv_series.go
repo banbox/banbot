@@ -1193,11 +1193,19 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *ExSymbol, timeframe 
 	for i := range values {
 		targets[i+1] = &values[i]
 	}
+	dec := newRawDecoder(pgRows, len(fields))
+	var rowBlock []DataSeries
 	for pgRows.Next() {
 		timeMS = 0
 		clear(values)
-		if err := pgRows.Scan(targets...); err != nil {
-			return nil, err
+		decoded := false
+		if dec != nil {
+			timeMS, decoded = dec.decode(pgRows, values)
+		}
+		if !decoded {
+			if err := pgRows.Scan(targets...); err != nil {
+				return nil, err
+			}
 		}
 		valueMap := make(map[string]any, len(fields))
 		for i, field := range fields {
@@ -1207,7 +1215,12 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *ExSymbol, timeframe 
 		if exs != nil {
 			sid = exs.ID
 		}
-		row := &DataSeries{
+		if len(rowBlock) == 0 {
+			rowBlock = make([]DataSeries, 256)
+		}
+		row := &rowBlock[0]
+		rowBlock = rowBlock[1:]
+		*row = DataSeries{
 			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: timeMS + tfMSecs,
 			TimeFrame: timeframe, Closed: true, Values: valueMap, ExSymbol: exs,
 		}

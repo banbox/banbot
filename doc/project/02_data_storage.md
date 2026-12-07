@@ -18,6 +18,7 @@
 |---|---|
 | series.go | `SeriesInfo` / `SeriesBinding` / `SeriesField` / `DataRecord` / `DataSeries`；字段类型推断、OHLCV 视图、通用重采样（`ResampleDataSeriesWithSymbolState`） |
 | series_store.go | `SeriesStore` 门面：校验、规范化、写入、读取、缺口计算与补齐 |
+| series_decode.go | K 线页解码：二进制 float8/int8 列直接从线路字节解码并以块分配装箱（类型与 NULL 语义同 pgx Scan 到 `any`），其他类型回退 Scan；PostgreSQL 连接使用 256 KiB 读缓冲（`base.go:useLargeReadBuffer`） |
 | series_repo.go | `SeriesRepo` 接口与 `dbSeriesRepo` 实现：DDL、批量插入、删除、缺口、QuestDB 表重写、可见性等待 |
 | series_access.go | 包级便捷函数（`DefaultSeriesStore` 等）与 `BoundSeriesStore` |
 | series_range.go | 覆盖区间的 holes 计算与 coverage 更新 |
@@ -242,7 +243,7 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 - `config.TimeRange`、`config.HistoricalCoverage`、`config.Data.BTNoKlineDownload`、`config.StrictBacktest()`、`config.SpiderAddr`、`config.PreFire`（data 侧经 `RuntimeDeps.Config` 读取）。
 - 数据目录：`config.GetDataDir()`；K 线插入锁文件位于 `<dataDir>/locks/kline_insert`（kline_insert_lock.go:47）；逐笔缓存目录 `wscache`（ws_loader.go:199-204）。
 - 环境变量：`BanDataDir`、`BanStratDir`（config/biz.go）。`QDB_JAVA_OPTS` 在 questdb.go:226-227 被无条件覆盖。
-- 默认值：序列分页 20000 行（series_prefetch.go:40）；回放批大小 3000/20000（feeder.go:1624、1633）；`dirtyVers` 缓冲 5（provider.go:415）；ws 下载/切分 worker 为 min(CPU,8)（ws_loader.go:213-240）；HTTP 超时 120s（ws_loader.go:186）。
+- 默认值：序列分页 20000 行（series_prefetch.go:40）；回放批大小：实盘 3000，回测 QuestDB 20000、PostgreSQL 4000（`backtestPgBatchRows`，限制每个 feeder 驻留的已解码页）；`dirtyVers` 缓冲 5（provider.go:415）；ws 下载/切分 worker 为 min(CPU,8)（ws_loader.go:213-240）；HTTP 超时 120s（ws_loader.go:186）。
 
 ### 外部依赖
 

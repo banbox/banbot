@@ -1,6 +1,8 @@
 package strat
 
 import (
+	"strconv"
+
 	"github.com/banbox/banbot/orm"
 )
 
@@ -266,10 +268,17 @@ func (s *State) KlineSubFieldsShared(symbols *orm.SymbolState, sid int32, tf str
 		}
 		return defaultKlineFieldsShared
 	}
-	key := DataSubKey(orm.SeriesSourceKline, sid, tf)
-	var jobs []*StratJob
+	// The map lookups below use string(keyBuf), which does not allocate.
+	var keyStack [48]byte
+	keyBuf := append(keyStack[:0], orm.SeriesSourceKline...)
+	keyBuf = append(keyBuf, ':')
+	keyBuf = strconv.AppendInt(keyBuf, int64(sid), 10)
+	keyBuf = append(keyBuf, ':')
+	keyBuf = append(keyBuf, tf...)
+	var jobStack [4]*StratJob
+	jobs := jobStack[:0]
 	for _, accJobs := range jobsByAccount {
-		for _, job := range accJobs[key] {
+		for _, job := range accJobs[string(keyBuf)] {
 			dup := false
 			for _, old := range jobs {
 				if old == job {
@@ -312,7 +321,7 @@ func (s *State) KlineSubFieldsShared(symbols *orm.SymbolState, sid int32, tf str
 	if s.klineFieldCache == nil {
 		s.klineFieldCache = make(map[klineFieldKey]*klineFieldEntry)
 	}
-	s.klineFieldCache[ck] = &klineFieldEntry{jobs: jobs, fields: fields}
+	s.klineFieldCache[ck] = &klineFieldEntry{jobs: append([]*StratJob(nil), jobs...), fields: fields}
 	s.klineFieldMu.Unlock()
 	return fields
 }
