@@ -44,6 +44,8 @@ type ItemWallet struct {
 	// They are re-validated against the live map on every use, so direct map edits stay safe.
 	pendKeys []string
 	frozKeys []string
+	// lastMarginNeed is the shortfall of the last failed setMargin (read right after it, by the same caller).
+	lastMarginNeed float64
 }
 
 type BanWallets struct {
@@ -351,6 +353,16 @@ Set margin occupancy. Take priority from unrealized pol used upol. When insuffic
 	超出时释放到余额
 */
 func (iw *ItemWallet) SetMargin(odKey string, amount float64) *errs.Error {
+	if iw.setMargin(odKey, amount) {
+		return nil
+	}
+	return errs.NewMsg(core.ErrLowFunds, "%s Insufficient, frozen require: %s, %s",
+		iw.Coin, fmt.Sprintf("%.5f", iw.lastMarginNeed), odKey)
+}
+
+// setMargin is SetMargin without building the error (whose stack capture is costly when every order of a bar
+// fails the top-up). It reports false when the balance is insufficient; lastMarginNeed then holds the missing amount.
+func (iw *ItemWallet) setMargin(odKey string, amount float64) bool {
 	// Extract the old margin occupation value
 	// 提取旧保证金占用值
 	iw.lock.Lock()
@@ -396,16 +408,16 @@ func (iw *ItemWallet) SetMargin(odKey string, amount float64) *errs.Error {
 			//Insufficient balance
 			//余额不足
 			iw.UsedUPol -= upolCost
+			iw.lastMarginNeed = addVal
 			iw.lock.Unlock()
-			return errs.NewMsg(core.ErrLowFunds, "%s Insufficient, frozen require: %s, %s",
-				iw.Coin, fmt.Sprintf("%.5f", addVal), odKey)
+			return false
 		}
 		iw.Available -= addVal
 	}
 	iw.Frozens[odKey] = amount
 	iw.lock.Unlock()
 
-	return nil
+	return true
 }
 
 func (iw *ItemWallet) Reset() {
@@ -1039,8 +1051,7 @@ func (w *BanWallets) updateOdsView(odList []*ormo.InOutOrder, currency string) *
 		}
 		// The price trend is as expected. Margin required increases
 		// 价格走势和预期相同。所需保证金增长
-		err := wallet.SetMargin(odKey, curMargin)
-		if err != nil {
+		if !wallet.setMargin(odKey, curMargin) {
 			wallet.lock.Lock()
 			available := wallet.Available + wallet.Frozens[odKey]
 			wallet.lock.Unlock()
@@ -1268,7 +1279,11 @@ func (w *BanWallets) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
 	if !w.contractMarket() {
 		return equity
 	}
-	live := make([]*ormo.InOutOrder, 0, len(orders))
+	var scratch [32]*ormo.InOutOrder
+	live := scratch[:0]
+	if len(orders) > len(scratch) {
+		live = make([]*ormo.InOutOrder, 0, len(orders))
+	}
 	for _, od := range orders {
 		if od != nil && od.Status < ormo.InOutStatusFullExit {
 			live = append(live, od)
