@@ -1,6 +1,8 @@
 package strat
 
 import (
+	"strconv"
+
 	"github.com/banbox/banbot/orm"
 )
 
@@ -212,9 +214,33 @@ func CollectKlineSubFieldsWithSymbolState(symbols *orm.SymbolState, sid int32, t
 // registry, so two runtimes can subscribe to different extension columns for
 // the same symbol and timeframe.
 func (s *State) CollectKlineSubFields(symbols *orm.SymbolState, sid int32, tf string) []string {
-	fields := orm.NormalizeSeriesFields(orm.SeriesSourceKline, nil)
+	return append([]string(nil), s.KlineSubFieldsShared(symbols, sid, tf)...)
+}
+
+// klineFieldKey identifies one memoized K-line projection.
+type klineFieldKey struct {
+	symbols *orm.SymbolState
+	sid     int32
+	tf      string
+}
+
+// klineFieldEntry remembers the projection computed for an exact set of
+// consuming jobs. The projection is recomputed whenever that set changes.
+type klineFieldEntry struct {
+	jobs   []*StratJob
+	fields []string
+}
+
+var defaultKlineFieldsShared = orm.DefaultKlineFields()
+
+// KlineSubFieldsShared is CollectKlineSubFields without the defensive copy:
+// the returned slice is shared and must not be modified. The projection of a
+// job set is memoized because deriving it calls the strategies' declarative
+// OnPairInfos/OnDataSubs callbacks, which is far too costly to repeat for
+// every bar; it is recomputed when the set of jobs reading the stream changes.
+func (s *State) KlineSubFieldsShared(symbols *orm.SymbolState, sid int32, tf string) []string {
 	if s == nil {
-		return fields
+		return defaultKlineFieldsShared
 	}
 	if s != legacyState && symbols == nil {
 		symbols = s.Symbols
@@ -240,13 +266,29 @@ func (s *State) CollectKlineSubFields(symbols *orm.SymbolState, sid int32, tf st
 		} else {
 			s.infoJobsMu.RUnlock()
 		}
-		return fields
+		return defaultKlineFieldsShared
 	}
-	key := DataSubKey(orm.SeriesSourceKline, sid, tf)
-	seenJobs := make(map[*StratJob]bool)
+	// The map lookups below use string(keyBuf), which does not allocate.
+	var keyStack [48]byte
+	keyBuf := append(keyStack[:0], orm.SeriesSourceKline...)
+	keyBuf = append(keyBuf, ':')
+	keyBuf = strconv.AppendInt(keyBuf, int64(sid), 10)
+	keyBuf = append(keyBuf, ':')
+	keyBuf = append(keyBuf, tf...)
+	var jobStack [4]*StratJob
+	jobs := jobStack[:0]
 	for _, accJobs := range jobsByAccount {
-		for _, job := range accJobs[key] {
-			seenJobs[job] = true
+		for _, job := range accJobs[string(keyBuf)] {
+			dup := false
+			for _, old := range jobs {
+				if old == job {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				jobs = append(jobs, job)
+			}
 		}
 	}
 	if s == legacyState {
@@ -254,7 +296,19 @@ func (s *State) CollectKlineSubFields(symbols *orm.SymbolState, sid int32, tf st
 	} else {
 		s.infoJobsMu.RUnlock()
 	}
-	for job := range seenJobs {
+	if len(jobs) == 0 {
+		return defaultKlineFieldsShared
+	}
+	ck := klineFieldKey{symbols: symbols, sid: sid, tf: tf}
+	s.klineFieldMu.Lock()
+	if ent := s.klineFieldCache[ck]; ent != nil && sameJobSet(ent.jobs, jobs) {
+		fields := ent.fields
+		s.klineFieldMu.Unlock()
+		return fields
+	}
+	s.klineFieldMu.Unlock()
+	fields := orm.NormalizeSeriesFields(orm.SeriesSourceKline, nil)
+	for _, job := range jobs {
 		for _, sub := range CollectDataSubsWithSymbolState(symbols, job) {
 			if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.ID != sid || sub.TimeFrame != tf ||
 				orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
@@ -263,5 +317,30 @@ func (s *State) CollectKlineSubFields(symbols *orm.SymbolState, sid int32, tf st
 			fields = orm.MergeSeriesFields(fields, sub.Fields)
 		}
 	}
+	s.klineFieldMu.Lock()
+	if s.klineFieldCache == nil {
+		s.klineFieldCache = make(map[klineFieldKey]*klineFieldEntry)
+	}
+	s.klineFieldCache[ck] = &klineFieldEntry{jobs: append([]*StratJob(nil), jobs...), fields: fields}
+	s.klineFieldMu.Unlock()
 	return fields
+}
+
+func sameJobSet(a, b []*StratJob) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range b {
+		found := false
+		for _, y := range a {
+			if x == y {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

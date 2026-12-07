@@ -1421,6 +1421,9 @@ func newDBSeriesFeeder(deps *RuntimeDeps, symbols *orm.SymbolState, exs *orm.ExS
 /*
 TfSeriesLoader 用于分批加载某个品种的指定周期K线，然后逐个读取的场景
 */
+// backtestPgBatchRows is the page size of historical K-line reads on PostgreSQL.
+const backtestPgBatchRows = 4000
+
 type TfSeriesLoader struct {
 	BatchRows          int
 	BatchBytes         int64
@@ -1658,7 +1661,12 @@ func (f *TfSeriesLoader) SetNext() {
 	}
 	if backtest {
 		// QuestDB performs better with fewer, larger range queries than many small ones.
+		// PostgreSQL range scans are cheap per query, and every feeder keeps one decoded
+		// page alive, so a smaller page bounds the resident set across many symbols.
 		batchSize = 20000
+		if !f.questDB() {
+			batchSize = backtestPgBatchRows
+		}
 	}
 	if f.BatchRows > 0 {
 		batchSize = f.BatchRows

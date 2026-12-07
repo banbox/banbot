@@ -66,7 +66,7 @@ func cacheExSymbol(exs *ExSymbol) {
 }
 
 func exSymbolKey(exchange, market, symbol string, _ ...string) string {
-	return fmt.Sprintf("%s:%s:%s", exchange, market, symbol)
+	return exchange + ":" + market + ":" + symbol
 }
 
 func findExSymbol(exchange, market, symbol string) *ExSymbol {

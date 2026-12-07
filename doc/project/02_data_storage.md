@@ -18,6 +18,7 @@
 |---|---|
 | series.go | `SeriesInfo` / `SeriesBinding` / `SeriesField` / `DataRecord` / `DataSeries`；字段类型推断、OHLCV 视图、通用重采样（`ResampleDataSeriesWithSymbolState`） |
 | series_store.go | `SeriesStore` 门面：校验、规范化、写入、读取、缺口计算与补齐 |
+| series_decode.go | K 线页解码：二进制 float8/int8 列直接从线路字节解码并以块分配装箱（类型与 NULL 语义同 pgx Scan 到 `any`），其他类型回退 Scan；PostgreSQL 连接使用 256 KiB 读缓冲（`base.go:useLargeReadBuffer`） |
 | series_repo.go | `SeriesRepo` 接口与 `dbSeriesRepo` 实现：DDL、批量插入、删除、缺口、QuestDB 表重写、可见性等待 |
 | series_access.go | 包级便捷函数（`DefaultSeriesStore` 等）与 `BoundSeriesStore` |
 | series_range.go | 覆盖区间的 holes 计算与 coverage 更新 |
@@ -181,7 +182,7 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 ### 5. 回测回放
 
 - `NewHistProviderWithRuntimeDeps`（data/provider.go:353）→ `SetSeriesSubs`（:439，独立序列建 HistSeriesFeeder）→ `SubWarmPairs`（:628）→ `subWarmPairs`（:187）→ newFeeder（:390，`NewDBSeriesFeederWithRuntimeDeps`）→ `WarmTfs`（feeder.go:815）→ `getTfKlines`（:319，`AutoFetchSeriesWithOptions`）。
-- 运行：`LoopMain`（provider.go:771）→ `runHistFeedersWithDrainObserver`（:860）按 `getNextMS` 的最小堆调度（同一 bar 时间的并列项：回测 `histBarOrderFor` 为哈希序，键 = `BarPriority(barMS, symbol, bt_bar_order_seed)`，64 位 FNV-1a 加终混，中性、可复现、与输入顺序及品种增删无关；非回测保持品种名升序；再并列按品种名/插入序，issue 112）；每步 `GetBatch` → `CallNext` → `RunBatch` → `onNewData`（feeder.go:1001）→ `onStateOhlcvsWithErr`（:272）→ `fireCallBacks`（:394）。
+- 运行：`LoopMain`（provider.go:771）→ `runHistFeedersWithDrainObserver`（:860）按 `getNextMS` 的最小堆调度（同一 bar 时间的并列项：回测 `histBarOrderFor` 为哈希序，键 = `BarPriority(barMS, symbol, bt_bar_order_seed)`，64 位 FNV-1a 加终混，中性、可复现、与输入顺序及品种增删无关；非回测保持品种名升序；再并列按品种名/插入序，issue 112；堆项按 bar 时间缓存哈希优先级）；每步 `GetBatch` → `CallNext` → `RunBatch` → `onNewData`（feeder.go:1001）→ `onStateOhlcvsWithErr`（:272）→ `fireCallBacks`（:394）。
 - 独立序列回放：`HistSeriesFeeder.CallNext`（hist_series_feeder.go:143）→ `orm.SeriesStore.Read`。
 - 逐笔回放：`TradeFeeder.CallNext`（ws_feeder.go:161）→ `loadNextBatch`（:205）→ `WsDataLoader.LoadTrades`（ws_loader.go:270）。缓存未命中时 `submitTask` → `downloadWorker` → `downloadJob`（:616，归档 URL 经 `exg.BuildArchiveURL*`）→ `SplitBigZip`（:347）→ 每小时 `.bin`（`writeBinaryTrades`，:773）。
 
@@ -242,7 +243,7 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 - `config.TimeRange`、`config.HistoricalCoverage`、`config.Data.BTNoKlineDownload`、`config.StrictBacktest()`、`config.SpiderAddr`、`config.PreFire`（data 侧经 `RuntimeDeps.Config` 读取）。
 - 数据目录：`config.GetDataDir()`；K 线插入锁文件位于 `<dataDir>/locks/kline_insert`（kline_insert_lock.go:47）；逐笔缓存目录 `wscache`（ws_loader.go:199-204）。
 - 环境变量：`BanDataDir`、`BanStratDir`（config/biz.go）。`QDB_JAVA_OPTS` 在 questdb.go:226-227 被无条件覆盖。
-- 默认值：序列分页 20000 行（series_prefetch.go:40）；回放批大小 3000/20000（feeder.go:1624、1633）；`dirtyVers` 缓冲 5（provider.go:415）；ws 下载/切分 worker 为 min(CPU,8)（ws_loader.go:213-240）；HTTP 超时 120s（ws_loader.go:186）。
+- 默认值：序列分页 20000 行（series_prefetch.go:40）；回放批大小：实盘 3000，回测 QuestDB 20000、PostgreSQL 4000（`backtestPgBatchRows`，限制每个 feeder 驻留的已解码页）；`dirtyVers` 缓冲 5（provider.go:415）；ws 下载/切分 worker 为 min(CPU,8)（ws_loader.go:213-240）；HTTP 超时 120s（ws_loader.go:186）。
 
 ### 外部依赖
 

@@ -63,11 +63,19 @@ func openEntryLogger(args config.CmdArgs, location *time.Location) (*zap.Logger,
 		file = &lumberjack.Logger{Filename: args.Logfile, MaxSize: 300, MaxBackups: 10, MaxAge: 30}
 		writers = append(writers, zapcore.AddSync(file))
 	}
-	output := zapcore.NewMultiWriteSyncer(writers...)
+	var output zapcore.WriteSyncer = zapcore.NewMultiWriteSyncer(writers...)
+	var buffered *bufferedLogSyncer
+	if args.BufferedLog {
+		buffered = newBufferedLogSyncer(output)
+		output = buffered
+	}
 	encoder := config.NewDisplayLogEncoder(location)
 	logger := zap.New(log.NewTextCore(encoder, output, logLevel), zap.AddCaller(), zap.ErrorOutput(output))
 	return logger, func() {
 		_ = logger.Sync()
+		if buffered != nil {
+			buffered.Close()
+		}
 		if file != nil {
 			_ = file.Close()
 		}

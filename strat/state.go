@@ -90,6 +90,9 @@ type State struct {
 	infoSnapshot      *infoJobRegistrySnapshot
 	infoSnapshotDirty atomic.Bool
 
+	klineFieldMu    sync.Mutex
+	klineFieldCache map[klineFieldKey]*klineFieldEntry
+
 	derivedRegistry   atomic.Pointer[DerivedRegistry]
 	derivedDirty      atomic.Bool
 	derivedCompilerMu sync.Mutex

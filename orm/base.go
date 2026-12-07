@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	_ "embed"
@@ -22,6 +23,7 @@ import (
 	utils2 "github.com/banbox/banbot/utils"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -269,6 +271,9 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pg
 	} else if dbCfg.MaxPoolSize < 30 {
 		log.Warn("max_pool_size < 30 may cause connection exhaustion and hang during batch downloads",
 			zap.Int("cur", dbCfg.MaxPoolSize))
+	}
+	if !questDB {
+		useLargeReadBuffer(poolCfg.ConnConfig)
 	}
 	poolCfg.MaxConns = int32(dbCfg.MaxPoolSize)
 	connCtx, connCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1294,4 +1299,18 @@ func boolLit(v bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// pgReadBufferSize is the socket read-ahead of PostgreSQL connections. The
+// default 4 KiB chunk reader issues one read syscall per ~30 K-line rows, which
+// dominates large range scans; a larger buffer lets one syscall serve many rows.
+const pgReadBufferSize = 256 << 10
+
+func useLargeReadBuffer(cfg *pgx.ConnConfig) {
+	if cfg == nil {
+		return
+	}
+	cfg.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend {
+		return pgproto3.NewFrontend(bufio.NewReaderSize(r, pgReadBufferSize), w)
+	}
 }
