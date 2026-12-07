@@ -27,6 +27,8 @@ type LocalOrderMgr struct {
 	zeroAmts     map[string]int
 	stopBacktest func()
 	simMu        sync.Mutex
+	// settleCodes caches the settlement coin per symbol (see settleCodeOf); the simulated manager runs single-threaded under simMu.
+	settleCodes map[string]string
 	// 066: simulated time of the last in-run delist sweep
 	lastDelistSweepMS int64
 }
@@ -194,18 +196,16 @@ func (o *LocalOrderMgr) updateProfitAndWallets(allOpens, curOrders []*ormo.InOut
 	if o.isContract() && o.checkWallets() {
 		// Update all order margins and wallet status of this pricing currency for the contract
 		// 为合约更新此定价币的所有订单保证金和钱包情况
-		parts, parseErr := o.priceSymbolParts(evt.Symbol())
+		code, parseErr := o.settleCodeOf(evt.Symbol())
 		if parseErr != nil {
 			return parseErr
 		}
-		code := parts[2]
 		var orders []*ormo.InOutOrder
 		for _, od := range allOpens {
-			odParts, parseErr := o.priceSymbolParts(od.Symbol)
+			odSettle, parseErr := o.settleCodeOf(od.Symbol)
 			if parseErr != nil {
 				return parseErr
 			}
-			odSettle := odParts[2]
 			if odSettle == code && od.Status < ormo.InOutStatusFullExit {
 				orders = append(orders, od)
 			}
@@ -214,6 +214,23 @@ func (o *LocalOrderMgr) updateProfitAndWallets(allOpens, curOrders []*ormo.InOut
 		err = wallets.UpdateOds(orders, code)
 	}
 	return err
+}
+
+// settleCodeOf returns the settlement (pricing) coin of a symbol. Parsing it per open order on every bar is
+// wasteful, and the result only depends on the symbol, so successful lookups are remembered.
+func (o *LocalOrderMgr) settleCodeOf(symbol string) (string, *errs.Error) {
+	if code, ok := o.settleCodes[symbol]; ok {
+		return code, nil
+	}
+	parts, err := o.priceSymbolParts(symbol)
+	if err != nil {
+		return "", err
+	}
+	if o.settleCodes == nil {
+		o.settleCodes = make(map[string]string)
+	}
+	o.settleCodes[symbol] = parts[2]
+	return parts[2], nil
 }
 
 func (o *LocalOrderMgr) fillPendingOrdersAll(orders []*ormo.InOutOrder, curMap map[int64]bool, evt *orm.DataSeries) ([]*ormo.InOutOrder, *errs.Error) {
