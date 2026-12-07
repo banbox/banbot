@@ -1743,7 +1743,7 @@ func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Symb
 	}
 	var fields []string
 	if strategies != nil {
-		fields = strategies.CollectKlineSubFields(symbols, exs.ID, tf)
+		fields = strategies.KlineSubFieldsShared(symbols, exs.ID, tf)
 	} else {
 		// Explicit providers do not fall back to the process-wide strategy
 		// registry when no strategy state was supplied.

@@ -678,8 +678,15 @@ func (s *SymbolState) GetExSymbol2(exgName, market, symbol string, _ ...string) 
 	if s == nil {
 		return nil
 	}
+	// Build the key in a stack buffer; the map lookup with string(buf) does not allocate.
+	var stack [96]byte
+	buf := append(stack[:0], exgName...)
+	buf = append(buf, ':')
+	buf = append(buf, market...)
+	buf = append(buf, ':')
+	buf = append(buf, symbol...)
 	s.mu.RLock()
-	item := s.keySymbols[exSymbolKey(exgName, market, symbol)]
+	item := s.keySymbols[string(buf)]
 	s.mu.RUnlock()
 	return item
 }
