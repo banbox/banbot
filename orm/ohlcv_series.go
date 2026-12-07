@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -217,12 +218,26 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 	if dst == nil || src == nil {
 		return errs.NewMsg(core.ErrInvalidBars, "series row is nil")
 	}
-	if err := validateOHLCVSeries(src); err != nil {
+	// Reads the five required fields once, in the order validateOHLCVSeries checks them.
+	srcOpen, err := src.FloatValue("open")
+	if err != nil {
 		return errs.New(core.ErrInvalidBars, err)
 	}
-	srcVolume, err := src.VolumeValue()
+	srcHigh, err := src.FloatValue("high")
 	if err != nil {
-		return err
+		return errs.New(core.ErrInvalidBars, err)
+	}
+	srcLow, err := src.FloatValue("low")
+	if err != nil {
+		return errs.New(core.ErrInvalidBars, err)
+	}
+	srcClose, err := src.FloatValue("close")
+	if err != nil {
+		return errs.New(core.ErrInvalidBars, err)
+	}
+	srcVolume, err := src.FloatValue("volume")
+	if err != nil {
+		return errs.New(core.ErrInvalidBars, err)
 	}
 	if srcVolume <= 0 {
 		return nil
@@ -231,26 +246,10 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 	if valueErr != nil {
 		return valueErr
 	}
-	srcOpen, err := src.OpenValue()
-	if err != nil {
-		return err
-	}
-	srcHigh, err := src.HighValue()
-	if err != nil {
-		return err
-	}
-	srcLow, err := src.LowValue()
-	if err != nil {
-		return err
-	}
-	srcClose, err := src.CloseValue()
-	if err != nil {
-		return err
-	}
 	if dstVolume == 0 {
-		dst.Values["open"] = srcOpen
-		dst.Values["high"] = srcHigh
-		dst.Values["low"] = srcLow
+		putFloat(dst.Values, src.Values, "open", srcOpen)
+		putFloat(dst.Values, src.Values, "high", srcHigh)
+		putFloat(dst.Values, src.Values, "low", srcLow)
 	} else {
 		dstHigh, valueErr := dst.HighValue()
 		if valueErr != nil {
@@ -260,15 +259,30 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 		if valueErr != nil {
 			return valueErr
 		}
-		dst.Values["high"] = max(dstHigh, srcHigh)
-		dst.Values["low"] = min(dstLow, srcLow)
+		putFloat(dst.Values, src.Values, "high", max(dstHigh, srcHigh))
+		putFloat(dst.Values, src.Values, "low", min(dstLow, srcLow))
 	}
-	dst.Values["close"] = srcClose
+	putFloat(dst.Values, src.Values, "close", srcClose)
 	dst.Values["volume"] = dstVolume + srcVolume
 	dst.Values["quote"] = dst.QuoteValue() + src.QuoteValue()
 	dst.Values["buy_volume"] = dst.BuyVolumeValue() + src.BuyVolumeValue()
 	dst.Values["trade_num"] = dst.TradeNumValue() + src.TradeNumValue()
 	return nil
+}
+
+// putFloat stores v under key without allocating when an identical float64
+// box already exists: the destination keeps its value if it is bit-identical,
+// otherwise the source's box is shared when it holds exactly v.
+func putFloat(dst, src map[string]any, key string, v float64) {
+	bits := math.Float64bits(v)
+	if cur, ok := dst[key].(float64); ok && math.Float64bits(cur) == bits {
+		return
+	}
+	if sv, ok := src[key].(float64); ok && math.Float64bits(sv) == bits {
+		dst[key] = src[key]
+		return
+	}
+	dst[key] = v
 }
 
 func mergeOHLCVExtraFields(dst, src *DataSeries, rows []*DataSeries) error {

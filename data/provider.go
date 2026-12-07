@@ -1061,6 +1061,9 @@ type histFeederHeapItem struct {
 	feeder   IHistFeeder
 	order    uint64
 	barOrder histBarOrder
+	prio     uint64 // memoized BarPriority for prioMS
+	prioMS   int64
+	prioOK   bool
 }
 
 // histBarOrder selects how feeders due at the same bar time are ordered. Backtests (issue 112) use a neutral
@@ -1117,7 +1120,7 @@ func (h histFeederHeap) Len() int {
 }
 
 func (h histFeederHeap) Less(i, j int) bool {
-	a, b := h[i], h[j]
+	a, b := &h[i], &h[j]
 	aMS, bMS := a.feeder.getNextMS(), b.feeder.getNextMS()
 	if aMS != bMS {
 		return aMS < bMS
@@ -1126,7 +1129,7 @@ func (h histFeederHeap) Less(i, j int) bool {
 		aSymbol, bSymbol := a.feeder.getSymbol(), b.feeder.getSymbol()
 		if aSymbol != bSymbol {
 			if a.barOrder.hashed {
-				ha, hb := BarPriority(aMS, aSymbol, a.barOrder.seed), BarPriority(bMS, bSymbol, a.barOrder.seed)
+				ha, hb := a.priority(aMS, aSymbol), b.priority(bMS, bSymbol)
 				if ha != hb {
 					return ha < hb
 				}
@@ -1135,6 +1138,16 @@ func (h histFeederHeap) Less(i, j int) bool {
 		}
 	}
 	return a.order < b.order
+}
+
+// priority returns BarPriority(ms, symbol, seed), memoized per bar time: feeders
+// due at the same time are compared many times while the heap is rebalanced.
+func (it *histFeederHeapItem) priority(ms int64, symbol string) uint64 {
+	if !it.prioOK || it.prioMS != ms {
+		it.prio = BarPriority(ms, symbol, it.barOrder.seed)
+		it.prioMS, it.prioOK = ms, true
+	}
+	return it.prio
 }
 
 func (h histFeederHeap) Swap(i, j int) {

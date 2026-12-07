@@ -45,6 +45,7 @@ type DataFields struct {
 	klineFieldsRegistered bool
 	seriesFields          map[string]bool
 	seriesNames           []string
+	seriesList            []*ta.Series // seriesMap values in seriesNames order; rebuilt when the names change
 	seriesNameSet         map[string]struct{}
 	autoSeries            bool
 	configured            bool
@@ -312,6 +313,7 @@ func (d *DataFields) configureLocked(names []string) {
 	}
 	if changed {
 		sort.Strings(d.seriesNames)
+		d.seriesList = nil
 	}
 }
 
@@ -451,6 +453,7 @@ func (d *DataFields) update(evt *orm.DataSeries, endMS int64) {
 	}
 	if changed {
 		sort.Strings(d.seriesNames)
+		d.seriesList = nil
 	}
 	if len(d.seriesNames) == 0 {
 		return
@@ -487,20 +490,32 @@ func (d *DataFields) update(evt *orm.DataSeries, endMS int64) {
 	d.env.TimeStart = evt.TimeMS
 	d.env.TimeStop = endMS
 	d.env.BarNum++
-	for _, name := range d.seriesNames {
+	if len(d.seriesList) != len(d.seriesNames) {
+		d.seriesList = make([]*ta.Series, len(d.seriesNames))
+		for i, name := range d.seriesNames {
+			d.seriesList[i] = d.seriesMap[name]
+		}
+	}
+	for i, name := range d.seriesNames {
 		value := math.NaN()
 		if raw, ok := evt.Values[name]; ok && raw != nil {
 			if num, err := utils.ToFloat64(raw); err == nil {
 				value = num
 			}
 		}
-		series := d.seriesMap[name]
+		series := d.seriesList[i]
 		if series == nil {
 			series = d.env.NewSeries([]float64{value})
 			series.Time = endMS
 			d.seriesMap[name] = series
+			d.seriesList[i] = series
 		} else {
-			series.Append(value)
+			if series.Time >= series.Env.TimeStop {
+				series.Append(value) // repeated bar: Append reports it
+			}
+			// Same effect as series.Append(value) for a float64, without boxing it.
+			series.Time = series.Env.TimeStop
+			series.Data = append(series.Data, value)
 			if d.limit > 0 {
 				series.Cut(d.limit)
 			}
