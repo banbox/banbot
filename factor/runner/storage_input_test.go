@@ -450,7 +450,7 @@ func TestStorageOpenClosesEarlierReadersOnMetadataMismatch(t *testing.T) {
 }
 
 func TestStorageVisibleRejectsClosedInput(t *testing.T) {
-	s := &storageInput{latest: map[factor.StreamKey][]factor.VersionRecord{}}
+	s := &storageInput{latest: map[factor.StreamKey]*latestStream{}}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -524,6 +524,74 @@ func TestStorageOwnedPagesMatchCopiedPages(t *testing.T) {
 					t.Fatal("batch mutation leaked into retained history")
 				}
 			}
+		}
+	}
+}
+
+// TestStoragePruneMatchesFullHistory replays K-line pages with the runner's
+// query shape (decision grids every 5 bars, grid = now-delay) with and without
+// eager pruning / shared batch records: every Visible result, the retained-record
+// maximum and the batches must agree.
+func TestStoragePruneMatchesFullHistory(t *testing.T) {
+	const tf = "1m"
+	query := func(_ context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
+		var rows []*orm.DataSeries
+		for ts := (start + 59999) / 60000 * 60000; ts < end && len(rows) < limit && ts <= 3000000; ts += 60000 {
+			values := map[string]any{"close": float64(ts)/1000 + float64(sub.ExSymbol.ID), "volume": nil}
+			rows = append(rows, &orm.DataSeries{Source: orm.SeriesSourceKline, Sid: sub.ExSymbol.ID, TimeMS: ts, EndMS: ts + 60000, TimeFrame: tf, Closed: true, Values: values, ExSymbol: sub.ExSymbol})
+		}
+		return rows, nil
+	}
+	replay := func(prune, share bool, delay int64) (batches []HistoricalBatch, visible [][]factor.VersionRecord, maxRetained, listLen int) {
+		var streams []StorageStream
+		for sid := int32(1); sid <= 3; sid++ {
+			streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, ExSymbol: &orm.ExSymbol{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+		}
+		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "prune", PITPolicy: "static-approximation", FromMS: 60000, ToMS: 3000000, PageRows: 7, PrefetchRows: 21, Streams: streams, QueryPage: query, OwnedPages: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := Config{MaxRecords: 100000, DecisionDelayMS: delay, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
+		in, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		input := in.(*storageInput)
+		input.prune = prune
+		if share {
+			input.ShareBatchRecords()
+		}
+		for {
+			batch, err := input.Next(context.Background())
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			batches = append(batches, batch)
+			if grid := batch.AtMS - delay; grid > 0 && grid%(5*60000) == 0 {
+				v, err := input.Visible(context.Background(), grid, batch.AtMS, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				visible = append(visible, v)
+			}
+		}
+		for _, st := range input.latest {
+			listLen = max(listLen, len(st.rows))
+		}
+		return batches, visible, input.MaxRetainedRecords(), listLen
+	}
+	for _, delay := range []int64{0, 60000, 180000, 600000} {
+		wb, wv, wm, wl := replay(false, false, delay)
+		gb, gv, gm, gl := replay(true, true, delay)
+		if len(wb) == 0 || len(wv) == 0 || wm != gm || !reflect.DeepEqual(wb, gb) || !reflect.DeepEqual(wv, gv) {
+			t.Fatalf("pruned replay diverges (delay=%d): batches %d/%d visible %d/%d retained %d/%d", delay, len(wb), len(gb), len(wv), len(gv), wm, gm)
+		}
+		if gl >= wl && wl > 12 {
+			t.Fatalf("delay %d: pruning kept %d rows per stream (full history %d)", delay, gl, wl)
 		}
 	}
 }

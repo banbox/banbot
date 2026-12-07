@@ -138,7 +138,10 @@ func (f *storageInputFactory) Open(ctx context.Context, c Config, chunk Chunk) (
 	if c.MaxRecords < f.options.PrefetchRows+len(f.options.Streams) {
 		return nil, errors.New("runner: retained record budget cannot hold prefetch plus stream snapshots")
 	}
-	input := &storageInput{factory: f, config: c, latest: map[factor.StreamKey][]factor.VersionRecord{}}
+	input := &storageInput{factory: f, config: c, latest: map[factor.StreamKey]*latestStream{}, prevAt: math.MinInt64}
+	// Eager pruning needs the runner's query shape: Visible(grid=now-delay, now) with
+	// now never behind the previous delivered batch, no reception replay cutoff.
+	input.prune = !c.SourceEventDecisions && c.Snapshot.ReplayTime == 0
 	for _, stream := range f.options.Streams {
 		if c.Snapshot.SourceVersions[stream.Subscription.Source] != stream.SourceVersion || c.Snapshot.Schemas[stream.Subscription.Source] != stream.SchemaHash {
 			_ = input.Close()
@@ -212,12 +215,66 @@ type storageInput struct {
 	config            Config
 	cursors           []*storageCursor
 	assembly          []*storageCursor // cursors in batch-record order
-	latest            map[factor.StreamKey][]factor.VersionRecord
+	latest            map[factor.StreamKey]*latestStream
 	unread            int // loaded page rows not yet moved to latest
+	// prune enables eager removal of rows that can never be selected again;
+	// prevAt is the AtMS of the previous batch (lower bound of every later query's now).
+	prune  bool
+	prevAt int64
+	// shareBatch: the consumer treats batch records as read-only, so the retained
+	// copy is the batch record itself (see ShareBatchRecords).
+	shareBatch bool
 	retained, maximum int
 	closed            bool
 	// batchHint is the largest batch seen so far (capacity hint for the next one).
 	batchHint int
+}
+
+// latestStream holds the retained rows of one stream. pruned counts rows already
+// dropped because a newer row dominates them for every later Visible call; they
+// still count as retained (retained / MaxRetainedRecords are unchanged) until the
+// Visible call that would have removed them.
+type latestStream struct {
+	rows    []factor.VersionRecord
+	pruned  int
+	trigger int // prune scan runs once len(rows) reaches this
+}
+
+// ShareBatchRecords declares that callers never modify the Values of batch
+// records returned by Next. The retained history then references the same
+// Values map instead of a private copy (Visible still returns clones).
+func (s *storageInput) ShareBatchRecords() { s.shareBatch = true }
+
+// pruneStream drops rows of one stream that no later Visible call can select:
+// every later query has now >= floor and grid >= floor-delay, so a row with
+// EventTime <= floor-delay, AvailableAt <= floor and IngestedAt <= floor is
+// eligible for all of them, and only the newest such row can ever be selected.
+func (s *storageInput) pruneStream(st *latestStream, floor int64) {
+	thr := floor - s.config.DecisionDelayMS
+	best := -1
+	for i := range st.rows {
+		r := &st.rows[i]
+		if r.EventTime > thr || r.AvailableAt > floor || r.IngestedAt > floor {
+			continue
+		}
+		if best < 0 || r.EventTime > st.rows[best].EventTime || r.EventTime == st.rows[best].EventTime && r.Revision > st.rows[best].Revision {
+			best = i
+		}
+	}
+	if best >= 0 {
+		kept := st.rows[:0]
+		for i := range st.rows {
+			r := &st.rows[i]
+			if i == best || r.EventTime > thr || r.AvailableAt > floor || r.IngestedAt > floor {
+				kept = append(kept, *r)
+			} else {
+				st.pruned++
+			}
+		}
+		clear(st.rows[len(kept):])
+		st.rows = kept
+	}
+	st.trigger = 2*len(st.rows) + 4
 }
 
 func (s *storageInput) WarmupFrom() int64 {
@@ -438,7 +495,9 @@ func (s *storageInput) Next(ctx context.Context) (HistoricalBatch, error) {
 			cursor.index++
 			s.unread--
 			var clone factor.VersionRecord
-			if cursor.scalarPage {
+			if s.shareBatch {
+				clone = record
+			} else if cursor.scalarPage {
 				clone = factor.CloneScalarRecord(record)
 			} else {
 				var err error
@@ -447,7 +506,15 @@ func (s *storageInput) Next(ctx context.Context) (HistoricalBatch, error) {
 				}
 			}
 			key := factor.StreamKey{SID: record.Series.Sid, Source: record.Series.Source, TimeFrame: record.Series.TimeFrame}
-			s.latest[key] = append(s.latest[key], clone)
+			st := s.latest[key]
+			if st == nil {
+				st = &latestStream{trigger: 4}
+				s.latest[key] = st
+			}
+			st.rows = append(st.rows, clone)
+			if s.prune && s.prevAt != math.MinInt64 && len(st.rows) >= st.trigger {
+				s.pruneStream(st, s.prevAt)
+			}
 			s.retained++
 			batch.Records = append(batch.Records, record)
 			if err := s.checkBound(); err != nil {
@@ -456,6 +523,7 @@ func (s *storageInput) Next(ctx context.Context) (HistoricalBatch, error) {
 		}
 	}
 	sortHistoricalRecords(batch.Records)
+	s.prevAt = next
 	s.batchHint = max(s.batchHint, len(batch.Records))
 	return batch, nil
 }
@@ -467,7 +535,8 @@ func (s *storageInput) Visible(ctx context.Context, grid, now, replay int64) ([]
 		return nil, errors.New("runner: storage input closed")
 	}
 	var result []factor.VersionRecord
-	for key, rows := range s.latest {
+	for _, st := range s.latest {
+		rows := st.rows
 		latest := -1
 		for i, row := range rows {
 			if row.EventTime > grid || row.AvailableAt > now || row.IngestedAt > now || replay != 0 && row.IngestedAt > replay {
@@ -497,7 +566,9 @@ func (s *storageInput) Visible(ctx context.Context, grid, now, replay int64) ([]
 			}
 		}
 		clear(rows[len(kept):])
-		s.latest[key] = kept
+		s.retained -= st.pruned
+		st.rows, st.pruned = kept, 0
+		st.trigger = 2*len(kept) + 4
 	}
 	sort.Slice(result, func(i, j int) bool {
 		a, b := result[i], result[j]
