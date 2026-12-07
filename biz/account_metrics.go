@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
@@ -105,6 +106,12 @@ func snapshotOpenOrdersSlice(openOds map[int64]*ormo.InOutOrder) []*ormo.InOutOr
 }
 
 func sumOpenContractProfits(orders []*ormo.InOutOrder) float64 {
+	return sumOpenContractProfitsWith(nil, orders)
+}
+
+// sumOpenContractProfitsWith adds the profits of the live orders in ascending order ID (a stable float sum order).
+// cache, when non-nil, remembers the ID order of the previous call so an unchanged order set is not sorted again.
+func sumOpenContractProfitsWith(cache *idOrderCache, orders []*ormo.InOutOrder) float64 {
 	if len(orders) == 0 {
 		return 0
 	}
@@ -118,14 +125,110 @@ func sumOpenContractProfits(orders []*ormo.InOutOrder) float64 {
 			live = append(live, od)
 		}
 	}
-	slices.SortFunc(live, func(a, b *ormo.InOutOrder) int { return cmp.Compare(a.ID, b.ID) })
 	var sum float64
-	for _, od := range live {
-		if !math.IsNaN(od.Profit) && !math.IsInf(od.Profit, 0) {
-			sum += od.Profit
+	add := func(sorted []*ormo.InOutOrder) {
+		for _, od := range sorted {
+			if !math.IsNaN(od.Profit) && !math.IsInf(od.Profit, 0) {
+				sum += od.Profit
+			}
 		}
 	}
+	if cache == nil {
+		slices.SortFunc(live, func(a, b *ormo.InOutOrder) int { return cmp.Compare(a.ID, b.ID) })
+		add(live)
+		return sum
+	}
+	cache.withSorted(live, add)
 	return sum
+}
+
+// idOrderCache returns orders sorted by ID, remembering the previous sorted result. A call whose order set is
+// identical to the previous one (same order objects, any input order) is answered with a binary search per order
+// instead of a sort. It only trusts the cache when all IDs are distinct, so the result always equals what
+// sorting the input by ID returns.
+type idOrderCache struct {
+	mu   sync.Mutex
+	ods  []*ormo.InOutOrder
+	tmp  []*ormo.InOutOrder
+	ids  []int64
+	seen []bool
+}
+
+// withSorted calls fn with the orders in ascending ID order, under the cache lock. fn must treat the slice as
+// read-only and must not keep it; orders itself is never modified.
+func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InOutOrder)) {
+	if len(orders) < 2 {
+		fn(orders)
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Strictly ascending IDs: the sorted order is unique and equals the input.
+	asc := true
+	for i := 1; i < len(orders); i++ {
+		if orders[i-1].ID >= orders[i].ID {
+			asc = false
+			break
+		}
+	}
+	if asc {
+		fn(orders)
+		return
+	}
+	if len(c.ods) == len(orders) {
+		if cap(c.seen) < len(orders) {
+			c.seen = make([]bool, len(orders))
+		}
+		seen := c.seen[:len(orders)]
+		clear(seen)
+		hit := true
+		next := 0 // inputs are usually in nearly ascending ID order: try the following slot first
+		for _, od := range orders {
+			idx := next
+			if idx >= len(c.ods) || c.ods[idx] != od || c.ids[idx] != od.ID {
+				var found bool
+				idx, found = slices.BinarySearch(c.ids, od.ID)
+				if !found || c.ods[idx] != od {
+					hit = false
+					break
+				}
+			}
+			if seen[idx] {
+				hit = false
+				break
+			}
+			seen[idx] = true
+			next = idx + 1
+		}
+		if hit {
+			fn(c.ods)
+			return
+		}
+	}
+	tmp := append(c.tmp[:0], orders...)
+	c.tmp = tmp
+	slices.SortFunc(tmp, func(a, b *ormo.InOutOrder) int { return cmp.Compare(a.ID, b.ID) })
+	unique := true
+	for i := 1; i < len(tmp); i++ {
+		if tmp[i-1].ID == tmp[i].ID {
+			unique = false
+			break
+		}
+	}
+	if unique {
+		c.ods, c.tmp = tmp, c.ods
+		if cap(c.ids) < len(tmp) {
+			c.ids = make([]int64, len(tmp))
+		}
+		c.ids = c.ids[:len(tmp)]
+		for i, od := range tmp {
+			c.ids[i] = od.ID
+		}
+	} else {
+		c.ods = c.ods[:0]
+		c.ids = c.ids[:0]
+	}
+	fn(tmp)
 }
 
 func (w *BanWallets) realtimeCoinPrice(coin string) float64 {
@@ -235,10 +338,10 @@ func (w *BanWallets) AccountMetrics(open []*ormo.InOutOrder, ordersSynced bool) 
 		if cachedUPol != 0 {
 			equity += cachedUPol
 		} else if isContract && ordersSynced {
-			equity += sumOpenContractProfits(open)
+			equity += sumOpenContractProfitsWith(&w.odIDCache, open)
 		}
 	} else if isContract {
-		equity += sumOpenContractProfits(open)
+		equity += sumOpenContractProfitsWith(&w.odIDCache, open)
 	}
 
 	w.peakMu.Lock()

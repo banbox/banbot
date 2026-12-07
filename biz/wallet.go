@@ -40,6 +40,10 @@ type ItemWallet struct {
 	UsedUPol      float64            // Used unrealized profit and loss (used as margin for other orders). 已占用的未实现盈亏（用作其他订单的保证金）
 	Withdraw      float64            // Cash withdrawal from balance will not be used for trading. 从余额提现的，不会用于交易
 	lock          deadlock.Mutex
+	// pendKeys/frozKeys cache the sorted keys of Pendings/Frozens for Used (guarded by lock).
+	// They are re-validated against the live map on every use, so direct map edits stay safe.
+	pendKeys []string
+	frozKeys []string
 }
 
 type BanWallets struct {
@@ -66,10 +70,12 @@ type BanWallets struct {
 	syncLock sync.Mutex
 	// skipWarned records coins already reported by calcLegal as having no valid
 	// mark price, so the (per-bar, high frequency) warning is emitted once per coin.
-	skipWarned sync.Map
-	peakMu     sync.Mutex
-	peakEquity float64
-	shortage   fundShortageLog
+	skipWarned  sync.Map
+	peakMu      sync.Mutex
+	peakEquity  float64
+	shortage    fundShortageLog
+	odIDCache   idOrderCache
+	odViewCache idOrderCache
 }
 
 // WalletStaleMS is the max age of exchange balances before they are fetched
@@ -268,15 +274,46 @@ func (iw *ItemWallet) Used() float64 {
 	if allVal, ok := iw.Pendings["*"]; ok {
 		sumVal += allVal
 	} else {
-		sumVal += sumWalletMap(iw.Pendings)
+		sumVal += sumWalletMapCached(iw.Pendings, &iw.pendKeys)
 	}
 	if allVal, ok := iw.Frozens["*"]; ok {
 		sumVal += allVal
 	} else {
-		sumVal += sumWalletMap(iw.Frozens)
+		sumVal += sumWalletMapCached(iw.Frozens, &iw.frozKeys)
 	}
 	iw.lock.Unlock()
 	return sumVal
+}
+
+// sumWalletMapCached adds the values in ascending key order, exactly like sumWalletMap. cache holds the sorted
+// keys of the previous call: when the map still has the same key set (same length and every cached key present)
+// the sort is skipped; otherwise the keys are rebuilt.
+func sumWalletMapCached(values map[string]float64, cache *[]string) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	if keys := *cache; len(keys) == len(values) {
+		var total float64
+		ok := true
+		for _, key := range keys {
+			v, exists := values[key]
+			if !exists {
+				ok = false
+				break
+			}
+			total += v
+		}
+		if ok {
+			return total
+		}
+	}
+	keys := sortedWalletKeys(values, (*cache)[:0])
+	*cache = keys
+	var total float64
+	for _, key := range keys {
+		total += values[key]
+	}
+	return total
 }
 
 func sumWalletMap(values map[string]float64) float64 {
@@ -906,7 +943,12 @@ func (w *BanWallets) UpdateOds(odList []*ormo.InOutOrder, currency string) *errs
 		}
 		return nil
 	}
-	odList = w.walletOrderView(odList)
+	return w.withWalletOrderView(odList, func(view []*ormo.InOutOrder) *errs.Error {
+		return w.updateOdsView(view, currency)
+	})
+}
+
+func (w *BanWallets) updateOdsView(odList []*ormo.InOutOrder, currency string) *errs.Error {
 	// All orders are for the same pricing coin, get the wallet of this coin in advance
 	// 所有订单都是同一个定价币，提前获取此币的钱包
 	wallet := w.Get(currency)
@@ -1018,6 +1060,23 @@ func legacyWalletOrderView(orders []*ormo.InOutOrder) []*ormo.InOutOrder {
 		return cmp.Compare(a.ID, b.ID)
 	})
 	return result
+}
+
+// withWalletOrderView calls fn with the same order sequence walletOrderView returns, without cloning and sorting
+// when the order set did not change since the previous call.
+func (w *BanWallets) withWalletOrderView(orders []*ormo.InOutOrder, fn func([]*ormo.InOutOrder) *errs.Error) *errs.Error {
+	sortIt := false
+	if w != nil && w.runtimeBound {
+		sortIt = w.runtimeBacktest
+	} else {
+		sortIt = core.BackTestMode
+	}
+	if !sortIt || len(orders) < 2 {
+		return fn(orders)
+	}
+	var res *errs.Error
+	w.odViewCache.withSorted(orders, func(sorted []*ormo.InOutOrder) { res = fn(sorted) })
+	return res
 }
 
 func (w *BanWallets) walletOrderView(orders []*ormo.InOutOrder) []*ormo.InOutOrder {
@@ -1215,10 +1274,11 @@ func (w *BanWallets) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
 			live = append(live, od)
 		}
 	}
-	slices.SortFunc(live, func(a, b *ormo.InOutOrder) int { return cmp.Compare(a.ID, b.ID) })
-	for _, od := range live {
-		equity += od.Profit
-	}
+	w.odIDCache.withSorted(live, func(sorted []*ormo.InOutOrder) {
+		for _, od := range sorted {
+			equity += od.Profit
+		}
+	})
 	return equity
 }
 

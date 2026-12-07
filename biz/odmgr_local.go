@@ -29,8 +29,6 @@ type LocalOrderMgr struct {
 	simMu        sync.Mutex
 	// 066: simulated time of the last in-run delist sweep
 	lastDelistSweepMS int64
-	// sortedOpens caches the closed-bar order of the account's open orders, guarded by the open-order lock.
-	sortedOpens []*ormo.InOutOrder
 }
 
 type FnOdCb = func(od *ormo.InOutOrder, isEnter bool)

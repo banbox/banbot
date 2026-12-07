@@ -148,12 +148,23 @@ func (t *Trader) closedBarOpenOrders(orders map[int64]*ormo.InOutOrder, manager 
 	if !ok || local == nil || !orderedBacktestFor(t.runtime) {
 		return executionOpenOrders(orders, t.runtime)
 	}
-	if !isExecutionOrderOf(local.sortedOpens, orders) {
-		sorted := executionOpenOrders(orders, t.runtime)
-		// Appending to a shared snapshot must always reallocate.
-		local.sortedOpens = sorted[:len(sorted):len(sorted)]
+	return local.cachedOpenOrders(orders)
+}
+
+// cachedOpenOrders is executionOpenOrders for backtests with a per-manager cache: while the cached result still
+// equals a fresh sort it is returned as is. The returned slice is shared between calls and must not be modified.
+// The caller holds the open-order lock.
+func (o *OrderMgr) cachedOpenOrders(orders map[int64]*ormo.InOutOrder) []*ormo.InOutOrder {
+	deps := o.executionDeps()
+	if !orderedBacktestFor(deps) {
+		return executionOpenOrders(orders, deps)
 	}
-	return local.sortedOpens
+	if !isExecutionOrderOf(o.sortedOpens, orders) {
+		sorted := executionOpenOrders(orders, deps)
+		// Appending to a shared snapshot must always reallocate.
+		o.sortedOpens = sorted[:len(sorted):len(sorted)]
+	}
+	return o.sortedOpens
 }
 
 // isExecutionOrderOf reports whether sorted holds exactly the orders of the map in strictly increasing

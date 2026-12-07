@@ -96,6 +96,8 @@ type OrderMgr struct {
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
 	signalLog       *BacktestSignalLog
+	// sortedOpens caches the backtest order of the account's open orders, guarded by the open-order lock.
+	sortedOpens []*ormo.InOutOrder
 
 	fundingMu       sync.Mutex
 	fundingRepo     orm.SeriesRepo
@@ -990,7 +992,7 @@ func (o *OrderMgr) syncJobOrders(job *strat.StratJob) {
 	}
 	openOds, lock := o.openOrders()
 	lock.Lock()
-	curOrders := executionOpenOrders(openOds, o.executionDeps())
+	curOrders := o.cachedOpenOrders(openOds)
 	lock.Unlock()
 	pending := job.PendingEntryCount()
 	job.UpdateOrders(curOrders)
