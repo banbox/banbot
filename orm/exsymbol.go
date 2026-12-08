@@ -410,18 +410,8 @@ func EnsureExgSymbols(exchange banexg.BanExchange) *errs.Error {
 		// 中国期货需要在EnsureSymbols后再次调用LoadMarkets传入symbols才能加载成功
 		_, err = LoadMarkets(exchange, false)
 	} else {
-		// Mark the coins that are not returned by the exchange as delisted
-		var editList []*ExSymbol
-		for _, exs := range loadDefaultSymbolState().GetExSymbolsByID(exInfo.ID, exInfo.MarketType) {
-			if exs.Exchange != exInfo.ID || exs.Market != exInfo.MarketType || exs.DelistMs > 0 {
-				continue
-			}
-			if _, ok := exInfo.Markets[exs.Symbol]; !ok {
-				item := *exs
-				item.DelistMs = btime.UTCStamp()
-				editList = append(editList, &item)
-			}
-		}
+		editList := listingEdits(loadDefaultSymbolState().GetExSymbolsByID(exInfo.ID, exInfo.MarketType),
+			exInfo.ID, exInfo.MarketType, exInfo.Markets, btime.UTCStamp())
 		if len(editList) > 0 {
 			pq, conn2, err2 := Conn(nil)
 			if err2 != nil {
@@ -441,6 +431,35 @@ func EnsureExgSymbols(exchange banexg.BanExchange) *errs.Error {
 		}
 	}
 	return err
+}
+
+// listingEdits returns the catalog rows whose delist time no longer matches the
+// exchange market table: symbols the exchange stopped returning are marked as
+// delisted, and a delist mark is cleared once the exchange lists the symbol as
+// tradable again. Without the second case a symbol that was missing or inactive
+// in one market snapshot would stay cut off from downloads and feeds forever.
+func listingEdits(rows map[int32]*ExSymbol, exgID, marketType string, markets banexg.MarketMap, nowMS int64) []*ExSymbol {
+	var edits []*ExSymbol
+	for _, exs := range rows {
+		if exs.Exchange != exgID || exs.Market != marketType {
+			continue
+		}
+		market, listed := markets[exs.Symbol]
+		delistMS := exs.DelistMs
+		if delistMS == 0 && !listed {
+			delistMS = nowMS
+		} else if delistMS > 0 && listed && market.Active && market.Expiry == 0 {
+			delistMS = 0
+			log.Warn("symbol is tradable again, clear its delist time", zap.Int32("sid", exs.ID),
+				zap.String("exchange", exgID), zap.String("market", marketType), zap.String("symbol", exs.Symbol))
+		}
+		if delistMS != exs.DelistMs {
+			item := *exs
+			item.DelistMs = delistMS
+			edits = append(edits, &item)
+		}
+	}
+	return edits
 }
 
 func registrationMarkets(exInfo *banexg.ExgInfo, current banexg.MarketMap, includeSnapshot bool) banexg.MarketMap {
