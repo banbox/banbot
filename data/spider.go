@@ -966,19 +966,50 @@ func (m *Miner) startLoopKLines() {
 		// Run once for newly subscribed pairs, then keep the schedule instance-local.
 		// A process-wide cron entry would survive this Spider and leak callbacks into
 		// the next runtime.
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
+		// Each later round runs a fixed lag after the minute closes: a free-running
+		// ticker would keep the spider's start second and delay every bar by it.
 		for {
 			if !m.fetchLoopKlines(mntMSecs, curTF, prefix) {
 				return
 			}
+			wait := klineLoopWaitMS(m.deps.utcStamp(), mntMSecs)
+			timer := time.NewTimer(time.Duration(wait) * time.Millisecond)
 			select {
 			case <-m.spider.ctx.Done():
+				timer.Stop()
 				return
-			case <-ticker.C:
+			case <-timer.C:
 			}
 		}
 	}()
+}
+
+const (
+	// klineLoopLagMS is how long after a bar closes the polling loop asks for it.
+	klineLoopLagMS = 2000
+	// klineLoopMaxLimit caps the explicit page size; longer gaps use the exchange default page.
+	klineLoopMaxLimit = 99
+)
+
+// klineLoopWaitMS returns the wait until the next polling round: klineLoopLagMS
+// after the next bar boundary, or after the current one when it is not reached yet.
+func klineLoopWaitMS(nowMS, tfMSecs int64) int64 {
+	offset := nowMS % tfMSecs
+	if offset < klineLoopLagMS {
+		return klineLoopLagMS - offset
+	}
+	return tfMSecs - offset + klineLoopLagMS
+}
+
+// klineLoopLimit sizes a polling request to the missing closed bars plus the
+// unfinished one. Exchanges weight kline requests by page size, so asking for the
+// default page each minute throttles the whole batch behind the rate limiter.
+func klineLoopLimit(nowMS, expectMS, tfMSecs int64) int {
+	need := (nowMS-expectMS)/tfMSecs + 2
+	if need > klineLoopMaxLimit {
+		return 0
+	}
+	return int(max(need, 2))
 }
 
 // fetchLoopKlines fetches one completed-bar batch. It returns false only when
@@ -1015,7 +1046,7 @@ func (m *Miner) fetchLoopKlines(mntMSecs int64, curTF, prefix string) bool {
 			}
 			log.Debug("try fetch kline", zap.Int32("sid", sta.Sid), zap.String("pair", p),
 				zap.Int64("time", sta.ExpectMS))
-			bars, err := m.exchange.FetchOHLCV(p, curTF, sta.ExpectMS, 0, nil)
+			bars, err := m.exchange.FetchOHLCV(p, curTF, sta.ExpectMS, klineLoopLimit(curTimeMS, sta.ExpectMS, mntMSecs), nil)
 			if err != nil {
 				code := fmt.Sprintf("%s.%s.%s", m.ExgName, m.Market, p)
 				log.Error("FetchOHLCV fail", zap.String("exg", code), zap.Error(err))
