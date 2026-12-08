@@ -198,7 +198,7 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 
 - `RunLiveSpiderWithRuntimeDeps`（data/spider.go:1099）→ `prepareLiveSpider`（:1119）：storage Prepare → startup → `consumeSeriesWriteQ`（:49）与 `monitorSubscriptions`。
 - `RunLiveSpiderWithRuntimeDeps` 在所属 runtime 的上下文取消时主动 `Stop` spider（关闭监听器），否则 `RunForever` 停在 `Accept` 上，`hub`/`spider` 进程不会响应 SIGINT/SIGTERM。
-- 客户端 `watch_pairs` / `unwatch_pairs`：`makeInitConn`（:1199）→ `getMiner`（:1154）→ `newMiner`（:467）。`Miner.SubPairs`（:522）分发到 `loopKLines`（:922，分钟 ticker 调 `FetchOHLCV`）、`watchKLines`（:784）、`watchTrades`（:622）、`watchOdBooks`（:722）、`watchPrices`（:676）。
+- 客户端 `watch_pairs` / `unwatch_pairs`：`makeInitConn`（:1199）→ `getMiner`（:1154）→ `newMiner`（:467）。`Miner.SubPairs`（:522）分发到 `loopKLines`（:922，首轮立即执行，之后每分钟收盘后固定延迟 `klineLoopLagMS`=2s 调 `FetchOHLCV`，与 spider 启动秒数无关；`klineLoopLimit` 只请求缺失的已收盘 bar 加未完成的一根，缺口超过 `klineLoopMaxLimit`=99 根时传 0 用交易所默认分页，避免按分页大小计权的限流拖慢整批）、`watchKLines`（:784）、`watchTrades`（:622）、`watchOdBooks`（:722）、`watchPrices`（:676）。
 - K 线：`sidMap` / `writeQ`（spider.go:1043-1067）→ `consumeSeriesWriteQ` → `trySaveSeriesWithRuntimeDeps`（common.go:71）→ `observeClosedSeries` → Broadcast。`klineParallelNum=6`（spider.go:38）；writeQ 容量 9999（:337）。
 - 启动时 `data/spider.go:405` 调用 `EnsureTimescaleCompressionWithStorage`，随后 :408 调用 `purgeSpiderKlineUn`。
 
@@ -210,7 +210,7 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 ### 9. 数据库表替换（QuestDB）
 
 - 主路径 `maintainCompactTableAtRoot`（orm/compact.go:550）→ `execCompactLockedAtRoot`（:780）→ CTAS（:810）→ `waitCompactVisibleCount`（:743）→ 校验临时表快照（:818）→ `replaceVerifiedCompactTableAtRoot`（:837）：校验源表（:841）→ 写恢复标记（:848）→ RENAME 源为 backup（:851）→ RENAME 临时表为源（:854）→ 激活后校验（:869）→ DROP backup（:886）→ 清除标记（:891）。
-- 可见性等待统一走 `waitForQuestCondition`（orm/questdb_visibility.go:195），通用超时 3s / 50ms（:183-184），压缩 30s / 100ms（compact.go:107-108），K 线插入可见性 30s（kline_insert_lock.go:25）。
+- 可见性等待统一走 `waitForQuestCondition`（orm/questdb_visibility.go:195），通用超时 3s / 50ms（:183-184），压缩 30s / 100ms（compact.go:107-108），K 线插入可见性 30s（kline_insert_lock.go:25，覆盖区间等待与 `waitForQuestKlineTimestampVisible` 的写后行等待共用）。行等待超时返回 `ErrTimeout`（调用方保留 `ins_kline_q` 恢复标记）；若 `wal_tables()` 显示该表 WAL 已挂起，则返回带 `ALTER TABLE ... RESUME WAL` 提示的 `ErrDbReadFail`。
 - 恢复：`questdb_visibility.go` 中的 swap intent 文件在启动时检查 source/temp/backup 三表存在性并分支处理（约 :1683-1810）。
 
 ### 10. SID 与标的

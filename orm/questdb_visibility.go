@@ -576,7 +576,9 @@ func waitForQuestKlineTimestampVisible(ctx context.Context, q *Queries, sid int3
 	tblName := "kline_" + timeframe
 	sqlText := fmt.Sprintf(`SELECT count(*) > 0 FROM %s
 	WHERE sid = $1 AND ts = cast($2 as timestamp)`, tblName)
-	ok, err := questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+	// The row was just written through WAL; bulk backfill after downtime can keep the
+	// apply job behind for longer than the generic read-after-write timeout.
+	ok, err := questWaitForCondition(ctx, klineInsertQuestVisibilityGrace, questReadAfterWritePollInterval, func() (bool, error) {
 		var visible bool
 		if err := q.db.QueryRow(ctx, sqlText, sid, timeMS*1000).Scan(&visible); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -590,7 +592,15 @@ func waitForQuestKlineTimestampVisible(ctx context.Context, q *Queries, sid int3
 		return NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrDbReadFail,
+		// A suspended WAL table accepts inserts but never applies them: waiting longer or
+		// restarting cannot help, so name the state instead of reporting a plain timeout.
+		if _, _, suspended, walErr := queryCompactWalFallback(ctx, q.db, tblName); walErr == nil && suspended {
+			return errs.NewMsg(core.ErrDbReadFail,
+				"questdb WAL table %s is suspended, written rows stay invisible: sid=%d timeframe=%s time=%d; "+
+					"fix the cause in the QuestDB log, then run: ALTER TABLE %s RESUME WAL",
+				tblName, sid, timeframe, timeMS, tblName)
+		}
+		return errs.NewMsg(core.ErrTimeout,
 			"questdb kline row not visible before timeout: sid=%d timeframe=%s time=%d", sid, timeframe, timeMS)
 	}
 	return nil

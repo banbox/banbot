@@ -686,20 +686,75 @@ func TestWaitForQuestKlineTimestampVisiblePolls(t *testing.T) {
 	}
 }
 
-func TestWaitForQuestKlineTimestampVisibleTimesOut(t *testing.T) {
-	installQuestWaitScript(t, 1)
-
-	db := &visibilityDBStub{
-		queryRow: func(string, ...interface{}) pgx.Row {
+// klineRowNeverVisibleDB answers the row probe with "not visible" and the
+// wal_tables() probe with the given state.
+func klineRowNeverVisibleDB(t *testing.T, suspended bool, walErr error) DBTX {
+	t.Helper()
+	return walProbeDB{&visibilityDBStub{
+		queryRow: func(sql string, args ...interface{}) pgx.Row {
+			if strings.Contains(sql, "wal_tables()") {
+				if len(args) != 1 || args[0] != "kline_1m" {
+					t.Fatalf("unexpected wal_tables args: %v", args)
+				}
+				return visibilityRowStub{scan: func(dest ...interface{}) error {
+					if walErr != nil {
+						return walErr
+					}
+					*dest[0].(*int64) = 9
+					*dest[1].(*int64) = 4
+					*dest[2].(*bool) = suspended
+					return nil
+				}}
+			}
 			return visibilityRowStub{scan: func(dest ...interface{}) error {
 				*dest[0].(*bool) = false
 				return nil
 			}}
 		},
-	}
+	}}
+}
 
-	if err := waitForQuestKlineTimestampVisible(context.Background(), New(db), 1, "1m", 60_000); err == nil {
-		t.Fatal("expected visibility timeout error")
+// walProbeDB lets a test script wal_tables() itself; visibilityDBStub answers it
+// with a healthy table before the scripted queryRow is consulted.
+type walProbeDB struct{ *visibilityDBStub }
+
+func (s walProbeDB) QueryRow(_ context.Context, sql string, args ...interface{}) pgx.Row {
+	return s.queryRow(sql, args...)
+}
+
+func TestWaitForQuestKlineTimestampVisibleTimesOut(t *testing.T) {
+	old := questWaitForCondition
+	var gotTimeout time.Duration
+	questWaitForCondition = func(_ context.Context, timeout, _ time.Duration, check func() (bool, error)) (bool, error) {
+		gotTimeout = timeout
+		return check()
+	}
+	t.Cleanup(func() { questWaitForCondition = old })
+
+	// WAL apply is only lagging: a timeout, so callers keep their recovery marker and retry later.
+	err := waitForQuestKlineTimestampVisible(context.Background(), New(klineRowNeverVisibleDB(t, false, nil)), 1, "1m", 60_000)
+	if err == nil || err.Code != core.ErrTimeout {
+		t.Fatalf("expected visibility timeout, got %v", err)
+	}
+	if gotTimeout != klineInsertQuestVisibilityGrace {
+		t.Fatalf("row wait used %v, want the kline insert grace %v", gotTimeout, klineInsertQuestVisibilityGrace)
+	}
+	// wal_tables() itself unreadable must not hide the timeout.
+	err = waitForQuestKlineTimestampVisible(context.Background(), New(klineRowNeverVisibleDB(t, false, pgx.ErrNoRows)), 1, "1m", 60_000)
+	if err == nil || err.Code != core.ErrTimeout {
+		t.Fatalf("expected visibility timeout when WAL state is unknown, got %v", err)
+	}
+}
+
+func TestWaitForQuestKlineTimestampVisibleReportsSuspendedWal(t *testing.T) {
+	installQuestWaitScript(t, 2)
+
+	err := waitForQuestKlineTimestampVisible(context.Background(), New(klineRowNeverVisibleDB(t, true, nil)), 1, "1m", 60_000)
+	if err == nil || err.Code != core.ErrDbReadFail {
+		t.Fatalf("expected a database failure for a suspended WAL table, got %v", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "suspended") || !strings.Contains(msg, "ALTER TABLE kline_1m RESUME WAL") {
+		t.Fatalf("suspended WAL error is not actionable: %s", msg)
 	}
 }
 
