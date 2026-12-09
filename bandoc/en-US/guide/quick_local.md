@@ -127,7 +127,7 @@ database:
 ```
 
 ## Step 5. Start WebUI
-Run `./bot web --datadir /path/to/bandata` on Linux/macOS or `.\bot.exe web --datadir E:\quant\bandata` in Windows PowerShell. The default listener is `127.0.0.1:8000`; running without a subcommand also opens WebUI.
+Run `./bot web --datadir /path/to/bandata` on Linux/macOS or `.\bot.exe web --datadir E:\quant\bandata` in Windows PowerShell. The default listener is `127.0.0.1:8000`; running without a subcommand also opens WebUI. When bound to a loopback address on a desktop, the Web UI opens in your default browser after startup (never inside a container); pass `--open=false` to turn this off.
 
 You can also visit `http://127.0.0.1:8000/en-US` to experience it.
 

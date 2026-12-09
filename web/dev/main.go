@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -97,6 +98,7 @@ func newCommand(factory ServerFactory) *cobra.Command {
 	command.Flags().BoolVar(&ag.MCPWrite, "mcp-write", true, "allow MCP source editing and builds (use --mcp-write=false for read/run only)")
 	command.Flags().BoolVar(&ag.FactorResearch, "factor-research", false, "enable archive research jobs in the developer Web UI (requires --password)")
 	command.Flags().IntVar(&ag.MCPPort, "mcp-port", 8001, "MCP HTTP port on 127.0.0.1")
+	command.Flags().BoolVar(&ag.OpenBrowser, "open", true, "open the Web UI in the default browser after startup (loopback hosts on a desktop only; use --open=false to disable)")
 	return command
 }
 
@@ -173,7 +175,47 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			defer stopMCP()
 		}
 	}
+	if openURL := webOpenURL(ag, utils.IsDocker(), hasDesktopSession(), utils.GetSystemLanguage()); openURL != "" {
+		// Only after the listener is up: a failed bind must not leave a dead tab behind.
+		app.Hooks().OnListen(func(fiber.ListenData) error {
+			go func() {
+				if err := openBrowser(openURL); err != nil {
+					server.logger().Warn("open browser fail", zap.String("url", openURL), zap.Error(err))
+				}
+			}()
+			return nil
+		})
+	}
 	return listenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
+}
+
+var openBrowser = utils.OpenBrowser
+
+// webOpenURL returns the address to open in the local browser, or "" when the
+// Web UI must not open one: disabled by flag, running in a container, bound to a
+// non-loopback host (a server reached from elsewhere), or no desktop session.
+func webOpenURL(ag *CmdArgs, docker, desktop bool, lang string) string {
+	if !ag.OpenBrowser || docker || !desktop {
+		return ""
+	}
+	host := strings.Trim(ag.Host, "[]")
+	if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+		return ""
+	}
+	openURL := "http://" + net.JoinHostPort(host, strconv.Itoa(ag.Port))
+	if lang == "zh-CN" {
+		openURL += "/zh-CN"
+	}
+	return openURL
+}
+
+// hasDesktopSession reports whether a browser can be shown: always on Windows
+// and macOS, on other systems only inside a graphical session.
+func hasDesktopSession() bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return true
+	}
+	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 }
 
 func newDevHTTPApp(password string) *fiber.App {

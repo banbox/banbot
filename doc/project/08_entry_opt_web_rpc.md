@@ -610,6 +610,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`common.go:305`）、`--opt-rounds`、`--concur`、`--picker`、`--each-pairs`、`--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web` 使用 `--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。`localhost` 和回环地址可省略 `--password`。其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
 - `hub`：`--execution-socket`（绝对路径，受 Unix socket 路径长度限制，见 `06_execution.md`）。
+- `web --open`（默认开）：`runWebWithFactory` 经 Fiber `OnListen` 钩子在监听成功后调用 `utils.OpenBrowser` 打开 WebUI（系统语言为 zh-CN 时带 `/zh-CN`）；`webOpenURL` 仅在回环地址、非 Docker、有桌面会话（Windows/macOS，或其他系统设置了 `DISPLAY`/`WAYLAND_DISPLAY`）时返回地址，否则不打开。
 - `web` 的 MCP 参数为 `--mcp`（默认开）、`--mcp-port` 和 `--mcp-write`（默认开）。`mcp` stdio 接受 `--datadir`、`--project-dir`、`--config`、`--config-data`、`--tz`、`--logfile`、`--level` 和权限参数 `--read-only` 或 `--mcp-write`。
 - `hub` 与含时序策略的 `trade` 的配置必须含 `time_start`：`applyUnifiedArguments`（`config/run_spec.go`）在 `run_policy` 为空或含时序策略时调用 `Root.Apply`，缺少 `time_start`/`timerange` 时返回 `` `time_start` in yml is required ``。
 - 因子与时序：`backtest --mode weights|events`、`trade --dry-run --live-provider`。

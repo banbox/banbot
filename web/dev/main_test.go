@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -239,5 +240,47 @@ func TestGeneratedStrategyLoadsAndRuns(t *testing.T) {
 	}
 	if !strings.Contains(string(generated), "OnBar: func(s *strat.StratJob)") {
 		t.Fatalf("generated strategy is missing its executable OnBar rule: %s", generated)
+	}
+}
+
+func TestWebOpenURLOnlyForLocalDesktop(t *testing.T) {
+	cases := []struct {
+		name            string
+		args            CmdArgs
+		docker, desktop bool
+		lang, want      string
+	}{
+		{"default loopback", CmdArgs{Host: "127.0.0.1", Port: 8000, OpenBrowser: true}, false, true, "en-US", "http://127.0.0.1:8000"},
+		{"chinese system", CmdArgs{Host: "127.0.0.1", Port: 8000, OpenBrowser: true}, false, true, "zh-CN", "http://127.0.0.1:8000/zh-CN"},
+		{"localhost name", CmdArgs{Host: "localhost", Port: 9000, OpenBrowser: true}, false, true, "en-US", "http://localhost:9000"},
+		{"ipv6 loopback", CmdArgs{Host: "[::1]", Port: 8000, OpenBrowser: true}, false, true, "en-US", "http://[::1]:8000"},
+		{"disabled by flag", CmdArgs{Host: "127.0.0.1", Port: 8000}, false, true, "en-US", ""},
+		{"container", CmdArgs{Host: "127.0.0.1", Port: 8000, OpenBrowser: true}, true, true, "en-US", ""},
+		{"headless", CmdArgs{Host: "127.0.0.1", Port: 8000, OpenBrowser: true}, false, false, "en-US", ""},
+		{"wildcard bind", CmdArgs{Host: "0.0.0.0", Port: 8000, OpenBrowser: true}, false, true, "en-US", ""},
+		{"lan address", CmdArgs{Host: "192.168.1.5", Port: 8000, OpenBrowser: true}, false, true, "en-US", ""},
+		{"unresolved host name", CmdArgs{Host: "example.internal", Port: 8000, OpenBrowser: true}, false, true, "en-US", ""},
+	}
+	for _, tc := range cases {
+		if got := webOpenURL(&tc.args, tc.docker, tc.desktop, tc.lang); got != tc.want {
+			t.Fatalf("%s: open url %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestWebCommandOpensBrowserByDefault(t *testing.T) {
+	var got *CmdArgs
+	command := newCommand(func(ag *CmdArgs) (*DevServer, func(), error) {
+		got = ag
+		return nil, nil, fmt.Errorf("stop before listening")
+	})
+	command.SetArgs([]string{})
+	command.SilenceErrors, command.SilenceUsage = true, true
+	if err := command.Execute(); err == nil || got == nil || !got.OpenBrowser {
+		t.Fatalf("default web command: args=%+v err=%v, want browser opening enabled", got, err)
+	}
+	command.SetArgs([]string{"--open=false"})
+	if err := command.Execute(); err == nil || got.OpenBrowser {
+		t.Fatalf("--open=false was ignored: args=%+v err=%v", got, err)
 	}
 }

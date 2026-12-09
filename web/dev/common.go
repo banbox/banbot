@@ -42,6 +42,7 @@ type CmdArgs struct {
 	MCPWrite       bool
 	MCPPort        int
 	FactorResearch bool
+	OpenBrowser    bool // open the Web UI in the default browser once the listener is up
 }
 
 func validateWebAuth(host, password string) error {

@@ -120,7 +120,7 @@ database:
 ```
 
 ## Step 5. 启动WebUI
-在策略项目下，Linux/macOS 执行 `./bot web --datadir /path/to/bandata`，Windows PowerShell 执行 `.\bot.exe web --datadir E:\quant\bandata`。默认监听 `127.0.0.1:8000`；不带子命令也会进入 WebUI。
+在策略项目下，Linux/macOS 执行 `./bot web --datadir /path/to/bandata`，Windows PowerShell 执行 `.\bot.exe web --datadir E:\quant\bandata`。默认监听 `127.0.0.1:8000`；不带子命令也会进入 WebUI。监听回环地址且有桌面环境时，启动后会自动在默认浏览器打开 WebUI（容器内不会），`--open=false` 可关闭。
 
 您也可以访问`http://127.0.0.1:8000/zh-CN` 体验。
 
