@@ -303,7 +303,7 @@ func AvgGoodDesc(items []*OptInfo, startRate float64, endRate float64) *OptInfo 
 	var count = 0
 	for _, it := range list[start:stop] {
 		if len(res) == 0 {
-			res = it.Params
+			res = maps.Clone(it.Params)
 		} else {
 			for k, v := range res {
 				val, ok := it.Params[k]

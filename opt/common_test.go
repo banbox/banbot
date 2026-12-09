@@ -33,3 +33,18 @@ func TestOptGoodPosUsesBestFractionalScore(t *testing.T) {
 		t.Fatalf("got score %v, want 0.9", best.Score)
 	}
 }
+
+func TestAvgGoodDescKeepsInputParams(t *testing.T) {
+	items := []*OptInfo{
+		{Score: 3, Params: map[string]float64{"a": 1}},
+		{Score: 2, Params: map[string]float64{"a": 3}},
+		{Score: 1, Params: map[string]float64{"a": 5}},
+	}
+	res := AvgGoodDesc(items, 0, 1)
+	if got := res.Params["a"]; got != 3 {
+		t.Fatalf("got avg %v, want 3", got)
+	}
+	if got := items[0].Params["a"]; got != 1 {
+		t.Fatalf("first item param changed to %v, want 1", got)
+	}
+}
