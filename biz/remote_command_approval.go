@@ -208,7 +208,7 @@ func approvedCloseRequest(cmd RemoteCommand, id int64, order *ormo.InOutOrder) *
 
 // MCPApprovalJobState reads the precise job referenced by a preview.
 func (s *RemoteCommandService) MCPApprovalJobState(account string, id RemoteJobID) (RemoteJobControl, bool) {
-	if s.deps == nil || s.deps.Strategies == nil {
+	if s.deps.Strategies == nil {
 		return RemoteJobControl{}, false
 	}
 	job := s.remoteJob(account, id)

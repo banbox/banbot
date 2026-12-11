@@ -1,0 +1,177 @@
+# 报告：交易日与基础货币
+
+回测报告和实盘统计面向多市场账户：金额统一折算为账户的 `base_currency`，“一天”按品种自己的交易日历划分，年化因子取自实际交易的市场。本页说明这些数字怎么算、报告里有哪些字段，以及缺少汇率时报告如何提示。
+
+记账规则（下单金额换算、现金与保证金、手续费）见[回测指南](./backtest.md#记账模型)，市场与货币的配置见[多市场配置](./multi_market.md)，交易日历见[交易日历与时段](./calendar_sessions.md)。
+
+## 相关配置
+
+报告本身没有专用配置键，它使用账户的基础货币、固定汇率和各品种所属市场的日历：
+
+```yaml
+markets:
+  crypto:
+    venue: binance
+    type: spot
+    quote: USDT
+  us_stock:
+    data: eodhd
+    asset: [stock, etf]
+  cn_stock:
+    data: tushare
+    asset: stock
+venues:
+  eodhd: {api_key: your-eodhd-token}
+  tushare: {api_key: your-tushare-token}
+base_currency: USD
+fx_rates: {USD/CNY: 7.2, USDT/USD: 1}
+wallet_amounts: {USD: 100000}
+stake_amount: 2000
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [BTC/USDT, AAPL.US, 600519.SH]
+```
+
+- `base_currency`：报告中所有金额合计的货币。省略时，只有各市场 `quote` 的首个值恰为同一种货币才能自动推导。
+- `fx_rates`：固定汇率，`"FROM/TO": 值` 表示 1 FROM 折合多少 TO；反方向自动取倒数。
+
+## 基础货币折算
+
+每笔订单有自己的结算货币，记录在订单 `Info` 的 `Ledger.currency` 中（例如 A 股订单是 CNY，USDT 本位合约是 USDT）。汇总时逐单折算为基础货币：
+
+- 汇率时刻：订单的出场时间；尚未出场的订单取入场时间（实盘统计中未平仓订单取当前时间）。
+- 汇率来源按顺序查找：`fx_rates` 中的固定汇率（正向或反向）→ 本地已存的汇率序列在该时刻的值 → 账户钱包当前使用的汇率。
+- 结算货币就是基础货币、或订单没有记录结算货币时，不做折算。
+
+折算后的字段包括：`totProfit`、`totFee`、`totCost`，各分组的 `profitSum`、`costSum`，以及用于分组夏普、索提诺和 Ulcer 的订单权益曲线。`orders.csv` 的逐单价格、金额、手续费与利润保持订单结算货币的原值，不折算；百分比类字段（`profitRate`、`profitPctSum`）与货币无关。
+
+### 缺少汇率时 {#fx_unavailable}
+
+查不到汇率的货币既不按 0 计，也不按 1 计，更不会被静默跳过：
+
+- 该货币的订单被排除出金额合计，`detail.json` 的 `fxUnavailable` 列出这些货币；分组行（`pairGrps`、`dateGrps`、`enterGrps`、`exitGrps`、`profitGrps` 的元素）有各自的 `fxUnavailable`。
+- 文本报告的指标表多一行 `FX Unavailable (excluded)`。
+- 实盘接口 `statistics`、`today_num` 返回 `fxUnavailable`。
+
+`fxUnavailable` 非空表示报告不完整：合计金额只覆盖能折算的订单。处理方法是为该货币对补一条 `fx_rates`，或用 `series ref-sync --fx USD/CNY` 这样的命令把该货币对的汇率序列存入本地。运行期间缺汇率还会让相应订单以 `fx_unavailable` 被拒，见[拒单统计](#rejects)。
+
+## 交易日 {#trading_day}
+
+“一天”是品种所属日历的交易日，而不是 UTC 日：
+
+- 收盘时刻属于当日；落在两个交易日之间的时刻（周末、节假日、收盘后）归入下一个交易日。
+- 实盘的“今日”取最近一个交易日：休市期间“今日”仍是上一个交易日，在品种自己的收盘时刻换日，而不是 UTC 零点。
+- 全天候市场（加密货币）的交易日就是 UTC 日。
+
+受交易日影响的输出：
+
+| 输出 | 行为 |
+| --- | --- |
+| `dateGrps`（按日期分组） | 分组粒度由订单数量和时间跨度自动选择（年、季、月、周、日、6 小时、1 小时）。粒度为日时，标题是订单入场时刻在其品种日历上的交易日 `YYYY-MM-DD` |
+| 分组的订单权益曲线 | 订单含非全天候品种时，按日的曲线建立在各品种交易日的并集上；某品种休市而其他品种开市的日期沿用它上一个收盘价，当日收益为 0 |
+| 实盘 `today_num` | `dayDoneNum`、`dayDonePft` 统计在品种当前交易日出场的订单 |
+| 实盘 `statistics` | 日盈亏序列按订单入场时刻所在的交易日累计，用于 `expectancy`、`expectancyRatio`、`maxDrawdownPct`、`maxDrawdownVal` |
+
+混合市场的日序列以所有涉及品种的交易日并集为观测日：只要有一个市场开市，这一天就是一个观测日；含全天候品种时每个 UTC 日都是观测日。
+
+## 年化与风险指标的采样单位 {#sampling}
+
+| 指标 | 采样与年化 |
+| --- | --- |
+| `annualDays` | 年化因子，即每年的日观测数。取所交易品种日历的并集：以回测结束日为终点的 365 个日期中，至少一个日历开市的日期数，按 365 天折算。全天候市场或含全天候品种的组合恒为 365；单一市场等于它每年的交易日数（美股约 252，A 股约 243）；窗口内没有任何日历覆盖时为 365 |
+| `sharpeRatio`、`sortinoRatio` | 由权益曲线 `plots.real` 计算，目标周期为日，每年周期数为 `annualDays`（取整）。曲线样本远少于应有的日观测数时，改用样本实际间隔作为周期 |
+| 分组的 `sharpe`、`sortino` | 由该分组订单的日权益曲线计算，年化因子取该分组订单涉及的日历 |
+| `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_equity`。`dailyEquity` 每个 UTC 日记录一行 `[UTC 日末毫秒, 权益]`，不抽样。组合含非全天候品种时，只有 UTC 日期属于交易日并集的行参与计算（初始权益总是第一个观测），周末和节假日的重复收盘不会稀释指数。UPI 的年数按日历时间（365.2425 天/年）计算，不随市场变化 |
+| 分组的 `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_order_equity`，由该分组订单的日权益曲线计算 |
+
+`annualDays` 不等于 365 时，文本报告的指标表多一行 `Trading Days / Year`。比较两份报告的夏普或索提诺之前，先确认它们的 `annualDays` 相同。
+
+`winRatePct` 是百分数，实盘 `statistics` 的 `winRate` 是 0–1 的比例；实盘 `expectancy` 按日盈亏采样，不是每笔订单的期望。
+
+## 分组明细 {#groups}
+
+`detail.json` 中的分组都是同一种行结构（`title`、`orderNum`、`winCount`、`profitSum`、`profitPctSum`、`costSum`、`sharpe`、`sortino`、`ulcerIndex`、`ulcerPerformanceIndex`、`ulcerSource`、`fxUnavailable`）：
+
+| 字段 | 分组键 |
+| --- | --- |
+| `pairGrps` | 品种代码，按夏普降序 |
+| `dateGrps` | 日期（见[交易日](#trading_day)） |
+| `enterGrps` | `策略:入场标签` |
+| `exitGrps` | `策略:出场标签` |
+| `profitGrps` | 利润率区间 |
+
+报告没有按市场汇总的分组。需要按市场统计时，用 `orders.csv` 的 `sid`、`symbol` 列自行归类；不同市场的品种即使代码相同也有不同的 `sid`。
+
+## 拒单统计 {#rejects}
+
+被规则集或账本拒绝的入场和出场请求按原因码计数：
+
+- `detail.json` 的 `rejectCounts` 是 `原因码 -> 次数`；没有拒单时该字段不出现。
+- 文本报告的指标表有 `Rejections` 一行，格式为 `原因码=次数`，按原因码排序。
+
+常见原因码：
+
+| 原因码 | 含义 |
+| --- | --- |
+| `below_lot`、`below_min_qty`、`below_min_notional` | 数量不足一手/步长、低于最小数量、低于最小名义金额 |
+| `rounds_to_zero` | 按金额换算出的数量为 0 |
+| `no_short` | 品种不允许做空 |
+| `not_sellable`、`exceeds_sellable` | 持仓尚不可卖（如 T+1），或卖出量超过可卖数量 |
+| `suspended`、`close_only` | 品种停牌，或只允许平仓 |
+| `limit_up`、`limit_down` | 触及涨停或跌停 |
+| `insufficient_funds` | 资金不足 |
+| `fx_unavailable`、`value_unavailable` | 缺少汇率无法换算，或账户无法估值（缺标记价或汇率） |
+
+策略在运行时通过 `OnEvent` 的 `EvtOrderRejected` 收到同样的原因码，见[自定义策略](./strat_custom.md#multi_market)。各市场的规则来源见[交易规则](./trading_rules.md)。
+
+## 费用明细 {#fees}
+
+`totFee` 是全部订单入场与出场手续费的基础货币合计。逐项费用记录在订单 `Info` 的 `Ledger` 中，金额为订单的结算货币：
+
+| 字段 | 内容 |
+| --- | --- |
+| `currency` | 订单利润与费用的结算货币 |
+| `enter_fees`、`exit_fees` | 入场、出场两腿的分项：`commission` 佣金、`tax` 印花税等交易税、`transfer` 过户费、`exchange` 交易所费、`other` 监管与清算等其他费用 |
+| `funding` | 归属于该订单的资金费与隔夜利息，正数为收入，已计入订单利润 |
+| `income` | 分红与票息，已计入订单利润 |
+| `legs` | 各次成交的数量、价格、时间与费用 |
+
+`orders.csv` 的 `entFee`、`exitFee` 是两腿的费用合计，`funding` 列单独给出订单的资金费，`exitFee` 不含这部分。
+
+## 输出文件 {#files}
+
+时序回测的结果目录包含：
+
+| 文件 | 内容 |
+| --- | --- |
+| `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`fxUnavailable`、`rejectCounts` |
+| `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
+| `orders.gob` | 订单的二进制转储 |
+| `assets.html`、`enters.html` | 资产曲线与入场分布图 |
+| `config.yml` | 本次回测使用的脱敏配置 |
+| `out.log` | 运行日志与文本报告 |
+
+文本报告的指标表在以下情况多出对应行：
+
+| 行 | 出现条件 |
+| --- | --- |
+| `Trading Days / Year` | `annualDays` 不是 365 |
+| `FX Unavailable (excluded)` | 有货币缺少汇率 |
+| `Rejections` | 有拒单 |
+
+因子与混合回测使用它们自己的 NAV 与账本产物，见[因子指南](./factor.md)。
+
+## 实盘统计 {#live}
+
+实盘面板的两个接口遵循同样的规则：
+
+- `today_num`：`dayDoneNum`、`dayDonePft` 是在品种当前交易日出场的订单数与基础货币利润；`dayOpenNum`、`dayOpenPft` 是未平仓订单数与按当前汇率折算的浮动利润；有货币缺汇率时出现 `fxUnavailable`。
+- `statistics`：利润合计（`doneProfitSum`、`allProfitSum` 等）为基础货币金额，缺汇率的订单不计入并列在 `fxUnavailable`；`markets` 给出运行中的市场（`label`、`profile`、`data_venue`、`trade_venue`、`type`）。
+
+## 限制
+
+- `dailyEquity` 的行始终按 UTC 日记录；交易日只决定哪些行参与 Ulcer 计算，以及分组曲线的观测日。
+- `dateGrps` 只在分组粒度为日时使用品种交易日；周、月等粒度按时间对齐。
+- 报告的折算汇率取订单出场时刻，与账本在成交当时使用的汇率可能不同；固定 `fx_rates` 时两者一致。
+- 没有记录结算货币的订单按“已是基础货币”处理。

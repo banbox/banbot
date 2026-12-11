@@ -6,9 +6,9 @@ import (
 	"github.com/banbox/banbot/orm"
 )
 
+// The info-job lock helpers are no-ops for a nil state.
 func lockInfoJobsWrite(state *State) {
-	if state == nil || state == legacyState {
-		lockInfoJobs.Lock()
+	if state == nil {
 		return
 	}
 	state.infoJobsMu.Lock()
@@ -19,24 +19,21 @@ func unlockInfoJobsWrite(state *State) {
 	if state != nil && state.derivedRegistry.Load() != nil {
 		state.derivedDirty.Store(true)
 	}
-	if state == nil || state == legacyState {
-		lockInfoJobs.Unlock()
+	if state == nil {
 		return
 	}
 	state.infoJobsMu.Unlock()
 }
 
 func lockInfoJobsReadForState(state *State) {
-	if state == nil || state == legacyState {
-		lockInfoJobs.Lock()
+	if state == nil {
 		return
 	}
 	state.infoJobsMu.RLock()
 }
 
 func unlockInfoJobsReadForState(state *State) {
-	if state == nil || state == legacyState {
-		lockInfoJobs.Unlock()
+	if state == nil {
 		return
 	}
 	state.infoJobsMu.RUnlock()
@@ -57,19 +54,15 @@ func CollectDataSubs(job *StratJob) []*DataSub {
 	return CollectDataSubsWithSymbolState(nil, job)
 }
 
-func canonicalDataSubSymbol(symbols *orm.SymbolState, exs *orm.ExSymbol) *orm.ExSymbol {
+func canonicalDataSubSymbol(symbols *orm.Catalog, exs *orm.Instrument) *orm.Instrument {
 	if exs == nil {
 		return nil
 	}
 	if symbols == nil {
-		if exs.ID <= 0 && exs.Exchange != "" && exs.Market != "" && exs.Symbol != "" {
-			if resolved := orm.GetExSymbol2(exs.Exchange, exs.Market, exs.Symbol); resolved != nil {
-				return resolved
-			}
-		}
+		// Without a symbol state there is no catalog to canonicalize against.
 		return exs
 	}
-	canonical := symbols.GetExSymbol2(exs.Exchange, exs.Market, exs.Symbol)
+	canonical := symbols.Get(exs.Scope, exs.Symbol)
 	if canonical == nil || (exs.ID > 0 && canonical.ID != exs.ID) {
 		return nil
 	}
@@ -77,7 +70,13 @@ func canonicalDataSubSymbol(symbols *orm.SymbolState, exs *orm.ExSymbol) *orm.Ex
 }
 
 // CollectDataSubsWithSymbolState resolves pair-info symbols from the supplied state.
-func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*DataSub {
+func CollectDataSubsWithSymbolState(symbols *orm.Catalog, job *StratJob) []*DataSub {
+	return collectDataSubs(symbols, job, nil)
+}
+
+// collectDataSubs is CollectDataSubsWithSymbolState; with fin it also returns the point-in-time fundamentals
+// views of the same OnDataSubs call (see CollectFinSubs), which are not part of the feed subscriptions.
+func collectDataSubs(symbols *orm.Catalog, job *StratJob, fin *[]*DataSub) []*DataSub {
 	if job == nil || job.Strat == nil {
 		return nil
 	}
@@ -87,21 +86,16 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 			if sub == nil {
 				continue
 			}
-			exs := canonicalDataSubSymbol(symbols, job.Symbol)
+			exs := canonicalDataSubSymbol(symbols, job.Ins)
 			if sub.Pair != "" && sub.Pair != "_cur_" {
-				if job.Symbol != nil {
-					if symbols == nil {
-						exs = orm.GetExSymbol2(job.Symbol.Exchange, job.Symbol.Market, sub.Pair)
-					} else {
-						exs = symbols.GetExSymbol2(job.Symbol.Exchange, job.Symbol.Market, sub.Pair)
-					}
-				} else {
-					if symbols == nil {
-						exs, _ = orm.GetExSymbolCur(sub.Pair)
-					} else {
-						exs, _ = symbols.GetExSymbolCur(sub.Pair)
-					}
+				if symbols == nil {
+					continue
 				}
+				var self *orm.Instrument
+				if job.Ins != nil {
+					self = job.Ins
+				}
+				exs = resolveRefInstrument(symbols, self, sub.Pair, sub.Market)
 				if exs == nil {
 					continue
 				}
@@ -111,7 +105,7 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 			}
 			out = append(out, &DataSub{
 				Source:       orm.SeriesSourceKline,
-				ExSymbol:     exs,
+				Ins:          exs,
 				TimeFrame:    sub.TimeFrame,
 				WarmupNum:    sub.WarmupNum,
 				Fields:       orm.NormalizeSeriesFields(orm.SeriesSourceKline, nil),
@@ -126,7 +120,7 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 				continue
 			}
 			if sub.Source == orm.SeriesSourceDerived {
-				if job.Symbol == nil {
+				if job.Ins == nil {
 					out = append(out, sub) // policy timeframe discovery has no trading symbol
 					continue
 				}
@@ -138,9 +132,18 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 				hidden = append(hidden, legs...)
 				continue
 			}
-			exs := sub.ExSymbol
+			if orm.IsFinSource(sub.Source) {
+				// a point-in-time view has no feed
+				if fin != nil {
+					if bound := bindFinSub(symbols, job, sub); bound != nil {
+						*fin = append(*fin, bound)
+					}
+				}
+				continue
+			}
+			exs := sub.Ins
 			if exs == nil {
-				exs = job.Symbol
+				exs = job.Ins
 			}
 			exs = canonicalDataSubSymbol(symbols, exs)
 			if exs == nil {
@@ -161,7 +164,7 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 			}
 			out = append(out, &DataSub{
 				Source:       source,
-				ExSymbol:     exs,
+				Ins:          exs,
 				TimeFrame:    sub.TimeFrame,
 				WarmupNum:    sub.WarmupNum,
 				Fields:       fields,
@@ -173,7 +176,7 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 		if len(hidden) > 0 {
 			kline := make(map[orm.StreamKey]*DataSub)
 			for _, sub := range out {
-				if sub.Source == orm.SeriesSourceKline && sub.ExSymbol != nil {
+				if sub.Source == orm.SeriesSourceKline && sub.Ins != nil {
 					kline[sub.Key()] = sub
 				}
 			}
@@ -197,29 +200,16 @@ func CollectDataSubsWithSymbolState(symbols *orm.SymbolState, job *StratJob) []*
 	return out
 }
 
-// CollectKlineSubFields returns the projection needed by every strategy that
-// consumes the same K-line stream. The default fields keep the primary OnBar
-// path valid, while side-input subscriptions may extend the projection.
-func CollectKlineSubFields(sid int32, tf string) []string {
-	return CollectKlineSubFieldsWithSymbolState(nil, sid, tf)
-}
-
-// CollectKlineSubFieldsWithSymbolState collects fields using the supplied symbol state.
-func CollectKlineSubFieldsWithSymbolState(symbols *orm.SymbolState, sid int32, tf string) []string {
-	return legacyStateView().CollectKlineSubFields(symbols, sid, tf)
-}
-
 // CollectKlineSubFields collects the projection required by jobs owned by
-// this state. Explicit runtimes never inspect the package-level AccInfoJobs
-// registry, so two runtimes can subscribe to different extension columns for
-// the same symbol and timeframe.
-func (s *State) CollectKlineSubFields(symbols *orm.SymbolState, sid int32, tf string) []string {
+// this state, so two runtimes can subscribe to different extension columns
+// for the same symbol and timeframe.
+func (s *State) CollectKlineSubFields(symbols *orm.Catalog, sid int32, tf string) []string {
 	return append([]string(nil), s.KlineSubFieldsShared(symbols, sid, tf)...)
 }
 
 // klineFieldKey identifies one memoized K-line projection.
 type klineFieldKey struct {
-	symbols *orm.SymbolState
+	symbols *orm.Catalog
 	sid     int32
 	tf      string
 }
@@ -238,21 +228,15 @@ var defaultKlineFieldsShared = orm.DefaultKlineFields()
 // job set is memoized because deriving it calls the strategies' declarative
 // OnPairInfos/OnDataSubs callbacks, which is far too costly to repeat for
 // every bar; it is recomputed when the set of jobs reading the stream changes.
-func (s *State) KlineSubFieldsShared(symbols *orm.SymbolState, sid int32, tf string) []string {
+func (s *State) KlineSubFieldsShared(symbols *orm.Catalog, sid int32, tf string) []string {
 	if s == nil {
 		return defaultKlineFieldsShared
 	}
-	if s != legacyState && symbols == nil {
+	if symbols == nil {
 		symbols = s.Symbols
 	}
-	var jobsByAccount map[string]map[string]map[string]*StratJob
-	if s == legacyState {
-		lockInfoJobs.Lock()
-		jobsByAccount = s.accInfoJobs
-	} else {
-		s.infoJobsMu.RLock()
-		jobsByAccount = s.accInfoJobs
-	}
+	s.infoJobsMu.RLock()
+	jobsByAccount := s.accInfoJobs
 	hasInfoJobs := false
 	for _, accJobs := range jobsByAccount {
 		if len(accJobs) > 0 {
@@ -261,11 +245,7 @@ func (s *State) KlineSubFieldsShared(symbols *orm.SymbolState, sid int32, tf str
 		}
 	}
 	if !hasInfoJobs {
-		if s == legacyState {
-			lockInfoJobs.Unlock()
-		} else {
-			s.infoJobsMu.RUnlock()
-		}
+		s.infoJobsMu.RUnlock()
 		return defaultKlineFieldsShared
 	}
 	// The map lookups below use string(keyBuf), which does not allocate.
@@ -291,11 +271,7 @@ func (s *State) KlineSubFieldsShared(symbols *orm.SymbolState, sid int32, tf str
 			}
 		}
 	}
-	if s == legacyState {
-		lockInfoJobs.Unlock()
-	} else {
-		s.infoJobsMu.RUnlock()
-	}
+	s.infoJobsMu.RUnlock()
 	if len(jobs) == 0 {
 		return defaultKlineFieldsShared
 	}
@@ -310,7 +286,7 @@ func (s *State) KlineSubFieldsShared(symbols *orm.SymbolState, sid int32, tf str
 	fields := orm.NormalizeSeriesFields(orm.SeriesSourceKline, nil)
 	for _, job := range jobs {
 		for _, sub := range CollectDataSubsWithSymbolState(symbols, job) {
-			if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.ID != sid || sub.TimeFrame != tf ||
+			if sub == nil || sub.Ins == nil || sub.Ins.ID != sid || sub.TimeFrame != tf ||
 				orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
 				continue
 			}
@@ -343,4 +319,29 @@ func sameJobSet(a, b []*StratJob) bool {
 		}
 	}
 	return true
+}
+
+// resolveRefInstrument reads a pair name a strategy writes (PairSub) as an instrument: with a market label in that
+// market, else in the market of self (the job's own instrument) first, then through the catalog (an ambiguity
+// across the runtime's markets resolves to nothing: the strategy must pass the label). nil = unknown.
+func resolveRefInstrument(symbols *orm.Catalog, self *orm.Instrument, name, market string) *orm.Instrument {
+	if label, plain := symbols.SplitPairName(name); label != "" {
+		market, name = label, plain
+	}
+	if market != "" {
+		ins, _ := symbols.Lookup(name, market)
+		return ins
+	}
+	if self != nil {
+		if mkt := symbols.MarketOf(self); mkt != nil {
+			if ins, err := symbols.ResolveIn(mkt, name); err == nil {
+				return ins
+			}
+		}
+		if ins := symbols.ResolveVenue(symbols.VenueOf(self), name); ins != nil {
+			return ins
+		}
+	}
+	ins, _ := symbols.Lookup(name)
+	return ins
 }

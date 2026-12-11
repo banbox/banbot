@@ -597,10 +597,7 @@ func (s *DevServer) btCompareRow(task *ormu.Task) btCompareRow {
 			if cfg.Root.DisplayTimezone != "" {
 				row.Inputs["displayTimezone"] = cfg.Root.DisplayTimezone
 			}
-			data := map[string]any{"market": cfg.Root.MarketType, "namespace": cfg.Data["namespace"]}
-			if cfg.Root.Exchange != nil {
-				data["exchange"] = cfg.Root.Exchange.Name
-			}
+			data := configDataSource(cfg.Root, cfg.Data["namespace"])
 			row.Inputs["dataSource"] = data
 			params := make([]map[string]any, 0, len(cfg.RunPolicy))
 			fees := make(map[string]any)

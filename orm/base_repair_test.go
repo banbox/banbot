@@ -129,7 +129,7 @@ func TestEnsureQuestDBCreateTablesExecutesOnlyCreateStatements(t *testing.T) {
 		}
 	}
 
-	wantTables := []string{"kline_1m", "kline_5m", "kline_15m", "kline_1h", "kline_1d", "exsymbol_q", "calendars_q", "adj_factors_q", "sranges_q", "ins_kline_q", "kline_un_q"}
+	wantTables := []string{"exsymbol_q", "calendar_day_q", "calendar_cov_q", "adj_factors_q", "sranges_q", "ins_kline_q", "kline_un_q"}
 	for _, name := range wantTables {
 		found := false
 		for _, sql := range db.execSQL {

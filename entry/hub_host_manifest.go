@@ -13,7 +13,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 const hubHostManifestName = "host-declaration-v1.json"
@@ -27,10 +27,11 @@ type hubHostDeclaration struct {
 	Env                                string
 	Exchange                           string
 	Instruments                        []execution.BanexgInstrument
-	Capital                            map[execution.StrategyID]decimal.Decimal
+	Markets                            map[string]HubInstrumentMarket `json:",omitempty"`
+	Capital                            map[execution.StrategyID]dnum.Dec
 	Risk                               execution.PortfolioRisk
 	Takeover                           execution.StrategyID
-	PaperCash, PaperFee, PaperSlippage decimal.Decimal
+	PaperCash, PaperFee, PaperSlippage dnum.Dec
 }
 
 func hubAccountDirectory(root string, key execution.AccountKey) string {
@@ -39,7 +40,7 @@ func hubAccountDirectory(root string, key execution.AccountKey) string {
 }
 
 func (d hubHostDeclaration) config() HubAccountConfig {
-	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Capital: d.Capital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage}
+	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage}
 }
 
 func readHubHostDeclaration(root string, request execution.HubAccountRegistration) (HubAccountConfig, error) {
@@ -79,11 +80,14 @@ func validateHubHostRegistration(initial, incoming HubAccountConfig) error {
 		}) {
 			return errors.New("hub: additional robot requires host instrument expansion")
 		}
+		if initial.Markets[unit.Symbol] != incoming.Markets[unit.Symbol] {
+			return errors.New("hub: additional robot declares another market for a host instrument")
+		}
 	}
 	baseline := func(c HubAccountConfig) ([]byte, error) {
 		c.Credential = nil
 		c.Capital = nil
-		c.Instruments = nil
+		c.Instruments, c.Markets = nil, nil
 		c.Risk.StrategyGrossLimits = nil
 		return json.Marshal(c)
 	}
@@ -132,7 +136,7 @@ func loadOrCreateHubHostConfig(ctx context.Context, root string, request executi
 		if statErr == nil && (!ledger.Mode().IsRegular() || ledger.Size() != 0) {
 			return HubAccountConfig{}, errors.New("hub: existing ledger has no initial host declaration; refusing inferred ownership")
 		}
-		declaration := hubHostDeclaration{Version: 1, Account: request.Account, Env: request.Env, Exchange: incoming.Exchange, Instruments: incoming.Instruments, Capital: incoming.Capital, Risk: incoming.Risk, Takeover: incoming.Takeover, PaperCash: incoming.PaperCash, PaperFee: incoming.PaperFee, PaperSlippage: incoming.PaperSlippage}
+		declaration := hubHostDeclaration{Version: 1, Account: request.Account, Env: request.Env, Exchange: incoming.Exchange, Instruments: incoming.Instruments, Markets: incoming.Markets, Capital: incoming.Capital, Risk: incoming.Risk, Takeover: incoming.Takeover, PaperCash: incoming.PaperCash, PaperFee: incoming.PaperFee, PaperSlippage: incoming.PaperSlippage}
 		body, marshalErr := json.Marshal(declaration)
 		if marshalErr != nil {
 			return HubAccountConfig{}, marshalErr

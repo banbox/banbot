@@ -28,7 +28,8 @@ type mcpSetupApplyArgs struct {
 }
 
 type mcpSetupTestArgs struct {
-	Target string `json:"target" jsonschema:"database or exchange"`
+	Target string `json:"target" jsonschema:"database or market"`
+	Market string `json:"market,omitempty" jsonschema:"market target only: label under markets; omit to check the first configured market"`
 }
 
 func validSetupFile(file string) error {
@@ -43,7 +44,7 @@ func (s *DevServer) registerMCPSetup(r *mcp.Registry) {
 		func(ctx context.Context, _ struct{}, _ *mcp.Source) (any, error) {
 			return s.inspectOnboarding(ctx), nil
 		})
-	mcp.Register(r, "get_setup_config", "Read the structured workspace settings (database, exchange, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes", mcp.Read,
+	mcp.Register(r, "get_setup_config", "Read the structured workspace settings (database, markets, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes", mcp.Read,
 		func(ctx context.Context, _ struct{}, _ *mcp.Source) (any, error) {
 			return mcp.CallFiber(ctx, s.getSetupConfig, mcp.FiberCall{})
 		})
@@ -87,17 +88,21 @@ func (s *DevServer) registerMCPSetup(r *mcp.Registry) {
 					Body: map[string]any{"file": args.File, "content": args.Content, "digest": args.Digest}})
 			})
 		})
-	mcp.Register(r, "test_setup", "Check connectivity of the configured database or exchange (the exchange check uses the stored API key read-only). Use it after changing settings to confirm they work", mcp.Run,
+	mcp.Register(r, "test_setup", "Check connectivity of the configured database or of the data venue of one configured market (a public market-data request). Use it after changing settings to confirm they work", mcp.Run,
 		func(ctx context.Context, args mcpSetupTestArgs, _ *mcp.Source) (any, error) {
-			if args.Target != "database" && args.Target != "exchange" {
-				return nil, mcpError("validation", "target", "expected database or exchange")
+			if args.Target != "database" && args.Target != "market" {
+				return nil, mcpError("validation", "target", "expected database or market")
+			}
+			changes := map[string]any{}
+			if args.Target == "market" && args.Market != "" {
+				changes["market.label"] = args.Market
 			}
 			draft, err := s.loadSetupDraft()
 			if err != nil {
 				return nil, mcpError("lookup", "config", boundedDiagnostic(err.Error()))
 			}
 			return mcp.CallFiber(ctx, s.postSetupTest, mcp.FiberCall{Method: "POST",
-				Body: map[string]any{"digest": draft.digest, "changes": map[string]any{}, "target": args.Target}})
+				Body: map[string]any{"digest": draft.digest, "changes": changes, "target": args.Target}})
 		})
 }
 

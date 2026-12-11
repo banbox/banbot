@@ -3,9 +3,11 @@ package biz
 import (
 	"fmt"
 
-	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/calendar"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -40,21 +42,42 @@ func barGapExceeded(prevStopMS, curStartMS, tfMS int64, gapBars int, minHours fl
 	return miss, true
 }
 
+// barGapExceededOn is barGapExceeded for an instrument with a trading calendar: only the bars the calendar
+// expects between the previous bar and the new one count against gapBars, so a break, a night, a weekend or a
+// holiday is never a hole, while missing bars inside sessions are. On a calendar expanded from session
+// templates (holidays unknown) a trading day that is missing as a whole does not count either. The hole must
+// still last longer than minHours of wall-clock time. curMS is the label of the new bar, or the current time
+// when no bar has arrived (delisting check). Returns the missing trading time in ms (missing bars * tfMS).
+// Around the clock it is barGapExceeded.
+func barGapExceededOn(cal *calendar.Calendar, prevStopMS, curMS, tfMS int64, gapBars int, minHours float64) (int64, bool) {
+	if cal.Full() {
+		return barGapExceeded(prevStopMS, curMS, tfMS, gapBars, minHours)
+	}
+	if gapBars <= 0 || prevStopMS <= 0 || tfMS <= 0 || curMS <= prevStopMS {
+		return 0, false
+	}
+	if minHours <= 0 {
+		minHours = defaultGapMinHours
+	}
+	// Labels from the first bar that was not complete at prevStopMS up to the bar that is forming at curMS.
+	bars := orm.MissingBars(cal, tfMS, cal.Align(tfMS, prevStopMS), cal.Align(tfMS, curMS))
+	miss := int64(bars) * tfMS
+	if bars <= gapBars || float64(curMS-prevStopMS) <= minHours*3600*1000 {
+		return miss, false
+	}
+	return miss, true
+}
+
 // guardBarGap implements the backtest data-gap guard (config bt_gap_bars). It must run before the new bar's price
 // is registered: open orders of the symbol are closed at the last known bar price (the bar before the hole), so
 // a position never "earns" the price jump across missing data (e.g. LUNA -> LUNA2 re-listing). Live trading is
 // ignored (live has its own lack warning).
-func (t *Trader) guardBarGap(timeMS int64, tf, symbol string, prevStopMS, tfMS int64, nextOpen float64) *errs.Error {
-	var cfg *config.Config
-	if t.runtime != nil {
-		cfg = t.runtime.ConfigView()
-	} else {
-		cfg = &config.Data
-	}
+func (t *Trader) guardBarGap(cal *calendar.Calendar, timeMS int64, tf, symbol string, prevStopMS, tfMS int64, nextOpen float64) *errs.Error {
+	cfg := t.RuntimeDependencies().ConfigView()
 	if cfg == nil || cfg.BTGapBars <= 0 || t.liveMode() {
 		return nil
 	}
-	miss, hit := barGapExceeded(prevStopMS, timeMS, tfMS, cfg.BTGapBars, cfg.BTGapMinHours)
+	miss, hit := barGapExceededOn(cal, prevStopMS, timeMS, tfMS, cfg.BTGapBars, cfg.BTGapMinHours)
 	if !hit {
 		return nil
 	}
@@ -99,10 +122,7 @@ func (o *LocalOrderMgr) delistedOrders(atMS int64) []*ormo.InOutOrder {
 	if !o.isBacktest() {
 		return nil
 	}
-	gapBars, minHours := config.Data.BTGapBars, config.Data.BTGapMinHours
-	if o.runtimeDeps {
-		gapBars, minHours = o.runtimeCfg.gapBars, o.runtimeCfg.gapMinHours
-	}
+	gapBars, minHours := o.runtimeCfg.gapBars, o.runtimeCfg.gapMinHours
 	if gapBars <= 0 {
 		return nil
 	}
@@ -115,12 +135,18 @@ func (o *LocalOrderMgr) delistedOrders(atMS int64) []*ormo.InOutOrder {
 		if od.Status >= ormo.InOutStatusFullExit {
 			continue
 		}
-		last := o.lastBarTime(od.Symbol)
+		last := o.lastBarTime(int32(od.Sid))
 		if last <= 0 {
 			continue
 		}
 		tfMS := int64(utils.TFToSecs(od.Timeframe)) * 1000
-		if _, hit := barGapExceeded(last, atMS, tfMS, gapBars, minHours); hit {
+		var cal *calendar.Calendar // nil = around the clock
+		if o.symbols != nil {
+			if ins := o.symbols.BySID(int32(od.Sid)); ins != nil {
+				cal = ins.Calendar()
+			}
+		}
+		if _, hit := barGapExceededOn(cal, last, atMS, tfMS, gapBars, minHours); hit {
 			hold = append(hold, od)
 		}
 	}
@@ -169,12 +195,7 @@ func (o *LocalOrderMgr) exitDelistedAt(atMS int64) *errs.Error {
 
 // sweepDelistedAll runs the in-run delist sweep (066) on every local order manager of the trader.
 func (t *Trader) sweepDelistedAll(timeMS int64) *errs.Error {
-	var cfg *config.Config
-	if t.runtime != nil {
-		cfg = t.runtime.ConfigView()
-	} else {
-		cfg = &config.Data
-	}
+	cfg := t.RuntimeDependencies().ConfigView()
 	if cfg == nil || cfg.BTGapBars <= 0 || t.liveMode() {
 		return nil
 	}
@@ -192,17 +213,15 @@ func (t *Trader) sweepDelistedAll(timeMS int64) *errs.Error {
 	return nil
 }
 
-// gapConfirmDelayMS is how long after its last bar a symbol must stay silent before the hole is a data gap /
-// delisting (the same rule as barGapExceeded): the time at which the backtest can first know about it.
-func gapConfirmDelayMS(tfMS int64, gapBars int, minHours float64) int64 {
-	return execution.GapConfirmDelayMS(tfMS, gapBars, minHours)
+// gapConfirmDelayMS is how long after last, the end of its last bar, a symbol must stay silent before the hole
+// is a data gap / delisting: the time at which the backtest can first know about it. The bars are those the
+// calendar expects after last (cal nil = around the clock, the same rule as barGapExceeded).
+func gapConfirmDelayMS(cal *calendar.Calendar, last, tfMS int64, gapBars int, minHours float64) int64 {
+	return execution.GapConfirmDelayMS(cal, last, tfMS, gapBars, minHours)
 }
 
 func (o *LocalOrderMgr) delistPenalty() float64 {
-	if o.runtimeDeps {
-		return o.runtimeCfg.delistPenaltyBps
-	}
-	return config.Data.BTDelistPenaltyBps
+	return o.runtimeCfg.delistPenaltyBps
 }
 
 // applyExitPolicy (071) turns the last bar's close into the exit price of a forced data_gap / delist exit:
@@ -224,10 +243,8 @@ func (o *LocalOrderMgr) applyExitPolicy(od *ormo.InOutOrder, req *strat.ExitReq,
 // gapFillTime is the booked time of a recovered data_gap exit: min(last bar + confirmation delay, recovery time),
 // never before the last bar.
 func (o *LocalOrderMgr) gapFillTime(od *ormo.InOutOrder, last, nowMS int64, req *strat.ExitReq) int64 {
-	gapBars, minHours := config.Data.BTGapBars, config.Data.BTGapMinHours
-	if o.runtimeDeps {
-		gapBars, minHours = o.runtimeCfg.gapBars, o.runtimeCfg.gapMinHours
-	}
+	gapBars, minHours := o.runtimeCfg.gapBars, o.runtimeCfg.gapMinHours
 	tfMS := int64(utils.TFToSecs(od.Timeframe)) * 1000
-	return execution.GapFillTime(last, nowMS, req.GapRecoverMS, gapConfirmDelayMS(tfMS, gapBars, minHours))
+	cal := sessionCalendar(o.instrument(od))
+	return execution.GapFillTime(last, nowMS, req.GapRecoverMS, gapConfirmDelayMS(cal, last, tfMS, gapBars, minHours))
 }

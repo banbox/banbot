@@ -2,7 +2,8 @@ export type Point = [number, number];
 export type TimeWindow = [number, number];
 export type Line = { label: string; points: Point[] };
 export type Curve = { plots?: { labels?: string[]; real?: number[] }; dailyEquity?: Point[] };
-export type Benchmark = { symbol: string; exchange: string; market: string; points: Point[] };
+/** market: market label; venue: its data venue. */
+export type Benchmark = { symbol: string; venue: string; market: string; points: Point[] };
 
 export function equityPoints(report: Curve | null | undefined): Point[] {
   const { labels, real } = report?.plots ?? {};
@@ -52,6 +53,6 @@ export function csvCell(value: string): string {
 export function benchmarkCSV(benchmark: Benchmark): string {
   return ['time_utc,exchange,market,symbol,buy_hold_return_pct',
     ...benchmark.points.map(([time, percent]) =>
-      [new Date(time).toISOString(), ...[benchmark.exchange, benchmark.market, benchmark.symbol].map(csvCell), percent].join(','))
+      [new Date(time).toISOString(), ...[benchmark.venue, benchmark.market, benchmark.symbol].map(csvCell), percent].join(','))
   ].join('\n') + '\n';
 }

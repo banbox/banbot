@@ -121,8 +121,8 @@ func scriptStratNotifier(_ context.Context, name string, job *strat.StratJob, n 
 	if job != nil {
 		msg["account"] = job.Account
 		msg["timeframe"] = job.TimeFrame
-		if job.Symbol != nil {
-			msg["symbol"] = job.Symbol.Symbol
+		if job.Ins != nil {
+			msg["symbol"] = job.Ins.Symbol
 		}
 	}
 	rpc.SendMsg(msg)

@@ -1,6 +1,7 @@
 -- TimescaleDB base schema for banbot v0.3+
--- Uses sranges instead of kinfo+khole; no `info` field in kline/kline_un.
-CREATE EXTENSION IF NOT EXISTS timescaledb;
+-- Uses sranges instead of kinfo+khole; no `info` field in kline_un.
+-- The timescaledb extension and the bar tables bar_<family>_<tf> are set up in Go (orm/bar_schema.go): the
+-- extension is optional and the tables are generated from the family registry.
 
 -- ----------------------------
 -- sranges: non-contiguous covered range tracker (replaces kinfo+khole)
@@ -57,8 +58,8 @@ CREATE TABLE IF NOT EXISTS "public"."exsymbol"
 );
 
 -- ----------------------------
--- calendars: trading calendar (market open/close ranges)
--- `market` field aligned with QuestDB version
+-- calendars: the former open/close range table. It is created here only because migration 6 indexes it,
+-- and migration 12 drops it. Trading calendars live in calendar_day / calendar_cov (migration 10).
 -- ----------------------------
 CREATE TABLE IF NOT EXISTS "public"."calendars"
 (
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS "public"."adj_factors"
     "sub_id"   int4   NOT NULL,
     "start_ms" int8   NOT NULL,
     "factor"   float8 NOT NULL,
+    "share"    float8 NOT NULL DEFAULT 1,
     CONSTRAINT "adj_factors_pkey" UNIQUE ("sid", "sub_id", "start_ms")
 );
 CREATE INDEX IF NOT EXISTS "idx_adj_factors_sid" ON "public"."adj_factors" USING btree ("sid");

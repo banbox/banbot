@@ -7,8 +7,8 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // IntentBridgeContext is supplied by the owning strategy/account. Quantities
@@ -22,12 +22,12 @@ type IntentBridgeContext struct {
 	Lot              execution.VirtualLotID
 	Intent           execution.VirtualIntentID
 	Instrument       string
-	QuantityStep     decimal.Decimal
-	ContractSize     decimal.Decimal
-	ReferencePrice   decimal.Decimal
-	StrategyNAV      decimal.Decimal
-	StakeNAVFraction decimal.Decimal
-	MaxNotional      decimal.Decimal // explicit account risk allowance, strictly positive
+	QuantityStep     dnum.Dec
+	ContractSize     dnum.Dec
+	ReferencePrice   dnum.Dec
+	StrategyNAV      dnum.Dec
+	StakeNAVFraction dnum.Dec
+	MaxNotional      dnum.Dec // explicit account risk allowance, strictly positive
 	NowMS            int64
 	Bar              int64
 }
@@ -42,14 +42,14 @@ func (c IntentBridgeContext) validate() error {
 	if err := c.Account.Validate(); err != nil {
 		return err
 	}
-	if c.StrategyName == "" || !c.QuantityStep.IsPositive() || !c.ContractSize.IsPositive() || !c.ReferencePrice.IsPositive() || !c.MaxNotional.IsPositive() || c.StrategyNAV.IsNegative() || c.StakeNAVFraction.IsNegative() || c.StakeNAVFraction.GreaterThan(decimal.NewFromInt(1)) || c.NowMS < 0 || c.Bar < 0 {
+	if c.StrategyName == "" || !c.QuantityStep.IsPositive() || !c.ContractSize.IsPositive() || !c.ReferencePrice.IsPositive() || !c.MaxNotional.IsPositive() || c.StrategyNAV.IsNegative() || c.StakeNAVFraction.IsNegative() || c.StakeNAVFraction.GreaterThan(dnum.NewFromInt(1)) || c.NowMS < 0 || c.Bar < 0 {
 		return errors.New("biz: invalid intent bridge identity, precision or budget")
 	}
 	return nil
 }
 
 // validateLegacyNumbers rejects non-finite or negative numeric fields before
-// decimal.NewFromFloat, whose input must be finite. Original requests remain
+// dnum.NewFromFloat, whose input must be finite. Original requests remain
 // untouched; conversion is an adapter boundary, not a strategy callback.
 func validateLegacyNumbers(req any) error {
 	v := reflect.ValueOf(req).Elem()
@@ -122,35 +122,35 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 			return nil, errors.New("biz: TakeProfits total ExitRate exceeds 1")
 		}
 	}
-	amount := decimal.NewFromFloat(req.Amount)
+	amount := dnum.NewFromFloat(req.Amount)
 	var steps int64
 	var err error
 	unitNotional := c.QuantityStep.Mul(c.ContractSize).Mul(c.ReferencePrice)
 	if amount.IsPositive() {
 		steps, err = execution.QuantitySteps(amount, c.QuantityStep)
 	} else {
-		cost := decimal.NewFromFloat(req.LegalCost)
+		cost := dnum.NewFromFloat(req.LegalCost)
 		if cost.IsZero() {
-			rate := decimal.NewFromFloat(req.CostRate)
+			rate := dnum.NewFromFloat(req.CostRate)
 			if rate.IsZero() {
-				rate = decimal.NewFromInt(1)
+				rate = dnum.NewFromInt(1)
 			}
 			cost = c.StrategyNAV.Mul(c.StakeNAVFraction).Mul(rate)
 		}
 		units, _ := cost.QuoRem(unitNotional, 0)
-		steps, err = execution.QuantitySteps(units, decimal.NewFromInt(1))
+		steps, err = execution.QuantitySteps(units, dnum.NewFromInt(1))
 	}
 	if err != nil {
 		return nil, err
 	}
-	if steps <= 0 || unitNotional.Mul(decimal.NewFromInt(steps)).GreaterThan(c.MaxNotional) {
+	if steps <= 0 || unitNotional.Mul(dnum.NewFromInt(steps)).GreaterThan(c.MaxNotional) {
 		return nil, errEntrySizeRejected
 	}
 	side := execution.Buy
 	if req.Short {
 		side = execution.Sell
 	}
-	conditions := execution.IntentConditions{Limit: decimal.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, Stop: decimal.NewFromFloat(req.Stop), CreatedBar: c.Bar, StopBars: int64(req.StopBars)}
+	conditions := execution.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, Stop: dnum.NewFromFloat(req.Stop), CreatedBar: c.Bar, StopBars: int64(req.StopBars)}
 	result := &EntryIntentBridge{Intent: c.intent(execution.EntryIntent, side, steps, conditions), Original: *req.Clone()}
 	if req.StopLoss != 0 || req.StopLossVal != 0 || req.StopLossLimit != 0 || req.StopLossRate != 0 || req.StopLossTag != "" {
 		result.DeferredProtections = append(result.DeferredProtections, "stop_loss")
@@ -215,7 +215,7 @@ func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot LegacyIntentLo
 	}
 	result.Matched = true
 	if req.Amount > 0 {
-		units, err := execution.QuantitySteps(decimal.NewFromFloat(req.Amount), c.QuantityStep)
+		units, err := execution.QuantitySteps(dnum.NewFromFloat(req.Amount), c.QuantityStep)
 		if err != nil {
 			return nil, err
 		}
@@ -223,12 +223,12 @@ func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot LegacyIntentLo
 		units -= reduce
 		cancel = min(cancel, units)
 	} else {
-		rate := decimal.NewFromFloat(req.ExitRate)
+		rate := dnum.NewFromFloat(req.ExitRate)
 		if rate.IsZero() {
-			rate = decimal.NewFromInt(1)
+			rate = dnum.NewFromInt(1)
 		}
-		reduce, _ = execution.QuantitySteps(decimal.NewFromInt(reduce).Mul(rate), decimal.NewFromInt(1))
-		cancel, _ = execution.QuantitySteps(decimal.NewFromInt(cancel).Mul(rate), decimal.NewFromInt(1))
+		reduce, _ = execution.QuantitySteps(dnum.NewFromInt(reduce).Mul(rate), dnum.NewFromInt(1))
+		cancel, _ = execution.QuantitySteps(dnum.NewFromInt(cancel).Mul(rate), dnum.NewFromInt(1))
 	}
 	result.CancelEntrySteps = cancel
 	if reduce > 0 {
@@ -236,7 +236,7 @@ func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot LegacyIntentLo
 		if lot.Short {
 			side = execution.Buy
 		}
-		intent := c.intent(execution.ExitIntent, side, reduce, execution.IntentConditions{Limit: decimal.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, CreatedBar: c.Bar})
+		intent := c.intent(execution.ExitIntent, side, reduce, execution.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, CreatedBar: c.Bar})
 		if _, err := intent.Evaluate(c.ReferencePrice, c.NowMS, c.Bar); err != nil {
 			return nil, err
 		}

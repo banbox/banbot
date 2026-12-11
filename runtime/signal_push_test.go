@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
@@ -47,7 +48,7 @@ func TestSignalPushOnFill(t *testing.T) {
 	f.rt.Config = config.NewSnapshot(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec", MaxDelaySecs: 30}})
 	f.rt.Core.EnvReal = true
 
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote", Infos: map[string]string{"max_delay_secs": "7"}})
 	if err != nil || od == nil {
 		t.Fatal(od, err)
@@ -57,7 +58,7 @@ func TestSignalPushOnFill(t *testing.T) {
 	}
 	msgs := sink.wait(t, 2)
 	enter, exit := msgs[0], msgs[1]
-	if enter.LocalID != od.Key()+"#enter" || enter.EntryLocalID != "" || enter.Secret != "sec" || enter.Tag != "remote" || enter.MaxDelaySecs != 7 {
+	if enter.LocalID != biz.SignalEnterLocalID(od) || enter.EntryLocalID != "" || enter.Secret != "sec" || enter.Tag != "remote" || enter.MaxDelaySecs != 7 {
 		t.Fatalf("enter: %+v", enter)
 	}
 	if exit.EntryLocalID != enter.LocalID || exit.Tag != "done" || exit.LocalID == enter.LocalID {
@@ -73,7 +74,7 @@ func TestSignalPushDisabledOrNotLive(t *testing.T) {
 	signalPushMu.Unlock()
 	f.rt.Config = config.NewSnapshot(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec"}})
 	f.rt.Core.EnvReal = false // dry run / backtest never pushes
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	if _, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"}); err != nil {
 		t.Fatal(err)
 	}

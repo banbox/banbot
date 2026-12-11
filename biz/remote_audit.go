@@ -131,18 +131,7 @@ func getRemoteAuditWriter(state *core.State, path string) *remoteAuditWriter {
 }
 
 func (s *RemoteCommandService) remoteAuditWriter() *remoteAuditWriter {
-	if s.deps != nil {
-		return s.audit
-	}
-	return getRemoteAuditWriter(nil, legacyRemoteAuditPath())
-}
-
-func legacyRemoteAuditPath() string {
-	dir := config.DataDir
-	if dir == "" {
-		dir = config.ResolveDataDir("")
-	}
-	return remoteAuditPathForConfig(dir, &config.Data)
+	return s.audit
 }
 
 func remoteAuditPathForConfig(dir string, cfg *config.Config) string {
@@ -151,9 +140,12 @@ func remoteAuditPathForConfig(dir string, cfg *config.Config) string {
 	}
 	var identity []string
 	if cfg != nil {
-		identity = []string{cfg.Name, cfg.Env, cfg.MarketType}
-		if cfg.Exchange != nil {
-			identity = append(identity, cfg.Exchange.Name)
+		identity = []string{cfg.Name, cfg.Env}
+		// every market of the runtime: label, data venue, trading venue and venue market type
+		for _, label := range cfg.MarketLabels() {
+			if market := cfg.Markets[label]; market != nil {
+				identity = append(identity, label, market.DataVenue(), market.TradeVenue(), market.Type)
+			}
 		}
 		if cfg.APIServer != nil {
 			identity = append(identity, cfg.APIServer.BindIPAddr, fmt.Sprint(cfg.APIServer.Port))
@@ -428,9 +420,7 @@ func (s *RemoteCommandService) MCPApprovalAudit(account string, ids []string) (m
 		return records, nil
 	}
 	var path string
-	if s.deps == nil {
-		path = legacyRemoteAuditPath()
-	} else if s.audit != nil {
+	if s.audit != nil {
 		path = s.audit.path
 	}
 	if path == "" {

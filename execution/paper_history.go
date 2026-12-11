@@ -21,6 +21,10 @@ func (a *PaperAdapter) BindStore(store *Store) error {
 	if a.journal != nil {
 		return a.bindJournalLocked(store)
 	}
+	if store != nil {
+		a.currency = store.key.SettlementDomain
+		a.rebind = store.boundInstrument
+	}
 	if a.history != nil && a.history != store {
 		return errors.New("execution: paper venue already belongs to another history store")
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -47,9 +48,9 @@ func executionCronDeps() *biz.RuntimeDeps {
 		Core:       &core.State{},
 		Clock:      btime.NewClockState(false, nil),
 		Config:     config.NewSnapshotWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir),
-		Symbols:    orm.NewSymbolState(),
+		Symbols:    orm.NewCatalog(),
 		Strategies: strat.NewState(),
-		Exchange:   fakeCronExchange{},
+		Markets:    exg.MarketsOf(fakeCronExchange{}),
 	}
 }
 
@@ -102,7 +103,7 @@ func TestExecutionRobotCronsUseSuppliedHourOnlySet(t *testing.T) {
 	deps := executionCronDeps()
 	called := false
 	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, com.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{
-		HourOnlySymbols: func() map[int32]*orm.ExSymbol { called = true; return nil },
+		HourOnlySymbols: func() map[int32]*orm.Instrument { called = true; return nil },
 	})
 	if called {
 		t.Fatal("hour-only source must be read when the job fires, not at registration")

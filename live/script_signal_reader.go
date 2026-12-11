@@ -163,11 +163,16 @@ func (b *scriptBarReader) prune(open int64) {
 	}
 }
 
-// exchangeRest fetches [start, end) closed bars from the exchange REST API.
-func exchangeRest(ex banexg.BanExchange, options func() orm.KlineRuntimeOptions) func(context.Context, string, string, int64, int64) ([]*banexg.Kline, error) {
+// exchangeRest fetches [start, end) closed bars from the REST API of the pair's data venue (venueOf: the data
+// venue of the market that serves the pair, nil when none does).
+func exchangeRest(venueOf func(pair string) banexg.BanExchange, options func() orm.KlineRuntimeOptions) func(context.Context, string, string, int64, int64) ([]*banexg.Kline, error) {
 	return func(ctx context.Context, pair, tf string, start, end int64) ([]*banexg.Kline, error) {
+		var ex banexg.BanExchange
+		if venueOf != nil {
+			ex = venueOf(pair)
+		}
 		if ex == nil {
-			return nil, errors.New("no exchange bound")
+			return nil, fmt.Errorf("no market of this runtime serves %s", pair)
 		}
 		out := make(chan []*banexg.Kline, 8)
 		done := make(chan *errs.Error, 1)

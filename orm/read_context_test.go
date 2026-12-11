@@ -28,8 +28,8 @@ func TestKlineReadContextCancelsBlockedSQLAndPreservesOwners(t *testing.T) {
 	defer cancel()
 	db := &blockedReaderDB{entered: make(chan struct{}), closed: make(chan struct{})}
 	storage := &Storage{}
-	symbols := NewSymbolStateWithIdentity("fixture", "linear")
-	original := NewWithStorage(db, storage).WithSeriesSymbolState(symbols).WithKlineRuntimeOptions(KlineRuntimeOptions{Storage: storage, ClockValid: true, NowMS: 1704067380000, Backtest: true, NoDownload: true})
+	symbols := NewCatalogForVenue("fixture")
+	original := NewWithStorage(db, storage).WithSeriesCatalog(symbols).WithKlineRuntimeOptions(KlineRuntimeOptions{Storage: storage, ClockValid: true, NowMS: 1704067380000, Backtest: true, NoDownload: true})
 	original = original.WithExchange(&marketLoadArgsExchange{info: &banexg.ExgInfo{ID: "fixture", MarketType: "linear"}})
 	query := original.WithReadContext(ctx)
 	if query.storage != storage || query.symbols != symbols || query.options != original.options || original.db != db {
@@ -37,7 +37,7 @@ func TestKlineReadContextCancelsBlockedSQLAndPreservesOwners(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := query.QuerySeriesFields(&ExSymbol{ID: 1, Symbol: "A", Exchange: "fixture", Market: "linear"}, "1m", []string{"close"}, 1704067200000, 1704067380000, 2, false)
+		_, err := query.QuerySeriesFields(&Instrument{ID: 1, Symbol: "A", Scope: "fixture", Kind: KindPerp}, "1m", []string{"close"}, 1704067200000, 1704067380000, 2, false)
 		done <- err
 	}()
 	select {

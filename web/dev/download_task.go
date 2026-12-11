@@ -12,6 +12,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg/errs"
@@ -34,8 +35,8 @@ type taskCenterMaintenance struct {
 	UpdatedAt   int64    `json:"updated_at"`
 	Failure     string   `json:"failure,omitempty"`
 	FailureCode string   `json:"failure_code,omitempty"`
-	Exchange    string   `json:"exchange,omitempty"`
-	Market      string   `json:"market,omitempty"`
+	Market      string   `json:"market,omitempty"` // market label
+	Venue       string   `json:"venue,omitempty"`  // data venue of the market
 	Archive     string   `json:"archive,omitempty"`
 	Events      []string `json:"events,omitempty"`
 }
@@ -56,7 +57,7 @@ func maintenanceTaskParams(args *DataToolsArgs) (ormu.AddTaskParams, *taskCenter
 	now := btime.UTCStamp()
 	details := &taskCenterMaintenance{
 		Stage: "preparing", Records: new(int64), UpdatedAt: now,
-		Exchange: args.Exchange, Market: args.Market,
+		Market: args.Market, Venue: exg.VenueID(args.Exg),
 		Events: []string{"preparing"},
 	}
 	if mode == dataImportMode {
@@ -242,7 +243,7 @@ func maintenanceFailure(mode string, code int) (string, string) {
 		return "storage", "Market data storage operation failed"
 	case errs.CodeNetFail, errs.CodeRateLimit, errs.CodeConnectFail, errs.CodeServerError, errs.CodeInvalidResponse, errs.CodeUnauthorized, errs.CodeForbidden:
 		return "exchange", "The exchange request failed"
-	case errs.CodeParamRequired, errs.CodeParamInvalid, errs.CodeNoMarketForPair, errs.CodeUnsupportMarket, errs.CodeInvalidTimeFrame:
+	case errs.CodeParamRequired, errs.CodeParamInvalid, errs.CodeSymbolInvalid, errs.CodeUnsupportMarket, errs.CodeInvalidTimeFrame:
 		return "selection", "Check the selected market, symbols, and timeframes"
 	case core.ErrTimeout, errs.CodeTimeout:
 		return "timeout", "The operation timed out"

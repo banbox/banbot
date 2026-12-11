@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -37,9 +38,16 @@ type State struct {
 	Config *config.Config
 	// runtimeAccounts is the mutable execution account state owned by a Runtime.
 	// It is separate from Config because StakePctAmt changes while a run is live.
-	runtimeAccounts       map[string]*config.AccountConfig
-	runtimeAccountsMu     *sync.RWMutex
-	runtimeOrders         *ormo.OrderState
+	runtimeAccounts   map[string]*config.AccountConfig
+	runtimeAccountsMu *sync.RWMutex
+	runtimeOrders     *ormo.OrderState
+	// adjEventSubs observe adjustment events (ex-dates, contract rolls), see ApplyAdjEvent.
+	adjEventMu            sync.RWMutex
+	adjEventSubs          []FnAdjEvent
+	mappedMu              sync.RWMutex
+	mapped                map[int32]mappedContract  // continuous sid -> contract in effect
+	rollChecked           map[int32]bool            // continuous sids whose interrupted rolls were reconciled
+	rollLines             map[int32]*orm.FactorLine // continuous sid -> roll table the feeder runs on (roll_line.go)
 	orderProcessor        FuncProcessOrders
 	orderRequestObserver  OrderRequestObserver
 	orderProcessorOwner   any
@@ -49,28 +57,32 @@ type State struct {
 	accountMetricsAccount string
 	accountMetricsMu      sync.Mutex
 	accountPeakEquities   map[string]float64
-	Symbols               *orm.SymbolState
-	Exchange              banexg.BanExchange
-	factories             map[string]FuncMakeStrat
+	Symbols               *orm.Catalog
+	// Markets are the runtime's markets. A job reaches its venue from its instrument (exchangeOf).
+	Markets   *exg.Markets
+	factories map[string]FuncMakeStrat
 
-	versions    map[string]int
-	envs        map[string]*ta.BarEnv
-	tmpEnvs     map[string]*ta.BarEnv
-	accJobs     map[string]map[string]map[string]*StratJob
-	accInfoJobs map[string]map[string]map[string]*StratJob
-	pairStrats  map[string]map[string]*TradeStrat
-	forbidJobs  map[string]map[string]bool
-	wsSubJobs   map[string]map[string]map[*StratJob]bool
+	versions map[string]int
+	// Every per-instrument registry is keyed by sid (EnvKey = sid + timeframe): one symbol listed by two markets
+	// is two instruments with separate environments, jobs and subscriptions.
+	envs        map[EnvKey]*ta.BarEnv
+	tmpEnvs     map[EnvKey]*ta.BarEnv
+	accJobs     map[string]map[EnvKey]map[string]*StratJob
+	accInfoJobs map[string]map[string]map[JobKey]*StratJob
+	pairStrats  map[int32]map[string]*TradeStrat
+	forbidJobs  map[EnvKey]map[string]bool
+	wsSubJobs   map[string]map[int32]map[*StratJob]bool
 
 	AccOdSubs      map[string][]FnOdChange
 	AccFailOpens   map[string]map[string]int
-	WsSubUnWatch   func(map[string][]string)
+	WsSubUnWatch   func(map[string][]int32)
 	cacheStrats    map[string]*TradeStrat
 	pairHooks      PairUpdateHooks
 	pairHooksMu    sync.RWMutex
 	orderSubLock   sync.Mutex
 	failOpenLock   sync.Mutex
 	cacheMu        sync.Mutex
+	strategyMakeMu sync.Mutex
 	tmpEnvLock     sync.Mutex
 	envMu          sync.RWMutex
 	wsUnwatchMu    sync.RWMutex
@@ -97,6 +109,18 @@ type State struct {
 	derivedDirty      atomic.Bool
 	derivedCompilerMu sync.Mutex
 	derivedPrograms   map[string]*derivedDeclaration
+
+	// fin holds the fundamentals timelines the jobs read point-in-time (see FinView).
+	fin finStore
+	// bondLoad replaces the stored-terms reader of StratJob.Bond (SetBondLoader).
+	bondLoad atomic.Pointer[func(ins *orm.Instrument) (BondFacts, bool, error)]
+
+	// rejects counts refused entries and exits by reason (RejectCounts); eventIdx finds the job of an order.
+	rejects    rejectBook
+	eventIdxMu sync.Mutex
+	eventIdx   *jobIndex
+	// bridge is the account view the runtime binds (see AccountBridge).
+	bridge atomic.Pointer[bridgeBox]
 }
 
 // NewState creates an isolated strategy state with every registry ready for
@@ -105,13 +129,13 @@ func NewState() *State {
 	return &State{
 		factories:           snapshotStratFactories(),
 		versions:            make(map[string]int),
-		envs:                make(map[string]*ta.BarEnv),
-		tmpEnvs:             make(map[string]*ta.BarEnv),
-		accJobs:             make(map[string]map[string]map[string]*StratJob),
-		accInfoJobs:         make(map[string]map[string]map[string]*StratJob),
-		pairStrats:          make(map[string]map[string]*TradeStrat),
-		forbidJobs:          make(map[string]map[string]bool),
-		wsSubJobs:           make(map[string]map[string]map[*StratJob]bool),
+		envs:                make(map[EnvKey]*ta.BarEnv),
+		tmpEnvs:             make(map[EnvKey]*ta.BarEnv),
+		accJobs:             make(map[string]map[EnvKey]map[string]*StratJob),
+		accInfoJobs:         make(map[string]map[string]map[JobKey]*StratJob),
+		pairStrats:          make(map[int32]map[string]*TradeStrat),
+		forbidJobs:          make(map[EnvKey]map[string]bool),
+		wsSubJobs:           make(map[string]map[int32]map[*StratJob]bool),
 		AccOdSubs:           make(map[string][]FnOdChange),
 		AccFailOpens:        make(map[string]map[string]int),
 		cacheStrats:         make(map[string]*TradeStrat),
@@ -126,7 +150,7 @@ func NewState() *State {
 // loading, pair filters, and event callbacks. The binding is intentionally
 // explicit and should be performed before loading any jobs.
 func (s *State) BindRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.SymbolState, exchange banexg.BanExchange) {
+	symbols *orm.Catalog, markets *exg.Markets) {
 	if s == nil {
 		return
 	}
@@ -134,12 +158,33 @@ func (s *State) BindRuntime(coreState *core.State, clock *btime.ClockState, cfg 
 	s.Clock = clock
 	s.Config = cfg
 	s.Symbols = symbols
-	s.Exchange = exchange
+	s.Markets = markets
+	if symbols != nil && cfg != nil {
+		symbols.SetRollRules(func(ins *orm.Instrument) orm.RollRule {
+			rc := s.RollConfigOf(ins)
+			if rc == nil {
+				return orm.RollRule{}
+			}
+			return orm.RollRule{Kind: rc.Rule, Rank: rc.Rank, LeadDays: rc.LeadDays, ExpiryDays: rc.ExpiryDays}
+		})
+	}
+}
+
+// RollConfigOf returns `markets.<label>.roll` of the market an instrument belongs to, nil when not configured.
+func (s *State) RollConfigOf(ins *orm.Instrument) *config.RollConfig {
+	if s == nil || s.Symbols == nil || s.Config == nil || ins == nil {
+		return nil
+	}
+	if mc := s.Symbols.MarketFor(ins); mc != nil {
+		if item := s.Config.Markets[mc.Label]; item != nil {
+			return item.Roll
+		}
+	}
+	return nil
 }
 
 // BindRuntimeAccounts attaches the Runtime-owned account execution state.
-// Keeping this as a separate binding preserves the narrow legacy constructor
-// while allowing wallets and strategies to observe the same StakePctAmt values.
+// Wallets and strategies observe the same StakePctAmt values through it.
 func (s *State) BindRuntimeAccounts(accounts map[string]*config.AccountConfig) {
 	if s == nil {
 		return
@@ -169,7 +214,7 @@ func (s *State) BindRuntimeOrders(orders *ormo.OrderState) {
 // the supplied runtime. It is used only during construction to prevent a
 // state from being silently rebound across concurrent runtimes.
 func (s *State) CanBindRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.SymbolState, exchange banexg.BanExchange, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
+	symbols *orm.Catalog, markets *exg.Markets, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
@@ -179,7 +224,7 @@ func (s *State) CanBindRuntime(coreState *core.State, clock *btime.ClockState, c
 		(s.Clock == nil || s.Clock == clock) &&
 		(s.Config == nil || s.Config == cfg) &&
 		(s.Symbols == nil || s.Symbols == symbols) &&
-		(s.Exchange == nil || sameRuntimeExchange(s.Exchange, exchange)) &&
+		(s.Markets == nil || s.Markets == markets) &&
 		(s.runtimeAccountsMu == nil || s.runtimeAccountsMu == accountsMu) &&
 		(s.runtimeOrders == nil || s.runtimeOrders == orders)
 }
@@ -189,14 +234,14 @@ func (s *State) CanBindRuntime(coreState *core.State, clock *btime.ClockState, c
 // does not mutate state: consumers such as biz.Trader must not race the root
 // by attempting a second bind.
 func (s *State) RuntimeBindingsMatch(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.SymbolState, exchange banexg.BanExchange, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
+	symbols *orm.Catalog, markets *exg.Markets, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
 	return s.Core == coreState && s.Clock == clock && s.Config == cfg &&
-		s.Symbols == symbols && sameRuntimeExchange(s.Exchange, exchange) &&
+		s.Symbols == symbols && s.Markets == markets &&
 		s.runtimeAccountsMu == accountsMu && s.runtimeOrders == orders
 }
 
@@ -204,24 +249,24 @@ func (s *State) RuntimeBindingsMatch(coreState *core.State, clock *btime.ClockSt
 // composition root calls it before publishing the state; another root cannot
 // overwrite the claim during that construction window.
 func (s *State) BindRuntimeOnce(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.SymbolState, exchange banexg.BanExchange, accounts map[string]*config.AccountConfig,
+	symbols *orm.Catalog, markets *exg.Markets, accounts map[string]*config.AccountConfig,
 	accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
-	if s.Core != nil || s.Clock != nil || s.Config != nil || s.Symbols != nil || s.Exchange != nil ||
+	if s.Core != nil || s.Clock != nil || s.Config != nil || s.Symbols != nil || s.Markets != nil ||
 		s.runtimeAccounts != nil || s.runtimeAccountsMu != nil || s.runtimeOrders != nil {
 		return s.Core == coreState && s.Clock == clock && s.Config == cfg && s.Symbols == symbols &&
-			sameRuntimeExchange(s.Exchange, exchange) && sameRuntimeAccounts(s.runtimeAccounts, accounts) &&
+			s.Markets == markets && sameRuntimeAccounts(s.runtimeAccounts, accounts) &&
 			s.runtimeAccountsMu == accountsMu && s.runtimeOrders == orders
 	}
 	s.Core = coreState
 	s.Clock = clock
 	s.Config = cfg
 	s.Symbols = symbols
-	s.Exchange = exchange
+	s.Markets = markets
 	s.runtimeAccounts = accounts
 	s.runtimeAccountsMu = accountsMu
 	s.runtimeOrders = orders
@@ -239,7 +284,7 @@ func sameRuntimeAccounts(left, right map[string]*config.AccountConfig) bool {
 // runtime can establish that the view is authoritative. Backtests own their
 // in-memory state; live runtimes require a successful account sync marker.
 func (s *State) OpenOrdersSnapshot(account string) ([]*ormo.InOutOrder, bool) {
-	if s == nil || s == legacyState || s.runtimeOrders == nil || s.Core == nil || account == "" {
+	if s == nil || s.runtimeOrders == nil || s.Core == nil || account == "" {
 		return nil, false
 	}
 	if !s.Core.BackTestMode && s.runtimeOrders.GetSyncStamp(account) <= 0 {
@@ -257,43 +302,62 @@ func (s *State) OpenOrdersSnapshot(account string) ([]*ormo.InOutOrder, bool) {
 	return result, true
 }
 
-func sameRuntimeExchange(left, right banexg.BanExchange) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
+// exchangeOf returns the venue whose market table and instrument rules serve an instrument: the venue of its
+// market (the broker when the market has one, else the data venue). An instrument no market lists is served
+// by the runtime's only market; with several markets it has no venue (nil).
+func (s *State) exchangeOf(exs *orm.Instrument) banexg.BanExchange {
+	if s == nil {
+		return nil
 	}
-	leftType := reflect.TypeOf(left)
-	if leftType != reflect.TypeOf(right) || !leftType.Comparable() {
-		return false
+	if s.Symbols != nil && s.Symbols.Markets().Len() > 0 {
+		return s.Symbols.PaperExchange(exs)
 	}
-	return left == right
+	if s.Markets.Len() == 1 {
+		return s.Markets.First().PaperExchange()
+	}
+	return nil
+}
+
+// marketOf returns the market of an instrument (see exchangeOf for the single-market fallback).
+func (s *State) marketOf(exs *orm.Instrument) *exg.MarketCtx {
+	if s == nil {
+		return nil
+	}
+	if s.Symbols != nil && s.Symbols.Markets().Len() > 0 {
+		return s.Symbols.MarketFor(exs)
+	}
+	if s.Markets.Len() == 1 {
+		return s.Markets.First()
+	}
+	return nil
 }
 
 // SetForbidJobs replaces the runtime's strategy admission rules. The caller
 // owns the supplied map for the lifetime of this state.
-func (s *State) SetForbidJobs(forbidJobs map[string]map[string]bool) {
+func (s *State) SetForbidJobs(forbidJobs map[EnvKey]map[string]bool) {
 	if s == nil {
 		return
 	}
 	lockJobsWriteForState(s)
 	s.forbidJobs = forbidJobs
 	if s.forbidJobs == nil {
-		s.forbidJobs = make(map[string]map[string]bool)
+		s.forbidJobs = make(map[EnvKey]map[string]bool)
 	}
 	unlockJobsWriteForState(s)
 }
 
 func runtimeConfigFor(state *State) *config.Config {
-	if state != nil && state != legacyState {
+	if state != nil {
 		return state.Config
 	}
-	return &config.Data
+	return nil
 }
 
 func runtimeCoreFor(state *State, coreState *core.State) *core.State {
 	if coreState != nil {
 		return coreState
 	}
-	if state != nil && state != legacyState {
+	if state != nil {
 		return state.Core
 	}
 	return nil
@@ -302,18 +366,12 @@ func runtimeCoreFor(state *State, coreState *core.State) *core.State {
 // strictBacktestFor is used ONLY to pick a stable iteration order; every backtest uses one (issue 111), so it no
 // longer depends on `bt_strict`.
 func strictBacktestFor(state *State, coreState *core.State) bool {
-	if state != nil && state != legacyState {
-		runtimeCore := runtimeCoreFor(state, coreState)
-		return runtimeCore != nil && runtimeCore.BackTestMode
-	}
-	if coreState != nil {
-		return coreState.BackTestMode
-	}
-	return core.BackTestMode
+	runtimeCore := runtimeCoreFor(state, coreState)
+	return runtimeCore != nil && runtimeCore.BackTestMode
 }
 
 func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
-	if state != nil && state != legacyState {
+	if state != nil {
 		if state.runtimeAccounts != nil {
 			return state.runtimeAccounts
 		}
@@ -339,15 +397,12 @@ func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
 		}
 		return accounts
 	}
-	return config.Accounts
+	return nil
 }
 
 func runtimeDefaultAccountFor(state *State) string {
-	if state == nil || state == legacyState || state.Config == nil {
-		if state != nil && state != legacyState {
-			return ""
-		}
-		return config.DefAcc
+	if state == nil || state.Config == nil {
+		return ""
 	}
 	accounts := state.Config.Accounts
 	if state.Core == nil || !state.Core.EnvReal {
@@ -363,13 +418,10 @@ func runtimeDefaultAccountFor(state *State) string {
 }
 
 func runtimeTimeMSFor(state *State) int64 {
-	if state != nil && state != legacyState && state.Clock != nil {
+	if state != nil && state.Clock != nil {
 		return state.Clock.TimeMS()
 	}
-	if state != nil && state != legacyState {
-		return 0
-	}
-	return btime.TimeMS()
+	return 0
 }
 
 func runtimePoliciesFor(state *State) []*config.RunPolicyConfig {
@@ -380,7 +432,7 @@ func runtimePoliciesFor(state *State) []*config.RunPolicyConfig {
 }
 
 func (s *State) clearRefineCache() {
-	if s == nil || s == legacyState {
+	if s == nil {
 		return
 	}
 	s.refineMu.Lock()
@@ -393,7 +445,7 @@ func (s *State) clearRefineCache() {
 // (used when RunPolicyConfig.RefineTF in the outer config snapshot is unset) and clears
 // any cached mapping for strategyName.
 func (s *State) SetStrategyRefineTF(strategyName string, refine any) {
-	if s == nil || s == legacyState || strategyName == "" {
+	if s == nil || strategyName == "" {
 		return
 	}
 	s.refineMu.Lock()
@@ -412,7 +464,7 @@ func (s *State) SetStrategyRefineTF(strategyName string, refine any) {
 }
 
 func (s *State) setStrategyRefineDefault(strategyName string, refine any) {
-	if s == nil || s == legacyState || strategyName == "" || refine == nil {
+	if s == nil || strategyName == "" || refine == nil {
 		return
 	}
 	s.refineMu.Lock()
@@ -428,8 +480,8 @@ func (s *State) setStrategyRefineDefault(strategyName string, refine any) {
 }
 
 func (s *State) refineTimeFrame(strategyName, timeframe string) string {
-	if s == nil || s == legacyState {
-		return config.EnsureStratRefineTF(strategyName, timeframe)
+	if s == nil {
+		return timeframe
 	}
 	s.refineMu.RLock()
 	if tfMap := s.refineTF[strategyName]; tfMap != nil {
@@ -540,9 +592,9 @@ func runtimeRefineTimeFrame(refine any, timeframe string) string {
 
 // NewStateWithRuntime creates strategy state and binds it to one runtime.
 func NewStateWithRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.SymbolState, exchange banexg.BanExchange) *State {
+	symbols *orm.Catalog, markets *exg.Markets) *State {
 	state := NewState()
-	state.BindRuntime(coreState, clock, cfg, symbols, exchange)
+	state.BindRuntime(coreState, clock, cfg, symbols, markets)
 	return state
 }
 
@@ -554,25 +606,25 @@ func (s *State) ensureMaps() {
 		s.versions = make(map[string]int)
 	}
 	if s.envs == nil {
-		s.envs = make(map[string]*ta.BarEnv)
+		s.envs = make(map[EnvKey]*ta.BarEnv)
 	}
 	if s.tmpEnvs == nil {
-		s.tmpEnvs = make(map[string]*ta.BarEnv)
+		s.tmpEnvs = make(map[EnvKey]*ta.BarEnv)
 	}
 	if s.accJobs == nil {
-		s.accJobs = make(map[string]map[string]map[string]*StratJob)
+		s.accJobs = make(map[string]map[EnvKey]map[string]*StratJob)
 	}
 	if s.accInfoJobs == nil {
-		s.accInfoJobs = make(map[string]map[string]map[string]*StratJob)
+		s.accInfoJobs = make(map[string]map[string]map[JobKey]*StratJob)
 	}
 	if s.pairStrats == nil {
-		s.pairStrats = make(map[string]map[string]*TradeStrat)
+		s.pairStrats = make(map[int32]map[string]*TradeStrat)
 	}
 	if s.forbidJobs == nil {
-		s.forbidJobs = make(map[string]map[string]bool)
+		s.forbidJobs = make(map[EnvKey]map[string]bool)
 	}
 	if s.wsSubJobs == nil {
-		s.wsSubJobs = make(map[string]map[string]map[*StratJob]bool)
+		s.wsSubJobs = make(map[string]map[int32]map[*StratJob]bool)
 	}
 	if s.AccOdSubs == nil {
 		s.AccOdSubs = make(map[string][]FnOdChange)
@@ -602,51 +654,6 @@ func (s *State) ensureMaps() {
 	s.accountMetricsMu.Unlock()
 }
 
-// legacyState is a typed view over the package globals. The globals remain
-// the compatibility facade used by existing callers.
-var legacyState = &State{
-	versions:     Versions,
-	envs:         Envs,
-	tmpEnvs:      TmpEnvs,
-	accJobs:      AccJobs,
-	accInfoJobs:  AccInfoJobs,
-	pairStrats:   PairStrats,
-	forbidJobs:   ForbidJobs,
-	wsSubJobs:    WsSubJobs,
-	AccOdSubs:    accOdSubs,
-	AccFailOpens: accFailOpens,
-	WsSubUnWatch: WsSubUnWatch,
-	cacheStrats:  cacheStrats,
-}
-
-// IsLegacyState reports whether state is the package compatibility view.
-// The predicate has no side effects and is safe to use
-// from explicit runtimes that may run concurrently with legacy callers.
-func IsLegacyState(state *State) bool {
-	return state == legacyState
-}
-
-// legacyStateView returns the typed view of the current package-level state.
-// Refreshing the fields preserves compatibility with callers that rebind the
-// legacy maps during a serial run or test.
-func legacyStateView() *State {
-	legacyState.versions = Versions
-	legacyState.envs = Envs
-	legacyState.tmpEnvs = TmpEnvs
-	legacyState.accJobs = AccJobs
-	legacyState.accInfoJobs = AccInfoJobs
-	legacyState.pairStrats = PairStrats
-	legacyState.forbidJobs = ForbidJobs
-	legacyState.wsSubJobs = WsSubJobs
-	legacyState.AccOdSubs = accOdSubs
-	legacyState.AccFailOpens = accFailOpens
-	legacyState.WsSubUnWatch = WsSubUnWatch
-	legacyState.cacheMu.Lock()
-	legacyState.cacheStrats = cacheStrats
-	legacyState.cacheMu.Unlock()
-	return legacyState
-}
-
 // Reset clears only the receiver's mutable strategy state.
 func (s *State) Reset() {
 	if s == nil {
@@ -655,25 +662,24 @@ func (s *State) Reset() {
 	s.derivedCompilerMu.Lock()
 	s.derivedPrograms = nil
 	s.derivedCompilerMu.Unlock()
+	s.fin.reset()
 	lockJobsWriteForState(s)
 	s.versions = make(map[string]int)
-	s.accJobs = make(map[string]map[string]map[string]*StratJob)
-	s.pairStrats = make(map[string]map[string]*TradeStrat)
-	s.forbidJobs = make(map[string]map[string]bool)
-	s.wsSubJobs = make(map[string]map[string]map[*StratJob]bool)
+	s.accJobs = make(map[string]map[EnvKey]map[string]*StratJob)
+	s.pairStrats = make(map[int32]map[string]*TradeStrat)
+	s.forbidJobs = make(map[EnvKey]map[string]bool)
+	s.wsSubJobs = make(map[string]map[int32]map[*StratJob]bool)
 	unlockJobsWriteForState(s)
 	s.envMu.Lock()
-	s.envs = make(map[string]*ta.BarEnv)
+	s.envs = make(map[EnvKey]*ta.BarEnv)
 	s.envMu.Unlock()
 	s.tmpEnvLock.Lock()
-	s.tmpEnvs = make(map[string]*ta.BarEnv)
+	s.tmpEnvs = make(map[EnvKey]*ta.BarEnv)
 	s.tmpEnvLock.Unlock()
 
 	lockInfoJobsWrite(s)
-	s.accInfoJobs = make(map[string]map[string]map[string]*StratJob)
-	if s != legacyState {
-		s.infoSnapshotDirty.Store(true)
-	}
+	s.accInfoJobs = make(map[string]map[string]map[JobKey]*StratJob)
+	s.infoSnapshotDirty.Store(true)
 	unlockInfoJobsWrite(s)
 
 	s.orderSubLock.Lock()
@@ -701,29 +707,12 @@ func (s *State) Reset() {
 	s.accountMetricsMu.Lock()
 	s.accountPeakEquities = make(map[string]float64)
 	s.accountMetricsMu.Unlock()
-
-	if s == legacyState {
-		Versions = s.versions
-		Envs = s.envs
-		TmpEnvs = s.tmpEnvs
-		AccJobs = s.accJobs
-		AccInfoJobs = s.accInfoJobs
-		PairStrats = s.pairStrats
-		ForbidJobs = s.forbidJobs
-		WsSubJobs = s.wsSubJobs
-		accOdSubs = s.AccOdSubs
-		accFailOpens = s.AccFailOpens
-		WsSubUnWatch = s.WsSubUnWatch
-		cacheMu.Lock()
-		cacheStrats = s.cacheStrats
-		cacheMu.Unlock()
-	}
 }
 
 // SetWsSubUnWatch binds the callback used to release runtime websocket
 // subscriptions. Explicit callers use this accessor so pair rotation cannot
 // race a trader shutdown while replacing the callback.
-func (s *State) SetWsSubUnWatch(callback func(map[string][]string)) {
+func (s *State) SetWsSubUnWatch(callback func(map[string][]int32)) {
 	if s == nil {
 		return
 	}
@@ -733,7 +722,7 @@ func (s *State) SetWsSubUnWatch(callback func(map[string][]string)) {
 }
 
 // WsSubUnWatchFunc returns the currently published unwatch callback.
-func (s *State) WsSubUnWatchFunc() func(map[string][]string) {
+func (s *State) WsSubUnWatchFunc() func(map[string][]int32) {
 	if s == nil {
 		return nil
 	}
@@ -744,8 +733,6 @@ func (s *State) WsSubUnWatchFunc() func(map[string][]string) {
 }
 
 // SetPairUpdateHooks binds pair rotation callbacks to this strategy state.
-// Runtime callers use this receiver-owned binding; SetPairUpdateHooks remains
-// the serialized compatibility facade for legacy callers.
 func (s *State) SetPairUpdateHooks(h PairUpdateHooks) {
 	if s == nil {
 		return
@@ -753,29 +740,18 @@ func (s *State) SetPairUpdateHooks(h PairUpdateHooks) {
 	if h.Core == nil {
 		h.Core = s.Core
 	}
-	if h.StrategyState == nil && s != legacyState {
+	if h.StrategyState == nil {
 		h.StrategyState = s
 	}
 	if h.SymbolState == nil {
 		h.SymbolState = s.Symbols
-	}
-	if h.Exchange == nil {
-		h.Exchange = s.Exchange
-	}
-	if h.LookupSymbol == nil {
-		if h.SymbolState != nil {
-			h.LookupSymbol = h.SymbolState.GetExSymbolCur
-		} else if s == legacyState {
-			h.LookupSymbol = orm.GetExSymbolCur
-		}
 	}
 	s.pairHooksMu.Lock()
 	s.pairHooks = h
 	s.pairHooksMu.Unlock()
 }
 
-// PairUpdateHooks returns the callbacks bound to this state. A zero value
-// means that the caller should use the legacy compatibility facade.
+// PairUpdateHooks returns the callbacks bound to this state.
 func (s *State) PairUpdateHooks() PairUpdateHooks {
 	if s == nil {
 		return PairUpdateHooks{}
@@ -786,30 +762,23 @@ func (s *State) PairUpdateHooks() PairUpdateHooks {
 	return h
 }
 
-// Get returns a strategy registered for pair and strategy ID. Explicit
-// runtimes read the immutable registry snapshot; the legacy facade keeps its
-// compatibility lock around the package map.
-func (s *State) Get(pair, stratID string) *TradeStrat {
+// Get returns a strategy registered for the instrument (sid) and strategy ID from the
+// immutable registry snapshot.
+func (s *State) Get(sid int32, stratID string) *TradeStrat {
 	if s == nil {
 		return nil
 	}
-	if s == legacyState {
-		lockJobsReadForState(s)
-		defer unlockJobsReadForState(s)
-		return s.pairStrats[pair][stratID]
-	}
-	strategies := s.PairStrategiesView()[pair]
+	strategies := s.PairStrategiesView()[sid]
 	return strategies[stratID]
 }
 
 // GetStratPerf resolves performance configuration from this runtime's
-// strategy registry and config snapshot. It is the explicit counterpart to
-// the legacy GetStratPerf facade.
-func (s *State) GetStratPerf(pair, stratID string) *config.StratPerfConfig {
+// strategy registry and config snapshot.
+func (s *State) GetStratPerf(sid int32, stratID string) *config.StratPerfConfig {
 	if s == nil {
 		return nil
 	}
-	if stgy := s.Get(pair, stratID); stgy != nil && stgy.Policy != nil && stgy.Policy.StratPerf != nil {
+	if stgy := s.Get(sid, stratID); stgy != nil && stgy.Policy != nil && stgy.Policy.StratPerf != nil {
 		return stgy.Policy.StratPerf
 	}
 	if s.Config != nil {
@@ -904,12 +873,12 @@ func (s *State) SetCachedStrategy(key string, stgy *TradeStrat) {
 	s.cacheMu.Unlock()
 }
 
-// NewStrategy keeps explicit runtimes out of the package-level strategy cache.
-// The legacy facade continues to use New, while each typed state owns its
-// strategy object and its mutable policy/slice fields.
+// NewStrategy builds a strategy in this state's cache; each state owns its
+// strategy objects and their mutable policy/slice fields. It panics on a nil
+// state or a rejected policy; use NewStrategyChecked for an error.
 func (state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat {
-	if state == nil || state == legacyState {
-		return New(pol)
+	if state == nil {
+		panic(config.NewBadParamError("", "strategy state is required"))
 	}
 	stgy, badParam := state.newStrategy(pol)
 	if badParam != nil {
@@ -922,8 +891,8 @@ func (state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat {
 // a BadConfig error for an unknown strategy or rejected policy parameters.
 // Genuine Go runtime.Error panics still propagate unchanged.
 func (state *State) NewStrategyChecked(pol *config.RunPolicyConfig) (*TradeStrat, *errs.Error) {
-	if state == nil || state == legacyState {
-		return NewChecked(pol)
+	if state == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "strategy state is required")
 	}
 	stgy, badParam := state.newStrategy(pol)
 	if badParam != nil {
@@ -933,6 +902,10 @@ func (state *State) NewStrategyChecked(pol *config.RunPolicyConfig) (*TradeStrat
 }
 
 func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *config.BadParamError) {
+	// Serialize construction so concurrent requests for an equivalent policy
+	// invoke the factory once and share the cached instance.
+	state.strategyMakeMu.Lock()
+	defer state.strategyMakeMu.Unlock()
 	prepareStratPolicy(pol)
 	key := pol.ID() + "\n" + pol.ToYaml()
 	if stgy, ok := state.GetCachedStrategy(key); ok {

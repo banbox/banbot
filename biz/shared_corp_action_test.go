@@ -1,0 +1,79 @@
+package biz
+
+import (
+	"testing"
+
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/strat"
+)
+
+// The embedded execution account (live, dry-run) receives the ex-date events of the data layer through the same
+// strategy-state observer as the back-test ledger and the same translation (CorpActionsOf): a dividend with its
+// pay time, a split, and, for a vendor factor without corporate actions, the implied cash and split.
+func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
+	resolver, err := rule.NewResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := resolver.Resolve("cn_stock", &rule.Spec{Symbol: "600000", Asset: "stock", Kind: rule.KindSpot, Quote: "CNY", Settle: "CNY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := execution.NewInstrument(execution.InstrumentSpec{ID: "sh", Rules: rs, MoneyScale: 2, Calendar: "XSHG"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cal, err := calendar.NewFromTemplates(calendar.TemplateSpec{TZ: "Asia/Shanghai", From: 20240101, To: 20241231, Sessions: []calendar.Template{
+		{Kind: calendar.KindRegular, Start: 9*60 + 30, End: 11*60 + 30}, {Kind: calendar.KindRegular, Start: 13 * 60, End: 15 * 60}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var applied []execution.BookEvent
+	host := execution.NewSettleHost([]execution.BanexgInstrument{{Symbol: "600000", Instrument: inst}},
+		func(string) (*calendar.Calendar, bool) { return cal, true }, nil, func(ev execution.BookEvent) error {
+			applied = append(applied, ev)
+			return execution.ErrNotApplicable
+		})
+	symbols := orm.NewCatalogForVenue("v")
+	ins := &orm.Instrument{ID: 7, Scope: "v", Symbol: "600000", Kind: orm.KindSpot}
+	if err := symbols.SetInstruments([]*orm.Instrument{ins}); err != nil {
+		t.Fatal(err)
+	}
+	m := &SharedOrderMgr{deps: RuntimeDeps{Symbols: symbols, Strategies: strat.NewState()}}
+	m.settleOnce.Do(func() {})
+	m.settle = host
+	m.deps.Strategies.AddAdjEventSub(m.observeAdjEvent)
+
+	const ex, pay = int64(1_709_856_000_000), int64(1_710_115_200_000) // 2024-03-08, 2024-03-11 (UTC midnight)
+	if err := host.ObserveBar("600000", ex-3_600_000, map[string]any{"close": 11.0}); err != nil {
+		t.Fatal(err)
+	}
+	m.deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, TimeMS: ex, Kind: orm.AdjEventCorpAction, PriceRatio: 0.5, ShareRatio: 2, LevelRatio: 0.5,
+		Actions: []*orm.CorpAction{{Sid: 7, ExMS: ex, Type: "dividend", Cash: 0.5, PayMS: pay}, {Sid: 7, ExMS: ex, Type: "split", Ratio: 2}}})
+	// a roll is not a corporate action
+	m.deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, TimeMS: ex, Kind: orm.AdjEventRoll, PriceRatio: 0.9, ShareRatio: 1, LevelRatio: 0.9})
+	if err := host.Tick(pay + 86_400_000); err != nil {
+		t.Fatal(err)
+	}
+	got := map[execution.EventKind]int{}
+	for _, ev := range applied {
+		got[ev.Kind]++
+	}
+	if got[execution.EventDividend] != 1 || got[execution.EventDividendPay] != 1 || got[execution.EventSplit] != 1 {
+		t.Fatalf("events at the account = %v, want one dividend, one pay, one split", got)
+	}
+	// only a factor: the cash and the split the factor implies from the last close 11.00: 11 x (1 - 0.45 x 2) = 1.10
+	acts := CorpActionsOf("sh", &orm.AdjEvent{Kind: orm.AdjEventCorpAction, TimeMS: ex, PriceRatio: 0.45, ShareRatio: 2}, 11)
+	if len(acts) != 2 || acts[0].Type != execution.CorpDividend || acts[1].Type != execution.CorpSplit || acts[1].Ratio != 2 {
+		t.Fatalf("implied actions = %+v", acts)
+	}
+	if d := acts[0].Cash - 1.1; d > 1e-9 || d < -1e-9 {
+		t.Fatalf("implied cash = %v, want 1.1", acts[0].Cash)
+	}
+	if CorpActionsOf("sh", &orm.AdjEvent{Kind: orm.AdjEventRoll}, 11) != nil {
+		t.Fatal("a roll produced corporate actions")
+	}
+}

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type PendingProtectionRequest struct {
@@ -45,12 +45,12 @@ func pendingLot(snapshot AccountSnapshot, order *PendingOrder, instrument string
 	return VirtualLot{}
 }
 
-func pendingQuote(quotes map[string]VisibleQuote, instrument string, now int64) (VisibleQuote, decimal.Decimal, error) {
+func pendingQuote(quotes map[string]VisibleQuote, instrument string, now int64) (VisibleQuote, dnum.Dec, error) {
 	q, ok := quotes[instrument]
 	if !ok || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS <= 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > now || q.ValidUntilMS <= now {
-		return q, decimal.Zero, fmt.Errorf("execution: pending order quote stale or unavailable: %s", instrument)
+		return q, dnum.Zero, fmt.Errorf("execution: pending order quote stale or unavailable: %s", instrument)
 	}
-	return q, q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2)), nil
+	return q, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)), nil
 }
 
 func pendingEntryOrder(order StoredOrder, pending *PendingOrder, instrument string) bool {

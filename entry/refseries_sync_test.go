@@ -1,0 +1,35 @@
+package entry
+
+import (
+	"testing"
+
+	"github.com/banbox/banbot/data"
+)
+
+func TestRefSyncOptions(t *testing.T) {
+	opts, err := refSyncOptions(&refSyncFlags{
+		groups: []string{" index:000300.SH ", ""}, groupKinds: []string{"sector"},
+		groupParams: map[string]string{"scheme": "SW2021"},
+		fx:          []string{"usd/cny", "EUR/USD@venue"}, curves: []string{"venue:gov:cny"}, swap: true, force: true,
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.Groups) != 1 || opts.Groups[0] != "index:000300.SH" || len(opts.GroupKinds) != 1 || opts.GroupParams["scheme"] != "SW2021" {
+		t.Fatalf("groups: %+v", opts)
+	}
+	if len(opts.FXPairs) != 2 || opts.FXPairs[0] != (data.RefFXPair{Base: "USD", Quote: "CNY"}) || opts.FXPairs[1] != (data.RefFXPair{Base: "EUR", Quote: "USD", Source: "venue"}) {
+		t.Fatalf("fx: %+v", opts.FXPairs)
+	}
+	if len(opts.Curves) != 1 || opts.Curves[0] != (data.RefCurve{Source: "venue", Curve: "gov", Currency: "CNY"}) {
+		t.Fatalf("curves: %+v", opts.Curves)
+	}
+	if !opts.SwapRates || opts.MaxAgeMS != 1 || opts.NowMS != 1000 {
+		t.Fatalf("flags: %+v", opts)
+	}
+	for _, bad := range []*refSyncFlags{{}, {fx: []string{"USDCNY"}}, {curves: []string{"gov"}}} {
+		if _, err := refSyncOptions(bad, 1000); err == nil {
+			t.Fatalf("expected an error for %+v", bad)
+		}
+	}
+}

@@ -21,12 +21,11 @@ func TestPerformanceDateUsesRuntimeLocation(t *testing.T) {
 	snapshot, err := config.LoadRuntimeSnapshot(&config.CmdArgs{
 		DataDir: t.TempDir(), NoDefault: true, TimeZone: "Asia/Shanghai",
 		ConfigData: `
-exchange:
-  name: binance
-market_type: linear
+markets:
+  crypto: {venue: binance, type: linear}
 time_start: "2024-01-01"
 time_end: "2024-01-02"
-stake_currency: [USDT]
+base_currency: USDT
 `,
 	})
 	if err != nil {
@@ -60,7 +59,7 @@ stake_currency: [USDT]
 }
 
 func TestDashboardTimeInputsRejectAmbiguousLocalTime(t *testing.T) {
-	h := newAPIHandlers(nil)
+	h := newAPIHandlers(testHandlerDeps(t))
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	app.Get("/group_sta", h.getGroupSta)
 	app.Post("/start_down_trade", h.postStartDownTrade)

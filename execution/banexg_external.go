@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 // ExternalOrderHint contains identity only. Streamed quantities and fees are
@@ -78,7 +78,7 @@ func (a *BanexgAdapter) RecoverExternal(ctx context.Context, report BanexgStream
 		return nil, err
 	}
 	var totalSteps int64
-	totalCost, totalFee := decimal.Zero, decimal.Zero
+	totalCost, totalFee := dnum.Zero, dnum.Zero
 	seen := make(map[string]bool)
 	events := make([]ExternalPositionEvent, 0, len(raw.Trades))
 	for _, trade := range raw.Trades {

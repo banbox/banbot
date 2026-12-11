@@ -1,8 +1,8 @@
 package base
 
 import (
-	"fmt"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -121,22 +121,12 @@ func (h *WsHub) Close() {
 
 func (h *WsHub) Join() { h.active.Wait() }
 
-func (h *WsHub) parseSymbol(exchange, symbol string) (*orm.ExSymbol, *errs.Error) {
-	if h.deps == nil {
-		return orm.ParseShort(exchange, symbol)
-	}
-	if h.deps.Symbols == nil {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "runtime symbol state is required")
-	}
-	return h.deps.Symbols.ParseShort(exchange, symbol)
-}
-
 // Publish retains the complete DataSeries payload, including custom fields.
 func (h *WsHub) Publish(msg *data.SeriesMsg) {
 	if msg == nil || len(msg.Rows) == 0 {
 		return
 	}
-	key := fmt.Sprintf("%s_%s_%s", msg.ExgName, msg.Market, msg.Pair)
+	key := sidKey(msg.Rows[0].Sid)
 	h.mu.Lock()
 	clients := make([]*WsClient, 0, len(h.subscriptions[key]))
 	for c := range h.subscriptions[key] {
@@ -168,4 +158,20 @@ func (c *WsClient) write(raw []byte) error {
 	}
 	_ = c.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	return c.Conn.WriteMessage(websocket.TextMessage, raw)
+}
+
+// seriesKey is the subscription key of an instrument: its sid, which is what Publish reads from the rows.
+func (h *WsHub) seriesKey(exs *orm.Instrument) string {
+	return sidKey(exs.ID)
+}
+
+func sidKey(sid int32) string {
+	return strconv.FormatInt(int64(sid), 10)
+}
+
+func (h *WsHub) parseSymbol(ref InstrumentRef) (*orm.Instrument, *errs.Error) {
+	if h.deps == nil || h.deps.Symbols == nil {
+		return nil, errs.NewMsg(errs.CodeParamRequired, "runtime symbol state is required")
+	}
+	return ResolveInstrument(h.deps.Symbols, ref)
 }

@@ -6,10 +6,8 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -80,21 +78,12 @@ func (h *apiHandlers) getEquityCurve(c *fiber.Ctx) error {
 }
 
 func (h *apiHandlers) envReal() bool {
-	if h.runtime() {
-		return h.deps.Core != nil && h.deps.Core.EnvReal
-	}
-	return core.EnvReal
+	return h.deps.Core != nil && h.deps.Core.EnvReal
 }
 
 func (h *apiHandlers) readEquityCurve(ctx context.Context, account string, args equityCurveArgs) (*equityCurveResp, error) {
 	resp := &equityCurveResp{Kind: args.Kind, IntervalMS: biz.EquityIntervalMS}
-	var in biz.EquityInputs
-	var err *errs.Error
-	if h.runtime() {
-		in, err = biz.CollectEquityInputs(ctx, *h.deps, account, true)
-	} else {
-		in, err = biz.CollectLegacyEquityInputs(ctx, account)
-	}
+	in, err := biz.CollectEquityInputs(ctx, *h.deps, account, true)
 	if err != nil {
 		// The stored history is still readable without a live reading.
 		log.Warn("equity curve: live reading fail", zap.String("acc", account), zap.Error(err))

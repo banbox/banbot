@@ -1,7 +1,7 @@
 # Banbot 使用指南
 
 banbot是一个高性能、易用、多品种、多策略、多周期、多账户的事件驱动交易机器人。支持回测、超参数调优和实盘交易。
-目前支持币安、欧易、bybit交易所，可通过WebUI查看机器人。
+支持加密货币、股票、期货、外汇等多个市场，可通过WebUI查看机器人。
 ::: danger 免责声明
 本软件仅用于研究和教育目的，请勿投入超过您承受能力的资金。使用本软件风险自负。作者和所有关联方对您的交易结果不承担任何责任。  
 
@@ -17,6 +17,8 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 | 了解从安装到实盘与 AI 协作的完整路径 | [典型使用流程](./workflow.md) |
 | 安装并完成第一次回测 | [快速开始](./quick_local.md)、[配置](./configuration.md)、[回测](./backtest.md) |
 | 编写 Go 时序策略或接入自定义数据 | [初始化项目](./init_project.md)、[自定义策略](./strat_custom.md)、[自定义时序数据](./custom_data.md) |
+| 同时研究多个市场（股票、期货、外汇、债券等） | [多市场配置](./multi_market.md)、[交易日历与时段](./calendar_sessions.md)、[交易规则](./trading_rules.md)、[复权](./adjustment.md)、[公司行为](./corp_actions.md)、[基本面](./fundamentals.md)、[品种池](./universe.md)、[连续合约](./continuous_futures.md)、[期权与债券](./options_bonds.md)、[回测报告](./reports.md) |
+| 从旧版本升级到 0.4 | [升级到 0.4](./upgrade_0_4.md) |
 | 研究截面因子、配对与组合 | [多因子与截面](./factor.md) |
 | 运行模拟盘、实盘与共享账户 | [实时交易](./live_trading.md) |
 | 管理数据库与历史行情 | [数据库](./database.md)、[数据工具](../advanced/kline_tools.md) |
@@ -56,17 +58,16 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 ![image](https://docs.banbot.site/dashboard.gif)
 
 ## 支持的交易所
-基于[banexg](https://github.com/banbox/banexg)提供的统一接口，目前支持币安、欧易、bybit交易所。
+基于[banexg](https://github.com/banbox/banexg)提供的统一接口，行情与交易场所以注册名（场所 id）在 `markets` 中引用，见[配置](./configuration.md#市场、场所与账户)与[多市场](./multi_market.md)。
 
 > 我们支持了[agent工作流脚本](https://github.com/banbox/banexg/blob/main/docs/dev_exg.py)，可基于codex/claude code的实现交易所自动化开发对接。如果您有其他交易所需求，并且有一定开发经验，可使用此脚本快速完成开发。
 
-| id | 交易所 |
+| 能力 | 场所 id |
 | --- | --- |
-| `binance` | 币安 |
-| `okx` | 欧易 |
-| `bybit` | Bybit |
+| 行情与下单 | `alpaca` `aster` `backpack` `binance` `bingx` `bitget` `bybit` `coinbase` `cryptocom` `ctrader` `deribit` `dydx` `edgex` `extended` `gate` `grvt` `htx` `hyperliquid` `ig` `kis` `kraken` `kucoin` `lighter` `longbridge` `mexc` `oanda` `okx` `pacifica` `paradex` `saxo` `tiger` `tqsdk` `tradovate` `webull` `zerodha` |
+| 仅行情与参考数据 | `china` `databento` `eodhd` `massive` `tushare` `ustreasury` |
 
-数据查询和历史回测的市场能力由 banexg 适配器决定。当前默认 Hub 实时执行只接受 `prod`/`dry_run` 的线性永续账户，不能把适配器的现货、反向、testnet 或期权能力直接当作默认实盘入口支持；见[共享账户与 Hub](./execution.md)。符号命名示例不代表所有交易所都支持该市场；中国市场目录是设计资料，并非已交付的交易所接入。
+数据查询和历史回测的市场能力由 banexg 适配器决定。默认 Hub 实时执行接受 `prod`/`dry_run` 账户，现货、股票、线性与反向合约按品种注册；testnet、实盘期权与实物交割合约不支持，见[共享账户与 Hub](./execution.md)。符号命名示例不代表所有交易所都支持该市场。各场所提供的数据、品种与交易能力以 banexg 对应适配器的说明为准。
 
 ## 技能要求
 * Linux/Windows基本操作（环境变量、命令行、编辑配置文件）

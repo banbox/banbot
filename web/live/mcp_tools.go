@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
@@ -47,6 +46,7 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 	r.SetServerName(mcp.LiveServerName(h.liveServerLabel()))
 	registerLiveRead(r, "get_bot_info", "Read process and account entry status", liveContextRead(h.readBotInfo))
 	registerLiveRead(r, "get_balance", "Read the selected account balance", liveContextRead(h.readBalance))
+	registerLiveRead(r, "get_account_snapshot", "Read the selected account's cash per currency and positions (long/short quantity, average price, today/yesterday/sellable, base-currency values) from its ledger", liveContextRead(h.readAccountSnapshot))
 	registerLiveRead(r, "list_orders", "List bot orders by descending ID for the selected account", h.mcpListOrders)
 	registerLiveRead(r, "get_performance", "Read closed-order performance grouped by symbol or calendar period", h.mcpPerformance)
 	registerLiveRead(r, "list_strat_jobs", "List strategy tasks for the selected account", liveContextRead(h.readStratJobs))
@@ -164,9 +164,9 @@ func (h *apiHandlers) mcpConfig(account string) (any, error) {
 		return nil, liveToolError("execution", "config", "runtime configuration is required")
 	}
 	info := map[string]any{
-		"name": cfg.Name, "account": account, "exchange": h.exchangeName(), "market": h.market(),
+		"name": cfg.Name, "account": account, "markets": h.marketRefs(),
 		"pairs": cfg.Pairs, "timeframes": cfg.RunTimeframes, "strategies": cfg.Strats(),
-		"stake_currency": cfg.StakeCurrency, "max_open_orders": cfg.MaxOpenOrders,
+		"base_currency": cfg.BaseCurrency, "quote_currencies": cfg.QuoteCurrencies(), "max_open_orders": cfg.MaxOpenOrders,
 		"max_simul_open": cfg.MaxSimulOpen, "display_timezone": cfg.DisplayTimezone,
 	}
 	if acc := cfg.Accounts[account]; acc != nil {
@@ -222,11 +222,7 @@ func (h *apiHandlers) mcpQuerySeries(ctx context.Context, _ string, args liveMCP
 		limit = 100
 	}
 	source.StartMS, source.EndMS = &args.StartMS, &args.EndMS
-	var deps *data.RuntimeDeps
-	if h.runtime() {
-		deps = h.deps.DataDeps()
-	}
-	result, err := base.QuerySeries(ctx, deps, base.SeriesArgs{
+	result, err := base.QuerySeries(ctx, h.deps.DataDeps(), base.SeriesArgs{
 		Source: args.Source, TimeFrame: args.TimeFrame, SID: args.SID, Fields: strings.Join(args.Fields, ","),
 		StartMS: max(args.StartMS, args.AfterMS), EndMS: args.EndMS, Limit: limit + 2,
 	})
@@ -250,8 +246,5 @@ func (h *apiHandlers) mcpQuerySeries(ctx context.Context, _ string, args liveMCP
 
 // liveServerLabel names the single-robot MCP server after its bound account.
 func (h *apiHandlers) liveServerLabel() string {
-	if h.runtime() {
-		return h.deps.DefaultAccount
-	}
-	return ""
+	return h.deps.DefaultAccount
 }

@@ -14,10 +14,10 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // legacyScenario is an embedded account whose SharedOrderMgr created: a held
@@ -89,13 +89,13 @@ type legacyHubRun struct {
 	bridge  *biz.HubOrderBridgeConfig
 	manager *biz.HubOrderMgr
 	mu      sync.Mutex
-	price   decimal.Decimal
+	price   dnum.Dec
 	once    sync.Once
 }
 
 func (r *legacyHubRun) setPrice(p int64) {
 	r.mu.Lock()
-	r.price = decimal.NewFromInt(p)
+	r.price = dnum.NewFromInt(p)
 	r.mu.Unlock()
 }
 
@@ -117,7 +117,7 @@ func (r *legacyHubRun) stop() {
 func (s *legacyScenario) startHub(t *testing.T, price int64) (*legacyHubRun, error) {
 	t.Helper()
 	f := s.f
-	r := &legacyHubRun{t: t, price: decimal.NewFromInt(price)}
+	r := &legacyHubRun{t: t, price: dnum.NewFromInt(price)}
 	r.process = NewProcess()
 	var err error
 	if r.borrow, err = r.process.BorrowAccount(f.key, *f.opts); err != nil {
@@ -134,7 +134,7 @@ func (s *legacyScenario) startHub(t *testing.T, price int64) (*legacyHubRun, err
 		now := time.Now().UnixMilli()
 		return execution.VisibleQuote{Bid: p, Ask: p, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 5000, Bar: f.bar}, nil
 	}
-	r.bridge = &biz.HubOrderBridgeConfig{Client: r.hub.Port(), Account: f.key, Bridge: bridge, WriterID: "ts-local-test", StatePath: s.statePath, LocalAccount: true}
+	r.bridge = &biz.HubOrderBridgeConfig{Client: r.hub.Port(), Account: f.key, Bridge: bridge, WriterID: "ts-local-test", StatePath: s.statePath, LocalAccount: true, SyncSend: true}
 	r.rt, err = r.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedMarketData: true, HubOrderBridge: r.bridge})
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func summarize(orders map[int64]*ormo.InOutOrder) []string {
 		if od.Exit != nil {
 			exit = od.Exit.Filled
 		}
-		out = append(out, od.EnterTag+":"+decimal.NewFromInt(id).String()+":"+decimal.NewFromInt(int64(od.Status)).String()+":"+decimal.NewFromFloat(od.Enter.Filled).String()+"/"+decimal.NewFromFloat(exit).String())
+		out = append(out, od.EnterTag+":"+dnum.NewFromInt(id).String()+":"+dnum.NewFromInt(int64(od.Status)).String()+":"+dnum.NewFromFloat(od.Enter.Filled).String()+"/"+dnum.NewFromFloat(exit).String())
 	}
 	return out
 }
@@ -308,7 +308,7 @@ func TestHubLegacyMigrationEndToEnd(t *testing.T) {
 	// Pre-migration command IDs replay the original order: no duplicate order,
 	// nothing sent.
 	fills := f.adapter.Metrics().Fills
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	retry := &strat.EnterReq{CommandID: "cmd-plain", Tag: "plain", Amount: 0.5, StopLoss: 70}
 	if od, e := r.manager.EnterOrder(symbol, "ws", retry); e != nil || od == nil || od.ID != s.plain {
 		t.Fatalf("legacy CommandID retry must return the original order %d, got %+v %v", s.plain, od, e)
@@ -383,7 +383,7 @@ func TestHubLegacyMigrationEndToEnd(t *testing.T) {
 func TestHubLegacyMigrationRefusesUnmappableOrder(t *testing.T) {
 	s := newLegacyScenario(t)
 	f := s.f
-	key := "ts/" + decimal.NewFromInt(s.ladder).String()
+	key := "ts/" + dnum.NewFromInt(s.ladder).String()
 	err := f.rt.SharedExecution().WithState(func(a *execution.SharedAccount) error {
 		name := "legacy-ts/order:id:" + key
 		body, err := a.Store().StrategyCheckpoint(context.Background(), "__legacy_bridge", name)

@@ -1,7 +1,7 @@
 package execution
 
 import (
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"testing"
 )
 
@@ -29,7 +29,7 @@ func TestCarriedOptionRiskUsesExposureNotAbsoluteSteps(t *testing.T) {
 				if len(values) != 1 {
 					t.Fatal(values)
 				}
-				got := values[0].collateral(mark, decimal.RequireFromString("0.1"))
+				got := values[0].collateral(mark, dnum.RequireFromString("0.1"))
 				gross := values[0].riskGross(mark)
 				if !got.Equal(intentPrice(tc.collateral)) || !gross.Equal(intentPrice(tc.gross)) {
 					t.Fatalf("gross=%s collateral=%s; want gross=%s collateral=%s", gross, got, tc.gross, tc.collateral)
@@ -84,13 +84,13 @@ func TestCarriedOptionReservationRechecksWholeAccountBudget(t *testing.T) {
 	option := cashOption("call")
 	perpetual := ledgerInstrument()
 	perpetual.ID = "PERP"
-	perpetual.QuantityStep = decimal.NewFromInt(1)
-	perpetual.ContractSize = decimal.NewFromInt(1)
+	perpetual.QuantityStep = dnum.NewFromInt(1)
+	perpetual.ContractSize = dnum.NewFromInt(1)
 	lot := VirtualLot{Instrument: option, Strategy: "a", ID: "oa", SignedSteps: 10}
-	snapshot := AccountSnapshot{Lots: []VirtualLot{lot}, ActualPositions: []VirtualLot{lot}, AccountSettledCash: intentPrice("1000"), SyntheticStrategyCash: map[StrategyID]decimal.Decimal{"a": intentPrice("1000")}}
+	snapshot := AccountSnapshot{Lots: []VirtualLot{lot}, ActualPositions: []VirtualLot{lot}, AccountSettledCash: intentPrice("1000"), SyntheticStrategyCash: map[StrategyID]dnum.Dec{"a": intentPrice("1000")}}
 	carried := ExecutableTarget{Instrument: option.ID, Strategy: "a", Lot: "oa", SignedSteps: -5}
 	plan := Plan{RiskValidUntilMS: 100, Instruments: []Instrument{option, perpetual}, RebalancedInstruments: []string{perpetual.ID}, CarriedTargets: []ExecutableTarget{carried}, Targets: []ExecutableTarget{carried, {Instrument: perpetual.ID, Strategy: "a", Lot: "pa", SignedSteps: 1}}}
-	risk := PortfolioRisk{MarginRate: intentPrice("1"), MaxAccountMargin: intentPrice("550"), MaxVirtualGross: intentPrice("10000"), StrategyGrossLimits: map[StrategyID]decimal.Decimal{"a": intentPrice("10000")}, Marks: map[string]decimal.Decimal{option.ID: intentPrice("5"), perpetual.ID: intentPrice("100")}}
+	risk := PortfolioRisk{MarginRate: intentPrice("1"), MaxAccountMargin: intentPrice("550"), MaxVirtualGross: intentPrice("10000"), StrategyGrossLimits: map[StrategyID]dnum.Dec{"a": intentPrice("10000")}, Marks: map[string]dnum.Dec{option.ID: intentPrice("5"), perpetual.ID: intentPrice("100")}}
 	if err := validatePlanReservation(snapshot, plan, risk, 1); err == nil {
 		t.Fatal("accepted margin 600 against cap 550")
 	}
@@ -114,8 +114,8 @@ func TestCarriedOptionReservationRechecksWholeAccountBudget(t *testing.T) {
 
 func TestCarriedPerpetualReservationKeepsMarkedMargin(t *testing.T) {
 	i := ledgerInstrument()
-	i.QuantityStep = decimal.NewFromInt(1)
-	i.ContractSize = decimal.NewFromInt(1)
+	i.QuantityStep = dnum.NewFromInt(1)
+	i.ContractSize = dnum.NewFromInt(1)
 	lot := VirtualLot{Instrument: i, Strategy: "a", ID: "pa", SignedSteps: 10}
 	snapshot := AccountSnapshot{Lots: []VirtualLot{lot}, ActualPositions: []VirtualLot{lot}}
 	lots, positions, err := reservedCarriedExposure(snapshot, []ExecutableTarget{{Instrument: i.ID, Strategy: "a", Lot: "pa", SignedSteps: -5}}, []Instrument{i})

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // storeTxn is the small shared commit boundary for execution records. Domain
@@ -20,6 +22,16 @@ type storeTxn struct {
 	undo      []func()
 	changed   map[historyRecordKey]bool
 	recordErr error
+
+	// Book postings of the store event in progress (see book_store.go).
+	book       *Book
+	event      string
+	eventKind  string
+	eventAt    int64
+	bookCash   dnum.Dec        // already posted to the Book's settlement-domain cash by a detailed trade
+	bookSynced map[string]bool // instruments whose Book position the event already updated
+	bookSeq    int
+	bookCashFx map[string]dnum.Dec // the same for currencies other than the settlement domain
 }
 
 // readRecord retains the serialized, allocation-consistent view used by Order
@@ -169,7 +181,7 @@ func (r *storeRow) Scan(dest ...any) error {
 	}
 	if r.sql != nil {
 		if err := r.sql.Scan(dest...); err != nil {
-			return err
+			return canceledRead(r.ctx, err)
 		}
 		return r.ctx.Err()
 	}
@@ -201,7 +213,7 @@ func (r *storeRows) Next() bool {
 func (r *storeRows) Scan(dest ...any) error {
 	if r.sql != nil {
 		if err := r.sql.Scan(dest...); err != nil {
-			return err
+			return canceledRead(r.ctx, err)
 		}
 		return r.ctx.Err()
 	}
@@ -222,6 +234,17 @@ func (r *storeRows) Close() error {
 	}
 	r.closed = true
 	return nil
+}
+
+// canceledRead reports caller cancellation as such. database/sql closes the
+// rows of a transaction as soon as the transaction context is cancelled, so a
+// scan racing that close fails with "sql: Rows are closed"; the cancellation is
+// the cause and callers match it with errors.Is(err, context.Canceled).
+func canceledRead(ctx context.Context, err error) error {
+	if cerr := ctx.Err(); cerr != nil && !errors.Is(err, cerr) {
+		return errors.Join(cerr, err)
+	}
+	return err
 }
 
 func scanMemory(values []any, dest []any) error {

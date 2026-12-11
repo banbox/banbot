@@ -150,7 +150,14 @@ func (f *hubFeedHost) admit(ctx context.Context, hub *execution.Hub, feed execut
 	if symbol == "" {
 		return errors.New("hub: pending feed instrument not registered")
 	}
-	if err := pin(cfg.Exchange, "linear", symbol, clock.sid); err != nil {
+	// the public bars of an instrument come from the data venue of its market, which need not be the broker
+	venue, marketType := cfg.Exchange, ""
+	if source := cfg.Markets[symbol]; source.DataVenue != "" {
+		venue, marketType = source.DataVenue, source.DataType
+	} else {
+		marketType, _ = sessionMarketType(feed.Account.VenueSessionIdentity, cfg.Exchange, feedEnv(feed.Account.VenueSessionIdentity))
+	}
+	if err := pin(venue, marketType, symbol, clock.sid); err != nil {
 		return err
 	}
 	if err := hub.AuthorizePublicFeed(feed); err != nil {
@@ -262,4 +269,12 @@ func (f *hubFeedHost) drain(ctx context.Context, deliver func(context.Context, e
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// feedEnv is the environment an account's venue-session identity ends with (venueSessionIdentity).
+func feedEnv(identity string) string {
+	if at := strings.LastIndex(identity, "/"); at >= 0 {
+		return identity[at+1:]
+	}
+	return ""
 }

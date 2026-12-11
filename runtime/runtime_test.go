@@ -89,7 +89,7 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 			"live": {StakePctAmt: 73},
 		},
 	}
-	rt, err := process.NewRuntime(Options{Config: source, Env: core.RunEnvProd, Exchange: &banexg.Exchange{}})
+	rt, err := process.NewRuntime(Options{Config: source, Env: core.RunEnvProd, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	wantExportedRuntimeFields := []string{
 		"FactorState", "Process", "ID", "Core", "Config", "Clock", "Market", "Symbols", "Storage", "Batch", "Strategies",
-		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog", "Exchange", "Dump",
+		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog", "Markets", "Dump",
 	}
 	runtimeType := reflect.TypeOf(Runtime{})
 	gotExportedRuntimeFields := make([]string, 0, len(wantExportedRuntimeFields))
@@ -133,14 +133,15 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	}
 	process := NewProcess()
 	defer process.Close()
-	exchange := &banexg.Exchange{}
+	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
+	markets := exg.MarketsOf(exchange)
 	catalog := data.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	rt, err := process.NewRuntime(Options{
-		Config:   &config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}},
-		Exchange: exchange,
-		Catalog:  catalog,
-		Dump:     dump,
+		Config:  &config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}},
+		Markets: markets,
+		Catalog: catalog,
+		Dump:    dump,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +151,8 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	if deps.Core != rt.Core || deps.Clock != rt.Clock || deps.Market != rt.Market || deps.Batch != rt.Batch ||
 		deps.Strategies != rt.Strategies || deps.Orders != rt.Orders || deps.Trading != rt.Trading ||
 		deps.Config != rt.Config || deps.Accounts == nil || deps.AccountsMu != &rt.accountsMu ||
-		deps.Symbols != rt.Symbols || deps.Storage != rt.Storage || deps.Exchange != exchange || deps.Dump != dump ||
+		deps.Symbols != rt.Symbols || deps.Storage != rt.Storage || deps.Markets != markets || rt.Markets != markets ||
+		rt.Markets.First().DataExchange() != exchange || rt.DataDeps().Markets != markets || deps.Dump != dump ||
 		deps.Catalog != catalog || deps.Callbacks != rt || deps.Scheduler != rt.Scheduler() ||
 		deps.Notifications != rt.Notifications || deps.DefaultAccount != "default" {
 		t.Fatalf("biz dependency projection dropped a sentinel: %#v", deps)
@@ -217,21 +219,20 @@ func (e *processBlockingExchange) PriceSymbolParts(string) ([4]string, *errs.Err
 func TestRuntimeStatesAreIndependent(t *testing.T) {
 	process := NewProcess()
 	cfg := &config.Config{
-		ConcurNum:  5,
-		Pairs:      []string{"BTC/USDT"},
-		Exchange:   &config.ExchangeConfig{Name: "binance"},
-		MarketType: "spot",
+		ConcurNum: 5,
+		Pairs:     []string{"BTC/USDT"},
+		Markets:   config.SingleMarket("binance_spot", "binance", "spot"),
 	}
 	a, err := process.NewRuntime(Options{
 		ID: "backtest-a", Mode: core.RunModeBackTest, Env: core.RunEnvDryRun,
-		StartAt: 100, Config: cfg, ConcurNum: 7, Pairs: []string{"A/USDT"},
+		StartAt: 100, Config: cfg, ConcurNum: 7, Pairs: []string{"A/USDT"}, Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := process.NewRuntime(Options{
 		ID: "backtest-b", Mode: core.RunModeBackTest, Env: core.RunEnvDryRun,
-		StartAt: 200, Config: cfg, Pairs: []string{"B/USDT"},
+		StartAt: 200, Config: cfg, Pairs: []string{"B/USDT"}, Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,23 +246,31 @@ func TestRuntimeStatesAreIndependent(t *testing.T) {
 	if a.Config.View().Pairs[0] != "BTC/USDT" || b.Config.View().Pairs[0] != "BTC/USDT" {
 		t.Fatalf("snapshot configured pairs = %v/%v", a.Config.View().Pairs, b.Config.View().Pairs)
 	}
-	if a.Core.Pairs[0] != "A/USDT" || b.Core.Pairs[0] != "B/USDT" {
+	// the catalog is empty at construction: the pair names are published once it can resolve them
+	if len(a.Core.Pairs) != 0 || len(b.Core.Pairs) != 0 {
+		t.Fatalf("pairs published before the catalog knew them: %v/%v", a.Core.Pairs, b.Core.Pairs)
+	}
+	insA := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "A/USDT", Base: "A", Quote: "USDT"}
+	insB := &orm.Instrument{ID: 2, Scope: "binance", Kind: orm.KindSpot, Symbol: "B/USDT", Base: "B", Quote: "USDT"}
+	a.Symbols.Cache(insA)
+	b.Symbols.Cache(insB)
+	if a.Symbols.BySID(2) != nil || b.Symbols.BySID(1) != nil {
+		t.Fatal("runtime symbol states leaked across instances")
+	}
+	a.publishInitialPairs()
+	b.publishInitialPairs()
+	if a.Core.Pairs[0] != 1 || b.Core.Pairs[0] != 2 {
 		t.Fatalf("runtime active pairs = %v/%v", a.Core.Pairs, b.Core.Pairs)
 	}
-	if !a.Core.PairEnabled("A/USDT") || a.Core.PairEnabled("B/USDT") ||
-		!b.Core.PairEnabled("B/USDT") || b.Core.PairEnabled("A/USDT") {
+	if !a.Core.PairEnabled(1) || a.Core.PairEnabled(2) ||
+		!b.Core.PairEnabled(2) || b.Core.PairEnabled(1) {
 		t.Fatalf("runtime pair maps leaked: %v/%v", a.Core.AdmissionPairs(), b.Core.AdmissionPairs())
-	}
-	a.Symbols.CacheExSymbol(&orm.ExSymbol{ID: 1, Exchange: "binance", Market: "spot", Symbol: "A/USDT"})
-	b.Symbols.CacheExSymbol(&orm.ExSymbol{ID: 2, Exchange: "binance", Market: "spot", Symbol: "B/USDT"})
-	if a.Symbols.GetSymbolByID(2) != nil || b.Symbols.GetSymbolByID(1) != nil {
-		t.Fatal("runtime symbol states leaked across instances")
 	}
 	a.Clock.SetTimeMS(101)
 	b.Clock.SetTimeMS(202)
-	a.Market.Prices.SetBarPriceAt(a.Clock.TimeMS(), "A/USDT", 11)
-	b.Market.Prices.SetBarPriceAt(b.Clock.TimeMS(), "B/USDT", 22)
-	a.Market.PairCopied.SetPairMsAt(a.Clock.TimeMS(), "A/USDT", 101, 60)
+	a.Market.Prices.SetBarPriceAt(a.Clock.TimeMS(), insA, 11)
+	b.Market.Prices.SetBarPriceAt(b.Clock.TimeMS(), insB, 22)
+	a.Market.PairCopied.SetPairMsAt(a.Clock.TimeMS(), insA.ID, 101, 60)
 
 	if got := a.Clock.TimeMS(); got != 101 {
 		t.Fatalf("runtime A clock = %d", got)
@@ -269,10 +278,10 @@ func TestRuntimeStatesAreIndependent(t *testing.T) {
 	if got := b.Clock.TimeMS(); got != 202 {
 		t.Fatalf("runtime B clock = %d", got)
 	}
-	if got := a.Market.Prices.GetLastBarPriceAt("A/USDT"); got != 11 {
+	if got := a.Market.Prices.GetLastBarPriceAt(insA.ID); got != 11 {
 		t.Fatalf("runtime A price = %v", got)
 	}
-	if got := b.Market.Prices.GetLastBarPriceAt("A/USDT"); got != -1 {
+	if got := b.Market.Prices.GetLastBarPriceAt(insA.ID); got != -1 {
 		t.Fatalf("runtime B inherited A price = %v", got)
 	}
 	if got := len(b.Market.PairCopied.GetPairCopieds()); got != 0 {
@@ -299,15 +308,21 @@ func TestRuntimeStatesAreIndependent(t *testing.T) {
 	}
 }
 
-func TestRuntimeRejectsExchangeIdentityMismatch(t *testing.T) {
+// A venue session whose adapter reports another id than the venue it was created for is rejected: instruments
+// and routing metadata of one venue must never pair with the adapter of another.
+func TestRuntimeRejectsVenueIdentityMismatch(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
-	adapter := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}}
-
-	if _, err := process.NewRuntime(Options{
-		Exchange: adapter, ExchangeName: "runtime", Market: banexg.MarketSpot,
-	}); err == nil || !strings.Contains(err.Error(), "exchange identity") {
-		t.Fatalf("exchange mismatch error = %v, want identity error", err)
+	cfg := &config.Config{Markets: config.SingleMarket("crypto", "runtime", banexg.MarketSpot)}
+	markets, mErr := exg.NewMarkets(cfg, exg.MarketOptions{New: func(string, map[string]interface{}) (banexg.Venue, *errs.Error) {
+		return newFakeVenue("adapter", banexg.MarketSpot), nil
+	}})
+	if mErr != nil {
+		t.Fatal(mErr)
+	}
+	if _, err := process.NewRuntime(Options{Config: cfg, Markets: markets}); err == nil ||
+		!strings.Contains(err.Error(), `runtime: venue identity "runtime" does not match adapter "adapter"`) {
+		t.Fatalf("venue mismatch error = %v, want identity error", err)
 	}
 	process.runtimeMu.Lock()
 	tracked := len(process.runtimes)
@@ -354,7 +369,7 @@ func TestProcessStopOnlyStopsItsRuntimes(t *testing.T) {
 }
 
 func TestRuntimeCloseResetsAllOwnedState(t *testing.T) {
-	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,20 +397,20 @@ func TestRuntimeCloseResetsAllOwnedState(t *testing.T) {
 func TestRuntimeAllocatorUsesComputedStorageNamespace(t *testing.T) {
 	process := NewProcess()
 	first, err := process.NewRuntime(Options{
-		StorageNamespace: "catalog-a", ExchangeName: "binance", Market: banexg.MarketSpot,
+		StorageNamespace: "catalog-a", Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, err := process.NewRuntime(Options{
-		StorageNamespace: "catalog-a", ExchangeName: "binance", Market: banexg.MarketSpot,
+		StorageNamespace: "catalog-a", Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		first.Close()
 		t.Fatal(err)
 	}
 	isolated, err := process.NewRuntime(Options{
-		StorageNamespace: "catalog-b", ExchangeName: "binance", Market: banexg.MarketSpot,
+		StorageNamespace: "catalog-b", Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		first.Close()
@@ -416,18 +431,18 @@ func TestRuntimeAllocatorUsesComputedStorageNamespace(t *testing.T) {
 	if got := process.symbolAllocators["explicit:catalog-b"].Namespace(); got != "explicit:catalog-b" {
 		t.Fatalf("isolated allocator namespace = %q, want %q", got, "explicit:catalog-b")
 	}
-	if err := first.Symbols.CacheExSymbolChecked(&orm.ExSymbol{
-		ID: 7, Exchange: "binance", Market: banexg.MarketSpot, Symbol: "BTC/USDT",
+	if err := first.Symbols.CacheChecked(&orm.Instrument{
+		ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.Symbols.CacheExSymbolChecked(&orm.ExSymbol{
-		ID: 7, Exchange: "binance", Market: banexg.MarketSpot, Symbol: "ETH/USDT",
+	if err := second.Symbols.CacheChecked(&orm.Instrument{
+		ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT",
 	}); err == nil {
 		t.Fatal("same namespace accepted a conflicting SID reservation")
 	}
-	if err := isolated.Symbols.CacheExSymbolChecked(&orm.ExSymbol{
-		ID: 7, Exchange: "binance", Market: banexg.MarketSpot, Symbol: "ETH/USDT",
+	if err := isolated.Symbols.CacheChecked(&orm.Instrument{
+		ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT",
 	}); err != nil {
 		t.Fatalf("isolated namespace rejected an independent SID reservation: %v", err)
 	}
@@ -454,13 +469,13 @@ func TestRuntimeAllocatorUsesCanonicalDatabaseIdentityNotRecoveryRoot(t *testing
 	firstDir := t.TempDir()
 	secondDir := t.TempDir()
 	first, err := process.NewRuntime(Options{
-		Config: cfg, DataDir: firstDir, Storage: storage, ExchangeName: "binance", Market: banexg.MarketSpot,
+		Config: cfg, DataDir: firstDir, Storage: storage, Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, err := process.NewRuntime(Options{
-		Config: cfg, DataDir: secondDir, Storage: storage, ExchangeName: "binance", Market: banexg.MarketSpot,
+		Config: cfg, DataDir: secondDir, Storage: storage, Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		first.Close()
@@ -491,7 +506,7 @@ func TestRuntimeAllocatorCanonicalizesEquivalentDatabaseURLs(t *testing.T) {
 		Config: &config.Config{Database: &config.DatabaseConfig{
 			Url: "postgresql://user:password@QUEST.EXAMPLE/banbot",
 		}}, Storage: storage,
-		DataDir: t.TempDir(), ExchangeName: "binance", Market: banexg.MarketSpot,
+		DataDir: t.TempDir(), Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +515,7 @@ func TestRuntimeAllocatorCanonicalizesEquivalentDatabaseURLs(t *testing.T) {
 		Config: &config.Config{Database: &config.DatabaseConfig{
 			Url: "postgres://another:credential@quest.example:5432/banbot",
 		}}, Storage: storage,
-		DataDir: t.TempDir(), ExchangeName: "binance", Market: banexg.MarketSpot,
+		DataDir: t.TempDir(), Markets: bareMarkets("binance", banexg.MarketSpot),
 	})
 	if err != nil {
 		first.Close()
@@ -517,99 +532,47 @@ func TestRuntimeAllocatorCanonicalizesEquivalentDatabaseURLs(t *testing.T) {
 	}
 }
 
-func TestRuntimeSymbolStateDoesNotSwitchLegacyFacade(t *testing.T) {
-	restore, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 77, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(restore)
-
-	rt, err := NewProcess().NewRuntime(Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rt.Close)
-	rt.Symbols.CacheExSymbol(&orm.ExSymbol{ID: 88, Exchange: "runtime", Market: "spot", Symbol: "RUNTIME/USDT"})
-
-	if rt.Symbols.GetSymbolByID(77) != nil {
-		t.Fatal("runtime inherited the legacy package symbol state")
-	}
-	if orm.GetSymbolByID(77) == nil || orm.GetSymbolByID(88) != nil {
-		t.Fatal("runtime write switched or polluted the legacy package facade")
-	}
-}
-
-func TestRuntimeWithoutIdentityDoesNotReadLegacySymbolGlobals(t *testing.T) {
-	restore, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 77, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(restore)
-
+func TestRuntimeWithoutIdentityResolvesNoSymbols(t *testing.T) {
 	rt, err := NewProcess().NewRuntime(Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(rt.Close)
 
-	got, resolveErr := rt.Symbols.GetExSymbolCur("LEGACY/USDT")
+	got, resolveErr := rt.Symbols.Resolve("LEGACY/USDT")
 	if resolveErr == nil || got != nil {
 		t.Fatalf("unconfigured runtime resolved legacy symbol: symbol=%+v err=%v", got, resolveErr)
 	}
 }
 
-func TestRuntimeRejectsPartialIdentity(t *testing.T) {
-	for name, opts := range map[string]Options{
-		"exchange only": {ExchangeName: "binance"},
-		"market only":   {Market: banexg.MarketSpot},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := NewProcess().NewRuntime(opts); err == nil {
-				t.Fatal("NewRuntime accepted a partial identity")
-			}
-		})
-	}
-}
-
 func TestRuntimeSymbolStateUsesOptionsIdentity(t *testing.T) {
-	oldExchange, oldMarket, oldDefault := core.ExgName, core.Market, exg.Default
-	t.Cleanup(func() {
-		core.ExgName, core.Market, exg.Default = oldExchange, oldMarket, oldDefault
-	})
-
 	process := NewProcess()
-	first, err := process.NewRuntime(Options{ExchangeName: "binance", Market: banexg.MarketSpot})
+	first, err := process.NewRuntime(Options{Markets: bareMarkets("binance", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := process.NewRuntime(Options{ExchangeName: "okx", Market: banexg.MarketLinear})
+	second, err := process.NewRuntime(Options{Markets: bareMarkets("okx", banexg.MarketLinear)})
 	if err != nil {
 		first.Close()
 		t.Fatal(err)
 	}
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
-	first.Symbols.CacheExSymbol(&orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketSpot, Symbol: "BTC/USDT"})
-	second.Symbols.CacheExSymbol(&orm.ExSymbol{ID: 2, Exchange: "okx", Market: banexg.MarketLinear, Symbol: "BTC/USDT"})
+	first.Symbols.Cache(&orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"})
+	second.Symbols.Cache(&orm.Instrument{ID: 2, Scope: "okx", Kind: orm.KindPerp, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"})
 
-	core.ExgName, core.Market = "global", "future"
-	exg.Default = nil
-	if got, err := first.Symbols.GetExSymbolCur("BTC/USDT"); err != nil || got == nil || got.ID != 1 {
+	if got, err := first.Symbols.Resolve("BTC/USDT"); err != nil || got == nil || got.ID != 1 {
 		t.Fatalf("first runtime identity lookup = %+v, err=%v", got, err)
 	}
-	if got, err := second.Symbols.GetExSymbolCur("BTC/USDT"); err != nil || got == nil || got.ID != 2 {
+	if got, err := second.Symbols.Resolve("BTC/USDT"); err != nil || got == nil || got.ID != 2 {
 		t.Fatalf("second runtime identity lookup = %+v, err=%v", got, err)
 	}
 }
 
 func TestRuntimeUsesConfigAndDefaultConcurNum(t *testing.T) {
 	process := NewProcess()
-	cfg := &config.Config{ConcurNum: 6, Pairs: []string{"CFG/USDT"}}
-	fromConfig, err := process.NewRuntime(Options{Config: cfg})
+	cfg := &config.Config{ConcurNum: 6, Pairs: []string{"CFG/USDT"}, Markets: config.SingleMarket("binance_spot", "binance", "spot")}
+	fromConfig, err := process.NewRuntime(Options{Config: cfg, Markets: bareMarkets("binance", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,7 +580,7 @@ func TestRuntimeUsesConfigAndDefaultConcurNum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withExplicitEmptyPairs, err := process.NewRuntime(Options{Config: cfg, Pairs: []string{}})
+	withExplicitEmptyPairs, err := process.NewRuntime(Options{Config: cfg, Pairs: []string{}, Markets: bareMarkets("binance", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,8 +591,10 @@ func TestRuntimeUsesConfigAndDefaultConcurNum(t *testing.T) {
 	if fromConfig.Core.ConcurNum != 6 || withDefault.Core.ConcurNum != 2 {
 		t.Fatalf("concur num config/default = %d/%d, want 6/2", fromConfig.Core.ConcurNum, withDefault.Core.ConcurNum)
 	}
-	if len(fromConfig.Core.Pairs) != 1 || fromConfig.Core.Pairs[0] != "CFG/USDT" ||
-		!fromConfig.Core.PairEnabled("CFG/USDT") || fromConfig.Config.View().Pairs[0] != "CFG/USDT" {
+	fromConfig.Symbols.Cache(&orm.Instrument{ID: 9, Scope: "binance", Kind: orm.KindSpot, Symbol: "CFG/USDT", Base: "CFG", Quote: "USDT"})
+	fromConfig.publishInitialPairs()
+	if len(fromConfig.Core.Pairs) != 1 || fromConfig.Core.Pairs[0] != 9 ||
+		!fromConfig.Core.PairEnabled(9) || fromConfig.Config.View().Pairs[0] != "CFG/USDT" {
 		t.Fatalf("config pairs were not installed as active pairs: %#v/%v", fromConfig.Core.Pairs, fromConfig.Core.AdmissionPairs())
 	}
 	if len(withExplicitEmptyPairs.Core.Pairs) != 0 || len(withExplicitEmptyPairs.Core.AdmissionPairs()) != 0 ||
@@ -754,13 +719,13 @@ func TestExplicitRuntimeWithoutDataDirDoesNotUseLegacyRecoveryRoot(t *testing.T)
 		config.DataDir = oldDataDir
 	})
 
-	rt, err := NewProcess().NewRuntime(Options{ExchangeName: "test", Market: banexg.MarketSpot})
+	rt, err := NewProcess().NewRuntime(Options{Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(rt.Close)
 
-	_, err = orm.New(nil).WithSymbolState(rt.Symbols).AddSymbols(context.Background(), nil)
+	_, err = orm.New(nil).WithCatalog(rt.Symbols).AddInstruments(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "no recovery directory") {
 		t.Fatalf("explicit runtime without DataDir used legacy recovery root: %v", err)
 	}
@@ -889,11 +854,9 @@ func TestProcessCloseRejectsConcurrentRuntimeConstructionWithoutLeak(t *testing.
 	}, 1)
 	go func() {
 		rt, err := process.NewRuntime(Options{
-			Exchange:     exchange,
-			ExchangeName: "test",
-			Market:       banexg.MarketSpot,
-			Pairs:        []string{"BTC/USDT"},
-			Scheduler:    scheduler,
+			Markets:   exg.MarketsOf(exchange),
+			Pairs:     []string{"BTC/USDT"},
+			Scheduler: scheduler,
 		})
 		result <- struct {
 			runtime *Runtime
@@ -951,7 +914,7 @@ func TestProcessNewRuntimeRejectsAfterClose(t *testing.T) {
 }
 
 func TestRuntimeBatchCanBackTrader(t *testing.T) {
-	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -967,7 +930,7 @@ func TestRuntimeBatchCanBackTrader(t *testing.T) {
 }
 
 func TestRuntimeBizDepsBindingIsIdempotent(t *testing.T) {
-	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -979,11 +942,11 @@ func TestRuntimeBizDepsBindingIsIdempotent(t *testing.T) {
 
 func TestRuntimeTraderBatchStatesDoNotLeak(t *testing.T) {
 	process := NewProcess()
-	first, err := process.NewRuntime(Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	first, err := process.NewRuntime(Options{Config: &config.Config{}, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := process.NewRuntime(Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	second, err := process.NewRuntime(Options{Config: &config.Config{}, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		first.Close()
 		t.Fatal(err)
@@ -1024,12 +987,12 @@ func TestRuntimeTraderBatchStatesDoNotLeak(t *testing.T) {
 func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
-	first, err := process.NewRuntime(Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	first, err := process.NewRuntime(Options{Config: &config.Config{}, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	second, err := process.NewRuntime(Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	second, err := process.NewRuntime(Options{Config: &config.Config{}, Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1051,49 +1014,6 @@ func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 	orderDeps.Orders = first.Orders
 	if _, err := biz.NewTraderWithRuntimeDeps(orderDeps); err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("cross-runtime order state error = %v", err)
-	}
-}
-
-func TestRuntimeDefaultsContractTypeForConfiguredContractMarket(t *testing.T) {
-	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{
-		Exchange:   &config.ExchangeConfig{Name: "test"},
-		MarketType: banexg.MarketLinear,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rt.Close)
-
-	if rt.Core.ContractType != banexg.MarketSwap {
-		t.Fatalf("contract type = %q, want %q", rt.Core.ContractType, banexg.MarketSwap)
-	}
-
-	overridden, err := NewProcess().NewRuntime(Options{
-		Config:       &config.Config{Exchange: &config.ExchangeConfig{Name: "test"}, MarketType: banexg.MarketLinear},
-		ContractType: banexg.MarketFuture,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(overridden.Close)
-	if overridden.Core.ContractType != banexg.MarketFuture {
-		t.Fatalf("explicit contract type = %q, want %q", overridden.Core.ContractType, banexg.MarketFuture)
-	}
-}
-
-func TestRuntimeClearsConfigContractTypeForSpotMarket(t *testing.T) {
-	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{
-		Exchange:     &config.ExchangeConfig{Name: "test"},
-		MarketType:   banexg.MarketSpot,
-		ContractType: banexg.MarketFuture,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rt.Close)
-
-	if rt.Core.IsContract || rt.Core.ContractType != "" {
-		t.Fatalf("spot runtime contract state = %t/%q, want false/empty", rt.Core.IsContract, rt.Core.ContractType)
 	}
 }
 

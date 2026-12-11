@@ -1,119 +1,167 @@
 package execution
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
-// InstrumentFromBanexgMarket uses normalized SDK metadata only. Fixed-lattice
-// linear perpetuals and unleveraged spot markets are supported; inverse, dated
-// and significant-digit markets require another valuation contract. Settlement
-// precision is explicit currency metadata, never inferred from a symbol or a
-// default money scale.
-func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *banexg.Currency) (Instrument, error) {
-	var instrument Instrument
-	if !canonicalID(id) || market == nil || !canonicalID(market.Symbol) || market.Inverse || market.Future || market.Option || market.Expiry != 0 || market.Precision == nil || settlement == nil {
-		return instrument, errors.New("execution: normalized spot or linear perpetual and matching settlement metadata required")
+// RuleResolver returns the rule set of an instrument described by spec. The composition root supplies it,
+// typically (*rule.Resolver).Resolve bound to the market's profile; this package never reads configuration.
+type RuleResolver func(spec *rule.Spec) (*rule.RuleSet, error)
+
+// BanexgRules is how InstrumentFromBanexgMarket turns venue metadata into a rule set.
+type BanexgRules struct {
+	// Venue is the venue id; it scopes instruments without a listing exchange (crypto, OTC).
+	Venue   string
+	Resolve RuleResolver
+	// Calendar is the id of the instrument's trading calendar ("" = the account default).
+	Calendar string
+	// Override is the instrument's own rule patch (instrument.rule_overrides), applied last.
+	Override *rule.Patch
+	// UnderlyingID is the ledger identity of the instrument an option is written on, resolved by the caller
+	// from the catalog (orm underlying_sid). An option without it is refused with an *UnsupportedError.
+	UnderlyingID string
+	// Zone is the IANA time zone the civil dates of a bond's terms are in; "" takes Market.TimeZone, then UTC.
+	Zone string
+}
+
+// InstrumentFromBanexgMarket builds the ledger instrument of any venue market: spot, stocks, ETFs, bonds,
+// linear and inverse perpetuals, dated futures, margin FX and CFDs. The market's facts go through
+// exg.RuleSpec into the injected resolver, and every unit (quantity step, lot rules, tick ladder, multiplier,
+// minimums, settlement currency, valuation model) comes from the resulting rule set. Settlement precision is
+// explicit currency metadata, never inferred from a symbol.
+//
+// Options are built from the market's strike, option type, expiry and exercise style, the delivery of its rules
+// and the caller's resolved underlying (BanexgRules.UnderlyingID). Bonds carry their terms (banexg.BondInfo:
+// face, coupon, frequency, issue, maturity, day count, quantity unit) as BondTerms.
+//
+// Not supported, with an *UnsupportedError: inverse (coin-margined) options, an option without a resolved
+// underlying.
+func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *banexg.Currency, rules BanexgRules) (Instrument, error) {
+	var none Instrument
+	if !canonicalID(id) || market == nil || !canonicalID(market.Symbol) || settlement == nil {
+		return none, errors.New("execution: instrument identity, normalized market and settlement currency metadata required")
 	}
-	isLinearPerp := market.Contract && market.Linear && market.Swap && !market.Spot
-	isSpot := market.Spot && !market.Contract && !market.Linear && !market.Swap
-	if !isLinearPerp && !isSpot {
-		return instrument, errors.New("execution: normalized spot or linear perpetual and matching settlement metadata required")
+	if rules.Resolve == nil {
+		return none, errors.New("execution: a rule resolver is required to build an instrument")
 	}
-	var valuation, settleCode string
-	var contractSize decimal.Decimal
-	if isLinearPerp {
-		if !canonicalID(market.Settle) || settlement.Code != market.Settle {
-			return instrument, errors.New("execution: normalized linear perpetual and matching settlement metadata required")
-		}
-		var err error
-		contractSize, err = decimalBoundary(market.ContractSize)
-		if err != nil || !contractSize.IsPositive() {
-			return instrument, errors.New("execution: normalized contract size is missing or invalid")
-		}
-		valuation = ValuationLinearPerpetual
-		settleCode = market.Settle
-	} else {
-		if !canonicalID(market.Quote) || market.Settle != "" || settlement.Code != market.Quote {
-			return instrument, errors.New("execution: normalized spot quote and matching settlement metadata required")
-		}
-		if market.ContractSize == 0 {
-			contractSize = decimal.NewFromInt(1)
-		} else {
-			var err error
-			contractSize, err = decimalBoundary(market.ContractSize)
-			if err != nil || !contractSize.Equal(decimal.NewFromInt(1)) {
-				return instrument, errors.New("execution: spot contract size must be unit base quantity")
-			}
-		}
-		valuation = ValuationSpot
-		settleCode = market.Quote
+	if market.Spot && (market.Contract || market.Swap || market.Future) {
+		return none, errors.New("execution: market is flagged both spot and contract")
 	}
-	step, err := fixedPrecisionQuantum(market.Precision.Amount, market.Precision.ModeAmount)
+	spec, err := exg.RuleSpec(rules.Venue, market)
 	if err != nil {
-		return instrument, err
+		return none, err
 	}
-	tick, err := fixedPrecisionQuantum(market.Precision.Price, market.Precision.ModePrice)
+	spec.Override = rules.Override
+	for _, v := range []float64{spec.Multiplier, spec.QtyStep, spec.Lot, spec.Tick, spec.MinQty, spec.MinNotional} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return none, errors.New("execution: nonfinite or negative normalized market metadata")
+		}
+	}
+	if spec.Kind != rule.KindSpot && !(spec.Multiplier > 0) {
+		return none, errors.New("execution: normalized contract size is missing or invalid")
+	}
+	if market.Precision == nil || !(spec.Tick > 0) && len(spec.Ticks) == 0 {
+		return none, errors.New("execution: normalized price precision has no supported fixed quantum")
+	}
+	if step := fixedStep(market.Precision.Amount, market.Precision.ModeAmount); !(step > 0) && !(spec.Lot > 0) {
+		return none, errors.New("execution: normalized quantity precision has no supported fixed quantum")
+	}
+	rs, err := rules.Resolve(&spec)
 	if err != nil {
-		return instrument, err
+		return none, err
+	}
+	if rs == nil {
+		return none, errors.New("execution: rule resolver returned no rule set")
 	}
 	moneyQuantum, err := fixedPrecisionQuantum(settlement.Precision, settlement.PrecMode)
 	if err != nil {
-		return instrument, err
+		return none, err
 	}
-	moneyScale := int32(-moneyQuantum.Exponent())
-	if moneyScale < 0 || moneyScale > 18 || !moneyQuantum.Equal(decimal.New(1, -moneyScale)) {
-		return instrument, errors.New("execution: settlement precision is not a supported decimal money scale")
+	moneyScale := -moneyQuantum.Exponent()
+	if moneyScale < 0 || moneyScale > 18 || !moneyQuantum.Equal(dnum.New(1, -moneyScale)) {
+		return none, errors.New("execution: settlement precision is not a supported decimal money scale")
 	}
-	if market.Limits == nil || market.Limits.Amount == nil || market.Limits.Cost == nil {
-		return instrument, errors.New("execution: normalized quantity and notional limits required")
+	is := InstrumentSpec{ID: id, Rules: rs, MoneyScale: moneyScale, ExpiryMS: market.Expiry, Calendar: rules.Calendar}
+	if market.Option {
+		if !canonicalID(rules.UnderlyingID) || rules.UnderlyingID == id {
+			return none, unsupported("option without a resolved underlying instrument", id)
+		}
+		if market.Strike <= 0 || market.Expiry <= 0 || market.OptionType != banexg.OptionCall && market.OptionType != banexg.OptionPut {
+			return none, errors.New("execution: option market needs a strike, an expiry and a call or put type")
+		}
+		is.Option = &EuropeanOption{UnderlyingID: rules.UnderlyingID, Right: market.OptionType, Strike: dnum.NewFromFloat(market.Strike),
+			ExpiryMS: market.Expiry, Exercise: ruleExercise(market.Exercise)}
 	}
-	minimumAmount, err := decimalBoundary(market.Limits.Amount.Min)
-	if err != nil || minimumAmount.IsNegative() {
-		return instrument, errors.New("execution: invalid normalized minimum quantity")
+	if b := market.Bond; b != nil {
+		zone := rules.Zone
+		if zone == "" {
+			zone = market.TimeZone
+		}
+		terms := BondTerms{Face: b.FaceValue, Coupon: b.Coupon, Freq: b.CouponFreq, IssueMS: b.IssueTime, MaturityMS: b.Maturity,
+			DayCount: b.DayCount, QtyUnit: b.QtyUnit, Zone: zone}
+		if terms.MaturityMS == 0 {
+			terms.MaturityMS = market.Expiry
+		}
+		if terms.IssueMS == 0 {
+			terms.IssueMS = market.Created
+		}
+		// A bond whose terms are incomplete is still tradable as a plain cash instrument: its accrued interest,
+		// coupons and redemption are unknown, which the instrument reports (Instrument.Bond == nil).
+		if terms.Validate() == nil {
+			is.Bond = &terms
+		}
 	}
-	minimumNotional, err := decimalBoundary(market.Limits.Cost.Min)
-	if err != nil || minimumNotional.IsNegative() {
-		return instrument, errors.New("execution: invalid normalized minimum notional")
-	}
-	minimumSteps, remainder := minimumAmount.QuoRem(step, 0)
-	if !remainder.IsZero() {
-		minimumSteps = minimumSteps.Add(decimal.NewFromInt(1))
-	}
-	if minimumSteps.GreaterThan(decimal.NewFromInt(math.MaxInt64)) {
-		return instrument, errors.New("execution: normalized minimum quantity exceeds step range")
-	}
-	instrument = Instrument{ID: id, Valuation: valuation, SettlementCurrency: settleCode, QuantityStep: step, ContractSize: contractSize, PriceTick: tick, MoneyScale: moneyScale, MinSteps: minimumSteps.IntPart(), MinNotional: minimumNotional}
-	body, err := payload(struct {
-		MarketID, Symbol string
-		Units            Instrument
-	}{market.ID, market.Symbol, instrument})
+	instrument, err := NewInstrument(is)
 	if err != nil {
-		return Instrument{}, err
+		return none, err
 	}
-	hash := sha256.Sum256([]byte(body))
-	instrument.Version = "banexg-" + hex.EncodeToString(hash[:])
-	return instrument, instrument.Validate()
+	if settlement.Code != instrument.SettlementCurrency {
+		return none, fmt.Errorf("execution: settlement metadata is for %q, the instrument settles in %q", settlement.Code, instrument.SettlementCurrency)
+	}
+	return instrument, nil
 }
 
-func fixedPrecisionQuantum(value float64, mode int) (decimal.Decimal, error) {
+func fixedStep(value float64, mode int) float64 {
+	q, err := fixedPrecisionQuantum(value, mode)
+	if err != nil {
+		return 0
+	}
+	return q.InexactFloat64()
+}
+
+func fixedPrecisionQuantum(value float64, mode int) (dnum.Dec, error) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return decimal.Zero, errors.New("execution: nonfinite normalized precision")
+		return dnum.Zero, errors.New("execution: nonfinite normalized precision")
 	}
 	switch mode {
 	case banexg.PrecModeTickSize:
 		if value > 0 {
-			return decimal.NewFromFloat(value), nil
+			return dnum.NewFromFloat(value), nil
 		}
 	case banexg.PrecModeDecimalPlace:
 		if value == math.Trunc(value) && value >= -18 && value <= 18 {
-			return decimal.New(1, -int32(value)), nil
+			return dnum.New(1, -int32(value)), nil
 		}
 	}
-	return decimal.Zero, errors.New("execution: normalized precision has no supported fixed quantum")
+	return dnum.Zero, errors.New("execution: normalized precision has no supported fixed quantum")
+}
+
+// ruleExercise is the exercise style spelling of the ledger for a banexg style; unknown styles stay "".
+func ruleExercise(style string) string {
+	switch style {
+	case banexg.ExerciseEuropean:
+		return ExerciseEuropean
+	case banexg.ExerciseAmerican:
+		return ExerciseAmerican
+	case banexg.ExerciseBermudan:
+		return ExerciseBermudan
+	}
+	return ""
 }

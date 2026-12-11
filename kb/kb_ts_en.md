@@ -34,7 +34,7 @@ Command `banbot <cmd> --config x.yml` (`--config` is repeatable; `--config-data`
 ### 1.2 Symbols and Markets
 - Symbols: spot `BASE/QUOTE`, contract `BASE/QUOTE:SETTLE` (delivery contracts carry an extra identifier segment). `core.SplitSymbol(pair) (base, quote, settle, id)`.
 - Market constants (banexg): `MarketSpot="spot" MarketMargin MarketLinear MarketInverse MarketOption MarketSwap MarketFuture`; config `market_type: spot|linear|inverse|option`, `contract_type: swap|future`; to subscribe or trade same-exchange spot legs alongside linear perpetuals (e.g. `BTC/USDT` spot + `BTC/USDT:USDT` perp Cash-and-Carry), add root `extra_markets: [spot]` (spot legs are long-only with zero funding).
-- `*orm.ExSymbol`: `ID int32` (i.e. Sid), `Exchange`, `ExgReal`, `Market`, `Symbol`, `Combined bool`, `ListMs`, `DelistMs int64`, `AggRules string`. `s.Symbol` is the current job's symbol.
+- `*orm.ExSymbol`: `ID int32` (i.e. Sid), `Exchange`, `ExgReal`, `Market`, `Symbol`, `Combined bool`, `ListMs`, `DelistMs int64`, `AggRules string`. `s.Ins` is the current job's symbol.
 - Strategies must not contain per-exchange special-case branches.
 
 ### 1.3 Numeric and Unit Conventions
@@ -66,7 +66,7 @@ Layering: data-dir `config.yml` + `config.local.yml`, then overlaid by `--config
 - `market_type`, `contract_type`, `leverage`, `extra_markets`: market, contract type, default leverage, extra markets (e.g. `[spot]`)
 - `stake_amount` / `stake_pct` / `max_stake_amt`: base amount per order (fiat); percentage (takes precedence over stake_amount); upper limit
 - `open_vol_rate`(1): upper ratio of order volume / average volume of the last 5 bars
-- `min_open_rate`(0.5), `low_cost_action`: order policy when the balance is insufficient
+- `min_open_rate`(0.5): order policy when the balance is insufficient
 - `wallet_amounts`: initial backtest wallet, e.g. `{USDT: 10000}`
 - `stake_currency`: restrict the quote currency
 - `time_start`/`time_end` or `timerange`: data start/end (timestamp/date/datetime)
@@ -381,7 +381,7 @@ Methods:
 - `CanOpen(short bool) bool`: judged by MaxOpenLong/Short and spot restrictions (spot cannot short)
 - `SetAllStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error` / `SetAllTakeProfit(...)`: set stop-loss/take-profit triggers for orders in a direction; `args=nil` cancels; only applies to orders whose status is between partially-entered and partially-exited; when `args.Rate∈(0,1)`, allocated across orders by total position×Rate; panics when `dirt=0` and both long and short exist
 - `Data(sub *DataSub) *DataFields`: get a subscription view; `ExSymbol==nil` means the current symbol
-- `RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub` (or `strat.NewRefKlineSub(s, symbol, tf, warmupNum...)`): build a read-only auxiliary-timeframe or cross-symbol K-line subscription for `OnDataSubs`. `symbol==""` or `"_cur_"` targets the current `s.Symbol`; non-empty symbols such as `"BTC"` or `"BTC/USDT:USDT"` are normalized to the job's exchange/market and resolved/ensured as read-only `*orm.ExSymbol` in `SymbolState` (warmed up and delivered even when absent from trading `pairs`, **without creating a trading StratJob or placing orders on it**); when `warmupNum` is omitted it defaults to `s.Strat.WarmupNum`
+- `RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub` (or `strat.NewRefKlineSub(s, symbol, tf, warmupNum...)`): build a read-only auxiliary-timeframe or cross-symbol K-line subscription for `OnDataSubs`. `symbol==""` or `"_cur_"` targets the current `s.Ins`; non-empty symbols such as `"BTC"` or `"BTC/USDT:USDT"` are normalized to the job's exchange/market and resolved/ensured as read-only `*orm.ExSymbol` in `SymbolState` (warmed up and delivered even when absent from trading `pairs`, **without creating a trading StratJob or placing orders on it**); when `warmupNum` is omitted it defaults to `s.Strat.WarmupNum`
 - `RefEnv(symbol, timeframe string) *ta.BarEnv`: read the synchronized `*ta.BarEnv` of an auxiliary timeframe or reference symbol directly from `s.DataHub`; returns `nil` before the first bar arrives, and once non-`nil` guarantees `Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum` are all non-`nil` for `ta.SMA(env.Close, ...)`, `ta.ATR(env.High, env.Low, env.Close, ...)`, `ta.MFI(env, 14)`, `ta.WillR(env, 14)`, `ta.HeikinAshi(env)`
 - `AccountEquity() float64`: real-time total equity of the owning account (pricing fiat, cash balance + unrealized PnL); during warmup or before wallet initialization, falls back to configured initial capital or a finite positive `GetStakeAmount(s)` value (never 0)
 - `AvailableBalance() float64`: current available balance / available margin of the owning account (pricing fiat)
@@ -666,7 +666,7 @@ With `BatchInfo`, use `JobEnv.Data` in `OnBatchInfos` to coordinate multiple sym
 17. Jobs of the same symbol with different timeframes are independent Envs; use `DataSub` for cross-timeframe data.
 18. `DrawDownExit` overrides the order's stop-loss trigger (§4.2); `ExgStopLoss=false` hides remote pre-posting while keeping local stop-loss monitoring active (§3.3); `MAMA/VPCI/DX/Fisher` differ from standard definitions; do not use legacy APIs in new code.
 19. **A `TradeStrat` is shared by every symbol of the strategy** (the factory runs once per policy unless `pair_params` is configured): closure variables of the factory body and package-level variables are shared by all symbols. Keep state that changes per symbol (previous signal, peaks, trailing stop level, counters) in a struct assigned to `s.More` in `OnStartUp` and read it with `s.More.(*T)` in the callbacks; never use closure variables or a map keyed by symbol for it.
-20. Common compile errors: the symbol name string is `s.Symbol.Symbol` (`s.Symbol` is `*orm.ExSymbol`, not a string or map key); `pol.Params` is `map[string]float64`, hyperparameters are numeric only (0/1 switches), read with `pol.Def/DefInt`, there is no `DefBool/DefStr/core.PInt`; the direction argument `dirt` is a `float64`; bar times are `e.TimeStart/TimeStop` and the period is `e.TFMSecs` (no `e.Time/TFSecs`); order types live in `github.com/banbox/banbot/orm/ormo` (`*ormo.InOutOrder`, `*ormo.ExitTrigger`); `EnterReq` has no `Qty/Dirt` field (quantity `Amount`, amount `LegalCost`/`CostRate`, risk-fractional sizing `RiskRate`, short `Short: true`); read account equity/available balance/peak drawdown via `s.AccountEquity()` / `s.AvailableBalance()` / `s.AccountDrawdown()` (no `GetEquity`), and the base stake is `s.Strat.GetStakeAmount(s)`.
+20. Common compile errors: the symbol name string is `s.Ins.Symbol` (`s.Ins` is `*orm.ExSymbol`, not a string or map key); `pol.Params` is `map[string]float64`, hyperparameters are numeric only (0/1 switches), read with `pol.Def/DefInt`, there is no `DefBool/DefStr/core.PInt`; the direction argument `dirt` is a `float64`; bar times are `e.TimeStart/TimeStop` and the period is `e.TFMSecs` (no `e.Time/TFSecs`); order types live in `github.com/banbox/banbot/orm/ormo` (`*ormo.InOutOrder`, `*ormo.ExitTrigger`); `EnterReq` has no `Qty/Dirt` field (quantity `Amount`, amount `LegalCost`/`CostRate`, risk-fractional sizing `RiskRate`, short `Short: true`); read account equity/available balance/peak drawdown via `s.AccountEquity()` / `s.AvailableBalance()` / `s.AccountDrawdown()` (no `GetEquity`), and the base stake is `s.Strat.GetStakeAmount(s)`.
 
 ## 8. Hyperparameters and Optimization
 Declare hyperparameters with `pol.Def/DefInt` (distributions see §1.5; `DefInt` rounds automatically). Enforce cross-parameter constraints (such as `fast < slow`, `maFast < maMid && maMid < maSlow`, `callbackMin <= callbackMax`) inside the factory with `pol.Require(cond, "require ...")` / `pol.Requiref(...)` so invalid sampled combinations exit cleanly with `[BadConfig]` rather than consuming crash retries. `banbot optimize --config x.yml` (there is also `bt-opt` rolling backtest); `--sampler tpe|bayes|random|cmaes|ipop-cmaes|bipop-cmaes` (default bayes), `--opt-rounds` (default 30).
@@ -803,7 +803,7 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 	for _, j := range jobs {
 		st := j.More.(*symState)
 		if st.ready {
-			signals[j.Symbol.Symbol] = st.signal // e.g. +1/-1/0 trend breakout, or +1 on lagging beta alts after BTC breakout
+			signals[j.Ins.Symbol] = st.signal // e.g. +1/-1/0 trend breakout, or +1 on lagging beta alts after BTC breakout
 		}
 	}
 	weights := strat.InverseVolWeights(jobs, signals, 14, 1.0) // 1/NATR(14) normalized to 1.0x gross exposure

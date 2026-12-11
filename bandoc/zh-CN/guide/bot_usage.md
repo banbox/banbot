@@ -79,7 +79,7 @@ bot research --datadir /path/to/data --config factor.yml
 
 `backtest` / `trade` 按 `run_policy[].engine` 分派时序、因子或混合策略。省略 `engine` 为旧时序语义；新配置建议明确声明。
 
-时序、因子和混合策略的默认实时入口均使用共享 Hub。先启动 `hub`，再使用 `env: dry_run` 进行 Hub paper 实时模拟，或用 `env: prod` 生产交易。默认入口只接受线性永续、明确结算币及完整执行声明，不支持 `test`、现货或反向合约；适配器具有测试网络/现货能力不代表普通 `trade` 支持。`--spider` 不能替代私有执行 Hub，Hub 缺失会失败而不回退本地发送。完整配置、限制和恢复步骤见[共享账户与 Hub](./execution.md)。交易 Dashboard 另需 `api_server` 用户和账户角色，见[实盘指南](./live_trading.md)。
+时序、因子和混合策略的默认实时入口均使用共享 Hub。先启动 `hub`，再使用 `env: dry_run` 进行 Hub paper 实时模拟，或用 `env: prod` 生产交易。默认入口要求完整执行声明，每个账户一种结算币；现货、股票、线性与反向合约按品种注册，不支持 `test`、期权和实物交割合约。`--spider` 不能替代私有执行 Hub，Hub 缺失会失败而不回退本地发送。完整配置、限制和恢复步骤见[共享账户与 Hub](./execution.md)。交易 Dashboard 另需 `api_server` 用户和账户角色，见[实盘指南](./live_trading.md)。
 
 因子回测的 `--mode weights|events` 覆盖根 `execution.mode`，都未设置时默认 `events`。混合回测只支持 `events`。因子/混合 `trade --dry-run` 是历史 events 回放；它不是时序实时模拟开关。真实因子/混合交易可使用 `--live-provider`，缺少经过验证的会话能力会预检失败，不回退为模拟交易。
 
@@ -107,7 +107,7 @@ bot research --datadir /path/to/data --config factor.yml
 | `tool cmp-orders` | 拉取账户的交易所订单并与回测订单对比，需 `--bot-name`、`--account`、`--bt-path`，另有 `--amt-rate`（默认 0.1）、`--skip-unhit`（默认开启） |
 | `tool data-audit refresh-review` / `funding` | 只读数据审计：对比类型化归档并生成待审核刷新（`--baseline --candidate --stage`）/ 对比账户资金费快照与已提交事件（`--venue --ledger`）；均不写数据库 |
 | `tool calc-perfs` / `corr` / `merge-assets` | 收益指标、相关矩阵、资产曲线合并 |
-| `tool load-cal` / `data-server` | 导入交易日历 / 启动 gRPC 数据服务 |
+| `data-server` | 启动 gRPC 数据服务 |
 | `tool bt-factor` | 对既有 `orders.gob` 做滚动标的筛选，非原生 factor runner |
 | `live down-order` / `close-order` | 下载账户订单 / 按账户、标的或策略平仓 |
 
@@ -116,7 +116,7 @@ bot live down-order --datadir /path/to/data --account user1 --timestart 20250401
 bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path/to/orders.gob --out /path/to/rebuilt
 ```
 
-`live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
+`kline load/agg/export/purge/adj-calc/adj-export` 与 `tool corr/test-live-bars` 在配置了多个市场时须用 `--market <标签>` 指定一个市场（单市场无需）。`live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
 
 独立表达式检查使用根命令 `bot validate --spec formula.yml` / `bot explain --spec formula.yml`。更多因子配置和数据要求见[因子指南](./factor.md)。
 

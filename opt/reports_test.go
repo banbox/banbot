@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -110,8 +111,10 @@ func TestLogStateUsesMonotonicEventTimeForPlots(t *testing.T) {
 		firstMS  = int64(1700000003000)
 		secondMS = int64(1700000004000)
 	)
+	deps := replayReportDepsForTest(nil)
 	result := NewBTResult()
-	wallets := &biz.BanWallets{Items: map[string]*biz.ItemWallet{}}
+	result.reportDeps = deps
+	wallets := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
 
 	result.logState(startMS, firstMS, 2)
 	result.TimeNum++
@@ -154,20 +157,15 @@ func TestLogStateUsesMonotonicEventTimeForPlots(t *testing.T) {
 }
 
 func TestExplicitReportDepsDoNotUseLegacyStorageOrOrders(t *testing.T) {
-	previous := ormo.HistODs
-	legacyOrder := &ormo.InOutOrder{}
-	ormo.HistODs = []*ormo.InOutOrder{legacyOrder}
-	t.Cleanup(func() { ormo.HistODs = previous })
-
 	result := &BTResult{reportDeps: &ReportDeps{}}
 	if got := result.historyOrders(); got != nil {
 		t.Fatalf("explicit report history orders = %v, want nil without OrderState", got)
 	}
 
-	deps := &ReportDeps{Symbols: orm.NewSymbolStateWithAllocator(
+	deps := &ReportDeps{Symbols: orm.NewCatalogWithAllocator(
 		orm.NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir()),
 	)}
-	_, _, err := deps.queries()
+	_, _, err := deps.queries(nil)
 	if err == nil || !strings.Contains(err.Error(), "report storage is required") {
 		t.Fatalf("explicit report query error = %v, want fail-closed storage error", err)
 	}
@@ -194,7 +192,7 @@ func TestNormalizeBacktestResultRangePreservesEarlyStop(t *testing.T) {
 
 	if result.StartMS != runRange.StartMS || result.EndMS != actualEnd {
 		t.Fatalf("early-stop result range = %d-%d, want %d-%d",
-			result.StartMS, result.EndMS, config.TimeRange.StartMS, actualEnd)
+			result.StartMS, result.EndMS, runRange.StartMS, actualEnd)
 	}
 }
 
@@ -249,17 +247,14 @@ func TestGroupByProfitsHandlesEmptyKMeansClusters(t *testing.T) {
 
 func TestBTResultCollectPropagatesGroupMeasureError(t *testing.T) {
 	previousMeasure := calcMeasureByOrdersFn
-	previousOrders := ormo.HistODs
-	t.Cleanup(func() {
-		calcMeasureByOrdersFn = previousMeasure
-		ormo.HistODs = previousOrders
-	})
+	t.Cleanup(func() { calcMeasureByOrdersFn = previousMeasure })
 
 	want := errs.NewMsg(core.ErrRunTime, "historical coverage missing")
 	calcMeasureByOrdersFn = func([]*ormo.InOutOrder, *ReportDeps) (float64, float64, *errs.Error) {
 		return 0, 0, want
 	}
-	ormo.HistODs = []*ormo.InOutOrder{{
+	deps := replayReportDepsForTest(nil)
+	deps.Orders.AddHistoricalOrder(&ormo.InOutOrder{
 		IOrder: &ormo.IOrder{
 			ID:        1,
 			Symbol:    "BTC/USDT",
@@ -271,9 +266,10 @@ func TestBTResultCollectPropagatesGroupMeasureError(t *testing.T) {
 		},
 		Enter: &ormo.ExOrder{Filled: 1, Average: 1, FeeQuote: 0},
 		Exit:  &ormo.ExOrder{Filled: 1, Average: 2, FeeQuote: 0},
-	}}
+	})
 
 	result := NewBTResult()
+	result.reportDeps = deps
 	result.TotalInvest = 1
 	if got := result.Collect(); got != want {
 		t.Fatalf("Collect error = %v, want %v", got, want)
@@ -292,16 +288,38 @@ func TestReportReplayOrderMakesConstrainedAdmissionDeterministic(t *testing.T) {
 		{orders[2], orders[1], orders[0]},
 		{orders[1], orders[2], orders[0]},
 	} {
-		wallets := &biz.BanWallets{Items: map[string]*biz.ItemWallet{
-			"USDT": {Available: 100, Pendings: map[string]float64{}, Frozens: map[string]float64{}},
-		}}
+		// an account with 100 USDT on its ledger: an entry is admitted when the funds cover it (min_open_rate
+		// 0.9, so nothing is opened below the request), which depends on the order the entries arrive in
+		deps := replayReportDepsForTest(&config.Config{BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 100}})
+		if err := deps.Symbols.SetInstruments([]*orm.Instrument{{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "ADMIT/USDT",
+			Asset: banexg.AssetCrypto, Base: "ADMIT", Quote: "USDT", Settle: "USDT", Multiplier: 1, Tick: 0.0001, Lot: 0.0001,
+			MinQty: 0.0001, Fractional: true, Rules: orm.InsRules{QtyStep: 0.0001, MinNotional: 1},
+			Fees: orm.InsFees{RatesKnown: true}}}); err != nil {
+			t.Fatal(err)
+		}
+		ledger := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps()).Ledger()
+		if ledger == nil {
+			t.Fatal("replay wallet has no ledger")
+		}
+		li, liErr := ledger.Instrument(1)
+		if liErr != nil {
+			t.Fatal(liErr)
+		}
 		inputIDs := []int64{input[0].ID, input[1].ID, input[2].ID}
 		var admitted []int64
 		ordered := reportReplayOrder(input)
 		for _, od := range ordered {
-			if _, err := wallets.CostAva(strconv.FormatInt(od.ID, 10), "USDT", costs[od.ID], false, 0.9); err == nil {
-				admitted = append(admitted, od.ID)
+			check, err := ledger.CheckEntry(li, true, costs[od.ID]/100, 100, 1, 0.9, false, "")
+			if err != nil {
+				continue
 			}
+			if _, err = ledger.FillEntry(li, strconv.FormatInt(od.ID, 10), true, check.Steps, 100, 1, false, od.EnterAt); err != nil {
+				t.Fatal(err)
+			}
+			admitted = append(admitted, od.ID)
+		}
+		if free := ledger.Balances()["USDT"].Free; free != 0 {
+			t.Fatalf("free cash after admission = %v, want 0", free)
 		}
 		if len(admitted) != 2 || admitted[0] != 1 || admitted[1] != 3 {
 			t.Fatalf("admitted orders = %v for input [%d,%d,%d]", admitted, input[0].ID, input[1].ID, input[2].ID)
@@ -325,9 +343,9 @@ func TestCalcGroupEndProfitsUsesExitTimeAndFinalOrderProfit(t *testing.T) {
 		reportTestOrder(4, startMS+500, startMS+4000, "zone2", 5),
 	}
 
-	labels, datasets := CalcGroupEndProfits(orders, func(o *ormo.InOutOrder) string {
+	labels, datasets := CalcGroupEndProfitsWithRuntimeDeps(orders, func(o *ormo.InOutOrder) string {
 		return o.EnterTag
-	}, 4)
+	}, 4, biz.RuntimeDeps{})
 	if len(labels) != 5 {
 		t.Fatalf("labels = %d, want 5", len(labels))
 	}
@@ -338,7 +356,7 @@ func TestCalcGroupEndProfitsUsesExitTimeAndFinalOrderProfit(t *testing.T) {
 	assertReportCurve(t, datasets[1], "zone2", []float64{0, 0, 3, 3, 3})
 
 	if orders[0].ID != 1 || orders[1].ID != 3 || orders[2].ID != 2 {
-		t.Fatalf("CalcGroupEndProfits modified input order sequence")
+		t.Fatalf("CalcGroupEndProfitsWithRuntimeDeps modified input order sequence")
 	}
 }
 
@@ -354,18 +372,6 @@ func TestPairPickerRegistry(t *testing.T) {
 	}
 }
 
-func TestExplicitPairPickerDoesNotReadLegacyDirectMap(t *testing.T) {
-	PairPickers["legacy-direct"] = func(*BTResult) []string { return []string{"legacy"} }
-	t.Cleanup(func() { delete(PairPickers, "legacy-direct") })
-
-	if got := selectPairs(&BTResult{reportDeps: &ReportDeps{}}, "legacy-direct"); got != nil {
-		t.Fatalf("explicit report used legacy direct picker: %v", got)
-	}
-	if got := selectPairs(NewBTResult(), "legacy-direct"); len(got) != 1 || got[0] != "legacy" {
-		t.Fatalf("legacy report lost direct picker compatibility: %v", got)
-	}
-}
-
 func TestCalcGroupEndProfitsIncludesAllProfitsAtFinalLabel(t *testing.T) {
 	const startMS = int64(1700000000000)
 	orders := []*ormo.InOutOrder{
@@ -373,9 +379,9 @@ func TestCalcGroupEndProfitsIncludesAllProfitsAtFinalLabel(t *testing.T) {
 		reportTestOrder(1, startMS, startMS+9000, "zone", 12),
 	}
 
-	labels, datasets := CalcGroupEndProfits(orders, func(o *ormo.InOutOrder) string {
+	labels, datasets := CalcGroupEndProfitsWithRuntimeDeps(orders, func(o *ormo.InOutOrder) string {
 		return o.EnterTag
-	}, 3)
+	}, 3, biz.RuntimeDeps{})
 	if len(labels) != 4 {
 		t.Fatalf("labels = %d, want 4", len(labels))
 	}
@@ -385,7 +391,7 @@ func TestCalcGroupEndProfitsIncludesAllProfitsAtFinalLabel(t *testing.T) {
 func TestCalcGroupEndProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T) {
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	deps := biz.RuntimeDeps{Config: config.NewSnapshotWithDirs(&config.Config{
-		Exchange: &config.ExchangeConfig{Name: "china"},
+		Markets: config.SingleMarket("cn_stock", "china", ""),
 	}, t.TempDir(), "")}
 
 	labels, datasets := CalcGroupEndProfitsWithRuntimeDeps([]*ormo.InOutOrder{
@@ -402,20 +408,20 @@ func TestCalcGroupEndProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T) {
 	}
 }
 
-func TestCalcPairStatsLegacyFacadeKeepsEmptyInputUsable(t *testing.T) {
-	stats, err := CalcPairStats(nil, 0, 1, "1m")
-	if err != nil || len(stats) != 0 {
-		t.Fatalf("legacy pair stats = %v, %v; want empty successful result", stats, err)
+func TestCalcPairStatsRequiresExplicitSeriesDeps(t *testing.T) {
+	stats, err := CalcPairStatsWithRuntimeDeps(nil, 0, 1, "1m", biz.RuntimeDeps{})
+	if err == nil || stats != nil || !strings.Contains(err.Error(), "symbols and storage") {
+		t.Fatalf("pair stats without runtime deps = %v, %v; want explicit dependency error", stats, err)
 	}
 }
 
 func TestDumpEnterTagCumProfitsPreservesFourDigitValues(t *testing.T) {
 	const startMS = int64(1700000000000)
 	path := t.TempDir() + "/enters.html"
-	if err := DumpEnterTagCumProfits(path, []*ormo.InOutOrder{
+	if err := DumpEnterTagCumProfitsWithRuntimeDeps(path, []*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+6000, "zone3", -1028.988866),
-	}, 1); err != nil {
-		t.Fatalf("DumpEnterTagCumProfits failed: %v", err)
+	}, 1, biz.RuntimeDeps{}); err != nil {
+		t.Fatalf("DumpEnterTagCumProfitsWithRuntimeDeps failed: %v", err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -447,7 +453,7 @@ func TestDumpEnterTagCumProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T)
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	path := t.TempDir() + "/enters.html"
 	deps := biz.RuntimeDeps{Config: config.NewSnapshotWithDirs(&config.Config{
-		Exchange: &config.ExchangeConfig{Name: "china"},
+		Markets: config.SingleMarket("cn_stock", "china", ""),
 	}, t.TempDir(), "", time.FixedZone("display", 8*60*60))}
 	if err := DumpEnterTagCumProfitsWithRuntimeDeps(path, []*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+1000, "zone", 1),
@@ -507,7 +513,7 @@ func assertReportCurve(t *testing.T, dataset *ChartDs, wantLabel string, want []
 }
 
 func TestMeasuresByOrderCurveEmptyCurve(t *testing.T) {
-	sharpe, sortino, err := measuresByOrderCurve(nil)
+	sharpe, sortino, err := measuresByOrderCurve(nil, 252)
 	if err != nil || sharpe != 0 || sortino != 0 {
 		t.Fatalf("empty curve = %v %v %v, want 0 0 nil", sharpe, sortino, err)
 	}

@@ -13,15 +13,23 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// sidRegistryFakeDB is the instrument_sid_registry table: one row per (scope, symbol) with a unique sid, the
+// write time and the payload of the first writer.
 type sidRegistryFakeDB struct {
 	mu    sync.Mutex
 	next  int32
-	byKey map[string]SIDRegistryReservation
+	byKey map[string]sidRegistryFakeRecord
 	bySID map[int32]string
 }
 
+type sidRegistryFakeRecord struct {
+	scope, symbol, payload string
+	sid                    int32
+	writeTS                time.Time
+}
+
 func newSIDRegistryFakeDB() *sidRegistryFakeDB {
-	return &sidRegistryFakeDB{next: 1, byKey: make(map[string]SIDRegistryReservation), bySID: make(map[int32]string)}
+	return &sidRegistryFakeDB{next: 1, byKey: make(map[string]sidRegistryFakeRecord), bySID: make(map[int32]string)}
 }
 
 func (db *sidRegistryFakeDB) Exec(_ context.Context, _ string, args ...interface{}) (pgconn.CommandTag, error) {
@@ -34,104 +42,69 @@ func (db *sidRegistryFakeDB) Exec(_ context.Context, _ string, args ...interface
 			db.mu.Unlock()
 		}
 	}
+	if len(args) == 3 { // Adopt re-keys a sid that is registered under another identity
+		scope, _ := args[0].(string)
+		symbol, _ := args[1].(string)
+		sid, _ := args[2].(int32)
+		key := instrumentKey(scope, symbol)
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		oldKey := db.bySID[sid]
+		if _, taken := db.byKey[key]; oldKey == "" || oldKey == key || taken {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		}
+		rec := db.byKey[oldKey]
+		delete(db.byKey, oldKey)
+		rec.scope, rec.symbol = scope, symbol
+		db.byKey[key], db.bySID[sid] = rec, key
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}
 	return pgconn.NewCommandTag("CREATE 0"), nil
 }
 
 func (db *sidRegistryFakeDB) QueryRow(_ context.Context, sql string, args ...interface{}) pgx.Row {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	if !strings.Contains(sql, "exsymbol_sid_registry") {
-		return sidRegistryFakeRow{err: fmt.Errorf("unexpected SQL: %s", sql)}
+	if !strings.Contains(sql, "instrument_sid_registry") {
+		return fakeRow{err: fmt.Errorf("unexpected SQL: %s", sql)}
 	}
-	exchange, _ := args[0].(string)
-	market, _ := args[1].(string)
-	symbol, _ := args[2].(string)
-	key := exSymbolKey(exchange, market, symbol)
+	scope, _ := args[0].(string)
+	symbol, _ := args[1].(string)
+	adopt := len(args) == 4 // Adopt passes the physical sid, Reserve lets the sequence assign one
+	key := instrumentKey(scope, symbol)
+	row := func(rec sidRegistryFakeRecord) pgx.Row {
+		return fakeRow{vals: []any{rec.scope, rec.symbol, rec.sid, rec.writeTS, rec.payload}}
+	}
 	if existing, ok := db.byKey[key]; ok {
-		if len(args) == 9 {
-			requestedSID, _ := args[3].(int32)
-			if requestedSID != existing.ID {
-				return sidRegistryFakeRow{err: fmt.Errorf("SID %d already belongs to %s", requestedSID, db.bySID[requestedSID])}
-			}
-		}
-		return sidRegistryFakeRow{reservation: existing}
+		// ON CONFLICT keeps the stored row; Adopt compares the returned sid itself
+		return row(existing)
 	}
-	reservation := SIDRegistryReservation{
-		ExSymbol: ExSymbol{
-			Exchange: exchange,
-			Market:   market,
-			Symbol:   symbol,
-		},
-		WriteTS: time.Unix(1_700_000_000+int64(db.next), 0).UTC(),
-	}
-	if len(args) == 9 {
-		reservation.ID, _ = args[3].(int32)
-		reservation.ExgReal, _ = args[4].(string)
-		reservation.Combined, _ = args[5].(bool)
-		reservation.ListMs, _ = args[6].(int64)
-		reservation.DelistMs, _ = args[7].(int64)
-		reservation.AggRules, _ = args[8].(string)
+	rec := sidRegistryFakeRecord{scope: scope, symbol: symbol,
+		writeTS: time.Unix(1_700_000_000+int64(db.next), 0).UTC()}
+	if adopt {
+		rec.sid, _ = args[2].(int32)
+		rec.payload, _ = args[3].(string)
 	} else {
-		reservation.ExgReal, _ = args[3].(string)
-		reservation.Combined, _ = args[4].(bool)
-		reservation.ListMs, _ = args[5].(int64)
-		reservation.DelistMs, _ = args[6].(int64)
-		reservation.AggRules, _ = args[7].(string)
-		reservation.ID = db.next
+		rec.payload, _ = args[2].(string)
+		rec.sid = db.next
 		db.next++
 	}
-	if reservation.ID <= 0 {
-		return sidRegistryFakeRow{err: fmt.Errorf("invalid SID %d", reservation.ID)}
+	if rec.sid <= 0 {
+		return fakeRow{err: fmt.Errorf("invalid SID %d", rec.sid)}
 	}
-	if owner := db.bySID[reservation.ID]; owner != "" && owner != key {
-		return sidRegistryFakeRow{err: fmt.Errorf("SID %d already belongs to %s", reservation.ID, owner)}
+	if owner := db.bySID[rec.sid]; owner != "" && owner != key {
+		return fakeRow{err: fmt.Errorf("SID %d already belongs to %s", rec.sid, owner)}
 	}
-	db.byKey[key] = reservation
-	db.bySID[reservation.ID] = key
-	return sidRegistryFakeRow{reservation: reservation}
-}
-
-type sidRegistryFakeRow struct {
-	reservation SIDRegistryReservation
-	err         error
-}
-
-func (r sidRegistryFakeRow) Scan(dest ...interface{}) error {
-	if r.err != nil {
-		return r.err
-	}
-	values := []interface{}{
-		r.reservation.Exchange, r.reservation.Market, r.reservation.Symbol, r.reservation.ID,
-		r.reservation.WriteTS, r.reservation.ExgReal, r.reservation.Combined,
-		r.reservation.ListMs, r.reservation.DelistMs, r.reservation.AggRules,
-	}
-	if len(dest) != len(values) {
-		return fmt.Errorf("scan destinations = %d, want %d", len(dest), len(values))
-	}
-	for i, value := range values {
-		switch target := dest[i].(type) {
-		case *string:
-			*target = value.(string)
-		case *int32:
-			*target = value.(int32)
-		case *time.Time:
-			*target = value.(time.Time)
-		case *bool:
-			*target = value.(bool)
-		case *int64:
-			*target = value.(int64)
-		default:
-			return fmt.Errorf("unsupported scan destination %T", dest[i])
-		}
-	}
-	return nil
+	db.byKey[key] = rec
+	db.bySID[rec.sid] = key
+	return row(rec)
 }
 
 func TestSIDRegistryConcurrentLogicalReservationIsStable(t *testing.T) {
 	db := newSIDRegistryFakeDB()
 	first := newSymbolSIDRegistryForDB(db)
 	second := newSymbolSIDRegistryForDB(db)
-	arg := AddSymbolsParams{Exchange: "test", Market: "spot", Symbol: "BTC/USDT", ExgReal: "test"}
+	arg := &Instrument{Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 
 	results := make(chan SIDRegistryReservation, 2)
 	errs := make(chan error, 2)
@@ -141,7 +114,7 @@ func TestSIDRegistryConcurrentLogicalReservationIsStable(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rows, err := registry.Reserve(context.Background(), []AddSymbolsParams{arg})
+			rows, err := registry.Reserve(context.Background(), []*Instrument{arg})
 			if err != nil {
 				errs <- err
 				return
@@ -167,8 +140,8 @@ func TestSIDRegistryConcurrentLogicalReservationIsStable(t *testing.T) {
 		t.Fatalf("registry logical rows = %d, want 1", got)
 	}
 
-	other, err := first.Reserve(context.Background(), []AddSymbolsParams{{
-		Exchange: "test", Market: "spot", Symbol: "ETH/USDT",
+	other, err := first.Reserve(context.Background(), []*Instrument{{
+		Scope: "test", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT",
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +154,7 @@ func TestSIDRegistryConcurrentLogicalReservationIsStable(t *testing.T) {
 func TestSIDRegistryAdoptPreservesPhysicalSID(t *testing.T) {
 	db := newSIDRegistryFakeDB()
 	registry := newSymbolSIDRegistryForDB(db)
-	item := &ExSymbol{ID: 41, Exchange: "test", Market: "spot", Symbol: "BTC/USDT", ExgReal: "test"}
+	item := &Instrument{ID: 41, Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	reservation, err := registry.Adopt(context.Background(), item)
 	if err != nil {
 		t.Fatal(err)
@@ -189,11 +162,37 @@ func TestSIDRegistryAdoptPreservesPhysicalSID(t *testing.T) {
 	if reservation.ID != item.ID {
 		t.Fatalf("adopted SID = %d, want %d", reservation.ID, item.ID)
 	}
-	rows, err := registry.Reserve(context.Background(), []AddSymbolsParams{{
-		Exchange: item.Exchange, Market: item.Market, Symbol: item.Symbol,
+	rows, err := registry.Reserve(context.Background(), []*Instrument{{
+		Scope: item.Scope, Kind: item.Kind, Symbol: item.Symbol,
 	}})
 	if err != nil || len(rows) != 1 || rows[0].ID != item.ID {
 		t.Fatalf("reserved adopted symbol = (%+v, %v), want SID %d", rows, err, item.ID)
+	}
+}
+
+// A re-scoped instrument (venue id -> listing MIC) keeps its sid: Adopt moves the registry row instead of
+// failing on the unique sid, and the old identity is free for a new instrument.
+func TestSIDRegistryAdoptRekeysRescopedInstrument(t *testing.T) {
+	db := newSIDRegistryFakeDB()
+	registry := newSymbolSIDRegistryForDB(db)
+	ctx := context.Background()
+	if _, err := registry.Adopt(ctx, &Instrument{ID: 7, Scope: "alpaca", Asset: "stock", Kind: KindSpot, Symbol: "AAPL"}); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := registry.Adopt(ctx, &Instrument{ID: 7, Scope: "XNAS", Asset: "stock", Kind: KindSpot, Symbol: "AAPL"})
+	if err != nil || moved.ID != 7 {
+		t.Fatalf("adopt re-scoped instrument = (%+v, %v), want sid 7", moved, err)
+	}
+	if _, ok := db.byKey[instrumentKey("alpaca", "AAPL")]; ok || len(db.byKey) != 1 {
+		t.Fatalf("registry rows = %+v, want only XNAS:AAPL", db.byKey)
+	}
+	fresh, err := registry.Reserve(ctx, []*Instrument{{Scope: "alpaca", Asset: "stock", Kind: KindSpot, Symbol: "AAPL"}})
+	if err != nil || len(fresh) != 1 || fresh[0].ID == 7 {
+		t.Fatalf("reserve of the freed identity = (%+v, %v), want a new sid", fresh, err)
+	}
+	// an identity that already has another sid is not overwritten
+	if _, err := registry.Adopt(ctx, &Instrument{ID: 7, Scope: "alpaca", Asset: "stock", Kind: KindSpot, Symbol: "AAPL"}); err == nil {
+		t.Fatal("expected adopting sid 7 into an identity owned by another sid to fail")
 	}
 }
 
@@ -221,9 +220,9 @@ func TestSIDRegistryRetriesAfterInitializationFailure(t *testing.T) {
 }
 
 func TestExplicitSIDAllocatorDoesNotReadLegacyRegistryConfig(t *testing.T) {
-	previous := config.Database
-	config.Database = &config.DatabaseConfig{SIDRegistryURL: "://invalid"}
-	defer func() { config.Database = previous }()
+	previous := DefaultConfig().Database
+	DefaultConfig().Database = &config.DatabaseConfig{SIDRegistryURL: "://invalid"}
+	defer func() { DefaultConfig().Database = previous }()
 
 	allocator := NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir())
 	registry, err := allocator.configuredSIDRegistry()
@@ -237,7 +236,7 @@ func TestExplicitSIDAllocatorDoesNotReadLegacyRegistryConfig(t *testing.T) {
 
 func TestSIDAllocatorRejectsRegistrySwitchAfterLocalReservation(t *testing.T) {
 	allocator := NewSIDAllocatorForNamespace("storage-switch")
-	if got := allocator.reserveSID(exSymbolKey("test", "spot", "BTC/USDT"), 1); got != 1 {
+	if got := allocator.reserveSID(instrumentKey("test", "BTC/USDT"), 1); got != 1 {
 		t.Fatalf("local SID reservation = %d, want 1", got)
 	}
 	registry := newSymbolSIDRegistryForDB(newSIDRegistryFakeDB())

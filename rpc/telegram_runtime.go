@@ -3,7 +3,6 @@ package rpc
 import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	utils2 "github.com/banbox/banbot/utils"
 	"time"
 )
@@ -26,14 +25,14 @@ func (t *Telegram) accountConfigs() map[string]*config.AccountConfig {
 	if t.session != nil {
 		return t.session.accounts
 	}
-	return config.Accounts
+	return defaultConfig().Accounts
 }
 
 func (t *Telegram) configView() *config.Config {
 	if t.session != nil {
 		return t.session.config
 	}
-	return &config.Data
+	return defaultConfig()
 }
 
 func (t *Telegram) langMsg(code, fallback string) string {
@@ -43,14 +42,14 @@ func (t *Telegram) langMsg(code, fallback string) string {
 		}
 		return fallback
 	}
-	return config.GetLangMsg(code, fallback)
+	return config.GetLangMsgBy(defaultConfig().ShowLangCode, code, fallback)
 }
 
 func (t *Telegram) readLangFile(name string) (string, error) {
 	if t.session != nil {
 		return config.ReadLangFileFrom(t.session.dataDir, t.session.config.ShowLangCode, name)
 	}
-	return config.ReadLangFile(config.ShowLangCode, name)
+	return config.ReadLangFile(defaultConfig().ShowLangCode, name)
 }
 
 func (t *Telegram) nowMS() int64 {
@@ -64,23 +63,17 @@ func (t *Telegram) nowMS() int64 {
 }
 
 func (t *Telegram) noEnterUntil() map[string]int64 {
-	if t.session != nil {
-		if t.session.Core != nil {
-			return t.session.Core.NoEnterUntilSnapshot()
-		}
-		return nil
+	if t.session != nil && t.session.Core != nil {
+		return t.session.Core.NoEnterUntilSnapshot()
 	}
-	return core.LegacyNoEnterUntilSnapshot()
+	return nil
 }
 
 func (t *Telegram) noEnterUntilFor(account string) (int64, bool) {
-	if t.session != nil {
-		if t.session.Core != nil {
-			return t.session.Core.NoEnterUntilFor(account)
-		}
-		return 0, false
+	if t.session != nil && t.session.Core != nil {
+		return t.session.Core.NoEnterUntilFor(account)
 	}
-	return core.LegacyNoEnterUntilFor(account)
+	return 0, false
 }
 
 func (t *Telegram) currentDashboard() *utils2.ClientIO {

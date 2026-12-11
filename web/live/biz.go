@@ -33,12 +33,9 @@ import (
 	"github.com/sasha-s/go-deadlock"
 )
 
-func regApiBiz(api fiber.Router) {
-	newAPIHandlers(nil).regApiBiz(api)
-}
-
 // apiHandlers owns the concrete runtime dependencies used by one API server.
-// A nil deps value preserves the legacy process-global entrypoint only.
+// Every read goes through deps: a missing dependency yields a neutral value or
+// an error, never process-wide state.
 type apiHandlers struct {
 	deps           *biz.RuntimeDeps
 	gatewayRead    bool
@@ -49,19 +46,18 @@ type apiHandlers struct {
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
-	h := &apiHandlers{deps: deps}
 	if deps == nil {
-		h.remote = biz.NewRemoteCommandService()
-	} else {
-		h.remote = biz.NewRemoteCommandServiceWithRuntimeDeps(*deps)
+		// An unbound handler owns an empty runtime: its routes fail closed.
+		deps = &biz.RuntimeDeps{}
 	}
-	return h
+	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps)}
 }
 
 func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regApiSeries(api)
 	api.Get("/version", h.getVersion)
 	api.Get("/balance", h.getBalance)
+	api.Get("/account_snapshot", h.getAccountSnapshot)
 	api.Post("/refresh_wallet", h.requireLegacyWriteRole("operate"), h.postRefreshWallet)
 	api.Get("/today_num", h.getTodayNum)
 	api.Get("/statistics", h.getStatistics)
@@ -97,167 +93,193 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regSettingsDiagnosticsAPI(api)
 }
 
-func (h *apiHandlers) runtime() bool { return h != nil && h.deps != nil }
-
 func (h *apiHandlers) wallet(account string) *biz.BanWallets {
-	if h.runtime() {
-		if h.deps.Trading == nil {
-			return nil
-		}
-		return h.deps.Trading.Wallet(account)
+	if h.deps.Trading == nil {
+		return nil
 	}
-	return biz.GetWallets(account)
+	return h.deps.Trading.Wallet(account)
 }
 
 func (h *apiHandlers) openOrders(account string) (map[int64]*ormo.InOutOrder, *deadlock.Mutex) {
-	if h.runtime() {
-		if h.deps.Orders == nil {
-			return nil, nil
-		}
-		return h.deps.Orders.GetOpenODs(account)
+	if h.deps.Orders == nil {
+		return nil, nil
 	}
-	return ormo.GetOpenODs(account)
+	return h.deps.Orders.GetOpenODs(account)
 }
 
 func (h *apiHandlers) taskID(account string) int64 {
-	if h.runtime() {
-		if h.deps.Orders == nil {
-			return -1
-		}
-		return h.deps.Orders.GetTaskID(account)
+	if h.deps.Orders == nil {
+		return -1
 	}
-	return ormo.GetTaskID(account)
+	return h.deps.Orders.GetTaskID(account)
 }
 
 func (h *apiHandlers) orderConn(write bool) (*ormo.Queries, *orm.TrackedDB, *errs.Error) {
-	if h.runtime() {
-		if h.deps.Orders == nil {
-			return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		return h.deps.Orders.Conn(write)
+	if h.deps.Orders == nil {
+		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
-	return ormo.Conn(orm.DbTrades, write)
+	return h.deps.Orders.Conn(write)
 }
 
 func (h *apiHandlers) orderReadConn(ctx context.Context) (*ormo.Queries, *orm.TrackedDB, *errs.Error) {
-	if h.runtime() {
-		if h.deps.Orders == nil {
-			return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		return h.deps.Orders.ReadConn(ctx)
+	if h.deps.Orders == nil {
+		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
-	return (*ormo.OrderState)(nil).ReadConn(ctx)
+	return h.deps.Orders.ReadConn(ctx)
 }
 
-func (h *apiHandlers) exchange() banexg.BanExchange {
-	if h.runtime() {
-		return h.deps.Exchange
+// accountExchange is the trading venue of an account (the broker of the markets it trades). An account without a
+// broker market, or one that trades several venues, yields the typed not-supported error.
+func (h *apiHandlers) accountExchange(account string) (banexg.BanExchange, *errs.Error) {
+	if h.deps.Markets.Len() == 0 {
+		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime markets are required")
 	}
-	return exg.Default
+	return h.deps.Markets.AccountExchange(account)
 }
 
-func (h *apiHandlers) market() string {
-	if h.runtime() && h.deps.Core != nil {
-		return h.deps.Core.Market
+// symbolMarket is the market that serves a canonical symbol, nil when no market of the runtime does.
+func (h *apiHandlers) symbolMarket(symbol string) *exg.MarketCtx {
+	if h.deps.Symbols == nil {
+		return nil
 	}
-	return core.Market
+	return h.deps.Symbols.MarketForSymbol(symbol)
 }
 
-func (h *apiHandlers) exchangeName() string {
-	if h.runtime() && h.deps.Core != nil {
-		return h.deps.Core.ExgName
+// symbolIsContract reports whether a canonical symbol is a contract of the runtime's catalog.
+func (h *apiHandlers) symbolIsContract(symbol string) bool {
+	if h.deps.Symbols == nil {
+		return false
 	}
-	return core.ExgName
+	ins, err := h.deps.Symbols.Resolve(symbol)
+	return err == nil && ins.IsContract()
+}
+
+// marketRefs lists the runtime's markets (label, profile, data venue, trading venue, venue market type).
+func (h *apiHandlers) marketRefs() []core.MarketRef {
+	refs := h.deps.Core.MarketRefs()
+	if refs == nil {
+		refs = []core.MarketRef{}
+	}
+	return refs
 }
 
 func (h *apiHandlers) startAt() int64 {
-	if h.runtime() && h.deps.Core != nil {
+	if h.deps.Core != nil {
 		return h.deps.Core.StartAt
 	}
-	return core.StartAt
+	return 0
 }
 
 func (h *apiHandlers) noEnterUntil(account string) int64 {
-	if h.runtime() {
-		if h.deps.Core == nil {
-			return 0
-		}
-		until, _ := h.deps.Core.NoEnterUntilFor(account)
-		return until
+	if h.deps.Core == nil {
+		return 0
 	}
-	until, _ := core.LegacyNoEnterUntilFor(account)
+	until, _ := h.deps.Core.NoEnterUntilFor(account)
 	return until
 }
 
 func (h *apiHandlers) runEnv() string {
-	if h.runtime() && h.deps.Core != nil {
+	if h.deps.Core != nil {
 		return h.deps.Core.RunEnv
 	}
-	return core.RunEnv
+	return ""
 }
 
 func (h *apiHandlers) lastProcessMS() int64 {
-	if h.runtime() {
-		if h.deps.Market != nil && h.deps.Market.PairCopied != nil {
-			return h.deps.Market.PairCopied.LastCopiedMs()
-		}
-		return 0
+	if h.deps.Market != nil && h.deps.Market.PairCopied != nil {
+		return h.deps.Market.PairCopied.LastCopiedMs()
 	}
-	return core.LastCopiedMs
+	return 0
 }
 
 func (h *apiHandlers) nowMS() int64 {
-	if h.runtime() && h.deps.Clock != nil {
+	if h.deps.Clock != nil {
 		return h.deps.Clock.TimeMS()
 	}
-	return btime.UTCStamp()
+	return 0
 }
 
-func (h *apiHandlers) price(symbol string) float64 {
-	if h.runtime() {
-		if h.deps.Market == nil || h.deps.Market.Prices == nil {
-			return 0
-		}
-		return h.deps.Market.Prices.GetPriceSafeExpAt(h.nowMS(), symbol, "", com.PriceExpireMS)
+// price is the latest price of a pair name (`label@symbol`, or a symbol one market lists); 0 when unknown or the
+// symbol is ambiguous across markets.
+func (h *apiHandlers) price(pair string) float64 {
+	if h.deps.Market == nil || h.deps.Market.Prices == nil || h.deps.Symbols == nil {
+		return 0
 	}
-	return com.GetPriceSafe(symbol, "")
+	label, symbol := h.deps.Symbols.SplitPairName(pair)
+	ins, err := h.deps.Symbols.Lookup(symbol, label)
+	if err != nil || ins == nil {
+		return 0
+	}
+	return h.priceSid(ins.ID)
 }
 
+// priceSid is the latest price of an instrument.
+func (h *apiHandlers) priceSid(sid int32) float64 {
+	if h.deps.Market == nil || h.deps.Market.Prices == nil {
+		return 0
+	}
+	return h.deps.Market.Prices.GetPriceSafeExpAt(h.nowMS(), sid, "", com.PriceExpireMS)
+}
+
+// ccyPrice is the latest price of a currency in the account's base currency.
+func (h *apiHandlers) ccyPrice(code string) float64 {
+	if h.deps.Market == nil || h.deps.Market.Prices == nil {
+		return 0
+	}
+	return h.deps.Market.Prices.GetCcyPriceAt(h.nowMS(), code, "", com.PriceExpireMS)
+}
+
+// jobs returns the jobs of an account by `pair_timeframe`, where pair is the configured name of the instrument
+// (`label@symbol` when several markets list the symbol, so two markets never share a key).
 func (h *apiHandlers) jobs(account string) map[string]map[string]*strat.StratJob {
-	if h.runtime() {
-		if h.deps.Strategies == nil {
-			return nil
-		}
-		return h.deps.Strategies.JobMapsView(account)
+	if h.deps.Strategies == nil {
+		return nil
 	}
-	return strat.GetJobs(account)
+	res := make(map[string]map[string]*strat.StratJob)
+	for key, items := range h.deps.Strategies.JobMapsView(account) {
+		name := ""
+		if h.deps.Symbols != nil {
+			name = h.deps.Symbols.PairName(h.deps.Symbols.BySID(key.Sid))
+		}
+		if name == "" {
+			for _, job := range items {
+				if job != nil && job.Ins != nil {
+					name = job.Ins.Symbol
+					break
+				}
+			}
+		}
+		res[name+"_"+key.TF] = items
+	}
+	return res
 }
 
 func (h *apiHandlers) strategyVersions() map[string]int {
-	if h.runtime() {
-		if h.deps.Strategies == nil {
-			return nil
-		}
-		return h.deps.Strategies.VersionsSnapshot()
+	if h.deps.Strategies == nil {
+		return nil
 	}
-	return strat.LegacyVersionsSnapshot()
+	return h.deps.Strategies.VersionsSnapshot()
 }
 
 func (h *apiHandlers) configView() *config.Config {
-	if h.runtime() {
-		return h.deps.ConfigView()
-	}
-	return &config.Data
+	return h.deps.ConfigView()
 }
 
-func (h *apiHandlers) symbolMap() map[string]*orm.ExSymbol {
-	if h.runtime() {
-		if h.deps.Symbols == nil || h.deps.Core == nil {
-			return nil
-		}
-		return h.deps.Symbols.GetExSymbolMap(h.deps.Core.ExgName, h.deps.Core.Market)
+// symbolMap lists the instruments of every market of the runtime by canonical symbol (symbols are unique across
+// the markets of one runtime).
+func (h *apiHandlers) symbolMap() map[string]*orm.Instrument {
+	if h.deps.Symbols == nil || h.deps.Core == nil {
+		return nil
 	}
-	return orm.GetExSymbolMap(core.ExgName, core.Market)
+	res := make(map[string]*orm.Instrument)
+	for _, market := range h.deps.Markets.List() {
+		for symbol, ins := range h.deps.Symbols.MarketSymbols(market) {
+			if _, ok := res[symbol]; !ok {
+				res[symbol] = ins
+			}
+		}
+	}
+	return res
 }
 
 type FnAccCB = func(acc string) error
@@ -284,20 +306,7 @@ func (h *apiHandlers) getVersion(c *fiber.Ctx) error {
 // executionAccount reports whether orders of this runtime are owned by an
 // execution account, and whether that account is remote (behind a Hub).
 func (h *apiHandlers) executionAccount(account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
-	if !h.runtime() {
-		return "", strat.AccountMetrics{}, false, false
-	}
 	return biz.ExecutionAccountBalance(*h.deps, account)
-}
-
-// executionBalance answers the balance endpoints from the execution ledger:
-// one row in the settlement currency. There is no per-coin wallet to refresh.
-func (h *apiHandlers) executionBalance(c *fiber.Ctx, currency string, metrics strat.AccountMetrics) error {
-	data, err := executionBalanceData(currency, metrics)
-	if err != nil {
-		return err
-	}
-	return c.JSON(data)
 }
 
 const errExecutionOwnedPosition = "positions belong to the execution account; close the strategy orders instead of sending a raw exchange order"
@@ -311,9 +320,6 @@ const errHubPrivateData = "this robot holds no account credentials; private exch
 // binding (entry/factor_hub.go) and is then execution-backed; only a runtime
 // without one lands here.
 func (h *apiHandlers) unboundAccount(account string) bool {
-	if !h.runtime() {
-		return false
-	}
 	if h.orderReadExecutionBacked(account) {
 		return false
 	}
@@ -346,19 +352,15 @@ func (h *apiHandlers) getBalance(c *fiber.Ctx) error {
 // syncWallet fetches the latest exchange balances into wallet. Unless force is set,
 // it only fetches when the last fetch is older than biz.WalletStaleMS.
 func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
-	envReal := core.EnvReal
-	if h.runtime() {
-		if h.deps.Core == nil {
-			return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
-		}
-		envReal = h.deps.Core.EnvReal
+	if h.deps.Core == nil {
+		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 	}
-	if !envReal {
+	if !h.deps.Core.EnvReal {
 		return nil
 	}
-	exchange := h.exchange()
-	if exchange == nil {
-		return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+	exchange, exgErr := h.accountExchange(wallet.Account)
+	if exgErr != nil {
+		return exgErr
 	}
 	if !force {
 		if err := wallet.RefreshIfStaleWith(exchange, biz.WalletStaleMS); err != nil {
@@ -375,13 +377,15 @@ func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
 	return nil
 }
 
+// walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
+// account answers from its ledger instead, see walletBalance).
 func (h *apiHandlers) walletItems(wallet *biz.BanWallets) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0)
 	for coin, item := range wallet.Items {
 		total := item.Total(true)
 		totalFiat := float64(0)
 		if total > 0 {
-			price := h.price(coin)
+			price := h.ccyPrice(coin)
 			if price > 0 {
 				totalFiat = total * price
 			}
@@ -400,8 +404,12 @@ func (h *apiHandlers) walletItems(wallet *biz.BanWallets) []map[string]interface
 
 func (h *apiHandlers) postRefreshWallet(c *fiber.Ctx) error {
 	return wrapAccount(c, func(account string) error {
-		if currency, metrics, backed, _ := h.executionAccount(account); backed {
-			return h.executionBalance(c, currency, metrics)
+		if _, _, backed, _ := h.executionAccount(account); backed {
+			data, err := h.readBalance(c.UserContext(), account)
+			if err != nil {
+				return err
+			}
+			return c.JSON(data)
 		}
 		if h.unboundAccount(account) {
 			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
@@ -413,10 +421,7 @@ func (h *apiHandlers) postRefreshWallet(c *fiber.Ctx) error {
 		if err := h.syncWallet(wallet, true); err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{
-			"items": h.walletItems(wallet),
-			"total": wallet.FiatValue(true),
-		})
+		return c.JSON(h.walletBalance(wallet))
 	})
 }
 
@@ -428,16 +433,16 @@ func (h *apiHandlers) getTodayNum(c *fiber.Ctx) error {
 		}
 		lock.Lock()
 		dayOpenNum := len(openOds)
-		dayOpenPft := float64(0)
+		openList := make([]*ormo.InOutOrder, 0, len(openOds))
 		for _, od := range openOds {
-			dayOpenPft += od.Profit
+			openList = append(openList, od)
 		}
 		lock.Unlock()
-
-		// 获取今日完成的订单
-		tfMSecs := int64(utils2.TFToSecs("1d") * 1000)
 		nowMS := h.nowMS()
-		todayStartMS := utils2.AlignTfMSecs(nowMS, tfMSecs)
+		conv := h.deps.BaseConv(acc, openList)
+		dayOpenPft, fxMissing := dayPnL(openList, conv, func(*ormo.InOutOrder) int64 { return nowMS })
+
+		// Orders finished on the current trading day of their instrument (not the UTC day)
 		taskId := h.taskID(acc)
 		dayDoneNum := 0
 		dayDonePft := float64(0)
@@ -450,24 +455,35 @@ func (h *apiHandlers) getTodayNum(c *fiber.Ctx) error {
 			orders, err := sess.GetOrders(ormo.GetOrdersArgs{
 				TaskID:      taskId,
 				Status:      2, // 已完成状态
-				CloseAfter:  todayStartMS,
+				CloseAfter:  nowMS - tradingDayLookbackMS,
 				CloseBefore: nowMS,
 			})
 			if err != nil {
 				return err
 			}
+			var today []*ormo.InOutOrder
 			for _, od := range orders {
-				dayDonePft += od.Profit
+				if onCurrentTradingDay(h.orderCalendar(od), od.RealExitMS(), nowMS) {
+					today = append(today, od)
+				}
 			}
-			dayDoneNum = len(orders)
+			var doneMissing []string
+			dayDonePft, doneMissing = dayPnL(today, h.deps.BaseConv(acc, today), func(od *ormo.InOutOrder) int64 { return od.RealExitMS() })
+			fxMissing = addMissingCurrencies(fxMissing, doneMissing...)
+			dayDoneNum = len(today)
 		}
-		return c.JSON(fiber.Map{
+		res := fiber.Map{
 			"running":    taskId > 0,
 			"dayDoneNum": dayDoneNum,
 			"dayDonePft": dayDonePft,
 			"dayOpenNum": dayOpenNum,
 			"dayOpenPft": dayOpenPft,
-		})
+		}
+		if len(fxMissing) > 0 {
+			// profits are in the base currency; these currencies have no rate and are not in the sums
+			res["fxUnavailable"] = fxMissing
+		}
+		return c.JSON(res)
 	})
 }
 
@@ -503,10 +519,10 @@ func (h *apiHandlers) getStatistics(c *fiber.Ctx) error {
 		var winValue, lossValue float64
 		var bestPair string
 		var bestRate float64
-		var curDay int64
-		var dayProfitSum float64
-		var dayProfits []float64 // Daily Profit 每日利润
-		var dayMSecs = int64(utils2.TFToSecs("1d") * 1000)
+		// profits are base currency amounts; a day is the trading day of the order's instrument
+		conv := h.deps.BaseConv(acc, orders)
+		var fxMissing []string
+		dayPft := make(map[int32]float64) // trading date (YYYYMMDD) -> profit, 每日利润
 		for _, od := range orders {
 			if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
 				continue
@@ -517,7 +533,16 @@ func (h *apiHandlers) getStatistics(c *fiber.Ctx) error {
 				durat = curMS - od.RealEnterMS()
 			}
 			totalDuration += durat / 1000
-			profitSum += od.Profit
+			rateAt := od.RealExitMS()
+			if rateAt <= 0 {
+				rateAt = curMS
+			}
+			pft, pftOK := conv.Convert(od.Profit, od.Currency(), rateAt)
+			if !pftOK {
+				fxMissing = append(fxMissing, od.Currency())
+				continue
+			}
+			profitSum += pft
 			profitRateSum += od.ProfitRate
 			totalCost += od.EnterCost()
 			if od.Status == ormo.InOutStatusFullExit {
@@ -526,28 +551,24 @@ func (h *apiHandlers) getStatistics(c *fiber.Ctx) error {
 					bestRate = od.ProfitRate
 					bestPair = od.Symbol
 				}
-				if od.Profit > 0 {
+				if pft > 0 {
 					winNum += 1
-					winValue += od.Profit
+					winValue += pft
 				} else {
 					lossNum += 1
-					lossValue -= od.Profit
+					lossValue -= pft
 				}
-				doneProfitSum += od.Profit
+				doneProfitSum += pft
 				doneProfitRateSum += od.ProfitRate
 				doneTotalCost += od.EnterCost()
-				curDayMS := utils2.AlignTfMSecs(od.RealEnterMS(), dayMSecs)
-				if curDay == 0 || curDay == curDayMS {
-					dayProfitSum += od.Profit
-				} else {
-					dayProfits = append(dayProfits, dayProfitSum)
-					curDay = curDayMS
-					dayProfitSum = 0
-				}
+				dayPft[ormo.TradingDate(h.orderCalendar(od), od.RealEnterMS(), false)] += pft
 			}
 		}
-		if dayProfitSum > 0 {
-			dayProfits = append(dayProfits, dayProfitSum)
+		dayKeys := utils.KeysOfMap(dayPft)
+		slices.Sort(dayKeys)
+		dayProfits := make([]float64, 0, len(dayKeys)) // Daily Profit 每日利润
+		for _, key := range dayKeys {
+			dayProfits = append(dayProfits, dayPft[key])
 		}
 		doneProfitMean := doneProfitSum / float64(max(1, doneNum))
 		profitMean := profitSum / float64(max(1, odNum))
@@ -584,7 +605,9 @@ func (h *apiHandlers) getStatistics(c *fiber.Ctx) error {
 			pairs[arr[0]] = true
 			tfMap[arr[1]] = true
 		}
+		fxUnavailable := addMissingCurrencies(nil, fxMissing...)
 		return c.JSON(fiber.Map{
+			"fxUnavailable":     fxUnavailable,
 			"doneProfitMean":    doneProfitMean,
 			"doneProfitPctMean": doneProfitRateSum / float64(max(1, doneNum)) * 100,
 			"doneProfitSum":     doneProfitSum,
@@ -611,8 +634,7 @@ func (h *apiHandlers) getStatistics(c *fiber.Ctx) error {
 			"totalCost":         totalCost,
 			"botStartMs":        h.startAt(),
 			"runTfs":            utils.KeysOfMap(tfMap),
-			"exchange":          h.exchangeName(),
-			"market":            h.market(),
+			"markets":           h.marketRefs(),
 			"pairs":             utils.KeysOfMap(pairs),
 		})
 	})
@@ -630,9 +652,9 @@ func (h *apiHandlers) getOrders(c *fiber.Ctx) error {
 		if h.unboundAccount(acc) {
 			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
 		}
-		exchange := h.exchange()
-		if exchange == nil {
-			return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+		exchange, exgErr := h.accountExchange(acc)
+		if exgErr != nil {
+			return exgErr
 		}
 		orders, err := exchange.FetchOrders(data.Symbols, data.StartMs, data.Limit, map[string]interface{}{
 			banexg.ParamAccount: acc,
@@ -677,9 +699,9 @@ func (h *apiHandlers) getOrders(c *fiber.Ctx) error {
 		if h.unboundAccount(acc) {
 			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
 		}
-		exchange := h.exchange()
-		if exchange == nil {
-			return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+		exchange, exgErr := h.accountExchange(acc)
+		if exgErr != nil {
+			return exgErr
 		}
 		posList, err := exchange.FetchPositions(symbols, map[string]interface{}{
 			banexg.ParamAccount: acc,
@@ -719,35 +741,39 @@ func (h *apiHandlers) postCalcProfits(c *fiber.Ctx) error {
 		}
 		lock.Lock()
 		defer lock.Unlock()
-		exchange := h.exchange()
-		if exchange == nil {
-			return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
-		}
-		items, err := exchange.FetchLastPrices(nil, map[string]interface{}{
-			banexg.ParamMarket:  h.market(),
-			banexg.ParamAccount: acc,
-		})
-		if err != nil {
-			return err
-		}
-		prices := make(map[string]float64)
-		for _, it := range items {
-			prices[it.Symbol] = it.Price
-		}
-		if h.runtime() {
-			if h.deps.Market == nil || h.deps.Market.Prices == nil {
-				return errs.NewMsg(core.ErrBadConfig, "runtime prices are required")
+		// each open order is priced on the data venue of its own market
+		var markets []*exg.MarketCtx
+		for _, od := range openOds {
+			if market := h.deps.Symbols.MarketForSID(int32(od.Sid)); market != nil && !slices.Contains(markets, market) {
+				markets = append(markets, market)
 			}
-			h.deps.Market.Prices.SetPricesAt(h.nowMS(), prices, "")
-		} else {
-			com.SetPrices(prices, "")
 		}
+		prices := make(map[int32]float64)
+		var points []com.PricePoint
+		for _, market := range markets {
+			items, err := banexg.LastPrices(market.DataExchange(), nil, market.Params(map[string]interface{}{
+				banexg.ParamAccount: acc,
+			}))
+			if err != nil {
+				return err
+			}
+			for _, it := range items {
+				// the symbols of one venue belong to that venue's market
+				if ins, resolveErr := h.deps.Symbols.ResolveExchange(market.DataExchange(), it.Symbol); resolveErr == nil && ins != nil {
+					prices[ins.ID] = it.Price
+					points = append(points, com.PricePoint{Ins: ins, Price: it.Price})
+				}
+			}
+		}
+		if h.deps.Market == nil || h.deps.Market.Prices == nil {
+			return errs.NewMsg(core.ErrBadConfig, "runtime prices are required")
+		}
+		h.deps.Market.Prices.SetPricesAt(h.nowMS(), points, "")
 		fails := make(map[string]bool)
 		for _, od := range openOds {
-			if price, ok := prices[od.Symbol]; ok {
+			if price, ok := prices[int32(od.Sid)]; ok {
 				od.UpdateProfits(price)
-				err = od.UpdateTrailing(price)
-				if err != nil {
+				if err := od.UpdateTrailing(price); err != nil {
 					return err
 				}
 			} else {
@@ -832,8 +858,9 @@ func (h *apiHandlers) postCloseExgPos(c *fiber.Ctx) error {
 		if h.unboundAccount(acc) {
 			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
 		}
-		if h.exchange() == nil {
-			return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+		exchange, exgErr := h.accountExchange(acc)
+		if exgErr != nil {
+			return exgErr
 		}
 		doneNum := 0
 		res, err := h.remote.Run(biz.RemoteCommand{
@@ -848,10 +875,6 @@ func (h *apiHandlers) postCloseExgPos(c *fiber.Ctx) error {
 			ExecClose: func() (int, int, *errs.Error) {
 				var reqs []*CloseArgs
 				if data.Symbol == "all" {
-					exchange := h.exchange()
-					if exchange == nil {
-						return 0, 0, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
-					}
 					posList, err := exchange.FetchPositions(nil, map[string]interface{}{
 						banexg.ParamAccount: acc,
 					})
@@ -879,10 +902,14 @@ func (h *apiHandlers) postCloseExgPos(c *fiber.Ctx) error {
 						banexg.ParamAccount:       acc,
 						banexg.ParamClientOrderId: fmt.Sprintf("bandash_%v", rand.Intn(1000)),
 					}
-					if banexg.IsContract(h.market()) {
+					if h.symbolIsContract(q.Symbol) {
 						params[banexg.ParamPositionSide] = strings.ToUpper(q.Side)
 					}
-					res, err := h.exchange().CreateOrder(q.Symbol, q.OrderType, side, q.Amount, q.Price, params)
+					odType, postOnly := core.VenueOrderType(q.OrderType)
+					if postOnly {
+						params[banexg.ParamPostOnly] = true
+					}
+					res, err := exchange.CreateOrder(q.Symbol, odType, side, q.Amount, q.Price, params)
 					if err != nil {
 						return closeNum, 0, err
 					}
@@ -928,9 +955,9 @@ func (h *apiHandlers) getIncomes(c *fiber.Ctx) error {
 		if h.unboundAccount(acc) {
 			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
 		}
-		exchange := h.exchange()
-		if exchange == nil {
-			return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+		exchange, exgErr := h.accountExchange(acc)
+		if exgErr != nil {
+			return exgErr
 		}
 		items, err := exchange.FetchIncomeHistory(data.InType, data.Symbol, data.StartTime, data.Limit, map[string]interface{}{
 			banexg.ParamAccount: acc,
@@ -1022,11 +1049,11 @@ func (h *apiHandlers) getTaskPairs(c *fiber.Ctx) error {
 
 func (h *apiHandlers) getExsMap(c *fiber.Ctx) error {
 	exsMap := h.symbolMap()
-	if exsMap == nil && h.runtime() {
+	if exsMap == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime symbols and core are required")
 	}
 	return c.JSON(fiber.Map{
-		"data": exsMap,
+		"data": base.SymbolViewMap(h.deps.Symbols, exsMap),
 	})
 }
 
@@ -1246,9 +1273,9 @@ func (h *apiHandlers) postStartDownTrade(c *fiber.Ctx) error {
 		if h.unboundAccount(acc) {
 			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
 		}
-		exchange := h.exchange()
-		if exchange == nil {
-			return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+		exchange, exgErr := h.accountExchange(acc)
+		if exgErr != nil {
+			return exgErr
 		}
 		rsp, err := exg.StartAccountDownload(exchange, data.Source, acc, startMS, endMS, h.nowMS())
 		if err != nil {
@@ -1274,9 +1301,9 @@ func (h *apiHandlers) getDownTrade(c *fiber.Ctx) error {
 		if h.unboundAccount(acc) {
 			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
 		}
-		exchange := h.exchange()
-		if exchange == nil {
-			return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+		exchange, exgErr := h.accountExchange(acc)
+		if exgErr != nil {
+			return exgErr
 		}
 		rsp, err := exg.GetAccountDownload(exchange, data.Source, acc, data.ID, h.nowMS())
 		if err != nil {

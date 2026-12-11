@@ -2,43 +2,26 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
 
 /*
-GroupByPairQuotes
-format `[key]:pairs...` as below
+FormatPairGroups formats `[key]:pairs...` for logs, one block per key in key order:
 【key】
-Quote: Base1 Base2 ...
+(count): Pair1 Pair2 ...
+Pairs are printed as given; nothing is parsed out of them.
 */
-func GroupByPairQuotes(items map[string][]string, doSort bool) string {
-	res := make(map[string]map[string][]string)
-	for key, arr := range items {
+func FormatPairGroups(items map[string][]string, doSort bool) string {
+	var b strings.Builder
+	for _, key := range slices.Sorted(maps.Keys(items)) {
+		arr := items[key]
 		if doSort {
 			slices.Sort(arr)
 		}
-		quoteMap := make(map[string][]string)
-		for _, pair := range arr {
-			baseCode, quoteCode, _, _ := SplitSymbol(pair)
-			baseList, _ := quoteMap[quoteCode]
-			quoteMap[quoteCode] = append(baseList, baseCode)
-		}
-		for quote, baseList := range quoteMap {
-			if doSort {
-				slices.Sort(baseList)
-			}
-			quoteMap[quote] = baseList
-		}
-		res[key] = quoteMap
-	}
-	var b strings.Builder
-	for key, quoteMap := range res {
 		b.WriteString(fmt.Sprintf("【%s】\n", key))
-		for quoteCode, arr := range quoteMap {
-			baseStr := strings.Join(arr, " ")
-			b.WriteString(fmt.Sprintf("%s(%d): %s\n", quoteCode, len(arr), baseStr))
-		}
+		b.WriteString(fmt.Sprintf("(%d): %s\n", len(arr), strings.Join(arr, " ")))
 	}
 	return b.String()
 }

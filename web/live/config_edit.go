@@ -132,14 +132,14 @@ func (h *apiHandlers) configEditHandler(editor *configEditor, action string) fib
 }
 
 func (h *apiHandlers) configEditPath(cfg *config.Config, account string) string {
-	if !h.runtime() || h.deps.Config == nil || h.deps.Config.DataDir == "" || cfg.APIServer == nil {
+	if h.deps.Config == nil || h.deps.Config.DataDir == "" || cfg.APIServer == nil {
 		return ""
 	}
 	if acct := h.deps.AccountConfigs()[account]; acct == nil || acct.NoTrade {
 		return ""
 	}
 	// Only the operator-selected restart command consumes this account's overlay.
-	identity, _ := json.Marshal([]any{cfg.Name, cfg.Env, cfg.MarketType, cfg.APIServer.BindIPAddr, cfg.APIServer.Port, account})
+	identity, _ := json.Marshal([]any{cfg.Name, cfg.Env, cfg.MarketLabels(), cfg.APIServer.BindIPAddr, cfg.APIServer.Port, account})
 	digest := sha256.Sum256(identity)
 	dir, err := filepath.Abs(h.deps.Config.DataDir)
 	if err != nil {

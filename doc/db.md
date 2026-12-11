@@ -6,12 +6,12 @@
 
 | 领域 | 存储与接口 |
 | --- | --- |
-| K 线、自定义时序、符号、日历、复权和覆盖元数据 | QuestDB 或 TimescaleDB；orm.Storage / Queries / SeriesRepo |
+| 行情表族 `bar_{crypto,stock,future,fx}_{tf}`、自定义时序、证券主表（`instrument`）、日历、复权和覆盖元数据 | QuestDB 或 TimescaleDB；orm.Storage / Queries / SeriesRepo |
 | TS 订单、钱包与任务状态 | ormo 的 SQLite 与任务状态 |
 | UI 任务 | ormu 的 SQLite |
 | 多策略共享执行 | execution Store/MemoryStore/SQL ledger；不属于时序表 |
 
-`orm.OpenStorage(ctx, databaseConfig, dataDir)` 建立显式连接依赖；创建该资源的入口负责 Close，Runtime 只借用。SymbolState 管理所属符号索引和 SID 分配，身份由 exchange+market+symbol 决定，exg_real 是来源元数据。包级 Setup/Conn 是旧调用链入口，不是跨 Runtime 的状态访问方式。
+`orm.OpenStorage(ctx, databaseConfig, dataDir)` 建立显式连接依赖；创建该资源的入口负责 Close，Runtime 只借用。`orm.Catalog` 管理所属品种索引，SID 由进程共享的 `SIDAllocator` 分配，品种身份是 `(scope, symbol)`（见 [runtime_context.md](runtime_context.md) 第 2 节）。包级 `orm.Setup`/`orm.Conn` 只服务无 Runtime 的维护入口，不是跨 Runtime 的状态访问方式。
 
 ## 2. 配置和 schema
 
@@ -25,7 +25,7 @@ database:
   auto_create: true
 ```
 
-schema 和迁移实现位于 orm/sql/pg_schema.sql、pg_schema2.sql、pg_migrations.sql、qdb_migrations.sql 及后端初始化代码。业务通过显式 Storage 或对应仓储访问，不能按交易所实现自己的数据库或接入分支。
+schema 和迁移实现位于 `orm/sql/pg_schema.sql`、`pg_migrations.sql`、`qdb_migrations.sql`；行情表族的 DDL 由 `orm/bar_schema.go` 按表族数据生成。业务通过显式 Storage 或对应仓储访问，不能按交易所实现自己的数据库或接入分支。其他 `database` 键（`retention`、`sid_registry_url`、`qdb_mem_pct`、`qdb_max_mem_mb`）见 [config.yml](config.yml)。
 
 ## 3. 统一数据模型与列
 
@@ -43,7 +43,7 @@ v0.3.8 的固定 K 线模型已扩展为任意时序读写。`DataRecord.Values 
 
 运行时 map 保留具体 Go 类型、显式 NULL 和缺键；数据库只存 schema 列，int/float 会规范化，JSON 按后端编码，固定列往返不能恢复原始缺键或所有 Go 类型。不能宣称数据库/JSON 网络往返等于 map 深复制。
 
-K 线默认列包含 open/high/low/close/volume/quote/buy_volume/trade_num，已无市场特定 info 字段。TimescaleDB K 线使用 time 毫秒列，QuestDB 使用 ts TIMESTAMP。`NewKLineSeriesInfo` 配合 `KLineSeriesStore` 为已有行写扩展列，缺少对应 K 线时失败；独立 SeriesStore 写完整独立序列。`Queries.GetSeriesFields/QuerySeriesFields` 读取字段投影，旧 GetOHLCV 只提供兼容 K 线视图。
+K 线按资产模式分表，表名 `bar_<family>_<tf>`，`<family>` 为 crypto/stock/future/fx，价格全部存原始值（不复权）；各族列定义见 [project/02_data_storage.md](project/02_data_storage.md)「行情表族」。TimescaleDB 用 `time` 毫秒列，QuestDB 用 `ts TIMESTAMP`。`NewKLineSeriesInfo` 配合 `KLineSeriesStore` 为已有行写扩展列，缺少对应 K 线时失败；独立 SeriesStore 写完整独立序列。`Queries.GetSeriesFields/QuerySeriesFields` 读取字段投影，`GetOHLCV` 只提供兼容 K 线视图。
 
 ## 4. 覆盖范围和补齐
 
@@ -53,7 +53,7 @@ SeriesStore 统一处理 sid=0 补齐、不同 sid 拒绝、写入与覆盖更�
 
 ## 5. 聚合、复权与传输
 
-ExSymbol.AggRules 保存列级 JSON 规则，RegisterAggRule 可扩展 first/last/min/max/sum/avg/mid。默认 OHLCV 使用其语义，扩展列默认 last。first/last 保留选中原始值；数值聚合依规则转换并校验 NULL/缺字段，不代表任意输入完全原样保留。
+`Instrument.AggRules` 保存品种级的列聚合 JSON 规则，`RegisterAggRule` 可扩展 first/last/min/max/sum/avg/mid。OHLC 序列源的默认规则取自所在表族的列定义，扩展列默认 last。first/last 保留选中原始值；数值聚合依规则转换并校验 NULL/缺字段，不代表任意输入完全原样保留。
 
 feeder 复权复制 Values，并调整 open/high/low/close/volume/buy_volume；自定义字段、quote 和 trade_num 不自动乘价格倍率。`SeriesOHLCV/AsKline` 是局部兼容视图，不能用它们替换通用字段传输。
 
@@ -69,6 +69,6 @@ QuestDB WAL 是异步写后读模型，成功 INSERT 或 CREATE TABLE AS 不等�
 
 ## 7. 数据迁移与验证
 
-两端数据文件和物理 schema 不能直接互换。应先备份，再导出、核对字段/时间/NULL/覆盖范围、转换并导入新环境，确认新快照后切换。旧 OHLCV CSV/protobuf 工具不等于任意扩展字段迁移器，使用前核实导出 schema；自定义源需完整导出其 SeriesInfo 和值。不要直接执行旧方案中的 info 字段迁移 SQL 或未经快照验证的整表替换。
+两端数据文件和物理 schema 不能直接互换。应先备份，再导出、核对字段/时间/NULL/覆盖范围、转换并导入新环境，确认新快照后切换。K 线 protobuf 归档保留全部受支持字段，独立时序表不在其中；自定义源需完整导出其 SeriesInfo 和值。旧库的 `kline_<tf>` 表由迁移改名为 `bar_crypto_<tf>`（含 sranges 的 `tbl` 值），不要手工执行未经快照验证的整表替换。
 
-普通回归可先运行 SeriesStore/SeriesAccess/Series/Quest 可见性相关测试；真实后端验证需单独部署数据库与配置，并显式启用 BANBOT_TEST_INTEGRATION。文档更新不是已执行生产迁移或实机 WAL 验证的证据。
+普通回归可先运行 SeriesStore/SeriesAccess/Series/Quest 可见性相关测试；真实后端验证需单独部署数据库与配置，并显式启用 BANBOT_TEST_INTEGRATION。

@@ -1,0 +1,73 @@
+# Crypto venues: spot, linear and inverse perpetuals / dated futures, options.
+# Lot, tick, minimums, contract size, maximum leverage and the account's maker/taker rates
+# come from the venue per instrument (Spec); the values here are fallbacks. A venue rate of
+# zero replaces the fallback only when the venue vouches for it (Spec.RatesKnown).
+# Source of the fallback rates: Binance regular-user (VIP 0) schedule without token
+# discounts - spot 0.1% / 0.1%, USDT-M futures 0.02% maker / 0.05% taker, COIN-M futures
+# 0.02% maker / 0.05% taker. Other venues differ; rates are account-tier specific.
+name: crypto
+desc: crypto spot, perpetual and dated contracts
+timezone: UTC
+default: # spot
+  tradability:
+    sell_lock_days: 0
+    short_allowed: false
+    price_limit: none
+  sizing:
+    odd_lot: any
+  fees:
+    - name: commission
+      type: commission
+      basis: notional
+      rate: 0.001
+      maker: 0.001
+      rate_from: spec
+      # Venues usually take the spot fee from the received asset; it is booked in quote
+      # here so that a backtest position is not eroded by fee dust. Use `received` to
+      # mirror the venue.
+      currency: quote
+  margin:
+    mode: cash
+  settlement:
+    cash_days: 0
+    cash_reuse: true
+  position:
+    mode: net
+    cover: none
+rules:
+  - match: {kind: [perp, future]}
+    set:
+      tradability:
+        short_allowed: true
+      fees:
+        - name: commission
+          rate: 0.0005
+          maker: 0.0002
+          currency: settle
+      margin:
+        mode: leverage
+        leverage: 1 # used when the caller does not choose a leverage
+        max_leverage: 20 # fallback; UNVERIFIED per symbol, venues publish 5x-125x brackets
+        maint: 0.005 # fallback; UNVERIFIED, venue brackets start at 0.4%-2.5%
+  - match: {kind: perp}
+    set:
+      settlement:
+        funding: true
+  - match: {kind: option}
+    set:
+      tradability:
+        short_allowed: true
+      margin:
+        # A long option is paid in full: rate 1 of the premium (the venue's per-contract short amounts, when
+        # it reports them, stay in force in this mode). Short option margin when the venue reports none: premium + max(20% x underlying - OTM amount,
+        # 10% x underlying or strike). APPROXIMATION: the US equity option formula (FINRA 4210(f)(2)(A)) used as a
+        # conservative placeholder; crypto venues margin options by portfolio or their own schedules, which
+        # come from Spec.Margin when the venue reports them. A long option is paid in full.
+        mode: rate
+        rate: 1
+        option: {rate: 0.2, floor: 0.1}
+      fees:
+        - name: commission
+          rate: 0.0003 # UNVERIFIED: venues charge on the underlying index value with a cap on the premium
+          maker: 0.0003
+          currency: settle

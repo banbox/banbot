@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 type accountDepthExchange struct {
@@ -171,7 +171,7 @@ func TestAccountMarketStreamExecutesEntryAndProtectionWithoutRobot(t *testing.T)
 
 func TestAccountMarketStreamClosedSourceRecoversWithoutLedgerFreeze(t *testing.T) {
 	borrow, service := bootstrapService(t)
-	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]decimal.Decimal{"a": intentPrice("1000")}, time.Now().UnixMilli()); err != nil {
+	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]dnum.Dec{"a": intentPrice("1000")}, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	exchange := &accountDepthExchange{updates: make(chan *banexg.OrderBook)}

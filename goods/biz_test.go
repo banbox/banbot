@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -52,48 +53,48 @@ func TestFilterRegistryRejectsInvalidRegistration(t *testing.T) {
 }
 
 func TestUseFrozenStaticPairsRequiresUnfilteredStrictHistoricalReplay(t *testing.T) {
-	previousBackTest, previousData := core.BackTestMode, config.Data
-	previousCoverage, previousFilters, previousMgr := config.HistoricalCoverage, config.PairFilters, config.PairMgr
-	t.Cleanup(func() {
-		core.BackTestMode, config.Data = previousBackTest, previousData
-		config.HistoricalCoverage, config.PairFilters, config.PairMgr = previousCoverage, previousFilters, previousMgr
-	})
-	core.BackTestMode = true
-	config.Data.BTStrict = true
-	config.Data.BTNoKlineDownload = true
-	config.HistoricalCoverage = nil
-	config.PairFilters = nil
-	config.PairMgr = &config.PairMgrConfig{}
+	newConfig := func() *config.Config {
+		cfg := &config.Config{PairMgr: &config.PairMgrConfig{}}
+		cfg.BTStrict = true
+		cfg.BTNoKlineDownload = true
+		return cfg
+	}
+	backtest := &core.State{RunMode: core.RunModeBackTest, BackTestMode: true}
 
-	if !useFrozenStaticPairs([]string{"BTC/USDT:USDT"}) {
+	if !useFrozenStaticPairsWithRuntime(newConfig(), backtest, []string{"BTC/USDT:USDT"}) {
 		t.Fatal("strict no-download replay did not preserve frozen static pairs")
 	}
 
 	tests := []struct {
 		name   string
-		change func()
+		state  *core.State
+		change func(cfg *config.Config)
 	}{
-		{name: "no static pairs", change: func() {}},
-		{name: "pair filters", change: func() {
-			config.PairFilters = []*config.CommonPairFilter{{Name: "VolumePairFilter"}}
+		{name: "no static pairs", state: backtest, change: func(*config.Config) {}},
+		{name: "pair filters", state: backtest, change: func(cfg *config.Config) {
+			cfg.PairFilters = []*config.CommonPairFilter{{Name: "VolumePairFilter"}}
 		}},
-		{name: "forced filters", change: func() { config.PairMgr.ForceFilters = true }},
-		{name: "non-strict backtest", change: func() { config.Data.BTStrict = false }},
+		{name: "forced filters", state: backtest, change: func(cfg *config.Config) { cfg.PairMgr.ForceFilters = true }},
+		{name: "non-strict backtest", state: backtest, change: func(cfg *config.Config) { cfg.BTStrict = false }},
+		{name: "kline download allowed", state: backtest, change: func(cfg *config.Config) { cfg.BTNoKlineDownload = false }},
+		{name: "not a backtest runtime", state: &core.State{}, change: func(*config.Config) {}},
+		{name: "no core state", state: nil, change: func(*config.Config) {}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			config.PairFilters = nil
-			config.PairMgr.ForceFilters = false
-			config.Data.BTStrict = true
-			test.change()
+			cfg := newConfig()
+			test.change(cfg)
 			pairs := []string{"BTC/USDT:USDT"}
 			if test.name == "no static pairs" {
 				pairs = nil
 			}
-			if useFrozenStaticPairs(pairs) {
+			if useFrozenStaticPairsWithRuntime(cfg, test.state, pairs) {
 				t.Fatal("unexpected frozen static-pair shortcut")
 			}
 		})
+	}
+	if useFrozenStaticPairsWithRuntime(nil, backtest, []string{"BTC/USDT:USDT"}) {
+		t.Fatal("nil runtime config enabled the frozen static-pair shortcut")
 	}
 }
 
@@ -129,31 +130,70 @@ func TestBlockFilter(t *testing.T) {
 	}
 }
 
-func TestGetPairFiltersWithConfigParsesBlockPairsFromRuntimeConfig(t *testing.T) {
-	oldExchange, oldMarket, oldStake := config.Exchange, core.Market, config.StakeCurrency
-	t.Cleanup(func() {
-		config.Exchange, core.Market, config.StakeCurrency = oldExchange, oldMarket, oldStake
-	})
-	config.Exchange = &config.ExchangeConfig{Name: "legacy"}
-	core.Market = banexg.MarketLinear
-	config.StakeCurrency = []string{"BTC"}
-
+// Block names are kept as configured and resolved when the filter runs, against the market it runs for
+// (orm.Catalog.MarketSymbol): a short name expands with that market's quote preference.
+func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	runtimeConfig := &config.Config{
-		Exchange:      &config.ExchangeConfig{Name: "runtime"},
-		MarketType:    banexg.MarketSpot,
-		StakeCurrency: []string{"USDT"},
-		PairMgr:       &config.PairMgrConfig{},
+		Markets:      config.SingleMarket("crypto", "runtime", banexg.MarketSpot),
+		BaseCurrency: "USDT",
+		PairMgr:      &config.PairMgrConfig{},
 	}
 	filters, err := GetPairFiltersWithConfig([]*config.CommonPairFilter{{
 		Name:  "BlockFilter",
-		Items: map[string]interface{}{"pairs": []string{"ETH"}},
+		Items: map[string]interface{}{"pairs": []string{"ETH", "SOL/USDC", "GHOST"}},
 	}}, false, runtimeConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	block, ok := filters[0].(*BlockFilter)
-	if !ok || len(block.Pairs) != 1 || block.Pairs[0] != "ETH/USDT" {
-		t.Fatalf("runtime block pairs = %#v, want ETH/USDT", filters)
+	if !ok || !slices.Equal(block.Pairs, []string{"ETH", "SOL/USDC", "GHOST"}) {
+		t.Fatalf("configured block names = %#v, want them kept as written", filters)
+	}
+
+	venue := newPairVenue("runtime", banexg.MarketSpot,
+		spotPair("BTC/USDT", "BTC", "USDT"), spotPair("ETH/USDT", "ETH", "USDT"), spotPair("ETH/USDC", "ETH", "USDC"),
+		spotPair("SOL/USDC", "SOL", "USDC"), spotPair("SOL/USDT", "SOL", "USDT"))
+	markets := &exg.Markets{}
+	usdt := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketSpot}, venue, venue)
+	catalog := syncedCatalog(t, markets)
+	deps := &RuntimeDeps{Core: &core.State{}, Config: runtimeConfig, Symbols: catalog, Markets: markets}
+	input := []string{"BTC/USDT", "ETH/USDT", "ETH/USDC", "SOL/USDC", "SOL/USDT"}
+
+	// "ETH" means ETH/USDT here (the base currency is the quote preference); the full symbol is blocked as is
+	got, err := block.FilterWithRuntimeDeps(deps.forMarket(usdt), slices.Clone(input), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"BTC/USDT", "ETH/USDC", "SOL/USDT"}; !slices.Equal(got, want) {
+		t.Fatalf("blocked in the USDT market = %v, want %v", got, want)
+	}
+	// the market's own quote preference comes first
+	usdc := &exg.Markets{}
+	usdcMarket := usdc.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketSpot, Quotes: []string{"USDC", "USDT"}}, venue, venue)
+	catalog.BindMarkets(usdc)
+	got, err = block.FilterWithRuntimeDeps(deps.forMarket(usdcMarket), slices.Clone(input), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"BTC/USDT", "ETH/USDT", "SOL/USDT"}; !slices.Equal(got, want) {
+		t.Fatalf("blocked in the USDC-first market = %v, want %v", got, want)
+	}
+	// the whole filter chain reaches the same answer per market
+	got, err = FilterPairsWithRuntimeDeps(filters, &RuntimeDeps{Core: &core.State{}, Config: runtimeConfig, Symbols: catalog, Markets: usdc},
+		slices.Clone(input), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"BTC/USDT", "ETH/USDT", "SOL/USDT"}; !slices.Equal(got, want) {
+		t.Fatalf("filter chain = %v, want %v", got, want)
+	}
+	// without a market in scope only the names as written are blocked
+	got, err = block.FilterWithRuntimeDeps(&RuntimeDeps{Symbols: catalog}, slices.Clone(input), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"BTC/USDT", "ETH/USDT", "ETH/USDC", "SOL/USDT"}; !slices.Equal(got, want) {
+		t.Fatalf("blocked without a market = %v, want %v", got, want)
 	}
 }
 
@@ -166,44 +206,61 @@ func TestRefreshPairListWithRuntimeDepsRequiresSymbolState(t *testing.T) {
 	}
 }
 
-func TestRefreshPairListWithSymbolStateRejectsLegacyFallback(t *testing.T) {
-	state := orm.NewSymbolStateWithIdentity("runtime", banexg.MarketSpot)
-	oldPairs, oldPairsMap := core.LegacyPairStateSnapshot()
-	t.Cleanup(func() { core.ReplaceLegacyPairState(oldPairs, oldPairsMap) })
-	core.SetLegacyPairs([]string{"legacy"}, []string{"legacy-additional"})
+func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreState(t *testing.T) {
+	state := orm.NewCatalogForVenue("runtime")
+	coreState := &core.State{}
+	coreState.SetPairs([]int32{1}, []int32{2})
+	coreState.SetPairBanUntil(3, 1)
 
-	_, err := RefreshPairListWithSymbolState(state, &runtimeDepsExchange{}, 100)
+	_, err := RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+		Core:     coreState,
+		Symbols:  state,
+		Exchange: &runtimeDepsExchange{},
+	}, 100)
 	if err == nil || err.Code != core.ErrBadConfig {
-		t.Fatalf("symbol-only refresh error = %v, want ErrBadConfig", err)
+		t.Fatalf("config-less refresh error = %v, want ErrBadConfig", err)
 	}
-	pairs, pairsMap := core.LegacyPairStateSnapshot()
-	if len(pairs) != 1 || pairs[0] != "legacy" || !pairsMap["legacy"] {
-		t.Fatalf("legacy pair state changed on rejected refresh: %v/%v", pairs, pairsMap)
+	if !coreState.PairEnabled(1) || !coreState.PairEnabled(2) {
+		t.Fatalf("runtime pair state changed on rejected refresh: %v", coreState.AdmissionPairs())
+	}
+	if banned := coreState.BannedPairs(); len(banned) != 1 || banned[0] != 3 {
+		t.Fatalf("runtime ban state changed on rejected refresh: %v", banned)
+	}
+
+	_, err = RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+		Symbols:  state,
+		Exchange: &runtimeDepsExchange{},
+		Config:   &config.Config{},
+	}, 100)
+	if err == nil || err.Code != core.ErrRunTime {
+		t.Fatalf("core-less refresh error = %v, want ErrRunTime", err)
+	}
+	if _, err = RefreshPairListWithRuntimeDeps(nil, 100); err == nil || err.Code != core.ErrRunTime {
+		t.Fatalf("nil deps refresh error = %v, want ErrRunTime", err)
 	}
 }
 
-func TestExplicitAgeFilterDoesNotFallBackToGlobalCoreState(t *testing.T) {
-	previous := core.BanPairsUntil
-	core.BanPairsUntil = map[string]int64{"legacy": 1}
-	t.Cleanup(func() { core.BanPairsUntil = previous })
-
-	filter := &AgeFilter{BaseFilter: BaseFilter{AllowEmpty: true}, Min: 1}
+func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
+	filter := &AgeFilter{BaseFilter: BaseFilter{Name: "AgeFilter", AllowEmpty: true}, Min: 1}
 	_, err := filter.FilterWithRuntimeDeps(&RuntimeDeps{
-		Symbols:  orm.NewSymbolState(),
+		Symbols:  orm.NewCatalog(),
 		Exchange: &runtimeDepsExchange{},
 	}, []string{"BTC/USDT"}, 100)
 	if err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("missing runtime core error = %v, want ErrRunTime", err)
 	}
-	if len(core.BanPairsUntil) != 1 || core.BanPairsUntil["legacy"] != 1 {
-		t.Fatalf("global ban state changed on explicit filter failure: %#v", core.BanPairsUntil)
+	if _, err = filter.FilterWithRuntimeDeps(nil, []string{"BTC/USDT"}, 100); err == nil || err.Code != core.ErrRunTime {
+		t.Fatalf("nil runtime deps error = %v, want ErrRunTime", err)
+	}
+	if _, err = filter.Filter([]string{"BTC/USDT"}, 100); err == nil || err.Code != core.ErrRunTime {
+		t.Fatalf("dependency-free age filter error = %v, want ErrRunTime", err)
 	}
 }
 
 func TestExplicitVolumeFilterDoesNotFallBackToGlobalConfig(t *testing.T) {
 	filter := &VolumePairFilter{}
 	_, err := filter.FilterWithRuntimeDeps(&RuntimeDeps{
-		Symbols:  orm.NewSymbolState(),
+		Symbols:  orm.NewCatalog(),
 		Exchange: &runtimeDepsExchange{},
 	}, nil, 100)
 	if err == nil || err.Code != core.ErrBadConfig {
@@ -257,22 +314,53 @@ func TestBetterCorrelationCandidateTreatsNonFiniteValuesAsWorst(t *testing.T) {
 }
 
 func TestVolumeMarketSymbolsUsesStableMarketOrder(t *testing.T) {
-	oldStakeCurrencies := config.StakeCurrencyMap
-	config.StakeCurrencyMap = map[string]bool{"USDT": true}
-	t.Cleanup(func() { config.StakeCurrencyMap = oldStakeCurrencies })
-
-	markets := banexg.MarketMap{
-		"SOL/USDT": {},
-		"BTC/USDT": {},
-		"ETH/USDT": {},
-		"AAA/BTC":  {},
+	cfg := &config.Config{BaseCurrency: "USDT"}
+	exchange := newPairVenue("runtime", banexg.MarketSpot)
+	exchange.table = banexg.MarketMap{
+		"SOL/USDT": {Quote: "USDT"},
+		"BTC/USDT": {Quote: "USDT"},
+		"ETH/USDT": {Quote: "USDT"},
+		"AAA/BTC":  {Quote: "BTC"},
 		"RAW-USDT": {Quote: "USDT"},
+		"NIL/USDT": nil,
 	}
 	want := []string{"BTC/USDT", "ETH/USDT", "RAW-USDT", "SOL/USDT"}
 	for run := 0; run < 20; run++ {
-		if got := volumeMarketSymbols(markets); !slices.Equal(got, want) {
+		if got := volumeMarketSymbols(&RuntimeDeps{}, exchange, cfg); !slices.Equal(got, want) {
 			t.Fatalf("run %d market symbols = %v, want %v", run, got, want)
 		}
+	}
+	// without any quote currency there is nothing to produce
+	if got := volumeMarketSymbols(&RuntimeDeps{}, exchange, &config.Config{}); len(got) != 0 {
+		t.Fatalf("market symbols without a quote currency = %v", got)
+	}
+}
+
+// The scoped market decides the candidates: its own `quote` list replaces the configuration's quote currencies
+// and its instrument filter applies.
+func TestVolumeMarketSymbolsFollowsTheScopedMarket(t *testing.T) {
+	cfg := &config.Config{BaseCurrency: "USDT"}
+	exchange := newPairVenue("runtime", banexg.MarketSpot,
+		spotPair("BTC/USDT", "BTC", "USDT"), spotPair("ETH/USDT", "ETH", "USDT"), spotPair("ETH/BTC", "ETH", "BTC"),
+		spotPair("SOL/USDC", "SOL", "USDC"), perpPair("BTC/USDT:USDT", "BTC", "USDT"))
+	// GetCurMarkets of this fake is the whole table, so the market filter is what separates spot from perp
+	exchange.info.MarketType = ""
+	for _, test := range []struct {
+		name   string
+		market *exg.MarketCtx
+		want   []string
+	}{
+		{"configuration quotes", &exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, []string{"BTC/USDT", "ETH/USDT"}},
+		{"market quotes", &exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Quotes: []string{"BTC", "USDC"}}, []string{"ETH/BTC", "SOL/USDC"}},
+		{"market type", &exg.MarketCtx{Label: "perp", Type: banexg.MarketLinear}, []string{"BTC/USDT:USDT"}},
+		{"kind filter", &exg.MarketCtx{Label: "perp", Kinds: []string{orm.KindPerp}}, []string{"BTC/USDT:USDT"}},
+		{"no type", &exg.MarketCtx{Label: "all"}, []string{"BTC/USDT", "BTC/USDT:USDT", "ETH/USDT"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := volumeMarketSymbols(&RuntimeDeps{Market: test.market}, exchange, cfg); !slices.Equal(got, test.want) {
+				t.Fatalf("market symbols = %v, want %v", got, test.want)
+			}
+		})
 	}
 }
 
@@ -350,12 +438,28 @@ func TestCorrelationTopNDoesNotStick(t *testing.T) {
 	}
 }
 
-func TestSetupWithAllPairlistsDisabled(t *testing.T) {
-	old := config.PairFilters
-	defer func() { config.PairFilters = old }()
-	config.PairFilters = []*config.CommonPairFilter{{Name: "OffsetFilter", Items: map[string]interface{}{"disable": true}}}
-	if err := Setup(); err != nil {
-		t.Fatalf("Setup error = %v", err)
+func TestRuntimeDepsWithAllPairlistsDisabled(t *testing.T) {
+	cfg := &config.Config{
+		PairMgr:     &config.PairMgrConfig{},
+		PairFilters: []*config.CommonPairFilter{{Name: "OffsetFilter", Items: map[string]interface{}{"disable": true}}},
+	}
+	filters, err := GetPairFiltersWithConfig(cfg.PairFilters, false, cfg)
+	if err != nil {
+		t.Fatalf("GetPairFiltersWithConfig error = %v", err)
+	}
+	if len(filters) != 0 {
+		t.Fatalf("disabled filters were instantiated: %#v", filters)
+	}
+	// With every pair list disabled and no static pairs the refresh reports a
+	// config error instead of indexing an empty filter chain.
+	_, err = RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+		Core:     &core.State{},
+		Symbols:  orm.NewCatalogForVenue("runtime"),
+		Exchange: &runtimeDepsExchange{},
+		Config:   cfg,
+	}, 0)
+	if err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("all-disabled refresh error = %v, want ErrBadConfig", err)
 	}
 }
 
@@ -375,17 +479,27 @@ func TestCreateFilterDecodesBaseFilterDisable(t *testing.T) {
 	}
 }
 
-func TestLegacyRefreshPairListNoPanicWithoutProducer(t *testing.T) {
-	oldMgr, oldProducer := config.PairMgr, pairProducer
-	defer func() { config.PairMgr, pairProducer = oldMgr, oldProducer }()
-	config.PairMgr = nil
-	if _, err := RefreshPairList(0); err == nil {
-		t.Fatal("expected error when PairMgr is nil")
+func TestRefreshPairListWithRuntimeDepsNoPanicWithoutProducer(t *testing.T) {
+	newDeps := func(cfg *config.Config) *RuntimeDeps {
+		return &RuntimeDeps{
+			Core:     &core.State{},
+			Symbols:  orm.NewCatalogForVenue("runtime"),
+			Exchange: &runtimeDepsExchange{},
+			Config:   cfg,
+		}
 	}
-	config.PairMgr = &config.PairMgrConfig{}
-	pairProducer = nil
-	if _, err := RefreshPairList(0); err == nil {
-		t.Fatal("expected error when pairProducer is nil")
+	if _, err := RefreshPairListWithRuntimeDeps(newDeps(&config.Config{}), 0); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("refresh without PairMgr and producer error = %v, want ErrBadConfig", err)
+	}
+	if _, err := RefreshPairListWithRuntimeDeps(newDeps(&config.Config{PairMgr: &config.PairMgrConfig{}}), 0); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("refresh without producer error = %v, want ErrBadConfig", err)
+	}
+	notProducer := &config.Config{
+		PairMgr:     &config.PairMgrConfig{},
+		PairFilters: []*config.CommonPairFilter{{Name: "OffsetFilter"}},
+	}
+	if _, err := RefreshPairListWithRuntimeDeps(newDeps(notProducer), 0); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("refresh with a non-producer first filter error = %v, want ErrBadConfig", err)
 	}
 }
 
@@ -398,6 +512,9 @@ func (e *retiredPairsExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "binance", MarketType: "linear"}
 }
 
+// GetExg: this stub is not backed by a banexg base exchange, so it has no adapter-owned market table.
+func (e *retiredPairsExchange) GetExg() *banexg.Exchange { return nil }
+
 func (e *retiredPairsExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
 	if e.listed[symbol] {
 		return &banexg.Market{Symbol: symbol}, nil
@@ -408,10 +525,10 @@ func (e *retiredPairsExchange) GetMarket(symbol string) (*banexg.Market, *errs.E
 // Only factor Weights backtests (AllowRetiredPairs) re-admit static pairs the exchange no longer lists, and only
 // when the catalog has them; a listed symbol dropped by the cost filter and unknown symbols stay dropped.
 func TestKeepRetiredStaticPairsGating(t *testing.T) {
-	state := orm.NewSymbolState()
-	if err := state.SetExSymbols([]*orm.ExSymbol{
-		{ID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"},
-		{ID: 3, Exchange: "binance", Market: "linear", Symbol: "ETH/USDT:USDT"},
+	state := orm.NewCatalog()
+	if err := state.SetInstruments([]*orm.Instrument{
+		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
+		{ID: 3, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -426,6 +543,53 @@ func TestKeepRetiredStaticPairsGating(t *testing.T) {
 	} {
 		if got := keepRetiredStaticPairs(deps, vols, kept); !slices.Equal(got, kept) {
 			t.Fatalf("%s: pairs = %v, want %v", name, got, kept)
+		}
+	}
+}
+
+type unitValueExchange struct {
+	banexg.BanExchange
+	markets banexg.MarketMap
+}
+
+func (e *unitValueExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
+	if market := e.markets[symbol]; market != nil {
+		return market, nil
+	}
+	return nil, errs.NewMsg(core.ErrInvalidSymbol, "no market %s", symbol)
+}
+
+func TestPriceFilterMaxUnitValueUsesBuyUnit(t *testing.T) {
+	tick := &banexg.Precision{Amount: 1, ModeAmount: banexg.PrecModeTickSize}
+	exchange := &unitValueExchange{markets: banexg.MarketMap{
+		// crypto: the amount step is the buy unit
+		"BTC/USDT": {Precision: &banexg.Precision{Amount: 3}},
+		// a stock traded in board lots of 100 shares with a share step of 1
+		"LOT": {Precision: tick, Stock: &banexg.StockSpec{LotSize: 100}},
+		// buys of at least 200 shares in steps of 1: the unit is one share, whatever the board lot
+		"STEP": {Precision: tick, Stock: &banexg.StockSpec{LotSize: 100}, Rules: &banexg.TradeRules{MinBuyQty: 200, BuyQtyStep: 1}},
+		// a stock whose rules state the buy step explicitly
+		"RULE": {Precision: tick, Rules: &banexg.TradeRules{MinBuyQty: 100, BuyQtyStep: 100}},
+		"NONE": {},
+	}}
+	filter := &PriceFilter{MaxUnitValue: 500}
+	cases := []struct {
+		symbol string
+		price  float64
+		want   bool
+	}{
+		{"BTC/USDT", 100000, true}, // 0.001 * 100000 = 100
+		{"BTC/USDT", 600000, false},
+		{"LOT", 4, true},   // 100 * 4 = 400
+		{"LOT", 6, false},  // 100 * 6 = 600, one share (6) would have passed
+		{"STEP", 6, true},  // 1 * 6
+		{"RULE", 6, false}, // 100 * 6
+		{"NONE", 1e9, true},
+		{"MISSING", 1, false},
+	}
+	for _, c := range cases {
+		if got := filter.validatePriceWithExchange(c.symbol, c.price, exchange); got != c.want {
+			t.Errorf("%s @ %v = %v, want %v", c.symbol, c.price, got, c.want)
 		}
 	}
 }

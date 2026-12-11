@@ -26,12 +26,11 @@ func (s *observationSource) WarmupStart(ctx context.Context, sub *orm.Subscripti
 }
 
 func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
-	oldRange, oldTime := config.TimeRange, btime.CurTimeMS
+	oldTime := btime.CurTimeMS
 	oldBacktest := core.BackTestMode
 	core.BackTestMode = true
 	t.Cleanup(func() { core.BackTestMode = oldBacktest })
-	t.Cleanup(func() { config.TimeRange, btime.CurTimeMS = oldRange, oldTime })
-	config.TimeRange = &config.TimeTuple{StartMS: 100, EndMS: 400}
+	t.Cleanup(func() { btime.CurTimeMS = oldTime })
 	btime.CurTimeMS = 100
 	base := newStubRegistrySource("event_replay")
 	base.info.TimeFrame = "event"
@@ -48,17 +47,18 @@ func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
 		{Sid: 7, TimeMS: 390, EndMS: 391, Values: map[string]any{"value": int64(4)}},
 	}
 	var received []*orm.DataSeries
-	p := NewHistProvider(func(evt *orm.DataSeries) { received = append(received, evt) }, nil, nil, false, nil)
-	p.catalog, p.seriesRepo = catalog, &stubSeriesRepo{queryRows: rows}
+	p := newHistTestProvider(t, histTestDeps(catalog, &config.TimeTuple{StartMS: 100, EndMS: 400}, 100),
+		func(evt *orm.DataSeries) { received = append(received, evt) })
+	p.seriesRepo = &stubSeriesRepo{queryRows: rows}
 	p.seriesBatchRows = 1
-	sub := Subscription{Source: source.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}, TimeFrame: "event", WarmupNum: 2}
+	sub := Subscription{Source: source.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event", WarmupNum: 2}
 	if err := p.SetSubscriptions([]Subscription{sub}); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.series) != 1 {
 		t.Fatal("event stream did not create one reader")
 	}
-	if err := RunHistFeeders(func() []IHistFeeder { return []IHistFeeder{p.series[sub.Key().String()]} }, make(chan int, 1), nil); err != nil {
+	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return []IHistFeeder{p.series[sub.Key().String()]} }, make(chan int, 1), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(received) != 4 || !received[0].IsWarmUp || !received[1].IsWarmUp || received[2].IsWarmUp || received[3].IsWarmUp {
@@ -77,7 +77,7 @@ func TestObservationWarmupFailureDoesNotInstallPartialPlan(t *testing.T) {
 	if err := catalog.RegisterDataSource(source); err != nil {
 		t.Fatal(err)
 	}
-	sub := Subscription{Source: base.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}, TimeFrame: "event", WarmupNum: 2}
+	sub := Subscription{Source: base.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event", WarmupNum: 2}
 	if _, err := catalog.SubscriptionWarmupStart(context.Background(), []*orm.Subscription{&sub}, 100); err == nil {
 		t.Fatal("incomplete history accepted")
 	}
@@ -98,13 +98,13 @@ func TestObservationWarmupFailureDoesNotInstallPartialPlan(t *testing.T) {
 func TestEventRangeBootstrapRejectsFutureAndForeignRows(t *testing.T) {
 	base := newStubRegistrySource("event_range")
 	base.info.TimeFrame = "event"
-	sub := &orm.Subscription{Source: base.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}, TimeFrame: "event"}
+	sub := &orm.Subscription{Source: base.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event"}
 	for _, row := range []*orm.DataRecord{
 		{Sid: 7, TimeMS: 200, EndMS: 201}, {Sid: 8, TimeMS: 100, EndMS: 101},
 	} {
 		base.rows = []*orm.DataRecord{row}
 		repo := &stubSeriesRepo{}
-		if err := EnsureSeriesRangeWithRepo(context.Background(), repo, base, sub, 100, 200); err == nil || repo.insertCalls != 0 {
+		if err := NewDataSourceCatalog().EnsureSeriesRange(context.Background(), repo, base, sub, 100, 200); err == nil || repo.insertCalls != 0 {
 			t.Fatalf("invalid observation written: %v", err)
 		}
 	}

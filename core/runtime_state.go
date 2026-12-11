@@ -16,18 +16,8 @@ import (
 )
 
 type admissionSnapshot struct {
-	enabled map[string]bool
+	enabled map[int32]bool
 }
-
-// legacyAdmissionMu protects the small compatibility facade below. Runtime
-// code should use State's admission snapshot instead; the process-wide facade
-// remains for callers that have not migrated to a Runtime yet.
-var legacyAdmissionMu sync.RWMutex
-
-// legacyFlagsMu protects the process-wide compatibility maps that predate
-// Runtime-owned State. New code should use State accessors; these helpers keep
-// the remaining legacy boundary safe when commands and workers overlap.
-var legacyFlagsMu sync.RWMutex
 
 // State owns the mutable core state for one Runtime. Process-scoped resources
 // such as Cache are not owned by State. It is intentionally a concrete type so
@@ -43,20 +33,19 @@ type State struct {
 	LiveMode     bool
 	BackTestMode bool
 
-	tFSecs        map[string]int
-	ExgName       string
-	Market        string
-	IsContract    bool
-	CheckWallets  bool
-	ContractType  string
-	stgPairTfs    map[string]map[string]string
-	Pairs         []string
-	banPairsUntil map[string]int64
+	tFSecs map[string]int
+	// Markets are the configured markets of the runtime, in label order; set once at construction.
+	Markets      []MarketRef
+	CheckWallets bool
+	stgPairTfs   map[string]map[int32]string
+	// Pairs lists the sids of the admitted instruments; one symbol traded in two markets is two sids.
+	Pairs         []int32
+	banPairsUntil map[int32]int64
 	noEnterUntil  map[string]int64
-	tfPairHits    map[string]map[string]int
+	tfPairHits    map[string]map[int32]int
 	jobPerfs      map[string]*JobPerf
 	stratPerfSta  map[string]*PerfSta
-	odBooks       map[string]*banexg.OrderBook
+	odBooks       map[int32]*banexg.OrderBook
 	NumTaCache    int
 	orderMatchTfs map[string]bool
 
@@ -143,13 +132,13 @@ func NewState(parent context.Context) (*State, *errs.Error) {
 		RunMode:       RunModeOther,
 		RunEnv:        RunEnvDryRun,
 		tFSecs:        make(map[string]int),
-		stgPairTfs:    make(map[string]map[string]string),
-		banPairsUntil: make(map[string]int64),
+		stgPairTfs:    make(map[string]map[int32]string),
+		banPairsUntil: make(map[int32]int64),
 		noEnterUntil:  make(map[string]int64),
-		tfPairHits:    make(map[string]map[string]int),
+		tfPairHits:    make(map[string]map[int32]int),
 		jobPerfs:      make(map[string]*JobPerf),
 		stratPerfSta:  make(map[string]*PerfSta),
-		odBooks:       make(map[string]*banexg.OrderBook),
+		odBooks:       make(map[int32]*banexg.OrderBook),
 		orderMatchTfs: make(map[string]bool),
 		NumTaCache:    1500,
 		ConcurNum:     2,
@@ -176,10 +165,10 @@ func (s *State) EnsureRuntimeMaps() {
 		s.tFSecs = make(map[string]int)
 	}
 	if s.stgPairTfs == nil {
-		s.stgPairTfs = make(map[string]map[string]string)
+		s.stgPairTfs = make(map[string]map[int32]string)
 	}
 	if s.banPairsUntil == nil {
-		s.banPairsUntil = make(map[string]int64)
+		s.banPairsUntil = make(map[int32]int64)
 	}
 	if s.noEnterUntil == nil {
 		s.noEnterUntil = make(map[string]int64)
@@ -193,12 +182,12 @@ func (s *State) EnsureRuntimeMaps() {
 	s.flagsMu.Unlock()
 	s.tfPairHitsLock.Lock()
 	if s.tfPairHits == nil {
-		s.tfPairHits = make(map[string]map[string]int)
+		s.tfPairHits = make(map[string]map[int32]int)
 	}
 	s.tfPairHitsLock.Unlock()
 	s.lockOdMatch.Lock()
 	if s.odBooks == nil {
-		s.odBooks = make(map[string]*banexg.OrderBook)
+		s.odBooks = make(map[int32]*banexg.OrderBook)
 	}
 	if s.orderMatchTfs == nil {
 		s.orderMatchTfs = make(map[string]bool)
@@ -288,7 +277,7 @@ func (s *State) SetRunEnv(env string) {
 // PairEnabled reports whether a symbol belongs to this Runtime's active pair
 // set. The hot path reads an immutable snapshot and never touches the legacy
 // compatibility map.
-func (s *State) PairEnabled(pair string) bool {
+func (s *State) PairEnabled(sid int32) bool {
 	if s == nil {
 		return false
 	}
@@ -301,16 +290,16 @@ func (s *State) PairEnabled(pair string) bool {
 		}
 		s.admissionMu.Unlock()
 	}
-	return snapshot.enabled[pair]
+	return snapshot.enabled[sid]
 }
 
 // SetPairs replaces the active pair snapshot and any additional symbols that
 // remain eligible for order admission through explicit strategy policies.
-func (s *State) SetPairs(pairs, additionalAllowed []string) {
+func (s *State) SetPairs(pairs, additionalAllowed []int32) {
 	if s == nil {
 		return
 	}
-	enabled := make(map[string]bool, len(pairs)+len(additionalAllowed))
+	enabled := make(map[int32]bool, len(pairs)+len(additionalAllowed))
 	for _, pair := range pairs {
 		enabled[pair] = true
 	}
@@ -332,7 +321,7 @@ func (s *State) SetPairs(pairs, additionalAllowed []string) {
 
 // SetAdmissionPair updates one pair by publishing a replacement snapshot.
 // Enabled pairs are also retained in the compatibility Pairs slice.
-func (s *State) SetAdmissionPair(pair string, enabled bool) {
+func (s *State) SetAdmissionPair(sid int32, enabled bool) {
 	if s == nil {
 		return
 	}
@@ -340,11 +329,11 @@ func (s *State) SetAdmissionPair(pair string, enabled bool) {
 	current := s.admissionSnapshotLocked()
 	next := maps.Clone(current.enabled)
 	if next == nil {
-		next = make(map[string]bool)
+		next = make(map[int32]bool)
 	}
-	next[pair] = enabled
-	if enabled && !slices.Contains(s.Pairs, pair) {
-		s.Pairs = append(s.Pairs, pair)
+	next[sid] = enabled
+	if enabled && !slices.Contains(s.Pairs, sid) {
+		s.Pairs = append(s.Pairs, sid)
 	}
 	s.publishAdmissionLocked(next)
 	s.admissionMu.Unlock()
@@ -352,7 +341,7 @@ func (s *State) SetAdmissionPair(pair string, enabled bool) {
 
 // SetAdmissionSnapshot updates the enabled state for the current compatibility
 // pair set and publishes it atomically. Pairs absent from active are disabled.
-func (s *State) SetAdmissionSnapshot(active map[string]bool) {
+func (s *State) SetAdmissionSnapshot(active map[int32]bool) {
 	if s == nil {
 		return
 	}
@@ -360,7 +349,7 @@ func (s *State) SetAdmissionSnapshot(active map[string]bool) {
 	current := s.admissionSnapshotLocked()
 	next := maps.Clone(current.enabled)
 	if next == nil {
-		next = make(map[string]bool)
+		next = make(map[int32]bool)
 	}
 	// Pairs is a public compatibility field. Include entries written there
 	// before the first typed admission update instead of silently dropping
@@ -389,7 +378,7 @@ func (s *State) SetAdmissionSnapshot(active map[string]bool) {
 }
 
 // AdmissionPairs returns a stable copy for low-frequency strategy updates.
-func (s *State) AdmissionPairs() []string {
+func (s *State) AdmissionPairs() []int32 {
 	if s == nil {
 		return nil
 	}
@@ -402,14 +391,14 @@ func (s *State) AdmissionPairs() []string {
 // IsPairBanned reports and lazily clears a runtime pair ban. The map field is
 // retained for source compatibility, but explicit hot paths should use this
 // method so readers and pair refresh writers are synchronized.
-func (s *State) IsPairBanned(pair string, nowMS int64) bool {
+func (s *State) IsPairBanned(sid int32, nowMS int64) bool {
 	if s == nil {
 		return false
 	}
 	s.flagsMu.Lock()
-	until, ok := s.banPairsUntil[pair]
+	until, ok := s.banPairsUntil[sid]
 	if ok && nowMS >= until {
-		delete(s.banPairsUntil, pair)
+		delete(s.banPairsUntil, sid)
 		ok = false
 	}
 	s.flagsMu.Unlock()
@@ -418,32 +407,33 @@ func (s *State) IsPairBanned(pair string, nowMS int64) bool {
 
 // SetPairBanUntil updates one runtime pair ban. A non-positive value clears
 // the current ban.
-func (s *State) SetPairBanUntil(pair string, untilMS int64) {
+func (s *State) SetPairBanUntil(sid int32, untilMS int64) {
 	if s == nil {
 		return
 	}
 	s.flagsMu.Lock()
 	if s.banPairsUntil == nil {
-		s.banPairsUntil = make(map[string]int64)
+		s.banPairsUntil = make(map[int32]int64)
 	}
 	if untilMS <= 0 {
-		delete(s.banPairsUntil, pair)
+		delete(s.banPairsUntil, sid)
 	} else {
-		s.banPairsUntil[pair] = untilMS
+		s.banPairsUntil[sid] = untilMS
 	}
 	s.flagsMu.Unlock()
 }
 
 // BannedPairs returns a stable list for low-frequency refresh and cleanup.
-func (s *State) BannedPairs() []string {
+func (s *State) BannedPairs() []int32 {
 	if s == nil {
 		return nil
 	}
 	s.flagsMu.RLock()
-	pairs := make([]string, 0, len(s.banPairsUntil))
-	for pair := range s.banPairsUntil {
-		pairs = append(pairs, pair)
+	pairs := make([]int32, 0, len(s.banPairsUntil))
+	for sid := range s.banPairsUntil {
+		pairs = append(pairs, sid)
 	}
+	slices.Sort(pairs)
 	s.flagsMu.RUnlock()
 	return pairs
 }
@@ -520,25 +510,25 @@ func (s *State) setNoEnterUntilLocked(account string, untilMS int64) {
 // StrategyTimeFrame returns the timeframe assigned to a strategy/pair in this
 // Runtime. The nested map stays concrete for compatibility, while callers do
 // not need to retain a mutable map reference across callbacks.
-func (s *State) StrategyTimeFrame(strategy, pair string) (string, bool) {
+func (s *State) StrategyTimeFrame(strategy string, sid int32) (string, bool) {
 	if s == nil {
 		return "", false
 	}
 	s.flagsMu.RLock()
 	pairs := s.stgPairTfs[strategy]
-	tf, ok := pairs[pair]
+	tf, ok := pairs[sid]
 	s.flagsMu.RUnlock()
 	return tf, ok
 }
 
 // StrategyTimeFramesSnapshot returns a deep copy of the runtime strategy
 // timeframe index for low-frequency reports and diagnostics.
-func (s *State) StrategyTimeFramesSnapshot() map[string]map[string]string {
+func (s *State) StrategyTimeFramesSnapshot() map[string]map[int32]string {
 	if s == nil {
 		return nil
 	}
 	s.flagsMu.RLock()
-	result := make(map[string]map[string]string, len(s.stgPairTfs))
+	result := make(map[string]map[int32]string, len(s.stgPairTfs))
 	for strategy, pairs := range s.stgPairTfs {
 		result[strategy] = maps.Clone(pairs)
 	}
@@ -548,23 +538,23 @@ func (s *State) StrategyTimeFramesSnapshot() map[string]map[string]string {
 
 // SetStrategyTimeFrame records one strategy/pair timeframe under the runtime
 // state lock. It is intended for pair admission updates and setup boundaries.
-func (s *State) SetStrategyTimeFrame(strategy, pair, timeframe string) {
+func (s *State) SetStrategyTimeFrame(strategy string, sid int32, timeframe string) {
 	if s == nil {
 		return
 	}
 	s.flagsMu.Lock()
 	if s.stgPairTfs == nil {
-		s.stgPairTfs = make(map[string]map[string]string)
+		s.stgPairTfs = make(map[string]map[int32]string)
 	}
 	pairs := s.stgPairTfs[strategy]
 	if pairs == nil {
-		pairs = make(map[string]string)
+		pairs = make(map[int32]string)
 		s.stgPairTfs[strategy] = pairs
 	}
 	if timeframe == "" {
-		delete(pairs, pair)
+		delete(pairs, sid)
 	} else {
-		pairs[pair] = timeframe
+		pairs[sid] = timeframe
 	}
 	s.flagsMu.Unlock()
 }
@@ -611,7 +601,7 @@ func (s *State) TimeFrameSecondsSnapshot() map[string]int {
 // ReplaceTimeFrameState publishes complete timeframe indexes after a strategy
 // refresh has built them in private maps. The nested map is copied so callers
 // cannot mutate Runtime state after this method returns.
-func (s *State) ReplaceTimeFrameState(timeframes map[string]int, strategyPairs map[string]map[string]string) {
+func (s *State) ReplaceTimeFrameState(timeframes map[string]int, strategyPairs map[string]map[int32]string) {
 	if s == nil {
 		return
 	}
@@ -620,10 +610,10 @@ func (s *State) ReplaceTimeFrameState(timeframes map[string]int, strategyPairs m
 		timeframes = make(map[string]int)
 	}
 	if strategyPairs == nil {
-		strategyPairs = make(map[string]map[string]string)
+		strategyPairs = make(map[string]map[int32]string)
 	}
 	s.tFSecs = maps.Clone(timeframes)
-	s.stgPairTfs = make(map[string]map[string]string, len(strategyPairs))
+	s.stgPairTfs = make(map[string]map[int32]string, len(strategyPairs))
 	for strategy, pairs := range strategyPairs {
 		s.stgPairTfs[strategy] = maps.Clone(pairs)
 	}
@@ -782,82 +772,6 @@ func (s *State) WithPerformance(fn func(map[string]*JobPerf, map[string]*PerfSta
 	s.flagsMu.Unlock()
 }
 
-// WithLegacyPerformance runs a compatibility performance update under the
-// process-wide performance lock. The callback must not retain either map or
-// its entries after it returns.
-func WithLegacyPerformance(fn func(map[string]*JobPerf, map[string]*PerfSta)) {
-	if fn == nil {
-		return
-	}
-	legacyFlagsMu.Lock()
-	if JobPerfs == nil {
-		JobPerfs = make(map[string]*JobPerf)
-	}
-	if StratPerfSta == nil {
-		StratPerfSta = make(map[string]*PerfSta)
-	}
-	fn(JobPerfs, StratPerfSta)
-	legacyFlagsMu.Unlock()
-}
-
-// LegacyJobPerf returns a stable copy of one compatibility performance value.
-func LegacyJobPerf(key string) *JobPerf {
-	legacyFlagsMu.RLock()
-	result := cloneJobPerf(JobPerfs[key])
-	legacyFlagsMu.RUnlock()
-	return result
-}
-
-// LegacyJobPerfValue reads one compatibility performance multiplier without
-// allocating. It is intended for legacy hot paths that only inspect its value.
-func LegacyJobPerfValue(key string) (JobPerf, bool) {
-	legacyFlagsMu.RLock()
-	perf := JobPerfs[key]
-	if perf == nil {
-		legacyFlagsMu.RUnlock()
-		return JobPerf{}, false
-	}
-	result := *perf
-	legacyFlagsMu.RUnlock()
-	return result, true
-}
-
-// LegacyPerformanceSnapshot returns copies of the process-wide performance
-// indexes for reports and compatibility backup/restore operations.
-func LegacyPerformanceSnapshot() (map[string]*JobPerf, map[string]*PerfSta) {
-	legacyFlagsMu.RLock()
-	jobPerfs := make(map[string]*JobPerf, len(JobPerfs))
-	for key, perf := range JobPerfs {
-		jobPerfs[key] = cloneJobPerf(perf)
-	}
-	stratPerfSta := make(map[string]*PerfSta, len(StratPerfSta))
-	for key, sta := range StratPerfSta {
-		stratPerfSta[key] = clonePerfSta(sta)
-	}
-	legacyFlagsMu.RUnlock()
-	return jobPerfs, stratPerfSta
-}
-
-// ReplaceLegacyPerformance publishes compatibility performance indexes using
-// owned copies so a backup cannot be mutated after it is restored.
-func ReplaceLegacyPerformance(jobPerfs map[string]*JobPerf, stratPerfSta map[string]*PerfSta) {
-	legacyFlagsMu.Lock()
-	JobPerfs = make(map[string]*JobPerf, len(jobPerfs))
-	for key, perf := range jobPerfs {
-		JobPerfs[key] = cloneJobPerf(perf)
-	}
-	StratPerfSta = make(map[string]*PerfSta, len(stratPerfSta))
-	for key, sta := range stratPerfSta {
-		StratPerfSta[key] = clonePerfSta(sta)
-	}
-	legacyFlagsMu.Unlock()
-}
-
-// ResetLegacyPerformance clears the compatibility performance indexes.
-func ResetLegacyPerformance() {
-	ReplaceLegacyPerformance(nil, nil)
-}
-
 func (s *State) admissionSnapshotLocked() *admissionSnapshot {
 	if snapshot := s.admission.Load(); snapshot != nil {
 		return snapshot
@@ -866,9 +780,9 @@ func (s *State) admissionSnapshotLocked() *admissionSnapshot {
 }
 
 func (s *State) initAdmissionSnapshotLocked() *admissionSnapshot {
-	enabled := make(map[string]bool, len(s.Pairs))
-	for _, pair := range s.Pairs {
-		enabled[pair] = true
+	enabled := make(map[int32]bool, len(s.Pairs))
+	for _, sid := range s.Pairs {
+		enabled[sid] = true
 	}
 	snapshot := &admissionSnapshot{enabled: enabled}
 	s.admission.Store(snapshot)
@@ -877,227 +791,8 @@ func (s *State) initAdmissionSnapshotLocked() *admissionSnapshot {
 
 // publishAdmissionLocked takes ownership of a newly built map. Callers never
 // mutate it after publication; admission reads remain a single atomic load.
-func (s *State) publishAdmissionLocked(enabled map[string]bool) {
+func (s *State) publishAdmissionLocked(enabled map[int32]bool) {
 	s.admission.Store(&admissionSnapshot{enabled: enabled})
-}
-
-// LegacyPairEnabled is the compatibility facade for callers that have not
-// been given a Runtime yet. New code should use State.PairEnabled.
-func LegacyPairEnabled(pair string) bool {
-	legacyAdmissionMu.RLock()
-	enabled := PairsMap[pair]
-	legacyAdmissionMu.RUnlock()
-	return enabled
-}
-
-// LegacyAdmissionPairs returns a stable copy of the process-wide pair list.
-// It is intentionally narrow so migrated callers do not need to touch the
-// mutable global slice directly.
-func LegacyAdmissionPairs() []string {
-	legacyAdmissionMu.RLock()
-	pairs := slices.Clone(Pairs)
-	legacyAdmissionMu.RUnlock()
-	return pairs
-}
-
-// SetLegacyAdmissionPair updates one pair in the process-wide compatibility
-// facade. Enabled pairs are retained in Pairs to preserve the old API's
-// re-add behavior after a pair is removed from a strategy.
-func SetLegacyAdmissionPair(pair string, enabled bool) {
-	legacyAdmissionMu.Lock()
-	if PairsMap == nil {
-		PairsMap = make(map[string]bool, len(Pairs))
-	}
-	PairsMap[pair] = enabled
-	if enabled && !slices.Contains(Pairs, pair) {
-		Pairs = append(Pairs, pair)
-	}
-	legacyAdmissionMu.Unlock()
-}
-
-// SetLegacyAdmissionSnapshot publishes the active state for the legacy pair
-// set while retaining compatibility with callers that pass newly discovered
-// pairs in active.
-func SetLegacyAdmissionSnapshot(active map[string]bool) {
-	legacyAdmissionMu.Lock()
-	if PairsMap == nil {
-		PairsMap = make(map[string]bool, len(Pairs)+len(active))
-	}
-	for _, pair := range Pairs {
-		PairsMap[pair] = active[pair]
-	}
-	for pair, enabled := range active {
-		PairsMap[pair] = enabled
-		if enabled && !slices.Contains(Pairs, pair) {
-			Pairs = append(Pairs, pair)
-		}
-	}
-	legacyAdmissionMu.Unlock()
-}
-
-// LegacyPairIsBanned reports and lazily clears a process-wide pair ban.
-func LegacyPairIsBanned(pair string, nowMS int64) bool {
-	legacyFlagsMu.Lock()
-	until, ok := BanPairsUntil[pair]
-	if ok && nowMS >= until {
-		delete(BanPairsUntil, pair)
-		ok = false
-	}
-	legacyFlagsMu.Unlock()
-	return ok
-}
-
-// SetLegacyPairBanUntil updates one process-wide pair ban.
-func SetLegacyPairBanUntil(pair string, untilMS int64) {
-	legacyFlagsMu.Lock()
-	if BanPairsUntil == nil {
-		BanPairsUntil = make(map[string]int64)
-	}
-	if untilMS <= 0 {
-		delete(BanPairsUntil, pair)
-	} else {
-		BanPairsUntil[pair] = untilMS
-	}
-	legacyFlagsMu.Unlock()
-}
-
-// LegacyNoEnterUntilFor reads the process-wide account trading switch.
-func LegacyNoEnterUntilFor(account string) (int64, bool) {
-	legacyFlagsMu.RLock()
-	until, ok := NoEnterUntil[account]
-	legacyFlagsMu.RUnlock()
-	return until, ok
-}
-
-// SetLegacyNoEnterUntil updates the process-wide account trading switch.
-func SetLegacyNoEnterUntil(account string, untilMS int64) {
-	legacyFlagsMu.Lock()
-	if NoEnterUntil == nil {
-		NoEnterUntil = make(map[string]int64)
-	}
-	if untilMS <= 0 {
-		delete(NoEnterUntil, account)
-	} else {
-		NoEnterUntil[account] = untilMS
-	}
-	legacyFlagsMu.Unlock()
-}
-
-// LegacyNoEnterUntilSnapshot returns a stable copy for low-frequency views.
-func LegacyNoEnterUntilSnapshot() map[string]int64 {
-	legacyFlagsMu.RLock()
-	result := maps.Clone(NoEnterUntil)
-	legacyFlagsMu.RUnlock()
-	return result
-}
-
-// ReplaceLegacyNoEnterUntil restores the process-wide account trading switch
-// from an owned snapshot.
-func ReplaceLegacyNoEnterUntil(values map[string]int64) {
-	legacyFlagsMu.Lock()
-	NoEnterUntil = maps.Clone(values)
-	if NoEnterUntil == nil {
-		NoEnterUntil = make(map[string]int64)
-	}
-	legacyFlagsMu.Unlock()
-}
-
-// ResetLegacyNoEnterUntil clears the compatibility account trading switch.
-func ResetLegacyNoEnterUntil() {
-	ReplaceLegacyNoEnterUntil(nil)
-}
-
-// LegacyStrategyTimeFramesSnapshot returns a deep copy of the compatibility
-// strategy timeframe index for low-frequency consumers.
-func LegacyStrategyTimeFramesSnapshot() map[string]map[string]string {
-	legacyFlagsMu.RLock()
-	result := make(map[string]map[string]string, len(StgPairTfs))
-	for strategy, pairs := range StgPairTfs {
-		result[strategy] = maps.Clone(pairs)
-	}
-	legacyFlagsMu.RUnlock()
-	return result
-}
-
-// LegacyStrategyTimeFrame resolves one compatibility strategy/pair mapping.
-func LegacyStrategyTimeFrame(strategy, pair string) (string, bool) {
-	legacyFlagsMu.RLock()
-	pairs := StgPairTfs[strategy]
-	timeframe, ok := pairs[pair]
-	legacyFlagsMu.RUnlock()
-	return timeframe, ok
-}
-
-// LegacyTimeFrameStateSnapshot returns owned copies of both compatibility
-// timeframe indexes. Pair refresh code mutates the copies and publishes them
-// with ReplaceLegacyTimeFrameState after the refresh is complete.
-func LegacyTimeFrameStateSnapshot() (map[string]int, map[string]map[string]string) {
-	legacyFlagsMu.RLock()
-	timeframes := maps.Clone(TFSecs)
-	strategyPairs := make(map[string]map[string]string, len(StgPairTfs))
-	for strategy, pairs := range StgPairTfs {
-		strategyPairs[strategy] = maps.Clone(pairs)
-	}
-	legacyFlagsMu.RUnlock()
-	return timeframes, strategyPairs
-}
-
-// ReplaceLegacyTimeFrameState publishes complete compatibility timeframe
-// indexes. Inputs are cloned so callers retain ownership of their builders.
-func ReplaceLegacyTimeFrameState(timeframes map[string]int, strategyPairs map[string]map[string]string) {
-	legacyFlagsMu.Lock()
-	TFSecs = maps.Clone(timeframes)
-	if TFSecs == nil {
-		TFSecs = make(map[string]int)
-	}
-	StgPairTfs = make(map[string]map[string]string, len(strategyPairs))
-	for strategy, pairs := range strategyPairs {
-		StgPairTfs[strategy] = maps.Clone(pairs)
-	}
-	legacyFlagsMu.Unlock()
-}
-
-// LegacyPairStateSnapshot returns an owned copy of the compatibility pair
-// list and admission map.
-func LegacyPairStateSnapshot() ([]string, map[string]bool) {
-	legacyAdmissionMu.RLock()
-	pairs := slices.Clone(Pairs)
-	pairsMap := maps.Clone(PairsMap)
-	legacyAdmissionMu.RUnlock()
-	return pairs, pairsMap
-}
-
-// ReplaceLegacyPairState publishes the compatibility pair list and admission
-// map together, then removes bans for pairs that are no longer eligible.
-func ReplaceLegacyPairState(pairs []string, pairsMap map[string]bool) {
-	active := maps.Clone(pairsMap)
-	if active == nil {
-		active = make(map[string]bool)
-	}
-	legacyAdmissionMu.Lock()
-	Pairs = slices.Clone(pairs)
-	PairsMap = active
-	legacyFlagsMu.Lock()
-	for pair := range BanPairsUntil {
-		if !active[pair] {
-			delete(BanPairsUntil, pair)
-		}
-	}
-	legacyFlagsMu.Unlock()
-	legacyAdmissionMu.Unlock()
-}
-
-// SetLegacyPairs replaces the compatibility pair list while preserving the
-// legacy rule that policy-declared pairs remain eligible for admission.
-func SetLegacyPairs(pairs, additional []string) {
-	active := make(map[string]bool, len(pairs)+len(additional))
-	for _, pair := range pairs {
-		active[pair] = true
-	}
-	for _, pair := range additional {
-		active[pair] = true
-	}
-	ReplaceLegacyPairState(pairs, active)
 }
 
 func (s *State) Context() context.Context {
@@ -1131,26 +826,26 @@ func (s *State) Sleep(d time.Duration) bool {
 
 // GetOdBook reads this Runtime's order book cache without consulting the
 // process-wide compatibility facade.
-func (s *State) GetOdBook(pair string) (*banexg.OrderBook, bool) {
+func (s *State) GetOdBook(sid int32) (*banexg.OrderBook, bool) {
 	if s == nil {
 		return nil, false
 	}
 	s.lockOdMatch.RLock()
-	book, ok := s.odBooks[pair]
+	book, ok := s.odBooks[sid]
 	s.lockOdMatch.RUnlock()
 	return book, ok
 }
 
 // SetOdBook updates this Runtime's order book cache.
-func (s *State) SetOdBook(pair string, book *banexg.OrderBook) {
+func (s *State) SetOdBook(sid int32, book *banexg.OrderBook) {
 	if s == nil {
 		return
 	}
 	s.lockOdMatch.Lock()
 	if s.odBooks == nil {
-		s.odBooks = make(map[string]*banexg.OrderBook)
+		s.odBooks = make(map[int32]*banexg.OrderBook)
 	}
-	s.odBooks[pair] = book
+	s.odBooks[sid] = book
 	s.lockOdMatch.Unlock()
 }
 
@@ -1207,127 +902,36 @@ func (s *State) ReplaceOrderMatchTfs(flags map[string]bool) {
 	s.lockOdMatch.Unlock()
 }
 
-// LegacyOrderMatchEnabled reads one process-wide order-match flag.
-func LegacyOrderMatchEnabled(timeFrame string) bool {
-	LockOdMatch.RLock()
-	enabled := OrderMatchTfs[timeFrame]
-	LockOdMatch.RUnlock()
-	return enabled
-}
-
-// LegacyOrderMatchTfsSnapshot returns a stable copy of the compatibility
-// policy for report and command consumers.
-func LegacyOrderMatchTfsSnapshot() map[string]bool {
-	LockOdMatch.RLock()
-	result := maps.Clone(OrderMatchTfs)
-	LockOdMatch.RUnlock()
-	return result
-}
-
-// SetLegacyOrderMatchEnabled updates one compatibility order-match flag.
-func SetLegacyOrderMatchEnabled(timeFrame string, enabled bool) {
-	LockOdMatch.Lock()
-	if OrderMatchTfs == nil {
-		OrderMatchTfs = make(map[string]bool)
-	}
-	OrderMatchTfs[timeFrame] = enabled
-	LockOdMatch.Unlock()
-}
-
-// ReplaceLegacyOrderMatchTfs publishes a complete compatibility order-match
-// policy from an owned copy.
-func ReplaceLegacyOrderMatchTfs(flags map[string]bool) {
-	LockOdMatch.Lock()
-	OrderMatchTfs = maps.Clone(flags)
-	if OrderMatchTfs == nil {
-		OrderMatchTfs = make(map[string]bool)
-	}
-	LockOdMatch.Unlock()
-}
-
-// DrainLegacyTfPairHits atomically returns and clears the compatibility hit
-// counters used by the legacy summary scheduler.
-func DrainLegacyTfPairHits() map[string]map[string]int {
-	TfPairHitsLock.Lock()
-	result := make(map[string]map[string]int, len(TfPairHits))
-	for timeframe, pairs := range TfPairHits {
-		result[timeframe] = maps.Clone(pairs)
-	}
-	TfPairHits = make(map[string]map[string]int)
-	TfPairHitsLock.Unlock()
-	return result
-}
-
-// AddLegacyTfPairHits records compatibility websocket bar counters under the
-// same lock used by the legacy summary scheduler.
-func AddLegacyTfPairHits(timeFrame, pair string, count int) {
-	if count == 0 {
-		return
-	}
-	TfPairHitsLock.Lock()
-	if TfPairHits == nil {
-		TfPairHits = make(map[string]map[string]int)
-	}
-	hits := TfPairHits[timeFrame]
-	if hits == nil {
-		hits = make(map[string]int)
-		TfPairHits[timeFrame] = hits
-	}
-	hits[pair] += count
-	TfPairHitsLock.Unlock()
-}
-
-// LegacyTfPairHitsSnapshot returns an owned copy for compatibility backup.
-func LegacyTfPairHitsSnapshot() map[string]map[string]int {
-	TfPairHitsLock.Lock()
-	result := make(map[string]map[string]int, len(TfPairHits))
-	for timeframe, pairs := range TfPairHits {
-		result[timeframe] = maps.Clone(pairs)
-	}
-	TfPairHitsLock.Unlock()
-	return result
-}
-
-// ReplaceLegacyTfPairHits restores compatibility counters from an owned copy.
-func ReplaceLegacyTfPairHits(hits map[string]map[string]int) {
-	TfPairHitsLock.Lock()
-	TfPairHits = make(map[string]map[string]int, len(hits))
-	for timeframe, pairs := range hits {
-		TfPairHits[timeframe] = maps.Clone(pairs)
-	}
-	TfPairHitsLock.Unlock()
-}
-
 // AddTfPairHits records websocket bars in this Runtime's typed counters.
-func (s *State) AddTfPairHits(timeFrame, pair string, count int) {
+func (s *State) AddTfPairHits(timeFrame string, sid int32, count int) {
 	if s == nil || count == 0 {
 		return
 	}
 	s.tfPairHitsLock.Lock()
 	if s.tfPairHits == nil {
-		s.tfPairHits = make(map[string]map[string]int)
+		s.tfPairHits = make(map[string]map[int32]int)
 	}
 	hits := s.tfPairHits[timeFrame]
 	if hits == nil {
-		hits = make(map[string]int)
+		hits = make(map[int32]int)
 		s.tfPairHits[timeFrame] = hits
 	}
-	hits[pair] += count
+	hits[sid] += count
 	s.tfPairHitsLock.Unlock()
 }
 
 // DrainTfPairHits atomically takes the current hit counters and starts a new
 // set. This keeps summary/report code from retaining the mutable nested maps.
-func (s *State) DrainTfPairHits() map[string]map[string]int {
+func (s *State) DrainTfPairHits() map[string]map[int32]int {
 	if s == nil {
 		return nil
 	}
 	s.tfPairHitsLock.Lock()
-	result := make(map[string]map[string]int, len(s.tfPairHits))
+	result := make(map[string]map[int32]int, len(s.tfPairHits))
 	for timeframe, pairs := range s.tfPairHits {
 		result[timeframe] = maps.Clone(pairs)
 	}
-	s.tfPairHits = make(map[string]map[string]int)
+	s.tfPairHits = make(map[string]map[int32]int)
 	s.tfPairHitsLock.Unlock()
 	return result
 }

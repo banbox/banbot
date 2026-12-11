@@ -67,9 +67,7 @@ func resolvePriceSymbol(exchange banexg.BanExchange, exgName, pair string) ([4]s
 }
 
 // ValidatePriceSymbolParser checks the pairs known at a runtime composition
-// boundary before installing the no-error core strategy. It is deliberately
-// separate from the hot parser cache because core.SymbolParserStrategy cannot
-// represent an error.
+// boundary: an exchange-owned parser (or its market table) must accept them.
 func ValidatePriceSymbolParser(parser PriceSymbolParserWithError, pairs ...string) *errs.Error {
 	if parser == nil {
 		return errs.NewMsg(errs.CodeParamInvalid, "price symbol parser is nil")
@@ -80,19 +78,6 @@ func ValidatePriceSymbolParser(parser PriceSymbolParserWithError, pairs ...strin
 		}
 	}
 	return nil
-}
-
-// NewPriceSymbolParser is the compatibility facade for core's historical
-// no-error strategy. Checked runtime composition should use
-// NewPriceSymbolParserWithError and ValidatePriceSymbolParser first. If a
-// caller bypasses that boundary, an unresolved pair returns an empty tuple
-// rather than a different generic or China interpretation.
-func NewPriceSymbolParser(exgName string, exchange banexg.BanExchange) core.SymbolParserStrategy {
-	parser := NewPriceSymbolParserWithError(exgName, exchange)
-	return func(pair string) [4]string {
-		parts, _ := parser(pair)
-		return parts
-	}
 }
 
 func callPriceSymbolCapability(capability PriceSymbolCapability, pair string) (parts [4]string, err *errs.Error) {
@@ -110,13 +95,6 @@ func callPriceSymbolCapability(capability PriceSymbolCapability, pair string) (p
 	return parts, err
 }
 
-// NewLegacyPriceSymbolParser preserves the symbol aliases used by the old
-// package-level price facade. Runtime callers should prefer
-// NewPriceSymbolParser with exchange metadata or an explicit strategy.
-func NewLegacyPriceSymbolParser(exgName string) core.SymbolParserStrategy {
-	return func(pair string) [4]string { return priceParts(pair) }
-}
-
 func mapPriceMarket(exchange banexg.BanExchange, pair string) (market *banexg.Market, err *errs.Error) {
 	if exchange == nil {
 		return nil, nil
@@ -132,7 +110,7 @@ func mapPriceMarket(exchange banexg.BanExchange, pair string) (market *banexg.Ma
 		return nil, err
 	}
 	if market == nil {
-		return nil, errs.NewMsg(errs.CodeNoMarketForPair, "MapMarket returned nil market for %q", pair)
+		return nil, errs.NewMsg(errs.CodeSymbolInvalid, "MapMarket returned nil market for %q", pair)
 	}
 	return market, nil
 }

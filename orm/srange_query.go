@@ -62,7 +62,7 @@ func (q *Queries) ListSeriesRangeSummaries(args ListSeriesRangeSummariesArgs) ([
 		limit = 100
 	}
 	params = append(params, args.Offset, limit)
-	dataSQL := fmt.Sprintf(`SELECT sid, tbl, CASE WHEN tbl LIKE 'kline_%%' THEN 'kline' ELSE tbl END AS source, timeframe, start_ms, stop_ms, has_data, segments
+	dataSQL := fmt.Sprintf(`SELECT sid, tbl, CASE WHEN `+barTablesPredicate("tbl")+` THEN 'kline' ELSE tbl END AS source, timeframe, start_ms, stop_ms, has_data, segments
 FROM (
   SELECT sid, tbl, timeframe, has_data, min(start_ms) AS start_ms, max(stop_ms) AS stop_ms, count(*) AS segments
   %s
@@ -108,7 +108,7 @@ func buildSeriesRangeSummaryWhere(args ListSeriesRangeSummariesArgs) (string, []
 	}
 	if args.Source != "" {
 		if args.Source == "kline" {
-			parts = append(parts, "tbl LIKE 'kline_%'")
+			parts = append(parts, barTablesPredicate("tbl"))
 		} else {
 			add("tbl = $%d", args.Source)
 		}
@@ -235,4 +235,15 @@ FROM (
 )
 WHERE coalesce(is_deleted, false) = false
 ORDER BY tbl, timeframe, start_ms`
+}
+
+// barTablesPredicate matches the sranges rows of the bar tables of every family: the kline source. It is an
+// explicit list, so no other table sharing the prefix is classified as bars on either backend.
+func barTablesPredicate(column string) string {
+	tables := StoredBarTables()
+	quoted := make([]string, len(tables))
+	for i, table := range tables {
+		quoted[i] = "'" + strings.ReplaceAll(table, "'", "''") + "'"
+	}
+	return column + " IN (" + strings.Join(quoted, ",") + ")"
 }

@@ -3,24 +3,24 @@ package execution
 import (
 	"errors"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type OrderMode string
 type ProtectionMode string
 
 const (
-	LocalFirst    OrderMode = "local"
-	ExchangeFirst OrderMode = "exchange_first"
-	SoftwareProtection ProtectionMode = "software"
+	LocalFirst                OrderMode      = "local"
+	ExchangeFirst             OrderMode      = "exchange_first"
+	SoftwareProtection        ProtectionMode = "software"
 	NativePreferredProtection ProtectionMode = "native_preferred"
 )
 
 // OrderPolicy separates venue submission from internal matching. NearLimitBPS
 // is a relative distance, not permission to execute locally outside a limit.
 type OrderPolicy struct {
-	Mode         OrderMode       `yaml:"order_mode"`
-	NearLimitBPS decimal.Decimal `yaml:"near_limit_bps"`
+	Mode           OrderMode      `yaml:"order_mode"`
+	NearLimitBPS   dnum.Dec       `yaml:"near_limit_bps"`
 	ProtectionMode ProtectionMode `yaml:"protection_mode"`
 }
 
@@ -28,7 +28,7 @@ func (p OrderPolicy) Validate() error {
 	if p.Mode != "" && p.Mode != LocalFirst && p.Mode != ExchangeFirst {
 		return errors.New("execution: order_mode must be local or exchange_first")
 	}
-	if p.NearLimitBPS.IsNegative() || p.NearLimitBPS.GreaterThan(decimal.NewFromInt(10000)) {
+	if p.NearLimitBPS.IsNegative() || p.NearLimitBPS.GreaterThan(dnum.NewFromInt(10000)) {
 		return errors.New("execution: near_limit_bps must be between zero and 10000")
 	}
 	if p.ProtectionMode != "" && p.ProtectionMode != SoftwareProtection && p.ProtectionMode != NativePreferredProtection {
@@ -41,9 +41,9 @@ func (p OrderPolicy) prefersNativeProtection() bool {
 	return p.ProtectionMode == NativePreferredProtection || p.ProtectionMode == "" && p.Mode == ExchangeFirst
 }
 
-func (p OrderPolicy) nearLimit() decimal.Decimal {
+func (p OrderPolicy) nearLimit() dnum.Dec {
 	if p.NearLimitBPS.IsZero() {
-		return decimal.NewFromInt(10)
+		return dnum.NewFromInt(10)
 	}
 	return p.NearLimitBPS
 }
@@ -51,7 +51,7 @@ func (p OrderPolicy) nearLimit() decimal.Decimal {
 // Admit is evaluated with the complete account contributor set, including
 // pending orders and carried factor targets. Nonmarketable orders may only be
 // delegated when a single virtual lot owns the instrument.
-func (p OrderPolicy) Admit(i *EligibleIntent, price decimal.Decimal, nowMS, bar int64, exclusive bool) error {
+func (p OrderPolicy) Admit(i *EligibleIntent, price dnum.Dec, nowMS, bar int64, exclusive bool) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func (p OrderPolicy) Admit(i *EligibleIntent, price decimal.Decimal, nowMS, bar 
 	if !exclusive || !i.Conditions.Limit.IsPositive() {
 		return nil
 	}
-	if p.Mode == ExchangeFirst || i.Conditions.Limit.Sub(price).Abs().Mul(decimal.NewFromInt(10000)).LessThanOrEqual(price.Mul(p.nearLimit())) {
+	if p.Mode == ExchangeFirst || i.Conditions.Limit.Sub(price).Abs().Mul(dnum.NewFromInt(10000)).LessThanOrEqual(price.Mul(p.nearLimit())) {
 		copy := p
 		i.VenueLimit = &copy
 	}
@@ -76,7 +76,7 @@ func (p OrderPolicy) Admit(i *EligibleIntent, price decimal.Decimal, nowMS, bar 
 // AvailableForSubmission never relaxes stops, trailing activation or expiry.
 // Only a limit can rest at the venue ahead of its matching price. Internal
 // crossing must continue using Evaluate instead.
-func (i *EligibleIntent) AvailableForSubmission(price decimal.Decimal, nowMS, bar int64) (int64, error) {
+func (i *EligibleIntent) AvailableForSubmission(price dnum.Dec, nowMS, bar int64) (int64, error) {
 	available, err := i.Evaluate(price, nowMS, bar)
 	if err != nil || available > 0 || i.VenueLimit == nil || i.State == Expired || i.State == Canceled || i.State == Filled {
 		return available, err
@@ -87,11 +87,11 @@ func (i *EligibleIntent) AvailableForSubmission(price decimal.Decimal, nowMS, ba
 	if !i.Conditions.Limit.IsPositive() {
 		return 0, errors.New("execution: venue limit admission requires a limit")
 	}
-	if i.VenueLimit.Mode != ExchangeFirst && i.Conditions.Limit.Sub(price).Abs().Mul(decimal.NewFromInt(10000)).GreaterThan(price.Mul(i.VenueLimit.nearLimit())) {
+	if i.VenueLimit.Mode != ExchangeFirst && i.Conditions.Limit.Sub(price).Abs().Mul(dnum.NewFromInt(10000)).GreaterThan(price.Mul(i.VenueLimit.nearLimit())) {
 		return 0, nil
 	}
 	copy := *i
-	copy.Conditions.Limit = decimal.Zero
+	copy.Conditions.Limit = dnum.Zero
 	copy.Conditions.PostOnly = false
 	return copy.Evaluate(price, nowMS, bar)
 }

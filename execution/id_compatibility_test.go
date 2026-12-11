@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestFramedExecutionIDsSeparateValidSlashTuplesAndTypes(t *testing.T) {
@@ -34,7 +34,7 @@ func TestAcceptedLegacyRetryAndNewCollisionRemainDistinct(t *testing.T) {
 				if _, err := store.recordEvent(tx, oldID, "StrategyAccepted", body); err != nil {
 					return err
 				}
-				return store.commitAccountEvent(tx, oldID, decimal.Zero, nil)
+				return store.commitAccountEvent(tx, oldID, dnum.Zero, nil)
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +88,7 @@ func TestReopenPreservesOldAttemptDedupAndStableClientID(t *testing.T) {
 			if _, err := store.recordEvent(tx, id, "OrderAttempt", body); err != nil {
 				return err
 			}
-			if err := store.commitAccountEvent(tx, id, decimal.Zero, nil); err != nil {
+			if err := store.commitAccountEvent(tx, id, dnum.Zero, nil); err != nil {
 				return err
 			}
 		}

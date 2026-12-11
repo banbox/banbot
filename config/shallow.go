@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -49,6 +51,9 @@ func normalizeConfigLayer(layer map[string]any, marked bool) ([]string, error) {
 			server, _ := account["api_server"].(map[string]any)
 			normalizePassword(server)
 		}
+	}
+	if err := normalizeMarketLayer(layer); err != nil {
+		return nil, err
 	}
 	var aliases []string
 	if execution, ok := layer["execution"].(map[string]any); ok {
@@ -136,4 +141,100 @@ func normalizePassword(fields map[string]any) {
 	case int, int64, uint64:
 		fields["pwd"] = fmt.Sprint(fields["pwd"])
 	}
+}
+
+// removedRootKeys are the single-venue keys the `markets` section replaced. A configuration that still carries
+// one is rejected with the key to use instead.
+var removedRootKeys = map[string]string{
+	"exchange":       "declare venues under `markets` (e.g. `markets: {crypto: {venue: binance, type: linear}}`) and their options under `venues.<id>`",
+	"market_type":    "set `type` on the market entry under `markets`",
+	"contract_type":  "set `kind` (perp / future / option) on the market entry under `markets`",
+	"extra_markets":  "declare one entry per market under `markets`",
+	"stake_currency": "set `base_currency`, and `quote` on the market entry under `markets`",
+	// the minimum order size comes from the instrument rule set; nothing reads this key
+	"low_cost_action": "remove it, the minimum order size comes from the instrument rule set",
+}
+
+var marketListKeys = []string{"asset", "kind", "quote", "settle"}
+
+// normalizeMarketLayer rejects the removed single-venue keys and lets the list-valued market and policy fields
+// be written as one scalar (`quote: USDT`, `markets: crypto`).
+// marketKeys are the keys of a `markets.<label>` entry.
+var marketKeys = []string{"adjust", "asset", "broker", "data", "kind", "options", "profile", "quote", "roll", "rules", "settle", "type", "universe", "venue"}
+
+func normalizeMarketLayer(layer map[string]any) error {
+	// sorted, so a configuration with several removed keys always reports the same one
+	for _, key := range slices.Sorted(maps.Keys(removedRootKeys)) {
+		if _, exists := layer[key]; exists {
+			return fmt.Errorf("`%s` is no longer a configuration key: %s", key, removedRootKeys[key])
+		}
+	}
+	if raw, exists := layer["markets"]; exists && raw != nil {
+		markets, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("markets must be a mapping of label to market")
+		}
+		for label, value := range markets {
+			if value == nil {
+				continue
+			}
+			market, ok := value.(map[string]any)
+			if !ok {
+				return fmt.Errorf("markets.%s must be a mapping", label)
+			}
+			// a misspelt key (`brokr: x`) must not silently turn a live market into a research-only one
+			for _, key := range slices.Sorted(maps.Keys(market)) {
+				if !slices.Contains(marketKeys, key) {
+					return fmt.Errorf("markets.%s.%s is not a market key (known: %s)", label, key, strings.Join(marketKeys, ", "))
+				}
+			}
+			if rules, ok := market["rules"].(map[string]any); ok {
+				for _, key := range slices.Sorted(maps.Keys(rules)) {
+					if key != "class" && key != "symbols" {
+						return fmt.Errorf("markets.%s.rules.%s is not a rules key (known: class, symbols)", label, key)
+					}
+				}
+			}
+			for _, key := range marketListKeys {
+				if text, ok := market[key].(string); ok {
+					market[key] = []any{text}
+				}
+			}
+		}
+	}
+	if accounts, ok := layer["accounts"].(map[string]any); ok {
+		for name, raw := range accounts {
+			account, _ := raw.(map[string]any)
+			for key, value := range account {
+				if key == "prod" || key == "test" {
+					if err := normalizeCredentialLayer("accounts."+name+"."+key, value); err != nil {
+						return err
+					}
+					continue
+				}
+				// the removed shape nested credentials under the venue name: accounts.<name>.<venue>.{prod,test}
+				if nested, ok := value.(map[string]any); ok {
+					if _, hasKey := nested["api_key"]; hasKey {
+						return fmt.Errorf("accounts.%s.%s: credentials are no longer nested under the venue name; write `venue: %s` with `prod`/`test` beside it", name, key, key)
+					}
+					if _, hasProd := nested["prod"]; hasProd {
+						return fmt.Errorf("accounts.%s.%s: credentials are no longer nested under the venue name; write `venue: %s` with `prod`/`test` beside it", name, key, key)
+					}
+					if _, hasTest := nested["test"]; hasTest {
+						return fmt.Errorf("accounts.%s.%s: credentials are no longer nested under the venue name; write `venue: %s` with `prod`/`test` beside it", name, key, key)
+					}
+				}
+			}
+		}
+	}
+	if policies, ok := layer["run_policy"].([]any); ok {
+		for _, raw := range policies {
+			if policy, ok := raw.(map[string]any); ok {
+				if text, ok := policy["markets"].(string); ok {
+					policy["markets"] = []any{text}
+				}
+			}
+		}
+	}
+	return nil
 }

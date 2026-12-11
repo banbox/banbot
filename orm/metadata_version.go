@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // reserveMetadataVersions reserves a contiguous microsecond range before any
@@ -50,7 +52,9 @@ func (q *Queries) reserveMetadataVersionsAtRoot(ctx context.Context, root, table
 		}
 		var micros int64
 		sql := fmt.Sprintf("SELECT coalesce(cast(max(ts) as long), 0) FROM %s", quoteIdent(table))
-		if err := q.db.QueryRow(ctx, sql).Scan(&micros); err != nil {
+		// QuestDB answers max() over the designated timestamp of an empty table with no row at all
+		// (not a NULL row). The WAL is fully applied here, so that means there is no version yet.
+		if err := q.db.QueryRow(ctx, sql).Scan(&micros); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return time.Time{}, fmt.Errorf("seed metadata version for %s: %w", table, err)
 		}
 		return time.UnixMicro(micros).UTC(), nil
@@ -67,7 +71,7 @@ func reserveQuestMetadataVersions(ctx context.Context, root, table string, count
 	if strings.TrimSpace(root) == "" {
 		return time.Time{}, fmt.Errorf("metadata version reservation requires a storage identity")
 	}
-	if _, ok := compactTables[table]; !ok || count <= 0 {
+	if !isVersionedTable(table) || count <= 0 {
 		return time.Time{}, fmt.Errorf("invalid metadata version reservation: table=%q count=%d", table, count)
 	}
 	if err := ensureExSymbolRecoveryDir(root); err != nil {

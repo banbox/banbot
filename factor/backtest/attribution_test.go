@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
-	"github.com/shopspring/decimal"
 )
 
 func attrPortfolio(t *testing.T, seq uint64, decision int64, w map[int32]float64, nav float64) *factor.TargetPortfolio {
@@ -63,7 +63,7 @@ func attrScenario(t *testing.T, enable bool) (*Book, []float64) {
 	// patch-less final: grow 1 short, then instrument 1 is settled at 90
 	must(b.Execute(attrPortfolio(t, 3, 9100000, map[int32]float64{1: -.5}, b.State().NAV), map[int32]Quote{1: q(9100001, 99), 2: q(9100001, 56)}, 9100001, .001, .002))
 	snap()
-	if _, err := b.ApplyTerminalSettlement(TerminalSettlement{Source: "s", SourceVersion: "1", SID: 1, CashValue: decimal.NewFromInt(90), EventMS: 9200000, PublishedMS: 9200000, ReceivedMS: 9200000}, 9200000); err != nil {
+	if _, err := b.ApplyTerminalSettlement(TerminalSettlement{Source: "s", SourceVersion: "1", SID: 1, CashValue: dnum.NewFromInt(90), EventMS: 9200000, PublishedMS: 9200000, ReceivedMS: 9200000}, 9200000); err != nil {
 		t.Fatal(err)
 	}
 	snap()

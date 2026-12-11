@@ -16,7 +16,7 @@ type ExecutionRobotCronOptions struct {
 	// The execution-backed provider isolates its own symbol state, so the
 	// runtime symbol state never lists them; entries derive the set from their
 	// subscriptions. Nil falls back to the runtime symbol state.
-	HourOnlySymbols func() map[int32]*orm.ExSymbol
+	HourOnlySymbols func() map[int32]*orm.Instrument
 	// Received is the feed progress the delay monitor reads: when the last row
 	// arrived and, per pair, its bar end and timeframe. The caller must update
 	// it from the rows this runtime actually feeds to strategies. The
@@ -86,9 +86,9 @@ func registerExecutionRobotCrons(scheduler com.Scheduler, deps *biz.RuntimeDeps,
 		hourOnly = deps.Symbols.GetHourOnlySymbols
 	}
 	fetchHourKlinesFromWithRuntime(scheduler, dp, deps, catalog, hourOnly)
-	cronLoadMarketsWithRuntime(scheduler, deps.Exchange, deps.Symbols, deps.Config, deps.Core)
+	cronLoadMarketsWithRuntime(scheduler, deps.Markets, deps.Symbols, deps.Config, deps.Core)
 	cronKlineDelaysWithRuntime(scheduler, dp, copied, clock, *deps)
-	cronKlineSummaryWithRuntime(scheduler, deps.Core)
+	cronKlineSummaryWithRuntime(scheduler, deps.Core, deps.Symbols)
 	cronEquityCurve(scheduler, opts.equity, deps)
 	if cfg := runtimeConfig(deps); cfg != nil {
 		dataDir := ""

@@ -48,7 +48,7 @@ func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string)
 	t.Helper()
 	deps := testHandlerDeps(t)
 	deps.Core.RunMode, deps.Core.RunEnv, deps.Core.EnvReal = core.RunModeLive, core.RunEnvDryRun, false
-	deps.Market = com.NewMarketState("test")
+	deps.Market = com.NewMarketState()
 	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
 	deps.Accounts["no-manager"] = &config.AccountConfig{}
 	deps.Accounts["foreign"] = &config.AccountConfig{}
@@ -156,7 +156,7 @@ func TestLiveMCPEndpointAuthentication(t *testing.T) {
 }
 
 func TestLiveMCPToolLevels(t *testing.T) {
-	read := []string{"get_balance", "get_bot_info", "get_config", "get_exec_status", "get_operation", "get_performance",
+	read := []string{"get_account_snapshot", "get_balance", "get_bot_info", "get_config", "get_exec_status", "get_operation", "get_performance",
 		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
 		"get_shutdown_progress", "get_factor_state", "get_order_detail", "get_trade_diagnostics", "query_audit",
 		"get_inspect_result", "list_operations", "get_kill_switch", "list_approval_rules",

@@ -1,0 +1,111 @@
+# Hong Kong listed stocks and ETFs (SEHK).
+name: hk_stock
+desc: Hong Kong listed equities
+timezone: Asia/Hong_Kong
+default:
+  tradability:
+    sell_lock_days: 0
+    short_allowed: false # only designated securities can be shorted, through a borrow
+    price_limit: none # no daily limit; the volatility control mechanism is not modelled
+    sessions:
+      default: continuous
+      open_auc: auction # pre-opening session
+      close_auc: auction # closing auction session
+      pre: closed
+      post: closed
+      night: closed
+  sizing:
+    # The board lot is set per issuer and MUST come from the venue (Spec.Lot). Without it
+    # orders are only rounded to whole shares.
+    qty_step: 1
+    # Odd lots trade on a separate odd-lot market; brokers let a holder sell the whole
+    # position including its odd part.
+    odd_lot: close_all
+    # SEHK spread table (Second Schedule of the Rules of the Exchange) after the minimum
+    # spread reduction: phase 1 on 2025-08-04 (10-20: 0.02 -> 0.01, 20-50: 0.05 -> 0.02),
+    # phase 2 scheduled for 2026-08-03 (0.5-10: 0.01 -> 0.005; UNVERIFIED that it went
+    # live). The ladder is not dated: backtests of earlier periods need Spec.Ticks.
+    ticks:
+      - {upto: 0.25, tick: 0.001}
+      - {upto: 10, tick: 0.005}
+      - {upto: 20, tick: 0.01}
+      - {upto: 50, tick: 0.02}
+      - {upto: 100, tick: 0.05}
+      - {upto: 200, tick: 0.1}
+      - {upto: 500, tick: 0.2}
+      - {upto: 1000, tick: 0.5}
+      - {upto: 2000, tick: 1}
+      - {upto: 5000, tick: 2}
+      - {upto: 0, tick: 5}
+  fees:
+    # Broker default, not an exchange rule (brokerage is freely negotiable): a typical
+    # online broker rate of 0.03% with a HKD 3 minimum. UNVERIFIED for any given broker;
+    # several charge a flat platform fee per order instead.
+    - name: commission
+      type: commission
+      basis: notional
+      rate: 0.0003
+      min: 3
+      rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
+      round: 2
+    # Stamp duty, both sides, rounded up to the dollar. 0.1% until 2021-07-31, 0.13% from
+    # 2021-08-01, 0.1% from 2023-11-17. Exemptions come from the venue (Spec.StampDuty);
+    # ETFs are exempt by the rule below when it does not report them.
+    - name: stamp_duty
+      type: tax
+      basis: notional
+      rate: 0.001
+      round: 0
+      round_mode: up
+      schedule:
+        - {from: "2021-08-01", rate: 0.0013}
+        - {from: "2023-11-17", rate: 0.001}
+    # SEHK trading fee: 0.00565% from 2023-01-01 (0.005% plus a HKD 0.50 trading tariff per
+    # trade before; the tariff is not modelled). Source: HKEX transaction fee schedule.
+    - name: trading_fee
+      type: exchange
+      basis: notional
+      rate: 0.00005
+      round: 2
+      schedule:
+        - {from: "2023-01-01", rate: 0.0000565}
+    # SFC transaction levy: 0.0027% since 2014-11-01.
+    - name: sfc_levy
+      type: regulatory
+      basis: notional
+      rate: 0.000027
+      round: 2
+    # AFRC (formerly FRC) transaction levy: 0.00015% since 2022-01-01.
+    - name: afrc_levy
+      type: regulatory
+      basis: notional
+      rate: 0
+      round: 2
+      schedule:
+        - {from: "2022-01-01", rate: 0.0000015}
+    # HKSCC stock settlement fee: 0.002% with HKD 2 minimum and HKD 100 maximum per side
+    # until 2025-06-29, 0.0042% without minimum or maximum from 2025-06-30.
+    - name: settlement_fee
+      type: clearing
+      basis: notional
+      rate: 0.00002
+      min: 2
+      max: 100
+      round: 2
+      schedule:
+        - {from: "2025-06-30", rate: 0.000042, min: 0, max: 0}
+  margin:
+    mode: cash
+  settlement:
+    cash_days: 2 # T+2
+    cash_reuse: true
+    dividend: true
+  position:
+    mode: net
+    cover: none
+rules:
+  # Fallback for venues that do not report the exemption (Spec.StampDuty).
+  - match: {asset: etf}
+    set:
+      fees:
+        - {name: stamp_duty, disabled: true}

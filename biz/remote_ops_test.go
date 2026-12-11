@@ -42,7 +42,7 @@ func remoteOpsFixture(t *testing.T) (*RemoteCommandService, *strat.StratJob, *re
 		Accounts: map[string]*config.AccountConfig{"acc": {}, "no-trade": {NoTrade: true}, "read-only": {}},
 	}
 	deps.Clock.SetTimeMS(123000)
-	jobID := RemoteJobID{Pair: "BTC/USDT:USDT", TF: "1m", Strategy: "ts"}
+	jobID := RemoteJobID{Pair: "BTC/USDT:USDT", Sid: 5, TF: "1m", Strategy: "ts"}
 	env, err := ta.NewBarEnv("fixture", "linear", jobID.Pair, jobID.TF)
 	if err != nil {
 		t.Fatal(err)
@@ -54,11 +54,11 @@ func remoteOpsFixture(t *testing.T) (*RemoteCommandService, *strat.StratJob, *re
 	policy.DefInt("period", 5, &core.Param{Min: 1, Max: 20})
 	job := &strat.StratJob{
 		Strat: &strat.TradeStrat{Name: jobID.Strategy, Policy: policy}, TimeFrame: jobID.TF, Env: env,
-		Symbol: &orm.ExSymbol{Symbol: jobID.Pair, Market: "linear"}, Account: "acc",
+		Ins: &orm.Instrument{ID: jobID.Sid, Symbol: jobID.Pair, Kind: orm.KindPerp}, Account: "acc",
 	}
 	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	job.SetOpenLimits(3, -1)
-	deps.Strategies.SetJobMap("acc", jobID.Pair+"_"+jobID.TF, map[string]*strat.StratJob{jobID.Strategy: job})
+	deps.Strategies.SetJobMap("acc", strat.Key(job.Ins, jobID.TF), map[string]*strat.StratJob{jobID.Strategy: job})
 	manager := &remoteTestManager{}
 	deps.Trading.SetOrderManager("acc", manager)
 	service := NewRemoteCommandServiceWithRuntimeDeps(deps)

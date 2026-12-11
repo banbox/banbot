@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -55,7 +56,7 @@ func TestRuntimeRejectsUnavailableAdapterIdentity(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
 	if _, err := process.NewRuntime(Options{
-		Exchange: &nilInfoExchange{}, ExchangeName: "test", Market: banexg.MarketSpot,
+		Markets: exg.MarketsOf(&nilInfoExchange{}),
 	}); err == nil || !strings.Contains(err.Error(), "adapter identity") {
 		t.Fatalf("unavailable adapter identity error = %v", err)
 	}
@@ -76,7 +77,7 @@ func TestRuntimeRejectsIncompleteAdapterIdentityMetadata(t *testing.T) {
 			process := NewProcess()
 			defer process.Close()
 			if _, err := process.NewRuntime(Options{
-				Exchange: exchange, ExchangeName: "test", Market: banexg.MarketSpot,
+				Markets: exg.MarketsOf(exchange),
 			}); err == nil || !strings.Contains(err.Error(), "adapter identity") {
 				t.Fatalf("incomplete adapter identity error = %v", err)
 			}
@@ -91,11 +92,10 @@ func TestRuntimeFailedConstructionReleasesSIDRegistry(t *testing.T) {
 	_, err := process.NewRuntime(Options{
 		Config: &config.Config{
 			Database: &config.DatabaseConfig{SIDRegistryURL: registryURL},
-			Pairs:    []string{"invalid"},
 		},
-		Exchange:     &invalidConstructionExchange{},
-		ExchangeName: "test",
-		Market:       banexg.MarketLinear,
+		// explicit runtime pairs are validated at construction; configured names only in SyncMarkets
+		Pairs:   []string{"invalid"},
+		Markets: exg.MarketsOf(&invalidConstructionExchange{}),
 	})
 	if err == nil {
 		t.Fatal("invalid runtime construction unexpectedly succeeded")
@@ -192,11 +192,9 @@ func TestConcurrentFailedConstructionsReleaseSharedSIDState(t *testing.T) {
 				Config: &config.Config{
 					Database: &config.DatabaseConfig{SIDRegistryURL: registryURL},
 				},
-				DataDir:      ".",
-				Exchange:     exchange,
-				ExchangeName: "test",
-				Market:       banexg.MarketSpot,
-				Pairs:        []string{"BTC/USDT"},
+				DataDir: ".",
+				Markets: exg.MarketsOf(exchange),
+				Pairs:   []string{"BTC/USDT"},
 			})
 			results <- err
 		}(exchange)
@@ -238,8 +236,8 @@ func TestRuntimeInvalidSymbolsReleaseParentRegistration(t *testing.T) {
 	defer process.Close()
 	for attempt := 0; attempt < 3; attempt++ {
 		_, err := process.NewRuntime(Options{
-			Context: parent, Exchange: &invalidConstructionExchange{},
-			ExchangeName: "test", Market: "linear", Pairs: []string{"invalid"},
+			Context: parent, Markets: exg.MarketsOf(&invalidConstructionExchange{}),
+			Pairs: []string{"invalid"},
 		})
 		if err == nil {
 			t.Fatal("invalid symbol accepted")

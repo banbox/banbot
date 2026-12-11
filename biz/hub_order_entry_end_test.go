@@ -5,9 +5,9 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestHubEntryEndCauseMapping(t *testing.T) {
@@ -46,7 +46,7 @@ func TestHubEntryEndCauseMapping(t *testing.T) {
 func TestHubEntryEndMarkedOnceAndFallbackTags(t *testing.T) {
 	m := hubProjectionTestManager(t)
 	lot := hubViewTestLot(t, m, nil)
-	lot.Entered, lot.EntryCost = 0, decimal.Zero
+	lot.Entered, lot.EntryCost = 0, dnum.Zero
 	k := hubLotKey("a", "lot")
 	// Definition gone, StopBars set: expiry; reported once.
 	if !m.markEntryEndLocked(k, lot, 0) {

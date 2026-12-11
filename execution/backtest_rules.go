@@ -3,6 +3,8 @@ package execution
 import (
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/calendar"
 )
 
 // Backtest accounting rules shared by every historical engine. They are pure
@@ -63,13 +65,22 @@ func ApproxFundingCost(notional, aprPct float64, holdMS int64) float64 {
 // bt_gap_min_hours is unset.
 const DefaultGapMinHours = 48.0
 
-// GapConfirmDelayMS is how long after a symbol's last bar its silence counts
-// as a data gap: the longer of gapBars bars and minHours, plus one millisecond.
-func GapConfirmDelayMS(tfMS int64, gapBars int, minHours float64) int64 {
+// GapConfirmDelayMS is how long after lastMS, the end of a symbol's last bar,
+// its silence counts as a data gap: the longer of gapBars bars and minHours,
+// plus one millisecond. Around the clock (cal nil or always open) a bar lasts
+// tfMS. On a session calendar the bars are the next gapBars bars the calendar
+// expects after lastMS and the delay runs to the end of the last of them, so
+// breaks, nights, weekends and holidays in between do not count as silence.
+func GapConfirmDelayMS(cal *calendar.Calendar, lastMS, tfMS int64, gapBars int, minHours float64) int64 {
 	if minHours <= 0 {
 		minHours = DefaultGapMinHours
 	}
 	delay := int64(gapBars) * tfMS
+	if !cal.Full() && gapBars > 0 && tfMS > 0 {
+		// The first expected bar is the one that was not complete at lastMS.
+		last := cal.BarsAhead(tfMS, cal.Align(tfMS, lastMS), gapBars-1)
+		delay = cal.BarEnd(tfMS, last) - lastMS
+	}
 	if minMS := int64(minHours * 3600 * 1000); minMS > delay {
 		delay = minMS
 	}

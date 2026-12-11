@@ -24,8 +24,8 @@ type DerivedSubscription struct {
 	Program       *derive.Program
 	ID            string
 	Stream        orm.StreamKey
-	Symbol        *orm.ExSymbol
-	Legs          []*orm.ExSymbol
+	Symbol        *orm.Instrument
+	Legs          []*orm.Instrument
 	Fill          derive.FillPolicy
 	WaitMS        int64
 	declarationID string
@@ -69,7 +69,7 @@ func newDerivedDeclaration(spec *derive.Spec) *derivedDeclaration {
 
 func (decl *derivedDeclaration) subscription() *DataSub {
 	return &DataSub{Source: orm.SeriesSourceDerived, TimeFrame: decl.spec.TimeFrame,
-		ExSymbol: &orm.ExSymbol{ID: decl.sid, Symbol: decl.spec.Name}, Derived: decl}
+		Ins: &orm.Instrument{ID: decl.sid, Symbol: decl.spec.Name}, Derived: decl}
 }
 
 func (s *StratJob) DeriveSub(tf, expression string, aliases ...Legs) *DataSub {
@@ -127,8 +127,8 @@ func (s *StratJob) ExpandDerivedSub(sub *DataSub) (*DataSub, []*DataSub, error) 
 			return nil, nil, err
 		}
 		bound.Legs = append(bound.Legs, exs)
-		resolved[i] = derive.Leg{Symbol: exs.Symbol, Exchange: exs.Exchange, Market: exs.Market}
-		legs[i] = &DataSub{Source: orm.SeriesSourceKline, ExSymbol: exs, TimeFrame: decl.spec.TimeFrame,
+		resolved[i] = derive.Leg{Symbol: exs.Symbol, Exchange: exs.Scope, Market: s.effectiveSymbols().MarketLabel(exs)}
+		legs[i] = &DataSub{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: decl.spec.TimeFrame,
 			WarmupNum: sub.WarmupNum + warmup, Hidden: true,
 			Fields: orm.MergeSeriesFields(orm.DefaultKlineFields(), decl.program.Fields(i))}
 		if _, err := orm.NormalizeSubscription(*legs[i]); err != nil {
@@ -142,37 +142,35 @@ func (s *StratJob) ExpandDerivedSub(sub *DataSub) (*DataSub, []*DataSub, error) 
 	if name == "" {
 		name = "derived-" + id[:12]
 	}
-	bound.Symbol = &orm.ExSymbol{ID: sid, Symbol: name, Exchange: resolved[0].Exchange, Market: resolved[0].Market}
+	first := bound.Legs[0]
+	bound.Symbol = &orm.Instrument{ID: sid, Symbol: name, Scope: first.Scope, Asset: first.Asset, Kind: first.Kind, Inverse: first.Inverse}
 	result := *sub
-	result.TimeFrame, result.ExSymbol, result.Derived = decl.spec.TimeFrame, bound.Symbol, bound
+	result.TimeFrame, result.Ins, result.Derived = decl.spec.TimeFrame, bound.Symbol, bound
 	return &result, legs, nil
 }
 
-func (s *StratJob) resolveDerivedLeg(leg derive.Leg) (*orm.ExSymbol, error) {
-	exchange, market, _, _ := s.refMarketContext()
+func (s *StratJob) resolveDerivedLeg(leg derive.Leg) (*orm.Instrument, error) {
+	exchange, market := s.refMarketContext()
 	if leg.Exchange != "" && leg.Exchange != exchange {
 		return nil, fmt.Errorf("derived leg %q requires exchange %q, current exchange is %q", leg.Symbol, leg.Exchange, exchange)
 	}
-	var exs *orm.ExSymbol
+	var exs *orm.Instrument
 	symbols := s.effectiveSymbols()
 	if leg.Market != "" && leg.Market != market {
 		if symbols == nil {
 			return nil, fmt.Errorf("derived leg %q requires a runtime catalog for market %q", leg.Symbol, leg.Market)
 		}
-		for _, extra := range symbols.ExtraMarkets() {
-			if extra == leg.Market {
-				exs = symbols.GetExSymbol2(exchange, leg.Market, leg.Symbol)
-				if exs == nil && strings.Contains(leg.Symbol, "/") {
-					exs = s.resolveRefExSymbol(leg.Symbol, true)
-				}
-				break
-			}
+		// another market type: an instrument of one of the runtime's markets, else of the job's venue
+		if ref, _ := symbols.Lookup(leg.Symbol, leg.Market); ref != nil {
+			exs = ref
+		} else {
+			exs = symbols.ResolveVenue(exchange, leg.Symbol)
 		}
 	} else {
 		exs = s.resolveRefExSymbol(leg.Symbol, true)
 	}
-	if exs == nil || exs.ID <= 0 || leg.Market != "" && exs.Market != leg.Market ||
-		leg.Exchange != "" && exs.Exchange != leg.Exchange {
+	if exs == nil || exs.ID <= 0 || leg.Market != "" && symbols.MarketLabel(exs) != leg.Market ||
+		leg.Exchange != "" && !symbols.OnVenue(exs, leg.Exchange) && exs.Scope != leg.Exchange {
 		return nil, fmt.Errorf("cannot resolve derived leg %q (exchange %q, market %q)", leg.Symbol, leg.Exchange, leg.Market)
 	}
 	return exs, nil
@@ -208,7 +206,7 @@ func (s *State) removeDerivedJob(account string, job *StratJob) {
 }
 
 // ConfigureDerivedJob registers resolved derived streams for an externally bound job.
-func (s *State) ConfigureDerivedJob(account, jobKey string, job *StratJob, subs []*DataSub) error {
+func (s *State) ConfigureDerivedJob(account string, job *StratJob, subs []*DataSub) error {
 	view := &derivedJobSubs{make(map[string]*DerivedSubscription), make(map[string]bool)}
 	for _, sub := range subs {
 		if sub == nil {
@@ -232,10 +230,11 @@ func (s *State) ConfigureDerivedJob(account, jobKey string, job *StratJob, subs 
 	job.derivedSubs.Store(view)
 	s.derivedDirty.Store(true)
 	infos := s.infoJobsLocked(account)
+	jobKey := job.JobKey()
 	for _, sub := range view.byDeclaration {
 		key := sub.Stream.String()
 		if infos[key] == nil {
-			infos[key] = make(map[string]*StratJob)
+			infos[key] = make(map[JobKey]*StratJob)
 		}
 		infos[key][jobKey] = job
 	}
@@ -247,21 +246,11 @@ func (s *State) DerivedSubscriptions() *DerivedRegistry {
 		return nil
 	}
 	if s.derivedDirty.Load() {
-		if s == legacyState {
-			lockInfoJobs.Lock()
-			s.rebuildDerivedRegistryLocked()
-			lockInfoJobs.Unlock()
-		} else {
-			s.infoJobsMu.Lock()
-			s.rebuildDerivedRegistryLocked()
-			s.infoJobsMu.Unlock()
-		}
+		s.infoJobsMu.Lock()
+		s.rebuildDerivedRegistryLocked()
+		s.infoJobsMu.Unlock()
 	}
 	return s.derivedRegistry.Load()
-}
-
-func LegacyDerivedSubscriptions() *DerivedRegistry {
-	return legacyState.DerivedSubscriptions()
 }
 
 func (s *State) rebuildDerivedRegistryLocked() {
@@ -275,7 +264,7 @@ func (s *State) rebuildDerivedRegistryLocked() {
 			if !strings.HasPrefix(key, orm.SeriesSourceDerived+":") {
 				continue
 			}
-			for _, name := range sortedMapKeys(jobs) {
+			for name := range orderedJobKeys(s, jobs, true) {
 				job := jobs[name]
 				view := job.derivedSubs.Load()
 				if view == nil {

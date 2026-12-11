@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 func TestAuditFundingReadOnlyDistinctTypesAndConflicts(t *testing.T) {
@@ -17,7 +17,7 @@ func TestAuditFundingReadOnlyDistinctTypesAndConflicts(t *testing.T) {
 	special.ID = "funding/SPECIAL_FUNDING_FEE/USDT/42"
 	special.Amount = ".2"
 	special.Rate = "-.002"
-	event := execution.FundingSettlement{ID: regular.ID, Instrument: execution.Instrument{ID: "btc-perp", SettlementCurrency: "USDT"}, AccountAmount: decimal.RequireFromString(regular.Amount), Mark: decimal.RequireFromString(regular.Mark), Rate: decimal.RequireFromString(regular.Rate), AtMS: regular.AtMS}
+	event := execution.FundingSettlement{ID: regular.ID, Instrument: execution.Instrument{ID: "btc-perp", SettlementCurrency: "USDT"}, AccountAmount: dnum.RequireFromString(regular.Amount), Mark: dnum.RequireFromString(regular.Mark), Rate: dnum.RequireFromString(regular.Rate), AtMS: regular.AtMS}
 	raw, _ := json.Marshal(event)
 	events := []execution.CommittedEvent{{ID: regular.ID, Kind: "Funding", Checkpoint: 1, Payload: raw}, {ID: "funding-watermark/20", Kind: "Cash", Checkpoint: 2, Payload: json.RawMessage(`{}`)}}
 	before, _ := json.Marshal(events)

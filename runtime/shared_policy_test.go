@@ -3,11 +3,11 @@ package runtime
 import (
 	"context"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"strings"
 	"testing"
 )
@@ -16,13 +16,13 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	f.entry(t, &strat.EnterReq{Tag: "outside-factor", Amount: 1})
 	ctx := context.Background()
-	if err := f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "factor-capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: decimal.NewFromInt(-500)}, {Strategy: "cs", Amount: decimal.NewFromInt(500)}}, AtMS: 101}); err != nil {
+	if err := f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "factor-capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
 	eth := f.bridge.Instruments["BTC"]
 	eth.ID = "ETH"
 	risk := f.bridge.Risk
-	risk.StrategyGrossLimits = map[execution.StrategyID]decimal.Decimal{"cs": decimal.NewFromInt(1000)}
+	risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"cs": dnum.NewFromInt(1000)}
 	sinkFor := func(rt *Runtime) *runner.AccountSink {
 		return &runner.AccountSink{Account: rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]execution.Instrument{2: eth}, Paper: f.adapter, Risk: risk, QuoteTTLMS: 1000, Clock: func() int64 { return 102 }}
 	}
@@ -55,7 +55,7 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !view.StrategyGrossLimits["ts"].Equal(decimal.NewFromInt(1000)) || !view.StrategyGrossLimits["cs"].Equal(decimal.NewFromInt(1000)) || !view.Marks["BTC"].Equal(decimal.NewFromInt(100)) {
+	if !view.StrategyGrossLimits["ts"].Equal(dnum.NewFromInt(1000)) || !view.StrategyGrossLimits["cs"].Equal(dnum.NewFromInt(1000)) || !view.Marks["BTC"].Equal(dnum.NewFromInt(100)) {
 		t.Fatal("account policy/marks not composed", view)
 	}
 	snap, err := sink.Account.Snapshot(ctx)
@@ -66,7 +66,7 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 		t.Fatal("mixed composition lost TS or factor", snap)
 	}
 	bad := risk
-	bad.StrategyGrossLimits = map[execution.StrategyID]decimal.Decimal{"cs": decimal.NewFromInt(2000)}
+	bad.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"cs": dnum.NewFromInt(2000)}
 	if err := sink.Account.RegisterRiskPolicy("shared-risk-v1", bad); err == nil {
 		t.Fatal("registered cap was mutable")
 	}
@@ -98,7 +98,7 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 		if stale {
 			valid = now
 		}
-		return execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: valid}, nil
+		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: valid}, nil
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.StrategyGrossLimits) != 2 || !view.StrategyGrossLimits["ts"].Equal(decimal.NewFromInt(1000)) {
+	if len(view.StrategyGrossLimits) != 2 || !view.StrategyGrossLimits["ts"].Equal(dnum.NewFromInt(1000)) {
 		t.Fatal("restart lost immutable TS policy", view)
 	}
 	if err := restarted.ProcessSnapshot(ctx, portfolio(2), map[int32]backtest.Quote{2: q}, 102); err != nil {

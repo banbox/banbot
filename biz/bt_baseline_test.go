@@ -19,6 +19,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"io"
 	"math"
 	"os"
@@ -56,6 +57,43 @@ var blSymbols = []string{
 }
 
 var blStrategies = []string{"bl:ma_cross", "bl:pullback", "bl:breakout", "bl:scalp"}
+
+// blVariant is the market the workload runs on. The zero value is the linear perpetual workload.
+type blVariant struct {
+	name    string
+	market  string             // banexg market type, "" = linear
+	symbols []string           // nil = blSymbols
+	dirt    string             // run policy direction filter ("long" for spot)
+	wallet  map[string]float64 // nil = 20000 USDT
+	lever   float64            // 0 = 5
+	funding bool               // feed a real funding_rate series every 8h
+}
+
+var blCur blVariant
+
+func blMarketType() string {
+	if blCur.market == "" {
+		return banexg.MarketLinear
+	}
+	return blCur.market
+}
+
+// blWith runs fn with the workload switched to v (tests in this file are sequential).
+func blWith(v blVariant, fn func()) {
+	oldSyms, oldCur := blSymbols, blCur
+	if v.symbols != nil {
+		blSymbols = v.symbols
+	}
+	blCur = v
+	defer func() { blSymbols, blCur = oldSyms, oldCur }()
+	fn()
+}
+
+// blFundingRate is the deterministic funding rate of symbol si at the k-th 8h settlement (about +-3 bp).
+func blFundingRate(si int, k int64) float64 {
+	rng := &blRand{s: uint64(77 + si*131 + int(k)*17)}
+	return math.Round(rng.unit()*3e-4*1e8) / 1e8
+}
 
 type blBar struct {
 	sym        int
@@ -143,24 +181,25 @@ func newBLExchange() *blExchange {
 		base, quote, settle, _ := core.SplitSymbol(sym)
 		markets[sym] = &banexg.Market{
 			ID: sym, Symbol: sym, Base: base, Quote: quote, Settle: settle,
-			Type: banexg.MarketLinear, Contract: true, Linear: true, Swap: true,
+			Type: blMarketType(), Contract: blMarketType() != banexg.MarketSpot, Linear: blMarketType() == banexg.MarketLinear,
+			Inverse: blMarketType() == banexg.MarketInverse, Swap: blMarketType() != banexg.MarketSpot, Spot: blMarketType() == banexg.MarketSpot,
 			Active: true, ContractSize: 1,
 			Precision: &banexg.Precision{
 				Amount: 0.0001, Price: 0.0001,
 				ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize,
 			},
-			Limits: &banexg.MarketLimits{
-				Amount: &banexg.LimitRange{Min: 0.0001, Max: 100_000_000},
-				Cost:   &banexg.LimitRange{Min: 1, Max: 100_000_000},
+			Limits: banexg.MarketLimits{
+				Amount: banexg.LimitRange{Min: 0.0001, Max: 100_000_000},
+				Cost:   banexg.LimitRange{Min: 1, Max: 100_000_000},
 			},
 		}
 	}
-	base := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear, Markets: markets}}
+	base := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: blMarketType()}, MarketStore: banexg.MarketStore{Markets: markets}})
 	return &blExchange{BanExchange: base, markets: markets}
 }
 
 func (e *blExchange) Info() *banexg.ExgInfo {
-	return &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear, Markets: e.markets}
+	return &banexg.ExgInfo{ID: "binance", MarketType: blMarketType()}
 }
 
 func (e *blExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
@@ -203,7 +242,12 @@ func (e *blExchange) CalculateFee(_ string, _ string, _ string, amount, price fl
 		rate = 0.0002
 	}
 	cost := amount * price * rate
-	return &banexg.Fee{Currency: "USDT", Cost: cost, QuoteCost: cost, Rate: rate, IsMaker: isMaker}, nil
+	return &banexg.Fee{Currency: blQuote(), Cost: cost, QuoteCost: cost, Rate: rate, IsMaker: isMaker}, nil
+}
+
+func blQuote() string {
+	_, quote, _, _ := core.SplitSymbol(blSymbols[0])
+	return quote
 }
 
 var blRegisterOnce sync.Once
@@ -337,33 +381,50 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 	coreState.SetRunMode(core.RunModeBackTest)
 	coreState.BackTestMode = true
 	coreState.EnvReal = false
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
-	coreState.SetPairs(blSymbols, nil)
-
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(bars[0].ms)
 
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	exsList := make([]*orm.ExSymbol, len(blSymbols))
+	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	exsList := make([]*orm.Instrument, len(blSymbols))
 	for i, sym := range blSymbols {
-		exsList[i] = &orm.ExSymbol{ID: int32(i + 1), Exchange: "binance", Market: banexg.MarketLinear, Symbol: sym}
-		if setErr := symbols.CacheExSymbolChecked(exsList[i]); setErr != nil {
+		kind := orm.KindPerp
+		if blMarketType() == banexg.MarketSpot {
+			kind = orm.KindSpot
+		}
+		// the instrument facts a venue sync would store: the same grid and fee rates the fake venue quotes
+		base, quote, settle, _ := core.SplitSymbol(sym)
+		if settle == "" {
+			settle = quote
+		}
+		exsList[i] = &orm.Instrument{ID: int32(i + 1), Scope: "binance", Kind: kind, Inverse: blMarketType() == banexg.MarketInverse, Symbol: sym,
+			Asset: banexg.AssetCrypto, Base: base, Quote: quote, Settle: settle, Multiplier: 1, Tick: 0.0001, Lot: 0.0001, MinQty: 0.0001,
+			Fractional: true, Maker: 0.0002, Taker: 0.0005, MaxLeverage: 20,
+			Rules: orm.InsRules{QtyStep: 0.0001, MinNotional: 1}}
+		if setErr := symbols.CacheChecked(exsList[i]); setErr != nil {
 			tb.Fatal(setErr)
 		}
 	}
+	coreState.SetPairs(sidsOf(exsList), nil)
 
 	policies := make([]*config.RunPolicyConfig, len(blStrategies))
 	for i, name := range blStrategies {
-		policies[i] = &config.RunPolicyConfig{Name: name}
+		policies[i] = &config.RunPolicyConfig{Name: name, Dirt: blCur.dirt}
 	}
-	account := &config.AccountConfig{Leverage: 5, MaxOpenOrders: 60}
+	lever := 5.0
+	if blCur.lever > 0 {
+		lever = blCur.lever
+	}
+	walletAmounts := map[string]float64{"USDT": 20_000}
+	if blCur.wallet != nil {
+		walletAmounts = blCur.wallet
+	}
+	account := &config.AccountConfig{Leverage: lever, MaxOpenOrders: 60}
 	cfgData := &config.Config{
 		Name:               "bt-baseline",
-		MarketType:         banexg.MarketLinear,
+		Markets:            config.SingleMarket("crypto", "binance", blMarketType()),
+		BaseCurrency:       blQuote(),
 		StakeAmount:        200,
-		Leverage:           5,
+		Leverage:           lever,
 		OpenVolRate:        1,
 		BTNetCost:          15,
 		BTSlippageBps:      2,
@@ -373,7 +434,7 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 		BTDelistPenaltyBps: 30,
 		MaxOpenOrders:      60,
 		MaxSimulOpen:       60,
-		WalletAmounts:      map[string]float64{"USDT": 20_000},
+		WalletAmounts:      walletAmounts,
 		Accounts:           map[string]*config.AccountConfig{"default": account},
 		RunTimeframes:      []string{blTF},
 		Pairs:              blSymbols,
@@ -384,7 +445,7 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 	deps := RuntimeDeps{
 		Core:           coreState,
 		Clock:          clock,
-		Market:         com.NewMarketStateWithExchange("binance", exchange),
+		Market:         com.NewMarketState(),
 		Batch:          strat.NewBatchState(),
 		Strategies:     strat.NewState(),
 		Orders:         ormo.NewOrderState(),
@@ -393,7 +454,7 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 		Accounts:       map[string]*config.AccountConfig{"default": account},
 		AccountsMu:     &sync.RWMutex{},
 		Symbols:        symbols,
-		Exchange:       exchange,
+		Markets:        marketsTyped(exchange, blMarketType()),
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -406,11 +467,11 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 		configure(deps.Trading.OrderManager("default").(*LocalOrderMgr))
 	}
 
-	tfScores := make(map[string]map[string]float64, len(blSymbols))
-	for _, sym := range blSymbols {
-		tfScores[sym] = map[string]float64{blTF: 1}
+	tfScores := make(map[int32]map[string]float64, len(exsList))
+	for _, ins := range exsList {
+		tfScores[ins.ID] = map[string]float64{blTF: 1}
 	}
-	if _, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, blSymbols, tfScores, deps.Orders); loadErr != nil {
+	if _, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, exsList, tfScores, deps.Orders); loadErr != nil {
 		tb.Fatalf("load strategy jobs: %v", loadErr)
 	}
 	InitOdSubsWithRuntimeDeps(&deps)
@@ -444,6 +505,13 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 		lastMS = bar.ms
 		endMS := bar.ms + blTFMS
 		trader.SetTimeMS(endMS)
+		if blCur.funding && !bar.warm && bar.ms%(8*3600*1000) == 0 {
+			// the funding settled at bar.ms, recorded before the bar that starts there
+			rate := blFundingRate(bar.sym, bar.ms/(8*3600*1000))
+			fund := &orm.DataSeries{Ins: exsList[bar.sym], TimeFrame: "8h", TimeMS: bar.ms - 8*3600*1000, EndMS: bar.ms, Closed: true,
+				Values: map[string]any{"rate": rate, "funding_rate": rate}}
+			blFeedFunding(deps, blSymbols[bar.sym], fund)
+		}
 		evt := orm.NewDataSeriesFromKline(exsList[bar.sym], blTF, &banexg.Kline{
 			Time: bar.ms, Open: bar.o, High: bar.h, Low: bar.l, Close: bar.c, Volume: 100_000, Quote: bar.c * 100_000,
 		}, nil, true, true)
@@ -459,9 +527,27 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 	if !dump {
 		return blResult{}
 	}
+	if mgr, ok := deps.Trading.OrderManager("default").(*LocalOrderMgr); ok {
+		if rejects := mgr.RejectCounts(); len(rejects) > 0 {
+			tb.Logf("%s: orders rejected by the ledger: %v", blCur.name, rejects)
+		}
+	}
 	fmt.Fprintf(&equity, "final equity=%s total=%s available=%s open=%d\n",
 		blNum(wallets.EquityWithOrders(openList())), blNum(wallets.TotalLegal(nil, true)), blNum(wallets.AvaLegal(nil)), len(openList()))
 
+	if ledger := wallets.Ledger(); ledger != nil {
+		// the cash of every currency: what the ledger holds once every position is closed
+		balances := ledger.Balances()
+		currencies := make([]string, 0, len(balances))
+		for currency := range balances {
+			currencies = append(currencies, currency)
+		}
+		sort.Strings(currencies)
+		for _, currency := range currencies {
+			b := balances[currency]
+			fmt.Fprintf(&equity, "cash %s free=%s margin=%s unsettled=%s\n", currency, blNum(b.Free), blNum(b.Margin), blNum(b.Unsettled))
+		}
+	}
 	orders := append(deps.Orders.HistoricalOrders(), openList()...)
 	sort.SliceStable(orders, func(a, b int) bool { return orders[a].ID < orders[b].ID })
 	var out strings.Builder
@@ -570,7 +656,12 @@ func blDiff(t *testing.T, name, got, want string) int {
 
 func blCompareGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("testdata", "bt_baseline", name)
+	dir := filepath.Join("testdata", "bt_baseline")
+	if alt := os.Getenv("BANBOT_BASELINE_DIR"); alt != "" {
+		// compare with (or record into) another set of results, e.g. testdata/bt_baseline/pre
+		dir = alt
+	}
+	path := filepath.Join(dir, name)
 	if os.Getenv("BANBOT_UPDATE_BASELINE") == "1" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -603,6 +694,41 @@ func blCompareGolden(t *testing.T, name, got string) {
 	}
 	if diffs := blDiff(t, name, got, string(want)); diffs > 0 {
 		t.Fatalf("%s: %d lines differ from the baseline", name, diffs)
+	}
+}
+
+// blFeedFunding hands a settled funding_rate point to the account's order manager, as the trader does for a
+// subscribed funding series.
+func blFeedFunding(deps RuntimeDeps, symbol string, evt *orm.DataSeries) {
+	if mgr, ok := deps.Trading.OrderManager("default").(*LocalOrderMgr); ok {
+		if ins, _ := deps.Symbols.Resolve(symbol); ins != nil {
+			mgr.RecordFundingSeries(ins.ID, evt)
+		}
+	}
+}
+
+// blVariants are the crypto workloads of the pre/post ledger comparison (TestBacktestCryptoGolden).
+var blVariants = []blVariant{
+	{name: "spot", market: banexg.MarketSpot, dirt: "long", lever: 1,
+		symbols: []string{"BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "DOGE/USDT", "LINK/USDT"}},
+	{name: "linear_funding", funding: true},
+	{name: "inverse_funding", market: banexg.MarketInverse, funding: true, wallet: map[string]float64{"USD": 20_000, "BTC": 1, "ETH": 10, "SOL": 200, "XRP": 30_000, "DOGE": 200_000, "LINK": 1500},
+		symbols: []string{"BTC/USD:BTC", "ETH/USD:ETH", "SOL/USD:SOL", "XRP/USD:XRP", "DOGE/USD:DOGE", "LINK/USD:LINK"}},
+}
+
+// TestBacktestCryptoGolden runs the workload on crypto spot, linear perpetuals with a real funding series and
+// inverse perpetuals with funding, and compares with the recorded results.
+func TestBacktestCryptoGolden(t *testing.T) {
+	for _, v := range blVariants {
+		t.Run(v.name, func(t *testing.T) {
+			blWith(v, func() {
+				bars := blGenBars()
+				res := blRun(t, bars, true)
+				orders := strings.Count(res.orders, "\n")
+				blCompareGolden(t, v.name+".summary.golden", fmt.Sprintf("orders=%d\n%s", orders, res.equity))
+				blCompareGolden(t, v.name+".orders.golden.gz", res.orders)
+			})
+		})
 	}
 }
 

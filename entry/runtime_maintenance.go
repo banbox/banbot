@@ -2,36 +2,15 @@ package entry
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
-
-func runExplicitLoadCalendars(args *config.CmdArgs) *errs.Error {
-	if args == nil || args.InPath == "" {
-		return errs.NewMsg(errs.CodeParamRequired, "--in is required")
-	}
-	session, snapshot, err := openExplicitEntrySession(args)
-	if err != nil {
-		return err
-	}
-	defer session.close()
-	rt, err := session.newStorageRuntime(snapshot, core.RunModeData, btime.UTCStamp())
-	if err != nil {
-		return err
-	}
-	defer func() { rt.Close(); rt.Join() }()
-	q, conn, err := rt.Storage.Conn(rt.Context())
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	return biz.LoadCalendarsWithDeps(&config.CmdArgs{InPath: snapshot.ParsePath(args.InPath)}, q, rt.Core.Log())
-}
 
 func runExplicitDataExport(args *config.CmdArgs) *errs.Error {
 	if args == nil || len(args.Configs) == 0 {
@@ -94,13 +73,13 @@ func runExplicitDataImport(args *config.CmdArgs) *errs.Error {
 		orm.KDataTransferDeps{Context: rt.Context(), Storage: rt.Storage, Symbols: symbols, Logger: rt.Core.Log(), KlineOptions: &options}, nil)
 }
 
-func loadDataTransferSymbols(ctx context.Context, q *orm.Queries, allocator *orm.SIDAllocator) (*orm.SymbolState, *errs.Error) {
+func loadDataTransferSymbols(ctx context.Context, q *orm.Queries, allocator *orm.SIDAllocator) (*orm.Catalog, *errs.Error) {
 	items, err := loadStoredKlineSyncSymbols(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	symbols := orm.NewSymbolStateWithAllocator(allocator)
-	if err := symbols.SetExSymbols(items); err != nil {
+	symbols := orm.NewCatalogWithAllocator(allocator)
+	if err := symbols.SetInstruments(items); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
 	return symbols, nil
@@ -123,12 +102,11 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	if dynamic || len(pairs) == 0 {
 		return errs.NewMsg(errs.CodeParamInvalid, "kline repair-ranges requires explicit pairs")
 	}
-	if err := orm.EnsureCurSymbolsWithRuntimeConfig(rt.Symbols, rt.Exchange, pairs, cfg, snapshot.DataDir, rt.Core); err != nil {
-		return err
-	}
-	exsList := make(map[int32]*orm.ExSymbol, len(pairs))
+	// newRuntime synced the markets and resolved the configured names (Runtime.SyncMarkets)
+	pairs, _ = rt.Config.View().StaticPairs()
+	exsList := make(map[int32]*orm.Instrument, len(pairs))
 	for _, pair := range pairs {
-		exs, symbolErr := rt.Symbols.GetExSymbolCur(pair)
+		exs, symbolErr := rt.Symbols.Resolve(pair)
 		if symbolErr != nil {
 			return symbolErr
 		}
@@ -164,14 +142,29 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer conn.Release()
-	sess = sess.WithSeriesSymbolState(rt.Symbols)
-	if cfg.Exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange config is required")
+	sess = sess.WithSeriesCatalog(rt.Symbols)
+	// storage only: the stored master of every configured venue, no venue session
+	venues := configVenueIDs(cfg)
+	for _, venue := range venues {
+		if err := sess.LoadVenue(venue); err != nil {
+			return err
+		}
 	}
-	if err := sess.LoadExgSymbols(cfg.Exchange.Name); err != nil {
-		return err
+	// a symbol is looked up on the venues in market label order
+	verifyArgs := *args
+	verifyArgs.Pairs = make([]string, 0, len(args.Pairs))
+	for _, pair := range args.Pairs {
+		if !strings.HasPrefix(pair, "sid:") {
+			for _, venue := range venues {
+				if ins := rt.Symbols.Get(venue, pair); ins != nil {
+					pair = fmt.Sprintf("sid:%d", ins.ID)
+					break
+				}
+			}
+		}
+		verifyArgs.Pairs = append(verifyArgs.Pairs, pair)
 	}
-	vArgs, err := orm.ParseVerifyArgsWithSymbolState(args, rt.Symbols, cfg.Exchange.Name, cfg.MarketType)
+	vArgs, err := orm.ParseVerifyArgsWithSymbolState(&verifyArgs, rt.Symbols, "", "")
 	if err != nil {
 		return err
 	}

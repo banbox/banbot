@@ -3,7 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"testing"
 )
 
@@ -15,7 +15,7 @@ func TestTerminalSettlementAccountCashQuantitiesAndDedup(t *testing.T) {
 					s, _, h, _ := testStore(t)
 					fundStrategies(t, s)
 					ctx := context.Background()
-					paper, _ := NewPaperAdapter(intentPrice("1000"), intentPrice("0.001"), decimal.Zero)
+					paper, _ := NewPaperAdapter(intentPrice("1000"), intentPrice("0.001"), dnum.Zero)
 					e := &OwnerExecutor{Handle: h, Token: h.Token(), Store: s, Adapter: paper}
 					a, b := int64(3), int64(-2)
 					if short {
@@ -76,7 +76,7 @@ func TestTerminalSettlementAccountCashQuantitiesAndDedup(t *testing.T) {
 					if applied, err := paper.ApplyTerminalSettlement(ctx, event); err != nil || applied {
 						t.Fatal("paper retry", applied, err)
 					}
-					event.CashValue = event.CashValue.Add(decimal.NewFromInt(1))
+					event.CashValue = event.CashValue.Add(dnum.NewFromInt(1))
 					if _, err := s.ApplyTerminalSettlement(ctx, event); err == nil {
 						t.Fatal("conflict accepted")
 					}
@@ -95,12 +95,12 @@ func TestTerminalSettlementPendingAndChronology(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	fundStrategies(t, s)
 	ctx := context.Background()
-	paper, _ := NewPaperAdapter(intentPrice("1000"), decimal.Zero, decimal.Zero)
+	paper, _ := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
 	e := &OwnerExecutor{Handle: h, Token: h.Token(), Store: s, Adapter: paper}
 	if _, err := e.PrepareRebalance(domainRequest("pending-terminal", 1, 10, "100", 3, -2)); err != nil {
 		t.Fatal(err)
 	}
-	event := TerminalSettlement{Instrument: ledgerInstrument(), CashValue: decimal.Zero, EventMS: 20, PublishedMS: 21, ReceivedMS: 25, AtMS: 24}
+	event := TerminalSettlement{Instrument: ledgerInstrument(), CashValue: dnum.Zero, EventMS: 20, PublishedMS: 21, ReceivedMS: 25, AtMS: 24}
 	if _, err := s.ApplyTerminalSettlement(ctx, event); err == nil {
 		t.Fatal("future receipt accepted")
 	}
@@ -130,7 +130,7 @@ func TestTerminalSettlementUncertainOrderBlocksAfterIntentExpiry(t *testing.T) {
 	if err := e.Send(order.ID, 11); err == nil {
 		t.Fatal("expected uncertain transport")
 	}
-	event := TerminalSettlement{Source: "terminal", SourceVersion: "v1", Instrument: ledgerInstrument(), CashValue: decimal.Zero, EventMS: 1000, PublishedMS: 1001, ReceivedMS: 1002, AtMS: 1002}
+	event := TerminalSettlement{Source: "terminal", SourceVersion: "v1", Instrument: ledgerInstrument(), CashValue: dnum.Zero, EventMS: 1000, PublishedMS: 1001, ReceivedMS: 1002, AtMS: 1002}
 	if _, err := s.ApplyTerminalSettlement(ctx, event); err == nil {
 		t.Fatal("unknown order bypassed terminal settlement guard")
 	}

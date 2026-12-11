@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/exg"
 	"reflect"
 	"strings"
 	"sync"
@@ -35,7 +36,7 @@ func completeTraderDepsForTest(overrides RuntimeDeps) RuntimeDeps {
 		overrides.Clock = btime.NewClockState(false, nil)
 	}
 	if overrides.Market == nil {
-		overrides.Market = com.NewMarketState("test")
+		overrides.Market = com.NewMarketState()
 	}
 	if overrides.Batch == nil {
 		overrides.Batch = strat.NewBatchState()
@@ -62,13 +63,13 @@ func completeTraderDepsForTest(overrides RuntimeDeps) RuntimeDeps {
 		overrides.AccountsMu = &sync.RWMutex{}
 	}
 	if overrides.Symbols == nil {
-		overrides.Symbols = orm.NewSymbolState()
+		overrides.Symbols = orm.NewCatalog()
 	}
 	if overrides.DefaultAccount == "" {
 		overrides.DefaultAccount = "default"
 	}
-	if overrides.Exchange == nil {
-		overrides.Exchange = &banexg.Exchange{}
+	if overrides.Markets.Len() == 0 {
+		overrides.Markets = exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))
 	}
 	if err := BindRuntimeDeps(overrides); err != nil {
 		panic(err)
@@ -96,7 +97,10 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 		// receive market/clock/callback dependencies, never trading authority.
 		"HubOrderBridge", "SharedExecution", "SharedOrderBridge",
 		"Core", "Clock", "Market", "Batch", "Strategies", "Orders", "Trading", "Config", "Accounts",
-		"AccountsMu", "Symbols", "Catalog", "Callbacks", "Storage", "Exchange", "Scheduler", "Notifications",
+		"AccountsMu", "Symbols", "Catalog", "Callbacks", "Storage",
+		// CorpActions feeds the account ledger's ex-date catch-up (corpCatchup): an account-service dependency, not
+		// a data-provider one (providers read corporate actions through Storage).
+		"CorpActions", "Markets", "Scheduler", "Notifications",
 		"Dump", "DefaultAccount",
 	}
 	if got := structFieldNames(reflect.TypeOf(RuntimeDeps{})); !reflect.DeepEqual(got, wantRuntimeFields) {
@@ -106,27 +110,30 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 		// Generation preparation sets these only on an isolated provider copy.
 		"SubscriptionContext", "IsolatedSubscriptions",
 		"Core", "Clock", "Config", "Market", "Symbols", "Storage", "Strategies", "Catalog", "Dump",
-		"Callbacks", "Exchange", "IdentityErr", "ExchangeName", "MarketType",
+		"Callbacks", "Markets", "Exchange",
+		// scopes and limitGaps are the provider's own shared state: created by the data package for the root
+		// dependencies and shared by its market views, never supplied by the runtime projection.
+		"scopes", "limitGaps", "IdentityErr", "ExchangeName", "MarketType",
 	}
 	if got := structFieldNames(reflect.TypeOf(data.RuntimeDeps{})); !reflect.DeepEqual(got, wantDataFields) {
 		t.Fatalf("data.RuntimeDeps fields = %v, want %v; update RuntimeDeps.DataDeps for every added field", got, wantDataFields)
 	}
-	coreState := &core.State{ExgName: "runtime-exchange", Market: banexg.MarketSpot}
+	coreState := &core.State{}
 	clock := btime.NewClockState(false, nil)
 	snapshot := config.NewSnapshot(&config.Config{})
-	market := com.NewMarketState("test")
-	symbols := orm.NewSymbolState()
+	market := com.NewMarketState()
+	symbols := orm.NewCatalog()
 	storage := &orm.Storage{}
 	strategies := strat.NewState()
 	catalog := data.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
-	exchange := &banexg.Exchange{}
+	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}})
 	deps := RuntimeDeps{
 		HubOrderBridge: &HubOrderBridgeConfig{},
 		Core:           coreState, Clock: clock, Config: snapshot, Market: market, Symbols: symbols,
 		Storage: storage, Strategies: strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks,
-		Exchange: exchange,
+		Markets: marketsTyped(exchange, banexg.MarketSpot),
 	}
 	projected := deps.DataDeps()
 	if projected.SubscriptionContext != nil || projected.IsolatedSubscriptions {
@@ -135,18 +142,21 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	if projected.Core != coreState || projected.Clock != clock || projected.Config != snapshot ||
 		projected.Market != market || projected.Symbols != symbols || projected.Storage != storage ||
 		projected.Strategies != strategies || projected.Catalog != catalog || projected.Dump != dump ||
-		projected.Callbacks != callbacks || projected.Exchange != exchange {
+		projected.Callbacks != callbacks || projected.Markets != deps.Markets ||
+		projected.ForMarket(deps.Markets.First()).Exchange != exchange {
 		t.Fatalf("data dependency projection dropped a sentinel: %#v", projected)
 	}
-	if projected.ExchangeName != coreState.ExgName || projected.MarketType != coreState.Market {
-		t.Fatalf("data identity = %q/%q, want %q/%q", projected.ExchangeName, projected.MarketType, coreState.ExgName, coreState.Market)
+	// the identity of the data view is that of the runtime's only market
+	if name, market, err := projected.ResolveIdentity(); err != nil || name != "runtime-exchange" || market != banexg.MarketSpot {
+		t.Fatalf("data identity = %q/%q (%v), want runtime-exchange/spot", name, market, err)
 	}
 }
 
 func TestRuntimeDepsDataProjectionPreservesIdentityFailures(t *testing.T) {
-	projected := (RuntimeDeps{Exchange: &panicInfoProjectionExchange{}}).DataDeps()
-	if projected.IdentityErr == nil || !strings.Contains(projected.IdentityErr.Error(), "projection identity") {
-		t.Fatalf("identity error = %v, want adapter panic", projected.IdentityErr)
+	projected := (RuntimeDeps{Markets: exg.MarketsOf(&panicInfoProjectionExchange{})}).DataDeps()
+	// the adapter failure surfaces where the identity is asked for, never as an empty identity
+	if _, _, err := projected.ResolveIdentity(); err == nil || !strings.Contains(err.Error(), "projection identity") {
+		t.Fatalf("identity error = %v, want adapter panic", err)
 	}
 }
 
@@ -166,13 +176,13 @@ func TestBindRuntimeDepsDoesNotLeaveStrategyHalfBound(t *testing.T) {
 	first.Strategies, first.Orders = strategies, orders
 	second.Strategies, second.Orders = strategies, orders
 
-	if !orders.BindRuntimeOnce(second.Core, second.Clock, second.Market.Prices, second.Exchange, second.ConfigView()) {
+	if !orders.BindRuntimeOnce(second.Core, second.Clock, second.Market.Prices, nil, second.ConfigView()) {
 		t.Fatal("failed to prepare order state owned by the second runtime")
 	}
 	if err := BindRuntimeDeps(first); err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("first bind error = %v, want foreign order state", err)
 	}
-	if !strategies.CanBindRuntime(second.Core, second.Clock, second.ConfigView(), second.Symbols, second.Exchange, second.AccountsMu, orders) {
+	if !strategies.CanBindRuntime(second.Core, second.Clock, second.ConfigView(), second.Symbols, second.Markets, second.AccountsMu, orders) {
 		t.Fatal("failed bind left the shared strategy state claimed")
 	}
 	if err := BindRuntimeDeps(second); err != nil {
@@ -189,9 +199,7 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 				"options": map[string]interface{}{"format": "compact"},
 			}},
 			APIServer: &config.AccPwdRole{Pwd: "password", Role: "admin"},
-			Exchanges: map[string]*config.ExgApiSecrets{
-				"runtime-exchange": {Prod: &config.ApiSecretConfig{APIKey: "key"}},
-			},
+			Venue:     "runtime-exchange", Prod: &config.ApiSecretConfig{APIKey: "key"},
 		},
 	}
 	trader := newCompleteTraderForTest(t, RuntimeDeps{
@@ -253,28 +261,37 @@ func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
 	}
 }
 
-func TestRefreshPairsWithSymbolStateRejectsLegacyFallback(t *testing.T) {
-	symbols := orm.NewSymbolStateWithIdentity("runtime", "spot")
-	oldPairs, oldPairsMap := core.LegacyPairStateSnapshot()
-	t.Cleanup(func() { core.ReplaceLegacyPairState(oldPairs, oldPairsMap) })
-	core.SetLegacyPairs([]string{"legacy"}, nil)
-
-	_, _, err := RefreshPairsWithSymbolState(symbols, false, 100, nil)
-	if err == nil || err.Code != core.ErrBadConfig {
-		t.Fatalf("symbol-only pair refresh error = %v, want ErrBadConfig", err)
+func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
+	symbols := orm.NewCatalogForVenue("runtime")
+	state, stateErr := core.NewState(nil)
+	if stateErr != nil {
+		t.Fatal(stateErr)
 	}
-	pairs, pairsMap := core.LegacyPairStateSnapshot()
-	if len(pairs) != 1 || pairs[0] != "legacy" || !pairsMap["legacy"] {
-		t.Fatalf("legacy pair state changed on rejected refresh: %v/%v", pairs, pairsMap)
+	state.SetPairs([]int32{77}, nil)
+
+	for name, deps := range map[string]*RuntimeDeps{
+		"nil deps":    nil,
+		"symbol-only": {Core: state, Symbols: symbols},
+	} {
+		_, _, err := RefreshPairsWithRuntimeDeps(deps, false, 100, nil)
+		if err == nil || err.Code != core.ErrBadConfig {
+			t.Fatalf("%s pair refresh error = %v, want ErrBadConfig", name, err)
+		}
+	}
+	if _, err := RefreshJobsWithRuntimeDeps(nil, symbols, nil, nil, false, nil); err == nil {
+		t.Fatal("job refresh without runtime dependencies was accepted")
+	}
+	if len(state.Pairs) != 1 || state.Pairs[0] != 77 || !state.PairEnabled(77) {
+		t.Fatalf("runtime pair state changed on rejected refresh: %v", state.Pairs)
 	}
 }
 
-func TestNewTraderWithRuntimeDepsRejectsNonComparableBoundExchange(t *testing.T) {
+func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.T) {
 	exchange := nonComparableRuntimeExchange{values: []string{"runtime"}}
 	deps := RuntimeDeps{
 		Core:           &core.State{},
 		Clock:          btime.NewClockState(false, nil),
-		Market:         com.NewMarketState("test"),
+		Market:         com.NewMarketState(),
 		Batch:          strat.NewBatchState(),
 		Strategies:     strat.NewState(),
 		Orders:         ormo.NewOrderState(),
@@ -282,15 +299,16 @@ func TestNewTraderWithRuntimeDepsRejectsNonComparableBoundExchange(t *testing.T)
 		Config:         config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}),
 		Accounts:       map[string]*config.AccountConfig{"default": {}},
 		AccountsMu:     &sync.RWMutex{},
-		Symbols:        orm.NewSymbolState(),
-		Exchange:       exchange,
+		Symbols:        orm.NewCatalog(),
+		Markets:        exg.MarketsOf(exchange),
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {
 		t.Fatal(err)
 	}
-	_, err := NewTraderWithRuntimeDeps(deps)
-	if err == nil || (!strings.Contains(err.Error(), "strategy state") && !strings.Contains(err.Error(), "order state")) {
+	// The runtime is identified by its market set, never by comparing adapters: a non-comparable adapter value
+	// neither panics nor breaks the binding check.
+	if _, err := NewTraderWithRuntimeDeps(deps); err != nil {
 		t.Fatalf("non-comparable exchange bind error = %v", err)
 	}
 }
@@ -302,7 +320,7 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 		return RuntimeDeps{
 			Core:           &core.State{},
 			Clock:          btime.NewClockState(false, nil),
-			Market:         com.NewMarketState("test"),
+			Market:         com.NewMarketState(),
 			Batch:          strat.NewBatchState(),
 			Strategies:     strategies,
 			Orders:         orders,
@@ -310,13 +328,13 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 			Config:         config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}),
 			Accounts:       map[string]*config.AccountConfig{"default": {}},
 			AccountsMu:     &sync.RWMutex{},
-			Symbols:        orm.NewSymbolState(),
-			Exchange:       exchange,
+			Symbols:        orm.NewCatalog(),
+			Markets:        exg.MarketsOf(exchange),
 			DefaultAccount: "default",
 		}
 	}
-	first := makeDeps(&banexg.Exchange{})
-	second := makeDeps(&banexg.Exchange{})
+	first := makeDeps(exg.AsBanExchange(&banexg.Exchange{}))
+	second := makeDeps(exg.AsBanExchange(&banexg.Exchange{}))
 	results := make(chan *errs.Error, 2)
 	go func() { results <- BindRuntimeDeps(first) }()
 	go func() { results <- BindRuntimeDeps(second) }()
@@ -331,32 +349,27 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 	}
 }
 
-func TestTraderExplicitRuntimeDoesNotReadLegacyStrategyJobs(t *testing.T) {
-	oldAccounts, oldInfoJobs := config.Accounts, strat.AccInfoJobs
-	config.Accounts = map[string]*config.AccountConfig{config.DefAcc: {}}
+// A trader without a strategy state is rejected; jobs registered in another
+// runtime's state are never dispatched through it.
+func TestTraderWithoutStrategyStateDispatchesNoJobs(t *testing.T) {
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{config.DefAcc: {}}
+	t.Cleanup(func() { testAccounts = oldAccounts })
 	called := 0
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{
-		config.DefAcc: {
-			strat.DataSubKey("macro", 1, "1d"): {
-				"legacy": {
-					Strat: &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { called++ }},
-				},
-			},
-		},
-	}
-	t.Cleanup(func() {
-		config.Accounts, strat.AccInfoJobs = oldAccounts, oldInfoJobs
+	other := strat.NewState()
+	other.SetInfoJobMap(config.DefAcc, strat.DataSubKey("macro", 1, "1d"), &strat.StratJob{
+		Strat: &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { called++ }},
 	})
 
 	trader := Trader{runtime: &RuntimeDeps{Strategies: nil}}
 	err := trader.feedDataOnlySeries(
 		&orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d"},
-		&orm.ExSymbol{ID: 1, Symbol: "BTC/USDT"},
+		&orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	)
 	if err == nil {
 		t.Fatal("explicit trader with missing strategy state was not rejected")
 	}
 	if called != 0 {
-		t.Fatalf("explicit trader dispatched %d legacy callbacks", called)
+		t.Fatalf("trader dispatched %d callbacks of another runtime", called)
 	}
 }

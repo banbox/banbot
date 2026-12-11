@@ -12,10 +12,10 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // portFixture is newHubTSFixture over either transport of the same Hub API:
@@ -51,7 +51,7 @@ func newPortFixture(t *testing.T, local bool) *portFixture {
 	if err = port.Register(context.Background(), execution.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	bridge := &biz.HubOrderBridgeConfig{Client: port, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json")}
+	bridge := &biz.HubOrderBridgeConfig{Client: port, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json"), SyncSend: true}
 	rt, err := owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func forBothPorts(t *testing.T, run func(t *testing.T, f *portFixture)) {
 
 func TestHubPortParityEntryExitRestart(t *testing.T) {
 	forBothPorts(t, func(t *testing.T, f *portFixture) {
-		symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+		symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 		req := &strat.EnterReq{CommandID: "open", Tag: "remote"}
 		od, err := f.manager.EnterOrder(symbol, "ws", req)
 		if err != nil || od == nil {
@@ -119,14 +119,14 @@ func TestHubPortParityEntryExitRestart(t *testing.T) {
 
 func TestHubPortParityLimitFillAndEdit(t *testing.T) {
 	forBothPorts(t, func(t *testing.T, f *portFixture) {
-		symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+		symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 		od, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "lim", Tag: "lim", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 		if err != nil || od == nil || od.Enter.Filled != 0 {
 			t.Fatalf("resting limit: %+v %v", od, err)
 		}
 		hubTSObserve(t, f.hubTSFixture, 90)
 		got := hubTSOrder(t, f.hubTSFixture, od.ID)
-		if got.Enter.Filled != 1 || !decimal.NewFromFloat(got.Enter.Average).Equal(decimal.NewFromInt(90)) {
+		if got.Enter.Filled != 1 || !dnum.NewFromFloat(got.Enter.Average).Equal(dnum.NewFromInt(90)) {
 			t.Fatalf("limit fill: %+v", got.Enter)
 		}
 	})
@@ -136,10 +136,10 @@ func TestHubPortParityRejectionsDropAndRestart(t *testing.T) {
 	t.Run("off tick", func(t *testing.T) {
 		forBothPorts(t, func(t *testing.T, f *portFixture) {
 			instrument := f.owner.bridge.Instruments["BTC"]
-			instrument.PriceTick = decimal.RequireFromString("0.1")
+			instrument.PriceTick = dnum.RequireFromString("0.1")
 			f.owner.bridge.Instruments["BTC"] = instrument
 			refusals := f.countRefusals()
-			symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+			symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 			req := &strat.EnterReq{CommandID: "off-tick", Tag: "tick", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 110.5}
 			assertDroppedCleanly(t, f.hubTSFixture, symbol, req)
 			if refusals.Load() != 1 {
@@ -151,7 +151,7 @@ func TestHubPortParityRejectionsDropAndRestart(t *testing.T) {
 	t.Run("risk limit", func(t *testing.T) {
 		forBothPorts(t, func(t *testing.T, f *portFixture) {
 			refusals := f.countRefusals()
-			symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+			symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 			first, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "big-1", Tag: "big", Amount: 9})
 			if err != nil || first == nil {
 				t.Fatalf("first entry: %v, %v", first, err)
@@ -174,7 +174,7 @@ func TestHubPortParityVenueMinimumDrop(t *testing.T) {
 		instrument := f.owner.bridge.Instruments["BTC"]
 		instrument.MinSteps = 10
 		f.owner.bridge.Instruments["BTC"] = instrument
-		symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+		symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 		fills := f.owner.adapter.Metrics().Fills
 		od, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "tiny", Tag: "tiny", Amount: 0.5})
 		if err != nil || od != nil || f.owner.adapter.Metrics().Fills != fills || f.manager.LastError() != nil {
@@ -189,7 +189,7 @@ func TestHubPortParityVenueMinimumDrop(t *testing.T) {
 
 func TestHubPortParityFencedWriterFailsClosed(t *testing.T) {
 	forBothPorts(t, func(t *testing.T, f *portFixture) {
-		symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+		symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 		lease, err := f.client.WriterLease(context.Background(), f.owner.key, "ts")
 		if err != nil {
 			t.Fatal(err)

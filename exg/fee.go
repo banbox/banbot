@@ -3,6 +3,7 @@ package exg
 import (
 	"strings"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -14,7 +15,7 @@ func OrderFee(exchange banexg.BanExchange, symbol string, orderType *string, sid
 	maker := strings.Contains(*orderType, "limit")
 	if *orderType == banexg.OdTypeLimit {
 		if maker {
-			*orderType = banexg.OdTypeLimitMaker
+			*orderType = core.OdTypeLimitMaker
 		} else {
 			*orderType = "limit_taker"
 		}

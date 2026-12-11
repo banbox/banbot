@@ -16,6 +16,7 @@ import (
 
 type snapshotLeverageExchange struct {
 	banexg.BanExchange
+	id        string
 	loadCalls int
 	initCalls int
 	loadErr   *errs.Error
@@ -24,6 +25,7 @@ type snapshotLeverageExchange struct {
 type snapshotMarketExchange struct {
 	banexg.BanExchange
 	info      *banexg.ExgInfo
+	base      *banexg.Exchange
 	loadCalls int
 }
 
@@ -31,11 +33,24 @@ func (e *snapshotMarketExchange) Info() *banexg.ExgInfo {
 	return e.info
 }
 
+// GetExg exposes the market catalog the way a banexg adapter does.
+func (e *snapshotMarketExchange) GetExg() *banexg.Exchange {
+	if e.base == nil {
+		e.base = &banexg.Exchange{ExgInfo: e.info}
+	}
+	return e.base
+}
+
 func (e *snapshotMarketExchange) LoadMarkets(bool, map[string]interface{}) (banexg.MarketMap, *errs.Error) {
 	e.loadCalls++
 	return banexg.MarketMap{"LIVE/USDT:USDT": {
 		ID: "LIVEUSDT", Symbol: "LIVE/USDT:USDT", Linear: true, Precision: &banexg.Precision{Price: 1},
 	}}, nil
+}
+
+// Info names the venue: the snapshot option is looked up under `venues.<id>`.
+func (e *snapshotLeverageExchange) Info() *banexg.ExgInfo {
+	return &banexg.ExgInfo{ID: e.id}
 }
 
 func (e *snapshotLeverageExchange) LoadLeverageBrackets(bool, map[string]interface{}) *errs.Error {
@@ -59,11 +74,11 @@ func TestMergeHistoricalMarketSnapshotRestoresExecutionRules(t *testing.T) {
 		ID: "HIFIUSDT", Symbol: "HIFI/USDT:USDT", Type: "swap",
 		Linear: true, Contract: true, Active: true, ContractSize: 1, Maker: 0.001,
 		Precision: &banexg.Precision{Price: 4, Amount: 0, Base: 8, Quote: 8},
-		Limits:    &banexg.MarketLimits{Amount: &banexg.LimitRange{Min: 1, Max: 10_000_000}},
+		Limits:    banexg.MarketLimits{Amount: banexg.LimitRange{Min: 1, Max: 10_000_000}},
 	}
 	markets := banexg.MarketMap{current.Symbol: current}
-	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
-	count, err := mergeHistoricalMarketSnapshot(info, markets, &historicalMarketSnapshot{
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	count, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{historical.Symbol: historical},
 	})
@@ -75,10 +90,10 @@ func TestMergeHistoricalMarketSnapshotRestoresExecutionRules(t *testing.T) {
 		got.Precision.ModePrice != banexg.PrecModeDecimalPlace || got.Maker != historical.Maker || !got.Active {
 		t.Fatalf("historical market was not applied authoritatively: %#v", got)
 	}
-	if got.Limits == historical.Limits || got.Limits.Amount == historical.Limits.Amount {
-		t.Fatal("historical limits must be copied")
+	if got.Limits != historical.Limits {
+		t.Fatal("historical limits must be preserved")
 	}
-	if info.Markets[got.Symbol] != got || len(info.MarketsById[got.ID]) != 1 {
+	if store.Markets[got.Symbol] != got || len(store.MarketsById[got.ID]) != 1 {
 		t.Fatal("market indexes were not rebuilt")
 	}
 }
@@ -89,8 +104,8 @@ func TestMergeHistoricalMarketSnapshotAddsDelistedMarket(t *testing.T) {
 		Precision: &banexg.Precision{Price: 3, Amount: 0},
 	}
 	markets := make(banexg.MarketMap)
-	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
-	if _, err := mergeHistoricalMarketSnapshot(info, markets, &historicalMarketSnapshot{
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	if _, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{historical.Symbol: historical},
 	}); err != nil {
@@ -113,8 +128,8 @@ func TestMergeHistoricalMarketSnapshotReplacesLiveMarketSet(t *testing.T) {
 		ID: "BTCUSDT", Symbol: symbol, Linear: true, Contract: true, Maker: 0.001,
 		Precision: &banexg.Precision{Price: 2},
 	}
-	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
-	if _, err := mergeHistoricalMarketSnapshot(info, markets, &historicalMarketSnapshot{
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	if _, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{symbol: historical},
 	}); err != nil {
@@ -129,8 +144,8 @@ func TestMergeHistoricalMarketSnapshotRejectsMalformedEntryWithoutMutation(t *te
 	live := &banexg.Market{ID: "BTCUSDT", Symbol: "BTC/USDT:USDT", Linear: true,
 		Precision: &banexg.Precision{Price: 1}}
 	markets := banexg.MarketMap{live.Symbol: live}
-	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
-	_, err := mergeHistoricalMarketSnapshot(info, markets, &historicalMarketSnapshot{
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	_, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{"BROKEN/USDT:USDT": {
 			ID: "BROKENUSDT", Symbol: "BROKEN/USDT:USDT", Linear: true,
@@ -139,8 +154,8 @@ func TestMergeHistoricalMarketSnapshotRejectsMalformedEntryWithoutMutation(t *te
 	if err == nil {
 		t.Fatal("malformed snapshot market was accepted")
 	}
-	if len(markets) != 1 || markets[live.Symbol] != live || info.Markets != nil {
-		t.Fatalf("failed snapshot mutated live market state: markets=%#v info=%#v", markets, info.Markets)
+	if len(markets) != 1 || markets[live.Symbol] != live || store.Markets != nil {
+		t.Fatalf("failed snapshot mutated live market state: markets=%#v info=%#v", markets, store.Markets)
 	}
 }
 
@@ -150,8 +165,8 @@ func TestMergeHistoricalMarketSnapshotSupportsSpot(t *testing.T) {
 	markets := banexg.MarketMap{"LIVE/USDT": {
 		ID: "LIVEUSDT", Symbol: "LIVE/USDT", Spot: true, Precision: &banexg.Precision{Price: 1},
 	}}
-	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}
-	if _, err := mergeHistoricalMarketSnapshot(info, markets, &historicalMarketSnapshot{
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}, &banexg.MarketStore{}
+	if _, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketSpot, Markets: banexg.MarketMap{spot.Symbol: spot},
 	}); err != nil {
 		t.Fatal(err)
@@ -163,11 +178,11 @@ func TestMergeHistoricalMarketSnapshotSupportsSpot(t *testing.T) {
 
 func TestLoadMarketsUsesSnapshotWithoutLiveMarketRequest(t *testing.T) {
 	originalBacktest := core.BackTestMode
-	originalExchange := config.Exchange
+	originalVenues := DefaultConfig().Venues
 	originalDataDir := config.DataDir
 	t.Cleanup(func() {
 		core.BackTestMode = originalBacktest
-		config.Exchange = originalExchange
+		DefaultConfig().Venues = originalVenues
 		config.DataDir = originalDataDir
 	})
 	core.BackTestMode = true
@@ -189,10 +204,8 @@ func TestLoadMarketsUsesSnapshotWithoutLiveMarketRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	config.Exchange = &config.ExchangeConfig{
-		Name: "binance", Items: map[string]map[string]interface{}{
-			"binance": {"market_snapshot": "@snapshot.json", "market_snapshot_sha256": hash},
-		},
+	DefaultConfig().Venues = map[string]map[string]interface{}{
+		"binance": {"market_snapshot": "@snapshot.json", "market_snapshot_sha256": hash},
 	}
 	exchange := &snapshotMarketExchange{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}
 	markets, loadErr := LoadMarkets(exchange, false)
@@ -223,12 +236,10 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 	cfg := &config.Config{
-		Exchange: &config.ExchangeConfig{
-			Name: "binance", Items: map[string]map[string]interface{}{
-				"binance": {"market_snapshot": "@runtime.json", "market_snapshot_sha256": hash},
-			},
+		Markets: config.SingleMarket("crypto", "binance", banexg.MarketLinear),
+		Venues: map[string]map[string]interface{}{
+			"binance": {"market_snapshot": "@runtime.json", "market_snapshot_sha256": hash},
 		},
-		MarketType: banexg.MarketLinear,
 	}
 	runtimeSnapshot := config.NewSnapshotWithDirs(cfg, dataDir, "")
 	runtimeCore, stateErr := core.NewState(nil)
@@ -238,7 +249,7 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 	defer runtimeCore.Close()
 	runtimeCore.SetRunMode(core.RunModeBackTest)
 	exchange := &snapshotMarketExchange{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}
-	markets, loadErr := LoadMarketsWithRuntime(NewSymbolStateWithIdentity("binance", banexg.MarketLinear), exchange,
+	markets, loadErr := LoadMarketsWithRuntime(NewCatalogForVenue("binance"), exchange,
 		false, runtimeSnapshot, runtimeCore)
 	if loadErr != nil {
 		t.Fatal(loadErr)
@@ -267,8 +278,8 @@ func TestMarketSnapshotModeIncludesDataCommandsButNotLive(t *testing.T) {
 }
 
 func TestMergeHistoricalMarketSnapshotRejectsWrongExchange(t *testing.T) {
-	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
-	_, err := mergeHistoricalMarketSnapshot(info, make(banexg.MarketMap), &historicalMarketSnapshot{
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	_, err := mergeHistoricalMarketSnapshot(info, store, make(banexg.MarketMap), &historicalMarketSnapshot{
 		Exchange: "other", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{"OLD/USDT:USDT": {Symbol: "OLD/USDT:USDT", Linear: true,
 			Precision: &banexg.Precision{Price: 3}}},
@@ -280,8 +291,8 @@ func TestMergeHistoricalMarketSnapshotRejectsWrongExchange(t *testing.T) {
 
 func TestRegistrationMarketsIncludesInactiveSnapshotMarket(t *testing.T) {
 	inactive := &banexg.Market{Symbol: "OLD/USDT:USDT", Type: banexg.MarketLinear, Active: false}
-	info := &banexg.ExgInfo{MarketType: banexg.MarketLinear, Markets: banexg.MarketMap{inactive.Symbol: inactive}}
-	got := registrationMarkets(info, make(banexg.MarketMap), true)
+	info := &banexg.ExgInfo{MarketType: banexg.MarketLinear}
+	got := registrationMarkets(info, banexg.MarketMap{inactive.Symbol: inactive}, make(banexg.MarketMap), true)
 	if got[inactive.Symbol] != inactive {
 		t.Fatal("inactive snapshot market was not registered for backtest identity")
 	}
@@ -289,34 +300,37 @@ func TestRegistrationMarketsIncludesInactiveSnapshotMarket(t *testing.T) {
 
 func TestMarketSnapshotUsesDeterministicLeverageBrackets(t *testing.T) {
 	originalBacktest := core.BackTestMode
-	originalExchange := config.Exchange
+	originalVenues := DefaultConfig().Venues
 	t.Cleanup(func() {
 		core.BackTestMode = originalBacktest
-		config.Exchange = originalExchange
+		DefaultConfig().Venues = originalVenues
 	})
 	core.BackTestMode = true
-	config.Exchange = &config.ExchangeConfig{
-		Name: "binance",
-		Items: map[string]map[string]interface{}{
-			"binance": {"market_snapshot": "@market-snapshots/frozen.json"},
-		},
+	DefaultConfig().Venues = map[string]map[string]interface{}{
+		"binance": {"market_snapshot": "@market-snapshots/frozen.json"},
 	}
-	exchange := &snapshotLeverageExchange{}
+	exchange := &snapshotLeverageExchange{id: "binance"}
 	initializeLeverageBrackets(exchange, "default")
 	if exchange.loadCalls != 0 || exchange.initCalls != 1 {
 		t.Fatalf("load calls = %d, init calls = %d; want 0, 1", exchange.loadCalls, exchange.initCalls)
+	}
+	// the snapshot of one venue does not freeze the brackets of another
+	other := &snapshotLeverageExchange{id: "okx"}
+	initializeLeverageBrackets(other, "default")
+	if other.loadCalls != 1 || other.initCalls != 0 {
+		t.Fatalf("other venue load calls = %d, init calls = %d; want 1, 0", other.loadCalls, other.initCalls)
 	}
 }
 
 func TestLeverageBracketLoadingPreservesNormalFallback(t *testing.T) {
 	originalBacktest := core.BackTestMode
-	originalExchange := config.Exchange
+	originalVenues := DefaultConfig().Venues
 	t.Cleanup(func() {
 		core.BackTestMode = originalBacktest
-		config.Exchange = originalExchange
+		DefaultConfig().Venues = originalVenues
 	})
 	core.BackTestMode = false
-	config.Exchange = nil
+	DefaultConfig().Venues = nil
 
 	success := &snapshotLeverageExchange{}
 	initializeLeverageBrackets(success, "default")

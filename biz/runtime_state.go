@@ -1,16 +1,20 @@
 package biz
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // TradingState owns the account-scoped managers and wallets for one Runtime.
 // The registries remain concrete maps behind the state so lookup and lazy
-// writes use one per-runtime lock. The legacy package maps remain available
-// only through compatibility facades.
+// writes use one per-runtime lock. There are no package-level registries.
 type TradingState struct {
 	orderManagers map[string]IOrderMgr
 	wallets       map[string]*BanWallets
 	registryMu    sync.RWMutex
 	triggerMu     sync.Mutex
+	// acctNames caches the sorted account names of the runtime (see executionAccountNames).
+	acctNames atomic.Pointer[accountNamesCache]
 }
 
 func NewTradingState() *TradingState {

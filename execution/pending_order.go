@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // PendingOrder is the checkpointed execution state of one economic lot. The
@@ -21,7 +21,7 @@ type PendingOrder struct {
 	Desired              int64
 	Canceled             bool
 	Protections          map[string]EligibleIntent
-	ProtectionLevels     map[string]decimal.Decimal
+	ProtectionLevels     map[string]dnum.Dec
 	ProtectionDone       map[string]bool
 	LastProtection       ProtectionKind
 	NativeProtectionID   string
@@ -34,6 +34,10 @@ type PendingOrder struct {
 	// sequence it behind an opposite-side reduction of the same strategy. It
 	// orders the next conflict (see sequenceOpposite) and resets on execution.
 	ReductionHolds int `json:",omitempty"`
+	// ProtectionRefusals counts the stop-loss/take-profit exits the venue refused; the trigger is held until
+	// ProtectionRetryAtMS before it fires again (submit_policy.go).
+	ProtectionRefusals  int   `json:",omitempty"`
+	ProtectionRetryAtMS int64 `json:",omitempty"`
 	// OCOGroup is the optional One-Cancels-the-Other entry group key, scoped by
 	// (strategy, instrument) at resolution; OCOSeq is the owner's admission
 	// order of the member (tie-break, see resolvePendingOCO).
@@ -45,9 +49,12 @@ type PendingOrder struct {
 // (SL, TP, trailing); the caller must cancel/reconcile the outstanding entry
 // before CommitProtection uses the final held quantity.
 func (o *PendingOrder) AdvanceProtection(account AccountKey, instrument Instrument, specs []PositionProtection,
-	signed int64, basis, price decimal.Decimal, now, bar int64,
+	signed int64, basis, price dnum.Dec, now, bar int64,
 ) (ProtectionKind, int64, error) {
 	if o.Exit != nil && o.Exit.State != Canceled && o.Exit.State != Filled && o.Exit.State != Expired {
+		return "", 0, nil
+	}
+	if now < o.ProtectionRetryAtMS {
 		return "", 0, nil
 	}
 	held := absSteps(signed)
@@ -61,12 +68,12 @@ func (o *PendingOrder) AdvanceProtection(account AccountKey, instrument Instrume
 		o.Protections = make(map[string]EligibleIntent)
 	}
 	if o.ProtectionLevels == nil {
-		o.ProtectionLevels = make(map[string]decimal.Decimal)
+		o.ProtectionLevels = make(map[string]dnum.Dec)
 	}
 	if o.ProtectionDone == nil {
 		o.ProtectionDone = make(map[string]bool)
 	}
-	fillPrice := basis.Div(decimal.NewFromInt(held).Mul(instrument.QuantityStep).Mul(instrument.ContractSize))
+	fillPrice := basis.Div(dnum.NewFromInt(held).Mul(instrument.QuantityStep).Mul(instrument.ContractSize))
 	byKind := make(map[ProtectionKind]PositionProtection)
 	for _, spec := range specs {
 		byKind[spec.Kind] = spec
@@ -90,7 +97,7 @@ func (o *PendingOrder) AdvanceProtection(account AccountKey, instrument Instrume
 				side = Buy
 			}
 			template := EligibleIntent{ID: VirtualIntentID(fmt.Sprintf("legacy-%s/%s", kind, o.Lot)), Account: account, Strategy: o.Strategy, Lot: o.Lot, Instrument: instrument.ID, Kind: ExitIntent, Side: side}
-			var level decimal.Decimal
+			var level dnum.Dec
 			var configured bool
 			var err error
 			trigger, level, configured, err = PreparePositionProtection(template, spec, held, fillPrice, bar)
@@ -146,7 +153,7 @@ func (o *PendingOrder) CommitProtection(kind ProtectionKind, steps, observedHeld
 	return nil
 }
 
-func (o *PendingOrder) AdvanceEntry(price decimal.Decimal, now, bar, filled int64, policy OrderPolicy, exclusive bool) error {
+func (o *PendingOrder) AdvanceEntry(price dnum.Dec, now, bar, filled int64, policy OrderPolicy, exclusive bool) error {
 	if o.Canceled || o.Entry.State == Filled {
 		return nil
 	}

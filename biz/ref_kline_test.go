@@ -32,9 +32,6 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 	}
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.ExgName = "binance"
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
 	coreState.CheckWallets = true
 
 	clock := btime.NewClockState(true, nil)
@@ -45,13 +42,13 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 
 	// Exchange knows both ETH and BTC, while SymbolState and trading `pairs` ONLY contain ETH initially!
 	ex := newRiskSizingMockExchange(banexg.MarketLinear, tradeSym, refSym)
-	market := com.NewMarketState("binance")
-	symbols := orm.NewSymbolStateWithIdentity("binance", banexg.MarketLinear)
-	ethExs := &orm.ExSymbol{ID: 10, Exchange: "binance", Market: banexg.MarketLinear, Symbol: tradeSym}
-	if setErr := symbols.SetExSymbols([]*orm.ExSymbol{ethExs}); setErr != nil {
+	market := com.NewMarketState()
+	symbols := orm.NewCatalogForVenue("binance")
+	ethExs := ledgerInsForTest(10, tradeSym, orm.KindPerp)
+	if setErr := symbols.SetInstruments([]*orm.Instrument{ethExs}); setErr != nil {
 		t.Fatal(setErr)
 	}
-	if got := symbols.GetExSymbol2("binance", banexg.MarketLinear, refSym); got != nil {
+	if got := symbols.Get("binance", refSym); got != nil {
 		t.Fatalf("precondition failed: %s should not be pre-seeded in SymbolState", refSym)
 	}
 
@@ -64,7 +61,7 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 			EachMaxLong:  1,
 			EachMaxShort: 0,
 			OnStartUp: func(s *strat.StratJob) {
-				seenJobs = append(seenJobs, s.Symbol.Symbol)
+				seenJobs = append(seenJobs, s.Ins.Symbol)
 			},
 			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
 				return []*strat.DataSub{s.RefKlineSub(refSym, refTF, 5)}
@@ -112,11 +109,10 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 
 	cfg := &config.Config{
 		Name:          "ts04-ref-bt",
-		Exchange:      &config.ExchangeConfig{Name: "binance"},
-		MarketType:    banexg.MarketLinear,
+		Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 		Leverage:      5,
 		StakeAmount:   100,
-		StakeCurrency: []string{"USDT"},
+		BaseCurrency:  "USDT",
 		OpenVolRate:   1,
 		WalletAmounts: map[string]float64{"USDT": 10000},
 		Pairs:         []string{tradeSym},
@@ -136,7 +132,7 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		AccountsMu:     &sync.RWMutex{},
 		Symbols:        symbols,
-		Exchange:       ex,
+		Markets:        marketsTyped(ex, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -153,8 +149,8 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 	// Only ETH is in pairs and tfScores!
 	warms, _, loadErr := strat.LoadStratJobsWithState(
 		deps.Strategies, coreState, symbols,
-		[]string{tradeSym},
-		map[string]map[string]float64{tradeSym: {mainTF: 1.0}},
+		[]*orm.Instrument{ethExs},
+		map[int32]map[string]float64{ethExs.ID: {mainTF: 1.0}},
 		deps.Orders,
 	)
 	if loadErr != nil {
@@ -163,27 +159,27 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 
 	// Verify BTC was automatically ensured in SymbolState and added to warms for 1d,
 	// while NO StratJob was created for BTC.
-	btcExs := symbols.GetExSymbol2("binance", banexg.MarketLinear, refSym)
+	btcExs := symbols.Get("binance", refSym)
 	if btcExs == nil || btcExs.ID <= 0 {
 		t.Fatalf("expected %s to be ensured in SymbolState, got %+v", refSym, btcExs)
 	}
-	if warms[refSym][refTF] != 5 {
+	if warms[btcExs.ID][refTF] != 5 {
 		t.Fatalf("expected warms[%s][%s] == 5, got %+v", refSym, refTF, warms)
 	}
 	if len(seenJobs) != 1 || seenJobs[0] != tradeSym {
 		t.Fatalf("OnStartUp jobs = %v, want only [%s]", seenJobs, tradeSym)
 	}
 	for _, job := range deps.Strategies.CollectJobs() {
-		if job.Symbol.Symbol != tradeSym {
-			t.Fatalf("unexpected trading StratJob created for %s", job.Symbol.Symbol)
+		if job.Ins.Symbol != tradeSym {
+			t.Fatalf("unexpected trading StratJob created for %s", job.Ins.Symbol)
 		}
 	}
 
-	makeBar := func(exs *orm.ExSymbol, tf string, startMS, durMS int64, closeP float64, warm bool) *orm.DataSeries {
+	makeBar := func(exs *orm.Instrument, tf string, startMS, durMS int64, closeP float64, warm bool) *orm.DataSeries {
 		return &orm.DataSeries{
 			Source:    orm.SeriesSourceKline,
 			Sid:       exs.ID,
-			ExSymbol:  exs,
+			Ins:       exs,
 			TimeFrame: tf,
 			TimeMS:    startMS,
 			EndMS:     startMS + durMS,

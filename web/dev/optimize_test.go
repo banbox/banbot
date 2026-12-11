@@ -24,12 +24,11 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-const optimizeTestConfig = `exchange: {name: binance}
-market_type: linear
+const optimizeTestConfig = `markets: {crypto: {venue: binance, type: linear}}
 time_start: '2024-01-01'
 time_end: '2024-01-02'
 wallet_amounts: {USDT: 10000}
-stake_currency: [USDT]
+base_currency: USDT
 stake_amount: 10
 database: {url: 'postgres://local/test'}
 run_timeframes: [1m]

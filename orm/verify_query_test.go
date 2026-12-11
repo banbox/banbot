@@ -16,7 +16,7 @@ func TestListSRangeSidsQueryUsesPostgresSchema(t *testing.T) {
 	if !strings.Contains(sqlText, "FROM sranges") {
 		t.Fatalf("PostgreSQL query does not use sranges: %s", sqlText)
 	}
-	wantArgs := []any{"kline_.*", "mark_.*"}
+	wantArgs := []any{"bar_.*", "mark_.*"}
 	if !reflect.DeepEqual(args, wantArgs) {
 		t.Fatalf("unexpected query args: got %#v want %#v", args, wantArgs)
 	}
@@ -29,7 +29,7 @@ func TestListSRangeSidsQueryKeepsQuestDBLatestRows(t *testing.T) {
 			t.Fatalf("QuestDB query is missing %q: %s", want, sqlText)
 		}
 	}
-	if !reflect.DeepEqual(args, []any{"kline_.*"}) {
+	if !reflect.DeepEqual(args, []any{"bar_.*"}) {
 		t.Fatalf("unexpected query args: %#v", args)
 	}
 }

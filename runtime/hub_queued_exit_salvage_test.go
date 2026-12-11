@@ -82,7 +82,7 @@ func newSalvageRig(t *testing.T) *salvageRig {
 	}
 	t.Cleanup(func() { mgr.CleanUp() })
 	f.manager = mgr
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
 	job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {
@@ -90,10 +90,10 @@ func newSalvageRig(t *testing.T) *salvageRig {
 	}
 	r := &salvageRig{deps: deps, f: f, port: port, mgr: mgr, job: job, logs: logs}
 	var e *errs.Error
-	if r.a, e = mgr.EnterOrder(job.Symbol, "1m", &strat.EnterReq{CommandID: "lot-a", Amount: 1}); e != nil || r.a == nil {
+	if r.a, e = mgr.EnterOrder(job.Ins, "1m", &strat.EnterReq{CommandID: "lot-a", Amount: 1}); e != nil || r.a == nil {
 		t.Fatal(r.a, e)
 	}
-	if r.b, e = mgr.EnterOrder(job.Symbol, "1m", &strat.EnterReq{CommandID: "lot-b", Amount: 1}); e != nil || r.b == nil {
+	if r.b, e = mgr.EnterOrder(job.Ins, "1m", &strat.EnterReq{CommandID: "lot-b", Amount: 1}); e != nil || r.b == nil {
 		t.Fatal(r.b, e)
 	}
 	return r

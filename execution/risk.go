@@ -2,7 +2,7 @@ package execution
 
 import (
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // A coordinated plan reserves its complete account budget against bounded
@@ -16,6 +16,11 @@ func validatePlanReservation(snapshot AccountSnapshot, plan Plan, risk Portfolio
 	instruments := make(map[string]Instrument)
 	changed := make(map[string]bool)
 	for _, instrument := range plan.Instruments {
+		// plan descriptors are decoded without a valuation context: risk is evaluated in the base currency
+		instrument, err := snapshot.Valued(instrument)
+		if err != nil {
+			return err
+		}
 		instruments[instrument.ID] = instrument
 		if len(plan.RebalancedInstruments) == 0 {
 			changed[instrument.ID] = true
@@ -27,11 +32,11 @@ func validatePlanReservation(snapshot AccountSnapshot, plan Plan, risk Portfolio
 	if len(instruments) == 0 {
 		return errors.New("execution: risk-reserved plan lacks instrument units")
 	}
-	nav := make(map[StrategyID]decimal.Decimal)
-	for strategy, cash := range snapshot.SyntheticStrategyCash {
+	nav := make(map[StrategyID]dnum.Dec)
+	for strategy, cash := range snapshot.StrategyCash() {
 		nav[strategy] = cash
 	}
-	previousGross := make(map[StrategyID]decimal.Decimal)
+	previousGross := make(map[StrategyID]dnum.Dec)
 	desiredNet := make(map[string]int64)
 	currentNet := make(map[string]int64)
 	for _, lot := range snapshot.Lots {
@@ -58,9 +63,9 @@ func validatePlanReservation(snapshot AccountSnapshot, plan Plan, risk Portfolio
 	if projectionErr != nil {
 		return projectionErr
 	}
-	desiredGross := make(map[StrategyID]decimal.Decimal)
-	strategyCollateral := make(map[StrategyID]decimal.Decimal)
-	previousCollateral := make(map[StrategyID]decimal.Decimal)
+	desiredGross := make(map[StrategyID]dnum.Dec)
+	strategyCollateral := make(map[StrategyID]dnum.Dec)
+	previousCollateral := make(map[StrategyID]dnum.Dec)
 	for _, lot := range snapshot.Lots {
 		previousCollateral[lot.Strategy] = previousCollateral[lot.Strategy].Add(lot.Instrument.Collateral(lot.SignedSteps, risk.Marks[lot.Instrument.ID], risk.MarginRate))
 	}
@@ -124,7 +129,7 @@ func validatePlanReservation(snapshot AccountSnapshot, plan Plan, risk Portfolio
 			desiredNet[id] = n
 		}
 	}
-	reservedMargin := make(map[string]decimal.Decimal)
+	reservedMargin := make(map[string]dnum.Dec)
 	for _, position := range reservedPositions {
 		if !changed[position.Instrument.ID] {
 			reservedMargin[position.Instrument.ID] = position.collateral(risk.Marks[position.Instrument.ID], risk.MarginRate)
@@ -132,7 +137,7 @@ func validatePlanReservation(snapshot AccountSnapshot, plan Plan, risk Portfolio
 			currentNet[position.Instrument.ID] = position.SignedSteps
 		}
 	}
-	desiredMargin, currentMargin, totalGross, previousTotal := decimal.Zero, decimal.Zero, decimal.Zero, decimal.Zero
+	desiredMargin, currentMargin, totalGross, previousTotal := dnum.Zero, dnum.Zero, dnum.Zero, dnum.Zero
 	for id, instrument := range instruments {
 		mark, ok := risk.Marks[id]
 		if !ok || !instrument.ValidMark(mark) {

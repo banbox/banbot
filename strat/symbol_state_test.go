@@ -3,73 +3,66 @@ package strat
 import (
 	"testing"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg"
 )
 
-func TestCallStratSymbolsWithSymbolStateKeepsLegacySeparate(t *testing.T) {
-	oldExg, oldExgName, oldMarket := exg.Default, core.ExgName, core.Market
-	t.Cleanup(func() {
-		exg.Default = oldExg
-		core.ExgName, core.Market = oldExgName, oldMarket
+// bindSpotMarket gives the catalog one spot market on the venue of its instruments, so names resolve through it.
+func bindSpotMarket(symbols *orm.Catalog, venueID string, symbolNames ...string) {
+	venue := marketsJobsVenue(venueID, banexg.MarketSpot, symbolNames...)
+	markets := &exg.Markets{}
+	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"default"}}, venue, venue)
+	symbols.BindMarkets(markets)
+}
+
+func TestCallStratSymbolsUsesOnlyGivenSymbolState(t *testing.T) {
+	const exgName, market = "state-test", "spot"
+
+	explicit := orm.NewCatalogForVenue(exgName)
+	explicit.Cache(&orm.Instrument{
+		ID: 2, Scope: exgName, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	})
-	exg.Default = nil
-	core.ExgName, core.Market = "state-test", "spot"
-
-	restore, restoreErr := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 1, Exchange: core.ExgName, Market: core.Market, Symbol: "BTC/USDT",
-	}})
-	if restoreErr != nil {
-		t.Fatal(restoreErr)
-	}
-	t.Cleanup(restore)
-
-	explicit := orm.NewSymbolState()
-	explicit.CacheExSymbol(&orm.ExSymbol{
-		ID: 2, Exchange: core.ExgName, Market: core.Market, Symbol: "BTC/USDT",
+	other := orm.NewCatalogForVenue(exgName)
+	other.Cache(&orm.Instrument{
+		ID: 7, Scope: exgName, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	})
+	bindSpotMarket(explicit, exgName, "BTC/USDT")
+	bindSpotMarket(other, exgName, "BTC/USDT")
 
-	got, callErr := CallStratSymbolsWithSymbolState(explicit, &TradeStrat{}, []string{"BTC/USDT"}, map[string]map[string]float64{})
-	if callErr != nil {
-		t.Fatalf("explicit lookup failed: %v", callErr)
-	}
-	if len(got) != 1 || got[0].ID != 2 {
-		t.Fatalf("explicit lookup returned %+v, want sid 2", got)
+	for wantID, symbols := range map[int32]*orm.Catalog{2: explicit, 7: other} {
+		stgy := &TradeStrat{OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") }}
+		got, callErr := callStratSymbolsWithExchange(nil, nil, symbols, nil, stgy, nil, map[int32]map[string]float64{wantID: {}})
+		if callErr != nil {
+			t.Fatalf("explicit lookup failed: %v", callErr)
+		}
+		if len(got) != 1 || got[0].ID != wantID {
+			t.Fatalf("explicit lookup returned %+v, want sid %d", got, wantID)
+		}
 	}
 
-	legacy, legacyErr := CallStratSymbols(&TradeStrat{}, []string{"BTC/USDT"}, map[string]map[string]float64{})
-	if legacyErr != nil {
-		t.Fatalf("legacy lookup failed: %v", legacyErr)
-	}
-	if len(legacy) != 1 || legacy[0].ID != 1 {
-		t.Fatalf("legacy lookup returned %+v, want sid 1", legacy)
+	// Without a symbol state there is nothing to resolve against: the process-local catalog (sid 1) is not consulted.
+	stgy := &TradeStrat{OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") }}
+	missing, missingErr := callStratSymbolsWithExchange(nil, nil, nil, nil, stgy, nil, map[int32]map[string]float64{})
+	if missingErr == nil || len(missing) != 0 {
+		t.Fatalf("lookup without a symbol state returned %+v, %v; want an error", missing, missingErr)
 	}
 }
 
-func TestCollectDataSubsWithSymbolStateKeepsLegacySeparate(t *testing.T) {
-	oldExg, oldExgName, oldMarket := exg.Default, core.ExgName, core.Market
-	t.Cleanup(func() {
-		exg.Default = oldExg
-		core.ExgName, core.Market = oldExgName, oldMarket
+func TestCollectDataSubsResolvesOnlyThroughGivenSymbolState(t *testing.T) {
+	const exgName, market = "state-test", "spot"
+
+	other := orm.NewCatalog()
+	other.Cache(&orm.Instrument{
+		ID: 3, Scope: exgName, Kind: orm.KindSpot, Symbol: "SIDE/USDT", Base: "SIDE", Quote: "USDT",
 	})
-	exg.Default = nil
-	core.ExgName, core.Market = "state-test", "spot"
 
-	restore, restoreErr := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 3, Exchange: core.ExgName, Market: core.Market, Symbol: "SIDE/USDT",
-	}})
-	if restoreErr != nil {
-		t.Fatal(restoreErr)
-	}
-	t.Cleanup(restore)
-
-	explicit := orm.NewSymbolState()
-	explicit.CacheExSymbol(&orm.ExSymbol{
-		ID: 4, Exchange: core.ExgName, Market: core.Market, Symbol: "SIDE/USDT",
+	explicit := orm.NewCatalog()
+	explicit.Cache(&orm.Instrument{
+		ID: 4, Scope: exgName, Kind: orm.KindSpot, Symbol: "SIDE/USDT", Base: "SIDE", Quote: "USDT",
 	})
 	job := &StratJob{
-		Symbol: &orm.ExSymbol{ID: 5, Exchange: core.ExgName, Market: core.Market, Symbol: "MAIN/USDT"},
+		Ins: &orm.Instrument{ID: 5, Scope: exgName, Kind: orm.KindSpot, Symbol: "MAIN/USDT", Base: "MAIN", Quote: "USDT"},
 		Strat: &TradeStrat{
 			OnPairInfos: func(*StratJob) []*PairSub {
 				return []*PairSub{{Pair: "SIDE/USDT", TimeFrame: "1h"}}
@@ -78,39 +71,29 @@ func TestCollectDataSubsWithSymbolStateKeepsLegacySeparate(t *testing.T) {
 	}
 
 	explicitSubs := CollectDataSubsWithSymbolState(explicit, job)
-	if len(explicitSubs) != 1 || explicitSubs[0].ExSymbol.ID != 4 {
+	if len(explicitSubs) != 1 || explicitSubs[0].Ins.ID != 4 {
 		t.Fatalf("explicit subscription returned %+v, want sid 4", explicitSubs)
 	}
-	legacySubs := CollectDataSubs(job)
-	if len(legacySubs) != 1 || legacySubs[0].ExSymbol.ID != 3 {
-		t.Fatalf("legacy subscription returned %+v, want sid 3", legacySubs)
+	otherSubs := CollectDataSubsWithSymbolState(other, job)
+	if len(otherSubs) != 1 || otherSubs[0].Ins.ID != 3 {
+		t.Fatalf("second state subscription returned %+v, want sid 3", otherSubs)
+	}
+	// A job without a symbol state has no catalog to resolve the side pair against.
+	if unbound := CollectDataSubs(job); len(unbound) != 0 {
+		t.Fatalf("unbound job resolved %+v without a symbol state", unbound)
 	}
 }
 
 func TestBoundStratJobUsesExplicitSymbolStateForSubsAndSetData(t *testing.T) {
-	oldExg, oldExgName, oldMarket := exg.Default, core.ExgName, core.Market
-	t.Cleanup(func() {
-		exg.Default = oldExg
-		core.ExgName, core.Market = oldExgName, oldMarket
-	})
-	exg.Default = nil
-	core.ExgName, core.Market = "state-bound-test", "spot"
+	const exgName, market = "state-bound-test", "spot"
 
-	restore, restoreErr := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 3, Exchange: core.ExgName, Market: core.Market, Symbol: "SIDE/USDT",
-	}})
-	if restoreErr != nil {
-		t.Fatal(restoreErr)
-	}
-	t.Cleanup(restore)
-
-	explicit := orm.NewSymbolState()
-	explicit.CacheExSymbol(&orm.ExSymbol{
-		ID: 4, Exchange: core.ExgName, Market: core.Market, Symbol: "SIDE/USDT",
+	explicit := orm.NewCatalog()
+	explicit.Cache(&orm.Instrument{
+		ID: 4, Scope: exgName, Kind: orm.KindSpot, Symbol: "SIDE/USDT", Base: "SIDE", Quote: "USDT",
 	})
 	job := &StratJob{
 		symbols:   explicit,
-		Symbol:    &orm.ExSymbol{ID: 5, Exchange: core.ExgName, Market: core.Market, Symbol: "MAIN/USDT"},
+		Ins:       &orm.Instrument{ID: 5, Scope: exgName, Kind: orm.KindSpot, Symbol: "MAIN/USDT", Base: "MAIN", Quote: "USDT"},
 		TimeFrame: "1m",
 		Strat: &TradeStrat{
 			OnPairInfos: func(*StratJob) []*PairSub {
@@ -120,11 +103,11 @@ func TestBoundStratJobUsesExplicitSymbolStateForSubsAndSetData(t *testing.T) {
 	}
 
 	subs := CollectDataSubs(job)
-	if len(subs) != 1 || subs[0].ExSymbol.ID != 4 {
+	if len(subs) != 1 || subs[0].Ins.ID != 4 {
 		t.Fatalf("bound subscription returned %+v, want sid 4", subs)
 	}
 	job.SetData(&orm.DataSeries{
-		Source: orm.SeriesSourceKline, Sid: job.Symbol.ID, TimeMS: 100, EndMS: 200,
+		Source: orm.SeriesSourceKline, Sid: job.Ins.ID, TimeMS: 100, EndMS: 200,
 		TimeFrame: "1m", Values: map[string]any{"close": 1.0},
 	})
 	if job.DataHub.Get("1h", orm.SeriesSourceKline, 4) == nil {

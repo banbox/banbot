@@ -69,7 +69,7 @@ func StartScriptSignal(trader *CryptoTrader, opts ScriptSignalOptions) (*ScriptS
 		return nil, errs.NewMsg(core.ErrBadConfig, "script signal requires a trader and a script registry")
 	}
 	deps := trader.RuntimeDependencies()
-	if deps == nil || deps.Core == nil || deps.Exchange == nil || deps.Config == nil {
+	if deps == nil || deps.Core == nil || deps.Markets.Len() == 0 || deps.Symbols == nil || deps.Config == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "script signal requires a runtime-bound trader")
 	}
 	dataDeps := deps.DataDeps()
@@ -78,7 +78,7 @@ func StartScriptSignal(trader *CryptoTrader, opts ScriptSignalOptions) (*ScriptS
 	}
 	s, err := newScriptSignal(deps, opts, scriptSignalParts{
 		clock: trader.currentTimeMS, scheduler: trader.schedulerForRun(),
-		reader:  newScriptBarReader(newReader, exchangeRest(deps.Exchange, dataDeps.KlineOptions)),
+		reader:  newScriptBarReader(newReader, exchangeRest(deps.Symbols.SymbolExchange, dataDeps.KlineOptions)),
 		newData: newReader,
 	})
 	if err != nil {

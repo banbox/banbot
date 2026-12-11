@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -31,7 +32,6 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 // Only the external SDK and registered source are fixtures. Startup, account
@@ -146,7 +146,7 @@ func (s *legacyEntrySource) FetchHistory(_ context.Context, sub *orm.Subscriptio
 	var rows []*orm.DataRecord
 	for _, at := range []int64{end - 1000, end - 600, end - 400} {
 		if at >= start {
-			rows = append(rows, &orm.DataRecord{Sid: sub.ExSymbol.ID, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{"close": 100.0, "integer": int64(sub.ExSymbol.ID), "nullable": nil}})
+			rows = append(rows, &orm.DataRecord{Sid: sub.Ins.ID, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{"close": 100.0, "integer": int64(sub.Ins.ID), "nullable": nil}})
 		}
 	}
 	return rows, nil
@@ -188,7 +188,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Snapshot.Universe = factor.Universe{Version: "eth-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
 	c.Snapshot.SIDMap = map[int32]string{2: "ETH/USD", 3: "ETH-PERP/USD"}
-	basis := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
+	basis := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	c.Execution.Instruments = map[int32]execution.Instrument{}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		unit := basis
@@ -196,13 +196,13 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		c.Execution.Instruments[sid] = unit
 	}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
-	risk := execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(10000), MaxVirtualGross: decimal.NewFromInt(20000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000)}}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{basis.ID: basis}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 60000, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
+	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{basis.ID: basis}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 60000, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
+		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}}
-	symbol := &orm.ExSymbol{ID: 1, Symbol: basis.ID, Exchange: "entrytest", Market: "linear"}
+	symbol := &orm.Instrument{ID: 1, Symbol: basis.ID, Scope: "entrytest", Kind: orm.KindPerp}
 	seed := runtime.NewProcess()
-	paper, err := runner.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	paper, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,8 +213,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	t.Cleanup(seed.Close)
 	rt.Clock.SetTimeMS(time.Now().UnixMilli())
 	for _, event := range []execution.CashEvent{
-		{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(1000)}}, AtMS: 100},
-		{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-1000)}, {Strategy: "ts", Amount: decimal.NewFromInt(500)}, {Strategy: "cs", Amount: decimal.NewFromInt(500)}}, AtMS: 100},
+		{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100},
+		{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 100},
 	} {
 		if err := rt.SharedExecution().CashEvent(event); err != nil {
 			t.Fatal(err)
@@ -224,10 +224,10 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		t.Fatal(err)
 	}
 	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
 	job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	job.BindRuntimeMarket(rt.Market.Prices, rt.Clock)
-	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), basis.ID, 100)
+	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, 100)
 	if err := job.OpenOrder(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
 	}
@@ -269,8 +269,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	if err != nil || stored.State != execution.OrderFilled {
 		t.Fatal("seeded entry history is not terminal", stored, err)
 	}
-	amount := stored.Intent.Instrument.QuantityStep.Mul(decimal.NewFromInt(stored.Intent.Steps)).InexactFloat64()
-	filled := stored.Intent.Instrument.QuantityStep.Mul(decimal.NewFromInt(stored.FilledSteps)).InexactFloat64()
+	amount := stored.Intent.Instrument.QuantityStep.Mul(dnum.NewFromInt(stored.Intent.Steps)).InexactFloat64()
+	filled := stored.Intent.Instrument.QuantityStep.Mul(dnum.NewFromInt(stored.FilledSteps)).InexactFloat64()
 	seedReceipt := &banexg.Order{ID: stored.ExchangeID, ClientOrderID: stored.ClientID, Symbol: basis.ID, Type: banexg.OdTypeMarket, Side: string(stored.Intent.Side), Amount: amount, Filled: filled, Cost: stored.ReportedCost.InexactFloat64(), Average: 100, Status: banexg.OdStatusFilled, Timestamp: rt.Clock.TimeMS(), Fee: &banexg.Fee{Currency: "USD", Cost: stored.ReportedFee.InexactFloat64()}}
 	seed.Close()
 	exchange := &legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{basis.ID: 1}, orders: map[string]*banexg.Order{seedReceipt.ID: seedReceipt}, prices: map[string]float64{basis.ID: 100, "ETH/USD": 100, "ETH-PERP/USD": 100}, books: map[string]int{}, cash: 1000}
@@ -309,7 +309,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		warmupCallbacks := 0
 		exitCommitted := make(chan struct{}, 1)
 		completed := false
-		liveJob := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
+		liveJob := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
 		liveJob.Strat.OnData = func(s *strat.StratJob, event strat.DataEvent) {
 			if s.IsWarmUp {
 				warmupCallbacks++
@@ -347,17 +347,17 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				}
 			}
 		}
-		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.ExSymbol{1: symbol}, AccountInstruments: []execution.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*strat.DataSub{{Source: name, TimeFrame: "event", ExSymbol: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []execution.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*strat.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 			return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 		}}
 		for sid, sym := range current.Snapshot.SIDMap {
-			binding.Symbols[sid] = &orm.ExSymbol{ID: sid, Symbol: sym, Exchange: "entrytest", Market: "linear"}
+			binding.Symbols[sid] = &orm.Instrument{ID: sid, Symbol: sym, Scope: "entrytest", Kind: orm.KindPerp}
 		}
 		switch mutation {
 		case "missing mapping":
 			binding.AccountInstruments = nil
 		case "mismatched mapping":
-			binding.AccountInstruments[0].Instrument.QuantityStep = decimal.RequireFromString("0.2")
+			binding.AccountInstruments[0].Instrument.QuantityStep = dnum.RequireFromString("0.2")
 		case "missing TS":
 			binding.Legacy = nil
 		case "mismatched TS":
@@ -367,7 +367,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*strat.DataSub, sink data.DataSink) error {
 				bySID := map[int32]*strat.DataSub{}
 				for _, sub := range subs {
-					bySID[sub.ExSymbol.ID] = sub
+					bySID[sub.Ins.ID] = sub
 				}
 				if len(bySID) != 3 || bySID[1] == nil || bySID[1].WarmupNum != 3 || !slices.Contains(bySID[1].Fields, "nullable") || !slices.Contains(bySID[2].Fields, "integer") || !slices.Contains(bySID[2].Fields, "close") {
 					return fmt.Errorf("incomplete automatic subscription union: %v", subs)
@@ -525,14 +525,14 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				_, _ = io.Copy(io.Discard, conn)
 			}
 		}()
-		cfg := &config.Config{Exchange: &config.ExchangeConfig{Name: "entrytest"}, MarketType: "linear", Env: core.RunEnvProd, Accounts: map[string]*config.AccountConfig{"default": {}}, SpiderAddr: listener.Addr().String()}
+		cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), Env: core.RunEnvProd, Accounts: map[string]*config.AccountConfig{"default": {}}, SpiderAddr: listener.Addr().String()}
 		snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
 		bound, err := factory(ctx, exchange, snapshot, current)
 		if err != nil {
 			t.Fatal(err)
 		}
 		sessionCtx, sessionCancel := context.WithCancel(context.Background())
-		session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, exchange: exchange}
+		session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange)}
 		err = session.runFactorLive(ctx, snapshot, current, bound, &output)
 		session.close()
 		if mutation != "" && mutation != "blocked quote" && mutation != "blocked setup" {

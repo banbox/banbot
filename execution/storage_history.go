@@ -213,7 +213,8 @@ func (m *memoryState) evictHistory() {
 			case recordsCheckpoint:
 				// Per-plan identities are immutable history. Fixed-name policy and
 				// consumer cursors remain hot; old revisions use indexed point reads.
-				keep = !strings.HasPrefix(r.Name, "target-revision:") && !strings.HasPrefix(r.Name, "legacy-ts/order:") && !strings.HasPrefix(r.Name, "legacy-ts/command:")
+				keep = !strings.HasPrefix(r.Name, "target-revision:") && !strings.HasPrefix(r.Name, "legacy-ts/order:") && !strings.HasPrefix(r.Name, "legacy-ts/command:") &&
+					!(r.Strategy == bookStrategy && strings.HasPrefix(r.Name, "jnl/")) // the Book's journal is append-only
 			case recordsOrder:
 				keep = !terminalOrder(r.State)
 			case recordsLot:

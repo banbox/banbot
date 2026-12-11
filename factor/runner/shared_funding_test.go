@@ -3,9 +3,9 @@ package runner
 import (
 	"context"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/shopspring/decimal"
 	"path/filepath"
 	"testing"
 )
@@ -88,7 +88,7 @@ func TestSharedFundingRequiresVisibleMark(t *testing.T) {
 		t.Fatal("funding before first quote accepted")
 	}
 	i := sink.Instruments[1]
-	sink.marks = map[string]decimal.Decimal{i.ID: decimal.NewFromInt(100)}
+	sink.marks = map[string]dnum.Dec{i.ID: dnum.NewFromInt(100)}
 	for _, quote := range []execution.VisibleQuote{{AtMS: 13, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 10}} {
 		sink.observed = map[string]execution.VisibleQuote{i.ID: quote}
 		if err := sink.ObserveFunding(ctx, f, 12); err == nil {

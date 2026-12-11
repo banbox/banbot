@@ -42,8 +42,8 @@ func cleanupSharedSIDReservations(t *testing.T, allocator *SIDAllocator) {
 func TestExSymbolRecoveryRootOwnedBySymbolState(t *testing.T) {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocator()
-	first := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
-	second := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	first := NewCatalogWithAllocatorForVenue(allocator, "binance")
+	second := NewCatalogWithAllocatorForVenue(allocator, "binance")
 
 	if err := BindExSymbolRecoveryDir(first, dataDir); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestExSymbolRecoveryRootOwnedBySymbolState(t *testing.T) {
 		t.Fatalf("bind shared allocator to same root: %v", err)
 	}
 	want := filepath.Join(dataDir, "recovery")
-	if got, err := exSymbolRecoveryRoot(second, false); err != nil || got != want {
+	if got, err := exSymbolRecoveryRoot(second); err != nil || got != want {
 		t.Fatalf("symbol state recovery root = %q, %v; want %q", got, err, want)
 	}
 
@@ -71,19 +71,19 @@ func TestExSymbolRecoveryRootOwnedBySymbolState(t *testing.T) {
 }
 
 func TestBindExSymbolRecoveryDirUsesSharedStorageIdentityForReservations(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, config.Database
+	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
 	config.DataDir = t.TempDir()
-	config.Database = &config.DatabaseConfig{Url: "postgresql://admin:quest@questdb:8812/banbot", DbType: "questdb"}
+	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://admin:quest@questdb:8812/banbot", DbType: "questdb"}
 	t.Cleanup(func() {
 		config.DataDir = oldDataDir
-		config.Database = oldDatabase
+		DefaultConfig().Database = oldDatabase
 	})
 
 	runtimeDataDir, siblingDataDir := t.TempDir(), t.TempDir()
 	namespace := defaultSIDAllocatorNamespace()
 	allocator := NewSIDAllocatorForStorage(namespace, runtimeDataDir)
 	sibling := NewSIDAllocatorForStorage(namespace, siblingDataDir)
-	state := NewSymbolStateWithAllocator(allocator)
+	state := NewCatalogWithAllocator(allocator)
 	if err := BindExSymbolRecoveryDir(state, runtimeDataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestQuestDBSIDAllocationRejectsMissingStorageIdentity(t *testing.T) {
 func TestExSymbolRecoveryRootConcurrentBindAndRead(t *testing.T) {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	want := filepath.Join(dataDir, "recovery")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestExSymbolRecoveryRootConcurrentBindAndRead(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			root, err := exSymbolRecoveryRoot(state, false)
+			root, err := exSymbolRecoveryRoot(state)
 			if err != nil {
 				errs <- err
 			} else if root != want {
@@ -142,13 +142,13 @@ func TestExSymbolRecoveryRootConcurrentBindAndRead(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	if root, err := exSymbolRecoveryRoot(state, false); err != nil || root != want {
+	if root, err := exSymbolRecoveryRoot(state); err != nil || root != want {
 		t.Fatalf("final recovery root = %q, %v; want %q", root, err, want)
 	}
 }
 
 func TestSIDAllocatorNamespacesIsolateReservations(t *testing.T) {
-	key := exSymbolKey("binance", "spot", "BTC/USDT")
+	key := instrumentKey("binance", "BTC/USDT")
 	first := NewSIDAllocatorForNamespace("storage-a")
 	second := NewSIDAllocatorForNamespace("storage-b")
 	if got := first.reserveSID(key, 7); got != 7 {
@@ -164,7 +164,7 @@ func TestSIDAllocatorNamespacesIsolateReservations(t *testing.T) {
 
 func TestSIDAllocatorPendingReservationRequiresConfirmation(t *testing.T) {
 	allocator := NewSIDAllocator()
-	key := exSymbolKey("binance", "spot", "ETH/USDT")
+	key := instrumentKey("binance", "ETH/USDT")
 	reservation := []sidReservation{{key: key, id: 9}}
 	if err := allocator.reservePendingSIDBatch(reservation); err != nil {
 		t.Fatal(err)
@@ -188,12 +188,12 @@ func TestSIDAllocatorPendingReservationRequiresConfirmation(t *testing.T) {
 
 func TestReconcilePendingExSymbolMarkerRejectsForeignNamespace(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
-	row := exSymbolRecoveryRow{ID: 23, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT"}
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	if _, err := writePendingExSymbolMarkerForNamespace(root, "storage-a", []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
 	allocator := NewSIDAllocatorForNamespace("storage-b")
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	db := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		t.Fatal("foreign namespace marker reached database visibility query")
 		return nil
@@ -202,7 +202,7 @@ func TestReconcilePendingExSymbolMarkerRejectsForeignNamespace(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "storage namespace") {
 		t.Fatalf("foreign namespace reconciliation error = %v", err)
 	}
-	if got := allocator.pendingSID(exSymbolKey(row.Exchange, row.Market, row.Symbol)); got != 0 {
+	if got := allocator.pendingSID(instrumentKey(row.Scope, row.Symbol)); got != 0 {
 		t.Fatalf("foreign marker reserved SID %d", got)
 	}
 }
@@ -215,11 +215,11 @@ func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
 	cleanupSharedSIDReservations(t, allocator)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	row := exSymbolRecoveryRow{ID: 17, Exchange: "binance", ExgReal: "binance", Market: "spot", Symbol: "BTC/USDT", Combined: true, ListMs: 10, DelistMs: 20, AggRules: `{"price":"last"}`}
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 17, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Combined: true, ListMs: 10, DelistMs: 20, AggRules: `{"price":"last"}`}}
 	path, err := writePendingExSymbolMarker(filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
@@ -228,18 +228,18 @@ func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
 		return exSymbolRecoveryDBRow(row, nil)
 	}}
 
-	if _, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), nil); err != nil {
+	if _, err := New(db).WithCatalog(state).AddInstruments(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("confirmed marker was not removed: %v", err)
 	}
-	got := state.GetSymbolByID(row.ID)
+	got := state.BySID(row.ID)
 	if got == nil || got.Symbol != row.Symbol || got.AggRules != row.AggRules {
 		t.Fatalf("confirmed row was not cached: %+v", got)
 	}
-	target := &ExSymbol{Exchange: row.Exchange, Market: row.Market, Symbol: row.Symbol}
-	resolved, resolveErr := resolveEnsuredSymbol(allocator, NewSymbolStateWithAllocator(allocator), target)
+	target := &Instrument{Scope: row.Scope, Kind: row.Kind, Symbol: row.Symbol}
+	resolved, resolveErr := resolveEnsuredSymbol(allocator, NewCatalogWithAllocator(allocator), target)
 	if resolveErr != nil || resolved == nil || target.ID != row.ID {
 		t.Fatalf("confirmed row was not reserved: %+v", target)
 	}
@@ -251,8 +251,8 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 	t.Cleanup(func() { IsQuestDB = oldQuestDB })
 
 	allocator := NewSIDAllocatorForNamespace("shared:" + t.Name())
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
-	row := exSymbolRecoveryRow{ID: 23, Exchange: "okx", Market: "linear", Symbol: "BTC/USDT"}
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "okx", Kind: KindPerp, Symbol: "BTC/USDT"}}
 	path, err := publishSharedSIDReservations(allocator, []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("unresolved shared reservation was removed: %v", err)
 	}
-	if got := allocator.pendingSID(exSymbolKey(row.Exchange, row.Market, row.Symbol)); got != row.ID {
+	if got := allocator.pendingSID(instrumentKey(row.Scope, row.Symbol)); got != row.ID {
 		t.Fatalf("unresolved shared reservation SID = %d, want %d", got, row.ID)
 	}
 
@@ -280,7 +280,7 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("confirmed shared reservation was not removed: %v", err)
 	}
-	if got := allocator.reservedSID(exSymbolKey(row.Exchange, row.Market, row.Symbol)); got != row.ID {
+	if got := allocator.reservedSID(instrumentKey(row.Scope, row.Symbol)); got != row.ID {
 		t.Fatalf("confirmed foreign reservation SID = %d, want %d", got, row.ID)
 	}
 }
@@ -291,7 +291,7 @@ func TestReadSharedSIDReservationMarkerRejectsIncompleteEntryAfterPublishedMarke
 	allocator.identityMu.Lock()
 	allocator.reservationRoot = root
 	allocator.identityMu.Unlock()
-	row := exSymbolRecoveryRow{ID: 23, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
 	marker := exSymbolRecoveryMarker{
 		Version:   exSymbolRecoveryVersion,
 		CreatedAt: time.Now().UTC(),
@@ -318,7 +318,7 @@ func TestPublishSharedSIDReservationsResyncsExistingMarkerFileAndDirectory(t *te
 	allocator.identityMu.Lock()
 	allocator.reservationRoot = root
 	allocator.identityMu.Unlock()
-	row := exSymbolRecoveryRow{ID: 29, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 29, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
 	path, err := publishSharedSIDReservations(allocator, []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
@@ -438,8 +438,8 @@ func TestRemovePendingExSymbolMarkerSyncsFileBeforeDirectory(t *testing.T) {
 func TestRemovePendingExSymbolMarkerRowsPreservesUnresolvedRows(t *testing.T) {
 	root := t.TempDir()
 	rows := []exSymbolRecoveryRow{
-		{ID: 11, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
-		{ID: 12, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"},
+		{Instrument: Instrument{ID: 11, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}},
+		{Instrument: Instrument{ID: 12, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}},
 	}
 	path, err := writePendingExSymbolMarker(root, rows)
 	if err != nil {
@@ -474,9 +474,7 @@ func TestWritePendingExSymbolMarkerSyncsNewDirectoryParentsBeforePublish(t *test
 	}
 	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{
-		ID: 1, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
-	}})
+	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,9 +500,7 @@ func TestWritePendingExSymbolMarkerRetainsPublishedFileWhenDirectorySyncFails(t 
 	}
 	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{
-		ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
-	}})
+	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
 	if err == nil || !strings.Contains(err.Error(), "published directory sync failed") {
 		t.Fatalf("write error = %v, want published directory sync failure", err)
 	}
@@ -540,9 +536,7 @@ func TestWritePendingExSymbolMarkerSyncsFileBeforeDirectory(t *testing.T) {
 		syncExSymbolRecoveryDir = oldDirSync
 	})
 
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{
-		ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
-	}})
+	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,9 +564,7 @@ func TestWritePendingExSymbolMarkerDoesNotPublishWhenFileSyncFails(t *testing.T)
 		syncExSymbolRecoveryDir = oldDirSync
 	})
 
-	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{
-		ID: 8, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT",
-	}}); !errors.Is(err, wantErr) {
+	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}}); !errors.Is(err, wantErr) {
 		t.Fatalf("write error = %v, want %v", err, wantErr)
 	}
 	if directorySyncs != 0 {
@@ -589,8 +581,8 @@ func TestWritePendingExSymbolMarkerDoesNotPublishWhenFileSyncFails(t *testing.T)
 
 func TestFindPendingExSymbolMarkerMergesAndSyncsCompatibleRows(t *testing.T) {
 	root := t.TempDir()
-	first := exSymbolRecoveryRow{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
-	second := exSymbolRecoveryRow{ID: 8, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	first := exSymbolRecoveryRow{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
+	second := exSymbolRecoveryRow{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
 	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{first})
 	if err != nil {
 		t.Fatal(err)
@@ -621,8 +613,8 @@ func TestFindPendingExSymbolMarkerMergesAndSyncsCompatibleRows(t *testing.T) {
 
 func TestFindPendingExSymbolMarkerMergesMultipleOverlappingMarkers(t *testing.T) {
 	root := t.TempDir()
-	first := exSymbolRecoveryRow{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
-	second := exSymbolRecoveryRow{ID: 8, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	first := exSymbolRecoveryRow{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
+	second := exSymbolRecoveryRow{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
 	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{first}); err != nil {
 		t.Fatal(err)
 	}
@@ -654,8 +646,8 @@ func TestFindPendingExSymbolMarkerMergesMultipleOverlappingMarkers(t *testing.T)
 
 func TestFindPendingExSymbolMarkerRetainsUpdatedStateWhenDirectorySyncFails(t *testing.T) {
 	root := t.TempDir()
-	first := exSymbolRecoveryRow{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
-	second := exSymbolRecoveryRow{ID: 8, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	first := exSymbolRecoveryRow{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
+	second := exSymbolRecoveryRow{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
 	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{first})
 	if err != nil {
 		t.Fatal(err)
@@ -680,9 +672,9 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 	installMetadataVersionTestRoot(t)
 	root := filepath.Join(t.TempDir(), "recovery")
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	installQuestWaitScript(t, 1)
-	row := exSymbolRecoveryRow{ID: 23, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT"}
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +685,7 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 		},
 		queryRow: func(_ string, args ...interface{}) pgx.Row {
 			queried = true
-			if got := allocator.pendingSID(exSymbolKey(row.Exchange, row.Market, row.Symbol)); got != row.ID {
+			if got := allocator.pendingSID(instrumentKey(row.Scope, row.Symbol)); got != row.ID {
 				return visibilityRowStub{scan: func(...interface{}) error {
 					return fmt.Errorf("SID reservation was not published before visibility query: %d", got)
 				}}
@@ -711,7 +703,7 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 	if !queried {
 		t.Fatal("unresolved marker was not checked for visibility")
 	}
-	if got := allocator.pendingSID(exSymbolKey(row.Exchange, row.Market, row.Symbol)); got != row.ID {
+	if got := allocator.pendingSID(instrumentKey(row.Scope, row.Symbol)); got != row.ID {
 		t.Fatalf("unresolved identity reservation = %d, want %d", got, row.ID)
 	}
 }
@@ -719,7 +711,7 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 type addSymbolsRetryScenario struct {
 	dataDir     string
 	allocator   *SIDAllocator
-	state       *SymbolState
+	state       *Catalog
 	row         exSymbolRecoveryRow
 	visible     bool
 	inserts     int
@@ -737,11 +729,11 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
 	cleanupSharedSIDReservations(t, allocator)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	row := exSymbolRecoveryRow{ID: 23, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT"}
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	if _, err := writePendingExSymbolMarkerForNamespace(filepath.Join(dataDir, "recovery"), allocator.Namespace(), []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +759,7 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 			if !strings.Contains(sql, "LATEST BY sid") {
 				t.Fatalf("unexpected query during unresolved retry: %s", sql)
 			}
-			if got := allocator.reservationSID(exSymbolKey(row.Exchange, row.Market, row.Symbol)); got != row.ID {
+			if got := allocator.reservationSID(instrumentKey(row.Scope, row.Symbol)); got != row.ID {
 				t.Fatalf("retry queried before reservation: %d sql=%q visible=%v", got, sql, scenario.visible)
 			}
 			if args[0].(int32) != row.ID {
@@ -783,8 +775,8 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 }
 
 func (s *addSymbolsRetryScenario) add() (int64, error) {
-	return New(s.db).WithSymbolState(s.state).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: s.row.Exchange, Market: s.row.Market, Symbol: s.row.Symbol,
+	return New(s.db).WithCatalog(s.state).AddInstruments(context.Background(), []*Instrument{{
+		Scope: s.row.Scope, Kind: s.row.Kind, Symbol: s.row.Symbol,
 	}})
 }
 
@@ -799,10 +791,10 @@ func TestAddSymbolsRetryPermanentErrNoRowsReplaysMissingRowAndKeepsMarker(t *tes
 	if scenario.inserts != 1 {
 		t.Fatalf("unresolved retry inserted %d rows, want one recovery INSERT", scenario.inserts)
 	}
-	if got := scenario.state.GetExSymbol2(scenario.row.Exchange, scenario.row.Market, scenario.row.Symbol); got != nil {
+	if got := scenario.state.Get(scenario.row.Scope, scenario.row.Symbol); got != nil {
 		t.Fatalf("unresolved retry cached unconfirmed identity: %+v", got)
 	}
-	key := exSymbolKey(scenario.row.Exchange, scenario.row.Market, scenario.row.Symbol)
+	key := instrumentKey(scenario.row.Scope, scenario.row.Symbol)
 	if got := scenario.allocator.reservedSID(key); got != 0 {
 		t.Fatalf("unresolved retry became confirmed reservation: %d", got)
 	}
@@ -839,10 +831,10 @@ func TestAddSymbolsRetryReconcilesWhenMarkerBecomesVisible(t *testing.T) {
 	if scenario.inserts != 1 {
 		t.Fatalf("visible retry inserted %d rows, want one recovery INSERT", scenario.inserts)
 	}
-	if got := scenario.state.GetExSymbol2(scenario.row.Exchange, scenario.row.Market, scenario.row.Symbol); got == nil || got.ID != scenario.row.ID {
+	if got := scenario.state.Get(scenario.row.Scope, scenario.row.Symbol); got == nil || got.ID != scenario.row.ID {
 		t.Fatalf("visible retry did not cache confirmed identity: %+v", got)
 	}
-	key := exSymbolKey(scenario.row.Exchange, scenario.row.Market, scenario.row.Symbol)
+	key := instrumentKey(scenario.row.Scope, scenario.row.Symbol)
 	if got := scenario.allocator.pendingSID(key); got != 0 {
 		t.Fatalf("visible retry retained pending SID: %d", got)
 	}
@@ -869,17 +861,17 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
 	cleanupSharedSIDReservations(t, allocator)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	arg := []AddSymbolsParams{
-		{Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
-		{Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"},
+	arg := []*Instrument{
+		{Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
 	}
 	rows := map[int32]exSymbolRecoveryRow{
-		1: {ID: 1, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
-		2: {ID: 2, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"},
+		1: recoveryRowOf(1, arg[0]),
+		2: recoveryRowOf(2, arg[1]),
 	}
 	visible := make(map[int32]bool)
 	writeTS := make(map[int32]time.Time)
@@ -888,7 +880,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 	secondInsertFailed := false
 	db := &visibilityDBStub{
 		exec: func(sql string, args ...interface{}) (pgconn.CommandTag, error) {
-			if !strings.Contains(sql, "INSERT INTO exsymbol_q") {
+			if !strings.Contains(sql, "INSERT INTO instrument_q") {
 				t.Fatalf("unexpected Exec: %s", sql)
 			}
 			sid := args[0].(int32)
@@ -924,7 +916,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), arg)
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), arg)
 	if n != 1 || !errors.Is(err, secondInsertErr) {
 		t.Fatalf("partial AddSymbols = (%d, %v), want first row committed and second insert failure", n, err)
 	}
@@ -937,7 +929,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 		t.Fatalf("partial marker insertion states = %+v, want [inserted, pending]", markers[0].marker.Rows)
 	}
 
-	n, err = New(db).WithSymbolState(state).AddSymbols(context.Background(), arg)
+	n, err = New(db).WithCatalog(state).AddInstruments(context.Background(), arg)
 	if err != nil || n != int64(len(arg)) {
 		t.Fatalf("recovery AddSymbols = (%d, %v), want both symbols", n, err)
 	}
@@ -954,7 +946,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 		t.Fatalf("shared recovery marker after replay = path %q rows %+v, want none", path, marker.Rows)
 	}
 	for _, row := range rows {
-		if got := state.GetSymbolByID(row.ID); got == nil || got.Symbol != row.Symbol {
+		if got := state.BySID(row.ID); got == nil || got.Symbol != row.Symbol {
 			t.Fatalf("recovered symbol %d was not cached: %+v", row.ID, got)
 		}
 	}
@@ -963,12 +955,12 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 func TestReconcilePendingExSymbolMarkerRejectsSIDReservationConflict(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
-	reservedKey := exSymbolKey("binance", "spot", "BTC/USDT")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
+	reservedKey := instrumentKey("binance", "BTC/USDT")
 	if got := allocator.reserveSID(reservedKey, 23); got != 23 {
 		t.Fatalf("initial reservation = %d, want 23", got)
 	}
-	conflict := exSymbolRecoveryRow{ID: 23, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	conflict := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
 	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{conflict})
 	if err != nil {
 		t.Fatal(err)
@@ -989,16 +981,16 @@ func TestReconcilePendingExSymbolMarkerRejectsSIDReservationConflict(t *testing.
 	if _, statErr := os.Stat(path); statErr != nil {
 		t.Fatalf("conflicting marker was removed: %v", statErr)
 	}
-	if got := allocator.reservedSID(exSymbolKey(conflict.Exchange, conflict.Market, conflict.Symbol)); got != 0 {
+	if got := allocator.reservedSID(instrumentKey(conflict.Scope, conflict.Symbol)); got != 0 {
 		t.Fatalf("conflicting identity was reserved as sid %d", got)
 	}
 }
 
 func TestReconcilePendingExSymbolMarkerRejectsCanonicalMetadataConflict(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
-	state := NewSymbolStateWithIdentity("binance", "spot")
-	state.CacheExSymbol(&ExSymbol{ID: 23, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT", ListMs: 10})
-	conflict := exSymbolRecoveryRow{ID: 23, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT", ListMs: 20}
+	state := NewCatalogForVenue("binance")
+	state.Cache(&Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT", Base: "SOL", Quote: "USDT", ListMs: 10})
+	conflict := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT", ListMs: 20}}
 	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{conflict})
 	if err != nil {
 		t.Fatal(err)
@@ -1019,7 +1011,7 @@ func TestReconcilePendingExSymbolMarkerRejectsCanonicalMetadataConflict(t *testi
 	if _, statErr := os.Stat(path); statErr != nil {
 		t.Fatalf("conflicting marker was removed: %v", statErr)
 	}
-	if got := state.GetSymbolByID(conflict.ID); got == nil || got.ListMs != 10 {
+	if got := state.BySID(conflict.ID); got == nil || got.ListMs != 10 {
 		t.Fatalf("canonical metadata was overwritten: %+v", got)
 	}
 }
@@ -1032,15 +1024,15 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
 	cleanupSharedSIDReservations(t, allocator)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	previous := exSymbolRecoveryRow{ID: 17, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
+	previous := exSymbolRecoveryRow{Instrument: Instrument{ID: 17, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
 	if _, err := writePendingExSymbolMarker(filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{previous}); err != nil {
 		t.Fatal(err)
 	}
-	next := exSymbolRecoveryRow{ID: 18, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	next := exSymbolRecoveryRow{Instrument: Instrument{ID: 18, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
 	inserts := 0
 	db := &visibilityDBStub{
 		exec: func(string, ...interface{}) (pgconn.CommandTag, error) {
@@ -1062,8 +1054,8 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: next.Exchange, Market: next.Market, Symbol: next.Symbol,
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+		Scope: next.Scope, Kind: next.Kind, Symbol: next.Symbol,
 	}})
 	if err != nil || n != 1 {
 		t.Fatalf("AddSymbols = (%d, %v), want one new row", n, err)
@@ -1076,7 +1068,7 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 		t.Fatalf("confirmed old and new markers should be removed: markers=%v err=%v", markers, err)
 	}
 	for _, row := range []exSymbolRecoveryRow{previous, next} {
-		if got := state.GetSymbolByID(row.ID); got == nil || got.Symbol != row.Symbol {
+		if got := state.BySID(row.ID); got == nil || got.Symbol != row.Symbol {
 			t.Fatalf("row %d was not reconciled into state: %+v", row.ID, got)
 		}
 	}
@@ -1089,11 +1081,11 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	row := exSymbolRecoveryRow{ID: 17, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 17, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
 	if _, err := writePendingExSymbolMarker(filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
@@ -1111,8 +1103,8 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: row.Exchange, Market: row.Market, Symbol: row.Symbol,
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+		Scope: row.Scope, Kind: row.Kind, Symbol: row.Symbol,
 	}})
 	if err != nil || n != 1 {
 		t.Fatalf("AddSymbols = (%d, %v)", n, err)
@@ -1120,7 +1112,7 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 	if inserts != 0 {
 		t.Fatalf("recovered identity was inserted again: %d", inserts)
 	}
-	if got := state.GetExSymbol2(row.Exchange, row.Market, row.Symbol); got == nil || got.ID != row.ID {
+	if got := state.Get(row.Scope, row.Symbol); got == nil || got.ID != row.ID {
 		t.Fatalf("recovered identity not reused: %+v", got)
 	}
 }
@@ -1128,12 +1120,12 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 func TestReconcilePendingExSymbolMarkerRejectsMalformedBeforeChangingState(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, filepath.Dir(root)); err != nil {
 		t.Fatal(err)
 	}
-	visible := exSymbolRecoveryRow{ID: 18, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
-	unresolved := exSymbolRecoveryRow{ID: 19, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT"}
+	visible := exSymbolRecoveryRow{Instrument: Instrument{ID: 18, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
+	unresolved := exSymbolRecoveryRow{Instrument: Instrument{ID: 19, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	pending, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{visible, unresolved})
 	if err != nil {
 		t.Fatal(err)
@@ -1158,10 +1150,10 @@ func TestReconcilePendingExSymbolMarkerRejectsMalformedBeforeChangingState(t *te
 			t.Fatalf("unresolved marker %s was removed: %v", path, err)
 		}
 	}
-	if got := state.GetSymbolByID(visible.ID); got != nil {
+	if got := state.BySID(visible.ID); got != nil {
 		t.Fatalf("valid marker was partially reconciled before malformed marker rejection: %+v", got)
 	}
-	if got := state.GetSymbolByID(unresolved.ID); got != nil {
+	if got := state.BySID(unresolved.ID); got != nil {
 		t.Fatalf("unresolved row was cached: %+v", got)
 	}
 	if got := allocator.max.Load(); got != 0 {
@@ -1179,7 +1171,7 @@ func TestReconcilePendingExSymbolMarkerRejectsIncompleteTemporaryFile(t *testing
 		t.Fatal(err)
 	}
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	db := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		t.Fatal("incomplete marker reached database visibility query")
 		return nil
@@ -1204,7 +1196,7 @@ func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -1227,8 +1219,8 @@ func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T
 		},
 	}
 
-	n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: "binance", Market: "spot", Symbol: "ETH/USDT",
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+		Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT",
 	}})
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "decode exsymbol recovery marker") {
 		t.Fatalf("AddSymbols = (%d, %v), want malformed marker error", n, err)
@@ -1238,70 +1230,63 @@ func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T
 	}
 	if state.MaxSID() != 0 || allocator.max.Load() != 0 || state.SymbolCount() != 0 {
 		t.Fatalf("malformed marker changed state: max=%d allocator=%d symbols=%v",
-			state.MaxSID(), allocator.max.Load(), state.GetExSymbols("", ""))
+			state.MaxSID(), allocator.max.Load(), state.ListVenue(""))
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("malformed marker was not retained: %v", err)
 	}
 }
 
-func TestReconcilePendingExSymbolMarkerFiltersForeignIdentityAndFencesSID(t *testing.T) {
+// A catalog holds every scope, so the marker of an instrument of another venue is reconciled like any other
+// (the old single-venue state skipped it): the row is verified, cached, its SID fenced and the marker removed.
+func TestReconcilePendingExSymbolMarkerOfAnotherScopeIsConfirmedAndFencesSID(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, filepath.Dir(root)); err != nil {
 		t.Fatal(err)
 	}
-	foreign := exSymbolRecoveryRow{ID: 101, Exchange: "okx", Market: "linear", Symbol: "BTC/USDT"}
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{foreign})
+	other := exSymbolRecoveryRow{Instrument: Instrument{ID: 101, Scope: "okx", Kind: KindPerp, Symbol: "BTC/USDT"}}
+	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{other})
 	if err != nil {
 		t.Fatal(err)
 	}
 	queries := 0
 	db := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		queries++
-		return exSymbolRecoveryDBRow(foreign, nil)
+		return exSymbolRecoveryDBRow(other, nil)
 	}}
 
 	if err := reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root); err != nil {
 		t.Fatal(err)
 	}
-	if queries != 0 {
-		t.Fatalf("foreign marker was queried by unrelated state: %d queries", queries)
+	if queries == 0 {
+		t.Fatal("marker of another scope was not verified against the database")
 	}
-	if state.GetSymbolByID(foreign.ID) != nil {
-		t.Fatal("foreign marker was cached in unrelated state")
+	if got := state.BySID(other.ID); got == nil || got.Scope != "okx" || got.Symbol != other.Symbol {
+		t.Fatalf("marker of another scope was not cached: %+v", got)
 	}
-	if got := allocator.max.Load(); got != foreign.ID {
-		t.Fatalf("foreign marker SID was not fenced: max=%d want=%d", got, foreign.ID)
+	if got := state.Get("okx", other.Symbol); got == nil || got.ID != other.ID {
+		t.Fatalf("identity of another scope = %+v", got)
 	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("foreign marker was removed: %v", err)
+	if _, err := state.Resolve(other.Symbol); err == nil {
+		t.Fatal("instrument of another venue answered for the default venue")
 	}
-
-	owner := NewSymbolStateWithAllocatorAndIdentity(allocator, foreign.Exchange, foreign.Market)
-	if err := BindExSymbolRecoveryDir(owner, filepath.Dir(root)); err != nil {
-		t.Fatal(err)
+	if got := allocator.max.Load(); got != other.ID {
+		t.Fatalf("marker SID was not fenced: max=%d want=%d", got, other.ID)
 	}
-	if err := reconcilePendingExSymbolMarkers(context.Background(), New(&visibilityDBStub{
-		queryRow: func(string, ...interface{}) pgx.Row {
-			return exSymbolRecoveryDBRow(foreign, nil)
-		},
-	}), owner, root); err != nil {
-		t.Fatal(err)
+	if got := allocator.reservedSID(instrumentKey(other.Scope, other.Symbol)); got != other.ID {
+		t.Fatalf("confirmed reservation = %d, want %d", got, other.ID)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("owner did not remove confirmed marker: %v", err)
-	}
-	if got := owner.GetSymbolByID(foreign.ID); got == nil || got.Symbol != foreign.Symbol {
-		t.Fatalf("owner did not cache foreign marker: %+v", got)
+		t.Fatalf("confirmed marker was not removed: %v", err)
 	}
 }
 
 func TestReconcilePendingExSymbolMarkerPropagatesHardQueryFailure(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
-	state := NewSymbolStateWithIdentity("binance", "spot")
-	row := exSymbolRecoveryRow{ID: 19, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT"}
+	state := NewCatalogForVenue("binance")
+	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 19, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
@@ -1322,8 +1307,8 @@ func TestReconcilePendingExSymbolMarkerPropagatesHardQueryFailure(t *testing.T) 
 
 func TestReconcilePendingExSymbolMarkerRejectsVisibleMetadataConflict(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
-	state := NewSymbolStateWithIdentity("binance", "spot")
-	want := exSymbolRecoveryRow{ID: 19, Exchange: "binance", Market: "spot", Symbol: "SOL/USDT"}
+	state := NewCatalogForVenue("binance")
+	want := exSymbolRecoveryRow{Instrument: Instrument{ID: 19, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	actual := want
 	actual.Symbol = "ETH/USDT"
 	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{want})
@@ -1341,7 +1326,7 @@ func TestReconcilePendingExSymbolMarkerRejectsVisibleMetadataConflict(t *testing
 	if _, statErr := os.Stat(path); statErr != nil {
 		t.Fatalf("conflicting recovery marker was removed: %v", statErr)
 	}
-	if state.GetSymbolByID(actual.ID) != nil {
+	if state.BySID(actual.ID) != nil {
 		t.Fatal("conflicting visible row was cached")
 	}
 }
@@ -1354,7 +1339,7 @@ func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
 	cleanupSharedSIDReservations(t, allocator)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -1374,8 +1359,8 @@ func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: "binance", Market: "spot", Symbol: "ADA/USDT",
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+		Scope: "binance", Kind: KindSpot, Symbol: "ADA/USDT", Base: "ADA", Quote: "USDT",
 	}})
 	if n != 1 || !errors.Is(err, want) {
 		t.Fatalf("AddSymbols = (%d, %v), want inserted row and hard visibility error", n, err)
@@ -1398,7 +1383,7 @@ func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "spot")
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -1416,8 +1401,8 @@ func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T)
 		},
 	}
 
-	n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+		Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}})
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "directory sync failed") {
 		t.Fatalf("AddSymbols = (%d, %v), want directory sync failure", n, err)
@@ -1446,14 +1431,14 @@ func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	state := NewSymbolState()
+	state := NewCatalog()
 	dbCalls := 0
 	db := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		dbCalls++
 		return visibilityRowStub{}
 	}}
 
-	_, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), nil)
+	_, err := New(db).WithCatalog(state).AddInstruments(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "no recovery directory") {
 		t.Fatalf("unbound explicit state error = %v", err)
 	}
@@ -1462,20 +1447,15 @@ func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
 	}
 }
 
+// exSymbolRecoveryDBRow is the instrument_q row of a recovery row as a read returns it.
 func exSymbolRecoveryDBRow(row exSymbolRecoveryRow, err error) pgx.Row {
-	return visibilityRowStub{scan: func(dest ...interface{}) error {
-		if err != nil {
-			return err
-		}
-		*dest[0].(*int32) = row.ID
-		*dest[1].(*string) = row.Exchange
-		*dest[2].(*string) = row.ExgReal
-		*dest[3].(*string) = row.Market
-		*dest[4].(*string) = row.Symbol
-		*dest[5].(*bool) = row.Combined
-		*dest[6].(*int64) = row.ListMs
-		*dest[7].(*int64) = row.DelistMs
-		*dest[8].(*string) = row.AggRules
-		return nil
-	}}
+	if err != nil {
+		return fakeRow{err: err}
+	}
+	return instrumentFakeRow(row.exSymbol())
+}
+
+// recoveryRowOf is the pending recovery row of item once it is assigned sid id.
+func recoveryRowOf(id int32, item *Instrument) exSymbolRecoveryRow {
+	return pendingExSymbolRows([]*Instrument{item}, []int32{id})[0]
 }

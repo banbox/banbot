@@ -2,29 +2,14 @@ package orm
 
 import "time"
 
+// AdjFactor is one stored point of an instrument's adjustment line (adj_factors / adj_factors_q): the state from
+// StartMs until the next point. See AdjPoint for the meaning of the factors.
 type AdjFactor struct {
 	Sid     int32   `json:"sid"`
-	SubID   int32   `json:"sub_id"`
-	StartMs int64   `json:"start_ms"`
-	Factor  float64 `json:"factor"`
-}
-
-type Calendar struct {
-	Market  string `json:"market"`
-	StartMs int64  `json:"start_ms"`
-	StopMs  int64  `json:"stop_ms"`
-}
-
-type ExSymbol struct {
-	ID       int32  `json:"id"`
-	Exchange string `json:"exchange"`
-	ExgReal  string `json:"exg_real"`
-	Market   string `json:"market"`
-	Symbol   string `json:"symbol"`
-	Combined bool   `json:"combined"`
-	ListMs   int64  `json:"list_ms"`
-	DelistMs int64  `json:"delist_ms"`
-	AggRules string `json:"agg_rules"`
+	SubID   int32   `json:"sub_id"`   // contract a continuous series trades from StartMs, 0 for ordinary instruments
+	StartMs int64   `json:"start_ms"` // ex time or roll time, UTC ms
+	Factor  float64 `json:"factor"`   // cumulative backward price factor
+	Share   float64 `json:"share"`    // cumulative share factor, 1 when unknown
 }
 
 type InsKline struct {
@@ -45,15 +30,15 @@ type SRange struct {
 }
 
 type SeriesRangeSummary struct {
-	Sid       int32     `json:"sid"`
-	Table     string    `json:"table"`
-	Source    string    `json:"source"`
-	Timeframe string    `json:"timeframe"`
-	StartMs   int64     `json:"start_ms"`
-	StopMs    int64     `json:"stop_ms"`
-	HasData   bool      `json:"has_data"`
-	Segments  int64     `json:"segments"`
-	Symbol    *ExSymbol `json:"symbol,omitempty"`
+	Sid       int32       `json:"sid"`
+	Table     string      `json:"table"`
+	Source    string      `json:"source"`
+	Timeframe string      `json:"timeframe"`
+	StartMs   int64       `json:"start_ms"`
+	StopMs    int64       `json:"stop_ms"`
+	HasData   bool        `json:"has_data"`
+	Segments  int64       `json:"segments"`
+	Symbol    *Instrument `json:"symbol,omitempty"`
 }
 
 type KlineUn struct {

@@ -10,7 +10,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 const hubContributorCheckpoint = "hub-contributor:v1"
@@ -22,8 +22,8 @@ const hubContributorCheckpoint = "hub-contributor:v1"
 type HubContributorRegistration struct {
 	Strategy      StrategyID
 	PolicyVersion string
-	Capital       decimal.Decimal
-	GrossLimit    decimal.Decimal
+	Capital       dnum.Dec
+	GrossLimit    dnum.Dec
 	Instruments   []string
 }
 

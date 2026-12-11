@@ -11,11 +11,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	weblive "github.com/banbox/banbot/web/live"
 	"github.com/gofiber/fiber/v2"
-	"github.com/shopspring/decimal"
 )
 
 // A factor-only Hub robot has no HubOrderBridge/time-series manager; its
@@ -34,7 +34,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 	if _, m, backed, _ := biz.ExecutionAccountBalance(deps, "default"); backed || m.Valid {
 		t.Fatal("unbound runtime reported a backed account")
 	}
-	release, err := biz.BindHubAccountReader(deps, f.client, f.owner.key, execution.PortfolioRisk{MarginRate: decimal.NewFromInt(1)})
+	release, err := biz.BindHubAccountReader(deps, f.client, f.owner.key, execution.PortfolioRisk{MarginRate: dnum.NewFromInt(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 
 	// A position opened by the account's writer is visible (cache expires by
 	// a fresh reader: bind a second runtime to avoid sleeping).
-	if od, e := f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "x"}); e != nil || od == nil {
+	if od, e := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "x"}); e != nil || od == nil {
 		t.Fatal(od, e)
 	}
 	rt2, err := f.owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun})
@@ -93,7 +93,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 	}
 	defer func() { rt2.Close(); rt2.Join() }()
 	deps2 := rt2.BizDeps()
-	release2, err := biz.BindHubAccountReader(deps2, f.client, f.owner.key, execution.PortfolioRisk{MarginRate: decimal.NewFromInt(1)})
+	release2, err := biz.BindHubAccountReader(deps2, f.client, f.owner.key, execution.PortfolioRisk{MarginRate: dnum.NewFromInt(1)})
 	if err != nil {
 		t.Fatal(err)
 	}

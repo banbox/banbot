@@ -22,12 +22,14 @@ func TestPendingOrderSkipsBarEndingAtCreateAt(t *testing.T) {
 		{"created at bar start fills", startMS, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			mgr := setupLocalCleanupTest(t, true, true)
+			mgr := setupLocalCleanupTest(t, true, false)
 			mgr.clock.SetTimeMS(startMS + 60_000)
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
 			od.Exit.CreateAt, od.Exit.OrderType, od.Exit.Side = test.createAt, banexg.OdTypeMarket, banexg.OdSideSell
+			od.BindState(mgr.orderState())
+			seedLedgerOrdersForTest(t, mgr, od)
 			mgr.callBack = func(*ormo.InOutOrder, bool) { mgr.runtimeCore.AddSimOrder() }
-			event := orm.NewDataSeriesFromKline(&orm.ExSymbol{ID: 1, Symbol: od.Symbol}, "1m",
+			event := orm.NewDataSeriesFromKline(&orm.Instrument{ID: 1, Symbol: od.Symbol}, "1m",
 				&banexg.Kline{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}, nil, true, true)
 			count, _, err := mgr.fillPendingOrdersPass([]*ormo.InOutOrder{od}, event)
 			if err != nil {
@@ -38,6 +40,10 @@ func TestPendingOrderSkipsBarEndingAtCreateAt(t *testing.T) {
 			}
 			if test.wantCount == 0 && od.Status == ormo.InOutStatusFullExit {
 				t.Fatal("order filled from the bar before its creation")
+			}
+			// the ledger position follows the order: closed with it, kept while it waits
+			if left := len(mgr.walletsForOrder().Ledger().OpenPositions()); left != 1-test.wantCount {
+				t.Fatalf("ledger positions left = %d, want %d", left, 1-test.wantCount)
 			}
 		})
 	}
@@ -61,7 +67,7 @@ func TestUpdateByDataSeriesSkipsTrailingBeforeEntryFill(t *testing.T) {
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
 			od.Status, od.Exit, od.ExitTag = test.status, nil, ""
 			od.SetInfo(ormo.OdInfoCallbackPct, 1.0)
-			event := orm.NewDataSeriesFromKline(&orm.ExSymbol{ID: 1, Symbol: od.Symbol}, "1m",
+			event := orm.NewDataSeriesFromKline(&orm.Instrument{ID: 1, Symbol: od.Symbol}, "1m",
 				&banexg.Kline{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}, nil, true, true)
 			if err := mgr.OrderMgr.UpdateByDataSeries([]*ormo.InOutOrder{od}, event); err != nil {
 				t.Fatal(err)

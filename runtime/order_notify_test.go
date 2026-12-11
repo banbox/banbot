@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 type fakeNotifySink struct {
@@ -52,7 +52,7 @@ func newNotifyHubFixture(t *testing.T, sink func(map[string]interface{})) *hubTS
 func TestHubFillSendsOneEntryAndOneExitMessage(t *testing.T) {
 	sink := &fakeNotifySink{}
 	f := newNotifyHubFixture(t, sink.send)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
 	if err != nil || od == nil {
 		t.Fatal(od, err)
@@ -104,7 +104,7 @@ func TestNotifyBlockingOrFailingChannelNeverAffectsOrders(t *testing.T) {
 		}
 		<-release // every later message blocks the worker
 	})
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	done := make(chan error, 1)
 	go func() {
 		// errs.Error values stay in dedicated variables (typed-nil rule).
@@ -154,7 +154,7 @@ func TestNotifyBlockingOrFailingChannelNeverAffectsOrders(t *testing.T) {
 func TestNotifyStartedAndShutdownMessages(t *testing.T) {
 	sink := &fakeNotifySink{}
 	f := newNotifyHubFixture(t, sink.send)
-	od, err := f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
+	od, err := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
 	if err != nil || od == nil {
 		t.Fatal(od, err)
 	}
@@ -171,7 +171,7 @@ func TestNotifyStartedAndShutdownMessages(t *testing.T) {
 func TestHubTelegramOrderManagerListsAndClosesProjectedOrders(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	mgr := biz.NewTelegramOrderManagerWithRuntimeDeps(f.rt.BizDeps())
-	od, err := f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
+	od, err := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
 	if err != nil || od == nil {
 		t.Fatal(od, err)
 	}
@@ -182,7 +182,7 @@ func TestHubTelegramOrderManagerListsAndClosesProjectedOrders(t *testing.T) {
 	if long, short, statErr := mgr.GetOrderStats("default"); statErr != nil || long != 1 || short != 0 {
 		t.Fatalf("stats: %d %d %v", long, short, statErr)
 	}
-	f.owner.price = decimal.NewFromInt(110)
+	f.owner.price = dnum.NewFromInt(110)
 	if closeErr := mgr.CloseOrder("default", od.ID); closeErr != nil {
 		t.Fatal(closeErr)
 	}
@@ -196,7 +196,7 @@ func TestHubTelegramOrderManagerListsAndClosesProjectedOrders(t *testing.T) {
 		t.Fatalf("orders after close: %+v %v", list, listErr)
 	}
 	// Close-all with a closed projection still in the registry and a new open order.
-	second, enterErr := f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open2", Tag: "second"})
+	second, enterErr := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open2", Tag: "second"})
 	if enterErr != nil || second == nil {
 		t.Fatal(second, enterErr)
 	}

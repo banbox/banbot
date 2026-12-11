@@ -28,6 +28,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -91,16 +92,25 @@ type BTResult struct {
 	UlcerIndex            *float64               `json:"ulcerIndex"`
 	UlcerPerformanceIndex *float64               `json:"ulcerPerformanceIndex"`
 	UlcerSource           string                 `json:"ulcerSource,omitempty"`
-	DailyEquity           [][2]float64           `json:"dailyEquity,omitempty"` // 052: [UTC day end ms, equity], every day, never decimated
-	ulcerDaily            utils.UlcerAccumulator
-	ulcerDay              int64
-	ulcerPending          float64
-	ulcerLastMS           int64
-	ulcerTail             bool       // DailyEquity's last row is the provisional open-day row appended by collectUlcer
-	stateMu               sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
-	CalcDiff              float64    `json:"calcDiff"`
-	Stability             float64    `json:"stability"`
-	HitSlTp               int        `json:"hitSlTp"`
+	// AnnualDays is the annualisation factor (daily observations per year) of Sharpe / Sortino, AnnualFactor of the
+	// calendars of the traded instruments: 365 for 24x7 markets, the trading days per year otherwise.
+	AnnualDays float64 `json:"annualDays"`
+	// FXUnavailable lists the settlement currencies without an FX rate to the base currency; the money totals
+	// (TotProfit, TotFee, TotCost) exclude their orders, so a non-empty list marks the report as incomplete.
+	FXUnavailable []string `json:"fxUnavailable,omitempty"`
+	// RejectCounts counts the orders the ledger refused, by typed reason code (below_lot, no_short, ...).
+	RejectCounts map[string]int       `json:"rejectCounts,omitempty"`
+	obsCals      []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
+	DailyEquity  [][2]float64         `json:"dailyEquity,omitempty"` // 052: [UTC day end ms, equity], every day, never decimated
+	ulcerDaily   utils.UlcerAccumulator
+	ulcerDay     int64
+	ulcerPending float64
+	ulcerLastMS  int64
+	ulcerTail    bool       // DailyEquity's last row is the provisional open-day row appended by collectUlcer
+	stateMu      sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
+	CalcDiff     float64    `json:"calcDiff"`
+	Stability    float64    `json:"stability"`
+	HitSlTp      int        `json:"hitSlTp"`
 	// Liquidation contract (BtFeatureLevel 10): present only when the account was liquidated (wallet BOMB with
 	// charge_on_bomb off). Equity is 0 from LiquidatedAtMS to the end of the run window.
 	Liquidated       bool   `json:"liquidated,omitempty"`
@@ -125,16 +135,15 @@ type ReportDeps struct {
 	Core           *core.State
 	Clock          *btime.ClockState
 	Market         *com.MarketState
-	Symbols        *orm.SymbolState
+	Symbols        *orm.Catalog
 	Storage        *orm.Storage
 	Strategies     *strat.State
 	Orders         *ormo.OrderState
 	Trading        *biz.TradingState
-	Exchange       banexg.BanExchange
+	Markets        *exg.Markets // an instrument is read through the data venue of its market
 	Accounts       map[string]*config.AccountConfig
 	AccountsMu     *sync.RWMutex
 	DefaultAccount string
-	legacy         bool
 }
 
 func NewReportDeps(deps biz.RuntimeDeps) *ReportDeps {
@@ -148,11 +157,27 @@ func NewReportDeps(deps biz.RuntimeDeps) *ReportDeps {
 		Strategies:     deps.Strategies,
 		Orders:         deps.Orders,
 		Trading:        deps.Trading,
-		Exchange:       deps.Exchange,
+		Markets:        deps.Markets,
 		Accounts:       deps.Accounts,
 		AccountsMu:     deps.AccountsMu,
 		DefaultAccount: deps.DefaultAccount,
 	}
+}
+
+// orderCurrencies returns the quote and settle currencies of the instrument an order trades: the catalog's
+// instrument of its sid, else the one the default venue lists as its symbol.
+func (d *ReportDeps) orderCurrencies(od *ormo.InOutOrder) (quote, settle string, ok bool) {
+	if d == nil || d.Symbols == nil || od == nil {
+		return "", "", false
+	}
+	ins := d.Symbols.BySID(int32(od.Sid))
+	if ins == nil || ins.Symbol != od.Symbol {
+		ins, _ = d.Symbols.Resolve(od.Symbol)
+	}
+	if ins == nil {
+		return "", "", false
+	}
+	return ins.Quote, ins.Settle, true
 }
 
 func reportDepsFromRuntime(deps *biz.RuntimeDeps) *ReportDeps {
@@ -162,58 +187,9 @@ func reportDepsFromRuntime(deps *biz.RuntimeDeps) *ReportDeps {
 	return NewReportDeps(*deps)
 }
 
-// legacyReportDeps is the sole compatibility boundary for the pre-Runtime
-// report API. New report entrypoints must pass their own ReportDeps instead.
-func legacyReportDeps() *ReportDeps {
-	return &ReportDeps{Config: config.NewSnapshot(&config.Data), legacy: true}
-}
-
-// legacyReplayReportDeps borrows legacy inputs while keeping temporary replay
-// wallets, orders, prices, and clock private to one report invocation.
-func legacyReplayReportDeps() *ReportDeps {
-	snapshot := config.NewSnapshot(&config.Data)
-	accounts := config.CloneAccountConfigsForRuntime(config.Accounts)
-	defaultAccount := config.DefAcc
-	if defaultAccount == "" {
-		defaultAccount = "default"
-	}
-	if accounts == nil {
-		accounts = make(map[string]*config.AccountConfig, 1)
-	}
-	if accounts[defaultAccount] == nil {
-		accounts[defaultAccount] = &config.AccountConfig{}
-	}
-	symbols := orm.NewSymbolState()
-	legacySymbols := orm.GetAllExSymbols()
-	items := make([]*orm.ExSymbol, 0, len(legacySymbols))
-	for _, symbol := range legacySymbols {
-		items = append(items, symbol)
-	}
-	_ = symbols.SetExSymbols(items)
-	coreState := &core.State{Logger: log.L(), BackTestMode: true}
-	coreState.ReplaceOrderMatchTfs(core.LegacyOrderMatchTfsSnapshot())
-	return &ReportDeps{
-		Config:         snapshot,
-		Core:           coreState,
-		Clock:          btime.NewClockState(true, snapshot.Location()),
-		Market:         com.NewMarketStateWithExchange(core.ExgName, exg.Default),
-		Symbols:        symbols,
-		Orders:         ormo.NewOrderState(),
-		Trading:        biz.NewTradingState(),
-		Exchange:       exg.Default,
-		Accounts:       accounts,
-		AccountsMu:     &sync.RWMutex{},
-		DefaultAccount: defaultAccount,
-		legacy:         true,
-	}
-}
-
 func (d *ReportDeps) validateSeries() *errs.Error {
 	if d == nil {
 		return errs.NewMsg(core.ErrBadConfig, "report dependencies are required")
-	}
-	if d.legacy {
-		return nil
 	}
 	missing := make([]string, 0, 2)
 	if d.Symbols == nil {
@@ -255,7 +231,7 @@ func (d *ReportDeps) validateResult() *errs.Error {
 	if d.Symbols == nil {
 		missing = append(missing, "symbols")
 	}
-	if d.Storage == nil && !d.legacy {
+	if d.Storage == nil {
 		missing = append(missing, "storage")
 	}
 	if d.Accounts == nil {
@@ -264,16 +240,16 @@ func (d *ReportDeps) validateResult() *errs.Error {
 	if d.AccountsMu == nil {
 		missing = append(missing, "accounts lock")
 	}
-	if d.DefaultAccount == "" && !d.legacy {
+	if d.DefaultAccount == "" {
 		missing = append(missing, "default account")
 	}
 	if len(missing) > 0 {
 		return errs.NewMsg(core.ErrBadConfig, "runtime report requires %s state", strings.Join(missing, ", "))
 	}
-	if !d.legacy && d.Accounts[d.DefaultAccount] == nil {
+	if d.Accounts[d.DefaultAccount] == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime report default account %q is not configured", d.DefaultAccount)
 	}
-	if !d.legacy && d.Symbols.Storage() != d.Storage {
+	if d.Symbols.Storage() != d.Storage {
 		return errs.NewMsg(core.ErrBadConfig, "runtime report symbols and storage must share an owner")
 	}
 	return nil
@@ -284,10 +260,10 @@ func (d *ReportDeps) dateStr(timestamp int64, format string) string {
 		format = core.DefaultDateFmt
 	}
 	var location *time.Location
-	if d != nil && !d.legacy && d.Config != nil {
+	if d != nil && d.Config != nil {
 		location = d.Config.Location()
 	} else {
-		location = btime.DisplayLocation()
+		location = time.UTC
 	}
 	return btime.MSToTime(timestamp).In(location).Format(format)
 }
@@ -302,9 +278,6 @@ func (d *ReportDeps) configView() *config.Config {
 func (d *ReportDeps) account() string {
 	if d.DefaultAccount != "" {
 		return d.DefaultAccount
-	}
-	if d.legacy {
-		return config.DefAcc
 	}
 	if d.Config != nil {
 		if account := d.Config.DefaultAccount(); account != "" {
@@ -331,9 +304,6 @@ func (d *ReportDeps) wallet() *biz.BanWallets {
 	if d.Trading != nil {
 		return d.Trading.Wallet(d.account())
 	}
-	if d.legacy {
-		return biz.GetWallets(d.account())
-	}
 	return nil
 }
 
@@ -347,56 +317,127 @@ func (d *ReportDeps) context() context.Context {
 }
 
 func (d *ReportDeps) logger() *zap.Logger {
-	if d.legacy || d.Core == nil {
+	if d == nil || d.Core == nil {
 		return log.L()
 	}
 	return d.Core.Log()
 }
 
-func (d *ReportDeps) exchangeMarket() (string, string) {
-	if d.legacy {
-		return core.ExgName, core.Market
+// markets returns the runtime's markets: the ones bound to the catalog, else the ones the dependencies carry.
+func (d *ReportDeps) markets() *exg.Markets {
+	if d == nil {
+		return nil
 	}
-	if d.Core != nil && d.Core.ExgName != "" && d.Core.Market != "" {
-		return d.Core.ExgName, d.Core.Market
+	if d.Symbols != nil && d.Symbols.Markets().Len() > 0 {
+		return d.Symbols.Markets()
 	}
-	if d.Exchange != nil {
-		if info := d.Exchange.Info(); info != nil {
-			return info.ID, info.MarketType
-		}
-	}
-	return "", ""
+	return d.Markets
 }
 
-func (d *ReportDeps) symbol(pair string) (*orm.ExSymbol, *errs.Error) {
-	if d.legacy {
-		return orm.GetExSymbol2(core.ExgName, core.Market, pair), nil
+// marketOf returns the market that serves an instrument: its own market, else the runtime's only market. nil =
+// the runtime has several markets and none lists the instrument.
+func (d *ReportDeps) marketOf(ins *orm.Instrument) *exg.MarketCtx {
+	if d == nil || d.Symbols == nil || ins == nil {
+		return nil
 	}
+	if d.Symbols.Markets().Len() > 0 {
+		return d.Symbols.MarketFor(ins)
+	}
+	markets := d.markets()
+	for _, market := range markets.List() {
+		if d.Symbols.InMarket(ins, market) {
+			return market
+		}
+	}
+	if markets.Len() == 1 {
+		return markets.List()[0]
+	}
+	return nil
+}
+
+// dataExchange returns the data venue of an instrument's market, nil when no market serves it.
+func (d *ReportDeps) dataExchange(ins *orm.Instrument) banexg.BanExchange {
+	if market := d.marketOf(ins); market != nil {
+		return market.DataExchange()
+	}
+	return nil
+}
+
+// orderSid is the instrument id the report aggregates an order under: its sid, else the id of the instrument
+// its symbol names in the report's markets (0 when neither is known; such orders share one key).
+func (d *ReportDeps) orderSid(od *ormo.InOutOrder) int32 {
+	if od == nil {
+		return 0
+	}
+	if od.Sid > 0 {
+		return int32(od.Sid)
+	}
+	if exs, err := d.symbol(od.Symbol); err == nil {
+		return exs.ID
+	}
+	return 0
+}
+
+// pairInstrument returns the instrument of an aggregation key: the catalog's instrument of the sid, else the one
+// the symbol of its first order names.
+func (d *ReportDeps) pairInstrument(sid int32, orders []*ormo.InOutOrder) (*orm.Instrument, *errs.Error) {
+	if d.Symbols != nil && sid > 0 {
+		if exs := d.Symbols.BySID(sid); exs != nil {
+			return exs, nil
+		}
+	}
+	if len(orders) == 0 {
+		return nil, errs.NewMsg(core.ErrInvalidSymbol, "instrument %d not found in report symbol state", sid)
+	}
+	return d.symbol(orders[0].Symbol)
+}
+
+// sortedPairSids orders the aggregation keys of per-instrument orders by symbol, then sid: the legacy symbol
+// order, with the id as the tie-break between markets listing one symbol.
+func sortedPairSids(pairOrders map[int32][]*ormo.InOutOrder) []int32 {
+	sids := utils.KeysOfMap(pairOrders)
+	symbolOf := func(sid int32) string {
+		if orders := pairOrders[sid]; len(orders) > 0 {
+			return orders[0].Symbol
+		}
+		return ""
+	}
+	slices.SortFunc(sids, func(a, b int32) int {
+		if c := cmp.Compare(symbolOf(a), symbolOf(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	return sids
+}
+
+// symbol resolves a pair of the run in the runtime's markets (label order).
+func (d *ReportDeps) symbol(pair string) (*orm.Instrument, *errs.Error) {
 	if d.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "report symbol state is required")
 	}
-	exchange, market := d.exchangeMarket()
-	if exchange == "" || market == "" {
-		return nil, errs.NewMsg(core.ErrBadConfig, "report exchange and market are required")
+	if d.Symbols.Markets().Len() == 0 {
+		if d.Markets.Len() == 0 {
+			return nil, errs.NewMsg(core.ErrBadConfig, "report markets are required")
+		}
+		for _, market := range d.Markets.List() {
+			if exs, err := d.Symbols.ResolveIn(market, pair); err == nil {
+				return exs, nil
+			}
+		}
+		return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not found in report symbol state", pair)
 	}
-	exs := d.Symbols.GetExSymbol2(exchange, market, pair)
-	if exs == nil {
+	exs, err := d.Symbols.Resolve(pair)
+	if err != nil {
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not found in report symbol state", pair)
 	}
 	return exs, nil
 }
 
-func (d *ReportDeps) queries() (*orm.Queries, func(), *errs.Error) {
-	if d != nil && d.legacy {
-		queries, conn, err := orm.Conn(context.Background())
-		if err != nil {
-			return nil, nil, err
-		}
-		return queries, func() {
-			if conn != nil {
-				conn.Release()
-			}
-		}, nil
+// queries opens a session that reads ins through the data venue of its market.
+func (d *ReportDeps) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
+	if d == nil {
+		return nil, nil, errs.NewMsg(core.ErrBadConfig, "report dependencies are required")
 	}
 	if d.Storage != nil {
 		ctx := d.context()
@@ -414,8 +455,8 @@ func (d *ReportDeps) queries() (*orm.Queries, func(), *errs.Error) {
 			return nil, nil, err
 		}
 		options := orm.NewKlineRuntimeOptions(d.Core, d.configView(), d.reportNowMS(), d.Storage)
-		queries = queries.WithSeriesSymbolState(d.Symbols).
-			WithExchange(d.Exchange).
+		queries = queries.WithSeriesCatalog(d.Symbols).
+			WithExchange(d.dataExchange(ins)).
 			WithKlineRuntimeOptions(options)
 		return queries, func() {
 			if conn != nil {
@@ -447,7 +488,7 @@ func (d *ReportDeps) bizRuntimeDeps() biz.RuntimeDeps {
 		Strategies:     d.Strategies,
 		Orders:         d.Orders,
 		Trading:        d.Trading,
-		Exchange:       d.Exchange,
+		Markets:        d.Markets,
 		Accounts:       d.Accounts,
 		AccountsMu:     d.AccountsMu,
 		DefaultAccount: d.DefaultAccount,
@@ -480,6 +521,9 @@ type RowPart struct {
 	UlcerIndex            *float64           `json:"ulcerIndex"`
 	UlcerPerformanceIndex *float64           `json:"ulcerPerformanceIndex"`
 	UlcerSource           string             `json:"ulcerSource,omitempty"`
+	// FXUnavailable lists the settlement currencies of the group without an FX rate to the base currency: their
+	// orders are not in the money sums (ProfitSum, CostSum) and not in the measures.
+	FXUnavailable []string `json:"fxUnavailable,omitempty"`
 }
 
 type RowItem struct {
@@ -493,10 +537,6 @@ var (
 	pairPickerRegistry   = make(map[string]PairPicker)
 	pairPickerRegistryMu sync.RWMutex
 
-	// PairPickers preserves the main-era direct registration surface. Direct
-	// map mutation is serial compatibility only; concurrent callers must use
-	// RegisterPairPicker and GetPairPicker.
-	PairPickers           = make(map[string]func(r *BTResult) []string)
 	calcMeasureByOrdersFn func([]*ormo.InOutOrder, *ReportDeps) (float64, float64, *errs.Error)
 )
 
@@ -551,7 +591,7 @@ func (r *BTResult) reportRuntimeDeps() *ReportDeps {
 	if deps := reportDepsFromRuntime(r.runtimeDeps); deps != nil {
 		return deps
 	}
-	return legacyReportDeps()
+	return &ReportDeps{}
 }
 
 func (r *BTResult) logger() *zap.Logger {
@@ -596,9 +636,6 @@ func (r *BTResult) historyOrders() []*ormo.InOutOrder {
 	if deps.Orders != nil {
 		return deps.Orders.HistoricalOrders()
 	}
-	if deps.legacy {
-		return ormo.HistoricalOrdersSnapshot()
-	}
 	return nil
 }
 
@@ -610,11 +647,8 @@ func (r *BTResult) reportWallet() *biz.BanWallets {
 	return r.reportRuntimeDeps().wallet()
 }
 
-func (r *BTResult) strategyJobs(account string) map[string]map[string]*strat.StratJob {
+func (r *BTResult) strategyJobs(account string) map[strat.EnvKey]map[string]*strat.StratJob {
 	deps := r.reportRuntimeDeps()
-	if deps.legacy {
-		return strat.GetJobs(account)
-	}
 	if deps.Strategies == nil {
 		return nil
 	}
@@ -626,17 +660,41 @@ func (r *BTResult) orderMatchTfs() map[string]bool {
 	if deps.Core != nil {
 		return deps.Core.OrderMatchTfsSnapshot()
 	}
-	if deps.legacy {
-		return core.LegacyOrderMatchTfsSnapshot()
-	}
 	return nil
+}
+
+// rejectCounts counts the typed rejections by reason code: the strategy state's counters (pre-checks and ledger),
+// else the account's order manager when it keeps counters (they include orders that never became history), else the Info[Reject] of the history orders.
+func (r *BTResult) rejectCounts(orders []*ormo.InOutOrder) map[string]int {
+	res := make(map[string]int)
+	deps := r.reportRuntimeDeps()
+	// the strategy state counts every refusal the strategy was told about: OpenOrder pre-checks, the ledger's
+	// rejections and the hub's drops
+	for code, num := range deps.Strategies.RejectCounts() {
+		res[code] += num
+	}
+	if len(res) == 0 && deps.Trading != nil {
+		if mgr, ok := deps.Trading.OrderManager(deps.account()).(interface{ RejectCounts() map[string]int }); ok {
+			for key, num := range mgr.RejectCounts() { // "symbol code"
+				res[key[strings.LastIndexByte(key, ' ')+1:]] += num
+			}
+		}
+	}
+	if len(res) == 0 {
+		for _, od := range orders {
+			if code := od.Reject(); code != "" {
+				res[code]++
+			}
+		}
+	}
+	if len(res) == 0 {
+		return nil
+	}
+	return res
 }
 
 func (r *BTResult) doneProfits(off int) float64 {
 	deps := r.reportRuntimeDeps()
-	if deps.legacy && deps.Orders == nil {
-		return ormo.LegalDoneProfits(off)
-	}
 	if deps.Market == nil || deps.Market.Prices == nil {
 		return 0
 	}
@@ -649,12 +707,15 @@ func (r *BTResult) doneProfits(off int) float64 {
 	}
 	var total float64
 	for _, order := range orders[off:] {
-		_, quote, _, _ := core.SplitSymbol(order.Symbol)
+		quote, _, ok := deps.orderCurrencies(order)
+		if !ok {
+			continue
+		}
 		nowMS := int64(0)
 		if deps.Clock != nil {
 			nowMS = deps.Clock.TimeMS()
 		}
-		price := deps.Market.Prices.GetPriceSafeExpAt(nowMS, quote, "", com.PriceExpireMS)
+		price := deps.Market.Prices.GetCcyPriceAt(nowMS, quote, "", com.PriceExpireMS)
 		if price >= 0 {
 			total += price * order.Profit
 		}
@@ -666,9 +727,7 @@ func (r *BTResult) doneProfits(off int) float64 {
 // caller's exit status: detail.json is the machine-readable result, so failing to write it fails the run.
 func (r *BTResult) printBtResult(reset bool) *errs.Error {
 	if cfg := r.runtimeConfig(); cfg != nil && cfg.StratPerf != nil && cfg.StratPerf.Enable {
-		if r.reportRuntimeDeps().legacy {
-			core.DumpPerfs(r.OutDir)
-		} else if state := r.runtimeCore(); state != nil {
+		if state := r.runtimeCore(); state != nil {
 			state.DumpPerfs(r.OutDir)
 		}
 	}
@@ -676,8 +735,7 @@ func (r *BTResult) printBtResult(reset bool) *errs.Error {
 	r.logger().Info("BackTest Reports:\n" + r.cmdReports(orders))
 	if short := r.FundShortage; short != nil {
 		r.logger().Warn("insufficient wallet balance during backtest, see `fundShortage` in detail.json",
-			zap.Int("entryRejects", short.EntryRejects), zap.Int("entryReduced", short.EntryReduced),
-			zap.Int("marginTopUpOrders", short.MarginTopUpOrders), zap.Int("marginTopUpFails", short.MarginTopUpFails))
+			zap.Int("entryRejects", short.EntryRejects), zap.Int("entryReduced", short.EntryReduced))
 	}
 	if r.HitSlTp > 0 {
 		r.logger().Warn("Stop-loss & take-profit triggered in one K-line — set proper `run_policy[i].refine_tf`",
@@ -776,22 +834,32 @@ func (r *BTResult) collect() *errs.Error {
 	hitSlTp := 0
 	gapExits, delistExits := 0, 0
 	absAll, absGap, absDelist := 0.0, 0.0, 0.0
+	rdeps := r.reportRuntimeDeps()
+	conv := rdeps.baseConv(orders)
+	var fxMissing []string
 	for _, od := range orders {
-		absAll += math.Abs(od.Profit)
+		// money totals are base currency amounts; an order without an FX rate is flagged, not counted as 0
+		rate, rateOK := orderBaseRate(conv, od)
+		if !rateOK {
+			fxMissing = addMissing(fxMissing, od.Currency())
+			rate = 0
+		}
+		pft := od.Profit * rate
+		absAll += math.Abs(pft)
 		if od.ExitTag == "delist" { // biz.ExitTagDelist
 			delistExits++
-			absDelist += math.Abs(od.Profit)
+			absDelist += math.Abs(pft)
 		}
-		sumProfit += od.Profit
+		sumProfit += pft
 		if od.ExitTag == "data_gap" { // biz.ExitTagDataGap
 			gapExits++
-			absGap += math.Abs(od.Profit)
+			absGap += math.Abs(pft)
 		}
-		sumFee += od.Enter.FeeQuote
+		sumFee += od.Enter.FeeQuote * rate
 		if od.Exit != nil {
-			sumFee += od.Exit.FeeQuote
+			sumFee += od.Exit.FeeQuote * rate
 		}
-		sumCost += od.EnterCost() / od.Leverage
+		sumCost += od.EnterCost() / od.Leverage * rate
 		if od.Profit > 0 {
 			winCount += 1
 		}
@@ -814,6 +882,10 @@ func (r *BTResult) collect() *errs.Error {
 		r.DelistExitPnlShare = absDelist / absAll
 	}
 	r.TfHits = tfHits
+	r.FXUnavailable = fxMissing
+	r.obsCals = rdeps.orderCalendars(orders)
+	r.AnnualDays = AnnualFactor(r.EndMS, r.obsCals...)
+	r.RejectCounts = r.rejectCounts(orders)
 	r.TotProfit = sumProfit
 	r.TotCost = utils.NanInfTo(sumCost, 0)
 	r.TotFee = sumFee
@@ -865,7 +937,7 @@ func (r *BTResult) collect() *errs.Error {
 		}
 	}
 	rangeSecs := (r.EndMS - r.StartMS) / 1000
-	sharpe, sortino, err := CalcMeasuresByReal(r.Plots.Real, rangeSecs, "", 0, 0)
+	sharpe, sortino, err := CalcMeasuresByReal(r.Plots.Real, rangeSecs, "1d", factorPeriods(r.AnnualDays), 0)
 	if err != nil {
 		return err
 	} else {
@@ -922,11 +994,26 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		{"Ulcer Index / UPI", formatUlcer(r.UlcerIndex, true) + " / " + formatUlcer(r.UlcerPerformanceIndex, false)},
 	}
 	if short := r.FundShortage; short != nil {
-		rows2 = append(rows2, []string{"Fund Shortage (rej/cut/margin)", fmt.Sprintf("%d / %d / %d",
-			short.EntryRejects, short.EntryReduced, short.MarginTopUpOrders)})
+		rows2 = append(rows2, []string{"Fund Shortage (rej/cut)", fmt.Sprintf("%d / %d",
+			short.EntryRejects, short.EntryReduced)})
 	}
 	if r.Liquidated {
 		rows2 = append(rows2, []string{"Liquidated", fmt.Sprintf("%s at %s", r.LiquidatedSymbol, r.dateStr(r.LiquidatedAtMS, ""))})
+	}
+	if r.AnnualDays != 0 && r.AnnualDays != 365 {
+		rows2 = append(rows2, []string{"Trading Days / Year", strconv.FormatFloat(r.AnnualDays, 'f', 1, 64)})
+	}
+	if len(r.FXUnavailable) > 0 {
+		rows2 = append(rows2, []string{"FX Unavailable (excluded)", strings.Join(r.FXUnavailable, ",")})
+	}
+	if len(r.RejectCounts) > 0 {
+		codes := utils.KeysOfMap(r.RejectCounts)
+		slices.Sort(codes)
+		parts := make([]string, 0, len(codes))
+		for _, code := range codes {
+			parts = append(parts, fmt.Sprintf("%s=%d", code, r.RejectCounts[code]))
+		}
+		rows2 = append(rows2, []string{"Rejections", strings.Join(parts, " ")})
 	}
 	if len(orders) > 0 {
 		worstVal := strconv.FormatFloat(orders[0].Profit, 'f', 1, 64)
@@ -1123,6 +1210,10 @@ func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
 			return r.dateStr(enterMS, "2006-01")
 		} else if tfUnit == 'M' {
 			return r.dateStr(entMS, "2006-01")
+		} else if tfUnit == 'd' && bestTFSecs == utils2.TFToSecs("1d") {
+			// the trading day of the order's instrument, not the UTC day
+			date := ormo.TradingDate(r.reportRuntimeDeps().instrumentOf(od).Calendar(), entMS, false)
+			return fmt.Sprintf("%04d-%02d-%02d", date/10000, date/100%100, date%100)
 		} else if tfUnit == 'd' || tfUnit == 'w' {
 			enterMS := utils2.AlignTfMSecs(entMS, int64(bestTFSecs*1000))
 			return r.dateStr(enterMS, "2006-01-02")
@@ -1175,9 +1266,19 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 		return nil, nil
 	}
 	groups := make(map[string]*RowItem)
+	conv := deps.baseConv(orders)
+	fxMissing := make(map[string][]string)
 	for i, od := range orders {
 		tag := getTag(od, i)
 		sta, ok := groups[tag]
+		// money sums are in the base currency; an order without an FX rate is flagged on its group, not counted as 0
+		pft, cost := od.Profit, od.EnterCost()/od.Leverage
+		if rate, rateOK := orderBaseRate(conv, od); !rateOK {
+			pft, cost = 0, 0
+			fxMissing[tag] = addMissing(fxMissing[tag], od.Currency())
+		} else if rate != 1 {
+			pft, cost = pft*rate, cost*rate
+		}
 		duration := max(0, int((od.RealExitMS()-od.RealEnterMS())/1000))
 		isWin := od.Profit >= 0
 		if !ok {
@@ -1185,9 +1286,9 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 				Title: tag,
 				RowPart: RowPart{
 					OrderNum:     1,
-					ProfitSum:    od.Profit,
+					ProfitSum:    pft,
 					ProfitPctSum: od.ProfitRate,
-					CostSum:      od.EnterCost() / od.Leverage,
+					CostSum:      cost,
 					Durations:    []int{duration},
 					Orders:       make([]*ormo.InOutOrder, 0, 8),
 				},
@@ -1202,17 +1303,26 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 				sta.WinCount += 1
 			}
 			sta.OrderNum += 1
-			sta.ProfitSum += od.Profit
+			sta.ProfitSum += pft
 			sta.ProfitPctSum += od.ProfitRate
-			sta.CostSum += od.EnterCost() / od.Leverage
+			sta.CostSum += cost
 			sta.Durations = append(sta.Durations, duration)
 			sta.Orders = append(sta.Orders, od)
 		}
 	}
+	for tag, cur := range fxMissing {
+		groups[tag].FXUnavailable = cur
+	}
 	if measure {
 		// 分30份采样计算指标，太大的话会导致指标偏小
 		for _, gp := range groups {
-			curve, stake, years, curveErr := orderEquityCurve(gp.Orders, deps)
+			oc, curveErr := orderEquityCurve(gp.Orders, deps)
+			var curve []float64
+			var stake, years, factor float64
+			if oc != nil {
+				curve, stake, years, factor = oc.Curve, oc.Stake, oc.Years, oc.Factor
+				gp.FXUnavailable = addMissing(gp.FXUnavailable, oc.FXMissing...)
+			}
 			var sharpe, sortino float64
 			var err *errs.Error
 			if calcMeasureByOrdersFn != nil {
@@ -1220,7 +1330,7 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 			} else if curveErr != nil {
 				err = curveErr
 			} else {
-				sharpe, sortino, err = measuresByOrderCurve(curve)
+				sharpe, sortino, err = measuresByOrderCurve(curve, factor)
 			}
 			if err != nil {
 				return nil, err
@@ -1273,10 +1383,6 @@ func printGroups(groups []*RowItem, title string, measure bool, extHeads []strin
 	return renderTable(heads, rows, tw.AlignCenter)
 }
 
-func CalcMeasureByOrders(ods []*ormo.InOutOrder) (float64, float64, *errs.Error) {
-	return calcMeasureByOrders(ods, legacyReportDeps())
-}
-
 // CalcMeasureByOrdersWithRuntimeDeps calculates order metrics using only the
 // supplied runtime's wallet prices, symbol catalog, and storage owner.
 func CalcMeasureByOrdersWithRuntimeDeps(ods []*ormo.InOutOrder, deps biz.RuntimeDeps) (float64, float64, *errs.Error) {
@@ -1284,14 +1390,18 @@ func CalcMeasureByOrdersWithRuntimeDeps(ods []*ormo.InOutOrder, deps biz.Runtime
 }
 
 func calcMeasureByOrders(ods []*ormo.InOutOrder, deps *ReportDeps) (float64, float64, *errs.Error) {
-	cumRets, _, _, err := orderEquityCurve(ods, deps)
+	curve, err := orderEquityCurve(ods, deps)
 	if err != nil {
 		return 0, 0, err
 	}
-	return measuresByOrderCurve(cumRets)
+	if curve == nil {
+		return 0, 0, nil
+	}
+	return measuresByOrderCurve(curve.Curve, curve.Factor)
 }
 
-func measuresByOrderCurve(cumRets []float64) (float64, float64, *errs.Error) {
+// measuresByOrderCurve annualises the Sharpe / Sortino of a daily curve with factor observations per year.
+func measuresByOrderCurve(cumRets []float64, factor float64) (float64, float64, *errs.Error) {
 	if len(cumRets) == 0 {
 		return 0, 0, nil
 	}
@@ -1301,55 +1411,60 @@ func measuresByOrderCurve(cumRets []float64) (float64, float64, *errs.Error) {
 		retRates[i] = (ret - lastRet) / lastRet
 		lastRet = ret
 	}
-	periods := utils2.TFToSecs("1y") / utils2.TFToSecs("1d")
-	return calcMeasures(retRates, periods, 0)
+	return calcMeasures(retRates, factorPeriods(factor), 0)
 }
 
-func orderEquityCurve(ods []*ormo.InOutOrder, deps *ReportDeps) ([]float64, float64, float64, *errs.Error) {
+// orderCurve is the daily order equity of a group of orders in the account base currency.
+type orderCurve struct {
+	Curve     []float64
+	Stake     float64
+	Years     float64  // elapsed calendar years of the window (365.2425 days)
+	Factor    float64  // annualisation factor, AnnualFactor of the calendars of the orders
+	FXMissing []string // currencies whose orders have no FX rate and are not in the curve
+}
+
+func orderEquityCurve(ods []*ormo.InOutOrder, deps *ReportDeps) (*orderCurve, *errs.Error) {
 	if len(ods) == 0 {
-		return nil, 0, 0, nil
+		return nil, nil
 	}
 	initStake := float64(0)
-	if deps.legacy {
-		for key, val := range config.WalletAmounts {
-			initStake += val * com.GetPriceSafe(key, "")
+	cfg := deps.configView()
+	if cfg == nil || deps.Market == nil || deps.Market.Prices == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime report config and market prices are required")
+	}
+	nowMS := int64(0)
+	if deps.Clock != nil {
+		nowMS = deps.Clock.TimeMS()
+	}
+	for key, val := range cfg.WalletAmounts {
+		price := deps.Market.Prices.GetCcyPriceAt(nowMS, key, "", com.PriceExpireMS)
+		if price < 0 {
+			return nil, errs.NewMsg(core.ErrRunTime, "no valid runtime price for wallet currency: %s", key)
 		}
-	} else {
-		cfg := deps.configView()
-		if cfg == nil || deps.Market == nil || deps.Market.Prices == nil {
-			return nil, 0, 0, errs.NewMsg(core.ErrBadConfig, "runtime report config and market prices are required")
-		}
-		nowMS := int64(0)
-		if deps.Clock != nil {
-			nowMS = deps.Clock.TimeMS()
-		}
-		for key, val := range cfg.WalletAmounts {
-			price := deps.Market.Prices.GetPriceSafeExpAt(nowMS, key, "", com.PriceExpireMS)
-			if price < 0 {
-				return nil, 0, 0, errs.NewMsg(core.ErrRunTime, "no valid runtime price for wallet currency: %s", key)
-			}
-			initStake += val * price
-		}
+		initStake += val * price
 	}
 	tf := "1d"
 	tfSecs := utils2.TFToSecs(tf)
 	tfMsecs := int64(tfSecs * 1000)
 	startMS, endMS := ormo.CalcTimeRange(ods)
 	if startMS < 100000000000 || endMS < startMS {
-		return nil, 0, 0, errs.NewMsg(core.ErrBadConfig, "order equity metrics require valid millisecond timestamps")
+		return nil, errs.NewMsg(core.ErrBadConfig, "order equity metrics require valid millisecond timestamps")
 	}
 	startMS = utils2.AlignTfMSecs(startMS, tfMsecs)
 	endMS = utils2.AlignTfMSecs(endMS, tfMsecs) + tfMsecs
-	pairOrders := make(map[string][]*ormo.InOutOrder)
+	pairOrders := make(map[int32][]*ormo.InOutOrder)
 	for _, od := range ods {
-		items, _ := pairOrders[od.Symbol]
-		pairOrders[od.Symbol] = append(items, od)
+		sid := deps.orderSid(od)
+		pairOrders[sid] = append(pairOrders[sid], od)
 	}
-	cumRets, err := calcCumCurveWithDeps(pairOrders, startMS, endMS, tf, initStake, deps)
+	cumRets, fxMissing, err := calcCumCurveFX(pairOrders, startMS, endMS, tf, initStake, deps)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, err
 	}
-	return cumRets, initStake, float64(endMS-startMS) / (utils.UlcerYearDays * 86400000), nil
+	return &orderCurve{
+		Curve: cumRets, Stake: initStake, Years: float64(endMS-startMS) / (utils.UlcerYearDays * 86400000),
+		Factor: AnnualFactor(endMS, deps.orderCalendars(ods)...), FXMissing: fxMissing,
+	}, nil
 }
 
 func calcMeasures(returns []float64, periods int, riskFree float64) (float64, float64, *errs.Error) {
@@ -1416,10 +1531,6 @@ func kMeansDurations(durations []int, num int) string {
 		b.WriteString("  ")
 	}
 	return b.String()
-}
-
-func DumpOrdersCSV(orders []*ormo.InOutOrder, outPath string) error {
-	return dumpOrdersCSV(orders, outPath, legacyReportDeps())
 }
 
 // DumpOrdersCSVWithRuntimeDeps uses the run's timezone and configuration, so
@@ -1542,10 +1653,8 @@ func (r *BTResult) dumpStrategy() {
 		r.logger().Info("env `BanStratDir` not configured, skip backup strategy")
 		return
 	}
-	pairTfs := map[string]map[string]string(nil)
-	if r.reportRuntimeDeps().legacy {
-		pairTfs = core.LegacyStrategyTimeFramesSnapshot()
-	} else if state := r.runtimeCore(); state != nil {
+	pairTfs := map[string]map[int32]string(nil)
+	if state := r.runtimeCore(); state != nil {
 		pairTfs = state.StrategyTimeFramesSnapshot()
 	}
 	for name := range pairTfs {
@@ -1565,11 +1674,9 @@ func (r *BTResult) dumpStrategy() {
 
 func (r *BTResult) dumpStratOutputs(reset bool) {
 	groups := make(map[string][]string)
-	pairStrats := map[string]map[string]*strat.TradeStrat(nil)
+	pairStrats := map[int32]map[string]*strat.TradeStrat(nil)
 	if state := r.strategyState(); state != nil {
 		pairStrats = state.PairStrategiesView()
-	} else if r.reportRuntimeDeps().legacy {
-		pairStrats = strat.PairStrats
 	}
 	for _, items := range pairStrats {
 		for _, stgy := range items {
@@ -1728,6 +1835,30 @@ func (r *BTResult) recordUlcer(timeMS int64, equity float64) {
 	r.ulcerPending, r.ulcerLastMS = equity, timeMS
 }
 
+// calendarUlcer rebuilds the Ulcer accumulator on the observation days of the portfolio: the UTC-day closes of
+// DailyEquity (and the open day's pending equity) kept only where the UTC date is a trading day of at least one
+// traded market (calendar.UnionTradingDay). The starting equity is always the first observation. A UTC date on
+// which no market trades (weekend, holiday) repeats the previous close, so counting it would dilute the index.
+func (r *BTResult) calendarUlcer() utils.UlcerAccumulator {
+	var a utils.UlcerAccumulator
+	if r.Liquidated {
+		a.AllowZero()
+	}
+	dateOf := func(ms int64) int32 {
+		t := time.UnixMilli(ms).UTC()
+		return int32(t.Year()*10000 + int(t.Month())*100 + t.Day())
+	}
+	for i, row := range r.DailyEquity {
+		if i == 0 || calendar.UnionTradingDay(dateOf(int64(row[0])-1), r.obsCals...) {
+			a.Add(row[1])
+		}
+	}
+	if calendar.UnionTradingDay(dateOf((r.ulcerDay+1)*86400000-1), r.obsCals...) {
+		a.Add(r.ulcerPending)
+	}
+	return a
+}
+
 // dropUlcerTail removes the provisional open-day row of an earlier collectUlcer, so that it is replaced by the real
 // close (same key) instead of being repeated, and a repeated collectUlcer does not stack rows.
 func (r *BTResult) dropUlcerTail() {
@@ -1806,6 +1937,9 @@ func (r *BTResult) collectUlcer() {
 		a := r.ulcerDaily
 		a.Add(r.ulcerPending)
 		r.dropUlcerTail()
+		if hasCalendarDays(r.obsCals) {
+			a = r.calendarUlcer()
+		}
 		tailKey := float64((r.ulcerDay + 1) * 86400000)
 		if n := len(r.DailyEquity); n == 0 || r.DailyEquity[n-1][0] < tailKey {
 			r.DailyEquity = append(r.DailyEquity, [2]float64{tailKey, r.ulcerPending})
@@ -1827,7 +1961,7 @@ func (r *BTResult) freshEquity() bool {
 	return deps.Config.View().FreshEquity()
 }
 
-// equityNow is the account value for the equity curve: the wallet total with its cached unrealized profit (legacy), or
+// equityNow is the account value for the equity curve: the wallet total with its cached unrealized profit (bt_fresh_equity: false), or
 // by default the balance plus the open orders' profit read now (BanWallets.EquityWithOrders, the same value the
 // bankruptcy check uses; bt_fresh_equity: false keeps the cache).
 func (r *BTResult) equityNow(wallets *biz.BanWallets) float64 {
@@ -1883,8 +2017,6 @@ func (r *BTResult) logState(startMS, timeMS int64, odNum int) {
 		pairNum := 0
 		if state := r.runtimeCore(); state != nil {
 			pairNum = len(state.AdmissionPairs())
-		} else if r.reportRuntimeDeps().legacy {
-			pairNum = len(core.LegacyAdmissionPairs())
 		}
 		if pairNum > 0 {
 			r.MaxOccupForPair = max(r.MaxOccupForPair, maxOccupy/float64(pairNum))
@@ -1947,8 +2079,6 @@ func (r *BTResult) logPlot(wallets *biz.BanWallets, timeMS int64, odNum int, tot
 		deps := r.reportRuntimeDeps()
 		if deps.Orders != nil {
 			odNum = deps.Orders.OpenNum(account, ormo.InOutStatusPartEnter)
-		} else if deps.legacy {
-			odNum = ormo.OpenNum(account, ormo.InOutStatusPartEnter)
 		}
 	}
 	jobNum := 0
@@ -1997,7 +2127,9 @@ func (r *BTResult) logPlot(wallets *biz.BanWallets, timeMS int64, odNum int, tot
 	r.Plots.WithDraw = append(r.Plots.WithDraw, drawLegal)
 }
 
-// CalcMeasuresByReal real & rangeSecs are required, tf=1d, factor=365, riskFree=0
+// CalcMeasuresByReal real & rangeSecs are required. tf is the period of the annualisation (1d) and factor the number
+// of such periods per year, AnnualFactor of the portfolio's calendars (365 for 24x7 markets); an empty tf means
+// tf=1d, factor=365. riskFree=0
 func CalcMeasuresByReal(real []float64, rangeSecs int64, tf string, factor int, riskFree float64) (float64, float64, *errs.Error) {
 	inLen := len(real)
 	if inLen <= 1 {
@@ -2060,10 +2192,6 @@ func CalcMeasuresByReal(real []float64, rangeSecs int64, tf string, factor int, 
 
 func selectPairs(r *BTResult, name string) []string {
 	fn, ok := GetPairPicker(name)
-	if !ok && r.reportRuntimeDeps().legacy {
-		legacy, found := PairPickers[name]
-		fn, ok = PairPicker(legacy), found
-	}
 	if !ok {
 		r.logger().Warn("PairPickers not found", zap.String("name", name))
 		return nil
@@ -2102,9 +2230,6 @@ export line chart of cumulative profit based on entry tag statistics
 
 按入场信号统计累计利润导出折线图
 */
-func DumpEnterTagCumProfits(path string, odList []*ormo.InOutOrder, xNum int) *errs.Error {
-	return dumpEnterTagCumProfitsWithDeps(path, odList, xNum, legacyReportDeps())
-}
 
 // DumpEnterTagCumProfitsWithRuntimeDeps exports an entry-tag cumulative-profit
 // chart with the supplied runtime's display configuration.
@@ -2131,9 +2256,6 @@ calculate cumulative profit curve data for orders (directly using profit accumul
 
 生成订单累计利润曲线数据（直接使用平仓时利润累加）
 */
-func CalcGroupEndProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int) ([]string, []*ChartDs) {
-	return calcGroupEndProfitsWithDeps(odList, genKey, xNum, legacyReportDeps())
-}
 
 // CalcGroupEndProfitsWithRuntimeDeps calculates closed-order profit curves
 // with the supplied runtime's display configuration.
@@ -2220,9 +2342,6 @@ calculate cumulative profit curve data for orders (obtain K-line and calculate r
 
 生成订单累计利润曲线数据（获取K线，计算实时持仓累计利润）
 */
-func CalcGroupCumProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int) ([]string, []*ChartDs, *errs.Error) {
-	return calcGroupCumProfitsWithDeps(odList, genKey, xNum, legacyReportDeps())
-}
 
 // CalcGroupCumProfitsWithRuntimeDeps calculates cumulative profit curves from
 // one runtime's symbol catalog, storage owner, and display configuration.
@@ -2234,24 +2353,22 @@ func calcGroupCumProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.
 	if len(odList) == 0 {
 		return nil, nil, nil
 	}
-	if !deps.legacy {
-		if err := deps.validateSeries(); err != nil {
-			return nil, nil, err
-		}
+	if err := deps.validateSeries(); err != nil {
+		return nil, nil, err
 	}
-	groups := make(map[string]map[string][]*ormo.InOutOrder)
+	groups := make(map[string]map[int32][]*ormo.InOutOrder)
 	groupOrder := make([]string, 0, 8)
 	minTimeMS, maxTimeMS := int64(math.MaxInt64), int64(0)
 	for _, od := range odList {
 		key := genKey(od)
 		odMap, ok1 := groups[key]
 		if !ok1 {
-			odMap = make(map[string][]*ormo.InOutOrder)
+			odMap = make(map[int32][]*ormo.InOutOrder)
 			groups[key] = odMap
 			groupOrder = append(groupOrder, key)
 		}
-		old, _ := odMap[od.Symbol]
-		odMap[od.Symbol] = append(old, od)
+		sid := deps.orderSid(od)
+		odMap[sid] = append(odMap[sid], od)
 		minTimeMS = min(minTimeMS, od.RealEnterMS())
 		maxTimeMS = max(maxTimeMS, od.RealExitMS())
 	}
@@ -2287,38 +2404,65 @@ func calcGroupCumProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.
 	return labels, result, nil
 }
 
-func calcCumCurveWithDeps(pairOrders map[string][]*ormo.InOutOrder, startMS, endMS int64, tf string, baseVal float64, deps *ReportDeps) ([]float64, *errs.Error) {
-	if !deps.legacy {
-		if err := deps.validateSeries(); err != nil {
-			return nil, err
-		}
+// calcCumCurveWithDeps is calcCumCurveFX without the unavailable-FX list (chart callers).
+func calcCumCurveWithDeps(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, baseVal float64, deps *ReportDeps) ([]float64, *errs.Error) {
+	cum, _, err := calcCumCurveFX(pairOrders, startMS, endMS, tf, baseVal, deps)
+	return cum, err
+}
+
+// calcCumCurveFX is the cumulative profit curve of the orders in the account base currency. On the 1d timeframe
+// of a portfolio with a non-24x7 calendar a unit is a trading day of the union of the markets' calendars
+// (ormo.CalcDayReturns); otherwise a unit is a tf period of the epoch grid (ormo.CalcUnitReturnsConv, which is
+// ormo.CalcUnitReturns for a single-currency account). fxMissing lists the currencies whose orders could not be
+// converted and are therefore not in the curve.
+func calcCumCurveFX(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, baseVal float64, deps *ReportDeps) ([]float64, []string, *errs.Error) {
+	if err := deps.validateSeries(); err != nil {
+		return nil, nil, err
 	}
 	var glbRets []float64
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
-	pairs := make([]string, 0, len(pairOrders))
-	for pair := range pairOrders {
-		pairs = append(pairs, pair)
+	var allOrders []*ormo.InOutOrder
+	pairs := sortedPairSids(pairOrders)
+	instruments := make(map[int32]*orm.Instrument, len(pairs))
+	var cals []*calendar.Calendar
+	for _, pair := range pairs {
+		exs, err := deps.pairInstrument(pair, pairOrders[pair])
+		if err != nil {
+			return nil, nil, err
+		}
+		instruments[pair] = exs
+		cals = append(cals, exs.Calendar())
+		allOrders = append(allOrders, pairOrders[pair]...)
 	}
-	sort.Strings(pairs)
+	conv := deps.baseConv(allOrders)
+	var grid *ormo.DayGrid
+	if tfMSecs == dayMS && hasCalendarDays(cals) {
+		grid = ormo.NewDayGrid(startMS, endMS-1, cals...)
+	}
+	var fxMissing []string
 	for _, pair := range pairs {
 		orders := pairOrders[pair]
-		var exs *orm.ExSymbol
-		var err *errs.Error
-		exs, err = deps.symbol(pair)
-		if err != nil {
-			return nil, err
-		}
-		var closes []float64
-		_, closes, err = getOHLCVNoLackWithDeps(deps, exs, tf, startMS, endMS, tfMSecs)
-		if err != nil {
-			return nil, err
-		}
-		// 计算每日回报
-		returns, _, _ := ormo.CalcUnitReturns(orders, closes, startMS, endMS, tfMSecs)
-		if glbRets == nil {
-			glbRets = returns
+		exs := instruments[pair]
+		var res ormo.DayReturns
+		if grid != nil {
+			closes, err := reportDayCloses(deps, exs, grid, startMS, endMS)
+			if err != nil {
+				return nil, nil, err
+			}
+			res = ormo.CalcDayReturns(orders, closes, grid, exs.Calendar(), conv)
 		} else {
-			for i, v := range returns {
+			_, closes, err := getOHLCVNoLackWithDeps(deps, exs, tf, startMS, endMS, tfMSecs)
+			if err != nil {
+				return nil, nil, err
+			}
+			// 计算每日回报
+			res = ormo.CalcUnitReturnsConv(orders, closes, startMS, endMS, tfMSecs, conv)
+		}
+		fxMissing = addMissing(fxMissing, res.FXMissing...)
+		if glbRets == nil {
+			glbRets = res.Returns
+		} else {
+			for i, v := range res.Returns {
 				glbRets[i] += v
 			}
 		}
@@ -2330,22 +2474,17 @@ func calcCumCurveWithDeps(pairOrders map[string][]*ormo.InOutOrder, startMS, end
 		sumRet += v
 		cumRets[i] = sumRet
 	}
-	return cumRets, nil
+	return cumRets, fxMissing, nil
 }
 
 // replayQueryEndMS bounds a report's K-line query to the backtest window. Report curves are aligned past the last
 // order exit (end-of-run clean up), which must not read market data after the cutoff; the curve itself still spans
 // endMS, carrying the last close inside the window forward.
 func (d *ReportDeps) replayQueryEndMS(endMS int64) int64 {
-	var backtest bool
 	var timeRange *config.TimeTuple
-	if d.legacy {
-		backtest, timeRange = core.BackTestMode, config.TimeRange
-	} else {
-		backtest = d.Core != nil && d.Core.BackTestMode
-		if cfg := d.configView(); cfg != nil {
-			timeRange = cfg.TimeRange
-		}
+	backtest := d.Core != nil && d.Core.BackTestMode
+	if cfg := d.configView(); cfg != nil {
+		timeRange = cfg.TimeRange
 	}
 	if !backtest || timeRange == nil || timeRange.EndMS <= 0 {
 		return endMS
@@ -2353,19 +2492,15 @@ func (d *ReportDeps) replayQueryEndMS(endMS int64) int64 {
 	return min(endMS, timeRange.EndMS)
 }
 
-func getOHLCVNoLackWithDeps(deps *ReportDeps, exs *orm.ExSymbol, tf string, startMS, endMS, tfMSecs int64) ([]*banexg.Kline, []float64, *errs.Error) {
+func getOHLCVNoLackWithDeps(deps *ReportDeps, exs *orm.Instrument, tf string, startMS, endMS, tfMSecs int64) ([]*banexg.Kline, []float64, *errs.Error) {
 	queryEndMS := deps.replayQueryEndMS(endMS)
 	if queryEndMS <= startMS {
 		return nil, nil, nil
 	}
-	if deps.legacy {
-		_, bars, err := orm.GetOHLCV(exs, tf, startMS, queryEndMS, 0, false)
-		return fillReportOHLCVLacks(bars, err, startMS, endMS, tfMSecs)
-	}
 	if exs == nil {
 		return nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "report symbol is required")
 	}
-	queries, release, err := deps.queries()
+	queries, release, err := deps.queries(exs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2413,7 +2548,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 	var startMS = odList[0].RealEnterMS()
 	var endMS = odList[0].RealExitMS()
 	var tfSecs = utils2.TFToSecs(odList[0].Timeframe)
-	pairOrders := make(map[string][]*ormo.InOutOrder)
+	pairOrders := make(map[int32][]*ormo.InOutOrder)
 	hitSlTp := 0
 	for _, od := range odList {
 		enterAt := od.RealEnterMS()
@@ -2423,8 +2558,8 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		endMS = max(endMS, od.RealExitMS())
 		curSecs := utils2.TFToSecs(od.Timeframe)
 		tfSecs = min(tfSecs, curSecs)
-		items, _ := pairOrders[od.Symbol]
-		pairOrders[od.Symbol] = append(items, od)
+		sid := deps.orderSid(od)
+		pairOrders[sid] = append(pairOrders[sid], od)
 		if od.GetInfoString(ormo.OdInfoSLTP) == "yes" {
 			hitSlTp += 1
 		}
@@ -2470,7 +2605,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 	}
 	odList = reportReplayOrder(odList)
 	if deps.Core != nil {
-		deps.Core.SetPairs(utils.KeysOfMap(pairOrders), nil)
+		deps.Core.SetPairs(sortedPairSids(pairOrders), nil)
 	}
 	btRes.logPlot(wallets, startMS, 0, totalLegal)
 	btRes.MaxReal = totalLegal
@@ -2485,7 +2620,8 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		curAlignMS += tfMSecs
 		curMS := curAlignMS + offsetMS
 		// 更新所有品种价格
-		prices := make(map[string]float64)
+		prices := make(map[int32]float64)
+		var pricePoints []com.PricePoint
 		for _, sta := range pairStats {
 			for sta.Idx < len(sta.KLines) {
 				bar := sta.KLines[sta.Idx]
@@ -2495,7 +2631,8 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 				}
 				if bar.Time == barStartMs {
 					sta.Idx++
-					prices[sta.Symbol] = bar.Close
+					prices[sta.ID] = bar.Close
+					pricePoints = append(pricePoints, com.PricePoint{Ins: sta.Instrument, Price: bar.Close})
 				}
 				break
 			}
@@ -2503,15 +2640,21 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		if deps.Clock != nil {
 			deps.Clock.SetTimeMS(curMS)
 		}
-		deps.Market.Prices.SetPricesAt(curMS, prices, "")
+		deps.Market.Prices.SetPricesAt(curMS, pricePoints, "")
+		for _, sta := range pairStats {
+			if price, ok := prices[sta.ID]; ok && len(sta.Orders) > 0 {
+				wallets.ObserveMark(int32(sta.Orders[0].Sid), curMS, price)
+			}
+		}
 		// 更新当前持仓订单
 		lock.Lock()
 		openList := reportOpenOrderViewWithDeps(openOds, deps)
 		lock.Unlock()
 		for _, od := range openList {
 			if od.RealExitMS() < curMS {
-				wallets.ExitOd(od, od.Exit.Filled)
-				wallets.ConfirmOdExit(od, od.Exit.Average)
+				if rErr := wallets.ReplayFill(od, false); rErr != nil {
+					return nil, errs.New(errs.CodeRunTime, rErr)
+				}
 				deps.Orders.AddHistoricalOrder(od)
 				lock.Lock()
 				delete(openOds, od.ID)
@@ -2523,12 +2666,11 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 			if od.RealEnterMS() < curMS {
 				nextOd += 1
 				if od.RealExitMS() > curMS {
-					_, err = wallets.EnterOd(od)
-					if err != nil {
+					// the recorded entry is replayed into the account ledger as a fact
+					if rErr := wallets.ReplayFill(od, true); rErr != nil {
 						failEnter += 1
 						continue
 					}
-					wallets.ConfirmOdEnter(od, od.Enter.Average)
 					lock.Lock()
 					openOds[od.ID] = od
 					lock.Unlock()
@@ -2539,22 +2681,11 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		}
 		// 更新状态
 		lock.Lock()
-		settleMap := make(map[string][]*ormo.InOutOrder)
-		for _, od := range openOds {
-			_, _, settle, _ := core.SplitSymbol(od.Symbol)
-			arr, _ := settleMap[settle]
-			settleMap[settle] = append(arr, od)
-		}
 		openNum := len(openOds)
 		btRes.MaxOpenOrders = max(btRes.MaxOpenOrders, openNum)
 		lock.Unlock()
-		strict := deps.orderedBacktest()
-		for code := range utils.MapKeys(settleMap, strict) {
-			odArr := settleMap[code]
-			err = wallets.UpdateOds(odArr, code)
-			if err != nil {
-				return nil, err
-			}
+		if due, _ := wallets.LiquidationDue(); due {
+			return nil, errs.NewMsg(core.ErrLiquidation, "Account Wallet Liquidation")
 		}
 		btRes.BarNum += len(prices)
 		btRes.TimeNum += 1
@@ -2568,8 +2699,9 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 	openList := reportOpenOrderViewWithDeps(openOds, deps)
 	lock.Unlock()
 	for _, od := range openList {
-		wallets.ExitOd(od, od.Exit.Filled)
-		wallets.ConfirmOdExit(od, od.Exit.Average)
+		if rErr := wallets.ReplayFill(od, false); rErr != nil {
+			return nil, errs.New(errs.CodeRunTime, rErr)
+		}
 		lock.Lock()
 		delete(openOds, od.ID)
 		lock.Unlock()
@@ -2625,43 +2757,31 @@ func reportReplayOrder(orders []*ormo.InOutOrder) []*ormo.InOutOrder {
 }
 
 type PairStat struct {
-	*orm.ExSymbol
+	*orm.Instrument
 	Orders  []*ormo.InOutOrder
 	KLines  []*banexg.Kline
 	Returns []float64
 	Idx     int
 }
 
-// CalcPairStats preserves the package-level report API for existing callers.
-// New callers should use CalcPairStatsWithRuntimeDeps.
-func CalcPairStats(pairOrders map[string][]*ormo.InOutOrder, startMS, endMS int64, tf string) ([]*PairStat, *errs.Error) {
-	return calcPairStats(pairOrders, startMS, endMS, tf, legacyReportDeps())
-}
-
 // CalcPairStatsWithRuntimeDeps resolves symbols and series through one
 // explicit runtime. It never consults the package-level ORM catalog.
-func CalcPairStatsWithRuntimeDeps(pairOrders map[string][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps biz.RuntimeDeps) ([]*PairStat, *errs.Error) {
+func CalcPairStatsWithRuntimeDeps(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps biz.RuntimeDeps) ([]*PairStat, *errs.Error) {
 	return calcPairStats(pairOrders, startMS, endMS, tf, NewReportDeps(deps))
 }
 
-func calcPairStats(pairOrders map[string][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps *ReportDeps) ([]*PairStat, *errs.Error) {
-	if !deps.legacy {
-		if err := deps.validateSeries(); err != nil {
-			return nil, err
-		}
+func calcPairStats(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps *ReportDeps) ([]*PairStat, *errs.Error) {
+	if err := deps.validateSeries(); err != nil {
+		return nil, err
 	}
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	var result = make([]*PairStat, 0, len(pairOrders))
-	pairs := make([]string, 0, len(pairOrders))
-	for pair := range pairOrders {
-		pairs = append(pairs, pair)
-	}
-	sort.Strings(pairs)
+	pairs := sortedPairSids(pairOrders)
 	for _, pair := range pairs {
 		orders := pairOrders[pair]
-		var exs *orm.ExSymbol
+		var exs *orm.Instrument
 		var err *errs.Error
-		exs, err = deps.symbol(pair)
+		exs, err = deps.pairInstrument(pair, orders)
 		if err != nil {
 			return nil, err
 		}
@@ -2674,10 +2794,10 @@ func calcPairStats(pairOrders map[string][]*ormo.InOutOrder, startMS, endMS int6
 		// 计算每日回报
 		returns, _, _ := ormo.CalcUnitReturns(orders, closes, startMS, endMS, tfMSecs)
 		result = append(result, &PairStat{
-			Orders:   orders,
-			ExSymbol: exs,
-			KLines:   bars,
-			Returns:  returns,
+			Orders:     orders,
+			Instrument: exs,
+			KLines:     bars,
+			Returns:    returns,
 		})
 	}
 	return result, nil

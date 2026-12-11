@@ -8,7 +8,7 @@ import (
 )
 
 // ProcessJobOrders handles requests from asynchronous strategy callbacks using
-// the job's own runtime, or the legacy manager for a legacy job.
+// the job's own runtime. A job that is not bound to a runtime is rejected.
 func ProcessJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 	if job == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "strategy job is required")
@@ -16,11 +16,7 @@ func ProcessJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrd
 	if entered, exited, err, bound := job.ProcessRuntimeOrders(); bound {
 		return entered, exited, err
 	}
-	mgr := GetOdMgr(job.Account)
-	if mgr == nil {
-		return nil, nil, errs.NewMsg(core.ErrBadConfig, "order manager is not available for account %s", job.Account)
-	}
-	return mgr.ProcessOrders(job)
+	return nil, nil, errs.NewMsg(core.ErrBadConfig, "strategy job of account %s is not bound to a runtime order processor", job.Account)
 }
 
 func bindRuntimeOrderProcessor(deps RuntimeDeps) *errs.Error {
@@ -30,6 +26,7 @@ func bindRuntimeOrderProcessor(deps RuntimeDeps) *errs.Error {
 	if err := bindRuntimeAccountMetrics(deps); err != nil {
 		return err
 	}
+	bindStrategyBridge(deps)
 	return deps.Strategies.BindOrderProcessor(deps.Trading, deps.DefaultAccount, func(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 		account := job.Account
 		if account == "" {

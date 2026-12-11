@@ -11,10 +11,10 @@ import (
 )
 
 func TestReportUlcerDoesNotDoubleCountWithdrawals(t *testing.T) {
-	deps := legacyReplayReportDeps()
+	deps := replayReportDepsForTest(nil)
 	start := int64(1700006400000)
 	deps.Clock.SetTimeMS(start)
-	deps.Market.Prices.SetPricesAt(start, map[string]float64{"USDT": 1}, "")
+	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
 	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 100}}
 	r := NewBTResult()
@@ -166,9 +166,9 @@ func TestInterimCollectUlcerKeepsDailyEquityKeysUnique(t *testing.T) {
 func TestCollectRacesWithLogState(t *testing.T) {
 	const day = int64(86400000)
 	start := int64(1700006400000)
-	deps := legacyReplayReportDeps()
+	deps := replayReportDepsForTest(nil)
 	deps.Clock.SetTimeMS(start)
-	deps.Market.Prices.SetPricesAt(start, map[string]float64{"USDT": 1}, "")
+	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
 	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 100}}
 	r := NewBTResult()

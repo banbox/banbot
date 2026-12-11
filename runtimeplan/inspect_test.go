@@ -17,30 +17,6 @@ import (
 	ta "github.com/banbox/banta"
 )
 
-func TestInspectDoesNotModifyLegacyRefineTimeframeCache(t *testing.T) {
-	const strategyName = "review_refine"
-	oldPolicies := config.RunPolicy
-	t.Cleanup(func() {
-		config.RunPolicy = oldPolicies
-		config.ClearRefineMap()
-	})
-	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
-	})
-	config.RunPolicy = []*config.RunPolicyConfig{{Name: "review_refine", RefineTF: "15m"}}
-	config.ClearRefineMap()
-	if got := config.EnsureStratRefineTF("review_refine", "1h"); got != "15m" {
-		t.Fatalf("initial refine timeframe = %q", got)
-	}
-	req := validRequest(t, strategyName)
-	if _, err := Inspect(req, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	if got := config.EnsureStratRefineTF("review_refine", "1h"); got != "15m" {
-		t.Fatalf("legacy refine timeframe = %q, want 15m", got)
-	}
-}
-
 func TestInspectUsesCallerDataDirWithoutChangingWorkingDirectory(t *testing.T) {
 	const strategyName = "runtime_plan_data_dir_fixture"
 	dataDir := t.TempDir()
@@ -67,43 +43,50 @@ func TestInspectUsesCallerDataDirWithoutChangingWorkingDirectory(t *testing.T) {
 	}
 }
 
-func TestInspectAcceptsLegacyRequestWithoutStakeCurrency(t *testing.T) {
+func TestInspectDerivesBaseCurrencyFromTheMarketQuote(t *testing.T) {
 	const strategyName = "runtime_plan_no_stake_fixture"
 	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
 	})
+	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
-	req.ConfigYAML = strings.Replace(req.ConfigYAML, "stake_currency: [USDT]\n", "", 1)
+	req.ConfigYAML = strings.Replace(req.ConfigYAML, "base_currency: USDT\n", "", 1)
+	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
+	if _, err := Inspect(req, t.TempDir()); err == nil || !strings.Contains(err.Error(), "`base_currency` is required") {
+		t.Fatalf("request without base currency and market quote: err = %v", err)
+	}
+	req.ConfigYAML = strings.Replace(req.ConfigYAML, "    type: linear\n", "    type: linear\n    quote: [USDT]\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
 	if _, err := Inspect(req, t.TempDir()); err != nil {
-		t.Fatalf("legacy request without stake currency was rejected: %v", err)
+		t.Fatalf("request whose only market names one quote was rejected: %v", err)
+	}
+}
+
+// config_yaml must declare markets the banexg registry knows.
+func TestInspectRequiresValidMarkets(t *testing.T) {
+	req := validRequest(t, "runtime_plan_removed_keys_fixture")
+	req.ConfigYAML = "run_policy:\n  - name: runtime_plan_removed_keys_fixture\n"
+	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
+	if _, err := Inspect(req, t.TempDir()); err == nil || !strings.Contains(err.Error(), "config_yaml markets is required") {
+		t.Fatalf("request without markets: err = %v", err)
+	}
+	req.ConfigYAML = "base_currency: USDT\nmarkets:\n  crypto:\n    venue: no_such_venue\n    type: linear\nrun_policy:\n  - name: runtime_plan_removed_keys_fixture\n"
+	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
+	if _, err := Inspect(req, t.TempDir()); err == nil || !strings.Contains(err.Error(), `markets.crypto.venue: unknown venue "no_such_venue"`) {
+		t.Fatalf("request with an unknown venue: err = %v", err)
 	}
 }
 
 func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 	const strategyName = "runtime_plan_explicit_binding_fixture"
-	oldData, oldExchange, oldPairMgr := config.Data, config.Exchange, config.PairMgr
-	oldPolicies, oldTimeframes, oldStake := config.RunPolicy, config.RunTimeframes, config.StakeCurrency
-	oldPairs, oldRange, oldDataDir := config.Pairs, config.TimeRange, config.DataDir
-	oldExg, oldMarket := core.ExgName, core.Market
-	oldBacktest, oldLive, oldNet, oldTime, oldDefAcc := core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS, config.DefAcc
+	oldDataDir := config.DataDir
+	oldBacktest, oldLive, oldNet, oldTime := core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS
 	t.Cleanup(func() {
-		config.Data, config.Exchange, config.PairMgr = oldData, oldExchange, oldPairMgr
-		config.RunPolicy, config.RunTimeframes, config.StakeCurrency = oldPolicies, oldTimeframes, oldStake
-		config.Pairs, config.TimeRange, config.DataDir = oldPairs, oldRange, oldDataDir
-		core.ExgName, core.Market = oldExg, oldMarket
-		core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS, config.DefAcc = oldBacktest, oldLive, oldNet, oldTime, oldDefAcc
+		config.DataDir = oldDataDir
+		core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS = oldBacktest, oldLive, oldNet, oldTime
 	})
-	legacyRange := &config.TimeTuple{StartMS: 1, EndMS: 2}
-	legacyExchange := &config.ExchangeConfig{Name: "legacy"}
-	legacyPairMgr := &config.PairMgrConfig{}
-	legacyPolicies := []*config.RunPolicyConfig{{Name: "legacy"}}
-	config.Data = config.Config{Name: "legacy", StakeAmount: 99}
-	config.Exchange, config.PairMgr = legacyExchange, legacyPairMgr
-	config.RunPolicy, config.RunTimeframes, config.StakeCurrency = legacyPolicies, []string{"9m"}, []string{"LEG"}
-	config.Pairs, config.TimeRange, config.DataDir = []string{"LEG/USDT"}, legacyRange, "legacy-data-dir"
-	core.ExgName, core.Market = "legacy", "spot"
-	core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS, config.DefAcc = false, true, false, 123, "alpha"
+	config.DataDir = "legacy-data-dir"
+	core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS = false, true, false, 123
 
 	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}, OnStartUp: func(job *strat.StratJob) {
@@ -113,7 +96,7 @@ func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 		}}
 	})
 	req := validRequest(t, strategyName)
-	req.ConfigYAML = strings.Replace(req.ConfigYAML, "market_type: linear\n", "market_type: linear\nstake_amount: 17\naccounts:\n  default:\n    max_pair: 1\n  alpha:\n    max_pair: 2\n", 1)
+	req.ConfigYAML = strings.Replace(req.ConfigYAML, "base_currency: USDT\n", "base_currency: USDT\nstake_amount: 17\naccounts:\n  default:\n    max_pair: 1\n  alpha:\n    max_pair: 2\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
 	output, err := Inspect(req, t.TempDir())
 	if err != nil {
@@ -122,11 +105,8 @@ func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 	if len(output.Policies) != 1 || len(output.Policies[0].SelectedSymbols) != 1 {
 		t.Fatalf("snapshot default account max_pair was not used: %+v", output.Policies)
 	}
-	if config.Data.Name != "legacy" || config.Exchange != legacyExchange || config.PairMgr != legacyPairMgr ||
-		config.RunPolicy[0] != legacyPolicies[0] || !slices.Equal(config.RunTimeframes, []string{"9m"}) ||
-		!slices.Equal(config.StakeCurrency, []string{"LEG"}) || !slices.Equal(config.Pairs, []string{"LEG/USDT"}) ||
-		config.TimeRange != legacyRange || config.DataDir != "legacy-data-dir" || core.ExgName != "legacy" ||
-		core.Market != "spot" || core.BackTestMode || !core.LiveMode || core.NetDisable || btime.CurTimeMS != 123 || config.DefAcc != "alpha" {
+	if config.DataDir != "legacy-data-dir" ||
+		core.BackTestMode || !core.LiveMode || core.NetDisable || btime.CurTimeMS != 123 {
 		t.Fatal("Inspect modified legacy runtime globals")
 	}
 }
@@ -208,36 +188,6 @@ func TestInspectRunsWithoutLegacyGlobalState(t *testing.T) {
 	if !parallel {
 		t.Fatal("second Inspect waited for the first Inspect")
 	}
-}
-
-func TestInspectDoesNotPolluteLegacySymbolFacade(t *testing.T) {
-	const strategyName = "runtime_plan_symbol_state_fixture"
-	legacy := &orm.ExSymbol{ID: 99, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT"}
-	restoreSymbols, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{legacy})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(restoreSymbols)
-	assertLegacyState := func() {
-		t.Helper()
-		if got := orm.GetSymbolByID(legacy.ID); got == nil || got.Symbol != legacy.Symbol {
-			t.Fatalf("legacy symbol facade changed: got=%+v want=%+v", got, legacy)
-		}
-		if got := orm.GetSymbolByID(1); got != nil {
-			t.Fatalf("runtime plan symbol leaked into legacy facade: %+v", got)
-		}
-	}
-	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}, OnStartUp: func(*strat.StratJob) {
-			assertLegacyState()
-		}}
-	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
-
-	if _, err := Inspect(validRequest(t, strategyName), t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	assertLegacyState()
 }
 
 func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
@@ -345,7 +295,7 @@ func TestInspectIncludesFrameworkPairListAndScoreKlines(t *testing.T) {
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
-	req.ConfigYAML = strings.Replace(req.ConfigYAML, "exchange:\n", "run_timeframes: [15m]\nexchange:\n", 1)
+	req.ConfigYAML = strings.Replace(req.ConfigYAML, "markets:\n", "run_timeframes: [15m]\nmarkets:\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
 	output, err := Inspect(req, t.TempDir())
 	if err != nil {
@@ -376,8 +326,8 @@ func TestInspectIncludesFrameworkScoresForStrictFrozenPairs(t *testing.T) {
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
-	req.ConfigYAML = strings.Replace(req.ConfigYAML, "market_type: linear\n",
-		"market_type: linear\n"+
+	req.ConfigYAML = strings.Replace(req.ConfigYAML, "base_currency: USDT\n",
+		"base_currency: USDT\n"+
 			"pairs: [BTC/USDT:USDT, ETH/USDT:USDT]\n"+
 			"bt_no_kline_download: true\n"+
 			"bt_strict: true\n", 1)
@@ -414,7 +364,7 @@ func TestInspectAllowsForcedPairFiltersWithoutConfiguredFilters(t *testing.T) {
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
-	req.ConfigYAML = strings.Replace(req.ConfigYAML, "exchange:\n", "pairmgr:\n  force_filters: true\nexchange:\n", 1)
+	req.ConfigYAML = strings.Replace(req.ConfigYAML, "markets:\n", "pairmgr:\n  force_filters: true\nmarkets:\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
 	output, err := Inspect(req, t.TempDir())
 	if err != nil || output == nil || len(output.Unsupported) != 0 {
@@ -429,8 +379,8 @@ func TestInspectRejectsConfiguredForcedPairFiltersWithoutRuntimeData(t *testing.
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
-	req.ConfigYAML = strings.Replace(req.ConfigYAML, "exchange:\n",
-		"pairmgr:\n  force_filters: true\npairlists:\n  - name: producer\n  - name: filter\nexchange:\n", 1)
+	req.ConfigYAML = strings.Replace(req.ConfigYAML, "markets:\n",
+		"pairmgr:\n  force_filters: true\npairlists:\n  - name: producer\n  - name: filter\nmarkets:\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
 	output, err := Inspect(req, t.TempDir())
 	if err == nil || output == nil || !hasUnsupportedCode(output.Unsupported, "forced_pair_filters_require_runtime_data") {
@@ -451,7 +401,7 @@ func TestInspectFrameworkRequirementsCoverPolicyAndPreMaxPairSymbols(t *testing.
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.MarketUniverse = append(req.MarketUniverse, MarketSymbolV1{
-		SID: 3, Exchange: "binance", Market: "linear", Symbol: "SOL/USDT:USDT", ListMS: 1_600_000_000_000,
+		SID: 3, Venue: "binance", Market: "crypto", Asset: "crypto", Kind: "perp", Symbol: "SOL/USDT:USDT", ListMS: 1_600_000_000_000,
 	})
 	req.MarketUniverseSHA256 = mustMarketUniverseSHA256(t, req.MarketUniverse)
 	req.InitialSymbols = []string{"BTC/USDT:USDT"}
@@ -508,17 +458,17 @@ func TestInspectFrameworkPairScoresMirrorSubMinuteShortCircuit(t *testing.T) {
 
 func TestInspectionBarEnvMatchesRuntimeSIDAndReuse(t *testing.T) {
 	envs := make(map[string]*ta.BarEnv)
-	symbol := &orm.ExSymbol{ID: 42, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"}
+	symbol := &orm.Instrument{ID: 42, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
 	runtimeCore, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer runtimeCore.Close()
-	first, envErr := inspectionBarEnv(envs, symbol, "1h", runtimeCore)
+	first, envErr := inspectionBarEnv(envs, "crypto", symbol, "1h", runtimeCore)
 	if envErr != nil {
 		t.Fatal(envErr)
 	}
-	second, envErr := inspectionBarEnv(envs, symbol, "1h", runtimeCore)
+	second, envErr := inspectionBarEnv(envs, "crypto", symbol, "1h", runtimeCore)
 	if envErr != nil {
 		t.Fatal(envErr)
 	}
@@ -541,10 +491,10 @@ func TestInspectFailsClosedAndPersistsCanonicalUnsupportedItems(t *testing.T) {
 			},
 			OnDataSubs: func(_ *strat.StratJob) []*strat.DataSub {
 				return []*strat.DataSub{
-					{Source: "macro", ExSymbol: &orm.ExSymbol{Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"}, TimeFrame: "1d"},
-					{Source: "kline", ExSymbol: &orm.ExSymbol{Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"}, TimeFrame: "1d", Fields: []string{"signal"}},
-					{Source: "kline", ExSymbol: &orm.ExSymbol{Exchange: "binance", Market: "linear", Symbol: "DOGE/USDT:USDT"}, TimeFrame: "1d"},
-					{Source: "kline", ExSymbol: &orm.ExSymbol{ID: 999, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"}, TimeFrame: "4h"},
+					{Source: "macro", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
+					{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d", Fields: []string{"signal"}},
+					{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "DOGE/USDT:USDT", Base: "DOGE", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
+					{Source: "kline", Ins: &orm.Instrument{ID: 999, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "4h"},
 				}
 			},
 		}
@@ -801,7 +751,7 @@ func TestCanonicalHashAPICompatibility(t *testing.T) {
 	request := RequestV1{Version: Version, CompileKey: "fixture", InitialSymbols: []string{"ETH", "BTC"}}
 	semantic := SemanticPlanV1{Version: Version, SelectionMode: SelectionMode,
 		InitialSymbols: []string{"ETH", "BTC"}, Policies: []PolicyV1{}, Requirements: []RequirementV1{}, Unsupported: []UnsupportedV1{}}
-	markets := []MarketSymbolV1{{SID: 7, Exchange: "binance", Market: "linear", Symbol: "ETH/USDT:USDT", ListMS: 123}}
+	markets := []MarketSymbolV1{{SID: 7, Venue: "binance", Market: "crypto", Asset: "crypto", Kind: "perp", Symbol: "ETH/USDT:USDT", ListMS: 123}}
 
 	requestHash, err := RequestSHA256(request)
 	if err != nil {
@@ -825,7 +775,7 @@ func TestCanonicalHashAPICompatibility(t *testing.T) {
 	want := map[string]string{
 		"request":  "c9e19e2dedac2793b5a74b67afbcdb8590c9b4012b46f3f7d89d3fb490173a6b",
 		"semantic": "cdc42a1795298234ec06fa8c1dff06e2c2346f33c472b86fa493e4e14d72cc73",
-		"universe": "47b53877ce5f71bc9dd4cfbf0687567f2085546419aaa3c0e7639d949812f02c",
+		"universe": "1bdba535fc19f75fb817a9b6d2edfe942617cabac12ee1fcb57e91cc49b0eef5",
 		"pairs":    "594f0ab4dc2bd3f0ba61e386e73605da320b94c402a6c47651d22af2a8e1042b",
 	}
 	for name, hash := range got {
@@ -851,13 +801,12 @@ func TestCanonicalHashAPICompatibility(t *testing.T) {
 
 func validRequest(t *testing.T, strategyName string) *RequestV1 {
 	t.Helper()
-	configYAML := "market_type: linear\n" +
-		"stake_currency: [USDT]\n" +
-		"exchange:\n  name: binance\n" +
+	configYAML := "base_currency: USDT\n" +
+		"markets:\n  crypto:\n    venue: binance\n    type: linear\n" +
 		"run_policy:\n  - name: " + strategyName + "\n"
 	universe := []MarketSymbolV1{
-		{SID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT", ListMS: 1_600_000_000_000},
-		{SID: 2, Exchange: "binance", Market: "linear", Symbol: "ETH/USDT:USDT", ListMS: 1_600_000_000_000},
+		{SID: 1, Venue: "binance", Market: "crypto", Asset: "crypto", Kind: "perp", Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMS: 1_600_000_000_000},
+		{SID: 2, Venue: "binance", Market: "crypto", Asset: "crypto", Kind: "perp", Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT", ListMS: 1_600_000_000_000},
 	}
 	initial := []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}
 	hash := strings.Repeat("a", 64)
@@ -889,4 +838,19 @@ func mustInputPairsSHA256(t *testing.T, symbols []string) string {
 		t.Fatal(err)
 	}
 	return hash
+}
+
+// The frozen universe names its data venue `venue`; the pre-0.4 `exchange` / `exg_real` keys are rejected.
+func TestDecodeRequestRejectsLegacyUniverseKeys(t *testing.T) {
+	for _, body := range []string{
+		`{"version":1,"market_universe":[{"sid":1,"exchange":"binance"}]}`,
+		`{"version":1,"market_universe":[{"sid":1,"exg_real":"binance"}]}`,
+	} {
+		if _, err := DecodeRequest([]byte(body)); err == nil {
+			t.Fatalf("legacy universe key accepted: %s", body)
+		}
+	}
+	if _, err := DecodeRequest([]byte(`{"version":1,"market_universe":[{"sid":1,"venue":"binance","market":"crypto"}]}`)); err != nil {
+		t.Fatalf("venue key rejected: %v", err)
+	}
 }

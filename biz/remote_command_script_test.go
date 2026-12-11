@@ -66,11 +66,8 @@ func (f *fakeScriptCtl) Rollback(id string) (RemoteScriptInfo, error) {
 	return f.active[id], nil
 }
 
-func withAccounts(t *testing.T) {
-	t.Helper()
-	old := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	t.Cleanup(func() { config.Accounts = old })
+func scriptTestAccounts() map[string]*config.AccountConfig {
+	return map[string]*config.AccountConfig{"acc": {}}
 }
 
 func notifyActivate(id string) RemoteCommand {
@@ -82,9 +79,8 @@ func notifyActivate(id string) RemoteCommand {
 }
 
 func TestScriptActivateIdempotencyKeyIsIDAndHashAndRateLimitIsPerScript(t *testing.T) {
-	withAccounts(t)
 	now := time.Unix(100, 0)
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, scriptTestAccounts())
 	svc.now = func() time.Time { return now }
 	ctl := newFakeScriptCtl()
 	svc.SetScriptController(ctl)
@@ -111,8 +107,7 @@ func TestScriptActivateIdempotencyKeyIsIDAndHashAndRateLimitIsPerScript(t *testi
 }
 
 func TestScriptActivateIdempotentReplayWithExplicitKey(t *testing.T) {
-	withAccounts(t)
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, scriptTestAccounts())
 	ctl := newFakeScriptCtl()
 	svc.SetScriptController(ctl)
 	cmd := notifyActivate("a")
@@ -131,9 +126,8 @@ func TestScriptActivateIdempotentReplayWithExplicitKey(t *testing.T) {
 }
 
 func TestScriptDefaultKeyDedupesRetriesButNotAfterStateChange(t *testing.T) {
-	withAccounts(t)
 	now := time.Unix(100, 0)
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, scriptTestAccounts())
 	svc.now = func() time.Time { return now }
 	ctl := newFakeScriptCtl()
 	svc.SetScriptController(ctl)
@@ -156,9 +150,8 @@ func TestScriptDefaultKeyDedupesRetriesButNotAfterStateChange(t *testing.T) {
 }
 
 func TestScriptDisableAndRollbackRules(t *testing.T) {
-	withAccounts(t)
 	now := time.Unix(100, 0)
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, scriptTestAccounts())
 	svc.now = func() time.Time { return now }
 	ctl := newFakeScriptCtl()
 	svc.SetScriptController(ctl)
@@ -180,8 +173,7 @@ func TestScriptDisableAndRollbackRules(t *testing.T) {
 }
 
 func TestScriptRunnerNotAvailable(t *testing.T) {
-	withAccounts(t)
-	if _, err := NewRemoteCommandService().Run(notifyActivate("a")); err == nil {
+	if _, err := remoteServiceForTest(t, scriptTestAccounts()).Run(notifyActivate("a")); err == nil {
 		t.Fatal("no controller must be an error")
 	}
 }

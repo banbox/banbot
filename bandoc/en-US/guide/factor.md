@@ -165,7 +165,7 @@ direct requests zero once exit is allowed. geometric multiplies the exit anchor 
 
 holding.max_bars requests zero at the first expired monitoring grid, bypassing ordinary rebalance gates and exit curves; execution can finish later. Missing scores do not advance ordinary exit steps. Assets leaving the selection Universe retain execution price/funding subscriptions while positions/orders/cohorts remain, and release them after zero and settlement.
 
-After its entry window closes, a cohort does not refill its original plan; late fills retain their original plan provenance. Contributions in the same asset transfer internally before net execution without invented fills or fees. These are aggregate execution contributions. Separate per-batch execution lots, strict fill-based batch deadlines and per-batch PnL remain future extensions.
+After its entry window closes, a cohort does not refill its original plan; late fills retain their original plan provenance. Contributions in the same asset transfer internally before net execution without invented fills or fees. These are aggregate execution contributions. Separate per-batch execution lots, strict fill-based batch deadlines and per-batch PnL are not provided.
 
 For example, `holding.by_asset: {'BTC/USDT:USDT': {min_bars: 24}}` overrides the default; explicit zero removes the corresponding restriction. Asset names use canonical data SIDMap symbols. Go Config.PolicyContext supplies visible groups, volatility, beta, schedule/risk decisions and rule resolvers; missing required inputs produce diagnostics or errors. Explicit by_asset overrides take precedence over resolver rules, then defaults.
 
@@ -320,6 +320,48 @@ With a `kline` binding you can write `open`, `high`, `low`, `close`, `volume` an
 
 The source timeframe of `mtf.asof` must not be finer than the outer decision timeframe. Inner indicators advance only on closed source bars and are then causally aligned to the decision grid, so a 4h decision can use a true daily moving average. `ref.field` reads a named benchmark symbol and broadcasts it across the pool; the benchmark need not be tradable. Expressions allow any acyclic CS→TS→CS nesting, for example `cs.zscore(ts.sma(cs.pct_rank(ts.return(kline.close, 30)), 5))` (rank, smooth over time, standardize to cut turnover); warm-up lengths accumulate automatically. Full examples: [operators.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/operators.yml), [neutral-sector-quantile.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/neutral-sector-quantile.yml).
 
+### Fundamentals, membership and mixed calendars
+
+Fundamentals and group membership are not declared in `bindings`; reference them directly in a formula. They are aligned point-in-time to the decision grid time (the bar end): only reports published at or before that time are visible, and a restatement takes effect from its own publication time.
+
+| Syntax | Meaning |
+| --- | --- |
+| `fin_income.net_income` | Field of the latest published report; tables `fin_income`, `fin_balance`, `fin_cashflow`, `fin_valuation` |
+| `fin_income.ttm.revenue` | A named view: `report` (default), `annual`, `quarter`, `ttm`; `daily` for the valuation table |
+| `fin_income.period_end` / `.pub_ms` / `.age_ms` | Period end, publication time and age in milliseconds of the current report |
+| `fin.prev(x)`, `fin.yoy(x)`, `fin.growth(x)`, `fin.yoy_growth(x)` | Previous period, same period a year ago, period-over-period growth, year-over-year growth |
+| `fin.asof(x, "120d")` | Staleness limit, invalid beyond it; every `fin.*` function accepts this optional last argument (`ms`/`s`/`m`/`h`/`d`/`w`) |
+| `fin.field("fin_income.ttm", "any key")` | For field names that are not identifiers |
+| `member("index:000300.SH")`, `in_index("000300.SH")`, `has_flag("risk_warning")` | 1 or 0: whether the instrument belongs to the group at that time |
+| `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | Within-group processing by the instrument's sector in that classification scheme at that time |
+| `stale(alias)`, `fresh(x, alias)` | `stale` is 1 when the asof binding has no new bar inside the current decision interval; `fresh` invalidates such carried values |
+
+Earnings yield ranked among index members, sector-neutralized, then combined with momentum:
+
+```yaml
+expressions:
+  schema_version: 1
+  timeframe: 1d
+  bindings:
+    kline: {source: kline, timeframe: 1d}
+  lets:
+    ey: fin_income.ttm.net_income / fin_valuation.market_cap / in_index("000300.SH")
+  outputs:
+    value: group.zscore(cs.pct_rank(factor.ey), sector("SW2021"))
+    momentum: cs.zscore(ts.return(kline.close, 20))
+  combine: {method: fixed, weights: {value: 1, momentum: 1}}
+```
+
+Dividing by `in_index(...)` leaves non-members without a value so they are not ranked. Values before the first report, without a base period, not disclosed, or past the staleness limit are invalid as well and are never filled with zero.
+
+Alignment rule for mixed calendars: the decision grid follows one reference calendar; instruments on other calendars enter through asof bindings and each grid takes their latest bar that ended at or before the grid time, so a market that closes later the same day contributes only its previous close. A closed or suspended instrument carries its last value, which takes part in cross-sectional statistics by default, can be detected or dropped with `stale`/`fresh`, and becomes invalid past the binding's `max_age_ms`.
+
+A replay universe can also come from membership: `universe: {mode: members, group: "index:000300.SH", exclude_groups: ["flag:risk_warning"]}` makes the investable set equal the index members at every grid; `rolling_liquid_top` with `group` ranks only inside the members.
+
+These inputs are supplied by assembly: an embedding Go program sets `runner.Config.FinLoader = runner.NewOrmFin(q)` and `runner.Config.Membership` (from `orm.LoadMembershipIndex`), and calls `Live.RefreshFundamentals` after new reports are stored in live runs. The config-driven `factor` commands inject them automatically when storage is available: fundamentals are read from storage (`runner.NewStorageFin`) and the membership history is loaded once (`runner.LoadStorageMembership`); the data must already be synced, see [Point-in-time fundamentals](./fundamentals.md). These references work on the decision timeframe only and cannot be used inside `mtf.asof`; a formula set must reference at least one data-stream field.
+
+Daily research panels (`factor.PanelStore.FinPanel`, `factor.AlignBars`, `factor.PanelRank` and related) use the same alignment and staleness rules, are cached in chunks of one reference-calendar year, and a new report invalidates only chunks at or after its publication time.
+
 ## Add common technical indicators
 
 Replace or extend `expressions.outputs` with explicit scalar indicators, then combine or rank their results:
@@ -457,10 +499,9 @@ Save this structurally complete weights example as factors.yml. Replace the loca
 ```yaml
 time_start: '20240101'
 time_end: '20240201'
-exchange: {name: binance}
-market_type: linear
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
 pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT']
-stake_currency: [USDT]
 wallet_amounts: {USDT: 10000}
 database:
   db_type: questdb

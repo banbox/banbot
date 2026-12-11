@@ -35,15 +35,15 @@ func TestKlineProjectionSchemaPreservesPhysicalTypesAndNullability(t *testing.T)
 			kind = "LONG"
 		}
 		q := NewWithStorage(db, &Storage{questDB: quest})
-		first, err := q.ReadKlineProjectionSchema(context.Background(), "1m", []string{"integer"})
+		first, err := q.ReadBarProjectionSchema(context.Background(), nil, "1m", []string{"integer"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if first.Table != "kline_1m" || len(first.Fields) != 3 || first.Fields[0].Name != "integer" || first.Fields[0].Nullability == "" {
+		if first.Table != "bar_crypto_1m" || len(first.Fields) != 3 || first.Fields[0].Name != "integer" || first.Fields[0].Nullability == "" {
 			t.Fatalf("physical projected schema lost: %+v", first)
 		}
 		kind, nullable = "DOUBLE", true
-		second, err := q.ReadKlineProjectionSchema(context.Background(), "1m", []string{"integer"})
+		second, err := q.ReadBarProjectionSchema(context.Background(), nil, "1m", []string{"integer"})
 		if err != nil || reflect.DeepEqual(first, second) {
 			t.Fatalf("physical type change was invisible: %+v err=%v", second, err)
 		}
@@ -52,7 +52,7 @@ func TestKlineProjectionSchemaPreservesPhysicalTypesAndNullability(t *testing.T)
 				t.Fatal("PostgreSQL NOT NULL semantics were omitted")
 			}
 		}
-		if _, err := q.ReadKlineProjectionSchema(context.Background(), "1m", []string{"missing"}); err == nil {
+		if _, err := q.ReadBarProjectionSchema(context.Background(), nil, "1m", []string{"missing"}); err == nil {
 			t.Fatal("missing projected column admitted")
 		}
 	}
@@ -65,7 +65,7 @@ func TestKlineProjectionSchemaCancellationStopsActualMetadataSQL(t *testing.T) {
 	q := NewWithStorage(db, &Storage{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := q.ReadKlineProjectionSchema(ctx, "1m", []string{"integer"})
+		_, err := q.ReadBarProjectionSchema(ctx, nil, "1m", []string{"integer"})
 		done <- err
 	}()
 	select {

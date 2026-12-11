@@ -34,12 +34,20 @@ type RequestV1 struct {
 	TimeEndMS                  int64            `json:"time_end_ms"`
 }
 
+// MarketSymbolV1 is one instrument of the frozen universe: its identity (sid, venue, symbol) and contract form
+// (asset, kind, inverse), and Venue (the instrument's scope, which is also the data venue the configured market reads it from) and Market, the
+// label of the configured market that lists it.
 type MarketSymbolV1 struct {
 	SID      int32  `json:"sid"`
-	Exchange string `json:"exchange"`
-	ExgReal  string `json:"exg_real"`
+	Venue    string `json:"venue"`
 	Market   string `json:"market"`
+	Asset    string `json:"asset"`
+	Kind     string `json:"kind"`
+	Inverse  bool   `json:"inverse"`
 	Symbol   string `json:"symbol"`
+	Base     string `json:"base,omitempty"`
+	Quote    string `json:"quote,omitempty"`
+	Settle   string `json:"settle,omitempty"`
 	Combined bool   `json:"combined"`
 	ListMS   int64  `json:"list_ms"`
 	DelistMS int64  `json:"delist_ms"`

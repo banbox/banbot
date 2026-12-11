@@ -37,7 +37,7 @@ func TestSharedConcurrentEntryReturnsWhileProjectionCallbackBlocked(t *testing.T
 	}
 	finished := make(chan error, 1)
 	go func() {
-		row, err := manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "1m", &strat.EnterReq{StratName: "legacy", Tag: "outer", Amount: 1})
+		row, err := manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "1m", &strat.EnterReq{StratName: "legacy", Tag: "outer", Amount: 1})
 		if err != nil {
 			finished <- err
 		} else if row == nil {
@@ -53,7 +53,7 @@ func TestSharedConcurrentEntryReturnsWhileProjectionCallbackBlocked(t *testing.T
 	case <-time.After(10 * time.Second):
 		t.Fatal("projection callback timed out")
 	}
-	row, enterErr := manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "1m", &strat.EnterReq{StratName: "legacy", Tag: "concurrent", Amount: 1})
+	row, enterErr := manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "1m", &strat.EnterReq{StratName: "legacy", Tag: "concurrent", Amount: 1})
 	if enterErr != nil || row == nil || row.ID == 0 || row.Enter == nil || row.Enter.Filled != 1 {
 		t.Fatal("concurrent entry returned no usable committed order", row, enterErr)
 	}
@@ -85,7 +85,7 @@ func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 		adapter = &sharedReviewAckLossAdapter{&partialRuntimeAdapter{paper: paper, orders: map[string]*partialRuntimeOrder{}}}
 		return adapter
 	})
-	row, err := f.manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "unknown", Amount: 8})
+	row, err := f.manager.EnterOrder(f.job.Ins, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "unknown", Amount: 8})
 	if err == nil || row != nil || len(adapter.trace) != 1 {
 		t.Fatal("expected unknown result after exactly one submission", row, err, len(adapter.trace))
 	}
@@ -146,7 +146,7 @@ func TestSharedRejectedEntryDoesNotRevive(t *testing.T) {
 		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			f.entry(t, &strat.EnterReq{Tag: "accepted", Amount: 8})
-			row, err := f.manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "rejected", Amount: 5})
+			row, err := f.manager.EnterOrder(f.job.Ins, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "rejected", Amount: 5})
 			if err == nil || !strings.Contains(err.Error(), "strategy gross budget exceeded") || row != nil {
 				t.Fatalf("expected local risk rejection and no order, got row=%v err=%v", row, err)
 			}

@@ -18,7 +18,7 @@ func TestDb(t *testing.T) {
 		return
 	}
 	defer conn.Release()
-	symbols, err := pq.ListSymbols(ctx, "binance")
+	symbols, err := pq.ListInstruments(ctx, "binance")
 	if err != nil {
 		fmt.Printf("list goods fail: %s", err)
 		return

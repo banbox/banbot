@@ -1,6 +1,6 @@
 # 数据库
 
-banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。
+banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。从 0.3.x 升级时的表结构变化见[升级到 0.4.x · 数据库](./upgrade_0_4.md#database)。
 
 ## 选择后端
 
@@ -43,7 +43,7 @@ database:
   auto_create: true
 ```
 
-`auto_create: true` 时，需要连接行情数据库的命令（如 `kline down`、`backtest`、`trade`、`web`）在连接成功后都会初始化或升级 banbot 所需的 schema（表、hypertable 和迁移版本），该过程幂等，可重复执行；它不会创建 PostgreSQL 服务、用户或数据库。若设为 `false`，请确保 schema 已由其他启用 `auto_create` 的实例初始化，否则会出现 `relation "exsymbol" does not exist` 等错误。生产环境请为 banbot 使用单独的数据库账号，并按您的部署要求设置 TLS、密码和网络访问控制。
+`auto_create: true` 时，需要连接行情数据库的命令（如 `kline down`、`backtest`、`trade`、`web`）在连接成功后都会初始化或升级 banbot 所需的 schema（表、hypertable 和迁移版本），该过程幂等，可重复执行；它不会创建 PostgreSQL 服务、用户或数据库。若设为 `false`，请确保 schema 已由其他启用 `auto_create` 的实例初始化，否则会出现 `relation "instrument" does not exist` 等错误。生产环境请为 banbot 使用单独的数据库账号，并按您的部署要求设置 TLS、密码和网络访问控制。
 
 ### 部署 TimescaleDB
 
@@ -77,7 +77,7 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 
 未设置 `max_pool_size` 时默认取 `max(40, CPU 核数 × 4)`。低于 30 会产生连接池告警，大批量下载时可能耗尽连接。命令行 `--max-pool-size` 可临时覆盖配置值。
 
-多个进程共同向 QuestDB 注册新标的时，可配置 `database.sid_registry_url` 指向一个独立 PostgreSQL SID 注册库，例如 `postgresql://banbot:your-password@127.0.0.1:5432/sid_registry?sslmode=disable`。相关进程应共享同一注册库；请先创建服务、用户和数据库，`auto_create` 仅负责注册表 schema。它不存储行情，也不把 QuestDB 切换成 TimescaleDB。标的身份由 exchange、market、symbol 决定，`exg_real` 只是元数据。
+多个进程共同向 QuestDB 注册新标的时，可配置 `database.sid_registry_url` 指向一个独立 PostgreSQL SID 注册库，例如 `postgresql://banbot:your-password@127.0.0.1:5432/sid_registry?sslmode=disable`。相关进程应共享同一注册库；请先创建服务、用户和数据库，`auto_create` 仅负责注册表 schema。它不存储行情，也不把 QuestDB 切换成 TimescaleDB。标的身份由 scope 与 symbol 决定：上市品种的 scope 是上市交易所的 MIC，其余为场所 ID，自定义标的为 `custom`。
 
 ## 自动识别
 

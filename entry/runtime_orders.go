@@ -3,6 +3,7 @@ package entry
 import (
 	"context"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
@@ -55,11 +57,11 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 	if err != nil {
 		return err
 	}
-	identity, err := lookupStoredSymbolByID(session.ctx, session.storage, sid)
+	identity, venue, err := lookupStoredSymbolByID(session.ctx, session.storage, sid)
 	if err != nil {
 		return err
 	}
-	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, identity.Exchange, identity.Market)
+	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, venue, exg.MarketTypeOf(identity.Kind, identity.Inverse))
 	if err != nil {
 		return err
 	}
@@ -73,11 +75,11 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 	return nil
 }
 
-// newRuntimeForOrderIdentity clones a snapshot before selecting an exchange
-// so commands with an explicit or persisted identity never reuse the primary
-// runtime adapter.
+// newRuntimeForOrderIdentity composes the runtime of ONE market on the venue (and venue market type) an order
+// command names or a stored instrument belongs to: the configured market of that identity, else a market derived
+// from the configuration (identityConfig).
 func newRuntimeForOrderIdentity(session *explicitEntrySession, snapshot *config.Snapshot, mode, name, market string) (*runtime.Runtime, *errs.Error) {
-	if session == nil || snapshot == nil || snapshot.View() == nil || name == "" || market == "" {
+	if session == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "order runtime identity is required")
 	}
 	child, err := snapshotForOrderIdentity(snapshot, name, market)
@@ -88,39 +90,44 @@ func newRuntimeForOrderIdentity(session *explicitEntrySession, snapshot *config.
 }
 
 func snapshotForOrderIdentity(snapshot *config.Snapshot, name, market string) (*config.Snapshot, *errs.Error) {
-	if snapshot == nil || snapshot.View() == nil || snapshot.View().Exchange == nil || name == "" || market == "" {
+	if snapshot == nil || snapshot.View() == nil || name == "" {
 		return nil, errs.NewMsg(core.ErrBadConfig, "order runtime identity is required")
 	}
-	child := snapshot.Clone()
-	normalizeDevChildConfig(child.View(), name, market)
-	return child, nil
-}
-
-func lookupStoredSymbolByID(ctx context.Context, storage *orm.Storage, sid int32) (*orm.ExSymbol, *errs.Error) {
-	if storage == nil || sid <= 0 {
-		return nil, errs.NewMsg(core.ErrBadConfig, "stored symbol SID is required")
-	}
-	q, conn, err := storage.Conn(ctx)
+	cfg, err := identityConfig(snapshot.View(), name, market)
 	if err != nil {
 		return nil, err
 	}
+	return config.NewSnapshotWithDirs(cfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location()), nil
+}
+
+// lookupStoredSymbolByID reads a stored instrument and the venue it is reached through: the venue that aliases
+// it, else its scope (orm.Catalog.VenueOf).
+func lookupStoredSymbolByID(ctx context.Context, storage *orm.Storage, sid int32) (*orm.Instrument, string, *errs.Error) {
+	if storage == nil || sid <= 0 {
+		return nil, "", errs.NewMsg(core.ErrBadConfig, "stored symbol SID is required")
+	}
+	q, conn, err := storage.Conn(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	defer conn.Release()
-	exchanges, listErr := q.ListExchanges(ctx)
+	items, listErr := q.ListInstrumentsByIDs(ctx, []int32{sid})
 	if listErr != nil {
-		return nil, errs.New(core.ErrDbReadFail, listErr)
+		return nil, "", errs.New(core.ErrDbReadFail, listErr)
 	}
-	for _, exchange := range exchanges {
-		items, listErr := q.ListSymbols(ctx, exchange)
-		if listErr != nil {
-			return nil, errs.New(core.ErrDbReadFail, listErr)
-		}
-		for _, item := range items {
-			if item != nil && item.ID == sid {
-				return item, nil
-			}
-		}
+	if len(items) == 0 || items[0] == nil {
+		return nil, "", errs.NewMsg(errs.CodeParamInvalid, "stored backtest symbol SID %d was not found", sid)
 	}
-	return nil, errs.NewMsg(errs.CodeParamInvalid, "stored backtest symbol SID %d was not found", sid)
+	aliases, listErr := q.ListAliases(ctx, "")
+	if listErr != nil {
+		return nil, "", errs.New(core.ErrDbReadFail, listErr)
+	}
+	catalog := orm.NewCatalog()
+	if cacheErr := catalog.CacheChecked(items[0]); cacheErr != nil {
+		return nil, "", errs.New(core.ErrBadConfig, cacheErr)
+	}
+	catalog.SetAliases(slices.DeleteFunc(aliases, func(a *orm.SymbolAlias) bool { return a == nil || a.Sid != sid }))
+	return items[0], catalog.VenueOf(items[0]), nil
 }
 
 type runtimeDownOrdersOptions struct {
@@ -135,8 +142,8 @@ func NewRuntimeDownExgOrdersCommand() *cobra.Command {
 	}, false)
 	command.Aliases = []string{"down_order"}
 	command.Flags().StringVar(&options.account, "account", "", "account whose API key will fetch orders")
-	command.Flags().StringVar(&options.exchange, "exchange", "", "exchange identifier")
-	command.Flags().StringVar(&options.market, "market", "", "market: spot, linear, inverse, or option")
+	command.Flags().StringVar(&options.exchange, "exchange", "", "venue identifier; default: the broker of the configuration's only market")
+	command.Flags().StringVar(&options.market, "market", "", "venue market type: spot, linear, inverse, or option; default: the market's `type`")
 	command.Flags().StringVar(&options.start, "timestart", "", "start time in a supported time format")
 	command.Flags().StringVar(&options.end, "timeend", "", "end time in a supported time format")
 	command.Flags().StringVar(&options.pairs, "pairs", "", "comma-separated symbols")
@@ -158,18 +165,22 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 	}
 	defer session.close()
 	if options.exchange == "" {
-		if snapshot.View().Exchange == nil {
-			return errs.NewMsg(core.ErrBadConfig, "exchange config is required")
+		// default: the broker of the configuration's only market
+		cfg := snapshot.View()
+		labels := cfg.MarketLabels()
+		if len(labels) != 1 {
+			return errs.NewMsg(errs.CodeParamRequired, "--exchange is required: the configuration has markets %s", strings.Join(labels, ", "))
 		}
-		options.exchange = snapshot.View().Exchange.Name
+		market := cfg.Markets[labels[0]]
+		if market.TradeVenue() == "" {
+			return errs.NewMsg(errs.CodeNotSupport, "market %s has no broker: there are no exchange orders to download", labels[0])
+		}
+		options.exchange = market.TradeVenue()
+		if options.market == "" {
+			options.market = market.Type
+		}
 	}
-	if options.market == "" {
-		options.market = snapshot.View().MarketType
-	}
-	if options.pairs == "" {
-		options.pairs = strings.Join(snapshot.View().Pairs, ",")
-	}
-	if options.pairs == "" {
+	if options.pairs == "" && len(snapshot.View().Pairs) == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "pairs is required")
 	}
 	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, options.exchange, options.market)
@@ -177,6 +188,18 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
+	if options.pairs == "" {
+		// the configured pairs, as canonical symbols (Runtime.SyncMarkets resolved them)
+		options.pairs = strings.Join(rt.Config.View().Pairs, ",")
+	}
+	if options.market == "" {
+		// the venue's default market type
+		market, marketErr := rt.Markets.Sole("exchange order download")
+		if marketErr != nil {
+			return marketErr
+		}
+		options.market = marketTypeOf(market)
+	}
 	deps := rt.BizDeps()
 	startMS, parseErr := btime.ParseTimeMSInLocation(options.start, snapshot.Location())
 	if parseErr != nil {

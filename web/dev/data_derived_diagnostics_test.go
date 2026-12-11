@@ -1,7 +1,6 @@
 package dev
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,31 +14,29 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/derive"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg/errs"
 	exgutils "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 )
 
 const derivedDiagnosticPath = "/api/dev/data_derived_diagnostics"
 
-func derivedDiagnosticFixture(t *testing.T) (*DevServer, *fiber.App, *orm.ExSymbol) {
+func derivedDiagnosticFixture(t *testing.T) (*DevServer, *fiber.App, *orm.Instrument) {
 	t.Helper()
-	symbol := &orm.ExSymbol{ID: 41, Exchange: "binance", Market: "linear", Symbol: "ETH/USDT:USDT"}
-	symbols := orm.NewSymbolStateWithIdentity(symbol.Exchange, symbol.Market)
-	symbols.AllowExtraMarkets("spot")
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{symbol,
-		{ID: 42, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
+	symbol := &orm.Instrument{ID: 41, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"}
+	symbols := orm.NewCatalogForVenue(symbol.Scope)
+	if err := symbols.SetInstruments([]*orm.Instrument{symbol,
+		{ID: 42, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := &DevServer{Data: &data.RuntimeDeps{ExchangeName: symbol.Exchange, MarketType: symbol.Market, Symbols: symbols,
-		Config: config.NewSnapshotWithDirs(&config.Config{StakeCurrency: []string{"USDT"}}, t.TempDir(), ""),
-	}, runtimeFor: func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
-		t.Error("diagnostics attempted to create a data runtime")
-		return nil, nil, nil
+	// One linear market on the venue: its spot instrument is outside the markets, i.e. reference data.
+	s := &DevServer{Data: &data.RuntimeDeps{Symbols: symbols,
+		Config: config.NewSnapshotWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), ""),
 	}}
+	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * maxDerivedDiagnosticQuery})
 	app.Get(derivedDiagnosticPath, s.getDataDerivedDiagnostics)
 	return s, app, symbol
@@ -70,9 +67,9 @@ func decodeDerivedDiagnostic(t *testing.T, res *http.Response) derivedDiagnostic
 func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	s, app, symbol := derivedDiagnosticFixture(t)
 	spec := derive.Spec{TimeFrame: "1h", Fill: derive.FillSkip, MaxWaitMS: 50,
-		Legs:    map[string]derive.Leg{"spot": {Symbol: "BTC/USDT", Market: "spot", Field: "custom"}},
+		Legs:    map[string]derive.Leg{"spot": {Symbol: "BTC/USDT", Field: "custom"}},
 		Outputs: []derive.Output{{Name: "spread", Expr: "zscore(ma(_cur_.close-spot,4),8)"}, {Name: "smoothed", Expr: "ma(spread,3)"}}}
-	raw := `{"timeframe":"1h","fill":"skip","max_wait_ms":50,"legs":{"spot":{"symbol":"BTC/USDT","market":"spot","field":"custom"}},"outputs":[{"name":"spread","expr":"zscore(ma(_cur_.close-spot,4),8)"},{"name":"smoothed","expr":"ma(spread,3)"}]}`
+	raw := `{"timeframe":"1h","fill":"skip","max_wait_ms":50,"legs":{"spot":{"symbol":"BTC/USDT","field":"custom"}},"outputs":[{"name":"spread","expr":"zscore(ma(_cur_.close-spot,4),8)"},{"name":"smoothed","expr":"ma(spread,3)"}]}`
 	query := url.Values{"spec": {raw}, "job_symbol": {symbol.Symbol}, "warmup_bars": {"10"}}
 	got := decodeDerivedDiagnostic(t, requestDerivedDiagnostic(t, app, query.Encode(), http.StatusOK))
 	state := strat.NewStateWithRuntime(nil, nil, s.Data.Config.View(), s.Data.Symbols, nil)
@@ -90,7 +87,7 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "bound" || got.Source != orm.SeriesSourceDerived || got.Timeframe != spec.TimeFrame ||
-		got.DeclarationID != canonical || got.DeclarationSID != sub.ExSymbol.ID || got.StreamID != stream.ID || got.StreamSID != stream.Stream.SID {
+		got.DeclarationID != canonical || got.DeclarationSID != sub.Ins.ID || got.StreamID != stream.ID || got.StreamSID != stream.Stream.SID {
 		t.Fatalf("unexpected diagnostic identity: %+v", got)
 	}
 	if got.Alignment == nil || *got.Alignment != (derivedDiagnosticAlignment{Mode: "closed_bar_timestamp", Fill: "skip", MaxWaitMS: 50, LiveWaitMS: 50}) {
@@ -104,8 +101,8 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	}
 	for i, leg := range got.SourceLegs {
 		want := legs[i]
-		if leg.Source != want.Source || leg.SID != want.ExSymbol.ID || leg.Exchange != want.ExSymbol.Exchange ||
-			leg.Market != want.ExSymbol.Market || leg.Symbol != want.ExSymbol.Symbol || !slices.Equal(leg.Fields, want.Fields) {
+		if leg.Source != want.Source || leg.SID != want.Ins.ID || leg.Exchange != want.Ins.Scope ||
+			leg.Market != wantLabel(s, want.Ins) || leg.Symbol != want.Ins.Symbol || !slices.Equal(leg.Fields, want.Fields) {
 			t.Fatalf("source leg %d = %+v, runtime = %+v", i, leg, want)
 		}
 	}
@@ -177,4 +174,12 @@ func TestDerivedDiagnosticsDoesNotRegisterRequestTimeframe(t *testing.T) {
 	if after := exgutils.SecsToTF(60); after != before {
 		t.Fatalf("timeframe cache changed from %q to %q", before, after)
 	}
+}
+
+// wantLabel is the market label a diagnostic leg reports: that of the market listing the instrument, "" outside.
+func wantLabel(s *DevServer, ins *orm.Instrument) string {
+	if market := s.symbols().MarketOf(ins); market != nil {
+		return market.Label
+	}
+	return ""
 }

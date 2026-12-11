@@ -33,6 +33,17 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - web.md: Web服务包，提供了启动Web UI和监控面板的功能。
 
 ### `zh-CN/guide/` (使用指南)
+- multi_market.md: 多市场配置：markets/venues/accounts、行情场所与下单场所、基准货币与汇率、按配置切换市场。
+- calendar_sessions.md: 交易日历与时段：时段类型、日历来源、按日历分桶与策略侧的时段查询。
+- trading_rules.md: 交易规则：各市场 profile 的手数、T+N、涨跌停、做空、费用，分层解析与覆盖方式。
+- adjustment.md: 复权：none/pre/post、重新锚定与预热重放、原始价执行。
+- corp_actions.md: 公司行动：分红、拆股等的存储、账本处理与策略事件。
+- fundamentals.md: 时点（PIT）基本面：财报与估值表、FinSub 读取与同步。
+- universe.md: 品种池：producer、排序、过滤器、优先级与刷新。
+- continuous_futures.md: 连续合约与自动移仓：换月表、roll 配置、持仓策略与到期保护。
+- options_bonds.md: 期权与债券：仅回测与因子 dry-run 回放支持，账户路径（实盘与 dry_run）类型化拒绝；规则数据与限制。
+- reports.md: 报告口径：交易日、基准货币换算与年化。
+- upgrade_0_4.md: 从 0.3.x 升级到 0.4.x：配置、策略 API、数据库表、载荷与命令行的变化。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。

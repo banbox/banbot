@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,7 +60,7 @@ func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 	f.entry(t, &strat.EnterReq{Tag: "funding", Amount: 1})
 	account := f.rt.SharedExecution()
 	i := f.bridge.Instruments["BTC"]
-	event := execution.FundingSettlement{ID: "settlement", Instrument: i, Mark: decimal.NewFromInt(100), Rate: decimal.RequireFromString("0.01"), AccountAmount: decimal.RequireFromString("-1.2"), AtMS: 101}
+	event := execution.FundingSettlement{ID: "settlement", Instrument: i, Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.01"), AccountAmount: dnum.RequireFromString("-1.2"), AtMS: 101}
 	if applied, err := account.ApplyFunding(event); err != nil || !applied {
 		t.Fatal(applied, err)
 	}
@@ -71,7 +71,7 @@ func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 	if applied, err := account.ApplyFunding(event); err != nil || applied {
 		t.Fatal("funding duplicated", applied, err)
 	}
-	external := execution.ExternalPositionEvent{ID: "manual", Kind: execution.ExternalCashChange, Instrument: i, Side: execution.Buy, Steps: 2, Price: decimal.NewFromInt(100), AtMS: 102}
+	external := execution.ExternalPositionEvent{ID: "manual", Kind: execution.ExternalCashChange, Instrument: i, Side: execution.Buy, Steps: 2, Price: dnum.NewFromInt(100), AtMS: 102}
 	if applied, err := account.ApplyExternalPosition(external); err != nil || !applied {
 		t.Fatal(applied, err)
 	}

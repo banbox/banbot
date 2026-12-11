@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg/errs"
 )
@@ -27,17 +25,19 @@ func TestAutoFetchOhlcv(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	exchange := exg.Default
+	exchange := testExchange
 	// 交易对初始化
-	err = EnsureExgSymbols(exchange)
+	if _, err = LoadMarketsWithSymbolState(integrationSymbols, exchange, false); err != nil {
+		panic(err)
+	}
+	if err = loadIntegrationSymbols(); err != nil {
+		panic(err)
+	}
+	err = InitListDatesWithExchange(integrationSymbols, exchange)
 	if err != nil {
 		panic(err)
 	}
-	err = InitListDates()
-	if err != nil {
-		panic(err)
-	}
-	exs, err := GetExSymbol(exchange, "BTC/USDT:USDT")
+	exs, err := integrationSymbols.ResolveExchange(exchange, "BTC/USDT:USDT")
 	if err != nil {
 		panic(err)
 	}
@@ -58,7 +58,7 @@ func TestFetchOhlcvs(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	exchange := exg.Default
+	exchange := testExchange
 	pair := "BTC/USDT:USDT"
 	curMS := btime.TimeMS()
 	limit := 127
@@ -78,7 +78,7 @@ func TestBulkDownOHLCV(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	exchange := exg.Default
+	exchange := testExchange
 	_, err = LoadMarkets(exchange, false)
 	if err != nil {
 		panic(err)
@@ -87,12 +87,12 @@ func TestBulkDownOHLCV(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	err = ldSess.LoadExgSymbols(core.ExgName)
+	err = ldSess.LoadVenue(exchange.Info().ID)
 	ldConn.Release()
 	if err != nil {
 		panic(err)
 	}
-	exsMap := GetExSymbols(core.ExgName, core.Market)
+	exsMap := integrationSymbols.ListSession(exchange.Info().ID, exchange.Info().MarketType)
 	startMS := int64(1696982400000)
 	err = BulkDownOHLCV(exchange, exsMap, "1d", startMS, 0, 1, nil)
 	if err != nil {

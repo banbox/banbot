@@ -15,14 +15,14 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/utils"
-	"github.com/shopspring/decimal"
 )
 
 // Preflight is side-effect free: neither a database nor execution account is
@@ -82,16 +82,16 @@ func preflightFactorStorageConfig(spec *config.RunSpec, c *runner.Config) error 
 			accountNAV = c.InitialNAV
 		}
 		if c.Execution.MarginRate.IsZero() {
-			c.Execution.MarginRate = decimal.NewFromInt(1).Div(decimal.NewFromFloat(leverage))
+			c.Execution.MarginRate = dnum.NewFromInt(1).Div(dnum.NewFromFloat(leverage))
 		}
 		if c.Execution.MaxAccountMargin.IsZero() {
-			c.Execution.MaxAccountMargin = decimal.NewFromFloat(accountNAV)
+			c.Execution.MaxAccountMargin = dnum.NewFromFloat(accountNAV)
 		}
 		if c.Execution.MaxVirtualGross.IsZero() {
-			c.Execution.MaxVirtualGross = decimal.NewFromFloat(accountNAV * leverage)
+			c.Execution.MaxVirtualGross = dnum.NewFromFloat(accountNAV * leverage)
 		}
 		if c.Execution.StrategyGrossLimit.IsZero() {
-			c.Execution.StrategyGrossLimit = decimal.NewFromFloat(c.InitialNAV * leverage)
+			c.Execution.StrategyGrossLimit = dnum.NewFromFloat(c.InitialNAV * leverage)
 		}
 	}
 	plan, _, compileErr := runner.CompileDefinition(*c)
@@ -229,14 +229,12 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 		return nil, nil, nil, openErr
 	}
 	cleanup := func() error { session.close(); return session.process.CloseError() }
-	if err := session.ensureExchange(snapshot, core.RunModeBackTest); err != nil {
-		return nil, nil, nil, errors.Join(err, cleanup())
-	}
-	task, err := session.newStorageRuntime(snapshot, core.RunModeBackTest, snapshot.View().TimeRange.StartMS)
+	// markets -> runtime -> Runtime.SyncMarkets, like every other back-test entry
+	task, err := session.newRuntime(snapshot, core.RunModeBackTest, snapshot.View().TimeRange.StartMS)
 	if err != nil {
 		return nil, nil, nil, errors.Join(err, cleanup())
 	}
-	pairDeps := &goods.RuntimeDeps{Core: task.Core, Clock: task.Clock, Config: snapshot.View(), DataDir: snapshot.DataDir, Symbols: task.Symbols, Storage: task.Storage, Exchange: task.Exchange, AllowRetiredPairs: weightsOnlyFactorRun(spec, configs)}
+	pairDeps := &goods.RuntimeDeps{Core: task.Core, Clock: task.Clock, Config: snapshot.View(), DataDir: snapshot.DataDir, Symbols: task.Symbols, Storage: task.Storage, Markets: task.Markets, AllowRetiredPairs: weightsOnlyFactorRun(spec, configs)}
 	pairs, pairErr := goods.RefreshPairListWithRuntimeDeps(pairDeps, task.Clock.TimeMS())
 	skippedOut = pairDeps.SkippedPairs
 	if pairErr != nil {
@@ -266,20 +264,23 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 			if _, exists := units[sid]; exists {
 				continue
 			}
-			symbol := task.Symbols.GetSymbolByID(sid)
-			market, marketErr := orm.LookupExchangeMarket(task.Exchange, symbol.Symbol, task.Symbols)
+			symbol := task.Symbols.BySID(sid)
+			// the venue whose instrument rules a simulated fill uses: the instrument's own market
+			venue := task.Symbols.PaperExchange(symbol)
+			if venue == nil {
+				return nil, nil, nil, errors.Join(fmt.Errorf("factor: SID %d belongs to no market of this runtime", sid), cleanup())
+			}
+			market, marketErr := orm.LookupVenueMarket(venue, symbol.Symbol)
 			if marketErr != nil {
 				return nil, nil, nil, errors.Join(marketErr, cleanup())
 			}
-			info := task.Exchange.Info()
 			settleCode := market.Settle
 			if market.Spot && settleCode == "" {
 				settleCode = market.Quote
 			}
-			info.CurrByCodeLock.Lock()
-			currency := info.CurrenciesByCode[settleCode]
-			info.CurrByCodeLock.Unlock()
-			unit, unitErr := execution.InstrumentFromBanexgMarket(symbol.Symbol, market, currency)
+			currency := exg.CurrencyByCode(venue, settleCode)
+			unit, unitErr := execution.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exg.VenueID(venue), market))
+			unit = unit.Plain() // this replay path still uses the flat fee model
 			if unitErr != nil {
 				return nil, nil, nil, errors.Join(unitErr, cleanup())
 			}
@@ -303,7 +304,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	return prepared, cleanup, skippedOut, nil
 }
 
-func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task *runtimectx.Runtime, configs []runner.Config, pairs []string, query func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)) ([]runner.Config, error) {
+func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task *runtimectx.Runtime, configs []runner.Config, pairs []*orm.Instrument, query func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)) ([]runner.Config, error) {
 	if task == nil || task.Catalog == nil || task.Symbols == nil || query == nil {
 		return nil, errors.New("factor: storage runtime, source catalog, symbols and page reader required")
 	}
@@ -324,6 +325,27 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 			return plan.Bootstrap(ctx, orm.NewSeriesRepo(task.Storage))
 		}
 	}
+	// Fundamentals and group memberships are side inputs read from the same storage as the series: the loader
+	// is asked only when a plan reads fundamentals, the membership history is one small as-of index per run.
+	if task.Storage != nil {
+		var membership *orm.MembershipIndex
+		for index := range configs {
+			if configs[index].Fin == nil && configs[index].FinLoader == nil {
+				configs[index].FinLoader = runner.NewStorageFin(task.Storage)
+			}
+			if configs[index].Membership != nil {
+				continue
+			}
+			if membership == nil {
+				loaded, err := runner.LoadStorageMembership(ctx, task.Storage)
+				if err != nil {
+					return nil, err
+				}
+				membership = loaded
+			}
+			configs[index].Membership = membership
+		}
+	}
 	for index := range configs {
 		c := &configs[index]
 		if len(c.Chunks) > 0 {
@@ -332,15 +354,20 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 		c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
 		selected := pairs
 		if len(policies[index].Pairs) > 0 {
-			selected = policies[index].Pairs
-		}
-		ids := []int32{}
-		symbols := map[int32]string{}
-		for _, pair := range selected {
-			symbol, err := task.Symbols.GetExSymbolCur(pair)
+			// a policy names its pairs in each of its own markets
+			var quotes []string
+			if cfg := task.Config.View(); cfg != nil {
+				quotes = cfg.QuoteCurrencies()
+			}
+			named, err := task.Symbols.ResolveNames(policies[index].Pairs, policies[index].Markets, quotes...)
 			if err != nil {
 				return nil, err
 			}
+			selected = named
+		}
+		ids := []int32{}
+		symbols := map[int32]string{}
+		for _, symbol := range selected {
 			ids = append(ids, symbol.ID)
 			symbols[symbol.ID] = symbol.Symbol
 		}
@@ -371,7 +398,7 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 			spotSet[sid] = true
 		}
 		for _, sid := range requiredIDs {
-			symbol := task.Symbols.GetSymbolByID(sid)
+			symbol := task.Symbols.BySID(sid)
 			if symbol == nil {
 				return nil, fmt.Errorf("factor: storage SID %d missing symbol identity", sid)
 			}
@@ -379,7 +406,7 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 				return nil, fmt.Errorf("factor: storage SID %d identity mismatch", sid)
 			}
 			c.Snapshot.SIDMap[sid] = symbol.Symbol
-			if symbol.Market == banexg.MarketSpot {
+			if symbol.Kind == orm.KindSpot {
 				spotSet[sid] = true
 			}
 		}
@@ -396,7 +423,7 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 			return nil, err
 		}
 		for _, refSym := range plan.ReferenceSymbols() {
-			symbol, refErr := task.Symbols.GetExSymbolCur(refSym)
+			symbol, refErr := task.Symbols.Resolve(refSym)
 			if refErr != nil {
 				return nil, fmt.Errorf("factor: storage reference symbol %q: %w", refSym, refErr)
 			}
@@ -408,11 +435,11 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 		factorIDs := slices.Compact(append(slices.Clone(c.Snapshot.Universe.Reference), c.Snapshot.Universe.Investable...))
 		add := func(source, freq string, fields []string, warm int, sids []int32, consumer string, maxAge int64) error {
 			for _, sid := range sids {
-				symbol := task.Symbols.GetSymbolByID(sid)
+				symbol := task.Symbols.BySID(sid)
 				if symbol == nil {
 					return fmt.Errorf("factor: storage SID %d missing source identity", sid)
 				}
-				assembly.requests = append(assembly.requests, data.SubscriptionRequest{Subscription: orm.Subscription{Source: source, TimeFrame: freq, Fields: fields, WarmupNum: warm, ExSymbol: symbol}, Consumer: consumer, Required: true, MaxAgeMS: maxAge})
+				assembly.requests = append(assembly.requests, data.SubscriptionRequest{Subscription: orm.Subscription{Source: source, TimeFrame: freq, Fields: fields, WarmupNum: warm, Ins: symbol}, Consumer: consumer, Required: true, MaxAgeMS: maxAge})
 			}
 			return nil
 		}
@@ -497,8 +524,8 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 			}
 			fundingIDs := make([]int32, 0, len(executionIDs))
 			for _, sid := range executionIDs {
-				symbol := task.Symbols.GetSymbolByID(sid)
-				if symbol != nil && symbol.Market == banexg.MarketSpot {
+				symbol := task.Symbols.BySID(sid)
+				if symbol != nil && symbol.Kind == orm.KindSpot {
 					continue
 				}
 				if unit, ok := c.Execution.Instruments[sid]; ok && !unit.HasPerpetualFunding() {
@@ -637,20 +664,46 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 	return configs, nil
 }
 
+// klineSchemaHash identifies the physical K-line projection the plan reads. Bars are stored per bar family, so
+// the projection is described per (timeframe, family of the subscribed instruments). The default family keeps
+// the bare timeframe as its projection key; other families are keyed "<family>:<timeframe>".
 func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *data.SubscriptionPlan) (string, error) {
+	type projection struct {
+		key, tf string
+		ins     *orm.Instrument // one instrument of the family: it selects the bar table
+	}
+	defaultFam := (*orm.Instrument)(nil).BarFamily()
+	famOrder := map[string]int{}
+	for i, fam := range orm.BarFamilies() {
+		famOrder[fam.Name] = i
+	}
 	fields := map[string][]string{}
+	items := map[string]*projection{}
 	for _, stream := range plan.Streams() {
 		if stream.Subscription.Source == orm.SeriesSourceKline {
 			tf := stream.Subscription.TimeFrame
-			fields[tf] = orm.MergeSeriesFields(fields[tf], stream.Subscription.Fields, stream.Subscription.SeriesFields)
+			fam := stream.Subscription.Ins.BarFamily()
+			key := tf
+			if fam != defaultFam {
+				key = fam.Name + ":" + tf
+			}
+			if items[key] == nil {
+				items[key] = &projection{key: key, tf: tf, ins: stream.Subscription.Ins}
+			}
+			fields[key] = orm.MergeSeriesFields(fields[key], stream.Subscription.Fields, stream.Subscription.SeriesFields)
 		}
 	}
-	timeframes := make([]string, 0, len(fields))
-	for tf := range fields {
-		timeframes = append(timeframes, tf)
-		sort.Strings(fields[tf])
+	order := make([]*projection, 0, len(items))
+	for key, item := range items {
+		order = append(order, item)
+		sort.Strings(fields[key])
 	}
-	sort.Strings(timeframes)
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].tf != order[j].tf {
+			return order[i].tf < order[j].tf
+		}
+		return famOrder[order[i].ins.BarFamily().Name] < famOrder[order[j].ins.BarFamily().Name]
+	})
 	schemas := make([]orm.KlineProjectionSchema, 0, len(fields))
 	prefix := "projection-metadata-only:"
 	if a.runtime.Storage != nil && len(fields) > 0 {
@@ -659,8 +712,8 @@ func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *data.
 			return "", err
 		}
 		defer conn.Release()
-		for _, tf := range timeframes {
-			schema, err := session.ReadKlineProjectionSchema(ctx, tf, fields[tf])
+		for _, item := range order {
+			schema, err := session.ReadBarProjectionSchema(ctx, item.ins, item.tf, fields[item.key])
 			if err != nil {
 				return "", err
 			}

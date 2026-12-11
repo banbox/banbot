@@ -13,10 +13,10 @@ func TestCollectDataSubsNormalizesThirdPartySource(t *testing.T) {
 	job := &StratJob{
 		Strat: &TradeStrat{
 			OnDataSubs: func(s *StratJob) []*DataSub {
-				return []*DataSub{{Source: "", ExSymbol: s.Symbol, TimeFrame: "1d", WarmupNum: 5}}
+				return []*DataSub{{Source: "", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
 			},
 		},
-		Symbol: &orm.ExSymbol{ID: 7, Exchange: "macro", Market: "macro", Symbol: "CPI_US"},
+		Ins: &orm.Instrument{ID: 7, Scope: "macro", Asset: "index", Symbol: "CPI_US"},
 	}
 
 	subs := CollectDataSubs(job)
@@ -33,9 +33,9 @@ func TestCollectDataSubsNormalizesThirdPartySource(t *testing.T) {
 
 func TestCollectDataSubsPreservesRequestedFields(t *testing.T) {
 	job := &StratJob{
-		Symbol: &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &TradeStrat{OnDataSubs: func(s *StratJob) []*DataSub {
-			return []*DataSub{{Source: "kline", ExSymbol: s.Symbol, TimeFrame: "1h", Fields: []string{"close"}, SeriesFields: []string{"signal", "signal"}}}
+			return []*DataSub{{Source: "kline", Ins: s.Ins, TimeFrame: "1h", Fields: []string{"close"}, SeriesFields: []string{"signal", "signal"}}}
 		}},
 	}
 	subs := CollectDataSubs(job)
@@ -54,10 +54,10 @@ func TestStratJobSetDataConfiguresSubscriptionsOnce(t *testing.T) {
 		Strat: &TradeStrat{
 			OnDataSubs: func(s *StratJob) []*DataSub {
 				calls++
-				return []*DataSub{{Source: "macro", ExSymbol: s.Symbol, TimeFrame: "1d"}}
+				return []*DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d"}}
 			},
 		},
-		Symbol:    &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"},
+		Ins:       &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1m",
 	}
 	evt := &orm.DataSeries{
@@ -74,9 +74,9 @@ func TestStratJobSetDataConfiguresSubscriptionsOnce(t *testing.T) {
 
 func TestDataHubBuildsConfiguredAndDefaultSeries(t *testing.T) {
 	hub := NewDataHub(2)
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	hub.Configure([]*DataSub{{
-		Source: "kline", ExSymbol: exs, TimeFrame: "1m", SeriesFields: []string{"close", "trade_num"},
+		Source: "kline", Ins: exs, TimeFrame: "1m", SeriesFields: []string{"close", "trade_num"},
 	}})
 	avg := math.NaN()
 	for i := int64(1); i <= 3; i++ {
@@ -126,7 +126,7 @@ func TestDataHubBuildsConfiguredAndDefaultSeries(t *testing.T) {
 	}
 
 	missingHub := NewDataHub()
-	missingHub.Configure([]*DataSub{{Source: "macro", ExSymbol: exs, TimeFrame: "1m", SeriesFields: []string{"a", "b"}}})
+	missingHub.Configure([]*DataSub{{Source: "macro", Ins: exs, TimeFrame: "1m", SeriesFields: []string{"a", "b"}}})
 	missingHub.Set(&orm.DataSeries{Source: "macro", Sid: 7, TimeMS: 100, EndMS: 200, TimeFrame: "1m", Values: map[string]any{"a": 1.0, "b": 2.0}})
 	missingHub.Set(&orm.DataSeries{Source: "macro", Sid: 7, TimeMS: 200, EndMS: 300, TimeFrame: "1m", Values: map[string]any{"a": 3.0}})
 	missingFields := missingHub.Get("1m", "macro", 7)
@@ -184,14 +184,14 @@ func TestDataHubDefaultSeriesTracksFieldsAddedLater(t *testing.T) {
 func TestDataHubAllReadyOnlyChecksClosingTimeframes(t *testing.T) {
 	const minute = int64(60_000)
 	base := int64(1_700_000_000_000 / (15 * minute) * (15 * minute))
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
-	macro := &orm.ExSymbol{ID: 8, Symbol: "CPI_US"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	macro := &orm.Instrument{ID: 8, Symbol: "CPI_US"}
 	hub := NewDataHub()
 	hub.Configure([]*DataSub{
-		{Source: "kline", ExSymbol: exs, TimeFrame: "1m"},
-		{Source: "kline", ExSymbol: exs, TimeFrame: "5m"},
-		{Source: "kline", ExSymbol: exs, TimeFrame: "15m"},
-		{Source: "macro", ExSymbol: macro, TimeFrame: "5m"},
+		{Source: "kline", Ins: exs, TimeFrame: "1m"},
+		{Source: "kline", Ins: exs, TimeFrame: "5m"},
+		{Source: "kline", Ins: exs, TimeFrame: "15m"},
+		{Source: "macro", Ins: macro, TimeFrame: "5m"},
 	})
 	hub.Set(&orm.DataSeries{Source: "kline", Sid: 7, TimeFrame: "15m", TimeMS: base - 15*minute, EndMS: base, Values: map[string]any{"close": 1.0}})
 	hub.Set(&orm.DataSeries{Source: "kline", Sid: 7, TimeFrame: "5m", TimeMS: base, EndMS: base + 5*minute, Values: map[string]any{"close": 1.0}})
@@ -227,17 +227,17 @@ func TestCollectDataSubsBridgesLegacyPairInfos(t *testing.T) {
 				return []*PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
 			},
 			OnDataSubs: func(s *StratJob) []*DataSub {
-				return []*DataSub{{Source: "kline", ExSymbol: s.Symbol, TimeFrame: "1h", WarmupNum: 5}}
+				return []*DataSub{{Source: "kline", Ins: s.Ins, TimeFrame: "1h", WarmupNum: 5}}
 			},
 		},
-		Symbol: &orm.ExSymbol{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}
 
 	subs := CollectDataSubs(job)
 	if len(subs) != 2 {
 		t.Fatalf("expected 2 data subs, got %d", len(subs))
 	}
-	if subs[0].Source != "kline" || subs[0].ExSymbol.Symbol != "BTC/USDT" || subs[0].TimeFrame != "5m" {
+	if subs[0].Source != "kline" || subs[0].Ins.Symbol != "BTC/USDT" || subs[0].TimeFrame != "5m" {
 		t.Fatalf("unexpected legacy bridged sub: %+v", subs[0])
 	}
 	if subs[1].TimeFrame != "1h" {

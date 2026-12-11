@@ -78,12 +78,12 @@ func NewStorageInputFactory(options StorageInputOptions) (HistoricalInputFactory
 	seen := map[string]bool{}
 	for i, stream := range options.Streams {
 		sub := stream.Subscription
-		if sub.ExSymbol == nil || sub.ExSymbol.ID <= 0 || sub.Source == "" || sub.TimeFrame == "" || stream.WarmupStartMS < 0 || stream.WarmupStartMS > options.FromMS || stream.SourceVersion == "" || stream.SchemaHash == "" || seen[sub.Key().String()] {
+		if sub.Ins == nil || sub.Ins.ID <= 0 || sub.Source == "" || sub.TimeFrame == "" || stream.WarmupStartMS < 0 || stream.WarmupStartMS > options.FromMS || stream.SourceVersion == "" || stream.SchemaHash == "" || seen[sub.Key().String()] {
 			return nil, errors.New("runner: storage stream requires unique identity, warmup range and source/schema version")
 		}
 		seen[sub.Key().String()] = true
-		symbol := *sub.ExSymbol
-		sub.ExSymbol = &symbol
+		symbol := *sub.Ins
+		sub.Ins = &symbol
 		sub.Fields = append([]string(nil), sub.Fields...)
 		sub.SeriesFields = append([]string(nil), sub.SeriesFields...)
 		stream.Subscription = sub
@@ -168,8 +168,8 @@ func (f *storageInputFactory) Open(ctx context.Context, c Config, chunk Chunk) (
 	copy(input.assembly, input.cursors)
 	sort.SliceStable(input.assembly, func(i, j int) bool {
 		a, b := input.assembly[i].stream.Subscription, input.assembly[j].stream.Subscription
-		if a.ExSymbol.ID != b.ExSymbol.ID {
-			return a.ExSymbol.ID < b.ExSymbol.ID
+		if a.Ins.ID != b.Ins.ID {
+			return a.Ins.ID < b.Ins.ID
 		}
 		if a.Source != b.Source {
 			return a.Source < b.Source
@@ -208,22 +208,22 @@ const DefaultPrefetchConcurrency = 4
 const maxPrefetchConcurrency = 32
 
 type storageInput struct {
-	pctx              context.Context
-	pcancel           context.CancelFunc
-	pwg               sync.WaitGroup
-	factory           *storageInputFactory
-	config            Config
-	cursors           []*storageCursor
-	assembly          []*storageCursor // cursors in batch-record order
-	latest            map[factor.StreamKey]*latestStream
-	unread            int // loaded page rows not yet moved to latest
+	pctx     context.Context
+	pcancel  context.CancelFunc
+	pwg      sync.WaitGroup
+	factory  *storageInputFactory
+	config   Config
+	cursors  []*storageCursor
+	assembly []*storageCursor // cursors in batch-record order
+	latest   map[factor.StreamKey]*latestStream
+	unread   int // loaded page rows not yet moved to latest
 	// prune enables eager removal of rows that can never be selected again;
 	// prevAt is the AtMS of the previous batch (lower bound of every later query's now).
 	prune  bool
 	prevAt int64
 	// shareBatch: the consumer treats batch records as read-only, so the retained
 	// copy is the batch record itself (see ShareBatchRecords).
-	shareBatch bool
+	shareBatch        bool
 	retained, maximum int
 	closed            bool
 	// batchHint is the largest batch seen so far (capacity hint for the next one).
@@ -403,7 +403,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 }
 
 func (s *storageInput) checkPageRecord(cursor *storageCursor, record factor.VersionRecord) error {
-	if record.Series.Sid != cursor.stream.Subscription.ExSymbol.ID || record.Series.Source != cursor.stream.Subscription.Source || record.Series.TimeFrame != cursor.stream.Subscription.TimeFrame || record.SourceVersion != cursor.stream.SourceVersion {
+	if record.Series.Sid != cursor.stream.Subscription.Ins.ID || record.Series.Source != cursor.stream.Subscription.Source || record.Series.TimeFrame != cursor.stream.Subscription.TimeFrame || record.SourceVersion != cursor.stream.SourceVersion {
 		return errors.New("runner: storage page returned foreign stream/version")
 	}
 	at := s.visibility(record)

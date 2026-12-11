@@ -13,11 +13,11 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -49,7 +49,7 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *data.DataSourceCatalog) *da
 	return &data.RuntimeDeps{
 		Core: deps.Core, Clock: deps.Clock, Config: deps.Config,
 		Market: deps.Market, Symbols: deps.Symbols, Strategies: deps.Strategies,
-		Storage: deps.Storage, Catalog: catalog, Exchange: deps.Exchange, Callbacks: nil,
+		Storage: deps.Storage, Catalog: catalog, Markets: deps.Markets, Callbacks: nil,
 	}
 }
 
@@ -58,7 +58,7 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *data.DataSourceCatalog) *da
 // state; the execution-backed path isolates the provider's symbol state, so its
 // entries pass the set derived from their own subscriptions.
 func fetchHourKlinesFromWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, deps *biz.RuntimeDeps,
-	catalog *data.DataSourceCatalog, hourOnly func() map[int32]*orm.ExSymbol) {
+	catalog *data.DataSourceCatalog, hourOnly func() map[int32]*orm.Instrument) {
 	if scheduler == nil || dp == nil || deps == nil || deps.Symbols == nil || hourOnly == nil {
 		return
 	}
@@ -88,17 +88,21 @@ func fetchHourKlinesFromWithRuntime(scheduler com.Scheduler, dp *data.LiveProvid
 	}
 }
 
-func cronLoadMarketsWithRuntime(scheduler com.Scheduler, exchange banexg.BanExchange, symbols *orm.SymbolState,
+// cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
+// that fails is logged and does not stop the others.
+func cronLoadMarketsWithRuntime(scheduler com.Scheduler, markets *exg.Markets, symbols *orm.Catalog,
 	snapshot *config.Snapshot, runtimeCore *core.State,
 ) {
-	if scheduler == nil || exchange == nil {
+	if scheduler == nil || markets.Len() == 0 {
 		return
 	}
 	var gate runtimeRunGate
 	_, err := scheduler.AddFunc("30 3 */2 * * *", func() {
 		gate.run(func() {
-			if _, loadErr := orm.LoadMarketsWithRuntime(symbols, exchange, true, snapshot, runtimeCore); loadErr != nil {
-				runtimeCore.Log().Error("runtime LoadMarkets fail", zap.Error(loadErr))
+			for _, venue := range markets.Venues() {
+				if _, loadErr := orm.LoadMarketsWithRuntime(symbols, venue.Exchange(), true, snapshot, runtimeCore); loadErr != nil {
+					runtimeCore.Log().Error("runtime LoadMarkets fail", zap.String("venue", venue.ID), zap.Error(loadErr))
+				}
 			}
 		})
 	})
@@ -147,7 +151,15 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 				return
 			}
 			now := clock()
-			if delaySecs := int((now - copied.LastCopiedMs()) / 1000); delaySecs > 120 {
+			// Progress is tracked as the label of the next bar each instrument's calendar expects. While the
+			// most advanced one lies in the future (a break, a night, a weekend, a holiday) nothing is late, and
+			// after a reopening the delay counts from that open, not from the last bar before the close.
+			nextBarMS := copied.LastBarMs()
+			if nextBarMS > now {
+				stuckCount = 0
+				return
+			}
+			if delaySecs := int((now - max(copied.LastCopiedMs(), nextBarMS)) / 1000); delaySecs > 120 {
 				logDelay("Listen to the spider kline timeout!")
 				stuckCount++
 				if stuckCount > closeOnStuck {
@@ -178,10 +190,10 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 					continue
 				}
 				timeoutMin := strconv.Itoa(int((now-wait[0])/60000)) + "mins"
-				fails[timeoutMin] = append(fails[timeoutMin], pair)
+				fails[timeoutMin] = append(fails[timeoutMin], pairLabel(deps.Symbols, pair))
 			}
 			if len(fails) > 0 {
-				logDelay("Listen to the spider kline timeout:" + core.GroupByPairQuotes(fails, false))
+				logDelay("Listen to the spider kline timeout:" + core.FormatPairGroups(fails, false))
 			}
 		})
 	})
@@ -190,7 +202,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 	}
 }
 
-func cronKlineSummaryWithRuntime(scheduler com.Scheduler, state *core.State) {
+func cronKlineSummaryWithRuntime(scheduler com.Scheduler, state *core.State, symbols *orm.Catalog) {
 	if scheduler == nil || state == nil {
 		return
 	}
@@ -201,14 +213,14 @@ func cronKlineSummaryWithRuntime(scheduler com.Scheduler, state *core.State) {
 			for tf, pairs := range state.DrainTfPairHits() {
 				byHits := make(map[int][]string)
 				for pair, hits := range pairs {
-					byHits[hits] = append(byHits[hits], pair)
+					byHits[hits] = append(byHits[hits], pairLabel(symbols, pair))
 				}
 				for hits, items := range byHits {
 					groups[fmt.Sprintf("%s_%d: %d", tf, hits, len(items))] = items
 				}
 			}
 			if len(groups) > 0 {
-				state.Log().Info(fmt.Sprintf("receive bars in 10 mins:\n%s", core.GroupByPairQuotes(groups, true)))
+				state.Log().Info(fmt.Sprintf("receive bars in 10 mins:\n%s", core.FormatPairGroups(groups, true)))
 			}
 		})
 	})
@@ -263,12 +275,13 @@ func cronDumpStratOutputsWithRuntime(scheduler com.Scheduler, state *strat.State
 	}
 }
 
+// sendRuntimeMessage delivers a notification through the runtime-owned notifier;
+// without bound dependencies or a notifier it does nothing.
 func sendRuntimeMessage(deps *biz.RuntimeDeps, message map[string]interface{}) {
-	if deps == nil {
-		rpc.SendMsg(message)
-	} else if deps.Notifications != nil {
-		deps.Notifications.SendMsg(message)
+	if deps == nil || deps.Notifications == nil {
+		return
 	}
+	deps.Notifications.SendMsg(message)
 }
 
 // cronEquityCurve records the live equity curve every biz.EquityIntervalMS
@@ -285,4 +298,15 @@ func cronEquityCurve(scheduler com.Scheduler, rec *biz.EquityRecorder, deps *biz
 	if err != nil {
 		deps.Logger().Error("add runtime equity curve cron fail", zap.Error(err))
 	}
+}
+
+// pairLabel names an instrument id for the log: its configured pair name (`label@symbol` when several markets list
+// the symbol), "sid N" for one the catalog does not know.
+func pairLabel(symbols *orm.Catalog, sid int32) string {
+	if symbols != nil {
+		if ins := symbols.BySID(sid); ins != nil {
+			return symbols.PairName(ins)
+		}
+	}
+	return fmt.Sprintf("sid %d", sid)
 }

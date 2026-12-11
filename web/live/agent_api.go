@@ -14,7 +14,7 @@ import (
 
 func (h *apiHandlers) regAgentAPI(api fiber.Router) {
 	parent := context.Background()
-	if h.runtime() && h.deps.Core != nil && h.deps.Core.Context() != nil {
+	if h.deps.Core != nil && h.deps.Core.Context() != nil {
 		parent = h.deps.Core.Context()
 	}
 	cfg := h.configView()

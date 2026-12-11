@@ -36,7 +36,7 @@ func NewWithStorage(db DBTX, storage *Storage) *Queries {
 type Queries struct {
 	db       DBTX
 	storage  *Storage
-	symbols  *SymbolState
+	symbols  *Catalog
 	options  *KlineRuntimeOptions
 	exchange banexg.BanExchange
 }
@@ -62,48 +62,23 @@ func (q *Queries) processLockRoot() string {
 	return compactProcessLockRootFn()
 }
 
-func (q *Queries) symbolByID(id int32) *ExSymbol {
-	if q != nil {
-		if q.symbols != nil {
-			return q.symbols.GetSymbolByID(id)
-		}
-		if q.storage != nil {
-			if q.storage.legacy {
-				return GetSymbolByID(id)
-			}
-			return nil
-		}
-	}
-	return GetSymbolByID(id)
-}
-
-// usesLegacySymbolCatalog reports whether this query handle is still using
-// the package-level symbol registry. Explicit Storage and SymbolState owners
-// must never fall back to that registry when a SID is absent.
-func (q *Queries) usesLegacySymbolCatalog() bool {
+func (q *Queries) symbolByID(id int32) *Instrument {
 	if q == nil {
-		return true
+		return nil
 	}
-	if q.symbols != nil {
-		return false
-	}
-	return q.storage == nil || q.storage.legacy
+	return q.symbols.BySID(id)
 }
 
-// requireSymbolState makes explicit database handles fail closed when a
-// symbol operation was not given the matching runtime catalog. Only the
-// package-level legacy handles are allowed to use the default catalog.
-func (q *Queries) requireSymbolState() (*SymbolState, error) {
+// requireSymbolState makes database handles fail closed when a symbol
+// operation was not given the matching runtime catalog.
+func (q *Queries) requireSymbolState() (*Catalog, error) {
 	if q == nil {
 		return nil, fmt.Errorf("symbol query is required")
 	}
 	if q.symbols != nil {
 		return q.symbols, nil
 	}
-	if q.storage != nil && !q.storage.legacy {
-		return nil, fmt.Errorf("explicit storage requires an explicit symbol state")
-	}
-	return loadDefaultSymbolState(), nil
+	return nil, fmt.Errorf("symbol query requires an explicit symbol state")
 }
 
 type dbBeginner interface {
@@ -134,7 +109,7 @@ func (q *Queries) WithTx(tx pgx.Tx) *Queries {
 
 // WithSeriesSymbolState returns a query handle that resolves adjustment
 // constituent SIDs from the supplied runtime catalog.
-func (q *Queries) WithSeriesSymbolState(symbols *SymbolState) *Queries {
+func (q *Queries) WithSeriesCatalog(symbols *Catalog) *Queries {
 	if q == nil {
 		return &Queries{symbols: symbols}
 	}

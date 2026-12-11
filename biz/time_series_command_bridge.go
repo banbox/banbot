@@ -7,9 +7,9 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // TimeSeriesEntryPayload retains the strategy presentation fields without
@@ -25,7 +25,7 @@ type TimeSeriesEntryPayload struct {
 // The caller must retain the resulting command, including its stable lot and
 // command ID, across transport retries; it must not re-size from a newer quote.
 // Account risk validation and all execution state remain in the account owner.
-func BridgeTimeSeriesEntryCommand(c IntentBridgeContext, exs *orm.ExSymbol, timeframe string, orderID int64, req *strat.EnterReq, policy execution.OrderPolicy, sourceInfo map[string]any) (execution.PendingCommand, error) {
+func BridgeTimeSeriesEntryCommand(c IntentBridgeContext, exs *orm.Instrument, timeframe string, orderID int64, req *strat.EnterReq, policy execution.OrderPolicy, sourceInfo map[string]any) (execution.PendingCommand, error) {
 	var command execution.PendingCommand
 	if exs == nil || exs.ID <= 0 || exs.Symbol == "" || timeframe == "" || orderID <= 0 || req == nil || req.CommandID == "" {
 		return command, errors.New("biz: time-series command requires explicit symbol, order and stable command identities")
@@ -61,6 +61,7 @@ func BridgeTimeSeriesEntryCommand(c IntentBridgeContext, exs *orm.ExSymbol, time
 		ID: req.CommandID, Strategy: c.Strategy, Lot: c.Lot, Action: execution.PendingCreate, Create: create,
 		Metadata: &execution.TimeSeriesMetadata{OrderID: orderID, StrategyName: c.StrategyName, Symbol: exs.Symbol, TimeFrame: timeframe, EnterTag: req.Tag, Short: req.Short, CreatedMS: c.NowMS, InitPrice: c.ReferencePrice, Payload: payload},
 	}
+	command.Metadata.RoundMS = timeSeriesRoundMS(exs, timeframe, c.NowMS)
 	return command, nil
 }
 
@@ -77,7 +78,7 @@ func BridgeTimeSeriesExitCommand(strategy execution.StrategyID, strategyName, pa
 	if req.OrderID < 0 || req.ExitRate > 1 || req.UnFillOnly && req.FilledOnly || req.OrderType != core.OrderTypeEmpty && req.OrderType != core.OrderTypeMarket && req.OrderType != core.OrderTypeLimit && req.OrderType != core.OrderTypeLimitMaker || core.IsLimitOrder(req.OrderType) && req.Limit <= 0 {
 		return command, errors.New("biz: invalid time-series exit selector or order style")
 	}
-	command = execution.TimeSeriesExitCommand{ID: req.CommandID, Strategy: strategy, TimeFrame: timeframe, OrderID: req.OrderID, EnterTag: req.EnterTag, FilledOnly: req.FilledOnly, UnFillOnly: req.UnFillOnly, Force: req.Force, Amount: decimal.NewFromFloat(req.Amount), Rate: decimal.NewFromFloat(req.ExitRate), ExitTag: req.Tag, Conditions: execution.IntentConditions{Limit: decimal.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker}}
+	command = execution.TimeSeriesExitCommand{ID: req.CommandID, Strategy: strategy, TimeFrame: timeframe, OrderID: req.OrderID, EnterTag: req.EnterTag, FilledOnly: req.FilledOnly, UnFillOnly: req.UnFillOnly, Force: req.Force, Amount: dnum.NewFromFloat(req.Amount), Rate: dnum.NewFromFloat(req.ExitRate), ExitTag: req.Tag, SignalSID: req.SignalSid, Conditions: execution.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker}}
 	switch req.Dirt {
 	case core.OdDirtBoth:
 	case core.OdDirtLong:

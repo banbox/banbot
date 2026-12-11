@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/shopspring/decimal"
 )
 
 const sharedCheckpointStrategy execution.StrategyID = "__legacy_bridge"
@@ -316,7 +316,7 @@ func sharedEnteredSteps(store *execution.Store, ctx context.Context, record *sha
 		if original.Enter == nil {
 			return 0, errors.New("biz: legacy entry quantity evidence missing")
 		}
-		quantity, err := execution.QuantitySteps(decimal.NewFromFloat(original.Enter.Filled), instrument.QuantityStep)
+		quantity, err := execution.QuantitySteps(dnum.NewFromFloat(original.Enter.Filled), instrument.QuantityStep)
 		if err != nil {
 			return 0, err
 		}

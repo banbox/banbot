@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sync"
 	"testing"
@@ -14,174 +15,102 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
 
-type stubBizFundingRepo struct {
-	rows map[int32][]*orm.DataRecord
-}
-
-func (r *stubBizFundingRepo) EnsureSeriesTable(context.Context, *orm.SeriesInfo) *errs.Error {
-	return nil
-}
-func (r *stubBizFundingRepo) InsertSeriesBatch(context.Context, *orm.SeriesInfo, []*orm.DataRecord) *errs.Error {
-	return nil
-}
-func (r *stubBizFundingRepo) DeleteSeriesRange(context.Context, *orm.SeriesInfo, int32, int64, int64) *errs.Error {
-	return nil
-}
-func (r *stubBizFundingRepo) UpdateSeriesRange(context.Context, *orm.SeriesInfo, int32, int64, int64) *errs.Error {
-	return nil
-}
-func (r *stubBizFundingRepo) UpdateSeriesCoverage(context.Context, *orm.SeriesInfo, int32, int64, int64, []*orm.DataRecord) *errs.Error {
-	return nil
-}
-func (r *stubBizFundingRepo) GetSeriesRange(context.Context, *orm.SeriesInfo, int32) (int64, int64, *errs.Error) {
-	return 0, 0, nil
-}
-func (r *stubBizFundingRepo) QuerySeriesRange(_ context.Context, _ *orm.SeriesInfo, sid int32, startMS, endMS int64, _ int) ([]*orm.DataRecord, *errs.Error) {
-	var out []*orm.DataRecord
-	for _, row := range r.rows[sid] {
-		if row != nil && row.TimeMS >= startMS && row.TimeMS < endMS {
-			out = append(out, row)
-		}
-	}
-	return out, nil
-}
-
+// Stored funding_rate rows settle bilaterally through the account ledger: at each settlement time the open
+// position pays (long, positive rate) or receives rate x notional at the mark, the cash moves in the ledger and
+// the amount is attributed to the order (OrderLedger.Funding, part of its profit; fees are untouched). A
+// position opened at a settlement time is not charged for it. Without stored rows the constant-rate
+// approximation (bt_funding_apr) applies.
 func TestTSBacktestRealFundingSettlementBilateralAndFallback(t *testing.T) {
 	const symbol = "BTC/USDT:USDT"
 	const fallbackSymbol = "ETH/USDT:USDT"
 	const baseMS = int64(1704067200000)
 	const stepMS = int64(8 * 3600 * 1000)
+	const hourMS = int64(3600 * 1000)
+	const fee = 0.5 // 0.05% of the 1000 notional, on each leg
 
-	coreState, _ := core.NewState(context.Background())
-	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
-
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	btc := &orm.ExSymbol{ID: 101, Symbol: symbol, Exchange: "binance", Market: banexg.MarketLinear}
-	eth := &orm.ExSymbol{ID: 102, Symbol: fallbackSymbol, Exchange: "binance", Market: banexg.MarketLinear}
-	if err := symbols.CacheExSymbolChecked(btc); err != nil {
-		t.Fatal(err)
-	}
-	if err := symbols.CacheExSymbolChecked(eth); err != nil {
-		t.Fatal(err)
-	}
-
-	repo := &stubBizFundingRepo{
-		rows: map[int32][]*orm.DataRecord{
+	// run holds 10 units at 100 (notional 1000) from enterMS until the bar that starts at exitMS, where the
+	// position is closed after the settlements due at exitMS were applied.
+	run := func(t *testing.T, sym string, short bool, enterMS, exitMS int64) (*ormo.InOutOrder, *ledgerRig) {
+		t.Helper()
+		btc := ledgerInsForTest(101, symbol, orm.KindPerp)
+		eth := ledgerInsForTest(102, fallbackSymbol, orm.KindPerp)
+		btc.Taker, eth.Taker = 0.0005, 0.0005
+		rig := newLedgerRigForTest(t, &config.Config{BTFundingApr: 36.5, Leverage: 2}, btc, eth)
+		rig.mgr.fundingRepo = &stubBizFundingRepo{rows: map[int32][]*orm.DataRecord{
 			btc.ID: {
 				// Settlement at baseMS + 8h: +0.1%
 				{Sid: btc.ID, TimeMS: baseMS, EndMS: baseMS + stepMS, Closed: true, Values: map[string]any{"rate": 0.001}},
 				// Settlement at baseMS + 16h: -0.25%
 				{Sid: btc.ID, TimeMS: baseMS + stepMS, EndMS: baseMS + 2*stepMS, Closed: true, Values: map[string]any{"rate": -0.0025}},
 			},
-		},
+		}}
+		ins := btc
+		if sym == fallbackSymbol {
+			ins = eth
+		}
+		rig.at(enterMS, ins, 100)
+		od := rig.open(t, ins, 100, &strat.EnterReq{Tag: "funding", Short: short, Amount: 10})
+		od.EnterAt = enterMS
+		// the mark of the instrument before the settlement, then the bar that starts at the exit time
+		if err := rig.bar(ins, "1h", enterMS, hourMS, 100, 100, 100, 100); err != nil {
+			t.Fatal(err)
+		}
+		if err := rig.bar(ins, "1h", exitMS, hourMS, 100, 100, 100, 100); err != nil {
+			t.Fatal(err)
+		}
+		rig.close(t, ins, 100, od)
+		if od.Status != ormo.InOutStatusFullExit {
+			t.Fatalf("order not closed: status=%d", od.Status)
+		}
+		return od, rig
 	}
-
-	clock := btime.NewClockState(true, nil)
-	mgr := &OrderMgr{
-		runtimeDeps: true,
-		runtimeCore: coreState,
-		symbols:     symbols,
-		clock:       clock,
-		prices:      com.NewPriceState("binance"),
-		fundingRepo: repo,
-		runtimeCfg:  runtimeOrderConfig{fundingApr: 36.5},
-	}
-
-	makeOrder := func(sym string, short bool, enterMS, exitMS int64) *ormo.InOutOrder {
-		// Notional = 100 * 10 = 1000 USDT; base exit fee = 1.0 USDT
-		return &ormo.InOutOrder{
-			IOrder: &ormo.IOrder{
-				Symbol:  sym,
-				Short:   short,
-				EnterAt: enterMS,
-				ExitAt:  exitMS,
-				Status:  ormo.InOutStatusFullExit,
-			},
-			Enter: &ormo.ExOrder{
-				Symbol:   sym,
-				Enter:    true,
-				Average:  100,
-				Filled:   10,
-				Fee:      0.5,
-				FeeQuote: 0.5,
-				UpdateAt: enterMS,
-				Status:   ormo.OdStatusClosed,
-			},
-			Exit: &ormo.ExOrder{
-				Symbol:   sym,
-				Enter:    false,
-				Average:  100,
-				Filled:   10,
-				Fee:      1.0,
-				FeeQuote: 1.0,
-				UpdateAt: exitMS,
-				Status:   ormo.OdStatusClosed,
-			},
-			Info: map[string]interface{}{},
+	check := func(name string, od *ormo.InOutOrder, rig *ledgerRig, wantFunding float64, wantMode string) {
+		t.Helper()
+		ledger := od.Ledger()
+		if ledger == nil {
+			t.Fatalf("%s: order has no ledger terms", name)
+		}
+		// OrderLedger.Funding is what the order received; the "funding" info is what it paid
+		if math.Abs(ledger.Funding-wantFunding) > 1e-9 || math.Abs(od.GetInfoFloat64("funding")+wantFunding) > 1e-9 {
+			t.Fatalf("%s: ledger funding=%v info=%v, want %v and %v", name, ledger.Funding, od.GetInfoFloat64("funding"), wantFunding, -wantFunding)
+		}
+		if got := od.GetInfoString("funding_mode"); got != wantMode {
+			t.Fatalf("%s: funding_mode=%q, want %q", name, got, wantMode)
+		}
+		if math.Abs(od.Enter.FeeQuote-fee) > 1e-9 || math.Abs(od.Exit.FeeQuote-fee) > 1e-9 {
+			t.Fatalf("%s: fees enter=%v exit=%v, want %v each (funding is not a fee)", name, od.Enter.FeeQuote, od.Exit.FeeQuote, fee)
+		}
+		if want := wantFunding - 2*fee; math.Abs(od.Profit-want) > 1e-9 {
+			t.Fatalf("%s: profit=%v, want %v", name, od.Profit, want)
+		}
+		if got := rig.cash("USDT"); math.Abs(got-(10_000+od.Profit)) > 1e-9 {
+			t.Fatalf("%s: cash=%v, want initial + profit = %v", name, got, 10_000+od.Profit)
 		}
 	}
 
-	// 1. Long crossing +0.001 settlement at baseMS+8h (entered AFTER baseMS, exited AT baseMS+8h): pays +1.0 USDT
-	longPos := makeOrder(symbol, false, baseMS+1000, baseMS+stepMS)
-	mgr.settleBacktestFunding(longPos, 36.5, true, false, baseMS+stepMS)
-	longPos.UpdateProfits(100)
-	if got := longPos.GetInfoFloat64("funding"); math.Abs(got-1.0) > 1e-9 {
-		t.Fatalf("long +rate funding = %v, want +1.0", got)
-	}
-	if math.Abs(longPos.Exit.FeeQuote-2.0) > 1e-9 || math.Abs(longPos.Profit-(-2.5)) > 1e-9 {
-		t.Fatalf("long +rate Exit.FeeQuote=%v Profit=%v, want 2.0 and -2.5", longPos.Exit.FeeQuote, longPos.Profit)
-	}
+	// 1. Long crossing the +0.001 settlement at baseMS+8h (entered after baseMS): pays 1.0
+	od, rig := run(t, symbol, false, baseMS+1000, baseMS+stepMS)
+	check("long +rate", od, rig, -1.0, "real")
+	// 2. Short crossing the same settlement: receives 1.0
+	od, rig = run(t, symbol, true, baseMS+1000, baseMS+stepMS)
+	check("short +rate", od, rig, 1.0, "real")
+	// 3. Long entered at baseMS+8h (that settlement is not charged) crossing -0.0025 at baseMS+16h: receives 2.5
+	od, rig = run(t, symbol, false, baseMS+stepMS, baseMS+2*stepMS)
+	check("long -rate", od, rig, 2.5, "real")
+	// 4. Short crossing -0.0025 at baseMS+16h: pays 2.5
+	od, rig = run(t, symbol, true, baseMS+stepMS, baseMS+2*stepMS)
+	check("short -rate", od, rig, -2.5, "real")
+	// 5. A position held across both settlements nets them: -1.0 + 2.5
+	od, rig = run(t, symbol, false, baseMS+1000, baseMS+2*stepMS)
+	check("long both", od, rig, 1.5, "real")
 
-	// 2. Short crossing +0.001 settlement at baseMS+8h: RECEIVES 1.0 USDT (cost = -1.0)
-	shortPos := makeOrder(symbol, true, baseMS+1000, baseMS+stepMS)
-	mgr.settleBacktestFunding(shortPos, 36.5, true, false, baseMS+stepMS)
-	shortPos.UpdateProfits(100)
-	if got := shortPos.GetInfoFloat64("funding"); math.Abs(got-(-1.0)) > 1e-9 {
-		t.Fatalf("short +rate funding = %v, want -1.0", got)
-	}
-	if math.Abs(shortPos.Exit.FeeQuote-0.0) > 1e-9 || math.Abs(shortPos.Profit-(-0.5)) > 1e-9 {
-		t.Fatalf("short +rate Exit.FeeQuote=%v Profit=%v, want 0.0 and -0.5", shortPos.Exit.FeeQuote, shortPos.Profit)
-	}
-
-	// 3. Long crossing -0.0025 settlement at baseMS+16h (entered AT baseMS+8h so +8h is NOT double-counted): RECEIVES 2.5 USDT (cost = -2.5)
-	longNeg := makeOrder(symbol, false, baseMS+stepMS, baseMS+2*stepMS)
-	mgr.settleBacktestFunding(longNeg, 36.5, true, false, baseMS+2*stepMS)
-	longNeg.UpdateProfits(100)
-	if got := longNeg.GetInfoFloat64("funding"); math.Abs(got-(-2.5)) > 1e-9 {
-		t.Fatalf("long -rate funding = %v, want -2.5", got)
-	}
-	if math.Abs(longNeg.Exit.FeeQuote-(-1.5)) > 1e-9 || math.Abs(longNeg.Profit-1.0) > 1e-9 {
-		t.Fatalf("long -rate Exit.FeeQuote=%v Profit=%v, want -1.5 and +1.0", longNeg.Exit.FeeQuote, longNeg.Profit)
-	}
-
-	// 4. Short crossing -0.0025 settlement at baseMS+16h: PAYS +2.5 USDT (cost = +2.5)
-	shortNeg := makeOrder(symbol, true, baseMS+stepMS, baseMS+2*stepMS)
-	mgr.settleBacktestFunding(shortNeg, 36.5, true, false, baseMS+2*stepMS)
-	shortNeg.UpdateProfits(100)
-	if got := shortNeg.GetInfoFloat64("funding"); math.Abs(got-2.5) > 1e-9 {
-		t.Fatalf("short -rate funding = %v, want +2.5", got)
-	}
-	if math.Abs(shortNeg.Exit.FeeQuote-3.5) > 1e-9 || math.Abs(shortNeg.Profit-(-4.0)) > 1e-9 {
-		t.Fatalf("short -rate Exit.FeeQuote=%v Profit=%v, want 3.5 and -4.0", shortNeg.Exit.FeeQuote, shortNeg.Profit)
-	}
-
-	// 5. Fallback: ETH has no stored funding_rate rows -> falls back to addApproxFunding (10 days @ 36.5% APR on 1000 = +10.0)
+	// 6. Fallback: ETH has no stored funding_rate rows -> approximation, 10 days @ 36.5% APR on 1000 = 10.0 paid
 	const dayMS = int64(86400 * 1000)
-	ethFallback := makeOrder(fallbackSymbol, false, baseMS, baseMS+10*dayMS)
-	mgr.settleBacktestFunding(ethFallback, 36.5, true, false, baseMS+10*dayMS)
-	if got := ethFallback.GetInfoFloat64("funding"); math.Abs(got-10.0) > 1e-9 {
-		t.Fatalf("fallback funding = %v, want +10.0", got)
-	}
-	if ethFallback.GetInfoString("funding_mode") != "" {
-		t.Fatalf("fallback order must not set real funding_mode, got %q", ethFallback.GetInfoString("funding_mode"))
-	}
+	// (the last bar starts one hour before the close, so the position is held for exactly ten days)
+	od, rig = run(t, fallbackSymbol, false, baseMS, baseMS+10*dayMS-hourMS)
+	check("fallback", od, rig, -10.0, "approx")
 }
 
 var (
@@ -203,7 +132,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 					OnDataSubs: func(j *strat.StratJob) []*strat.DataSub {
 						return []*strat.DataSub{{
 							Source:    orm.SeriesSourceFundingRate,
-							ExSymbol:  j.Symbol,
+							Ins:       j.Ins,
 							TimeFrame: "8h",
 						}}
 					},
@@ -227,7 +156,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	spec, err := config.LoadRunSpec(&config.CmdArgs{
 		NoDefault:  true,
 		DataDir:    t.TempDir(),
-		ConfigData: "config_version: 2\ntime_start: '20240101'\nexchange: {name: binance}\nmarket_type: linear\npairs: ['BTC/USDT:USDT']\nstake_currency: [USDT]\nrun_policy:\n  - name: test_funding_sub:v1\n    run_timeframes: [1h]\n",
+		ConfigData: "config_version: 2\ntime_start: '20240101'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['BTC/USDT:USDT']\nbase_currency: USDT\nrun_policy:\n  - name: test_funding_sub:v1\n    run_timeframes: [1h]\n",
 	}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -240,31 +169,27 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
-	coreState.SetPairs([]string{symbol}, nil)
-
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	btc := &orm.ExSymbol{ID: 201, Symbol: symbol, Exchange: "binance", Market: banexg.MarketLinear}
-	if err := symbols.CacheExSymbolChecked(btc); err != nil {
+	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	btc := &orm.Instrument{ID: 201, Symbol: symbol, Scope: "binance", Kind: orm.KindPerp}
+	if err := symbols.CacheChecked(btc); err != nil {
 		t.Fatal(err)
 	}
+	coreState.SetPairs([]int32{btc.ID}, nil)
 
 	strategies := strat.NewState()
 	orders := ormo.NewOrderState()
 	trading := NewTradingState()
 	clock := btime.NewClockState(true, nil)
-	mockExg := &struct{ *banexg.Exchange }{Exchange: &banexg.Exchange{
+	mockExg := exg.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: banexg.MarketLinear,
-			Markets: banexg.MarketMap{
-				symbol: {ID: "BTCUSDT", Symbol: symbol, Type: banexg.MarketLinear, Linear: true, Swap: true, Contract: true},
-			},
 		},
-	}}
-	market := com.NewMarketStateWithExchange("binance", mockExg)
+		MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{
+			symbol: {ID: "BTCUSDT", Symbol: symbol, Type: banexg.MarketLinear, Linear: true, Swap: true, Contract: true},
+		}},
+	})
+	market := com.NewMarketState()
 	accountsMu := sync.RWMutex{}
 	deps := RuntimeDeps{
 		Core:           coreState,
@@ -278,7 +203,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 		Accounts:       map[string]*config.AccountConfig{"default": {}},
 		AccountsMu:     &accountsMu,
 		Symbols:        symbols,
-		Exchange:       mockExg,
+		Markets:        marketsTyped(mockExg, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {
@@ -288,8 +213,8 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	mgr.bindRuntimeDeps(deps)
 	trading.SetOrderManager("default", mgr)
 
-	tfScores := map[string]map[string]float64{symbol: {"1h": 1.0}}
-	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []string{symbol}, tfScores, orders); err != nil {
+	tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1.0}}
+	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []*orm.Instrument{btc}, tfScores, orders); err != nil {
 		t.Fatal(err)
 	}
 	trader, err := NewTraderWithRuntimeDeps(deps)
@@ -299,7 +224,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 
 	// Feed warmup event (should NOT record in fundingSubObservedRates or OrderMgr streamed funding).
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourceFundingRate, Sid: btc.ID, ExSymbol: btc, TimeFrame: "8h",
+		Source: orm.SeriesSourceFundingRate, Sid: btc.ID, Ins: btc, TimeFrame: "8h",
 		TimeMS: baseMS - stepMS, EndMS: baseMS, Closed: true, IsWarmUp: true,
 		Values: map[string]any{"rate": 0.0009},
 	}); err != nil {
@@ -307,7 +232,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	}
 	// Feed live backtest event at baseMS + 8h.
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourceFundingRate, Sid: btc.ID, ExSymbol: btc, TimeFrame: "8h",
+		Source: orm.SeriesSourceFundingRate, Sid: btc.ID, Ins: btc, TimeFrame: "8h",
 		TimeMS: baseMS, EndMS: baseMS + stepMS, Closed: true, IsWarmUp: false,
 		Values: map[string]any{"rate": -0.0004},
 	}); err != nil {
@@ -320,7 +245,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	if len(gotRates) != 1 || math.Abs(gotRates[0]+0.0004) > 1e-12 {
 		t.Fatalf("expected strategy OnData to observe [-0.0004], got %v", gotRates)
 	}
-	pts, hasReal := mgr.symbolFundingPoints(symbol)
+	pts, hasReal := mgr.symbolFundingPoints(btc.ID)
 	if !hasReal || len(pts) != 1 || pts[0].AtMS != baseMS+stepMS || math.Abs(pts[0].Rate+0.0004) > 1e-12 {
 		t.Fatalf("expected OrderMgr to record streamed funding point, got %+v (hasReal=%v)", pts, hasReal)
 	}

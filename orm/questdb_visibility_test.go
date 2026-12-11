@@ -71,14 +71,19 @@ func (e *questVisibilityExchangeStub) Info() *banexg.ExgInfo {
 	return e.info
 }
 
-func installQuestVisibilitySymbol(t *testing.T, exs *ExSymbol) {
+// questVisibilitySymbols builds the symbol catalog a visibility query is bound
+// to; an explicit catalog also requires explicit K-line options.
+func questVisibilitySymbols(t *testing.T, exs *Instrument) *Catalog {
 	t.Helper()
-	state := NewSymbolState()
+	state := NewCatalog()
 	if exs != nil {
-		state.CacheExSymbol(exs)
+		state.Cache(exs)
 	}
-	previous := swapDefaultSymbolState(state)
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
+	return state
+}
+
+func questVisibilityQueries(db DBTX, symbols *Catalog) *Queries {
+	return New(db).WithSeriesCatalog(symbols).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
 }
 
 func installQuestWaitScript(t *testing.T, checks int) {
@@ -204,13 +209,14 @@ func TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity(t *testing.T) {
 	config.DataDir = t.TempDir()
 	allocator := NewSIDAllocator()
 	cleanupSharedSIDReservations(t, allocator)
-	state := NewSymbolStateWithAllocator(allocator)
+	state := NewCatalogWithAllocator(allocator)
 	state.SetMaxSID(41)
-	oldState := swapDefaultSymbolState(state)
+	if err := BindExSymbolRecoveryDir(state, config.DataDir); err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		IsQuestDB = oldQuest
 		config.DataDir = oldDataDir
-		swapDefaultSymbolState(oldState)
 	}()
 
 	var insertArgs []interface{}
@@ -221,7 +227,7 @@ func TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity(t *testing.T) {
 		},
 		queryRow: func(sql string, args ...interface{}) pgx.Row {
 			switch {
-			case strings.Contains(sql, "SELECT max(sid) FROM exsymbol_q"):
+			case strings.Contains(sql, "SELECT max(sid) FROM instrument_q"):
 				return visibilityRowStub{scan: func(dest ...interface{}) error {
 					var maxVal *int32
 					*dest[0].(**int32) = maxVal
@@ -238,39 +244,42 @@ func TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: "binance",
-		ExgReal:  "binance",
-		Market:   "spot",
-		Symbol:   "BTC/USDT",
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+		Scope:  "binance",
+		Kind:   KindSpot,
+		Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 		Combined: true,
 		ListMs:   123,
 		DelistMs: 456,
 	}})
 	var timeoutErr *errs.Error
 	if err == nil || !errors.As(err, &timeoutErr) || timeoutErr.Code != core.ErrTimeout ||
-		!strings.Contains(timeoutErr.Short(), "exsymbol rows not visible before timeout") {
+		!strings.Contains(timeoutErr.Short(), "instrument rows not visible before timeout") {
 		t.Fatalf("AddSymbols timeout = %v, want retryable visibility timeout", err)
 	}
 	if n != 1 {
 		t.Fatalf("expected one inserted row, got %d", n)
 	}
-	if len(insertArgs) != 10 {
+	if len(insertArgs) != 37 {
 		t.Fatalf("expected full metadata insert args, got %d", len(insertArgs))
 	}
+	if written := instrumentFromArgs(insertArgs); written.ID != 42 || written.Key() != "binance:BTC/USDT" || !written.Combined ||
+		written.ListMs != 123 || written.DelistMs != 456 || written.Base != "BTC" || written.Quote != "USDT" || insertArgs[36] != false {
+		t.Fatalf("inserted version = %+v deleted=%v", written, insertArgs[36])
+	}
 
-	if got := GetExSymbol2("binance", "spot", "BTC/USDT"); got != nil {
+	if got := state.Get("binance", "BTC/USDT"); got != nil {
 		t.Fatalf("unconfirmed WAL row was cached: %+v", got)
 	}
-	key := exSymbolKey("binance", "spot", "BTC/USDT")
+	key := instrumentKey("binance", "BTC/USDT")
 	if got := allocator.reservedSID(key); got != 0 {
 		t.Fatalf("unconfirmed WAL row became confirmed reservation: %d", got)
 	}
 	if got := allocator.pendingSID(key); got != 42 {
 		t.Fatalf("pending WAL reservation = %d, want 42", got)
 	}
-	sibling := NewSymbolStateWithAllocator(allocator)
-	target := &ExSymbol{Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
+	sibling := NewCatalogWithAllocator(allocator)
+	target := &Instrument{Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	if resolved, resolveErr := resolveEnsuredSymbol(allocator, sibling, target); resolveErr != nil || resolved != nil {
 		t.Fatalf("shared allocator exposed unconfirmed identity: resolved=%+v target=%+v", resolved, target)
 	}
@@ -291,8 +300,8 @@ func TestWaitForQuestKlineCoverageVisibleBypassesCache(t *testing.T) {
 		start = int64(100)
 		stop  = int64(200)
 	)
-	srangesCacheUpdate(sid, "kline_15m", "15m", []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
-	defer srangesCacheDel(sid, "kline_15m", "15m")
+	srangesCacheUpdate(sid, "bar_crypto_15m", "15m", []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
+	defer srangesCacheDel(sid, "bar_crypto_15m", "15m")
 
 	queries := 0
 	db := &visibilityDBStub{query: func(_ string, _ ...interface{}) (pgx.Rows, error) {
@@ -319,6 +328,74 @@ func TestWaitForQuestKlineCoverageVisibleTimeoutIsRetryable(t *testing.T) {
 	err := waitForQuestKlineCoverageVisible(context.Background(), New(db), 780, "1m", 100, 200)
 	if err == nil || err.Code != core.ErrTimeout || !strings.Contains(err.Short(), "coverage not visible before timeout") {
 		t.Fatalf("expected retryable coverage timeout, got %v", err)
+	}
+}
+
+// holeCoverageRows serves the rows of a sranges_q query: [start, stop, has_data, ts] per span.
+type holeCoverageRows struct {
+	staleCoveredRows
+	spans [][3]int64 // start, stop, has_data (1/0)
+}
+
+func (r *holeCoverageRows) Next() bool {
+	r.idx++
+	return r.idx < len(r.spans)
+}
+
+func (r *holeCoverageRows) Scan(dest ...any) error {
+	span := r.spans[r.idx]
+	*(dest[0].(*int64)) = span[0]
+	*(dest[1].(*int64)) = span[1]
+	*(dest[2].(*bool)) = span[2] == 1
+	return nil
+}
+
+// barProbeRows serves the existence probe of the bar table: n rows of one bar time.
+type barProbeRows struct {
+	staleCoveredRows
+	n int
+}
+
+func (r *barProbeRows) Next() bool {
+	r.idx++
+	return r.idx < r.n
+}
+
+func (r *barProbeRows) Scan(dest ...any) error {
+	*(dest[0].(*int64)) = 100
+	return nil
+}
+
+// An insert whose bars have an interior hole stores the hole as a known-empty span (updateKHoles): the written
+// coverage is data, hole, data. The wait must accept it instead of timing out on the hole.
+func TestWaitForQuestKlineCoverageVisibleAcceptsInteriorHole(t *testing.T) {
+	installQuestWaitScript(t, 1)
+	const sid = int32(779)
+	db := &visibilityDBStub{query: func(sql string, _ ...interface{}) (pgx.Rows, error) {
+		if strings.Contains(sql, "sranges_q") {
+			return &holeCoverageRows{staleCoveredRows: staleCoveredRows{idx: -1},
+				spans: [][3]int64{{100, 150, 1}, {150, 170, 0}, {170, 200, 1}}}, nil
+		}
+		return &barProbeRows{staleCoveredRows: staleCoveredRows{idx: -1}, n: 0}, nil // the hole holds no bar
+	}}
+	if err := waitForQuestKlineCoverageVisible(context.Background(), New(db), sid, "15m", 100, 200); err != nil {
+		t.Fatalf("a recorded interior hole must count as visible coverage: %v", err)
+	}
+}
+
+// A known-empty span over stored bars is the stale record the new has-data row replaces: not visible yet.
+func TestWaitForQuestKlineCoverageVisibleRejectsStaleEmptySpanOverBars(t *testing.T) {
+	installQuestWaitScript(t, 2)
+	const sid = int32(780)
+	db := &visibilityDBStub{query: func(sql string, _ ...interface{}) (pgx.Rows, error) {
+		if strings.Contains(sql, "sranges_q") {
+			return &holeCoverageRows{staleCoveredRows: staleCoveredRows{idx: -1}, spans: [][3]int64{{100, 200, 0}}}, nil
+		}
+		return &barProbeRows{staleCoveredRows: staleCoveredRows{idx: -1}, n: 1}, nil // bars exist inside the span
+	}}
+	err := waitForQuestKlineCoverageVisible(context.Background(), New(db), sid, "15m", 100, 200)
+	if err == nil || err.Code != core.ErrTimeout {
+		t.Fatalf("a known-empty span over stored bars must not satisfy the wait: %v", err)
 	}
 }
 
@@ -380,21 +457,11 @@ func TestWaitForQuestExsymbolVisiblePollsUntilRowVisible(t *testing.T) {
 					return pgx.ErrNoRows
 				}}
 			}
-			return visibilityRowStub{scan: func(dest ...interface{}) error {
-				*dest[0].(*int32) = 7
-				*dest[1].(*string) = "binance"
-				*dest[2].(*string) = "binance"
-				*dest[3].(*string) = "spot"
-				*dest[4].(*string) = "BTC/USDT"
-				*dest[5].(*bool) = false
-				*dest[6].(*int64) = 0
-				*dest[7].(*int64) = 0
-				return nil
-			}}
+			return instrumentFakeRow(&Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"})
 		},
 	}
 
-	item, err := waitForQuestExsymbolVisible(context.Background(), New(db), 7)
+	item, err := waitForQuestInstrumentVisible(context.Background(), New(db), 7)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -412,13 +479,13 @@ func TestQuestExsymbolVisibilityPropagatesHardQueryFailure(t *testing.T) {
 		call func(*Queries) error
 	}{
 		{name: "batch", call: func(q *Queries) error {
-			_, err := questExsymbolsVisible(context.Background(), q, []exSymbolRecoveryRow{{
-				ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
+			_, err := questInstrumentsVisible(context.Background(), q, []exSymbolRecoveryRow{{
+				Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"},
 			}})
 			return err
 		}},
 		{name: "single", call: func(q *Queries) error {
-			_, _, err := pollQuestExsymbolVisible(context.Background(), q, 7)
+			_, err := waitForQuestInstrumentVisible(context.Background(), q, 7)
 			return err
 		}},
 	}
@@ -452,7 +519,7 @@ func TestQuestExsymbolVisibilityPropagatesHardQueryFailure(t *testing.T) {
 func TestQuestExsymbolsVisibleWaitsForExpectedRow(t *testing.T) {
 	installQuestWaitScript(t, 3)
 
-	expected := exSymbolRecoveryRow{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
+	expected := exSymbolRecoveryRow{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
 	calls := 0
 	db := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		calls++
@@ -463,7 +530,7 @@ func TestQuestExsymbolsVisibleWaitsForExpectedRow(t *testing.T) {
 		return exSymbolRecoveryDBRow(row, nil)
 	}}
 
-	visible, err := questExsymbolsVisible(context.Background(), New(db), []exSymbolRecoveryRow{expected})
+	visible, err := questInstrumentsVisible(context.Background(), New(db), []exSymbolRecoveryRow{expected})
 	if err != nil || !visible {
 		t.Fatalf("visibility = (%v, %v), want confirmed expected row", visible, err)
 	}
@@ -693,7 +760,7 @@ func klineRowNeverVisibleDB(t *testing.T, suspended bool, walErr error) DBTX {
 	return walProbeDB{&visibilityDBStub{
 		queryRow: func(sql string, args ...interface{}) pgx.Row {
 			if strings.Contains(sql, "wal_tables()") {
-				if len(args) != 1 || args[0] != "kline_1m" {
+				if len(args) != 1 || args[0] != "bar_crypto_1m" {
 					t.Fatalf("unexpected wal_tables args: %v", args)
 				}
 				return visibilityRowStub{scan: func(dest ...interface{}) error {
@@ -753,7 +820,7 @@ func TestWaitForQuestKlineTimestampVisibleReportsSuspendedWal(t *testing.T) {
 	if err == nil || err.Code != core.ErrDbReadFail {
 		t.Fatalf("expected a database failure for a suspended WAL table, got %v", err)
 	}
-	if msg := err.Error(); !strings.Contains(msg, "suspended") || !strings.Contains(msg, "ALTER TABLE kline_1m RESUME WAL") {
+	if msg := err.Error(); !strings.Contains(msg, "suspended") || !strings.Contains(msg, "ALTER TABLE bar_crypto_1m RESUME WAL") {
 		t.Fatalf("suspended WAL error is not actionable: %s", msg)
 	}
 }
@@ -772,12 +839,12 @@ func TestWaitForQuestExsymbolTimestampVisibleNormalizesToMicroseconds(t *testing
 		},
 	}
 
-	if err := waitForQuestExsymbolTimestampVisible(context.Background(), New(db), 1337, want); err != nil {
+	if err := waitForQuestInstrumentTimestampVisible(context.Background(), New(db), 1337, want); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
-func TestWaitForQuestCalendarTimestampVisibleNormalizesToMicroseconds(t *testing.T) {
+func TestWaitForQuestCalendarVersionVisibleNormalizesToMicroseconds(t *testing.T) {
 	installQuestWaitScript(t, 1)
 
 	want := time.Date(2026, time.May, 27, 17, 4, 23, 129_654_321, time.UTC)
@@ -791,12 +858,12 @@ func TestWaitForQuestCalendarTimestampVisibleNormalizesToMicroseconds(t *testing
 		},
 	}
 
-	if err := waitForQuestCalendarTimestampVisible(context.Background(), New(db), "spot", want); err != nil {
+	if err := waitForQuestCalendarVersionVisible(context.Background(), New(db), "calendar_day_q", "XSHG", want); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
-func TestWaitForQuestCalendarTimestampVisibleTimeoutIsRetryable(t *testing.T) {
+func TestWaitForQuestCalendarVersionVisibleTimeoutIsRetryable(t *testing.T) {
 	installQuestWaitScript(t, 2)
 	db := &visibilityDBStub{
 		queryRow: func(string, ...interface{}) pgx.Row {
@@ -807,10 +874,10 @@ func TestWaitForQuestCalendarTimestampVisibleTimeoutIsRetryable(t *testing.T) {
 		},
 	}
 
-	err := waitForQuestCalendarTimestampVisible(context.Background(), New(db), "spot", time.Unix(0, 0))
+	err := waitForQuestCalendarVersionVisible(context.Background(), New(db), "calendar_day_q", "XSHG", time.Unix(0, 0))
 	var typedErr *errs.Error
 	if !errors.As(err, &typedErr) || typedErr.Code != core.ErrDbReadFail ||
-		!strings.Contains(typedErr.Short(), "calendars_q market=spot") {
+		!strings.Contains(typedErr.Short(), "calendar_day_q calendar=XSHG") {
 		t.Fatalf("calendar visibility timeout = %v, want retryable timeout with table identity", err)
 	}
 }
@@ -835,12 +902,8 @@ func TestWaitForQuestKlineRangeVisibleTimeoutKeepsPending(t *testing.T) {
 
 func TestWaitForQuestKlineRangeVisibleRequiresPendingEdges(t *testing.T) {
 	installQuestWaitScript(t, 2)
-	installQuestVisibilitySymbol(t, &ExSymbol{ID: 1, Exchange: "fake", Market: "spot", Symbol: "FAKE/USDT"})
-	oldGetWith := questGetWith
-	questGetWith = func(string, string, string) (banexg.BanExchange, *errs.Error) {
-		return &questVisibilityExchangeStub{info: &banexg.ExgInfo{FullDay: true, NoHoliday: true}}, nil
-	}
-	t.Cleanup(func() { questGetWith = oldGetWith })
+	symbols := questVisibilitySymbols(t, &Instrument{ID: 1, Scope: "fake", Kind: KindSpot, Symbol: "FAKE/USDT", Base: "FAKE", Quote: "USDT"})
+	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{FullDay: true, NoHoliday: true}}
 
 	calls := 0
 	db := &visibilityDBStub{query: func(_ string, _ ...interface{}) (pgx.Rows, error) {
@@ -851,7 +914,7 @@ func TestWaitForQuestKlineRangeVisibleRequiresPendingEdges(t *testing.T) {
 		return newInterfaceRows([][]any{{int64(60_000)}, {int64(120_000)}}), nil
 	}}
 
-	start, end, err := waitForQuestKlineRangeVisible(context.Background(), New(db), 1, "1m", 60_000, 180_000)
+	start, end, err := waitForQuestKlineRangeVisible(context.Background(), questVisibilityQueries(db, symbols).WithExchange(exchange), 1, "1m", 60_000, 180_000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -865,109 +928,108 @@ func TestWaitForQuestKlineRangeVisibleRequiresPendingEdges(t *testing.T) {
 
 func TestQuestKlineWindowVisibleRejectsInteriorGap(t *testing.T) {
 	installQuestWaitScript(t, 1)
-	installQuestVisibilitySymbol(t, &ExSymbol{ID: 1, Exchange: "fake", Market: "spot", Symbol: "FAKE/USDT"})
-	oldGetWith := questGetWith
-	questGetWith = func(string, string, string) (banexg.BanExchange, *errs.Error) {
-		return &questVisibilityExchangeStub{info: &banexg.ExgInfo{FullDay: true, NoHoliday: true}}, nil
-	}
-	t.Cleanup(func() { questGetWith = oldGetWith })
+	symbols := questVisibilitySymbols(t, &Instrument{ID: 1, Scope: "fake", Kind: KindSpot, Symbol: "FAKE/USDT", Base: "FAKE", Quote: "USDT"})
+	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{FullDay: true, NoHoliday: true}}
 
 	db := &visibilityDBStub{query: func(_ string, _ ...interface{}) (pgx.Rows, error) {
 		return newInterfaceRows([][]any{{int64(60_000)}, {int64(180_000)}}), nil
 	}}
-	visible, err := waitForQuestKlineWindowVisible(context.Background(), New(db), 1, "1m", 60_000, 240_000)
+	visible, err := waitForQuestKlineWindowVisible(context.Background(), questVisibilityQueries(db, symbols).WithExchange(exchange), 1, "1m", 60_000, 240_000)
 	if visible || err == nil || err.Code != core.ErrTimeout {
 		t.Fatalf("interior gap visibility = (%v, %v), want timeout", visible, err)
 	}
 }
 
-func TestQuestKlineWindowVisiblePropagatesExchangeConstructionFailure(t *testing.T) {
+func TestQuestKlineWindowVisibleRejectsMissingExchangeAdapter(t *testing.T) {
 	installQuestWaitScript(t, 3)
-	installQuestVisibilitySymbol(t, &ExSymbol{ID: 1, Exchange: "fake", Market: "spot", Symbol: "FAKE/USDT"})
-
-	wantErr := errs.New(core.ErrBadConfig, errors.New("exchange construction failed"))
-	oldGetWith := questGetWith
-	getWithCalls := 0
-	questGetWith = func(string, string, string) (banexg.BanExchange, *errs.Error) {
-		getWithCalls++
-		return nil, wantErr
-	}
-	t.Cleanup(func() { questGetWith = oldGetWith })
+	symbols := questVisibilitySymbols(t, &Instrument{ID: 1, Scope: "fake", Kind: KindSpot, Symbol: "FAKE/USDT", Base: "FAKE", Quote: "USDT"})
 
 	queryCalls := 0
 	db := &visibilityDBStub{query: func(string, ...interface{}) (pgx.Rows, error) {
 		queryCalls++
 		return newInterfaceRows([][]any{{int64(60_000)}, {int64(180_000)}}), nil
 	}}
-	visible, err := waitForQuestKlineWindowVisible(context.Background(), New(db), 1, "1m", 60_000, 240_000)
-	if visible || !errors.Is(err, wantErr) {
-		t.Fatalf("exchange construction failure = (%v, %v), want immediate %v", visible, err, wantErr)
+	// The query handle has no bound adapter: a gap cannot be proven to be an
+	// exchange pause, so the check fails immediately instead of polling.
+	visible, err := waitForQuestKlineWindowVisible(context.Background(), questVisibilityQueries(db, symbols), 1, "1m", 60_000, 240_000)
+	if visible || err == nil || !strings.Contains(err.Error(), "requires an exchange adapter") {
+		t.Fatalf("missing exchange adapter = (%v, %v), want immediate adapter error", visible, err)
 	}
 	if err.Code == core.ErrTimeout {
-		t.Fatalf("exchange construction failure was converted to timeout: %v", err)
+		t.Fatalf("missing exchange adapter was converted to timeout: %v", err)
 	}
-	if getWithCalls != 1 || queryCalls != 1 {
-		t.Fatalf("exchange construction failure retried: getWith=%d query=%d", getWithCalls, queryCalls)
+	if queryCalls != 1 {
+		t.Fatalf("missing exchange adapter retried: query=%d", queryCalls)
 	}
 }
 
-func TestQuestKlineWindowVisiblePropagatesExchangeHolesFailure(t *testing.T) {
-	installQuestWaitScript(t, 3)
-	installQuestVisibilitySymbol(t, &ExSymbol{ID: 2, Exchange: "fake", Market: "spot", Symbol: "FAKE/USDT"})
+// A gap that the instrument's calendar closes (a lunch break) is not a missing row: the window is visible
+// although the stored timestamps are not contiguous.
+func TestQuestKlineWindowVisibleAllowsCalendarBreak(t *testing.T) {
+	installQuestWaitScript(t, 1)
+	symbols := NewCatalog()
+	testBindCalendar(symbols, &Instrument{ID: 2, Scope: "fake", Kind: KindSpot, Symbol: "FAKE/USDT", Base: "FAKE", Quote: "USDT"},
+		"TEST.BREAK", testSessionsCalendar(t, [2]int64{60_000, 120_000}, [2]int64{180_000, 240_000}))
 
+	db := &visibilityDBStub{query: func(string, ...interface{}) (pgx.Rows, error) {
+		return newInterfaceRows([][]any{{int64(60_000)}, {int64(180_000)}}), nil
+	}}
+	// No exchange adapter is bound: a gap without expected bars needs no tolerated-hole size.
+	visible, err := waitForQuestKlineWindowVisible(context.Background(), questVisibilityQueries(db, symbols), 2, "1m", 60_000, 240_000)
+	if err != nil || !visible {
+		t.Fatalf("calendar break visibility = (%v, %v), want visible", visible, err)
+	}
+}
+
+// A gap inside a session is a missing row even on a session calendar: the wait times out and the caller keeps
+// its recovery marker.
+func TestQuestKlineWindowVisibleRejectsInSessionGapOnSessionCalendar(t *testing.T) {
+	installQuestWaitScript(t, 2)
+	symbols := NewCatalog()
+	testBindCalendar(symbols, &Instrument{ID: 2, Scope: "fake", Kind: KindSpot, Symbol: "FAKE/USDT", Base: "FAKE", Quote: "USDT"},
+		"TEST.OPEN", testSessionsCalendar(t, [2]int64{60_000, 240_000}))
 	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{Min1mHole: 0}}
-	wantErr := errs.New(core.ErrBadConfig, errors.New("session metadata failed"))
-	oldGetWith := questGetWith
-	oldGetExSHoles := questGetExSHoles
-	getWithCalls, holesCalls := 0, 0
-	questGetWith = func(string, string, string) (banexg.BanExchange, *errs.Error) {
-		getWithCalls++
-		return exchange, nil
-	}
-	questGetExSHoles = func(got banexg.BanExchange, _ *ExSymbol, _ int64, _ int64, _ bool) ([][2]int64, *errs.Error) {
-		holesCalls++
-		if got != exchange {
-			return nil, errs.NewMsg(core.ErrRunTime, "unexpected fake exchange")
-		}
-		return nil, wantErr
-	}
-	t.Cleanup(func() {
-		questGetWith = oldGetWith
-		questGetExSHoles = oldGetExSHoles
-	})
 
 	queryCalls := 0
 	db := &visibilityDBStub{query: func(string, ...interface{}) (pgx.Rows, error) {
 		queryCalls++
 		return newInterfaceRows([][]any{{int64(60_000)}, {int64(180_000)}}), nil
 	}}
-	visible, err := waitForQuestKlineWindowVisible(context.Background(), New(db), 2, "1m", 60_000, 240_000)
-	if visible || !errors.Is(err, wantErr) {
-		t.Fatalf("session metadata failure = (%v, %v), want immediate %v", visible, err, wantErr)
+	visible, err := waitForQuestKlineWindowVisible(context.Background(), questVisibilityQueries(db, symbols).WithExchange(exchange), 2, "1m", 60_000, 240_000)
+	if visible || err == nil || err.Code != core.ErrTimeout {
+		t.Fatalf("in-session gap visibility = (%v, %v), want timeout", visible, err)
 	}
-	if err.Code == core.ErrTimeout {
-		t.Fatalf("session metadata failure was converted to timeout: %v", err)
+	if queryCalls != 2 {
+		t.Fatalf("in-session gap polled %d times, want every scripted check", queryCalls)
 	}
-	if getWithCalls != 1 || holesCalls != 1 || queryCalls != 1 {
-		t.Fatalf("session metadata failure retried: getWith=%d holes=%d query=%d", getWithCalls, holesCalls, queryCalls)
+}
+
+// A calendar that is not loaded cannot prove a gap is non-trading time: the instrument is treated as always
+// open, so the gap stays a hole (fail closed).
+func TestQuestKlineWindowVisibleUnloadedCalendarFailsClosed(t *testing.T) {
+	installQuestWaitScript(t, 1)
+	symbols := NewCatalog()
+	symbols.Cache(&Instrument{ID: 2, Scope: "fake", Kind: KindSpot, Symbol: "FAKE/USDT", Base: "FAKE", Quote: "USDT", CalendarID: "TEST.MISSING"})
+	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{Min1mHole: 0}}
+
+	db := &visibilityDBStub{query: func(string, ...interface{}) (pgx.Rows, error) {
+		return newInterfaceRows([][]any{{int64(60_000)}, {int64(180_000)}}), nil
+	}}
+	visible, err := waitForQuestKlineWindowVisible(context.Background(), questVisibilityQueries(db, symbols).WithExchange(exchange), 2, "1m", 60_000, 240_000)
+	if visible || err == nil || err.Code != core.ErrTimeout {
+		t.Fatalf("unloaded calendar visibility = (%v, %v), want fail-closed timeout", visible, err)
 	}
 }
 
 func TestQuestKlineWindowVisibleMissingSymbolFailsClosed(t *testing.T) {
 	installQuestWaitScript(t, 1)
-	installQuestVisibilitySymbol(t, nil)
+	symbols := questVisibilitySymbols(t, nil)
 
-	oldGetWith := questGetWith
-	questGetWith = func(string, string, string) (banexg.BanExchange, *errs.Error) {
-		t.Fatal("missing symbol attempted exchange construction")
-		return nil, nil
-	}
-	t.Cleanup(func() { questGetWith = oldGetWith })
-
+	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{Min1mHole: 0}}
 	db := &visibilityDBStub{query: func(string, ...interface{}) (pgx.Rows, error) {
 		return newInterfaceRows([][]any{{int64(60_000)}, {int64(180_000)}}), nil
 	}}
-	visible, err := waitForQuestKlineWindowVisible(context.Background(), New(db), 3, "1m", 60_000, 240_000)
+	visible, err := waitForQuestKlineWindowVisible(context.Background(), questVisibilityQueries(db, symbols).WithExchange(exchange), 3, "1m", 60_000, 240_000)
 	if visible || err == nil || err.Code != core.ErrTimeout {
 		t.Fatalf("missing symbol visibility = (%v, %v), want fail-closed timeout", visible, err)
 	}
@@ -975,41 +1037,26 @@ func TestQuestKlineWindowVisibleMissingSymbolFailsClosed(t *testing.T) {
 
 func TestQuestKlineWindowVisibleUsesExplicitSymbolState(t *testing.T) {
 	sid := int32(4)
-	legacy := NewSymbolState()
-	legacy.CacheExSymbol(&ExSymbol{ID: sid, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT"})
-	previous := swapDefaultSymbolState(legacy)
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
+	// The legacy catalog's instrument is always open, so the gap would be a hole there. Only the explicit
+	// runtime catalog knows the calendar that closes it.
+	legacy := NewCatalog()
+	legacy.Cache(&Instrument{ID: sid, Scope: "legacy", Kind: KindSpot, Symbol: "LEGACY/USDT", Base: "LEGACY", Quote: "USDT"})
 
-	explicit := NewSymbolState()
-	explicit.CacheExSymbol(&ExSymbol{ID: sid, Exchange: "explicit", Market: "spot", Symbol: "EXPLICIT/USDT"})
+	explicit := NewCatalog()
+	testBindCalendar(explicit, &Instrument{ID: sid, Scope: "explicit", Kind: KindSpot, Symbol: "EXPLICIT/USDT", Base: "EXPLICIT", Quote: "USDT"},
+		"TEST.BREAK", testSessionsCalendar(t, [2]int64{60_000, 120_000}, [2]int64{180_000, 240_000}))
 	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{Min1mHole: 0}}
-	oldGetWith := questGetWith
-	oldGetExSHoles := questGetExSHoles
-	var got *ExSymbol
-	questGetWith = func(name, market, _ string) (banexg.BanExchange, *errs.Error) {
-		if name != "explicit" || market != "spot" {
-			return nil, errs.NewMsg(core.ErrBadConfig, "legacy symbol was used: %s/%s", name, market)
-		}
-		return exchange, nil
-	}
-	questGetExSHoles = func(_ banexg.BanExchange, exs *ExSymbol, _ int64, _ int64, _ bool) ([][2]int64, *errs.Error) {
-		got = exs
-		return [][2]int64{{120_000, 180_000}}, nil
-	}
-	t.Cleanup(func() {
-		questGetWith = oldGetWith
-		questGetExSHoles = oldGetExSHoles
-	})
 
 	db := &visibilityDBStub{query: func(string, ...interface{}) (pgx.Rows, error) {
 		return newInterfaceRows([][]any{{int64(60_000)}, {int64(180_000)}}), nil
 	}}
-	visible, err := questKlineWindowVisibleWithSymbolState(context.Background(), New(db), explicit, sid, "1m", 60_000, 240_000)
+	visible, err := questKlineWindowVisibleWithSymbolState(context.Background(), New(db).WithExchange(exchange), explicit, sid, "1m", 60_000, 240_000)
 	if err != nil || !visible {
 		t.Fatalf("explicit symbol visibility = (%v, %v), want visible", visible, err)
 	}
-	if got == nil || got.Exchange != "explicit" || got.Symbol != "EXPLICIT/USDT" {
-		t.Fatalf("resolved symbol = %+v, want explicit runtime symbol", got)
+	visible, err = questKlineWindowVisibleWithSymbolState(context.Background(), New(db).WithExchange(exchange), legacy, sid, "1m", 60_000, 240_000)
+	if err != nil || visible {
+		t.Fatalf("legacy symbol visibility = (%v, %v), want a hole", visible, err)
 	}
 }
 

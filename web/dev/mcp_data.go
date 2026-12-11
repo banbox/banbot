@@ -12,18 +12,24 @@ import (
 )
 
 type mcpSymbolsArgs struct {
-	Exchange string `json:"exchange,omitempty"`
-	Market   string `json:"market,omitempty"`
-	Symbol   string `json:"symbol,omitempty"`
-	Settle   string `json:"settle,omitempty"`
-	AfterID  int32  `json:"after_id,omitempty"`
-	Limit    int64  `json:"limit,omitempty"`
+	Market  string `json:"market,omitempty" jsonschema:"Market label of this runtime; omit to list every market"`
+	Symbol  string `json:"symbol,omitempty"`
+	Settle  string `json:"settle,omitempty"`
+	AfterID int32  `json:"after_id,omitempty"`
+	Limit   int64  `json:"limit,omitempty"`
 }
 
 type mcpSeriesSchemaArgs struct {
 	Source    string   `json:"source"`
 	TimeFrame string   `json:"timeframe,omitempty"`
 	Fields    []string `json:"fields,omitempty"`
+}
+
+// mcpSeriesSchemaToolArgs adds the instrument whose K-line table is described: bars are stored per bar family,
+// so the physical projection depends on the instrument (omitted: the default family).
+type mcpSeriesSchemaToolArgs struct {
+	mcpSeriesSchemaArgs
+	SID int32 `json:"sid,omitempty"`
 }
 
 type mcpSeriesArgs struct {
@@ -39,20 +45,17 @@ type mcpCoverageArgs struct {
 	Source    string `json:"source,omitempty"`
 	TimeFrame string `json:"timeframe,omitempty"`
 	SID       int32  `json:"sid,omitempty"`
-	Exchange  string `json:"exchange,omitempty"`
-	Market    string `json:"market,omitempty"`
 	Offset    int    `json:"offset,omitempty"`
 	Limit     int64  `json:"limit,omitempty"`
 }
 
 type mcpDownloadArgs struct {
-	Key      string   `json:"idempotency_key"`
-	Exchange string   `json:"exchange"`
-	Market   string   `json:"market"`
-	Pairs    []string `json:"pairs"`
-	Periods  []string `json:"periods"`
-	StartMS  int64    `json:"start_ms"`
-	EndMS    int64    `json:"end_ms"`
+	Key     string   `json:"idempotency_key"`
+	Market  string   `json:"market,omitempty" jsonschema:"Market label of this runtime; required when it has several markets"`
+	Pairs   []string `json:"pairs"`
+	Periods []string `json:"periods"`
+	StartMS int64    `json:"start_ms"`
+	EndMS   int64    `json:"end_ms"`
 }
 
 func (s *DevServer) registerMCPData(r *mcp.Registry) {
@@ -60,35 +63,22 @@ func (s *DevServer) registerMCPData(r *mcp.Registry) {
 		func(ctx context.Context, args mcpSymbolsArgs, source *mcp.Source) (any, error) {
 			limit := int(pageLimit(args.Limit, 50, 200))
 			result, err := s.listSymbols(ctx, &symbolListArgs{
-				Exchange: args.Exchange, Market: args.Market, Symbol: args.Symbol, Settle: args.Settle,
+				Market: args.Market, Symbol: args.Symbol, Settle: args.Settle,
 				AfterID: args.AfterID, Limit: limit + 1,
 			})
 			if err != nil {
 				return nil, err
 			}
-			rows := result["data"].([]*orm.ExSymbol)
+			rows := result["data"].([]*base.SymbolView)
 			if len(rows) > limit {
 				result["data"] = rows[:limit]
-				source.NextCursor = rows[limit-1].ID
+				source.NextCursor = rows[limit-1].SID
 			}
 			return result, nil
 		})
-	mcp.Register(r, "get_series_schema", "Read the registered series schema or physical K-line projection", mcp.Read,
-		func(ctx context.Context, args mcpSeriesSchemaArgs, _ *mcp.Source) (any, error) {
-			info, err := s.mcpSeriesInfo(args)
-			if err != nil || info.Name != orm.SeriesSourceKline {
-				return info, err
-			}
-			q, conn, openErr := dataConnFor(ctx, s.Data)
-			if openErr != nil {
-				return nil, openErr
-			}
-			defer conn.Release()
-			schema, err := q.ReadKlineProjectionSchema(ctx, info.TimeFrame, args.Fields)
-			if err != nil {
-				return nil, mcpError("schema", "fields", boundedDiagnostic(err.Error()))
-			}
-			return schema, nil
+	mcp.Register(r, "get_series_schema", "Read the registered series schema, or the physical K-line projection of the bar table of instrument sid (default bar family when omitted)", mcp.Read,
+		func(ctx context.Context, args mcpSeriesSchemaToolArgs, _ *mcp.Source) (any, error) {
+			return s.mcpSeriesSchema(ctx, args)
 		})
 	mcp.Register(r, "query_series", "Read one page of raw DataSeries values, including custom fields and nulls", mcp.Read, s.mcpQuerySeries)
 	mcp.Register(r, "get_data_coverage", "Read stored series coverage summaries for a venue, source, or symbol", mcp.Read,
@@ -98,19 +88,48 @@ func (s *DevServer) registerMCPData(r *mcp.Registry) {
 			}
 			limit := int(pageLimit(args.Limit, 50, 200))
 			result, err := s.dataCoverage(ctx, &dataCoverageArgs{
-				Source: args.Source, TimeFrame: args.TimeFrame, Sid: args.SID, Exchange: args.Exchange,
-				Market: args.Market, Offset: args.Offset, Limit: limit,
+				Source: args.Source, TimeFrame: args.TimeFrame, Sid: args.SID,
+				Offset: args.Offset, Limit: limit,
 			})
 			if err != nil {
 				return nil, err
 			}
-			rows := result["data"].([]*orm.SeriesRangeSummary)
+			rows := result["data"].([]*seriesRangeRow)
 			if len(rows) > 0 && int64(args.Offset)+int64(len(rows)) < result["total"].(int64) {
 				source.NextCursor = args.Offset + len(rows)
 			}
 			return result, nil
 		})
 	mcp.Register(r, "submit_data_download", "Queue an idempotent K-line download and return its research task ID", mcp.Run, s.mcpDownload)
+}
+
+func (s *DevServer) mcpSeriesSchema(ctx context.Context, args mcpSeriesSchemaToolArgs) (any, error) {
+	if args.SID < 0 {
+		return nil, mcpError("validation", "sid", "expected a positive symbol ID")
+	}
+	info, err := s.mcpSeriesInfo(args.mcpSeriesSchemaArgs)
+	if err != nil || info.Name != orm.SeriesSourceKline {
+		return info, err
+	}
+	var target *orm.Instrument
+	if args.SID > 0 {
+		if s.Data.Symbols != nil {
+			target = s.Data.Symbols.BySID(args.SID)
+		}
+		if target == nil {
+			return nil, mcpError("lookup", "sid", "symbol is not registered")
+		}
+	}
+	q, conn, openErr := dataConnFor(ctx, s.Data)
+	if openErr != nil {
+		return nil, openErr
+	}
+	defer conn.Release()
+	schema, err := q.ReadBarProjectionSchema(ctx, target, info.TimeFrame, args.Fields)
+	if err != nil {
+		return nil, mcpError("schema", "fields", boundedDiagnostic(err.Error()))
+	}
+	return schema, nil
 }
 
 func (s *DevServer) mcpSeriesInfo(args mcpSeriesSchemaArgs) (*orm.SeriesInfo, error) {
@@ -136,7 +155,7 @@ func (s *DevServer) mcpSeriesInfo(args mcpSeriesSchemaArgs) (*orm.SeriesInfo, er
 
 func validateMCPTF(timeframe string) error {
 	_, err := orm.NormalizeSubscription(orm.Subscription{
-		Source: orm.SeriesSourceKline, TimeFrame: timeframe, ExSymbol: &orm.ExSymbol{ID: 1},
+		Source: orm.SeriesSourceKline, TimeFrame: timeframe, Ins: &orm.Instrument{ID: 1},
 	})
 	if err != nil {
 		return mcpError("validation", "timeframe", boundedDiagnostic(err.Error()))
@@ -193,9 +212,6 @@ func paginateMCPSeries(result *base.SeriesResult, source *mcp.Source, after int6
 }
 
 func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, source *mcp.Source) (any, error) {
-	if strings.TrimSpace(args.Exchange) == "" || strings.TrimSpace(args.Market) == "" {
-		return nil, mcpError("validation", "exchange", "exchange and market are required")
-	}
 	if len(args.Pairs) < 1 || len(args.Pairs) > 100 || len(args.Periods) < 1 || len(args.Periods) > 10 {
 		return nil, mcpError("validation", "pairs", "provide 1–100 pairs and 1–10 periods")
 	}
@@ -231,7 +247,11 @@ func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, sourc
 		return nil, err
 	}
 	if task == nil {
-		dataArgs := &DataToolsArgs{Action: "download", Force: true, Exchange: args.Exchange, Market: args.Market,
+		// a replayed submission needs no market: only a new download selects one
+		if _, marketErr := s.market(strings.TrimSpace(args.Market), "data download"); marketErr != nil {
+			return nil, mcpError("validation", "market", marketErr.Message())
+		}
+		dataArgs := &DataToolsArgs{Action: "download", Force: true, Market: strings.TrimSpace(args.Market),
 			Pairs: args.Pairs, Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS}
 		result, startErr := s.startDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *taskExecution, error) {
 			return s.insertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.finish(ctx, tx, id) })

@@ -32,11 +32,10 @@ func (e *walletSyncExchangeStub) FetchBalance(map[string]interface{}) (*banexg.B
 
 func newSyncTestWallet(exchange banexg.BanExchange) *BanWallets {
 	return &BanWallets{
-		Items:        make(map[string]*ItemWallet),
-		Account:      "acc",
-		runtimeExg:   exchange,
-		runtimeCore:  &core.State{EnvReal: true},
-		runtimeBound: true,
+		Items:          make(map[string]*ItemWallet),
+		Account:        "acc",
+		runtimeMarkets: marketsTyped(exchange, banexg.MarketLinear, "acc"),
+		runtimeCore:    &core.State{EnvReal: true},
 	}
 }
 

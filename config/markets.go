@@ -1,0 +1,486 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/bex"
+	"github.com/banbox/banexg/errs"
+)
+
+// MarketConfig is one entry of `markets`. The key is a user label; the entry says where the market's data comes
+// from, where its orders go, which rule profile applies and which of the venue's instruments belong to it.
+//
+//	markets:
+//	  crypto:   {venue: binance, type: linear}            # venue = data and broker are the same
+//	  cn_stock: {data: tushare}                           # no broker: research / backtest only
+//	  us_stock: {data: eodhd, broker: longbridge}
+//
+// 一个市场：标签由用户取；说明行情来自哪里、订单发往哪里、使用哪个规则 profile、包含场所的哪些品种。
+type MarketConfig struct {
+	// Profile names the rule profile (calendar, lot, T+N, fee template). It defaults to the label when the label
+	// is an embedded profile, and is required otherwise.
+	Profile string `yaml:"profile,omitempty" mapstructure:"profile"`
+	// Venue is shorthand for data == broker.
+	Venue string `yaml:"venue,omitempty" mapstructure:"venue"`
+	// Data is the venue klines and reference data are read from.
+	Data string `yaml:"data,omitempty" mapstructure:"data"`
+	// Broker is the venue orders are sent to. Empty = the market can only be researched and backtested.
+	Broker string `yaml:"broker,omitempty" mapstructure:"broker"`
+
+	// Type is the venue's market type (banexg: spot / margin / linear / inverse / option). Empty = the venue's
+	// default. It selects the venue's instruments and is passed to the venue with every request.
+	Type string `yaml:"type,omitempty" mapstructure:"type"`
+	// Asset, Kind, Quote and Settle filter the venue's instruments; empty = no restriction.
+	// Asset: crypto / stock / etf / index / future / forex / cfd / bond. Kind: spot / perp / future / option.
+	Asset  []string `yaml:"asset,omitempty,flow" mapstructure:"asset"`
+	Kind   []string `yaml:"kind,omitempty,flow" mapstructure:"kind"`
+	Quote  []string `yaml:"quote,omitempty,flow" mapstructure:"quote"`
+	Settle []string `yaml:"settle,omitempty,flow" mapstructure:"settle"`
+
+	// Adjust is the price adjustment of the market's bars at read time: none / pre / post. Empty = pre (dynamic
+	// forward adjustment: the newest bar is the raw, tradable price). Bars are always stored raw.
+	Adjust string `yaml:"adjust,omitempty" mapstructure:"adjust"`
+
+	// Rules are the user's own rule patches for this market: `class` for every instrument, `symbols` per
+	// instrument, applied above the profile and the venue facts (see MarketRules).
+	Rules *MarketRules `yaml:"rules,omitempty" mapstructure:"rules"`
+
+	// Options are passed to the venue's adapters on top of `venues.<id>` (proxy, fees, timeouts ...).
+	Options map[string]interface{} `yaml:"options,omitempty" mapstructure:"options"`
+
+	// Roll configures the continuous futures of this market: how the roll table (which contract a continuous
+	// instrument trades from when) is derived and when a position in a contract is closed before expiry.
+	Roll *RollConfig `yaml:"roll,omitempty" mapstructure:"roll"`
+
+	// Universe chooses the instruments of this market for every policy that names no pairs or universe of its
+	// own (see UniverseConfig).
+	Universe *UniverseConfig `yaml:"universe,omitempty" mapstructure:"universe"`
+}
+
+// MarketKinds are the contract forms an instrument filter may name (orm.Kind*).
+var MarketKinds = []string{"spot", "perp", "future", "option"}
+
+// MarketTypes are the venue market types banexg knows.
+var MarketTypes = []string{banexg.MarketSpot, banexg.MarketMargin, banexg.MarketLinear, banexg.MarketInverse, banexg.MarketOption}
+
+// MarketAdjusts are the read-time price adjustments of a market's bars (orm.AdjMode*); empty = pre.
+var MarketAdjusts = []string{"none", "pre", "post"}
+
+// MarketAssets are the asset classes banexg knows.
+var MarketAssets = []string{banexg.AssetCrypto, banexg.AssetStock, banexg.AssetETF, banexg.AssetIndex,
+	banexg.AssetFuture, banexg.AssetForex, banexg.AssetCFD, banexg.AssetBond}
+
+var marketLabelPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// DataVenue is the venue market data is read from.
+func (m *MarketConfig) DataVenue() string {
+	if m == nil {
+		return ""
+	}
+	if m.Data != "" {
+		return m.Data
+	}
+	return m.Venue
+}
+
+// TradeVenue is the venue orders are sent to; "" = research / backtest only.
+func (m *MarketConfig) TradeVenue() string {
+	if m == nil {
+		return ""
+	}
+	if m.Broker != "" {
+		return m.Broker
+	}
+	return m.Venue
+}
+
+// Clone returns an independent copy.
+func (m *MarketConfig) Clone() *MarketConfig {
+	if m == nil {
+		return nil
+	}
+	res := *m
+	res.Asset, res.Kind = slices.Clone(m.Asset), slices.Clone(m.Kind)
+	res.Quote, res.Settle = slices.Clone(m.Quote), slices.Clone(m.Settle)
+	res.Options = cloneStringMap(m.Options)
+	res.Universe = m.Universe.Clone()
+	res.Rules = m.Rules.Clone()
+	if m.Roll != nil {
+		roll := *m.Roll
+		res.Roll = &roll
+	}
+	return &res
+}
+
+// SingleMarket is the markets section of a runtime with one market whose data and trading venue are the same.
+// It is a convenience for tools and tests that build a Config in code.
+func SingleMarket(label, venue, marketType string) map[string]*MarketConfig {
+	return map[string]*MarketConfig{label: {Venue: venue, Type: marketType}}
+}
+
+// MarketLabels lists the configured market labels in their stable (sorted) order.
+func (c *Config) MarketLabels() []string {
+	if c == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(c.Markets))
+}
+
+// PolicyMarkets lists the market labels a policy runs on: its own `markets`, else every configured market.
+func (c *Config) PolicyMarkets(policy *RunPolicyConfig) []string {
+	if policy != nil && len(policy.Markets) > 0 {
+		return slices.Clone(policy.Markets)
+	}
+	return c.MarketLabels()
+}
+
+// TradeVenues lists the distinct trading venues of the configured markets, sorted.
+func (c *Config) TradeVenues() []string {
+	if c == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	for _, market := range c.Markets {
+		if venue := market.TradeVenue(); venue != "" {
+			seen[venue] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// QuoteCurrencies lists the currencies positions of the configured markets are priced in, as far as the
+// configuration says: the base currency first, then every market's `quote` in label order.
+func (c *Config) QuoteCurrencies() []string {
+	if c == nil {
+		return nil
+	}
+	var res []string
+	add := func(code string) {
+		if code != "" && !slices.Contains(res, code) {
+			res = append(res, code)
+		}
+	}
+	add(c.BaseCurrency)
+	for _, label := range c.MarketLabels() {
+		for _, code := range c.Markets[label].Quote {
+			add(code)
+		}
+	}
+	return res
+}
+
+// VenueOptions returns the options of a venue for one market: `venues.<id>` overlaid with the market's own
+// `options`. The result is a fresh map.
+func (c *Config) VenueOptions(venue string, market *MarketConfig) map[string]interface{} {
+	res := make(map[string]interface{})
+	if c != nil {
+		for key, value := range c.Venues[venue] {
+			res[key] = cloneConfigValue(value)
+		}
+	}
+	if market != nil {
+		for key, value := range market.Options {
+			res[key] = cloneConfigValue(value)
+		}
+	}
+	return res
+}
+
+// venueNames lists every venue banexg registers.
+func venueNames() []string {
+	entries := bex.Find[banexg.Venue]()
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	return names
+}
+
+// brokerNames lists the registered venues that can trade.
+func brokerNames() []string {
+	entries := bex.Find[banexg.OrderTrader]()
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	return names
+}
+
+func venueKnown(name string) bool {
+	return bex.Supports[banexg.Venue](name)
+}
+
+var embeddedProfileNames = sync.OnceValue(func() []string {
+	resolver, err := rule.NewResolver()
+	if err != nil {
+		return nil
+	}
+	return resolver.Profiles()
+})
+
+// ruleProfileNames lists the embedded rule profiles (parsed once per process).
+var ruleProfileNames = func() []string { return embeddedProfileNames() }
+
+func normalizeCodes(field string, values []string, upper bool, allowed []string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	res := make([]string, 0, len(values))
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if upper {
+			value = strings.ToUpper(value)
+		} else {
+			value = strings.ToLower(value)
+		}
+		if value == "" {
+			continue
+		}
+		if allowed != nil && !slices.Contains(allowed, value) {
+			return nil, fmt.Errorf("%s: unknown value %q, expected one of: %s", field, raw, strings.Join(allowed, ", "))
+		}
+		if !slices.Contains(res, value) {
+			res = append(res, value)
+		}
+	}
+	if len(res) == 0 {
+		return nil, nil
+	}
+	return res, nil
+}
+
+// NormalizeMarkets validates `markets`, `venues`, `base_currency`, the venue binding of `accounts` and the
+// `markets` of every policy, and fills their defaults. It only consults the banexg registry and the embedded rule
+// profiles: no venue is created and nothing is read from the network.
+func (c *Config) NormalizeMarkets() *errs.Error {
+	if err := c.normalizeMarkets(); err != nil {
+		return errs.NewMsg(core.ErrBadConfig, "%s", err.Error())
+	}
+	return nil
+}
+
+func (c *Config) normalizeMarkets() error {
+	if c == nil {
+		return fmt.Errorf("configuration is required")
+	}
+	if len(c.Markets) == 0 {
+		return fmt.Errorf("`markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}`")
+	}
+	profiles := ruleProfileNames()
+	for _, label := range c.MarketLabels() {
+		market := c.Markets[label]
+		path := "markets." + label
+		if !marketLabelPattern.MatchString(label) {
+			return fmt.Errorf("%s: a market label must match %s", path, marketLabelPattern.String())
+		}
+		if market == nil {
+			return fmt.Errorf("%s: a venue is required (`venue`, or `data` with an optional `broker`)", path)
+		}
+		market.Venue, market.Data = strings.TrimSpace(market.Venue), strings.TrimSpace(market.Data)
+		market.Broker, market.Profile = strings.TrimSpace(market.Broker), strings.TrimSpace(market.Profile)
+		if market.Venue != "" && (market.Data != "" || market.Broker != "") {
+			return fmt.Errorf("%s: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both", path)
+		}
+		if market.DataVenue() == "" {
+			return fmt.Errorf("%s: a data venue is required (`venue` or `data`)", path)
+		}
+		dataField, brokerField := path+".data", path+".broker"
+		if market.Venue != "" {
+			dataField, brokerField = path+".venue", path+".venue"
+		}
+		data, broker := market.DataVenue(), market.TradeVenue()
+		if !venueKnown(data) {
+			return fmt.Errorf("%s: unknown venue %q, registered venues: %s", dataField, data, strings.Join(venueNames(), ", "))
+		}
+		if !bex.Supports[banexg.OHLCVFetcher](data) {
+			return fmt.Errorf("%s: venue %q cannot serve klines (it lacks the OHLCVFetcher capability), pick a data venue", dataField, data)
+		}
+		if broker != "" {
+			if !venueKnown(broker) {
+				return fmt.Errorf("%s: unknown venue %q, registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
+			}
+			if !bex.Supports[banexg.OrderTrader](broker) {
+				if market.Venue != "" {
+					return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability); write `data: %s` to research and backtest this market, and add a `broker` to trade it", brokerField, broker, broker)
+				}
+				return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability), registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
+			}
+		}
+		if market.Profile == "" {
+			if !slices.Contains(profiles, label) {
+				return fmt.Errorf("%s.profile is required: %q is not an embedded rule profile (%s)", path, label, strings.Join(profiles, ", "))
+			}
+			market.Profile = label
+		} else if !slices.Contains(profiles, market.Profile) {
+			return fmt.Errorf("%s.profile: unknown rule profile %q, embedded profiles: %s", path, market.Profile, strings.Join(profiles, ", "))
+		}
+		if _, _, err := market.Rules.Patches(path + ".rules"); err != nil {
+			return err
+		}
+		market.Type = strings.ToLower(strings.TrimSpace(market.Type))
+		if market.Type != "" && !slices.Contains(MarketTypes, market.Type) {
+			return fmt.Errorf("%s.type: unknown market type %q, expected one of: %s", path, market.Type, strings.Join(MarketTypes, ", "))
+		}
+		market.Adjust = strings.ToLower(strings.TrimSpace(market.Adjust))
+		if market.Adjust != "" && !slices.Contains(MarketAdjusts, market.Adjust) {
+			return fmt.Errorf("%s.adjust: unknown price adjustment %q, expected one of: %s", path, market.Adjust, strings.Join(MarketAdjusts, ", "))
+		}
+		if market.Roll != nil {
+			if err := market.Roll.Normalize(path + ".roll"); err != nil {
+				return err
+			}
+		}
+		// assign only on success: a rejected filter must stay in the config, not be erased by the failed call
+		assets, err := normalizeCodes(path+".asset", market.Asset, false, MarketAssets)
+		if err != nil {
+			return err
+		}
+		kinds, err := normalizeCodes(path+".kind", market.Kind, false, MarketKinds)
+		if err != nil {
+			return err
+		}
+		market.Asset, market.Kind = assets, kinds
+		market.Quote, _ = normalizeCodes(path+".quote", market.Quote, true, nil)
+		market.Settle, _ = normalizeCodes(path+".settle", market.Settle, true, nil)
+	}
+	for _, venue := range slices.Sorted(maps.Keys(c.Venues)) {
+		if !venueKnown(venue) {
+			return fmt.Errorf("venues.%s: unknown venue, registered venues: %s", venue, strings.Join(venueNames(), ", "))
+		}
+	}
+	c.BaseCurrency = strings.ToUpper(strings.TrimSpace(c.BaseCurrency))
+	if c.BaseCurrency == "" {
+		quotes := make(map[string]bool)
+		for _, market := range c.Markets {
+			if len(market.Quote) > 0 {
+				quotes[market.Quote[0]] = true
+			}
+		}
+		if len(quotes) != 1 {
+			return fmt.Errorf("`base_currency` is required: the currency stake amounts, wallets and account equity are expressed in (e.g. USD, USDT, CNY)")
+		}
+		for quote := range quotes {
+			c.BaseCurrency = quote
+		}
+	}
+	if err := c.normalizeAccountVenues(); err != nil {
+		return err
+	}
+	for i, policy := range c.RunPolicy {
+		if policy == nil {
+			continue
+		}
+		if err := c.normalizePolicyMarkets(fmt.Sprintf("run_policy[%d]", i), policy); err != nil {
+			return err
+		}
+	}
+	return c.normalizeUniverses()
+}
+
+func (c *Config) normalizePolicyMarkets(path string, policy *RunPolicyConfig) error {
+	if len(policy.Markets) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(policy.Markets))
+	out := make([]string, 0, len(policy.Markets))
+	for _, raw := range policy.Markets {
+		label := strings.TrimSpace(raw)
+		if c.Markets[label] == nil {
+			return fmt.Errorf("%s.markets: unknown market %q, configured markets: %s", path, raw, strings.Join(c.MarketLabels(), ", "))
+		}
+		if !seen[label] {
+			seen[label] = true
+			out = append(out, label)
+		}
+	}
+	policy.Markets = out
+	return nil
+}
+
+// normalizeAccountVenues binds every account to its trading venue. An account without `venue` takes the only
+// trading venue of the markets; an account without credentials and without `venue` stays unbound (a paper
+// account that can trade every market in a dry run or backtest). Every credential block of a bound account that
+// is not empty must carry what its venue requires (CheckCredentials).
+func (c *Config) normalizeAccountVenues() error {
+	brokers := c.TradeVenues()
+	for _, name := range slices.Sorted(maps.Keys(c.Accounts)) {
+		account := c.Accounts[name]
+		if account == nil {
+			continue
+		}
+		account.Venue = strings.TrimSpace(account.Venue)
+		if account.Venue != "" {
+			if !slices.Contains(brokers, account.Venue) {
+				if len(brokers) == 0 {
+					return fmt.Errorf("accounts.%s.venue: %q is not the broker of any market (no market has a broker)", name, account.Venue)
+				}
+				return fmt.Errorf("accounts.%s.venue: %q is not the broker of any market, trading venues of `markets`: %s", name, account.Venue, strings.Join(brokers, ", "))
+			}
+		} else {
+			switch {
+			case len(brokers) == 1:
+				account.Venue = brokers[0]
+			case len(brokers) > 1 && account.HasCredentials():
+				return fmt.Errorf("accounts.%s.venue is required: the markets trade on several venues (%s)", name, strings.Join(brokers, ", "))
+			}
+		}
+		if err := account.checkCredentials("accounts." + name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// HasCredentials reports whether the account carries any API credential.
+func (a *AccountConfig) HasCredentials() bool {
+	if a == nil {
+		return false
+	}
+	return !a.Prod.Empty() || !a.Test.Empty()
+}
+
+// TradesOn reports whether the account may send orders to venue: it is bound to it, or it is unbound (paper).
+func (a *AccountConfig) TradesOn(venue string) bool {
+	return a != nil && (a.Venue == "" || a.Venue == venue)
+}
+
+// Secret selects the account's credentials for a venue and environment. An account bound to another venue has
+// none there; the result is never nil.
+func (a *AccountConfig) Secret(venue, env string) *ApiSecretConfig {
+	if a == nil || (a.Venue != "" && venue != "" && a.Venue != venue) {
+		return &ApiSecretConfig{}
+	}
+	if env == core.RunEnvTest {
+		if a.Test != nil {
+			return a.Test
+		}
+	} else if a.Prod != nil {
+		return a.Prod
+	}
+	return &ApiSecretConfig{}
+}
+
+// cloneMarketConfigs deep-copies the markets section.
+func cloneMarketConfigs(src map[string]*MarketConfig) map[string]*MarketConfig {
+	if src == nil {
+		return nil
+	}
+	res := make(map[string]*MarketConfig, len(src))
+	for label, market := range src {
+		res[label] = market.Clone()
+	}
+	return res
+}
+
+// IsRuleProfile reports whether name is an embedded rule profile (a market label that is one needs no `profile`).
+func IsRuleProfile(name string) bool {
+	return slices.Contains(ruleProfileNames(), name)
+}

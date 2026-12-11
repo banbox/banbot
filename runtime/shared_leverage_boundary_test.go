@@ -24,7 +24,7 @@ func TestSharedLiveRejectsStrategyLeverageBeforeAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, leverage := range []float64{1, 5} {
-		_, err := f.manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "leverage", Amount: 1, Leverage: leverage})
+		_, err := f.manager.EnterOrder(f.job.Ins, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "leverage", Amount: 1, Leverage: leverage})
 		if err == nil {
 			t.Fatalf("strategy leverage %v bypassed unsupported live leverage policy", leverage)
 		}

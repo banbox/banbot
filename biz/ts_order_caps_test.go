@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sync"
 	"testing"
@@ -11,13 +12,13 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
-	"github.com/shopspring/decimal"
 )
 
 type tsCapsMockExchange struct {
@@ -34,12 +35,12 @@ func newTSCapsMockExchange(symbol string) *tsCapsMockExchange {
 			Amount: 0.0001, Price: 0.0001,
 			ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize,
 		},
-		Limits: &banexg.MarketLimits{
-			Amount: &banexg.LimitRange{Min: 0.0001, Max: 1_000_000},
-			Cost:   &banexg.LimitRange{Min: 1, Max: 10_000_000},
+		Limits: banexg.MarketLimits{
+			Amount: banexg.LimitRange{Min: 0.0001, Max: 1_000_000},
+			Cost:   banexg.LimitRange{Min: 1, Max: 10_000_000},
 		},
 	}
-	baseEx := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear, Markets: map[string]*banexg.Market{symbol: m}}}
+	baseEx := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: map[string]*banexg.Market{symbol: m}}})
 	return &tsCapsMockExchange{BanExchange: baseEx, market: m}
 }
 
@@ -79,7 +80,7 @@ func (e *tsCapsMockExchange) CalculateFee(string, string, string, float64, float
 	return &banexg.Fee{Currency: "USDT", Cost: 0, QuoteCost: 0}, nil
 }
 
-func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*LocalOrderMgr, *orm.ExSymbol, *strat.StratJob) {
+func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*LocalOrderMgr, *orm.Instrument, *strat.StratJob) {
 	t.Helper()
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -89,23 +90,21 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 	coreState.SetRunMode(core.RunModeBackTest)
 	coreState.BackTestMode = true
 	coreState.EnvReal = false
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
 
 	clock := btime.NewClockState(true, nil)
 	startMS := int64(1_700_000_040_000)
 	clock.SetTimeMS(startMS)
 
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}
-	symbols := orm.NewSymbolState()
-	if setErr := symbols.SetExSymbols([]*orm.ExSymbol{exs}); setErr != nil {
+	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
+	symbols := orm.NewCatalog()
+	if setErr := symbols.SetInstruments([]*orm.Instrument{exs}); setErr != nil {
 		t.Fatal(setErr)
 	}
 
 	cfgData := &config.Config{
 		Name:          "ts-caps",
-		MarketType:    banexg.MarketLinear,
+		BaseCurrency:  "USDT",
+		Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 		StakeAmount:   200,
 		Leverage:      5,
 		OpenVolRate:   1,
@@ -115,7 +114,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSCapsMockExchange(symbol)
-	market := com.NewMarketState("binance")
+	market := com.NewMarketState()
 	deps := RuntimeDeps{
 		Core:           coreState,
 		Clock:          clock,
@@ -128,7 +127,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		AccountsMu:     &sync.RWMutex{},
 		Symbols:        symbols,
-		Exchange:       exgMock,
+		Markets:        marketsTyped(exgMock, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -137,7 +136,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	InitFakeWalletsWithRuntimeDeps(deps)
 	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
-	deps.Market.Prices.SetBarPriceAt(startMS, symbol, initPrice)
+	deps.Market.Prices.SetBarPriceAt(startMS, exs, initPrice)
 
 	mgr := deps.Trading.OrderManager("default").(*LocalOrderMgr)
 
@@ -157,7 +156,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 		Strat:         stgy,
 		Env:           env,
 		DataHub:       strat.NewDataHub(),
-		Symbol:        exs,
+		Ins:           exs,
 		TimeFrame:     "1m",
 		Account:       "default",
 		CloseLong:     true,
@@ -170,11 +169,11 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 	return mgr, exs, job
 }
 
-func feedTSCapsBar(t *testing.T, mgr *LocalOrderMgr, exs *orm.ExSymbol, barMS int64, o, h, l, c float64) {
+func feedTSCapsBar(t *testing.T, mgr *LocalOrderMgr, exs *orm.Instrument, barMS int64, o, h, l, c float64) {
 	t.Helper()
 	endMS := barMS + 60_000
 	mgr.clock.SetTimeMS(endMS)
-	mgr.prices.SetBarPriceAt(endMS, exs.Symbol, c)
+	mgr.prices.SetBarPriceAt(endMS, exs, c)
 	evt := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 		Time: barMS, Open: o, High: h, Low: l, Close: c, Volume: 1000,
 	}, nil, true, true)
@@ -501,14 +500,14 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	key := execution.AccountKey{VenueSessionIdentity: "shared-caps", Account: "default", SettlementDomain: "USDT"}
 	instrument := execution.Instrument{
 		ID: "ETH-PERP", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT",
-		QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1),
-		PriceTick: decimal.RequireFromString("0.1"), MoneyScale: 4,
+		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1),
+		PriceTick: dnum.RequireFromString("0.1"), MoneyScale: 4,
 	}
-	paper, err := execution.NewPaperAdapter(decimal.NewFromInt(10_000), decimal.Zero, decimal.Zero)
+	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(10_000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	curBid, curAsk, curNow, curBar := decimal.NewFromInt(100), decimal.NewFromInt(100), int64(1000), int64(1)
+	curBid, curAsk, curNow, curBar := dnum.NewFromInt(100), dnum.NewFromInt(100), int64(1000), int64(1)
 	var registry execution.AccountRegistry
 	t.Cleanup(registry.Close)
 	owner, err := registry.Acquire(key)
@@ -528,15 +527,15 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	t.Cleanup(borrow.Release)
 
 	risk := execution.PortfolioRisk{
-		MarginRate:          decimal.RequireFromString("0.1"),
-		MaxAccountMargin:    decimal.NewFromInt(5000),
-		MaxVirtualGross:     decimal.NewFromInt(10000),
-		StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(5000)},
+		MarginRate:          dnum.RequireFromString("0.1"),
+		MaxAccountMargin:    dnum.NewFromInt(5000),
+		MaxVirtualGross:     dnum.NewFromInt(10000),
+		StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(5000)},
 	}
-	if err := borrow.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(10_000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
+	if err := borrow.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(10_000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
 		t.Fatal(err)
 	}
-	if err := borrow.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-10_000)}, {Strategy: "ts", Amount: decimal.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
+	if err := borrow.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-10_000)}, {Strategy: "ts", Amount: dnum.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
 		t.Fatal(err)
 	}
 	if err := borrow.Reconcile("startup", curNow); err != nil {
@@ -556,9 +555,9 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	coreState.SetRunMode(core.RunModeBackTest)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(curNow)
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}
-	symbols := orm.NewSymbolState()
-	_ = symbols.SetExSymbols([]*orm.ExSymbol{exs})
+	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol}
+	symbols := orm.NewCatalog()
+	_ = symbols.SetInstruments([]*orm.Instrument{exs})
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")
 	deps := RuntimeDeps{
 		Core: coreState, Clock: clock, Config: cfg, Symbols: symbols,
@@ -570,7 +569,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 		Version:     "v1",
 		OrderPolicy: execution.OrderPolicy{Mode: execution.LocalFirst},
 		Instruments: map[string]execution.Instrument{symbol: instrument},
-		Strategies:  map[string]SharedStrategyBinding{"s1": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(5000)}},
+		Strategies:  map[string]SharedStrategyBinding{"s1": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(5000)}},
 		Risk:        risk,
 		Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
 			return execution.VisibleQuote{Bid: curBid, Ask: curAsk, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60_000, Bar: curBar}, nil
@@ -598,7 +597,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	// Quote rises to 105.5 -> Buy Stop-Limit triggers and fills; Sell Stop sibling is canceled!
 	curNow, curBar = 2000, 2
 	clock.SetTimeMS(curNow)
-	curBid, curAsk = decimal.RequireFromString("105.5"), decimal.RequireFromString("105.5")
+	curBid, curAsk = dnum.RequireFromString("105.5"), dnum.RequireFromString("105.5")
 	evt := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 1000, Open: 100, High: 106, Low: 100, Close: 105.5, Volume: 100}, nil, true, false)
 	if uErr := mgr.UpdateByDataSeries(nil, evt); uErr != nil {
 		t.Fatal(uErr)
@@ -614,7 +613,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	// Verify Sell Stop cannot fill even if quote later drops to 90!
 	curNow, curBar = 4000, 4
 	clock.SetTimeMS(curNow)
-	curBid, curAsk = decimal.NewFromInt(90), decimal.NewFromInt(90)
+	curBid, curAsk = dnum.NewFromInt(90), dnum.NewFromInt(90)
 	evt3 := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 3000, Open: 105, High: 105, Low: 90, Close: 90, Volume: 100}, nil, true, false)
 	if uErr := mgr.UpdateByDataSeries(nil, evt3); uErr != nil {
 		t.Fatal(uErr)

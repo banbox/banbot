@@ -4,11 +4,13 @@
 
 ## Session
 
-NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountConfig) *Session 根据配置快照、执行账户及目录创建会话。Core、Clock、Orders、Wallets 必须绑定同一任务；通知消息和远程命令使用这些实例依赖。
+`NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountConfig) *Session` 根据配置快照和执行账户创建会话。`Core`、`Clock`、`Orders`、`Wallets` 字段必须绑定同一任务；通知消息和远程命令使用这些实例依赖。
 
-Session.Start() 构造已配置频道并启动消费；Stop/Join 与 Runtime 生命周期连接，关闭后不再接纳发送，等待已接纳消费者。SMTP sender 从会话 mail 配置构造，不使用另一个 Runtime 的全局 mail 设置。
+`Session.Start() *errs.Error` 构造已配置频道并启动消费；`SendMsg(msg map[string]interface{})` 发送消息，`SetScripts(provider)` 绑定该任务的脚本命令提供者。`Stop/Join`（或 `Close`）与 Runtime 生命周期连接，关闭后不再接纳发送，等待已接纳消费者。SMTP sender 从会话 mail 配置构造，不使用另一个 Runtime 的全局 mail 设置。
 
-渠道可全局配置，也可经 `accounts.<账户名>.rpc_channels` 引用全局渠道并按账户覆盖，生成的渠道名为 `<name>_<账户名>`（`no_trade` 账户跳过）。支持 Telegram、企业微信和 email 渠道；`webhook` 是消息内容模板配置，并非通用 HTTP 发送渠道。远程交易指令使用所属会话的订单/钱包接口，不是查找“当前 Runtime”。兼容通知函数不保证多任务隔离。
+渠道可全局配置，也可经 `accounts.<账户名>.rpc_channels` 引用全局渠道并按账户覆盖，生成的渠道名为 `<name>_<账户名>`（`no_trade` 账户跳过）。支持 Telegram、企业微信和 email 渠道；`webhook` 是消息内容模板配置，并非通用 HTTP 发送渠道。远程交易指令使用所属会话的订单/钱包接口，不是查找“当前 Runtime”。包级 `SendMsg`/`InitRPC` 使用进程默认渠道，不属于任何 Runtime；实盘任务的通知和定时任务消息经所属 Session 发送。
+
+`NotificationChannels(cfg, account) []NotificationChannel` 列出一个账户生效的渠道，`TestNotifications(ctx, cfg, account) []NotificationTestResult` 向这些渠道发送固定测试消息并返回各渠道结果。
 
 本地 Session/lifecycle 测试不表示真实邮件或通知平台验收。见[runtime](runtime.md)。
 

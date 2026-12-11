@@ -3,11 +3,11 @@ package runtime
 import (
 	"context"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"testing"
 )
 
@@ -30,7 +30,7 @@ func TestAccountOutsideFactorFundingSettlesDeduplicatesAndRestores(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !after.AccountSettledCash.Equal(before.AccountSettledCash.Sub(decimal.RequireFromString(".015"))) || !after.SyntheticStrategyCash["ts"].Equal(before.SyntheticStrategyCash["ts"].Sub(decimal.RequireFromString(".01"))) {
+	if !after.AccountSettledCash.Equal(before.AccountSettledCash.Sub(dnum.RequireFromString(".015"))) || !after.SyntheticStrategyCash["ts"].Equal(before.SyntheticStrategyCash["ts"].Sub(dnum.RequireFromString(".01"))) {
 		t.Fatal("outside account/virtual settlement missing", before, after)
 	}
 	if err := sink.ObserveFundingRecord(context.Background(), record, 102); err != nil {

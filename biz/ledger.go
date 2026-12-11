@@ -1,0 +1,1181 @@
+package biz
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+)
+
+// AccountLedger is the cash, position and fee book of one simulated account (back-test, dry run without a
+// venue): an in-memory execution.Book driven by the instruments' rule sets, plus what binds it to the
+// runtime — instrument registration from the catalog, raw valuation marks from the bars, an FX provider, and
+// the settlement event emitter shared with live execution.
+//
+// The Book is the source of truth of the account: BanWallets is a read view over it and InOutOrder records
+// take their quantities, fees and currencies from the results the ledger returns. Order admission and sizing
+// go through Book.CheckOrder, fills through Book.ApplyTrade keyed by the order, account value through
+// Book.Value and liquidation through the maintenance margin of the rule sets.
+//
+// It is not safe for concurrent use: the simulated order manager serialises access.
+type AccountLedger struct {
+	account string
+	base    string
+	book    *execution.Book
+	symbols *orm.Catalog
+	prices  *com.PriceState
+	insts   map[int32]*ledgerInst
+	byID    map[string]*ledgerInst
+	order   []*ledgerInst // registration order
+	emitter *execution.SettleEmitter
+	fx      *ledgerFX
+	// withdrawn is cash taken out of trading (WithdrawLegal): no longer in the Book, still the owner's.
+	withdrawn map[string]dnum.Dec
+	deposits  int
+	tradeSeq  uint64
+
+	// ver changes with every ledger or mark change; value caches Book.Value for valVer.
+	ver       uint64
+	valVer    uint64
+	valPriced bool // the cached value converted a currency through a price source
+	// freeVer/free/freeOK cache FreeFunds for ver; freePriced is set when it used a rate from a price source.
+	freeVer    uint64
+	free       float64
+	freeOK     bool
+	freePriced bool
+	value      execution.AccountValue
+	valErr     error
+	lastGood   execution.AccountValue
+	warned     map[string]bool
+	logf       func(msg string, fields ...any)
+
+	// onEvent observes every settlement event applied to the book (the order manager restates its orders).
+	onEvent func(ev execution.BookEvent, res execution.EventResult)
+	// margined counts instruments registered with a margin (non-cash) model: accounts without one are never
+	// liquidated and skip the per-bar check.
+	margined int
+	// clockMS is the latest time the ledger was asked about due settlement events (the start of the bar being
+	// processed): an instrument registered later starts its calendar there.
+	clockMS int64
+	// bondFacts supplies the stored terms of a bond instrument (the bond_info series); nil reads them from the
+	// default series store. bonds counts registered bonds: they get the valuation time on every clock step.
+	bondFacts func(ins *orm.Instrument) (orm.BondFacts, bool, error)
+	bonds     int
+}
+
+// ledgerInst is a catalog instrument registered in the ledger.
+type ledgerInst struct {
+	sid    int32
+	id     string // ledger identity: the decimal sid
+	ins    *orm.Instrument
+	inst   execution.Instrument
+	rules  *rule.RuleSet
+	step   float64
+	cash   bool // fully paid (spot model): no margin, never liquidated
+	settle string
+	cal    *calendar.Calendar
+	calID  string
+	// leverage is the leverage of the last order that opened a position: the initial margin of the
+	// position is computed with it (0 = the rule's default).
+	leverage float64
+	closeRef *float64 // the emitter's last observed close of the instrument (SettleEmitter.CloseRef)
+	markF    float64  // last mark handed to the book
+	markD    dnum.Dec
+	// factor is the adjustment factor of the instrument's last fed bar (fed price = raw price x factor).
+	factor float64
+	// funded holds the funding settlement times already scheduled.
+	funded map[int64]struct{}
+	// bond is the bond's terms; under is the registration of an option's underlying (its price fixes the
+	// payoff and the short margin).
+	bond  *execution.BondTerms
+	under *ledgerInst
+}
+
+// LedgerBalance is the cash of one currency of a simulated account.
+type LedgerBalance struct {
+	Free       float64 // settled cash less the margin committed in this currency
+	Margin     float64 // initial margin of the margined positions settled in this currency
+	Unsettled  float64 // cash not settled yet (T+N proceeds) and declared receivables
+	Unrealized float64 // open profit of the margined positions settled in this currency
+	Withdrawn  float64
+}
+
+// RejectFXUnavailable is the rejection code of an order that cannot be sized or funded because a currency
+// conversion rate is not known.
+const RejectFXUnavailable = strat.RejectFXUnavailable
+
+// RejectValueUnavailable is the rejection code of a margined order when the account cannot be valued
+// (a missing mark or conversion rate).
+const RejectValueUnavailable = strat.RejectValueUnavailable
+
+// Calendar id the ledger uses for instruments that trade around the clock.
+const ledgerFullDayCalendar = "24x7"
+
+func newAccountLedger(account, base string) (*AccountLedger, error) {
+	if base == "" {
+		return nil, errors.New("account ledger needs a base currency (config base_currency)")
+	}
+	book, err := execution.NewBook(execution.BookOptions{Base: base, NoDedup: true})
+	if err != nil {
+		return nil, err
+	}
+	l := &AccountLedger{account: account, base: base, book: book,
+		insts: map[int32]*ledgerInst{}, byID: map[string]*ledgerInst{}, withdrawn: map[string]dnum.Dec{},
+		warned: map[string]bool{}, fx: &ledgerFX{}}
+	l.emitter = execution.NewSettleEmitter()
+	l.emitter.Fixing = l.fixing
+	l.emitter.Holdings = func(id string) (int64, int64) {
+		p := l.book.Position(id)
+		return p.Long.Total(), p.Short.Total()
+	}
+	l.emitter.Skipped = func(kind execution.EventKind, id string, atMS int64, reason string) {
+		l.warnOnce("skip:"+string(kind)+":"+id, "settlement event skipped", "kind", string(kind), "instrument", l.symbolOf(id), "reason", reason)
+	}
+	return l, nil
+}
+
+// bind attaches the runtime the ledger reads: the instrument catalog, the prices its FX provider uses and
+// the logger of its warnings.
+func (l *AccountLedger) bind(symbols *orm.Catalog, prices *com.PriceState, fx *ledgerFX, logf func(string, ...any)) {
+	l.symbols, l.prices, l.logf = symbols, prices, logf
+	if fx != nil {
+		l.fx = fx
+	}
+	l.ver++
+}
+
+func (l *AccountLedger) warnOnce(key, msg string, fields ...any) {
+	if l.warned[key] {
+		return
+	}
+	l.warned[key] = true
+	if l.logf != nil {
+		l.logf(msg, fields...)
+	}
+}
+
+// Base is the account's base currency.
+func (l *AccountLedger) Base() string { return l.base }
+
+// Book exposes the ledger for reading (tests, reports). Callers must not mutate it.
+func (l *AccountLedger) Book() *execution.Book { return l.book }
+
+// Emitter is the settlement event emitter of the account.
+func (l *AccountLedger) Emitter() *execution.SettleEmitter { return l.emitter }
+
+// Deposit credits cash to the account.
+func (l *AccountLedger) Deposit(currency string, amount float64, atMS int64) error {
+	if !(amount > 0) {
+		return nil
+	}
+	l.deposits++
+	_, err := l.book.Apply(execution.BookEvent{ID: "dep:" + strconv.Itoa(l.deposits), Kind: execution.EventDeposit, AtMS: max(atMS, 0),
+		Currency: currency, Amount: dnum.NewFromFloat(amount)})
+	l.ver++
+	return err
+}
+
+// Withdraw moves cash out of trading; it stays part of the owner's total (BanWallets.GetWithdrawLegal).
+func (l *AccountLedger) Withdraw(currency string, amount float64, atMS int64) error {
+	if !(amount > 0) {
+		return nil
+	}
+	l.deposits++
+	amt := dnum.NewFromFloat(amount)
+	if _, err := l.book.Apply(execution.BookEvent{ID: "wd:" + strconv.Itoa(l.deposits), Kind: execution.EventWithdraw, AtMS: max(atMS, 0),
+		Currency: currency, Amount: amt}); err != nil {
+		return err
+	}
+	l.withdrawn[currency] = l.withdrawn[currency].Add(amt)
+	l.ver++
+	return nil
+}
+
+// withdrawnBase is the withdrawn cash in the base currency (currencies without a rate are left out).
+func (l *AccountLedger) withdrawnBase() float64 {
+	total := 0.0
+	for currency, amount := range l.withdrawn {
+		if rate, ok := l.Rate(currency, l.base); ok {
+			total += amount.InexactFloat64() * rate
+		}
+	}
+	return total
+}
+
+// Reset empties the account (a new run, or a recharge after liquidation) and keeps the registered
+// instruments.
+func (l *AccountLedger) Reset() error {
+	book, err := execution.NewBook(execution.BookOptions{Base: l.base, NoDedup: true})
+	if err != nil {
+		return err
+	}
+	for _, li := range l.order {
+		if err := book.Register(li.inst); err != nil {
+			return err
+		}
+	}
+	l.book = book
+	l.withdrawn = map[string]dnum.Dec{}
+	l.lastGood = execution.AccountValue{}
+	l.ver++
+	return nil
+}
+
+// moneyScaleOf is the number of decimals the ledger keeps for an instrument's settlement currency: enough
+// for the value of the smallest price step on the smallest quantity step, between 8 and 12 (2 to 12 for
+// whole-unit, fully paid instruments).
+func moneyScaleOf(rs *rule.RuleSet) int32 {
+	sizing := rs.Sizing()
+	tick := sizing.Tick
+	for _, band := range sizing.Ticks {
+		if band.Tick > 0 && (tick <= 0 || band.Tick < tick) {
+			tick = band.Tick
+		}
+	}
+	step := sizing.QtyStep
+	if !(step > 0) {
+		step = sizing.Lot
+	}
+	scale := int32(8)
+	if rs.Margin().Mode == "cash" && step >= 1 && !rs.Inverse() {
+		scale = 2
+	}
+	if tick > 0 && step > 0 {
+		unit := tick * step * rs.Multiplier()
+		for scale < 12 && unit < math.Pow10(-int(scale)) {
+			scale++
+		}
+	}
+	if rs.Inverse() {
+		scale = 12
+	}
+	return scale
+}
+
+// Instrument returns the ledger registration of a catalog instrument, creating it on first use: the
+// instrument's rule set gives its units, valuation, fees, margin and settlement, its calendar the trading
+// days.
+func (l *AccountLedger) Instrument(sid int32) (*ledgerInst, error) {
+	if li := l.insts[sid]; li != nil {
+		return li, nil
+	}
+	if l.symbols == nil {
+		return nil, errors.New("account ledger needs the instrument catalog")
+	}
+	ins := l.symbols.BySID(sid)
+	if ins == nil {
+		return nil, fmt.Errorf("account ledger: sid %d is not in the instrument catalog", sid)
+	}
+	rs, err := l.symbols.RuleSet(sid)
+	if err != nil {
+		return nil, fmt.Errorf("account ledger: %s: %w", ins.Symbol, err)
+	}
+	id := strconv.FormatInt(int64(sid), 10)
+	cal := l.symbols.Calendar(ins)
+	if cal == nil {
+		cal = calendar.FullDay
+	}
+	calID := ins.CalendarID
+	if cal.Is24x7() || calID == "" {
+		calID = ledgerFullDayCalendar
+	}
+	spec := execution.InstrumentSpec{ID: id, Rules: rs, MoneyScale: moneyScaleOf(rs), ExpiryMS: ins.Expiry, Calendar: calID}
+	var under *ledgerInst
+	if ins.Kind == orm.KindOption {
+		if under, err = l.optionTerms(ins, &spec); err != nil {
+			return nil, fmt.Errorf("account ledger: %s: %w", ins.Symbol, err)
+		}
+	}
+	if ins.Asset == banexg.AssetBond {
+		if spec.Bond, err = l.bondTerms(ins); err != nil {
+			return nil, fmt.Errorf("account ledger: %s: %w", ins.Symbol, err)
+		}
+	}
+	inst, err := execution.NewInstrument(spec)
+	if err != nil {
+		return nil, fmt.Errorf("account ledger: %s: %w", ins.Symbol, err)
+	}
+	if err := l.book.Register(inst); err != nil {
+		return nil, err
+	}
+	li := &ledgerInst{sid: sid, id: id, ins: ins, inst: inst, rules: rs, step: inst.QuantityStep.InexactFloat64(),
+		cash: inst.IsCashSettled() && !(inst.IsOption() && inst.ShortAllowed()), settle: inst.SettlementCurrency, cal: cal, calID: calID,
+		bond: inst.Bond, under: under}
+	if li.bond != nil {
+		l.bonds++
+	}
+	l.insts[sid], l.byID[id] = li, li
+	l.order = append(l.order, li)
+	if !li.cash {
+		l.margined++
+	}
+	l.emitter.Track(execution.SettleInstrument{ID: id, CalendarID: calID, Calendar: cal, Rules: rs, ExpiryMS: inst.ExpiryMS, DelistMS: ins.DelistMs,
+		Bond: inst.Bond, Option: inst.Option})
+	li.closeRef = l.emitter.CloseRef(id)
+	if l.clockMS > 0 {
+		// Establish the trading day of the instrument's calendar now, before its first fill. An instrument is
+		// registered by its first order, after the bar's settlement events were applied: without this the
+		// calendar's first day roll would come at a later bar and age a position opened today (releasing a
+		// T+N sell lock and turning today's position into yesterday's on the day it was opened).
+		if err := l.emitter.Advance(l.clockMS, l.applyEvent); err != nil {
+			return nil, fmt.Errorf("account ledger: %s: %w", ins.Symbol, err)
+		}
+	}
+	return li, nil
+}
+
+// Lookup returns the registration of sid when the ledger already has it.
+func (l *AccountLedger) Lookup(sid int32) *ledgerInst { return l.insts[sid] }
+
+// Mark implements execution.Marks: the last raw close the ledger observed for the instrument, else the
+// runtime's last bar price.
+func (l *AccountLedger) Mark(id string) (dnum.Dec, bool) {
+	li := l.byID[id]
+	if li == nil {
+		return dnum.Zero, false
+	}
+	p := l.markOf(li)
+	if !(p > 0) {
+		return dnum.Zero, false
+	}
+	if p != li.markF {
+		li.markF, li.markD = p, dnum.NewFromFloat(p)
+	}
+	return li.markD, true
+}
+
+func (l *AccountLedger) markOf(li *ledgerInst) float64 {
+	if li.closeRef != nil {
+		if p := *li.closeRef; p > 0 {
+			return p
+		}
+	} else if p := l.emitter.LastPrice(li.id); p > 0 {
+		return p
+	}
+	if l.prices != nil {
+		if p := l.prices.GetLastBarPriceAt(li.ins.ID); p > 0 {
+			return p
+		}
+	}
+	return 0
+}
+
+// Value prices the account in its base currency. The result is cached until the ledger or the marks change.
+// An unavailable value (a missing mark or FX rate) is reported as such, with what is missing; it is never 0.
+func (l *AccountLedger) Value() (execution.AccountValue, error) {
+	if l.valVer == l.ver && l.ver != 0 {
+		return l.value, l.valErr
+	}
+	l.fx.priced = false
+	v, err := l.book.Value(l, l.fx)
+	l.valPriced = l.fx.priced
+	l.value, l.valErr, l.valVer = v, err, l.ver
+	if err == nil {
+		if v.Available {
+			l.lastGood = v
+		} else {
+			for _, pair := range v.MissingRates {
+				l.warnOnce("fx:"+pair, "account value unavailable: no conversion rate (add the pair's data or fx_rates)", "pair", pair)
+			}
+			for _, id := range v.MissingMarks {
+				l.warnOnce("mark:"+id, "account value unavailable: no mark price", "instrument", l.symbolOf(id))
+			}
+		}
+	}
+	return v, err
+}
+
+// valueOrLast is Value, or the last available value while the current one is unavailable (displays and
+// equity curves; decisions use Value).
+func (l *AccountLedger) valueOrLast() execution.AccountValue {
+	if v, err := l.Value(); err == nil && v.Available {
+		return v
+	}
+	return l.lastGood
+}
+
+func (l *AccountLedger) symbolOf(id string) string {
+	if li := l.byID[id]; li != nil {
+		return li.ins.Symbol
+	}
+	return id
+}
+
+// Rate converts through the ledger's FX provider; ok is false when the rate is not known.
+func (l *AccountLedger) Rate(from, to string) (float64, bool) {
+	if from == to {
+		return 1, true
+	}
+	return l.fx.rate(from, to)
+}
+
+// OpenPositions lists the symbols the ledger holds a position in, in registration order.
+func (l *AccountLedger) OpenPositions() []string {
+	var res []string
+	for _, li := range l.order {
+		if l.book.Holds(li.id) {
+			res = append(res, li.ins.Symbol)
+		}
+	}
+	return res
+}
+
+// exposure sums, per settlement currency, the initial margin and open profit of the margined positions and,
+// in the base currency, the market value of the fully paid holdings. ok is false when a mark is missing.
+func (l *AccountLedger) exposure(each func(li *ledgerInst, margin, unrealized, held float64)) bool {
+	ok := true
+	for _, li := range l.order {
+		posLong, posShort := l.book.Sides(li.id)
+		long, short := posLong.Total(), posShort.Total()
+		if long == 0 && short == 0 {
+			continue
+		}
+		mark := l.markOf(li)
+		if !(mark > 0) {
+			ok = false
+			continue
+		}
+		var margin, unrealized, held float64
+		for k, steps := range [2]int64{long, short} {
+			if steps == 0 {
+				continue
+			}
+			side, sp := rule.Buy, posLong
+			if k == 1 {
+				side, sp = rule.Sell, posShort
+			}
+			qty := li.inst.Quantity(steps)
+			value := li.rules.Notional(mark, qty)
+			if li.cash {
+				held += float64(side) * value
+				continue
+			}
+			margin += li.rules.InitMargin(side, mark, qty, li.leverage)
+			cost := sp.Cost.InexactFloat64()
+			if li.rules.Inverse() {
+				unrealized += float64(side) * (cost - value)
+			} else {
+				unrealized += float64(side) * (value - cost)
+			}
+		}
+		each(li, margin, unrealized, held)
+	}
+	return ok
+}
+
+// FreeFunds is what the account can still commit to new positions, in the base currency: its equity less the
+// market value of fully paid holdings and the initial margin of margined positions (at each position's
+// leverage). Margin is pooled across currencies at the FX provider's rates. ok is false when the account
+// cannot be valued; the amount is then the last known one.
+func (l *AccountLedger) FreeFunds() (float64, bool) {
+	if l.freeVer == l.ver && l.ver != 0 {
+		return l.free, l.freeOK
+	}
+	v, err := l.Value()
+	ok := err == nil && v.Available
+	if !ok {
+		v = l.lastGood
+	}
+	free := v.Equity.InexactFloat64()
+	l.fx.priced = false
+	if !l.exposure(func(li *ledgerInst, margin, _, held float64) {
+		rate, known := l.Rate(li.settle, l.base)
+		if !known {
+			ok = false
+			return
+		}
+		free -= (margin + held) * rate
+	}) {
+		ok = false
+	}
+	l.freeVer, l.free, l.freeOK, l.freePriced = l.ver, free, ok, l.fx.priced
+	return free, ok
+}
+
+// Balances is the cash of every currency of the account.
+func (l *AccountLedger) Balances() map[string]LedgerBalance {
+	res := map[string]LedgerBalance{}
+	for _, currency := range l.book.Currencies() {
+		c := l.book.Cash(currency)
+		b := res[currency]
+		b.Free = c.Available.InexactFloat64()
+		b.Unsettled = c.UnsettledTotal().Add(c.Receivable).InexactFloat64()
+		res[currency] = b
+	}
+	l.exposure(func(li *ledgerInst, margin, unrealized, _ float64) {
+		b := res[li.settle]
+		b.Margin += margin
+		b.Free -= margin
+		b.Unrealized += unrealized
+		res[li.settle] = b
+	})
+	for currency, amount := range l.withdrawn {
+		b := res[currency]
+		b.Withdrawn = amount.InexactFloat64()
+		res[currency] = b
+	}
+	return res
+}
+
+// ledgerFX converts currencies for an account: fixed configured rates first (config fx_rates), then the last
+// price of an instrument of the catalog quoting the pair, direct or inverse (a fully paid instrument is
+// preferred over a contract). A pair without a known rate is unavailable; nothing is assumed about any
+// currency.
+type ledgerFX struct {
+	symbols *orm.Catalog
+	prices  *com.PriceState
+	fixed   map[string]float64
+	// pairs caches the instrument that prices a currency pair ("" = none found yet).
+	pairs map[string]fxSource
+	// priced is set when a rate had to come from prices or series (not a fixed rate): the last valuation then
+	// depends on bars of instruments the account does not trade.
+	priced bool
+	// Series, when set, supplies a rate from stored FX series for pairs no instrument of the run prices.
+	Series func(from, to string) (float64, bool)
+}
+
+type fxSource struct {
+	symbol  string
+	sid     int32
+	inverse bool
+}
+
+func (f *ledgerFX) bind(symbols *orm.Catalog, prices *com.PriceState, fixed map[string]float64) {
+	f.symbols, f.prices, f.fixed, f.pairs = symbols, prices, fixed, nil
+}
+
+// Rate implements execution.FXRates.
+func (f *ledgerFX) Rate(from, to string) (dnum.Dec, bool) {
+	if from == to {
+		return dnum.NewFromInt(1), true
+	}
+	r, ok := f.rate(from, to)
+	if !ok {
+		return dnum.Zero, false
+	}
+	return dnum.NewFromFloat(r), true
+}
+
+func (f *ledgerFX) rate(from, to string) (float64, bool) {
+	if from == to {
+		return 1, true
+	}
+	if f == nil {
+		return 0, false
+	}
+	if r, ok := f.fixed[from+"/"+to]; ok && r > 0 {
+		return r, true
+	}
+	if r, ok := f.fixed[to+"/"+from]; ok && r > 0 {
+		return 1 / r, true
+	}
+	f.priced = true
+	key := from + "/" + to
+	src, cached := f.pairs[key]
+	if !cached || src.symbol == "" {
+		if src = f.find(from, to); src.symbol != "" || !cached {
+			if f.pairs == nil {
+				f.pairs = map[string]fxSource{}
+			}
+			f.pairs[key] = src
+		}
+	}
+	if src.symbol != "" && f.prices != nil {
+		if p := f.prices.GetLastBarPriceAt(src.sid); p > 0 && !math.IsInf(p, 0) {
+			if src.inverse {
+				return 1 / p, true
+			}
+			return p, true
+		}
+	}
+	if f.Series != nil {
+		if r, ok := f.Series(from, to); ok && r > 0 && !math.IsInf(r, 0) {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
+// find looks for an instrument of the catalog that has a price and quotes from in to, or to in from. Among
+// several the fully paid one wins, then the direct quote, then the lowest sid, so the choice does not
+// depend on map order.
+func (f *ledgerFX) find(from, to string) fxSource {
+	if f.symbols == nil || f.prices == nil {
+		return fxSource{}
+	}
+	var best fxSource
+	bestRank, bestSid := 0, int32(0)
+	for sid, ins := range f.symbols.ListVenue("") {
+		if ins == nil || ins.Kind == orm.KindOption {
+			continue
+		}
+		direct := ins.Base == from && ins.Quote == to
+		if !direct && !(ins.Base == to && ins.Quote == from) {
+			continue
+		}
+		if !(f.prices.GetLastBarPriceAt(ins.ID) > 0) {
+			continue
+		}
+		rank := 1
+		if direct {
+			rank++
+		}
+		if ins.Kind == orm.KindSpot {
+			rank += 2
+		}
+		if rank > bestRank || (rank == bestRank && sid < bestSid) {
+			best, bestRank, bestSid = fxSource{symbol: ins.Symbol, sid: ins.ID, inverse: !direct}, rank, sid
+		}
+	}
+	return best
+}
+
+// ---- order admission and fills ----
+
+// ledgerFill is what the ledger booked for one fill of an order leg.
+type ledgerFill struct {
+	Qty      float64
+	Price    float64
+	Realized float64 // realised by the ledger on this fill, settlement currency
+	Fee      float64 // total fee of the fill, in FeeCcy
+	FeeCcy   string
+	Items    ormo.FeeItems
+	Legs     []ormo.LedgerLeg
+	// Accrued is the cash of the accrued interest of a bond fill in the settlement currency: negative when the
+	// fill paid it (a purchase), positive when it received it (a sale). It is attributed to the order like a
+	// coupon, so that the order's profit nets the interest bought with the position against the coupon.
+	Accrued float64
+}
+
+func ruleSide(buy bool) rule.Side {
+	if buy {
+		return rule.Buy
+	}
+	return rule.Sell
+}
+
+func execSide(buy bool) execution.OrderSide {
+	if buy {
+		return execution.Buy
+	}
+	return execution.Sell
+}
+
+func reject(li *ledgerInst, why rule.Reason) *execution.OrderRejection {
+	return &execution.OrderRejection{Instrument: li.id, Code: why.String(), Rule: why}
+}
+
+// QtyFromCost converts a stake expressed in the account's base currency into an order quantity. The stake is
+// the notional value of the position (its margin is notional / leverage on margined instruments): it is
+// converted to the instrument's settlement currency by the FX provider and sized by rule.QtyFromCost
+// (multiplier, inverse valuation, lot, minimum quantity and notional).
+func (l *AccountLedger) QtyFromCost(li *ledgerInst, buy bool, costBase, price, leverage float64) (float64, *execution.OrderRejection) {
+	rate, ok := l.Rate(l.base, li.settle)
+	if !ok {
+		return 0, &execution.OrderRejection{Instrument: li.id, Code: RejectFXUnavailable}
+	}
+	qty, why := sizeFromCost(li.rules, ruleSide(buy), costBase, rate, price, leverage)
+	if why != rule.OK {
+		return 0, reject(li, why)
+	}
+	return qty, nil
+}
+
+// sizeFromCost is the sizing rule shared by the order manager and the strategy pre-check: costBase (the notional
+// stake in the base currency) is converted with rate (base -> settlement currency), turned into the collateral
+// the rules need for that notional, and sized by rule.QtyFromCost.
+func sizeFromCost(rules *rule.RuleSet, side rule.Side, costBase, rate, price, leverage float64) (float64, rule.Reason) {
+	unit := rules.Notional(price, 1)
+	if !(unit > 0) || !(costBase > 0) {
+		return 0, rule.BadInput
+	}
+	// the collateral of that notional under the instrument's margin rules
+	collateral := costBase * rate * rules.InitMargin(side, price, 1, leverage) / unit
+	return rules.QtyFromCost(side, collateral, price, leverage)
+}
+
+// entryNeed is what an opening order of qty at price commits, in the settlement currency: the full value of a
+// fully paid instrument or the initial margin, plus the fee when it is charged in that currency.
+func (l *AccountLedger) entryNeed(li *ledgerInst, buy bool, qty, price, leverage float64, maker bool) float64 {
+	side := ruleSide(buy)
+	need := li.rules.InitMargin(side, price, qty, leverage)
+	if fee := li.rules.Fee(rule.Fill{Side: side, Price: price, Qty: qty, Maker: maker}, nil); fee.Currency == li.settle || fee.Currency == "" {
+		need += math.Max(fee.Total, 0)
+	}
+	return need
+}
+
+// EntryCheck is the outcome of CheckEntry.
+type EntryCheck struct {
+	Steps int64
+	Qty   float64
+	// Reduced tells that the funds covered only part of the wanted quantity (min_open_rate).
+	Reduced bool
+	// Need and Funds are what the wanted quantity commits and what the account had, in Currency.
+	Need, Funds float64
+	Currency    string
+}
+
+// CheckEntry validates an opening order of qty at price against the rules (status, short selling, lot and
+// minimum quantity, minimum notional: Book.CheckOrder) and against the account's funds: the settled cash of
+// the settlement currency for a fully paid instrument, the free margin (FreeFunds) for a margined one.
+// When the funds cover more than minRate of the order the quantity is reduced to what they cover; otherwise
+// the order is rejected with insufficient_funds. Every refusal is an *execution.OrderRejection.
+func (l *AccountLedger) CheckEntry(li *ledgerInst, buy bool, qty, price, leverage, minRate float64, maker bool, status string) (EntryCheck, error) {
+	req := execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Qty: qty, RefPrice: price, Status: status, Leverage: leverage}
+	if li.bond != nil {
+		_, req.AccruedPerUnit = l.accruedOf(li, 1, l.clockMS)
+	}
+	if li.under != nil {
+		req.UnderlyingPrice = l.underlyingPrice(li)
+	}
+	plan, err := l.book.CheckOrder(req)
+	if err != nil {
+		return EntryCheck{}, err
+	}
+	out := EntryCheck{Steps: plan.Steps, Qty: plan.Qty, Currency: li.settle}
+	if li.cash {
+		out.Funds = l.book.Cash(li.settle).BuyingPower(li.rules.Settlement().CashReuse).InexactFloat64()
+	} else {
+		free, ok := l.FreeFunds()
+		rate, known := l.Rate(l.base, li.settle)
+		if !ok || !known {
+			return out, &execution.OrderRejection{Instrument: li.id, Code: RejectValueUnavailable}
+		}
+		out.Funds = free * rate
+	}
+	out.Need = l.entryNeed(li, buy, plan.Qty, price, leverage, maker)
+	if out.Need <= out.Funds*(1+1e-12) {
+		return out, nil
+	}
+	if !(out.Funds > 0) || out.Funds/out.Need <= minRate {
+		return out, &execution.OrderRejection{Instrument: li.id, Code: execution.RejectInsufficientFunds}
+	}
+	// open what the funds cover, on the instrument's quantity grid
+	want := plan.Qty * out.Funds / out.Need
+	for i := 0; i < 6 && want > 0; i++ {
+		req.Qty = want
+		plan, err = l.book.CheckOrder(req)
+		if err != nil {
+			break
+		}
+		if l.entryNeed(li, buy, plan.Qty, price, leverage, maker) <= out.Funds {
+			out.Steps, out.Qty, out.Reduced = plan.Steps, plan.Qty, true
+			return out, nil
+		}
+		want = plan.Qty - math.Max(li.step, plan.Qty*1e-6)
+	}
+	return out, &execution.OrderRejection{Instrument: li.id, Code: execution.RejectInsufficientFunds}
+}
+
+func feeItemsOf(f execution.FeeBreakdown) ormo.FeeItems {
+	return ormo.FeeItems{Currency: f.Currency, Commission: f.Commission.InexactFloat64(), Tax: f.Tax.InexactFloat64(),
+		Transfer: f.Transfer.InexactFloat64(), Exchange: f.Exchange.InexactFloat64(), Other: f.Other.InexactFloat64()}
+}
+
+// applyTrade books one fill and adds the result to out.
+func (l *AccountLedger) applyTrade(out *ledgerFill, li *ledgerInst, orderID string, buy bool, offset rule.Offset, steps int64, price float64, maker bool, atMS int64, enter bool) error {
+	return l.bookTrade(out, li, execution.Trade{OrderID: orderID, Side: execSide(buy), Offset: offset, Steps: steps, Maker: maker, AtMS: atMS}, price, enter)
+}
+
+func (l *AccountLedger) bookTrade(out *ledgerFill, li *ledgerInst, trade execution.Trade, price float64, enter bool) error {
+	l.tradeSeq++
+	trade.ID, trade.Instrument = "t"+strconv.FormatUint(l.tradeSeq, 10), li.id
+	trade.Price, trade.AtMS = dnum.NewFromFloat(price), max(trade.AtMS, 0)
+	steps, atMS := trade.Steps, trade.AtMS
+	if li.bond != nil {
+		trade.Accrued, _ = l.accruedOf(li, steps, atMS)
+	}
+	res, err := l.book.ApplyTrade(trade)
+	if err != nil {
+		return err
+	}
+	l.ver++
+	if acc := trade.Accrued.InexactFloat64(); acc != 0 {
+		if trade.Side == execution.Buy {
+			acc = -acc
+		}
+		out.Accrued += acc
+	}
+	out.Qty += li.inst.Quantity(steps)
+	out.Price = price
+	out.Realized += res.Realized.InexactFloat64()
+	out.Fee += res.Fee.Total.InexactFloat64()
+	out.FeeCcy = res.Fee.Currency
+	out.Items = out.Items.Add(feeItemsOf(res.Fee))
+	for k := 0; k < res.N; k++ {
+		leg := res.Legs[k]
+		out.Legs = append(out.Legs, ormo.LedgerLeg{Enter: enter, Offset: leg.Offset.String(), Qty: li.inst.Quantity(leg.Steps), Price: price, AtMS: atMS})
+	}
+	if len(out.Legs) > 0 && res.N > 0 {
+		out.Legs[len(out.Legs)-1].Fee = res.Fee.Total.InexactFloat64()
+	}
+	return nil
+}
+
+// FillEntry books the fill of an opening order. orderID keys the working order, so that a per-order minimum
+// fee is charged once across its partial fills.
+func (l *AccountLedger) FillEntry(li *ledgerInst, orderID string, buy bool, steps int64, price, leverage float64, maker bool, atMS int64) (ledgerFill, error) {
+	offset := rule.OffsetNone
+	if li.inst.UsesOffsets() || li.inst.Hedged() {
+		offset = rule.OffsetOpen
+	}
+	var out ledgerFill
+	err := l.applyTrade(&out, li, orderID, buy, offset, steps, price, maker, atMS, true)
+	if err == nil {
+		li.leverage = leverage
+	}
+	return out, err
+}
+
+// nets reports whether the instrument keeps one net position that an order of either direction may reduce
+// or reverse (a one-way market that allows short positions).
+func (li *ledgerInst) nets() bool {
+	return !li.inst.UsesOffsets() && !li.inst.Hedged() && li.inst.ShortAllowed()
+}
+
+// CheckExit validates a reduction of qty (buy closes a short position): status, the sellable quantity
+// (T+N locks), lot rounding and the split into close-today / close-yesterday legs. On a netting instrument
+// the order's own direction may already have been netted away by other orders of the account, so only the
+// status is checked there.
+func (l *AccountLedger) CheckExit(li *ledgerInst, buy bool, qty float64, status string) error {
+	if li.nets() {
+		if why := rule.StatusReason(status, false); why != rule.OK {
+			return reject(li, why)
+		}
+		return nil
+	}
+	_, err := l.book.CheckOrder(execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Reduce: true, Qty: l.closable(li, buy, qty), Status: status})
+	return err
+}
+
+// closable clamps qty to the position it reduces when the difference is rounding noise of a restated order
+// (a split leaves fractions of a quantity step).
+func (l *AccountLedger) closable(li *ledgerInst, buy bool, qty float64) float64 {
+	pos := l.book.Position(li.id)
+	side := pos.Long
+	if buy {
+		side = pos.Short
+	}
+	if total := li.inst.Quantity(side.Total()); qty > total && qty-total < li.step {
+		return total
+	}
+	return qty
+}
+
+// FillExit books the fill of a reduction of qty at price: one trade per close leg the rules require
+// (close-today before close-yesterday where the venue distinguishes them). On a netting instrument the fill
+// reduces the opposite side and opens the rest.
+func (l *AccountLedger) FillExit(li *ledgerInst, orderID string, buy bool, qty, price float64, maker bool, atMS int64, status string) (ledgerFill, error) {
+	var out ledgerFill
+	if li.nets() {
+		steps := int64(math.Floor(qty/li.step + 1e-6))
+		if steps <= 0 {
+			return out, reject(li, rule.BelowLot)
+		}
+		return out, l.applyTrade(&out, li, orderID, buy, rule.OffsetNone, steps, price, maker, atMS, false)
+	}
+	plan, err := l.book.CheckOrder(execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Reduce: true, Qty: l.closable(li, buy, qty), Status: status})
+	if err != nil {
+		return out, err
+	}
+	for k := 0; k < plan.N; k++ {
+		leg := plan.Legs[k]
+		if err := l.applyTrade(&out, li, orderID, buy, leg.Send, leg.Steps, price, maker, atMS, false); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// BookFact books a fill as a fact, the way a venue report is booked: T+N sell locks are not enforced and a
+// close leg takes what the position has. It serves the final close of a run (positions the rules would not
+// let go today are still closed) and the replay of recorded orders, whose recorded fee is then authoritative
+// (fee nil = charged by the rule set).
+func (l *AccountLedger) BookFact(li *ledgerInst, orderID string, buy, enter bool, qty, price float64, maker bool, fee *execution.FeeBreakdown, atMS int64) (ledgerFill, error) {
+	var out ledgerFill
+	steps := int64(math.Floor(l.closableOr(li, buy, qty, enter)/li.step + 1e-6))
+	if steps <= 0 {
+		return out, reject(li, rule.BelowLot)
+	}
+	offset := rule.OffsetNone
+	if li.inst.UsesOffsets() || li.inst.Hedged() {
+		offset = rule.OffsetClose
+		if enter {
+			offset = rule.OffsetOpen
+		}
+	}
+	err := l.bookTrade(&out, li, execution.Trade{OrderID: orderID, Side: execSide(buy), Offset: offset, Steps: steps, Maker: maker,
+		AtMS: atMS, Fee: fee, Venue: true}, price, enter)
+	return out, err
+}
+
+func (l *AccountLedger) closableOr(li *ledgerInst, buy bool, qty float64, enter bool) float64 {
+	if enter || li.nets() {
+		return qty
+	}
+	return l.closable(li, buy, qty)
+}
+
+// CloseOrder ends a working order of the ledger (its fee state is final).
+func (l *AccountLedger) CloseOrder(orderID string) {
+	_ = l.book.CloseOrder(orderID)
+}
+
+// Exposure is the position of an instrument as strategies may use it: total and sellable quantity per side
+// (sellable excludes T+N locks and quantity reserved by working orders) and the today / yesterday split.
+type Exposure struct {
+	Long, Short                   float64
+	LongSellable, ShortSellable   float64
+	LongToday, ShortToday         float64
+	LongYesterday, ShortYesterday float64
+}
+
+// Exposure reads the ledger position of a catalog instrument (zero when the ledger never traded it).
+func (l *AccountLedger) Exposure(sid int32) Exposure {
+	li := l.insts[sid]
+	if li == nil {
+		return Exposure{}
+	}
+	pos := l.book.Position(li.id)
+	q := li.inst.Quantity
+	return Exposure{Long: q(pos.Long.Total()), Short: q(pos.Short.Total()),
+		LongSellable: q(pos.Long.Sellable()), ShortSellable: q(pos.Short.Sellable()),
+		LongToday: q(pos.Long.Today), ShortToday: q(pos.Short.Today),
+		LongYesterday: q(pos.Long.Yesterday), ShortYesterday: q(pos.Short.Yesterday)}
+}
+
+// ---- settlement events ----
+
+// ObserveBar feeds a finished bar of a registered instrument: its raw close is the instrument's mark and the
+// settlement price of its trading day (the bar's settle column, else the day's last close).
+func (l *AccountLedger) ObserveBar(li *ledgerInst, endMS int64, close, settle float64) {
+	l.emitter.ObservePrice(li.id, endMS, close)
+	if settle > 0 {
+		l.emitter.ObserveSettle(li.id, endMS, settle)
+	}
+	// A mark only changes the account value of a held instrument (or an FX source, see ObserveFXSource): a
+	// flat instrument keeps the cached value.
+	if l.valPriced || l.freePriced || l.book.Holds(li.id) {
+		l.ver++
+	}
+}
+
+// ObserveFXSource notes a bar of an instrument the account never traded. Its price matters only when the last
+// valuation converted a currency through a price source.
+func (l *AccountLedger) ObserveFXSource() {
+	if l.valPriced || l.freePriced {
+		l.ver++
+	}
+}
+
+// ObserveFunding schedules a funding settlement of a perpetual (longs pay a positive rate). A settlement
+// time is scheduled once.
+func (l *AccountLedger) ObserveFunding(li *ledgerInst, atMS int64, rate float64) {
+	if _, dup := li.funded[atMS]; dup || atMS <= 0 {
+		return
+	}
+	if li.funded == nil {
+		li.funded = map[int64]struct{}{}
+	}
+	li.funded[atMS] = struct{}{}
+	l.emitter.ObserveFunding(li.id, atMS, rate, 0)
+}
+
+// ObserveAdjEvent turns an ex-date event of the data layer (orm.AdjEvent) into ledger events at its ex time,
+// see CorpActionsOf.
+func (l *AccountLedger) ObserveAdjEvent(evt *orm.AdjEvent) {
+	if evt == nil || evt.Kind != orm.AdjEventCorpAction {
+		return
+	}
+	li := l.insts[evt.Sid]
+	if li == nil {
+		return
+	}
+	for _, a := range CorpActionsOf(li.id, evt, l.emitter.LastPrice(li.id)) {
+		l.emitter.AddCorpAction(a)
+	}
+}
+
+// CorpActionsOf is the one translation of an ex-date event of the data layer into ledger corporate actions of
+// instrument id, shared by the simulated ledger (back-test) and the embedded execution account (live, dry-run):
+// the corporate actions the event carries (corp_action rows), or, when only a vendor factor is known, the split
+// and cash dividend the factor implies (cash per old unit = last close x (1 - PriceRatio x ShareRatio)).
+func CorpActionsOf(id string, evt *orm.AdjEvent, lastClose float64) []execution.CorpAction {
+	if evt == nil || evt.Kind != orm.AdjEventCorpAction {
+		return nil
+	}
+	var out []execution.CorpAction
+	if len(evt.Actions) > 0 {
+		for _, a := range evt.Actions {
+			if a != nil {
+				out = append(out, execution.CorpAction{Instrument: id, ExMS: a.ExMS, Type: a.Type, Ratio: a.Ratio, Cash: a.Cash,
+					Currency: a.Currency, PayMS: a.PayMS})
+			}
+		}
+		return out
+	}
+	share := evt.ShareRatio
+	if !(share > 0) {
+		share = 1
+	}
+	if lastClose > 0 && evt.PriceRatio > 0 {
+		if cash := lastClose * (1 - evt.PriceRatio*share); cash > lastClose*1e-9 {
+			out = append(out, execution.CorpAction{Instrument: id, ExMS: evt.TimeMS, Type: execution.CorpDividend, Cash: cash})
+		}
+	}
+	if share != 1 {
+		out = append(out, execution.CorpAction{Instrument: id, ExMS: evt.TimeMS, Type: execution.CorpSplit, Ratio: share})
+	}
+	return out
+}
+
+// Due reports whether a settlement event is due at nowMS (a cheap check for the per-bar path).
+func (l *AccountLedger) Due(nowMS int64) bool {
+	if nowMS > l.clockMS {
+		l.clockMS = nowMS
+		if l.bonds > 0 {
+			// accrued interest moves with time: the cached account value is stale on every step
+			l.book.SetValuationTime(nowMS)
+			l.ver++
+		}
+	}
+	next := l.emitter.NextMS()
+	return next != 0 && next <= nowMS
+}
+
+// Advance applies every settlement event due at or before nowMS to the book, in time order: trading-day
+// rolls, daily marks, funding, swap, corporate actions, expiry. Events the instrument's rules do not have
+// are ignored; an unsupported one (physical delivery) is reported once and skipped.
+func (l *AccountLedger) Advance(nowMS int64) error {
+	if !l.Due(nowMS) {
+		return nil
+	}
+	return l.emitter.Advance(nowMS, l.applyEvent)
+}
+
+func (l *AccountLedger) applyEvent(ev execution.BookEvent) error {
+	res, err := l.book.Apply(ev)
+	if err != nil {
+		if errors.Is(err, execution.ErrNotApplicable) {
+			return nil
+		}
+		if errors.Is(err, execution.ErrUnsupported) {
+			l.warnOnce("unsupported:"+string(ev.Kind)+":"+ev.Instrument, "settlement event is not supported and was skipped", "kind", string(ev.Kind),
+				"instrument", l.symbolOf(ev.Instrument), "err", err.Error())
+			return nil
+		}
+		return fmt.Errorf("%s %s at %d: %w", ev.Kind, l.symbolOf(ev.Instrument), ev.AtMS, err)
+	}
+	l.ver++
+	if l.onEvent != nil && res.Applied {
+		l.onEvent(ev, res)
+	}
+	return nil
+}
+
+// ApplyCash books an explicit cash amount of an instrument (positive credits the account) as a funding
+// settlement: the approximate funding of a back-test without funding data.
+func (l *AccountLedger) ApplyCash(li *ledgerInst, kind execution.EventKind, amount float64, atMS int64) error {
+	if amount == 0 {
+		return nil
+	}
+	l.deposits++
+	_, err := l.book.Apply(execution.BookEvent{ID: "cash:" + strconv.Itoa(l.deposits), Kind: kind, AtMS: max(atMS, 0), Instrument: li.id,
+		Amount: dnum.NewFromFloat(amount).Round(li.inst.MoneyScale)})
+	l.ver++
+	if errors.Is(err, execution.ErrNotApplicable) {
+		return nil
+	}
+	return err
+}
+
+// LiquidationDue reports whether the account's equity no longer covers the maintenance margin of its
+// margined positions (AccountValue.LiquidationDue). Accounts holding only fully paid instruments are never
+// liquidated. An unavailable value is not a decision: ok is false and the caller must not liquidate.
+func (l *AccountLedger) LiquidationDue() (due bool, value execution.AccountValue, ok bool) {
+	if l.margined == 0 {
+		return false, execution.AccountValue{}, true
+	}
+	v, err := l.Value()
+	if err != nil || !v.Available {
+		return false, v, false
+	}
+	due, err = v.LiquidationDue()
+	return due, v, err == nil
+}
+
+// ---- replay of recorded orders (reports) ----
+
+// ReplayFill books one leg of a recorded order into the simulated account as a fact: its recorded quantity,
+// average price and fee, and on the exit leg the funding and income the order recorded. Reports use it to
+// rebuild an account's equity from an order list.
+func (w *BanWallets) ReplayFill(od *ormo.InOutOrder, enter bool) error {
+	l, err := w.ensureLedger()
+	if err != nil {
+		return err
+	}
+	li, err := l.Instrument(int32(od.Sid))
+	if err != nil {
+		return err
+	}
+	sub, buy := od.Enter, !od.Short
+	if !enter {
+		sub, buy = od.Exit, od.Short
+	}
+	if sub == nil || !(sub.Filled > 0) || !(sub.Average > 0) {
+		return nil
+	}
+	feeCcy := sub.FeeType
+	if feeCcy == "" {
+		feeCcy = li.settle
+	}
+	total := dnum.NewFromFloat(sub.Fee)
+	fee := &execution.FeeBreakdown{Currency: feeCcy, Total: total, Commission: total}
+	if enter {
+		li.leverage = od.Leverage
+	}
+	if _, err = l.BookFact(li, "", buy, enter, sub.Filled, sub.Average, false, fee, sub.UpdateAt); err != nil {
+		return err
+	}
+	if !enter {
+		if ol := od.Ledger(); ol != nil {
+			if err = l.ApplyCash(li, execution.EventFunding, ol.Funding+ol.Income, sub.UpdateAt); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ObserveMark gives the simulated ledger the mark of an instrument (a raw price) outside the order
+// manager's bar feed (report replay).
+func (w *BanWallets) ObserveMark(sid int32, atMS int64, price float64) {
+	if w == nil || w.ledger == nil {
+		return
+	}
+	if li := w.ledger.insts[sid]; li != nil && price > 0 {
+		w.ledger.emitter.ObservePrice(li.id, atMS, price)
+	}
+	w.ledger.ver++
+}
+
+// LiquidationDue reports whether the simulated account's equity no longer covers the maintenance margin of
+// its margined positions. valued is false when the account cannot be valued now (no decision is made).
+func (w *BanWallets) LiquidationDue() (due, valued bool) {
+	if w == nil || w.ledger == nil {
+		return false, true
+	}
+	due, _, valued = w.ledger.LiquidationDue()
+	return due, valued
+}

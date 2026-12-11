@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/utils"
 	"github.com/gofiber/fiber/v2"
 )
@@ -19,10 +18,6 @@ import (
 type csvRow struct {
 	timeMS int64
 	values map[string]float64
-}
-
-func RegApiCsv(api fiber.Router) {
-	RegApiCsvAt(api, config.GetDataDir())
 }
 
 // RegApiCsvAt registers CSV endpoints against one explicit runtime data root.

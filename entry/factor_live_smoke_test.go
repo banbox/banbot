@@ -14,13 +14,13 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 	"gopkg.in/yaml.v3"
 )
 
@@ -44,8 +44,16 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if cfg.Env != core.RunEnvProd || cfg.MarketType != banexg.MarketLinear {
-		t.Fatal("smoke requires env: prod and market_type: linear")
+	if normErr := cfg.NormalizeMarkets(); normErr != nil {
+		t.Fatal(normErr.Short())
+	}
+	smokeLabels := cfg.MarketLabels()
+	if len(smokeLabels) != 1 {
+		t.Fatalf("smoke requires one market, got %v", smokeLabels)
+	}
+	smokeMarket := cfg.Markets[smokeLabels[0]]
+	if cfg.Env != core.RunEnvProd || smokeMarket.Type != banexg.MarketLinear || smokeMarket.TradeVenue() == "" {
+		t.Fatal("smoke requires env: prod and one linear market with a broker")
 	}
 	var names []string
 	for name, account := range cfg.Accounts {
@@ -64,11 +72,15 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if cfg.Accounts[accountName] == nil || cfg.Accounts[accountName].NoTrade {
 		t.Fatal("unknown or nontrading smoke account")
 	}
-	exchange, sdkErr := exg.NewForRuntime(config.NewSnapshot(&cfg), false)
+	smokeMarkets, sdkErr := exg.NewMarkets(&cfg, exg.MarketOptions{Env: cfg.Env, RealAccounts: true})
 	if sdkErr != nil {
 		t.Fatal(sdkErr.Short())
 	}
-	t.Cleanup(func() { exchange.Close() })
+	t.Cleanup(smokeMarkets.Close)
+	exchange, sdkErr := smokeMarkets.First().TradeExchange()
+	if sdkErr != nil {
+		t.Fatal(sdkErr.Short())
+	}
 	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamAccount: accountName, banexg.ParamContext: ctx}); err != nil {
 		t.Fatal(err.Short())
 	}
@@ -80,14 +92,14 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if sdkErr != nil {
 		t.Fatal(sdkErr.Short())
 	}
-	unit, err := execution.InstrumentFromBanexgMarket(symbol, market, exchange.GetExg().CurrenciesByCode[market.Settle])
+	unit, err := execution.InstrumentFromBanexgMarket(symbol, market, exchange.GetExg().CurrenciesByCode[market.Settle], banexgRules("test", market))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if unit.SettlementCurrency != "USDT" {
 		t.Fatal("smoke limits are denominated in USDT")
 	}
-	key := execution.AccountKey{VenueSessionIdentity: fmt.Sprintf("%s/%s/prod", cfg.Exchange.Name, cfg.MarketType), Account: accountName, SettlementDomain: "USDT"}
+	key := execution.AccountKey{VenueSessionIdentity: fmt.Sprintf("%s/%s/prod", smokeMarket.TradeVenue(), smokeMarket.Type), Account: accountName, SettlementDomain: "USDT"}
 	newAdapter := func() *execution.BanexgAdapter {
 		adapter, err := execution.NewBanexgAdapter(ctx, exchange, execution.BanexgAdapterConfig{Account: key, Instruments: []execution.BanexgInstrument{{Symbol: symbol, Instrument: unit}}, Transport: execution.NewBanexgTransport()})
 		if err != nil {
@@ -153,7 +165,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 			t.Log("production cleanup verified: no orders or positions")
 		}
 	})
-	capital := map[execution.StrategyID]decimal.Decimal{"smoke-long": decimal.NewFromInt(10), "smoke-short": decimal.NewFromInt(10)}
+	capital := map[execution.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}
 	if err := account.BootstrapCapital(ctx, capital, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
@@ -182,13 +194,13 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	price := quote.Bid.Add(quote.Ask).Div(decimal.NewFromInt(2))
-	steps := decimal.NewFromInt(6).Div(unit.Notional(1, price)).Ceil().IntPart()
+	price := quote.Bid.Add(quote.Ask).Div(dnum.NewFromInt(2))
+	steps := dnum.NewFromInt(6).Div(unit.Notional(1, price)).Ceil().IntPart()
 	steps = max(steps, unit.MinSteps)
-	if unit.Notional(steps, quote.Ask).GreaterThan(decimal.NewFromInt(10)) || unit.Notional(steps, quote.Bid).LessThan(unit.MinNotional) {
+	if unit.Notional(steps, quote.Ask).GreaterThan(dnum.NewFromInt(10)) || unit.Notional(steps, quote.Bid).LessThan(unit.MinNotional) {
 		t.Fatal("venue minimum cannot fit the 10 USDT smoke cap")
 	}
-	risk := execution.PortfolioRisk{MarginRate: decimal.NewFromInt(1), MaxAccountMargin: decimal.NewFromInt(10), MaxVirtualGross: decimal.NewFromInt(20), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"smoke-long": decimal.NewFromInt(10), "smoke-short": decimal.NewFromInt(10)}}
+	risk := execution.PortfolioRisk{MarginRate: dnum.NewFromInt(1), MaxAccountMargin: dnum.NewFromInt(10), MaxVirtualGross: dnum.NewFromInt(20), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}}
 	makeSink := func(id string) *runner.AccountSink {
 		sink := &runner.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]execution.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
 			return adapter.Observe(ctx, id)
@@ -206,11 +218,11 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mid := quote.Bid.Add(quote.Ask).Div(decimal.NewFromInt(2))
+		mid := quote.Bid.Add(quote.Ask).Div(dnum.NewFromInt(2))
 		// Add half a step to avoid float rounding below an integer quantity.
-		weight := decimal.NewFromInt(steps).Add(decimal.RequireFromString("0.5")).Mul(unit.Notional(1, mid)).Div(decimal.NewFromInt(10)).InexactFloat64()
+		weight := dnum.NewFromInt(steps).Add(dnum.RequireFromString("0.5")).Mul(unit.Notional(1, mid)).Div(dnum.NewFromInt(10)).InexactFloat64()
 		if steps < 0 {
-			weight = decimal.NewFromInt(steps).Sub(decimal.RequireFromString("0.5")).Mul(unit.Notional(1, mid)).Div(decimal.NewFromInt(10)).InexactFloat64()
+			weight = dnum.NewFromInt(steps).Sub(dnum.RequireFromString("0.5")).Mul(unit.Notional(1, mid)).Div(dnum.NewFromInt(10)).InexactFloat64()
 		}
 		if steps == 0 {
 			weight = 0
@@ -288,7 +300,7 @@ func cleanupFactorSmoke(ctx context.Context, account *execution.SharedAccountBor
 		if err != nil {
 			return err
 		}
-		if unit.Notional(steps, quote.Ask).Abs().GreaterThan(decimal.NewFromInt(12)) {
+		if unit.Notional(steps, quote.Ask).Abs().GreaterThan(dnum.NewFromInt(12)) {
 			return errors.New("cleanup refuses unexplained position larger than smoke budget")
 		}
 		side := banexg.OdSideSell
@@ -296,7 +308,7 @@ func cleanupFactorSmoke(ctx context.Context, account *execution.SharedAccountBor
 			side = banexg.OdSideBuy
 			steps = -steps
 		}
-		_, sdkErr := exchange.CreateOrder(symbol, banexg.OdTypeMarket, side, decimal.NewFromInt(steps).Mul(unit.QuantityStep).InexactFloat64(), 0, map[string]any{banexg.ParamAccount: account.AccountKey().Account, banexg.ParamContext: ctx, banexg.ParamRetry: 0, banexg.ParamReduceOnly: true, banexg.ParamClientOrderId: fmt.Sprintf("smoke-clean-%d", time.Now().UnixMilli())})
+		_, sdkErr := exchange.CreateOrder(symbol, banexg.OdTypeMarket, side, dnum.NewFromInt(steps).Mul(unit.QuantityStep).InexactFloat64(), 0, map[string]any{banexg.ParamAccount: account.AccountKey().Account, banexg.ParamContext: ctx, banexg.ParamRetry: 0, banexg.ParamReduceOnly: true, banexg.ParamClientOrderId: fmt.Sprintf("smoke-clean-%d", time.Now().UnixMilli())})
 		if sdkErr != nil {
 			return sdkErr
 		}

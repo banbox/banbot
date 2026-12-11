@@ -1,8 +1,8 @@
 package biz
 
 import (
+	"fmt"
 	"github.com/banbox/banbot/com"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banexg/log"
@@ -21,49 +21,21 @@ func NewTelegramOrderManagerWithRuntimeDeps(deps RuntimeDeps) *TelegramOrderMana
 
 // GetActiveOrders 获取活跃订单列表
 func (m *TelegramOrderManager) GetActiveOrders(account string) ([]*rpc.OrderInfo, error) {
-	if m.deps != nil {
-		openOrders, lock := m.deps.Orders.GetOpenODs(account)
-		lock.Lock()
-		defer lock.Unlock()
-		result := make([]*rpc.OrderInfo, 0, len(openOrders))
-		for _, order := range openOrders {
-			// Hub/shared runtimes keep closed (archived) projections in this registry too.
-			if order.Status >= ormo.InOutStatusFullExit {
-				continue
-			}
-			price := m.deps.Market.Prices.GetPriceSafeExpAt(m.deps.Clock.TimeMS(), order.Symbol, "", com.Day10MSecs)
-			result = append(result, buildTelegramOrderInfo(order, account, price))
+	if m == nil || m.deps == nil || m.deps.Orders == nil || m.deps.Market == nil || m.deps.Market.Prices == nil || m.deps.Clock == nil {
+		return nil, fmt.Errorf("telegram order manager requires runtime dependencies")
+	}
+	openOrders, lock := m.deps.Orders.GetOpenODs(account)
+	lock.Lock()
+	defer lock.Unlock()
+	result := make([]*rpc.OrderInfo, 0, len(openOrders))
+	for _, order := range openOrders {
+		// Hub/shared runtimes keep closed (archived) projections in this registry too.
+		if order.Status >= ormo.InOutStatusFullExit {
+			continue
 		}
-		return result, nil
+		price := m.deps.Market.Prices.GetPriceSafeExpAt(m.deps.Clock.TimeMS(), int32(order.Sid), "", com.Day10MSecs)
+		result = append(result, buildTelegramOrderInfo(order, account, price))
 	}
-	sess, conn, err := ormo.Conn(orm.DbTrades, false)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-
-	taskId := ormo.GetTaskID(account)
-	orders, getErr := sess.GetOrders(ormo.GetOrdersArgs{
-		TaskID: taskId,
-		Status: 1, // 1表示未平仓
-	})
-
-	if getErr != nil {
-		return nil, getErr
-	}
-
-	var result []*rpc.OrderInfo
-	for _, order := range orders {
-		currentPrice := com.GetPriceSafe(order.Symbol, "")
-		if currentPrice <= 0 {
-			if priceErr := com.EnsureLatestPrice(order.Symbol); priceErr != nil {
-				log.Debug("refresh telegram order price fail", zap.String("symbol", order.Symbol), zap.Error(priceErr))
-			}
-			currentPrice = com.GetPriceSafe(order.Symbol, "")
-		}
-		result = append(result, buildTelegramOrderInfo(order, account, currentPrice))
-	}
-
 	return result, nil
 }
 
@@ -155,33 +127,7 @@ func (m *TelegramOrderManager) EnableTrading(account string) error {
 
 // GetOrderStats 获取订单统计信息
 func (m *TelegramOrderManager) GetOrderStats(account string) (longCount, shortCount int, err error) {
-	if m.deps != nil {
-		orders, err := m.GetActiveOrders(account)
-		for _, order := range orders {
-			if order.Short {
-				shortCount++
-			} else {
-				longCount++
-			}
-		}
-		return longCount, shortCount, err
-	}
-	sess, conn, connErr := ormo.Conn(orm.DbTrades, false)
-	if connErr != nil {
-		return 0, 0, connErr
-	}
-	defer conn.Close()
-
-	taskId := ormo.GetTaskID(account)
-	orders, getErr := sess.GetOrders(ormo.GetOrdersArgs{
-		TaskID: taskId,
-		Status: 1, // 1表示未平仓
-	})
-
-	if getErr != nil {
-		return 0, 0, getErr
-	}
-
+	orders, err := m.GetActiveOrders(account)
 	for _, order := range orders {
 		if order.Short {
 			shortCount++
@@ -189,8 +135,7 @@ func (m *TelegramOrderManager) GetOrderStats(account string) (longCount, shortCo
 			longCount++
 		}
 	}
-
-	return longCount, shortCount, nil
+	return longCount, shortCount, err
 }
 
 // refreshStaleWalletForDisplay 展示前若余额长时间未拉取，先同步最新余额

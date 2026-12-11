@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"go.uber.org/zap"
 )
 
@@ -206,7 +206,7 @@ func (m *HubOrderMgr) planLegacyOrder(order *sharedTSOrder, pending map[string]e
 	if err != nil {
 		return l, err
 	}
-	l.metadata = execution.TimeSeriesMetadata{OrderID: order.ID, StrategyName: order.StrategyName, Symbol: order.Symbol, TimeFrame: order.TimeFrame, EnterTag: order.Request.Tag, Short: order.Request.Short, CreatedMS: order.CreatedMS, InitPrice: decimal.NewFromFloat(order.InitPrice), Payload: payload}
+	l.metadata = execution.TimeSeriesMetadata{OrderID: order.ID, StrategyName: order.StrategyName, Symbol: order.Symbol, TimeFrame: order.TimeFrame, EnterTag: order.Request.Tag, Short: order.Request.Short, CreatedMS: order.CreatedMS, InitPrice: dnum.NewFromFloat(order.InitPrice), Payload: payload}
 	if order.Exit != nil && order.LastProtection == "" {
 		l.metadata.ExitTag = order.ExitTag // explicit strategy exit in flight
 	}

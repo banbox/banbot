@@ -11,22 +11,33 @@ import (
 
 func enableStrictHistoricalIntrabarTest(t *testing.T) {
 	t.Helper()
-	oldMode, oldData := core.BackTestMode, config.Data
+	oldMode, oldData := core.BackTestMode, testCfg
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data = oldMode, oldData
+		core.BackTestMode, testCfg = oldMode, oldData
 	})
 	core.BackTestMode = true
+}
+
+// intrabarMgrForTest binds a local manager to a snapshot of the run mode and
+// configuration the test set so far; the legacy intrabar switch is read only
+// from that binding.
+func intrabarMgrForTest(t testing.TB) *LocalOrderMgr {
+	t.Helper()
+	deps := processDepsForTest(t)
+	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{runtimeCore: deps.Core}}
+	mgr.runtimeCfg = makeRuntimeOrderConfig(*deps, config.DefAcc)
+	return mgr
 }
 
 func TestLegacyIntrabarRestoresHistoricalPricePath(t *testing.T) {
 	enableStrictHistoricalIntrabarTest(t)
 	bar := &orm.SeriesOHLCV{Open: 100, High: 110, Low: 90, Close: 105}
 
-	config.Data.BTLegacyIntrabar = false
-	currentPrice := simMarketPrice(bar, 0.1)
-	config.Data.BTLegacyIntrabar = true
-	legacyPrice := simMarketPrice(bar, 0.1)
-	legacyRate := simMarketRate(bar, 95, true, true, 0)
+	testCfg.BTLegacyIntrabar = false
+	currentPrice := intrabarMgrForTest(t).simMarketPrice(bar, 0.1)
+	testCfg.BTLegacyIntrabar = true
+	legacyPrice := intrabarMgrForTest(t).simMarketPrice(bar, 0.1)
+	legacyRate := intrabarMgrForTest(t).simMarketRate(bar, 95, true, true, 0)
 
 	if math.Abs(legacyPrice-96.5) > 1e-12 {
 		t.Fatalf("legacy price = %.12f, want 96.5", legacyPrice)
@@ -44,15 +55,15 @@ func TestLegacyIntrabarMatchesHistoricalJob13Prices(t *testing.T) {
 
 	entry := &orm.SeriesOHLCV{Open: 0.021696, High: 0.021858, Low: 0.021502, Close: 0.021551}
 	exit := &orm.SeriesOHLCV{Open: 0.020683, High: 0.020779, Low: 0.020201, Close: 0.020485}
-	config.Data.BTLegacyIntrabar = false
-	if got := simMarketPrice(entry, 1.0/960.0); math.Abs(got-0.0216952928125) > 1e-15 {
+	testCfg.BTLegacyIntrabar = false
+	if got := intrabarMgrForTest(t).simMarketPrice(entry, 1.0/960.0); math.Abs(got-0.0216952928125) > 1e-15 {
 		t.Fatalf("current entry price = %.15f, want %.15f", got, 0.0216952928125)
 	}
-	config.Data.BTLegacyIntrabar = true
-	if got := simMarketPrice(entry, 1.0/960.0); math.Abs(got-0.021696590625) > 1e-15 {
+	testCfg.BTLegacyIntrabar = true
+	if got := intrabarMgrForTest(t).simMarketPrice(entry, 1.0/960.0); math.Abs(got-0.021696590625) > 1e-15 {
 		t.Fatalf("historical entry price = %.15f, want %.15f", got, 0.021696590625)
 	}
-	if got := simMarketPrice(exit, 1.0/960.0); math.Abs(got-0.0206839979166667) > 1e-15 {
+	if got := intrabarMgrForTest(t).simMarketPrice(exit, 1.0/960.0); math.Abs(got-0.0206839979166667) > 1e-15 {
 		t.Fatalf("historical exit price = %.15f, want %.15f", got, 0.0206839979166667)
 	}
 }
@@ -62,10 +73,10 @@ func TestLegacyIntrabarFlagDoesNotAffectNonBacktestSimulation(t *testing.T) {
 	bar := &orm.SeriesOHLCV{Open: 100, High: 110, Low: 90, Close: 105}
 
 	core.BackTestMode = false
-	config.Data.BTLegacyIntrabar = false
-	want := simMarketPrice(bar, 0.1)
-	config.Data.BTLegacyIntrabar = true
-	if got := simMarketPrice(bar, 0.1); got != want {
+	testCfg.BTLegacyIntrabar = false
+	want := intrabarMgrForTest(t).simMarketPrice(bar, 0.1)
+	testCfg.BTLegacyIntrabar = true
+	if got := intrabarMgrForTest(t).simMarketPrice(bar, 0.1); got != want {
 		t.Fatalf("non-backtest price = %.12f, want current semantics %.12f", got, want)
 	}
 }
@@ -88,7 +99,7 @@ func TestLocalOrderMgrIntrabarHelpersUseRuntimeMode(t *testing.T) {
 				BTLegacyIntrabar: test.legacy,
 				Accounts:         map[string]*config.AccountConfig{config.DefAcc: {}},
 			})
-			mgr := &LocalOrderMgr{OrderMgr: OrderMgr{runtimeDeps: true, runtimeCore: state}}
+			mgr := &LocalOrderMgr{OrderMgr: OrderMgr{runtimeCore: state}}
 			mgr.runtimeCfg = makeRuntimeOrderConfig(RuntimeDeps{
 				Core:   state,
 				Config: runtimeConfig,
@@ -137,8 +148,8 @@ func TestStopEntryTriggerPreservesModeSemantics(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			core.BackTestMode = test.backtest
-			config.Data.BTLegacyIntrabar = test.legacy
-			if got := stopEntryTriggered(test.isBuy, test.trigger, 90, 110); got != test.want {
+			testCfg.BTLegacyIntrabar = test.legacy
+			if got := stopEntryTriggeredWith(test.isBuy, test.trigger, 90, 110, intrabarMgrForTest(t).legacyIntrabarEnabled()); got != test.want {
 				t.Fatalf("triggered = %v, want %v", got, test.want)
 			}
 		})
@@ -148,7 +159,7 @@ func TestStopEntryTriggerPreservesModeSemantics(t *testing.T) {
 func TestLegacyEntryStopAlreadyCrossed(t *testing.T) {
 	enableStrictHistoricalIntrabarTest(t)
 
-	config.Data.BTLegacyIntrabar = true
+	testCfg.BTLegacyIntrabar = true
 	tests := []struct {
 		name        string
 		short       bool
@@ -164,19 +175,19 @@ func TestLegacyEntryStopAlreadyCrossed(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := legacyEntryStopAlreadyCrossed(test.short, test.stop, test.price); got != test.want {
+			if got := legacyEntryStopAlreadyCrossedWith(test.short, test.stop, test.price, intrabarMgrForTest(t).legacyIntrabarEnabled()); got != test.want {
 				t.Fatalf("crossed = %v, want %v", got, test.want)
 			}
 		})
 	}
 
-	config.Data.BTLegacyIntrabar = false
-	if legacyEntryStopAlreadyCrossed(false, 90, 100) {
+	testCfg.BTLegacyIntrabar = false
+	if legacyEntryStopAlreadyCrossedWith(false, 90, 100, intrabarMgrForTest(t).legacyIntrabarEnabled()) {
 		t.Fatal("current backtests must retain current stop validation")
 	}
-	config.Data.BTLegacyIntrabar = true
+	testCfg.BTLegacyIntrabar = true
 	core.BackTestMode = false
-	if legacyEntryStopAlreadyCrossed(false, 90, 100) {
+	if legacyEntryStopAlreadyCrossedWith(false, 90, 100, intrabarMgrForTest(t).legacyIntrabarEnabled()) {
 		t.Fatal("non-backtest simulation must retain current stop validation")
 	}
 }
@@ -184,7 +195,7 @@ func TestLegacyEntryStopAlreadyCrossed(t *testing.T) {
 func TestEntryInitPricePreservesLegacyPendingStops(t *testing.T) {
 	enableStrictHistoricalIntrabarTest(t)
 
-	config.Data.BTLegacyIntrabar = true
+	testCfg.BTLegacyIntrabar = true
 	for _, test := range []struct {
 		name               string
 		short              bool
@@ -198,17 +209,17 @@ func TestEntryInitPricePreservesLegacyPendingStops(t *testing.T) {
 		{"short limit", true, 0, 110, 100, 110},
 	} {
 		t.Run("legacy_"+test.name, func(t *testing.T) {
-			if got := entryInitPrice(test.short, test.stop, test.limit, test.price); got != test.want {
+			if got := entryInitPriceWith(test.short, test.stop, test.limit, test.price, intrabarMgrForTest(t).legacyIntrabarEnabled()); got != test.want {
 				t.Fatalf("init price = %v, want %v", got, test.want)
 			}
 		})
 	}
 
-	config.Data.BTLegacyIntrabar = false
-	if got := entryInitPrice(false, 110, 0, 100); got != 110 {
+	testCfg.BTLegacyIntrabar = false
+	if got := entryInitPriceWith(false, 110, 0, 100, intrabarMgrForTest(t).legacyIntrabarEnabled()); got != 110 {
 		t.Fatalf("current long stop init price = %v, want 110", got)
 	}
-	if got := entryInitPrice(true, 90, 0, 100); got != 90 {
+	if got := entryInitPriceWith(true, 90, 0, 100, intrabarMgrForTest(t).legacyIntrabarEnabled()); got != 90 {
 		t.Fatalf("current short stop init price = %v, want 90", got)
 	}
 }

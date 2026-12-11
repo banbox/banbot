@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
@@ -22,7 +23,7 @@ func TestHandleDataToolsReleasesAdmissionAfterExchangeFailure(t *testing.T) {
 	app := fiber.New()
 	server := newDevServer(DevDeps{})
 	app.Post("/data_tools", server.handleDataTools)
-	req := httptest.NewRequest("POST", "/data_tools", strings.NewReader(`{"action":"download","exchange":"missing-exchange","market":"spot","pairs":["BTC/USDT"],"periods":["1m"],"startMs":1,"endMs":2,"force":true}`))
+	req := httptest.NewRequest("POST", "/data_tools", strings.NewReader(`{"action":"download","market":"missing-market","pairs":["BTC/USDT"],"periods":["1m"],"startMs":1,"endMs":2,"force":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	if _, err := app.Test(req); err != nil {
 		t.Fatalf("data tools request failed: %v", err)
@@ -37,7 +38,7 @@ func TestMaintenanceImportCancellation(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestDevServer(dir)
 	defer func() { s.Stop(); s.Join() }()
-	s.Data.ExchangeName, s.Data.MarketType = "fixture", "spot"
+	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	started := make(chan struct{})
 	s.maintenance = func(ctx context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *utils.StagedPrg) *errs.Error {
 		args.ReportMaintenanceStage(MaintenanceImporting)
@@ -94,14 +95,14 @@ func TestMaintenanceImportCancellation(t *testing.T) {
 func TestMaintenanceDownloadFailure(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer func() { s.Stop(); s.Join() }()
-	s.Data.ExchangeName, s.Data.MarketType = "fixture", "spot"
+	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *utils.StagedPrg) *errs.Error {
 		args.ReportMaintenanceStage(MaintenanceDownloading)
 		progress.SetProgress("downKline", 0.2)
 		args.AddMaintenanceRecords(7)
 		return errs.NewMsg(core.ErrDbExecFail, "internal database diagnostic")
 	}
-	args := map[string]any{"action": "download", "force": true, "exchange": "fixture", "market": "spot", "pairs": []string{"BTC/USDT"},
+	args := map[string]any{"action": "download", "force": true, "market": "fixture_spot", "pairs": []string{"BTC/USDT"},
 		"periods": []string{"1m"}, "startMs": 60000, "endMs": 180000}
 	result := submitMaintenanceHTTP(t, s, args)
 	if result.Code != 200 || result.TaskID == 0 {
@@ -122,7 +123,7 @@ func TestMaintenanceMCPDownloadPersistsSuccessAndIdempotency(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestDevServer(dir)
 	defer func() { s.Stop(); s.Join() }()
-	s.Data.ExchangeName, s.Data.MarketType = "fixture", "spot"
+	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *utils.StagedPrg) *errs.Error {
 		args.ReportMaintenanceStage(MaintenanceDownloading)
 		progress.SetProgress("downKline", 0.5)
@@ -130,7 +131,7 @@ func TestMaintenanceMCPDownloadPersistsSuccessAndIdempotency(t *testing.T) {
 		args.AddMaintenanceRecords(5)
 		return nil
 	}
-	args := mcpDownloadArgs{Key: "persisted-download", Exchange: "fixture", Market: "spot",
+	args := mcpDownloadArgs{Key: "persisted-download", Market: "fixture_spot",
 		Pairs: []string{"BTC/USDT"}, Periods: []string{"1m"}, StartMS: 60000, EndMS: 180000}
 	var source mcp.Source
 	if _, err := s.mcpDownload(t.Context(), args, &source); err != nil || source.TaskID == nil {

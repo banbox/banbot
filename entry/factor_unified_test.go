@@ -15,9 +15,20 @@ import (
 	"github.com/banbox/banbot/orm"
 )
 
+// realTempDir is t.TempDir with symlinks resolved: the config loaders report
+// canonical paths, and on macOS the default TMPDIR lives behind /var -> /private/var.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func factorYAMLFixture(t *testing.T) (string, string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	archive := filepath.Join(dir, "data.gob")
 	store, _ := factor.NewVersionStore(100)
 	const hour int64 = 3600000
@@ -132,7 +143,7 @@ func TestFlatFactorYAMLWithoutMarkerResolvesArchiveAndAccountOrigin(t *testing.T
 }
 
 func TestFactorArchiveSchemaPreservesLargeIntegerAndRejectsLoss(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	input := filepath.Join(dir, "rows.jsonl")
 	archive := filepath.Join(dir, "archive.gob")
 	schema := filepath.Join(dir, "schema.yml")

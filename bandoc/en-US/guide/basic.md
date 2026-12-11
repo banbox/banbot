@@ -15,17 +15,17 @@ This page introduces some basic principles and concepts of banbot.
 All profit calculations of banbot include fees. For backtesting, hyperparameter optimization, and real-time simulation modes, the default exchange fees will be used. For live trading, the actual fees charged by the exchange (after deducting rebates, etc.) will be applied.
 
 ## Symbol Naming
-For cryptocurrencies, it is usually in the format Base/Quote (e.g., Spot BTC/USDT, USDT-margined contract BTC/USDT:USDT, Coin-margined contract BTC/USDT:BTC). **It is recommended to write only the Base part directly in `pairs`**, and banbot will automatically complete the trading pair based on the first item in `stake_currency` and `market_type`.
+For cryptocurrencies, it is usually in the format Base/Quote (e.g., Spot BTC/USDT, USDT-margined contract BTC/USDT:USDT, Coin-margined contract BTC/USDT:BTC). **It is recommended to write only the Base part directly in `pairs`**, and banbot will automatically complete the trading pair based on the market's `type` and the first item of its `quote`.
 
 ```yaml
-stake_currency: [USDT]
-market_type: spot
+markets:
+  crypto: {venue: binance, type: spot, quote: USDT}
 pairs: [BTC, ETH, DASH]
 ```
 The above configuration is exactly the same as the following configuration:
 ```yaml
-stake_currency: [USDT]
-market_type: spot
+markets:
+  crypto: {venue: binance, type: spot, quote: USDT}
 pairs: [BTC/USDT, ETH/USDT, DASH/USDT]
 ```
 
@@ -57,7 +57,7 @@ In spot trading, trading pairs are divided into two parts separated by "/", with
 ```
 In contract trading, trading pairs are divided into three parts separated by ":", representing base currency/quote currency:settlement currency. The settlement currency is the currency used for margin and profit/loss calculation.
 
-Contracts are divided into two types based on the settlement currency: linear contracts (U-based contracts) and inverse contracts (coin-based contracts). The former uses stablecoins such as USDT/USDC as the settlement currency, while the latter uses digital currencies such as BTC/ETH as the settlement currency. In the yml file, `market_type` is configured as `linear` and `inverse` to enable linear or inverse contracts.
+Contracts are divided into two types based on the settlement currency: linear contracts (U-based contracts) and inverse contracts (coin-based contracts). The former uses stablecoins such as USDT/USDC as the settlement currency, while the latter uses digital currencies such as BTC/ETH as the settlement currency. In the yml file, set the market's `type` (`markets.<label>.type`) to `linear` or `inverse` to make it a linear or an inverse contract market.
 
 Contracts are also divided into perpetual contracts and delivery contracts based on whether there is a delivery date:
 ```text
@@ -73,7 +73,7 @@ Contracts are also divided into perpetual contracts and delivery contracts based
 'BTC/USDT:BTC-211225'  // BTC/USDT inverse contract settled in BTC with delivery date 2021-12-25
 'BTC/USDT:USDT-210625' // BTC/USDT linear contract settled in USDT with delivery date 2021-06-25
 ```
-In the yml file, `contract_type` is configured as `swap` and `future` to enable perpetual contracts or delivery contracts respectively.
+In the yml file, set the market's `kind` (`markets.<label>.kind`) to `perp` or `future` to use only perpetual contracts or only delivery contracts.
 
 Options:
 ```text
@@ -153,4 +153,4 @@ Batch strategies use `BatchInOut`/`BatchInfo` and batch callbacks. Open/close re
 | Factor/mixed historical events simulation | `bot trade --dry-run`, not real-time paper trading |
 | Real trading | `bot trade`; configure account/data/execution dependencies and pass engine-specific startup checks |
 
-Default live entry points execute through Hub and currently accept only linear perpetual accounts in `prod`/`dry_run`. See [Shared accounts and Hub](./execution.md) for restrictions and recovery, plus [Commands](./bot_usage.md), [Backtesting](./backtest.md) and [Live trading](./live_trading.md).
+Default live entry points execute through Hub and accept `prod`/`dry_run` accounts only; spot, stock, linear and inverse contracts are registered per instrument, while options and physically delivered contracts are refused. See [Shared accounts and Hub](./execution.md) for restrictions and recovery, plus [Commands](./bot_usage.md), [Backtesting](./backtest.md) and [Live trading](./live_trading.md).

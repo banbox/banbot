@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -19,10 +19,8 @@ import (
 )
 
 var (
-	defaultSymbolState   = NewSymbolState()
-	defaultSymbolStateMu sync.RWMutex
-	aggRulesMu           sync.RWMutex
-	aggRules             = map[string]AggRuleFunc{
+	aggRulesMu sync.RWMutex
+	aggRules   = map[string]AggRuleFunc{
 		"min":   aggMin,
 		"max":   aggMax,
 		"last":  aggLast,
@@ -61,73 +59,99 @@ func GetFieldAggRule(field string) (string, bool) {
 	return rule, ok
 }
 
-func cacheExSymbol(exs *ExSymbol) {
-	loadDefaultSymbolState().CacheExSymbol(exs)
-}
-
-func exSymbolKey(exchange, market, symbol string, _ ...string) string {
-	return exchange + ":" + market + ":" + symbol
-}
-
-func findExSymbol(exchange, market, symbol string) *ExSymbol {
-	return loadDefaultSymbolState().GetExSymbol2(exchange, market, symbol)
-}
-
-func (q *Queries) LoadExgSymbols(exgName string) *errs.Error {
+// LoadVenue loads what the master knows about a venue into the catalog: the instruments scoped to the venue,
+// the venue's aliases and the instruments they point to (listed instruments are scoped to their exchange).
+func (q *Queries) LoadVenue(venue string) *errs.Error {
 	state, err := q.requireSymbolState()
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	return q.loadExgSymbols(state, exgName)
+	return q.loadExgSymbols(state, venue)
 }
 
-func (q *SymbolQueries) LoadExgSymbols(exgName string) *errs.Error {
+func (q *CatalogQueries) LoadVenue(venue string) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
 	}
 	state := q.symbolState()
 	if state == nil {
-		return errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit symbol state")
+		return errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit instrument catalog")
 	}
-	return q.Queries.loadExgSymbols(state, exgName)
+	return q.Queries.loadExgSymbols(state, venue)
 }
 
-func (q *Queries) loadExgSymbols(state *SymbolState, exgName string) *errs.Error {
-	state = symbolStateOrDefault(state)
+// LoadAll loads every live instrument and alias of the master into the catalog.
+func (q *CatalogQueries) LoadAll() *errs.Error {
+	if q == nil {
+		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
+	}
+	state := q.symbolState()
+	if state == nil {
+		return errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit instrument catalog")
+	}
+	return q.Queries.loadExgSymbols(state, "")
+}
+
+func (q *Queries) loadExgSymbols(state *Catalog, venue string) *errs.Error {
+	if state == nil {
+		return errs.NewMsg(core.ErrBadConfig, "instrument catalog is required")
+	}
 	unlockEnsure := state.sidAllocator().lockEnsure()
 	defer unlockEnsure()
-	return q.loadExgSymbolsLocked(state, exgName)
+	return q.loadExgSymbolsLocked(state, venue)
 }
 
 // loadExgSymbolsLocked is used by catalog operations that already own the
 // allocator ensure lock. Keeping the database read and cache publication in a
-// separate call shape avoids recursive locking in EnsureSymbols.
-func (q *Queries) loadExgSymbolsLocked(state *SymbolState, exgName string) *errs.Error {
+// separate call shape avoids recursive locking in EnsureInstruments.
+// venue is a scope or an alias source; "" loads everything.
+func (q *Queries) loadExgSymbolsLocked(state *Catalog, venue string) *errs.Error {
 	ctx := context.Background()
-	exsList, err := q.ListSymbols(ctx, exgName)
+	exsList, err := q.ListInstruments(ctx, venue)
 	if err != nil {
 		return NewDbErr(core.ErrDbReadFail, err)
 	}
+	aliases, err := q.ListAliases(ctx, venue)
+	if err != nil {
+		return NewDbErr(core.ErrDbReadFail, err)
+	}
+	if venue != "" && len(aliases) > 0 {
+		have := make(map[int32]bool, len(exsList))
+		for _, exs := range exsList {
+			have[exs.ID] = true
+		}
+		var missing []int32
+		for _, a := range aliases {
+			if !have[a.Sid] {
+				have[a.Sid] = true
+				missing = append(missing, a.Sid)
+			}
+		}
+		more, err := q.ListInstrumentsByIDs(ctx, missing)
+		if err != nil {
+			return NewDbErr(core.ErrDbReadFail, err)
+		}
+		exsList = append(exsList, more...)
+	}
 	if err := cacheExgSymbolsForState(state, exsList); err != nil {
-		return errs.New(core.ErrBadConfig, fmt.Errorf("cache exchange symbol: %w", err))
+		return errs.New(core.ErrBadConfig, fmt.Errorf("cache instrument: %w", err))
+	}
+	for _, a := range aliases {
+		state.CacheAlias(a)
 	}
 	return nil
 }
 
-// cacheExgSymbolsForState publishes only symbols owned by state. ListSymbols
-// is exchange-scoped, while explicit SymbolState instances are market-scoped.
-// All rows still advance the shared SID allocator so a filtered market cannot
-// cause a later symbol allocation to reuse a physical database SID.
-func cacheExgSymbolsForState(state *SymbolState, exsList []*ExSymbol) error {
-	state = symbolStateOrDefault(state)
+// cacheExgSymbolsForState publishes stored rows in the catalog and advances the shared SID allocator past them.
+func cacheExgSymbolsForState(state *Catalog, exsList []*Instrument) error {
+	if state == nil {
+		return fmt.Errorf("instrument catalog is required")
+	}
 	for _, exs := range exsList {
 		if exs == nil {
 			continue
 		}
 		state.ObserveSID(exs.ID)
-		if !state.acceptsIdentity(exs.Exchange, exs.Market) {
-			continue
-		}
 		if err := state.cacheExSymbolChecked(exs); err != nil {
 			return err
 		}
@@ -135,372 +159,25 @@ func cacheExgSymbolsForState(state *SymbolState, exsList []*ExSymbol) error {
 	return nil
 }
 
-func GetExSymbols(exgName, market string) map[int32]*ExSymbol {
-	return loadDefaultSymbolState().GetExSymbols(exgName, market)
-}
-
-func GetExSymbolMap(exgName, market string) map[string]*ExSymbol {
-	return loadDefaultSymbolState().GetExSymbolMap(exgName, market)
-}
-
-func GetSymbolByID(id int32) *ExSymbol {
-	return loadDefaultSymbolState().GetSymbolByID(id)
-}
-
-func GetExSymbolCur(symbol string) (*ExSymbol, *errs.Error) {
-	if exg.Default == nil {
-		state := loadDefaultSymbolState()
-		item := state.GetExSymbol2(core.ExgName, core.Market, symbol)
-		if item == nil {
-			return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache", symbol, state.SymbolCount())
-		}
-		return item, nil
-	}
-	return GetExSymbol(exg.Default, symbol)
-}
-
-func GetExSymbol(exchange banexg.BanExchange, symbol string) (*ExSymbol, *errs.Error) {
-	if exchange == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
-	}
-	market, err := exchange.GetMarket(symbol)
-	// It is not immediately exited here, it may be delisted, and it is returned empty, but there is historical data, you can try to get it from the cache below
-	// 这里不立即退出，可能退市了这里返回空，但有历史数据，可尝试从下面缓存获取
-	exgInfo := exchange.Info()
-	var marketType = exgInfo.MarketType
-	if market != nil {
-		marketType = market.Type
-	}
-	state := loadDefaultSymbolState()
-	item := state.GetExSymbol2(exgInfo.ID, marketType, symbol)
-	if item == nil {
-		if err == nil {
-			err = errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache", symbol, state.SymbolCount())
-		}
-		return nil, err
-	}
-	return item, nil
-}
-
-// InferUnifiedSymbolMarket classifies a canonical CCXT symbol into its market
-// type ("spot", "linear", or "inverse"). Non-slash symbols return fallback.
-func InferUnifiedSymbolMarket(symbol, fallback string) string {
-	slashIdx := strings.IndexByte(symbol, '/')
-	if slashIdx <= 0 || slashIdx+1 >= len(symbol) {
-		return fallback
-	}
-	rest := symbol[slashIdx+1:]
-	colonIdx := strings.IndexByte(rest, ':')
-	if colonIdx < 0 {
-		if dotIdx := strings.IndexByte(rest, '.'); dotIdx > 0 {
-			return banexg.MarketLinear
-		}
-		return banexg.MarketSpot
-	}
-	quote := rest[:colonIdx]
-	settle := rest[colonIdx+1:]
-	if dashIdx := strings.IndexByte(settle, '-'); dashIdx > 0 {
-		settle = settle[:dashIdx]
-	}
-	if quote != "" && strings.HasPrefix(settle, quote) {
-		return banexg.MarketLinear
-	}
-	return banexg.MarketInverse
-}
-
-// LookupExchangeMarket resolves symbol metadata without letting a contract-mode
-// exchange rewrite a spot BASE/QUOTE symbol into BASE/QUOTE:SETTLE when the
-// symbol state explicitly permits multi-market resolution.
-func LookupExchangeMarket(exchange banexg.BanExchange, symbol string, state *SymbolState) (*banexg.Market, *errs.Error) {
-	if exchange == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
-	}
-	if state != nil && len(state.ExtraMarkets()) > 0 {
-		if info := exchange.Info(); info != nil && info.Markets != nil {
-			if mar := info.Markets[symbol]; mar != nil && mar.Type != "" && state.acceptsIdentity(info.ID, mar.Type) {
-				return mar, nil
-			}
-		}
-	}
-	return exchange.GetMarket(symbol)
-}
-
-// LookupExchangeMarketForConfig resolves symbol metadata honoring explicit
-// cfg.ExtraMarkets when no SymbolState pointer is threaded into a filter helper.
-func LookupExchangeMarketForConfig(exchange banexg.BanExchange, symbol string, cfg *config.Config) (*banexg.Market, *errs.Error) {
-	if exchange == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
-	}
-	if cfg != nil && len(cfg.ExtraMarkets) > 0 {
-		if info := exchange.Info(); info != nil && info.Markets != nil {
-			if mar := info.Markets[symbol]; mar != nil && mar.Type != "" {
-				if mar.Type == cfg.MarketType {
-					return mar, nil
-				}
-				for _, extra := range cfg.ExtraMarkets {
-					if mar.Type == extra {
-						return mar, nil
-					}
-				}
-			}
-		}
-	}
-	return exchange.GetMarket(symbol)
-}
-
-func resolveStateMarketForSymbol(state *SymbolState, exchangeName, defaultMarket, symbol string) string {
-	if state != nil && len(state.ExtraMarkets()) > 0 {
-		inferred := InferUnifiedSymbolMarket(symbol, defaultMarket)
-		if inferred != "" && state.acceptsIdentity(exchangeName, inferred) {
-			return inferred
-		}
-	}
-	return defaultMarket
-}
-
-// GetExSymbolCur resolves a symbol from this state without consulting the
-// package-level legacy cache. It is intentionally a low-frequency lookup used
-// while constructing feeders; event processing keeps the resolved pointer.
-func (s *SymbolState) GetExSymbolCur(symbol string) (*ExSymbol, *errs.Error) {
-	if s == nil {
-		return GetExSymbolCur(symbol)
-	}
-	if s.identitySet {
-		extra := s.extraMarkets.Load()
-		if extra == nil || len(*extra) == 0 {
-			item := s.GetExSymbol2(s.identityExchange, s.identityMarket, symbol)
-			if item == nil {
-				return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache", symbol, s.SymbolCount())
-			}
-			return item, nil
-		}
-		inferred := InferUnifiedSymbolMarket(symbol, s.identityMarket)
-		if s.acceptsIdentity(s.identityExchange, inferred) {
-			if item := s.GetExSymbol2(s.identityExchange, inferred, symbol); item != nil {
-				return item, nil
-			}
-		}
-		if item := s.GetExSymbol2(s.identityExchange, s.identityMarket, symbol); item != nil {
-			return item, nil
-		}
-		for _, m := range s.ExtraMarkets() {
-			if item := s.GetExSymbol2(s.identityExchange, m, symbol); item != nil {
-				return item, nil
-			}
-		}
-		return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache", symbol, s.SymbolCount())
-	}
-	if exg.Default == nil {
-		item := s.GetExSymbol2(core.ExgName, core.Market, symbol)
-		if item == nil {
-			return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache", symbol, s.SymbolCount())
-		}
-		return item, nil
-	}
-	return s.GetExSymbol(exg.Default, symbol)
-}
-
-// GetExSymbol resolves a symbol from this state using the exchange's market
-// classification. Database loading remains an explicit composition concern;
-// callers should populate the state before entering a running data path.
-func (s *SymbolState) GetExSymbol(exchange banexg.BanExchange, symbol string) (*ExSymbol, *errs.Error) {
-	if s == nil {
-		return GetExSymbol(exchange, symbol)
-	}
-	if exchange == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
-	}
-	market, err := LookupExchangeMarket(exchange, symbol, s)
-	exgInfo := exchange.Info()
-	marketType := resolveStateMarketForSymbol(s, exgInfo.ID, exgInfo.MarketType, symbol)
-	if market != nil && market.Type != "" {
-		marketType = market.Type
-	}
-	if !s.acceptsIdentity(exgInfo.ID, marketType) {
-		return nil, errs.NewMsg(core.ErrBadConfig, "exchange %s market %s does not match symbol state identity %s:%s",
-			exgInfo.ID, marketType, s.identityExchange, s.identityMarket)
-	}
-	item := s.GetExSymbol2(exgInfo.ID, marketType, symbol)
-	if item == nil {
-		if err == nil {
-			err = errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache", symbol, s.SymbolCount())
-		}
-		return nil, err
-	}
-	return item, nil
-}
-
-func GetExSymbol2(exgName, market, symbol string, exgReal ...string) *ExSymbol {
-	return loadDefaultSymbolState().GetExSymbol2(exgName, market, symbol, exgReal...)
-}
-
-func EnsureExSymbol(exchange, market, symbol string, exgReal ...string) (*ExSymbol, error) {
-	if exchange == "" {
-		return nil, fmt.Errorf("exchange is required")
-	}
-	if market == "" {
-		return nil, fmt.Errorf("market is required")
-	}
-	if symbol == "" {
-		return nil, fmt.Errorf("symbol is required")
-	}
-	if item := GetExSymbol2(exchange, market, symbol, exgReal...); item != nil {
-		return item, nil
-	}
-	exs := &ExSymbol{
-		Exchange: exchange,
-		Market:   market,
-		Symbol:   symbol,
-	}
-	if len(exgReal) > 0 {
-		exs.ExgReal = exgReal[0]
-	}
-	if err := EnsureSymbols([]*ExSymbol{exs}, exchange); err != nil {
-		return nil, err
-	}
-	if item := GetExSymbol2(exchange, market, symbol, exgReal...); item != nil {
-		return item, nil
-	}
-	return nil, fmt.Errorf("ensure exsymbol failed for %s:%s:%s", exchange, market, symbol)
-}
-
-func makeExSymbolFromAdd(id int32, item AddSymbolsParams) *ExSymbol {
-	return &ExSymbol{
-		ID:       id,
-		Exchange: item.Exchange,
-		ExgReal:  item.ExgReal,
-		Market:   item.Market,
-		Symbol:   item.Symbol,
-		Combined: item.Combined,
-		ListMs:   item.ListMs,
-		DelistMs: item.DelistMs,
-		AggRules: item.AggRules,
-	}
-}
-
-func EnsureExgSymbols(exchange banexg.BanExchange) *errs.Error {
-	_, err := LoadMarkets(exchange, false)
-	if err != nil {
-		return err
-	}
-	exInfo := exchange.Info()
-	exgId := exInfo.ID
-	marMap := registrationMarkets(exInfo, exchange.GetCurMarkets(), hasConfiguredMarketSnapshot())
-	exsList := make([]*ExSymbol, 0, len(marMap))
-	for symbol, market := range marMap {
-		delistMS := market.Expiry
-		if !market.Active && delistMS == 0 {
-			delistMS = btime.UTCStamp()
-		}
-		exsList = append(exsList, &ExSymbol{
-			Exchange: exgId,
-			Market:   market.Type,
-			Symbol:   symbol,
-			Combined: market.Combined,
-			ListMs:   market.Created,
-			DelistMs: delistMS,
-		})
-	}
-	err = EnsureSymbols(exsList, exgId)
-	if err != nil {
-		return err
-	}
-	if len(exInfo.Markets) == 0 {
-		// China Futures needs to call LoadMarkets again after EnsureSymbols to pass in symbols for the loading to be successful
-		// 中国期货需要在EnsureSymbols后再次调用LoadMarkets传入symbols才能加载成功
-		_, err = LoadMarkets(exchange, false)
-	} else {
-		editList := listingEdits(loadDefaultSymbolState().GetExSymbolsByID(exInfo.ID, exInfo.MarketType),
-			exInfo.ID, exInfo.MarketType, exInfo.Markets, btime.UTCStamp())
-		if len(editList) > 0 {
-			pq, conn2, err2 := Conn(nil)
-			if err2 != nil {
-				return err2
-			}
-			defer conn2.Release()
-			for _, exs := range editList {
-				err_ := pq.SetListMS(context.Background(), SetListMSParams{
-					ID:       exs.ID,
-					ListMs:   exs.ListMs,
-					DelistMs: exs.DelistMs,
-				})
-				if err_ != nil {
-					return NewDbErr(core.ErrDbExecFail, err_)
-				}
-			}
-		}
-	}
-	return err
-}
-
-// listingEdits returns the catalog rows whose delist time no longer matches the
-// exchange market table: symbols the exchange stopped returning are marked as
-// delisted, and a delist mark is cleared once the exchange lists the symbol as
-// tradable again. Without the second case a symbol that was missing or inactive
-// in one market snapshot would stay cut off from downloads and feeds forever.
-func listingEdits(rows map[int32]*ExSymbol, exgID, marketType string, markets banexg.MarketMap, nowMS int64) []*ExSymbol {
-	var edits []*ExSymbol
-	for _, exs := range rows {
-		if exs.Exchange != exgID || exs.Market != marketType {
-			continue
-		}
-		market, listed := markets[exs.Symbol]
-		delistMS := exs.DelistMs
-		if delistMS == 0 && !listed {
-			delistMS = nowMS
-		} else if delistMS > 0 && listed && market.Active && market.Expiry == 0 {
-			delistMS = 0
-			log.Warn("symbol is tradable again, clear its delist time", zap.Int32("sid", exs.ID),
-				zap.String("exchange", exgID), zap.String("market", marketType), zap.String("symbol", exs.Symbol))
-		}
-		if delistMS != exs.DelistMs {
-			item := *exs
-			item.DelistMs = delistMS
-			edits = append(edits, &item)
-		}
-	}
-	return edits
-}
-
-func registrationMarkets(exInfo *banexg.ExgInfo, current banexg.MarketMap, includeSnapshot bool) banexg.MarketMap {
-	if !includeSnapshot {
-		return current
-	}
-	for symbol, market := range exInfo.Markets {
-		if market.Type == exInfo.MarketType {
-			current[symbol] = market
-		}
-	}
-	return current
-}
-
-func EnsureCurSymbols(symbols []string) *errs.Error {
-	return ensureCurSymbols(loadDefaultSymbolState(), exg.Default, config.Exchange.Name, core.Market, symbols)
-}
-
 // EnsureCurSymbolsWithSymbolState registers the current exchange markets in
 // an explicit symbol state. Market/exchange sessions remain an external
 // capability; the resulting catalog and ID updates stay in state.
-func EnsureCurSymbolsWithSymbolState(state *SymbolState, exchange banexg.BanExchange, symbols []string) *errs.Error {
+func EnsureCurSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) *errs.Error {
 	if state == nil {
-		return EnsureCurSymbols(symbols)
+		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}
 	if exchange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
 	exInfo := exchange.Info()
-	if !state.acceptsIdentity(exInfo.ID, exInfo.MarketType) {
-		return errs.NewMsg(core.ErrBadConfig, "exchange %s market %s does not match symbol state identity %s:%s",
-			exInfo.ID, exInfo.MarketType, state.identityExchange, state.identityMarket)
-	}
-	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, exInfo.MarketType, symbols,
-		&config.Data, config.GetDataDir(), nil, false, false, nil)
+	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
+		DefaultConfig(), config.GetDataDir(), nil, false, false, nil)
 }
 
 // EnsureCurSymbolsWithRuntimeConfig registers current markets using the
 // caller's immutable Config and Core state. Explicit pair refresh must use this
 // entrypoint when market snapshots or contract reloads are configured per run.
-func EnsureCurSymbolsWithRuntimeConfig(state *SymbolState, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State,
 ) *errs.Error {
 	return EnsureCurSymbolsWithRuntimeConfigRetired(state, exchange, symbols, cfg, dataDir, runtimeCore, false)
@@ -509,7 +186,7 @@ func EnsureCurSymbolsWithRuntimeConfig(state *SymbolState, exchange banexg.BanEx
 // EnsureCurSymbolsWithRuntimeConfigRetired is EnsureCurSymbolsWithRuntimeConfig for factor Weights backtests:
 // with allowRetired, symbols missing from the current market table are resolved from the stored catalog when
 // RetiredSymbolReplayable holds (see there). Every other caller keeps the strict behaviour.
-func EnsureCurSymbolsWithRuntimeConfigRetired(state *SymbolState, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsWithRuntimeConfigRetired(state *Catalog, exchange banexg.BanExchange, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State, allowRetired bool,
 ) *errs.Error {
 	if state == nil {
@@ -522,11 +199,7 @@ func EnsureCurSymbolsWithRuntimeConfigRetired(state *SymbolState, exchange banex
 	if exInfo == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
-	if !state.acceptsIdentity(exInfo.ID, exInfo.MarketType) {
-		return errs.NewMsg(core.ErrBadConfig, "exchange %s market %s does not match symbol state identity %s:%s",
-			exInfo.ID, exInfo.MarketType, state.identityExchange, state.identityMarket)
-	}
-	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, exInfo.MarketType, symbols,
+	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
 		cfg, dataDir, runtimeCore, true, allowRetired, nil)
 }
 
@@ -536,7 +209,7 @@ func EnsureCurSymbolsWithRuntimeConfigRetired(state *SymbolState, exchange banex
 // delisted before the window, or lists after it) is not an error; it is left out of the registration and returned in
 // skipped (the caller drops it from the pool). Symbols the catalog does not know still fail with ErrInvalidSymbol, and
 // so does a pool in which no member is available at all. Pools whose members all have data behave exactly as before.
-func EnsureCurSymbolsSkippingUnavailable(state *SymbolState, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsSkippingUnavailable(state *Catalog, exchange banexg.BanExchange, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State,
 ) (skipped []SkippedPair, err *errs.Error) {
 	if state == nil {
@@ -549,18 +222,14 @@ func EnsureCurSymbolsSkippingUnavailable(state *SymbolState, exchange banexg.Ban
 	if exInfo == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
-	if !state.acceptsIdentity(exInfo.ID, exInfo.MarketType) {
-		return nil, errs.NewMsg(core.ErrBadConfig, "exchange %s market %s does not match symbol state identity %s:%s",
-			exInfo.ID, exInfo.MarketType, state.identityExchange, state.identityMarket)
-	}
-	err = ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, exInfo.MarketType, symbols,
+	err = ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
 		cfg, dataDir, runtimeCore, true, true, &skipped)
 	return skipped, err
 }
 
-func ensureCurSymbols(state *SymbolState, exchange banexg.BanExchange, exchangeName, marketType string, symbols []string) *errs.Error {
-	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exchangeName, marketType, symbols,
-		&config.Data, config.GetDataDir(), nil, false, false, nil)
+func ensureCurSymbols(state *Catalog, exchange banexg.BanExchange, exchangeName string, symbols []string) *errs.Error {
+	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exchangeName, symbols,
+		DefaultConfig(), config.GetDataDir(), nil, false, false, nil)
 }
 
 // SkippedPair is a pool member left out of a run because it has no stored data inside the window (run.json skipped_pairs).
@@ -575,12 +244,11 @@ type SkippedPair struct {
 }
 
 // retiredWindowReason says why a catalog-known symbol has no stored data inside cfg.TimeRange.
-func retiredWindowReason(state *SymbolState, exchangeName, marketType, symbol string, cfg *config.Config) string {
-	marketType = resolveStateMarketForSymbol(state, exchangeName, marketType, symbol)
-	item := state.GetExSymbol2(exchangeName, marketType, symbol)
+func retiredWindowReason(state *Catalog, exchangeName, symbol string, cfg *config.Config) string {
+	item := state.ResolveVenue(exchangeName, symbol)
 	if item == nil {
 		var err error
-		if item, err = catalogSymbolLookup(state, exchangeName, marketType, symbol); err != nil || item == nil {
+		if item, err = catalogSymbolLookup(state, exchangeName, symbol); err != nil || item == nil {
 			return "no_stored_data"
 		}
 	}
@@ -610,26 +278,26 @@ func retiredWindowReason(state *SymbolState, exchangeName, marketType, symbol st
 // table, stored identities of retired symbols (allowRetired), and, when skipped is given, retired symbols the catalog
 // knows but that have no stored data inside the window are left out and appended to *skipped (a pool in which every
 // symbol is unavailable is an ErrInvalidSymbol).
-func resolveEnsureList(state *SymbolState, marMap banexg.MarketMap, exchangeName, marketType string, symbols []string,
+func resolveEnsureList(state *Catalog, exInfo *banexg.ExgInfo, marMap banexg.MarketMap, exchangeName string, symbols []string,
 	cfg *config.Config, allowRetired bool, skipped *[]SkippedPair,
-) ([]*ExSymbol, *errs.Error) {
-	exsList := make([]*ExSymbol, 0, len(symbols))
+) ([]*Instrument, *errs.Error) {
+	exsList := make([]*Instrument, 0, len(symbols))
 	for _, symbol := range symbols {
 		mar, ok := marMap[symbol]
 		if !ok {
 			// Factor Weights backtests may pin instruments the exchange no longer lists (delisted perpetuals dropped
 			// from the current market table) when the catalog has their history inside the backtest window.
-			var stored *ExSymbol
+			var stored *Instrument
 			known := false
 			if allowRetired {
 				var storedErr *errs.Error
-				stored, known, storedErr = storedRetiredLookup(state, exchangeName, marketType, symbol, cfg)
+				stored, known, storedErr = storedRetiredLookup(state, exchangeName, symbol, cfg)
 				if storedErr != nil {
 					return nil, storedErr
 				}
 			}
 			if stored == nil && known && skipped != nil {
-				*skipped = append(*skipped, SkippedPair{Symbol: symbol, Reason: retiredWindowReason(state, exchangeName, marketType, symbol, cfg)}) // known to the catalog, no stored data in this window: unavailable, not an error
+				*skipped = append(*skipped, SkippedPair{Symbol: symbol, Reason: retiredWindowReason(state, exchangeName, symbol, cfg)}) // known to the catalog, no stored data in this window: unavailable, not an error
 				continue
 			}
 			if stored == nil {
@@ -638,18 +306,11 @@ func resolveEnsureList(state *SymbolState, marMap banexg.MarketMap, exchangeName
 			exsList = append(exsList, stored)
 			continue
 		}
-		symMarket := resolveStateMarketForSymbol(state, exchangeName, marketType, symbol)
-		if mar != nil && mar.Type != "" {
-			symMarket = mar.Type
+		ins, insErr := NewInstrument(exchangeName, exInfo, mar)
+		if insErr != nil {
+			return nil, errs.New(core.ErrInvalidSymbol, insErr)
 		}
-		exsList = append(exsList, &ExSymbol{
-			Exchange: exchangeName,
-			Market:   symMarket,
-			Symbol:   symbol,
-			Combined: mar.Combined,
-			ListMs:   mar.Created,
-			DelistMs: mar.Expiry,
-		})
+		exsList = append(exsList, ins)
 	}
 	if skipped != nil && len(symbols) > 0 && len(*skipped) == len(symbols) {
 		names := make([]string, len(*skipped))
@@ -661,11 +322,11 @@ func resolveEnsureList(state *SymbolState, marMap banexg.MarketMap, exchangeName
 	return exsList, nil
 }
 
-func ensureCurSymbolsWithRuntimeConfig(state *SymbolState, exchange banexg.BanExchange, exchangeName, marketType string,
+func ensureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, exchangeName string,
 	symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State, explicit, allowRetired bool, skipped *[]SkippedPair,
 ) *errs.Error {
 	if state == nil {
-		state = loadDefaultSymbolState()
+		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}
 	if exchange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
@@ -674,29 +335,43 @@ func ensureCurSymbolsWithRuntimeConfig(state *SymbolState, exchange banexg.BanEx
 	if err != nil {
 		return err
 	}
-	exsList, resErr := resolveEnsureList(state, marMap, exchangeName, marketType, symbols, cfg, allowRetired, skipped)
+	exsList, resErr := resolveEnsureList(state, exchange.Info(), marMap, exchangeName, symbols, cfg, allowRetired, skipped)
 	if resErr != nil {
 		return resErr
 	}
-	return state.EnsureSymbols(exsList, exchangeName)
+	return state.ensureVenueInstruments(exchangeName, exsList)
 }
 
 // catalogSymbolLookup reads one symbol identity from the stored catalog (exsymbol); nil = the catalog does not know it.
 // Replaced in tests.
-var catalogSymbolLookup = func(state *SymbolState, exchangeName, marketType, symbol string) (*ExSymbol, error) {
+var catalogSymbolLookup = func(state *Catalog, exchangeName, symbol string) (*Instrument, error) {
 	q, conn, cerr := state.Conn(nil)
 	if cerr != nil {
 		return nil, cerr
 	}
 	defer conn.Release()
-	list, err := q.ListSymbols(context.Background(), exchangeName)
+	ctx := context.Background()
+	list, err := q.ListInstruments(ctx, exchangeName)
 	if err != nil {
 		return nil, err
 	}
 	for _, exs := range list {
-		if exs != nil && exs.Market == marketType && exs.Symbol == symbol && !exs.Combined {
-			cp := *exs
-			return &cp, nil
+		if exs != nil && exs.Symbol == symbol && !exs.Combined {
+			return exs, nil
+		}
+	}
+	// a listed instrument is scoped to its exchange: find it through the venue's alias
+	aliases, err := q.ListAliases(ctx, exchangeName)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(aliases) - 1; i >= 0; i-- {
+		if a := aliases[i]; a.RawID == symbol {
+			found, err := q.ListInstrumentsByIDs(ctx, []int32{a.Sid})
+			if err != nil || len(found) == 0 || found[0].Combined {
+				return nil, err
+			}
+			return found[0], nil
 		}
 	}
 	return nil, nil
@@ -706,7 +381,7 @@ var catalogSymbolLookup = func(state *SymbolState, exchangeName, marketType, sym
 var retiredRangeTimeFrames = []string{"1d", "1h", "15m", "5m", "1m"}
 
 // klineRangeLookup returns the stored [start, stop) range of a symbol/timeframe (0, 0 = none). Replaced in tests.
-var klineRangeLookup = func(state *SymbolState, sid int32, timeFrame string) (int64, int64, error) {
+var klineRangeLookup = func(state *Catalog, sid int32, timeFrame string) (int64, int64, error) {
 	q, conn, err := state.Conn(nil)
 	if err != nil {
 		return 0, 0, err
@@ -720,38 +395,37 @@ var klineRangeLookup = func(state *SymbolState, sid int32, timeFrame string) (in
 // replayed: the catalog knows it and its stored kline range (range metadata of the common timeframes, not the
 // possibly synthetic DelistMs) overlaps the backtest window cfg.TimeRange. A symbol whose data ends before the
 // window starts is not replayable (it would be dropped from every decision grid and only dilute the pool).
-func RetiredSymbolReplayable(state *SymbolState, exchangeName, marketType, symbol string, cfg *config.Config) bool {
-	exs, err := storedRetiredSymbol(state, exchangeName, marketType, symbol, cfg)
+func RetiredSymbolReplayable(state *Catalog, exchangeName, symbol string, cfg *config.Config) bool {
+	exs, err := storedRetiredSymbol(state, exchangeName, symbol, cfg)
 	return err == nil && exs != nil
 }
 
 // storedRetiredSymbol returns a copy of the stored identity (listing/delisting times kept, so ensuring it never
 // rewrites the catalog row) of a symbol that the catalog knows and whose stored data overlaps the backtest window;
 // nil = not replayable.
-func storedRetiredSymbol(state *SymbolState, exchangeName, marketType, symbol string, cfg *config.Config) (*ExSymbol, *errs.Error) {
-	item, _, err := storedRetiredLookup(state, exchangeName, marketType, symbol, cfg)
+func storedRetiredSymbol(state *Catalog, exchangeName, symbol string, cfg *config.Config) (*Instrument, *errs.Error) {
+	item, _, err := storedRetiredLookup(state, exchangeName, symbol, cfg)
 	return item, err
 }
 
 // storedRetiredLookup is storedRetiredSymbol that also says whether the catalog knows the symbol at all (known with a
 // nil item = known, but no stored data inside the window).
-func storedRetiredLookup(state *SymbolState, exchangeName, marketType, symbol string, cfg *config.Config) (*ExSymbol, bool, *errs.Error) {
+func storedRetiredLookup(state *Catalog, exchangeName, symbol string, cfg *config.Config) (*Instrument, bool, *errs.Error) {
 	if state == nil || cfg == nil || cfg.TimeRange == nil || cfg.TimeRange.StartMS <= 0 {
 		return nil, false, nil
 	}
-	marketType = resolveStateMarketForSymbol(state, exchangeName, marketType, symbol)
 	if state.SymbolCount() == 0 {
 		// load the stored catalog without inserting anything
-		if err := state.EnsureSymbols(nil, exchangeName); err != nil {
+		if err := state.EnsureInstruments(nil, exchangeName); err != nil {
 			return nil, false, err
 		}
 	}
-	item := state.GetExSymbol2(exchangeName, marketType, symbol)
+	item := state.ResolveVenue(exchangeName, symbol)
 	if item == nil || item.ID <= 0 {
 		// the runtime state may hold only the symbols registered so far (it is not necessarily empty): ask the stored catalog
 		// itself, without touching the state
 		var err error
-		if item, err = catalogSymbolLookup(state, exchangeName, marketType, symbol); err != nil {
+		if item, err = catalogSymbolLookup(state, exchangeName, symbol); err != nil {
 			return nil, false, errs.New(core.ErrDbReadFail, err)
 		}
 		if item == nil || item.ID <= 0 {
@@ -772,14 +446,10 @@ func storedRetiredLookup(state *SymbolState, exchangeName, marketType, symbol st
 	return nil, true, nil
 }
 
-func EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *errs.Error {
-	return loadDefaultSymbolState().EnsureSymbols(symbols, exchanges...)
-}
-
 // EnsureSymbols resolves and persists symbols using this runtime's symbol
 // indexes. The database handle is bound to the same state for every cache
 // update made by this operation.
-func (s *SymbolState) EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *errs.Error {
+func (s *Catalog) EnsureInstruments(symbols []*Instrument, exchanges ...string) *errs.Error {
 	if s == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}
@@ -793,11 +463,11 @@ func (s *SymbolState) EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *e
 		if exs == nil {
 			return errs.NewMsg(core.ErrBadConfig, "symbol is required")
 		}
-		if !s.acceptsIdentity(exs.Exchange, exs.Market) {
-			return errs.NewMsg(core.ErrBadConfig, "symbol %s:%s:%s does not match symbol state identity %s:%s",
-				exs.Exchange, exs.Market, exs.Symbol, s.identityExchange, s.identityMarket)
+		if exs.Scope == "" || exs.Symbol == "" {
+			return errs.NewMsg(core.ErrBadConfig, "instrument needs a scope and a symbol")
 		}
-		exgNames[exs.Exchange] = true
+		exs.normalize()
+		exgNames[exs.Scope] = true
 	}
 	for _, name := range exchanges {
 		exgNames[name] = true
@@ -807,7 +477,7 @@ func (s *SymbolState) EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *e
 		return err2
 	}
 	defer conn2.Release()
-	spq := newEnsureSymbolQueries(pq.WithSeriesSymbolState(s), s)
+	spq := newEnsureSymbolQueries(pq.WithSeriesCatalog(s), s)
 	if s.SymbolCount() == 0 {
 		// Not yet loaded, load the information of all the underlying assets of the specified exchange
 		// 尚未加载，加载指定交易所所有标的信息
@@ -823,9 +493,9 @@ func (s *SymbolState) EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *e
 	}
 	// Check symbols that need to be inserted
 	// 检查需要插入的标的
-	adds := map[string]*ExSymbol{}
+	adds := map[string]*Instrument{}
 	for _, exs := range symbols {
-		key := exSymbolKey(exs.Exchange, exs.Market, exs.Symbol)
+		key := instrumentKey(exs.Scope, exs.Symbol)
 		item, resolveErr := resolveEnsuredSymbolLocked(allocator, s, exs)
 		if resolveErr != nil {
 			return errs.New(core.ErrBadConfig, resolveErr)
@@ -849,7 +519,7 @@ func (s *SymbolState) EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *e
 	if err := reserveStateSymbols(allocator, s, exgNames); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	argList := make([]AddSymbolsParams, 0, len(adds))
+	argList := make([]*Instrument, 0, len(adds))
 	for _, item := range adds {
 		resolved, resolveErr := resolveEnsuredSymbolLocked(allocator, s, item)
 		if resolveErr != nil {
@@ -858,11 +528,9 @@ func (s *SymbolState) EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *e
 		if resolved != nil {
 			continue
 		}
-		argList = append(argList, AddSymbolsParams{Exchange: item.Exchange, ExgReal: item.ExgReal,
-			Market: item.Market, Symbol: item.Symbol, Combined: item.Combined, ListMs: item.ListMs, DelistMs: item.DelistMs,
-			AggRules: item.AggRules})
+		argList = append(argList, item.Clone())
 	}
-	_, err_ := spq.Queries.addSymbolsLocked(context.Background(), s, spq.symbols == nil, argList)
+	_, err_ := spq.Queries.addSymbolsLocked(context.Background(), s, argList)
 	if err_ != nil {
 		errMsg := err_.Error()
 		if strings.Contains(errMsg, "SQLSTATE 22001") {
@@ -893,24 +561,21 @@ func (s *SymbolState) EnsureSymbols(symbols []*ExSymbol, exchanges ...string) *e
 	return nil
 }
 
-func newEnsureSymbolQueries(q *Queries, state *SymbolState) *SymbolQueries {
-	if state == loadDefaultSymbolState() {
-		state = nil
-	}
-	return NewSymbolQueries(q, state)
+func newEnsureSymbolQueries(q *Queries, state *Catalog) *CatalogQueries {
+	return NewCatalogQueries(q, state)
 }
 
-func reserveStateSymbols(allocator *SIDAllocator, state *SymbolState, exchanges map[string]bool) error {
+func reserveStateSymbols(allocator *SIDAllocator, state *Catalog, exchanges map[string]bool) error {
 	if allocator == nil || state == nil {
 		return nil
 	}
 	reservations := make([]sidReservation, 0)
-	for _, item := range state.GetExSymbols("", "") {
-		if item == nil || item.ID <= 0 || len(exchanges) != 0 && !exchanges[item.Exchange] {
+	for _, item := range state.ListVenue("") {
+		if item == nil || item.ID <= 0 || len(exchanges) != 0 && !exchanges[item.Scope] {
 			continue
 		}
 		reservations = append(reservations, sidReservation{
-			key: exSymbolKey(item.Exchange, item.Market, item.Symbol),
+			key: instrumentKey(item.Scope, item.Symbol),
 			id:  item.ID,
 		})
 	}
@@ -920,7 +585,7 @@ func reserveStateSymbols(allocator *SIDAllocator, state *SymbolState, exchanges 
 	return nil
 }
 
-func resolveEnsuredSymbol(allocator *SIDAllocator, state *SymbolState, target *ExSymbol) (*ExSymbol, error) {
+func resolveEnsuredSymbol(allocator *SIDAllocator, state *Catalog, target *Instrument) (*Instrument, error) {
 	if allocator == nil && state != nil {
 		allocator = state.sidAllocator()
 	}
@@ -933,15 +598,15 @@ func resolveEnsuredSymbol(allocator *SIDAllocator, state *SymbolState, target *E
 // allocator's ensure lock. Keeping this form separate avoids recursive lock
 // acquisition in EnsureSymbols while preserving a safe wrapper for callers
 // that do not already hold the lock.
-func resolveEnsuredSymbolLocked(allocator *SIDAllocator, state *SymbolState, target *ExSymbol) (*ExSymbol, error) {
+func resolveEnsuredSymbolLocked(allocator *SIDAllocator, state *Catalog, target *Instrument) (*Instrument, error) {
 	if target == nil {
 		return nil, nil
 	}
 	if state == nil {
 		return nil, fmt.Errorf("resolve exchange symbol: symbol state is nil")
 	}
-	key := exSymbolKey(target.Exchange, target.Market, target.Symbol)
-	item := state.GetExSymbol2(target.Exchange, target.Market, target.Symbol)
+	key := instrumentKey(target.Scope, target.Symbol)
+	item := state.Get(target.Scope, target.Symbol)
 	if id := allocator.reservedSID(key); id > 0 {
 		if item != nil && item.ID != id {
 			return nil, fmt.Errorf("logical symbol %s is cached as sid %d, reserved as sid %d", key, item.ID, id)
@@ -952,7 +617,7 @@ func resolveEnsuredSymbolLocked(allocator *SIDAllocator, state *SymbolState, tar
 			if err := state.cacheExSymbolChecked(&reserved); err != nil {
 				return nil, err
 			}
-			item = state.GetExSymbol2(target.Exchange, target.Market, target.Symbol)
+			item = state.Get(target.Scope, target.Symbol)
 		}
 	}
 	if item != nil {
@@ -961,64 +626,35 @@ func resolveEnsuredSymbolLocked(allocator *SIDAllocator, state *SymbolState, tar
 	return item, nil
 }
 
-func LoadAllExSymbols() *errs.Error {
-	ctx := context.Background()
-	pq, conn2, err2 := Conn(ctx)
-	if err2 != nil {
-		return err2
-	}
-	defer conn2.Release()
-	exgList, err_ := pq.ListExchanges(ctx)
-	if err_ != nil {
-		return NewDbErr(core.ErrDbReadFail, err_)
-	}
-	for _, exgId := range exgList {
-		err := pq.LoadExgSymbols(exgId)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 /*
 GetAllExSymbols
 Gets all the objects that have been loaded into the cache
 获取已加载到缓存的所有标的
 */
-func GetAllExSymbols() map[int32]*ExSymbol {
-	return loadDefaultSymbolState().GetExSymbolsByID("", "")
-}
 
-func (s *ExSymbol) GetValidStart(startMS int64) int64 {
+func (s *Instrument) GetValidStart(startMS int64) int64 {
 	return max(s.ListMs, startMS)
 }
 
-func (s *ExSymbol) ToShort() string {
-	slashArr := strings.Split(s.Symbol, "/")
-	if len(slashArr) == 1 {
-		// 非数字货币，直接返回
+// ToShort is the display name of the instrument: "BASE/QUOTE.P" for a perpetual settled in its quote currency,
+// "BASE/QUOTE.YYMMDD" for a dated contract settled in its quote currency, the symbol otherwise. It is built
+// from the instrument's fields, never by taking the symbol apart.
+func (s *Instrument) ToShort() string {
+	if s.Base == "" || s.Quote == "" || s.Inverse || s.Settle != s.Quote {
 		return s.Symbol
 	}
-	comArr := strings.Split(slashArr[1], ":")
-	if len(comArr) == 1 {
-		// 现货，直接返回
-		return s.Symbol
+	switch s.Kind {
+	case KindPerp:
+		return s.Base + "/" + s.Quote + ".P"
+	case KindFuture:
+		if s.Expiry > 0 {
+			return s.Base + "/" + s.Quote + "." + time.UnixMilli(s.Expiry).UTC().Format("060102")
+		}
 	}
-	base, quote, settle := slashArr[0], comArr[0], comArr[1]
-	if !strings.HasPrefix(settle, quote) {
-		// 是币本位合约，直接返回
-		return s.Symbol
-	}
-	if quote == settle {
-		return fmt.Sprintf("%s/%s.P", base, quote)
-	} else {
-		suffix := settle[len(quote)+1:]
-		return fmt.Sprintf("%s/%s.%s", base, quote, suffix)
-	}
+	return s.Symbol
 }
 
-func (s *ExSymbol) AggRule(col string) string {
+func (s *Instrument) AggRule(col string) string {
 	rules := s.AggRuleMap()
 	if rule, ok := rules[col]; ok {
 		return normalizeAggRule(rule)
@@ -1026,7 +662,7 @@ func (s *ExSymbol) AggRule(col string) string {
 	return "last"
 }
 
-func (s *ExSymbol) AggRuleMap() map[string]string {
+func (s *Instrument) AggRuleMap() map[string]string {
 	if s == nil || strings.TrimSpace(s.AggRules) == "" {
 		return nil
 	}
@@ -1040,7 +676,7 @@ func (s *ExSymbol) AggRuleMap() map[string]string {
 	return rules
 }
 
-func (s *ExSymbol) SetAggRules(rules map[string]string) error {
+func (s *Instrument) SetAggRules(rules map[string]string) error {
 	if len(rules) == 0 {
 		s.AggRules = ""
 		return nil
@@ -1296,33 +932,23 @@ func aggNumericResult(field SeriesField, val float64) any {
 	return val
 }
 
-func InitListDates() *errs.Error {
-	return InitListDatesWithExchange(nil, exg.Default)
-}
-
-// InitListDatesWithState initializes listing metadata in the supplied symbol
-// state. A nil state preserves the legacy package-level behavior.
-func InitListDatesWithState(state *SymbolState) *errs.Error {
-	return InitListDatesWithExchange(state, exg.Default)
-}
-
 // InitListDatesWithExchange initializes listing metadata using an explicit
 // exchange, avoiding process-global exchange lookup for runtime-owned states.
-func InitListDatesWithExchange(state *SymbolState, exchange banexg.BanExchange) *errs.Error {
+func InitListDatesWithExchange(state *Catalog, exchange banexg.BanExchange) *errs.Error {
 	if exchange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
 	if state == nil {
-		state = loadDefaultSymbolState()
+		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}
 	pq, conn2, err2 := state.Conn(nil)
 	if err2 != nil {
 		return err2
 	}
 	defer conn2.Release()
-	spq := NewSymbolQueries(pq, state)
+	spq := NewCatalogQueries(pq, state)
 	exInfo := exchange.Info()
-	exsList := state.GetExSymbols(exInfo.ID, exInfo.MarketType)
+	exsList := state.ListVenue(exInfo.ID)
 	marketMap := exchange.GetCurMarkets()
 	for _, exs := range exsList {
 		if exs.ListMs > 0 && exs.DelistMs > 0 {
@@ -1357,22 +983,22 @@ func InitListDatesWithExchange(state *SymbolState, exchange banexg.BanExchange) 
 	return nil
 }
 
-func EnsureListDates(sess *Queries, exchange banexg.BanExchange, exsMap map[int32]*ExSymbol, exsList []*ExSymbol) *errs.Error {
+func EnsureListDates(sess *Queries, exchange banexg.BanExchange, exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
 	return EnsureListDatesWithStateAndOptions(sess, nil, exchange, exsMap, exsList, LegacyKlineRuntimeOptions())
 }
 
 // EnsureListDatesWithState keeps listing-date discovery on an explicit symbol
 // state while retaining the old helper as a legacy facade.
-func EnsureListDatesWithState(sess *Queries, state *SymbolState, exchange banexg.BanExchange,
-	exsMap map[int32]*ExSymbol, exsList []*ExSymbol) *errs.Error {
+func EnsureListDatesWithState(sess *Queries, state *Catalog, exchange banexg.BanExchange,
+	exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
 	return EnsureListDatesWithStateAndOptions(sess, state, exchange, exsMap, exsList, LegacyKlineRuntimeOptions())
 }
 
 // EnsureListDatesWithStateAndOptions performs low-frequency listing-date
 // discovery with an explicit download/network policy. The supplied query and
 // symbol state remain the only mutable owners touched by this operation.
-func EnsureListDatesWithStateAndOptions(sess *Queries, state *SymbolState, exchange banexg.BanExchange,
-	exsMap map[int32]*ExSymbol, exsList []*ExSymbol, options KlineRuntimeOptions) *errs.Error {
+func EnsureListDatesWithStateAndOptions(sess *Queries, state *Catalog, exchange banexg.BanExchange,
+	exsMap map[int32]*Instrument, exsList []*Instrument, options KlineRuntimeOptions) *errs.Error {
 	if err := validateKlineRuntimeOptions(options); err != nil {
 		return err
 	}
@@ -1386,7 +1012,7 @@ func EnsureListDatesWithStateAndOptions(sess *Queries, state *SymbolState, excha
 	if !canDownload {
 		// Listing time unknown: a strict replay cannot be audited without it; a plain no-download backtest reads
 		// what the library holds for the symbol and only warns.
-		check := func(exs *ExSymbol) *errs.Error {
+		check := func(exs *Instrument) *errs.Error {
 			if exs != nil && exs.ListMs != 0 {
 				return nil
 			}
@@ -1424,8 +1050,8 @@ func EnsureListDatesWithStateAndOptions(sess *Queries, state *SymbolState, excha
 	if state.tryListIDs == nil {
 		state.tryListIDs = make(map[int32]bool)
 	}
-	candidates := make([]*ExSymbol, 0, (len(exsMap)+len(exsList))/4)
-	addCandidate := func(v *ExSymbol) {
+	candidates := make([]*Instrument, 0, (len(exsMap)+len(exsList))/4)
+	addCandidate := func(v *Instrument) {
 		if v == nil || v.ListMs != 0 {
 			return
 		}
@@ -1495,7 +1121,7 @@ func EnsureListDatesWithStateAndOptions(sess *Queries, state *SymbolState, excha
 			if err_ != nil {
 				return NewDbErr(core.ErrDbExecFail, err_)
 			}
-			if latest := state.GetSymbolByID(exs.ID); latest != nil {
+			if latest := state.BySID(exs.ID); latest != nil {
 				exs = latest
 				candidates[i] = latest
 			}
@@ -1505,13 +1131,13 @@ func EnsureListDatesWithStateAndOptions(sess *Queries, state *SymbolState, excha
 	// containers so filters and setup code observe the new snapshot without
 	// mutating an object that may already be read by another goroutine.
 	for id := range exsMap {
-		if item := state.GetSymbolByID(id); item != nil {
+		if item := state.BySID(id); item != nil {
 			exsMap[id] = item
 		}
 	}
 	for i, item := range exsList {
 		if item != nil {
-			if latest := state.GetSymbolByID(item.ID); latest != nil {
+			if latest := state.BySID(item.ID); latest != nil {
 				exsList[i] = latest
 			}
 		}
@@ -1519,86 +1145,56 @@ func EnsureListDatesWithStateAndOptions(sess *Queries, state *SymbolState, excha
 	return nil
 }
 
-func ParseShort(exgName, short string) (*ExSymbol, *errs.Error) {
-	return loadDefaultSymbolState().ParseShort(exgName, short)
-}
-
 // ParseShort resolves a display symbol using only this symbol catalog.
-func (state *SymbolState) ParseShort(exgName, short string) (*ExSymbol, *errs.Error) {
+// ParseShort resolves what a user typed for venue: a symbol of the venue, or the display name (ToShort) of one
+// of its instruments. The catalog is loaded from storage once when it knows nothing about the venue.
+func (state *Catalog) ParseShort(exgName, short string) (*Instrument, *errs.Error) {
 	if state == nil {
-		return nil, errs.NewMsg(core.ErrInvalidSymbol, "symbol state is required")
+		return nil, errs.NewMsg(core.ErrInvalidSymbol, "instrument catalog is required")
 	}
-	slashArr := strings.Split(short, "/")
-	var symbol string
-	var market = banexg.MarketSpot
-	if len(slashArr) > 1 {
-		// 对数字货币 BTC/USDT:USDT BTC/USDT.P BTC/USDT.2309
-		dotArr := strings.Split(slashArr[1], ".")
-		quote := dotArr[0]
-		var suffix = ""
-		if len(dotArr) > 1 {
-			suffix = quote
-			market = banexg.MarketLinear
-			if !strings.EqualFold(dotArr[1], "p") {
-				suffix += "-" + dotArr[1]
-			}
-		} else {
-			comArr := strings.Split(quote, ":")
-			if len(comArr) > 1 {
-				quote, suffix = comArr[0], comArr[1]
-				if strings.HasPrefix(suffix, quote) {
-					market = banexg.MarketLinear
-				} else {
-					market = banexg.MarketInverse
-				}
+	find := func() *Instrument {
+		if item := state.ResolveVenue(exgName, short); item != nil {
+			return item
+		}
+		var found *Instrument
+		for _, item := range state.ListVenue(exgName) {
+			if item.ToShort() == short && (found == nil || item.ID < found.ID) {
+				found = item
 			}
 		}
-		if market == banexg.MarketSpot {
-			symbol = fmt.Sprintf("%s/%s", slashArr[0], quote)
-		} else {
-			symbol = fmt.Sprintf("%s/%s:%s", slashArr[0], quote, suffix)
-		}
-	} else {
-		symbol = short
+		return found
 	}
-	item := state.GetExSymbol2(exgName, market, symbol)
-	if item == nil {
-		exgMarket := fmt.Sprintf("%s:%s", exgName, market)
-		pairNum := state.MarketCount(exgName, market)
-		if pairNum == 0 {
-			pq2, conn2, err2 := state.Conn(nil)
-			if err2 != nil {
-				return nil, err2
-			}
-			err := pq2.WithSymbolState(state).LoadExgSymbols(exgName)
-			conn2.Release()
-			if err != nil {
-				return nil, err
-			}
-			item = state.GetExSymbol2(exgName, market, symbol)
-			if item != nil {
-				return item, nil
-			}
-			pairNum = state.MarketCount(exgName, market)
-		}
-		err := errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache for %s", symbol, pairNum, exgMarket)
-		return nil, err
+	if item := find(); item != nil {
+		return item, nil
 	}
-	return item, nil
+	if state.MarketCount(exgName) == 0 {
+		pq2, conn2, err2 := state.Conn(nil)
+		if err2 != nil {
+			return nil, err2
+		}
+		err := pq2.WithCatalog(state).LoadVenue(exgName)
+		conn2.Release()
+		if err != nil {
+			return nil, err
+		}
+		if item := find(); item != nil {
+			return item, nil
+		}
+	}
+	return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache for %s", short, state.MarketCount(exgName), exgName)
 }
 
-func AddHourSymbol(exs *ExSymbol) {
-	loadDefaultSymbolState().AddHourSymbol(exs)
-}
-
-func Sub1mSymbol(pair string) {
-	loadDefaultSymbolState().Sub1mSymbol(pair)
-}
-
-func ResetSubSymbol() {
-	loadDefaultSymbolState().ResetSubSymbol()
-}
-
-func GetHourOnlySymbols() map[int32]*ExSymbol {
-	return loadDefaultSymbolState().GetHourOnlySymbols()
+// LookupVenueMarket returns a venue's metadata of a symbol from its whole market table, whatever market type the
+// session is set to: a session set to a contract type would otherwise rewrite a spot BASE/QUOTE symbol into
+// BASE/QUOTE:SETTLE. It falls back to the session's own lookup.
+func LookupVenueMarket(exchange banexg.BanExchange, symbol string) (*banexg.Market, *errs.Error) {
+	if exchange == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
+	}
+	if markets := exg.AllMarkets(exchange); markets != nil {
+		if mar := markets[symbol]; mar != nil && mar.Type != "" {
+			return mar, nil
+		}
+	}
+	return exchange.GetMarket(symbol)
 }

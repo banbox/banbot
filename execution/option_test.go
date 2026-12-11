@@ -6,19 +6,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func cashOption(right string) Instrument {
 	i := ledgerInstrument()
 	i.ID = "OPT"
 	i.Valuation = "cash_european_option"
-	i.QuantityStep = decimal.NewFromInt(1)
+	i.QuantityStep = dnum.NewFromInt(1)
 	i.Option = &EuropeanOption{UnderlyingID: "BTC", Right: right, Strike: intentPrice("100"), ExpiryMS: 1000, UnderlyingStressMax: intentPrice("200")}
 	return i
 }
 
-func optionConservation(t *testing.T, s *Store, marks map[string]decimal.Decimal) AccountSnapshot {
+func optionConservation(t *testing.T, s *Store, marks map[string]dnum.Dec) AccountSnapshot {
 	t.Helper()
 	snapshot, err := s.Snapshot(context.Background())
 	if err != nil {
@@ -69,7 +69,7 @@ func TestOptionPremiumPartialReversalAndPaperParity(t *testing.T) {
 			fundStrategies(t, s)
 			ctx := context.Background()
 			i := cashOption("call")
-			paper, _ := NewPaperAdapter(intentPrice("1000"), decimal.Zero, decimal.Zero)
+			paper, _ := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
 			trades := []struct {
 				side        OrderSide
 				n           int64
@@ -88,7 +88,7 @@ func TestOptionPremiumPartialReversalAndPaperParity(t *testing.T) {
 				if _, err := paper.Submit(ctx, o, o.ID); err != nil {
 					t.Fatal(err)
 				}
-				snap := optionConservation(t, s, map[string]decimal.Decimal{i.ID: intentPrice("6")})
+				snap := optionConservation(t, s, map[string]dnum.Dec{i.ID: intentPrice("6")})
 				venue, _ := paper.Snapshot(ctx)
 				if snap.AccountSettledCash.String() != tr.cash || venue.Cash != tr.cash || venue.Positions[i.ID] != tr.remaining {
 					t.Fatalf("trade%d ledger=%s paper=%+v", k, snap.AccountSettledCash, venue)
@@ -109,11 +109,11 @@ func TestOptionInternalCrossExpiryAndDedup(t *testing.T) {
 			fundStrategies(t, s)
 			i := cashOption("call")
 			ctx := context.Background()
-			paper, _ := NewPaperAdapter(intentPrice("1000"), decimal.Zero, decimal.Zero)
+			paper, _ := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
 			e := &OwnerExecutor{Handle: h, Token: h.Token(), Store: s, Adapter: paper}
 			r := domainRequest("options", 1, 10, "5", 3, -2)
 			r.Requests[0].Instrument = i
-			r.Risk.Marks = map[string]decimal.Decimal{i.ID: intentPrice("5")}
+			r.Risk.Marks = map[string]dnum.Dec{i.ID: intentPrice("5")}
 			p, err := e.PrepareRebalance(r)
 			if err != nil {
 				t.Fatal(err)
@@ -143,7 +143,7 @@ func TestOptionInternalCrossExpiryAndDedup(t *testing.T) {
 			if _, err := paper.ApplyOptionExpiry(ctx, event); err != nil {
 				t.Fatal(err)
 			}
-			snap = optionConservation(t, s, map[string]decimal.Decimal{"BTC": intentPrice("110")})
+			snap = optionConservation(t, s, map[string]dnum.Dec{"BTC": intentPrice("110")})
 			if snap.AccountSettledCash.String() != "1005" || snap.SyntheticStrategyCash["a"].String() != "515" || snap.SyntheticStrategyCash["b"].String() != "490" {
 				t.Fatal(snap)
 			}
@@ -237,7 +237,7 @@ func TestOptionExpiryVisibilityOrderGuardsAndStress(t *testing.T) {
 	risk := domainRisk()
 	risk.MarginRate = intentPrice("0.01")
 	risk.MaxAccountMargin = intentPrice("50")
-	risk.Marks = map[string]decimal.Decimal{i.ID: intentPrice("0.01")}
+	risk.Marks = map[string]dnum.Dec{i.ID: intentPrice("0.01")}
 	snap := optionConservation(t, s, risk.Marks)
 	if _, err := Coordinate(snap, []ExecutableTarget{{Strategy: "a", Lot: "oa", SignedSteps: -2, Instrument: i.ID}}, i, ExecutionObservation{Price: intentPrice("0.01"), AtMS: 20, ValidUntilMS: 30}, risk); err == nil {
 		t.Fatal("premium-based short margin admitted")
@@ -362,13 +362,13 @@ func TestOptionContractUnitsFeesAndShortPutExpiry(t *testing.T) {
 	if _, err := s.ApplyFill(ctx, FillReport{EventID: "put-fill", OrderID: o.ID, Steps: 1, Price: intentPrice("5"), Fee: intentPrice("0.5"), AtMS: 10}); err != nil {
 		t.Fatal(err)
 	}
-	paper, _ := NewPaperAdapter(intentPrice("1000"), intentPrice("0.01"), decimal.Zero)
+	paper, _ := NewPaperAdapter(intentPrice("1000"), intentPrice("0.01"), dnum.Zero)
 	o.SubmitAtMS = 10
 	if _, err := paper.Submit(ctx, o, o.ID); err != nil {
 		t.Fatal(err)
 	}
-	snap := optionConservation(t, s, map[string]decimal.Decimal{i.ID: intentPrice("5")})
-	equity, err := snap.Equity(map[string]decimal.Decimal{i.ID: intentPrice("5")})
+	snap := optionConservation(t, s, map[string]dnum.Dec{i.ID: intentPrice("5")})
+	equity, err := snap.Equity(map[string]dnum.Dec{i.ID: intentPrice("5")})
 	if err != nil || equity.String() != "999.5" || snap.AccountSettledCash.String() != "1049.5" {
 		t.Fatal(snap, equity, err)
 	}

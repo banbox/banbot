@@ -15,11 +15,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
 	"github.com/gofiber/fiber/v2"
-	"github.com/shopspring/decimal"
 )
 
 const gatewayReadTimeout = 3 * time.Second
@@ -198,14 +198,14 @@ func (h *apiHandlers) gatewayExecutionMetrics(snapshot *execution.AccountSnapsho
 	if bridge == nil && h.deps.HubOrderBridge != nil {
 		bridge = &h.deps.HubOrderBridge.Bridge
 	}
-	marginRate := decimal.NewFromInt(1)
+	marginRate := dnum.NewFromInt(1)
 	if bridge != nil && bridge.Risk.MarginRate.IsPositive() {
 		marginRate = bridge.Risk.MarginRate
 	} else if acc := h.deps.AccountConfigs()[h.deps.DefaultAccount]; acc != nil && acc.Leverage > 0 {
-		marginRate = marginRate.Div(decimal.NewFromFloat(acc.Leverage))
+		marginRate = marginRate.Div(dnum.NewFromFloat(acc.Leverage))
 	}
 	symbols := h.dashboardInstrumentSymbols()
-	marks := make(map[string]decimal.Decimal)
+	marks := make(map[string]dnum.Dec)
 	instruments := make(map[string]execution.Instrument)
 	steps := make(map[string]int64)
 	for _, position := range snapshot.ActualPositions {
@@ -243,11 +243,11 @@ func (h *apiHandlers) gatewayExecutionMetrics(snapshot *execution.AccountSnapsho
 	if err != nil {
 		return strat.AccountMetrics{}
 	}
-	collateral := decimal.Zero
+	collateral := dnum.Zero
 	for id, count := range steps {
 		collateral = collateral.Add(instruments[id].Collateral(count, marks[id], marginRate))
 	}
 	return strat.AccountMetrics{
-		Equity: equity.InexactFloat64(), Available: decimal.Max(decimal.Zero, equity.Sub(collateral)).InexactFloat64(), Valid: true,
+		Equity: equity.InexactFloat64(), Available: dnum.Max(dnum.Zero, equity.Sub(collateral)).InexactFloat64(), Valid: true,
 	}
 }

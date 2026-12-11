@@ -12,12 +12,11 @@ import (
 )
 
 const separateTestConfig = `name: separate-test
-exchange:
-  name: binance
-market_type: linear
+markets:
+  crypto: {venue: binance, type: linear}
 time_start: "2024-01-01"
 time_end: "2024-01-02"
-stake_currency: [USDT]
+base_currency: USDT
 stake_amount: 10
 pairs: [BTC/USDT:USDT]
 run_timeframes: [1m]

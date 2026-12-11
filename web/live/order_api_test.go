@@ -38,7 +38,7 @@ func TestOrderClosePreviewAccountScopeAndTargets(t *testing.T) {
 		}},
 	})
 	exchange := &closePreviewExchange{}
-	deps.Exchange = exchange
+	bindTestMarket(deps, exchange, "acc", "other")
 	deps.Trading.SetOrderManager("acc", &opsAPITestManager{})
 	open, lock := deps.Orders.GetOpenODs("acc")
 	lock.Lock()

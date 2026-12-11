@@ -38,14 +38,15 @@ type KlineRuntimeOptions struct {
 // LegacyKlineRuntimeOptions snapshots the package facade for compatibility
 // callers. New runners should construct options from their own state.
 func LegacyKlineRuntimeOptions() KlineRuntimeOptions {
+	cfg := DefaultConfig()
 	return KlineRuntimeOptions{
 		Backtest:           core.BackTestMode,
 		Live:               core.LiveMode,
-		StrictReplay:       config.StrictBacktest() && config.Data.BTNoKlineDownload,
-		NoDownload:         config.Data.BTNoKlineDownload,
+		StrictReplay:       core.BackTestMode && cfg.BTStrict && cfg.BTNoKlineDownload,
+		NoDownload:         cfg.BTNoKlineDownload,
 		NetDisable:         core.NetDisable,
-		HistoricalCoverage: config.HistoricalCoverage,
-		TimeRangeEndMS:     timeRangeEnd(config.TimeRange),
+		HistoricalCoverage: cfg.HistoricalCoverage,
+		TimeRangeEndMS:     timeRangeEnd(cfg.TimeRange),
 		ConcurNum:          core.ConcurNum,
 		NowMS:              btime.TimeMS(),
 		ClockValid:         true,

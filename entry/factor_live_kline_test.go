@@ -40,7 +40,7 @@ func (*klineEntryExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error
 }
 
 // This wire fixture implements trust startup and simple SELECT only. Its two
-// allowed SQL shapes are adjustment lookup and kline_1m projections for SID 1.
+// allowed SQL shapes are adjustment lookup and bar_crypto_1m projections for SID 1.
 // It is an explicit connection/row fixture, not a PostgreSQL or WAL emulator.
 func factorKlineStorageFixture(t *testing.T, minute int64) (*orm.Storage, *atomic.Int32) {
 	t.Helper()
@@ -51,8 +51,15 @@ func factorKlineStorageFixture(t *testing.T, minute int64) (*orm.Storage, *atomi
 	var adjustmentReads atomic.Int32
 	var workers sync.WaitGroup
 	var connections sync.Map
-	queryShape := regexp.MustCompile(`(?is)^SELECT time,(.+) FROM kline_1m\s+WHERE sid=1 AND ((?:time >= \d+ AND )?time < \d+)\s+ORDER BY time(?: DESC)?(?: LIMIT \d+)?$`)
-	adjustmentShape := regexp.MustCompile(`(?s)^SELECT sid, sub_id, start_ms, factor\s+FROM adj_factors WHERE sid =\s*'?1'?\s+ORDER BY start_ms$`)
+	queryShape := regexp.MustCompile(`(?is)^SELECT time,(.+) FROM bar_crypto_1m\s+WHERE sid=1 AND ((?:time >= \d+ AND )?time < \d+)\s+ORDER BY time(?: DESC)?(?: LIMIT \d+)?$`)
+	var masterReads atomic.Int32
+	_ = &masterReads
+	masterShape := regexp.MustCompile(`(?s)^SELECT .* FROM (instrument|symbol_alias)\b`)
+	// the adjustment lookup: the factor table fingerprint, the instruments that have factors, then the points
+	// of SID 1 (one point of factor 1: an adjusted instrument whose bars are all raw)
+	adjustmentStamp := regexp.MustCompile(`(?s)^SELECT count\(\*\)::bigint, sum\(hashtext\(.*\)::bigint\)::bigint FROM adj_factors$`)
+	adjustmentSids := regexp.MustCompile(`(?s)^SELECT DISTINCT sid FROM adj_factors$`)
+	adjustmentShape := regexp.MustCompile(`(?s)^SELECT sid, sub_id, start_ms, factor, share\s+FROM adj_factors WHERE .*sid =\s*'?1'?.*ORDER BY start_ms$`)
 	numbers := regexp.MustCompile(`time (?:>=|<) (\d+)`)
 	t.Cleanup(func() {
 		_ = listener.Close()
@@ -101,16 +108,24 @@ func factorKlineStorageFixture(t *testing.T, minute int64) (*orm.Storage, *atomi
 					sql := strings.TrimSpace(query.String)
 					var fields []pgproto3.FieldDescription
 					var rows [][][]byte
-					if adjustmentShape.MatchString(sql) {
+					if adjustmentStamp.MatchString(sql) {
+						for _, name := range []string{"count", "sum"} {
+							fields = append(fields, pgproto3.FieldDescription{Name: []byte(name), DataTypeOID: 20, DataTypeSize: 8})
+						}
+						rows = [][][]byte{{[]byte("1"), []byte("1")}}
+					} else if adjustmentSids.MatchString(sql) {
+						fields = append(fields, pgproto3.FieldDescription{Name: []byte("sid"), DataTypeOID: 23, DataTypeSize: 4})
+						rows = [][][]byte{{[]byte("1")}}
+					} else if adjustmentShape.MatchString(sql) {
 						adjustmentReads.Add(1)
-						for i, name := range []string{"sid", "sub_id", "start_ms", "factor"} {
+						for i, name := range []string{"sid", "sub_id", "start_ms", "factor", "share"} {
 							oid := uint32(20)
-							if i == 3 {
+							if i >= 3 {
 								oid = 701
 							}
 							fields = append(fields, pgproto3.FieldDescription{Name: []byte(name), DataTypeOID: oid, DataTypeSize: 8})
 						}
-						rows = [][][]byte{{[]byte("1"), []byte("0"), []byte("0"), []byte("1")}}
+						rows = [][][]byte{{[]byte("1"), []byte("0"), []byte("0"), []byte("1"), []byte("1")}}
 					} else if match := queryShape.FindStringSubmatch(sql); match != nil {
 						columns := append([]string{"time"}, strings.Split(match[1], ",")...)
 						for i := range columns {
@@ -172,6 +187,11 @@ func factorKlineStorageFixture(t *testing.T, minute int64) (*orm.Storage, *atomi
 							}
 							rows = append(rows, row)
 						}
+					} else if masterShape.MatchString(sql) {
+						// the runtime start-up sync (Runtime.SyncMarkets) reads what the instrument master
+						// knows of the venue: this fixture's master is empty, the test caches its instrument
+						masterReads.Add(1)
+						fields = append(fields, pgproto3.FieldDescription{Name: []byte("sid"), DataTypeOID: 20, DataTypeSize: 8})
 					} else {
 						t.Errorf("unexpected fixture SQL: %s", sql)
 						return
@@ -297,7 +317,7 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"integer"}, Weights: map[string]float64{"integer": 1}}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
-	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.ExSymbol{1: {ID: 1, Symbol: "asset-1", Exchange: "entrytest", Market: "linear", Combined: true}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-explicit-zero", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.Instrument{1: {ID: 1, Symbol: "asset-1", Scope: "entrytest", Kind: orm.KindPerp, Combined: true}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-explicit-zero", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 		if s.Values["integer"] != int64(17) || s.Values["label"] != "typed" || s.Values["flag"] != true {
 			return factor.VersionRecord{}, fmt.Errorf("typed projection lost: %#v", s.Values)
 		}
@@ -315,10 +335,10 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}}
 	exchange := &klineEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}}
-	cfg := &config.Config{Exchange: &config.ExchangeConfig{Name: "entrytest"}, MarketType: "linear", SpiderAddr: spider.Addr().String()}
+	cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), SpiderAddr: spider.Addr().String()}
 	snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
 	sessionCtx, sessionCancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, exchange: exchange, storage: storage}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), storage: storage}
 	defer session.close()
 	err = session.runFactorLive(ctx, snapshot, c, binding, io.Discard)
 	session.close()

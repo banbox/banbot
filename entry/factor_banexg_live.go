@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -17,59 +18,96 @@ import (
 	"go.uber.org/zap"
 )
 
+// settleCurrency is the venue's metadata of the currency a market settles in: its settlement currency, the quote
+// currency for a market that is paid in full.
+func settleCurrency(exchange banexg.BanExchange, market *banexg.Market) *banexg.Currency {
+	code := market.Settle
+	if code == "" {
+		code = market.Quote
+	}
+	return exchange.GetExg().CurrenciesByCode[code]
+}
+
 // The production binding consumes SDK capabilities, never venue-name branches.
 func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Snapshot, c runner.Config) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
-	if snapshot == nil || snapshot.View() == nil || snapshot.View().Exchange == nil || exchange == nil {
+	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || exchange == nil {
 		return binding, errors.New("factor: live exchange configuration required")
 	}
 	cfg := snapshot.View()
 	if cfg.Env != "prod" {
 		return binding, errors.New("factor: banexg live binding requires env: prod")
 	}
-	binding.Account = execution.AccountKey{VenueSessionIdentity: fmt.Sprintf("%s/%s/%s", cfg.Exchange.Name, cfg.MarketType, cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	// exchange is the session of the account's broker (accountVenue): the identity of the execution account is
+	// that session, whatever other markets the runtime reads.
+	venue := exg.VenueID(exchange)
+	marketType := ""
+	if info := exchange.Info(); info != nil {
+		marketType = info.MarketType
+	}
+	binding.Account = execution.AccountKey{VenueSessionIdentity: venueSessionIdentity(venue, marketType, cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	binding.Transport = execution.NewBanexgTransport()
 	binding.BootstrapCapital = true
-	binding.Symbols = map[int32]*orm.ExSymbol{}
+	binding.Symbols = map[int32]*orm.Instrument{}
+	funded := false
 	for sid, symbol := range c.Snapshot.SIDMap {
+		unit, traded := c.Execution.Instruments[sid]
 		market, err := exchange.GetMarket(symbol)
-		if err != nil {
-			return binding, err
-		}
-		binding.Symbols[sid] = &orm.ExSymbol{ID: sid, Symbol: symbol, Exchange: cfg.Exchange.Name, Market: cfg.MarketType, Combined: market.Combined}
-		if unit, ok := c.Execution.Instruments[sid]; ok {
-			if !market.Linear || !market.Swap || market.Settle != unit.SettlementCurrency || market.Symbol != symbol {
-				return binding, fmt.Errorf("factor: SID %d requires matching normalized linear perpetual metadata", sid)
+		if err != nil || market == nil {
+			if traded {
+				if err != nil {
+					return binding, err
+				}
+				return binding, fmt.Errorf("factor: SID %d is not listed by venue %s", sid, venue)
 			}
-			expected, err := execution.InstrumentFromBanexgMarket(unit.ID, market, exchange.GetExg().CurrenciesByCode[market.Settle])
+			// an instrument of another market of the runtime: read for its data, not traded by this account
+			continue
+		}
+		ins, insErr := orm.NewInstrument(venue, exchange.Info(), market)
+		if insErr != nil {
+			return binding, insErr
+		}
+		ins.ID = sid
+		binding.Symbols[sid] = ins
+		if traded {
+			if market.Symbol != symbol {
+				return binding, fmt.Errorf("factor: SID %d requires matching normalized venue metadata", sid)
+			}
+			funded = funded || unit.HasPerpetualFunding()
+			expected, err := execution.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), banexgRules(venue, market))
 			if err != nil {
 				return binding, err
 			}
-			if !unit.QuantityStep.Equal(expected.QuantityStep) || !unit.PriceTick.Equal(expected.PriceTick) || !unit.ContractSize.Equal(expected.ContractSize) || unit.MoneyScale != expected.MoneyScale || unit.MinSteps < expected.MinSteps || unit.MinNotional.LessThan(expected.MinNotional) {
+			if unit.Valuation != expected.Valuation || unit.SettlementCurrency != expected.SettlementCurrency || !unit.QuantityStep.Equal(expected.QuantityStep) || !unit.PriceTick.Equal(expected.PriceTick) || !unit.ContractSize.Equal(expected.ContractSize) || unit.MoneyScale != expected.MoneyScale || unit.MinSteps < expected.MinSteps || unit.MinNotional.LessThan(expected.MinNotional) {
 				return binding, fmt.Errorf("factor: SID %d configured units or minima disagree with venue metadata", sid)
 			}
 		}
 	}
-	funding, ok := factorFundingCapability(exchange)
-	if !ok || c.Manifest.Costs.FundingPolicy != "required-stream" || c.FundingSource == "" {
-		return binding, errors.New("factor: linear perpetual live execution requires authoritative funding cash capability and required-stream policy")
-	}
-	binding.VerifyFunding = func(ctx context.Context, policy string) (string, error) {
-		if policy != "required-stream" {
-			return "", errors.New("factor: perpetual funding cannot use explicit-zero")
+	if !funded {
+		// no perpetual is traded: there is no funding to settle, whatever policy was declared
+		binding.VerifyFunding = func(context.Context, string) (string, error) { return "no-funding-instruments-v1", nil }
+	} else {
+		funding, ok := factorFundingCapability(exchange)
+		if !ok || c.Manifest.Costs.FundingPolicy != "required-stream" || c.FundingSource == "" {
+			return binding, errors.New("factor: perpetual live execution requires authoritative funding cash capability and required-stream policy")
 		}
-		now := time.Now().UnixMilli()
-		_, err := funding.FetchFundingCash(ctx, c.AccountID, c.Manifest.Currency, now-1, now)
+		binding.VerifyFunding = func(ctx context.Context, policy string) (string, error) {
+			if policy != "required-stream" {
+				return "", errors.New("factor: perpetual funding cannot use explicit-zero")
+			}
+			now := time.Now().UnixMilli()
+			_, err := funding.FetchFundingCash(ctx, c.AccountID, c.Manifest.Currency, now-1, now)
+			if err != nil {
+				return "", err
+			}
+			return "banexg-funding-cash-v1", nil
+		}
+		source, err := newFactorFundingSource(funding, c)
 		if err != nil {
-			return "", err
+			return binding, err
 		}
-		return "banexg-funding-cash-v1", nil
+		binding.Sources = []data.DataSource{source}
 	}
-	source, err := newFactorFundingSource(funding, c)
-	if err != nil {
-		return binding, err
-	}
-	binding.Sources = []data.DataSource{source}
 	binding.Record = func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 		if series == nil || series.TimeMS < 0 || received < 0 {
 			return factor.VersionRecord{}, errors.New("factor: invalid live observation")
@@ -125,8 +163,8 @@ func newFactorFundingSource(capability banexg.FundingCashCapability, c runner.Co
 	records := func(sub *orm.Subscription, rows []banexg.FundingCash) []*orm.DataRecord {
 		var out []*orm.DataRecord
 		for _, row := range rows {
-			if row.Symbol == sub.ExSymbol.Symbol {
-				out = append(out, &orm.DataRecord{Sid: sub.ExSymbol.ID, TimeMS: row.AtMS, EndMS: row.AtMS, Closed: true, Values: map[string]any{"settlement_id": row.ID, "account_amount": row.Amount, "rate": row.Rate, "mark": row.Mark}})
+			if row.Symbol == sub.Ins.Symbol {
+				out = append(out, &orm.DataRecord{Sid: sub.Ins.ID, TimeMS: row.AtMS, EndMS: row.AtMS, Closed: true, Values: map[string]any{"settlement_id": row.ID, "account_amount": row.Amount, "rate": row.Rate, "mark": row.Mark}})
 			}
 		}
 		return out

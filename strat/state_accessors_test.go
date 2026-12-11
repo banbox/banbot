@@ -7,14 +7,17 @@ import (
 	ta "github.com/banbox/banta"
 )
 
+var btc1m = EnvKey{Sid: 1, TF: "1m"}
+var envKey = EnvKey{Sid: 2, TF: "1h"}
+
 func TestStateLookupJobUsesStateRegistry(t *testing.T) {
 	state := NewState()
 	job := &StratJob{Strat: &TradeStrat{Name: "strategy"}, Env: &ta.BarEnv{}}
-	state.SetJobMap("account", "BTC/USDT_1m", map[string]*StratJob{"strategy": job})
-	if got := state.LookupJob("account", "BTC/USDT_1m", "strategy"); got != job {
+	state.SetJobMap("account", btc1m, map[string]*StratJob{"strategy": job})
+	if got := state.LookupJob("account", btc1m, "strategy"); got != job {
 		t.Fatalf("LookupJob() = %p, want %p", got, job)
 	}
-	if got := state.LookupJob("account", "missing", "strategy"); got != nil {
+	if got := state.LookupJob("account", EnvKey{Sid: 99, TF: "1m"}, "strategy"); got != nil {
 		t.Fatalf("LookupJob(missing) = %p, want nil", got)
 	}
 }
@@ -22,43 +25,43 @@ func TestStateLookupJobUsesStateRegistry(t *testing.T) {
 func TestStateJobSnapshotsDoNotExposeMutableRegistries(t *testing.T) {
 	state := NewState()
 	job := &StratJob{Strat: &TradeStrat{Name: "strategy"}, Env: &ta.BarEnv{}}
-	state.SetJobMap("account", "BTC/USDT_1m", map[string]*StratJob{"strategy": job})
-	state.SetInfoJobMap("account", "custom", map[string]*StratJob{"strategy": job})
+	state.SetJobMap("account", btc1m, map[string]*StratJob{"strategy": job})
+	state.SetInfoJobMap("account", "custom", job)
 
-	jobs := state.JobMap("account", "BTC/USDT_1m")
+	jobs := state.JobMap("account", btc1m)
 	info := state.InfoJobMap("account")
 	delete(jobs, "strategy")
-	delete(info["custom"], "strategy")
-	if state.LookupJob("account", "BTC/USDT_1m", "strategy") != job {
+	delete(info["custom"], job.JobKey())
+	if state.LookupJob("account", btc1m, "strategy") != job {
 		t.Fatal("JobMap returned the state-owned registry")
 	}
-	if got := state.InfoJobMap("account")["custom"]["strategy"]; got != job {
+	if got := state.InfoJobMap("account")["custom"][job.JobKey()]; got != job {
 		t.Fatal("InfoJobMap returned a state-owned registry")
 	}
 }
 
 func TestStateJobSnapshotCanRaceWithRotation(t *testing.T) {
 	state := NewState()
-	state.SetJobMap("account", "BTC/USDT_1m", map[string]*StratJob{"strategy": {}})
+	state.SetJobMap("account", btc1m, map[string]*StratJob{"strategy": {}})
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for range 100 {
-				_ = state.JobMap("account", "BTC/USDT_1m")
+				_ = state.JobMap("account", btc1m)
 			}
 		}()
 	}
 	for range 100 {
 		lockJobsWriteForState(state)
 		if state.accJobs["account"] == nil {
-			state.accJobs["account"] = make(map[string]map[string]*StratJob)
+			state.accJobs["account"] = make(map[EnvKey]map[string]*StratJob)
 		}
-		if state.accJobs["account"]["BTC/USDT_1m"] == nil {
-			state.accJobs["account"]["BTC/USDT_1m"] = make(map[string]*StratJob)
+		if state.accJobs["account"][btc1m] == nil {
+			state.accJobs["account"][btc1m] = make(map[string]*StratJob)
 		}
-		state.accJobs["account"]["BTC/USDT_1m"]["strategy"] = &StratJob{}
+		state.accJobs["account"][btc1m]["strategy"] = &StratJob{}
 		unlockJobsWriteForState(state)
 	}
 	wg.Wait()
@@ -87,61 +90,19 @@ func TestVersionsSnapshotDoesNotRaceReload(t *testing.T) {
 	wg.Wait()
 }
 
-func TestLegacyVersionsSnapshotDoesNotExposeRegistry(t *testing.T) {
-	lockJobsWriteForState(nil)
-	old := Versions
-	Versions = map[string]int{"strategy": 1}
-	unlockJobsWriteForState(nil)
-	t.Cleanup(func() {
-		lockJobsWriteForState(nil)
-		Versions = old
-		unlockJobsWriteForState(nil)
-	})
-
-	versions := LegacyVersionsSnapshot()
-	versions["caller"] = 1
-	lockJobsReadForState(nil)
-	_, exposed := Versions["caller"]
-	unlockJobsReadForState(nil)
-	if exposed {
-		t.Fatal("LegacyVersionsSnapshot exposed the package registry")
-	}
-}
-
-func TestLegacyVersionAndEnvAccessorsUseCompatibilityRegistries(t *testing.T) {
-	lockJobsWriteForState(nil)
-	oldVersions := Versions
-	Versions = map[string]int{"alpha": 7}
-	unlockJobsWriteForState(nil)
-	oldEnvs := Envs
-	env := &ta.BarEnv{}
-	Envs = map[string]*ta.BarEnv{"BTC_USDT_1m": env}
-	t.Cleanup(func() {
-		lockJobsWriteForState(nil)
-		Versions = oldVersions
-		unlockJobsWriteForState(nil)
-		Envs = oldEnvs
-	})
-
-	if version, ok := GetVersion("alpha"); !ok || version != 7 {
-		t.Fatalf("legacy version = %d/%v, want 7/true", version, ok)
-	}
-	if got, ok := GetEnv("BTC_USDT_1m"); !ok || got != env {
-		t.Fatalf("legacy env = %p/%v, want %p/true", got, ok, env)
-	}
-}
-
 func TestStateRegistrySettersOwnMembershipAndInvalidateViews(t *testing.T) {
 	state := NewState()
 	state.EnsureAccount("account")
 	before := state.JobMapsView("account")
 	infoBefore := state.InfoJobMapView("account")
-	job := &StratJob{}
+	job := &StratJob{Strat: &TradeStrat{Name: "strategy"}}
 	members := map[string]*StratJob{"strategy": job}
-	state.SetJobMap("account", "environment", members)
-	state.SetInfoJobMap("account", "subscription", members)
+	infoMembers := []*StratJob{job}
+	state.SetJobMap("account", envKey, members)
+	state.SetInfoJobMap("account", "subscription", infoMembers...)
 	delete(members, "strategy")
-	if state.JobMapView("account", "environment")["strategy"] != job || state.InfoJobMapView("account")["subscription"]["strategy"] != job {
+	infoMembers[0] = nil
+	if state.JobMapView("account", envKey)["strategy"] != job || state.InfoJobMapView("account")["subscription"][job.JobKey()] != job {
 		t.Fatal("registry retained caller-owned membership")
 	}
 	if len(before) != 0 || len(infoBefore) != 0 {
@@ -151,12 +112,12 @@ func TestStateRegistrySettersOwnMembershipAndInvalidateViews(t *testing.T) {
 
 func TestPublishedRegistryReadsDoNotAllocate(t *testing.T) {
 	state := NewState()
-	state.SetJobMap("account", "environment", map[string]*StratJob{"job": {}})
-	state.SetInfoJobMap("account", "subscription", map[string]*StratJob{"job": {}})
-	_ = state.JobMapView("account", "environment")
+	state.SetJobMap("account", envKey, map[string]*StratJob{"job": {}})
+	state.SetInfoJobMap("account", "subscription", &StratJob{Strat: &TradeStrat{Name: "job"}})
+	_ = state.JobMapView("account", envKey)
 	_ = state.InfoJobMapView("account")
 	allocations := testing.AllocsPerRun(1000, func() {
-		if len(state.JobMapView("account", "environment")) != 1 || len(state.InfoJobMapView("account")) != 1 {
+		if len(state.JobMapView("account", envKey)) != 1 || len(state.InfoJobMapView("account")) != 1 {
 			panic("missing published registry")
 		}
 	})

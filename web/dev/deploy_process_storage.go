@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"gopkg.in/yaml.v3"
 )
@@ -193,25 +194,25 @@ func readDeployJSON(root *os.Root, path string, value any) bool {
 
 func deployJournalName(id, account string, port int, cfg []byte) (string, error) {
 	var spec struct {
-		Name     string   `yaml:"name"`
-		Env      string   `yaml:"env"`
-		Market   string   `yaml:"market_type"`
-		Currency []string `yaml:"stake_currency"`
-		Exchange struct {
-			Name string `yaml:"name"`
-		} `yaml:"exchange"`
+		Name      string                          `yaml:"name"`
+		Env       string                          `yaml:"env"`
+		Currency  string                          `yaml:"base_currency"`
+		Markets   map[string]*config.MarketConfig `yaml:"markets"`
 		Dashboard struct {
 			Enable bool   `yaml:"enable"`
 			BindIP string `yaml:"bind_ip"`
 			Port   int    `yaml:"port"`
 		} `yaml:"api_server"`
 	}
-	if yaml.Unmarshal(cfg, &spec) != nil || spec.Name != "deploy-"+id || spec.Env != "dry_run" ||
-		spec.Market != "linear" || spec.Exchange.Name == "" || len(spec.Currency) == 0 || spec.Currency[0] == "" ||
+	if yaml.Unmarshal(cfg, &spec) != nil {
+		return "", errors.New("invalid paper deployment configuration")
+	}
+	_, market := soleDeployMarket(&config.Config{Markets: spec.Markets})
+	if market == nil || spec.Name != "deploy-"+id || spec.Env != "dry_run" || spec.Currency == "" ||
 		!spec.Dashboard.Enable || spec.Dashboard.BindIP != "127.0.0.1" || spec.Dashboard.Port != port {
 		return "", errors.New("invalid paper deployment configuration")
 	}
-	identity, _ := json.Marshal([]string{spec.Name, spec.Env, spec.Exchange.Name + "/linear/dry_run", account, spec.Currency[0]})
+	identity, _ := json.Marshal([]string{spec.Name, spec.Env, market.TradeVenue() + "/" + market.Type + "/dry_run", account, spec.Currency})
 	return fmt.Sprintf("%x.json", sha256.Sum256(identity)), nil
 }
 

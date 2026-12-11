@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func hubTestRegistration() HubAccountRegistration {
@@ -27,7 +27,7 @@ func hubTestBinding(t *testing.T, key AccountKey, closed *atomic.Int32) HubAccou
 	if err != nil {
 		t.Fatal(err)
 	}
-	paper, err := NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	paper, err := NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestHubUnixClientDisconnectKeepsAccountAndWorkerAlive(t *testing.T) {
 	hub, _ := NewHub(func(ctx context.Context, request HubAccountRegistration) (HubAccountBinding, error) {
 		binding := hubTestBinding(t, request.Account, &closed)
 		borrow := binding.Account.Borrow()
-		if err := borrow.BootstrapCapital(ctx, map[StrategyID]decimal.Decimal{"strategy": decimal.NewFromInt(100)}, 1); err != nil {
+		if err := borrow.BootstrapCapital(ctx, map[StrategyID]dnum.Dec{"strategy": dnum.NewFromInt(100)}, 1); err != nil {
 			t.Fatal(err)
 		}
 		borrow.Release()
@@ -162,7 +162,7 @@ func TestHubUnixClientDisconnectKeepsAccountAndWorkerAlive(t *testing.T) {
 			}
 			account := binding.Account.Borrow()
 			defer account.Release()
-			if err := account.CashEvent(CashEvent{ID: "hub-worker", Kind: Funding, AccountDelta: decimal.NewFromInt(2), Postings: []CashPosting{{Strategy: "strategy", Amount: decimal.NewFromInt(2)}}, AtMS: 2}); err != nil {
+			if err := account.CashEvent(CashEvent{ID: "hub-worker", Kind: Funding, AccountDelta: dnum.NewFromInt(2), Postings: []CashPosting{{Strategy: "strategy", Amount: dnum.NewFromInt(2)}}, AtMS: 2}); err != nil {
 				t.Error(err)
 			}
 			close(advanced)
@@ -196,7 +196,7 @@ func TestHubUnixClientDisconnectKeepsAccountAndWorkerAlive(t *testing.T) {
 	client = NewHubClient(path)
 	defer client.Close()
 	snapshot, err := client.Snapshot(context.Background(), request.Account)
-	if err != nil || !snapshot.SyntheticStrategyCash["strategy"].Equal(decimal.NewFromInt(102)) {
+	if err != nil || !snapshot.SyntheticStrategyCash["strategy"].Equal(dnum.NewFromInt(102)) {
 		t.Fatalf("snapshot did not reflect independent hub worker: %+v, %v", snapshot, err)
 	}
 	accepted, err := client.ObservePendingFeed(context.Background(), request.Account, PendingFeedObservation{Feed: "1/1m", Closed: true, EndMS: 60000})
@@ -285,7 +285,7 @@ func TestHubTargetsUseOwnerQuotesAndDurableRetryIdentity(t *testing.T) {
 		service = binding.Account
 		borrow := service.Borrow()
 		defer borrow.Release()
-		if err := borrow.BootstrapCapital(ctx, map[StrategyID]decimal.Decimal{"a": intentPrice("500"), "b": intentPrice("500")}, time.Now().UnixMilli()); err != nil {
+		if err := borrow.BootstrapCapital(ctx, map[StrategyID]dnum.Dec{"a": intentPrice("500"), "b": intentPrice("500")}, time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 		if err := borrow.RegisterRiskPolicy("v1", domainRisk()); err != nil {

@@ -70,12 +70,10 @@ func (d *setupDraft) applyStarter(fields []setupField, changes map[string]any, i
 	if seconds, err := banutils.TFToSecSafe(tf); err != nil || seconds <= 0 {
 		invalid["starter.timeframe"] = "invalid"
 	}
-	var currencies []string
-	if node, _ := d.lookup("stake_currency"); node != nil {
-		_ = node.Decode(&currencies)
-	}
-	if len(currencies) == 0 {
-		invalid["stake_currency"] = "required"
+	// the starter wallet is funded in the base currency
+	currency := d.expanded("base_currency")
+	if currency == "" {
+		invalid["base_currency"] = "required"
 	}
 	balance, _ := changes["starter.balance"].(float64)
 	createWallet := len(fields) == 4
@@ -98,7 +96,7 @@ func (d *setupDraft) applyStarter(fields []setupField, changes map[string]any, i
 		invalid["starter.strategy"] = "invalid"
 	}
 	if createWallet {
-		if err := setSetupValue(d.local.root, []string{"wallet_amounts"}, map[string]float64{currencies[0]: balance}); err != nil {
+		if err := setSetupValue(d.local.root, []string{"wallet_amounts"}, map[string]float64{currency: balance}); err != nil {
 			invalid["starter.balance"] = "invalid"
 		}
 	}

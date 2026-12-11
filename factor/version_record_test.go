@@ -38,7 +38,7 @@ func TestVersionStoreSingleRecordBoundary(t *testing.T) {
 
 func TestCloneVersionRecordValidationAndOwnership(t *testing.T) {
 	row := versionRecordFixture()
-	row.Series.ExSymbol = &orm.ExSymbol{}
+	row.Series.Ins = &orm.Instrument{}
 	row.Series.Adj = &orm.AdjInfo{}
 	copy, err := CloneVersionRecord(row)
 	if err != nil {
@@ -63,7 +63,7 @@ func TestCloneVersionRecordValidationAndOwnership(t *testing.T) {
 	if copyHash != storeHash {
 		t.Fatal("direct clone differs from the previous store boundary")
 	}
-	if copy.Series.ExSymbol != nil || copy.Series.Adj != nil || copy.Series.TimeMS != row.Series.TimeMS || copy.Series.EndMS != row.Series.EndMS || copy.Series.Closed != row.Series.Closed {
+	if copy.Series.Ins != nil || copy.Series.Adj != nil || copy.Series.TimeMS != row.Series.TimeMS || copy.Series.EndMS != row.Series.EndMS || copy.Series.Closed != row.Series.Closed {
 		t.Fatal("runtime metadata escaped or immutable record metadata changed")
 	}
 	row.Series.Values["nested"].(map[string]any)["items"].([]int64)[0] = 0
@@ -119,10 +119,10 @@ func BenchmarkSingleRecordStoreBoundary(b *testing.B) {
 }
 
 func TestAdoptAndCloneScalarRecord(t *testing.T) {
-	rec := VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1m", Sid: 3, Values: map[string]any{"close": 1.5, "v": nil}, ExSymbol: &orm.ExSymbol{ID: 3}}, EventTime: 5, Revision: 1, SourceVersion: "v"}
+	rec := VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1m", Sid: 3, Values: map[string]any{"close": 1.5, "v": nil}, Ins: &orm.Instrument{ID: 3}}, EventTime: 5, Revision: 1, SourceVersion: "v"}
 	adopted, scalar, err := AdoptVersionRecord(rec)
 	want, werr := CloneVersionRecord(rec)
-	if err != nil || werr != nil || !scalar || adopted.Series.ExSymbol != nil {
+	if err != nil || werr != nil || !scalar || adopted.Series.Ins != nil {
 		t.Fatalf("adopt scalar: %v %v %v %+v", err, werr, scalar, adopted)
 	}
 	a, _ := legacyContentHash(adopted)

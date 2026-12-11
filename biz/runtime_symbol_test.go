@@ -1,61 +1,40 @@
 package biz
 
 import (
-	"sync/atomic"
 	"testing"
 
-	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
 
-type runtimeSymbolExchangeStub struct {
-	banexg.BanExchange
-	calls atomic.Int32
-}
-
-func (s *runtimeSymbolExchangeStub) MapMarket(string, int) (*banexg.Market, *errs.Error) {
-	s.calls.Add(1)
-	return nil, errs.NewMsg(errs.CodeNoMarketForPair, "runtime canonical symbol must not be remapped")
-}
-
-func TestRuntimeOrderMgrUsesGenericCanonicalSymbolParser(t *testing.T) {
-	exchange := &runtimeSymbolExchangeStub{}
-	mgr := &OrderMgr{
-		runtimeDeps: true,
-		runtimeCore: &core.State{},
-		exchange:    exchange,
-	}
-
-	parts, err := mgr.priceSymbolParts("SQD/USDT:USDT")
-	if err != nil {
-		t.Fatalf("runtime symbol error = %v", err)
-	}
-	if parts != [4]string{"SQD", "USDT", "USDT", ""} {
-		t.Fatalf("runtime symbol parts = %q", parts)
-	}
-	if got := exchange.calls.Load(); got != 0 {
-		t.Fatalf("runtime order manager called MapMarket %d times", got)
-	}
-}
-
+// The simulated account resolves instruments through the catalog its runtime bound, by sid: the ledger
+// registration carries that catalog's instrument and its rule set, and an unknown sid is an error.
 func TestRuntimeWalletUsesExplicitSymbolState(t *testing.T) {
-	symbols := orm.NewSymbolStateWithIdentity("runtime-exchange", "linear")
-	expected := &orm.ExSymbol{
-		ID:       77,
-		Exchange: "runtime-exchange",
-		Market:   "linear",
-		Symbol:   "SQD/USDT:USDT",
-	}
-	if err := symbols.CacheExSymbolChecked(expected); err != nil {
+	symbols := orm.NewCatalogForVenue("runtime-exchange")
+	expected := ledgerInsForTest(77, "SQD/USDT:USDT", orm.KindPerp)
+	expected.Scope = "runtime-exchange"
+	if err := symbols.CacheChecked(expected); err != nil {
 		t.Fatal(err)
 	}
 
-	wallets := &BanWallets{}
-	wallets.bindRuntimeSymbols(symbols, nil)
-	got := wallets.symbolByID(expected.ID)
-	if got == nil || got.ID != expected.ID || got.Symbol != expected.Symbol {
-		t.Fatalf("runtime wallet symbol = %#v, want %#v", got, expected)
+	wallets := newBanWallets("default")
+	wallets.bindRuntimeDeps(RuntimeDeps{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	wallets.SetWallets(map[string]float64{"USDT": 100})
+	ledger := wallets.Ledger()
+	if ledger == nil {
+		t.Fatal("simulated wallet has no ledger")
+	}
+	got, err := ledger.Instrument(expected.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ins != symbols.BySID(expected.ID) || got.ins.Symbol != expected.Symbol || got.sid != expected.ID || got.settle != "USDT" || got.step != 0.0001 || got.cash {
+		t.Fatalf("ledger instrument = %+v, want the catalog's %s as a margined USDT instrument", got, expected.Symbol)
+	}
+	if ledger.Lookup(expected.ID) != got {
+		t.Fatal("ledger registration is not stable")
+	}
+	if _, err := ledger.Instrument(78); err == nil {
+		t.Fatal("a sid outside the runtime catalog was registered")
 	}
 }

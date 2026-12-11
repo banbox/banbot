@@ -36,9 +36,13 @@ func TestSnapshotOwnsMutableConfig(t *testing.T) {
 		PairFilters: []*CommonPairFilter{{Items: map[string]interface{}{
 			"nested": map[string]interface{}{"limit": 3},
 		}}},
-		Exchange: &ExchangeConfig{Items: map[string]map[string]interface{}{
-			"binance": {"proxy": "no"},
+		Markets: map[string]*MarketConfig{"crypto": {
+			Venue: "binance", Type: "linear", Quote: []string{"USDT"},
+			Options: map[string]interface{}{"fees": map[string]interface{}{"taker": 0.0004}},
 		}},
+		Venues: map[string]map[string]interface{}{
+			"binance": {"proxy": "no", "fees": map[string]interface{}{"maker": 0.0002}},
+		},
 	}
 
 	snapshot := NewSnapshot(source)
@@ -51,11 +55,18 @@ func TestSnapshotOwnsMutableConfig(t *testing.T) {
 	view.TimeRange.StartMS = 150
 	view.WalletAmounts["USDT"] = 500
 	view.PairFilters[0].Items["nested"].(map[string]interface{})["limit"] = 5
-	view.Exchange.Items["binance"]["proxy"] = "changed"
+	view.Venues["binance"]["proxy"] = "changed"
+	view.Venues["binance"]["fees"].(map[string]interface{})["maker"] = 1.0
+	view.Markets["crypto"].Type = "spot"
+	view.Markets["crypto"].Quote[0] = "USDC"
+	view.Markets["crypto"].Options["fees"].(map[string]interface{})["taker"] = 1.0
 	if source.Pairs[0] != "BTC/USDT" || source.TimeRange.StartMS != 100 ||
 		source.WalletAmounts["USDT"] != 1000 ||
 		source.PairFilters[0].Items["nested"].(map[string]interface{})["limit"] != 3 ||
-		source.Exchange.Items["binance"]["proxy"] != "no" {
+		source.Venues["binance"]["proxy"] != "no" ||
+		source.Venues["binance"]["fees"].(map[string]interface{})["maker"] != 0.0002 ||
+		source.Markets["crypto"].Type != "linear" || source.Markets["crypto"].Quote[0] != "USDT" ||
+		source.Markets["crypto"].Options["fees"].(map[string]interface{})["taker"] != 0.0004 {
 		t.Fatal("snapshot shares mutable configuration state")
 	}
 
@@ -69,7 +80,11 @@ func TestSnapshotOwnsConfigDirectories(t *testing.T) {
 	DataDir, stratDir = "/snapshot/data", "/snapshot/strategy"
 	t.Cleanup(func() { DataDir, stratDir = oldDataDir, oldStratDir })
 
-	snapshot := NewSnapshot(&Config{})
+	// NewSnapshot never reads the process directories: only explicit roots are owned.
+	if bare := NewSnapshot(&Config{}); bare.DataDir != "" || bare.StrategyDir != "" {
+		t.Fatalf("NewSnapshot read the process directories: %q/%q", bare.DataDir, bare.StrategyDir)
+	}
+	snapshot := NewSnapshotWithDirs(&Config{}, DataDir, stratDir)
 	if snapshot.DataDir != DataDir || snapshot.StrategyDir != stratDir {
 		t.Fatalf("snapshot directories = %q/%q, want %q/%q", snapshot.DataDir, snapshot.StrategyDir, DataDir, stratDir)
 	}

@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/orm"
-	"github.com/shopspring/decimal"
 )
 
 func TestAuthoritativeFundingUsesActualCashAndStableIdentity(t *testing.T) {
@@ -29,7 +29,7 @@ func TestAuthoritativeFundingUsesActualCashAndStableIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snap.AccountSettledCash.Equal(decimal.RequireFromString("10001.23456789")) || !snap.UnassignedCash.Equal(decimal.RequireFromString("1.23456789")) || !snap.SyntheticStrategyCash[execution.StrategyID(c.StrategyID)].Equal(decimal.NewFromInt(10000)) {
+	if !snap.AccountSettledCash.Equal(dnum.RequireFromString("10001.23456789")) || !snap.UnassignedCash.Equal(dnum.RequireFromString("1.23456789")) || !snap.SyntheticStrategyCash[execution.StrategyID(c.StrategyID)].Equal(dnum.NewFromInt(10000)) {
 		t.Fatalf("actual funding amount replaced by model: %+v", snap)
 	}
 	if err := sink.ObserveFundingRecord(ctx, r, 13); err != nil {
@@ -91,7 +91,7 @@ func TestAccountSinkFetchedQuoteUsesCompletionClockAndMidpointSizing(t *testing.
 	sink.Clock = func() int64 { return clock }
 	sink.VisibleQuote = func(context.Context, string, int64) (execution.VisibleQuote, error) {
 		clock = 15
-		return execution.VisibleQuote{Bid: decimal.NewFromInt(199), Ask: decimal.NewFromInt(201), AtMS: 14, ReceivedMS: 15, ValidUntilMS: 100, Bar: 14}, nil
+		return execution.VisibleQuote{Bid: dnum.NewFromInt(199), Ask: dnum.NewFromInt(201), AtMS: 14, ReceivedMS: 15, ValidUntilMS: 100, Bar: 14}, nil
 	}
 	quotes := map[int32]backtest.Quote{1: {AtMS: 11, AvailableAt: 12, Price: 100}}
 	if err = sink.ObserveQuote(ctx, 1, quotes[1], 12); err != nil {

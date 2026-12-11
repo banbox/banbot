@@ -15,24 +15,19 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/shopspring/decimal"
 )
 
 // These declarations describe an account, not a synthetic factor strategy.
 // All risk, capital and unit choices remain explicit configuration inputs.
 func buildTimeSeriesLiveConfigs(spec *config.RunSpec) (map[string]runner.Config, error) {
 	u := spec.Config()
-	if (u.Root.Env != core.RunEnvProd && u.Root.Env != core.RunEnvDryRun) || u.Root.MarketType != "linear" || len(u.Root.StakeCurrency) != 1 {
-		return nil, errors.New("time-series execution: Hub execution requires a prod or dry_run linear account and one settlement currency")
-	}
-	currency := u.Root.StakeCurrency[0]
-	nav := u.Root.WalletAmounts[currency]
-	if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
-		return nil, errors.New("time-series execution: explicit positive wallet_amounts capital is required")
+	if (u.Root.Env != core.RunEnvProd && u.Root.Env != core.RunEnvDryRun) || len(u.Root.Markets) == 0 {
+		return nil, errors.New("time-series execution: Hub execution requires a prod or dry_run account and configured markets")
 	}
 	result := map[string]runner.Config{}
 	for _, policy := range u.RunPolicy {
@@ -47,18 +42,32 @@ func buildTimeSeriesLiveConfigs(spec *config.RunSpec) (map[string]runner.Config,
 			if _, exists := result[account]; exists {
 				continue
 			}
-			c := runner.Config{AccountID: account, InitialNAV: nav, AccountInitialNAV: nav, ExpiryMS: 60_000, FundingSource: "execution_funding"}
-			c.Manifest.Currency = currency
+			c := runner.Config{AccountID: account, ExpiryMS: 60_000, FundingSource: "execution_funding"}
 			c.Manifest.Costs.FundingPolicy, _ = accountExecutionFields(u, account)["funding_policy"].(string)
 			if err := applyAccountExecutionConfig(spec, account, &c.Execution); err != nil {
 				return nil, fmt.Errorf("time-series execution: account %s: %w", account, err)
 			}
 			e := c.Execution
-			if u.Root.Env == core.RunEnvDryRun && c.Manifest.Costs.FundingPolicy != "explicit-zero" {
-				return nil, errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
+			// The account settles in one currency: the one its declared units share. A declaration that only
+			// names instruments (units derived from the venue) or mixes currencies is settled once the venue
+			// metadata is known (completeTimeSeriesAccount).
+			c.Manifest.Currency = declaredSettlement(e.Instruments, u.Root.BaseCurrency)
+			if c.Manifest.Currency != "" {
+				nav := u.Root.WalletAmounts[c.Manifest.Currency]
+				if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
+					return nil, fmt.Errorf("time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.%s)", c.Manifest.Currency)
+				}
+				c.InitialNAV, c.AccountInitialNAV = nav, nav
 			}
-			fundingValid := u.Root.Env == core.RunEnvProd && c.Manifest.Costs.FundingPolicy == "required-stream" || u.Root.Env == core.RunEnvDryRun && c.Manifest.Costs.FundingPolicy == "explicit-zero"
-			if !fundingValid || e.HistoryPath != "" || e.PaperFillModel != "" || e.StorePath == "" || e.SenderLeaseDir == "" || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(decimal.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() || len(e.Instruments) == 0 {
+			if policy := c.Manifest.Costs.FundingPolicy; policy != "" || declaresFunding(e.Instruments) {
+				if u.Root.Env == core.RunEnvDryRun && policy != "explicit-zero" {
+					return nil, errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
+				}
+				if u.Root.Env == core.RunEnvProd && policy != "required-stream" {
+					return nil, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
+				}
+			}
+			if e.HistoryPath != "" || e.PaperFillModel != "" || e.StorePath == "" || e.SenderLeaseDir == "" || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() || len(e.Instruments) == 0 {
 				return nil, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
 			}
 			c.Snapshot.SIDMap = map[int32]string{}
@@ -69,11 +78,16 @@ func buildTimeSeriesLiveConfigs(spec *config.RunSpec) (map[string]runner.Config,
 				}
 			}
 			for sid, unit := range e.Instruments {
-				if err := unit.Validate(); err != nil {
-					return nil, fmt.Errorf("time-series execution: %w", err)
+				if sid <= 0 || unit.ID == "" {
+					return nil, errors.New("time-series execution: explicit SID/symbol units required")
 				}
-				if sid <= 0 || unit.Valuation != "linear_perpetual" || unit.SettlementCurrency != currency {
-					return nil, errors.New("time-series execution: explicit linear perpetual SID/symbol units required")
+				// A declaration is either complete (explicit units of any valuation the ledger knows) or names
+				// the instrument only (`{id: ...}`): its units then come from the broker's metadata and the
+				// market's rule profile.
+				if !derivedUnit(unit) {
+					if err := unit.Validate(); err != nil {
+						return nil, fmt.Errorf("time-series execution: %w", err)
+					}
 				}
 				// The TS declaration uses canonical venue symbols as instrument IDs.
 				c.Snapshot.SIDMap[sid] = unit.ID
@@ -94,6 +108,67 @@ func buildTimeSeriesLiveConfigs(spec *config.RunSpec) (map[string]runner.Config,
 		return nil, errors.New("time-series execution: no configured trading strategy")
 	}
 	return result, nil
+}
+
+// declaredSettlement is the settlement currency a declaration fixes before any venue is asked: the one currency
+// its explicit units share, the base currency when nothing is declared, else "" (derived units, mixed currencies).
+func declaredSettlement(units map[int32]execution.Instrument, base string) string {
+	if len(units) == 0 {
+		return base
+	}
+	currency := ""
+	for _, unit := range units {
+		if derivedUnit(unit) {
+			return ""
+		}
+		if currency != "" && unit.SettlementCurrency != currency {
+			return ""
+		}
+		currency = unit.SettlementCurrency
+	}
+	return currency
+}
+
+// declaresFunding reports whether an explicit unit is a perpetual: such an account must state how funding is
+// settled.
+func declaresFunding(units map[int32]execution.Instrument) bool {
+	for _, unit := range units {
+		if !derivedUnit(unit) && unit.HasPerpetualFunding() {
+			return true
+		}
+	}
+	return false
+}
+
+// completeTimeSeriesAccount finishes a time-series account declaration once its instruments are resolved
+// (bindingUnits): the capital is the wallet amount in the account's settlement currency, and an account that
+// holds perpetuals must have declared its funding policy.
+func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
+	if c.StrategyID != "" {
+		return nil
+	}
+	if c.InitialNAV <= 0 {
+		nav := root.WalletAmounts[c.Manifest.Currency]
+		if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
+			return fmt.Errorf("time-series execution: account %s settles in %s: explicit positive wallet_amounts.%s capital is required", c.AccountID, c.Manifest.Currency, c.Manifest.Currency)
+		}
+		c.InitialNAV, c.AccountInitialNAV = nav, nav
+	}
+	funding := false
+	for _, unit := range c.Execution.Instruments {
+		funding = funding || unit.HasPerpetualFunding()
+	}
+	policy := c.Manifest.Costs.FundingPolicy
+	switch {
+	case !funding && policy == "":
+		// nothing to fund: stated explicitly so that every later check reads a decided policy
+		c.Manifest.Costs.FundingPolicy = "explicit-zero"
+	case funding && root.Env == core.RunEnvDryRun && policy != "explicit-zero":
+		return errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
+	case funding && root.Env == core.RunEnvProd && policy != "required-stream":
+		return fmt.Errorf("time-series execution: account %s holds perpetual contracts: funding_policy: required-stream is required", c.AccountID)
+	}
+	return nil
 }
 
 func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.CryptoTraderStartupFunc) (result error) {
@@ -125,7 +200,8 @@ func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *con
 	}
 	var bindings []FactorLiveBinding
 	defer func() { result = errors.Join(result, closeFactorLiveSession(session, bindings)) }()
-	if err := session.ensureExchange(snapshot, core.RunModeLive); err != nil {
+	// every account owner drives the session of its own broker (accounts.<name>.venue)
+	if _, err := session.ensureVenues(snapshot, core.RunModeLive); err != nil {
 		return err
 	}
 	if profileErr := session.startProfiles(); profileErr != nil {
@@ -133,7 +209,14 @@ func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *con
 	}
 	// Prepare all accounts before any strategy receives live observations.
 	for _, account := range accounts {
-		binding, err := factories[account](ctx, session.exchange, snapshot, configs[account])
+		c := configs[account]
+		venue, _, refused, resolveErr := session.resolveAccount(snapshot.View(), &c)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		configs[account] = c
+		binding, err := factories[account](ctx, venue.Exchange, snapshot, c)
+		binding.venue, binding.refused = venue, refused
 		bindings = append(bindings, binding)
 		if err != nil {
 			return err
@@ -163,8 +246,12 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	if binding.Legacy == nil || binding.Legacy.Bridge == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency || binding.VerifyFunding == nil {
 		return errors.New("time-series execution: complete verified account binding required")
 	}
-	if evidence, err := binding.VerifyFunding(ctx, "required-stream"); err != nil || evidence == "" {
+	if evidence, err := binding.VerifyFunding(ctx, c.Manifest.Costs.FundingPolicy); err != nil || evidence == "" {
 		return errors.Join(errors.New("time-series execution: authoritative funding evidence required"), err)
+	}
+	venue, venueErr := s.bindingVenue(snapshot.View(), &binding, c.AccountID)
+	if venueErr != nil {
+		return venueErr
 	}
 	units := slices.Clone(binding.AccountInstruments)
 	if len(units) == 0 {
@@ -184,7 +271,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	if leverage, levErr := declaredAccountLeverage(snapshot.View(), c.AccountID); levErr != nil || leverage > 0 {
 		return errors.Join(errors.New("time-series execution: declared leverage is applied by the Hub account owner; embedded execution providers do not support it"), levErr)
 	}
-	adapter, err := execution.NewBanexgAdapter(ctx, s.exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: units, Transport: binding.Transport, Absence: binding.Absence})
+	adapter, err := execution.NewBanexgAdapter(ctx, venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: units, Transport: binding.Transport, Absence: binding.Absence})
 	if err != nil {
 		return err
 	}
@@ -222,12 +309,12 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	if err != nil {
 		return err
 	}
-	options := biz.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true}
+	options := biz.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
 	options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &bridge)
 	if err != nil {
 		return err
 	}
-	runtimeOptions := runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Exchange: s.exchange, Storage: s.storage, ExchangeName: cfg.Exchange.Name, Market: cfg.MarketType, ContractType: cfg.ContractType, Pairs: cfg.Pairs, Catalog: catalog, AccountOwnerKey: &binding.Account, SharedExecution: &options, SharedMarketData: true, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
+	runtimeOptions := runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, AccountOwnerKey: &binding.Account, SharedExecution: &options, SharedMarketData: true, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
 	// The order facade is always biz.HubOrderMgr over an in-process Hub port.
 	// The runtime borrows the account (via BorrowAccount below) and neither it
 	// nor the Hub ever closes it twice.
@@ -247,6 +334,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	if err != nil {
 		return err
 	}
+	hubBridge.Refused = binding.refused
 	runtimeOptions.HubOrderBridge = hubBridge
 	rt, err := s.process.NewRuntime(runtimeOptions)
 	if err != nil {
@@ -264,9 +352,13 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 		return checkErr
 	}
 	for _, symbol := range binding.Symbols {
-		if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+		if err := rt.Symbols.CacheChecked(symbol); err != nil {
 			return err
 		}
+	}
+	// start-up sync of the runtime's markets: instruments, then the configured names (Runtime.SyncMarkets)
+	if syncErr := s.syncRuntime(ctx, rt); syncErr != nil {
+		return syncErr
 	}
 	account := rt.SharedExecution()
 	var instruments []execution.Instrument

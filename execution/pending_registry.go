@@ -14,8 +14,8 @@ import (
 	"sync"
 	"weak"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg/log"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -161,6 +161,12 @@ func (s *SharedAccount) AdvancePendingExecution(ctx context.Context, now int64) 
 func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitions []PendingDefinition, now int64, checkpoints []StrategyCheckpoint, commandPlanID string) error {
 	if !s.ready {
 		return errors.New("execution: shared account is not reconciled")
+	}
+	if err := s.requireSending(commandPlanID != ""); err != nil {
+		if commandPlanID == "" {
+			return nil // a halted account plans nothing (the guard already said so, loudly)
+		}
+		return err
 	}
 	allDefinitions := definitions
 	var quoteFailures []error
@@ -423,7 +429,7 @@ func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitio
 const maxStaleMarkAgeMS = 5 * 60 * 1000
 
 type pendingMark struct {
-	price decimal.Decimal
+	price dnum.Dec
 	atMS  int64
 }
 
@@ -453,7 +459,7 @@ func (s *SharedAccount) pendingQuoteState() *pendingQuoteState {
 func (c *pendingQuoteState) recordMark(id string, quote VisibleQuote, now int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.marks[id] = pendingMark{price: quote.Bid.Add(quote.Ask).Div(decimal.NewFromInt(2)), atMS: min(now, quote.ReceivedMS)}
+	c.marks[id] = pendingMark{price: quote.Bid.Add(quote.Ask).Div(dnum.NewFromInt(2)), atMS: min(now, quote.ReceivedMS)}
 }
 
 func (c *pendingQuoteState) lastMark(id string, now int64) (pendingMark, bool) {

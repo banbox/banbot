@@ -6,7 +6,7 @@ biz 包提供了业务逻辑层的功能实现。
 
 当前交易器通过 `biz.RuntimeDeps` 接收一个 Runtime 的核心状态、时钟、市场、策略、订单、钱包、配置、存储与交易所依赖；`NewTraderWithRuntimeDeps` 不会回退查找缺失状态。订单处理和钱包等可变业务状态因此归属创建它们的任务。
 
-`SetupComs` 与不带 RuntimeDeps 的旧构造路径仍用于兼容，不能用于需要和其他任务并行的新增执行流程。
+订单管理器、钱包和交易器只能通过 `RuntimeDeps` 构造，没有未绑定任务的模式。依赖的取用约定：市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`，后者在市场没有 broker 时返回错误；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.Markets`（`[]core.MarketRef`），品种为 `deps.Symbols`（`*orm.Catalog`，按 sid 标识品种），价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`。
 
 ## 主要结构体
 
@@ -32,66 +32,53 @@ biz 包提供了业务逻辑层的功能实现。
 - `OnEnvEnd`: 环境结束时的处理
 - `CleanUp`: 清理资源
 
+### AccountLedger
+模拟账户（回测、没有下单场所的 dry_run）的现金、持仓与费用账本：一个内存 `execution.Book`，由品种的规则集驱动，是该账户的唯一事实来源。下单准入与数量换算、成交、账户估值和强平都经过它；`InOutOrder` 的数量、费用和币种取自账本返回的结果。它不支持并发调用，由模拟订单管理器串行访问。通过 `BanWallets.Ledger()` 取得，真实账户返回 nil。
+
+常用只读方法:
+- `Base() string`: 账户基准货币（配置 `base_currency`）
+- `Book() *execution.Book`: 底层账本
+- `Value() (execution.AccountValue, error)`: 以基准货币估值；`Available` 为 false 表示缺少标记价或汇率，`MissingRates`/`MissingMarks` 列出缺失项
+- `Balances() map[string]LedgerBalance`: 各币种现金，`LedgerBalance{Free, Margin, Unsettled, Unrealized, Withdrawn}`
+- `Exposure(sid int32) Exposure`: 品种持仓，`Exposure{Long, Short, LongSellable, ShortSellable, LongToday, ShortToday, LongYesterday, ShortYesterday}`；可卖数量已扣除 T+N 锁定与挂单占用
+- `FreeFunds() (float64, bool)`、`OpenPositions() []string`、`Rate(from, to string) (float64, bool)`
+- `Deposit(currency string, amount float64, atMS int64) error` / `Withdraw(...)`: 入金与出金
+
 ### ItemWallet
-单个币种的钱包。
+`BanWallets` 展示的单个币种余额，是只读快照：模拟账户由账本导出，真实账户来自场所的余额报告，自身不记账。
 
 主要字段:
-- `Coin`: 币种代码,非交易对
-- `Available`: 可用余额
-- `Pendings`: 买入卖出时锁定金额,键可以是订单id
-- `Frozens`: 空单等长期冻结金额,键可以是订单id
-- `UnrealizedPOL`: 此币的公共未实现盈亏,合约用到,可抵扣其他订单保证金
-- `UsedUPol`: 已占用的未实现盈亏(用作其他订单的保证金)
-- `Withdraw`: 从余额提现的,不会用于交易
+- `Coin`: 币种代码
+- `Available`: 可自由使用的现金
+- `Frozens`: 已占用为保证金的现金；真实账户把场所的 used 金额记在键 `*` 下
+- `Pendings`: 尚未结算的现金（T+N 卖出款、已宣告的分红）
+- `UnrealizedPOL`: 以此币种结算的保证金持仓的未实现盈亏
+- `UsedUPol`: 已占用的未实现盈亏
+- `Withdraw`: 已从交易中取出的现金
 
 ### BanWallets
-账户钱包管理器。
+账户资金的只读视图。模拟账户以 `AccountLedger` 为后端，真实账户以场所余额报告（`UpdateWalletByBalances`）为后端；订单只通过订单管理器改变账本，视图自身不记账。
 
 主要字段:
-- `Items`: 币种到钱包的映射
+- `Items`: 币种到 `ItemWallet` 的映射
 - `Account`: 账户名称
 - `IsWatch`: 是否正在监听余额变化
+
+名称带 `Legal` 的方法（`TotalLegal`、`AvaLegal`、`UnrealizedPOLLegal`、`LegalValue(kind LegalValueKind, symbols []string, withUPol bool)`）返回基准货币金额，按账户汇率换算：先用配置 `fx_rates` 的固定汇率，否则用报价该货币对的品种价格。没有汇率的币种不计入估值，由 `Unpriced() []string` 列出，不会被当作 1 或 0。`Base()` 返回基准货币，`RateToBase(currency) (float64, bool)` 返回单位币种的基准货币价值，`Value() (execution.AccountValue, error)` 返回模拟账户的完整估值。
 
 ### Trader
 
 `NewTraderWithRuntimeDeps(deps RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
 
+连续合约换月时的持仓处理（`biz.rollPositions`，由 `LocalOrderMgr`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
+
+
 ## 公开方法
 
-### SetupComs（兼容接口）
-初始化基础组件。
+以下入口都显式接收所属任务的 `RuntimeDeps` 或 `*TradingState`；依赖缺失时返回错误或空值，不查找任何进程级状态。命令行装配（配置、存储、交易所、Runtime）由 `entry` 完成。
 
-参数：
-- `args`: *config.CmdArgs - 命令行参数
-
-返回：
-- `*errs.Error` - 错误信息
-
-实现细节：
-- 设置错误打印函数
-- 创建上下文和取消函数
-- 初始化数据目录
-- 加载配置文件
-- 设置日志系统
-- 初始化核心组件、交易所、ORM和商品模块
-- 主要用于系统启动时的基础设施初始化
-
-### SetupComsExg（兼容接口）
-初始化交易所相关的基础组件。
-
-参数：
-- `args`: *config.CmdArgs - 命令行参数
-
-返回：
-- `*errs.Error` - 错误信息
-
-实现细节：
-- 调用 `SetupComs` 完成基础初始化
-- 初始化交易所的 ORM 模块
-- 主要用于需要交易所功能时的初始化
-
-### InitOdSubs
-初始化订单订阅。
+### InitOdSubsWithRuntimeDeps
+`InitOdSubsWithRuntimeDeps(deps *RuntimeDeps)` 初始化订单订阅。
 
 实现细节：
 - 收集需要监听订单变化的策略
@@ -99,18 +86,20 @@ biz 包提供了业务逻辑层的功能实现。
 - 在订单状态变化时通知相关策略
 - 用于实时监控订单状态变化
 
-### AddBatchJob
-添加批量任务。
+### AddBatchJobWithRuntimeDeps
+`AddBatchJobWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
 
 参数：
+- `deps`: *RuntimeDeps - 所属任务依赖
+- `state`: *strat.BatchState - 所属任务的批量队列
 - `account`: string - 账户名
 - `tf`: string - 时间周期
 - `job`: *strat.StratJob - 策略任务
 - `infoEnv`: *ta.BarEnv - 辅助周期环境；主周期传 nil
 
-### TryFireBatches
+### TryFireBatchesWithRuntimeDeps
 
-`TryFireBatches(currMS int64, isWarmUp bool) int`
+`TryFireBatchesWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
 尝试触发批量任务。
 
 参数：
@@ -120,68 +109,47 @@ biz 包提供了业务逻辑层的功能实现。
 返回：
 - `int` - 尚待处理的任务数量
 
-### InitDataDir
-初始化数据目录。
+### InitDataDirAt
+`InitDataDirAt(dataDir string) *errs.Error` 在指定目录初始化数据目录结构；`dataDir` 为空字符串时返回错误。
 
-返回：
-- `*errs.Error` - 错误信息
+### GetOdMgrWithState
+`GetOdMgrWithState(state *TradingState, account string) IOrderMgr` 获取所属任务中指定账户的订单管理器；`state` 为 nil 或账户没有管理器时返回 nil。
 
-### GetOdMgr
-获取订单管理器。
-
-参数：
-- `account`: string - 账户名
-
-返回：
-- `IOrderMgr` - 订单管理器接口
-
-### GetAllOdMgr
-获取所有订单管理器。
-
-返回：
-- `map[string]IOrderMgr` - 账户名到订单管理器的映射
+### GetAllOdMgrWithState
+`GetAllOdMgrWithState(state *TradingState) map[string]IOrderMgr` 返回账户名到订单管理器映射的快照。
 
 ### CleanUpOdMgrWithState
 关闭指定任务状态下的订单管理器：`CleanUpOdMgrWithState(state *TradingState) *errs.Error`。
 
-### InitLocalOrderMgr
-初始化本地订单管理器。
+### InitLocalOrderMgrWithRuntimeDeps
+`InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` 初始化本地订单管理器。
 
 参数：
 - `callBack`: func(od *ormo.InOutOrder, isEnter bool) - 订单回调函数
 - `showLog`: bool - 是否显示日志
 - `stops`: ...func() - 可选的停止回调
 
-### InitFakeWallets
-初始化模拟钱包。
+### InitFakeWalletsWithRuntimeDeps
+`InitFakeWalletsWithRuntimeDeps(deps RuntimeDeps, symbols ...string) *BanWallets` 初始化所属任务的模拟账户：清空账户账本并按配置 `wallet_amounts` 入金。
 
-参数：
-- `symbols`: ...string - 交易对符号列表
-
-### GetWallets
-获取钱包。
-
-参数：
-- `account`: string - 账户名
-
-返回：
-- `*BanWallets` - 钱包对象
+### TradingState.Wallet
+`(s *TradingState) Wallet(account string) *BanWallets` 获取所属任务中指定账户的钱包，不存在时创建空钱包；`LookupWallet(account)` 只读取已注册的钱包，不存在返回 nil。
 
 ## 因子引擎集成
 
-Trader.FeedDataSeries 驱动时序 jobs；共享账户桥接是 execution 投影，不是第二套账户。AccountSink 投递独立 Full/Patch 目标。
+Trader.FeedDataSeries 驱动时序 jobs；共享账户桥接是 execution 投影，不是第二套账户。因子策略经 `factor/runner.AccountSink` 向同一账户投递目标。
 
 [因子 API](factor.md) / [指南](../guide/factor.md)
 
 
 ## 策略订单处理与账户状态
 
-策略通常只调用 `job.OpenOrder`/`CloseOrders`。它们排队请求，订单管理器负责校验、撮合或发送。显式处理使用 `job.ProcessRuntimeOrders()`，不要在独立 Runtime 中按账户名查询包级 manager。
+策略通常只调用 `job.OpenOrder`/`CloseOrders`。它们排队请求，订单管理器负责校验、撮合或发送。显式处理使用 `job.ProcessRuntimeOrders()`，订单管理器按所属任务的 `TradingState` 和账户名获取。
 
 ```go
 // IOrderMgr method signatures:
 ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error)
-EnterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error)
+EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error)
 ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error)
 ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error)
 UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error
@@ -192,10 +160,10 @@ OnEnvEnd(evt *orm.DataSeries) *errs.Error
 CleanUp() *errs.Error
 ```
 
-嵌入程序用 `GetOdMgrWithState(rt.Trading, account)`、`GetAllOdMgrWithState(rt.Trading)` 和 `rt.Trading.Wallet(account)` 获取所属任务状态。检查 nil；禁用的账户不保证有 manager。包级同名无 State 函数只读兼容注册表。
+嵌入程序用 `GetOdMgrWithState(rt.Trading, account)`、`GetAllOdMgrWithState(rt.Trading)` 和 `rt.Trading.Wallet(account)` 获取所属任务状态。`ExitOpenOrders` 的 `pairs` 是逗号分隔的品种代码；订单与持仓状态按 sid 归属，`EnterOrder` 接收 `*orm.Instrument`。检查 nil；禁用的账户不保证有 manager。
 
-InitOdSubs、InitLocalOrderMgr 和 InitFakeWallets 是装配用的兼容入口，新增执行流程使用对应 WithRuntimeDeps 入口。InitLocalOrderMgr 还接受 `stops ...func()`。Runtime.Accounts/AccountsMu 是 manager、wallet、job 共用的可变执行配置，Config 快照只读。
+Runtime.Accounts/AccountsMu 是 manager、wallet、job 共用的可变执行配置，Config 快照只读。
 
-实盘与 dry_run 的订单管理器一律由 execution 模块提供（`HubOrderMgr`、共享账户）；旧的 `LiveOrderMgr` 已删除，只存在于旧栈的能力见[实盘交易](../guide/live_trading.md)的支持矩阵。本地回测/模拟钱包不能证明真实可成交余额。共享执行对结果不明确的发送保留 `Unknown` 等状态并阻止普通增减仓，不允许用新命令乱重试；应使用原命令 ID 与一致内容恢复并核实交易所证据。详见[共享账户与 Hub](../guide/execution.md)。
+实盘与 dry_run 的订单管理器一律由 execution 模块提供（`HubOrderMgr`、`SharedOrderMgr`）；各项实盘能力的支持情况见[实盘交易](../guide/live_trading.md)的支持矩阵。回测与没有下单场所的模拟账户由 `LocalOrderMgr` 和 `AccountLedger` 记账。本地回测/模拟钱包不能证明真实可成交余额。共享执行对结果不明确的发送保留 `Unknown` 等状态并阻止普通增减仓，不允许用新命令乱重试；应使用原命令 ID 与一致内容恢复并核实交易所证据。详见[共享账户与 Hub](../guide/execution.md)。
 
 见 [Runtime API](runtime.md) 与[策略指南](../guide/strat_custom.md)。

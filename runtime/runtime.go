@@ -30,6 +30,21 @@ import (
 	"go.uber.org/zap"
 )
 
+// defaultSymbolVenue is the venue bare symbols resolve on: the data venue every market of the set reads from.
+// Markets that read different venues have no common default, so it is "" and a bare symbol must be resolved
+// through its market (Catalog.BindMarkets) or named with its venue; nothing silently picks the first market.
+func defaultSymbolVenue(markets *exg.Markets) string {
+	venue := ""
+	for _, market := range markets.List() {
+		id := market.DataVenueID()
+		if venue != "" && id != venue {
+			return ""
+		}
+		venue = id
+	}
+	return venue
+}
+
 const unconfiguredIdentity = "<runtime-unconfigured>"
 
 type closePhase uint8
@@ -533,19 +548,18 @@ type Options struct {
 	// remains a recovery root and must not split allocators for the same DB.
 	StorageNamespace string
 	Storage          *orm.Storage
-	Exchange         banexg.BanExchange
-	ExchangeName     string
-	Market           string
-	ExtraMarkets     []string
-	ContractType     string
-	DisplayLocation  *time.Location
-	SchedulerLang    string
-	NumTaCache       int
-	ConcurNum        int
-	Pairs            []string
-	NetDisable       bool
-	ParallelOnBar    bool
-	Scheduler        com.Scheduler
+	// Markets are the runtime's markets (exg.NewMarkets, or exg.MarketsOf for an existing venue session): the
+	// venue sessions are created by the caller, shared between the markets that use them, and stay owned by
+	// the caller. nil = a venue-free runtime (non-symbol capabilities only).
+	Markets         *exg.Markets
+	DisplayLocation *time.Location
+	SchedulerLang   string
+	NumTaCache      int
+	ConcurNum       int
+	Pairs           []string
+	NetDisable      bool
+	ParallelOnBar   bool
+	Scheduler       com.Scheduler
 	// SchedulerBorrowed must be true for every Runtime that shares an external
 	// scheduler. Borrowed schedulers are never stopped by Runtime.Close; their
 	// owner is responsible for stopping them after all runtimes have joined.
@@ -567,7 +581,7 @@ type Runtime struct {
 	Config      *config.Snapshot
 	Clock       *btime.ClockState
 	Market      *com.MarketState
-	Symbols     *orm.SymbolState
+	Symbols     *orm.Catalog
 	Storage     *orm.Storage
 	Batch       *strat.BatchState
 	Strategies  *strat.State
@@ -584,7 +598,15 @@ type Runtime struct {
 	sourcePlanOptions data.SubscriptionPlanOptions
 	// Exchange is a runtime dependency, not an ownership claim. The entry
 	// layer decides when the adapter session is closed.
-	Exchange           banexg.BanExchange
+	// Markets are the runtime's markets. A venue is reached from an instrument (Symbols.MarketFor) or from an
+	// account (Markets.AccountExchange); nothing holds "the" exchange of a runtime.
+	Markets *exg.Markets
+	// pairsFromConfig: the active pairs are the configuration's `pairs` (re-published after SyncMarkets resolved
+	// them), not an explicit Options.Pairs list.
+	pairsFromConfig bool
+	// initialPairs are the pair names the runtime was constructed with (Options.Pairs, or the configuration's `pairs`);
+	// they are published as instrument ids once the catalog can resolve them (publishInitialPairs).
+	initialPairs       []string
 	Dump               *orm.DumpSink
 	schedulerClaim     *schedulerClaim
 	schedulerBorrowed  bool
@@ -642,7 +664,6 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	}()
 
 	runtimeOrdinal := p.nextID.Add(1)
-	contractTypeExplicit := opts.ContractType != ""
 	if opts.DisplayLocation == nil {
 		location, err := opts.Config.ResolveDisplayLocation("")
 		if err != nil {
@@ -653,18 +674,6 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	snapshot := config.NewSnapshotWithDirs(opts.Config, opts.DataDir, opts.StrategyDir, opts.DisplayLocation)
 	snapshotConfig := snapshot.View()
 	if snapshotConfig != nil {
-		if opts.ExchangeName == "" && snapshotConfig.Exchange != nil {
-			opts.ExchangeName = snapshotConfig.Exchange.Name
-		}
-		if opts.Market == "" {
-			opts.Market = snapshotConfig.MarketType
-		}
-		if len(opts.ExtraMarkets) == 0 && len(snapshotConfig.ExtraMarkets) > 0 {
-			opts.ExtraMarkets = slices.Clone(snapshotConfig.ExtraMarkets)
-		}
-		if opts.ContractType == "" {
-			opts.ContractType = snapshotConfig.ContractType
-		}
 		if opts.Env == "" {
 			opts.Env = snapshotConfig.Env
 		}
@@ -672,16 +681,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			opts.ConcurNum = snapshotConfig.ConcurNum
 		}
 	}
-	if (opts.ExchangeName == "") != (opts.Market == "") {
-		return nil, fmt.Errorf("runtime: exchange and market must be provided together")
-	}
-	if len(opts.ExtraMarkets) > 0 {
-		normalizedExtra, extraErr := config.NormalizeExtraMarkets(opts.Market, opts.ExtraMarkets)
-		if extraErr != nil {
-			return nil, fmt.Errorf("runtime: %w", extraErr)
-		}
-		opts.ExtraMarkets = normalizedExtra
-	}
+	hasMarkets := opts.Markets.Len() > 0
 	if opts.HubOrderBridge != nil && opts.HubOrderBridge.LocalAccount {
 		// The only SharedExecution + HubOrderBridge composition: an embedded
 		// production robot whose Hub is an in-process port onto the very account
@@ -701,14 +701,14 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			return nil, err
 		}
 	}
-	if opts.HubMarketData && (opts.Exchange == nil || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
+	if opts.HubMarketData && (!hasMarkets || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
 		return nil, fmt.Errorf("runtime: Hub public market data requires remote live/dry-run composition without local execution")
 	}
 	if opts.SharedExecution != nil && opts.AccountOwnerKey == nil {
 		return nil, fmt.Errorf("runtime: shared execution requires AccountOwnerKey")
 	}
 	if opts.LegacyExecution != nil {
-		if opts.SharedExecution != nil || opts.AccountOwnerKey != nil || opts.Exchange == nil || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeOther {
+		if opts.SharedExecution != nil || opts.AccountOwnerKey != nil || !hasMarkets || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeOther {
 			return nil, fmt.Errorf("runtime: legacy execution requires one production TS exchange and no shared ledger")
 		}
 		if err := opts.LegacyExecution.Validate(); err != nil {
@@ -740,24 +740,18 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		if err := opts.AccountOwnerKey.Validate(); err != nil {
 			return nil, err
 		}
-		if (opts.Exchange != nil && !opts.SharedMarketData && opts.SharedOrderBridge == nil) || (opts.Mode != "" && opts.Mode != core.RunModeOther && !(opts.SharedMarketData && opts.Mode == core.RunModeLive) && opts.SharedOrderBridge == nil) || (opts.Env == core.RunEnvProd && (opts.SharedExecution == nil || !opts.SharedExecution.AuthoritativeSnapshot || (!opts.SharedMarketData && opts.SharedOrderBridge == nil))) {
+		if (hasMarkets && !opts.SharedMarketData && opts.SharedOrderBridge == nil) || (opts.Mode != "" && opts.Mode != core.RunModeOther && !(opts.SharedMarketData && opts.Mode == core.RunModeLive) && opts.SharedOrderBridge == nil) || (opts.Env == core.RunEnvProd && (opts.SharedExecution == nil || !opts.SharedExecution.AuthoritativeSnapshot || (!opts.SharedMarketData && opts.SharedOrderBridge == nil))) {
 			return nil, fmt.Errorf("runtime: account owner foundation supports non-trading composition only; shared trading bridge is not installed")
 		}
 	}
-	if err := validateRuntimeExchangeIdentity(opts.Exchange, opts.ExchangeName, opts.Market); err != nil {
+	if err := validateRuntimeMarkets(opts.Markets); err != nil {
 		return nil, err
 	}
-	symbolExchange, symbolMarket := opts.ExchangeName, opts.Market
-	if symbolExchange == "" {
-		// Keep identity-free runtimes usable for non-symbol capabilities without
-		// allowing SymbolState to fall back to package globals.
-		symbolExchange, symbolMarket = unconfiguredIdentity, unconfiguredIdentity
-	}
-	if !contractTypeExplicit && !banexg.IsContract(opts.Market) {
-		opts.ContractType = ""
-	}
-	if opts.ContractType == "" && banexg.IsContract(opts.Market) {
-		opts.ContractType = banexg.MarketSwap
+	// Keep venue-free runtimes usable for non-symbol capabilities: their catalog resolves bare symbols on a
+	// venue no exchange has. A runtime with markets resolves symbols through them (Catalog.BindMarkets).
+	symbolExchange := unconfiguredIdentity
+	if hasMarkets {
+		symbolExchange = defaultSymbolVenue(opts.Markets)
 	}
 	catalog := opts.Catalog
 	if catalog == nil {
@@ -814,16 +808,19 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 	}
 	activePairs := opts.Pairs
-	if activePairs == nil && snapshotConfig != nil {
+	pairsFromConfig := activePairs == nil
+	if pairsFromConfig && snapshotConfig != nil {
+		// names as written in the configuration; SyncMarkets replaces them by canonical symbols
 		activePairs = snapshotConfig.Pairs
 	}
 	activePairs = slices.Clone(activePairs)
-	if opts.Exchange != nil {
-		// Runtime pairs are already canonical symbols. The exchange metadata
-		// parser expects raw exchange IDs, so use the runtime-aware resolver at
-		// this boundary instead of mapping canonical symbols a second time.
+	if sole := soleMarket(opts.Markets); sole != nil && !pairsFromConfig {
+		// Explicit runtime pairs are canonical symbols. The exchange metadata parser expects raw exchange
+		// IDs, so use the runtime-aware resolver at this boundary instead of mapping canonical symbols a
+		// second time. With several markets the venue of a pair is known once the catalog is synced
+		// (SyncMarkets validates there).
 		for _, pair := range activePairs {
-			if _, err := exg.ResolveRuntimePriceSymbol(opts.Exchange, pair); err != nil {
+			if _, err := exg.ResolveRuntimePriceSymbol(sole.DataExchange(), pair); err != nil {
 				return nil, fmt.Errorf("runtime: validate configured symbols: %w", err)
 			}
 		}
@@ -845,10 +842,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	coreState.SetRunEnv(opts.Env)
 	coreState.StartAt = opts.StartAt
 	coreState.SysLang = utils.GetSystemLanguage()
-	coreState.ExgName = opts.ExchangeName
-	coreState.Market = opts.Market
-	coreState.ContractType = opts.ContractType
-	coreState.IsContract = banexg.IsContract(opts.Market)
+	coreState.Markets = opts.Markets.Refs()
 	coreState.NetDisable = opts.NetDisable
 	coreState.ParallelOnBar = opts.ParallelOnBar
 	if opts.NumTaCache > 0 {
@@ -857,7 +851,6 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	if opts.ConcurNum > 0 {
 		coreState.ConcurNum = opts.ConcurNum
 	}
-	coreState.SetPairs(activePairs, nil)
 	clock := btime.NewClockState(coreState.BackTestMode, snapshot.Location())
 	if opts.StartAt != 0 {
 		clock.SetTimeMS(opts.StartAt)
@@ -871,9 +864,10 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	if allocatorErr != nil {
 		return closeCoreOnError(allocatorErr)
 	}
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(allocator, symbolExchange, symbolMarket)
-	if symbolExchange != unconfiguredIdentity && len(opts.ExtraMarkets) > 0 {
-		symbols.AllowExtraMarkets(opts.ExtraMarkets...)
+	symbols := orm.NewCatalogWithAllocatorForVenue(allocator, symbolExchange)
+	if hasMarkets {
+		// sid -> Instrument -> MarketCtx; the rule profile of an instrument is its market's profile
+		symbols.BindMarkets(opts.Markets)
 	}
 	if err := symbols.BindStorage(opts.Storage); err != nil {
 		return closeCoreOnError(fmt.Errorf("runtime: bind storage: %w", err))
@@ -911,7 +905,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Core:              coreState,
 		Config:            snapshot,
 		Clock:             clock,
-		Market:            com.NewMarketStateWithExchange(opts.ExchangeName, opts.Exchange),
+		Market:            com.NewMarketState(),
 		Symbols:           symbols,
 		Storage:           opts.Storage,
 		Batch:             strat.NewBatchState(),
@@ -921,7 +915,9 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Orders:            ormo.NewOrderState(),
 		Trading:           biz.NewTradingState(),
 		Cron:              scheduler,
-		Exchange:          opts.Exchange,
+		Markets:           opts.Markets,
+		pairsFromConfig:   pairsFromConfig,
+		initialPairs:      activePairs,
 		Catalog:           catalog,
 		Dump:              opts.Dump,
 		schedulerClaim:    schedulerClaim,
@@ -929,18 +925,25 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		closeDone:         make(chan struct{}),
 	}
 	runtime.Orders.SetLive(coreState.LiveMode)
+	runtime.publishInitialPairs()
 	if opts.LegacyExecution != nil {
-		wrapped, finishBinding, acquireErr := p.bindLegacyExchange(runtime, opts.Exchange, *opts.LegacyExecution)
+		// The legacy sender fences every trading venue session of the markets for this runtime only: each account
+		// writes through the session of its own broker.
+		view, wrappers, finishBinding, acquireErr := p.bindLegacyVenues(runtime, opts.Markets, *opts.LegacyExecution)
 		if acquireErr != nil {
 			runtime.Close()
 			runtime.Join()
 			schedulerClaimReleased = true
 			return nil, acquireErr
 		}
-		runtime.Exchange = wrapped
-		runtime.Market = com.NewMarketStateWithExchange(opts.ExchangeName, wrapped)
-		runtime.OnClose(wrapped.Stop)
-		runtime.OnCloseWait(wrapped.Join)
+		// this runtime's own view of the markets, with the fenced sessions in place of the shared ones
+		runtime.Markets = view
+		runtime.Core.Markets = runtime.Markets.Refs()
+		symbols.BindMarkets(runtime.Markets)
+		for _, wrapped := range wrappers {
+			runtime.OnClose(wrapped.Stop)
+			runtime.OnCloseWait(wrapped.Join)
+		}
 		defer func() { finishBinding(constructed) }()
 	}
 	if opts.HubOrderBridge != nil {
@@ -1040,31 +1043,28 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	return runtime, nil
 }
 
-// validateRuntimeExchangeIdentity prevents a Runtime from pairing an adapter
-// for one exchange/market with symbol and routing metadata for another. An
-// explicit identity is only accepted when the adapter can prove both halves
-// of that identity.
-func validateRuntimeExchangeIdentity(exchange banexg.BanExchange, name, market string) error {
-	if exchange == nil {
-		return nil
+// validateRuntimeMarkets rejects markets whose venue session cannot prove its identity: an adapter without
+// an id would pair instruments and routing metadata with another venue.
+func validateRuntimeMarkets(markets *exg.Markets) error {
+	for _, venue := range markets.Venues() {
+		info, err := runtimeExchangeInfo(venue.Exchange())
+		if err != nil {
+			return fmt.Errorf("runtime: adapter identity of venue %q is unavailable: %w", venue.ID, err)
+		}
+		if info == nil || info.ID == "" {
+			return fmt.Errorf("runtime: adapter identity metadata of venue %q is incomplete", venue.ID)
+		}
+		if info.ID != venue.ID {
+			return fmt.Errorf("runtime: venue identity %q does not match adapter %q", venue.ID, info.ID)
+		}
 	}
-	// Identity-free runtimes are useful for non-symbol capabilities. Their
-	// adapter metadata is still checked by data identity before symbol access.
-	if name == "" && market == "" {
-		return nil
-	}
-	info, err := runtimeExchangeInfo(exchange)
-	if err != nil {
-		return fmt.Errorf("runtime: adapter identity is unavailable: %w", err)
-	}
-	if info == nil || info.ID == "" || info.MarketType == "" {
-		return fmt.Errorf("runtime: adapter identity metadata is incomplete")
-	}
-	if info.ID != "" && name != "" && info.ID != name {
-		return fmt.Errorf("runtime: exchange identity %q does not match adapter %q", name, info.ID)
-	}
-	if info.MarketType != "" && market != "" && info.MarketType != market {
-		return fmt.Errorf("runtime: market identity %q does not match adapter %q", market, info.MarketType)
+	return nil
+}
+
+// soleMarket returns the only market of a single-market runtime, else nil.
+func soleMarket(markets *exg.Markets) *exg.MarketCtx {
+	if markets.Len() == 1 {
+		return markets.First()
 	}
 	return nil
 }
@@ -1148,7 +1148,7 @@ func (r *Runtime) BizDeps() biz.RuntimeDeps {
 		AccountsMu:        &r.accountsMu,
 		Symbols:           r.Symbols,
 		Storage:           r.Storage,
-		Exchange:          r.Exchange,
+		Markets:           r.Markets,
 		Dump:              r.Dump,
 		Scheduler:         r.Scheduler(),
 		Notifications:     r.Notifications,

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"math"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -8,7 +9,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -22,17 +24,41 @@ type walletRuntimeExchangeStub struct {
 	watchOut     chan *banexg.Balances
 }
 
-func TestRuntimeWalletValuationUsesOwnPrices(t *testing.T) {
+// runtimeLedgerWallet is a dry-run wallet (live mode, no venue account) bound to its own prices and catalog
+// and funded with amounts: its money is an account ledger.
+func runtimeLedgerWallet(t *testing.T, prices *com.PriceState, cfg *config.Config, exchange banexg.BanExchange, amounts map[string]float64, instruments ...*orm.Instrument) *BanWallets {
+	t.Helper()
+	state, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(state.Close)
+	state.SetRunMode(core.RunModeLive)
+	state.SetRunEnv(core.RunEnvDryRun)
+	symbols := orm.NewCatalogForVenue("binance")
+	for _, ins := range instruments {
+		if cErr := symbols.CacheChecked(ins); cErr != nil {
+			t.Fatal(cErr)
+		}
+	}
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(10_000)
+	deps := RuntimeDeps{Core: state, Clock: clock, Market: &com.MarketState{Prices: prices}, Config: config.NewSnapshot(cfg), Symbols: symbols}
+	if exchange != nil {
+		deps.Markets = exg.MarketsOf(exchange)
+	}
+	wallet := newBanWallets("default")
+	wallet.bindRuntimeDeps(deps)
+	wallet.SetWallets(amounts)
+	return wallet
+}
+
+func TestRuntimeWalletValuationUsesOwnPrices(t *testing.T) {
 	makeWallet := func(price float64) *BanWallets {
-		prices := com.NewPriceState("binance")
-		prices.SetBarPriceAt(10_000, "BTC/USDT", price)
-		wallet := &BanWallets{Items: map[string]*ItemWallet{
-			"BTC": {Coin: "BTC", Available: 2, Pendings: map[string]float64{"entry": 1}},
-		}}
-		wallet.bindRuntimeDeps(RuntimeDeps{Clock: clock, Market: &com.MarketState{Prices: prices}})
-		return wallet
+		prices := com.NewPriceState()
+		btc := ledgerInsForTest(1, "BTC/USDT", orm.KindSpot)
+		prices.SetBarPriceAt(10_000, btc, price)
+		return runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT"}, nil, map[string]float64{"BTC": 3}, btc)
 	}
 	first, second := makeWallet(100), makeWallet(200)
 	if first.TotalLegal(nil, false) != 300 || second.TotalLegal(nil, false) != 600 {
@@ -41,8 +67,15 @@ func TestRuntimeWalletValuationUsesOwnPrices(t *testing.T) {
 	if first.FiatValue(false) != 300 || second.FiatValue(false) != 600 {
 		t.Fatal("fiat valuation does not use runtime prices")
 	}
-	if first.GetAmountByLegal("BTC", 200) != 2 || second.GetAmountByLegal("BTC", 200) != 1 {
-		t.Fatal("wallet conversion does not use runtime prices")
+	// converting 200 of the base currency into the coin
+	for name, c := range map[string]struct {
+		wallet *BanWallets
+		want   float64
+	}{"first": {first, 2}, "second": {second, 1}} {
+		rate, ok := c.wallet.Ledger().Rate("USDT", "BTC")
+		if !ok || math.Abs(rate*200-c.want) > 1e-12 {
+			t.Fatalf("%s: 200 USDT = %v BTC (known %v), want %v: wallet conversion does not use runtime prices", name, rate*200, ok, c.want)
+		}
 	}
 }
 
@@ -58,97 +91,97 @@ func (s *walletRuntimeExchangeStub) WatchBalance(params map[string]interface{}) 
 	return s.watchOut, nil
 }
 
-func TestRuntimeWalletUpdateOdsUsesBoundPriceAndExchange(t *testing.T) {
+// The margin requirement of a simulated position comes from the instrument's rule set at the price the
+// wallet's runtime holds; the venue is not asked for it.
+func TestRuntimeWalletMarginUsesBoundPriceAndRuleSet(t *testing.T) {
 	const symbol = "RUNTIME/USDT:USDT"
-	oldDefault := exg.Default
-	legacyExchange := &walletRuntimeExchangeStub{}
-	exg.Default = legacyExchange
-	t.Cleanup(func() { exg.Default = oldDefault })
-
-	state, err := core.NewState(nil)
+	prices := com.NewPriceState()
+	exchange := &walletRuntimeExchangeStub{}
+	ins := ledgerInsForTest(1, symbol, orm.KindPerp)
+	wallets := runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT", MarginAddRate: 0.5}, exchange,
+		map[string]float64{"USDT": 1000}, ins)
+	ledger := wallets.Ledger()
+	li, err := ledger.Instrument(ins.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.SetRunMode(core.RunModeLive)
-	state.SetRunEnv(core.RunEnvDryRun)
-	clock := btime.NewClockState(false, nil)
-	prices := com.NewPriceState("runtime")
-	prices.SetBarPriceAt(btime.UTCStamp(), symbol, 10)
-	exchange := &walletRuntimeExchangeStub{}
-
-	wallets := &BanWallets{Items: map[string]*ItemWallet{
-		"USDT": {Coin: "USDT", Available: 1000, Pendings: map[string]float64{}, Frozens: map[string]float64{}},
-	}}
-	wallets.bindRuntimeDeps(RuntimeDeps{
-		Core:     state,
-		Clock:    clock,
-		Market:   &com.MarketState{Prices: prices},
-		Config:   config.NewSnapshot(&config.Config{MarginAddRate: 0.5}),
-		Exchange: exchange,
-	})
-
-	order := &ormo.InOutOrder{
-		IOrder: &ormo.IOrder{ID: 1, Symbol: symbol, Profit: -1, Leverage: 1},
-		Enter:  &ormo.ExOrder{Filled: 1, Average: 20},
-	}
-	if err := wallets.UpdateOds([]*ormo.InOutOrder{order}, "USDT"); err != nil {
+	if _, err = ledger.FillEntry(li, "open", true, int64(math.Round(1/li.step)), 20, 1, false, 10_000); err != nil {
 		t.Fatal(err)
 	}
-	if exchange.calls != 1 || exchange.cost != 10 {
-		t.Fatalf("runtime exchange calls/cost = %d/%.2f, want 1/10", exchange.calls, exchange.cost)
+	prices.SetBarPriceAt(10_000, ins, 10)
+	ledger.ver++ // the price changed outside the order manager's bar feed
+	value, err := wallets.Value()
+	if err != nil || !value.Available {
+		t.Fatalf("value = %+v, err %v", value, err)
 	}
-	if legacyExchange.calls != 0 {
-		t.Fatalf("legacy exchange was used %d times, want 0", legacyExchange.calls)
+	wantMaint := li.rules.MaintMargin(rule.Buy, 10, 1)
+	if !(wantMaint > 0) || math.Abs(value.MaintMargin.InexactFloat64()-wantMaint) > 1e-12 {
+		t.Fatalf("maintenance margin = %s, want the rule set's %v on the 10 notional at the bound price", value.MaintMargin, wantMaint)
+	}
+	if got := value.Equity.InexactFloat64(); got != 990 {
+		t.Fatalf("equity = %v, want 1000 - (20 - 10)", got)
+	}
+	balance := ledger.Balances()["USDT"]
+	if balance.Margin != 10 || balance.Unrealized != -10 || balance.Free != 990 {
+		t.Fatalf("balance = %+v, want margin 10 at the bound price, -10 open profit, 990 free", balance)
+	}
+	if due, valued := wallets.LiquidationDue(); due || !valued {
+		t.Fatalf("liquidation due=%v valued=%v", due, valued)
+	}
+	if exchange.calls != 0 {
+		t.Fatalf("the venue was asked for the maintenance margin %d times", exchange.calls)
 	}
 }
 
-func TestRuntimeWalletUpdateOdsRequiresBoundExchange(t *testing.T) {
-	const symbol = "RUNTIME/USDT:USDT"
-	oldDefault := exg.Default
-	legacyExchange := &walletRuntimeExchangeStub{}
-	exg.Default = legacyExchange
-	t.Cleanup(func() { exg.Default = oldDefault })
-
+// A simulated account needs a base currency to have a ledger, and the ledger needs the runtime's instrument
+// catalog to register an instrument: both are reported instead of assumed.
+func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	state, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(state.Close)
 	state.SetRunMode(core.RunModeLive)
 	state.SetRunEnv(core.RunEnvDryRun)
-	clock := btime.NewClockState(false, nil)
-	prices := com.NewPriceState("runtime")
-	prices.SetBarPriceAt(btime.UTCStamp(), symbol, 10)
-	wallets := &BanWallets{Items: map[string]*ItemWallet{
-		"USDT": {Coin: "USDT", Available: 1000, Pendings: map[string]float64{}, Frozens: map[string]float64{}},
-	}}
-	wallets.bindRuntimeDeps(RuntimeDeps{
-		Core:   state,
-		Clock:  clock,
-		Market: &com.MarketState{Prices: prices},
-		Config: config.NewSnapshot(&config.Config{MarginAddRate: 0.5}),
-	})
+	noBase := newBanWallets("default")
+	noBase.bindRuntimeDeps(RuntimeDeps{Core: state, Config: config.NewSnapshot(&config.Config{})})
+	noBase.SetWallets(map[string]float64{"USDT": 1000, "BTC": 1})
+	if _, lErr := noBase.ensureLedger(); lErr == nil || noBase.Ledger() != nil {
+		t.Fatalf("a multi-currency wallet without base_currency got a ledger: %v", lErr)
+	}
+	if _, vErr := noBase.Value(); vErr == nil {
+		t.Fatal("a wallet without a ledger returned a ledger value")
+	}
 
-	order := &ormo.InOutOrder{
-		IOrder: &ormo.IOrder{ID: 1, Symbol: symbol, Profit: -1, Leverage: 1},
-		Enter:  &ormo.ExOrder{Filled: 1, Average: 20},
+	noCatalog := newBanWallets("default")
+	noCatalog.bindRuntimeDeps(RuntimeDeps{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	noCatalog.SetWallets(map[string]float64{"USDT": 1000})
+	if noCatalog.Ledger() == nil {
+		t.Fatal("a funded simulated wallet has no ledger")
 	}
-	if err := wallets.UpdateOds([]*ormo.InOutOrder{order}, "USDT"); err == nil || err.Code != core.ErrExgNotInit {
-		t.Fatalf("UpdateOds error = %v, want missing runtime exchange", err)
+	if _, iErr := noCatalog.Ledger().Instrument(1); iErr == nil {
+		t.Fatal("an instrument was registered without a catalog")
 	}
-	if legacyExchange.calls != 0 {
-		t.Fatalf("legacy exchange was used %d times, want 0", legacyExchange.calls)
+
+	// a real account's money is the venue's: it never gets a simulated ledger
+	state.SetRunEnv(core.RunEnvProd)
+	realAcc := newBanWallets("default")
+	realAcc.bindRuntimeDeps(RuntimeDeps{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	realAcc.SetWallets(map[string]float64{"USDT": 1000})
+	if _, lErr := realAcc.ensureLedger(); lErr == nil || realAcc.Ledger() != nil {
+		t.Fatalf("a real account got a simulated ledger: %v", lErr)
+	}
+	if got := realAcc.TotalLegal(nil, false); got != 1000 {
+		t.Fatalf("real account shown balance = %v, want 1000", got)
 	}
 }
 
 func TestRuntimeOrderMgrKeepsExplicitWalletAccount(t *testing.T) {
-	oldEnvReal, oldDefAcc := core.EnvReal, config.DefAcc
+	oldEnvReal := core.EnvReal
 	const account = "runtime-wallet-account"
 	core.EnvReal = false
-	config.DefAcc = "default"
 	t.Cleanup(func() {
 		core.EnvReal = oldEnvReal
-		config.DefAcc = oldDefAcc
-		delete(accWallets, account)
 	})
 
 	mgr := &OrderMgr{Account: account}
@@ -161,33 +194,37 @@ func TestRuntimeOrderMgrKeepsExplicitWalletAccount(t *testing.T) {
 	}
 }
 
-func TestRuntimeWalletUpdateOdsUsesBoundCoreAndConfig(t *testing.T) {
-	oldBacktest, oldCharge := core.BackTestMode, config.ChargeOnBomb
-	t.Cleanup(func() { core.BackTestMode, config.ChargeOnBomb = oldBacktest, oldCharge })
-	core.BackTestMode = false
-	config.ChargeOnBomb = true
-
-	state, err := core.NewState(nil)
+// The liquidation decision reads the wallet's own runtime (its prices and rule sets) and leaves the account
+// as it is: the wallet never resets itself.
+func TestRuntimeWalletLiquidationUsesBoundCoreAndConfig(t *testing.T) {
+	const symbol = "RUNTIME/USDT:USDT"
+	prices := com.NewPriceState()
+	ins := ledgerInsForTest(1, symbol, orm.KindPerp)
+	wallets := runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT", ChargeOnBomb: false}, nil,
+		map[string]float64{"USDT": 100}, ins)
+	ledger := wallets.Ledger()
+	li, err := ledger.Instrument(ins.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.SetRunMode(core.RunModeBackTest)
-	wallet := &ItemWallet{
-		Coin: "USDT", Available: 1,
-		Pendings: map[string]float64{"pending": 1},
-		Frozens:  map[string]float64{"frozen": 98},
+	if _, err = ledger.FillEntry(li, "open", true, int64(math.Round(5/li.step)), 100, 10, false, 10_000); err != nil {
+		t.Fatal(err)
 	}
-	wallets := &BanWallets{Items: map[string]*ItemWallet{"USDT": wallet}}
-	wallets.bindRuntimeDeps(RuntimeDeps{
-		Core:   state,
-		Config: config.NewSnapshot(&config.Config{ChargeOnBomb: false}),
-	})
-
-	order := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 1, Profit: -100}}
-	if err := wallets.UpdateOds([]*ormo.InOutOrder{order}, "USDT"); err == nil || err.Code != core.ErrLiquidation {
-		t.Fatalf("UpdateOds error = %v, want liquidation", err)
+	prices.SetBarPriceAt(10_000, ins, 100)
+	ledger.ver++
+	if due, valued := wallets.LiquidationDue(); due || !valued {
+		t.Fatalf("at the entry price: due=%v valued=%v", due, valued)
 	}
-	if wallet.Total(false) != 100 || len(wallet.Pendings) != 1 || len(wallet.Frozens) != 1 {
-		t.Fatalf("runtime config/core reset wallet: total=%v pending=%v frozen=%v", wallet.Total(false), wallet.Pendings, wallet.Frozens)
+	prices.SetBarPriceAt(10_000, ins, 80)
+	ledger.ver++
+	if due, valued := wallets.LiquidationDue(); !due || !valued {
+		t.Fatalf("after losing the whole account: due=%v valued=%v, want liquidation", due, valued)
+	}
+	item := wallets.Get("USDT")
+	if math.Abs(item.Total(false)-100) > 1e-9 || math.Abs(item.Total(true)) > 1e-9 || math.Abs(item.UnrealizedPOL+100) > 1e-9 || len(item.Frozens) != 1 {
+		t.Fatalf("liquidation check reset the wallet: total=%v with upol=%v frozen=%v", item.Total(false), item.Total(true), item.Frozens)
+	}
+	if pos := ledger.Exposure(ins.ID); pos.Long != 5 {
+		t.Fatalf("liquidation check changed the position: %+v", pos)
 	}
 }

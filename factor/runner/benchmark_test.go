@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/orm"
-	"github.com/shopspring/decimal"
 )
 
 type benchFanout struct {
@@ -118,7 +118,7 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 		sid := int32(i + 1)
 		sids[i] = sid
 		symbols[sid] = fmt.Sprintf("asset-%d", sid)
-		instruments[sid] = execution.Instrument{ID: symbols[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.001"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.RequireFromString("0.000001"), MoneyScale: 8}
+		instruments[sid] = execution.Instrument{ID: symbols[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.001"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.000001"), MoneyScale: 8}
 	}
 	chunks := []Chunk{}
 	for start := 1; start <= hours; start += chunkBars {
@@ -165,13 +165,13 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 		fan := &benchFanout{budgets: make([]float64, consumers*2)}
 		services := []*execution.SharedAccount{}
 		adapters := []*PaperAdapter{}
-		limits := map[execution.StrategyID]decimal.Decimal{}
+		limits := map[execution.StrategyID]dnum.Dec{}
 		for i := 0; i < consumers; i++ {
-			limits[execution.StrategyID(fmt.Sprintf("strategy-%d", i))] = decimal.NewFromInt(1000000000)
+			limits[execution.StrategyID(fmt.Sprintf("strategy-%d", i))] = dnum.NewFromInt(1000000000)
 		}
 		for account := 0; account < 2; account++ {
-			nav := decimal.NewFromInt(int64(consumers * 10000))
-			adapter, err := NewPaperAdapter(nav, decimal.RequireFromString("0.0001"), decimal.RequireFromString("0.0001"))
+			nav := dnum.NewFromInt(int64(consumers * 10000))
+			adapter, err := NewPaperAdapter(nav, dnum.RequireFromString("0.0001"), dnum.RequireFromString("0.0001"))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -192,11 +192,11 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 			}
 			for i := 0; i < consumers; i++ {
 				id := execution.StrategyID(fmt.Sprintf("strategy-%d", i))
-				capital := decimal.NewFromInt(10000)
+				capital := dnum.NewFromInt(10000)
 				if err = borrow.CashEvent(execution.CashEvent{ID: string(id) + "/capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: capital.Neg()}, {Strategy: id, Amount: capital}}}); err != nil {
 					b.Fatal(err)
 				}
-				sink := &AccountSink{Account: service.Borrow(), AccountID: key.Account, StrategyID: string(id), Currency: "USD", Instruments: instruments, Paper: adapter, QuoteTTLMS: cfg.DecisionInterval + cfg.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: decimal.NewFromInt(1000000000), StrategyGrossLimits: limits}}
+				sink := &AccountSink{Account: service.Borrow(), AccountID: key.Account, StrategyID: string(id), Currency: "USD", Instruments: instruments, Paper: adapter, QuoteTTLMS: cfg.DecisionInterval + cfg.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: dnum.NewFromInt(1000000000), StrategyGrossLimits: limits}}
 				if err := sink.RegisterExecution(); err != nil {
 					b.Fatal(err)
 				}

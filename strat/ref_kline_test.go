@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/exg"
 	"math"
 	"testing"
 
@@ -32,7 +33,7 @@ func newRefTestExchange(marketType string, symbols ...string) *refTestExchange {
 			ContractSize: 1,
 		}
 	}
-	ex := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType, Markets: markets}}
+	ex := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
 	return &refTestExchange{BanExchange: ex, markets: markets}
 }
 
@@ -40,7 +41,7 @@ func (e *refTestExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error)
 	if m, ok := e.markets[symbol]; ok {
 		return m, nil
 	}
-	return nil, errs.NewMsg(errs.CodeNoMarketForPair, "market not found: %s", symbol)
+	return nil, errs.NewMsg(errs.CodeSymbolInvalid, "market not found: %s", symbol)
 }
 
 func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
@@ -49,7 +50,7 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 		t.Fatalf("NewDataHub default MaxCache = %d, want >= 1500", hub.MaxCache())
 	}
 
-	exs := &orm.ExSymbol{ID: 7, Exchange: "binance", Market: banexg.MarketLinear, Symbol: "BTC/USDT:USDT"}
+	exs := &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
 	const tf = "1h"
 	const stepMS = int64(3600_000)
 
@@ -61,7 +62,7 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 		df = hub.Set(&orm.DataSeries{
 			Source:    orm.SeriesSourceKline,
 			Sid:       exs.ID,
-			ExSymbol:  exs,
+			Ins:       exs,
 			TimeFrame: tf,
 			TimeMS:    ts,
 			EndMS:     ts + stepMS,
@@ -93,7 +94,7 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 	// Verify WarmupNum > 1500 automatically raises job DataHub capacity to WarmupNum + 100.
 	job := &StratJob{
 		Strat:     &TradeStrat{WarmupNum: 1800},
-		Symbol:    exs,
+		Ins:       exs,
 		TimeFrame: "15m",
 	}
 	sma1800 := math.NaN()
@@ -102,7 +103,7 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 		updated := job.SetData(&orm.DataSeries{
 			Source:    orm.SeriesSourceKline,
 			Sid:       exs.ID,
-			ExSymbol:  exs,
+			Ins:       exs,
 			TimeFrame: tf,
 			TimeMS:    ts,
 			EndMS:     ts + stepMS,
@@ -130,8 +131,8 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 }
 
 func TestDataFieldsFullBarEnvIndicatorsAndCustomNullSemantics(t *testing.T) {
-	exs := &orm.ExSymbol{ID: 19, Exchange: "binance", Market: banexg.MarketLinear, Symbol: "ETH/USDT:USDT"}
-	sub := &DataSub{Source: orm.SeriesSourceKline, ExSymbol: exs, TimeFrame: "4h"}
+	exs := &orm.Instrument{ID: 19, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"}
+	sub := &DataSub{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: "4h"}
 	hub := NewDataHub()
 	hub.Configure([]*DataSub{sub})
 
@@ -141,7 +142,7 @@ func TestDataFieldsFullBarEnvIndicatorsAndCustomNullSemantics(t *testing.T) {
 		t.Fatalf("expected pre-bar DataFields.BarEnv() to be nil, got %+v", pre)
 	}
 
-	refEnv, err := ta.NewBarEnv(exs.Exchange, exs.Market, exs.Symbol, "4h")
+	refEnv, err := ta.NewBarEnv(exs.Scope, "", exs.Symbol, "4h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestDataFieldsFullBarEnvIndicatorsAndCustomNullSemantics(t *testing.T) {
 		df = hub.Set(&orm.DataSeries{
 			Source:    orm.SeriesSourceKline,
 			Sid:       exs.ID,
-			ExSymbol:  exs,
+			Ins:       exs,
 			TimeFrame: "4h",
 			TimeMS:    ts,
 			EndMS:     ts + stepMS,
@@ -252,19 +253,20 @@ func TestDataFieldsFullBarEnvIndicatorsAndCustomNullSemantics(t *testing.T) {
 }
 
 func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
-	symbols := orm.NewSymbolStateWithIdentity("binance", banexg.MarketLinear)
-	eth := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: "ETH/USDT:USDT"}
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{eth}); err != nil {
+	symbols := orm.NewCatalogForVenue("binance")
+	eth := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"}
+	if err := symbols.SetInstruments([]*orm.Instrument{eth}); err != nil {
 		t.Fatal(err)
 	}
 	ex := newRefTestExchange(banexg.MarketLinear, "ETH/USDT:USDT", "BTC/USDT:USDT")
 	state := NewState()
 	state.Symbols = symbols
-	state.Exchange = ex
+	state.Markets = exg.MarketsOf(ex)
+	symbols.BindMarkets(state.Markets)
 
 	job := &StratJob{
 		Strat:           &TradeStrat{WarmupNum: 120},
-		Symbol:          eth,
+		Ins:             eth,
 		TimeFrame:       "15m",
 		symbols:         symbols,
 		strategyState:   state,
@@ -274,8 +276,8 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 
 	// 1. Short base symbol "BTC" normalizes to "BTC/USDT:USDT" and is ensured in SymbolState.
 	btcSub := job.RefKlineSub("BTC", "1d")
-	if btcSub == nil || btcSub.ExSymbol == nil || btcSub.ExSymbol.ID <= 0 || btcSub.ExSymbol.Symbol != "BTC/USDT:USDT" {
-		t.Fatalf("RefKlineSub(\"BTC\", \"1d\") = %+v, exs=%+v", btcSub, btcSub.ExSymbol)
+	if btcSub == nil || btcSub.Ins == nil || btcSub.Ins.ID <= 0 || btcSub.Ins.Symbol != "BTC/USDT:USDT" {
+		t.Fatalf("RefKlineSub(\"BTC\", \"1d\") = %+v, exs=%+v", btcSub, btcSub.Ins)
 	}
 	if btcSub.WarmupNum != 120 {
 		t.Fatalf("RefKlineSub default WarmupNum = %d, want 120", btcSub.WarmupNum)
@@ -283,7 +285,7 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 
 	// 2. Empty symbol targets current job symbol's auxiliary timeframe.
 	auxSub := NewRefKlineSub(job, "", "4h", 50)
-	if auxSub == nil || auxSub.ExSymbol == nil || auxSub.ExSymbol.ID != eth.ID || auxSub.WarmupNum != 50 {
+	if auxSub == nil || auxSub.Ins == nil || auxSub.Ins.ID != eth.ID || auxSub.WarmupNum != 50 {
 		t.Fatalf("NewRefKlineSub(job, \"\", \"4h\", 50) = %+v", auxSub)
 	}
 
@@ -292,12 +294,12 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 		t.Fatalf("expected nil RefEnv before bars arrive, got %+v", got)
 	}
 
-	// 4. After feeding BTC 1d kline into job, RefEnv works with "BTC", "BTC/USDT", and "BTC/USDT:USDT".
-	btcExs := btcSub.ExSymbol
+	// 4. After feeding BTC 1d kline into job, RefEnv works with "BTC" and "BTC/USDT:USDT" (no spot-to-contract rewriting).
+	btcExs := btcSub.Ins
 	job.SetData(&orm.DataSeries{
 		Source:    orm.SeriesSourceKline,
 		Sid:       btcExs.ID,
-		ExSymbol:  btcExs,
+		Ins:       btcExs,
 		TimeFrame: "1d",
 		TimeMS:    86400_000,
 		EndMS:     2 * 86400_000,
@@ -306,10 +308,52 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 			"open": 60000.0, "high": 62000.0, "low": 59500.0, "close": 61500.0, "volume": 1200.0,
 		},
 	})
-	for _, query := range []string{"BTC", "BTC/USDT", "BTC/USDT:USDT"} {
+	for _, query := range []string{"BTC", "BTC/USDT:USDT"} {
 		env := job.RefEnv(query, "1d")
 		if env == nil || env.Close == nil || env.Close.Get(0) != 61500.0 || env.High.Get(0) != 62000.0 {
 			t.Fatalf("RefEnv(%q, \"1d\") = %+v", query, env)
 		}
+	}
+}
+
+// References are resolved through the catalog, never by editing symbol text: a symbol of the catalog is found as
+// typed, symbols of other asset classes are never rewritten, and an unknown one keeps the typed text.
+func TestRefSymbolLookupUsesCatalogOnly(t *testing.T) {
+	symbols := orm.NewCatalogForVenue("venue")
+	perp := &orm.Instrument{ID: 1, Scope: "venue", Kind: orm.KindPerp, Symbol: "ETH-PERP", Base: "ETH", Quote: "USDC", Settle: "USDC"}
+	spot := &orm.Instrument{ID: 3, Scope: "venue", Kind: orm.KindSpot, Symbol: "ETH-USDC", Base: "ETH", Quote: "USDC"}
+	stock := &orm.Instrument{ID: 4, Scope: "XNAS", Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "AAPL", Quote: "USD"}
+	ref := &orm.Instrument{ID: 5, Scope: "XNAS", Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "MSFT", Quote: "USD"}
+	if err := symbols.SetInstruments([]*orm.Instrument{perp, spot, stock, ref}); err != nil {
+		t.Fatal(err)
+	}
+	// the venue quotes both stocks: they are reached through its aliases, their scope is the listing exchange
+	symbols.SetAliases([]*orm.SymbolAlias{{Sid: 4, Source: "venue", RawID: "AAPL"}, {Sid: 5, Source: "venue", RawID: "MSFT"}})
+	for _, c := range []struct {
+		job       *orm.Instrument
+		typed     string
+		wantSid   int32
+		wantScope string
+	}{
+		{perp, "ETH-USDC", 3, "venue"},
+		{perp, "ETH-PERP", 1, "venue"},
+		{stock, "MSFT", 5, "XNAS"},
+		{stock, "BRK/B", 0, "venue"},
+		{spot, "BTC", 0, "venue"},
+	} {
+		job := &StratJob{Ins: c.job, symbols: symbols}
+		got := job.resolveRefExSymbol(c.typed, true)
+		if got == nil || got.ID != c.wantSid || got.Symbol != map[bool]string{true: got.Symbol, false: c.typed}[c.wantSid > 0] {
+			t.Errorf("%s job, typed %q: got %+v, want sid %d", c.job.Symbol, c.typed, got, c.wantSid)
+		}
+	}
+	job := &StratJob{Ins: symbols.BySID(4), symbols: symbols, Strat: &TradeStrat{}}
+	if sub := job.RefKlineSub("MSFT", "1d"); sub == nil || sub.Ins == nil || sub.Ins.ID != 5 {
+		t.Fatalf("a listed reference was not resolved through the venue's alias: %+v", sub)
+	}
+	// an unknown reference keeps the typed symbol and the job's asset class and contract form, without a sid
+	if sub := job.RefKlineSub("NVDA", "1d"); sub == nil || sub.Ins == nil || sub.Ins.ID != 0 || sub.Ins.Symbol != "NVDA" ||
+		sub.Ins.Asset != banexg.AssetStock || sub.Ins.Kind != orm.KindSpot {
+		t.Fatalf("unresolved reference = %+v", sub.Ins)
 	}
 }

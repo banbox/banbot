@@ -11,11 +11,13 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -172,16 +174,16 @@ func TestMCPQuerySeriesPreservesCustomValuesAndNull(t *testing.T) {
 func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer func() { s.Stop(); s.Join() }()
-	s.Data.ExchangeName, s.Data.MarketType = "fixture", "spot"
+	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	var calls int
 	s.maintenance = func(_ context.Context, deps *data.RuntimeDeps, args *DataToolsArgs, _ *utils.StagedPrg) *errs.Error {
 		calls++
-		if deps != s.Data || args.Action != "download" || args.Pairs[0] != "BTC/USDT" || args.Periods[0] != "1m" {
+		if exg.VenueID(deps.Exchange) != "fixture" || deps.Symbols != s.Data.Symbols || args.Market != "fixture_spot" || args.Action != "download" || args.Pairs[0] != "BTC/USDT" || args.Periods[0] != "1m" {
 			return errs.NewMsg(errs.CodeParamInvalid, "incorrect maintenance arguments")
 		}
 		return nil
 	}
-	args := map[string]any{"idempotency_key": "download-1", "exchange": "fixture", "market": "spot",
+	args := map[string]any{"idempotency_key": "download-1", "market": "fixture_spot",
 		"pairs": []string{"BTC/USDT"}, "periods": []string{"1m"}, "start_ms": 60000, "end_ms": 180000}
 	registry := s.MCPRegistry()
 	submitted := callMCP(t, registry, mcp.Run, "submit_data_download", args)

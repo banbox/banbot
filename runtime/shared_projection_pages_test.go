@@ -8,11 +8,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
@@ -21,8 +21,8 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return adapter
 	}, true)
-	f.price = decimal.NewFromInt(1)
-	f.rt.Market.Prices.SetBarPriceAt(100, "BTC", 1)
+	f.price = dnum.NewFromInt(1)
+	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 1)
 	var manager *biz.SharedOrderMgr
 	var managerEvents []*ormo.InOutOrder
 	jobEvents := map[string][]*ormo.InOutOrder{}
@@ -33,7 +33,7 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 		managerEvents = append(managerEvents, od.Clone())
 		if inject {
 			inject = false
-			if row, err := manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "1m", &strat.EnterReq{StratName: "legacy", Tag: "callback-tail", Amount: 1}); err != nil {
+			if row, err := manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "1m", &strat.EnterReq{StratName: "legacy", Tag: "callback-tail", Amount: 1}); err != nil {
 				t.Error(err)
 			} else if row == nil || row.ID == 0 || row.Enter == nil || row.Enter.Amount != 1 || row.Enter.Filled != .5 {
 				t.Errorf("nested entry returned no usable committed order: %+v", row)
@@ -46,7 +46,7 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	f.manager = manager
 	var jobs []*strat.StratJob
 	for _, tf := range []string{"1m", "5m"} {
-		job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
+		job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
 		job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 		job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 		job.Strat.OnOrderChange = func(job *strat.StratJob, od *ormo.InOutOrder, kind int) {
@@ -64,7 +64,7 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tf := range []string{"1m", "5m"} {
-		if _, err := manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, tf, &strat.EnterReq{StratName: "legacy", Tag: tf, Amount: 60}); err != nil {
+		if _, err := manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, tf, &strat.EnterReq{StratName: "legacy", Tag: tf, Amount: 60}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -81,10 +81,10 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 				t.Fatal(err)
 			}
 			stored.fill.Steps++
-			stored.fill.Cost = stored.fill.Cost.Add(decimal.RequireFromString("0.1"))
-			stored.fill.Fee = stored.fill.Fee.Add(decimal.RequireFromString("0.001"))
-			adapter.paper.ApplyCash(decimal.RequireFromString("-0.001"))
-			report := execution.FillReport{EventID: fmt.Sprintf("page-fill/%d/%d", orderIndex, n), OrderID: order.ID, Steps: stored.fill.Steps, Price: decimal.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: 103}
+			stored.fill.Cost = stored.fill.Cost.Add(dnum.RequireFromString("0.1"))
+			stored.fill.Fee = stored.fill.Fee.Add(dnum.RequireFromString("0.001"))
+			adapter.paper.ApplyCash(dnum.RequireFromString("-0.001"))
+			report := execution.FillReport{EventID: fmt.Sprintf("page-fill/%d/%d", orderIndex, n), OrderID: order.ID, Steps: stored.fill.Steps, Price: dnum.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: 103}
 			if err := f.rt.SharedExecution().ApplyTrade(report); err != nil {
 				t.Fatal(err)
 			}
@@ -92,9 +92,9 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 		if n == 128 {
 			order := adapter.trace[0]
 			stored := adapter.orders["paper:"+order.ID]
-			stored.fill.Fee = stored.fill.Fee.Add(decimal.RequireFromString("0.01"))
-			adapter.paper.ApplyCash(decimal.RequireFromString("-0.01"))
-			report := execution.FillReport{EventID: "page-boundary-fee-correction", OrderID: order.ID, Steps: stored.fill.Steps, Price: decimal.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AtMS: 103}
+			stored.fill.Fee = stored.fill.Fee.Add(dnum.RequireFromString("0.01"))
+			adapter.paper.ApplyCash(dnum.RequireFromString("-0.01"))
+			report := execution.FillReport{EventID: "page-boundary-fee-correction", OrderID: order.ID, Steps: stored.fill.Steps, Price: dnum.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AtMS: 103}
 			for k := 0; k < 2; k++ {
 				if err := f.rt.SharedExecution().ApplyTrade(report); err != nil {
 					t.Fatal(err)
@@ -129,12 +129,12 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 			if od.Enter.Filled == 30 {
 				continue
 			}
-			n := decimal.NewFromFloat(od.Enter.Filled).Sub(decimal.NewFromInt(30)).Div(decimal.RequireFromString("0.1")).IntPart()
-			want := decimal.NewFromInt(n).Mul(decimal.RequireFromString("0.001"))
+			n := dnum.NewFromFloat(od.Enter.Filled).Sub(dnum.NewFromInt(30)).Div(dnum.RequireFromString("0.1")).IntPart()
+			want := dnum.NewFromInt(n).Mul(dnum.RequireFromString("0.001"))
 			if od.Timeframe == "1m" && n > 128 {
-				want = want.Add(decimal.RequireFromString("0.01"))
+				want = want.Add(dnum.RequireFromString("0.01"))
 			}
-			if od.Info["shared_event_fee"] != "0.001" || od.Info["shared_cumulative_fee"] != want.String() || !decimal.NewFromFloat(od.Enter.FeeQuote).Equal(want) {
+			if od.Info["shared_event_fee"] != "0.001" || od.Info["shared_cumulative_fee"] != want.String() || !dnum.NewFromFloat(od.Enter.FeeQuote).Equal(want) {
 				t.Fatal("page event-time fee/highwater lost", od.Enter, od.Info, want)
 			}
 		}

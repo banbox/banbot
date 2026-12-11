@@ -43,7 +43,7 @@ func TestSecureEqual(t *testing.T) {
 func TestStartAPIServerRejectsEmptyJWTSecret(t *testing.T) {
 	for _, secret := range []string{"", "   "} {
 		cfg := &config.APIServerConfig{Enable: true, BindIPAddr: "127.0.0.1", Port: -1, JWTSecretKey: secret}
-		server, err := startAPIServer(nil, cfg, nil)
+		server, err := startAPIServer(nil, cfg, testHandlerDeps(t))
 		if err == nil || server != nil {
 			t.Fatalf("secret %q: got server=%v err=%v; want config error", secret, server, err)
 		}

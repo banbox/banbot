@@ -10,12 +10,12 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 type outsidePoolFundingSource struct {
@@ -34,7 +34,7 @@ func (s *outsidePoolFundingSource) SubscribeLive(_ context.Context, subs []*stra
 	s.subscribeCount++
 	s.subscriptions = subs
 	for _, sub := range subs {
-		if sub.ExSymbol.ID != 1 {
+		if sub.Ins.ID != 1 {
 			continue
 		}
 		row := &orm.DataRecord{Sid: 1, TimeMS: 101, EndMS: 102, Closed: true, Values: map[string]any{"settlement_id": "outside-pool-funding", "mark": "100", "rate": "0.01", "account_amount": "-1"}}
@@ -53,9 +53,9 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	f := newSharedTriggerFixture(t)
 	f.entry(t, &strat.EnterReq{Tag: "funded", Amount: 1})
 	f.rt.Clock.SetTimeMS(104)
-	f.rt.Symbols = orm.NewSymbolStateWithIdentity("fixture", "linear")
-	for _, symbol := range []*orm.ExSymbol{{ID: 1, Symbol: "BTC", Exchange: "fixture", Market: "linear"}, {ID: 2, Symbol: "factor-only", Exchange: "fixture", Market: "linear"}} {
-		if err := f.rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+	f.rt.Symbols = orm.NewCatalogForVenue("fixture")
+	for _, symbol := range []*orm.Instrument{{ID: 1, Symbol: "BTC", Scope: "fixture", Kind: orm.KindPerp}, {ID: 2, Symbol: "factor-only", Scope: "fixture", Kind: orm.KindPerp}} {
+		if err := f.rt.Symbols.CacheChecked(symbol); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,7 +128,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snapshot.AccountSettledCash.Equal(decimal.NewFromInt(999)) || !snapshot.SyntheticStrategyCash["ts"].Equal(decimal.NewFromInt(999)) {
+	if !snapshot.AccountSettledCash.Equal(dnum.NewFromInt(999)) || !snapshot.SyntheticStrategyCash["ts"].Equal(dnum.NewFromInt(999)) {
 		t.Fatalf("outside funding missing or duplicated: %+v", snapshot)
 	}
 }

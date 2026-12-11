@@ -33,9 +33,6 @@ type derivedLeg struct {
 }
 
 func (t *Trader) derivedRegistry() *strat.DerivedRegistry {
-	if t.runtime == nil {
-		return strat.LegacyDerivedSubscriptions()
-	}
 	return t.strategyState().DerivedSubscriptions()
 }
 
@@ -102,7 +99,7 @@ func (t *Trader) feedDerived(h *derivedHub, evt *orm.DataSeries) {
 	// next incoming event. Values are never retained by the aligner.
 	row := *evt
 	if row.EndMS <= row.TimeMS {
-		row.EndMS = row.TimeMS + int64(utils.TFToSecs(row.TimeFrame))*1000
+		row.EndMS = row.Ins.Calendar().BarEnd(int64(utils.TFToSecs(row.TimeFrame))*1000, row.TimeMS)
 	}
 	for _, leg := range legs {
 		var out [2]orm.DataSeries
@@ -148,7 +145,7 @@ func (t *Trader) FlushDerived(visibleMS int64, live bool) *errs.Error {
 
 func (t *Trader) deliverDerived(stream *derivedStream, row *orm.DataSeries) {
 	sub := stream.Sub
-	row.Source, row.Sid, row.TimeFrame, row.ExSymbol = sub.Stream.Source, sub.Stream.SID, sub.Stream.TimeFrame, sub.Symbol
+	row.Source, row.Sid, row.TimeFrame, row.Ins = sub.Stream.Source, sub.Stream.SID, sub.Stream.TimeFrame, sub.Symbol
 	accounts := executionAccountConfigs(t.runtime)
 	for _, consumer := range stream.Consumers {
 		account, job := consumer.Account, consumer.Job
@@ -159,9 +156,9 @@ func (t *Trader) deliverDerived(stream *derivedStream, row *orm.DataSeries) {
 		fields := deliverDataOnlyJob(job, row, sub.Symbol, strat.DataRoleDerived)
 		if fields != nil && job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
 			key := fmt.Sprintf("%s_%s_%s_derived_%d", row.TimeFrame, account, job.Strat.Name, row.EndMS)
-			symbol := fmt.Sprintf("%s:%d:%s", job.Symbol.Symbol, row.Sid, job.TimeFrame)
+			symbol := fmt.Sprintf("%s:%d:%s", job.Ins.Symbol, row.Sid, job.TimeFrame)
 			tfMS := int64(utils.TFToSecs(row.TimeFrame)) * 1000
-			t.BatchState().AddTask(key, symbol, &strat.JobEnv{Job: job, Env: fields.BarEnv(), Data: fields, Symbol: symbol},
+			t.BatchState().AddTask(key, symbol, &strat.JobEnv{Job: job, Env: fields.BarEnv(), Data: fields, Sid: row.Sid, Symbol: symbol},
 				tfMS, t.TimeMS()+core.DelayBatchMS)
 		}
 	}

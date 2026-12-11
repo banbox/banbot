@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/orm"
-	"github.com/shopspring/decimal"
 	"math"
 	"path/filepath"
 	"reflect"
@@ -137,9 +137,9 @@ func TestRejectAbsentSinkFundingAndBounds(t *testing.T) {
 func paperConfig(t *testing.T, c Config) Config {
 	t.Helper()
 	dir := t.TempDir()
-	c.Execution = ExecutionConfig{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: map[int32]execution.Instrument{}, MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(100000), MaxVirtualGross: decimal.NewFromInt(100000), StrategyGrossLimit: decimal.NewFromInt(20000)}
+	c.Execution = ExecutionConfig{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: map[int32]execution.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}
 	for _, sid := range c.Snapshot.Universe.Investable {
-		c.Execution.Instruments[sid] = execution.Instrument{ID: c.Snapshot.SIDMap[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.01"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.RequireFromString("0.01"), MoneyScale: 8}
+		c.Execution.Instruments[sid] = execution.Instrument{ID: c.Snapshot.SIDMap[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	return c
 }
@@ -260,12 +260,12 @@ func TestPaperTargetsEnforceRiskAndVenueMinimumBeforeSend(t *testing.T) {
 			c := paperConfig(t, archiveConfig(t, false))
 			switch kind {
 			case "gross":
-				c.Execution.StrategyGrossLimit = decimal.NewFromInt(1)
+				c.Execution.StrategyGrossLimit = dnum.NewFromInt(1)
 			case "margin":
-				c.Execution.MaxAccountMargin = decimal.NewFromInt(1)
+				c.Execution.MaxAccountMargin = dnum.NewFromInt(1)
 			case "minimum":
 				i := c.Execution.Instruments[1]
-				i.MinNotional = decimal.NewFromInt(100000)
+				i.MinNotional = dnum.NewFromInt(100000)
 				c.Execution.Instruments[1] = i
 			}
 			sink, done, err := NewPaperSink(context.Background(), c)
@@ -303,10 +303,10 @@ func TestAccountSinkPreservesUntouchedUnfilledTargets(t *testing.T) {
 	defer done()
 	ctx := context.Background()
 	other := execution.StrategyID("other")
-	if err = sink.Account.CashEvent(execution.CashEvent{ID: "other-capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: execution.StrategyID(c.StrategyID), Amount: decimal.NewFromInt(-2000)}, {Strategy: other, Amount: decimal.NewFromInt(2000)}}}); err != nil {
+	if err = sink.Account.CashEvent(execution.CashEvent{ID: "other-capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: execution.StrategyID(c.StrategyID), Amount: dnum.NewFromInt(-2000)}, {Strategy: other, Amount: dnum.NewFromInt(2000)}}}); err != nil {
 		t.Fatal(err)
 	}
-	sink.Risk.StrategyGrossLimits[other] = decimal.NewFromInt(20000)
+	sink.Risk.StrategyGrossLimits[other] = dnum.NewFromInt(20000)
 	if err := sink.Account.RegisterRiskPolicy("shared-risk-v1", sink.Risk); err != nil {
 		t.Fatal(err)
 	}
@@ -316,8 +316,8 @@ func TestAccountSinkPreservesUntouchedUnfilledTargets(t *testing.T) {
 		}
 	}
 	risk := sink.Risk
-	risk.Marks = map[string]decimal.Decimal{c.Execution.Instruments[1].ID: decimal.NewFromInt(100), c.Execution.Instruments[2].ID: decimal.NewFromInt(100)}
-	request := execution.CombinedRebalance{PlanID: "pending-instrument-2", Sequence: 1, DecisionMS: 11, ExpiresMS: 100, Risk: risk, Requests: []execution.InstrumentRebalance{{Instrument: c.Execution.Instruments[2], Quote: execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: 11, ReceivedMS: 11, ValidUntilMS: 100, Bar: 11}, Targets: []execution.ExecutableTarget{{Strategy: execution.StrategyID(c.StrategyID), Lot: "factor:2", SignedSteps: 100}, {Strategy: other, Lot: "other:2", SignedSteps: 200}}}}}
+	risk.Marks = map[string]dnum.Dec{c.Execution.Instruments[1].ID: dnum.NewFromInt(100), c.Execution.Instruments[2].ID: dnum.NewFromInt(100)}
+	request := execution.CombinedRebalance{PlanID: "pending-instrument-2", Sequence: 1, DecisionMS: 11, ExpiresMS: 100, Risk: risk, Requests: []execution.InstrumentRebalance{{Instrument: c.Execution.Instruments[2], Quote: execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: 11, ReceivedMS: 11, ValidUntilMS: 100, Bar: 11}, Targets: []execution.ExecutableTarget{{Strategy: execution.StrategyID(c.StrategyID), Lot: "factor:2", SignedSteps: 100}, {Strategy: other, Lot: "other:2", SignedSteps: 200}}}}}
 	prepared, err := sink.Account.PrepareRebalance(request)
 	if err != nil {
 		t.Fatal(err)

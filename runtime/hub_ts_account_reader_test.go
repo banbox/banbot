@@ -23,7 +23,7 @@ func tsMetricsJob(rt *Runtime) *strat.StratJob {
 // Time-series Hub robots read account metrics through the cached reader.
 func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	if od, e := f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "x"}); e != nil || od == nil {
+	if od, e := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "x"}); e != nil || od == nil {
 		t.Fatal(od, e)
 	}
 	deps := f.rt.BizDeps()
@@ -62,7 +62,7 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 		t.Fatalf("rounds under repeated reads = %d, want %d", n, base)
 	}
 	// A command of this robot expires the cache before the TTL.
-	if od, e := f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open2", Tag: "y"}); e != nil || od == nil {
+	if od, e := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open2", Tag: "y"}); e != nil || od == nil {
 		t.Fatal(od, e)
 	}
 	job.AccountEquity()
@@ -122,7 +122,7 @@ func TestHubTSAccountMetricsHungHubBounded(t *testing.T) {
 	})
 	hung := execution.NewHubClient(sock)
 	t.Cleanup(func() { hung.Close() })
-	bridge := &biz.HubOrderBridgeConfig{Client: hung, Account: f.owner.key, Bridge: *f.owner.bridge, WriterID: "hung", StatePath: filepath.Join(dir, "r.json")}
+	bridge := &biz.HubOrderBridgeConfig{Client: hung, Account: f.owner.key, Bridge: *f.owner.bridge, WriterID: "hung", StatePath: filepath.Join(dir, "r.json"), SyncSend: true}
 	rt2, err := f.owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)

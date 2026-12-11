@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
-	"github.com/shopspring/decimal"
 )
 
 // ObserveOptionExpiryRecord consumes an explicitly configured settlement
@@ -20,7 +20,7 @@ func (s *AccountSink) ObserveOptionExpiryRecord(ctx context.Context, r factor.Ve
 	if !ok {
 		return errors.New("runner: option fixing must be a decimal string")
 	}
-	fixing, err := decimal.NewFromString(fixingString)
+	fixing, err := dnum.NewFromString(fixingString)
 	if err != nil {
 		return err
 	}

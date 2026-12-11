@@ -12,9 +12,7 @@ import (
 )
 
 type mcpSymbolRef struct {
-	ID       int32  `json:"id" jsonschema:"Symbol ID from list_symbols"`
-	Exchange string `json:"exchange,omitempty"`
-	Market   string `json:"market,omitempty"`
+	ID int32 `json:"id" jsonschema:"Symbol ID (sid) from list_symbols"`
 }
 
 type mcpGapsArgs struct {
@@ -29,8 +27,7 @@ type mcpGapsArgs struct {
 type mcpDataMaintArgs struct {
 	Action      string   `json:"action" jsonschema:"export, import, purge or correct. Use submit_data_download for downloads"`
 	Folder      string   `json:"folder,omitempty" jsonschema:"export and import only: folder inside the data directory"`
-	Exchange    string   `json:"exchange,omitempty"`
-	Market      string   `json:"market,omitempty"`
+	Market      string   `json:"market,omitempty" jsonschema:"purge and correct only: market label of this runtime; required when it has several markets"`
 	Pairs       []string `json:"pairs,omitempty"`
 	Periods     []string `json:"periods,omitempty"`
 	StartMS     int64    `json:"start_ms,omitempty"`
@@ -44,9 +41,6 @@ func validMCPSymbolRef(ref mcpSymbolRef) error {
 	if ref.ID <= 0 {
 		return mcpError("validation", "id", "expected a positive symbol ID")
 	}
-	if len(ref.Exchange) > 64 || len(ref.Market) > 32 {
-		return mcpError("validation", "exchange", "exchange or market is too long")
-	}
 	return nil
 }
 
@@ -57,8 +51,6 @@ func (s *DevServer) registerMCPDataMaintenance(r *mcp.Registry) {
 				return nil, err
 			}
 			query := url.Values{"id": {strconv.Itoa(int(args.ID))}}
-			setQuery(query, "exchange", args.Exchange)
-			setQuery(query, "market", args.Market)
 			return mcp.CallFiber(ctx, s.getSymbolInfo, mcp.FiberCall{Query: query})
 		})
 	mcp.Register(r, "get_symbol_gaps", "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with offset", mcp.Read,
@@ -74,8 +66,6 @@ func (s *DevServer) registerMCPDataMaintenance(r *mcp.Registry) {
 			}
 			query := url.Values{"id": {strconv.Itoa(int(args.ID))}, "tf": {args.Timeframe},
 				"offset": {strconv.Itoa(args.Offset)}, "limit": {strconv.Itoa(int(pageLimit(int64(args.Limit), 20, 200)))}}
-			setQuery(query, "exchange", args.Exchange)
-			setQuery(query, "market", args.Market)
 			if args.StartMS > 0 {
 				query.Set("start", strconv.FormatInt(args.StartMS, 10))
 			}
@@ -127,7 +117,7 @@ func (s *DevServer) mcpDataMaintenance(ctx context.Context, args mcpDataMaintArg
 			return nil, err
 		}
 	}
-	dataArgs := &DataToolsArgs{Action: args.Action, Exchange: args.Exchange, Market: args.Market, Pairs: args.Pairs,
+	dataArgs := &DataToolsArgs{Action: args.Action, Market: args.Market, Pairs: args.Pairs,
 		Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS, Concurrency: args.Concurrency}
 	if args.Action == "export" || args.Action == "import" {
 		folder, err := s.mcpDataFolder(args.Folder)

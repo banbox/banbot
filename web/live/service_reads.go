@@ -3,13 +3,13 @@ package live
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/execution"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
@@ -27,7 +27,7 @@ import (
 var errNoLogFile = errors.New("no log file")
 
 func (h *apiHandlers) requireDashboardOrderManager(account string) *errs.Error {
-	if h.runtime() && (h.deps.Trading == nil || h.deps.Trading.OrderManager(account) == nil) {
+	if h.deps.Trading == nil || h.deps.Trading.OrderManager(account) == nil {
 		return errs.NewMsg(core.ErrBadConfig, errNoOrderManager)
 	}
 	return nil
@@ -80,19 +80,17 @@ func (h *apiHandlers) readShutdownProgress(ctx context.Context, account string) 
 func (h *apiHandlers) readFactorDetails(ctx context.Context, account string) (factorDashboardState, error) {
 	// The dashboard snapshot and pair callback are robot-wide. Require a
 	// provable account binding before exposing them through MCP.
-	if h.runtime() {
-		if owner := h.deps.DefaultAccount; owner != "" {
-			if owner != account {
-				return factorDashboardState{}, fiber.ErrForbidden
-			}
-		} else if accounts := h.deps.AccountConfigs(); len(accounts) != 1 || accounts[account] == nil {
+	if owner := h.deps.DefaultAccount; owner != "" {
+		if owner != account {
 			return factorDashboardState{}, fiber.ErrForbidden
 		}
+	} else if accounts := h.deps.AccountConfigs(); len(accounts) != 1 || accounts[account] == nil {
+		return factorDashboardState{}, fiber.ErrForbidden
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	state := h.readFactorState(ctx)
-	if state.Enabled && h.runtime() {
+	if state.Enabled {
 		if callback, ok := h.deps.Callbacks.(interface {
 			DashboardFactorPairs() []runner.DashboardStrategyPairs
 		}); ok {
@@ -197,7 +195,7 @@ func (h *apiHandlers) readBotOrders(ctx context.Context, acc string, data botOrd
 		} else if od.ExitTag != "" && od.Exit != nil && od.Exit.Price > 0 {
 			price = od.Exit.Price
 		} else {
-			price = h.price(od.Symbol)
+			price = h.priceSid(int32(od.Sid))
 			if price > 0 {
 				od.UpdateProfits(price)
 				if !scoped {
@@ -253,7 +251,11 @@ func (h *apiHandlers) readBalance(ctx context.Context, account string) (map[stri
 	if h.gatewayRead {
 		ledger := h.readDashboardLedger(ctx, true)
 		if ledger.Mode != "" {
-			return executionBalanceData(ledger.Currency, h.gatewayExecutionMetrics(ledger.Snapshot))
+			data, err := executionBalanceData(ledger.Currency, h.gatewayExecutionMetrics(ledger.Snapshot))
+			if err == nil && ledger.Snapshot != nil {
+				data["items"] = executionCashItems(data, execution.SnapshotAccountView(*ledger.Snapshot, nil), h.gatewayExecutionMetrics(ledger.Snapshot))
+			}
+			return data, err
 		}
 		wallet := h.deps.Trading.LookupWallet(account)
 		if wallet == nil {
@@ -262,7 +264,17 @@ func (h *apiHandlers) readBalance(ctx context.Context, account string) (map[stri
 		return h.walletBalance(wallet), nil
 	}
 	if currency, metrics, backed, _ := h.executionAccount(account); backed {
-		return executionBalanceData(currency, metrics)
+		data, err := executionBalanceData(currency, metrics)
+		if err != nil {
+			return nil, err
+		}
+		// per-currency cash of the execution ledger; the settlement row stays when the ledger is unreadable
+		if snapshot, snapErr := h.readAccountSnapshot(ctx, account); snapErr == nil {
+			data["items"] = executionCashItems(data, snapshot.AccountView, metrics)
+		} else {
+			log.Warn("execution account cash unavailable", zap.String("acc", account), zap.Error(snapErr))
+		}
+		return data, nil
 	}
 	if h.unboundAccount(account) {
 		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
@@ -278,7 +290,27 @@ func (h *apiHandlers) readBalance(ctx context.Context, account string) (map[stri
 	return h.walletBalance(wallet), nil
 }
 
+// executionCashItems are the balance items of an execution account: one per currency of its ledger, or the
+// settlement row of data when the ledger holds no cash.
+func executionCashItems(data map[string]any, view execution.AccountView, metrics strat.AccountMetrics) any {
+	if metrics.Valid {
+		impliedBaseMargin(&view, metrics.Available)
+	}
+	if items := balanceItems(view); len(items) > 0 {
+		return items
+	}
+	return data["items"]
+}
+
 func (h *apiHandlers) walletBalance(wallet *biz.BanWallets) map[string]any {
+	if view := wallet.AccountView(); view != nil {
+		// a simulated account: per-currency cash straight from its ledger
+		total := wallet.FiatValue(true)
+		if view.Equity != nil {
+			total = *view.Equity
+		}
+		return map[string]any{"items": balanceItems(*view), "total": total}
+	}
 	return map[string]any{
 		"items": h.walletItems(wallet),
 		"total": wallet.FiatValue(true),
@@ -428,14 +460,9 @@ type performanceArgs struct {
 }
 
 func (h *apiHandlers) readLog(limit, end int64) ([]byte, int64, error) {
-	logFile := log.LogFilePath()
-	if h.runtime() {
-		logFile = ""
-		if h.deps.Core != nil {
-			logFile = h.deps.Core.LogFile
-		}
-	} else if config.Args != nil && config.Args.Logfile != "" {
-		logFile = config.Args.Logfile
+	logFile := ""
+	if h.deps.Core != nil {
+		logFile = h.deps.Core.LogFile
 	}
 	if logFile == "" {
 		return nil, 0, errNoLogFile

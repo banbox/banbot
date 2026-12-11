@@ -7,7 +7,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func lossStopDeps(t *testing.T, backtest bool, cfg *config.Config) RuntimeDeps {
@@ -30,7 +30,7 @@ func TestTimeSeriesLossStopFromFatalStopConfig(t *testing.T) {
 		t.Fatalf("active=%t err=%v", active, err)
 	}
 	if len(policy.Windows) != 2 || policy.Windows[0].WindowMS != 30*60_000 || policy.Windows[1].WindowMS != 180*60_000 ||
-		!policy.Windows[0].MaxLossRate.Equal(decimal.RequireFromString("0.3")) || policy.PauseMS != 8*3600_000 {
+		!policy.Windows[0].MaxLossRate.Equal(dnum.RequireFromString("0.3")) || policy.PauseMS != 8*3600_000 {
 		t.Fatalf("unexpected policy %+v", policy)
 	}
 	deps = lossStopDeps(t, false, &config.Config{FatalStop: map[string]float64{"60": 0.1}, FatalStopHours: 4})

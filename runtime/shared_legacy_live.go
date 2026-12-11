@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/banbox/banbot/biz"
@@ -21,34 +22,34 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 	}
 	subs = slices.Clone(subs)
 	for _, sub := range subs {
-		if sub == nil || sub.ExSymbol == nil || sub.TimeFrame == "" {
+		if sub == nil || sub.Ins == nil || sub.TimeFrame == "" {
 			return errors.New("runtime: invalid legacy live subscription")
 		}
 		if sub.Source == "" {
 			sub.Source = orm.SeriesSourceKline
 		}
 	}
-	groups := map[string]map[string]*strat.StratJob{}
-	infos := map[string]map[string]*strat.StratJob{}
+	groups := map[strat.EnvKey]map[string]*strat.StratJob{}
+	infos := map[string]map[strat.JobKey]*strat.StratJob{}
 	for _, job := range jobs {
-		if job == nil || job.Strat == nil || job.Symbol == nil || job.Account != r.defaultAccount || job.TimeFrame == "" {
+		if job == nil || job.Strat == nil || job.Ins == nil || job.Account != r.defaultAccount || job.TimeFrame == "" {
 			return errors.New("runtime: incomplete legacy live job")
 		}
 		for _, sub := range subs {
-			if sub.Source == orm.SeriesSourceKline && sub.ExSymbol.ID == job.Symbol.ID && sub.TimeFrame == job.TimeFrame && job.Strat.OnBar != nil && job.Env == nil {
+			if sub.Source == orm.SeriesSourceKline && sub.Ins.ID == job.Ins.ID && sub.TimeFrame == job.TimeFrame && job.Strat.OnBar != nil && job.Env == nil {
 				return errors.New("runtime: primary legacy kline job requires configured environment")
 			}
 		}
 		if _, ok := r.sharedOrderBridge.Strategies[job.Strat.Name]; !ok {
 			return errors.New("runtime: unknown legacy strategy binding")
 		}
-		symbol := r.Symbols.GetSymbolByID(job.Symbol.ID)
-		if symbol == nil || symbol.Symbol != job.Symbol.Symbol {
+		symbol := r.Symbols.BySID(job.Ins.ID)
+		if symbol == nil || symbol.Symbol != job.Ins.Symbol {
 			return errors.New("runtime: legacy job symbol not bound")
 		}
 		job.BindRuntimeState(r.Strategies, r.Core, r.Clock)
 		job.BindRuntimeMarket(r.Market.Prices, r.Clock)
-		key := job.Symbol.Symbol + "_" + job.TimeFrame
+		key := strat.Key(job.Ins, job.TimeFrame)
 		if groups[key] == nil {
 			groups[key] = map[string]*strat.StratJob{}
 		}
@@ -82,15 +83,14 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 			}
 			jobSubs = expanded
 		}
-		observerKey := strat.DataSubKey(job.Strat.Name, job.Symbol.ID, job.TimeFrame)
 		if !job.HasDerivedSubscriptions() {
-			if err := r.Strategies.ConfigureDerivedJob(r.defaultAccount, observerKey, job, jobSubs); err != nil {
+			if err := r.Strategies.ConfigureDerivedJob(r.defaultAccount, job, jobSubs); err != nil {
 				return err
 			}
 		}
 		job.DataHub.Configure(jobSubs)
 		for _, sub := range jobSubs {
-			if sub == nil || sub.ExSymbol == nil || sub.TimeFrame == "" {
+			if sub == nil || sub.Ins == nil || sub.TimeFrame == "" {
 				return errors.New("runtime: invalid legacy job subscription")
 			}
 			if sub.Source == orm.SeriesSourceDerived || sub.Hidden {
@@ -98,7 +98,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 			}
 			declared := false
 			for _, live := range subs {
-				if orm.NormalizeSeriesSource(live.Source) == orm.NormalizeSeriesSource(sub.Source) && live.ExSymbol.ID == sub.ExSymbol.ID && live.TimeFrame == sub.TimeFrame {
+				if orm.NormalizeSeriesSource(live.Source) == orm.NormalizeSeriesSource(sub.Source) && live.Ins.ID == sub.Ins.ID && live.TimeFrame == sub.TimeFrame {
 					declared = true
 					break
 				}
@@ -106,20 +106,20 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 			if !declared {
 				return errors.New("runtime: legacy job subscription omitted from live binding")
 			}
-			key := strat.DataSubKey(sub.Source, sub.ExSymbol.ID, sub.TimeFrame)
+			key := strat.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)
 			if infos[key] == nil {
-				infos[key] = map[string]*strat.StratJob{}
+				infos[key] = map[strat.JobKey]*strat.StratJob{}
 			}
 			// A reference stream can be shared by jobs of the same strategy at
-			// different primary timeframes; retain each observer's own identity.
-			infos[key][observerKey] = job
+			// different primary timeframes; the job registers once per strategy and instrument.
+			infos[key][job.JobKey()] = job
 		}
 	}
 	for key, jobs := range groups {
 		r.Strategies.SetJobMap(r.defaultAccount, key, jobs)
 	}
 	for key, jobs := range infos {
-		r.Strategies.SetInfoJobMap(r.defaultAccount, key, jobs)
+		r.Strategies.SetInfoJobMap(r.defaultAccount, key, slices.Collect(maps.Values(jobs))...)
 	}
 	biz.EnsureTimeSeriesOrderTask(r.BizDeps())
 	// Fill notifications (rpc_channels) for execution-backed robots; the callback
@@ -151,7 +151,7 @@ func (r *Runtime) feedFactorLegacy(series *orm.DataSeries) error {
 	}
 	var matched *strat.DataSub
 	for _, sub := range r.factorLegacySubs {
-		if sub.Source == series.Source && sub.ExSymbol.ID == series.Sid && sub.TimeFrame == series.TimeFrame {
+		if sub.Source == series.Source && sub.Ins.ID == series.Sid && sub.TimeFrame == series.TimeFrame {
 			matched = sub
 			break
 		}

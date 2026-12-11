@@ -3,9 +3,11 @@ package orm
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -18,11 +20,31 @@ func TestQuestDuplicateBarTimestampColumnIsRetryable(t *testing.T) {
 	}
 }
 
+// questLatestMigration is the last version section of sql/qdb_migrations.sql the metadata tests replay
+// (8: the bar table families, whose Go hook finds no kline table in this double; 9: adjustment factors and
+// corporate actions).
+const questLatestMigration = int64(9)
+
 type metadataMigrationDB struct {
 	barColumn, exists, failMarker bool
 	addCount                      int
 	versions                      []int64
 	ddlErr                        error
+}
+
+// The version 8 hook probes for the former kline tables: this database has none.
+func (db *metadataMigrationDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("unexpected Query")
+}
+
+func (db *metadataMigrationDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	switch {
+	case strings.HasPrefix(sql, "SELECT count(*) FROM tables() WHERE table_name"), strings.HasPrefix(sql, "SELECT count(*) FROM sranges_q"):
+		return fakeRow{vals: []any{int64(0)}}
+	case strings.HasPrefix(sql, "SELECT table_row_count"):
+		return fakeRow{vals: []any{int64(0), int64(0), int64(1), int64(1), false}}
+	}
+	return fakeRow{err: errors.New("unexpected QueryRow: " + sql)}
 }
 
 func (db *metadataMigrationDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -54,7 +76,7 @@ func TestQuestMetadataMigrationFreshAndUpgrade(t *testing.T) {
 	for _, start := range []int64{0, 4} {
 		db := &metadataMigrationDB{exists: start == 4}
 		got, err := applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, start)
-		if err != nil || got != 5 || !db.barColumn || db.addCount != 1 {
+		if err != nil || got != questLatestMigration || !db.barColumn || db.addCount != 1 {
 			t.Fatalf("migration from %d: version=%d bar_ts=%v adds=%d err=%v", start, got, db.barColumn, db.addCount, err)
 		}
 	}
@@ -67,7 +89,7 @@ func TestQuestMetadataMigrationResumesAfterAddBeforeVersionMarker(t *testing.T) 
 		t.Fatalf("interrupted ADD: version=%d column=%v versions=%v err=%v", got, db.barColumn, db.versions, err)
 	}
 	got, err = applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 4)
-	if err != nil || got != 5 || db.addCount != 2 || len(db.versions) != 1 {
+	if err != nil || got != questLatestMigration || db.addCount != 2 || !slices.Equal(db.versions, []int64{5, 6, 7, 8, 9}) {
 		t.Fatalf("retry ADD: version=%d adds=%d versions=%v err=%v", got, db.addCount, db.versions, err)
 	}
 }
@@ -83,8 +105,8 @@ func TestQuestMetadataMigrationDoesNotRecordFailedDDL(t *testing.T) {
 
 func TestQuestMetadataEnsureCreatesCurrentSchemaAfterTableLoss(t *testing.T) {
 	db := &metadataMigrationDB{}
-	got, err := applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 5)
-	if err != nil || got != 5 || db.exists {
+	got, err := applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, questLatestMigration)
+	if err != nil || got != questLatestMigration || db.exists {
 		t.Fatalf("already applied migration replayed: version=%d exists=%v err=%v", got, db.exists, err)
 	}
 	if err := ensureQuestDBCreateTables(context.Background(), db, ddlQdbMigrations); err != nil {

@@ -27,8 +27,8 @@ func TestNewDataSubDerivesIdentity(t *testing.T) {
 }
 
 func TestStratJobDataUsesCanonicalIdentityAndPreservesValues(t *testing.T) {
-	canonical := &orm.ExSymbol{ID: 7, Exchange: "x", Market: "spot", Symbol: "BTC/USDT"}
-	job := &StratJob{Symbol: canonical, DataHub: NewDataHub()}
+	canonical := &orm.Instrument{ID: 7, Scope: "x", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	job := &StratJob{Ins: canonical, DataHub: NewDataHub()}
 	sub := &DataSub{Source: "macro", TimeFrame: "1d"}
 	job.DataHub.Set(&orm.DataSeries{Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"n": int64(9007199254740993), "nil": nil}})
 	fields := job.Data(sub)
@@ -47,31 +47,31 @@ func TestStratJobDataUsesCanonicalIdentityAndPreservesValues(t *testing.T) {
 }
 
 func TestStratJobDataIdentityIsolation(t *testing.T) {
-	state := orm.NewSymbolStateWithIdentity("binance", "spot")
-	if err := state.SetExSymbols([]*orm.ExSymbol{
-		{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
-		{ID: 9, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"},
+	state := orm.NewCatalogForVenue("binance")
+	if err := state.SetInstruments([]*orm.Instrument{
+		{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{ID: 9, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	canonical := state.GetSymbolByID(7)
-	job := &StratJob{Symbol: &orm.ExSymbol{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}, DataHub: NewDataHub(), symbols: state}
+	canonical := state.BySID(7)
+	job := &StratJob{Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, DataHub: NewDataHub(), symbols: state}
 	job.DataHub.Set(&orm.DataSeries{Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"v": 1}})
 	job.DataHub.Set(&orm.DataSeries{Source: "macro", Sid: 9, TimeFrame: "1d", Values: map[string]any{"v": 2}})
-	other := &orm.ExSymbol{ID: 8, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
-	sameSIDDifferentName := &orm.ExSymbol{ID: 7, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
-	sameNameDifferentSID := &orm.ExSymbol{ID: 8, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
+	other := &orm.Instrument{ID: 8, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
+	sameSIDDifferentName := &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
+	sameNameDifferentSID := &orm.Instrument{ID: 8, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	cases := []struct {
 		name string
 		sub  *DataSub
 		want bool
 	}{
 		{"current", &DataSub{Source: "macro", TimeFrame: "1d"}, true},
-		{"explicit current", &DataSub{Source: "macro", ExSymbol: job.Symbol, TimeFrame: "1d"}, true},
-		{"subscribed other", &DataSub{Source: "macro", ExSymbol: state.GetSymbolByID(9), TimeFrame: "1d"}, true},
-		{"other sid", &DataSub{Source: "macro", ExSymbol: other, TimeFrame: "1d"}, false},
-		{"same sid different symbol", &DataSub{Source: "macro", ExSymbol: sameSIDDifferentName, TimeFrame: "1d"}, false},
-		{"same symbol different sid", &DataSub{Source: "macro", ExSymbol: sameNameDifferentSID, TimeFrame: "1d"}, false},
+		{"explicit current", &DataSub{Source: "macro", Ins: job.Ins, TimeFrame: "1d"}, true},
+		{"subscribed other", &DataSub{Source: "macro", Ins: state.BySID(9), TimeFrame: "1d"}, true},
+		{"other sid", &DataSub{Source: "macro", Ins: other, TimeFrame: "1d"}, false},
+		{"same sid different symbol", &DataSub{Source: "macro", Ins: sameSIDDifferentName, TimeFrame: "1d"}, false},
+		{"same symbol different sid", &DataSub{Source: "macro", Ins: sameNameDifferentSID, TimeFrame: "1d"}, false},
 		{"other source", &DataSub{Source: "flow", TimeFrame: "1d"}, false},
 		{"other timeframe", &DataSub{Source: "macro", TimeFrame: "1h"}, false},
 		{"nil sub", nil, false},
@@ -83,7 +83,7 @@ func TestStratJobDataIdentityIsolation(t *testing.T) {
 			}
 		})
 	}
-	if got := (&StratJob{Symbol: canonical, DataHub: nil}).Data(&DataSub{Source: "macro", TimeFrame: "1d"}); got != nil {
+	if got := (&StratJob{Ins: canonical, DataHub: nil}).Data(&DataSub{Source: "macro", TimeFrame: "1d"}); got != nil {
 		t.Fatal("nil hub returned data")
 	}
 	if got := (&StratJob{DataHub: NewDataHub()}).Data(&DataSub{Source: "macro", TimeFrame: "1d"}); got != nil {
@@ -92,7 +92,7 @@ func TestStratJobDataIdentityIsolation(t *testing.T) {
 	if got := (*StratJob)(nil).Data(&DataSub{Source: "macro", TimeFrame: "1d"}); got != nil {
 		t.Fatal("nil job returned data")
 	}
-	otherJob := &StratJob{Symbol: canonical, DataHub: NewDataHub(), symbols: state}
+	otherJob := &StratJob{Ins: canonical, DataHub: NewDataHub(), symbols: state}
 	otherJob.DataHub.Set(&orm.DataSeries{Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"v": 99}})
 	sub := &DataSub{Source: "macro", TimeFrame: "1d"}
 	if job.Data(sub).Raw("v") != 1 || otherJob.Data(sub).Raw("v") != 99 {
@@ -111,10 +111,10 @@ func BenchmarkDataHubConsumeCrossSymbol(b *testing.B) {
 func benchmarkDataHubConsume(b *testing.B, crossSymbol bool) {
 	for _, width := range []int{8, 32} {
 		b.Run(fmt.Sprintf("explicit-%d-fields", width), func(b *testing.B) {
-			state := orm.NewSymbolStateWithIdentity("binance", "spot")
-			if err := state.SetExSymbols([]*orm.ExSymbol{
-				{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
-				{ID: 8, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"},
+			state := orm.NewCatalogForVenue("binance")
+			if err := state.SetInstruments([]*orm.Instrument{
+				{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+				{ID: 8, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
 			}); err != nil {
 				b.Fatal(err)
 			}
@@ -124,11 +124,11 @@ func benchmarkDataHubConsume(b *testing.B, crossSymbol bool) {
 			}
 			for _, method := range []string{"Get", "Data"} {
 				b.Run(method, func(b *testing.B) {
-					job := &StratJob{Symbol: state.GetSymbolByID(7), DataHub: NewDataHub(), symbols: state}
+					job := &StratJob{Ins: state.BySID(7), DataHub: NewDataHub(), symbols: state}
 					sub := &DataSub{Source: "macro", TimeFrame: "1d"}
 					if crossSymbol {
-						job.Symbol = state.GetSymbolByID(8)
-						sub.ExSymbol = state.GetSymbolByID(7)
+						job.Ins = state.BySID(8)
+						sub.Ins = state.BySID(7)
 					}
 					evt := &orm.DataSeries{Source: "macro", Sid: 7, TimeFrame: "1d", Values: values}
 					read := func() *DataFields { return job.DataHub.Get("1d", "macro", 7) }
@@ -153,13 +153,13 @@ func benchmarkDataHubConsume(b *testing.B, crossSymbol bool) {
 }
 
 func BenchmarkDataAccessGet(b *testing.B) {
-	job := &StratJob{Symbol: &orm.ExSymbol{ID: 7}, DataHub: NewDataHub()}
-	sub := &DataSub{Source: "macro", TimeFrame: "1d", ExSymbol: job.Symbol}
+	job := &StratJob{Ins: &orm.Instrument{ID: 7}, DataHub: NewDataHub()}
+	sub := &DataSub{Source: "macro", TimeFrame: "1d", Ins: job.Ins}
 	job.DataHub.Set(&orm.DataSeries{Source: sub.Source, Sid: 7, TimeFrame: sub.TimeFrame, Values: map[string]any{"v": int64(1)}})
 	b.Run("Get", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			_ = job.DataHub.Get(sub.TimeFrame, sub.Source, sub.ExSymbol.ID)
+			_ = job.DataHub.Get(sub.TimeFrame, sub.Source, sub.Ins.ID)
 		}
 	})
 	b.Run("Data", func(b *testing.B) {
@@ -171,17 +171,17 @@ func BenchmarkDataAccessGet(b *testing.B) {
 }
 
 func BenchmarkDataAccessExplicitRuntime(b *testing.B) {
-	state := orm.NewSymbolStateWithIdentity("binance", "spot")
-	if err := state.SetExSymbols([]*orm.ExSymbol{{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}}); err != nil {
+	state := orm.NewCatalogForVenue("binance")
+	if err := state.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		b.Fatal(err)
 	}
-	job := &StratJob{Symbol: &orm.ExSymbol{ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}, DataHub: NewDataHub(), symbols: state}
+	job := &StratJob{Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, DataHub: NewDataHub(), symbols: state}
 	sub := &DataSub{Source: "macro", TimeFrame: "1d"}
 	job.DataHub.Set(&orm.DataSeries{Source: sub.Source, Sid: 7, TimeFrame: sub.TimeFrame, Values: map[string]any{"v": int64(1)}})
 	b.Run("Get", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			_ = job.DataHub.Get(sub.TimeFrame, sub.Source, job.Symbol.ID)
+			_ = job.DataHub.Get(sub.TimeFrame, sub.Source, job.Ins.ID)
 		}
 	})
 	b.Run("Data", func(b *testing.B) {
@@ -204,9 +204,9 @@ func ExampleNewDataSub() {
 			fmt.Println(job.Data(sub).Float64("value"))
 		},
 	}
-	job := &StratJob{Strat: strategy, Symbol: &orm.ExSymbol{ID: 1}, DataHub: NewDataHub()}
+	job := &StratJob{Strat: strategy, Ins: &orm.Instrument{ID: 1}, DataHub: NewDataHub()}
 	fields := job.SetData(&orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]any{"value": 1.0}})
-	strategy.OnData(job, DataEvent{DataFields: fields, Role: DataRoleCustom, Symbol: job.Symbol})
+	strategy.OnData(job, DataEvent{DataFields: fields, Role: DataRoleCustom, Symbol: job.Ins})
 	// Output:
 	// 1
 }

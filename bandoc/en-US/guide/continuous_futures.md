@@ -1,0 +1,186 @@
+# Continuous Futures and Auto-Roll
+
+Dated futures contracts expire, and the history of a single contract is too short for indicators. banbot lets a strategy run on a **continuous contract**: bars, indicators and signals come from a price series stitched through the roll table and adjusted, orders and positions live on the actual contract in effect, and at a roll the framework handles the positions by the roll policy of the strategy.
+
+## Concepts
+
+- **Continuous contract**: an instrument of the catalog with `Combined` set, kind future and a product code `Product` (it comes from the market list of the data venue). It has no bars of its own: a read stitches the bars of the actual contracts segment by segment through the roll table.
+- **Roll table**: which actual contract the continuous contract trades in each period, and the price factor needed to stitch them.
+- **Signals and fills are separate**: the strategy job (`job`) is bound to the continuous contract and sees prices [adjusted](./adjustment.md) by `markets.<label>.adjust`; orders, positions, fills, fees and the ledger are on actual contracts at raw prices. Matching uses the unadjusted bars of the contract in effect.
+
+## Selecting instruments
+
+Select futures with the `future` producer of the market's universe; the full syntax is in [Universe](./universe.md):
+
+```yaml
+markets:
+  cn_future:
+    data: tushare
+    asset: future
+    universe:
+      future: {product: ag, mode: main}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `product` / `products` | Product code, one or a list |
+| `mode` | `main` (default): yields the continuous contract of the product when the market catalog has one, otherwise the dominant contract of the time. `chain`: yields dated contracts only (ascending by expiry; a back-test rebuilds the chain from the contracts listed at the time), never a continuous contract |
+| `depth` | `chain` mode keeps the N nearest contracts, 0 = all |
+| `min_days` | `chain` mode drops contracts that expire within N days |
+
+Trading dated contracts directly (`chain` mode, or contract symbols in `pairs`) involves no roll; only the [expiry guard](#expiry_guard) applies.
+
+## The roll table {#roll_table}
+
+The roll table is stored in the [factor table](./adjustment.md#factors) `adj_factors`: `sid` is the continuous contract, `sub_id` the actual contract traded from `start_ms`, `factor` the cumulative price factor, `share` always 1. At every roll `factor` is multiplied by "close of the old contract ÷ close of the new contract" (the closes of the decision day), which removes the stitching gap by ratio.
+
+The roll rule is configured in `markets.<label>.roll`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `rule` | `lead` | `lead`: switch after another contract strictly leads in **both** volume and open interest for `lead_days` consecutive trading days; never switch back to a contract that expires earlier; a held contract that expires or is suspended is replaced at once. `calendar`: trade the `rank`-th nearest unexpired contract. `venue`: follow the dominant contract the venue names |
+| `rank` | 1 | 1 = dominant / front month, 2 = second dominant / second nearest, and so on; with `rank >= 2` the roll is decided day by day |
+| `lead_days` | 1 | Confirmation trading days of the `lead` rule |
+| `expiry_days` | 0 | When above 0, also roll when the held contract is within N trading days of its expiry (to the best contract that expires later) |
+| `guard_days` | 1 | Trading days of the expiry guard, negative = off, see [Expiry guard](#expiry_guard) |
+| `close_retry_bars` | 5 | Back-test: bars to retry the close of the old contract when it cannot fill, negative = no retry, see [Positions at a roll](#roll_policy) |
+
+**No look-ahead**: a decision made after the close of day D takes effect in the first session of trading day D+1. A calendar with a night session switches at the start of the night session of the evening before; a day-session-only calendar switches at the local midnight of the next trading day; an around-the-clock market switches at the next UTC midnight. Trading days and sessions are described in [Calendars and Sessions](./calendar_sessions.md).
+
+**How the roll table is built**:
+
+- `lead` and `calendar` are derived from the locally stored daily bars of the contracts (volume, open interest), so the daily bars of the product's dated contracts must be downloaded. Back-tests and `bot kline down` derive it incrementally after the contract bars were downloaded.
+- In live / dry-run the market data process is responsible: 10 minutes after the close of each trading day it fills the daily bar of every active contract and then appends to the roll table; when a contract still lacks data 1 minute before the next open, it syncs anyway with a warning. After a restart the table is caught up before the warm-up.
+- The roll table is append-only: stored points are never rewritten, and a result that conflicts with a stored point is only reported in the log.
+- Every actual contract named by the roll table of a continuous contract must be in the instrument catalog, otherwise reading its bars fails.
+
+Export the roll table for checking with `bot kline adj-export --out <dir> --pairs <continuous symbol>` (contract symbol, date, factor).
+
+## Positions at a roll {#roll_policy}
+
+At a roll the framework first moves the mapping to the new contract and rescales the stop-loss, take-profit and pending levels of the strategy by the price ratio, then handles the positions by `run_policy[].roll`, then delivers `EvtContractRoll` to the strategy, and finally (under `pre` adjustment) replays the warm-up window, see [Price Adjustment: re-anchoring](./adjustment.md#reanchor). Back-test, dry-run and live use the same handler.
+
+| `roll` | Behaviour |
+| --- | --- |
+| `auto` (default) | Closes the orders on the old contract with the exit tag `roll`, then opens the same direction, quantity and entry tag on the new contract, with stop-loss and take-profit converted by the price ratio. Both legs pay fees; close-today / close-yesterday follow the rule set. Entries not filled yet on the old contract are cancelled and not placed again on the new contract |
+| `close_only` | Only closes the old contract with the tag `roll`; the strategy decides whether to enter again |
+| `manual` | The framework only moves the mapping and delivers `EvtContractRoll`; orders stay on the old contract and the strategy moves them itself |
+
+Details of `auto`:
+
+- The old leg is always closed first and the new leg is placed only after the old leg is flat: two contracts are never held at the same time.
+- The new leg goes through the normal admission (lot size, minimum quantity, price limits, funds, see [Trading Rules](./trading_rules.md)). On a refusal the strategy receives `EvtOrderRejected` carrying the original entry tag, the old leg stays closed and the instrument is flat.
+
+## Expiry guard {#expiry_guard}
+
+Any dated futures contract with an open position (not the continuous contract itself) is closed at the market with the exit tag `expiry_guard` when at most `guard_days` trading days remain before its expiry (calendar days on an around-the-clock market), so it never runs into physical delivery. It covers three cases: a strategy that trades dated contracts directly, the `manual` roll policy, and a missing roll table. Under `auto` the roll table (`expiry_days`) normally moves the position earlier. A cash-settled contract still held at expiry is settled by the ledger at the settlement price (exit tag `expiry`), the last resort.
+
+## Strategy API
+
+| API | Description |
+| --- | --- |
+| `job.Ins` | The continuous contract (`job.Ins.Combined` is true); `job.Continuous()` tells whether the job runs on a continuous contract |
+| `job.Mapped()` | The actual contract in effect; `job.Ins` for an instrument that is not continuous; `nil` before the first bar |
+| `job.RollPolicy()` | Roll policy of the strategy: `auto` / `manual` / `close_only` |
+| `job.ContractSymbols()` | Symbols of the contracts the job holds orders on, the one in effect first |
+| `job.OrdersOn(symbol)` | Open orders of the job on one contract |
+| `od.SignalSid()` / `od.SignalSymbol()` | Signal source of an order, i.e. the continuous contract; `od.Symbol` is the actual contract. A job owns its orders by signal source, `CloseOrders` and `ExitReq.SignalSid` filter by it |
+| `EvtContractRoll` | Received by `TradeStrat.OnEvent` before the bar that crosses the roll; in `evt.Corp` (`*orm.AdjEvent`, `Kind` is `orm.AdjEventRoll`) `PrevSubIns` / `SubIns` are the old and new contracts and `PriceRatio` is new contract price ÷ old contract price |
+
+## Complete example
+
+This configuration is the same as example 6 (`continuous_future`) of `doc/config.yml`:
+
+```yaml
+name: continuous_future
+env: backtest
+markets:
+  cn_future:
+    data: tushare
+    asset: future
+    roll: {rule: lead, lead_days: 1, expiry_days: 3, guard_days: 1}
+    universe:
+      future: {product: ag, mode: main}
+venues:
+  tushare: {api_key: your-tushare-token}
+base_currency: CNY
+wallet_amounts: {CNY: 1000000}
+stake_amount: 100000
+time_start: "20230101"
+time_end: "20240101"
+run_timeframes: [1d]
+run_policy:
+  - name: examples:ma_cross
+    markets: [cn_future]
+    roll: auto   # auto / manual / close_only
+    params: {fast: 5, slow: 20}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+Markets, venues and accounts are described in [Multi-Market Configuration](./multi_market.md). Strategy code needs nothing special for a continuous contract:
+
+```go
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+    return &strat.TradeStrat{
+        WarmupNum: 30,
+        OnBar: func(job *strat.StratJob) {
+            // indicators and signals use the bars of the continuous contract (stitched, adjusted)
+            if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
+                job.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: 20000})
+            }
+        },
+        OnEvent: func(job *strat.StratJob, evt *strat.Event) {
+            switch evt.Kind {
+            case strat.EvtContractRoll:
+                // evt.Corp.PrevSubIns / SubIns are the old and new contracts; job.Mapped() is already the new one
+                // auto: the framework closed the old leg and opened the new one; manual: move the position yourself
+            case strat.EvtOrderRejected:
+                // the new leg was refused (lot / price limit / funds): the old contract is closed, the job is flat; evt.Reject.Tag is the entry tag
+            }
+        },
+    }
+}
+```
+
+Under `manual` the strategy moves the position itself, for example by closing in `OnBar` when a position is not on the contract in effect; later entries land on the new contract:
+
+```go
+OnBar: func(job *strat.StratJob) {
+    m := job.Mapped()
+    if m == nil {
+        return
+    }
+    for _, od := range job.LongOrders {
+        if od.Symbol != m.Symbol { // the position is still on the old contract
+            job.CloseOrders(&strat.ExitReq{Tag: "my_roll"})
+            return
+        }
+    }
+    // normal entry logic: new orders live on job.Mapped()
+},
+```
+
+## Back-test and live
+
+| | Back-test | Live / dry-run |
+| --- | --- | --- |
+| Market data | Stored bars of the contracts are read segment by segment through the roll table | The market data process subscribes the actual contracts and relabels their bars as the continuous series by the roll table; a contract about to take effect is subscribed ahead, the old contract is unsubscribed 10 minutes after the roll |
+| Closing the old leg | Matched normally on the old contract's raw bar of the roll bar (price limits, suspension and sessions apply), filled at the open plus slippage | Market order; price limits are not checked in advance, the venue decides whether it fills |
+| Old leg cannot fill (locked at a price limit, suspended, outside a session) | The close stays pending and is retried on the old contract's raw bar of each following bar, at most `close_retry_bars` bars; after that the position is closed at the old contract's last price with a WARN log and the strategy receives `EvtOrderRejected` (`evt.Reject.Reason` is `roll_close_deferred`). When the old contract has no data at the roll bar, it is closed at once at the last price with a WARN log | `close_retry_bars` applies to back-tests only |
+| Opening the new leg | Filled on the same bar as the old leg at the open of the new contract: no flat bar and no overlap between the legs | Placed after the old leg filled; there is an exposure gap of less than one bar between the legs |
+| Exiting the old contract under `manual` | The old contract gets no more bars: an exit requested by the strategy fills at once at that contract's last price | Executed as a normal order |
+| Restart | Not applicable | A restart after the roll took effect neither closes nor opens twice: the first live bar after the restart completes an unfinished roll from the order state |
+
+Hub-managed accounts run the same roll handling. The execution instruments declared for the account (`execution.instruments`, see [Shared Accounts and Hub](./execution.md)) must include every actual contract the continuous contract will trade: a contract the roll table already names but the account does not declare makes the start fail, other undeclared contracts only produce a warning.
+
+In back-test reports the orders produced by rolls and the expiry guard can be told apart by the exit tags `roll`, `expiry_guard` and `expiry`, see [Reports](./reports.md).
+
+## Limits
+
+- Only multiplicative (ratio) stitching is supported, no panama/additive adjustment.
+- The `venue` rule has no local historical derivation: a live run reads the dominant contract the data venue names after the close of each trading day and appends a roll point (the venue must support a contract chain, otherwise a warning is logged and the sync is retried); a download only seeds an empty table with the `lead` rule. A venue only names its current dominant contract, there is no history, so it cannot be used for historical back-tests.
+- With `rank >= 2` the roll is decided day by day.
+- In live there is an exposure gap between the old and the new leg, price limits are not checked in advance for the old leg, and `close_retry_bars` has no effect.
+- The roll table is append-only: stored roll points are not recomputed after the rule parameters change.
+- A Hub account selects the orders to exit by contract and strategy, not by `SignalSid`.

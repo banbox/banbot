@@ -13,9 +13,9 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
-	"github.com/shopspring/decimal"
 )
 
 type dashboardSignal struct {
@@ -32,9 +32,9 @@ type dashboardHealth struct {
 }
 
 type dashboardPosition struct {
-	Instrument string           `json:"instrument"`
-	Direction  string           `json:"direction"`
-	Notional   *decimal.Decimal `json:"notional"`
+	Instrument string    `json:"instrument"`
+	Direction  string    `json:"direction"`
+	Notional   *dnum.Dec `json:"notional"`
 }
 
 type dashboardOrder struct {
@@ -53,7 +53,7 @@ type dashboardLot struct {
 	Strategy   execution.StrategyID   `json:"strategy"`
 	Instrument string                 `json:"instrument"`
 	Steps      int64                  `json:"steps"`
-	Cost       decimal.Decimal        `json:"cost"`
+	Cost       dnum.Dec               `json:"cost"`
 }
 
 type executionStatus struct {
@@ -77,7 +77,7 @@ type executionStatus struct {
 
 type riskSummary struct {
 	Currency        string              `json:"currency"`
-	GrossExposure   *decimal.Decimal    `json:"gross_exposure"`
+	GrossExposure   *dnum.Dec           `json:"gross_exposure"`
 	Positions       []dashboardPosition `json:"positions"`
 	MarginUsed      *float64            `json:"margin_used"`
 	DailyDrawdown   *float64            `json:"daily_drawdown"`
@@ -97,7 +97,7 @@ type dashboardLedger struct {
 
 type dashboardMarket struct {
 	lastMS  atomic.Int64
-	periods sync.Map // pair -> *atomic.Int64, latest positive period in milliseconds
+	periods sync.Map // sid -> *atomic.Int64, latest positive period in milliseconds
 	nowMS   func() int64
 }
 
@@ -125,11 +125,11 @@ func (m *dashboardMarket) observe(msg *data.SeriesMsg) {
 		now := m.nowMS()
 		if msg.TFSecs > 0 {
 			period := int64(msg.TFSecs) * 1000
-			value, ok := m.periods.Load(msg.Pair)
+			value, ok := m.periods.Load(msg.Sid)
 			if !ok {
 				initial := new(atomic.Int64)
 				initial.Store(period)
-				value, _ = m.periods.LoadOrStore(msg.Pair, initial)
+				value, _ = m.periods.LoadOrStore(msg.Sid, initial)
 			}
 			value.(*atomic.Int64).Store(period)
 		}
@@ -144,9 +144,6 @@ func (m *dashboardMarket) observe(msg *data.SeriesMsg) {
 
 func (h *apiHandlers) dashboardLedgerBinding(includeFactorOnly bool) dashboardLedger {
 	var ledger dashboardLedger
-	if !h.runtime() {
-		return ledger
-	}
 	switch {
 	case h.deps.SharedExecution != nil:
 		account := h.deps.SharedExecution
@@ -191,7 +188,7 @@ func (h *apiHandlers) readDashboardLedger(ctx context.Context, includeFactorOnly
 func (h *apiHandlers) dashboardRuntimeHealth(now int64, market *dashboardMarket) dashboardHealth {
 	unknown := dashboardSignal{State: "unknown"}
 	health := dashboardHealth{unknown, unknown, unknown, unknown, unknown}
-	if h.runtime() && h.deps.Core != nil {
+	if h.deps.Core != nil {
 		health.Process = dashboardSignal{"normal", h.startAt()}
 		if !h.deps.Core.IsBotRunning() {
 			health.Process = dashboardSignal{"stalled", now}
@@ -212,10 +209,14 @@ func (h *apiHandlers) dashboardRuntimeHealth(now int64, market *dashboardMarket)
 			staleAfter = max(15_000, 2*interval)
 		}
 	}
-	if last == 0 && h.runtime() && h.deps.Market != nil {
+	if last == 0 && h.deps.Market != nil {
 		copied := h.deps.Market.PairCopied
 		last = copied.LastCopiedMs()
 		staleAfter = dashboardMarketStaleAfter(copied)
+		// The feed is not stalled while the next bar any instrument's calendar expects has not started yet.
+		if next := copied.LastBarMs(); last > 0 && next > last {
+			staleAfter += min(next, now) - last
+		}
 	}
 	if last > 0 {
 		health.Market = dashboardSignal{"normal", last}
@@ -244,7 +245,7 @@ func shortestDashboardPeriod(current, candidate int64) int64 {
 
 func (h *apiHandlers) dashboardContext() (context.Context, context.CancelFunc) {
 	ctx := context.Background()
-	if h.runtime() && h.deps.Core != nil && h.deps.Core.Context() != nil {
+	if h.deps.Core != nil && h.deps.Core.Context() != nil {
 		ctx = h.deps.Core.Context()
 	}
 	return context.WithTimeout(ctx, 3*time.Second)
@@ -402,10 +403,8 @@ func (h *apiHandlers) readRiskSummaryWithContext(ctx context.Context, account st
 	until := h.noEnterUntil(account)
 	result := riskSummary{Currency: ledger.Currency, EntryUntilMS: until}
 	enabled := until <= now
-	if h.runtime() {
-		if cfg := h.deps.AccountConfigs()[account]; cfg != nil && cfg.NoTrade {
-			enabled = false
-		}
+	if cfg := h.deps.AccountConfigs()[account]; cfg != nil && cfg.NoTrade {
+		enabled = false
 	}
 	if !enabled || ledger.Mode == "" {
 		result.EntryEnabled = &enabled
@@ -441,11 +440,11 @@ func (h *apiHandlers) readRiskSummaryWithContext(ctx context.Context, account st
 		}
 	}
 	instrumentSymbols := h.dashboardInstrumentSymbols()
-	result.Positions, result.GrossExposure = dashboardExposure(ledger.Snapshot.ActualPositions, func(inst execution.Instrument) decimal.Decimal {
+	result.Positions, result.GrossExposure = dashboardExposure(ledger.Snapshot.ActualPositions, func(inst execution.Instrument) dnum.Dec {
 		if ledger.Hub != nil && !h.gatewayRead {
 			q, err := ledger.Hub.VisibleQuote(ctx, ledger.Account, inst.ID)
 			if err == nil && q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
-				return q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+				return q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 			}
 		}
 		return h.dashboardLocalMark(instrumentSymbols, inst)
@@ -475,20 +474,20 @@ func (h *apiHandlers) dashboardInstrumentSymbols() map[string]string {
 	return instrumentSymbols
 }
 
-func (h *apiHandlers) dashboardLocalMark(symbols map[string]string, inst execution.Instrument) decimal.Decimal {
+func (h *apiHandlers) dashboardLocalMark(symbols map[string]string, inst execution.Instrument) dnum.Dec {
 	for _, symbol := range []string{symbols[inst.ID], inst.ID} {
 		if symbol != "" {
 			if price := h.price(symbol); price > 0 && finiteNumber(price) != nil {
-				return decimal.NewFromFloat(price)
+				return dnum.NewFromFloat(price)
 			}
 		}
 	}
-	return decimal.Zero
+	return dnum.Zero
 }
 
-func dashboardExposure(lots []execution.VirtualLot, mark func(execution.Instrument) decimal.Decimal) ([]dashboardPosition, *decimal.Decimal) {
+func dashboardExposure(lots []execution.VirtualLot, mark func(execution.Instrument) dnum.Dec) ([]dashboardPosition, *dnum.Dec) {
 	positions := make([]dashboardPosition, 0, len(lots))
-	gross := decimal.Zero
+	gross := dnum.Zero
 	complete := true
 	for _, lot := range lots {
 		if lot.SignedSteps == 0 {
@@ -532,7 +531,7 @@ func (h *apiHandlers) regStatusAPI(api fiber.Router) {
 
 func (h *apiHandlers) withStatusAccount(c *fiber.Ctx, handler FnAccCB) error {
 	return wrapAccount(c, func(account string) error {
-		if h.runtime() && h.deps.DefaultAccount != "" && account != h.deps.DefaultAccount {
+		if h.deps.DefaultAccount != "" && account != h.deps.DefaultAccount {
 			return fiber.NewError(fiber.StatusForbidden, "account unavailable on this robot")
 		}
 		return handler(account)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -32,7 +33,7 @@ type r1BacktestResult struct {
 type r1BacktestRunner struct {
 	runtime *runtimepkg.Runtime
 	lite    *BackTestLite
-	symbol  *orm.ExSymbol
+	symbol  *orm.Instrument
 
 	result r1BacktestResult
 	hook   func(*r1BacktestRunner)
@@ -44,24 +45,22 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 		Name:          id,
 		Accounts:      map[string]*config.AccountConfig{"default": {}},
 		WalletAmounts: map[string]float64{"USDT": 1_000},
-		StakeCurrency: []string{"USDT"},
+		BaseCurrency:  "USDT",
 	}
 	exchange := newBacktestRuntimeExchangeStub("test", "spot")
 	rt, err := process.NewRuntime(runtimepkg.Options{
-		ID:           id,
-		Mode:         core.RunModeBackTest,
-		Env:          core.RunEnvDryRun,
-		StartAt:      startMS,
-		Config:       runtimeConfig,
-		Exchange:     exchange,
-		ExchangeName: "test",
-		Market:       "spot",
+		ID:      id,
+		Mode:    core.RunModeBackTest,
+		Env:     core.RunEnvDryRun,
+		StartAt: startMS,
+		Config:  runtimeConfig,
+		Markets: exg.MarketsOf(exchange),
 	})
 	if err != nil {
 		t.Fatalf("create runtime %s: %v", id, err)
 	}
-	symbol := &orm.ExSymbol{ID: 1, Exchange: "test", Market: "spot", Symbol: "BTC/USDT"}
-	rt.Symbols.CacheExSymbol(symbol)
+	symbol := &orm.Instrument{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	rt.Symbols.Cache(symbol)
 	deps := rt.BizDeps()
 	runner := &r1BacktestRunner{runtime: rt, symbol: symbol}
 	strategy := &strat.TradeStrat{
@@ -72,9 +71,9 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 			}
 			runner.result.times = append(runner.result.times, event.TimeMS)
 			price := event.Float64("close")
-			rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol.Symbol, price)
+			rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, price)
 			runner.result.prices = append(runner.result.prices,
-				rt.Market.Prices.GetLastBarPriceAt(symbol.Symbol))
+				rt.Market.Prices.GetLastBarPriceAt(symbol.ID))
 			orderID := int64(len(runner.result.times))
 			rt.Orders.AddHistoricalOrder(&ormo.InOutOrder{
 				IOrder: &ormo.IOrder{ID: orderID, Symbol: symbol.Symbol},
@@ -84,7 +83,7 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 			rt.Trading.Wallet("default").SetWallets(map[string]float64{
 				"USDT": 1_000 + float64(orderID),
 			})
-			rt.Core.AddTfPairHits("1m", symbol.Symbol, 1)
+			rt.Core.AddTfPairHits("1m", symbol.ID, 1)
 			if runner.hook != nil {
 				runner.hook(runner)
 			}
@@ -93,13 +92,11 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 	job := &strat.StratJob{
 		Strat:     strategy,
 		DataHub:   strat.NewDataHub(),
-		Symbol:    symbol,
+		Ins:       symbol,
 		TimeFrame: "1m",
 		Account:   "default",
 	}
-	rt.Strategies.SetInfoJobMap("default", strat.DataSubKey("macro", symbol.ID, "1m"), map[string]*strat.StratJob{
-		strategy.Name: job,
-	})
+	rt.Strategies.SetInfoJobMap("default", strat.DataSubKey("macro", symbol.ID, "1m"), job)
 	var liteErr *errs.Error
 	runner.lite, liteErr = NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
 	if liteErr != nil {
@@ -126,7 +123,7 @@ func (r *r1BacktestRunner) feed(bars []r1BacktestBar) bool {
 }
 
 func (r *r1BacktestRunner) snapshot() r1BacktestResult {
-	pairHits := r.runtime.Core.DrainTfPairHits()["1m"][r.symbol.Symbol]
+	pairHits := r.runtime.Core.DrainTfPairHits()["1m"][r.symbol.ID]
 	return r1BacktestResult{
 		times:    append([]int64(nil), r.result.times...),
 		prices:   append([]float64(nil), r.result.prices...),

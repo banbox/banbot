@@ -45,13 +45,15 @@ func setupDelistTest(t *testing.T, gapBars int, bps float64) *LocalOrderMgr {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode, state.EnvReal = true, true
-	state.Market = banexg.MarketLinear
+	state.BackTestMode, state.EnvReal = true, false
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}},
+		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: bps, BTGapBars: gapBars, BTGapMinHours: 48}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewSymbolState(), Exchange: &cleanupTestExchange{}, DefaultAccount: "cleanup-test"})
+	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
 	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	// a simulated account: its money and positions are an account ledger
+	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000})
 	return mgr
 }
 
@@ -69,13 +71,16 @@ func TestDelistExitAtLastBar(t *testing.T) {
 			mgr := setupDelistTest(t, tc.gapBars, 10)
 			deadLast, aliveLast := 1_700_000_000_000, end
 			mgr.clock.SetTimeMS(int64(deadLast))
-			mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), "DEAD/USDT:USDT", 2.0)
+			mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
 			mgr.clock.SetTimeMS(int64(aliveLast))
-			mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), "ALIVE/USDT:USDT", 5.0)
+			mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, "ALIVE/USDT:USDT", 0), 5.0)
 			dead, alive := cleanupPendingExit(1, "DEAD/USDT:USDT"), cleanupPendingExit(2, "ALIVE/USDT:USDT")
+			dead.BindState(mgr.orderState())
+			alive.BindState(mgr.orderState())
 			for _, od := range []*ormo.InOutOrder{dead, alive} {
 				od.Timeframe, od.ExitTag, od.Exit = "1d", "", nil
 			}
+			seedLedgerOrdersForTest(t, mgr, dead, alive)
 			openOds, lock := mgr.orderState().GetOpenODs(mgr.Account)
 			lock.Lock()
 			openOds[1], openOds[2] = dead, alive

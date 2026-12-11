@@ -26,7 +26,7 @@ const (
 type DataEvent struct {
 	*DataFields
 	Role   DataRole
-	Symbol *orm.ExSymbol
+	Symbol *orm.Instrument
 }
 
 // IsMain reports whether the event belongs to the job's primary subscription.

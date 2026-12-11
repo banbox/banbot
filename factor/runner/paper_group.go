@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"math"
 	"sync"
 )
@@ -67,7 +67,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 	}
 	for _, indexes := range groups {
 		first := configs[indexes[0]]
-		total := decimal.Zero
+		total := dnum.Zero
 		ids := map[string]bool{}
 		for _, i := range indexes {
 			c := configs[i]
@@ -82,7 +82,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 			if c.Manifest.Currency != first.Manifest.Currency || c.Manifest.Costs != first.Manifest.Costs || !e.MarginRate.Equal(base.MarginRate) || !e.MaxAccountMargin.Equal(base.MaxAccountMargin) || !e.MaxVirtualGross.Equal(base.MaxVirtualGross) || e.StorePath != base.StorePath || e.SenderLeaseDir != base.SenderLeaseDir || e.HistoryPath != base.HistoryPath {
 				return nil, nil, errors.Join(errors.New("runner: incompatible shared paper account policy"), cleanup())
 			}
-			total = total.Add(decimal.NewFromFloat(c.InitialNAV))
+			total = total.Add(dnum.NewFromFloat(c.InitialNAV))
 		}
 		capital := first.AccountInitialNAV
 		if capital == 0 {
@@ -93,7 +93,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 				return nil, nil, errors.Join(errors.New("runner: conflicting shared account initial capital"), cleanup())
 			}
 		}
-		if decimal.NewFromFloat(capital).LessThan(total) {
+		if dnum.NewFromFloat(capital).LessThan(total) {
 			return nil, nil, errors.Join(errors.New("runner: strategy allocations exceed account capital"), cleanup())
 		}
 		first.AccountInitialNAV = capital
@@ -110,11 +110,11 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 			e := c.Execution
 			borrow := sink.Account.Service().Borrow()
 			cleanups = append(cleanups, func() error { borrow.Release(); return nil })
-			nav := decimal.NewFromFloat(c.InitialNAV)
+			nav := dnum.NewFromFloat(c.InitialNAV)
 			if err = borrow.CashEvent(execution.CashEvent{ID: "paper-strategy-allocation:" + c.StrategyID, Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: nav.Neg()}, {Strategy: execution.StrategyID(c.StrategyID), Amount: nav}}}); err != nil {
 				return nil, nil, errors.Join(err, cleanup())
 			}
-			other := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: sink.Paper, paperMarket: market, QuoteTTLMS: c.DecisionInterval + c.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{execution.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
+			other := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: sink.Paper, paperMarket: market, QuoteTTLMS: c.DecisionInterval + c.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{execution.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
 			if err = other.RegisterExecution(); err != nil {
 				return nil, nil, errors.Join(err, cleanup())
 			}

@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/log"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -41,7 +41,7 @@ func (s *SharedAccount) freezeFailure(ctx context.Context, reason string, now in
 	if err != nil {
 		return err
 	}
-	event := CashEvent{ID: fmt.Sprintf("%s/%d", reason, snapshot.Checkpoint), Kind: ExternalCashChange, Postings: []CashPosting{{Amount: decimal.Zero}}, AtMS: now}
+	event := CashEvent{ID: fmt.Sprintf("%s/%d", reason, snapshot.Checkpoint), Kind: ExternalCashChange, Postings: []CashPosting{{Amount: dnum.Zero}}, AtMS: now}
 	_, err = s.store.ApplyCashEvent(ctx, event)
 	return err
 }
@@ -454,7 +454,7 @@ func (b *SharedAccountBorrow) Freeze(id string, now int64) error {
 	return b.use(func(s *SharedAccount) error {
 		s.ready = false
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
-			_, err := s.store.ApplyCashEvent(ctx, CashEvent{ID: id, Kind: ExternalCashChange, Postings: []CashPosting{{Amount: decimal.Zero}}, AtMS: now})
+			_, err := s.store.ApplyCashEvent(ctx, CashEvent{ID: id, Kind: ExternalCashChange, Postings: []CashPosting{{Amount: dnum.Zero}}, AtMS: now})
 			return err
 		})
 	})

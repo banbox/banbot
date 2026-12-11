@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -240,7 +241,10 @@ func TestCompactTempTableNameIsUniqueAndNotLegacyNewName(t *testing.T) {
 
 func TestCompactIntervalsSeparateHotAndColdTables(t *testing.T) {
 	hot := compactTables["sranges_q"]
-	cold := compactTables["exsymbol_q"]
+	cold := compactTables["adj_factors_q"]
+	if _, ok := compactTables[instrumentTableQ]; ok || slices.Contains(compactTableOrder, instrumentTableQ) {
+		t.Fatal("the instrument master keeps every version as history and must never be compacted")
+	}
 	if hot.CheckInterval >= cold.CheckInterval {
 		t.Fatalf("hot table should be checked more often: hot=%s cold=%s", hot.CheckInterval, cold.CheckInterval)
 	}
@@ -425,13 +429,13 @@ func TestCompactProcessSharedLeaseBlocksExclusiveLease(t *testing.T) {
 }
 
 func TestCompactProcessLockRootUsesDatabaseIdentity(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, config.Database
+	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
 	t.Cleanup(func() {
 		config.DataDir = oldDataDir
-		config.Database = oldDatabase
+		DefaultConfig().Database = oldDatabase
 	})
 
-	config.Database = &config.DatabaseConfig{Url: "postgresql://user:password@quest.example:8812/banbot"}
+	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://user:password@quest.example:8812/banbot"}
 	config.DataDir = "/var/lib/banbot/one"
 	remoteOne := compactProcessLockRoot()
 	config.DataDir = "/var/lib/banbot/two"
@@ -440,12 +444,12 @@ func TestCompactProcessLockRootUsesDatabaseIdentity(t *testing.T) {
 		t.Fatalf("same remote database split compact lock roots: %q != %q", remoteOne, remoteTwo)
 	}
 
-	config.Database.Url = "postgresql://other:credentials@quest.example:8812/other"
+	DefaultConfig().Database.Url = "postgresql://other:credentials@quest.example:8812/other"
 	if got := compactProcessLockRoot(); got == remoteOne {
 		t.Fatal("different remote database reused compact lock root")
 	}
 
-	config.Database.Url = "postgresql://user:password@127.0.0.1:8812/banbot"
+	DefaultConfig().Database.Url = "postgresql://user:password@127.0.0.1:8812/banbot"
 	config.DataDir = "/var/lib/banbot/one"
 	localOne := compactProcessLockRoot()
 	config.DataDir = "/var/lib/banbot/two"

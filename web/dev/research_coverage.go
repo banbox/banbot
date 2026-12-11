@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 )
 
 type backtestCoverage struct {
 	SID       int32      `json:"sid,omitempty"`
 	Pair      string     `json:"pair"`
-	Exchange  string     `json:"exchange"`
-	Market    string     `json:"market"`
+	Market    string     `json:"market"` // market label
+	Venue     string     `json:"venue"`  // data venue of the market
 	Timeframe string     `json:"timeframe"`
 	StartMS   int64      `json:"start_ms"`
 	EndMS     int64      `json:"end_ms"`
@@ -39,14 +40,11 @@ func (s *DevServer) inspectBacktestCoverage(ctx context.Context, spec *config.Ru
 }
 
 func (s *DevServer) backtestCoverage(ctx context.Context, cfg *config.Config, spec *config.RunSpec) ([]backtestCoverage, bool) {
-	if cfg.TimeRange == nil || cfg.TimeRange.StartMS >= cfg.TimeRange.EndMS || cfg.Exchange == nil {
+	if cfg.TimeRange == nil || cfg.TimeRange.StartMS >= cfg.TimeRange.EndMS || len(cfg.Markets) == 0 || s == nil || s.Data == nil {
 		return nil, false
 	}
-	deps, cleanup, err := s.dataFor(ctx, cfg.Exchange.Name, cfg.MarketType)
-	if err != nil {
-		return nil, false
-	}
-	defer cleanup()
+	// pairs resolve per policy in the policy's markets, as far as this runtime has them; storage is shared
+	deps := s.Data
 	if deps.Symbols == nil || deps.Storage == nil || deps.Storage.ValidateConfig(cfg.Database, s.DataDir()) != nil {
 		return nil, false
 	}
@@ -62,13 +60,15 @@ func (s *DevServer) backtestCoverage(ctx context.Context, cfg *config.Config, sp
 	var rows []backtestCoverage
 	type coverageKey struct{ pair, frame string }
 	seen := make(map[coverageKey]bool)
-	tables := make(map[string]string)
+	storageFrames := make(map[string]string)
 	type symbolRanges struct {
-		symbol *orm.ExSymbol
+		symbol *orm.Instrument
+		market *exg.MarketCtx
 		ranges []*orm.SRange
 		err    error
 	}
 	byPair := make(map[string]symbolRanges)
+	runtimeMarkets := s.markets()
 	for _, policy := range spec.Config().RunPolicy {
 		if policy.Engine != config.EngineTimeSeries {
 			continue
@@ -83,6 +83,13 @@ func (s *DevServer) backtestCoverage(ctx context.Context, cfg *config.Config, sp
 		if len(pairs) == 0 || len(frames) == 0 {
 			complete = false
 		}
+		var labels []string
+		for _, label := range cfg.PolicyMarkets(policy.RunPolicyConfig) {
+			if runtimeMarkets.Get(label) != nil {
+				labels = append(labels, label)
+			}
+		}
+		policyKey := strings.Join(labels, ",")
 		for _, pair := range pairs {
 			if strings.ContainsAny(pair, "*?") {
 				complete = false
@@ -91,13 +98,18 @@ func (s *DevServer) backtestCoverage(ctx context.Context, cfg *config.Config, sp
 			if ctx.Err() != nil {
 				return rows, false
 			}
-			data, cached := byPair[pair]
+			data, cached := byPair[policyKey+"|"+pair]
 			if !cached {
-				data.symbol = deps.Symbols.GetExSymbol2(cfg.Exchange.Name, cfg.MarketType, pair)
+				if len(labels) > 0 {
+					if market, symbol, findErr := deps.Symbols.FindMarket(pair, labels, cfg.BaseCurrency); findErr == nil {
+						data.market = market
+						data.symbol, _ = deps.Symbols.ResolveIn(market, symbol)
+					}
+				}
 				if data.symbol != nil {
 					data.ranges, data.err = sess.ListSRangesBySid(ctx, data.symbol.ID)
 				}
-				byPair[pair] = data
+				byPair[policyKey+"|"+pair] = data
 			}
 			for _, frame := range frames {
 				key := coverageKey{pair, frame}
@@ -108,16 +120,27 @@ func (s *DevServer) backtestCoverage(ctx context.Context, cfg *config.Config, sp
 				if len(rows) == 200 || ctx.Err() != nil {
 					return rows, false
 				}
-				table, cached := tables[frame]
+				storageFrame, cached := storageFrames[frame]
 				if !cached {
-					storageFrame, err := orm.PhysicalKlineStorageTimeframe(frame)
-					if err == nil {
-						table = "kline_" + storageFrame
+					if tf, err := orm.PhysicalKlineStorageTimeframe(frame); err == nil {
+						storageFrame = tf
 					}
-					tables[frame] = table
+					storageFrames[frame] = storageFrame
 				}
-				row := backtestCoverage{Pair: pair, Exchange: cfg.Exchange.Name, Market: cfg.MarketType,
+				// the bar table of the instrument's own family (bar_<family>_<tf>)
+				table := ""
+				if data.symbol != nil && storageFrame != "" {
+					table = data.symbol.BarTable(storageFrame)
+				}
+				row := backtestCoverage{Pair: pair, Venue: data.market.DataVenueID(),
 					Timeframe: frame, StartMS: start, EndMS: end, Unchecked: data.symbol == nil || data.err != nil || table == ""}
+				if data.market != nil {
+					row.Market = data.market.Label
+				} else if len(labels) == 1 {
+					// an unresolved pair of a one-market policy still names the market it was looked up in
+					row.Market = labels[0]
+					row.Venue = runtimeMarkets.Get(labels[0]).DataVenueID()
+				}
 				if data.symbol != nil {
 					row.SID = data.symbol.ID
 				}
@@ -136,7 +159,7 @@ func (s *DevServer) backtestCoverage(ctx context.Context, cfg *config.Config, sp
 func coverageGaps(ranges []*orm.SRange, table string, start, end int64) [][2]int64 {
 	var covered [][2]int64
 	for _, r := range ranges {
-		if r.Table == table && r.Timeframe == strings.TrimPrefix(table, "kline_") && r.HasData && r.StartMs < end && r.StopMs > start {
+		if r.Table == table && r.HasData && r.StartMs < end && r.StopMs > start {
 			covered = append(covered, [2]int64{max(start, r.StartMs), min(end, r.StopMs)})
 		}
 	}

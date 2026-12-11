@@ -1,26 +1,18 @@
 package biz
 
 import (
-	"context"
 	"embed"
 	_ "embed"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 
 	"github.com/banbox/banbot/com"
 
-	"github.com/sasha-s/go-deadlock"
-
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
@@ -28,7 +20,6 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 )
 
 //go:embed config.yml
@@ -43,176 +34,12 @@ var zhCNData embed.FS
 //go:embed en-US/*
 var enUSData embed.FS
 
-func SetupComs(args *config.CmdArgs) *errs.Error {
-	args.Init()
-	if core.LiveMode {
-		// 实时模式下启用死锁检测
-		deadlock.Opts.Disable = false
-	}
-	errs.PrintErr = utils.PrintErr
-	ctx, cancel := context.WithCancel(context.Background())
-	core.Ctx = ctx
-	core.StopAll = cancel
-	err := InitDataDir()
-	if err != nil {
-		return err
-	}
-	err = config.LoadConfig(args)
-	if err != nil {
-		return err
-	}
-	var logCores []zapcore.Core
-	if core.LiveMode {
-		logCores = append(logCores, rpc.NewExcNotify())
-		if args.Logfile == "" {
-			args.Logfile = filepath.Join(config.GetLogsDir(), config.Name+".log")
-		}
-	}
-	args.SetLog(true, logCores...)
-	err = core.Setup()
-	if err != nil {
-		return err
-	}
-	if config.Mail != nil && config.Mail.Enable {
-		c := config.Mail
-		utils.SetMailSender(c.Host, c.Port, c.Username, c.Password)
-	}
-	config.LoadLangMessages()
-	err = utils.Setup()
-	if err != nil {
-		return err
-	}
-	err = exg.Setup()
-	if err != nil {
-		return err
-	}
-	err = orm.SetupWithAutoCompact(args.AutoCompact)
-	if err != nil {
-		return err
-	}
-	err = goods.Setup()
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func SetupComsExg(args *config.CmdArgs) *errs.Error {
-	err := SetupComs(args)
-	if err != nil {
-		return err
-	}
-	return orm.InitExg(exg.Default)
-}
-
-var refreshPairsCache struct {
-	timeMS       int64
-	pairs        []string
-	pairTfScores map[string]map[string]float64
-	corePairs    []string
-	pairsMap     map[string]bool
-}
-
-func RefreshPairs(showLog bool, timeMS int64, pBar *utils.StagedPrg) ([]string, map[string]map[string]float64, *errs.Error) {
-	return RefreshPairsWithSymbolState(nil, showLog, timeMS, pBar)
-}
-
-// RefreshPairsWithSymbolState keeps symbol discovery and timeframe scoring on
-// one runtime's symbol state. The legacy refresh cache is intentionally used
-// only by the legacy facade because it also restores process-global core pairs.
-func RefreshPairsWithSymbolState(symbols *orm.SymbolState, showLog bool, timeMS int64, pBar *utils.StagedPrg) ([]string, map[string]map[string]float64, *errs.Error) {
-	if symbols == nil {
-		return refreshPairsLegacy(showLog, timeMS, pBar)
-	}
-	// A symbol catalog alone does not identify the exchange, configuration,
-	// strategy registry, or pair admission state that owns a refresh. Refuse
-	// this ambiguous compatibility path instead of combining one Runtime's
-	// symbols with process-global dependencies.
-	return nil, nil, errs.NewMsg(core.ErrBadConfig,
-		"explicit pair refresh requires complete runtime dependencies")
-}
-
-func refreshPairsLegacy(showLog bool, timeMS int64, pBar *utils.StagedPrg) ([]string, map[string]map[string]float64, *errs.Error) {
-	c := &refreshPairsCache
-	if core.BackTestMode && c.timeMS == timeMS && c.pairTfScores != nil {
-		core.ReplaceLegacyPairState(c.corePairs, c.pairsMap)
-		if pBar != nil {
-			pBar.SetProgress("loadPairs", 1)
-			pBar.SetProgress("tfScores", 1)
-		}
-		return c.pairs, c.pairTfScores, nil
-	}
-	goods.ShowLog = showLog
-	pairs, err := goods.RefreshPairList(timeMS)
-	if err != nil {
-		return nil, nil, err
-	}
-	if pBar != nil {
-		pBar.SetProgress("loadPairs", 1)
-	}
-	allPairs := make([]string, 0, len(pairs))
-	allPairs = append(allPairs, pairs...)
-	for _, r := range config.RunPolicy {
-		if len(r.Pairs) > 0 {
-			allPairs = append(allPairs, r.Pairs...)
-		}
-	}
-	allPairs, _ = utils.UniqueItems(allPairs)
-	pairTfScores, err := strat.CalcPairTfScores(exg.Default, allPairs)
-	if err != nil {
-		return nil, nil, err
-	}
-	if pBar != nil {
-		pBar.SetProgress("tfScores", 1)
-	}
-	if core.BackTestMode {
-		c.timeMS = timeMS
-		c.pairs = pairs
-		c.pairTfScores = pairTfScores
-		c.corePairs, c.pairsMap = core.LegacyPairStateSnapshot()
-	}
-	return pairs, pairTfScores, nil
-}
-
-func RefreshJobs(pairs []string, pairTfScores map[string]map[string]float64, showLog bool, pBar *utils.StagedPrg) (map[string]map[string]int, *errs.Error) {
-	return RefreshJobsWithSymbolState(nil, pairs, pairTfScores, showLog, pBar)
-}
-
-// RefreshJobsWithSymbolState loads strategy jobs against the supplied symbol state.
-func RefreshJobsWithSymbolState(symbols *orm.SymbolState, pairs []string, pairTfScores map[string]map[string]float64, showLog bool, pBar *utils.StagedPrg) (map[string]map[string]int, *errs.Error) {
-	warms, accOds, err := strat.LoadStratJobsWithSymbolState(symbols, pairs, pairTfScores)
-	if err != nil {
-		return nil, err
-	}
-	if len(accOds) > 0 {
-		for acc := range executionMapKeys(accOds) {
-			odList := accOds[acc]
-			odMgr := GetOdMgr(acc)
-			err = odMgr.ExitAndFill(odList, &strat.ExitReq{Tag: core.ExitTagPairDel})
-			if err != nil {
-				return nil, err
-			}
-			strat.FinalizePairRotation(nil)
-			log.Info("exit old orders as pair rotation", zap.Int("num", len(odList)))
-		}
-	}
-	if showLog {
-		strat.PrintStratGroups()
-	}
-	if pBar != nil {
-		pBar.SetProgress("loadJobs", 1)
-	}
-	return warms, nil
-}
-
-// RefreshJobsWithRuntimeDeps is the explicit-runtime counterpart to
-// RefreshJobsWithSymbolState. Every mutable registry used by job loading and
-// pair-rotation exits comes from deps; the legacy function above remains the
-// serialized compatibility path.
-func RefreshJobsWithRuntimeDeps(deps *RuntimeDeps, symbols *orm.SymbolState, pairs []string,
-	pairTfScores map[string]map[string]float64, showLog bool, pBar *utils.StagedPrg) (map[string]map[string]int, *errs.Error) {
+// RefreshJobsWithRuntimeDeps loads strategy jobs for one runtime. Every
+// mutable registry used by job loading and pair-rotation exits comes from deps.
+func RefreshJobsWithRuntimeDeps(deps *RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instrument,
+	pairTfScores map[int32]map[string]float64, showLog bool, pBar *utils.StagedPrg) (strat.Warms, *errs.Error) {
 	if deps == nil {
-		return RefreshJobsWithSymbolState(symbols, pairs, pairTfScores, showLog, pBar)
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required to refresh jobs")
 	}
 	warms, accOds, err := strat.LoadStratJobsWithState(deps.Strategies, deps.Core, symbols, pairs, pairTfScores, deps.Orders)
 	if err != nil {
@@ -241,16 +68,12 @@ func RefreshJobsWithRuntimeDeps(deps *RuntimeDeps, symbols *orm.SymbolState, pai
 	return warms, nil
 }
 
-// RefreshPairsWithRuntimeDeps is the explicit pair-selection path. It keeps
-// pair admission and ban timestamps on the runtime core instead of the legacy
-// package registries.
+// RefreshPairsWithRuntimeDeps selects pairs for one runtime. Pair admission
+// and ban timestamps live on the runtime core.
 func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
-	pBar *utils.StagedPrg) ([]string, map[string]map[string]float64, *errs.Error) {
-	if deps == nil {
-		return RefreshPairsWithSymbolState(nil, showLog, timeMS, pBar)
-	}
-	if deps.Exchange == nil || deps.Symbols == nil {
-		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime exchange and symbol state are required")
+	pBar *utils.StagedPrg) ([]*orm.Instrument, map[int32]map[string]float64, *errs.Error) {
+	if deps == nil || deps.Markets.Len() == 0 || deps.Symbols == nil {
+		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime markets and symbol state are required")
 	}
 	dataDir := ""
 	if deps.Config != nil {
@@ -258,7 +81,7 @@ func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
 	}
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
 		Core: deps.Core, Clock: deps.Clock, Config: deps.ConfigView(), DataDir: dataDir, Storage: deps.Storage,
-		Symbols: deps.Symbols, Exchange: deps.Exchange, ShowLog: showLog,
+		Symbols: deps.Symbols, Markets: deps.Markets, ShowLog: showLog,
 	}, timeMS)
 	if err != nil {
 		return nil, nil, err
@@ -266,16 +89,30 @@ func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
 	if pBar != nil {
 		pBar.SetProgress("loadPairs", 1)
 	}
-	allPairs := append([]string(nil), pairs...)
+	allPairs := append([]*orm.Instrument(nil), pairs...)
 	if cfg := deps.ConfigView(); cfg != nil {
 		for _, policy := range cfg.RunPolicy {
-			if policy != nil {
-				allPairs = append(allPairs, policy.Pairs...)
+			if policy == nil || len(policy.Pairs) == 0 {
+				continue
 			}
+			// a policy names its pairs in each of its markets
+			items, err := deps.Symbols.ResolveNames(policy.Pairs, policy.Markets, cfg.QuoteCurrencies()...)
+			if err != nil {
+				return nil, nil, err
+			}
+			allPairs = append(allPairs, items...)
 		}
 	}
-	allPairs, _ = utils.UniqueItems(allPairs)
-	pairTfScores, err := strat.CalcPairTfScoresWithState(deps.Strategies, deps.Symbols, deps.Exchange, allPairs)
+	seen := make(map[int32]bool, len(allPairs))
+	uniq := allPairs[:0:0]
+	for _, ins := range allPairs {
+		if !seen[ins.ID] {
+			seen[ins.ID] = true
+			uniq = append(uniq, ins)
+		}
+	}
+	allPairs = uniq
+	pairTfScores, err := strat.CalcPairTfScoresWithState(deps.Strategies, deps.Symbols, nil, allPairs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -285,91 +122,11 @@ func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
 	return pairs, pairTfScores, nil
 }
 
-/*
-InitOdSubs 为所有策略OnOrderChange注册订单事件监听。
-
-只需在LoadStratJobs后调用一次，交易的Accounts不变就始终生效
-*/
-func InitOdSubs() {
-	// 这里只调用成员函数，不读取变量，所以每个策略只存储一个实例即可
-	var subStgys = map[string]*strat.TradeStrat{}
-	for _, items := range strat.PairStrats {
-		for stgName, stagy := range items {
-			if stagy.OnOrderChange != nil || stagy.HedgeOff {
-				subStgys[stgName] = stagy
-			}
-		}
-	}
-	if len(subStgys) == 0 {
-		return
-	}
-	strat.LockJobsRead()
-	for acc := range executionMapKeys(strat.AccJobs) {
-		strat.AddOdSub(acc, func(acc string, od *ormo.InOutOrder, evt int) {
-			stgy, ok := subStgys[od.Strategy]
-			if !ok {
-				// The current strategy does not monitor order status
-				// 当前策略未监听订单状态
-				return
-			}
-			strat.LockJobsRead()
-			items, _ := strat.AccJobs[acc]
-			if len(items) == 0 {
-				strat.UnlockJobsRead()
-				return
-			}
-			pairTF := strings.Join([]string{od.Symbol, od.Timeframe}, "_")
-			its, _ := items[pairTF]
-			if len(its) == 0 {
-				strat.UnlockJobsRead()
-				return
-			}
-			job, _ := its[od.Strategy]
-			strat.UnlockJobsRead()
-			if job != nil {
-				if core.LiveMode && !job.IsWarmUpState() {
-					if err := com.RefreshLatestPrice(job.Symbol.Symbol); err != nil {
-						log.Warn("refresh latest price fail", zap.String("pair", job.Symbol.Symbol), zap.Error(err))
-					}
-				}
-				openOds, lock := ormo.GetOpenODs(acc)
-				lock.Lock()
-				curOpens := executionOpenOrders(openOds)
-				lock.Unlock()
-				pending := job.PendingEntryCount()
-				job.UpdateOrders(curOpens)
-				if pending > 0 {
-					job.AddOrderCount(pending)
-				}
-				if stgy.HedgeOff && evt == strat.OdChgEnterFill {
-					// 策略为单向持仓，成交时尝试关闭另一侧订单
-					closeSideOrders(job, !od.Short)
-				}
-				if stgy.OnOrderChange != nil {
-					stgy.OnOrderChange(job, od, evt)
-				}
-				requests := job.ExecutionSnapshot()
-				if len(requests.Entrys) > 0 || len(requests.Exits) > 0 {
-					_, _, err := GetOdMgr(acc).ProcessOrders(job)
-					if err != nil {
-						log.Error("process orders fail", zap.Error(err))
-					}
-				}
-				// A close-on-remove job remains in AccJobs until its terminal
-				// callback so this route stays valid across pair rotation.
-				strat.FinalizePairRotation(nil)
-			}
-		})
-	}
-	strat.UnlockJobsRead()
-}
-
 // InitOdSubsWithRuntimeDeps registers order callbacks against one explicit
 // runtime. The callback closure captures typed state once, so order events do
 // not discover a runtime through package globals.
 func InitOdSubsWithRuntimeDeps(deps *RuntimeDeps) {
 	if deps == nil {
-		InitOdSubs()
 		return
 	}
 	state := deps.Strategies
@@ -399,21 +156,28 @@ func InitOdSubsWithRuntimeDeps(deps *RuntimeDeps) {
 			if stgy == nil {
 				return
 			}
-			pairTF := strings.Join([]string{od.Symbol, od.Timeframe}, "_")
-			job := state.LookupJob(account, pairTF, od.Strategy)
+			job := state.LookupJob(account, strat.EnvKey{Sid: int32(od.Sid), TF: od.Timeframe}, od.Strategy)
 			if job == nil {
 				return
 			}
-			if deps.Core != nil && deps.Core.LiveMode && !job.IsWarmUpState() && prices != nil && deps.Clock != nil && deps.Exchange != nil {
-				if err := prices.RefreshLatestPriceAt(deps.Clock.TimeMS(), deps.Exchange, job.Symbol.Symbol); err != nil {
-					log.Warn("refresh latest price fail", zap.String("pair", job.Symbol.Symbol), zap.Error(err))
+			if deps.Core != nil && deps.Core.LiveMode && !job.IsWarmUpState() && prices != nil && deps.Clock != nil {
+				// latest price from the data venue of the job's market
+				if exchange := deps.MarketFor(job.Ins).DataExchange(); exchange == nil {
+					log.Warn("refresh latest price fail: no market serves the pair", zap.String("pair", job.Ins.Symbol))
+				} else if err := prices.RefreshLatestPriceAt(deps.Clock.TimeMS(), exchange, deps.Symbols, job.Ins); err != nil {
+					log.Warn("refresh latest price fail", zap.String("pair", job.Ins.Symbol), zap.Error(err))
 				}
 			}
 			pending := job.PendingEntryCount()
 			if deps.Orders != nil {
 				openOds, lock := deps.Orders.GetOpenODs(account)
 				lock.Lock()
-				curOpens := executionOpenOrders(openOds, deps)
+				var curOpens []*ormo.InOutOrder
+				if local, ok := GetOdMgrWithState(deps.Trading, account).(*LocalOrderMgr); ok && local != nil {
+					curOpens = local.cachedOpenOrders(openOds) // reuses the previous sort while the order set is unchanged
+				} else {
+					curOpens = executionOpenOrders(openOds, deps)
+				}
 				lock.Unlock()
 				job.UpdateOrders(curOpens)
 			} else {
@@ -500,60 +264,39 @@ Even if the job has no entry tasks, this method should be called to postpone the
 添加批量入场任务。
 即使job没有入场任务，也应该调用此方法，用于推迟入场时间TFEnterMS
 */
-func AddBatchJob(account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
-	AddBatchJobWithState(strat.LegacyBatchState(), account, tf, job, infoEnv)
-}
 
-// AddBatchJobWithState adds a task to one trader's batch state.
-func AddBatchJobWithState(state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
-	addBatchJobWithRuntimeDeps(nil, state, account, tf, job, infoEnv)
-}
-
-// AddBatchJobWithRuntimeDeps schedules a batch task using the runtime clock.
-// Explicit runners must use this path so task admission never observes the
-// process-wide simulated timestamp.
+/*
+AddBatchJobWithRuntimeDeps
+Add batch entry tasks, scheduled by the runtime clock.
+Even if the job has no entry tasks, this method should be called to postpone the entry time TFEnterMS
+添加批量入场任务（使用运行时时钟）。
+即使job没有入场任务，也应该调用此方法，用于推迟入场时间TFEnterMS
+*/
 func AddBatchJobWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
-	addBatchJobWithRuntimeDeps(deps, state, account, tf, job, infoEnv)
-}
-
-func addBatchJobWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
-	if state == nil || job == nil || job.Strat == nil || job.Symbol == nil {
+	if deps == nil || deps.Clock == nil {
+		log.Error("batch job requires runtime dependencies with a clock")
+		return
+	}
+	if state == nil || job == nil || job.Strat == nil || job.Ins == nil {
 		return
 	}
 	key := tf + "_" + account + "_" + job.Strat.Name
-	var pair = job.Symbol.Symbol
-	var pairKey = pair + "_main"
+	pair, sid := job.Ins.Symbol, job.Ins.ID
+	pairKey := strat.BatchTaskKey(sid, false)
 	if infoEnv != nil {
-		pair = infoEnv.Symbol
-		pairKey = pair + "_info"
+		pair, sid = infoEnv.Symbol, strat.EnvSid(infoEnv)
+		pairKey = strat.BatchTaskKey(sid, true)
 	}
-	var nowMS int64
-	if deps == nil {
-		nowMS = btime.TimeMS()
-	} else if deps.Clock != nil {
-		nowMS = deps.Clock.TimeMS()
-	}
-	state.AddTask(key, pairKey, &strat.JobEnv{Job: job, Env: infoEnv, Symbol: pair},
+	nowMS := deps.Clock.TimeMS()
+	state.AddTask(key, pairKey, &strat.JobEnv{Job: job, Env: infoEnv, Sid: sid, Symbol: pair},
 		int64(utils2.TFToSecs(tf)*1000), nowMS+core.DelayBatchMS)
-}
-
-func TryFireBatches(currMS int64, isWarmUp bool) int {
-	return TryFireBatchesWithState(strat.LegacyBatchState(), currMS, isWarmUp)
-}
-
-// TryFireBatchesWithState removes ready tasks under the state lock and runs callbacks after unlocking.
-func TryFireBatchesWithState(state *strat.BatchState, currMS int64, isWarmUp bool) int {
-	return tryFireBatches(state, currMS, isWarmUp, nil)
 }
 
 // TryFireBatchesWithRuntimeDeps is the explicit-runtime batch execution path.
 // It resolves both open orders and order managers from the supplied runtime;
 // no package-level order registry is consulted on this hot path.
 func TryFireBatchesWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int {
-	if deps == nil {
-		return TryFireBatchesWithState(state, currMS, isWarmUp)
-	}
-	if deps.Orders == nil || deps.Trading == nil {
+	if deps == nil || deps.Orders == nil || deps.Trading == nil {
 		log.Error("runtime batch execution requires typed order and trading state")
 		return 0
 	}
@@ -565,19 +308,12 @@ func tryFireBatches(state *strat.BatchState, currMS int64, isWarmUp bool,
 	if state == nil {
 		return 0
 	}
-	var orderState *ormo.OrderState
-	var trading *TradingState
-	var defaultAccount string
-	if deps != nil {
-		orderState = deps.Orders
-		trading = deps.Trading
-		defaultAccount = deps.DefaultAccount
-	}
+	orderState, trading, defaultAccount := deps.Orders, deps.Trading, deps.DefaultAccount
 	readyItems, waitNum := state.TakeReady(currMS, orderedBacktestFor(deps))
 
 	var err *errs.Error
 	for _, item := range readyItems {
-		openOds, lock := getBatchOpenOrders(orderState, item.Account)
+		openOds, lock := orderState.GetOpenODs(item.Account)
 		lock.Lock()
 		allOrders := executionOpenOrders(openOds, deps)
 		lock.Unlock()
@@ -601,7 +337,7 @@ func tryFireBatches(state *strat.BatchState, currMS int64, isWarmUp bool,
 				num4 += outNum
 			}
 			if num3 > num1 || num4 > num2 {
-				log.Warn("Open/Close order in OnBatchInfos not support, please call `biz.GetOdMgr(s.Account).ProcessOrders(s)` manually")
+				log.Warn("Open/Close order in OnBatchInfos not support, please call `biz.ProcessJobOrders(s)` manually")
 			}
 		}
 		if len(item.MainJobs) > 0 {
@@ -615,7 +351,7 @@ func tryFireBatches(state *strat.BatchState, currMS int64, isWarmUp bool,
 				if defaultAccount != "" {
 					account = defaultAccount
 				}
-				odMgr := getBatchOrderManager(trading, account)
+				odMgr := trading.OrderManager(account)
 				if odMgr == nil {
 					log.Error("process orders fail: order manager is not initialized", zap.String("account", account))
 					continue
@@ -642,24 +378,6 @@ func bindBatchJobRuntime(job *strat.StratJob, deps *RuntimeDeps) {
 		prices = deps.Market.Prices
 	}
 	job.BindRuntimeMarket(prices, deps.Clock)
-}
-
-func getBatchOpenOrders(state *ormo.OrderState, account string) (map[int64]*ormo.InOutOrder, *deadlock.Mutex) {
-	if state != nil {
-		return state.GetOpenODs(account)
-	}
-	return ormo.GetOpenODs(account)
-}
-
-func getBatchOrderManager(state *TradingState, account string) IOrderMgr {
-	if state != nil {
-		return state.OrderManager(account)
-	}
-	return GetOdMgr(account)
-}
-
-func InitDataDir() *errs.Error {
-	return InitDataDirAt(config.GetDataDir())
 }
 
 // InitDataDirAt creates the developer data layout at an explicit directory.

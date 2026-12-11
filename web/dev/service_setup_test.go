@@ -40,8 +40,8 @@ func setupRequest(t *testing.T, app *fiber.App, method, path string, payload any
 func TestSetupConfigEditsOnlySelectedFields(t *testing.T) {
 	app, dir := setupTestApp(t)
 	path := filepath.Join(dir, "config.local.yml")
-	before := "exchange: {name: binance, binance: {fees: {spot: {taker: 0.001}}}}\n" +
-		"accounts: {alice: {binance: {prod: {api_key: '${ALICE_KEY}', api_secret: alice-private}}}, bob: {no_trade: false}}\n" +
+	before := "markets: {crypto: {venue: binance, type: linear}}\nvenues: {binance: {fees: {spot: {taker: 0.001}}}}\n" +
+		"accounts: {alice: {venue: binance, prod: {api_key: '${ALICE_KEY}', api_secret: alice-private}}, bob: {no_trade: false}}\n" +
 		"third_party: {custom: [0, false, null, '1']}\n"
 	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
 		t.Fatal(err)
@@ -51,9 +51,18 @@ func TestSetupConfigEditsOnlySelectedFields(t *testing.T) {
 	if strings.Contains(string(raw), "alice-private") || !strings.Contains(string(raw), "${ALICE_KEY}") {
 		t.Fatal("secret projection is incorrect")
 	}
+	values := make(map[string]any)
+	for _, item := range data["fields"].([]any) {
+		field := item.(map[string]any)
+		values[field["key"].(string)] = field["value"]
+	}
+	if values["market.label"] != "crypto" || values["market.venue"] != "binance" || values["market.type"] != "linear" ||
+		values["account.venue"] != "binance" || values["account.api_key"] != "${ALICE_KEY}" {
+		t.Fatalf("form does not read the markets schema: %v", values)
+	}
 	change := map[string]any{"digest": data["digest"], "changes": map[string]any{
 		"database.url": "postgresql://test:database-private@127.0.0.1:5432/qdb?sslmode=disable",
-		"market_type":  "spot", "time_start": "20260101",
+		"market.type":  "spot", "time_start": "20260101",
 		"account.name": "new_account", "account.api_secret": "${NEW_ACCOUNT_SECRET}",
 	}}
 	saved := setupRequest(t, app, http.MethodPost, "/config", change, 200)
@@ -68,6 +77,13 @@ func TestSetupConfigEditsOnlySelectedFields(t *testing.T) {
 	root, err := setupYAML(after)
 	if err != nil || setupLookup(root, []string{"accounts", "new_account", "no_trade"}).Value != "true" {
 		t.Fatal("new account must default to no_trade")
+	}
+	// the only configured market is edited in place; credentials sit beside the account's venue
+	if setupLookup(root, []string{"markets", "crypto", "type"}).Value != "spot" ||
+		setupLookup(root, []string{"markets", "crypto", "venue"}).Value != "binance" ||
+		setupLookup(root, []string{"accounts", "new_account", "prod", "api_secret"}).Value != "${NEW_ACCOUNT_SECRET}" ||
+		setupLookup(root, []string{"market_type"}) != nil || setupLookup(root, []string{"exchange"}) != nil {
+		t.Fatalf("save did not write the markets schema:\n%s", after)
 	}
 	for _, fragment := range []string{"alice-private", "bob: {no_trade: false}", "custom: [0, false, null, '1']", "taker: 0.001"} {
 		if !strings.Contains(string(after), fragment) {
@@ -111,6 +127,42 @@ func TestSetupYAMLReservedPathsAndCredentialRoundTrip(t *testing.T) {
 	setupRequest(t, app, http.MethodPost, "/yaml", payload, 400)
 }
 
+// Every value under accounts.<name>.(prod|test).extra is a secret whatever its key, and survives an edit masked.
+func TestSetupYAMLMasksAccountCredentialExtras(t *testing.T) {
+	app, dir := setupTestApp(t)
+	path := filepath.Join(dir, "config.yml")
+	initial := "name: bot\naccounts:\n  main:\n    venue: longbridge\n    prod:\n      api_key: KEY-MATERIAL\n" +
+		"      api_secret: SECRET-MATERIAL\n      password: PASS-MATERIAL\n      uid: ACCOUNT-ID\n      token: TOKEN-MATERIAL\n" +
+		"      extra: {refresh_token: REFRESH-MATERIAL, plain_name: PLAIN-MATERIAL, signer: {pem: SIGNER-MATERIAL}, account_no: 4242424242}\n" +
+		"    test:\n      extra: {plain_name: TEST-MATERIAL}\n"
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := setupRequest(t, app, http.MethodGet, "/yaml?file=base", nil, 200)
+	projected := data["data"].(string)
+	secrets := []string{"KEY-MATERIAL", "SECRET-MATERIAL", "PASS-MATERIAL", "TOKEN-MATERIAL", "REFRESH-MATERIAL",
+		"PLAIN-MATERIAL", "SIGNER-MATERIAL", "4242424242", "TEST-MATERIAL"}
+	for _, secret := range secrets {
+		if strings.Contains(projected, secret) {
+			t.Fatalf("YAML exposed %s:\n%s", secret, projected)
+		}
+	}
+	if !strings.Contains(projected, "ACCOUNT-ID") || !strings.Contains(projected, "plain_name") {
+		t.Fatalf("YAML lost the account id or the extra keys:\n%s", projected)
+	}
+	payload := map[string]any{"file": "base", "content": strings.Replace(projected, "name: bot", "name: renamed", 1), "digest": data["digest"]}
+	setupRequest(t, app, http.MethodPost, "/yaml", payload, 200)
+	after, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(after), "name: renamed") {
+		t.Fatalf("YAML edit was not saved: %v\n%s", err, after)
+	}
+	for _, secret := range secrets {
+		if !strings.Contains(string(after), secret) {
+			t.Fatalf("YAML edit lost the masked value %s:\n%s", secret, after)
+		}
+	}
+}
+
 func TestSetupRejectsCrossOriginAndInvalidProbeFields(t *testing.T) {
 	app, _ := setupTestApp(t)
 	req := httptest.NewRequest(http.MethodGet, "/setup/config", nil)
@@ -123,12 +175,26 @@ func TestSetupRejectsCrossOriginAndInvalidProbeFields(t *testing.T) {
 	rsp.Body.Close()
 	read := setupRequest(t, app, http.MethodGet, "/config", nil, 200)
 	raw := setupRequest(t, app, http.MethodPost, "/test", map[string]any{
-		"digest": read["digest"], "target": "exchange", "changes": map[string]any{
-			"exchange.name": "binance; touch marker", "market_type": "spot",
+		"digest": read["digest"], "target": "market", "changes": map[string]any{
+			"market.label": "crypto", "market.venue": "binance; touch marker", "market.type": "spot",
 		},
 	}, 400)
-	if raw["fields_errors"].(map[string]any)["exchange.name"] != "invalid" {
-		t.Fatal("invalid exchange name did not identify the form field")
+	if raw["fields_errors"].(map[string]any)["market.venue"] != "invalid" {
+		t.Fatal("invalid venue name did not identify the form field")
+	}
+	// market fields need the label of the market they edit when none is configured yet
+	raw = setupRequest(t, app, http.MethodPost, "/test", map[string]any{
+		"digest": read["digest"], "target": "market", "changes": map[string]any{"market.venue": "binance"},
+	}, 400)
+	if raw["fields_errors"].(map[string]any)["market.label"] != "required" {
+		t.Fatal("a market edit without a label did not identify the label field")
+	}
+	// a venue the registry does not know is reported on the venue field without a network request
+	raw = setupRequest(t, app, http.MethodPost, "/test", map[string]any{
+		"digest": read["digest"], "target": "market", "changes": map[string]any{"market.label": "crypto", "market.venue": "no_such_venue"},
+	}, 422)
+	if raw["fields_errors"].(map[string]any)["market.venue"] != "invalid" {
+		t.Fatal("unknown venue did not identify the form field")
 	}
 	setupRequest(t, app, http.MethodPost, "/test", map[string]any{
 		"digest": read["digest"], "target": "database", "changes": map[string]any{
@@ -190,8 +256,8 @@ func TestSetupCreatesFirstBacktestPolicyWithoutReplacingExistingPolicy(t *testin
 	app, dir := setupTestApp(t)
 	read := setupRequest(t, app, http.MethodGet, "/config", nil, 200)
 	payload := map[string]any{"digest": read["digest"], "changes": map[string]any{
-		"exchange.name": "binance", "market_type": "spot", "time_start": "20260101",
-		"stake_currency": "USDT", "stake_amount": 15, "starter.strategy": name,
+		"market.label": "crypto", "market.venue": "binance", "market.type": "spot", "time_start": "20260101",
+		"base_currency": "USDT", "stake_amount": 15, "starter.strategy": name,
 		"starter.pair": "BTC/USDT", "starter.balance": 1000,
 	}}
 	saved := setupRequest(t, app, http.MethodPost, "/config", payload, 200)
@@ -204,6 +270,9 @@ func TestSetupCreatesFirstBacktestPolicyWithoutReplacingExistingPolicy(t *testin
 		t.Fatal(err)
 	}
 	cfg := snapshot.View()
+	if market := cfg.Markets["crypto"]; market == nil || market.Venue != "binance" || market.Type != "spot" || cfg.BaseCurrency != "USDT" {
+		t.Fatalf("saved values did not produce the markets schema: %+v", cfg.Markets)
+	}
 	if cfg.WalletAmounts["USDT"] != 1000 || len(cfg.RunPolicy) != 1 || cfg.RunPolicy[0].Name != name ||
 		cfg.RunPolicy[0].RunTimeframes[0] != "5m" || cfg.RunPolicy[0].Pairs[0] != "BTC/USDT" {
 		t.Fatal("saved values did not produce a normalized example backtest")

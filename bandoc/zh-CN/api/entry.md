@@ -8,6 +8,7 @@
 | --- | --- |
 | `RunCmd()` | 程序入口：解析进程参数、处理信号及错误退出 |
 | `ExecuteContext(ctx context.Context, args []string) error` | 嵌入式执行；传入不含可执行文件名的参数并接收错误 |
+| `Execute(args []string) error` | 不带取消上下文的嵌入式执行 |
 | `NewRootCommand() *cobra.Command` | 创建新的 Cobra 命令树 |
 | `AddGroup(name, help string)` | 注册父命令组 |
 | `AddCommand(parent string, command *cobra.Command)` | 注册命令；空 parent 表示根 |
@@ -16,6 +17,8 @@
 `type CommandFactory func() *cobra.Command`。先注册组和命令，再创建根命令或调用 `RunCmd`；自定义参数由命令自己的 `Flags()` 和局部变量持有。复用同一 `*cobra.Command` 构造第二棵树会报错，改用工厂。
 
 `ExecuteContext` 接受规范的双横线长参数，并兼容旧单横线长参数。无子命令时启动开发 Web；只传普通选项也可能进入隐式 Web 分支。工具集成应显式提供子命令，如 `[]string{"backtest", "--datadir", dataDir}`，并检查返回错误。未被命令处理的参数约束错误（`*config.BadParamError`）会转换为返回的错误，其他 panic 原样抛出。`RunCmd` 将错误以 `Error: <msg>` 写入 stderr 并以退出码 1 结束。
+
+`RunBackTest`、`RunTrade` / `RunTradeWith(args, startup live.CryptoTraderStartupFunc)`、`RunHub`、`RunSpider` / `RunSpiderWith(args, startup data.SpiderStartupFunc)`、`RunDownData`、`RunSeriesDown` 等函数接收 `*config.CmdArgs`（`type FuncEntry = func(args *config.CmdArgs) *errs.Error`），供宿主直接运行对应任务。
 
 ## 统一策略分派
 
@@ -31,12 +34,12 @@
 | `research` | 因子研究，输出成熟标签和诊断，使用相同 YAML 加载规则 |
 | `optimize` / `bt-opt` | 时序优化，不是 factor runner 超参搜索 |
 
-`ValidateBacktestRunSpec(spec *config.RunSpec) error` 与执行共用无资源预检。`InspectBacktestRunSpec` 提供 Web 回测预检信息；通过预检不证明数据库覆盖或交易所已可用。`RegisterFactorLiveBinding` 注册自定义实时绑定工厂，配置引用未注册名称会失败。详见[因子 API](./factor.md)。
+`ValidateBacktestRunSpec(spec *config.RunSpec) error` 与执行共用无资源预检。`InspectBacktestRunSpec` 提供 Web 回测预检信息；通过预检不证明数据库覆盖或场所已可用。`RegisterFactorLiveBinding(name, factory FactorLiveBindingFactory) error` 注册自定义实时绑定工厂，配置引用未注册名称会失败；`NewBanexgLiveBinding` 是默认的 banexg 账户绑定，以自定义名称注册后，该账户经内嵌执行路径（`env: prod`、`execution.live_provider: <name>`）运行而不经 Hub。详见[因子 API](./factor.md)。
 
 ## 资源与取消
 
-配置型入口为任务装配 Process/Runtime、存储、交易所、时钟和订单依赖。嵌入调用传递取消上下文，并等待执行返回，使输出刷新和资源回收完成；自行创建的 Runtime 按 `Close` 后 `Join` 释放。不要通过修改 `config` / `core` 全局变量切换并行任务。
+配置型入口为任务装配 Process/Runtime、存储、市场、时钟和订单依赖：按根 `markets` 创建各场所会话，并执行 `Runtime.SyncMarkets` 同步证券主表、解析配置中的品种名。嵌入调用传递取消上下文，并等待执行返回，使输出刷新和资源回收完成；自行创建的 Runtime 按 `Close` 后 `Join` 释放。不要通过修改 `config` / `core` 全局变量切换并行任务。
 
 同账户的引擎消费者可以共享账户执行与策略归因；释放一个借用者不能停止其他消费者。运行时所有权约定见 [Runtime API](./runtime.md)。
 
-默认实时入口包括纯时序也使用共享 Hub，要求 `prod` / `dry_run` 线性永续账户及完整执行声明；不支持 `test` / spot / inverse，Hub 缺失不会回退本地发送。旧动态 leverage / `fatal_stop` 也不能沿此路径运行。部署与恢复见[共享账户与 Hub](../guide/execution.md)。
+默认实时入口（含纯时序）使用共享 Hub，要求 `env: prod` 或 `dry_run`、已配置的 `markets` 和完整的执行声明；`test` 在启动时被拒绝，Hub 缺失不会回退本地发送。品种按账户逐个注册：期权、实物交割合约和结算货币不同于账户结算货币的品种按品种被拒绝，不影响同账户的其他品种。杠杆只能在账户声明。部署与恢复见[共享账户与 Hub](../guide/execution.md)。

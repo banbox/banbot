@@ -26,10 +26,9 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 	for _, source := range []string{"first_metric", "second_metric"} {
 		deps := testHandlerDeps(t)
 		deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
-		deps.Core.ExgName, deps.Core.Market = "runtime-api", "spot"
-		deps.Symbols = orm.NewSymbolStateWithIdentity("runtime-api", "spot")
+		deps.Symbols = orm.NewCatalogForVenue("runtime-api")
 		deps.Storage = orm.NewStorage(nil, false, source)
-		deps.Exchange = &apiExchangeStub{}
+		bindTestMarket(deps, &apiExchangeStub{}, "acc")
 		deps.Catalog = data.NewDataSourceCatalog()
 		info := &orm.SeriesInfo{Name: source, TimeFrame: "1d", Binding: orm.SeriesBinding{Table: source, TimeColumn: "time", EndColumn: "end_ms", Fields: []orm.SeriesField{{Name: "label", Type: "string"}, {Name: "flag", Type: "bool"}}}}
 		if err := deps.Catalog.RegisterFuncDataSource(info, func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {

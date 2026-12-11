@@ -25,9 +25,10 @@ type DiagnosticSeriesSchema struct {
 	Fields          []DiagnosticSeriesField `json:"fields"`
 }
 
-// ResolveDiagnosticSeries resolves a registered source or the canonical K-line
-// storage binding. Only the catalog can supply table names for custom sources.
-func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame string) (*orm.SeriesInfo, string, error) {
+// ResolveDiagnosticSeries resolves a registered source or the K-line storage
+// binding of target: the bar table of its family (nil: the default family).
+// Only the catalog can supply table names for custom sources.
+func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame string, target *orm.Instrument) (*orm.SeriesInfo, string, error) {
 	if source == orm.SeriesSourceKline {
 		stored, err := orm.PhysicalKlineStorageTimeframe(frame)
 		if err != nil {
@@ -35,7 +36,7 @@ func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame stri
 		}
 		return &orm.SeriesInfo{
 			Name: source, TimeFrame: frame,
-			Binding: orm.SeriesBinding{Table: orm.SeriesTableName(source, stored)},
+			Binding: orm.SeriesBinding{Table: target.BarTable(stored)},
 		}, stored, nil
 	}
 	src := catalog.GetDataSource(source)
@@ -59,7 +60,9 @@ func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame stri
 	return info, info.TimeFrame, nil
 }
 
-func ReadDiagnosticSeriesSchema(ctx context.Context, storage *orm.Storage, info *orm.SeriesInfo, stored string) (*DiagnosticSeriesSchema, error) {
+// ReadDiagnosticSeriesSchema describes the stored projection of a source. For K-lines it is the physical bar
+// table of target's family (nil: the default family), extension columns included.
+func ReadDiagnosticSeriesSchema(ctx context.Context, storage *orm.Storage, info *orm.SeriesInfo, stored string, target *orm.Instrument) (*DiagnosticSeriesSchema, error) {
 	schema := &DiagnosticSeriesSchema{
 		Source: info.Name, Timeframe: info.TimeFrame, StoredTimeframe: stored, Table: info.Binding.Table,
 		Fields: []DiagnosticSeriesField{},
@@ -98,7 +101,7 @@ func ReadDiagnosticSeriesSchema(ctx context.Context, storage *orm.Storage, info 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	physical, err := q.ReadKlineProjectionSchema(ctx, stored, fields)
+	physical, err := q.ReadBarProjectionSchema(ctx, target, stored, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +117,7 @@ func ReadDiagnosticSeriesSchema(ctx context.Context, storage *orm.Storage, info 
 	return schema, nil
 }
 
-func ReadDiagnosticSeriesValues(ctx context.Context, deps *data.RuntimeDeps, info *orm.SeriesInfo, target *orm.ExSymbol, fields []string, start, end int64, limit int) ([]*orm.DataSeries, error) {
+func ReadDiagnosticSeriesValues(ctx context.Context, deps *data.RuntimeDeps, info *orm.SeriesInfo, target *orm.Instrument, fields []string, start, end int64, limit int) ([]*orm.DataSeries, error) {
 	ctx = orm.WithSeriesReadByteLimit(ctx, 4<<20)
 	if info.Name == orm.SeriesSourceKline {
 		q, conn, err := deps.Storage.Conn(ctx)
@@ -122,7 +125,12 @@ func ReadDiagnosticSeriesValues(ctx context.Context, deps *data.RuntimeDeps, inf
 			return nil, err
 		}
 		defer conn.Release()
-		q = q.WithSeriesSymbolState(deps.Symbols).WithExchange(deps.Exchange).
+		// The bars are read with the data venue of the instrument's market.
+		scoped := deps.For(target)
+		if scoped.Exchange == nil && deps.Symbols != nil {
+			scoped = deps.ForMarket(deps.Symbols.MarketOf(target))
+		}
+		q = q.WithSeriesCatalog(deps.Symbols).WithExchange(scoped.Exchange).
 			WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
 		rows, readErr := q.QuerySeriesFields(target, info.TimeFrame, fields, start, end, limit, false)
 		if readErr != nil {

@@ -18,7 +18,7 @@ type missingEvaluationHistorySource struct {
 }
 
 func (s *missingEvaluationHistorySource) FetchHistory(ctx context.Context, sub *orm.Subscription, from, to int64) ([]*orm.DataRecord, error) {
-	if sub.ExSymbol.ID == 99 {
+	if sub.Ins.ID == 99 {
 		s.missingFetches++
 		return nil, nil
 	}
@@ -50,7 +50,7 @@ func TestFactorLiveEvaluationOnlyHistoryCannotBlockInstallation(t *testing.T) {
 			}
 			c.Snapshot.SIDMap[99] = "evaluation-only"
 			for sid, symbol := range c.Snapshot.SIDMap {
-				if err := f.rt.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: sid, Symbol: symbol, Exchange: "<runtime-unconfigured>", Market: "<runtime-unconfigured>"}); err != nil {
+				if err := f.rt.Symbols.CacheChecked(&orm.Instrument{ID: sid, Symbol: symbol, Scope: "<runtime-unconfigured>"}); err != nil {
 					t.Fatal(err)
 				}
 			}

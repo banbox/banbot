@@ -164,7 +164,7 @@ func (o *LocalOrderMgr) SetBacktestSignalLog(log *BacktestSignalLog) {
 
 func signalAt(job *strat.StratJob, timeMS int64) BacktestSignalRecord {
 	record := BacktestSignalRecord{
-		Kind: "signal", Account: job.Account, Symbol: job.Symbol.Symbol,
+		Kind: "signal", Account: job.Account, Symbol: job.Ins.Symbol,
 		Timeframe: job.TimeFrame, Strategy: job.Strat.Name, TimeMS: timeMS,
 	}
 	if job.Env != nil {

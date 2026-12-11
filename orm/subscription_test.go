@@ -7,7 +7,7 @@ import (
 )
 
 func TestNeutralSubscriptionNormalizationAndWarmup(t *testing.T) {
-	sub := Subscription{Source: " ", ExSymbol: &ExSymbol{ID: 7}, TimeFrame: " 1h ", Fields: []string{" label ", "label"}, WarmupNum: 2}
+	sub := Subscription{Source: " ", Ins: &Instrument{ID: 7}, TimeFrame: " 1h ", Fields: []string{" label ", "label"}, WarmupNum: 2}
 	got, err := NormalizeSubscription(sub)
 	if err != nil || got.Source != SeriesSourceKline || got.Frequency != FrequencyBar || got.Projection != ProjectionSelected || !reflect.DeepEqual(got.Fields, []string{"label"}) {
 		t.Fatalf("normalize: %+v %v", got, err)
@@ -22,7 +22,7 @@ func TestNeutralSubscriptionNormalizationAndWarmup(t *testing.T) {
 	if _, err := SubscriptionWarmupStart(got, math.MinInt64); err == nil {
 		t.Fatal("accepted timestamp underflow")
 	}
-	event := Subscription{Source: "macro", ExSymbol: sub.ExSymbol, TimeFrame: "event"}
+	event := Subscription{Source: "macro", Ins: sub.Ins, TimeFrame: "event"}
 	start, err = SubscriptionWarmupStart(event, 10_000_000)
 	if err != nil || start != 10_000_000 {
 		t.Fatalf("zero event warmup: %d %v", start, err)

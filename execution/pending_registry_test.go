@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestPendingBookRejectsInvalidDefinitions(t *testing.T) {
@@ -19,7 +19,7 @@ func TestPendingBookRejectsInvalidDefinitions(t *testing.T) {
 			other.Order.Entry.ID = (*defs)[0].Order.Entry.ID
 			*defs = append(*defs, other)
 		},
-		"instrument": func(defs *[]PendingDefinition) { (*defs)[0].Instrument.QuantityStep = decimal.Zero },
+		"instrument": func(defs *[]PendingDefinition) { (*defs)[0].Instrument.QuantityStep = dnum.Zero },
 		"policy":     func(defs *[]PendingDefinition) { (*defs)[0].Policy.Mode = "invalid" },
 		"entry":      func(defs *[]PendingDefinition) { (*defs)[0].Order.Entry.QuantitySteps = 0 },
 		"identity":   func(defs *[]PendingDefinition) { (*defs)[0].Order.Entry.Lot = "other" },
@@ -61,7 +61,7 @@ func TestPendingBookPersistsExecutionDefinitions(t *testing.T) {
 		{Order: *pendingTestOrder(store, "b"), Instrument: ledgerInstrument(), Policy: OrderPolicy{Mode: ExchangeFirst}},
 		{Order: *pendingTestOrder(store, "a"), Instrument: ledgerInstrument(), Specs: []PositionProtection{{Kind: TrailingProtection, TrailingPercent: intentPrice("5")}}},
 	}
-	definitions[1].Order.ProtectionLevels = map[string]decimal.Decimal{string(TrailingProtection): intentPrice("110")}
+	definitions[1].Order.ProtectionLevels = map[string]dnum.Dec{string(TrailingProtection): intentPrice("110")}
 	saveTestPendingBook(t, store, definitions)
 	key := store.Account()
 	if err := store.Close(); err != nil {

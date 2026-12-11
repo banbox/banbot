@@ -67,27 +67,29 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 	}
 	defer runtimeCore.Close()
 	runtimeCore.SetRunMode(core.RunModeBackTest)
-	runtimeCore.ExgName, runtimeCore.Market = cfg.Exchange.Name, cfg.MarketType
+	for _, label := range cfg.MarketLabels() {
+		market := cfg.Markets[label]
+		runtimeCore.Markets = append(runtimeCore.Markets, core.MarketRef{Label: label, Profile: market.Profile,
+			DataVenue: market.DataVenue(), TradeVenue: market.TradeVenue(), Type: market.Type})
+	}
 	runtimeCore.NetDisable = true
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(req.TimeStartMS)
 
-	symbols := make([]*orm.ExSymbol, 0, len(req.MarketUniverse))
+	symbols := make([]*orm.Instrument, 0, len(req.MarketUniverse))
 	for _, item := range req.MarketUniverse {
-		symbols = append(symbols, &orm.ExSymbol{
-			ID: item.SID, Exchange: item.Exchange, ExgReal: item.ExgReal, Market: item.Market,
-			Symbol: item.Symbol, Combined: item.Combined, ListMs: item.ListMS, DelistMs: item.DelistMS,
+		if cfg.Markets[item.Market] == nil {
+			return nil, fmt.Errorf("install frozen market universe: unknown market %q of %s", item.Market, item.Symbol)
+		}
+		symbols = append(symbols, &orm.Instrument{
+			ID: item.SID, Scope: item.Venue, Asset: item.Asset, Kind: item.Kind, Inverse: item.Inverse,
+			Symbol: item.Symbol, Base: item.Base, Quote: item.Quote, Settle: item.Settle, Combined: item.Combined, ListMs: item.ListMS, DelistMs: item.DelistMS,
 		})
 	}
-	symbolState := orm.NewSymbolStateWithIdentity(cfg.Exchange.Name, cfg.MarketType)
-	if len(cfg.ExtraMarkets) > 0 {
-		markets, err := config.NormalizeExtraMarkets(cfg.MarketType, cfg.ExtraMarkets)
-		if err != nil {
-			return nil, fmt.Errorf("initialize runtime data plan extra markets: %s", err.Short())
-		}
-		symbolState.AllowExtraMarkets(markets...)
-	}
-	if err := symbolState.SetExSymbols(symbols); err != nil {
+	// the frozen universe is the whole catalog: bare symbols resolve on the first market's data venue, the
+	// configured markets select instruments by (data venue, market label) below (configKey)
+	symbolState := orm.NewCatalogForVenue(cfg.Markets[cfg.MarketLabels()[0]].DataVenue())
+	if err := symbolState.SetInstruments(symbols); err != nil {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
 
@@ -202,8 +204,11 @@ func validateRequest(req *RequestV1) (string, *config.Config, error) {
 	if err := yaml.Unmarshal([]byte(req.ConfigYAML), &cfg); err != nil {
 		return "", nil, fmt.Errorf("decode config_yaml: %w", err)
 	}
-	if cfg.Exchange == nil || cfg.Exchange.Name == "" || cfg.MarketType == "" {
-		return "", nil, fmt.Errorf("config_yaml exchange.name and market_type are required")
+	if len(cfg.Markets) == 0 {
+		return "", nil, fmt.Errorf("config_yaml markets is required")
+	}
+	if err := cfg.NormalizeMarkets(); err != nil {
+		return "", nil, fmt.Errorf("config_yaml markets: %s", err.Short())
 	}
 	if len(cfg.RunPolicy) == 0 {
 		return "", nil, fmt.Errorf("config_yaml run_policy is required")
@@ -215,21 +220,38 @@ func validateRequest(req *RequestV1) (string, *config.Config, error) {
 	return requestHash, &cfg, nil
 }
 
-func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.SymbolState,
+func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Catalog,
 	strategyState *strat.State, runtimeCore *core.State, defaultAccount string,
 ) SemanticPlanV1 {
 	plan := SemanticPlanV1{
 		Version: Version, SelectionMode: SelectionMode, InitialSymbols: slices.Clone(req.InitialSymbols),
 		Policies: make([]PolicyV1, 0, len(cfg.RunPolicy)), Requirements: []RequirementV1{}, Unsupported: []UnsupportedV1{},
 	}
-	universe := make(map[string]*orm.ExSymbol, len(req.MarketUniverse))
+	universe := &frozenUniverse{byKey: make(map[string]*orm.Instrument, len(req.MarketUniverse)), labels: make(map[int32]string, len(req.MarketUniverse)), byIdent: make(map[string]string, len(req.MarketUniverse))}
 	envs := make(map[string]*ta.BarEnv)
 	for _, item := range req.MarketUniverse {
-		exs := symbolState.GetSymbolByID(item.SID)
-		universe[symbolKey(item.Exchange, item.Market, item.Symbol)] = exs
+		exs := symbolState.BySID(item.SID)
+		universe.byKey[symbolKey(item.Venue, item.Market, item.Symbol)] = exs
+		universe.labels[item.SID] = item.Market
+		if _, ok := universe.byIdent[item.Venue+"\x00"+item.Symbol]; !ok {
+			universe.byIdent[item.Venue+"\x00"+item.Symbol] = item.Market
+		}
+	}
+	// A symbol the configuration names is the instrument of the first configured market, in label order, that
+	// the frozen universe lists it under on the market's data venue.
+	for _, label := range cfg.MarketLabels() {
+		market := cfg.Markets[label]
+		for _, item := range req.MarketUniverse {
+			if item.Venue != market.DataVenue() || item.Market != label {
+				continue
+			}
+			if key := configKey(item.Symbol); universe.byKey[key] == nil {
+				universe.byKey[key] = universe.byKey[symbolKey(item.Venue, item.Market, item.Symbol)]
+			}
+		}
 	}
 	for _, symbol := range req.InitialSymbols {
-		if universe[symbolKey(cfg.Exchange.Name, cfg.MarketType, symbol)] == nil {
+		if universe.byKey[configKey(symbol)] == nil {
 			plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", "", symbol, "", "initial symbol is outside the configured frozen market"))
 		}
 	}
@@ -286,7 +308,7 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Sy
 				plan.Unsupported = append(plan.Unsupported, unsupported("invalid_symbol", policyID, symbol, "", "selected symbol must be a non-empty canonical string"))
 				continue
 			}
-			if universe[symbolKey(cfg.Exchange.Name, cfg.MarketType, symbol)] == nil {
+			if universe.byKey[configKey(symbol)] == nil {
 				plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, symbol, "", "selected symbol is outside the configured frozen market"))
 				continue
 			}
@@ -316,12 +338,12 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Sy
 			allowedSet[tf] = true
 		}
 		for _, symbol := range selected {
-			jobSymbol := universe[symbolKey(cfg.Exchange.Name, cfg.MarketType, symbol)]
+			jobSymbol := universe.byKey[configKey(symbol)]
 			if jobSymbol == nil {
 				plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, symbol, "", "selected symbol is outside the configured frozen market"))
 				continue
 			}
-			jobPolicy, pairSpecific := policy.PairDup(symbol)
+			jobPolicy, pairSpecific := policy.PairDup("", symbol)
 			jobStrategy := base
 			if pairSpecific {
 				jobStrategy, panicText = makeStrategy(strategyState, jobPolicy)
@@ -360,7 +382,13 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Sy
 	return plan
 }
 
-func collectFrameworkRequirements(plan *SemanticPlanV1, cfg *config.Config, universe map[string]*orm.ExSymbol,
+// configKey is the universe key of a symbol as the configuration names it (resolved through the configured
+// markets by collectSemanticPlan).
+func configKey(symbol string) string {
+	return symbolKey("", "", symbol)
+}
+
+func collectFrameworkRequirements(plan *SemanticPlanV1, cfg *config.Config, universe *frozenUniverse,
 	pairListSymbols, pairScoreSymbols []string,
 ) {
 	const (
@@ -379,16 +407,16 @@ func collectFrameworkRequirements(plan *SemanticPlanV1, cfg *config.Config, univ
 	}
 	scoreTimeframes = canonicalizedStrings(scoreTimeframes)
 	for _, symbol := range pairListSymbols {
-		target := universe[symbolKey(cfg.Exchange.Name, cfg.MarketType, symbol)]
+		target := universe.byKey[configKey(symbol)]
 		if target == nil {
 			plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", frameworkPolicyID,
 				symbol, "", "framework pair-list symbol is outside the configured frozen market"))
 			continue
 		}
 		addRequirement(plan, RequirementV1{
-			PolicyID: frameworkPolicyID, JobExchange: target.Exchange, JobMarket: target.Market,
+			PolicyID: frameworkPolicyID, JobExchange: target.Scope, JobMarket: universe.label(target),
 			JobSymbol: symbol, JobTimeframe: staticPairTF, Source: orm.SeriesSourceKline,
-			TargetExchange: target.Exchange, TargetMarket: target.Market, TargetSymbol: symbol,
+			TargetExchange: target.Scope, TargetMarket: universe.label(target), TargetSymbol: symbol,
 			Timeframe: staticPairTF, WarmupBars: 1, Fields: orm.DefaultKlineFields(),
 			SeriesFields: []string{}, Reason: "pair_list",
 		})
@@ -400,7 +428,7 @@ func collectFrameworkRequirements(plan *SemanticPlanV1, cfg *config.Config, univ
 		}
 	}
 	for _, symbol := range pairScoreSymbols {
-		target := universe[symbolKey(cfg.Exchange.Name, cfg.MarketType, symbol)]
+		target := universe.byKey[configKey(symbol)]
 		if target == nil {
 			plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", frameworkPolicyID,
 				symbol, "", "framework pair-score symbol is outside the configured frozen market"))
@@ -408,9 +436,9 @@ func collectFrameworkRequirements(plan *SemanticPlanV1, cfg *config.Config, univ
 		}
 		for _, timeframe := range scoreTimeframes {
 			addRequirement(plan, RequirementV1{
-				PolicyID: frameworkPolicyID, JobExchange: target.Exchange, JobMarket: target.Market,
+				PolicyID: frameworkPolicyID, JobExchange: target.Scope, JobMarket: universe.label(target),
 				JobSymbol: symbol, JobTimeframe: timeframe, Source: orm.SeriesSourceKline,
-				TargetExchange: target.Exchange, TargetMarket: target.Market, TargetSymbol: symbol,
+				TargetExchange: target.Scope, TargetMarket: universe.label(target), TargetSymbol: symbol,
 				Timeframe: timeframe, WarmupBars: pairScoreBars, Fields: orm.DefaultKlineFields(),
 				SeriesFields: []string{}, Reason: "pair_score",
 			})
@@ -418,14 +446,14 @@ func collectFrameworkRequirements(plan *SemanticPlanV1, cfg *config.Config, univ
 	}
 }
 
-func collectJob(plan *SemanticPlanV1, universe map[string]*orm.ExSymbol, envs map[string]*ta.BarEnv,
-	policyID string, strategy *strat.TradeStrat, symbol *orm.ExSymbol, tf, defaultAccount string, strategyState *strat.State, runtimeCore *core.State,
+func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]*ta.BarEnv,
+	policyID string, strategy *strat.TradeStrat, symbol *orm.Instrument, tf, defaultAccount string, strategyState *strat.State, runtimeCore *core.State,
 ) {
 	if _, err := utils2.TFToSecSafe(tf); err != nil {
 		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, symbol.Symbol, tf, err.Error()))
 		return
 	}
-	env, err := inspectionBarEnv(envs, symbol, tf, runtimeCore)
+	env, err := inspectionBarEnv(envs, universe.label(symbol), symbol, tf, runtimeCore)
 	if err != nil {
 		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, symbol.Symbol, tf, err.Error()))
 		return
@@ -437,8 +465,8 @@ func collectJob(plan *SemanticPlanV1, universe map[string]*orm.ExSymbol, envs ma
 		})
 	job.BindRuntimeState(strategyState, runtimeCore, strategyState.Clock)
 	addRequirement(plan, RequirementV1{
-		PolicyID: policyID, JobExchange: symbol.Exchange, JobMarket: symbol.Market, JobSymbol: symbol.Symbol, JobTimeframe: tf,
-		Source: orm.SeriesSourceKline, TargetExchange: symbol.Exchange, TargetMarket: symbol.Market, TargetSymbol: symbol.Symbol,
+		PolicyID: policyID, JobExchange: symbol.Scope, JobMarket: universe.label(symbol), JobSymbol: symbol.Symbol, JobTimeframe: tf,
+		Source: orm.SeriesSourceKline, TargetExchange: symbol.Scope, TargetMarket: universe.label(symbol), TargetSymbol: symbol.Symbol,
 		Timeframe: tf, WarmupBars: max(0, strategy.WarmupNum), Fields: orm.DefaultKlineFields(), SeriesFields: []string{}, Reason: "primary",
 	})
 	if strategy.Policy.RefineTF == nil && strategy.RefineTF != nil {
@@ -451,8 +479,8 @@ func collectJob(plan *SemanticPlanV1, universe map[string]*orm.ExSymbol, envs ma
 	}
 	if matchTF != tf {
 		addRequirement(plan, RequirementV1{
-			PolicyID: policyID, JobExchange: symbol.Exchange, JobMarket: symbol.Market, JobSymbol: symbol.Symbol, JobTimeframe: tf,
-			Source: orm.SeriesSourceKline, TargetExchange: symbol.Exchange, TargetMarket: symbol.Market, TargetSymbol: symbol.Symbol,
+			PolicyID: policyID, JobExchange: symbol.Scope, JobMarket: universe.label(symbol), JobSymbol: symbol.Symbol, JobTimeframe: tf,
+			Source: orm.SeriesSourceKline, TargetExchange: symbol.Scope, TargetMarket: universe.label(symbol), TargetSymbol: symbol.Symbol,
 			Timeframe: matchTF, WarmupBars: 0, Fields: orm.DefaultKlineFields(), SeriesFields: []string{}, Reason: "primary",
 		})
 	}
@@ -483,8 +511,8 @@ func collectJob(plan *SemanticPlanV1, universe map[string]*orm.ExSymbol, envs ma
 				if sub.Pair != "" && sub.Pair != "_cur_" {
 					targetSymbol = sub.Pair
 				}
-				target := universe[symbolKey(symbol.Exchange, symbol.Market, targetSymbol)]
-				collectSubscription(plan, policyID, job, target, orm.SeriesSourceKline, sub.TimeFrame, sub.WarmupNum,
+				target := universe.byKey[symbolKey(symbol.Scope, universe.label(symbol), targetSymbol)]
+				collectSubscription(plan, universe, policyID, job, target, orm.SeriesSourceKline, sub.TimeFrame, sub.WarmupNum,
 					orm.DefaultKlineFields(), nil, "pair_info", targetSymbol)
 			}
 		}
@@ -512,20 +540,20 @@ func collectJob(plan *SemanticPlanV1, universe map[string]*orm.ExSymbol, envs ma
 						continue
 					}
 					for _, leg := range legs {
-						collectSubscription(plan, policyID, job, leg.ExSymbol, leg.Source, leg.TimeFrame, leg.WarmupNum,
-							leg.Fields, nil, "derived_leg", leg.ExSymbol.Symbol)
+						collectSubscription(plan, universe, policyID, job, leg.Ins, leg.Source, leg.TimeFrame, leg.WarmupNum,
+							leg.Fields, nil, "derived_leg", leg.Ins.Symbol)
 					}
 					continue
 				}
-				target := sub.ExSymbol
+				target := sub.Ins
 				if target == nil {
 					target = symbol
 				}
 				targetSymbol := target.Symbol
-				frozen := universe[symbolKey(target.Exchange, target.Market, target.Symbol)]
+				frozen := universe.byKey[symbolKey(target.Scope, universe.label(target), target.Symbol)]
 				if target == symbol {
 					frozen = symbol
-				} else if frozen != nil && (target.ID > 0 && target.ID != frozen.ID || target.ExgReal != "" && target.ExgReal != frozen.ExgReal) {
+				} else if frozen != nil && target.ID > 0 && target.ID != frozen.ID {
 					frozen = nil
 				}
 				source := orm.NormalizeSeriesSource(sub.Source)
@@ -534,19 +562,19 @@ func collectJob(plan *SemanticPlanV1, universe map[string]*orm.ExSymbol, envs ma
 				if len(seriesFields) > 0 {
 					fields = orm.MergeSeriesFields(fields, seriesFields)
 				}
-				collectSubscription(plan, policyID, job, frozen, source, sub.TimeFrame, sub.WarmupNum,
+				collectSubscription(plan, universe, policyID, job, frozen, source, sub.TimeFrame, sub.WarmupNum,
 					fields, seriesFields, "data_sub", targetSymbol)
 			}
 		}
 	}
 }
 
-func inspectionBarEnv(envs map[string]*ta.BarEnv, symbol *orm.ExSymbol, tf string, runtimeCore *core.State) (*ta.BarEnv, error) {
+func inspectionBarEnv(envs map[string]*ta.BarEnv, market string, symbol *orm.Instrument, tf string, runtimeCore *core.State) (*ta.BarEnv, error) {
 	key := strings.Join([]string{symbol.Symbol, tf}, "_")
 	if env := envs[key]; env != nil {
 		return env, nil
 	}
-	env, err := ta.NewBarEnv(symbol.Exchange, symbol.Market, symbol.Symbol, tf)
+	env, err := ta.NewBarEnv(symbol.Scope, market, symbol.Symbol, tf)
 	if err != nil {
 		return nil, err
 	}
@@ -567,36 +595,36 @@ func inspectionOrderEffect(job *strat.StratJob, effects []string, callback strin
 	return ""
 }
 
-func collectSubscription(plan *SemanticPlanV1, policyID string, job *strat.StratJob, target *orm.ExSymbol,
+func collectSubscription(plan *SemanticPlanV1, universe *frozenUniverse, policyID string, job *strat.StratJob, target *orm.Instrument,
 	source, tf string, warmup int, fields, seriesFields []string, reason, targetSymbol string,
 ) {
 	if target == nil {
-		plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, job.Symbol.Symbol, job.TimeFrame,
+		plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, job.Ins.Symbol, job.TimeFrame,
 			"subscription target is outside the frozen market: "+targetSymbol))
 		return
 	}
 	if source != orm.SeriesSourceKline {
-		plan.Unsupported = append(plan.Unsupported, unsupported("unsupported_source", policyID, job.Symbol.Symbol, job.TimeFrame,
+		plan.Unsupported = append(plan.Unsupported, unsupported("unsupported_source", policyID, job.Ins.Symbol, job.TimeFrame,
 			"unsupported data source: "+source))
 		return
 	}
 	if _, err := utils2.TFToSecSafe(tf); err != nil {
-		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, job.Symbol.Symbol, job.TimeFrame,
+		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, job.Ins.Symbol, job.TimeFrame,
 			"invalid subscription timeframe: "+tf))
 		return
 	}
 	allowed := orm.DefaultKlineFields()
 	for _, field := range append(slices.Clone(fields), seriesFields...) {
 		if !slices.Contains(allowed, field) {
-			plan.Unsupported = append(plan.Unsupported, unsupported("unsupported_field", policyID, job.Symbol.Symbol, job.TimeFrame,
+			plan.Unsupported = append(plan.Unsupported, unsupported("unsupported_field", policyID, job.Ins.Symbol, job.TimeFrame,
 				"unsupported K-line field: "+field))
 			return
 		}
 	}
 	addRequirement(plan, RequirementV1{
-		PolicyID: policyID, JobExchange: job.Symbol.Exchange, JobMarket: job.Symbol.Market,
-		JobSymbol: job.Symbol.Symbol, JobTimeframe: job.TimeFrame, Source: source,
-		TargetExchange: target.Exchange, TargetMarket: target.Market, TargetSymbol: target.Symbol,
+		PolicyID: policyID, JobExchange: job.Ins.Scope, JobMarket: universe.label(job.Ins),
+		JobSymbol: job.Ins.Symbol, JobTimeframe: job.TimeFrame, Source: source,
+		TargetExchange: target.Scope, TargetMarket: universe.label(target), TargetSymbol: target.Symbol,
 		Timeframe: tf, WarmupBars: max(0, warmup), Fields: canonicalizedStrings(fields),
 		SeriesFields: canonicalizedStrings(seriesFields), Reason: reason,
 	})
@@ -735,10 +763,10 @@ func canonicalUniverse(items []MarketSymbolV1) bool {
 	seenSID := make(map[int32]bool, len(items))
 	seenKey := make(map[string]bool, len(items))
 	for i, item := range items {
-		if item.SID <= 0 || item.Exchange == "" || item.Market == "" || item.Symbol == "" || item.ListMS < 0 || item.DelistMS < 0 || seenSID[item.SID] {
+		if item.SID <= 0 || item.Venue == "" || item.Market == "" || item.Kind == "" || item.Symbol == "" || item.ListMS < 0 || item.DelistMS < 0 || seenSID[item.SID] {
 			return false
 		}
-		key := symbolKey(item.Exchange, item.Market, item.Symbol)
+		key := symbolKey(item.Venue, item.Market, item.Symbol)
 		if seenKey[key] || i > 0 && compareMarketSymbols(items[i-1], item) >= 0 {
 			return false
 		}
@@ -748,16 +776,13 @@ func canonicalUniverse(items []MarketSymbolV1) bool {
 }
 
 func compareMarketSymbols(a, b MarketSymbolV1) int {
-	if order := cmp.Compare(a.Exchange, b.Exchange); order != 0 {
+	if order := cmp.Compare(a.Venue, b.Venue); order != 0 {
 		return order
 	}
 	if order := cmp.Compare(a.Market, b.Market); order != 0 {
 		return order
 	}
 	if order := cmp.Compare(a.Symbol, b.Symbol); order != 0 {
-		return order
-	}
-	if order := cmp.Compare(a.ExgReal, b.ExgReal); order != 0 {
 		return order
 	}
 	return cmp.Compare(a.SID, b.SID)
@@ -829,6 +854,28 @@ func checkedAccountMaxPair(limit int) (int, string) {
 	return limit, ""
 }
 
+// frozenUniverse is the instruments of the frozen market universe: byKey is keyed by symbolKey (the entries
+// configKey adds name a symbol as the configuration writes it), labels maps a sid to the label of the market
+// that lists it.
+type frozenUniverse struct {
+	byKey  map[string]*orm.Instrument
+	labels map[int32]string
+	// byIdent maps (scope, symbol) to the label of the first market listing it, for instruments without a sid
+	byIdent map[string]string
+}
+
+// label is the market label of an instrument of the universe, "" for any other.
+func (u *frozenUniverse) label(ins *orm.Instrument) string {
+	if u == nil || ins == nil {
+		return ""
+	}
+	if label, ok := u.labels[ins.ID]; ok && ins.ID > 0 {
+		return label
+	}
+	return u.byIdent[ins.Scope+"\x00"+ins.Symbol]
+}
+
+// symbolKey identifies an instrument by data venue, market label and symbol.
 func symbolKey(exchange, market, symbol string) string {
 	return exchange + "\x00" + market + "\x00" + symbol
 }

@@ -15,8 +15,8 @@ func (d *RuntimeDeps) Logger() *zap.Logger {
 func (t *Trader) Logger() *zap.Logger { return t.RuntimeDependencies().Logger() }
 
 func (o *OrderMgr) Logger() *zap.Logger {
-	if o.runtimeDeps {
-		return o.walletDeps.Logger()
+	if o == nil {
+		return (*RuntimeDeps)(nil).Logger()
 	}
-	return log.L()
+	return o.walletDeps.Logger()
 }

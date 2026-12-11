@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // hubViewTestLot builds a lot of one long BTC order (step 0.1, 1 BTC entered at 100).
@@ -24,7 +24,7 @@ func hubViewTestLot(t *testing.T, m *HubOrderMgr, md func(*execution.TimeSeriesM
 	if md != nil {
 		md(&meta)
 	}
-	lot := &hubProjectedLot{Record: execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: meta}, Entered: 10, EntryCost: decimal.NewFromInt(100)}
+	lot := &hubProjectedLot{Record: execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: meta}, Entered: 10, EntryCost: dnum.NewFromInt(100)}
 	m.journal.Lots[hubLotKey("a", "lot")] = lot
 	return lot
 }
@@ -53,14 +53,14 @@ func TestHubViewProfitFieldsOpenPartialAndClosed(t *testing.T) {
 		t.Fatal("running extremes not carried", od.Profit, od.ProfitRate, od.MaxPftRate, od.MaxDrawDown)
 	}
 	// Half exited at 110 (realized 5, fee 1): remaining 0.5 BTC marked at 120.
-	lot.Exited, lot.ExitCost, lot.Realized, lot.Fees, lot.ExitFees = 5, decimal.NewFromInt(55), decimal.NewFromInt(5), decimal.NewFromInt(1), decimal.NewFromInt(1)
+	lot.Exited, lot.ExitCost, lot.Realized, lot.Fees, lot.ExitFees = 5, dnum.NewFromInt(55), dnum.NewFromInt(5), dnum.NewFromInt(1), dnum.NewFromInt(1)
 	m.marks["BTC"] = 120
 	od = view()
 	if od.Status != ormo.InOutStatusPartExit || od.Profit != 14 || od.ProfitRate != 0.14 || od.MaxPftRate != 0.14 {
 		t.Fatal("partially exited view mis-valued", od.Status, od.Profit, od.ProfitRate, od.MaxPftRate)
 	}
 	// Fully exited: ledger result, rate like the archive row, price-independent.
-	lot.Exited, lot.ExitCost, lot.Realized = 10, decimal.NewFromInt(115), decimal.NewFromInt(15)
+	lot.Exited, lot.ExitCost, lot.Realized = 10, dnum.NewFromInt(115), dnum.NewFromInt(15)
 	m.marks["BTC"] = 1
 	od, err := m.viewLocked(lot, false)
 	if err != nil {
@@ -71,7 +71,7 @@ func TestHubViewProfitFieldsOpenPartialAndClosed(t *testing.T) {
 	}
 	// Short orders profit from a falling price.
 	short := hubViewTestLot(t, m, func(md *execution.TimeSeriesMetadata) { md.Short = true })
-	short.Entered, short.EntryCost = 10, decimal.NewFromInt(100)
+	short.Entered, short.EntryCost = 10, dnum.NewFromInt(100)
 	m.marks["BTC"] = 90
 	od, _ = m.viewLocked(short, true)
 	if od.Profit != 10 || od.ProfitRate != 0.1 {
@@ -156,13 +156,13 @@ func TestHubViewPartialExplicitExitKeepsRemainderClosable(t *testing.T) {
 	}
 	// The 5 steps filled: the command size now equals what is held, but it was
 	// partial when accepted.
-	lot.Exited, lot.ExitCost, lot.Realized = 5, decimal.NewFromInt(55), decimal.NewFromInt(5)
+	lot.Exited, lot.ExitCost, lot.Realized = 5, dnum.NewFromInt(55), dnum.NewFromInt(5)
 	od, _ = m.viewLocked(lot, true)
 	if od.Status != ormo.InOutStatusPartExit || od.ExitTag != "" || !od.CanClose() {
 		t.Fatal("remainder after a filled partial exit is not closable", od.Status, od.ExitTag)
 	}
 	// A protection then ends the lot: its reason labels the order.
-	lot.Exited, lot.ExitCost, lot.Realized = 10, decimal.NewFromInt(115), decimal.NewFromInt(15)
+	lot.Exited, lot.ExitCost, lot.Realized = 10, dnum.NewFromInt(115), dnum.NewFromInt(15)
 	lot.AutoExitTag, lot.AutoExitTags = "stop_loss", []string{"stop_loss"}
 	od, _ = m.viewLocked(lot, true)
 	if od.Status != ormo.InOutStatusFullExit || od.ExitTag != "stop_loss" {
@@ -198,7 +198,7 @@ func TestHubViewFullExplicitExitKeepsTag(t *testing.T) {
 func TestHubViewCancelledEntryRemainderBecomesFullEnter(t *testing.T) {
 	m := hubProjectionTestManager(t)
 	lot := hubViewTestLot(t, m, nil)
-	lot.Entered, lot.EntryCost = 4, decimal.NewFromInt(40)
+	lot.Entered, lot.EntryCost = 4, dnum.NewFromInt(40)
 	key := hubLotKey("a", "lot")
 	m.pending[key] = execution.PendingDefinition{Order: execution.PendingOrder{Strategy: "a", Lot: "lot", Entry: execution.EligibleIntent{QuantitySteps: 10, FilledSteps: 4, State: execution.Partial}}}
 	if od, _ := m.viewLocked(lot, true); od.Status != ormo.InOutStatusPartEnter || od.Enter.Status != ormo.OdStatusPartOK {
@@ -224,8 +224,8 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1})
 	entry := execution.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "ws", Payload: payload}
 	record := execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: entry}
-	fillEntry, _ := json.Marshal(execution.FillReport{OrderID: "entry", Steps: 10, Price: decimal.NewFromInt(100)})
-	fillExit, _ := json.Marshal(execution.FillReport{OrderID: "exit", Steps: 10, Price: decimal.NewFromInt(110)})
+	fillEntry, _ := json.Marshal(execution.FillReport{OrderID: "entry", Steps: 10, Price: dnum.NewFromInt(100)})
+	fillExit, _ := json.Marshal(execution.FillReport{OrderID: "exit", Steps: 10, Price: dnum.NewFromInt(110)})
 	events := []execution.CommittedEvent{{ID: "filled-entry", Kind: "ExchangeFill", Checkpoint: 1, Payload: fillEntry, Ledger: []execution.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: 10}}}}
 	var mu sync.Mutex
 	page := execution.TimeSeriesProjectionPage{Snapshot: execution.AccountSnapshot{Checkpoint: 1, Lots: []execution.VirtualLot{{Strategy: "a", ID: "lot", SignedSteps: 10}}}, Records: []execution.TimeSeriesProjectionRecord{record}, Events: events, Pending: []execution.PendingDefinition{{Order: execution.PendingOrder{Strategy: "a", Lot: "lot", Entry: execution.EligibleIntent{QuantitySteps: 10, FilledSteps: 10}}}}}
@@ -259,7 +259,7 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	defer client.Close()
 	m.config.Client = client
 	var exitFill *ormo.InOutOrder
-	job := &strat.StratJob{Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, Strat: &strat.TradeStrat{Name: "ts"}, TimeFrame: "ws"}
+	job := &strat.StratJob{Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, Strat: &strat.TradeStrat{Name: "ts"}, TimeFrame: "ws"}
 	job.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {
 		if kind == strat.OdChgExitFill {
 			exitFill = od
@@ -294,7 +294,7 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	mu.Lock()
 	page.Snapshot.Checkpoint = 2
 	page.Snapshot.Lots = nil
-	page.Events = []execution.CommittedEvent{{ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillExit, Ledger: []execution.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -10, RealizedPnL: decimal.NewFromInt(10)}}}}
+	page.Events = []execution.CommittedEvent{{ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillExit, Ledger: []execution.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -10, RealizedPnL: dnum.NewFromInt(10)}}}}
 	page.Pending = nil
 	mu.Unlock()
 	if err = m.poll(false); err != nil {

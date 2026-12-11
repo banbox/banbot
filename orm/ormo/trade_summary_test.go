@@ -111,17 +111,17 @@ func closedSummaryOrder(enterMS, exitMS int64, profit float64) *InOutOrder {
 		IOrder: &IOrder{Symbol: "BTC/USDT:USDT", Status: InOutStatusFullExit, Profit: profit},
 		Enter:  &ExOrder{UpdateAt: enterMS, Filled: 1},
 		Exit:   &ExOrder{UpdateAt: exitMS, Filled: 1},
+		ledger: &OrderLedger{Currency: "USDT"},
 	}
 }
 
 func TestSummarizeTradesRequiresCommonQuoteCurrency(t *testing.T) {
 	orders := []*InOutOrder{closedSummaryOrder(1000, 2000, -1), closedSummaryOrder(1000, 2000, -1)}
-	orders[1].Symbol = "ETH/USDT:USDT"
 	if same := SummarizeTrades(orders); len(same.Drawdowns) != 1 || same.Drawdowns[0].Depth != 2 {
 		t.Fatalf("drawdowns = %+v", same.Drawdowns)
 	}
-	for _, symbol := range []string{"ETH/USDC", "ETH"} {
-		orders[1].Symbol = symbol
+	for _, currency := range []string{"USDC", ""} {
+		orders[1].ledger = &OrderLedger{Currency: currency}
 		mixed := SummarizeTrades(orders)
 		if mixed.Drawdowns != nil || mixed.HoldingDuration[0].Count != 2 {
 			t.Fatalf("mixed currency summary = %+v", mixed)

@@ -6,14 +6,14 @@ banbot 不只支持 K 线。资金费率、持仓量、链上指标、宏观数�
 
 | 场景 | 推荐方式 |
 | --- | --- |
-| 数据与已有 K 线一一对应，例如每根 K 线的持仓量 | 使用 `KLineSeriesStore` 为 `kline_<timeframe>` 增加扩展列 |
+| 数据与已有 K 线一一对应，例如每根 K 线的持仓量 | 使用 `KLineSeriesStore` 为品种所在行情表族的 `bar_<family>_<timeframe>` 表增加扩展列 |
 | 数据有独立周期或独立字段，例如每 8 小时的资金费率 | 创建独立 `SeriesInfo`，注册 `DataSource` |
 
 两种方式都使用 `DataSeries` 在运行时传递。新策略应使用 `OnDataSubs` 声明需求，并在 `OnData` 中消费；`OnBar` 仍用于兼容传统 OHLCV K 线策略。
 
 ## 数据模型
 
-每个独立序列由 `orm.SeriesInfo` 描述。`name + timeframe` 默认生成表名，例如 `my_metric_8h`；每条数据都关联一个 `ExSymbol` 的 `sid`，并有开始、结束时间和字段值。
+每个独立序列由 `orm.SeriesInfo` 描述。`name + timeframe` 默认生成表名，例如 `my_metric_8h`；每条数据都关联一个品种（`orm.Instrument`）的 `sid`，并有开始、结束时间和字段值。
 
 ```go
 info := orm.NewSeriesInfo("my_metric", "8h", []orm.SeriesField{
@@ -27,7 +27,7 @@ info := orm.NewSeriesInfo("my_metric", "8h", []orm.SeriesField{
 运行时事件的核心字段为：
 
 - `Source`：数据源名称，例如 `my_metric`
-- `Sid` / `ExSymbol`：数据绑定的标的
+- `Sid` / `Ins`：数据绑定的标的
 - `TimeMS`、`EndMS`、`TimeFrame`：数据覆盖的时间区间和基础周期
 - `Values map[string]any`：按字段名保存的原始值；整数、字符串、布尔、JSON、显式 nil 与缺键都可进入运行时，不限于 OHLCV
 
@@ -65,7 +65,7 @@ if !exists {
 
 ```go
 OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
-    // ExSymbol 省略时使用当前 job 的标的
+    // Ins 省略时使用当前 job 的标的
     return []*strat.DataSub{
         {Source: orm.SeriesSourceFundingRate, TimeFrame: "8h", WarmupNum: 3},
         {Source: orm.SeriesSourceOpenInterest, TimeFrame: "1h", WarmupNum: 25,
@@ -129,9 +129,23 @@ func init() {
 
 历史数据会由 banbot 自动按缺口补齐并写入数据库。实时数据源必须对收到的每条订阅调用 `sink.Emit(sub, rows)`；不要绕过该入口直接向策略发送数据。注册发生在策略包初始化期间，因此运行机器人前，包含注册代码的策略包必须已被编译进可执行文件。
 
-定义和标的可通过 `store.Bind(info, target)` 绑定一次，再调用 `Write/Read/Missing/FillMissing/Coverage`。该方法不执行 I/O，不复制 schema、标的或 Values；初始化后不要并发修改这些定义。`strat.NewDataSub(info)` 可从独立序列创建订阅模板，再通过 `job.Data(sub)` 读取当前 job 的 DataHub；它不发起数据库查询或等待数据。省略模板的 ExSymbol 时使用 job 的标的。
+定义和标的可通过 `store.Bind(info, target)` 绑定一次，再调用 `Write/Read/Missing/FillMissing/Coverage`。该方法不执行 I/O，不复制 schema、标的或 Values；初始化后不要并发修改这些定义。`strat.NewDataSub(info)` 可从独立序列创建订阅模板，再通过 `job.Data(sub)` 读取当前 job 的 DataHub；它不发起数据库查询或等待数据。省略模板的 Ins 时使用 job 的标的。
 
-若只需要手动存取，不需要自动回填或实时订阅，可直接使用 `orm.DefaultSeriesStore()` 的 `Write`、`WriteBatch`、`Read`、`Missing` 和 `Delete`。抽象指标也必须先绑定 `ExSymbol`，可通过 `orm.EnsureExSymbol(...)` 创建或复用。
+若只需要手动存取，不需要自动回填或实时订阅，可直接使用 `orm.DefaultSeriesStore()` 的 `Write`、`WriteBatch`、`Read`、`Missing` 和 `Delete`。抽象指标也必须先绑定一个品种（`*orm.Instrument`）：没有交易所上市的自定义/抽象标的通过品种目录显式登记，返回带 `sid` 的品种。品种身份为 `(Scope, Symbol)`，自定义标的的 `Scope` 为 `orm.ScopeCustom`；同一身份重复登记返回同一个 `sid`。
+
+```go
+items, err := catalog.Register(ctx, &orm.Instrument{
+    Scope:  orm.ScopeCustom,   // 留空时同样取 orm.ScopeCustom
+    Symbol: "CPI_US",
+    Asset:  banexg.AssetIndex, // 指数；留空按 crypto
+})
+if err != nil {
+    return err
+}
+target := items[0] // target.ID 即 sid；之后 store.Write(ctx, info, target, row)
+```
+
+`catalog` 是所属任务的 `*orm.Catalog`：任务内为 `Runtime.Symbols`，实现了 `data.RuntimeDepsBinder` 的数据源从 `deps.Symbols` 取得；只使用进程默认连接池的独立工具可用 `orm.NewCatalog()`。
 
 ## 在策略中订阅和消费
 
@@ -145,7 +159,7 @@ func init() {
 			OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
 				return []*strat.DataSub{{
 					Source:       "my_metric",
-					ExSymbol:     job.Symbol,
+					Ins:          job.Ins,
 					TimeFrame:    "8h",
 					WarmupNum:    30,
 					Fields:       []string{"value"},
@@ -201,7 +215,7 @@ if err := store.Write(ctx, target, []*orm.DataRecord{{
 
 ```go
 &strat.DataSub{
-    Source: "kline", ExSymbol: job.Symbol, TimeFrame: "1h",
+    Source: "kline", Ins: job.Ins, TimeFrame: "1h",
     SeriesFields: []string{"oi_ext"},
 }
 ```
@@ -223,7 +237,7 @@ bot series down --tables funding_rate,open_interest --pairs BTC --timerange 2024
 
 ## 聚合、复权和生命周期
 
-自定义列随 Values 经过 feeder 和序列化，不应先缩成 K 线再恢复。`ExSymbol.AggRules` 配置列级 first/last/min/max/sum/avg/mid，扩展列默认 last；可用 `orm.RegisterAggRule` 注册规则。first/last 保留选中的原始值，数值规则有转换与 NULL 校验，业务应按字段语义选择。复权只调整支持的 open/high/low/close/volume/buy_volume，自定义字段原值仍保留，不自动使用价格倍率。
+自定义列随 Values 经过 feeder 和序列化，不应先缩成 K 线再恢复。`Instrument.AggRules` 配置列级 first/last/min/max/sum/avg/mid，扩展列默认 last；可用 `orm.RegisterAggRule` 注册规则。first/last 保留选中的原始值，数值规则有转换与 NULL 校验，业务应按字段语义选择。复权在 bar 进入 feeder 时执行（`markets.<label>.adjust`，默认 pre 动态前复权）：价格类字段乘价格比、数量类字段按股本因子换算，自定义字段默认保留原值；需要随价格或数量换算的扩展列用 `orm.RegisterFieldAdjRule(name, orm.AdjScalePrice|orm.AdjScaleVolume)` 注册。`Values["factor"]` 为已应用的价格比。
 
 实盘源必须为自己的订阅管理资源；要求受管理生命周期时实现 `ManagedLiveSource`，返回独立的 `Stop()`/`Join() error` 句柄。取消订阅时停止生产并等待退出，不能让一个实例的 Stop 关闭其他任务。预热或实时启动失败会阻止新订阅生效。
 
@@ -234,6 +248,10 @@ QuestDB WAL 写入异步可见：写后需要读取时等待目标行/范围可�
 在策略的 `OnDataSubs` 返回 `s.DeriveSub("1h", "BTC-ETH")`，即可在 `OnData` 的 `DataRoleDerived` 分支读取 `d.Float64("value")` 或 `d.Series("value")`。框架自动订阅并对齐已闭合的 K 线。相同表达式在一个运行时内共享计算。
 
 `strat.NewDeriveSub(&derive.Spec{...})` 支持多个命名输出、滚动函数和合成 OHLC。启用 OHLC 后可用 `d.BarEnv()` 计算指标，合成 high/low 为近似值。缺腿默认以前值填充，`d.Int64("stale")` 为填充腿数。配置 `derive.FillSkip` 可跳过缺腿时刻。发单时沿用辅助回调的显式处理调用 `biz.ProcessJobOrders(s)`。
+
+## 基本面：财务报表与估值
+
+财务报表（利润表 `income`、资产负债表 `balance`、现金流量表 `cashflow`）和估值快照（`valuation`）按发布时间存储，策略用 `strat.FinSub` 订阅、通过 `s.Fin(sub)` 读取时点视图，回测不会用到未来数据，实盘走同一套逻辑。它不需要注册数据源。数据表与字段、时点语义、下载同步、`FinView` 方法（含 `Growth` / `YoYGrowth` 的 `(当前 - 基期) / abs(基期)`）、在选品与因子表达式中的用法见[时点基本面数据](./fundamentals.md)。
 
 ## 多因子与截面引擎
 

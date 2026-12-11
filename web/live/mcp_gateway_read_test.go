@@ -15,12 +15,13 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
 	"github.com/gofiber/fiber/v2"
-	"github.com/shopspring/decimal"
 )
 
 const gatewayTestSecret = "Grh7TD2yDxwIS-FLvfXZSAWqHfERk3M1"
@@ -154,14 +155,17 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount, deps.Core.EnvReal = "acc", true
-	deps.Exchange = &apiExchangeStub{} // FetchBalance would fail via the embedded nil exchange.
+	bindTestMarket(deps, &apiExchangeStub{}, "acc") // FetchBalance would fail via the embedded nil exchange.
 	deps.Trading.Wallet("acc").Items["USDT"] = &biz.ItemWallet{Coin: "USDT", Available: 17}
 	deps.Strategies = strat.NewState()
+	if deps.Symbols == nil {
+		deps.Symbols = orm.NewCatalogForVenue("test")
+	}
 	deps.Strategies.SetVersion("account-strategy", 1)
 	deps.Strategies.SetVersion("other-account-strategy", 2)
-	deps.Strategies.SetJobMap("acc", "BTC_1m", map[string]*strat.StratJob{"account-strategy": {}})
-	deps.Strategies.SetJobMap("acc", "BTC_5m", map[string]*strat.StratJob{"account-strategy": {}})
-	deps.Strategies.SetJobMap("other", "ETH_1m", map[string]*strat.StratJob{"other-account-strategy": {}})
+	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC", "1m"), map[string]*strat.StratJob{"account-strategy": {}})
+	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC", "5m"), map[string]*strat.StratJob{"account-strategy": {}})
+	deps.Strategies.SetJobMap("other", testJobKey(deps.Symbols, "test", "ETH", "1m"), map[string]*strat.StratJob{"other-account-strategy": {}})
 	open, lock := deps.Orders.GetOpenODs("acc")
 	lock.Lock()
 	for i, tf := range []string{"1m", "1m", "5m", "15m"} {
@@ -366,7 +370,7 @@ func TestGatewayReadAPIExecutionStatusAndRiskUseLedgerWithoutQuotes(t *testing.T
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
 	deps.Strategies = strat.NewState()
-	instrument := execution.Instrument{ID: "BTC", QuantityStep: decimal.NewFromInt(1), ContractSize: decimal.NewFromInt(1)}
+	instrument := execution.Instrument{ID: "BTC", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}
 	position := execution.VirtualLot{Instrument: instrument, SignedSteps: 2}
 	hub := &gatewayTestHub{snapshot: execution.AccountSnapshot{ActualPositions: []execution.VirtualLot{position}}}
 	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Client: hub, Account: execution.AccountKey{
@@ -399,7 +403,7 @@ func TestGatewayReadAPIConcurrentLimit(t *testing.T) {
 	started, release := make(chan struct{}, 4), make(chan struct{})
 	hub := &gatewayTestHub{
 		started: started, release: release,
-		snapshot: execution.AccountSnapshot{AccountSettledCash: decimal.NewFromInt(21)},
+		snapshot: execution.AccountSnapshot{AccountSettledCash: dnum.NewFromInt(21)},
 	}
 	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Client: hub, Account: execution.AccountKey{
 		VenueSessionIdentity: "venue", Account: "acc", SettlementDomain: "USDT",

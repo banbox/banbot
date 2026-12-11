@@ -2,11 +2,13 @@ package live
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"reflect"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	ta "github.com/banbox/banta"
@@ -17,10 +19,19 @@ import (
 const strategyStatusTestClose = int64(1_800_000_000_000)
 
 func strategyStatusTestHandlers(fullDay, noHoliday bool) *apiHandlers {
-	return &apiHandlers{deps: &biz.RuntimeDeps{
-		Strategies: strat.NewState(),
-		Exchange:   &banexg.Exchange{ExgInfo: &banexg.ExgInfo{FullDay: fullDay, NoHoliday: noHoliday}},
-	}}
+	markets := exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "status", FullDay: fullDay, NoHoliday: noHoliday}}))
+	symbols := orm.NewCatalogForVenue("status")
+	symbols.BindMarkets(markets)
+	return &apiHandlers{deps: &biz.RuntimeDeps{Strategies: strat.NewState(), Markets: markets, Symbols: symbols}}
+}
+
+// testKey is the job key of a pair of the handler's catalog (venue "status", or the instrument of a job
+// registry without a catalog).
+func (h *apiHandlers) testKey(pair, tf string) strat.EnvKey {
+	if h.deps.Symbols == nil {
+		h.deps.Symbols = orm.NewCatalogForVenue("status")
+	}
+	return testJobKey(h.deps.Symbols, "status", pair, tf)
 }
 
 func TestStrategyStatusHysteresis(t *testing.T) {
@@ -29,10 +40,10 @@ func TestStrategyStatusHysteresis(t *testing.T) {
 	primary := &strat.StratJob{LastBarMS: last}
 	secondary := &strat.StratJob{LastBarMS: last + 60_000}
 	otherAccount := &strat.StratJob{LastBarMS: last + 60_000}
-	h.deps.Strategies.SetJobMap("acc", "BTC_USD_1m", map[string]*strat.StratJob{"z": secondary, "a": primary})
-	h.deps.Strategies.SetJobMap("other", "BTC_USD_1m", map[string]*strat.StratJob{"a": otherAccount})
-	h.deps.Strategies.SetJobMap("acc", "BTC_USD_5m", map[string]*strat.StratJob{"a": {LastBarMS: last}})
-	h.deps.Strategies.SetJobMap("acc", "AAA_1m", map[string]*strat.StratJob{"first": {}})
+	h.deps.Strategies.SetJobMap("acc", h.testKey("BTC_USD", "1m"), map[string]*strat.StratJob{"z": secondary, "a": primary})
+	h.deps.Strategies.SetJobMap("other", h.testKey("BTC_USD", "1m"), map[string]*strat.StratJob{"a": otherAccount})
+	h.deps.Strategies.SetJobMap("acc", h.testKey("BTC_USD", "5m"), map[string]*strat.StratJob{"a": {LastBarMS: last}})
+	h.deps.Strategies.SetJobMap("acc", h.testKey("AAA", "1m"), map[string]*strat.StratJob{"first": {}})
 	check := func(now int64, want ...strategyJobStatus) {
 		t.Helper()
 		if got := h.readStrategyStatus("acc", now); !reflect.DeepEqual(got, want) {
@@ -62,7 +73,7 @@ func TestStrategyStatusHysteresis(t *testing.T) {
 func TestStrategyStatusCalendarAndJobReplacement(t *testing.T) {
 	last := strategyStatusTestClose
 	for _, h := range []*apiHandlers{strategyStatusTestHandlers(false, true), strategyStatusTestHandlers(true, false), {deps: &biz.RuntimeDeps{Strategies: strat.NewState()}}} {
-		h.deps.Strategies.SetJobMap("acc", "ABC_1m", map[string]*strat.StratJob{"trend": {LastBarMS: last}})
+		h.deps.Strategies.SetJobMap("acc", h.testKey("ABC", "1m"), map[string]*strat.StratJob{"trend": {LastBarMS: last}})
 		got := h.readStrategyStatus("acc", last+7*86_400_000)
 		if got[0].LastBarMS != last || got[0].ExpectedBarMS != 0 || got[0].State != "unknown" {
 			t.Fatalf("calendar-dependent status = %+v", got)
@@ -70,14 +81,14 @@ func TestStrategyStatusCalendarAndJobReplacement(t *testing.T) {
 	}
 
 	h := strategyStatusTestHandlers(true, true)
-	h.deps.Strategies.SetJobMap("acc", "ABC_1s", map[string]*strat.StratJob{"trend": {LastBarMS: last}})
+	h.deps.Strategies.SetJobMap("acc", h.testKey("ABC", "1s"), map[string]*strat.StratJob{"trend": {LastBarMS: last}})
 	if got := h.readStrategyStatus("acc", last+15_999); got[0].State != "normal" {
 		t.Fatalf("status before minimum grace = %+v", got)
 	}
 	if got := h.readStrategyStatus("acc", last+16_000); got[0].State != "stalled" {
 		t.Fatalf("status at minimum grace = %+v", got)
 	}
-	h.deps.Strategies.SetJobMap("acc", "ABC_1s", map[string]*strat.StratJob{"trend": {LastBarMS: last + 1_000}})
+	h.deps.Strategies.SetJobMap("acc", h.testKey("ABC", "1s"), map[string]*strat.StratJob{"trend": {LastBarMS: last + 1_000}})
 	if got := h.readStrategyStatus("acc", last+16_000); got[0].State != "normal" || len(h.strategyStatus.stalled) != 0 {
 		t.Fatalf("replacement inherited stall: %+v", got)
 	}
@@ -90,7 +101,7 @@ func TestStrategyStatusCalendarAndJobReplacement(t *testing.T) {
 func TestStrategyStatusConcurrentInitBar(t *testing.T) {
 	h := strategyStatusTestHandlers(true, true)
 	job := &strat.StratJob{Env: &ta.BarEnv{}, IsWarmUp: true}
-	h.deps.Strategies.SetJobMap("acc", "ABC_1m", map[string]*strat.StratJob{"trend": job})
+	h.deps.Strategies.SetJobMap("acc", h.testKey("ABC", "1m"), map[string]*strat.StratJob{"trend": job})
 	const period = 60_000
 	const barCount = 1_000
 	const finalBar = strategyStatusTestClose + barCount*period
@@ -121,7 +132,7 @@ func BenchmarkStrategyStatusRequest(b *testing.B) {
 			h := strategyStatusTestHandlers(true, true)
 			for i := range count {
 				last := strategyStatusTestClose - int64(i%2)*120_000
-				h.deps.Strategies.SetJobMap("acc", fmt.Sprintf("P%04d_1m", i), map[string]*strat.StratJob{"trend": {LastBarMS: last}})
+				h.deps.Strategies.SetJobMap("acc", h.testKey(fmt.Sprintf("P%04d", i), "1m"), map[string]*strat.StratJob{"trend": {LastBarMS: last}})
 			}
 			app := fiber.New()
 			app.Get("/strategy_status", func(c *fiber.Ctx) error {

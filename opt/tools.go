@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,12 +17,12 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/utils"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -33,7 +34,7 @@ import (
 )
 
 // CompareOrdersOptions describes one comparison without relying on process
-// configuration or the legacy runtime gate.
+// configuration.
 type CompareOrdersOptions struct {
 	Backtest   string
 	BotName    string
@@ -47,15 +48,8 @@ type CompareOrdersOptions struct {
 // boundary before its runtime is constructed.
 type CompareOrdersDeps struct {
 	Runtime  biz.RuntimeDeps
-	Identity *orm.ExSymbol
+	Identity *orm.Instrument
 	Logger   *zap.Logger
-	dateLoc  func(int64, string) string
-	legacy   bool
-}
-
-type legacyCompareOrdersOptions struct {
-	configs config.ArrString
-	CompareOrdersOptions
 }
 
 /*
@@ -63,55 +57,6 @@ CompareExgBTOrders
 Compare the exchange export order records with the backtest order records.
 对比交易所导出订单记录和回测订单记录。
 */
-func CompareExgBTOrders(args []string) error {
-	command := NewCompareExgBTOrdersCommand()
-	command.SetArgs(args)
-	return command.Execute()
-}
-
-func NewCompareExgBTOrdersCommand() *cobra.Command {
-	options := &legacyCompareOrdersOptions{CompareOrdersOptions: CompareOrdersOptions{AmountRate: 0.1, SkipUnhit: true}}
-	command := &cobra.Command{
-		Use: "cmp-orders", Aliases: []string{"cmp_orders"},
-		Short: "compare exchange orders with a backtest", Args: cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error { return compareExgBTOrdersLegacy(options) },
-	}
-	command.Flags().StringArrayVar((*[]string)(&options.configs), "config", nil, "config path; may be repeated")
-	command.Flags().StringVar(&options.BotName, "bot-name", "", "bot name used for live trading")
-	command.Flags().StringVar(&options.Account, "account", "", "account whose API key will fetch orders")
-	command.Flags().StringVar(&options.Backtest, "bt-path", "", "backtest order file")
-	command.Flags().Float64Var(&options.AmountRate, "amt-rate", 0.1, "amount difference threshold from 0 to 1")
-	command.Flags().BoolVar(&options.SkipUnhit, "skip-unhit", true, "skip backtest pairs with no exchange orders")
-	return command
-}
-
-func compareExgBTOrdersLegacy(options *legacyCompareOrdersOptions) error {
-	if options == nil {
-		return errs.NewMsg(core.ErrBadConfig, "comparison options are required")
-	}
-	core.SetRunMode(core.RunModeLive)
-	if err := biz.SetupComs(&config.CmdArgs{Configs: options.configs}); err != nil {
-		return err
-	}
-	sid, err := ReadBacktestOrderSID(options.Backtest)
-	if err != nil {
-		return err
-	}
-	identity := orm.GetSymbolByID(sid)
-	if identity == nil {
-		return errs.NewMsg(core.ErrInvalidSymbol, "backtest symbol SID %d not found", sid)
-	}
-	exchange, err := exg.GetWith(identity.Exchange, identity.Market, "")
-	if err != nil {
-		return err
-	}
-	if _, err = orm.LoadMarkets(exchange, false); err != nil {
-		return err
-	}
-	return compareExgBTOrders(options.CompareOrdersOptions, CompareOrdersDeps{
-		Identity: identity, Logger: log.L(), legacy: true,
-	})
-}
 
 // ReadBacktestOrderSID returns the stored symbol identity of the first
 // backtest order. The caller must resolve this SID through its own storage.
@@ -129,7 +74,6 @@ func ReadBacktestOrderSID(path string) (int32, *errs.Error) {
 // CompareExgBTOrdersWithRuntimeDeps compares downloaded exchange orders with
 // a backtest using only one explicit runtime and its resolved identity.
 func CompareExgBTOrdersWithRuntimeDeps(options CompareOrdersOptions, deps CompareOrdersDeps) error {
-	deps.dateLoc = NewReportDeps(deps.Runtime).dateStr
 	return compareExgBTOrders(options, deps)
 }
 
@@ -137,25 +81,27 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	if options.Account == "" || options.Backtest == "" || options.BotName == "" {
 		return errors.New("`exg-path/account` `bt-path` bot-name is required")
 	}
-	if deps.Identity == nil || deps.Identity.Exchange == "" || deps.Identity.Market == "" {
+	if deps.Identity == nil || deps.Identity.Scope == "" || deps.Identity.Kind == "" {
 		return errs.NewMsg(core.ErrBadConfig, "stored backtest symbol identity is required")
 	}
-	if !deps.legacy {
-		if deps.Runtime.Config == nil || deps.Runtime.Config.DataDir == "" || deps.Runtime.Exchange == nil || deps.Runtime.Core == nil {
-			return errs.NewMsg(core.ErrBadConfig, "comparison runtime dependencies are required")
-		}
-		if deps.Runtime.Core.ExgName != deps.Identity.Exchange || deps.Runtime.Core.Market != deps.Identity.Market {
-			return errs.NewMsg(core.ErrBadConfig, "comparison runtime identity does not match stored backtest symbol")
-		}
+	if deps.Runtime.Config == nil || deps.Runtime.Config.DataDir == "" || deps.Runtime.Markets.Len() == 0 || deps.Runtime.Core == nil {
+		return errs.NewMsg(core.ErrBadConfig, "comparison runtime dependencies are required")
 	}
+	reportDeps := NewReportDeps(deps.Runtime)
+	// the orders are compared on the trading venue of the market the stored back-test symbol belongs to
+	market := reportDeps.marketOf(deps.Identity)
+	if market == nil || !deps.Runtime.Symbols.InMarket(deps.Identity, market) {
+		return errs.NewMsg(core.ErrBadConfig, "comparison runtime identity does not match stored backtest symbol")
+	}
+	if _, tradeErr := market.TradeExchange(); tradeErr != nil {
+		return tradeErr
+	}
+	exgName := market.TradeVenueID()
 	logger := deps.Logger
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	dateLoc := deps.dateLoc
-	if dateLoc == nil {
-		dateLoc = btime.ToDateStrLoc
-	}
+	dateLoc := reportDeps.dateStr
 	btOrders, pairNums, startMS, endMS, err_ := readBackTestOrders(options.Backtest)
 	if err_ != nil {
 		return err_
@@ -163,18 +109,8 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	if len(btOrders) == 0 {
 		return errors.New("no batcktest orders found")
 	}
-	dataDir := config.GetDataDir()
-	if !deps.legacy {
-		dataDir = deps.Runtime.Config.DataDir
-	}
-	outDir := filepath.Join(dataDir, "exgOrders")
-	var exgOrders []*banexg.Order
-	var err *errs.Error
-	if deps.legacy {
-		exgOrders, err = loadExgOrders(options.Account, deps.Identity.Exchange, deps.Identity.Market, startMS, endMS, pairNums)
-	} else {
-		exgOrders, err = loadExgOrdersWithRuntimeDeps(deps.Runtime, options.Account, deps.Identity.Exchange, deps.Identity.Market, startMS, endMS, pairNums)
-	}
+	outDir := filepath.Join(deps.Runtime.Config.DataDir, "exgOrders")
+	exgOrders, err := loadExgOrdersWithRuntimeDeps(deps.Runtime, options.Account, exgName, exg.MarketTypeOf(deps.Identity.Kind, deps.Identity.Inverse), startMS, endMS, pairNums)
 	if err != nil {
 		return err
 	}
@@ -358,7 +294,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	logger.Info("dump exchange raw orders", zap.String("at", outPath))
 	outPath = fmt.Sprintf("%s/exg_orders.csv", outDir)
 	logger.Info("dump exchange orders", zap.String("at", outPath))
-	return DumpOrdersCSV(exgOdList, outPath)
+	return dumpOrdersCSV(exgOdList, outPath, reportDeps)
 }
 
 func loadExgOrdersWithRuntimeDeps(deps biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
@@ -384,27 +320,6 @@ func loadExgOrdersWithRuntimeDeps(deps biz.RuntimeDeps, account, exgName, market
 		return exgOrders[i].Timestamp < exgOrders[j].Timestamp
 	})
 	return exgOrders, nil
-}
-
-func loadExgOrders(account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
-	save, err := biz.GetExgOrderSet(account, exgName, market)
-	if err != nil {
-		return nil, err
-	}
-	pairs := utils.KeysOfMap(pairNums)
-	if err = save.Download(startMS, endMS, pairs, true); err != nil {
-		return nil, err
-	}
-	pairOrders, err := save.Get(startMS, endMS, pairs, "")
-	if err != nil {
-		return nil, err
-	}
-	var orders []*banexg.Order
-	for _, items := range pairOrders {
-		orders = append(orders, items...)
-	}
-	sort.Slice(orders, func(i, j int) bool { return orders[i].Timestamp < orders[j].Timestamp })
-	return orders, nil
 }
 
 func readBackTestOrders(path string) ([]*ormo.InOutOrder, map[string]int, int64, int64, error) {
@@ -912,15 +827,6 @@ func BtFactorsWithRuntimeDeps(args []string, deps biz.RuntimeDeps) error {
 	return btFactorsWithReportDeps(options, reportDeps)
 }
 
-// BtFactors preserves the public serial tool facade. It initializes the
-// package-level compatibility runtime once, then calls the same typed core as
-// the explicit RuntimeDeps entrypoint.
-func BtFactors(args []string) error {
-	command := NewBtFactorsCommand()
-	command.SetArgs(args)
-	return command.Execute()
-}
-
 type btFactorsOptions struct {
 	configs  config.ArrString
 	factor   string
@@ -930,15 +836,6 @@ type btFactorsOptions struct {
 	maxBack  string
 	interval string
 	download bool
-}
-
-// NewBtFactorsCommand preserves the standalone compatibility command.
-func NewBtFactorsCommand() *cobra.Command {
-	command, options := newBtFactorsCommand()
-	command.RunE = func(_ *cobra.Command, _ []string) error {
-		return btFactorsLegacy(options)
-	}
-	return command
 }
 
 // NewBtFactorsCommandWithRun builds the command for an explicit composition
@@ -952,24 +849,6 @@ func NewBtFactorsCommandWithRun(run func([]string) error) *cobra.Command {
 		return run(options.args())
 	}
 	return command
-}
-
-func btFactorsLegacy(options *btFactorsOptions) error {
-	var logFile string
-	if options.output != "" {
-		options.output = config.ParsePath(options.output)
-		if err := utils.EnsureDir(options.output, 0755); err != nil {
-			return err
-		}
-		logFile = filepath.Join(options.output, "out.log")
-	}
-	core.SetRunMode(core.RunModeBackTest)
-	if err := biz.SetupComsExg(&config.CmdArgs{Configs: options.configs, Logfile: logFile}); err != nil {
-		return err
-	}
-	deps := legacyReplayReportDeps()
-	deps.Exchange = exg.Default
-	return btFactorsWithReportDeps(options, deps)
 }
 
 func newBtFactorsCommand() (*cobra.Command, *btFactorsOptions) {
@@ -1015,15 +894,14 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 		return errs.NewMsg(core.ErrBadConfig, "factor runtime config is required")
 	}
 	parsePath := deps.Config.ParsePath
-	exchange := deps.Exchange
 	dateStr := deps.dateStr
 	if cfg.TimeRange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "factor time range is required")
 	}
 	startMs := cfg.TimeRange.StartMS
 	endMS := cfg.TimeRange.EndMS
-	if len(cfg.StakeCurrency) == 0 {
-		return errors.New("`stake_currency` in yml is required")
+	if cfg.BaseCurrency == "" {
+		return errors.New("`base_currency` in yml is required")
 	}
 	var tfSecs int
 	var orders []*ormo.InOutOrder
@@ -1040,7 +918,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 	if err != nil {
 		return err
 	}
-	var exsMap = make(map[int32]*orm.ExSymbol)
+	var exsMap = make(map[int32]*orm.Instrument)
 	var pairMap = make(map[string]int32)
 	var totalCost float64
 	var validOdNum int
@@ -1063,7 +941,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 				validOdNum += 1
 			}
 			if _, ok = pairMap[od.Symbol]; !ok {
-				var exs *orm.ExSymbol
+				var exs *orm.Instrument
 				exs, err = deps.symbol(od.Symbol)
 				if err != nil {
 					return err
@@ -1117,14 +995,26 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 				pBar.Add(int(add))
 			}
 		}
-		if deps.legacy {
-			err = orm.BulkDownOHLCV(exchange, exsMap, tf, startMs, endMS, 0, progress)
-		} else {
-			options := orm.NewKlineRuntimeOptions(deps.Core, cfg, deps.reportNowMS(), deps.Storage)
-			err = orm.BulkDownOHLCVWithOptions(exchange, exsMap, tf, startMs, endMS, 0, progress, options)
+		options := orm.NewKlineRuntimeOptions(deps.Core, cfg, deps.reportNowMS(), deps.Storage)
+		// every instrument is downloaded from the data venue of its own market
+		venues := make(map[string]banexg.BanExchange)
+		venueItems := make(map[string]map[int32]*orm.Instrument)
+		for sid, exs := range exsMap {
+			exchange := deps.dataExchange(exs)
+			if exchange == nil {
+				return errs.NewMsg(errs.CodeNotSupport, "%s belongs to no market of this runtime: no data venue", exs.Key())
+			}
+			id := exg.VenueID(exchange)
+			if venueItems[id] == nil {
+				venues[id], venueItems[id] = exchange, make(map[int32]*orm.Instrument)
+			}
+			venueItems[id][sid] = exs
 		}
-		if err != nil {
-			return err
+		for _, id := range slices.Sorted(maps.Keys(venues)) {
+			err = orm.BulkDownOHLCVWithOptions(venues[id], venueItems[id], tf, startMs, endMS, 0, progress, options)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	// 滚动测试因子
@@ -1167,9 +1057,12 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 		if err != nil {
 			return err
 		}
+		// the factor selects pair names: a name selects its instrument in every market that lists it
 		for _, s := range pairs {
-			if v, ok := pairOrders[s]; ok {
-				testOrders = append(testOrders, v...)
+			for _, sid := range sortedPairSids(pairOrders) {
+				if v := pairOrders[sid]; len(v) > 0 && v[0].Symbol == s {
+					testOrders = append(testOrders, v...)
+				}
 			}
 		}
 		rangeEnd += intvMSecs
@@ -1186,20 +1079,15 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 
 // CutOrdersInRangeWithRuntimeDeps performs the same replay-window clipping
 // with an explicit symbol catalog and storage owner.
-func CutOrdersInRangeWithRuntimeDeps(orders []*ormo.InOutOrder, startMS, endMS int64, deps biz.RuntimeDeps) (map[string][]*ormo.InOutOrder, *errs.Error) {
+func CutOrdersInRangeWithRuntimeDeps(orders []*ormo.InOutOrder, startMS, endMS int64, deps biz.RuntimeDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
 	return cutOrdersInRange(orders, startMS, endMS, NewReportDeps(deps))
 }
 
-// CutOrdersInRange preserves the package-level serial report tool.
-func CutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64) (map[string][]*ormo.InOutOrder, *errs.Error) {
-	return cutOrdersInRange(orders, startMS, endMS, legacyReportDeps())
-}
-
-func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *ReportDeps) (map[string][]*ormo.InOutOrder, *errs.Error) {
+func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *ReportDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
 	if err := deps.validateSeries(); err != nil {
 		return nil, err
 	}
-	pairOrders := make(map[string][]*ormo.InOutOrder)
+	pairOrders := make(map[int32][]*ormo.InOutOrder)
 	cloneIds := make(map[int64]bool)
 	for _, od := range orders {
 		enterMS := od.RealEnterMS()
@@ -1214,8 +1102,8 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 			curOd = od.Clone()
 			cloneIds[curOd.ID] = true
 		}
-		items, _ := pairOrders[od.Symbol]
-		pairOrders[od.Symbol] = append(items, curOd)
+		sid := deps.orderSid(od)
+		pairOrders[sid] = append(pairOrders[sid], curOd)
 	}
 	for pair, items := range pairOrders {
 		tfMap := make(map[string]int)
@@ -1231,14 +1119,14 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 			}
 		}
 		tfMSecs := int64(minTfSecs * 1000)
-		var exs *orm.ExSymbol
+		var exs *orm.Instrument
 		var err *errs.Error
-		exs, err = deps.symbol(pair)
+		exs, err = deps.pairInstrument(pair, items)
 		if err != nil {
 			return nil, err
 		}
 		var rows []*orm.DataSeries
-		queries, release, queryErr := deps.queries()
+		queries, release, queryErr := deps.queries(exs)
 		if queryErr != nil {
 			return nil, queryErr
 		}
@@ -1255,7 +1143,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 			return nil, errs.New(core.ErrInvalidBars, err_)
 		}
 		openMS := rows[0].TimeMS
-		queries, release, queryErr = deps.queries()
+		queries, release, queryErr = deps.queries(exs)
 		if queryErr != nil {
 			return nil, queryErr
 		}
@@ -1338,34 +1226,6 @@ func BuildBtResultWithRuntimeDeps(args *config.CmdArgs, deps biz.RuntimeDeps) *e
 		return err
 	}
 	_, err = calcBtResultWithDeps(orders, cfg.WalletAmounts, outDir, reportDeps)
-	return err
-}
-
-// BuildBtResult preserves the public serial report tool. It initializes the
-// compatibility runtime once and then calls the same typed report core.
-func BuildBtResult(args *config.CmdArgs) *errs.Error {
-	if args == nil {
-		return errs.NewMsg(errs.CodeParamRequired, "build backtest result args are required")
-	}
-	core.SetRunMode(core.RunModeBackTest)
-	if args.InPath == "" {
-		return errs.NewMsg(errs.CodeRunTime, "-in for orders.gob is required")
-	}
-	outDir := config.ParsePath(args.OutPath)
-	if outDir != "" {
-		if err := utils.EnsureDir(outDir, 0755); err != nil {
-			return errs.New(errs.CodeIOWriteFail, err)
-		}
-		args.Logfile = filepath.Join(outDir, "out.log")
-	}
-	if err := biz.SetupComsExg(args); err != nil {
-		return err
-	}
-	orders, err := ormo.LoadOrdersGob(config.ParsePath(args.InPath))
-	if err != nil {
-		return err
-	}
-	_, err = calcBtResultWithDeps(orders, config.WalletAmounts, outDir, legacyReplayReportDeps())
 	return err
 }
 

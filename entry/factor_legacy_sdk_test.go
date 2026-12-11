@@ -5,11 +5,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,15 +18,15 @@ import (
 func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
-	i := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
+	i := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	ex := &legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{}, orders: map[string]*banexg.Order{}, prices: map[string]float64{i.ID: 100}, books: map[string]int{}, cash: 1000, quoteDelay: 3 * time.Millisecond}
 	adapter, err := execution.NewBanexgAdapter(ctx, ex, execution.BanexgAdapterConfig{Account: key, Instruments: []execution.BanexgInstrument{{Symbol: i.ID, Instrument: i}}, Transport: &liveEntryTransport{key: key}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	risk := execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(1000), MaxVirtualGross: decimal.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000)}}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 1000, QuoteContext: func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 1000, QuoteContext: func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
 		return adapter.Observe(ctx, id)
 	}}
 	p := runtime.NewProcess()
@@ -47,14 +47,14 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 			t.Error(err)
 		}
 	}()
-	hubBridge := &biz.HubOrderBridgeConfig{Client: embedded.Port(), Account: key, Bridge: *bridge, WriterID: "ts-local-test", StatePath: filepath.Join(dir, "robot", "ts-local.json"), LocalAccount: true}
+	hubBridge := &biz.HubOrderBridgeConfig{Client: embedded.Port(), Account: key, Bridge: *bridge, WriterID: "ts-local-test", StatePath: filepath.Join(dir, "robot", "ts-local.json"), LocalAccount: true, SyncSend: true}
 	rt, err := p.NewRuntime(runtime.Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedExecution: &options, SharedMarketData: true, HubOrderBridge: hubBridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	account := rt.SharedExecution()
 	now := time.Now().UnixMilli()
-	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(1000)}}, AtMS: now}, {ID: "capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-1000)}, {Strategy: "ts", Amount: decimal.NewFromInt(1000)}}, AtMS: now}} {
+	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: now}, {ID: "capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: now}} {
 		if err := account.CashEvent(event); err != nil {
 			t.Fatal(err)
 		}
@@ -64,7 +64,7 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 	}
 	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
 	manager := biz.GetOdMgrWithState(rt.Trading, "default")
-	symbol := &orm.ExSymbol{ID: 1, Symbol: i.ID}
+	symbol := &orm.Instrument{ID: 1, Symbol: i.ID}
 	od, orderErr := manager.EnterOrder(symbol, "ws", &strat.EnterReq{StratName: "legacy", Tag: "fresh", Amount: 1})
 	if orderErr != nil {
 		t.Fatal(orderErr)

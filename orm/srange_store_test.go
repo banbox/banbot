@@ -202,7 +202,7 @@ func TestUpdateSRangesMergeOutOfOrderTouching(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90001)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -222,7 +222,7 @@ func TestUpdateSRangesSplitByDifferentHasData(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90002)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -246,7 +246,7 @@ func TestUpdateSRangesMixedUpdatesInvariant(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90003)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -275,7 +275,7 @@ func TestGetCoveredRangesOnlyHasData(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90004)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -306,7 +306,7 @@ func TestGetCoveredRangesCacheFalseSpanMasksStaleDB(t *testing.T) {
 	}
 	const (
 		sid = int32(90040)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
@@ -328,7 +328,7 @@ func TestGetCoveredRangesCacheTouchingBoundaryDoesNotMaskDB(t *testing.T) {
 	}
 	const (
 		sid = int32(90041)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
@@ -351,7 +351,7 @@ func TestGetCoveredRangesPartialCachePreservesDBCoverageOutsideWindow(t *testing
 	}
 	const (
 		sid = int32(90043)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
@@ -374,7 +374,7 @@ func TestLoadSRangesSpansFromDBDoesNotRollbackCache(t *testing.T) {
 	}
 	const (
 		sid = int32(90042)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	wantCache := []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}}
@@ -449,7 +449,7 @@ func TestUpdateSRangesRandomInvariant(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90005)
-		tbl = "kline_1m"
+		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -510,7 +510,7 @@ func TestUpdateSRangesWithHolesNoHoles(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90010)
-		tbl = "kline_1h"
+		tbl = "bar_crypto_1h"
 		tf  = "1h"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -531,7 +531,7 @@ func TestUpdateSRangesWithHolesSingleHole(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90011)
-		tbl = "kline_1h"
+		tbl = "bar_crypto_1h"
 		tf  = "1h"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -557,7 +557,7 @@ func TestUpdateSRangesWithHolesHoleCoversAll(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90012)
-		tbl = "kline_1h"
+		tbl = "bar_crypto_1h"
 		tf  = "1h"
 	)
 	cleanSRanges(t, sid, tbl, tf)
@@ -578,7 +578,7 @@ func TestUpdateSRangesWithHolesOverwritesPrevious(t *testing.T) {
 	ensureQDBPool(t)
 	const (
 		sid = int32(90013)
-		tbl = "kline_1h"
+		tbl = "bar_crypto_1h"
 		tf  = "1h"
 	)
 	cleanSRanges(t, sid, tbl, tf)

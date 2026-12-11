@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 func TestTransientAccountReadErrorTable(t *testing.T) {
@@ -38,7 +38,7 @@ func TestTransientAccountReadErrorTable(t *testing.T) {
 	if transientAccountReadError(nil) {
 		t.Error("nil must not be transient")
 	}
-	if transientAccountReadError(errors.New("plain")) || transientAccountReadError(errs.NewMsg(errs.CodeNoMarketForPair, "other code")) {
+	if transientAccountReadError(errors.New("plain")) || transientAccountReadError(errs.NewMsg(errs.CodeSymbolInvalid, "other code")) {
 		t.Error("non-transient errors misclassified")
 	}
 	// A typed-nil *errs.Error is never produced as a non-nil error by the code
@@ -302,7 +302,7 @@ func TestReportWorkerPersistentCashMismatchFreezesAndStops(t *testing.T) {
 	rig.wake()
 	rig.assertHealthy("baseline")
 	before, _ := rig.fake.counts()
-	if err := rig.fake.ApplyCash(decimal.NewFromInt(7)); err != nil { // external change, no funding record
+	if err := rig.fake.ApplyCash(dnum.NewFromInt(7)); err != nil { // external change, no funding record
 		t.Fatal(err)
 	}
 	rig.wake()
@@ -335,7 +335,7 @@ func TestReportWorkerSnapshotFailureNonTransientFreezes(t *testing.T) {
 
 func TestReportWorkerFundingFetchedOnDemandAfterCashChange(t *testing.T) {
 	rig := newReportRig(t)
-	var pendingFunding decimal.Decimal // settlement the venue has published but the ledger lacks
+	var pendingFunding dnum.Dec // settlement the venue has published but the ledger lacks
 	rig.fake.set(func() {
 		rig.fake.onRecover = func(ctx context.Context, b *SharedAccountBorrow) error {
 			if pendingFunding.IsZero() {

@@ -55,16 +55,14 @@ func TestResolveDataDirUsesEnvironmentWhenExplicitIsEmpty(t *testing.T) {
 }
 
 func TestLoadRuntimeSnapshotDoesNotInstallGlobals(t *testing.T) {
-	previousDir, previousName, previousMode := DataDir, Name, core.RunMode
+	previousDir, previousMode := DataDir, core.RunMode
 	args := &CmdArgs{DataDir: t.TempDir(), NoDefault: true, ConfigData: `
 name: isolated
 env: dry_run
-exchange:
-  name: binance
-market_type: linear
+markets:
+  crypto: {venue: binance, type: linear, quote: USDT}
 time_start: "2024-01-01"
 time_end: "2024-01-02"
-stake_currency: [USDT]
 pairs: [BTC]
 accounts:
   zeta: {}
@@ -73,10 +71,18 @@ accounts:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.View().Pairs[0] != "BTC/USDT:USDT" || snapshot.DefaultAccount() != "default" {
-		t.Fatal("runtime configuration was not normalized")
+	view := snapshot.View()
+	// symbols are resolved at runtime through the catalog: config no longer rewrites them
+	if view.Name != "isolated" || len(view.Pairs) != 1 || view.Pairs[0] != "BTC" || snapshot.DefaultAccount() != "default" {
+		t.Fatalf("runtime configuration was not loaded: %#v", view)
 	}
-	if DataDir != previousDir || Name != previousName || core.RunMode != previousMode || args.Inited {
+	market := view.Markets["crypto"]
+	if market == nil || market.Profile != "crypto" || market.Type != "linear" || len(market.Quote) != 1 ||
+		market.Quote[0] != "USDT" || view.BaseCurrency != "USDT" || view.Accounts["zeta"].Venue != "binance" ||
+		view.LimitVolSecs != 10 || view.SpiderAddr != "127.0.0.1:6789" {
+		t.Fatalf("runtime configuration was not normalized: %#v", view)
+	}
+	if DataDir != previousDir || core.RunMode != previousMode || args.Inited {
 		t.Fatal("loading runtime configuration modified process or caller state")
 	}
 }

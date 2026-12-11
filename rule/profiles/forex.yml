@@ -1,0 +1,38 @@
+# Margin FX and CFDs at an OTC broker.
+# Contract size (units per lot), pip/tick, margin rate and swap rates are per instrument
+# and per broker; they must come from the venue.
+name: forex
+desc: margin FX and CFDs
+timezone: America/New_York # the trading day rolls at 17:00 New York
+default:
+  tradability:
+    sell_lock_days: 0
+    short_allowed: true
+    price_limit: none
+    sessions:
+      default: continuous
+  sizing:
+    odd_lot: any
+  # Spread-only pricing is the common retail default, so there is no commission component.
+  # A commission account adds one, e.g.
+  #   fees: [{name: commission, type: commission, basis: notional, rate: 0.00002}]
+  fees: []
+  margin:
+    # UNVERIFIED fallback: 3.33% (30:1), the ESMA retail cap for major pairs; US retail is
+    # 2% for majors and 5% for others.
+    mode: rate
+    rate: 0.0333
+  settlement:
+    cash_days: 0
+    cash_reuse: true
+    swap: true # overnight financing at the daily rollover
+  position:
+    mode: net
+    cover: none
+rules:
+  - match: {asset: cfd}
+    set:
+      margin:
+        rate: 0.05 # UNVERIFIED fallback: ESMA retail cap for major indices (20:1); shares are 20%
+      settlement:
+        dividend: true # cash adjustments on ex-dates

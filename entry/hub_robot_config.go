@@ -12,14 +12,13 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -40,63 +39,53 @@ func robotHubSocket(spec *config.RunSpec, account, dataDir string) (string, erro
 }
 
 func robotPublicSnapshot(snapshot *config.Snapshot) (*config.Snapshot, error) {
-	if snapshot == nil || snapshot.View() == nil || snapshot.View().Exchange == nil {
-		return nil, errors.New("hub robot: exchange configuration required")
+	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 {
+		return nil, errors.New("hub robot: `markets` configuration required")
 	}
 	public := snapshot.Clone()
 	public.View().Accounts = nil
-	public.View().Exchange.Items = nil
+	public.View().Venues = nil
+	for _, market := range public.View().Markets {
+		if market != nil {
+			market.Options = nil
+		}
+	}
 	return public, nil
 }
 
+// ensureRobotPublicExchange creates the public venue sessions of a Hub robot: every market of the configuration,
+// without credentials. Each account of the robot then trades the markets of its own broker (accountVenue).
 func ensureRobotPublicExchange(session *explicitEntrySession, public *config.Snapshot) error {
-	session.exchangeMu.Lock()
-	defer session.exchangeMu.Unlock()
-	if session.exchange != nil {
+	if session.liveMarkets() != nil {
 		return errors.New("hub robot: public exchange already initialized")
 	}
-	exchange, err := exg.NewForRuntime(public, session.netDisable)
-	if err != nil {
+	if _, err := session.ensureVenues(public, core.RunModeLive); err != nil {
 		return err
 	}
-	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: session.ctx}); err != nil {
-		_ = exchange.Close()
-		return err
-	}
-	session.exchange = exchange
 	return nil
 }
 
-func robotPublicBinding(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Snapshot, c runner.Config) (FactorLiveBinding, error) {
+// robotPublicBinding resolves what one account of a Hub robot registers, from public venue metadata only: the
+// account key (broker session, account, settlement currency), the instruments the account trades and the ones
+// it refuses. c keeps the supported units and its settlement currency (bindingUnits); a time-series account is
+// completed by its caller before (completeTimeSeriesAccount).
+func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, snapshot *config.Snapshot, c *runner.Config) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
-	if snapshot == nil || snapshot.View() == nil || snapshot.View().Exchange == nil || exchange == nil {
+	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || venue == nil || venue.Exchange == nil || c == nil {
 		return binding, errors.New("hub robot: public exchange required")
 	}
 	cfg := snapshot.View()
-	if (cfg.Env != core.RunEnvProd && cfg.Env != core.RunEnvDryRun) || cfg.MarketType != banexg.MarketLinear {
-		return binding, errors.New("hub robot: prod/dry_run linear market required")
+	if cfg.Env != core.RunEnvProd && cfg.Env != core.RunEnvDryRun {
+		return binding, errors.New("hub robot: prod/dry_run environment required")
 	}
-	binding.Account = execution.AccountKey{VenueSessionIdentity: cfg.Exchange.Name + "/linear/" + cfg.Env, Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
-	binding.Symbols = map[int32]*orm.ExSymbol{}
-	for sid, symbol := range c.Snapshot.SIDMap {
-		market, err := exchange.GetMarket(symbol)
-		if err != nil {
-			return binding, err
-		}
-		if market == nil {
-			return binding, errors.New("hub robot: missing normalized public market")
-		}
-		binding.Symbols[sid] = &orm.ExSymbol{ID: sid, Symbol: symbol, Exchange: cfg.Exchange.Name, Market: cfg.MarketType, Combined: market.Combined}
-		if unit, ok := c.Execution.Instruments[sid]; ok {
-			expected, err := execution.InstrumentFromBanexgMarket(unit.ID, market, exchange.GetExg().CurrenciesByCode[market.Settle])
-			if err != nil {
-				return binding, err
-			}
-			if !hubInstrumentMatches(unit, expected) {
-				return binding, fmt.Errorf("hub robot: SID %d instrument disagrees with public market", sid)
-			}
-		}
+	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg.BaseCurrency)
+	if err != nil {
+		return binding, fmt.Errorf("hub robot: %w", err)
 	}
+	logRefused(c.AccountID, refused)
+	binding.Account = execution.AccountKey{VenueSessionIdentity: venue.Identity(cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	binding.Symbols = symbols
+	binding.venue, binding.refused, binding.units = venue, refused, units
 	binding.Record = func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 		if series == nil || series.TimeMS < 0 || received < 0 {
 			return factor.VersionRecord{}, errors.New("factor: invalid live observation")
@@ -114,15 +103,34 @@ func robotPublicBinding(ctx context.Context, exchange banexg.BanExchange, snapsh
 	return binding, ctx.Err()
 }
 
+// robotTSBinding is robotPublicBinding for a pure time-series account: once its instruments and settlement
+// currency are resolved, the declaration is completed with its capital and funding policy and the account key
+// is rebuilt for the completed declaration.
+func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, root *config.Config, public *config.Snapshot, c *runner.Config) (FactorLiveBinding, error) {
+	binding, err := robotPublicBinding(ctx, venue, markets, public, c)
+	if err != nil {
+		return binding, err
+	}
+	if err := completeTimeSeriesAccount(root, c); err != nil {
+		return binding, err
+	}
+	return binding, nil
+}
+
 func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding) (execution.AccountKey, error) {
 	key := binding.Account
 	if len(configs) == 0 || snapshot == nil || snapshot.View() == nil {
 		return key, errors.New("hub robot: account configuration required")
 	}
 	cfg := snapshot.View()
+	// one Hub account owns the session of the account's broker
+	broker, marketType, label, venueErr := registrationVenue(cfg, binding, key.Account)
+	if venueErr != nil {
+		return key, venueErr
+	}
 	first := configs[0]
 	e := first.Execution
-	request := HubAccountConfig{Exchange: cfg.Exchange.Name, Capital: map[execution.StrategyID]decimal.Decimal{}, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{}}}
+	request := HubAccountConfig{Exchange: broker, Capital: map[execution.StrategyID]dnum.Dec{}, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{}}}
 	units := map[string]execution.BanexgInstrument{}
 	for _, c := range configs {
 		if c.AccountID != key.Account || c.Manifest.Currency != key.SettlementDomain {
@@ -130,16 +138,36 @@ func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, s
 		}
 		if c.StrategyID != "" {
 			id := execution.StrategyID(c.StrategyID)
-			request.Capital[id] = decimal.NewFromFloat(c.InitialNAV)
+			request.Capital[id] = dnum.NewFromFloat(c.InitialNAV)
 			request.Risk.StrategyGrossLimits[id] = c.Execution.StrategyGrossLimit
 		}
 		for sid, unit := range c.Execution.Instruments {
 			symbol := c.Snapshot.SIDMap[sid]
+			if binding.refused[symbol] != nil {
+				// not traded by this account (another market's instrument, or one the ledger refuses)
+				continue
+			}
 			units[unit.ID] = execution.BanexgInstrument{Symbol: symbol, Instrument: unit}
 		}
 	}
 	for _, unit := range binding.AccountInstruments {
 		units[unit.Instrument.ID] = unit
+	}
+	for _, resolved := range binding.units {
+		// derived (rule-bound) units replace their name-only declaration; the host re-derives them from its
+		// own venue metadata with the same rule profile and calendar
+		if resolved.Unit.Instrument.ID != "" {
+			if _, declared := units[resolved.Unit.Instrument.ID]; declared {
+				units[resolved.Unit.Instrument.ID] = resolved.Unit
+			}
+		}
+		if resolved.Market == nil || resolved.Symbol == nil {
+			continue
+		}
+		if request.Markets == nil {
+			request.Markets = map[string]HubInstrumentMarket{}
+		}
+		request.Markets[resolved.Symbol.Symbol] = HubInstrumentMarket{Profile: resolved.Market.Profile, DataVenue: resolved.Market.DataVenueID(), DataType: marketTypeOf(resolved.Market), Override: marketRuleOverride(resolved.Market, resolved.Symbol).String()}
 	}
 	if binding.Legacy != nil {
 		for id, capital := range binding.Legacy.capital {
@@ -152,7 +180,8 @@ func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, s
 		return key, err
 	}
 	for _, unit := range units {
-		if unit.Leverage == 0 {
+		if unit.Leverage == 0 && !unit.Instrument.IsSpot() {
+			// the declared account leverage applies to margined instruments only
 			unit.Leverage = leverage
 		}
 		request.Instruments = append(request.Instruments, unit)
@@ -177,22 +206,22 @@ func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, s
 		if nav <= 0 {
 			nav = first.InitialNAV
 		}
-		request.PaperCash = decimal.NewFromFloat(nav)
+		request.PaperCash = dnum.NewFromFloat(nav)
 		feeRate := first.Manifest.Costs.FeeRate
 		if feeRate == 0 && pureTimeSeriesAccount(configs) {
 			// A time-series account declares no factor cost model; without this
 			// its simulated fills would be free. Use the taker fee the exchange
 			// section configures for this market, as the wallet-based dry run did.
 			var feeErr error
-			if feeRate, feeErr = configuredTakerFee(cfg); feeErr != nil {
+			if feeRate, feeErr = configuredTakerFee(cfg, broker, marketType); feeErr != nil {
 				return key, feeErr
 			}
 			if feeRate == 0 {
-				log.Warn("dry_run fills are simulated without fees: set exchange.<name>.fees.<market>.taker", zap.String("account", key.Account), zap.String("exchange", cfg.Exchange.Name), zap.String("market", cfg.MarketType))
+				log.Warn("dry_run fills are simulated without fees: set venues.<id>.fees.<type>.taker", zap.String("account", key.Account), zap.String("venue", broker), zap.String("market", label))
 			}
 		}
-		request.PaperFee = decimal.NewFromFloat(feeRate)
-		request.PaperSlippage = decimal.NewFromFloat(first.Manifest.Costs.SlippageRate)
+		request.PaperFee = dnum.NewFromFloat(feeRate)
+		request.PaperSlippage = dnum.NewFromFloat(first.Manifest.Costs.SlippageRate)
 		for _, c := range configs {
 			if c.Manifest.Costs.FeeRate != first.Manifest.Costs.FeeRate || c.Manifest.Costs.SlippageRate != first.Manifest.Costs.SlippageRate {
 				return key, errors.New("hub robot: inconsistent account paper costs")
@@ -238,24 +267,64 @@ func pureTimeSeriesAccount(configs []runner.Config) bool {
 	return len(configs) > 0
 }
 
-// configuredTakerFee reads exchange.<name>.fees.<market>.taker, the same
-// option the exchange session uses to calculate fees. A missing section yields
-// zero; a malformed or out-of-range value is an error.
-func configuredTakerFee(cfg *config.Config) (float64, error) {
-	if cfg == nil || cfg.Exchange == nil {
+// registrationVenue names the broker session a Hub account registration is for: the binding's resolved venue,
+// else (a binding built without a session) the account's broker and the one market type its markets declare.
+func registrationVenue(cfg *config.Config, binding FactorLiveBinding, account string) (broker, marketType, label string, err error) {
+	if venue := binding.venue; venue != nil {
+		if len(venue.Markets) > 0 {
+			label = venue.Markets[0].Label
+		}
+		return venue.VenueID, venue.Type, label, nil
+	}
+	broker, brokerErr := accountBroker(cfg, account)
+	if brokerErr != nil {
+		return "", "", "", brokerErr
+	}
+	found := false
+	for _, name := range cfg.MarketLabels() {
+		market := cfg.Markets[name]
+		if market == nil || market.TradeVenue() != broker {
+			continue
+		}
+		if found && market.Type != marketType {
+			return "", "", "", errNotTraded("account %s trades venue %s through several sessions (markets %s and %s): one execution account drives one venue session", account, broker, label, name)
+		}
+		if !found {
+			found, marketType, label = true, market.Type, name
+		}
+	}
+	if !found {
+		return "", "", "", errNotTraded("account %s has no trading venue: no market trades on %s", account, broker)
+	}
+	return broker, marketType, label, nil
+}
+
+// configuredTakerFee reads venues.<venue>.fees.<type>.taker for the broker session of an account (overlaid with
+// the options of the first market that trades on it with that type), the same option the venue session uses to
+// calculate fees. It prices the simulated fills of plain instrument descriptors; rule-bound instruments pay the
+// itemised fees of their rule set. A missing section yields zero; a malformed or out-of-range value is an error.
+func configuredTakerFee(cfg *config.Config, venue, marketType string) (float64, error) {
+	if cfg == nil || len(cfg.Markets) == 0 || venue == "" {
 		return 0, nil
 	}
-	raw, ok := cfg.Exchange.Items[cfg.Exchange.Name]["fees"]
+	var market *config.MarketConfig
+	for _, label := range cfg.MarketLabels() {
+		if candidate := cfg.Markets[label]; candidate != nil && candidate.TradeVenue() == venue && candidate.Type == marketType {
+			market = candidate
+			break
+		}
+	}
+	raw, ok := cfg.VenueOptions(venue, market)["fees"]
 	if !ok || raw == nil {
 		return 0, nil
 	}
 	var fees map[string]map[string]float64
 	if err := mapstructure.Decode(raw, &fees); err != nil {
-		return 0, fmt.Errorf("hub robot: invalid exchange.%s.fees: %w", cfg.Exchange.Name, err)
+		return 0, fmt.Errorf("hub robot: invalid venues.%s.fees: %w", venue, err)
 	}
-	taker := fees[cfg.MarketType]["taker"]
+	taker := fees[marketType]["taker"]
 	if taker < 0 || taker >= 1 || math.IsNaN(taker) {
-		return 0, fmt.Errorf("hub robot: exchange.%s.fees.%s.taker must be a rate in [0, 1): %v", cfg.Exchange.Name, cfg.MarketType, taker)
+		return 0, fmt.Errorf("hub robot: venues.%s.fees.%s.taker must be a rate in [0, 1): %v", venue, marketType, taker)
 	}
 	return taker, nil
 }

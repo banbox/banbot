@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func bootstrapService(t *testing.T) (*SharedAccountBorrow, *SharedAccount) {
@@ -16,7 +16,7 @@ func bootstrapService(t *testing.T) (*SharedAccountBorrow, *SharedAccount) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter, err := NewPaperAdapter(intentPrice("1000"), decimal.Zero, decimal.Zero)
+	adapter, err := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func bootstrapService(t *testing.T) (*SharedAccountBorrow, *SharedAccount) {
 
 func TestBootstrapCapitalAllocatesActualCashAndIsIdempotent(t *testing.T) {
 	borrow, service := bootstrapService(t)
-	capital := map[StrategyID]decimal.Decimal{"s1": decimal.NewFromInt(300), "s2": decimal.NewFromInt(200)}
+	capital := map[StrategyID]dnum.Dec{"s1": dnum.NewFromInt(300), "s2": dnum.NewFromInt(200)}
 	if err := borrow.BootstrapCapital(context.Background(), capital, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -43,10 +43,10 @@ func TestBootstrapCapitalAllocatesActualCashAndIsIdempotent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !snapshot.AccountSettledCash.Equal(decimal.NewFromInt(1000)) || !snapshot.SyntheticStrategyCash["s1"].Equal(decimal.NewFromInt(300)) || !snapshot.SyntheticStrategyCash["s2"].Equal(decimal.NewFromInt(200)) {
+	if !snapshot.AccountSettledCash.Equal(dnum.NewFromInt(1000)) || !snapshot.SyntheticStrategyCash["s1"].Equal(dnum.NewFromInt(300)) || !snapshot.SyntheticStrategyCash["s2"].Equal(dnum.NewFromInt(200)) {
 		t.Fatalf("unexpected bootstrap snapshot: %+v", snapshot)
 	}
-	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]decimal.Decimal{"s1": decimal.NewFromInt(1)}, 20); err != nil {
+	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]dnum.Dec{"s1": dnum.NewFromInt(1)}, 20); err != nil {
 		t.Fatal(err)
 	}
 	var after AccountSnapshot
@@ -57,7 +57,7 @@ func TestBootstrapCapitalAllocatesActualCashAndIsIdempotent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !after.SyntheticStrategyCash["s1"].Equal(decimal.NewFromInt(300)) {
+	if !after.SyntheticStrategyCash["s1"].Equal(dnum.NewFromInt(300)) {
 		t.Fatalf("idempotent bootstrap changed capital: %+v", after)
 	}
 	_ = service
@@ -65,7 +65,7 @@ func TestBootstrapCapitalAllocatesActualCashAndIsIdempotent(t *testing.T) {
 
 func TestBootstrapCapitalRejectsOverBudget(t *testing.T) {
 	borrow, _ := bootstrapService(t)
-	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]decimal.Decimal{"s1": decimal.NewFromInt(1001)}, 1); err == nil {
+	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]dnum.Dec{"s1": dnum.NewFromInt(1001)}, 1); err == nil {
 		t.Fatal("expected over-budget rejection")
 	}
 	var snapshot AccountSnapshot
@@ -97,7 +97,7 @@ func TestBootstrapCapitalRejectsExistingExposure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base, err := NewPaperAdapter(intentPrice("1000"), decimal.Zero, decimal.Zero)
+	base, err := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestBootstrapCapitalRejectsExistingExposure(t *testing.T) {
 	defer borrow.Release()
 	defer service.Close()
 	defer registry.Close()
-	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]decimal.Decimal{"s": decimal.NewFromInt(1)}, 1); err == nil {
+	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]dnum.Dec{"s": dnum.NewFromInt(1)}, 1); err == nil {
 		t.Fatal("expected exposure rejection")
 	}
 	var snap AccountSnapshot

@@ -19,7 +19,7 @@ import (
 
 type liveHooksFixture struct {
 	f      *sharedTriggerFixture
-	symbol *orm.ExSymbol
+	symbol *orm.Instrument
 	sub    *strat.DataSub
 	job    *strat.StratJob
 }
@@ -28,7 +28,7 @@ type liveHooksFixture struct {
 func newLiveHooksFixture(t *testing.T, setup func(*strat.TradeStrat), mods ...func(*Options)) *liveHooksFixture {
 	t.Helper()
 	f := newSharedTriggerFixture(t)
-	opts := Options{Mode: core.RunModeBackTest, Config: &config.Config{Exchange: &config.ExchangeConfig{Name: "observer"}, MarketType: "linear"}, Exchange: &observerRuntimeExchange{}, AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedOrderBridge: f.bridge}
+	opts := Options{Mode: core.RunModeBackTest, Config: observerConfig(), Markets: observerMarkets(), AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedOrderBridge: f.bridge}
 	for _, mod := range mods {
 		mod(&opts)
 	}
@@ -38,15 +38,15 @@ func newLiveHooksFixture(t *testing.T, setup func(*strat.TradeStrat), mods ...fu
 	}
 	f.rt = rt
 	rt.Clock.SetTimeMS(100)
-	f.rt.Market.Prices.SetBarPriceAt(100, "BTC", 100)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC", Exchange: "observer", Market: "linear"}
-	if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC", Scope: "observer", Kind: orm.KindPerp}
+	f.rt.Market.Prices.SetBarPriceAt(100, symbol, 100)
+	if err := rt.Symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}
-	sub := &strat.DataSub{Source: orm.SeriesSourceKline, ExSymbol: symbol, TimeFrame: "1m"}
+	sub := &strat.DataSub{Source: orm.SeriesSourceKline, Ins: symbol, TimeFrame: "1m"}
 	stg := &strat.TradeStrat{Name: "legacy"}
 	setup(stg)
-	job := &strat.StratJob{Account: "default", Symbol: symbol, TimeFrame: "1m", Strat: stg, Env: &ta.BarEnv{Exchange: "observer", MarketType: "linear", Symbol: "BTC", TimeFrame: "1m", TFMSecs: 60000}}
+	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "1m", Strat: stg, Env: &ta.BarEnv{Exchange: "observer", MarketType: "linear", Symbol: "BTC", TimeFrame: "1m", TFMSecs: 60000}}
 	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*strat.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +80,8 @@ func TestLiveDerivedTimeoutWithoutAnotherBar(t *testing.T) {
 		})
 	})
 	r := x.f.rt
-	eth := &orm.ExSymbol{ID: 2, Symbol: "ETH", Exchange: "observer", Market: "linear"}
-	if err := r.Symbols.CacheExSymbolChecked(eth); err != nil {
+	eth := &orm.Instrument{ID: 2, Symbol: "ETH", Scope: "observer", Kind: orm.KindPerp}
+	if err := r.Symbols.CacheChecked(eth); err != nil {
 		t.Fatal(err)
 	}
 	x.job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
@@ -89,12 +89,12 @@ func TestLiveDerivedTimeoutWithoutAnotherBar(t *testing.T) {
 		t.Fatal(err)
 	}
 	ethWarm := x.bar(60_000, true)
-	ethWarm.Sid, ethWarm.ExSymbol = eth.ID, eth
+	ethWarm.Sid, ethWarm.Ins = eth.ID, eth
 	ethWarm.Values["close"] = 78.0
 	x.feed(t, ethWarm)
 	x.feed(t, x.bar(60_000, true))
 	ethClosed := x.bar(120_000, false)
-	ethClosed.Sid, ethClosed.ExSymbol = eth.ID, eth
+	ethClosed.Sid, ethClosed.Ins = eth.ID, eth
 	ethClosed.Values["close"] = 78.0
 	x.feed(t, ethClosed)
 	x.feed(t, x.bar(120_000, false))
@@ -278,7 +278,7 @@ func TestSeriesObserverReceivesLiveRowsSkipsWarmupAndIsolatesFailures(t *testing
 	mu.Lock()
 	defer mu.Unlock()
 	first := got[0]
-	if first.Pair != "BTC" || first.ExgName != "observer" || first.TFSecs != 60 || len(first.Rows) != 1 {
+	if first.Sid != 1 || first.Market != x.f.rt.Symbols.MarketOfSID(1).Label || first.TFSecs != 60 || len(first.Rows) != 1 {
 		t.Fatalf("unexpected message %+v", first)
 	}
 	for _, m := range got {
@@ -297,7 +297,7 @@ func TestSeriesObserverReceivesLiveRowsSkipsWarmupAndIsolatesFailures(t *testing
 func TestExecutionPathLoadsStrategyPerformanceOnlyWhenEnabled(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		dir := t.TempDir()
-		body := "legacy:\n  perf:\n    BTC_1m: \"6|1.5|1.25\"\n"
+		body := "legacy:\n  perf:\n    1_1m: \"6|1.5|1.25\"\n"
 		if err := os.WriteFile(filepath.Join(dir, "strat_perfs.yml"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -305,7 +305,7 @@ func TestExecutionPathLoadsStrategyPerformanceOnlyWhenEnabled(t *testing.T) {
 			o.DataDir = dir
 			o.Config.StratPerf = &config.StratPerfConfig{Enable: enabled}
 		})
-		perf, ok := x.f.rt.Core.JobPerfValue(core.KeyStratPairTf("legacy", "BTC", "1m"))
+		perf, ok := x.f.rt.Core.JobPerfValue(core.KeyStratSidTf("legacy", 1, "1m"))
 		if enabled && (!ok || perf.Score != 1.25 || perf.Num != 6) {
 			t.Fatalf("enabled: perf not loaded: %+v %v", perf, ok)
 		}

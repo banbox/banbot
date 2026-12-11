@@ -4,9 +4,9 @@ The core package provides system core data structures, constants, and error defi
 
 ## Runtime State
 
-Task-scoped mutable core state is represented by `core.State` and is owned by `runtime.Runtime` when a task is created. It contains the run mode and environment, symbol and market state, order books, job performance, and that task's own cancellation signal. New components should receive this state through Runtime-injected concrete state or dependency projections rather than reading or writing package-level variables.
+Task-scoped mutable core state is represented by `core.State` and is owned by `runtime.Runtime` when a task is created. It contains the run mode and environment, symbol and market state, order books, job performance, and that task's own cancellation signal. Components receive this state through Runtime-injected concrete state or dependency projections. The task's markets are `State.Markets []MarketRef` (in label order, set once when the task is created); pairs, no-entry windows, order books and job performance exist only as `*State` methods, not as package variables.
 
-Package-level APIs such as `Setup`, `SetRunMode`, `SetRunEnv`, and `Sleep` remain for older embedded callers. They are compatibility paths and should not be used by new execution flows that must run alongside other tasks.
+The package level keeps process-wide items only: run mode/environment flags (`RunMode`, `RunEnv`, `EnvReal`, `LiveMode`, `BackTestMode`), `Ctx`/`StopAll`/`BotRunning`, `Cache`, the version constants, and the functions operating on them (`Setup`, `SetRunMode`, `SetRunEnv`, `Sleep`). They apply to the whole process and provide no isolation between tasks.
 
 ## Core Structures
 
@@ -34,12 +34,36 @@ Field descriptions:
 - `Delta float64` - Multiplier for total profit before logarithmic processing
 
 ### JobPerf
-Job performance structure, used to record strategy performance on specific trading pairs and time periods.
+Job performance structure, used to record strategy performance on a specific instrument (sid) and time period.
 
 Field descriptions:
 - `Num int` - Number of orders
 - `TotProfit float64` - Total profit
-- `Score float64` - Order multiplier, less than 1 indicates need to reduce order size. When Score equals PrefMinRate(0.001), will directly use MinStakeAmount
+- `Score float64` - Order multiplier, less than 1 indicates need to reduce order size, at least `PrefMinRate`(0.001); the stake is scaled by it (`GetAmount(amount float64) float64`), and the minimum order size comes from the instrument rule set (lot / minimum notional)
+
+## Market and instrument state of State {#state}
+
+Everything in `core.State` that relates to an instrument is keyed by sid (`orm.Instrument.ID`, `int32`); one symbol in two markets is two sids.
+
+### MarketRef
+The identity of one configured market of a task, plain data (for logs, reports and web payloads); the live market context (venue sessions, accounts) is `exg.MarketCtx`.
+
+- `Label string` - Market label (the key under `markets` in the configuration)
+- `Profile string` - Rule profile
+- `DataVenue string` - Data venue id
+- `TradeVenue string` - Trading venue id, empty = research / backtest only
+- `Type string` - Venue market type, empty = the venue's default
+
+`State.Markets []MarketRef` is in label order and set once when the task is created; read it with `MarketRefs()`, `MarketLabels() []string` and `MarketRef(label string) (MarketRef, bool)`.
+
+### Instrument admission and bans
+- `Pairs []int32`, `SetPairs(pairs, additionalAllowed []int32)`, `PairEnabled(sid int32) bool`, `AdmissionPairs() []int32`, `SetAdmissionPair(sid int32, enabled bool)`: the task's current instrument set and order admission
+- `SetPairBanUntil(sid int32, untilMS int64)` (a non-positive value clears), `IsPairBanned(sid int32, nowMS int64) bool`, `BannedPairs() []int32`: instrument no-entry time
+- `SetNoEnterUntil(account string, untilMS int64)` (a non-positive value clears), `NoEnterUntilFor(account string) (int64, bool)`: account-level no-entry time
+- `SetStrategyTimeFrame(strategy string, sid int32, timeframe string)`, `StrategyTimeFrame(strategy string, sid int32) (string, bool)`: the timeframe a strategy selected for an instrument
+- `AddTfPairHits(timeFrame string, sid int32, count int)`, `DrainTfPairHits() map[string]map[int32]int`: received bar counts per timeframe and sid
+- `GetOdBook(sid int32) (*banexg.OrderBook, bool)`, `SetOdBook(sid int32, book *banexg.OrderBook)`: order book cache
+- `OnExit(call func())`: registers an exit callback of this task; registering after `Stop()` runs it immediately
 
 ## Core Function Methods
 
@@ -84,17 +108,22 @@ Returns:
 
 ## Performance Statistics Methods
 
-### GetPerfSta
-Get strategy performance statistics.
+Performance statistics belong to the task's `*core.State`; the entries below are its methods.
+
+### State.PerfSta
+`(s *State) PerfSta(strategy string) *PerfSta` gets strategy performance statistics; `SetPerfSta(strategy string, sta *PerfSta)` stores them.
 
 Parameters:
-- `stagy string` - Strategy name
+- `strategy string` - Strategy name
 
 Returns:
 - `*PerfSta` - Performance statistics object
 
-### DumpPerfs
-Export performance statistics data to file.
+### State.JobPerf
+`(s *State) JobPerf(key string) *JobPerf` reads job performance (a copy) by a key built with `KeyStratSidTf`; `SetJobPerf(key string, perf *JobPerf)` stores it and `PerformanceSnapshot()` returns copies of both tables.
+
+### State.DumpPerfs
+`(s *State) DumpPerfs(outDir string)` exports this task's performance statistics to a file.
 
 Parameters:
 - `outDir string` - Output directory path
@@ -110,12 +139,12 @@ Parameters:
 Returns:
 - `bool` - Whether it's a fiat currency
 
-### KeyStratPairTf
-Generate combined key name for strategy-pair-timeframe.
+### KeyStratSidTf
+`KeyStratSidTf(stagy string, sid int32, tf string) string` builds the key `strategy_sid_timeframe` of one job's performance record; the sid is the identity of the instrument, so one symbol in two markets keeps two records.
 
 Parameters:
 - `stagy string` - Strategy name
-- `pair string` - Trading pair name
+- `sid int32` - Instrument sid
 - `tf string` - Time frame
 
 Returns:
@@ -131,8 +160,8 @@ Returns:
 - `[]byte` - Serialized byte array
 - `error` - Error information
 
-### GroupByPairQuotes
-Group by trading pairs and quotes.
+### FormatPairGroups
+Formats grouped pairs for logs. Pairs are printed as given; nothing is parsed out of them.
 
 Parameters:
 - `items map[string][]string` - Items to group
@@ -156,10 +185,6 @@ Exponential moving average. `NewEMA(alpha float64) *Ema` creates one; `Update(va
 
 ### NumSet
 Collects values of several keys per time bucket. `NewNumSet(alignUnit int64, callback func(int64, map[string]float64)) *NumSet` creates one; `Update(stamp int64, key string, val float64)` aligns `stamp` to `alignUnit` and, when a new bucket starts, calls `callback` with the previous bucket's timestamp and data.
-
-## Symbol Parsing
-
-`NewSymbolParser(exgName string) *SymbolParser` creates a common symbol parser (the argument is kept for compatibility and ignored); `NewSymbolParserWithStrategy` / `NewSymbolParserWithErrorStrategy` bind an exchange-supplied parse function. `Split(pair string) (base, quote, settle, identifier string)` parses and caches results.
 
 ## Parameter Generation Methods
 
@@ -206,15 +231,30 @@ Parameters:
 Returns:
 - `bool` - Whether it's a limit order
 
+### VenueOrderType
+`VenueOrderType(odType string) (string, bool)` converts a banbot order type into the banexg order type and whether it is post-only; `OdTypeLimitMaker` (`"limit_maker"`) becomes `banexg.OdTypeLimit` with post-only.
+
+## Constants
+
+- Run mode/environment: `RunModeLive/BackTest/Data/Other`, `RunEnvProd/Test/DryRun`
+- Direction: `OdDirtShort(-1)`, `OdDirtBoth(0)`, `OdDirtLong(1)`; order types: `OrderTypeEmpty/Market/Limit/LimitMaker`
+- Price adjustment: `AdjNone(1)`, `AdjFront(2)`, `AdjBehind(3)`
+- Websocket subscriptions: `WsSubKLine`, `WsSubDepth`, `WsSubTrade`
+- Exit tags `ExitTag*`: including `ExitTagRoll` (`roll`, the position on a continuous contract moved to the next contract), `ExitTagExpiryGuard` (`expiry_guard`, closed N trading days before the contract expires), `ExitTagExpiry` (`expiry`, settled by the ledger at expiry), `ExitTagExercise` (`exercise`), `ExitTagRedeem` (`redeem`), `ExitTagStopLoss`, `ExitTagTakeProfit`, `ExitTagTrailingStop`, `ExitTagLiquidation`, `ExitTagPairDel` and others
+- Backtest liquidation causes: `LiquidationMargin` (`margin_liquidation`), `LiquidationEquityDepleted` (`equity_depleted`)
+
 ## System Control Methods
+
+### KillSwitch
+Process-wide master switch for Agent writes. `TripKillSwitch(reason, by string) KillSwitchState` stops Agent-driven real-account writes (repeated calls keep the first reason and time), `ResetKillSwitch(by string) KillSwitchState` re-enables them, `KillSwitch() KillSwitchState` and `KillSwitchTripped() bool` read it, and `OnKillSwitch(fn func(KillSwitchState))` subscribes to changes (callbacks run synchronously and must not block). `KillSwitchState{On, Reason, By, AtMS}`.
 
 ### AddExitCall / RunExitCalls
 `AddExitCall(method func())` registers a process-level exit callback (nil is ignored); `RunExitCalls()` runs the registered callbacks.
 
 
 
-## Current responsibilities and migrated APIs
+## Related responsibilities
 
-Price helpers belong to com, not core. Explicit tasks use Runtime.Market.Prices PriceState methods (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS). Package-level com GetPrice/SetPrice helpers are compatibility facades. SetPairMs is also in com. PrintStratGroups belongs to strat; explicit tasks use PrintStratGroupsWithState. SnapMem is no longer a public function. core.CountDigit(text string) int counts Unicode digit characters.
+Price access belongs to com: use the PriceState methods of Runtime.Market.Prices (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS, addressed by sid or `*orm.Instrument`) and Runtime.Market.PairCopied for the crawler's K-line push progress. Strategy groups are printed with strat.PrintStratGroupsWithState. core.CountDigit(text string) int counts Unicode digit characters.
 
-State owns admission/performance/cancellation. Runtime injects concrete state; package Setup/SetRunMode does not provide multi-task isolation. See [com](com.md), [runtime](runtime.md). Embedding hosts can create an independent state with `NewState(parent context.Context) (*State, *errs.Error)`; `State` offers `Context()`, `Done()`, `Sleep(d)`, `Stop()` and `Close()`.
+State owns admission/performance/cancellation (see [Market and instrument state of State](#state)); Runtime injects concrete state. See [com](com.md), [runtime](runtime.md). Embedding hosts can create an independent state with `NewState(parent context.Context) (*State, *errs.Error)`; `State` offers `Context()`, `Done()`, `Sleep(d)`, `Stop()` and `Close()`.

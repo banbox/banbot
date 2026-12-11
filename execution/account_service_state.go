@@ -83,14 +83,19 @@ func (s *SharedAccount) AdvancePaperQuote(ctx context.Context, id string, quote 
 			return err
 		}
 		for _, order := range snapshot.Orders {
-			if order.Intent.Instrument.ID != id || !order.Intent.Limit.IsPositive() || order.State == OrderPrepared {
+			// resting limits, and the rest of an order the venue filled in part
+			if order.Intent.Instrument.ID != id || !order.Intent.Limit.IsPositive() && order.FilledSteps == 0 || order.State == OrderPrepared {
 				continue
 			}
 			result, err := paper.Query(ctx, order.ClientID, order.ExchangeID)
 			if err != nil {
 				return err
 			}
-			if result.Canceled || result.Receipt.Rejected || len(result.Receipt.Fills) > 0 {
+			filled := int64(0)
+			for _, fill := range result.Receipt.Fills {
+				filled += fill.Steps
+			}
+			if result.Canceled || result.Receipt.Rejected || filled > order.FilledSteps {
 				completed = append(completed, order.Intent.ID)
 			}
 		}

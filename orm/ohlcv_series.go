@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func KLinesToSeries(exs *ExSymbol, tf string, bars []*banexg.Kline, adj *AdjInfo, isWarmUp, closed bool) []*DataSeries {
+func KLinesToSeries(exs *Instrument, tf string, bars []*banexg.Kline, adj *AdjInfo, isWarmUp, closed bool) []*DataSeries {
 	rows := make([]*DataSeries, 0, len(bars))
 	for _, bar := range bars {
 		if row := NewDataSeriesFromKline(exs, tf, bar, adj, isWarmUp, closed); row != nil {
@@ -31,7 +31,7 @@ func KLinesToSeries(exs *ExSymbol, tf string, bars []*banexg.Kline, adj *AdjInfo
 
 // SeriesToKLines projects OHLCV-shaped series into the legacy Kline boundary.
 // It fails on the first invalid row and does not silently drop data.
-func SeriesToKLines(rows []*DataSeries, exs *ExSymbol) ([]*banexg.Kline, error) {
+func SeriesToKLines(rows []*DataSeries, exs *Instrument) ([]*banexg.Kline, error) {
 	klines := make([]*banexg.Kline, len(rows))
 	values := make([]banexg.Kline, len(rows))
 	for i, row := range rows {
@@ -45,26 +45,6 @@ func SeriesToKLines(rows []*DataSeries, exs *ExSymbol) ([]*banexg.Kline, error) 
 	return klines, nil
 }
 
-// seriesAlignOff resolves the aggregation boundary from the explicit symbol
-// identity. An adapter argument keeps runtime-owned queries away from the
-// process-wide exchange cache; omitted arguments retain the legacy facade.
-func seriesAlignOff(exs *ExSymbol, tfMSecs int64, exchange ...banexg.BanExchange) int64 {
-	if exs == nil {
-		return 0
-	}
-	if len(exchange) > 0 {
-		return int64(exg.GetAlignOffForExchange(exchange[0], exs.Symbol, int(tfMSecs/1000)) * 1000)
-	}
-	return int64(exg.GetAlignOffForSymbol(exs.Exchange, exs.Market, exs.Symbol, int(tfMSecs/1000)) * 1000)
-}
-
-func (q *Queries) alignOff(exs *ExSymbol, tfMSecs int64) int64 {
-	if q != nil && q.usesExplicitExchange() {
-		return seriesAlignOff(exs, tfMSecs, q.exchange)
-	}
-	return seriesAlignOff(exs, tfMSecs)
-}
-
 func (evt *DataSeries) BatchTimeMS() int64 {
 	if evt == nil {
 		return 0
@@ -74,14 +54,12 @@ func (evt *DataSeries) BatchTimeMS() int64 {
 
 // resampleOHLCVSeries preserves the K-line-specific aggregation contract while
 // keeping the query and feeder paths in DataSeries form.
-func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, prev []*DataSeries, toTFMS int64,
-	preFire float64, fromTFMS, offMS int64, isWarmUp bool) ([]*DataSeries, bool, error) {
+func resampleOHLCVSeries(state *Catalog, exs *Instrument, tf string, rows, prev []*DataSeries, toTFMS int64,
+	preFire float64, fromTFMS int64, cal *calendar.Calendar, isWarmUp bool) ([]*DataSeries, bool, error) {
 	if len(rows) == 0 {
 		return nil, false, nil
 	}
-	_, offset := utils2.GetTfAlignOrigin(int(toTFMS / 1000))
-	alignOffMS := int64(offset * 1000)
-	offsetMS := int64(float64(toTFMS)*preFire) + offMS
+	shiftMS := int64(float64(toTFMS) * preFire)
 	if fromTFMS == 0 && len(rows) >= 2 {
 		fromTFMS = rows[len(rows)-1].TimeMS - rows[len(rows)-2].TimeMS
 	}
@@ -89,6 +67,10 @@ func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, pre
 	if fromTFMS > 0 {
 		aggNum = int(toTFMS / fromTFMS)
 		cacheNum = len(rows)/max(aggNum, 1) + 3
+		if !cal.Full() {
+			// A session bar holds fewer source bars than its nominal length: learn the count from the data.
+			aggNum = 0
+		}
 	}
 	result := make([]*DataSeries, 0, cacheNum+len(prev))
 	var big *DataSeries
@@ -113,7 +95,7 @@ func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, pre
 		if row == nil {
 			return nil, false, fmt.Errorf("series event is nil")
 		}
-		timeAlign := utils2.AlignTfMSecsOffset(row.TimeMS+offsetMS, toTFMS, alignOffMS)
+		timeAlign, timeEnd := cal.Slot(toTFMS, shiftMS, row.TimeMS)
 		if big != nil && big.TimeMS == timeAlign {
 			bucketRows = append(bucketRows, row)
 			if err := mergeOHLCVCore(big, row); err != nil {
@@ -139,7 +121,7 @@ func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, pre
 			return nil, false, err
 		}
 		big.TimeMS = timeAlign
-		big.EndMS = timeAlign + toTFMS
+		big.EndMS = timeEnd
 		bucketRows = []*DataSeries{row}
 		aggCnt = 1
 	}
@@ -152,8 +134,7 @@ func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, pre
 	}
 	lastFinished := false
 	if fromTFMS > 0 && len(result) > 0 {
-		finishMS := utils2.AlignTfMSecsOffset(rows[len(rows)-1].TimeMS+fromTFMS+offsetMS, toTFMS, alignOffMS)
-		lastFinished = finishMS > result[len(result)-1].TimeMS
+		lastFinished = cal.SlotDone(toTFMS, fromTFMS, shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
 	}
 	for i, row := range result {
 		if i < len(result)-1 || lastFinished {
@@ -168,19 +149,16 @@ func resampleOHLCVSeries(state *SymbolState, exs *ExSymbol, tf string, rows, pre
 // start of the target bucket and finishes tells whether the bar closes that
 // bucket. ok is false when the bar is not a valid OHLCV row, in which case the
 // caller must take the regular resample path (which reports the error).
-func OHLCVBucketStep(row *DataSeries, toTFMS int64, preFire float64, fromTFMS, offMS int64) (bucketStart int64, finishes, ok bool) {
+func OHLCVBucketStep(row *DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar) (bucketStart int64, finishes, ok bool) {
 	if row == nil || toTFMS <= 0 || fromTFMS <= 0 || validateOHLCVSeries(row) != nil {
 		return 0, false, false
 	}
-	_, offset := utils2.GetTfAlignOrigin(int(toTFMS / 1000))
-	alignOffMS := int64(offset * 1000)
-	offsetMS := int64(float64(toTFMS)*preFire) + offMS
-	bucketStart = utils2.AlignTfMSecsOffset(row.TimeMS+offsetMS, toTFMS, alignOffMS)
-	finishMS := utils2.AlignTfMSecsOffset(row.TimeMS+fromTFMS+offsetMS, toTFMS, alignOffMS)
-	return bucketStart, finishMS > bucketStart, true
+	shiftMS := int64(float64(toTFMS) * preFire)
+	bucketStart, _ = cal.Slot(toTFMS, shiftMS, row.TimeMS)
+	return bucketStart, cal.SlotDone(toTFMS, fromTFMS, shiftMS, row.TimeMS, bucketStart), true
 }
 
-func cloneOHLCVSeries(state *SymbolState, row *DataSeries, exs *ExSymbol, tf string, toTFMS int64, isWarmUp bool) (*DataSeries, error) {
+func cloneOHLCVSeries(state *Catalog, row *DataSeries, exs *Instrument, tf string, toTFMS int64, isWarmUp bool) (*DataSeries, error) {
 	if row == nil {
 		return nil, fmt.Errorf("series event is nil")
 	}
@@ -192,9 +170,9 @@ func cloneOHLCVSeries(state *SymbolState, row *DataSeries, exs *ExSymbol, tf str
 	cp.TimeFrame = tf
 	cp.EndMS = cp.TimeMS + toTFMS
 	cp.IsWarmUp = isWarmUp
-	cp.ExSymbol = resolveSeriesExSymbol(state, row, exs)
-	if cp.Sid == 0 && cp.ExSymbol != nil {
-		cp.Sid = cp.ExSymbol.ID
+	cp.Ins = resolveSeriesExSymbol(state, row, exs)
+	if cp.Sid == 0 && cp.Ins != nil {
+		cp.Sid = cp.Ins.ID
 	}
 	cp.Values = make(map[string]any, len(row.Values))
 	for key, val := range row.Values {
@@ -281,10 +259,76 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 	}
 	putFloat(dst.Values, src.Values, "close", srcClose)
 	dst.Values["volume"] = dstVolume + srcVolume
-	dst.Values["quote"] = dst.QuoteValue() + src.QuoteValue()
-	dst.Values["buy_volume"] = dst.BuyVolumeValue() + src.BuyVolumeValue()
-	dst.Values["trade_num"] = dst.TradeNumValue() + src.TradeNumValue()
+	ins := dst.Ins
+	if ins == nil {
+		ins = src.Ins
+	}
+	for _, field := range ins.BarFamily().extra {
+		mergeBarField(dst.Values, src.Values, field)
+	}
 	return nil
+}
+
+// mergeBarField folds the value of one family column of a source bar into the bucket by the column's
+// aggregation rule. A ZeroFill sum is always present (missing counts as zero); for every other column NULL and
+// missing source values are skipped, so a bucket whose sources are all NULL stays NULL.
+func mergeBarField(dst, src map[string]any, field *BarField) {
+	name := field.Name
+	if field.agg == barAggSum && field.ZeroFill {
+		if field.Type == "int" {
+			a, _ := seriesIntValueDefault(dst, name)
+			b, _ := seriesIntValueDefault(src, name)
+			dst[name] = a + b
+		} else {
+			a, _ := seriesFloatValueDefault(dst, name)
+			b, _ := seriesFloatValueDefault(src, name)
+			dst[name] = a + b
+		}
+		return
+	}
+	srcVal, ok := src[name]
+	if !ok || srcVal == nil {
+		return
+	}
+	dstVal := dst[name]
+	switch field.agg {
+	case barAggLast:
+		dst[name] = srcVal
+	case barAggFirst:
+		if dstVal == nil {
+			dst[name] = srcVal
+		}
+	case barAggSum, barAggMax, barAggMin:
+		if dstVal == nil {
+			dst[name] = srcVal
+			return
+		}
+		if field.Type == "int" {
+			a, _ := seriesIntValueDefault(dst, name)
+			b, _ := seriesIntValueDefault(src, name)
+			switch field.agg {
+			case barAggSum:
+				a += b
+			case barAggMax:
+				a = max(a, b)
+			default:
+				a = min(a, b)
+			}
+			dst[name] = a
+			return
+		}
+		a, _ := seriesFloatValueDefault(dst, name)
+		b, _ := seriesFloatValueDefault(src, name)
+		switch field.agg {
+		case barAggSum:
+			a += b
+		case barAggMax:
+			a = max(a, b)
+		default:
+			a = min(a, b)
+		}
+		dst[name] = a
+	}
 }
 
 // putFloat stores v under key without allocating when an identical float64
@@ -303,13 +347,18 @@ func putFloat(dst, src map[string]any, key string, v float64) {
 }
 
 func mergeOHLCVExtraFields(dst, src *DataSeries, rows []*DataSeries) error {
+	ins := dst.Ins
+	if ins == nil {
+		ins = src.Ins
+	}
+	fam := ins.BarFamily()
 	hasExtra := false
 	for _, row := range rows {
 		if row == nil {
 			continue
 		}
 		for key := range row.Values {
-			if !isKlineReservedField(key) {
+			if !fam.reserved(key) {
 				hasExtra = true
 				break
 			}
@@ -335,9 +384,9 @@ func mergeOHLCVExtraFields(dst, src *DataSeries, rows []*DataSeries) error {
 	}
 
 	info := NewSeriesInfo(SeriesSourceKline, dst.TimeFrame, nil)
-	exs := ResolveSeriesExSymbol(dst, src.ExSymbol)
+	exs := ResolveSeriesExSymbol(dst, src.Ins)
 	for _, field := range inferSeriesFields(seriesRows) {
-		if isKlineReservedField(field.Name) {
+		if fam.reserved(field.Name) {
 			continue
 		}
 		fn, ok := GetAggRuleFunc(seriesAggRule(info, exs, field.Name))
@@ -396,7 +445,7 @@ func ValidateKlineTimeframe(timeframe string) error {
 	if IsStoredKlineTimeframe(timeframe) {
 		return nil
 	}
-	if subTF, _, _ := getSubTf(timeframe); subTF != "" {
+	if subTF, _ := getSubTf(timeframe); subTF != "" {
 		return nil
 	}
 	return fmt.Errorf("K-line timeframe %q is neither stored (%s) nor an exact multiple of a stored one (aggregated at query time, e.g. 30m 2h 4h 8h 12h 3d)",
@@ -406,8 +455,8 @@ func ValidateKlineTimeframe(timeframe string) error {
 // aggregationQueryFields widens a projection with the aggregation core fields
 // when the timeframe is built by aggregation. widened is true when the result
 // carries columns the caller did not ask for (removed again after resampling).
-func aggregationQueryFields(timeframe string, fields []string) (query []string, widened bool) {
-	fields = NormalizeSeriesFields(SeriesSourceKline, fields)
+func aggregationQueryFields(fam *BarFamily, timeframe string, fields []string) (query []string, widened bool) {
+	fields = fam.ResolveFields(fields)
 	if IsStoredKlineTimeframe(timeframe) {
 		return fields, false
 	}
@@ -443,17 +492,17 @@ func projectSeriesFields(rows []*DataSeries, fields []string) {
 	}
 }
 
-func (q *Queries) QuerySeries(exs *ExSymbol, timeframe string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
+func (q *Queries) QuerySeries(exs *Instrument, timeframe string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
 	return q.QuerySeriesFields(exs, timeframe, nil, startMs, endMs, limit, withUnFinish)
 }
 
-func (q *Queries) QuerySeriesFields(exs *ExSymbol, timeframe string, fields []string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
+func (q *Queries) QuerySeriesFields(exs *Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
 	options, optionsErr := q.requireExplicitKlineRuntime()
 	if optionsErr != nil {
 		return nil, optionsErr
 	}
 	coverage := historicalCoverageForQueryWithOptions(exs.Symbol, options)
-	if err := validateHistoricalCoverageFields(coverage, fields); err != nil {
+	if err := validateHistoricalCoverageFields(coverage, fields, exs.BarFamily()); err != nil {
 		return nil, err
 	}
 	if coverage == nil {
@@ -478,7 +527,7 @@ func (q *Queries) QuerySeriesFields(exs *ExSymbol, timeframe string, fields []st
 	return rows, err
 }
 
-func (q *Queries) querySeriesFieldsRaw(exs *ExSymbol, timeframe string, fields []string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
+func (q *Queries) querySeriesFieldsRaw(exs *Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
 	return q.querySeriesFieldsRawMode(exs, timeframe, fields, startMs, endMs, limit, withUnFinish,
 		startMs == 0 && limit > 0)
 }
@@ -486,11 +535,12 @@ func (q *Queries) querySeriesFieldsRaw(exs *ExSymbol, timeframe string, fields [
 // querySeriesFieldsRawMode reads the raw (pre-coverage-adjustment) series. An
 // aggregated timeframe is resampled from its stored sub-timeframe, which needs
 // the full OHLCV columns even when the caller projects only some of them.
-func (q *Queries) querySeriesFieldsRawMode(exs *ExSymbol, timeframe string, fields []string,
+func (q *Queries) querySeriesFieldsRawMode(exs *Instrument, timeframe string, fields []string,
 	startMs, endMs int64, limit int, withUnFinish, revRead bool,
 ) ([]*DataSeries, *errs.Error) {
-	requested := NormalizeSeriesFields(SeriesSourceKline, fields)
-	queryFields, widened := aggregationQueryFields(timeframe, fields)
+	fam := exs.BarFamily()
+	requested := fam.ResolveFields(fields)
+	queryFields, widened := aggregationQueryFields(fam, timeframe, fields)
 	rows, err := q.querySeriesFieldsRawCore(exs, timeframe, queryFields, startMs, endMs, limit, withUnFinish, revRead)
 	if err == nil && widened {
 		projectSeriesFields(rows, requested)
@@ -498,20 +548,21 @@ func (q *Queries) querySeriesFieldsRawMode(exs *ExSymbol, timeframe string, fiel
 	return rows, err
 }
 
-func (q *Queries) querySeriesFieldsRawCore(exs *ExSymbol, timeframe string, fields []string,
+func (q *Queries) querySeriesFieldsRawCore(exs *Instrument, timeframe string, fields []string,
 	startMs, endMs int64, limit int, withUnFinish, revRead bool,
 ) ([]*DataSeries, *errs.Error) {
-	fields = NormalizeSeriesFields(SeriesSourceKline, fields)
+	fields = exs.BarFamily().ResolveFields(fields)
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
 	boundedReverse := revRead && startMs > 0
 	options := q.klineRuntimeOptions()
-	startMs, endMs = parseDownArgsAt(tfMSecs, startMs, endMs, limit, withUnFinish, options.nowMS())
+	cal := q.calendarOf(exs)
+	startMs, endMs = parseDownArgsCal(cal, tfMSecs, startMs, endMs, limit, withUnFinish, options.nowMS())
 	maxEndMs := endMs
-	finishEndMS := utils2.AlignTfMSecs(endMs, tfMSecs)
+	finishEndMS := cal.Align(tfMSecs, endMs)
 	unFinishMS := int64(0)
 	if withUnFinish {
 		curMs := options.nowMS()
-		unFinishMS = utils2.AlignTfMSecs(curMs, tfMSecs)
+		unFinishMS = cal.Align(tfMSecs, curMs)
 		if finishEndMS > unFinishMS {
 			finishEndMS = unFinishMS
 		}
@@ -579,9 +630,8 @@ func (q *Queries) querySeriesFieldsRawCore(exs *ExSymbol, timeframe string, fiel
 	if subTF != "" && len(rows) > 0 {
 		fromTFMS := int64(utils2.TFToSecs(subTF) * 1000)
 		var lastFinish bool
-		offMS := q.alignOff(exs, tfMSecs)
 		var err_ error
-		rows, lastFinish, err_ = ResampleDataSeries(exs, timeframe, rows, nil, tfMSecs, 0, fromTFMS, offMS, false)
+		rows, lastFinish, err_ = ResampleDataSeries(exs, timeframe, rows, nil, tfMSecs, 0, fromTFMS, cal, false)
 		if err_ != nil {
 			return nil, errs.New(core.ErrInvalidBars, err_)
 		}
@@ -599,10 +649,10 @@ func (q *Queries) querySeriesFieldsRawCore(exs *ExSymbol, timeframe string, fiel
 	if len(rows) == 0 && maxEndMs-endMs > tfMSecs {
 		return q.querySeriesFieldsRawMode(exs, timeframe, fields, endMs, maxEndMs, limit,
 			withUnFinish, revRead)
-	} else if withUnFinish && len(rows) > 0 && rows[len(rows)-1].TimeMS+tfMSecs == unFinishMS {
-		unbar, _, _ := getUnFinish(q, exs.ID, timeframe, unFinishMS, unFinishMS+tfMSecs, "query")
+	} else if withUnFinish && len(rows) > 0 && cal.NextBar(tfMSecs, rows[len(rows)-1].TimeMS) == unFinishMS {
+		unbar, _, _ := getUnFinish(q, exs.ID, timeframe, unFinishMS, cal.BarEnd(tfMSecs, unFinishMS), "query")
 		if unbar != nil {
-			rows = append(rows, NewDataSeriesFromKline(exs, timeframe, unbar, nil, false, false))
+			rows = append(rows, NewDataSeriesFromKline(exs, timeframe, unbar, nil, false, false, cal))
 		}
 	}
 	return rows, nil
@@ -621,11 +671,11 @@ func shouldRestoreHistoricalListingPrefix(timeframe, subTF string, prefix histor
 		(rows[0].TimeMS == prefix.bucketStartMS || rows[0].TimeMS == prefix.storageStartMS)
 }
 
-func (q *Queries) QuerySeriesBatch(exsMap map[int32]*ExSymbol, timeframe string, startMs, endMs int64, limit int, handle func(int32, []*DataSeries)) *errs.Error {
+func (q *Queries) QuerySeriesBatch(exsMap map[int32]*Instrument, timeframe string, startMs, endMs int64, limit int, handle func(int32, []*DataSeries)) *errs.Error {
 	return q.QuerySeriesBatchFields(exsMap, timeframe, nil, startMs, endMs, limit, handle)
 }
 
-func (q *Queries) QuerySeriesBatchFields(exsMap map[int32]*ExSymbol, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*DataSeries)) *errs.Error {
+func (q *Queries) QuerySeriesBatchFields(exsMap map[int32]*Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*DataSeries)) *errs.Error {
 	if len(exsMap) == 0 {
 		return nil
 	}
@@ -653,9 +703,48 @@ func (q *Queries) QuerySeriesBatchFields(exsMap map[int32]*ExSymbol, timeframe s
 	return q.querySeriesBatchFieldsRaw(exsMap, timeframe, fields, startMs, endMs, limit, handle)
 }
 
-func (q *Queries) querySeriesBatchFieldsRaw(exsMap map[int32]*ExSymbol, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*DataSeries)) *errs.Error {
-	requested := NormalizeSeriesFields(SeriesSourceKline, fields)
-	fields, widened := aggregationQueryFields(timeframe, fields)
+// querySeriesBatchFieldsRaw reads the batch family by family (one query per family table) and hands the
+// instruments over in ascending sid order.
+func (q *Queries) querySeriesBatchFieldsRaw(exsMap map[int32]*Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*DataSeries)) *errs.Error {
+	groups := make(map[*BarFamily]map[int32]*Instrument)
+	for sid, exs := range exsMap {
+		fam := exs.BarFamily()
+		if groups[fam] == nil {
+			groups[fam] = make(map[int32]*Instrument)
+		}
+		groups[fam][sid] = exs
+	}
+	if len(groups) == 1 {
+		for fam := range groups {
+			return q.querySeriesBatchFamily(fam, exsMap, timeframe, fields, startMs, endMs, limit, handle)
+		}
+	}
+	collected := make(map[int32][]*DataSeries, len(exsMap))
+	for _, fam := range barFamilies {
+		group := groups[fam]
+		if len(group) == 0 {
+			continue
+		}
+		if err := q.querySeriesBatchFamily(fam, group, timeframe, fields, startMs, endMs, limit, func(sid int32, rows []*DataSeries) {
+			collected[sid] = rows
+		}); err != nil {
+			return err
+		}
+	}
+	sids := make([]int32, 0, len(exsMap))
+	for sid := range exsMap {
+		sids = append(sids, sid)
+	}
+	sort.Slice(sids, func(i, j int) bool { return sids[i] < sids[j] })
+	for _, sid := range sids {
+		handle(sid, collected[sid])
+	}
+	return nil
+}
+
+func (q *Queries) querySeriesBatchFamily(fam *BarFamily, exsMap map[int32]*Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*DataSeries)) *errs.Error {
+	requested := fam.ResolveFields(fields)
+	fields, widened := aggregationQueryFields(fam, timeframe, fields)
 	if widened {
 		inner := handle
 		handle = func(sid int32, rows []*DataSeries) {
@@ -666,16 +755,18 @@ func (q *Queries) querySeriesBatchFieldsRaw(exsMap map[int32]*ExSymbol, timefram
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
 	options := q.klineRuntimeOptions()
 	startMs, endMs = parseDownArgsAt(tfMSecs, startMs, endMs, limit, false, options.nowMS())
-	finishEndMS := utils2.AlignTfMSecs(endMs, tfMSecs)
+	// One time window serves every instrument of the batch: it is bounded on the epoch grid, which is never
+	// earlier than a session bar's own bound, and each instrument drops its unfinished bar after resampling.
+	finishEndMS := calendar.FullDay.Align(tfMSecs, endMs)
 	if options.Live {
 		curMs := options.nowMS()
-		unFinishMS := utils2.AlignTfMSecs(curMs, tfMSecs)
+		unFinishMS := calendar.FullDay.Align(tfMSecs, curMs)
 		if finishEndMS > unFinishMS {
 			finishEndMS = unFinishMS
 		}
 	}
 	if !q.isQuestDB() {
-		return q.querySeriesBatchPg(exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
+		return q.querySeriesBatchPg(fam, exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
 	}
 	sidTA := make([]string, 0, len(exsMap))
 	for _, exs := range exsMap {
@@ -686,15 +777,15 @@ func (q *Queries) querySeriesBatchFieldsRaw(exsMap map[int32]*ExSymbol, timefram
 select cast(ts as long)/1000,%s from $tbl
 where ts >= cast(%v as timestamp) and ts < cast(%v as timestamp) and sid in (%v)
 order by sid,ts`, klineSelectProjection(fields, true), startMs*1000, finishEndMS*1000, sidText)
-	subTF, pgRows, err_ := queryHyper(q, timeframe, sql, 0)
-	return handleSeriesBatchFieldsWithQuery(q, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
+	subTF, pgRows, err_ := queryHyper(q, fam, timeframe, sql, 0)
+	return handleSeriesBatchFieldsWithQuery(q, fam, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
 }
 
-func (q *Queries) InsertSeries(timeFrame string, exs *ExSymbol, rows []*DataSeries, aggBig bool) (int64, *errs.Error) {
+func (q *Queries) InsertSeries(timeFrame string, exs *Instrument, rows []*DataSeries, aggBig bool) (int64, *errs.Error) {
 	return q.InsertOHLCVSeriesAuto(timeFrame, exs, rows, aggBig)
 }
 
-func (q *Queries) UpdateSeries(exs *ExSymbol, timeFrame string, startMS, endMS int64, rows []*DataSeries, aggBig bool, skipHoles ...bool) *errs.Error {
+func (q *Queries) UpdateSeries(exs *Instrument, timeFrame string, startMS, endMS int64, rows []*DataSeries, aggBig bool, skipHoles ...bool) *errs.Error {
 	if _, err := q.requireKlineRuntimeOptions(); err != nil {
 		return err
 	}
@@ -704,7 +795,7 @@ func (q *Queries) UpdateSeries(exs *ExSymbol, timeFrame string, startMS, endMS i
 	return q.UpdateKRange(exs, timeFrame, startMS, endMS, aggBig, skipHoles...)
 }
 
-func AutoFetchSeries(exchange banexg.BanExchange, exs *ExSymbol, timeFrame string, startMS, endMS int64,
+func AutoFetchSeries(exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
 	limit int, withUnFinish bool, pBar *utils.PrgBar) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	sess, conn, err := Conn(nil)
 	if err != nil {
@@ -721,12 +812,12 @@ func AutoFetchSeries(exchange banexg.BanExchange, exs *ExSymbol, timeFrame strin
 			return downErr
 		}, func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 			return sess.GetSeries(exs, timeFrame, readStartMS, readEndMS, readLimit, readWithUnFinish)
-		}, LegacyKlineRuntimeOptions())
+		}, LegacyKlineRuntimeOptions(), exs)
 }
 
 // AutoFetchSeries runs the same read/download policy on an explicit query
 // owner. Callers must keep q valid for the duration of the operation.
-func (q *Queries) AutoFetchSeries(exchange banexg.BanExchange, exs *ExSymbol, timeFrame string,
+func (q *Queries) AutoFetchSeries(exchange banexg.BanExchange, exs *Instrument, timeFrame string,
 	startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	options, optionsErr := q.requireExplicitKlineRuntime()
@@ -741,7 +832,7 @@ func (q *Queries) AutoFetchSeries(exchange banexg.BanExchange, exs *ExSymbol, ti
 // AutoFetchSeries. Download gating and implicit range alignment use options;
 // reads remain on this query owner and therefore retain the DataSeries.Values
 // contract.
-func (q *Queries) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *ExSymbol, timeFrame string,
+func (q *Queries) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *Instrument, timeFrame string,
 	startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar, options KlineRuntimeOptions,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	if q == nil || q.db == nil {
@@ -761,7 +852,7 @@ func (q *Queries) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *E
 			return downErr
 		}, func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 			return query.GetSeries(exs, timeFrame, readStartMS, readEndMS, readLimit, readWithUnFinish)
-		}, options)
+		}, options, exs)
 }
 
 func autoFetchSeries(timeFrame string, startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar,
@@ -773,9 +864,15 @@ func autoFetchSeries(timeFrame string, startMS, endMS int64, limit int, withUnFi
 
 func autoFetchSeriesWithOptions(timeFrame string, startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar,
 	download func(string, int64, int64) *errs.Error, read seriesFieldsReader, options KlineRuntimeOptions,
+	instrument ...*Instrument,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
+	// The instrument, when given, decides the download timeframe and the bar grid of the requested range.
+	var exs *Instrument
+	if len(instrument) > 0 {
+		exs = instrument[0]
+	}
 	if options.allowDownload() {
-		downTF, err := GetDownTF(timeFrame)
+		downTF, err := GetDownTFFor(exs, timeFrame)
 		if err != nil {
 			if pBar != nil {
 				pBar.Add(core.StepTotal)
@@ -783,7 +880,7 @@ func autoFetchSeriesWithOptions(timeFrame string, startMS, endMS int64, limit in
 			return nil, nil, err
 		}
 		tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
-		downStartMS, downEndMS := parseDownArgsAt(tfMSecs, startMS, endMS, limit, withUnFinish, options.nowMS())
+		downStartMS, downEndMS := parseDownArgsCal(exs.Calendar(), tfMSecs, startMS, endMS, limit, withUnFinish, options.nowMS())
 		if err = download(downTF, downStartMS, downEndMS); err != nil {
 			return nil, nil, err
 		}
@@ -794,7 +891,7 @@ func autoFetchSeriesWithOptions(timeFrame string, startMS, endMS int64, limit in
 	return read(startMS, endMS, limit, withUnFinish)
 }
 
-func GetSeries(exs *ExSymbol, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
+func GetSeries(exs *Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	retry, maxRetry := 0, 3
 	for retry < maxRetry {
 		sess, conn, err := Conn(nil)
@@ -813,14 +910,14 @@ func GetSeries(exs *ExSymbol, timeFrame string, startMS, endMS int64, limit int,
 	return nil, nil, errs.NewMsg(core.ErrDbReadFail, "max retry exceed")
 }
 
-func (q *Queries) GetSeries(exs *ExSymbol, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
+func (q *Queries) GetSeries(exs *Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	return q.GetSeriesFields(exs, timeFrame, nil, startMS, endMS, limit, withUnFinish)
 }
 
 // GetPhysicalSeriesFields is used by the feeder's internal canonical physical
 // timeframe loader. It accepts only the immutable PhysicalBars proof for the
 // requested storage timeframe; ordinary strategy reads remain Bars-gated.
-func (q *Queries) GetPhysicalSeriesFields(exs *ExSymbol, timeFrame string, fields []string,
+func (q *Queries) GetPhysicalSeriesFields(exs *Instrument, timeFrame string, fields []string,
 	startMS, endMS int64, limit int, withUnFinish bool,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	return q.GetPhysicalSeriesFieldsForConsumer(exs, timeFrame, fields, timeFrame,
@@ -829,7 +926,7 @@ func (q *Queries) GetPhysicalSeriesFields(exs *ExSymbol, timeFrame string, field
 
 // GetPhysicalSeriesFieldsForConsumer permits an internal physical loader to
 // use the extension tail only when its logical consumer is covered too.
-func (q *Queries) GetPhysicalSeriesFieldsForConsumer(exs *ExSymbol, timeFrame string, fields []string,
+func (q *Queries) GetPhysicalSeriesFieldsForConsumer(exs *Instrument, timeFrame string, fields []string,
 	consumerTimeframe string, startMS, endMS int64, limit int, withUnFinish bool,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	options, optionsErr := q.requireExplicitKlineRuntime()
@@ -848,7 +945,7 @@ func (q *Queries) GetPhysicalSeriesFieldsForConsumer(exs *ExSymbol, timeFrame st
 		return nil, nil, errs.NewMsg(core.ErrBadConfig,
 			"physical series read requires canonical storage timeframe: %s via %s", timeFrame, storageTF)
 	}
-	if err = validateHistoricalCoverageFields(coverage, fields); err != nil {
+	if err = validateHistoricalCoverageFields(coverage, fields, exs.BarFamily()); err != nil {
 		return nil, nil, err
 	}
 	coverageOptions := coverageQueryOptionsFromKline(options)
@@ -873,13 +970,13 @@ func (q *Queries) GetPhysicalSeriesFieldsForConsumer(exs *ExSymbol, timeFrame st
 		})
 }
 
-func (q *Queries) GetSeriesFields(exs *ExSymbol, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
+func (q *Queries) GetSeriesFields(exs *Instrument, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	options, optionsErr := q.requireExplicitKlineRuntime()
 	if optionsErr != nil {
 		return nil, nil, optionsErr
 	}
 	coverage := historicalCoverageForQueryWithOptions(exs.Symbol, options)
-	if err := validateHistoricalCoverageFields(coverage, fields); err != nil {
+	if err := validateHistoricalCoverageFields(coverage, fields, exs.BarFamily()); err != nil {
 		return nil, nil, err
 	}
 	if coverage == nil {
@@ -896,33 +993,84 @@ func (q *Queries) GetSeriesFields(exs *ExSymbol, timeFrame string, fields []stri
 		read, coverageQueryOptionsFromKline(options))
 }
 
-func (q *Queries) getSeriesFieldsRaw(exs *ExSymbol, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
+func (q *Queries) getSeriesFieldsRaw(exs *Instrument, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	return q.getSeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
 		startMS == 0 && limit > 0)
 }
 
-func (q *Queries) getSeriesFieldsRawMode(exs *ExSymbol, timeFrame string, fields []string,
+// getSeriesFieldsRawMode reads raw rows and the adjustment segments of the instrument (GetAdjs). Rows are never
+// adjusted here: callers apply the mode they need (FactorLine.Adjust, ApplyAdj).
+//
+// A continuous series (Instrument.Combined, or a line that names contracts) has no rows of its own: it is read
+// segment by segment from the contract of each segment, and every row carries its segment in Adj. Any other
+// instrument is read from its own table, with the segments of its line when it has factors. A query without a
+// catalog consults the factors of continuous series only, because it has no cache to make the lookup free.
+func (q *Queries) getSeriesFieldsRawMode(exs *Instrument, timeFrame string, fields []string,
 	startMS, endMS int64, limit int, withUnFinish, reverse bool,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
+	var line *FactorLine
 	// Combined is populated from banexg.Market.Combined at the symbol boundary.
-	if exs.Combined {
-		adjs, err := q.getAdjs(exs.ID)
-		if err != nil {
+	if exs.Combined || (q != nil && q.symbols != nil) {
+		var err *errs.Error
+		if line, err = q.GetFactorLine(context.Background(), exs.ID); err != nil {
 			return nil, nil, err
 		}
-		rows, err := q.getAdjSeriesFieldsMode(adjs, timeFrame, fields, startMS, endMS, limit,
-			withUnFinish, reverse, q.querySeriesFieldsRawMode)
-		if err != nil {
-			return nil, nil, err
-		}
-		return adjs, bindSeriesTarget(rows, exs), nil
 	}
-	rows, err := q.querySeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit,
-		withUnFinish, reverse)
-	return nil, rows, err
+	if line.Empty() && !exs.Combined {
+		rows, err := q.querySeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit,
+			withUnFinish, reverse)
+		return nil, rows, err
+	}
+	nowMS := q.klineRuntimeOptions().nowMS()
+	adjs := openEndedSegments(line.Segments(core.AdjFront, nowMS, nowMS))
+	if !exs.Combined && !line.Continuous() {
+		rows, err := q.querySeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit,
+			withUnFinish, reverse)
+		return adjs, rows, err
+	}
+	if !line.Empty() {
+		stopMS := endMS
+		if stopMS == 0 {
+			stopMS = nowMS
+		}
+		for i, p := range line.Points {
+			last := i+1 == len(line.Points)
+			if p.SubID != 0 && p.Ins == nil && p.StartMS < stopMS && (last || line.Points[i+1].StartMS > startMS) {
+				return nil, nil, errs.NewMsg(core.ErrInvalidSymbol,
+					"continuous series %s: contract sid %d trading from %d is not in the instrument catalog",
+					exs.Symbol, p.SubID, p.StartMS)
+			}
+		}
+	}
+	if exs.Combined && !line.Empty() {
+		// A segment of a continuous series that names no contract (sub_id = 0) holds the series' own bars.
+		for i, p := range line.Points {
+			if p.SubID == 0 && adjs[i].Instrument == nil {
+				adjs[i].Instrument = exs
+			}
+		}
+	}
+	rows, err := q.getAdjSeriesFieldsMode(adjs, timeFrame, fields, startMS, endMS, limit,
+		withUnFinish, reverse, q.querySeriesFieldsRawMode)
+	if err != nil {
+		return nil, nil, err
+	}
+	return adjs, bindSeriesTarget(rows, exs), nil
 }
 
-func bindSeriesTarget(rows []*DataSeries, exs *ExSymbol) []*DataSeries {
+// openEndedSegments lets the last segment of a read run on. Segments ends the line at the runtime clock, but the
+// clock only bounds what exists in a live run: a back-test reads ahead of its simulated clock (a page of bars
+// up to the end of the range), so a clock-bounded last segment would hide the bars of the contract a roll point
+// switches to until the clock has passed the point, which the bars of that contract themselves have to advance.
+// The caller's end bound (getAdjSeriesFieldsMode) still limits every read.
+func openEndedSegments(adjs []*AdjInfo) []*AdjInfo {
+	if n := len(adjs); n > 0 {
+		adjs[n-1].StopMS = math.MaxInt64
+	}
+	return adjs
+}
+
+func bindSeriesTarget(rows []*DataSeries, exs *Instrument) []*DataSeries {
 	if len(rows) == 0 || exs == nil {
 		return rows
 	}
@@ -933,7 +1081,7 @@ func bindSeriesTarget(rows []*DataSeries, exs *ExSymbol) []*DataSeries {
 		}
 		cp := *row
 		cp.Sid = exs.ID
-		cp.ExSymbol = exs
+		cp.Ins = exs
 		out = append(out, &cp)
 	}
 	return out
@@ -951,9 +1099,9 @@ func (q *Queries) GetAdjSeriesFields(adjs []*AdjInfo, timeFrame string, fields [
 		q.QuerySeriesFields)
 }
 
-type querySeriesFieldsFunc func(*ExSymbol, string, []string, int64, int64, int, bool) ([]*DataSeries, *errs.Error)
+type querySeriesFieldsFunc func(*Instrument, string, []string, int64, int64, int, bool) ([]*DataSeries, *errs.Error)
 
-type querySeriesFieldsModeFunc func(*ExSymbol, string, []string, int64, int64, int, bool,
+type querySeriesFieldsModeFunc func(*Instrument, string, []string, int64, int64, int, bool,
 	bool,
 ) ([]*DataSeries, *errs.Error)
 
@@ -962,7 +1110,7 @@ func (q *Queries) getAdjSeriesFields(adjs []*AdjInfo, timeFrame string, fields [
 ) ([]*DataSeries, *errs.Error) {
 	return q.getAdjSeriesFieldsMode(adjs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
 		startMS == 0 && limit > 0,
-		func(exs *ExSymbol, timeframe string, fields []string, startMS, endMS int64, limit int,
+		func(exs *Instrument, timeframe string, fields []string, startMS, endMS int64, limit int,
 			withUnFinish, reverse bool,
 		) ([]*DataSeries, *errs.Error) {
 			if reverse {
@@ -987,12 +1135,13 @@ func (q *Queries) getAdjSeriesFieldsMode(adjs []*AdjInfo, timeFrame string, fiel
 		defer utils.ReverseArr(adjs)
 	}
 	for _, f := range adjs {
-		if f.StartMS >= endMS || f.StopMS <= startMS {
+		// A segment without a contract (a point of an ordinary instrument) has no rows of another series.
+		if f.Instrument == nil || f.StartMS >= endMS || f.StopMS <= startMS {
 			continue
 		}
 		start := max(f.StartMS, startMS)
 		stop := min(f.StopMS, endMS)
-		rows, err := read(f.ExSymbol, timeFrame, fields, start, stop, limit, withUnFinish, revRead)
+		rows, err := read(f.Instrument, timeFrame, fields, start, stop, limit, withUnFinish, revRead)
 		if err != nil {
 			return nil, err
 		}
@@ -1019,7 +1168,7 @@ func (q *Queries) getAdjSeriesFieldsMode(adjs []*AdjInfo, timeFrame string, fiel
 	return result, nil
 }
 
-func (q *Queries) querySeriesRows(exs *ExSymbol, timeframe string, fields []string, startMs, finishEndMS int64,
+func (q *Queries) querySeriesRows(exs *Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*DataSeries, string, *errs.Error) {
 	if !q.isQuestDB() {
@@ -1030,6 +1179,7 @@ func (q *Queries) querySeriesRows(exs *ExSymbol, timeframe string, fields []stri
 		}
 		return rows, subTF, nil
 	}
+	fam := exs.BarFamily()
 	projection := klineSelectProjection(fields, false)
 	var sql string
 	if revRead {
@@ -1043,6 +1193,7 @@ where sid=%d%s and ts < cast(%v as timestamp)
 order by ts desc`, projection, exs.ID, lowerBound, finishEndMS*1000)
 	} else {
 		if limit == 0 {
+			// Upper bound of the rows in the window; a session calendar has fewer.
 			tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
 			limit = int((finishEndMS-startMs)/tfMSecs) + 1
 		}
@@ -1051,7 +1202,7 @@ select cast(ts as long)/1000,%s from $tbl
 where sid=%d and ts >= cast(%v as timestamp) and ts < cast(%v as timestamp)
 order by ts`, projection, exs.ID, startMs*1000, finishEndMS*1000)
 	}
-	subTF, pgRows, err_ := queryHyper(q, timeframe, sql, limit)
+	subTF, pgRows, err_ := queryHyper(q, fam, timeframe, sql, limit)
 	rows, err_ := mapToSeriesFieldsWithContext(q.seriesReadContext(), exs, timeframe, fields, pgRows, err_)
 	if err_ != nil {
 		return nil, "", NewDbErr(core.ErrDbReadFail, err_)
@@ -1059,10 +1210,10 @@ order by ts`, projection, exs.ID, startMs*1000, finishEndMS*1000)
 	return rows, subTF, nil
 }
 
-func (q *Queries) querySeriesPg(exs *ExSymbol, timeframe string, fields []string, startMs, endMs int64,
+func (q *Queries) querySeriesPg(exs *Instrument, timeframe string, fields []string, startMs, endMs int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*DataSeries, string, error) {
-	tblName, subTF, rate := resolveTablePg(timeframe)
+	tblName, subTF, rate := resolveBarTable(exs.BarFamily(), timeframe)
 	if limit > 0 && subTF != "" && rate > 1 {
 		limit = rate * (limit + 1)
 	}
@@ -1097,42 +1248,52 @@ func quoteSeriesFields(fields []string) []string {
 	return out
 }
 
+// klineSelectProjection is the select list of a bar read for an already resolved field list (see
+// BarFamily.ResolveFields).
 func klineSelectProjection(fields []string, includeSID bool) string {
-	cols := quoteSeriesFields(NormalizeSeriesFields(SeriesSourceKline, fields))
+	cols := quoteSeriesFields(fields)
 	if includeSID {
 		cols = append(cols, quoteIdent("sid"))
 	}
 	return strings.Join(cols, ",")
 }
 
-func (q *Queries) querySeriesBatchPg(exsMap map[int32]*ExSymbol, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*DataSeries)) *errs.Error {
+func (q *Queries) querySeriesBatchPg(fam *BarFamily, exsMap map[int32]*Instrument, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*DataSeries)) *errs.Error {
 	sidTA := make([]string, 0, len(exsMap))
 	for _, exs := range exsMap {
 		sidTA = append(sidTA, itoa(int64(exs.ID)))
 	}
-	tblName, subTF, _ := resolveTablePg(timeframe)
+	tblName, subTF, _ := resolveBarTable(fam, timeframe)
 	sidText := strings.Join(sidTA, ",")
 	sql := fmt.Sprintf(`SELECT time,%s FROM %s
 WHERE %s AND sid IN (%s)
 ORDER BY sid, time`, klineSelectProjection(fields, true), tblName, buildPgTimeFilter(startMs, finishEndMS), sidText)
 	pgRows, err_ := q.db.Query(context.Background(), sql)
-	return handleSeriesBatchFieldsWithQuery(q, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
+	return handleSeriesBatchFieldsWithQuery(q, fam, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
 }
 
-func handleSeriesBatch(exsMap map[int32]*ExSymbol, timeframe string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*DataSeries)) *errs.Error {
+func handleSeriesBatch(exsMap map[int32]*Instrument, timeframe string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*DataSeries)) *errs.Error {
 	return handleSeriesBatchFields(exsMap, timeframe, DefaultKlineFields(), tfMSecs, subTF, pgRows, err_, handle)
 }
 
-func handleSeriesBatchFields(exsMap map[int32]*ExSymbol, timeframe string, fields []string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*DataSeries)) *errs.Error {
-	return handleSeriesBatchFieldsWithQuery(nil, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
+func handleSeriesBatchFields(exsMap map[int32]*Instrument, timeframe string, fields []string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*DataSeries)) *errs.Error {
+	return handleSeriesBatchFieldsWithQuery(nil, BarFamilyFor("", ""), exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
 }
 
-func handleSeriesBatchFieldsWithQuery(q *Queries, exsMap map[int32]*ExSymbol, timeframe string, fields []string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*DataSeries)) *errs.Error {
+func handleSeriesBatchFieldsWithQuery(q *Queries, fam *BarFamily, exsMap map[int32]*Instrument, timeframe string, fields []string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*DataSeries)) *errs.Error {
 	if err_ != nil {
 		return NewDbErr(core.ErrDbReadFail, err_)
 	}
 	defer pgRows.Close()
-	fields = NormalizeSeriesFields(SeriesSourceKline, fields)
+	if len(fields) == 0 {
+		fields = fam.names
+	}
+	// The rows read are bars of the stored sub-timeframe when the requested one is resampled.
+	fromTFMS, readTFMS := int64(0), tfMSecs
+	if subTF != "" {
+		fromTFMS = int64(utils2.TFToSecs(subTF) * 1000)
+		readTFMS = fromTFMS
+	}
 	grouped := make(map[int32][]*DataSeries, len(exsMap))
 	var timeMS int64
 	var sid int32
@@ -1154,19 +1315,16 @@ func handleSeriesBatchFieldsWithQuery(q *Queries, exsMap map[int32]*ExSymbol, ti
 		for i, field := range fields {
 			valueMap[field] = values[i]
 		}
+		ins := exsMap[sid]
 		grouped[sid] = append(grouped[sid], &DataSeries{
-			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: timeMS + tfMSecs,
-			TimeFrame: timeframe, Closed: true, Values: valueMap, ExSymbol: exsMap[sid],
+			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: q.calendarOf(ins).BarEnd(readTFMS, timeMS),
+			TimeFrame: timeframe, Closed: true, Values: valueMap, Ins: ins,
 		})
 	}
 	if err := pgRows.Err(); err != nil {
 		return NewDbErr(core.ErrDbReadFail, err)
 	}
 	var seriesArr []*DataSeries
-	fromTFMS := int64(0)
-	if subTF != "" {
-		fromTFMS = int64(utils2.TFToSecs(subTF) * 1000)
-	}
 	sids := make([]int32, 0, len(exsMap))
 	for sid := range exsMap {
 		sids = append(sids, sid)
@@ -1178,13 +1336,7 @@ func handleSeriesBatchFieldsWithQuery(q *Queries, exsMap map[int32]*ExSymbol, ti
 		if fromTFMS > 0 {
 			var lastDone bool
 			var err error
-			var offMS int64
-			if q != nil {
-				offMS = q.alignOff(exs, tfMSecs)
-			} else {
-				offMS = seriesAlignOff(exs, tfMSecs)
-			}
-			seriesArr, lastDone, err = ResampleDataSeries(exs, timeframe, seriesArr, nil, tfMSecs, 0, fromTFMS, offMS, false)
+			seriesArr, lastDone, err = ResampleDataSeries(exs, timeframe, seriesArr, nil, tfMSecs, 0, fromTFMS, q.calendarOf(exs), false)
 			if err != nil {
 				return errs.New(core.ErrInvalidBars, err)
 			}
@@ -1197,15 +1349,15 @@ func handleSeriesBatchFieldsWithQuery(q *Queries, exsMap map[int32]*ExSymbol, ti
 	return nil
 }
 
-func mapToSeries(exs *ExSymbol, timeframe string, pgRows pgx.Rows, err_ error) ([]*DataSeries, error) {
+func mapToSeries(exs *Instrument, timeframe string, pgRows pgx.Rows, err_ error) ([]*DataSeries, error) {
 	return mapToSeriesFields(exs, timeframe, DefaultKlineFields(), pgRows, err_)
 }
 
-func mapToSeriesFields(exs *ExSymbol, timeframe string, fields []string, pgRows pgx.Rows, err_ error) ([]*DataSeries, error) {
+func mapToSeriesFields(exs *Instrument, timeframe string, fields []string, pgRows pgx.Rows, err_ error) ([]*DataSeries, error) {
 	return mapToSeriesFieldsWithContext(context.Background(), exs, timeframe, fields, pgRows, err_)
 }
 
-func mapToSeriesFieldsWithContext(ctx context.Context, exs *ExSymbol, timeframe string, fields []string, pgRows pgx.Rows, err_ error) ([]*DataSeries, error) {
+func mapToSeriesFieldsWithContext(ctx context.Context, exs *Instrument, timeframe string, fields []string, pgRows pgx.Rows, err_ error) ([]*DataSeries, error) {
 	if err_ != nil {
 		return nil, err_
 	}
@@ -1214,7 +1366,12 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *ExSymbol, timeframe 
 	}
 	defer pgRows.Close()
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
-	fields = NormalizeSeriesFields(SeriesSourceKline, fields)
+	cal := exs.Calendar()
+	full := cal.Full()
+	// fields is the projection the query selected, in order; an empty list is every family column.
+	if len(fields) == 0 {
+		fields = exs.BarFamily().names
+	}
 	var out []*DataSeries
 	byteCounter := SeriesByteCounter{Limit: SeriesReadByteLimit(ctx)}
 	var timeMS int64
@@ -1251,9 +1408,13 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *ExSymbol, timeframe 
 		}
 		row := &rowBlock[0]
 		rowBlock = rowBlock[1:]
+		endMS := timeMS + tfMSecs
+		if !full {
+			endMS = cal.BarEnd(tfMSecs, timeMS)
+		}
 		*row = DataSeries{
-			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: timeMS + tfMSecs,
-			TimeFrame: timeframe, Closed: true, Values: valueMap, ExSymbol: exs,
+			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: endMS,
+			TimeFrame: timeframe, Closed: true, Values: valueMap, Ins: exs,
 		}
 		if err := byteCounter.AddSeries(row); err != nil {
 			return nil, err
@@ -1263,7 +1424,7 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *ExSymbol, timeframe 
 	return out, pgRows.Err()
 }
 
-func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *ExSymbol, rows []*DataSeries, aggBig bool) (int64, *errs.Error) {
+func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *Instrument, rows []*DataSeries, aggBig bool) (int64, *errs.Error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
@@ -1274,7 +1435,7 @@ func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *ExSymbol, rows []
 	if err != nil || len(values) == 0 {
 		return 0, err
 	}
-	tblName := "kline_" + timeFrame
+	tblName := exs.BarTable(timeFrame)
 	unlock, lockErr := q.tableReadLock(context.Background(), tblName)
 	if lockErr != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, lockErr)
@@ -1283,7 +1444,9 @@ func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *ExSymbol, rows []
 	startMS := values[0].TimeMS
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	lastMS := values[len(values)-1].TimeMS
-	endMS := lastMS + tfMSecs
+	// The written range ends at the label of the next bar, so that consecutive writes of a session market
+	// (across a break, a night or a weekend) record one contiguous range.
+	endMS := q.calendarOf(exs).NextBar(tfMSecs, lastMS)
 	insTs, addErr := q.AddInsKline(context.Background(), AddInsKlineParams{
 		Sid:       exs.ID,
 		Timeframe: timeFrame,
@@ -1306,7 +1469,7 @@ func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *ExSymbol, rows []
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
 	}
-	num, err := write.insertOHLCVRowsLocked(timeFrame, values)
+	num, err := write.insertOHLCVRowsLocked(exs.BarFamily(), timeFrame, values)
 	if err != nil {
 		return num, err
 	}
@@ -1344,40 +1507,41 @@ func (q *Queries) InsertOHLCVSeriesContext(ctx context.Context, timeFrame string
 	if err != nil || len(values) == 0 {
 		return 0, err
 	}
-	tblName := "kline_" + timeFrame
+	fam := q.barFamilyOf(sid)
+	tblName := fam.Table(timeFrame)
 	unlock, lockErr := q.tableReadLock(ctx, tblName)
 	if lockErr != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, lockErr)
 	}
 	defer unlock()
-	return q.insertOHLCVRowsLockedContext(ctx, timeFrame, values)
+	return q.insertOHLCVRowsLockedContext(ctx, fam, timeFrame, values)
 }
 
-func (q *Queries) insertOHLCVRows(timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
+// insertOHLCVRows writes rows of one instrument family into its table of timeFrame.
+func (q *Queries) insertOHLCVRows(fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
 	if !q.isQuestDB() {
-		return q.insertOHLCVRowsLocked(timeFrame, rows)
+		return q.insertOHLCVRowsLocked(fam, timeFrame, rows)
 	}
-	tblName := "kline_" + timeFrame
-	unlock, lockErr := q.tableReadLock(context.Background(), tblName)
+	unlock, lockErr := q.tableReadLock(context.Background(), fam.Table(timeFrame))
 	if lockErr != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, lockErr)
 	}
 	defer unlock()
-	return q.insertOHLCVRowsLocked(timeFrame, rows)
+	return q.insertOHLCVRowsLocked(fam, timeFrame, rows)
 }
 
 // insertOHLCVRowsLocked writes rows while the caller holds the target table read lock.
-func (q *Queries) insertOHLCVRowsLocked(timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	return q.insertOHLCVRowsLockedContext(context.Background(), timeFrame, rows)
+func (q *Queries) insertOHLCVRowsLocked(fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
+	return q.insertOHLCVRowsLockedContext(context.Background(), fam, timeFrame, rows)
 }
 
-func (q *Queries) insertOHLCVRowsLockedContext(ctx context.Context, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
+func (q *Queries) insertOHLCVRowsLockedContext(ctx context.Context, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
 	if !q.isQuestDB() {
-		return q.insertOHLCVSeriesPgContext(ctx, timeFrame, rows)
+		return q.insertOHLCVSeriesPgContext(ctx, fam, timeFrame, rows)
 	}
-	tblName := "kline_" + timeFrame
-	fields := klineExtraFields(rows)
-	cols := klineInsertColumns("ts", fields)
+	tblName := fam.Table(timeFrame)
+	fields := klineExtraFields(fam, rows)
+	cols := fam.insertColumns("ts", fields)
 	colsPerRow := len(cols)
 	const batchRows = 500
 	var total int64
@@ -1404,9 +1568,9 @@ func (q *Queries) insertOHLCVRowsLockedContext(ctx context.Context, timeFrame st
 			}
 			b.WriteByte(')')
 			vals := rows[k]
-			args = append(args, vals.Sid, time.UnixMilli(vals.TimeMS).UTC(), klineWriteValue(vals, "open"), klineWriteValue(vals, "high"), klineWriteValue(vals, "low"), klineWriteValue(vals, "close"), klineWriteValue(vals, "volume"), klineWriteValue(vals, "quote"), klineWriteValue(vals, "buy_volume"), klineWriteValue(vals, "trade_num"))
-			for _, field := range fields {
-				args = append(args, klineWriteValue(vals, field))
+			args = append(args, vals.Sid, time.UnixMilli(vals.TimeMS).UTC())
+			for _, field := range cols[2:] {
+				args = append(args, fam.writeValue(vals.Values, field))
 			}
 		}
 		_, err := q.db.Exec(ctx, b.String(), args...)
@@ -1437,8 +1601,8 @@ func isOHLCVTransaction(db DBTX) bool {
 	}
 }
 
-func (q *Queries) insertOHLCVSeriesPg(timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	return q.insertOHLCVSeriesPgContext(context.Background(), timeFrame, rows)
+func (q *Queries) insertOHLCVSeriesPg(fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
+	return q.insertOHLCVSeriesPgContext(context.Background(), fam, timeFrame, rows)
 }
 
 // Cleanup must survive caller cancellation without waiting indefinitely.
@@ -1448,7 +1612,7 @@ func rollbackOHLCVTransaction(ctx context.Context, tx pgx.Tx) {
 	_ = tx.Rollback(cleanup)
 }
 
-func (q *Queries) insertOHLCVSeriesPgContext(ctx context.Context, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
+func (q *Queries) insertOHLCVSeriesPgContext(ctx context.Context, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
 	if !isOHLCVTransaction(q.db) {
 		beginner, ok := q.db.(dbBeginner)
 		if !ok {
@@ -1464,7 +1628,7 @@ func (q *Queries) insertOHLCVSeriesPgContext(ctx context.Context, timeFrame stri
 				rollbackOHLCVTransaction(ctx, tx)
 			}
 		}()
-		n, insertErr := insertOHLCVSeriesPgTxContext(ctx, tx, timeFrame, rows)
+		n, insertErr := insertOHLCVSeriesPgTxContext(ctx, tx, fam, timeFrame, rows)
 		if insertErr != nil {
 			return n, insertErr
 		}
@@ -1477,18 +1641,20 @@ func (q *Queries) insertOHLCVSeriesPgContext(ctx context.Context, timeFrame stri
 		committed = true
 		return n, nil
 	}
-	return insertOHLCVSeriesPgTxContext(ctx, q.db, timeFrame, rows)
+	return insertOHLCVSeriesPgTxContext(ctx, q.db, fam, timeFrame, rows)
 }
 
-func insertOHLCVSeriesPgTx(db DBTX, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	return insertOHLCVSeriesPgTxContext(context.Background(), db, timeFrame, rows)
+func insertOHLCVSeriesPgTx(db DBTX, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
+	return insertOHLCVSeriesPgTxContext(context.Background(), db, fam, timeFrame, rows)
 }
 
-func insertOHLCVSeriesPgTxContext(ctx context.Context, db DBTX, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	tblName := "kline_" + timeFrame
-	fields := klineExtraFields(rows)
-	cols := klineInsertColumns("time", fields)
-	newSrc := func() *iterForAddOHLCVSeriesPg { return &iterForAddOHLCVSeriesPg{rows: rows, fields: fields} }
+func insertOHLCVSeriesPgTxContext(ctx context.Context, db DBTX, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
+	tblName := fam.Table(timeFrame)
+	fields := klineExtraFields(fam, rows)
+	cols := fam.insertColumns("time", fields)
+	newSrc := func() *iterForAddOHLCVSeriesPg {
+		return &iterForAddOHLCVSeriesPg{rows: rows, fam: fam, fields: cols[2:]}
+	}
 	const savepoint = "banbot_kline_copy"
 	if _, err := db.Exec(ctx, "SAVEPOINT "+savepoint); err != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, err)
@@ -1561,34 +1727,13 @@ func validateOHLCVSeries(row *DataSeries) error {
 	return nil
 }
 
-func isKlineReservedField(field string) bool {
-	switch field {
-	case "sid", "ts", "time", "end_ms", "open", "high", "low", "close", "volume", "quote", "buy_volume", "trade_num":
-		return true
-	default:
-		return false
-	}
-}
-
-func klineWriteValue(row *DataSeries, field string) any {
-	if value, ok := row.Values[field]; ok {
-		return value
-	}
-	switch field {
-	case "quote", "buy_volume":
-		return float64(0)
-	case "trade_num":
-		return int64(0)
-	default:
-		return nil
-	}
-}
-
-func klineExtraFields(rows []*DataSeries) []string {
+// klineExtraFields lists the extension columns carried by the rows: every key that is not a column of the
+// family (see BarFamily.reserved), sorted.
+func klineExtraFields(fam *BarFamily, rows []*DataSeries) []string {
 	seen := make(map[string]bool)
 	for _, row := range rows {
 		for field := range row.Values {
-			if strings.TrimSpace(field) != "" && !isKlineReservedField(field) {
+			if !fam.reserved(field) && strings.TrimSpace(field) != "" {
 				seen[field] = true
 			}
 		}
@@ -1601,10 +1746,10 @@ func klineExtraFields(rows []*DataSeries) []string {
 	return fields
 }
 
-func questKlineExtraColumns(columns []questTableColumn) []questTableColumn {
+func questKlineExtraColumns(fam *BarFamily, columns []questTableColumn) []questTableColumn {
 	result := make([]questTableColumn, 0, len(columns))
 	for _, column := range columns {
-		if strings.TrimSpace(column.Name) == "" || isKlineReservedField(column.Name) {
+		if strings.TrimSpace(column.Name) == "" || fam.reserved(column.Name) {
 			continue
 		}
 		result = append(result, column)
@@ -1630,8 +1775,10 @@ func buildQuestKlineAddColumnSQL(table string, column questTableColumn) (string,
 		quoteIdent(table), quoteIdent(column.Name), typeName), nil
 }
 
-func ensureQuestKlineExtraColumns(ctx context.Context, q *Queries, table string, columns []questTableColumn) error {
-	extraColumns := questKlineExtraColumns(columns)
+// ensureQuestKlineExtraColumns adds to table the extension columns of columns (the schema of another table of
+// the same family) it does not have yet.
+func ensureQuestKlineExtraColumns(ctx context.Context, q *Queries, fam *BarFamily, table string, columns []questTableColumn) error {
+	extraColumns := questKlineExtraColumns(fam, columns)
 	if len(extraColumns) == 0 {
 		return nil
 	}
@@ -1701,11 +1848,6 @@ WHERE %s = $1 AND %s >= $2 AND %s < $3
 ORDER BY %s`, strings.Join(selectCols, ", "), quoteIdent(table), quoteIdent("sid"), quoteIdent(timeColumn), quoteIdent(timeColumn), quoteIdent(timeColumn)), fields, nil
 }
 
-func klineInsertColumns(timeColumn string, fields []string) []string {
-	cols := []string{"sid", timeColumn, "open", "high", "low", "close", "volume", "quote", "buy_volume", "trade_num"}
-	return append(cols, fields...)
-}
-
 func normalizeOHLCVSeries(rows []*DataSeries, sid int32) ([]*DataSeries, *errs.Error) {
 	values := make([]*DataSeries, 0, len(rows))
 	for _, row := range rows {
@@ -1723,7 +1865,8 @@ func normalizeOHLCVSeries(rows []*DataSeries, sid int32) ([]*DataSeries, *errs.E
 
 type iterForAddOHLCVSeriesPg struct {
 	rows   []*DataSeries
-	fields []string
+	fam    *BarFamily
+	fields []string // the family columns followed by the extension columns of the batch
 	idx    int
 }
 
@@ -1734,9 +1877,10 @@ func (r *iterForAddOHLCVSeriesPg) Next() bool {
 
 func (r *iterForAddOHLCVSeriesPg) Values() ([]interface{}, error) {
 	row := r.rows[r.idx-1]
-	values := []interface{}{row.Sid, row.TimeMS, klineWriteValue(row, "open"), klineWriteValue(row, "high"), klineWriteValue(row, "low"), klineWriteValue(row, "close"), klineWriteValue(row, "volume"), klineWriteValue(row, "quote"), klineWriteValue(row, "buy_volume"), klineWriteValue(row, "trade_num")}
+	values := make([]interface{}, 0, 2+len(r.fields))
+	values = append(values, row.Sid, row.TimeMS)
 	for _, field := range r.fields {
-		values = append(values, klineWriteValue(row, field))
+		values = append(values, r.fam.writeValue(row.Values, field))
 	}
 	return values, nil
 }

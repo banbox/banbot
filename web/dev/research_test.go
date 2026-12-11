@@ -77,8 +77,8 @@ func TestResearchFingerprintsAndRuntime(t *testing.T) {
 }
 
 func TestResearchDataDraftAndTrialReplay(t *testing.T) {
-	raw := []byte(`exchange: {name: binance, opts: {x: 1}}
-market_type: spot
+	raw := []byte(`markets: {crypto: {venue: binance, type: spot}, other: {venue: okx}}
+venues: {binance: {x: 1}}
 timerange: '20240101-20240201'
 pairs: [BTC/USDT]
 bt_slippage_bps: 3
@@ -90,8 +90,8 @@ run_policy:
   - name: beta
     engine: factor
 `)
-	draft, err := makeDataBacktestDraft(raw, &dataDraftArgs{Exchange: "binance", Market: "spot", Timeframe: "1h",
-		StartMS: 1704067200123, EndMS: 1704068200123}, "ETH/USDT")
+	draft, err := makeDataBacktestDraft(raw, &dataDraftArgs{Timeframe: "1h",
+		StartMS: 1704067200123, EndMS: 1704068200123}, "ETH/USDT", "crypto")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,8 @@ run_policy:
 		t.Fatalf("unexpected data draft: %s", draft)
 	}
 	policy := fields["run_policy"].([]any)[0].(map[string]any)
-	if !reflect.DeepEqual(policy["pairs"], []any{"ETH/USDT"}) || !reflect.DeepEqual(policy["run_timeframes"], []any{"1h"}) {
+	if !reflect.DeepEqual(policy["pairs"], []any{"ETH/USDT"}) || !reflect.DeepEqual(policy["run_timeframes"], []any{"1h"}) ||
+		!reflect.DeepEqual(policy["markets"], []any{"crypto"}) || len(fields["markets"].(map[string]any)) != 2 {
 		t.Fatalf("unexpected policy: %#v", policy)
 	}
 	legacy := opt.WorkbenchTrial{Group: "1 · alpha:s/15m/ETH/USDT|BTC/USDT", StartMS: 1704067200123,
@@ -121,5 +122,29 @@ run_policy:
 	if err != nil || yaml.Unmarshal(draft, &replay) != nil || !reflect.DeepEqual(replay["pairs"], []any{"ETH/USDT"}) ||
 		!strings.Contains(string(draft), "split-alpha") || !strings.Contains(string(draft), "fixed: 9") {
 		t.Fatalf("recorded trial draft: %s, %v", draft, err)
+	}
+}
+
+func TestResearchCoverageGapsOnBarTables(t *testing.T) {
+	ranges := []*orm.SRange{
+		{Table: "bar_crypto_1m", Timeframe: "1m", StartMs: 100, StopMs: 150, HasData: true},
+		{Table: "bar_stock_1m", Timeframe: "1m", StartMs: 150, StopMs: 200, HasData: true},
+		{Table: "bar_crypto_5m", Timeframe: "5m", StartMs: 100, StopMs: 200, HasData: true},
+	}
+	ins := &orm.Instrument{Kind: orm.KindSpot, Symbol: "BTC/USDT"}
+	table := ins.BarTable("1m")
+	if !orm.IsBarTable(table) {
+		t.Fatalf("instrument bar table %q is not a bar table", table)
+	}
+	got := coverageGaps(ranges, table, 100, 200)
+	want := [][2]int64{{150, 200}}
+	if table != "bar_crypto_1m" {
+		t.Skipf("default family table is %s", table)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("bar table gaps = %v, want %v", got, want)
+	}
+	if got := coverageGaps(ranges, "kline_1m", 100, 200); !reflect.DeepEqual(got, [][2]int64{{100, 200}}) {
+		t.Fatalf("a legacy kline_ table must not match bar ranges: %v", got)
 	}
 }

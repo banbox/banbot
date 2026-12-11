@@ -12,19 +12,19 @@ import (
 )
 
 func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
-	state := orm.NewSymbolStateWithIdentity("binance", "spot")
-	if err := state.SetExSymbols([]*orm.ExSymbol{
-		{ID: 1, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
-		{ID: 2, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"},
+	state := orm.NewCatalogForVenue("binance")
+	if err := state.SetInstruments([]*orm.Instrument{
+		{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{ID: 2, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	main := state.GetSymbolByID(1)
-	side := state.GetSymbolByID(2)
-	legacyMain := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
-	legacySide := &orm.ExSymbol{ID: 2, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	main := state.BySID(1)
+	side := state.BySID(2)
+	legacyMain := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	legacySide := &orm.Instrument{ID: 2, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
 	job := &StratJob{
-		Symbol: legacyMain,
+		Ins: legacyMain,
 		Strat: &TradeStrat{
 			OnPairInfos: func(*StratJob) []*PairSub {
 				return []*PairSub{
@@ -33,7 +33,7 @@ func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
 				}
 			},
 			OnDataSubs: func(*StratJob) []*DataSub {
-				return []*DataSub{{Source: "macro", ExSymbol: legacySide, TimeFrame: "1d"}}
+				return []*DataSub{{Source: "macro", Ins: legacySide, TimeFrame: "1d"}}
 			},
 		},
 	}
@@ -42,31 +42,31 @@ func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
 	if len(subs) != 3 {
 		t.Fatalf("subscriptions = %+v, want current, ordinary, and data subscriptions", subs)
 	}
-	if subs[0].ExSymbol != main {
-		t.Fatalf("current-pair symbol = %p, want canonical %p", subs[0].ExSymbol, main)
+	if subs[0].Ins != main {
+		t.Fatalf("current-pair symbol = %p, want canonical %p", subs[0].Ins, main)
 	}
-	if subs[1].ExSymbol != side || subs[2].ExSymbol != side {
-		t.Fatalf("side symbols = %p/%p, want canonical %p", subs[1].ExSymbol, subs[2].ExSymbol, side)
+	if subs[1].Ins != side || subs[2].Ins != side {
+		t.Fatalf("side symbols = %p/%p, want canonical %p", subs[1].Ins, subs[2].Ins, side)
 	}
 }
 
 func TestCollectDataSubsExplicitStateSkipsMismatchedSymbols(t *testing.T) {
-	state := orm.NewSymbolStateWithIdentity("binance", "spot")
-	if err := state.SetExSymbols([]*orm.ExSymbol{{
-		ID: 1, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
+	state := orm.NewCatalogForVenue("binance")
+	if err := state.SetInstruments([]*orm.Instrument{{
+		ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	job := &StratJob{
-		Symbol: &orm.ExSymbol{ID: 99, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &TradeStrat{
 			OnPairInfos: func(*StratJob) []*PairSub {
 				return []*PairSub{{Pair: "_cur_", TimeFrame: "5m"}}
 			},
 			OnDataSubs: func(*StratJob) []*DataSub {
 				return []*DataSub{
-					{Source: "kline", ExSymbol: &orm.ExSymbol{ID: 99, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}, TimeFrame: "1h"},
-					{Source: "kline", ExSymbol: &orm.ExSymbol{ID: 1, Exchange: "okx", Market: "spot", Symbol: "BTC/USDT"}, TimeFrame: "1h"},
+					{Source: "kline", Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
+					{Source: "kline", Ins: &orm.Instrument{ID: 1, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
 				}
 			},
 		},
@@ -77,39 +77,34 @@ func TestCollectDataSubsExplicitStateSkipsMismatchedSymbols(t *testing.T) {
 }
 
 func TestCollectDataSubsNilStateKeepsLegacySymbols(t *testing.T) {
-	legacy := &orm.ExSymbol{ID: 9, Exchange: "legacy", Market: "macro", Symbol: "CPI_US"}
+	legacy := &orm.Instrument{ID: 9, Scope: "legacy", Asset: "index", Symbol: "CPI_US"}
 	job := &StratJob{
-		Symbol: legacy,
+		Ins: legacy,
 		Strat: &TradeStrat{
 			OnPairInfos: func(*StratJob) []*PairSub {
 				return []*PairSub{{Pair: "_cur_", TimeFrame: "1d"}}
 			},
 			OnDataSubs: func(*StratJob) []*DataSub {
-				return []*DataSub{{Source: "macro", ExSymbol: legacy, TimeFrame: "1d"}}
+				return []*DataSub{{Source: "macro", Ins: legacy, TimeFrame: "1d"}}
 			},
 		},
 	}
 	subs := CollectDataSubsWithSymbolState(nil, job)
-	if len(subs) != 2 || subs[0].ExSymbol != legacy || subs[1].ExSymbol != legacy {
+	if len(subs) != 2 || subs[0].Ins != legacy || subs[1].Ins != legacy {
 		t.Fatalf("legacy symbols changed: %+v", subs)
 	}
 }
 
 func TestWsSubJobViewsSerializeWithRotation(t *testing.T) {
-	oldJobs := WsSubJobs
-	t.Cleanup(func() {
-		LockJobsWrite()
-		WsSubJobs = oldJobs
-		UnlockJobsWrite()
-		RefreshWsSubJobsSnapshot()
-	})
+	state := NewState()
+	registry := NewWsSubJobRegistryWithState(state, nil)
 	job := &StratJob{Strat: &TradeStrat{}}
-	LockJobsWrite()
-	WsSubJobs = map[string]map[string]map[*StratJob]bool{
-		core.WsSubTrade: {"BTC/USDT": {job: true}},
+	lockJobsWriteForState(state)
+	state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{
+		core.WsSubTrade: {1: {job: true}},
 	}
-	UnlockJobsWrite()
-	RefreshWsSubJobsSnapshot()
+	unlockJobsWriteForState(state)
+	registry.Refresh()
 
 	const iterations = 1000
 	var seen atomic.Int32
@@ -121,34 +116,34 @@ func TestWsSubJobViewsSerializeWithRotation(t *testing.T) {
 		defer wg.Done()
 		<-start
 		for range iterations {
-			for _, pair := range []string{"BTC/USDT", "ETH/USDT"} {
-				ForEachWsSubJob(core.WsSubTrade, pair, func(*StratJob) {
+			for _, pair := range []int32{1, 2} {
+				registry.ForEach(core.WsSubTrade, pair, func(*StratJob) {
 					seen.Add(1)
 					runtime.Gosched()
 				})
 			}
-			if len(WsSubJobPairs(core.WsSubTrade)) > 0 {
+			if len(registry.Pairs(core.WsSubTrade)) > 0 {
 				pairsSeen.Add(1)
 			}
-			_ = WsSubJobTypes()
+			_ = registry.Types()
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		<-start
 		for i := 0; i < iterations; i++ {
-			LockJobsWrite()
+			lockJobsWriteForState(state)
 			if i%2 == 0 {
-				WsSubJobs = map[string]map[string]map[*StratJob]bool{
-					core.WsSubTrade: {"BTC/USDT": {job: true}},
+				state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{
+					core.WsSubTrade: {1: {job: true}},
 				}
 			} else {
-				WsSubJobs = map[string]map[string]map[*StratJob]bool{
-					core.WsSubTrade: {"ETH/USDT": {job: true}},
+				state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{
+					core.WsSubTrade: {2: {job: true}},
 				}
 			}
-			UnlockJobsWrite()
-			RefreshWsSubJobsSnapshot()
+			unlockJobsWriteForState(state)
+			registry.Refresh()
 		}
 	}()
 	close(start)
@@ -159,33 +154,27 @@ func TestWsSubJobViewsSerializeWithRotation(t *testing.T) {
 }
 
 func TestWsSubJobRegistriesIsolateRuntimeStates(t *testing.T) {
-	oldJobs := WsSubJobs
-	t.Cleanup(func() {
-		LockJobsWrite()
-		WsSubJobs = oldJobs
-		UnlockJobsWrite()
-		RefreshWsSubJobsSnapshot()
-	})
+	state := NewState()
 
-	stateA := orm.NewSymbolState()
-	stateB := orm.NewSymbolState()
+	stateA := orm.NewCatalog()
+	stateB := orm.NewCatalog()
 	jobA := &StratJob{symbols: stateA}
 	jobB := &StratJob{symbols: stateB}
 	legacyJob := &StratJob{}
-	LockJobsWrite()
-	WsSubJobs = map[string]map[string]map[*StratJob]bool{
-		core.WsSubTrade: {"BTC/USDT": {jobA: true, jobB: true, legacyJob: true}},
+	lockJobsWriteForState(state)
+	state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{
+		core.WsSubTrade: {1: {jobA: true, jobB: true, legacyJob: true}},
 	}
-	UnlockJobsWrite()
-	RefreshWsSubJobsSnapshot()
+	unlockJobsWriteForState(state)
 
-	registryA := NewWsSubJobRegistry(stateA)
-	registryB := NewWsSubJobRegistry(stateB)
-	legacy := LegacyWsSubJobRegistry()
+	registryA := NewWsSubJobRegistryWithState(state, stateA)
+	registryB := NewWsSubJobRegistryWithState(state, stateB)
+	legacy := NewWsSubJobRegistryWithState(state, nil)
+	other := NewWsSubJobRegistryWithState(NewState(), nil)
 	assertRegistryJob := func(name string, registry *WsSubJobRegistry, want *StratJob) {
 		t.Helper()
 		var got []*StratJob
-		registry.ForEach(core.WsSubTrade, "BTC/USDT", func(job *StratJob) {
+		registry.ForEach(core.WsSubTrade, 1, func(job *StratJob) {
 			got = append(got, job)
 		})
 		if len(got) != 1 || got[0] != want {
@@ -196,24 +185,27 @@ func TestWsSubJobRegistriesIsolateRuntimeStates(t *testing.T) {
 	assertRegistryJob("runtime B", registryB, jobB)
 
 	var legacyJobs []*StratJob
-	legacy.ForEach(core.WsSubTrade, "BTC/USDT", func(job *StratJob) {
+	legacy.ForEach(core.WsSubTrade, 1, func(job *StratJob) {
 		legacyJobs = append(legacyJobs, job)
 	})
 	if len(legacyJobs) != 3 {
-		t.Fatalf("legacy jobs = %d, want 3", len(legacyJobs))
+		t.Fatalf("unfiltered jobs = %d, want 3", len(legacyJobs))
+	}
+	if pairs := other.Pairs(core.WsSubTrade); len(pairs) != 0 {
+		t.Fatalf("registry of another strategy state saw pairs %v", pairs)
 	}
 
-	LockJobsWrite()
-	WsSubJobs = map[string]map[string]map[*StratJob]bool{
-		core.WsSubTrade: {"ETH/USDT": {jobB: true}},
+	lockJobsWriteForState(state)
+	state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{
+		core.WsSubTrade: {2: {jobB: true}},
 	}
-	UnlockJobsWrite()
+	unlockJobsWriteForState(state)
 	registryA.Refresh()
 	registryB.Refresh()
 	if pairs := registryA.Pairs(core.WsSubTrade); len(pairs) != 0 {
 		t.Fatalf("runtime A pairs after rotation = %v, want none", pairs)
 	}
-	if pairs := registryB.Pairs(core.WsSubTrade); len(pairs) != 1 || pairs[0] != "ETH/USDT" {
+	if pairs := registryB.Pairs(core.WsSubTrade); len(pairs) != 1 || pairs[0] != 2 {
 		t.Fatalf("runtime B pairs after rotation = %v, want ETH/USDT", pairs)
 	}
 }
@@ -221,7 +213,7 @@ func TestWsSubJobRegistriesIsolateRuntimeStates(t *testing.T) {
 func TestRegisterWsJobPublishesRuntimeRegistry(t *testing.T) {
 	state := NewState()
 	job := &StratJob{
-		Symbol: &orm.ExSymbol{Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &TradeStrat{
 			WsSubs:     map[string]string{core.WsSubTrade: "_cur_"},
 			OnWsTrades: func(*StratJob, string, []*banexg.Trade) {},
@@ -232,7 +224,7 @@ func TestRegisterWsJobPublishesRuntimeRegistry(t *testing.T) {
 	}
 	registry := NewWsSubJobRegistryWithState(state, nil)
 	var got []*StratJob
-	registry.ForEach(core.WsSubTrade, "BTC/USDT", func(item *StratJob) { got = append(got, item) })
+	registry.ForEach(core.WsSubTrade, 1, func(item *StratJob) { got = append(got, item) })
 	if len(got) != 1 || got[0] != job {
 		t.Fatalf("registered websocket jobs = %v, want supplied job", got)
 	}

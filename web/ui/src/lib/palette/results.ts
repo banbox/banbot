@@ -3,7 +3,7 @@ export type PaletteHit = {
   label: string;
   id?: string;
   path?: string;
-  exchange?: string;
+  venue?: string;
   market?: string;
   pair?: string;
   strategy?: string;
@@ -63,10 +63,7 @@ export function hitDestination(hit: PaletteHit, live: boolean): string | undefin
     case 'download': return route('/data/download', { id: hit.id });
     case 'optimize': return route('/optimize', { id: hit.id });
     case 'symbol':
-      if (hit.exchange && hit.market) {
-        return route('/data/item', { id: hit.id, exchange: hit.exchange, market: hit.market });
-      }
-      break;
+      return route('/data/item', { id: hit.id });
   }
 }
 

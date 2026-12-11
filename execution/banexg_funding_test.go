@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 type fundingRecoverySession struct {
@@ -62,7 +62,7 @@ func fundingRecoveryFixture(t *testing.T) (*SharedAccountBorrow, *BanexgAdapter,
 	exchange := &fundingRecoverySession{fakeBanexgSession: &fakeBanexgSession{balances: &banexg.Balances{Total: map[string]float64{"USDT": 1000}}}}
 	borrow, adapter, closeAccount := openFundingRecoveryAccount(t, path, exchange)
 	floor := time.Now().UnixMilli() - 1000
-	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]decimal.Decimal{"strategy": decimal.NewFromInt(100)}, floor); err != nil {
+	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]dnum.Dec{"strategy": dnum.NewFromInt(100)}, floor); err != nil {
 		t.Fatal(err)
 	}
 	return borrow, adapter, exchange, path, floor, closeAccount
@@ -110,7 +110,7 @@ func fundingRecoveryEvents(t *testing.T, borrow *SharedAccountBorrow) (AccountSn
 
 func TestBanexgRecoverCashFetchFailureRetainsDurableWatermark(t *testing.T) {
 	borrow, adapter, exchange, _, floor, _ := fundingRecoveryFixture(t)
-	if err := borrow.CashEvent(CashEvent{ID: "funding-watermark/previous", Kind: Reconciliation, Postings: []CashPosting{{Amount: decimal.Zero}}, AtMS: floor + 1}); err != nil {
+	if err := borrow.CashEvent(CashEvent{ID: "funding-watermark/previous", Kind: Reconciliation, Postings: []CashPosting{{Amount: dnum.Zero}}, AtMS: floor + 1}); err != nil {
 		t.Fatal(err)
 	}
 	before, _, watermark := fundingRecoveryEvents(t, borrow)
@@ -147,12 +147,12 @@ func TestBanexgRecoverCashRestartAndRepeatedSettlementAreIdempotent(t *testing.T
 		}
 	}
 	before, count, watermark := fundingRecoveryEvents(t, borrow)
-	if count != 1 || watermark < floor || !before.AccountSettledCash.Equal(decimal.RequireFromString("999.875")) {
+	if count != 1 || watermark < floor || !before.AccountSettledCash.Equal(dnum.RequireFromString("999.875")) {
 		t.Fatalf("funding was not committed exactly once: %+v count=%d watermark=%d", before, count, watermark)
 	}
 	closeAccount()
 	borrow, adapter, _ = openFundingRecoveryAccount(t, path, exchange)
-	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]decimal.Decimal{"strategy": decimal.NewFromInt(100)}, time.Now().UnixMilli()); err != nil {
+	if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]dnum.Dec{"strategy": dnum.NewFromInt(100)}, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	if err := adapter.RecoverCash(context.Background(), borrow); err != nil {
@@ -194,7 +194,7 @@ func TestBanexgRecoverCashPartialCommitReplaysBeforeWatermark(t *testing.T) {
 		t.Fatal("incomplete settlement page accepted")
 	}
 	partial, count, watermark := fundingRecoveryEvents(t, borrow)
-	if count != 1 || watermark != -1 || !partial.AccountSettledCash.Equal(decimal.RequireFromString("999.875")) {
+	if count != 1 || watermark != -1 || !partial.AccountSettledCash.Equal(dnum.RequireFromString("999.875")) {
 		t.Fatalf("partial page advanced watermark or lost first commit: %+v count=%d watermark=%d", partial, count, watermark)
 	}
 	exchange.fetch = func(context.Context, string, string, int64, int64) ([]banexg.FundingCash, *errs.Error) {
@@ -224,7 +224,7 @@ func TestBanexgRecoverCashDistinctFundingTypesAtSameTime(t *testing.T) {
 		}
 	}
 	snapshot, _, _ := fundingRecoveryEvents(t, borrow)
-	if !snapshot.AccountSettledCash.Equal(decimal.RequireFromString("1000.125")) {
+	if !snapshot.AccountSettledCash.Equal(dnum.RequireFromString("1000.125")) {
 		t.Fatalf("funding types lost or replayed: %s", snapshot.AccountSettledCash)
 	}
 	err := borrow.WithState(func(service *SharedAccount) error {

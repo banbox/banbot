@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/banbox/banbot/core"
 	"github.com/shopspring/decimal"
 )
 
@@ -15,6 +14,9 @@ const tradeDrawdownLimit = 10
 type TradeSummary struct {
 	Drawdowns       []TradeDrawdown         `json:"drawdowns"`
 	HoldingDuration []HoldingDurationBucket `json:"holding_duration"`
+	// FXUnavailable lists the settlement currencies without an FX rate to the base currency. Drawdowns are
+	// withheld (nil) while it is non-empty, as are they when the currencies are mixed and no conversion is given.
+	FXUnavailable []string `json:"fx_unavailable,omitempty"`
 }
 
 // TradeDrawdown describes one excursion below a high in cumulative realized PnL.
@@ -36,12 +38,17 @@ type tradeClose struct {
 	profit float64
 }
 
-// SummarizeTrades ranks the ten deepest realized-PnL drawdowns, with earlier
-// troughs first on ties. Drawdowns require a common quote currency. PnL is
+// SummarizeTrades is SummarizeTradesIn without conversion: drawdowns need one common settlement currency.
+func SummarizeTrades(orders []*InOutOrder) TradeSummary { return SummarizeTradesIn(orders, nil) }
+
+// SummarizeTradesIn ranks the ten deepest realized-PnL drawdowns, with earlier
+// troughs first on ties. PnL is a settlement-currency amount (the order ledger's Currency): with conv it is
+// converted to the base currency at the close time of each order, and a currency without a rate is listed in
+// FXUnavailable; without conv drawdowns require one common non-empty settlement currency. PnL is
 // recognized at the close of each order, and simultaneous closes are netted.
 // Holding durations use both recorded fill bounds. For live projections,
 // UpdateAt describes the cumulative fill at each leg's recorded timestamp.
-func SummarizeTrades(orders []*InOutOrder) TradeSummary {
+func SummarizeTradesIn(orders []*InOutOrder, conv *BaseConv) TradeSummary {
 	result := TradeSummary{
 		Drawdowns: make([]TradeDrawdown, 0),
 		HoldingDuration: []HoldingDurationBucket{
@@ -67,10 +74,22 @@ func SummarizeTrades(orders []*InOutOrder) TradeSummary {
 			continue
 		}
 		if !math.IsNaN(order.Profit) && !math.IsInf(order.Profit, 0) {
-			_, quote, _, _ := core.SplitSymbol(order.Symbol)
-			comparable = comparable && quote != "" && (currency == "" || currency == quote)
-			currency = quote
-			closes = append(closes, tradeClose{atMS: closeMS, profit: order.Profit})
+			profit := order.Profit
+			if conv != nil {
+				v, ok := conv.Convert(profit, order.Currency(), closeMS)
+				if !ok {
+					if !slices.Contains(result.FXUnavailable, order.Currency()) {
+						result.FXUnavailable = append(result.FXUnavailable, order.Currency())
+					}
+					comparable = false
+				}
+				profit = v
+			} else {
+				cur := order.Currency()
+				comparable = comparable && cur != "" && (currency == "" || currency == cur)
+				currency = cur
+			}
+			closes = append(closes, tradeClose{atMS: closeMS, profit: profit})
 		}
 		if openMS := tradeFillMS(order.Enter); openMS > 0 && openMS <= closeMS {
 			duration := closeMS - openMS
@@ -82,6 +101,7 @@ func SummarizeTrades(orders []*InOutOrder) TradeSummary {
 			}
 		}
 	}
+	slices.Sort(result.FXUnavailable)
 	if !comparable {
 		result.Drawdowns = nil
 		return result

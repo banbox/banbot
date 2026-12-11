@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -79,7 +77,8 @@ func (s *FundingRateDataSource) AllowHistoryDownload() bool {
 		if deps.Core != nil && deps.Core.NetDisable {
 			return false
 		}
-		if deps.Exchange != nil && deps.Exchange.GetNetDisable() {
+		// the venue of a single-market runtime; with several markets the venue is per instrument (FetchHistory)
+		if exchange := deps.exchange(); exchange != nil && exchange.GetNetDisable() {
 			return false
 		}
 		if deps.Config != nil {
@@ -89,23 +88,16 @@ func (s *FundingRateDataSource) AllowHistoryDownload() bool {
 		}
 		return true
 	}
-	if core.NetDisable {
-		return false
-	}
-	if exg.Default != nil && exg.Default.GetNetDisable() {
-		return false
-	}
-	if config.Data.BTNoKlineDownload {
-		return false
-	}
-	return true
+	// An unbound source has no runtime to download through.
+	return false
 }
 
-func (s *FundingRateDataSource) resolveExchange() banexg.BanExchange {
+// resolveExchange returns the venue the instrument's history is read from: the data venue of its market.
+func (s *FundingRateDataSource) resolveExchange(ins *orm.Instrument) banexg.BanExchange {
 	if deps := s.runtimeDeps(); deps != nil {
-		return deps.Exchange
+		return deps.For(ins).exchange()
 	}
-	return exg.Default
+	return nil
 }
 
 func (s *FundingRateDataSource) nominalIntervalMS() int64 {
@@ -127,17 +119,20 @@ func (s *FundingRateDataSource) FetchHistory(ctx context.Context, sub *orm.Subsc
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.Symbol == "" {
+	if sub == nil || sub.Ins == nil || sub.Ins.Symbol == "" {
 		return nil, fmt.Errorf("funding_rate history requires subscription symbol")
 	}
 	if !s.AllowHistoryDownload() {
 		return nil, nil
 	}
-	exchange := s.resolveExchange()
+	exchange := s.resolveExchange(sub.Ins)
 	if exchange == nil {
 		return nil, fmt.Errorf("funding_rate source requires an initialized exchange")
 	}
-	symbol := sub.ExSymbol.Symbol
+	if exchange.GetNetDisable() {
+		return nil, nil
+	}
+	symbol := sub.Ins.Symbol
 	var market *banexg.Market
 	if m, err := exchange.GetMarket(symbol); err == nil && m != nil {
 		market = m
@@ -153,7 +148,7 @@ func (s *FundingRateDataSource) FetchHistory(ctx context.Context, sub *orm.Subsc
 	if err != nil {
 		return nil, err
 	}
-	return fundingRatesToDataRecords(sub.ExSymbol.ID, rates, market, startMS, endMS, s.nominalIntervalMS()), nil
+	return fundingRatesToDataRecords(sub.Ins.ID, rates, market, startMS, endMS, s.nominalIntervalMS()), nil
 }
 
 func fetchExchangeFundingRates(ctx context.Context, exchange banexg.BanExchange, symbol string, startMS, endMS int64) ([]*banexg.FundingRate, error) {
@@ -258,15 +253,15 @@ func fundingRatesToDataRecords(sid int32, rates []*banexg.FundingRate, market *b
 
 func fundingSettlementIntervalMS(item *banexg.FundingRate, market *banexg.Market, nominalMS int64) int64 {
 	if item != nil && item.Info != nil {
-		if hours := parsePositiveInt64(item.Info["fundingIntervalHours"]); hours > 0 {
+		if hours := parsePositiveInt64(item.Info.Get("fundingIntervalHours")); hours > 0 {
 			return hours * 3600 * 1000
 		}
 	}
 	if market != nil && market.Info != nil {
-		if mins := parsePositiveInt64(market.Info["fundingInterval"]); mins > 0 {
+		if mins := parsePositiveInt64(market.Info.Get("fundingInterval")); mins > 0 {
 			return mins * 60 * 1000
 		}
-		if hours := parsePositiveInt64(market.Info["fundingIntervalHours"]); hours > 0 {
+		if hours := parsePositiveInt64(market.Info.Get("fundingIntervalHours")); hours > 0 {
 			return hours * 3600 * 1000
 		}
 	}
@@ -299,7 +294,7 @@ func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.S
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	for _, sub := range subs {
-		if sub == nil || sub.ExSymbol == nil {
+		if sub == nil || sub.Ins == nil {
 			continue
 		}
 		cp := *sub
@@ -315,7 +310,7 @@ func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.S
 		nowMS = deps.Clock.TimeMS()
 	}
 	for _, sub := range cloned {
-		lastEndBySID[sub.ExSymbol.ID] = nowMS - nominalMS
+		lastEndBySID[sub.Ins.ID] = nowMS - nominalMS
 	}
 	go func() {
 		ticker := time.NewTicker(fundingRateLivePollInterval)
@@ -336,7 +331,7 @@ func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.S
 					if ctx.Err() != nil {
 						return
 					}
-					sinceMS := lastEndBySID[sub.ExSymbol.ID]
+					sinceMS := lastEndBySID[sub.Ins.ID]
 					rows, err := s.FetchHistory(ctx, sub, sinceMS, curMS)
 					if err != nil || len(rows) == 0 {
 						continue
@@ -345,8 +340,8 @@ func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.S
 					for _, row := range rows {
 						if row != nil && row.EndMS > sinceMS {
 							fresh = append(fresh, row)
-							if row.EndMS > lastEndBySID[sub.ExSymbol.ID] {
-								lastEndBySID[sub.ExSymbol.ID] = row.EndMS
+							if row.EndMS > lastEndBySID[sub.Ins.ID] {
+								lastEndBySID[sub.Ins.ID] = row.EndMS
 							}
 						}
 					}

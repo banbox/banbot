@@ -2,6 +2,9 @@ package entry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,21 +31,30 @@ import (
 )
 
 type explicitEntrySession struct {
-	process        *runtime.Process
-	runSpec        *config.RunSpec
-	ctx            context.Context
-	cancel         context.CancelFunc
-	exchange       banexg.BanExchange
-	storage        *orm.Storage
-	netDisable     bool
-	cpuProfile     bool
-	memProfile     bool
-	logArgs        config.CmdArgs
-	logLocation    *time.Location
-	logger         *zap.Logger
-	closeLogger    func()
-	profileMu      sync.Mutex
-	exchangeMu     sync.Mutex
+	process     *runtime.Process
+	runSpec     *config.RunSpec
+	ctx         context.Context
+	cancel      context.CancelFunc
+	storage     *orm.Storage
+	netDisable  bool
+	cpuProfile  bool
+	memProfile  bool
+	logArgs     config.CmdArgs
+	logLocation *time.Location
+	logger      *zap.Logger
+	closeLogger func()
+	profileMu   sync.Mutex
+	// marketsMu guards the venue sessions of the process: one exg.Markets per (environment, account binding,
+	// markets/venues/accounts configuration), shared by every runtime of this session that uses the same
+	// configuration and closed with the session.
+	marketsMu sync.Mutex
+	markets   map[string]*exg.Markets
+	// brackets records the venue sessions whose leverage brackets are installed (once per session).
+	brackets map[banexg.BanExchange]bool
+	// live are the venue sessions of the execution compositions of the session (ensureVenues).
+	live *exg.Markets
+	// newVenue replaces the venue constructor (exg.MarketOptions.New); nil = the banexg registry.
+	newVenue       func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
 	profileStarted bool
 	profileStop    func()
 }
@@ -124,81 +136,139 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 	}, snapshot, nil
 }
 
-func (s *explicitEntrySession) ensureExchange(snapshot *config.Snapshot, mode string) *errs.Error {
-	if s == nil || snapshot == nil {
+// realAccounts is the account rule of a run: only a live production run binds the configured accounts under
+// their own names; every other run trades all markets through the one paper account (runtime.NewRuntime applies
+// the same rule to its account state).
+func realAccounts(env, mode string) bool {
+	return env == core.RunEnvProd && mode != core.RunModeBackTest
+}
+
+// marketsFor returns the markets of a configuration: the venue sessions are created once per (venue id, options,
+// environment) by exg.NewMarkets and shared by the markets and by the runtimes of this session that use the same
+// markets, venues and accounts. The session owns them (close).
+func (s *explicitEntrySession) marketsFor(cfg *config.Config, mode string) (*exg.Markets, *errs.Error) {
+	if s == nil || cfg == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime session is not configured")
+	}
+	real := realAccounts(cfg.Env, mode)
+	key := marketsKey(cfg, real, s.netDisable)
+	s.marketsMu.Lock()
+	defer s.marketsMu.Unlock()
+	if markets := s.markets[key]; markets != nil {
+		return markets, nil
+	}
+	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env, RealAccounts: real, NetDisable: s.netDisable, New: s.newVenue})
+	if err != nil {
+		return nil, err
+	}
+	if s.markets == nil {
+		s.markets = make(map[string]*exg.Markets)
+	}
+	s.markets[key] = markets
+	return markets, nil
+}
+
+// marketsKey fingerprints what decides the venue sessions of a configuration.
+func marketsKey(cfg *config.Config, real, netDisable bool) string {
+	sum := sha256.New()
+	fmt.Fprintf(sum, "%s|%t|%t|", cfg.Env, real, netDisable)
+	// encoding/json writes map keys in sorted order, so equal sections give equal bytes
+	for _, section := range []any{cfg.Markets, cfg.Venues, cfg.Accounts} {
+		raw, err := json.Marshal(section)
+		if err != nil {
+			// not comparable: never share
+			return fmt.Sprintf("%p", cfg)
+		}
+		sum.Write(raw)
+		sum.Write([]byte{0})
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+// syncRuntime is the start-up step of every entry path that built a runtime with markets (live robots,
+// back-tests, optimisation, data download, tools, factor runs, Hub robots): Runtime.SyncMarkets (instrument sync
+// and resolution of the configured instrument names), then the contract margin rules of the venues.
+func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runtime) *errs.Error {
+	if s == nil || rt == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime session is not configured")
 	}
-	s.exchangeMu.Lock()
-	defer s.exchangeMu.Unlock()
-	if s.exchange != nil {
-		return nil
+	if ctx == nil {
+		ctx = rt.Context()
 	}
-	exchange, err := exg.NewForRuntime(snapshot, s.netDisable)
-	if err != nil {
+	if _, err := rt.SyncMarkets(ctx); err != nil {
 		return err
 	}
-	if err = initializeExplicitExchange(exchange, snapshot, s.netDisable, mode, s.logger); err != nil {
-		_ = exchange.Close()
-		return err
+	s.marketsMu.Lock()
+	defer s.marketsMu.Unlock()
+	if s.brackets == nil {
+		s.brackets = make(map[banexg.BanExchange]bool)
 	}
-	s.exchange = exchange
+	return initLeverageBrackets(rt.Markets, rt.Config, rt.Core.RunMode, s.netDisable, s.logger, s.brackets)
+}
+
+// initLeverageBrackets prepares the contract margin rules of every market's rule venue (its trading venue, else
+// its data venue) once per venue session. A venue whose adapter has no leverage brackets, or whose session is
+// not a contract session, is skipped. Offline replays and runs on a configured market snapshot use the adapter's
+// deterministic defaults; networked runs first load the rules of the account bound to the venue.
+func initLeverageBrackets(markets *exg.Markets, snapshot *config.Snapshot, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.BanExchange]bool) *errs.Error {
+	for _, market := range markets.List() {
+		exchange := market.PaperExchange()
+		if exchange == nil || done[exchange] {
+			continue
+		}
+		info := exchange.Info()
+		if info == nil || !exchange.IsContract(info.MarketType) {
+			continue
+		}
+		capability, ok := exg.Capability[banexg.LeverageBrackets](exchange)
+		if !ok {
+			continue
+		}
+		if done != nil {
+			done[exchange] = true
+		}
+		account := ""
+		if market.CanTrade() && len(market.Accounts) > 0 {
+			account = market.Accounts[0]
+		}
+		if netDisabled || !market.CanTrade() || hasExplicitMarketSnapshot(snapshot, mode, exg.VenueID(exchange)) {
+			if err := exg.InitLeverageBrackets(exchange); err != nil {
+				return err
+			}
+			continue
+		}
+		err := capability.LoadLeverageBrackets(false, map[string]interface{}{banexg.ParamAccount: account})
+		if err == nil {
+			continue
+		}
+		if logger != nil {
+			if err.Code == errs.CodeCredsRequired {
+				// Backtests and data commands normally run without API keys; the default brackets are expected there.
+				logger.Debug("no API credentials, use default leverage brackets for maint margin", zap.String("venue", exg.VenueID(exchange)), zap.String("err", err.Short()))
+			} else if account == "" && err.Code == errs.CodeAccKeyError {
+				// A Hub holds no account credentials (they arrive with robot registration).
+				logger.Info("no account configured on this process, use default leverage brackets for maint margin", zap.String("venue", exg.VenueID(exchange)), zap.String("err", err.Short()))
+			} else {
+				logger.Error("LoadLeverageBrackets fail, maint margin calculation may have large deviation", zap.String("venue", exg.VenueID(exchange)), zap.String("err", err.Short()))
+			}
+		}
+		if err := exg.InitLeverageBrackets(exchange); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-// initializeExplicitExchange prepares contract margin rules without reading
-// process-global configuration. Offline replays use Banexg's deterministic
-// initializer. Networked runs first load account-specific exchange rules.
-func initializeExplicitExchange(exchange banexg.BanExchange, snapshot *config.Snapshot, netDisabled bool, mode string, logger *zap.Logger) *errs.Error {
-	if exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
-	}
-	if hasExplicitMarketSnapshot(snapshot, mode) {
-		runtimeCore := &core.State{}
-		runtimeCore.SetRunMode(mode)
-		if _, err := orm.LoadMarketsWithRuntime(nil, exchange, false, snapshot, runtimeCore); err != nil {
-			return err
-		}
-	} else {
-		if _, err := exchange.LoadMarkets(false, nil); err != nil {
-			return err
-		}
-	}
-	info := exchange.Info()
-	if info == nil || !exchange.IsContract(info.MarketType) {
-		return nil
-	}
-	if netDisabled || hasExplicitMarketSnapshot(snapshot, mode) {
-		return exchange.InitLeverageBrackets()
-	}
-	account := ""
-	if snapshot != nil {
-		account = snapshot.DefaultAccount()
-	}
-	if err := exchange.LoadLeverageBrackets(false, map[string]interface{}{banexg.ParamAccount: account}); err == nil {
-		return nil
-	} else if logger != nil {
-		if err.Code == errs.CodeCredsRequired {
-			// Backtests and data commands normally run without API keys; the default brackets are expected there.
-			logger.Debug("no API credentials, use default leverage brackets for maint margin", zap.String("err", err.Short()))
-		} else if account == "" && err.Code == errs.CodeAccKeyError {
-			// A Hub holds no account credentials (they arrive with robot registration).
-			logger.Info("no account configured on this process, use default leverage brackets for maint margin", zap.String("err", err.Short()))
-		} else {
-			logger.Error("LoadLeverageBrackets fail, maint margin calculation may have large deviation", zap.String("err", err.Short()))
-		}
-	}
-	return exchange.InitLeverageBrackets()
-}
-
-func hasExplicitMarketSnapshot(snapshot *config.Snapshot, mode string) bool {
+// hasExplicitMarketSnapshot reports whether `venues.<venue>.market_snapshot` replaces the venue's market table
+// in this run mode.
+func hasExplicitMarketSnapshot(snapshot *config.Snapshot, mode, venue string) bool {
 	if mode != core.RunModeBackTest && mode != core.RunModeData {
 		return false
 	}
-	if snapshot == nil || snapshot.View() == nil || snapshot.View().Exchange == nil {
+	if snapshot == nil || snapshot.View() == nil {
 		return false
 	}
-	cfg := snapshot.View()
-	return cfg.Exchange.Items[cfg.Exchange.Name]["market_snapshot"] != nil
+	return snapshot.View().Venues[venue]["market_snapshot"] != nil
 }
 
 func (s *explicitEntrySession) configureRuntimeLogger(session *rpc.Session) (*zap.Logger, *errs.Error) {
@@ -250,9 +320,12 @@ func (s *explicitEntrySession) close() {
 	if s.storage != nil {
 		s.storage.Close()
 	}
-	if s.exchange != nil {
-		_ = s.exchange.Close()
+	s.marketsMu.Lock()
+	for _, markets := range s.markets {
+		markets.Close()
 	}
+	s.markets, s.brackets = nil, nil
+	s.marketsMu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -269,13 +342,37 @@ func (s *explicitEntrySession) close() {
 	}
 }
 
+// newRuntime is the one composition of a runtime with markets: the session's venue sessions of the
+// configuration, the runtime, then the start-up sync (syncRuntime).
 func (s *explicitEntrySession) newRuntime(snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
-	if err := s.ensureExchange(snapshot, mode); err != nil {
-		return nil, err
+	if s == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
 	}
-	return s.newStorageRuntime(snapshot, mode, startAt)
+	return s.newRuntimeContext(s.ctx, snapshot, mode, startAt)
 }
 
+func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
+	if s == nil || snapshot == nil || snapshot.View() == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
+	}
+	markets, err := s.marketsFor(snapshot.View(), mode)
+	if err != nil {
+		return nil, err
+	}
+	rt, err := s.composeRuntime(ctx, snapshot, mode, startAt, markets)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.syncRuntime(ctx, rt); err != nil {
+		rt.Close()
+		rt.Join()
+		return nil, err
+	}
+	return rt, nil
+}
+
+// newStorageRuntime composes a venue-free runtime (storage, catalog and configuration only) for commands that
+// never reach a venue.
 func (s *explicitEntrySession) newStorageRuntime(snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
@@ -284,6 +381,10 @@ func (s *explicitEntrySession) newStorageRuntime(snapshot *config.Snapshot, mode
 }
 
 func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
+	return s.composeRuntime(ctx, snapshot, mode, startAt, nil)
+}
+
+func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64, markets *exg.Markets) (*runtime.Runtime, *errs.Error) {
 	if ctx == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime context is required")
 	}
@@ -298,13 +399,9 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 	if catalogErr != nil {
 		return nil, errs.New(core.ErrRunTime, catalogErr)
 	}
-	var exchangeName, market, contractType string
-	if cfg.Exchange != nil {
-		exchangeName = cfg.Exchange.Name
-	}
-	market, contractType = cfg.MarketType, cfg.ContractType
 	var legacy *runtime.LegacyExecutionOptions
-	if cfg.Env == core.RunEnvProd && (mode == core.RunModeLive || mode == core.RunModeOther) && s.exchange != nil {
+	if cfg.Env == core.RunEnvProd && (mode == core.RunModeLive || mode == core.RunModeOther) && markets.Len() > 0 {
+		// The legacy order sender fences every trading venue session of the markets (runtime.bindLegacyVenues).
 		leaseDir := filepath.Join(snapshot.DataDir, "execution", "leases")
 		if s.runSpec != nil {
 			if path, ok := s.runSpec.Config().Execution["sender_lease_dir"].(string); ok && path != "" {
@@ -320,7 +417,9 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 		if pathErr != nil {
 			return nil, errs.New(core.ErrBadConfig, pathErr)
 		}
-		legacy = &runtime.LegacyExecutionOptions{VenueSessionIdentity: exchangeName + ":" + cfg.Env, SenderLeaseDir: leaseDir}
+		if len(markets.TradeVenues()) > 0 {
+			legacy = &runtime.LegacyExecutionOptions{SenderLeaseDir: leaseDir}
+		}
 	}
 	rt, err := s.process.NewRuntime(runtime.Options{
 		Context:         ctx,
@@ -333,12 +432,8 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 		StartAt:         startAt,
 		DisplayLocation: snapshot.Location(),
 		NetDisable:      s.netDisable,
-		Exchange:        s.exchange,
+		Markets:         markets,
 		Storage:         s.storage,
-		ExchangeName:    exchangeName,
-		Market:          market,
-		ContractType:    contractType,
-		Pairs:           cfg.Pairs,
 		Catalog:         catalog,
 		LegacyExecution: legacy,
 	})
@@ -347,42 +442,6 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 	}
 	rt.Core.LogFile = s.logArgs.Logfile
 	return rt, nil
-}
-
-func (s *explicitEntrySession) spiderExchangeFactory(snapshot *config.Snapshot, primary banexg.BanExchange) (data.SpiderExchangeFactory, func()) {
-	var mu sync.Mutex
-	created := make([]banexg.BanExchange, 0)
-	factory := func(exchangeName, market string) (banexg.BanExchange, *errs.Error) {
-		if primary != nil && snapshot.View().Exchange != nil && exchangeName == snapshot.View().Exchange.Name && market == snapshot.View().MarketType {
-			return primary, nil
-		}
-		cfg := snapshot.View().Clone()
-		if cfg.Exchange == nil {
-			return nil, errs.NewMsg(core.ErrBadConfig, "exchange config is required")
-		}
-		cfg.Exchange.Name, cfg.MarketType = exchangeName, market
-		childSnapshot := config.NewSnapshotWithDirs(cfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location())
-		exchange, err := exg.NewForRuntime(childSnapshot, s.netDisable)
-		if err != nil {
-			return nil, err
-		}
-		if _, err = exchange.LoadMarkets(false, nil); err != nil {
-			_ = exchange.Close()
-			return nil, err
-		}
-		mu.Lock()
-		created = append(created, exchange)
-		mu.Unlock()
-		return exchange, nil
-	}
-	cleanup := func() {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, exchange := range created {
-			_ = exchange.Close()
-		}
-	}
-	return factory, cleanup
 }
 
 func runExplicitBackTest(args *config.CmdArgs) *errs.Error {
@@ -590,9 +649,9 @@ func unsupportedLiveEnvMessage(env string) string {
 	return fmt.Sprintf("live trading env %q is not supported by the execution path; use env: dry_run or prod", env)
 }
 
-// rejectUnsupportedLiveEnv refuses, at startup, the live configurations that
-// only the removed legacy order stack served: env outside prod/dry_run
-// (testnet) and non-linear markets (spot, margin, inverse).
+// rejectUnsupportedLiveEnv refuses, at startup, the live environments only the removed legacy order stack
+// served: anything but prod and dry_run (testnet). Market types are not refused here: every instrument is
+// accepted or refused on its own when its account registers it (accountUnits).
 func rejectUnsupportedLiveEnv(spec *config.RunSpec) *errs.Error {
 	if spec == nil || spec.Config() == nil {
 		return nil
@@ -600,10 +659,6 @@ func rejectUnsupportedLiveEnv(spec *config.RunSpec) *errs.Error {
 	root := spec.Config().Root
 	if env := root.Env; env != "" && env != core.RunEnvProd && env != core.RunEnvDryRun {
 		return errs.NewMsg(core.ErrBadConfig, "%s", unsupportedLiveEnvMessage(env))
-	}
-	switch root.MarketType {
-	case banexg.MarketSpot, banexg.MarketMargin, banexg.MarketInverse:
-		return errs.NewMsg(core.ErrBadConfig, "market_type %q is not supported by the execution path (linear USDT-margined perpetuals only): spot, margin and inverse/dated contracts are refused", root.MarketType)
 	}
 	return nil
 }
@@ -635,7 +690,7 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 	cfg := snapshot.View()
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
 		Core: rt.Core, Clock: rt.Clock, Config: cfg, DataDir: snapshot.DataDir,
-		Symbols: rt.Symbols, Storage: rt.Storage, Exchange: rt.Exchange, ShowLog: true,
+		Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, ShowLog: true,
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err
@@ -646,12 +701,8 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 	}
 	timeframes := cfg.RunTimeframes
 	logger.Info("start down kline for pairs", zap.Int("num", len(pairs)), zap.Strings("tfs", timeframes))
-	exsMap := make(map[int32]*orm.ExSymbol, len(pairs))
-	for _, pair := range pairs {
-		exs, symbolErr := rt.Symbols.GetExSymbolCur(pair)
-		if symbolErr != nil {
-			return symbolErr
-		}
+	exsMap := make(map[int32]*orm.Instrument, len(pairs))
+	for _, exs := range pairs {
 		exsMap[exs.ID] = exs
 	}
 	var startMS, endMS int64
@@ -659,9 +710,16 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
 	options := orm.NewKlineRuntimeOptions(rt.Core, cfg, rt.Clock.TimeMS(), rt.Storage)
+	// every instrument is downloaded from the data venue of its own market
+	groups, venues, err := instrumentsByDataVenue(rt.Symbols, exsMap)
+	if err != nil {
+		return err
+	}
 	for _, tf := range timeframes {
-		if err := orm.BulkDownOHLCVWithOptions(rt.Exchange, exsMap, tf, startMS, endMS, 0, nil, options); err != nil {
-			return err
+		for _, exchange := range venues {
+			if err := orm.BulkDownOHLCVWithOptions(exchange, groups[exchange], tf, startMS, endMS, 0, nil, options); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -12,12 +13,12 @@ import (
 func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 	oldCatalog := catalogSymbolLookup
 	defer func() { catalogSymbolLookup = oldCatalog }()
-	catalogSymbolLookup = func(*SymbolState, string, string, string) (*ExSymbol, error) { return nil, nil } // the state is the whole catalog here
-	state := NewSymbolState()
-	if err := state.SetExSymbols([]*ExSymbol{
-		{ID: 1, Exchange: "binance", Market: "linear", Symbol: "MATIC/USDT:USDT", ListMs: 10, DelistMs: 99},
-		{ID: 2, Exchange: "binance", Market: "linear", Symbol: "OLD/USDT:USDT", ListMs: 10, DelistMs: 1784737902136}, // synthetic marker
-		{ID: 3, Exchange: "binance", Market: "linear", Symbol: "NODATA/USDT:USDT"},
+	catalogSymbolLookup = func(*Catalog, string, string) (*Instrument, error) { return nil, nil } // the state is the whole catalog here
+	state := NewCatalog()
+	if err := state.SetInstruments([]*Instrument{
+		{ID: 1, Scope: "binance", Kind: KindPerp, Symbol: "MATIC/USDT:USDT", Base: "MATIC", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 99},
+		{ID: 2, Scope: "binance", Kind: KindPerp, Symbol: "OLD/USDT:USDT", Base: "OLD", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 1784737902136}, // synthetic marker
+		{ID: 3, Scope: "binance", Kind: KindPerp, Symbol: "NODATA/USDT:USDT", Base: "NODATA", Quote: "USDT", Settle: "USDT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -27,19 +28,19 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 	}
 	old := klineRangeLookup
 	defer func() { klineRangeLookup = old }()
-	klineRangeLookup = func(_ *SymbolState, sid int32, tf string) (int64, int64, error) {
+	klineRangeLookup = func(_ *Catalog, sid int32, tf string) (int64, int64, error) {
 		r := ranges[sid][tf]
 		return r[0], r[1], nil
 	}
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}
-	got, err := storedRetiredSymbol(state, "binance", "linear", "MATIC/USDT:USDT", cfg)
+	got, err := storedRetiredSymbol(state, "binance", "MATIC/USDT:USDT", cfg)
 	if err != nil || got == nil || got.ID != 1 || got.ListMs != 10 || got.DelistMs != 99 {
 		t.Fatalf("symbol with data inside the window not resolved: %+v %v", got, err)
 	}
-	if got == state.GetExSymbol2("binance", "linear", "MATIC/USDT:USDT") {
+	if got == state.Get("binance", "MATIC/USDT:USDT") {
 		t.Fatal("must return a copy of the stored identity")
 	}
-	if !RetiredSymbolReplayable(state, "binance", "linear", "MATIC/USDT:USDT", cfg) {
+	if !RetiredSymbolReplayable(state, "binance", "MATIC/USDT:USDT", cfg) {
 		t.Fatal("RetiredSymbolReplayable disagrees")
 	}
 	for name, c := range map[string]struct {
@@ -53,7 +54,7 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 		"no time range":          {"MATIC/USDT:USDT", &config.Config{}},
 		"no config":              {"MATIC/USDT:USDT", nil},
 	} {
-		if got, err := storedRetiredSymbol(state, "binance", "linear", c.symbol, c.cfg); err != nil || got != nil {
+		if got, err := storedRetiredSymbol(state, "binance", c.symbol, c.cfg); err != nil || got != nil {
 			t.Fatalf("%s: got %+v %v, want not replayable", name, got, err)
 		}
 	}
@@ -65,26 +66,28 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
 	oldCatalog := catalogSymbolLookup
 	defer func() { catalogSymbolLookup = oldCatalog }()
-	catalogSymbolLookup = func(*SymbolState, string, string, string) (*ExSymbol, error) { return nil, nil } // the state is the whole catalog here
-	state := NewSymbolState()
-	if err := state.SetExSymbols([]*ExSymbol{
-		{ID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT", ListMs: 10},
-		{ID: 2, Exchange: "binance", Market: "linear", Symbol: "ALIVE/USDT:USDT", ListMs: 10, DelistMs: 1784737902136},
-		{ID: 3, Exchange: "binance", Market: "linear", Symbol: "DEAD/USDT:USDT", ListMs: 10, DelistMs: 1784737902136},
-		{ID: 4, Exchange: "binance", Market: "linear", Symbol: "LATE/USDT:USDT", ListMs: 20000},
+	catalogSymbolLookup = func(*Catalog, string, string) (*Instrument, error) { return nil, nil } // the state is the whole catalog here
+	state := NewCatalog()
+	if err := state.SetInstruments([]*Instrument{
+		{ID: 1, Scope: "binance", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 10},
+		{ID: 2, Scope: "binance", Kind: KindPerp, Symbol: "ALIVE/USDT:USDT", Base: "ALIVE", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 1784737902136},
+		{ID: 3, Scope: "binance", Kind: KindPerp, Symbol: "DEAD/USDT:USDT", Base: "DEAD", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 1784737902136},
+		{ID: 4, Scope: "binance", Kind: KindPerp, Symbol: "LATE/USDT:USDT", Base: "LATE", Quote: "USDT", Settle: "USDT", ListMs: 20000},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	ranges := map[int32][2]int64{2: {10, 8000}, 3: {10, 500}, 4: {20000, 30000}} // sid -> [start, stop) of every timeframe
 	old := klineRangeLookup
 	defer func() { klineRangeLookup = old }()
-	klineRangeLookup = func(_ *SymbolState, sid int32, _ string) (int64, int64, error) {
+	klineRangeLookup = func(_ *Catalog, sid int32, _ string) (int64, int64, error) {
 		return ranges[sid][0], ranges[sid][1], nil
 	}
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}
-	markets := banexg.MarketMap{"BTC/USDT:USDT": &banexg.Market{}} // only BTC is in the current market table
-	resolve := func(symbols []string, allow bool, skipped *[]SkippedPair, c *config.Config) ([]*ExSymbol, *errs.Error) {
-		return resolveEnsureList(state, markets, "binance", "linear", symbols, c, allow, skipped)
+	markets := banexg.MarketMap{"BTC/USDT:USDT": &banexg.Market{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT",
+		Type: banexg.MarketLinear, Contract: true, Linear: true, Swap: true, Active: true}} // only BTC is in the current market table
+	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
+	resolve := func(symbols []string, allow bool, skipped *[]SkippedPair, c *config.Config) ([]*Instrument, *errs.Error) {
+		return resolveEnsureList(state, info, markets, "binance", symbols, c, allow, skipped)
 	}
 	// window after the delisting (DEAD) and before the listing (LATE): both skipped, ALIVE and BTC kept in order
 	var skipped []SkippedPair
@@ -103,7 +106,7 @@ func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
 		t.Fatalf("%v %v %v", err, err2, skipped)
 	}
 	for i := range all {
-		if *all[i] != *strict[i] {
+		if !reflect.DeepEqual(all[i], strict[i]) {
 			t.Fatalf("member %d differs: %+v vs %+v", i, all[i], strict[i])
 		}
 	}
@@ -128,29 +131,29 @@ func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
 // The runtime state holds only the symbols registered so far (BTC) while the stored catalog knows the retired ones: the
 // lookup must ask the catalog, not conclude "unknown" from a non-empty state.
 func TestRetiredLookupAsksCatalogWhenStateIsPartial(t *testing.T) {
-	state := NewSymbolState()
-	if err := state.SetExSymbols([]*ExSymbol{{ID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT", ListMs: 10}}); err != nil {
+	state := NewCatalog()
+	if err := state.SetInstruments([]*Instrument{{ID: 1, Scope: "binance", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 10}}); err != nil {
 		t.Fatal(err)
 	}
-	catalog := map[string]*ExSymbol{
-		"EOS/USDT:USDT":   {ID: 104, Exchange: "binance", Market: "linear", Symbol: "EOS/USDT:USDT", ListMs: 10, DelistMs: 1784737902136},
-		"MATIC/USDT:USDT": {ID: 105, Exchange: "binance", Market: "linear", Symbol: "MATIC/USDT:USDT", ListMs: 10},
+	catalog := map[string]*Instrument{
+		"EOS/USDT:USDT":   {ID: 104, Scope: "binance", Kind: KindPerp, Symbol: "EOS/USDT:USDT", Base: "EOS", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 1784737902136},
+		"MATIC/USDT:USDT": {ID: 105, Scope: "binance", Kind: KindPerp, Symbol: "MATIC/USDT:USDT", Base: "MATIC", Quote: "USDT", Settle: "USDT", ListMs: 10},
 	}
 	oldCat, oldRange := catalogSymbolLookup, klineRangeLookup
 	defer func() { catalogSymbolLookup, klineRangeLookup = oldCat, oldRange }()
-	catalogSymbolLookup = func(_ *SymbolState, _, _, symbol string) (*ExSymbol, error) { return catalog[symbol], nil }
+	catalogSymbolLookup = func(_ *Catalog, _, symbol string) (*Instrument, error) { return catalog[symbol], nil }
 	ranges := map[int32][2]int64{104: {10, 5000}, 105: {10, 500}}
-	klineRangeLookup = func(_ *SymbolState, sid int32, _ string) (int64, int64, error) {
+	klineRangeLookup = func(_ *Catalog, sid int32, _ string) (int64, int64, error) {
 		return ranges[sid][0], ranges[sid][1], nil
 	}
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}
-	if got, known, err := storedRetiredLookup(state, "binance", "linear", "EOS/USDT:USDT", cfg); err != nil || !known || got == nil || got.ID != 104 {
+	if got, known, err := storedRetiredLookup(state, "binance", "EOS/USDT:USDT", cfg); err != nil || !known || got == nil || got.ID != 104 {
 		t.Fatalf("partial window: %+v %v %v", got, known, err) // data to 5000 overlaps [1000,9000)
 	}
-	if got, known, err := storedRetiredLookup(state, "binance", "linear", "MATIC/USDT:USDT", cfg); err != nil || !known || got != nil {
+	if got, known, err := storedRetiredLookup(state, "binance", "MATIC/USDT:USDT", cfg); err != nil || !known || got != nil {
 		t.Fatalf("window after the data: %+v %v %v (known, no stored data)", got, known, err)
 	}
-	if got, known, err := storedRetiredLookup(state, "binance", "linear", "NOPE/USDT:USDT", cfg); err != nil || known || got != nil {
+	if got, known, err := storedRetiredLookup(state, "binance", "NOPE/USDT:USDT", cfg); err != nil || known || got != nil {
 		t.Fatalf("unknown: %+v %v %v", got, known, err)
 	}
 	if state.SymbolCount() != 1 {

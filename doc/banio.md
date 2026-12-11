@@ -19,7 +19,7 @@ type IOMsgRaw struct {
 
 `WriteMsg` 将普通 payload 经 JSON 编码；字符串/字节数据直接使用其内容，之后压缩并按设置加密。外层 IOMsgRaw 使用 gob 封装。接收者拿到解码后的 payload 字节，再按 Action 解析对应 schema。此机制不是任意 Go 对象的深复制协议，JSON map 不自动保留整数宽度、指针或自定义 Go 类型；需要具体类型时由 schema 和解码校验保证。NULL 与缺键不能隐式转换为零。
 
-Spider 的当前消息是 `data.NotifySeries{TFSecs,Interval,Rows []*orm.DataSeries}`，`data.SeriesMsg` 增加 ExgName/Market/Pair。数据通过 Values map 传递自定义列，不再使用旧 Arr []*banexg.Kline。SeriesWatcher 解码 JSON payload，feeder 的内存缓冲与复权/聚合仍需遵守类型和 NULL 语义；不能因为传了完整 DataSeries 就宣称 JSON map 无损往返。
+Spider 的当前消息是 `data.NotifySeries{TFSecs,Interval,Rows []*orm.DataSeries}`，`data.SeriesMsg` 在其上增加品种定位字段 ExgName/Market/Pair 与解析后的 `Sid`（0 表示尚未解析）。数据通过 Values map 传递自定义列，不携带 `[]*banexg.Kline`。SeriesWatcher 解码 JSON payload，feeder 的内存缓冲与复权/聚合仍需遵守类型和 NULL 语义；不能因为传了完整 DataSeries 就宣称 JSON map 无损往返。
 
 ## BanConn
 
@@ -64,7 +64,7 @@ NewServerIO(addr, aesKey string) *ServerIO
 NewBanServer(addr, aesKey string) *ServerIO
 ```
 
-第二个参数是 AES key，不是旧文档中的 name。`RunForever(intvSecs,timeoutSecs)` 开始服务；`ListenAddr` 返回实际地址。`AddConnection/RemoveConnection/ConnectionsSnapshot` 管理连接快照，`WrapConn` 包装 socket，`InitConn` 设置 Action 回调。`SetVal/GetVal` 管理可过期键值；`Broadcast` 发送订阅消息。停止服务调用 Stop，再由 owner Join 等待退出。
+第二个参数是 AES key，不是名称。`RunForever(intvSecs,timeoutSecs)` 开始服务；`ListenAddr` 返回实际地址。`AddConnection/RemoveConnection/ConnectionsSnapshot` 管理连接快照，`WrapConn` 包装 socket，`InitConn` 设置 Action 回调。`SetVal/GetVal` 管理可过期键值；`Broadcast` 发送订阅消息。停止服务调用 Stop，再由 owner Join 等待退出。
 
 ## 请求结果等待
 

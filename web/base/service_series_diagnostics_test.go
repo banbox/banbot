@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg"
 )
 
 func TestDiagnosticCoverageDistinguishesConfirmedAndUnverifiedGaps(t *testing.T) {
@@ -38,15 +39,36 @@ func TestResolveDiagnosticSeriesUsesCatalogTimeframeBinding(t *testing.T) {
 	if err := catalog.RegisterDataSource(data.NewOpenInterestDataSource(nil)); err != nil {
 		t.Fatal(err)
 	}
-	info, tf, err := ResolveDiagnosticSeries(catalog, "open_interest", "30m")
+	info, tf, err := ResolveDiagnosticSeries(catalog, "open_interest", "30m", nil)
 	if err != nil || tf != "30m" || info.Binding.Table != "open_interest_30m" {
 		t.Fatalf("resolved series = %+v, %q, %v", info, tf, err)
 	}
 	for _, input := range []struct{ source, tf string }{
 		{"open_interest", "11m"}, {"../open_interest", "30m"}, {"kline", "1m;--"},
 	} {
-		if _, _, err := ResolveDiagnosticSeries(catalog, input.source, input.tf); err == nil {
+		if _, _, err := ResolveDiagnosticSeries(catalog, input.source, input.tf, nil); err == nil {
 			t.Fatalf("accepted unresolved binding %+v", input)
+		}
+	}
+}
+
+// K-lines resolve to the bar table of the instrument's family; a derived timeframe to its stored one.
+func TestResolveDiagnosticSeriesUsesInstrumentBarFamily(t *testing.T) {
+	catalog := data.NewDataSourceCatalog()
+	stock := &orm.Instrument{ID: 9, Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "600000.SH"}
+	for _, tc := range []struct {
+		target        *orm.Instrument
+		frame, stored string
+		table         string
+	}{
+		{nil, "1m", "1m", "bar_crypto_1m"},
+		{&orm.Instrument{ID: 7, Kind: orm.KindSpot, Symbol: "BTC/USDT"}, "1m", "1m", "bar_crypto_1m"},
+		{stock, "1m", "1m", "bar_stock_1m"},
+		{stock, "4h", "1h", "bar_stock_1h"},
+	} {
+		info, stored, err := ResolveDiagnosticSeries(catalog, orm.SeriesSourceKline, tc.frame, tc.target)
+		if err != nil || stored != tc.stored || info.Binding.Table != tc.table || info.TimeFrame != tc.frame {
+			t.Fatalf("resolved %+v = %+v, %q, %v", tc, info, stored, err)
 		}
 	}
 }

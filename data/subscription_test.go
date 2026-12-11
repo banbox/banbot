@@ -18,10 +18,10 @@ func TestGenericSubscriptionsUnionAndCoverageWithoutJobs(t *testing.T) {
 	if err := catalog.RegisterDataSource(src); err != nil {
 		t.Fatal(err)
 	}
-	exs := &orm.ExSymbol{ID: 7, Symbol: "CPI"}
+	exs := &orm.Instrument{ID: 7, Symbol: "CPI"}
 	subs := []Subscription{
-		{Source: src.info.Name, ExSymbol: exs, TimeFrame: "1d", Fields: []string{"value"}, WarmupNum: 2},
-		{Source: src.info.Name, ExSymbol: exs, TimeFrame: "1d", Fields: []string{"label"}, WarmupNum: 5},
+		{Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"value"}, WarmupNum: 2},
+		{Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"label"}, WarmupNum: 5},
 	}
 	got, err := catalog.NormalizeSubscriptions(subs)
 	if err != nil {
@@ -65,13 +65,13 @@ func TestGenericSubscriptionsUnionAndCoverageWithoutJobs(t *testing.T) {
 func TestGenericKlineFieldsWarmupTypesAndAdjustmentWithoutJobs(t *testing.T) {
 	oldTime := btime.CurTimeMS
 	t.Cleanup(func() { btime.CurTimeMS = oldTime })
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	fields := []string{"integer", "label", "flag", "nullable"}
 	var got *orm.DataSeries
-	base := Feeder{ExSymbol: exs, deps: &RuntimeDeps{}, isWarmUp: true, CallBack: func(row *orm.DataSeries) { got = row }}
+	base := Feeder{Instrument: exs, deps: &RuntimeDeps{}, isWarmUp: true, CallBack: func(row *orm.DataSeries) { got = row }}
 	feeder := &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: base}, TfSeriesLoader: &TfSeriesLoader{}}
-	configureKlineSubscriptions(feeder, []Subscription{{Source: orm.SeriesSourceKline, ExSymbol: exs, TimeFrame: "1h", Fields: fields}}, 3)
-	feeder.Feeder.readKlineFields = func(_ *orm.ExSymbol, _ string, projected []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
+	configureKlineSubscriptions(feeder, []Subscription{{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: "1h", Fields: fields}}, 3)
+	feeder.Feeder.readKlineFields = func(_ *orm.Instrument, _ string, projected []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
 		for _, name := range fields {
 			found := false
 			for _, f := range projected {
@@ -86,8 +86,10 @@ func TestGenericKlineFieldsWarmupTypesAndAdjustmentWithoutJobs(t *testing.T) {
 		return []*orm.DataSeries{{TimeMS: 100, Values: map[string]any{"integer": int64(9), "label": "x", "flag": true, "nullable": nil}}}, nil
 	}
 	row := &orm.DataSeries{TimeMS: 100, EndMS: 3_600_100, Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0}}
-	adj := &orm.AdjInfo{Factor: 2}
-	if err := feeder.Feeder.fireCallBacks("1h", 3_600_000, []*orm.DataSeries{row}, adj); err != nil {
+	// an adjusted bar carries its adjustment itself
+	adj := &orm.AdjInfo{Factor: 2, Share: 1, CumFactor: 1, VolFactor: 1}
+	row.Adj = adj
+	if err := feeder.Feeder.fireCallBacks("1h", 3_600_000, []*orm.DataSeries{row}); err != nil {
 		t.Fatal(err)
 	}
 	if got == nil || !got.Closed || !got.IsWarmUp || got.Adj != adj {

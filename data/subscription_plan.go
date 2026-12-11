@@ -174,9 +174,9 @@ func (p *SubscriptionPlan) SourceMetadata() map[string]SubscriptionSourceMetadat
 }
 func cloneSubscription(sub Subscription) Subscription {
 	sub.Fields, sub.SeriesFields = slices.Clone(sub.Fields), slices.Clone(sub.SeriesFields)
-	if sub.ExSymbol != nil {
-		copySymbol := *sub.ExSymbol
-		sub.ExSymbol = &copySymbol
+	if sub.Ins != nil {
+		copySymbol := *sub.Ins
+		sub.Ins = &copySymbol
 	}
 	return sub
 }
@@ -218,6 +218,11 @@ func (c *DataSourceCatalog) CompileSubscriptionPlan(ctx context.Context, request
 		if request.Consumer == "" || request.MaxAgeMS < 0 {
 			return nil, fmt.Errorf("subscription consumer and nonnegative freshness are required")
 		}
+		if orm.IsFinSource(request.Subscription.Source) {
+			// A point-in-time reference view (strat.FinSub) is read through cursors over stored rows: it has
+			// no data source, no feed and no warm-up, so it is not a stream of the plan.
+			continue
+		}
 		items, err := c.NormalizeSubscriptions([]Subscription{request.Subscription})
 		if err != nil {
 			if request.Required {
@@ -233,7 +238,7 @@ func (c *DataSourceCatalog) CompileSubscriptionPlan(ctx context.Context, request
 			stream = &PlannedStream{Subscription: cloneSubscription(sub)}
 			seen[key] = stream
 		} else {
-			if !reflect.DeepEqual(stream.Subscription.ExSymbol, sub.ExSymbol) {
+			if !sameSubscriptionInstrument(stream.Subscription.Ins, sub.Ins) {
 				return nil, fmt.Errorf("stream %s has conflicting SID identity", key)
 			}
 			stream.Subscription.WarmupNum = max(stream.Subscription.WarmupNum, sub.WarmupNum)
@@ -442,7 +447,7 @@ func (p *SubscriptionPlan) warmupLive(installation *SubscriptionInstallation) er
 		err := ReadSourceHistory(readCtx, p.catalog.GetDataSource(sub.Source), &sub, stream.WarmupStartMS, historyEnd, p.options.PageRows, func(page []*orm.DataRecord) error {
 			page = slices.Clone(page)
 			for _, row := range page {
-				if row == nil || row.Sid != sub.ExSymbol.ID || row.TimeMS < stream.WarmupStartMS || row.TimeMS >= historyEnd || row.EndMS > p.options.AnchorMS || !row.Closed {
+				if row == nil || row.Sid != sub.Ins.ID || row.TimeMS < stream.WarmupStartMS || row.TimeMS >= historyEnd || row.EndMS > p.options.AnchorMS || !row.Closed {
 					return fmt.Errorf("unavailable, foreign or unclosed historical observation")
 				}
 			}
@@ -484,7 +489,7 @@ func verifiedLiveWarmup(stream PlannedStream, rows []*orm.DataRecord, anchor int
 	sub := stream.Subscription
 	rows = slices.Clone(rows)
 	for _, row := range rows {
-		if row == nil || row.Sid != sub.ExSymbol.ID || row.TimeMS < stream.WarmupStartMS || row.TimeMS >= anchor || row.EndMS > anchor || !row.Closed {
+		if row == nil || row.Sid != sub.Ins.ID || row.TimeMS < stream.WarmupStartMS || row.TimeMS >= anchor || row.EndMS > anchor || !row.Closed {
 			return nil, fmt.Errorf("unavailable, foreign or unclosed historical observation")
 		}
 	}
@@ -531,13 +536,13 @@ type liveSourceGroup struct {
 }
 
 func (g *liveSourceGroup) Emit(sub *orm.Subscription, rows []*orm.DataRecord) error {
-	if sub == nil || sub.ExSymbol == nil || !g.streams[sub.Key()] {
+	if sub == nil || sub.Ins == nil || !g.streams[sub.Key()] {
 		err := fmt.Errorf("source %s emitted an undeclared subscription", g.name)
 		g.installation.reportGroup(g, err)
 		return err
 	}
 	for _, row := range rows {
-		if row == nil || row.Sid != sub.ExSymbol.ID {
+		if row == nil || row.Sid != sub.Ins.ID {
 			err := fmt.Errorf("source %s emitted a foreign or nil row", g.name)
 			g.installation.reportGroup(g, err)
 			return err

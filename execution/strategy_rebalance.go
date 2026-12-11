@@ -370,6 +370,12 @@ func (s *SharedAccount) restorePreparedRebalance(ctx context.Context, planID str
 // Retire inherited zero declarations only after all corresponding execution
 // state settles. Newly supplied targets and immutable old plans stay intact.
 func (s *SharedAccount) retainedPlanTargets(ctx context.Context, plan Plan, snapshot AccountSnapshot) ([]ExecutableTarget, error) {
+	// a split or rights issue since the plan was made changed the unit of its targets
+	restated, err := s.store.restatedTargets(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
+	plan.Targets = restated
 	settled := make(map[string]bool)
 	for _, instrument := range plan.Instruments {
 		{

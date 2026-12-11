@@ -6,23 +6,21 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/goods"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg"
 )
 
 func TestNewCacheUsesCompletePolicyIdentity(t *testing.T) {
 	name := "cache_policy_identity_probe"
-	oldCache := cacheStrats
-	cacheStrats = make(map[string]*TradeStrat)
-	t.Cleanup(func() {
-		deleteStratFactory(name)
-		cacheStrats = oldCache
-	})
+	t.Cleanup(func() { deleteStratFactory(name) })
 
 	makeCalls := 0
 	RegisterStrategy(name, func(*config.RunPolicyConfig) *TradeStrat {
 		makeCalls++
 		return &TradeStrat{}
 	})
+	state := NewState()
 
 	policies := []*config.RunPolicyConfig{
 		{Name: name, StopLoss: "2%", Params: map[string]float64{"threshold": 0.0036}},
@@ -32,12 +30,12 @@ func TestNewCacheUsesCompletePolicyIdentity(t *testing.T) {
 	}
 	seen := make(map[*TradeStrat]bool)
 	for _, pol := range policies {
-		stgy := New(pol)
+		stgy := state.NewStrategy(pol)
 		if seen[stgy] {
 			t.Fatalf("distinct policy reused cached strategy: %#v", pol)
 		}
 		seen[stgy] = true
-		if stgy.Policy != pol {
+		if stgy.Policy == nil || stgy.Policy.ToYaml() != pol.ToYaml() || stgy.Policy.ID() != pol.ID() {
 			t.Fatal("strategy did not retain its policy")
 		}
 	}
@@ -48,18 +46,14 @@ func TestNewCacheUsesCompletePolicyIdentity(t *testing.T) {
 
 func TestNewCacheIsConcurrentSafe(t *testing.T) {
 	name := "cache_concurrent_probe"
-	oldCache := cacheStrats
-	cacheStrats = make(map[string]*TradeStrat)
-	t.Cleanup(func() {
-		deleteStratFactory(name)
-		cacheStrats = oldCache
-	})
+	t.Cleanup(func() { deleteStratFactory(name) })
 
 	makeCalls := 0
 	RegisterStrategy(name, func(*config.RunPolicyConfig) *TradeStrat {
 		makeCalls++
 		return &TradeStrat{}
 	})
+	state := NewState()
 	base := &config.RunPolicyConfig{Name: name, StopLoss: "2%", Params: map[string]float64{"threshold": 0.003938123456789}}
 	const count = 32
 	results := make(chan *TradeStrat, count)
@@ -68,7 +62,7 @@ func TestNewCacheIsConcurrentSafe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results <- New(base.Clone())
+			results <- state.NewStrategy(base.Clone())
 		}()
 	}
 	wg.Wait()
@@ -86,12 +80,20 @@ func TestNewCacheIsConcurrentSafe(t *testing.T) {
 	}
 }
 
-func TestLegacyPolicyFiltersAreConcurrentSafe(t *testing.T) {
-	old := polFilters
-	polFilters = make(map[string][]goods.IFilter)
-	t.Cleanup(func() { polFilters = old })
+func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
+	// pair filters run on the runtime's core state, catalog and markets
+	venue := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "venue", MarketType: banexg.MarketSpot}})
+	markets, symbols := exg.MarketsOf(venue), orm.NewCatalogForVenue("venue")
+	if err := symbols.SetInstruments([]*orm.Instrument{
+		{ID: 1, Scope: "venue", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{ID: 2, Scope: "venue", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	symbols.BindMarkets(markets)
+	state := NewStateWithRuntime(&core.State{}, nil, &config.Config{}, symbols, markets)
 	pol := &config.RunPolicyConfig{
-		Name:    "legacy-policy-filter-concurrency",
+		Name:    "state-policy-filter-concurrency",
 		Filters: []*config.CommonPairFilter{{Name: "ShuffleFilter"}},
 	}
 	var wg sync.WaitGroup
@@ -99,22 +101,30 @@ func TestLegacyPolicyFiltersAreConcurrentSafe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := getPolicyPairs(pol, []string{"BTC/USDT", "ETH/USDT"}); err != nil {
+			if _, err := getPolicyPairsWithStrategyState(state, nil, nil, nil, pol, []*orm.Instrument{symbols.BySID(1), symbols.BySID(2)}); err != nil {
 				t.Errorf("get policy pairs: %v", err)
 			}
 		}()
 	}
 	wg.Wait()
+	state.policyMu.Lock()
+	cached := len(state.policyFilters[pol.ID()])
+	state.policyMu.Unlock()
+	if cached != 1 {
+		t.Fatalf("state cached %d policy filters, want 1", cached)
+	}
+	// The filter cache lives in the strategy state: a missing state is rejected.
+	if _, err := getPolicyPairsWithStrategyState(nil, nil, nil, nil, pol, []*orm.Instrument{symbols.BySID(1)}); err == nil || err.Code != core.ErrRunTime {
+		t.Fatalf("policy pairs without an explicit strategy state: error = %v, want ErrRunTime", err)
+	}
 }
 
-func TestNewCacheHitKeepsHyperParams(t *testing.T) {
+// CheckPolicy is the Runtime-free probe used by optimizers: every call builds
+// in its own throwaway state and still reports the declared hyper-parameters
+// on the caller's policy.
+func TestCheckPolicyKeepsHyperParams(t *testing.T) {
 	name := "cache_hit_hyper_probe"
-	oldCache := cacheStrats
-	cacheStrats = make(map[string]*TradeStrat)
-	t.Cleanup(func() {
-		deleteStratFactory(name)
-		cacheStrats = oldCache
-	})
+	t.Cleanup(func() { deleteStratFactory(name) })
 	makeCalls := 0
 	RegisterStrategy(name, func(pol *config.RunPolicyConfig) *TradeStrat {
 		makeCalls++
@@ -125,12 +135,14 @@ func TestNewCacheHitKeepsHyperParams(t *testing.T) {
 	initPol := &config.RunPolicyConfig{Name: name, RunTimeframes: []string{"1h"}}
 	for win := 1; win <= 3; win++ {
 		gp := initPol.Clone()
-		New(gp)
+		if err := CheckPolicy(gp); err != nil {
+			t.Fatalf("window %d: %v", win, err)
+		}
 		if n := len(gp.HyperParams()); n != 2 {
 			t.Fatalf("window %d: hyper params = %d, want 2", win, n)
 		}
 	}
-	if makeCalls != 1 {
-		t.Fatalf("factory calls = %d, want 1 (cache hits)", makeCalls)
+	if makeCalls != 3 {
+		t.Fatalf("factory calls = %d, want 3 (no process-wide strategy cache)", makeCalls)
 	}
 }

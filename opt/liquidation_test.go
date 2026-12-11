@@ -7,18 +7,13 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
 func TestOnLiquidationRecordsAndKeepsContextAlive(t *testing.T) {
-	originalChargeOnBomb := config.ChargeOnBomb
-	t.Cleanup(func() { config.ChargeOnBomb = originalChargeOnBomb })
-	config.ChargeOnBomb = false
 	for _, isOpt := range []bool{false, true} {
-		bt := &BackTestLite{isOpt: isOpt, dp: data.NewHistProvider(nil, nil, nil, false, nil)}
+		bt := &BackTestLite{isOpt: isOpt, dp: newHistProviderForTest(t)}
 		bt.onLiquidation("BTC/USDT:USDT")
 		first := bt.liquidation
 		if first == nil || first.symbol != "BTC/USDT:USDT" || !strings.Contains(first.reason, "BOMB") {
@@ -50,10 +45,10 @@ func TestRelabelLiquidationExits(t *testing.T) {
 
 func TestApplyLiquidationZeroEquityMetrics(t *testing.T) {
 	const day = int64(86400000)
-	deps := legacyReplayReportDeps()
+	deps := replayReportDepsForTest(nil)
 	start := int64(1700006400000)
 	deps.Clock.SetTimeMS(start)
-	deps.Market.Prices.SetPricesAt(start, map[string]float64{"USDT": 1}, "")
+	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
 	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
 	r := NewBTResult()
@@ -117,10 +112,10 @@ func TestApplyLiquidationZeroEquityMetrics(t *testing.T) {
 // unrealized profit) still gets finite Ulcer metrics: UPI is a negative number, never an undefined value stored as 0.
 func TestApplyLiquidationClampsNonPositiveDailyCloses(t *testing.T) {
 	const day = int64(86400000)
-	deps := legacyReplayReportDeps()
+	deps := replayReportDepsForTest(nil)
 	start := int64(1700006400000)
 	deps.Clock.SetTimeMS(start)
-	deps.Market.Prices.SetPricesAt(start, map[string]float64{"USDT": 1}, "")
+	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
 	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
 	r := NewBTResult()

@@ -109,7 +109,7 @@ func TestRuntimeAccountOwnerFoundationRejectsTrading(t *testing.T) {
 	defer p.Close()
 	key := execution.AccountKey{VenueSessionIdentity: "paper-session", Account: "default", SettlementDomain: "USDT"}
 	for _, opts := range []Options{
-		{Mode: core.RunModeLive}, {Mode: core.RunModeBackTest}, {Env: core.RunEnvProd}, {Exchange: &banexg.Exchange{}},
+		{Mode: core.RunModeLive}, {Mode: core.RunModeBackTest}, {Env: core.RunEnvProd}, {Markets: bareMarkets("test", banexg.MarketSpot)},
 	} {
 		opts.AccountOwnerKey = &key
 		if rt, err := p.NewRuntime(opts); err == nil {

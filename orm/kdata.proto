@@ -24,25 +24,52 @@ message AdjFactorBlock {
   int32 sid = 1;      // symbol id
   int32 sub_id = 2;   // sub symbol id
   int64 start_ms = 3; // start timestamp in milliseconds
-  double factor = 4;  // adjustment factor
+  double factor = 4;  // cumulative backward price factor (see EXInfo.adj_version)
+  double share = 5;   // cumulative share factor, 0 means 1
 }
 
-// CalendarBlock represents calendar data
-message CalendarBlock {
-  string name = 1;     // calendar name
-  repeated int64 times = 2;
+// CorpActionBlock is one corporate action of an instrument (a corp_action row)
+message CorpActionBlock {
+  int32 sid = 1;       // symbol id
+  int64 ex_ms = 2;     // ex time in milliseconds
+  string type = 3;     // dividend / split / rights
+  double ratio = 4;    // new shares per old share (split, rights)
+  double cash = 5;     // dividend per share, or the price of a rights issue
+  string currency = 6;
+  int64 pay_ms = 7;    // payment time in milliseconds, 0 when unknown
+}
+
+// CalendarDayBlock is one trading day of a calendar (a calendar_day row)
+message CalendarDayBlock {
+  int32 date = 1;      // trading date, YYYYMMDD in the calendar's time zone
+  string sessions = 2; // JSON array of {kind,start,end} in UTC milliseconds
+  bool half_day = 3;
+}
+
+// CalendarSet is one stored trading calendar: its coverage record (calendar_cov) and its trading days
+message CalendarSet {
+  string id = 1;       // calendar id
+  string tz = 2;       // IANA time zone of the trading dates
+  int32 from = 3;      // first covered date, YYYYMMDD
+  int32 to = 4;        // last covered date, YYYYMMDD
+  string source = 5;   // provider / template
+  string template = 6; // JSON of the session templates, empty when unknown
+  repeated CalendarDayBlock days = 7;
 }
 
 message ExSymbolBlock{
   int32 id = 1;
   string exchange = 2;
   string exg_real = 3;
-  string market = 4;
+  string market = 4; // market type of archives written before asset/kind/inverse; no longer written
   string symbol = 5;
   int64 list_ms = 6;
   int64 delist_ms = 7;
   bool combined = 8;
   string agg_rules = 9;
+  string asset = 10;  // asset class (banexg Asset*); selects the bar family the rows are stored in
+  string kind = 11;   // contract form: spot / perp / future / option
+  bool inverse = 12;
 }
 
 message KHoleBlock{
@@ -56,5 +83,10 @@ message EXInfo{
   repeated ExSymbolBlock symbols = 1;
   repeated KHoleBlock kHoles = 2;
   repeated AdjFactorBlock adjFactors = 3;
-  repeated CalendarBlock calendars = 4;
+  reserved 4; // calendars of the removed open/close range table
+  repeated CalendarSet calendars = 6;
+  repeated CorpActionBlock corpActions = 7;
+  // Meaning of AdjFactorBlock.factor: 0 = ratio between adjacent segments (archives written before cumulative
+  // factors, not importable), 1 = cumulative backward factor.
+  uint32 adj_version = 8;
 }

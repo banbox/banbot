@@ -39,7 +39,7 @@ func TestDevWebStartupRecovery(t *testing.T) {
 		yaml string
 	}{
 		{name: "fresh workspace"},
-		{name: "unreachable database", yaml: "exchange: {name: binance}\nmarket_type: spot\nstake_currency: [USDT]\ntime_start: '20240101'\n" +
+		{name: "unreachable database", yaml: "markets: {crypto: {venue: binance, type: spot}}\nbase_currency: USDT\ntime_start: '20240101'\n" +
 			"database: {db_type: timescale, url: 'postgres://user:private@" + address + "/db?sslmode=disable'}\n"},
 		{name: "malformed configuration", yaml: "database: {"},
 	} {
@@ -53,7 +53,7 @@ func TestDevWebStartupRecovery(t *testing.T) {
 			if cleanup != nil {
 				defer cleanup()
 			}
-			if server.Data.Core != nil || server.Data.Storage != nil || server.Data.Exchange != nil ||
+			if server.Data.Core != nil || server.Data.Storage != nil || server.Data.Exchange != nil || server.Data.Markets.Len() != 0 ||
 				server.DataDir() != dir || server.StrategyDir() != os.Getenv("BanStratDir") {
 				t.Fatal("expected a config-only server with the CLI and environment directories")
 			}
@@ -65,7 +65,7 @@ func TestDevWebStartupRecovery(t *testing.T) {
 			}
 			if test.name == "unreachable database" {
 				cfg := server.Data.Config.View()
-				if cfg == nil || cfg.Database == nil || cfg.Exchange == nil || cfg.Exchange.Name != "binance" ||
+				if cfg == nil || cfg.Database == nil || cfg.Markets["crypto"] == nil || cfg.Markets["crypto"].Venue != "binance" ||
 					server.Data.Config.Location().String() != "UTC" {
 					t.Fatal("failed startup discarded the effective configuration")
 				}

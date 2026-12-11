@@ -11,7 +11,7 @@ import (
 
 func BenchmarkLiveHubPaperRoundTrip(b *testing.B) {
 	f := newEmbeddedHubFixture(b, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
 		id := strconv.Itoa(i)

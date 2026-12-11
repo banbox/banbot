@@ -48,10 +48,9 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 	yamlCfg := "config_version: 2\n" +
 		"time_start: '20240101'\n" +
 		"time_end: '20240102'\n" +
-		"exchange: {name: binance}\n" +
-		"market_type: linear\n" +
+		"markets: {crypto: {venue: binance, type: linear}}\n" +
 		"pairs: ['A/USDT:USDT', 'B/USDT:USDT']\n" +
-		"stake_currency: [USDT]\n" +
+		"base_currency: USDT\n" +
 		"wallet_amounts: {USDT: 10000}\n" +
 		"execution: {mode: weights, funding_policy: explicit-zero}\n" +
 		"data: {pit_policy: static-approximation, page_rows: 500, prefetch_rows: 1000, max_records: 6000}\n" +
@@ -88,14 +87,13 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 	process := runtimectx.NewProcess()
 	t.Cleanup(process.Close)
 	task, taskErr := process.NewRuntime(runtimectx.Options{
-		Context:      context.Background(),
-		Config:       snapshot.View(),
-		Catalog:      cat,
-		Mode:         core.RunModeBackTest,
-		ExchangeName: "binance",
-		Market:       "linear",
-		StartAt:      snapshot.View().TimeRange.StartMS,
-		NetDisable:   true,
+		Context:    context.Background(),
+		Config:     snapshot.View(),
+		Catalog:    cat,
+		Mode:       core.RunModeBackTest,
+		Markets:    fakeVenueMarkets("binance", "linear"),
+		StartAt:    snapshot.View().TimeRange.StartMS,
+		NetDisable: true,
 	})
 	if taskErr != nil {
 		t.Fatal(taskErr)
@@ -103,8 +101,8 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 	t.Cleanup(func() { task.Close(); task.Join() })
 
 	for i, pair := range snapshot.View().Pairs {
-		if err := task.Symbols.CacheExSymbolChecked(&orm.ExSymbol{
-			ID: int32(i + 1), Symbol: pair, Exchange: "binance", Market: "linear",
+		if err := task.Symbols.CacheChecked(&orm.Instrument{
+			ID: int32(i + 1), Symbol: pair, Scope: "binance", Kind: orm.KindPerp,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +146,7 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 			for ts := anchor - 4*hourMS; ts < end; ts += step {
 				if ts >= start && ts < stop {
 					out = append(out, &orm.DataSeries{
-						Source: orm.SeriesSourceKline, Sid: sub.ExSymbol.ID, TimeFrame: sub.TimeFrame,
+						Source: orm.SeriesSourceKline, Sid: sub.Ins.ID, TimeFrame: sub.TimeFrame,
 						TimeMS: ts, EndMS: ts + step, Closed: true,
 						Values: map[string]any{"close": 100.0},
 					})
@@ -161,9 +159,9 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 			for ts := anchor - 4*hourMS; ts < end; ts += hourMS {
 				if ts >= start && ts < stop {
 					endMS := ts + hourMS
-					b := basisFor(sub.ExSymbol.ID, endMS)
+					b := basisFor(sub.Ins.ID, endMS)
 					out = append(out, &orm.DataSeries{
-						Source: orm.SeriesSourcePremiumKline, Sid: sub.ExSymbol.ID, TimeFrame: sub.TimeFrame,
+						Source: orm.SeriesSourcePremiumKline, Sid: sub.Ins.ID, TimeFrame: sub.TimeFrame,
 						TimeMS: ts, EndMS: endMS, Closed: true,
 						Values: map[string]any{"open": b, "high": b + 0.0002, "low": b - 0.0002, "close": b},
 					})
@@ -176,7 +174,7 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 			for ts := anchor - 4*hourMS; ts < end; ts += hourMS {
 				if ts >= start && ts < stop {
 					out = append(out, &orm.DataSeries{
-						Source: orm.SeriesSourceIndexKline, Sid: sub.ExSymbol.ID, TimeFrame: sub.TimeFrame,
+						Source: orm.SeriesSourceIndexKline, Sid: sub.Ins.ID, TimeFrame: sub.TimeFrame,
 						TimeMS: ts, EndMS: ts + hourMS, Closed: true,
 						Values: map[string]any{"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0},
 					})
@@ -189,9 +187,9 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 			for ts := anchor - 4*hourMS; ts < end; ts += fiveMinMS {
 				if ts >= start && ts < stop {
 					endMS := ts + fiveMinMS
-					m := 100.0 * (1.0 + basisFor(sub.ExSymbol.ID, endMS))
+					m := 100.0 * (1.0 + basisFor(sub.Ins.ID, endMS))
 					out = append(out, &orm.DataSeries{
-						Source: orm.SeriesSourceMarkKline, Sid: sub.ExSymbol.ID, TimeFrame: sub.TimeFrame,
+						Source: orm.SeriesSourceMarkKline, Sid: sub.Ins.ID, TimeFrame: sub.TimeFrame,
 						TimeMS: ts, EndMS: endMS, Closed: true,
 						Values: map[string]any{"open": m, "high": m, "low": m, "close": m},
 					})
@@ -204,7 +202,7 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 		return out, nil
 	}
 
-	prepared, prepErr := assembleFactorStorageInputs(context.Background(), spec, task, configs, snapshot.View().Pairs, query)
+	prepared, prepErr := assembleFactorStorageInputs(context.Background(), spec, task, configs, testPairInstruments(t, task, snapshot.View().Pairs), query)
 	if prepErr != nil {
 		t.Fatalf("assembleFactorStorageInputs failed: %v", prepErr)
 	}

@@ -38,22 +38,22 @@ func runCoreSignalsExact(t *testing.T, configure func(*LocalOrderMgr)) blResult 
 	defer coreState.Close()
 	coreState.SetRunMode(core.RunModeBackTest)
 	coreState.BackTestMode = true
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
-	coreState.SetPairs(pairs, nil)
 
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(blStartMS - blWarmBars*blTFMS)
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}
-	if err := symbols.CacheExSymbolChecked(exs); err != nil {
+	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	// the instrument facts a venue sync would store: the grid and fee rates of the fake venue (newBLExchange)
+	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
+	exs.Maker, exs.Taker = 0.0002, 0.0005
+	if err := symbols.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
+	coreState.SetPairs([]int32{exs.ID}, nil)
 	account := &config.AccountConfig{Leverage: 5, MaxOpenOrders: 60}
 	cfg := config.NewSnapshotWithDirs(&config.Config{
 		Name:          "core-signals-exact",
-		MarketType:    banexg.MarketLinear,
+		BaseCurrency:  "USDT",
+		Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 		StakeAmount:   200,
 		Leverage:      5,
 		OpenVolRate:   1,
@@ -72,7 +72,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*LocalOrderMgr)) blResult 
 	deps := RuntimeDeps{
 		Core:           coreState,
 		Clock:          clock,
-		Market:         com.NewMarketStateWithExchange("binance", exchange),
+		Market:         com.NewMarketState(),
 		Batch:          strat.NewBatchState(),
 		Strategies:     strat.NewState(),
 		Orders:         ormo.NewOrderState(),
@@ -81,7 +81,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*LocalOrderMgr)) blResult 
 		Accounts:       map[string]*config.AccountConfig{"default": account},
 		AccountsMu:     &sync.RWMutex{},
 		Symbols:        symbols,
-		Exchange:       exchange,
+		Markets:        marketsTyped(exchange, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {
@@ -97,8 +97,8 @@ func runCoreSignalsExact(t *testing.T, configure func(*LocalOrderMgr)) blResult 
 		}
 		configure(manager)
 	}
-	scores := map[string]map[string]float64{symbol: {blTF: 1}}
-	if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, pairs, scores, deps.Orders); err != nil {
+	scores := map[int32]map[string]float64{exs.ID: {blTF: 1}}
+	if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, scores, deps.Orders); err != nil {
 		t.Fatal(err)
 	}
 	InitOdSubsWithRuntimeDeps(&deps)
@@ -158,14 +158,17 @@ func runCoreSignalsExact(t *testing.T, configure func(*LocalOrderMgr)) blResult 
 	return blResult{orders: out.String(), equity: equity.String()}
 }
 
+// The hashes are those of the account-ledger model: the same 24 trades (entry/exit time, side, exit tag) as
+// before it, with fills on the instrument's price grid, fees from its rule set, funding booked as cash apart
+// from the exit fee, and the order's ledger terms in its info. Final equity = 20000 + the orders' profits.
 func TestCoreSignalsExactFixture(t *testing.T) {
 	first := runCoreSignalsExact(t, nil)
 	second := runCoreSignalsExact(t, nil)
 	for _, stream := range []struct {
 		name, first, second, wantHash string
 	}{
-		{"orders.txt", first.orders, second.orders, "dd623f5c84b6ef0aea3ed435b3b22b566035b202ba4ce845feadc40af7e1a83b"},
-		{"equity.txt", first.equity, second.equity, "e8b8da7f04c0fe8a881718cd7aef10d4c52b7f9b2a8018afc5d5cd50fb382985"},
+		{"orders.txt", first.orders, second.orders, "9167d06d5d012eecf6172d1dbd9c68a2826b0e291be75cc1baa8f9cb4d7178e8"},
+		{"equity.txt", first.equity, second.equity, "3d2ebc0eb04102a71332642a06b2a63adfed7976b8e7eca022e43eca0ea8fb88"},
 	} {
 		if stream.first != stream.second {
 			t.Errorf("%s changed between fixture runs", stream.name)

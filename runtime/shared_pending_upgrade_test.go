@@ -8,9 +8,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.T) {
@@ -48,7 +48,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	before := f.adapter.Metrics().Fills
 	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
 	manager := biz.GetOdMgrWithState(rt.Trading, "default").(*biz.SharedOrderMgr)
-	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
+	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
 	f.job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	f.job.BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {
@@ -62,7 +62,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 		if err == nil {
 			found := false
 			for _, spec := range book[0].Specs {
-				found = found || spec.Kind == execution.StopLossProtection && spec.Level.Equal(decimal.NewFromInt(95))
+				found = found || spec.Kind == execution.StopLossProtection && spec.Level.Equal(dnum.NewFromInt(95))
 			}
 			if !found {
 				t.Fatalf("seeded pending book lost stop protection: %+v", book[0].Specs)
@@ -83,7 +83,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	if restored == nil {
 		t.Fatal("restored job order missing from facade order state")
 	}
-	f.price, f.bar = decimal.NewFromInt(94), 2
+	f.price, f.bar = dnum.NewFromInt(94), 2
 	rt.Clock.SetTimeMS(102)
 	if err := rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 		t.Fatal(err)

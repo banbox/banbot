@@ -11,9 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 // BanexgExecutionTransport binds the entire synchronous SDK invocation to the
@@ -37,7 +38,10 @@ type BanexgExecutionProof struct {
 	CompleteAccountSnapshot   bool
 	SettledCash               bool // normalized Asset.Total is settled cash, excluding unrealized PnL
 	NetLinearPositions        bool
-	PostOnly                  bool // verified unified limit_maker rejection of marketable orders
+	// TwoSidedPositions proves the session reports long and short positions of one instrument separately
+	// (with today's quantity where the exchange distinguishes it) and accepts banexg.ParamOffset.
+	TwoSidedPositions bool
+	PostOnly          bool // verified unified limit_maker rejection of marketable orders
 }
 
 type BanexgInstrument struct {
@@ -81,8 +85,11 @@ func missingBanexgBinding(value any) bool {
 // HasApi alone. All actual calls remain synchronous inside the owner gate.
 func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config BanexgAdapterConfig) (*BanexgAdapter, error) {
 	for _, entry := range config.Instruments {
-		if entry.Instrument.Valuation != "linear_perpetual" {
-			return nil, errors.New("execution: live banexg supports linear perpetuals only; cash options are research/paper only")
+		if entry.Instrument.IsOption() {
+			return nil, unsupported("live option execution (research/paper only: single-leg options are simulated by the account ledger in back-tests and dry runs; the shared account store has no lot attribution for option expiry, exercise or short margin, and multi-leg orders and portfolio margin are not modelled)", entry.Instrument.ID)
+		}
+		if entry.Instrument.RuleBound() && entry.Instrument.Rules == nil {
+			return nil, fmt.Errorf("%w: %s", ErrRulesUnbound, entry.Instrument.ID)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -120,8 +127,16 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 		if err := entry.Instrument.Validate(); err != nil {
 			return nil, err
 		}
-		if !canonicalID(entry.Symbol) || entry.Instrument.SettlementCurrency != config.Account.SettlementDomain {
-			return nil, errors.New("execution: invalid banexg symbol/settlement mapping")
+		if !canonicalID(entry.Symbol) {
+			return nil, errors.New("execution: invalid banexg symbol mapping")
+		}
+		if entry.Instrument.SettlementCurrency != config.Account.SettlementDomain {
+			// The account's strategy attribution, risk budget and venue cash reconciliation run in one
+			// currency; the multi-currency cash book alone is not enough to trade it live.
+			return nil, unsupported("live instrument settled in "+entry.Instrument.SettlementCurrency+" on an account whose settlement domain is "+config.Account.SettlementDomain, entry.Instrument.ID)
+		}
+		if entry.Instrument.Hedged() && !proof.TwoSidedPositions {
+			return nil, unsupported("two-sided positions on a venue session without the TwoSidedPositions proof", entry.Instrument.ID)
 		}
 		if _, ok := a.byID[entry.Instrument.ID]; ok {
 			return nil, errors.New("execution: duplicate banexg instrument")
@@ -220,19 +235,47 @@ func (a *BanexgAdapter) params(ctx context.Context) map[string]any {
 	return map[string]any{banexg.ParamAccount: a.config.Account.Account, banexg.ParamRetry: 0, banexg.ParamContext: ctx}
 }
 
-func floatBoundary(value decimal.Decimal) (float64, error) {
+// hedgedPositionSide names the position an order of a two-sided instrument opens or reduces (banexg.PosSideLong /
+// banexg.PosSideShort); "" for any other instrument. An opening order buys long and sells short, a reducing one
+// (an offset other than open, or a reduce-only order) sells long and buys short.
+func hedgedPositionSide(intent OrderIntent) string {
+	if !intent.Instrument.Hedged() {
+		return ""
+	}
+	reducing := intent.ReduceOnly
+	if intent.Offset != rule.OffsetNone {
+		reducing = intent.Offset != rule.OffsetOpen
+	}
+	if (intent.Side == Buy) != reducing {
+		return banexg.PosSideLong
+	}
+	return banexg.PosSideShort
+}
+
+func floatBoundary(value dnum.Dec) (float64, error) {
 	n := value.InexactFloat64()
-	if math.IsNaN(n) || math.IsInf(n, 0) || !decimal.NewFromFloat(n).Equal(value) {
+	if math.IsNaN(n) || math.IsInf(n, 0) || !dnum.NewFromFloat(n).Equal(value) {
 		return 0, errors.New("execution: exact decimal cannot cross banexg float boundary")
 	}
 	return n, nil
 }
 
-func decimalBoundary(value float64) (decimal.Decimal, error) {
+func decimalBoundary(value float64) (dnum.Dec, error) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return decimal.Zero, errors.New("execution: nonfinite banexg numeric value")
+		return dnum.Zero, errors.New("execution: nonfinite banexg numeric value")
 	}
-	return decimal.NewFromFloat(value), nil
+	return dnum.NewFromFloat(value), nil
+}
+
+// venueNotional turns banexg's Order.Cost (Filled x Average, no contract multiplier) into the settlement notional
+// the ledger books: Notional(filled, average). Without it a lot-quoted contract (ContractSize 10) is booked at a
+// tenth of its value and at a tenth of its price. An inverse contract's Cost is a face value, not price based, and
+// is kept as reported.
+func venueNotional(cost dnum.Dec, instrument Instrument) dnum.Dec {
+	if instrument.IsInverse() || !instrument.ContractSize.IsPositive() {
+		return cost
+	}
+	return cost.Mul(instrument.ContractSize)
 }
 
 func quantitySteps(value float64, instrument Instrument) (int64, error) {
@@ -241,7 +284,7 @@ func quantitySteps(value float64, instrument Instrument) (int64, error) {
 		return 0, err
 	}
 	steps, remainder := quantity.QuoRem(instrument.QuantityStep, 0)
-	if !remainder.IsZero() || steps.IsNegative() || steps.GreaterThan(decimal.NewFromInt(1<<63-1)) {
+	if !remainder.IsZero() || steps.IsNegative() || steps.GreaterThan(dnum.NewFromInt(1<<63-1)) {
 		return 0, errors.New("execution: banexg quantity is outside exact step lattice")
 	}
 	return steps.IntPart(), nil
@@ -251,8 +294,8 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent OrderIntent, clientID
 	if intent.Conditional != nil {
 		return SubmitReceipt{}, errors.New("execution: banexg native conditional lifecycle is unproven")
 	}
-	if intent.Instrument.Valuation != "linear_perpetual" {
-		return SubmitReceipt{}, errors.New("execution: live banexg rejects cash options")
+	if intent.Instrument.IsOption() {
+		return SubmitReceipt{}, unsupported("live option execution (see ledgerSupports: back-test and dry-run only)", intent.Instrument.ID)
 	}
 	if !a.leveraged.Load() {
 		// The host must apply declared leverage before publishing the account.
@@ -270,7 +313,7 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent OrderIntent, clientID
 	if intent.PostOnly && (!intent.Limit.IsPositive() || !a.proof.PostOnly) {
 		return SubmitReceipt{}, errors.New("execution: post-only venue support or limit is unproven")
 	}
-	amount, err := floatBoundary(decimal.NewFromInt(intent.Steps).Mul(intent.Instrument.QuantityStep))
+	amount, err := floatBoundary(dnum.NewFromInt(intent.Steps).Mul(intent.Instrument.QuantityStep))
 	if err != nil {
 		return SubmitReceipt{}, err
 	}
@@ -282,12 +325,22 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent OrderIntent, clientID
 	if intent.Limit.IsPositive() {
 		typeName = banexg.OdTypeLimit
 	}
-	if intent.PostOnly {
-		typeName = banexg.OdTypeLimitMaker
-	}
 	params := a.params(ctx)
+	if intent.PostOnly {
+		params[banexg.ParamPostOnly] = true
+	}
 	params[banexg.ParamClientOrderId] = clientID
-	params[banexg.ParamReduceOnly] = intent.ReduceOnly
+	if intent.Offset != rule.OffsetNone {
+		// open / close / close_today / close_yesterday from the ledger's split of the reduction
+		params[banexg.ParamOffset] = intent.Offset.String()
+	} else if !intent.Instrument.Hedged() {
+		params[banexg.ParamReduceOnly] = intent.ReduceOnly
+	}
+	if side := hedgedPositionSide(intent); side != "" {
+		// A two-sided position is addressed by its direction: banexg keeps the flag (offset or position side)
+		// the venue has a field for
+		params[banexg.ParamPositionSide] = side
+	}
 	var raw *banexg.Order
 	err = a.invoke(ctx, func() error {
 		var sdkErr error
@@ -299,10 +352,13 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent OrderIntent, clientID
 		return sdkErr
 	})
 	if err != nil {
-		if definiteSubmitRefusal(ctx, err) {
+		if reason, refused := venueSubmitRefusal(ctx, err); refused {
 			// The venue answered about this request and created nothing: a
 			// zero-fill rejection without venue identity, not an unknown outcome.
-			return SubmitReceipt{Rejected: true}, nil
+			return SubmitReceipt{Rejected: true, Reason: reason}, nil
+		}
+		if throttled := venueSubmitThrottle(ctx, err); throttled != nil {
+			return SubmitReceipt{}, throttled
 		}
 		return SubmitReceipt{}, err
 	}
@@ -314,29 +370,64 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent OrderIntent, clientID
 	return SubmitReceipt{ExchangeID: raw.ID, Rejected: raw.Status == banexg.OdStatusRejected}, nil
 }
 
-// definiteSubmitRefusal reports whether a CreateOrder error proves the venue
-// explicitly refused the request and created no order. Only unified codes that
-// banexg derives exclusively from a venue error response about the request
-// itself qualify (binance/okx/bybit mappings). Timeouts, network, cancellation,
-// rate limits, server errors, CodeExecutionUnknown, CodeDuplicateRequest (the
-// order may exist), CodeParamInvalid (also raised locally) and unclassified
-// CodeExchangeError stay uncertain. A cancelled/expired caller context never
-// qualifies, as the response may have been lost.
-func definiteSubmitRefusal(ctx context.Context, err error) bool {
+// venueSubmitRefusal reports whether a CreateOrder error proves the venue explicitly refused the request and
+// created no order, and the refusal code (submit_policy.go). Only unified codes that banexg derives exclusively
+// from a venue error response about the request itself qualify. Timeouts, network, cancellation, server errors,
+// CodeExecutionUnknown, CodeDuplicateRequest (the order may exist), CodeParamInvalid (also raised locally) and
+// unclassified CodeExchangeError stay uncertain. A cancelled/expired caller context never qualifies, as the
+// response may have been lost.
+func venueSubmitRefusal(ctx context.Context, err error) (string, bool) {
 	if err == nil || ctx.Err() != nil {
-		return false
+		return "", false
 	}
 	var sdk *errs.Error
 	if !errors.As(err, &sdk) {
-		return false
+		return "", false
 	}
 	switch sdk.Code {
-	case errs.CodeOrderRejected, errs.CodeInsufficientFunds, errs.CodeInsufficientMargin,
-		errs.CodeReduceOnlyRejected, errs.CodePrecisionViolation, errs.CodeRiskLimit,
-		errs.CodeOrderWouldTrigger:
-		return true
+	case errs.CodeInsufficientFunds:
+		return RejectVenueInsufficient, true
+	case errs.CodeInsufficientMargin:
+		return RejectVenueMargin, true
+	case errs.CodeRiskLimit:
+		return RejectVenueRiskLimit, true
+	case errs.CodePrecisionViolation:
+		return RejectVenuePrecision, true
+	case errs.CodeReduceOnlyRejected:
+		return RejectVenueReduceOnly, true
+	case errs.CodeOrderWouldTrigger:
+		return RejectVenueWouldTrigger, true
+	case errs.CodeSymbolInvalid, errs.CodeMarketUnavailable:
+		return RejectVenueNotTradable, true
+	case errs.CodeAccountRestricted:
+		return RejectVenueAccount, true
+	case errs.CodePositionModeConflict:
+		return RejectVenuePositionMode, true
+	case errs.CodeOrderRejected:
+		return RejectVenueRefused, true
 	}
-	return false
+	return "", false
+}
+
+// venueSubmitThrottle wraps a rate-limit / temporary-ban answer as *SubmitThrottled: banexg maps HTTP 429/418
+// (and the venues' own quota codes) to these codes only when the venue answered that it did not process the
+// request, so the same request can be sent again after a back-off.
+func venueSubmitThrottle(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil {
+		return nil
+	}
+	var sdk *errs.Error
+	if !errors.As(err, &sdk) {
+		return nil
+	}
+	if sdk.Code == errs.CodeRateLimit || sdk.Code == errs.CodeTemporarilyBanned {
+		throttled := &SubmitThrottled{Cause: err}
+		if seconds, ok := sdk.Data.(int64); ok && seconds > 0 {
+			throttled.RetryAfter = time.Duration(seconds) * time.Second
+		}
+		return throttled
+	}
+	return nil
 }
 
 func (a *BanexgAdapter) storedIdentity(ctx context.Context, clientID, exchangeID string) (StoredOrder, error) {
@@ -454,7 +545,8 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order StoredOrder) (Que
 	if err != nil || cost.IsNegative() || filled > 0 && !cost.IsPositive() {
 		return QueryResult{}, errors.New("execution: banexg cumulative cost incomplete")
 	}
-	fee := decimal.Zero
+	cost = venueNotional(cost, instrument)
+	fee := dnum.Zero
 	if raw.Fee != nil {
 		if raw.Fee.Currency != instrument.SettlementCurrency {
 			return QueryResult{}, errors.New("execution: banexg fee lacks settlement currency normalization")
@@ -476,10 +568,10 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order StoredOrder) (Que
 	}
 	price := order.Intent.Observation.Price
 	if filled > 0 {
-		price = cost.Div(instrument.Notional(filled, decimal.NewFromInt(1)))
+		price = cost.Div(instrument.Notional(filled, dnum.NewFromInt(1)))
 	}
 	if !price.IsPositive() {
-		price = decimal.NewFromInt(1)
+		price = dnum.NewFromInt(1)
 	} // zero-fill snapshot has no execution price
 	atMS := raw.LastUpdateTimestamp
 	if atMS == 0 {
@@ -492,6 +584,12 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order StoredOrder) (Que
 	// Preserve its dedup key across upgrades; its numeric tail has no '/' parts.
 	eventID := "snapshot-" + legacyRebalanceID(raw.ID, "/", filled, "/", cost, "/", fee, "/", atMS)
 	fill := FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
+	// The venue's own open/close flag is kept when it differs from the order's (a close the exchange booked
+	// against today's or yesterday's quantity). banexg reports one fee amount per order, so the fee reaches the
+	// ledger as a total: a rule-bound instrument's breakdown is the ledger's own computation, not the venue's.
+	if reported, known := rule.ParseOffset(raw.Offset); known && reported != rule.OffsetNone && reported != order.Intent.Offset {
+		fill.Offset = reported
+	}
 	receipt := SubmitReceipt{ExchangeID: raw.ID, Rejected: raw.Status == banexg.OdStatusRejected}
 	if filled > 0 {
 		receipt.Fills = []FillReport{fill}
@@ -682,22 +780,37 @@ func (a *BanexgAdapter) Snapshot(ctx context.Context) (VenueSnapshot, error) {
 		if !ok {
 			return VenueSnapshot{}, errors.New("execution: unexplained banexg position instrument")
 		}
-		if position.Hedged {
-			return VenueSnapshot{}, errors.New("execution: hedged position outside linear net contract")
+		if position.Hedged && !instrument.Hedged() {
+			return VenueSnapshot{}, errors.New("execution: two-sided venue position on a one-way instrument")
 		}
 		steps, err := quantitySteps(position.Contracts, instrument)
 		if err != nil {
 			return VenueSnapshot{}, err
 		}
-		if position.Side == banexg.PosSideShort {
-			steps = -steps
-		} else if position.Side != banexg.PosSideLong && steps != 0 {
+		today, err := quantitySteps(position.Today, instrument)
+		if err != nil || today > steps {
+			return VenueSnapshot{}, errors.Join(err, errors.New("execution: invalid banexg today quantity"))
+		}
+		short := position.Side == banexg.PosSideShort
+		if !short && position.Side != banexg.PosSideLong && steps != 0 {
 			return VenueSnapshot{}, errors.New("execution: unknown banexg position direction")
 		}
-		if _, ok := result.Positions[instrument.ID]; ok {
-			return VenueSnapshot{}, errors.New("execution: duplicate banexg net position")
+		// The today/yesterday split is authoritative only where the instrument's rules distinguish it.
+		side := &VenueSide{Total: steps, Today: today, TodayKnown: instrument.UsesOffsets()}
+		buckets := result.Buckets[instrument.ID]
+		if short && buckets.Short != nil || !short && buckets.Long != nil || !instrument.Hedged() && (buckets.Long != nil || buckets.Short != nil) {
+			return VenueSnapshot{}, errors.New("execution: duplicate banexg position")
 		}
-		result.Positions[instrument.ID] = steps
+		if short {
+			buckets.Short, steps = side, -steps
+		} else {
+			buckets.Long = side
+		}
+		if result.Buckets == nil {
+			result.Buckets = make(map[string]VenuePosition)
+		}
+		result.Buckets[instrument.ID] = buckets
+		result.Positions[instrument.ID] += steps
 	}
 	for _, raw := range orders {
 		if raw == nil || !canonicalID(raw.ID) {
@@ -795,7 +908,8 @@ func (a *BanexgAdapter) MigrationSnapshot(ctx context.Context) (LegacyVenueSnaps
 		if err != nil || cost.IsNegative() || filled > 0 && !cost.IsPositive() {
 			return LegacyVenueSnapshot{}, errors.New("execution: migration order cost incomplete")
 		}
-		fee := decimal.Zero
+		cost = venueNotional(cost, instrument)
+		fee := dnum.Zero
 		if raw.Fee != nil {
 			if raw.Fee.Currency != instrument.SettlementCurrency {
 				return LegacyVenueSnapshot{}, errors.New("execution: migration fee currency incomplete")

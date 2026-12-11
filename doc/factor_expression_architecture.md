@@ -80,6 +80,8 @@ Session 和 Batch 共用 `evaluatePointwise`：普通多输入算子按声明顺
 
 窗口算子的缺样本和初始化规则由对应 banta 内核及适配逻辑决定，不能因为 `MissingPolicy` 标记为 `skip-invalid` 就认为所有窗口都按同一种有效样本计数。特别是 Batch 的 EMA 使用有效值压缩视图计算，再恢复原时间位置，以对齐 Session 的初始化规则。
 
+`Stale` 是另一种无效状态：值存在但超过节点允许的陈旧度（基本面报告超过 `MaxAge`，或被 `Fresh` 剔除的沿用值）。它与其他无效状态一样不进入截面统计。
+
 ## 4. 时间、快照与状态
 
 ### PIT 与完整性屏障
@@ -90,6 +92,16 @@ Session 和 Batch 共用 `evaluatePointwise`：普通多输入算子按声明顺
 
 同周期默认字段使用 source-events，要求当前网格的已闭合事件。不同周期或事件源可通过叶节点 `asof`/`asof-latest`（`AsOfField`，其后窗口按决策观察推进），或通过源周期求值节点 `mtf.asof`/`asof_tf`（`AsOfNode`/`SubTF`，子图在源周期独立 `ta.BarEnv` / 压缩闭合步序列上仅随新闭合源 bar 步进后再做因果 `AsOf` 投影）；特定参考标的通过 `ref.field`（`RefAssetField`/`AsOfRefAssetField`）经快照 `SIDMap` 解析并向活跃截面广播。
 
+### 旁路时点输入
+
+基本面与成分不经过快照。[`SideInputs`](../factor/side_inputs.go) 挂在 `Session`（`SetSideInputs`）或传给 `Plan.BatchWith`，回放与实盘由 `runner.Config` 的 `Fin`/`FinLoader`/`Membership` 提供。
+
+基本面不建模为版本流的原因：当前报告是已发布版本中报告期最新的一期而非事件时间最新的一行；上一期、同比视图需要历史；没有报告的标的应得到无效单元格，而不是让完整性屏障失败。`fin-field` 叶子因此不产生快照需求，每个标的每个报表视图持有一个 `orm.FinCursor`，随网格 `Advance(GridTime)`，可见条件为 `pub_ms <= GridTime`，比快照的 `AvailableAt <= DecisionTime` 更严格。Session、Batch、回放和实盘使用同一取值函数；候选会话 `fork` 复制游标，`commit` 后才生效；实盘的 `FinStore.Reload` 原子替换时间线集合。节点 hash 覆盖报表与视图、字段与派生视图、陈旧上限，但不含时间线内容；共享计算的键另含 `SideInputs.Identity()`。
+
+成分叶子与按分类体系的行业组算子在网格时刻查询 `MembershipSource`。旁路叶子都在决策网格上采样，编译期拒绝它们出现在子周期作用域内。
+
+混合日历的截面遵循一条规则：每个标的取 bar END 不晚于网格时刻的最新观测；自上一网格以来没有新 bar 的值被标记为陈旧（`StaleFlag`），默认参与统计，`Fresh` 将其剔除，流的 `MaxAge` 是硬上限。同一规则在日频物化面板（[`panel.go`](../factor/panel.go)）中由 `AlignBars` 实现。
+
 ### Session 与 Batch
 
 Session 为每个活跃 SID 保存 banta 环境及各节点 Series，通过锁串行推进。活跃集合来自 Reference、Investable，以及默认情况下的 Tracked；runner 可使用 `TrackedQuotesOnly` 将账户持仓报价监控与因子数据就绪分开。保留在活跃集合中的资产延续状态，离开集合的资产状态被删除，重新进入时重新预热；Universe 内容变化需要新版本，SID 对应资产不能悄悄变化。
@@ -98,7 +110,7 @@ Session 为每个活跃 SID 保存 banta 环境及各节点 Series，通过锁�
 
 编译时按依赖推导预热：lag/return 增加 period，EMA/std 增加 period−1。计划采用所有节点的最大保留长度；Session 会裁剪注册 Series 的数组，同时保留递归内核状态。因此连续运行不会保存全部原始历史，但不是每个节点都采用最小独立保留长度，预热估计也不保证缺样本时必然有效。
 
-beta.7 新增的技术指标使用独立版本及完整有效输入元组：多输入的任意一项无效时不推进该节点，恢复有效后继续。每个节点保存自己的有界输入 Series，避免 banta 底层缓存省略辅助输入身份而串扰；候选 Session 复制时同时重映射这些 Series。MACD 与布林带按输出分别建标量节点，预热及单位详见 [指标指南](factor_indicators.md)。旧 lag/return/EMA/std 的节点身份与数值规则保持兼容。
+技术指标节点使用独立版本及完整有效输入元组：多输入的任意一项无效时不推进该节点，恢复有效后继续。每个节点保存自己的有界输入 Series，避免 banta 底层缓存省略辅助输入身份而串扰；候选 Session 复制时同时重映射这些 Series。MACD 与布林带按输出分别建标量节点，预热及单位详见 [指标指南](factor_indicators.md)。旧 lag/return/EMA/std 的节点身份与数值规则保持兼容。
 
 Batch 必须给出显式 `maxRows`，从已知起点计算一段完整历史，按 `Plan` 的拓扑阶段（`StageTS`/`StageCS`）交替求值：`StageTS` 按各标的连续活跃区间使用 `tav` 时序内核与共用逐点求值器，`StageCS` 在各时刻调用同一截面/分组实现（同时支持静态与动态 PIT Universe）。它按消费者计数释放不再需要的中间列，返回的历史 Frames 仍由调用者持有。跨块延续 EMA 等状态应复用 Session，不能对每块重新调用 Batch 并期待与整段结果一致。
 
@@ -145,6 +157,6 @@ Frame 保存时间、SnapshotID、PlanHash 及命名因子列。runner 在 Frame
 
 可信 Go 代码还可以使用 `Custom(version, inputs, evaluate)`，但它是显式依赖的纯逐点函数。闭包不得暗中持有可变计算状态或读取外部数据；hash 不包含闭包代码，调用者必须为不同实现提供不同版本。同版本且相同依赖的不同闭包可能错误去重，编译器不会自动识别该冲突。
 
-原生表达式消除了重复策略代码和运行时解析，但不保证比融合的 Go `Custom` 更快。多个原生算术节点会增加中间 map、Series 及分配；公共子图去重也只有在实际重复时收益明显。可使用 banstrats 的 `examples/crosssection/performance_test.go` 对当前版本重测，分别比较编译、Session/Batch 数值执行与完整交易回测；本次发布没有验收全量性能基准。
+原生表达式消除了重复策略代码和运行时解析，但不保证比融合的 Go `Custom` 更快。多个原生算术节点会增加中间 map、Series 及分配；公共子图去重也只有在实际重复时收益明显。可使用 banstrats 的 `examples/crosssection/performance_test.go` 对当前版本重测，分别比较编译、Session/Batch 数值执行与完整交易回测。
 
 架构契约的可运行核对入口包括 [表达式编译测试](../factor/expr/compile_test.go)、[逐点测试](../factor/pointwise_test.go)、[runner 表达式测试](../factor/runner/expressions_test.go) 和 [入口测试](../entry/factor_expressions_test.go)。编写新因子及复现测试见[使用指南](factor_expression_guide.md)。

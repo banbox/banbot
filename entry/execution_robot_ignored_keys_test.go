@@ -11,7 +11,7 @@ import (
 // their defaults, so a non-zero value alone must not be reported as ignored.
 func TestIgnoredExecutionConfigKeysLoaderDefaults(t *testing.T) {
 	loaded := func(mutate func(*config.Config)) *config.Config {
-		cfg := &config.Config{Exchange: &config.ExchangeConfig{Name: "binance"}, StakeCurrency: []string{"USDT"}, MarketType: "spot"}
+		cfg := &config.Config{Markets: config.SingleMarket("crypto", "binance", "spot"), BaseCurrency: "USDT"}
 		if mutate != nil {
 			mutate(cfg)
 		}

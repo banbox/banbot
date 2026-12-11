@@ -17,7 +17,7 @@ import (
 var liveConnectStores sync.Map // data dir -> *pairing.Store
 
 func (h *apiHandlers) connectStore() (*pairing.Store, error) {
-	if !h.runtime() || h.deps.Config == nil || h.deps.Config.DataDir == "" {
+	if h.deps.Config == nil || h.deps.Config.DataDir == "" {
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "token store is unavailable")
 	}
 	dir := h.deps.Config.DataDir

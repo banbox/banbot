@@ -9,19 +9,101 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
+// LegacyExecutionOptions fences the SDK writes of a production runtime: every trading venue session of the
+// runtime's markets is wrapped (execution.LegacyExchange) and each of its accounts gets one owned sender.
 type LegacyExecutionOptions struct {
+	// VenueSessionIdentity is the stable identity of the trading session of a runtime that trades on ONE venue
+	// session. Empty = derived per session as "<venue id>:<env>", which a runtime with several trading venues
+	// requires.
 	VenueSessionIdentity string
 	SenderLeaseDir       string
 }
 
 func (o LegacyExecutionOptions) Validate() error {
-	if strings.TrimSpace(o.VenueSessionIdentity) != o.VenueSessionIdentity || o.VenueSessionIdentity == "" || !filepath.IsAbs(o.SenderLeaseDir) {
+	if strings.TrimSpace(o.VenueSessionIdentity) != o.VenueSessionIdentity || !filepath.IsAbs(o.SenderLeaseDir) {
 		return errors.New("runtime: legacy sender requires stable session identity and absolute shared lease directory")
 	}
 	return nil
+}
+
+// sessionIdentity is the identity of one trading venue session under these options.
+func (o LegacyExecutionOptions) sessionIdentity(venue *exg.Venue, env string, sessions int) (string, error) {
+	if o.VenueSessionIdentity != "" {
+		if sessions > 1 {
+			return "", errors.New("runtime: one legacy sender identity cannot name several trading venue sessions")
+		}
+		return o.VenueSessionIdentity, nil
+	}
+	if venue == nil || venue.ID == "" || env == "" {
+		return "", errors.New("runtime: legacy sender requires a venue id and an environment")
+	}
+	if sessions > 1 && venue.Type != "" {
+		return venue.ID + "/" + venue.Type + ":" + env, nil
+	}
+	return venue.ID + ":" + env, nil
+}
+
+// bindLegacyVenues wraps every trading venue session of the runtime's markets with the senders of the accounts
+// bound to it, and returns the runtime's own view of the markets with the fenced sessions in place of the shared
+// ones. An account trades through the session of its own broker only: its `venue`, or the only trading session.
+func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exg.Markets, options LegacyExecutionOptions) (*exg.Markets, []*execution.LegacyExchange, func(bool), error) {
+	sessions := markets.TradeVenues()
+	if len(sessions) == 0 {
+		for _, market := range markets.List() {
+			// the typed "market has no broker" error of the first data-only market
+			if _, err := market.TradeExchange(); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		return nil, nil, nil, errs.NewMsg(errs.CodeNotSupport, "the legacy order sender needs a market with a broker: no market of this runtime can trade")
+	}
+	var wrappers []*execution.LegacyExchange
+	var finishers []func(bool)
+	finish := func(success bool) {
+		for _, done := range finishers {
+			done(success)
+		}
+	}
+	view := markets
+	for _, session := range sessions {
+		accounts := make(map[string]bool)
+		for name, account := range runtime.Accounts {
+			if account == nil || account.NoTrade {
+				continue
+			}
+			if len(sessions) == 1 || account.Venue == session.ID {
+				accounts[name] = true
+			}
+		}
+		if len(accounts) == 0 {
+			if len(sessions) == 1 {
+				finish(false)
+				return nil, nil, nil, errors.New("runtime: legacy sender requires a trading account")
+			}
+			// no account of this runtime trades on the venue: its session carries no credentials to write with
+			continue
+		}
+		identity, err := options.sessionIdentity(session, runtime.Core.RunEnv, len(sessions))
+		if err != nil {
+			finish(false)
+			return nil, nil, nil, err
+		}
+		bound := options
+		bound.VenueSessionIdentity = identity
+		wrapped, done, err := p.bindLegacyAccounts(runtime, session.Exchange(), bound, accounts)
+		if err != nil {
+			finish(false)
+			return nil, nil, nil, err
+		}
+		wrappers, finishers = append(wrappers, wrapped), append(finishers, done)
+		view = view.Rebind(session.Exchange(), wrapped)
+	}
+	return view, wrappers, finish, nil
 }
 
 type legacySenderBinding struct {
@@ -33,12 +115,22 @@ type legacySenderBinding struct {
 	established bool
 }
 
+// bindLegacyExchange fences one venue session for every trading account of the runtime.
 func (p *Process) bindLegacyExchange(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions) (*execution.LegacyExchange, func(bool), error) {
+	return p.bindLegacyAccounts(runtime, exchange, options, nil)
+}
+
+// bindLegacyAccounts fences one venue session for the named accounts of the runtime (nil = every trading
+// account).
+func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions, only map[string]bool) (*execution.LegacyExchange, func(bool), error) {
+	if options.VenueSessionIdentity == "" {
+		return nil, nil, errors.New("runtime: legacy sender requires stable session identity and absolute shared lease directory")
+	}
 	if runtime.Core.RunEnv != core.RunEnvProd || runtime.Config.View() == nil {
 		return nil, nil, errors.New("runtime: legacy sender requires explicit production account configuration")
 	}
 	domains := map[string]bool{}
-	for _, domain := range runtime.Config.View().StakeCurrency {
+	for _, domain := range runtime.Config.View().QuoteCurrencies() {
 		domains[domain] = true
 	}
 	// Loaded normalized markets describe old full-key lease domains. Acquiring
@@ -86,7 +178,7 @@ func (p *Process) bindLegacyExchange(runtime *Runtime, exchange banexg.BanExchan
 		return nil, nil, err
 	}
 	for account, config := range runtime.Accounts {
-		if config == nil || config.NoTrade {
+		if config == nil || config.NoTrade || only != nil && !only[account] {
 			continue
 		}
 		key := execution.AccountKey{VenueSessionIdentity: options.VenueSessionIdentity, Account: account, SettlementDomain: settlements[0]}
@@ -124,7 +216,12 @@ func (p *Process) bindLegacyExchange(runtime *Runtime, exchange banexg.BanExchan
 		borrowed = append(borrowed, identity)
 		senders[account] = sender
 	}
-	wrapped, err := execution.NewLegacyExchange(runtime.Core.Context(), exchange, runtime.defaultAccount, senders)
+	// the runtime's default account is the venue's default only when it trades there
+	defaultAccount := runtime.defaultAccount
+	if only != nil && senders[defaultAccount] == nil {
+		defaultAccount = ""
+	}
+	wrapped, err := execution.NewLegacyExchange(runtime.Core.Context(), exchange, defaultAccount, senders)
 	if err != nil {
 		return rollback(err)
 	}

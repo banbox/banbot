@@ -1,6 +1,6 @@
 # 实时模拟与实盘部署
 
-`bot trade` 从同一份 `run_policy` 启动时序、因子或混合策略。默认生产与实时模拟通过本机 Hub 进行共享账户执行；先配置并启动 Hub，再启动机器人。当前默认路径限线性永续，不代表真实交易所端到端已验收。完整账户声明和恢复步骤见[共享账户与 Hub](./execution.md)。
+`bot trade` 从同一份 `run_policy` 启动时序、因子或混合策略。默认生产与实时模拟通过本机 Hub 进行共享账户执行；先配置并启动 Hub，再启动机器人。一次运行可以包含多个市场：每个账户经 `accounts.<name>.venue` 绑定一个下单场所，只交易该场所的市场，其余市场只读数据；不属于账户市场的品种、没有下单场所的市场的品种在下单时被拒绝并记告警，其他品种照常交易。期权与实物交割合约不支持实盘（见[期权与债券](./options_bonds.md)）。本路径不代表真实交易所端到端已验收。完整账户声明和恢复步骤见[共享账户与 Hub](./execution.md)。
 
 ::: warning 运行前核查
 先验证策略、数据、账户单位、资金费和风险限额，再用实时模拟验证运行流程。生产必须通过真实会话能力检查与启动对账；软件保护依赖 Hub 和行情可用。修改环境名或 API 密钥不能代替验收。
@@ -64,7 +64,7 @@ export BanDataDir=/ban/data
 
 编辑 `config.local.yml` 的市场、数据库和策略设置。默认依次加载 `config.yml` 与 `config.local.yml`，后者优先；额外覆盖文件可重复传 `--config`。账户凭据仅放在机器人配置中，Hub 自身配置提供公共市场、数据库与发送租约。
 
-交易所网络代理读取 `exchange.<name>.proxy`：写 `no` 表示不使用代理；留空时启动阶段自动探测一次环境变量/系统代理，之后各交易所共用该结果，探测后修改系统代理需重启才生效。详见[网络代理](./configuration.md#网络代理)。
+场所网络代理读取 `venues.<场所 id>.proxy`：写 `no` 表示不使用代理；留空时启动阶段自动探测一次环境变量/系统代理，之后各交易所共用该结果，探测后修改系统代理需重启才生效。详见[网络代理](./configuration.md#网络代理)。
 
 实时模拟选 `env: dry_run` 并声明 `execution.funding_policy: explicit-zero`；生产选 `env: prod`、真实账户凭据与 `required-stream`。两者都需执行单位、资本与风险声明。纯时序还要求 `execution.store` 和 `sender_lease_dir`；`leverage`（含账户级）作为账户全部品种的固定杠杆由 Hub 账户 owner 设置到交易所，策略请求里的逐单杠杆仍被拒绝；`fatal_stop` 由账户 owner 按权益回落执行。不要把旧配置直接改成 prod。详见[配置文件](./configuration.md)及[共享账户配置步骤](./execution.md#配置与启动)。
 
@@ -86,7 +86,7 @@ nohup /ban/bot trade --datadir /ban/data --config /ban/live.yml > /ban/data/trad
 
 停止单个机器人不会自动平仓，Hub 继续处理账户已有挂单和保护。Hub 重启后等待机器人重新认证，认证前本地保护未激活；保留执行目录和 journal，按[恢复步骤](./execution.md#重启与恢复)操作。不能把进程存在当作账户已恢复。
 
-内嵌生产时序机器人（自定义 `execution.live_provider`）无需单独的 Hub 进程，恒使用进程内 Hub 订单管理器（`execution.ts_facade` 已移除，配置它会报错）；同账户混合因子+时序机器人的时序部分也使用它（`SharedOrderMgr` 仅用于回测）。从旧门面升级的账户（含混合账户）在首次启动时自动一次性导入旧检查点，旧数据保持不动，不能再回滚到旧门面。详见[执行](./execution.md)。
+内嵌生产时序机器人（自定义 `execution.live_provider`）无需单独的 Hub 进程，恒使用进程内 Hub 订单管理器（`execution.ts_facade` 不是配置键，配置它会报错）；同账户混合因子+时序机器人的时序部分也使用它（`SharedOrderMgr` 仅用于回测）。详见[执行](./execution.md)。
 
 ### 用开发端导出部署包
 
@@ -127,26 +127,47 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 - 多级止盈在某级成交后才挂下一级；`MoveSLToBreakeven` 在该级成交后移动剩余仓位止损。
 - 回测专用的 `data_gap` / `delist` 强平标签与 `bt_*` 成本键在实盘不生效。
 
+### 连续合约与除权结算
+
+实时模拟与实盘与回测共用换月处理（`run_policy[].roll`）与到期保护（`guard_days`）：行情进程订阅连续合约映射到的真实合约，按换月表重标为连续序列，换月表每个交易日收盘后自动补齐，见[连续合约](./continuous_futures.md)。除权除息、拆股等公司行为按与回测账本相同的转换登记，见[公司行为](./corp_actions.md)。内嵌 Hub 账户同样处理移仓与除权；远程 Hub 账户的除权结算无法下发（启动告警）。
+
+
+
+### 订单提交失败策略与下单速率保护
+
+策略回调不等待场所 I/O：命令先冻结进 journal，由唯一的发送协程异步交给 owner；未被 owner 受理前订单为 pending，结果未知时为 unknown（`HubOrderMgr.SubmitState(orderID)`），对账完成后再投影。每类失败的处理固定如下：
+
+| 失败类别 | 判定（适配器报告） | 自动重试 | 对策略的呈现 |
+| --- | --- | --- | --- |
+| 业务拒绝 `refused` | `SubmitReceipt{Rejected, Reason}`：场所针对本次请求作答且未创建订单（资金/保证金不足、涨跌停、不可交易、手数/最小金额、禁止做空、T+N、reduce-only、精度、账户受限、持仓模式） | 永不重试 | 一次类型化拒绝（`EvtOrderRejected`，原因 `venue_*`），对应 pending 入场/退出终结 |
+| 限流/临时错误 `throttled` | `*SubmitThrottled`（场所明确限流/临时封禁，未创建订单） | 带抖动的指数退避，同一 client id；次数与总时长有上限（`order_guard.throttle_*`） | 用尽后订单以 `venue_throttled` 终结，一次类型化失败 |
+| 结果未知 `unknown` | 其他错误（`CodeExecutionUnknown`、超时、写入后网络错误、5xx） | 永不重发；订单为 Unknown，阻断普通提交，由 owner 按 client order id 对账 | 订单视图为 pending/unknown（`HubOrderMgr.SubmitState`）；超过 `order_guard.unknown_deadline_secs` 后一次类型化失败 `venue_unknown_outcome`（订单仍为 Unknown，继续对账） |
+| 熔断 `halted` | 账户下单速率保护跳闸（`order_guard.max_orders`/`window_secs`） | 不发送，直到 `ResetOrderHalt` 或重启 | 订单被 `order_halted` 拒绝；`SharedAccount.OrderHalt()` 可见，ERROR 日志一次 |
+
+保护性退出（止损/止盈触发）被业务拒绝后：按 `order_guard.protection_retry_secs` 间隔重新触发，最多 `protection_attempts` 次，用尽后放弃并给出类型化拒绝；入场与普通退出被拒绝即终结，下一个策略信号才会重新入场。换月旧腿平仓被拒绝按同一规则处理：不会以毫秒节奏重发（旧腿按 bar 节奏的有界重试尚未实现，见限制）。
+
+配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`legacy_sender.go`）不重试（`retry=0`），也不在速率保护之内。
+
 ## 实盘能力支持矩阵
 
-实盘与实时模拟一律经 execution 模块（Hub 或内嵌账户）。旧的实盘订单栈已删除，只在旧栈中存在的能力按下表处理：**支持**；**拒绝**（启动或请求时报错）；**忽略**（配置键被忽略，启动时告警，不阻止启动）。每项的迁移说明见仓库 `doc/project/05_biz_orders_live.md`「支持矩阵」。
+实盘与实时模拟一律经 execution 模块（Hub 或内嵌账户）。下表列出各能力在该路径上的处理：**支持**；**拒绝**（启动或请求时报错）；**忽略**（配置键被忽略，启动时告警，不阻止启动）。每项的实现说明见仓库 `doc/project/05_biz_orders_live.md`「支持矩阵」。
 
 | 能力 | 状态 | 当前行为 |
 |---|---|---|
 | 对冲（双向）持仓模式 | 拒绝 | Hub 账户注册体检报错；持仓需为单向模式 |
-| 现货 / 保证金现货（`market_type: spot`/`margin`） | 拒绝 | 启动报 `market_type "spot" is not supported by the execution path (linear USDT-margined perpetuals only)…`；只支持 linear 永续 |
-| 反向合约、交割合约 | 拒绝 | 启动或适配器拒绝 |
+| 现货、股票、线性与反向合约（永续与现金交割合约） | 支持（按品种） | 账户按 `execution.instruments` 与场所元数据逐品种注册；一个账户一种结算币 |
+| 期权、实物交割合约、结算币与账户不同的品种 | 拒绝（按品种） | 账户注册该品种时返回 unsupported 错误，期权见[期权与债券](./options_bonds.md) |
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
 | 追加保证金 `margin_add_rate`、`charge_on_bomb` | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
 | 限价摆放 `put_limit_secs`、`odbook_ttl` | 忽略 | 告警；限价由 `order_mode`、`limit_vol_secs`、`near_limit_bps` 决定 |
 | 账户轮询 `account_pull_secs` | 忽略 | 告警；余额与权益来自账户 owner |
-| 实盘回测对比 `bt_in_live` | 忽略 | 告警；该功能已删除 |
-| 钱包快照落库 | 拒绝（不写入） | 不再写入 `wallet_snapshot` |
+| 实盘回测对比 `bt_in_live` | 忽略 | 告警；该功能不存在 |
+| 钱包快照落库 | 拒绝（不写入） | 不写入 `wallet_snapshot` |
 | 止损/止盈/追踪止损、多级止盈、OCO、改单 | 支持 | 见上节；`execution.protection_mode` 选择引擎监控或优先原生条件单 |
 | `fatal_stop` | 支持（语义变化） | 由账户 owner 按权益回落执行并持久化暂停 |
-| `take_over_strat` | 支持（部分） | 外部接管记录恢复为策略订单；不再自动把交易所用户持仓生成跟踪单 |
+| `take_over_strat` | 支持（部分） | 外部接管记录恢复为策略订单；不会自动把交易所用户持仓生成跟踪单 |
 | `close_on_stuck` | 支持 | 超时未收到 K 线时经账户订单管理器平仓（只覆盖该 runtime 已注册管理器的账户） |
 
 ## 4. 消息通知、DashBoard和监控

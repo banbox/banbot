@@ -165,7 +165,7 @@ direct 在允许退出时直接归零；geometric 每轮乘 ratio，低于 final
 
 `holding.max_bars` 在第一个到期监控网格直接产生零目标，绕过普通调仓门和退出曲线；实际成交可能延迟。缺 score 不推进普通退出阶梯。持仓/在途的资产退出选股池后继续保留执行价格与 funding 订阅，归零且结算后才释放。
 
-cohort 的入场窗口结束后不再补足原计划，迟到真实 fill 按原计划来源归属。同资产的批次贡献先内部转移再净额执行，不虚构成交或手续费。当前是聚合执行贡献，独立逐批 execution lot、严格逐批成交期限和逐批 PnL 属于后续扩展。
+cohort 的入场窗口结束后不再补足原计划，迟到真实 fill 按原计划来源归属。同资产的批次贡献先内部转移再净额执行，不虚构成交或手续费。当前是聚合执行贡献，不提供独立逐批 execution lot、严格逐批成交期限和逐批 PnL。
 
 例如 `holding.by_asset: {'BTC/USDT:USDT': {min_bars: 24}}` 覆盖默认期限；显式零值表示取消该资产的相应限制。资产名使用数据 SIDMap 的统一 symbol。分组、波动率、beta 或自定义条件通过 Go `Config.PolicyContext` 提供当时可见数据；需要这些输入的规则在数据缺失时返回诊断或错误。
 
@@ -320,6 +320,48 @@ run_policy:
 
 `mtf.asof` 的源周期不得细于外层决策周期；内部指标只随已闭合的源 bar 推进，再因果对齐到决策网格，所以 4h 决策可以使用真正的日线均线。`ref.field` 读取指定基准品种字段并广播到全池，基准不必在可交易集合内。表达式支持任意无环的 CS→TS→CS 多阶段嵌套，例如 `cs.zscore(ts.sma(cs.pct_rank(ts.return(kline.close, 30)), 5))`（先排名再时间平滑再标准化，以降低换手），预热长度自动累加。完整示例：[operators.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/operators.yml)、[neutral-sector-quantile.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/neutral-sector-quantile.yml)。
 
+### 基本面、成分与混合日历
+
+基本面和成分无需在 `bindings` 中声明，直接在公式里引用。它们按决策网格时刻（bar 结束时间）做时点对齐：只能看到发布时间不晚于该时刻的报告，修订从其自身发布时间起生效。
+
+| 写法 | 含义 |
+| --- | --- |
+| `fin_income.net_income` | 最新已发布报告的字段；表名 `fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation` |
+| `fin_income.ttm.revenue` | 指定视图：`report`（默认）、`annual`、`quarter`、`ttm`；估值表为 `daily` |
+| `fin_income.period_end` / `.pub_ms` / `.age_ms` | 当前报告的报告期末、发布时间、距网格时刻的毫秒数 |
+| `fin.prev(x)`、`fin.yoy(x)`、`fin.growth(x)`、`fin.yoy_growth(x)` | 上一期、去年同期、环比增长率、同比增长率 |
+| `fin.asof(x, "120d")` | 陈旧上限，超过后无效；所有 `fin.*` 函数都可带这个末位参数（`ms`/`s`/`m`/`h`/`d`/`w`） |
+| `fin.field("fin_income.ttm", "任意键")` | 字段名不是标识符时使用 |
+| `member("index:000300.SH")`、`in_index("000300.SH")`、`has_flag("risk_warning")` | 该时刻是否属于该组，1 或 0 |
+| `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | 按分类体系在该时刻的行业归属做组内处理 |
+| `stale(alias)`、`fresh(x, alias)` | asof 绑定在当前决策区间内没有新 bar 时 `stale` 为 1；`fresh` 把这类沿用值置为无效 |
+
+盈利收益率在指数成分内排名后做行业中性，再与动量合成：
+
+```yaml
+expressions:
+  schema_version: 1
+  timeframe: 1d
+  bindings:
+    kline: {source: kline, timeframe: 1d}
+  lets:
+    ey: fin_income.ttm.net_income / fin_valuation.market_cap / in_index("000300.SH")
+  outputs:
+    value: group.zscore(cs.pct_rank(factor.ey), sector("SW2021"))
+    momentum: cs.zscore(ts.return(kline.close, 20))
+  combine: {method: fixed, weights: {value: 1, momentum: 1}}
+```
+
+除以 `in_index(...)` 让非成分得到无效值而不参与排名。首份报告发布前、缺少基期、未披露或超过陈旧上限的值同样无效，不会被填零。
+
+混合日历的对齐规则：决策网格跟随一个参考日历；其他日历的标的通过 asof 绑定接入，每个网格取结束时间不晚于网格时刻的最新 bar，因此同日较晚收盘的市场只提供上一交易日的收盘。休市或停牌的标的沿用上一个值，该值默认参与截面统计，可用 `stale`/`fresh` 识别或剔除，超过绑定的 `max_age_ms` 后无效。
+
+回放的宇宙也可以取自成分：`universe: {mode: members, group: "index:000300.SH", exclude_groups: ["flag:risk_warning"]}` 让可投资集合逐网格等于该指数的成分；`rolling_liquid_top` 加上 `group` 时只在成分内排名。
+
+这些输入由装配提供：嵌入式 Go 程序设置 `runner.Config.FinLoader = runner.NewOrmFin(q)` 与 `runner.Config.Membership`（取 `orm.LoadMembershipIndex` 的结果），实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件启动的 `factor` 命令在存储可用时自动注入：基本面从存储读取（`runner.NewStorageFin`），成分关系载入一次（`runner.LoadStorageMembership`），数据需要已经同步，见[时点基本面数据](./fundamentals.md)。这些引用只能用于决策周期，不能放进 `mtf.asof`；公式至少要引用一个数据流字段。
+
+研究用的日频面板（`factor.PanelStore.FinPanel`、`factor.AlignBars`、`factor.PanelRank` 等）使用相同的对齐与陈旧规则，按参考日历的自然年分块缓存，新报告只使其发布时间之后的块失效。
+
 ## 使用常见技术指标
 
 可将以下内容替换或加入 `expressions.outputs`，时序结果还可传给截面排名或组合：
@@ -457,10 +499,9 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 ```yaml
 time_start: '20240101'
 time_end: '20240201'
-exchange: {name: binance}
-market_type: linear
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
 pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT']
-stake_currency: [USDT]
 wallet_amounts: {USDT: 10000}
 database:
   db_type: questdb

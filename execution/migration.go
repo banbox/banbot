@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 const LegacyMigrationSchemaVersion = 1
@@ -39,13 +39,13 @@ type LegacyVenueOrder struct {
 	Side        OrderSide
 	Steps       int64
 	FilledSteps int64
-	Cost        decimal.Decimal // authoritative cumulative fill settlement notional
-	Fee         decimal.Decimal // authoritative cumulative settlement-currency fee
+	Cost        dnum.Dec // authoritative cumulative fill settlement notional
+	Fee         dnum.Dec // authoritative cumulative settlement-currency fee
 }
 
 type LegacyVenueSnapshot struct {
 	Complete    bool // authoritative cash, positions and the full open-order inventory
-	AccountCash decimal.Decimal
+	AccountCash dnum.Dec
 	Positions   []VirtualLot // exact actual basis; strategy/id are ignored
 	OpenOrders  []LegacyVenueOrder
 	AtMS        int64
@@ -59,9 +59,9 @@ type LegacyMigration struct {
 	StoppedOwnerProof string // evidence from the stopped legacy owner, verified by caller
 	BackupPath        string // caller-created immutable backup; import never modifies it
 	BackupSHA256      string // binds the exact preserved source backup bytes
-	AccountCash       decimal.Decimal
-	StrategyCash      map[StrategyID]decimal.Decimal
-	UnassignedCash    decimal.Decimal
+	AccountCash       dnum.Dec
+	StrategyCash      map[StrategyID]dnum.Dec
+	UnassignedCash    dnum.Dec
 	Lots              []VirtualLot
 	ActualPositions   []VirtualLot
 	Plans             []Plan

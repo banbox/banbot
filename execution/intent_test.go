@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
-func intentPrice(s string) decimal.Decimal { return decimal.RequireFromString(s) }
+func intentPrice(s string) dnum.Dec { return dnum.RequireFromString(s) }
 func testIntent(side OrderSide) EligibleIntent {
 	return EligibleIntent{ID: "intent", Account: AccountKey{"paper", "account", "USDT"}, Strategy: "strategy", Lot: "lot", Instrument: "BTC", Kind: EntryIntent, Side: side, QuantitySteps: 10}
 }

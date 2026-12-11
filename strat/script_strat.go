@@ -442,8 +442,8 @@ func scriptSeed(parts ...any) int64 {
 }
 
 func jobSymbol(job *StratJob) string {
-	if job != nil && job.Symbol != nil {
-		return job.Symbol.Symbol
+	if job != nil && job.Ins != nil {
+		return job.Ins.Symbol
 	}
 	return ""
 }
@@ -841,10 +841,7 @@ func scriptAuthorizer() ScriptTradeAuthorizer {
 }
 
 func scriptRealLive(job *StratJob) bool {
-	if job != nil && job.runtimeCore != nil {
-		return job.runtimeCore.LiveMode && job.runtimeCore.EnvReal
-	}
-	return core.LiveMode && core.EnvReal
+	return job != nil && job.runtimeCore != nil && job.runtimeCore.LiveMode && job.runtimeCore.EnvReal
 }
 
 func argFloat(args map[string]any, key string) float64 {

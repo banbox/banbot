@@ -15,9 +15,9 @@ func NewBackTestLiteWithRuntimeDeps(
 ) (*BackTestLite, *errs.Error)
 ```
 
-Supply complete dependencies from the same Runtime; missing required state fails. Legacy `NewBackTest` was removed. `BackTest` exposes `Init()`, `Run()`, `RunContext(context.Context)`, and `FeedDataSeries(*orm.DataSeries)`; the lightweight `FeedDataSeries` returns bool. Private historical-provider and progress fields are not constructor inputs.
+Supply complete dependencies from the same Runtime; missing required state fails. `BackTest` exposes `Init()`, `Run()`, `RunContext(context.Context)`, `FeedDataSeries(*orm.DataSeries)` and `SetAfterBacktest(callback func(*BackTest))`; the lightweight `FeedDataSeries` returns bool. Private historical-provider and progress fields are not constructor inputs.
 
-Each runner binds its own clock, orders, wallet, and data. `orm.DataSeries.Values map[string]any` carries extension fields and type/NULL semantics; do not narrow input to a fixed OHLCV structure.
+Each runner binds its own clock, orders, wallet, and data. One backtest can cover several markets: instruments are identified by sid and read through the data venue of their own market. `orm.DataSeries.Values map[string]any` carries extension fields and type/NULL semantics; do not narrow input to a fixed OHLCV structure.
 
 ## Optimization and factories
 
@@ -30,17 +30,18 @@ func RunOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
 func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
 func CollectOptLog(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
+func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
 ```
 
-All four require a Snapshot and isolated factory; old `CmdArgs`-only calls are unsupported. Each factory call creates a Runtime and returns cleanup; release resources after completion and on failure. Derived Snapshots copy intervals, pairs, and policies. Trials must not share mutable account/wallet state.
+These entries require a Snapshot and isolated factory. Each factory call creates a Runtime and returns cleanup; release resources after completion and on failure. Derived Snapshots copy intervals, pairs, and policies. Trials must not share mutable account/wallet state.
 
-`RunOptimize` writes an `OutPath` log file and prints selected policy YAML. `RunBTOverOpt` carries balances and accumulates reports across windows. `RunRollBTPicker` writes per-window scores and ranks. `CollectOptLog` sorts and rewrites a single file or recursively collects `.log` files from a directory; see the [optimization guide](../guide/hyperopt.md) for output boundaries.
+`RunOptimize` writes an `OutPath` log file and prints selected policy YAML. `RunBTOverOpt` carries balances and accumulates reports across windows. `RunRollBTPicker` writes per-window scores and ranks. `RunSimBT` extracts the traded instruments of each window from a log and replays the windows one by one. `CollectOptLog` sorts and rewrites a single file or recursively collects `.log` files from a directory; see the [optimization guide](../guide/hyperopt.md) for output boundaries.
 
 `OptInfo` holds `Params`, `Score`, direction, trial ID, and `BTResult`; `OptGroup` associates source policy, timeframe, and symbol. `DescGroups(items)` separates nonnegative and negative scores. `AvgGoodDesc(items, startRate, endRate)` averages parameters over a selected rank interval, falling back to negative scores if no nonnegative candidates exist. These are not raw-profit quantiles.
 
 ## Reports and result fields
 
-`NewBTResult() *BTResult` creates a result. `NewReportDeps(deps biz.RuntimeDeps) *ReportDeps` binds task configuration, orders, wallet, clock, storage, and logger; installing globals is not a substitute. `DumpLineGraph` is no longer a public opt API.
+`NewBTResult() *BTResult` creates a result. `NewReportDeps(deps biz.RuntimeDeps) *ReportDeps` binds the task's configuration, orders, wallet, clock, storage and markets (`Markets`: an instrument is read through the data venue of its market); installing globals is not a substitute.
 
 | Go field / JSON field | Meaning |
 | --- | --- |
@@ -49,18 +50,22 @@ All four require a Snapshot and isolated factory; old `CmdArgs`-only calls are u
 | `MaxDrawDownPct` / `maxDrawDownPct` | Maximum drawdown percentage over the full equity path |
 | `ShowDrawDownPct` / `showDrawDownPct` | Chart-sampled drawdown, which may differ |
 | `SharpeRatio`, `SortinoRatio` | Risk-adjusted return ratios |
+| `AnnualDays` / `annualDays` | Annualisation factor of Sharpe/Sortino (daily observations per year), computed by `AnnualFactor(endMS, cals...)` from the calendars of the traded instruments: 365 for round-the-clock markets, the trading days per year otherwise |
 | `UlcerIndex`, `UlcerPerformanceIndex` | Pointer metrics; may be null when undefined |
 | `DailyEquity` / `dailyEquity` | `[UTC day-end milliseconds, equity]`, daily without decimation |
 | `GapExits`, `DelistExits` | Data-gap/delisting forced-exit counts |
 | `GapExitPnlShare`, `DelistExitPnlShare` | Absolute profit sum for those exits divided by all orders' absolute profit sum |
+| `FXUnavailable` / `fxUnavailable` | Settlement currencies without an FX rate to the base currency; their orders are excluded from the money totals (`TotProfit`, `TotFee`, `TotCost`), so a non-empty list marks the report as incomplete |
+| `RejectCounts` / `rejectCounts` | Orders the ledger refused, counted by reason code |
+| `FundShortage` / `fundShortage` | Failed margin top-ups and rejected/reduced entries; omitted when there were none |
 | `Liquidated` and related fields | Optional liquidation/bankruptcy evidence; see [backtesting](../guide/backtest.md) |
 
-`PlotData` includes `Labels`, `OdNum`, `JobNum`, `Real`, `Available`, `Profit`, `UnrealizedPOL`, `WithDraw`, and `More`. `RowPart` holds grouped order counts, profit, cost, and risk metrics. `Orders` is `[]*ormo.InOutOrder` and is not serialized to JSON.
+`PlotData` includes `Labels`, `OdNum`, `JobNum`, `Real`, `Available`, `Profit`, `UnrealizedPOL`, `WithDraw`, and `More`. `RowPart` holds grouped order counts, profit, cost, risk metrics and the group's `FXUnavailable`. `Orders` is `[]*ormo.InOutOrder` and is not serialized to JSON.
 
 `BTResult.Score()` uses total profit percentage and displayed drawdown; optimization `loss` is its negative. Ordinary backtests return an error and nonzero command exit if `detail.json` cannot be written. Missing output is not success. Liquidation ends normally with a result, so exit code alone does not establish profitability.
 
 ## Tool boundaries
 
-Use CLI `tool cmp-orders` or `CompareExgBTOrdersWithRuntimeDeps(options CompareOrdersOptions, deps CompareOrdersDeps) error`. Legacy `CompareExgBTOrders(args []string)` is not the current CLI assembly entry. `RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` manage rolling-selection functions for `tool bt-factor`, separate from the native factor runner.
+Use CLI `tool cmp-orders` or `CompareExgBTOrdersWithRuntimeDeps(options CompareOrdersOptions, deps CompareOrdersDeps) error`; in `CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` the entry resolves `Identity` from the sid read by `ReadBacktestOrderSID(path)`. Report and tool functions exist only in the form taking `biz.RuntimeDeps`: `BuildBtResultWithRuntimeDeps(args, deps)`, `CutOrdersInRangeWithRuntimeDeps(orders, startMS, endMS, deps)` (returns `map[int32][]*ormo.InOutOrder`, grouped by sid), `CalcPairStatsWithRuntimeDeps(pairOrders, startMS, endMS, tf, deps)`, `CalcMeasureByOrdersWithRuntimeDeps(ods, deps)`, `DumpOrdersCSVWithRuntimeDeps(orders, outPath, deps)` and `BtFactorsWithRuntimeDeps(args, deps)`; pair pickers are registered with `RegisterPairPicker(name, picker)`. `RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` manage rolling-selection functions for `tool bt-factor`, separate from the native factor runner.
 
 Factor `events.jsonl`, `resolved.json`, `run.json`, and account audit artifacts are distinct from time-series `orders.gob`; its presence or absence cannot establish factor-task success. See [factor API](./factor.md) and [Runtime API](./runtime.md).

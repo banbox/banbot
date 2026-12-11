@@ -1,6 +1,6 @@
 banbot有非常丰富的配置选项，默认情况下，这些都是通过`yaml`配置文件配置的。
 
-完整字段参考及可选的因子、账户、历史回放示例统一维护在 [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml)。各 key 的变化见 [v0.5 兼容性对比](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md)。可选示例需按运行模式选择，并填入实际资源。
+完整字段参考及可选的因子、账户、历史回放示例统一维护在 [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml)。各 key 的变化见[配置兼容性对比](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md)。可选示例需按运行模式选择，并填入实际资源。
 
 ## 数据目录
 
@@ -53,11 +53,21 @@ name: local  # 机器人名称，用于在消息通知中区分不同机器人
 env: dry_run  # 字段参考；默认实时入口的环境/市场限制见模板后的说明
 leverage: 2  # 杠杆倍数，仅期货合约市场有效
 limit_vol_secs: 5  # 按成交量取订单簿价格的过期时间，单位：秒，默认10
-put_limit_secs: 120  # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认180（execution 实盘路径忽略）
+put_limit_secs: 180  # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认180（execution 实盘路径忽略）
 account_pull_secs: 60  # 定期更新账户余额和持仓的间隔秒数，默认60秒
-market_type: spot  # 市场：spot现货，linear：U本位合约，inverse：币本位合约，option：期权合约
-extra_markets: [spot]  # 同一交易所额外准入的市场类型，可选 spot/linear/inverse/margin/option；与 market_type 相同的项被忽略，默认不启用
-contract_type: swap # swap永续合约，future到期合约
+markets:  # 市场，必填；键是自取的市场标签，详见下文「市场、场所与账户」
+  crypto:
+    venue: binance  # 行情与下单同一场所；也可分别写 data 与 broker
+    type: spot  # 市场类型：spot现货，margin杠杆，linear：U本位合约，inverse：币本位合约，option：期权合约
+    quote: [USDT, TUSD]  # 只交易以这些币计价的品种；也是简写品种名展开的计价币优先顺序
+venues:  # 场所参数，键是场所 id
+  binance:  # 这里传入banexg初始化场所的参数，key会自动从蛇形转为驼峰。
+    # proxy: http://127.0.0.1:10808  # 代理地址；no 表示不使用代理；不配置则自动探测，见下文网络代理
+    fees:
+      linear:  # 键可以是：linear/inverse/main(spot or margin)
+        taker: 0.0005
+        maker: 0.0002
+base_currency: USDT  # 基准货币：单笔金额、钱包与账户权益以它表示
 odbook_ttl: 1000  # 订单簿过期时间，单位毫秒，默认500（execution 实盘路径忽略）
 concur_num: 2  # 标的K线并发下载数，默认2个标的
 order_type: market  # 下单类型：market市价单  limit限价单
@@ -73,8 +83,17 @@ take_over_strat: ma:demo # 实盘时接管用户开单的策略，默认为空
 close_on_stuck: 20  # 超时20分钟未收到K线时自动全部平仓，默认20。（仅实盘生效）
 open_vol_rate: 1 # 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值，默认1
 min_open_rate: 0.5 # 最小开单比率，余额不足单笔金额时，余额/单笔金额高于此比率允许开单，默认0.5即50%
-low_cost_action: ignore # 开单金额不足最小金额时的动作：ignore/keepBig/keepAll
 max_simul_open: 0 # 在一个bar上最大同时打开订单数量
+order_guard: # 实盘下单安全策略（可省略，均为默认值）；详见 live_trading 的“订单提交失败策略”
+  max_orders: 300 # 窗口内每账户最大下单数，超过后账户进入 halted 状态停止下单；负数关闭
+  window_secs: 60 # 速率保护滑动窗口
+  throttle_attempts: 4 # 被限流订单的发送次数（含首次）
+  throttle_base_ms: 250 # 首次退避，每次翻倍并带抖动
+  throttle_cap_ms: 4000 # 单次退避上限
+  throttle_total_ms: 10000 # 每单退避总时长上限
+  protection_retry_secs: 60 # 止损/止盈退出被拒后再次触发的间隔
+  protection_attempts: 3 # 止损/止盈退出的发送次数上限
+  unknown_deadline_secs: 900 # 结果未知超过该时长后向策略给出类型化失败（订单继续对账，不重发）
 bt_net_cost: 15 # 回测时下单延迟，可用于模拟滑点，单位：秒，默认15
 bt_strict: false # 严格历史回放校验；普通回测也使用稳定的执行顺序
 bt_slippage_bps: 0 # 市价/止损成交的单边不利滑点，单位bp，默认0不启用
@@ -87,7 +106,10 @@ order_bar_max: 500  # 查找开始时间未平仓订单向前模拟最大bar数�
 ntp_lang_code: none  # ntp真实时间同步，默认none不启用，支持的代码：zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global(表示全球ntp服务器：google、apple、facebook...)
 wallet_amounts:  # 钱包余额，用于回测
   USDT: 10000
-stake_currency: [USDT, TUSD]  # 限定只交易定价币为这些的交易对
+# 固定汇率（可选）："FROM/TO": 1 FROM 折合多少 TO。仅用于没有行情可换算的货币对（如挂钩货币）；
+# 其余货币对取本地已存的该货币对品种价格。查不到汇率时相关订单被拒、账户估值报告为不可用，不会按 0 计。
+# fx_rates:
+#   USD/CNY: 7.2
 fatal_stop:  # 全局止损，当全局损失达到限制时，禁止下单
   '1440': 0.1  # 一天损失10%
   '180': 0.2  # 3小时损失20%
@@ -99,6 +121,7 @@ run_timeframes: [5m]  # 机器人允许运行的所有时间周期。策略会�
 run_policy:  # 运行的策略，可以多个策略同时运行；也可以一个策略配置不同参数同时运行多个版本
   - engine: time_series
     name: Demo  # 策略名称
+    # markets: [crypto]  # 此策略运行的市场标签；省略 = 全部市场
     run_timeframes: [5m]  # 此策略支持的时间周期，提供时覆盖根层级的run_timeframes
     refine_tf: 1m  # 撮合周期，字符串或数字，数字表示相对timeframes减少倍数：'1m', '5m', '3-6', 5
     filters:  # 可使用pairlists中的所有过滤器
@@ -181,36 +204,23 @@ accounts:
     max_stake_amt: 0  # 允许的单笔最大金额
     max_pair: 0  # 此账户允许的最大品种数量
     max_open_orders: 0  # 此账户允许的最大同时持仓订单数
-    binance:
-      prod:  # 生产网络的key和secret，指定env: prod时此项必填
-        api_key: ${bnb_user1_key}
-        api_secret: ${bnb_user1_secret}
-      test:  # 测试网络的key和secret，指定env: test时此项必填
-        api_key: vvv
-        api_secret: vvv
-    okx:
-      prod:
-        api_key: ${okx_user1_key}
-        api_secret: ${okx_user1_secret}
-        password: ${okx_user1_password}
-    bybit:
-      prod:
-        api_key: ${bybit_user1_key}
-        api_secret: ${bybit_user1_secret}
+    venue: binance  # 此账户下单的场所，须是某个市场的下单场所；全部市场只有一个下单场所时可省略
+    prod:  # 生产网络的key和secret，指定env: prod时此项必填
+      api_key: ${bnb_user1_key}
+      api_secret: ${bnb_user1_secret}
+      # password: ${bnb_user1_password}  # 需要交易密码/口令的场所填写
+      # uid: '123456'  # 账户/用户 id，场所要求时填写
+      # token: ${user1_token}  # 访问令牌，场所要求时填写
+      # extra: {refresh_token: ${user1_refresh}}  # 场所专有的账户选项，键从蛇形转驼峰后原样传给场所
+    test:  # 测试网络的key和secret，指定env: test时此项必填
+      api_key: vvv
+      api_secret: vvv
     rpc_channels:  # 通过社交app控制，或发通知到社交app
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # 通过Dashboard访问的密码和角色
       pwd: abc
       role: admin  # 可选admin/guest
-exchange:  # 交易所配置
-  name: binance  # 当前使用的交易所
-  binance:  # 这里传入banexg初始化交易所的参数，key会自动从蛇形转为驼峰。
-    # proxy: http://127.0.0.1:10808  # 代理地址；no 表示不使用代理；不配置则自动探测，见下文网络代理
-    fees:
-      linear:  # 键可以是：linear/inverse/main(spot or margin)
-        taker: 0.0005
-        maker: 0.0002
 database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
   retention: all
   max_pool_size: 50  # 连接池最大大小
@@ -318,14 +328,206 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 
 ```
 
-上方是字段参考，不是可启动的实时配置：`market_type: spot`、`env: test`、反向合约不受默认 Hub 实时入口支持。普通 `trade`（含纯时序）默认共享 Hub，只接受 `prod` / `dry_run` 的线性永续及完整账户执行声明。切勿仅改 `env: prod` 就执行模板。先按[共享账户与 Hub](./execution.md)准备 instrument、资金费、风险、store、发送租约及账户配置，并先启动 Hub。
+上方是字段参考，不是可启动的实时配置：`env: test` 不受默认 Hub 实时入口支持。普通 `trade`（含纯时序）默认共享 Hub，只接受 `prod` / `dry_run` 及完整账户执行声明；现货、股票、线性与反向合约按品种注册，期权与实物交割合约按品种拒绝。切勿仅改 `env: prod` 就执行模板。先按[共享账户与 Hub](./execution.md)准备 instrument、资金费、风险、store、发送租约及账户配置，并先启动 Hub。
 
+
+## 市场、场所与账户
+
+`markets` 声明一个运行实例交易和研究的全部市场，至少一个，可以同时配置多个；没有“当前交易所”或“主市场”。键是你取的市场标签（须匹配 `^[a-z][a-z0-9_]*$`），多个市场按标签字典序处理。场所 id 是 banexg 的注册名（如 `binance`、`okx`、`bybit`、`tushare`、`eodhd`、`longbridge`）。从 0.3.x 升级时被拒绝的旧键与改写示例见[升级到 0.4.x · 配置](./upgrade_0_4.md#config)。
+
+| 键 | 含义 |
+| --- | --- |
+| `adjust` | K 线读取时的复权方式：`none` 不复权、`pre` 动态前复权（默认，最新一根 bar 是原始可成交价，除权/换月时自动重放预热并换算止损止盈价位）、`post` 后复权。库中始终存原始价，详见[复权](./adjustment.md) |
+| `roll` | 连续合约换月规则（仅期货）：`rule`（`lead` 默认/`calendar`/`venue`）、`rank`、`lead_days`、`expiry_days`、`guard_days`、`close_retry_bars`（见[换月表](./continuous_futures.md#roll_table)）；`run_policy[].roll`（`auto` 默认/`manual`/`close_only`）决定换月时持仓如何处理，详见[连续合约](./continuous_futures.md#roll_policy) |
+| `profile` | 规则 profile（交易日历、手数、T+N、费用模板）。内置：`bond`、`cn_future`、`cn_stock`、`crypto`、`forex`、`hk_stock`、`us_future`、`us_stock` |
+| `venue` | 行情与下单是同一个场所时的简写；不能与 `data`/`broker` 同时写 |
+| `data` | 行情与参考数据场所，须能提供 K 线 |
+| `broker` | 下单场所，须支持交易。省略时该市场只能研究和回测 |
+| `type` | 场所的市场类型：`spot`、`margin`、`linear`（U 本位合约）、`inverse`（币本位合约）、`option`；省略时用场所默认值 |
+| `asset` | 资产类别过滤：`crypto`、`stock`、`etf`、`index`、`future`、`forex`、`cfd`、`bond` |
+| `kind` | 合约形态过滤：`spot`、`perp`（永续）、`future`（到期合约）、`option`。只写 `perp` 或 `future` 一个值时，场所连接同时被限定到该合约类型 |
+| `quote` | 计价币过滤；同时是简写品种名展开时的计价币优先顺序 |
+| `settle` | 结算币过滤 |
+| `options` | 仅对本市场生效的场所参数，覆盖在 `venues.<场所 id>` 之上 |
+
+多市场的任务式说明见[多市场配置](./multi_market.md)；`asset`、`kind`、`quote`、`settle` 为空表示不限制，可以写单个值（`quote: USDT`）或列表（`quote: [USDT, USDC]`）。
+
+相关根键：
+
+- `venues.<场所 id>`：传给 banexg 初始化该场所的参数，key 自动从蛇形转为驼峰（如 `proxy`、`fees`、行情场所的 `api_key`；`market_snapshot` 为回测使用的历史品种表快照）。
+- `base_currency`：基准货币，单笔金额、钱包与账户权益以它表示。
+- `run_policy[].markets`：该策略运行的市场标签。
+- `accounts.<账户名>`：`venue`（下单场所）与并列的 `prod`/`test` 凭据。凭据字段为 `api_key`、`api_secret`、`password`、`uid`（账户/用户 id）、`token`（访问令牌）和 `extra`（场所专有的账户选项，键从蛇形转为驼峰后原样传给场所，如 `refresh_token`）。哪些字段必填由场所声明：非空的 `prod`/`test` 在加载配置时按所绑定场所校验；整块留空或省略合法（纸面/dry_run 账户）。导出与脱敏输出中除 `uid` 外的凭据字段及 `extra` 的全部值均被遮蔽。
+
+#### 默认值规则
+
+- `profile`：标签本身是内置 profile 时可省略（取标签）；其他标签必须写 `profile`。
+- `base_currency`：省略时，只有所有声明了 `quote` 的市场的首个 `quote` 恰好是同一种货币才自动取该值；否则必须填写。
+- 账户的 `venue`：全部市场只有一个下单场所时可省略；有多个下单场所时，带凭据的账户必须填写。没有凭据也没有 `venue` 的账户是纸面账户，可在 `dry_run` 与回测中交易所有市场。
+- `run_policy[].markets`：省略时策略运行在全部市场。
+
+#### 品种名如何解析
+
+`pairs`、`run_policy[].pairs` 与 `pair_params` 的键可以写：
+
+1. 场所的完整品种代码：`BTC/USDT`（现货）、`BTC/USDT:USDT`（U 本位永续）、`600519.SH`、`AAPL.US`；
+2. 简写（基础币或代码）：按市场的 `quote`、再按 `base_currency` 的优先顺序，在场所品种表与本地证券主表中展开为唯一品种。例如 `quote: USDT` 的 `linear` 市场中，`BTC` 展开为 `BTC/USDT:USDT`。
+
+启动时逐个解析：根 `pairs` 在全部市场中按标签顺序查找，策略的 `pairs` 只在该策略的市场中查找；策略只为属于自己市场的品种创建任务。同一个品种代码可以同时属于多个市场（例如两个市场都列出 `AAA`），它们是各自独立的品种（不同 sid）：不带标签的名字在每个所属市场各取一个品种，写成 `label@symbol`（如 `us@AAA`）只取该市场的品种。需要单个品种的接口（脚本、命令行参数）遇到跨市场同名且没有标签时报错 `symbol X is ambiguous: markets a, b; pass the market label`。
+
+#### 常见校验错误
+
+以下错误在加载配置时给出，不访问网络：
+
+| 情况 | 报错要点 |
+| --- | --- |
+| 仍写 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency` | `` `<key>` is no longer a configuration key ``，并提示替代写法 |
+| 凭据仍嵌套在场所名下（`accounts.<名>.<场所>.prod`） | `credentials are no longer nested under the venue name` |
+| 未配置 `markets` | `` `markets` is required `` |
+| 标签不合法；`markets.<标签>` 下有未知键 | `a market label must match ...`；`... is not a market key` |
+| `venue` 与 `data`/`broker` 同时出现；没有行情场所 | `use either venue ... or data with an optional broker`；`a data venue is required` |
+| 场所 id 未注册 | `unknown venue ...`，并列出已注册的场所 |
+| 行情场所不能提供 K 线；下单场所不能交易 | `cannot serve klines`；`cannot trade` |
+| 标签不是内置 profile 且未写 `profile`；`profile` 不存在 | `profile is required`；`unknown rule profile` |
+| `type`、`asset`、`kind` 取值不在允许范围 | `unknown market type`；`unknown value` |
+| `base_currency` 省略且无法推导 | `` `base_currency` is required `` |
+| 账户 `venue` 不是任何市场的下单场所；多个下单场所时带凭据的账户未写 `venue` | `is not the broker of any market`；`venue is required` |
+| 非空的 `prod`/`test` 缺少场所要求的凭据字段 | `accounts.main.prod: venue longbridge requires credential token` |
+| `prod`/`test` 下有未知键（如拼错 `api_keyy`） | `... is not a credential key` |
+| `run_policy[].markets` 引用了未配置的标签 | `unknown market` |
+
+品种在场所品种表加载后解析，可能报：品种不属于所列市场（`is not an instrument of market`）、简写对应多个同优先级品种（`is ambiguous in market`，写完整代码或设置该市场的 `quote`）、单品种查找时同一代码属于多个市场而未写标签（`is ambiguous: markets a, b`，写成 `label@symbol`）。
+
+#### 示例
+
+以下每个示例都是一份完整的最小配置；`Demo` 需替换为已注册的策略，凭据为占位内容。各场所需要的凭据字段与额外参数以 banexg 对应场所的说明为准。默认实时入口对市场类型的限制见上文。
+
+示例 1：纯加密货币（binance U本位永续）
+
+```yaml
+name: crypto_perp
+env: dry_run
+markets:
+  crypto:  # 标签即内置 profile crypto
+    venue: binance  # 行情与下单同一场所
+    type: linear
+    kind: perp
+    quote: USDT
+venues:
+  binance:
+    fees:
+      linear: {taker: 0.0005, maker: 0.0002}
+base_currency: USDT  # 可省略：由 quote 推导
+leverage: 2
+stake_amount: 100
+wallet_amounts: {USDT: 10000}
+time_start: "20240101"
+time_end: "20250101"
+run_timeframes: [1h]
+run_policy:
+  - name: Demo
+pairs: [BTC, 'ETH/USDT:USDT']  # BTC 按 quote 展开为 BTC/USDT:USDT
+accounts:
+  main:  # 只有一个下单场所，venue 可省略
+    prod: {api_key: vvv, api_secret: vvv}
+    test: {api_key: vvv, api_secret: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+示例 2：A 股研究（只有行情场所，无下单场所）
+
+```yaml
+name: ashare_research
+env: dry_run
+markets:
+  cn_stock:  # 标签即内置 profile cn_stock
+    data: tushare
+    asset: stock
+venues:
+  tushare:
+    api_key: your-tushare-token  # 行情场所的令牌
+base_currency: CNY
+stake_amount: 20000
+wallet_amounts: {CNY: 1000000}
+time_start: "20220101"
+time_end: "20250101"
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [600519.SH, 000001.SZ]
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+示例 3：美股实盘（行情场所 + 下单场所 + 账户）
+
+```yaml
+name: us_live
+env: prod
+markets:
+  us_stock:  # 标签即内置 profile us_stock
+    data: eodhd
+    broker: longbridge
+    asset: [stock, etf]
+venues:
+  eodhd:
+    api_key: your-eodhd-token
+base_currency: USD
+stake_amount: 2000
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [AAPL.US, MSFT.US]
+accounts:
+  main:
+    venue: longbridge  # 须是某个市场的 broker
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+示例 4：混合（加密货币 + A 股 + 美股在同一个运行实例）
+
+```yaml
+name: mixed
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+  cn_stock: {data: tushare, asset: stock}  # 无 broker：仅研究/回测
+  us_stock: {data: eodhd, broker: longbridge, asset: [stock, etf]}
+venues:
+  tushare: {api_key: your-tushare-token}
+  eodhd: {api_key: your-eodhd-token}
+base_currency: USD
+stake_amount: 1000
+wallet_amounts: {USD: 100000}
+time_start: "20240101"
+time_end: "20250101"
+run_policy:
+  - name: Demo
+    markets: [crypto]  # 只在 crypto 市场运行
+    run_timeframes: [1h]
+  - name: Demo
+    markets: [cn_stock, us_stock]
+    run_timeframes: [1d]
+pairs: [BTC, 600519.SH, AAPL.US]  # 根 pairs 在全部市场中解析，各策略只取自己市场内的品种
+accounts:
+  crypto_acc:
+    venue: binance
+    prod: {api_key: vvv, api_secret: vvv}
+  stock_acc:
+    venue: longbridge
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
 
 ## 重要细节配置
 #### 配置单笔订单金额
 最低开单金额取决于交易所和货币对，通常会列在交易所支持页面上。
 
-机器人启动时会自动加载交易所市场信息，即包含所有品种的开单金额等限制。banbot 的内部最小开单金额常量为 5.5；仍需满足交易所对具体品种的数量、精度和名义金额限制。
+机器人启动时会自动加载交易所市场信息，即包含所有品种的开单金额等限制。banbot 没有全局最小开单金额：最小下单量由品种规则集决定（手数、数量步长、最小数量与最小名义金额），不满足时订单被拒并以 `EvtOrderRejected`（`below_lot` 等）通知策略。单笔金额（`stake_amount`、`LegalCost`）都是 `base_currency` 金额，其他货币计价的品种按汇率换算。
 
 您可通过`stake_pct`或`stake_amount`配置单笔交易金额，注意对于期货合约，这两个参数指的是名义价值，而非占用的保证金。
 
@@ -341,12 +543,12 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 `max_open_orders`、`max_simul_open` 及策略 `max_open` / `max_simul_open` 修改后重启即生效：Hub 路径采用配置值覆盖机器人日志中保存的旧限额，并记一条告警（旧值→新值）。dry_run 与 prod 一样拒绝逐单 `Leverage`。
 
 #### 默认 Hub 实时路径上不生效的配置
-默认的 prod/dry-run 路径（共享账户与 Hub）不运行旧的钱包与选币轮动机制。下列键可以保留但不起作用；启动时对值被改动过的键各记一条告警（零值和默认值不报告）：
+默认的 prod/dry-run 路径（共享账户与 Hub）不运行钱包轮询与选币轮动机制。下列键可以保留但不起作用；启动时对值被改动过的键各记一条告警（零值和默认值不报告）：
 
 - `pairlists`：仅当没有静态 `pairs`（根级或任一 `run_policy`）或开启 `pairmgr.force_filters` 时才报告；品种在启动时固定，须写在配置里。
 - `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）、`charge_on_bomb`、`margin_add_rate`（非 0.66 时）、`put_limit_secs`（非 180 时）、`odbook_ttl`（非 500 时）、`account_pull_secs`（非 60 时），以及 `bt_in_live`（设置了 `cron` 时）。
 
-相关：实盘 `env: test`（测试网）与 spot/margin/inverse 市场在启动时被拒绝；该路径拒绝 `--out`（K 线/API 转储）并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
+相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out`（K 线/API 转储）并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
 
 #### 运行环境
 `env`的可选值：
@@ -357,17 +559,11 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 不要把切换 `env` 当作历史数据隔离；切换网络前核对数据库及市场标识，保留已有数据并使用独立配置/数据库进行验证。
 
 #### 品种过滤和定期刷新
-您除了通过`pairs`配置固定品种外，还可以配置`pairlists`来动态过滤并确定交易品种。如需启用，请确保`pairs`为空。
-
-`pairlists`提供了若干个过滤器，可按交易量、价格、波动性、流动性、相关性等维度进行过滤。
-
-如果您需要定期重新计算品种列表，可以配置`pairmgr.cron`，当`force_filters`设置为`true`时，会强制应用`pairlists`过滤器到`pairs`中（第一个过滤器是品种生成器，对固定品种不生效）。
-
-如需按历史时点排名（例如每月按成交额重新选币），请不要在根级或任何 `run_policy` 中配置 `pairs`，把 `VolumePairList` 放在 `pairlists` 首位并设置 `pairmgr.cron`（6 段，含秒，如 `0 0 0 1 * *` 表示每月 1 日）。候选只来自当前市场列表或 `market_snapshot`，其中没有的已下架品种不会入选。
+您除了通过`pairs`配置固定品种外，还可以配置`universe`（`markets.<label>.universe` 或 `run_policy[].universe`）或`pairlists`来动态确定交易品种。选品来源的优先级、各产出器、排名、`pairmgr` 刷新与回测时点语义详见[品种池](./universe.md)，过滤器参数见[品种过滤器](./pair_filters.md)。`pairmgr.cron` 与 `pairlists` 只在回测中生效；默认的实盘/模拟盘路径在启动时固定品种，见上文“默认 Hub 实时路径上不生效的配置”。
 
 策略按 K 线质量分数（默认阈值 0.75）决定品种能否开启任务，低于阈值的品种会被剔除并打印警告。需要完整保留固定品种池时，在对应 `run_policy` 中设置 `min_tf_score: 0`。
 
-`pairmgr`和`pairlists`都同时支持实盘和回测，如果您在回测中启用时，会使用历史数据进行过滤，结果仍取决于历史数据覆盖、品种元数据和配置，不能保证与后来实盘筛选完全一致。
+在回测中启用`pairmgr`和`pairlists`时会使用历史数据进行过滤，结果仍取决于历史数据覆盖、品种元数据和配置，不能保证与后来实盘筛选完全一致。
 
 #### 真实时间同步设置
 请求交易所的需要鉴权的接口时一般需要带时间戳，如果本地计算机的时间与网络时间误差过大，可能会导致请求失败。
@@ -388,6 +584,7 @@ banbot提供了`ntp_lang_code`配置项，可用于自动检测本地时间误�
 您可以在`accounts`中配置多个账户，每个账户可以配置不同的参数。
 
 每个账户可以配置的参数：
+- `venue`：此账户下单的场所；`prod`/`test`：对应环境的凭据（见「市场、场所与账户」）
 - `no_trade`：是否禁止此账户交易
 - `stake_rate`：账户相对基准的开单倍率；策略倍率使用 `run_policy[].stake_rate`
 - `leverage`：合约杠杆
@@ -446,25 +643,9 @@ rpc_channels:
 ```
 > **发送频率**: 建议设置`min_intv_secs`避免频繁发送邮件
 
-## 实盘定时回测对比功能
-
-此功能允许在实盘运行期间定时执行回测，并将回测订单结果与实盘订单进行对比，帮助确认策略在实盘中的表现是否符合预期。
-
-### 配置实盘回测
-
-```yaml
-bt_in_live:
-  cron: "30 3 0 * * *"           # Cron表达式(秒 分钟 小时 日 月 星期)，每天00:03:30执行
-  account: "user1"               # 指定执行回测的账户
-  mail_to:                       # 邮件通知收件人列表
-    - "trader1@example.com"
-    - "manager@example.com"
-```
-
-
 ## 因子与混合配置字段
 
-配置沿用 v0.5 的根 key 和 run_policy 列表，无需 config_version。普通 YAML 加载只读，不自动备份或改写。省略 engine 保留旧时序策略及开放参数语义；显式 engine: time_series 或 factor 才启用新 id/account/capital_weight 语义。capital_weight 分配资本而非 stake_rate；因子只接受一个 run_timeframes。已启用的高级配置拒绝未知键和非法 NULL。
+配置使用根 key 和 run_policy 列表，无需 config_version。普通 YAML 加载只读，不自动备份或改写。省略 engine 保留旧时序策略及开放参数语义；显式 engine: time_series 或 factor 才启用新 id/account/capital_weight 语义。capital_weight 分配资本而非 stake_rate；因子只接受一个 run_timeframes。已启用的高级配置拒绝未知键和非法 NULL。
 
 | Path | Fields |
 | --- | --- |
@@ -486,7 +667,7 @@ bt_in_live:
 | run_policy[].research | labels, label_wait_ms, panel (all/none) |
 | run_policy[].prices | source, timeframe, field |
 
-内嵌生产时序账户（`env: prod` 且 `live_provider` 为自定义名）恒使用进程内 Hub 订单管理器；原 `ts_facade` 键已移除，配置它会在加载时报错（须删除）。详见[执行](./execution.md)。
+内嵌生产时序账户（`env: prod` 且 `live_provider` 为自定义名）恒使用进程内 Hub 订单管理器；`ts_facade` 不是配置键，配置它会在加载时报错（须删除）。详见[执行](./execution.md)。
 
 accounts.&lt;account&gt; 覆盖账户设置；保证金和 gross 风险额度为比例约束，具体取值应与执行模式及账户净值匹配。archive/store/history/sender_lease_dir 相对字段来源文件定位，多 --config 不以最后一文件统一定位。最新值存储需 static-approximation；page_bytes 是逻辑载荷，不是 RSS。见[因子示例](./factor.md)。
 
@@ -510,11 +691,11 @@ accounts:
 
 同一配置文件中的每个字段只使用一种路径：同时写 `run_policy[].factor.archive` 与 `run_policy[].archive`，或在根 `accounts` 与旧 `execution.accounts` 重复写同一账户执行字段，会报冲突。跨文件先规范别名，再按后层覆盖规则合并；相对路径跟随最终字段的来源文件。规范导出不输出 `config_version` 或旧包装层。
 
-v0.5 的 `timeframes`、`run_timeframes` 保持原名；仅 v0.6 新增的 `frequency` 统一为 `timeframe`，不保留别名。未显式声明引擎的旧策略继续保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数。如果旧参数已使用 `engine: factor` 或 `engine: time_series`，升级前需核对该同名冲突。
+周期字段为 `timeframes`、`run_timeframes`；因子相关配置统一使用 `timeframe`，没有 `frequency` 别名。未显式声明引擎的策略保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数；若自定义参数与 `engine: factor`、`engine: time_series` 的字段同名，需核对冲突。
 
 ## 网络代理
 
-交易所代理读取`exchange.<name>.proxy`：
+场所代理读取`venues.<场所 id>.proxy`（或该市场的`options.proxy`）：
 - 非空 URL：使用该地址。
 - `no`：不使用代理。
 - 未配置：依次尝试环境变量代理、系统代理（macOS 读取`scutil --proxy`）；都没有则不使用代理。自动探测结果在进程内只解析一次。

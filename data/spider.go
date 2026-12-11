@@ -3,13 +3,14 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/calendar"
 	"maps"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -28,9 +29,8 @@ type NotifySeries struct {
 
 type SeriesMsg struct {
 	NotifySeries
-	ExgName string // The name of the exchange 交易所名称
-	Market  string // market 市场
-	Pair    string // symbol  币种
+	Sid    int32  // instrument id the rows are for; every consumer resolves the instrument from it
+	Market string // label of the instrument's market ("" outside every market)
 }
 
 /** *******************************  Spider 爬虫部分   ****************************
@@ -171,6 +171,8 @@ type Miner struct {
 	retryWaits   *btime.RetryWaits
 	lockBarState deadlock.Mutex
 	lockBarLasts deadlock.Mutex
+	// syncMarkets replaces the catalog's SyncMarkets in tests
+	syncMarkets func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
 }
 
 type PairSubs struct {
@@ -506,15 +508,47 @@ func newMiner(spider *LiveSpider, exgName, market string) (*Miner, *errs.Error) 
 }
 
 func (m *Miner) init() {
-	var symbols *orm.SymbolState
-	var snapshot *config.Snapshot
-	var runtimeCore *core.State
-	if m.deps != nil {
-		symbols, snapshot, runtimeCore = m.deps.Symbols, m.deps.Config, m.deps.Core
+	m.syncInstruments()
+}
+
+// minerMarkets is the market the miner serves: the whole market type of its venue session, unfiltered (the
+// spider owns the public data of a venue for every client).
+func (m *Miner) minerMarkets() *exg.Markets {
+	return exg.MarketsOf(m.exchange)
+}
+
+// syncInstruments loads the venue's market table and refreshes the instrument master from it through the one
+// instrument sync path shared with live bots, back-tests and tools (orm.Catalog.SyncMarkets): instruments new to
+// the master, changed facts, the venue's aliases, instruments the venue stopped listing and delist times that
+// went stale because the venue lists the symbol as tradable again. The spider is the long-running process that
+// owns a venue's public data, so it is the one that keeps the master current; a failure is logged and the
+// miner keeps working with the stored master.
+func (m *Miner) syncInstruments() {
+	if m.deps == nil || m.deps.Symbols == nil {
+		return
 	}
-	_, err := orm.LoadMarketsWithRuntime(symbols, m.exchange, false, snapshot, runtimeCore)
+	syncMarkets := m.syncMarkets
+	if syncMarkets == nil {
+		syncMarkets = m.deps.Symbols.SyncMarkets
+	}
+	ctx := context.Background()
+	if m.spider != nil && m.spider.ctx != nil {
+		ctx = m.spider.ctx
+	}
+	reports, err := syncMarkets(ctx, m.minerMarkets(), orm.MarketSyncOptions{
+		Config: m.deps.configView(), DataDir: m.deps.dataDir(), Core: m.deps.Core,
+	})
 	if err != nil {
-		log.Error("load markets for miner fail", zap.String("exg", m.ExgName), zap.Error(err))
+		log.Error("sync instruments for miner fail", zap.String("exg", m.ExgName), zap.String("market", m.Market), zap.Error(err))
+		return
+	}
+	for _, report := range reports {
+		if !report.Persisted {
+			continue
+		}
+		log.Info("instruments synced", zap.String("exg", m.ExgName), zap.String("market", m.Market),
+			zap.Int("markets", report.Listed), zap.Int("added", report.Added), zap.Int("updated", report.Updated),
+			zap.Int("delisted", report.Delisted), zap.Int("relisted", report.Relisted), zap.Int("aliased", report.Aliased))
 	}
 }
 
@@ -532,21 +566,11 @@ func (m *Miner) SubPairs(jobType string, pairs ...string) *errs.Error {
 			valids = append(valids, mar.Symbol)
 		}
 	}
-	ensures := make([]*orm.ExSymbol, 0, len(valids))
-	for _, p := range valids {
-		ensures = append(ensures, &orm.ExSymbol{
-			Exchange: m.ExgName,
-			Market:   m.Market,
-			Symbol:   p,
-		})
+	if m.deps == nil || m.deps.Symbols == nil {
+		return errs.NewMsg(core.ErrBadConfig, "spider miner requires a runtime symbol state")
 	}
-	var err *errs.Error
-	if m.deps != nil && m.deps.Symbols != nil {
-		err = m.deps.Symbols.EnsureSymbols(ensures, m.ExgName)
-	} else {
-		err = orm.EnsureSymbols(ensures, m.ExgName)
-	}
-	if err != nil {
+	// register the venue's markets as instruments (facts and the venue's aliases included)
+	if err := orm.EnsureCurSymbolsWithRuntimeConfig(m.deps.Symbols, m.exchange, valids, m.deps.configView(), m.deps.dataDir(), m.deps.Core); err != nil {
 		return err
 	}
 	if jobType == core.WsSubDepth {
@@ -677,7 +701,7 @@ func (m *Miner) watchPrices() {
 		return
 	}
 	out, err := m.exchange.WatchMarkPrices(nil, map[string]interface{}{
-		banexg.ParamInterval: "1s",
+		banexg.ParamUpdateSpeed: 1000,
 	})
 	if err != nil {
 		m.IsWatchPrice = false
@@ -838,7 +862,7 @@ func (m *Miner) watchKLines(pairs []string) {
 		}
 		// Send uohlcv subscription messages
 		// 发送uohlcv订阅消息
-		exs, symbolErr := m.deps.Symbols.GetExSymbol(m.exchange, pair)
+		exs, symbolErr := m.deps.Symbols.ResolveExchange(m.exchange, pair)
 		if symbolErr != nil {
 			log.Warn("kline symbol not found", zap.String("pair", pair), zap.Error(symbolErr))
 			return
@@ -922,12 +946,13 @@ func (m *Miner) loopKLines(pairs []string) {
 	newPairs := m.KLineApis.GetNewSubs(pairs)
 	if len(newPairs) > 0 {
 		startMs := utils2.AlignTfMSecs(m.deps.utcStamp(), 60000)
+		var added []*orm.Instrument
 		for _, p := range newPairs {
 			m.lockBarState.Lock()
 			_, ok := m.klineStates[p]
 			m.lockBarState.Unlock()
 			if !ok {
-				exs, err := m.deps.Symbols.GetExSymbol(m.exchange, p)
+				exs, err := m.deps.Symbols.ResolveExchange(m.exchange, p)
 				if err != nil {
 					code := fmt.Sprintf("%s.%s.%s", m.ExgName, m.Market, p)
 					log.Error("invalid symbol", zap.String("pair", code), zap.Error(err))
@@ -940,7 +965,13 @@ func (m *Miner) loopKLines(pairs []string) {
 				m.lockBarState.Lock()
 				m.klineStates[p] = state
 				m.lockBarState.Unlock()
+				added = append(added, exs)
 			}
+		}
+		// The loop polls an instrument only while its calendar expects bars: load the calendars first. A
+		// calendar that cannot be loaded leaves the instrument on the round-the-clock schedule.
+		if err := EnsureCalendars(m.deps, added); err != nil {
+			log.Warn("load trading calendars for kline loop fail", zap.Error(err))
 		}
 	}
 	m.startLoopKLines()
@@ -968,9 +999,15 @@ func (m *Miner) startLoopKLines() {
 		// the next runtime.
 		// Each later round runs a fixed lag after the minute closes: a free-running
 		// ticker would keep the spider's start second and delay every bar by it.
+		lastCalMS := m.deps.utcStamp()
 		for {
 			if !m.fetchLoopKlines(mntMSecs, curTF, prefix) {
 				return
+			}
+			if now := m.deps.utcStamp(); now-lastCalMS >= 3600_000 {
+				// Keep the rolling calendar horizon ahead of the clock.
+				lastCalMS = now
+				m.extendCalendars()
 			}
 			wait := klineLoopWaitMS(m.deps.utcStamp(), mntMSecs)
 			timer := time.NewTimer(time.Duration(wait) * time.Millisecond)
@@ -982,6 +1019,24 @@ func (m *Miner) startLoopKLines() {
 			}
 		}
 	}()
+}
+
+// extendCalendars extends the live calendar horizon of the instruments the kline loop polls.
+func (m *Miner) extendCalendars() {
+	if m.deps == nil || m.deps.Symbols == nil {
+		return
+	}
+	m.lockBarState.Lock()
+	instruments := make([]*orm.Instrument, 0, len(m.klineStates))
+	for _, sta := range m.klineStates {
+		if exs := m.deps.Symbols.BySID(sta.Sid); exs != nil {
+			instruments = append(instruments, exs)
+		}
+	}
+	m.lockBarState.Unlock()
+	if err := EnsureCalendars(m.deps, instruments); err != nil {
+		log.Warn("extend trading calendars fail", zap.Error(err))
+	}
 }
 
 const (
@@ -1004,17 +1059,37 @@ func klineLoopWaitMS(nowMS, tfMSecs int64) int64 {
 // klineLoopLimit sizes a polling request to the missing closed bars plus the
 // unfinished one. Exchanges weight kline requests by page size, so asking for the
 // default page each minute throttles the whole batch behind the rate limiter.
-func klineLoopLimit(nowMS, expectMS, tfMSecs int64) int {
+// Only bars the instrument's calendar expects are counted (cal is optional).
+func klineLoopLimit(nowMS, expectMS, tfMSecs int64, cal ...*calendar.Calendar) int {
 	need := (nowMS-expectMS)/tfMSecs + 2
+	if len(cal) > 0 && !cal[0].Full() {
+		need = int64(cal[0].BarCount(tfMSecs, expectMS, nowMS)) + 2
+	}
 	if need > klineLoopMaxLimit {
 		return 0
 	}
 	return int(max(need, 2))
 }
 
+// klineLoopDue reports whether a polling round should ask for an instrument: always around the clock, and on a
+// session calendar only when a bar at or after expectMS has closed by nowMS. Outside sessions (a lunch break
+// once the last bar before it is stored, a night, a weekend, a holiday, the afternoon of a half day) nothing is
+// requested.
+func klineLoopDue(cal *calendar.Calendar, nowMS, expectMS, tfMSecs int64) bool {
+	if cal.Full() {
+		return true
+	}
+	return cal.Align(tfMSecs, nowMS) > cal.FirstBar(tfMSecs, expectMS)
+}
+
 // fetchLoopKlines fetches one completed-bar batch. It returns false only when
 // the owning Spider was stopped.
 func (m *Miner) fetchLoopKlines(mntMSecs int64, curTF, prefix string) bool {
+	return m.fetchLoopKlinesAt(m.deps.utcStamp(), mntMSecs, curTF, prefix)
+}
+
+// fetchLoopKlinesAt is one polling round at curTimeMS.
+func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF, prefix string) bool {
 	select {
 	case <-m.spider.ctx.Done():
 		return false
@@ -1024,11 +1099,28 @@ func (m *Miner) fetchLoopKlines(mntMSecs int64, curTF, prefix string) bool {
 	if len(pairs) == 0 {
 		return true
 	}
-	curTimeMS := m.deps.utcStamp()
 	var pairLock sync.Mutex
 	startMS := utils2.AlignTfMSecs(curTimeMS, mntMSecs)
 	retry := 0
 	delay := time.Duration(20)
+	// Leave out the instruments whose calendar expects no closed bar now.
+	idle := 0
+	for p := range pairs {
+		m.lockBarState.Lock()
+		sta := m.klineStates[p]
+		m.lockBarState.Unlock()
+		if sta == nil {
+			continue
+		}
+		if !klineLoopDue(m.deps.Symbols.CalendarBySID(sta.Sid), curTimeMS, sta.ExpectMS, mntMSecs) {
+			delete(pairs, p)
+			idle++
+		}
+	}
+	if len(pairs) == 0 {
+		log.Debug("kline loop idle: no subscribed market is in session", zap.Int("pairs", idle))
+		return true
+	}
 	initNum := len(pairs)
 	barNum := 0
 	for len(pairs) > 0 && retry < 3 {
@@ -1046,7 +1138,8 @@ func (m *Miner) fetchLoopKlines(mntMSecs int64, curTF, prefix string) bool {
 			}
 			log.Debug("try fetch kline", zap.Int32("sid", sta.Sid), zap.String("pair", p),
 				zap.Int64("time", sta.ExpectMS))
-			bars, err := m.exchange.FetchOHLCV(p, curTF, sta.ExpectMS, klineLoopLimit(curTimeMS, sta.ExpectMS, mntMSecs), nil)
+			cal := m.deps.Symbols.CalendarBySID(sta.Sid)
+			bars, err := m.exchange.FetchOHLCV(p, curTF, sta.ExpectMS, klineLoopLimit(curTimeMS, sta.ExpectMS, mntMSecs, cal), nil)
 			if err != nil {
 				code := fmt.Sprintf("%s.%s.%s", m.ExgName, m.Market, p)
 				log.Error("FetchOHLCV fail", zap.String("exg", code), zap.Error(err))
@@ -1062,8 +1155,9 @@ func (m *Miner) fetchLoopKlines(mntMSecs int64, curTF, prefix string) bool {
 					pairLock.Lock()
 					barNum += len(bars)
 					pairLock.Unlock()
-					sta.ExpectMS = bars[len(bars)-1].Time + mntMSecs
-					exs := m.deps.Symbols.GetSymbolByID(sta.Sid)
+					// The next expected bar: the next open across a break or a close.
+					sta.ExpectMS = cal.NextBar(mntMSecs, bars[len(bars)-1].Time)
+					exs := m.deps.Symbols.BySID(sta.Sid)
 					if exs == nil {
 						return errs.NewMsg(core.ErrInvalidSymbol, "symbol id %d is not owned by spider miner", sta.Sid)
 					}

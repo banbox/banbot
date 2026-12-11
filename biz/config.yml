@@ -2,10 +2,13 @@ name: ban
 env: prod
 leverage: 2
 limit_vol_secs: 5
-put_limit_secs: 120
+put_limit_secs: 180
 account_pull_secs: 60
-market_type: spot
-contract_type: swap
+markets:
+  crypto:
+    venue: binance
+    type: spot
+    quote: USDT
 odbook_ttl: 1000
 concur_num: 2
 order_type: market
@@ -18,7 +21,6 @@ max_stake_amt: 500
 draw_balance_over: 0
 close_on_stuck: 20
 min_open_rate: 0.5
-low_cost_action: ignore
 bt_net_cost: 15
 relay_sim_unfinish: false
 order_bar_max: 500
@@ -28,7 +30,6 @@ time_start: '20230701'
 time_end: '20260101'
 wallet_amounts:
   USDT: 3000
-stake_currency: [USDT]
 fatal_stop:
   '1440': 0.1
   '180': 0.2
@@ -83,8 +84,7 @@ pairlists:
     limit: 20
   - name: ShuffleFilter
     seed: 42
-exchange:
-  name: binance
+venues:
   binance:
     # proxy: http://127.0.0.1:10808
     fees:

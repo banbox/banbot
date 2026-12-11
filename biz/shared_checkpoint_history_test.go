@@ -10,38 +10,38 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 	p := runtime.NewProcess()
 	defer p.Close()
-	i := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.NewFromInt(1), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
+	i := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	quote := func(_ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}, nil
+		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}, nil
 	}
-	risk := execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(1000), MaxVirtualGross: decimal.NewFromInt(2000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000)}}
-	adapter, err := execution.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
+	adapter, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := execution.AccountKey{VenueSessionIdentity: "checkpoint-test", Account: "default", SettlementDomain: "USD"}
 	opts := biz.SharedExecutionOptions{Memory: true, HistoryPath: filepath.Join(t.TempDir(), "history.sqlite"), Adapter: adapter, AuthoritativeSnapshot: true}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", MaxNotional: decimal.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
 	rt, err := p.NewRuntime(runtime.Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &opts, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt.Clock.SetTimeMS(100)
 	a := rt.SharedExecution()
-	if err := a.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(1000)}}, AtMS: 100}); err != nil {
+	if err := a.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-1000)}, {Strategy: "ts", Amount: decimal.NewFromInt(1000)}}, AtMS: 100}); err != nil {
+	if err := a.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: 100}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Reconcile("startup", 100); err != nil {
@@ -53,7 +53,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 	var callbacks int
 	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ }, false)
 	m := biz.GetOdMgrWithState(rt.Trading, "default")
-	symbol := &orm.ExSymbol{ID: 1, Symbol: i.ID}
+	symbol := &orm.Instrument{ID: 1, Symbol: i.ID}
 	var first *ormo.InOutOrder
 	var midpoint execution.MemoryHistoryStats
 	for n := 0; n < 130; n++ {

@@ -33,7 +33,7 @@ func TestKlineToSeriesRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected series header: %+v", evt)
 	}
 
-	exs := &ExSymbol{ID: 42, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 42, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	got, err := AsKline(evt, exs, nil)
 	if err != nil {
 		t.Fatalf("AsKline returned error: %v", err)
@@ -59,14 +59,14 @@ func TestAsKlineRequiresOHLCV(t *testing.T) {
 			"volume": 11.0,
 		},
 	}
-	_, err := AsKline(evt, &ExSymbol{ID: 9, Symbol: "CPI_US"}, nil)
+	_, err := AsKline(evt, &Instrument{ID: 9, Symbol: "CPI_US"}, nil)
 	if err == nil {
 		t.Fatalf("expected AsKline to reject non-kline-shaped series")
 	}
 }
 
 func TestSeriesToKLinesMatchesOHLCVProjection(t *testing.T) {
-	exs := &ExSymbol{ID: 42, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 42, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	rows := []*DataSeries{
 		NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 			Time: 1_700_000_040_000, Open: 1, High: 2, Low: 0.5, Close: 1.5,
@@ -102,10 +102,10 @@ func TestSeriesToKLinesMatchesOHLCVProjection(t *testing.T) {
 }
 
 func TestSeriesToKLinesRejectsInvalidRows(t *testing.T) {
-	exs := &ExSymbol{ID: 42, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 42, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	valid := NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 1_700_000_040_000}, nil, false, true)
 	missingField := &DataSeries{
-		Sid: 42, ExSymbol: exs, TimeMS: 1_700_000_100_000,
+		Sid: 42, Ins: exs, TimeMS: 1_700_000_100_000,
 		Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5},
 	}
 	missingSymbol := NewDataSeriesFromKline(nil, "1m", &banexg.Kline{Time: 1_700_000_160_000}, nil, false, true)
@@ -113,7 +113,7 @@ func TestSeriesToKLinesRejectsInvalidRows(t *testing.T) {
 	tests := []struct {
 		name string
 		rows []*DataSeries
-		exs  *ExSymbol
+		exs  *Instrument
 	}{
 		{name: "nil row", rows: []*DataSeries{valid, nil}, exs: exs},
 		{name: "missing field", rows: []*DataSeries{missingField}, exs: exs},
@@ -129,9 +129,9 @@ func TestSeriesToKLinesRejectsInvalidRows(t *testing.T) {
 }
 
 func TestSeriesToKLinesPreservesNumericConversions(t *testing.T) {
-	exs := &ExSymbol{ID: 42, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 42, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	rows := []*DataSeries{{
-		Sid: 42, ExSymbol: exs, TimeMS: 1_700_000_040_000,
+		Sid: 42, Ins: exs, TimeMS: 1_700_000_040_000,
 		Values: map[string]any{
 			"open": 1, "high": float32(2.5), "low": "0.5", "close": uint16(2),
 			"volume": int64(10), "quote": "15.5", "buy_volume": uint8(6), "trade_num": float64(8),
@@ -179,8 +179,8 @@ func BenchmarkOHLCVThenBar(b *testing.B) {
 	}
 }
 
-func benchmarkSeriesRows(size int) (*ExSymbol, []*DataSeries) {
-	exs := &ExSymbol{ID: 42, Symbol: "BTC/USDT"}
+func benchmarkSeriesRows(size int) (*Instrument, []*DataSeries) {
+	exs := &Instrument{ID: 42, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	rows := make([]*DataSeries, 0, size)
 	for i := 0; i < size; i++ {
 		rows = append(rows, NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
@@ -221,13 +221,13 @@ func TestResampleSeriesRecordsUsesAggRules(t *testing.T) {
 		{Name: "state", Type: "string"},
 		{Name: "spread", Type: "float"},
 	})
-	exs := &ExSymbol{ID: 3, AggRules: `{"price":"mid","volume":"sum","count":"sum","spread":"test_span"}`}
+	exs := &Instrument{ID: 3, AggRules: `{"price":"mid","volume":"sum","count":"sum","spread":"test_span"}`}
 	rows := []*DataRecord{
 		{Sid: 3, TimeMS: 1_700_000_040_000, EndMS: 1_700_000_100_000, Values: map[string]any{"price": 10.0, "volume": 3.0, "count": int64(2), "state": "open", "spread": 100.0}},
 		{Sid: 3, TimeMS: 1_700_000_100_000, EndMS: 1_700_000_160_000, Closed: true, Values: map[string]any{"price": 14.0, "volume": 7.0, "count": int64(5), "state": "close", "spread": 130.0}},
 	}
 
-	got, err := ResampleSeriesRecords(info, exs, rows, 120_000, 0)
+	got, err := ResampleSeriesRecords(info, exs, rows, 120_000, 0, nil)
 	if err != nil {
 		t.Fatalf("ResampleSeriesRecords returned error: %v", err)
 	}
@@ -242,13 +242,13 @@ func TestResampleSeriesRecordsUsesAggRules(t *testing.T) {
 }
 
 func TestResampleDataSeriesUsesAggRulesForGenericSeries(t *testing.T) {
-	exs := &ExSymbol{ID: 3, AggRules: `{"rate":"avg","volume":"sum"}`}
+	exs := &Instrument{ID: 3, AggRules: `{"rate":"avg","volume":"sum"}`}
 	rows := []*DataSeries{
 		{Source: "funding", Sid: 3, TimeMS: 1_700_000_040_000, EndMS: 1_700_000_100_000, Closed: true, Values: map[string]any{"rate": 1.0, "volume": 2.0}},
 		{Source: "funding", Sid: 3, TimeMS: 1_700_000_100_000, EndMS: 1_700_000_160_000, Closed: true, Values: map[string]any{"rate": 3.0, "volume": 5.0}},
 	}
 
-	got, done, err := ResampleDataSeries(exs, "2m", rows, nil, 120_000, 0, 60_000, 0, true)
+	got, done, err := ResampleDataSeries(exs, "2m", rows, nil, 120_000, 0, 60_000, nil, true)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}

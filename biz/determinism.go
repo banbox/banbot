@@ -3,7 +3,9 @@ package biz
 import (
 	"cmp"
 	"iter"
+	"maps"
 	"slices"
+	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
@@ -11,47 +13,76 @@ import (
 	"github.com/banbox/banbot/utils"
 )
 
-func executionMapKeys[M ~map[K]V, K cmp.Ordered, V any](items M, deps ...*RuntimeDeps) iter.Seq[K] {
-	return utils.MapKeys(items, orderedBacktestFor(deps...))
+func executionMapKeys[M ~map[K]V, K cmp.Ordered, V any](items M, deps *RuntimeDeps) iter.Seq[K] {
+	return utils.MapKeys(items, orderedBacktestFor(deps))
 }
 
 // orderedBacktestFor: stable iteration order for all backtests (not only bt_strict).
-func orderedBacktestFor(deps ...*RuntimeDeps) bool {
-	if len(deps) > 0 {
-		return deps[0].OrderedBacktest()
-	}
-	return config.OrderedBacktest()
+func orderedBacktestFor(deps *RuntimeDeps) bool {
+	return deps.OrderedBacktest()
 }
 
-func strictBacktestFor(deps ...*RuntimeDeps) bool {
-	if len(deps) > 0 {
-		return deps[0].StrictBacktest()
-	}
-	return config.StrictBacktest()
+func strictBacktestFor(deps *RuntimeDeps) bool {
+	return deps.StrictBacktest()
 }
 
+// executionAccountConfigs returns the accounts of one runtime (nil without deps).
 func executionAccountConfigs(deps *RuntimeDeps) map[string]*config.AccountConfig {
-	if deps != nil {
-		return deps.AccountConfigs()
-	}
-	return config.Accounts
+	return deps.AccountConfigs()
 }
 
-func executionAccountNames(deps ...*RuntimeDeps) iter.Seq[string] {
-	var runtimeDeps *RuntimeDeps
-	if len(deps) > 0 {
-		runtimeDeps = deps[0]
+// singleAccountSeqs caches the one-account iterators: a runtime with a single account asks for it on every bar.
+var singleAccountSeqs sync.Map
+
+func singleAccountSeq(account string) iter.Seq[string] {
+	if seq, ok := singleAccountSeqs.Load(account); ok {
+		return seq.(iter.Seq[string])
 	}
-	accounts := executionAccountConfigs(runtimeDeps)
-	if len(accounts) == 1 {
-		for account := range accounts {
-			return func(yield func(string) bool) {
-				yield(account)
-			}
+	seq := iter.Seq[string](func(yield func(string) bool) { yield(account) })
+	actual, _ := singleAccountSeqs.LoadOrStore(account, seq)
+	return actual.(iter.Seq[string])
+}
+
+// accountNamesCache is the sorted account-name list of one RuntimeDeps.Accounts map together with its iterator.
+type accountNamesCache struct {
+	names []string
+	seq   iter.Seq[string]
+}
+
+func (c *accountNamesCache) matches(accounts map[string]*config.AccountConfig) bool {
+	if len(c.names) != len(accounts) {
+		return false
+	}
+	for _, name := range c.names {
+		if _, ok := accounts[name]; !ok {
+			return false
 		}
 	}
-	if orderedBacktestFor(runtimeDeps) {
-		return utils.MapKeys(accounts, true)
+	return true
+}
+
+// executionAccountNames iterates the runtime's accounts. Backtests visit them in name order; the sorted list is
+// cached on the runtime and revalidated with one lookup per account instead of a key walk and sort per bar.
+func executionAccountNames(deps *RuntimeDeps) iter.Seq[string] {
+	accounts := executionAccountConfigs(deps)
+	if orderedBacktestFor(deps) {
+		trading := deps.Trading
+		if trading != nil {
+			if cache := trading.acctNames.Load(); cache != nil && cache.matches(accounts) {
+				return cache.seq
+			}
+		}
+		names := slices.Sorted(maps.Keys(accounts))
+		cache := &accountNamesCache{names: names, seq: slices.Values(names)}
+		if trading != nil {
+			trading.acctNames.Store(cache)
+		}
+		return cache.seq
+	}
+	if len(accounts) == 1 {
+		for account := range accounts {
+			return singleAccountSeq(account)
+		}
 	}
 	return func(yield func(string) bool) {
 		for account := range accounts {
@@ -62,10 +93,17 @@ func executionAccountNames(deps ...*RuntimeDeps) iter.Seq[string] {
 	}
 }
 
-func executionStratJobs(jobs map[string]*strat.StratJob, deps ...*RuntimeDeps) iter.Seq[*strat.StratJob] {
+func executionStratJobs(jobs map[string]*strat.StratJob, deps *RuntimeDeps) iter.Seq[*strat.StratJob] {
 	return func(yield func(*strat.StratJob) bool) {
-		if orderedBacktestFor(deps...) {
-			for key := range executionMapKeys(jobs, deps...) {
+		if orderedBacktestFor(deps) {
+			// a runtime has a handful of strategy jobs per series: sort their names in a stack buffer
+			var buf [16]string
+			keys := buf[:0]
+			for key := range jobs {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			for _, key := range keys {
 				if !yield(jobs[key]) {
 					return
 				}
@@ -80,10 +118,51 @@ func executionStratJobs(jobs map[string]*strat.StratJob, deps ...*RuntimeDeps) i
 	}
 }
 
-func executionJobEnvs(jobs map[string]*strat.JobEnv, deps ...*RuntimeDeps) iter.Seq[*strat.JobEnv] {
+// executionInfoJobs iterates the side-input jobs of one subscription. Backtests visit them in the legacy
+// "strategy_symbol" order, then sid (a symbol listed by two markets is two jobs).
+func executionInfoJobs(jobs map[strat.JobKey]*strat.StratJob, deps *RuntimeDeps) iter.Seq[*strat.StratJob] {
+	return func(yield func(*strat.StratJob) bool) {
+		if orderedBacktestFor(deps) {
+			keys := utils.KeysOfMap(jobs)
+			label := func(key strat.JobKey) string { return key.Strat + "_" + deps.sidSymbol(key.Sid) }
+			slices.SortFunc(keys, func(a, b strat.JobKey) int {
+				if c := cmp.Compare(label(a), label(b)); c != 0 {
+					return c
+				}
+				return cmp.Compare(a.Sid, b.Sid)
+			})
+			for _, key := range keys {
+				if !yield(jobs[key]) {
+					return
+				}
+			}
+			return
+		}
+		for _, job := range jobs {
+			if !yield(job) {
+				return
+			}
+		}
+	}
+}
+
+func executionJobEnvs(jobs map[int32]*strat.JobEnv, deps *RuntimeDeps) iter.Seq[*strat.JobEnv] {
 	return func(yield func(*strat.JobEnv) bool) {
-		if orderedBacktestFor(deps...) {
-			for key := range executionMapKeys(jobs, deps...) {
+		if orderedBacktestFor(deps) {
+			keys := utils.KeysOfMap(jobs)
+			label := func(sid int32) string {
+				if env := jobs[sid]; env != nil && env.Symbol != "" {
+					return env.Symbol
+				}
+				return deps.sidSymbol(sid)
+			}
+			slices.SortFunc(keys, func(a, b int32) int {
+				if c := cmp.Compare(label(a), label(b)); c != 0 {
+					return c
+				}
+				return cmp.Compare(a, b)
+			})
+			for _, key := range keys {
 				if !yield(jobs[key]) {
 					return
 				}
@@ -102,9 +181,9 @@ func executionJobEnvs(jobs map[string]*strat.JobEnv, deps ...*RuntimeDeps) iter.
 // (real enter time, id). Sort keys are extracted once per order instead of being
 // recomputed by a comparator call per comparison, which dominated order-heavy
 // backtests (every bar event sorts every open order of the account).
-func executionOpenOrders(orders map[int64]*ormo.InOutOrder, deps ...*RuntimeDeps) []*ormo.InOutOrder {
+func executionOpenOrders(orders map[int64]*ormo.InOutOrder, deps *RuntimeDeps) []*ormo.InOutOrder {
 	// Maps have no supplied order to preserve, including during frozen replays.
-	if !orderedBacktestFor(deps...) || len(orders) < 2 {
+	if !orderedBacktestFor(deps) || len(orders) < 2 {
 		return utils.ValsOfMap(orders)
 	}
 	type keyed struct {
@@ -270,32 +349,12 @@ func isExecutionOrderOf(sorted []*ormo.InOutOrder, orders map[int64]*ormo.InOutO
 	return true
 }
 
-func preserveFrozenReplayExecutionOrder(deps ...*RuntimeDeps) bool {
-	if len(deps) > 0 && deps[0] != nil {
-		cfg := deps[0].ConfigView()
-		if cfg == nil {
-			return false
-		}
-		return isFrozenRuntimePairs(cfg, deps[0].StrictBacktest())
+func preserveFrozenReplayExecutionOrder(deps *RuntimeDeps) bool {
+	cfg := deps.ConfigView()
+	if cfg == nil {
+		return false
 	}
-	pairs, _ := config.GetStaticPairs()
-	return config.IsFrozenStaticPairs(pairs)
-}
-
-func executionOrderView(orders []*ormo.InOutOrder, deps ...*RuntimeDeps) []*ormo.InOutOrder {
-	if !strictBacktestFor(deps...) {
-		if len(deps) > 0 && deps[0] != nil {
-			return orders
-		}
-		return legacyWalletOrderView(orders)
-	}
-	if preserveFrozenReplayExecutionOrder(deps...) {
-		return orders
-	}
-	if len(deps) > 0 && deps[0] != nil {
-		return orders
-	}
-	return legacyWalletOrderView(orders)
+	return isFrozenRuntimePairs(cfg, deps.StrictBacktest())
 }
 
 func isFrozenRuntimePairs(cfg *config.Config, strict bool) bool {

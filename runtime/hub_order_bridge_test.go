@@ -12,10 +12,10 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -61,7 +61,7 @@ func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Lo
 	if err = client.Register(context.Background(), execution.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	bridge := &biz.HubOrderBridgeConfig{Client: client, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json")}
+	bridge := &biz.HubOrderBridgeConfig{Client: client, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json"), SyncSend: true}
 	rt, err := owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: bridge, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	if got := biz.GetOdMgrWithState(f.rt.Trading, "default"); got != f.manager {
 		t.Fatalf("job loader replaced remote facade with %T", got)
 	}
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	req := &strat.EnterReq{CommandID: "open", Tag: "remote"}
 	od, err := f.manager.EnterOrder(symbol, "ws", req)
 	if err != nil || od == nil {
@@ -135,7 +135,7 @@ func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 		mu.Lock()
 		seen++
 		mu.Unlock()
-		next, e := manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "nested", Tag: "nested", Amount: 1})
+		next, e := manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "nested", Tag: "nested", Amount: 1})
 		mu.Lock()
 		reentered = next
 		if e != nil {
@@ -150,7 +150,7 @@ func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, e := manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "first", Tag: "first", Amount: 1})
+		_, e := manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "first", Tag: "first", Amount: 1})
 		if e != nil {
 			done <- e
 		} else {
@@ -199,7 +199,7 @@ func hubTSOrder(t *testing.T, f *hubTSFixture, id int64) *ormo.InOutOrder {
 func hubTSObserve(t *testing.T, f *hubTSFixture, price int64) {
 	t.Helper()
 	now := time.Now().UnixMilli()
-	p := decimal.NewFromInt(price)
+	p := dnum.NewFromInt(price)
 	if err := f.owner.rt.SharedExecution().WithState(func(*execution.SharedAccount) error { f.owner.price = p; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func hubTSObserve(t *testing.T, f *hubTSFixture, price int64) {
 func TestHubOrderBridgeLimitProtectionEditsAndFeedExpiry(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2, StopLoss: 80})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -263,7 +263,7 @@ func TestHubOrderBridgeLimitProtectionEditsAndFeedExpiry(t *testing.T) {
 }
 func TestHubOrderBridgeLostOutboxAckRestartsWithoutDuplicateFill(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	req := &strat.EnterReq{CommandID: "lost-ack", Amount: 1}
 	od, e := f.manager.EnterOrder(symbol, "ws", req)
 	if e != nil {
@@ -314,7 +314,7 @@ func TestHubOrderBridgeRetriesDisconnect(t *testing.T) {
 			logCore, logs := observer.New(zap.WarnLevel)
 			f := newHubTSFixtureWithLogger(t, nil, zap.New(logCore))
 			if tc.bindJobs {
-				job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: "ws"}
+				job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws"}
 				if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 					t.Fatal(err)
 				}
@@ -337,7 +337,7 @@ func TestHubOrderBridgeRetriesDisconnect(t *testing.T) {
 
 func TestHubOrderBridgeRestartDefersOfflineFillUntilJobsBound(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "offline-limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 	if e != nil {
 		t.Fatal(e)
@@ -373,7 +373,7 @@ func TestHubOrderBridgeRestartDefersOfflineFillUntilJobsBound(t *testing.T) {
 				t.Error("offline fill projection lost event values")
 			}
 		}
-	}}, Symbol: symbol, TimeFrame: "ws"}
+	}}, Ins: symbol, TimeFrame: "ws"}
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestHubOrderBridgeRestartDefersOfflineFillUntilJobsBound(t *testing.T) {
 }
 func TestHubOrderBridgeRestartDefersDurableCallbackOutboxUntilJobsBound(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "outbox", Amount: 1, StopLoss: 90})
 	if e != nil {
 		t.Fatal(e)
@@ -435,7 +435,7 @@ func TestHubOrderBridgeRestartDefersDurableCallbackOutboxUntilJobsBound(t *testi
 				t.Error("restored callback lost typed trigger state")
 			}
 		}
-	}}, Symbol: symbol, TimeFrame: "ws"}
+	}}, Ins: symbol, TimeFrame: "ws"}
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}

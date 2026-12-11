@@ -7,13 +7,13 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"path/filepath"
 	"testing"
 	"time"
@@ -58,21 +58,21 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 	ctx := context.Background()
 	sids := []int32{1, 2, 3}
 	sidMap := map[int32]string{}
-	symbols := []*orm.ExSymbol{}
-	state := orm.NewSymbolStateWithIdentity("fixture", "linear")
+	symbols := []*orm.Instrument{}
+	state := orm.NewCatalogForVenue("fixture")
 	instruments := map[int32]execution.Instrument{}
 	for _, sid := range sids {
 		name := fmt.Sprintf("asset%d", sid)
 		sidMap[sid] = name
-		symbol := &orm.ExSymbol{ID: sid, Exchange: "fixture", Market: "linear", Symbol: name}
-		if err := state.CacheExSymbolChecked(symbol); err != nil {
+		symbol := &orm.Instrument{ID: sid, Scope: "fixture", Kind: orm.KindPerp, Symbol: name}
+		if err := state.CacheChecked(symbol); err != nil {
 			t.Fatal(err)
 		}
 		symbols = append(symbols, symbol)
-		instruments[sid] = execution.Instrument{ID: name, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.01"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.RequireFromString("0.01"), MoneyScale: 8}
+		instruments[sid] = execution.Instrument{ID: name, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	dir := t.TempDir()
-	c := runner.Config{Mode: runner.Trade, StrategyID: "s", AccountID: "a", InitialNAV: 10000, LatencyMS: 1, ExpiryMS: 2 * minute, DecisionInterval: hour, Prices: runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}, Factor: research.DefaultMomentumVolConfig(), Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "explicit-zero"}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}}, Execution: runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: instruments, MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(100000), MaxVirtualGross: decimal.NewFromInt(100000), StrategyGrossLimit: decimal.NewFromInt(20000)}}
+	c := runner.Config{Mode: runner.Trade, StrategyID: "s", AccountID: "a", InitialNAV: 10000, LatencyMS: 1, ExpiryMS: 2 * minute, DecisionInterval: hour, Prices: runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}, Factor: research.DefaultMomentumVolConfig(), Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "explicit-zero"}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}}, Execution: runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: instruments, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}}
 	sink, closeSink, err := runner.NewPaperSink(ctx, c)
 	if err != nil {
 		t.Fatal(err)
@@ -130,9 +130,9 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 	}
 	if historicalWarmup {
 		history := make(map[int32][]*orm.DataSeries)
-		items := make(map[string]map[string]int)
+		items := make(map[int32]map[string]int)
 		for _, sid := range sids {
-			items[sidMap[sid]] = map[string]int{"1h": 24}
+			items[sid] = map[string]int{"1h": 24}
 			for bar := int64(0); bar < 24; bar++ {
 				price := 100 + float64(sid)*float64(bar) + float64((bar*bar+int64(sid))%7)
 				history[sid] = append(history[sid], &orm.DataSeries{Source: "kline", TimeMS: start + bar*hour, EndMS: start + (bar+1)*hour, Values: map[string]any{"close": price, "raw": int64(sid), "nullable": nil, "tag": "kept"}})
@@ -182,7 +182,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 		for _, sid := range sids {
 			price := 100 + float64(sid)*float64(bar)/60 + float64((bar/60*bar/60+int64(sid))%7)
 			row := &orm.DataSeries{Source: "kline", TimeMS: start + bar*minute, EndMS: end, Values: map[string]any{"open": price, "high": price, "low": price, "close": price, "volume": float64(1), "raw": int64(sid), "nullable": nil, "tag": "kept"}}
-			push(&data.SeriesMsg{ExgName: "fixture", Market: "linear", Pair: sidMap[sid], NotifySeries: data.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{row}}})
+			push(&data.SeriesMsg{Sid: sid, NotifySeries: data.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{row}}})
 			if callbackErr != nil {
 				t.Fatal(callbackErr)
 			}

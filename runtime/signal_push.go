@@ -70,7 +70,7 @@ func (r *Runtime) signalPusher(cfg *config.SignalPushConfig) *rpc.SignalPusher {
 func (r *Runtime) signalMaxDelay(od *ormo.InOutOrder, cfg *config.SignalPushConfig) int32 {
 	var stratSecs int32
 	if r.Strategies != nil {
-		if stgy := r.Strategies.Get(od.Symbol, od.Strategy); stgy != nil {
+		if stgy := r.Strategies.Get(int32(od.Sid), od.Strategy); stgy != nil {
 			stratSecs = stgy.SignalMaxDelaySecs
 		}
 	}

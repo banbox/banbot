@@ -34,7 +34,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 ### 1.2 品种与市场
 - 品种：现货 `BASE/QUOTE`，合约 `BASE/QUOTE:SETTLE`（交割另带标识段）。`core.SplitSymbol(pair) (base, quote, settle, id)`。
 - 市场常量（banexg）：`MarketSpot="spot" MarketMargin MarketLinear MarketInverse MarketOption MarketSwap MarketFuture`；配置 `market_type: spot|linear|inverse|option`，`contract_type: swap|future`；线性永续策略若需同时订阅或交易同交易所现货标的（如 `BTC/USDT` 现货 + `BTC/USDT:USDT` 永续做期现基差/资金费套利），可在根配置加 `extra_markets: [spot]`（现货腿仅支持做多、无资金费）。
-- `*orm.ExSymbol`：`ID int32`（即 Sid）、`Exchange`、`ExgReal`、`Market`、`Symbol`、`Combined bool`、`ListMs`、`DelistMs int64`、`AggRules string`。`s.Symbol` 为当前任务品种。
+- `*orm.ExSymbol`：`ID int32`（即 Sid）、`Exchange`、`ExgReal`、`Market`、`Symbol`、`Combined bool`、`ListMs`、`DelistMs int64`、`AggRules string`。`s.Ins` 为当前任务品种。
 - 策略禁止为某交易所写特判分支。
 
 ### 1.3 数值与单位约定
@@ -66,7 +66,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 - `market_type`、`contract_type`、`leverage`、`extra_markets`：市场、合约类型、默认杠杆、额外挂载市场（如 `[spot]`）
 - `stake_amount` / `stake_pct` / `max_stake_amt`：单笔基准金额（法币）；百分比（优先于 stake_amount）；上限
 - `open_vol_rate`(1)：开单量/近5根平均成交量 上限比
-- `min_open_rate`(0.5)、`low_cost_action`：余额不足时开单策略
+- `min_open_rate`(0.5)：余额不足时开单策略
 - `wallet_amounts`：回测初始钱包，如 `{USDT: 10000}`
 - `stake_currency`：限定计价币
 - `time_start`/`time_end` 或 `timerange`：数据起止（时间戳/日期/日期时间）
@@ -381,7 +381,7 @@ type Series struct { ID int; Env *BarEnv; Data []float64; Cols []*Series; Time i
 - `CanOpen(short bool) bool`：按 MaxOpenLong/Short 与现货限制（现货不能开空）判断
 - `SetAllStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error` / `SetAllTakeProfit(...)`：对方向内订单设置止损/止盈触发；`args=nil` 取消；仅作用于状态在部分入场~部分出场间的订单；`args.Rate∈(0,1)` 时按总持仓×Rate 在订单间分配；`dirt=0` 且多空并存时 panic
 - `Data(sub *DataSub) *DataFields`：取订阅视图；`ExSymbol==nil` 为当前品种
-- `RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub`（或 `strat.NewRefKlineSub(s, symbol, tf, warmupNum...)`）：构造只读跨周期/跨品种 K 线订阅（用于 `OnDataSubs`）。`symbol==""` 或 `"_cur_"` 表示当前 `s.Symbol` 的辅助周期；非空如 `"BTC"` 或 `"BTC/USDT:USDT"` 自动按当前任务交易所与市场规范化并在 `SymbolState` 解析/登记只读 `*orm.ExSymbol`（即使不在交易 `pairs` 池内也会预热并推送，且**不创建交易任务、不下单**）；省略 `warmupNum` 时默认取 `s.Strat.WarmupNum`
+- `RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub`（或 `strat.NewRefKlineSub(s, symbol, tf, warmupNum...)`）：构造只读跨周期/跨品种 K 线订阅（用于 `OnDataSubs`）。`symbol==""` 或 `"_cur_"` 表示当前 `s.Ins` 的辅助周期；非空如 `"BTC"` 或 `"BTC/USDT:USDT"` 自动按当前任务交易所与市场规范化并在 `SymbolState` 解析/登记只读 `*orm.ExSymbol`（即使不在交易 `pairs` 池内也会预热并推送，且**不创建交易任务、不下单**）；省略 `warmupNum` 时默认取 `s.Strat.WarmupNum`
 - `RefEnv(symbol, timeframe string) *ta.BarEnv`：直接从 `s.DataHub` 读取对应辅助周期或参考品种 K 线的完整 `*ta.BarEnv`；尚未收到首根 bar 时返回 `nil`，非 `nil` 时 `Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum` 均已就绪，可直接传给 `ta.SMA(env.Close, ...)`、`ta.ATR(env.High, env.Low, env.Close, ...)`、`ta.MFI(env, 14)`、`ta.WillR(env, 14)`、`ta.HeikinAshi(env)`
 - `AccountEquity() float64`：当前账户实时总权益（计价法币，现金余额+未实现盈亏）；预热期或尚未初始化钱包时回退初始配置资金或 `GetStakeAmount(s)` 有限正值，不会除零
 - `AvailableBalance() float64`：当前账户可用余额/可用保证金（计价法币）
@@ -667,7 +667,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 17. 同品种不同周期的 job 是独立 Env；跨周期数据用 `DataSub`。
 18. `DrawDownExit` 覆盖订单止损触发器（§4.2）；`ExgStopLoss=false` 仅隐藏远端挂单仍保留本地止损监控（§3.3）；`MAMA/VPCI/DX/Fisher` 与标准定义不同；旧 API 新代码不用。
 19. **`TradeStrat` 被该策略的所有品种共用**（工厂每个 policy 只调用一次，除非配置了 `pair_params`）：工厂函数体内的闭包变量和包级变量对所有品种共享。逐品种变化的状态（上一根信号、峰值、追踪止损位、计数器）定义成结构体，在 `OnStartUp` 赋给 `s.More`，回调里 `s.More.(*T)` 读取；不要用闭包变量或按品种做键的 map。
-20. 常见编译错误：品种名字符串是 `s.Symbol.Symbol`（`s.Symbol` 是 `*orm.ExSymbol`，不能当字符串或 map 键）；`pol.Params` 是 `map[string]float64`，超参只有数值（开关用 0/1），用 `pol.Def/DefInt` 读取，没有 `DefBool/DefStr/core.PInt`；方向参数 `dirt` 是 `float64`；K线时间用 `e.TimeStart/TimeStop`、周期用 `e.TFMSecs`（没有 `e.Time/TFSecs`）；订单类型在 `github.com/banbox/banbot/orm/ormo`（`*ormo.InOutOrder`、`*ormo.ExitTrigger`）；`EnterReq` 没有 `Qty/Dirt` 字段（数量 `Amount`、金额 `LegalCost`/`CostRate`、按风险比例定仓 `RiskRate`、做空 `Short: true`）；查询账户权益/可用余额/峰值回撤用 `s.AccountEquity()` / `s.AvailableBalance()` / `s.AccountDrawdown()`（无 `GetEquity`），单笔基准金额用 `s.Strat.GetStakeAmount(s)`。
+20. 常见编译错误：品种名字符串是 `s.Ins.Symbol`（`s.Ins` 是 `*orm.ExSymbol`，不能当字符串或 map 键）；`pol.Params` 是 `map[string]float64`，超参只有数值（开关用 0/1），用 `pol.Def/DefInt` 读取，没有 `DefBool/DefStr/core.PInt`；方向参数 `dirt` 是 `float64`；K线时间用 `e.TimeStart/TimeStop`、周期用 `e.TFMSecs`（没有 `e.Time/TFSecs`）；订单类型在 `github.com/banbox/banbot/orm/ormo`（`*ormo.InOutOrder`、`*ormo.ExitTrigger`）；`EnterReq` 没有 `Qty/Dirt` 字段（数量 `Amount`、金额 `LegalCost`/`CostRate`、按风险比例定仓 `RiskRate`、做空 `Short: true`）；查询账户权益/可用余额/峰值回撤用 `s.AccountEquity()` / `s.AvailableBalance()` / `s.AccountDrawdown()`（无 `GetEquity`），单笔基准金额用 `s.Strat.GetStakeAmount(s)`。
 
 ## 8. 超参与优化
 超参用 `pol.Def/DefInt` 声明（分布见 §1.5；`DefInt` 自动取整）；存在跨参数合法性关系（如 `fast < slow`、`maFast < maMid && maMid < maSlow`、`callbackMin <= callbackMax`）时，必须在工厂函数内调用 `pol.Require(cond, "require ...")` / `pol.Requiref(...)` 显式校验，使非法参数组合以 `[BadConfig]` 快速返回而非触发崩溃重试。`banbot optimize --config x.yml`（另有 `bt-opt` 滚动回测）；`--sampler tpe|bayes|random|cmaes|ipop-cmaes|bipop-cmaes`（默认 bayes），`--opt-rounds`（默认 30）。
@@ -804,7 +804,7 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 	for _, j := range jobs {
 		st := j.More.(*symState)
 		if st.ready {
-			signals[j.Symbol.Symbol] = st.signal // 如趋势突破 +1/-1/0，或 BTC 突破时给滞涨高 Beta 币赋 +1
+			signals[j.Ins.Symbol] = st.signal // 如趋势突破 +1/-1/0，或 BTC 突破时给滞涨高 Beta 币赋 +1
 		}
 	}
 	weights := strat.InverseVolWeights(jobs, signals, 14, 1.0) // 按 1/NATR(14) 归一化至总敞口 1.0x

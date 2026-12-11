@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // OptionExpiry carries the exact-expiry fixing and its publication cutoff.
@@ -16,7 +16,7 @@ import (
 // Settlement IDs derive from contract and expiry, not a caller's message ID.
 type OptionExpiry struct {
 	Instrument  Instrument
-	Fixing      decimal.Decimal
+	Fixing      dnum.Dec
 	FixingAtMS  int64
 	PublishedMS int64
 	AtMS        int64
@@ -44,7 +44,7 @@ func (e OptionExpiry) identity() (string, string) {
 	// A later retry's processing clock is not part of semantic identity.
 	body, _ := payload(struct {
 		Instrument              Instrument
-		Fixing                  decimal.Decimal
+		Fixing                  dnum.Dec
 		FixingAtMS, PublishedMS int64
 	}{e.Instrument, e.Fixing, e.FixingAtMS, e.PublishedMS})
 	return "option-expiry:" + hex.EncodeToString(h[:]), body
@@ -220,7 +220,7 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 			if steps < 0 {
 				side = Buy
 			}
-			realized, err := updateLot(lot, side, ExitIntent, absSteps(steps), amount.Abs(), decimal.Zero)
+			realized, err := updateLot(lot, side, ExitIntent, absSteps(steps), amount.Abs(), dnum.Zero)
 			if err != nil {
 				return err
 			}
@@ -237,7 +237,7 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 					return err
 				}
 			}
-			if err := s.addCash(tx, lot.Strategy, amount); err != nil {
+			if err := s.addCashIn(tx, event.Instrument.SettlementCurrency, lot.Strategy, amount); err != nil {
 				return err
 			}
 			return s.ledger(tx, LedgerEntry{EventID: id, Kind: kind, Strategy: lot.Strategy, Lot: lot.ID, QuantityDelta: -steps, CashDelta: amount, RealizedPnL: realized, AtMS: event.AtMS})
@@ -258,13 +258,13 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 		}
 		steps := actual.SignedSteps
 		amount := event.Instrument.Notional(steps, payoff)
-		realized := decimal.Zero
+		realized := dnum.Zero
 		if steps != 0 {
 			side := Sell
 			if steps < 0 {
 				side = Buy
 			}
-			realized, err = updateLot(&actual, side, ExitIntent, absSteps(steps), amount.Abs(), decimal.Zero)
+			realized, err = updateLot(&actual, side, ExitIntent, absSteps(steps), amount.Abs(), dnum.Zero)
 			if err != nil {
 				return err
 			}
@@ -275,7 +275,7 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 		if err := s.ledger(tx, LedgerEntry{EventID: id, Kind: "RealAccountOptionExpiry", QuantityDelta: -steps, CashDelta: amount, RealizedPnL: realized, AtMS: event.AtMS}); err != nil {
 			return err
 		}
-		if err := s.commitAccountEvent(tx, id, amount, nil); err != nil {
+		if err := s.commitEventCash(tx, id, event.Instrument.SettlementCurrency, amount, nil); err != nil {
 			return err
 		}
 		applied = true
@@ -317,7 +317,7 @@ func (a *PaperAdapter) applyOptionExpiryLocked(event OptionExpiry) bool {
 	p := a.positions[event.Instrument.ID]
 	a.cash = a.cash.Add(event.Instrument.Notional(p.steps, event.Instrument.OptionPayoff(event.Fixing)))
 	p.steps = 0
-	p.costBasis = decimal.Zero
+	p.costBasis = dnum.Zero
 	p.instrument = event.Instrument
 	a.positions[event.Instrument.ID] = p
 	a.optionExpiries[id] = body

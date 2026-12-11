@@ -29,13 +29,13 @@ test('missing snapshot fingerprints cannot establish equality', () => {
 });
 
 test('benchmark CSV exports UTC times and quotes symbol identity', () => {
-  assert.equal(benchmarkCSV({ symbol: '=A"B', exchange: 'ex', market: 'spot', points: [[0, 0], [86400000, 2.5]] }),
+  assert.equal(benchmarkCSV({ symbol: '=A"B', venue: 'ex', market: 'spot', points: [[0, 0], [86400000, 2.5]] }),
     'time_utc,exchange,market,symbol,buy_hold_return_pct\n1970-01-01T00:00:00.000Z,"ex","spot","\'=A""B",0\n' +
     '1970-01-02T00:00:00.000Z,"ex","spot","\'=A""B",2.5\n');
 });
 
 test('links preserve the selected identity, interval and trial', () => {
-  const selection = { sid: 1, exchange: 'local', market: 'spot', timeframe: '1d', start_ms: 100, end_ms: 200 };
+  const selection = { sid: 1, timeframe: '1d', start_ms: 100, end_ms: 200 };
   assert.deepEqual(dataSelection(new URLSearchParams(dataSearch(selection))), selection);
   assert.equal(dataSelection(new URLSearchParams(dataSearch({ ...selection, end_ms: 100 }))), null);
   assert.equal(new URLSearchParams(trialSearch(42, 'trial + A')).get('trial'), 'trial + A');

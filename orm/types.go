@@ -7,7 +7,6 @@ import (
 type KlineAgg struct {
 	TimeFrame string
 	MSecs     int64
-	Table     string
 	AggFrom   string
 	AggStart  string
 	AggEnd    string
@@ -16,12 +15,17 @@ type KlineAgg struct {
 	Retention string
 }
 
+// AdjInfo is one segment of an instrument's adjustment history (see FactorLine): the span between two
+// consecutive factor changes.
 type AdjInfo struct {
-	*ExSymbol
-	Factor    float64 // Original adjacent weighting factor 原始相邻复权因子
-	CumFactor float64 // Cumulative weighting factor 累计复权因子
+	// Instrument is the contract a continuous series trades during the segment; nil for ordinary instruments.
+	*Instrument
+	Factor    float64 // cumulative backward price factor of the segment 累计后复权因子
+	Share     float64 // cumulative share factor of the segment (splits, bonus issues) 累计股本因子
+	CumFactor float64 // applied price ratio: adjusted price = raw price * CumFactor 已应用的价格比例
+	VolFactor float64 // applied volume ratio: adjusted volume = raw volume * VolFactor 已应用的成交量比例
 	StartMS   int64   // start timestamp 开始时间
-	StopMS    int64   // stop timestamp 结束时间
+	StopMS    int64   // stop timestamp, 0 = open 结束时间
 }
 
 type InfoKline struct {
@@ -33,7 +37,7 @@ type InfoKline struct {
 
 type SeriesOHLCV struct {
 	Sid       int32
-	ExSymbol  *ExSymbol
+	Ins       *Instrument
 	Source    string
 	Time      int64
 	EndMS     int64
@@ -52,10 +56,10 @@ type SeriesOHLCV struct {
 }
 
 func (s *SeriesOHLCV) Symbol() string {
-	if s == nil || s.ExSymbol == nil {
+	if s == nil || s.Ins == nil {
 		return ""
 	}
-	return s.ExSymbol.Symbol
+	return s.Ins.Symbol
 }
 
 func (s *SeriesOHLCV) Bar() *banexg.Kline {
@@ -76,7 +80,7 @@ func (s *SeriesOHLCV) Bar() *banexg.Kline {
 }
 
 func (s *SeriesOHLCV) ToInfoKline() *InfoKline {
-	if s == nil || s.ExSymbol == nil {
+	if s == nil || s.Ins == nil {
 		return nil
 	}
 	bar := s.Bar()
@@ -85,7 +89,7 @@ func (s *SeriesOHLCV) ToInfoKline() *InfoKline {
 	}
 	return &InfoKline{
 		PairTFKline: &banexg.PairTFKline{
-			Symbol:    s.ExSymbol.Symbol,
+			Symbol:    s.Ins.Symbol,
 			TimeFrame: s.TimeFrame,
 			Kline:     *bar,
 		},

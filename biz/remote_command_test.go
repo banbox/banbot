@@ -4,17 +4,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
 )
 
 func TestRemoteCommandServiceIdempotentClose(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	defer func() { config.Accounts = oldAccounts }()
-
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {}})
 	calls := 0
 	cmd := RemoteCommand{
 		Source:      RemoteSourceWeb,
@@ -40,11 +37,7 @@ func TestRemoteCommandServiceIdempotentClose(t *testing.T) {
 }
 
 func TestRemoteCommandServiceRequiresCloseAllConfirmation(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	defer func() { config.Accounts = oldAccounts }()
-
-	_, err := NewRemoteCommandService().Run(RemoteCommand{
+	_, err := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {}}).Run(RemoteCommand{
 		Source:    RemoteSourceWeb,
 		Actor:     "user",
 		Account:   "acc",
@@ -58,12 +51,8 @@ func TestRemoteCommandServiceRequiresCloseAllConfirmation(t *testing.T) {
 }
 
 func TestRemoteCommandServiceCloseAllWithoutKeyCanRunAgainAfterRateWindow(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	defer func() { config.Accounts = oldAccounts }()
-
 	now := time.Unix(1, 0)
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {}})
 	svc.now = func() time.Time { return now }
 	calls := 0
 	cmd := RemoteCommand{
@@ -90,12 +79,16 @@ func TestRemoteCommandServiceCloseAllWithoutKeyCanRunAgainAfterRateWindow(t *tes
 }
 
 func TestRemoteCommandServiceRateLimit(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	defer func() { config.Accounts = oldAccounts }()
-
+	state, stateErr := core.NewState(nil)
+	if stateErr != nil {
+		t.Fatal(stateErr)
+	}
 	now := time.Unix(1, 0)
-	svc := NewRemoteCommandService()
+	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
+		Core:     state,
+		Clock:    btime.NewClockState(false, nil),
+		Accounts: map[string]*config.AccountConfig{"acc": {}},
+	})
 	svc.now = func() time.Time { return now }
 
 	cmd := RemoteCommand{Source: RemoteSourceTelegram, Actor: "u", Account: "acc", Action: RemoteActionTradingSwitch, DisableHours: 1}
@@ -112,11 +105,7 @@ func TestRemoteCommandServiceRateLimit(t *testing.T) {
 }
 
 func TestRemoteCommandServiceRejectsNoTradeAccount(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {NoTrade: true}}
-	defer func() { config.Accounts = oldAccounts }()
-
-	_, err := NewRemoteCommandService().Run(RemoteCommand{
+	_, err := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {NoTrade: true}}).Run(RemoteCommand{
 		Source:  RemoteSourceWeb,
 		Actor:   "user",
 		Account: "acc",
@@ -129,26 +118,27 @@ func TestRemoteCommandServiceRejectsNoTradeAccount(t *testing.T) {
 }
 
 func TestRemoteCommandServiceTradingSwitch(t *testing.T) {
-	oldAccounts := config.Accounts
-	oldNoEnter := core.NoEnterUntil
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	core.NoEnterUntil = map[string]int64{}
-	defer func() {
-		config.Accounts = oldAccounts
-		core.NoEnterUntil = oldNoEnter
-	}()
+	state, stateErr := core.NewState(nil)
+	if stateErr != nil {
+		t.Fatal(stateErr)
+	}
+	deps := RuntimeDeps{
+		Core:     state,
+		Clock:    btime.NewClockState(false, nil),
+		Accounts: map[string]*config.AccountConfig{"acc": {}},
+	}
 
-	res, err := NewRemoteCommandService().Run(RemoteCommand{
+	res, err := NewRemoteCommandServiceWithRuntimeDeps(deps).Run(RemoteCommand{
 		Source:  RemoteSourceWeb,
 		Actor:   "user",
 		Account: "acc",
 		Action:  RemoteActionTradingSwitch,
 		UntilMS: 1234,
 	})
-	if err != nil || res.UntilMS != 1234 || core.NoEnterUntil["acc"] != 1234 {
-		t.Fatalf("disable res=%+v err=%v map=%v", res, err, core.NoEnterUntil)
+	if until, _ := state.NoEnterUntilFor("acc"); err != nil || res.UntilMS != 1234 || until != 1234 {
+		t.Fatalf("disable res=%+v err=%v map=%v", res, err, state.NoEnterUntilSnapshot())
 	}
-	_, err = NewRemoteCommandService().Run(RemoteCommand{
+	_, err = NewRemoteCommandServiceWithRuntimeDeps(deps).Run(RemoteCommand{
 		Source:  RemoteSourceWeb,
 		Actor:   "user",
 		Account: "acc",
@@ -158,19 +148,15 @@ func TestRemoteCommandServiceTradingSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enable failed: %v", err)
 	}
-	if _, ok := core.NoEnterUntil["acc"]; ok {
+	if _, ok := state.NoEnterUntilFor("acc"); ok {
 		t.Fatal("expected enable to clear NoEnterUntil")
 	}
 }
 
 func TestRemoteCommandServiceCloseRejectsNonPositiveOrderIDWithoutAll(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	defer func() { config.Accounts = oldAccounts }()
-
 	for _, id := range []int64{0, -1} {
 		calls := 0
-		_, err := NewRemoteCommandService().Run(RemoteCommand{
+		_, err := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {}}).Run(RemoteCommand{
 			Source: RemoteSourceTelegram, Actor: "tg", Account: "acc", Action: RemoteActionCloseOrder,
 			OrderID: id, Confirmed: true,
 			ExecClose: func() (int, int, *errs.Error) { calls++; return 1, 0, nil },
@@ -182,11 +168,7 @@ func TestRemoteCommandServiceCloseRejectsNonPositiveOrderIDWithoutAll(t *testing
 }
 
 func TestRemoteCommandServiceRejectsConcurrentDuplicateInFlight(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	defer func() { config.Accounts = oldAccounts }()
-
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {}})
 	started := make(chan struct{})
 	release := make(chan struct{})
 	calls := 0
@@ -219,4 +201,20 @@ func TestRemoteCommandServiceRejectsConcurrentDuplicateInFlight(t *testing.T) {
 	if err != nil || !res.Idempotent || calls != 1 {
 		t.Fatalf("after completion res=%+v err=%v calls=%d", res, err, calls)
 	}
+}
+
+// remoteServiceForTest builds a command service bound to its own runtime core,
+// clock and account set; nothing is shared with other tests or the process.
+func remoteServiceForTest(t testing.TB, accounts map[string]*config.AccountConfig) *RemoteCommandService {
+	t.Helper()
+	state, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(state.Stop)
+	return NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
+		Core:     state,
+		Clock:    btime.NewClockState(false, nil),
+		Accounts: accounts,
+	})
 }

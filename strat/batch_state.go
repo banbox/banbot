@@ -5,11 +5,10 @@ import (
 	"encoding/binary"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-
-	"github.com/banbox/banbot/config"
 )
 
 // BatchState owns the mutable batch queue and its backtest timestamp for one trader.
@@ -64,19 +63,12 @@ type BatchReady struct {
 	TimeFrame string
 	Account   string
 	MainJobs  []*StratJob
-	InfoJobs  map[string]*JobEnv
+	InfoJobs  map[int32]*JobEnv
 	Strategy  *TradeStrat
 }
 
-var legacyBatchState = NewBatchState()
-
 func NewBatchState() *BatchState {
 	return &BatchState{tasks: make(map[string]*BatchMap)}
-}
-
-// LegacyBatchState is only for package-level compatibility facades.
-func LegacyBatchState() *BatchState {
-	return legacyBatchState
 }
 
 func (s *BatchState) LastBatchMS() int64 {
@@ -90,6 +82,14 @@ func (s *BatchState) SetLastBatchMS(value int64) {
 	if s != nil {
 		s.lastMS.Store(value)
 	}
+}
+
+// BatchTaskKey is the key of one instrument's task inside a batch pool; info marks a side-input task.
+func BatchTaskKey(sid int32, info bool) string {
+	if info {
+		return strconv.FormatInt(int64(sid), 10) + "_info"
+	}
+	return strconv.FormatInt(int64(sid), 10) + "_main"
 }
 
 func (s *BatchState) AddTask(key, pairKey string, task *JobEnv, tfMSecs, execMS int64) {
@@ -110,6 +110,7 @@ func (s *BatchState) AddTask(key, pairKey string, task *JobEnv, tfMSecs, execMS 
 	if pending := tasks.Map[pairKey]; pending != nil {
 		pending.Job = task.Job
 		pending.Env = task.Env
+		pending.Sid = task.Sid
 		pending.Symbol = task.Symbol
 		pending.Data = task.Data
 		return
@@ -233,7 +234,7 @@ func (s *BatchState) takeBatchReady(key string, tasks *BatchMap, currMS int64, d
 	}
 	item.TimeFrame, item.Account = key[:first], key[first+1:second]
 	if item.InfoJobs == nil {
-		item.InfoJobs = make(map[string]*JobEnv)
+		item.InfoJobs = make(map[int32]*JobEnv)
 	}
 	return item, true, false
 }
@@ -248,9 +249,9 @@ func addBatchTask(item *BatchReady, task *JobEnv) {
 		return
 	}
 	if item.InfoJobs == nil {
-		item.InfoJobs = make(map[string]*JobEnv)
+		item.InfoJobs = make(map[int32]*JobEnv)
 	}
-	item.InfoJobs[task.Symbol] = task
+	item.InfoJobs[task.Sid] = task
 }
 
 func (s *BatchState) PendingCount() int {
@@ -288,7 +289,6 @@ func (s *BatchState) resolveBarOrderSeed(tasks *BatchMap) uint64 {
 	if tasks == nil {
 		return 0
 	}
-	var fallbackLegacy bool
 	for _, task := range tasks.Map {
 		if !isValidBatchTask(task) {
 			continue
@@ -297,12 +297,6 @@ func (s *BatchState) resolveBarOrderSeed(tasks *BatchMap) uint64 {
 		if cfg := job.Strat.runtimeConfigFor(job); cfg != nil {
 			return cfg.BTBarOrderSeed
 		}
-		if !job.isExplicitRuntimeJob() {
-			fallbackLegacy = true
-		}
-	}
-	if fallbackLegacy {
-		return config.Data.BTBarOrderSeed
 	}
 	return 0
 }
@@ -365,8 +359,8 @@ func batchTaskSymbol(taskKey string, task *JobEnv) string {
 		if task.Symbol != "" {
 			return task.Symbol
 		}
-		if task.Job != nil && task.Job.Symbol != nil && task.Job.Symbol.Symbol != "" {
-			return task.Job.Symbol.Symbol
+		if task.Job != nil && task.Job.Ins != nil && task.Job.Ins.Symbol != "" {
+			return task.Job.Ins.Symbol
 		}
 	}
 	if strings.HasSuffix(taskKey, "_main") {
@@ -416,6 +410,20 @@ func sortedBatchJobKeys(tasks map[string]*JobEnv) []string {
 	for key := range tasks {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	// the legacy order was the key `symbol_main`/`symbol_info`: symbol first, then the task kind (the key carries
+	// the instrument id, which only breaks the tie between two markets listing one symbol)
+	symbolOf := func(key string) string {
+		if task := tasks[key]; task != nil {
+			return task.Symbol
+		}
+		return ""
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		si, sj := symbolOf(keys[i]), symbolOf(keys[j])
+		if si != sj {
+			return si < sj
+		}
+		return keys[i] < keys[j]
+	})
 	return keys
 }

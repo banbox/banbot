@@ -7,8 +7,8 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -88,7 +88,7 @@ func (m *HubOrderMgr) adoptTakeoversLocked(page execution.TimeSeriesProjectionPa
 		}
 		timeframe := ""
 		if m.deps.Core != nil {
-			timeframe, _ = m.deps.Core.StrategyTimeFrame(name, symbol)
+			timeframe, _ = m.deps.Core.StrategyTimeFrame(name, m.deps.symbolSid(symbol))
 		}
 		var job *strat.StratJob
 		candidates := 0
@@ -101,18 +101,18 @@ func (m *HubOrderMgr) adoptTakeoversLocked(page execution.TimeSeriesProjectionPa
 		if candidates == 0 {
 			continue
 		}
-		if candidates != 1 || job == nil || job.Symbol == nil {
+		if candidates != 1 || job == nil || job.Ins == nil {
 			m.warnTakeoverOnce(k, "takeover timeframe is ambiguous; configure the runtime strategy/pair timeframe", nil)
 			continue
 		}
 		if !bound {
 			instrument := m.config.Bridge.Instruments[symbol]
 			quantity := absSharedSteps(request.ExpectedSignedSteps)
-			price := adopted.Position.CostBasis.Div(decimal.NewFromInt(quantity).Mul(request.Instrument.QuantityStep).Mul(request.Instrument.ContractSize))
-			amount := decimal.NewFromInt(quantity).Mul(instrument.QuantityStep).InexactFloat64()
+			price := adopted.Position.CostBasis.Div(dnum.NewFromInt(quantity).Mul(request.Instrument.QuantityStep).Mul(request.Instrument.ContractSize))
+			amount := dnum.NewFromInt(quantity).Mul(instrument.QuantityStep).InexactFloat64()
 			short := request.ExpectedSignedSteps < 0
 			payload, err := json.Marshal(TimeSeriesEntryPayload{
-				QuantitySteps: quantity, SID: int32(job.Symbol.ID),
+				QuantitySteps: quantity, SID: int32(job.Ins.ID),
 				Request:    strat.EnterReq{StratName: name, Tag: core.EnterTagThird, Short: short, Amount: amount, OrderType: core.OrderTypeMarket},
 				SourceInfo: map[string]any{"external_takeover": request.ID, "external_source_event": adopted.SourceEventID, "entry_time_is_adoption": true},
 			})

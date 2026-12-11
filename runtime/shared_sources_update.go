@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	utils2 "github.com/banbox/banexg/utils"
 )
 
 // FactorLiveSubscription owns dedicated runners and their source generations.
@@ -56,7 +57,7 @@ func (g *factorLiveGeneration) EmitSeries(sub *orm.Subscription, rows []*orm.Dat
 	if g.owner.current.Load() != g {
 		return nil
 	}
-	if sub != nil && sub.Source == orm.SeriesSourceKline && sub.ExSymbol != nil && len(rows) > 0 {
+	if sub != nil && sub.Source == orm.SeriesSourceKline && sub.Ins != nil && len(rows) > 0 {
 		endMS := int64(0)
 		for _, row := range rows {
 			if row != nil {
@@ -65,11 +66,19 @@ func (g *factorLiveGeneration) EmitSeries(sub *orm.Subscription, rows []*orm.Dat
 		}
 		if endMS > 0 {
 			if market := g.owner.runtime.Market; market != nil && market.PairCopied != nil {
-				previous := market.PairCopied.GetPairCopied(sub.ExSymbol.Symbol)
-				step := rows[len(rows)-1].EndMS - rows[len(rows)-1].TimeMS
-				market.PairCopied.SetPairMsAt(g.owner.runtime.Clock.TimeMS(), sub.ExSymbol.Symbol, max(previous[0], endMS), step)
+				previous := market.PairCopied.GetPairCopied(sub.Ins.ID)
+				last := rows[len(rows)-1]
+				step := last.EndMS - last.TimeMS
+				if cal := sub.Ins.Calendar(); !cal.Full() {
+					// On a session calendar progress is the label of the next expected bar (the next open
+					// across a break or a close), and the wait is one timeframe, not the span of the sessions.
+					if tfMS := int64(utils2.TFToSecs(sub.TimeFrame)) * 1000; tfMS > 0 {
+						step, endMS = tfMS, cal.NextBar(tfMS, last.TimeMS)
+					}
+				}
+				market.PairCopied.SetPairMsAt(g.owner.runtime.Clock.TimeMS(), sub.Ins.ID, max(previous[0], endMS), step)
 			}
-			g.owner.runtime.Core.AddTfPairHits(sub.TimeFrame, sub.ExSymbol.Symbol, len(rows))
+			g.owner.runtime.Core.AddTfPairHits(sub.TimeFrame, sub.Ins.ID, len(rows))
 		}
 	}
 	return g.sink.EmitSeries(sub, rows)
@@ -115,15 +124,15 @@ func (g *factorLiveGeneration) SeriesRevision(sub *orm.Subscription, series *orm
 		// Archive clones omit mutable runtime metadata. Live reuse retains an
 		// owned copy of the mapper's symbol/adjustment snapshot for dispatch.
 		if err == nil {
-			if originalSeries.ExSymbol != nil {
-				copySymbol := *originalSeries.ExSymbol
-				record.Series.ExSymbol = &copySymbol
+			if originalSeries.Ins != nil {
+				copySymbol := *originalSeries.Ins
+				record.Series.Ins = &copySymbol
 			}
 			if originalSeries.Adj != nil {
 				copyAdj := *originalSeries.Adj
-				if copyAdj.ExSymbol != nil {
-					copySymbol := *copyAdj.ExSymbol
-					copyAdj.ExSymbol = &copySymbol
+				if copyAdj.Instrument != nil {
+					copySymbol := *copyAdj.Instrument
+					copyAdj.Instrument = &copySymbol
 				}
 				record.Series.Adj = &copyAdj
 			}
@@ -401,7 +410,7 @@ func protectAccountSubscriptions(snapshot execution.AccountSnapshot, g *factorLi
 				if instrument, ok := consumer.engine.InstrumentForSID(sid); ok {
 					funding[instrument.ID] = true
 					strategyFunding[strategy][instrument.ID] = true
-				} else if symbol := g.owner.runtime.Symbols.GetSymbolByID(sid); symbol != nil {
+				} else if symbol := g.owner.runtime.Symbols.BySID(sid); symbol != nil {
 					funding[symbol.Symbol] = true
 					strategyFunding[strategy][symbol.Symbol] = true
 				}

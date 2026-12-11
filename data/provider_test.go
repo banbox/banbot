@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
@@ -153,6 +155,7 @@ func TestLiveProviderCloseWaitsForSocketHandler(t *testing.T) {
 }
 
 type stubDataFeeder struct {
+	sid          int32
 	symbol       string
 	states       []*PairTFCache
 	warmLog      *[]string
@@ -217,6 +220,7 @@ func (t *providerCallbackTracker) LeaveCallback() {
 }
 
 func (f *stubDataFeeder) getSymbol() string { return f.symbol }
+func (f *stubDataFeeder) getSid() int32     { return f.sid }
 func (f *stubDataFeeder) getWaitData() *orm.DataSeries {
 	if f.waitStarted != nil {
 		f.waitOnce.Do(func() { close(f.waitStarted) })
@@ -247,6 +251,7 @@ func (f *stubDataFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *utils.PrgBar
 func TestLiveProviderHandlerStopsAfterFeederError(t *testing.T) {
 	called := 0
 	provider := &LiveProvider{
+		symbols: testSymbols(),
 		OnDataSeries: func(*SeriesMsg, []*orm.DataSeries) *errs.Error {
 			called++
 			return nil
@@ -254,28 +259,36 @@ func TestLiveProviderHandlerStopsAfterFeederError(t *testing.T) {
 	}
 	hold := &stubDataFeeder{onNewDataErr: errs.NewMsg(core.ErrDbReadFail, "enrichment failed")}
 	provider.handlerWait.Add(1)
-	provider.runHandler(hold, 60_000, &SeriesMsg{Pair: "BTC/USDT"}, []*orm.DataSeries{{TimeMS: 100}})
+	provider.runHandler(hold, 60_000, &SeriesMsg{Sid: 1}, []*orm.DataSeries{{TimeMS: 100}})
 	if called != 0 {
 		t.Fatalf("OnDataSeries called after feeder error: %d", called)
 	}
 }
 
-func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *testing.T) {
-	oldExgName, oldMarket := core.ExgName, core.Market
-	core.ExgName, core.Market = "test", "spot"
-	t.Cleanup(func() { core.ExgName, core.Market = oldExgName, oldMarket })
+// liveProviderTestDeps is the explicit "test"/"spot" live identity that series
+// messages must match; the wall clock keeps unfinished-bar timing realistic.
+func liveProviderTestDeps() *RuntimeDeps {
+	return &RuntimeDeps{
+		Clock:        btime.NewClockState(false, nil),
+		ExchangeName: "test",
+		MarketType:   "spot",
+	}
+}
 
+func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
-	feeder := &stubDataFeeder{symbol: "BTC/USDT", onNewDataFn: func() {
+	feeder := &stubDataFeeder{sid: 1, symbol: "BTC/USDT", onNewDataFn: func() {
 		if calls.Add(1) == 1 {
 			close(entered)
 		}
 		<-release
 	}}
 	provider := &LiveProvider{
-		Provider: Provider[IDataFeeder]{holders: map[string]IDataFeeder{"BTC/USDT": feeder}},
+		symbols:  testSymbols(),
+		deps:     liveProviderTestDeps(),
+		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]utils.ConnCB{},
@@ -283,7 +296,7 @@ func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *te
 	}
 	handle := makeOnSeriesMsg(provider)
 	msg := &SeriesMsg{
-		ExgName: "test", Market: "spot", Pair: "BTC/USDT",
+		Sid:          1,
 		NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{TimeMS: 1}}},
 	}
 	handle(msg)
@@ -322,16 +335,13 @@ func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *te
 }
 
 func TestLiveProviderCallbackLeaseCoversHandlerLifetime(t *testing.T) {
-	oldExgName, oldMarket := core.ExgName, core.Market
-	core.ExgName, core.Market = "test", "spot"
-	t.Cleanup(func() { core.ExgName, core.Market = oldExgName, oldMarket })
-
 	tracker := &providerCallbackTracker{}
 	started := make(chan struct{})
 	release := make(chan struct{})
 	provider := &LiveProvider{
-		Provider: Provider[IDataFeeder]{holders: map[string]IDataFeeder{
-			"BTC/USDT": &stubDataFeeder{symbol: "BTC/USDT"},
+		symbols: testSymbols(),
+		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{
+			1: &stubDataFeeder{sid: 1, symbol: "BTC/USDT"},
 		}},
 		deps: &RuntimeDeps{
 			Callbacks:    tracker,
@@ -350,7 +360,7 @@ func TestLiveProviderCallbackLeaseCoversHandlerLifetime(t *testing.T) {
 	}
 
 	msg := &SeriesMsg{
-		ExgName: "test", Market: "spot", Pair: "BTC/USDT",
+		Sid:          1,
 		NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{TimeMS: 1}}},
 	}
 	makeOnSeriesMsg(provider)(msg)
@@ -398,14 +408,12 @@ func TestLiveProviderCloseFromSeriesHandlerDoesNotDeadlock(t *testing.T) {
 		{name: "Stop", call: func(provider *LiveProvider) *errs.Error { return provider.Stop() }},
 	} {
 		t.Run(stop.name, func(t *testing.T) {
-			oldExgName, oldMarket := core.ExgName, core.Market
-			core.ExgName, core.Market = "test", "spot"
-			t.Cleanup(func() { core.ExgName, core.Market = oldExgName, oldMarket })
-
 			closed := make(chan struct{})
-			feeder := &stubDataFeeder{symbol: "BTC/USDT"}
+			feeder := &stubDataFeeder{sid: 1, symbol: "BTC/USDT"}
 			provider := &LiveProvider{
-				Provider: Provider[IDataFeeder]{holders: map[string]IDataFeeder{"BTC/USDT": feeder}},
+				symbols:  testSymbols(),
+				deps:     liveProviderTestDeps(),
+				Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
 				SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{
 					Data:    map[string]interface{}{},
 					Listens: map[string]utils.ConnCB{},
@@ -417,7 +425,7 @@ func TestLiveProviderCloseFromSeriesHandlerDoesNotDeadlock(t *testing.T) {
 				return nil
 			}
 			msg := &SeriesMsg{
-				ExgName: "test", Market: "spot", Pair: "BTC/USDT",
+				Sid:          1,
 				NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{TimeMS: 1}}},
 			}
 			makeOnSeriesMsg(provider)(msg)
@@ -432,28 +440,27 @@ func TestLiveProviderCloseFromSeriesHandlerDoesNotDeadlock(t *testing.T) {
 }
 
 func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
-	oldExgName, oldMarket := core.ExgName, core.Market
-	core.ExgName, core.Market = "test", "spot"
-	t.Cleanup(func() { core.ExgName, core.Market = oldExgName, oldMarket })
-
 	waitStarted := make(chan struct{})
 	releaseWait := make(chan struct{})
 	var calls atomic.Int32
 	feeder := &stubDataFeeder{
+		sid:         1,
 		symbol:      "BTC/USDT",
 		waitStarted: waitStarted,
 		waitRelease: releaseWait,
 		onNewDataFn: func() { calls.Add(1) },
 	}
 	provider := &LiveProvider{
-		Provider: Provider[IDataFeeder]{holders: map[string]IDataFeeder{"BTC/USDT": feeder}},
+		symbols:  testSymbols(),
+		deps:     liveProviderTestDeps(),
+		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]utils.ConnCB{},
 		}}},
 	}
 	msg := &SeriesMsg{
-		ExgName: "test", Market: "spot", Pair: "BTC/USDT",
+		Sid: 1,
 		NotifySeries: NotifySeries{
 			TFSecs: 60, Interval: 10,
 			Rows: []*orm.DataSeries{{TimeMS: 1, EndMS: 2, Values: map[string]any{
@@ -502,18 +509,16 @@ func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
 }
 
 func TestLiveProviderStopJoinSealsCallbackBeforeStateReset(t *testing.T) {
-	oldExgName, oldMarket := core.ExgName, core.Market
-	core.ExgName, core.Market = "test", "spot"
-	t.Cleanup(func() { core.ExgName, core.Market = oldExgName, oldMarket })
-
 	batch := strat.NewBatchState()
 	batch.SetLastBatchMS(123)
 	entered := make(chan struct{})
 	var calls atomic.Int32
 	var resetTouches atomic.Int32
 	provider := &LiveProvider{
-		Provider: Provider[IDataFeeder]{holders: map[string]IDataFeeder{
-			"BTC/USDT": &stubDataFeeder{symbol: "BTC/USDT"},
+		symbols: testSymbols(),
+		deps:    liveProviderTestDeps(),
+		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{
+			1: &stubDataFeeder{sid: 1, symbol: "BTC/USDT"},
 		}},
 		OnDataSeries: func(*SeriesMsg, []*orm.DataSeries) *errs.Error {
 			if batch.LastBatchMS() != 123 {
@@ -526,7 +531,7 @@ func TestLiveProviderStopJoinSealsCallbackBeforeStateReset(t *testing.T) {
 		},
 	}
 	msg := &SeriesMsg{
-		ExgName: "test", Market: "spot", Pair: "BTC/USDT",
+		Sid:          1,
 		NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{TimeMS: 1}}},
 	}
 
@@ -552,13 +557,6 @@ func TestLiveProviderStopJoinSealsCallbackBeforeStateReset(t *testing.T) {
 }
 
 func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
-	oldJobs := strat.WsSubJobs
-	t.Cleanup(func() {
-		strat.LockJobsWrite()
-		strat.WsSubJobs = oldJobs
-		strat.UnlockJobsWrite()
-		strat.RefreshWsSubJobsSnapshot()
-	})
 
 	for _, msgType := range []string{core.WsSubTrade, core.WsSubDepth} {
 		for _, stop := range []struct {
@@ -587,18 +585,16 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 					}
 				}
 				job := &strat.StratJob{Strat: strategy}
-				strat.LockJobsWrite()
-				strat.WsSubJobs = map[string]map[string]map[*strat.StratJob]bool{
-					msgType: {"BTC/USDT": {job: true}},
-				}
-				strat.UnlockJobsWrite()
-				strat.RefreshWsSubJobsSnapshot()
-				provider := &LiveProvider{}
+				strategies := strat.NewState()
+				strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
+					msgType: {1: {job: true}},
+				})
+				provider := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: strat.NewWsSubJobRegistryWithState(strategies, nil)}}
 				invoke := func() {
 					if msgType == core.WsSubTrade {
-						makeOnTrade(provider)("test", "spot", "BTC/USDT", []*banexg.Trade{{Symbol: "BTC/USDT"}})
+						makeOnTrade(provider)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
 					} else {
-						makeOnDepth(provider)(&banexg.OrderBook{Symbol: "BTC/USDT"})
+						makeOnDepth(provider)(testBTC(), &banexg.OrderBook{Symbol: "BTC/USDT"})
 					}
 				}
 				go invoke()
@@ -637,24 +633,25 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 }
 
 func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
-	oldExgName, oldMarket := core.ExgName, core.Market
-	core.ExgName, core.Market = "test", "spot"
-	t.Cleanup(func() { core.ExgName, core.Market = oldExgName, oldMarket })
-
 	const iterations = 1000
-	newFeeder := func(pair string, _ []string) (IDataFeeder, *errs.Error) {
+	newFeeder := func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 		return &stubDataFeeder{
-			symbol: pair,
+			sid:    ins.ID,
+			symbol: ins.Symbol,
 			states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 		}, nil
 	}
 	provider := &LiveProvider{
+		symbols: testSymbols(),
+		deps:    liveProviderTestDeps(),
 		Provider: Provider[IDataFeeder]{
-			holders: map[string]IDataFeeder{"BTC/USDT": &stubDataFeeder{
+			deps: &RuntimeDeps{Symbols: testSymbols()},
+			holders: map[int32]IDataFeeder{1: &stubDataFeeder{
 				symbol: "BTC/USDT",
 				states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 			}},
 			newFeeder: newFeeder,
+			wsSubs:    strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
 		},
 	}
 	var callbackCalls atomic.Int32
@@ -666,7 +663,7 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 		return nil
 	}
 	msg := &SeriesMsg{
-		ExgName: "test", Market: "spot", Pair: "BTC/USDT",
+		Sid: 1,
 		NotifySeries: NotifySeries{
 			TFSecs:   60,
 			Interval: 60,
@@ -697,10 +694,10 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		items := map[string]map[string]int{"BTC/USDT": {"1m": 1}}
+		items := map[int32]map[string]int{1: {"1m": 1}}
 		for i := 0; i < iterations; i++ {
 			if i%2 == 0 {
-				provider.Provider.UnSubPairs("BTC/USDT")
+				provider.Provider.UnSubPairs(1)
 			} else {
 				_, _, _, err := provider.Provider.SubWarmPairs(items, false, nil)
 				if err != nil {
@@ -729,12 +726,6 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 }
 
 func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
-	oldJobs := strat.WsSubJobs
-	t.Cleanup(func() {
-		strat.LockJobsWrite()
-		strat.WsSubJobs = oldJobs
-		strat.UnlockJobsWrite()
-	})
 	var callbacks atomic.Int32
 	job := &strat.StratJob{Strat: &strat.TradeStrat{
 		OnWsTrades: func(*strat.StratJob, string, []*banexg.Trade) {
@@ -746,17 +737,17 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 			runtime.Gosched()
 		},
 	}}
-	setJobs := func(pair string) {
-		strat.LockJobsWrite()
-		strat.WsSubJobs = map[string]map[string]map[*strat.StratJob]bool{
+	strategies := strat.NewState()
+	registry := strat.NewWsSubJobRegistryWithState(strategies, nil)
+	setJobs := func(pair int32) {
+		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 			core.WsSubTrade: {pair: {job: true}},
 			core.WsSubDepth: {pair: {job: true}},
-		}
-		strat.UnlockJobsWrite()
-		strat.RefreshWsSubJobsSnapshot()
+		})
+		registry.Refresh()
 	}
-	setJobs("BTC/USDT")
-	provider := &LiveProvider{}
+	setJobs(1)
+	provider := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: registry}}
 	onTrade := makeOnTrade(provider)
 	onDepth := makeOnDepth(provider)
 
@@ -768,8 +759,8 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 		defer wg.Done()
 		<-start
 		for range iterations {
-			onTrade("test", "spot", "BTC/USDT", []*banexg.Trade{{Symbol: "BTC/USDT"}})
-			onDepth(&banexg.OrderBook{Symbol: "BTC/USDT"})
+			onTrade(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
+			onDepth(testBTC(), &banexg.OrderBook{Symbol: "BTC/USDT"})
 		}
 	}()
 	go func() {
@@ -777,9 +768,9 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 		<-start
 		for i := 0; i < iterations; i++ {
 			if i%2 == 0 {
-				setJobs("BTC/USDT")
+				setJobs(1)
 			} else {
-				setJobs("ETH/USDT")
+				setJobs(2)
 			}
 		}
 	}()
@@ -791,13 +782,6 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 }
 
 func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
-	oldJobs := strat.WsSubJobs
-	t.Cleanup(func() {
-		strat.LockJobsWrite()
-		strat.WsSubJobs = oldJobs
-		strat.UnlockJobsWrite()
-		strat.RefreshWsSubJobsSnapshot()
-	})
 
 	var callsA, callsB atomic.Int32
 	jobA := &strat.StratJob{Strat: &strat.TradeStrat{
@@ -806,26 +790,24 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 	jobB := &strat.StratJob{Strat: &strat.TradeStrat{
 		OnWsTrades: func(*strat.StratJob, string, []*banexg.Trade) { callsB.Add(1) },
 	}}
-	setJobs := func(job *strat.StratJob) {
-		strat.LockJobsWrite()
-		strat.WsSubJobs = map[string]map[string]map[*strat.StratJob]bool{
-			core.WsSubTrade: {"BTC/USDT": {job: true}},
-		}
-		strat.UnlockJobsWrite()
+	newRegistry := func(job *strat.StratJob) *strat.WsSubJobRegistry {
+		strategies := strat.NewState()
+		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
+			core.WsSubTrade: {1: {job: true}},
+		})
+		return strat.NewWsSubJobRegistryWithState(strategies, nil)
 	}
-	setJobs(jobA)
-	registryA := strat.NewWsSubJobRegistry(nil)
-	setJobs(jobB)
-	registryB := strat.NewWsSubJobRegistry(nil)
+	registryA := newRegistry(jobA)
+	registryB := newRegistry(jobB)
 
 	providerA := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: registryA}}
 	providerB := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: registryB}}
-	makeOnTrade(providerA)("test", "spot", "BTC/USDT", []*banexg.Trade{{Symbol: "BTC/USDT"}})
-	makeOnTrade(providerB)("test", "spot", "BTC/USDT", []*banexg.Trade{{Symbol: "BTC/USDT"}})
-	if err := (&TradeFeeder{wsSubs: registryA}).RunBatch(TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
+	makeOnTrade(providerA)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
+	makeOnTrade(providerB)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
+	if err := (&TradeFeeder{Instrument: testBTC(), wsSubs: registryA}).RunBatch(TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&TradeFeeder{wsSubs: registryB}).RunBatch(TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
+	if err := (&TradeFeeder{Instrument: testBTC(), wsSubs: registryB}).RunBatch(TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := callsA.Load(); got != 2 {
@@ -844,41 +826,44 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 	providerB.Join()
 }
 
-func TestExplicitProviderWsRegistryDoesNotUseLegacyJobs(t *testing.T) {
-	oldJobs := strat.WsSubJobs
-	t.Cleanup(func() {
-		strat.LockJobsWrite()
-		strat.WsSubJobs = oldJobs
-		strat.UnlockJobsWrite()
-		strat.RefreshWsSubJobsSnapshot()
+// A provider without a websocket registry exposes no subscriptions: there is
+// no process-wide job table to inherit from another runtime.
+func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
+	other := strat.NewState()
+	other.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
+		core.WsSubTrade: {1: {&strat.StratJob{}: true}},
 	})
-	job := &strat.StratJob{}
-	strat.LockJobsWrite()
-	strat.WsSubJobs = map[string]map[string]map[*strat.StratJob]bool{
-		core.WsSubTrade: {"BTC/USDT": {job: true}},
+	if got := strat.NewWsSubJobRegistryWithState(other, nil).Pairs(core.WsSubTrade); len(got) != 1 {
+		t.Fatalf("owning runtime pairs = %v, want one", got)
 	}
-	strat.UnlockJobsWrite()
-	strat.RefreshWsSubJobsSnapshot()
 
 	provider := &Provider[IDataFeeder]{deps: &RuntimeDeps{}}
 	if got := provider.wsRegistry().Pairs(core.WsSubTrade); len(got) != 0 {
-		t.Fatalf("explicit provider inherited legacy websocket pairs: %v", got)
+		t.Fatalf("provider without a registry saw websocket pairs: %v", got)
+	}
+	bound := &Provider[IDataFeeder]{wsSubs: strat.NewWsSubJobRegistryWithState(strat.NewState(), nil)}
+	if got := bound.wsRegistry().Pairs(core.WsSubTrade); len(got) != 0 {
+		t.Fatalf("provider inherited another runtime's websocket pairs: %v", got)
 	}
 }
 
 func TestSubWarmPairsUsesStablePairOrder(t *testing.T) {
 	var created, warmed []string
+	// the sids are not in symbol order: the warmup order follows the symbols
+	catalog, pairs := testPairs("SOL/USDT", "BTC/USDT", "ETH/USDT")
 	p := &Provider[IDataFeeder]{
-		holders: make(map[string]IDataFeeder),
-		newFeeder: func(pair string, _ []string) (IDataFeeder, *errs.Error) {
-			created = append(created, pair)
-			return &stubDataFeeder{symbol: pair, warmLog: &warmed}, nil
+		deps:    &RuntimeDeps{Symbols: catalog},
+		holders: make(map[int32]IDataFeeder),
+		wsSubs:  strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
+		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
+			created = append(created, ins.Symbol)
+			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil
 		},
 	}
-	items := map[string]map[string]int{
-		"SOL/USDT": {"1h": 10},
-		"BTC/USDT": {"1h": 30},
-		"ETH/USDT": {"1h": 20},
+	items := map[int32]map[string]int{
+		pairs[0].ID: {"1h": 10},
+		pairs[1].ID: {"1h": 30},
+		pairs[2].ID: {"1h": 20},
 	}
 	_, _, _, err := p.SubWarmPairs(items, false, nil)
 	if err != nil {
@@ -894,11 +879,14 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	secondCreated := make(chan struct{})
+	catalog, _ := testPairs("BTC/USDT", "ETH/USDT")
 	provider := &Provider[IDataFeeder]{
-		holders: make(map[string]IDataFeeder),
-		newFeeder: func(pair string, _ []string) (IDataFeeder, *errs.Error) {
-			feeder := &stubDataFeeder{symbol: pair}
-			if pair == "BTC/USDT" {
+		deps:    &RuntimeDeps{Symbols: catalog},
+		holders: make(map[int32]IDataFeeder),
+		wsSubs:  strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
+		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
+			feeder := &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol}
+			if ins.Symbol == "BTC/USDT" {
 				feeder.warmLog = nil
 				feeder.warmStarted = started
 				feeder.warmRelease = release
@@ -910,7 +898,7 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 	}
 	firstDone := make(chan *errs.Error, 1)
 	go func() {
-		_, _, _, err := provider.SubWarmPairs(map[string]map[string]int{"BTC/USDT": {"1m": 1}}, false, nil)
+		_, _, _, err := provider.SubWarmPairs(map[int32]map[string]int{1: {"1m": 1}}, false, nil)
 		firstDone <- err
 	}()
 	select {
@@ -920,7 +908,7 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 	}
 	secondDone := make(chan *errs.Error, 1)
 	go func() {
-		_, _, _, err := provider.SubWarmPairs(map[string]map[string]int{"ETH/USDT": {"1m": 1}}, false, nil)
+		_, _, _, err := provider.SubWarmPairs(map[int32]map[string]int{2: {"1m": 1}}, false, nil)
 		secondDone <- err
 	}()
 	select {
@@ -971,13 +959,21 @@ func TestComparePairTFCacheUsesTimeframeTieBreak(t *testing.T) {
 	}
 }
 
+// feederTestExchangeDeps binds a feeder to an explicit offline adapter; timeframe
+// subscription resolves its alignment offsets through this adapter only.
+func feederTestExchangeDeps(name, market string) *RuntimeDeps {
+	return &RuntimeDeps{
+		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: market}}),
+		ExchangeName: name,
+		MarketType:   market,
+	}
+}
+
 func TestSubTfsReusesStableMinimumAlias(t *testing.T) {
-	oldExchange := config.Exchange
-	config.Exchange = &config.ExchangeConfig{Name: "binance", Items: map[string]map[string]interface{}{}}
-	t.Cleanup(func() { config.Exchange = oldExchange })
 	for range 100 {
 		feeder := &Feeder{
-			ExSymbol: &orm.ExSymbol{Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
+			Instrument: &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+			deps:       feederTestExchangeDeps("binance", banexg.MarketSpot),
 			States: []*PairTFCache{
 				{TimeFrame: "900s", TFSecs: 900},
 				{TimeFrame: "15m", TFSecs: 900},
@@ -991,14 +987,11 @@ func TestSubTfsReusesStableMinimumAlias(t *testing.T) {
 }
 
 func TestDBSeriesFeederPhysicalConsumerAuthorization(t *testing.T) {
-	oldExchange := config.Exchange
-	oldTimeRange := config.TimeRange
-	config.Exchange = &config.ExchangeConfig{Name: "binance", Items: map[string]map[string]interface{}{}}
-	config.TimeRange = &config.TimeTuple{EndMS: 24 * 60 * 60 * 1000}
-	t.Cleanup(func() { config.Exchange, config.TimeRange = oldExchange, oldTimeRange })
-	symbol := &orm.ExSymbol{Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"}
+	symbol := &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	deps := feederTestExchangeDeps("binance", banexg.MarketSpot)
+	deps.Config = config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{EndMS: 24 * 60 * 60 * 1000}})
 	feeder := &DBSeriesFeeder{
-		SeriesFeeder:   SeriesFeeder{Feeder: Feeder{ExSymbol: symbol}},
+		SeriesFeeder:   SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps}},
 		TfSeriesLoader: &TfSeriesLoader{EndMS: 1_700_000_000_000},
 	}
 
@@ -1017,15 +1010,15 @@ func TestDBSeriesFeederPhysicalConsumerAuthorization(t *testing.T) {
 }
 
 func TestHistProviderMakeFeedersUsesStableCategoryAndKeyOrder(t *testing.T) {
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "SAME/USDT"}
-	holderA := &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{ExSymbol: symbol}}}
-	holderZ := &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{ExSymbol: symbol}}}
-	tradeA, tradeZ := &TradeFeeder{ExSymbol: symbol}, &TradeFeeder{ExSymbol: symbol}
+	symbol := &orm.Instrument{ID: 1, Symbol: "SAME/USDT", Base: "SAME", Quote: "USDT"}
+	holderA := &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{Instrument: symbol}}}
+	holderZ := &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{Instrument: symbol}}}
+	tradeA, tradeZ := &TradeFeeder{Instrument: symbol}, &TradeFeeder{Instrument: symbol}
 	seriesA := &HistSeriesFeeder{info: &orm.SeriesInfo{Name: "macro", TimeFrame: "1m"}, target: symbol}
 	seriesZ := &HistSeriesFeeder{info: &orm.SeriesInfo{Name: "macro", TimeFrame: "1m"}, target: symbol}
 	provider := &HistProvider{
-		Provider: Provider[IHistDataFeeder]{holders: map[string]IHistDataFeeder{"z": holderZ, "a": holderA}},
-		trades:   map[string]*TradeFeeder{"z": tradeZ, "a": tradeA},
+		Provider: Provider[IHistDataFeeder]{holders: map[int32]IHistDataFeeder{2: holderZ, 1: holderA}},
+		trades:   map[int32]*TradeFeeder{2: tradeZ, 1: tradeA},
 		series:   map[string]*HistSeriesFeeder{"z": seriesZ, "a": seriesA},
 	}
 	got := provider.makeFeeders()
@@ -1102,9 +1095,9 @@ func TestRunHistFeedersRotatesExactTies(t *testing.T) {
 		&stubHistFeeder{name: "second", symbol: "same", times: []int64{100, 100}, runs: &runs},
 	}
 
-	err := RunHistFeeders(func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
-		t.Fatalf("RunHistFeeders returned error: %v", err)
+		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
 
 	want := []histFeederBatch{
@@ -1125,9 +1118,9 @@ func TestRunHistFeedersOrdersByTimeAndSymbol(t *testing.T) {
 		&stubHistFeeder{symbol: "a", times: []int64{100, 200}, runs: &runs},
 	}
 
-	err := RunHistFeeders(func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
-		t.Fatalf("RunHistFeeders returned error: %v", err)
+		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
 
 	want := []histFeederBatch{
@@ -1152,7 +1145,7 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 	}
 	makeCalls := 0
 
-	err := RunHistFeeders(func() []IHistFeeder {
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder {
 		makeCalls++
 		if makeCalls == 1 {
 			return []IHistFeeder{base}
@@ -1160,7 +1153,7 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 		return []IHistFeeder{base, added}
 	}, versions, nil)
 	if err != nil {
-		t.Fatalf("RunHistFeeders returned error: %v", err)
+		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
 
 	want := []histFeederBatch{
@@ -1174,9 +1167,9 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 }
 
 func TestRunHistFeedersHandlesEmptyFeeders(t *testing.T) {
-	err := RunHistFeeders(func() []IHistFeeder { return nil }, make(chan int, 1), nil)
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
 	if err != nil {
-		t.Fatalf("RunHistFeeders returned error: %v", err)
+		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
 }
 
@@ -1187,21 +1180,23 @@ func TestRunHistFeedersWithRuntimeDepsRejectsNilDeps(t *testing.T) {
 	}
 }
 
-func withBacktestMode(t *testing.T, seed uint64) {
-	prevMode, prevSeed := core.BackTestMode, config.Data.BTBarOrderSeed
-	core.BackTestMode = true
-	config.Data.BTBarOrderSeed = seed
-	t.Cleanup(func() { core.BackTestMode, config.Data.BTBarOrderSeed = prevMode, prevSeed })
+// barOrderTestDeps selects the replay ordering mode explicitly: backtests hash
+// same-bar symbols with the configured seed, other modes keep symbol order.
+func barOrderTestDeps(backtest bool, seed uint64) *RuntimeDeps {
+	return &RuntimeDeps{
+		Core:   &core.State{BackTestMode: backtest},
+		Config: config.NewSnapshotWithDirs(&config.Config{BTBarOrderSeed: seed}, "", ""),
+	}
 }
 
-func replaySymbolOrder(t *testing.T, symbols []string, times []int64) []histFeederBatch {
+func replaySymbolOrder(t *testing.T, deps *RuntimeDeps, symbols []string, times []int64) []histFeederBatch {
 	var runs []histFeederBatch
 	feeders := make([]IHistFeeder, 0, len(symbols))
 	for _, sym := range symbols {
 		feeders = append(feeders, &stubHistFeeder{symbol: sym, times: times, runs: &runs})
 	}
-	if err := RunHistFeeders(func() []IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
-		t.Fatalf("RunHistFeeders returned error: %v", err)
+	if err := RunHistFeedersWithRuntimeDeps(deps, func() []IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
+		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
 	return runs
 }
@@ -1209,7 +1204,7 @@ func replaySymbolOrder(t *testing.T, symbols []string, times []int64) []histFeed
 // issue 112: backtests order same-bar symbols by hash(bar time, symbol, seed): reproducible, not alphabetical,
 // independent of the input slice order and roughly uniform in "who is first".
 func TestRunHistFeedersNeutralBarPriority(t *testing.T) {
-	withBacktestMode(t, 0)
+	deps := barOrderTestDeps(true, 0)
 	var symbols []string
 	for i := 0; i < 24; i++ {
 		symbols = append(symbols, fmt.Sprintf("S%02d/USDT", i))
@@ -1218,11 +1213,11 @@ func TestRunHistFeedersNeutralBarPriority(t *testing.T) {
 	for i := range times {
 		times[i] = int64(i+1) * 900000
 	}
-	base := replaySymbolOrder(t, symbols, times)
+	base := replaySymbolOrder(t, deps, symbols, times)
 	rev := slices.Clone(symbols)
 	slices.Reverse(rev)
 	for i := 0; i < 20; i++ {
-		if got := replaySymbolOrder(t, rev, times); !reflect.DeepEqual(got, base) {
+		if got := replaySymbolOrder(t, deps, rev, times); !reflect.DeepEqual(got, base) {
 			t.Fatalf("run %d differs from baseline", i)
 		}
 	}
@@ -1244,19 +1239,14 @@ func TestRunHistFeedersNeutralBarPriority(t *testing.T) {
 		t.Fatalf("first-place counts not uniform, chi2=%.1f: %v", chi, first)
 	}
 	// seed changes the order
-	core.BackTestMode = true
-	config.Data.BTBarOrderSeed = 7
-	if got := replaySymbolOrder(t, symbols, times); reflect.DeepEqual(got, base) {
+	if got := replaySymbolOrder(t, barOrderTestDeps(true, 7), symbols, times); reflect.DeepEqual(got, base) {
 		t.Fatal("seed has no effect")
 	}
 }
 
 // non-backtest keeps symbol-ascending order
 func TestRunHistFeedersLiveKeepsSymbolOrder(t *testing.T) {
-	prev := core.BackTestMode
-	core.BackTestMode = false
-	defer func() { core.BackTestMode = prev }()
-	runs := replaySymbolOrder(t, []string{"c", "b", "a"}, []int64{100})
+	runs := replaySymbolOrder(t, barOrderTestDeps(false, 0), []string{"c", "b", "a"}, []int64{100})
 	if runs[0].symbol != "a" || runs[1].symbol != "b" || runs[2].symbol != "c" {
 		t.Fatalf("got %v", runs)
 	}

@@ -35,7 +35,7 @@ func TestTransferExportNeedsNoExchangeAdapter(t *testing.T) {
 	q := NewWithStorage(db, &Storage{})
 	p := utils.NewPrgBar(1, "test")
 	defer p.Close()
-	f, err := exportKlines(q, context.Background(), &ExportKlineJob{ExSymbol: &ExSymbol{ID: 1, Symbol: "BTC/USDT:USDT"}, TimeFrame: "1d", StartMS: 1735689600000, StopMS: 1736294400000}, t.TempDir(), nil, p)
+	f, err := exportKlines(q, context.Background(), &ExportKlineJob{Instrument: &Instrument{ID: 1, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d", StartMS: 1735689600000, StopMS: 1736294400000}, t.TempDir(), nil, p)
 	if f != nil {
 		defer f.Close()
 	}
@@ -64,8 +64,8 @@ func TestTransferImportFailureDoesNotHangWorkers(t *testing.T) {
 		}
 		file.Close()
 	}
-	symbols := NewSymbolState()
-	if err := symbols.SetExSymbols([]*ExSymbol{{ID: 9, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"}}); err != nil {
+	symbols := NewCatalog()
+	if err := symbols.SetInstruments([]*Instrument{{ID: 9, Scope: "binance", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan bool, 1)
@@ -197,7 +197,7 @@ func TestTransferRejectsEmptyOrUnfinishedBeforeMutation(t *testing.T) {
 			}
 			f.Close()
 			os.WriteFile(filepath.Join(dir, "kline1.dat"), nil, 0600)
-			e := ImportDataWithDeps(dir, 1, KDataTransferDeps{Storage: &Storage{}, Symbols: NewSymbolState(), KlineOptions: &KlineRuntimeOptions{}}, nil)
+			e := ImportDataWithDeps(dir, 1, KDataTransferDeps{Storage: &Storage{}, Symbols: NewCatalog(), KlineOptions: &KlineRuntimeOptions{}}, nil)
 			if e == nil || strings.Contains(e.Error(), "storage pool") {
 				t.Fatalf("invalid archive reached target storage: %v", e)
 			}
@@ -279,7 +279,7 @@ func TestTransferZeroLengthFrameRejected(t *testing.T) {
 
 func TestTransferPoolWrapperBeginsBeforeSavepoint(t *testing.T) {
 	q := New(&SubQueries{db: beginDelegatingDB{}})
-	_, err := q.insertOHLCVSeriesPg("1d", nil)
+	_, err := q.insertOHLCVSeriesPg(BarFamilyByName(BarFamilyCrypto), "1d", nil)
 	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
 		t.Fatalf("did not call underlying Begin: %v", err)
 	}
@@ -316,14 +316,14 @@ func TestTransferWrappedRootCommitsAndOuterTransactionRemainsOwned(t *testing.T)
 	root := &transferRootDB{tx: tx}
 	q := New(&SubQueries{db: root})
 	rows := []*DataSeries{{Sid: 99, TimeMS: 1735689600000, EndMS: 1735776000000, Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0}}}
-	if _, err := q.insertOHLCVSeriesPg("1d", rows); err != nil {
+	if _, err := q.insertOHLCVSeriesPg(BarFamilyByName(BarFamilyCrypto), "1d", rows); err != nil {
 		t.Fatal(err)
 	}
 	if root.begins != 1 || tx.commits != 1 || len(tx.execs) < 2 || !strings.HasPrefix(tx.execs[0], "SAVEPOINT ") {
 		t.Fatalf("root transaction missing: begins=%d commits=%d execs=%v", root.begins, tx.commits, tx.execs)
 	}
 	outer := New(&SubQueries{db: tx})
-	if _, err := outer.insertOHLCVSeriesPg("1d", rows); err != nil {
+	if _, err := outer.insertOHLCVSeriesPg(BarFamilyByName(BarFamilyCrypto), "1d", rows); err != nil {
 		t.Fatal(err)
 	}
 	if tx.commits != 1 {
@@ -418,7 +418,7 @@ func TestTransferContextThroughRetryAndCommit(t *testing.T) {
 			t.Fatalf("%s lost caller context", call.name)
 		}
 	}
-	if !reflect.DeepEqual(names, []string{"SAVEPOINT banbot_kline_copy", "COPY", "ROLLBACK TO SAVEPOINT banbot_kline_copy", "DELETE FROM kline_1d WHERE sid = $1 AND time >= $2 AND time < $3", "COPY", "RELEASE SAVEPOINT banbot_kline_copy", "COMMIT"}) {
+	if !reflect.DeepEqual(names, []string{"SAVEPOINT banbot_kline_copy", "COPY", "ROLLBACK TO SAVEPOINT banbot_kline_copy", "DELETE FROM bar_crypto_1d WHERE sid = $1 AND time >= $2 AND time < $3", "COPY", "RELEASE SAVEPOINT banbot_kline_copy", "COMMIT"}) {
 		t.Fatalf("unexpected transaction operations: %v", names)
 	}
 }

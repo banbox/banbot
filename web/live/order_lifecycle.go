@@ -21,7 +21,7 @@ func (h *apiHandlers) getOrderLifecycle(c *fiber.Ctx) error {
 		if err != nil || id <= 0 {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid order ID")
 		}
-		if !h.runtime() {
+		if h.deps.Trading == nil {
 			return fiber.ErrNotFound
 		}
 		manager, ok := h.deps.Trading.OrderManager(account).(*biz.HubOrderMgr)

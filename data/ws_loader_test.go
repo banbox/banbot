@@ -135,10 +135,15 @@ func TestWsSymbolArchiveURLUsesAdapterCapabilityAndSupportsOverrides(t *testing.
 		t.Fatalf("adapter archive URL = %q, %v; want %q", got, err, want)
 	}
 
+	// Without an explicit adapter there is no archive source at all.
 	if got := info.DownUrl(); got != "" {
-		t.Fatalf("legacy archive URL without capability = %q, want empty", got)
+		t.Fatalf("archive URL without runtime exchange = %q, want empty", got)
 	}
-	if _, err := info.archiveURL(); err == nil || err.Code != errs.CodeNotSupport {
+	if _, err := info.archiveURL(); err == nil || err.Code != errs.CodeParamInvalid {
+		t.Fatalf("missing exchange archive error = %v, want CodeParamInvalid", err)
+	}
+	noArchive := &RuntimeDeps{Exchange: &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}}
+	if _, err := info.archiveURLForDeps(noArchive); err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("unsupported archive error = %v, want CodeNotSupport", err)
 	}
 
@@ -150,7 +155,11 @@ func TestWsSymbolArchiveURLUsesAdapterCapabilityAndSupportsOverrides(t *testing.
 }
 
 func TestWsDataLoaderUnsupportedArchiveReturnsStructuredError(t *testing.T) {
-	loader := &WsDataLoader{cacheDir: t.TempDir(), httpClient: http.DefaultClient}
+	loader := &WsDataLoader{
+		cacheDir:   t.TempDir(),
+		httpClient: http.DefaultClient,
+		deps:       &RuntimeDeps{Exchange: &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "okx", MarketType: banexg.MarketSpot}}},
+	}
 	info := testWsLoaderSymbol()
 	info.ExgId = "okx"
 	if _, err := loader.downloadJob(info); err == nil || err.Code != errs.CodeNotSupport {

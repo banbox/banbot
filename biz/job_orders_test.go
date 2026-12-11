@@ -22,10 +22,6 @@ func (s *jobOrderProcessorStub) ProcessOrders(job *strat.StratJob) ([]*ormo.InOu
 }
 
 func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
-	legacy := &jobOrderProcessorStub{}
-	old := accOdMgrs
-	accOdMgrs = map[string]IOrderMgr{config.DefAcc: legacy, "same": legacy}
-	t.Cleanup(func() { accOdMgrs = old })
 	for i := 0; i < 2; i++ {
 		deps := completeTraderDepsForTest(RuntimeDeps{})
 		manager := &jobOrderProcessorStub{err: errs.NewMsg(core.ErrBadConfig, "sentinel")}
@@ -37,20 +33,14 @@ func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
 			t.Fatalf("runtime %d did not use its manager", i)
 		}
 	}
-	if len(legacy.jobs) != 0 {
-		t.Fatal("runtime job used the legacy account manager")
-	}
+	// A job that belongs to no runtime has no order manager to fall back to.
 	job := &strat.StratJob{Account: "same"}
-	if _, _, err := ProcessJobOrders(job); err != nil || len(legacy.jobs) != 1 {
-		t.Fatalf("legacy job did not use its legacy manager: %v", err)
+	if entered, exited, err := ProcessJobOrders(job); err == nil || entered != nil || exited != nil {
+		t.Fatalf("unbound job was processed: entered=%v exited=%v err=%v", entered, exited, err)
 	}
 }
 
 func TestProcessJobOrdersRejectsMissingRuntimeManager(t *testing.T) {
-	legacy := &jobOrderProcessorStub{}
-	old := accOdMgrs
-	accOdMgrs = map[string]IOrderMgr{config.DefAcc: legacy, "same": legacy}
-	t.Cleanup(func() { accOdMgrs = old })
 	deps := completeTraderDepsForTest(RuntimeDeps{})
 	for _, state := range []*strat.State{deps.Strategies, strat.NewState()} {
 		job := &strat.StratJob{Account: "same"}
@@ -62,20 +52,17 @@ func TestProcessJobOrdersRejectsMissingRuntimeManager(t *testing.T) {
 	partial := &strat.StratJob{Account: "same"}
 	partial.BindRuntimeMarket(deps.Market.Prices, deps.Clock)
 	if _, _, err := ProcessJobOrders(partial); err == nil {
-		t.Fatal("partially bound runtime used legacy manager")
+		t.Fatal("partially bound runtime accepted order processing")
 	}
 	strat.AddStratGroup("jobprocessor-test", map[string]strat.FuncMakeStrat{
 		"explicit": func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} },
 	})
 	partial = &strat.StratJob{Account: "same", Strat: strat.NewState().NewStrategy(&config.RunPolicyConfig{Name: "jobprocessor-test:explicit"})}
 	if _, _, err := ProcessJobOrders(partial); err == nil {
-		t.Fatal("explicit strategy missing its job state used legacy manager")
+		t.Fatal("explicit strategy missing its job state accepted order processing")
 	}
 	if _, _, err := ProcessJobOrders(nil); err == nil {
 		t.Fatal("nil job accepted")
-	}
-	if len(legacy.jobs) != 0 {
-		t.Fatal("incomplete runtime fell back to the legacy account")
 	}
 }
 

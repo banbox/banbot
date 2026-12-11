@@ -25,7 +25,7 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 			raw := webFactorConfig
 			if mixed {
 				raw = strings.Replace(raw, "execution:\n", "  - name: trend\n    engine: time_series\n    id: trend-ts\n    capital_weight: 0.5\nexecution:\n", 1)
-				raw += "exchange: {name: binance}\nmarket_type: linear\ntime_start: '2024-01-01'\ntime_end: '2024-01-02'\nwallet_amounts: {USDT: 10000}\nstake_currency: [USDT]\nstake_amount: 10\ndatabase: {url: postgres://local/test}\nrun_timeframes: [1m]\n"
+				raw += "markets: {crypto: {venue: binance, type: linear}}\ntime_start: '2024-01-01'\ntime_end: '2024-01-02'\nwallet_amounts: {USDT: 10000}\nbase_currency: USDT\nstake_amount: 10\ndatabase: {url: postgres://local/test}\nrun_timeframes: [1m]\n"
 			}
 			requestDir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": raw}, []string{"@config.yml"})
 			if err != nil {

@@ -4,7 +4,6 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
@@ -12,7 +11,7 @@ import (
 )
 
 func getExchange(name string, market string, t *testing.T) banexg.BanExchange {
-	exchange, err := exg.GetWith(name, market, "")
+	exchange, err := newTestExchange(name, market)
 	if err != nil {
 		t.Error(err)
 		return nil
@@ -24,7 +23,7 @@ func getExchange(name string, market string, t *testing.T) banexg.BanExchange {
 	}
 	log.Info("load exchange markets", zap.String("name", name), zap.String("mak", market),
 		zap.Int("num", len(markets)))
-	err = LoadAllExSymbols()
+	err = loadIntegrationSymbols()
 	if err != nil {
 		t.Error(err)
 		return nil
@@ -53,7 +52,7 @@ func TestGetExSymbol(t *testing.T) {
 	sort.Strings(keys)
 	var pick string
 	for _, symbol := range keys {
-		if exs := findExSymbol("binance", "linear", symbol); exs != nil {
+		if exs := integrationSymbols.Get("binance", symbol); exs != nil {
 			pick = symbol
 			break
 		}
@@ -62,18 +61,18 @@ func TestGetExSymbol(t *testing.T) {
 		t.Fatal("expected at least one cached binance linear ExSymbol")
 	}
 
-	got, err := GetExSymbol(bnb, pick)
+	got, err := integrationSymbols.ResolveExchange(bnb, pick)
 	if err != nil {
-		t.Fatalf("GetExSymbol(%q) returned error: %v", pick, err)
+		t.Fatalf("integrationSymbols.GetExSymbol(%q) returned error: %v", pick, err)
 	}
 	if got == nil {
-		t.Fatalf("GetExSymbol(%q) returned nil", pick)
+		t.Fatalf("integrationSymbols.GetExSymbol(%q) returned nil", pick)
 	}
-	if got.Exchange != "binance" {
-		t.Fatalf("expected exchange binance, got %q", got.Exchange)
+	if got.Scope != "binance" {
+		t.Fatalf("expected exchange binance, got %q", got.Scope)
 	}
-	if got.Market != "linear" {
-		t.Fatalf("expected market linear, got %q", got.Market)
+	if got.Kind != KindPerp || got.Inverse {
+		t.Fatalf("expected a linear perp, got kind %q inverse %v", got.Kind, got.Inverse)
 	}
 	if got.Symbol != pick {
 		t.Fatalf("expected symbol %q, got %q", pick, got.Symbol)

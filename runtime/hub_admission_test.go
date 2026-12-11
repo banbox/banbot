@@ -8,9 +8,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // hubAdmissionRig is one real Hub robot ("ts", the fixture's manager rebuilt with
@@ -21,21 +21,31 @@ type hubAdmissionRig struct {
 	f        *hubTSFixture
 	manager  *biz.HubOrderMgr
 	refusals func() int32
-	symbol   *orm.ExSymbol
+	symbol   *orm.Instrument
 	nextID   int64
 	epoch    uint64
 	sequence uint64
 }
 
+// holdOffBarBoundary waits out the end of the current wall-clock minute. The Hub gate counts max_simul_open per
+// entry round (barRoundMS of the live clock): an admission test that straddles a "1m" boundary sees a fresh round
+// and its limit never trips, which showed up only on a loaded machine under -race.
+func holdOffBarBoundary(guard time.Duration) {
+	if left := time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)); left < guard {
+		time.Sleep(left + 50*time.Millisecond)
+	}
+}
+
 func newHubAdmissionRig(t *testing.T, cfg *config.Config) *hubAdmissionRig {
 	t.Helper()
+	holdOffBarBoundary(10 * time.Second)
 	f := newHubTSFixture(t, nil)
 	ctx := context.Background()
 	// Release capital for the second robot (unassigned cash), then declare it.
-	if err := f.owner.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "release", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: decimal.NewFromInt(-300)}, {Amount: decimal.NewFromInt(300)}}, AtMS: 101}); err != nil {
+	if err := f.owner.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "release", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-300)}, {Amount: dnum.NewFromInt(300)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.RegisterContributor(ctx, f.owner.key, execution.HubContributorRegistration{Strategy: "other", PolicyVersion: "shared-risk-v1", Capital: decimal.NewFromInt(300), GrossLimit: decimal.NewFromInt(300), Instruments: []string{"BTC"}}); err != nil {
+	if err := f.client.RegisterContributor(ctx, f.owner.key, execution.HubContributorRegistration{Strategy: "other", PolicyVersion: "shared-risk-v1", Capital: dnum.NewFromInt(300), GrossLimit: dnum.NewFromInt(300), Instruments: []string{"BTC"}}); err != nil {
 		t.Fatal(err)
 	}
 	lease, err := f.client.ClaimStrategyWriter(ctx, f.owner.key, execution.StrategyWriterClaim{Strategy: "other", WriterID: "peer-robot", ExpectedEpoch: 0})
@@ -53,7 +63,7 @@ func newHubAdmissionRig(t *testing.T, cfg *config.Config) *hubAdmissionRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { manager.CleanUp() })
-	return &hubAdmissionRig{epoch: lease.Epoch, f: f, manager: manager, refusals: refusals.Load, symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}}
+	return &hubAdmissionRig{epoch: lease.Epoch, f: f, manager: manager, refusals: refusals.Load, symbol: &orm.Instrument{ID: 1, Symbol: "BTC"}}
 }
 
 // peerEnter opens one resting limit entry of the second robot.
@@ -62,7 +72,7 @@ func (r *hubAdmissionRig) peerEnter(t *testing.T, lot, tf string, createdMS int6
 	r.nextID++
 	r.sequence++
 	_, err := r.f.client.ApplyPendingCommand(context.Background(), r.f.owner.key, execution.PendingCommand{ID: "peer-" + lot, Strategy: "other", StrategyEpoch: r.epoch, StrategySequence: r.sequence, Lot: execution.VirtualLotID(lot), Action: execution.PendingCreate,
-		Create:   &execution.PendingCreateSpec{Instrument: "BTC", Side: execution.Buy, QuantitySteps: 10, Conditions: execution.IntentConditions{Limit: decimal.NewFromInt(50)}},
+		Create:   &execution.PendingCreateSpec{Instrument: "BTC", Side: execution.Buy, QuantitySteps: 10, Conditions: execution.IntentConditions{Limit: dnum.NewFromInt(50)}},
 		Metadata: &execution.TimeSeriesMetadata{OrderID: 900 + r.nextID, StrategyName: "other", Symbol: "BTC", TimeFrame: tf, CreatedMS: createdMS}})
 	return err
 }

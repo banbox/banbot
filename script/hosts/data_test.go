@@ -15,10 +15,10 @@ import (
 
 const minute = int64(60_000)
 
-func testSymbols(string, string) []*orm.ExSymbol {
-	return []*orm.ExSymbol{
-		{ID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"},
-		{ID: 2, Exchange: "binance", Market: "linear", Symbol: "ETH/USDT:USDT"},
+func testSymbols(string, string) []*orm.Instrument {
+	return []*orm.Instrument{
+		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
+		{ID: 2, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"},
 	}
 }
 

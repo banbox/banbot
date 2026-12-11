@@ -1,6 +1,6 @@
 # Live simulation and production deployment
 
-`bot trade` starts time-series, factor or mixed strategies from one `run_policy`. Default production and live simulation use a local Hub for shared-account execution: configure and start Hub before the robot. The default path currently supports linear perpetuals and does not establish completed end-to-end real-venue acceptance. See [Shared accounts and Hub](./execution.md) for account declarations and recovery.
+`bot trade` starts time-series, factor or mixed strategies from one `run_policy`. Default production and live simulation use a local Hub for shared-account execution: configure and start Hub before the robot. One run may hold several markets: each account is bound to one trading venue through `accounts.<name>.venue` and trades only the markets of that venue, while the other markets are read for data. An order on an instrument outside the account's markets, or of a market without a trading venue, is refused when it is placed and logged as a warning; the other instruments keep trading. Options and physically delivered contracts are not supported live (see [Options and bonds](./options_bonds.md)). This path does not establish completed end-to-end real-venue acceptance. See [Shared accounts and Hub](./execution.md) for account declarations and recovery.
 
 ::: warning Before running
 Verify strategy, data, instrument units, funding and risk limits, then validate operation in live simulation. Production requires real-session capability checks and startup reconciliation. Software protection depends on Hub and market-data availability. Changing an environment name or API key cannot replace acceptance testing.
@@ -64,7 +64,7 @@ export BanDataDir=/ban/data
 
 Edit market, database and strategy settings in `config.local.yml`. Defaults load `config.yml` followed by `config.local.yml`, with the latter taking precedence. Repeat `--config` for additional overlays. Keep account credentials in robot configuration; Hub configuration supplies public-market/database settings and the sender lease.
 
-The exchange network proxy comes from `exchange.<name>.proxy`: `no` disables the proxy; when empty, the environment/system proxy is detected once at startup and the result is shared by all exchanges, so a system proxy change after detection needs a restart. See [Network Proxy](./configuration.md#network-proxy).
+The venue network proxy comes from `venues.<venue id>.proxy`: `no` disables the proxy; when empty, the environment/system proxy is detected once at startup and the result is shared by all exchanges, so a system proxy change after detection needs a restart. See [Network Proxy](./configuration.md#network-proxy).
 
 For live simulation select `env: dry_run` and `execution.funding_policy: explicit-zero`. For production select `env: prod`, real credentials and `required-stream`. Both require instrument units, capital and risk declarations. Time-series-only entries additionally require `execution.store` and `sender_lease_dir`. `leverage` (including account-level settings) is the fixed leverage of every account instrument and is set at the venue by the Hub account owner, while a per-order leverage in a strategy request is still rejected; `fatal_stop` is enforced by the account owner on equity loss. Do not simply switch an old configuration to prod. See [Configuration](./configuration.md) and [Shared account setup](./execution.md#configure-and-start).
 
@@ -86,7 +86,7 @@ Do not start hub and spider on the same socket. Address errors from a missing Hu
 
 Stopping one robot does not automatically close positions. Hub continues existing pending orders and protection. After Hub restart, accounts await robot reauthentication and local protection is inactive until authentication. Preserve the execution directory and journals, and follow [Recovery](./execution.md#restart-and-recovery). A running process alone does not prove account recovery.
 
-An embedded production time-series robot (custom `execution.live_provider`) runs its own account without a separate Hub process and always uses the in-process Hub order manager (`execution.ts_facade` was removed and is rejected); so does the time-series part of a mixed factor + time-series robot (`SharedOrderMgr` is backtest-only). Accounts upgraded from the legacy facade (mixed accounts included) have their legacy checkpoints imported automatically, once, on first start; legacy data is left untouched and rolling back to the old facade is no longer available. See [Execution](./execution.md).
+An embedded production time-series robot (custom `execution.live_provider`) runs its own account without a separate Hub process and always uses the in-process Hub order manager (`execution.ts_facade` is not a configuration key and is rejected); so does the time-series part of a mixed factor + time-series robot (`SharedOrderMgr` is backtest-only). See [Execution](./execution.md).
 
 ### Export a deployment package from the development WebUI
 
@@ -127,26 +127,47 @@ Stop-Limit entries, OCO groups, multi-level take-profit and trailing stops work 
 - Multi-level take-profit places the next level only after the previous one fills; `MoveSLToBreakeven` moves the remaining stop-loss once that level fills.
 - The backtest-only `data_gap` / `delist` exit tags and the `bt_*` cost keys do not apply to live trading.
 
+### Continuous futures and ex-date settlement
+
+Dry-run and live trading share the back-test roll handling (`run_policy[].roll`) and expiry guard (`guard_days`): the data process watches the contract the continuous instrument maps to, relabels its bars onto the continuous series by the roll table, and the roll table is extended after each trading day's close; see [Continuous futures](./continuous_futures.md). Corporate actions such as dividends and splits are booked through the same translation as the back-test ledger, see [Corporate actions](./corp_actions.md). Embedded Hub accounts handle rolls and ex-dates as well; ex-date settlement of a remote Hub account cannot be delivered (a startup warning).
+
+
+
+### Order submission failure policy and the order-rate guard
+
+Strategy callbacks never wait for venue I/O: a command is frozen into the journal and handed to the single sender goroutine, which applies it to the owner asynchronously. Until the owner has accepted it the order reads pending; while the venue's answer is unknown it reads unknown (`HubOrderMgr.SubmitState(orderID)`) and is projected once reconciled. Each failure class is handled as follows:
+
+| Class | What the adapter reports | Automatic retry | Shown to the strategy |
+| --- | --- | --- | --- |
+| Business refusal `refused` | `SubmitReceipt{Rejected, Reason}`: the venue answered about this request and created nothing (funds/margin, price limit, not tradable, lot/min notional, no short, T+N, reduce-only, precision, account restriction, position mode) | Never | One typed rejection (`EvtOrderRejected`, reason `venue_*`); the pending entry/exit ends |
+| Rate limit / temporary `throttled` | `*SubmitThrottled` (the venue said rate limit / temporary ban, nothing created) | Exponential backoff with jitter under the same client id; attempts and total time are capped (`order_guard.throttle_*`) | When exhausted the order ends `venue_throttled`: one typed failure |
+| Unknown outcome `unknown` | Any other error (`CodeExecutionUnknown`, timeout, network error after the write, 5xx) | Never resent; the order is Unknown, blocks ordinary submission and is reconciled by client order id by the owner | The order reads pending/unknown (`HubOrderMgr.SubmitState`); past `order_guard.unknown_deadline_secs` one typed failure `venue_unknown_outcome` (the order stays Unknown and keeps being reconciled) |
+| Halted `halted` | The per-account order-rate guard tripped (`order_guard.max_orders`/`window_secs`) | Nothing is sent until `ResetOrderHalt` or a restart | The order is refused with `order_halted`; visible through `SharedAccount.OrderHalt()`, one ERROR log |
+
+A protective exit (stop-loss / take-profit trigger) refused by the venue fires again every `order_guard.protection_retry_secs`, at most `protection_attempts` times, then is given up with a typed rejection. An entry or ordinary exit that is refused ends there; the next strategy signal enters again. A refused old-leg close of a contract roll follows the same rules and is never resent at millisecond cadence (a bounded bar-cadence retry of the old leg is not implemented, see limits).
+
+Config key `order_guard` (all fields optional, defaults apply): `max_orders` (orders per window before the account halts, default 300, negative disables), `window_secs` (60), `throttle_attempts` (4), `throttle_base_ms` (250), `throttle_cap_ms` (4000), `throttle_total_ms` (10000), `protection_retry_secs` (60), `protection_attempts` (3), `unknown_deadline_secs` (900). The legacy sender (`legacy_sender.go`) never retries (`retry=0`) and is outside the rate guard.
+
 ## Live capability support matrix
 
-Live trading and live simulation always go through the execution module (Hub or embedded account). The old live order stack was deleted; capabilities that only existed in it are handled as follows: **supported**; **refused** (an error at startup or request time); **ignored** (the configuration key has no effect and a warning is logged at startup, startup is not blocked). Migration notes for each item are in the repository file `doc/project/05_biz_orders_live.md` ("support matrix").
+Live trading and live simulation always go through the execution module (Hub or embedded account). The table lists how each capability is handled on this path: **supported**; **refused** (an error at startup or request time); **ignored** (the configuration key has no effect and a warning is logged at startup, startup is not blocked). Implementation notes for each item are in the repository file `doc/project/05_biz_orders_live.md` ("support matrix").
 
 | Capability | Status | Current behaviour |
 |---|---|---|
 | Hedge (dual-side) position mode | Refused | Hub account registration check fails; positions must be one-way |
-| Spot / margin spot (`market_type: spot`/`margin`) | Refused | Startup fails with `market_type "spot" is not supported by the execution path (linear USDT-margined perpetuals only)…`; only linear perpetuals are supported |
-| Inverse and dated contracts | Refused | Rejected at startup or by the adapter |
+| Spot, stocks, linear and inverse contracts (perpetual and cash-settled dated) | Supported (per instrument) | The account registers each instrument from `execution.instruments` and the venue metadata; one settlement currency per account |
+| Options, physically delivered contracts, instruments settled in another currency than the account | Refused (per instrument) | The account returns an unsupported error when it registers the instrument; for options see [Options and bonds](./options_bonds.md) |
 | Testnet (`env: test`) | Refused | Startup fails with `testnet live trading is not supported by the execution path; use env: dry_run or prod` |
 | Per-order leverage, automatic tiered-leverage downsizing | Refused | Leverage is declared per account and applied by the Hub account owner; per-order leverage is rejected and orders beyond the venue tier are rejected by the venue |
 | Dynamic `UpdatePairs`, pair rotation (`pairlists`, `pairmgr.cron`) | Refused / ignored | Pairs are fixed at startup; `UpdatePairs` returns an error, rotation keys are ignored with a warning |
 | Margin top-up `margin_add_rate`, `charge_on_bomb` | Ignored | Warning; risk is handled by owner admission and the loss breaker |
 | Limit placement `put_limit_secs`, `odbook_ttl` | Ignored | Warning; limit prices follow `order_mode`, `limit_vol_secs`, `near_limit_bps` |
 | Account polling `account_pull_secs` | Ignored | Warning; balances and equity come from the account owner |
-| Live-vs-backtest comparison `bt_in_live` | Ignored | Warning; the feature was removed |
-| Wallet snapshot persistence | Refused (not written) | `wallet_snapshot` is no longer written |
+| Live-vs-backtest comparison `bt_in_live` | Ignored | Warning; the feature does not exist |
+| Wallet snapshot persistence | Refused (not written) | `wallet_snapshot` is not written |
 | Stop-loss/take-profit/trailing stop, multi-level take-profit, OCO, order editing | Supported | See the previous section; `execution.protection_mode` selects engine monitoring or preferring native conditional orders |
 | `fatal_stop` | Supported (semantics changed) | Enforced by the account owner on equity drawdown with a persisted pause |
-| `take_over_strat` | Supported (partial) | External takeover records are restored as strategy orders; user-opened exchange positions are no longer auto-tracked |
+| `take_over_strat` | Supported (partial) | External takeover records are restored as strategy orders; user-opened exchange positions are not auto-tracked |
 | `close_on_stuck` | Supported | Closes through the account order manager when no candle arrives in time (only accounts whose manager is registered in this runtime) |
 
 ## 4. Notifications, DashBoard, and Monitoring

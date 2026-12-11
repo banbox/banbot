@@ -39,7 +39,7 @@ func TestManagedEnvironmentEndAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			row := &orm.DataSeries{Source: "kline", Sid: symbol.ID, ExSymbol: symbol, TimeFrame: "1m", Values: map[string]any{"custom": int64(7)}}
+			row := &orm.DataSeries{Source: "kline", Sid: symbol.ID, Ins: symbol, TimeFrame: "1m", Values: map[string]any{"custom": int64(7)}}
 			if mode == "foreign" {
 				row.Sid++
 			}

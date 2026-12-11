@@ -3,9 +3,9 @@
   import { untrack } from 'svelte';
   import { getApi, postApi } from '$lib/netio';
   import SuggestTags from '$lib/SuggestTags.svelte';
-  import { periods, exchanges, getMarkets } from '$lib/common';
+  import { periods } from '$lib/common';
   import {alerts} from '$lib/stores/alerts';
-  import type { ExSymbol } from '$lib/dev/common';
+  import type { SymbolView, MarketRef } from '$lib/dev/common';
   import {displayTimezone} from '$lib/stores/timezone';
   import {parseInputTime} from '$lib/dateutil'
   import {modals} from '$lib/stores/modals';
@@ -28,7 +28,8 @@
     initialTab?: 'download' | 'export' | 'import' | 'purge' | 'correct';
   } = $props();
 
-  let marketOptions = getMarkets();
+  // Markets of the runtime; a download, purge or correction works on one of them, named by label.
+  let marketOptions = $state<MarketRef[]>([]);
   
   let editor: CodeMirror | null = $state(null);
   let activeTab = $state('download');
@@ -37,8 +38,6 @@
   // 工具表单数据
   let form = $state({
     exportDir: '',
-    exchange: '',
-    exgReal: '',
     market: '',
     symbols: [] as string[],
     periods: [] as string[],
@@ -47,21 +46,18 @@
     concurrency: 4,
     importDir: '',
     yamlConfig: `klines:
-  - exchange: 'binance'
-    exg_real: ''
+  - venue: 'binance'
     market: 'spot'
     timeframes: ['1m', '5m', '15m', '1h', '1d']
     time_range: '20240101-20250101'
     symbols: []
 #adj_factors:
-#  - exchange: ''
-#    exg_real: ''
+#  - venue: ''
 #    market: ''
 #    time_range: '20210101-20250101'
 #    symbols: []
 #calendars:
-#  - exchange: ''
-#    exg_real: ''
+#  - venue: ''
 #    market: ''
 #    time_range: '20210101-20250101'`
   });
@@ -70,13 +66,12 @@
   let prefilled = $state(false);
   let restorePrefill = $state<() => void>();
   $effect(() => registerFormPrefill('data_download', (fields) => {
-    const mapped = mapDownloadPrefill(fields, { exchanges, markets: marketOptions.map(item => item.value), periods });
+    const mapped = mapDownloadPrefill(fields, { markets: marketOptions.map(item => item.label), periods });
     if (!mapped.ok) return { applied: false, reason: mapped.reason, detail: mapped.detail };
     const before = { ...form, symbols: [...form.symbols], periods: [...form.periods] };
     const wasOpen = show, tab = activeTab;
     const next = mapped.values;
     setActiveTab('download');
-    if (next.exchange !== undefined) form.exchange = next.exchange;
     if (next.market !== undefined) form.market = next.market;
     if (next.symbols !== undefined) form.symbols = next.symbols;
     if (next.periods !== undefined) form.periods = next.periods;
@@ -110,16 +105,19 @@
   });
 
   $effect(() => {
-    const exchange = form.exchange;
     const market = form.market;
-    if(!exchange || !market) return;
+    if (!show) return;
     setTimeout(() => {
       symbols = [];
       getApi(`/dev/symbols`, {
-        exchange: exchange,
         market: market,
         limit: 10000,
       }).then(rsp => {
+        if (Array.isArray(rsp.markets)) {
+          marketOptions = rsp.markets;
+          // a runtime with one market needs no choice
+          if (!market && rsp.markets.length === 1) form.market = rsp.markets[0].label;
+        }
         if(rsp.code != 200){
           console.error(rsp);
           alerts.error(rsp.msg || 'get symbols failed');
@@ -129,7 +127,7 @@
           return;
         }
         let res: string[] = [];
-        rsp.data.forEach((item: ExSymbol) => {
+        rsp.data.forEach((item: SymbolView) => {
           res.push(item.symbol);
         });
         symbols = res;
@@ -155,8 +153,6 @@
     let params: Record<string, any> = {
       action: activeTab,
       folder: activeTab === 'export' ? form.exportDir : form.importDir,
-      exchange: form.exchange,
-      exgReal: form.exgReal,
       market: form.market,
       pairs: form.symbols,
       periods: form.periods,
@@ -271,27 +267,11 @@
         {#if ['download', 'purge', 'correct'].includes(activeTab)}
           <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
             <label class="flex flex-col gap-1 text-sm">
-              <span class="bb-muted">{m.exchange()}</span>
-              <select id="exchange" class="select select-sm w-full" required bind:value={form.exchange}>
-                {#each exchanges as exchange}
-                  <option value={exchange}>{exchange}</option>
-                {/each}
-              </select>
-            </label>
-
-            {#if form.exchange == 'china'}
-            <label class="flex flex-col gap-1 text-sm">
-              <span class="bb-muted">{m.exg_real()}</span>
-              <input id="exgReal" type="text" class="input input-sm w-full" bind:value={form.exgReal} />
-            </label>
-            {/if}
-
-            <label class="flex flex-col gap-1 text-sm">
               <span class="bb-muted">{m.market()}</span>
               <select id="market" class="select select-sm w-full" required bind:value={form.market}>
-                <option value="">{m.any()}</option>
-                {#each marketOptions as market}
-                  <option value={market.value}>{market.title}</option>
+                {#if marketOptions.length !== 1}<option value=""></option>{/if}
+                {#each marketOptions as market (market.label)}
+                  <option value={market.label}>{market.label} · {market.data_venue}{market.type ? ` · ${market.type}` : ''}</option>
                 {/each}
               </select>
             </label>

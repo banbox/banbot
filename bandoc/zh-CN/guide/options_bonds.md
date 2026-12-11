@@ -1,0 +1,294 @@
+# 期权与债券
+
+banbot 可以在**回测**中模拟场内期权与现券的交易：权利金与空头保证金、到期结算、应计利息与付息都由账户账本按品种规则处理。**实盘与实时模拟盘（`env: prod`、`env: dry_run`）不支持期权**，账户会按品种拒绝；债券的付息与到期兑付也不在实盘账户账本的处理范围内。本页说明哪些能用、哪些被拒绝以及如何配置。品种规则的通用说明见[交易规则](./trading_rules.md)，市场的写法见[多市场配置](./multi_market.md)。
+
+## 支持范围
+
+| 能力 | 回测 | 实盘 / 实时模拟盘 |
+| --- | --- | --- |
+| 期权买入（单腿） | 支持：全额支付权利金，无保证金 | 拒绝（按品种） |
+| 期权卖出（单腿空头） | 支持：需要保证金模型和标的价格 | 拒绝（按品种） |
+| 期权到期现金结算 | 支持 | 拒绝 |
+| 实物交割期权 | 到期自动平仓或行权入标的（见下文） | 拒绝 |
+| 多腿组合、组合保证金 | 不支持 | 不支持 |
+| 反向（币本位）期权 | 不支持 | 不支持 |
+| 债券买卖（净价 + 应计利息） | 支持，需要已入库的债券条款 | 按现货类品种注册，取决于下单场所是否列出该品种 |
+| 债券付息、到期兑付 | 支持 | 账户账本不处理 |
+| 债券卖空 | 取决于规则 profile（`bond` 为不允许） | 同左 |
+
+### 实盘如何拒绝期权
+
+实盘（`env: prod`）账户在启动时逐个注册品种。期权品种被账户拒绝，其它品种不受影响（`env: dry_run` 的模拟账户由账本自己撮合，接受单腿期权；`Store` 账户上的期权到期与行权事件仍是类型化未支持）：
+
+- 启动日志出现告警 `instrument is not traded by this account: its orders are refused`，附带原因。
+- 原因是类型化错误 `*execution.UnsupportedError`（`errors.Is(err, execution.ErrUnsupported)` 为真），文本为 `execution: live option execution (research/paper only: single-leg options are simulated by the account ledger in back-tests and dry runs; the shared account store has no lot attribution for option expiry, exercise or short margin, and multi-leg orders and portfolio margin are not modelled) is not supported (<品种>)`。
+- 策略对该品种下单时，请求被拒绝并返回错误码 `errs.CodeNotSupport`，日志为 `order refused: the instrument is not traded by this account`；没有任何订单发往场所，账户的其它品种继续交易。
+
+同样按品种拒绝的还有：
+
+| 情形 | 错误文本 |
+| --- | --- |
+| 实物交割的合约 | `physical delivery of a contract (the ledger settles contracts in cash)` |
+| 结算币与账户结算币不同的品种 | `instrument settled in X on an account whose settlement currency is Y` |
+| 品种所在市场没有下单场所（`broker`） | `market <标签> has no broker: <品种> can only be researched and backtested` |
+
+实盘能力的完整列表见[实盘交易](./live_trading.md)。
+
+## 期权
+
+### 规则
+
+期权规则在 profile 的 `kind: option` 条目中，内置的 `crypto` 与 `us_stock` 两个 profile 带有期权规则：
+
+| 项 | `us_stock` | `crypto` |
+| --- | --- | --- |
+| 做空 | 允许 | 允许 |
+| 数量步长 | 1 张，不限整手 | 来自场所 |
+| 多头保证金 | 无，权利金全额支付（`margin.mode: rate`、`rate: 1`） | 同左 |
+| 空头保证金模型 `margin.option` | `{rate: 0.2, floor: 0.1}` | `{rate: 0.2, floor: 0.1}` |
+| 佣金 | 每张 0.65，单笔最低 1.00 | 费率 0.0003（吃单与挂单） |
+| 实物交割到期处理 `settlement.exercise_policy` | `auto_close` | 未设置（等同 `auto_close`） |
+
+合约乘数、最小变动价位、行权方式（欧式 / 美式）、交割方式、行权价、到期日和标的来自场所的品种数据，不来自 profile。
+
+::: warning 这些数值是近似
+`margin.option` 的 20% / 10% 取自美国股票期权的未备兑保证金公式，是券商实际要求的近似；用在加密货币期权上只是保守的占位，交易所按组合或自己的档位计算保证金。两个 profile 的期权佣金在 profile 中标记为 UNVERIFIED（未核实的券商默认值，不是交易所规则）。场所自己报告的保证金金额与费率优先于这些默认值。用这些数值得到的回测结果不能当作实际保证金占用和成本。
+:::
+
+### 权利金与保证金
+
+- **买入**：全额支付权利金（价格 × 数量 × 合约乘数）和手续费，不占用保证金。
+- **卖出开仓**：每单位标的的保证金为
+
+  `权利金 + max(rate × 标的价 − 虚值额, floor × 基数)`
+
+  其中看涨期权的基数是标的价，看跌期权的基数是行权价。场所报告了每张合约的保证金金额时使用场所的金额。
+- 既没有场所金额、profile 也没有声明 `margin.option` 时，空头订单以 `no_margin_model` 被拒绝，不会按零保证金放行。
+- 声明了模型但取不到标的价格时，空头订单以 `underlying_unavailable` 被拒绝。标的需要在同一次回测中有行情。
+
+拒单以 `EvtOrderRejected` 事件通知策略，`evt.Reject.Reason` 为上述代码。
+
+### 到期与行权
+
+| 交割方式 | 到期时账本的处理 |
+| --- | --- |
+| 现金交割（或交割方式未知） | 按标的在到期时的价格结算内在价值，持仓清零 |
+| 实物交割，`exercise_policy: auto_close`（默认） | 不做实物交割：到期时以期权最近的价格平仓 |
+| 实物交割，`exercise_policy: exercise` | 行权入标的：期权腿按内在价值了结，标的腿按行权价建仓。标的须已登记在同一账户、为全额支付的现货类品种且结算币相同；义务方需要卖空标的时，标的规则须允许做空。行权无法完成时回退为平仓 |
+
+- 账本了结持仓时，策略的未平仓订单随之关闭：现金结算到期按内在价值（每份）、离场标签 `expiry`；物理交割期权自动平仓按期权最近价、标签 `expiry`；行权时期权腿按内在价值、标签 `exercise`（标的腿只在账户账本）；债券到期按兑付价（每 100 面值）、标签 `redeem`。
+- 策略接口没有提前行权的入口：美式期权按到期收益估值，持有期间只能通过平仓了结。
+- `exercise_policy` 是 profile 数据，内置 profile 中只有 `us_stock` 显式设置（`auto_close`）。
+
+### 配置示例
+
+期权市场用 `type: option`（或 `kind: option`）声明，并指定带有期权规则的 profile：
+
+```yaml
+markets:
+  crypto:                # 标的所在的市场
+    data: deribit
+    type: spot
+  crypto_option:
+    data: deribit        # 只有行情场所：研究与回测
+    profile: crypto      # 标签不是内置 profile 名时必须写
+    type: option
+base_currency: USD
+wallet_amounts: {USD: 100000}
+stake_amount: 1000
+run_timeframes: [1h]
+run_policy:
+  - name: Demo
+    markets: [crypto_option]
+```
+
+期权合约用 `pairs` 或品种池指定。
+
+### 标的
+
+期权的标的必须在证券主表中：场所给出的标的代码会解析为主表中的品种（`underlying_sid`）。解析不到时，回测账本注册该期权会失败，错误为 `option underlying "X" is not in the instrument catalog`。因此标的品种也要属于某个已配置的市场（如上例的 `crypto`）。
+
+### 选择合约：`option_chain`
+
+品种池的内置产出器 `option_chain` 给出某个标的在刷新时刻的期权链：只包含当时已上市且未到期的合约。
+
+```yaml
+universe:
+  producer: option_chain
+  args:
+    underlying: AAPL
+    min_days: 7          # 到期日在刷新时刻 7 天之后
+    max_days: 45         # 到期日在刷新时刻 45 天之内
+    moneyness_low: 0.9   # 行权价 / 标的价 的范围
+    moneyness_high: 1.1
+    right: call          # 可选：call 或 put
+```
+
+| 参数 | 含义 |
+| --- | --- |
+| `underlying` | 标的品种名，必填 |
+| `min_days` / `max_days` | 到期日距刷新时刻的天数范围 |
+| `strike_low` / `strike_high` | 行权价范围 |
+| `moneyness_low` / `moneyness_high` | 行权价 / 标的价的范围。标的价取刷新时刻之前最后一根已收盘 K 线的收盘价 |
+| `right` | `call` 或 `put` |
+| `tf` | 读取标的价格的 K 线周期，默认 `1d` |
+
+`underlying` 在该品种池所属的市场内解析，所以 `option_chain` 只适用于同时列出标的与其期权的市场（市场不能用 `kind: option` 把标的过滤掉）；其它情况下用 `pairs` 指定合约，或在策略中用 `s.OptionChain` 查询。用了行权价比例窗口却没有标的 K 线时报 `option_chain: no 1d bar of X before ... to place the moneyness window`。品种池的其它写法见[品种池](./universe.md)。
+
+### 策略接口
+
+下单与其它品种相同，使用 `OpenOrder` / `CloseOrders`。期权的条款与定价通过 `s.Option()` 读取：
+
+```go
+OnBar: func(s *strat.StratJob) {
+	opt, ok := s.Option()
+	if !ok {
+		return // 当前品种不是期权
+	}
+	now := s.Env.TimeStop
+	spot := 100.0 // 标的价格，由策略从标的行情取得
+	price := s.Env.Close.Get(0)
+	// 由期权价格反推隐含波动率，再算希腊字母；r 为连续复利无风险利率，q 为股息率
+	iv, err := opt.ImpliedVol(price, spot, 0.03, 0, now)
+	if err != nil {
+		return
+	}
+	greeks := opt.Greeks(spot, iv, 0.03, 0, now)
+	if opt.Years(now) > 7.0/365 && greeks.Delta < 0.3 && len(s.LongOrders) == 0 {
+		_ = s.OpenOrder(&strat.EnterReq{Tag: "low_delta"})
+	}
+},
+```
+
+| 接口 | 含义 |
+| --- | --- |
+| `s.Option()` | 返回 `OptionFacts`：`Instrument`、`Underlying`、`Right`、`Strike`、`ExpiryMS`、`Multiplier`、`Exercise`、`Delivery` |
+| `Years(atMS)` | 距到期的年数（ACT/365） |
+| `Intrinsic(spot)` | 每单位标的的内在价值 |
+| `Price(spot, vol, r, q, atMS)` | Black-Scholes-Merton 理论价，每单位标的；乘以 `Multiplier` 得到一张合约的权利金 |
+| `Greeks(spot, vol, r, q, atMS)` | `Delta`、`Gamma`、`Vega`、`Theta`、`Rho` |
+| `ImpliedVol(price, spot, r, q, atMS)` | 隐含波动率；价格超出无套利范围或已到期时返回错误 |
+| `s.OptionChain(orm.OptionChainQuery{...})` | 当前时刻的期权链，默认以本品种（或本期权的标的）为标的 |
+
+`Vega` 与 `Rho` 的单位是每 1.00（即 100 个波动率点 / 100 个百分点），`Theta` 是每年。
+
+## 债券
+
+### 规则
+
+| 项 | `bond` profile | `cn_stock` profile 中的 `asset: bond` |
+| --- | --- | --- |
+| 适用 | 经券商交易的现券（国债、公司债） | 沪深交易所上市的债券（含可转债） |
+| 报价 | 面值的百分比 | 同左 |
+| 合约乘数 | 0.01（数量为面值单位时） | 沿用 profile 默认 |
+| 应计利息 `settlement.accrued` | `true`：净价报价，买方另付应计利息 | `true` |
+| 卖出锁定 | T+0 | T+0 |
+| 做空 | 不允许 | 沿用 profile 默认 |
+| 数量 | 步长 1，不限整手 | 每手 10 张，最小变动价位 0.001 |
+| 资金交收 | T+1，卖出所得可立即用于买入 | 沿用 profile 默认 |
+| 保证金 | 全额（`margin.mode: cash`） | 沿用 profile 默认 |
+| 佣金 | 成交额的 0.00002，单笔最低 5 | 成交额的 0.00005，无最低；无印花税与过户费 |
+
+::: warning 这些数值是近似
+`bond` profile 的佣金是某一券商美国国债的默认费率（且按成交额计），公司债的实际费率更高；“数量为面值单位、乘数 0.01”是未核实的约定，按张计数的场所须由品种数据给出自己的乘数。`cn_stock` 的债券佣金、每手张数与最小变动价位同样在 profile 中标记为 UNVERIFIED。使用前请对照自己的券商与市场核对。
+:::
+
+### 报价、数量与应计利息
+
+- **价格**是每 100 面值的价格（面值的百分比）。
+- **数量单位**来自债券条款的 `qty_unit`：
+
+| `qty_unit` | 数量的含义 | 合约乘数 |
+| --- | --- | --- |
+| `face` | 面值单位 | 0.01 |
+| `bonds` | 张数 | 面值 / 100 |
+
+  数据源没有声明时为空，按 profile 的面值约定处理。
+- **净价交易**（`settlement.accrued: true`）：买入的现金流出 = 净价 × 数量 × 乘数 + 应计利息 + 手续费。应计利息按交收日计算，随持仓携带，卖出时按比例收回。
+- **账户估值**：持仓市值与浮动盈亏按净价计算，应计利息单独列示，账户权益包含应计利息。
+- **计息基准**来自债券条款：ACT/ACT、ACT/365、ACT/360 与 30/360 系列。零息与贴现债券没有应计利息。
+
+### 付息与到期
+
+回测账本按债券条款排定现金流：
+
+- **付息**：付息日现金到账。收入 = 票息 − 买入时支付的应计利息。票息按数量归入持有该债券的未平仓订单的收益。
+- **到期兑付**：到期日按面值 100 兑付，尚未收回的应计利息从已实现盈亏中扣除。兑付只在账户账本上结算，策略应在到期前自行平仓。
+
+### 债券条款
+
+债券的面值、票息率、付息频率、起息日、到期日、计息基准和数量单位存放在时序数据 `bond_info` 中，每只债券一行。回测账本注册债券时读取它，没有条款时该债券的订单失败，错误为 `bond terms of X are not stored: sync the bond_info series first`。条款由支持债券资料的行情场所提供，用 `orm.SyncBondInfo` 写入。
+
+债券 K 线存放在 `bar_bond_{周期}` 表中，除 OHLCV 外还有 `amount`、`pre_close`、`limit_up`、`limit_down`，以及可选的 `yield`（收盘时市场报出的到期收益率，小数）和 `accrued`（每 100 面值的应计利息）；数据源不提供时为空，复权不会缩放这两列。
+
+### 配置示例
+
+```yaml
+markets:
+  us_bond:
+    data: ustreasury
+    profile: bond
+    asset: bond
+    universe: {symbols: [91282CJZ5]}   # 行情场所列出的品种代码
+base_currency: USD
+wallet_amounts: {USD: 1000000}
+stake_amount: 100000
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+    markets: [us_bond]
+```
+
+市场没有写 `broker`，只能研究与回测。`bond` profile 的交易时段是连续交易，时区为 `America/New_York`；日历与时段见[交易日历与时段](./calendar_sessions.md)。
+
+### 策略接口
+
+```go
+OnBar: func(s *strat.StratJob) {
+	bond, ok, err := s.Bond()
+	if err != nil || !ok {
+		return // 不是债券，或条款尚未入库
+	}
+	now := s.Env.TimeStop
+	clean := s.Env.Close.Get(0) // 每 100 面值的净价
+	ytm, err := bond.Yield(clean, now)
+	if err != nil {
+		return
+	}
+	if ytm > 0.045 && bond.ModifiedDuration(ytm, now) < 8 && len(s.LongOrders) == 0 {
+		_ = s.OpenOrder(&strat.EnterReq{Tag: "high_yield"})
+	}
+},
+```
+
+| 接口 | 含义 |
+| --- | --- |
+| `s.Bond()` | 返回 `*strat.BondView`；品种不是债券或条款未入库时 `ok` 为 `false` |
+| `AccruedPct(atMS)` | 每 100 面值的应计利息 |
+| `Yield(clean, atMS)` | 净价对应的到期收益率（小数，按付息频率复利） |
+| `CleanPrice(yield, atMS)` | 收益率对应的净价 |
+| `ModifiedDuration(yield, atMS)` / `Convexity(yield, atMS)` | 修正久期与凸性 |
+| `YearsToMaturity(atMS)` | 距到期的年数（ACT/365） |
+| `CarryPct(atMS, days)` | 持有若干自然日的利息收入（每 100 面值）：期间应计加期间付息 |
+| `s.YieldCurve(ins, atMS)` | 读取收益率曲线，`curve.AtTenor("7Y")`、`curve.At(years)` 按期限线性插值 |
+
+收益率曲线是自定义品种 `orm.YieldCurveInstrument(source, curve, currency)` 的时序数据，用 `bot series ref-sync --curves ustreasury:par:USD` 同步。
+
+## 定价函数
+
+`pricing` 包提供上述接口背后的纯函数，也可以在策略中直接调用：
+
+| 内容 | 函数 |
+| --- | --- |
+| 欧式期权 | `BSM`、`Black76`、`BSMGreeks`、`Black76Greeks`、`ImpliedVolBSM`、`ImpliedVolBlack76`、`Intrinsic` |
+| 债券 | `Bond` 的应计利息、净价与收益率互算、久期与凸性；贴现债券 `BillPriceFromDiscount`、`BillYieldFromPrice`、`BillEquivalentYield` |
+| 收益率曲线 | `NewCurve`、`Curve.At`、`Curve.AtTenor`、`BondSpread`、`ParseTenor` |
+| 计息基准 | `ParseDayCount`、`DaysBetween`、`YearFraction` |
+
+范围限制：票息日程从到期日向前规则生成，不支持首期或末期不规则票息；不含浮动利率债、通胀挂钩债、含权债与可转债定价；期权只有欧式解析解，没有美式期权定价与波动率曲面。
+
+## 限制
+
+- 期权与债券的条款来自行情场所的品种数据，场所没有提供的条款（行权方式、交割方式、`qty_unit`）按“未知”处理，不做假设。
+- 期权回测需要期权合约自己的 K 线和标的的 K 线；框架不用定价模型合成期权价格。
+- 因子引擎只在历史事件回放（`trade --dry-run`）中支持显式声明的现金欧式期权（`valuation: cash_european_option`）；权重回放与实盘模式拒绝它，报 `runner: cash options require Events paper accounting; Weights and live Trade unsupported`。运行方式见[共享账户与 Hub](./execution.md)。

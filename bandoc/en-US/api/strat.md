@@ -24,15 +24,17 @@ Public fields:
 - `OrderOnRotation string` - Old job after its symbol is rotated out: `open` keeps allowing new orders while it holds orders; whether positions are closed is set by `pairmgr.pos_on_rotation`
 - `EachMaxLong int` - Maximum number of long orders per trading pair, -1 to disable
 - `EachMaxShort int` - Maximum number of short orders per trading pair, -1 to disable
+- `TimeFrames string` - Comma-separated time periods; split into the allowed running periods when `RunTimeFrames` is empty
 - `RunTimeFrames []string` - Allowed running time periods; when omitted, the default comes from the current Runtime configuration snapshot
 - `RefineTF interface{}` - Strategy default order-matching timeframe, e.g. `"5m"`, `12`, `"3-6"`; an explicit `run_policy[].refine_tf` takes precedence
 - `Outputs []string` - Content of the text file output by the strategy, where each string is one line
 - `Policy *config.RunPolicyConfig` - Strategy running configuration
+- `SignalMaxDelaySecs int32` - Max follow delay in seconds of this strategy's pushed signals, 0 uses `signal_push.max_delay_secs`; one order overrides it with `EnterReq.Infos["max_delay_secs"]`
 - `OnDataSubs` - Declares K-line extension columns or custom time-series subscriptions
-- `OnData` - Receives a unified `strat.DataEvent`, which embeds updated Series/latest values from `*strat.DataFields` and identifies primary K-lines, auxiliary K-lines, or custom time-series
+- `OnData` - Receives a unified `strat.DataEvent{*DataFields, Role, Symbol}`, which embeds updated Series/latest values from `*strat.DataFields`; `Role` is `DataRoleMain` (primary timeframe), `DataRoleInfo` (auxiliary K-lines), `DataRoleCustom` (custom time-series) or `DataRoleDerived` (derived expression series)
 - `OnWsData` - Receives websocket time-series events
 
-Assign `OnData` directly when there are no auxiliary or custom subscriptions. Use `RouteData(DataHandlers{...})` when event filtering is required. `OnData` cannot be configured together with `OnBar` or `OnInfoBar`.
+Assign `OnData` directly when there are no auxiliary or custom subscriptions. Use `RouteData(DataHandlers{...})` to handle events per role when filtering is required. `OnData` cannot be configured together with `OnBar` or `OnInfoBar`.
 
 ### StratJob
 Strategy task instance, responsible for executing specific trading operations.
@@ -44,13 +46,15 @@ Public fields:
 - `Exits []*ExitReq` - Exit request list
 - `LongOrders []*ormo.InOutOrder` - Long order list
 - `ShortOrders []*ormo.InOutOrder` - Short order list
-- `Symbol *orm.ExSymbol` - Currently running currency
+- `Ins *orm.Instrument` - Currently running instrument (`Ins.ID` is the sid; the same symbol in two markets is two instruments and two jobs)
+- `Mapped() *orm.Instrument` - the contract in effect for a continuous-instrument job (`Ins` itself when not continuous, `nil` before the first bar); orders carry `SignalSid()/SignalSymbol()` and `CloseOrders` / `ExitReq.SignalSid` filter by the signal instrument, see [continuous futures](../guide/strat_custom.md#continuous)
 - `TimeFrame string` - Current running time frame
 - `Account string` - Account to which the current task belongs
 - `TPMaxs map[int64]float64` - Price at maximum profit of the order
 - `OrderNum int` - Total number of unfinished orders
 - `EnteredNum int` - Number of fully/partially entered orders
 - `CheckMS int64` - Last timestamp of signal processing, 13-digit milliseconds
+- `LastBarMS int64` - End timestamp of the previous candlestick, 13-digit milliseconds
 - `MaxOpenLong int` - Maximum number of long positions, 0 for unlimited, -1 to disable
 - `MaxOpenShort int` - Maximum number of short positions, 0 for unlimited, -1 to disable
 - `CloseLong bool` - Whether to allow closing long positions
@@ -69,12 +73,17 @@ Public methods (see the [strategy guide](../guide/strat_custom.md) for usage of 
 - `CanOpen(short bool) bool`, `OpenOrder(req *EnterReq) *errs.Error`, `CloseOrders(req *ExitReq) *errs.Error`
 - `GetOrderNum(dirt float64) int`, `GetOrders(dirt float64) []*ormo.InOutOrder`, `Position(dirt float64, enterTag string) float64`, `PositionAvgPrice(dirt float64, enterTag string) float64`, `GetAvgCostPrice(odList ...*ormo.InOutOrder) float64`
 - `SetAllStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error`, `SetAllTakeProfit(...)`: nil `args` cancels; panics when `dirt` is 0 (both) and long and short orders exist at once
-- `AccountEquity() float64`: account equity (balance + unrealized PnL); during warmup or before the wallet is ready it falls back to the initial capital / default stake amount and is never 0 or NaN
+- `Rules() Rules`, `Cal() *calendar.Calendar`, `TradingDay() (int32, bool)`, `IsOpen() bool`, `MinutesSinceOpen() (float64, bool)`, `MinutesToClose() (float64, bool)`, `Exposure() (Exposure, bool)`: instrument rules, trading calendar and position facts, see [Generic facts](#facts) below
+- `Option() (OptionFacts, bool)`, `OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, error)`, `Bond() (*BondView, bool, error)`, `YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error)`: contract facts and analytics of options and bonds (`OptionFacts.Price/Greeks/ImpliedVol/Intrinsic`, `BondView.AccruedPct/Yield/CleanPrice/ModifiedDuration/Convexity/CarryPct`, backed by the pure functions of package `pricing`); see [Option and bond strategies](../guide/strat_custom.md)
+- `Fin(sub *DataSub) *FinView`, `RefFinSub(symbol, statement, period string, fields ...string) *DataSub`: point-in-time fundamentals views, declared with the package function `FinSub(statement, period string, fields ...string) *DataSub` (see [Custom Time-Series Data](../guide/custom_data.md))
+- `AccountEquity() float64`: account equity (balance + unrealized PnL, in the account base currency); during warmup or before an account reading is available it falls back to the initial capital / default stake amount and is never 0 or NaN
 - `AvailableBalance() float64`: available balance / margin, 0 when unavailable
 - `AccountDrawdown() float64`: drawdown ratio versus the equity peak since the run started, in `[0,1]`, 0 during warmup
 - `RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub`: creates a read-only K-line reference subscription (empty or `_cur_` symbol means the current symbol; an omitted `warmupNum` uses `TradeStrat.WarmupNum`); the package-level `NewRefKlineSub(s, symbol, timeframe, warmupNum...)` is equivalent
 - `RefEnv(symbol, timeframe string) *ta.BarEnv`: synchronized K-line environment of a reference stream, nil until its first bar arrives
-- `Data(sub *DataSub) *DataFields`: subscription data view; a nil `sub.ExSymbol` means the current symbol
+- `Data(sub *DataSub) *DataFields`: subscription data view; a nil `sub.Ins` means the current symbol
+- `DeriveSub(tf, expression string, aliases ...Legs) *DataSub`: declares a derived expression series subscription (`Legs` is a `map[string]string` mapping aliases of the expression to instruments)
+- `Continuous() bool`, `ContractSymbols() []string`, `OrdersOn(symbol string) []*ormo.InOutOrder`, `RollPolicy() string`, `RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs.Error`: the real contracts of a continuous-instrument job, the orders on each contract, the roll policy (`auto`/`manual`/`close_only`) and the manual roll entry
 - `OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`, `OpeningRangeWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot`, `SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot`
 - `PrevDayOHLC(anchorMinutesUTC int) (PrevOHLC, bool)`, `PrevNDaysStats(anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` (`nDays` is 1-366)
 - `DualThrustBands(anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
@@ -83,12 +92,45 @@ Public methods (see the [strategy guide](../guide/strat_custom.md) for usage of 
 
 Intraday methods take anchors as UTC minutes of the day; state is kept per job and has no lookahead: range values such as `High/Low` are 0 before `Ready`/`Completed`, and `Applicable=false` means the timeframe does not fit (1d or coarser, not aligned to the range, or coarser than the range without `AllowSingleBarFallback`).
 
+### Generic facts: Rules / Exposure / Event {#facts}
+
+None of these has a market branch: the same strategy code runs unchanged on crypto, US stocks, A-shares and futures; only the configuration and the rule set differ.
+
+`Rules` (returned by `job.Rules()`, a read-only copy):
+
+| Field | Meaning |
+| --- | --- |
+| `Known bool` | the instrument has a rule set; when false the other fields are neutral values |
+| `ShortAllowed bool` | a short may be opened; when false `OpenOrder(Short)` is rejected (`no_short`) |
+| `SellLockDays int` | N of T+N: a quantity bought is sellable N trading days later, 0 = same day |
+| `Lot, QtyStep, MinQty, MinNotional, Tick float64` | board lot, quantity step, minimum quantity, minimum notional, price tick |
+| `Multiplier float64`, `Inverse bool`, `Fractional bool` | value of one unit, inverse (coin-margined), quantities below one lot allowed |
+| `AdjustableLeverage bool`, `MaxLeverage float64` | leverage is the caller's choice; maximum leverage (0 unknown) |
+| `PriceLimit bool`, `LimitUpPct, LimitDownPct float64` | daily price lock and the regular band |
+
+`Exposure` (`job.Exposure()`, read from the account ledger, not from the strategy's own order list; `ok=false` for a real account without a ledger): `Long` and `Short` are `PositionSide{Qty, Sellable, Today, Yesterday, AvgCost, Unrealized, UnrealizedBase}` (`Sellable` excludes the T+N lock and quantity reserved by working orders; `Unrealized` is in the settlement currency, `UnrealizedBase` in the base currency), plus `Currency` (settlement), `Base` (base currency), `Mark`, `BaseKnown` and the method `Net()`.
+
+Calendar: `Cal()` is the instrument's own trading calendar (`calendar.FullDay` for around-the-clock markets); `TradingDay()` is the trading day (YYYYMMDD in the calendar's zone) of the current bar; `IsOpen()` tells whether the market is open; `MinutesSinceOpen()` is the number of minutes from the day's open to the end of the current bar; `MinutesToClose()` from the end of the current bar to the last close of the day (the early close on a half day), 0 on the closing bar; both return `ok=false` around the clock and outside trading days.
+
+`Event` (the argument of `TradeStrat.OnEvent(s, evt)`; same order and content in back-test and live, never delivered for warm-up bars):
+
+| Field | Meaning |
+| --- | --- |
+| `Kind EventKind` | `EvtSessionOpen` (the trading day opens), `EvtSessionClose` (it closed), `EvtDayRoll` (a new trading day), `EvtCorpAction` (split/dividend: price levels were rescaled, history is replayed next), `EvtContractRoll` (a continuous contract rolled), `EvtSuspend` / `EvtResume`, `EvtOrderRejected` (an entry or exit was refused) |
+| `TimeMS int64`, `Day int32` | boundary instant; trading day of session and day events |
+| `Corp *orm.AdjEvent` | the adjustment event of `EvtCorpAction` / `EvtContractRoll` |
+| `Reject *Rejection` | `EvtOrderRejected`: `Reason` (below), `Enter`, `Short`, `Tag`, `OrderID`, `Cost` (base currency), `Qty`, `Price`, `Msg` |
+
+Delivery order per main bar: queued rejections, `EvtDayRoll`, `EvtSessionOpen`, `EvtSuspend/EvtResume`, `OnData/OnBar`, `EvtSessionClose`; `EvtCorpAction/EvtContractRoll` arrive before the bar that crosses the ex-date or roll. `Rejection.Reason` values: the rule-set codes `below_lot`, `below_min_qty`, `below_min_notional`, `no_short`, `not_sellable`, `exceeds_sellable`, `suspended`, `close_only`, `limit_up`, `limit_down`, `bad_input`, and the framework codes `fx_unavailable` (the base currency cannot be converted to the settlement currency), `value_unavailable` (the account cannot be valued), `insufficient_funds`, `rounds_to_zero` (the amount rounds to zero quantity). Each reason is counted in `State.RejectCounts()` and shown in the back-test report; `OpenOrder` returns an error only for malformed requests, business refusals always arrive as `EvtOrderRejected`.
+
+Built-in examples: `examples:ma_cross` (MA cross, generic API only) and `examples:quality_stock` (fundamentals + session times + T+1 sellable quantity); source in `strat/examples`, configuration in example 5 of `doc/config.yml`.
+
 ### DataSub
 Time-series subscription information.
 
 Public fields:
 - `Source string` - Data source name; an empty value is equivalent to `kline`
-- `ExSymbol *orm.ExSymbol` - Bound trading symbol
+- `Ins *orm.Instrument` - Bound trading symbol
 - `TimeFrame string` - Data source base timeframe
 - `WarmupNum int` - Initial warmup count
 - `Fields []string` - Fields to read
@@ -105,11 +147,13 @@ Represents a job for additional product data in OnBatchInfos.
 Public fields:
 - `Job *StratJob` - Strategy job instance
 - `Env *ta.BarEnv` - Indicator runtime environment
-- `Symbol string` - Trading pair name
+- `Sid int32` - Instrument sid (the key of the `OnBatchInfos` map)
+- `Symbol string` - Display name of the instrument
+- `Data *DataFields` - Field view of derived-series batches
 
 ### BatchState / BatchMap
 
-Use `NewBatchState`, `AddTask`, `TakeReady(currMS, deterministic)`, `PendingCount` and `Reset`. All backtests use deterministic batches: within one bar, main jobs are ordered by the neutral hash `BarPriority(barMS, symbol, seed)` (not alphabetically; key order is used only when no valid bar time exists). The seed is the `bt_bar_order_seed` setting (default 0); `SetBarOrderSeed(seed uint64)` pins one on that instance and `BarOrderSeed() (uint64, bool)` reads it. Live batch order is not guaranteed; sort by strategy score when entries compete for funds. `LegacyBatchState` serves compatibility calls only.
+`BatchState` owns the batch queue and backtest batch time of one trader. Create one with `NewBatchState`; `AddTask` enqueues (task keys come from `BatchTaskKey(sid int32, info bool)`), `TakeReady(currMS, deterministic) ([]BatchReady, int)` takes the due batches, `PendingCount` queries and `Reset` clears. All backtests use deterministic batches: within one bar, main jobs are ordered by the neutral hash `BarPriority(barMS, symbol, seed)` (not alphabetically; key order is used only when no valid bar time exists). The seed is the `bt_bar_order_seed` setting (default 0); `SetBarOrderSeed(seed uint64)` pins one on that instance and `BarOrderSeed() (uint64, bool)` reads it. Live batch order is not guaranteed; sort by strategy score when entries compete for funds.
 
 `func BarPriority(barMS int64, symbol string, seed uint64) uint64` returns a symbol's neutral, reproducible priority at a bar time (lower runs first); it can be used to break ties when sorting in a callback.
 
@@ -124,7 +168,8 @@ Public fields:
 Trading pair subscription information.
 
 Public fields:
-- `Pair string` - Trading pair name
+- `Pair string` - Symbol, or `label@symbol` to name a market
+- `Market string` - Optional market label; without one the symbol is read in the market of the job's own instrument first, then in the task's other markets (a symbol listed by several of them is an error that asks for the label)
 - `TimeFrame string` - Time frame
 - `WarmupNum int` - Warmup number
 
@@ -140,11 +185,11 @@ Public fields:
 - `Limit float64` - Entry price for limit order, order will be submitted as limit order when specified; with `Stop` it makes a Stop-Limit entry
 - `Stop float64` - Entry trigger price (not a stop loss): buy orders enter when the price rises to it (vice versa for sell orders)
 - `OCOGroup string` - OCO pending-entry group: when one entry in the group fills, the other unfilled entries of the same (symbol, strategy, group) are cancelled
-- `CostRate float64` - Opening ratio, default 1x according to configuration, used for calculating LegalCost
+- `CostRate float64` - Opening ratio, default 1x according to configuration, used for calculating LegalCost (base-currency amount = default stake x CostRate)
 - `RiskRate float64` - Share of `AccountEquity()` risked at the stop loss, `[0,1]`; when `Amount`/`LegalCost` are unset and a stop price exists, `LegalCost = AccountEquity() x RiskRate / (|entry - stop| / entry)`, capped by leverage (1x for spot) and `max_stake_amt`; without a stop it falls back to the default stake amount x `CostRate`
-- `LegalCost float64` - Amount in fiat currency, ignores CostRate when specified
-- `Leverage float64` - Leverage ratio
-- `Amount float64` - Entry target amount, calculated from LegalCost and price
+- `LegalCost float64` - Spend of this order as an amount in the **account base currency (`base_currency`)**, whatever the instrument is quoted or settled in; the framework converts it with the FX rates, multiplier (inverse contracts included), margin and the lot/step rules of the instrument into a quantity; ignores CostRate when specified
+- `Leverage float64` - Leverage ratio; only effective for instruments whose rule set has adjustable leverage (`Rules().AdjustableLeverage`), ignored elsewhere
+- `Amount float64` - Entry quantity (shares, coins, contracts); when set it is not derived from an amount, but must still lie on the lot/step grid of the instrument (else it is rejected)
 - `StopLossVal float64` - Distance from entry price to stop loss price, used to calculate StopLoss
 - `StopLoss float64` - Stop loss trigger price; submitted as an exchange conditional order by default, only monitored locally when `ExgStopLoss=false`
 - `StopLossLimit float64` - Limit price used after the stop triggers (0 = market); also the trigger price when `StopLoss` is 0
@@ -195,11 +240,14 @@ Public fields:
 - `FilledOnly bool` - When True, only exit filled orders
 - `Force bool` - Whether to force exit
 - `Log bool` - Automatically log failures
+- `SignalSid int32` - Only exit orders owned by this continuous instrument (`InOutOrder.SignalSid()`), 0 = any
 
 ## Strategy Management Methods
 
-### New
-Create a new trading strategy instance.
+Strategy instances, jobs, order subscriptions and scores belong to the task's `*strat.State` (`Runtime.Strategies`; `deps.Strategies` in dependencies). The package level holds only the strategy registry (`RegisterStrategy`/`AddStratGroup`); `NewState()` snapshots the registered factories when it is created. `NewStateWithRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config, symbols *orm.Catalog, markets *exg.Markets)` creates a state bound to task dependencies. Jobs and indicator environments are keyed by `EnvKey{Sid int32, TF string}` (built with `Key(ins, tf)`), side-input jobs by `JobKey{Strat, Sid, TF}`; one symbol in two markets is two sids.
+
+### State.NewStrategy
+`(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` creates a trading strategy instance in this state's cache; it panics on a nil state or rejected policy parameters. `NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` returns a BadConfig error instead. `CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` only validates the configuration.
 
 Parameters:
 - `pol *config.RunPolicyConfig` - Strategy running configuration
@@ -207,22 +255,22 @@ Parameters:
 Returns:
 - `*TradeStrat` - Trading strategy instance
 
-### Get
-Get strategy instance based on trading pair and strategy ID.
+### State.Get
+`(s *State) Get(sid int32, stratID string) *TradeStrat` gets a strategy instance by instrument sid and strategy ID.
 
 Parameters:
-- `pair string` - Trading pair name
+- `sid int32` - Instrument sid (`orm.Instrument.ID`)
 - `stratID string` - Strategy ID
 
 Returns:
-- `*TradeStrat` - Trading strategy instance, returns nil if not exists
+- `*TradeStrat` - Trading strategy instance, nil if it does not exist
 
-### GetStratPerf
-Get strategy performance configuration.
+### State.GetStratPerf
+`(s *State) GetStratPerf(sid int32, stratID string) *config.StratPerfConfig` gets the strategy performance configuration, falling back to this state's configuration snapshot when the strategy has none of its own.
 
 Parameters:
-- `pair string` - Trading pair name
-- `strat string` - Strategy name
+- `sid int32` - Instrument sid
+- `stratID string` - Strategy ID
 
 Returns:
 - `*config.StratPerfConfig` - Strategy performance configuration
@@ -236,46 +284,48 @@ Parameters:
 
 ## Order Management Methods
 
-### GetJobs
-Get all strategy jobs for the specified account.
+### State.JobMaps
+`(s *State) JobMaps(account string) map[EnvKey]map[string]*StratJob` gets all strategy jobs of an account (copies); for read-only traversal use `JobMapsView(account)`, whose maps must not be modified. For one key use `JobMap(account, key)` / `JobMapView(account, key)`.
 
 Parameters:
 - `account string` - Account name
 
 Returns:
-- `map[string]map[string]*StratJob` - Job mapping grouped by trading pair and strategy
+- `map[EnvKey]map[string]*StratJob` - Job mapping grouped by (sid, timeframe) and strategy name
 
-### GetInfoJobs
-Get information strategy jobs for the specified account.
+### State.InfoJobMap
+`(s *State) InfoJobMap(account string) map[string]map[JobKey]*StratJob` gets the information strategy jobs of an account (copies); for read-only traversal use `InfoJobMapView(account)`.
 
 Parameters:
 - `account string` - Account name
 
 Returns:
-- `map[string]map[string]*StratJob` - Information job mapping grouped by trading pair and strategy
+- `map[string]map[JobKey]*StratJob` - Information job mapping grouped by subscription key and `JobKey`
 
-### AddOdSub
-Add order change subscription.
+### State.AddOdSub
+`(s *State) AddOdSub(acc string, cb FnOdChange)` adds an order change subscription.
 
 Parameters:
 - `acc string` - Account name
 - `cb FnOdChange` - Order change callback function
 
-### FireOdChange
-Trigger order change event.
+### FireOdChangeWithState
+`FireOdChangeWithState(state *State, acc string, od *ormo.InOutOrder, evt int)` triggers an order change event.
 
 Parameters:
+- `state *State` - Strategy state of the owning task
 - `acc string` - Account name
 - `od *ormo.InOutOrder` - Order object
 - `evt int` - Event type
 
 ## Performance Calculation Methods
 
-### CalcJobScores
-Calculate strategy job scores.
+### CalcJobScoresWithState
+`CalcJobScoresWithState(strategyState *State, coreState *core.State, orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` calculates strategy job scores; it returns an error when any of the three states is nil.
 
 Parameters:
-- `pair string` - Trading pair name
+- `account string` - Account name
+- `sid int32` - Instrument sid
 - `tf string` - Time frame
 - `stgy string` - Strategy name
 
@@ -301,24 +351,24 @@ Returns:
 
 ## System Management Methods
 
-### LoadStratJobs
-Load strategy jobs.
+### LoadStratJobsWithState
+`LoadStratJobsWithState(strategyState *State, runtimeState *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` loads strategy jobs into the owning task's strategy state; the strategy state and its order state are required.
 
 Parameters:
-- `pairs []string` - Trading pair list
-- `tfScores map[string]map[string]float64` - Time frame score mapping
+- `pairs []*orm.Instrument` - Instrument list
+- `tfScores map[int32]map[string]float64` - Time frame score mapping by sid, obtainable from `CalcPairTfScoresWithState(state, symbols, exchange, pairs)`
 
 Returns:
-- `map[string]map[string]int` - Job status mapping
-- `map[string][]*ormo.InOutOrder` - Order mapping
+- `Warms` - i.e. `map[int32]map[string]int`: warmup bar count needed per sid and timeframe
+- `map[string][]*ormo.InOutOrder` - Order mapping by account
 - `*errs.Error` - Error information
 
-### ExitStratJobs
-Exit all strategy jobs.
+### ExitStratJobsWithState
+`ExitStratJobsWithState(strategyState *State)` exits all strategy jobs of that state.
 
 ## Factor-engine integration
 
-TradeStrat is time-series; graphs and combination live in factor/runner. DataHub rawMap NULL/missing semantics coexist with numerical views.
+TradeStrat is time-series; factor graphs and combination live in factor/runner.
 
 [Factor API](factor.md) / [Guide](../guide/factor.md)
 
@@ -331,17 +381,22 @@ OnData        func(s *StratJob, data DataEvent)
 OnSymbols     func(items []string) []string
 OnCheckExit   func(s *StratJob, od *ormo.InOutOrder) *ExitReq
 OnOrderChange func(s *StratJob, od *ormo.InOutOrder, chgType int)
+OnEvent       func(s *StratJob, evt *Event)
 OnBatchJobs   func(jobs []*StratJob)
-OnBatchInfos  func(tf string, jobs map[string]*JobEnv)
+OnBatchInfos  func(tf string, jobs map[int32]*JobEnv)
 OnWsData      func(s *StratJob, evt *orm.DataSeries)
 OnPostApi     FnOnPostApi
 OnShutDown    func(s *StratJob)
 OnStratExit   func()
 ```
 
+`OnEvent` kinds: `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`; `evt.Reject.Reason` is the rejection code (`no_short`, `below_lot`, `not_sellable`, `suspended`, `fx_unavailable`, `insufficient_funds`, ...), also counted in `RejectCounts()`; never delivered during warm-up. `EnterReq` amounts are in the account base currency. `job.Rules()/Cal()/IsOpen()/TradingDay()/Exposure()` expose instrument rules, calendar and position facts.
+
+The `chgType` of `OnOrderChange` is `OdChgNew`, `OdChgEnter`, `OdChgEnterFill`, `OdChgExit`, `OdChgExitFill` or `OdChgOrderChanged` (a real order was acknowledged, changed or canceled; no fill).
+
 Compatibility callbacks: `OnBar func(s *StratJob)`, `OnInfoBar func(s *StratJob, e *ta.BarEnv, pair, tf string)`, `OnPairInfos func(s *StratJob) []*PairSub`, `OnWsTrades`, `OnWsDepth`, `OnWsKline`; also `GetDrawDownExitRate CalcDDExitRate` and `PickTimeFrame PickTimeFrameFunc`.
 
-These are callback field signatures; other configuration fields are omitted. `OnData` cannot coexist with `OnBar`/`OnInfoBar`: construction panics. Use `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ...})` to route events whose `DataFields` are already updated. `DataSub` aliases `orm.Subscription`.
+These are callback field signatures; other configuration fields are omitted. `OnData` cannot coexist with `OnBar`/`OnInfoBar`: construction panics. Use `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ..., Derived: ...})` to route events whose `DataFields` are already updated. `DataSub` aliases `orm.Subscription`.
 
 `job.Data(sub)` returns a subscription view; `DataHub.Get(tf, source, sid)` addresses the same identity. Check for nil before data arrives. `RawValue(name) (any, bool)` distinguishes missing from explicit NULL; `Series(name)` provides numeric indicator windows. Preserve custom field types instead of converting everything to float64.
 
@@ -349,10 +404,13 @@ These are callback field signatures; other configuration fields are omitted. `On
 
 Open/close requests made in `OnBatchJobs` are submitted automatically by the framework after the callback (except during warmup); requests made in `OnBatchInfos` are not submitted automatically and only log a WARN.
 
-`RegisterStrategy(name, factory)` registers a full name; `AddStratGroup` registers a group. Get running jobs from `rt.Strategies.CollectJobs()` or `LookupJob(account, pairTF, strategy)`. Package-level `New/Get/GetJobs/GetInfoJobs/AddOdSub/FireOdChange/LoadStratJobs/ExitStratJobs` are compatibility APIs and do not query independent Runtimes. For dynamic pairs pass the owning `rt.Strategies` in `PairUpdateReq.StrategyState`; see the [strategy guide](../guide/strat_custom.md).
+`RegisterStrategy(name, factory)` registers a full name; `AddStratGroup` registers a group. Get running jobs from `rt.Strategies.CollectJobs()` or `LookupJob(account string, key EnvKey, strategy string)`. For dynamic pairs the owning `rt.Strategies` must be passed in `PairUpdateReq.StrategyState`; see the [strategy guide](../guide/strat_custom.md).
 
 ### UpdatePairs
-`func (s *TradeStrat) UpdatePairs(req PairUpdateReq) (*PairUpdateResult, *errs.Error)` adds or removes symbols at runtime. `PairUpdateReq{Strat, StrategyState, Core, Exchange, Add, Remove, CloseOnRemove, ForceAdd, Reason}`; an empty `Strat` defaults to the receiver, and a different one returns an error. `PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`. Backtest only: on the execution path (live and dry_run) pairs are fixed at startup and the call returns a `pair updates are not available in this runtime…` error.
+`func (s *TradeStrat) UpdatePairs(req PairUpdateReq) (*PairUpdateResult, *errs.Error)` adds or removes symbols at runtime. `PairUpdateReq{Strat, StrategyState, Core, Exchange, Add, Remove, CloseOnRemove, ForceAdd, Reason}`; `Add`/`Remove` hold symbols (read in every market of the policy) or `label@symbol` (one market); an empty `Strat` defaults to the receiver, and a different one returns an error. `PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`. Backtest only: on the execution path (live and dry_run) pairs are fixed at startup and the call returns a `pair updates are not available in this runtime…` error.
+
+### Batch rebalancing
+`RebalanceBatchWeights(jobs []*StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult` moves the positions of the jobs toward target weights inside `OnBatchJobs` (keyed by sid; the value is the signed notional fraction of `AccountEquity()`: positive long, negative short, 0 or absent flat): it first closes/reduces to free margin, then opens/scales in from the largest amount down. `BatchRebalanceOpts{Tag, DriftThreshold, MaxGrossExposure, StopLossRate, TakeProfitRate, CallbackPct, Leverage, MinCost}`; `MinCost` is an amount in the account base currency. `InverseVolWeights(jobs []*StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64` converts directional signals by `1/NATR` into weights with `Σ|w| == targetGross`.
 
 ### Parameter validation
 In a strategy constructor, `pol.Require(cond bool, msg string)` and `pol.Requiref(cond bool, format string, args ...any)` validate parameters; when the condition fails, construction of that strategy fails and is reported as BadConfig (a configuration error) without being cached; ordinary runtime errors are not reclassified.

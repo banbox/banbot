@@ -15,8 +15,9 @@ type Snapshot struct {
 	location    *time.Location
 }
 
+// NewSnapshot creates an owned configuration snapshot without filesystem roots.
 func NewSnapshot(cfg *Config) *Snapshot {
-	return NewSnapshotWithDirs(cfg, DataDir, stratDir)
+	return NewSnapshotWithDirs(cfg, "", "")
 }
 
 // NewSnapshotWithDirs creates an owned configuration snapshot with explicit
@@ -61,8 +62,7 @@ func cloneSnapshotConfig(c *Config) *Config {
 		res.TimeRange = c.TimeRange.Clone()
 	}
 	res.WalletAmounts = maps.Clone(c.WalletAmounts)
-	res.StakeCurrency = slices.Clone(c.StakeCurrency)
-	res.ExtraMarkets = slices.Clone(c.ExtraMarkets)
+	res.FxRates = maps.Clone(c.FxRates)
 	res.FatalStop = maps.Clone(c.FatalStop)
 	res.RunTimeframes = slices.Clone(c.RunTimeframes)
 	res.Pairs = slices.Clone(c.Pairs)
@@ -80,14 +80,6 @@ func cloneSnapshotConfig(c *Config) *Config {
 	if c.Database != nil {
 		item := *c.Database
 		res.Database = &item
-	}
-	if c.Exchange != nil {
-		item := *c.Exchange
-		item.Items = make(map[string]map[string]interface{}, len(c.Exchange.Items))
-		for name, values := range c.Exchange.Items {
-			item.Items[name] = cloneStringMap(values)
-		}
-		res.Exchange = &item
 	}
 	if c.APIServer != nil {
 		item := *c.APIServer

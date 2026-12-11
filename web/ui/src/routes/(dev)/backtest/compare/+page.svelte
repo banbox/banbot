@@ -198,7 +198,7 @@
       const excess = benchmark && benchmarkExcess(equity, benchmark.points, timeWindow(task));
       if (benchmark && excess) {
         const identity = {
-          task_id, exchange: benchmark.exchange, market: benchmark.market, symbol: benchmark.symbol,
+          task_id, venue: benchmark.venue, market: benchmark.market, symbol: benchmark.symbol,
           start_utc: new Date(excess.start).toISOString(), end_utc: new Date(excess.end).toISOString()
         };
         const metrics = {

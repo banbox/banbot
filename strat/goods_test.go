@@ -1,81 +1,49 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/exg"
 	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
-func TestCalcPairTfScoresDoesNotSkipDiscoveryForFrozenStaticPairs(t *testing.T) {
-	oldMode, oldData := core.BackTestMode, config.Data
-	oldTimeframes, oldPolicies := config.RunTimeframes, config.RunPolicy
-	oldFilters, oldPairMgr := config.PairFilters, config.PairMgr
-	t.Cleanup(func() {
-		core.BackTestMode, config.Data = oldMode, oldData
-		config.RunTimeframes, config.RunPolicy = oldTimeframes, oldPolicies
-		config.PairFilters, config.PairMgr = oldFilters, oldPairMgr
-	})
+// scoringStateForTest binds a backtest strategy state whose clock is valid, so
+// K-line scoring options come only from this runtime's config.
+func scoringStateForTest(cfg *config.Config, symbols *orm.Catalog, exchange banexg.BanExchange) *State {
+	clock := btime.NewClockState(true, nil)
+	clock.SetTimeMS(1_700_000_000_000)
+	return NewStateWithRuntime(&core.State{BackTestMode: true}, clock, cfg, symbols, exg.MarketsOf(exchange))
+}
 
-	core.BackTestMode = true
-	config.Data.BTStrict = true
-	config.Data.BTNoKlineDownload = true
-	config.RunTimeframes = []string{"15m", "1h"}
-	config.RunPolicy = nil
-	config.PairFilters = nil
-	config.PairMgr = &config.PairMgrConfig{}
+func TestCalcPairTfScoresDoesNotSkipDiscoveryForFrozenStaticPairs(t *testing.T) {
+	state := scoringStateForTest(&config.Config{
+		BTStrict: true, BTNoKlineDownload: true, RunTimeframes: []string{"15m", "1h"},
+		PairMgr: &config.PairMgrConfig{},
+	}, nil, nil)
 
 	// A nil exchange proves strict static pairs still reach K-line discovery.
-	_, err := CalcPairTfScores(nil, []string{"BTC/USDT:USDT", "ETH/USDT:USDT"})
+	_, err := CalcPairTfScoresWithState(state, nil, nil, []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT:USDT"}, {ID: 2, Symbol: "ETH/USDT:USDT"}})
 	if err == nil {
-		t.Fatal("CalcPairTfScores unexpectedly skipped K-line discovery")
+		t.Fatal("CalcPairTfScoresWithState unexpectedly skipped K-line discovery")
 	}
 }
 
-func TestCalcPairTfScoresDoesNotSkipWhenFiltersAreForced(t *testing.T) {
-	oldMode, oldData := core.BackTestMode, config.Data
-	oldTimeframes, oldPolicies := config.RunTimeframes, config.RunPolicy
-	oldFilters, oldPairMgr := config.PairFilters, config.PairMgr
-	t.Cleanup(func() {
-		core.BackTestMode, config.Data = oldMode, oldData
-		config.RunTimeframes, config.RunPolicy = oldTimeframes, oldPolicies
-		config.PairFilters, config.PairMgr = oldFilters, oldPairMgr
-	})
+func TestCalcPairTfScoresWithStateRequiresExplicitExchange(t *testing.T) {
+	symbols := orm.NewCatalogForVenue("runtime")
+	state := scoringStateForTest(&config.Config{BTNoKlineDownload: true, RunTimeframes: []string{"15m"}}, symbols, nil)
 
-	core.BackTestMode = true
-	config.Data.BTStrict = true
-	config.Data.BTNoKlineDownload = true
-	config.RunTimeframes = []string{"15m"}
-	config.RunPolicy = nil
-	config.PairFilters = nil
-	config.PairMgr = &config.PairMgrConfig{ForceFilters: true}
-
-	if config.IsFrozenStaticPairs([]string{"BTC/USDT:USDT"}) {
-		t.Fatal("forced pair filters unexpectedly enabled frozen static pairs")
-	}
-}
-
-func TestCalcPairTfScoresWithSymbolStateDoesNotUseLegacyDefault(t *testing.T) {
-	oldMode, oldData := core.BackTestMode, config.Data
-	oldTimeframes, oldDefault := config.RunTimeframes, exg.Default
-	t.Cleanup(func() {
-		core.BackTestMode, config.Data = oldMode, oldData
-		config.RunTimeframes, exg.Default = oldTimeframes, oldDefault
-	})
-
-	core.BackTestMode = true
-	config.Data.BTNoKlineDownload = true
-	config.RunTimeframes = []string{"15m"}
-	exg.Default = &pairUpdateTestExchange{}
-	symbols := orm.NewSymbolStateWithIdentity("runtime", "linear")
-
-	_, err := CalcPairTfScoresWithSymbolState(symbols, nil, []string{"BTC/USDT:USDT"})
+	_, err := CalcPairTfScoresWithState(state, symbols, nil, []*orm.Instrument{{ID: 1, Scope: "binance", Symbol: "BTC/USDT:USDT"}})
 	if err == nil || err.Code != core.ErrExgNotInit {
 		t.Fatalf("explicit scoring fallback error = %v, want ErrExgNotInit", err)
+	}
+	// there is no process-wide strategy state to fall back to
+	if _, nilErr := CalcPairTfScoresWithState(nil, symbols, nil, []*orm.Instrument{{ID: 1, Scope: "binance", Symbol: "BTC/USDT:USDT"}}); nilErr == nil || nilErr.Code != core.ErrRunTime {
+		t.Fatalf("scoring without a strategy state: error = %v, want ErrRunTime", nilErr)
 	}
 }
 
@@ -84,47 +52,37 @@ func TestCalcPairTfScoresWithSymbolStateDoesNotUseLegacyDefault(t *testing.T) {
 type noMarketExchange struct {
 	banexg.BanExchange
 	getMarketCalls int
+	infoCalls      int
 }
 
 func (e *noMarketExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
 	e.getMarketCalls++
-	return nil, errs.NewMsg(errs.CodeNoMarketForPair, "unknown %s", symbol)
+	return nil, errs.NewMsg(errs.CodeSymbolInvalid, "unknown %s", symbol)
 }
 
 func (e *noMarketExchange) Info() *banexg.ExgInfo {
+	e.infoCalls++
 	return &banexg.ExgInfo{ID: "binance", MarketType: "linear"}
 }
 
-// A legacy (nil state / nil config) scoring run falls back to exg.Default. Without download (bt_no_kline_download,
-// non-strict) it reads the library: it gets as far as resolving the symbol through the default exchange and fails
-// there, not with the old "download is disabled" error.
-func TestCalcPairTfScoresLegacyNilKeepsDefaultFallback(t *testing.T) {
-	oldMode, oldData := core.BackTestMode, config.Data
-	oldTimeframes, oldDefault := config.RunTimeframes, exg.Default
-	t.Cleanup(func() {
-		core.BackTestMode, config.Data = oldMode, oldData
-		config.RunTimeframes, exg.Default = oldTimeframes, oldDefault
-	})
-
-	core.BackTestMode = true
-	config.Data.BTNoKlineDownload = true
-	config.RunTimeframes = []string{"15m"}
+// A scoring run uses the exchange it is given. Without download (bt_no_kline_download, non-strict) it reads
+// the library: it gets as far as resolving the symbol through that exchange and fails there, not with a
+// "download is disabled" error.
+func TestCalcPairTfScoresUsesGivenExchange(t *testing.T) {
 	stub := &noMarketExchange{}
-	exg.Default = stub
+	symbols := orm.NewCatalogForVenue("binance")
+	state := scoringStateForTest(&config.Config{BTNoKlineDownload: true, RunTimeframes: []string{"15m"}}, symbols, nil)
 
-	_, err := CalcPairTfScores(nil, []string{"BTC/USDT:USDT"})
+	_, err := CalcPairTfScoresWithState(state, symbols, stub, []*orm.Instrument{{ID: 1, Scope: "binance", Symbol: "BTC/USDT:USDT"}})
 	if err == nil || err.Code == errs.CodeNotSupport {
-		t.Fatalf("legacy scoring fallback error = %v, want a symbol resolution error (no download-disabled rejection)", err)
+		t.Fatalf("scoring error = %v, want a symbol resolution error (no download-disabled rejection)", err)
 	}
-	if stub.getMarketCalls == 0 {
-		t.Fatal("the default exchange was not consulted")
+	// the catalog resolves a symbol on the venue the given exchange names (it no longer asks it for the market)
+	if stub.getMarketCalls+stub.infoCalls == 0 {
+		t.Fatal("the given exchange was not consulted")
 	}
-
-	// strict replay without historical coverage is still rejected before any symbol is resolved
-	config.Data.BTStrict = true
-	stub.getMarketCalls = 0
-	_, err = CalcPairTfScores(nil, []string{"BTC/USDT:USDT"})
-	if err == nil || err.Code != errs.CodeNotSupport || stub.getMarketCalls != 0 {
-		t.Fatalf("strict without coverage: error = %v, calls %d, want CodeNotSupport and no resolution", err, stub.getMarketCalls)
+	// there is no process-wide exchange to fall back to
+	if _, nilErr := CalcPairTfScoresWithState(state, symbols, nil, []*orm.Instrument{{ID: 1, Scope: "binance", Symbol: "BTC/USDT:USDT"}}); nilErr == nil || nilErr.Code != core.ErrExgNotInit {
+		t.Fatalf("scoring without an exchange: error = %v, want ErrExgNotInit", nilErr)
 	}
 }

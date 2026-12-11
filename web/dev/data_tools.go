@@ -23,19 +23,20 @@ type DataToolsManager struct {
 }
 
 type DataToolsArgs struct {
-	Action      string `json:"action" validate:"required"`
-	Folder      string `json:"folder"`
-	Exchange    string `json:"exchange"`
-	ExgReal     string `json:"exgReal"`
-	Market      string `json:"market"`
-	Exg         banexg.BanExchange
-	Pairs       []string `json:"pairs"`
-	Periods     []string `json:"periods"`
-	StartMs     int64    `json:"startMs"`
-	EndMs       int64    `json:"endMs"`
-	Force       bool     `json:"force"`
-	Concurrency int      `json:"concurrency"`
-	Config      string   `json:"config"`
+	Action string `json:"action" validate:"required"`
+	Folder string `json:"folder"`
+	// Market is the label of the runtime market a download / purge / correct works on. It may be empty when the
+	// runtime has one market.
+	Market string `json:"market"`
+	// Exg is the data venue of that market; the server sets it.
+	Exg         banexg.BanExchange `json:"-"`
+	Pairs       []string           `json:"pairs"`
+	Periods     []string           `json:"periods"`
+	StartMs     int64              `json:"startMs"`
+	EndMs       int64              `json:"endMs"`
+	Force       bool               `json:"force"`
+	Concurrency int                `json:"concurrency"`
+	Config      string             `json:"config"`
 	run         *maintenanceRun
 }
 

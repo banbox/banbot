@@ -15,21 +15,30 @@ func TestEnsureTimescaleCompressionSkipsQuestDB(t *testing.T) {
 	}
 }
 
+// The crypto family keeps the delays the former kline tables had; every family table has a policy (see
+// TestBarTableDDLPerFamily for the other families).
 func TestCompressionPolicies(t *testing.T) {
 	want := map[string]int64{
-		"kline_1m":  5_184_000_000,
-		"kline_5m":  5_184_000_000,
-		"kline_15m": 7_776_000_000,
-		"kline_1h":  15_552_000_000,
-		"kline_1d":  94_608_000_000,
+		"bar_crypto_1m":  5_184_000_000,
+		"bar_crypto_5m":  5_184_000_000,
+		"bar_crypto_15m": 7_776_000_000,
+		"bar_crypto_1h":  15_552_000_000,
+		"bar_crypto_1d":  94_608_000_000,
 	}
-	if len(compressionPolicies) != len(want) {
-		t.Fatalf("expected %d compression policies, got %d", len(want), len(compressionPolicies))
-	}
+	seen := 0
 	for _, policy := range compressionPolicies {
-		if policy.compressAfter != want[policy.table] {
-			t.Fatalf("unexpected compression policy for %s: %d", policy.table, policy.compressAfter)
+		if !IsBarTable(policy.table) || policy.compressAfter <= 0 {
+			t.Fatalf("unexpected compression policy %+v", policy)
 		}
+		if after, ok := want[policy.table]; ok {
+			seen++
+			if policy.compressAfter != after {
+				t.Fatalf("unexpected compression policy for %s: %d", policy.table, policy.compressAfter)
+			}
+		}
+	}
+	if seen != len(want) || len(compressionPolicies) != len(StoredBarTables()) {
+		t.Fatalf("compression policies cover %d crypto tables of %d and %d tables of %d", seen, len(want), len(compressionPolicies), len(StoredBarTables()))
 	}
 }
 

@@ -9,10 +9,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/web/base"
 )
 
 type backtestListArgs struct {
@@ -145,10 +145,11 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 			OutDir:  btPath,
 		}
 	}
-	var exsMap map[string]*orm.ExSymbol
-	if cfg != nil && cfg.Exchange != nil {
+	var exsMap map[string]*base.SymbolView
+	if cfg != nil && len(cfg.Markets) > 0 {
+		// the report's markets, as far as this runtime has them
 		if symbols := s.symbols(); symbols != nil {
-			exsMap = symbols.GetExSymbolMap(cfg.Exchange.Name, cfg.MarketType)
+			exsMap = base.SymbolViewMap(symbols, s.marketSymbols(cfg.MarketLabels()...))
 		}
 	}
 

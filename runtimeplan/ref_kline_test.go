@@ -79,11 +79,11 @@ func TestInspectReportsRefKlineSubOutsideMarketUniverse(t *testing.T) {
 	}
 	found := false
 	for _, u := range output.Unsupported {
-		if u.Code == "symbol_outside_snapshot" && strings.Contains(u.Message, "SOL/USDT:USDT") {
+		if u.Code == "symbol_outside_snapshot" && strings.Contains(u.Message, "SOL") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("expected symbol_outside_snapshot for SOL/USDT:USDT, got %+v", output.Unsupported)
+		t.Fatalf("expected symbol_outside_snapshot for SOL, got %+v", output.Unsupported)
 	}
 }

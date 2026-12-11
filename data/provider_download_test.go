@@ -3,7 +3,7 @@ package data
 import "testing"
 
 func TestHistProviderDownloadGate(t *testing.T) {
-	provider := NewHistProvider(nil, nil, nil, false, nil)
+	provider := newHistTestProvider(t, histTestDeps(nil, nil, 0), nil)
 	provider.SetAllowDownload(false)
 	if err := provider.downIfNeed(); err != nil {
 		t.Fatalf("disabled download should not touch database or exchange: %v", err)

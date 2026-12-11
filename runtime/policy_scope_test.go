@@ -62,7 +62,7 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			}
 			priceTail, fundingTail, inferenceTail := false, false, false
 			for _, stream := range plan.Streams() {
-				if stream.Subscription.ExSymbol.ID == 1 {
+				if stream.Subscription.Ins.ID == 1 {
 					switch stream.Subscription.Source {
 					case "price":
 						priceTail = true

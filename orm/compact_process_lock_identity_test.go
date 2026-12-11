@@ -24,25 +24,25 @@ func TestCanonicalStorageIdentityPrefersExplicitIdentity(t *testing.T) {
 }
 
 func TestSymbolStateStorageIdentityUsesAllocatorNamespace(t *testing.T) {
-	state := NewSymbolStateWithAllocator(NewSIDAllocatorForNamespace("explicit:catalog-a"))
+	state := NewCatalogWithAllocator(NewSIDAllocatorForNamespace("explicit:catalog-a"))
 	if got := state.StorageIdentity(); got != "explicit:catalog-a" {
 		t.Fatalf("symbol state storage identity = %q, want %q", got, "explicit:catalog-a")
 	}
-	var nilState *SymbolState
+	var nilState *Catalog
 	if got := nilState.StorageIdentity(); got != "" {
 		t.Fatalf("nil symbol state storage identity = %q, want empty", got)
 	}
 }
 
 func TestCompactProcessLockRootForIdentityIgnoresLegacyConfig(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, config.Database
+	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
 	t.Cleanup(func() {
 		config.DataDir = oldDataDir
-		config.Database = oldDatabase
+		DefaultConfig().Database = oldDatabase
 	})
 
 	config.DataDir = t.TempDir()
-	config.Database = &config.DatabaseConfig{Url: "postgresql://legacy:secret@quest.example:8812/legacy"}
+	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://legacy:secret@quest.example:8812/legacy"}
 	identity := "explicit:runtime-a"
 	digest := sha256.Sum256([]byte(identity))
 	want := filepath.Join(os.TempDir(), "banbot", "compact", hex.EncodeToString(digest[:]))
@@ -52,7 +52,7 @@ func TestCompactProcessLockRootForIdentityIgnoresLegacyConfig(t *testing.T) {
 	}
 
 	config.DataDir = t.TempDir()
-	config.Database.Url = "postgresql://changed:credentials@other.example:5432/other"
+	DefaultConfig().Database.Url = "postgresql://changed:credentials@other.example:5432/other"
 	if got := CompactProcessLockRootForIdentity(identity); got != want {
 		t.Fatalf("legacy config changed explicit lock root to %q", got)
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
 	"github.com/gofiber/fiber/v2"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
@@ -98,7 +100,7 @@ func (d *deploymentService) checkedRevision() (string, error) {
 
 func paperDeployAccount(name string, account *config.AccountConfig) bool {
 	if !deployAccountName.MatchString(name) || account == nil || account.NoTrade || account.APIServer == nil ||
-		account.APIServer.Pwd != "" || len(account.Exchanges) != 0 {
+		account.APIServer.Pwd != "" || account.HasCredentials() {
 		return false
 	}
 	cost, err := bcrypt.Cost([]byte(account.APIServer.PasswordHash))
@@ -299,10 +301,25 @@ func selectDeployStrategy(base *config.UnifiedConfig, name string) (*config.Unif
 	return &source, nil
 }
 
+// soleDeployMarket returns the one market a managed paper deployment runs on: the configuration's only market,
+// which must be a linear market with a broker. nil when the configuration does not have that shape.
+func soleDeployMarket(root *config.Config) (string, *config.MarketConfig) {
+	if root == nil || len(root.Markets) != 1 {
+		return "", nil
+	}
+	for label, market := range root.Markets {
+		if market != nil && market.Type == banexg.MarketLinear && market.TradeVenue() != "" {
+			return label, market
+		}
+	}
+	return "", nil
+}
+
 func managedDeployConfig(spec *config.RunSpec, base, source *config.UnifiedConfig, draft *deployDraft) (map[string]any, error) {
 	root := base.Root
-	if root.Exchange == nil || root.Database == nil || root.MarketType != "linear" || source.Root.Exchange == nil ||
-		source.Root.Exchange.Name != root.Exchange.Name || source.Root.MarketType != root.MarketType || source.Root.ContractType != root.ContractType ||
+	// A managed paper robot trades one linear market through the Hub; research and deployment must agree on it.
+	label, market := soleDeployMarket(root)
+	if market == nil || root.Database == nil || !reflect.DeepEqual(source.Root.Markets, root.Markets) ||
 		len(source.RunPolicy) == 0 || len(source.RunPolicy) > 16 {
 		return nil, fmt.Errorf("research and deployment market must match")
 	}
@@ -315,7 +332,7 @@ func managedDeployConfig(spec *config.RunSpec, base, source *config.UnifiedConfi
 		return nil, err
 	}
 	fields := make(map[string]any)
-	for _, key := range strings.Fields("database spider_addr leverage limit_vol_secs stop_enter_bars concur_num order_type prefire stake_amount stake_pct max_stake_amt open_vol_rate max_open_orders max_simul_open wallet_amounts draw_balance_over stake_currency fatal_stop fatal_stop_hours show_lang_code display_timezone") {
+	for _, key := range strings.Fields("database spider_addr leverage limit_vol_secs stop_enter_bars concur_num order_type prefire stake_amount stake_pct max_stake_amt open_vol_rate max_open_orders max_simul_open wallet_amounts draw_balance_over base_currency fatal_stop fatal_stop_hours show_lang_code display_timezone") {
 		if value, ok := workspace[key]; ok {
 			fields[key] = value
 		}
@@ -323,17 +340,23 @@ func managedDeployConfig(spec *config.RunSpec, base, source *config.UnifiedConfi
 	// Credentials, private exchange settings, notifications, and research-time
 	// overrides never enter the managed robot. Copy the configured market fees
 	// used by Hub paper simulation.
-	exchange := map[string]any{"name": root.Exchange.Name}
-	if fees, exists := root.Exchange.Items[root.Exchange.Name]["fees"]; exists {
-		exchange[root.Exchange.Name] = map[string]any{"fees": fees}
+	clean := market.Clone()
+	clean.Options = nil
+	fields["markets"] = map[string]*config.MarketConfig{label: clean}
+	venues := make(map[string]any)
+	for _, venue := range []string{market.DataVenue(), market.TradeVenue()} {
+		if fees, exists := root.Venues[venue]["fees"]; exists {
+			venues[venue] = map[string]any{"fees": fees}
+		}
 	}
-	fields["exchange"] = exchange
+	if len(venues) > 0 {
+		fields["venues"] = venues
+	}
 	fields["name"] = "deploy-" + draft.ID
 	fields["env"] = "dry_run"
 	// The shared RunSpec loader requires a time boundary for time-series
 	// policies. Use the preview instant independently of the research window.
 	fields["time_start"] = draft.created.UTC().Format(time.RFC3339)
-	fields["market_type"], fields["contract_type"] = root.MarketType, root.ContractType
 	fields["config_version"] = 2
 	fields["pairs"] = source.Root.Pairs
 	fields["run_timeframes"] = source.Root.RunTimeframes

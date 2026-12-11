@@ -64,10 +64,16 @@ func runTimeSeriesHubSpec(ctx context.Context, args *config.CmdArgs, spec *confi
 	}()
 	for i, account := range accounts {
 		c := configs[account]
-		binding, err := robotPublicBinding(ctx, session.exchange, public, c)
+		// the account's broker is declared by the full configuration; the sessions are the public ones
+		venue, venueErr := session.accountVenue(snapshot.View(), account)
+		if venueErr != nil {
+			return venueErr
+		}
+		binding, err := robotTSBinding(ctx, venue, session.liveMarkets(), snapshot.View(), public, &c)
 		if err != nil {
 			return err
 		}
+		configs[account] = c
 		if _, err := session.prepareMixedLiveBinding(snapshot, c, &binding); err != nil {
 			return err
 		}
@@ -108,7 +114,7 @@ func robotTSHubBridge(snapshot *config.Snapshot, binding FactorLiveBinding, clie
 	slices.Sort(strategies)
 	identity := fmt.Sprintf("%s/%s/%s/%q", binding.Account.VenueSessionIdentity, binding.Account.Account, binding.Account.SettlementDomain, strategies)
 	path := filepath.Join(snapshot.DataDir, "execution", "robots", fmt.Sprintf("ts-%x.json", sha256.Sum256([]byte(identity))))
-	return &biz.HubOrderBridgeConfig{Client: client, Account: binding.Account, Bridge: *binding.Legacy.Bridge, WriterID: fmt.Sprintf("ts-%x", sha256.Sum256([]byte(path))), StatePath: path}, nil
+	return &biz.HubOrderBridgeConfig{Client: client, Account: binding.Account, Bridge: *binding.Legacy.Bridge, Refused: binding.refused, WriterID: fmt.Sprintf("ts-%x", sha256.Sum256([]byte(path))), StatePath: path}, nil
 }
 
 func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
@@ -127,6 +133,10 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	if err != nil {
 		return err
 	}
+	venue, venueErr := s.bindingVenue(snapshot.View(), &binding, c.AccountID)
+	if venueErr != nil {
+		return venueErr
+	}
 	catalog, err := data.RuntimeCatalogFromRegisteredSources()
 	if err != nil {
 		return err
@@ -144,7 +154,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	cfg.APIServer = accountDashboardConfig(snapshot.View(), c.AccountID)
 	// The SDK above has public capabilities only; private account lifecycle stays
 	// behind the Hub socket. In particular no SharedExecution owner is created.
-	rt, err := s.process.NewRuntime(runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Exchange: s.exchange, Storage: s.storage, ExchangeName: cfg.Exchange.Name, Market: cfg.MarketType, ContractType: cfg.ContractType, Pairs: cfg.Pairs, Catalog: catalog, HubMarketData: true, HubOrderBridge: bridge, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()})
+	rt, err := s.process.NewRuntime(runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, HubMarketData: true, HubOrderBridge: bridge, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()})
 	if err != nil {
 		return err
 	}
@@ -154,9 +164,13 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	rt.Core.LogFile = s.logArgs.Logfile
 	warnIgnoredExecutionConfig(snapshot.View())
 	for _, symbol := range binding.Symbols {
-		if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+		if err := rt.Symbols.CacheChecked(symbol); err != nil {
 			return err
 		}
+	}
+	// start-up sync of the runtime's markets: instruments, then the configured names (Runtime.SyncMarkets)
+	if syncErr := s.syncRuntime(ctx, rt); syncErr != nil {
+		return syncErr
 	}
 	if binding.Legacy.automatic {
 		if err := loadMixedLiveJobs(rt, &binding); err != nil {

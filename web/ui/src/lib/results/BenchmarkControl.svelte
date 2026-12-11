@@ -36,7 +36,7 @@
   <form class="flex flex-wrap items-end gap-2" onsubmit={load}>
     <label class="flex flex-col gap-1 text-sm">
       <span class="bb-muted text-xs">{m.research_benchmark_symbol()}</span>
-      <input class="input input-sm w-44" placeholder="BTC/USDT" bind:value={symbol} />
+      <input class="input input-sm w-44" placeholder={m.research_benchmark_symbol()} bind:value={symbol} />
     </label>
     <button class="btn btn-sm" disabled={loading}>
       {#if loading}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}

@@ -26,7 +26,7 @@ func CloseOrdersWithRuntimeDeps(deps biz.RuntimeDeps, request TradeCloseRequest)
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime core, clock, and config are required")
 	}
 	if !closeExecutionManaged(deps) {
-		return nil, errs.NewMsg(core.ErrBadConfig, "closing orders requires a bound execution account (embedded or Hub); the legacy live order manager was removed")
+		return nil, errs.NewMsg(core.ErrBadConfig, "closing orders requires a bound execution account (embedded or Hub)")
 	}
 	if request.Exchange {
 		return nil, errs.NewMsg(core.ErrBadConfig, "execution close requires attributed strategy orders; raw venue position closing is not supported")

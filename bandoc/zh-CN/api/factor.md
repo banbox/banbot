@@ -1,9 +1,8 @@
 # 因子与截面 API
 
-CLI 启动已统一：根命令 `backtest` / `trade` 从同一 YAML `RunSpec` 调度因子、时序或混合策略；根命令 `research`、`validate --spec`、`explain --spec` 与 `data archive` 分别提供研究、独立表达式编译和归档转换。下述嵌入 API 契约保持原用途。
-
-
 本页介绍 `factor`、`factor/expr`、`factor/research` 和 `factor/runner`。配置和可运行流程见 [多因子与截面策略](../guide/factor.md)。
+
+根命令 `backtest` / `trade` 从同一 YAML `RunSpec` 调度因子、时序或混合策略；根命令 `research`、`validate --spec`、`explain --spec` 与 `data archive` 分别提供研究、独立表达式编译和归档转换。下述 API 用于把因子引擎嵌入自己的 Go 程序。
 
 | 包 | 主要组件 | 边界 |
 | --- | --- | --- |
@@ -15,7 +14,7 @@ CLI 启动已统一：根命令 `backtest` / `trade` 从同一 YAML `RunSpec` �
 
 ## 常见技术指标
 
-技术指标、订单流和波动率估计函数在 Go 构造函数与表达式 DSL 中同名对应（如 `ATR` 对 `ts.atr`），都支持 `Plan.Batch` 与持续推进的 `Session`。覆盖均线与自适应滤波（SMA/RMA/WMA/DEMA/TEMA/HMA/KAMA/ALMA/TRIMA/ER/Kalman1D/Hurst）、动量与通道（RSI/ROC/MOM/CCI/MACD/BBands/Stoch/WillR/ATR/ADX/DMI/Aroon/Vortex/Donchian/Keltner/Supertrend/SAR/STC/Ichimoku）、成交量与订单流（VWMA/OBV/MFI/CMF/ADL/ADOSC/VolumeDelta/CVD/RollingCVD/TakerBuyRatio）以及 OHLC 波动率（ParkinsonVol/GarmanKlassVol/YangZhangVol）。算子名与参数见[指南的算子速查](../guide/factor.md#表达式算子速查)，公式、预热长度和缺失数据规则见[常见技术指标](https://github.com/banbox/banbot/blob/main/doc/factor_indicators.md)。
+技术指标、订单流和波动率估计函数在 Go 构造函数与表达式 DSL 中同名对应（如 `ATR` 对 `ts.atr`），都支持 `Plan.Batch` 与持续推进的 `Session`。覆盖均线与自适应滤波（SMA/RMA/WMA/DEMA/TEMA/HMA/KAMA/ALMA/TRIMA/ER/Kalman1D/Hurst）、动量与通道（RSI/ROC/MOM/CCI/MACD/BBands/Stoch/WillR/ATR/ADX/DMI/Aroon/Vortex/Donchian/Keltner/Supertrend/SAR/STC/Ichimoku/CHOP/NATR）、成交量与订单流（VWMA/OBV/MFI/CMF/ADL/ADOSC/VolumeDelta/CVD/RollingCVD/TakerBuyRatio）以及 OHLC 波动率（ParkinsonVol/GarmanKlassVol/YangZhangVol）。算子名与参数见[指南的算子速查](../guide/factor.md#表达式算子速查)，公式、预热长度和缺失数据规则见[常见技术指标](https://github.com/banbox/banbot/blob/main/doc/factor_indicators.md)。
 
 `MACD(price,12,26,9)` 返回 line、signal、hist，DSL 分别写 `ts.macd`、`ts.macd_signal`、`ts.macd_hist`，每次显式传入四个参数；`BBands(price,20,2,2)` 返回 upper、middle、lower。周期为 `[1,10000]` 的整数，MACD 要求 fast < slow，布林带倍数为有限非负数。`ROC` 返回百分比，`Return` 返回比例。指标仅在全部输入有效时推进一次，无效原因和原始 `DataSeries.Values` 的字段类型/NULL 语义继续保留；窗口按有效元组计数，跨周期需显式 asof 采样。
 
@@ -83,7 +82,7 @@ run_policy:
 
 ## 简化注册与统计套利
 
-`runner.RegisterFactor(name string, build func(runner.FactorContext) (runner.FactorSpec, error)) error` 注册简单截面因子。`FactorContext` 提供 `Open/High/Low/Close/Volume/Quote/BuyVolume`、`Field`、`SourceField`、`RefField`、`RefSourceField`、`SubTF`、`SectorCode` 等节点构造方法（说明见[指南](../guide/factor.md#截面因子一次注册)），`Params` 读取参数；注册调用和 builder 中的 `Params.Err()` 都需检查。`FactorSpec.Outputs` 为命名节点，省略 Combine 时等权合成。
+`runner.RegisterFactor(name string, build func(runner.FactorContext) (runner.FactorSpec, error)) error` 注册简单截面因子。`FactorContext` 提供 `Open/High/Low/Close/Volume/Quote/BuyVolume`、`Field`、`SourceField`、`RefField`、`RefSourceField`、`SubTF`、`SectorCode` 等节点构造方法（说明见[指南](../guide/factor.md#截面因子-一次注册)），`Params` 读取参数；注册调用和 builder 中的 `Params.Err()` 都需检查。`FactorSpec.Outputs` 为命名节点，省略 Combine 时等权合成。
 
 统计套利注册函数（详见[统计套利与期现](../guide/statarb.md)）：
 
@@ -126,21 +125,21 @@ type PortfolioPolicy interface {
 | `nav-fraction` | 有符号策略 NAV 权重 |
 | `absolute-quantity` | 有符号标准资产数量，不是合约张数 |
 
-Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含策略、账户、预算、计划序号、冻结快照和有效窗口，policy 不能修改已冻结身份。`PortfolioTargetFromWeights` 可适配旧 TargetPortfolio；`AsWeightPortfolio` 仅接受纯权重目标，绝对数量不能隐式降级。消费数量目标的输出须实现 `runner.AllocationOutput`；JSONL 使用 `allocation-decision` / `allocation-accepted`。
+Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含策略、账户、预算、计划序号、冻结快照和有效窗口，policy 不能修改已冻结身份。`PortfolioTargetFromWeights` 把 TargetPortfolio 权重组合转换为目标；`AsWeightPortfolio` 仅接受纯权重目标，绝对数量不能隐式降级。消费数量目标的输出须实现 `runner.AllocationOutput`；JSONL 使用 `allocation-decision` / `allocation-accepted`。
 
 `runner.PolicySink` 提供 `PolicyEvidence` 和 `AcceptProposal`。weights 的 Book 自带证据与接纳；events/live 由账户 owner 提供。纯 research 没有默认持仓账本，显式开启 policy 时嵌入调用者必须提供 allocation-capable PolicySink；普通 CLI `research` 不能仅靠 YAML 获得此能力。
 
 接纳在 owner 内原子提交计划、目标和 checkpoint，并校验 StateVersion/LedgerCursor；证据变化则使用同一冻结 Frame 重新提案。无交易状态更新也走事务。重复接纳校验内容，冲突拒绝；恢复读取持久序号、checkpoint、前目标及成交来源。接纳后发送失败仍保留已接纳 receipt，不能回滚状态或伪造成交。
 
-实盘执行范围保留实际持仓、在途订单和活跃 cohort 的执行价格/funding 订阅。退出选股池不会丢弃尾仓；归零且结算后才释放。cohort 记录聚合执行贡献并支持守恒的内部净额转移；独立逐批 execution lot、严格逐批成交期限和逐批 PnL 尚未提供。
+实盘执行范围保留实际持仓、在途订单和活跃 cohort 的执行价格/funding 订阅。退出选股池不会丢弃尾仓；归零且结算后才释放。cohort 记录聚合执行贡献并支持守恒的内部净额转移；不提供独立逐批 execution lot、严格逐批成交期限和逐批 PnL。
 
-内置配置默认值、模式及示例见[生命周期指南](../guide/factor.md#独立调仓与持仓生命周期)。未显式启用 policy 时，旧 builder、纯权重合同和配置身份继续保留。
+内置配置默认值、模式及示例见[生命周期指南](../guide/factor.md#独立调仓与持仓生命周期)。未显式启用 policy 时，直接使用 builder 输出的纯权重目标，配置身份不含 policy。
 
 ## 多期限与历史合成
 
 `Manifest.Labels` 可声明多个 executable-return horizon，各自捕获执行价、成熟并报告未完成标签，共享冻结 Frame、有界队列。`ComboSpec.Label` 指定历史权重使用的标签；多标签省略时选择最短 horizon，同期限按名称排序，选择纳入 manifest；单标签省略保留原身份。
 
-除 equal/fixed/history-ic 外，支持 history-rank-ic、history-icir、history-rank-icir 和 history-ewma。MinSamples 是历史截面数，MinPairs 是每截面有效资产对数；MinConfidence 是未经重叠调整的均值/标准误门槛。Decay 为 EWMA alpha，零值取 0.2；Direction 默认 signed，可选 positive；Fallback 默认 equal，可选 fixed/error。入库与选权重均检查决策时间、成熟和可见性。live 尚无实时成熟历史 provider，拒绝全部 history 方法。
+除 equal/fixed/history-ic 外，支持 history-rank-ic、history-icir、history-rank-icir 和 history-ewma。MinSamples 是历史截面数，MinPairs 是每截面有效资产对数；MinConfidence 是未经重叠调整的均值/标准误门槛。Decay 为 EWMA alpha，零值取 0.2；Direction 默认 signed，可选 positive；Fallback 默认 equal，可选 fixed/error。入库与选权重均检查决策时间、成熟和可见性。live 没有实时成熟历史 provider，拒绝全部 history 方法。
 
 `ColumnMetrics.RankAutocorrelation` 比较相邻参考截面，`Decay()` 提供分期限 IC；Accumulator 独立维护 column/label 顺序，允许较旧长周期样本晚于较新短周期样本成熟。重叠收益显著性使用 `research.HACMean(values, lag)`，lag 需按实际采样/持有周期选择。
 
@@ -161,7 +160,7 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 | `FactorRegistry` / `OpenTrialLedger` / `CompareTrials` / `RandomBaselineScores` | 版本化元信息、JSONL trial、分离训练/样本外指标及可重复随机基线 |
 | `NewResearchCache` | 字节预算 LRU，读写复制；identity 含 manifest/算法/schema/universe/revision/窗口 |
 
-模型 builder 产生预测理想组合；lifecycle 的 retain/dropout 默认仍比较基础 score，使用预测排名须通过 PolicyContext 提供对应分数。风险 builder 无历史状态，换手限制由 policy 或 OptimizePortfolio.Previous 承担；不可行结果不能直接作为目标，也不承诺全局最优。第三方 ML/求解器需要注册扩展，没有新增默认依赖。
+模型 builder 产生预测理想组合；lifecycle 的 retain/dropout 默认仍比较基础 score，使用预测排名须通过 PolicyContext 提供对应分数。风险 builder 无历史状态，换手限制由 policy 或 OptimizePortfolio.Previous 承担；不可行结果不能直接作为目标，也不承诺全局最优。第三方 ML/求解器需要注册扩展，不属于默认依赖。
 
 报告不从目标接纳时间推断成交时长；聚合 lot 无法证明逐批归因时不能伪造 BatchID。普通 CLI 不自动采集完整逐批成交报告。trial 损坏/内容冲突会拒绝恢复且保留文件，多进程写入需外层 owner 串行管理；CompareTrials 不按样本外表现排序做模型选择。
 
@@ -173,13 +172,13 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 
 嵌入式数据装配使用 `runtime.CompileFactorsLivePlan`、`SubscribeFactorsLive`、`InstallFactorsLive`、`BindFactorsLive`。CLI 默认通过 Hub：`execution.live_provider` 省略、`banexg` 或 `hub` 均走本机私有 socket；`runner.NewHubAccountSink` 使用 Hub 的账户应用接口，账户所有权不在机器人。
 
-自定义生产嵌入才使用 `entry.RegisterFactorLiveBinding` 提供 transport、metadata、revision/funding 与账户证据；不能同机器人混用 Hub。实时 `env: dry_run` 只允许 Hub paper；`trade --dry-run` 是历史回放。live 拒绝全部 history 合成、source-event 决策及回放专用期权/终止结算能力。当前没有完整真实 venue 生产验收保证。运行与恢复见[共享账户指南](../guide/execution.md)。
+自定义生产嵌入才使用 `entry.RegisterFactorLiveBinding` 提供 transport、metadata、revision/funding 与账户证据；不能同机器人混用 Hub。实时 `env: dry_run` 只允许 Hub paper；`trade --dry-run` 是历史回放。live 拒绝全部 history 合成、source-event 决策及回放专用期权/终止结算能力。不提供完整真实 venue 的生产验收保证。运行与恢复见[共享账户指南](../guide/execution.md)。
 
 ## 数据与输出
 
 VersionRecord 保存事件、可见性/接收时间、修订和有类型 Values。Snapshot getter 的复制是所有权边界，禁止以性能优化移除任意字段和 NULL。Session 与 Batch 的递归历史语义不同，不互相替代。
 
-Manifest 记录代码、图、Universe、可见性、输入引用、标签和执行假设；它不同于原始记录。Result.Unresolved 保留未成熟标签。事件/posting Gob 是账户审计输出，时序 orders.gob 是兼容报告，两者不互换。
+Manifest 记录代码、图、Universe、可见性、输入引用、标签和执行假设；它不同于原始记录。Result.Unresolved 保留未成熟标签。事件/posting Gob 是账户审计输出，时序 orders.gob 是订单报告，两者不互换。
 
 ## 结果字段与报告边界
 

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestFundingActivityInstrumentUsesTypedHistoryAndRetainsErrors(t *testing.T) {
@@ -19,7 +19,7 @@ func TestFundingActivityInstrumentUsesTypedHistoryAndRetainsErrors(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	instrument := Instrument{ID: "ETH", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
+	instrument := Instrument{ID: "ETH", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	for _, kind := range []string{"InternalFill", string(ExternalCashChange), string(Liquidation)} {
 		var body []byte
 		if kind == "InternalFill" {

@@ -61,9 +61,25 @@ func runFactorHubSpec(ctx context.Context, args *config.CmdArgs, spec *config.Ru
 		if !ok {
 			c = tsConfigs[account]
 		}
-		binding, err := robotPublicBinding(ctx, session.exchange, public, c)
+		venue, venueErr := session.accountVenue(snapshot.View(), account)
+		if venueErr != nil {
+			return venueErr
+		}
+		_, isFactor := merged[account]
+		var binding FactorLiveBinding
+		var err error
+		if isFactor {
+			binding, err = robotPublicBinding(ctx, venue, session.liveMarkets(), public, &c)
+		} else {
+			binding, err = robotTSBinding(ctx, venue, session.liveMarkets(), snapshot.View(), public, &c)
+		}
 		if err != nil {
 			return err
+		}
+		if isFactor {
+			merged[account] = c
+		} else {
+			tsConfigs[account] = c
 		}
 		if _, err := session.prepareMixedLiveBinding(snapshot, c, &binding); err != nil {
 			return err
@@ -123,9 +139,13 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 	}
 	cfg := mixedLiveAccountConfig(snapshot.View(), c.AccountID, mixedLivePolicies(s.runSpec, c.AccountID))
 	cfg.APIServer = accountDashboardConfig(snapshot.View(), c.AccountID)
+	venue, venueErr := s.bindingVenue(snapshot.View(), &binding, c.AccountID)
+	if venueErr != nil {
+		return venueErr
+	}
 	// Robot runtimes own public inputs and computation only. Even dry_run account
 	// execution and authoritative funding settlement belong to the Hub.
-	options := runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeData, Env: cfg.Env, Exchange: s.exchange, Storage: s.storage, ExchangeName: cfg.Exchange.Name, Market: cfg.MarketType, ContractType: cfg.ContractType, Pairs: cfg.Pairs, Catalog: catalog, HubMarketData: true, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
+	options := runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeData, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, HubMarketData: true, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
 	if binding.Legacy != nil {
 		options.HubOrderBridge, err = robotTSHubBridge(snapshot, binding, client)
 		if err != nil {
@@ -152,9 +172,13 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 	rt.Core.LogFile = s.logArgs.Logfile
 	warnIgnoredExecutionConfig(snapshot.View())
 	for _, symbol := range binding.Symbols {
-		if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+		if err := rt.Symbols.CacheChecked(symbol); err != nil {
 			return err
 		}
+	}
+	// start-up sync of the runtime's markets: instruments, then the configured names (Runtime.SyncMarkets)
+	if syncErr := s.syncRuntime(ctx, rt); syncErr != nil {
+		return syncErr
 	}
 	if binding.Legacy != nil {
 		if binding.Legacy.automatic {

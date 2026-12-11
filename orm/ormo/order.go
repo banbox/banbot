@@ -15,8 +15,6 @@ import (
 
 	"github.com/sasha-s/go-deadlock"
 
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
@@ -46,6 +44,7 @@ type InOutOrder struct {
 	idKey      string                 // Key to distinguish orders 区分订单的key
 	state      *OrderState            `json:"-"`
 	infoHook   func(*InOutOrder, string, interface{})
+	ledger     *OrderLedger // cached Info[OdInfoLedger], see Ledger
 }
 
 // BindState associates an order with the runtime-owned order registries. It
@@ -64,66 +63,50 @@ func (i *InOutOrder) orderState() *OrderState {
 }
 
 func (i *InOutOrder) runtimeTimeMS() int64 {
-	if state := i.orderState(); state != nil {
-		if state.runtimeClock != nil {
-			return state.runtimeClock.TimeMS()
-		}
-		if state != legacyOrderState {
-			return time.Now().UnixMilli()
-		}
-	}
-	return btime.TimeMS()
+	// An unbound order has no runtime clock; OrderState.TimeMS is nil-safe and
+	// falls back to wall time.
+	return i.orderState().TimeMS()
 }
 
-func (i *InOutOrder) runtimePrice(symbol, side string, expMS int64) float64 {
-	if state := i.orderState(); state != nil {
-		if state.runtimePrices != nil {
-			return state.runtimePrices.GetPriceSafeExpAt(i.runtimeTimeMS(), symbol, side, expMS)
-		}
-		if state != legacyOrderState {
-			return -1
-		}
+func (i *InOutOrder) runtimePrice(side string, expMS int64) float64 {
+	if state := i.orderState(); state != nil && state.runtimePrices != nil {
+		return state.runtimePrices.GetPriceSafeExpAt(i.runtimeTimeMS(), int32(i.Sid), side, expMS)
 	}
-	return com.GetPriceExp(symbol, side, expMS)
+	return -1
 }
 
+// runtimeExchange returns the venue whose rules, fees and order ids serve this order: the venue of the order's
+// instrument (OrderState.BindVenues), else the one venue the state was bound to.
 func (i *InOutOrder) runtimeExchange() banexg.BanExchange {
 	if state := i.orderState(); state != nil {
-		if state != legacyOrderState {
-			return state.runtimeExchange
+		if state.runtimeVenues != nil {
+			if exchange := state.runtimeVenues(int32(i.Sid)); exchange != nil {
+				return exchange
+			}
 		}
+		return state.runtimeExchange
 	}
-	return exg.Default
+	return nil
 }
 
 func (i *InOutOrder) runtimeExchangeName() string {
-	if state := i.orderState(); state != nil && state != legacyOrderState {
-		if state.runtimeCore != nil && state.runtimeCore.ExgName != "" {
-			return state.runtimeCore.ExgName
-		}
-		if state.runtimeConfig != nil && state.runtimeConfig.Exchange != nil {
-			return state.runtimeConfig.Exchange.Name
-		}
-		if state.runtimeExchange != nil {
-			if info := state.runtimeExchange.Info(); info != nil {
-				return info.ID
-			}
-		}
+	state := i.orderState()
+	if state == nil {
 		return ""
 	}
-	return core.ExgName
+	if exchange := i.runtimeExchange(); exchange != nil {
+		if info := exchange.Info(); info != nil {
+			return info.ID
+		}
+	}
+	return ""
 }
 
 func (i *InOutOrder) runtimeNamespace() string {
-	if state := i.orderState(); state != nil {
-		if state != legacyOrderState {
-			if state.runtimeConfig != nil {
-				return state.runtimeConfig.Name
-			}
-			return ""
-		}
+	if state := i.orderState(); state != nil && state.runtimeConfig != nil {
+		return state.runtimeConfig.Name
 	}
-	return config.Name
+	return ""
 }
 
 type InOutEdit struct {
@@ -202,13 +185,13 @@ func (i *InOutOrder) EnterCost() float64 {
 	} else {
 		price = i.InitPrice
 	}
-	return utils.NanInfTo(i.Enter.Filled*price, 0)
+	return utils.NanInfTo(i.Notional(price, i.Enter.Filled), 0)
 }
 
 func (i *InOutOrder) HoldCost() float64 {
 	holdCost := i.EnterCost()
 	if i.Exit != nil && i.Exit.Filled > 0 {
-		holdCost -= i.Exit.Filled * i.Exit.Average
+		holdCost -= i.Notional(i.Exit.Average, i.Exit.Filled)
 	}
 	return holdCost
 }
@@ -230,7 +213,12 @@ func (i *InOutOrder) key(stamp int64) string {
 		side = "short"
 	}
 	enterAt := strconv.FormatInt(stamp, 10)
-	return strings.Join([]string{i.Symbol, i.Strategy, side, i.EnterTag, enterAt}, "|")
+	parts := []string{i.Symbol, i.Strategy, side, i.EnterTag, enterAt}
+	if i.Sid > 0 {
+		// the same symbol listed by two markets is two instruments: the sid keeps their orders apart
+		parts = append(parts, strconv.FormatInt(i.Sid, 10))
+	}
+	return strings.Join(parts, "|")
 }
 
 func (i *InOutOrder) Key() string {
@@ -281,6 +269,10 @@ func (i *InOutOrder) CalcProfit(price float64) float64 {
 		if i.Exit != nil {
 			if i.Exit.Average > 0 {
 				price = i.Exit.Average
+			} else if i.Exit.Status == OdStatusClosed && i.Exit.Filled > 0 {
+				// a closed exit at a price of exactly 0 (an option that expired worthless): the price is known,
+				// zero is not "unset"
+				return i.GrossProfit(i.Enter.Average, 0, i.Enter.Filled)
 			} else if i.Exit.Price > 0 {
 				price = i.Exit.Price
 			}
@@ -289,11 +281,7 @@ func (i *InOutOrder) CalcProfit(price float64) float64 {
 			price = i.Enter.Price
 		}
 	}
-	profitVal := i.Enter.Filled * (price - i.Enter.Average)
-	if i.Short {
-		profitVal = 0 - profitVal
-	}
-	return profitVal
+	return i.GrossProfit(i.Enter.Average, price, i.Enter.Filled)
 }
 
 /*
@@ -315,17 +303,22 @@ func (i *InOutOrder) UpdateProfits(price float64) {
 		exitFee = i.Exit.FeeQuote
 	}
 	i.Profit = profitVal - enterFee - exitFee
+	if l := i.Ledger(); l != nil {
+		// cash the ledger already attributed to the order: funding and swap, dividends and coupons, and what
+		// daily mark-to-market settled (the entry average then stands at the last settlement price)
+		i.Profit += finite(l.Funding) + finite(l.Income)
+	}
 	entPrice := i.InitPrice
 	if i.Enter.Average > 0 {
 		entPrice = i.Enter.Average
 	} else if i.Enter.Price > 0 {
 		entPrice = i.Enter.Price
 	}
-	entQuoteVal := entPrice * i.Enter.Filled
+	entQuoteVal := i.Notional(entPrice, i.Enter.Filled)
 	i.ProfitRate = i.Profit / entQuoteVal
 	if i.ProfitRate > i.MaxPftRate {
 		i.MaxPftRate = i.ProfitRate
-	} else if legacyOrderMetricsEnabled(i) {
+	} else if i.orderState().LegacyOrderMetrics() {
 		if i.MaxPftRate > 0 {
 			i.MaxDrawDown = (i.MaxPftRate - i.ProfitRate) / i.MaxPftRate
 		} else {
@@ -335,15 +328,6 @@ func (i *InOutOrder) UpdateProfits(price float64) {
 		i.MaxDrawDown = min(i.MaxDrawDown, i.Profit, 0)
 	}
 	i.DirtyMain = true
-}
-
-func legacyOrderMetricsEnabled(order *InOutOrder) bool {
-	if order != nil {
-		if state := order.orderState(); state != nil {
-			return state.LegacyOrderMetrics()
-		}
-	}
-	return config.StrictHistoricalReplay(config.HistoricalCoverage) && config.Data.BTLegacyOrderMetrics
 }
 
 /*
@@ -404,11 +388,7 @@ func (i *InOutOrder) SetExit(exitAt int64, tag, orderType string, limit float64)
 		if i.Short {
 			odSide = banexg.OdSideBuy
 		}
-		if state := i.orderState(); state != nil {
-			state.addSimOrder()
-		} else {
-			core.NewNumInSim++
-		}
+		i.orderState().addSimOrder()
 		i.Exit = &ExOrder{
 			TaskID:    i.TaskID,
 			InoutID:   i.ID,
@@ -444,7 +424,7 @@ When calling this function on a real drive, it will be saved to the database
 */
 func (i *InOutOrder) LocalExit(exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
 	if price == 0 {
-		newPrice := i.runtimePrice(i.Symbol, "", com.Day10MSecs)
+		newPrice := i.runtimePrice("", com.Day10MSecs)
 		if newPrice > 0 {
 			price = newPrice
 		} else if i.Enter.Average > 0 {
@@ -523,6 +503,30 @@ func (i *InOutOrder) CutPart(enterAmt, exitAmt float64) *InOutOrder {
 	for key, val := range i.Info {
 		part.Info[key] = cloneOrderInfoVal(val)
 	}
+	if l := i.Ledger(); l != nil {
+		// attributed cash and itemised fees follow the quantity
+		pl := l.Clone()
+		pl.Funding, pl.Income = l.Funding*enterRate, l.Income*enterRate
+		l.Funding, l.Income = l.Funding-pl.Funding, l.Income-pl.Income
+		pl.EnterFees = l.EnterFees.Scale(enterRate)
+		l.EnterFees = l.EnterFees.Scale(1 - enterRate)
+		pl.ExitFees, pl.Legs = FeeItems{}, nil
+		kept := l.Legs[:0]
+		for _, leg := range l.Legs {
+			if !leg.Enter {
+				kept = append(kept, leg)
+				continue
+			}
+			cut := leg
+			cut.Qty, cut.Fee = leg.Qty*enterRate, leg.Fee*enterRate
+			leg.Qty, leg.Fee = leg.Qty-cut.Qty, leg.Fee-cut.Fee
+			pl.Legs = append(pl.Legs, cut)
+			kept = append(kept, leg)
+		}
+		l.Legs = kept
+		part.SetLedger(pl)
+		i.DirtyInfo = true
+	}
 	// The enter.at of the original order needs to be+1 to prevent conflicts with sub orders that have been split.
 	// 原来订单的enter_at需要+1，防止和拆分的子订单冲突。
 	i.EnterAt += 1
@@ -568,49 +572,25 @@ func (i *InOutOrder) IsDirty() bool {
 }
 
 func (i *InOutOrder) Save() *errs.Error {
+	state := i.orderState()
+	if state == nil {
+		return errs.NewMsg(core.ErrRunTime, "order %s is not bound to an order state", i.Key())
+	}
 	if i.ID == 0 {
-		if state := i.orderState(); state != nil {
-			state.addSimOrder()
-		} else if core.SimOrderMatch {
-			core.NewNumInSim++
-		}
+		state.addSimOrder()
 	}
 	if i.Status == InOutStatusFullExit && (i.Enter == nil || i.Enter.Filled == 0) && (i.Exit == nil || i.Exit.Filled == 0) {
 		i.Status = InOutStatusDelete
 	}
-	state := i.orderState()
-	var live bool
-	if state != nil {
-		live = state.Live()
-	} else {
-		live = core.LiveMode
-	}
-	if live {
-		var account string
-		if state != nil {
-			account = state.GetTaskAcc(i.TaskID)
-		} else {
-			account = GetTaskAcc(i.TaskID)
-		}
-		var openOds map[int64]*InOutOrder
-		var lock *deadlock.Mutex
-		if state != nil {
-			openOds, lock = state.GetOpenODs(account)
-		} else {
-			openOds, lock = GetOpenODs(account)
-		}
+	if state.Live() {
+		account := state.GetTaskAcc(i.TaskID)
+		openOds, lock := state.GetOpenODs(account)
 		lock.Lock()
 		if i.Status < InOutStatusFullExit {
 			openOds[i.ID] = i
 		} else {
 			delete(openOds, i.ID)
-			if state != nil {
-				state.DeleteOrderLock(i.Key())
-			} else {
-				mLockOds.Lock()
-				delete(lockOds, i.Key())
-				mLockOds.Unlock()
-			}
+			state.DeleteOrderLock(i.Key())
 		}
 		lock.Unlock()
 		oldId := i.ID
@@ -635,27 +615,11 @@ func (i *InOutOrder) saveToMem() {
 		if i.Status == InOutStatusDelete {
 			return
 		}
-		if state := i.orderState(); state != nil {
-			i.ID = state.NextFakeID()
-		} else {
-			i.ID = FakeOdId
-			FakeOdId += 1
-		}
+		i.ID = i.orderState().NextFakeID()
 	}
 	state := i.orderState()
-	account := ""
-	if state != nil {
-		account = state.GetTaskAcc(i.TaskID)
-	} else {
-		account = GetTaskAcc(i.TaskID)
-	}
-	var openOds map[int64]*InOutOrder
-	var lock *deadlock.Mutex
-	if state != nil {
-		openOds, lock = state.GetOpenODs(account)
-	} else {
-		openOds, lock = GetOpenODs(account)
-	}
+	account := state.GetTaskAcc(i.TaskID)
+	openOds, lock := state.GetOpenODs(account)
 	lock.Lock()
 	if i.Status < InOutStatusFullExit {
 		openOds[i.ID] = i
@@ -664,12 +628,7 @@ func (i *InOutOrder) saveToMem() {
 			delete(openOds, i.ID)
 		}
 		if i.Status == InOutStatusFullExit && i.Enter != nil && i.Enter.Filled > core.AmtDust {
-			if state != nil {
-				state.AddHistoricalOrder(i)
-			} else if _, ok := doneODs[i.ID]; !ok {
-				doneODs[i.ID] = true
-				HistODs = append(HistODs, i)
-			}
+			state.AddHistoricalOrder(i)
 		}
 	}
 	lock.Unlock()
@@ -844,7 +803,7 @@ func (i *InOutOrder) SetExitTrigger(key string, args *ExitTrigger, price float64
 		if i.Status == InOutStatusInit && i.Enter != nil && strings.Contains(i.Enter.OrderType, "limit") {
 			price = i.Enter.Price
 		} else {
-			price = i.runtimePrice(i.Symbol, side, com.Day10MSecs)
+			price = i.runtimePrice(side, com.Day10MSecs)
 		}
 	}
 	if isStopLoss == (side == banexg.OdSideSell) {
@@ -1185,9 +1144,6 @@ func fireOdEdit(od *InOutOrder, action string) {
 	if od != nil && od.state != nil {
 		listener = od.state.GetEditListener()
 		envReal = od.state.softwareEditEnabled() || od.state.runtimeCore != nil && od.state.runtimeCore.EnvReal
-	} else {
-		listener = OdEditListener
-		envReal = core.EnvReal
 	}
 	if listener == nil || !envReal || od == nil || od.ID <= 0 {
 		return
@@ -1207,27 +1163,11 @@ Return to modify the lock of the current order. A successful return indicates th
 func (i *InOutOrder) Lock() *deadlock.Mutex {
 	odKey := i.Key()
 	state := i.orderState()
-	var lock *deadlock.Mutex
-	if state != nil {
-		lock = state.GetOrderLock(odKey)
-	} else {
-		mLockOds.Lock()
-		var ok bool
-		lock, ok = lockOds[odKey]
-		if !ok {
-			lock = &deadlock.Mutex{}
-			lockOds[odKey] = lock
-		}
-		mLockOds.Unlock()
-	}
+	// An unbound order gets a private throwaway mutex from the nil-safe
+	// registry accessor.
+	lock := state.GetOrderLock(odKey)
 	var got = int32(0)
-	var live bool
-	if state != nil {
-		live = state.Live()
-	} else {
-		live = core.LiveMode
-	}
-	if live {
+	if state.Live() {
 		// Real time mode with added deadlock detection
 		// 实时模式，增加死锁检测
 		stack := errs.CallStack(3, 20)
@@ -1280,6 +1220,8 @@ func cloneOrderInfoVal(v interface{}) interface{} {
 		return tv.Clone()
 	case *TPLadderState:
 		return tv.Clone()
+	case *OrderLedger:
+		return tv.Clone()
 	default:
 		return v
 	}
@@ -1307,6 +1249,7 @@ func (i *InOutOrder) Clone() *InOutOrder {
 	for k, v := range i.Info {
 		clone.Info[k] = cloneOrderInfoVal(v)
 	}
+	clone.ledger, _ = clone.Info[OdInfoLedger].(*OrderLedger)
 	return clone
 }
 
@@ -1639,7 +1582,8 @@ func (q *Queries) getExOrders(ctx context.Context, sql string, args []interface{
 
 type GetHistOrdersArgs struct {
 	Strategy    string
-	Pairs       []string
+	Pairs       []string // symbols (display filter); use Sids to name instruments
+	Sids        []int32  // instruments (orm.Instrument.ID); one symbol in two markets is two sids
 	TimeFrame   string
 	TaskID      int64 // 0 represents all,>0 represents specified task 0表示所有，>0表示指定任务
 	Dirt        int   // core.OdDirtLong/core.OdDirtShort/core.OdDirtBoth
@@ -1654,7 +1598,8 @@ type GetHistOrdersArgs struct {
 
 type GetOrdersArgs struct {
 	Strategy    string
-	Pairs       []string
+	Pairs       []string // symbols (display filter); use Sids to name instruments
+	Sids        []int32  // instruments (orm.Instrument.ID); one symbol in two markets is two sids
 	TimeFrame   string
 	TaskID      int64 // 0 represents all,>0 represents specified task 0表示所有，>0表示指定任务
 	Dirt        int   // core.OdDirtLong/core.OdDirtShort/core.OdDirtBoth
@@ -1722,6 +1667,17 @@ func (q *Queries) GetOrdersContext(ctx context.Context, args GetOrdersArgs) ([]*
 				b.WriteString(",")
 			}
 			sqlParams = append(sqlParams, pair)
+		}
+		b.WriteString(") ")
+	}
+	if len(args.Sids) > 0 {
+		b.WriteString("and sid in(")
+		for i, sid := range args.Sids {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(fmt.Sprintf("$%v", len(sqlParams)+1))
+			sqlParams = append(sqlParams, int64(sid))
 		}
 		b.WriteString(") ")
 	}
@@ -1861,13 +1817,7 @@ func (q *Queries) DelOrder(od *InOutOrder) *errs.Error {
 		return nil
 	}
 	state := od.orderState()
-	var openOds map[int64]*InOutOrder
-	var lock *deadlock.Mutex
-	if state != nil {
-		openOds, lock = state.GetOpenODs(state.GetTaskAcc(od.TaskID))
-	} else {
-		openOds, lock = GetOpenODs(GetTaskAcc(od.TaskID))
-	}
+	openOds, lock := state.GetOpenODs(state.GetTaskAcc(od.TaskID))
 	lock.Lock()
 	delete(openOds, od.ID)
 	lock.Unlock()
@@ -1974,41 +1924,6 @@ LegalDoneProfits
 Calculate the fiat value of realized profits
 计算已实现利润的法币价值
 */
-func LegalDoneProfits(off int) float64 {
-	var total = float64(0)
-	var skips []string
-	items := append(make([]*InOutOrder, 0, max(0, len(HistODs)-off)), HistODs[off:]...)
-	sort.Slice(items, func(i, j int) bool {
-		a, b := items[i], items[j]
-		if ta, tb := a.RealExitMS(), b.RealExitMS(); ta != tb {
-			return ta < tb
-		}
-		if a.Symbol != b.Symbol {
-			return a.Symbol < b.Symbol
-		}
-		if a.Strategy != b.Strategy {
-			return a.Strategy < b.Strategy
-		}
-		if a.EnterTag != b.EnterTag {
-			return a.EnterTag < b.EnterTag
-		}
-		return a.Enter.Amount < b.Enter.Amount
-	})
-	for _, od := range items {
-		_, quote, _, _ := core.SplitSymbol(od.Symbol)
-		price := com.GetPriceSafe(quote, "")
-		if price == -1 {
-			skips = append(skips, quote)
-			continue
-		}
-		total += price * od.Profit
-	}
-	if len(skips) > 0 {
-		log.Info("skip items in LegalDoneProfits", zap.Int("num", len(skips)),
-			zap.String("items", strings.Join(skips, ",")))
-	}
-	return total
-}
 
 func CalcTimeRange(odList []*InOutOrder) (int64, int64) {
 	if len(odList) == 0 {

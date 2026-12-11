@@ -11,9 +11,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/gofiber/fiber/v2"
-	"github.com/shopspring/decimal"
 )
 
 type dashboardPairSource struct {
@@ -115,7 +115,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paper, err := execution.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

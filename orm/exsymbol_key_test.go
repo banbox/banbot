@@ -2,25 +2,32 @@ package orm
 
 import "testing"
 
-func TestGetExSymbol2PrefersCanonicalCacheEntry(t *testing.T) {
-	oldState := swapDefaultSymbolState(NewSymbolState())
-	defer swapDefaultSymbolState(oldState)
-	fred := &ExSymbol{ID: 2, Exchange: "macro", Market: "macro", Symbol: "CPI_US", ExgReal: "fred"}
-	base := &ExSymbol{ID: 1, Exchange: "macro", Market: "macro", Symbol: "CPI_US", ExgReal: ""}
+// The first sid cached for a (scope, symbol) owns the identity; a second physical row of the same identity stays
+// reachable by sid only (the catalog no longer prefers a row by its ExgReal: the field is gone).
+func TestCatalogFirstSIDKeepsIdentity(t *testing.T) {
+	catalog := NewCatalog()
+	first := &Instrument{ID: 2, Scope: "macro", Symbol: "CPI_US"}
+	second := &Instrument{ID: 1, Scope: "macro", Symbol: "CPI_US"}
 
-	cacheExSymbol(fred)
-	cacheExSymbol(base)
-
-	if got := GetExSymbol2("macro", "macro", "CPI_US"); got == nil || got == base || got.ID != base.ID {
-		t.Fatalf("expected empty exg_real symbol to become canonical, got %+v", got)
+	if err := catalog.CacheChecked(first); err != nil {
+		t.Fatal(err)
 	}
-	if got := GetExSymbol2("macro", "macro", "CPI_US", "fred"); got == nil || got == base || got.ID != base.ID {
-		t.Fatalf("expected lookup with exg_real to resolve to canonical symbol, got %+v", got)
+	if err := catalog.CacheChecked(second); err != nil {
+		t.Fatal(err)
+	}
+	if got := catalog.Get("macro", "CPI_US"); got == nil || got == first || got.ID != first.ID {
+		t.Fatalf("expected the first cached sid to keep the identity, got %+v", got)
+	}
+	if got := catalog.BySID(1); got == nil || got.Symbol != "CPI_US" {
+		t.Fatalf("second physical row must stay reachable by sid, got %+v", got)
+	}
+	if catalog.SymbolCount() != 1 {
+		t.Fatalf("SymbolCount = %d, want one logical identity", catalog.SymbolCount())
 	}
 }
 
 func TestExSymbolAggRules(t *testing.T) {
-	exs := &ExSymbol{Exchange: "binance", Market: "spot", AggRules: `{"rate":"avg","high":"max","bad":"wat"}`}
+	exs := &Instrument{Scope: "binance", Kind: KindSpot, AggRules: `{"rate":"avg","high":"max","bad":"wat"}`}
 	if got := exs.AggRule("rate"); got != "avg" {
 		t.Fatalf("expected avg, got %q", got)
 	}
@@ -38,7 +45,7 @@ func TestExSymbolCustomAggRule(t *testing.T) {
 	}) {
 		t.Fatal("expected custom agg rule registration to succeed")
 	}
-	exs := &ExSymbol{AggRules: `{"rate":"weighted_avg","bad":"missing_custom"}`}
+	exs := &Instrument{AggRules: `{"rate":"weighted_avg","bad":"missing_custom"}`}
 	if got := exs.AggRule("rate"); got != "weighted_avg" {
 		t.Fatalf("expected registered custom rule, got %q", got)
 	}
@@ -51,7 +58,7 @@ func TestExSymbolCustomAggRule(t *testing.T) {
 }
 
 func TestExSymbolSetAggRulesKeepsCustomName(t *testing.T) {
-	exs := &ExSymbol{}
+	exs := &Instrument{}
 	if err := exs.SetAggRules(map[string]string{"rate": "future_custom"}); err != nil {
 		t.Fatalf("SetAggRules returned error: %v", err)
 	}

@@ -117,17 +117,17 @@ test('deploy prefill only accepts paper accounts and sane ports', () => {
 	assert.equal(text, 'source=strategy; strategy=trend; account=chosen');
 });
 
-test('download prefill validates exchange, symbols, periods and wall times', () => {
-	const options = { exchanges: ['binance', 'bybit'], markets: ['spot', 'linear'], periods: ['1m', '1h', '1d'] };
+test('download prefill validates market, symbols, periods and wall times', () => {
+	const options = { markets: ['crypto', 'perp'], periods: ['1m', '1h', '1d'] };
 	const ok = mapDownloadPrefill({
-		exchange: 'binance', market: 'spot', symbols: ['BTC/USDT', 'BTC/USDT', 'ETH/USDT'], periods: ['1d', '1h'],
+		market: 'crypto', symbols: ['BTC/USDT', 'BTC/USDT', 'ETH/USDT'], periods: ['1d', '1h'],
 		start_time: '2025-01-01', end_time: '2025-06-01 08:00'
 	}, options);
 	assert.equal(ok.ok, true);
 	assert.deepEqual(ok.values.symbols, ['BTC/USDT', 'ETH/USDT']);
 	assert.deepEqual(ok.values.periods, ['1h', '1d']);
 	for (const bad of [
-		{ exchange: 'ftx' }, { market: 'swap' }, { symbols: 'BTC' }, { symbols: ['a b'] }, { periods: ['3s'] }, { periods: [] },
+		{ exchange: 'binance' }, { market: 'swap' }, { symbols: 'BTC' }, { symbols: ['a b'] }, { periods: ['3s'] }, { periods: [] },
 		{ start_time: 'yesterday' }, { start_time: 1700000000000 }, { run: true }, {}
 	]) assert.equal(mapDownloadPrefill(bad, options).ok, false, JSON.stringify(bad));
 	assert.equal(mapDownloadPrefill({ market: '' }, options).ok, true);

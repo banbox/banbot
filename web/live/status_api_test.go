@@ -12,18 +12,18 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/gofiber/fiber/v2"
-	"github.com/shopspring/decimal"
 )
 
 func TestDashboardMarketSteadyPublication(t *testing.T) {
 	now := int64(1_000_000)
 	market := &dashboardMarket{nowMS: func() int64 { return now }}
-	msg := &data.SeriesMsg{Pair: "BTC/USDT", NotifySeries: data.NotifySeries{
+	msg := &data.SeriesMsg{Sid: 1, NotifySeries: data.NotifySeries{
 		TFSecs: 60, Rows: []*orm.DataSeries{{IsWarmUp: true}},
 	}}
-	h := &apiHandlers{}
+	h := &apiHandlers{deps: &biz.RuntimeDeps{}}
 	market.observe(msg)
 	if got := h.dashboardRuntimeHealth(now, market).Market.State; got != "unknown" {
 		t.Fatalf("status after warmup = %s", got)
@@ -80,7 +80,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			paper, err := execution.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+			paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +101,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 				_ = service.Close()
 			})
 			if _, err := service.Store().Reconcile(ctx, execution.AccountReconciliation{
-				ID: "dashboard-reconcile", AtMS: now - 100, AccountCash: decimal.Zero,
+				ID: "dashboard-reconcile", AtMS: now - 100, AccountCash: dnum.Zero,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			app := fiber.New()
 			market := registerDashboardMarket(app, deps)
 			server := &apiServer{marketFeed: market}
-			server.PublishSeries(&data.SeriesMsg{Pair: "BTC/USDT", NotifySeries: data.NotifySeries{
+			server.PublishSeries(&data.SeriesMsg{Sid: 1, NotifySeries: data.NotifySeries{
 				TFSecs: 5, Rows: []*orm.DataSeries{{EndMS: now}},
 			}})
 			RegisterBotAPI(app.Group("/api/bot"), *deps)

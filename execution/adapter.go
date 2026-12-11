@@ -19,7 +19,9 @@ type AdapterCapabilities struct {
 type SubmitReceipt struct {
 	ExchangeID string
 	Rejected   bool
-	Fills      []FillReport
+	// Reason is the venue refusal code (Reject* venue codes) of a Rejected receipt; empty when the adapter gives none.
+	Reason string
+	Fills  []FillReport
 }
 type QueryResult struct {
 	Found         bool
@@ -28,9 +30,18 @@ type QueryResult struct {
 	Receipt       SubmitReceipt
 	Canceled      bool
 }
+
+// VenuePosition is a venue's report of one instrument: each direction with today's quantity where the
+// venue distinguishes it.
+type VenuePosition struct {
+	Long, Short *VenueSide `json:",omitempty"`
+}
+
 type VenueSnapshot struct {
-	Cash       string
-	Positions  map[string]int64
+	Cash      string
+	Positions map[string]int64 // net signed steps per instrument
+	// Buckets is the per-side detail behind Positions (two-sided positions, today's quantity). Optional.
+	Buckets    map[string]VenuePosition `json:",omitempty"`
 	OpenOrders []QueryResult
 	Fills      []FillReport
 }
@@ -54,6 +65,9 @@ type OwnerExecutor struct {
 	Store   *Store
 	Adapter ExecutionAdapter
 	Timeout time.Duration // zero uses a bounded 15 second operation timeout
+	// Guard bounds the retry of throttled submits and the order rate of the account (submit_policy.go); nil
+	// applies neither.
+	Guard *SubmitGuard
 }
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {
@@ -95,6 +109,12 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 		preview, err := e.Store.Order(ctx, id)
 		if err != nil {
 			return err
+		}
+		if preview.State == OrderPrepared {
+			// the order-rate guard counts every first send; a halted account sends nothing
+			if err := e.Guard.admit(time.Now()); err != nil {
+				return err
+			}
 		}
 		if err := preview.Intent.Instrument.CheckExecutionTime(nowMS); err != nil {
 			return err
@@ -211,7 +231,7 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 			return errors.Join(err, e.markUncertain(id, OrderUnknown, err))
 		}
 		order.Intent.SubmitAtMS = nowMS
-		receipt, err := e.Adapter.Submit(ctx, order.Intent, order.ClientID)
+		receipt, err := e.submitWithPolicy(ctx, order)
 		if err != nil {
 			if persistErr := e.markUncertain(id, OrderUnknown, err); persistErr != nil {
 				return errors.Join(err, persistErr)
@@ -231,6 +251,37 @@ func (e *OwnerExecutor) markUncertain(id string, state RealOrderState, cause err
 		}
 		return e.Store.recordAttemptResult(tx, id, -1, cause.Error())
 	})
+}
+
+// submitWithPolicy sends the order to the adapter under the submit policy (submit_policy.go): a throttled answer is
+// repeated with bounded exponential backoff and jitter (the venue created nothing, the client order id is the
+// same); when the attempts or the total time are used up the order ends as a refusal with RejectVenueThrottled.
+// Every other error is returned unchanged: the outcome is unknown and the order is never sent again.
+func (e *OwnerExecutor) submitWithPolicy(ctx context.Context, order StoredOrder) (SubmitReceipt, error) {
+	var spent time.Duration
+	for sends := 1; ; sends++ {
+		receipt, err := e.Adapter.Submit(ctx, order.Intent, order.ClientID)
+		var throttled *SubmitThrottled
+		if err == nil || !errors.As(err, &throttled) {
+			return receipt, err
+		}
+		wait, again := e.Guard.throttleBudget(sends, spent, throttled.RetryAfter)
+		if !again {
+			return SubmitReceipt{Rejected: true, Reason: RejectVenueThrottled}, nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return SubmitReceipt{}, errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+		spent += wait
+		if gerr := e.Guard.admit(time.Now()); gerr != nil {
+			// the guard tripped while backing off: the order was never created, it ends refused
+			return SubmitReceipt{Rejected: true, Reason: RejectVenueThrottled}, nil
+		}
+	}
 }
 
 func (e *OwnerExecutor) acknowledge(id string, receipt SubmitReceipt) error {
@@ -273,7 +324,11 @@ func (e *OwnerExecutor) acknowledge(id string, receipt SubmitReceipt) error {
 			if err := e.Store.setOrderState(tx, id, state); err != nil {
 				return err
 			}
-			return e.Store.recordAttemptResult(tx, id, order.Attempt, string(state))
+			result := string(state)
+			if state == OrderRejected && receipt.Reason != "" {
+				result += ":" + receipt.Reason
+			}
+			return e.Store.recordAttemptResult(tx, id, order.Attempt, result)
 		}); err != nil {
 			return err
 		}

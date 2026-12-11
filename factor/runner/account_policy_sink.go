@@ -11,9 +11,9 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/shopspring/decimal"
 )
 
 type policySinkCheckpoint struct {
@@ -62,8 +62,8 @@ func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (factor.Por
 			return result, errors.New("runner: policy position lacks execution SID")
 		}
 		p := result.Positions[sid]
-		qty := decimal.NewFromInt(lot.SignedSteps).Mul(lot.Instrument.ContractSize).Mul(lot.Instrument.QuantityStep)
-		old, _ := decimal.NewFromString(p.Quantity)
+		qty := dnum.NewFromInt(lot.SignedSteps).Mul(lot.Instrument.ContractSize).Mul(lot.Instrument.QuantityStep)
+		old, _ := dnum.NewFromString(p.Quantity)
 		p.Quantity = old.Add(qty).String()
 		p.Quantum = lot.Instrument.QuantityStep.Mul(lot.Instrument.ContractSize).String()
 		at := e.FirstFillMS[lot.ID]
@@ -86,11 +86,11 @@ func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (factor.Por
 				return result, errors.New("runner: policy order lacks execution SID")
 			}
 			p := result.Positions[sid]
-			qty := decimal.NewFromInt(remaining).Mul(order.Intent.Instrument.ContractSize).Mul(order.Intent.Instrument.QuantityStep)
+			qty := dnum.NewFromInt(remaining).Mul(order.Intent.Instrument.ContractSize).Mul(order.Intent.Instrument.QuantityStep)
 			if a.Side == execution.Sell {
 				qty = qty.Neg()
 			}
-			pending, _ := decimal.NewFromString(p.PendingQuantity)
+			pending, _ := dnum.NewFromString(p.PendingQuantity)
 			p.PendingQuantity = pending.Add(qty).String()
 			p.Quantum = order.Intent.Instrument.QuantityStep.Mul(order.Intent.Instrument.ContractSize).String()
 			p.IncreasingPending = p.IncreasingPending || a.Kind == execution.EntryIntent
@@ -117,12 +117,12 @@ func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (factor.Por
 			return result, errors.New("runner: pending policy intent lacks SID")
 		}
 		i := s.Instruments[sid]
-		qty := decimal.NewFromInt(remaining).Mul(i.ContractSize).Mul(i.QuantityStep)
+		qty := dnum.NewFromInt(remaining).Mul(i.ContractSize).Mul(i.QuantityStep)
 		if intent.Side == execution.Sell {
 			qty = qty.Neg()
 		}
 		p := result.Positions[sid]
-		pending, _ := decimal.NewFromString(p.PendingQuantity)
+		pending, _ := dnum.NewFromString(p.PendingQuantity)
 		p.PendingQuantity = pending.Add(qty).String()
 		p.Quantum = i.ContractSize.Mul(i.QuantityStep).String()
 		p.IncreasingPending = p.IncreasingPending || intent.Kind == execution.EntryIntent
@@ -137,7 +137,7 @@ func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (factor.Por
 			continue
 		}
 		p := result.Positions[sid]
-		qty := decimal.NewFromInt(fill.QuantityDelta).Mul(fill.Instrument.QuantityStep).Mul(fill.Instrument.ContractSize)
+		qty := dnum.NewFromInt(fill.QuantityDelta).Mul(fill.Instrument.QuantityStep).Mul(fill.Instrument.ContractSize)
 		p.FillEvents = append(p.FillEvents, factor.PositionFillEvidence{Quantity: qty.String(), LedgerCursor: fill.Cursor, PlanSequence: fill.PlanSequence, AtMS: fill.AtMS})
 		result.Positions[sid] = p
 	}
@@ -313,7 +313,7 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 			if done, err := s.settledOption(ctx, i, now); err != nil {
 				return execution.PolicyReceipt{}, err
 			} else if done {
-				value, parseErr := decimal.NewFromString(targets[sid].Value)
+				value, parseErr := dnum.NewFromString(targets[sid].Value)
 				if parseErr != nil {
 					return execution.PolicyReceipt{}, parseErr
 				}
@@ -326,10 +326,10 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 			if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || math.IsNaN(q.Price) || math.IsInf(q.Price, 0) {
 				return execution.PolicyReceipt{}, errors.New("runner: unavailable allocation executable quote")
 			}
-			price := decimal.NewFromFloat(q.Price)
+			price := dnum.NewFromFloat(q.Price)
 			bid, ask := price, price
 			if q.Bid > 0 && q.Ask >= q.Bid && !math.IsInf(q.Bid, 0) && !math.IsInf(q.Ask, 0) {
-				bid, ask = decimal.NewFromFloat(q.Bid), decimal.NewFromFloat(q.Ask)
+				bid, ask = dnum.NewFromFloat(q.Bid), dnum.NewFromFloat(q.Ask)
 			} else if s.Paper == nil && s.VisibleQuote == nil {
 				return execution.PolicyReceipt{}, errors.New("runner: live allocation requires bid/ask")
 			}
@@ -347,20 +347,20 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 				if !visible.Bid.IsPositive() || visible.Ask.LessThan(visible.Bid) || visible.AtMS < sp.ExecutableAt || visible.AtMS > visible.ReceivedMS || visible.ReceivedMS > now || visible.ValidUntilMS <= now || now >= sp.ExpireAt {
 					return execution.PolicyReceipt{}, errors.New("runner: stale allocation bid/ask")
 				}
-				price = visible.Bid.Add(visible.Ask).Mul(decimal.RequireFromString("0.5")).Div(i.PriceTick).Floor().Mul(i.PriceTick)
+				price = visible.Bid.Add(visible.Ask).Mul(dnum.RequireFromString("0.5")).Div(i.PriceTick).Floor().Mul(i.PriceTick)
 				if price.LessThan(visible.Bid) || price.GreaterThan(visible.Ask) {
 					return execution.PolicyReceipt{}, errors.New("runner: bid/ask has no execution tick")
 				}
 				update.DecisionMS = now
 			}
 			a := targets[sid]
-			qty, err := decimal.NewFromString(a.Value)
+			qty, err := dnum.NewFromString(a.Value)
 			if err != nil {
 				return execution.PolicyReceipt{}, err
 			}
 			switch a.Basis {
 			case factor.NAVFraction:
-				qty = qty.Mul(decimal.NewFromFloat(sp.Budget.NAV)).Div(price)
+				qty = qty.Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price)
 			case factor.AbsoluteQuantity:
 			default:
 				return execution.PolicyReceipt{}, errors.New("runner: unsupported allocation units")

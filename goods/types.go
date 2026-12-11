@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -18,54 +19,55 @@ type IFilter interface {
 	Filter(pairs []string, timeMS int64) ([]string, *errs.Error)
 }
 
-// SymbolStateFilter is an optional extension for filters that need symbol or
-// historical data. Existing custom filters can keep implementing IFilter and
-// are called through their legacy method by state-aware callers.
-type SymbolStateFilter interface {
-	FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error)
-}
-
 // RuntimeDeps binds pair filters to one runtime's typed state. Filters use
-// these concrete fields directly, keeping the selection path independent of
-// package globals while preserving the existing IFilter API for legacy users.
+// these concrete fields directly; there is no package-level selection state.
 type RuntimeDeps struct {
-	Core     *core.State
-	Clock    *btime.ClockState
-	Config   *config.Config
-	DataDir  string
-	Symbols  *orm.SymbolState
-	Storage  *orm.Storage
+	Core    *core.State
+	Clock   *btime.ClockState
+	Config  *config.Config
+	DataDir string
+	Symbols *orm.Catalog
+	Storage *orm.Storage
+	// Markets are the runtime's markets. Pair selection runs per market: each market produces and filters its
+	// own instruments from its data venue, and the results are joined in label order.
+	Markets *exg.Markets
+	// Market and Exchange scope the dependencies to one market (its data venue). The package sets them while it
+	// walks the markets; a caller sets Exchange only to work on one venue directly.
+	Market   *exg.MarketCtx
 	Exchange banexg.BanExchange
 	ShowLog  bool
 	// AllowRetiredPairs (factor Weights backtests only): static pairs the exchange no longer lists stay in the pool
 	// when the catalog has their data inside the backtest window (orm.RetiredSymbolReplayable).
 	AllowRetiredPairs bool
+	// Refs caches the reference data point-in-time filters read (group memberships, fundamentals) across the
+	// refreshes of one runtime. nil = every refresh reads what it needs from the storage again.
+	Refs *RefData
+	// FX converts the quote currency of an instrument into the account base currency as of a time (min_value of
+	// a turnover ranking is in the base currency). nil = the rates stored in the runtime's storage.
+	FX orm.FXRateFunc
+	// LoadBars replaces the stored-bar reader of turnover rankings (research and tests). nil = the stored bars,
+	// downloaded first when the runtime allows it.
+	LoadBars BarLoader
 	// SkippedPairs is set by RefreshPairListWithRuntimeDeps (AllowRetiredPairs only): static pairs with no stored data inside
 	// the backtest window (retired before it / listed after it) that were left out of the pool (BtFeatureLevel 9).
 	SkippedPairs []orm.SkippedPair
 }
 
-// RuntimeFilter is implemented by built-in filters that need runtime-owned
-// configuration or mutable state. Custom filters can continue implementing
-// SymbolStateFilter or IFilter.
+// BarLoader hands the last num bars of timeframe tf that ended before endMS of every symbol to handle (symbols
+// without bars may be left out).
+type BarLoader func(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, handle func(symbol string, bars []*banexg.Kline)) *errs.Error
+
+// RuntimeFilter is implemented by filters that need runtime-owned
+// configuration, symbols, history or exchange metadata. Filters that only
+// transform the pair list implement IFilter alone.
 type RuntimeFilter interface {
 	FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)
 }
 
-type IProducer interface {
-	IFilter
-	GenSymbols(timeMS int64) ([]string, *errs.Error)
-}
-
-// SymbolStateProducer is the optional state-aware form of IProducer.
-type SymbolStateProducer interface {
-	IProducer
-	GenSymbolsWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, timeMS int64) ([]string, *errs.Error)
-}
-
-// RuntimeProducer is the runtime-aware form of a pair producer.
-type RuntimeProducer interface {
-	GenSymbolsWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]string, *errs.Error)
+// ConfigValidator is implemented by filters that check their configuration: CreateFilter calls it after
+// decoding, so a bad pair filter is reported when the filters are built, not at the first refresh.
+type ConfigValidator interface {
+	Validate() *errs.Error
 }
 
 type BaseFilter struct {
@@ -81,7 +83,11 @@ type VolumePairFilter struct {
 	LimitRate  float64 `yaml:"limit_rate" mapstructure:"limit_rate"`
 	MinValue   float64 `yaml:"min_value" mapstructure:"min_value,omitempty"`     // Minimum volume value 最低成交量价值
 	CacheSecs  int     `yaml:"cache_secs" mapstructure:"cache_secs,omitempty"`   // Cache time, in seconds 缓存时间，以秒为单位
-	BackPeriod string  `yaml:"back_period" mapstructure:"back_period,omitempty"` // The time period for calculating the volume 计算成交量的时间周期
+	BackPeriod string  `yaml:"back_period" mapstructure:"back_period,omitempty"` // The time period for calculating the volume, in trading time of the market (20d = 20 trading days) 计算成交量的时间周期
+	// TopBy chooses the ranking value: "" = close * volume of each bar, amount / quote = the turnover stored with
+	// the bar (falling back to close * volume), volume = traded volume. MinValue is in the account base currency
+	// (units for volume).
+	TopBy string `yaml:"top_by" mapstructure:"top_by,omitempty"`
 }
 
 /*
@@ -221,6 +227,11 @@ func CreateFilter(cfg *config.CommonPairFilter, allowEmpty bool) (IFilter, *errs
 		}
 		if err != nil {
 			return nil, errs.New(errs.CodeUnmarshalFail, err)
+		}
+		if validator, ok := filter.(ConfigValidator); ok {
+			if err := validator.Validate(); err != nil {
+				return nil, err
+			}
 		}
 		return filter, nil
 	}

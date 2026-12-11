@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/data"
@@ -15,7 +16,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-type FnFeaStream = func(exsList []*orm.ExSymbol, req *SubReq, rsp FeaFeeder_SubFeaturesServer) error
+type FnFeaStream = func(exsList []*orm.Instrument, req *SubReq, rsp FeaFeeder_SubFeaturesServer) error
 
 var featureGenerators = map[string]FnFeaStream{}
 var featureGeneratorsMu sync.RWMutex
@@ -208,7 +209,7 @@ func (s *DataServer) Address() string {
 	return s.listener.Addr().String()
 }
 
-func (s *DataServer) resolveFeatures(ctx context.Context, req *SubReq) ([]*orm.ExSymbol, FnFeaStream, func(), error) {
+func (s *DataServer) resolveFeatures(ctx context.Context, req *SubReq) ([]*orm.Instrument, FnFeaStream, func(), error) {
 	if req == nil || req.Exchange == "" || req.Market == "" || req.Task == "" {
 		return nil, nil, nil, errs.NewMsg(errs.CodeParamRequired, "exchange, market, and task are required")
 	}
@@ -219,9 +220,23 @@ func (s *DataServer) resolveFeatures(ctx context.Context, req *SubReq) ([]*orm.E
 	if cleanup == nil {
 		cleanup = func() {}
 	}
-	if deps == nil || deps.Symbols == nil || deps.Exchange == nil {
+	if deps == nil || deps.Symbols == nil || (deps.Exchange == nil && deps.Markets.Len() == 0) {
 		cleanup()
 		return nil, nil, nil, errs.NewMsg(errs.CodeRunTime, "data server runtime dependencies are incomplete")
+	}
+	if deps.Exchange == nil {
+		// A runtime with markets serves the request from the market the request names: data venue + venue market type.
+		for _, item := range deps.Markets.OnVenue(req.Exchange) {
+			if item.DataVenueID() == req.Exchange && item.Type == req.Market {
+				deps = deps.ForMarket(item)
+				break
+			}
+		}
+		if deps.Exchange == nil {
+			cleanup()
+			return nil, nil, nil, errs.NewMsg(errs.CodeParamInvalid,
+				"data server runtime has no market %q/%q (markets: %s)", req.Exchange, req.Market, strings.Join(deps.Markets.Labels(), ", "))
+		}
 	}
 	exchange, market, identityErr := deps.ResolveIdentity()
 	if identityErr != nil {
@@ -237,9 +252,9 @@ func (s *DataServer) resolveFeatures(ctx context.Context, req *SubReq) ([]*orm.E
 	if len(dups) > 0 {
 		s.logger.Info("found duplicate codes", zap.Int("valid", len(codes)), zap.Strings("dups", dups))
 	}
-	exsList := make([]*orm.ExSymbol, 0, len(codes))
+	exsList := make([]*orm.Instrument, 0, len(codes))
 	for _, code := range codes {
-		exs, symbolErr := deps.Symbols.GetExSymbol(deps.Exchange, code)
+		exs, symbolErr := deps.Symbols.ResolveExchange(deps.Exchange, code)
 		if symbolErr != nil {
 			cleanup()
 			return nil, nil, nil, symbolErr

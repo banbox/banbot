@@ -89,6 +89,13 @@ type Config struct {
 	Panel string `json:",omitempty"`
 	// RollingUniverse configures point-in-time rolling liquidity universe reconstitution over the candidate superset.
 	RollingUniverse *factor.RollingUniverseConfig `json:",omitempty"`
+	// Fin supplies the fundamentals timelines of Fin leaves. When it is nil and the plan reads fundamentals,
+	// FinLoader loads them once before the first decision (a replay loads its whole window; live keeps a
+	// factor.FinStore that Live.RefreshFundamentals reloads).
+	Fin       factor.FinSource `json:"-"`
+	FinLoader factor.FinLoader `json:"-"`
+	// Membership supplies as-of group membership: member leaves, sector schemes and the universe group filter.
+	Membership factor.MembershipSource `json:"-"`
 	// observe collects state of strategy builders created for this run (see runObservers).
 	observe *runObservers
 }
@@ -370,6 +377,9 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 		digest := hex.EncodeToString(h.Sum(nil))
 		c.Manifest.Snapshots = append(c.Manifest.Snapshots, research.SnapshotReference{ID: digest, ContentDigest: digest, AdjustmentVersion: c.Snapshot.AdjustmentVersion, Schemas: c.Snapshot.Schemas, SourceVersions: c.Snapshot.SourceVersions})
 	}
+	if c.Fin, err = resolveFinSource(ctx, c, plan, false); err != nil {
+		return result, err
+	}
 	engine, err := newDecisionEngine(c, plan, combo)
 	if err != nil {
 		return result, err
@@ -401,7 +411,7 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 		}
 		result.UniverseNominal = len(c.Snapshot.Universe.Investable)
 		if rolling != nil {
-			result.UniverseNominal = min(len(rolling.Candidates()), rolling.Config().TopN)
+			result.UniverseNominal = rolling.NominalSize()
 		}
 	}
 	pairLegs := c.PITPairs
@@ -672,7 +682,7 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 					f := backtest.Funding{ID: fmt.Sprintf("%s:%d:%d", r.Series.Source, r.Series.Sid, r.EventTime), SID: r.Series.Sid, AtMS: r.EventTime, AvailableAt: max(r.AvailableAt, r.IngestedAt), Rate: n.Value}
 					if observer, ok := sink.(FundingObserver); ok && !warming {
 						skipFlatUnmarked := false
-						if (c.HistoricalInput != nil || c.Manifest.Costs.FundingPolicy == "storage") {
+						if c.HistoricalInput != nil || c.Manifest.Costs.FundingPolicy == "storage" {
 							if accSink, isAcc := sink.(*AccountSink); isAcc {
 								ready, readyErr := accSink.HasMarkOrActiveExposure(ctx, r.Series.Sid)
 								if readyErr != nil {

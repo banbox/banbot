@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -23,12 +24,12 @@ const (
 )
 
 type paletteResult struct {
-	Kind     string `json:"kind"`
-	Label    string `json:"label"`
-	Path     string `json:"path,omitempty"`
-	ID       string `json:"id,omitempty"`
-	Exchange string `json:"exchange,omitempty"`
-	Market   string `json:"market,omitempty"`
+	Kind   string `json:"kind"`
+	Label  string `json:"label"`
+	Path   string `json:"path,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Venue  string `json:"venue,omitempty"`  // data venue the instrument is reached through
+	Market string `json:"market,omitempty"` // market label, "" outside every market
 }
 
 type paletteResponse struct {
@@ -164,15 +165,15 @@ func (s *DevServer) findPaletteSymbols(query string, out *paletteResponse) {
 		out.Partial = true
 		return
 	}
-	var matches []*orm.ExSymbol
-	for id, symbol := range state.GetExSymbols("", "") {
+	var matches []*orm.Instrument
+	for id, symbol := range state.ListVenue("") {
 		if id <= 0 || (len(matches) == paletteLimit && id >= matches[len(matches)-1].ID) {
 			continue
 		}
 		if !strings.Contains(strings.ToLower(symbol.Symbol), query) && strconv.FormatInt(int64(id), 10) != query {
 			continue
 		}
-		index, _ := slices.BinarySearchFunc(matches, id, func(symbol *orm.ExSymbol, id int32) int {
+		index, _ := slices.BinarySearchFunc(matches, id, func(symbol *orm.Instrument, id int32) int {
 			return int(symbol.ID) - int(id)
 		})
 		if len(matches) == paletteLimit {
@@ -183,7 +184,7 @@ func (s *DevServer) findPaletteSymbols(query string, out *paletteResponse) {
 	for _, symbol := range matches {
 		out.Data = append(out.Data, paletteResult{
 			Kind: "symbol", Label: symbol.Symbol, ID: strconv.FormatInt(int64(symbol.ID), 10),
-			Exchange: symbol.Exchange, Market: symbol.Market,
+			Venue: state.VenueOf(symbol), Market: base.MarketLabel(state, symbol),
 		})
 	}
 }

@@ -10,7 +10,7 @@
 
 - 同一 factory 的闭包可能被多个 job 共用。参数保持只读。指标及 `Cross` 每根 bar 在条件分支外计算。按交叉事件判断时用 `Cross(...) == 1` 或 `== -1`。突破窗口用前一根上的 Highest/Lowest。持久派生序列用 `Series.To`，按锁定依赖的签名传入所需参数键，核对 NaN、历史长度和时间对齐。
 - 保持原始信号时序。收盘触发时，在闭合事件用 `CloseOrders`。盘中保护单保留触价语义。移植严格或含等号的价格阈值时，保留原式的求值顺序和比较符，短跑前核对恰好触价和相邻一档的反例。只有信号的原文需要时可补可追溯的执行约定，列入适配。硬编码时间长度从毫秒周期换算。价格距离按原始 tick/pip 与典型价格或波动尺度转换，记录假设。
-- 编译修复只动错误涉及的接口。查 `s.Symbol.Symbol`、`Env.TimeStart/TimeStop/TFMSecs`、`orm/ormo` 订单类型、`float64` 的方向常量、`Amount/LegalCost/CostRate` 的单位和 `Short` 字段。若运行报错 `series too many`，先核实数学语义。当前值重复填充的表达式可用代数等价形式，依赖真实历史的才改成逐 bar 缓存。
+- 编译修复只动错误涉及的接口。查 `s.Ins.Symbol`、`Env.TimeStart/TimeStop/TFMSecs`、`orm/ormo` 订单类型、`float64` 的方向常量、`Amount/LegalCost/CostRate` 的单位和 `Short` 字段。若运行报错 `series too many`，先核实数学语义。当前值重复填充的表达式可用代数等价形式，依赖真实历史的才改成逐 bar 缓存。
 
 ## 跨品种与多周期
 

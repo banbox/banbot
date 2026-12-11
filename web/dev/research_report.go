@@ -150,8 +150,8 @@ func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
 		return snapshotErr
 	}
 	cfg, parseErr := config.ParseUnifiedYAML([]byte(snapshot), "task.yml")
-	if parseErr != nil || cfg.Root.Exchange == nil {
-		return fiber.NewError(fiber.StatusBadRequest, "benchmark requires an exchange in the config snapshot")
+	if parseErr != nil || len(cfg.Root.Markets) == 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "benchmark requires markets in the config snapshot")
 	}
 	if args.Symbol == "" {
 		for _, policy := range cfg.RunPolicy {
@@ -164,25 +164,31 @@ func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
 			args.Symbol = cfg.Root.Pairs[0]
 		}
 	}
-	deps, cleanup, dataErr := s.dataFor(ctx, cfg.Root.Exchange.Name, cfg.Root.MarketType)
-	if dataErr != nil {
-		return dataErr
-	}
-	defer cleanup()
-	if deps.Storage == nil || deps.Storage.ValidateConfig(cfg.Root.Database, s.DataDir()) != nil {
+	if s.Data == nil || s.Data.Storage == nil || s.Data.Storage.ValidateConfig(cfg.Root.Database, s.DataDir()) != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "report database does not match the local data runtime")
 	}
-	exchange, market, identityErr := deps.ResolveIdentity()
-	if identityErr != nil {
-		return identityErr
-	}
-	if deps.Symbols == nil {
+	if s.Data.Symbols == nil {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "symbol registry is unavailable")
 	}
-	symbol := deps.Symbols.GetExSymbol2(exchange, market, args.Symbol)
-	if symbol == nil {
-		return fiber.NewError(fiber.StatusBadRequest, "select a local benchmark symbol for this exchange and market")
+	// the benchmark symbol resolves in the report's markets, as far as this runtime has them
+	var labels []string
+	for _, label := range cfg.Root.MarketLabels() {
+		if s.markets().Get(label) != nil {
+			labels = append(labels, label)
+		}
 	}
+	if len(labels) == 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "the report markets are not markets of the local data runtime")
+	}
+	market, canonical, findErr := s.Data.Symbols.FindMarket(args.Symbol, labels, cfg.Root.BaseCurrency)
+	var symbol *orm.Instrument
+	if findErr == nil {
+		symbol, _ = s.Data.Symbols.ResolveIn(market, canonical)
+	}
+	if symbol == nil {
+		return fiber.NewError(fiber.StatusBadRequest, "select a local benchmark symbol of the report markets")
+	}
+	deps := s.Data.ForMarket(market)
 	sess, dbConn, dbErr := dataConnFor(ctx, deps)
 	if dbErr != nil {
 		return dbErr
@@ -197,7 +203,7 @@ func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
 	if len(points) < 2 {
 		return fiber.NewError(fiber.StatusNotFound, "benchmark needs two valid daily closes inside the report window")
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{"symbol": symbol.Symbol, "exchange": exchange, "market": market, "points": points}})
+	return c.JSON(fiber.Map{"data": fiber.Map{"symbol": symbol.Symbol, "market": market.Label, "venue": market.DataVenueID(), "points": points}})
 }
 
 func holdBenchmark(rows []*orm.DataSeries, start, end int64) [][2]float64 {

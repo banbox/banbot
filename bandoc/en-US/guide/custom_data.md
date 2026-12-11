@@ -6,14 +6,14 @@ banbot supports more than K-lines. Funding rates, open interest, on-chain indica
 
 | Scenario | Recommended method |
 | --- | --- |
-| Data aligns one-to-one with existing K-lines, such as open interest for every K-line | Use `KLineSeriesStore` to add extension columns to `kline_<timeframe>` |
+| Data aligns one-to-one with existing K-lines, such as open interest for every K-line | Use `KLineSeriesStore` to add extension columns to the `bar_<family>_<timeframe>` table of the instrument's bar family |
 | Data has an independent period or fields, such as an 8-hour funding rate | Create an independent `SeriesInfo` and register a `DataSource` |
 
 Both methods use `DataSeries` at runtime. New strategies should declare requirements with `OnDataSubs` and consume data in `OnData`; `OnBar` remains available for compatibility with traditional OHLCV strategies.
 
 ## Data Model
 
-Each independent series is described by `orm.SeriesInfo`. `name + timeframe` generates a table name by default, such as `my_metric_8h`. Each row is associated with the `sid` of an `ExSymbol` and has start and end times plus field values.
+Each independent series is described by `orm.SeriesInfo`. `name + timeframe` generates a table name by default, such as `my_metric_8h`. Each row is associated with the `sid` of an instrument (`orm.Instrument`) and has start and end times plus field values.
 
 ```go
 info := orm.NewSeriesInfo("my_metric", "8h", []orm.SeriesField{
@@ -27,7 +27,7 @@ Field types include `float`, `int`, `string`, `bool`, and `json`. TimescaleDB st
 The core runtime event fields are:
 
 - `Source`: Data source name, such as `my_metric`
-- `Sid` / `ExSymbol`: Bound trading symbol
+- `Sid` / `Ins`: Bound trading symbol
 - `TimeMS`, `EndMS`, `TimeFrame`: Data coverage interval and base timeframe
 - `Values map[string]any`: Raw values by field name, including integers, strings, booleans, JSON, explicit nil, and absent keys; not limited to OHLCV
 
@@ -65,7 +65,7 @@ Subscription example. A complete runnable strategy is in [banstrats/examples/tsf
 
 ```go
 OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
-    // An omitted ExSymbol means the current job's symbol
+    // An omitted Ins means the current job's symbol
     return []*strat.DataSub{
         {Source: orm.SeriesSourceFundingRate, TimeFrame: "8h", WarmupNum: 3},
         {Source: orm.SeriesSourceOpenInterest, TimeFrame: "1h", WarmupNum: 25,
@@ -129,9 +129,23 @@ The adapter must query `[startMS,endMS)` and return real intervals, millisecond 
 
 Historical data is automatically filled and written to the database by banbot. A live data source must call `sink.Emit(sub, rows)` for every received subscription; do not bypass this entry point to send data directly to strategies. Registration occurs while the strategy package is initialized, so the strategy package containing the registration code must be compiled into the executable before starting the bot.
 
-Bind the definition and target once with `store.Bind(info, target)`, then call `Write/Read/Missing/FillMissing/Coverage`. Binding performs no I/O and does not clone schema, target, or Values; do not mutate definitions concurrently after setup. `strat.NewDataSub(info)` derives a subscription template for an independent series, and `job.Data(sub)` reads its current job-local DataHub view without a database query or waiting. Omitting ExSymbol uses the job's symbol.
+Bind the definition and target once with `store.Bind(info, target)`, then call `Write/Read/Missing/FillMissing/Coverage`. Binding performs no I/O and does not clone schema, target, or Values; do not mutate definitions concurrently after setup. `strat.NewDataSub(info)` derives a subscription template for an independent series, and `job.Data(sub)` reads its current job-local DataHub view without a database query or waiting. Omitting Ins uses the job's symbol.
 
-When automatic backfill and live subscriptions are not needed, use `Write`, `WriteBatch`, `Read`, `Missing`, and `Delete` on `orm.DefaultSeriesStore()` for manual access. Abstract indicators must also be bound to an `ExSymbol`; use `orm.EnsureExSymbol(...)` to create or reuse one.
+When automatic backfill and live subscriptions are not needed, use `Write`, `WriteBatch`, `Read`, `Missing`, and `Delete` on `orm.DefaultSeriesStore()` for manual access. Abstract indicators must also be bound to an instrument (`*orm.Instrument`): register a custom or abstract symbol that no exchange lists explicitly through the instrument catalog, which returns the instrument with its `sid`. Instrument identity is `(Scope, Symbol)`; custom symbols use the scope `orm.ScopeCustom`, and registering the same identity again returns the same `sid`.
+
+```go
+items, err := catalog.Register(ctx, &orm.Instrument{
+    Scope:  orm.ScopeCustom,   // ScopeCustom is also used when empty
+    Symbol: "CPI_US",
+    Asset:  banexg.AssetIndex, // an index; empty means crypto
+})
+if err != nil {
+    return err
+}
+target := items[0] // target.ID is the sid; then store.Write(ctx, info, target, row)
+```
+
+`catalog` is the owning task's `*orm.Catalog`: `Runtime.Symbols` inside a task, or `deps.Symbols` for a data source that implements `data.RuntimeDepsBinder`; a standalone tool that only uses the process default connection pool can use `orm.NewCatalog()`.
 
 ## Subscribing and Consuming Data in a Strategy
 
@@ -145,7 +159,7 @@ func init() {
 			OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
 				return []*strat.DataSub{{
 					Source:       "my_metric",
-					ExSymbol:     job.Symbol,
+					Ins:          job.Ins,
 					TimeFrame:    "8h",
 					WarmupNum:    30,
 					Fields:       []string{"value"},
@@ -201,7 +215,7 @@ The example assumes `storage`, `target`, `ctx`, and the K-line start timestamp `
 
 ```go
 &strat.DataSub{
-    Source: "kline", ExSymbol: job.Symbol, TimeFrame: "1h",
+    Source: "kline", Ins: job.Ins, TimeFrame: "1h",
     SeriesFields: []string{"oi_ext"},
 }
 ```
@@ -223,7 +237,7 @@ Registered custom data can be viewed on the Data page in WebUI/Dashboard. The vi
 
 ## Aggregation, Adjustment, and Lifecycle
 
-Custom fields travel through feeders and serialization in Values; do not reduce them to K-lines and reconstruct them later. `ExSymbol.AggRules` configures first/last/min/max/sum/avg/mid per column, with last as the extension default; register custom rules through `orm.RegisterAggRule`. first/last preserve the selected original value; numeric rules convert and validate NULL according to their semantics. Adjustment changes supported open/high/low/close/volume/buy_volume fields only. Custom values remain present without automatic price-factor scaling.
+Custom fields travel through feeders and serialization in Values; do not reduce them to K-lines and reconstruct them later. `Instrument.AggRules` configures first/last/min/max/sum/avg/mid per column, with last as the extension default; register custom rules through `orm.RegisterAggRule`. first/last preserve the selected original value; numeric rules convert and validate NULL according to their semantics. Adjustment runs when a bar enters the feeder (`markets.<label>.adjust`, default pre: dynamic forward adjustment): price fields are multiplied by the price ratio and quantity fields converted by the share factor, custom fields keep their values by default. Register an extension column that must follow prices or quantities with `orm.RegisterFieldAdjRule(name, orm.AdjScalePrice|orm.AdjScaleVolume)`. `Values["factor"]` holds the applied price ratio.
 
 Live sources must own their subscription resources. When managed lifecycle is required, implement `ManagedLiveSource` and return independent `Stop()`/`Join() error` handles. Stop production and wait for shutdown on cancellation; stopping one instance must not close another task. Warmup or live startup failure prevents the new subscription from activating.
 
@@ -234,6 +248,10 @@ QuestDB WAL writes are asynchronously visible. Wait for expected rows/ranges bef
 Return `s.DeriveSub("1h", "BTC-ETH")` from `OnDataSubs` and read `d.Float64("value")` or `d.Series("value")` in the `DataRoleDerived` branch of `OnData`. The runtime subscribes to and aligns the closed K-lines, then shares evaluation across jobs.
 
 `strat.NewDeriveSub(&derive.Spec{...})` supports named outputs, rolling functions, and synthetic OHLC. With OHLC enabled, use `d.BarEnv()` for indicators. The synthetic high and low approximate the range. Missing legs are forward-filled by default with a count in `d.Int64("stale")`. Select `derive.FillSkip` to drop incomplete bars. Call `biz.ProcessJobOrders(s)` explicitly for order requests from this callback.
+
+## Fundamentals: Financial Statements and Valuation
+
+Financial statements (`income`, `balance`, `cashflow`) and valuation snapshots (`valuation`) are stored by publication time. A strategy subscribes with `strat.FinSub` and reads a point-in-time view through `s.Fin(sub)`; a backtest never sees future data and live trading uses the same logic. No data source needs to be registered. Tables and fields, point-in-time semantics, download and sync, the `FinView` methods (including `Growth` / `YoYGrowth`, `(current - base) / abs(base)`), and their use in pair selection and factor expressions are described in [Point-in-time fundamentals](./fundamentals.md).
 
 ## Factor and cross-sectional engine
 

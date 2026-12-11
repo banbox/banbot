@@ -10,18 +10,7 @@ import (
 )
 
 func TestFireOdChangeWithStateIsolatesCallbacks(t *testing.T) {
-	oldSubs := accOdSubs
-	lockOdSub.Lock()
-	accOdSubs = make(map[string][]FnOdChange)
-	lockOdSub.Unlock()
-	t.Cleanup(func() {
-		lockOdSub.Lock()
-		accOdSubs = oldSubs
-		lockOdSub.Unlock()
-	})
-
 	var legacyCalls, firstCalls, firstWildcardCalls, secondCalls int
-	AddOdSub("runtime", func(string, *ormo.InOutOrder, int) { legacyCalls++ })
 	first := NewState()
 	first.AddOdSub("runtime", func(string, *ormo.InOutOrder, int) { firstCalls++ })
 	first.AddOdSub("*", func(string, *ormo.InOutOrder, int) { firstWildcardCalls++ })
@@ -41,9 +30,10 @@ func TestFireOdChangeWithStateIsolatesCallbacks(t *testing.T) {
 			firstCalls, firstWildcardCalls, secondCalls, legacyCalls)
 	}
 
+	// A nil state has no subscribers and dispatches nothing.
 	FireOdChangeWithState(nil, "runtime", order, OdChgEnter)
-	if legacyCalls != 1 {
-		t.Fatalf("nil state did not preserve legacy dispatch: legacy=%d", legacyCalls)
+	if firstCalls != 1 || firstWildcardCalls != 1 || secondCalls != 1 || legacyCalls != 0 {
+		t.Fatalf("nil state dispatched callbacks: first=%d wildcard=%d second=%d", firstCalls, firstWildcardCalls, secondCalls)
 	}
 }
 

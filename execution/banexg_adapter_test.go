@@ -453,3 +453,16 @@ func TestBanexgConditionalCannotDegradeIntoMarketOrder(t *testing.T) {
 		t.Fatal("unproven conditional reached ordinary SDK submission", err, exchange.creates)
 	}
 }
+
+// banexg reports Cost as Filled x Average without the contract multiplier; the ledger books the notional.
+func TestVenueNotionalAppliesContractSize(t *testing.T) {
+	inst := ledgerInstrument()
+	inst.ContractSize = intentPrice("10")
+	if got := venueNotional(intentPrice("10200"), inst); !got.Equal(intentPrice("102000")) {
+		t.Fatalf("lot-quoted notional: %s", got)
+	}
+	inst.ContractSize = intentPrice("1")
+	if got := venueNotional(intentPrice("20"), inst); !got.Equal(intentPrice("20")) {
+		t.Fatalf("unit contract notional: %s", got)
+	}
+}

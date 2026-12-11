@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // ExecutableTarget is an absolute virtual position whose conditions have
@@ -21,11 +21,11 @@ type ExecutableTarget struct {
 	SourceSequence uint64 `json:",omitempty"`
 }
 type PortfolioRisk struct {
-	MarginRate          decimal.Decimal
-	MaxAccountMargin    decimal.Decimal
-	MaxVirtualGross     decimal.Decimal
-	StrategyGrossLimits map[StrategyID]decimal.Decimal
-	Marks               map[string]decimal.Decimal
+	MarginRate          dnum.Dec
+	MaxAccountMargin    dnum.Dec
+	MaxVirtualGross     dnum.Dec
+	StrategyGrossLimits map[StrategyID]dnum.Dec
+	Marks               map[string]dnum.Dec
 }
 type VirtualDelta struct {
 	Strategy      StrategyID
@@ -43,8 +43,8 @@ type Coordination struct {
 	ActualSteps    int64
 	ProjectedSteps int64
 	DesiredSteps   int64
-	VirtualGross   decimal.Decimal
-	AccountMargin  decimal.Decimal
+	VirtualGross   dnum.Dec
+	AccountMargin  dnum.Dec
 	Deltas         []VirtualDelta
 	Legs           []ExecutionLeg // decrease precedes increase across a net reversal
 }
@@ -57,16 +57,21 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 	if err := instrument.Validate(); err != nil {
 		return result, err
 	}
+	// risk amounts are in the account's base currency
+	instrument, err := snapshot.Valued(instrument)
+	if err != nil {
+		return result, err
+	}
 	if snapshot.RiskFrozen {
 		return result, errors.New("execution: external account state freezes coordination")
 	}
 	if err := instrument.CheckExecutionTime(observation.AtMS); err != nil {
 		return result, err
 	}
-	if !observation.Price.IsPositive() || observation.AtMS < 0 || observation.ValidUntilMS <= observation.AtMS || !risk.MarginRate.IsPositive() || risk.MarginRate.GreaterThan(decimal.NewFromInt(1)) || !risk.MaxAccountMargin.IsPositive() || !risk.MaxVirtualGross.IsPositive() {
+	if !observation.Price.IsPositive() || observation.AtMS < 0 || observation.ValidUntilMS <= observation.AtMS || !risk.MarginRate.IsPositive() || risk.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !risk.MaxAccountMargin.IsPositive() || !risk.MaxVirtualGross.IsPositive() {
 		return result, errors.New("execution: invalid coordination observation/risk limits")
 	}
-	marks := make(map[string]decimal.Decimal, len(risk.Marks)+1)
+	marks := make(map[string]dnum.Dec, len(risk.Marks)+1)
 	for id, mark := range risk.Marks {
 		marks[id] = mark
 	}
@@ -81,8 +86,8 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 	}
 	projected := make(map[lotKey]int64)
 	original := make(map[lotKey]int64)
-	strategyNAV := make(map[StrategyID]decimal.Decimal)
-	for id, cash := range snapshot.SyntheticStrategyCash {
+	strategyNAV := make(map[StrategyID]dnum.Dec)
+	for id, cash := range snapshot.StrategyCash() {
 		strategyNAV[id] = cash
 	}
 	for _, lot := range snapshot.Lots {
@@ -101,7 +106,7 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 	if err != nil {
 		return result, err
 	}
-	otherGross := make(map[StrategyID]decimal.Decimal)
+	otherGross := make(map[StrategyID]dnum.Dec)
 	for _, lot := range projectedLots {
 		if lot.Instrument.ID != instrument.ID {
 			mark, ok := marks[lot.Instrument.ID]
@@ -111,7 +116,7 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 			otherGross[lot.Strategy] = otherGross[lot.Strategy].Add(lot.Instrument.RiskGross(lot.SignedSteps, mark))
 		}
 	}
-	otherMargin := decimal.Zero
+	otherMargin := dnum.Zero
 	for _, position := range projectedPositions {
 		if position.Instrument.ID != instrument.ID {
 			mark, ok := marks[position.Instrument.ID]
@@ -171,9 +176,9 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 		}
 	}
 	seen := make(map[lotKey]bool)
-	targetGross := make(map[StrategyID]decimal.Decimal)
-	strategyCollateral := make(map[StrategyID]decimal.Decimal)
-	previousCollateral := make(map[StrategyID]decimal.Decimal)
+	targetGross := make(map[StrategyID]dnum.Dec)
+	strategyCollateral := make(map[StrategyID]dnum.Dec)
+	previousCollateral := make(map[StrategyID]dnum.Dec)
 	for _, lot := range snapshot.Lots {
 		previousCollateral[lot.Strategy] = previousCollateral[lot.Strategy].Add(lot.Instrument.Collateral(lot.SignedSteps, marks[lot.Instrument.ID], risk.MarginRate))
 	}
@@ -223,7 +228,7 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 			return result, errors.New("execution: account-combined plan omitted an active strategy lot")
 		}
 	}
-	previousTotalGross := decimal.Zero
+	previousTotalGross := dnum.Zero
 	for strategy, gross := range targetGross {
 		limit, ok := risk.StrategyGrossLimits[strategy]
 		if !ok || !limit.IsPositive() {

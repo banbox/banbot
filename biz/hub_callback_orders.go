@@ -14,7 +14,7 @@ import (
 // CloseOrders for the order that just filled would see an empty list and the
 // request would be dropped. It takes no manager mutex.
 func (m *HubOrderMgr) refreshJobForCallback(job *strat.StratJob, event *ormo.InOutOrder) {
-	if job == nil || job.Strat == nil || job.Symbol == nil || event == nil {
+	if job == nil || job.Strat == nil || job.Ins == nil || event == nil {
 		return
 	}
 	ods, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
@@ -30,7 +30,7 @@ func (m *HubOrderMgr) refreshJobForCallback(job *strat.StratJob, event *ormo.InO
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	var long, short []*ormo.InOutOrder
 	for _, od := range items {
-		if od.Strategy == job.Strat.Name && od.Symbol == job.Symbol.Symbol && od.Timeframe == job.TimeFrame && od.Status < ormo.InOutStatusFullExit {
+		if od.Strategy == job.Strat.Name && od.Symbol == job.Ins.Symbol && od.Timeframe == job.TimeFrame && od.Status < ormo.InOutStatusFullExit {
 			if od.Short {
 				short = append(short, od)
 			} else {

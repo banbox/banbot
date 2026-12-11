@@ -40,7 +40,7 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 	}}
 	deps := testHandlerDeps(t)
 	deps.Core.RunMode, deps.Core.RunEnv, deps.Core.EnvReal = core.RunModeLive, core.RunEnvDryRun, false
-	deps.Market = com.NewMarketState("test")
+	deps.Market = com.NewMarketState()
 	deps.DefaultAccount = "acc"
 	roles := map[string]string{"acc": "guest"}
 	deps.Config = config.NewSnapshotWithDirs(&config.Config{

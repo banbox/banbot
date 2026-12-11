@@ -267,6 +267,7 @@ type Plan struct {
 	warmup      int
 	subMeta     *subTFPlanMeta
 	nodeHistory []bool
+	side        *planSideMeta
 }
 
 func (p *Plan) Hash() string        { return p.hash }
@@ -438,6 +439,11 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 	}
 	plan.stages = buildPlanStages(plan.nodes)
 	plan.subMeta = compileSubTFMeta(plan)
+	side, sideErr := compileSideMeta(plan)
+	if sideErr != nil {
+		return nil, sideErr
+	}
+	plan.side = side
 	plan.nodeHistory = make([]bool, len(plan.nodes))
 	for i, node := range plan.nodes {
 		if plan.isSubTFNode(i) {
@@ -513,7 +519,7 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 		return errors.New("factor: explicit sampling policy required")
 	}
 	groupField := spec.Operator == "group-demean" || spec.Operator == "group-zscore"
-	allowZeroAsOfAge := groupField || spec.Operator == opAsOfNode
+	allowZeroAsOfAge := groupField || spec.Operator == opAsOfNode || spec.Operator == opFinField || spec.Operator == opStaleFlag
 	// Legacy Go group builders and AsOfNode permit unlimited-age latest values.
 	// Explicit ByField builders validate the Field contract before copying it.
 	if spec.AvailabilityPolicy == "asof-latest" && (spec.SamplingPolicy != "decision-grid" || spec.MaxAge < 0 || (spec.MaxAge == 0 && !allowZeroAsOfAge)) {
@@ -536,7 +542,7 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 	case "rank", "pct-rank", "zscore", "winsorize", "quantile", "robust-zscore", "mad-winsorize", "cs-mean", "cs-sum":
 		expectedKind = CS
 	case "group-demean", "group-zscore", "residual", "multi-residual", "weighted-residual",
-		"sector-demean", "sector-zscore", "quantile-group-demean", "quantile-group-zscore", "quantile-group-rank", "quantile-group-pct-rank":
+		"sector-demean", "sector-zscore", "sector-rank", "sector-pct-rank", "quantile-group-demean", "quantile-group-zscore", "quantile-group-rank", "quantile-group-pct-rank":
 		expectedKind = GROUP
 	}
 	if spec.Kind != expectedKind {
@@ -570,6 +576,9 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 	}
 	if isSectorOrQuantileOperator(spec.Operator) {
 		return validateSectorOrQuantileNode(spec, count)
+	}
+	if handled, err := validateSideNode(spec, count); handled {
+		return err
 	}
 	if arity, ok := pointwiseArity(spec.Operator); ok {
 		if count != arity {

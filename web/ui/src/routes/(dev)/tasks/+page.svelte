@@ -41,7 +41,7 @@
     canCancel?: boolean; error?: string; log?: string; logPartial?: boolean;
     build?: { os: string; arch: string; name: string; artifact: boolean };
     maintenance?: { stage: string; records?: number; updated_at: number; failure?: string; failure_code?: string;
-      exchange?: string; market?: string; archive?: string; events?: string[] };
+      venue?: string; market?: string; archive?: string; events?: string[] };
   };
 
   const taskID = $derived(browser ? page.url.searchParams.get('id') ?? '' : '');
@@ -402,8 +402,8 @@
                 {#if task.build}<dt>{m.task_platform()}</dt><dd>{task.build.os}/{task.build.arch}</dd>{/if}
                 {#if task.maintenance}
                   {@const data = task.maintenance}
-                  {#if data.exchange || data.market}
-                    <dt>{m.task_market()}</dt><dd>{[data.exchange, data.market].filter(Boolean).join(' / ')}</dd>
+                  {#if data.venue || data.market}
+                    <dt>{m.task_market()}</dt><dd>{[data.market, data.venue].filter(Boolean).join(' / ')}</dd>
                   {/if}
                   {#if data.archive}<dt>{m.task_archive()}</dt><dd>{data.archive}</dd>{/if}
                   <dt>{m.task_stage()}</dt><dd>{(stageLabels[data.stage] ?? m.task_unknown)()}</dd>

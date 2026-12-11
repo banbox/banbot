@@ -101,7 +101,7 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	} else {
 		deps.Core.RunEnv, deps.Core.EnvReal = core.RunEnvProd, true
 	}
-	deps.Market = com.NewMarketState("test")
+	deps.Market = com.NewMarketState()
 	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
 	if opts.extraTradable {
 		deps.Accounts["second"] = &config.AccountConfig{}
@@ -556,7 +556,7 @@ func TestRealApprovalRechecksLatestPriceBeforeDispatch(t *testing.T) {
 		t.Fatal(raw)
 	}
 	// The market moves 4% before the admin approves: the notional now exceeds what was approved.
-	h.deps.Market.Prices.SetPricesAt(h.nowMS(), map[string]float64{"ETH/USDT": 26}, "")
+	h.deps.Market.Prices.SetPriceAt(h.nowMS(), h.deps.Symbols.BySID(7), 26, 26)
 	if got := approveAs(t, app, id, "approver", liveApprovalPassword); got != http.StatusConflict || len(manager.exitIDs()) != 0 {
 		t.Fatalf("price move returned %d, exits %v", got, manager.exitIDs())
 	}

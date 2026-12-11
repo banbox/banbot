@@ -17,10 +17,10 @@ func TestSubscriptionDefaultProjectionSurvivesUnion(t *testing.T) {
 	if err := catalog.RegisterDataSource(src); err != nil {
 		t.Fatal(err)
 	}
-	exs := &orm.ExSymbol{ID: 7, Symbol: "CPI"}
+	exs := &orm.Instrument{ID: 7, Symbol: "CPI"}
 	for _, subs := range [][]Subscription{
-		{{Source: src.info.Name, ExSymbol: exs, TimeFrame: "1d", Fields: []string{"label"}}, {Source: src.info.Name, ExSymbol: exs, TimeFrame: "1d", WarmupNum: 9}},
-		{{Source: src.info.Name, ExSymbol: exs, TimeFrame: "1d", WarmupNum: 9}, {Source: src.info.Name, ExSymbol: exs, TimeFrame: "1d", Fields: []string{"label"}}},
+		{{Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"label"}}, {Source: src.info.Name, Ins: exs, TimeFrame: "1d", WarmupNum: 9}},
+		{{Source: src.info.Name, Ins: exs, TimeFrame: "1d", WarmupNum: 9}, {Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"label"}}},
 	} {
 		got, err := catalog.NormalizeSubscriptions(subs)
 		if err != nil {
@@ -37,22 +37,22 @@ func TestSubscriptionDefaultProjectionSurvivesUnion(t *testing.T) {
 
 func TestSubscriptionRejectsInvalidFrequencyWithoutPanic(t *testing.T) {
 	catalog := NewDataSourceCatalog()
-	exs := &orm.ExSymbol{ID: 7}
+	exs := &orm.Instrument{ID: 7}
 	for _, tf := range []string{"", "nonsense", "0h", "-1h", "9999999999999999999999h", "9223372036854775807h"} {
 		t.Run(tf, func(t *testing.T) {
-			if _, err := catalog.NormalizeSubscriptions([]Subscription{{ExSymbol: exs, TimeFrame: tf}}); err == nil {
+			if _, err := catalog.NormalizeSubscriptions([]Subscription{{Ins: exs, TimeFrame: tf}}); err == nil {
 				t.Fatal("accepted invalid frequency")
 			}
 		})
 	}
 	for _, sub := range []Subscription{
-		{ExSymbol: exs, TimeFrame: "1h", Frequency: "tick"},
-		{ExSymbol: exs, TimeFrame: "1h", Frequency: orm.FrequencyEvent},
-		{ExSymbol: exs, TimeFrame: "event"},
-		{ExSymbol: exs, TimeFrame: "1h", WarmupNum: -1},
-		{ExSymbol: exs, TimeFrame: "1h", WarmupNum: int(^uint(0) >> 1)},
-		{ExSymbol: exs, TimeFrame: "1h", Projection: orm.ProjectionSelected},
-		{ExSymbol: exs, TimeFrame: "1h", Projection: "unknown"},
+		{Ins: exs, TimeFrame: "1h", Frequency: "tick"},
+		{Ins: exs, TimeFrame: "1h", Frequency: orm.FrequencyEvent},
+		{Ins: exs, TimeFrame: "event"},
+		{Ins: exs, TimeFrame: "1h", WarmupNum: -1},
+		{Ins: exs, TimeFrame: "1h", WarmupNum: int(^uint(0) >> 1)},
+		{Ins: exs, TimeFrame: "1h", Projection: orm.ProjectionSelected},
+		{Ins: exs, TimeFrame: "1h", Projection: "unknown"},
 	} {
 		if _, err := catalog.NormalizeSubscriptions([]Subscription{sub}); err == nil {
 			t.Fatalf("accepted invalid subscription: %+v", sub)
@@ -67,7 +67,7 @@ func TestSubscriptionEventCompileAndInstallationBoundaries(t *testing.T) {
 	if err := catalog.RegisterDataSource(src); err != nil {
 		t.Fatal(err)
 	}
-	sub := Subscription{Source: src.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}, TimeFrame: "event"}
+	sub := Subscription{Source: src.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event"}
 	items, err := catalog.NormalizeSubscriptions([]Subscription{sub})
 	if err != nil || len(items) != 1 || items[0].Frequency != orm.FrequencyEvent {
 		t.Fatalf("event compile: %+v %v", items, err)
@@ -97,7 +97,7 @@ func TestSubscriptionExplicitProjectionAndCatalogTimeFrame(t *testing.T) {
 	if err := catalog.RegisterDataSource(src); err != nil {
 		t.Fatal(err)
 	}
-	sub := Subscription{Source: src.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}, TimeFrame: "1d", Projection: orm.ProjectionAll}
+	sub := Subscription{Source: src.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "1d", Projection: orm.ProjectionAll}
 	got, err := catalog.NormalizeSubscriptions([]Subscription{sub})
 	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0].Fields, []string{"value", "label"}) {
 		t.Fatalf("all projection: %+v %v", got, err)

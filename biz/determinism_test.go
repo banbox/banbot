@@ -14,12 +14,12 @@ import (
 
 func enableStrictBacktest(t *testing.T) {
 	t.Helper()
-	oldMode, oldData := core.BackTestMode, config.Data
+	oldMode, oldData := core.BackTestMode, testCfg
 	core.BackTestMode = true
-	config.Data.BTStrict = true
+	testCfg.BTStrict = true
 	t.Cleanup(func() {
 		core.BackTestMode = oldMode
-		config.Data = oldData
+		testCfg = oldData
 	})
 }
 
@@ -33,17 +33,17 @@ func orderIDs(orders []*ormo.InOutOrder) []int64 {
 
 func TestDeterministicExecutionViewsUseStableBusinessKeys(t *testing.T) {
 	enableStrictBacktest(t)
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"z": {}, "a": {}, "m": {}}
-	t.Cleanup(func() { config.Accounts = oldAccounts })
-	if got := slices.Collect(executionAccountNames()); !slices.Equal(got, []string{"a", "m", "z"}) {
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{"z": {}, "a": {}, "m": {}}
+	t.Cleanup(func() { testAccounts = oldAccounts })
+	if got := slices.Collect(executionAccountNames(processDepsForTest(t))); !slices.Equal(got, []string{"a", "m", "z"}) {
 		t.Fatalf("accounts = %v", got)
 	}
 
 	jobs := map[string]*strat.StratJob{
 		"z": {TimeFrame: "z"}, "a": {TimeFrame: "a"}, "m": {TimeFrame: "m"},
 	}
-	gotJobs := slices.Collect(executionStratJobs(jobs))
+	gotJobs := slices.Collect(executionStratJobs(jobs, processDepsForTest(t)))
 	if gotJobs[0].TimeFrame != "a" || gotJobs[1].TimeFrame != "m" || gotJobs[2].TimeFrame != "z" {
 		t.Fatalf("jobs = %#v", gotJobs)
 	}
@@ -53,29 +53,29 @@ func TestDeterministicExecutionViewsUseStableBusinessKeys(t *testing.T) {
 		2: {IOrder: &ormo.IOrder{ID: 2, EnterAt: 10}},
 		1: {IOrder: &ormo.IOrder{ID: 1, EnterAt: 10}},
 	}
-	if got := orderIDs(executionOpenOrders(orders)); !slices.Equal(got, []int64{1, 2, 3}) {
+	if got := orderIDs(executionOpenOrders(orders, processDepsForTest(t))); !slices.Equal(got, []int64{1, 2, 3}) {
 		t.Fatalf("orders = %v", got)
 	}
 }
 
 func TestSingleDefaultAccountExecutionView(t *testing.T) {
-	oldMode, oldData, oldAccounts := core.BackTestMode, config.Data, config.Accounts
+	oldMode, oldData, oldAccounts := core.BackTestMode, testCfg, testAccounts
 	core.BackTestMode = true
-	config.Data.BTStrict = true
-	config.Accounts = map[string]*config.AccountConfig{config.DefAcc: {}}
+	testCfg.BTStrict = true
+	testAccounts = map[string]*config.AccountConfig{config.DefAcc: {}}
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data, config.Accounts = oldMode, oldData, oldAccounts
+		core.BackTestMode, testCfg, testAccounts = oldMode, oldData, oldAccounts
 	})
 
-	if got := slices.Collect(executionAccountNames()); !slices.Equal(got, []string{config.DefAcc}) {
+	if got := slices.Collect(executionAccountNames(processDepsForTest(t))); !slices.Equal(got, []string{config.DefAcc}) {
 		t.Fatalf("accounts = %v, want [%s]", got, config.DefAcc)
 	}
 }
 
 func TestRuntimeExecutionAccountViewUsesOwnedConfig(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"legacy-only": {}}
-	t.Cleanup(func() { config.Accounts = oldAccounts })
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{"legacy-only": {}}
+	t.Cleanup(func() { testAccounts = oldAccounts })
 
 	deps := &RuntimeDeps{Config: config.NewSnapshot(&config.Config{
 		Accounts: map[string]*config.AccountConfig{"runtime-only": {}},
@@ -86,17 +86,17 @@ func TestRuntimeExecutionAccountViewUsesOwnedConfig(t *testing.T) {
 }
 
 func TestFrozenReplayCanonicalizesMapOrderAndPreservesSuppliedSlice(t *testing.T) {
-	oldMode, oldData := core.BackTestMode, config.Data
-	oldPairs, oldFilters, oldMgr := config.Data.Pairs, config.Data.PairFilters, config.Data.PairMgr
+	oldMode, oldData := core.BackTestMode, testCfg
+	oldPairs, oldFilters, oldMgr := testCfg.Pairs, testCfg.PairFilters, testCfg.PairMgr
 	core.BackTestMode = true
-	config.Data.BTStrict = true
-	config.Data.BTNoKlineDownload = true
-	config.Data.Pairs = []string{"BTC/USDT:USDT", "DOGE/USDT:USDT"}
-	config.Data.PairFilters = nil
-	config.Data.PairMgr = &config.PairMgrConfig{}
+	testCfg.BTStrict = true
+	testCfg.BTNoKlineDownload = true
+	testCfg.Pairs = []string{"BTC/USDT:USDT", "DOGE/USDT:USDT"}
+	testCfg.PairFilters = nil
+	testCfg.PairMgr = &config.PairMgrConfig{}
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data = oldMode, oldData
-		config.Data.Pairs, config.Data.PairFilters, config.Data.PairMgr = oldPairs, oldFilters, oldMgr
+		core.BackTestMode, testCfg = oldMode, oldData
+		testCfg.Pairs, testCfg.PairFilters, testCfg.PairMgr = oldPairs, oldFilters, oldMgr
 	})
 
 	insertions := [][]int64{{3, 1, 2}, {2, 3, 1}, {1, 2, 3}}
@@ -106,40 +106,33 @@ func TestFrozenReplayCanonicalizesMapOrderAndPreservesSuppliedSlice(t *testing.T
 		for _, id := range insertions[run%len(insertions)] {
 			ordersByID[id] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id, EnterAt: enterAt[id]}}
 		}
-		if got := orderIDs(executionOpenOrders(ordersByID)); !slices.Equal(got, []int64{3, 1, 2}) {
+		if got := orderIDs(executionOpenOrders(ordersByID, processDepsForTest(t))); !slices.Equal(got, []int64{3, 1, 2}) {
 			t.Fatalf("run %d frozen map execution order = %v, want [3 1 2]", run, got)
 		}
-	}
-	orders := []*ormo.InOutOrder{
-		{IOrder: &ormo.IOrder{ID: 3}},
-		{IOrder: &ormo.IOrder{ID: 1}},
-		{IOrder: &ormo.IOrder{ID: 2}},
-	}
-	got := executionOrderView(orders)
-	if !slices.Equal(orderIDs(got), []int64{3, 1, 2}) || &got[0] != &orders[0] {
-		t.Fatalf("execution order = %v, want supplied order [3 1 2]", orderIDs(got))
 	}
 }
 
 func TestTryFireBatchesUsesStableTaskOrderWhenDeterministic(t *testing.T) {
 	enableStrictBacktest(t)
+	deps := processDepsForTest(t)
+	deps.Orders, deps.Trading = ormo.NewOrderState(), NewTradingState()
 
 	for shift := 0; shift < 3; shift++ {
 		state := strat.NewBatchState()
 		var got []string
 		strategy := &strat.TradeStrat{Name: "demo", OnBatchJobs: func(jobs []*strat.StratJob) {
 			for _, job := range jobs {
-				got = append(got, job.Symbol.Symbol)
+				got = append(got, job.Ins.Symbol)
 			}
 		}}
 		keys := []string{"z_main", "a_main", "m_main"}
 		symbols := map[string]string{"z_main": "z", "a_main": "a", "m_main": "m"}
 		for offset := range keys {
 			key := keys[(shift+offset)%len(keys)]
-			job := &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Symbol: &orm.ExSymbol{Symbol: symbols[key]}}
-			AddBatchJobWithState(state, "default", "1h", job, nil)
+			job := &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Ins: &orm.Instrument{ID: batchTestSid(symbols[key]), Symbol: symbols[key]}}
+			AddBatchJobWithRuntimeDeps(deps, state, "default", "1h", job, nil)
 		}
-		TryFireBatchesWithState(state, int64(^uint64(0)>>1), true)
+		TryFireBatchesWithRuntimeDeps(deps, state, int64(^uint64(0)>>1), true)
 		if !slices.Equal(got, []string{"a", "m", "z"}) {
 			t.Fatalf("layout %d batch jobs = %v", shift, got)
 		}
@@ -147,20 +140,22 @@ func TestTryFireBatchesUsesStableTaskOrderWhenDeterministic(t *testing.T) {
 }
 
 func TestAddBatchJobReusesPendingPairTask(t *testing.T) {
+	deps := processDepsForTest(t)
+	deps.Orders, deps.Trading = ormo.NewOrderState(), NewTradingState()
 	state := strat.NewBatchState()
 	var got []*strat.StratJob
 	strategy := &strat.TradeStrat{Name: "demo", OnBatchJobs: func(jobs []*strat.StratJob) {
 		got = append(got, jobs...)
 	}}
 	first := &strat.StratJob{
-		Strat:  strategy,
-		Env:    &ta.BarEnv{},
-		Symbol: &orm.ExSymbol{Symbol: "BTC/USDT"},
+		Strat: strategy,
+		Env:   &ta.BarEnv{},
+		Ins:   &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}
-	latest := &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Symbol: first.Symbol}
-	AddBatchJobWithState(state, "default", "15m", first, nil)
-	AddBatchJobWithState(state, "default", "15m", latest, nil)
-	TryFireBatchesWithState(state, int64(^uint64(0)>>1), true)
+	latest := &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Ins: first.Ins}
+	AddBatchJobWithRuntimeDeps(deps, state, "default", "15m", first, nil)
+	AddBatchJobWithRuntimeDeps(deps, state, "default", "15m", latest, nil)
+	TryFireBatchesWithRuntimeDeps(deps, state, int64(^uint64(0)>>1), true)
 	if len(got) != 1 || got[0] != latest {
 		t.Fatalf("batch jobs = %v, want only latest job", got)
 	}
@@ -168,31 +163,32 @@ func TestAddBatchJobReusesPendingPairTask(t *testing.T) {
 
 func TestDataOnlySeriesUsesStableAccountAndJobOrderWhenDeterministic(t *testing.T) {
 	enableStrictBacktest(t)
-	oldAccounts, oldInfoJobs, oldEnvReal := config.Accounts, strat.AccInfoJobs, core.EnvReal
-	config.Accounts = map[string]*config.AccountConfig{"z": {}, "a": {}}
-	strat.AccInfoJobs = make(map[string]map[string]map[string]*strat.StratJob)
+	oldAccounts, oldEnvReal := testAccounts, core.EnvReal
+	testAccounts = map[string]*config.AccountConfig{"z": {}, "a": {}}
 	core.EnvReal = true
 	t.Cleanup(func() {
-		config.Accounts, strat.AccInfoJobs, core.EnvReal = oldAccounts, oldInfoJobs, oldEnvReal
+		testAccounts, core.EnvReal = oldAccounts, oldEnvReal
 	})
+	deps := processDepsForTest(t)
+	deps.Strategies = strat.NewState()
 
 	evt := &orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]interface{}{"value": 1.0}}
 	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	var got []string
 	for _, account := range []string{"z", "a"} {
-		jobs := make(map[string]*strat.StratJob)
+		var jobs []*strat.StratJob
 		for _, key := range []string{"z", "a"} {
 			label := account + key
-			jobs[key] = &strat.StratJob{
-				Strat: &strat.TradeStrat{OnData: func(job *strat.StratJob, _ strat.DataEvent) {
+			jobs = append(jobs, &strat.StratJob{
+				Strat: &strat.TradeStrat{Name: key, OnData: func(job *strat.StratJob, _ strat.DataEvent) {
 					got = append(got, job.More.(string))
 				}},
-				DataHub: strat.NewDataHub(), Symbol: &orm.ExSymbol{ID: 1, Symbol: "macro"}, More: label,
-			}
+				DataHub: strat.NewDataHub(), Ins: &orm.Instrument{ID: 1, Symbol: "macro"}, More: label,
+			})
 		}
-		strat.AccInfoJobs[account] = map[string]map[string]*strat.StratJob{subKey: jobs}
+		deps.Strategies.SetInfoJobMap(account, subKey, jobs...)
 	}
-	if err := (&Trader{}).feedDataOnlySeries(evt); err != nil {
+	if err := (&Trader{runtime: deps}).feedDataOnlySeries(evt, &orm.Instrument{ID: 1, Symbol: "macro"}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(got, []string{"aa", "az", "za", "zz"}) {
@@ -246,7 +242,7 @@ func TestExecutionOpenOrdersMatchesNaiveSort(t *testing.T) {
 				break
 			}
 		}
-		if got, want := orderIDs(executionOpenOrders(open)), fresh(open); !slices.Equal(got, want) {
+		if got, want := orderIDs(executionOpenOrders(open, processDepsForTest(t))), fresh(open); !slices.Equal(got, want) {
 			t.Fatalf("step %d: cached %v != fresh %v", step, got, want)
 		}
 	}

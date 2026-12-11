@@ -55,7 +55,7 @@ func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
 	}
 	rows := []factor.VersionRecord{record(100, 100, 200, 1, 9007199254740993), record(150, 150, 250, 1, 2), record(100, 160, 260, 2, 3), record(180, 180, 270, 1, 4)}
 	closed := false
-	options := StorageInputOptions{Namespace: "strict", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, PrefetchRows: 1, Streams: []StorageStream{{Subscription: orm.Subscription{Source: "source", TimeFrame: "event", ExSymbol: &orm.ExSymbol{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: strictFixtureFactory{rows: rows, closed: &closed}}
+	options := StorageInputOptions{Namespace: "strict", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, PrefetchRows: 1, Streams: []StorageStream{{Subscription: orm.Subscription{Source: "source", TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: strictFixtureFactory{rows: rows, closed: &closed}}
 	factory, err := NewStorageInputFactory(options)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func storageFixture(t *testing.T, c Config, page int) (HistoricalInputFactory, i
 	rows := map[string][]*orm.DataSeries{}
 	streams := map[string]StorageStream{}
 	for _, r := range records {
-		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, ExSymbol: &orm.ExSymbol{ID: r.Series.Sid, Symbol: c.Snapshot.SIDMap[r.Series.Sid]}}
+		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, Ins: &orm.Instrument{ID: r.Series.Sid, Symbol: c.Snapshot.SIDMap[r.Series.Sid]}}
 		key := sub.Key().String()
 		copySeries := r.Series
 		rows[key] = append(rows[key], &copySeries)
@@ -433,7 +433,7 @@ func TestStorageRejectsUnorderedForeignAndOverBudgetPages(t *testing.T) {
 func TestStorageOpenClosesEarlierReadersOnMetadataMismatch(t *testing.T) {
 	closed := false
 	stream := func(source string) StorageStream {
-		return StorageStream{Subscription: orm.Subscription{Source: source, TimeFrame: "event", ExSymbol: &orm.ExSymbol{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}
+		return StorageStream{Subscription: orm.Subscription{Source: source, TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}
 	}
 	options := StorageInputOptions{Namespace: "strict", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, PrefetchRows: 2, Streams: []StorageStream{stream("a"), stream("b")}, VersionPages: strictFixtureFactory{closed: &closed}}
 	factory, err := NewStorageInputFactory(options)
@@ -472,7 +472,7 @@ func TestStorageOwnedPagesMatchCopiedPages(t *testing.T) {
 				if withNonScalar && ts == 120000 {
 					values["extra"] = []any{1.0, "x"}
 				}
-				rows = append(rows, &orm.DataSeries{Source: orm.SeriesSourceKline, Sid: sub.ExSymbol.ID, TimeMS: ts, EndMS: ts + 60000, TimeFrame: tf, Closed: true, Values: values, ExSymbol: sub.ExSymbol})
+				rows = append(rows, &orm.DataSeries{Source: orm.SeriesSourceKline, Sid: sub.Ins.ID, TimeMS: ts, EndMS: ts + 60000, TimeFrame: tf, Closed: true, Values: values, Ins: sub.Ins})
 			}
 			return rows, nil
 		}
@@ -480,7 +480,7 @@ func TestStorageOwnedPagesMatchCopiedPages(t *testing.T) {
 	replay := func(owned, nonScalar bool) (batches []HistoricalBatch, visible [][]factor.VersionRecord, maxRetained int) {
 		var streams []StorageStream
 		for sid := int32(1); sid <= 3; sid++ {
-			streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, ExSymbol: &orm.ExSymbol{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+			streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
 		}
 		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "own", PITPolicy: "static-approximation", FromMS: 60000, ToMS: 600000, PageRows: 3, PrefetchRows: 9, Streams: streams, QueryPage: build(nonScalar), OwnedPages: owned})
 		if err != nil {
@@ -537,15 +537,15 @@ func TestStoragePruneMatchesFullHistory(t *testing.T) {
 	query := func(_ context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 		var rows []*orm.DataSeries
 		for ts := (start + 59999) / 60000 * 60000; ts < end && len(rows) < limit && ts <= 3000000; ts += 60000 {
-			values := map[string]any{"close": float64(ts)/1000 + float64(sub.ExSymbol.ID), "volume": nil}
-			rows = append(rows, &orm.DataSeries{Source: orm.SeriesSourceKline, Sid: sub.ExSymbol.ID, TimeMS: ts, EndMS: ts + 60000, TimeFrame: tf, Closed: true, Values: values, ExSymbol: sub.ExSymbol})
+			values := map[string]any{"close": float64(ts)/1000 + float64(sub.Ins.ID), "volume": nil}
+			rows = append(rows, &orm.DataSeries{Source: orm.SeriesSourceKline, Sid: sub.Ins.ID, TimeMS: ts, EndMS: ts + 60000, TimeFrame: tf, Closed: true, Values: values, Ins: sub.Ins})
 		}
 		return rows, nil
 	}
 	replay := func(prune, share bool, delay int64) (batches []HistoricalBatch, visible [][]factor.VersionRecord, maxRetained, listLen int) {
 		var streams []StorageStream
 		for sid := int32(1); sid <= 3; sid++ {
-			streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, ExSymbol: &orm.ExSymbol{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+			streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
 		}
 		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "prune", PITPolicy: "static-approximation", FromMS: 60000, ToMS: 3000000, PageRows: 7, PrefetchRows: 21, Streams: streams, QueryPage: query, OwnedPages: true})
 		if err != nil {

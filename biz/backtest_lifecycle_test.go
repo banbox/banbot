@@ -13,7 +13,6 @@ import (
 func TestObserveLocalBacktestOrdersUsesExistingCallbacks(t *testing.T) {
 	deps := RuntimeDeps{Trading: NewTradingState(), Strategies: &strat.State{}}
 	manager := &LocalOrderMgr{OrderMgr: OrderMgr{
-		runtimeDeps: true,
 		runtimeCore: &core.State{BackTestMode: true},
 	}}
 	deps.Trading.SetOrderManager("test", manager)

@@ -23,7 +23,7 @@ func (f executionReceiptPages) Open(_ context.Context, stream StorageStream, _, 
 	f.flags[stream.Subscription.Key().String()] = receipt
 	var rows []factor.VersionRecord
 	for _, r := range f.rows {
-		if r.Series.Source == stream.Subscription.Source && r.Series.Sid == stream.Subscription.ExSymbol.ID {
+		if r.Series.Source == stream.Subscription.Source && r.Series.Sid == stream.Subscription.Ins.ID {
 			rows = append(rows, r)
 		}
 	}
@@ -35,7 +35,7 @@ func receiptPagedConfig(t *testing.T, c Config, rows []factor.VersionRecord, fla
 	t.Helper()
 	streams := map[string]StorageStream{}
 	for _, r := range rows {
-		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, ExSymbol: &orm.ExSymbol{ID: r.Series.Sid}}
+		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, Ins: &orm.Instrument{ID: r.Series.Sid}}
 		streams[sub.Key().String()] = StorageStream{Subscription: sub, SourceVersion: "v1", SchemaHash: "s1"}
 	}
 	var list []StorageStream
@@ -81,7 +81,7 @@ func TestExecutionReceiptPagedStreamsAndRawPublication(t *testing.T) {
 		t.Fatal(second, err)
 	}
 	for _, r := range rows {
-		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, ExSymbol: &orm.ExSymbol{ID: 1}}
+		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, Ins: &orm.Instrument{ID: 1}}
 		want := r.Series.Source != "signal"
 		if flags[sub.Key().String()] != want {
 			t.Fatal("wrong per-stream receipt flag", r.Series.Source, flags)

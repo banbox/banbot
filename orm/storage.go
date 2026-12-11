@@ -20,6 +20,7 @@ type Storage struct {
 	questDB   bool
 	identity  string
 	legacy    bool
+	testDB    DBTX // unit tests only: Conn hands out this double instead of a pooled connection
 	closeFn   func()
 	closeOnce sync.Once
 }
@@ -153,6 +154,9 @@ func (s *Storage) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Erro
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if s != nil && s.testDB != nil {
+		return NewWithStorage(s.testDB, s), &pgxpool.Conn{}, nil
+	}
 	if s == nil || s.pool == nil {
 		return nil, nil, errs.NewMsg(core.ErrDbConnFail, "storage pool is not configured")
 	}
@@ -204,20 +208,20 @@ func (q *Queries) tableWriteLock(ctx context.Context, table string) (func(), boo
 	return acquireQuestTableWriteLockAtRoot(ctx, table, q.isQuestDB(), q.processLockRoot())
 }
 
-func (s *SymbolState) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error) {
+func (s *Catalog) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error) {
 	if s == nil {
 		return Conn(ctx)
 	}
 	if storage := s.Storage(); storage != nil {
 		q, conn, err := storage.Conn(ctx)
 		if q != nil {
-			q = q.WithSeriesSymbolState(s)
+			q = q.WithSeriesCatalog(s)
 		}
 		return q, conn, err
 	}
-	if s.identitySet {
+	if s.venue != "" {
 		return nil, nil, errs.NewMsg(core.ErrDbConnFail,
-			"symbol state %s/%s is not bound to storage", s.identityExchange, s.identityMarket)
+			"instrument catalog of venue %s is not bound to storage", s.venue)
 	}
 	if !s.allowLegacyConn {
 		return nil, nil, errs.NewMsg(core.ErrDbConnFail,
@@ -225,7 +229,7 @@ func (s *SymbolState) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.
 	}
 	q, conn, err := Conn(ctx)
 	if q != nil {
-		q = q.WithSeriesSymbolState(s)
+		q = q.WithSeriesCatalog(s)
 	}
 	return q, conn, err
 }

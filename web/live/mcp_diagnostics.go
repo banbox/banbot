@@ -94,7 +94,7 @@ func (h *apiHandlers) mcpOrderLifecycle(ctx context.Context, account string, arg
 		return nil, err
 	}
 	missing := liveDiagnosticError(mcp.CodeNotFound, "lookup", "order_id", "order lifecycle is unavailable for this order")
-	if !h.runtime() || h.deps.Trading == nil {
+	if h.deps.Trading == nil {
 		return nil, missing
 	}
 	manager, ok := h.deps.Trading.OrderManager(account).(*biz.HubOrderMgr)

@@ -11,19 +11,19 @@ import ta "github.com/banbox/banta"
 // StratJob and TradeStrat pointers are intentionally borrowed: their own
 // execution state follows the existing strategy lifecycle contract.
 type jobRegistrySnapshot struct {
-	jobs       map[string]map[string]map[string]*StratJob
-	pairStrats map[string]map[string]*TradeStrat
+	jobs       map[string]map[EnvKey]map[string]*StratJob
+	pairStrats map[int32]map[string]*TradeStrat
 }
 
-type infoJobRegistrySnapshot map[string]map[string]map[string]*StratJob
+type infoJobRegistrySnapshot map[string]map[string]map[JobKey]*StratJob
 
 func cloneJobRegistrySnapshot(s *State) *jobRegistrySnapshot {
 	result := &jobRegistrySnapshot{
-		jobs:       make(map[string]map[string]map[string]*StratJob, len(s.accJobs)),
-		pairStrats: make(map[string]map[string]*TradeStrat, len(s.pairStrats)),
+		jobs:       make(map[string]map[EnvKey]map[string]*StratJob, len(s.accJobs)),
+		pairStrats: make(map[int32]map[string]*TradeStrat, len(s.pairStrats)),
 	}
 	for account, accountJobs := range s.accJobs {
-		byEnv := make(map[string]map[string]*StratJob, len(accountJobs))
+		byEnv := make(map[EnvKey]map[string]*StratJob, len(accountJobs))
 		for envKey, jobs := range accountJobs {
 			byEnv[envKey] = maps.Clone(jobs)
 		}
@@ -38,7 +38,7 @@ func cloneJobRegistrySnapshot(s *State) *jobRegistrySnapshot {
 func cloneInfoJobRegistrySnapshot(s *State) infoJobRegistrySnapshot {
 	result := make(infoJobRegistrySnapshot, len(s.accInfoJobs))
 	for account, accountJobs := range s.accInfoJobs {
-		bySubKey := make(map[string]map[string]*StratJob, len(accountJobs))
+		bySubKey := make(map[string]map[JobKey]*StratJob, len(accountJobs))
 		for subKey, jobs := range accountJobs {
 			bySubKey[subKey] = maps.Clone(jobs)
 		}
@@ -54,15 +54,6 @@ func cloneInfoJobRegistrySnapshot(s *State) infoJobRegistrySnapshot {
 func (s *State) registrySnapshot() *jobRegistrySnapshot {
 	if s == nil {
 		return nil
-	}
-	if s == legacyState {
-		// The compatibility facade still has callers that mutate package maps
-		// under the legacy lock. Keep that path isolated from the explicit
-		// snapshot cache; it is not a Runtime hot path.
-		lockJobsReadForState(s)
-		snapshot := cloneJobRegistrySnapshot(s)
-		unlockJobsReadForState(s)
-		return snapshot
 	}
 	s.jobsMu.RLock()
 	snapshot := s.jobsSnapshot
@@ -87,12 +78,6 @@ func (s *State) registrySnapshot() *jobRegistrySnapshot {
 func (s *State) infoRegistrySnapshot() infoJobRegistrySnapshot {
 	if s == nil {
 		return nil
-	}
-	if s == legacyState {
-		lockInfoJobsReadForState(s)
-		snapshot := cloneInfoJobRegistrySnapshot(s)
-		unlockInfoJobsReadForState(s)
-		return snapshot
 	}
 	s.infoJobsMu.RLock()
 	snapshot := s.infoSnapshot
@@ -128,7 +113,7 @@ func (s *State) CollectJobs() []*StratJob {
 	seen := make(map[*StratJob]struct{})
 	for _, account := range accounts {
 		accountJobs := snapshot.jobs[account]
-		envKeys := sortedMapKeys(accountJobs)
+		envKeys := sortedEnvKeys(s, accountJobs)
 		for _, envKey := range envKeys {
 			envJobs := accountJobs[envKey]
 			jobKeys := sortedMapKeys(envJobs)
@@ -163,29 +148,26 @@ func sortedMapKeys[V any](items map[string]V) []string {
 }
 
 // jobsLocked requires the primary registry write lock.
-func (s *State) jobsLocked(account string) map[string]map[string]*StratJob {
+func (s *State) jobsLocked(account string) map[EnvKey]map[string]*StratJob {
 	if s == nil {
 		return nil
 	}
 	jobs := s.accJobs[account]
 	if jobs == nil {
-		jobs = make(map[string]map[string]*StratJob)
+		jobs = make(map[EnvKey]map[string]*StratJob)
 		s.accJobs[account] = jobs
 	}
-	if s != legacyState {
-		// The returned map is retained for legacy construction helpers that
-		// populate registries directly. Marking it dirty keeps the next
-		// published snapshot correct without forcing those callers through a
-		// generic mutation API.
-		s.jobsSnapshotDirty.Store(true)
-	}
+	// Construction helpers populate the returned map directly. Marking the
+	// registry dirty keeps the next published snapshot correct without forcing
+	// those callers through a generic mutation API.
+	s.jobsSnapshotDirty.Store(true)
 	return jobs
 }
 
 // LookupJob returns a job from the state registry under the same read lock
 // used by pair rotation. The returned job remains owned by the state; callers
 // must not retain it past the operation that already coordinates its lifetime.
-func (s *State) LookupJob(account, pairTF, strategy string) *StratJob {
+func (s *State) LookupJob(account string, key EnvKey, strategy string) *StratJob {
 	if s == nil {
 		return nil
 	}
@@ -195,7 +177,7 @@ func (s *State) LookupJob(account, pairTF, strategy string) *StratJob {
 	if accountJobs == nil {
 		return nil
 	}
-	strategyJobs := accountJobs[pairTF]
+	strategyJobs := accountJobs[key]
 	if strategyJobs == nil {
 		return nil
 	}
@@ -204,15 +186,15 @@ func (s *State) LookupJob(account, pairTF, strategy string) *StratJob {
 
 // JobMap returns a copy of the jobs for one environment. Use JobMapView on
 // the event path when a read-only borrowed view is sufficient.
-func (s *State) JobMap(account, pairTF string) map[string]*StratJob {
-	jobs := s.JobMapView(account, pairTF)
+func (s *State) JobMap(account string, key EnvKey) map[string]*StratJob {
+	jobs := s.JobMapView(account, key)
 	return maps.Clone(jobs)
 }
 
 // JobMapView returns the published immutable jobs for one environment. The
 // returned map must be treated as read-only and only retained for the current
 // operation; a later pair rotation publishes a different map.
-func (s *State) JobMapView(account, pairTF string) map[string]*StratJob {
+func (s *State) JobMapView(account string, key EnvKey) map[string]*StratJob {
 	if s == nil {
 		return nil
 	}
@@ -221,27 +203,27 @@ func (s *State) JobMapView(account, pairTF string) map[string]*StratJob {
 	if accountJobs == nil {
 		return nil
 	}
-	jobs := accountJobs[pairTF]
+	jobs := accountJobs[key]
 	return jobs
 }
 
 // JobMaps returns copied primary job maps for one account. Use JobMapsView for
 // low-allocation read-only traversal.
-func (s *State) JobMaps(account string) map[string]map[string]*StratJob {
+func (s *State) JobMaps(account string) map[EnvKey]map[string]*StratJob {
 	view := s.JobMapsView(account)
 	if view == nil {
 		return nil
 	}
-	result := make(map[string]map[string]*StratJob, len(view))
-	for pairTF, jobs := range view {
-		result[pairTF] = maps.Clone(jobs)
+	result := make(map[EnvKey]map[string]*StratJob, len(view))
+	for key, jobs := range view {
+		result[key] = maps.Clone(jobs)
 	}
 	return result
 }
 
 // JobMapsView returns the published immutable primary job maps for one
 // account. Callers must treat both map levels as read-only.
-func (s *State) JobMapsView(account string) map[string]map[string]*StratJob {
+func (s *State) JobMapsView(account string) map[EnvKey]map[string]*StratJob {
 	if s == nil {
 		return nil
 	}
@@ -253,26 +235,14 @@ func (s *State) JobMapsView(account string) map[string]map[string]*StratJob {
 	return accountJobs
 }
 
-// LegacyJobMapsSnapshot copies primary job membership for the exact account.
-func LegacyJobMapsSnapshot(account string) map[string]map[string]*StratJob {
-	LockJobsRead()
-	defer UnlockJobsRead()
-	jobs := AccJobs[account]
-	result := make(map[string]map[string]*StratJob, len(jobs))
-	for pairTF, members := range jobs {
-		result[pairTF] = maps.Clone(members)
-	}
-	return result
-}
-
 // InfoJobMap returns copied side-input job maps for one account. Use
 // InfoJobMapView on the event path when a read-only borrowed view is enough.
-func (s *State) InfoJobMap(account string) map[string]map[string]*StratJob {
+func (s *State) InfoJobMap(account string) map[string]map[JobKey]*StratJob {
 	view := s.InfoJobMapView(account)
 	if view == nil {
 		return nil
 	}
-	result := make(map[string]map[string]*StratJob, len(view))
+	result := make(map[string]map[JobKey]*StratJob, len(view))
 	for key, jobs := range view {
 		result[key] = maps.Clone(jobs)
 	}
@@ -282,7 +252,7 @@ func (s *State) InfoJobMap(account string) map[string]map[string]*StratJob {
 // InfoJobMapView returns the published immutable side-input job maps for one
 // account. Side-input registration has its own snapshot publication lock;
 // callers must treat both map levels as read-only.
-func (s *State) InfoJobMapView(account string) map[string]map[string]*StratJob {
+func (s *State) InfoJobMapView(account string) map[string]map[JobKey]*StratJob {
 	if s == nil {
 		return nil
 	}
@@ -301,21 +271,21 @@ func (s *State) Accounts() []string {
 
 // PairStrategies returns copied strategy maps indexed by pair. Use
 // PairStrategiesView for low-allocation read-only traversal.
-func (s *State) PairStrategies() map[string]map[string]*TradeStrat {
+func (s *State) PairStrategies() map[int32]map[string]*TradeStrat {
 	view := s.PairStrategiesView()
 	if view == nil {
 		return nil
 	}
-	result := make(map[string]map[string]*TradeStrat, len(view))
-	for pair, strategies := range view {
-		result[pair] = maps.Clone(strategies)
+	result := make(map[int32]map[string]*TradeStrat, len(view))
+	for sid, strategies := range view {
+		result[sid] = maps.Clone(strategies)
 	}
 	return result
 }
 
 // PairStrategiesView returns the published immutable strategy maps indexed by
 // pair. Callers must treat both map levels as read-only.
-func (s *State) PairStrategiesView() map[string]map[string]*TradeStrat {
+func (s *State) PairStrategiesView() map[int32]map[string]*TradeStrat {
 	if s == nil {
 		return nil
 	}
@@ -323,24 +293,21 @@ func (s *State) PairStrategiesView() map[string]map[string]*TradeStrat {
 }
 
 // infoJobsLocked requires the side-input registry write lock.
-func (s *State) infoJobsLocked(account string) map[string]map[string]*StratJob {
+func (s *State) infoJobsLocked(account string) map[string]map[JobKey]*StratJob {
 	if s == nil {
 		return nil
 	}
 	jobs := s.accInfoJobs[account]
 	if jobs == nil {
-		jobs = make(map[string]map[string]*StratJob)
+		jobs = make(map[string]map[JobKey]*StratJob)
 		s.accInfoJobs[account] = jobs
 	}
-	if s != legacyState {
-		s.infoSnapshotDirty.Store(true)
-	}
+	s.infoSnapshotDirty.Store(true)
 	return jobs
 }
 
-// Env returns one primary strategy environment without consulting the legacy
-// package registry.
-func (s *State) Env(key string) (*ta.BarEnv, bool) {
+// Env returns one primary strategy environment.
+func (s *State) Env(key EnvKey) (*ta.BarEnv, bool) {
 	if s == nil {
 		return nil, false
 	}
@@ -350,23 +317,21 @@ func (s *State) Env(key string) (*ta.BarEnv, bool) {
 	return env, ok
 }
 
-// SetEnv publishes one primary strategy environment. The map field remains
-// exported for legacy construction, while runtime code uses this setter at
-// registry boundaries.
-func (s *State) SetEnv(key string, env *ta.BarEnv) {
+// SetEnv publishes one primary strategy environment.
+func (s *State) SetEnv(key EnvKey, env *ta.BarEnv) {
 	if s == nil {
 		return
 	}
 	s.envMu.Lock()
 	if s.envs == nil {
-		s.envs = make(map[string]*ta.BarEnv)
+		s.envs = make(map[EnvKey]*ta.BarEnv)
 	}
 	s.envs[key] = env
 	s.envMu.Unlock()
 }
 
 // DeleteEnv removes one primary strategy environment.
-func (s *State) DeleteEnv(key string) {
+func (s *State) DeleteEnv(key EnvKey) {
 	if s == nil {
 		return
 	}
@@ -376,12 +341,12 @@ func (s *State) DeleteEnv(key string) {
 }
 
 // EnvKeys returns a stable list for low-frequency registry cleanup.
-func (s *State) EnvKeys() []string {
+func (s *State) EnvKeys() []EnvKey {
 	if s == nil {
 		return nil
 	}
 	s.envMu.RLock()
-	keys := make([]string, 0, len(s.envs))
+	keys := make([]EnvKey, 0, len(s.envs))
 	for key := range s.envs {
 		keys = append(keys, key)
 	}
@@ -401,18 +366,6 @@ func (s *State) Version(name string) (int, bool) {
 	defer unlockJobsReadForState(s)
 	version, ok := s.versions[name]
 	return version, ok
-}
-
-// GetVersion reads the package-level compatibility registry. New runtimes
-// should call State.Version on their owned strategy state.
-func GetVersion(name string) (int, bool) {
-	return legacyStateView().Version(name)
-}
-
-// GetEnv reads one environment from the package-level compatibility registry.
-// New runtimes should call State.Env on their owned strategy state.
-func GetEnv(key string) (*ta.BarEnv, bool) {
-	return legacyStateView().Env(key)
 }
 
 // SetVersion publishes one strategy version. Loading code that already holds
@@ -443,48 +396,38 @@ func (s *State) VersionsSnapshot() map[string]int {
 	return versions
 }
 
-// LegacyVersionsSnapshot returns a copy of the compatibility registry. New
-// runtimes should use State.VersionsSnapshot; this preserves legacy callers
-// without letting status readers borrow the mutable package map.
-func LegacyVersionsSnapshot() map[string]int {
-	lockJobsReadForState(nil)
-	versions := maps.Clone(Versions)
-	unlockJobsReadForState(nil)
-	return versions
-}
-
 // JobKeys returns a snapshot of the job keys for one account. It is intended
 // for low-frequency refresh logic; bar processing should index Jobs directly.
-func (s *State) JobKeys(account string) map[string]map[string]bool {
+func (s *State) JobKeys(account string) map[EnvKey]map[string]bool {
 	if s == nil {
 		return nil
 	}
 	jobs := s.JobMapsView(account)
-	result := make(map[string]map[string]bool, len(jobs))
-	for pairTF, strategyJobs := range jobs {
+	result := make(map[EnvKey]map[string]bool, len(jobs))
+	for key, strategyJobs := range jobs {
 		ids := make(map[string]bool, len(strategyJobs))
 		for strategyID := range strategyJobs {
 			ids[strategyID] = true
 		}
-		result[pairTF] = ids
+		result[key] = ids
 	}
 	return result
 }
 
 // JobKeysAll returns one low-frequency snapshot across every account. It is
 // used by pair-rotation bookkeeping; bar processing should keep using Jobs.
-func (s *State) JobKeysAll() map[string]map[string]bool {
+func (s *State) JobKeysAll() map[EnvKey]map[string]bool {
 	if s == nil {
 		return nil
 	}
 	snapshot := s.registrySnapshot()
-	result := make(map[string]map[string]bool)
+	result := make(map[EnvKey]map[string]bool)
 	for _, jobs := range snapshot.jobs {
-		for pairTF, strategyJobs := range jobs {
-			ids := result[pairTF]
+		for key, strategyJobs := range jobs {
+			ids := result[key]
 			if ids == nil {
 				ids = make(map[string]bool, len(strategyJobs))
-				result[pairTF] = ids
+				result[key] = ids
 			}
 			for strategyID := range strategyJobs {
 				ids[strategyID] = true
@@ -506,15 +449,42 @@ func (s *State) EnsureAccount(account string) {
 
 // SetJobMap publishes an owned copy of one environment's job membership.
 // Job execution state remains owned by the strategy event lifecycle.
-func (s *State) SetJobMap(account, environment string, jobs map[string]*StratJob) {
+func (s *State) SetJobMap(account string, key EnvKey, jobs map[string]*StratJob) {
 	lockJobsWriteForState(s)
-	s.jobsLocked(account)[environment] = maps.Clone(jobs)
+	s.jobsLocked(account)[key] = maps.Clone(jobs)
 	unlockJobsWriteForState(s)
 }
 
-// SetInfoJobMap publishes one side-input subscription's job membership.
-func (s *State) SetInfoJobMap(account, subscription string, jobs map[string]*StratJob) {
+// SetWsSubJobs replaces the websocket subscription membership with an owned
+// copy. Registries built from this state observe it on their next Refresh.
+func (s *State) SetWsSubJobs(jobs map[string]map[int32]map[*StratJob]bool) {
+	if s == nil {
+		return
+	}
+	owned := make(map[string]map[int32]map[*StratJob]bool, len(jobs))
+	for msgType, pairMap := range jobs {
+		pairs := make(map[int32]map[*StratJob]bool, len(pairMap))
+		for pair, jobMap := range pairMap {
+			pairs[pair] = maps.Clone(jobMap)
+		}
+		owned[msgType] = pairs
+	}
+	lockJobsWriteForState(s)
+	s.wsSubJobs = owned
+	unlockJobsWriteForState(s)
+}
+
+// SetInfoJobMap publishes one side-input subscription's job membership. Each job is keyed by its strategy and
+// instrument (JobKey), so one strategy running the same symbol in two markets keeps two side inputs.
+func (s *State) SetInfoJobMap(account, subscription string, jobs ...*StratJob) {
+	members := make(map[JobKey]*StratJob, len(jobs))
+	for _, job := range jobs {
+		if job == nil {
+			continue
+		}
+		members[job.JobKey()] = job
+	}
 	lockInfoJobsWrite(s)
-	s.infoJobsLocked(account)[subscription] = maps.Clone(jobs)
+	s.infoJobsLocked(account)[subscription] = members
 	unlockInfoJobsWrite(s)
 }

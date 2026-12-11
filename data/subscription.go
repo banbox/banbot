@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
@@ -76,14 +75,8 @@ func (p *HistProvider) SetSubscriptions(subs []Subscription) (result *errs.Error
 		return errs.New(core.ErrBadConfig, err)
 	}
 	if p.compiledSubscriptions == nil {
-		var timeRange *config.TimeTuple
-		ctx := context.Background()
-		if p.deps == nil {
-			timeRange = config.TimeRange
-		} else {
-			timeRange = p.deps.timeRange()
-			ctx = p.deps.context()
-		}
+		timeRange := p.deps.timeRange()
+		ctx := p.deps.context()
 		options := SubscriptionPlanOptions{PageRows: p.seriesBatchRows, PrefetchRows: p.seriesPrefetchBudget, PageBytes: p.seriesPageBytes}
 		if timeRange != nil {
 			options.AnchorMS, options.EndMS = timeRange.StartMS, timeRange.EndMS
@@ -111,16 +104,16 @@ func (p *HistProvider) SetSubscriptions(subs []Subscription) (result *errs.Error
 	p.genericSubscriptionsSet = true
 	defer func() { p.genericSubscriptionsReady = result == nil }()
 	p.genericPageRows = pageRows
-	p.genericKlineSubs = make(map[string][]Subscription)
-	warms := make(map[string]map[string]int)
+	p.genericKlineSubs = make(map[int32][]Subscription)
+	warms := make(map[int32]map[string]int)
 	for _, sub := range items {
 		if sub.Source != orm.SeriesSourceKline {
 			continue
 		}
-		pair := sub.ExSymbol.Symbol
-		if pair == "" {
+		if sub.Ins == nil || sub.Ins.Symbol == "" {
 			return errs.NewMsg(core.ErrBadConfig, "kline subscription symbol is required")
 		}
+		pair := sub.Ins.ID
 		p.genericKlineSubs[pair] = append(p.genericKlineSubs[pair], sub)
 		if warms[pair] == nil {
 			warms[pair] = make(map[string]int)
@@ -185,13 +178,13 @@ func (p *LiveProvider) SetKlineSubscriptions(subs []Subscription) *errs.Error {
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	byPair := make(map[string][]Subscription)
-	warms := make(map[string]map[string]int)
+	byPair := make(map[int32][]Subscription)
+	warms := make(map[int32]map[string]int)
 	for _, sub := range items {
 		if sub.Source != orm.SeriesSourceKline {
 			return errs.NewMsg(core.ErrBadConfig, "live kline installer cannot subscribe source %s", sub.Source)
 		}
-		pair := sub.ExSymbol.Symbol
+		pair := sub.Ins.ID
 		byPair[pair] = append(byPair[pair], sub)
 		if warms[pair] == nil {
 			warms[pair] = make(map[string]int)
@@ -221,12 +214,12 @@ func (p *LiveProvider) SetKlineSubscriptions(subs []Subscription) *errs.Error {
 		}
 	}
 	newFeeder := p.newFeeder
-	p.newFeeder = func(pair string, tfs []string) (IDataFeeder, *errs.Error) {
-		feeder, err := newFeeder(pair, tfs)
+	p.newFeeder = func(ins *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
+		feeder, err := newFeeder(ins, tfs)
 		if err != nil {
 			return nil, err
 		}
-		if err := configure(feeder, byPair[pair]); err != nil {
+		if err := configure(feeder, byPair[ins.ID]); err != nil {
 			return nil, err
 		}
 		return feeder, nil

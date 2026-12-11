@@ -14,48 +14,43 @@ import (
 // extending the sqlc-generated Queries type. Ordinary Queries remain exactly
 // the generated, allocation-free database handle; this adapter is used only
 // at the low-frequency symbol/catalog boundary.
-type SymbolQueries struct {
+type CatalogQueries struct {
 	*Queries
-	symbols *SymbolState
+	symbols *Catalog
 }
 
 // NewSymbolQueries binds an existing generated query handle to explicit
 // symbol state. The database handle is not wrapped, so regular query calls
 // retain their existing dispatch and cost.
-func NewSymbolQueries(q *Queries, symbols *SymbolState) *SymbolQueries {
+func NewCatalogQueries(q *Queries, symbols *Catalog) *CatalogQueries {
 	if q == nil {
 		q = New(nil)
 	}
-	return &SymbolQueries{Queries: q, symbols: symbols}
+	return &CatalogQueries{Queries: q, symbols: symbols}
 }
 
 // WithSymbolState returns a new adapter sharing the same generated query
 // handle and using the supplied symbol state.
-func (q *Queries) WithSymbolState(symbols *SymbolState) *SymbolQueries {
-	return NewSymbolQueries(q, symbols)
+func (q *Queries) WithCatalog(symbols *Catalog) *CatalogQueries {
+	return NewCatalogQueries(q, symbols)
 }
 
-func (q *SymbolQueries) symbolState() *SymbolState {
+func (q *CatalogQueries) symbolState() *Catalog {
 	if q == nil {
-		return loadDefaultSymbolState()
+		return nil
 	}
-	if q.symbols == nil {
-		if q.Queries != nil && q.Queries.storage != nil && !q.Queries.storage.legacy {
-			return nil
-		}
-		return loadDefaultSymbolState()
+	if q.symbols == nil && q.Queries != nil {
+		return q.Queries.symbols
 	}
 	return q.symbols
 }
 
 // resolveQuerySymbolState resolves the catalog for an operation that accepts
 // both a query handle and an optional state. A state explicitly supplied by a
-// caller wins; otherwise a state already bound to the query is used. Only a
-// query on the package-level legacy facade may fall back to the default
-// catalog. Explicit Storage handles must fail closed when neither owner is
-// present, otherwise a SID can be resolved against a different database's
-// catalog.
-func resolveQuerySymbolState(q *Queries, state *SymbolState) (*SymbolState, error) {
+// caller wins; otherwise a state already bound to the query is used. The
+// operation fails closed when neither owner is present, otherwise a SID could
+// be resolved against a different database's catalog.
+func resolveQuerySymbolState(q *Queries, state *Catalog) (*Catalog, error) {
 	if state != nil {
 		return state, nil
 	}
@@ -63,17 +58,14 @@ func resolveQuerySymbolState(q *Queries, state *SymbolState) (*SymbolState, erro
 		if q.symbols != nil {
 			return q.symbols, nil
 		}
-		if q.storage != nil && !q.storage.legacy {
-			return nil, fmt.Errorf("explicit storage requires an explicit symbol state")
-		}
 	}
-	return loadDefaultSymbolState(), nil
+	return nil, fmt.Errorf("symbol operation requires an explicit symbol state")
 }
 
 // EnsureListDates keeps listing-date discovery on the state bound to this
 // adapter. The package-level EnsureListDates function remains the legacy
 // facade for callers that still use a generated *Queries directly.
-func (q *SymbolQueries) EnsureListDates(exchange banexg.BanExchange, exsMap map[int32]*ExSymbol, exsList []*ExSymbol) *errs.Error {
+func (q *CatalogQueries) EnsureListDates(exchange banexg.BanExchange, exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
 	}
@@ -85,16 +77,16 @@ func (q *SymbolQueries) EnsureListDates(exchange banexg.BanExchange, exsMap map[
 }
 
 // WithTx preserves the explicit symbol state across a transaction handle.
-func (q *SymbolQueries) WithTx(tx pgx.Tx) *SymbolQueries {
+func (q *CatalogQueries) WithTx(tx pgx.Tx) *CatalogQueries {
 	if q == nil {
-		return NewSymbolQueries(nil, nil).WithTx(tx)
+		return NewCatalogQueries(nil, nil).WithTx(tx)
 	}
-	return NewSymbolQueries(q.Queries.WithTx(tx), q.symbols)
+	return NewCatalogQueries(q.Queries.WithTx(tx), q.symbols)
 }
 
 // NewTx preserves the explicit symbol state across the transaction helper
 // implemented by the generated query handle's owner.
-func (q *SymbolQueries) NewTx(ctx context.Context) (*Tx, *SymbolQueries, *errs.Error) {
+func (q *CatalogQueries) NewTx(ctx context.Context) (*Tx, *CatalogQueries, *errs.Error) {
 	if q == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "nil symbol query")
 	}
@@ -102,12 +94,5 @@ func (q *SymbolQueries) NewTx(ctx context.Context) (*Tx, *SymbolQueries, *errs.E
 	if err != nil {
 		return nil, nil, err
 	}
-	return tx, NewSymbolQueries(next, q.symbols), nil
-}
-
-func symbolStateOrDefault(state *SymbolState) *SymbolState {
-	if state == nil {
-		return loadDefaultSymbolState()
-	}
-	return state
+	return tx, NewCatalogQueries(next, q.symbols), nil
 }

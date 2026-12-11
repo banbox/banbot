@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestPaperExactCostBasisMatchesStore(t *testing.T) {
@@ -27,7 +27,7 @@ func TestPaperExactCostBasisMatchesStore(t *testing.T) {
 				}
 				defer registry.Close()
 				fundStrategies(t, s)
-				paper, _ := NewPaperAdapter(intentPrice("1000"), intentPrice("0.001"), decimal.Zero)
+				paper, _ := NewPaperAdapter(intentPrice("1000"), intentPrice("0.001"), dnum.Zero)
 				i := ledgerInstrument()
 				if option {
 					i = cashOption("call")
@@ -93,7 +93,7 @@ func TestPaperExactCostBasisMatchesStore(t *testing.T) {
 
 func TestPaperPositionOverflowIsAtomic(t *testing.T) {
 	for _, side := range []OrderSide{Buy, Sell} {
-		paper, _ := NewPaperAdapter(intentPrice("1000"), decimal.Zero, decimal.Zero)
+		paper, _ := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
 		o := OrderIntent{ID: "max", Instrument: ledgerInstrument(), Side: side, Steps: math.MaxInt64, Observation: ExecutionObservation{Price: intentPrice("100"), AtMS: 10}, SubmitAtMS: 10}
 		if _, err := paper.Submit(context.Background(), o, "max-client"); err != nil {
 			t.Fatal(err)

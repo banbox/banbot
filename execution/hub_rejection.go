@@ -1,6 +1,10 @@
 package execution
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/banbox/banbot/rule"
+)
 
 // Rejection codes are the closed set of owner refusals a Hub reports to a robot
 // as such. A code is a fixed string, never error text. The refusal is raised
@@ -33,7 +37,7 @@ const (
 	RejectStaleEntry = "stale_entry"
 )
 
-var hubRejectCodes = map[string]bool{RejectLimitOffTick: true, RejectRiskLimit: true, RejectSpotShort: true, RejectSelfCross: true, RejectAdmissionLimit: true, RejectAccountNotReady: true, RejectStaleEntry: true}
+var hubRejectCodes = map[string]bool{RejectOrderHalted: true, RejectLimitOffTick: true, RejectRiskLimit: true, RejectSpotShort: true, RejectSelfCross: true, RejectAdmissionLimit: true, RejectAccountNotReady: true, RejectStaleEntry: true}
 
 // RejectedError is a pre-commit refusal carrying a code from the closed set
 // above. Its text is for the host-side log only and never crosses the RPC.
@@ -89,13 +93,43 @@ type venueMinimumError struct{ Instrument string }
 func (e *venueMinimumError) Error() string        { return ErrVenueMinimum.Error() }
 func (e *venueMinimumError) Is(target error) bool { return target == ErrVenueMinimum }
 
-// RejectionCode returns the code of a typed rejection anywhere in err's chain.
+// orderRejectCodes is the closed set of order-entry rejection codes (*OrderRejection) a Hub reports as such:
+// every rule reason (rule.Reason.String) and the ledger's own codes. Like hubRejectCodes they are fixed strings.
+var orderRejectCodes = func() map[string]bool {
+	codes := map[string]bool{RejectInsufficientFunds: true, RejectSessionClosed: true, RejectUnknownInstrument: true, RejectPositionClosed: true, RejectExpired: true, RejectPriceOffTick: true}
+	for reason := rule.Reason(1); reason.String() != "unknown"; reason++ {
+		codes[reason.String()] = true
+	}
+	return codes
+}()
+
+// IsRejectionCode reports whether code is one a Hub reports for a refused command: an owner refusal
+// (RejectedError) or an order-entry rejection by the instrument's rules or the ledger (OrderRejection).
+func IsRejectionCode(code string) bool {
+	return hubRejectCodes[code] || orderRejectCodes[code] || venueRejectCodes[code]
+}
+
+// RejectionCode returns the code of a typed rejection anywhere in err's chain: an owner refusal, or an
+// order-entry rejection (*OrderRejection: lot size, price limit, T+N lock, no short, session closed, funds...).
 func RejectionCode(err error) (string, bool) {
 	var rejection *RejectedError
-	if errors.As(err, &rejection) && hubRejectCodes[rejection.Code] {
+	if errors.As(err, &rejection) && IsRejectionCode(rejection.Code) {
 		return rejection.Code, true
 	}
+	var order *OrderRejection
+	if errors.As(err, &order) && orderRejectCodes[order.Code] {
+		return order.Code, true
+	}
 	return "", false
+}
+
+// hubRejection rebuilds, on the robot side, the typed error of a code a Hub reported. An order-entry code
+// unwraps to an *OrderRejection (the instrument is the command's own; it does not cross the RPC).
+func hubRejection(code string) error {
+	if orderRejectCodes[code] && !hubRejectCodes[code] {
+		return &RejectedError{Code: code, Err: &OrderRejection{Code: code}}
+	}
+	return &RejectedError{Code: code, Err: errors.New("execution: hub rejected the command: " + code)}
 }
 
 // hubRPCRejection chooses the fixed code reported for a failed hub operation.

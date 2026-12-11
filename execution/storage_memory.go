@@ -71,8 +71,18 @@ const (
 	replaceRecord
 )
 
-func argString(value any) string { return fmt.Sprint(value) }
-func argInt(value any) int64     { v := reflectInteger(value); return v }
+func argString(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case int:
+		return strconv.Itoa(v)
+	}
+	return fmt.Sprint(value)
+}
+func argInt(value any) int64 { v := reflectInteger(value); return v }
 func reflectInteger(value any) int64 {
 	switch v := value.(type) {
 	case int64:

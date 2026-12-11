@@ -287,7 +287,7 @@ Returns:
 ## Network Communication
 
 ### NewBanServer
-Create a new BanServer instance for TCP network communication.
+Create a `ServerIO` and register it as the process default server for TCP network communication; `GetServerData`/`SetServerData` read and write it first. Use `NewServerIO(addr, aesKey string) *ServerIO` when only a standalone instance is needed.
 
 Parameters:
 - `addr string` - Server listening address (e.g., "127.0.0.1:6789")
@@ -297,7 +297,7 @@ Returns:
 - `*ServerIO` - Server instance
 
 ### NewClientIO
-Create a new BanClient instance to connect to BanServer.
+Create a new BanClient instance to connect to BanServer. Use `NewClientIOWithContext(ctx context.Context, addr, aesKey string)` when the dial and reconnects must observe a given context.
 
 Parameters:
 - `addr string` - Server address (e.g., "127.0.0.1:6789")
@@ -335,7 +335,7 @@ Get distributed lock.
 
 Parameters:
 - `key string` - Lock key name
-- `timeout int` - Lock acquisition timeout (seconds)
+- `timeout int` - Lock acquisition timeout (seconds); 0 means 30
 
 Returns:
 - `int32` - Lock value (used for unlocking)
@@ -431,8 +431,8 @@ Parameters:
 - `initBalance float64` - Initial balance
 
 Returns:
-- `float64` - Maximum drawdown amount
 - `float64` - Maximum drawdown percentage
+- `float64` - Maximum drawdown amount
 - `int` - Drawdown start position
 - `int` - Drawdown end position
 - `float64` - Balance at drawdown start
@@ -461,8 +461,8 @@ Returns:
 Calculate standard deviation volatility.
 
 Parameters:
-- `data []float64` - Data array
-- `rate float64` - Decay rate
+- `data []float64` - Data array (positive values)
+- `rate float64` - Scale factor applied to the log values
 
 Returns:
 - `float64` - Volatility
@@ -498,7 +498,7 @@ Parameters:
 - `sheet string` - Worksheet name (uses first worksheet if empty)
 
 Returns:
-- `[][]string` - Two-dimensional array of Excel contents
+- `[][]string` - Two-dimensional array of Excel contents; hidden rows are skipped and the first column (row index) of each row is dropped
 - `*errs.Error` - Error information
 
 ### ReadTextFile
@@ -537,7 +537,7 @@ Convert candlestick data to string array.
 
 Parameters:
 - `klines []*banexg.Kline` - candlestick data array
-- `loc *time.Location` - Timezone information
+- `loc *time.Location` - Timezone information; when nil the time column is a second-level timestamp
 
 Returns:
 - `[][]string` - Converted string array
@@ -671,10 +671,9 @@ Returns:
 | `CalcUlcerPerformance(nav []float64, elapsedYears, annualRiskFree float64) (*float64, *float64, error)` | Ulcer Index and Ulcer Performance Index from a NAV series; NAV must be finite and positive |
 | `CalcUlcerPerformanceByReturns(returns []float64, elapsedYears, annualRiskFree float64) (*float64, *float64, error)` | Same, from per-period returns (initial NAV taken as 1) |
 | `CalcDrawDown(reals []float64, viewNum int) (float64, float64)` | Max drawdown rate and value of an equity series; long series are sampled when `viewNum>0` |
-| `CalcAssetStabilityScore(values []float64, method int) float64` | Equity-curve stability score in [-1,1]; `method` 0 auto, 1 drawdown only, 2 linear fit only |
+| `CalcAssetStabilityScore(values []float64, method int) float64` | Equity-curve stability score in [-1,1]; `method` 0 weighted linear fit and drawdown, 1 drawdown only, 2 linear fit only; other values panic |
 | `CalcAssetLinearScore(values []float64) float64` / `CalcAssetDrawDownScore(values []float64) float64` | Linear-fit and drawdown components of the stability score, in [-1,1] |
 | `CalcAssetActivityScore(data []float64) float64` | Activity score; low for few orders or long idle periods |
-| `NormalizeFloat64(values []float64, minBtm float64) []float64` | Normalize into the range `minBtm`..1 |
 
 ### Numeric Helpers
 
@@ -696,25 +695,35 @@ Returns:
 | `GetAddsRemoves[T comparable](news, olds []T) ([]T, []T)` | Elements added and removed in `news` relative to `olds` |
 | `SplitToMap(text, sep string) map[string]bool` | Split by separator, trim, drop empty items and return a set |
 | `Check(err error)` | Panics if `err` is non-nil |
-| `ArrToStr[T any](arr []T, precFlt int) string` | Join with commas; floats use `precFlt` decimals |
+| `ArrToStr[T any](arr []T, precFlt int) string` | Join with `, `; floats use `precFlt` decimals |
 | `SplitLines(text string) []string` | Split into lines, handling `\r\n` and `\r` |
 
 ### Scheduling, Config and Mail
 
 | Function | Description |
 | --- | --- |
-| `NewCronScheduler(exp string) (cron.Schedule, error)` | Parse a six-field (with seconds) cron expression in the package display timezone |
+| `NewCronScheduler(exp string) (cron.Schedule, error)` | Parse a six-field (with seconds) cron expression, evaluated in UTC |
 | `NewCronSchedulerWithLocation(exp string, location *time.Location) (cron.Schedule, error)` | Same with an explicit location (nil means UTC) |
 | `CronAlign(scd cron.Schedule, stamp time.Time) time.Time` | The latest scheduled time not after `stamp` |
 | `MergeYamlStr(paths []string, skips ...string) (string, error)` | Merge several YAML files preserving key order; later files override earlier ones |
 | `SendEmailTo(subject, body string, toList ...string) error` | Send mail to recipients; the mail sender must be configured first |
 
-## Utility ownership corrections
+### Klines and Files
 
-CountDigit(text string) int and GroupByPairQuotes(items map[string][]string, doSort bool) string belong to core. ReadLastNLines is no longer a public utils API; use actual exported file helpers.
+| Function | Description |
+| --- | --- |
+| `BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV []*banexg.Kline, fromTFMS int64, cal *calendar.Calendar) ([]*banexg.Kline, bool)` | Aggregate finer klines into the `toTFMSecs` timeframe, optionally continuing an existing `resOHLCV`; `fromTFMS` is inferred from the data when 0; `cal` is the trading calendar that defines bar boundaries (`github.com/banbox/banbot/calendar`), nil means around the clock with fixed-length epoch buckets; the second return value tells whether the last bar is finished |
+| `FillOHLCVLacks(bars []*banexg.Kline, startMS, endMS, tfMSecs int64) ([]*banexg.Kline, int)` | Fill missing klines in `[startMS,endMS)` at a fixed interval (leading gaps use the first open, others the previous close, volume 0); returns the filled series and the number of bars added |
+| `CopyDirExcluding(src, dst string, excludes ...string) error` | Copy a directory tree, skipping the paths in `excludes` and their descendants |
+| `ReadFileRange(filePath string, size int64, offset int64) ([]byte, int64, error)` | Read `size` bytes from `offset`; `offset<0` is located from the end of the file (-1 is the end), `size<0` reads backwards |
+| `ReadFileTail(filePath string, size int64, end int64) ([]byte, int64, error)` | Read `size` bytes backwards from `end` (0 is the end of the file); `size<=0` means 10240 |
+
+## Related helpers in core
+
+`CountDigit(text string) int` and `FormatPairGroups(items map[string][]string, doSort bool) string` belong to the core package.
 
 ## Strategy calculation notes
 
-`CalcCorrMat(arrLen, dataArr, useChgRate)` requires a window length and at least two series. Short series are padded with leading zeros; check history length first to avoid distorted correlations. Auxiliary batch calculations should read `JobEnv.Env`, rather than the main `Job.Env`.
+`CalcCorrMat(arrLen, dataArr, useChgRate)` requires a window length and at least two series. Short series are padded with leading zeros; check history length first to avoid distorted correlations. Auxiliary batch calculations should read `JobEnv.Env`, rather than the main `StratJob.Env`.
 
 `SharpeRatio`/`SortinoRatio` default to periods=252 and annualization; inputs are per-period simple returns and an annual risk-free rate. For other sampling frequencies use `SharpeRatioBy`/`SortinoRatioBy(returns, riskFree, periods, annualize)`.

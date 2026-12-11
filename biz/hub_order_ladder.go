@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -153,9 +153,9 @@ func (l *hubLadder) tpSpec() execution.PositionProtection {
 	if cut >= 0.999 || l.Index == len(l.Rungs)-1 && sharedTPTotalRate(l.Raw) >= 0.999 {
 		cut = 1
 	}
-	spec.Level = decimal.NewFromFloat(rung.Price)
-	spec.Limit = decimal.NewFromFloat(rung.Limit)
-	spec.Rate = decimal.NewFromFloat(cut)
+	spec.Level = dnum.NewFromFloat(rung.Price)
+	spec.Limit = dnum.NewFromFloat(rung.Limit)
+	spec.Rate = dnum.NewFromFloat(cut)
 	return spec
 }
 
@@ -194,7 +194,7 @@ func sameTPSpec(a, b execution.PositionProtection) bool {
 
 // tightenStop returns spec with its level moved to at least the entry average
 // in the protective direction. A tighter existing stop is kept (as a level).
-func tightenStop(spec execution.PositionProtection, prepared, avg decimal.Decimal, short bool) execution.PositionProtection {
+func tightenStop(spec execution.PositionProtection, prepared, avg dnum.Dec, short bool) execution.PositionProtection {
 	cur := spec.Level
 	if prepared.IsPositive() {
 		cur = prepared
@@ -210,16 +210,16 @@ func tightenStop(spec execution.PositionProtection, prepared, avg decimal.Decima
 	if short && (!cur.IsPositive() || avg.LessThan(cur)) || !short && avg.GreaterThan(cur) {
 		level = avg
 	}
-	spec.Level, spec.Distance = level, decimal.Zero
+	spec.Level, spec.Distance = level, dnum.Zero
 	return spec
 }
 
-func (m *HubOrderMgr) lotAverage(lot *hubProjectedLot) decimal.Decimal {
+func (m *HubOrderMgr) lotAverage(lot *hubProjectedLot) dnum.Dec {
 	i, ok := m.config.Bridge.Instruments[lot.Record.Metadata.Symbol]
 	if !ok || lot.Entered <= 0 {
-		return decimal.Zero
+		return dnum.Zero
 	}
-	return lot.EntryCost.Div(decimal.NewFromInt(lot.Entered).Mul(i.QuantityStep).Mul(i.ContractSize))
+	return lot.EntryCost.Div(dnum.NewFromInt(lot.Entered).Mul(i.QuantityStep).Mul(i.ContractSize))
 }
 
 // ladderStep advances a copy of the ladder from owner facts. It reports whether
@@ -274,7 +274,7 @@ func (l *hubLadder) skipTinyRungs(held int64) {
 	}
 	for l.Index < len(l.Rungs)-1 && l.Remaining > 1e-9 {
 		rate := l.tpSpec().Rate
-		steps, err := execution.QuantitySteps(decimal.NewFromInt(held).Mul(rate), decimal.NewFromInt(1))
+		steps, err := execution.QuantitySteps(dnum.NewFromInt(held).Mul(rate), dnum.NewFromInt(1))
 		if err != nil || steps > 0 {
 			return
 		}
@@ -290,13 +290,13 @@ func (l *hubLadder) skipTinyRungs(held int64) {
 // ladderBEBlocked reports that a break-even tightening is owed but cannot be
 // expressed yet (entry average unknown). Freezing a follow-up then would claim
 // the tightening and clear BEPending without it.
-func ladderBEBlocked(l hubLadder, avg decimal.Decimal) bool {
+func ladderBEBlocked(l hubLadder, avg dnum.Dec) bool {
 	return l.BEPending && !avg.IsPositive()
 }
 
 // stopTightened reports whether the owner's stop is already at or beyond the
 // entry average in the protective direction.
-func stopTightened(spec execution.PositionProtection, prepared, avg decimal.Decimal, short bool) bool {
+func stopTightened(spec execution.PositionProtection, prepared, avg dnum.Dec, short bool) bool {
 	cur := spec.Level
 	if prepared.IsPositive() {
 		cur = prepared
@@ -313,7 +313,7 @@ func stopTightened(spec execution.PositionProtection, prepared, avg decimal.Deci
 // ladderSpecs rebuilds the COMPLETE protection set (set_protections replaces
 // it): stop-loss and trailing are carried over from base, take-profit comes
 // from the ladder and the stop-loss is tightened when a break-even is pending.
-func (m *HubOrderMgr) ladderSpecs(l hubLadder, base []execution.PositionProtection, prepared map[string]decimal.Decimal, avg decimal.Decimal) []execution.PositionProtection {
+func (m *HubOrderMgr) ladderSpecs(l hubLadder, base []execution.PositionProtection, prepared map[string]dnum.Dec, avg dnum.Dec) []execution.PositionProtection {
 	var out []execution.PositionProtection
 	seen := map[execution.ProtectionKind]bool{}
 	for _, s := range base {
@@ -326,7 +326,7 @@ func (m *HubOrderMgr) ladderSpecs(l hubLadder, base []execution.PositionProtecti
 			if l.BEPending && avg.IsPositive() {
 				s = tightenStop(s, level, avg, l.Short)
 			} else if level.IsPositive() {
-				s.Level, s.Distance = level, decimal.Zero
+				s.Level, s.Distance = level, dnum.Zero
 			}
 		}
 		out = append(out, s)
@@ -335,7 +335,7 @@ func (m *HubOrderMgr) ladderSpecs(l hubLadder, base []execution.PositionProtecti
 		out = append(out, l.tpSpec())
 	}
 	if !seen[execution.StopLossProtection] && l.BEPending && avg.IsPositive() {
-		out = append(out, tightenStop(execution.PositionProtection{Kind: execution.StopLossProtection}, decimal.Zero, avg, l.Short))
+		out = append(out, tightenStop(execution.PositionProtection{Kind: execution.StopLossProtection}, dnum.Zero, avg, l.Short))
 	}
 	return out
 }
@@ -651,5 +651,5 @@ func hubRejectLadderPlan(m *HubOrderMgr, name, symbol, tag string, err error) er
 // ladderSpecsFromBase replaces the take-profit of a creation spec set by the first rung.
 func ladderSpecsFromBase(l hubLadder, base []execution.PositionProtection) []execution.PositionProtection {
 	var m HubOrderMgr
-	return m.ladderSpecs(l, base, nil, decimal.Zero)
+	return m.ladderSpecs(l, base, nil, dnum.Zero)
 }

@@ -10,11 +10,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // embeddedHubFixture is an embedded production robot with the Hub order manager: ONE
@@ -31,10 +31,10 @@ type embeddedHubFixture struct {
 	manager *biz.HubOrderMgr
 	// The Hub goroutine reads the quote while a test moves the price.
 	priceMu sync.Mutex
-	price   decimal.Decimal
+	price   dnum.Dec
 }
 
-func (f *embeddedHubFixture) setPrice(p decimal.Decimal) {
+func (f *embeddedHubFixture) setPrice(p dnum.Dec) {
 	f.priceMu.Lock()
 	f.price = p
 	f.priceMu.Unlock()
@@ -42,19 +42,19 @@ func (f *embeddedHubFixture) setPrice(p decimal.Decimal) {
 
 func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfig)) *embeddedHubFixture {
 	t.Helper()
-	f := &embeddedHubFixture{price: decimal.NewFromInt(100)}
+	f := &embeddedHubFixture{price: dnum.NewFromInt(100)}
 	dir := t.TempDir()
 	f.process = NewProcess()
 	t.Cleanup(f.process.Close)
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
+	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	var err error
-	f.adapter, err = runner.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	f.adapter, err = runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.key = execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
 	opts := &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
-	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(1000), MaxVirtualGross: decimal.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
+	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
 		now = time.Now().UnixMilli()
 		f.priceMu.Lock()
 		price := f.price
@@ -80,7 +80,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 			t.Error(err)
 		}
 	})
-	f.bridge = &biz.HubOrderBridgeConfig{Client: f.hub.Port(), Account: f.key, Bridge: bridge, WriterID: "ts-local-test", StatePath: filepath.Join(dir, "robot", "ts-local.json"), LocalAccount: true}
+	f.bridge = &biz.HubOrderBridgeConfig{Client: f.hub.Port(), Account: f.key, Bridge: bridge, WriterID: "ts-local-test", StatePath: filepath.Join(dir, "robot", "ts-local.json"), LocalAccount: true, SyncSend: true}
 	f.rt, err = f.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &f.key, SharedExecution: opts, SharedMarketData: true, HubOrderBridge: f.bridge})
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	now := time.Now().UnixMilli()
 	f.rt.Clock.SetTimeMS(now)
 	account := f.rt.SharedExecution()
-	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(1000)}}, AtMS: now}, {ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-1000)}, {Strategy: "ts", Amount: decimal.NewFromInt(1000)}}, AtMS: now}} {
+	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: now}, {ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: now}} {
 		if err := account.CashEvent(event); err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +123,7 @@ func (f *embeddedHubFixture) order(t *testing.T, id int64) *ormo.InOutOrder {
 
 func TestEmbeddedHubFacadeEntryExitRestartAndMetrics(t *testing.T) {
 	f := newEmbeddedHubFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	req := &strat.EnterReq{CommandID: "open", Tag: "embedded"}
 	od, err := f.manager.EnterOrder(symbol, "1m", req)
 	if err != nil || od == nil || od.Enter.Filled != 1 || od.Enter.Average != 100 {
@@ -156,7 +156,7 @@ func TestEmbeddedHubFacadeEntryExitRestartAndMetrics(t *testing.T) {
 
 func TestEmbeddedHubFacadeStopBarsExpiryThroughFeed(t *testing.T) {
 	f := newEmbeddedHubFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, err := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "expires", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 50, StopBars: 2})
 	if err != nil || od == nil || od.Enter.Filled != 0 {
 		t.Fatalf("resting limit: %+v %v", od, err)
@@ -197,12 +197,12 @@ func TestEmbeddedHubFacadeStopBarsExpiryThroughFeed(t *testing.T) {
 
 func TestEmbeddedHubFacadePendingTickFillsRestingLimit(t *testing.T) {
 	f := newEmbeddedHubFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, err := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 	if err != nil || od == nil || od.Enter.Filled != 0 {
 		t.Fatalf("resting limit: %+v %v", od, err)
 	}
-	f.setPrice(decimal.NewFromInt(90))
+	f.setPrice(dnum.NewFromInt(90))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if got := f.order(t, od.ID); got.Enter.Filled == 1 {
@@ -221,7 +221,7 @@ func TestEmbeddedHubFacadeRejectionDropsCleanly(t *testing.T) {
 		instrument.MinSteps = 1000
 		b.Instruments["BTC"] = instrument
 	})
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, err := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "tiny", Tag: "tiny", Amount: 1})
 	if err != nil || od != nil {
 		t.Fatalf("below-minimum entry must be (nil, nil): %v %v", od, err)

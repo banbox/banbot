@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func reviewMgr(t *testing.T) *HubOrderMgr {
@@ -18,23 +18,23 @@ func reviewMgr(t *testing.T) *HubOrderMgr {
 	m := &HubOrderMgr{ctx: ctx, journal: hubOrderJournal{Lots: map[string]*hubProjectedLot{}, Plans: map[string]*hubLotPlan{}}}
 	m.config.StatePath = filepath.Join(t.TempDir(), "robot.json")
 	m.config.Client = execution.NewHubClient(filepath.Join(t.TempDir(), "absent.sock"))
-	m.config.Bridge.Instruments = map[string]execution.Instrument{"BTC": {QuantityStep: decimal.NewFromInt(1), ContractSize: decimal.NewFromInt(1)}}
+	m.config.Bridge.Instruments = map[string]execution.Instrument{"BTC": {QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}}
 	return m
 }
 
 func reviewLot() *hubProjectedLot {
-	lot := &hubProjectedLot{Entered: 10, EntryCost: decimal.NewFromInt(1000)}
+	lot := &hubProjectedLot{Entered: 10, EntryCost: dnum.NewFromInt(1000)}
 	lot.Record.Metadata.Symbol = "BTC"
 	return lot
 }
 
 func reviewPending(stop int64) execution.PendingDefinition {
 	var p execution.PendingDefinition
-	p.Order.ProtectionLevels = map[string]decimal.Decimal{}
+	p.Order.ProtectionLevels = map[string]dnum.Dec{}
 	p.Order.ProtectionDone = map[string]bool{}
 	if stop > 0 {
-		p.Specs = []execution.PositionProtection{{Kind: execution.StopLossProtection, Level: decimal.NewFromInt(stop)}}
-		p.Order.ProtectionLevels[string(execution.StopLossProtection)] = decimal.NewFromInt(stop)
+		p.Specs = []execution.PositionProtection{{Kind: execution.StopLossProtection, Level: dnum.NewFromInt(stop)}}
+		p.Order.ProtectionLevels[string(execution.StopLossProtection)] = dnum.NewFromInt(stop)
 	}
 	return p
 }
@@ -59,12 +59,12 @@ func TestHubLadderTinyRungMergedIntoNextRung(t *testing.T) {
 		t.Fatal("journaled ladder was mutated by a dry-run step")
 	}
 	spec := got.tpSpec()
-	if !spec.Level.Equal(decimal.NewFromInt(110)) || spec.Rate.Sub(decimal.RequireFromString("0.7")).Abs().GreaterThan(decimal.RequireFromString("0.000001")) {
+	if !spec.Level.Equal(dnum.NewFromInt(110)) || spec.Rate.Sub(dnum.RequireFromString("0.7")).Abs().GreaterThan(dnum.RequireFromString("0.000001")) {
 		t.Fatalf("installed spec %+v", spec)
 	}
 	// Merged rung 1 executes (0.7 of 3 -> 2 steps; 1 left): the last rung closes the rest, total intended 1.0.
 	got.advance()
-	if last := got.tpSpec(); !last.Rate.Equal(decimal.NewFromInt(1)) || got.Remaining < 0.299 || got.Remaining > 0.301 {
+	if last := got.tpSpec(); !last.Rate.Equal(dnum.NewFromInt(1)) || got.Remaining < 0.299 || got.Remaining > 0.301 {
 		t.Fatalf("last rung %+v remaining %v", last, got.Remaining)
 	}
 	// A last rung is never skipped, however small the position.
@@ -113,7 +113,7 @@ func TestHubLadderBreakevenReconcilesWithOwnerStop(t *testing.T) {
 		}
 	}
 	// With the stop merely absent the flag stays and the tightening adds it.
-	if !ladderBEBlocked(hubLadder{BEPending: true}, decimal.Zero) || ladderBEBlocked(hubLadder{BEPending: true}, decimal.NewFromInt(1)) || ladderBEBlocked(hubLadder{}, decimal.Zero) {
+	if !ladderBEBlocked(hubLadder{BEPending: true}, dnum.Zero) || ladderBEBlocked(hubLadder{BEPending: true}, dnum.NewFromInt(1)) || ladderBEBlocked(hubLadder{}, dnum.Zero) {
 		t.Fatal("ladderBEBlocked")
 	}
 }

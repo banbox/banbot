@@ -1,0 +1,56 @@
+# US futures exchanges (CME, CBOT, NYMEX, COMEX, CFE ...).
+# Multiplier, tick and margin are per product and must come from the venue.
+name: us_future
+desc: US exchange-traded futures
+timezone: America/Chicago
+default:
+  tradability:
+    sell_lock_days: 0
+    short_allowed: true
+    price_limit: lock # applies only when the data carries daily limit prices
+    sessions:
+      default: continuous
+  sizing:
+    lot: 1
+    qty_step: 1
+    min_qty: 1
+    odd_lot: none
+  fees:
+    # Broker default, not an exchange rule: Interactive Brokers "Fixed" USD 0.85 per contract.
+    - name: commission
+      type: commission
+      basis: contract
+      rate: 0.85
+      rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
+      round: 2
+    # Exchange and clearing fee, per product. UNVERIFIED fallback: CME E-mini equity index
+    # non-member rate of USD 1.38.
+    - name: exchange_fee
+      type: exchange
+      basis: contract
+      rate: 1.38
+      round: 2
+    # NFA assessment fee: USD 0.02 per contract side.
+    - name: nfa_fee
+      type: regulatory
+      basis: contract
+      rate: 0.02
+      round: 2
+  margin:
+    # Real margin is a SPAN amount per contract. UNVERIFIED fallback rate.
+    mode: rate
+    rate: 0.1
+  settlement:
+    cash_days: 0
+    cash_reuse: true
+    daily_mark: true
+  position:
+    mode: net
+    cover: none
+rules:
+  # CME micro equity index futures. UNVERIFIED: broker USD 0.25, exchange USD 0.35 per contract.
+  - match: {product: [MES, MNQ, M2K, MYM]}
+    set:
+      fees:
+        - {name: commission, rate: 0.25}
+        - {name: exchange_fee, rate: 0.35}

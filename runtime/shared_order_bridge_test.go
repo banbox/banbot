@@ -8,11 +8,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 type sharedCaptureAdapter struct {
@@ -29,31 +29,31 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	dir := t.TempDir()
 	p := NewProcess()
 	defer p.Close()
-	instrument := execution.Instrument{ID: "BTC/USDT", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
-	price := decimal.NewFromInt(100)
+	instrument := execution.Instrument{ID: "BTC/USDT", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	price := dnum.NewFromInt(100)
 	bar := int64(1)
 	quote := func(_ string, now int64) (execution.VisibleQuote, error) {
 		return execution.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: bar}, nil
 	}
-	risk := execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(1000), MaxVirtualGross: decimal.NewFromInt(2000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000), "cs": decimal.NewFromInt(1000)}}
-	adapter, err := runner.NewPaperAdapter(decimal.NewFromInt(1000), decimal.RequireFromString("0.001"), decimal.Zero)
+	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000), "cs": dnum.NewFromInt(1000)}}
+	adapter, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.001"), dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
 	capture := &sharedCaptureAdapter{ExecutionAdapter: adapter}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
 	opts := biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: capture, AuthoritativeSnapshot: true}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{instrument.ID: instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{instrument.ID: instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
 	rt, err := p.NewRuntime(Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &opts, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt.Clock.SetTimeMS(100)
 	account := rt.SharedExecution()
-	if err := account.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(1000)}}, AtMS: 100}); err != nil {
+	if err := account.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if err := account.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-1000)}, {Strategy: "ts", Amount: decimal.NewFromInt(500)}, {Strategy: "cs", Amount: decimal.NewFromInt(500)}}, AtMS: 100}); err != nil {
+	if err := account.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 100}); err != nil {
 		t.Fatal(err)
 	}
 	if err := account.Reconcile("startup", 100); err != nil {
@@ -74,11 +74,11 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	if err := account.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		t.Fatal(err)
 	}
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: instrument.ID}, TimeFrame: "1m", Account: "default"}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: instrument.ID}, TimeFrame: "1m", Account: "default"}
 	job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	job.BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	job.ExgStopLoss = true
-	rt.Market.Prices.SetBarPriceAt(100, instrument.ID, 100)
+	rt.Market.Prices.SetBarPriceAt(100, job.Ins, 100)
 	job.Strat.OnBar = func(s *strat.StratJob) {
 		if err := s.OpenOrder(&strat.EnterReq{Tag: "signal", Amount: 1, StopLoss: 95}); err != nil {
 			t.Fatal(err)
@@ -94,7 +94,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	}
 	rt.Clock.SetTimeMS(101)
 	q, _ := quote(instrument.ID, 101)
-	risk.Marks = map[string]decimal.Decimal{instrument.ID: price}
+	risk.Marks = map[string]dnum.Dec{instrument.ID: price}
 	if err := account.Rebalance(execution.CombinedRebalance{PlanID: "factor-short", DecisionMS: 101, ExpiresMS: 1000, Requests: []execution.InstrumentRebalance{{Instrument: instrument, Quote: q, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: execution.VirtualLotID(entries[0].Info["shared_lot"].(string)), SignedSteps: 10}, {Strategy: "cs", Lot: "factor-lot", SignedSteps: -6}}}}, Risk: risk}, 101); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	if len(beforeStop.ActualPositions) != 1 || beforeStop.ActualPositions[0].SignedSteps != 4 {
 		t.Fatal("TS+1 and CS-0.6 did not net to +0.4")
 	}
-	price = decimal.NewFromInt(90)
+	price = dnum.NewFromInt(90)
 	bar = 2
 	rt.Clock.SetTimeMS(102)
 	if e := manager.UpdateByDataSeries(entries, &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: "1m", TimeMS: 101, EndMS: 102, Closed: true, Values: map[string]any{"close": 90.0}}); e != nil {
@@ -157,7 +157,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if beforeDuplicate.Checkpoint != afterDuplicate.Checkpoint || len(afterDuplicate.Lots) != 1 || afterDuplicate.Lots[0].SignedSteps != -2 || afterDuplicate.ActualPositions[0].SignedSteps != -2 || !afterDuplicate.AccountSettledCash.Equal(decimal.RequireFromString("995.714")) {
+	if beforeDuplicate.Checkpoint != afterDuplicate.Checkpoint || len(afterDuplicate.Lots) != 1 || afterDuplicate.Lots[0].SignedSteps != -2 || afterDuplicate.ActualPositions[0].SignedSteps != -2 || !afterDuplicate.AccountSettledCash.Equal(dnum.RequireFromString("995.714")) {
 		t.Fatalf("factor shrink/duplicate report changed cash attribution: %#v", afterDuplicate)
 	}
 	tsTotals, err := account.StrategyTotals(context.Background(), "ts")
@@ -168,7 +168,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !tsTotals.Fees.Equal(decimal.RequireFromString("0.19")) || !csTotals.Fees.Equal(decimal.RequireFromString("0.096")) {
+	if !tsTotals.Fees.Equal(dnum.RequireFromString("0.19")) || !csTotals.Fees.Equal(dnum.RequireFromString("0.096")) {
 		t.Fatalf("per-strategy fees: %s/%s", tsTotals.Fees, csTotals.Fees)
 	}
 	p.Close()

@@ -25,10 +25,9 @@ func TestStorageReplayPreloadsNonInvestableReferenceSymbolAndTrueMTFWarmup(t *te
 	body := `config_version: 2
 time_start: '20240105'
 time_end: '20240107'
-exchange: {name: binance}
-market_type: linear
+markets: {crypto: {venue: binance, type: linear}}
 pairs: ['ETH/USDT:USDT', 'SOL/USDT:USDT']
-stake_currency: [USDT]
+base_currency: USDT
 execution: {funding_policy: explicit-zero}
 data: {pit_policy: static-approximation, page_rows: 200, prefetch_rows: 2000, max_records: 5000}
 run_policy:
@@ -68,7 +67,7 @@ run_policy:
 	t.Cleanup(process.Close)
 	task, err := process.NewRuntime(runtimectx.Options{
 		Context: context.Background(), Config: snapshot.View(), Mode: core.RunModeBackTest,
-		ExchangeName: "binance", Market: "linear", StartAt: snapshot.View().TimeRange.StartMS, NetDisable: true,
+		Markets: fakeVenueMarkets("binance", "linear"), StartAt: snapshot.View().TimeRange.StartMS, NetDisable: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -76,12 +75,12 @@ run_policy:
 	t.Cleanup(func() { task.Close(); task.Join() })
 
 	// Register ETH (SID 1), SOL (SID 2), and non-investable reference BTC (SID 99).
-	for _, sym := range []*orm.ExSymbol{
-		{ID: 1, Symbol: "ETH/USDT:USDT", Exchange: "binance", Market: "linear"},
-		{ID: 2, Symbol: "SOL/USDT:USDT", Exchange: "binance", Market: "linear"},
-		{ID: 99, Symbol: "BTC/USDT:USDT", Exchange: "binance", Market: "linear"},
+	for _, sym := range []*orm.Instrument{
+		{ID: 1, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT", Scope: "binance", Kind: orm.KindPerp},
+		{ID: 2, Symbol: "SOL/USDT:USDT", Base: "SOL", Quote: "USDT", Settle: "USDT", Scope: "binance", Kind: orm.KindPerp},
+		{ID: 99, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", Scope: "binance", Kind: orm.KindPerp},
 	} {
-		if err := task.Symbols.CacheExSymbolChecked(sym); err != nil {
+		if err := task.Symbols.CacheChecked(sym); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -92,7 +91,7 @@ run_policy:
 
 	query := func(ctx context.Context, sub orm.Subscription, start, stop int64, limit int) ([]*orm.DataSeries, error) {
 		mu.Lock()
-		key := sub.ExSymbol.Symbol + "@" + sub.TimeFrame
+		key := sub.Ins.Symbol + "@" + sub.TimeFrame
 		if prev, exists := seenStreams[key]; !exists || start < prev {
 			seenStreams[key] = start
 		}
@@ -112,7 +111,7 @@ run_policy:
 			var closePrice float64
 			if sub.TimeFrame == "1d" {
 				dayIdx := float64((endMS - anchor) / day)
-				closePrice = 1000*float64(sub.ExSymbol.ID) + 10*dayIdx
+				closePrice = 1000*float64(sub.Ins.ID) + 10*dayIdx
 			} else {
 				// BTC oscillates; ETH has 2x sensitivity, SOL has 0.5x sensitivity -> ETH always outranks SOL on btc_beta!
 				hIdx := int((endMS - (anchor - 5*day)) / hour)
@@ -125,7 +124,7 @@ run_policy:
 					ethBase *= 1 + 2.0*r
 					solBase *= 1 + 0.5*r
 				}
-				switch sub.ExSymbol.ID {
+				switch sub.Ins.ID {
 				case 99:
 					closePrice = btcBase
 				case 1:
@@ -135,7 +134,7 @@ run_policy:
 				}
 			}
 			rows = append(rows, &orm.DataSeries{
-				Source: sub.Source, Sid: sub.ExSymbol.ID, TimeFrame: sub.TimeFrame,
+				Source: sub.Source, Sid: sub.Ins.ID, TimeFrame: sub.TimeFrame,
 				TimeMS: openMS, EndMS: endMS, Closed: true,
 				Values: map[string]any{"close": closePrice},
 			})
@@ -146,7 +145,7 @@ run_policy:
 		return rows, nil
 	}
 
-	prepared, err := assembleFactorStorageInputs(context.Background(), spec, task, configs, snapshot.View().Pairs, query)
+	prepared, err := assembleFactorStorageInputs(context.Background(), spec, task, configs, testPairInstruments(t, task, snapshot.View().Pairs), query)
 	if err != nil {
 		t.Fatal(err)
 	}

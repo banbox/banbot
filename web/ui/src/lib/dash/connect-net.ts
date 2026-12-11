@@ -69,7 +69,8 @@ export async function loginBot(base: string, username: string, password: string,
         name: String(data.name ?? ''),
         token: data.token,
         env: String(data.env ?? ''),
-        market: String(data.market ?? ''),
+        // labels of the bot's markets, e.g. "crypto,us_stock"
+        market: [...new Set((Array.isArray(data.markets) ? data.markets : []).map((item: any) => String(item?.label ?? '')))].filter(Boolean).join(','),
         accounts: data.accounts && typeof data.accounts === 'object' ? data.accounts : {},
       },
     };

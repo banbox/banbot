@@ -1,7 +1,6 @@
 package core
 
 import (
-	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -51,47 +50,6 @@ func TestRuntimeFlagsUseTypedAccessorsConcurrently(t *testing.T) {
 		}(worker)
 	}
 	wg.Wait()
-}
-
-func TestSymbolParserConcurrentCacheMisses(t *testing.T) {
-	parser := NewSymbolParser("binance")
-	const workers = 8
-	const pairsPerWorker = 16
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for worker := 0; worker < workers; worker++ {
-		go func(worker int) {
-			defer wg.Done()
-			for i := 0; i < pairsPerWorker; i++ {
-				pair := fmt.Sprintf("COIN%d%d/USDT:USDT", worker, i)
-				base, quote, settle, ident := parser.Split(pair)
-				if base == "" || quote != "USDT" || settle != "USDT" || ident != "" {
-					t.Errorf("unexpected split for %s: %q %q %q %q", pair, base, quote, settle, ident)
-				}
-			}
-		}(worker)
-	}
-	wg.Wait()
-}
-
-func TestSymbolParserCacheIsolatedByExchange(t *testing.T) {
-	parser := NewSymbolParser("binance")
-	if base, quote, settle, ident := parser.Split("BTC/USDT:USDT"); base != "BTC" || quote != "USDT" || settle != "USDT" || ident != "" {
-		t.Fatalf("binance split = %q %q %q %q", base, quote, settle, ident)
-	}
-
-	parser.SetStrategy("china", func(pair string) [4]string {
-		return [4]string{"IF", "CNY", "CNY", "2409"}
-	})
-	if base, quote, settle, ident := parser.Split("IF2409"); base != "IF" || quote != "CNY" || settle != "CNY" || ident != "2409" {
-		t.Fatalf("china split = %q %q %q %q", base, quote, settle, ident)
-	}
-
-	parser.SetExchangeName("binance")
-	if base, quote, settle, ident := parser.Split("BTC/USDT:USDT"); base != "BTC" || quote != "USDT" || settle != "USDT" || ident != "" {
-		t.Fatalf("restored binance split = %q %q %q %q", base, quote, settle, ident)
-	}
 }
 
 func TestStateCallbacksCanReenterStopAndClose(t *testing.T) {
@@ -145,19 +103,19 @@ func TestStateAdmissionIsIsolatedAcrossInstances(t *testing.T) {
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
 
-	first.SetPairs([]string{"FIRST/USDT"}, []string{"FIRST-POLICY/USDT"})
-	second.SetPairs([]string{"SECOND/USDT"}, nil)
-	first.SetAdmissionPair("FIRST-ADDED/USDT", true)
-	first.SetAdmissionPair("FIRST/USDT", false)
+	first.SetPairs([]int32{1}, []int32{2})
+	second.SetPairs([]int32{3}, nil)
+	first.SetAdmissionPair(4, true)
+	first.SetAdmissionPair(1, false)
 
-	if first.PairEnabled("FIRST/USDT") || !first.PairEnabled("FIRST-POLICY/USDT") ||
-		!first.PairEnabled("FIRST-ADDED/USDT") {
+	if first.PairEnabled(1) || !first.PairEnabled(2) ||
+		!first.PairEnabled(4) {
 		t.Fatalf("first admission snapshot = %#v", first.admission.Load().enabled)
 	}
-	if !second.PairEnabled("SECOND/USDT") || second.PairEnabled("FIRST-ADDED/USDT") {
+	if !second.PairEnabled(3) || second.PairEnabled(4) {
 		t.Fatalf("second admission snapshot = %#v", second.admission.Load().enabled)
 	}
-	if first.PairEnabled("FIRST/USDT") || !first.PairEnabled("FIRST-ADDED/USDT") {
+	if first.PairEnabled(1) || !first.PairEnabled(4) {
 		t.Fatalf("admission update was not published: %#v", first.admission.Load().enabled)
 	}
 }
@@ -168,22 +126,22 @@ func TestStateAdmissionSnapshotIncludesDiscoveredPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetPairs([]string{"BASE/USDT"}, nil)
+	state.SetPairs([]int32{5}, nil)
 
-	active := map[string]bool{
-		"BASE/USDT":       true,
-		"DISCOVERED/USDT": true,
+	active := map[int32]bool{
+		5: true,
+		6: true,
 	}
 	state.SetAdmissionSnapshot(active)
-	active["DISCOVERED/USDT"] = false
+	active[6] = false
 
-	if !state.PairEnabled("DISCOVERED/USDT") {
+	if !state.PairEnabled(6) {
 		t.Fatal("snapshot lost a newly discovered enabled pair")
 	}
-	if !slices.Contains(state.AdmissionPairs(), "DISCOVERED/USDT") {
+	if !slices.Contains(state.AdmissionPairs(), 6) {
 		t.Fatalf("new pair was not retained in compatibility list: %v", state.AdmissionPairs())
 	}
-	if !state.PairEnabled("DISCOVERED/USDT") {
+	if !state.PairEnabled(6) {
 		t.Fatalf("admission snapshot does not contain discovered pair: %#v", state.admission.Load().enabled)
 	}
 }
@@ -203,21 +161,21 @@ func TestStateAdmissionConcurrentPairReservations(t *testing.T) {
 		go func(worker int) {
 			defer wg.Done()
 			for i := 0; i < pairsPerWorker; i++ {
-				state.SetAdmissionPair(fmt.Sprintf("PAIR-%d-%d/USDT", worker, i), true)
+				state.SetAdmissionPair(int32(1000+worker*pairsPerWorker+i), true)
 			}
 		}(worker)
 	}
 	wg.Wait()
 
 	pairs := state.AdmissionPairs()
-	seen := make(map[string]bool, len(pairs))
+	seen := make(map[int32]bool, len(pairs))
 	for _, pair := range pairs {
 		if seen[pair] {
-			t.Fatalf("duplicate pair in admission list: %s/%v", pair, pairs)
+			t.Fatalf("duplicate pair in admission list: %d/%v", pair, pairs)
 		}
 		seen[pair] = true
 		if !state.PairEnabled(pair) {
-			t.Fatalf("reserved pair is not enabled: %s", pair)
+			t.Fatalf("reserved pair is not enabled: %d", pair)
 		}
 	}
 	if len(pairs) != workers*pairsPerWorker {
@@ -231,7 +189,7 @@ func TestStateAdmissionConcurrentSnapshotReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetPairs([]string{"BASE/USDT"}, nil)
+	state.SetPairs([]int32{5}, nil)
 
 	const iterations = 1000
 	var wg sync.WaitGroup
@@ -239,29 +197,29 @@ func TestStateAdmissionConcurrentSnapshotReads(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			state.SetPairs([]string{"BASE/USDT", fmt.Sprintf("SET-%d/USDT", i%8)}, nil)
+			state.SetPairs([]int32{5, int32(100 + i%8)}, nil)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			state.SetAdmissionPair(fmt.Sprintf("PAIR-%d/USDT", i%8), i%2 == 0)
+			state.SetAdmissionPair(int32(200+i%8), i%2 == 0)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			state.SetAdmissionSnapshot(map[string]bool{
-				"BASE/USDT":                      true,
-				fmt.Sprintf("PAIR-%d/USDT", i%8): i%2 == 0,
+			state.SetAdmissionSnapshot(map[int32]bool{
+				5:                true,
+				int32(200 + i%8): i%2 == 0,
 			})
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations*2; i++ {
-			_ = state.PairEnabled("BASE/USDT")
-			_ = state.PairEnabled(fmt.Sprintf("PAIR-%d/USDT", i%8))
+			_ = state.PairEnabled(5)
+			_ = state.PairEnabled(int32(200 + i%8))
 		}
 	}()
 	go func() {
@@ -275,8 +233,8 @@ func TestStateAdmissionConcurrentSnapshotReads(t *testing.T) {
 	}()
 	wg.Wait()
 
-	state.SetPairs([]string{"FINAL/USDT"}, nil)
-	if !state.PairEnabled("FINAL/USDT") || state.PairEnabled("BASE/USDT") {
+	state.SetPairs([]int32{7}, nil)
+	if !state.PairEnabled(7) || state.PairEnabled(5) {
 		t.Fatalf("final admission snapshot = %#v", state.admission.Load().enabled)
 	}
 }
@@ -287,7 +245,7 @@ func TestStateAdmissionOverridesAreSynchronized(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetPairs([]string{"BTC/USDT"}, nil)
+	state.SetPairs([]int32{8}, nil)
 
 	const iterations = 1000
 	var wg sync.WaitGroup
@@ -295,8 +253,8 @@ func TestStateAdmissionOverridesAreSynchronized(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			state.SetPairBanUntil("BTC/USDT", int64(i+1))
-			_ = state.IsPairBanned("BTC/USDT", int64(i))
+			state.SetPairBanUntil(8, int64(i+1))
+			_ = state.IsPairBanned(8, int64(i))
 		}
 	}()
 	go func() {
@@ -309,7 +267,7 @@ func TestStateAdmissionOverridesAreSynchronized(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			state.SetPairs([]string{"BTC/USDT", fmt.Sprintf("PAIR-%d/USDT", i%8)}, nil)
+			state.SetPairs([]int32{8, int32(200 + i%8)}, nil)
 			for _, pair := range state.BannedPairs() {
 				if !state.PairEnabled(pair) {
 					state.SetPairBanUntil(pair, 0)
@@ -364,13 +322,6 @@ func TestStateSerializesSimulationMatchPasses(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("second simulation pass did not run")
-	}
-}
-
-func BenchmarkSymbolParserColdMiss(b *testing.B) {
-	b.ReportAllocs()
-	for b.Loop() {
-		NewSymbolParser("binance").Split("COIN/USDT:USDT")
 	}
 }
 

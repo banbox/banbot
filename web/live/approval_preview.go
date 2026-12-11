@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -109,11 +108,22 @@ func validJobApprovalParams(params map[string]float64, job biz.RemoteJobControl)
 	return true
 }
 
+// orderQuote reads the quote currency of an order's instrument from the runtime catalog.
+func (h *apiHandlers) orderQuote(order *ormo.InOutOrder) string {
+	if ins := h.deps.Symbols.BySID(int32(order.Sid)); ins != nil && ins.Symbol == order.Symbol {
+		return ins.Quote
+	}
+	if ins, _ := h.deps.Symbols.Resolve(order.Symbol); ins != nil {
+		return ins.Quote
+	}
+	return ""
+}
+
 func (h *apiHandlers) approvalCloseTarget(order *ormo.InOutOrder) (approvalTarget, bool) {
 	if order.ID <= 0 || order.Status >= ormo.InOutStatusFullExit || order.Enter == nil {
 		return approvalTarget{}, false
 	}
-	_, quote, _, _ := core.SplitSymbol(order.Symbol)
+	quote := h.orderQuote(order)
 	quantity := order.Enter.Filled
 	if order.Exit != nil {
 		quantity -= order.Exit.Filled
@@ -123,7 +133,7 @@ func (h *apiHandlers) approvalCloseTarget(order *ormo.InOutOrder) (approvalTarge
 	}
 	notional := 0.0
 	if quantity > 0 {
-		price := h.price(order.Symbol)
+		price := h.priceSid(int32(order.Sid))
 		if !positiveFinite(price) {
 			return approvalTarget{}, false
 		}

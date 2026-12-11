@@ -8,11 +8,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 type sharedTriggerFixture struct {
@@ -24,7 +24,7 @@ type sharedTriggerFixture struct {
 	manager    biz.IOrderMgr
 	job        *strat.StratJob
 	adapter    *runner.PaperAdapter
-	price      decimal.Decimal
+	price      dnum.Dec
 	bar        int64
 	cutoverErr error
 }
@@ -34,14 +34,14 @@ func newSharedTriggerFixture(t *testing.T) *sharedTriggerFixture {
 }
 func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAdapter) execution.ExecutionAdapter, manualProjection ...bool) *sharedTriggerFixture {
 	t.Helper()
-	f := &sharedTriggerFixture{price: decimal.NewFromInt(100), bar: 1}
+	f := &sharedTriggerFixture{price: dnum.NewFromInt(100), bar: 1}
 	dir := t.TempDir()
 	p := NewProcess()
 	f.process = p
 	t.Cleanup(p.Close)
-	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
+	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	var err error
-	f.adapter, err = runner.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	f.adapter, err = runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 	if wrap != nil {
 		opts.Adapter = wrap(f.adapter)
 	}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(1000), MaxVirtualGross: decimal.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
 		return execution.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 	}, IntentTTLMS: 1000}
 	f.key, f.opts, f.bridge = key, opts, bridge
@@ -59,7 +59,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		t.Fatal(err)
 	}
 	f.rt.Clock.SetTimeMS(100)
-	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(1000)}}, AtMS: 100}, {ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-1000)}, {Strategy: "ts", Amount: decimal.NewFromInt(1000)}}, AtMS: 100}} {
+	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100}, {ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: 100}} {
 		if err := f.rt.SharedExecution().CashEvent(event); err != nil {
 			t.Fatal(err)
 		}
@@ -71,10 +71,10 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		biz.InitLocalOrderMgrWithRuntimeDeps(f.rt.BizDeps(), nil, false)
 		f.manager = biz.GetOdMgrWithState(f.rt.Trading, "default")
 	}
-	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
+	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
 	f.job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	f.job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
-	f.rt.Market.Prices.SetBarPriceAt(100, "BTC", 100)
+	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 100)
 	return f
 }
 func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.InOutOrder {
@@ -93,11 +93,11 @@ func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.In
 }
 func (f *sharedTriggerFixture) observe(t *testing.T, price float64, bar int64) {
 	t.Helper()
-	f.price = decimal.NewFromFloat(price)
+	f.price = dnum.NewFromFloat(price)
 	f.bar = bar
 	now := 100 + bar
 	f.rt.Clock.SetTimeMS(now)
-	f.rt.Market.Prices.SetBarPriceAt(now, "BTC", price)
+	f.rt.Market.Prices.SetBarPriceAt(now, f.job.Ins, price)
 	if err := f.manager.UpdateByDataSeries(nil, &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: "1m", TimeMS: now - 1, EndMS: now, Closed: true, Values: map[string]any{"close": price}}); err != nil {
 		t.Fatal(err)
 	}

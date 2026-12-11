@@ -1,12 +1,12 @@
 # v0.5 → 双引擎 YAML 配置对比与调整
 
-以正式标签 `v0.5.7` 的 `config/types.go`、配置解析和 `doc/config.yml` 为基线；这些模型及模板在 `v0.5.0..v0.5.7` 之间没有修改。本文对应当前浅层实现，替代先前关于自动迁移到 v2 的说明。
+以正式标签 `v0.5.7` 的配置模型与 `doc/config.yml` 模板为基线，说明其 key 在当前配置中的位置。本文对应当前浅层实现，普通加载不做自动迁移。
 
 ## 1. 结论与结构调整
 
-**正式 v0.5 的配置 key 不需要重命名、移动或添加版本标记。** 普通加载不再自动迁移、备份或写回 YAML；只读配置也可以加载。因子策略通过显式 `engine: factor` 启用，因子高级字段直接放在 `run_policy[]` 下。账户凭据、原交易参数和新执行参数都在根 `accounts` 维护。
+**除第 2 节末尾列出的市场与账户凭据 key 外，正式 v0.5 的配置 key 不需要重命名、移动或添加版本标记。** 普通加载不再自动迁移、备份或写回 YAML；只读配置也可以加载。因子策略通过显式 `engine: factor` 启用，因子高级字段直接放在 `run_policy[]` 下。账户凭据、原交易参数和新执行参数都在根 `accounts` 维护。
 
-| 先前 v0.6 草案 | 当前推荐路径 | 调整理由 |
+| 旧 v0.6 嵌套写法 | 当前推荐路径 | 调整理由 |
 | --- | --- | --- |
 | 必需 `config_version: 2` | 不需要版本字段 | 使用显式 engine 区分策略语义，无需改写旧文件 |
 | `run_policy[].factor.archive/chunks/definition` | `run_policy[].archive/chunks/definition` | 删除多余的 factor 包装 |
@@ -26,12 +26,24 @@
 
 | 旧配置范围 | 保留内容 |
 | --- | --- |
-| 根 `accounts` | `no_trade/stake_rate/leverage/max_stake_amt/max_pair/max_open_orders/rpc_channels/api_server` 及各交易所 prod/test 凭据 |
-| 根 `exchange/database` | 交易所与数据库连接及自身设置；不搬入 execution/data |
-| 根金额与风险 | `stake_amount/stake_pct/max_stake_amt/leverage/wallet_amounts/stake_currency/fatal_stop/fatal_stop_hours` 等原 key 和含义 |
+| 根 `accounts` | `no_trade/stake_rate/leverage/max_stake_amt/max_pair/max_open_orders/rpc_channels/api_server` ；凭据写法见下方“市场与账户凭据” |
+| 根 `database` | 数据库连接及自身设置；不搬入 execution/data |
+| 根金额与风险 | `stake_amount/stake_pct/max_stake_amt/leverage/wallet_amounts/fatal_stop/fatal_stop_hours` 等原 key 和含义 |
 | 标的与数据 | `pairs/pairlists/pairmgr/watch_jobs/kline_source` 等 |
 | 时间范围和周期 | `timerange/time_start/time_end`，根及策略 `timeframes/run_timeframes` |
 | `run_policy[]` | `name/filters/refine_tf/max_pair/max_open/max_simul_open/order_bar_max/min_tf_score/stake_rate/dirt/stop_loss/strat_perf/pairs/params/pair_params` |
+
+市场与账户凭据：下列 v0.5 key 不再被接受，配置中仍出现时加载报错并提示替代写法。完整说明与示例见 [config.yml](config.yml)。
+
+| v0.5 key | 当前写法 |
+| --- | --- |
+| `exchange.name` | `markets.<标签>.venue`，或 `data` 加可选的 `broker` |
+| `exchange.<名称>.*`（场所参数，含 `market_snapshot`） | `venues.<场所 id>.*` |
+| `market_type` | `markets.<标签>.type` |
+| `contract_type` | `markets.<标签>.kind`（perp / future / option） |
+| `extra_markets` | 在 `markets` 下为每个市场各写一项 |
+| `stake_currency` | `base_currency`，以及 `markets.<标签>.quote` |
+| `accounts.<账户>.<场所>.{prod,test}` | `accounts.<账户>.venue` 与并列的 `prod`/`test` |
 | 服务、通知、模型 | `api_server/rpc_channels/mail/webhook/llm_models` 等 |
 | 回测及数据库扩展 | `bt_strict/bt_no_kline_download/historical_coverage/bt_legacy_*` 和 `database.db_type/sid_registry_url/qdb_mem_pct/qdb_max_mem_mb` 已在 v0.5.7 模型支持；旧模板未列出不等于本次新增 |
 
@@ -98,7 +110,7 @@ accounts:
     leverage: 2
     history: cold/user1.sqlite
     margin_rate: '0.1'
-    # 原交易所 prod/test API 凭据仍在这里
+    # venue 与 prod/test API 凭据也写在这里
 execution:
   mode: events
   funding_policy: explicit-zero
@@ -131,17 +143,9 @@ run_policy:
 
 最新值存储研究需明确 `data.pit_policy: static-approximation`，严格 PIT 使用版本归档或具备证明的 provider。explicit-zero 是忽略 funding 的模拟假设，不是实际账户没有费用的证明。完整要求见[因子指南](../bandoc/zh-CN/guide/factor.md)。
 
-## 6. 实现与验证依据
+## 6. 实现依据
 
 - [浅层兼容边界](../config/shallow.go)、[统一模型与导出](../config/unified.go)、[原字段和合并集合](../config/types.go)
 - [来源和路径](../config/run_spec.go)、[只读加载与原子编辑](../config/migration.go)
 - [统一 YAML 因子装配](../entry/factor_config.go)、[最终值来源](../entry/factor_resolved.go)、[Web 私有副本](../web/dev/api_dev.go)
-- [v0.5 原模板及浅层回归](../config/shallow_test.go)、[entry 回放回归](../entry/factor_unified_test.go)、[Web 编辑与回测回归](../web/dev/config_editor_test.go)
-
-验证覆盖原 v0.5 模板不修改加载、只读文件、More 保留、别名冲突、根账户凭据与执行覆盖、来源和导出重载。配置及内存回放测试不等于真实数据库或交易所实盘验收。最终执行的测试、静态检查与文档校验随本次变更报告记录。
-
-本次新鲜验证：
-
-- `go test ./config ./entry ./web/... ./opt ./factor/... -count=1 -timeout=180s` 全部通过；新增兼容入口和账户 provider 优先级回归再次定向通过。
-- `go vet ./config ./entry ./web/... ./opt`、`go build ./config ./entry ./web/... ./opt` 通过；最终配置、entry、Web 开发入口的静态检查再次通过。
-- VitePress 1.6.4 文档构建通过（12.57s）；主要指南的 30 个 YAML 示例和模板语法检查通过，对比文档 12 个本地链接均有效，diff whitespace 检查通过。
+- 回归测试：[v0.5 原模板及浅层回归](../config/shallow_test.go)、[entry 回放回归](../entry/factor_unified_test.go)、[Web 编辑与回测回归](../web/dev/config_editor_test.go)

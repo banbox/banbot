@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sync"
 	"testing"
@@ -11,13 +12,13 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
-	"github.com/shopspring/decimal"
 )
 
 type riskSizingMockExchange struct {
@@ -48,13 +49,13 @@ func newRiskSizingMockExchange(marketType string, symbols ...string) *riskSizing
 				ModeAmount: banexg.PrecModeTickSize,
 				ModePrice:  banexg.PrecModeTickSize,
 			},
-			Limits: &banexg.MarketLimits{
-				Amount: &banexg.LimitRange{Min: 0.001, Max: 1_000_000},
-				Cost:   &banexg.LimitRange{Min: 5, Max: 10_000_000},
+			Limits: banexg.MarketLimits{
+				Amount: banexg.LimitRange{Min: 0.001, Max: 1_000_000},
+				Cost:   banexg.LimitRange{Min: 5, Max: 10_000_000},
 			},
 		}
 	}
-	ex := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType, Markets: markets}}
+	ex := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
 	return &riskSizingMockExchange{BanExchange: ex, markets: markets}
 }
 
@@ -62,7 +63,7 @@ func (e *riskSizingMockExchange) GetMarket(symbol string) (*banexg.Market, *errs
 	if m, ok := e.markets[symbol]; ok {
 		return m, nil
 	}
-	return nil, errs.NewMsg(errs.CodeNoMarketForPair, "market not found: %s", symbol)
+	return nil, errs.NewMsg(errs.CodeSymbolInvalid, "market not found: %s", symbol)
 }
 
 func (e *riskSizingMockExchange) PrecAmount(m *banexg.Market, amount float64) (float64, *errs.Error) {
@@ -90,11 +91,11 @@ func (e *riskSizingMockExchange) CalcMaintMargin(_ string, cost float64) (float6
 	return cost * 0.005, nil
 }
 
-func makeKlineEvent(exs *orm.ExSymbol, tf string, timeMS int64, o, h, l, c, v float64) *orm.DataSeries {
+func makeKlineEvent(exs *orm.Instrument, tf string, timeMS int64, o, h, l, c, v float64) *orm.DataSeries {
 	return &orm.DataSeries{
 		Source:    orm.SeriesSourceKline,
 		Sid:       exs.ID,
-		ExSymbol:  exs,
+		Ins:       exs,
 		TimeFrame: tf,
 		TimeMS:    timeMS,
 		EndMS:     timeMS + 3600_000,
@@ -124,9 +125,6 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 	}
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.ExgName = "binance"
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
 	coreState.CheckWallets = true
 
 	clock := btime.NewClockState(true, nil)
@@ -134,11 +132,11 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 	clock.SetTimeMS(baseMS)
 
 	ex := newRiskSizingMockExchange(banexg.MarketLinear, symA, symB)
-	market := com.NewMarketState("binance")
-	symbols := orm.NewSymbolStateWithIdentity("binance", banexg.MarketLinear)
-	exsA := &orm.ExSymbol{ID: 101, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symA}
-	exsB := &orm.ExSymbol{ID: 102, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symB}
-	if setErr := symbols.SetExSymbols([]*orm.ExSymbol{exsA, exsB}); setErr != nil {
+	market := com.NewMarketState()
+	symbols := orm.NewCatalogForVenue("binance")
+	exsA := ledgerInsForTest(101, symA, orm.KindPerp)
+	exsB := ledgerInsForTest(102, symB, orm.KindPerp)
+	if setErr := symbols.SetInstruments([]*orm.Instrument{exsA, exsB}); setErr != nil {
 		t.Fatal(setErr)
 	}
 
@@ -163,7 +161,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 						ava: s.AvailableBalance(),
 						dd:  s.AccountDrawdown(),
 					}
-					if s.Symbol.Symbol == symA {
+					if s.Ins.Symbol == symA {
 						if barIdx == 0 {
 							// Open BTC long with RiskRate=0.02 (2% of 10000 = $200 risk), SL distance = 10% (100 on 1000) => LegalCost = 2000, TakeProfit = 2000 (+100%, +$2000 profit).
 							req := &strat.EnterReq{Tag: "btc_long", RiskRate: 0.02, StopLossVal: 100, TakeProfit: 2000}
@@ -173,7 +171,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 							rec.cost = req.LegalCost
 						}
 						observedA[barIdx] = rec
-					} else if s.Symbol.Symbol == symB {
+					} else if s.Ins.Symbol == symB {
 						if barIdx == 0 {
 							// Also open a small ETH long on bar 0 so multi-symbol open PnL coexists with BTC!
 							req := &strat.EnterReq{Tag: "eth_hold", LegalCost: 1000, StopLossVal: 20}
@@ -199,7 +197,8 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 
 	cfg := &config.Config{
 		Name:          "ts02-bt",
-		MarketType:    banexg.MarketLinear,
+		BaseCurrency:  "USDT",
+		Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 		Leverage:      5,
 		StakeAmount:   100,
 		OpenVolRate:   1,
@@ -220,7 +219,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		AccountsMu:     &sync.RWMutex{},
 		Symbols:        symbols,
-		Exchange:       ex,
+		Markets:        marketsTyped(ex, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -232,24 +231,24 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 
 	envA, _ := ta.NewBarEnv("binance", banexg.MarketLinear, symA, tf)
 	envB, _ := ta.NewBarEnv("binance", banexg.MarketLinear, symB, tf)
-	deps.Strategies.SetEnv(symA+"_"+tf, envA)
-	deps.Strategies.SetEnv(symB+"_"+tf, envB)
+	deps.Strategies.SetEnv(strat.Key(exsA, tf), envA)
+	deps.Strategies.SetEnv(strat.Key(exsB, tf), envB)
 
 	stgy := deps.Strategies.NewStrategy(cfg.RunPolicy[0])
 	jobA := &strat.StratJob{
-		Strat: stgy, Env: envA, DataHub: strat.NewDataHub(), Symbol: exsA,
+		Strat: stgy, Env: envA, DataHub: strat.NewDataHub(), Ins: exsA,
 		TimeFrame: tf, Account: "default", TPMaxs: map[int64]float64{},
 		CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true,
 	}
 	jobB := &strat.StratJob{
-		Strat: stgy, Env: envB, DataHub: strat.NewDataHub(), Symbol: exsB,
+		Strat: stgy, Env: envB, DataHub: strat.NewDataHub(), Ins: exsB,
 		TimeFrame: tf, Account: "default", TPMaxs: map[int64]float64{},
 		CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true,
 	}
 	jobA.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	jobB.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
-	deps.Strategies.SetJobMap("default", symA+"_"+tf, map[string]*strat.StratJob{stgy.Name: jobA})
-	deps.Strategies.SetJobMap("default", symB+"_"+tf, map[string]*strat.StratJob{stgy.Name: jobB})
+	deps.Strategies.SetJobMap("default", strat.Key(exsA, tf), map[string]*strat.StratJob{stgy.Name: jobA})
+	deps.Strategies.SetJobMap("default", strat.Key(exsB, tf), map[string]*strat.StratJob{stgy.Name: jobB})
 	coreState.SetOrderMatchEnabled(tf, true)
 
 	trader, trErr := NewTraderWithRuntimeDeps(deps)
@@ -338,8 +337,6 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		defer coreState.Close()
 		coreState.SetRunMode(core.RunModeLive)
 		coreState.SetRunEnv(core.RunEnvProd)
-		coreState.Market = banexg.MarketLinear
-		coreState.IsContract = true
 
 		deps := completeTraderDepsForTest(RuntimeDeps{Core: coreState})
 		wallet := deps.Trading.Wallet("default")
@@ -377,30 +374,50 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		}
 		defer coreState.Close()
 		coreState.SetRunMode(core.RunModeBackTest)
-		coreState.Market = banexg.MarketSpot
-		coreState.IsContract = false
 
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(1_700_000_000_000)
-		market := com.NewMarketState("binance")
-		market.Prices.SetBarPriceAt(clock.TimeMS(), "BTC/USDT", 7000)
+		market := com.NewMarketState()
 		ex := newRiskSizingMockExchange(banexg.MarketSpot, "BTC/USDT")
 
+		// a simulated account lives on its ledger: a base currency and the traded instrument's facts
+		btc := ledgerInsForTest(1, "BTC/USDT", orm.KindSpot)
+		market.Prices.SetBarPriceAt(clock.TimeMS(), btc, 7000)
+		symbols := orm.NewCatalogForVenue("binance")
+		if setErr := symbols.SetInstruments([]*orm.Instrument{btc}); setErr != nil {
+			t.Fatal(setErr)
+		}
 		deps := completeTraderDepsForTest(RuntimeDeps{
-			Core:     coreState,
-			Clock:    clock,
-			Market:   market,
-			Exchange: ex,
+			Core:    coreState,
+			Clock:   clock,
+			Market:  market,
+			Symbols: symbols,
+			Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT",
+				Accounts: map[string]*config.AccountConfig{"default": {}}}),
+			Markets: marketsTyped(ex, banexg.MarketSpot),
 		})
 		wallet := deps.Trading.Wallet("default")
 		wallet.bindRuntimeDeps(deps)
-		wallet.SetWallets(map[string]float64{"USDT": 4000, "BTC": 1})
+		// 10000 USDT, of which 6000 bought the 1 BTC the open order below holds: 4000 USDT cash + 1 BTC
+		wallet.SetWallets(map[string]float64{"USDT": 10000})
+		ledger := wallet.Ledger()
+		if ledger == nil {
+			t.Fatal("simulated spot account has no ledger")
+		}
+		li, liErr := ledger.Instrument(btc.ID)
+		if liErr != nil {
+			t.Fatal(liErr)
+		}
+		if _, fErr := ledger.FillEntry(li, "1/in", true, int64(math.Round(1/li.step)), 6000, 1, false, clock.TimeMS()-60_000); fErr != nil {
+			t.Fatal(fErr)
+		}
+		ledger.ver++
 
 		// Open spot long holding 1 BTC bought at 6000 (now worth 7000).
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 		od := &ormo.InOutOrder{
 			IOrder: &ormo.IOrder{
-				ID: 1, TaskID: 1, Symbol: "BTC/USDT", Status: ormo.InOutStatusFullEnter,
+				ID: 1, TaskID: 1, Sid: int64(btc.ID), Symbol: "BTC/USDT", Status: ormo.InOutStatusFullEnter,
 				Profit: 1000, EnterAt: clock.TimeMS() - 60_000,
 			},
 			Enter: &ormo.ExOrder{Enter: true, Amount: 1, Filled: 1, Average: 6000, Status: ormo.OdStatusClosed},
@@ -421,6 +438,10 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		if ava := job.AvailableBalance(); math.Abs(ava-4000) > 1e-9 {
 			t.Fatalf("spot AvailableBalance() = %v, want 4000", ava)
 		}
+		// the held coin is a position, not a second cash balance: selling it is the only way it becomes cash
+		if exp := ledger.Exposure(btc.ID).Long; math.Abs(exp-1) > 1e-9 || wallet.Get("BTC").Available != 0 || wallet.Get("USDT").Available != 4000 {
+			t.Fatalf("exposure %v, BTC cash %v, USDT cash %v, want 1/0/4000", exp, wallet.Get("BTC").Available, wallet.Get("USDT").Available)
+		}
 	})
 
 	// 3) SharedAccount execution ledger.
@@ -431,7 +452,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		adapter, err := execution.NewPaperAdapter(decimal.NewFromInt(20000), decimal.Zero, decimal.Zero)
+		adapter, err := execution.NewPaperAdapter(dnum.NewFromInt(20000), dnum.Zero, dnum.Zero)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -450,8 +471,8 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			registry.Close()
 		})
 
-		if err := borrow.BootstrapCapital(context.Background(), map[execution.StrategyID]decimal.Decimal{
-			"s1": decimal.NewFromInt(20000),
+		if err := borrow.BootstrapCapital(context.Background(), map[execution.StrategyID]dnum.Dec{
+			"s1": dnum.NewFromInt(20000),
 		}, 1000); err != nil {
 			t.Fatal(err)
 		}
@@ -462,8 +483,6 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		}
 		defer coreState.Close()
 		coreState.SetRunMode(core.RunModeBackTest)
-		coreState.Market = banexg.MarketLinear
-		coreState.IsContract = true
 
 		deps := completeTraderDepsForTest(RuntimeDeps{
 			Core:            coreState,
@@ -480,8 +499,8 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		if err := borrow.CashEvent(execution.CashEvent{
 			ID:           "funding-debit-1",
 			Kind:         execution.Funding,
-			AccountDelta: decimal.NewFromInt(-2000),
-			Postings:     []execution.CashPosting{{Strategy: "s1", Amount: decimal.NewFromInt(-2000)}},
+			AccountDelta: dnum.NewFromInt(-2000),
+			Postings:     []execution.CashPosting{{Strategy: "s1", Amount: dnum.NewFromInt(-2000)}},
 			AtMS:         2000,
 		}); err != nil {
 			t.Fatal(err)

@@ -8,7 +8,7 @@ Statistical arbitrage strategies run on the factor engine (`engine: factor`). Yo
 | Periodically re-select pairs from a candidate pool | `runner.RegisterRollingPairs` | Symbols come from the YAML `pairs` |
 | 2 to 12-leg cointegration baskets | `runner.RegisterBaskets` / `RegisterBasketsParams` | Johansen or multivariate OLS weights |
 | Cross-sectional PCA / benchmark residual s-score | `runner.RegisterResidualStatArb` / `RegisterResidualStatArbParams` | Dollar-neutral and factor-beta-neutral |
-| Spot plus perpetual basis reversion (carry) | `RegisterPairs` + `SpreadModel: "ratio"` | Needs `extra_markets: [spot]` |
+| Spot plus perpetual basis reversion (carry) | `RegisterPairs` + `SpreadModel: "ratio"` | Needs both a perpetual market and a spot market in `markets` |
 
 Runnable examples live in the banstrats repository: [examples/statarb](https://github.com/banbox/banstrats/tree/main/examples/statarb) and [examples/carry](https://github.com/banbox/banstrats/tree/main/examples/carry). The example thresholds are demonstration starting points; they are not optimized and imply no returns.
 
@@ -183,7 +183,7 @@ runner.RegisterResidualStatArbParams("SAResidualPCA", func(p *runner.Params) (ru
 
 ## Spot plus perpetual: carry
 
-Spot and perpetual markets of one exchange can share a run. Declare `market_type: linear` and `extra_markets: [spot]` at the root, list both spot `BTC/USDT` and perpetual `BTC/USDT:USDT` in `pairs`, and use `funding_policy: storage` (funding settles on the perpetual leg only; the spot leg has none):
+Spot and perpetual markets of one exchange can share a run. Configure two markets of the same venue under `markets` (a perpetual market with `type: linear` and a spot market with `type: spot`), list both spot `BTC/USDT` and perpetual `BTC/USDT:USDT` in `pairs`, and use `funding_policy: storage` (funding settles on the perpetual leg only; the spot leg has none):
 
 ```go
 runner.RegisterPairs("CarryBasis", func(p *runner.Params) (runner.PairsSpec, error) {
@@ -202,8 +202,9 @@ runner.RegisterPairs("CarryBasis", func(p *runner.Params) (runner.PairsSpec, err
 ```
 
 ```yaml
-market_type: linear
-extra_markets: [spot]
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+  crypto_spot: {profile: crypto, venue: binance, type: spot, quote: USDT}
 pairs: ['BTC/USDT', 'BTC/USDT:USDT']
 execution: {mode: weights, funding_policy: storage}
 ```

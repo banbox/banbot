@@ -28,9 +28,9 @@ type stubStoreRepo struct {
 
 func TestSeriesRecordRoundTripPreservesArbitraryValues(t *testing.T) {
 	info := NewSeriesInfo("funding", "1m", []SeriesField{{Name: "rate", Type: "DOUBLE"}, {Name: "note", Type: "STRING"}})
-	target := &ExSymbol{ID: 17, Symbol: "BTC/USDT"}
+	target := &Instrument{ID: 17, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	values := map[string]any{"rate": 0.125, "note": nil, "count": int64(3), "payload": map[string]any{"ok": true}}
-	event := &DataSeries{Sid: target.ID, TimeMS: 100, EndMS: 200, TimeFrame: info.TimeFrame, Values: values, ExSymbol: target}
+	event := &DataSeries{Sid: target.ID, TimeMS: 100, EndMS: 200, TimeFrame: info.TimeFrame, Values: values, Ins: target}
 	record := SeriesToRecord(event)
 	if record == nil || record.Values["count"] != int64(3) || record.Values["note"] != nil {
 		t.Fatalf("record lost arbitrary values: %#v", record)
@@ -102,7 +102,7 @@ func TestSeriesStoreWriteBatchNormalizesAndUpdatesCoverage(t *testing.T) {
 	repo := &stubStoreRepo{}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("funding_rate")
-	target := &ExSymbol{ID: 9, Exchange: "custom", Market: "funding", Symbol: "BTCUSDT"}
+	target := &Instrument{ID: 9, Scope: "custom", Symbol: "BTCUSDT"}
 	rows := []*DataRecord{
 		{TimeMS: 60_000, EndMS: 120_000, Values: map[string]any{"value": 0.2}},
 		{TimeMS: 0, EndMS: 60_000, Values: map[string]any{"value": 0.1}},
@@ -135,7 +135,7 @@ func TestSeriesStoreReadConvertsRecordsToEvents(t *testing.T) {
 	}}}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("position")
-	target := &ExSymbol{ID: 7, Exchange: "custom", Market: "portfolio", Symbol: "net_position"}
+	target := &Instrument{ID: 7, Scope: "custom", Symbol: "net_position"}
 
 	got, err := store.Read(context.Background(), info, target, 0, 100, 10)
 	if err != nil {
@@ -144,7 +144,7 @@ func TestSeriesStoreReadConvertsRecordsToEvents(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected 1 event, got %+v", got)
 	}
-	if got[0].Source != info.Name || got[0].Sid != target.ID || got[0].ExSymbol != target {
+	if got[0].Source != info.Name || got[0].Sid != target.ID || got[0].Ins != target {
 		t.Fatalf("unexpected event identity: %+v", got[0])
 	}
 }
@@ -153,7 +153,7 @@ func TestSeriesStoreWriteSeriesBatchNormalizesEvents(t *testing.T) {
 	repo := &stubStoreRepo{}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("funding_rate")
-	target := &ExSymbol{ID: 9, Exchange: "custom", Market: "funding", Symbol: "BTCUSDT"}
+	target := &Instrument{ID: 9, Scope: "custom", Symbol: "BTCUSDT"}
 	rows := []*DataSeries{
 		{Source: info.Name, TimeMS: 60_000, EndMS: 120_000, TimeFrame: info.TimeFrame, Values: map[string]any{"value": 0.2}},
 		{Source: info.Name, TimeMS: 0, EndMS: 60_000, TimeFrame: info.TimeFrame, Values: map[string]any{"value": 0.1}},
@@ -174,7 +174,7 @@ func TestSeriesStoreDeleteUsesRepositoryContract(t *testing.T) {
 	repo := &stubStoreRepo{}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("custom_metric")
-	target := &ExSymbol{ID: 3, Exchange: "custom", Market: "metric", Symbol: "latency"}
+	target := &Instrument{ID: 3, Scope: "custom", Symbol: "latency"}
 
 	if err := store.Delete(context.Background(), info, target, 10, 20); err != nil {
 		t.Fatalf("Delete failed: %v", err)
@@ -188,7 +188,7 @@ func TestSeriesStoreUpdateCoverageUsesRepositoryContract(t *testing.T) {
 	repo := &stubStoreRepo{}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("custom_metric")
-	target := &ExSymbol{ID: 3, Exchange: "custom", Market: "metric", Symbol: "latency"}
+	target := &Instrument{ID: 3, Scope: "custom", Symbol: "latency"}
 
 	if err := store.UpdateCoverage(context.Background(), info, target, 10, 20, nil); err != nil {
 		t.Fatalf("UpdateCoverage failed: %v", err)
@@ -205,11 +205,11 @@ func TestSeriesStoreFillMissingFetchesOnlyRepositoryGaps(t *testing.T) {
 	}}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("macro")
-	target := &ExSymbol{ID: 4, Exchange: "custom", Market: "macro", Symbol: "CPI_US"}
+	target := &Instrument{ID: 4, Scope: "custom", Symbol: "CPI_US"}
 	var fetched []MSRange
 
 	err := store.FillMissing(context.Background(), info, target, 0, 500,
-		func(ctx context.Context, got *ExSymbol, startMS, endMS int64) ([]*DataRecord, error) {
+		func(ctx context.Context, got *Instrument, startMS, endMS int64) ([]*DataRecord, error) {
 			if got != target {
 				t.Fatalf("expected target exsymbol to be passed through")
 			}
@@ -232,10 +232,10 @@ func TestSeriesStoreFillMissingMarksEmptyFetchAsCoverageHole(t *testing.T) {
 	repo := &stubStoreRepo{missing: []MSRange{{Start: 100, Stop: 200}}}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("macro")
-	target := &ExSymbol{ID: 4, Exchange: "custom", Market: "macro", Symbol: "CPI_US"}
+	target := &Instrument{ID: 4, Scope: "custom", Symbol: "CPI_US"}
 
 	err := store.FillMissing(context.Background(), info, target, 0, 500,
-		func(ctx context.Context, got *ExSymbol, startMS, endMS int64) ([]*DataRecord, error) {
+		func(ctx context.Context, got *Instrument, startMS, endMS int64) ([]*DataRecord, error) {
 			return nil, nil
 		})
 	if err != nil {
@@ -277,7 +277,7 @@ func TestSeriesStorePassesContextThroughUnchanged(t *testing.T) {
 	repo := &contextRecordingSeriesRepo{stubStoreRepo: &stubStoreRepo{}}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("context_passthrough")
-	target := &ExSymbol{ID: 3, Exchange: "custom", Market: "metric", Symbol: "latency"}
+	target := &Instrument{ID: 3, Scope: "custom", Symbol: "latency"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -298,7 +298,7 @@ func TestSeriesStorePassesContextThroughUnchanged(t *testing.T) {
 func TestSeriesStoreMissingRejectsRepoWithoutRangeSupport(t *testing.T) {
 	store := NewSeriesStore(seriesRepoOnly{SeriesRepo: &stubStoreRepo{}})
 	info := testSeriesInfo("macro")
-	target := &ExSymbol{ID: 4, Exchange: "custom", Market: "macro", Symbol: "CPI_US"}
+	target := &Instrument{ID: 4, Scope: "custom", Symbol: "CPI_US"}
 
 	_, err := store.Missing(context.Background(), info, target, 0, 500)
 	if err == nil || !strings.Contains(err.Short(), "does not support missing range queries") {

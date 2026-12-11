@@ -37,12 +37,6 @@ func (h *apiHandlers) regChartAPI(app *fiber.App, auth fiber.Handler, cfg *confi
 		kline = kline.Group("", auth)
 		ws = ws.Group("", chartWebSocketCredentials, auth, requireChartWebSocketExpiry)
 	}
-	if !h.runtime() {
-		base.RegApiKline(kline)
-		base.RegApiCsv(kline)
-		base.RegApiWebsocket(ws)
-		return nil
-	}
 	dataDeps := h.deps.DataDeps()
 	base.RegApiKlineWithRuntimeDeps(kline, *dataDeps)
 	base.RegApiCsvAt(kline, h.deps.Config.DataDir)

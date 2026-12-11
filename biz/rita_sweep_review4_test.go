@@ -32,10 +32,12 @@ func TestRitaSweepLeavesCleanState(t *testing.T) {
 	t0 := int64(1_600_000_000_000)
 	last := t0 + 5*day
 	mgr.clock.SetTimeMS(last + 4*day)
-	mgr.prices.SetBarPriceAt(last, "DEAD/USDT:USDT", 2.0)
+	mgr.prices.SetBarPriceAt(last, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
 	od := cleanupPendingExit(1, "DEAD/USDT:USDT")
+	od.BindState(mgr.orderState())
 	od.Timeframe, od.ExitTag, od.Exit, od.EnterAt = "1d", "", nil, t0
 	od.Enter.Average, od.Enter.Filled = 2.0, 1
+	seedLedgerOrdersForTest(t, mgr, od)
 	openOds, lock := mgr.orderState().GetOpenODs(mgr.Account)
 	lock.Lock()
 	openOds[1] = od

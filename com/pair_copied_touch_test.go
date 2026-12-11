@@ -29,7 +29,7 @@ func TestPairCopiedStateTouch(t *testing.T) {
 		t.Fatalf("Touch must not add a pair or bar: %v bar=%d", s.GetPairCopieds(), s.LastBarMs())
 	}
 	// Real data still advances and is not undone by an older Touch.
-	s.SetPairMsAt(3000, "BTC/USDT", 2500, 60000)
+	s.SetPairMsAt(3000, 1, 2500, 60000)
 	s.Touch(2999)
 	if got := s.LastCopiedMs(); got != 3000 {
 		t.Fatalf("LastCopiedMs = %d, want 3000", got)

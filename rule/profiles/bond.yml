@@ -1,0 +1,39 @@
+# Cash bonds traded through a broker (government and corporate).
+# Bonds listed on the mainland China exchanges are covered by the cn_stock profile.
+name: bond
+desc: cash bonds
+timezone: America/New_York
+default:
+  # Prices are quoted in percent of par. With the quantity in units of face value the
+  # multiplier is 0.01. UNVERIFIED convention: a venue that counts bonds instead must
+  # report its own multiplier (face value / 100) in the Spec.
+  multiplier: 0.01
+  tradability:
+    sell_lock_days: 0
+    short_allowed: false
+    price_limit: none
+    sessions:
+      default: continuous
+  sizing:
+    qty_step: 1
+    odd_lot: any
+  fees:
+    # Broker default, not an exchange rule: Interactive Brokers US Treasuries - 0.2 basis
+    # points of face value, minimum USD 5 per order. UNVERIFIED; it is applied to trade
+    # value here, and corporate bonds cost more (about 10 basis points).
+    - name: commission
+      type: commission
+      basis: notional
+      rate: 0.00002
+      min: 5
+      rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
+      round: 2
+  margin:
+    mode: cash
+  settlement:
+    cash_days: 1 # US Treasuries, and US corporates since 2024-05-28
+    cash_reuse: true
+    accrued: true # the buyer pays the accrued interest on top of the clean price
+  position:
+    mode: net
+    cover: none

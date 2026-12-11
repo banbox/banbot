@@ -146,11 +146,12 @@ func (s *RunSpec) EffectiveYAML(redact bool) ([]byte, error) {
 		if database, ok := fields["database"].(map[string]any); ok {
 			for _, key := range []string{"url", "sid_registry_url"} {
 				if _, exists := database[key]; exists {
-					database[key] = "<redacted>"
+					database[key] = redactedValue
 				}
 			}
 		}
 		delete(fields, "mail")
+		redactAccountCredentials(fields["accounts"])
 		redactConfigFields(fields)
 	}
 	return yaml.Marshal(fields)
@@ -233,7 +234,7 @@ func redactConfigFields(value any) {
 		for key, child := range item {
 			lower := strings.ToLower(key)
 			if strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || lower == "pwd" || lower == "pwd_hash" || lower == "apikey" || lower == "api_key" || lower == "private_key" {
-				item[key] = "<redacted>"
+				item[key] = redactedValue
 			} else {
 				redactConfigFields(child)
 			}

@@ -37,6 +37,9 @@ func QuerySeries(ctx context.Context, deps *data.RuntimeDeps, args SeriesArgs) (
 }
 
 func SeriesSchema(deps *data.RuntimeDeps, source, timeframe string, fields []string) (*orm.SeriesInfo, error) {
+	if deps == nil || deps.Catalog == nil {
+		return nil, fmt.Errorf("runtime data-source catalog is required")
+	}
 	info, _, err := resolveSeriesQueryInfoWithCatalog(deps.Catalog, source, timeframe, fields)
 	return info, err
 }
@@ -49,10 +52,7 @@ func (h klineHandlers) querySeries(ctx context.Context, args SeriesArgs) (*Serie
 		args.Limit = 1000
 	}
 	if args.EndMS <= 0 {
-		args.EndMS = time.Now().UnixMilli()
-		if h.deps != nil {
-			args.EndMS = h.deps.Clock.TimeMS()
-		}
+		args.EndMS = h.deps.Clock.TimeMS()
 	}
 	if args.StartMS <= 0 {
 		args.StartMS = args.EndMS - 30*24*time.Hour.Milliseconds()
@@ -61,23 +61,18 @@ func (h klineHandlers) querySeries(ctx context.Context, args SeriesArgs) (*Serie
 		return nil, fmt.Errorf("`start` must be less than `end`")
 	}
 
-	var target *orm.ExSymbol
-	if h.deps == nil {
-		target = orm.GetSymbolByID(args.SID)
-	} else {
-		target = h.deps.Symbols.GetSymbolByID(args.SID)
-	}
+	target := h.deps.Symbols.BySID(args.SID)
 	if target == nil {
 		return nil, fmt.Errorf("symbol sid %d not found", args.SID)
 	}
-	info, queryFields, err := resolveSeriesQueryInfoWithCatalog(h.catalog(), args.Source, args.TimeFrame, splitSeriesFields(args.Fields))
+	info, queryFields, err := resolveSeriesQueryInfoWithCatalog(h.deps.Catalog, args.Source, args.TimeFrame, splitSeriesFields(args.Fields))
 	if err != nil {
 		return nil, err
 	}
 
 	var rows []*orm.DataSeries
 	if info.Name == orm.SeriesSourceKline {
-		sess, release, err := h.queriesWithContext(ctx)
+		sess, release, err := h.queriesWithContext(ctx, target)
 		if err != nil {
 			return nil, err
 		}

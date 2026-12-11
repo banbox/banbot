@@ -5,7 +5,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // LimitPriceLevel is one normalized same-side depth level, in base-volume units.
@@ -82,8 +82,8 @@ func DefaultLimitPrice(book LimitPriceBook, volume LimitPriceVolume, side OrderS
 		return 0, errors.New("execution: invalid computed limit price")
 	}
 	if priceTick > 0 {
-		tick := decimal.NewFromFloat(priceTick)
-		price, _ = decimal.NewFromFloat(price).DivRound(tick, 0).Mul(tick).Float64()
+		tick := dnum.NewFromFloat(priceTick)
+		price, _ = dnum.NewFromFloat(price).DivRound(tick, 0).Mul(tick).Float64()
 		if price <= 0 {
 			return 0, errors.New("execution: limit price rounds to zero")
 		}

@@ -8,7 +8,7 @@
 | 从候选池周期性重选配对 | `runner.RegisterRollingPairs` | 品种来自 YAML `pairs` |
 | 2 到 12 腿协整篮子 | `runner.RegisterBaskets` / `RegisterBasketsParams` | Johansen 或多元 OLS 权重 |
 | 截面 PCA / 基准残差 s-score | `runner.RegisterResidualStatArb` / `RegisterResidualStatArbParams` | 美元中性且因子 beta 中性 |
-| 现货加永续的基差回归（carry） | `RegisterPairs` + `SpreadModel: "ratio"` | 需要 `extra_markets: [spot]` |
+| 现货加永续的基差回归（carry） | `RegisterPairs` + `SpreadModel: "ratio"` | 需要在 `markets` 中同时配置永续市场与现货市场 |
 
 可运行的示例位于 banstrats 仓库：[examples/statarb](https://github.com/banbox/banstrats/tree/main/examples/statarb) 与 [examples/carry](https://github.com/banbox/banstrats/tree/main/examples/carry)。示例阈值只是演示起点，没有经过优化，也不代表收益。
 
@@ -183,7 +183,7 @@ runner.RegisterResidualStatArbParams("SAResidualPCA", func(p *runner.Params) (ru
 
 ## 现货加永续：carry
 
-同交易所的现货与永续可放进同一次运行。根配置声明 `market_type: linear` 与 `extra_markets: [spot]`，`pairs` 同时列出现货 `BTC/USDT` 与永续 `BTC/USDT:USDT`，资金费使用 `funding_policy: storage`（只对永续腿结算，现货腿为 0）：
+同交易所的现货与永续可放进同一次运行。在 `markets` 下为同一场所配置两个市场（`type: linear` 的永续市场与 `type: spot` 的现货市场），`pairs` 同时列出现货 `BTC/USDT` 与永续 `BTC/USDT:USDT`，资金费使用 `funding_policy: storage`（只对永续腿结算，现货腿为 0）：
 
 ```go
 runner.RegisterPairs("CarryBasis", func(p *runner.Params) (runner.PairsSpec, error) {
@@ -202,8 +202,9 @@ runner.RegisterPairs("CarryBasis", func(p *runner.Params) (runner.PairsSpec, err
 ```
 
 ```yaml
-market_type: linear
-extra_markets: [spot]
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+  crypto_spot: {profile: crypto, venue: binance, type: spot, quote: USDT}
 pairs: ['BTC/USDT', 'BTC/USDT:USDT']
 execution: {mode: weights, funding_policy: storage}
 ```

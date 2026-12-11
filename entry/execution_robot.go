@@ -20,12 +20,12 @@ import (
 // is 1h or coarser. The provider only watches sub-hour klines, so these
 // symbols get their live bars from the hourly repair job. The set is computed
 // on every call from the (immutable after startup) subscription list.
-func hourOnlySymbolsFromSubs(subs []*strat.DataSub) func() map[int32]*orm.ExSymbol {
-	return func() map[int32]*orm.ExSymbol {
+func hourOnlySymbolsFromSubs(subs []*strat.DataSub) func() map[int32]*orm.Instrument {
+	return func() map[int32]*orm.Instrument {
 		finest := make(map[int32]int)
-		symbols := make(map[int32]*orm.ExSymbol)
+		symbols := make(map[int32]*orm.Instrument)
 		for _, sub := range subs {
-			if sub == nil || sub.ExSymbol == nil || sub.TimeFrame == "" {
+			if sub == nil || sub.Ins == nil || sub.TimeFrame == "" {
 				continue
 			}
 			if sub.Source != "" && sub.Source != orm.SeriesSourceKline {
@@ -35,13 +35,13 @@ func hourOnlySymbolsFromSubs(subs []*strat.DataSub) func() map[int32]*orm.ExSymb
 			if secs <= 0 {
 				continue
 			}
-			id := sub.ExSymbol.ID
+			id := sub.Ins.ID
 			if cur, ok := finest[id]; !ok || secs < cur {
 				finest[id] = secs
 			}
-			symbols[id] = sub.ExSymbol
+			symbols[id] = sub.Ins
 		}
-		res := make(map[int32]*orm.ExSymbol)
+		res := make(map[int32]*orm.Instrument)
 		for id, secs := range finest {
 			if secs >= 3600 {
 				res[id] = symbols[id]
@@ -66,7 +66,17 @@ func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.CryptoTrader,
 			return
 		}
 		if last := msg.Rows[len(msg.Rows)-1]; last != nil {
-			received.SetPairMsAt(rt.Clock.TimeMS(), msg.Pair, last.EndMS, int64(msg.TFSecs)*1000)
+			// Progress is the label of the next bar the instrument's calendar expects: the bar end around the
+			// clock, the next open across a break or a close (so that the delay monitor stays quiet then).
+			tfMS, nextMS := int64(msg.TFSecs)*1000, last.EndMS
+			if cal := last.Ins.Calendar(); !cal.Full() {
+				nextMS = cal.NextBar(tfMS, last.TimeMS)
+			}
+			sid := msg.Sid
+			if sid == 0 {
+				sid = last.Sid
+			}
+			received.SetPairMsAt(rt.Clock.TimeMS(), sid, nextMS, tfMS)
 		}
 	})
 	// StartExecutionRobotCrons returns *errs.Error: keep it in its own variable.
@@ -78,9 +88,9 @@ func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.CryptoTrader,
 
 // mergedHourOnlySymbols unions the subscription-derived set with whatever the
 // runtime symbol state lists, so neither source can hide a symbol.
-func mergedHourOnlySymbols(rt *runtimepkg.Runtime, subs []*strat.DataSub) func() map[int32]*orm.ExSymbol {
+func mergedHourOnlySymbols(rt *runtimepkg.Runtime, subs []*strat.DataSub) func() map[int32]*orm.Instrument {
 	fromSubs := hourOnlySymbolsFromSubs(subs)
-	return func() map[int32]*orm.ExSymbol {
+	return func() map[int32]*orm.Instrument {
 		res := fromSubs()
 		if rt != nil && rt.Symbols != nil {
 			for id, exs := range rt.Symbols.GetHourOnlySymbols() {

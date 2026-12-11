@@ -195,17 +195,24 @@ func buildPackageConfig(merged string, p packageConfigParams) (*packageConfigRes
 	// The shared loader requires a time boundary; live trading starts "now".
 	root["time_start"] = p.Now.UTC().Format(time.RFC3339)
 
-	exchangeName := ""
-	if exg := packageMap(root["exchange"]); exg != nil {
-		exchangeName, _ = exg["name"].(string)
-		for key, item := range exg {
-			// A development-machine proxy is meaningless on the server.
-			if m := packageMap(item); m != nil {
-				delete(m, "proxy")
-			} else if key == "proxy" {
-				delete(exg, key)
-			}
+	// A development-machine proxy is meaningless on the server: drop it from every venue and market.
+	for _, item := range packageMap(root["venues"]) {
+		if m := packageMap(item); m != nil {
+			delete(m, "proxy")
 		}
+	}
+	hasBroker := false
+	for _, item := range packageMap(root["markets"]) {
+		m := packageMap(item)
+		if m == nil {
+			continue
+		}
+		if options := packageMap(m["options"]); options != nil {
+			delete(options, "proxy")
+		}
+		venue, _ := m["venue"].(string)
+		broker, _ := m["broker"].(string)
+		hasBroker = hasBroker || venue != "" || broker != ""
 	}
 	accounts := packageMap(root["accounts"])
 	var tradable []string
@@ -216,12 +223,8 @@ func buildPackageConfig(merged string, p packageConfigParams) (*packageConfigRes
 		}
 		// Dashboard logins come from api_server.users only.
 		delete(acc, "api_server")
-		for _, item := range acc {
-			if m := packageMap(item); m != nil {
-				// Exchange credential block: a live robot only needs prod.
-				delete(m, "test")
-			}
-		}
+		// Credentials: a live robot only needs prod.
+		delete(acc, "test")
 		if noTrade, _ := acc["no_trade"].(bool); !noTrade {
 			tradable = append(tradable, name)
 		}
@@ -230,8 +233,8 @@ func buildPackageConfig(merged string, p packageConfigParams) (*packageConfigRes
 	if len(tradable) == 0 {
 		return nil, errors.New("the workspace configuration has no tradable account under accounts")
 	}
-	if exchangeName == "" {
-		return nil, errors.New("exchange.name is not configured in the workspace")
+	if !hasBroker {
+		return nil, errors.New("no market with a broker is configured under markets in the workspace")
 	}
 	rewriteDataPaths(root)
 	delete(root, "api_server")
@@ -243,32 +246,18 @@ func buildPackageConfig(merged string, p packageConfigParams) (*packageConfigRes
 	placeholders := map[string]string{}
 	for _, name := range tradable {
 		acc := packageMap(pubAccounts[name])
-		block := ""
-		for key, item := range acc {
-			if m := packageMap(item); m != nil && m["prod"] != nil {
-				block = key
-			}
-		}
-		if block == "" {
-			block = exchangeName
-		}
-		exg := packageMap(acc[block])
-		if exg == nil {
-			exg = map[string]any{}
-			acc[block] = exg
-		}
-		prod := packageMap(exg["prod"])
+		prod := packageMap(acc["prod"])
 		if prod == nil {
 			prod = map[string]any{}
-			exg["prod"] = prod
+			acc["prod"] = prod
 		}
 		for _, field := range []string{"api_key", "api_secret"} {
 			if v, ok := prod[field].(string); ok && v != "" {
 				continue
 			}
-			env := packageEnvName([]string{"accounts", name, block, "prod", field})
+			env := packageEnvName([]string{"accounts", name, "prod", field})
 			prod[field] = sentinel(env)
-			placeholders[env] = fmt.Sprintf("accounts.%s.%s.prod.%s", name, block, field)
+			placeholders[env] = fmt.Sprintf("accounts.%s.prod.%s", name, field)
 		}
 	}
 	if len(pubAccounts) == 0 {

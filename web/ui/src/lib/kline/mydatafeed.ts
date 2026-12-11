@@ -26,7 +26,8 @@ export default class MyDatafeed implements Datafeed {
     const query = {
       symbol: symbol.ticker,
       timeframe: period.timeframe,
-      exchange: symbol.exchange,
+      sid: symbol.sid,
+      market: symbol.market,
       from, to, strategy
     }
     const rsp = await getApi('/kline/hist', query)
@@ -47,9 +48,9 @@ export default class MyDatafeed implements Datafeed {
       ticker: data.symbol,
       name: data.symbol,
       shortName: data.short_name,
-      market: data.market ?? 'spot',
-      exchange: data.exchange,
-      priceCurrency: 'USDT',
+      sid: data.sid,
+      market: data.market,
+      exchange: data.venue,
       type: data.type,
       logo: ''
     }))
@@ -72,7 +73,8 @@ export default class MyDatafeed implements Datafeed {
     socket.onopen = () => {
       socket.send(JSON.stringify({
         action: 'subscribe',
-        exchange: symbol.exchange,
+        sid: symbol.sid,
+        market: symbol.market,
         symbol: symbol.ticker
       }))
     }

@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"reflect"
 	"sort"
 )
@@ -200,7 +200,7 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 				if !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS > q.ReceivedMS || q.ReceivedMS > request.DecisionMS || q.ValidUntilMS <= request.DecisionMS {
 					return errors.New("execution: rebalance quote not visible/valid")
 				}
-				units, _ := q.Bid.Add(q.Ask).Mul(decimal.RequireFromString("0.5")).QuoRem(r.Instrument.PriceTick, 0)
+				units, _ := q.Bid.Add(q.Ask).Mul(dnum.RequireFromString("0.5")).QuoRem(r.Instrument.PriceTick, 0)
 				price := units.Mul(r.Instrument.PriceTick)
 				if price.LessThan(q.Bid) || price.GreaterThan(q.Ask) {
 					return errors.New("execution: no quote-compatible midpoint tick")
@@ -216,6 +216,10 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 					}
 				}
 				p := pending{request: r, coordination: coordination, observation: observation}
+				// the budget checks below read risk amounts in the account's base currency
+				if p.request.Instrument, err = snapshot.Valued(r.Instrument); err != nil {
+					return err
+				}
 				type contributorKey struct {
 					strategy StrategyID
 					lot      VirtualLotID
@@ -307,12 +311,12 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 			}
 			// Account net margin is checked for the combined target, rather than
 			// granting every instrument its own copy of the account equity budget.
-			desiredMargin := decimal.Zero
-			gross := decimal.Zero
+			desiredMargin := dnum.Zero
+			gross := dnum.Zero
 			for _, p := range pendingRequests {
 				desiredMargin = desiredMargin.Add(p.request.Instrument.Collateral(p.coordination.DesiredSteps, p.observation.Price, request.Risk.MarginRate))
 				for _, t := range p.request.Targets {
-					gross = gross.Add(p.request.Instrument.Notional(absSteps(t.SignedSteps), p.observation.Price))
+					gross = gross.Add(p.request.Instrument.BaseNotional(absSteps(t.SignedSteps), p.observation.Price))
 				}
 			}
 			for _, position := range projectedPositions {
@@ -324,7 +328,7 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 					desiredMargin = desiredMargin.Add(position.collateral(mark, request.Risk.MarginRate))
 				}
 			}
-			marks := make(map[string]decimal.Decimal)
+			marks := make(map[string]dnum.Dec)
 			for id, mark := range request.Risk.Marks {
 				marks[id] = mark
 			}
@@ -335,7 +339,7 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 			if err != nil {
 				return err
 			}
-			currentMargin := decimal.Zero
+			currentMargin := dnum.Zero
 			for _, p := range pendingRequests {
 				currentMargin = currentMargin.Add(p.request.Instrument.Collateral(p.coordination.ProjectedSteps, p.observation.Price, request.Risk.MarginRate))
 			}
@@ -344,15 +348,15 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 					currentMargin = currentMargin.Add(position.collateral(marks[position.Instrument.ID], request.Risk.MarginRate))
 				}
 			}
-			previousGross := make(map[StrategyID]decimal.Decimal)
-			combinedGross := make(map[StrategyID]decimal.Decimal)
-			strategyCollateral := make(map[StrategyID]decimal.Decimal)
-			previousCollateral := make(map[StrategyID]decimal.Decimal)
+			previousGross := make(map[StrategyID]dnum.Dec)
+			combinedGross := make(map[StrategyID]dnum.Dec)
+			strategyCollateral := make(map[StrategyID]dnum.Dec)
+			previousCollateral := make(map[StrategyID]dnum.Dec)
 			for _, lot := range snapshot.Lots {
 				previousCollateral[lot.Strategy] = previousCollateral[lot.Strategy].Add(lot.Instrument.Collateral(lot.SignedSteps, marks[lot.Instrument.ID], request.Risk.MarginRate))
 			}
-			nav := make(map[StrategyID]decimal.Decimal)
-			for strategy, cash := range snapshot.SyntheticStrategyCash {
+			nav := make(map[StrategyID]dnum.Dec)
+			for strategy, cash := range snapshot.StrategyCash() {
 				nav[strategy] = cash
 			}
 			for _, lot := range snapshot.Lots {
@@ -383,8 +387,8 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 					strategyCollateral[target.Strategy] = strategyCollateral[target.Strategy].Add(p.request.Instrument.Collateral(target.SignedSteps, p.observation.Price, request.Risk.MarginRate))
 				}
 			}
-			oldTotalGross := decimal.Zero
-			gross = decimal.Zero
+			oldTotalGross := dnum.Zero
+			gross = dnum.Zero
 			for strategy, amount := range combinedGross {
 				limit, ok := request.Risk.StrategyGrossLimits[strategy]
 				if !ok || !limit.IsPositive() {
@@ -446,8 +450,17 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 					}
 				}
 				var prerequisite string
-				for n, leg := range p.coordination.Legs {
+				// On markets with open/close flags every venue order carries one; a reduction is split
+				// by the rule set over the account's today / yesterday buckets.
+				legs, offsets, err := e.Store.offsetLegs(ctx, p.request.Instrument, p.coordination.Legs)
+				if err != nil {
+					return err
+				}
+				for n, leg := range legs {
 					order := OrderIntent{ID: fmt.Sprintf("%s-%s-%02d", plan.ID, p.request.Instrument.ID, n), PlanID: plan.ID, Instrument: p.request.Instrument, Side: leg.Side, Steps: leg.Steps, Observation: p.observation, ReduceOnly: leg.ReduceOnly, Risk: &frozenRisk}
+					if offsets != nil {
+						order.Offset = offsets[n]
+					}
 					if prerequisite != "" {
 						order.RequiresFilled = []string{prerequisite}
 					}

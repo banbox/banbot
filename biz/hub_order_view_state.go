@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -161,7 +161,7 @@ func (m *HubOrderMgr) markPriceLocked(symbol string) float64 {
 		return p
 	}
 	if m.deps.Market != nil && m.deps.Market.Prices != nil {
-		if p := m.deps.Market.Prices.GetLastBarPriceAt(symbol); p > 0 {
+		if p := m.deps.Market.Prices.GetLastBarPriceAt(m.deps.symbolSid(symbol)); p > 0 {
 			return p
 		}
 	}
@@ -189,8 +189,8 @@ func (m *HubOrderMgr) applyProfitsLocked(lot *hubProjectedLot, od *ormo.InOutOrd
 		if mark <= 0 {
 			return
 		}
-		held := decimal.NewFromInt(lot.Entered - lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)
-		unrealized := held.Mul(decimal.NewFromFloat(mark).Sub(decimal.NewFromFloat(od.Enter.Average)))
+		held := dnum.NewFromInt(lot.Entered - lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)
+		unrealized := held.Mul(dnum.NewFromFloat(mark).Sub(dnum.NewFromFloat(od.Enter.Average)))
 		if od.Short {
 			unrealized = unrealized.Neg()
 		}

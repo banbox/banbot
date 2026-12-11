@@ -28,7 +28,7 @@ func TestHubPublicProviderStartsWithoutLocalAccountAndStopsOnSourceError(t *test
 			}()
 			process := NewProcess()
 			defer process.Close()
-			rt, err := process.NewRuntime(Options{Mode: mode, Env: core.RunEnvDryRun, HubMarketData: true, Exchange: &observerRuntimeExchange{}, Config: &config.Config{Exchange: &config.ExchangeConfig{Name: "observer"}, MarketType: "linear", SpiderAddr: listener.Addr().String()}})
+			rt, err := process.NewRuntime(Options{Mode: mode, Env: core.RunEnvDryRun, HubMarketData: true, Markets: observerMarkets(), Config: &config.Config{Markets: config.SingleMarket("observer_linear", "observer", "linear"), SpiderAddr: listener.Addr().String()}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,8 +61,8 @@ func TestHubPublicProviderRejectsBacktestAndLocalOwner(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
 	for _, options := range []Options{
-		{HubMarketData: true, Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, Exchange: &observerRuntimeExchange{}},
-		{HubMarketData: true, Mode: core.RunModeData, Env: core.RunEnvDryRun, Exchange: &observerRuntimeExchange{}, SharedExecution: &execution.SharedExecutionOptions{}},
+		{HubMarketData: true, Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, Markets: observerMarkets()},
+		{HubMarketData: true, Mode: core.RunModeData, Env: core.RunEnvDryRun, Markets: observerMarkets(), SharedExecution: &execution.SharedExecutionOptions{}},
 	} {
 		if rt, err := process.NewRuntime(options); err == nil {
 			rt.Close()

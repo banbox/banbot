@@ -1,0 +1,92 @@
+# China mainland exchanges: A-shares, exchange-traded funds and exchange-traded bonds.
+name: cn_stock
+desc: China A-shares, ETFs and exchange-traded bonds
+timezone: Asia/Shanghai
+default:
+  tradability:
+    sell_lock_days: 1 # T+1: shares bought today can be sold from the next trading day
+    short_allowed: false # securities lending is a separate credit account
+    # Daily limit prices come from the data; the band of the board (10% / 20% / 30%) comes
+    # from the venue (Spec.LimitUpPct). The rule only says that a locked limit blocks fills.
+    price_limit: lock
+    sessions:
+      default: continuous
+      open_auc: auction
+      close_auc: auction
+  sizing:
+    # Fallback for the main boards: buys are in multiples of 100 shares; a sale may include
+    # the odd remainder only when it sells the whole sellable balance. The values of an
+    # instrument's own board come from the venue (Spec.MinBuyQty / BuyQtyStep / OddLot):
+    # STAR Market minimum 200 then 1-share steps, Beijing Stock Exchange minimum 100 then
+    # 1-share steps.
+    lot: 100
+    qty_step: 1
+    odd_lot: close_all
+    tick: 0.01
+  fees:
+    # Broker default, not an exchange rule: 0.025% with a CNY 5 minimum per order, which
+    # is the common retail rate and includes the exchange handling fee (0.00341% since
+    # 2023-08-28) and the CSRC levy (0.002%). The legal cap is 0.3%.
+    - name: commission
+      type: commission
+      basis: notional
+      rate: 0.00025
+      min: 5
+      rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
+      round: 2
+    # Securities transaction stamp duty, seller only since 2008-09-19: 0.1%, halved to
+    # 0.05% from 2023-08-28. Before 2008-09-19 both sides paid; not modelled.
+    - name: stamp_duty
+      type: tax
+      basis: notional
+      side: sell
+      rate: 0.001
+      round: 2
+      schedule:
+        - {from: "2023-08-28", rate: 0.0005}
+    # CSDC transfer fee, both sides: 0.002% of value from 2015-08-01, 0.001% from
+    # 2022-04-29. Earlier per-share charging is not modelled.
+    - name: transfer_fee
+      type: transfer
+      basis: notional
+      rate: 0.00002
+      round: 2
+      schedule:
+        - {from: "2022-04-29", rate: 0.00001}
+  margin:
+    mode: cash
+  settlement:
+    cash_days: 1 # proceeds can be withdrawn on T+1
+    cash_reuse: true # and can buy again on the same day
+    dividend: true
+  position:
+    mode: net
+    cover: none
+rules:
+  # Exchange-traded funds: tick 0.001. No stamp duty and no transfer fee: a fallback for
+  # venues that do not report the exemption (Spec.StampDuty / TransferFee). Bond, gold,
+  # cross-border and money-market ETFs trade T+0; that is per-instrument data (Spec.SellLock)
+  # and is not set here.
+  - match: {asset: etf}
+    set:
+      sizing:
+        tick: 0.001
+      fees:
+        - {name: stamp_duty, disabled: true}
+        - {name: transfer_fee, disabled: true}
+  # Exchange-traded bonds incl. convertibles: T+0, 10 units (CNY 1000 face) per lot, tick
+  # 0.001, no stamp duty or transfer fee. UNVERIFIED: commission rate (brokers quote
+  # 0.004%-0.02%, often without a minimum) and the lot/tick of each bond board.
+  - match: {asset: bond}
+    set:
+      tradability:
+        sell_lock_days: 0
+      sizing:
+        lot: 10
+        tick: 0.001
+      fees:
+        - {name: commission, rate: 0.00005, min: 0}
+        - {name: stamp_duty, disabled: true}
+        - {name: transfer_fee, disabled: true}
+      settlement:
+        accrued: true

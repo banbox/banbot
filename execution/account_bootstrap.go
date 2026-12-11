@@ -6,12 +6,12 @@ import (
 	"sort"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // BootstrapCapital imports settled cash and explicit strategy allocations in
 // one transaction. Restart never repeats allocations or adopts manual exposure.
-func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital map[StrategyID]decimal.Decimal, now int64) error {
+func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital map[StrategyID]dnum.Dec, now int64) error {
 	return b.use(func(s *SharedAccount) error {
 		return s.owner.DoLocal(s.owner.Token(), func(ownerCtx context.Context) error {
 			ctx, done := joinedOperationContext(ownerCtx, caller)
@@ -37,12 +37,12 @@ func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital m
 					return errors.New("execution: capital bootstrap refuses existing venue positions")
 				}
 			}
-			cash, err := decimal.NewFromString(venue.Cash)
+			cash, err := dnum.NewFromString(venue.Cash)
 			if err != nil || !cash.IsPositive() || len(capital) == 0 {
 				return errors.New("execution: positive settled cash and explicit strategy capital required")
 			}
 			var ids []string
-			total := decimal.Zero
+			total := dnum.Zero
 			for id, amount := range capital {
 				if !canonicalID(string(id)) || !amount.IsPositive() {
 					return errors.New("execution: invalid strategy capital allocation")

@@ -1,39 +1,65 @@
 # goods 包
 
-goods 包提供了商品和交易对相关的功能。
+goods 包为每个（策略, 市场）选出交易品种：品种池（universe）、产出器与过滤器。
 
 ## Runtime 过滤与品种池
 
-RuntimeDeps 直接持有 Core、Clock、Config、DataDir、Symbols、Storage、Exchange、ShowLog。RuntimeFilter.FilterWithRuntimeDeps 与 RuntimeProducer.GenSymbolsWithRuntimeDeps 是实例扩展；SymbolStateFilter/Producer 和旧 IFilter/IProducer 保留兼容。RefreshPairListWithRuntimeDeps、FilterPairsWithRuntimeDeps 使用任务配置、时钟和 symbol 身份，不能回退读取另一任务的 globals。冻结静态池、强制过滤和排序有各自合同。
+`RuntimeDeps` 把选品绑定到一个运行实例：`Core`、`Clock`、`Config`、`DataDir`、`Symbols *orm.Catalog`、`Storage`、`Markets *exg.Markets`、`ShowLog`，以及可选的 `Refs *RefData`（成员关系与基本面的按时点缓存）、`FX orm.FXRateFunc`（计价币到基准货币的汇率，nil 使用存储中的汇率）、`LoadBars BarLoader`（替换成交额排名的 bar 读取）。选品按市场进行：每个市场从自己的行情场所产出并过滤品种，结果按市场标签顺序合并；遍历市场时包内把 `Market *exg.MarketCtx` 与 `Exchange` 设为当前市场及其行情场所，调用方只在直接针对单个场所工作时自行设置 `Exchange`。goods 没有包级过滤器或品种状态，缺少依赖时返回错误。
+
+`RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)` 是选品入口，按（策略, 市场）返回 `Selection`。`RuntimeFilter.FilterWithRuntimeDeps` 是需要任务状态（配置、品种、历史数据、场所元数据）的过滤器实现的扩展；产出器实现 `Producer.Produce(deps, timeMS)`（deps 已限定到一个市场，`timeMS` 是刷新时刻，回测中为模拟时钟，产出器必须给出该时刻成立的结果）。
+
+`Selection{AsOfMS, Entries, Skipped}` 的取法：`Instruments() []*orm.Instrument` 是全部条目的并集（同一 sid 只出现一次），`Pairs() []string` 是它们的代码（两个市场都有的同名代码只出现一次，区分时用 `Instruments`），`ForPolicy(policyID)`、`ForMarket(label)` 按策略或市场。每个 `SelectionEntry{Policy, Market, Source, Instruments, Contracts}` 是一个策略在一个市场上的品种，`Source` 为 `SourcePairs` / `SourceUniverse` / `SourcePairlists`。每个（策略, 市场）的来源优先级为策略 `pairs` > 策略 `universe` > 根 `pairs` > 市场 `universe` > 默认 `pairlists`；都没有时刷新报错 `market X has no pairs or universe`。期货 producer 另给展期元数据 `Production.Contracts` / `Selection.Contracts()`（`ContractSet`：产品、模式、主力与合约链），`DiffContracts(prev, cur)` 给出两次刷新之间主力合约的变化 `[]RollChange`；goods 只提供这些数据，不自动换月。
+
+## 品种池
+
+`NewUniverse(cfg *config.UniverseConfig, rt *config.Config) (*Universe, *errs.Error)` 编译一个 `universe` 配置：一个产出器、可选的排名和其后的过滤器；`(*Universe).Select(deps, timeMS) (*Production, *errs.Error)` 给出限定市场在该时刻的品种。产出器按 `UniverseConfig` 选择，至多一个：
+
+| 配置 | 产出 |
+| --- | --- |
+| `symbols` | 显式品种列表 |
+| `index` | 指数在刷新时刻的成分；`IndexGroup(index)` 返回其成员组 id（`000300.SH` 或 `index:000300.SH`） |
+| `future` | 期货品种的合约：`mode: main` 主力合约（市场有连续合约时产出连续合约），`mode: chain` 合约链 |
+| `producer` + `args` | 用 `RegisterProducer` 注册的产出器，或可以产出的过滤器；内置 `option_chain`（`OptionChainName`）产出某标的在刷新时刻已上市且未到期的期权 |
+| 都不写 | 市场在行情场所上市的全部品种 |
+
+`top_by`（`amount` / `quote` / `volume`）按 `back_period` 内的平均成交额或成交量排名，`max` 取前 N，`min_value` 以账户基准货币计（`volume` 时为数量）；`filters` 在产出与排名之后依次应用。
+
+```go
+goods.RegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
+    return &topGainers{}, nil
+})
+```
+
+`RegisterProducer(name string, factory ProducerFactory)` 中 `ProducerFactory` 为 `func(args map[string]any) (Producer, *errs.Error)`，`GetProducerFactory(name)` 按名查询。
 
 ## 重要结构体
 
 ### IFilter
 
-过滤器接口：GetName() string、IsDisable() bool、Filter(pairs []string, timeMS int64) ([]string, *errs.Error)。已无 IsNeedTickers 方法，行情/配置通过明确的 RuntimeDeps 或实现内部取得。
+过滤器接口：GetName() string、IsDisable() bool、Filter(pairs []string, timeMS int64) ([]string, *errs.Error)。行情与配置通过 `RuntimeDeps`（实现 `RuntimeFilter`）或实现内部取得。实现了 `ConfigValidator`（`Validate() *errs.Error`）的过滤器在 `CreateFilter` 解码配置后被校验。
 
 ### IProducer
 
-继承 IFilter，并提供 GenSymbols(timeMS int64) ([]string, *errs.Error)。旧文档的 tickers 参数不是当前签名。
+继承 IFilter 与 Producer：`Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error)`，`Production{Symbols, Contracts}`。它是可以作为 `pairlists` 第一项的过滤器（`VolumePairList`、`MembershipFilter`）。
 
 ### BaseFilter
 
-公共字段为 Name string、Disable bool、AllowEmpty bool；没有 NeedTickers 字段。`Disable`对应yaml键`disable`，停用该条目；`AllowEmpty`不来自yaml，未配置`pairmgr.cron`时为true（允许数据为空的品种保留）。
+公共字段为 Name string、Disable bool、AllowEmpty bool。`Disable`对应yaml键`disable`，停用该条目；`AllowEmpty`不来自yaml，未配置`pairmgr.cron`时为true（允许数据为空的品种保留）。
 
 ### VolumePairFilter
 
-字段为 BaseFilter、Limit int、LimitRate float64、MinValue float64、CacheSecs int、BackPeriod string。BackPeriod 是时间周期字符串，不能按旧 BackTimeframe/整数乘数配置。
+注册名为 `VolumePairList`。字段为 BaseFilter、Limit int、LimitRate float64、MinValue float64、CacheSecs int、BackPeriod string、TopBy string。BackPeriod 是时间周期字符串，按市场交易时间计（`20d` 为 20 个交易日）。TopBy 选择排名值：空为每根 bar 的 close*volume，`amount` / `quote` 为 bar 中保存的成交额（没有时退回 close*volume），`volume` 为成交量；MinValue 以账户基准货币计（`volume` 时为数量）。
 
 ### PriceFilter
 价格过滤器配置结构体。
-- `MaxUnitValue float64` - 最小下单数量步长乘价格的最大值（计价币）
+- `MaxUnitValue float64` - 最小买入单位（买入步长/每手股数，否则数量精度步长）乘价格的最大值（计价币）
 - `Precision float64` - 最大 tick/price 比率，0 禁用
 - `Min float64` - 最低价格
 - `Max float64` - 最高价格
 
 ### RateOfChangeFilter
 
-字段为 BaseFilter、BackDays int、Min/Max float64、CacheSecs int；缓存秒数使用 CacheSecs，不是 RefreshPeriod。
+字段为 BaseFilter、BackDays int、Min/Max float64、CacheSecs int。
 
 ### SpreadFilter
 占位过滤器，当前原样返回输入；MaxRatio 不产生过滤效果。
@@ -77,31 +103,61 @@ RuntimeDeps 直接持有 Core、Clock、Config、DataDir、Symbols、Storage、E
 随机打乱过滤器。
 - `Seed int` - 随机种子
 
-### Setup
-初始化商品包的配置。主要用于设置交易对过滤器。
+### FundamentalFilter
+基本面过滤器：保留基本面数值在区间内的品种，可按该数值排序。数值按时点读取，刷新时刻 T 只能看到 T 及之前发布的报告。
+- `Statement string` - 报表：income / balance / cashflow / valuation
+- `Period string` - 读取视图，空为最新已发布报告（估值为每日快照）
+- `Field string` - 字段，`<field>` 或 `<field>@prev|yoy|growth|yoy_growth`
+- `Min *float64`、`Max *float64` - 写出的边界都生效（含 0），不写则不限
+- `MaxAge string` - 发布时间早于此的数值视为缺失
+- `Missing string` - 没有可用数值的品种：`drop`（默认）/ `keep`
+- `Sort string`、`Limit int` - `asc` / `desc` 排序后取前 N
 
-返回：
-- `*errs.Error` - 初始化过程中的错误信息，如果成功则返回 nil
+### MembershipFilter
+成员关系过滤器：按品种在刷新时刻所属的组（指数成分、行业分类、标记）选择。组写作 id（`index:000300.SH`、`sector:SW2021:801010.SI`、`flag:risk_warning`）或以 `:` 结尾的前缀。作为 `pairlists` 第一项时是产出器。
+- `Include []string` - 保留属于任一组的品种
+- `Exclude []string` - 再去掉属于任一组的品种
+- `UnknownGroup string` - 配置的组没有任何已保存成员关系时：`error`（默认）/ `ignore`
 
-### GetPairFilters
-根据配置创建交易对过滤器列表。
+### TradedFilter
+保留在刷新时刻之前最近一个完整交易时段有成交的品种：共用同一交易日历的品种相互比较，没有 bar、bar 更早或成交量为零的品种被移除。非回测时还应用品种主表的当前状态（停牌品种被移除）。
+- `Timeframe string` - 每个有成交品种每个时段都有一根 bar 的周期，默认 `1d`
+
+### ScriptFilter
+对候选品种运行过滤槽脚本；宿主由入口层经 `SetScriptFilterHost` 注入。
+- `Script string` - 脚本名
+- `Params map[string]any` - 脚本参数
+- `TopN int` - 取前 N 个
+- `OnError string` - 脚本失败时：`passthrough`（默认，原样返回候选）/ `empty`
+
+### GetPairFiltersWithConfig
+`GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` 根据任务配置创建交易对过滤器列表。
 
 参数：
 - `items []*config.CommonPairFilter` - 过滤器配置列表
 - `withInvalid bool` - 是否包含 disable=true 的过滤器
+- `cfg *config.Config` - 任务配置
 
 返回：
 - `[]IFilter` - 过滤器接口列表
 - `*errs.Error` - 创建过程中的错误信息
 
-### RefreshPairList
+### RefreshPairListWithRuntimeDeps
 
-`RefreshPairList(timeMS int64) ([]string, *errs.Error)`
-刷新交易对列表，获取最新的有效交易对。
+`RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error)`
+刷新所属任务的品种：`RefreshSelection` 为每个（策略, 市场）选出品种，它们的并集成为该运行实例的品种，并只更新传入的 `deps.Core`。
 
 返回：
-- `[]string` - 有效的交易对列表
+- `[]*orm.Instrument` - 选出的品种
 - `*errs.Error` - 刷新过程中的错误信息
+
+### FilterPairsWithRuntimeDeps
+
+`FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)` 对给定品种依次应用已构造的过滤器；`deps` 或其 Symbols/Config/Core 缺失时返回错误。`deps` 未限定到一个市场时，每个市场用自己的行情场所过滤属于它的品种。
+
+### GetSymbolVolsWithRuntimeDeps
+
+`GetSymbolVolsWithRuntimeDeps(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error)` 读取品种的平均成交额并排序；`SymbolVol{Symbol, Vol, Price, Rate}` 中 `Rate` 是计价币到账户基准货币的换算率（0 表示 1）。
 
 ## 注册与显式调用
 
@@ -133,12 +189,12 @@ func init() {
 }
 ```
 
-`RegisterFilter(name, factory)` 重名会覆盖；`GetFilterFactory(name string) (FilterFactory, bool)` 按名查询已注册的工厂；`CreateFilter(cfg, allowEmpty)` 返回 `(IFilter, *errs.Error)` 并将配置解码到实例。`GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` 按给定配置构造过滤器；`GetPairFilters(items, withInvalid)` 等价于 cfg 为 nil（使用包级配置）。withInvalid 表示包含已禁用过滤器，不是容忍未知名称。
+`RegisterFilter(name, factory)` 重名会覆盖；`GetFilterFactory(name string) (FilterFactory, bool)` 按名查询已注册的工厂；`CreateFilter(cfg, allowEmpty)` 返回 `(IFilter, *errs.Error)` 并将配置解码到实例。`GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` 按给定配置构造过滤器。withInvalid 表示包含已禁用过滤器，不是容忍未知名称。
 
-可选扩展接口优先级：`FilterWithRuntimeDeps`（`RuntimeFilter`）> `FilterWithSymbolState`（`SymbolStateFilter`）> `Filter`；产出器同理为`GenSymbolsWithRuntimeDeps`（`RuntimeProducer`）> `GenSymbolsWithSymbolState`（`SymbolStateProducer`）> `GenSymbols`。
+可选扩展接口优先级：`FilterWithRuntimeDeps`（`RuntimeFilter`）> `Filter`；产出器统一为 `Produce`。
 
 `RuntimeDeps`另有`AllowRetiredPairs bool`和`SkippedPairs []orm.SkippedPair`：仅因子权重（Weights）回测使用，前者允许已退市但回测区间内有数据的固定品种留在池中，后者由`RefreshPairListWithRuntimeDeps`填充，记录回测区间内没有数据而被排除的固定品种。
 
-嵌入程序用 `RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64)`，返回 `([]string, *errs.Error)`。必须提供同一任务的 Core/Clock/Config/Symbols/Storage/Exchange 等依赖；仅有 SymbolState 不能代替完整依赖。自定义过滤器可实现 `FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`；它优先于 SymbolStateFilter 和旧 Filter。
+嵌入程序用 `RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64)`，返回 `([]*orm.Instrument, *errs.Error)`。必须提供同一任务的 Core/Clock/Config/Symbols/Storage/Markets 等依赖。自定义过滤器可实现 `FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`；它优先于 Filter。
 
-VolumePairFilter 的 MinValue 是每根 bar 平均 close*volume，CacheSecs 当前不控制缓存。Sort 仅识别 asc/desc，CorrelationFilter 少于四个可用序列时跳过过滤。PriceFilter 固定使用最近1根1h K线收盘价；RateOfChangeFilter 与 VolatilityFilter 使用 1d K线（BackDays根）。详见[筛选指南](../guide/pair_filters.md)。
+VolumePairFilter 与 RateOfChangeFilter 的 CacheSecs 当前不控制缓存。Sort 仅识别 asc/desc，CorrelationFilter 少于四个可用序列时跳过过滤。PriceFilter 固定使用最近1根1h K线收盘价；RateOfChangeFilter 与 VolatilityFilter 使用 1d K线（BackDays根）。详见[筛选指南](../guide/pair_filters.md)。

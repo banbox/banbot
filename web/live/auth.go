@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
@@ -31,10 +29,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func regApiPub(api fiber.Router) {
-	newAPIHandlers(nil).regApiPub(api)
-}
-
 func (h *apiHandlers) regApiPub(api fiber.Router) {
 	api.Post("/login", h.postLogin)
 	api.Get("/auth_options", h.getAuthOptions)
@@ -44,9 +38,6 @@ func (h *apiHandlers) regApiPub(api fiber.Router) {
 }
 
 func (h *apiHandlers) apiUsers() []*config.UserConfig {
-	if !h.runtime() {
-		return config.GetApiUsers()
-	}
 	cfg := h.configView()
 	if cfg == nil || cfg.APIServer == nil {
 		return nil
@@ -117,7 +108,7 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusForbidden, "trade or admin account role required")
 		}
 	}
-	if h.runtime() && h.deps.Strategies == nil {
+	if h.deps.Strategies == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime strategy state is required")
 	}
 	strategy := utils.PopMapVal(req, "strategy", "")
@@ -152,33 +143,30 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "no job running with strategy: "+strategy)
 	}
 	if stg.OnPostApi != nil {
-		var liveMode bool
-		if h.runtime() {
-			if h.deps.Core == nil || h.deps.Market == nil || h.deps.Market.Prices == nil || h.exchange() == nil {
-				return errs.NewMsg(core.ErrBadConfig, "runtime core, market, and exchange are required")
-			}
-			liveMode = h.deps.Core.LiveMode
-		} else {
-			liveMode = core.LiveMode
+		if h.deps.Core == nil || h.deps.Market == nil || h.deps.Market.Prices == nil || h.deps.Markets.Len() == 0 {
+			return errs.NewMsg(core.ErrBadConfig, "runtime core, prices, and markets are required")
 		}
-		if liveMode {
-			seen := make(map[string]bool)
+		if h.deps.Core.LiveMode {
+			seen := make(map[int32]bool)
 			for _, jobMap := range jobs {
 				for _, job := range jobMap {
 					if job == nil || job.IsWarmUpState() {
 						continue
 					}
-					symbol := job.Symbol.Symbol
-					if seen[symbol] {
+					symbol := job.Ins.Symbol
+					if seen[job.Ins.ID] {
 						continue
 					}
-					seen[symbol] = true
-					var err *errs.Error
-					if h.runtime() {
-						err = h.deps.Market.Prices.RefreshLatestPriceAt(h.nowMS(), h.exchange(), symbol)
-					} else {
-						err = com.RefreshLatestPrice(symbol)
+					seen[job.Ins.ID] = true
+					if h.deps.Market == nil || h.deps.Market.Prices == nil {
+						continue
 					}
+					market := h.deps.Symbols.MarketFor(job.Ins)
+					if market == nil {
+						log.Warn("refresh latest price skipped: instrument belongs to no market", zap.String("pair", symbol))
+						continue
+					}
+					err := h.deps.Market.Prices.RefreshLatestPriceAt(h.nowMS(), market.DataExchange(), h.deps.Symbols, job.Ins)
 					if err != nil {
 						log.Warn("refresh latest price fail", zap.String("pair", symbol), zap.Error(err))
 					}
@@ -190,17 +178,12 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 			log.Warn("OnPostApi fail", zap.String("strategy", strategy), zap.Any("msg", req), zap.Error(err_))
 		} else {
 			for acc, jobMap := range jobs {
-				var odMgr biz.IOrderMgr
-				if h.runtime() {
-					if h.deps.Trading == nil {
-						return errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
-					}
-					odMgr = h.deps.Trading.OrderManager(acc)
-					if odMgr == nil {
-						return errs.NewMsg(core.ErrBadConfig, "runtime order manager is required")
-					}
-				} else {
-					odMgr = biz.GetOdMgr(acc)
+				if h.deps.Trading == nil {
+					return errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
+				}
+				odMgr := h.deps.Trading.OrderManager(acc)
+				if odMgr == nil {
+					return errs.NewMsg(core.ErrBadConfig, "runtime order manager is required")
 				}
 				for _, job := range jobMap {
 					_, _, err := odMgr.ProcessOrders(job)
@@ -342,7 +325,7 @@ func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 			"name":     cfg.Name,
 			"token":    token,
 			"env":      h.runEnv(),
-			"market":   h.market(),
+			"markets":  h.marketRefs(),
 			"accounts": accRoles,
 		})
 	}
@@ -375,16 +358,10 @@ func (h *apiHandlers) accountToShow(sess *ormo.Queries, account string) (bool, e
 	}
 	if taskID <= 0 {
 		taskName := cfg.Name
-		var envReal bool
-		var runMode string
-		if h.runtime() {
-			if h.deps.Core == nil {
-				return false, errs.NewMsg(core.ErrBadConfig, "runtime core is required")
-			}
-			envReal, runMode = h.deps.Core.EnvReal, h.deps.Core.RunMode
-		} else {
-			envReal, runMode = core.EnvReal, core.RunMode
+		if h.deps.Core == nil {
+			return false, errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 		}
+		envReal, runMode := h.deps.Core.EnvReal, h.deps.Core.RunMode
 		if envReal {
 			taskName += "/" + account
 		}
@@ -433,10 +410,6 @@ func CreateAuthToken(user string, secret string, expHours float64) (string, erro
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString([]byte(secret))
-}
-
-func AuthMiddleware(secret string) fiber.Handler {
-	return newAPIHandlers(nil).authMiddleware(secret)
 }
 
 func (h *apiHandlers) authMiddleware(secret string) fiber.Handler {

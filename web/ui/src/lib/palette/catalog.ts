@@ -92,7 +92,7 @@ export function remoteItems(hits: PaletteHit[], live: boolean): PaletteItem[] {
     const label = hit.id && ['backtest', 'download', 'optimize'].includes(hit.kind) ? `${category} #${hit.id}` : hit.label;
     return [{
       label, category, href: localizeHref(href),
-      detail: hit.kind === 'symbol' && !live ? [hit.exchange, hit.market].join(' / ') : hit.path,
+      detail: hit.kind === 'symbol' && !live ? [hit.venue, hit.market].filter(Boolean).join(' / ') : hit.path,
       reload: hit.kind === 'backtest' || hit.kind === 'symbol'
     }];
   });

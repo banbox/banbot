@@ -9,7 +9,6 @@ import (
 )
 
 func TestUpdatePairsMissingHooksExplainsUnavailable(t *testing.T) {
-	resetStratGlobals()
 	stg := &TradeStrat{Name: "test", Policy: &config.RunPolicyConfig{}}
 	_, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"BTC/USDT"}})
 	if err == nil {

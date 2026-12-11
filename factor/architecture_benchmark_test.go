@@ -99,7 +99,7 @@ func BenchmarkArchitectureHotPath(b *testing.B) {
 						if mode != "CS" {
 							for i := range jobs {
 								for j := 0; j < consumers; j++ {
-									job := &strat.StratJob{Symbol: &orm.ExSymbol{ID: int32(i + 1)}, DataHub: strat.NewDataHub(32)}
+									job := &strat.StratJob{Ins: &orm.Instrument{ID: int32(i + 1)}, DataHub: strat.NewDataHub(32)}
 									job.Strat = &strat.TradeStrat{OnBar: func(job *strat.StratJob) {
 										fields := job.Data(&strat.DataSub{Source: "prices", TimeFrame: "1h"})
 										if fields == nil || fields.Float64("close") <= 0 {

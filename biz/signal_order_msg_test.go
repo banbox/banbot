@@ -124,3 +124,15 @@ func TestNewSignalOrderMsgMarginMode(t *testing.T) {
 		}
 	}
 }
+
+func TestSignalOrderLocalIDIncludesSid(t *testing.T) {
+	a, b := signalTestOrder(), signalTestOrder()
+	a.Sid, b.Sid = 11, 12
+	if SignalEnterLocalID(a) == SignalEnterLocalID(b) || SignalExitLocalID(a) == SignalExitLocalID(b) {
+		t.Fatalf("the same symbol of two markets shares a local_id: %q", SignalEnterLocalID(a))
+	}
+	b.Sid = 11
+	if SignalEnterLocalID(a) != SignalEnterLocalID(b) {
+		t.Fatal("the local_id of one instrument must be stable")
+	}
+}

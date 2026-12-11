@@ -12,14 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 const paperJournalStrategy StrategyID = "execution-paper-venue"
 const paperJournalHeadName = "journal-v1"
 
 type paperJournalConfig struct {
-	Cash, Fee, Slippage decimal.Decimal
+	Cash, Fee, Slippage dnum.Dec
 	Model               PaperFillModel
 }
 type paperJournalHead struct {
@@ -43,25 +43,38 @@ type paperQuoteOperation struct {
 	Quote      VisibleQuote
 	NowMS      int64
 }
+type paperMarketOperation struct {
+	Instrument string
+	State      MarketState
+}
+type paperMarkOperation struct {
+	Instrument string
+	Price      dnum.Dec
+}
 type paperOperation struct {
 	Kind   string
+	Mark   *paperMarkOperation   `json:",omitempty"`
+	Market *paperMarketOperation `json:",omitempty"`
 	Submit *paperSubmitOperation `json:",omitempty"`
 	Quote  *paperQuoteOperation  `json:",omitempty"`
 	// Quotes is a batch of non-filling quotes (latest per instrument, sorted by
 	// instrument id) journaled as one operation of kind "quotes".
 	Quotes   []paperQuoteOperation `json:",omitempty"`
 	Cancel   string                `json:",omitempty"`
-	Cash     *decimal.Decimal      `json:",omitempty"`
+	Cash     *dnum.Dec             `json:",omitempty"`
 	Option   *OptionExpiry         `json:",omitempty"`
 	Terminal *TerminalSettlement   `json:",omitempty"`
-	Orders   []string
-	Proof    [32]byte
+	// Liquidity is a fill-size cap (SetLiquidity); Event a ledger event applied to the venue (ApplyBookEvent).
+	Liquidity *paperLiquidityOperation `json:",omitempty"`
+	Event     *BookEvent               `json:",omitempty"`
+	Orders    []string
+	Proof     [32]byte
 }
 
 // NewDurablePaperAdapter opts into a venue journal in the account's own SQLite
 // transaction domain. BindStore must complete before the venue can be used.
 // Ordinary paper/backtest constructors remain entirely memory-only.
-func NewDurablePaperAdapter(cash, fee, slip decimal.Decimal, model PaperFillModel) (*PaperAdapter, error) {
+func NewDurablePaperAdapter(cash, fee, slip dnum.Dec, model PaperFillModel) (*PaperAdapter, error) {
 	adapter, err := NewPaperAdapterWithFillModel(cash, fee, slip, model)
 	if err != nil {
 		return nil, err
@@ -98,6 +111,10 @@ func (a *PaperAdapter) bindJournalLocked(store *Store) error {
 		return a.journal.failure
 	}
 	ctx := context.Background()
+	// Replayed and later intents of rule-derived instruments take their rule sets from the store's
+	// bindings (Store.BindInstruments must precede binding the venue when the journal holds such orders).
+	a.rebind = store.boundInstrument
+	a.currency = store.key.SettlementDomain
 	body, err := store.StrategyCheckpoint(ctx, paperJournalStrategy, paperJournalHeadName)
 	if errors.Is(err, sql.ErrNoRows) {
 		snapshot, readErr := store.Snapshot(ctx)
@@ -186,12 +203,35 @@ func (a *PaperAdapter) replayPaperOperationLocked(ctx context.Context, operation
 	case "cancel":
 		_, err := a.cancelLocked(ctx, operation.Cancel)
 		return err
+	case "mark":
+		if operation.Mark == nil {
+			return errors.New("execution: paper mark journal payload missing")
+		}
+		a.markLocked(operation.Mark.Instrument, operation.Mark.Price)
+		return nil
+	case "market":
+		if operation.Market == nil {
+			return errors.New("execution: paper market state journal payload missing")
+		}
+		a.setMarketLocked(operation.Market.Instrument, operation.Market.State)
+		return nil
 	case "cash":
 		if operation.Cash == nil {
 			return errors.New("execution: paper cash journal payload missing")
 		}
 		a.cash = a.cash.Add(*operation.Cash)
 		return nil
+	case "liquidity":
+		if operation.Liquidity == nil {
+			return errors.New("execution: paper liquidity journal payload missing")
+		}
+		a.setLiquidityLocked(operation.Liquidity.Instrument, operation.Liquidity.Steps)
+		return nil
+	case "event":
+		if operation.Event == nil {
+			return errors.New("execution: paper event journal payload missing")
+		}
+		return a.applyBookEventLocked(*operation.Event)
 	case "option":
 		if operation.Option == nil {
 			return errors.New("execution: paper option journal payload missing")
@@ -254,15 +294,15 @@ func (a *PaperAdapter) touchedPaperOrders(operation paperOperation) []string {
 func (a *PaperAdapter) paperProofLocked(ids []string) ([32]byte, error) {
 	type position struct {
 		Steps      int64
-		Basis      decimal.Decimal
+		Basis      dnum.Dec
 		Instrument Instrument
 	}
 	type totals struct {
-		Slippage, Turnover decimal.Decimal
+		Slippage, Turnover dnum.Dec
 		Fills              int
 	}
 	proof := struct {
-		Cash                                decimal.Decimal
+		Cash                                dnum.Dec
 		Fills                               int
 		LastFill                            FillReport
 		LastSourceAt                        int64
@@ -272,7 +312,14 @@ func (a *PaperAdapter) paperProofLocked(ids []string) ([32]byte, error) {
 		Orders                              map[string]*archivedPaperOrder
 		OptionExpiries, TerminalSettlements map[string]string
 		OrderCount, ClientCount             int
-	}{Cash: a.cash, Fills: a.fills, LastFill: a.lastFill, LastSourceAt: a.lastSourceAt, Positions: map[string]position{}, Totals: map[StrategyID]totals{}, Quotes: a.quotes, Orders: map[string]*archivedPaperOrder{}, OptionExpiries: a.optionExpiries, TerminalSettlements: a.terminalSettlements, OrderCount: len(a.orders), ClientCount: len(a.clients)}
+		// state of rule-bound instruments; absent for a venue that never held one
+		Detail    map[string]Position   `json:",omitempty"`
+		Days      map[string]int32      `json:",omitempty"`
+		Recv      map[string]Receivable `json:",omitempty"`
+		Liquidity map[string]int64      `json:",omitempty"`
+		CashFx    map[string]dnum.Dec   `json:",omitempty"`
+		Events    int                   `json:",omitempty"`
+	}{Detail: a.detail, Days: a.days, Recv: a.recv, Liquidity: a.liquidity, CashFx: a.cashFx, Events: len(a.events), Cash: a.cash, Fills: a.fills, LastFill: a.lastFill, LastSourceAt: a.lastSourceAt, Positions: map[string]position{}, Totals: map[StrategyID]totals{}, Quotes: a.quotes, Orders: map[string]*archivedPaperOrder{}, OptionExpiries: a.optionExpiries, TerminalSettlements: a.terminalSettlements, OrderCount: len(a.orders), ClientCount: len(a.clients)}
 	for id, p := range a.positions {
 		proof.Positions[id] = position{p.steps, p.costBasis, p.instrument}
 	}
@@ -291,7 +338,7 @@ func (a *PaperAdapter) paperProofLocked(ids []string) ([32]byte, error) {
 }
 
 type paperUndo struct {
-	cash                                decimal.Decimal
+	cash                                dnum.Dec
 	fills                               int
 	lastFill                            FillReport
 	lastSource                          int64
@@ -303,10 +350,17 @@ type paperUndo struct {
 	optionExpiries, terminalSettlements map[string]string
 	client, oldClient                   string
 	clientExisted                       bool
+	detail                              map[string]Position
+	days                                map[string]int32
+	recv                                map[string]Receivable
+	liquidity                           map[string]int64
+	cashFx                              map[string]dnum.Dec
+	events                              map[string]string
 }
 
 func (a *PaperAdapter) paperUndoLocked(operation paperOperation) paperUndo {
-	undo := paperUndo{cash: a.cash, fills: a.fills, lastFill: a.lastFill, lastSource: a.lastSourceAt, positions: clonePaperMap(a.positions), totals: clonePaperMap(a.totals), quotes: clonePaperMap(a.quotes), orders: map[string]*paperOrder{}, pending: clonePaperMap(a.pending), optionExpiries: clonePaperMap(a.optionExpiries), terminalSettlements: clonePaperMap(a.terminalSettlements)}
+	undo := paperUndo{cash: a.cash, fills: a.fills, lastFill: a.lastFill, lastSource: a.lastSourceAt, positions: clonePaperMap(a.positions), totals: clonePaperMap(a.totals), quotes: clonePaperMap(a.quotes), orders: map[string]*paperOrder{}, pending: clonePaperMap(a.pending), optionExpiries: clonePaperMap(a.optionExpiries), terminalSettlements: clonePaperMap(a.terminalSettlements),
+		detail: clonePaperMap(a.detail), days: a.days, recv: a.recv, liquidity: a.liquidity, cashFx: clonePaperMap(a.cashFx), events: a.events}
 	for _, id := range operation.Orders {
 		if order := a.orders[id]; order != nil {
 			copy := *order
@@ -338,6 +392,7 @@ func (u paperUndo) restore(a *PaperAdapter) {
 	a.cash, a.fills, a.lastFill, a.lastSourceAt = u.cash, u.fills, u.lastFill, u.lastSource
 	a.positions, a.totals, a.quotes, a.pending = u.positions, u.totals, u.quotes, u.pending
 	a.optionExpiries, a.terminalSettlements = u.optionExpiries, u.terminalSettlements
+	a.detail, a.days, a.recv, a.liquidity, a.cashFx, a.events = u.detail, u.days, u.recv, u.liquidity, u.cashFx, u.events
 	for id, order := range u.orders {
 		if order == nil {
 			delete(a.orders, id)

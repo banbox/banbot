@@ -7,6 +7,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banexg"
 	"go.uber.org/zap"
@@ -56,8 +57,7 @@ func VerifyLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) error {
 func checkLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) map[string]string {
 	failed := make(map[string]string)
 	state := deps.Core
-	exchange := deps.Exchange
-	if state == nil || !state.EnvReal || exchange == nil {
+	if state == nil || !state.EnvReal || deps.Markets.Len() == 0 {
 		return failed
 	}
 	logger := deps.Logger()
@@ -65,16 +65,25 @@ func checkLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) map[string]string {
 	accounts := deps.AccountConfigs()
 	var expected map[string]float64
 	var settleCoins []string
+	lang := ""
 	if cfg != nil {
 		expected = cfg.WalletAmounts
-		settleCoins = cfg.StakeCurrency
+		settleCoins = cfg.QuoteCurrencies()
+		lang = cfg.ShowLangCode
 	}
 	for account, accountCfg := range accounts {
 		if accountCfg == nil || accountCfg.NoTrade {
 			continue
 		}
-		res := runAccountCheck(exchange, account, expected, settleCoins, state.IsContract || state.Market == banexg.MarketMargin)
-		summary := buildAccSummary(account, res)
+		// an account is checked on its own trading venue
+		exchange, exgErr := deps.Markets.AccountExchange(account)
+		if exgErr != nil {
+			// no market with a broker is bound to the account: it cannot trade, there is nothing to check
+			logger.Warn("live account check skipped", zap.String("acc", account), zap.Error(exgErr))
+			continue
+		}
+		res := runAccountCheck(lang, exchange, account, expected, settleCoins, accountMarginAware(deps.Markets, account))
+		summary := buildAccSummary(lang, account, res)
 		logger.Info("live account check", zap.String("acc", account), zap.String("summary", summary))
 		if len(res.warns) > 0 {
 			logger.Warn("live account check", zap.String("acc", account), zap.String("warn", "WARN: "+strings.Join(res.warns, "; ")))
@@ -93,6 +102,17 @@ func checkLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) map[string]string {
 	return failed
 }
 
+// accountMarginAware reports whether one of the markets an account trades holds positions on margin (a contract
+// or margin market), so its margin mode is worth reading from the positions.
+func accountMarginAware(markets *exg.Markets, account string) bool {
+	for _, market := range markets.List() {
+		if market.TradedBy(account) && (banexg.IsContract(market.Type) || market.Type == banexg.MarketMargin) {
+			return true
+		}
+	}
+	return false
+}
+
 // AccountCheckReport is the outcome of the startup checks for one account.
 // Texts never contain credentials.
 type AccountCheckReport struct {
@@ -107,41 +127,43 @@ type AccountCheckReport struct {
 // access capability) for one account on an explicit exchange and reports the
 // result without side effects such as notifications or NoTrade flags.
 func CheckAccountWithExchange(exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) AccountCheckReport {
-	res := runAccountCheck(exchange, account, expected, settleCoins, marginAware)
-	return AccountCheckReport{Errors: res.errors, Warns: res.warns, PosMode: res.posMode, Summary: buildAccSummary(account, res)}
+	// texts in the default language: the caller has no runtime configuration
+	const lang = ""
+	res := runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware)
+	return AccountCheckReport{Errors: res.errors, Warns: res.warns, PosMode: res.posMode, Summary: buildAccSummary(lang, account, res)}
 }
 
-func runAccountCheck(exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) *accCheckResult {
-	res := &accCheckResult{balanceSummary: balanceUnknownSummary()}
-	balances := fetchAccountBalanceWithExchange(exchange, account, res)
+func runAccountCheck(lang string, exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) *accCheckResult {
+	res := &accCheckResult{balanceSummary: balanceUnknownSummary(lang)}
+	balances := fetchAccountBalanceWithExchange(lang, exchange, account, res)
 	if balances != nil {
 		balances.Init()
-		res.balanceSummary, res.errors = buildBalanceSummary(balances, expected)
+		res.balanceSummary, res.errors = buildBalanceSummary(lang, balances, expected)
 	}
-	access, err := exchange.FetchAccountAccess(map[string]interface{}{
+	access, err := exg.FetchAccountAccess(exchange, map[string]interface{}{
 		banexg.ParamAccount: account,
 		banexg.ParamBalance: balances,
 	})
 	if err != nil {
-		res.errors = append(res.errors, fmt.Sprintf(accMsg("account_access_fetch_failed", "Account access check failed: %v"), err))
+		res.errors = append(res.errors, fmt.Sprintf(accMsg(lang, "account_access_fetch_failed", "Account access check failed: %v"), err))
 	}
 	applyAccountAccess(res, access)
 	if res.marginMode == "" && marginAware {
 		res.marginMode = fetchMarginModeFromPositionsWithExchange(exchange, account, settleCoins)
 	}
 	if res.tradeKnown && !res.tradeAllowed {
-		res.errors = append(res.errors, accMsg("no_trade_permission", "No trading permission"))
+		res.errors = append(res.errors, accMsg(lang, "no_trade_permission", "No trading permission"))
 	}
 	if res.withdrawKnown && res.withdrawAllowed {
-		res.warns = append(res.warns, accMsg("withdraw_permission_enabled", "Withdrawals enabled"))
+		res.warns = append(res.warns, accMsg(lang, "withdraw_permission_enabled", "Withdrawals enabled"))
 	}
 	if res.ipKnown && res.ipAny {
-		res.warns = append(res.warns, accMsg("ip_any_warning", "IP restriction: any"))
+		res.warns = append(res.warns, accMsg(lang, "ip_any_warning", "IP restriction: any"))
 	}
 	return res
 }
 
-func fetchAccountBalanceWithExchange(exchange banexg.BanExchange, account string, res *accCheckResult) *banexg.Balances {
+func fetchAccountBalanceWithExchange(lang string, exchange banexg.BanExchange, account string, res *accCheckResult) *banexg.Balances {
 	if exchange == nil {
 		res.errors = append(res.errors, "exchange is not configured")
 		return nil
@@ -150,7 +172,7 @@ func fetchAccountBalanceWithExchange(exchange banexg.BanExchange, account string
 		banexg.ParamAccount: account,
 	})
 	if err != nil {
-		res.errors = append(res.errors, fmt.Sprintf(accMsg("balance_fetch_failed", "Balance fetch failed: %v"), err))
+		res.errors = append(res.errors, fmt.Sprintf(accMsg(lang, "balance_fetch_failed", "Balance fetch failed: %v"), err))
 		return nil
 	}
 	return balances
@@ -186,15 +208,15 @@ func applyAccountAccess(res *accCheckResult, access *banexg.AccountAccess) {
 	}
 }
 
-func buildBalanceSummary(bal *banexg.Balances, expected map[string]float64) (string, []string) {
-	balanceLabel := accMsg("balance_label", "Balance")
-	unknown := accMsg("unknown", "unknown")
+func buildBalanceSummary(lang string, bal *banexg.Balances, expected map[string]float64) (string, []string) {
+	balanceLabel := accMsg(lang, "balance_label", "Balance")
+	unknown := accMsg(lang, "unknown", "unknown")
 	if bal == nil {
 		return fmt.Sprintf("%s: %s", balanceLabel, unknown), nil
 	}
 	errs := make([]string, 0)
 	if len(expected) == 0 {
-		return fmt.Sprintf("%s: %s", balanceLabel, topBalanceSummary(bal, 3)), errs
+		return fmt.Sprintf("%s: %s", balanceLabel, topBalanceSummary(lang, bal, 3)), errs
 	}
 	coins := make([]string, 0, len(expected))
 	for coin := range expected {
@@ -207,7 +229,7 @@ func buildBalanceSummary(bal *banexg.Balances, expected map[string]float64) (str
 		total := balanceTotal(bal, coin)
 		if exp > 0 && total < exp/3 {
 			errs = append(errs, fmt.Sprintf(
-				accMsg("balance_below_wallet_amounts_third", "Balance below 1/3 of wallet_amounts: %s %.8g < %.8g"),
+				accMsg(lang, "balance_below_wallet_amounts_third", "Balance below 1/3 of wallet_amounts: %s %.8g < %.8g"),
 				coin, total, exp/3,
 			))
 		}
@@ -220,9 +242,9 @@ func buildBalanceSummary(bal *banexg.Balances, expected map[string]float64) (str
 	return fmt.Sprintf("%s: %s", balanceLabel, strings.Join(parts, ", ")), errs
 }
 
-func topBalanceSummary(bal *banexg.Balances, max int) string {
+func topBalanceSummary(lang string, bal *banexg.Balances, max int) string {
 	if bal == nil || len(bal.Assets) == 0 {
-		return accMsg("unknown", "unknown")
+		return accMsg(lang, "unknown", "unknown")
 	}
 	type pair struct {
 		coin  string
@@ -267,35 +289,35 @@ func balanceTotal(bal *banexg.Balances, coin string) float64 {
 	return 0
 }
 
-func buildAccSummary(account string, res *accCheckResult) string {
-	tradeYes := accMsg("yes", "Yes")
-	tradeNo := accMsg("no", "No")
-	ipRestricted := accMsg("ip_restricted", "Restricted")
-	ipAny := accMsg("ip_any", "Any")
-	tradeStr := boolSummary(res.tradeAllowed, res.tradeKnown, tradeYes, tradeNo)
-	withdrawStr := boolSummary(res.withdrawAllowed, res.withdrawKnown, tradeYes, tradeNo)
-	ipStr := boolSummary(!res.ipAny, res.ipKnown, ipRestricted, ipAny)
-	posMode := displayPosMode(res.posMode)
-	acctStr := displayAccountMode(res.acctMode)
+func buildAccSummary(lang, account string, res *accCheckResult) string {
+	tradeYes := accMsg(lang, "yes", "Yes")
+	tradeNo := accMsg(lang, "no", "No")
+	ipRestricted := accMsg(lang, "ip_restricted", "Restricted")
+	ipAny := accMsg(lang, "ip_any", "Any")
+	tradeStr := boolSummary(lang, res.tradeAllowed, res.tradeKnown, tradeYes, tradeNo)
+	withdrawStr := boolSummary(lang, res.withdrawAllowed, res.withdrawKnown, tradeYes, tradeNo)
+	ipStr := boolSummary(lang, !res.ipAny, res.ipKnown, ipRestricted, ipAny)
+	posMode := displayPosMode(lang, res.posMode)
+	acctStr := displayAccountMode(lang, res.acctMode)
 	if res.acctLv != "" {
 		acctStr = fmt.Sprintf("%s(%s)", acctStr, res.acctLv)
 	}
-	marginMode := displayMarginMode(res.marginMode)
+	marginMode := displayMarginMode(lang, res.marginMode)
 	return fmt.Sprintf("%s %s:%s %s:%s %s:%s %s:%s %s:%s/%s:%s %s",
 		account,
-		accMsg("trade_label", "Trade"), tradeStr,
-		accMsg("withdraw_label", "Withdraw"), withdrawStr,
-		accMsg("ip_label", "IP"), ipStr,
-		accMsg("position_mode_label", "Position"), posMode,
-		accMsg("account_mode_label", "Account"), acctStr,
-		accMsg("margin_mode_label", "Margin"), marginMode,
+		accMsg(lang, "trade_label", "Trade"), tradeStr,
+		accMsg(lang, "withdraw_label", "Withdraw"), withdrawStr,
+		accMsg(lang, "ip_label", "IP"), ipStr,
+		accMsg(lang, "position_mode_label", "Position"), posMode,
+		accMsg(lang, "account_mode_label", "Account"), acctStr,
+		accMsg(lang, "margin_mode_label", "Margin"), marginMode,
 		res.balanceSummary,
 	)
 }
 
-func boolSummary(val bool, known bool, yes string, no string) string {
+func boolSummary(lang string, val bool, known bool, yes string, no string) string {
 	if !known {
-		return accMsg("unknown", "unknown")
+		return accMsg(lang, "unknown", "unknown")
 	}
 	if val {
 		return yes
@@ -338,54 +360,54 @@ func fetchMarginModeFromPositionsWithExchange(exchange banexg.BanExchange, accou
 	return ""
 }
 
-func accMsg(code, defVal string) string {
-	return config.GetLangMsg(code, defVal)
+func accMsg(lang, code, defVal string) string {
+	return config.GetLangMsgBy(lang, code, defVal)
 }
 
-func balanceUnknownSummary() string {
-	return fmt.Sprintf("%s: %s", accMsg("balance_label", "Balance"), accMsg("unknown", "unknown"))
+func balanceUnknownSummary(lang string) string {
+	return fmt.Sprintf("%s: %s", accMsg(lang, "balance_label", "Balance"), accMsg(lang, "unknown", "unknown"))
 }
 
-func displayPosMode(mode string) string {
+func displayPosMode(lang, mode string) string {
 	switch mode {
 	case banexg.PosModeHedge:
-		return accMsg("pos_mode_hedge", "Hedge")
+		return accMsg(lang, "pos_mode_hedge", "Hedge")
 	case banexg.PosModeOneWay:
-		return accMsg("pos_mode_oneway", "One-way")
+		return accMsg(lang, "pos_mode_oneway", "One-way")
 	case "":
-		return accMsg("unknown", "unknown")
+		return accMsg(lang, "unknown", "unknown")
 	default:
 		return mode
 	}
 }
 
-func displayAccountMode(mode string) string {
+func displayAccountMode(lang, mode string) string {
 	switch mode {
 	case banexg.AcctModeSpot:
-		return accMsg("acct_mode_spot", "Spot")
+		return accMsg(lang, "acct_mode_spot", "Spot")
 	case banexg.AcctModeSingleCurrencyMargin:
-		return accMsg("acct_mode_single_currency_margin", "Single-currency margin")
+		return accMsg(lang, "acct_mode_single_currency_margin", "Single-currency margin")
 	case banexg.AcctModeMultiCurrencyMargin:
-		return accMsg("acct_mode_multi_currency_margin", "Multi-currency margin")
+		return accMsg(lang, "acct_mode_multi_currency_margin", "Multi-currency margin")
 	case banexg.AcctModePortfolioMargin:
-		return accMsg("acct_mode_portfolio_margin", "Portfolio margin")
+		return accMsg(lang, "acct_mode_portfolio_margin", "Portfolio margin")
 	case "":
-		return accMsg("unknown", "unknown")
+		return accMsg(lang, "unknown", "unknown")
 	default:
 		return mode
 	}
 }
 
-func displayMarginMode(mode string) string {
+func displayMarginMode(lang, mode string) string {
 	switch mode {
 	case banexg.MarginCross:
-		return accMsg("margin_mode_cross", "Cross")
+		return accMsg(lang, "margin_mode_cross", "Cross")
 	case banexg.MarginIsolated:
-		return accMsg("margin_mode_isolated", "Isolated")
+		return accMsg(lang, "margin_mode_isolated", "Isolated")
 	case marginModeMixed:
-		return accMsg("margin_mode_mixed", "Mixed")
+		return accMsg(lang, "margin_mode_mixed", "Mixed")
 	case "":
-		return accMsg("unknown", "unknown")
+		return accMsg(lang, "unknown", "unknown")
 	default:
 		return mode
 	}

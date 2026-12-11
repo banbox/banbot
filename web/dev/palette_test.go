@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banexg"
 )
 
 func writePaletteFile(t *testing.T, root, name string) {
@@ -48,13 +49,14 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	symbols := orm.NewSymbolState()
-	if err := symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: 307, Symbol: "SIGNAL/USDT", Exchange: "binance", Market: "spot"}); err != nil {
+	symbols := orm.NewCatalog()
+	if err := symbols.CacheChecked(&orm.Instrument{ID: 307, Symbol: "SIGNAL/USDT", Base: "SIGNAL", Quote: "USDT", Scope: "binance", Kind: orm.KindSpot}); err != nil {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
 		Config: config.NewSnapshotWithDirs(nil, t.TempDir(), root), Symbols: symbols,
 	}})
+	bindLabelledMarket(s, "crypto", fakeVenue("binance", banexg.MarketSpot))
 	t.Cleanup(s.Stop)
 	q, conn, err := s.Conn()
 	if err != nil {
@@ -86,7 +88,7 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 	}
 	check(" SiGNaL ",
 		map[string]any{"kind": "strategy", "label": "Signal.go", "path": "trend/Signal.go"},
-		map[string]any{"kind": "symbol", "label": "SIGNAL/USDT", "id": "307", "exchange": "binance", "market": "spot"},
+		map[string]any{"kind": "symbol", "label": "SIGNAL/USDT", "id": "307", "venue": "binance", "market": "crypto"},
 	)
 	for _, item := range []struct{ kind, label, taskKey, zh string }{
 		{"backtest", "Backtest", "Backtest", "回测"},
@@ -120,7 +122,7 @@ func TestPalettePartialAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewSymbolState(),
+		Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog(),
 	}})
 	t.Cleanup(s.Stop)
 	var got paletteResponse

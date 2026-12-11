@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	_ "modernc.org/sqlite"
 )
 
@@ -438,12 +438,12 @@ func checkApprovalDispatchLimits(tx *sql.Tx, record approvalRecord, now time.Tim
 		return nil
 	}
 
-	remaining := make(map[string]decimal.Decimal, len(limits.MaxCumulative))
+	remaining := make(map[string]dnum.Dec, len(limits.MaxCumulative))
 	for currency, maximum := range limits.MaxCumulative {
 		if maximum < 0 || math.IsNaN(maximum) || math.IsInf(maximum, 0) {
 			return errApprovalLimit
 		}
-		remaining[currency] = decimal.NewFromFloat(maximum)
+		remaining[currency] = dnum.NewFromFloat(maximum)
 	}
 	// Decimal addition keeps repeated amounts such as 0.1 exact at the limit.
 	subtract := func(notional map[string]float64) error {
@@ -452,7 +452,7 @@ func checkApprovalDispatchLimits(tx *sql.Tx, record approvalRecord, now time.Tim
 			if amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
 				return errApprovalLimit
 			}
-			budget = budget.Sub(decimal.NewFromFloat(amount))
+			budget = budget.Sub(dnum.NewFromFloat(amount))
 			if budget.IsNegative() {
 				return errApprovalLimit
 			}
@@ -527,13 +527,13 @@ type approvalUsage struct {
 }
 
 func sumApprovalUsage(records []approvalRecord) approvalUsage {
-	sums := map[string]decimal.Decimal{}
+	sums := map[string]dnum.Dec{}
 	for _, r := range records {
 		for currency, amount := range r.Preview.Notional {
 			if amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
 				continue
 			}
-			sums[currency] = sums[currency].Add(decimal.NewFromFloat(amount))
+			sums[currency] = sums[currency].Add(dnum.NewFromFloat(amount))
 		}
 	}
 	usage := approvalUsage{Notional: make(map[string]float64, len(sums)), Calls: len(records)}
@@ -564,12 +564,12 @@ func checkApprovalDailyLimits(tx *sql.Tx, record approvalRecord, now time.Time, 
 	if err != nil {
 		return err
 	}
-	remaining := make(map[string]decimal.Decimal, len(limits.DailyNotional))
+	remaining := make(map[string]dnum.Dec, len(limits.DailyNotional))
 	for currency, maximum := range limits.DailyNotional {
 		if maximum < 0 || math.IsNaN(maximum) || math.IsInf(maximum, 0) {
 			return errApprovalDaily
 		}
-		remaining[currency] = decimal.NewFromFloat(maximum)
+		remaining[currency] = dnum.NewFromFloat(maximum)
 	}
 	subtract := func(notional map[string]float64) error {
 		for currency, amount := range notional {
@@ -580,7 +580,7 @@ func checkApprovalDailyLimits(tx *sql.Tx, record approvalRecord, now time.Time, 
 				continue
 			}
 			// A currency without a daily cap is refused outright: remaining defaults to zero.
-			left := remaining[currency].Sub(decimal.NewFromFloat(amount))
+			left := remaining[currency].Sub(dnum.NewFromFloat(amount))
 			if left.IsNegative() {
 				return errApprovalDaily
 			}

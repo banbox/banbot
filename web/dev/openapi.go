@@ -29,8 +29,6 @@ func devOpenAPI(basicAuth bool) fiber.Handler {
 			seriesRangeQuery("has_data", "Use all or omit for either state. Use true or 1 for data and false or 0 for gaps.", openapi.Schema{"type": "string"}),
 			seriesRangeQuery("offset", "Number of rows to skip.", openapi.Schema{"type": "integer", "default": 0}),
 			seriesRangeQuery("limit", "Page size. Omitted values and values outside 1 to 500 use 100.", openapi.Schema{"type": "integer", "default": 100}),
-			seriesRangeQuery("exchange", "Exchange. Omit to use the server runtime.", openapi.Schema{"type": "string"}),
-			seriesRangeQuery("market", "Market. Omit to use the server runtime.", openapi.Schema{"type": "string"}),
 		}, rangeErrors),
 	}
 	doc := openapi.Document("BanBot Developer Read API", "1.0.0", paths, schemes)
@@ -75,9 +73,9 @@ func seriesRangesSchema() openapi.Schema {
 	int64 := openapi.Schema{"type": "integer", "format": "int64"}
 	flag := openapi.Schema{"type": "boolean"}
 	symbol := openapi.Object(map[string]openapi.Schema{
-		"id": int32, "exchange": str, "exg_real": str, "market": str, "symbol": str,
+		"sid": int32, "symbol": str, "scope": str, "asset": str, "kind": str, "market": str, "venue": str,
 		"combined": flag, "list_ms": int64, "delist_ms": int64, "agg_rules": str,
-	}, "id", "exchange", "exg_real", "market", "symbol", "combined", "list_ms", "delist_ms", "agg_rules")
+	}, "sid", "symbol", "scope", "asset", "kind", "market", "venue", "combined", "list_ms", "delist_ms", "agg_rules")
 	row := openapi.Object(map[string]openapi.Schema{
 		"sid": int32, "table": str, "source": str, "timeframe": str,
 		"start_ms": int64, "stop_ms": int64, "has_data": flag, "segments": int64, "symbol": symbol,

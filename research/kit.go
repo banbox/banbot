@@ -249,17 +249,36 @@ func researchConfig(data []byte, marketSum string) ([]byte, error) {
 		return nil, err
 	}
 	db, _ := cfg["database"].(map[string]any)
-	exchange, _ := cfg["exchange"].(map[string]any)
-	venue, _ := exchange["name"].(string)
-	if len(db) == 0 || venue == "" || cfg["include"] != nil {
-		return nil, fmt.Errorf("provide a self-contained research YAML with database and exchange.name")
+	markets, _ := cfg["markets"].(map[string]any)
+	if len(db) == 0 || len(markets) == 0 || cfg["include"] != nil {
+		return nil, fmt.Errorf("provide a self-contained research YAML with database and markets")
 	}
-	options, _ := exchange[venue].(map[string]any)
-	if options == nil {
-		options = make(map[string]any)
-		exchange[venue] = options
+	// every venue the markets read is frozen to the recorded market table
+	venues, _ := cfg["venues"].(map[string]any)
+	if venues == nil {
+		venues = make(map[string]any)
+		cfg["venues"] = venues
 	}
-	options["market_snapshot"], options["market_snapshot_sha256"] = "@markets.json", marketSum
+	for label, raw := range markets {
+		market, _ := raw.(map[string]any)
+		found := false
+		for _, key := range []string{"venue", "data", "broker"} {
+			venue, _ := market[key].(string)
+			if venue == "" {
+				continue
+			}
+			found = true
+			options, _ := venues[venue].(map[string]any)
+			if options == nil {
+				options = make(map[string]any)
+				venues[venue] = options
+			}
+			options["market_snapshot"], options["market_snapshot_sha256"] = "@markets.json", marketSum
+		}
+		if !found {
+			return nil, fmt.Errorf("markets.%s names no venue", label)
+		}
+	}
 	db["auto_create"] = false
 	cfg["env"], cfg["display_timezone"] = "dry_run", "UTC"
 	cfg["bt_strict"], cfg["bt_no_kline_download"], cfg["bt_record_signals"] = true, true, true

@@ -8,9 +8,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // ownerRefusals counts every failed hub operation, whatever its reply, so a test
@@ -23,7 +23,7 @@ func countOwnerRefusals(f *hubTSFixture) *atomic.Int32 {
 
 // assertDroppedCleanly checks the robot-side contract shared by every dropped
 // entry: (nil, nil), no sticky error, nothing at the venue.
-func assertDroppedCleanly(t *testing.T, f *hubTSFixture, symbol *orm.ExSymbol, req *strat.EnterReq) {
+func assertDroppedCleanly(t *testing.T, f *hubTSFixture, symbol *orm.Instrument, req *strat.EnterReq) {
 	t.Helper()
 	fills := f.owner.adapter.Metrics().Fills
 	od, err := f.manager.EnterOrder(symbol, "ws", req)
@@ -40,7 +40,7 @@ func assertDroppedCleanly(t *testing.T, f *hubTSFixture, symbol *orm.ExSymbol, r
 
 // assertSurvivesAndRestarts then proves the robot keeps working, and that a
 // restart with the rejected command in the journal neither panics nor resends.
-func assertSurvivesAndRestarts(t *testing.T, f *hubTSFixture, symbol *orm.ExSymbol, rejected *strat.EnterReq, refusals *atomic.Int32) {
+func assertSurvivesAndRestarts(t *testing.T, f *hubTSFixture, symbol *orm.Instrument, rejected *strat.EnterReq, refusals *atomic.Int32) {
 	t.Helper()
 	good, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "ok", Tag: "ok", Amount: 1})
 	if err != nil || good == nil || good.Enter.Filled != 1 {
@@ -82,10 +82,10 @@ func assertSurvivesAndRestarts(t *testing.T, f *hubTSFixture, symbol *orm.ExSymb
 func TestHubRobotDropsEntryWithOffTickLimitAndRestarts(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	instrument := f.owner.bridge.Instruments["BTC"]
-	instrument.PriceTick = decimal.RequireFromString("0.1")
+	instrument.PriceTick = dnum.RequireFromString("0.1")
 	f.owner.bridge.Instruments["BTC"] = instrument
 	refusals := countOwnerRefusals(f)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	req := &strat.EnterReq{CommandID: "off-tick", Tag: "tick", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 110.5}
 	assertDroppedCleanly(t, f, symbol, req)
 	if refusals.Load() != 1 {
@@ -99,7 +99,7 @@ func TestHubRobotDropsEntryWithOffTickLimitAndRestarts(t *testing.T) {
 func TestHubRobotDropsEntryOverRiskLimitAndRestarts(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	refusals := countOwnerRefusals(f)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	// The robot admits each entry on its own (1000 notional allowance); the
 	// owner's gross budget (1000) covers only one of the two.
 	first, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "big-1", Tag: "big", Amount: 9})
@@ -122,7 +122,7 @@ func TestHubRobotDropsEntryOverRiskLimitAndRestarts(t *testing.T) {
 // keeps blocking newer ones.
 func TestHubRobotUnclassifiedOwnerRefusalStillFailsClosed(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	// Another writer takes over the strategy: the robot's epoch is now stale,
 	// which the owner reports with the generic failure.
 	lease, err := f.client.WriterLease(context.Background(), f.owner.key, "ts")

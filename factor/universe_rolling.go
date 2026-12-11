@@ -34,6 +34,17 @@ type RollingUniverseConfig struct {
 	ReconstituteBars int      `json:"reconstitute_bars,omitempty" yaml:"reconstitute_bars,omitempty"`
 	Schedule         string   `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 	AlwaysInclude    []string `json:"always_include,omitempty" yaml:"always_include,omitempty"`
+	// Group restricts the universe to the members of a membership group (an orm group id such as
+	// "index:000300.SH") as of each decision grid; ExcludeGroups removes the members of other groups (flags such
+	// as "flag:risk_warning"). Both are read point-in-time at every decision, not only at reconstitution. Mode
+	// "members" selects every eligible candidate without a liquidity ranking.
+	Group         string   `json:"group,omitempty" yaml:"group,omitempty"`
+	ExcludeGroups []string `json:"exclude_groups,omitempty" yaml:"exclude_groups,omitempty"`
+}
+
+// MembershipFilter is the point-in-time eligibility rule of the config.
+func (c RollingUniverseConfig) MembershipFilter() MembershipFilter {
+	return MembershipFilter{Group: c.Group, Exclude: c.ExcludeGroups}
 }
 
 func CloneRollingUniverseConfig(c *RollingUniverseConfig) *RollingUniverseConfig {
@@ -42,6 +53,7 @@ func CloneRollingUniverseConfig(c *RollingUniverseConfig) *RollingUniverseConfig
 	}
 	cp := *c
 	cp.AlwaysInclude = slices.Clone(c.AlwaysInclude)
+	cp.ExcludeGroups = slices.Clone(c.ExcludeGroups)
 	return &cp
 }
 
@@ -53,14 +65,36 @@ func (c *RollingUniverseConfig) Enabled() bool {
 	if mode == "static" {
 		return false
 	}
-	return c.TopN > 0 || mode == "rolling_liquid_top" || mode == "liquid_top"
+	return c.TopN > 0 || mode == "rolling_liquid_top" || mode == "liquid_top" || mode == "members" || mode == "index_members" || c.MembershipFilter().Enabled()
 }
 
 func NormalizeRollingUniverseConfig(c RollingUniverseConfig) (RollingUniverseConfig, error) {
 	c.AlwaysInclude = slices.Clone(c.AlwaysInclude)
+	c.Group = strings.TrimSpace(c.Group)
+	var excluded []string
+	for _, group := range c.ExcludeGroups {
+		if group = strings.TrimSpace(group); group != "" && !slices.Contains(excluded, group) {
+			excluded = append(excluded, group)
+		}
+	}
+	c.ExcludeGroups = excluded
 	mode := strings.ToLower(strings.TrimSpace(c.Mode))
+	liquidityFree := c.TopN == 0 && c.LookbackDays == 0 && c.LookbackBars == 0 && c.MinListingDays == 0 && c.MinAgeBars == 0 && c.ReconstituteDays == 0 && c.ReconstituteBars == 0 && strings.TrimSpace(c.Schedule) == ""
+	if mode == "members" || mode == "index_members" || (mode == "" && liquidityFree && c.MembershipFilter().Enabled()) {
+		if !c.MembershipFilter().Enabled() {
+			return c, errors.New("factor: members universe requires group or exclude_groups")
+		}
+		if !liquidityFree {
+			return c, errors.New("factor: members universe takes no liquidity parameters; use rolling_liquid_top with group to rank members")
+		}
+		c.Mode = "members"
+		return c, normalizeAlwaysInclude(&c)
+	}
 	switch mode {
 	case "static":
+		if c.MembershipFilter().Enabled() {
+			return c, errors.New("factor: static universe mode cannot declare membership groups")
+		}
 		if c.TopN != 0 || c.LookbackDays != 0 || c.LookbackBars != 0 || c.MinListingDays != 0 || c.MinAgeBars != 0 || c.ReconstituteDays != 0 || c.ReconstituteBars != 0 || strings.TrimSpace(c.Schedule) != "" || len(c.AlwaysInclude) > 0 {
 			return c, errors.New("factor: static universe mode cannot declare rolling parameters")
 		}
@@ -122,28 +156,35 @@ func NormalizeRollingUniverseConfig(c RollingUniverseConfig) (RollingUniverseCon
 		c.ReconstituteDays = DefaultRollingReconstituteDays
 	}
 
-	if len(c.AlwaysInclude) > 0 {
-		cleaned := make([]string, 0, len(c.AlwaysInclude))
-		seen := map[string]bool{}
-		for _, item := range c.AlwaysInclude {
-			trimmed := strings.TrimSpace(item)
-			if trimmed == "" {
-				return c, errors.New("factor: rolling universe always_include cannot contain blank symbol")
-			}
-			key := strings.ToUpper(trimmed)
-			if !seen[key] {
-				seen[key] = true
-				cleaned = append(cleaned, trimmed)
-			}
-		}
-		c.AlwaysInclude = cleaned
-	} else {
+	return c, normalizeAlwaysInclude(&c)
+}
+
+func normalizeAlwaysInclude(c *RollingUniverseConfig) error {
+	if len(c.AlwaysInclude) == 0 {
 		c.AlwaysInclude = nil
+		return nil
 	}
-	return c, nil
+	cleaned := make([]string, 0, len(c.AlwaysInclude))
+	seen := map[string]bool{}
+	for _, item := range c.AlwaysInclude {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			return errors.New("factor: rolling universe always_include cannot contain blank symbol")
+		}
+		key := strings.ToUpper(trimmed)
+		if !seen[key] {
+			seen[key] = true
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	c.AlwaysInclude = cleaned
+	return nil
 }
 
 func (c RollingUniverseConfig) LookbackDurationMS(barMS int64) int64 {
+	if c.Mode == "members" {
+		return barMS // no liquidity window: one bar tells whether the candidate is alive
+	}
 	if c.LookbackBars > 0 {
 		return int64(c.LookbackBars) * barMS
 	}
@@ -261,6 +302,33 @@ type RollingUniverseSelector struct {
 	hasRound     bool
 	current      []int32
 	lastSeenGrid int64
+
+	membership MembershipSource
+	filter     MembershipFilter
+}
+
+// SetMembership attaches the as-of membership source the config's group filter reads. It is required before
+// Select when the config declares group or exclude_groups.
+func (r *RollingUniverseSelector) SetMembership(src MembershipSource) error {
+	if r.filter.Enabled() && src == nil {
+		return errors.New("factor: universe declares membership groups but no membership input is attached")
+	}
+	r.membership = src
+	return nil
+}
+
+// NominalSize is the size of the target pool: top_n when the universe ranks by liquidity, every candidate
+// otherwise.
+func (r *RollingUniverseSelector) NominalSize() int {
+	if r.cfg.TopN > 0 {
+		return min(len(r.candidates), r.cfg.TopN)
+	}
+	return len(r.candidates)
+}
+
+// eligible reports whether sid passes the membership filter at gridMS.
+func (r *RollingUniverseSelector) eligible(sid int32, gridMS int64) bool {
+	return !r.filter.Enabled() || (r.membership != nil && r.filter.Pass(r.membership, sid, gridMS))
 }
 
 func NewRollingUniverseSelector(cfg RollingUniverseConfig, base Universe, sidMap map[int32]string, barMS int64, volumeSource, volumeTF string) (*RollingUniverseSelector, error) {
@@ -307,6 +375,7 @@ func NewRollingUniverseSelector(cfg RollingUniverseConfig, base Universe, sidMap
 		samples:       make(map[int32][]rollingVolumeSample, len(candidates)),
 		lastBarAt:     make(map[int32]int64, len(candidates)),
 		lastSeenGrid:  math.MinInt64,
+		filter:        norm.MembershipFilter(),
 	}, nil
 }
 
@@ -448,6 +517,28 @@ func (r *RollingUniverseSelector) Select(gridMS int64, alive map[int32]bool, war
 		r.anchorGrid = gridMS
 		r.hasAnchor = true
 	}
+	if r.cfg.Mode == "members" {
+		// Membership is read at every grid: an instrument joins at the start of its interval and leaves at its end.
+		selected := make([]int32, 0, len(aliveList))
+		for _, sid := range aliveList {
+			if r.eligible(sid, gridMS) || slices.Contains(r.alwaysInclude, sid) {
+				selected = append(selected, sid)
+			}
+		}
+		changed := !r.hasRound || !slices.Equal(selected, r.current)
+		r.current, r.hasRound, r.lastSeenGrid = selected, true, gridMS
+		return r.makeUniverse(r.current, aliveList), changed
+	}
+	if r.filter.Enabled() && len(r.current) > 0 {
+		// Between reconstitutions a constituent that left the group (or gained an excluded flag) leaves at once.
+		kept := r.current[:0:0]
+		for _, sid := range r.current {
+			if r.eligible(sid, gridMS) || slices.Contains(r.alwaysInclude, sid) {
+				kept = append(kept, sid)
+			}
+		}
+		r.current = kept
+	}
 	round := r.scheduleRound(gridMS)
 	due := !r.hasRound || round > r.lastRound || len(r.current) == 0
 	reconstituted := false
@@ -476,6 +567,9 @@ func (r *RollingUniverseSelector) rankTopN(gridMS int64, alive map[int32]bool) [
 	var ranked []scored
 	for _, sid := range r.candidates {
 		if !alive[sid] {
+			continue
+		}
+		if !r.eligible(sid, gridMS) {
 			continue
 		}
 		first, ok := r.firstStart[sid]

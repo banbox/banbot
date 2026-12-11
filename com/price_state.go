@@ -7,125 +7,126 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
-type PriceSymbolParser = core.SymbolParserStrategy
+// PricePoint is one instrument price of a batch update (SetPricesAt).
+type PricePoint struct {
+	Ins   *orm.Instrument
+	Price float64
+}
 
 // PriceState owns bar and order-book prices for one Runtime.
+//
+// Instrument prices are keyed by sid (orm.Instrument.ID): one symbol listed in two markets is two instruments
+// with separate prices. Currency prices (the value of one unit of a currency, e.g. a wallet's base asset) live in
+// a separate currency-keyed table. A currency price is filled directly (SetCcyPricesAt) or by aliasing: pricing
+// an instrument whose quote is a fiat currency (and settles in it) also prices its base currency. The base and
+// quote are the instrument's own fields; no symbol string is parsed.
 type PriceState struct {
-	barPrices  map[string]core.Int64Flt
-	bidPrices  map[string]core.Int64Flt
-	askPrices  map[string]core.Int64Flt
+	barPrices  map[int32]core.Int64Flt
+	bidPrices  map[int32]core.Int64Flt
+	askPrices  map[int32]core.Int64Flt
+	ccyBars    map[string]core.Int64Flt
+	ccyBids    map[string]core.Int64Flt
+	ccyAsks    map[string]core.Int64Flt
 	lockPrices sync.RWMutex
 	lockBars   sync.RWMutex
-	parser     *core.SymbolParser
 	loadMu     sync.Mutex
 	lastLoadMS int64
 }
 
-func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.BanExchange, symbol string) *errs.Error {
+// NewPriceState creates an empty price table.
+func NewPriceState() *PriceState {
+	return &PriceState{
+		barPrices: make(map[int32]core.Int64Flt),
+		bidPrices: make(map[int32]core.Int64Flt),
+		askPrices: make(map[int32]core.Int64Flt),
+		ccyBars:   make(map[string]core.Int64Flt),
+		ccyBids:   make(map[string]core.Int64Flt),
+		ccyAsks:   make(map[string]core.Int64Flt),
+	}
+}
+
+// RefreshLatestPriceAt loads the tickers of exchange (at most every 3 seconds) and checks that ins has a valid
+// price. A ticker symbol is mapped to its instrument through the exchange's venue in the catalog.
+func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.BanExchange, symbols *orm.Catalog, ins *orm.Instrument) *errs.Error {
 	if p == nil || exchange == nil {
 		return errs.NewMsg(core.ErrExgNotInit, "runtime prices and exchange are required")
+	}
+	if ins == nil {
+		return errs.NewMsg(errs.CodeParamRequired, "instrument is required to refresh the latest price")
 	}
 	p.loadMu.Lock()
 	defer p.loadMu.Unlock()
 	if p.lastLoadMS == 0 || nowMS-p.lastLoadMS >= 3000 {
-		tickers, err := exchange.FetchTickers(nil, map[string]interface{}{banexg.ParamMethod: "bookTicker"})
+		tickers, err := exchange.FetchTickers(nil, map[string]interface{}{banexg.ParamQuoteOnly: true})
 		p.lastLoadMS = nowMS
 		if err != nil {
 			return err
 		}
 		for _, ticker := range tickers {
-			if ticker != nil {
-				p.SetPriceAt(nowMS, ticker.Symbol, ticker.Ask, ticker.Bid)
+			if ticker == nil {
+				continue
 			}
+			item, resolveErr := symbols.ResolveExchange(exchange, ticker.Symbol)
+			if resolveErr != nil {
+				continue
+			}
+			p.SetPriceAt(nowMS, item, ticker.Ask, ticker.Bid)
 		}
 	}
-	if p.GetPriceSafeExpAt(nowMS, symbol, "", PriceExpireMS) <= 0 {
-		return errs.NewMsg(errs.CodeRunTime, "no valid price for %s", symbol)
+	if p.GetPriceSafeExpAt(nowMS, ins.ID, "", PriceExpireMS) <= 0 {
+		return errs.NewMsg(errs.CodeRunTime, "no valid price for %s", ins.Symbol)
 	}
 	return nil
 }
 
-func NewPriceState(exgName string) *PriceState {
-	return NewPriceStateWithStrategy(exgName, exg.NewLegacyPriceSymbolParser(exgName))
+// quoteIsFiat reports whether the instrument is priced and settled in a fiat currency, so that its price is also
+// the price of its base currency.
+func quoteIsFiat(ins *orm.Instrument) bool {
+	return ins != nil && ins.Base != "" && core.IsFiat(ins.Quote) && (ins.Settle == "" || ins.Settle == ins.Quote)
 }
 
-func NewPriceStateWithStrategy(exgName string, parse PriceSymbolParser) *PriceState {
-	return &PriceState{
-		barPrices: make(map[string]core.Int64Flt),
-		bidPrices: make(map[string]core.Int64Flt),
-		askPrices: make(map[string]core.Int64Flt),
-		parser:    core.NewSymbolParserWithStrategy(exgName, parse),
-	}
-}
-
-func NewPriceStateWithErrorStrategy(exgName string, parse core.SymbolParserStrategyWithError) *PriceState {
-	return &PriceState{
-		barPrices: make(map[string]core.Int64Flt),
-		bidPrices: make(map[string]core.Int64Flt),
-		askPrices: make(map[string]core.Int64Flt),
-		parser:    core.NewSymbolParserWithErrorStrategy(exgName, parse),
-	}
-}
-
-func NewPriceStateWithExchange(exgName string, exchange banexg.BanExchange) *PriceState {
-	if exchange == nil {
-		return NewPriceState(exgName)
-	}
-	checked := exg.NewPriceSymbolParserWithError(exgName, exchange)
-	return NewPriceStateWithErrorStrategy(exgName, func(pair string) ([4]string, error) {
-		parts, err := checked(pair)
-		if err != nil {
-			return parts, err
-		}
-		return parts, nil
-	})
-}
-
-func (p *PriceState) SetExchangeName(exgName string) {
-	if p != nil {
-		p.parser.SetStrategy(exgName, exg.NewLegacyPriceSymbolParser(exgName))
-	}
-}
-
-func (p *PriceState) SetSymbolParser(exgName string, parse PriceSymbolParser) {
-	if p != nil {
-		p.parser.SetStrategy(exgName, parse)
-	}
-}
-
-func (p *PriceState) GetPriceSafeExpAt(nowMS int64, symbol, side string, expMS int64) float64 {
-	if p == nil {
-		return -1
-	}
-	if core.IsFiat(symbol) && !strings.Contains(symbol, "/") {
-		return 1
-	}
-	p.lockPrices.RLock()
+func midPrice(nowMS int64, expMS int64, side string, bids, asks func() (core.Int64Flt, bool)) (float64, bool) {
 	var sum float64
 	var count int
 	if side == banexg.OdSideBuy || side == "" {
-		if item, ok := p.bidPrices[symbol]; ok && math.Abs(float64(nowMS-item.Int)) <= float64(expMS) {
+		if item, ok := bids(); ok && math.Abs(float64(nowMS-item.Int)) <= float64(expMS) {
 			sum += item.Val
 			count++
 		}
 	}
 	if side == banexg.OdSideSell || side == "" {
-		if item, ok := p.askPrices[symbol]; ok && math.Abs(float64(nowMS-item.Int)) <= float64(expMS) {
+		if item, ok := asks(); ok && math.Abs(float64(nowMS-item.Int)) <= float64(expMS) {
 			sum += item.Val
 			count++
 		}
 	}
-	p.lockPrices.RUnlock()
 	if count > 0 {
-		return sum / float64(count)
+		return sum / float64(count), true
+	}
+	return 0, false
+}
+
+// GetPriceSafeExpAt returns the price of one instrument: the order-book price (bid for buy, ask for sell, their
+// mean for any side) when fresh, else the last bar price when fresh, else -1.
+func (p *PriceState) GetPriceSafeExpAt(nowMS int64, sid int32, side string, expMS int64) float64 {
+	if p == nil {
+		return -1
+	}
+	p.lockPrices.RLock()
+	val, ok := midPrice(nowMS, expMS, side,
+		func() (core.Int64Flt, bool) { v, ok := p.bidPrices[sid]; return v, ok },
+		func() (core.Int64Flt, bool) { v, ok := p.askPrices[sid]; return v, ok })
+	p.lockPrices.RUnlock()
+	if ok {
+		return val
 	}
 	p.lockBars.RLock()
-	item, ok := p.barPrices[symbol]
+	item, ok := p.barPrices[sid]
 	p.lockBars.RUnlock()
 	if ok && math.Abs(float64(nowMS-item.Int)) <= float64(expMS) {
 		return item.Val
@@ -133,15 +134,38 @@ func (p *PriceState) GetPriceSafeExpAt(nowMS int64, symbol, side string, expMS i
 	return -1
 }
 
-func (p *PriceState) GetLastBarPriceAt(symbol string) float64 {
+// GetCcyPriceAt is GetPriceSafeExpAt for a currency code. A fiat currency is worth 1.
+func (p *PriceState) GetCcyPriceAt(nowMS int64, code, side string, expMS int64) float64 {
 	if p == nil {
 		return -1
 	}
-	if core.IsFiat(symbol) && !strings.Contains(symbol, "/") {
+	if core.IsFiat(code) && !strings.Contains(code, "/") {
 		return 1
 	}
+	p.lockPrices.RLock()
+	val, ok := midPrice(nowMS, expMS, side,
+		func() (core.Int64Flt, bool) { v, ok := p.ccyBids[code]; return v, ok },
+		func() (core.Int64Flt, bool) { v, ok := p.ccyAsks[code]; return v, ok })
+	p.lockPrices.RUnlock()
+	if ok {
+		return val
+	}
 	p.lockBars.RLock()
-	item, ok := p.barPrices[symbol]
+	item, ok := p.ccyBars[code]
+	p.lockBars.RUnlock()
+	if ok && math.Abs(float64(nowMS-item.Int)) <= float64(expMS) {
+		return item.Val
+	}
+	return -1
+}
+
+// GetLastBarPriceAt returns the last bar price of one instrument, -1 when there is none.
+func (p *PriceState) GetLastBarPriceAt(sid int32) float64 {
+	if p == nil {
+		return -1
+	}
+	p.lockBars.RLock()
+	item, ok := p.barPrices[sid]
 	p.lockBars.RUnlock()
 	if ok {
 		return item.Val
@@ -149,13 +173,30 @@ func (p *PriceState) GetLastBarPriceAt(symbol string) float64 {
 	return -1
 }
 
-// GetLastBarTimeAt is the time (ms) the last bar price of symbol was registered; 0 when there is none.
-func (p *PriceState) GetLastBarTimeAt(symbol string) int64 {
+// GetCcyLastBarPrice returns the last bar price of a currency code (a fiat currency is worth 1), -1 when unknown.
+func (p *PriceState) GetCcyLastBarPrice(code string) float64 {
+	if p == nil {
+		return -1
+	}
+	if core.IsFiat(code) && !strings.Contains(code, "/") {
+		return 1
+	}
+	p.lockBars.RLock()
+	item, ok := p.ccyBars[code]
+	p.lockBars.RUnlock()
+	if ok {
+		return item.Val
+	}
+	return -1
+}
+
+// GetLastBarTimeAt is the time (ms) the last bar price of an instrument was registered; 0 when there is none.
+func (p *PriceState) GetLastBarTimeAt(sid int32) int64 {
 	if p == nil {
 		return 0
 	}
 	p.lockBars.RLock()
-	item, ok := p.barPrices[symbol]
+	item, ok := p.barPrices[sid]
 	p.lockBars.RUnlock()
 	if ok {
 		return item.Int
@@ -163,70 +204,96 @@ func (p *PriceState) GetLastBarTimeAt(symbol string) int64 {
 	return 0
 }
 
-func (p *PriceState) SetBarPriceAt(nowMS int64, pair string, price float64) {
-	if p == nil {
+// SetBarPriceAt records the last bar price of an instrument.
+func (p *PriceState) SetBarPriceAt(nowMS int64, ins *orm.Instrument, price float64) {
+	if p == nil || ins == nil {
 		return
 	}
+	item := core.Int64Flt{Int: nowMS, Val: price}
 	p.lockBars.Lock()
-	p.setDataPrice(p.barPrices, nowMS, pair, price)
+	p.barPrices[ins.ID] = item
+	if quoteIsFiat(ins) {
+		p.ccyBars[ins.Base] = item
+	}
 	p.lockBars.Unlock()
 }
 
-func (p *PriceState) SetPriceAt(nowMS int64, pair string, ask, bid float64) {
-	if p == nil {
+// SetPriceAt records the order-book prices of an instrument; a non-positive side is left untouched.
+func (p *PriceState) SetPriceAt(nowMS int64, ins *orm.Instrument, ask, bid float64) {
+	if p == nil || ins == nil {
 		return
 	}
 	p.lockPrices.Lock()
-	var askItem, bidItem core.Int64Flt
-	var hasAsk, hasBid bool
+	alias := quoteIsFiat(ins)
 	if ask > 0 {
-		askItem = core.Int64Flt{Int: nowMS, Val: ask}
-		p.askPrices[pair] = askItem
-		hasAsk = true
+		item := core.Int64Flt{Int: nowMS, Val: ask}
+		p.askPrices[ins.ID] = item
+		if alias {
+			p.ccyAsks[ins.Base] = item
+		}
 	}
 	if bid > 0 {
-		bidItem = core.Int64Flt{Int: nowMS, Val: bid}
-		p.bidPrices[pair] = bidItem
-		hasBid = true
-	}
-	base, quote, settle, _ := p.parser.Split(pair)
-	if core.IsFiat(quote) && (settle == "" || settle == quote) {
-		if hasAsk {
-			p.askPrices[base] = askItem
-		}
-		if hasBid {
-			p.bidPrices[base] = bidItem
+		item := core.Int64Flt{Int: nowMS, Val: bid}
+		p.bidPrices[ins.ID] = item
+		if alias {
+			p.ccyBids[ins.Base] = item
 		}
 	}
 	p.lockPrices.Unlock()
 }
 
-func (p *PriceState) SetPricesAt(nowMS int64, data map[string]float64, side string) {
-	if p == nil {
-		return
-	}
-	updateAsk := side == banexg.OdSideSell || side == ""
-	updateBid := side == banexg.OdSideBuy || side == ""
+func sideFlags(side string) (updateAsk, updateBid bool) {
+	updateAsk = side == banexg.OdSideSell || side == ""
+	updateBid = side == banexg.OdSideBuy || side == ""
 	if !updateBid && !updateAsk {
 		panic(fmt.Sprintf("invalid side: %v, use `banexg.OdSideBuy/OdSideSell` or ''", side))
 	}
+	return
+}
+
+// SetPricesAt records one price per instrument for the given side ("" = both sides).
+func (p *PriceState) SetPricesAt(nowMS int64, data []PricePoint, side string) {
+	if p == nil {
+		return
+	}
+	updateAsk, updateBid := sideFlags(side)
 	p.lockPrices.Lock()
-	for pair, price := range data {
-		item := core.Int64Flt{Int: nowMS, Val: price}
+	for _, point := range data {
+		if point.Ins == nil {
+			continue
+		}
+		item := core.Int64Flt{Int: nowMS, Val: point.Price}
+		alias := quoteIsFiat(point.Ins)
 		if updateAsk {
-			p.askPrices[pair] = item
+			p.askPrices[point.Ins.ID] = item
+			if alias {
+				p.ccyAsks[point.Ins.Base] = item
+			}
 		}
 		if updateBid {
-			p.bidPrices[pair] = item
+			p.bidPrices[point.Ins.ID] = item
+			if alias {
+				p.ccyBids[point.Ins.Base] = item
+			}
 		}
-		base, quote, settle, _ := p.parser.Split(pair)
-		if core.IsFiat(quote) && (settle == "" || settle == quote) {
-			if updateAsk {
-				p.askPrices[base] = item
-			}
-			if updateBid {
-				p.bidPrices[base] = item
-			}
+	}
+	p.lockPrices.Unlock()
+}
+
+// SetCcyPricesAt records currency prices (code -> value of one unit) for the given side ("" = both sides).
+func (p *PriceState) SetCcyPricesAt(nowMS int64, data map[string]float64, side string) {
+	if p == nil {
+		return
+	}
+	updateAsk, updateBid := sideFlags(side)
+	p.lockPrices.Lock()
+	for code, price := range data {
+		item := core.Int64Flt{Int: nowMS, Val: price}
+		if updateAsk {
+			p.ccyAsks[code] = item
+		}
+		if updateBid {
+			p.ccyBids[code] = item
 		}
 	}
 	p.lockPrices.Unlock()
@@ -252,19 +319,13 @@ func (p *PriceState) Reset() {
 	defer p.loadMu.Unlock()
 	p.lastLoadMS = 0
 	p.lockPrices.Lock()
-	p.bidPrices = make(map[string]core.Int64Flt)
-	p.askPrices = make(map[string]core.Int64Flt)
+	p.bidPrices = make(map[int32]core.Int64Flt)
+	p.askPrices = make(map[int32]core.Int64Flt)
+	p.ccyBids = make(map[string]core.Int64Flt)
+	p.ccyAsks = make(map[string]core.Int64Flt)
 	p.lockPrices.Unlock()
 	p.lockBars.Lock()
-	p.barPrices = make(map[string]core.Int64Flt)
+	p.barPrices = make(map[int32]core.Int64Flt)
+	p.ccyBars = make(map[string]core.Int64Flt)
 	p.lockBars.Unlock()
-}
-
-func (p *PriceState) setDataPrice(dst map[string]core.Int64Flt, nowMS int64, pair string, price float64) {
-	item := core.Int64Flt{Int: nowMS, Val: price}
-	dst[pair] = item
-	base, quote, settle, _ := p.parser.Split(pair)
-	if core.IsFiat(quote) && (settle == "" || settle == quote) {
-		dst[base] = item
-	}
 }

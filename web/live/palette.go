@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -49,7 +48,7 @@ func (h *apiHandlers) getPalette(c *fiber.Ctx) error {
 		}
 		query := strings.ToLower(strings.TrimSpace(raw))
 		privatePages := h.runEnv() != core.RunEnvDryRun && !h.hubCredentialsRequired()
-		if privatePages && h.runtime() && h.deps.SharedExecution == nil {
+		if privatePages && h.deps.SharedExecution == nil {
 			privatePages = !h.unboundAccount(account)
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
@@ -71,12 +70,7 @@ func (h *apiHandlers) paletteItems(account, query string) []paletteItem {
 		return items
 	}
 
-	var jobs map[string]map[string]*strat.StratJob
-	if h.runtime() {
-		jobs = h.deps.Strategies.JobMapsView(account)
-	} else {
-		jobs = strat.LegacyJobMapsSnapshot(account)
-	}
+	jobs := h.jobs(account)
 	symbols := make(map[string]struct{})
 	for environment, members := range jobs {
 		separator := strings.LastIndexByte(environment, '_')

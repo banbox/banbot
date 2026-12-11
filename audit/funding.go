@@ -6,8 +6,8 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 // FundingSnapshot is account-scoped venue evidence for [StartMS, StopMS).
@@ -68,9 +68,9 @@ func AuditFunding(venue FundingSnapshot, ledger FundingLedgerSnapshot) (FundingR
 	seen := map[string]bool{}
 	for _, row := range venue.Rows {
 		instrument, known := venue.Instruments[row.Symbol]
-		amount, amountErr := decimal.NewFromString(row.Amount)
-		mark, markErr := decimal.NewFromString(row.Mark)
-		rate, rateErr := decimal.NewFromString(row.Rate)
+		amount, amountErr := dnum.NewFromString(row.Amount)
+		mark, markErr := dnum.NewFromString(row.Mark)
+		rate, rateErr := dnum.NewFromString(row.Rate)
 		if row.ID == "" || seen[row.ID] || !known || instrument == "" || row.Currency != venue.Account.SettlementDomain || row.AtMS < venue.StartMS || row.AtMS >= venue.StopMS || amountErr != nil || markErr != nil || rateErr != nil || !mark.IsPositive() {
 			return report, fmt.Errorf("audit: invalid, duplicate or out-of-window venue funding %q", row.ID)
 		}

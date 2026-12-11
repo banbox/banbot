@@ -11,6 +11,11 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
+func definiteSubmitRefusal(ctx context.Context, err error) bool {
+	_, ok := venueSubmitRefusal(ctx, err)
+	return ok
+}
+
 func TestDefiniteSubmitRefusalCodeSet(t *testing.T) {
 	definite := []int{errs.CodeOrderRejected, errs.CodeInsufficientFunds, errs.CodeInsufficientMargin, errs.CodeReduceOnlyRejected, errs.CodePrecisionViolation, errs.CodeRiskLimit, errs.CodeOrderWouldTrigger}
 	for _, code := range definite {

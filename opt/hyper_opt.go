@@ -801,7 +801,7 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 	// 重置PairParams，避免影响传入参数
 	pol.PairParams = make(map[string]map[string]float64)
 	pol.Score = -998
-	if _, err := strat.NewChecked(pol); err != nil {
+	if err := strat.CheckPolicy(pol); err != nil {
 		return 0, err
 	}
 	params := pol.HyperParams()

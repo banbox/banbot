@@ -2,16 +2,18 @@ package dev
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
@@ -34,7 +36,6 @@ type DevServer struct {
 	mcpURL       string
 	researchRoot string
 
-	runtimeFor        RuntimeFactory
 	maintenance       DataToolsRunner
 	backtestPreflight func(*config.RunSpec) error
 	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
@@ -64,9 +65,6 @@ type DevServer struct {
 	fileOpMu sync.Mutex
 }
 
-// RuntimeFactory resolves one complete, identity-scoped data runtime.
-type RuntimeFactory func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error)
-
 // DataToolsRunner owns maintenance execution outside the web package.
 type DataToolsRunner func(context.Context, *data.RuntimeDeps, *DataToolsArgs, *utils.StagedPrg) *errs.Error
 
@@ -76,7 +74,6 @@ type DevDeps struct {
 	ConfigPaths []string
 	SetupOnly   bool
 	SetupArgs   *config.CmdArgs
-	RuntimeFor  RuntimeFactory
 	Maintenance DataToolsRunner
 	// BacktestPreflight validates engine configuration without opening services.
 	BacktestPreflight func(*config.RunSpec) error
@@ -89,7 +86,7 @@ func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
 	if deps.Data == nil || deps.Data.Config == nil || deps.Data.Config.DataDir == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "dev runtime configuration and data directory are required")
 	}
-	if !deps.SetupOnly && (deps.Data.Storage == nil || deps.Data.Symbols == nil || deps.Data.Core == nil || deps.Data.Clock == nil || deps.Data.Catalog == nil || deps.Data.Exchange == nil) {
+	if !deps.SetupOnly && (deps.Data.Storage == nil || deps.Data.Symbols == nil || deps.Data.Core == nil || deps.Data.Clock == nil || deps.Data.Catalog == nil || deps.Data.Markets.Len() == 0) {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "complete dev runtime dependencies are required")
 	}
 	return newDevServer(deps), nil
@@ -115,7 +112,7 @@ func newDevServer(deps DevDeps) *DevServer {
 		configPaths: append([]string(nil), deps.ConfigPaths...),
 		setupOnly:   deps.SetupOnly,
 		setupArgs:   setupArgs,
-		runtimeFor:  deps.RuntimeFor, maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
+		maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
 		deployment:      deploymentService{base: deps.DeploymentConfig, inspect: deps.InspectPaper},
 		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), clients: make(map[*WsClient]struct{})}
@@ -151,7 +148,7 @@ func (s *DevServer) logger() *zap.Logger {
 	return s.Data.Core.Log()
 }
 
-func (s *DevServer) symbols() *orm.SymbolState {
+func (s *DevServer) symbols() *orm.Catalog {
 	if s != nil && s.Data != nil {
 		return s.Data.Symbols
 	}
@@ -166,58 +163,116 @@ func dataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pg
 	if err != nil {
 		return nil, nil, err
 	}
-	return sess.WithSeriesSymbolState(deps.Symbols).WithExchange(deps.Exchange), conn, nil
+	return sess.WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
 }
 
-func (s *DevServer) identity() (string, string, error) {
+// markets are the markets of the dev runtime (label order), nil for a setup-only server.
+func (s *DevServer) markets() *exg.Markets {
 	if s == nil || s.Data == nil {
-		return "", "", fmt.Errorf("dev server data identity is required")
+		return nil
 	}
-	return s.Data.ResolveIdentity()
+	if s.Data.Markets.Len() > 0 {
+		return s.Data.Markets
+	}
+	if s.Data.Symbols != nil {
+		return s.Data.Symbols.Markets()
+	}
+	return nil
 }
 
-func (s *DevServer) dataFor(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
-	if s == nil || s.Data == nil {
-		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
+// marketRefs lists the runtime's markets for payloads: label, profile, data venue, trading venue, venue type.
+func (s *DevServer) marketRefs() []core.MarketRef {
+	refs := []core.MarketRef{}
+	if markets := s.markets(); markets.Len() > 0 {
+		refs = markets.Refs()
 	}
-	currentName, currentMarket, err := s.Data.ResolveIdentity()
+	return refs
+}
+
+// configMarketRefs describes the markets of a configuration (label order) in the shape core.State reports them.
+func configMarketRefs(cfg *config.Config) []core.MarketRef {
+	refs := []core.MarketRef{}
+	if cfg == nil {
+		return refs
+	}
+	for _, label := range cfg.MarketLabels() {
+		market := cfg.Markets[label]
+		if market == nil {
+			continue
+		}
+		refs = append(refs, core.MarketRef{Label: label, Profile: market.Profile, DataVenue: market.DataVenue(),
+			TradeVenue: market.TradeVenue(), Type: market.Type})
+	}
+	return refs
+}
+
+// configDataSource is the flat data-source evidence of a configuration shown beside a report or a draft: the
+// market labels and their data venues (comma separated, label order) and the data namespace.
+func configDataSource(cfg *config.Config, namespace any) map[string]any {
+	var labels, venues []string
+	for _, ref := range configMarketRefs(cfg) {
+		labels = append(labels, ref.Label)
+		if !slices.Contains(venues, ref.DataVenue) {
+			venues = append(venues, ref.DataVenue)
+		}
+	}
+	return map[string]any{"markets": strings.Join(labels, ","), "venues": strings.Join(venues, ","), "namespace": namespace}
+}
+
+// marketSymbols lists the instruments of the named markets of the runtime by canonical symbol (no label = every
+// market). Labels the runtime does not have are skipped.
+func (s *DevServer) marketSymbols(labels ...string) map[string]*orm.Instrument {
+	res := make(map[string]*orm.Instrument)
+	symbols := s.symbols()
+	if symbols == nil {
+		return res
+	}
+	for _, market := range s.markets().List() {
+		if len(labels) > 0 && !slices.Contains(labels, market.Label) {
+			continue
+		}
+		for symbol, ins := range symbols.MarketSymbols(market) {
+			if _, ok := res[symbol]; !ok {
+				res[symbol] = ins
+			}
+		}
+	}
+	return res
+}
+
+// market selects one market of the runtime by label. Without a label the runtime must have exactly one market:
+// with several the typed several-markets error tells the client to name one.
+func (s *DevServer) market(label, operation string) (*exg.MarketCtx, *errs.Error) {
+	return s.markets().Pick(operation, label, "the market parameter")
+}
+
+// dataFor returns the data dependencies scoped to one market of the runtime (its data venue), selected as in
+// market. The cleanup function is kept for callers that hold the view for the duration of a task.
+func (s *DevServer) dataFor(_ context.Context, label, operation string) (*data.RuntimeDeps, *exg.MarketCtx, func(), *errs.Error) {
+	if s == nil || s.Data == nil {
+		return nil, nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
+	}
+	market, err := s.market(label, operation)
 	if err != nil {
-		return nil, nil, errs.New(errs.CodeRunTime, err)
+		return nil, nil, nil, err
 	}
-	if name == "" {
-		name = currentName
+	deps := s.Data.ForMarket(market)
+	if deps.Exchange == nil {
+		return nil, nil, nil, errs.NewMsg(errs.CodeRunTime, "market %s has no data venue session", market.Label)
 	}
-	if market == "" {
-		market = currentMarket
+	return deps, market, func() {}, nil
+}
+
+// dataForSID returns the data dependencies of the market that serves an instrument (data.RuntimeDeps.For). An
+// instrument outside every market is still readable from storage through the unscoped dependencies.
+func (s *DevServer) dataForSID(sid int32) (*data.RuntimeDeps, *errs.Error) {
+	if s == nil || s.Data == nil {
+		return nil, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
-	if name == currentName && market == currentMarket {
-		return s.Data, func() {}, nil
+	if s.Data.Symbols == nil {
+		return s.Data, nil
 	}
-	if s.runtimeFor == nil {
-		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server runtime factory is required")
-	}
-	deps, cleanup, runErr := s.runtimeFor(ctx, name, market)
-	if runErr != nil {
-		return nil, nil, runErr
-	}
-	if cleanup == nil {
-		cleanup = func() {}
-	}
-	if deps == nil {
-		cleanup()
-		return nil, nil, errs.NewMsg(errs.CodeRunTime, "dev server runtime dependencies are required")
-	}
-	childName, childMarket, identityErr := deps.ResolveIdentity()
-	if identityErr != nil {
-		cleanup()
-		return nil, nil, errs.New(errs.CodeRunTime, identityErr)
-	}
-	if childName != name || childMarket != market {
-		cleanup()
-		return nil, nil, errs.NewMsg(errs.CodeParamInvalid,
-			"dev server runtime identity %q/%q does not match request %q/%q", childName, childMarket, name, market)
-	}
-	return deps, cleanup, nil
+	return s.Data.For(s.Data.Symbols.BySID(sid)), nil
 }
 
 func (s *DevServer) ParsePath(path string) string {

@@ -105,6 +105,10 @@ type packageService struct {
 	tasks map[string]*packageTask
 	build packageBuildFunc // nil uses runGoBuild
 	now   func() time.Time // nil uses time.Now
+	// running counts build goroutines that have not fully returned (work
+	// directory removal and task-center writes happen after the task status
+	// turns terminal); Wait on it before removing the data directory.
+	running sync.WaitGroup
 }
 
 func (p *packageService) clock() time.Time {
@@ -407,6 +411,7 @@ func (s *DevServer) createDeployPackage(c *fiber.Ctx) error {
 	s.packages.add(task)
 	started = true
 	center := s.registerPackageTask(ctx, req, fileName)
+	s.packages.running.Add(1)
 	go s.runPackageBuild(ctx, cancel, task, req, generated, dir, fileName, center, now)
 	return c.JSON(fiber.Map{"data": fiber.Map{
 		"task_id": id,
@@ -446,6 +451,7 @@ func (s *DevServer) finishPackageCenter(id int64, req packageRequest, name strin
 
 func (s *DevServer) runPackageBuild(ctx context.Context, cancel context.CancelFunc, task *packageTask, req packageRequest,
 	generated *packageConfigResult, dir, fileName string, center int64, now time.Time) {
+	defer s.packages.running.Done()
 	defer cancel()
 	defer func() {
 		s.finishBuild()

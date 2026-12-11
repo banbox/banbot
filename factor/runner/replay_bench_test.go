@@ -20,14 +20,14 @@ func BenchmarkStorageReplay1m(b *testing.B) {
 	query := func(_ context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 		rows := make([]*orm.DataSeries, 0, limit)
 		for ts := (start + 59999) / 60000 * 60000; ts < end && len(rows) < limit && ts <= int64(rowsPer)*60000; ts += 60000 {
-			rows = append(rows, &orm.DataSeries{Source: orm.SeriesSourceKline, Sid: sub.ExSymbol.ID, TimeMS: ts, EndMS: ts + 60000, TimeFrame: tf, Closed: true, ExSymbol: sub.ExSymbol,
+			rows = append(rows, &orm.DataSeries{Source: orm.SeriesSourceKline, Sid: sub.Ins.ID, TimeMS: ts, EndMS: ts + 60000, TimeFrame: tf, Closed: true, Ins: sub.Ins,
 				Values: map[string]any{"open": float64(ts) / 7, "high": float64(ts) / 6, "low": float64(ts) / 8, "close": float64(ts) / 7.5, "volume": float64(ts) / 3}})
 		}
 		return rows, nil
 	}
 	var streams []StorageStream
 	for sid := int32(1); sid <= streamsN; sid++ {
-		streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, ExSymbol: &orm.ExSymbol{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+		streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
 	}
 	options := StorageInputOptions{Namespace: "bench", PITPolicy: "static-approximation", FromMS: from, ToMS: from + int64(rowsPer)*60000, PageRows: 1000, PrefetchRows: 20000, Streams: streams, QueryPage: query}
 	setOwnedPages(&options)

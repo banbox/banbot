@@ -58,47 +58,46 @@ func TestStorageRangeCacheIsolation(t *testing.T) {
 	first := NewStorage(nil, true, t.Name()+":first").NewQueries(nil)
 	second := NewStorage(nil, true, t.Name()+":second").NewQueries(nil)
 	sibling := NewStorage(nil, true, first.Storage().Identity()).NewQueries(nil)
-	key := first.srangesKey(42, "kline_1m", "1m")
+	key := first.srangesKey(42, "bar_crypto_1m", "1m")
 	srangesCacheLock.Lock()
 	srangesCache[key] = &srangesCacheEntry{spans: []srangeSpan{{StartMs: 100, StopMs: 200, HasData: true}}}
 	srangesCacheLock.Unlock()
-	t.Cleanup(func() { first.deleteCachedSRanges(42, "kline_1m", "1m") })
-	if spans, ok := second.cachedSRangeSpans(42, "kline_1m", "1m"); ok || len(spans) != 0 {
+	t.Cleanup(func() { first.deleteCachedSRanges(42, "bar_crypto_1m", "1m") })
+	if spans, ok := second.cachedSRangeSpans(42, "bar_crypto_1m", "1m"); ok || len(spans) != 0 {
 		t.Fatal("another database observed uncommitted WAL coverage")
 	}
-	if spans, ok := sibling.cachedSRangeSpans(42, "kline_1m", "1m"); !ok || len(spans) != 1 {
+	if spans, ok := sibling.cachedSRangeSpans(42, "bar_crypto_1m", "1m"); !ok || len(spans) != 1 {
 		t.Fatal("same database lost read-after-write coverage")
 	}
-	second.deleteCachedSRanges(42, "kline_1m", "1m")
-	if _, ok := first.cachedSRangeSpans(42, "kline_1m", "1m"); !ok {
+	second.deleteCachedSRanges(42, "bar_crypto_1m", "1m")
+	if _, ok := first.cachedSRangeSpans(42, "bar_crypto_1m", "1m"); !ok {
 		t.Fatal("another database invalidated coverage")
 	}
 }
 
 func TestStorageBoundQueriesDoNotFallBackToLegacySymbols(t *testing.T) {
-	previous := swapDefaultSymbolState(NewSymbolState())
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-	legacy := &ExSymbol{ID: 7, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT"}
-	if err := loadDefaultSymbolState().CacheExSymbolChecked(legacy); err != nil {
+	other := NewCatalog()
+	legacy := &Instrument{ID: 7, Scope: "legacy", Kind: KindSpot, Symbol: "LEGACY/USDT", Base: "LEGACY", Quote: "USDT"}
+	if err := other.CacheChecked(legacy); err != nil {
 		t.Fatal(err)
 	}
-	explicit := NewSymbolStateWithIdentity("runtime", "spot")
-	bound := &ExSymbol{ID: 7, Exchange: "runtime", Market: "spot", Symbol: "BOUND/USDT"}
-	if err := explicit.CacheExSymbolChecked(bound); err != nil {
+	explicit := NewCatalogForVenue("runtime")
+	bound := &Instrument{ID: 7, Scope: "runtime", Kind: KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT"}
+	if err := explicit.CacheChecked(bound); err != nil {
 		t.Fatal(err)
 	}
 	q := NewWithStorage(nil, NewStorage(nil, true, "storage:bound"))
 	if got := q.symbolByID(7); got != nil {
 		t.Fatalf("storage-bound query fell back to legacy symbol %q", got.Symbol)
 	}
-	if got := q.WithSeriesSymbolState(explicit).symbolByID(7); got == nil || got.ID != bound.ID || got.Symbol != bound.Symbol {
+	if got := q.WithSeriesCatalog(explicit).symbolByID(7); got == nil || got.ID != bound.ID || got.Symbol != bound.Symbol {
 		t.Fatalf("explicit symbol state was not used: got=%+v", got)
 	}
 }
 
 func TestExplicitStorageSymbolMutationsRequireState(t *testing.T) {
 	q := NewWithStorage(nil, NewStorage(nil, true, "storage:requires-symbol-state"))
-	if _, err := q.AddSymbols(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
+	if _, err := q.AddInstruments(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
 		t.Fatalf("AddSymbols error = %v, want explicit symbol state error", err)
 	}
 	if err := q.SetListMS(context.Background(), SetListMSParams{ID: 1}); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
@@ -107,7 +106,7 @@ func TestExplicitStorageSymbolMutationsRequireState(t *testing.T) {
 	if err := q.SetAggRules(context.Background(), SetAggRulesParams{ID: 1}); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
 		t.Fatalf("SetAggRules error = %v, want explicit symbol state error", err)
 	}
-	if err := q.LoadExgSymbols("binance"); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
+	if err := q.LoadVenue("binance"); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
 		t.Fatalf("LoadExgSymbols error = %v, want explicit symbol state error", err)
 	}
 	if _, err := q.WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: 1, ClockValid: true}).GetAdjs(7); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
@@ -116,22 +115,21 @@ func TestExplicitStorageSymbolMutationsRequireState(t *testing.T) {
 }
 
 func TestGetAdjsUsesBoundStorageConnection(t *testing.T) {
-	previous := swapDefaultSymbolState(NewSymbolState())
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-	if err := loadDefaultSymbolState().CacheExSymbolChecked(&ExSymbol{
-		ID: 7, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT",
+	other := NewCatalog()
+	if err := other.CacheChecked(&Instrument{
+		ID: 7, Scope: "legacy", Kind: KindSpot, Symbol: "LEGACY/USDT", Base: "LEGACY", Quote: "USDT",
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	state := NewSymbolStateWithIdentity("runtime", banexg.MarketSpot)
-	if err := state.CacheExSymbolChecked(&ExSymbol{
-		ID: 7, Exchange: "runtime", Market: banexg.MarketSpot, Symbol: "BOUND/USDT",
+	state := NewCatalogForVenue("runtime")
+	if err := state.CacheChecked(&Instrument{
+		ID: 7, Scope: "runtime", Kind: KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	storage := NewStorage(nil, true, "storage:get-adjs")
-	q := NewWithStorage(nil, storage).WithSeriesSymbolState(state).WithKlineRuntimeOptions(KlineRuntimeOptions{
+	q := NewWithStorage(nil, storage).WithSeriesCatalog(state).WithKlineRuntimeOptions(KlineRuntimeOptions{
 		NowMS: 123, ClockValid: true,
 	})
 	if _, err := q.GetAdjs(7); err == nil || !strings.Contains(err.Error(), "storage pool is not configured") {
@@ -140,39 +138,39 @@ func TestGetAdjsUsesBoundStorageConnection(t *testing.T) {
 }
 
 func TestExplicitGetAdjsRequiresKlineRuntimeOptions(t *testing.T) {
-	state := NewSymbolStateWithIdentity("runtime", banexg.MarketSpot)
-	if err := state.CacheExSymbolChecked(&ExSymbol{
-		ID: 7, Exchange: "runtime", Market: banexg.MarketSpot, Symbol: "BOUND/USDT",
+	state := NewCatalogForVenue("runtime")
+	if err := state.CacheChecked(&Instrument{
+		ID: 7, Scope: "runtime", Kind: KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	q := NewWithStorage(nil, NewStorage(nil, true, "storage:get-adjs-options")).WithSeriesSymbolState(state)
+	q := NewWithStorage(nil, NewStorage(nil, true, "storage:get-adjs-options")).WithSeriesCatalog(state)
 	if _, err := q.GetAdjs(7); err == nil || !strings.Contains(err.Error(), "K-line runtime options") {
 		t.Fatalf("GetAdjs error = %v, want missing K-line runtime options error", err)
 	}
 }
 
 func TestExplicitSeriesQueryRequiresKlineRuntimeOptions(t *testing.T) {
-	state := NewSymbolStateWithIdentity("runtime", banexg.MarketSpot)
-	exs := &ExSymbol{ID: 7, Exchange: "runtime", Market: banexg.MarketSpot, Symbol: "BOUND/USDT"}
-	if err := state.CacheExSymbolChecked(exs); err != nil {
+	state := NewCatalogForVenue("runtime")
+	exs := &Instrument{ID: 7, Scope: "runtime", Kind: KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT"}
+	if err := state.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
-	q := NewWithStorage(nil, NewStorage(nil, true, "storage:series-options")).WithSeriesSymbolState(state)
+	q := NewWithStorage(nil, NewStorage(nil, true, "storage:series-options")).WithSeriesCatalog(state)
 	if _, err := q.QuerySeriesFields(exs, "1m", nil, 1, 2, 0, false); err == nil || !strings.Contains(err.Error(), "K-line runtime options") {
 		t.Fatalf("QuerySeriesFields error = %v, want missing K-line runtime options error", err)
 	}
 }
 
 func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
-	state := NewSymbolStateWithIdentity("runtime", banexg.MarketSpot)
-	exs := &ExSymbol{ID: 7, Exchange: "runtime", Market: banexg.MarketSpot, Symbol: "BOUND/USDT"}
-	if err := state.CacheExSymbolChecked(exs); err != nil {
+	state := NewCatalogForVenue("runtime")
+	exs := &Instrument{ID: 7, Scope: "runtime", Kind: KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT"}
+	if err := state.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
 	exchange := &listDateExchange{info: &banexg.ExgInfo{ID: "runtime", MarketType: banexg.MarketSpot}}
 	q := NewWithStorage(nil, NewStorage(nil, true, "storage:missing-clock")).
-		WithSeriesSymbolState(state).
+		WithSeriesCatalog(state).
 		WithExchange(exchange).
 		WithKlineRuntimeOptions(KlineRuntimeOptions{})
 	if _, err := q.QuerySeriesFields(exs, "1m", nil, 1, 2, 0, false); err == nil ||
@@ -201,13 +199,13 @@ func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
 }
 
 func TestExplicitSeriesQueryRequiresExchangeAdapter(t *testing.T) {
-	state := NewSymbolStateWithIdentity("runtime", banexg.MarketSpot)
-	exs := &ExSymbol{ID: 7, Exchange: "runtime", Market: banexg.MarketSpot, Symbol: "BOUND/USDT"}
-	if err := state.CacheExSymbolChecked(exs); err != nil {
+	state := NewCatalogForVenue("runtime")
+	exs := &Instrument{ID: 7, Scope: "runtime", Kind: KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT"}
+	if err := state.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
 	q := NewWithStorage(nil, NewStorage(nil, true, "storage:series-exchange")).
-		WithSeriesSymbolState(state).
+		WithSeriesCatalog(state).
 		WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: 123, ClockValid: true})
 	if _, err := q.QuerySeriesFields(exs, "1m", nil, 1, 2, 0, false); err == nil || !strings.Contains(err.Error(), "exchange adapter") {
 		t.Fatalf("QuerySeriesFields error = %v, want missing exchange adapter error", err)
@@ -221,15 +219,15 @@ func TestExplicitQueryStateIsUsedByEnsureListDates(t *testing.T) {
 		t.Fatalf("EnsureListDates error = %v, want explicit symbol state error", err)
 	}
 
-	state := NewSymbolStateWithIdentity("test", banexg.MarketSpot)
-	q = q.WithSeriesSymbolState(state)
+	state := NewCatalogForVenue("test")
+	q = q.WithSeriesCatalog(state)
 	if got, err := resolveQuerySymbolState(q, nil); err != nil || got != state {
 		t.Fatalf("query-bound state = %p, err=%v; want %p", got, err, state)
 	}
 }
 
 func TestExplicitSymbolStateConnDoesNotFallBackToLegacyStorage(t *testing.T) {
-	state := NewSymbolStateWithAllocator(NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir()))
+	state := NewCatalogWithAllocator(NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir()))
 	_, _, err := state.Conn(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
 		t.Fatalf("explicit symbol state connection error = %v, want fail-closed storage error", err)

@@ -151,7 +151,7 @@ func prepareFactorResearch(dataDir, dir, raw string) error {
 		return fmt.Errorf("research configuration requires 1–8 factor policies")
 	}
 	run := map[string]any{"run_policy": policies}
-	for _, key := range []string{"config_version", "time_range", "run_timeframes", "wallet_amounts", "stake_currency", "data", "execution"} {
+	for _, key := range []string{"config_version", "time_range", "run_timeframes", "wallet_amounts", "base_currency", "data", "execution"} {
 		if value, ok := src[key]; ok {
 			run[key] = value
 		}

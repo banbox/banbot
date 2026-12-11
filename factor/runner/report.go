@@ -45,7 +45,7 @@ type PairEpisode struct {
 // wX| at the decisions, in NAV fractions) is the proxy for a pair's cost.
 type PairResult struct {
 	Y, X         string
-	Episodes     []PairEpisode // at most 200 (the first ones); EpisodeCount is the true number
+	Episodes     []PairEpisode // the first ones, at most max(10, 400/pairs) per pair; EpisodeCount is the true number
 	EpisodeCount int
 	PnL          float64
 	Trades, Wins int

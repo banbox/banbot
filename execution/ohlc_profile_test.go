@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/core"
 	botexg "github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -150,7 +151,7 @@ func TestOHLCProfilePreservesSDKMarketsPrecisionAndFees(t *testing.T) {
 			exchange.orderType = &orderType
 			exchange.feeErr = errs.NewMsg(errs.CodeRunTime, "venue fee failure")
 			_, err = botexg.OrderFee(exchange, market.Symbol, &orderType, banexg.OdSideBuy, amount, price)
-			if err != exchange.feeErr || orderType != banexg.OdTypeLimitMaker {
+			if err != exchange.feeErr || orderType != core.OdTypeLimitMaker {
 				t.Fatalf("fee failure lost normalization: type=%s err=%v", orderType, err)
 			}
 		})

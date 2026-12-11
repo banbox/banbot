@@ -64,10 +64,10 @@ func TestApproxFundingCost(t *testing.T) {
 
 func TestGapRules(t *testing.T) {
 	hour := int64(3600_000)
-	if got := GapConfirmDelayMS(15*60_000, 20, 0); got != 48*hour+1 {
+	if got := GapConfirmDelayMS(nil, 0, 15*60_000, 20, 0); got != 48*hour+1 {
 		t.Fatalf("default minimum hours must dominate 20 bars of 15m: %d", got)
 	}
-	if got := GapConfirmDelayMS(24*hour, 20, 48); got != 20*24*hour+1 {
+	if got := GapConfirmDelayMS(nil, 0, 24*hour, 20, 48); got != 20*24*hour+1 {
 		t.Fatalf("bar count must dominate for 1d bars: %d", got)
 	}
 	if got := GapExitPrice(false, 100, 90); got != 90 {

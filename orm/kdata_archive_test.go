@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -66,12 +65,12 @@ func TestMaintenanceDownloadCancellationStopsFurtherAPIRequests(t *testing.T) {
 }
 
 func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
-	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, config.Data.BTNoKlineDownload, core.NetDisable
+	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable
 	core.BackTestMode = false
-	config.Data.BTNoKlineDownload = false
+	DefaultConfig().BTNoKlineDownload = false
 	core.NetDisable = false
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data.BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
+		core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
 	})
 
 	now := btime.UTCStamp()
@@ -98,12 +97,12 @@ func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
 }
 
 func TestFetchApiOHLCVSkipsVisionForRecentRange(t *testing.T) {
-	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, config.Data.BTNoKlineDownload, core.NetDisable
+	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable
 	core.BackTestMode = false
-	config.Data.BTNoKlineDownload = false
+	DefaultConfig().BTNoKlineDownload = false
 	core.NetDisable = false
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data.BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
+		core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
 	})
 
 	now := btime.UTCStamp()
@@ -120,12 +119,12 @@ func TestFetchApiOHLCVSkipsVisionForRecentRange(t *testing.T) {
 }
 
 func TestFetchApiOHLCVCanDisableArchive(t *testing.T) {
-	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, config.Data.BTNoKlineDownload, core.NetDisable
+	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable
 	core.BackTestMode = false
-	config.Data.BTNoKlineDownload = false
+	DefaultConfig().BTNoKlineDownload = false
 	core.NetDisable = false
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data.BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
+		core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
 	})
 
 	now := btime.UTCStamp()

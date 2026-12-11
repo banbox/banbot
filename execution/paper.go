@@ -3,20 +3,22 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/rule"
 	"strings"
 	"sync"
 )
 
 type paperPosition struct {
 	steps      int64
-	costBasis  decimal.Decimal
+	costBasis  dnum.Dec
 	instrument Instrument
 }
 type paperTotals struct {
-	slippage, turnover decimal.Decimal
+	slippage, turnover dnum.Dec
 	fills              int
 }
 
@@ -32,12 +34,20 @@ type paperOrder struct {
 	intent OrderIntent
 	client string
 	result QueryResult
+	// filled and feeState carry an order across partial fills (SetLiquidity): per-order fee minimums and
+	// caps are charged once over the whole order.
+	filled   int64
+	feeState rule.FeeState
+}
+
+func (o *paperOrder) open() bool {
+	return !o.result.Canceled && !o.result.Receipt.Rejected && o.filled < o.intent.Steps
 }
 
 type PaperAdapter struct {
 	journal             *paperJournal
 	mu                  sync.Mutex
-	cash, fee, slip     decimal.Decimal
+	cash, fee, slip     dnum.Dec
 	positions           map[string]paperPosition
 	fills               int
 	lastFill            FillReport
@@ -52,6 +62,87 @@ type PaperAdapter struct {
 	optionExpiries      map[string]string
 	terminalSettlements map[string]string
 	fillModel           PaperFillModel
+	market              map[string]MarketState // per instrument (SetMarketState)
+	rebind              func(Instrument) (Instrument, error)
+	// Rule-bound instruments are held as ledger positions: both directions, today / yesterday buckets,
+	// sell locks. positions keeps their net quantity for the paths that only need it.
+	detail    map[string]Position
+	days      map[string]int32      // trading day per calendar (RollDay)
+	recv      map[string]Receivable // declared, unpaid dividends
+	liquidity map[string]int64      // steps one fill can take per instrument (SetLiquidity); 0 = all
+	currency  string                // the account's settlement domain once bound to a store
+	cashFx    map[string]dnum.Dec   // cash in other currencies
+	events    map[string]string     // applied ledger events by id (ApplyBookEvent)
+}
+
+// SetMarketState tells the simulator the instrument's price band, status and session for the fills that
+// follow. It applies to rule-bound instruments only: a suspended instrument (or an opening order on a
+// close-only one) is rejected; a fill that is outside the session, in a call auction or blocked by the
+// price band does not happen, and a limit order rests until a later quote under a state that allows it.
+// A market order that cannot fill now is rejected. Fills pay the rule set's itemised fees.
+// A durable paper venue journals the state like every other venue fact, so a replay matches identically.
+func (a *PaperAdapter) SetMarketState(instrument string, state MarketState) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	previous, had := a.market[instrument]
+	err := a.mutatePaperLocked(context.Background(), paperOperation{Kind: "market", Market: &paperMarketOperation{instrument, state}}, func(context.Context) error {
+		a.setMarketLocked(instrument, state)
+		return nil
+	})
+	if err != nil {
+		if had {
+			a.market[instrument] = previous
+		} else {
+			delete(a.market, instrument)
+		}
+	}
+	return err
+}
+
+// MarkToMarket is the simulated venue's daily settlement of an instrument whose rule set settles by daily
+// mark: the variation against the position's basis moves to cash and the basis becomes the settlement
+// price. It returns the variation. The account ledger books the same event with Store.ApplyBookEvent.
+func (a *PaperAdapter) MarkToMarket(instrument string, price dnum.Dec) (dnum.Dec, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.positions[instrument]
+	if !ok || p.steps == 0 && !a.detailOpen(instrument) {
+		return dnum.Zero, nil
+	}
+	if p.instrument.Rules == nil || !p.instrument.settlement().DailyMark || !price.IsPositive() {
+		return dnum.Zero, fmt.Errorf("%w: daily mark-to-market of %s", ErrNotApplicable, instrument)
+	}
+	var variation dnum.Dec
+	err := a.mutatePaperLocked(context.Background(), paperOperation{Kind: "mark", Mark: &paperMarkOperation{instrument, price}}, func(context.Context) error {
+		variation = a.markLocked(instrument, price)
+		return nil
+	})
+	return variation, err
+}
+
+func (a *PaperAdapter) markLocked(instrument string, price dnum.Dec) dnum.Dec {
+	p := a.positions[instrument]
+	if _, held := a.detail[instrument]; held {
+		// both directions settle against their own basis
+		res, err := a.bookEventLocked(BookEvent{ID: "mark", Kind: EventMarkToMarket, Instrument: instrument, Price: price})
+		if err != nil {
+			return dnum.Zero
+		}
+		return res.Cash[p.instrument.SettlementCurrency]
+	}
+	lot := VirtualLot{Instrument: p.instrument, SignedSteps: p.steps, CostBasis: p.costBasis}
+	variation := lot.Unrealized(price)
+	p.costBasis = p.instrument.Notional(absSteps(p.steps), price)
+	a.positions[instrument] = p
+	a.cash = a.cash.Add(variation)
+	return variation
+}
+
+func (a *PaperAdapter) setMarketLocked(instrument string, state MarketState) {
+	if a.market == nil {
+		a.market = make(map[string]MarketState)
+	}
+	a.market[instrument] = state
 }
 
 type PaperFillModel string
@@ -100,15 +191,15 @@ func (a *PaperAdapter) StrategyFillCount(id StrategyID) int {
 	return a.totals[id].fills
 }
 
-func NewPaperAdapter(cash, fee, slip decimal.Decimal) (*PaperAdapter, error) {
+func NewPaperAdapter(cash, fee, slip dnum.Dec) (*PaperAdapter, error) {
 	return NewPaperAdapterWithFillModel(cash, fee, slip, PaperMidpoint)
 }
 
-func NewPaperAdapterWithFillModel(cash, fee, slip decimal.Decimal, model PaperFillModel) (*PaperAdapter, error) {
+func NewPaperAdapterWithFillModel(cash, fee, slip dnum.Dec, model PaperFillModel) (*PaperAdapter, error) {
 	if err := model.Validate(); err != nil {
 		return nil, err
 	}
-	if !cash.IsPositive() || fee.IsNegative() || slip.IsNegative() || slip.GreaterThanOrEqual(decimal.NewFromInt(1)) {
+	if !cash.IsPositive() || fee.IsNegative() || slip.IsNegative() || slip.GreaterThanOrEqual(dnum.NewFromInt(1)) {
 		return nil, errors.New("execution: invalid paper cash/costs")
 	}
 	return &PaperAdapter{fillModel: model, cash: cash, fee: fee, slip: slip, positions: map[string]paperPosition{}, totals: map[StrategyID]paperTotals{}, orders: map[string]*paperOrder{}, pending: map[string]*paperOrder{}, quotes: map[string]VisibleQuote{}, clients: map[string]string{}}, nil
@@ -123,6 +214,17 @@ func (a *PaperAdapter) submitLocked(ctx context.Context, o OrderIntent, client s
 	}
 	if err := o.Instrument.Validate(); err != nil {
 		return SubmitReceipt{}, err
+	}
+	if o.Instrument.Rules == nil && o.Instrument.RuleBound() {
+		// a journaled or stored intent carries no rule set; a rule-derived one is never matched as plain
+		if a.rebind == nil {
+			return SubmitReceipt{}, fmt.Errorf("%w: %s", ErrRulesUnbound, o.Instrument.ID)
+		}
+		bound, err := a.rebind(o.Instrument)
+		if err != nil {
+			return SubmitReceipt{}, err
+		}
+		o.Instrument = bound
 	}
 	if err := o.Instrument.CheckExecutionTime(o.SubmitAtMS); err != nil {
 		return SubmitReceipt{}, err
@@ -195,10 +297,10 @@ func (a *PaperAdapter) submitLocked(ctx context.Context, o OrderIntent, client s
 		return result.Receipt, nil
 	}
 	sign := int64(1)
-	mult := decimal.NewFromInt(1).Add(a.slip)
+	mult := dnum.NewFromInt(1).Add(a.slip)
 	if o.Side == Sell {
 		sign = -1
-		mult = decimal.NewFromInt(1).Sub(a.slip)
+		mult = dnum.NewFromInt(1).Sub(a.slip)
 	}
 	base := o.Observation.Price
 	if a.fillModel == PaperBidAsk || a.fillModel == PaperMidEntryMarketExit && o.ReduceOnly {
@@ -211,7 +313,7 @@ func (a *PaperAdapter) submitLocked(ctx context.Context, o OrderIntent, client s
 			base = o.Observation.Bid
 		}
 	} else if a.fillModel == PaperMidEntryMarketExit {
-		mult = decimal.NewFromInt(1)
+		mult = dnum.NewFromInt(1)
 	}
 	price := base.Mul(mult)
 	ticks := price.Div(o.Instrument.PriceTick)
@@ -221,7 +323,15 @@ func (a *PaperAdapter) submitLocked(ctx context.Context, o OrderIntent, client s
 		ticks = ticks.Floor()
 	}
 	price = ticks.Mul(o.Instrument.PriceTick)
-	if o.Limit.IsPositive() && (sign > 0 && price.GreaterThan(o.Limit) || sign < 0 && price.LessThan(o.Limit)) {
+	verdict, _ := o.Instrument.GuardFill(o.Side, !o.ReduceOnly, price.InexactFloat64(), a.market[o.Instrument.ID])
+	if verdict == FillRefused || verdict == FillDeferred && !o.Limit.IsPositive() {
+		result := QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: SubmitReceipt{ExchangeID: "paper:" + o.ID, Rejected: true}}
+		o.Allocations = append([]FillAllocation(nil), o.Allocations...)
+		a.orders[o.ID] = &paperOrder{intent: o, client: client, result: result}
+		a.clients[client] = o.ID
+		return result.Receipt, nil
+	}
+	if verdict == FillDeferred || o.Limit.IsPositive() && (sign > 0 && price.GreaterThan(o.Limit) || sign < 0 && price.LessThan(o.Limit)) {
 		result := QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: SubmitReceipt{ExchangeID: "paper:" + o.ID}}
 		o.Allocations = append([]FillAllocation(nil), o.Allocations...)
 		a.orders[o.ID] = &paperOrder{intent: o, client: client, result: result}
@@ -229,16 +339,26 @@ func (a *PaperAdapter) submitLocked(ctx context.Context, o OrderIntent, client s
 		a.clients[client] = o.ID
 		return result.Receipt, nil
 	}
-	receipt, err := a.fillLocked(o, price, o.SubmitAtMS, o.Observation.AtMS, false)
+	order := &paperOrder{intent: o, client: client, result: QueryResult{Found: true, Authoritative: true, Complete: true}}
+	receipt, err := a.fillLocked(order, price, o.SubmitAtMS, o.Observation.AtMS, false)
 	if err != nil {
 		return receipt, err
 	}
-	a.orders[o.ID] = &paperOrder{intent: o, client: client, result: QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: receipt}}
+	order.result.Receipt = receipt
+	a.orders[o.ID] = order
+	if order.open() {
+		a.pending[o.ID] = order // the rest fills at later quotes
+	}
 	a.clients[client] = o.ID
 	return receipt, nil
 }
 
-func (a *PaperAdapter) fillLocked(o OrderIntent, price decimal.Decimal, nowMS, sourceMS int64, maker bool) (SubmitReceipt, error) {
+// fillLocked fills what the instrument's liquidity allows of the order's remaining quantity and returns the
+// order's receipt with the new fill appended.
+func (a *PaperAdapter) fillLocked(order *paperOrder, price dnum.Dec, nowMS, sourceMS int64, maker bool) (SubmitReceipt, error) {
+	o := order.intent
+	receipt := order.result.Receipt
+	receipt.ExchangeID = "paper:" + o.ID
 	if err := o.Instrument.CheckExecutionTime(nowMS); err != nil {
 		return SubmitReceipt{}, err
 	}
@@ -247,34 +367,70 @@ func (a *PaperAdapter) fillLocked(o OrderIntent, price decimal.Decimal, nowMS, s
 		sign = -1
 	}
 	p := a.positions[o.Instrument.ID]
-	if p.steps != 0 {
+	if p.steps != 0 || a.detailOpen(o.Instrument.ID) {
 		previous, _ := payload(p.instrument)
 		incoming, _ := payload(o.Instrument)
 		if previous != incoming {
 			return SubmitReceipt{}, errors.New("execution: paper instrument descriptor changed with open exposure")
 		}
 	}
-	if o.ReduceOnly && (p.steps == 0 || (p.steps > 0) == (sign > 0) || o.Steps > absSteps(p.steps)) {
-		return SubmitReceipt{ExchangeID: "paper:" + o.ID, Rejected: true}, nil
+	steps := o.Steps - order.filled
+	if limit := a.liquidity[o.Instrument.ID]; limit > 0 {
+		steps = min(steps, limit)
 	}
-	cost := o.Instrument.Notional(o.Steps, price)
+	bucketed := o.Instrument.Hedged() || o.Instrument.UsesOffsets()
+	if !bucketed && o.ReduceOnly && (p.steps == 0 || (p.steps > 0) == (sign > 0) || steps > absSteps(p.steps)) {
+		return SubmitReceipt{ExchangeID: receipt.ExchangeID, Rejected: true}, nil
+	}
+	event := "paper-fill:" + o.ID
+	if n := len(receipt.Fills); n > 0 {
+		event = fmt.Sprintf("%s#%d", event, n)
+	}
+	cost := o.Instrument.Notional(steps, price)
 	fee := cost.Mul(a.fee).Round(o.Instrument.MoneyScale)
-	p.instrument = o.Instrument
-	realized, err := p.applyTrade(o.Side, EntryIntent, o.Steps, cost, fee)
-	if err != nil {
-		return SubmitReceipt{}, err
+	var fees *FeeBreakdown
+	if o.Instrument.Rules != nil {
+		// Rule-bound instruments are booked by the ledger: their rule set's itemised fees (the adapter's
+		// flat rate is the plain model), and for a market with open/close flags or two-sided positions the
+		// bucket the flag names. A fill the position cannot give is rejected like a venue would.
+		res, err := a.bookFillLocked(order, event, steps, price, nowMS, maker, !bucketed)
+		var rejection *OrderRejection
+		if errors.Is(err, ErrExceedsPosition) || errors.Is(err, ErrNotSellable) || errors.Is(err, ErrBucketShort) || errors.As(err, &rejection) {
+			if len(receipt.Fills) > 0 {
+				return SubmitReceipt{}, err // a partly filled order cannot turn into a rejection
+			}
+			return SubmitReceipt{ExchangeID: receipt.ExchangeID, Rejected: true}, nil
+		}
+		if err != nil {
+			return SubmitReceipt{}, err
+		}
+		itemised := res.Fee
+		fee, fees = itemised.Total, &itemised
+	} else {
+		p.instrument = o.Instrument
+		realized, err := p.applyTrade(o.Side, EntryIntent, steps, cost, fee)
+		if err != nil {
+			return SubmitReceipt{}, err
+		}
+		a.positions[o.Instrument.ID] = p
+		a.addCashLocked(o.Instrument.SettlementCurrency, tradeCash(o.Instrument, o.Side, cost, realized, fee))
 	}
-	a.positions[o.Instrument.ID] = p
-	a.cash = a.cash.Add(tradeCash(o.Instrument, o.Side, cost, realized, fee))
+	order.filled += steps
 	allocated := make(map[StrategyID]bool)
+	left := steps
 	for _, allocation := range o.Allocations {
 		t := a.totals[allocation.Strategy]
-		if !maker {
-			t.slippage = t.slippage.Add(o.Instrument.Notional(allocation.Steps, price.Sub(o.Observation.Price).Abs()))
+		part := allocation.Steps
+		if steps != o.Steps {
+			part = min(part, left) // a partial fill: in allocation order
+			left -= part
 		}
-		t.turnover = t.turnover.Add(o.Instrument.Notional(allocation.Steps, o.Observation.Price))
+		if !maker {
+			t.slippage = t.slippage.Add(o.Instrument.Notional(part, price.Sub(o.Observation.Price).Abs()))
+		}
+		t.turnover = t.turnover.Add(o.Instrument.Notional(part, o.Observation.Price))
 		a.totals[allocation.Strategy] = t
-		if allocation.Steps > 0 {
+		if part > 0 {
 			allocated[allocation.Strategy] = true
 		}
 	}
@@ -285,17 +441,18 @@ func (a *PaperAdapter) fillLocked(o OrderIntent, price decimal.Decimal, nowMS, s
 	}
 	a.fills++
 	a.lastSourceAt = sourceMS
-	a.lastFill = FillReport{EventID: "paper-fill:" + o.ID, OrderID: o.ID, Steps: o.Steps, Fee: fee, Price: price, Cost: cost, AtMS: nowMS}
-	return SubmitReceipt{ExchangeID: "paper:" + o.ID, Fills: []FillReport{a.lastFill}}, nil
+	a.lastFill = FillReport{EventID: event, OrderID: o.ID, Steps: steps, Fee: fee, Price: price, Cost: cost, AtMS: nowMS, Fees: fees}
+	receipt.Fills = append(append([]FillReport(nil), receipt.Fills...), a.lastFill)
+	return receipt, nil
 }
 
 // applyTrade shares the ledger's exact basis and partial-close rounding rules.
 // The position remains unchanged if quantity validation fails.
-func (p *paperPosition) applyTrade(side OrderSide, kind IntentKind, steps int64, cost, fee decimal.Decimal) (decimal.Decimal, error) {
+func (p *paperPosition) applyTrade(side OrderSide, kind IntentKind, steps int64, cost, fee dnum.Dec) (dnum.Dec, error) {
 	lot := VirtualLot{Instrument: p.instrument, SignedSteps: p.steps, CostBasis: p.costBasis}
 	realized, err := updateLot(&lot, side, kind, steps, cost, fee)
 	if err != nil {
-		return decimal.Zero, err
+		return dnum.Zero, err
 	}
 	p.steps, p.costBasis = lot.SignedSteps, lot.CostBasis
 	return realized, nil
@@ -333,12 +490,12 @@ func (a *PaperAdapter) checkQuoteLocked(ctx context.Context, instrument string, 
 
 // quoteFillsLocked returns the sorted resting orders the quote would fill and
 // their bound prices, without mutating anything.
-func (a *PaperAdapter) quoteFillsLocked(instrument string, q VisibleQuote) ([]string, map[string]decimal.Decimal) {
+func (a *PaperAdapter) quoteFillsLocked(instrument string, q VisibleQuote) ([]string, map[string]dnum.Dec) {
 	var ids []string
-	prices := make(map[string]decimal.Decimal)
+	prices := make(map[string]dnum.Dec)
 	for id, order := range a.pending {
 		o := order.intent
-		if o.Instrument.ID != instrument || !o.Limit.IsPositive() || order.result.Canceled || order.result.Receipt.Rejected || len(order.result.Receipt.Fills) > 0 {
+		if o.Instrument.ID != instrument || !order.open() || !o.Limit.IsPositive() && order.filled == 0 {
 			continue
 		}
 		if q.AtMS <= o.Observation.AtMS || q.ReceivedMS <= o.SubmitAtMS {
@@ -348,10 +505,19 @@ func (a *PaperAdapter) quoteFillsLocked(instrument string, q VisibleQuote) ([]st
 		// original intent used for idempotent submission identity.
 		ticks, remainder := o.Limit.QuoRem(o.Instrument.PriceTick, 0)
 		if o.Side == Sell && remainder.IsPositive() {
-			ticks = ticks.Add(decimal.NewFromInt(1))
+			ticks = ticks.Add(dnum.NewFromInt(1))
 		}
 		price := ticks.Mul(o.Instrument.PriceTick)
+		if !o.Limit.IsPositive() {
+			// the rest of a partly filled market order takes the touch
+			if price = q.Ask; o.Side == Sell {
+				price = q.Bid
+			}
+		}
 		if price.IsPositive() && (o.Side == Buy && q.Ask.LessThanOrEqual(price) || o.Side == Sell && q.Bid.GreaterThanOrEqual(price)) {
+			if verdict, _ := o.Instrument.GuardFill(o.Side, !o.ReduceOnly, price.InexactFloat64(), a.market[instrument]); verdict != FillAllowed {
+				continue
+			}
 			ids = append(ids, id)
 			prices[id] = price
 		}
@@ -360,15 +526,17 @@ func (a *PaperAdapter) quoteFillsLocked(instrument string, q VisibleQuote) ([]st
 	return ids, prices
 }
 
-func (a *PaperAdapter) fillQuoteOrdersLocked(ids []string, prices map[string]decimal.Decimal, nowMS, atMS int64) error {
+func (a *PaperAdapter) fillQuoteOrdersLocked(ids []string, prices map[string]dnum.Dec, nowMS, atMS int64) error {
 	for _, id := range ids {
 		order := a.orders[id]
-		receipt, err := a.fillLocked(order.intent, prices[id], nowMS, atMS, true)
+		receipt, err := a.fillLocked(order, prices[id], nowMS, atMS, order.intent.Limit.IsPositive())
 		if err != nil {
 			return err
 		}
 		order.result.Receipt = receipt
-		delete(a.pending, id)
+		if !order.open() {
+			delete(a.pending, id)
+		}
 	}
 	return nil
 }
@@ -390,7 +558,7 @@ func (a *PaperAdapter) cancelLocked(ctx context.Context, exchangeID string) (boo
 	if !ok {
 		return false, errors.New("execution: paper cancel order absent")
 	}
-	if len(order.result.Receipt.Fills) == 0 && !order.result.Receipt.Rejected {
+	if order.open() {
 		order.result.Canceled = true
 		delete(a.pending, order.intent.ID)
 	}
@@ -443,17 +611,17 @@ func (a *PaperAdapter) Snapshot(ctx context.Context) (VenueSnapshot, error) {
 	}
 	var open []QueryResult
 	for _, order := range a.pending {
-		if !order.result.Canceled && !order.result.Receipt.Rejected && len(order.result.Receipt.Fills) == 0 {
+		if order.open() {
 			open = append(open, order.result)
 		}
 	}
 	sort.Slice(open, func(i, j int) bool { return open[i].Receipt.ExchangeID < open[j].Receipt.ExchangeID })
-	return VenueSnapshot{Cash: a.cash.String(), Positions: positions, OpenOrders: open}, nil
+	return VenueSnapshot{Cash: a.cash.String(), Positions: positions, Buckets: a.bucketsLocked(), OpenOrders: open}, nil
 }
 
 // ApplyCash is an explicit simulated venue adjustment. Account funding uses
 // the same operation under its shared ledger/journal transaction.
-func (a *PaperAdapter) ApplyCash(amount decimal.Decimal) error {
+func (a *PaperAdapter) ApplyCash(amount dnum.Dec) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.mutatePaperLocked(context.Background(), paperOperation{Kind: "cash", Cash: &amount}, func(context.Context) error { a.cash = a.cash.Add(amount); return nil })

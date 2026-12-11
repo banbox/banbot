@@ -2,48 +2,77 @@
 
 orm 包提供了数据库访问和数据模型定义的功能。
 
-## Runtime 存储与符号状态
+## Runtime 存储与品种目录
 
-显式运行器将 `orm.Storage` 和 `orm.SymbolState` 注入 Runtime。Storage 是连接与后端能力的显式依赖，SymbolState 保存任务自己的符号索引、订阅和恢复目录；创建共享外部资源的入口负责关闭它们。`Setup`、`Conn` 等包级接口保留给旧调用链，不能用来获取另一个 Runtime 的任务状态。
+显式运行器将 `orm.Storage` 和 `orm.Catalog` 注入 Runtime。Storage 是连接与后端能力的显式依赖，Catalog 保存任务自己的品种目录（证券主表的内存视图）、订阅和恢复目录；创建共享外部资源的入口负责关闭它们。进程级只保留默认存储与连接池（`Setup`、`Conn`、`CurrentStorage`、`DefaultSeriesRepo`/`DefaultSeriesStore`），它们不携带任何任务的品种目录。
 
 ## 重要结构体
 
 ### AdjFactor
-价格调整因子结构体，用于处理前复权、后复权等价格调整。
+品种复权线上的一个存储点（表 `adj_factors`，QuestDB 为 `adj_factors_q`），表示从 `StartMs` 到下一个点之间的状态。
 
 字段：
-- `Sid int32` - 交易对ID
-- `SubID int32` - 子交易对ID
-- `StartMs int64` - 开始时间戳（毫秒）
-- `Factor float64` - 调整因子值
+- `Sid int32` - 品种 sid
+- `SubID int32` - 连续合约从 `StartMs` 起交易的合约 sid，普通品种为 0
+- `StartMs int64` - 除权时间或换月时间（UTC 毫秒）
+- `Factor float64` - 累计后复权价格因子
+- `Share float64` - 累计股本因子，未知时为 1
 
-### Calendar
-交易日历结构体，用于记录交易时间段。
+### 交易日历
+`(s *Instrument) Calendar() *calendar.Calendar` 返回品种的交易日历；nil 品种、全天交易的品种以及未经品种目录发布的品种返回 `calendar.FullDay`。`(s *Catalog) Calendar(ins *Instrument)` 对不是由该目录发布的品种同样有效。
 
-字段：
-- `Market string` - 市场或日历名称
-- `StartMs int64` - 开始时间戳（毫秒）
-- `StopMs int64` - 结束时间戳（毫秒）
-
-### ExSymbol
-交易对信息结构体，包含交易所和交易对的基本信息。
+### Instrument
+证券主表中一个品种的一个版本。身份为 `(Scope, Symbol)`：上市品种的 `Scope` 是上市交易所的 ISO 10383 MIC，其余（加密、场外）是场所 ID（如 `binance`），自定义/抽象品种为 `ScopeCustom`（`custom`）。同一上市品种经多个场所访问仍是同一个 `Instrument`、同一个 `ID`。
 
 字段：
-- `ID int32` - 交易对ID
-- `Exchange string` - 交易所名称
-- `ExgReal string` - 实际交易所标识
-- `Market string` - 市场类型
-- `Symbol string` - 交易对符号
-- `Combined bool` - 是否为组合交易对
-- `ListMs int64` - 上市时间戳（毫秒）
-- `DelistMs int64` - 退市时间戳（毫秒）
+- `ID int32` - sid，每个 `(Scope, Symbol)` 只分配一次
+- `Ver int64` - 版本生效时间（UTC 微秒），0 表示尚未落库
+- `Symbol string`、`Scope string` - 身份
+- `Asset string` - 资产类别（banexg `Asset*`：crypto/stock/etf/index/future/forex/cfd/bond），空按 crypto
+- `Kind string` - 合约形态：`KindSpot`/`KindPerp`/`KindFuture`/`KindOption`，空按 spot
+- `Inverse bool` - 是否反向（币本位）合约
+- `Product string` - 衍生品的品种根
+- `Base`、`Quote`、`Settle string` - 基础、计价、结算币种（字段，不从符号解析）
+- `Multiplier`、`Tick`、`TickLadder`、`Lot`、`MinQty`、`Fractional`、`MarginRate`、`MaxLeverage`、`Maker`、`Taker` - 交易规则事实
+- `ListMs`、`DelistMs`、`Expiry int64`，`Strike float64`，`OptType string`，`UnderlyingSid int32` - 上市、退市、到期与期权信息
+- `CalendarID`、`TZ string` - 交易日历与时区
+- `Status string` - 特殊状态，空为正常
+- `RuleOverrides string` - 品种自身的规则覆盖（JSON）
+- `Combined bool` - 是否为组合品种
 - `AggRules string` - 自定义字段聚合规则 JSON
+- `Rules InsRules`、`Fees InsFees`、`Margin rule.SpecMargin` - 其余规则、费用、保证金事实（JSON 列）
+
+方法：`Key()` 返回 `scope:symbol`；`IsContract()` 判断是否为合约（perp/future/option）；`Spec()` 还原 `rule.Spec`；`ToShort()` 返回展示名；`BarFamily()`、`BarTable(timeFrame)` 返回所属行情表族与物理表；`Calendar()` 返回交易日历；`VerTime()` 返回版本时间；`Clone()`、`SameFacts(o)`；需要市场类型字符串时只在 banexg 边界用 `exg.MarketTypeOf(kind, inverse)`；其余使用 `Asset`、`Kind`、`Inverse` 与市场标签（`Catalog.MarketLabel(ins)`）。
+
+主表按版本追加：只有落库事实变化时才写入新版本，sid 不变。`NewInstrument(venueID string, info *banexg.ExgInfo, market *banexg.Market) (*Instrument, error)` 由交易所市场构建品种（`ID`、`Ver` 未设置）。
+
+### SymbolAlias
+某个来源对品种的写法到 sid 的映射。
+
+字段：
+- `Sid int32` - 品种ID
+- `Source string` - 来源；场所别名为场所 ID
+- `RawID string` - 来源自己的代码；场所别名为该场所的符号
+- `StartMs`、`EndMs int64` - 生效区间 `[StartMs, EndMs)`，`EndMs` 为 0 表示未结束
+
+### 行情表族（BarFamily）
+K 线按资产形态存入不同的表族，物理表名为 `bar_<family>_<tf>`（`BarTable(family, timeFrame)`），存储周期为 `1m`、`5m`、`15m`、`1h`、`1d`（`StoredKlineTimeframes()`）。每个表族在 `open/high/low/close/volume` 之外有自己的列：
+
+| 表族 | 品种 | 额外列 |
+| --- | --- | --- |
+| `crypto`（`BarFamilyCrypto`） | 加密资产，以及未设置 `Asset` 的品种 | `quote`、`buy_volume`、`trade_num` |
+| `stock`（`BarFamilyStock`） | 股票、ETF、指数 | `amount`、`pre_close`、`limit_up`、`limit_down` |
+| `future`（`BarFamilyFuture`） | 期货，以及股票/ETF/指数期权 | `amount`、`oi`、`settle`、`pre_settle` |
+| `bond`（`BarFamilyBond`） | 债券 | `amount`、`pre_close`、`limit_up`、`limit_down`、`yield`、`accrued` |
+| `fx`（`BarFamilyFX`） | 外汇、CFD | 无 |
+
+`BarFamilyFor(asset, kind string) *BarFamily` 与 `Instrument.BarFamily()` 返回品种所属表族，`Instrument.BarTable(timeFrame)` 返回其物理表；`BarFamilies()`、`BarFamilyByName(name)`、`ParseBarTable(table)`、`IsBarTable(table)`、`BarTables(timeFrame)`、`StoredBarTables()` 用于枚举与解析。`BarFamily.Fields` 中的每个 `BarField` 给出列名、类型（`float`/`int`）、聚合规则 `Agg`（first/max/min/last/sum）与复权缩放类别 `Adj`（`AdjScalePrice`/`AdjScaleVolume`/`AdjScaleNone`）。`oi` 与 `settle` 只写在当日的日线上；`pre_close`、`limit_up`、`limit_down`、`settle`、`pre_settle`、`oi` 来自场所的涨跌停与结算能力（`EnrichBars`），不来自 K 线本身。列名常量：`FieldAmount`、`FieldPreClose`、`FieldLimitUp`、`FieldLimitDown`、`FieldSettle`、`FieldPreSettle`、`FieldYield`、`FieldAccrued`、`FieldOpenInterest`。
 
 ### InsKline
 K线插入任务结构体，用于管理K线数据的插入操作。
 
 字段：
-- `Sid int32` - 交易对ID
+- `Sid int32` - 品种 sid
 - `Timeframe string` - 时间周期
 - `Ts time.Time` - 任务创建时间
 - `StartMs int64` - 开始时间戳（毫秒）
@@ -53,7 +82,7 @@ K线插入任务结构体，用于管理K线数据的插入操作。
 时序数据覆盖范围结构体，用于记录 K 线和自定义序列的已覆盖或确认无数据区间。
 
 字段：
-- `Sid int32` - 交易对ID
+- `Sid int32` - 品种 sid
 - `Table string` - 物理时序表名
 - `Timeframe string` - 时间周期
 - `StartMs int64` - 开始时间戳（毫秒）
@@ -64,7 +93,7 @@ K线插入任务结构体，用于管理K线数据的插入操作。
 未完成 K 线数据结构体，包含尚未闭合的原始数据。
 
 字段：
-- `Sid int32` - 交易对ID
+- `Sid int32` - 品种 sid
 - `StartMs int64` - 开始时间戳（毫秒）
 - `StopMs int64` - 结束时间戳（毫秒）
 - `ExpireMs int64` - 未完成 K 线过期时间戳（毫秒）
@@ -83,17 +112,22 @@ K线插入任务结构体，用于管理K线数据的插入操作。
 
 字段：
 - `PairTFKline *banexg.PairTFKline` - 基础K线数据
-- `Sid int32` - 交易对ID
+- `Sid int32` - 品种 sid
 - `Adj *AdjInfo` - 价格调整信息
 - `IsWarmUp bool` - 是否为预热数据
+
+### 连续合约换月表
+`Instrument.Combined` 的品种按 `adj_factors` 里的换月表（`sub_id` = 该段合约 sid，`factor` 累计后复权因子）逐段读取各自合约的 K 线，行的 `Adj.Instrument` 为所属合约。换月表由本地已存的各合约日线派生（`(q *Queries) SyncRollTable(ctx, cont *Instrument, rule RollRule) (*RollSyncResult, *errs.Error)`，只追加、不改写已存点，冲突在 `RollSyncResult.Conflicts` 中上报）或由场所派生（`SyncRollTableFromVenue(ctx, cont, fetcher banexg.ContractChainFetcher, params)`，按场所给出的当前主力合约追加）。`RollRule{Kind, Rank, LeadDays, ExpiryDays}` 的 `Kind` 为 `RollKindLead`（`lead`，默认）、`RollKindCalendar`（`calendar`）或 `RollKindVenue`（`venue`）。`Catalog.ContractsOf(cont)` 返回连续合约对应的各到期合约，`Catalog.RollRuleOf(ins)` 返回其规则，`(q *Queries) MappedContract(ctx, cont, atMS)` 返回某时刻生效的合约。价格比例沿用复权因子机制：`factor_new = factor_old × 旧收盘/新收盘`，随 `markets.<label>.adjust` 生效，不支持加法/panama。配置与策略侧行为见[连续合约](../guide/strat_custom.md#continuous)。
 
 ### AdjInfo
 价格调整信息结构体，包含复权相关的详细信息。
 
 字段：
-- `ExSymbol *ExSymbol` - 交易对信息
-- `Factor float64` - 原始相邻复权因子
-- `CumFactor float64` - 累计复权因子
+- `*Instrument` - 品种信息（嵌入）
+- `Factor float64` - 该段的累计后复权因子
+- `Share float64` - 该段的累计股本因子
+- `CumFactor float64` - 已应用到行上的价格比
+- `VolFactor float64` - 已应用到行上的数量比
 - `StartMS int64` - 开始时间戳（毫秒）
 - `StopMS int64` - 结束时间戳（毫秒）
 
@@ -103,7 +137,6 @@ K线数据聚合配置结构体，用于管理不同时间周期的K线聚合。
 字段：
 - `TimeFrame string` - 时间周期
 - `MSecs int64` - 周期毫秒数
-- `Table string` - 数据表名
 - `AggFrom string` - 聚合来源
 - `AggStart string` - 聚合开始时间
 - `AggEnd string` - 聚合结束时间
@@ -129,24 +162,24 @@ type DataSeries struct {
     TimeFrame string
     Closed, IsWarmUp bool
     Values map[string]any
-    ExSymbol *ExSymbol
+    Ins *Instrument
     Adj *AdjInfo
 }
 ```
 
 DataRecord 是持久行，DataSeries 是回测/实盘事件。时间单位为毫秒，区间为 `[TimeMS,EndMS)`。Values 保留 Go 具体类型和显式 nil；直接 map 查找可区分 NULL 与缺键。存储只写 schema 声明列：`int` 规范化为 int64，`float` 为 float64，JSON 经数据库编码；固定列往返不能恢复原始缺键或所有 Go 类型。
 
-读取数据库 NULL 时对应键仍存在，值为 nil。K 线整行写入仅对缺键的 `quote`/`buy_volume` 使用 0.0、`trade_num` 使用 0；其他缺键写 NULL，显式 nil 不触发这些缺键默认值。通用序列的未声明字段不写入数据库。
+读取数据库 NULL 时对应键仍存在，值为 nil。K 线整行写入仅对表族中声明零填充的列在缺键时写零（crypto 表族的 `quote`/`buy_volume` 为 0.0、`trade_num` 为 0）；其他缺键写 NULL，显式 nil 不触发这些缺键默认值。通用序列的未声明字段不写入数据库。
 
 ### Subscription
 
-`orm.Subscription` 是引擎无关的数据依赖，`strat.DataSub` 为其别名。Source、ExSymbol、TimeFrame 指定数据流，WarmupNum 指定预热观测量，Fields 控制原始字段投影，SeriesFields 选择派生数值历史。
+`orm.Subscription` 是引擎无关的数据依赖，`strat.DataSub` 为其别名。Source、Ins、TimeFrame 指定数据流，WarmupNum 指定预热观测量，Fields 控制原始字段投影，SeriesFields 选择派生数值历史。
 
 - Frequency 默认 `FrequencyBar`；不规则数据使用 `FrequencyEvent` 和 `TimeFrame: "event"`，K 线不能使用 event。
 - Projection 默认 `ProjectionDefault`；给出 Fields 时自动为 `ProjectionSelected`；`ProjectionAll` 请求全部字段。default/all 不能同时携带 Fields，selected 必须有字段。
-- `NormalizeSubscription` 校验声明，要求有效 ExSymbol/SID；event 仍需 reader 支持，计数预热需数据源实现 `ObservationWarmupSource`。
+- `NormalizeSubscription` 校验声明，要求有效 Ins/SID；event 仍需 reader 支持，计数预热需数据源实现 `ObservationWarmupSource`。
 
-`StreamKey{Source,SID,TimeFrame}` 标识流，不含 consumer 或账户。策略侧省略 ExSymbol 的订阅模板由 job 补齐后再规范化。
+`StreamKey{Source,SID,TimeFrame}` 标识流，不含 consumer 或账户。策略侧省略 Ins 的订阅模板由 job 补齐后再规范化。
 
 ### SeriesStore 与 BoundSeriesStore
 
@@ -179,16 +212,16 @@ _ = events
 
 ### KLineSeriesStore 与 K 线字段读取
 
-独立 SeriesStore 写完整记录。`NewKLineSeriesInfo` / `NewKLineSeriesStoreWithStorage(info, storage)` 定义并写既有 K 线的扩展列，`Write(ctx,target,rows)` 更新已有 `(sid,time)` 行；缺少目标 K 线时失败。不要把扩展标签 Name 当成独立 source，策略订阅仍使用 `Source: "kline"`。
+独立 SeriesStore 写完整记录。`NewKLineSeriesInfo` / `NewKLineSeriesStoreWithStorage(info, storage)` 定义并写既有 K 线的扩展列，`Write(ctx,target,rows)` 更新目标品种所属表族表中已有的 `(sid,time)` 行，缺少目标 K 线时失败；`Read(ctx,target,startMS,endMS,limit)` 读取，`EnsureFor(ctx,target)` 为该品种的表族补齐扩展列。不要把扩展标签 Name 当成独立 source，策略订阅仍使用 `Source: "kline"`。
 
 `GetSeries/AutoFetchSeries` 返回 `([]*AdjInfo, []*DataSeries, *errs.Error)`，前者为复权信息，后者为未复权的原始价格序列；显式 Queries 提供 `GetSeriesFields`、`QuerySeriesFields` 和批量字段投影接口。未指定字段时读取默认 K 线字段；指定时按投影读取，后续 feeder/回调保留 Values。下文 GetOHLCV/AutoFetchOHLCV 是默认 K 线兼容视图，不应通过这些固定字段 API 传递任意自定义列。
 
 常用字段读取签名如下（`q` 为所属 Storage 的 Queries，并通过 `WithKlineRuntimeOptions` 绑定任务选项；`limit=0` 不限制行数，应自行按窗口分页）：
 
 ```go
-func (q *Queries) QuerySeriesFields(exs *ExSymbol, timeframe string, fields []string,
+func (q *Queries) QuerySeriesFields(exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error)
-func (q *Queries) GetSeriesFields(exs *ExSymbol, timeframe string, fields []string,
+func (q *Queries) GetSeriesFields(exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error)
 ```
 
@@ -202,6 +235,8 @@ func (q *Queries) GetSeriesFields(exs *ExSymbol, timeframe string, fields []stri
 | --- | --- |
 | `SeriesSourceKline`、`SeriesSourceMarkKline`、`SeriesSourceIndexKline`、`SeriesSourcePremiumKline`、`SeriesSourceFundingRate`、`SeriesSourceOpenInterest` | source 名称：`kline`、`mark_kline`、`index_kline`、`premium_kline`、`funding_rate`、`open_interest` |
 | `DefaultPriceKlineTF`、`DefaultFundingRateTF`、`DefaultOpenInterestTF` | 默认周期 `1m`、`8h`、`5m` |
+| `SeriesSourceBondInfo`、`SeriesSourceOptGreeks`、`SeriesSourceFXRate`、`SeriesSourceYieldCurve`、`SeriesSourceSwapRate` | 参考序列 source：`bond_info`、`opt_greeks`、`fx_rate`、`yield_curve`、`swap_rate` |
+| `SeriesSourceFinIncome`、`SeriesSourceFinBalance`、`SeriesSourceFinCashflow`、`SeriesSourceFinValuation` | 基本面 source：`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation` |
 | `FieldOpenInterest`、`FieldOpenInterestValue`、`FieldTopLSPosRatio`、`FieldTopLSAccRatio`、`FieldGlobalLSRatio`、`FieldTakerLSVolRatio` | `open_interest` 字段名 `oi`、`oi_value`、`top_ls_pos_ratio`、`top_ls_acc_ratio`、`global_ls_ratio`、`taker_ls_vol_ratio` |
 
 ```go
@@ -213,17 +248,22 @@ NewPriceKlineSeriesInfo(source, timeFrame string) *SeriesInfo
 NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
+NewBondInfoSeriesInfo() *SeriesInfo
+NewOptGreeksSeriesInfo() *SeriesInfo
+NewFXRateSeriesInfo() *SeriesInfo
+NewYieldCurveSeriesInfo() *SeriesInfo
+NewSwapRateSeriesInfo() *SeriesInfo
 ```
 
-`New*SeriesInfo` 传空周期时使用该源的默认周期。周期与字段辅助函数：`OpenInterestTimeFrames()`、`IsOpenInterestTimeFrame(tf)`、`PriceKlineTimeFrames()`、`IsPriceKlineTimeFrame(tf)`、`IsPriceKlineSource(source)`，以及返回默认字段名的 `DefaultFundingRateFields()`、`DefaultOpenInterestFields()`、`DefaultPriceKlineFields()` 和返回字段定义的 `OpenInterestSeriesFields()`、`PriceKlineSeriesFields()`。
+带周期参数的 `New*SeriesInfo` 传空周期时使用该源的默认周期。周期与字段辅助函数：`OpenInterestTimeFrames()`、`IsOpenInterestTimeFrame(tf)`、`PriceKlineTimeFrames()`、`IsPriceKlineTimeFrame(tf)`、`IsPriceKlineSource(source)`，以及返回默认字段名的 `DefaultFundingRateFields()`、`DefaultOpenInterestFields()`、`DefaultPriceKlineFields()` 和返回字段定义的 `OpenInterestSeriesFields()`、`PriceKlineSeriesFields()`。
 
-`RegisterFieldAggRule(field, rule string) bool` 为字段注册默认聚合规则名（`ExSymbol.AggRules` 未覆盖时生效）；`RegisterAggRule(name string, fn AggRuleFunc) bool` 注册自定义规则。规则不存在或参数为空时返回 false。
+`RegisterFieldAggRule(field, rule string) bool` 为字段注册默认聚合规则名（`Instrument.AggRules` 未覆盖时生效）；`RegisterAggRule(name string, fn AggRuleFunc) bool` 注册自定义规则。规则不存在或参数为空时返回 false。
 
 ### 聚合与复权
 
-`ResampleSeriesRecords`、`ResampleDataSeries` 按字段聚合；`ExSymbol.AggRules` 存储 JSON 列规则，`RegisterAggRule` 注册自定义规则。支持 first/last/min/max/sum/avg/mid；未配置的扩展字段使用 last。first/last 保留选中原始值，数值规则进行类型转换，并有各自 NULL/缺字段校验；聚合结果不等于完整复制输入。
+`ResampleSeriesRecords`、`ResampleDataSeries` 按字段聚合；`Instrument.AggRules` 存储 JSON 列规则，`RegisterAggRule` 注册自定义规则。支持 first/last/min/max/sum/avg/mid；未配置的扩展字段使用 last。first/last 保留选中原始值，数值规则进行类型转换，并有各自 NULL/缺字段校验；聚合结果不等于完整复制输入。
 
-`SeriesOHLCV`、`DataSeries.OHLCV` 与 `AsKline` 是局部兼容视图，不能替代 Values。feeder 复权复制字段 map，按当前实现调整 open/high/low/close/volume/buy_volume；其余自定义字段、quote、trade_num 保留原值，不自动套用价格倍率。
+`SeriesOHLCV`、`DataSeries.OHLCV` 与 `AsKline` 是局部兼容视图，不能替代 Values。feeder 复权在 bar 进入时执行（`markets.<label>.adjust`：none/pre/post，默认 pre 动态前复权，最新 bar 为原始价）：被调整的行是拷贝，价格类字段乘价格比、数量类字段按股本因子换算、金额类与其余字段保持原值，字段类别来自表族列定义与 `orm.RegisterFieldAdjRule`，`Values["factor"]` 为已应用的价格比（缺省即 1）；扩展列未注册规则时保留原值。
 
 ### QuestDB WAL
 
@@ -233,8 +273,8 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 
 ## 数据库连接相关
 
-### Setup（兼容接口）
-初始化包级全局数据库连接池；`auto_create` 为 true 时执行 schema 迁移，随后加载品种和市场信息。新代码请使用 `OpenStorage` + `Storage.EnsureSchema`。
+### Setup
+初始化进程默认存储与连接池；`auto_create` 为 true 时执行 schema 迁移。它不加载品种目录。任务自有的存储使用 `OpenStorage` + `Storage.EnsureSchema`。
 
 返回：
 - `*errs.Error` - 初始化过程中的错误信息
@@ -261,8 +301,8 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 返回：
 - `*errs.Error` - 迁移错误信息
 
-### Conn（兼容接口）
-获取数据库连接和查询对象。
+### Conn
+从进程默认存储获取数据库连接和查询对象。返回的查询句柄未绑定品种目录；任务内使用 `Storage.Conn(ctx)` 或 `Catalog.Conn(ctx)`。
 
 参数：
 - `ctx context.Context` - 上下文对象，用于控制请求的生命周期
@@ -305,7 +345,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 ## 交易所相关
 
 ### LoadMarkets
-加载交易所市场数据。
+加载交易所市场数据。`LoadMarketsWithSymbolState(state *Catalog, exchange banexg.BanExchange, reload bool)` 是使用指定品种目录的形式。
 
 参数：
 - `exchange banexg.BanExchange` - 交易所接口
@@ -315,114 +355,109 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 - `banexg.MarketMap` - 市场数据映射
 - `*errs.Error` - 错误信息
 
-### InitExg
-初始化交易所配置。
-
-参数：
-- `exchange banexg.BanExchange` - 交易所接口
-
-返回：
-- `*errs.Error` - 错误信息
-
 ## 交易对相关
 
-下列包级函数保留用于兼容。显式 Runtime 使用所属 `SymbolState` 上的相应方法；`GetExSymbols` 等返回的共享快照不要修改。`EnsureCurSymbols` 只接受当前交易所市场表中的品种；自定义抽象标的可用 `EnsureExSymbol(exchange, market, symbol, exgReal...)` 创建或复用。
+品种目录只存在于任务的 `*Catalog` 上（`Runtime.Symbols`，策略和数据依赖中为 `deps.Symbols`），orm 没有包级品种目录或包级品种查询函数。`Catalog` 是证券主表的内存视图，可同时容纳任意多个 scope 与场所的品种，不按交易所或市场拒绝品种；可选的默认场所（`NewCatalogForVenue(venue)`、`NewCatalogWithStorage(storage, allocator, venue)`）只用于 `Resolve(symbol)`。`ListVenue`、`BySID` 等返回的共享快照不要修改。未绑定品种目录的查询句柄在需要解析品种时返回错误，可用 `(*Queries).WithCatalog(catalog)` 绑定。`EnsureCurSymbolsWithSymbolState` 只接受当前交易所市场表中的品种；自定义抽象标的用 `Catalog.Register` 登记。
 
-### GetExSymbols
-获取指定交易所和市场的所有交易对信息。
+### Catalog.BySID
+`(s *Catalog) BySID(id int32) *Instrument` 通过 sid 获取品种的当前版本，不存在返回 nil。
+
+### Catalog.Get
+`(s *Catalog) Get(scope, symbol string) *Instrument` 按身份 `(scope, symbol)` 直接查缓存，不存在返回 nil。
+
+### Catalog.Lookup
+`(s *Catalog) Lookup(symbol string, market ...string) (*Instrument, *errs.Error)` 在运行时绑定的市场（`BindMarkets`）中按符号找品种；`market` 可选地给出市场标签，符号也可以直接写成 `label@symbol`。同一符号被多个市场列出（两个 sid）而没有给标签时返回 `symbol X is ambiguous: markets a, b; pass the market label`；未绑定市场的目录在默认场所上查找。
+
+### Catalog.Resolve
+`(s *Catalog) Resolve(symbol string) (*Instrument, *errs.Error)` 等同于不带市场标签的 `Lookup`。
+
+### 配置里的品种名
+`(s *Catalog) FindMarkets(name string, labels []string, prefer ...string) ([]MarketSymbolRef, *errs.Error)` 在 `labels` 列出的市场（空 = 全部）中，按市场标签顺序解析配置里的名字（完整符号、按 quote 优先级展开的简写、或 `label@name`），同一符号在两个市场各得一个引用；`ResolveNames(names, labels, prefer...)` 返回对应的 `[]*Instrument`（保持名字顺序、去重 sid）。`SplitPairName(name) (label, symbol)` / `JoinPairName(label, symbol)` 拆分与拼写 `label@symbol`；`PairName(ins)` 是品种的配置写法（仅当多个市场列出该符号时带标签）；`MarketOf(ins)` / `MarketOfSID(sid)` 返回列出该品种的市场（`*exg.MarketCtx`，`.Label` 是市场标签）。
+
+### Catalog.ResolveVenue
+`(s *Catalog) ResolveVenue(venue, symbol string) *Instrument` 返回某场所以该符号交易或报价的品种：先查该场所的别名，再查 scope 为该场所的品种；不存在返回 nil。
+
+### Catalog.ResolveExchange
+`(s *Catalog) ResolveExchange(exchange banexg.BanExchange, symbol string) (*Instrument, *errs.Error)` 以 `exchange.Info().ID` 为场所解析符号。
+
+### Catalog.ByAlias
+`(s *Catalog) ByAlias(source, rawID string) *Instrument` 按来源自己的代码查找品种；`ByAliasAt(source, rawID string, atMS int64)` 返回该代码在指定时刻指向的品种（代码会改名或复用）。`Aliases(sid int32) []*SymbolAlias` 返回某个品种（`sid` 为 0 时为全部）的别名。
+
+### Catalog.ListVenue
+`(s *Catalog) ListVenue(venue string) map[int32]*Instrument` 获取某场所列出的全部品种（scope 为该场所或带有该场所别名），以 sid 为键；`venue` 为空表示全部品种。按配置市场取品种用 `ListMarket(market)`；持有 banexg 会话的调用方用 `ListSession(venue, marketType)`；导出工具的选择器用 `SelectVenue(venue, selector)`（市场标签或 `spot/perp/future/option`）。
 
 参数：
-- `exgName string` - 交易所名称
-- `market string` - 市场名称
+- `venue string` - 场所 ID
 
 返回：
-- `map[int32]*ExSymbol` - 交易对ID到交易对信息的映射
+- `map[int32]*Instrument` - sid 到品种的映射
 
-### GetExSymbolMap
-获取指定交易所和市场的所有交易对信息(以交易对名称为键)。
+### Catalog.VenueSymbols
+`(s *Catalog) VenueSymbols(venue string) map[string]*Instrument` 与 `ListVenue` 相同，但以符号为键。`MarketCount(venue string) int` 返回数量，`SymbolCount() int` 返回目录中的品种总数。
+
+### Catalog.VenueOf
+`(s *Catalog) VenueOf(ins *Instrument) string` 返回访问该品种的场所；`OnVenue(ins *Instrument, venue string) bool` 判断某场所是否列出该品种。上市品种的 `Scope` 是 MIC 而不是场所，需要判断场所时使用这两个方法。
+
+### Catalog.Register
+`(s *Catalog) Register(ctx context.Context, items ...*Instrument) ([]*Instrument, *errs.Error)` 登记没有场所上市的自定义或抽象品种（宏观序列、合成篮子、用户数据），返回带 sid 的品种。`Scope` 为空时取 `ScopeCustom`；`Asset` 默认为 crypto、`Kind` 默认为 spot，应按数据的实际类别设置。同一身份重复登记是幂等的；事实不同时写入新版本。
+
+```go
+items, err := catalog.Register(ctx, &orm.Instrument{
+    Scope:  orm.ScopeCustom,   // 留空时同样取 orm.ScopeCustom
+    Symbol: "CPI_US",
+    Asset:  banexg.AssetIndex, // 指数；留空按 crypto
+})
+if err != nil {
+    return err
+}
+target := items[0] // target.ID 即 sid
+```
+
+### Catalog.SyncVenue
+`(s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts SyncOptions) (*SyncReport, *errs.Error)` 按场所的市场表增量更新证券主表：主表未知的市场新增为品种；已知品种只在落库事实变化时写入新版本；场所不再列出的品种标记退市，重新可交易时清除过期的退市时间；并为每个品种写入该场所的别名。
+
+`SyncOptions` 字段：
+- `Markets banexg.MarketMap` - 要同步的市场，nil 为该场所已加载的全部市场
+- `Covers func(*Instrument) bool` - `Markets` 对哪些品种有权威（其中不在 `Markets` 里的会被标记退市），nil 为该场所的全部品种；`Markets` 只是场所的一个子集时必须设置
+- `KeepFacts bool` - 不改写主表已知品种的事实，该场所只贡献新品种、别名与上下架状态
+- `Account string` - 非空时同时加载该账户的杠杆档位
+- `KeepCalendar bool` - 合并该场所其余事实时，保留主表已有的日历 ID 与时区
+- `NowMS int64` - 退市时间，0 为当前时间
+
+`SyncReport` 给出 `Added`、`Updated`、`Delisted`、`Relisted`、`Aliased`、`Linked`（已解析并保存标的 sid 的期权数）计数。
+
+### Catalog.RuleSet
+`(s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error)` 返回品种解析后的交易规则，按品种版本缓存。`SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instrument) string)` 设置规则 profile 的解析方式；`CalendarOf(sid int32) (id, tz string, ok bool)` 返回品种的日历 ID 与时区。
+
+### CatalogQueries.LoadVenue
+`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` 从数据库把某场所的品种（scope 为该场所的品种、该场所的别名及其指向的品种）加载到所绑定的品种目录；`LoadAll()` 加载全部品种与别名。句柄由 `(*Queries).WithCatalog(catalog)` 取得。
+
+### 按时点读取
+`(q *Queries) ListInstruments(ctx, scope string) ([]*Instrument, error)` 返回某 scope（空为全部）下所有品种的当前版本。`ListInstrumentsAt(ctx, scope string, atMS int64)` 与 `GetInstrumentAt(ctx, sid int32, atMS int64)` 返回指定时刻生效的版本：不晚于该时刻的最后一个版本；首个版本晚于该时刻的品种返回其首个版本；该时刻已删除的品种不返回。`ListInstrumentVersions(ctx, sid int32)` 返回一个品种的全部版本。
+
+### EnsureCurSymbolsWithSymbolState
+`EnsureCurSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) *errs.Error` 确保当前交易所的指定交易对已登记到该品种目录。按任务配置登记时使用 `EnsureCurSymbolsWithRuntimeConfig(state, exchange, symbols, cfg *config.Config, dataDir string, runtimeCore *core.State)`。
 
 参数：
-- `exgName string` - 交易所名称
-- `market string` - 市场名称
-
-返回：
-- `map[string]*ExSymbol` - 交易对名称到交易对信息的映射
-
-### GetSymbolByID
-通过ID获取交易对信息。
-
-参数：
-- `id int32` - 交易对ID
-
-返回：
-- `*ExSymbol` - 交易对信息
-
-### GetExSymbolCur
-获取当前默认交易所的交易对信息。
-
-参数：
-- `symbol string` - 交易对名称
-
-返回：
-- `*ExSymbol` - 交易对信息
-- `*errs.Error` - 错误信息
-
-### GetExSymbol
-获取指定交易所的交易对信息。
-
-参数：
+- `state *Catalog` - 所属任务的品种目录
 - `exchange banexg.BanExchange` - 交易所接口
-- `symbol string` - 交易对名称
-
-返回：
-- `*ExSymbol` - 交易对信息
-- `*errs.Error` - 错误信息
-
-### EnsureExgSymbols
-确保交易所的交易对信息已加载。
-
-参数：
-- `exchange banexg.BanExchange` - 交易所接口
-
-返回：
-- `*errs.Error` - 错误信息
-
-### EnsureCurSymbols
-确保当前交易所的指定交易对信息已加载。
-
-参数：
 - `symbols []string` - 交易对名称列表
 
 返回：
 - `*errs.Error` - 错误信息
 
-### EnsureSymbols
-确保指定交易所的交易对信息已加载。
+### Catalog.EnsureInstruments
+`(s *Catalog) EnsureInstruments(symbols []*Instrument, exchanges ...string) *errs.Error` 确保给定品种已加载并持久化（每个品种需要 `Scope` 与 `Symbol`）；未知的身份新增并分配 sid。
 
 参数：
-- `symbols []*ExSymbol` - 交易对信息列表
-- `exchanges ...string` - 交易所名称列表
+- `symbols []*Instrument` - 品种列表
+- `exchanges ...string` - 需要一并加载的 scope/场所列表
 
 返回：
 - `*errs.Error` - 错误信息
 
-### LoadAllExSymbols
-加载所有交易对信息。
-
-返回：
-- `*errs.Error` - 错误信息
-
-### GetAllExSymbols
-获取所有已加载的交易对信息。
-
-返回：
-- `map[int32]*ExSymbol` - 交易对ID到交易对信息的映射
-
-### InitListDates
-初始化交易对的上市日期信息。
-
-返回：
-- `*errs.Error` - 错误信息
+### InitListDatesWithExchange
+`InitListDatesWithExchange(state *Catalog, exchange banexg.BanExchange) *errs.Error` 初始化该品种目录中交易对的上市日期信息。
 
 ### EnsureListDates
 确保交易对的上市日期信息已加载。
@@ -430,45 +465,46 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 参数：
 - `sess *Queries` - 数据库查询对象
 - `exchange banexg.BanExchange` - 交易所接口
-- `exsMap map[int32]*ExSymbol` - 交易对映射
-- `exsList []*ExSymbol` - 交易对列表
+- `exsMap map[int32]*Instrument` - 交易对映射
+- `exsList []*Instrument` - 交易对列表
 
 返回：
 - `*errs.Error` - 错误信息
 
-### ParseShort
-解析简短格式的交易对名称。
+### Catalog.ParseShort
+`(state *Catalog) ParseShort(exgName, short string) (*Instrument, *errs.Error)` 用该品种目录解析用户输入：场所的符号，或品种的展示名（`ToShort()`）。
 
 参数：
 - `exgName string` - 交易所名称
 - `short string` - 简短格式的交易对名称
 
 返回：
-- `*ExSymbol` - 交易对信息
+- `*Instrument` - 交易对信息
 - `*errs.Error` - 错误信息
 
-### MapExSymbols
-将交易对名称列表映射为交易对信息映射。
+### MapExSymbolsWithSymbolState
+`MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` 将交易对名称列表映射为交易对信息映射；`state` 为 nil 时不解析任何品种。
 
 参数：
+- `state *Catalog` - 所属任务的品种目录
 - `exchange banexg.BanExchange` - 交易所接口
 - `symbols []string` - 交易对名称列表
 
 返回：
-- `map[int32]*ExSymbol` - 交易对ID到交易对信息的映射
+- `map[int32]*Instrument` - sid 到品种的映射
 - `*errs.Error` - 错误信息
 
 ## K线数据相关
 
 ### AutoFetchOHLCV
 
-以下 OHLCV 接口是固定字段兼容视图；任意扩展字段使用上文 DataSeries/字段查询接口。通用序列存取应使用统一时序接口。
+以下 OHLCV 接口是固定字段兼容视图；任意扩展字段与通用序列使用上文 DataSeries/字段查询接口。
 
 自动获取K线数据，支持数据补全和未完成K线。
 
 参数：
 - `exchange banexg.BanExchange` - 交易所接口
-- `exs *ExSymbol` - 交易对信息
+- `exs *Instrument` - 交易对信息
 - `timeFrame string` - 时间周期
 - `startMS int64` - 开始时间(毫秒)
 - `endMS int64` - 结束时间(毫秒)
@@ -485,7 +521,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 获取K线数据。
 
 参数：
-- `exs *ExSymbol` - 交易对信息
+- `exs *Instrument` - 交易对信息
 - `timeFrame string` - 时间周期
 - `startMS int64` - 开始时间(毫秒)
 - `endMS int64` - 结束时间(毫秒)
@@ -502,7 +538,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 
 参数：
 - `exchange banexg.BanExchange` - 交易所接口
-- `exsList map[int32]*ExSymbol` - 交易对列表
+- `exsList map[int32]*Instrument` - 交易对列表
 - `timeFrame string` - 时间周期
 - `startMS int64` - 开始时间(毫秒)
 - `endMS int64` - 结束时间(毫秒)
@@ -541,7 +577,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 - `[]*banexg.Kline` - 调整后的K线数据
 
 ### FastBulkOHLCV
-快速批量获取K线数据。
+快速批量获取K线数据。品种解析需要品种目录：任务内使用 `FastBulkOHLCVWithSymbolState(state, exchange, ...)`（其余参数相同），或带 `KlineRuntimeOptions` 的 `FastBulkOHLCVWithSymbolStateAndOptions`；不带状态的形式解析不到任何品种。
 
 参数：
 - `exchange banexg.BanExchange` - 交易所接口
@@ -555,22 +591,11 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 返回：
 - `*errs.Error` - 错误信息
 
-### GetAlignOff
-获取K线时间对齐偏移量。
-
-参数：
-- `sid int32` - 交易对ID
-- `toTfMSecs int64` - 目标时间周期(毫秒)
-
-返回：
-- `int64` - 时间偏移量(毫秒)
-
 ### NewKlineAgg
 创建新的K线聚合配置。
 
 参数：
 - `TimeFrame string` - 时间周期
-- `Table string` - 数据表名
 - `AggFrom string` - 聚合来源
 - `AggStart string` - 聚合开始时间
 - `AggEnd string` - 聚合结束时间
@@ -581,21 +606,23 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 返回：
 - `*KlineAgg` - K线聚合配置
 
-### SyncKlineTFs
-同步不同时间周期的K线数据。
+### SyncKlineTFsWithDeps
+`SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.StagedPrg) *errs.Error` 同步不同时间周期的K线数据，只使用 `deps` 提供的查询句柄、品种和交易所工厂。
 
 参数：
 - `args *config.CmdArgs` - 命令行参数
+- `deps KlineSyncDeps` - `Context`、`Queries`、`Symbols []*Instrument`、`ExchangeFactory`、`ConfirmAll`、`Logger`
 - `pb *utils.StagedPrg` - 进度条
 
 返回：
 - `*errs.Error` - 错误信息
 
-### CalcAdjFactors
-计算价格调整因子。
+### CalcAdjFactorsWithExchange
+`CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` 用指定交易所计算价格调整因子。
 
 参数：
 - `args *config.CmdArgs` - 命令行参数
+- `exchange banexg.BanExchange` - 交易所接口
 - `calculators ...AdjFactorCalculator` - 可选复权因子计算器
 
 返回：
@@ -603,25 +630,29 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 
 ## 数据导入导出
 
-### ExportKData
-导出物理 K 线表的全部列（含 `KLineSeriesStore` 写入的扩展列）及其类型、NULL、时间间隙和品种 `Combined`/`AggRules` 到 protobuf；独立时序表不在范围内。旧版固定字段归档仍可导入。
+`KDataTransferDeps` 传入所属的 `Context`、`Storage`、`Symbols`、`Logger`、`KlineOptions` 和 `OnImportStage`。
+
+### ExportKDataWithDeps
+`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` 导出物理 K 线表的全部列（含 `KLineSeriesStore` 写入的扩展列）及其类型、NULL、时间间隙和品种 `Combined`/`AggRules` 到 protobuf；独立时序表不在范围内。旧版固定字段归档仍可导入。
 
 参数：
 - `configFile string` - 配置文件路径
 - `outputDir string` - 输出目录
 - `numWorkers int` - 工作线程数
-- `pb *utils2.StagedPrg` - 进度条
+- `deps KDataTransferDeps` - 存储与品种目录
+- `pb *utils.StagedPrg` - 进度条
 
 返回：
 - `*errs.Error` - 错误信息
 
-### ImportData
-导入 protobuf K 线，将导出标的 ID 映射到目标库 ID。显式任务使用 `ExportKDataWithDeps`/`ImportDataWithDeps`，通过 `KDataTransferDeps` 传入所属存储与符号状态。
+### ImportDataWithDeps
+`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` 导入 protobuf K 线，将导出标的 ID 映射到目标库 ID。
 
 参数：
 - `dataDir string` - 数据目录
 - `numWorkers int` - 工作线程数
-- `pb *utils2.StagedPrg` - 进度条
+- `deps KDataTransferDeps` - 存储与品种目录
+- `pb *utils.StagedPrg` - 进度条
 
 返回：
 - `*errs.Error` - 错误信息
@@ -635,14 +666,53 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 - `timeFrame string` - 时间周期
 
 返回：
-- `string` - 下一级别时间周期
+- `string` - 物理下载/存储周期
 - `*errs.Error` - 错误信息
+
+`GetDownTFFor(exs *Instrument, timeFrame string)` 是按品种选择的形式。
 
 ### GetKlineAggs
 获取所有K线聚合配置。
 
 返回：
 - `[]*KlineAgg` - K线聚合配置列表
+
+## 复权与公司行动
+
+- `CorpAction{Sid, ExMS, Type, Ratio, Cash, Currency, PayMS}` 是在除权时间 `ExMS` 生效的一条公司行动，`Type` 为 `CorpDividend`（现金分红，`Cash` 为每股金额）、`CorpSplit`（拆股、并股、送股，`Ratio` 为每旧股对应的新股数）或 `CorpRights`（配股，每旧股 `Ratio` 新股、价格 `Cash`）。读写：`(q *Queries) SaveCorpActions(ctx, items)`、`ListCorpActions(ctx, sid, startMS, endMS)`、`DelCorpActions(ctx, sid, keys...)`。
+- `SyncCorpActions(ctx, q, exchange, ins, sinceMS, untilMS)` 从具备 `banexg.CorpActionFetcher` 的场所下载公司行动并 upsert，场所不具备该能力时返回 `errs.CodeNotSupport`；`SyncAdjFactors(ctx, q, exchange, ins, untilMS)` 用场所发布的因子延长普通品种的复权线，场所不发布时由已存公司行动推导；`SyncAdjustments(ctx, q, exchange, ins, untilMS)` 依次执行两者。
+- `FactorLine{Sid, Points []AdjPoint}` 是一个品种的复权历史，`AdjPoint{StartMS, Factor, Share, SubID, Ins}` 按 `StartMS` 升序，首个点之前因子为 1。`(q *Queries) GetFactorLine(ctx, sid)` 返回共享、只读的复权线（没有点时为 nil）；`Adjust(rows, mode, anchorMS)` 返回复权后的行且不修改输入，`Segments(mode, anchorMS, endMS)` 返回 `[]*AdjInfo`，`Events(ins, afterMS, untilMS)` 返回 `[]*AdjEvent`。`(q *Queries) AppendAdjFactors(ctx, sid, points)` 追加点，`GetAdjFactors(ctx, sid)` 读取存储点。
+- `AdjEvent` 表示复权在 `TimeMS` 发生变化：`Kind` 为 `AdjEventCorpAction` 或 `AdjEventRoll`，`PriceRatio` 是此前价格的换算比，`ShareRatio` 是每股对应的新持股数，`LevelRatio` 是止损、止盈等价位应乘的比例，`Actions` 为当日公司行动，`PrevSubID`/`SubID` 为换月前后的合约。
+- `ParseAdjMode(name string) (int, error)` 把 `none`/`pre`/`post`（`AdjModeNone`/`AdjModePre`/`AdjModePost`）映射为 `core.AdjNone`/`AdjFront`/`AdjBehind`，空字符串为 pre；`AdjModeName(mode)` 是其逆。`RegisterFieldAdjRule(field string, scale int) bool` 声明扩展字段的复权缩放类别。
+
+## 成分与分组
+
+- `Membership{Group, Sid, StartMS, EndMS, Weight}` 是品种在某个分组内的一段区间：`EndMS` 不含，0 表示仍在组内；`Weight` 为小数权重，来源没有时为 0。分组名由 `IndexGroup(symbol)`（`index:000300.SH`）、`SectorGroup(scheme, code)`（`sector:SW2021:801010.SI`）、`FlagGroup(flag)`（`flag:risk_warning`）生成，`GroupRiskWarning`、`GroupSuspended` 是内置的标记分组。
+- 读写：`(q *Queries) SaveMemberships(ctx, rows)`、`ListMemberships(ctx, group, sids)`、`MembersAt(ctx, group, tMS)`（时点成分 sid，升序）、`ListMembershipGroups(ctx, prefix)`。
+- `SyncMembership(ctx, q, exchange, catalog, group, nowMS) (*MembershipSyncResult, *errs.Error)` 从具备 `banexg.ConstituentFetcher` 的场所增量下载分组成分；品种目录中不存在的符号不落库，列在 `Unknown` 中。
+- `LoadMembershipIndex(ctx, q, groups...)`（以 `:` 结尾的参数是前缀，无参数加载全部分组）与 `NewMembershipIndex(rows)` 构建不可变的内存索引：`Contains(group, sid, tMS)`、`MembersAt(group, tMS)`、`Weight(group, sid, tMS)`、`GroupsOf(prefix, sid, tMS)`、`GroupCode(prefix, sid, tMS)`。
+
+## 基本面数据
+
+- 报表类型为 `FinIncome`、`FinBalance`、`FinCashflow`、`FinValuation`，表名由 `FinTable(statement)` 给出（`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`）。存储的期间类型（`FinPeriods(statement)`）：利润表与现金流量表为 `quarter`/`annual`/`ttm`，资产负债表为 `quarter`/`annual`，估值为 `daily`；读取视图另有 `report`（最新发布的报告期）。`FinSource(statement, period)` 是订阅用的 source 名：默认视图为表名，其余为 `<表名>.<period>`（如 `fin_income.ttm`）。
+- `FinRow{Sid, PubMS, PeriodEnd, Period, Currency, Items map[string]float64}` 是一个报告期的一个已发布版本，`PubMS` 之前不可见。读写：`(q *Queries) SaveFinReports(ctx, statement, sid, rows, nowMS)`、`ListFinRows(ctx, statement, FinListOptions)`、`ReadFinSeries(ctx, statement, ins, startMS, endMS, limit)`（按发布时间返回 `[]*DataSeries`）。这些表不经通用 `SeriesStore` 读写。
+- `SyncFinReports(ctx, q, exchange, ins, FinSyncOptions) (*FinSyncResult, *errs.Error)` 增量下载；没有发布时间的报告只有在设置 `AssumePubLagMS` 时才落库。
+- 时点读取：`(q *Queries) LoadFinTimelines(ctx, FinLoadOptions) (map[int32]*FinTimeline, *errs.Error)` 构建各品种的时间线，`FinTimeline.At(tMS)` 返回该时刻的游标；`(q *Queries) FinAsOf(ctx, FinAsOfQuery{Statement, Period, Sids, Fields, Times, MaxAgeMS, Mode}) (*FinMatrix, *errs.Error)` 批量返回「时间 × 品种」矩阵，`Fields` 写作 `<field>` 或 `<field>@prev|yoy|growth|yoy_growth`，没有可见报告、报告不含该字段或超过 `MaxAgeMS` 的单元为 NaN。
+
+## 汇率与参考序列
+
+- `fx_rate`（`NewFXRateSeriesInfo()`，字段 `rate`）由自定义品种 `FXInstrument(base, quote)`（scope 为 `ScopeCustom`，符号 `BASE/QUOTE`）承载，`SyncFXRates(ctx, store, exchange, symbol, ins, startMS, endMS)` 下载。
+- `NewFXRates(FXOptions{Base, Pivots, MaxStaleMS, Aliases, Loader}) *FXRates` 是并发安全的内存汇率源：`Rate(from, to, tsMS) (float64, bool)`、`Convert(amount, from, to, tsMS)`、`Set`/`Put`、`Refresh(ctx)`。`NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})` 从存储读取：先用 `fx_rate`，该货币对完全没有行时才用 `Bars`。
+- `yield_curve`（`NewYieldCurveSeriesInfo()`）由 `YieldCurveInstrument(source, curve, currency)`（符号 `YC:<source>:<curve>`）承载，`SyncYieldCurve(ctx, store, exchange, ins, startMS, endMS)` 下载；`swap_rate`（`NewSwapRateSeriesInfo()`，字段 `long`/`short`）由 `SyncSwapRates(ctx, store, exchange, instruments, nowMS)` 写入。
+- 自定义品种用 `Catalog.Register` 登记后取得 sid。
+
+## 期权与债券数据
+
+- `Catalog.UnderlyingOf(ins)`：期权的标的（`UnderlyingSid`，或由场所的标的原始 id 解析）。`Catalog.OptionChain(OptionChainQuery{UnderlyingSid, AtMS, ExpiryFromMS/ExpiryToMS, StrikeLow/StrikeHigh, MoneynessLow/MoneynessHigh, UnderlyingPrice, Right})`：时点一致的期权链（只含 `AtMS` 时已上市、未退市、未到期的合约）。
+- `NewBondInfoSeriesInfo()`、`SyncBondInfo(ctx, store, exchange, symbol, ins)`、`LoadBondFacts(ctx, store, ins)`：债券条款序列 `bond_info`（`BondFacts`：面值、票息、频率、发行/到期、日算法、`QtyUnit`、`QuoteMode`）。
+- `NewOptGreeksSeriesInfo()`、`SyncOptGreeks(ctx, store, exchange, options)`：场所 greeks 序列 `opt_greeks`（1m）。
+- `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`：`atMS` 时已发布的最新收益率曲线（在已发布期限之间线性插值），`asOfMS` 为该行的起始时间。
+- 债券的行情表族为 `bond`（`bar_bond_<tf>`，在股票族列之外有可选列 `yield`、`accrued`）。
 
 ## 因子引擎集成
 

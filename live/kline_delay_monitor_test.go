@@ -73,7 +73,7 @@ func providerWithOHLCVJobs(t *testing.T) *data.LiveProvider {
 	if !field.IsValid() {
 		t.Fatal("SeriesWatcher.jobs field not found; update the test helper")
 	}
-	jobs := map[string]map[string]*data.PairTFCache{"ohlcv": {"BTC/USDT": &data.PairTFCache{TimeFrame: "1m"}}}
+	jobs := map[string]map[int32]*data.PairTFCache{"ohlcv": {1: &data.PairTFCache{TimeFrame: "1m"}}}
 	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(reflect.ValueOf(jobs))
 	provider := &data.LiveProvider{SeriesWatcher: watcher}
 	if len(provider.GetJobs("ohlcv")) == 0 {

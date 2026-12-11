@@ -61,7 +61,7 @@ func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 func runExportData(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries) *errs.Error {
 		return biz.ExportKlinesWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
-			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Exchange: rt.Exchange,
+			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		}, nil)
 	})
@@ -70,7 +70,7 @@ func runExportData(args *config.CmdArgs) *errs.Error {
 func runPurgeData(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries) *errs.Error {
 		return biz.PurgeKlinesWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
-			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Exchange: rt.Exchange,
+			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
 	})
@@ -79,7 +79,7 @@ func runPurgeData(args *config.CmdArgs) *errs.Error {
 func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries) *errs.Error {
 		return biz.ExportAdjFactorsWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
-			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Exchange: rt.Exchange,
+			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
 	})
@@ -96,18 +96,11 @@ func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *confi
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	q, conn, err := rt.Storage.Conn(rt.Context())
+	q, conn, err := runtimeToolQueries(rt, snap.View(), "kline maintenance", args.Market)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	q = q.WithSeriesSymbolState(rt.Symbols).WithExchange(rt.Exchange).WithKlineRuntimeOptions(orm.NewKlineRuntimeOptions(rt.Core, snap.View(), rt.Clock.TimeMS(), rt.Storage))
-	if snap.View().Exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange config is required")
-	}
-	if err := q.LoadExgSymbols(snap.View().Exchange.Name); err != nil {
-		return err
-	}
 	return run(rt, snap, q)
 }
 
@@ -151,31 +144,29 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	symbols := orm.NewSymbolStateWithAllocator(rt.Symbols.SIDAllocator())
-	if err := symbols.SetExSymbols(allSymbols); err != nil {
+	symbols := orm.NewCatalogWithAllocator(rt.Symbols.SIDAllocator())
+	if err := symbols.SetInstruments(allSymbols); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	q = q.WithSeriesSymbolState(symbols).WithKlineRuntimeOptions(
+	q = q.WithSeriesCatalog(symbols).WithKlineRuntimeOptions(
 		orm.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage),
 	)
-	factory, closeFactory := session.spiderExchangeFactory(snapshot, rt.Exchange)
-	defer closeFactory()
 	return orm.SyncKlineTFsWithDeps(syncArgs, orm.KlineSyncDeps{
 		Context: rt.Context(), Queries: q, Symbols: allSymbols, Logger: rt.Core.Log(), ConfirmAll: confirmKlineCorrect,
 		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.BanExchange, *errs.Error) {
-			return factory(exchange, market)
+			return session.identityExchange(rt.Markets, snapshot, exchange, market)
 		},
 	}, nil)
 }
 
-func loadStoredKlineSyncSymbols(ctx context.Context, q *orm.Queries) ([]*orm.ExSymbol, *errs.Error) {
-	exchanges, err := q.ListExchanges(ctx)
+func loadStoredKlineSyncSymbols(ctx context.Context, q *orm.Queries) ([]*orm.Instrument, *errs.Error) {
+	exchanges, err := q.ListScopes(ctx)
 	if err != nil {
 		return nil, errs.New(core.ErrDbReadFail, err)
 	}
-	items := make([]*orm.ExSymbol, 0)
+	items := make([]*orm.Instrument, 0)
 	for _, exchange := range exchanges {
-		symbols, err := q.ListSymbols(ctx, exchange)
+		symbols, err := q.ListInstruments(ctx, exchange)
 		if err != nil {
 			return nil, errs.New(core.ErrDbReadFail, err)
 		}
@@ -199,7 +190,11 @@ func RunKlineAdjFactors(args *config.CmdArgs) *errs.Error {
 
 func runKlineAdjFactors(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Snapshot, _ *orm.Queries) *errs.Error {
-		return orm.CalcAdjFactorsWithExchange(args, rt.Exchange)
+		market, err := rt.Markets.Pick("adjustment-factor calculation", args.Market, marketFlagHint)
+		if err != nil {
+			return err
+		}
+		return orm.CalcAdjFactorsWithExchange(args, market.DataExchange())
 	})
 }
 
@@ -230,13 +225,8 @@ func runSpiderWith(args *config.CmdArgs, startup data.SpiderStartupFunc) *errs.E
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	factory, closeFactory := session.spiderExchangeFactory(snapshot, rt.Exchange)
-	defer closeFactory()
 	runtimeFactory := data.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
-		if name == rt.Core.ExgName && market == rt.Core.Market {
-			return rt.DataDeps(), func() {}, nil
-		}
-		return newDevChildRuntime(session, snapshot, ctx, name, market, factory)
+		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})
 	addr := snapshot.View().SpiderAddr
 	if addr == "" {
@@ -263,17 +253,15 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	cfg := snapshot.View()
-	if cfg.Exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange config is required")
-	}
-	sess, conn, err := rt.Storage.Conn(rt.Context())
+	sess, conn, err := runtimeToolQueries(rt, snapshot.View(), "kline zip import", args.Market)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	sess = sess.WithSeriesSymbolState(rt.Symbols).WithExchange(rt.Exchange).
-		WithKlineRuntimeOptions(orm.NewKlineRuntimeOptions(rt.Core, cfg, rt.Clock.TimeMS(), rt.Storage))
+	market, err := rt.Markets.Pick("kline zip import", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
 	names, err := data.FindPathNames(args.InPath, ".zip")
 	if err != nil {
 		return err
@@ -283,8 +271,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	totalNum := len(names) * core.StepTotal
 	pBar := utils.NewPrgBar(totalNum, "load1m")
 	deps := &biz.KlineLoadRuntimeDeps{
-		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Exchange: rt.Exchange,
-		ExchangeName: cfg.Exchange.Name, Market: cfg.MarketType,
+		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market,
 	}
 	for _, name := range names {
 		fileInPath := filepath.Join(dirPath, name)
@@ -313,26 +300,17 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Close(); rt.Join() }()
 	cfg := snapshot.View()
-	if cfg.Exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange config is required")
-	}
-	sess, conn, err := rt.Storage.Conn(rt.Context())
+	sess, conn, err := runtimeToolQueries(rt, cfg, "kline aggregation", args.Market)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	sess = sess.WithSeriesSymbolState(rt.Symbols).WithExchange(rt.Exchange).
-		WithKlineRuntimeOptions(orm.NewKlineRuntimeOptions(rt.Core, cfg, rt.Clock.TimeMS(), rt.Storage))
-	if err := sess.LoadExgSymbols(cfg.Exchange.Name); err != nil {
-		return err
-	}
 	var startMS, endMS int64
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
 	return biz.AggBigKlinesWithRuntimeDeps(args, &biz.KlineAggRuntimeDeps{
-		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Exchange: rt.Exchange,
-		ExchangeName: cfg.Exchange.Name, Market: cfg.MarketType, StartMS: startMS, EndMS: endMS,
+		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, StartMS: startMS, EndMS: endMS,
 	})
 }
 

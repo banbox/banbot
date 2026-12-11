@@ -35,6 +35,21 @@ export default defineConfig({
                         { text: 'Q & A', link: '/en-US/guide/faq' }
                     ]
                 },{
+                    text: 'Multi-market',
+                    items: [
+                        { text: 'Multi-market configuration', link: '/en-US/guide/multi_market' },
+                        { text: 'Calendars and sessions', link: '/en-US/guide/calendar_sessions' },
+                        { text: 'Trading rules', link: '/en-US/guide/trading_rules' },
+                        { text: 'Price adjustment', link: '/en-US/guide/adjustment' },
+                        { text: 'Corporate actions', link: '/en-US/guide/corp_actions' },
+                        { text: 'Fundamentals (PIT)', link: '/en-US/guide/fundamentals' },
+                        { text: 'Universe selection', link: '/en-US/guide/universe' },
+                        { text: 'Continuous futures and roll', link: '/en-US/guide/continuous_futures' },
+                        { text: 'Options and bonds', link: '/en-US/guide/options_bonds' },
+                        { text: 'Report conventions', link: '/en-US/guide/reports' },
+                        { text: 'Upgrading from 0.3 to 0.4', link: '/en-US/guide/upgrade_0_4' }
+                    ]
+                },{
                     text: 'Advanced',
                     items: [
                         { text: 'Initialize new project', link: '/en-US/guide/init_project' },

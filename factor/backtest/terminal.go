@@ -2,14 +2,14 @@ package backtest
 
 import (
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // TerminalSettlement is explicit permanent retirement; CashValue is per share.
 type TerminalSettlement struct {
 	Source, SourceVersion            string
 	SID                              int32
-	CashValue                        decimal.Decimal
+	CashValue                        dnum.Dec
 	EventMS, PublishedMS, ReceivedMS int64
 }
 

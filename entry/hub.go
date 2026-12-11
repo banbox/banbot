@@ -40,11 +40,16 @@ func publicHubSnapshot(snapshot *config.Snapshot) (*config.Snapshot, error) {
 	if cfg.Env != core.RunEnvProd && cfg.Env != core.RunEnvDryRun {
 		return nil, errors.New("hub: only prod and dry_run environments are supported; backtests execute in process")
 	}
-	if cfg.Exchange == nil || cfg.Exchange.Name == "" {
-		return nil, errors.New("hub: public exchange is required")
+	if len(cfg.Markets) == 0 {
+		return nil, errors.New("hub: `markets` is required")
 	}
 	cfg.Accounts = nil
-	cfg.Exchange.Items = nil
+	cfg.Venues = nil
+	for _, market := range cfg.Markets {
+		if market != nil {
+			market.Options = nil
+		}
+	}
 	cfg.RunPolicy = nil
 	return public, nil
 }
@@ -65,13 +70,8 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	factory, closeFactory := session.spiderExchangeFactory(snapshot, rt.Exchange)
-	defer closeFactory()
 	runtimeFactory := data.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
-		if name == rt.Core.ExgName && market == rt.Core.Market {
-			return rt.DataDeps(), func() {}, nil
-		}
-		return newDevChildRuntime(session, snapshot, ctx, name, market, factory)
+		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})
 	root := filepath.Join(snapshot.DataDir, "execution")
 	if err := os.MkdirAll(root, 0700); err != nil {

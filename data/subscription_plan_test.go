@@ -376,7 +376,7 @@ func TestSharedSourceRequiredConsumerPreventsOptionalDegradation(t *testing.T) {
 	}
 }
 func planRequest(name string, warm int) SubscriptionRequest {
-	return SubscriptionRequest{Subscription: Subscription{Source: name, TimeFrame: "1d", ExSymbol: &orm.ExSymbol{ID: 7, Symbol: "asset"}, WarmupNum: warm, Fields: []string{"value"}}, Consumer: "factor", Required: true, MaxAgeMS: 100}
+	return SubscriptionRequest{Subscription: Subscription{Source: name, TimeFrame: "1d", Ins: &orm.Instrument{ID: 7, Symbol: "asset"}, WarmupNum: warm, Fields: []string{"value"}}, Consumer: "factor", Required: true, MaxAgeMS: 100}
 }
 
 func TestSubscriptionPlanUnionIdentityAndImmutableViews(t *testing.T) {
@@ -400,7 +400,7 @@ func TestSubscriptionPlanUnionIdentityAndImmutableViews(t *testing.T) {
 		t.Fatalf("wrong union: %+v", streams)
 	}
 	streams[0].Subscription.Fields[0] = "changed"
-	streams[0].Subscription.ExSymbol.Symbol = "changed"
+	streams[0].Subscription.Ins.Symbol = "changed"
 	streams[0].Consumers[0].Name = "changed"
 	if reflect.DeepEqual(streams, plan.Streams()) {
 		t.Fatal("mutable plan views")
@@ -409,7 +409,7 @@ func TestSubscriptionPlanUnionIdentityAndImmutableViews(t *testing.T) {
 	if _, err := c.InstallLivePlan(context.Background(), plan, planSink(func(*orm.Subscription, []*orm.DataRecord) error { return nil })); err == nil {
 		t.Fatal("changed source accepted")
 	}
-	second.Subscription.ExSymbol.Symbol = "another"
+	second.Subscription.Ins.Symbol = "another"
 	if _, err := c.CompileSubscriptionPlan(context.Background(), []SubscriptionRequest{first, second}, plan.Options()); err == nil {
 		t.Fatal("SID conflict accepted")
 	}

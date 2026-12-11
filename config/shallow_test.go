@@ -11,7 +11,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestV05ConfigTemplateLoadsWithoutSourceChanges(t *testing.T) {
+// The v0.5.7 template uses the removed single-venue keys: it is rejected with the key to use instead, and the
+// same template with only those keys rewritten to `markets`/`venues` still loads with its legacy sizing.
+func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 	raw, err := os.ReadFile("testdata/v0.5.7.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -21,12 +23,10 @@ func TestV05ConfigTemplateLoadsWithoutSourceChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(path, 0600) })
-	spec, loadErr := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
-	if loadErr != nil {
-		t.Fatal(loadErr)
-	}
-	if spec.Config().RunPolicy[0].Engine != EngineTimeSeries || spec.Config().RunPolicy[0].CapitalWeight != nil {
-		t.Fatal("legacy sizing changed")
+	_, loadErr := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
+	want := "`contract_type` is no longer a configuration key: set `kind` (perp / future / option) on the market entry under `markets`"
+	if loadErr == nil || !strings.Contains(loadErr.Short(), want) || !strings.Contains(loadErr.Short(), path) {
+		t.Fatalf("v0.5.7 template error = %v, want %q naming %s", loadErr, want, path)
 	}
 	actual, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(raw, actual) {
@@ -35,6 +35,54 @@ func TestV05ConfigTemplateLoadsWithoutSourceChanges(t *testing.T) {
 	items, err := os.ReadDir(filepath.Dir(path))
 	if err != nil || len(items) != 1 {
 		t.Fatalf("read-only load created files: %v", err)
+	}
+
+	var fields map[string]any
+	if err := yaml.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	exchange := fields["exchange"].(map[string]any)
+	venue := exchange["name"].(string)
+	quotes := fields["stake_currency"].([]any)
+	fields["markets"] = map[string]any{"crypto": map[string]any{"venue": venue, "type": fields["market_type"], "quote": quotes}}
+	fields["venues"] = map[string]any{venue: exchange[venue]}
+	fields["base_currency"] = quotes[0]
+	for key := range removedRootKeys {
+		delete(fields, key)
+	}
+	for _, item := range fields["accounts"].(map[string]any) {
+		account := item.(map[string]any)
+		for env, secret := range account[venue].(map[string]any) {
+			account[env] = secret
+		}
+		delete(account, venue)
+		account["venue"] = venue
+	}
+	rewritten, err := yaml.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, loadErr := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{migrationFixture(t, "config.yml", string(rewritten))}}, false)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if spec.Config().RunPolicy[0].Engine != EngineTimeSeries || spec.Config().RunPolicy[0].CapitalWeight != nil {
+		t.Fatal("legacy sizing changed")
+	}
+	root := spec.Config().Root
+	account := root.Accounts["user1"]
+	if root.Markets["crypto"].Venue != "binance" || root.Markets["crypto"].Type != "spot" ||
+		!reflect.DeepEqual(root.Markets["crypto"].Quote, []string{"USDT", "TUSD"}) || root.BaseCurrency != "USDT" ||
+		root.Venues["binance"]["fees"] == nil || account.Venue != "binance" ||
+		account.Prod.APIKey != "vvv" || account.Test.APISecret != "vvv" || account.APIServer.Role != "admin" {
+		t.Fatalf("rewritten template lost market, venue or account fields: %#v", root)
+	}
+	snapshot, loadErr := spec.RuntimeSnapshot()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if view := snapshot.View(); view.Markets["crypto"].Profile != "crypto" || view.Accounts["user1"].Venue != "binance" {
+		t.Fatalf("rewritten template was not normalized: %#v", view.Markets["crypto"])
 	}
 }
 
@@ -75,7 +123,7 @@ run_policy:
 }
 
 func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
-	base := migrationFixture(t, "base.yml", "accounts: {a: {leverage: 3, binance: {prod: {api_key: key, api_secret: secret}}}}\nexecution: {history: global.sqlite, margin_rate: '0.1'}\n")
+	base := migrationFixture(t, "base.yml", "accounts: {a: {leverage: 3, venue: binance, prod: {api_key: key, api_secret: secret}}}\nexecution: {history: global.sqlite, margin_rate: '0.1'}\n")
 	overlay := migrationFixture(t, "overlay.yml", "execution: {accounts: {a: {history: cold/a.sqlite}}}\nrun_policy: [{name: CS, engine: factor, account: a, factor: {archive: input.gob, portfolio: {k: 3}}}]\n")
 	spec, err := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{base, overlay}}, false)
 	if err != nil {
@@ -89,7 +137,7 @@ func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
 		}
 	}
 	cfg := spec.Config()
-	if cfg.Root.Accounts["a"].Leverage != 3 || cfg.Root.Accounts["a"].Exchanges["binance"].Prod.APIKey != "key" || cfg.AccountExecution["a"]["history"] != "cold/a.sqlite" {
+	if cfg.Root.Accounts["a"].Leverage != 3 || cfg.Root.Accounts["a"].Venue != "binance" || cfg.Root.Accounts["a"].Prod.APIKey != "key" || cfg.AccountExecution["a"]["history"] != "cold/a.sqlite" {
 		t.Fatal("account execution displaced legacy account fields")
 	}
 	if _, exists := cfg.Execution["accounts"]; exists {

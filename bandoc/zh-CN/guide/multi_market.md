@@ -1,0 +1,321 @@
+# 多市场配置
+
+一个 banbot 运行实例可以同时研究和交易多个市场：加密货币、美股、港股、A 股、期货、外汇、债券。市场完全由配置声明，策略代码不写市场分支；本页按任务说明如何声明市场、行情与下单场所、账户、基准货币，以及如何只改配置把同一个策略切换到另一个市场。
+
+`markets` 各键的完整说明、默认值规则与校验错误表见[配置：市场、场所与账户](./configuration.md#市场、场所与账户)，本页不重复键表。
+
+## 三个概念
+
+| 概念 | 配置位置 | 含义 |
+| --- | --- | --- |
+| 市场 | `markets.<标签>` | 一组品种加上它们的规则与日历。标签由你取名，须匹配 `^[a-z][a-z0-9_]*$` |
+| 场所 | `venue` / `data` / `broker`，参数在 `venues.<场所 id>` | banexg 注册的数据源或交易通道，如 `binance`、`tushare`、`eodhd`、`longbridge` |
+| 账户 | `accounts.<账户名>` | 绑定到一个下单场所的一组凭据；没有凭据的账户是纸面账户 |
+
+没有"当前交易所"或"主市场"：所有市场地位相同，按标签字典序处理。每个市场通过 `profile` 选用一个内置规则 profile（手数、T+N、费用、保证金，见[交易规则](./trading_rules.md)），品种的交易日历由行情场所的元数据决定（见[交易日历与时段](./calendar_sessions.md)）。
+
+## 声明一个市场
+
+一个市场回答四个问题：行情从哪里读、订单发往哪里、用哪个规则 profile、包含场所的哪些品种。按行情与下单的关系有三种写法。
+
+### 行情与下单是同一个场所
+
+用 `venue` 简写。加密货币交易所通常是这种形态：
+
+```yaml
+name: crypto_perp
+env: dry_run
+markets:
+  crypto:  # 标签即内置 profile crypto
+    venue: binance  # 行情与下单同一场所
+    type: linear
+    kind: perp
+    quote: USDT
+venues:
+  binance:
+    fees:
+      linear: {taker: 0.0005, maker: 0.0002}
+base_currency: USDT  # 可省略：由 quote 推导
+leverage: 2
+stake_amount: 100
+wallet_amounts: {USDT: 10000}
+time_start: "20240101"
+time_end: "20250101"
+run_timeframes: [1h]
+run_policy:
+  - name: Demo
+pairs: [BTC, 'ETH/USDT:USDT']  # BTC 按 quote 展开为 BTC/USDT:USDT
+accounts:
+  main:  # 只有一个下单场所，venue 可省略
+    prod: {api_key: vvv, api_secret: vvv}
+    test: {api_key: vvv, api_secret: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+### 行情场所与下单场所分开
+
+股票等市场的行情源与券商通常是两家：`data` 写行情与参考数据场所（须能提供 K 线），`broker` 写下单场所（须支持交易）。`venue` 不能与 `data`/`broker` 同时写。
+
+```yaml
+name: us_live
+env: prod
+markets:
+  us_stock:  # 标签即内置 profile us_stock
+    data: eodhd
+    broker: longbridge
+    asset: [stock, etf]
+venues:
+  eodhd:
+    api_key: your-eodhd-token
+base_currency: USD
+stake_amount: 2000
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [AAPL.US, MSFT.US]
+accounts:
+  main:
+    venue: longbridge  # 须是某个市场的 broker
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+行情场所的令牌写在 `venues.<场所 id>`（如 `api_key`），下单凭据写在 `accounts`。各场所需要的凭据字段与额外参数以 banexg 对应场所的说明为准。
+
+### 只研究、不下单的市场
+
+省略 `broker`（只写 `data`）的市场只能研究和回测：它可以被策略订阅、回测、作为参考行情，但没有下单场所，实盘下单会得到 `market <标签> has no broker: ... can only be researched and backtested`。此时不能给账户写 `venue`。
+
+```yaml
+name: ashare_research
+env: dry_run
+markets:
+  cn_stock:  # 标签即内置 profile cn_stock
+    data: tushare
+    asset: stock
+venues:
+  tushare:
+    api_key: your-tushare-token  # 行情场所的令牌
+base_currency: CNY
+stake_amount: 20000
+wallet_amounts: {CNY: 1000000}
+time_start: "20220101"
+time_end: "20250101"
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [600519.SH, 000001.SZ]
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+### 标签与 profile
+
+标签本身是内置 profile 名（`bond`、`cn_future`、`cn_stock`、`crypto`、`forex`、`hk_stock`、`us_future`、`us_stock`）时 `profile` 可省略；取其他名字时必须写 `profile`。同一个 profile 可以被多个市场使用：
+
+```yaml
+markets:
+  us:
+    profile: us_stock
+    data: eodhd
+    asset: [stock, etf]
+  hk:
+    profile: hk_stock
+    data: eodhd
+    asset: stock
+```
+
+`type`、`asset`、`kind`、`quote`、`settle` 用来从场所的品种中筛出属于本市场的部分，为空表示不限制。
+
+## 基准货币、汇率与钱包
+
+- `base_currency` 是基准货币：`stake_amount`、`EnterReq.LegalCost` 等单笔金额、钱包与账户权益都以它表示，不论品种用什么货币计价。框架按汇率、合约乘数、保证金和手数把金额换算成下单数量。
+- 省略 `base_currency` 时，只有所有声明了 `quote` 的市场的首个 `quote` 恰好是同一种货币才能自动推导，否则报 `` `base_currency` is required ``。多个市场计价币不同时必须显式填写。
+- `fx_rates` 是固定汇率，写法 `"FROM/TO": 汇率`，表示 1 FROM 折合多少 TO，反方向自动取倒数。它只用于没有行情可换算的货币对（如把 `USDT` 视作 1 `USD`）；其余货币对取报价该货币对的品种的最新价格。
+- 查不到汇率时不会按 0 计：相关订单被拒（`EvtOrderRejected`，原因 `fx_unavailable`；账户无法估值时为 `value_unavailable`），账户估值报告为不可用。
+- `wallet_amounts` 是回测与 `dry_run` 的初始资金，键是货币代码，值是该货币的初始余额。
+
+```yaml
+base_currency: USD
+fx_rates: {USD/CNY: 7.2, USDT/USD: 1}  # 1 USD = 7.2 CNY；USDT 视作 1 USD
+wallet_amounts: {USD: 100000}
+stake_amount: 2000  # 单笔本金，USD 金额
+```
+
+## 让策略运行在指定市场
+
+`run_policy[].markets` 写该策略运行的市场标签，可写单个值或列表；省略表示全部市场。引用未配置的标签报 `run_policy[0].markets: unknown market "x", configured markets: ...`。
+
+品种按（策略，市场）逐个决定，优先级从高到低：
+
+1. 策略自己的 `pairs`；
+2. 策略自己的 `universe`；
+3. 根 `pairs` 中归属该市场的部分；
+4. 市场的 `universe`；
+5. `pairlists`。
+
+都没有时报 `market <标签> has no pairs or universe: ...`。一个市场用 `pairs` 不影响其他市场。品种池的写法见[品种池](./universe.md)，期货主力与连续合约见[连续合约](./continuous_futures.md)。
+
+### 品种名与 `label@symbol`
+
+`pairs`、`run_policy[].pairs` 与 `pair_params` 的键可以写三种形式：
+
+| 写法 | 示例 | 解析方式 |
+| --- | --- | --- |
+| 场所的完整品种代码 | `BTC/USDT`、`BTC/USDT:USDT`、`600519.SH`、`AAPL.US` | 直接查找 |
+| 简写（基础币或代码） | `BTC`、`AAPL` | 按市场 `quote`、再按 `base_currency` 的优先顺序展开为唯一品种 |
+| `市场标签@名称` | `us_stock@AAPL`、`crypto@BTC/USDT` | 只在该市场内解析 |
+
+根 `pairs` 在全部市场中按标签顺序查找，策略的 `pairs` 只在该策略的市场中查找。同一个代码可以同时属于两个市场，它们是两个独立的品种（两个 sid、两个任务）：不带标签的名字在每个所属市场各取一个，带标签则只取该市场的。裸 `BTC/USDT` 是现货全名，不会展开为永续；永续写 `BTC/USDT:USDT` 或简写 `BTC`。
+
+可能的解析错误：
+
+- `<名称> is not an instrument of markets <标签列表>`：品种不属于所列市场。
+- ``symbol <名称> is ambiguous: markets a, b; pass the market label (`label@<名称>` in configuration)``：需要单个品种的地方遇到跨市场同名而未写标签。
+- `unknown market "x", markets are ...`：`label@` 指定的市场不存在。
+
+## 账户与下单场所
+
+- `accounts.<账户名>.venue` 是该账户下单的场所，须是某个市场的下单场所，否则报 `accounts.<名>.venue: "x" is not the broker of any market`。
+- 全部市场只有一个下单场所时 `venue` 可省略，账户自动绑定到它。
+- 有多个下单场所时，带凭据的账户必须写 `venue`，否则报 `accounts.<名>.venue is required: the markets trade on several venues (...)`。
+- 凭据写在与 `venue` 并列的 `prod`（`env: prod`）和 `test`（`env: test`）下，字段为 `api_key`、`api_secret`、`password`、`uid`、`token`、`extra`。哪些必填由场所声明，非空的凭据块在加载配置时校验，例如 `accounts.main.prod: venue longbridge requires credential token`。
+
+多个下单场所、每个场所一个账户：
+
+```yaml
+name: mixed
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+  cn_stock: {data: tushare, asset: stock}  # 无 broker：仅研究/回测
+  us_stock: {data: eodhd, broker: longbridge, asset: [stock, etf]}
+venues:
+  tushare: {api_key: your-tushare-token}
+  eodhd: {api_key: your-eodhd-token}
+base_currency: USD
+stake_amount: 1000
+wallet_amounts: {USD: 100000}
+time_start: "20240101"
+time_end: "20250101"
+run_policy:
+  - name: Demo
+    markets: [crypto]  # 只在 crypto 市场运行
+    run_timeframes: [1h]
+  - name: Demo
+    markets: [cn_stock, us_stock]
+    run_timeframes: [1d]
+pairs: [BTC, 600519.SH, AAPL.US]  # 根 pairs 在全部市场中解析，各策略只取自己市场内的品种
+accounts:
+  crypto_acc:
+    venue: binance
+    prod: {api_key: vvv, api_secret: vvv}
+  stock_acc:
+    venue: longbridge
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+### 纸面账户
+
+既没有凭据也没有 `venue` 的账户是纸面账户：它不绑定任何下单场所，可在回测与 `dry_run` 中交易所有市场。整块留空即可：
+
+```yaml
+accounts:
+  paper: {}
+```
+
+`prod`/`test` 整块留空或省略始终合法，所以回测与 `dry_run` 不需要任何凭据。
+
+## 只改配置切换市场
+
+策略只使用通用 API（基准货币金额、`s.Rules()`、`s.Cal()`、`OnEvent`）时，同一份代码可以原样运行在任何市场，市场差异由规则与日历承担。写法约定见[跨市场通用策略](./strat_custom.md#multi_market)。
+
+下面的配置让内置示例 `examples:ma_cross` 同时运行在加密货币、美股和 A 股三个市场，`examples:quality_stock` 只运行在两个股票市场：
+
+```yaml
+name: three_markets
+env: dry_run
+markets:
+  crypto:
+    venue: binance
+    type: spot
+    quote: USDT
+    universe: {symbols: [BTC/USDT, ETH/USDT]}
+  us_stock:
+    data: eodhd
+    asset: [stock, etf]
+    universe: {symbols: [AAPL, MSFT]}
+  cn_stock:
+    data: tushare
+    asset: stock
+    universe: {index: 000300.SH, top_by: amount, max: 20, min_value: 50000000, back_period: 20d}
+venues:
+  eodhd: {api_key: your-eodhd-token}
+  tushare: {api_key: your-tushare-token}
+base_currency: USD
+fx_rates: {USD/CNY: 7.2, USDT/USD: 1}  # 1 USD = 7.2 CNY；USDT 视作 1 USD
+wallet_amounts: {USD: 100000}
+stake_amount: 2000  # 单笔本金，base_currency（USD）金额；A 股单价过高时不足一手会被拒（below_lot）
+time_start: "20240101"
+time_end: "20250101"
+run_timeframes: [1h]
+run_policy:
+  - name: examples:ma_cross
+    markets: [crypto, us_stock, cn_stock]
+    params: {fast: 5, slow: 20}
+  - name: examples:quality_stock
+    markets: [us_stock, cn_stock]
+    pairs: [us_stock@AAPL, 600519.SH]  # 策略自己的品种（label@symbol 指定市场），覆盖这两个市场的 universe
+    params: {min_roe: 0.12, max_pe: 30, skip_open: 30, exit_before_close: 10}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+同一个策略在三个市场的表现差异完全来自规则与日历：
+
+| 行为 | crypto（现货） | us_stock | cn_stock |
+| --- | --- | --- | --- |
+| 做空 | 不允许（`no_short`） | 现金账户不允许 | 不允许 |
+| 当日买入当日卖出 | 可以 | 可以 | T+1，当日买入部分不可卖（`not_sellable`） |
+| 最小买入 | 场所的步长与最小名义金额 | 1 股 | 100 股的整数倍（不足报 `below_lot`） |
+| 交易时间 | 全天候 | 交易所时段 | 交易所时段，含午休 |
+| 计价币 | USDT，按 `fx_rates` 折 USD | USD | CNY，按 `fx_rates` 折 USD |
+
+要把策略从一个市场换到另一个市场，只需改 `markets`、`run_policy[].markets`、品种（`pairs` 或 `universe`）以及 `base_currency`/`fx_rates`。
+
+## 相关的每市场设置
+
+- `markets.<标签>.rules`：该市场的规则补丁（`class` 与按品种的 `symbols`），见[交易规则](./trading_rules.md)“在配置中覆盖规则”。
+- `markets.<标签>.adjust`：K 线读取时的复权方式，见[复权](./adjustment.md)与[公司行为](./corp_actions.md)。
+- `markets.<标签>.universe`：市场品种池，见[品种池](./universe.md)。
+- `markets.<标签>.roll` 与 `run_policy[].roll`：连续合约换月，见[连续合约](./continuous_futures.md)。
+- 期权与债券的规则和限制见[期权与债券](./options_bonds.md)。
+- 多市场组合的报表货币与年化口径见[报表](./reports.md)。
+
+## 常见校验错误
+
+以下错误在加载配置时给出，不访问网络。完整列表见[配置：常见校验错误](./configuration.md#常见校验错误)。
+
+| 情况 | 报错 |
+| --- | --- |
+| 没有 `markets` | `` `markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}` `` |
+| 仍写 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency` | `` `exchange` is no longer a configuration key: ... ``，并给出替代写法 |
+| 标签不合法 | `markets.<标签>: a market label must match ^[a-z][a-z0-9_]*$` |
+| 键拼错（如 `brokr`） | `markets.<标签>.brokr is not a market key (known: ...)` |
+| `venue` 与 `data`/`broker` 同时写 | ``markets.<标签>: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both`` |
+| 没有行情场所 | ``markets.<标签>: a data venue is required (`venue` or `data`)`` |
+| 场所 id 未注册 | `markets.<标签>.data: unknown venue "x", registered venues: ...` |
+| 行情场所不能提供 K 线 | `venue "x" cannot serve klines (it lacks the OHLCVFetcher capability), pick a data venue` |
+| `venue` 写了只读数据源 | ``venue "x" cannot trade (it lacks the OrderTrader capability); write `data: x` to research and backtest this market, and add a `broker` to trade it`` |
+| 标签不是内置 profile 且未写 `profile` | `markets.<标签>.profile is required: "<标签>" is not an embedded rule profile (...)` |
+| `profile` 不存在 | `markets.<标签>.profile: unknown rule profile "x", embedded profiles: ...` |
+| `type` 取值错误 | `markets.<标签>.type: unknown market type "x", expected one of: spot, margin, linear, inverse, option` |
+| `asset`/`kind` 取值错误 | `markets.<标签>.asset: unknown value "x", expected one of: ...` |
+| 凭据仍嵌套在场所名下 | ``accounts.<名>.<场所>: credentials are no longer nested under the venue name; write `venue: <场所>` with `prod`/`test` beside it`` |
+| 凭据键拼错（如 `api_keyy`） | `accounts.<名>.prod.api_keyy is not a credential key (known: api_key, api_secret, password, uid, token, extra)` |
+| `extra` 里写了凭据字段 | `accounts.<名>.prod.extra.<键>: this is a credential field of the block, not an extra` |
+| 没有任何市场有 broker 却给账户写了 `venue` | `accounts.<名>.venue: "x" is not the broker of any market (no market has a broker)` |

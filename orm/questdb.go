@@ -169,7 +169,7 @@ func applyQdbMemConfig(dataDir string) *errs.Error {
 		log.Warn("cannot detect system memory, skip QuestDB memory tuning")
 		return nil
 	}
-	dbCfg := config.Database
+	dbCfg := defaultDatabase()
 	memPct := qdbMemPctDefault
 	maxMemMB := qdbMaxMemMBDefault
 	if dbCfg != nil {
@@ -380,13 +380,9 @@ func installQdbBinary(platform string) *errs.Error {
 	resp, err_ := client.Get(downUrl)
 	if err_ != nil {
 		if proxyUrl == "" {
-			exgName := ""
-			if config.Exchange != nil {
-				exgName = config.Exchange.Name
-			}
 			return errs.NewMsg(core.ErrDbConnFail,
-				"failed to download QuestDB: %v\nPlease configure `proxy` in your exchange config (e.g. exchange.%s.proxy) or set HTTPS_PROXY env",
-				err_, exgName)
+				"failed to download QuestDB: %v\nPlease set the HTTPS_PROXY environment variable or download it manually",
+				err_)
 		}
 		return errs.NewMsg(core.ErrDbConnFail, "failed to download QuestDB (proxy=%s): %v", proxyUrl, err_)
 	}

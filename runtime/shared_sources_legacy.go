@@ -55,9 +55,9 @@ func cloneLegacyLiveBindings(bindings []*strat.DataSub) []*strat.DataSub {
 		}
 		copySub := *sub
 		copySub.Fields, copySub.SeriesFields = slices.Clone(sub.Fields), slices.Clone(sub.SeriesFields)
-		if sub.ExSymbol != nil {
-			copySymbol := *sub.ExSymbol
-			copySub.ExSymbol = &copySymbol
+		if sub.Ins != nil {
+			copySymbol := *sub.Ins
+			copySub.Ins = &copySymbol
 		}
 		result[i] = &copySub
 	}

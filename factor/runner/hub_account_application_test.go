@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/shopspring/decimal"
 )
 
 func factorHubSocket(t *testing.T) string {
@@ -73,7 +73,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	ctx := context.Background()
 	c := paperConfig(t, archiveConfig(t, false))
 	key := execution.AccountKey{VenueSessionIdentity: "factor-hub", Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
-	venue, err := execution.NewPaperAdapter(decimal.NewFromInt(10000), decimal.Zero, decimal.Zero)
+	venue, err := execution.NewPaperAdapter(dnum.NewFromInt(10000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,14 +90,14 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 		}
 		borrow := service.Borrow()
 		defer borrow.Release()
-		capital := map[execution.StrategyID]decimal.Decimal{execution.StrategyID(c.StrategyID): decimal.NewFromInt(5000), "other": decimal.NewFromInt(5000)}
+		capital := map[execution.StrategyID]dnum.Dec{execution.StrategyID(c.StrategyID): dnum.NewFromInt(5000), "other": dnum.NewFromInt(5000)}
 		if err := borrow.BootstrapCapital(ctx, capital, time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 		if err := borrow.Reconcile("startup", time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
-		if err := borrow.RegisterRiskPolicy("hub-v1", execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(10000), MaxVirtualGross: decimal.NewFromInt(20000), StrategyGrossLimits: capital}); err != nil {
+		if err := borrow.RegisterRiskPolicy("hub-v1", execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimits: capital}); err != nil {
 			t.Fatal(err)
 		}
 		var instruments []execution.Instrument
@@ -105,7 +105,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 			instruments = append(instruments, instrument)
 		}
 		if err := borrow.RegisterAccountQuotes(instruments, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
-			return execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000, Bar: now}, nil
+			return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000, Bar: now}, nil
 		}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -198,7 +198,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, position := range snapshot.ActualPositions {
-		if position.Instrument.ID == c.Execution.Instruments[1].ID && !decimal.NewFromInt(position.SignedSteps).Mul(position.Instrument.QuantityStep).Mul(position.Instrument.ContractSize).Equal(decimal.NewFromInt(2)) {
+		if position.Instrument.ID == c.Execution.Instruments[1].ID && !dnum.NewFromInt(position.SignedSteps).Mul(position.Instrument.QuantityStep).Mul(position.Instrument.ContractSize).Equal(dnum.NewFromInt(2)) {
 			t.Fatal("hub did not net independent robot positions", snapshot.ActualPositions)
 		}
 	}

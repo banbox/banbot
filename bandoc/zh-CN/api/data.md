@@ -34,15 +34,15 @@ type PagedHistorySource interface {
 
 ### DataSourceCatalog
 
-`NewDataSourceCatalog()` 创建独立注册表。`RegisterDataSource` 注册实例；`RegisterDataSourceFactory(name, factory)` 注册创建独立实例的工厂；`RegisterFuncDataSource(info, fetch, subscribe)` 自动注册函数式工厂。每个 catalog 的 source 名称唯一。
+`NewDataSourceCatalog()` 创建独立注册表。catalog 方法 `RegisterDataSource` 注册实例；`RegisterDataSourceFactory(name, factory)` 注册创建独立实例的工厂；`RegisterFuncDataSource(info, fetch, subscribe)` 自动注册函数式工厂。每个 catalog 的 source 名称唯一。
 
-显式 Runtime 使用 `RuntimeCatalogFromRegisteredSources()` 从进程注册定义创建自己的实例和状态；只经包级 `RegisterDataSource` 注册且没有工厂的源会被拒绝。复杂源应注册工厂，每次返回独立 source，避免关闭一个任务时影响另一个任务。
+包级 `RegisterDataSourceFactory` / `RegisterFuncDataSource` 只写入进程级的静态定义表（重名返回错误）；每个 Runtime 用 `RuntimeCatalogFromRegisteredSources()` 从这些定义创建自己的 catalog、source 实例和状态。复杂源应注册工厂，每次返回独立 source，避免关闭一个任务时影响另一个任务。
 
-`GetDataSource`、`ListDataSources`、`ListDataSourceStatus` 有 catalog 方法和包级兼容入口。包级入口不是另一个 Runtime 的状态访问器。
+`GetDataSource`、`ListDataSources`、`ListDataSourceStatus` 是 catalog 方法，只反映所属任务的 source；按需补齐使用 `(*DataSourceCatalog).EnsureSeriesRange(ctx, repo, src, sub, startMS, endMS)`。
 
 ### 内置数据源
 
-`funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline` 由 data 包在进程初始化时通过 `RegisterDataSourceFactory` 注册，自定义源不能使用这些名称。构造函数为 `NewFundingRateDataSource(deps *RuntimeDeps) *FundingRateDataSource`、`NewOpenInterestDataSource(deps) *OpenInterestDataSource`，以及返回 `*PriceKlineDataSource` 的 `NewMarkKlineDataSource`、`NewIndexKlineDataSource`、`NewPremiumKlineDataSource`；`deps` 提供网络开关、交易所与配置，可为 nil。字段、周期和市场范围见[自定义时序数据](../guide/custom_data.md#内置数据源)。
+`funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`，以及日频参考序列 `yield_curve`、`swap_rate`、`fx_rate`，由 data 包在进程初始化时通过 `RegisterDataSourceFactory` 注册，自定义源不能使用这些名称。构造函数为 `NewFundingRateDataSource(deps *RuntimeDeps) *FundingRateDataSource`、`NewOpenInterestDataSource(deps) *OpenInterestDataSource`，以及返回 `*PriceKlineDataSource` 的 `NewMarkKlineDataSource`、`NewIndexKlineDataSource`、`NewPremiumKlineDataSource`；参考序列的类型为 `*RefSeriesSource`，只经注册表创建。`deps` 提供网络开关、市场与配置；实现 `RuntimeDepsBinder` 的源由 `(*DataSourceCatalog).BindRuntimeDeps(deps)` 绑定到所属任务。字段、周期和市场范围见[自定义时序数据](../guide/custom_data.md#内置数据源)。
 
 ### SeriesRuntime / SeriesPlan
 
@@ -84,31 +84,32 @@ type SubscriptionPlanOptions struct {
 接口为 `IDataFeeder`、`IHistFeeder` 和 `IHistDataFeeder`。主要构造器：
 
 ```go
-NewSeriesFeeder(exs *orm.ExSymbol, callback FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
-NewDBSeriesFeeder(exs *orm.ExSymbol, callback FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
-NewHistProvider(callback FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, progress *utils.StagedPrg) *HistProvider
-NewLiveProvider(callback FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
+NewSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
+NewDBSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
+NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
+    getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error)
+NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
 ```
 
-这些类型提供 `WithRuntimeDeps` 构造入口；显式任务应提供 Runtime 的配置、符号、存储、时钟、策略与回调边界。Provider 支持 `SubWarmPairs/UnSubPairs/LoopMain`，实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `Feeder.WaitData`（`*orm.DataSeries`）字段中。
+Provider、Feeder 和 Watcher 只有接收 `*data.RuntimeDeps` 的 `...WithRuntimeDeps` 构造器，返回的初始化错误必须处理。Provider 的订阅以 sid 为键：`SubWarmPairs(items map[int32]map[string]int, delOther bool)`（sid → 周期 → 预热条数）、`UnSubPairs(sids ...int32)`，另有 `LoopMain`；实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `Feeder.WaitData`（`*orm.DataSeries`）字段中。
 
-```go
-func NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callback FnDataSeries,
-    envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool,
-    progress *utils.StagedPrg) (*HistProvider, *errs.Error)
-func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callback FnDataSeries,
-    envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
-```
+`RuntimeDeps` 持有一个任务的 `Core`、`Clock`、`Config`、`Market`、`Symbols`、`Storage`、`Strategies`、`Catalog` 和 `Markets`。数据按品种从其所在市场的行情场所读取：`deps.For(ins)`、`deps.ForSymbol(symbol)`、`deps.ForMarket(market)` 返回限定到该市场的依赖视图（`Exchange` 为该市场的行情场所），并共享同一任务的其余服务。`deps.IsReference(ins)` 表示品种不属于任务的任何市场：它只作参考数据读取，不驱动回测时钟，也不能交易。
 
-`NewHistProviderWithRuntimeDeps` 与包级兼容构造器不同，会返回初始化错误；调用方必须处理。策略作者通常只需声明 `OnDataSubs` 和 `OnData`，无需手动创建 Provider。`DataHub` 位于 `strat` 包，由 job 持有，`data` 包没有 `DataHub` 类型。
+策略作者通常只需声明 `OnDataSubs` 和 `OnData`，无需手动创建 Provider。`DataHub` 位于 `strat` 包，由 job 持有，`data` 包没有 `DataHub` 类型。
 
 内置 K 线读取最小物理周期，再聚合派生周期；投影合并后扩展列经相同 Values 传递，存储补充只补缺键，显式 NULL 不被覆盖。聚合按字段规则执行；复权只修改框架支持的字段，自定义字段不被丢弃。分别需要不同起止范围时，可单独创建 Provider 或使用 SeriesStore/Queries.GetSeriesFields 等存取接口。
 
 ## Spider 与 Watcher
 
-`LiveSpider` 管理每个交易所/市场的 `Miner`，负责采集、存储与广播。当前消息为 `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`；`SeriesMsg` 嵌入它并增加 `ExgName/Market/Pair`。存储任务是 `SaveSeries`。
+`LiveSpider` 为每个（行情场所，场所市场类型）管理一个 `Miner`，负责采集、存储与广播。当前消息为 `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`；`SeriesMsg` 嵌入它并增加 `ExgName/Market/Pair/Sid`：`ExgName`、`Market` 是行情场所 id 与场所市场类型，`Sid` 是该品种的 sid（0 表示尚未解析）。存储任务是 `SaveSeries`。
 
-`NewSeriesWatcherWithRuntimeDeps(deps, addr)` 创建所属任务的 TCP 客户端，`OnDataMsg func(*SeriesMsg)` 接收序列。`WatchJobs` 声明交易所、市场、类型和标的周期；`UnWatchJobs` 取消。Spider/Watcher 通过 BanIO 发送完整 Rows；网络 payload 使用 JSON，不能据此保证 map 内整数宽度或自定义 Go 类型自动往返，严格类型源必须有 schema 和解码校验。
+`NewSeriesWatcherWithRuntimeDeps(deps, addr)` 创建所属任务的 TCP 客户端，`OnDataMsg func(*SeriesMsg)` 接收序列。`WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` 订阅，`WatchJob{Ins, Symbol, TimeFrame, Since}` 以 `Ins` 指明品种：每个 job 按其品种所在市场的行情场所和场所市场类型订阅，一个任务可同时订阅多个市场；`exgName`/`marketType` 留空即按 job 确定，给出时与之不符的 job 被拒绝。`UnWatchJobs(exgName, marketType, jobType string, sids []int32)` 取消。Spider/Watcher 通过 BanIO 发送完整 Rows；网络 payload 使用 JSON，不能据此保证 map 内整数宽度或自定义 Go 类型自动往返，严格类型源必须有 schema 和解码校验。
+
+## 日历、基本面与参考数据
+
+- `EnsureCalendars(deps, instruments) *errs.Error` 把任务所需的交易日历载入 `deps.Symbols.Calendars()`。回测要求配置的时间范围被日历覆盖，否则返回错误；实盘加载当前时间前后一段，可周期性再次调用以延长。全天候交易的品种不需要日历。
+- `EnsureFundamentals(ctx, deps, instruments, statements, nowMS) int` 经各品种所在市场的行情场所同步到期的基本面，返回新增数据的品种数。它尽力而为，不会使任务失败；`FundamentalsDownloadAllowed(deps)` 为 false 时不下载。`DownFundamentals(ctx, deps, instruments, FinDownOptions) (*FinDownReport, *errs.Error)` 是显式下载形式（`bot series fin-down`），网络禁用时返回错误。实盘任务首次加载基本面时启动 `FinScheduler`：每个市场每天在最后一个交易时段收盘后 `FinSyncDelayMS`（30 分钟）同步一次。
+- `SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions) (*RefSyncReport, *errs.Error)` 从各市场的行情场所同步参考数据：分组成员（`Groups`、`GroupKinds`）、收益率曲线（`Curves []RefCurve`）、汇率（`FXPairs []RefFXPair`）和隔夜利率（`SwapRates`）。单项失败不影响其余项，`report.Failed()` 返回失败项。`StartReferenceSync(ctx, storage, catalog, markets, opts func() RefSyncOptions, interval, onReport) (stop func())` 立即执行一次并按间隔重复；对应命令为 `bot series ref-sync`。
 
 ## 数据工具
 

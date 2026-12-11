@@ -7,17 +7,17 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 | Package | Purpose |
 | --- | --- |
 | [strat](strat.md) | Strategies, StratJob, data callbacks and order intents |
-| [orm](orm.md) | DataSeries, arbitrary fields, storage and order models |
+| [orm](orm.md) | DataSeries, arbitrary fields, instrument master (Instrument/Catalog), storage and order models |
 | [data](data.md) | Sources, subscriptions, historical replay and live data |
 | [factor](factor.md) | Factor graphs, expressions, portfolios, research and runners |
 | [biz](biz.md) | Order managers, wallets and trading events |
 | [goods](goods.md) | Symbol filters and refresh |
-| [exg](exg.md) | Unified banexg exchange interfaces and construction |
+| [exg](exg.md) | Markets and venue sessions (Markets/MarketCtx/Venue), unified banexg interfaces |
 | [btime](btime.md) | Simulation/live clocks and time conversion |
 | [config](config.md) | YAML, RunSpec, snapshots and path resolution |
 | [runtime](runtime.md) | Process/Runtime lifecycle and dependency injection |
 | [core](core.md) | Run state, constants and parameter types |
-| [com](com.md) | Market prices, progress and schedulers |
+| [com](com.md) | Sid-keyed market prices, crawler progress and schedulers |
 | [opt](opt.md) | Backtesting, optimization, rolling replay and reports |
 | [live](live.md) | Live lifecycle and remote-control boundaries |
 | [rpc](rpc.md) | Task notification sessions, channels and templates |
@@ -27,9 +27,9 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 
 ## Embedding and compatibility APIs
 
-Each backtest, live or optimization task has its own `runtime.Runtime` with a configuration snapshot, clock, market/symbol state, strategies, orders, wallets, subscriptions and notifications. When embedding several tasks, pass dependencies through constructors, receivers or `BizDeps()`/`DataDeps()` projections. Use `context.Context` for cancellation and deadlines.
+Each backtest, live or optimization task has its own `runtime.Runtime` with a configuration snapshot, clock, a set of markets (`markets` in the configuration) with their instruments, strategies, orders, wallets, subscriptions and notifications. When embedding several tasks, pass dependencies through constructors, receivers or `BizDeps()`/`DataDeps()` projections. Use `context.Context` for cancellation and deadlines.
 
-Package-level configuration, clock, order and strategy helpers retained in these pages are compatibility entry points. New multi-task code should not use them to find a “current task.” Prefer the `StratJob` and strategy-bound dependencies inside callbacks. Release borrowed storage, exchanges and shared accounts according to their owner's lifecycle.
+Task state (markets, symbols, prices, orders, strategies, configuration snapshot, clock) is reachable only through explicitly passed Runtime dependencies; no package-level function finds a “current task.” The package level keeps process-wide items only, such as config package variables, the btime package clock, the orm default storage and the registries. Use the `StratJob` and strategy-bound dependencies inside callbacks. Release borrowed storage, venue sessions and shared accounts according to their owner's lifecycle.
 
 `execution` manages shared accounts, logical ownership, budgets, net execution and recovery. See [Live trading](../guide/live_trading.md) and [Factor guide](../guide/factor.md) for user operations. Do not bypass account execution by calling exchange write APIs directly.
 

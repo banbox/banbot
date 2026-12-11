@@ -10,9 +10,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestSharedForceExitPreservesLotOwnership(t *testing.T) {
@@ -175,7 +175,7 @@ func TestSharedRelayPreservesLimitStyleAtCurrentSidePrice(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
 				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(decimal.NewFromInt(1)), Ask: f.price.Add(decimal.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				manager, err := biz.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
@@ -247,7 +247,7 @@ func TestSharedEntryPreservesConfiguredDefaultsWithoutMutatingRequest(t *testing
 				wantLeverage = 3
 			}
 			original := *req
-			od, entryErr := manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, req)
+			od, entryErr := manager.EnterOrder(f.job.Ins, f.job.TimeFrame, req)
 			if entryErr != nil || od == nil {
 				t.Fatal("entry failed", entryErr)
 			}
@@ -273,7 +273,7 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
 				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(decimal.NewFromInt(1)), Ask: f.price.Add(decimal.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSnapshot(&config.Config{OrderType: style, StopEnterBars: 2})
@@ -283,7 +283,7 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 				}
 				f.manager = manager
 				req := &strat.EnterReq{CommandID: "default-style", StratName: "legacy", Tag: "default-style", Short: short, Amount: 1}
-				od, entryErr := manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, req)
+				od, entryErr := manager.EnterOrder(f.job.Ins, f.job.TimeFrame, req)
 				if entryErr != nil || od == nil {
 					t.Fatal("default style entry failed", entryErr)
 				}
@@ -294,8 +294,8 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 				if od.Enter.OrderType != style || od.Enter.Price != wantPrice || f.adapter.Metrics().Fills != 0 || od.Leverage != 1 {
 					t.Fatalf("configured default style lost: %+v leverage=%g", od.Enter, od.Leverage)
 				}
-				f.price = decimal.NewFromInt(105)
-				if _, retryErr := manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, req); retryErr != nil {
+				f.price = dnum.NewFromInt(105)
+				if _, retryErr := manager.EnterOrder(f.job.Ins, f.job.TimeFrame, req); retryErr != nil {
 					t.Fatal("default price entered stable command identity", retryErr)
 				}
 				if req.OrderType != core.OrderTypeEmpty || req.Limit != 0 || req.Leverage != 0 {
@@ -311,7 +311,7 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 					t.Fatal("configured default limit ignored stop_enter_bars")
 				}
 				market := &strat.EnterReq{StratName: "legacy", Tag: "explicit-market", Short: short, Amount: 1, OrderType: core.OrderTypeMarket}
-				row, marketErr := manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, market)
+				row, marketErr := manager.EnterOrder(f.job.Ins, f.job.TimeFrame, market)
 				if marketErr != nil || row == nil || row.Enter.OrderType != "market" || row.Enter.Price != 0 || f.adapter.Metrics().Fills != 1 {
 					t.Fatal("config overrode explicit market style", marketErr)
 				}
@@ -326,7 +326,7 @@ func TestSharedExitResolvesConfiguredStyleWithoutForceDowngrade(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
 				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(decimal.NewFromInt(1)), Ask: f.price.Add(decimal.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSnapshot(&config.Config{OrderType: style})
@@ -349,7 +349,7 @@ func TestSharedExitResolvesConfiguredStyleWithoutForceDowngrade(t *testing.T) {
 				if pending.Exit == nil || pending.Exit.Price != wantPrice || pending.Exit.OrderType != style || f.adapter.Metrics().Fills != 1 {
 					t.Fatalf("forced exit lost configured passive style: %+v", pending.Exit)
 				}
-				f.price = decimal.NewFromInt(105)
+				f.price = dnum.NewFromInt(105)
 				if _, retryErr := manager.ExitOrder(od, req); retryErr != nil || f.adapter.Metrics().Fills != 1 {
 					t.Fatal("default exit retry repriced or resubmitted", retryErr)
 				}
@@ -424,16 +424,16 @@ func TestSharedMakerRestsAndFillsOnLaterVisibleQuote(t *testing.T) {
 func TestSharedCommandsReplayAndRejectPayloadReuse(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	req := &strat.EnterReq{StratName: "legacy", Tag: "stable", Amount: 1, CommandID: "entry-command"}
-	first, err := f.manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, req)
+	first, err := f.manager.EnterOrder(f.job.Ins, f.job.TimeFrame, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := f.manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, req)
+	second, err := f.manager.EnterOrder(f.job.Ins, f.job.TimeFrame, req)
 	if err != nil || second.ID != first.ID || f.adapter.Metrics().Fills != 1 {
 		t.Fatal("entry replay traded twice", second, err)
 	}
 	req.Amount = 2
-	if _, err := f.manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, req); err == nil {
+	if _, err := f.manager.EnterOrder(f.job.Ins, f.job.TimeFrame, req); err == nil {
 		t.Fatal("same ID different payload accepted")
 	}
 	exit := &strat.ExitReq{CommandID: "exit-command", Tag: "stable-exit", ExitRate: .5}

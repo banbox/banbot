@@ -24,12 +24,23 @@ type sidSpan struct {
 // Session instead of reseeding EMA. Snapshot input archives and returned panels
 // are caller-owned, never cached.
 func (p *Plan) Batch(snapshots []*Snapshot, maxRows int) ([]Frame, error) {
+	return p.BatchWith(snapshots, maxRows, SideInputs{})
+}
+
+// BatchWith is Batch for a plan that reads side inputs (fundamentals, group membership): every instrument's
+// fundamentals cursor sweeps the grid times of its active span once.
+func (p *Plan) BatchWith(snapshots []*Snapshot, maxRows int, inputs SideInputs) ([]Frame, error) {
 	if maxRows <= 0 || len(snapshots) > maxRows {
 		return nil, errors.New("factor: batch requires explicit row bound")
 	}
 	if len(snapshots) == 0 {
 		return nil, nil
 	}
+	finSet, err := p.checkSideInputs(inputs)
+	if err != nil {
+		return nil, err
+	}
+	sideView := &sideEval{membership: inputs.Membership}
 	for _, node := range p.nodes {
 		if !node.spec.Batch {
 			return nil, fmt.Errorf("factor: operator %s has no batch capability", node.spec.Operator)
@@ -119,6 +130,9 @@ func (p *Plan) Batch(snapshots []*Snapshot, maxRows int) ([]Frame, error) {
 		if stage.kind == StageTS {
 			for _, sp := range spans {
 				for _, index := range stage.nodes {
+					if p.evaluateBatchSideSpan(p.nodes[index], sp, snapshots, columns, index, finSet, inputs) {
+						continue
+					}
 					if err := p.evaluateBatchTSSpan(p.nodes[index], sp, snapshots, columns, index); err != nil {
 						return nil, err
 					}
@@ -133,7 +147,7 @@ func (p *Plan) Batch(snapshots []*Snapshot, maxRows int) ([]Frame, error) {
 					for _, dep := range node.inputs {
 						slice[dep] = columns[dep][t]
 					}
-					res := crossSection(node, snapshot, slice)
+					res := crossSection(node, snapshot, slice, sideView)
 					for _, sid := range activeAt[t] {
 						if _, exists := res[sid]; !exists {
 							res[sid] = Numeric{math.NaN(), Missing}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"testing"
 	"time"
 )
@@ -19,7 +19,7 @@ func TestAccountVisibleQuoteCancellationIsJoinedBeforeAdapterClose(t *testing.T)
 		t.Fatal(err)
 	}
 	started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: decimal.NewFromInt(1), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1)}
+	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
 	if err := rt.SharedExecution().RegisterAccountQuotes([]execution.Instrument{i}, func(ctx context.Context, _ string, _ int64) (execution.VisibleQuote, error) {
 		close(started)
 		<-ctx.Done()
@@ -81,7 +81,7 @@ func TestBorrowerQuoteCancellationStopsIOAndPreservesSibling(t *testing.T) {
 				t.Fatal(err)
 			}
 			started := make(chan struct{})
-			i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: decimal.NewFromInt(1), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1)}
+			i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
 			if err := rt.SharedExecution().RegisterAccountQuotes([]execution.Instrument{i}, func(ctx context.Context, _ string, now int64) (execution.VisibleQuote, error) {
 				if now == 2 {
 					return execution.VisibleQuote{AtMS: 2}, nil

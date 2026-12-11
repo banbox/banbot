@@ -5,12 +5,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/exg"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
@@ -20,13 +23,14 @@ import (
 	"github.com/banbox/banbot/config"
 	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/utils"
 	"google.golang.org/protobuf/proto"
 )
 
 type ExportKlineJob struct {
-	*ExSymbol
+	*Instrument
 	TimeFrame string
 	StartMS   int64
 	StopMS    int64
@@ -44,7 +48,7 @@ type ExportTask struct {
 type KDataTransferDeps struct {
 	Context       context.Context
 	Storage       *Storage
-	Symbols       *SymbolState
+	Symbols       *Catalog
 	Logger        *zap.Logger
 	KlineOptions  *KlineRuntimeOptions
 	OnImportStage func(string)
@@ -80,7 +84,7 @@ func (d KDataTransferDeps) conn() (*Queries, func(), *errs.Error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	q = q.WithSeriesSymbolState(d.Symbols)
+	q = q.WithSeriesCatalog(d.Symbols)
 	if d.KlineOptions != nil {
 		q = q.WithKlineRuntimeOptions(*d.KlineOptions)
 	}
@@ -88,10 +92,6 @@ func (d KDataTransferDeps) conn() (*Queries, func(), *errs.Error) {
 }
 
 const maxOutFSize = 1024 * 1024 * 1024
-
-func ExportKData(configFile string, outputDir string, numWorkers int, pb *utils2.StagedPrg) *errs.Error {
-	return ExportKDataWithDeps(configFile, outputDir, numWorkers, KDataTransferDeps{Storage: CurrentStorage(), Symbols: loadDefaultSymbolState()}, pb)
-}
 
 func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *utils2.StagedPrg) *errs.Error {
 	cfg, err := config.GetExportConfig(configFile)
@@ -140,32 +140,35 @@ func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, de
 	return nil
 }
 
-func genExpAdjFactors(deps KDataTransferDeps, items []*config.MarketSymbolsRange) ([]*AdjFactorBlock, *errs.Error) {
+// genExpAdjFactors exports the adjustment data of the instruments selected by the adj_factors section of the
+// export config: the factor points and the corporate actions whose time is inside the section's time range.
+func genExpAdjFactors(deps KDataTransferDeps, items []*config.MarketSymbolsRange) ([]*AdjFactorBlock, []*CorpActionBlock, *errs.Error) {
 	var adjFactors []*AdjFactorBlock
+	var corpActions []*CorpActionBlock
 	ctx := deps.context()
 	sess, release, err2 := deps.conn()
 	if err2 != nil {
-		return nil, err2
+		return nil, nil, err2
 	}
 	defer release()
 
 	for _, adjCfg := range items {
 		startMS, stopMS, err_ := config.ParseTimeRange(adjCfg.TimeRange)
 		if err_ != nil {
-			return nil, errs.New(errs.CodeRunTime, err_)
+			return nil, nil, errs.New(errs.CodeRunTime, err_)
 		}
 
-		exchanges, markets := parseExgMarkets(deps.Symbols, adjCfg.Exchange, adjCfg.Market)
+		exchanges, markets := parseExgMarkets(deps.Symbols, adjCfg.Venue, adjCfg.Market)
 		for _, exchange := range exchanges {
 			for _, market := range markets {
-				exsList, err := parseExSymbols(deps.Symbols, exchange, adjCfg.ExgReal, market, adjCfg.Symbols)
+				exsList, err := parseExSymbols(deps.Symbols, exchange, market, adjCfg.Symbols)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				for _, exs := range exsList {
 					facs, err_ := sess.GetAdjFactors(ctx, exs.ID)
 					if err_ != nil {
-						return nil, errs.New(core.ErrDbReadFail, err_)
+						return nil, nil, errs.New(core.ErrDbReadFail, err_)
 					}
 					for _, f := range facs {
 						if f.StartMs >= startMS && f.StartMs <= stopMS {
@@ -174,85 +177,96 @@ func genExpAdjFactors(deps KDataTransferDeps, items []*config.MarketSymbolsRange
 								SubId:   f.SubID,
 								StartMs: f.StartMs,
 								Factor:  f.Factor,
+								Share:   f.Share,
 							})
 						}
+					}
+					// stopMS is inclusive here, like for the factor points above
+					actions, err := sess.ListCorpActions(ctx, exs.ID, startMS, stopMS+1)
+					if err != nil {
+						return nil, nil, err
+					}
+					for _, act := range actions {
+						corpActions = append(corpActions, &CorpActionBlock{Sid: act.Sid, ExMs: act.ExMS, Type: act.Type,
+							Ratio: act.Ratio, Cash: act.Cash, Currency: act.Currency, PayMs: act.PayMS})
 					}
 				}
 			}
 		}
 	}
-	return adjFactors, nil
+	return adjFactors, corpActions, nil
 }
 
-func genExpCalendars(deps KDataTransferDeps, items []*config.MarketRange) ([]*CalendarBlock, *errs.Error) {
-	var calendars []*CalendarBlock
+// genExpCalendars exports the stored trading calendars (calendar_cov + calendar_day) the archive needs: those of
+// the instruments selected by the calendars section of the export config and those of every instrument whose
+// K-lines are exported, so that an archive is self-consistent. A calendar is exported with its whole stored
+// coverage: a slice of it could not be merged into another database's coverage. Instruments that trade around
+// the clock have no stored calendar.
+func genExpCalendars(deps KDataTransferDeps, items []*config.MarketRange, extra map[int32]*Instrument) ([]*CalendarSet, *errs.Error) {
+	ids := make(map[string]bool)
+	add := func(exs *Instrument) {
+		if exs != nil && !is24x7ID(exs.CalendarID) {
+			ids[exs.CalendarID] = true
+		}
+	}
+	for _, exs := range extra {
+		add(exs)
+	}
+	for _, calCfg := range items {
+		exchanges, markets := parseExgMarkets(deps.Symbols, calCfg.Venue, calCfg.Market)
+		allowExgs := make(map[string]bool)
+		for _, exchange := range exchanges {
+			allowExgs[exchange] = true
+		}
+		for _, market := range markets {
+			// The selector is a market label or a contract form ("" = every instrument).
+			for _, exs := range deps.Symbols.SelectVenue("", market) {
+				if !allowExgs[exs.Scope] {
+					continue
+				}
+				add(exs)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	calSess, release, err2 := deps.conn()
 	if err2 != nil {
 		return nil, err2
 	}
 	defer release()
-
-	for _, calCfg := range items {
-		startMS, stopMS, err := config.ParseTimeRange(calCfg.TimeRange)
+	sorted := make([]string, 0, len(ids))
+	for id := range ids {
+		sorted = append(sorted, id)
+	}
+	sort.Strings(sorted)
+	var calendars []*CalendarSet
+	for _, id := range sorted {
+		cov, err := calSess.GetCalendarCoverage(deps.context(), id)
 		if err != nil {
-			return nil, errs.New(errs.CodeRunTime, err)
+			return nil, err
 		}
-
-		exchanges, markets := parseExgMarkets(deps.Symbols, calCfg.Exchange, calCfg.Market)
-		allExList := deps.Symbols.GetExSymbolsByID("", "")
-		allowExgs := make(map[string]bool)
-		allowMarket := make(map[string]bool)
-		for _, exchange := range exchanges {
-			allowExgs[exchange] = true
+		if cov == nil {
+			deps.logger().Warn("calendar is not stored, skip export", zap.String("calendar", id))
+			continue
 		}
-		for _, market := range markets {
-			allowMarket[market] = true
+		days, err := calSess.GetCalendarDays(deps.context(), id, cov.From, cov.To)
+		if err != nil {
+			return nil, err
 		}
-		realExgs := make(map[string]bool)
-		for _, exs := range allExList {
-			if _, ok := allowExgs[exs.Exchange]; !ok {
-				continue
-			}
-			if _, ok := allowMarket[exs.Market]; !ok {
-				continue
-			}
-			if calCfg.ExgReal != "" && exs.ExgReal != calCfg.ExgReal {
-				continue
-			}
-			if exs.ExgReal != "" {
-				realExgs[exs.ExgReal] = true
-			} else {
-				realExgs[exs.Exchange] = true
-			}
+		set := &CalendarSet{Id: cov.ID, Tz: cov.TZ, From: cov.From, To: cov.To, Source: cov.Source, Template: cov.Template,
+			Days: make([]*CalendarDayBlock, 0, len(days))}
+		for _, day := range days {
+			set.Days = append(set.Days, &CalendarDayBlock{Date: day.Date, Sessions: exg.EncodeCalendarSessions(day.Sessions), HalfDay: day.HalfDay})
 		}
-		for exchange := range realExgs {
-			cals, err := calSess.GetCalendars(exchange, startMS, stopMS)
-			if err != nil {
-				return nil, err
-			}
-			if len(cals) == 0 {
-				continue
-			}
-			times := make([]int64, 0, len(cals)*2)
-			for _, it := range cals {
-				times = append(times, it[0], it[1])
-			}
-			calendars = append(calendars, &CalendarBlock{
-				Name:  exchange,
-				Times: times,
-			})
-		}
+		calendars = append(calendars, set)
 	}
 	return calendars, nil
 }
 
 func genExportTaskWithDeps(deps KDataTransferDeps, cfg *config.ExportConfig, pb *utils2.StagedPrg) (*ExportTask, *errs.Error) {
-	adjFactors, err := genExpAdjFactors(deps, cfg.AdjFactors)
-	if err != nil {
-		return nil, err
-	}
-
-	calendars, err := genExpCalendars(deps, cfg.Calendars)
+	adjFactors, corpActions, err := genExpAdjFactors(deps, cfg.AdjFactors)
 	if err != nil {
 		return nil, err
 	}
@@ -262,13 +276,27 @@ func genExportTaskWithDeps(deps KDataTransferDeps, cfg *config.ExportConfig, pb 
 		return nil, err
 	}
 
+	for _, act := range corpActions {
+		if _, ok := exsBlockMap[act.Sid]; !ok {
+			if exs := deps.Symbols.BySID(act.Sid); exs != nil {
+				exsBlockMap[act.Sid] = exs
+			}
+		}
+	}
+
+	calendars, err := genExpCalendars(deps, cfg.Calendars, exsBlockMap)
+	if err != nil {
+		return nil, err
+	}
+
 	symbols := make([]*ExSymbolBlock, 0, len(exsBlockMap))
 	for _, exs := range exsBlockMap {
 		symbols = append(symbols, &ExSymbolBlock{
 			Id:       exs.ID,
-			Exchange: exs.Exchange,
-			ExgReal:  exs.ExgReal,
-			Market:   exs.Market,
+			Exchange: exs.Scope,
+			Asset:    exs.Asset,
+			Kind:     exs.Kind,
+			Inverse:  exs.Inverse,
 			Symbol:   exs.Symbol,
 			ListMs:   exs.ListMs,
 			DelistMs: exs.DelistMs,
@@ -290,14 +318,16 @@ func genExportTaskWithDeps(deps KDataTransferDeps, cfg *config.ExportConfig, pb 
 			Symbols:        symbols,
 			KHoles:         kHoles,
 			AdjFactors:     adjFactors,
+			CorpActions:    corpActions,
+			AdjVersion:     transferAdjVersion,
 			Calendars:      calendars,
 		},
 	}, nil
 }
 
-func genExportKlines(symbols *SymbolState, items []*config.MarketTFSymbolsRange, adjs []*AdjFactorBlock) ([]*ExportKlineJob, map[int32]*ExSymbol, *errs.Error) {
+func genExportKlines(symbols *Catalog, items []*config.MarketTFSymbolsRange, adjs []*AdjFactorBlock) ([]*ExportKlineJob, map[int32]*Instrument, *errs.Error) {
 	var tasks []*ExportKlineJob
-	var exsResMap = make(map[int32]*ExSymbol)
+	var exsResMap = make(map[int32]*Instrument)
 
 	// Default timeframes if not specified
 	defaultTFs := make([]string, 0, len(aggList))
@@ -312,11 +342,11 @@ func genExportKlines(symbols *SymbolState, items []*config.MarketTFSymbolsRange,
 			return nil, nil, errs.New(errs.CodeRunTime, err_)
 		}
 
-		exchanges, markets := parseExgMarkets(symbols, kCfg.Exchange, kCfg.Market)
+		exchanges, markets := parseExgMarkets(symbols, kCfg.Venue, kCfg.Market)
 		for _, exchange := range exchanges {
-			hasInfo := config.ExchangeUsesOpaqueSymbols(exchange)
+			hasInfo := bex.Supports[banexg.PriceSymbolCapability](exchange)
 			for _, market := range markets {
-				exsList, err := parseExSymbols(symbols, exchange, kCfg.ExgReal, market, kCfg.Symbols)
+				exsList, err := parseExSymbols(symbols, exchange, market, kCfg.Symbols)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -330,11 +360,11 @@ func genExportKlines(symbols *SymbolState, items []*config.MarketTFSymbolsRange,
 					exsResMap[exs.ID] = exs
 					for _, tf := range timeframes {
 						tasks = append(tasks, &ExportKlineJob{
-							ExSymbol:  exs,
-							TimeFrame: tf,
-							StartMS:   startMS,
-							StopMS:    stopMS,
-							HasInfo:   hasInfo,
+							Instrument: exs,
+							TimeFrame:  tf,
+							StartMS:    startMS,
+							StopMS:     stopMS,
+							HasInfo:    hasInfo,
 						})
 					}
 				}
@@ -343,23 +373,27 @@ func genExportKlines(symbols *SymbolState, items []*config.MarketTFSymbolsRange,
 	}
 
 	if len(adjs) > 0 {
-		allExSymbols := symbols.GetExSymbolsByID("", "")
+		allExSymbols := symbols.ListVenue("")
 		for _, a := range adjs {
-			exsResMap[a.Sid] = allExSymbols[a.Sid]
-			exsResMap[a.SubId] = allExSymbols[a.SubId]
+			// sub_id 0 is an ordinary instrument: its line names no contract
+			for _, sid := range []int32{a.Sid, a.SubId} {
+				if exs := allExSymbols[sid]; exs != nil {
+					exsResMap[sid] = exs
+				}
+			}
 		}
 	}
 
-	// Sort tasks by Exchange, Market, TimeFrame (from large to small), Symbol
+	// Sort tasks by Exchange, Asset, Kind, TimeFrame (from large to small), Symbol
 	sort.Slice(tasks, func(i, j int) bool {
-		if tasks[i].Exchange != tasks[j].Exchange {
-			return tasks[i].Exchange < tasks[j].Exchange
+		if tasks[i].Scope != tasks[j].Scope {
+			return tasks[i].Scope < tasks[j].Scope
 		}
-		if tasks[i].ExgReal != tasks[j].ExgReal {
-			return tasks[i].ExgReal < tasks[j].ExgReal
+		if tasks[i].Asset != tasks[j].Asset {
+			return tasks[i].Asset < tasks[j].Asset
 		}
-		if tasks[i].Market != tasks[j].Market {
-			return tasks[i].Market < tasks[j].Market
+		if tasks[i].Kind != tasks[j].Kind {
+			return tasks[i].Kind < tasks[j].Kind
 		}
 		if tasks[i].TimeFrame != tasks[j].TimeFrame {
 			// Sort timeframes from large to small
@@ -412,7 +446,7 @@ func genExpKHoles(deps KDataTransferDeps, jobs []*ExportKlineJob, pb *utils2.Sta
 		pBar.Add(1)
 		key := fmt.Sprintf("%d_%s", task.ID, task.TimeFrame)
 		r := rangeMap[key]
-		ranges, err := holeSess.ListSRanges(deps.context(), task.ID, "kline_"+task.TimeFrame, task.TimeFrame, r.StartMS, r.EndMS)
+		ranges, err := holeSess.ListSRanges(deps.context(), task.ID, task.BarTable(task.TimeFrame), task.TimeFrame, r.StartMS, r.EndMS)
 		if err != nil {
 			return nil, errs.New(core.ErrDbReadFail, err)
 		}
@@ -437,36 +471,33 @@ func genExpKHoles(deps KDataTransferDeps, jobs []*ExportKlineJob, pb *utils2.Sta
 	return kHoles, nil
 }
 
-func parseExgMarkets(symbols *SymbolState, exgName, market string) ([]string, []string) {
-	all := symbols.GetExSymbolsByID("", "")
-	exgSet, marketSet := make(map[string]bool), make(map[string]bool)
+// parseExgMarkets expands an export selection: every scope when exgName is empty; the market selector (a market
+// label or a contract form, see Catalog.SelectVenue) is passed on as configured, "" selecting everything.
+func parseExgMarkets(symbols *Catalog, exgName, market string) ([]string, []string) {
+	all := symbols.ListVenue("")
+	exgSet := make(map[string]bool)
 	for _, item := range all {
-		exgSet[item.Exchange] = true
-		marketSet[item.Market] = true
+		exgSet[item.Scope] = true
 	}
 	exchanges := expandWildcard(exgName, utils2.KeysOfMap(exgSet))
-	markets := expandWildcard(market, utils2.KeysOfMap(marketSet))
-	return exchanges, markets
+	return exchanges, []string{market}
 }
 
-func parseExSymbols(state *SymbolState, exgName, exgReal, market string, symbols []string) ([]*ExSymbol, *errs.Error) {
-	var exsList []*ExSymbol
-	exsMap := state.GetExSymbolMap(exgName, market)
+func parseExSymbols(state *Catalog, exgName, market string, symbols []string) ([]*Instrument, *errs.Error) {
+	var exsList []*Instrument
+	exsMap := make(map[string]*Instrument)
+	for _, exs := range state.SelectVenue(exgName, market) {
+		exsMap[exs.Symbol] = exs
+	}
 	if len(symbols) == 0 {
-		exsList = make([]*ExSymbol, 0, len(exsMap))
+		exsList = make([]*Instrument, 0, len(exsMap))
 		for _, exs := range exsMap {
-			if exgReal != "" && exs.ExgReal != exgReal {
-				continue
-			}
 			exsList = append(exsList, exs)
 		}
 	} else {
-		exsList = make([]*ExSymbol, 0, len(symbols))
+		exsList = make([]*Instrument, 0, len(symbols))
 		for _, pair := range symbols {
 			if exs, ok := exsMap[pair]; ok {
-				if exgReal != "" && exs.ExgReal != exgReal {
-					continue
-				}
 				exsList = append(exsList, exs)
 			} else {
 				return nil, errs.NewMsg(core.ErrBadConfig, "symbol not found: %s", pair)
@@ -491,7 +522,7 @@ func exportKlines(sess *Queries, ctx context.Context, task *ExportKlineJob, outD
 	}
 	pJob := pBar.NewJob(int((task.StopMS - task.StartMS) / tfMS))
 	defer pJob.Done()
-	fields, err_ := transferColumns(ctx, sess, task.TimeFrame)
+	fields, err_ := transferColumns(ctx, sess, task.BarFamily(), task.TimeFrame)
 	if err_ != nil {
 		return file, errs.New(core.ErrDbReadFail, err_)
 	}
@@ -710,11 +741,6 @@ func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, out
 	}
 }
 
-func ImportData(dataDir string, numWorkers int, pb *utils2.StagedPrg) *errs.Error {
-	options := LegacyKlineRuntimeOptions()
-	return ImportDataWithDeps(dataDir, numWorkers, KDataTransferDeps{Storage: CurrentStorage(), Symbols: loadDefaultSymbolState(), KlineOptions: &options}, pb)
-}
-
 func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *utils2.StagedPrg) *errs.Error {
 	if deps.KlineOptions == nil {
 		return errs.NewMsg(core.ErrBadConfig, "data import kline runtime options are required")
@@ -749,7 +775,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 
 	if exInfo.ArchiveVersion > 0 {
 		for _, item := range exInfo.Symbols {
-			if old := deps.Symbols.GetExSymbol2(item.Exchange, item.Market, item.Symbol); old != nil && (old.Combined != item.Combined || old.AggRules != item.AggRules) {
+			if old := deps.Symbols.Get(item.Exchange, item.Symbol); old != nil && (old.Combined != item.Combined || old.AggRules != item.AggRules) {
 				return errs.NewMsg(core.ErrBadConfig, "symbol metadata conflict for %s", item.Symbol)
 			}
 		}
@@ -759,7 +785,15 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 		return err
 	}
 	// 创建数据库连接和导入管理器
-	if err = importAdjFactorsWithDeps(deps, idMap, exInfo.AdjFactors); err != nil {
+	if len(exInfo.AdjFactors) > 0 && exInfo.AdjVersion != transferAdjVersion {
+		// Factors of older archives are ratios between adjacent segments. Read as cumulative factors they would
+		// adjust prices wrongly, so they are left out: rebuild them with a factor sync or the roll calculator.
+		deps.logger().Warn("archive holds adjustment factors of an older meaning, not imported",
+			zap.Int("num", len(exInfo.AdjFactors)), zap.Uint32("adj_version", exInfo.AdjVersion))
+	} else if err = importAdjFactorsWithDeps(deps, idMap, exInfo.AdjFactors); err != nil {
+		return err
+	}
+	if err = importCorpActionsWithDeps(deps, idMap, exInfo.CorpActions); err != nil {
 		return err
 	}
 	if err = importCalendarsWithDeps(deps, exInfo.Calendars); err != nil {
@@ -949,7 +983,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 
 			// sranges replaces kinfo/khole: record imported data ranges (non-contiguous allowed).
 			for _, r := range newRanges {
-				if err := sess.UpdateSRanges(ctx, sid, "kline_"+tf, tf, r.Start, r.Stop, true); err != nil {
+				if err := sess.UpdateSRanges(ctx, sid, sess.barTable(sid, tf), tf, r.Start, r.Stop, true); err != nil {
 					return errs.New(core.ErrDbExecFail, err)
 				}
 			}
@@ -1025,7 +1059,9 @@ func importKlines(sess *Queries, ctx context.Context, sid int32, block *KlineBlo
 	if err := ctx.Err(); err != nil {
 		return errs.New(errs.CodeRunTime, err)
 	}
-	if err := ensureTransferColumns(ctx, sess, block.Timeframe, fields, quest); err != nil {
+	fam := sess.barFamilyOf(sid)
+	fields = alignTransferFields(fam, len(block.Series) == 0, rows, fields)
+	if err := ensureTransferColumns(ctx, sess, fam, block.Timeframe, fields, quest); err != nil {
 		return errs.New(core.ErrDbExecFail, err)
 	}
 	for start := 0; start < len(rows); {
@@ -1049,17 +1085,16 @@ func importKlines(sess *Queries, ctx context.Context, sid int32, block *KlineBlo
 }
 
 func importSymbolsWithDeps(deps KDataTransferDeps, items []*ExSymbolBlock) (map[int32]int32, *errs.Error) {
-	olds := deps.Symbols.GetExSymbolsByID("", "")
+	olds := deps.Symbols.ListVenue("")
 	idMap := make(map[int32]int32)
 	var addItems []*ExSymbolBlock
-	var addExs []*ExSymbol
-	oldMap := make(map[string]*ExSymbol)
+	var addExs []*Instrument
+	oldMap := make(map[string]*Instrument)
 	for _, old := range olds {
-		key := fmt.Sprintf("%s_%s_%s", old.Exchange, old.Market, old.Symbol)
-		oldMap[key] = old
+		oldMap[old.Key()] = old
 	}
 	for _, it := range items {
-		key := fmt.Sprintf("%s_%s_%s", it.Exchange, it.Market, it.Symbol)
+		key := instrumentFromBlock(it).Key()
 		if old, ok := oldMap[key]; ok {
 			if it.Combined != old.Combined || it.AggRules != old.AggRules {
 				return nil, errs.NewMsg(core.ErrBadConfig, "symbol metadata conflict for %s", it.Symbol)
@@ -1067,16 +1102,7 @@ func importSymbolsWithDeps(deps KDataTransferDeps, items []*ExSymbolBlock) (map[
 			idMap[it.Id] = old.ID
 		} else {
 			addItems = append(addItems, it)
-			addExs = append(addExs, &ExSymbol{
-				Exchange: it.Exchange,
-				ExgReal:  it.ExgReal,
-				Market:   it.Market,
-				Symbol:   it.Symbol,
-				ListMs:   it.ListMs,
-				DelistMs: it.DelistMs,
-				Combined: it.Combined,
-				AggRules: it.AggRules,
-			})
+			addExs = append(addExs, instrumentFromBlock(it))
 		}
 	}
 	if len(addExs) > 0 {
@@ -1085,16 +1111,16 @@ func importSymbolsWithDeps(deps KDataTransferDeps, items []*ExSymbolBlock) (map[
 			return nil, err
 		}
 		defer release()
-		adds := make([]AddSymbolsParams, 0, len(addExs))
+		adds := make([]*Instrument, 0, len(addExs))
 		for _, item := range addExs {
-			adds = append(adds, AddSymbolsParams{Exchange: item.Exchange, ExgReal: item.ExgReal, Market: item.Market, Symbol: item.Symbol, ListMs: item.ListMs, DelistMs: item.DelistMs, Combined: item.Combined, AggRules: item.AggRules})
+			adds = append(adds, item.Clone())
 		}
-		if _, err := q.AddSymbols(deps.context(), adds); err != nil {
+		if _, err := q.AddInstruments(deps.context(), adds); err != nil {
 			return nil, errs.New(core.ErrDbExecFail, err)
 		}
 		deps.logger().Info("symbols import ok", zap.Int("num", len(addExs)))
 		for i, exs := range addExs {
-			stored := deps.Symbols.GetExSymbol2(exs.Exchange, exs.Market, exs.Symbol)
+			stored := deps.Symbols.Get(exs.Scope, exs.Symbol)
 			if stored == nil || stored.ID == 0 {
 				return nil, errs.NewMsg(errs.CodeRunTime, "add ExSymbol fail: %v", exs.Symbol)
 			}
@@ -1104,6 +1130,14 @@ func importSymbolsWithDeps(deps KDataTransferDeps, items []*ExSymbolBlock) (map[
 	return idMap, nil
 }
 
+// transferAdjVersion is the meaning of AdjFactorBlock.factor an archive is written with: 1 = cumulative backward
+// factor.
+const transferAdjVersion = 1
+
+// importAdjFactorsWithDeps merges archived factor points without replacing anything stored. The line of an
+// ordinary instrument (sub_id 0) is append-only: only points later than its newest stored point are added, and
+// archived points that disagree with the stored line are logged. Points of a roll table are added when their
+// key is not stored yet.
 func importAdjFactorsWithDeps(deps KDataTransferDeps, idMap map[int32]int32, items []*AdjFactorBlock) *errs.Error {
 	if len(items) == 0 {
 		return nil
@@ -1115,21 +1149,18 @@ func importAdjFactorsWithDeps(deps KDataTransferDeps, idMap map[int32]int32, ite
 	defer release()
 	idArr := make(map[int32][]*AdjFactor)
 	for _, it := range items {
-		oldId, ok := idMap[it.Sid]
+		sid, ok := idMap[it.Sid]
 		if !ok {
 			return errs.NewMsg(errs.CodeRunTime, "sid unknown: %v", it.Sid)
 		}
-		oldSubId, ok := idMap[it.SubId]
-		if !ok {
-			return errs.NewMsg(errs.CodeRunTime, "subId unknown: %v", it.SubId)
+		subID := int32(0)
+		if it.SubId != 0 {
+			if subID, ok = idMap[it.SubId]; !ok {
+				return errs.NewMsg(errs.CodeRunTime, "subId unknown: %v", it.SubId)
+			}
 		}
-		arr, _ := idArr[oldId]
-		idArr[oldId] = append(arr, &AdjFactor{
-			Sid:     oldId,
-			SubID:   oldSubId,
-			StartMs: it.StartMs,
-			Factor:  it.Factor,
-		})
+		idArr[sid] = append(idArr[sid], &AdjFactor{Sid: sid, SubID: subID, StartMs: it.StartMs, Factor: it.Factor,
+			Share: normShare(it.Share)})
 	}
 	addNum := 0
 	defer func() { deps.logger().Info("adjFactors import ok", zap.Int("num", addNum)) }()
@@ -1138,29 +1169,36 @@ func importAdjFactorsWithDeps(deps KDataTransferDeps, idMap map[int32]int32, ite
 		if err != nil {
 			return errs.New(core.ErrDbReadFail, err)
 		}
-		var valids = make([]*AdjFactor, 0, len(arr))
+		continuous := false
 		known := make(map[string]bool, len(olds))
 		for _, old := range olds {
-			known[fmt.Sprintf("%d:%d:%d:%g", old.Sid, old.SubID, old.StartMs, old.Factor)] = true
+			continuous = continuous || old.SubID != 0
+			known[fmt.Sprintf("%d:%d", old.SubID, old.StartMs)] = true
 		}
+		var adds []AddAdjFactorsParams
+		var points []AdjPoint
 		for _, item := range arr {
-			key := fmt.Sprintf("%d:%d:%d:%g", item.Sid, item.SubID, item.StartMs, item.Factor)
-			if !known[key] {
-				valids = append(valids, item)
+			continuous = continuous || item.SubID != 0
+			points = append(points, AdjPoint{StartMS: item.StartMs, Factor: item.Factor, Share: item.Share})
+			if !known[fmt.Sprintf("%d:%d", item.SubID, item.StartMs)] {
+				adds = append(adds, AddAdjFactorsParams{Sid: sid, SubID: item.SubID, StartMs: item.StartMs,
+					Factor: item.Factor, Share: item.Share})
 			}
 		}
-		var adds = make([]AddAdjFactorsParams, 0, len(valids))
-		for _, v := range valids {
-			adds = append(adds, AddAdjFactorsParams{
-				Sid:     v.Sid,
-				SubID:   v.SubID,
-				StartMs: v.StartMs,
-				Factor:  v.Factor,
-			})
+		if !continuous {
+			res, err := adjSess.AppendAdjFactors(deps.context(), sid, points)
+			if err != nil {
+				return err
+			}
+			for _, c := range res.Conflicts {
+				deps.logger().Warn("archived adjustment factor disagrees with the stored line, kept the stored one",
+					zap.Int32("sid", sid), zap.String("conflict", c.String()))
+			}
+			addNum += len(res.Added)
+			continue
 		}
 		if len(adds) > 0 {
-			_, err_ := adjSess.AddAdjFactors(deps.context(), adds)
-			if err_ != nil {
+			if _, err_ := adjSess.AddAdjFactors(deps.context(), adds); err_ != nil {
 				return errs.New(core.ErrDbExecFail, err_)
 			}
 			addNum += len(adds)
@@ -1169,7 +1207,62 @@ func importAdjFactorsWithDeps(deps KDataTransferDeps, idMap map[int32]int32, ite
 	return nil
 }
 
-func importCalendarsWithDeps(deps KDataTransferDeps, cals []*CalendarBlock) *errs.Error {
+// importCorpActionsWithDeps adds the archived corporate actions that are not stored yet. A stored action, also
+// a removed one, is never replaced by the archive.
+func importCorpActionsWithDeps(deps KDataTransferDeps, idMap map[int32]int32, items []*CorpActionBlock) *errs.Error {
+	if len(items) == 0 {
+		return nil
+	}
+	sess, release, err := deps.conn()
+	if err != nil {
+		return err
+	}
+	defer release()
+	bySid := make(map[int32][]*CorpAction)
+	for _, it := range items {
+		sid, ok := idMap[it.Sid]
+		if !ok {
+			return errs.NewMsg(errs.CodeRunTime, "sid unknown: %v", it.Sid)
+		}
+		bySid[sid] = append(bySid[sid], &CorpAction{Sid: sid, ExMS: it.ExMs, Type: it.Type, Ratio: it.Ratio,
+			Cash: it.Cash, Currency: it.Currency, PayMS: it.PayMs})
+	}
+	addNum := 0
+	for sid, arr := range bySid {
+		if sess.isQuestDB() {
+			if err_ := waitForQuestWalApplied(deps.context(), sess, corpActionTableQ, fmt.Sprintf("sid=%d", sid)); err_ != nil {
+				return NewDbErr(core.ErrDbReadFail, err_)
+			}
+		}
+		rows, err_ := sess.listCorpActionRows(deps.context(), sid, 0, 0)
+		if err_ != nil {
+			return NewDbErr(core.ErrDbReadFail, err_)
+		}
+		stored := make(map[CorpActionKey]bool, len(rows))
+		for _, row := range rows {
+			stored[row.Key()] = true
+		}
+		var adds []*CorpAction
+		for _, item := range arr {
+			if !stored[item.Key()] {
+				adds = append(adds, item)
+			}
+		}
+		n, err := sess.SaveCorpActions(deps.context(), adds)
+		if err != nil {
+			return err
+		}
+		addNum += n
+	}
+	deps.logger().Info("corpActions import ok", zap.Int("num", addNum))
+	return nil
+}
+
+// importCalendarsWithDeps merges archived calendars into the calendar_cov / calendar_day tables without
+// replacing anything stored: a calendar that is not stored yet is written as archived, and for a stored one only
+// the dates before and after its coverage are added. A calendar whose time zone or session template differs from
+// the stored one is skipped with a warning (the stored calendar is what the local instruments were synced with).
+func importCalendarsWithDeps(deps KDataTransferDeps, cals []*CalendarSet) *errs.Error {
 	if len(cals) == 0 {
 		return nil
 	}
@@ -1178,48 +1271,74 @@ func importCalendarsWithDeps(deps KDataTransferDeps, cals []*CalendarBlock) *err
 		return err2
 	}
 	defer release()
+	ctx := deps.context()
 	for _, cal := range cals {
-		if len(cal.Times) == 0 {
+		if cal == nil || is24x7ID(cal.Id) {
 			continue
 		}
-		items, err := calSess.GetCalendarsWithContext(deps.context(), cal.Name, cal.Times[0], cal.Times[len(cal.Times)-1])
+		days := make([]calendar.Day, 0, len(cal.Days))
+		for _, item := range cal.Days {
+			sessions, decodeErr := exg.DecodeCalendarSessions(item.Sessions)
+			if decodeErr != nil {
+				return errs.New(core.ErrBadConfig, fmt.Errorf("calendar %s day %d: %w", cal.Id, item.Date, decodeErr))
+			}
+			days = append(days, calendar.Day{Date: item.Date, Sessions: sessions, HalfDay: item.HalfDay})
+		}
+		cov, err := calSess.GetCalendarCoverage(ctx, cal.Id)
 		if err != nil {
 			return err
 		}
-
-		// 创建一个map来存储已存在的区间
-		startMS, endMS := int64(0), int64(0)
-		if len(items) > 0 {
-			startMS = items[0][0]
-			endMS = items[len(items)-1][0]
-		}
-
-		// 处理新的日历数据
-		var newCalendars []AddCalendarsParams
-		for i := 0; i < len(cal.Times); i += 2 {
-			start := cal.Times[i]
-			end := cal.Times[i+1]
-
-			if startMS == 0 || end <= startMS || start >= endMS {
-				newCalendars = append(newCalendars, AddCalendarsParams{
-					Name:    cal.Name,
-					StartMs: start,
-					StopMs:  end,
-				})
+		type span struct{ from, to int32 }
+		var parts []span
+		switch {
+		case cov == nil:
+			parts = []span{{cal.From, cal.To}}
+		case cov.TZ != cal.Tz || cov.Template != cal.Template:
+			deps.logger().Warn("skip calendar import: time zone or session template differs from the stored calendar",
+				zap.String("calendar", cal.Id))
+			continue
+		default:
+			if cal.From < cov.From {
+				parts = append(parts, span{cal.From, min(cal.To, calendarPrevDate(cov.From))})
+			}
+			if cal.To > cov.To {
+				parts = append(parts, span{max(cal.From, calendarNextDate(cov.To)), cal.To})
 			}
 		}
-
-		// 添加新的日历数据
-		if len(newCalendars) > 0 {
-			_, err_ := calSess.AddCalendars(deps.context(), newCalendars)
-			if err_ != nil {
-				return errs.New(core.ErrDbExecFail, err_)
+		added := 0
+		for _, part := range parts {
+			if part.from > part.to {
+				continue
 			}
-			deps.logger().Info("import calendars", zap.String("exg", cal.Name), zap.Int("num", len(newCalendars)))
+			up := &exg.CalendarUpdate{ID: cal.Id, TZ: cal.Tz, Source: cal.Source, Template: cal.Template, From: part.from, To: part.to}
+			for _, day := range days {
+				if day.Date >= part.from && day.Date <= part.to {
+					up.Days = append(up.Days, day)
+				}
+			}
+			if _, err = calSess.SaveCalendar(ctx, up); err != nil {
+				// A range that does not touch the stored coverage cannot be merged: keep what is stored.
+				deps.logger().Warn("skip calendar import range", zap.String("calendar", cal.Id),
+					zap.Int32("from", part.from), zap.Int32("to", part.to), zap.String("err", err.Short()))
+				continue
+			}
+			added += len(up.Days)
+		}
+		if added > 0 {
+			deps.logger().Info("import calendar", zap.String("calendar", cal.Id), zap.Int("days", added))
 		}
 	}
 	return nil
 }
+
+func calendarShiftDate(date int32, days int) int32 {
+	t := time.Date(int(date/10000), time.Month(date/100%100), int(date%100), 0, 0, 0, 0, time.UTC).AddDate(0, 0, days)
+	return int32(t.Year()*10000 + int(t.Month())*100 + t.Day())
+}
+
+func calendarPrevDate(date int32) int32 { return calendarShiftDate(date, -1) }
+
+func calendarNextDate(date int32) int32 { return calendarShiftDate(date, 1) }
 
 type IfParam struct {
 	Cond bool
@@ -1236,4 +1355,33 @@ func BuildQuery(b *strings.Builder, params []interface{}, start int, fields []If
 		}
 	}
 	return params, start
+}
+
+// archiveMarketKinds reads the market-type strings of archives written before ExSymbolBlock carried asset, kind
+// and inverse (their instruments are of the default asset class).
+var archiveMarketKinds = map[string]struct {
+	kind    string
+	inverse bool
+}{
+	banexg.MarketSpot: {KindSpot, false}, banexg.MarketMargin: {KindSpot, false},
+	banexg.MarketLinear: {KindPerp, false}, banexg.MarketInverse: {KindPerp, true},
+	banexg.MarketOption: {KindOption, false},
+}
+
+// instrumentFromBlock is the identity an archive block describes. Exchange carries the scope; archives written
+// before the instrument master carry the listing exchange in ExgReal instead.
+func instrumentFromBlock(it *ExSymbolBlock) *Instrument {
+	scope := it.Exchange
+	if it.ExgReal != "" {
+		scope = it.ExgReal
+	}
+	asset, kind, inverse := it.Asset, it.Kind, it.Inverse
+	if kind == "" {
+		form := archiveMarketKinds[it.Market]
+		kind, inverse = form.kind, form.inverse
+	}
+	item := &Instrument{Scope: scope, Symbol: it.Symbol, Asset: asset, Kind: kind, Inverse: inverse,
+		ListMs: it.ListMs, DelistMs: it.DelistMs, Combined: it.Combined, AggRules: it.AggRules}
+	item.normalize()
+	return item
 }

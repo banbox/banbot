@@ -12,8 +12,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/derive"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
 )
@@ -31,29 +33,29 @@ func TestDerivedTraderDelivery(t *testing.T) {
 	run := func(t *testing.T, live bool) []received {
 		const tf = "1m"
 		const step = 60_000
-		symbols := orm.NewSymbolStateWithIdentity("test", "spot")
-		legs := []*orm.ExSymbol{
-			{ID: 1, Exchange: "test", Market: "spot", Symbol: "BTC/USDT"},
-			{ID: 2, Exchange: "test", Market: "spot", Symbol: "ETH/USDT"},
-			{ID: 3, Exchange: "test", Market: "spot", Symbol: "SOL/USDT"},
-			{ID: 4, Exchange: "test", Market: "spot", Symbol: "BNB/USDT"},
+		symbols := orm.NewCatalogForVenue("test")
+		legs := []*orm.Instrument{
+			{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+			{ID: 2, Scope: "test", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
+			{ID: 3, Scope: "test", Kind: orm.KindSpot, Symbol: "SOL/USDT", Base: "SOL", Quote: "USDT"},
+			{ID: 4, Scope: "test", Kind: orm.KindSpot, Symbol: "BNB/USDT", Base: "BNB", Quote: "USDT"},
 		}
-		if err := symbols.SetExSymbols(legs); err != nil {
+		if err := symbols.SetInstruments(legs); err != nil {
 			t.Fatal(err)
 		}
 		clock := btime.NewClockState(true, nil)
-		state := &core.State{ExgName: "test", Market: "spot", BackTestMode: !live, EnvReal: true}
-		trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock,
+		state := &core.State{BackTestMode: !live, EnvReal: true}
+		trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest(),
 			Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
 		deps := trader.RuntimeDependencies()
 		envs := make(map[int32]*ta.BarEnv)
 		for _, leg := range legs {
-			env, err := ta.NewBarEnv(leg.Exchange, leg.Market, leg.Symbol, tf)
+			env, err := ta.NewBarEnv(leg.Scope, leg.Kind, leg.Symbol, tf)
 			if err != nil {
 				t.Fatal(err)
 			}
 			envs[leg.ID] = env
-			deps.Strategies.SetEnv(leg.Symbol+"_"+tf, env)
+			deps.Strategies.SetEnv(strat.Key(leg, tf), env)
 		}
 		sub := strat.NewDeriveSub(&derive.Spec{TimeFrame: tf, MaxWaitMS: 100,
 			Outputs: []derive.Output{{Name: "value", Expr: "(BTC+ETH)/2-(SOL+BNB)/2"}, {Name: "avg", Expr: "ma(value,2)"}}})
@@ -65,7 +67,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 			deps.Trading.SetOrderManager(account, &batchRuntimeOrderMgr{})
 			tradeStrat := &strat.TradeStrat{Name: "basket", OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
 				return []*strat.DataSub{sub}
-			}, BatchInfo: true, OnBatchInfos: func(tf string, tasks map[string]*strat.JobEnv) {
+			}, BatchInfo: true, OnBatchInfos: func(tf string, tasks map[int32]*strat.JobEnv) {
 				batchCalls++
 				if tf != "1m" || len(tasks) != 1 {
 					t.Fatalf("derived batch = %s %v", tf, tasks)
@@ -76,7 +78,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 					}
 				}
 			}}
-			job := &strat.StratJob{Account: account, TimeFrame: tf, Strat: tradeStrat, Symbol: legs[3], Env: envs[4], DataHub: strat.NewDataHub()}
+			job := &strat.StratJob{Account: account, TimeFrame: tf, Strat: tradeStrat, Ins: legs[3], Env: envs[4], DataHub: strat.NewDataHub()}
 			job.BindRuntimeState(deps.Strategies, state, clock)
 			tradeStrat.OnData = strat.RouteData(strat.DataHandlers{
 				Main: func(_ *strat.StratJob, _ strat.DataEvent) { order = append(order, "main:"+account) },
@@ -102,19 +104,19 @@ func TestDerivedTraderDelivery(t *testing.T) {
 			if len(subs) != 5 || subs[1].WarmupNum != 14 || !subs[1].Hidden {
 				t.Fatalf("leg requirements: %+v", subs)
 			}
-			if err := deps.Strategies.ConfigureDerivedJob(account, job.Strat.Name, job, subs); err != nil {
+			if err := deps.Strategies.ConfigureDerivedJob(account, job, subs); err != nil {
 				t.Fatal(err)
 			}
-			envKey := job.Symbol.Symbol + "_" + tf
+			envKey := strat.Key(job.Ins, tf)
 			deps.Strategies.SetJobMap(account, envKey, map[string]*strat.StratJob{tradeStrat.Name: job})
 			for _, side := range subs[1:] {
-				deps.Strategies.SetInfoJobMap(account, side.Key().String(), map[string]*strat.StratJob{tradeStrat.Name: job})
+				deps.Strategies.SetInfoJobMap(account, side.Key().String(), job)
 			}
 		}
 		feed := func(bar int64, i int, price float64, warm bool) {
 			symbol := legs[i]
 			row := &orm.DataSeries{Sid: symbol.ID, Source: "kline", TimeFrame: tf, TimeMS: bar * step,
-				EndMS: (bar + 1) * step, Closed: true, ExSymbol: symbol, IsWarmUp: warm,
+				EndMS: (bar + 1) * step, Closed: true, Ins: symbol, IsWarmUp: warm,
 				Values: map[string]any{"open": price, "high": price, "low": price, "close": price, "volume": 1.0}}
 			clock.SetTimeMS(row.EndMS)
 			if err := trader.FeedDataSeries(row); err != nil {
@@ -188,37 +190,37 @@ func TestDerivedTraderDelivery(t *testing.T) {
 
 const derivedTestStep int64 = 60_000
 
-func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.ExSymbol, func(int, int64, float64)) {
+func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.Instrument, func(int, int64, float64)) {
 	t.Helper()
-	symbols := orm.NewSymbolStateWithIdentity("test", "spot")
-	legs := [3]*orm.ExSymbol{
-		{ID: 1, Exchange: "test", Market: "spot", Symbol: "BTC/USDT"},
-		{ID: 2, Exchange: "test", Market: "spot", Symbol: "ETH/USDT"},
-		{ID: 3, Exchange: "test", Market: "spot", Symbol: "SOL/USDT"},
+	symbols := orm.NewCatalogForVenue("test")
+	legs := [3]*orm.Instrument{
+		{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{ID: 2, Scope: "test", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
+		{ID: 3, Scope: "test", Kind: orm.KindSpot, Symbol: "SOL/USDT", Base: "SOL", Quote: "USDT"},
 	}
-	if err := symbols.SetExSymbols(legs[:]); err != nil {
+	if err := symbols.SetInstruments(legs[:]); err != nil {
 		t.Fatal(err)
 	}
 	clock := btime.NewClockState(true, nil)
-	state := &core.State{ExgName: "test", Market: "spot", BackTestMode: !live, EnvReal: true}
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock,
+	state := &core.State{BackTestMode: !live, EnvReal: true}
+	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest(),
 		Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
 	deps := trader.RuntimeDependencies()
 	for _, account := range []string{"default", "second"} {
 		deps.Trading.SetOrderManager(account, &batchRuntimeOrderMgr{})
 	}
 	for _, leg := range legs {
-		env, err := ta.NewBarEnv(leg.Exchange, leg.Market, leg.Symbol, "1m")
+		env, err := ta.NewBarEnv(leg.Scope, leg.Kind, leg.Symbol, "1m")
 		if err != nil {
 			t.Fatal(err)
 		}
-		deps.Strategies.SetEnv(leg.Symbol+"_1m", env)
+		deps.Strategies.SetEnv(strat.Key(leg, "1m"), env)
 	}
 	return &trader, legs, func(leg int, bar int64, price float64) {
 		t.Helper()
 		symbol := legs[leg]
 		row := &orm.DataSeries{Sid: symbol.ID, Source: orm.SeriesSourceKline, TimeFrame: "1m",
-			TimeMS: bar * derivedTestStep, EndMS: (bar + 1) * derivedTestStep, Closed: true, ExSymbol: symbol,
+			TimeMS: bar * derivedTestStep, EndMS: (bar + 1) * derivedTestStep, Closed: true, Ins: symbol,
 			Values: map[string]any{"open": price, "high": price, "low": price, "close": price, "volume": 1.0}}
 		clock.SetTimeMS(row.EndMS)
 		if err := trader.FeedDataSeries(row); err != nil {
@@ -227,30 +229,29 @@ func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.ExSymbol
 	}
 }
 
-func registerDerivedTraderJob(t *testing.T, trader *Trader, account, name string, symbol *orm.ExSymbol,
+func registerDerivedTraderJob(t *testing.T, trader *Trader, account, name string, symbol *orm.Instrument,
 	subs []*strat.DataSub, onData func(*strat.StratJob, strat.DataEvent)) *strat.StratJob {
 	t.Helper()
 	deps := trader.RuntimeDependencies()
-	envKey := symbol.Symbol + "_1m"
+	envKey := strat.Key(symbol, "1m")
 	env, _ := deps.Strategies.Env(envKey)
-	job := &strat.StratJob{Account: account, TimeFrame: "1m", Symbol: symbol, Env: env, DataHub: strat.NewDataHub(),
+	job := &strat.StratJob{Account: account, TimeFrame: "1m", Ins: symbol, Env: env, DataHub: strat.NewDataHub(),
 		Strat: &strat.TradeStrat{Name: name, OnData: onData, OnDataSubs: func(*strat.StratJob) []*strat.DataSub { return subs }}}
 	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	resolved := strat.CollectDataSubsWithSymbolState(deps.Symbols, job)
 	job.DataHub.Configure(resolved)
-	if err := deps.Strategies.ConfigureDerivedJob(account, name, job, resolved); err != nil {
+	if err := deps.Strategies.ConfigureDerivedJob(account, job, resolved); err != nil {
 		t.Fatal(err)
 	}
 	for _, sub := range resolved {
 		if sub.Source != orm.SeriesSourceDerived {
 			key := sub.Key().String()
-			jobs := deps.Strategies.InfoJobMapView(account)[key]
-			jobs = maps.Clone(jobs)
+			jobs := maps.Clone(deps.Strategies.InfoJobMapView(account)[key])
 			if jobs == nil {
-				jobs = make(map[string]*strat.StratJob)
+				jobs = make(map[strat.JobKey]*strat.StratJob)
 			}
-			jobs[name] = job
-			deps.Strategies.SetInfoJobMap(account, key, jobs)
+			jobs[job.JobKey()] = job
+			deps.Strategies.SetInfoJobMap(account, key, slices.Collect(maps.Values(jobs))...)
 		}
 	}
 	jobs := maps.Clone(deps.Strategies.JobMapView(account, envKey))
@@ -357,7 +358,7 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	add := func(account, name, expr string, explicit bool) *strat.StratJob {
 		subs := []*strat.DataSub{newSpec(expr)}
 		if explicit {
-			subs = append(subs, &strat.DataSub{Source: orm.SeriesSourceKline, ExSymbol: legs[0], TimeFrame: "1m"})
+			subs = append(subs, &strat.DataSub{Source: orm.SeriesSourceKline, Ins: legs[0], TimeFrame: "1m"})
 		}
 		return registerDerivedTraderJob(t, trader, account, name, legs[2], subs, func(_ *strat.StratJob, evt strat.DataEvent) {
 			switch evt.Role {
@@ -409,7 +410,7 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	deps := trader.RuntimeDependencies()
 	hidden.SetPairRemovalPending(true)
 	strat.FinalizePairRotation(deps.Strategies, deps.Core)
-	if jobs := deps.Strategies.JobMapView("default", legs[2].Symbol+"_1m"); jobs["hidden"] != nil {
+	if jobs := deps.Strategies.JobMapView("default", strat.Key(legs[2], "1m")); jobs["hidden"] != nil {
 		t.Fatal("rotation did not remove the job")
 	}
 	clear(got)
@@ -429,14 +430,14 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	}
 
 	different.Strat.Policy = &config.RunPolicyConfig{}
-	deps.Core.SetStrategyTimeFrame(different.Strat.Name, different.Symbol.Symbol, different.TimeFrame)
+	deps.Core.SetStrategyTimeFrame(different.Strat.Name, different.Ins.ID, different.TimeFrame)
 	deps.Strategies.SetPairUpdateHooks(strat.PairUpdateHooks{
 		Core: deps.Core, SymbolState: deps.Symbols,
-		SubWarmPairs: func(map[string]map[string]int, bool) *errs.Error { return nil },
+		SubWarmPairs: func(map[int32]map[string]int, bool) *errs.Error { return nil },
 	})
 	result, err := different.Strat.UpdatePairs(strat.PairUpdateReq{StrategyState: deps.Strategies,
-		Remove: []string{different.Symbol.Symbol}, CloseOnRemove: true, ForceAdd: true})
-	if err != nil || !slices.Equal(result.Removed, []string{different.Symbol.Symbol}) {
+		Remove: []string{different.Ins.Symbol}, CloseOnRemove: true, ForceAdd: true})
+	if err != nil || !slices.Equal(result.Removed, []string{different.Ins.Symbol}) {
 		t.Fatalf("pair removal = %+v, %v", result, err)
 	}
 	clear(got)
@@ -453,8 +454,13 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	}
 	for _, leg := range legs[:2] {
 		key := strat.DataSubKey(orm.SeriesSourceKline, leg.ID, "1m")
-		if deps.Strategies.InfoJobMapView("second")[key]["different"] != nil {
+		if deps.Strategies.InfoJobMapView("second")[key][strat.JobKey{Strat: "different", Sid: different.Ins.ID, TF: different.TimeFrame}] != nil {
 			t.Fatalf("removed job is still subscribed to hidden leg %s", leg.Symbol)
 		}
 	}
+}
+
+// derivedMarketsForTest is the spot market of the venue the fixture instruments are scoped to.
+func derivedMarketsForTest() *exg.Markets {
+	return marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}), banexg.MarketSpot)
 }

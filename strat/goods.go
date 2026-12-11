@@ -3,10 +3,8 @@ package strat
 import (
 	"cmp"
 	"fmt"
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -30,19 +28,19 @@ RelayPolicyGroups 获取需要接力开单的策略分组
 将策略按最小周期划分为多个组。组内多个策略的最小周期最大差距不能超过5倍。
 用于对不同起止时间且不同周期的策略，划分不同组，提高整体效率
 */
-func RelayPolicyGroups() []*PolicyGroup {
-	return RelayPolicyGroupsWithSymbolState(nil)
-}
 
-func RelayPolicyGroupsWithSymbolState(symbols *orm.SymbolState) []*PolicyGroup {
-	return relayPolicyGroupsWithConfig(nil, nil, symbols, btime.TimeMS())
-}
+/*
+RelayPolicyGroupsWithState 获取需要接力开单的策略分组
 
-// RelayPolicyGroupsWithState groups policies from an explicit strategy state
-// and clock. It is the runtime-owned counterpart of RelayPolicyGroups.
-func RelayPolicyGroupsWithState(state *State, symbols *orm.SymbolState) []*PolicyGroup {
-	if state == nil || state == legacyState {
-		return RelayPolicyGroupsWithSymbolState(symbols)
+将策略按最小周期划分为多个组。组内多个策略的最小周期最大差距不能超过5倍。
+用于对不同起止时间且不同周期的策略，划分不同组，提高整体效率
+
+It groups policies from an explicit strategy state and clock; a nil state has
+no policies.
+*/
+func RelayPolicyGroupsWithState(state *State, symbols *orm.Catalog) []*PolicyGroup {
+	if state == nil {
+		return nil
 	}
 	if symbols == nil {
 		symbols = state.Symbols
@@ -50,7 +48,7 @@ func RelayPolicyGroupsWithState(state *State, symbols *orm.SymbolState) []*Polic
 	return relayPolicyGroupsWithConfig(state, state.Config, symbols, runtimeTimeMSFor(state))
 }
 
-func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *orm.SymbolState, currentMS int64) []*PolicyGroup {
+func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, currentMS int64) []*PolicyGroup {
 	tfScores := make(map[string]float64)
 	allowTfs := allAllowTFsForState(strategyState, cfg)
 	for _, tf := range allowTfs {
@@ -58,11 +56,9 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 	}
 	// 记录每个策略的最小使用周期
 	polTFs := make(map[string]int)
-	policies := config.RunPolicy
+	var policies []*config.RunPolicyConfig
 	if cfg != nil {
 		policies = cfg.RunPolicy
-	} else if strategyState != nil && strategyState != legacyState {
-		policies = nil
 	}
 	for _, pol := range policies {
 		stgy := strategyState.NewStrategy(pol)
@@ -142,39 +138,38 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 	return polGroups
 }
 
-// CalcPairTfScores Calculate the K-line quality score of each dimension of the trading pair
-// 计算交易对各维度K线质量分数
-func CalcPairTfScores(exchange banexg.BanExchange, pairs []string) (map[string]map[string]float64, *errs.Error) {
-	return CalcPairTfScoresWithSymbolState(nil, exchange, pairs)
-}
-
-// CalcPairTfScoresWithSymbolState keeps symbol lookup and K-line loading on
-// the supplied runtime state. Scoring itself remains the existing hot loop.
-func CalcPairTfScoresWithSymbolState(symbols *orm.SymbolState, exchange banexg.BanExchange, pairs []string) (map[string]map[string]float64, *errs.Error) {
-	return calcPairTfScoresWithConfig(nil, nil, symbols, exchange, 0, pairs)
-}
-
-// CalcPairTfScoresWithState calculates scores using the supplied runtime
-// strategy configuration. The hot loop still uses direct typed fields; only
-// the low-frequency timeframe selection is changed.
-func CalcPairTfScoresWithState(state *State, symbols *orm.SymbolState, exchange banexg.BanExchange, pairs []string) (map[string]map[string]float64, *errs.Error) {
-	if state == nil || state == legacyState {
-		return CalcPairTfScoresWithSymbolState(symbols, exchange, pairs)
+// CalcPairTfScoresWithState calculates the K-line quality score of each
+// instrument/timeframe (计算交易对各维度K线质量分数) using the supplied runtime strategy
+// configuration, symbol state and exchange. The result is keyed by sid.
+func CalcPairTfScoresWithState(state *State, symbols *orm.Catalog, exchange banexg.BanExchange, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+	if state == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "strategy state is required to score strategy pairs")
 	}
 	if symbols == nil {
 		symbols = state.Symbols
 	}
-	if exchange == nil {
-		exchange = state.Exchange
-	}
 	return calcPairTfScoresWithConfig(state, state.Config, symbols, exchange, runtimeTimeMSFor(state), pairs)
 }
 
-func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *orm.SymbolState, exchange banexg.BanExchange, endMS int64, pairs []string) (map[string]map[string]float64, *errs.Error) {
-	if strategyState == nil && exchange == nil && symbols == nil {
-		exchange = exg.Default
+// pairScoreVenue returns the venue an instrument is scored on: exchange when given, else the data venue of the
+// market of the instrument (the runtime's only market for an instrument no market lists).
+func pairScoreVenue(strategyState *State, symbols *orm.Catalog, exchange banexg.BanExchange, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
+	venue := exchange
+	if venue == nil && symbols != nil {
+		venue = symbols.SIDExchange(pair.ID)
 	}
-	pairTfScores := make(map[string]map[string]float64)
+	if venue == nil && strategyState != nil && strategyState.Markets.Len() == 1 {
+		venue = strategyState.Markets.First().DataExchange()
+	}
+	if venue == nil {
+		return nil, errs.NewMsg(core.ErrExgNotInit,
+			"no market of this runtime serves %s: a venue is required to score strategy pairs", pair.Symbol)
+	}
+	return venue, nil
+}
+
+func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, exchange banexg.BanExchange, endMS int64, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+	pairTfScores := make(map[int32]map[string]float64)
 	allowTfs, allowErr := allAllowTFsForStateChecked(strategyState, cfg)
 	if allowErr != nil {
 		return pairTfScores, allowErr
@@ -192,21 +187,46 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 	}
 	if wsModeTf != "" {
 		for _, pair := range pairs {
-			pairTfScores[pair] = map[string]float64{wsModeTf: 1.0}
+			pairTfScores[pair.ID] = map[string]float64{wsModeTf: 1.0}
 		}
 		return pairTfScores, nil
 	}
-	if exchange == nil {
-		return pairTfScores, errs.NewMsg(core.ErrExgNotInit,
-			"runtime exchange is required to score strategy pairs")
+	// every instrument is scored on the venue of its market; exchange, when given, is the one venue of all of them.
+	// A symbol is unique inside one venue, so the venue's symbol names the instrument back.
+	type venueGroup struct {
+		symbols  []string
+		bySymbol map[string]*orm.Instrument
 	}
+	groups := map[banexg.BanExchange]*venueGroup{}
+	var venues []banexg.BanExchange
+	for _, pair := range pairs {
+		venue, venueErr := pairScoreVenue(strategyState, symbols, exchange, pair)
+		if venueErr != nil {
+			return pairTfScores, venueErr
+		}
+		group := groups[venue]
+		if group == nil {
+			group = &venueGroup{bySymbol: make(map[string]*orm.Instrument)}
+			groups[venue] = group
+			venues = append(venues, venue)
+		}
+		if _, dup := group.bySymbol[pair.Symbol]; !dup {
+			group.symbols = append(group.symbols, pair.Symbol)
+		}
+		group.bySymbol[pair.Symbol] = pair
+	}
+	var curVenue banexg.BanExchange
 	handle := func(pair, timeFrame string, arr []*banexg.Kline, adjs []*orm.AdjInfo) {
-		tfScores, ok := pairTfScores[pair]
+		ins := groups[curVenue].bySymbol[pair]
+		if ins == nil {
+			return
+		}
+		tfScores, ok := pairTfScores[ins.ID]
 		if !ok {
 			tfScores = make(map[string]float64)
-			pairTfScores[pair] = tfScores
+			pairTfScores[ins.ID] = tfScores
 		}
-		pipChg, err := exchange.PriceOnePip(pair)
+		pipChg, err := curVenue.PriceOnePip(pair)
 		if err != nil {
 			log.Error("PriceOnePip fail", zap.String("pair", pair), zap.Float64("pip", pipChg))
 			return
@@ -222,14 +242,14 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 		tfScores[timeFrame] = score
 	}
 	backNum := 600
-	options := orm.LegacyKlineRuntimeOptions()
-	if strategyState != nil && strategyState != legacyState {
-		options = orm.NewKlineRuntimeOptions(strategyState.Core, cfg, endMS, strategyStorage(symbols))
-	}
+	options := orm.NewKlineRuntimeOptions(strategyState.Core, cfg, endMS, strategyStorage(symbols))
 	for _, tf := range allowTfs {
-		err := orm.FastBulkOHLCVWithSymbolStateAndOptions(symbols, exchange, pairs, tf, 0, endMS, backNum, handle, options)
-		if err != nil {
-			return pairTfScores, err
+		for _, venue := range venues {
+			curVenue = venue
+			err := orm.FastBulkOHLCVWithSymbolStateAndOptions(symbols, venue, groups[venue].symbols, tf, 0, endMS, backNum, handle, options)
+			if err != nil {
+				return pairTfScores, err
+			}
 		}
 	}
 	return pairTfScores, nil
@@ -299,14 +319,6 @@ func calcKlineScore(arr []*banexg.Kline, pipChg float64, prevNum int) float64 {
 	return chgScore*0.4 + jRateScore*0.3 + overlapScore*0.3
 }
 
-func allAllowTFs() []string {
-	return allAllowTFsForConfig(nil)
-}
-
-func allAllowTFsForConfig(cfg *config.Config) []string {
-	return allAllowTFsForState(nil, cfg)
-}
-
 func allAllowTFsForState(strategyState *State, cfg *config.Config) []string {
 	tfs, err := allAllowTFsForStateChecked(strategyState, cfg)
 	if err != nil {
@@ -316,14 +328,11 @@ func allAllowTFsForState(strategyState *State, cfg *config.Config) []string {
 }
 
 func allAllowTFsForStateChecked(strategyState *State, cfg *config.Config) ([]string, *errs.Error) {
-	runTimeframes := config.RunTimeframes
-	policies := config.RunPolicy
+	var runTimeframes []string
+	var policies []*config.RunPolicyConfig
 	if cfg != nil {
 		runTimeframes = cfg.RunTimeframes
 		policies = cfg.RunPolicy
-	} else if strategyState != nil && strategyState != legacyState {
-		runTimeframes = nil
-		policies = nil
 	}
 	var groups = [][]string{runTimeframes}
 	for _, pol := range policies {

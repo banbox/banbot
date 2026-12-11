@@ -475,7 +475,7 @@ click={clickDuplicate} center={true} width={600}>
                           {#each row.gaps as [start, end] (start)}
                             <li class="tabular-nums">{fmtDateStr(start, undefined, $displayTimezone)} – {fmtDateStr(end, undefined, $displayTimezone)}
                               <a class="link link-primary ml-2" href={localizeHref(`/data/item?id=${row.sid}&download=1&${dataSearch({
-                                sid: row.sid, exchange: row.exchange, market: row.market, timeframe: row.timeframe, start_ms: start, end_ms: end
+                                sid: row.sid, timeframe: row.timeframe, start_ms: start, end_ms: end
                               })}`)}>{m.research_gap()}</a>
                             </li>
                           {/each}

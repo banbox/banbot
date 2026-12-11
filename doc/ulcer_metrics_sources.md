@@ -1,6 +1,6 @@
 # Ulcer Index and UPI formula review
 
-Research date: 2026-10-13. Upstream references use `braverock/PerformanceAnalytics` commit `c079aea14727f68b5bfcc1e90292ceeb8a1f22e7`.
+Upstream references use `braverock/PerformanceAnalytics` commit `c079aea14727f68b5bfcc1e90292ceeb8a1f22e7`.
 ## Canonical definitions
 
 For a positive NAV/equity series over the full assessment window:

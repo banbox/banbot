@@ -118,7 +118,7 @@ type liveApprovals struct {
 func (h *apiHandlers) initApprovals(cfg config.LiveMCPConfig) {
 	h.initKillSwitch()
 	policy := cfg.Approvals
-	if !cfg.Enable || !policy.Enable || !validApprovalNode(policy.Node) || !h.runtime() || h.deps.Core == nil || h.deps.Config == nil {
+	if !cfg.Enable || !policy.Enable || !validApprovalNode(policy.Node) || h.deps.Core == nil || h.deps.Config == nil {
 		return
 	}
 	real := !h.approvalDryRun()
@@ -207,7 +207,7 @@ func (h *apiHandlers) realApprovalPolicy(cfg config.LiveMCPConfig) ([]config.Liv
 // approvalDryRun reports a paper (dry_run) runtime. Scripts and other callers rely on this exact meaning.
 // approvalDryRun reports a paper (dry_run) runtime. Scripts and other callers rely on this exact meaning.
 func (h *apiHandlers) approvalDryRun() bool {
-	return h.runtime() && h.deps.Core != nil && h.deps.Core.RunEnv == core.RunEnvDryRun && !h.deps.Core.EnvReal
+	return h.deps.Core != nil && h.deps.Core.RunEnv == core.RunEnvDryRun && !h.deps.Core.EnvReal
 }
 
 // approvalEnvOK is the gate for the approval service: dry_run always, a real account only once initApprovals
@@ -217,7 +217,7 @@ func (h *apiHandlers) approvalEnvOK() bool {
 		return true
 	}
 	a := h.approvals
-	return a != nil && a.real && h.runtime() && h.deps.Core != nil
+	return a != nil && a.real && h.deps.Core != nil
 }
 
 // approvalSlippage is the buffer added to estimated notionals.

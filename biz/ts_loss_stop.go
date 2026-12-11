@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"go.uber.org/zap"
 )
 
@@ -27,7 +27,7 @@ func timeSeriesLossStop(deps RuntimeDeps) (policy execution.LossStopPolicy, acti
 			return policy, false, fmt.Errorf("biz: invalid fatal_stop entry %q: %v", text, rate)
 		}
 		policy.Windows = append(policy.Windows, execution.LossStopWindow{
-			WindowMS: int64(minutes) * 60_000, MaxLossRate: decimal.NewFromFloat(rate),
+			WindowMS: int64(minutes) * 60_000, MaxLossRate: dnum.NewFromFloat(rate),
 		})
 	}
 	if len(policy.Windows) == 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ import (
 
 const runtimeKlineStartMS int64 = 1775001600000
 
-var runtimeKlineCoverageSQL = regexp.MustCompile(`^SELECT start_ms, stop_ms, has_data, ts FROM \( SELECT start_ms, stop_ms, has_data, is_deleted, ts FROM \(SELECT \* FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms WHERE sid = '([12])' AND tbl = 'kline_1m' AND timeframe = '1m' AND start_ms < '1775002200000' \) WHERE sid = '[12]' AND tbl = 'kline_1m' AND timeframe = '1m' AND stop_ms > '1775001600000' AND start_ms < '1775002200000' \) WHERE coalesce\(is_deleted, false\) = false ORDER BY start_ms, stop_ms$`)
+var runtimeKlineCoverageSQL = regexp.MustCompile(`^SELECT start_ms, stop_ms, has_data, ts FROM \( SELECT start_ms, stop_ms, has_data, is_deleted, ts FROM \(SELECT \* FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms WHERE sid = '([12])' AND tbl = 'bar_crypto_1m' AND timeframe = '1m' AND start_ms < '1775002200000' \) WHERE sid = '[12]' AND tbl = 'bar_crypto_1m' AND timeframe = '1m' AND stop_ms > '1775001600000' AND start_ms < '1775002200000' \) WHERE coalesce\(is_deleted, false\) = false ORDER BY start_ms, stop_ms$`)
 var runtimeKlineInsertSQL = regexp.MustCompile(`^INSERT INTO ins_kline_q \(sid, timeframe, ts, start_ms, stop_ms, is_deleted\) VALUES \( '[12]' , '1m' , '[^']+' , '1775001600000' , '1775002200000' , false\)$`)
 
 // Only metadata operations necessary for an empty-range download are allowed.
@@ -62,6 +63,12 @@ func runtimeKlineDownloadSQL(backend *pgproto3.Backend, sql string) bool {
 	case sql == `SELECT coalesce(cast(max(ts) as long), 0) FROM "ins_kline_q"`:
 		fields = []pgproto3.FieldDescription{{Name: []byte("coalesce"), DataTypeOID: 20, DataTypeSize: 8}}
 		values = [][]byte{[]byte("0")}
+	case sql == "SELECT count(), cast(max(ts) as long) FROM adj_factors_q":
+		// the fingerprint of an empty factor table: no instrument of the fixture is adjusted
+		fields = []pgproto3.FieldDescription{{Name: []byte("count"), DataTypeOID: 20, DataTypeSize: 8}, {Name: []byte("max"), DataTypeOID: 20, DataTypeSize: 8}}
+		values = [][]byte{[]byte("0"), nil}
+	case sql == "SELECT DISTINCT sid FROM adj_factors_q":
+		fields = []pgproto3.FieldDescription{{Name: []byte("sid"), DataTypeOID: 23, DataTypeSize: 4}}
 	case runtimeKlineInsertSQL.MatchString(sql):
 		backend.Send(&pgproto3.CommandComplete{CommandTag: []byte("INSERT 0 1")})
 		backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
@@ -108,7 +115,7 @@ func runtimeKlineStorage(t *testing.T, price int) *orm.Storage {
 	}
 	var workers sync.WaitGroup
 	var connections sync.Map
-	shape := regexp.MustCompile(`^select cast\(ts as long\)/1000,(.+) from kline_5m where sid=([12]) and ts >= cast\(1775001600000000 as timestamp\) and ts < cast\(1775002200000000 as timestamp\) order by ts limit (?:3|100)$`)
+	shape := regexp.MustCompile(`^select cast\(ts as long\)/1000,(.+) from bar_crypto_5m where sid=([12]) and ts >= cast\(1775001600000000 as timestamp\) and ts < cast\(1775002200000000 as timestamp\) order by ts limit (?:3|100)$`)
 	t.Cleanup(func() {
 		_ = listener.Close()
 		connections.Range(func(k, _ any) bool { _ = k.(net.Conn).Close(); return true })
@@ -232,20 +239,20 @@ func runtimeKlineStorage(t *testing.T, price int) *orm.Storage {
 
 func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 	t.Helper()
-	symbols := orm.NewSymbolStateWithIdentity("binance", banexg.MarketLinear)
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{
-		{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: "BTC/USDT:USDT"},
-		{ID: 2, Exchange: "binance", Market: banexg.MarketLinear, Symbol: "SNDK/USDT:USDT"},
+	symbols := orm.NewCatalogForVenue("binance")
+	if err := symbols.SetInstruments([]*orm.Instrument{
+		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
+		{ID: 2, Scope: "binance", Kind: orm.KindPerp, Symbol: "SNDK/USDT:USDT", Base: "SNDK", Quote: "USDT", Settle: "USDT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	clock := btime.NewClockState(true, time.UTC)
 	clock.SetTimeMS(runtimeKlineStartMS + 3600000)
 	deps := data.RuntimeDeps{
-		Core:  &core.State{ExgName: "binance", Market: banexg.MarketLinear, BackTestMode: true},
+		Core:  &core.State{BackTestMode: true},
 		Clock: clock, Config: config.NewSnapshot(&config.Config{BTNoKlineDownload: true}),
 		Symbols: symbols, Storage: runtimeKlineStorage(t, price), Catalog: data.NewDataSourceCatalog(),
-		Exchange: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}},
+		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
 	return deps
 }
@@ -274,7 +281,7 @@ func TestRuntimeKlineHTTPReadsStoredData(t *testing.T) {
 		for sid, symbol := range []string{"BTC/USDT:USDT", "SNDK/USDT:USDT"} {
 			for _, suffix := range []string{"", "&strategy"} {
 				t.Run(fmt.Sprintf("price%d/%s/strategy%s", price, symbol, suffix), func(t *testing.T) {
-					path := fmt.Sprintf("/api/kline/hist?exchange=binance&symbol=%s&timeframe=5m&from=%d&to=%d%s", url.QueryEscape(symbol), runtimeKlineStartMS, runtimeKlineStartMS+600000, suffix)
+					path := fmt.Sprintf("/api/kline/hist?symbol=%s&timeframe=5m&from=%d&to=%d%s", url.QueryEscape(symbol), runtimeKlineStartMS, runtimeKlineStartMS+600000, suffix)
 					var got struct {
 						Data [][]float64 `json:"data"`
 					}
@@ -318,7 +325,7 @@ func TestRuntimeKlineHTTPMissingDataUsesRuntimeAdapter(t *testing.T) {
 			deps.Exchange = adapter
 			app := fiber.New()
 			RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), deps)
-			path := fmt.Sprintf("/api/kline/hist?exchange=binance&symbol=%s&timeframe=5m&from=%d&to=%d&strategy", url.QueryEscape(symbol), runtimeKlineStartMS, runtimeKlineStartMS+600000)
+			path := fmt.Sprintf("/api/kline/hist?symbol=%s&timeframe=5m&from=%d&to=%d&strategy", url.QueryEscape(symbol), runtimeKlineStartMS, runtimeKlineStartMS+600000)
 			response, err := app.Test(httptest.NewRequest("GET", path, nil), 5000)
 			if err != nil {
 				t.Fatal(err)

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestReplayPreflightRejectsInvalidChoicesBeforeExecutionResources(t *testing.T) {
@@ -30,10 +30,10 @@ func TestReplayPreflightRejectsInvalidChoicesBeforeExecutionResources(t *testing
 		{"funding", "funding stream", func(c *Config) { c.FundingSource = "" }},
 		{"builder", "unregistered portfolio", func(c *Config) { c.Manifest.Portfolio.Builder = "missing-preflight-builder" }},
 		{"capital", "capital", func(c *Config) { c.InitialNAV = math.NaN() }},
-		{"risk", "risk limits", func(c *Config) { c.Execution.MarginRate = decimal.NewFromInt(2) }},
+		{"risk", "risk limits", func(c *Config) { c.Execution.MarginRate = dnum.NewFromInt(2) }},
 		{"units", "instrument", func(c *Config) {
 			unit := c.Execution.Instruments[1]
-			unit.QuantityStep = decimal.Zero
+			unit.QuantityStep = dnum.Zero
 			c.Execution.Instruments[1] = unit
 		}},
 		{"missing-unit", "missing execution", func(c *Config) { delete(c.Execution.Instruments, 1) }},

@@ -1,39 +1,42 @@
 # com 包
 
-com 提供 Runtime-owned 市场状态和 scheduler；兼容包级价格/cron 函数不是多个任务的共享业务状态。
+com 提供归属 Runtime 的市场状态和调度器。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
 
 ## 市场状态
 
-MarketState 组合 PriceState 和 PairCopiedState。价格缓存、bar 价格与历史复制进度跟随所属任务，支持构造时绑定 symbol parser。默认分隔符解析只处理通用格式；交易所特殊 symbol 语义由 banexg capability 绑定，不在 banbot 按交易所名添加分支。
+`MarketState{Prices *PriceState, PairCopied *PairCopiedState}` 组合价格表与采集进度。每个 Runtime 有自己的一份（`rt.Market`），任务之间不共享。构造入口为 `NewMarketState()`、`NewPriceState()` 和 `NewPairCopiedState()`；`MarketState.Reset()` 清空两者。
 
-构造入口：`NewMarketState(exgName)` / `NewMarketStateWithExchange(exgName, exchange)`，`NewPriceState(exgName)` / `NewPriceStateWithStrategy` / `NewPriceStateWithErrorStrategy` / `NewPriceStateWithExchange`，以及 `NewPairCopiedState()`。
+品种价格以 sid（`orm.Instrument.ID`）为键：同一代码在两个市场上市是两个品种，价格互不影响。货币价格（一单位某货币的价值，例如钱包中的基础资产）保存在另一张以货币代码为键的表中，可用 `SetCcyPricesAt` 直接写入；给一个以法币计价并结算的品种定价时，其基础货币同时被定价。基础货币与计价货币取自品种自身的字段，不解析代码字符串。
 
-独立 Runtime 使用自己的 Market.Prices；兼容价格 facade 保留历史调用，不能用于从另一个任务获取实时业务状态。
+`PairCopiedState` 以 sid 记录采集进度：`SetPairMsAt(nowMS, sid, barMS, waitMS)`、`GetPairCopied(sid) [2]int64`、`GetPairCopieds() map[int32][2]int64`、`SetPairCopieds(items)`、`DelPairCopieds(sids...)`、`Touch(nowMS)`、`LastBarMs()` 和 `LastCopiedMs()`。
 
 ## 价格读取接口
 
-在嵌入宿主中，令 prices := rt.Market.Prices，nowMS := rt.Clock.TimeMS()，使用：
+在嵌入宿主中，令 prices := rt.Market.Prices，nowMS := rt.Clock.TimeMS()，ins 为 `*orm.Instrument`，sid := ins.ID：
 
-| Call | Result |
+| 调用 | 结果 |
 | --- | --- |
-| `prices.GetPriceSafeExpAt(nowMS, symbol, side, expMS)` | `float64` |
-| `prices.GetLastBarPriceAt(symbol)` | `float64` |
-| `prices.GetLastBarTimeAt(symbol)` | `int64` |
-| `prices.SetPriceAt(nowMS, symbol, ask, bid)` | — |
-| `prices.SetBarPriceAt(nowMS, symbol, price)` | — |
-| `prices.SetPricesAt(nowMS, map[symbol]price, side)` | — |
+| `prices.GetPriceSafeExpAt(nowMS, sid, side, expMS)` | `float64`：未过期的盘口价，否则未过期的最新 bar 价，否则 -1 |
+| `prices.GetLastBarPriceAt(sid)` | `float64`，没有时为 -1 |
+| `prices.GetLastBarTimeAt(sid)` | `int64`，最新 bar 价的登记时间（毫秒），没有时为 0 |
+| `prices.GetCcyPriceAt(nowMS, code, side, expMS)` | `float64`，货币代码的价格；法币为 1 |
+| `prices.GetCcyLastBarPrice(code)` | `float64`，法币为 1，未知为 -1 |
+| `prices.SetPriceAt(nowMS, ins, ask, bid)` | 记录盘口价；非正的一侧保持不变 |
+| `prices.SetBarPriceAt(nowMS, ins, price)` | 记录最新 bar 价 |
+| `prices.SetPricesAt(nowMS, []PricePoint{ {Ins: ins, Price: p} }, side)` | 批量记录一侧的价格，side 为空表示两侧 |
+| `prices.SetCcyPricesAt(nowMS, map[code]price, side)` | 记录货币价格 |
 | `prices.IsPriceEmpty()` | `bool` |
 | `prices.Reset()` | — |
-| `prices.RefreshLatestPriceAt(nowMS, rt.Exchange, symbol)` | `*errs.Error` |
+| `prices.RefreshLatestPriceAt(nowMS, exchange, rt.Symbols, ins)` | `*errs.Error`；加载该场所的 ticker（最多每 3 秒一次）并检查 ins 有有效价格 |
 
-side 使用 buy/sell；价格过期或不存在可能返回 0，使用前应检查。真实最新价刷新访问网络，不能代替回测价格。策略 K 线回调可直接读当前 s.Env 或 DataEvent。
+side 为 buy 时取 bid，为 sell 时取 ask，其他取两者均值。`expMS` 是可接受的价格时效，`PriceExpireMS`（默认 60000）是默认值，`PriceStrictExpireMS`（10000）用于据此做决定的调用方。使用返回值前应检查是否为正。`RefreshLatestPriceAt` 访问网络，不能代替回测价格；`exchange` 取品种所在市场的行情场所（`rt.Symbols.DataExchange(ins)`）。策略 K 线回调可直接读当前 s.Env 或 DataEvent。
 
 ## Scheduler
 
-Scheduler 接口为 AddFunc(spec, callback)、Start() 和 Stop() context.Context。NewSchedulerWithConfig(location, lang) 在构造时固定时区/NTP 配置，不读写进程级设置。
+`Scheduler` 接口为 `AddFunc(spec string, callback func()) (cron.EntryID, error)`、`Start()` 和 `Stop() context.Context`。`NewSchedulerWithConfig(location, lang)` 在构造时固定时区/NTP 配置，不读写进程级设置；`NewScheduler(locations ...*time.Location)` 同样创建独立调度器，`Cron()` 返回进程级的单例。
 
-NewScheduler() 与 Cron() 保留旧调用形式；显式任务通过 Runtime.Cron（或 `Runtime.Scheduler()`）使用实例 scheduler。owned scheduler 由唯一 owner 停止并等待；borrowed scheduler 由外部 owner 关闭，某 Runtime 的关闭不能停掉其他任务。
+显式任务通过 Runtime.Cron（或 `Runtime.Scheduler()`）使用实例 scheduler。owned scheduler 由唯一 owner 停止并等待；borrowed scheduler 由外部 owner 关闭，某 Runtime 的关闭不能停掉其他任务。
+
+`AddFunc` 返回注册结果，必须检查 error。调度器使用含秒的六字段 cron（如 `0 */5 * * * *`）；Start 后才执行。外部 owner 停止时调用 ctx := scheduler.Stop()，再等待 <-ctx.Done()，不要在同一调度回调内等待自身。
 
 见[runtime](runtime.md)与[实时交易](../guide/live_trading.md)。
-
-`AddFunc(spec string, callback func()) (cron.EntryID, error)` 返回注册结果，必须检查 error。调度器使用含秒的六字段 cron（如 `0 */5 * * * *`）；Start 后才执行。外部 owner 停止时调用 ctx := scheduler.Stop()，再等待 <-ctx.Done()，不要在同一调度回调内等待自身。

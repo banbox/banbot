@@ -49,16 +49,16 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 		Enable: true, BindIPAddr: "127.0.0.1", Port: port, JWTSecretKey: wp12Secret,
 		Users: []*config.UserConfig{{Username: "reader"}},
 	}}, dataDir, "")
-	deps.Core.ExgName, deps.Core.Market = "runtime-api", "spot"
-	deps.Symbols = orm.NewSymbolStateWithIdentity("runtime-api", "spot")
-	if err := deps.Symbols.SetExSymbols([]*orm.ExSymbol{{ID: 10, Exchange: "runtime-api", Market: "spot", Symbol: "OWNED/USDT"}}); err != nil {
+	deps.Symbols = orm.NewCatalogForVenue("runtime-api")
+	if err := deps.Symbols.SetInstruments([]*orm.Instrument{{ID: 10, Scope: "runtime-api", Kind: orm.KindSpot, Symbol: "OWNED/USDT", Base: "OWNED", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
 	deps.Storage = orm.NewStorage(nil, false, "runtime-api-test")
 	deps.Catalog = data.NewDataSourceCatalog()
-	deps.Exchange = &apiExchangeStub{}
+	exchange := &apiExchangeStub{}
+	bindTestMarket(deps, exchange, "acc")
 	deps.Strategies = strat.NewState()
-	deps.Market = com.NewMarketStateWithExchange("runtime-api", deps.Exchange)
+	deps.Market = com.NewMarketState()
 	deps.Trading = biz.NewTradingState()
 	server, runErr := StartApiWithRuntimeDeps(nil, *deps)
 	if runErr != nil {

@@ -28,7 +28,7 @@ const (
 // select raw values; SeriesFields select derived numeric views only.
 type Subscription struct {
 	Source       string
-	ExSymbol     *ExSymbol
+	Ins          *Instrument
 	TimeFrame    string
 	WarmupNum    int
 	Fields       []string
@@ -76,8 +76,8 @@ func ParseStreamKey(key string) (StreamKey, bool) {
 
 func (s Subscription) Key() StreamKey {
 	var sid int32
-	if s.ExSymbol != nil {
-		sid = s.ExSymbol.ID
+	if s.Ins != nil {
+		sid = s.Ins.ID
 	}
 	return StreamKey{Source: NormalizeSeriesSource(s.Source), SID: sid, TimeFrame: s.TimeFrame}
 }
@@ -89,7 +89,7 @@ func NormalizeSubscription(sub Subscription) (Subscription, error) {
 	if strings.Contains(sub.Source, ":") {
 		return Subscription{}, fmt.Errorf("data sub source must not contain ':'")
 	}
-	if sub.ExSymbol == nil || sub.ExSymbol.ID <= 0 {
+	if sub.Ins == nil || sub.Ins.ID <= 0 {
 		return Subscription{}, fmt.Errorf("data sub exsymbol is required")
 	}
 	sub.TimeFrame = strings.TrimSpace(sub.TimeFrame)

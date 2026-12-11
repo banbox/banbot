@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
 )
@@ -100,12 +101,13 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 	deps.Core.RunMode = core.RunModeLive
 	deps.Core.RunEnv = core.RunEnvProd
 	deps.Strategies = strat.NewState()
+	deps.Symbols = orm.NewCatalogForVenue("test")
 	job := &strat.StratJob{}
-	deps.Strategies.SetJobMap("acc", "BTC/USD:USD_1m", map[string]*strat.StratJob{"Trend": job, "ignored": nil})
-	deps.Strategies.SetJobMap("acc", "BTC/USD:USD_5m", map[string]*strat.StratJob{"Signal": job})
-	deps.Strategies.SetJobMap("acc", "EMPTY/USD_1m", nil)
-	deps.Strategies.SetInfoJobMap("acc", "SIDE/USD_1m", map[string]*strat.StratJob{"hidden": job})
-	deps.Strategies.SetJobMap("other", "OTHER/USD_1m", map[string]*strat.StratJob{"secret": job})
+	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC/USD:USD", "1m"), map[string]*strat.StratJob{"Trend": job, "ignored": nil})
+	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC/USD:USD", "5m"), map[string]*strat.StratJob{"Signal": job})
+	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "EMPTY/USD", "1m"), nil)
+	deps.Strategies.SetInfoJobMap("acc", "SIDE/USD_1m", job)
+	deps.Strategies.SetJobMap("other", testJobKey(deps.Symbols, "test", "OTHER/USD", "1m"), map[string]*strat.StratJob{"secret": job})
 	app := paletteTestAPI(t, deps)
 	token := paletteTestToken(t, "multi")
 
@@ -155,11 +157,12 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 func TestPaletteLimitAndPrivatePageCapabilities(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.Strategies = strat.NewState()
+	deps.Symbols = orm.NewCatalogForVenue("test")
 	members := make(map[string]*strat.StratJob)
 	for i := paletteLimit + 2; i >= 0; i-- {
 		members[fmt.Sprintf("job%02d", i)] = &strat.StratJob{}
 	}
-	deps.Strategies.SetJobMap("acc", "BTC/USD_1m", members)
+	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC/USD", "1m"), members)
 	token := paletteTestToken(t, "reader")
 	for _, tc := range []struct {
 		name, environment string

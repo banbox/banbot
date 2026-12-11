@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"sync"
 
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
@@ -63,25 +64,52 @@ func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *S
 	copyDeps.SubscriptionContext = ctx
 	copyDeps.IsolatedSubscriptions = true
 	copyDeps.Strategies = strat.NewState()
-	exchange, market := original.identity()
-	copyDeps.Market = com.NewMarketStateWithExchange(exchange, original.exchange())
+	if original.scopes != nil {
+		// the per-market views of the original must not serve the isolated copy
+		copyDeps.scopes = &sync.Map{}
+	}
 	if original.Symbols == nil {
 		return nil, fmt.Errorf("isolated provider requires explicit symbols")
 	}
-	copyDeps.Symbols = orm.NewSymbolStateWithAllocatorAndIdentity(original.Symbols.SIDAllocator(), exchange, market)
-	copyDeps.Symbols.AllowExtraMarkets(original.Symbols.ExtraMarkets()...)
-	if err := copyDeps.Symbols.BindStorage(original.storage()); err != nil {
-		return nil, err
-	}
-	for _, symbol := range original.Symbols.GetExSymbolsByID(exchange, market) {
-		copySymbol := *symbol
-		if err := copyDeps.Symbols.CacheExSymbolChecked(&copySymbol); err != nil {
+	if markets := original.markets(); original.Exchange == nil && markets.Len() > 1 {
+		// several markets: the isolated catalog holds the instruments (and venue aliases) of every market and
+		// keeps resolving each instrument to its market
+		copyDeps.Symbols = orm.NewCatalogWithAllocator(original.Symbols.SIDAllocator())
+		if err := copyDeps.Symbols.BindStorage(original.storage()); err != nil {
 			return nil, err
+		}
+		for _, market := range markets.List() {
+			for _, symbol := range original.Symbols.ListMarket(market) {
+				copySymbol := *symbol
+				if err := copyDeps.Symbols.CacheChecked(&copySymbol); err != nil {
+					return nil, err
+				}
+				for _, alias := range original.Symbols.Aliases(symbol.ID) {
+					copyAlias := *alias
+					copyDeps.Symbols.CacheAlias(&copyAlias)
+				}
+			}
+		}
+		copyDeps.Symbols.BindMarkets(markets)
+		copyDeps.Markets = markets
+		copyDeps.Market = com.NewMarketState()
+	} else {
+		exchange, market := original.identity()
+		copyDeps.Market = com.NewMarketState()
+		copyDeps.Symbols = orm.NewCatalogWithAllocatorForVenue(original.Symbols.SIDAllocator(), exchange)
+		if err := copyDeps.Symbols.BindStorage(original.storage()); err != nil {
+			return nil, err
+		}
+		for _, symbol := range original.Symbols.ListSession(exchange, market) {
+			copySymbol := *symbol
+			if err := copyDeps.Symbols.CacheChecked(&copySymbol); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, sub := range plan.Subscriptions() {
-		copySymbol := *sub.ExSymbol
-		if err := copyDeps.Symbols.CacheExSymbolChecked(&copySymbol); err != nil {
+		copySymbol := *sub.Ins
+		if err := copyDeps.Symbols.CacheChecked(&copySymbol); err != nil {
 			return nil, err
 		}
 	}
@@ -92,6 +120,8 @@ func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *S
 // creating/warming feeders. Values pass through the ordinary typed series map.
 func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *SubscriptionPlan, installation *SubscriptionInstallation) error {
 	p.subscriptionSink = installation
+	// A source-only provider (NewLiveSourceProvider) carries no runtime
+	// dependencies and no kline feeders to isolate.
 	if p.deps != nil {
 		p.alignWarmup = p.deps.Strategies.DerivedSubscriptions() != nil
 		isolated, err := isolateSubscriptionDeps(p.deps, ctx, plan)
@@ -114,13 +144,13 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *S
 		subscriptions[sub.Key()] = &copySub
 	}
 	p.revisionStreams = len(subscriptions)
-	p.newFeeder = func(pair string, tfs []string) (IDataFeeder, *errs.Error) {
-		feeder, err := baseFactory(pair, tfs)
+	p.newFeeder = func(ins *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
+		feeder, err := baseFactory(ins, tfs)
 		if err != nil {
 			return nil, err
 		}
 		series, ok := feeder.(interface {
-			bindSubscriptionIngress(*RuntimeDeps, *orm.SymbolState, FnDataSeries)
+			bindSubscriptionIngress(*RuntimeDeps, *orm.Catalog, FnDataSeries)
 		})
 		if !ok {
 			return nil, errs.NewMsg(core.ErrBadConfig, "typed subscription ingress requires a SeriesFeeder")
@@ -133,9 +163,9 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *S
 			copyRow := *row
 			copyRow.Source = orm.NormalizeSeriesSource(copyRow.Source)
 			row = &copyRow
-			keySub := orm.Subscription{Source: row.Source, TimeFrame: row.TimeFrame, ExSymbol: row.ExSymbol}
+			keySub := orm.Subscription{Source: row.Source, TimeFrame: row.TimeFrame, Ins: row.Ins}
 			sub := subscriptions[keySub.Key()]
-			if sub == nil || row.ExSymbol == nil || *row.ExSymbol != *sub.ExSymbol {
+			if sub == nil || row.Ins == nil || !sameSubscriptionInstrument(row.Ins, sub.Ins) {
 				installation.report(fmt.Errorf("kline provider emitted an undeclared or foreign series"))
 				return
 			}
@@ -166,13 +196,13 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *S
 				}
 				copyRow := *row
 				copyRow.Source = orm.NormalizeSeriesSource(copyRow.Source)
-				key := orm.Subscription{Source: copyRow.Source, TimeFrame: copyRow.TimeFrame, ExSymbol: &orm.ExSymbol{ID: copyRow.Sid}}
+				key := orm.Subscription{Source: copyRow.Source, TimeFrame: copyRow.TimeFrame, Ins: &orm.Instrument{ID: copyRow.Sid}}
 				sub := subscriptions[key.Key()]
-				if sub == nil || sub.ExSymbol.Symbol != pair || copyRow.ExSymbol != nil && *copyRow.ExSymbol != *sub.ExSymbol {
+				if sub == nil || sub.Ins.ID != ins.ID || copyRow.Ins != nil && !sameSubscriptionInstrument(copyRow.Ins, sub.Ins) {
 					installation.report(fmt.Errorf("kline provider emitted an undeclared or foreign environment end"))
 					return
 				}
-				copyRow.ExSymbol = sub.ExSymbol
+				copyRow.Ins = sub.Ins
 				if err := installation.environmentEnded(&copyRow); err != nil {
 					installation.report(err)
 				}
@@ -218,7 +248,9 @@ func cloneStartupSeries(rows []*orm.DataSeries) []*orm.DataSeries {
 	return result
 }
 
-func (f *SeriesFeeder) bindSubscriptionIngress(deps *RuntimeDeps, symbols *orm.SymbolState, callback FnDataSeries) {
+func (f *SeriesFeeder) bindSubscriptionIngress(deps *RuntimeDeps, symbols *orm.Catalog, callback FnDataSeries) {
+	// keep the feeder on the data venue of its instrument's market
+	deps = deps.For(f.Instrument)
 	f.deps, f.symbols, f.CallBack = deps, symbols, callback
 	if f.hour != nil {
 		f.hour.deps, f.hour.symbols = deps, symbols
@@ -233,14 +265,11 @@ func (f *SeriesFeeder) bindSubscriptionEnvEnd(callback FuncEnvEnd) { f.OnEnvEnd 
 // Enrich before revision admission, then reuse these rows through aggregation
 // and dispatch so a late OHLCV-only packet needs only one storage read.
 func (f *SeriesFeeder) enrichSubscriptionInput(timeframe string, rows []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error) {
-	return enrichStoredKlineFieldsWithRuntimeDepsAndReader(f.deps, f.ExSymbol, timeframe, rows, f.readKlineFields, f.subscriptionFields[timeframe])
+	return enrichStoredKlineFieldsWithRuntimeDepsAndReader(f.deps, f.Instrument, timeframe, rows, f.readKlineFields, f.subscriptionFields[timeframe])
 }
 
 func (f *SeriesFeeder) subscriptionRevisionView(row *orm.DataSeries) *orm.DataSeries {
-	view := *applyAdjSeries(f.adj, []*orm.DataSeries{row})[0]
-	if f.adj != nil {
-		view.Adj = f.adj
-	}
+	view := *f.adjust.applyOne(row)
 	view.IsWarmUp = false
 	return &view
 }
@@ -314,4 +343,11 @@ func (p *LiveProvider) PrepareSubscriptionPlan(ctx context.Context, plan *Subscr
 	}
 	p.StartSubscriptionLoop(installation)
 	return installation, nil
+}
+
+// sameSubscriptionInstrument reports whether two snapshots are the same instrument version: the same pointer, or
+// the same sid and facts (defaults of identity fields filled in, so a catalog snapshot equals the literal it was
+// cached from).
+func sameSubscriptionInstrument(a, b *orm.Instrument) bool {
+	return a == b || a != nil && b != nil && a.ID == b.ID && a.SameFacts(b)
 }

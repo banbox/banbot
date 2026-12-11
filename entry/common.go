@@ -160,25 +160,27 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames, bindMedium))
 	add("kline", newRuntimeConfigCommand("repair-ranges", "rebuild kline range metadata from stored bars", RunRepairKlineRanges, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames))
-	add("kline", newRuntimeConfigCommand("load", "load kline data from zip or CSV files", LoadKLinesToDB, true, bindIn))
+	add("kline", newRuntimeConfigCommand("load", "load kline data from zip or CSV files", LoadKLinesToDB, true, bindIn, bindMarket))
 	add("kline", newRuntimeConfigCommand("agg", "aggregate kline data into larger timeframes", AggKlineBigs, true,
-		bindPairs, bindTimeFrames))
+		bindPairs, bindTimeFrames, bindMarket))
 	add("kline", newRuntimeConfigCommand("export", "export kline data from the database to CSV files", runExportData, true,
-		bindOut, bindPairs, bindTimeFrames, bindAdjustment))
+		bindOut, bindPairs, bindTimeFrames, bindAdjustment, bindMarket))
 	add("kline", newRuntimeConfigCommand("purge", "delete matching kline data", runPurgeData, true,
-		bindRealExchange, bindPairs, bindTimeFrames))
+		bindRealExchange, bindPairs, bindTimeFrames, bindMarket))
 	add("kline", newRuntimeConfigCommand("correct", "synchronize klines between timeframes", runKlineCorrect, true, bindPairs))
 	add("kline", newRuntimeConfigCommand("verify", "verify kline data against series-range metadata", RunVerifyData, true,
 		bindPairs, bindTables, bindBatchSize))
 	add("kline", newQueryRangesCommand())
 	add("kline", withAliases(newRuntimeConfigCommand("adj-calc", "recalculate adjustment factors", runKlineAdjFactors, true,
-		bindOut, bindPairs), "adj_calc"))
+		bindOut, bindPairs, bindMarket), "adj_calc"))
 	add("kline", withAliases(newRuntimeConfigCommand("adj-export", "export adjustment factors to CSV", runExportAdjFactors, true,
-		bindOut, bindPairs), "adj_export"))
+		bindOut, bindPairs, bindMarket), "adj_export"))
 
 	add("series", newRuntimeConfigCommand("down", "download registered custom series", RunSeriesDown, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindSeriesSources))
 	add("series", newSeriesListCommand())
+	add("series", newFinDownCommand())
+	add("series", newRefSyncCommand())
 
 	add("tick", newRuntimeConfigCommand("convert", "convert tick data formats", data.RunFormatTick, true, bindIn, bindOut))
 	add("tick", withAliases(newRuntimeConfigCommand("to-kline", "build klines from tick data", data.Build1mWithTicks, true, bindIn, bindOut), "to_kline"))
@@ -190,12 +192,11 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("tool", withAliases(newRuntimeConfigCommand("test-pickers", "test pickers in rolling backtests", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunRollBTPicker) }, true,
 		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindEachPairs, bindConcur, bindPicker, bindPairPicker,
 		bindBTStrict), "test_pickers"))
-	add("tool", withAliases(newRuntimeConfigCommand("load-cal", "load calendars", runExplicitLoadCalendars, true, bindIn), "load_cal"))
 	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true), "data_server"))
 	add("tool", withAliases(newRuntimeConfigCommand("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", data.CalcFilePerfs, true,
 		bindIn, bindInType, bindOut), "calc_perfs"))
 	add("tool", newRuntimeConfigCommand("corr", "calculate a symbol correlation matrix", runExplicitCorrelation, true,
-		bindOut, bindOutType, bindTimeFrames, bindBatchSize, bindRunEvery))
+		bindOut, bindOutType, bindTimeFrames, bindBatchSize, bindRunEvery, bindMarket))
 	add("tool", newMergeAssetsCommand())
 	add("tool", newDataAuditCommand())
 	add("tool", NewRuntimeCompareExgBTOrdersCommand())
@@ -240,6 +241,10 @@ func bindStakeAmount(args *config.CmdArgs, flags *pflag.FlagSet) {
 
 func bindPairs(args *config.CmdArgs, flags *pflag.FlagSet) {
 	flags.StringVar(&args.RawPairs, "pairs", "", "comma-separated pairs")
+}
+
+func bindMarket(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.StringVar(&args.Market, "market", "", "market label to act on; required when the configuration has several markets")
 }
 
 func bindSpider(args *config.CmdArgs, flags *pflag.FlagSet) {
@@ -303,7 +308,7 @@ func bindTimeZone(args *config.CmdArgs, flags *pflag.FlagSet) {
 }
 
 func bindRealExchange(args *config.CmdArgs, flags *pflag.FlagSet) {
-	flags.StringVar(&args.ExgReal, "exg-real", "", "real exchange identifier")
+	flags.StringVar(&args.ExgReal, "exg-real", "", "listing scope (exchange identifier) of the instruments to purge; empty matches every scope")
 }
 
 func bindOptRounds(args *config.CmdArgs, flags *pflag.FlagSet) {

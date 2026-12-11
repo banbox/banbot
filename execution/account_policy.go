@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // AccountPolicy is an explicit, immutable policy registration. New strategies
@@ -13,8 +13,8 @@ import (
 type AccountPolicy struct {
 	Version                                       string
 	Currency                                      string
-	MarginRate, MaxAccountMargin, MaxVirtualGross decimal.Decimal
-	StrategyGrossLimits                           map[StrategyID]decimal.Decimal
+	MarginRate, MaxAccountMargin, MaxVirtualGross dnum.Dec
+	StrategyGrossLimits                           map[StrategyID]dnum.Dec
 }
 
 func (s *Store) AccountPolicy(ctx context.Context) (AccountPolicy, error) {

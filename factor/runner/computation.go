@@ -80,7 +80,8 @@ func computationKey(c Config, plan *factor.Plan) (string, error) {
 		SourceEventDecisions              bool
 		DecisionSource, DecisionTimeFrame string
 		RollingUniverse                   *factor.RollingUniverseConfig `json:",omitempty"`
-	}{c.ComputationContext, chunks, inputIdentity, plan.Hash(), spec, c.DecisionInterval, c.DecisionDelayMS, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.EffectiveRollingUniverse()})
+		SideInputs                        string                        `json:",omitempty"`
+	}{c.ComputationContext, chunks, inputIdentity, plan.Hash(), spec, c.DecisionInterval, c.DecisionDelayMS, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.EffectiveRollingUniverse(), c.sideInputs().Identity()})
 	return string(raw), err
 }
 func (g *ComputationGroup) acquire(c Config, plan *factor.Plan) (*sharedComputation, error) {
@@ -101,6 +102,7 @@ func (g *ComputationGroup) acquire(c Config, plan *factor.Plan) (*sharedComputat
 	if err != nil {
 		return nil, err
 	}
+	session.SetSideInputs(c.sideInputs())
 	slot := &sharedComputation{group: g, key: key, borrowers: 1, session: session, expected: max(1, g.expected[key]), readers: map[*decisionEngine]bool{}, changed: make(chan struct{})}
 	g.sessions[key] = slot
 	return slot, nil

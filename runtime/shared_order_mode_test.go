@@ -8,9 +8,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 type sharedModeTraceAdapter struct {
@@ -81,7 +81,7 @@ func TestSharedOrdinaryLimitSubmissionModes(t *testing.T) {
 func TestSharedAccountTickDrivesProtectionAndFacade(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	od := f.entry(t, &strat.EnterReq{Tag: "account-stop", Amount: 1, StopLoss: 95})
-	f.price, f.bar = decimal.NewFromInt(94), 2
+	f.price, f.bar = dnum.NewFromInt(94), 2
 	f.rt.Clock.SetTimeMS(102)
 	// No strategy update or facade market callback participates in this tick.
 	if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
@@ -116,7 +116,7 @@ func TestSharedConfiguredLimitPriceCallbackIsOptional(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			od, failure := manager.EnterOrder(f.job.Symbol, "ws", &strat.EnterReq{StratName: "legacy", Tag: name, Amount: 1})
+			od, failure := manager.EnterOrder(f.job.Ins, "ws", &strat.EnterReq{StratName: "legacy", Tag: name, Amount: 1})
 			if failure != nil {
 				t.Fatal(failure)
 			}

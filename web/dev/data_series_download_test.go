@@ -23,7 +23,6 @@ import (
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const testSeriesDownloadPath = "/api/dev/data_series_download"
@@ -37,19 +36,20 @@ func newSeriesDownloadTestServer(t *testing.T) (*DevServer, *fiber.App) {
 	s.Data.Core = &core.State{}
 	s.Data.Storage = orm.NewStorage(nil, false, "download-test")
 	s.Data.Catalog = data.NewDataSourceCatalog()
-	s.Data.Symbols = orm.NewSymbolState()
-	if err := s.Data.Symbols.SetExSymbols([]*orm.ExSymbol{
-		{ID: 7, Exchange: "fixture", Market: banexg.MarketSpot, Symbol: "BTC/USDT"},
-		{ID: 8, Exchange: "fixture", Market: banexg.MarketLinear, Symbol: "BTC/USDT:USDT"},
+	s.Data.Symbols = orm.NewCatalog()
+	if err := s.Data.Symbols.SetInstruments([]*orm.Instrument{
+		{ID: 7, Scope: "fixture", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{ID: 8, Scope: "fixture", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.Data.Exchange = &banexg.Exchange{
-		ExgInfo: &banexg.ExgInfo{ID: "fixture", MarketType: banexg.MarketSpot, Markets: banexg.MarketMap{
+	bindTestMarkets(s, exg.AsBanExchange(&banexg.Exchange{
+		ExgInfo: &banexg.ExgInfo{ID: "fixture", MarketType: banexg.MarketSpot},
+		MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{
 			"BTC/USDT": {Symbol: "BTC/USDT", Type: banexg.MarketSpot, Spot: true},
 		}},
 		Has: map[string]map[string]int{banexg.MarketSpot: {banexg.ApiFetchOHLCV: banexg.HasOk}},
-	}
+	}))
 	app := fiber.New()
 	app.Post(testSeriesDownloadPath, s.handleDataSeriesDownload)
 	app.Get("/api/dev/download_task", s.getDownloadTask)
@@ -143,7 +143,7 @@ func TestSeriesDownloadQueuesKlineTask(t *testing.T) {
 		t.Fatalf("worker ran %d times", len(calls))
 	}
 	args := <-calls
-	if args.Action != "download" || args.Exchange != "fixture" || args.Market != banexg.MarketSpot ||
+	if args.Action != "download" || exg.VenueID(args.Exg) != "fixture" || args.Market != "fixture_spot" ||
 		strings.Join(args.Pairs, ",") != "BTC/USDT" || strings.Join(args.Periods, ",") != "1m" ||
 		args.StartMs != 1704067200000 || args.EndMs != 1704067320000 {
 		t.Fatalf("unexpected maintenance arguments: %+v", args)
@@ -160,73 +160,55 @@ func TestSeriesDownloadCatalogCapability(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	adapter := s.Data.Exchange.(*banexg.Exchange)
-	adapter.MarketType = banexg.MarketLinear
-	s.Data.Exchange = &exg.BotExchange{BanExchange: adapter}
+	adapter := s.markets().First().DataExchange()
+	adapter.GetExg().MarketType = banexg.MarketLinear
+	scoped := *s.Data
+	scoped.Exchange = &exg.BotExchange{BanExchange: adapter}
 	for _, name := range []string{orm.SeriesSourceOpenInterest, orm.SeriesSourceFundingRate, orm.SeriesSourcePremiumKline, orm.SeriesSourceDerived} {
-		if seriesDownloadAvailable(s.Data, name) {
+		if seriesDownloadAvailable(&scoped, name) {
 			t.Fatalf("advertised an unsupported download for %s", name)
 		}
 	}
 }
 
 func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
-	dsn := os.Getenv("BANBOT_TEST_SERIES_DOWNLOAD_PG")
-	if dsn == "" {
-		t.Skip("set BANBOT_TEST_SERIES_DOWNLOAD_PG to a PostgreSQL connection string")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	storage, sid := seriesTestPg(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(context.Background())
-	schema := fmt.Sprintf("series_download_test_%d", time.Now().UnixNano())
-	schemaSQL := pgx.Identifier{schema}.Sanitize()
-	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+schemaSQL); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if _, err := conn.Exec(context.Background(), "DROP SCHEMA "+schemaSQL+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	_, err = pool.Exec(ctx, `CREATE TABLE sranges (
-		sid int NOT NULL, tbl text NOT NULL, timeframe text NOT NULL,
-		start_ms bigint NOT NULL, stop_ms bigint NOT NULL, has_data boolean NOT NULL,
-		PRIMARY KEY (sid, tbl, timeframe, start_ms)
-	)`)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s, app := newSeriesDownloadTestServer(t)
 	defer func() { s.Stop(); s.Join() }()
-	s.Data.Storage = orm.NewStorage(pool, false, schema)
-	const source = "test_download"
+	s.Data.Storage = storage
+	symbol := &orm.Instrument{ID: sid, Scope: "fixture", Kind: orm.KindSpot, Symbol: fmt.Sprintf("S%d/USDT", sid), Base: fmt.Sprintf("S%d", sid), Quote: "USDT"}
+	if err := s.Data.Symbols.CacheChecked(symbol); err != nil {
+		t.Fatal(err)
+	}
+	// The source and its table belong to this run; coverage goes to the production sranges table.
+	source := fmt.Sprintf("test_download_%d", sid)
 	info := orm.NewSeriesInfo(source, "1m", []orm.SeriesField{{Name: "label", Type: "string"}})
+	t.Cleanup(func() {
+		pool := storage.Pool()
+		if _, err := pool.Exec(context.Background(), "DROP TABLE IF EXISTS "+pgx.Identifier{info.Binding.Table}.Sanitize()); err != nil {
+			t.Error(err)
+		}
+		if _, err := pool.Exec(context.Background(), "DELETE FROM sranges WHERE sid = $1", sid); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := s.Data.Catalog.RegisterFuncDataSource(info, func(_ context.Context, sub *orm.Subscription, startMS, endMS int64) ([]*orm.DataRecord, error) {
-		if sub.ExSymbol.ID != 7 || startMS != 1704067200000 || endMS != 1704067320000 {
+		if sub.Ins.ID != sid || startMS != 1704067200000 || endMS != 1704067320000 {
 			return nil, fmt.Errorf("unexpected subscription range")
 		}
 		return []*orm.DataRecord{{TimeMS: startMS, EndMS: startMS + 60000, Values: map[string]any{"label": "downloaded"}}}, nil
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !seriesDownloadAvailable(s.Data, source) {
+	// a download runs on the data venue of the instrument's market
+	market := s.Data.Symbols.MarketOf(s.Data.Symbols.BySID(sid))
+	if market == nil || !seriesDownloadAvailable(s.Data.ForMarket(market), source) {
 		t.Fatal("registered fixed-interval history is unavailable")
 	}
-	body := strings.Replace(testSeriesDownloadBody, "kline", source, 1)
+	sidBody := strings.Replace(testSeriesDownloadBody, `"sid":7`, fmt.Sprintf(`"sid":%d`, sid), 1)
+	body := strings.Replace(sidBody, "kline", source, 1)
 	if code := s.claimMaintenance(); code != http.StatusOK {
 		t.Fatalf("claim maintenance: %d", code)
 	}
@@ -238,9 +220,9 @@ func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
 	if got := callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, body, 200); got != id {
 		t.Fatalf("retry task = %d, want %d", got, id)
 	}
-	callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, testSeriesDownloadBody, 409)
+	callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, sidBody, 409)
 	callSeriesDownload(t, app, http.MethodGet, fmt.Sprintf("/api/dev/download_task?id=%d", id), "", 200)
-	rows, readErr := orm.NewSeriesRepo(s.Data.Storage).QuerySeriesRange(ctx, info, 7, 1704067200000, 1704067320000, 10)
+	rows, readErr := orm.NewSeriesRepo(s.Data.Storage).QuerySeriesRange(ctx, info, sid, 1704067200000, 1704067320000, 10)
 	if readErr != nil || len(rows) != 1 || rows[0].Values["label"] != "downloaded" {
 		t.Fatalf("stored rows = %+v, error = %v", rows, readErr)
 	}

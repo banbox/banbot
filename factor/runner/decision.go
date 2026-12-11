@@ -193,6 +193,7 @@ func newDecisionEngine(c Config, plan *factor.Plan, combo research.ComboSpec) (*
 		if err != nil {
 			return nil, err
 		}
+		engine.session.SetSideInputs(c.sideInputs())
 	}
 	return engine, nil
 }

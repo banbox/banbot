@@ -40,11 +40,14 @@ func init() {
 	gob.Register([]string{})
 }
 
-func transferColumns(ctx context.Context, q *Queries, tf string) ([]KlineSchemaField, error) {
+// transferColumns lists the data columns of the family's bar table of a stored timeframe: the family columns
+// and every extension column that table carries. An archive block holds exactly these, so the columns of one
+// family (or an extension of one family table) are never required on another family's table.
+func transferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf string) ([]KlineSchemaField, error) {
 	if _, ok := aggMap[tf]; !ok {
 		return nil, fmt.Errorf("archive requires physical storage timeframe: %s", tf)
 	}
-	table := "kline_" + tf
+	table := fam.Table(tf)
 	var fields []KlineSchemaField
 	if q.isQuestDB() {
 		columns, err := queryQuestTableColumns(ctx, q, table)
@@ -89,6 +92,17 @@ func transferColumns(ctx context.Context, q *Queries, tf string) ([]KlineSchemaF
 	return fields, nil
 }
 
+// legacyInfoColumn is the column the info array of a legacy block feeds: those archives hold instruments of the
+// default family, whose taker-buy-volume column the array carried.
+func legacyInfoColumn() string {
+	for _, field := range BarFamilyFor("", "").Fields {
+		if field.Kline == klineBuyVolume {
+			return field.Name
+		}
+	}
+	return ""
+}
+
 func transferColumnType(typ string, sourceQuest, targetQuest bool) (string, error) {
 	t := strings.ToLower(strings.TrimSpace(typ))
 	var generic string
@@ -130,9 +144,9 @@ func readTransferRows(ctx context.Context, q *Queries, job *ExportKlineJob, fiel
 	if q.isQuestDB() {
 		filterCol = "cast(ts as long)"
 	}
-	sql := fmt.Sprintf("SELECT %s,%s FROM %s WHERE sid=$1 AND %s >= $2 AND %s < $3 ORDER BY %s LIMIT %d", timeExpr, strings.Join(quoteSeriesFields(names), ","), quoteIdent("kline_"+job.TimeFrame), filterCol, filterCol, quoteIdent(timeCol), limit)
+	sql := fmt.Sprintf("SELECT %s,%s FROM %s WHERE sid=$1 AND %s >= $2 AND %s < $3 ORDER BY %s LIMIT %d", timeExpr, strings.Join(quoteSeriesFields(names), ","), quoteIdent(job.BarTable(job.TimeFrame)), filterCol, filterCol, quoteIdent(timeCol), limit)
 	rows, err := q.db.Query(ctx, sql, job.ID, startArg, stopArg)
-	result, err := mapToSeriesFieldsWithContext(ctx, job.ExSymbol, job.TimeFrame, names, rows, err)
+	result, err := mapToSeriesFieldsWithContext(ctx, job.Instrument, job.TimeFrame, names, rows, err)
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
 	}
@@ -177,10 +191,11 @@ func decodeTransferBlock(block *KlineBlock, sid int32) ([]*DataSeries, []KlineSc
 		if n == 0 || len(block.High) != n || len(block.Low) != n || len(block.Close) != n || len(block.Volume) != n || (len(block.Info) != 0 && len(block.Info) != n) {
 			return nil, nil, false, fmt.Errorf("invalid legacy archive arrays")
 		}
+		infoColumn := legacyInfoColumn()
 		for i := 0; i < n; i++ {
 			values := map[string]any{"open": block.Open[i], "high": block.High[i], "low": block.Low[i], "close": block.Close[i], "volume": block.Volume[i]}
-			if len(block.Info) > 0 {
-				values["buy_volume"] = block.Info[i]
+			if len(block.Info) > 0 && infoColumn != "" {
+				values[infoColumn] = block.Info[i]
 			}
 			ts := block.Start + int64(i)*tfMS
 			payload.Rows = append(payload.Rows, transferRow{TimeMS: ts, EndMS: ts + tfMS, Values: values})
@@ -214,11 +229,29 @@ func decodeTransferBlock(block *KlineBlock, sid int32) ([]*DataSeries, []KlineSc
 	return rows, payload.Fields, payload.QuestDB, nil
 }
 
-func ensureTransferColumns(ctx context.Context, q *Queries, tf string, fields []KlineSchemaField, sourceQuest bool) error {
+// alignTransferFields fits a decoded block to the bar family of the import target. A block of the generic
+// format carries the columns of the source table, which is the same family for the same instrument, and is kept
+// as it is. A legacy array block has the fixed shape open/high/low/close/volume plus buy_volume: members the
+// target family has no column for are dropped instead of becoming extension columns.
+func alignTransferFields(fam *BarFamily, legacy bool, rows []*DataSeries, fields []KlineSchemaField) []KlineSchemaField {
+	if !legacy {
+		return fields
+	}
+	for _, row := range rows {
+		for name := range row.Values {
+			if !fam.Has(name) {
+				delete(row.Values, name)
+			}
+		}
+	}
+	return fields
+}
+
+func ensureTransferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf string, fields []KlineSchemaField, sourceQuest bool) error {
 	if len(fields) == 0 {
 		return nil
 	}
-	existing, err := transferColumns(ctx, q, tf)
+	existing, err := transferColumns(ctx, q, fam, tf)
 	if err != nil {
 		return err
 	}
@@ -240,8 +273,8 @@ func ensureTransferColumns(ctx context.Context, q *Queries, tf string, fields []
 			}
 			continue
 		}
-		sql := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", quoteIdent("kline_"+tf), quoteIdent(f.Name), typ)
-		if _, err := q.db.Exec(ctx, sql); err != nil {
+		sql := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", quoteIdent(fam.Table(tf)), quoteIdent(f.Name), typ)
+		if _, err := q.db.Exec(ctx, sql); err != nil && !shouldIgnoreKLineSeriesAddColumnErrorForBackend(err, q.isQuestDB()) {
 			return err
 		}
 		known[f.Name] = KlineSchemaField{Name: f.Name, Type: typ, Nullability: "nullable"}

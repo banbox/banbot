@@ -104,37 +104,8 @@ func cloneHistoricalCoverageRanges(bars map[string]map[string][]HistoricalCovera
 	return clone
 }
 
-func HistoricalCoverageFor(symbol string) *HistoricalCoverageConfig {
-	if HistoricalCoverage == nil {
-		return nil
-	}
-	timeframes := HistoricalCoverage.Bars[symbol]
-	if len(timeframes) == 0 {
-		return &HistoricalCoverageConfig{BaselineEndMS: HistoricalCoverage.BaselineEndMS,
-			HistoricalResultEndMS: HistoricalCoverage.HistoricalResultEndMS}
-	}
-	result := &HistoricalCoverageConfig{BaselineEndMS: HistoricalCoverage.BaselineEndMS,
-		HistoricalResultEndMS: HistoricalCoverage.HistoricalResultEndMS,
-		Bars:                  map[string]map[string][]HistoricalCoverageRange{symbol: timeframes}}
-	if HistoricalCoverage.PhysicalBars != nil {
-		result.PhysicalBars = map[string]map[string][]HistoricalCoverageRange{
-			symbol: HistoricalCoverage.PhysicalBars[symbol],
-		}
-	}
-	if HistoricalCoverage.ListingPrefixes != nil {
-		result.ListingPrefixes = map[string]map[string][]HistoricalCoverageRange{
-			symbol: HistoricalCoverage.ListingPrefixes[symbol],
-		}
-	}
-	return result
-}
-
 func (c *HistoricalCoverageConfig) Allows(timeframe string, timeMS int64) bool {
-	var endMS int64
-	if TimeRange != nil {
-		endMS = TimeRange.EndMS
-	}
-	return c.AllowsWithEnd(timeframe, timeMS, endMS)
+	return c.AllowsWithEnd(timeframe, timeMS, 0)
 }
 
 func (c *HistoricalCoverageConfig) AllowsWithEnd(timeframe string, timeMS, endMS int64) bool {

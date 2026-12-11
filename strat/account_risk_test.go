@@ -45,10 +45,12 @@ func TestEnterReqCloneAndZapFieldsCompleteness(t *testing.T) {
 		TakeProfits: []TakeProfitTarget{
 			{Price: 1880.0, Val: 70.0, Rate: 0.035, Limit: 1882.0, ExitRate: 0.5, MoveSLToBreakeven: true, Tag: "tp1"},
 		},
-		StopBars: 6,
-		ClientID: "cli-9",
-		Infos:    map[string]string{"regime": "trend"},
-		Log:      true,
+		StopBars:  6,
+		ClientID:  "cli-9",
+		Infos:     map[string]string{"regime": "trend"},
+		Log:       true,
+		Rolled:    true,
+		SignalSid: 9,
 	}
 
 	rv := reflect.ValueOf(orig).Elem()
@@ -96,7 +98,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		t.Fatalf("nil job AccountDrawdown() = %v, want 0", got)
 	}
 
-	// Zero-config explicit job falls back to core.MinStakeAmount without touching legacy globals.
+	// Zero-config explicit job falls back to a dust amount (no global minimum stake) without touching legacy globals.
 	emptyCore, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -104,14 +106,14 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	defer emptyCore.Close()
 	emptyCore.SetRunMode(core.RunModeBackTest)
 	emptyClock := btime.NewClockState(true, nil)
-	emptyState := NewStateWithRuntime(emptyCore, emptyClock, &config.Config{}, orm.NewSymbolState(), nil)
+	emptyState := NewStateWithRuntime(emptyCore, emptyClock, &config.Config{}, orm.NewCatalog(), nil)
 	zeroJob := &StratJob{Strat: &TradeStrat{Name: "zero", runtimeExplicit: true}, Account: "default"}
 	zeroJob.BindRuntimeState(emptyState, emptyCore, emptyClock)
-	if got := zeroJob.AccountEquity(); got != core.MinStakeAmount {
-		t.Fatalf("zero-config AccountEquity() = %v, want %v", got, core.MinStakeAmount)
+	if got := zeroJob.AccountEquity(); got != core.AmtDust {
+		t.Fatalf("zero-config AccountEquity() = %v, want %v", got, core.AmtDust)
 	}
-	if got := zeroJob.AvailableBalance(); got != core.MinStakeAmount {
-		t.Fatalf("zero-config AvailableBalance() = %v, want %v", got, core.MinStakeAmount)
+	if got := zeroJob.AvailableBalance(); got != core.AmtDust {
+		t.Fatalf("zero-config AvailableBalance() = %v, want %v", got, core.AmtDust)
 	}
 	if got := zeroJob.AccountDrawdown(); got != 0 {
 		t.Fatalf("zero-config AccountDrawdown() = %v, want 0", got)
@@ -123,7 +125,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		WalletAmounts: map[string]float64{"USDT": 10000},
 		Accounts:      map[string]*config.AccountConfig{"default": {}},
 	}
-	stateWithWallet := NewStateWithRuntime(emptyCore, emptyClock, cfgWithWallet, orm.NewSymbolState(), nil)
+	stateWithWallet := NewStateWithRuntime(emptyCore, emptyClock, cfgWithWallet, orm.NewCatalog(), nil)
 	job := &StratJob{
 		Strat:   &TradeStrat{Name: "wallet_fb", runtimeConfig: cfgWithWallet, runtimeExplicit: true},
 		Account: "default",
@@ -141,7 +143,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		StakeAmount: 350,
 		Accounts:    map[string]*config.AccountConfig{"default": {}},
 	}
-	stateStake := NewStateWithRuntime(emptyCore, emptyClock, cfgStakeOnly, orm.NewSymbolState(), nil)
+	stateStake := NewStateWithRuntime(emptyCore, emptyClock, cfgStakeOnly, orm.NewCatalog(), nil)
 	stakeJob := &StratJob{
 		Strat:   &TradeStrat{Name: "stake_fb", runtimeConfig: cfgStakeOnly, runtimeExplicit: true},
 		Account: "default",
@@ -215,8 +217,6 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 	}
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.Market = market
-	coreState.IsContract = banexg.IsContract(market)
 
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_060_000)
@@ -225,14 +225,17 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 	if market == banexg.MarketSpot {
 		symbolName = "ETH/USDT"
 	}
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: market, Symbol: symbolName}
-	symbols := orm.NewSymbolState()
-	if setErr := symbols.SetExSymbols([]*orm.ExSymbol{exs}); setErr != nil {
+	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbolName, Base: "ETH", Quote: "USDT", Settle: "USDT"}
+	if market == banexg.MarketSpot {
+		exs.Kind, exs.Settle = orm.KindSpot, ""
+	}
+	symbols := orm.NewCatalog()
+	if setErr := symbols.SetInstruments([]*orm.Instrument{exs}); setErr != nil {
 		t.Fatal(setErr)
 	}
 
-	prices := com.NewPriceState("binance")
-	prices.SetBarPriceAt(clock.TimeMS(), symbolName, closePrice)
+	prices := com.NewPriceState()
+	prices.SetBarPriceAt(clock.TimeMS(), exs, closePrice)
 
 	env, envErr := ta.NewBarEnv("binance", market, symbolName, "1h")
 	if envErr != nil {
@@ -265,7 +268,7 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		Strat:         stgy,
 		Env:           env,
 		DataHub:       NewDataHub(),
-		Symbol:        exs,
+		Ins:           exs,
 		TimeFrame:     "1h",
 		Account:       "default",
 		CloseLong:     true,
@@ -401,10 +404,21 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 		t.Fatalf("vol_cap LegalCost=%v, want 800", reqVolCap.LegalCost)
 	}
 
-	// 11) MinStakeAmount gate: tiny equity=100, RiskRate=0.001, SL=10% => LegalCost=1 < 5.5 => rejected.
+	// 11) No global minimum stake: tiny equity=100, RiskRate=0.001, SL=10% => LegalCost=1 is queued; the minimum
+	// order is the rule set's (a bridge refusing below_min_notional turns it into EvtOrderRejected).
 	tinyJob, _ := newRiskSizingTestJob(t, banexg.MarketLinear, baseCfg, 100, 2000, 1000)
-	if err := tinyJob.OpenOrder(&EnterReq{Tag: "too_small", RiskRate: 0.001, StopLossVal: 200}); err == nil {
-		t.Fatal("expected MinStakeAmount rejection for tiny risk-sized cost")
+	tinyJob.Strat.OnEvent = func(*StratJob, *Event) {}
+	tinyJob.strategyState.BindAccountBridge(&fakeBridge{probe: func(p EntryProbe) EntryVerdict {
+		if p.CostBase < 5 {
+			return EntryVerdict{Reason: "below_min_notional"}
+		}
+		return EntryVerdict{}
+	}})
+	if err := tinyJob.OpenOrder(&EnterReq{Tag: "too_small", RiskRate: 0.001, StopLossVal: 200}); err != nil {
+		t.Fatalf("a typed refusal is not an error: %v", err.Short())
+	}
+	if tinyJob.PendingEntryCount() != 0 || tinyJob.strategyState.RejectCounts()["below_min_notional"] != 1 {
+		t.Fatalf("tiny risk-sized cost: pending=%d counts=%v", tinyJob.PendingEntryCount(), tinyJob.strategyState.RejectCounts())
 	}
 
 	// 12) Invalid RiskRate and invalid stop-loss direction rejected.

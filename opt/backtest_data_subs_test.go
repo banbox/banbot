@@ -35,11 +35,11 @@ func backtestTestCatalog(t *testing.T, sources ...string) *data.DataSourceCatalo
 
 func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 	job := &strat.StratJob{
-		Symbol: &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
 			Name: "stg",
 			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: "macro", ExSymbol: s.Symbol, TimeFrame: "1d", WarmupNum: 2}}
+				return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
 			},
 		},
 	}
@@ -48,7 +48,7 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 		Accounts:  map[string]*config.AccountConfig{"default": {}},
 	})})
 	steps := make([]string, 0, 3)
-	deps.Strategies.SetJobMap(deps.DefaultAccount, "BTC/USDT_1h", map[string]*strat.StratJob{"stg": job})
+	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"stg": job})
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
 	bt.seriesRuntime = data.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
 	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *data.ThirdPartySeriesBootstrap) *errs.Error {
@@ -94,12 +94,12 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 500_000, EndMS: 800_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 	})})
-	job := &strat.StratJob{Symbol: &orm.ExSymbol{ID: 11, Symbol: "BTC/USDT"}, Strat: &strat.TradeStrat{
+	job := &strat.StratJob{Ins: &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
 		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: "macro", ExSymbol: s.Symbol, TimeFrame: "1d", WarmupNum: 3}}
+			return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3}}
 		},
 	}}
-	deps.Strategies.SetJobMap(deps.DefaultAccount, "BTC/USDT_1h", map[string]*strat.StratJob{"macro": job})
+	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
 
 	var gotStart, gotEnd int64
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
@@ -121,12 +121,12 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 	})})
-	job := &strat.StratJob{Symbol: &orm.ExSymbol{ID: 5, Symbol: "BTC/USDT"}, Strat: &strat.TradeStrat{
+	job := &strat.StratJob{Ins: &orm.Instrument{ID: 5, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
 		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: "macro", ExSymbol: s.Symbol, TimeFrame: "1d", WarmupNum: 1}}
+			return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
 		},
 	}}
-	deps.Strategies.SetJobMap(deps.DefaultAccount, "BTC/USDT_1h", map[string]*strat.StratJob{"macro": job})
+	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
 	bt.seriesRuntime = data.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
 	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *data.ThirdPartySeriesBootstrap) *errs.Error {
@@ -148,15 +148,13 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 }
 
 func TestBackTestBootstrapRangeSkipsWhenNoThirdPartySubs(t *testing.T) {
-	prevTimeRange := config.TimeRange
-	config.TimeRange = &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}
-	defer func() { config.TimeRange = prevTimeRange }()
+	timeRange := &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}
 
-	plan, err := backtestBootstrapPlan(nil, config.TimeRange)
+	plan, err := backtestBootstrapPlanWithCatalog(data.NewDataSourceCatalog(), nil, timeRange)
 	if err != nil {
-		t.Fatalf("backtestBootstrapPlan returned error: %v", err)
+		t.Fatalf("backtestBootstrapPlanWithCatalog returned error: %v", err)
 	}
-	if plan.HasSubs() || plan.StartMS != config.TimeRange.StartMS || plan.EndMS != config.TimeRange.EndMS {
+	if plan.HasSubs() || plan.StartMS != timeRange.StartMS || plan.EndMS != timeRange.EndMS {
 		t.Fatalf("expected no bootstrap subs with range preserved, got %+v", plan)
 	}
 }
@@ -178,9 +176,9 @@ func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 	}
 
 	job := &strat.StratJob{
-		Symbol: &orm.ExSymbol{ID: 101, Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 101, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: sourceName, ExSymbol: s.Symbol, TimeFrame: "1d"}}
+			return []*strat.DataSub{{Source: sourceName, Ins: s.Ins, TimeFrame: "1d"}}
 		}},
 	}
 	plan, err := backtestBootstrapPlanWithCatalog(catalog, []*strat.StratJob{job}, &config.TimeTuple{StartMS: 100, EndMS: 200})
@@ -194,11 +192,9 @@ func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 }
 
 func TestBacktestBootstrapPlanWithCatalogRejectsMissingCatalog(t *testing.T) {
-	for _, catalog := range []*data.DataSourceCatalog{nil, data.LegacyDataSourceCatalog()} {
-		_, err := backtestBootstrapPlanWithCatalog(catalog, nil, &config.TimeTuple{StartMS: 100, EndMS: 200})
-		if err == nil || !strings.Contains(err.Error(), "explicit data source catalog") {
-			t.Fatalf("expected explicit catalog error for catalog=%p, got %v", catalog, err)
-		}
+	_, err := backtestBootstrapPlanWithCatalog(nil, nil, &config.TimeTuple{StartMS: 100, EndMS: 200})
+	if err == nil || !strings.Contains(err.Error(), "explicit data source catalog") {
+		t.Fatalf("expected explicit catalog error, got %v", err)
 	}
 }
 
@@ -215,14 +211,14 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	})
 	deps := trader.RuntimeDependencies()
 	job := &strat.StratJob{
-		Symbol: &orm.ExSymbol{ID: 102, Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 102, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: "opt_runtime_missing_catalog_test", ExSymbol: s.Symbol, TimeFrame: "1d"}}
+			return []*strat.DataSub{{Source: "opt_runtime_missing_catalog_test", Ins: s.Ins, TimeFrame: "1d"}}
 		}},
 	}
-	deps.Strategies.SetJobMap(deps.DefaultAccount, "BTC/USDT_1h", map[string]*strat.StratJob{"test": job})
+	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"test": job})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
-	backtest.seriesRuntime = data.NewSeriesRuntime(nil)
+	backtest.seriesRuntime = data.NewSeriesRuntimeWithCatalog(nil, nil)
 	ensureCalls := 0
 	backtest.seriesRuntime.EnsureFunc = func(context.Context, *data.ThirdPartySeriesBootstrap) *errs.Error {
 		ensureCalls++
@@ -240,7 +236,7 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 
 func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 	job := &strat.StratJob{
-		Symbol: &orm.ExSymbol{ID: 13, Symbol: "BTC/USDT"},
+		Ins: &orm.Instrument{ID: 13, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
 			Name: "mixed",
 			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
@@ -248,13 +244,13 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 			},
 			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
 				return []*strat.DataSub{
-					{Source: orm.SeriesSourceKline, ExSymbol: s.Symbol, TimeFrame: "4h", WarmupNum: 2},
-					{Source: "macro", ExSymbol: s.Symbol, TimeFrame: "1d", WarmupNum: 3},
+					{Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: "4h", WarmupNum: 2},
+					{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3},
 				}
 			},
 		},
 	}
-	subs, err := data.CollectRuntimeDataSubs([]*strat.StratJob{job})
+	subs, err := data.NewDataSourceCatalog().CollectRuntimeDataSubs([]*strat.StratJob{job})
 	if err != nil {
 		t.Fatalf("CollectRuntimeDataSubs failed: %v", err)
 	}
@@ -270,14 +266,14 @@ func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
 	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 10_000, EndMS: 20_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 	})})
-	job1 := &strat.StratJob{Symbol: &orm.ExSymbol{ID: 21, Symbol: "BTC/USDT"}, Strat: &strat.TradeStrat{Name: "a", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-		return []*strat.DataSub{{Source: "macro", ExSymbol: s.Symbol, TimeFrame: "1d", WarmupNum: 1}}
+	job1 := &strat.StratJob{Ins: &orm.Instrument{ID: 21, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "a", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+		return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
 	}}}
-	job2 := &strat.StratJob{Symbol: &orm.ExSymbol{ID: 22, Symbol: "ETH/USDT"}, Strat: &strat.TradeStrat{Name: "b", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-		return []*strat.DataSub{{Source: "flow", ExSymbol: s.Symbol, TimeFrame: "1d", WarmupNum: 2}}
+	job2 := &strat.StratJob{Ins: &orm.Instrument{ID: 22, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "b", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+		return []*strat.DataSub{{Source: "flow", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
 	}}}
-	deps.Strategies.SetJobMap(deps.DefaultAccount, "BTC/USDT_1h", map[string]*strat.StratJob{"a": job1})
-	deps.Strategies.SetJobMap(deps.DefaultAccount, "ETH/USDT_1h", map[string]*strat.StratJob{"b": job2})
+	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job1.Ins, "1h"), map[string]*strat.StratJob{"a": job1})
+	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job2.Ins, "1h"), map[string]*strat.StratJob{"b": job2})
 
 	var calls int
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}

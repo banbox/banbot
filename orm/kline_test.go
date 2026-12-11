@@ -3,13 +3,13 @@ package orm
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/core"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -63,7 +63,7 @@ func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T)
 	factoryCalled := false
 	err := SyncKlineTFsWithDeps(&config.CmdArgs{Pairs: []string{"MISSING/USDT"}}, KlineSyncDeps{
 		Queries: New(db),
-		Symbols: []*ExSymbol{{ID: 1, Exchange: "first", Market: "spot", Symbol: "BTC/USDT"}},
+		Symbols: []*Instrument{{ID: 1, Scope: "first", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 		ExchangeFactory: func(context.Context, string, string) (banexg.BanExchange, *errs.Error) {
 			factoryCalled = true
 			return &klineSyncFactoryExchange{}, nil
@@ -82,10 +82,10 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 	var calls []string
 	err := SyncKlineTFsWithDeps(&config.CmdArgs{Force: true}, KlineSyncDeps{
 		Queries: New(db),
-		Symbols: []*ExSymbol{
-			{ID: 1, Exchange: "first", Market: "spot", Symbol: "BTC/USDT"},
-			{ID: 2, Exchange: "second", Market: "linear", Symbol: "BTC/USDT:USDT"},
-			{ID: 3, Exchange: "first", Market: "spot", Symbol: "ETH/USDT"},
+		Symbols: []*Instrument{
+			{ID: 1, Scope: "first", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+			{ID: 2, Scope: "second", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
+			{ID: 3, Scope: "first", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
 		},
 		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.BanExchange, *errs.Error) {
 			calls = append(calls, exchange+":"+market)
@@ -103,18 +103,51 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 	}
 }
 
+// integrationSymbols is the symbol catalog shared by this package's gated
+// integration tests; it is bound to nothing but the storage opened by initApp.
+var integrationSymbols = NewCatalog()
+
+// loadIntegrationSymbols reads every stored exchange's symbols into
+// integrationSymbols.
+func loadIntegrationSymbols() *errs.Error {
+	ctx := context.Background()
+	sess, conn, err := Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	exchanges, err_ := sess.ListScopes(ctx)
+	if err_ != nil {
+		return NewDbErr(core.ErrDbReadFail, err_)
+	}
+	for _, exgID := range exchanges {
+		if err = sess.WithCatalog(integrationSymbols).LoadVenue(exgID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func initApp() *errs.Error {
 	var args config.CmdArgs
-	err := config.LoadConfig(&args)
+	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
 		return err
 	}
-	config.Args.SetLog(true)
-	err = exg.Setup()
+	SetDefaultConfig(snapshot.View())
+	args.SetLog(true)
+	err = setupTestExchange()
 	if err != nil {
 		return err
 	}
-	return Setup()
+	if err = Setup(); err != nil {
+		return err
+	}
+	// QuestDB writes of the instrument master need a recovery directory, as runtime.New binds one
+	if err_ := BindExSymbolRecoveryDir(integrationSymbols, config.GetDataDir()); err_ != nil {
+		return errs.New(core.ErrBadConfig, err_)
+	}
+	return nil
 }
 
 func TestGetKrange(t *testing.T) {
@@ -140,13 +173,13 @@ func TestBuildQuestKlineRewriteSQLKeepsDynamicColumnsAndWAL(t *testing.T) {
 		{Name: "signal", Type: "STRING"},
 		{Name: "quality", Type: "LONG"},
 	}
-	got, err := buildQuestKlineRewriteSQLChecked("kline_1m_compact", "kline_1m", `"sid" IN (7)`, "week", columns)
+	got, err := buildQuestKlineRewriteSQLChecked("kline_1m_compact", "bar_crypto_1m", `"sid" IN (7)`, "week", columns)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		`SELECT "sid", "ts", "open", "signal", "quality"`,
-		`FROM "kline_1m"`,
+		`FROM "bar_crypto_1m"`,
 		`WHERE "sid" IN (7)`,
 		`TIMESTAMP("ts") PARTITION BY WEEK WAL`,
 		`DEDUP UPSERT KEYS("sid", "ts")`,
@@ -162,7 +195,7 @@ func TestBuildQuestKlineRewriteSQLRejectsSchemaWithoutDesignatedTimestamp(t *tes
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "metric", Type: "DOUBLE"},
 	}
-	if _, err := buildQuestKlineRewriteSQLChecked("tmp", "kline_1m", `"sid" = 7`, "WEEK", columns); err == nil {
+	if _, err := buildQuestKlineRewriteSQLChecked("tmp", "bar_crypto_1m", `"sid" = 7`, "WEEK", columns); err == nil {
 		t.Fatal("expected missing designated timestamp to reject CTAS")
 	}
 }
@@ -221,7 +254,7 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	IsQuestDB = true
 	t.Cleanup(func() { IsQuestDB = oldQuest })
 
-	const table = "kline_1m"
+	const table = "bar_crypto_1m"
 	tableLock := cptState.getTableLock(table)
 	tableLock.RLock()
 	released := false
@@ -278,7 +311,7 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	IsQuestDB = true
 	t.Cleanup(func() { IsQuestDB = oldQuest })
 
-	const table = "kline_1m"
+	const table = "bar_crypto_1m"
 	tableLock := cptState.getTableLock(table)
 	tableLock.RLock()
 	released := false
@@ -306,7 +339,7 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	}}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		_, err := New(db).insertOHLCVRowsLocked("1m", []*DataSeries{{
+		_, err := New(db).insertOHLCVRowsLocked(BarFamilyByName(BarFamilyCrypto), "1m", []*DataSeries{{
 			Sid: 7, TimeMS: 1_700_000_000_000,
 			Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0},
 		}})
@@ -353,13 +386,11 @@ func (e *adjustmentProviderExchange) CalcAdjFactors(*config.CmdArgs) *errs.Error
 }
 
 func TestCalcAdjFactorsReturnsExplicitMissingCapabilityError(t *testing.T) {
-	previous := exg.Default
-	t.Cleanup(func() { exg.Default = previous })
-	exg.Default = &adjustmentUnavailableExchange{
+	exchange := &adjustmentUnavailableExchange{
 		info: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 	}
-	err := CalcAdjFactors(&config.CmdArgs{OutPath: t.TempDir()})
-	if err == nil || err.Code != errs.CodeNotImplement {
+	err := CalcAdjFactorsWithExchange(&config.CmdArgs{OutPath: t.TempDir()}, exchange)
+	if err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("CalcAdjFactors error = %v, want CodeNotImplement", err)
 	}
 	if strings.Contains(strings.ToLower(err.Message()), "china") {
@@ -368,13 +399,10 @@ func TestCalcAdjFactorsReturnsExplicitMissingCapabilityError(t *testing.T) {
 }
 
 func TestCalcAdjFactorsUsesAdapterCapability(t *testing.T) {
-	previous := exg.Default
-	t.Cleanup(func() { exg.Default = previous })
 	exchange := &adjustmentProviderExchange{
 		info: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 	}
-	exg.Default = exchange
-	if err := CalcAdjFactors(&config.CmdArgs{OutPath: t.TempDir()}); err != nil {
+	if err := CalcAdjFactorsWithExchange(&config.CmdArgs{OutPath: t.TempDir()}, exchange); err != nil {
 		t.Fatal(err)
 	}
 	if !exchange.called {
@@ -385,7 +413,7 @@ func TestCalcAdjFactorsUsesAdapterCapability(t *testing.T) {
 func TestCalcAdjFactorsAcceptsExplicitCalculator(t *testing.T) {
 	args := &config.CmdArgs{OutPath: t.TempDir()}
 	called := false
-	err := CalcAdjFactors(args, AdjFactorCalculator(func(got *config.CmdArgs) *errs.Error {
+	err := CalcAdjFactorsWithExchange(args, nil, AdjFactorCalculator(func(got *config.CmdArgs) *errs.Error {
 		called = got == args
 		return nil
 	}))
@@ -398,13 +426,13 @@ func TestCalcAdjFactorsAcceptsExplicitCalculator(t *testing.T) {
 }
 
 func TestCalcAdjFactorsPreservesArgumentValidation(t *testing.T) {
-	if err := CalcAdjFactors(nil); err == nil || err.Code != errs.CodeParamRequired {
+	if err := CalcAdjFactorsWithExchange(nil, nil); err == nil || err.Code != errs.CodeParamRequired {
 		t.Fatalf("nil args error = %v, want CodeParamRequired", err)
 	}
-	if err := CalcAdjFactors(&config.CmdArgs{}); err == nil || err.Code != errs.CodeParamRequired {
+	if err := CalcAdjFactorsWithExchange(&config.CmdArgs{}, nil); err == nil || err.Code != errs.CodeParamRequired {
 		t.Fatalf("missing output error = %v, want CodeParamRequired", err)
 	}
-	if err := CalcAdjFactors(&config.CmdArgs{OutPath: t.TempDir()},
+	if err := CalcAdjFactorsWithExchange(&config.CmdArgs{OutPath: t.TempDir()}, nil,
 		AdjFactorCalculator(func(*config.CmdArgs) *errs.Error { return nil }),
 		AdjFactorCalculator(func(*config.CmdArgs) *errs.Error { return nil })); err == nil || err.Code != errs.CodeParamInvalid {
 		t.Fatalf("duplicate calculator error = %v, want CodeParamInvalid", err)

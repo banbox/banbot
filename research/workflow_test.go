@@ -22,7 +22,7 @@ func newTestRun(t *testing.T, preset string) *Run {
 	}
 	dir := filepath.Join(t.TempDir(), "run")
 	err = InitContents(InitOptions{Dir: dir, Protocol: &p}, "source.pine", []byte("// source"),
-		[]byte("database: {url: local}\nexchange: {name: example}\n"), []byte(`{"markets":{"BTC/USDT":{}}}`))
+		[]byte("database: {url: local}\nmarkets: {crypto: {venue: example}}\n"), []byte(`{"markets":{"BTC/USDT":{}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

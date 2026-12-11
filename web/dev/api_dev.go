@@ -529,11 +529,11 @@ func validateWebTimeSeriesBacktest(cfg *config.Config) error {
 	if cfg.StakeAmount == 0 && cfg.StakePct == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "stake_amount or stake_pct is required")
 	}
-	if len(cfg.StakeCurrency) == 0 {
-		return errs.NewMsg(errs.CodeParamRequired, "stake_currency is required")
+	if len(cfg.Markets) == 0 {
+		return errs.NewMsg(errs.CodeParamRequired, "markets is required")
 	}
-	if cfg.Exchange == nil || cfg.Exchange.Name == "" {
-		return errs.NewMsg(errs.CodeParamRequired, "exchange.name is required")
+	if len(cfg.QuoteCurrencies()) == 0 {
+		return errs.NewMsg(errs.CodeParamRequired, "base_currency or a market quote is required")
 	}
 	if cfg.Database == nil || cfg.Database.Url == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "database.url is required")
@@ -1163,26 +1163,24 @@ func (s *DevServer) getSymbolsHandler(c *fiber.Ctx) error {
 // getSymbolInfo 获取品种详情
 func (s *DevServer) getSymbolInfo(c *fiber.Ctx) error {
 	type SymbolArgs struct {
-		ID       int32  `query:"id" validate:"required"`
-		Exchange string `query:"exchange"`
-		Market   string `query:"market"`
+		ID int32 `query:"id" validate:"required"`
 	}
 	var args = new(SymbolArgs)
 	if err_ := base.VerifyArg(c, args, base.ArgQuery); err_ != nil {
 		return err_
 	}
 
-	deps, cleanup, err := s.dataFor(c.Context(), args.Exchange, args.Market)
+	// the sid names the instrument, the instrument its market: no venue is selected by the client
+	deps, err := s.dataForSID(args.ID)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 	// 获取品种信息
 	symbols := deps.Symbols
 	if symbols == nil {
 		return fmt.Errorf("dev server symbol state is required")
 	}
-	symbol := symbols.GetSymbolByID(args.ID)
+	symbol := symbols.BySID(args.ID)
 	if symbol == nil {
 		return fmt.Errorf("symbol not found: %d", args.ID)
 	}
@@ -1209,7 +1207,7 @@ func (s *DevServer) getSymbolInfo(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"symbol":     symbol,
+		"symbol":     base.NewSymbolView(symbols, symbol),
 		"sranges":    sranges,
 		"adjFactors": adjFactors,
 	})
@@ -1224,8 +1222,6 @@ func (s *DevServer) getSymbolGaps(c *fiber.Ctx) error {
 		EndMS     int64  `query:"end"`
 		Offset    int    `query:"offset"`
 		Limit     int    `query:"limit"`
-		Exchange  string `query:"exchange"`
-		Market    string `query:"market"`
 	}
 	var args = new(GapsArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
@@ -1237,21 +1233,30 @@ func (s *DevServer) getSymbolGaps(c *fiber.Ctx) error {
 	}
 
 	// 查询范围数据（has_data=false表示空洞/无数据区间）
-	deps, cleanup, err := s.dataFor(c.Context(), args.Exchange, args.Market)
+	// the sid names the instrument, the instrument its market: no venue is selected by the client
+	deps, err := s.dataForSID(args.ID)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 	sess, conn, err := dataConnFor(c.Context(), deps)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
+	// bars are stored per instrument family and stored timeframe (bar_<family>_<tf>)
+	ins := deps.Symbols.BySID(args.ID)
+	if ins == nil {
+		return errs.NewMsg(errs.CodeParamInvalid, "unknown symbol id %d", args.ID)
+	}
+	storageTF, tfErr := orm.PhysicalKlineStorageTimeframe(args.TimeFrame)
+	if tfErr != nil {
+		return tfErr
+	}
 	hasData := false
 	ranges, total, err2 := sess.FindSRanges(orm.FindSRangesArgs{
 		Sid:       args.ID,
-		Table:     "kline_" + args.TimeFrame,
-		TimeFrame: args.TimeFrame,
+		Table:     ins.BarTable(storageTF),
+		TimeFrame: storageTF,
 		Start:     args.StartMS,
 		Stop:      args.EndMS,
 		Offset:    args.Offset,
@@ -1276,8 +1281,6 @@ func (s *DevServer) getSymbolData(c *fiber.Ctx) error {
 		StartMS   int64  `query:"start"`
 		EndMS     int64  `query:"end"`
 		Limit     int    `query:"limit"`
-		Exchange  string `query:"exchange"`
-		Market    string `query:"market"`
 	}
 	var args = new(DataArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
@@ -1291,11 +1294,11 @@ func (s *DevServer) getSymbolData(c *fiber.Ctx) error {
 		args.StartMS = core.MSMinStamp
 	}
 
-	deps, cleanup, err := s.dataFor(c.Context(), args.Exchange, args.Market)
+	// the sid names the instrument, the instrument its market: no venue is selected by the client
+	deps, err := s.dataForSID(args.ID)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 	sess, conn, err := dataConnFor(c.Context(), deps)
 	if err != nil {
 		return err
@@ -1307,7 +1310,7 @@ func (s *DevServer) getSymbolData(c *fiber.Ctx) error {
 	if symbols == nil {
 		return fmt.Errorf("dev server symbol state is required")
 	}
-	exs := symbols.GetSymbolByID(args.ID)
+	exs := symbols.BySID(args.ID)
 	data, err := sess.QuerySeries(exs, args.TimeFrame, args.StartMS, args.EndMS, args.Limit, false)
 	if err != nil {
 		return err

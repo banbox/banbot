@@ -11,7 +11,8 @@ import (
 
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banexg/errs"
 )
 
 func availableStrategies(ctx context.Context) ([]string, error) {
@@ -83,61 +84,61 @@ func (s *DevServer) strategyTree() ([]FileNode, error) {
 }
 
 type symbolListArgs struct {
-	Exchange string `query:"exchange"`
-	Market   string `query:"market"`
-	Symbol   string `query:"symbol"`
-	Settle   string `query:"settle"`
-	Limit    int    `query:"limit"`
-	AfterID  int32  `query:"after_id"`
-	Short    bool   `query:"short"`
+	// Market is a market label of the runtime; empty = every market.
+	Market  string `query:"market"`
+	Symbol  string `query:"symbol"`
+	Settle  string `query:"settle"`
+	Limit   int    `query:"limit"`
+	AfterID int32  `query:"after_id"`
+	Short   bool   `query:"short"`
 }
 
-func (s *DevServer) listSymbols(ctx context.Context, args *symbolListArgs) (map[string]any, error) {
-	if strings.TrimSpace(args.Exchange) == "" {
-		args.Exchange, args.Market, _ = s.identity()
-	}
-	if strings.TrimSpace(args.Market) == "" {
-		_, args.Market, _ = s.identity()
-	}
-
-	if !exg.IsAllowedExgID(args.Exchange) && args.Exchange != "" {
-		return nil, fmt.Errorf("invalid exchange: %s", args.Exchange)
-	}
-	if _, ok := banexg.AllMarketTypes[args.Market]; !ok && args.Market != "" {
-		return nil, fmt.Errorf("invalid market: %s", args.Market)
-	}
-
+func (s *DevServer) listSymbols(_ context.Context, args *symbolListArgs) (map[string]any, error) {
+	args.Market = strings.TrimSpace(args.Market)
 	if args.Limit <= 0 && !args.Short {
 		args.Limit = 20
 	}
-
-	deps, cleanup, err := s.dataFor(ctx, args.Exchange, args.Market)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup()
-	// 获取所有品种
-	symbols := deps.Symbols
+	symbols := s.symbols()
 	if symbols == nil {
 		return nil, fmt.Errorf("dev server symbol state is required")
 	}
-	allSymbols := symbols.GetExSymbols(args.Exchange, args.Market)
+	// the instruments of the selected market, or of every market of the runtime
+	selected := s.markets().List()
+	if args.Market != "" {
+		market, err := s.market(args.Market, "list symbols")
+		if err != nil {
+			return nil, err
+		}
+		selected = []*exg.MarketCtx{market}
+	}
+	allSymbols := make(map[int32]*orm.Instrument)
+	for _, market := range selected {
+		for sid, ins := range symbols.ListMarket(market) {
+			if _, ok := allSymbols[sid]; !ok {
+				allSymbols[sid] = ins
+			}
+		}
+	}
 
 	// 过滤
-	var filtered []*orm.ExSymbol
+	var filtered []*orm.Instrument
 	if args.Symbol != "" || args.Settle != "" {
 		lowSymbol := strings.ToLower(args.Symbol)
 		for _, s := range allSymbols {
 			if lowSymbol != "" && !strings.Contains(strings.ToLower(s.Symbol), lowSymbol) {
 				continue
 			}
-			if args.Settle != "" && !strings.HasSuffix(s.Symbol, args.Settle) {
+			settle := s.Settle
+			if settle == "" {
+				settle = s.Quote
+			}
+			if args.Settle != "" && settle != args.Settle {
 				continue
 			}
 			filtered = append(filtered, s)
 		}
 	} else {
-		filtered = make([]*orm.ExSymbol, 0, len(allSymbols))
+		filtered = make([]*orm.Instrument, 0, len(allSymbols))
 		for _, exs := range allSymbols {
 			filtered = append(filtered, exs)
 		}
@@ -168,18 +169,22 @@ func (s *DevServer) listSymbols(ctx context.Context, args *symbolListArgs) (map[
 			dataMap[exs.Symbol] = exs.ID
 		}
 		return map[string]any{
-			"total":    total,
-			"data":     dataMap,
-			"exchange": args.Exchange,
-			"market":   args.Market,
+			"total":   total,
+			"data":    dataMap,
+			"market":  args.Market,
+			"markets": s.marketRefs(),
 		}, nil
 	}
 
+	views := make([]*base.SymbolView, len(filtered))
+	for i, item := range filtered {
+		views[i] = base.NewSymbolView(symbols, item)
+	}
 	return map[string]any{
-		"total":    total,
-		"data":     filtered,
-		"exchange": args.Exchange,
-		"market":   args.Market,
+		"total":   total,
+		"data":    views,
+		"market":  args.Market,
+		"markets": s.marketRefs(),
 	}, nil
 }
 
@@ -191,8 +196,6 @@ type dataCoverageArgs struct {
 	HasData   string `query:"has_data"`
 	Offset    int    `query:"offset"`
 	Limit     int    `query:"limit"`
-	Exchange  string `query:"exchange"`
-	Market    string `query:"market"`
 }
 
 func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (map[string]any, error) {
@@ -201,11 +204,11 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (m
 		val := args.HasData == "true" || args.HasData == "1"
 		hasData = &val
 	}
-	deps, cleanup, err := s.dataFor(ctx, args.Exchange, args.Market)
-	if err != nil {
-		return nil, err
+	// coverage is read from the shared storage; the runtime catalog names the instruments of every market
+	if s == nil || s.Data == nil {
+		return nil, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
-	defer cleanup()
+	deps := s.Data
 	sess, conn, err := dataConnFor(ctx, deps)
 	if err != nil {
 		return nil, err
@@ -223,5 +226,24 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (m
 	if err2 != nil {
 		return nil, err2
 	}
-	return map[string]any{"data": ranges, "total": total}, nil
+	rows := make([]*seriesRangeRow, len(ranges))
+	for i, item := range ranges {
+		rows[i] = &seriesRangeRow{Sid: item.Sid, Table: item.Table, Source: item.Source, Timeframe: item.Timeframe,
+			StartMs: item.StartMs, StopMs: item.StopMs, HasData: item.HasData, Segments: item.Segments,
+			Symbol: base.NewSymbolView(deps.Symbols, item.Symbol)}
+	}
+	return map[string]any{"data": rows, "total": total}, nil
+}
+
+// seriesRangeRow is orm.SeriesRangeSummary with the symbol in the shape the UI reads.
+type seriesRangeRow struct {
+	Sid       int32            `json:"sid"`
+	Table     string           `json:"table"`
+	Source    string           `json:"source"`
+	Timeframe string           `json:"timeframe"`
+	StartMs   int64            `json:"start_ms"`
+	StopMs    int64            `json:"stop_ms"`
+	HasData   bool             `json:"has_data"`
+	Segments  int64            `json:"segments"`
+	Symbol    *base.SymbolView `json:"symbol,omitempty"`
 }

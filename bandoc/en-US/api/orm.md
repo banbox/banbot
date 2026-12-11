@@ -2,48 +2,77 @@
 
 The orm package provides database access and data model definition functionality.
 
-## Runtime Storage and Symbol State
+## Runtime Storage and Instrument Catalog
 
-Explicit runners inject `orm.Storage` and `orm.SymbolState` into a Runtime. Storage is an explicit connection and backend-capability dependency, while SymbolState keeps the task's own symbol index, subscriptions, and recovery directory; the entry point that creates shared external resources is responsible for closing them. Package-level APIs such as `Setup` and `Conn` remain for legacy call chains and cannot obtain another Runtime's task state.
+Explicit runners inject `orm.Storage` and `orm.Catalog` into a Runtime. Storage is an explicit connection and backend-capability dependency, while Catalog keeps the task's own instrument catalog (the in-memory view of the instrument master), subscriptions, and recovery directory; the entry point that creates shared external resources is responsible for closing them. The process level keeps only the default storage and connection pool (`Setup`, `Conn`, `CurrentStorage`, `DefaultSeriesRepo`/`DefaultSeriesStore`), which carry no task's instrument catalog.
 
 ## Important Structures
 
 ### AdjFactor
-Price adjustment factor structure, used for handling forward and backward price adjustments.
+One stored point of an instrument's adjustment line (table `adj_factors`, `adj_factors_q` on QuestDB): the state from `StartMs` until the next point.
 
 Fields:
-- `Sid int32` - Trading pair ID
-- `SubID int32` - Sub trading pair ID
-- `StartMs int64` - Start timestamp (milliseconds)
-- `Factor float64` - Adjustment factor value
+- `Sid int32` - Instrument sid
+- `SubID int32` - sid of the contract a continuous series trades from `StartMs`; 0 for ordinary instruments
+- `StartMs int64` - Ex time or roll time (UTC milliseconds)
+- `Factor float64` - Cumulative backward price factor
+- `Share float64` - Cumulative share factor; 1 when unknown
 
-### Calendar
-Trading calendar structure, used to record trading time periods.
+### Trading calendar
+`(s *Instrument) Calendar() *calendar.Calendar` returns the trading calendar of the instrument; a nil instrument, one that trades around the clock, and one that no catalog has published return `calendar.FullDay`. `(s *Catalog) Calendar(ins *Instrument)` also works for instruments that were not published by that catalog.
 
-Fields:
-- `Market string` - Market or calendar name
-- `StartMs int64` - Start timestamp (milliseconds)
-- `StopMs int64` - End timestamp (milliseconds)
-
-### ExSymbol
-Trading pair information structure, containing basic information about exchange and trading pair.
+### Instrument
+One version of an instrument in the instrument master. Identity is `(Scope, Symbol)`: for a listed instrument `Scope` is the ISO 10383 MIC of the listing exchange, otherwise (crypto, OTC) it is the venue id (such as `binance`), and custom or abstract instruments use `ScopeCustom` (`custom`). The same listed instrument reached through several venues is one `Instrument` with one `ID`.
 
 Fields:
-- `ID int32` - Trading pair ID
-- `Exchange string` - Exchange name
-- `ExgReal string` - Actual exchange identifier
-- `Market string` - Market type
-- `Symbol string` - Trading pair symbol
-- `Combined bool` - Whether it's a combined trading pair
-- `ListMs int64` - Listing timestamp (milliseconds)
-- `DelistMs int64` - Delisting timestamp (milliseconds)
+- `ID int32` - sid, allocated once per `(Scope, Symbol)`
+- `Ver int64` - Version effective time (UTC microseconds); 0 means not persisted yet
+- `Symbol string`, `Scope string` - Identity
+- `Asset string` - Asset class (banexg `Asset*`: crypto/stock/etf/index/future/forex/cfd/bond); empty means crypto
+- `Kind string` - Contract form: `KindSpot`/`KindPerp`/`KindFuture`/`KindOption`; empty means spot
+- `Inverse bool` - Whether it is an inverse (coin-margined) contract
+- `Product string` - Product root of derivatives
+- `Base`, `Quote`, `Settle string` - Base, quote, and settlement currencies (fields, never parsed from the symbol)
+- `Multiplier`, `Tick`, `TickLadder`, `Lot`, `MinQty`, `Fractional`, `MarginRate`, `MaxLeverage`, `Maker`, `Taker` - Trading rule facts
+- `ListMs`, `DelistMs`, `Expiry int64`, `Strike float64`, `OptType string`, `UnderlyingSid int32` - Listing, delisting, expiry, and option information
+- `CalendarID`, `TZ string` - Trading calendar and time zone
+- `Status string` - Special status; empty means normal
+- `RuleOverrides string` - The instrument's own rule overrides (JSON)
+- `Combined bool` - Whether it's a combined instrument
 - `AggRules string` - JSON aggregation rules for custom fields
+- `Rules InsRules`, `Fees InsFees`, `Margin rule.SpecMargin` - Remaining rule, fee, and margin facts (JSON columns)
+
+Methods: `Key()` returns `scope:symbol`; `IsContract()` reports whether it is a contract (perp/future/option); `Spec()` rebuilds the `rule.Spec`; `ToShort()` returns the display name; `BarFamily()` and `BarTable(timeFrame)` return the bar family and physical table; `Calendar()` returns the trading calendar; `VerTime()` returns the version time; `Clone()`, `SameFacts(o)`; the market type string is needed only at the banexg boundary (`exg.MarketTypeOf(kind, inverse)`); everything else uses `Asset`, `Kind`, `Inverse` and the market label (`Catalog.MarketLabel(ins)`).
+
+The master is append-only by version: a new version is written only when a persisted fact changes, and the sid stays the same. `NewInstrument(venueID string, info *banexg.ExgInfo, market *banexg.Market) (*Instrument, error)` builds an instrument from an exchange market (`ID` and `Ver` unset).
+
+### SymbolAlias
+Maps an instrument id in some source's own spelling to its sid.
+
+Fields:
+- `Sid int32` - Instrument sid
+- `Source string` - Source; a venue's alias uses the venue id
+- `RawID string` - The source's own code; a venue's alias uses the venue's symbol
+- `StartMs`, `EndMs int64` - Valid interval `[StartMs, EndMs)`; `EndMs` 0 means open-ended
+
+### Bar families (BarFamily)
+K-lines are stored in a table family chosen by asset form. The physical table is `bar_<family>_<tf>` (`BarTable(family, timeFrame)`), and the stored timeframes are `1m`, `5m`, `15m`, `1h`, `1d` (`StoredKlineTimeframes()`). Besides `open/high/low/close/volume`, each family has its own columns:
+
+| Family | Instruments | Extra columns |
+| --- | --- | --- |
+| `crypto` (`BarFamilyCrypto`) | Crypto assets, and instruments without an `Asset` | `quote`, `buy_volume`, `trade_num` |
+| `stock` (`BarFamilyStock`) | Stocks, ETFs, indices | `amount`, `pre_close`, `limit_up`, `limit_down` |
+| `future` (`BarFamilyFuture`) | Futures, and stock/ETF/index options | `amount`, `oi`, `settle`, `pre_settle` |
+| `bond` (`BarFamilyBond`) | Bonds | `amount`, `pre_close`, `limit_up`, `limit_down`, `yield`, `accrued` |
+| `fx` (`BarFamilyFX`) | Forex, CFDs | none |
+
+`BarFamilyFor(asset, kind string) *BarFamily` and `Instrument.BarFamily()` return the family of an instrument, and `Instrument.BarTable(timeFrame)` its physical table; `BarFamilies()`, `BarFamilyByName(name)`, `ParseBarTable(table)`, `IsBarTable(table)`, `BarTables(timeFrame)`, and `StoredBarTables()` enumerate and parse. Each `BarField` in `BarFamily.Fields` gives the column name, type (`float`/`int`), aggregation rule `Agg` (first/max/min/last/sum), and adjustment scale `Adj` (`AdjScalePrice`/`AdjScaleVolume`/`AdjScaleNone`). `oi` and `settle` are written on the daily bar of their day only; `pre_close`, `limit_up`, `limit_down`, `settle`, `pre_settle`, and `oi` come from the venue's price-limit and settlement capabilities (`EnrichBars`), not from the K-line itself. Column name constants: `FieldAmount`, `FieldPreClose`, `FieldLimitUp`, `FieldLimitDown`, `FieldSettle`, `FieldPreSettle`, `FieldYield`, `FieldAccrued`, `FieldOpenInterest`.
 
 ### InsKline
 candlestick insertion task structure, used to manage candlestick data insertion operations.
 
 Fields:
-- `Sid int32` - Trading pair ID
+- `Sid int32` - Instrument sid
 - `Timeframe string` - Time period
 - `Ts time.Time` - Task creation time
 - `StartMs int64` - Start timestamp (milliseconds)
@@ -53,7 +82,7 @@ Fields:
 Time-series coverage range structure, used to record covered or confirmed no-data ranges for K-lines and custom series.
 
 Fields:
-- `Sid int32` - Trading pair ID
+- `Sid int32` - Instrument sid
 - `Table string` - Physical time-series table name
 - `Timeframe string` - Time period
 - `StartMs int64` - Start timestamp (milliseconds)
@@ -64,10 +93,10 @@ Fields:
 Unfinished candlestick data, containing raw values before the period closes.
 
 Fields:
-- `Sid int32` - Trading pair ID
-- `ExpireMs int64` - Expiration timestamp for unfinished K-lines (milliseconds)
+- `Sid int32` - Instrument sid
 - `StartMs int64` - Start timestamp (milliseconds)
 - `StopMs int64` - End timestamp (milliseconds)
+- `ExpireMs int64` - Expiration timestamp for unfinished K-lines (milliseconds)
 - `Timeframe string` - Time period
 - `Open float64` - Opening price
 - `High float64` - Highest price
@@ -83,17 +112,22 @@ candlestick data structure with additional information.
 
 Fields:
 - `PairTFKline *banexg.PairTFKline` - Base candlestick data
-- `Sid int32` - Trading pair ID
+- `Sid int32` - Instrument sid
 - `Adj *AdjInfo` - Price adjustment information
 - `IsWarmUp bool` - Whether it's warm-up data
+
+### Continuous-futures roll table
+An instrument with `Instrument.Combined` is read segment by segment from the contract of each point of the roll table in `adj_factors` (`sub_id` = the segment's contract sid, `factor` = cumulative backward adjustment factor); rows carry `Adj.Instrument` = that contract. The table is derived from the stored per-contract daily bars (`(q *Queries) SyncRollTable(ctx, cont *Instrument, rule RollRule) (*RollSyncResult, *errs.Error)`: append-only, never rewrites stored points, conflicts are reported in `RollSyncResult.Conflicts`) or from the venue (`SyncRollTableFromVenue(ctx, cont, fetcher banexg.ContractChainFetcher, params)`: appends the main contract the venue currently names). The `Kind` of `RollRule{Kind, Rank, LeadDays, ExpiryDays}` is `RollKindLead` (`lead`, the default), `RollKindCalendar` (`calendar`), or `RollKindVenue` (`venue`). `Catalog.ContractsOf(cont)` returns the dated contracts of a continuous instrument, `Catalog.RollRuleOf(ins)` its rule, and `(q *Queries) MappedContract(ctx, cont, atMS)` the contract in effect at a time. Price ratios reuse the adjustment machinery: `factor_new = factor_old x closeOld/closeNew`, honouring `markets.<label>.adjust`; additive/panama is not supported. Config and strategy behaviour: [continuous futures](../guide/strat_custom.md#continuous).
 
 ### AdjInfo
 Price adjustment information structure, containing detailed information about price adjustments.
 
 Fields:
-- `ExSymbol *ExSymbol` - Trading pair information
-- `Factor float64` - Original adjacent adjustment factor
-- `CumFactor float64` - Cumulative adjustment factor
+- `*Instrument` - Instrument information (embedded)
+- `Factor float64` - Cumulative backward factor of the segment
+- `Share float64` - Cumulative share factor of the segment
+- `CumFactor float64` - Price ratio applied to the row
+- `VolFactor float64` - Quantity ratio applied to the row
 - `StartMS int64` - Start timestamp (milliseconds)
 - `StopMS int64` - End timestamp (milliseconds)
 
@@ -103,7 +137,6 @@ candlestick data aggregation configuration structure, used to manage candlestick
 Fields:
 - `TimeFrame string` - Time period
 - `MSecs int64` - Period in milliseconds
-- `Table string` - Data table name
 - `AggFrom string` - Aggregation source
 - `AggStart string` - Aggregation start time
 - `AggEnd string` - Aggregation end time
@@ -129,24 +162,24 @@ type DataSeries struct {
     TimeFrame string
     Closed, IsWarmUp bool
     Values map[string]any
-    ExSymbol *ExSymbol
+    Ins *Instrument
     Adj *AdjInfo
 }
 ```
 
 DataRecord stores rows; DataSeries carries backtest/live events. Times are milliseconds with `[TimeMS,EndMS)` intervals. Values retain concrete Go types and explicit nil; map lookup distinguishes NULL from an absent key. Storage writes declared schema columns only: int normalizes to int64, float to float64, and JSON uses database encoding. Fixed-column round trips cannot reconstruct original absent keys or every Go type.
 
-Database NULL is read as a present key with a nil value. Full K-line row writes default absent `quote`/`buy_volume` to 0.0 and absent `trade_num` to 0; other absent fields become NULL. Explicit nil does not trigger these missing-key defaults. Undeclared generic-series fields are not persisted.
+Database NULL is read as a present key with a nil value. Full K-line row writes zero-fill an absent key only for the columns a family declares as zero-filled (`quote`/`buy_volume` as 0.0 and `trade_num` as 0 in the crypto family); other absent fields become NULL. Explicit nil does not trigger these missing-key defaults. Undeclared generic-series fields are not persisted.
 
 ### Subscription
 
-`orm.Subscription` is an engine-independent dependency; `strat.DataSub` is its alias. Source, ExSymbol, and TimeFrame identify the stream, WarmupNum sets warmup observations, Fields selects raw columns, and SeriesFields selects derived numeric history.
+`orm.Subscription` is an engine-independent dependency; `strat.DataSub` is its alias. Source, Ins, and TimeFrame identify the stream, WarmupNum sets warmup observations, Fields selects raw columns, and SeriesFields selects derived numeric history.
 
 - Frequency defaults to `FrequencyBar`. Irregular data uses `FrequencyEvent` with `TimeFrame: "event"`; K-lines cannot use event frequency.
 - Projection defaults to `ProjectionDefault`, or `ProjectionSelected` when Fields are provided. `ProjectionAll` requests all fields. default/all cannot include Fields, and selected requires fields.
-- `NormalizeSubscription` validates declarations and requires a valid ExSymbol/SID. Events still need a capable reader, and count-based warmup requires the source to implement `ObservationWarmupSource`.
+- `NormalizeSubscription` validates declarations and requires a valid Ins/SID. Events still need a capable reader, and count-based warmup requires the source to implement `ObservationWarmupSource`.
 
-`StreamKey{Source,SID,TimeFrame}` identifies a stream without a consumer or account. A strategy subscription template can omit ExSymbol; the job fills it before normalization.
+`StreamKey{Source,SID,TimeFrame}` identifies a stream without a consumer or account. A strategy subscription template can omit Ins; the job fills it before normalization.
 
 ### SeriesStore and BoundSeriesStore
 
@@ -179,16 +212,16 @@ The snippet assumes initialized Storage, schema, target, ctx, and time bounds. `
 
 ### KLineSeriesStore and K-Line Field Reads
 
-Independent SeriesStore writes complete records. `NewKLineSeriesInfo` / `NewKLineSeriesStoreWithStorage(info, storage)` define/write extension columns on existing K-lines. `Write(ctx,target,rows)` updates existing `(sid,time)` rows and fails when a target K-line is missing. An extension's Name is a label, not an independent source; subscribe with `Source: "kline"`.
+Independent SeriesStore writes complete records. `NewKLineSeriesInfo` / `NewKLineSeriesStoreWithStorage(info, storage)` define/write extension columns on existing K-lines. `Write(ctx,target,rows)` updates existing `(sid,time)` rows in the family table of the target instrument and fails when a target K-line is missing; `Read(ctx,target,startMS,endMS,limit)` reads them, and `EnsureFor(ctx,target)` adds the extension columns to that instrument's family. An extension's Name is a label, not an independent source; subscribe with `Source: "kline"`.
 
 `GetSeries/AutoFetchSeries` return `([]*AdjInfo, []*DataSeries, *errs.Error)`: adjustment info plus unadjusted raw-price series; explicit Queries provide `GetSeriesFields`, `QuerySeriesFields`, and batched projections. Omitting fields reads the default K-line fields; an explicit field list selects the projection. Feeders and callbacks retain Values. GetOHLCV/AutoFetchOHLCV below are default K-line compatibility views and cannot transport arbitrary extension columns.
 
 Common field-read signatures are below (`q` belongs to the selected Storage and binds task options through `WithKlineRuntimeOptions`; `limit=0` does not bound rows, so page large requests by time window):
 
 ```go
-func (q *Queries) QuerySeriesFields(exs *ExSymbol, timeframe string, fields []string,
+func (q *Queries) QuerySeriesFields(exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error)
-func (q *Queries) GetSeriesFields(exs *ExSymbol, timeframe string, fields []string,
+func (q *Queries) GetSeriesFields(exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error)
 ```
 
@@ -202,6 +235,8 @@ The built-in sources expose their source names, default timeframes, and fields a
 | --- | --- |
 | `SeriesSourceKline`, `SeriesSourceMarkKline`, `SeriesSourceIndexKline`, `SeriesSourcePremiumKline`, `SeriesSourceFundingRate`, `SeriesSourceOpenInterest` | Source names: `kline`, `mark_kline`, `index_kline`, `premium_kline`, `funding_rate`, `open_interest` |
 | `DefaultPriceKlineTF`, `DefaultFundingRateTF`, `DefaultOpenInterestTF` | Default timeframes `1m`, `8h`, `5m` |
+| `SeriesSourceBondInfo`, `SeriesSourceOptGreeks`, `SeriesSourceFXRate`, `SeriesSourceYieldCurve`, `SeriesSourceSwapRate` | Reference series sources: `bond_info`, `opt_greeks`, `fx_rate`, `yield_curve`, `swap_rate` |
+| `SeriesSourceFinIncome`, `SeriesSourceFinBalance`, `SeriesSourceFinCashflow`, `SeriesSourceFinValuation` | Fundamentals sources: `fin_income`, `fin_balance`, `fin_cashflow`, `fin_valuation` |
 | `FieldOpenInterest`, `FieldOpenInterestValue`, `FieldTopLSPosRatio`, `FieldTopLSAccRatio`, `FieldGlobalLSRatio`, `FieldTakerLSVolRatio` | `open_interest` field names `oi`, `oi_value`, `top_ls_pos_ratio`, `top_ls_acc_ratio`, `global_ls_ratio`, `taker_ls_vol_ratio` |
 
 ```go
@@ -213,17 +248,22 @@ NewPriceKlineSeriesInfo(source, timeFrame string) *SeriesInfo
 NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
+NewBondInfoSeriesInfo() *SeriesInfo
+NewOptGreeksSeriesInfo() *SeriesInfo
+NewFXRateSeriesInfo() *SeriesInfo
+NewYieldCurveSeriesInfo() *SeriesInfo
+NewSwapRateSeriesInfo() *SeriesInfo
 ```
 
-The `New*SeriesInfo` constructors use the source's default timeframe when given an empty one. Timeframe and field helpers: `OpenInterestTimeFrames()`, `IsOpenInterestTimeFrame(tf)`, `PriceKlineTimeFrames()`, `IsPriceKlineTimeFrame(tf)`, `IsPriceKlineSource(source)`, plus `DefaultFundingRateFields()`, `DefaultOpenInterestFields()`, `DefaultPriceKlineFields()` returning default field names and `OpenInterestSeriesFields()`, `PriceKlineSeriesFields()` returning field definitions.
+The `New*SeriesInfo` constructors that take a timeframe use the source's default timeframe when given an empty one. Timeframe and field helpers: `OpenInterestTimeFrames()`, `IsOpenInterestTimeFrame(tf)`, `PriceKlineTimeFrames()`, `IsPriceKlineTimeFrame(tf)`, `IsPriceKlineSource(source)`, plus `DefaultFundingRateFields()`, `DefaultOpenInterestFields()`, `DefaultPriceKlineFields()` returning default field names and `OpenInterestSeriesFields()`, `PriceKlineSeriesFields()` returning field definitions.
 
-`RegisterFieldAggRule(field, rule string) bool` registers a default aggregation rule name for a field (used when `ExSymbol.AggRules` has no override); `RegisterAggRule(name string, fn AggRuleFunc) bool` registers a custom rule. Both return false for empty arguments or, for the former, an unknown rule.
+`RegisterFieldAggRule(field, rule string) bool` registers a default aggregation rule name for a field (used when `Instrument.AggRules` has no override); `RegisterAggRule(name string, fn AggRuleFunc) bool` registers a custom rule. Both return false for empty arguments or, for the former, an unknown rule.
 
 ### Aggregation and Adjustment
 
-`ResampleSeriesRecords` and `ResampleDataSeries` aggregate fields. `ExSymbol.AggRules` holds JSON field rules; `RegisterAggRule` adds custom rules. Supported rules include first/last/min/max/sum/avg/mid; unconfigured extension fields use last. first/last retain the selected raw value; numeric rules convert types and apply rule-specific NULL/missing-field validation. An aggregate is not a complete copy of input.
+`ResampleSeriesRecords` and `ResampleDataSeries` aggregate fields. `Instrument.AggRules` holds JSON field rules; `RegisterAggRule` adds custom rules. Supported rules include first/last/min/max/sum/avg/mid; unconfigured extension fields use last. first/last retain the selected raw value; numeric rules convert types and apply rule-specific NULL/missing-field validation. An aggregate is not a complete copy of input.
 
-`SeriesOHLCV`, `DataSeries.OHLCV`, and `AsKline` are local compatibility views, not replacements for Values. Feeder adjustment copies the field map and currently adjusts open/high/low/close/volume/buy_volume. Other custom fields, quote, and trade_num retain their values; they are not automatically multiplied by a price factor.
+`SeriesOHLCV`, `DataSeries.OHLCV`, and `AsKline` are local compatibility views, not replacements for Values. Feeder adjustment runs when a bar enters the feeder (`markets.<label>.adjust`: none/pre/post; the default pre is dynamic forward adjustment, the newest bar is the raw price). An adjusted row is a copy: price fields are multiplied by the price ratio, quantity fields are converted by the share factor, amount fields and all other fields keep their values. The class of a field comes from the bar family column definition and `orm.RegisterFieldAdjRule`; `Values["factor"]` holds the applied price ratio (absent means 1). Extension columns without a registered rule keep their values.
 
 ### QuestDB WAL
 
@@ -233,8 +273,8 @@ See [Custom Time-Series Data](../guide/custom_data.md) and [Database](../guide/d
 
 ## Database Connection Related
 
-### Setup (Compatibility API)
-Initialize the package-level database connection pool; when `auto_create` is true it runs schema migrations, then loads symbols and market info. New code should use `OpenStorage` + `Storage.EnsureSchema`.
+### Setup
+Initialize the process default storage and connection pool; when `auto_create` is true it runs schema migrations. It does not load the instrument catalog. Task-owned storage uses `OpenStorage` + `Storage.EnsureSchema`.
 
 Returns:
 - `*errs.Error` - Error information during initialization
@@ -261,8 +301,8 @@ Parameters:
 Returns:
 - `*errs.Error` - Migration error information
 
-### Conn (Compatibility API)
-Get database connection and query object.
+### Conn
+Get a database connection and query object from the process default storage. The returned query handle has no bound catalog; inside a task use `Storage.Conn(ctx)` or `Catalog.Conn(ctx)`.
 
 Parameters:
 - `ctx context.Context` - Context object for controlling request lifecycle
@@ -305,7 +345,7 @@ Returns:
 ## Exchange Related
 
 ### LoadMarkets
-Load exchange market data.
+Load exchange market data. `LoadMarketsWithSymbolState(state *Catalog, exchange banexg.BanExchange, reload bool)` is the form that uses a given catalog.
 
 Parameters:
 - `exchange banexg.BanExchange` - Exchange interface
@@ -315,114 +355,109 @@ Returns:
 - `banexg.MarketMap` - Market data mapping
 - `*errs.Error` - Error information
 
-### InitExg
-Initialize exchange configuration.
-
-Parameters:
-- `exchange banexg.BanExchange` - Exchange interface
-
-Returns:
-- `*errs.Error` - Error information
-
 ## Trading Pair Related
 
-The package-level functions below are compatibility APIs. Explicit Runtimes use methods on their own `SymbolState`; do not mutate shared snapshots returned by `GetExSymbols` and related methods. `EnsureCurSymbols` accepts symbols in the current exchange market table. For abstract custom symbols, use `EnsureExSymbol(exchange, market, symbol, exgReal...)` to create or reuse an identity.
+The instrument catalog exists only on a task's `*Catalog` (`Runtime.Symbols`; `deps.Symbols` in strategy and data dependencies). orm has no package-level catalog and no package-level symbol lookup functions. A `Catalog` is the in-memory view of the instrument master. It holds instruments of any number of scopes and venues at once and does not reject instruments by exchange or market; the optional default venue (`NewCatalogForVenue(venue)`, `NewCatalogWithStorage(storage, allocator, venue)`) is used only by `Resolve(symbol)`. Do not mutate shared snapshots returned by `ListVenue`, `BySID`, and related methods. A query handle without a bound catalog returns an error where symbols must be resolved; bind one with `(*Queries).WithCatalog(catalog)`. `EnsureCurSymbolsWithSymbolState` accepts symbols in the current exchange market table. Register abstract custom symbols with `Catalog.Register`.
 
-### GetExSymbols
-Get all trading pair information for specified exchange and market.
+### Catalog.BySID
+`(s *Catalog) BySID(id int32) *Instrument` gets the current version of an instrument by sid, or nil when absent.
+
+### Catalog.Get
+`(s *Catalog) Get(scope, symbol string) *Instrument` looks the identity `(scope, symbol)` up in the cache, or returns nil when absent.
+
+### Catalog.Lookup
+`(s *Catalog) Lookup(symbol string, market ...string) (*Instrument, *errs.Error)` finds the instrument a symbol names in the markets bound to the runtime (`BindMarkets`); `market` optionally names market labels, and the symbol may itself be written `label@symbol`. A symbol listed by several markets (two sids) without a label returns `symbol X is ambiguous: markets a, b; pass the market label`; a catalog without bound markets looks the symbol up on its default venue.
+
+### Catalog.Resolve
+`(s *Catalog) Resolve(symbol string) (*Instrument, *errs.Error)` is `Lookup` without a market label.
+
+### Pair names in the configuration
+`(s *Catalog) FindMarkets(name string, labels []string, prefer ...string) ([]MarketSymbolRef, *errs.Error)` resolves a configured name (full symbol, a short name expanded by the quote preference, or `label@name`) in the markets of `labels` (none = all), in label order; the same symbol in two markets yields one reference each. `ResolveNames(names, labels, prefer...)` returns the matching `[]*Instrument` (name order, sids de-duplicated). `SplitPairName(name) (label, symbol)` / `JoinPairName(label, symbol)` split and write `label@symbol`; `PairName(ins)` is the configured spelling of an instrument (with the label only when several markets list the symbol); `MarketOf(ins)` / `MarketOfSID(sid)` return the market (`*exg.MarketCtx`, `.Label` is the market label) that lists it.
+
+### Catalog.ResolveVenue
+`(s *Catalog) ResolveVenue(venue, symbol string) *Instrument` returns the instrument a venue trades or quotes under that symbol: the venue's alias first, then the instrument scoped to the venue; nil when absent.
+
+### Catalog.ResolveExchange
+`(s *Catalog) ResolveExchange(exchange banexg.BanExchange, symbol string) (*Instrument, *errs.Error)` resolves a symbol using `exchange.Info().ID` as the venue.
+
+### Catalog.ByAlias
+`(s *Catalog) ByAlias(source, rawID string) *Instrument` finds an instrument by a source's own code; `ByAliasAt(source, rawID string, atMS int64)` returns the instrument the code pointed to at a given time (codes are renamed and reused). `Aliases(sid int32) []*SymbolAlias` returns the aliases of one instrument (all of them when `sid` is 0).
+
+### Catalog.ListVenue
+`(s *Catalog) ListVenue(venue string) map[int32]*Instrument` gets every instrument a venue lists (scoped to it or aliased by it), keyed by sid; an empty `venue` means every instrument. Use `ListMarket(market)` for the instruments of a configured market, `ListSession(venue, marketType)` when you hold a banexg session, and `SelectVenue(venue, selector)` for export selectors (a market label or `spot/perp/future/option`).
 
 Parameters:
-- `exgName string` - Exchange name
-- `market string` - Market name
+- `venue string` - Venue id
 
 Returns:
-- `map[int32]*ExSymbol` - Mapping from trading pair ID to trading pair information
+- `map[int32]*Instrument` - Mapping from sid to instrument
 
-### GetExSymbolMap
-Get all trading pair information for specified exchange and market (keyed by trading pair name).
+### Catalog.VenueSymbols
+`(s *Catalog) VenueSymbols(venue string) map[string]*Instrument` is `ListVenue` keyed by symbol. `MarketCount(venue string) int` returns the count, and `SymbolCount() int` the number of instruments in the catalog.
+
+### Catalog.VenueOf
+`(s *Catalog) VenueOf(ins *Instrument) string` names the venue an instrument is reached through; `OnVenue(ins *Instrument, venue string) bool` reports whether a venue lists it. The `Scope` of a listed instrument is a MIC, not a venue, so use these methods when the venue matters.
+
+### Catalog.Register
+`(s *Catalog) Register(ctx context.Context, items ...*Instrument) ([]*Instrument, *errs.Error)` registers custom or abstract instruments that no venue lists (a macro series, a synthetic basket, user data) and returns them with sids assigned. An empty `Scope` becomes `ScopeCustom`; `Asset` defaults to crypto and `Kind` to spot, so set them for what the data is. Registering the same identity again is idempotent; a new version is written when its facts differ.
+
+```go
+items, err := catalog.Register(ctx, &orm.Instrument{
+    Scope:  orm.ScopeCustom,   // ScopeCustom is also used when empty
+    Symbol: "CPI_US",
+    Asset:  banexg.AssetIndex, // an index; empty means crypto
+})
+if err != nil {
+    return err
+}
+target := items[0] // target.ID is the sid
+```
+
+### Catalog.SyncVenue
+`(s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts SyncOptions) (*SyncReport, *errs.Error)` updates the instrument master incrementally from a venue's market table: a market the master does not know becomes a new instrument; a known instrument gets a new version only when a persisted fact changed; an instrument the venue stopped listing is marked delisted, and a stale delist time is cleared once it is tradable again; every instrument gets the venue's alias.
+
+`SyncOptions` fields:
+- `Markets banexg.MarketMap` - Markets to sync; nil means every market the venue has loaded
+- `Covers func(*Instrument) bool` - Which instruments `Markets` is authoritative for (those missing from `Markets` are marked delisted); nil means all of the venue's instruments. Set it when `Markets` is only a subset of the venue
+- `KeepFacts bool` - Leave the facts of known instruments untouched; the venue only contributes new instruments, aliases, and listing state
+- `Account string` - When set, also loads the leverage brackets of that account
+- `KeepCalendar bool` - Keep the calendar id and time zone the master already has while the venue's other facts are merged
+- `NowMS int64` - Delist time; 0 means now
+
+`SyncReport` carries the `Added`, `Updated`, `Delisted`, `Relisted`, `Aliased`, and `Linked` (options whose underlying sid was resolved and stored) counts.
+
+### Catalog.RuleSet
+`(s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error)` returns the resolved trading rules of an instrument, cached per instrument version. `SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instrument) string)` sets how rule profiles are resolved; `CalendarOf(sid int32) (id, tz string, ok bool)` returns the calendar id and time zone of an instrument.
+
+### CatalogQueries.LoadVenue
+`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` loads a venue's instruments from the database (those scoped to the venue, the venue's aliases, and the instruments they point to) into the bound catalog; `LoadAll()` loads every instrument and alias. Obtain the handle with `(*Queries).WithCatalog(catalog)`.
+
+### Point-in-time reads
+`(q *Queries) ListInstruments(ctx, scope string) ([]*Instrument, error)` returns the current version of every instrument of a scope (empty means all). `ListInstrumentsAt(ctx, scope string, atMS int64)` and `GetInstrumentAt(ctx, sid int32, atMS int64)` return the version in effect at a time: the last version written at or before it; an instrument whose first version is later is returned in that first version; an instrument already deleted at that time is left out. `ListInstrumentVersions(ctx, sid int32)` returns every version of one instrument.
+
+### EnsureCurSymbolsWithSymbolState
+`EnsureCurSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) *errs.Error` ensures the given symbols of the current exchange are registered in that catalog. To register by task configuration, use `EnsureCurSymbolsWithRuntimeConfig(state, exchange, symbols, cfg *config.Config, dataDir string, runtimeCore *core.State)`.
 
 Parameters:
-- `exgName string` - Exchange name
-- `market string` - Market name
-
-Returns:
-- `map[string]*ExSymbol` - Mapping from trading pair name to trading pair information
-
-### GetSymbolByID
-Get trading pair information by ID.
-
-Parameters:
-- `id int32` - Trading pair ID
-
-Returns:
-- `*ExSymbol` - Trading pair information
-
-### GetExSymbolCur
-Get trading pair information for current default exchange.
-
-Parameters:
-- `symbol string` - Trading pair name
-
-Returns:
-- `*ExSymbol` - Trading pair information
-- `*errs.Error` - Error information
-
-### GetExSymbol
-Get trading pair information for specified exchange.
-
-Parameters:
+- `state *Catalog` - The owning task's catalog
 - `exchange banexg.BanExchange` - Exchange interface
-- `symbol string` - Trading pair name
-
-Returns:
-- `*ExSymbol` - Trading pair information
-- `*errs.Error` - Error information
-
-### EnsureExgSymbols
-Ensure trading pair information for exchange is loaded.
-
-Parameters:
-- `exchange banexg.BanExchange` - Exchange interface
-
-Returns:
-- `*errs.Error` - Error information
-
-### EnsureCurSymbols
-Ensure trading pair information for current exchange is loaded.
-
-Parameters:
 - `symbols []string` - List of trading pair names
 
 Returns:
 - `*errs.Error` - Error information
 
-### EnsureSymbols
-Ensure trading pair information for specified exchanges is loaded.
+### Catalog.EnsureInstruments
+`(s *Catalog) EnsureInstruments(symbols []*Instrument, exchanges ...string) *errs.Error` ensures the given instruments are loaded and persisted (each needs a `Scope` and a `Symbol`); unknown identities are added and assigned a sid.
 
 Parameters:
-- `symbols []*ExSymbol` - List of trading pair information
-- `exchanges ...string` - List of exchange names
+- `symbols []*Instrument` - List of instruments
+- `exchanges ...string` - Scopes/venues to load as well
 
 Returns:
 - `*errs.Error` - Error information
 
-### LoadAllExSymbols
-Load all trading pair information.
-
-Returns:
-- `*errs.Error` - Error information
-
-### GetAllExSymbols
-Get all loaded trading pair information.
-
-Returns:
-- `map[int32]*ExSymbol` - Mapping from trading pair ID to trading pair information
-
-### InitListDates
-Initialize listing date information for trading pairs.
-
-Returns:
-- `*errs.Error` - Error information
+### InitListDatesWithExchange
+`InitListDatesWithExchange(state *Catalog, exchange banexg.BanExchange) *errs.Error` initializes listing date information for the pairs in that catalog.
 
 ### EnsureListDates
 Ensure listing date information for trading pairs is loaded.
@@ -430,32 +465,33 @@ Ensure listing date information for trading pairs is loaded.
 Parameters:
 - `sess *Queries` - Database query object
 - `exchange banexg.BanExchange` - Exchange interface
-- `exsMap map[int32]*ExSymbol` - Trading pair mapping
-- `exsList []*ExSymbol` - Trading pair list
+- `exsMap map[int32]*Instrument` - Trading pair mapping
+- `exsList []*Instrument` - Trading pair list
 
 Returns:
 - `*errs.Error` - Error information
 
-### ParseShort
-Parse short format trading pair name.
+### Catalog.ParseShort
+`(state *Catalog) ParseShort(exgName, short string) (*Instrument, *errs.Error)` resolves user input with that catalog: a symbol of the venue, or the display name (`ToShort()`) of one of its instruments.
 
 Parameters:
 - `exgName string` - Exchange name
 - `short string` - Short format trading pair name
 
 Returns:
-- `*ExSymbol` - Trading pair information
+- `*Instrument` - Trading pair information
 - `*errs.Error` - Error information
 
-### MapExSymbols
-Map trading pair name list to trading pair information mapping.
+### MapExSymbolsWithSymbolState
+`MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` maps a list of trading pair names to trading pair information; a nil `state` resolves nothing.
 
 Parameters:
+- `state *Catalog` - Catalog of the owning task
 - `exchange banexg.BanExchange` - Exchange interface
 - `symbols []string` - List of trading pair names
 
 Returns:
-- `map[int32]*ExSymbol` - Mapping from trading pair ID to trading pair information
+- `map[int32]*Instrument` - Mapping from sid to instrument
 - `*errs.Error` - Error information
 
 ## candlestick Data Related
@@ -463,11 +499,12 @@ Returns:
 ### AutoFetchOHLCV
 
 The following OHLCV APIs expose fixed-field compatibility views. Use the DataSeries/field queries above for arbitrary extensions and generic series.
+
 Automatically fetch candlestick data, supporting data completion and unfinished candlesticks.
 
 Parameters:
 - `exchange banexg.BanExchange` - Exchange interface
-- `exs *ExSymbol` - Trading pair information
+- `exs *Instrument` - Trading pair information
 - `timeFrame string` - Time frame
 - `startMS int64` - Start time (milliseconds)
 - `endMS int64` - End time (milliseconds)
@@ -484,7 +521,7 @@ Returns:
 Get candlestick data.
 
 Parameters:
-- `exs *ExSymbol` - Trading pair information
+- `exs *Instrument` - Trading pair information
 - `timeFrame string` - Time frame
 - `startMS int64` - Start time (milliseconds)
 - `endMS int64` - End time (milliseconds)
@@ -501,57 +538,181 @@ Bulk download candlestick data.
 
 Parameters:
 - `exchange banexg.BanExchange` - Exchange interface
-- `exsList map[int32]*ExSymbol` - Trading pair list
+- `exsList map[int32]*Instrument` - Trading pair list
 - `timeFrame string` - Time frame
 - `startMS int64` - Start time (milliseconds)
+- `endMS int64` - End time (milliseconds)
+- `limit int` - Limit count
+- `prg utils.PrgCB` - Progress callback
+
+Returns:
+- `*errs.Error` - Error information
 
 ### FetchApiOHLCV
+Fetch candlestick data from the exchange API.
 
-`FetchApiOHLCV(ctx, exchange, pair, timeframe, startMS, endMS, out)` downloads exchange K-lines into `chan []*banexg.Kline` and returns `*errs.Error`.
+Parameters:
+- `ctx context.Context` - Context object
+- `exchange banexg.BanExchange` - Exchange interface
+- `pair string` - Trading pair name
+- `timeFrame string` - Time frame
+- `startMS int64` - Start time (milliseconds)
+- `endMS int64` - End time (milliseconds)
+- `out chan []*banexg.Kline` - Output channel for candlestick data
+
+Returns:
+- `*errs.Error` - Error information
 
 ### ApplyAdj
+Apply price adjustment factors to candlestick data.
 
-`ApplyAdj(adjs []*AdjInfo, klines []*banexg.Kline, adj int, cutEnd int64, limit int) []*banexg.Kline` applies adjustment to a fixed-field K-line view.
+Parameters:
+- `adjs []*AdjInfo` - Price adjustment information
+- `klines []*banexg.Kline` - candlestick data
+- `adj int` - Adjustment type
+- `cutEnd int64` - Cutoff time
+- `limit int` - Limit count
+
+Returns:
+- `[]*banexg.Kline` - Adjusted candlestick data
 
 ### FastBulkOHLCV
+Fetch candlestick data in bulk. Symbol resolution needs a catalog: inside a task use `FastBulkOHLCVWithSymbolState(state, exchange, ...)` (remaining parameters identical) or `FastBulkOHLCVWithSymbolStateAndOptions` with `KlineRuntimeOptions`; the form without a state resolves no symbols.
 
-`FastBulkOHLCV(exchange, symbols, timeframe, startMS, endMS, limit, handler)` downloads missing data and reads matching windows in bulk. `handler` has signature `func(string, string, []*banexg.Kline, []*AdjInfo)`; the function returns `*errs.Error`. Combined symbols return raw prices and factors; apply adjustment explicitly.
+Parameters:
+- `exchange banexg.BanExchange` - Exchange interface
+- `symbols []string` - List of trading pair names
+- `timeFrame string` - Time frame
+- `startMS int64` - Start time (milliseconds)
+- `endMS int64` - End time (milliseconds)
+- `limit int` - Limit count
+- `handler func(string, string, []*banexg.Kline, []*AdjInfo)` - Data handling callback
 
-### GetAlignOff
-
-`GetAlignOff(sid int32, toTfMSecs int64) int64` returns the alignment offset in milliseconds.
+Returns:
+- `*errs.Error` - Error information
 
 ### NewKlineAgg
+Create a new candlestick aggregation configuration.
 
-`NewKlineAgg(TimeFrame, Table, AggFrom, AggStart, AggEnd, AggEvery, CpsBefore, Retention string) *KlineAgg` creates a K-line aggregation definition.
+Parameters:
+- `TimeFrame string` - Time period
+- `AggFrom string` - Aggregation source
+- `AggStart string` - Aggregation start time
+- `AggEnd string` - Aggregation end time
+- `AggEvery string` - Aggregation interval
+- `CpsBefore string` - Completion deadline
+- `Retention string` - Data retention time
 
-### SyncKlineTFs
+Returns:
+- `*KlineAgg` - candlestick aggregation configuration
 
-`SyncKlineTFs(args *config.CmdArgs, pb *utils.StagedPrg) *errs.Error` synchronizes stored timeframes. Use the dependency-aware variant for explicit storage ownership.
+### SyncKlineTFsWithDeps
+`SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.StagedPrg) *errs.Error` synchronizes candlestick data across timeframes, using only the query handle, instruments, and exchange factory supplied in `deps`.
 
-### CalcAdjFactors
+Parameters:
+- `args *config.CmdArgs` - Command line arguments
+- `deps KlineSyncDeps` - `Context`, `Queries`, `Symbols []*Instrument`, `ExchangeFactory`, `ConfirmAll`, `Logger`
+- `pb *utils.StagedPrg` - Progress bar
 
-`CalcAdjFactors(args *config.CmdArgs, calculators ...AdjFactorCalculator) *errs.Error` recalculates adjustment factors.
+Returns:
+- `*errs.Error` - Error information
+
+### CalcAdjFactorsWithExchange
+`CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` calculates price adjustment factors with the given exchange.
+
+Parameters:
+- `args *config.CmdArgs` - Command line arguments
+- `exchange banexg.BanExchange` - Exchange interface
+- `calculators ...AdjFactorCalculator` - Optional adjustment factor calculators
+
+Returns:
+- `*errs.Error` - Error information
 
 ## Data Import and Export
 
-### ExportKData
+`KDataTransferDeps` carries the owning `Context`, `Storage`, `Symbols`, `Logger`, `KlineOptions`, and `OnImportStage`.
 
-`ExportKData(configFile, outputDir string, numWorkers int, pb *utils.StagedPrg) *errs.Error` exports all columns of the physical K-line tables (including extension columns written by `KLineSeriesStore`) with their types, NULLs, time gaps, and symbol `Combined`/`AggRules` to protobuf. Independent series tables are not included. Archives in the older fixed-field format can still be imported.
+### ExportKDataWithDeps
+`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` exports all columns of the physical K-line tables (including extension columns written by `KLineSeriesStore`) with their types, NULLs, time gaps, and instrument `Combined`/`AggRules` to protobuf; independent series tables are not included. Archives in the older fixed-field format can still be imported.
 
-### ImportData
+Parameters:
+- `configFile string` - Configuration file path
+- `outputDir string` - Output directory
+- `numWorkers int` - Number of workers
+- `deps KDataTransferDeps` - Storage and instrument catalog
+- `pb *utils.StagedPrg` - Progress bar
 
-`ImportData(dataDir string, numWorkers int, pb *utils.StagedPrg) *errs.Error` imports protobuf K-lines and maps source symbol IDs to destination IDs. Explicit tasks use `ExportKDataWithDeps`/`ImportDataWithDeps` with `KDataTransferDeps`.
+Returns:
+- `*errs.Error` - Error information
+
+### ImportDataWithDeps
+`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` imports protobuf K-lines and maps exported instrument IDs to the IDs of the target database.
+
+Parameters:
+- `dataDir string` - Data directory
+- `numWorkers int` - Number of workers
+- `deps KDataTransferDeps` - Storage and instrument catalog
+- `pb *utils.StagedPrg` - Progress bar
+
+Returns:
+- `*errs.Error` - Error information
 
 ## Utility Functions
 
 ### GetDownTF
+Choose the physical download/storage timeframe for a requested timeframe.
 
-`GetDownTF(timeFrame string) (string, *errs.Error)` chooses the physical download/storage timeframe for a requested timeframe.
+Parameters:
+- `timeFrame string` - Time frame
+
+Returns:
+- `string` - Physical download/storage timeframe
+- `*errs.Error` - Error information
+
+`GetDownTFFor(exs *Instrument, timeFrame string)` is the form that chooses per instrument.
 
 ### GetKlineAggs
+Get all candlestick aggregation configurations.
 
-`GetKlineAggs() []*KlineAgg` returns the configured physical aggregation definitions.
+Returns:
+- `[]*KlineAgg` - List of candlestick aggregation configurations
+
+## Adjustment and corporate actions
+
+- `CorpAction{Sid, ExMS, Type, Ratio, Cash, Currency, PayMS}` is one corporate action taking effect at the ex time `ExMS`. `Type` is `CorpDividend` (cash dividend, `Cash` per share), `CorpSplit` (split, reverse split, bonus issue; `Ratio` new shares per old share), or `CorpRights` (rights issue: `Ratio` new shares per old share at price `Cash`). Reads and writes: `(q *Queries) SaveCorpActions(ctx, items)`, `ListCorpActions(ctx, sid, startMS, endMS)`, `DelCorpActions(ctx, sid, keys...)`.
+- `SyncCorpActions(ctx, q, exchange, ins, sinceMS, untilMS)` downloads corporate actions from a venue with `banexg.CorpActionFetcher` and upserts them; a venue without the capability returns `errs.CodeNotSupport`. `SyncAdjFactors(ctx, q, exchange, ins, untilMS)` extends the adjustment line of an ordinary instrument from the factors the venue publishes, or derives it from the stored corporate actions when the venue publishes none. `SyncAdjustments(ctx, q, exchange, ins, untilMS)` runs both in order.
+- `FactorLine{Sid, Points []AdjPoint}` is the adjustment history of one instrument; `AdjPoint{StartMS, Factor, Share, SubID, Ins}` points ascend by `StartMS`, and the factors are 1 before the first point. `(q *Queries) GetFactorLine(ctx, sid)` returns the shared, read-only line (nil when there are no points); `Adjust(rows, mode, anchorMS)` returns adjusted rows without modifying the input, `Segments(mode, anchorMS, endMS)` returns `[]*AdjInfo`, and `Events(ins, afterMS, untilMS)` returns `[]*AdjEvent`. `(q *Queries) AppendAdjFactors(ctx, sid, points)` appends points and `GetAdjFactors(ctx, sid)` reads the stored points.
+- `AdjEvent` tells that the adjustment changed at `TimeMS`: `Kind` is `AdjEventCorpAction` or `AdjEventRoll`, `PriceRatio` converts earlier prices, `ShareRatio` is the number of shares held per share held before, `LevelRatio` is what price levels such as stop-loss and take-profit are multiplied by, `Actions` are the corporate actions of that ex time, and `PrevSubID`/`SubID` are the contracts before and after a roll.
+- `ParseAdjMode(name string) (int, error)` maps `none`/`pre`/`post` (`AdjModeNone`/`AdjModePre`/`AdjModePost`) to `core.AdjNone`/`AdjFront`/`AdjBehind`; the empty string is pre. `AdjModeName(mode)` is its inverse. `RegisterFieldAdjRule(field string, scale int) bool` declares the adjustment scale of an extension field.
+
+## Membership and groups
+
+- `Membership{Group, Sid, StartMS, EndMS, Weight}` is one interval of an instrument in a group: `EndMS` is exclusive and 0 while it is still a member; `Weight` is a decimal weight, 0 when the source has none. Group names are built by `IndexGroup(symbol)` (`index:000300.SH`), `SectorGroup(scheme, code)` (`sector:SW2021:801010.SI`), and `FlagGroup(flag)` (`flag:risk_warning`); `GroupRiskWarning` and `GroupSuspended` are the built-in flag groups.
+- Reads and writes: `(q *Queries) SaveMemberships(ctx, rows)`, `ListMemberships(ctx, group, sids)`, `MembersAt(ctx, group, tMS)` (point-in-time member sids, ascending), `ListMembershipGroups(ctx, prefix)`.
+- `SyncMembership(ctx, q, exchange, catalog, group, nowMS) (*MembershipSyncResult, *errs.Error)` downloads the membership of a group incrementally from a venue with `banexg.ConstituentFetcher`; symbols that are not in the catalog are not stored and are listed in `Unknown`.
+- `LoadMembershipIndex(ctx, q, groups...)` (an argument ending with `:` is a prefix; without arguments every group is loaded) and `NewMembershipIndex(rows)` build an immutable in-memory index: `Contains(group, sid, tMS)`, `MembersAt(group, tMS)`, `Weight(group, sid, tMS)`, `GroupsOf(prefix, sid, tMS)`, `GroupCode(prefix, sid, tMS)`.
+
+## Fundamentals
+
+- The statements are `FinIncome`, `FinBalance`, `FinCashflow`, and `FinValuation`; `FinTable(statement)` gives the table name (`fin_income`, `fin_balance`, `fin_cashflow`, `fin_valuation`). Stored period kinds (`FinPeriods(statement)`): `quarter`/`annual`/`ttm` for the income and cash-flow statements, `quarter`/`annual` for the balance sheet, `daily` for valuation; the read views add `report` (the latest published fiscal report). `FinSource(statement, period)` is the subscription source name: the table name for the default view, `<table>.<period>` otherwise (such as `fin_income.ttm`).
+- `FinRow{Sid, PubMS, PeriodEnd, Period, Currency, Items map[string]float64}` is one published version of one fiscal period, invisible before `PubMS`. Reads and writes: `(q *Queries) SaveFinReports(ctx, statement, sid, rows, nowMS)`, `ListFinRows(ctx, statement, FinListOptions)`, `ReadFinSeries(ctx, statement, ins, startMS, endMS, limit)` (returns `[]*DataSeries` in publication order). These tables are not read or written through the generic `SeriesStore`.
+- `SyncFinReports(ctx, q, exchange, ins, FinSyncOptions) (*FinSyncResult, *errs.Error)` downloads incrementally; reports without a publication time are stored only when `AssumePubLagMS` is set.
+- Point-in-time reads: `(q *Queries) LoadFinTimelines(ctx, FinLoadOptions) (map[int32]*FinTimeline, *errs.Error)` builds a timeline per instrument, and `FinTimeline.At(tMS)` returns the cursor at that time; `(q *Queries) FinAsOf(ctx, FinAsOfQuery{Statement, Period, Sids, Fields, Times, MaxAgeMS, Mode}) (*FinMatrix, *errs.Error)` returns a times x instruments matrix in one batch. `Fields` are written `<field>` or `<field>@prev|yoy|growth|yoy_growth`; a cell is NaN when no report was visible, the report does not state the field, or it is older than `MaxAgeMS`.
+
+## FX and reference series
+
+- `fx_rate` (`NewFXRateSeriesInfo()`, field `rate`) is carried by the custom instrument `FXInstrument(base, quote)` (scope `ScopeCustom`, symbol `BASE/QUOTE`) and downloaded by `SyncFXRates(ctx, store, exchange, symbol, ins, startMS, endMS)`.
+- `NewFXRates(FXOptions{Base, Pivots, MaxStaleMS, Aliases, Loader}) *FXRates` is a concurrency-safe in-memory FX provider: `Rate(from, to, tsMS) (float64, bool)`, `Convert(amount, from, to, tsMS)`, `Set`/`Put`, `Refresh(ctx)`. `NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})` reads from storage: `fx_rate` first, and `Bars` only when the pair has no row at all.
+- `yield_curve` (`NewYieldCurveSeriesInfo()`) is carried by `YieldCurveInstrument(source, curve, currency)` (symbol `YC:<source>:<curve>`) and downloaded by `SyncYieldCurve(ctx, store, exchange, ins, startMS, endMS)`; `swap_rate` (`NewSwapRateSeriesInfo()`, fields `long`/`short`) is written by `SyncSwapRates(ctx, store, exchange, instruments, nowMS)`.
+- Register the custom instruments with `Catalog.Register` to get their sids.
+
+## Option and bond data
+
+- `Catalog.UnderlyingOf(ins)`: the underlying of an option (`UnderlyingSid`, or resolved from the venue's raw underlying id). `Catalog.OptionChain(OptionChainQuery{UnderlyingSid, AtMS, ExpiryFromMS/ExpiryToMS, StrikeLow/StrikeHigh, MoneynessLow/MoneynessHigh, UnderlyingPrice, Right})`: the point-in-time option chain (only contracts listed, not delisted and not expired at `AtMS`).
+- `NewBondInfoSeriesInfo()`, `SyncBondInfo(ctx, store, exchange, symbol, ins)`, `LoadBondFacts(ctx, store, ins)`: the bond terms series `bond_info` (`BondFacts`: face value, coupon, frequency, issue/maturity, day count, `QtyUnit`, `QuoteMode`).
+- `NewOptGreeksSeriesInfo()`, `SyncOptGreeks(ctx, store, exchange, options)`: the venue greeks series `opt_greeks` (1m).
+- `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`: the newest yield curve published as of `atMS` (linear interpolation between the published tenors); `asOfMS` is the start of that row.
+- Bonds are stored in the `bond` bar family (`bar_bond_<tf>`: the stock family's columns plus optional `yield` and `accrued`).
 
 ## Factor-engine integration
 

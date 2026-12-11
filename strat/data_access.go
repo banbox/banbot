@@ -1,19 +1,17 @@
 package strat
 
 import (
-	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
 	ta "github.com/banbox/banta"
+	"go.uber.org/zap"
 )
-
-var opaqueExchangeCache sync.Map // map[string]bool
 
 // NewDataSub derives a subscription identity from an independent series.
 // A KLineSeriesInfo can have an extension label as its Name; for those columns,
@@ -36,17 +34,15 @@ func NewRefKlineSub(s *StratJob, symbol, timeframe string, warmupNum ...int) *Da
 		if len(warmupNum) > 0 && warmupNum[0] > 0 {
 			warm = warmupNum[0]
 		}
-		var exs *orm.ExSymbol
+		var exs *orm.Instrument
 		sym := strings.TrimSpace(symbol)
 		if sym != "" && sym != "_cur_" {
-			exs, _ = orm.GetExSymbolCur(sym)
-			if exs == nil {
-				exs = &orm.ExSymbol{Exchange: core.ExgName, Market: core.Market, Symbol: sym}
-			}
+			// Without a job there is no runtime to resolve the identity from.
+			exs = &orm.Instrument{Symbol: sym}
 		}
 		return &DataSub{
 			Source:    orm.SeriesSourceKline,
-			ExSymbol:  exs,
+			Ins:       exs,
 			TimeFrame: timeframe,
 			WarmupNum: warm,
 		}
@@ -72,7 +68,7 @@ func (s *StratJob) RefKlineSub(symbol, timeframe string, warmupNum ...int) *Data
 	if sym == "" || sym == "_cur_" {
 		return &DataSub{
 			Source:    orm.SeriesSourceKline,
-			ExSymbol:  s.resolveRefExSymbol("", true),
+			Ins:       s.resolveRefExSymbol("", true),
 			TimeFrame: timeframe,
 			WarmupNum: warm,
 		}
@@ -80,7 +76,7 @@ func (s *StratJob) RefKlineSub(symbol, timeframe string, warmupNum ...int) *Data
 	exs := s.resolveRefExSymbol(sym, true)
 	return &DataSub{
 		Source:    orm.SeriesSourceKline,
-		ExSymbol:  exs,
+		Ins:       exs,
 		TimeFrame: timeframe,
 		WarmupNum: warm,
 	}
@@ -96,9 +92,9 @@ func (s *StratJob) RefEnv(symbol, timeframe string) *ta.BarEnv {
 		return nil
 	}
 	sym := strings.TrimSpace(symbol)
-	if (sym == "" || sym == "_cur_") && s.Symbol != nil && timeframe == s.TimeFrame {
+	if (sym == "" || sym == "_cur_") && s.Ins != nil && timeframe == s.TimeFrame {
 		if s.DataHub != nil {
-			if df := s.DataHub.Get(timeframe, orm.SeriesSourceKline, s.Symbol.ID); df != nil {
+			if df := s.DataHub.Get(timeframe, orm.SeriesSourceKline, s.Ins.ID); df != nil {
 				if env := df.BarEnv(); env != nil {
 					return env
 				}
@@ -117,8 +113,7 @@ func (s *StratJob) RefEnv(symbol, timeframe string) *ta.BarEnv {
 		return s.DataHub.Get(timeframe, orm.SeriesSourceKline, exs.ID).BarEnv()
 	}
 	if s.DataHub != nil && s.effectiveSymbols() == nil && sym != "" && sym != "_cur_" {
-		_, _, normSym, altSym := s.normalizeRefSymbolCandidates(sym)
-		return s.DataHub.findKlineBySymbol(timeframe, normSym, altSym, sym).BarEnv()
+		return s.DataHub.findKlineBySymbol(timeframe, sym).BarEnv()
 	}
 	return nil
 }
@@ -142,16 +137,16 @@ func (s *StratJob) Data(sub *DataSub) *DataFields {
 		key := sub.Key()
 		return s.DataHub.Get(key.TimeFrame, key.Source, key.SID)
 	}
-	exs := sub.ExSymbol
+	exs := sub.Ins
 	if exs == nil {
-		if s.Symbol == nil {
+		if s.Ins == nil {
 			return nil
 		}
-		return s.DataHub.Get(sub.TimeFrame, sub.Source, s.Symbol.ID)
+		return s.DataHub.Get(sub.TimeFrame, sub.Source, s.Ins.ID)
 	}
 	if symbols := s.effectiveSymbols(); symbols != nil {
-		canonical := symbols.GetSymbolByID(exs.ID)
-		if canonical == nil || (canonical != exs && (canonical.Exchange != exs.Exchange || canonical.Market != exs.Market || canonical.Symbol != exs.Symbol)) {
+		canonical := symbols.BySID(exs.ID)
+		if canonical == nil || (canonical != exs && (canonical.Scope != exs.Scope || canonical.Kind != exs.Kind || canonical.Inverse != exs.Inverse || canonical.Symbol != exs.Symbol)) {
 			return nil
 		}
 		exs = canonical
@@ -159,14 +154,14 @@ func (s *StratJob) Data(sub *DataSub) *DataFields {
 	return s.DataHub.Get(sub.TimeFrame, sub.Source, exs.ID)
 }
 
-func (s *StratJob) effectiveSymbols() *orm.SymbolState {
+func (s *StratJob) effectiveSymbols() *orm.Catalog {
 	if s == nil {
 		return nil
 	}
 	if s.symbols != nil {
 		return s.symbols
 	}
-	if s.strategyState != nil && s.strategyState != legacyState {
+	if s.strategyState != nil {
 		return s.strategyState.Symbols
 	}
 	return nil
@@ -179,20 +174,14 @@ func (s *StratJob) effectiveExchange() banexg.BanExchange {
 	if s.runtimeExchange != nil {
 		return s.runtimeExchange
 	}
-	if s.strategyState != nil && s.strategyState != legacyState {
-		if s.strategyState.Exchange != nil {
-			return s.strategyState.Exchange
+	if s.strategyState != nil {
+		if exchange := s.strategyState.exchangeOf(s.Ins); exchange != nil {
+			return exchange
 		}
 		if hooks := s.strategyState.PairUpdateHooks(); hooks.Exchange != nil {
 			return hooks.Exchange
 		}
 		return nil
-	}
-	if hooks := SnapshotPairUpdateHooks(); hooks.Exchange != nil {
-		return hooks.Exchange
-	}
-	if s.symbols == nil && s.runtimeCore == nil {
-		return exg.Default
 	}
 	return nil
 }
@@ -201,11 +190,8 @@ func (s *StratJob) effectiveConfig() *config.Config {
 	if s == nil {
 		return nil
 	}
-	if s.strategyState != nil && s.strategyState != legacyState {
+	if s.strategyState != nil {
 		return s.strategyState.Config
-	}
-	if s.symbols == nil && s.runtimeCore == nil {
-		return &config.Data
 	}
 	return nil
 }
@@ -217,286 +203,205 @@ func (s *StratJob) effectiveCore() *core.State {
 	if s.runtimeCore != nil {
 		return s.runtimeCore
 	}
-	if s.strategyState != nil && s.strategyState != legacyState {
+	if s.strategyState != nil {
 		return s.strategyState.Core
 	}
 	return nil
 }
 
-func (s *StratJob) refMarketContext() (exgName, market, quote, settle string) {
+// refSymbol is the catalog's current version of the job's instrument (the job's own copy when the catalog does not
+// know it), nil for a job without one. References of the job share its venue, asset class and contract form.
+func (s *StratJob) refSymbol() *orm.Instrument {
+	if s == nil || s.Ins == nil {
+		return nil
+	}
+	if s.Ins.ID > 0 {
+		if canonical := s.effectiveSymbols().BySID(s.Ins.ID); canonical != nil {
+			return canonical
+		}
+	}
+	return s.Ins
+}
+
+// refMarketContext is the venue and the market label references of the job resolve in: those of the job's
+// instrument, else the venue of the job's exchange / the first instrument of the catalog. The label is "" when the
+// job's instrument belongs to no market and the runtime has several.
+func (s *StratJob) refMarketContext() (exgName, label string) {
 	symbols := s.effectiveSymbols()
-	if s.Symbol != nil {
-		sym := s.Symbol
-		if symbols != nil && sym.ID > 0 {
-			if canonical := symbols.GetSymbolByID(sym.ID); canonical != nil {
-				sym = canonical
-			}
-		}
-		exgName = sym.Exchange
-		market = sym.Market
-		if sym.Symbol != "" {
-			base0, q0, st0, _ := core.SplitSymbol(sym.Symbol)
-			quote = q0
-			if st0 != "" && !(market == banexg.MarketInverse && st0 == base0) {
-				settle = st0
-			}
+	if sym := s.refSymbol(); sym != nil {
+		exgName = symbols.VenueOf(sym)
+		if market := symbols.MarketFor(sym); market != nil {
+			label = market.Label
 		}
 	}
-	if cfg := s.effectiveConfig(); cfg != nil {
-		if exgName == "" && cfg.Exchange != nil {
-			exgName = cfg.Exchange.Name
-		}
-		if market == "" {
-			market = cfg.MarketType
-		}
-		if quote == "" && len(cfg.StakeCurrency) > 0 {
-			quote = cfg.StakeCurrency[0]
-		}
-	}
-	if coreState := s.effectiveCore(); coreState != nil {
-		if exgName == "" {
-			exgName = coreState.ExgName
-		}
-		if market == "" {
-			market = coreState.Market
-		}
-	}
-	if exgObj := s.effectiveExchange(); exgObj != nil {
-		if info := exgObj.Info(); info != nil {
-			if exgName == "" {
+	if exgName == "" {
+		if exgObj := s.effectiveExchange(); exgObj != nil {
+			if info := exgObj.Info(); info != nil {
 				exgName = info.ID
 			}
-			if market == "" {
-				market = info.MarketType
-			}
 		}
 	}
-	if (exgName == "" || market == "") && symbols != nil {
-		for _, item := range symbols.GetExSymbols("", "") {
+	if exgName == "" && symbols != nil {
+		for _, item := range symbols.ListVenue("") {
 			if item != nil {
-				if exgName == "" {
-					exgName = item.Exchange
-				}
-				if market == "" {
-					market = item.Market
-				}
-				if quote == "" && item.Symbol != "" {
-					_, quote, _, _ = core.SplitSymbol(item.Symbol)
-				}
+				exgName = symbols.VenueOf(item)
 				break
 			}
 		}
 	}
-	isExplicit := (s.strategyState != nil && s.strategyState != legacyState) || s.symbols != nil || s.runtimeCore != nil
-	if !isExplicit {
-		if exgName == "" {
-			exgName = core.ExgName
-		}
-		if market == "" {
-			market = core.Market
-		}
-	}
-	return exgName, market, quote, settle
+	return exgName, label
 }
 
-func (s *StratJob) usesOpaqueSymbols(exgName string) bool {
-	if s != nil {
-		if s.Symbol != nil && strings.Contains(s.Symbol.Symbol, "/") {
-			return false
-		}
-		if exgObj := s.effectiveExchange(); exgObj != nil {
-			_, ok := exgObj.(banexg.PriceSymbolCapability)
-			return ok
-		}
+// lookupRef finds a reference symbol: in the job's market first (a short name such as a base currency is expanded
+// by that market's quote preference), then in any market of the runtime (`label@symbol` names one), then among the
+// instruments of the job's venue (reference data no market lists). A symbol that several markets list is an error.
+func lookupRef(symbols *orm.Catalog, cur *orm.Instrument, exgName, label, symbol string) (*orm.Instrument, *errs.Error) {
+	if symbols == nil || symbol == "" {
+		return nil, nil
 	}
-	exgName = strings.TrimSpace(exgName)
-	if exgName == "" {
-		return false
+	if split, plain := symbols.SplitPairName(symbol); split != "" {
+		label, symbol = split, plain
 	}
-	if cached, ok := opaqueExchangeCache.Load(exgName); ok {
-		return cached.(bool)
-	}
-	opaque := config.ExchangeUsesOpaqueSymbols(exgName)
-	opaqueExchangeCache.Store(exgName, opaque)
-	return opaque
-}
-
-func (s *StratJob) normalizeRefSymbolCandidates(symbol string) (exgName, market, primary, alt string) {
-	exgName, market, quote, settle := s.refMarketContext()
-	symbol = strings.TrimSpace(symbol)
-	if symbol == "" || symbol == "_cur_" {
-		if s.Symbol != nil {
-			primary = s.Symbol.Symbol
-		}
-		return exgName, market, primary, ""
-	}
-	primary = symbol
-	if !strings.Contains(symbol, "/") && !s.usesOpaqueSymbols(exgName) && quote != "" {
-		switch market {
-		case banexg.MarketSpot:
-			primary = fmt.Sprintf("%s/%s", symbol, quote)
-		case banexg.MarketLinear:
-			st := settle
-			if st == "" {
-				st = quote
+	if label != "" {
+		if market := symbols.Markets().Get(label); market != nil {
+			if item, err := symbols.Lookup(symbol, label); err == nil {
+				return item, nil
 			}
-			primary = fmt.Sprintf("%s/%s:%s", symbol, quote, st)
-		case banexg.MarketInverse:
-			primary = fmt.Sprintf("%s/%s:%s", symbol, quote, symbol)
-		}
-	} else if market == banexg.MarketLinear && strings.Contains(symbol, "/") && !strings.Contains(symbol, ":") {
-		_, q, _, _ := core.SplitSymbol(symbol)
-		st := settle
-		if st == "" {
-			st = q
-		}
-		if st != "" {
-			alt = fmt.Sprintf("%s:%s", symbol, st)
+			if name, err := symbols.MarketSymbol(market, symbol); err == nil && name != symbol {
+				if item, err := symbols.Lookup(name, label); err == nil {
+					return item, nil
+				}
+			}
 		}
 	}
-	return exgName, market, primary, alt
+	item, err := symbols.Lookup(symbol)
+	if err != nil && strings.Contains(err.Short(), "ambiguous") {
+		return nil, err
+	}
+	if item == nil && exgName != "" {
+		item = symbols.ResolveVenue(exgName, symbol)
+	}
+	if item == nil {
+		item = refByBase(symbols, cur, exgName, symbol)
+	}
+	return item, nil
 }
 
-func lookupSymbolInState(symbols *orm.SymbolState, exgName, market, cand string) *orm.ExSymbol {
-	if symbols == nil || cand == "" {
+// refByBase reads a short name as a base currency / root: the one instrument of the venue that has that base and
+// the contract form and currencies (asset, kind, inverse, quote, settle) of the job's own instrument. It serves
+// catalogs without bound markets; the fields come from the instruments, nothing is parsed from the names.
+func refByBase(symbols *orm.Catalog, cur *orm.Instrument, exgName, base string) *orm.Instrument {
+	if cur == nil || base == "" {
 		return nil
 	}
-	if exgName != "" && market != "" {
-		if item := symbols.GetExSymbol2(exgName, market, cand); item != nil {
-			return item
+	var found *orm.Instrument
+	for _, item := range symbols.ListVenue(exgName) {
+		if item == nil || item.Base != base || item.Asset != cur.Asset || item.Kind != cur.Kind || item.Inverse != cur.Inverse ||
+			item.Quote != cur.Quote || (!cur.Inverse && item.Settle != cur.Settle) {
+			continue
 		}
+		if found != nil {
+			return nil
+		}
+		found = item
 	}
-	if item, err := symbols.GetExSymbolCur(cand); err == nil && item != nil {
-		return item
-	}
-	return nil
+	return found
 }
 
-func (s *StratJob) resolveRefExSymbol(symbol string, ensure bool) *orm.ExSymbol {
+func (s *StratJob) resolveRefExSymbol(symbol string, ensure bool) *orm.Instrument {
 	if s == nil {
 		return nil
 	}
 	symbols := s.effectiveSymbols()
 	symbol = strings.TrimSpace(symbol)
 	if symbol == "" || symbol == "_cur_" {
-		if s.Symbol == nil {
+		if s.Ins == nil {
 			return nil
 		}
 		if symbols != nil {
-			if canonical := canonicalDataSubSymbol(symbols, s.Symbol); canonical != nil {
+			if canonical := canonicalDataSubSymbol(symbols, s.Ins); canonical != nil {
 				return canonical
 			}
 		}
-		return s.Symbol
+		return s.Ins
 	}
 
-	exgName, market, primary, alt := s.normalizeRefSymbolCandidates(symbol)
-	candidates := []string{primary}
-	if alt != "" && alt != primary {
-		candidates = append(candidates, alt)
-	}
-
-	if symbols != nil {
-		for _, cand := range candidates {
-			if item := lookupSymbolInState(symbols, exgName, market, cand); item != nil {
-				return item
-			}
-		}
-		if ensure && s.inspectEffect == nil {
-			exgObj := s.effectiveExchange()
-			cfg := s.effectiveConfig()
-			coreState := s.effectiveCore()
-			for _, cand := range candidates {
-				if cand == "" {
-					continue
-				}
-				if symbols.Storage() != nil {
-					if exgObj != nil {
-						if cfg != nil {
-							_ = orm.EnsureCurSymbolsWithRuntimeConfigRetired(symbols, exgObj, []string{cand}, cfg, "", coreState, true)
-						} else {
-							_ = orm.EnsureCurSymbolsWithSymbolState(symbols, exgObj, []string{cand})
-						}
-					}
-					if lookupSymbolInState(symbols, exgName, market, cand) == nil && exgName != "" && market != "" {
-						_ = symbols.EnsureSymbols([]*orm.ExSymbol{{Exchange: exgName, Market: market, Symbol: cand}}, exgName)
-					}
-				} else if exgObj != nil {
-					if mar, err := exgObj.GetMarket(cand); err == nil && mar != nil {
-						eName, mType := exgName, market
-						if info := exgObj.Info(); info != nil && eName == "" {
-							eName = info.ID
-						}
-						if mType == "" {
-							mType = mar.Type
-						}
-						symStr := mar.Symbol
-						if symStr == "" {
-							symStr = cand
-						}
-						sid := symbols.NextSID()
-						_ = symbols.CacheExSymbolChecked(&orm.ExSymbol{
-							ID:       sid,
-							Exchange: eName,
-							Market:   mType,
-							Symbol:   symStr,
-							Combined: mar.Combined,
-							ListMs:   mar.Created,
-							DelistMs: mar.Expiry,
-						})
-					}
-				}
-				if item := lookupSymbolInState(symbols, exgName, market, cand); item != nil {
-					return item
-				}
-			}
-		}
+	exgName, label := s.refMarketContext()
+	if symbols == nil {
 		if ensure {
-			target := primary
-			if alt != "" && market == banexg.MarketLinear {
-				target = alt
-			}
-			return &orm.ExSymbol{Exchange: exgName, Market: market, Symbol: target}
+			return s.unresolvedRef(exgName, symbol)
 		}
 		return nil
 	}
-
-	isExplicit := (s.strategyState != nil && s.strategyState != legacyState) || s.runtimeCore != nil
-	if !isExplicit {
-		for _, cand := range candidates {
-			if exgName != "" && market != "" {
-				if item := orm.GetExSymbol2(exgName, market, cand); item != nil {
-					return item
-				}
-			}
-			if item, err := orm.GetExSymbolCur(cand); err == nil && item != nil {
-				return item
+	item, err := lookupRef(symbols, s.refSymbol(), exgName, label, symbol)
+	if err != nil {
+		log.Error("reference symbol is ambiguous", zap.String("symbol", symbol), zap.Error(err))
+		if ensure {
+			return s.unresolvedRef(exgName, symbol)
+		}
+		return nil
+	}
+	if item != nil {
+		return item
+	}
+	if ensure && s.inspectEffect == nil {
+		// the canonical name the job's market gives the symbol (a short name is expanded), else the name itself
+		cand := symbol
+		if _, plain := symbols.SplitPairName(symbol); plain != symbol {
+			cand = plain
+		}
+		if market := symbols.Markets().Get(label); market != nil {
+			if name, err := symbols.MarketSymbol(market, cand); err == nil {
+				cand = name
 			}
 		}
-		if ensure && s.inspectEffect == nil {
-			for _, cand := range candidates {
-				if exg.Default != nil {
-					_ = orm.EnsureCurSymbols([]string{cand})
-				} else if exgName != "" && market != "" {
-					_, _ = orm.EnsureExSymbol(exgName, market, cand)
+		exgObj := s.effectiveExchange()
+		cfg := s.effectiveConfig()
+		coreState := s.effectiveCore()
+		if symbols.Storage() != nil {
+			if exgObj != nil {
+				if cfg != nil {
+					_ = orm.EnsureCurSymbolsWithRuntimeConfigRetired(symbols, exgObj, []string{cand}, cfg, "", coreState, true)
+				} else {
+					_ = orm.EnsureCurSymbolsWithSymbolState(symbols, exgObj, []string{cand})
 				}
-				if exgName != "" && market != "" {
-					if item := orm.GetExSymbol2(exgName, market, cand); item != nil {
-						return item
+			}
+			if it, _ := lookupRef(symbols, s.refSymbol(), exgName, label, cand); it == nil && exgName != "" && label != "" {
+				_ = symbols.EnsureInstruments([]*orm.Instrument{s.unresolvedRef(exgName, cand)}, exgName)
+			}
+		} else if exgObj != nil {
+			if mar, err := exgObj.GetMarket(cand); err == nil && mar != nil {
+				info := exgObj.Info()
+				eName := exgName
+				if info != nil && eName == "" {
+					eName = info.ID
+				}
+				if it, err := orm.NewInstrument(eName, info, mar); err == nil {
+					if it.Symbol == "" {
+						it.Symbol = cand
 					}
-				}
-				if item, err := orm.GetExSymbolCur(cand); err == nil && item != nil {
-					return item
+					it.ID = symbols.NextSID()
+					_ = symbols.CacheChecked(it)
 				}
 			}
 		}
+		if it, _ := lookupRef(symbols, s.refSymbol(), exgName, label, cand); it != nil {
+			return it
+		}
+		return s.unresolvedRef(exgName, cand)
 	}
 	if ensure {
-		target := primary
-		if alt != "" && market == banexg.MarketLinear {
-			target = alt
-		}
-		return &orm.ExSymbol{Exchange: exgName, Market: market, Symbol: target}
+		return s.unresolvedRef(exgName, symbol)
 	}
 	return nil
+}
+
+// unresolvedRef is the identity of a reference the catalog does not know yet (no sid): symbol on the job's venue,
+// with the asset class, contract form and currencies' roles of the job's own instrument.
+func (s *StratJob) unresolvedRef(scope, symbol string) *orm.Instrument {
+	item := &orm.Instrument{Scope: scope, Symbol: symbol}
+	if cur := s.refSymbol(); cur != nil {
+		item.Asset, item.Kind, item.Inverse = cur.Asset, cur.Kind, cur.Inverse
+	}
+	return item
 }

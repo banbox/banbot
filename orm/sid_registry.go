@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -21,9 +22,9 @@ type sidRegistryDB interface {
 
 // SIDRegistryReservation is the canonical identity returned by the shared
 // registry. WriteTS is stable for a logical symbol and makes a QuestDB retry
-// idempotent on exsymbol_q's (sid, ts) dedup key.
+// idempotent on instrument_q's (sid, ts) dedup key.
 type SIDRegistryReservation struct {
-	ExSymbol
+	Instrument
 	WriteTS time.Time
 }
 
@@ -143,23 +144,18 @@ func (r *SymbolSIDRegistry) open(ctx context.Context) (sidRegistryDB, func(), er
 
 func ensureSIDRegistrySchema(ctx context.Context, db sidRegistryDB) error {
 	for _, stmt := range []string{
-		`CREATE SEQUENCE IF NOT EXISTS public.exsymbol_sid_registry_seq AS integer`,
-		`CREATE TABLE IF NOT EXISTS public.exsymbol_sid_registry (
-  exchange  text NOT NULL,
-  market    text NOT NULL,
+		`CREATE SEQUENCE IF NOT EXISTS public.instrument_sid_registry_seq AS integer`,
+		`CREATE TABLE IF NOT EXISTS public.instrument_sid_registry (
+  scope     text NOT NULL,
   symbol    text NOT NULL,
-  sid       integer NOT NULL DEFAULT nextval('public.exsymbol_sid_registry_seq'::regclass),
+  sid       integer NOT NULL DEFAULT nextval('public.instrument_sid_registry_seq'::regclass),
   write_ts  timestamptz NOT NULL DEFAULT clock_timestamp(),
-  exg_real  text NOT NULL DEFAULT '',
-  combined  boolean NOT NULL DEFAULT false,
-  list_ms   bigint NOT NULL DEFAULT 0,
-  delist_ms bigint NOT NULL DEFAULT 0,
-  agg_rules text NOT NULL DEFAULT '',
-		  PRIMARY KEY (exchange, market, symbol),
+  payload   text NOT NULL DEFAULT '',
+		  PRIMARY KEY (scope, symbol),
 	  UNIQUE (sid)
 )`,
-		`ALTER SEQUENCE public.exsymbol_sid_registry_seq
-OWNED BY public.exsymbol_sid_registry.sid`,
+		`ALTER SEQUENCE public.instrument_sid_registry_seq
+OWNED BY public.instrument_sid_registry.sid`,
 		`DO $$
 DECLARE
   max_sid bigint;
@@ -167,12 +163,12 @@ DECLARE
   sequence_called boolean;
 BEGIN
   SELECT COALESCE(MAX(sid), 0) INTO max_sid
-  FROM public.exsymbol_sid_registry;
+  FROM public.instrument_sid_registry;
   SELECT last_value, is_called INTO sequence_sid, sequence_called
-  FROM public.exsymbol_sid_registry_seq;
+  FROM public.instrument_sid_registry_seq;
   IF max_sid > sequence_sid OR (max_sid = sequence_sid AND max_sid > 0 AND NOT sequence_called) THEN
     PERFORM setval(
-      'public.exsymbol_sid_registry_seq'::regclass,
+      'public.instrument_sid_registry_seq'::regclass,
       max_sid,
       max_sid > 0
     );
@@ -187,10 +183,10 @@ $$`,
 	return nil
 }
 
-// Reserve atomically creates or reads canonical IDs for logical symbols.
-// Sequence gaps are expected when concurrent inserts lose a logical-key
-// conflict; uniqueness and the returned row are the correctness boundary.
-func (r *SymbolSIDRegistry) Reserve(ctx context.Context, arg []AddSymbolsParams) ([]SIDRegistryReservation, error) {
+// Reserve atomically creates or reads canonical IDs for instruments. payload keeps the row the first writer
+// asked for, so every writer of an identity publishes the same first version. Sequence gaps are expected when
+// concurrent inserts lose a logical-key conflict; uniqueness and the returned row are the correctness boundary.
+func (r *SymbolSIDRegistry) Reserve(ctx context.Context, arg []*Instrument) ([]SIDRegistryReservation, error) {
 	if len(arg) == 0 {
 		return nil, nil
 	}
@@ -203,29 +199,33 @@ func (r *SymbolSIDRegistry) Reserve(ctx context.Context, arg []AddSymbolsParams)
 	}
 	result := make([]SIDRegistryReservation, 0, len(arg))
 	for _, item := range arg {
-		row := db.QueryRow(ctx, `INSERT INTO public.exsymbol_sid_registry AS r
-  (exchange, market, symbol, exg_real, combined, list_ms, delist_ms, agg_rules)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (exchange, market, symbol)
+		payload, err := sidRegistryPayload(item)
+		if err != nil {
+			return nil, err
+		}
+		row := db.QueryRow(ctx, `INSERT INTO public.instrument_sid_registry AS r
+  (scope, symbol, payload)
+VALUES ($1, $2, $3)
+ON CONFLICT (scope, symbol)
 DO UPDATE SET write_ts = r.write_ts
-RETURNING exchange, market, symbol, sid, write_ts, exg_real, combined, list_ms, delist_ms, agg_rules`,
-			item.Exchange, item.Market, item.Symbol, item.ExgReal, item.Combined,
-			item.ListMs, item.DelistMs, item.AggRules)
+RETURNING scope, symbol, sid, write_ts, payload`,
+			item.Scope, item.Symbol, payload)
 		reservation, scanErr := scanSIDRegistryReservation(row)
 		if scanErr != nil {
-			return nil, fmt.Errorf("reserve SID for %s: %w", exSymbolKey(item.Exchange, item.Market, item.Symbol), scanErr)
+			return nil, fmt.Errorf("reserve SID for %s: %w", item.Key(), scanErr)
 		}
 		result = append(result, reservation)
 	}
 	return result, nil
 }
 
-// Adopt imports an already existing QuestDB symbol into the registry while
+// Adopt imports an already existing QuestDB instrument into the registry while
 // preserving its physical SID. This is required for first deployment against
-// an existing exsymbol_q catalog.
-func (r *SymbolSIDRegistry) Adopt(ctx context.Context, item *ExSymbol) (SIDRegistryReservation, error) {
-	if item == nil || item.ID <= 0 || item.Exchange == "" || item.Market == "" || item.Symbol == "" {
-		return SIDRegistryReservation{}, fmt.Errorf("cannot adopt invalid exchange symbol")
+// an existing instrument_q catalog. A sid registered under another identity is
+// re-keyed first (the instrument was re-scoped).
+func (r *SymbolSIDRegistry) Adopt(ctx context.Context, item *Instrument) (SIDRegistryReservation, error) {
+	if item == nil || item.ID <= 0 || item.Scope == "" || item.Symbol == "" {
+		return SIDRegistryReservation{}, fmt.Errorf("cannot adopt invalid instrument")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -234,22 +234,32 @@ func (r *SymbolSIDRegistry) Adopt(ctx context.Context, item *ExSymbol) (SIDRegis
 	if err != nil {
 		return SIDRegistryReservation{}, err
 	}
-	row := db.QueryRow(ctx, `INSERT INTO public.exsymbol_sid_registry AS r
-  (exchange, market, symbol, sid, exg_real, combined, list_ms, delist_ms, agg_rules)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-ON CONFLICT (exchange, market, symbol)
+	payload, err := sidRegistryPayload(item)
+	if err != nil {
+		return SIDRegistryReservation{}, err
+	}
+	// an instrument that was re-scoped keeps its sid: move the registry row to the identity the catalog now
+	// reports, unless that identity is already registered (the insert below then reports the conflict)
+	if _, err := db.Exec(ctx, `UPDATE public.instrument_sid_registry SET scope = $1, symbol = $2
+WHERE sid = $3 AND (scope <> $1 OR symbol <> $2)
+  AND NOT EXISTS (SELECT 1 FROM public.instrument_sid_registry WHERE scope = $1 AND symbol = $2)`,
+		item.Scope, item.Symbol, item.ID); err != nil {
+		return SIDRegistryReservation{}, fmt.Errorf("re-key SID %d to %s: %w", item.ID, item.Key(), err)
+	}
+	row := db.QueryRow(ctx, `INSERT INTO public.instrument_sid_registry AS r
+  (scope, symbol, sid, payload)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (scope, symbol)
 DO UPDATE SET write_ts = r.write_ts
-RETURNING exchange, market, symbol, sid, write_ts, exg_real, combined, list_ms, delist_ms, agg_rules`,
-		item.Exchange, item.Market, item.Symbol, item.ID, item.ExgReal, item.Combined,
-		item.ListMs, item.DelistMs, item.AggRules)
+RETURNING scope, symbol, sid, write_ts, payload`,
+		item.Scope, item.Symbol, item.ID, payload)
 	reservation, err := scanSIDRegistryReservation(row)
 	if err != nil {
-		return SIDRegistryReservation{}, fmt.Errorf("adopt SID %d for %s: %w", item.ID,
-			exSymbolKey(item.Exchange, item.Market, item.Symbol), err)
+		return SIDRegistryReservation{}, fmt.Errorf("adopt SID %d for %s: %w", item.ID, item.Key(), err)
 	}
 	if reservation.ID != item.ID {
 		return SIDRegistryReservation{}, fmt.Errorf("registry SID conflict for %s: existing=%d physical=%d",
-			exSymbolKey(item.Exchange, item.Market, item.Symbol), reservation.ID, item.ID)
+			item.Key(), reservation.ID, item.ID)
 	}
 	return reservation, nil
 }
@@ -269,11 +279,11 @@ func (r *SymbolSIDRegistry) EnsureSIDFloor(ctx context.Context, floor int32) err
 		return err
 	}
 	_, err = db.Exec(ctx, `SELECT setval(
-  'public.exsymbol_sid_registry_seq'::regclass,
+  'public.instrument_sid_registry_seq'::regclass,
   GREATEST(
-    COALESCE((SELECT MAX(sid) FROM public.exsymbol_sid_registry), 0),
+    COALESCE((SELECT MAX(sid) FROM public.instrument_sid_registry), 0),
     $1::bigint,
-    (SELECT last_value FROM public.exsymbol_sid_registry_seq)
+    (SELECT last_value FROM public.instrument_sid_registry_seq)
   ),
   true
 )`, floor)
@@ -283,11 +293,29 @@ func (r *SymbolSIDRegistry) EnsureSIDFloor(ctx context.Context, floor int32) err
 	return nil
 }
 
+func sidRegistryPayload(item *Instrument) (string, error) {
+	cp := item.Clone()
+	cp.ID, cp.Ver = 0, 0
+	cp.normalize()
+	data, err := json.Marshal(cp)
+	return string(data), err
+}
+
 func scanSIDRegistryReservation(row pgx.Row) (SIDRegistryReservation, error) {
 	var item SIDRegistryReservation
-	err := row.Scan(&item.Exchange, &item.Market, &item.Symbol, &item.ID, &item.WriteTS,
-		&item.ExgReal, &item.Combined, &item.ListMs, &item.DelistMs, &item.AggRules)
-	return item, err
+	var scope, symbol, payload string
+	var sid int32
+	if err := row.Scan(&scope, &symbol, &sid, &item.WriteTS, &payload); err != nil {
+		return item, err
+	}
+	if payload != "" {
+		if err := json.Unmarshal([]byte(payload), &item.Instrument); err != nil {
+			return item, fmt.Errorf("SID registry payload of %s: %w", instrumentKey(scope, symbol), err)
+		}
+	}
+	item.Scope, item.Symbol, item.ID = scope, symbol, sid
+	item.normalize()
+	return item, nil
 }
 
 func (r *SymbolSIDRegistry) Close() {

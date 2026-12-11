@@ -2,23 +2,22 @@ package orm
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
 
 func TestExplicitSymbolStateAllocatorDoesNotReadLegacyConfig(t *testing.T) {
-	previousDataDir, previousDatabase := config.DataDir, config.Database
+	previousDataDir, previousDatabase := config.DataDir, DefaultConfig().Database
 	config.DataDir = t.TempDir()
-	config.Database = &config.DatabaseConfig{Url: "postgres://legacy.example/legacy", DbType: "postgres"}
-	t.Cleanup(func() { config.DataDir, config.Database = previousDataDir, previousDatabase })
+	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgres://legacy.example/legacy", DbType: "postgres"}
+	t.Cleanup(func() { config.DataDir, DefaultConfig().Database = previousDataDir, previousDatabase })
 
-	state := NewSymbolStateWithIdentity("runtime", "spot")
+	state := NewCatalogForVenue("runtime")
 	allocator := state.sidAllocator()
 	if allocator.legacyConfig {
 		t.Fatal("explicit symbol state created a legacy-configured SID allocator")
@@ -29,71 +28,45 @@ func TestExplicitSymbolStateAllocatorDoesNotReadLegacyConfig(t *testing.T) {
 	}
 }
 
-type symbolStateIdentityExchange struct {
-	banexg.BanExchange
-}
-
-func (symbolStateIdentityExchange) Info() *banexg.ExgInfo {
-	panic("identity-bound symbol state consulted exg.Default")
-}
-
-func (symbolStateIdentityExchange) GetMarket(string) (*banexg.Market, *errs.Error) {
-	panic("identity-bound symbol state consulted exg.Default")
-}
-
 func TestSymbolStateInstancesAreIndependent(t *testing.T) {
-	a := NewSymbolState()
-	b := NewSymbolState()
-	aSymbol := &ExSymbol{ID: 1, Exchange: "binance", Market: "spot", Symbol: "A/USDT"}
-	bSymbol := &ExSymbol{ID: 2, Exchange: "binance", Market: "spot", Symbol: "B/USDT"}
-	a.CacheExSymbol(aSymbol)
-	b.CacheExSymbol(bSymbol)
+	a := NewCatalog()
+	b := NewCatalog()
+	aSymbol := &Instrument{ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "A/USDT", Base: "A", Quote: "USDT"}
+	bSymbol := &Instrument{ID: 2, Scope: "binance", Kind: KindSpot, Symbol: "B/USDT", Base: "B", Quote: "USDT"}
+	a.Cache(aSymbol)
+	b.Cache(bSymbol)
 
-	if got := a.GetSymbolByID(1); got == nil || got == aSymbol || got.Symbol != aSymbol.Symbol || a.GetSymbolByID(2) != nil {
-		t.Fatalf("state A symbols leaked: %#v", a.GetExSymbols("", ""))
+	if got := a.BySID(1); got == nil || got == aSymbol || got.Symbol != aSymbol.Symbol || a.BySID(2) != nil {
+		t.Fatalf("state A symbols leaked: %#v", a.ListVenue(""))
 	}
-	if got := b.GetSymbolByID(2); got == nil || got == bSymbol || got.Symbol != bSymbol.Symbol || b.GetSymbolByID(1) != nil {
-		t.Fatalf("state B symbols leaked: %#v", b.GetExSymbols("", ""))
+	if got := b.BySID(2); got == nil || got == bSymbol || got.Symbol != bSymbol.Symbol || b.BySID(1) != nil {
+		t.Fatalf("state B symbols leaked: %#v", b.ListVenue(""))
 	}
 	if a.MaxSID() != 1 || b.MaxSID() != 2 {
 		t.Fatalf("max SID leaked: A=%d B=%d", a.MaxSID(), b.MaxSID())
 	}
 }
 
-func TestSymbolStateIdentityIgnoresGlobalExchangeAndMarket(t *testing.T) {
-	oldExchange, oldMarket, oldDefault := core.ExgName, core.Market, exg.Default
-	t.Cleanup(func() {
-		core.ExgName, core.Market, exg.Default = oldExchange, oldMarket, oldDefault
-	})
+func TestSymbolStateIdentityScopesCurrentSymbolLookup(t *testing.T) {
+	first := NewCatalogForVenue("binance")
+	second := NewCatalogForVenue("okx")
+	first.Cache(&Instrument{ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"})
+	second.Cache(&Instrument{ID: 2, Scope: "okx", Kind: KindPerp, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"})
 
-	first := NewSymbolStateWithIdentity("binance", "spot")
-	second := NewSymbolStateWithIdentity("okx", "linear")
-	first.CacheExSymbol(&ExSymbol{ID: 1, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"})
-	second.CacheExSymbol(&ExSymbol{ID: 2, Exchange: "okx", Market: "linear", Symbol: "BTC/USDT"})
-	core.ExgName, core.Market = "global", "future"
-	exg.Default = symbolStateIdentityExchange{}
-
-	if got, err := first.GetExSymbolCur("BTC/USDT"); err != nil || got == nil || got.ID != 1 {
+	if got, err := first.Resolve("BTC/USDT"); err != nil || got == nil || got.ID != 1 {
 		t.Fatalf("first identity lookup = %+v, err=%v", got, err)
 	}
-	if got, err := second.GetExSymbolCur("BTC/USDT"); err != nil || got == nil || got.ID != 2 {
+	if got, err := second.Resolve("BTC/USDT"); err != nil || got == nil || got.ID != 2 {
 		t.Fatalf("second identity lookup = %+v, err=%v", got, err)
 	}
 }
 
-func TestMapExSymbolsWithSymbolStateDoesNotUseLegacyCatalog(t *testing.T) {
-	oldDefault := exg.Default
-	t.Cleanup(func() { exg.Default = oldDefault })
-	legacyRestore, err := InstallFrozenExSymbols([]*ExSymbol{{
-		ID: 1, Exchange: "state-map", Market: "spot", Symbol: "BTC/USDT",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(legacyRestore)
+func TestMapExSymbolsWithSymbolStateUsesOnlyGivenCatalog(t *testing.T) {
+	other := NewCatalogForVenue("state-map")
+	other.Cache(&Instrument{ID: 1, Scope: "state-map", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"})
 
-	state := NewSymbolStateWithIdentity("state-map", "spot")
-	state.CacheExSymbol(&ExSymbol{ID: 2, Exchange: "state-map", Market: "spot", Symbol: "BTC/USDT"})
+	state := NewCatalogForVenue("state-map")
+	state.Cache(&Instrument{ID: 2, Scope: "state-map", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"})
 	exchange := &localReadExchange{
 		info:   &banexg.ExgInfo{ID: "state-map", MarketType: "spot"},
 		market: &banexg.Market{Symbol: "BTC/USDT", Type: "spot"},
@@ -107,30 +80,36 @@ func TestMapExSymbolsWithSymbolStateDoesNotUseLegacyCatalog(t *testing.T) {
 	}
 }
 
-func TestNewSymbolStateGetExSymbolCurKeepsLegacyGlobalFallback(t *testing.T) {
-	oldExchange, oldMarket, oldDefault := core.ExgName, core.Market, exg.Default
-	t.Cleanup(func() {
-		core.ExgName, core.Market, exg.Default = oldExchange, oldMarket, oldDefault
-	})
+func TestSymbolStateGetExSymbolCurRequiresIdentity(t *testing.T) {
+	state := NewCatalog()
+	state.Cache(&Instrument{ID: 3, Scope: "legacy", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"})
 
-	state := NewSymbolState()
-	state.CacheExSymbol(&ExSymbol{ID: 3, Exchange: "legacy", Market: "spot", Symbol: "ETH/USDT"})
-	core.ExgName, core.Market = "legacy", "spot"
-	exg.Default = nil
+	if got, err := state.Resolve("ETH/USDT"); err == nil || err.Code != core.ErrBadConfig || got != nil {
+		t.Fatalf("identity-less lookup = %+v, err=%v, want ErrBadConfig", got, err)
+	}
+	var missing *Catalog
+	if got, err := missing.Resolve("ETH/USDT"); err == nil || err.Code != core.ErrBadConfig || got != nil {
+		t.Fatalf("nil state lookup = %+v, err=%v, want ErrBadConfig", got, err)
+	}
+	if err := EnsureCurSymbolsWithSymbolState(nil, nil, []string{"ETH/USDT"}); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("nil state ensure error = %v, want ErrBadConfig", err)
+	}
 
-	if got, err := state.GetExSymbolCur("ETH/USDT"); err != nil || got == nil || got.ID != 3 {
-		t.Fatalf("legacy fallback lookup = %+v, err=%v", got, err)
+	bound := NewCatalogForVenue("legacy")
+	bound.Cache(&Instrument{ID: 3, Scope: "legacy", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"})
+	if got, err := bound.Resolve("ETH/USDT"); err != nil || got == nil || got.ID != 3 {
+		t.Fatalf("identity-bound lookup = %+v, err=%v", got, err)
 	}
 }
 
 func TestSymbolStateSubscriptionSetsAreIndependent(t *testing.T) {
-	a := NewSymbolState()
-	b := NewSymbolState()
-	aSymbol := &ExSymbol{ID: 1, Symbol: "A/USDT"}
-	bSymbol := &ExSymbol{ID: 2, Symbol: "B/USDT"}
+	a := NewCatalog()
+	b := NewCatalog()
+	aSymbol := &Instrument{ID: 1, Symbol: "A/USDT", Base: "A", Quote: "USDT"}
+	bSymbol := &Instrument{ID: 2, Symbol: "B/USDT", Base: "B", Quote: "USDT"}
 	a.AddHourSymbol(aSymbol)
 	b.AddHourSymbol(bSymbol)
-	a.Sub1mSymbol(aSymbol.Symbol)
+	a.Sub1mSymbol(aSymbol)
 
 	if got := a.GetHourOnlySymbols(); len(got) != 0 {
 		t.Fatalf("state A hour-only symbols = %#v, want empty", got)
@@ -141,7 +120,7 @@ func TestSymbolStateSubscriptionSetsAreIndependent(t *testing.T) {
 }
 
 func TestSymbolStateConcurrentReadWrite(t *testing.T) {
-	state := NewSymbolState()
+	state := NewCatalog()
 	const count = 200
 	var writers sync.WaitGroup
 	for i := 1; i <= count; i++ {
@@ -149,20 +128,20 @@ func TestSymbolStateConcurrentReadWrite(t *testing.T) {
 		writers.Add(1)
 		go func() {
 			defer writers.Done()
-			symbol := &ExSymbol{ID: int32(i), Exchange: "binance", Market: "spot", Symbol: fmt.Sprintf("PAIR-%d", i)}
-			state.CacheExSymbol(symbol)
+			symbol := &Instrument{ID: int32(i), Scope: "binance", Kind: KindSpot, Symbol: fmt.Sprintf("PAIR-%d", i)}
+			state.Cache(symbol)
 			state.AddHourSymbol(symbol)
 			if i%2 == 0 {
-				state.Sub1mSymbol(symbol.Symbol)
+				state.Sub1mSymbol(symbol)
 			}
-			_ = state.GetSymbolByID(int32(i))
-			_ = state.GetExSymbol2(symbol.Exchange, symbol.Market, symbol.Symbol)
+			_ = state.BySID(int32(i))
+			_ = state.Get(symbol.Scope, symbol.Symbol)
 			_ = state.GetHourOnlySymbols()
 		}()
 	}
 	writers.Wait()
 
-	if got := len(state.GetExSymbols("", "")); got != count {
+	if got := len(state.ListVenue("")); got != count {
 		t.Fatalf("symbol count = %d, want %d", got, count)
 	}
 	if got := len(state.GetHourOnlySymbols()); got != count/2 {
@@ -171,19 +150,19 @@ func TestSymbolStateConcurrentReadWrite(t *testing.T) {
 }
 
 func TestSymbolStateFieldUpdatesPublishSnapshots(t *testing.T) {
-	state := NewSymbolState()
-	input := &ExSymbol{
-		ID: 1, Exchange: "binance", Market: "spot", Symbol: "A/USDT",
+	state := NewCatalog()
+	input := &Instrument{
+		ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "A/USDT", Base: "A", Quote: "USDT",
 		ListMs: 10, DelistMs: 20, AggRules: "old",
 	}
-	state.CacheExSymbol(input)
+	state.Cache(input)
 	state.AddHourSymbol(input)
 
-	oldByID := state.GetSymbolByID(input.ID)
-	oldByKey := state.GetExSymbol2(input.Exchange, input.Market, input.Symbol)
+	oldByID := state.BySID(input.ID)
+	oldByKey := state.Get(input.Scope, input.Symbol)
 	oldHour := state.GetHourOnlySymbols()[input.ID]
-	state.updateAggRules(input.ID, "new", nil)
-	state.updateListMS(input.ID, 30, 40, nil)
+	publishInstrumentEdit(t, state, input.ID, func(next *Instrument) { next.AggRules = "new" })
+	publishInstrumentEdit(t, state, input.ID, func(next *Instrument) { next.ListMs, next.DelistMs = 30, 40 })
 
 	if oldByID.AggRules != "old" || oldByID.ListMs != 10 || oldByID.DelistMs != 20 {
 		t.Fatalf("old ID snapshot changed: %+v", oldByID)
@@ -197,7 +176,7 @@ func TestSymbolStateFieldUpdatesPublishSnapshots(t *testing.T) {
 	if input.AggRules != "old" || input.ListMs != 10 || input.DelistMs != 20 {
 		t.Fatalf("caller-owned input changed: %+v", input)
 	}
-	got := state.GetSymbolByID(input.ID)
+	got := state.BySID(input.ID)
 	if got.AggRules != "new" || got.ListMs != 30 || got.DelistMs != 40 {
 		t.Fatalf("new snapshot missing updates: %+v", got)
 	}
@@ -207,12 +186,12 @@ func TestSymbolStateFieldUpdatesPublishSnapshots(t *testing.T) {
 }
 
 func TestSymbolStateConcurrentFieldSnapshots(t *testing.T) {
-	state := NewSymbolState()
-	state.CacheExSymbol(&ExSymbol{
-		ID: 1, Exchange: "binance", Market: "spot", Symbol: "A/USDT",
+	state := NewCatalog()
+	state.Cache(&Instrument{
+		ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "A/USDT", Base: "A", Quote: "USDT",
 		ListMs: 1, DelistMs: 2, AggRules: "initial",
 	})
-	state.AddHourSymbol(state.GetSymbolByID(1))
+	state.AddHourSymbol(state.BySID(1))
 
 	const iterations = 500
 	start := make(chan struct{})
@@ -223,19 +202,19 @@ func TestSymbolStateConcurrentFieldSnapshots(t *testing.T) {
 			defer wg.Done()
 			<-start
 			for j := 0; j < iterations; j++ {
-				byID := state.GetSymbolByID(1)
+				byID := state.BySID(1)
 				if byID != nil {
 					_ = byID.AggRules
 					_ = byID.ListMs
 					_ = byID.DelistMs
 				}
-				byKey := state.GetExSymbol2("binance", "spot", "A/USDT")
+				byKey := state.Get("binance", "A/USDT")
 				if byKey != nil {
 					_ = byKey.AggRules
 					_ = byKey.ListMs
 					_ = byKey.DelistMs
 				}
-				for _, item := range state.GetExSymbolsByID("binance", "spot") {
+				for _, item := range state.ListSession("binance", "spot") {
 					_ = item.AggRules
 					_ = item.ListMs
 					_ = item.DelistMs
@@ -255,8 +234,8 @@ func TestSymbolStateConcurrentFieldSnapshots(t *testing.T) {
 			defer wg.Done()
 			<-start
 			for j := 0; j < iterations; j++ {
-				state.updateAggRules(1, fmt.Sprintf("rule-%d-%d", writer, j), nil)
-				state.updateListMS(1, int64(j+writer), int64(j+writer+1), nil)
+				publishInstrumentEdit(t, state, 1, func(next *Instrument) { next.AggRules = fmt.Sprintf("rule-%d-%d", writer, j) })
+				publishInstrumentEdit(t, state, 1, func(next *Instrument) { next.ListMs, next.DelistMs = int64(j+writer), int64(j+writer+1) })
 			}
 		}()
 	}
@@ -264,66 +243,84 @@ func TestSymbolStateConcurrentFieldSnapshots(t *testing.T) {
 	wg.Wait()
 }
 
-func TestSymbolStateGetExSymbolsByIDKeepsDuplicateIdentityRows(t *testing.T) {
-	state := NewSymbolState()
-	first := &ExSymbol{ID: 1, Exchange: "macro", Market: "macro", Symbol: "CPI_US", ExgReal: "fred"}
-	second := &ExSymbol{ID: 2, Exchange: "macro", Market: "macro", Symbol: "CPI_US", ExgReal: "wind"}
-	state.CacheExSymbol(first)
-	state.CacheExSymbol(second)
-
-	if got := state.GetExSymbols("macro", "macro"); len(got) != 1 {
-		t.Fatalf("canonical symbols = %#v, want one identity", got)
+// publishInstrumentEdit publishes a new in-memory version of sid the way the store does after a write.
+func publishInstrumentEdit(t testing.TB, state *Catalog, sid int32, edit func(*Instrument)) {
+	t.Helper()
+	next := state.BySID(sid).Clone()
+	edit(next)
+	if err := state.publish(next, nil); err != nil {
+		t.Errorf("publish sid %d: %v", sid, err)
 	}
-	got := state.GetExSymbolsByID("macro", "macro")
+}
+
+func TestCatalogListVenueKeepsDuplicateIdentityRows(t *testing.T) {
+	state := NewCatalog()
+	first := &Instrument{ID: 1, Scope: "macro", Symbol: "CPI_US"}
+	second := &Instrument{ID: 2, Scope: "macro", Symbol: "CPI_US"}
+	state.Cache(first)
+	state.Cache(second)
+
+	if got := state.VenueSymbols("macro"); len(got) != 1 || got["CPI_US"] == nil || got["CPI_US"].ID != 1 {
+		t.Fatalf("canonical symbols = %#v, want one identity owned by the first sid", got)
+	}
+	got := state.ListVenue("macro")
 	if len(got) != 2 || got[1] == nil || got[1] == first || got[1].Symbol != first.Symbol || got[2] == nil || got[2] == second || got[2].Symbol != second.Symbol {
 		t.Fatalf("symbols by ID = %#v, want both SID rows", got)
 	}
 }
 
-func TestSymbolStateSetExSymbolsKeepsDuplicateExgRealRows(t *testing.T) {
-	state := NewSymbolState()
-	items := []*ExSymbol{
-		{ID: 2, Exchange: "macro", Market: "macro", Symbol: "CPI_US", ExgReal: "fred"},
-		{ID: 1, Exchange: "macro", Market: "macro", Symbol: "CPI_US"},
+// A frozen catalog has exactly one sid per identity (the old model kept one row per ExgReal).
+func TestCatalogSetInstrumentsRejectsDuplicateIdentity(t *testing.T) {
+	state := NewCatalog()
+	items := []*Instrument{
+		{ID: 2, Scope: "macro", Symbol: "CPI_US"},
+		{ID: 1, Scope: "macro", Symbol: "CPI_US"},
 	}
-	if err := state.SetExSymbols(items); err != nil {
-		t.Fatalf("SetExSymbols returned error: %v", err)
+	if err := state.SetInstruments(items); err == nil || !strings.Contains(err.Error(), "duplicate frozen instrument") {
+		t.Fatalf("SetInstruments = %v, want a duplicate identity error", err)
 	}
-	if got := state.GetExSymbolsByID("macro", "macro"); len(got) != 2 || got[1] == nil || got[2] == nil {
-		t.Fatalf("symbols by ID = %#v, want both ExgReal rows", got)
+	if state.SymbolCount() != 0 {
+		t.Fatal("a rejected frozen catalog must not be published")
 	}
-	if got := state.GetExSymbol2("macro", "macro", "CPI_US"); got == nil || got.ExgReal != "" {
-		t.Fatalf("canonical symbol = %+v, want generic row", got)
+	// the same symbol in two scopes is two identities
+	if err := state.SetInstruments([]*Instrument{
+		{ID: 2, Scope: "macro", Symbol: "CPI_US"},
+		{ID: 1, Scope: "fred", Symbol: "CPI_US"},
+	}); err != nil {
+		t.Fatalf("SetInstruments returned error: %v", err)
+	}
+	if got := state.Get("fred", "CPI_US"); got == nil || got.ID != 1 {
+		t.Fatalf("fred instrument = %+v", got)
 	}
 }
 
-func TestSymbolStateCanonicalReplacementKeepsMarketCount(t *testing.T) {
-	state := NewSymbolState()
-	state.CacheExSymbol(&ExSymbol{ID: 2, Exchange: "macro", Market: "macro", Symbol: "CPI_US", ExgReal: "fred"})
-	state.CacheExSymbol(&ExSymbol{ID: 1, Exchange: "macro", Market: "macro", Symbol: "CPI_US"})
+func TestCatalogDuplicateIdentityKeepsSymbolCount(t *testing.T) {
+	state := NewCatalog()
+	state.Cache(&Instrument{ID: 2, Scope: "macro", Symbol: "CPI_US"})
+	state.Cache(&Instrument{ID: 1, Scope: "macro", Symbol: "CPI_US"})
 
-	if got := state.MarketCount("macro", "macro"); got != 1 {
-		t.Fatalf("market count after canonical replacement = %d, want 1", got)
+	if got := state.SymbolCount(); got != 1 {
+		t.Fatalf("symbol count with two rows of one identity = %d, want 1", got)
 	}
-	if got := state.GetExSymbol2("macro", "macro", "CPI_US"); got == nil || got.ID != 1 {
-		t.Fatalf("canonical symbol = %+v, want generic SID 1", got)
+	if got := state.Get("macro", "CPI_US"); got == nil || got.ID != 2 {
+		t.Fatalf("canonical symbol = %+v, want the first cached SID 2", got)
 	}
 }
 
 func TestSymbolStateSetExSymbolsClearsReplaceOnlyState(t *testing.T) {
-	state := NewSymbolState()
-	old := &ExSymbol{ID: 1, Exchange: "binance", Market: "spot", Symbol: "OLD/USDT"}
-	state.CacheExSymbol(old)
+	state := NewCatalog()
+	old := &Instrument{ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "OLD/USDT", Base: "OLD", Quote: "USDT"}
+	state.Cache(old)
 	state.AddHourSymbol(old)
 	state.tryListMu.Lock()
 	state.tryListIDs[old.ID] = true
 	state.tryListMu.Unlock()
 
-	newItem := &ExSymbol{ID: 2, Exchange: "binance", Market: "spot", Symbol: "NEW/USDT"}
-	if err := state.SetExSymbols([]*ExSymbol{newItem}); err != nil {
+	newItem := &Instrument{ID: 2, Scope: "binance", Kind: KindSpot, Symbol: "NEW/USDT", Base: "NEW", Quote: "USDT"}
+	if err := state.SetInstruments([]*Instrument{newItem}); err != nil {
 		t.Fatalf("SetExSymbols returned error: %v", err)
 	}
-	if got := state.GetSymbolByID(old.ID); got != nil {
+	if got := state.BySID(old.ID); got != nil {
 		t.Fatalf("old symbol survived replacement: %+v", got)
 	}
 	if got := state.GetHourOnlySymbols(); len(got) != 0 {
@@ -338,23 +335,20 @@ func TestSymbolStateSetExSymbolsClearsReplaceOnlyState(t *testing.T) {
 }
 
 func TestQueriesSymbolStatePropagation(t *testing.T) {
-	explicit := NewSymbolState()
+	explicit := NewCatalog()
 	legacy := New(nil)
 
-	if got := New(nil).WithSymbolState(explicit).WithTx(nil).symbolState(); got != explicit {
+	if got := New(nil).WithCatalog(explicit).WithTx(nil).symbolState(); got != explicit {
 		t.Fatal("WithTx did not preserve explicit symbol state")
 	}
-	if got := legacy.WithSymbolState(explicit).symbolState(); got != explicit {
+	if got := legacy.WithCatalog(explicit).symbolState(); got != explicit {
 		t.Fatal("WithSymbolState did not bind explicit symbol state")
 	}
-	if got := legacy.WithSymbolState(nil).symbolState(); got == nil {
-		t.Fatal("WithSymbolState(nil) did not preserve legacy facade semantics")
+	// There is no process-wide catalog behind an unbound query.
+	if got := legacy.WithCatalog(nil).symbolState(); got != nil {
+		t.Fatal("WithSymbolState(nil) resolved a symbol state that was never bound")
 	}
-
-	frozen := NewSymbolState()
-	previous := swapDefaultSymbolState(frozen)
-	defer swapDefaultSymbolState(previous)
-	if got := legacy.WithSymbolState(nil).symbolState(); got != frozen {
-		t.Fatal("existing legacy Queries did not observe default state replacement")
+	if got := legacy.WithSeriesCatalog(explicit).WithCatalog(nil).symbolState(); got != explicit {
+		t.Fatal("WithSymbolState(nil) dropped the state bound to the query handle")
 	}
 }

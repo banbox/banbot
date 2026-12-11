@@ -1,6 +1,8 @@
 package orm
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,10 +10,15 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 // SIDAllocator coordinates symbol IDs for runtimes that share one storage
-// identity. It is deliberately separate from SymbolState: resetting a runtime
+// identity. It is deliberately separate from Catalog: resetting a runtime
 // must not make a later runtime reuse an ID.
 type SIDAllocator struct {
 	identityMu      sync.RWMutex
@@ -125,10 +132,11 @@ func (a *SIDAllocator) configuredSIDRegistry() (*SymbolSIDRegistry, error) {
 	if a == nil || !a.legacyConfig {
 		return nil, nil
 	}
-	if config.Database == nil || strings.TrimSpace(config.Database.SIDRegistryURL) == "" {
+	dbCfg := defaultDatabase()
+	if dbCfg == nil || strings.TrimSpace(dbCfg.SIDRegistryURL) == "" {
 		return nil, nil
 	}
-	registry, err := NewSymbolSIDRegistry(config.Database.SIDRegistryURL, config.Database.AutoCreate)
+	registry, err := NewSymbolSIDRegistry(dbCfg.SIDRegistryURL, dbCfg.AutoCreate)
 	if err != nil {
 		return nil, err
 	}
@@ -211,65 +219,88 @@ func (a *SIDAllocator) recoveryRootSnapshot() []string {
 	return roots
 }
 
-// SymbolState owns the in-memory symbol indexes and subscription sets for one
-// runtime. Cached symbols are immutable snapshots: writers publish a
-// replacement pointer for metadata changes, while readers can use the cached
-// pointer without taking ownership of mutable caller memory. The package-level
-// API delegates to defaultSymbolState for legacy callers; new runtimes use
-// their own instance directly.
-type SymbolState struct {
+// Catalog is the instrument catalog of one runtime: the in-memory view of the instrument master. It holds
+// instruments of any number of scopes and venues at once and answers, without touching storage:
+//
+//   - BySID(sid): a slice index (sids are hot-path keys);
+//   - Get(scope, symbol): the logical identity;
+//   - ByAlias(source, rawID): an id in a source's own spelling (a venue's symbols are its aliases);
+//   - RuleSet(sid): the instrument's resolved *rule.RuleSet, cached until the instrument changes;
+//   - CalendarOf(sid): its calendar id and time zone.
+//
+// Cached instruments are immutable snapshots: writers publish a replacement pointer for a new version, readers
+// keep the pointer they got. There is no process-wide catalog: every runtime owns and passes its own instance.
+//
+// The optional venue is only the default source of Resolve(symbol), for runtimes that still trade one venue;
+// nothing else in the catalog is tied to it.
+type Catalog struct {
 	mu              sync.RWMutex
 	lifecycleMu     sync.RWMutex
 	storage         *Storage
 	allowLegacyConn bool
 
-	identitySet      bool
-	identityExchange string
-	identityMarket   string
-	extraMarkets     atomic.Pointer[map[string]bool]
-	recoveryMu       sync.RWMutex
-	recoveryRoot     string
+	venue        string
+	recoveryMu   sync.RWMutex
+	recoveryRoot string
 
-	keySymbols map[string]*ExSymbol
-	idSymbols  map[int32]*ExSymbol
-	markets    map[string]int
+	keySymbols map[string]*Instrument
+	idSymbols  map[int32]*Instrument
+	sidIndex   []*Instrument   // idSymbols for sid < catalogSIDIndexLimit, indexed by sid
+	ruleSets   []*rule.RuleSet // parallel to sidIndex, resolved on first use
+	ruleExtra  map[int32]*rule.RuleSet
+	aliases    map[string][]*SymbolAlias // source + "\x00" + raw id, by StartMs
+	sourceSids map[string]map[int32]int  // source -> sid -> number of aliases
 	maxSID     int32
 	allocator  *SIDAllocator
 	generation uint64
+
+	ruleMu    sync.RWMutex
+	resolver  *rule.Resolver
+	profileOf func(*Instrument) string
+
+	// markets are the runtime's market contexts (BindMarkets); marketOf caches sid -> *exg.MarketCtx.
+	markets  atomic.Pointer[exg.Markets]
+	marketOf sync.Map
 
 	tryListMu  sync.Mutex
 	tryListIDs map[int32]bool
 
 	subMu     sync.RWMutex
-	pairs     map[string]*ExSymbol
-	hourPairs map[string]*ExSymbol
+	pairs     map[int32]*Instrument // instruments subscribed on 1m (by sid)
+	hourPairs map[int32]*Instrument // instruments subscribed on hour timeframes only (by sid)
+
+	calendars atomic.Pointer[Calendars] // the runtime's calendar service, see Catalog.Calendars
+
+	factors factorCache // adjustment lines read through this catalog, see Queries.GetFactorLine
+
+	rollRules atomic.Pointer[func(*Instrument) RollRule] // roll rule of continuous instruments, see SetRollRules
 }
 
-func NewSymbolState() *SymbolState {
-	return newSymbolState(nil, "", "", true)
+// catalogSIDIndexLimit bounds the slice index; larger sids (sequence gaps) fall back to the map.
+const catalogSIDIndexLimit = 1 << 20
+
+func NewCatalog() *Catalog {
+	return newCatalog(nil, "", true)
 }
 
-// NewSymbolStateWithAllocator creates a symbol state with an optional shared
-// SID allocator. A nil allocator creates an allocator local to this state.
-// Runtime composition roots should pass their Process-owned allocator when
-// several runtimes can write to the same symbol database.
-func NewSymbolStateWithAllocator(allocator *SIDAllocator) *SymbolState {
-	return newSymbolState(allocator, "", "", false)
+// NewCatalogWithAllocator creates a catalog with an optional shared SID allocator. A nil allocator creates an
+// allocator local to this catalog. Runtime composition roots should pass their Process-owned allocator when
+// several runtimes can write to the same instrument master.
+func NewCatalogWithAllocator(allocator *SIDAllocator) *Catalog {
+	return newCatalog(allocator, "", false)
 }
 
-// NewSymbolStateWithIdentity creates a symbol state bound to one immutable
-// exchange and market.
-func NewSymbolStateWithIdentity(exchange, market string) *SymbolState {
-	return newSymbolState(nil, exchange, market, false)
+// NewCatalogForVenue creates a catalog whose Resolve(symbol) looks symbols up on venue.
+func NewCatalogForVenue(venue string) *Catalog {
+	return newCatalog(nil, venue, false)
 }
 
-// NewSymbolStateWithAllocatorAndIdentity combines a process-owned SID
-// allocator with an immutable exchange/market identity.
-func NewSymbolStateWithAllocatorAndIdentity(allocator *SIDAllocator, exchange, market string) *SymbolState {
-	return newSymbolState(allocator, exchange, market, false)
+// NewCatalogWithAllocatorForVenue combines a process-owned SID allocator with a default venue.
+func NewCatalogWithAllocatorForVenue(allocator *SIDAllocator, venue string) *Catalog {
+	return newCatalog(allocator, venue, false)
 }
 
-func newSymbolState(allocator *SIDAllocator, exchange, market string, allowLegacyConn bool) *SymbolState {
+func newCatalog(allocator *SIDAllocator, venue string, allowLegacyConn bool) *Catalog {
 	if allocator == nil {
 		if allowLegacyConn {
 			allocator = NewSIDAllocator()
@@ -277,40 +308,44 @@ func newSymbolState(allocator *SIDAllocator, exchange, market string, allowLegac
 			allocator = newSIDAllocator("", "")
 		}
 	}
-	return &SymbolState{
-		allowLegacyConn:  allowLegacyConn,
-		identitySet:      exchange != "" && market != "",
-		identityExchange: exchange,
-		identityMarket:   market,
-		keySymbols:       make(map[string]*ExSymbol),
-		idSymbols:        make(map[int32]*ExSymbol),
-		markets:          make(map[string]int),
-		tryListIDs:       make(map[int32]bool),
-		pairs:            make(map[string]*ExSymbol),
-		hourPairs:        make(map[string]*ExSymbol),
-		allocator:        allocator,
+	return &Catalog{
+		allowLegacyConn: allowLegacyConn,
+		venue:           venue,
+		keySymbols:      make(map[string]*Instrument),
+		idSymbols:       make(map[int32]*Instrument),
+		aliases:         make(map[string][]*SymbolAlias),
+		sourceSids:      make(map[string]map[int32]int),
+		tryListIDs:      make(map[int32]bool),
+		pairs:           make(map[int32]*Instrument),
+		hourPairs:       make(map[int32]*Instrument),
+		allocator:       allocator,
 	}
 }
 
-// NewSymbolStateWithStorage creates a symbol catalog whose persistence path
-// is owned by the supplied Storage. The allocator should normally be shared
-// by the Process that owns the Storage so sibling runtimes coordinate SIDs.
-func NewSymbolStateWithStorage(storage *Storage, allocator *SIDAllocator, exchange, market string) *SymbolState {
+// NewCatalogWithStorage creates a catalog whose persistence path is owned by the supplied Storage. The
+// allocator should normally be shared by the Process that owns the Storage so sibling runtimes coordinate SIDs.
+func NewCatalogWithStorage(storage *Storage, allocator *SIDAllocator, venue string) *Catalog {
 	if allocator == nil && storage != nil {
 		allocator = NewSIDAllocatorForStorage(storage.Identity(), "")
 	}
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, exchange, market)
+	state := NewCatalogWithAllocatorForVenue(allocator, venue)
 	if err := state.BindStorage(storage); err != nil {
 		panic(err)
 	}
 	return state
 }
 
-// BindStorage attaches the immutable persistence owner to this symbol state.
-// A state cannot switch storage after it has been used, because doing so would
-// make its in-memory SID catalog ambiguous. Legacy states may remain unbound
-// and continue to use the package compatibility facade.
-func (s *SymbolState) BindStorage(storage *Storage) error {
+// Venue is the default venue of Resolve, "" when the catalog has none.
+func (s *Catalog) Venue() string {
+	if s == nil {
+		return ""
+	}
+	return s.venue
+}
+
+// BindStorage attaches the immutable persistence owner to this catalog. A catalog cannot switch storage after
+// it has been used, because doing so would make its in-memory SID catalog ambiguous.
+func (s *Catalog) BindStorage(storage *Storage) error {
 	if s == nil || storage == nil {
 		return nil
 	}
@@ -318,21 +353,21 @@ func (s *SymbolState) BindStorage(storage *Storage) error {
 	defer s.lifecycleMu.Unlock()
 	if s.storage != nil && s.storage != storage {
 		if s.storage.Identity() != storage.Identity() || s.storage.IsQuestDB() != storage.IsQuestDB() {
-			return fmt.Errorf("symbol state is already bound to %s", s.storage)
+			return fmt.Errorf("instrument catalog is already bound to %s", s.storage)
 		}
 	}
 	if allocator := s.allocator; allocator != nil {
 		namespace := strings.TrimSpace(allocator.Namespace())
 		identity := strings.TrimSpace(storage.Identity())
 		if namespace != "" && identity != "" && namespace != identity {
-			return fmt.Errorf("symbol state allocator identity %q does not match storage identity %q", namespace, identity)
+			return fmt.Errorf("instrument catalog allocator identity %q does not match storage identity %q", namespace, identity)
 		}
 	}
 	s.storage = storage
 	return nil
 }
 
-func (s *SymbolState) Storage() *Storage {
+func (s *Catalog) Storage() *Storage {
 	if s == nil {
 		return nil
 	}
@@ -342,10 +377,8 @@ func (s *SymbolState) Storage() *Storage {
 	return storage
 }
 
-// SIDAllocator returns the process-owned allocator bound to this symbol state.
-// It is a typed, read-only identity accessor used by lifecycle owners when
-// deciding whether a failed construction may release shared allocator state.
-func (s *SymbolState) SIDAllocator() *SIDAllocator {
+// SIDAllocator returns the process-owned allocator bound to this catalog.
+func (s *Catalog) SIDAllocator() *SIDAllocator {
 	if s == nil {
 		return nil
 	}
@@ -355,153 +388,51 @@ func (s *SymbolState) SIDAllocator() *SIDAllocator {
 	return allocator
 }
 
-func (s *SymbolState) acceptsIdentity(exchange, market string) bool {
-	if s == nil || !s.identitySet {
-		return true
-	}
-	if exchange != s.identityExchange {
-		return false
-	}
-	if market == s.identityMarket {
-		return true
-	}
-	extra := s.extraMarkets.Load()
-	return extra != nil && (*extra)[market]
-}
-
-// AcceptsIdentity reports whether this symbol state admits the supplied
-// exchange and market identity (primary market or an explicitly opted-in extra
-// market on the same exchange).
-func (s *SymbolState) AcceptsIdentity(exchange, market string) bool {
-	return s.acceptsIdentity(exchange, market)
-}
-
-// AllowExtraMarkets opts this symbol state into additional market types on its
-// bound exchange (for example allowing "spot" alongside primary "linear").
-// Single-exchange isolation remains enforced.
-func (s *SymbolState) AllowExtraMarkets(markets ...string) {
-	if s == nil || len(markets) == 0 {
-		return
-	}
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	next := make(map[string]bool)
-	if cur := s.extraMarkets.Load(); cur != nil {
-		for k, v := range *cur {
-			if v {
-				next[k] = true
-			}
-		}
-	}
-	changed := false
-	for _, raw := range markets {
-		m := strings.TrimSpace(raw)
-		if m == "" || (s.identitySet && m == s.identityMarket) {
-			continue
-		}
-		if !next[m] {
-			next[m] = true
-			changed = true
-		}
-	}
-	if changed {
-		s.extraMarkets.Store(&next)
-	}
-}
-
-// ExtraMarkets returns the sorted auxiliary market types opted into on this
-// symbol state. An empty slice indicates strict single-market isolation.
-func (s *SymbolState) ExtraMarkets() []string {
+// SetInstruments replaces the in-memory instruments and drops every alias. It does not read or write storage.
+func (s *Catalog) SetInstruments(items []*Instrument) error {
 	if s == nil {
-		return nil
-	}
-	cur := s.extraMarkets.Load()
-	if cur == nil || len(*cur) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(*cur))
-	for m, ok := range *cur {
-		if ok {
-			out = append(out, m)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-func loadDefaultSymbolState() *SymbolState {
-	defaultSymbolStateMu.RLock()
-	state := defaultSymbolState
-	defaultSymbolStateMu.RUnlock()
-	return state
-}
-
-func swapDefaultSymbolState(next *SymbolState) *SymbolState {
-	defaultSymbolStateMu.Lock()
-	previous := defaultSymbolState
-	defaultSymbolState = next
-	defaultSymbolStateMu.Unlock()
-	return previous
-}
-
-// SetExSymbols replaces this state's in-memory symbol indexes. It does not
-// read or write persistent storage.
-func (s *SymbolState) SetExSymbols(items []*ExSymbol) error {
-	if s == nil {
-		return fmt.Errorf("nil SymbolState")
+		return fmt.Errorf("nil Catalog")
 	}
 	allocator := s.sidAllocator()
 	unlockEnsure := allocator.lockEnsure()
 	defer unlockEnsure()
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
-	keys := make(map[string]*ExSymbol, len(items))
-	ids := make(map[int32]*ExSymbol, len(items))
-	markets := make(map[string]int)
+	keys := make(map[string]*Instrument, len(items))
+	ids := make(map[int32]*Instrument, len(items))
 	var maxSID int32
-	for _, item := range items {
-		if item == nil || item.ID <= 0 || item.Exchange == "" || item.Market == "" || item.Symbol == "" {
-			return fmt.Errorf("invalid frozen exchange symbol")
-		}
-		if !s.acceptsIdentity(item.Exchange, item.Market) {
-			return fmt.Errorf("symbol %s:%s:%s does not belong to state identity %s:%s",
-				item.Exchange, item.Market, item.Symbol, s.identityExchange, s.identityMarket)
-		}
-		key := exSymbolKey(item.Exchange, item.Market, item.Symbol, item.ExgReal)
-		if ids[item.ID] != nil {
-			return fmt.Errorf("duplicate frozen exchange symbol: sid=%d", item.ID)
-		}
-		copyItem := *item
-		itemCopy := &copyItem
-		ids[copyItem.ID] = itemCopy
-		if current, exists := keys[key]; !exists {
-			keys[key] = itemCopy
-			markets[fmt.Sprintf("%s:%s", copyItem.Exchange, copyItem.Market)]++
-		} else if current.ExgReal != "" && copyItem.ExgReal == "" {
-			// Keep the same canonical preference as CacheExSymbol: an empty
-			// ExgReal is the generic lookup row, while ID lookup retains both.
-			keys[key] = itemCopy
-		}
-		maxSID = max(maxSID, copyItem.ID)
-	}
 	reservations := make([]sidCachedReservation, 0, len(items))
 	for _, item := range items {
-		key := exSymbolKey(item.Exchange, item.Market, item.Symbol)
-		canonical := keys[key]
-		reservations = append(reservations, sidCachedReservation{
-			key:         key,
-			canonicalID: canonical.ID,
-			physicalID:  item.ID,
-		})
+		if item == nil || item.ID <= 0 || item.Scope == "" || item.Symbol == "" {
+			return fmt.Errorf("invalid frozen instrument")
+		}
+		if ids[item.ID] != nil {
+			return fmt.Errorf("duplicate frozen instrument: sid=%d", item.ID)
+		}
+		itemCopy := item.Clone()
+		itemCopy.normalize()
+		key := itemCopy.Key()
+		if current := keys[key]; current != nil {
+			return fmt.Errorf("duplicate frozen instrument %s: sid=%d and sid=%d", key, current.ID, item.ID)
+		}
+		ids[itemCopy.ID] = itemCopy
+		keys[key] = itemCopy
+		maxSID = max(maxSID, itemCopy.ID)
+		reservations = append(reservations, sidCachedReservation{key: key, canonicalID: item.ID, physicalID: item.ID})
 	}
 	s.mu.Lock()
 	if err := allocator.reserveCachedSIDBatch(reservations); err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("set exchange symbol catalog: %w", err)
+		return fmt.Errorf("set instrument catalog: %w", err)
 	}
 	s.keySymbols = keys
 	s.idSymbols = ids
-	s.markets = markets
+	s.sidIndex, s.ruleSets, s.ruleExtra = nil, nil, nil
+	for _, item := range ids {
+		s.indexLocked(item)
+	}
+	s.aliases = make(map[string][]*SymbolAlias)
+	s.sourceSids = make(map[string]map[int32]int)
 	s.maxSID = maxSID
 	s.generation++
 	s.mu.Unlock()
@@ -513,11 +444,35 @@ func (s *SymbolState) SetExSymbols(items []*ExSymbol) error {
 	return nil
 }
 
-func (s *SymbolState) CacheExSymbol(exs *ExSymbol) {
-	_ = s.CacheExSymbolChecked(exs)
+// indexLocked publishes item in the sid index and drops the rule set cached for its sid.
+func (s *Catalog) indexLocked(item *Instrument) {
+	// Attach the calendar handle: catalog items are fresh clones that readers have not seen yet.
+	s.Calendars().Bind(item)
+	id := int(item.ID)
+	if id <= 0 || id >= catalogSIDIndexLimit {
+		delete(s.ruleExtra, item.ID)
+		return
+	}
+	if id >= len(s.sidIndex) {
+		size := max(id+1, 2*len(s.sidIndex), 256)
+		grown := make([]*Instrument, size)
+		copy(grown, s.sidIndex)
+		rules := make([]*rule.RuleSet, size)
+		copy(rules, s.ruleSets)
+		s.sidIndex, s.ruleSets = grown, rules
+	}
+	s.sidIndex[id], s.ruleSets[id] = item, nil
 }
 
-func (s *SymbolState) CacheExSymbolChecked(exs *ExSymbol) error {
+// Cache publishes an instrument snapshot; see CacheChecked.
+func (s *Catalog) Cache(exs *Instrument) {
+	_ = s.CacheChecked(exs)
+}
+
+// CacheChecked publishes a copy of exs in the catalog. Instruments of any scope are accepted; it fails when the
+// sid is already cached for another (scope, symbol) or the identity is reserved for another sid. A newer version
+// (higher Ver) of a cached sid may carry a new identity: the instrument was re-scoped and the entry moves.
+func (s *Catalog) CacheChecked(exs *Instrument) error {
 	if s == nil {
 		return nil
 	}
@@ -527,40 +482,43 @@ func (s *SymbolState) CacheExSymbolChecked(exs *ExSymbol) error {
 	return s.cacheExSymbolChecked(exs)
 }
 
-func (s *SymbolState) cacheExSymbolChecked(exs *ExSymbol) error {
+func (s *Catalog) cacheExSymbolChecked(exs *Instrument) error {
 	if s == nil || exs == nil {
 		return nil
 	}
-	if !s.acceptsIdentity(exs.Exchange, exs.Market) {
-		return fmt.Errorf("symbol %s:%s:%s does not belong to state identity %s:%s",
-			exs.Exchange, exs.Market, exs.Symbol, s.identityExchange, s.identityMarket)
-	}
-	item := cloneExSymbol(exs)
-	key := exSymbolKey(item.Exchange, item.Market, item.Symbol)
+	item := exs.Clone()
+	item.normalize()
+	key := item.Key()
 	allocator := s.sidAllocator()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if current := s.idSymbols[item.ID]; current != nil && exSymbolKey(current.Exchange, current.Market, current.Symbol) != key {
-		return fmt.Errorf("sid %d is already cached for logical symbol %s, cannot cache %s", item.ID,
-			exSymbolKey(current.Exchange, current.Market, current.Symbol), key)
-	}
-	canonical := s.keySymbols[key]
-	canonicalID := item.ID
-	var replacedID int32
-	if canonical != nil {
-		canonicalID = canonical.ID
-		if canonical.ExgReal != "" && item.ExgReal == "" {
-			canonicalID = item.ID
-			if canonical.ID != item.ID {
-				replacedID = canonical.ID
-			}
+	if current := s.idSymbols[item.ID]; current != nil && current.Key() != key {
+		// A newer version of the sid under another identity is a re-scope written by another catalog (the master
+		// is append-only, versions only grow); anything else is a sid collision.
+		other := s.keySymbols[key]
+		if item.Ver <= current.Ver || other != nil && other.ID != item.ID {
+			return fmt.Errorf("sid %d is already cached for instrument %s, cannot cache %s", item.ID, current.Key(), key)
 		}
+		oldKey := current.Key()
+		if err := allocator.moveSID(oldKey, key, item.ID); err != nil {
+			return err
+		}
+		if s.keySymbols[oldKey] == current {
+			delete(s.keySymbols, oldKey)
+		}
+		s.keySymbols[key] = item
+		s.replaceSymbolLocked(item.ID, item)
+		return nil
+	}
+	canonicalID := item.ID
+	if canonical := s.keySymbols[key]; canonical != nil {
+		canonicalID = canonical.ID
 	}
 	if item.ID > 0 {
 		if canonicalID <= 0 {
 			canonicalID = item.ID
 		}
-		if err := allocator.reserveCachedSID(key, canonicalID, item.ID, replacedID); err != nil {
+		if err := allocator.reserveCachedSID(key, canonicalID, item.ID, 0); err != nil {
 			return err
 		}
 	}
@@ -568,18 +526,9 @@ func (s *SymbolState) cacheExSymbolChecked(exs *ExSymbol) error {
 	return nil
 }
 
-func (s *SymbolState) cacheExSymbolLocked(exs *ExSymbol) {
+func (s *Catalog) cacheExSymbolLocked(exs *Instrument) {
 	if exs == nil {
 		return
-	}
-	if s.keySymbols == nil {
-		s.keySymbols = make(map[string]*ExSymbol)
-	}
-	if s.idSymbols == nil {
-		s.idSymbols = make(map[int32]*ExSymbol)
-	}
-	if s.markets == nil {
-		s.markets = make(map[string]int)
 	}
 	if exs.ID > s.maxSID {
 		s.maxSID = exs.ID
@@ -587,102 +536,94 @@ func (s *SymbolState) cacheExSymbolLocked(exs *ExSymbol) {
 	if s.allocator != nil {
 		s.allocator.observeSID(exs.ID)
 	}
+	old := s.idSymbols[exs.ID]
 	s.idSymbols[exs.ID] = exs
-	key := exSymbolKey(exs.Exchange, exs.Market, exs.Symbol, exs.ExgReal)
-	if cur, ok := s.keySymbols[key]; ok {
-		if cur.ExgReal == "" || exs.ExgReal != "" {
-			return
-		}
-		// Replacing the canonical pointer does not add another logical
-		// exchange/market/symbol identity.
-		s.keySymbols[key] = exs
+	s.indexLocked(exs)
+	key := exs.Key()
+	if cur, ok := s.keySymbols[key]; ok && cur != old && cur.ID != exs.ID {
+		// another sid already owns the identity; this row stays reachable by sid only
 		return
 	}
 	s.keySymbols[key] = exs
-	market := fmt.Sprintf("%s:%s", exs.Exchange, exs.Market)
-	s.markets[market]++
 }
 
-func (s *SymbolState) GetExSymbols(exgName, market string) map[int32]*ExSymbol {
-	res := make(map[int32]*ExSymbol)
+// publish makes next the current version of its sid. base is used as the template when the catalog has no entry.
+func (s *Catalog) publish(next, base *Instrument) error {
+	if s == nil || next == nil {
+		return nil
+	}
+	allocator := s.sidAllocator()
+	unlockEnsure := allocator.lockEnsure()
+	defer unlockEnsure()
+	item := next.Clone()
+	item.normalize()
+	s.mu.Lock()
+	old := s.idSymbols[item.ID]
+	if old == nil {
+		s.mu.Unlock()
+		return s.cacheExSymbolChecked(item)
+	}
+	defer s.mu.Unlock()
+	if oldKey, key := old.Key(), item.Key(); oldKey != key {
+		// the identity moved (a venue reports the listing MIC where it reported an exchange code)
+		if other := s.keySymbols[key]; other != nil && other.ID != item.ID {
+			return fmt.Errorf("instrument %s already belongs to sid %d, cannot move sid %d to it", key, other.ID, item.ID)
+		}
+		if err := allocator.moveSID(oldKey, key, item.ID); err != nil {
+			return err
+		}
+		if s.keySymbols[oldKey] == old {
+			delete(s.keySymbols, oldKey)
+		}
+		s.keySymbols[key] = item
+	}
+	s.replaceSymbolLocked(item.ID, item)
+	return nil
+}
+
+// forget drops an instrument from the in-memory indexes (after it was deleted from the master).
+func (s *Catalog) forget(sid int32) {
 	if s == nil {
-		return res
+		return
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, exs := range s.keySymbols {
-		if exgName != "" && exs.Exchange != exgName {
-			continue
+	s.mu.Lock()
+	if old := s.idSymbols[sid]; old != nil {
+		delete(s.idSymbols, sid)
+		if s.keySymbols[old.Key()] == old {
+			delete(s.keySymbols, old.Key())
 		}
-		if market != "" && exs.Market != market {
-			continue
+		if int(sid) < len(s.sidIndex) {
+			s.sidIndex[sid], s.ruleSets[sid] = nil, nil
 		}
-		res[exs.ID] = exs
+		delete(s.ruleExtra, sid)
 	}
-	return res
+	s.mu.Unlock()
 }
 
-// GetExSymbolsByID returns every cached SID, including non-canonical rows that
-// share an exchange, market, and symbol with another row.
-func (s *SymbolState) GetExSymbolsByID(exgName, market string) map[int32]*ExSymbol {
-	res := make(map[int32]*ExSymbol)
-	if s == nil {
-		return res
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for id, exs := range s.idSymbols {
-		if exgName != "" && exs.Exchange != exgName {
-			continue
-		}
-		if market != "" && exs.Market != market {
-			continue
-		}
-		res[id] = exs
-	}
-	return res
-}
-
-func (s *SymbolState) GetExSymbolMap(exgName, market string) map[string]*ExSymbol {
-	res := make(map[string]*ExSymbol)
-	if s == nil {
-		return res
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, exs := range s.keySymbols {
-		if exgName != "" && exs.Exchange != exgName {
-			continue
-		}
-		if market != "" && exs.Market != market {
-			continue
-		}
-		if cur, ok := res[exs.Symbol]; !ok || cur.ExgReal != "" && exs.ExgReal == "" {
-			res[exs.Symbol] = exs
-		}
-	}
-	return res
-}
-
-func (s *SymbolState) GetSymbolByID(id int32) *ExSymbol {
+// BySID returns the current version of an instrument: a slice index under a read lock.
+func (s *Catalog) BySID(id int32) *Instrument {
 	if s == nil {
 		return nil
 	}
 	s.mu.RLock()
-	item := s.idSymbols[id]
+	var item *Instrument
+	if id > 0 && int(id) < len(s.sidIndex) {
+		item = s.sidIndex[id]
+	} else {
+		item = s.idSymbols[id]
+	}
 	s.mu.RUnlock()
 	return item
 }
 
-func (s *SymbolState) GetExSymbol2(exgName, market, symbol string, _ ...string) *ExSymbol {
+// Get returns the instrument with the logical identity (scope, symbol).
+func (s *Catalog) Get(scope, symbol string) *Instrument {
 	if s == nil {
 		return nil
 	}
 	// Build the key in a stack buffer; the map lookup with string(buf) does not allocate.
 	var stack [96]byte
-	buf := append(stack[:0], exgName...)
-	buf = append(buf, ':')
-	buf = append(buf, market...)
+	buf := append(stack[:0], scope...)
 	buf = append(buf, ':')
 	buf = append(buf, symbol...)
 	s.mu.RLock()
@@ -691,7 +632,282 @@ func (s *SymbolState) GetExSymbol2(exgName, market, symbol string, _ ...string) 
 	return item
 }
 
-func (s *SymbolState) SymbolCount() int {
+func aliasKey(source, rawID string) string {
+	return source + "\x00" + rawID
+}
+
+// ByAlias returns the instrument a source currently calls rawID: its open-ended alias, else the latest one.
+func (s *Catalog) ByAlias(source, rawID string) *Instrument {
+	return s.byAlias(source, rawID, -1)
+}
+
+// ByAliasAt returns the instrument a source called rawID at atMS (codes are renamed and reused over time).
+func (s *Catalog) ByAliasAt(source, rawID string, atMS int64) *Instrument {
+	return s.byAlias(source, rawID, atMS)
+}
+
+func (s *Catalog) byAlias(source, rawID string, atMS int64) *Instrument {
+	if s == nil {
+		return nil
+	}
+	var stack [96]byte
+	buf := append(stack[:0], source...)
+	buf = append(buf, 0)
+	buf = append(buf, rawID...)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := s.aliases[string(buf)]
+	if atMS < 0 {
+		for i := len(list) - 1; i >= 0; i-- {
+			if list[i].EndMs == 0 {
+				return s.idSymbols[list[i].Sid]
+			}
+		}
+		if len(list) > 0 {
+			return s.idSymbols[list[len(list)-1].Sid]
+		}
+		return nil
+	}
+	for i := len(list) - 1; i >= 0; i-- {
+		if a := list[i]; a.StartMs <= atMS && (a.EndMs == 0 || atMS < a.EndMs) {
+			return s.idSymbols[a.Sid]
+		}
+	}
+	return nil
+}
+
+// ResolveVenue returns the instrument a venue trades or quotes as symbol: the venue's alias (a venue's banexg
+// symbols are its aliases), else the instrument scoped to the venue itself (OTC, crypto, frozen catalogs).
+func (s *Catalog) ResolveVenue(venue, symbol string) *Instrument {
+	if item := s.ByAlias(venue, symbol); item != nil {
+		return item
+	}
+	return s.Get(venue, symbol)
+}
+
+// Resolve looks a canonical symbol up in the runtime's markets (BindMarkets): it is Lookup without a market label,
+// so a symbol that two markets list is an ambiguity error. Code that knows the market passes it to Lookup or
+// carries the instrument itself. A catalog without markets falls back to its default venue (NewCatalogForVenue).
+func (s *Catalog) Resolve(symbol string) (*Instrument, *errs.Error) {
+	return s.Lookup(symbol)
+}
+
+// ResolveExchange looks symbol up on the venue of exchange. Database loading remains an explicit composition
+// concern; callers should populate the catalog before entering a running data path.
+func (s *Catalog) ResolveExchange(exchange banexg.BanExchange, symbol string) (*Instrument, *errs.Error) {
+	if s == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "instrument catalog is required to resolve %s", symbol)
+	}
+	if exchange == nil || exchange.Info() == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
+	}
+	if item := s.ResolveVenue(exchange.Info().ID, symbol); item != nil {
+		return item, nil
+	}
+	return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not exist in %d cache", symbol, s.SymbolCount())
+}
+
+// hasAlias reports whether exactly this alias row is cached.
+func (s *Catalog) hasAlias(a *SymbolAlias) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, cur := range s.aliases[aliasKey(a.Source, a.RawID)] {
+		if *cur == *a {
+			return true
+		}
+	}
+	return false
+}
+
+// CacheAlias publishes an alias in memory (storage is written by CatalogQueries.SaveAliases).
+func (s *Catalog) CacheAlias(a *SymbolAlias) {
+	if s != nil && a != nil {
+		s.applyAlias(a, false)
+	}
+}
+
+// SetAliases replaces the in-memory aliases.
+func (s *Catalog) SetAliases(list []*SymbolAlias) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.aliases = make(map[string][]*SymbolAlias)
+	s.sourceSids = make(map[string]map[int32]int)
+	s.mu.Unlock()
+	for _, a := range list {
+		s.CacheAlias(a)
+	}
+}
+
+func (s *Catalog) applyAlias(a *SymbolAlias, del bool) {
+	key := aliasKey(a.Source, a.RawID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.aliases[key]
+	sids := s.sourceSids[a.Source]
+	for i, cur := range list {
+		if cur.StartMs == a.StartMs {
+			list = append(list[:i:i], list[i+1:]...)
+			if sids[cur.Sid]--; sids[cur.Sid] <= 0 {
+				delete(sids, cur.Sid)
+			}
+			break
+		}
+	}
+	if !del {
+		cp := *a
+		list = append(list, &cp)
+		slices.SortFunc(list, func(x, y *SymbolAlias) int { return cmp.Compare(x.StartMs, y.StartMs) })
+		if sids == nil {
+			sids = make(map[int32]int)
+			s.sourceSids[a.Source] = sids
+		}
+		sids[a.Sid]++
+	}
+	if len(list) == 0 {
+		delete(s.aliases, key)
+	} else {
+		s.aliases[key] = list
+	}
+}
+
+// Aliases returns the cached aliases of one instrument (sid > 0) or of every instrument, ordered.
+func (s *Catalog) Aliases(sid int32) []*SymbolAlias {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	var out []*SymbolAlias
+	for _, list := range s.aliases {
+		for _, a := range list {
+			if sid <= 0 || a.Sid == sid {
+				cp := *a
+				out = append(out, &cp)
+			}
+		}
+	}
+	s.mu.RUnlock()
+	slices.SortFunc(out, func(x, y *SymbolAlias) int {
+		return cmp.Or(cmp.Compare(x.Source, y.Source), cmp.Compare(x.RawID, y.RawID), cmp.Compare(x.StartMs, y.StartMs))
+	})
+	return out
+}
+
+// VenueOf names the venue an instrument is reached through, for the code that still asks an instrument for
+// "its exchange": the catalog's default venue when it lists the instrument, else the first venue with an alias,
+// else the scope (OTC and crypto instruments are scoped to their venue). Runtimes with a market context per
+// instrument should not need it.
+func (s *Catalog) VenueOf(ins *Instrument) string {
+	if ins == nil {
+		return ""
+	}
+	if s == nil {
+		return ins.Scope
+	}
+	if market := s.MarketOf(ins); market != nil {
+		return market.DataVenueID()
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.venue != "" && (ins.Scope == s.venue || s.sourceSids[s.venue][ins.ID] > 0) {
+		return s.venue
+	}
+	best := ""
+	for source, sids := range s.sourceSids {
+		if sids[ins.ID] > 0 && (best == "" || source < best) {
+			best = source
+		}
+	}
+	if best == "" {
+		best = ins.Scope
+	}
+	return best
+}
+
+// OnVenue reports whether venue lists the instrument: it is scoped to the venue or has an alias there.
+func (s *Catalog) OnVenue(ins *Instrument, venue string) bool {
+	if s == nil || ins == nil {
+		return false
+	}
+	if ins.Scope == venue {
+		return true
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.sourceSids[venue][ins.ID] > 0
+}
+
+func (s *Catalog) onVenueLocked(ins *Instrument, venue string) bool {
+	return venue == "" || ins.Scope == venue || s.sourceSids[venue][ins.ID] > 0
+}
+
+// ListVenue returns the instruments a venue lists (scoped to it or aliased by it), by sid; venue "" = every
+// instrument. A caller that wants the instruments of one configured market uses ListMarket.
+func (s *Catalog) ListVenue(venue string) map[int32]*Instrument {
+	res := make(map[int32]*Instrument)
+	if s == nil {
+		return res
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for id, exs := range s.idSymbols {
+		if s.onVenueLocked(exs, venue) {
+			res[id] = exs
+		}
+	}
+	return res
+}
+
+// ListSession returns the instruments a banexg session lists: those of venue whose contract form is listed under
+// marketType (spot / linear / inverse / option, "" = every form). It is only for callers that hold a banexg
+// session (exchange id + ExgInfo.MarketType); everything else selects by market (ListMarket) or by kind.
+func (s *Catalog) ListSession(venue, marketType string) map[int32]*Instrument {
+	res := s.ListVenue(venue)
+	if marketType == "" {
+		return res
+	}
+	for id, ins := range res {
+		if exg.MarketTypeOf(ins.Kind, ins.Inverse) != marketType {
+			delete(res, id)
+		}
+	}
+	return res
+}
+
+// SelectVenue returns the instruments of venue picked by selector: "" = all, a label of a bound market = the
+// instruments of that market, else a contract form (spot / perp / future / option).
+func (s *Catalog) SelectVenue(venue, selector string) map[int32]*Instrument {
+	res := s.ListVenue(venue)
+	if selector == "" {
+		return res
+	}
+	market := s.markets.Load().Get(selector)
+	for id, ins := range res {
+		if market != nil && !s.InMarket(ins, market) || market == nil && ins.Kind != selector {
+			delete(res, id)
+		}
+	}
+	return res
+}
+
+// VenueSymbols is ListVenue keyed by symbol.
+func (s *Catalog) VenueSymbols(venue string) map[string]*Instrument {
+	res := make(map[string]*Instrument)
+	if s == nil {
+		return res
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, exs := range s.keySymbols {
+		if s.onVenueLocked(exs, venue) {
+			res[exs.Symbol] = exs
+		}
+	}
+	return res
+}
+
+func (s *Catalog) SymbolCount() int {
 	if s == nil {
 		return 0
 	}
@@ -701,17 +917,178 @@ func (s *SymbolState) SymbolCount() int {
 	return count
 }
 
-func (s *SymbolState) MarketCount(exchange, market string) int {
+// MarketCount is len(ListVenue(venue)).
+func (s *Catalog) MarketCount(venue string) int {
 	if s == nil {
 		return 0
 	}
 	s.mu.RLock()
-	count := s.markets[fmt.Sprintf("%s:%s", exchange, market)]
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
+	count := 0
+	for _, exs := range s.idSymbols {
+		if s.onVenueLocked(exs, venue) {
+			count++
+		}
+	}
 	return count
 }
 
-func (s *SymbolState) MaxSID() int32 {
+var embeddedRuleResolver = sync.OnceValues(rule.NewResolver)
+
+// EmbeddedRuleResolver is the process-wide resolver of the embedded rule profiles, built once (parsing every
+// profile costs milliseconds per runtime otherwise). It is shared between catalogs: never Load into it, build a
+// resolver of its own (rule.NewResolver) for overlays and pass it to SetRuleProfiles.
+func EmbeddedRuleResolver() (*rule.Resolver, error) { return embeddedRuleResolver() }
+
+// SetRuleProfiles sets how RuleSet resolves rules: the resolver holding the profiles and the function that
+// names the profile of an instrument. nil keeps the default of either (rule.NewResolver with the embedded
+// profiles, DefaultRuleProfile). Cached rule sets are dropped.
+func (s *Catalog) SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instrument) string) {
+	if s == nil {
+		return
+	}
+	s.ruleMu.Lock()
+	if resolver != nil {
+		s.resolver = resolver
+	}
+	if profileOf != nil {
+		s.profileOf = profileOf
+	}
+	s.ruleMu.Unlock()
+	s.mu.Lock()
+	clear(s.ruleSets)
+	s.ruleExtra = nil
+	s.mu.Unlock()
+}
+
+// RuleSet returns the resolved rules of an instrument. The first call per instrument version compiles them
+// (rule.Resolver, profile chosen by the profile function); later calls are a slice lookup.
+func (s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error) {
+	if s == nil {
+		return nil, fmt.Errorf("instrument catalog is required")
+	}
+	idx := sid > 0 && int(sid) < catalogSIDIndexLimit
+	s.mu.RLock()
+	var item *Instrument
+	var rs *rule.RuleSet
+	if idx && int(sid) < len(s.sidIndex) {
+		item, rs = s.sidIndex[sid], s.ruleSets[sid]
+	} else if !idx {
+		item, rs = s.idSymbols[sid], s.ruleExtra[sid]
+	}
+	s.mu.RUnlock()
+	if rs != nil {
+		return rs, nil
+	}
+	if item == nil {
+		return nil, fmt.Errorf("rule set: sid %d is not in the instrument catalog", sid)
+	}
+	s.ruleMu.Lock()
+	if s.resolver == nil {
+		resolver, err := EmbeddedRuleResolver()
+		if err != nil {
+			s.ruleMu.Unlock()
+			return nil, err
+		}
+		s.resolver = resolver
+	}
+	resolver, profileOf := s.resolver, s.profileOf
+	s.ruleMu.Unlock()
+	if profileOf == nil {
+		profileOf = DefaultRuleProfile
+	}
+	profile := profileOf(item)
+	if profile == "" {
+		return nil, fmt.Errorf("rule set: no rule profile for instrument %s (asset %s, kind %s)", item.Key(), item.Asset, item.Kind)
+	}
+	spec, err := item.Spec()
+	if err != nil {
+		return nil, err
+	}
+	// the market's own rule patches (`markets.<label>.rules`): class < the instrument's stored overrides < symbol
+	if market := s.MarketOf(item); market != nil {
+		if class, own := market.RulePatches(item.Symbol); class != nil || own != nil {
+			spec.Override = rule.MergePatches(class, spec.Override, own)
+		}
+	}
+	rs, err = resolver.Resolve(profile, &spec)
+	if err != nil {
+		return nil, fmt.Errorf("rule set of %s: %w", item.Key(), err)
+	}
+	s.mu.Lock()
+	if idx {
+		if int(sid) < len(s.sidIndex) && s.sidIndex[sid] == item {
+			s.ruleSets[sid] = rs
+		}
+	} else if s.idSymbols[sid] == item {
+		if s.ruleExtra == nil {
+			s.ruleExtra = make(map[int32]*rule.RuleSet)
+		}
+		s.ruleExtra[sid] = rs
+	}
+	s.mu.Unlock()
+	return rs, nil
+}
+
+// ResolveRules resolves the rule set of every cached instrument (start-up warm-up) and returns the first error
+// per failing instrument joined; instruments without a profile are reported, not skipped silently.
+func (s *Catalog) ResolveRules() error {
+	var errList []error
+	for sid := range s.ListVenue("") {
+		if _, err := s.RuleSet(sid); err != nil {
+			errList = append(errList, err)
+		}
+	}
+	return errors.Join(errList...)
+}
+
+// CalendarOf returns the calendar id and time zone of an instrument (exg.CalendarRefOf at the time it was
+// synced); ok is false when the instrument is unknown or has no calendar yet.
+func (s *Catalog) CalendarOf(sid int32) (id, tz string, ok bool) {
+	item := s.BySID(sid)
+	if item == nil || item.CalendarID == "" {
+		return "", "", false
+	}
+	return item.CalendarID, item.TZ, true
+}
+
+// defaultRuleProfiles names the embedded rule profile of an asset family by the currency its instruments are
+// priced in: data, until the markets configuration assigns profiles explicitly.
+var defaultRuleProfiles = map[string]map[string]string{
+	banexg.AssetStock:  {"CNY": "cn_stock", "HKD": "hk_stock", "USD": "us_stock"},
+	banexg.AssetFuture: {"CNY": "cn_future", "USD": "us_future"},
+}
+
+var defaultRuleProfileAssets = map[string]string{
+	banexg.AssetCrypto: "crypto", banexg.AssetForex: "forex", banexg.AssetCFD: "forex", banexg.AssetBond: "bond",
+}
+
+var defaultRuleProfileFamilies = map[string]string{
+	banexg.AssetStock: banexg.AssetStock, banexg.AssetETF: banexg.AssetStock, banexg.AssetIndex: banexg.AssetStock,
+	banexg.AssetFuture: banexg.AssetFuture,
+}
+
+// DefaultRuleProfile derives a rule profile from the instrument's asset class and pricing currency. "" means
+// none is known: the caller must configure one (SetRuleProfiles).
+func DefaultRuleProfile(ins *Instrument) string {
+	if ins == nil {
+		return ""
+	}
+	asset := ins.Asset
+	if asset == "" {
+		asset = banexg.AssetCrypto
+	}
+	if profile := defaultRuleProfileAssets[asset]; profile != "" {
+		return profile
+	}
+	byCurrency := defaultRuleProfiles[defaultRuleProfileFamilies[asset]]
+	if profile := byCurrency[ins.Quote]; profile != "" {
+		return profile
+	}
+	return byCurrency[ins.Settle]
+}
+
+func (s *Catalog) MaxSID() int32 {
 	if s == nil {
 		return 0
 	}
@@ -721,7 +1098,7 @@ func (s *SymbolState) MaxSID() int32 {
 	return id
 }
 
-func (s *SymbolState) ObserveSID(id int32) {
+func (s *Catalog) ObserveSID(id int32) {
 	if s == nil {
 		return
 	}
@@ -733,7 +1110,7 @@ func (s *SymbolState) ObserveSID(id int32) {
 	s.mu.Unlock()
 }
 
-func (s *SymbolState) NextSID() int32 {
+func (s *Catalog) NextSID() int32 {
 	if s == nil {
 		return 0
 	}
@@ -743,7 +1120,7 @@ func (s *SymbolState) NextSID() int32 {
 	return nextSymbolSID(allocator, s)
 }
 
-func (s *SymbolState) SetMaxSID(id int32) {
+func (s *Catalog) SetMaxSID(id int32) {
 	if s == nil {
 		return
 	}
@@ -753,7 +1130,7 @@ func (s *SymbolState) SetMaxSID(id int32) {
 	s.mu.Unlock()
 }
 
-func (s *SymbolState) sidAllocator() *SIDAllocator {
+func (s *Catalog) sidAllocator() *SIDAllocator {
 	if s == nil {
 		return nil
 	}
@@ -770,74 +1147,25 @@ func (s *SymbolState) sidAllocator() *SIDAllocator {
 	return allocator
 }
 
-func (s *SymbolState) updateAggRules(id int32, aggRules string, base *ExSymbol) *ExSymbol {
-	return s.updateSymbol(id, base, func(exs *ExSymbol) {
-		exs.AggRules = aggRules
-	})
-}
-
-func (s *SymbolState) updateListMS(id int32, listMS, delistMS int64, base *ExSymbol) *ExSymbol {
-	return s.updateSymbol(id, base, func(exs *ExSymbol) {
-		exs.ListMs = listMS
-		exs.DelistMs = delistMS
-	})
-}
-
-func (s *SymbolState) updateSymbol(id int32, base *ExSymbol, update func(*ExSymbol)) *ExSymbol {
-	if s == nil {
-		return nil
-	}
-	allocator := s.sidAllocator()
-	unlockEnsure := allocator.lockEnsure()
-	defer unlockEnsure()
-	s.mu.RLock()
-	item := s.idSymbols[id]
-	s.mu.RUnlock()
-	if item == nil {
-		if base == nil {
-			return nil
-		}
-		next := cloneExSymbol(base)
-		next.ID = id
-		update(next)
-		if err := s.cacheExSymbolChecked(next); err != nil {
-			return nil
-		}
-		return s.GetSymbolByID(id)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := exSymbolKey(item.Exchange, item.Market, item.Symbol)
-	canonical := s.keySymbols[key]
-	if canonical != nil && canonical.ID > 0 {
-		if err := allocator.reserveCachedSID(key, canonical.ID, item.ID, 0); err != nil {
-			return nil
-		}
-	}
-	next := *item
-	update(&next)
-	s.replaceSymbolLocked(id, &next)
-	return &next
-}
-
-func (s *SymbolState) replaceSymbolLocked(id int32, next *ExSymbol) {
+func (s *Catalog) replaceSymbolLocked(id int32, next *Instrument) {
 	old := s.idSymbols[id]
 	s.idSymbols[id] = next
+	s.indexLocked(next)
 	for key, item := range s.keySymbols {
 		if item == old || item != nil && item.ID == id {
 			s.keySymbols[key] = next
 		}
 	}
 	s.subMu.Lock()
-	for symbol, item := range s.hourPairs {
+	for sid, item := range s.hourPairs {
 		if item != nil && item.ID == id {
-			s.hourPairs[symbol] = next
+			s.hourPairs[sid] = next
 		}
 	}
 	s.subMu.Unlock()
 }
 
-func (s *SymbolState) Reset() {
+func (s *Catalog) Reset() {
 	if s == nil {
 		return
 	}
@@ -847,9 +1175,11 @@ func (s *SymbolState) Reset() {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	s.mu.Lock()
-	s.keySymbols = make(map[string]*ExSymbol)
-	s.idSymbols = make(map[int32]*ExSymbol)
-	s.markets = make(map[string]int)
+	s.keySymbols = make(map[string]*Instrument)
+	s.idSymbols = make(map[int32]*Instrument)
+	s.sidIndex, s.ruleSets, s.ruleExtra = nil, nil, nil
+	s.aliases = make(map[string][]*SymbolAlias)
+	s.sourceSids = make(map[string]map[int32]int)
 	s.maxSID = 0
 	s.generation++
 	s.mu.Unlock()
@@ -859,53 +1189,50 @@ func (s *SymbolState) Reset() {
 	s.ResetSubSymbol()
 }
 
-func (s *SymbolState) AddHourSymbol(exs *ExSymbol) {
+func (s *Catalog) AddHourSymbol(exs *Instrument) {
 	if s == nil || exs == nil {
 		return
 	}
-	if !s.acceptsIdentity(exs.Exchange, exs.Market) {
-		return
-	}
-	// Prefer the canonical immutable snapshot already owned by this state. If
+	// Prefer the canonical immutable snapshot already owned by this catalog. If
 	// the caller has not cached the symbol yet, keep an isolated copy here.
 	s.mu.RLock()
 	canonical := s.idSymbols[exs.ID]
 	if canonical == nil {
-		canonical = s.keySymbols[exSymbolKey(exs.Exchange, exs.Market, exs.Symbol, exs.ExgReal)]
+		canonical = s.keySymbols[exs.Key()]
 	}
 	s.mu.RUnlock()
 	if canonical == nil {
-		canonical = cloneExSymbol(exs)
+		canonical = exs.Clone()
 	}
 	s.subMu.Lock()
 	if s.hourPairs == nil {
-		s.hourPairs = make(map[string]*ExSymbol)
+		s.hourPairs = make(map[int32]*Instrument)
 	}
-	s.hourPairs[canonical.Symbol] = canonical
+	s.hourPairs[canonical.ID] = canonical
 	s.subMu.Unlock()
 }
 
-func (s *SymbolState) Sub1mSymbol(pair string) {
+func (s *Catalog) Sub1mSymbol(exs *Instrument) {
+	if s == nil || exs == nil {
+		return
+	}
+	s.subMu.Lock()
+	s.pairs[exs.ID] = nil
+	s.subMu.Unlock()
+}
+
+func (s *Catalog) ResetSubSymbol() {
 	if s == nil {
 		return
 	}
 	s.subMu.Lock()
-	s.pairs[pair] = nil
+	s.hourPairs = make(map[int32]*Instrument)
+	s.pairs = make(map[int32]*Instrument)
 	s.subMu.Unlock()
 }
 
-func (s *SymbolState) ResetSubSymbol() {
-	if s == nil {
-		return
-	}
-	s.subMu.Lock()
-	s.hourPairs = make(map[string]*ExSymbol)
-	s.pairs = make(map[string]*ExSymbol)
-	s.subMu.Unlock()
-}
-
-func (s *SymbolState) GetHourOnlySymbols() map[int32]*ExSymbol {
-	res := make(map[int32]*ExSymbol)
+func (s *Catalog) GetHourOnlySymbols() map[int32]*Instrument {
+	res := make(map[int32]*Instrument)
 	if s == nil {
 		return res
 	}
@@ -915,19 +1242,15 @@ func (s *SymbolState) GetHourOnlySymbols() map[int32]*ExSymbol {
 		if exs == nil {
 			continue
 		}
-		if _, ok := s.pairs[exs.Symbol]; !ok {
+		if _, ok := s.pairs[exs.ID]; !ok {
 			res[exs.ID] = exs
 		}
 	}
 	return res
 }
 
-func cloneExSymbol(exs *ExSymbol) *ExSymbol {
-	if exs == nil {
-		return nil
-	}
-	copyItem := *exs
-	return &copyItem
+func cloneExSymbol(exs *Instrument) *Instrument {
+	return exs.Clone()
 }
 
 type sidReservation struct {
@@ -942,38 +1265,35 @@ type sidCachedReservation struct {
 	replacedID  int32
 }
 
-func sameExSymbolSnapshot(a, b *ExSymbol) bool {
-	return a != nil && b != nil && a.ID == b.ID && a.Exchange == b.Exchange && a.ExgReal == b.ExgReal &&
-		a.Market == b.Market && a.Symbol == b.Symbol && a.Combined == b.Combined &&
-		a.ListMs == b.ListMs && a.DelistMs == b.DelistMs && a.AggRules == b.AggRules
+func sameExSymbolSnapshot(a, b *Instrument) bool {
+	return a != nil && b != nil && sameInstrument(a, b)
 }
 
-func (s *SymbolState) validateReservedSymbol(item *ExSymbol) error {
+func (s *Catalog) validateReservedSymbol(item *Instrument) error {
 	if s == nil || item == nil {
 		return nil
 	}
-	key := exSymbolKey(item.Exchange, item.Market, item.Symbol)
+	key := item.Key()
 	s.mu.RLock()
 	canonical := s.keySymbols[key]
 	byID := s.idSymbols[item.ID]
 	s.mu.RUnlock()
 	if canonical != nil && canonical.ID != item.ID {
-		return fmt.Errorf("logical symbol %s is already cached as sid %d, cannot reserve sid %d", key, canonical.ID, item.ID)
+		return fmt.Errorf("instrument %s is already cached as sid %d, cannot reserve sid %d", key, canonical.ID, item.ID)
 	}
-	if byID != nil && exSymbolKey(byID.Exchange, byID.Market, byID.Symbol) != key {
-		return fmt.Errorf("sid %d is already cached for logical symbol %s, cannot reserve %s", item.ID,
-			exSymbolKey(byID.Exchange, byID.Market, byID.Symbol), key)
+	if byID != nil && byID.Key() != key {
+		return fmt.Errorf("sid %d is already cached for instrument %s, cannot reserve %s", item.ID, byID.Key(), key)
 	}
 	if canonical != nil && !sameExSymbolSnapshot(canonical, item) {
-		return fmt.Errorf("reservation for logical symbol %s sid %d conflicts with canonical metadata", key, item.ID)
+		return fmt.Errorf("reservation for instrument %s sid %d conflicts with canonical metadata", key, item.ID)
 	}
 	if byID != nil && !sameExSymbolSnapshot(byID, item) {
-		return fmt.Errorf("reservation for logical symbol %s sid %d conflicts with cached metadata", key, item.ID)
+		return fmt.Errorf("reservation for instrument %s sid %d conflicts with cached metadata", key, item.ID)
 	}
 	return nil
 }
 
-func (s *SymbolState) reserveCanonicalSIDs(allocator *SIDAllocator) error {
+func (s *Catalog) reserveCanonicalSIDs(allocator *SIDAllocator) error {
 	if s == nil || allocator == nil {
 		return nil
 	}
@@ -983,14 +1303,11 @@ func (s *SymbolState) reserveCanonicalSIDs(allocator *SIDAllocator) error {
 		if item == nil || item.ID <= 0 {
 			continue
 		}
-		reservations = append(reservations, sidReservation{
-			key: exSymbolKey(item.Exchange, item.Market, item.Symbol),
-			id:  item.ID,
-		})
+		reservations = append(reservations, sidReservation{key: item.Key(), id: item.ID})
 	}
 	s.mu.RUnlock()
 	if err := allocator.reserveSIDBatch(reservations); err != nil {
-		return fmt.Errorf("reserve cached exchange symbols: %w", err)
+		return fmt.Errorf("reserve cached instruments: %w", err)
 	}
 	return nil
 }
@@ -1252,6 +1569,38 @@ func reserveCachedSIDOnMaps(reservations, pendingReservations map[string]int32, 
 	return nil
 }
 
+// moveSID re-keys the reservation of a sid whose logical identity changed (an instrument was re-scoped): the
+// sid now belongs to newKey and oldKey is free again.
+func (a *SIDAllocator) moveSID(oldKey, newKey string, id int32) error {
+	if a == nil || id <= 0 || newKey == "" || oldKey == newKey {
+		return nil
+	}
+	a.reserveMu.Lock()
+	defer a.reserveMu.Unlock()
+	for _, reserved := range []map[string]int32{a.reservations, a.pendingReservations} {
+		if cur := reserved[newKey]; cur != 0 && cur != id {
+			return fmt.Errorf("logical symbol %s is already reserved as sid %d, cannot move sid %d to it", newKey, cur, id)
+		}
+	}
+	if owner := a.reservationKeys[id]; owner != "" && owner != oldKey && owner != newKey {
+		return fmt.Errorf("sid %d is reserved for logical symbol %s, cannot move it from %s to %s", id, owner, oldKey, newKey)
+	}
+	reservations := cloneSIDReservations(a.reservations)
+	pendingReservations := cloneSIDReservations(a.pendingReservations)
+	reservationKeys := cloneSIDReservationKeys(a.reservationKeys)
+	if reservations[oldKey] == id {
+		delete(reservations, oldKey)
+	}
+	if pendingReservations[oldKey] == id {
+		delete(pendingReservations, oldKey)
+	}
+	delete(pendingReservations, newKey)
+	reservations[newKey] = id
+	reservationKeys[id] = newKey
+	a.reservations, a.pendingReservations, a.reservationKeys = reservations, pendingReservations, reservationKeys
+	return nil
+}
+
 func (a *SIDAllocator) observeSID(id int32) {
 	if a == nil || id <= 0 {
 		return
@@ -1264,7 +1613,7 @@ func (a *SIDAllocator) observeSID(id int32) {
 	}
 }
 
-func (s *SymbolState) catalogGeneration() uint64 {
+func (s *Catalog) catalogGeneration() uint64 {
 	if s == nil {
 		return 0
 	}
@@ -1274,7 +1623,7 @@ func (s *SymbolState) catalogGeneration() uint64 {
 	return generation
 }
 
-func (s *SymbolState) hasCatalogGeneration(generation uint64) bool {
+func (s *Catalog) hasCatalogGeneration(generation uint64) bool {
 	if s == nil {
 		return false
 	}
@@ -1284,7 +1633,7 @@ func (s *SymbolState) hasCatalogGeneration(generation uint64) bool {
 	return matches
 }
 
-func (s *SymbolState) lockCatalogGeneration(generation uint64) (func(), bool) {
+func (s *Catalog) lockCatalogGeneration(generation uint64) (func(), bool) {
 	if s == nil {
 		return func() {}, false
 	}
@@ -1296,7 +1645,7 @@ func (s *SymbolState) lockCatalogGeneration(generation uint64) (func(), bool) {
 	return s.lifecycleMu.RUnlock, true
 }
 
-func prepareSymbolSIDAllocation(allocator *SIDAllocator, state *SymbolState, dbMax int32) {
+func prepareSymbolSIDAllocation(allocator *SIDAllocator, state *Catalog, dbMax int32) {
 	if allocator == nil || state == nil {
 		return
 	}
@@ -1308,7 +1657,7 @@ func prepareSymbolSIDAllocation(allocator *SIDAllocator, state *SymbolState, dbM
 	}
 }
 
-func nextSymbolSID(allocator *SIDAllocator, state *SymbolState) int32 {
+func nextSymbolSID(allocator *SIDAllocator, state *Catalog) int32 {
 	if allocator == nil || state == nil {
 		return 0
 	}

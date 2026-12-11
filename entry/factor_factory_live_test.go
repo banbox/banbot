@@ -60,7 +60,7 @@ func TestFactorLiveFactoryFailurePrecedesAllExecutionResources(t *testing.T) {
 	transport := &factoryFailureLiveTransport{liveEntryTransport: liveEntryTransport{key: key}}
 	exchange := &liveEntryExchange{}
 	binding := FactorLiveBinding{
-		Account: key, Transport: transport, Symbols: map[int32]*orm.ExSymbol{},
+		Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{},
 		VerifyFunding: func(context.Context, string) (string, error) {
 			verifiedFunding.Add(1)
 			return "verified", nil
@@ -68,13 +68,13 @@ func TestFactorLiveFactoryFailurePrecedesAllExecutionResources(t *testing.T) {
 		Record: func(*orm.DataSeries, int64) (factor.VersionRecord, error) { return factor.VersionRecord{}, nil },
 	}
 	for sid, symbol := range c.Snapshot.SIDMap {
-		binding.Symbols[sid] = &orm.ExSymbol{ID: sid, Exchange: "entrytest", Market: "linear", Symbol: symbol}
+		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, exchange: exchange}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange)}
 	defer session.close()
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Exchange: &config.ExchangeConfig{Name: "entrytest"}, MarketType: "linear"}, dir, "", nil)
+	snapshot := config.NewSnapshotWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
 	if err := session.runFactorsLive(ctx, snapshot, []runner.Config{c}, binding, io.Discard); !errors.Is(err, want) {
 		t.Fatalf("live entry lost constructor failure: %v", err)
 	}

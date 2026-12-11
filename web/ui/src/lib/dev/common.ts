@@ -95,11 +95,25 @@ export interface BackTestTask {
   totFee: number;
 }
 
-export interface ExSymbol {
-  id: number;
-  exchange: string;
-  exg_real: string;
+/** Market of the runtime as the server reports it. */
+export interface MarketRef {
+  label: string;
+  profile?: string;
+  data_venue: string;
+  trade_venue?: string;
+  type?: string;
+}
+
+export interface SymbolView {
+  sid: number;
+  /** Listing scope of the instrument. */
+  scope: string;
+  asset?: string;
+  kind?: string;
+  /** Market label; empty for an instrument outside every market of the runtime. */
   market: string;
+  /** Data venue the instrument is reached through. */
+  venue: string;
   symbol: string;
   combined: boolean;
   list_ms: number;

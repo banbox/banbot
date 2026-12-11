@@ -4,116 +4,95 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banexg"
+	"github.com/banbox/banbot/strat"
 )
 
+// Closing a spot entry that never filled is a cancellation: the account holds no base position to sell, so
+// nothing is booked and the quote cash is all free again.
 func TestExitOdSkipsZeroAvailableSpotBase(t *testing.T) {
-	oldEnvReal := core.EnvReal
-	core.EnvReal = false
-	t.Cleanup(func() { core.EnvReal = oldEnvReal })
+	ins := ledgerInsForTest(900001, "ZEROEXIT/USDT", orm.KindSpot)
+	rig := newLedgerRigForTest(t, &config.Config{WalletAmounts: map[string]float64{"USDT": 5}}, ins)
+	rig.at(rig.deps.Clock.TimeMS(), ins, 1)
+	od, err := rig.mgr.EnterOrder(ins, "1h", &strat.EnterReq{Tag: "never", StratName: "rig", Amount: 5, Limit: 1})
+	if err != nil || od == nil {
+		t.Fatalf("enter: od=%v err=%v", od, err)
+	}
+	rig.close(t, ins, 1, od)
 
-	const symbol = "ZEROEXIT/USDT"
-	restoreSymbols, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 900001, Exchange: "binance", Market: banexg.MarketSpot, Symbol: symbol,
-	}})
-	if err != nil {
-		t.Fatalf("install test symbol: %v", err)
+	// a record closed without any fill is dropped: InOutStatusDelete
+	if od.Status != ormo.InOutStatusDelete || od.Enter.Filled != 0 || od.Exit.Filled != 0 || od.Profit != 0 {
+		t.Fatalf("cancelled entry: status=%d filled=%v/%v profit=%v", od.Status, od.Enter.Filled, od.Exit.Filled, od.Profit)
 	}
-	t.Cleanup(restoreSymbols)
-
-	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 1, Sid: 900001, Symbol: symbol}}
-	base := &ItemWallet{Coin: "ZEROEXIT", Pendings: map[string]float64{}, Frozens: map[string]float64{}}
-	quote := &ItemWallet{
-		Coin: "USDT", Pendings: map[string]float64{od.Key(): 5}, Frozens: map[string]float64{},
+	if pos := rig.wallets.Ledger().Exposure(ins.ID); pos != (Exposure{}) {
+		t.Fatalf("cancelled entry left a position: %+v", pos)
 	}
-	wallets := &BanWallets{Items: map[string]*ItemWallet{"ZEROEXIT": base, "USDT": quote}}
-
-	wallets.ExitOd(od, 1)
-
-	if base.Available != 0 {
-		t.Fatalf("zero base balance changed to %v", base.Available)
+	balances := rig.wallets.Ledger().Balances()
+	if _, ok := balances["ZEROEXIT"]; ok {
+		t.Fatalf("cancelled entry created a base balance: %+v", balances["ZEROEXIT"])
 	}
-	if _, ok := base.Pendings[od.Key()]; ok {
-		t.Fatal("zero base balance created a pending debit")
-	}
-	if _, ok := quote.Pendings[od.Key()]; ok {
-		t.Fatal("quote pending was not cancelled")
-	}
-	if quote.Available != 5 {
-		t.Fatalf("cancelled quote pending = %v, want 5", quote.Available)
+	if quote := balances["USDT"]; quote.Free != 5 || quote.Margin != 0 || quote.Unsettled != 0 {
+		t.Fatalf("quote cash after the cancellation = %+v, want 5 free", quote)
 	}
 }
 
+// A partial exit of a spot holding sells exactly its part: the rest stays in the ledger as a sellable position.
 func TestExitOdPreservesPositiveSpotPartialExit(t *testing.T) {
-	oldEnvReal := core.EnvReal
-	core.EnvReal = false
-	t.Cleanup(func() { core.EnvReal = oldEnvReal })
-
-	const symbol = "PARTIALEXIT/USDT"
-	restoreSymbols, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 900002, Exchange: "binance", Market: banexg.MarketSpot, Symbol: symbol,
-	}})
-	if err != nil {
-		t.Fatalf("install test symbol: %v", err)
+	ins := ledgerInsForTest(900002, "PARTIALEXIT/USDT", orm.KindSpot)
+	rig := newLedgerRigForTest(t, &config.Config{WalletAmounts: map[string]float64{"USDT": 100}}, ins)
+	od := rig.open(t, ins, 10, &strat.EnterReq{Tag: "hold", Amount: 2})
+	if pos := rig.wallets.Ledger().Exposure(ins.ID); pos.Long != 2 || rig.cash("USDT") != 80 {
+		t.Fatalf("after the buy: position=%v cash=%v, want 2 and 80", pos.Long, rig.cash("USDT"))
 	}
-	t.Cleanup(restoreSymbols)
-
-	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 2, Sid: 900002, Symbol: symbol}}
-	base := &ItemWallet{Coin: "PARTIALEXIT", Available: 2, Pendings: map[string]float64{}, Frozens: map[string]float64{}}
-	quote := &ItemWallet{Coin: "USDT", Pendings: map[string]float64{}, Frozens: map[string]float64{}}
-	wallets := &BanWallets{Items: map[string]*ItemWallet{"PARTIALEXIT": base, "USDT": quote}}
-
-	wallets.ExitOd(od, 1)
-
-	if base.Available != 1 {
-		t.Fatalf("remaining base balance = %v, want 1", base.Available)
+	part := rig.mgr.CutOrder(od, 0.5, 0)
+	if part == nil || part == od {
+		t.Fatalf("half split returned %v", part)
 	}
-	if got := base.Pendings[od.Key()]; got != 1 {
-		t.Fatalf("pending exit amount = %v, want 1", got)
+	rig.deps.Clock.AdvanceMS(60_000)
+	rig.close(t, ins, 10, part)
+
+	pos := rig.wallets.Ledger().Exposure(ins.ID)
+	if pos.Long != 1 || pos.LongSellable != 1 {
+		t.Fatalf("remaining base position = %v (sellable %v), want 1", pos.Long, pos.LongSellable)
+	}
+	if part.Exit.Filled != 1 || od.Enter.Filled != 1 || od.Status != ormo.InOutStatusFullEnter {
+		t.Fatalf("part exit filled=%v, parent filled=%v status=%d", part.Exit.Filled, od.Enter.Filled, od.Status)
+	}
+	if got := rig.cash("USDT"); got != 90 {
+		t.Fatalf("quote cash = %v, want 90", got)
 	}
 }
 
+// A spot round trip with fees on both legs: the exit sells the whole holding, no base balance or position is
+// left, and the quote cash is the initial amount plus the order's profit after fees.
 func TestConfirmOdExitUsesNetSpotBaseAfterEntryFee(t *testing.T) {
-	oldEnvReal, oldIsContract := core.EnvReal, core.IsContract
-	core.EnvReal = false
-	core.IsContract = false
-	t.Cleanup(func() {
-		core.EnvReal = oldEnvReal
-		core.IsContract = oldIsContract
-	})
-
-	const symbol = "BASEFEE/USDT"
-	restoreSymbols, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 900003, Exchange: "binance", Market: banexg.MarketSpot, Symbol: symbol,
-	}})
-	if err != nil {
-		t.Fatalf("install test symbol: %v", err)
+	ins := ledgerInsForTest(900003, "BASEFEE/USDT", orm.KindSpot)
+	ins.Taker = 0.001
+	rig := newLedgerRigForTest(t, &config.Config{WalletAmounts: map[string]float64{"USDT": 20_000}}, ins)
+	od := rig.open(t, ins, 100, &strat.EnterReq{Tag: "fee", Amount: 100})
+	if math.Abs(od.Enter.FeeQuote-10) > 1e-9 || od.Enter.FeeType != "USDT" || od.Enter.Filled != 100 {
+		t.Fatalf("entry fee=%v %s filled=%v, want 10 USDT on 100", od.Enter.FeeQuote, od.Enter.FeeType, od.Enter.Filled)
 	}
-	t.Cleanup(restoreSymbols)
-
-	od := &ormo.InOutOrder{
-		IOrder: &ormo.IOrder{ID: 3, Sid: 900003, Symbol: symbol, EnterAt: 1},
-		Enter:  &ormo.ExOrder{Enter: true, Amount: 100, Filled: 100, Average: 100, FeeQuote: 10, FeeType: "BASEFEE"},
-		Exit:   &ormo.ExOrder{Amount: 100, Filled: 100, Average: 110, FeeQuote: 11, FeeType: "USDT"},
+	if got := rig.cash("USDT"); math.Abs(got-(20_000-10_000-10)) > 1e-9 {
+		t.Fatalf("quote cash after the buy = %v, want 9990", got)
 	}
-	quote := &ItemWallet{Coin: "USDT", Available: 10000, Pendings: map[string]float64{}, Frozens: map[string]float64{}}
-	base := &ItemWallet{Coin: "BASEFEE", Pendings: map[string]float64{}, Frozens: map[string]float64{}}
-	wallets := &BanWallets{Items: map[string]*ItemWallet{"BASEFEE": base, "USDT": quote}}
+	rig.deps.Clock.AdvanceMS(60_000)
+	rig.close(t, ins, 110, od)
 
-	if _, err := wallets.CostAva(od.Key(), "USDT", 10000, false, 0); err != nil {
-		t.Fatalf("lock entry quote: %v", err)
+	if pos := rig.wallets.Ledger().Exposure(ins.ID); pos.Long != 0 || od.Exit.Filled != 100 {
+		t.Fatalf("base position after exit = %v, exit filled %v; want 0 and 100", pos.Long, od.Exit.Filled)
 	}
-	wallets.ConfirmOdEnter(od, 100)
-	wallets.ExitOd(od, od.Exit.Filled)
-	wallets.ConfirmOdExit(od, 110)
-
-	if got := base.Available; math.Abs(got) > 1e-12 || len(base.Pendings) != 0 {
-		t.Fatalf("base balance after exit = %.12f, pending=%v; want zero", got, base.Pendings)
+	balances := rig.wallets.Ledger().Balances()
+	if base, ok := balances["BASEFEE"]; ok && base != (LedgerBalance{}) {
+		t.Fatalf("base balance after exit = %+v, want none", base)
 	}
-	if got := quote.Available; math.Abs(got-10978) > 1e-9 {
-		t.Fatalf("quote balance after exit = %.12f, want 10978", got)
+	// 100 x (110 - 100) - 10 - 11
+	if math.Abs(od.Profit-979) > 1e-9 || math.Abs(od.Exit.FeeQuote-11) > 1e-9 {
+		t.Fatalf("profit=%v exit fee=%v, want 979 and 11", od.Profit, od.Exit.FeeQuote)
+	}
+	if got := balances["USDT"].Free; math.Abs(got-20_979) > 1e-9 {
+		t.Fatalf("quote balance after exit = %.12f, want 20979", got)
 	}
 }

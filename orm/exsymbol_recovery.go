@@ -14,13 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 )
 
-const exSymbolRecoveryVersion = 1
+const exSymbolRecoveryVersion = 2
 
 var (
 	syncExSymbolRecoveryFile = func(file *os.File) error { return file.Sync() }
@@ -40,18 +39,12 @@ const (
 	sidReservationTempPrefix = "sid-reservation-"
 )
 
+// exSymbolRecoveryRow is one pending instrument write: the full row (its JSON fields inline) and when it is
+// written. Replaying it re-inserts exactly the same version.
 type exSymbolRecoveryRow struct {
-	ID       int32     `json:"id"`
-	Exchange string    `json:"exchange"`
-	ExgReal  string    `json:"exg_real,omitempty"`
-	Market   string    `json:"market"`
-	Symbol   string    `json:"symbol"`
+	Instrument
 	WriteTS  time.Time `json:"write_ts,omitempty"`
 	Inserted *bool     `json:"inserted,omitempty"`
-	Combined bool      `json:"combined,omitempty"`
-	ListMs   int64     `json:"list_ms,omitempty"`
-	DelistMs int64     `json:"delist_ms,omitempty"`
-	AggRules string    `json:"agg_rules,omitempty"`
 }
 
 type exSymbolRecoveryMarker struct {
@@ -61,20 +54,12 @@ type exSymbolRecoveryMarker struct {
 	Rows      []exSymbolRecoveryRow `json:"rows"`
 }
 
-func pendingExSymbolRows(arg []AddSymbolsParams, ids []int32) []exSymbolRecoveryRow {
+func pendingExSymbolRows(arg []*Instrument, ids []int32) []exSymbolRecoveryRow {
 	rows := make([]exSymbolRecoveryRow, len(arg))
 	for i, item := range arg {
-		rows[i] = exSymbolRecoveryRow{
-			ID:       ids[i],
-			Exchange: item.Exchange,
-			ExgReal:  item.ExgReal,
-			Market:   item.Market,
-			Symbol:   item.Symbol,
-			Combined: item.Combined,
-			ListMs:   item.ListMs,
-			DelistMs: item.DelistMs,
-			AggRules: item.AggRules,
-		}
+		rows[i] = exSymbolRecoveryRow{Instrument: *item.Clone()}
+		rows[i].ID = ids[i]
+		rows[i].normalize()
 	}
 	return rows
 }
@@ -82,7 +67,7 @@ func pendingExSymbolRows(arg []AddSymbolsParams, ids []int32) []exSymbolRecovery
 // BindExSymbolRecoveryDir binds durable recovery markers to one SymbolState.
 // Recovery files contain Runtime identity, so their directory is state-owned
 // rather than allocator-owned and may differ between sibling runtimes.
-func BindExSymbolRecoveryDir(state *SymbolState, dataDir string) error {
+func BindExSymbolRecoveryDir(state *Catalog, dataDir string) error {
 	if state == nil {
 		return fmt.Errorf("cannot bind exsymbol recovery directory: symbol state is nil")
 	}
@@ -113,28 +98,17 @@ func storageIdentityDigest(identity string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func exSymbolRecoveryRoot(state *SymbolState, legacy bool) (string, error) {
-	if !legacy {
-		if state == nil {
-			return "", fmt.Errorf("cannot persist exsymbol recovery marker: explicit symbol state is nil")
-		}
-		state.recoveryMu.RLock()
-		root := state.recoveryRoot
-		state.recoveryMu.RUnlock()
-		if root == "" {
-			return "", fmt.Errorf("cannot persist exsymbol recovery marker: explicit symbol state has no recovery directory")
-		}
-		state.sidAllocator().registerRecoveryRoot(root)
-		return root, nil
+func exSymbolRecoveryRoot(state *Catalog) (string, error) {
+	if state == nil {
+		return "", fmt.Errorf("cannot persist exsymbol recovery marker: explicit symbol state is nil")
 	}
-	dataDir := config.GetDataDirSafe()
-	if dataDir == "" {
-		return "", fmt.Errorf("cannot persist exsymbol recovery marker: data directory is not configured")
+	state.recoveryMu.RLock()
+	root := state.recoveryRoot
+	state.recoveryMu.RUnlock()
+	if root == "" {
+		return "", fmt.Errorf("cannot persist exsymbol recovery marker: explicit symbol state has no recovery directory")
 	}
-	root := filepath.Join(dataDir, "recovery")
-	allocator := state.sidAllocator()
-	allocator.bindStorage(dataDir)
-	allocator.registerRecoveryRoot(root)
+	state.sidAllocator().registerRecoveryRoot(root)
 	return root, nil
 }
 
@@ -426,7 +400,7 @@ func sharedSIDReservationRows(allocator *SIDAllocator) ([]exSymbolRecoveryRow, e
 	reservations := make([]sidReservation, 0, len(marker.Rows))
 	for _, row := range marker.Rows {
 		reservations = append(reservations, sidReservation{
-			key: exSymbolKey(row.Exchange, row.Market, row.Symbol),
+			key: instrumentKey(row.Scope, row.Symbol),
 			id:  row.ID,
 		})
 	}
@@ -440,7 +414,7 @@ func sharedSIDReservationRows(allocator *SIDAllocator) ([]exSymbolRecoveryRow, e
 // ledger only after every row has been verified. A visible SID with different
 // metadata is a hard conflict: continuing could allocate another logical
 // symbol against the same durable ID.
-func reconcileSharedSIDReservations(ctx context.Context, q *Queries, state *SymbolState, allocator *SIDAllocator) error {
+func reconcileSharedSIDReservations(ctx context.Context, q *Queries, state *Catalog, allocator *SIDAllocator) error {
 	path, marker, err := readSharedSIDReservationMarker(allocator)
 	if err != nil {
 		return err
@@ -457,7 +431,7 @@ func reconcileSharedSIDReservations(ctx context.Context, q *Queries, state *Symb
 	reservations := make([]sidReservation, 0, len(marker.Rows))
 	for _, row := range marker.Rows {
 		reservations = append(reservations, sidReservation{
-			key: exSymbolKey(row.Exchange, row.Market, row.Symbol),
+			key: instrumentKey(row.Scope, row.Symbol),
 			id:  row.ID,
 		})
 	}
@@ -466,7 +440,7 @@ func reconcileSharedSIDReservations(ctx context.Context, q *Queries, state *Symb
 	}
 	allVisible := true
 	for _, expected := range marker.Rows {
-		item, err := questExsymbolBySID(ctx, q, expected.ID)
+		item, err := questInstrumentBySID(ctx, q, expected.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			allVisible = false
 			continue
@@ -477,21 +451,13 @@ func reconcileSharedSIDReservations(ctx context.Context, q *Queries, state *Symb
 		if !expected.matches(item) {
 			return fmt.Errorf("reconcile shared SID reservation marker %s sid %d: metadata conflict", path, expected.ID)
 		}
-		if !state.acceptsIdentity(item.Exchange, item.Market) {
-			// The shared ledger is storage-scoped, so a foreign runtime must
-			// still verify WAL visibility before allowing the ledger to clear.
-			if err := allocator.markSIDConfirmed(exSymbolKey(item.Exchange, item.Market, item.Symbol), item.ID); err != nil {
-				return fmt.Errorf("confirm shared SID reservation marker %s sid %d: %w", path, item.ID, err)
-			}
-			continue
-		}
 		if err := state.validateReservedSymbol(item); err != nil {
 			return fmt.Errorf("reconcile shared SID reservation marker %s sid %d: %w", path, item.ID, err)
 		}
 		if err := state.cacheExSymbolChecked(item); err != nil {
 			return fmt.Errorf("cache shared SID reservation marker %s sid %d: %w", path, item.ID, err)
 		}
-		if err := allocator.markSIDConfirmed(exSymbolKey(item.Exchange, item.Market, item.Symbol), item.ID); err != nil {
+		if err := allocator.markSIDConfirmed(instrumentKey(item.Scope, item.Symbol), item.ID); err != nil {
 			return fmt.Errorf("confirm shared SID reservation marker %s sid %d: %w", path, item.ID, err)
 		}
 	}
@@ -559,12 +525,12 @@ func removeSharedSIDReservations(allocator *SIDAllocator, rows []exSymbolRecover
 	}
 	requested := make(map[string]exSymbolRecoveryRow, len(rows))
 	for _, row := range rows {
-		requested[exSymbolKey(row.Exchange, row.Market, row.Symbol)] = row
+		requested[instrumentKey(row.Scope, row.Symbol)] = row
 	}
 	remaining := make([]exSymbolRecoveryRow, 0, len(marker.Rows))
 	removed := 0
 	for _, current := range marker.Rows {
-		key := exSymbolKey(current.Exchange, current.Market, current.Symbol)
+		key := instrumentKey(current.Scope, current.Symbol)
 		want, ok := requested[key]
 		if !ok {
 			remaining = append(remaining, current)
@@ -603,7 +569,7 @@ func pendingExSymbolMarkerSIDs(root, namespace string) (map[string]int32, error)
 			return nil, fmt.Errorf("exsymbol recovery marker %s belongs to storage namespace %q, current namespace is %q", pending.path, pending.marker.Namespace, namespace)
 		}
 		for _, row := range pending.marker.Rows {
-			key := exSymbolKey(row.Exchange, row.Market, row.Symbol)
+			key := instrumentKey(row.Scope, row.Symbol)
 			if current, ok := result[key]; ok && current != row.ID {
 				return nil, fmt.Errorf("exsymbol recovery markers reserve logical symbol %s as both sid %d and sid %d", key, current, row.ID)
 			}
@@ -731,11 +697,11 @@ func recoveryRowsOverlap(a, b []exSymbolRecoveryRow) bool {
 	keys := make(map[string]struct{}, len(a))
 	sids := make(map[int32]struct{}, len(a))
 	for _, row := range a {
-		keys[exSymbolKey(row.Exchange, row.Market, row.Symbol)] = struct{}{}
+		keys[instrumentKey(row.Scope, row.Symbol)] = struct{}{}
 		sids[row.ID] = struct{}{}
 	}
 	for _, row := range b {
-		if _, ok := keys[exSymbolKey(row.Exchange, row.Market, row.Symbol)]; ok {
+		if _, ok := keys[instrumentKey(row.Scope, row.Symbol)]; ok {
 			return true
 		}
 		if _, ok := sids[row.ID]; ok {
@@ -750,12 +716,12 @@ func mergeExSymbolRecoveryRows(existing, requested []exSymbolRecoveryRow) ([]exS
 	byKey := make(map[string]exSymbolRecoveryRow, len(existing))
 	bySID := make(map[int32]exSymbolRecoveryRow, len(existing))
 	for _, row := range existing {
-		byKey[exSymbolKey(row.Exchange, row.Market, row.Symbol)] = row
+		byKey[instrumentKey(row.Scope, row.Symbol)] = row
 		bySID[row.ID] = row
 	}
 	overlap := false
 	for _, row := range requested {
-		key := exSymbolKey(row.Exchange, row.Market, row.Symbol)
+		key := instrumentKey(row.Scope, row.Symbol)
 		if current, ok := byKey[key]; ok {
 			overlap = true
 			if !sameExSymbolRecoveryRow(current, row) {
@@ -765,7 +731,7 @@ func mergeExSymbolRecoveryRows(existing, requested []exSymbolRecoveryRow) ([]exS
 		}
 		if current, ok := bySID[row.ID]; ok {
 			overlap = true
-			return nil, true, fmt.Errorf("sid %d is already assigned to logical symbol %s", row.ID, exSymbolKey(current.Exchange, current.Market, current.Symbol))
+			return nil, true, fmt.Errorf("sid %d is already assigned to logical symbol %s", row.ID, instrumentKey(current.Scope, current.Symbol))
 		}
 		merged = append(merged, row)
 		byKey[key] = row
@@ -774,7 +740,7 @@ func mergeExSymbolRecoveryRows(existing, requested []exSymbolRecoveryRow) ([]exS
 	return merged, overlap, nil
 }
 
-func reconcilePendingExSymbolMarkers(ctx context.Context, q *Queries, state *SymbolState, root string) error {
+func reconcilePendingExSymbolMarkers(ctx context.Context, q *Queries, state *Catalog, root string) error {
 	if state == nil {
 		return fmt.Errorf("reconcile exsymbol recovery markers: symbol state is nil")
 	}
@@ -796,7 +762,7 @@ func waitForExSymbolRecoveryRows(ctx context.Context, q *Queries, rows []exSymbo
 	}
 	return questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
 		for _, expected := range rows {
-			item, err := questExsymbolBySID(ctx, q, expected.ID)
+			item, err := questInstrumentBySID(ctx, q, expected.ID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, nil
 			}
@@ -831,7 +797,7 @@ func replayMissingExSymbolRows(ctx context.Context, q *Queries, marker exSymbolR
 			floor = row.WriteTS
 		}
 	}
-	if _, err := q.reserveMetadataVersionsAtRoot(ctx, versionRoot, "exsymbol_q", 1, floor); err != nil {
+	if _, err := q.reserveMetadataVersionsAtRoot(ctx, versionRoot, instrumentTableQ, 1, floor); err != nil {
 		return fmt.Errorf("reserve exsymbol recovery highwater: %w", err)
 	}
 	for i, row := range rows {
@@ -848,11 +814,7 @@ func replayMissingExSymbolRows(ctx context.Context, q *Queries, marker exSymbolR
 			}
 			writeTS = fallbackTS.Add(time.Duration(offset) * time.Microsecond)
 		}
-		if _, err := q.db.Exec(ctx, `INSERT INTO exsymbol_q
-  (sid, ts, exchange, exg_real, market, symbol, combined, list_ms, delist_ms, agg_rules, is_deleted)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, false)`,
-			row.ID, writeTS, row.Exchange, row.ExgReal, row.Market, row.Symbol,
-			row.Combined, row.ListMs, row.DelistMs, row.AggRules); err != nil {
+		if err := insertInstrumentQuest(ctx, q.db, &row.Instrument, writeTS, false); err != nil {
 			return fmt.Errorf("replay exsymbol recovery sid %d: %w", row.ID, err)
 		}
 	}
@@ -867,9 +829,9 @@ func markPendingExSymbolRowInserted(path string, row exSymbolRecoveryRow) error 
 	if err != nil {
 		return err
 	}
-	key := exSymbolKey(row.Exchange, row.Market, row.Symbol)
+	key := instrumentKey(row.Scope, row.Symbol)
 	for i, current := range marker.Rows {
-		if exSymbolKey(current.Exchange, current.Market, current.Symbol) != key {
+		if instrumentKey(current.Scope, current.Symbol) != key {
 			continue
 		}
 		if !sameExSymbolRecoveryRow(current, row) {
@@ -892,7 +854,7 @@ func exSymbolRecoveryRowNeedsReplay(row exSymbolRecoveryRow) bool {
 	return row.Inserted == nil || !*row.Inserted
 }
 
-func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *Queries, state *SymbolState, root string) error {
+func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *Queries, state *Catalog, root string) error {
 	markers, err := readPendingExSymbolMarkers(root)
 	if err != nil {
 		return err
@@ -909,7 +871,7 @@ func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *Queries, stat
 	reservations := make([]sidReservation, 0)
 	for _, pending := range markers {
 		for _, expected := range pending.marker.Rows {
-			key := exSymbolKey(expected.Exchange, expected.Market, expected.Symbol)
+			key := instrumentKey(expected.Scope, expected.Symbol)
 			if previous, ok := seenKeys[key]; ok {
 				return fmt.Errorf("reconcile exsymbol recovery marker %s: logical symbol %s is also present in %s", pending.path, key, previous)
 			}
@@ -940,16 +902,11 @@ func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *Queries, stat
 		path, marker := pending.path, pending.marker
 		confirmed := true
 		foreign := false
-		visible := make([]*ExSymbol, 0, len(marker.Rows))
+		visible := make([]*Instrument, 0, len(marker.Rows))
 		unresolved := make([]exSymbolRecoveryRow, 0, len(marker.Rows))
 		replayable := make([]exSymbolRecoveryRow, 0, len(marker.Rows))
 		for _, expected := range marker.Rows {
-			if !state.acceptsIdentity(expected.Exchange, expected.Market) {
-				confirmed = false
-				foreign = true
-				continue
-			}
-			item, err := questExsymbolBySID(ctx, q, expected.ID)
+			item, err := questInstrumentBySID(ctx, q, expected.ID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				confirmed = false
 				unresolved = append(unresolved, expected)
@@ -983,7 +940,7 @@ func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *Queries, stat
 			if ready {
 				missingVisible := true
 				for _, expected := range unresolved {
-					item, err := questExsymbolBySID(ctx, q, expected.ID)
+					item, err := questInstrumentBySID(ctx, q, expected.ID)
 					if errors.Is(err, pgx.ErrNoRows) {
 						missingVisible = false
 						continue
@@ -1005,7 +962,7 @@ func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *Queries, stat
 			if err := state.validateReservedSymbol(item); err != nil {
 				return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
 			}
-			if err := allocator.markSIDConfirmed(exSymbolKey(item.Exchange, item.Market, item.Symbol), item.ID); err != nil {
+			if err := allocator.markSIDConfirmed(instrumentKey(item.Scope, item.Symbol), item.ID); err != nil {
 				return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
 			}
 			if err := state.cacheExSymbolChecked(item); err != nil {
@@ -1031,10 +988,10 @@ func validExSymbolRecoveryMarker(marker exSymbolRecoveryMarker) bool {
 	byKey := make(map[string]exSymbolRecoveryRow, len(marker.Rows))
 	bySID := make(map[int32]string, len(marker.Rows))
 	for _, row := range marker.Rows {
-		if row.ID <= 0 || row.Exchange == "" || row.Market == "" || row.Symbol == "" {
+		if row.ID <= 0 || row.Scope == "" || row.Symbol == "" {
 			return false
 		}
-		key := exSymbolKey(row.Exchange, row.Market, row.Symbol)
+		key := instrumentKey(row.Scope, row.Symbol)
 		if _, ok := byKey[key]; ok {
 			return false
 		}
@@ -1047,24 +1004,16 @@ func validExSymbolRecoveryMarker(marker exSymbolRecoveryMarker) bool {
 	return true
 }
 
-func (r exSymbolRecoveryRow) exSymbol() *ExSymbol {
-	return &ExSymbol{
-		ID:       r.ID,
-		Exchange: r.Exchange,
-		ExgReal:  r.ExgReal,
-		Market:   r.Market,
-		Symbol:   r.Symbol,
-		Combined: r.Combined,
-		ListMs:   r.ListMs,
-		DelistMs: r.DelistMs,
-		AggRules: r.AggRules,
+func (r exSymbolRecoveryRow) exSymbol() *Instrument {
+	item := r.Instrument.Clone()
+	if !r.WriteTS.IsZero() {
+		item.Ver = r.WriteTS.UnixMicro()
 	}
+	return item
 }
 
 func sameExSymbolRecoveryRow(a, b exSymbolRecoveryRow) bool {
-	return a.ID == b.ID && a.Exchange == b.Exchange && a.ExgReal == b.ExgReal && a.Market == b.Market &&
-		a.Symbol == b.Symbol && a.Combined == b.Combined && a.ListMs == b.ListMs && a.DelistMs == b.DelistMs &&
-		a.AggRules == b.AggRules
+	return sameInstrument(&a.Instrument, &b.Instrument)
 }
 
 func sameExSymbolRecoveryRows(a, b []exSymbolRecoveryRow) bool {
@@ -1073,13 +1022,13 @@ func sameExSymbolRecoveryRows(a, b []exSymbolRecoveryRow) bool {
 	}
 	byKey := make(map[string]exSymbolRecoveryRow, len(a))
 	for _, row := range a {
-		byKey[exSymbolKey(row.Exchange, row.Market, row.Symbol)] = row
+		byKey[instrumentKey(row.Scope, row.Symbol)] = row
 	}
 	if len(byKey) != len(a) {
 		return false
 	}
 	for _, row := range b {
-		previous, ok := byKey[exSymbolKey(row.Exchange, row.Market, row.Symbol)]
+		previous, ok := byKey[instrumentKey(row.Scope, row.Symbol)]
 		if !ok || !sameExSymbolRecoveryRow(previous, row) {
 			return false
 		}
@@ -1087,10 +1036,8 @@ func sameExSymbolRecoveryRows(a, b []exSymbolRecoveryRow) bool {
 	return true
 }
 
-func (r exSymbolRecoveryRow) matches(item *ExSymbol) bool {
-	return item != nil && r.ID == item.ID && r.Exchange == item.Exchange && r.ExgReal == item.ExgReal &&
-		r.Market == item.Market && r.Symbol == item.Symbol && r.Combined == item.Combined &&
-		r.ListMs == item.ListMs && r.DelistMs == item.DelistMs && r.AggRules == item.AggRules
+func (r exSymbolRecoveryRow) matches(item *Instrument) bool {
+	return item != nil && sameInstrument(&r.Instrument, item)
 }
 
 func removePendingExSymbolMarker(path string) error {
@@ -1138,12 +1085,12 @@ func removePendingExSymbolMarkerRows(path string, rows []exSymbolRecoveryRow) er
 	}
 	requested := make(map[string]exSymbolRecoveryRow, len(rows))
 	for _, row := range rows {
-		requested[exSymbolKey(row.Exchange, row.Market, row.Symbol)] = row
+		requested[instrumentKey(row.Scope, row.Symbol)] = row
 	}
 	remaining := make([]exSymbolRecoveryRow, 0, len(marker.Rows))
 	removed := 0
 	for _, current := range marker.Rows {
-		key := exSymbolKey(current.Exchange, current.Market, current.Symbol)
+		key := instrumentKey(current.Scope, current.Symbol)
 		want, ok := requested[key]
 		if !ok {
 			remaining = append(remaining, current)

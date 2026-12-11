@@ -1,39 +1,65 @@
 # goods Package
 
-The goods package provides functionality related to commodities and trading pairs.
+The goods package chooses the instruments of every (policy, market): universes, producers and filters.
 
 ## Runtime-aware filters and pools
 
-RuntimeDeps contains Core, Clock, Config, DataDir, Symbols, Storage, Exchange and ShowLog. RuntimeFilter.FilterWithRuntimeDeps and RuntimeProducer.GenSymbolsWithRuntimeDeps are instance extensions; SymbolStateFilter/Producer and legacy interfaces remain supported. RefreshPairListWithRuntimeDeps/FilterPairsWithRuntimeDeps use task configuration, clocks and symbol identity. Frozen pools, forced filtering and order have distinct contracts.
+`RuntimeDeps` binds selection to one runtime: `Core`, `Clock`, `Config`, `DataDir`, `Symbols *orm.Catalog`, `Storage`, `Markets *exg.Markets`, `ShowLog`, plus the optional `Refs *RefData` (point-in-time cache of memberships and fundamentals), `FX orm.FXRateFunc` (quote currency to base currency rate, nil uses the rates in the storage) and `LoadBars BarLoader` (replaces the bar reader of turnover rankings). Selection runs per market: each market produces and filters its own instruments from its data venue, and the results are joined in label order. While it walks the markets the package sets `Market *exg.MarketCtx` and `Exchange` to the current market and its data venue; a caller sets `Exchange` itself only to work on one venue directly. goods has no package-level filter or pair state and returns an error when a dependency is missing.
+
+`RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)` is the selection entry and returns a `Selection` per (policy, market). `RuntimeFilter.FilterWithRuntimeDeps` is the extension implemented by filters that need task state (configuration, symbols, history, venue metadata); producers implement `Producer.Produce(deps, timeMS)` (deps is already scoped to one market; `timeMS` is the refresh time, the simulated clock in a back-test, and a producer must answer with what was true at that time).
+
+Reading a `Selection{AsOfMS, Entries, Skipped}`: `Instruments() []*orm.Instrument` is the union of every entry (a sid once), `Pairs() []string` their symbols (a symbol listed by two markets appears once; use `Instruments` to tell them apart), `ForPolicy(policyID)` and `ForMarket(label)` a policy's or market's part. Each `SelectionEntry{Policy, Market, Source, Instruments, Contracts}` is the instruments one policy trades on one market, with `Source` being `SourcePairs` / `SourceUniverse` / `SourcePairlists`. The source of each (policy, market) has the precedence policy `pairs` > policy `universe` > root `pairs` > market `universe` > default `pairlists`; with none of them the refresh fails with `market X has no pairs or universe`. A futures producer also supplies roll metadata, `Production.Contracts` / `Selection.Contracts()` (`ContractSet`: product, mode, the main contract and the chain), and `DiffContracts(prev, cur)` returns the main-contract changes between two refreshes as `[]RollChange`; goods only supplies the data and does not roll automatically.
+
+## Universes
+
+`NewUniverse(cfg *config.UniverseConfig, rt *config.Config) (*Universe, *errs.Error)` compiles a `universe` configuration: one producer, an optional ranking and the filters that follow; `(*Universe).Select(deps, timeMS) (*Production, *errs.Error)` gives the instruments of the scoped market at that time. The producer is chosen by `UniverseConfig`, at most one:
+
+| Configuration | Produces |
+| --- | --- |
+| `symbols` | An explicit list of instruments |
+| `index` | The members of an index at the refresh time; `IndexGroup(index)` returns its membership group id (`000300.SH` or `index:000300.SH`) |
+| `future` | Contracts of futures products: `mode: main` the dominant contract (the continuous contract when the market has one), `mode: chain` the contract chain |
+| `producer` + `args` | A producer registered with `RegisterProducer`, or a filter that can produce; the built-in `option_chain` (`OptionChainName`) produces the options of an underlying that are listed and unexpired at the refresh time |
+| none | Every instrument the market lists on its data venue |
+
+`top_by` (`amount` / `quote` / `volume`) ranks by the average turnover or volume over `back_period`, `max` keeps the first N, `min_value` is in the account base currency (units for `volume`); `filters` run in order after the producer and the ranking.
+
+```go
+goods.RegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
+    return &topGainers{}, nil
+})
+```
+
+In `RegisterProducer(name string, factory ProducerFactory)`, `ProducerFactory` is `func(args map[string]any) (Producer, *errs.Error)`; `GetProducerFactory(name)` looks a factory up by name.
 
 ## Important Structures
 
 ### IFilter
 
-The interface exposes GetName() string, IsDisable() bool and Filter(pairs []string, timeMS int64) ([]string, *errs.Error). IsNeedTickers is not part of the current interface; data/configuration comes through explicit RuntimeDeps or implementation state.
+The interface exposes GetName() string, IsDisable() bool and Filter(pairs []string, timeMS int64) ([]string, *errs.Error). Market data and configuration come through `RuntimeDeps` (by implementing `RuntimeFilter`) or implementation state. A filter that implements `ConfigValidator` (`Validate() *errs.Error`) is validated after `CreateFilter` decodes its configuration.
 
 ### IProducer
 
-Extends IFilter with GenSymbols(timeMS int64) ([]string, *errs.Error). The old tickers parameter is not the current signature.
+Extends IFilter and Producer: `Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error)`, with `Production{Symbols, Contracts}`. It is a filter that can be the first entry of `pairlists` (`VolumePairList`, `MembershipFilter`).
 
 ### BaseFilter
 
-Public fields are Name string, Disable bool and AllowEmpty bool; there is no NeedTickers field. `Disable` is the yaml key `disable` and turns the entry off; `AllowEmpty` does not come from yaml and is true when `pairmgr.cron` is not set (symbols with empty data are kept).
+Public fields are Name string, Disable bool and AllowEmpty bool. `Disable` is the yaml key `disable` and turns the entry off; `AllowEmpty` does not come from yaml and is true when `pairmgr.cron` is not set (symbols with empty data are kept).
 
 ### VolumePairFilter
 
-Fields: BaseFilter, Limit int, LimitRate float64, MinValue float64, CacheSecs int and BackPeriod string. BackPeriod is a duration/timeframe string, not the old BackTimeframe/integer multiplier.
+Registered as `VolumePairList`. Fields: BaseFilter, Limit int, LimitRate float64, MinValue float64, CacheSecs int, BackPeriod string and TopBy string. BackPeriod is a timeframe string counted in the market's trading time (`20d` is 20 trading days). TopBy chooses the ranking value: empty is close*volume of each bar, `amount` / `quote` the turnover stored with the bar (falling back to close*volume), `volume` the traded volume; MinValue is in the account base currency (units for `volume`).
 
 ### PriceFilter
 Price filter configuration structure.
-- `MaxUnitValue float64` - Maximum minimum-amount-step times price, in quote currency
+- `MaxUnitValue float64` - Maximum of the smallest buy unit (buy step / board lot, else the amount precision step) times price, in quote currency
 - `Precision float64` - Maximum tick/price ratio; 0 disables this check
 - `Min float64` - Minimum price
 - `Max float64` - Maximum price
 
 ### RateOfChangeFilter
 
-Fields: BaseFilter, BackDays int, Min/Max float64 and CacheSecs int. The cache field is CacheSecs, not RefreshPeriod.
+Fields: BaseFilter, BackDays int, Min/Max float64 and CacheSecs int.
 
 ### SpreadFilter
 Placeholder: currently returns input unchanged; MaxRatio has no filtering effect.
@@ -77,33 +103,61 @@ Offset filter.
 Random shuffle filter.
 - `Seed int` - Random seed
 
-### Setup
-Initialize the goods package configuration. Mainly used for setting up trading pair filters.
+### FundamentalFilter
+Fundamentals filter: keeps the instruments whose fundamentals figure lies in a range and optionally ranks them by it. The figure is read point-in-time: at refresh time T only reports published at or before T are visible.
+- `Statement string` - Statement: income / balance / cashflow / valuation
+- `Period string` - Read view; empty is the latest published report (the daily snapshot for valuation)
+- `Field string` - Field, `<field>` or `<field>@prev|yoy|growth|yoy_growth`
+- `Min *float64`, `Max *float64` - Written bounds are enforced (0 included); leave a bound out for none
+- `MaxAge string` - A figure published longer ago than this is treated as missing
+- `Missing string` - Instruments without a usable figure: `drop` (default) / `keep`
+- `Sort string`, `Limit int` - Order `asc` / `desc` and keep the first N
 
+### MembershipFilter
+Membership filter: selects instruments by the groups they belong to at the refresh time (index constituents, sector classifications, flags). A group is written as its id (`index:000300.SH`, `sector:SW2021:801010.SI`, `flag:risk_warning`) or as a prefix ending with `:`. As the first entry of `pairlists` it is the producer.
+- `Include []string` - Keep members of any of these groups
+- `Exclude []string` - Then drop members of any of these groups
+- `UnknownGroup string` - When a configured group has no stored membership: `error` (default) / `ignore`
 
-Returns:
-- `*errs.Error` - Error information during initialization, returns nil if successful
+### TradedFilter
+Keeps the instruments that traded in the last completed session before the refresh time: instruments sharing a trading calendar are compared with each other, and one without a bar, with an older bar or with zero volume is dropped. Outside a back-test the current status of the instrument master is also applied (a suspended instrument is dropped).
+- `Timeframe string` - A timeframe in which every traded instrument has a bar per session, default `1d`
 
-### GetPairFilters
-Create a list of trading pair filters based on configuration.
+### ScriptFilter
+Runs a filter-slot script over the candidate instruments; the host is injected by the entry layer through `SetScriptFilterHost`.
+- `Script string` - Script name
+- `Params map[string]any` - Script parameters
+- `TopN int` - Keep the first N
+- `OnError string` - When the script fails: `passthrough` (default, the candidates are returned unchanged) / `empty`
+
+### GetPairFiltersWithConfig
+`GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` creates the list of trading pair filters from the task configuration.
 
 Parameters:
 - `items []*config.CommonPairFilter` - Filter configuration list
 - `withInvalid bool` - Whether to include disabled filters
+- `cfg *config.Config` - Task configuration
 
 Returns:
 - `[]IFilter` - List of filter interfaces
 - `*errs.Error` - Error information during creation
 
-### RefreshPairList
+### RefreshPairListWithRuntimeDeps
 
-`RefreshPairList(timeMS int64) ([]string, *errs.Error)`
-Refresh trading pair list to get the latest valid trading pairs.
-
+`RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error)`
+Refresh the owning task's instruments: `RefreshSelection` chooses the instruments of every (policy, market), their union becomes the runtime's instruments, and only the supplied `deps.Core` is updated.
 
 Returns:
-- `[]string` - List of valid trading pairs
+- `[]*orm.Instrument` - The selected instruments
 - `*errs.Error` - Error information during refresh
+
+### FilterPairsWithRuntimeDeps
+
+`FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)` applies already-built filters to the given pairs in order; it returns an error when `deps` or its Symbols/Config/Core is missing. When `deps` is not scoped to one market, every market filters the pairs that belong to it against its own data venue.
+
+### GetSymbolVolsWithRuntimeDeps
+
+`GetSymbolVolsWithRuntimeDeps(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error)` reads and sorts the average quote volume of symbols; in `SymbolVol{Symbol, Vol, Price, Rate}`, `Rate` converts the quote currency into the account base currency (0 means 1).
 
 ## Registration and explicit calls
 
@@ -135,12 +189,12 @@ func init() {
 }
 ```
 
-`RegisterFilter(name, factory)` replaces an existing registration of the same name; `GetFilterFactory(name string) (FilterFactory, bool)` looks up a registered factory by name. `CreateFilter(cfg, allowEmpty)` returns `(IFilter, *errs.Error)` and decodes configuration into the instance. `GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` uses the given configuration; `GetPairFilters(items, withInvalid)` is the same with a nil cfg (package-level configuration). withInvalid includes disabled filters; it does not tolerate unknown names.
+`RegisterFilter(name, factory)` replaces an existing registration of the same name; `GetFilterFactory(name string) (FilterFactory, bool)` looks up a registered factory by name. `CreateFilter(cfg, allowEmpty)` returns `(IFilter, *errs.Error)` and decodes configuration into the instance. `GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` uses the given configuration. withInvalid includes disabled filters; it does not tolerate unknown names.
 
-Precedence of the optional extension interfaces: `FilterWithRuntimeDeps` (`RuntimeFilter`) > `FilterWithSymbolState` (`SymbolStateFilter`) > `Filter`; for producers likewise `GenSymbolsWithRuntimeDeps` (`RuntimeProducer`) > `GenSymbolsWithSymbolState` (`SymbolStateProducer`) > `GenSymbols`.
+Precedence of the optional extension interfaces: `FilterWithRuntimeDeps` (`RuntimeFilter`) > `Filter`; producers all use `Produce`.
 
 `RuntimeDeps` also has `AllowRetiredPairs bool` and `SkippedPairs []orm.SkippedPair`, used only by factor Weights backtests: the first keeps static pairs the exchange no longer lists in the pool when the catalog has their data inside the backtest window; the second is filled by `RefreshPairListWithRuntimeDeps` with the static pairs left out because they have no data inside the window.
 
-Embedded applications use `RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64)`, returning `([]string, *errs.Error)`. Supply Core/Clock/Config/Symbols/Storage/Exchange and other dependencies from one task; SymbolState alone is insufficient. Custom filters can implement `FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`, which takes priority over SymbolStateFilter and legacy Filter.
+Embedded applications use `RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64)`, returning `([]*orm.Instrument, *errs.Error)`. Supply Core/Clock/Config/Symbols/Storage/Markets and other dependencies from one task. Custom filters can implement `FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`, which takes priority over Filter.
 
-VolumePairFilter.MinValue measures mean(close*volume) per bar; CacheSecs currently does not control caching. Sort recognizes asc/desc only, and CorrelationFilter is skipped with fewer than four usable series. PriceFilter always uses the latest single 1h K-line close; RateOfChangeFilter and VolatilityFilter use 1d K-lines (BackDays bars). See the [filter guide](../guide/pair_filters.md).
+CacheSecs of VolumePairFilter and RateOfChangeFilter currently does not control caching. Sort recognizes asc/desc only, and CorrelationFilter is skipped with fewer than four usable series. PriceFilter always uses the latest single 1h K-line close; RateOfChangeFilter and VolatilityFilter use 1d K-lines (BackDays bars). See the [filter guide](../guide/pair_filters.md).

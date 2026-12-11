@@ -66,7 +66,7 @@ func perfTestConfig(enable bool) *config.StratPerfConfig {
 
 // legacyExpectation feeds the same closed views to the unchanged legacy
 // function through an OrderState history, on fresh core state.
-func legacyExpectation(t *testing.T, rt *Runtime, views []*ormo.InOutOrder, symbol, tf, stgy string) (*core.State, *core.JobPerf) {
+func legacyExpectation(t *testing.T, rt *Runtime, views []*ormo.InOutOrder, sid int32, tf, stgy string) (*core.State, *core.JobPerf) {
 	t.Helper()
 	cs, err := core.NewState(context.Background())
 	if err != nil {
@@ -89,14 +89,14 @@ func legacyExpectation(t *testing.T, rt *Runtime, views []*ormo.InOutOrder, symb
 			od.ID, od.TaskID = int64(j+1), 1
 			state.AddHistoricalOrder(od)
 		}
-		if e := strat.CalcJobScoresWithState(rt.Strategies, cs, state, "default", symbol, tf, stgy); e != nil {
+		if e := strat.CalcJobScoresWithState(rt.Strategies, cs, state, "default", sid, tf, stgy); e != nil {
 			t.Fatal(e)
 		}
 	}
-	return cs, cs.JobPerf(core.KeyStratPairTf(stgy, symbol, tf))
+	return cs, cs.JobPerf(core.KeyStratSidTf(stgy, sid, tf))
 }
 
-func requirePerfEqual(t *testing.T, rt *Runtime, rec *closeRecorder, symbol, tf, stgy string, wantClosed int) {
+func requirePerfEqual(t *testing.T, rt *Runtime, rec *closeRecorder, sid int32, tf, stgy string, wantClosed int) {
 	t.Helper()
 	tr := lookupPerfTracker(rt)
 	if tr == nil || !tr.flush(5*time.Second) {
@@ -106,8 +106,8 @@ func requirePerfEqual(t *testing.T, rt *Runtime, rec *closeRecorder, symbol, tf,
 	if len(views) != wantClosed {
 		t.Fatalf("delivered closed views = %d, want %d", len(views), wantClosed)
 	}
-	wantState, want := legacyExpectation(t, rt, views, symbol, tf, stgy)
-	got := rt.Core.JobPerf(core.KeyStratPairTf(stgy, symbol, tf))
+	wantState, want := legacyExpectation(t, rt, views, sid, tf, stgy)
+	got := rt.Core.JobPerf(core.KeyStratSidTf(stgy, sid, tf))
 	if got == nil || want == nil {
 		t.Fatalf("perf missing: got=%v want=%v", got, want)
 	}
@@ -129,7 +129,7 @@ func TestPerfUpdateHubClosedOrders(t *testing.T) {
 	rec.rt = f.rt
 	rec.mu.Unlock()
 	enablePerf(t, f.rt, perfTestConfig(true))
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 
 	closeOne := func(i int, exitPrice int64) {
 		id := string(rune('a' + i))
@@ -145,9 +145,9 @@ func TestPerfUpdateHubClosedOrders(t *testing.T) {
 	}
 	for i, px := range []int64{110, 95, 120, 104} {
 		closeOne(i, px)
-		requirePerfEqual(t, f.rt, rec, "BTC", "ws", "legacy", i+1)
+		requirePerfEqual(t, f.rt, rec, 1, "ws", "legacy", i+1)
 	}
-	got := f.rt.Core.JobPerf(core.KeyStratPairTf("legacy", "BTC", "ws"))
+	got := f.rt.Core.JobPerf(core.KeyStratSidTf("legacy", 1, "ws"))
 	if got.Num != 3 {
 		t.Fatalf("ring must be bounded by max_od_num=3, Num=%d", got.Num)
 	}
@@ -167,7 +167,7 @@ func hubPerfFixture(t *testing.T, enable bool) (*hubTSFixture, *closeRecorder) {
 
 func hubPerfClose(t *testing.T, f *hubTSFixture, id string, exitPrice int64) *ormo.InOutOrder {
 	t.Helper()
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "open" + id, Tag: "t" + id, Amount: 1})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -183,7 +183,7 @@ func hubPerfClose(t *testing.T, f *hubTSFixture, id string, exitPrice int64) *or
 
 func TestPerfUpdatePartialReductionAndRedeliveryDoNotCount(t *testing.T) {
 	f, rec := hubPerfFixture(t, true)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "openp", Tag: "p", Amount: 1})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -204,7 +204,7 @@ func TestPerfUpdatePartialReductionAndRedeliveryDoNotCount(t *testing.T) {
 	if tr := lookupPerfTracker(f.rt); tr != nil {
 		tr.flush(5 * time.Second)
 	}
-	if n := perfOdNum(f.rt, "legacy"); n != 0 || f.rt.Core.JobPerf(core.KeyStratPairTf("legacy", "BTC", "ws")) != nil {
+	if n := perfOdNum(f.rt, "legacy"); n != 0 || f.rt.Core.JobPerf(core.KeyStratSidTf("legacy", 1, "ws")) != nil {
 		t.Fatalf("partial reduction counted as finished order: OdNum=%d", n)
 	}
 	// Close the rest: now exactly one finished order.
@@ -212,7 +212,7 @@ func TestPerfUpdatePartialReductionAndRedeliveryDoNotCount(t *testing.T) {
 		t.Fatal(e)
 	}
 	hubTSObserve(t, f, 100)
-	requirePerfEqual(t, f.rt, rec, "BTC", "ws", "legacy", 1)
+	requirePerfEqual(t, f.rt, rec, 1, "ws", "legacy", 1)
 
 	// Redelivery of the same close (crash replay) must not count again.
 	views := rec.snapshot()
@@ -248,7 +248,7 @@ func TestPerfUpdateDisabledIsInert(t *testing.T) {
 			if lookupPerfTracker(f.rt) != nil {
 				t.Fatal("tracker (ring/worker/db) created while strat_perf is disabled")
 			}
-			if n := perfOdNum(f.rt, "legacy"); n != 0 || f.rt.Core.JobPerf(core.KeyStratPairTf("legacy", "BTC", "ws")) != nil {
+			if n := perfOdNum(f.rt, "legacy"); n != 0 || f.rt.Core.JobPerf(core.KeyStratSidTf("legacy", 1, "ws")) != nil {
 				t.Fatalf("performance changed while disabled: OdNum=%d", n)
 			}
 		})
@@ -271,7 +271,7 @@ func TestPerfUpdateHubRestartSeedsFromArchive(t *testing.T) {
 	if err := f.manager.UpdateByDataSeries(nil, &orm.DataSeries{Sid: 1, TimeFrame: "ws"}); err != nil {
 		t.Fatal(err)
 	}
-	requirePerfEqual(t, f.rt, rec, "BTC", "ws", "legacy", 2)
+	requirePerfEqual(t, f.rt, rec, 1, "ws", "legacy", 2)
 	old := lookupPerfTracker(f.rt)
 	old.once.Do(func() { close(old.stop) })
 	perfTrackersMu.Lock()
@@ -282,8 +282,8 @@ func TestPerfUpdateHubRestartSeedsFromArchive(t *testing.T) {
 	if err := f.manager.UpdateByDataSeries(nil, &orm.DataSeries{Sid: 1, TimeFrame: "ws"}); err != nil {
 		t.Fatal(err)
 	}
-	requirePerfEqual(t, f.rt, rec, "BTC", "ws", "legacy", 3)
-	if n := f.rt.Core.JobPerf(core.KeyStratPairTf("legacy", "BTC", "ws")).Num; n != 3 {
+	requirePerfEqual(t, f.rt, rec, 1, "ws", "legacy", 3)
+	if n := f.rt.Core.JobPerf(core.KeyStratSidTf("legacy", 1, "ws")).Num; n != 3 {
 		t.Fatalf("seeded history lost: Num=%d, want 3", n)
 	}
 }
@@ -330,9 +330,9 @@ func TestPerfUpdateSharedClosedOrders(t *testing.T) {
 	for i, px := range []float64{110, 95, 120, 104} {
 		sharedPerfClose(t, f, bar, px, i == 1)
 		bar += 10
-		requirePerfEqual(t, f.rt, rec, "BTC", "ws", "legacy", i+1)
+		requirePerfEqual(t, f.rt, rec, 1, "ws", "legacy", i+1)
 	}
-	if got := f.rt.Core.JobPerf(core.KeyStratPairTf("legacy", "BTC", "ws")); got.Num != 3 {
+	if got := f.rt.Core.JobPerf(core.KeyStratSidTf("legacy", 1, "ws")); got.Num != 3 {
 		t.Fatalf("ring must be bounded by max_od_num=3, Num=%d", got.Num)
 	}
 	rec.mu.Lock()

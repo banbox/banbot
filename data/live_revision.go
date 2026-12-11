@@ -78,7 +78,7 @@ func (p *LiveProvider) acceptRevisionRows(hold IDataFeeder, step int64, msg *Ser
 	var staged []*orm.DataSeries
 	discard := func(row *orm.DataSeries) {
 		if sink, ok := p.subscriptionSink.sink.(liveSeriesRevisionDiscarder); ok {
-			sink.DiscardSeriesRevision(&orm.Subscription{Source: row.Source, ExSymbol: row.ExSymbol, TimeFrame: row.TimeFrame}, row)
+			sink.DiscardSeriesRevision(&orm.Subscription{Source: row.Source, Ins: row.Ins, TimeFrame: row.TimeFrame}, row)
 		}
 	}
 	defer func() {
@@ -102,13 +102,13 @@ func (p *LiveProvider) acceptRevisionRows(hold IDataFeeder, step int64, msg *Ser
 		row := *raw
 		row.Source = orm.NormalizeSeriesSource(row.Source)
 		row.TimeFrame = utils2.SecsToTF(msg.TFSecs)
-		row.ExSymbol = p.symbols.GetExSymbol2(msg.ExgName, msg.Market, msg.Pair)
-		if row.ExSymbol == nil || row.Sid != 0 && row.Sid != row.ExSymbol.ID || row.Source != orm.SeriesSourceKline {
+		row.Ins = p.msgInstrument(msg)
+		if row.Ins == nil || row.Sid != 0 && row.Sid != row.Ins.ID || row.Source != orm.SeriesSourceKline {
 			return nil, fmt.Errorf("kline ingress emitted foreign source/SID")
 		}
-		row.Sid = row.ExSymbol.ID
+		row.Sid = row.Ins.ID
 		if row.EndMS == 0 {
-			row.EndMS = row.TimeMS + step
+			row.EndMS = row.Ins.Calendar().BarEnd(step, row.TimeMS)
 		}
 		row.Closed = true
 		key := seriesRevisionKey(&row)
@@ -128,7 +128,7 @@ func (p *LiveProvider) acceptRevisionRows(hold IDataFeeder, step int64, msg *Ser
 			if !ok {
 				return nil, fmt.Errorf("kline correction requires typed source revision metadata")
 			}
-			sub := orm.Subscription{Source: row.Source, ExSymbol: row.ExSymbol, TimeFrame: row.TimeFrame}
+			sub := orm.Subscription{Source: row.Source, Ins: row.Ins, TimeFrame: row.TimeFrame}
 			view := &row
 			if projected, ok := hold.(interface {
 				subscriptionRevisionView(*orm.DataSeries) *orm.DataSeries

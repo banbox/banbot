@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/config"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
 )
@@ -44,14 +45,18 @@ func (s *DevServer) previewLiveDeploy(c *fiber.Ctx) error {
 	if target == nil || target.NoTrade || request.Account == draft.request.Account || paperDeployAccount(request.Account, target) {
 		return fiber.NewError(fiber.StatusForbidden, "deploy_live_account_required")
 	}
-	exchange := base.Root.Exchange.Name
+	// the broker of the deployment's market; the target account must be able to trade there
+	var exchange string
+	if _, market := soleDeployMarket(base.Root); market != nil {
+		exchange = market.TradeVenue()
+	}
 	var hasCredentials bool
-	if credentials := target.Exchanges[exchange]; credentials != nil {
-		key := credentials.Prod
+	if exchange != "" && target.TradesOn(exchange) {
+		key := target.Prod
 		if request.Env == "test" {
-			key = credentials.Test
+			key = target.Test
 		}
-		hasCredentials = key != nil && key.APIKey != "" && key.APISecret != ""
+		hasCredentials = !key.Empty() && config.CheckCredentials(exchange, key) == nil
 	}
 	targetExecution, err := deployExecution(d.base, base, request.Account)
 	configured := err == nil && targetExecution["funding_policy"] == "required-stream"
@@ -84,7 +89,8 @@ func liveDeployDiff(draft *deployDraft, account, env, exchange string, hasCreden
 			selected, environment, declared = account, env, targetExecution
 			accountSettings = map[string]any{}
 			if hasCredentials {
-				accountSettings[exchange] = map[string]any{env: map[string]string{"api_key": "<redacted>", "api_secret": "<redacted>"}}
+				accountSettings["venue"] = exchange
+				accountSettings[env] = map[string]string{"api_key": "<redacted>", "api_secret": "<redacted>"}
 			}
 		}
 		for key, value := range declared {

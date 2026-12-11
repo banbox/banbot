@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -27,17 +28,13 @@ import (
 	"go.uber.org/zap"
 )
 
-var (
-	accOdMgrs = make(map[string]IOrderMgr)
-)
-
 const ExitTagOCOCancel = "oco_cancel"
 
 type IOrderMgr interface {
 	ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error)
 	EditOrder(od *ormo.InOutOrder, action string)
 	RelayOrders(orders []*ormo.InOutOrder) *errs.Error
-	EnterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error)
+	EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error)
 	ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error)
 	ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error)
 	UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error
@@ -72,7 +69,8 @@ type runtimeOrderConfig struct {
 type fundingRatePoint = execution.FundingPoint
 
 type observedSeriesKey struct {
-	symbol, timeframe string
+	sid       int32
+	timeframe string
 }
 
 type OrderMgr struct {
@@ -81,12 +79,11 @@ type OrderMgr struct {
 	afterExit       FuncHandleIOrder
 	prices          *com.PriceState
 	clock           *btime.ClockState
-	exchange        banexg.BanExchange
+	markets         *exg.Markets
 	dump            *orm.DumpSink
 	runtimeCore     *core.State
-	symbols         *orm.SymbolState
+	symbols         *orm.Catalog
 	wallet          *BanWallets
-	runtimeDeps     bool
 	walletDeps      RuntimeDeps
 	runtimeCfg      runtimeOrderConfig
 	Account         string
@@ -101,9 +98,15 @@ type OrderMgr struct {
 
 	fundingMu       sync.Mutex
 	fundingRepo     orm.SeriesRepo
-	fundingLoaded   map[string]bool
-	fundingStored   map[string][]fundingRatePoint
-	fundingStreamed map[string][]fundingRatePoint
+	fundingLoaded   map[int32]bool
+	fundingStored   map[int32][]fundingRatePoint
+	fundingStreamed map[int32][]fundingRatePoint
+
+	// rejects counts the orders the account ledger refused, by instrument and code (see surfaceReject).
+	rejects map[rejectKey]int
+	// forceClose marks the final close of a run: a close the rules would refuse now (T+N locks, suspension) is
+	// booked as a fact instead of leaving the position open.
+	forceClose bool
 }
 
 func accountMaxOpenOrders(accounts map[string]*config.AccountConfig, account string) int {
@@ -113,246 +116,203 @@ func accountMaxOpenOrders(accounts map[string]*config.AccountConfig, account str
 	return 0
 }
 
+// The configuration accessors below read only the snapshot copied when the
+// manager was bound (runtimeCfg); an unbound or nil manager yields zero values.
+
 func (o *OrderMgr) orderType() string {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCfg.orderType
+	if o == nil {
+		return ""
 	}
-	return config.OrderType
+	return o.runtimeCfg.orderType
 }
 
 func (o *OrderMgr) stopEnterBars() int {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCfg.stopEnterBars
+	if o == nil {
+		return 0
 	}
-	return config.StopEnterBars
+	return o.runtimeCfg.stopEnterBars
 }
 
 func (o *OrderMgr) maxOpenOrders() int {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCfg.accountMaxOpenOrders > 0 {
-			return o.runtimeCfg.accountMaxOpenOrders
-		}
-		return o.runtimeCfg.maxOpenOrders
+	if o == nil {
+		return 0
 	}
-	return config.MaxOpenOrders
+	if o.runtimeCfg.accountMaxOpenOrders > 0 {
+		return o.runtimeCfg.accountMaxOpenOrders
+	}
+	return o.runtimeCfg.maxOpenOrders
 }
 
 func (o *OrderMgr) maxSimulOpen() int {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCfg.maxSimulOpen
+	if o == nil {
+		return 0
 	}
-	return config.MaxSimulOpen
+	return o.runtimeCfg.maxSimulOpen
 }
 
 func (o *OrderMgr) backtestNetCost() float64 {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCfg.backtestNetCost
+	if o == nil {
+		return 0
 	}
-	return config.BTNetCost
+	return o.runtimeCfg.backtestNetCost
 }
 
 func (o *OrderMgr) accountLeverage() float64 {
-	var leverage float64
-	if o != nil && o.runtimeDeps {
-		leverage = o.runtimeCfg.accountLeverage
-	} else {
-		leverage = config.GetAccLeverage(o.Account)
-	}
-	if leverage == 0 {
+	if o == nil || o.runtimeCfg.accountLeverage == 0 {
 		return 1 // An omitted leverage must not cause infinite margin requirements.
 	}
-	return leverage
+	return o.runtimeCfg.accountLeverage
 }
 
+// priceNow is the time of the manager's clock, 0 without a clock.
 func (o *OrderMgr) priceNow() int64 {
 	if o != nil && o.clock != nil {
 		return o.clock.TimeMS()
 	}
-	if o != nil && o.runtimeDeps {
-		return 0
-	}
-	return btime.TimeMS()
+	return 0
 }
 
-func (o *OrderMgr) priceSafeExp(symbol, side string, expMS int64) float64 {
+func (o *OrderMgr) priceSafeExp(sid int32, side string, expMS int64) float64 {
 	if o != nil && o.prices != nil {
-		return o.prices.GetPriceSafeExpAt(o.priceNow(), symbol, side, expMS)
+		return o.prices.GetPriceSafeExpAt(o.priceNow(), sid, side, expMS)
 	}
-	if o != nil && o.runtimeDeps {
-		return -1
-	}
-	return com.GetPriceSafeExp(symbol, side, expMS)
+	return -1
 }
 
-func (o *OrderMgr) priceExp(symbol, side string, expMS int64) float64 {
-	price := o.priceSafeExp(symbol, side, expMS)
+func (o *OrderMgr) priceExp(sid int32, side string, expMS int64) float64 {
+	price := o.priceSafeExp(sid, side, expMS)
 	if price < 0 {
-		panic(fmt.Errorf("invalid symbol for price: %s", symbol))
+		panic(fmt.Errorf("invalid symbol for price: %s", o.sidName(sid)))
 	}
 	return price
 }
 
-func (o *OrderMgr) lastBarPrice(symbol string) float64 {
+func (o *OrderMgr) lastBarPrice(sid int32) float64 {
 	if o != nil && o.prices != nil {
-		return o.prices.GetLastBarPriceAt(symbol)
+		return o.prices.GetLastBarPriceAt(sid)
 	}
-	if o != nil && o.runtimeDeps {
-		return -1
-	}
-	return com.GetLastBarPrice(symbol)
+	return -1
 }
 
-// lastBarTime is the time the last bar price of symbol was registered (0 = never).
-func (o *OrderMgr) lastBarTime(symbol string) int64 {
+// lastBarTime is the time the last bar price of an instrument was registered (0 = never).
+func (o *OrderMgr) lastBarTime(sid int32) int64 {
 	if o != nil && o.prices != nil {
-		return o.prices.GetLastBarTimeAt(symbol)
+		return o.prices.GetLastBarTimeAt(sid)
 	}
-	if o != nil && o.runtimeDeps {
-		return 0
-	}
-	return com.GetLastBarTime(symbol)
+	return 0
 }
 
-func (o *OrderMgr) exchangeClient() banexg.BanExchange {
-	if o != nil && o.runtimeDeps {
-		return o.exchange
+// sidName is the symbol of an instrument id for messages ("sid N" when the catalog does not know it).
+func (o *OrderMgr) sidName(sid int32) string {
+	if o != nil && o.symbols != nil {
+		if ins := o.symbols.BySID(sid); ins != nil {
+			return ins.Symbol
+		}
 	}
-	return exg.Default
+	return fmt.Sprintf("sid %d", sid)
 }
 
-func (o *OrderMgr) marketType() string {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore != nil {
-			return o.runtimeCore.Market
-		}
-		if o.exchange != nil {
-			if info := o.exchange.Info(); info != nil {
-				return info.MarketType
-			}
-		}
-		return ""
+// market is the market that serves an instrument of this manager's runtime (nil = none).
+func (o *OrderMgr) market(ins *orm.Instrument) *exg.MarketCtx {
+	if o == nil {
+		return nil
 	}
-	return core.Market
+	return instrumentMarket(o.symbols, o.markets, ins)
 }
 
-func (o *OrderMgr) exchangeName() string {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore != nil && o.runtimeCore.ExgName != "" {
-			return o.runtimeCore.ExgName
-		}
-		if o.exchange != nil {
-			if info := o.exchange.Info(); info != nil {
-				return info.ID
-			}
-		}
-		return ""
-	}
-	return core.ExgName
+// exchangeFor is the venue whose instrument rules (fees, precision, limits, leverage) apply to an instrument:
+// the venue of its market. nil when no market of the runtime serves it.
+func (o *OrderMgr) exchangeFor(ins *orm.Instrument) banexg.BanExchange {
+	return o.market(ins).PaperExchange()
 }
 
-func (o *OrderMgr) isContract() bool {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore != nil {
-			return o.runtimeCore.IsContract || banexg.IsContract(o.runtimeCore.Market)
-		}
-		return banexg.IsContract(o.marketType())
+// instrument returns the catalog instrument of an order (nil when the catalog does not know it).
+func (o *OrderMgr) instrument(od *ormo.InOutOrder) *orm.Instrument {
+	if o == nil || o.symbols == nil || od == nil {
+		return nil
 	}
-	return core.IsContract
+	if od.Sid > 0 {
+		if ins := o.symbols.BySID(int32(od.Sid)); ins != nil {
+			return ins
+		}
+	}
+	return nil
+}
+
+// marketTypeOf is the venue market type an instrument is traded as: the type of its market (a margin market
+// trades spot instruments), else the type derived from the instrument itself.
+func (o *OrderMgr) marketTypeOf(ins *orm.Instrument) string {
+	if o == nil {
+		return exg.MarketTypeOf(ins.Kind, ins.Inverse)
+	}
+	if market := instrumentMarket(o.symbols, o.markets, ins); market != nil && market.Type != "" {
+		return market.Type
+	}
+	return exg.MarketTypeOf(ins.Kind, ins.Inverse)
+}
+
+// isContractOf reports whether positions of an instrument follow the contract model (margin, funding).
+func (o *OrderMgr) isContractOf(ins *orm.Instrument) bool {
+	return ins.IsContract() || banexg.IsContract(o.marketTypeOf(ins))
 }
 
 func (o *OrderMgr) isLive() bool {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCore != nil && o.runtimeCore.LiveMode
-	}
-	return core.LiveMode
+	return o != nil && o.runtimeCore != nil && o.runtimeCore.LiveMode
 }
 
 func (o *OrderMgr) isEnvReal() bool {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCore != nil && o.runtimeCore.EnvReal
-	}
-	return core.EnvReal
+	return o != nil && o.runtimeCore != nil && o.runtimeCore.EnvReal
 }
 
 func (o *OrderMgr) isBacktest() bool {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCore != nil && o.runtimeCore.BackTestMode
-	}
-	return core.BackTestMode
+	return o != nil && o.runtimeCore != nil && o.runtimeCore.BackTestMode
 }
 
 func (o *OrderMgr) runMode() string {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore != nil {
-			return o.runtimeCore.RunMode
-		}
+	if o == nil || o.runtimeCore == nil {
 		return ""
 	}
-	return core.RunMode
+	return o.runtimeCore.RunMode
 }
 
-func (o *OrderMgr) pairIsBanned(pair string, nowMS int64) bool {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore == nil {
-			return false
-		}
-		return o.runtimeCore.IsPairBanned(pair, nowMS)
+func (o *OrderMgr) pairIsBanned(pair int32, nowMS int64) bool {
+	if o == nil || o.runtimeCore == nil {
+		return false
 	}
-	return core.LegacyPairIsBanned(pair, nowMS)
+	return o.runtimeCore.IsPairBanned(pair, nowMS)
 }
 
 func (o *OrderMgr) noEnterUntilFor(account string) (int64, bool) {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore == nil {
-			return 0, false
-		}
-		return o.runtimeCore.NoEnterUntilFor(account)
+	if o == nil || o.runtimeCore == nil {
+		return 0, false
 	}
-	return core.LegacyNoEnterUntilFor(account)
+	return o.runtimeCore.NoEnterUntilFor(account)
 }
 
 func (o *OrderMgr) setNoEnterUntil(account string, untilMS int64) {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore != nil {
-			o.runtimeCore.SetNoEnterUntil(account, untilMS)
-		}
-		return
+	if o != nil && o.runtimeCore != nil {
+		o.runtimeCore.SetNoEnterUntil(account, untilMS)
 	}
-	core.SetLegacyNoEnterUntil(account, untilMS)
 }
 
 func (o *OrderMgr) checkWallets() bool {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCore != nil && o.runtimeCore.ShouldCheckWallets()
-	}
-	return core.CheckWallets
+	return o != nil && o.runtimeCore != nil && o.runtimeCore.ShouldCheckWallets()
 }
 
 func (o *OrderMgr) stopAll() func() {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore != nil {
-			return o.runtimeCore.StopAll
-		}
+	if o == nil || o.runtimeCore == nil {
 		return nil
 	}
-	return core.StopAll
+	return o.runtimeCore.StopAll
 }
 
 func (o *OrderMgr) setBotRunning(running bool) {
-	if o != nil && o.runtimeDeps {
-		if o.runtimeCore != nil {
-			o.runtimeCore.SetBotRunning(running)
-		}
-		return
+	if o != nil && o.runtimeCore != nil {
+		o.runtimeCore.SetBotRunning(running)
 	}
-	core.BotRunning = running
 }
 
 func (o *OrderMgr) setExit(od *ormo.InOutOrder, exitAt int64, tag, orderType string, limit float64) {
-	if o == nil || !o.runtimeDeps {
-		od.SetExit(exitAt, tag, orderType, limit)
-		return
-	}
 	if exitAt == 0 {
 		exitAt = o.priceNow()
 	}
@@ -369,7 +329,7 @@ func (o *OrderMgr) setExit(od *ormo.InOutOrder, exitAt int64, tag, orderType str
 		if od.Short {
 			odSide = banexg.OdSideBuy
 		}
-		if o.runtimeCore != nil {
+		if o != nil && o.runtimeCore != nil {
 			o.runtimeCore.AddSimOrder()
 		}
 		od.Exit = &ormo.ExOrder{
@@ -399,10 +359,7 @@ func (o *OrderMgr) setExit(od *ormo.InOutOrder, exitAt int64, tag, orderType str
 }
 
 func (o *OrderMgr) inSimOrderMatch() bool {
-	if o != nil && o.runtimeDeps {
-		return o.runtimeCore != nil && o.runtimeCore.InSimOrderMatch()
-	}
-	return core.SimOrderMatch
+	return o != nil && o.runtimeCore != nil && o.runtimeCore.InSimOrderMatch()
 }
 
 func (o *OrderMgr) canClose(od *ormo.InOutOrder) bool {
@@ -412,73 +369,22 @@ func (o *OrderMgr) canClose(od *ormo.InOutOrder) bool {
 	if od.Timeframe == "ws" || o.inSimOrderMatch() {
 		return true
 	}
-	if o == nil || !o.runtimeDeps {
-		matchTf := od.Timeframe
-		if o != nil {
-			if refined := o.refineTimeFrame(od.Strategy, od.Timeframe); refined != "" {
-				matchTf = refined
-			}
-		}
-		if matchTf != od.Timeframe {
-			tfMSecs := int64(utils.TFToSecs(matchTf) * 1000)
-			return float64(btime.TimeMS()-od.RealEnterMS()) > float64(tfMSecs)*0.9
-		}
-		return od.CanClose()
-	}
 	matchTf := o.refineTimeFrame(od.Strategy, od.Timeframe)
 	if matchTf == "" {
 		matchTf = od.Timeframe
+	}
+	if ins := o.instrument(od); sessionCalendar(ins) != nil {
+		return barsElapsed(ins, matchTf, od.RealEnterMS(), o.priceNow()) > 0.9
 	}
 	tfMSecs := int64(utils.TFToSecs(matchTf) * 1000)
 	return float64(o.priceNow()-od.RealEnterMS()) > float64(tfMSecs)*0.9
 }
 
-func (o *OrderMgr) updateOrderFee(od *ormo.InOutOrder, price float64, forEnter bool) *errs.Error {
-	if o == nil || !o.runtimeDeps {
-		err := od.UpdateFee(price, forEnter)
-		if err == nil && !forEnter && od.Exit != nil && o != nil && core.BackTestMode {
-			o.settleBacktestFundingWithMode(od, config.Data.BTFundingApr, core.IsContract, core.Market == banexg.MarketInverse, config.Data.BTLegacyApproxFunding, o.priceNow())
-		}
-		return err
-	}
-	exchange := o.exchangeClient()
-	if exchange == nil {
-		return errs.NewMsg(core.ErrExgNotInit, "exchange is required to calculate fee for %s", od.Symbol)
-	}
-	exOrder := od.Enter
-	if !forEnter {
-		exOrder = od.Exit
-	}
-	if exOrder == nil {
-		return errs.NewMsg(errs.CodeRunTime, "fee order is nil for %s", od.Symbol)
-	}
-	fee, err := exg.OrderFee(exchange, exOrder.Symbol, &exOrder.OrderType,
-		exOrder.Side, exOrder.Filled, price)
-	if err != nil {
-		return err
-	}
-	if fee == nil {
-		return errs.NewMsg(errs.CodeRunTime, "exchange returned nil fee for %s", od.Symbol)
-	}
-	exOrder.Fee = fee.Cost
-	exOrder.FeeQuote = fee.QuoteCost
-	exOrder.FeeType = fee.Currency
-	if forEnter {
-		od.DirtyEnter = true
-	} else {
-		od.DirtyExit = true
-		if o.isBacktest() {
-			o.settleBacktestFundingWithMode(od, o.runtimeCfg.fundingApr, o.isContract(), o.marketType() == banexg.MarketInverse, o.runtimeCfg.legacyApproxFunding, o.priceNow())
-		}
-	}
-	return nil
-}
-
 // RecordFundingSeries records a non-warmup settled funding_rate event observed
 // during backtest replay so OrderMgr can settle exact bilateral funding even
 // when series events are fed directly without a backing database.
-func (o *OrderMgr) RecordFundingSeries(symbol string, evt *orm.DataSeries) {
-	if o == nil || !o.isBacktest() || evt == nil || evt.IsWarmUp || symbol == "" {
+func (o *OrderMgr) RecordFundingSeries(sid int32, evt *orm.DataSeries) {
+	if o == nil || !o.isBacktest() || evt == nil || evt.IsWarmUp || sid == 0 {
 		return
 	}
 	rate, ok := evt.FloatValueDefault("rate")
@@ -495,38 +401,44 @@ func (o *OrderMgr) RecordFundingSeries(symbol string, evt *orm.DataSeries) {
 	o.fundingMu.Lock()
 	defer o.fundingMu.Unlock()
 	if o.fundingStreamed == nil {
-		o.fundingStreamed = make(map[string][]fundingRatePoint)
+		o.fundingStreamed = make(map[int32][]fundingRatePoint)
 	}
-	pts := o.fundingStreamed[symbol]
+	pts := o.fundingStreamed[sid]
 	if n := len(pts); n > 0 && pts[n-1].AtMS == atMS {
 		pts[n-1].Rate = rate
 		return
 	}
-	o.fundingStreamed[symbol] = append(pts, fundingRatePoint{AtMS: atMS, Rate: rate})
+	o.fundingStreamed[sid] = append(pts, fundingRatePoint{AtMS: atMS, Rate: rate})
+	// a position the ledger already holds is settled by this point when its time comes
+	if w := o.wallet; w != nil && w.ledger != nil {
+		if li := w.ledger.insts[sid]; li != nil {
+			w.ledger.ObserveFunding(li, atMS, rate)
+		}
+	}
 }
 
-func (o *OrderMgr) symbolFundingPoints(symbol string) ([]fundingRatePoint, bool) {
-	if o == nil || symbol == "" {
+func (o *OrderMgr) symbolFundingPoints(sid int32) ([]fundingRatePoint, bool) {
+	if o == nil || sid == 0 {
 		return nil, false
 	}
 	o.fundingMu.Lock()
 	if o.fundingLoaded == nil {
-		o.fundingLoaded = make(map[string]bool)
+		o.fundingLoaded = make(map[int32]bool)
 	}
 	if o.fundingStored == nil {
-		o.fundingStored = make(map[string][]fundingRatePoint)
+		o.fundingStored = make(map[int32][]fundingRatePoint)
 	}
-	loaded := o.fundingLoaded[symbol]
+	loaded := o.fundingLoaded[sid]
 	repo := o.fundingRepo
 	o.fundingMu.Unlock()
 
 	if !loaded {
 		var stored []fundingRatePoint
-		if repo == nil && o.runtimeDeps && o.walletDeps.Storage != nil {
+		if repo == nil && o.walletDeps.Storage != nil {
 			repo = orm.NewSeriesRepo(o.walletDeps.Storage)
 		}
 		if repo != nil {
-			if exs, err := o.exSymbolCur(symbol); err == nil && exs != nil && exs.ID > 0 {
+			if exs := o.symbols.BySID(sid); exs != nil && exs.ID > 0 {
 				var startMS int64 = 0
 				var endMS int64 = math.MaxInt64 / 2
 				// settleEndMS is the last settlement a replay of this window may observe.
@@ -563,14 +475,14 @@ func (o *OrderMgr) symbolFundingPoints(symbol string) ([]fundingRatePoint, bool)
 			}
 		}
 		o.fundingMu.Lock()
-		o.fundingLoaded[symbol] = true
-		o.fundingStored[symbol] = stored
+		o.fundingLoaded[sid] = true
+		o.fundingStored[sid] = stored
 		o.fundingMu.Unlock()
 	}
 
 	o.fundingMu.Lock()
-	stored := o.fundingStored[symbol]
-	streamed := o.fundingStreamed[symbol]
+	stored := o.fundingStored[sid]
+	streamed := o.fundingStreamed[sid]
 	if len(stored) == 0 && len(streamed) == 0 {
 		o.fundingMu.Unlock()
 		return nil, false
@@ -604,106 +516,17 @@ func mergeFundingRatePoints(a, b []fundingRatePoint) []fundingRatePoint {
 // when real funding_rate data is available for od.Symbol (long pays positive rate
 // and receives negative rate; short receives positive rate and pays negative rate).
 // When no funding_rate series exists for the symbol, it falls back to addApproxFundingWithMode.
-func (o *OrderMgr) settleBacktestFunding(od *ormo.InOutOrder, aprPct float64, contract, inverse bool, nowMS int64) {
-	o.settleBacktestFundingWithMode(od, aprPct, contract, inverse, false, nowMS)
-}
-
-func (o *OrderMgr) settleBacktestFundingWithMode(od *ormo.InOutOrder, aprPct float64, contract, inverse, legacyUnilateral bool, nowMS int64) {
-	if !contract || od == nil || od.Enter == nil || od.Exit == nil {
-		return
-	}
-	if inverse {
-		if pts, ok := o.symbolFundingPoints(od.Symbol); ok && len(pts) > 0 {
-			od.SetInfo("funding_skipped", "inverse")
-			return
-		}
-		addApproxFundingWithMode(od, aprPct, contract, inverse, legacyUnilateral, nowMS)
-		return
-	}
-	pts, hasReal := o.symbolFundingPoints(od.Symbol)
-	if !hasReal {
-		addApproxFundingWithMode(od, aprPct, contract, inverse, legacyUnilateral, nowMS)
-		return
-	}
-	enterMS := od.RealEnterMS()
-	exitMS := od.Exit.UpdateAt
-	if exitMS <= enterMS {
-		exitMS = nowMS
-	}
-	if exitMS <= enterMS {
-		return
-	}
-	entryPrice := od.Enter.Average
-	if entryPrice <= 0 {
-		entryPrice = od.InitPrice
-	}
-	notional := entryPrice * od.Enter.Filled
-	if notional <= 0 {
-		return
-	}
-	signedNotional := notional
-	if od.Short {
-		signedNotional = -notional
-	}
-	totalCost, crossed := execution.RealFundingCost(pts, signedNotional, enterMS, exitMS)
-	od.SetInfo("funding_mode", "real")
-	if crossed == 0 || totalCost == 0 {
-		od.SetInfo("funding", 0.0)
-		return
-	}
-	od.Exit.Fee += totalCost
-	od.Exit.FeeQuote += totalCost
-	od.DirtyExit = true
-	od.SetInfo("funding", totalCost)
-}
-
-// addApproxFunding (055, bilateral symmetric since BtFeatureLevel 15) settles a constant-rate approximate
-// funding transfer on the exit leg of a linear contract order: entry notional x apr% x holding years.
-// Under positive aprPct, longs pay (+cost added to Exit.Fee/FeeQuote) and shorts receive (-cost added to
-// Exit.Fee/FeeQuote, increasing order profit), so an equal-notional 1:1 long+short hedge incurs zero net
-// funding distortion. Inverse coin-margined contracts are skipped and tagged funding_skipped=inverse.
-func addApproxFunding(od *ormo.InOutOrder, aprPct float64, contract, inverse bool, nowMS int64) {
-	addApproxFundingWithMode(od, aprPct, contract, inverse, false, nowMS)
-}
-
-func addApproxFundingWithMode(od *ormo.InOutOrder, aprPct float64, contract, inverse, legacyUnilateral bool, nowMS int64) {
-	if aprPct == 0 || !contract || od == nil || od.Enter == nil || od.Exit == nil {
-		return
-	}
-	if legacyUnilateral && (aprPct < 0 || od.Short) {
-		return
-	}
-	if inverse {
-		od.SetInfo("funding_skipped", "inverse")
-		return
-	}
-	exitMS := od.Exit.UpdateAt
-	if exitMS <= od.EnterAt {
-		exitMS = nowMS
-	}
-	cost := fundingApproxCost(od.Enter.Average*od.Enter.Filled, aprPct, exitMS-od.EnterAt)
-	if od.Short {
-		cost = -cost
-	}
-	if cost == 0 {
-		return
-	}
-	od.Exit.Fee += cost
-	od.Exit.FeeQuote += cost
-	od.DirtyExit = true
-	od.SetInfo("funding", cost)
-}
-
 func fundingApproxCost(notional, aprPct float64, holdMS int64) float64 {
 	return execution.ApproxFundingCost(notional, aprPct, holdMS)
 }
 
+// localExit closes od in the records at price (a raw price; 0 = the latest known one). An order that never
+// filled is cancelled; a filled one is closed through the account ledger, which books the trade and returns
+// its quantity and fees. A ledger rejection (the position is not sellable now) is returned as an error
+// carrying the typed code, with the order left open.
 func (o *OrderMgr) localExit(od *ormo.InOutOrder, exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
-	if o == nil || !o.runtimeDeps {
-		return od.LocalExit(exitAt, tag, price, msg, odType)
-	}
 	if price == 0 {
-		price = o.priceSafeExp(od.Symbol, "", com.Day10MSecs)
+		price = o.priceSafeExp(int32(od.Sid), "", com.Day10MSecs)
 		if price <= 0 {
 			if od.Enter.Average > 0 {
 				price = od.Enter.Average
@@ -717,23 +540,44 @@ func (o *OrderMgr) localExit(od *ormo.InOutOrder, exitAt int64, tag string, pric
 	if exitAt == 0 {
 		exitAt = o.priceNow()
 	}
-	if od.Enter.Status < ormo.OdStatusClosed {
-		od.Enter.Status = ormo.OdStatusClosed
-		if err := o.updateOrderFee(od, price, true); err != nil {
+	filled := od.Enter.Filled > 0 && !o.isEnvReal()
+	if filled {
+		hadExit, oldTag, oldAt := od.Exit, od.ExitTag, od.ExitAt
+		if odType == "" {
+			odType = banexg.OdTypeMarket
+		}
+		o.setExit(od, exitAt, tag, odType, price)
+		rej, err := o.bookExit(od, price, exitAt, "")
+		if err == nil && rej != nil {
+			// undo the exit request: the position stays open
+			od.Exit, od.ExitTag, od.ExitAt = hadExit, oldTag, oldAt
+			o.surfaceReject(od, rej.Code, false)
+			return errs.NewMsg(core.ErrRunTime, "exit of %s rejected: %s", od.Key(), rej.Code)
+		}
+		if err != nil {
 			return err
 		}
+	} else {
+		if od.Enter.Status < ormo.OdStatusClosed {
+			od.Enter.Status = ormo.OdStatusClosed
+			od.DirtyEnter = true
+		}
+		if odType == "" {
+			odType = banexg.OdTypeMarket
+		}
+		o.setExit(od, exitAt, tag, odType, price)
+		normOrderType(od.Exit)
+		od.Exit.Status = ormo.OdStatusClosed
+		od.Exit.Filled = od.Enter.Filled
+		od.Exit.Average = od.Exit.Price
+	}
+	if od.Enter.Status < ormo.OdStatusClosed {
+		od.Enter.Status = ormo.OdStatusClosed
 		od.DirtyEnter = true
 	}
-	if odType == "" {
-		odType = banexg.OdTypeMarket
-	}
-	o.setExit(od, exitAt, tag, odType, price)
-	od.Exit.Status = ormo.OdStatusClosed
-	od.Exit.Filled = od.Enter.Filled
-	od.Exit.Average = od.Exit.Price
 	od.Status = ormo.InOutStatusFullExit
-	if err := o.updateOrderFee(od, price, false); err != nil {
-		return err
+	if od.Exit.Average > 0 {
+		price = od.Exit.Average
 	}
 	od.UpdateProfits(price)
 	od.DirtyMain = true
@@ -745,13 +589,12 @@ func (o *OrderMgr) localExit(od *ormo.InOutOrder, exitAt int64, tag string, pric
 }
 
 func (o *OrderMgr) bindRuntimeDeps(deps RuntimeDeps) {
-	o.runtimeDeps = true
 	o.runtimeCore = deps.Core
 	if o.runtimeCore == nil {
 		o.runtimeCore, _ = core.NewState(nil)
 	}
 	o.clock = deps.Clock
-	o.exchange = deps.Exchange
+	o.markets = deps.Markets
 	o.dump = deps.Dump
 	o.symbols = deps.Symbols
 	if deps.Market != nil {
@@ -762,8 +605,8 @@ func (o *OrderMgr) bindRuntimeDeps(deps RuntimeDeps) {
 		o.clock = btime.NewClockState(backtest, nil)
 	}
 	if o.prices == nil {
-		exgName := o.runtimeCore.ExgName
-		o.prices = com.NewPriceStateWithExchange(exgName, deps.Exchange)
+		// A manager built without runtime prices owns them; their symbol parser is that of the only market.
+		o.prices = com.NewPriceState()
 	}
 	deps.Core = o.runtimeCore
 	deps.Clock = o.clock
@@ -779,8 +622,9 @@ func (o *OrderMgr) bindRuntimeDeps(deps RuntimeDeps) {
 	o.runtimeCfg = makeRuntimeOrderConfig(deps, o.Account)
 	if deps.Trading != nil {
 		o.wallet = deps.Trading.Wallet(o.Account)
-	} else {
-		o.wallet = getRuntimeWallets(o.Account)
+	} else if o.wallet == nil {
+		// Without a runtime wallet registry the wallet belongs to this manager.
+		o.wallet = newBanWallets(o.Account)
 	}
 	o.wallet.bindRuntimeDeps(deps)
 }
@@ -826,10 +670,10 @@ func makeRuntimeOrderConfig(deps RuntimeDeps, account string) runtimeOrderConfig
 }
 
 func (o *OrderMgr) orderState() *ormo.OrderState {
-	if o != nil && o.runtimeDeps {
-		return o.walletDeps.Orders
+	if o == nil {
+		return nil
 	}
-	return nil
+	return o.walletDeps.Orders
 }
 
 func (o *OrderMgr) fireOdChange(od *ormo.InOutOrder, evt int) {
@@ -837,90 +681,65 @@ func (o *OrderMgr) fireOdChange(od *ormo.InOutOrder, evt int) {
 		o.signalLog.fill(o.Account, od, evt)
 	}
 	dashboardStreamFor(o.runtimeCore, o.Account).order(od, evt, "", true)
-	if o != nil && o.runtimeDeps {
+	if o.walletDeps.Strategies != nil {
 		strat.FireOdChangeWithState(o.walletDeps.Strategies, o.Account, od, evt)
-		return
 	}
-	strat.FireOdChange(o.Account, od, evt)
 }
 
+// openOrders returns the open orders of the manager's runtime order state.
+// Without an order state it returns an empty map with its own lock.
 func (o *OrderMgr) openOrders() (map[int64]*ormo.InOutOrder, *deadlock.Mutex) {
 	if state := o.orderState(); state != nil {
 		return state.GetOpenODs(o.Account)
 	}
-	return ormo.GetOpenODs(o.Account)
+	return map[int64]*ormo.InOutOrder{}, &deadlock.Mutex{}
 }
 
+// taskID is the task of the manager's runtime order state, 0 without one.
 func (o *OrderMgr) taskID() int64 {
 	if state := o.orderState(); state != nil {
 		return state.GetTaskID(o.Account)
 	}
-	return ormo.GetTaskID(o.Account)
+	return 0
 }
 
-// exSymbolCur resolves through the manager-owned symbol catalog for typed
-// runtimes. Legacy managers retain the package facade for compatibility.
-func (o *OrderMgr) exSymbolCur(symbol string) (*orm.ExSymbol, *errs.Error) {
-	if o != nil && o.runtimeDeps {
-		if o.symbols == nil {
-			return nil, errs.NewMsg(core.ErrInvalidSymbol, "runtime symbol state is required")
-		}
-		return o.symbols.GetExSymbolCur(symbol)
+// orderInstrument returns the instrument of an order through the manager-owned symbol catalog.
+func (o *OrderMgr) orderInstrument(od *ormo.InOutOrder) (*orm.Instrument, *errs.Error) {
+	if o == nil || o.symbols == nil {
+		return nil, errs.NewMsg(core.ErrInvalidSymbol, "runtime symbol state is required")
 	}
-	return orm.GetExSymbolCur(symbol)
-}
-
-// exSymbolMap resolves through the manager-owned symbol catalog for typed
-// runtimes. A nil map is intentional when the required runtime state is
-// absent: callers then return their normal unknown-symbol error.
-func (o *OrderMgr) exSymbolMap() map[string]*orm.ExSymbol {
-	if o != nil && o.runtimeDeps {
-		if o.symbols == nil {
-			return nil
-		}
-		return o.symbols.GetExSymbolMap(o.exchangeName(), o.marketType())
+	if ins := o.symbols.BySID(int32(od.Sid)); ins != nil {
+		return ins, nil
 	}
-	return orm.GetExSymbolMap(o.exchangeName(), o.marketType())
+	return nil, errs.NewMsg(core.ErrInvalidSymbol, "instrument %d (%s) not found in runtime symbol state", od.Sid, od.Symbol)
 }
 
-func (o *OrderMgr) priceSymbolParts(symbol string) ([4]string, *errs.Error) {
-	if o != nil && o.runtimeDeps {
-		return exg.ResolveRuntimePriceSymbol(o.exchangeClient(), symbol)
-	}
-	return exg.ResolvePriceSymbol(exg.Default, symbol)
-}
-
+// walletsForOrder returns the runtime wallet of the manager's account. A
+// manager without a runtime wallet registry owns its wallet.
 func (o *OrderMgr) walletsForOrder() *BanWallets {
-	if o != nil && o.runtimeDeps {
-		if o.wallet == nil {
-			if o.walletDeps.Trading != nil {
-				o.wallet = o.walletDeps.Trading.Wallet(o.Account)
-			} else {
-				o.wallet = getRuntimeWallets(o.Account)
-			}
-			o.wallet.bindRuntimeDeps(o.walletDeps)
-		}
-		return o.wallet
+	if o == nil {
+		return nil
 	}
-	return GetWallets(o.Account)
+	if o.wallet == nil {
+		if o.walletDeps.Trading != nil {
+			o.wallet = o.walletDeps.Trading.Wallet(o.Account)
+		} else {
+			o.wallet = newBanWallets(o.Account)
+		}
+		o.wallet.bindRuntimeDeps(o.walletDeps)
+	}
+	return o.wallet
 }
 
 func (o *OrderMgr) executionDeps() *RuntimeDeps {
-	if o.runtimeDeps {
-		return &o.walletDeps
-	}
-	return nil
+	return &o.walletDeps
 }
 
 func (o *OrderMgr) refineTimeFrame(strategy, timeframe string) string {
-	if o.runtimeDeps {
-		if o.walletDeps.Strategies != nil {
-			return o.walletDeps.Strategies.RefineTimeFrame(strategy, timeframe)
-		}
-		return timeframe
+	if o != nil && o.walletDeps.Strategies != nil {
+		return o.walletDeps.Strategies.RefineTimeFrame(strategy, timeframe)
 	}
-	refined, _ := config.GetStratRefineTF(strategy, timeframe)
-	return refined
+	return timeframe
 }
 
 func seriesEndMSForMatch(evt *orm.DataSeries) int64 {
@@ -931,16 +750,20 @@ func seriesEndMSForMatch(evt *orm.DataSeries) int64 {
 		return evt.EndMS
 	}
 	if evt.TimeFrame != "" {
-		return evt.TimeMS + int64(utils.TFToSecs(evt.TimeFrame))*1000
+		tfMS := int64(utils.TFToSecs(evt.TimeFrame)) * 1000
+		if cal := sessionCalendar(evt.Ins); cal != nil {
+			return cal.BarEnd(tfMS, evt.TimeMS)
+		}
+		return evt.TimeMS + tfMS
 	}
 	return evt.TimeMS
 }
 
-func (o *OrderMgr) recordSeriesObserved(symbol, tf string, endMS int64) {
-	if o == nil || symbol == "" || tf == "" || endMS <= 0 {
+func (o *OrderMgr) recordSeriesObserved(sid int32, tf string, endMS int64) {
+	if o == nil || sid == 0 || tf == "" || endMS <= 0 {
 		return
 	}
-	key := observedSeriesKey{symbol, tf}
+	key := observedSeriesKey{sid, tf}
 	o.seenSeriesMu.Lock()
 	if o.seenSeriesEndMS == nil {
 		o.seenSeriesEndMS = make(map[observedSeriesKey]int64)
@@ -951,11 +774,11 @@ func (o *OrderMgr) recordSeriesObserved(symbol, tf string, endMS int64) {
 	o.seenSeriesMu.Unlock()
 }
 
-func (o *OrderMgr) lastObservedSeriesEndMS(symbol, tf string) int64 {
-	if o == nil || symbol == "" || tf == "" {
+func (o *OrderMgr) lastObservedSeriesEndMS(sid int32, tf string) int64 {
+	if o == nil || sid == 0 || tf == "" {
 		return 0
 	}
-	key := observedSeriesKey{symbol, tf}
+	key := observedSeriesKey{sid, tf}
 	o.seenSeriesMu.RLock()
 	endMS := o.seenSeriesEndMS[key]
 	o.seenSeriesMu.RUnlock()
@@ -979,7 +802,7 @@ func (o *OrderMgr) effectiveMatchTimeFrame(od *ormo.InOutOrder, evt *orm.DataSer
 	if evt.TimeFrame == od.Timeframe && o.isBacktest() {
 		subSecs := utils.TFToSecs(matchTf)
 		mainSecs := utils.TFToSecs(od.Timeframe)
-		if subSecs > 0 && subSecs < mainSecs && o.lastObservedSeriesEndMS(od.Symbol, matchTf) <= evt.TimeMS {
+		if subSecs > 0 && subSecs < mainSecs && o.lastObservedSeriesEndMS(int32(od.Sid), matchTf) <= seriesBarOpenMS(evt) {
 			return od.Timeframe
 		}
 	}
@@ -1001,33 +824,22 @@ func (o *OrderMgr) syncJobOrders(job *strat.StratJob) {
 	}
 }
 
-func (o *OrderMgr) ensureLatestPrice(symbol string) *errs.Error {
-	if o == nil || !o.runtimeDeps {
-		return com.EnsureLatestPrice(symbol)
+func (o *OrderMgr) ensureLatestPrice(ins *orm.Instrument) *errs.Error {
+	if o == nil || o.prices == nil {
+		return errs.NewMsg(core.ErrExgNotInit, "runtime prices are required for %s", ins.Symbol)
 	}
-	if o.priceSafeExp(symbol, "", com.PriceExpireMS) > 0 {
+	if o.priceSafeExp(ins.ID, "", com.PriceExpireMS) > 0 {
 		return nil
 	}
-	return o.prices.RefreshLatestPriceAt(o.priceNow(), o.exchange, symbol)
+	return o.prices.RefreshLatestPriceAt(o.priceNow(), o.market(ins).DataExchange(), o.symbols, ins)
 }
 
 func (o *OrderMgr) legacyIntrabarEnabled() bool {
-	if o != nil && o.runtimeDeps {
-		return o.isBacktest() && o.runtimeCfg.legacyIntrabar
-	}
-	return legacyIntrabarEnabled()
-}
-
-func GetOdMgr(account string) IOrderMgr {
-	if !core.EnvReal {
-		account = config.DefAcc
-	}
-	val, _ := accOdMgrs[account]
-	return val
+	return o != nil && o.isBacktest() && o.runtimeCfg.legacyIntrabar
 }
 
 // GetOdMgrWithState resolves an account manager from an explicit runtime
-// registry. It is the typed counterpart to the legacy package facade.
+// registry.
 func GetOdMgrWithState(state *TradingState, account string) IOrderMgr {
 	if state == nil {
 		return nil
@@ -1042,16 +854,7 @@ func GetAllOdMgrWithState(state *TradingState) map[string]IOrderMgr {
 	return state.OrderManagersSnapshot()
 }
 
-func GetAllOdMgr() map[string]IOrderMgr {
-	var result = make(map[string]IOrderMgr)
-	for acc, mgr := range accOdMgrs {
-		result[acc] = mgr
-	}
-	return result
-}
-
 // CleanUpOdMgrWithState closes only managers owned by an explicit runtime.
-// The legacy function above remains the serialized compatibility path.
 func CleanUpOdMgrWithState(state *TradingState) *errs.Error {
 	if state == nil {
 		return nil
@@ -1075,11 +878,11 @@ func CleanUpOdMgrWithState(state *TradingState) *errs.Error {
 	return firstErr
 }
 
-func (o *OrderMgr) allowOrderEnter(exs *orm.ExSymbol, tf string, enters []*strat.EnterReq) ([]*strat.EnterReq, map[string]int) {
+func (o *OrderMgr) allowOrderEnter(exs *orm.Instrument, tf string, enters []*strat.EnterReq) ([]*strat.EnterReq, map[string]int) {
 	return o.allowOrderEnterObserved(exs, tf, enters, nil)
 }
 
-func (o *OrderMgr) allowOrderEnterObserved(exs *orm.ExSymbol, tf string, enters []*strat.EnterReq, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
+func (o *OrderMgr) allowOrderEnterObserved(exs *orm.Instrument, tf string, enters []*strat.EnterReq, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
 	openOds, lock := o.openOrders()
 	lock.Lock()
 	openNum := len(openOds)
@@ -1101,10 +904,10 @@ func rejectEntries(reject func(*strat.EnterReq, string), entries []*strat.EnterR
 
 // allowOrderEnterWithCounts shares the admission rules with the account-owned
 // bridge. That path supplies committed counts instead of a Runtime projection.
-func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enters []*strat.EnterReq, openNum int, stratOdNum map[string]int, policies map[string]*config.RunPolicyConfig, barStopMS int64, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
+func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, enters []*strat.EnterReq, openNum int, stratOdNum map[string]int, policies map[string]*config.RunPolicyConfig, barStopMS int64, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
 	curMS := o.priceNow()
 	rawNum := len(enters)
-	if o.pairIsBanned(exs.Symbol, curMS) {
+	if o.pairIsBanned(exs.ID, curMS) {
 		rejectEntries(reject, enters, "pair_banned")
 		return nil, map[string]int{"BanPair": rawNum}
 	}
@@ -1125,8 +928,7 @@ func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enter
 		return nil, map[string]int{"AccNoEntry": rawNum}
 	}
 	if barStopMS == 0 {
-		tfMSecs := int64(utils.TFToSecs(tf) * 1000)
-		barStopMS = utils.AlignTfMSecs(curMS, tfMSecs)
+		barStopMS = barRoundMS(exs, tf, curMS)
 	}
 	if o.BarMS < barStopMS {
 		o.BarMS = barStopMS
@@ -1171,12 +973,8 @@ func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.ExSymbol, tf string, enter
 		// strategy-name limits above still apply.
 		var pol *config.RunPolicyConfig
 		var stgy *strat.TradeStrat
-		if o.runtimeDeps {
-			if o.walletDeps.Strategies != nil {
-				stgy = o.walletDeps.Strategies.Get(exs.Symbol, req.StratName)
-			}
-		} else {
-			stgy = strat.Get(exs.Symbol, req.StratName)
+		if o.walletDeps.Strategies != nil {
+			stgy = o.walletDeps.Strategies.Get(exs.ID, req.StratName)
 		}
 		if stgy != nil {
 			pol = stgy.Policy
@@ -1219,19 +1017,13 @@ func (o *OrderMgr) addAccFailOpens(tag string, num int) {
 	if num <= 0 {
 		return
 	}
-	if o != nil && o.runtimeDeps && o.walletDeps.Strategies != nil {
+	if o != nil && o.walletDeps.Strategies != nil {
 		o.walletDeps.Strategies.AddAccFailOpens(o.Account, tag, num)
-		return
 	}
-	strat.AddAccFailOpens(o.Account, tag, num)
 }
 
 func (o *OrderMgr) checkOrderNum(enters []*strat.EnterReq, oldNum, maxNum int, tag string) []*strat.EnterReq {
 	return checkOrderNumWithLive(enters, oldNum, maxNum, tag, o.isLive())
-}
-
-func checkOrderNum(enters []*strat.EnterReq, oldNum, maxNum int, tag string) []*strat.EnterReq {
-	return checkOrderNumWithLive(enters, oldNum, maxNum, tag, core.LiveMode)
 }
 
 func checkOrderNumWithLive(enters []*strat.EnterReq, oldNum, maxNum int, tag string, live bool) []*strat.EnterReq {
@@ -1278,9 +1070,18 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 		}
 	}()
 	var entOrders, extOrders []*ormo.InOutOrder
-	exs := job.Symbol
+	// orders live on actual contracts: the one in effect for a job on a continuous instrument
+	exs := job.Mapped()
+	exitPairs := ""
+	if job.Continuous() {
+		exitPairs = strings.Join(job.ContractSymbols(), ",")
+	}
 	for {
 		enters, exits := job.DrainOrderRequests()
+		if exs == nil && (len(enters) > 0 || len(exits) > 0) {
+			// a continuous instrument without a contract in effect cannot trade; requests are dropped
+			return entOrders, extOrders, errs.NewMsg(core.ErrInvalidSymbol, "continuous instrument %s has no contract in effect", job.Ins.Symbol)
+		}
 		if len(enters) == 0 && len(exits) == 0 {
 			if job.FinishOrderProcessing() {
 				finished = true
@@ -1310,6 +1111,9 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 				o.Logger().Warn("skip enters by allowOrderEnter", zap.Any("tags", reasons))
 			}
 			for _, ent := range enters {
+				if exs != job.Ins {
+					ent.SignalSid = job.Ins.ID
+				}
 				iorder, err := o.enterOrder(exs, job.TimeFrame, ent, false)
 				if signalLog != nil {
 					reason := ""
@@ -1327,7 +1131,12 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 		}
 		if len(exits) > 0 {
 			for _, exit := range exits {
-				iorders, err := o.ExitOpenOrders(exs.Symbol, exit)
+				pairs := exs.Symbol
+				if exitPairs != "" {
+					pairs = exitPairs
+					exit.SignalSid = job.Ins.ID
+				}
+				iorders, err := o.ExitOpenOrders(pairs, exit)
 				if signalLog != nil {
 					reason := ""
 					if err != nil {
@@ -1365,14 +1174,13 @@ func (o *LocalOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 }
 
 func (o *OrderMgr) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
-	symbolMap := o.exSymbolMap()
 	taskId := o.taskID()
 	for _, odr := range orders {
-		exs, ok := symbolMap[odr.Symbol]
-		if !ok {
-			return errs.NewMsg(errs.CodeNoMarketForPair, "%s not found", odr.Symbol)
+		exs, resolveErr := o.orderInstrument(odr)
+		if resolveErr != nil || exs == nil {
+			return errs.NewMsg(errs.CodeSymbolInvalid, "%s not found", odr.Symbol)
 		}
-		price := o.priceExp(odr.Symbol, odr.Enter.Side, com.Day10MSecs)
+		price := o.priceExp(exs.ID, odr.Enter.Side, com.Day10MSecs)
 		curTime := o.priceNow()
 		od := &ormo.InOutOrder{
 			IOrder: &ormo.IOrder{
@@ -1436,15 +1244,26 @@ func (o *OrderMgr) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
 	return nil
 }
 
-func (o *OrderMgr) EnterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
+func (o *OrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
 	return o.enterOrder(exs, tf, req, true)
 }
 
-func (o *OrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq, doCheck bool) (*ormo.InOutOrder, *errs.Error) {
-	isSpot := o.marketType() == banexg.MarketSpot
-	if req.Short && isSpot {
-		return nil, errs.NewMsg(core.ErrRunTime, "short oder is invalid for spot")
+func (o *OrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq, doCheck bool) (*ormo.InOutOrder, *errs.Error) {
+	// what the instrument allows comes from its rule set: short selling, and whether leverage applies at all
+	// (a fully paid instrument has none)
+	adjustable := exs.Kind != orm.KindSpot // without a rule set: contracts have adjustable leverage
+	if o.symbols != nil {
+		if rs, rErr := o.symbols.RuleSet(exs.ID); rErr == nil && rs != nil {
+			adjustable = rs.Margin().Mode == "leverage"
+			if req.Short {
+				if why := rs.CanOpen(rule.Sell); why == rule.NoShort {
+					o.reportRequestRejection(exs, tf, req, why.String(), "")
+					return nil, errs.NewMsg(core.ErrRunTime, "short order rejected for %s: %s", exs.Symbol, why.String())
+				}
+			}
+		}
 	}
+	isSpot := !adjustable // leverage is the caller's choice only where the rule set has an adjustable one
 	if doCheck {
 		enters, reasons := o.allowOrderEnter(exs, tf, []*strat.EnterReq{req})
 		if len(enters) == 0 {
@@ -1452,10 +1271,13 @@ func (o *OrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq,
 			return nil, nil
 		}
 	}
+	if isSpot {
+		req.Leverage = 1 // ignored where the rule set has no adjustable leverage
+	}
 	if req.Leverage == 0 {
 		req.Leverage = 1
 		if !isSpot {
-			exchange := o.exchangeClient()
+			exchange := o.exchangeFor(exs)
 			if exchange != nil {
 				exInfo := exchange.Info()
 				if exInfo != nil && exInfo.FixedLvg {
@@ -1467,22 +1289,20 @@ func (o *OrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq,
 		}
 	}
 	stgVer := 0
-	if o.runtimeDeps && o.walletDeps.Strategies != nil {
+	if o.walletDeps.Strategies != nil {
 		stgVer, _ = o.walletDeps.Strategies.Version(req.StratName)
-	} else {
-		stgVer, _ = strat.GetVersion(req.StratName)
 	}
 	odSide := banexg.OdSideBuy
 	if req.Short {
 		odSide = banexg.OdSideSell
 	}
 	if o.isLive() {
-		err := o.ensureLatestPrice(exs.Symbol)
+		err := o.ensureLatestPrice(exs)
 		if err != nil {
 			return nil, err
 		}
 	}
-	price := o.priceSafeExp(exs.Symbol, odSide, com.PriceExpireMS)
+	price := o.priceSafeExp(exs.ID, odSide, com.PriceExpireMS)
 	if price < 0 {
 		return nil, errs.NewMsg(errs.CodeRunTime, "no valid price: %v", exs.Symbol)
 	}
@@ -1543,13 +1363,19 @@ func (o *OrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq,
 			req.StopBars = o.stopEnterBars()
 		}
 		if req.StopBars > 0 {
-			stopAfter := o.priceNow() + int64(req.StopBars*utils.TFToSecs(od.Timeframe))*1000
+			stopAfter := barsAheadEndMS(exs, od.Timeframe, o.priceNow(), req.StopBars)
 			od.SetInfo(ormo.OdInfoStopAfter, stopAfter)
 			od.SetInfo(ormo.OdInfoStopBars, req.StopBars)
 		}
 	}
 	if req.OCOGroup != "" {
 		od.SetInfo(ormo.OdInfoOCOGroup, req.OCOGroup)
+	}
+	if req.SignalSid > 0 && o.symbols != nil {
+		// the order lives on this contract; the continuous instrument that signalled it owns it
+		if sig := o.symbols.BySID(req.SignalSid); sig != nil {
+			od.SetSignal(sig.ID, sig.Symbol)
+		}
 	}
 	od.SetInfo(ormo.OdInfoLegalCost, req.LegalCost)
 	if req.CallbackPct > 0 {
@@ -1617,10 +1443,6 @@ func (o *OrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq,
 	return od, err
 }
 
-func legacyEntryStopAlreadyCrossed(short bool, stop, price float64) bool {
-	return legacyEntryStopAlreadyCrossedWith(short, stop, price, legacyIntrabarEnabled())
-}
-
 func legacyEntryStopAlreadyCrossedWith(short bool, stop, price float64, legacyIntrabar bool) bool {
 	if !legacyIntrabar || stop <= 0 {
 		return false
@@ -1629,10 +1451,6 @@ func legacyEntryStopAlreadyCrossedWith(short bool, stop, price float64, legacyIn
 		return price <= stop
 	}
 	return price > stop
-}
-
-func entryInitPrice(short bool, stop, limit, price float64) float64 {
-	return entryInitPriceWith(short, stop, limit, price, legacyIntrabarEnabled())
 }
 
 func entryInitPriceWith(short bool, stop, limit, price float64, legacyIntrabar bool) float64 {
@@ -1689,6 +1507,9 @@ func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InO
 			if req.StratName != "" && od.Strategy != req.StratName {
 				continue
 			}
+			if req.SignalSid > 0 && od.SignalSid() != req.SignalSid {
+				continue
+			}
 			if len(pairMap) > 0 {
 				if _, ok := pairMap[od.Symbol]; !ok {
 					continue
@@ -1727,6 +1548,8 @@ func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InO
 	useRate := req.ExitRate > 0 && req.ExitRate < 1
 	if useRate || req.Amount <= 0 {
 		// Calculate the amount to withdraw 计算要退出的数量
+		// (summed in order-id order: the open orders come from a map, and the sum decides lot rounding)
+		sortOrdersByID(matches)
 		allAmount := float64(0)
 		for _, od := range matches {
 			allAmount += od.Enter.Amount
@@ -1743,9 +1566,9 @@ func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InO
 	}
 	isTakeProfit := false
 	if req.Limit > 0 && core.IsLimitOrder(req.OrderType) {
-		symbol := matches[0].Symbol
+		sid := matches[0].Sid
 		for _, od := range matches[1:] {
-			if od.Symbol != symbol {
+			if od.Sid != sid {
 				return nil, errs.NewMsg(errs.CodeParamInvalid, "ExitReq.Limit invalid for multi pairs")
 			}
 		}
@@ -1755,7 +1578,7 @@ func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InO
 		} else if req.Dirt == core.OdDirtShort {
 			odSide = banexg.OdSideBuy
 		}
-		price := o.priceExp(symbol, odSide, com.Day10MSecs)
+		price := o.priceExp(int32(sid), odSide, com.Day10MSecs)
 		if price > 0 && (req.Limit-price)*float64(req.Dirt) > 0 {
 			isTakeProfit = true
 		}
@@ -1881,7 +1704,7 @@ func (o *OrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InO
 		} else if req.Dirt == core.OdDirtShort {
 			odSide = banexg.OdSideBuy
 		}
-		price := o.priceExp(od.Symbol, odSide, com.Day10MSecs)
+		price := o.priceExp(int32(od.Sid), odSide, com.Day10MSecs)
 		if price > 0 && (req.Limit-price)*float64(req.Dirt) > 0 {
 			// It is a valid limit order, set to take profit
 			// 是有效的限价出场单，设置到止盈中
@@ -1907,12 +1730,25 @@ func (o *OrderMgr) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InO
 		// The portion to be exited is less than 99%, so a small order is split out for exit.
 		// 要退出的部分不足99%，分割出一个小订单，用于退出。
 		part := o.CutOrder(od, req.ExitRate, 0)
+		if part == nil {
+			// less than half a quantity step: nothing the instrument can trade
+			return nil, nil
+		}
 		req.ExitRate = 1
 		err := od.Save()
 		if err != nil {
 			o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
 		}
 		return o.exitOrder(part, req)
+	}
+	if !req.Force && !o.forceClose {
+		// a strategy's exit the ledger would refuse now (bought today on a T+1 market, suspended) is not
+		// placed: the rejection is recorded on the order and the position stays open
+		if rej := o.exitRejection(od, ""); rej != nil {
+			o.surfaceReject(od, rej.Code, false)
+			od.DirtyInfo = true
+			return nil, nil
+		}
 	}
 	o.setExit(od, 0, req.Tag, odType, req.Limit)
 	return o.postOrderExit(od)
@@ -1953,6 +1789,11 @@ func (o *OrderMgr) UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.Data
 	}
 	symbol := evt.Symbol()
 	tf := evt.TimeFrame
+	// orders are valued at raw prices; their price levels (trailing, protections) live in the fed price space
+	rawClose := closeVal
+	if factor := evt.AdjFactor(); factor > 0 && factor != 1 {
+		rawClose = closeVal / factor
+	}
 	for _, od := range allOpens {
 		if od.Symbol != symbol || od.Status >= ormo.InOutStatusFullExit {
 			continue
@@ -1961,7 +1802,7 @@ func (o *OrderMgr) UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.Data
 		if tf != matchTf {
 			continue
 		}
-		od.UpdateProfits(closeVal)
+		od.UpdateProfits(rawClose)
 		if od.Status < ormo.InOutStatusPartEnter {
 			// Entry not filled yet: trailing must start from the fill, not the signal bar.
 			continue
@@ -1995,30 +1836,34 @@ func seriesOHLCVCompat(evt *orm.DataSeries) *orm.SeriesOHLCV {
 	if evt == nil {
 		return nil
 	}
-	view, err := evt.OHLCV(evt.ExSymbol)
+	view, err := evt.OHLCV(evt.Ins)
 	if err != nil {
 		return nil
 	}
 	return view
 }
 
+// CutOrder splits part of od into a new order record. Money and positions are not touched: the account
+// ledger holds them per instrument, not per order.
+//
+// The part of a filled order is a quantity the instrument can trade: it is rounded to the nearest quantity
+// step. A part that rounds to nothing returns nil (there is nothing to split off); when nothing would be
+// left, od itself is returned: the whole order is the part.
 func (o *OrderMgr) CutOrder(od *ormo.InOutOrder, enterRate, exitRate float64) *ormo.InOutOrder {
-	part := od.CutPart(od.Enter.Amount*enterRate, od.Enter.Amount*exitRate)
-	// Here the key of part is the same as the original one, so part is used as src_key
-	// 这里part的key和原始的一样，所以part作为src_key
-	tgtKey, srcKey := od.Key(), part.Key()
-	parts, parseErr := o.priceSymbolParts(od.Symbol)
-	if parseErr != nil {
-		// Without base/quote the wallet split cannot be done; do not call
-		// CutPart with empty coin names.
-		o.Logger().Error("resolve order symbol parts fail", zap.String("symbol", od.Symbol), zap.Error(parseErr))
-		return part
+	amount := od.Enter.Amount * enterRate
+	if w := o.wallet; w != nil && w.ledger != nil && od.Enter.Filled > 0 {
+		if li := w.ledger.insts[int32(od.Sid)]; li != nil && li.step > 0 {
+			steps := math.Floor(amount/li.step + 0.5 - 1e-6)
+			if steps < 1 {
+				return nil
+			}
+			amount = li.inst.Quantity(int64(steps))
+			if amount > od.Enter.Filled-li.step*0.5 {
+				return od
+			}
+		}
 	}
-	base, quote := parts[0], parts[1]
-	wallets := o.walletsForOrder()
-	wallets.CutPart(srcKey, tgtKey, base, 1-enterRate)
-	wallets.CutPart(srcKey, tgtKey, quote, 1-enterRate)
-	return part
+	return od.CutPart(amount, od.Enter.Amount*exitRate)
 }
 
 /*
@@ -2029,7 +1874,7 @@ It will be saved internally to the database during the actual trading.
 func (o *OrderMgr) finishOrder(od *ormo.InOutOrder) *errs.Error {
 	od.UpdateProfits(0)
 	err := od.Save()
-	if o != nil && o.runtimeDeps {
+	if o != nil {
 		account := o.walletDeps.DefaultAccount
 		if account == "" && o.runtimeCore != nil && !o.runtimeCore.EnvReal {
 			account = o.Account
@@ -2038,20 +1883,12 @@ func (o *OrderMgr) finishOrder(od *ormo.InOutOrder) *errs.Error {
 			account = o.Account
 		}
 		if o.walletDeps.Strategies != nil && o.runtimeCore != nil && o.orderState() != nil && o.Account == account {
-			if cfg := o.walletDeps.Strategies.GetStratPerf(od.Symbol, od.Strategy); cfg != nil && cfg.Enable {
+			if cfg := o.walletDeps.Strategies.GetStratPerf(int32(od.Sid), od.Strategy); cfg != nil && cfg.Enable {
 				if err2 := strat.CalcJobScoresWithState(o.walletDeps.Strategies, o.runtimeCore, o.orderState(), account,
-					od.Symbol, od.Timeframe, od.Strategy); err2 != nil {
+					int32(od.Sid), od.Timeframe, od.Strategy); err2 != nil {
 					o.Logger().Error("calc job performance fail", zap.Error(err2),
 						zap.Strings("job", []string{od.Symbol, od.Timeframe, od.Strategy}))
 				}
-			}
-		}
-	} else {
-		cfg := strat.GetStratPerf(od.Symbol, od.Strategy)
-		if cfg != nil && cfg.Enable && o.Account == config.DefAcc {
-			if err2 := strat.CalcJobScores(od.Symbol, od.Timeframe, od.Strategy); err2 != nil {
-				o.Logger().Error("calc job performance fail", zap.Error(err2),
-					zap.Strings("job", []string{od.Symbol, od.Timeframe, od.Strategy}))
 			}
 		}
 	}
@@ -2060,30 +1897,4 @@ func (o *OrderMgr) finishOrder(od *ormo.InOutOrder) *errs.Error {
 
 func (o *OrderMgr) CleanUp() *errs.Error {
 	return nil
-}
-
-func CloseAccOrders(acc string, odList []*ormo.InOutOrder, req *strat.ExitReq) (int, int, *errs.Error) {
-	odMgr := GetOdMgr(acc)
-	if odMgr == nil {
-		return 0, len(odList), errs.NewMsg(errs.CodeRunTime, "order manager not found for account: %s", acc)
-	}
-
-	closeNum, failNum := 0, 0
-	var errMsg strings.Builder
-	for _, od := range odList {
-		r := req.Clone()
-		r.StratName = od.Strategy
-		r.OrderID = od.ID
-		_, err2 := odMgr.ExitOrder(od, r)
-		if err2 != nil {
-			failNum += 1
-			errMsg.WriteString(fmt.Sprintf("Order %v: %v\n", od.ID, err2.Short()))
-		} else {
-			closeNum += 1
-		}
-	}
-	if failNum > 0 {
-		return closeNum, failNum, errs.NewMsg(errs.CodeRunTime, "%s", errMsg.String())
-	}
-	return closeNum, failNum, nil
 }

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -23,6 +24,9 @@ func (*cleanupTestExchange) CalculateFee(string, string, string, float64, float6
 	return &banexg.Fee{}, nil
 }
 
+// setupLocalCleanupTest builds a local order manager for account "cleanup-test". A simulated account
+// (envReal false) is funded with 1,000,000 USDT on its account ledger; hand-built filled orders get their
+// instrument and ledger position from seedLedgerOrdersForTest.
 func setupLocalCleanupTest(t *testing.T, backtest, envReal bool) *LocalOrderMgr {
 	t.Helper()
 	state, err := core.NewState(nil)
@@ -31,11 +35,14 @@ func setupLocalCleanupTest(t *testing.T, backtest, envReal bool) *LocalOrderMgr 
 	}
 	t.Cleanup(state.Close)
 	state.BackTestMode, state.EnvReal = backtest, envReal
-	state.Market = banexg.MarketLinear
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BTNetCost: 15}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(backtest, nil), Config: cfg, Symbols: orm.NewSymbolState(), Exchange: &cleanupTestExchange{}, DefaultAccount: "cleanup-test"})
+	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BTNetCost: 15,
+		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000}}, t.TempDir(), "")
+	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(backtest, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
 	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	if !envReal {
+		mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000})
+	}
 	return mgr
 }
 
@@ -72,13 +79,15 @@ func cleanupPendingExit(id int64, symbol string) *ormo.InOutOrder {
 }
 
 func TestBacktestCleanupUsesLastHistoricalPrice(t *testing.T) {
-	mgr := setupLocalCleanupTest(t, true, true)
+	mgr := setupLocalCleanupTest(t, true, false)
 	const symbol = "HIFI-CLEANUP/USDT:USDT"
 	const lastPrice = 0.42
 	mgr.clock.SetTimeMS(1_700_000_000_000)
-	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), symbol, lastPrice)
+	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), lastPrice)
 	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
 	od := cleanupPendingExit(1, symbol)
+	od.BindState(mgr.orderState())
+	seedLedgerOrdersForTest(t, mgr, od)
 
 	affected, err := mgr.fillPendingOrders([]*ormo.InOutOrder{od}, nil)
 	if err != nil {
@@ -87,18 +96,24 @@ func TestBacktestCleanupUsesLastHistoricalPrice(t *testing.T) {
 	if affected != 1 || od.Status != ormo.InOutStatusFullExit || od.Exit.Average != lastPrice {
 		t.Fatalf("stale historical price not used: affected=%d status=%d price=%v", affected, od.Status, od.Exit.Average)
 	}
+	// bought 1 at 10, sold at the last historical price: the ledger settled exactly that
+	if left := mgr.walletsForOrder().Ledger().OpenPositions(); len(left) != 0 || math.Abs(od.Profit-(lastPrice-10)) > 1e-9 {
+		t.Fatalf("positions left %v, profit %v, want none and %v", left, od.Profit, lastPrice-10)
+	}
 }
 
 func TestBacktestExitAndFillUsesLastHistoricalPrice(t *testing.T) {
-	mgr := setupLocalCleanupTest(t, true, true)
+	mgr := setupLocalCleanupTest(t, true, false)
 	const symbol = "HIFI-ROTATION/USDT:USDT"
 	const lastPrice = 0.42
 	mgr.clock.SetTimeMS(1_700_000_000_000)
-	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), symbol, lastPrice)
+	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), lastPrice)
 	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
 	od := cleanupPendingExit(1, symbol)
 	od.ExitTag = ""
 	od.Exit = nil
+	od.BindState(mgr.orderState())
+	seedLedgerOrdersForTest(t, mgr, od)
 
 	if err := mgr.ExitAndFill([]*ormo.InOutOrder{od}, &strat.ExitReq{Tag: core.ExitTagPairDel}); err != nil {
 		t.Fatalf("fill rotation order: %v", err)
@@ -112,14 +127,12 @@ func TestBacktestBaselineCleanupUsesExplicitCutoff(t *testing.T) {
 	mgr := setupLocalCleanupTest(t, true, false)
 	const cutoff = int64(1_700_000_000_000)
 	const symbol = "BASELINE-CLEANUP/USDT:USDT"
-	err := mgr.symbols.SetExSymbols([]*orm.ExSymbol{{
-		ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol,
-	}})
+	err := mgr.symbols.SetInstruments([]*orm.Instrument{ledgerInsForTest(1, symbol, orm.KindPerp)})
 	if err != nil {
 		t.Fatalf("install test symbol: %v", err)
 	}
 	mgr.clock.SetTimeMS(cutoff + com.Day10MSecs)
-	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), symbol, 12)
+	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 12)
 	od := cleanupPendingExit(1, symbol)
 	od.Sid = 1
 	od.ExitTag = ""
@@ -131,6 +144,7 @@ func TestBacktestBaselineCleanupUsesExplicitCutoff(t *testing.T) {
 	if err := od.Save(); err != nil {
 		t.Fatalf("save baseline order: %v", err)
 	}
+	seedLedgerOrdersForTest(t, mgr, od)
 	if err := mgr.cleanUpAt(cutoff); err != nil {
 		t.Fatalf("close baseline orders: %v", err)
 	}
@@ -144,9 +158,14 @@ func TestBacktestBaselineCleanupUsesExplicitCutoff(t *testing.T) {
 }
 
 func TestCleanupMissingPriceDoesNotSkipFollowingOrder(t *testing.T) {
-	mgr := setupLocalCleanupTest(t, true, true)
+	mgr := setupLocalCleanupTest(t, true, false)
 	missing := cleanupPendingExit(1, "NO-CLEANUP-PRICE/USDT:USDT")
-	following := cleanupPendingExit(2, "USDT")
+	following := cleanupPendingExit(2, "CLEANUP-PRICED/USDT:USDT")
+	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, following.Symbol, 0), 11)
+	for _, od := range []*ormo.InOutOrder{missing, following} {
+		od.BindState(mgr.orderState())
+	}
+	seedLedgerOrdersForTest(t, mgr, missing, following)
 
 	affected, err := mgr.fillPendingOrders([]*ormo.InOutOrder{missing, following}, nil)
 	if err != nil {
@@ -158,13 +177,17 @@ func TestCleanupMissingPriceDoesNotSkipFollowingOrder(t *testing.T) {
 	if missing.Status == ormo.InOutStatusFullExit {
 		t.Fatal("order without a cached price was unexpectedly filled")
 	}
+	// only the priced position left the ledger
+	if left := mgr.walletsForOrder().Ledger().OpenPositions(); len(left) != 1 || left[0] != missing.Symbol {
+		t.Fatalf("ledger positions after the batch = %v, want only %s", left, missing.Symbol)
+	}
 }
 
 func TestNonBacktestCleanupStillRejectsStalePrice(t *testing.T) {
 	mgr := setupLocalCleanupTest(t, true, true)
 	const symbol = "LIVE-CLEANUP/USDT:USDT"
 	mgr.clock.SetTimeMS(1_700_000_000_000)
-	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), symbol, 12)
+	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 12)
 	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
 	mgr.runtimeCore.BackTestMode = false
 	od := cleanupPendingExit(1, symbol)
@@ -183,6 +206,7 @@ func TestCleanupFailsWithOpenOrders(t *testing.T) {
 	openOds, lock := mgr.orderState().GetOpenODs(mgr.Account)
 	lock.Lock()
 	openOds[1] = cleanupPendingExit(1, "NO-CLEANUP-PRICE-LEFT/USDT:USDT")
+	openOds[1].BindState(mgr.orderState())
 	lock.Unlock()
 
 	err := mgr.CleanUp()
@@ -191,18 +215,25 @@ func TestCleanupFailsWithOpenOrders(t *testing.T) {
 	}
 }
 
-func TestCleanupFailsWithFrozenWalletFunds(t *testing.T) {
+// A position the ledger holds without an order to close it is a residue the final close must report: the
+// account would otherwise end with money committed to nothing.
+func TestCleanupFailsWithLedgerPositionWithoutOrder(t *testing.T) {
 	mgr := setupLocalCleanupTest(t, true, false)
-	wallets := mgr.walletsForOrder()
-	wallets.Items["USDT"] = &ItemWallet{
-		Coin:     "USDT",
-		Pendings: make(map[string]float64),
-		Frozens:  map[string]float64{"stale-order": 10},
-	}
+	const symbol = "STALE-POSITION/USDT:USDT"
+	stale := cleanupPendingExit(1, symbol)
+	seedLedgerOrdersForTest(t, mgr, stale) // booked in the ledger, never registered as an open order
+	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 10)
 
 	err := mgr.CleanUp()
-	if err == nil || !strings.Contains(err.Error(), "frozen wallet") {
-		t.Fatalf("cleanup error = %v, want frozen-wallet residue", err)
+	if err == nil || !strings.Contains(err.Error(), "ledger positions without orders") || !strings.Contains(err.Error(), symbol) {
+		t.Fatalf("cleanup error = %v, want the ledger position residue of %s", err, symbol)
+	}
+	ledger := mgr.walletsForOrder().Ledger()
+	if left := ledger.OpenPositions(); len(left) != 1 || left[0] != symbol {
+		t.Fatalf("ledger positions = %v, want the stale one kept", left)
+	}
+	if balance := ledger.Balances()["USDT"]; balance.Margin != 10 {
+		t.Fatalf("margin committed to the stale position = %v, want 10", balance.Margin)
 	}
 }
 

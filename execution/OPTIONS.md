@@ -1,3 +1,12 @@
+# Options in research and paper execution
+
+The Book (`execution.Book`, back-tests and dry runs) models exchange-listed options built from instrument data:
+long premium with no margin, short options margined from the rule set (`margin.option`, an approximation, or a
+venue amount), mark to market, cash settlement at the underlying's fixing, auto-close before physical delivery
+(or exercise into the underlying with `settlement.exercise_policy: exercise`) and explicit early exercise of
+American options. See doc/project/06_execution.md, "债券与期权账本". The text below describes the shared-account
+`Store` model with its research stress bound, which stays research/paper only.
+
 # Cash European options in research and paper execution
 
 Declare `Instrument.Valuation = "cash_european_option"` and an `Option`

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func fundStrategies(t *testing.T, s *Store) {
@@ -18,14 +18,14 @@ func fundStrategies(t *testing.T, s *Store) {
 	}
 }
 func domainRisk() PortfolioRisk {
-	return PortfolioRisk{MarginRate: intentPrice("1"), MaxAccountMargin: intentPrice("1000"), MaxVirtualGross: intentPrice("1000"), StrategyGrossLimits: map[StrategyID]decimal.Decimal{"a": intentPrice("500"), "b": intentPrice("500")}, Marks: map[string]decimal.Decimal{"BTC": intentPrice("100")}}
+	return PortfolioRisk{MarginRate: intentPrice("1"), MaxAccountMargin: intentPrice("1000"), MaxVirtualGross: intentPrice("1000"), StrategyGrossLimits: map[StrategyID]dnum.Dec{"a": intentPrice("500"), "b": intentPrice("500")}, Marks: map[string]dnum.Dec{"BTC": intentPrice("100")}}
 }
 func domainRequest(id string, seq, at int64, price string, a, b int64) CombinedRebalance {
 	return CombinedRebalance{PlanID: id, Sequence: seq, DecisionMS: at, ExpiresMS: 1000, Risk: domainRisk(), Requests: []InstrumentRebalance{{Instrument: ledgerInstrument(), Targets: []ExecutableTarget{{Strategy: "a", Lot: "lot-a", SignedSteps: a}, {Strategy: "b", Lot: "lot-b", SignedSteps: b}}, Quote: VisibleQuote{Bid: intentPrice(price), Ask: intentPrice(price), AtMS: at, ReceivedMS: at, ValidUntilMS: 1000, Bar: at}}}}
 }
 func assertNAVConservation(t *testing.T, snapshot AccountSnapshot, mark string) {
 	t.Helper()
-	marks := map[string]decimal.Decimal{"BTC": intentPrice(mark)}
+	marks := map[string]dnum.Dec{"BTC": intentPrice(mark)}
 	real, err := snapshot.Equity(marks)
 	if err != nil {
 		t.Fatal(err)

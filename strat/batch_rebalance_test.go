@@ -35,7 +35,7 @@ func TestBatchStateNeutralBarPriorityOrderAndSeed(t *testing.T) {
 			job := &StratJob{
 				Strat:     strategy,
 				Env:       env,
-				Symbol:    &orm.ExSymbol{Symbol: sym},
+				Ins:       &orm.Instrument{Symbol: sym},
 				TimeFrame: "1h",
 				Account:   "default",
 			}
@@ -47,7 +47,7 @@ func TestBatchStateNeutralBarPriorityOrderAndSeed(t *testing.T) {
 		}
 		out := make([]string, len(ready[0].MainJobs))
 		for i, j := range ready[0].MainJobs {
-			out[i] = j.Symbol.Symbol
+			out[i] = j.Ins.Symbol
 		}
 		return out
 	}
@@ -111,13 +111,13 @@ func TestBatchStateNeutralBarPriorityOrderAndSeed(t *testing.T) {
 	stgZero := &TradeStrat{Name: "batch_override", runtimeConfig: cfgZero, runtimeExplicit: true}
 	for _, sym := range reversed {
 		env := &ta.BarEnv{Symbol: sym, TimeFrame: "1h", TFMSecs: 3_600_000, TimeStop: bar0}
-		job := &StratJob{Strat: stgZero, Env: env, Symbol: &orm.ExSymbol{Symbol: sym}, TimeFrame: "1h", Account: "default"}
+		job := &StratJob{Strat: stgZero, Env: env, Ins: &orm.Instrument{Symbol: sym}, TimeFrame: "1h", Account: "default"}
 		overrideState.AddTask("1h_default_batch_override", sym+"_main", &JobEnv{Job: job, Symbol: sym}, 3_600_000, bar0+3000)
 	}
 	readyOverride, _ := overrideState.TakeReady(bar0+3001, true)
 	gotOverride := make([]string, len(readyOverride[0].MainJobs))
 	for i, j := range readyOverride[0].MainJobs {
-		gotOverride[i] = j.Symbol.Symbol
+		gotOverride[i] = j.Ins.Symbol
 	}
 	if !slices.Equal(gotOverride, seeded) {
 		t.Fatalf("SetBarOrderSeed(42) order = %v, want %v", gotOverride, seeded)
@@ -132,7 +132,7 @@ type rebalanceTestHarness struct {
 	coreState *core.State
 	clock     *btime.ClockState
 	prices    *com.PriceState
-	symbols   *orm.SymbolState
+	symbols   *orm.Catalog
 	state     *State
 	strategy  *TradeStrat
 	metrics   *AccountMetrics
@@ -155,8 +155,6 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 	}
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
 
 	barStopMS := int64(1_700_003_600_000)
 	clock := btime.NewClockState(true, nil)
@@ -170,21 +168,21 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
 	}
 
-	exSymbols := make([]*orm.ExSymbol, len(specs))
+	exSymbols := make([]*orm.Instrument, len(specs))
 	for i, sp := range specs {
-		exSymbols[i] = &orm.ExSymbol{
-			ID:       int32(i + 1),
-			Exchange: "binance",
-			Market:   banexg.MarketLinear,
-			Symbol:   sp.symbol,
+		exSymbols[i] = &orm.Instrument{
+			ID:     int32(i + 1),
+			Scope:  "binance",
+			Kind:   orm.KindPerp,
+			Symbol: sp.symbol,
 		}
 	}
-	symState := orm.NewSymbolState()
-	if setErr := symState.SetExSymbols(exSymbols); setErr != nil {
+	symState := orm.NewCatalog()
+	if setErr := symState.SetInstruments(exSymbols); setErr != nil {
 		t.Fatal(setErr)
 	}
 
-	prices := com.NewPriceState("binance")
+	prices := com.NewPriceState()
 	stratState := NewStateWithRuntime(coreState, clock, cfg, symState, nil)
 	metrics := &AccountMetrics{Equity: equity, Available: equity, Valid: true}
 	owner := new(int)
@@ -223,12 +221,12 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 				t.Fatal(bErr)
 			}
 		}
-		prices.SetBarPriceAt(barStopMS, sp.symbol, sp.price)
+		prices.SetBarPriceAt(barStopMS, exSymbols[i], sp.price)
 		job := &StratJob{
 			Strat:         stgy,
 			Env:           env,
 			DataHub:       NewDataHub(),
-			Symbol:        exSymbols[i],
+			Ins:           exSymbols[i],
 			TimeFrame:     "1h",
 			Account:       "default",
 			CloseLong:     true,
@@ -258,13 +256,47 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 	}
 }
 
+// sidWeights keys by-symbol values by the sid of the harness (or given) jobs' instruments.
+func (h *rebalanceTestHarness) sidWeights(jobs []*StratJob, bySymbol map[string]float64) map[int32]float64 {
+	sids := make(map[string]int32, len(h.jobs)+len(jobs))
+	for _, job := range append(slices.Clone(h.jobs), jobs...) {
+		sids[job.Ins.Symbol] = job.Ins.ID
+	}
+	res := make(map[int32]float64, len(bySymbol))
+	for sym, v := range bySymbol {
+		res[sids[sym]] = v
+	}
+	return res
+}
+
+func (h *rebalanceTestHarness) rebalance(jobs []*StratJob, targets map[string]float64, opts BatchRebalanceOpts) BatchRebalanceResult {
+	return RebalanceBatchWeights(jobs, h.sidWeights(jobs, targets), opts)
+}
+
+// inverseVol runs InverseVolWeights with symbol-keyed signals and returns symbol-keyed weights.
+func (h *rebalanceTestHarness) inverseVol(jobs []*StratJob, signals map[string]float64, lookback int, targetGross float64) map[string]float64 {
+	var sigs map[int32]float64
+	if signals != nil {
+		sigs = h.sidWeights(jobs, signals)
+	}
+	names := make(map[int32]string)
+	for _, job := range append(slices.Clone(h.jobs), jobs...) {
+		names[job.Ins.ID] = job.Ins.Symbol
+	}
+	res := make(map[string]float64)
+	for sid, w := range InverseVolWeights(jobs, sigs, lookback, targetGross) {
+		res[names[sid]] = w
+	}
+	return res
+}
+
 func (h *rebalanceTestHarness) setPrice(symbol string, newPrice float64) {
 	job := h.jobsBySym[symbol]
 	nextOpenMS := job.Env.TimeStop
 	_ = job.Env.OnBar(nextOpenMS, newPrice, newPrice*1.01, newPrice*0.99, newPrice, 10_000, newPrice*10_000, 5_000, 500)
 	job.LastBarMS = job.Env.TimeStop
 	h.clock.SetTimeMS(job.Env.TimeStop)
-	h.prices.SetBarPriceAt(job.Env.TimeStop, symbol, newPrice)
+	h.prices.SetBarPriceAt(job.Env.TimeStop, job.Ins, newPrice)
 }
 
 // applySimFills simulates local backtest execution of queued Exits then Entrys across all jobs
@@ -318,7 +350,7 @@ func (h *rebalanceTestHarness) applySimFills(t *testing.T) {
 			od := &ormo.InOutOrder{
 				IOrder: &ormo.IOrder{
 					ID:        h.nextOdID,
-					Symbol:    job.Symbol.Symbol,
+					Symbol:    job.Ins.Symbol,
 					Timeframe: job.TimeFrame,
 					Strategy:  job.Strat.Name,
 					Short:     en.Short,
@@ -352,9 +384,9 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		{symbol: "XRP/USDT:USDT", price: 0.5, natr: 4.0},
 	})
 
-	// Step 1: Empty -> Initial portfolio construction + sub-MinStakeAmount dust ignored + descending LegalCost order.
-	// BTC: +0.40 ($4,000), ETH: -0.25 ($2,500), SOL: +0.15 ($1,500), XRP: +0.0004 ($4.00 < MinStakeAmount 5.5 -> dust skip).
-	r1 := RebalanceBatchWeights(h.jobs, map[string]float64{
+	// Step 1: Empty -> Initial portfolio construction + dust below BatchRebalanceOpts.MinCost ignored + descending LegalCost order.
+	// BTC: +0.40 ($4,000), ETH: -0.25 ($2,500), SOL: +0.15 ($1,500), XRP: +0.0004 ($4.00 < MinCost 5.5 -> dust skip).
+	r1 := h.rebalance(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 0.40,
 		"ETH/USDT:USDT": -0.25,
 		"SOL/USDT:USDT": 0.15,
@@ -364,6 +396,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		TakeProfitRate: 0.10,
 		CallbackPct:    1.5,
 		Leverage:       3,
+		MinCost:        5.5,
 	})
 	if r1.OpenedCount != 3 || r1.SkippedDustCount != 1 || r1.ErrorCount != 0 {
 		t.Fatalf("Step 1 counts: opened=%d dust=%d err=%d, want 3, 1, 0", r1.OpenedCount, r1.SkippedDustCount, r1.ErrorCount)
@@ -376,7 +409,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		t.Fatalf("Step 1 action sequence mismatch: %+v", r1.Actions)
 	}
 	if len(h.jobsBySym["XRP/USDT:USDT"].Entrys) != 0 {
-		t.Fatal("expected dust XRP order (< MinStakeAmount) to be skipped")
+		t.Fatal("expected dust XRP order (< MinCost) to be skipped")
 	}
 
 	// Verify protective StopLoss / TakeProfit / CallbackPct / Leverage on queued EnterReq!
@@ -397,7 +430,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 	h.applySimFills(t)
 
 	// Step 2: Micro-drift inside DriftThreshold (default 0.02) -> zero orders placed!
-	r2 := RebalanceBatchWeights(h.jobs, map[string]float64{
+	r2 := h.rebalance(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 0.415,  // +0.015 < 0.02
 		"ETH/USDT:USDT": -0.235, // +0.015 < 0.02
 		"SOL/USDT:USDT": 0.140,  // -0.010 < 0.02
@@ -411,7 +444,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 	// - ETH (-0.25 -> +0.30): short-to-long reversal (Pass 1 full close short, Pass 2 open +$3,000 long)
 	// - SOL (+0.15 -> 0.00): full close
 	// - XRP (0.00 -> +0.35): new open +$3,500 long (larger than ETH's $3,000, so XRP opens before ETH!)
-	r3 := RebalanceBatchWeights(h.jobs, map[string]float64{
+	r3 := h.rebalance(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 0.20,
 		"ETH/USDT:USDT": 0.30,
 		"SOL/USDT:USDT": 0.00,
@@ -445,7 +478,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 	h.applySimFills(t)
 
 	// Step 4: Same-direction scale-in (BTC +0.20 -> +0.45 => delta +0.25 = $2,500) & Long-to-Short reversal on XRP (+0.35 -> -0.20).
-	r4 := RebalanceBatchWeights(h.jobs, map[string]float64{
+	r4 := h.rebalance(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 0.45,
 		"ETH/USDT:USDT": 0.30, // unchanged -> drift skip
 		"XRP/USDT:USDT": -0.20,
@@ -461,14 +494,14 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 	h.applySimFills(t)
 
 	// Step 5: Flatten entire portfolio by passing empty map.
-	r5 := RebalanceBatchWeights(h.jobs, nil, BatchRebalanceOpts{Tag: "flatten_all"})
+	r5 := h.rebalance(h.jobs, nil, BatchRebalanceOpts{Tag: "flatten_all"})
 	if r5.ClosedCount != 3 || r5.OpenedCount != 0 || r5.ErrorCount != 0 {
 		t.Fatalf("Step 5 flatten mismatch: %+v", r5)
 	}
 	h.applySimFills(t)
 	for _, job := range h.jobs {
 		if job.GetOrderNum(0) != 0 {
-			t.Fatalf("%s still has %d open orders after full flatten", job.Symbol.Symbol, job.GetOrderNum(0))
+			t.Fatalf("%s still has %d open orders after full flatten", job.Ins.Symbol, job.GetOrderNum(0))
 		}
 	}
 }
@@ -482,7 +515,7 @@ func TestRebalanceBatchWeightsMaxGrossExposureAndMarkToMarket(t *testing.T) {
 
 	// 1) Raw gross = 0.8 + 0.6 + 0.2 = 1.6 > MaxGrossExposure 0.8 => ScaleFactor = 0.5
 	// Scaled weights: BTC +0.4 ($4,000), ETH -0.3 ($3,000), SOL +0.1 ($1,000); small portfolio leg below 0.02 still opens from flat!
-	r1 := RebalanceBatchWeights(h.jobs, map[string]float64{
+	r1 := h.rebalance(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 0.80,
 		"ETH/USDT:USDT": -0.60,
 		"SOL/USDT:USDT": 0.02, // scaled to 0.01 ($100 >= $5.50), < DriftThreshold(0.02) yet opens cleanly from flat!
@@ -513,7 +546,7 @@ func TestRebalanceBatchWeightsMaxGrossExposureAndMarkToMarket(t *testing.T) {
 	// Rebalancing BTC back to 0.40 must REDUCE BTC by ExitRate = (0.571428 - 0.40) / 0.571428 = 0.30!
 	h.setPrice("BTC/USDT:USDT", 100_000)
 	h.metrics.Equity = 14_000
-	r2 := RebalanceBatchWeights([]*StratJob{h.jobsBySym["BTC/USDT:USDT"]}, map[string]float64{
+	r2 := h.rebalance([]*StratJob{h.jobsBySym["BTC/USDT:USDT"]}, map[string]float64{
 		"BTC/USDT:USDT": 0.40,
 	}, BatchRebalanceOpts{})
 	if r2.ReducedCount != 1 || len(h.jobsBySym["BTC/USDT:USDT"].Exits) != 1 {
@@ -535,7 +568,7 @@ func TestInverseVolWeightsRiskParityAndCacheAlignment(t *testing.T) {
 
 	// 1) Pre-warmed BarEnv (where ta.NATR was never called in OnData during warmup) works on the
 	// very first OnBatchJobs call, and zero-signal SOL still advances SOL's NATR cache cleanly.
-	wPartial := InverseVolWeights(h.jobs, map[string]float64{
+	wPartial := h.inverseVol(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 1,
 		"ETH/USDT:USDT": -1,
 		"SOL/USDT:USDT": 0,
@@ -565,10 +598,10 @@ func TestInverseVolWeightsRiskParityAndCacheAlignment(t *testing.T) {
 			}
 			job.LastBarMS = job.Env.TimeStop
 			h.clock.SetTimeMS(job.Env.TimeStop)
-			h.prices.SetBarPriceAt(job.Env.TimeStop, sym, sp.price)
+			h.prices.SetBarPriceAt(job.Env.TimeStop, job.Ins, sp.price)
 		}
 		if step < 19 {
-			_ = InverseVolWeights(h.jobs, map[string]float64{
+			_ = h.inverseVol(h.jobs, map[string]float64{
 				"BTC/USDT:USDT": 1,
 				"ETH/USDT:USDT": -1,
 				"SOL/USDT:USDT": 0,
@@ -584,7 +617,7 @@ func TestInverseVolWeightsRiskParityAndCacheAlignment(t *testing.T) {
 	}
 
 	const targetGross = 0.84
-	weights := InverseVolWeights(h.jobs, map[string]float64{
+	weights := h.inverseVol(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 1,
 		"ETH/USDT:USDT": -1,
 		"SOL/USDT:USDT": 1,
@@ -611,7 +644,7 @@ func TestInverseVolWeightsRiskParityAndCacheAlignment(t *testing.T) {
 	// Permuting input jobs slice yields bit-identical weights.
 	revJobs := slices.Clone(h.jobs)
 	slices.Reverse(revJobs)
-	weightsRev := InverseVolWeights(revJobs, map[string]float64{
+	weightsRev := h.inverseVol(revJobs, map[string]float64{
 		"BTC/USDT:USDT": 1,
 		"ETH/USDT:USDT": -1,
 		"SOL/USDT:USDT": 1,
@@ -625,14 +658,14 @@ func TestInverseVolWeightsRiskParityAndCacheAlignment(t *testing.T) {
 	// Edge cases: insufficient warmup (1 bar -> NATR NaN), non-positive targetGross, empty signals.
 	shortEnv, _ := ta.NewBarEnv("binance", banexg.MarketLinear, "NEW/USDT:USDT", "1h")
 	_ = shortEnv.OnBar(1_700_000_000_000, 10, 11, 9, 10, 100, 1000, 50, 10)
-	unreadyJob := &StratJob{Env: shortEnv, Symbol: &orm.ExSymbol{Symbol: "NEW/USDT:USDT"}}
-	if got := InverseVolWeights([]*StratJob{unreadyJob}, map[string]float64{"NEW/USDT:USDT": 1}, 14, 1.0); len(got) != 0 {
+	unreadyJob := &StratJob{Env: shortEnv, Ins: &orm.Instrument{ID: 99, Symbol: "NEW/USDT:USDT", Base: "NEW", Quote: "USDT", Settle: "USDT"}}
+	if got := h.inverseVol([]*StratJob{unreadyJob}, map[string]float64{"NEW/USDT:USDT": 1}, 14, 1.0); len(got) != 0 {
 		t.Fatalf("expected empty weights when NATR is NaN, got %v", got)
 	}
-	if got := InverseVolWeights(h.jobs, map[string]float64{"BTC/USDT:USDT": 1}, 14, 0); len(got) != 0 {
+	if got := h.inverseVol(h.jobs, map[string]float64{"BTC/USDT:USDT": 1}, 14, 0); len(got) != 0 {
 		t.Fatalf("expected empty weights for targetGross=0, got %v", got)
 	}
-	if got := InverseVolWeights(h.jobs, nil, 14, 1.0); len(got) != 0 {
+	if got := h.inverseVol(h.jobs, nil, 14, 1.0); len(got) != 0 {
 		t.Fatalf("expected empty weights for nil signals, got %v", got)
 	}
 	_ = fmt.Sprint(rcBTC)

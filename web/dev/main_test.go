@@ -217,7 +217,7 @@ import (
 )
 
 func TestGeneratedStrategyLoadsAndRuns(t *testing.T) {
-	strategy := strat.New(&config.RunPolicyConfig{Name: "scratch:Demo"})
+	strategy := strat.NewState().NewStrategy(&config.RunPolicyConfig{Name: "scratch:Demo"})
 	if strategy.OnBar == nil {
 		t.Fatal("generated strategy has no OnBar rule")
 	}

@@ -36,18 +36,18 @@ banbot 通过内部覆盖范围机制记录每个品种、时间周期的已下�
 其中`--config`和`--out`是必填参数，您可使用`--config`同时指定机器人配置和导出配置，banbot 会将最后一个 YAML 配置文件仅作为导出任务文件，前面的文件作为机器人配置，导出配置示例：
 ```yaml
 klines:
-  - exchange: 'binance'
-    market: 'linear'
+  - venue: 'binance'
+    market: 'perp'
     timeframes: ['15m', '1h', '1d']
     time_range: '20210101-20250101'
     symbols: []
-  # - exchange: 'binance'
+  # - venue: 'binance'
   #   market: 'spot'
   #   timeframes: ['1h', '1d']
   #   time_range: '20240101-20250101'
   #   symbols: []
 ```
-如上，您可指定多个导出任务，可以留空的项：`exchange`,`market`,`timeframes`,`symbols`，这些项留空时将视为选择全部。`time_range`不可留空。
+`venue` 是场所 id（或品种所属的上市范围 scope）；`market` 写市场标签（`markets` 中配置的名字）或契约形态（`spot`、`perp`、`future`、`option`）。同一导出文件还可包含写法相同的 `adj_factors`（复权因子与公司行为，含 `symbols`）和 `calendars`（交易日历，只有 `venue`、`market`、`time_range`）列表。如上，您可指定多个导出任务，可以留空的项：`venue`,`market`,`timeframes`,`symbols`，这些项留空时将视为选择全部。`time_range`不可留空。
 
 将导出`exInfo1.dat`和`kline[num].dat`两种数据文件，前者存储了品种等信息，后者是分块的K线数据；每个`kline[num].dat`文件最大1G。
 
@@ -97,7 +97,7 @@ CSV 每行至少六列：13 位毫秒时间戳、开、高、低、收、成交�
 
 `bot kline purge --timeframes 1h,1d --pairs BTC,ETH`
 
-`--timeframes` 省略时选择所有内置存储周期；`--pairs` 可来自配置，最终为空时选择当前交易所/市场下的所有已登记标的。命令删除所选标的与周期的全部历史，不接受时间范围参数。执行前务必核对确认概要中的标的和周期。
+`--exg-real <scope>` 把范围限定为某个上市范围（例如交易所 MIC）的品种，省略时选择已配置市场的所有上市范围；`--timeframes` 省略时选择所有内置存储周期；`--pairs` 可来自配置，最终为空时选择当前交易所/市场下的所有已登记标的。命令删除所选标的与周期的全部历史，不接受时间范围参数。执行前务必核对确认概要中的标的和周期。
 
 开始执行删除前，会输出概要信息，要求您输入`y`确认删除。
 
@@ -120,7 +120,7 @@ CSV 每行至少六列：13 位毫秒时间戳、开、高、低、收、成交�
 
 `bot kline verify` 用于检查 K 线数据与内部覆盖范围元数据是否一致：
 
-`bot kline verify --pairs BTC,ETH --tables kline_1m,kline_1h --batch-size 1000`
+`bot kline verify --pairs BTC,ETH --tables bar_crypto_1m,bar_crypto_1h --batch-size 1000`
 
 所有参数均可选。`--pairs` 限制品种，`--tables` 限制数据表，`--batch-size` 控制单批检查数量。发现异常时请先备份数据，再结合 `bot kline correct` 或重新下载处理。
 

@@ -36,7 +36,7 @@ func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
 }
 
 func TestWsHubSubscriptionsAreOwnedAndStopRejectsAdmission(t *testing.T) {
-	first, second := NewWsHub(nil), NewWsHub(nil)
+	first, second := NewWsHub(&data.RuntimeDeps{}), NewWsHub(&data.RuntimeDeps{})
 	a := &WsClient{hub: first, Subs: make(map[string]bool)}
 	b := &WsClient{hub: second, Subs: make(map[string]bool)}
 	first.setSubscription(a, true, "shared")
@@ -56,8 +56,8 @@ func TestWsHubSubscriptionsAreOwnedAndStopRejectsAdmission(t *testing.T) {
 }
 
 func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
-	symbols := orm.NewSymbolState()
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{{ID: 7, Exchange: "owned", Market: "spot", Symbol: "BTC/USDT"}}); err != nil {
+	symbols := orm.NewCatalog()
+	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "owned", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
 	hub := NewWsHub(&data.RuntimeDeps{Symbols: symbols})
@@ -75,13 +75,13 @@ func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if err := conn.WriteJSON(map[string]any{"action": "subscribe", "exchange": "owned", "symbol": "BTC/USDT"}); err != nil {
+	if err := conn.WriteJSON(map[string]any{"action": "subscribe", "sid": 7}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		hub.mu.Lock()
-		ready := len(hub.subscriptions["owned_spot_BTC/USDT"]) == 1
+		ready := len(hub.subscriptions["7"]) == 1
 		hub.mu.Unlock()
 		if ready {
 			break
@@ -91,7 +91,7 @@ func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	msg := &data.SeriesMsg{ExgName: "owned", Market: "spot", Pair: "BTC/USDT", NotifySeries: data.NotifySeries{TFSecs: 60, Rows: []*orm.DataSeries{{Sid: 7, TimeMS: 100, EndMS: 200, Values: map[string]any{"label": "custom", "nullable": nil, "count": int64(3)}}}}}
+	msg := &data.SeriesMsg{Sid: 7, Market: "spot", NotifySeries: data.NotifySeries{TFSecs: 60, Rows: []*orm.DataSeries{{Sid: 7, TimeMS: 100, EndMS: 200, Values: map[string]any{"label": "custom", "nullable": nil, "count": int64(3)}}}}}
 	hub.Publish(msg)
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	_, raw, err := conn.ReadMessage()

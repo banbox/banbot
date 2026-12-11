@@ -25,14 +25,6 @@ func ohlcvSocket(handler func(*websocket.Conn)) fiber.Handler {
 	}, websocket.Config{Subprotocols: []string{"banbot.ohlcv.v1"}})
 }
 
-func RegApiWebsocket(api fiber.Router) {
-	api.Get("/ohlcv", ohlcvSocket(wsOHLCV))
-}
-
-func wsOHLCV(c *websocket.Conn) {
-	legacyWsHub.serve(c)
-}
-
 func RegApiWebsocketWithHub(api fiber.Router, hub *WsHub) {
 	api.Get("/ohlcv", ohlcvSocket(hub.serve))
 }

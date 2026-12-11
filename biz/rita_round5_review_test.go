@@ -23,8 +23,8 @@ func TestRitaGapBadOpenSpike(t *testing.T) {
 		mgr := setup071(t, 0, 100)
 		rec := last + 100*hour
 		mgr.clock.SetTimeMS(rec)
-		mgr.prices.SetBarPriceAt(last, "DEAD/USDT:USDT", 2.0)
-		od := open071(mgr, 1, tc.short, t0)
+		mgr.prices.SetBarPriceAt(last, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
+		od := open071(t, mgr, 1, tc.short, t0)
 		if err := mgr.ExitAndFill([]*ormo.InOutOrder{od}, &strat.ExitReq{Tag: ExitTagDataGap, Dirt: core.OdDirtBoth, Force: true, GapNextOpen: tc.open, GapRecoverMS: rec}); err != nil {
 			t.Fatal(err)
 		}
@@ -47,8 +47,8 @@ func TestRitaSweepPreemptsGapRule(t *testing.T) {
 	last := t0 + 10*hour
 	mgr := setup071(t, 0, 100)
 	mgr.clock.SetTimeMS(last + 60*hour)
-	mgr.prices.SetBarPriceAt(last, "DEAD/USDT:USDT", 2.0)
-	od := open071(mgr, 1, false, t0)
+	mgr.prices.SetBarPriceAt(last, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
+	od := open071(t, mgr, 1, false, t0)
 	if err := mgr.sweepDelisted(last + 60*hour); err != nil {
 		t.Fatal(err)
 	}

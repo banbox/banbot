@@ -2,7 +2,6 @@ package entry
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -28,7 +27,7 @@ func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.R
 		}
 		u := spec.Config()
 		if u.Root.Env != core.RunEnvDryRun || !slices.Equal(spec.Engines(), []string{config.EngineTimeSeries}) ||
-			len(u.Root.Accounts) != 1 || u.Root.Accounts[account] == nil || u.Root.Exchange == nil {
+			len(u.Root.Accounts) != 1 || u.Root.Accounts[account] == nil || len(u.Root.Markets) == 0 {
 			check("config", "deploy_paper_execution", false)
 			return checks
 		}
@@ -52,9 +51,21 @@ func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.R
 			sids = append(sids, sid)
 		}
 		sort.Slice(sids, func(i, j int) bool { return sids[i] < sids[j] })
-		_, marketErr := robotPublicBinding(ctx, deps.Exchange,
-			config.NewSnapshotWithDirs(u.Root, deps.Config.DataDir, deps.Config.StrategyDir, spec.Location()), c)
-		check("data", "deploy_market_symbols", marketErr == nil)
+		// the deployed account trades the markets of its own broker among the dev node's markets
+		venue, venueErr := resolveAccountVenue(u.Root, deps.Markets, account)
+		marketsOK := venueErr == nil
+		var binding FactorLiveBinding
+		if marketsOK {
+			var bindErr error
+			binding, bindErr = robotPublicBinding(ctx, venue, deps.Markets,
+				config.NewSnapshotWithDirs(u.Root, deps.Config.DataDir, deps.Config.StrategyDir, spec.Location()), &c)
+			marketsOK = bindErr == nil
+		}
+		check("data", "deploy_market_symbols", marketsOK)
+		if !marketsOK {
+			check("account", "deploy_paper_hub", false)
+			return checks
+		}
 		socket, err := robotHubSocket(spec, account, deps.Config.DataDir)
 		if err != nil {
 			check("account", "deploy_paper_hub", false)
@@ -67,10 +78,7 @@ func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.R
 		}
 		client := execution.NewHubClient(socket)
 		defer client.Close()
-		key := execution.AccountKey{
-			VenueSessionIdentity: fmt.Sprintf("%s/%s/%s", u.Root.Exchange.Name, u.Root.MarketType, core.RunEnvDryRun),
-			Account:              account, SettlementDomain: c.Manifest.Currency,
-		}
+		key := binding.Account
 		status, err := client.DashboardStatus(ctx, key, 0)
 		check("account", "deploy_paper_hub", err == nil && status.Ready)
 		if err == nil && status.Ready && len(sids) > 0 {

@@ -15,7 +15,7 @@
   import * as m from '$lib/paraglide/messages.js';
   import Chart from '$lib/kline/Chart.svelte';
   import { showPairs } from '$lib/dev/common';
-  import type { BacktestDetail, BackTestTask, ExSymbol } from '$lib/dev/common';
+  import type { BacktestDetail, BackTestTask, SymbolView } from '$lib/dev/common';
   import { InOutOrderDetail, type InOutOrder } from '$lib/order';
   import TradeSummary from '$lib/order/TradeSummary.svelte';
   import { simulatedOrderLifecycle } from '$lib/order/lifecycle';
@@ -71,7 +71,7 @@
   let statusError = $state('');
   let loadingDetail = $state(false);
   let tabSynced = $state(false);
-  let exsMap = $state<Record<string, ExSymbol> | null>(null);
+  let exsMap = $state<Record<string, SymbolView> | null>(null);
   let runInfo = $state<{ inputs: Record<string, unknown>; durationMS?: number; totalFee?: number }>();
   let resultSource = $state('');
   let benchmark = $state<Benchmark | null>(null);
@@ -496,14 +496,14 @@
     void loadOrders();
   }
 
-  function showKline(range: TimeWindow, exs?: ExSymbol, timeframe?: string) {
+  function showKline(range: TimeWindow, exs?: SymbolView, timeframe?: string) {
     if (!exs) exs = Object.values(exsMap ?? {}).find(item => task?.pairs.split(',').includes(item.symbol));
     if (!exs) return;
     signalWindow = null;
     chartOrderRequest++;
     const period = makePeriod(timeframe || task?.periods.split(',')[0] || '1h');
     kcSave.update(c => {
-      c.symbol = { market: exs.market, exchange: exs.exchange, ticker: exs.symbol, name: exs.symbol, shortName: exs.symbol };
+      c.symbol = { sid: exs.sid, market: exs.market, exchange: exs.venue, ticker: exs.symbol, name: exs.symbol, shortName: exs.symbol };
       c.period = period;
       c.dateStart = fmtDateStr(range[0], 'YYYYMMDD', $displayTimezone);
       c.dateEnd = fmtDateStr(range[1] + 86400000, 'YYYYMMDD', $displayTimezone);
@@ -1362,7 +1362,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
     {:else if activeTab === 'analysis'}
       <div class="bb-panel px-4 py-1.5">
-        <SeriesOverlay window={signalWindow} sid={signalWindow ? exsMap?.[signalWindow.symbol]?.id : undefined} />
+        <SeriesOverlay window={signalWindow} sid={signalWindow ? exsMap?.[signalWindow.symbol]?.sid : undefined} />
       </div>
       <SignalTable taskID={id} focus={focusSignal} canFocus={canFocusSignal}
         onAvailability={value => signalAvailable = value} />
@@ -1472,7 +1472,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
     <!-- 订单详情弹窗 -->
     <InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}
-      lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.exchange ?? ''}
+      lifecycleExchange={exsMap?.[detailOrder?.symbol ?? '']?.venue ?? ''}
       recordedSignalsOnly={signalAvailable === true} {loadLifecycle} />
   {/if}
 </div>

@@ -75,6 +75,9 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 	if c.observe == nil {
 		c.observe = &runObservers{}
 	}
+	if c.Fin, err = resolveFinSource(context.Background(), c, plan, true); err != nil {
+		return nil, err
+	}
 	engine, err := newDecisionEngine(c, plan, combo)
 	if err != nil {
 		return nil, err

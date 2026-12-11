@@ -1,11 +1,13 @@
 package opt
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -42,7 +44,7 @@ type BackTestLite struct {
 	biz.Trader
 	*BTResult
 	dp           *data.HistProvider
-	symbols      *orm.SymbolState
+	symbols      *orm.Catalog
 	isOpt        bool // whether is hyper optimization
 	runErr       *errs.Error
 	stoppedEarly bool
@@ -182,8 +184,8 @@ func NewBackTestLiteWithRuntimeDeps(deps biz.RuntimeDeps, isOpt bool, onBar data
 	}
 	bound := trader.RuntimeDependencies()
 	dataDeps := bound.DataDeps()
-	if dataDeps.IdentityErr != nil {
-		return nil, errs.New(core.ErrRunTime, dataDeps.IdentityErr)
+	if identityErr := venueIdentityErr(dataDeps); identityErr != nil {
+		return nil, errs.New(core.ErrRunTime, identityErr)
 	}
 	lite := newBackTestLite(trader, bound.Symbols, isOpt, onBar, getEnd, pBar, dataDeps)
 	if lite.runErr != nil {
@@ -192,7 +194,7 @@ func NewBackTestLiteWithRuntimeDeps(deps biz.RuntimeDeps, isOpt bool, onBar data
 	return lite, nil
 }
 
-func newBackTestLite(trader biz.Trader, symbols *orm.SymbolState, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
+func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
 	b := &BackTestLite{
 		Trader:   trader,
 		BTResult: NewBTResult(),
@@ -213,8 +215,8 @@ func newBackTestLite(trader biz.Trader, symbols *orm.SymbolState, isOpt bool, on
 		b.runErr = runtimeDepsErr
 		return b
 	}
-	if dataDeps.IdentityErr != nil {
-		b.runErr = errs.New(core.ErrRunTime, dataDeps.IdentityErr)
+	if identityErr := venueIdentityErr(dataDeps); identityErr != nil {
+		b.runErr = errs.New(core.ErrRunTime, identityErr)
 		return b
 	}
 	wallets := biz.InitFakeWalletsWithRuntimeDeps(*deps)
@@ -246,12 +248,6 @@ func newBackTestLite(trader biz.Trader, symbols *orm.SymbolState, isOpt bool, on
 		SymbolState:   symbols,
 		Core:          deps.Core,
 		StrategyState: deps.Strategies,
-		LookupSymbol: func(pair string) (*orm.ExSymbol, *errs.Error) {
-			if symbols == nil {
-				return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required to resolve %s", pair)
-			}
-			return symbols.GetExSymbolCur(pair)
-		},
 		ExitOrders: func(acc string, orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
 			return biz.GetOdMgrWithState(deps.Trading, acc).ExitAndFill(orders, req)
 		},
@@ -458,9 +454,9 @@ func (b *BackTestLite) onLiquidation(symbol string) {
 
 // checkEquityDepleted ends the run as a bankruptcy (liquidation cause equity_depleted) when the account value is <= 0:
 // the wallet balance plus the unrealized profit of the open orders, both read now (not the wallet's cached
-// UnrealizedPOL, which can still hold orders closed after its last refresh). The margin check in
-// BanWallets.UpdateOds only fires for an unrealized loss above 99% of a positive balance, so an account whose realized
-// losses (stops, fees, funding) ate the balance was never liquidated and kept trading on borrowed margin. It runs only
+// UnrealizedPOL, which can still hold orders closed after its last refresh). The ledger's liquidation check
+// (maintenance margin) covers margined positions; this one also ends an account whose realized losses (stops, fees,
+// funding) ate the balance while nothing margined is open. It runs only
 // when an order changed or a new bar time started (eqDirty). charge_on_bomb keeps its own "reset wallet" behaviour.
 func (b *BackTestLite) checkEquityDepleted(symbol string) bool {
 	b.eqDirty = false
@@ -547,9 +543,10 @@ func (b *BackTestLite) orderCB(order *ormo.InOutOrder, isEnter bool) {
 		wallets.TryUpdateStakePctAmt()
 		cfg := b.runConfig()
 		if cfg != nil && cfg.DrawBalanceOver > 0 {
-			quoteLegal := wallets.AvaLegal(cfg.StakeCurrency)
+			quotes := cfg.QuoteCurrencies()
+			quoteLegal := wallets.AvaLegal(quotes)
 			if quoteLegal > cfg.DrawBalanceOver {
-				wallets.WithdrawLegal(quoteLegal-cfg.DrawBalanceOver, cfg.StakeCurrency)
+				wallets.WithdrawLegal(quoteLegal-cfg.DrawBalanceOver, quotes)
 			}
 		}
 	}
@@ -567,13 +564,13 @@ func NewBackTestWithRuntimeDeps(deps biz.RuntimeDeps, isOpt bool, outDir string)
 	}
 	bound := trader.RuntimeDependencies()
 	dataDeps := bound.DataDeps()
-	if dataDeps.IdentityErr != nil {
-		return nil, errs.New(core.ErrRunTime, dataDeps.IdentityErr)
+	if identityErr := venueIdentityErr(dataDeps); identityErr != nil {
+		return nil, errs.New(core.ErrRunTime, identityErr)
 	}
 	return newBackTest(trader, bound.Symbols, isOpt, outDir, dataDeps)
 }
 
-func newBackTest(trader biz.Trader, symbols *orm.SymbolState, isOpt bool, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
+func newBackTest(trader biz.Trader, symbols *orm.Catalog, isOpt bool, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
 	deps := trader.RuntimeDependencies()
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for backtest")
@@ -699,12 +696,14 @@ func (b *BackTest) Init() *errs.Error {
 		return err
 	}
 	b.PBar.SetProgress("init", 1)
-	if b.symbols == nil || deps.Exchange == nil {
-		return errs.NewMsg(core.ErrRunTime, "runtime symbols and exchange are required for listing dates")
+	if b.symbols == nil || deps.Markets.Len() == 0 {
+		return errs.NewMsg(core.ErrRunTime, "runtime symbols and markets are required for listing dates")
 	}
-	err = orm.InitListDatesWithExchange(b.symbols, deps.Exchange)
-	if err != nil {
-		return err
+	// listing dates come from the data venue of every market
+	for _, venue := range deps.Markets.DataVenues() {
+		if err = orm.InitListDatesWithExchange(b.symbols, venue.Exchange()); err != nil {
+			return err
+		}
 	}
 	b.PBar.SetProgress("listMs", 1)
 	// 交易对初始化
@@ -782,20 +781,29 @@ func collectBacktestJobsForBacktest(b *BackTest) ([]*strat.StratJob, *errs.Error
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for backtest series")
 	}
 	deps := b.RuntimeDependencies()
-	if deps.Strategies == nil || strat.IsLegacyState(deps.Strategies) {
+	if deps.Strategies == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for backtest series")
 	}
-	return collectBacktestJobsFromMap(deps.Strategies.JobMapsView(deps.DefaultAccount)), nil
+	return collectBacktestJobsFromMap(deps.Strategies, deps.Strategies.JobMapsView(deps.DefaultAccount)), nil
 }
 
-func collectBacktestJobsFromMap(jobsByEnv map[string]map[string]*strat.StratJob) []*strat.StratJob {
+func collectBacktestJobsFromMap(state *strat.State, jobsByEnv map[strat.EnvKey]map[string]*strat.StratJob) []*strat.StratJob {
 	seen := make(map[*strat.StratJob]bool)
 	var jobs []*strat.StratJob
-	envKeys := make([]string, 0, len(jobsByEnv))
-	for envKey := range jobsByEnv {
-		envKeys = append(envKeys, envKey)
+	// the legacy order: the "symbol_timeframe" label, then the instrument id
+	label := func(key strat.EnvKey) string {
+		if ins := state.Symbols.BySID(key.Sid); ins != nil {
+			return ins.Symbol + "_" + key.TF
+		}
+		return "_" + key.TF
 	}
-	sort.Strings(envKeys)
+	envKeys := utils.KeysOfMap(jobsByEnv)
+	slices.SortFunc(envKeys, func(a, b strat.EnvKey) int {
+		if c := cmp.Compare(label(a), label(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Sid, b.Sid)
+	})
 	for _, envKey := range envKeys {
 		stgMap := jobsByEnv[envKey]
 		stgNames := make([]string, 0, len(stgMap))
@@ -815,16 +823,6 @@ func collectBacktestJobsFromMap(jobsByEnv map[string]map[string]*strat.StratJob)
 	return jobs
 }
 
-func backtestBootstrapPlan(jobs []*strat.StratJob, tr *config.TimeTuple) (*data.SeriesPlan, error) {
-	if tr == nil {
-		return nil, fmt.Errorf("bootstrap collect phase=collect: time range is required")
-	}
-	if tr.StartMS >= tr.EndMS {
-		return nil, fmt.Errorf("bootstrap collect phase=collect: invalid time range")
-	}
-	return data.NewSeriesPlan(jobs, tr.StartMS, tr.EndMS)
-}
-
 func backtestBootstrapPlanWithCatalog(catalog *data.DataSourceCatalog, jobs []*strat.StratJob, tr *config.TimeTuple) (*data.SeriesPlan, error) {
 	if tr == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: time range is required")
@@ -832,7 +830,7 @@ func backtestBootstrapPlanWithCatalog(catalog *data.DataSourceCatalog, jobs []*s
 	if tr.StartMS >= tr.EndMS {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: invalid time range")
 	}
-	if catalog == nil || catalog == data.LegacyDataSourceCatalog() {
+	if catalog == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: explicit data source catalog is required")
 	}
 	return data.NewSeriesPlanWithCatalog(catalog, jobs, tr.StartMS, tr.EndMS)
@@ -1257,7 +1255,7 @@ func (b *BackTest) initRefreshCron() *errs.Error {
 }
 
 // refreshPairJobsWithRuntimeDeps refreshes jobs and relay state for one owner.
-func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.SymbolState, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *utils.StagedPrg) *errs.Error {
+func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *utils.StagedPrg) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for pair refresh")
 	}
@@ -1286,14 +1284,16 @@ func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.SymbolState,
 			curTime = min(curTime, runRange.EndMS)
 		}
 	}
-	var pairs []string
-	var pairTfScores map[string]map[string]float64
+	var pairs []*orm.Instrument
+	var pairTfScores map[int32]map[string]float64
 	var err *errs.Error
 	pairs, pairTfScores, err = biz.RefreshPairsWithRuntimeDeps(deps, showLog, curTime, pBar)
 	if err != nil {
 		return err
 	}
-	syncRuntimePairsWithConfig(deps.Core, pairs, cfg)
+	if err = syncRuntimePairsWithConfig(deps.Core, symbols, pairs, cfg); err != nil {
+		return err
+	}
 	// store the currently running jobs and mark them as prohibited from running
 	// 获取旧的已运行一段时间的任务（在刷新任务前运行），标记为禁止运行
 	forbidJobs := deps.Strategies.JobKeysAll()
@@ -1317,31 +1317,61 @@ func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.SymbolState,
 	return dp.SubWarmPairs(warms, true)
 }
 
-func validateBacktestRuntimeDeps(deps *biz.RuntimeDeps, symbols *orm.SymbolState) *errs.Error {
+// venueIdentityErr fails closed when the data venue of a market cannot prove its identity (its adapter panics
+// or reports incomplete metadata): a back-test never runs on a venue it cannot name.
+func venueIdentityErr(dataDeps *data.RuntimeDeps) error {
+	if dataDeps == nil {
+		return nil
+	}
+	if dataDeps.IdentityErr != nil {
+		return dataDeps.IdentityErr
+	}
+	for _, market := range dataDeps.Markets.List() {
+		if _, _, err := dataDeps.ForMarket(market).ResolveIdentity(); err != nil {
+			return fmt.Errorf("market %s: %w", market.Label, err)
+		}
+	}
+	return nil
+}
+
+func validateBacktestRuntimeDeps(deps *biz.RuntimeDeps, symbols *orm.Catalog) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for backtest")
 	}
 	if deps.Core == nil || deps.Clock == nil || deps.Market == nil || deps.Strategies == nil ||
 		deps.Orders == nil || deps.Trading == nil || deps.Config == nil || deps.Accounts == nil ||
-		deps.Symbols == nil || symbols == nil || deps.Exchange == nil {
+		deps.Symbols == nil || symbols == nil || deps.Markets.Len() == 0 {
 		return errs.NewMsg(core.ErrRunTime, "backtest runtime dependencies are incomplete")
 	}
 	return nil
 }
 
-func syncRuntimePairsWithConfig(state *core.State, pairs []string, cfg *config.Config) {
+func syncRuntimePairsWithConfig(state *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, cfg *config.Config) *errs.Error {
 	if state == nil {
-		return
+		return nil
 	}
-	additionalAllowed := make([]string, 0)
-	if cfg == nil {
-		state.SetPairs(pairs, additionalAllowed)
-		return
+	sids := make([]int32, 0, len(pairs))
+	for _, ins := range pairs {
+		sids = append(sids, ins.ID)
 	}
-	for _, policy := range cfg.RunPolicy {
-		additionalAllowed = append(additionalAllowed, policy.Pairs...)
+	additionalAllowed := make([]int32, 0)
+	if cfg != nil {
+		for _, policy := range cfg.RunPolicy {
+			if policy == nil || len(policy.Pairs) == 0 {
+				continue
+			}
+			// a policy names its pairs in each of its own markets
+			items, err := symbols.ResolveNames(policy.Pairs, policy.Markets, cfg.QuoteCurrencies()...)
+			if err != nil {
+				return err
+			}
+			for _, ins := range items {
+				additionalAllowed = append(additionalAllowed, ins.ID)
+			}
+		}
 	}
-	state.SetPairs(pairs, additionalAllowed)
+	state.SetPairs(sids, additionalAllowed)
+	return nil
 }
 
 /*
@@ -1349,8 +1379,8 @@ func syncRuntimePairsWithConfig(state *core.State, pairs []string, cfg *config.C
 应在RefreshJobs之后再调用，否则入场订单可能被视为旧的平仓掉
 */
 
-func relayUnFinishOrdersWithDeps(pairTfScores map[string]map[string]float64, forbidJobs map[string]map[string]bool,
-	isFirst bool, symbols *orm.SymbolState, deps *biz.RuntimeDeps) *errs.Error {
+func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forbidJobs map[strat.EnvKey]map[string]bool,
+	isFirst bool, symbols *orm.Catalog, deps *biz.RuntimeDeps) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "relay requires explicit runtime dependencies")
 	}
@@ -1372,8 +1402,14 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[string]map[string]float64, for
 		if err != nil {
 			return err
 		}
+		var admitted []*orm.Instrument
+		for _, sid := range tempDeps.Core.AdmissionPairs() {
+			if ins := symbols.BySID(sid); ins != nil {
+				admitted = append(admitted, ins)
+			}
+		}
 		warms, _, loadErr := strat.LoadStratJobsWithState(tempDeps.Strategies, tempDeps.Core, symbols,
-			tempDeps.Core.AdmissionPairs(), pairTfScores, tempDeps.Orders)
+			admitted, pairTfScores, tempDeps.Orders)
 		if loadErr != nil {
 			cleanup()
 			return loadErr
@@ -1394,8 +1430,8 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[string]map[string]float64, for
 	return syncSimOrdersWithDeps(deps, isFirst, relayOpens, relayDones)
 }
 
-func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.SymbolState, group *strat.PolicyGroup,
-	simEndMS int64, forbidJobs map[string]map[string]bool, pairTfScores map[string]map[string]float64,
+func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
+	simEndMS int64, forbidJobs map[strat.EnvKey]map[string]bool, pairTfScores map[int32]map[string]float64,
 ) (biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
 	state, err := core.NewState(parent.Core.Context())
 	if err != nil {
@@ -1405,15 +1441,16 @@ func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.SymbolState, group *st
 	state.SetRunMode(core.RunModeBackTest)
 	state.SetRunEnv(parent.Core.RunEnv)
 	state.StartAt = group.StartMS
-	state.ExgName, state.Market, state.ContractType = parent.Core.ExgName, parent.Core.Market, parent.Core.ContractType
-	state.IsContract = parent.Core.IsContract
+	state.Markets = parent.Markets.Refs()
 	state.NetDisable = parent.Core.NetDisable
 	state.ParallelOnBar = parent.Core.ParallelOnBar
 	state.NumTaCache, state.ConcurNum = parent.Core.NumTaCache, parent.Core.ConcurNum
 	state.SetPairs(parent.Core.AdmissionPairs(), nil)
 	clock := btime.NewClockState(true, parent.Config.Location())
 	clock.SetTimeMS(group.StartMS)
-	market := com.NewMarketStateWithExchange(state.ExgName, parent.Exchange)
+	// the price parts of a pair come from the venue of the pair's own market (the catalog is bound to the
+	// markets by biz.BindRuntimeDeps below)
+	market := com.NewMarketState()
 	configSnapshot := parent.Config.Clone()
 	runConfig := configSnapshot.View()
 	runConfig.TimeRange = &config.TimeTuple{StartMS: group.StartMS, EndMS: simEndMS}
@@ -1423,7 +1460,9 @@ func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.SymbolState, group *st
 			runConfig.RunPolicy[i] = policy.Clone()
 		}
 	}
-	strategyState := strat.NewStateWithRuntime(state, clock, runConfig, symbols, parent.Exchange)
+	// biz.BindRuntimeDeps claims the unbound strategy state together with its accounts and order state; a
+	// state bound here without them could not be claimed any more
+	strategyState := strat.NewState()
 	orderState := ormo.NewOrderState()
 	tradingState := biz.NewTradingState()
 	parent.AccountsMu.RLock()
@@ -1438,7 +1477,7 @@ func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.SymbolState, group *st
 		Core: state, Clock: clock, Market: market, Batch: strat.NewBatchState(),
 		Strategies: strategyState, Orders: orderState, Trading: tradingState,
 		Config: configSnapshot, Accounts: accounts, AccountsMu: accountsMu, DefaultAccount: defaultAccount,
-		Symbols: symbols, Storage: parent.Storage, Exchange: parent.Exchange,
+		Symbols: symbols, Storage: parent.Storage, Markets: parent.Markets,
 		Scheduler: parent.Scheduler, Catalog: parent.Catalog, Callbacks: parent.Callbacks,
 	}
 	if bindErr := biz.BindRuntimeDeps(tempDeps); bindErr != nil {
@@ -1565,7 +1604,7 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 			if _, exists := current[key]; exists {
 				continue
 			}
-			if strategyJobs := jobs[fmt.Sprintf("%s_%s", order.Symbol, order.Timeframe)]; strategyJobs != nil {
+			if strategyJobs := jobs[strat.EnvKey{Sid: int32(order.Sid), TF: order.Timeframe}]; strategyJobs != nil {
 				if job := strategyJobs[order.Strategy]; job != nil {
 					job.AddOrderCount(1)
 					allowed = append(allowed, order)

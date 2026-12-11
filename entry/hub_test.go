@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestHubCommandAndSpiderCompatibility(t *testing.T) {
@@ -32,16 +32,16 @@ func TestHubCommandAndSpiderCompatibility(t *testing.T) {
 }
 
 func TestHubPublicSnapshotDoesNotInheritPrivateAccounts(t *testing.T) {
-	cfg := &config.Config{Env: core.RunEnvProd, Exchange: &config.ExchangeConfig{Name: "example", Items: map[string]map[string]any{"example": {"api_key": "secret"}}}, Accounts: map[string]*config.AccountConfig{"private": {}}, RunPolicy: []*config.RunPolicyConfig{{Name: "robot"}}}
+	cfg := &config.Config{Env: core.RunEnvProd, Markets: map[string]*config.MarketConfig{"crypto": {Venue: "example", Type: "linear", Options: map[string]any{"api_secret": "secret"}}}, Venues: map[string]map[string]any{"example": {"api_key": "secret"}}, Accounts: map[string]*config.AccountConfig{"private": {}}, RunPolicy: []*config.RunPolicyConfig{{Name: "robot"}}}
 	original := config.NewSnapshotWithDirs(cfg, t.TempDir(), "strategies")
 	public, err := publicHubSnapshot(original)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(public.View().Accounts) != 0 || len(public.View().Exchange.Items) != 0 || len(public.View().RunPolicy) != 0 {
+	if len(public.View().Accounts) != 0 || len(public.View().Venues) != 0 || len(public.View().Markets["crypto"].Options) != 0 || public.View().Markets["crypto"].Venue != "example" || len(public.View().RunPolicy) != 0 {
 		t.Fatal("public miner inherited private configuration")
 	}
-	if original.View().Accounts["private"] == nil || len(original.View().Exchange.Items) == 0 || len(original.View().RunPolicy) == 0 {
+	if original.View().Accounts["private"] == nil || len(original.View().Venues) == 0 || len(original.View().Markets["crypto"].Options) == 0 || len(original.View().RunPolicy) == 0 {
 		t.Fatal("public snapshot mutated robot configuration")
 	}
 	if public.DataDir != original.DataDir || public.StrategyDir != original.StrategyDir {
@@ -56,8 +56,8 @@ func TestHubPublicSnapshotDoesNotInheritPrivateAccounts(t *testing.T) {
 }
 
 func hubConfigFixture() (execution.HubAccountRegistration, HubAccountConfig) {
-	d := decimal.RequireFromString
-	c := HubAccountConfig{Exchange: "example", Instruments: []execution.BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: d("0.01"), PriceTick: d("0.1"), ContractSize: d("1"), MoneyScale: 8}}}, Capital: map[execution.StrategyID]decimal.Decimal{"s": d("100")}, PaperCash: d("1000"), Risk: execution.PortfolioRisk{MarginRate: d("0.1"), MaxAccountMargin: d("100"), MaxVirtualGross: d("1000"), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"s": d("500")}}}
+	d := dnum.RequireFromString
+	c := HubAccountConfig{Exchange: "example", Instruments: []execution.BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: d("0.01"), PriceTick: d("0.1"), ContractSize: d("1"), MoneyScale: 8}}}, Capital: map[execution.StrategyID]dnum.Dec{"s": d("100")}, PaperCash: d("1000"), Risk: execution.PortfolioRisk{MarginRate: d("0.1"), MaxAccountMargin: d("100"), MaxVirtualGross: d("1000"), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"s": d("500")}}}
 	return execution.HubAccountRegistration{Account: execution.AccountKey{VenueSessionIdentity: "example/linear/dry_run", Account: "default", SettlementDomain: "USDT"}, Env: core.RunEnvDryRun}, c
 }
 
@@ -77,7 +77,7 @@ func TestHubAccountConfigurationIsExplicitAndEnvironmentIsolated(t *testing.T) {
 		},
 		"production-without-credentials": func(r *execution.HubAccountRegistration, c *HubAccountConfig) {
 			r.Env, r.Account.VenueSessionIdentity = core.RunEnvProd, "example/linear/prod"
-			c.PaperCash = decimal.Zero
+			c.PaperCash = dnum.Zero
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -106,8 +106,8 @@ func TestHubAccountRejectsUnknownAndTrailingConfiguration(t *testing.T) {
 func TestHubProductionRequiresSharedLeaseDomainBeforeSDKCreation(t *testing.T) {
 	r, c := hubConfigFixture()
 	r.Env, r.Account.VenueSessionIdentity = core.RunEnvProd, "example/linear/prod"
-	c.PaperCash = decimal.Zero
-	c.Credential = &config.AccountConfig{Exchanges: map[string]*config.ExgApiSecrets{"example": {Prod: &config.ApiSecretConfig{APIKey: "request-key", APISecret: "request-secret"}}}}
+	c.PaperCash = dnum.Zero
+	c.Credential = &config.AccountConfig{Venue: "example", Prod: &config.ApiSecretConfig{APIKey: "request-key", APISecret: "request-secret"}}
 	r.Configuration, _ = json.Marshal(c)
 	_, err := newHubAccountFactory(t.TempDir(), "", true)(context.Background(), r)
 	if err == nil || !strings.Contains(err.Error(), "sender lease directory") || strings.Contains(err.Error(), "request-secret") {
@@ -146,7 +146,7 @@ func TestHubAccountDeclaredLeverageMustFitMarginRate(t *testing.T) {
 		c := base
 		c.Instruments = slices.Clone(base.Instruments)
 		c.Instruments[0].Leverage = tc.leverage
-		c.Risk.MarginRate = decimal.RequireFromString(tc.margin)
+		c.Risk.MarginRate = dnum.RequireFromString(tc.margin)
 		r.Configuration, _ = json.Marshal(c)
 		decoded, err := decodeHubAccountConfig(r)
 		if (err == nil) != tc.valid {

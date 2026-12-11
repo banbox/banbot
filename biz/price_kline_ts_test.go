@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sync"
 	"testing"
@@ -45,13 +46,13 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 						return []*strat.DataSub{
 							{
 								Source:    orm.SeriesSourcePremiumKline,
-								ExSymbol:  j.Symbol,
+								Ins:       j.Ins,
 								TimeFrame: "1h",
 								WarmupNum: 1,
 							},
 							{
 								Source:    orm.SeriesSourceIndexKline,
-								ExSymbol:  j.Symbol,
+								Ins:       j.Ins,
 								TimeFrame: "1h",
 								WarmupNum: 1,
 							},
@@ -90,7 +91,7 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 	spec, err := config.LoadRunSpec(&config.CmdArgs{
 		NoDefault:  true,
 		DataDir:    t.TempDir(),
-		ConfigData: "config_version: 2\ntime_start: '20240101'\nexchange: {name: binance}\nmarket_type: linear\npairs: ['BTC/USDT:USDT']\nstake_currency: [USDT]\nrun_policy:\n  - name: test_basis_sub:v1\n    run_timeframes: [1h]\n",
+		ConfigData: "config_version: 2\ntime_start: '20240101'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['BTC/USDT:USDT']\nbase_currency: USDT\nrun_policy:\n  - name: test_basis_sub:v1\n    run_timeframes: [1h]\n",
 	}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -103,31 +104,27 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
-	coreState.SetPairs([]string{symbol}, nil)
-
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	btc := &orm.ExSymbol{ID: 401, Symbol: symbol, Exchange: "binance", Market: banexg.MarketLinear}
-	if err := symbols.CacheExSymbolChecked(btc); err != nil {
+	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	btc := &orm.Instrument{ID: 401, Symbol: symbol, Scope: "binance", Kind: orm.KindPerp}
+	if err := symbols.CacheChecked(btc); err != nil {
 		t.Fatal(err)
 	}
+	coreState.SetPairs([]int32{btc.ID}, nil)
 
 	strategies := strat.NewState()
 	orders := ormo.NewOrderState()
 	trading := NewTradingState()
 	clock := btime.NewClockState(true, nil)
-	mockExg := &struct{ *banexg.Exchange }{Exchange: &banexg.Exchange{
+	mockExg := exg.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: banexg.MarketLinear,
-			Markets: banexg.MarketMap{
-				symbol: {ID: "BTCUSDT", Symbol: symbol, Type: banexg.MarketLinear, Linear: true, Swap: true, Contract: true},
-			},
 		},
-	}}
-	market := com.NewMarketStateWithExchange("binance", mockExg)
+		MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{
+			symbol: {ID: "BTCUSDT", Symbol: symbol, Type: banexg.MarketLinear, Linear: true, Swap: true, Contract: true},
+		}},
+	})
+	market := com.NewMarketState()
 	accountsMu := sync.RWMutex{}
 	deps := RuntimeDeps{
 		Core:           coreState,
@@ -141,7 +138,7 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 		Accounts:       map[string]*config.AccountConfig{"default": {}},
 		AccountsMu:     &accountsMu,
 		Symbols:        symbols,
-		Exchange:       mockExg,
+		Markets:        marketsTyped(mockExg, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {
@@ -151,8 +148,8 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 	mgr.bindRuntimeDeps(deps)
 	trading.SetOrderManager("default", mgr)
 
-	tfScores := map[string]map[string]float64{symbol: {"1h": 1.0}}
-	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []string{symbol}, tfScores, orders); err != nil {
+	tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1.0}}
+	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []*orm.Instrument{btc}, tfScores, orders); err != nil {
 		t.Fatal(err)
 	}
 	trader, err := NewTraderWithRuntimeDeps(deps)
@@ -162,14 +159,14 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 
 	// 1) Warmup bars [baseMS-1h, baseMS) for premium_kline (negative basis) & index_kline:
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourcePremiumKline, Sid: btc.ID, ExSymbol: btc, TimeFrame: "1h",
+		Source: orm.SeriesSourcePremiumKline, Sid: btc.ID, Ins: btc, TimeFrame: "1h",
 		TimeMS: baseMS - hourMS, EndMS: baseMS, Closed: true, IsWarmUp: true,
 		Values: map[string]any{"open": -0.0010, "high": -0.0005, "low": -0.0018, "close": -0.0015},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourceIndexKline, Sid: btc.ID, ExSymbol: btc, TimeFrame: "1h",
+		Source: orm.SeriesSourceIndexKline, Sid: btc.ID, Ins: btc, TimeFrame: "1h",
 		TimeMS: baseMS - hourMS, EndMS: baseMS, Closed: true, IsWarmUp: true,
 		Values: map[string]any{"open": 42000.0, "high": 42100.0, "low": 41900.0, "close": 42050.0},
 	}); err != nil {
@@ -178,14 +175,14 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 
 	// 2) Live bars [baseMS, baseMS+1h):
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourcePremiumKline, Sid: btc.ID, ExSymbol: btc, TimeFrame: "1h",
+		Source: orm.SeriesSourcePremiumKline, Sid: btc.ID, Ins: btc, TimeFrame: "1h",
 		TimeMS: baseMS, EndMS: baseMS + hourMS, Closed: true, IsWarmUp: false,
 		Values: map[string]any{"open": -0.0015, "high": -0.0002, "low": -0.0027, "close": -0.0008},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourceIndexKline, Sid: btc.ID, ExSymbol: btc, TimeFrame: "1h",
+		Source: orm.SeriesSourceIndexKline, Sid: btc.ID, Ins: btc, TimeFrame: "1h",
 		TimeMS: baseMS, EndMS: baseMS + hourMS, Closed: true, IsWarmUp: false,
 		Values: map[string]any{"open": 42050.0, "high": 42300.0, "low": 42010.0, "close": 42220.0},
 	}); err != nil {

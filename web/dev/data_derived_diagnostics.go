@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -167,25 +168,36 @@ func (s *DevServer) previewDerivedDiagnostic(query url.Values) (*derivedDiagnost
 			Symbol: leg.Symbol, Exchange: leg.Exchange, Market: leg.Market,
 			Fields: orm.MergeSeriesFields(orm.DefaultKlineFields(), program.Fields(i))})
 	}
-	s.bindDerivedDiagnostic(result, spec, program, warmup, strings.TrimSpace(query.Get("job_symbol")))
+	s.bindDerivedDiagnostic(result, spec, program, warmup, strings.TrimSpace(query.Get("job_symbol")), strings.TrimSpace(query.Get("market")))
 	return result, nil
 }
 
-func (s *DevServer) bindDerivedDiagnostic(result *derivedDiagnosticResult, spec *derive.Spec, program *derive.Program, warmup int, symbol string) {
-	exchange, market, err := s.identity()
-	if err != nil || s.symbols() == nil {
+// bindDerivedDiagnostic resolves the legs against the runtime catalog. The job is bound to job_symbol (its market
+// follows from the instrument) or, without one, to the data venue of the market named by label; a runtime with
+// several markets needs one of the two.
+func (s *DevServer) bindDerivedDiagnostic(result *derivedDiagnosticResult, spec *derive.Spec, program *derive.Program, warmup int, symbol, label string) {
+	if s.symbols() == nil || s.markets().Len() == 0 {
 		result.BindingError = "current runtime symbol catalog is unavailable"
 		return
 	}
-	jobSymbol := &orm.ExSymbol{Exchange: exchange, Market: market}
+	var jobSymbol *orm.Instrument
 	if symbol != "" {
-		jobSymbol = s.symbols().GetExSymbol2(exchange, market, symbol)
-		if jobSymbol == nil || jobSymbol.ID <= 0 {
-			result.BindingError = "job_symbol is outside the current exchange and market catalog"
+		ins, resolveErr := base.ResolveInstrument(s.symbols(), base.InstrumentRef{Market: label, Symbol: symbol})
+		if resolveErr != nil || ins == nil || ins.ID <= 0 || s.symbols().MarketOf(ins) == nil {
+			result.BindingError = "job_symbol is outside the markets of this runtime"
 			return
 		}
+		jobSymbol = ins
+	} else {
+		// Without a job symbol the job is bound to the venue only.
+		market, marketErr := s.market(label, "derived source binding without job_symbol")
+		if marketErr != nil {
+			result.BindingError = marketErr.Message()
+			return
+		}
+		jobSymbol = &orm.Instrument{Scope: market.DataVenueID()}
 	}
-	state := strat.NewStateWithRuntime(nil, nil, s.Data.Config.View(), s.symbols(), s.Data.Exchange)
+	state := strat.NewStateWithRuntime(nil, nil, s.Data.Config.View(), s.symbols(), s.markets())
 	// A non-nil inspection effect hook disables symbol creation and loading on cache misses.
 	job := strat.NewInspectionJob(nil, nil, jobSymbol, spec.TimeFrame, "", func(string) {})
 	job.BindRuntimeState(state, nil, nil)
@@ -202,10 +214,16 @@ func (s *DevServer) bindDerivedDiagnostic(result *derivedDiagnosticResult, spec 
 	}
 	resolved := make([]derive.Leg, len(legs))
 	for i, leg := range legs {
-		item := leg.ExSymbol
-		resolved[i] = derive.Leg{Symbol: item.Symbol, Exchange: item.Exchange, Market: item.Market}
-		result.SourceLegs[i] = derivedDiagnosticLeg{Source: leg.Source, Symbol: item.Symbol, Exchange: item.Exchange,
-			Market: item.Market, SID: item.ID, Fields: leg.Fields}
+		item := leg.Ins
+		// a leg's market is the label of the market that lists the instrument ("" outside every market)
+		label := ""
+		if market := s.symbols().MarketOf(item); market != nil {
+			label = market.Label
+		}
+		// the stream identity names the leg by its market label, exactly as the runtime binds it (ExpandDerivedSub)
+		resolved[i] = derive.Leg{Symbol: item.Symbol, Exchange: item.Scope, Market: label}
+		result.SourceLegs[i] = derivedDiagnosticLeg{Source: leg.Source, Symbol: item.Symbol, Exchange: item.Scope,
+			Market: label, SID: item.ID, Fields: leg.Fields}
 	}
 	result.Status = "bound"
 	result.StreamID, result.StreamSID = program.Identity(spec, resolved)

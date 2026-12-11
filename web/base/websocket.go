@@ -1,7 +1,6 @@
 package base
 
 import (
-	"fmt"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -20,10 +19,6 @@ type WsClient struct {
 	writeMu   sync.Mutex
 	closeOnce sync.Once
 	closed    atomic.Bool
-}
-
-func NewWsClient(c *websocket.Conn) *WsClient {
-	return &WsClient{Conn: c, Subs: make(map[string]bool), remote: c.RemoteAddr().String(), hub: legacyWsHub}
 }
 
 func (c *WsClient) HandleForever() {
@@ -88,16 +83,24 @@ func (c *WsClient) Subscribe(msg map[string]interface{}) {
 	if exs == nil {
 		return
 	}
-	key := fmt.Sprintf("%s_%s_%s", exs.Exchange, exs.Market, exs.Symbol)
+	key := c.hub.seriesKey(exs)
 	c.hub.setSubscription(c, true, key)
 }
 
-func (c *WsClient) parseExSymbol(msg map[string]interface{}) *orm.ExSymbol {
-	exchange := utils.GetMapVal(msg, "exchange", "")
-	symbol := utils.GetMapVal(msg, "symbol", "")
-	exs, err2 := c.hub.parseSymbol(exchange, symbol)
+func (c *WsClient) parseExSymbol(msg map[string]interface{}) *orm.Instrument {
+	// an instrument is named by its sid, or by a symbol (optionally within the market with the given label)
+	ref := InstrumentRef{Market: utils.GetMapVal(msg, "market", ""), Symbol: utils.GetMapVal(msg, "symbol", "")}
+	switch sid := msg["sid"].(type) {
+	case float64:
+		ref.SID = int32(sid)
+	case int64:
+		ref.SID = int32(sid)
+	case int:
+		ref.SID = int32(sid)
+	}
+	exs, err2 := c.hub.parseSymbol(ref)
 	if err2 != nil {
-		log.Info("invalid ws subscribe", zap.String("exg", exchange), zap.String("pair", symbol))
+		log.Info("invalid ws subscribe", zap.Int32("sid", ref.SID), zap.String("market", ref.Market), zap.String("pair", ref.Symbol))
 		return nil
 	}
 	return exs
@@ -108,7 +111,7 @@ func (c *WsClient) UnSubscribe(msg map[string]interface{}) {
 	if exs == nil {
 		return
 	}
-	key := fmt.Sprintf("%s_%s_%s", exs.Exchange, exs.Market, exs.Symbol)
+	key := c.hub.seriesKey(exs)
 	c.hub.setSubscription(c, false, key)
 }
 

@@ -18,10 +18,10 @@ func infoJobsLockFree(t *testing.T, st *State) {
 	}
 }
 
-func pruneFixture(subKey string) (*State, map[string]map[string]map[string]*StratJob) {
+func pruneFixture(subKey string) (*State, map[string]map[string]map[JobKey]*StratJob) {
 	st := NewState()
-	job := &StratJob{Strat: &TradeStrat{Name: "s"}, Symbol: &orm.ExSymbol{Symbol: "BTC/USDT"}, TimeFrame: "1h"}
-	st.accInfoJobs = map[string]map[string]map[string]*StratJob{"acc": {subKey: {"j": job}}}
+	job := &StratJob{Strat: &TradeStrat{Name: "s"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"}
+	st.accInfoJobs = map[string]map[string]map[JobKey]*StratJob{"acc": {subKey: {job.JobKey(): job}}}
 	return st, st.accInfoJobs
 }
 
@@ -30,7 +30,7 @@ func pruneFixture(subKey string) (*State, map[string]map[string]map[string]*Stra
 // lock is free afterwards.
 func TestPruneAccInfoJobsInvalidTfIsErrorAndUnlocks(t *testing.T) {
 	st, _ := pruneFixture("sm:1:")
-	err := pruneAccInfoJobs(st, nil, nil, map[*StratJob]bool{}, make(Warms), map[string]bool{}, map[string]int{}, true)
+	err := pruneAccInfoJobs(st, nil, nil, map[*StratJob]bool{}, make(Warms), map[EnvKey]bool{}, map[string]int{}, true)
 	if err == nil {
 		t.Fatal("empty timeframe subscription must be an error")
 	}
@@ -46,7 +46,7 @@ func TestPruneAccInfoJobsPanicUnlocks(t *testing.T) {
 				t.Error("expected the nil map write to panic")
 			}
 		}()
-		_ = pruneAccInfoJobs(st, nil, nil, map[*StratJob]bool{}, make(Warms), map[string]bool{}, nil, true)
+		_ = pruneAccInfoJobs(st, nil, nil, map[*StratJob]bool{}, make(Warms), map[EnvKey]bool{}, nil, true)
 	}()
 	infoJobsLockFree(t, st)
 }

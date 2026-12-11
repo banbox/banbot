@@ -17,12 +17,12 @@ func (r *Runtime) InstallTimeSeriesLive(provider *data.LiveProvider) (*data.Subs
 	}
 	var requests []data.SubscriptionRequest
 	for _, sub := range r.factorLegacySubs {
-		if sub == nil || sub.ExSymbol == nil {
+		if sub == nil || sub.Ins == nil {
 			return nil, errors.New("runtime: time-series live subscription requires symbol")
 		}
-		symbol := r.Symbols.GetSymbolByID(sub.ExSymbol.ID)
-		if symbol == nil || *symbol != *sub.ExSymbol {
-			return nil, fmt.Errorf("runtime: time-series live SID %d identity mismatch", sub.ExSymbol.ID)
+		symbol := r.Symbols.BySID(sub.Ins.ID)
+		if symbol == nil || symbol != sub.Ins && !symbol.SameFacts(sub.Ins) {
+			return nil, fmt.Errorf("runtime: time-series live SID %d identity mismatch", sub.Ins.ID)
 		}
 		requests = append(requests, data.SubscriptionRequest{Subscription: *sub, Consumer: "time-series", Required: true})
 	}

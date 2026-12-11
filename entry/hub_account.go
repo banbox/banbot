@@ -9,30 +9,74 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // HubAccountConfig is sent privately by a robot. Hub YAML accounts are never
 // consulted. Store paths are chosen by the host, not supplied over RPC.
 type HubAccountConfig struct {
-	Exchange      string
-	Credential    *config.AccountConfig
-	Instruments   []execution.BanexgInstrument
-	Capital       map[execution.StrategyID]decimal.Decimal
+	// Exchange is the broker of the account: the venue its orders go to. The venue market type of the session is
+	// part of the account identity (venueSessionIdentity).
+	Exchange    string
+	Credential  *config.AccountConfig
+	Instruments []execution.BanexgInstrument
+	// Markets says, per instrument symbol, which rule profile the instrument's descriptor was derived with and
+	// where its public bars come from (the data venue of its market, which need not be the broker).
+	Markets       map[string]HubInstrumentMarket `json:",omitempty"`
+	Capital       map[execution.StrategyID]dnum.Dec
 	Risk          execution.PortfolioRisk
 	Takeover      execution.StrategyID
-	PaperCash     decimal.Decimal
-	PaperFee      decimal.Decimal
-	PaperSlippage decimal.Decimal
+	PaperCash     dnum.Dec
+	PaperFee      dnum.Dec
+	PaperSlippage dnum.Dec
+}
+
+// HubInstrumentMarket is what a robot declares about the market of one registered instrument.
+type HubInstrumentMarket struct {
+	Profile   string `json:",omitempty"` // rule profile of the market ("" = the default of the asset class)
+	DataVenue string `json:",omitempty"` // venue the instrument's bars are read from ("" = the broker)
+	DataType  string `json:",omitempty"` // venue market type of the data session
+	Override  string `json:",omitempty"` // the instrument's rule patch (marketRuleOverride, rule.Patch.String)
+}
+
+// override parses the instrument's rule patch; nil when there is none.
+func (m HubInstrumentMarket) override() (*rule.Patch, error) {
+	if m.Override == "" {
+		return nil, nil
+	}
+	return rule.ParsePatch([]byte(m.Override))
+}
+
+// sessionMarketType reads the venue market type back from an account's venue-session identity
+// (venueSessionIdentity); false when the identity is not one of venue in env.
+func sessionMarketType(identity, venue, env string) (string, bool) {
+	if venue == "" || env == "" {
+		return "", false
+	}
+	if identity == venue+"/"+env {
+		return "", true
+	}
+	prefix, suffix := venue+"/", "/"+env
+	if strings.HasPrefix(identity, prefix) && strings.HasSuffix(identity, suffix) && len(identity) > len(prefix)+len(suffix) {
+		if marketType := identity[len(prefix) : len(identity)-len(suffix)]; !strings.Contains(marketType, "/") {
+			return marketType, true
+		}
+	}
+	return "", false
 }
 
 func decodeHubAccountConfig(request execution.HubAccountRegistration) (HubAccountConfig, error) {
@@ -51,15 +95,15 @@ func decodeHubAccountConfig(request execution.HubAccountRegistration) (HubAccoun
 	if err := request.Account.Validate(); err != nil {
 		return c, err
 	}
-	if c.Exchange == "" || request.Account.VenueSessionIdentity != c.Exchange+"/linear/"+request.Env || len(c.Instruments) == 0 || len(c.Capital) == 0 {
-		return c, errors.New("hub: explicit linear venue identity, instruments and strategy capital required")
+	if _, ok := sessionMarketType(request.Account.VenueSessionIdentity, c.Exchange, request.Env); !ok || len(c.Instruments) == 0 || len(c.Capital) == 0 {
+		return c, errors.New("hub: explicit venue session identity, instruments and strategy capital required")
 	}
 	if request.Env == core.RunEnvProd {
 		if c.Credential == nil || c.Credential.NoTrade || !c.PaperCash.IsZero() || !c.PaperFee.IsZero() || !c.PaperSlippage.IsZero() {
 			return c, errors.New("hub: production requires trading credentials and no paper settings")
 		}
-		secret := c.Credential.GetApiSecretFor(c.Exchange, core.RunEnvProd)
-		if secret.APIKey == "" || secret.APISecret == "" {
+		secret := c.Credential.Secret(c.Exchange, core.RunEnvProd)
+		if secret.Empty() {
 			return c, errors.New("hub: missing production credentials")
 		}
 	} else if c.Credential != nil || c.Takeover != "" || !c.PaperCash.IsPositive() {
@@ -70,20 +114,24 @@ func decodeHubAccountConfig(request execution.HubAccountRegistration) (HubAccoun
 		if err := unit.Instrument.Validate(); err != nil {
 			return c, err
 		}
-		if unit.Symbol == "" || symbols[unit.Symbol] || ids[unit.Instrument.ID] || unit.Instrument.Valuation != "linear_perpetual" || unit.Instrument.SettlementCurrency != request.Account.SettlementDomain {
-			return c, errors.New("hub: unique matching linear perpetual instruments required")
+		if unit.Symbol == "" || symbols[unit.Symbol] || ids[unit.Instrument.ID] {
+			return c, errors.New("hub: unique instruments required")
+		}
+		// every valuation the ledger knows is accepted; what it cannot carry live is refused by type
+		if err := ledgerSupports(unit.Instrument, nil, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
+			return c, err
 		}
 		symbols[unit.Symbol], ids[unit.Instrument.ID] = true, true
 	}
-	if !c.Risk.MarginRate.IsPositive() || c.Risk.MarginRate.GreaterThan(decimal.NewFromInt(1)) || !c.Risk.MaxAccountMargin.IsPositive() || !c.Risk.MaxVirtualGross.IsPositive() || len(c.Risk.StrategyGrossLimits) != len(c.Capital) {
+	if !c.Risk.MarginRate.IsPositive() || c.Risk.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !c.Risk.MaxAccountMargin.IsPositive() || !c.Risk.MaxVirtualGross.IsPositive() || len(c.Risk.StrategyGrossLimits) != len(c.Capital) {
 		return c, errors.New("hub: explicit positive account and strategy risk limits required")
 	}
 	for _, unit := range c.Instruments {
-		if unit.Leverage < 0 || unit.Leverage > 125 {
-			return c, errors.New("hub: declared instrument leverage must be between 1 and 125")
+		if unit.Leverage < 0 || unit.Leverage > 125 || unit.Leverage > 0 && unit.Instrument.IsSpot() {
+			return c, errors.New("hub: declared instrument leverage must be between 1 and 125 and only for margined instruments")
 		}
 		// Account margin accounting must be at least as conservative as the venue.
-		if unit.Leverage > 0 && c.Risk.MarginRate.Mul(decimal.NewFromInt(int64(unit.Leverage))).LessThan(decimal.NewFromInt(1)) {
+		if unit.Leverage > 0 && c.Risk.MarginRate.Mul(dnum.NewFromInt(int64(unit.Leverage))).LessThan(dnum.NewFromInt(1)) {
 			return c, fmt.Errorf("hub: instrument %s leverage %d requires margin_rate >= 1/%d", unit.Instrument.ID, unit.Leverage, unit.Leverage)
 		}
 	}
@@ -97,6 +145,12 @@ func decodeHubAccountConfig(request execution.HubAccountRegistration) (HubAccoun
 
 // newHubAccountFactory creates no private clients until the first registration.
 func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.HubAccountFactory {
+	return newHubAccountFactoryWith(root, leaseDir, netDisabled, nil)
+}
+
+// newHubAccountFactoryWith is newHubAccountFactory with the venue constructor replaced (nil = the banexg
+// registry): how tests put fake brokers behind a Hub.
+func newHubAccountFactoryWith(root, leaseDir string, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) execution.HubAccountFactory {
 	return func(ctx context.Context, request execution.HubAccountRegistration) (binding execution.HubAccountBinding, result error) {
 		c, err := decodeHubAccountConfig(request)
 		if err != nil {
@@ -105,17 +159,35 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		if request.Env == core.RunEnvProd && !filepath.IsAbs(leaseDir) {
 			return binding, errors.New("hub: production requires an explicit absolute sender lease directory shared with the stopped robot owner")
 		}
+		if request.Env == core.RunEnvProd && newVenue == nil {
+			// the credential fields a venue needs are the venue's own declaration (banexg descriptor); the
+			// message names fields only, never values
+			if credErr := config.CheckCredentials(c.Exchange, c.Credential.Secret(c.Exchange, core.RunEnvProd)); credErr != nil {
+				return binding, fmt.Errorf("hub: production credentials: %w", credErr)
+			}
+		}
 		c, err = loadOrCreateHubHostConfig(ctx, root, request, c)
 		if err != nil {
 			return binding, err
 		}
-		cfg := &config.Config{Env: request.Env, Exchange: &config.ExchangeConfig{Name: c.Exchange}, MarketType: banexg.MarketLinear, ContractType: banexg.MarketSwap, StakeCurrency: []string{request.Account.SettlementDomain}}
+		// One Hub account owns the session of ONE broker: a single market on the registered venue with the
+		// session's market type, labelled by the venue id. A registration names the venue only, so the market is
+		// not validated by Config.NormalizeMarkets; the venue itself is validated by exg.NewMarkets. The owner
+		// needs no kline source (TradeOnly): it reads the broker's own books.
+		marketType, _ := sessionMarketType(request.Account.VenueSessionIdentity, c.Exchange, request.Env)
+		cfg := &config.Config{Env: request.Env, Markets: map[string]*config.MarketConfig{c.Exchange: {Venue: c.Exchange, Type: marketType}}, BaseCurrency: request.Account.SettlementDomain}
 		if c.Credential != nil {
-			cfg.Accounts = map[string]*config.AccountConfig{request.Account.Account: c.Credential}
+			credential := *c.Credential
+			credential.Venue = c.Exchange
+			cfg.Accounts = map[string]*config.AccountConfig{request.Account.Account: &credential}
 		}
-		snapshot := config.NewSnapshotWithDirs(cfg, "", "")
-		exchange, exErr := exg.NewForRuntime(snapshot, netDisabled)
+		markets, exErr := exg.NewMarkets(cfg, exg.MarketOptions{Env: request.Env, RealAccounts: request.Env == core.RunEnvProd, NetDisable: netDisabled, TradeOnly: true, New: newVenue})
 		if exErr != nil {
+			return binding, exErr
+		}
+		exchange, exErr := markets.First().TradeExchange()
+		if exErr != nil {
+			markets.Close()
 			return binding, exErr
 		}
 		var registry execution.AccountRegistry
@@ -124,9 +196,13 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		var once sync.Once
 		var closeErr error
 		var journal *lifecycle.Journal
+		var stopLedger func()
 		shutdown := func() error {
 			once.Do(func() {
 				journal.BeginStop()
+				if stopLedger != nil {
+					stopLedger()
+				}
 				if market != nil {
 					closeErr = errors.Join(closeErr, market.Close())
 				}
@@ -135,9 +211,7 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 				if account != nil {
 					closeErr = errors.Join(closeErr, account.Close())
 				}
-				if err := exchange.Close(); err != nil {
-					closeErr = errors.Join(closeErr, err)
-				}
+				markets.Close()
 				journal.Finish(errors.Join(result, closeErr))
 			})
 			return closeErr
@@ -150,7 +224,8 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
 			return binding, err
 		}
-		for _, unit := range c.Instruments {
+		var ruleBound []execution.Instrument
+		for index, unit := range c.Instruments {
 			m, marketErr := exchange.GetMarket(unit.Symbol)
 			if marketErr != nil {
 				return binding, marketErr
@@ -158,9 +233,32 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 			if m == nil {
 				return binding, errors.New("hub: normalized exchange market is missing")
 			}
-			expected, err := execution.InstrumentFromBanexgMarket(unit.Instrument.ID, m, exchange.GetExg().CurrenciesByCode[m.Settle])
-			if err != nil || !hubInstrumentMatches(unit.Instrument, expected) {
+			// the same derivation the robot used: the broker's metadata, the market's rule profile and the
+			// instrument's calendar
+			override, err := c.Markets[unit.Symbol].override()
+			if err != nil {
+				return binding, fmt.Errorf("hub: instrument %s rule override: %w", unit.Symbol, err)
+			}
+			expected, err := execution.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), profileRules(c.Exchange, c.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override))
+			if err != nil {
+				if errors.Is(err, execution.ErrUnsupported) {
+					return binding, err
+				}
 				return binding, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+			}
+			if !hubInstrumentMatches(unit.Instrument, expected) {
+				return binding, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+			}
+			if unit.Instrument.RuleBound() {
+				// a rule-derived descriptor travels without its rule set: re-bind it by version
+				if unit.Instrument.Version != expected.Version {
+					return binding, fmt.Errorf("hub: instrument %s was derived from other rules than this host's (profile %q)", unit.Instrument.ID, c.Markets[unit.Symbol].Profile)
+				}
+				c.Instruments[index].Instrument = expected
+				ruleBound = append(ruleBound, expected)
+			}
+			if err := ledgerSupports(c.Instruments[index].Instrument, m, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
+				return binding, err
 			}
 		}
 		if err := verifyHubProductionAccount(exchange, request, c.Credential, c.Exchange); err != nil {
@@ -177,6 +275,8 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 			return binding, mkdirErr
 		}
 		options.StorePath = filepath.Join(directory, "ledger.db")
+		// bound right after the store is opened, before the (paper) venue restores its journal from it
+		options.Instruments = ruleBound
 		options.SenderLeaseDir = leaseDir
 		if request.Env == core.RunEnvDryRun && options.SenderLeaseDir == "" {
 			options.SenderLeaseDir = filepath.Join(root, "sender-leases")
@@ -244,6 +344,22 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 		additional := hubAdditionalRegistration(account, c)
 		if err := additional(ctx, request); err != nil {
 			return binding, err
+		}
+		// Day rolls and scheduled settlements of the rule-bound instruments, applied in the account's serial
+		// section. The Hub has no calendar store and its public feed carries no bar values: it ticks the
+		// always-open instruments on the wall clock.
+		paper, _ := adapter.(*execution.PaperAdapter)
+		if host := newLedgerHost(c.Instruments, nil, paper, ledgerSink(ctx, account)); host.Tracked() > 0 || len(host.Untracked) > 0 {
+			if len(host.Untracked) > 0 {
+				log.Warn("hub: instruments with a session calendar get no day roll from this host", zap.Strings("instruments", host.Untracked))
+			}
+			if host.Tracked() > 0 {
+				host.SetSource(ledgerSource(ctx, account))
+				hostCtx, stopHost := context.WithCancel(context.WithoutCancel(ctx))
+				hostDone := make(chan struct{})
+				go func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) }()
+				stopLedger = func() { stopHost(); <-hostDone }
+			}
 		}
 		return execution.HubAccountBinding{Account: account, Shutdown: shutdown, RegisterAdditional: additional, Lifecycle: journal}, nil
 	}

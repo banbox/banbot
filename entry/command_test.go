@@ -382,15 +382,27 @@ func TestCompareOrdersCommandUsesExplicitRuntimeAndPreservesFlags(t *testing.T) 
 }
 
 func TestSnapshotForOrderIdentityDoesNotMutatePrimarySnapshot(t *testing.T) {
-	primary := config.NewSnapshotWithDirs(&config.Config{Exchange: &config.ExchangeConfig{Name: "primary"}, MarketType: "spot"}, t.TempDir(), "")
-	child, err := snapshotForOrderIdentity(primary, "stored", "linear")
+	cfg := &config.Config{Markets: config.SingleMarket("crypto", "binance", "spot"), BaseCurrency: "USDT"}
+	if err := cfg.NormalizeMarkets(); err != nil {
+		t.Fatal(err)
+	}
+	primary := config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
+	child, err := snapshotForOrderIdentity(primary, "binance", "linear")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if primary.View().Exchange.Name != "primary" || primary.View().MarketType != "spot" {
-		t.Fatalf("primary snapshot was mutated: %#v", primary.View())
+	if len(primary.View().Markets) != 1 || primary.View().Markets["crypto"].Venue != "binance" || primary.View().Markets["crypto"].Type != "spot" {
+		t.Fatalf("primary snapshot was mutated: %#v", primary.View().Markets)
 	}
-	if child.View().Exchange.Name != "stored" || child.View().MarketType != "linear" {
-		t.Fatalf("child snapshot identity = %s/%s", child.View().Exchange.Name, child.View().MarketType)
+	labels := child.View().MarketLabels()
+	if len(labels) != 1 {
+		t.Fatalf("child snapshot markets = %v", labels)
+	}
+	label, market := labels[0], child.View().Markets[labels[0]]
+	if label != "binance_linear" || market.TradeVenue() != "binance" || market.Type != "linear" || market.Profile != "crypto" {
+		t.Fatalf("child snapshot identity = %s %#v", label, market)
+	}
+	if child.DataDir != primary.DataDir {
+		t.Fatalf("child data dir = %q", child.DataDir)
 	}
 }

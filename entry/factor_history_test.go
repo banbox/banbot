@@ -44,8 +44,8 @@ func TestUnifiedHistoryPathResolutionAndPreflight(t *testing.T) {
 
 func TestPureTSRejectsColdHistoryBeforeResources(t *testing.T) {
 	for _, execution := range []string{"execution: {history: cold.sqlite}", "execution: {accounts: {default: {history: cold.sqlite}}}"} {
-		dir := t.TempDir()
-		body := "config_version: 2\ntime_start: '20240101'\ntime_end: '20240102'\nexchange: {name: mixedfixture}\nmarket_type: linear\nstake_currency: [USD]\naccounts: {default: {}}\nrun_policy:\n  - name: history-ts\n    run_timeframes: [1h]\n" + execution + "\n"
+		dir := realTempDir(t)
+		body := "config_version: 2\ntime_start: '20240101'\ntime_end: '20240102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\naccounts: {default: {}}\nrun_policy:\n  - name: history-ts\n    run_timeframes: [1h]\n" + execution + "\n"
 		args := &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}
 		spec, err := config.LoadRunSpec(args, false)
 		if err != nil {
@@ -71,7 +71,7 @@ func TestAccountHistoryPreflightRejectsCrossAccountFile(t *testing.T) {
 	_, path := factorYAMLFixture(t)
 	body, _ := os.ReadFile(path)
 	body = []byte(strings.Replace(string(body), "funding_policy: explicit-zero", "funding_policy: explicit-zero, history: same.sqlite", 1))
-	body = append([]byte("time_start: '19700101'\ntime_end: '19700102'\nexchange: {name: mixedfixture}\nmarket_type: linear\nstake_currency: [USD]\naccounts: {default: {}, other: {}}\n"), body...)
+	body = append([]byte("time_start: '19700101'\ntime_end: '19700102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\naccounts: {default: {}, other: {}}\n"), body...)
 	body = append(body, []byte("  - name: unused-ts\n    account: other\n    run_timeframes: [1h]\n")...)
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 const OrderLifecycleTimeout = time.Second
@@ -232,7 +232,7 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 			}
 			event.Side = lifecycleSide(key.Short, delta.Int64 < 0)
 			steps := absSteps(delta.Int64)
-			event.Quantity = lifecycleNumber(instrument.QuantityStep.Mul(decimal.NewFromInt(steps)))
+			event.Quantity = lifecycleNumber(instrument.QuantityStep.Mul(dnum.NewFromInt(steps)))
 			event.Stage = "fill"
 			var atMS int64
 			if kind == "ExchangeFill" {
@@ -256,7 +256,7 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 				}
 				atMS = fact.AtMS
 				if instrument.PriceTick.IsPositive() {
-					mid := fact.Quote.Bid.Add(fact.Quote.Ask).Div(decimal.NewFromInt(2))
+					mid := fact.Quote.Bid.Add(fact.Quote.Ask).Div(dnum.NewFromInt(2))
 					ticks, _ := mid.QuoRem(instrument.PriceTick, 0)
 					event.Prices = lifecyclePrice(ticks.Mul(instrument.PriceTick))
 				}
@@ -302,7 +302,7 @@ func lifecycleTime(ms int64) *int64 {
 	return &ms
 }
 
-func lifecycleNumber(value decimal.Decimal) float64 {
+func lifecycleNumber(value dnum.Dec) float64 {
 	number := value.InexactFloat64()
 	if number <= 0 || math.IsInf(number, 0) || math.IsNaN(number) {
 		return 0
@@ -310,7 +310,7 @@ func lifecycleNumber(value decimal.Decimal) float64 {
 	return number
 }
 
-func lifecyclePrice(value decimal.Decimal) []float64 {
+func lifecyclePrice(value dnum.Dec) []float64 {
 	if price := lifecycleNumber(value); price > 0 {
 		return []float64{price}
 	}

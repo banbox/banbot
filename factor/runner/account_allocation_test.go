@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/shopspring/decimal"
 )
 
 func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
@@ -18,8 +18,8 @@ func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0
 	i := c.Execution.Instruments[1]
-	i.ContractSize = decimal.NewFromInt(10)
-	i.QuantityStep = decimal.RequireFromString("0.1")
+	i.ContractSize = dnum.NewFromInt(10)
+	i.QuantityStep = dnum.RequireFromString("0.1")
 	c.Execution.Instruments[1] = i
 	sink, done, err := NewPaperSink(context.Background(), c)
 	if err != nil {

@@ -30,13 +30,12 @@ func TestDeployWizardAuthenticationAndReview(t *testing.T) {
 	base, configErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: `
 config_version: 2
 time_start: "2024-01-01T00:00:00Z"
-market_type: linear
-exchange:
-  name: demo
+markets:
+  crypto: {venue: demo, type: linear}
 database:
   url: postgresql://user:private-database@localhost/db
 spider_addr: 127.0.0.1:19223
-stake_currency: [USDT]
+base_currency: USDT
 wallet_amounts: {USDT: 1000}
 pairs: ["BTC/USDT:USDT"]
 execution:
@@ -48,8 +47,8 @@ accounts:
       pwd_hash: "${BANBOT_DEPLOY_TEST_HASH}"
   live:
     funding_policy: required-stream
-    demo:
-      prod: {api_key: private-venue-key, api_secret: private-venue-secret}
+    venue: demo
+    prod: {api_key: private-venue-key, api_secret: private-venue-secret}
 run_policy:
   - name: deploy-test
     run_timeframes: [1m]

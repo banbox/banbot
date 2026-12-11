@@ -130,8 +130,8 @@ func TestRunSpecOriginsPathsAndWholePolicyReplacement(t *testing.T) {
 }
 
 func TestRunSpecCopiesExportsAndExplicitCLI(t *testing.T) {
-	args := &CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: "time_start: '20240101'\ntime_end: '20240201'\nstake_amount: 100\npairs: [BTC]\nbt_strict: true\naccounts: {default: {binance: {prod: {api_key: secret-key, api_secret: secret-value}}}}\nrun_policy: [{name: Demo, custom: {flag: false, values: []}}]\n", ExplicitFlags: map[string]bool{"stake-amount": true, "pairs": true, "bt-strict": true}}
-	oldDir, oldName := DataDir, Name
+	args := &CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: "time_start: '20240101'\ntime_end: '20240201'\nstake_amount: 100\npairs: [BTC]\nbt_strict: true\nmarkets: {crypto: {venue: binance, type: linear}}\naccounts: {default: {venue: binance, prod: {api_key: secret-key, api_secret: secret-value}}}\nrun_policy: [{name: Demo, custom: {flag: false, values: []}}]\n", ExplicitFlags: map[string]bool{"stake-amount": true, "pairs": true, "bt-strict": true}}
+	oldDir := DataDir
 	spec, err := LoadRunSpec(args, false)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,10 @@ func TestRunSpecCopiesExportsAndExplicitCLI(t *testing.T) {
 		t.Fatal("explicit zero/empty/false CLI did not override")
 	}
 	view.RunPolicy[0].More["custom"].(map[string]any)["flag"] = true
-	view.Root.Accounts["default"].Exchanges["binance"].Prod.APIKey = "modified"
+	view.Root.Accounts["default"].Prod.APIKey = "modified"
+	if got := spec.Config().Root.Accounts["default"]; got.Venue != "binance" || got.Prod.APIKey != "secret-key" {
+		t.Fatal("mutable account view leaked into immutable spec")
+	}
 	if spec.Config().RunPolicy[0].More["custom"].(map[string]any)["flag"] != false {
 		t.Fatal("mutable config view leaked into immutable spec")
 	}
@@ -179,7 +182,7 @@ func TestRunSpecCopiesExportsAndExplicitCLI(t *testing.T) {
 	if first == "" || first != second {
 		t.Fatal("effective hash is unstable")
 	}
-	if DataDir != oldDir || Name != oldName {
+	if DataDir != oldDir {
 		t.Fatal("unified loading installed process configuration")
 	}
 }

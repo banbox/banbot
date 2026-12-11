@@ -67,17 +67,17 @@ func compactProcessLockRootForAllocator(allocator *SIDAllocator) string {
 }
 
 func databaseURL() string {
-	if config.Database == nil {
-		return ""
+	if db := defaultDatabase(); db != nil {
+		return db.Url
 	}
-	return config.Database.Url
+	return ""
 }
 
 func databaseType() string {
-	if config.Database == nil {
-		return ""
+	if db := defaultDatabase(); db != nil {
+		return db.DbType
 	}
-	return config.Database.DbType
+	return ""
 }
 
 func ensureCompactProcessLockRoot(root string) error {

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 	"strings"
 )
@@ -113,14 +113,14 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 			return hubEditSkip(errors.New("biz: missing edited Hub entry price"))
 		}
 		command.Action = execution.PendingEditLimit
-		command.Limit = decimal.NewFromFloat(roundToTick(od.Enter.Price, tick))
+		command.Limit = dnum.NewFromFloat(roundToTick(od.Enter.Price, tick))
 		payload.Request.Limit = od.Enter.Price
 	case ormo.OdActionLimitExit:
 		if od.Exit == nil || od.Exit.Price <= 0 {
 			return hubEditSkip(errors.New("biz: missing edited Hub exit price"))
 		}
 		command.Action = execution.PendingEditExitLimit
-		command.Limit = decimal.NewFromFloat(roundToTick(od.Exit.Price, tick))
+		command.Limit = dnum.NewFromFloat(roundToTick(od.Exit.Price, tick))
 	case ormo.OdInfoStopLoss:
 		payload.Request.StopLossVal = 0
 		payload.Request.StopLoss, payload.Request.StopLossLimit, payload.Request.StopLossRate, payload.Request.StopLossTag = 0, 0, 0, ""
@@ -191,5 +191,5 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	if err = m.saveLocked(); err != nil {
 		return err
 	}
-	return m.sendLocked(frozen)
+	return m.submitLocked(frozen)
 }

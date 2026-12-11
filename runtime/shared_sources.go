@@ -118,21 +118,21 @@ func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]
 			}
 		}
 		for _, sid := range scope.sids {
-			symbol := r.Symbols.GetSymbolByID(sid)
+			symbol := r.Symbols.BySID(sid)
 			accountFunding := input.Source == cfg.FundingSource && engine.HasFundingSID(sid)
 			if symbol == nil || !accountFunding && cfg.Snapshot.SIDMap[sid] != symbol.Symbol {
 				return nil, fmt.Errorf("runtime: factor live SID %d identity mismatch", sid)
 			}
-			requests = append(requests, data.SubscriptionRequest{Subscription: data.Subscription{Source: input.Source, TimeFrame: input.TimeFrame, ExSymbol: symbol, WarmupNum: input.WarmupLength, Fields: input.Fields}, Consumer: scope.consumer, Required: true, MaxAgeMS: input.MaxAge})
+			requests = append(requests, data.SubscriptionRequest{Subscription: data.Subscription{Source: input.Source, TimeFrame: input.TimeFrame, Ins: symbol, WarmupNum: input.WarmupLength, Fields: input.Fields}, Consumer: scope.consumer, Required: true, MaxAgeMS: input.MaxAge})
 		}
 	}
 	for _, legacy := range r.FactorLegacySubscriptions() {
-		if legacy == nil || legacy.ExSymbol == nil {
+		if legacy == nil || legacy.Ins == nil {
 			return nil, errors.New("runtime: legacy live subscription requires symbol")
 		}
-		symbol := r.Symbols.GetSymbolByID(legacy.ExSymbol.ID)
-		if symbol == nil || *symbol != *legacy.ExSymbol {
-			return nil, fmt.Errorf("runtime: legacy live SID %d identity mismatch", legacy.ExSymbol.ID)
+		symbol := r.Symbols.BySID(legacy.Ins.ID)
+		if symbol == nil || symbol != legacy.Ins && !symbol.SameFacts(legacy.Ins) {
+			return nil, fmt.Errorf("runtime: legacy live SID %d identity mismatch", legacy.Ins.ID)
 		}
 		requests = append(requests, data.SubscriptionRequest{Subscription: *legacy, Consumer: "legacy-time-series", Required: true})
 	}
@@ -209,14 +209,14 @@ func sourceRecordSeries(sub *orm.Subscription, rows []*orm.DataRecord, warm bool
 	}
 	for i, raw := range rows {
 		if raw != nil {
-			result[i] = &orm.DataSeries{Source: sub.Source, Sid: raw.Sid, TimeMS: raw.TimeMS, EndMS: raw.EndMS, TimeFrame: sub.TimeFrame, Closed: raw.Closed, Values: raw.Values, ExSymbol: sub.ExSymbol, IsWarmUp: warm}
+			result[i] = &orm.DataSeries{Source: sub.Source, Sid: raw.Sid, TimeMS: raw.TimeMS, EndMS: raw.EndMS, TimeFrame: sub.TimeFrame, Closed: raw.Closed, Values: raw.Values, Ins: sub.Ins, IsWarmUp: warm}
 		}
 	}
 	return result
 }
 
 func (s *factorsLiveSourceSink) WarmupSeries(sub *strat.DataSub, rows []*orm.DataSeries) error {
-	if sub == nil || sub.ExSymbol == nil {
+	if sub == nil || sub.Ins == nil {
 		return errors.New("runtime: invalid shared warmup subscription")
 	}
 	if !s.runtime.EnterCallback() {
@@ -225,7 +225,7 @@ func (s *factorsLiveSourceSink) WarmupSeries(sub *strat.DataSub, rows []*orm.Dat
 	defer s.runtime.LeaveCallback()
 	received := s.runtime.Clock.TimeMS()
 	for _, consumer := range s.consumers {
-		if !consumer.engine.HasSID(sub.ExSymbol.ID) {
+		if !consumer.engine.HasSID(sub.Ins.ID) {
 			continue
 		}
 		for _, input := range consumer.engine.Inputs() {
@@ -234,7 +234,7 @@ func (s *factorsLiveSourceSink) WarmupSeries(sub *strat.DataSub, rows []*orm.Dat
 			}
 			start := max(0, len(rows)-input.WarmupLength)
 			for _, raw := range rows[start:] {
-				if raw == nil || raw.Sid != sub.ExSymbol.ID {
+				if raw == nil || raw.Sid != sub.Ins.ID {
 					return errors.New("runtime: source emitted foreign or nil warmup row")
 				}
 				series := *raw
@@ -274,7 +274,7 @@ func (s *factorsLiveSourceSink) Emit(sub *strat.DataSub, rows []*orm.DataRecord)
 }
 
 func (s *factorsLiveSourceSink) EmitSeries(sub *strat.DataSub, rows []*orm.DataSeries) error {
-	if sub == nil || sub.ExSymbol == nil {
+	if sub == nil || sub.Ins == nil {
 		return errors.New("runtime: invalid shared live source subscription")
 	}
 	if !s.runtime.EnterCallback() {
@@ -282,7 +282,7 @@ func (s *factorsLiveSourceSink) EmitSeries(sub *strat.DataSub, rows []*orm.DataS
 	}
 	defer s.runtime.LeaveCallback()
 	for _, raw := range rows {
-		if raw == nil || raw.Sid != sub.ExSymbol.ID {
+		if raw == nil || raw.Sid != sub.Ins.ID {
 			return errors.New("runtime: source emitted foreign or nil row")
 		}
 	}

@@ -36,7 +36,7 @@ func percentile(points []point, q float64) float64 {
 	return points[low].value + (points[high].value-points[low].value)*(position-float64(low))
 }
 
-func crossSection(node compiledNode, snapshot *Snapshot, columns []map[int32]Numeric) map[int32]Numeric {
+func crossSection(node compiledNode, snapshot *Snapshot, columns []map[int32]Numeric, side *sideEval) map[int32]Numeric {
 	input := columns[node.inputs[0]]
 	active := activeFactorSIDs(snapshot.spec)
 	if strings.HasPrefix(node.spec.Operator, "quantile-group-") {
@@ -61,7 +61,7 @@ func crossSection(node compiledNode, snapshot *Snapshot, columns []map[int32]Num
 		}
 		return result
 	}
-	if res, ok := evaluateSectorOrQuantileCS(node, snapshot, columns, active, points, targets, result); ok {
+	if res, ok := evaluateSectorOrQuantileCS(node, snapshot, columns, active, points, targets, result, side); ok {
 		return res
 	}
 	switch node.spec.Operator {

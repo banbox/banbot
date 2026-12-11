@@ -37,8 +37,8 @@ func (s *liveHistorySource) FetchHistory(_ context.Context, sub *orm.Subscriptio
 		if (bar-1)*hour < from || (bar-1)*hour >= to {
 			continue
 		}
-		price := 100 + float64(sub.ExSymbol.ID)*float64(bar) + float64((bar*bar+int64(sub.ExSymbol.ID))%7)
-		rows = append(rows, &orm.DataRecord{Sid: sub.ExSymbol.ID, TimeMS: (bar - 1) * hour, EndMS: bar * hour, Closed: true, Values: map[string]any{s.field: price, "custom_int": int64(9007199254740993), "nullable": nil}})
+		price := 100 + float64(sub.Ins.ID)*float64(bar) + float64((bar*bar+int64(sub.Ins.ID))%7)
+		rows = append(rows, &orm.DataRecord{Sid: sub.Ins.ID, TimeMS: (bar - 1) * hour, EndMS: bar * hour, Closed: true, Values: map[string]any{s.field: price, "custom_int": int64(9007199254740993), "nullable": nil}})
 	}
 	return rows, nil
 }
@@ -51,7 +51,7 @@ func (s *liveHistorySource) SubscribeManaged(_ context.Context, subs []*orm.Subs
 		// Providers may queue their latest closed observation while history
 		// is being fetched. Replaying it must not admit a historical target.
 		for _, sub := range subs {
-			if err := sink.Emit(sub, []*orm.DataRecord{{Sid: sub.ExSymbol.ID, TimeMS: 23 * 3600000, EndMS: 24 * 3600000, Closed: true, Values: map[string]any{"close": 100.0}}}); err != nil {
+			if err := sink.Emit(sub, []*orm.DataRecord{{Sid: sub.Ins.ID, TimeMS: 23 * 3600000, EndMS: 24 * 3600000, Closed: true, Values: map[string]any{"close": 100.0}}}); err != nil {
 				return &s.handle, err
 			}
 		}
@@ -73,7 +73,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 	c.Factor.Source = "side"
 	c.Snapshot.Schemas["side"], c.Snapshot.SourceVersions["side"] = "schema-v1", "v1"
 	for sid, symbol := range c.Snapshot.SIDMap {
-		if err := f.rt.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: sid, Symbol: symbol, Exchange: "<runtime-unconfigured>", Market: "<runtime-unconfigured>"}); err != nil {
+		if err := f.rt.Symbols.CacheChecked(&orm.Instrument{ID: sid, Symbol: symbol, Scope: "<runtime-unconfigured>"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -114,7 +114,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 	}
 	f.rt.Clock.SetTimeMS(25*hour + 2)
 	for _, sub := range side.subscriptions {
-		if err := side.sink.Emit(sub, []*orm.DataRecord{{Sid: sub.ExSymbol.ID, TimeMS: 24 * hour, EndMS: 25 * hour, Closed: true, Values: map[string]any{"close": 100 + float64(sub.ExSymbol.ID)*25 + float64((625+int64(sub.ExSymbol.ID))%7)}}}); err != nil {
+		if err := side.sink.Emit(sub, []*orm.DataRecord{{Sid: sub.Ins.ID, TimeMS: 24 * hour, EndMS: 25 * hour, Closed: true, Values: map[string]any{"close": 100 + float64(sub.Ins.ID)*25 + float64((625+int64(sub.Ins.ID))%7)}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -123,7 +123,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 	}
 	f.rt.Clock.SetTimeMS(25*hour + 5)
 	for _, sub := range tick.subscriptions {
-		if err := tick.sink.Emit(sub, []*orm.DataRecord{{Sid: sub.ExSymbol.ID, TimeMS: 25*hour + 4, EndMS: 25*hour + 4, Values: map[string]any{"price": 100.0}}}); err != nil {
+		if err := tick.sink.Emit(sub, []*orm.DataRecord{{Sid: sub.Ins.ID, TimeMS: 25*hour + 4, EndMS: 25*hour + 4, Values: map[string]any{"price": 100.0}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -155,7 +155,7 @@ func TestFactorLiveSideObservationCountCannotSubstituteForReadyGrids(t *testing.
 	c.Factor.Source, c.Factor.Window = "side", 2
 	c.Snapshot.Schemas["side"], c.Snapshot.SourceVersions["side"] = "schema-v1", "v1"
 	for sid, symbol := range c.Snapshot.SIDMap {
-		if err := f.rt.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: sid, Symbol: symbol, Exchange: "<runtime-unconfigured>", Market: "<runtime-unconfigured>"}); err != nil {
+		if err := f.rt.Symbols.CacheChecked(&orm.Instrument{ID: sid, Symbol: symbol, Scope: "<runtime-unconfigured>"}); err != nil {
 			t.Fatal(err)
 		}
 	}

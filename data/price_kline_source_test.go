@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sort"
 	"testing"
@@ -17,7 +18,7 @@ import (
 )
 
 type mockPriceKlineExchange struct {
-	*banexg.Exchange
+	banexg.BanExchange
 	netDisable   bool
 	nowMS        int64
 	archiveCalls int
@@ -36,13 +37,13 @@ func newMockPriceKlineExchange(symbol string, nowMS int64) *mockPriceKlineExchan
 		Contract: true,
 	}
 	return &mockPriceKlineExchange{
-		Exchange: &banexg.Exchange{
+		BanExchange: exg.AsBanExchange(&banexg.Exchange{
 			ExgInfo: &banexg.ExgInfo{
 				ID:         "mockex",
 				MarketType: banexg.MarketLinear,
-				Markets:    banexg.MarketMap{symbol: market},
 			},
-		},
+			MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{symbol: market}},
+		}),
 		nowMS:       nowMS,
 		archiveData: make(map[string][]*banexg.Kline),
 		restData:    make(map[string][]*banexg.Kline),
@@ -98,7 +99,7 @@ func TestBuiltinPriceKlineSourcesRegisteredAndRuntimeIsolated(t *testing.T) {
 		orm.SeriesSourceIndexKline,
 		orm.SeriesSourcePremiumKline,
 	}
-	registered := ListDataSources()
+	registered := registeredDataSourceNamesForTest()
 	for _, want := range wantSources {
 		found := false
 		for _, got := range registered {
@@ -108,7 +109,7 @@ func TestBuiltinPriceKlineSourcesRegisteredAndRuntimeIsolated(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("expected built-in %q in ListDataSources(), got %v", want, registered)
+			t.Fatalf("expected built-in %q in registeredDataSourceNamesForTest(), got %v", want, registered)
 		}
 	}
 
@@ -201,8 +202,8 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 	cat.BindRuntimeDeps(rtDeps)
 
 	repo := newMemMultiTableSeriesRepo()
-	exs := &orm.ExSymbol{ID: 51, Symbol: symbol, Exchange: "mockex", Market: "linear"}
-	sub5m := &orm.Subscription{Source: orm.SeriesSourcePremiumKline, ExSymbol: exs, TimeFrame: "5m"}
+	exs := &orm.Instrument{ID: 51, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
+	sub5m := &orm.Subscription{Source: orm.SeriesSourcePremiumKline, Ins: exs, TimeFrame: "5m"}
 
 	if err := cat.EnsureSeriesSubsRange(context.Background(), repo, []*orm.Subscription{sub5m}, baseMS, baseMS+hourMS+2*fiveMinMS); err != nil {
 		t.Fatalf("EnsureSeriesSubsRange(premium_kline 5m) failed: %v", err)
@@ -231,7 +232,7 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 	}
 
 	// 1) Resample 5m -> 1h via ReadSubscriptionPage (when premium_kline_1h is empty):
-	sub1h := orm.Subscription{Source: orm.SeriesSourcePremiumKline, ExSymbol: exs, TimeFrame: "1h"}
+	sub1h := orm.Subscription{Source: orm.SeriesSourcePremiumKline, Ins: exs, TimeFrame: "1h"}
 	page1h, rErr := cat.ReadSubscriptionPage(context.Background(), repo, nil, sub1h, baseMS, baseMS+2*hourMS, 10)
 	if rErr != nil {
 		t.Fatalf("ReadSubscriptionPage(premium_kline 1h from 5m) failed: %v", rErr)
@@ -275,7 +276,7 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 		}
 		vals := map[string]any{"open": o, "high": hi, "low": lo, "close": cl}
 		hourlySeries = append(hourlySeries, &orm.DataSeries{
-			Source: orm.SeriesSourcePremiumKline, Sid: exs.ID, ExSymbol: exs,
+			Source: orm.SeriesSourcePremiumKline, Sid: exs.ID, Ins: exs,
 			TimeFrame: "1h", TimeMS: ts, EndMS: ts + hourMS, Closed: true, Values: vals,
 		})
 		hourlyRecs = append(hourlyRecs, &orm.DataRecord{
@@ -292,7 +293,7 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 		{tf: "8h", wantLen: 3},
 		{tf: "1d", wantLen: 1},
 	} {
-		subCoarse := orm.Subscription{Source: orm.SeriesSourcePremiumKline, ExSymbol: exs, TimeFrame: coarse.tf}
+		subCoarse := orm.Subscription{Source: orm.SeriesSourcePremiumKline, Ins: exs, TimeFrame: coarse.tf}
 		gotPage, cErr := cat.ReadSubscriptionPage(context.Background(), repo, nil, subCoarse, baseMS, baseMS+24*hourMS, 10)
 		if cErr != nil || len(gotPage) != coarse.wantLen {
 			t.Fatalf("resample 1h->%s failed: len=%d (want %d) err=%v", coarse.tf, len(gotPage), coarse.wantLen, cErr)
@@ -308,7 +309,7 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 		}
 	}
 
-	agg1d, finished, aggErr := orm.ResampleDataSeries(exs, "1d", hourlySeries, nil, 24*hourMS, 0, hourMS, 0, false)
+	agg1d, finished, aggErr := orm.ResampleDataSeries(exs, "1d", hourlySeries, nil, 24*hourMS, 0, hourMS, nil, false)
 	if aggErr != nil || !finished || len(agg1d) != 1 {
 		t.Fatalf("orm.ResampleDataSeries(1h->1d) = len %d finished=%v err=%v", len(agg1d), finished, aggErr)
 	}
@@ -363,8 +364,8 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 	})
 
 	repo := newMemMultiTableSeriesRepo()
-	exs := &orm.ExSymbol{ID: 61, Symbol: symbol, Exchange: "mockex", Market: "linear"}
-	sub := &orm.Subscription{Source: orm.SeriesSourceIndexKline, ExSymbol: exs, TimeFrame: "1h"}
+	exs := &orm.Instrument{ID: 61, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
+	sub := &orm.Subscription{Source: orm.SeriesSourceIndexKline, Ins: exs, TimeFrame: "1h"}
 	if err := cat.EnsureSeriesSubsRange(context.Background(), repo, []*orm.Subscription{sub}, baseMS, baseMS+27*hourMS); err != nil {
 		t.Fatalf("stitching EnsureSeriesSubsRange failed: %v", err)
 	}
@@ -392,7 +393,7 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 				spec, lErr := config.LoadRunSpec(&config.CmdArgs{
 					NoDefault:  true,
 					DataDir:    t.TempDir(),
-					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nexchange: {name: binance}\nmarket_type: linear\npairs: [%q]\nstake_currency: [USDT]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
+					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: [%q]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
 				}, false)
 				if lErr != nil {
 					t.Fatal(lErr)
@@ -408,7 +409,7 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 				Core: cState, Clock: btime.NewClockState(true, nil), Catalog: catOff, Config: snap, Exchange: exOff,
 			})
 			memRepo := newMemMultiTableSeriesRepo()
-			subMark := &orm.Subscription{Source: orm.SeriesSourceMarkKline, ExSymbol: exs, TimeFrame: "1h"}
+			subMark := &orm.Subscription{Source: orm.SeriesSourceMarkKline, Ins: exs, TimeFrame: "1h"}
 			if err := catOff.EnsureSeriesSubsRange(context.Background(), memRepo, []*orm.Subscription{subMark}, baseMS, baseMS+4*hourMS); err != nil {
 				t.Fatalf("offline EnsureSeriesSubsRange failed: %v", err)
 			}

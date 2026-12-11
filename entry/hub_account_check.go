@@ -59,8 +59,9 @@ func hubSecretStrings(credential *config.AccountConfig, exchangeName string) []s
 	if credential == nil {
 		return nil
 	}
-	secret := credential.GetApiSecretFor(exchangeName, core.RunEnvProd)
-	return []string{secret.APIKey, secret.APISecret}
+	secret := credential.Secret(exchangeName, core.RunEnvProd)
+	// every secret of the block: key, secret, password, token and the venue-specific extras
+	return append([]string{secret.APIKey, secret.APISecret}, secret.SecretValues()...)
 }
 
 func redactSecrets(text string, secrets []string) string {

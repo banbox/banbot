@@ -23,7 +23,7 @@ func TestSharedAdmissionRejectsBeforeExecution(t *testing.T) {
 			}
 			switch reason {
 			case "banned":
-				f.rt.Core.SetPairBanUntil("BTC", 1000)
+				f.rt.Core.SetPairBanUntil(f.job.Ins.ID, 1000)
 			case "paused":
 				f.rt.Core.SetNoEnterUntil("default", 1000)
 			case "other":
@@ -87,7 +87,7 @@ func TestSharedAdmissionLimitsAndZeroDefaults(t *testing.T) {
 				t.Fatalf("%s accepted %d fills=%d, want %d", limit, len(entries), f.adapter.Metrics().Fills, want)
 			}
 			if limit != "unlimited" {
-				od, e := manager.EnterOrder(f.job.Symbol, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "direct", Amount: 1})
+				od, e := manager.EnterOrder(f.job.Ins, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "direct", Amount: 1})
 				if e != nil || od != nil {
 					t.Fatalf("direct entry bypassed %s: order=%v err=%v", limit, od, e)
 				}
@@ -110,11 +110,11 @@ func TestSharedAdmissionCommitAndSharedBarCapacity(t *testing.T) {
 	manager := build()
 	f.rt.Clock.SetTimeMS(300000)
 	// A rejected bridge command must roll back its staged admission counters.
-	_, err := manager.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "invalid", Amount: 1, Limit: -1})
+	_, err := manager.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "invalid", Amount: 1, Limit: -1})
 	if err == nil {
 		t.Fatal("invalid command was accepted")
 	}
-	od, err := manager.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "first", Amount: 1})
+	od, err := manager.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "first", Amount: 1})
 	if err != nil || od == nil {
 		t.Fatalf("failed request spent capacity: %v %v", od, err)
 	}
@@ -122,12 +122,12 @@ func TestSharedAdmissionCommitAndSharedBarCapacity(t *testing.T) {
 	// capacity slot at the same aligned boundary. Different request timeframes
 	// need not share a boundary merely because they have the same wall-clock now.
 	// Counters are in the committed checkpoint.
-	od, err = build().EnterOrder(f.job.Symbol, "5m", &strat.EnterReq{StratName: "legacy", Tag: "other-timeframe", Amount: 1})
+	od, err = build().EnterOrder(f.job.Ins, "5m", &strat.EnterReq{StratName: "legacy", Tag: "other-timeframe", Amount: 1})
 	if err != nil || od != nil {
 		t.Fatalf("timeframe/facade bypassed capacity: %v %v", od, err)
 	}
 	f.rt.Clock.SetTimeMS(360000)
-	od, err = build().EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "next-bar", Amount: 1})
+	od, err = build().EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "next-bar", Amount: 1})
 	if err != nil || od == nil {
 		t.Fatalf("next bar did not replenish capacity: %v %v", od, err)
 	}
@@ -163,7 +163,7 @@ func TestSharedAdmissionPreservesRequestTimeframeAlignment(t *testing.T) {
 					t.Fatal(err)
 				}
 				beforeFills := f.adapter.Metrics().Fills
-				od, e := manager.EnterOrder(f.job.Symbol, tf, &strat.EnterReq{StratName: "legacy", Tag: fmt.Sprintf("%s-%d", tc.name, index), Amount: 1})
+				od, e := manager.EnterOrder(f.job.Ins, tf, &strat.EnterReq{StratName: "legacy", Tag: fmt.Sprintf("%s-%d", tc.name, index), Amount: 1})
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -192,18 +192,18 @@ func TestSharedAdmissionCountsPendingAndReleasesCanceledSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, e := manager.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
+	pending, e := manager.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 	if e != nil || pending == nil || pending.Enter.Filled != 0 {
 		t.Fatalf("pending fixture failed: %v %v", pending, e)
 	}
-	od, e := manager.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "blocked", Amount: 1})
+	od, e := manager.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "blocked", Amount: 1})
 	if e != nil || od != nil {
 		t.Fatal("pending entry did not consume account slot")
 	}
 	if _, e = manager.ExitOrder(pending, &strat.ExitReq{Tag: "cancel", UnFillOnly: true}); e != nil {
 		t.Fatal(e)
 	}
-	od, e = manager.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "after-cancel", Amount: 1})
+	od, e = manager.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "after-cancel", Amount: 1})
 	if e != nil || od == nil {
 		t.Fatalf("canceled pending entry retained account slot: %v %v", od, e)
 	}
@@ -212,7 +212,7 @@ func TestSharedAdmissionCountsPendingAndReleasesCanceledSlot(t *testing.T) {
 func TestSharedAdmissionRejectionStillAllowsExit(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	f.entry(t, &strat.EnterReq{Tag: "held", Amount: 1})
-	f.rt.Core.SetPairBanUntil("BTC", 1000)
+	f.rt.Core.SetPairBanUntil(f.job.Ins.ID, 1000)
 	f.job.Entrys = []*strat.EnterReq{{Tag: "blocked", Amount: 1}}
 	f.job.Exits = []*strat.ExitReq{{Tag: "risk-reduction"}}
 	entries, exits, err := f.manager.ProcessOrders(f.job)
@@ -229,7 +229,7 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	od, e := manager.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "first", Amount: 1})
+	od, e := manager.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "first", Amount: 1})
 	if e != nil || od == nil {
 		t.Fatalf("first entry failed: %v %v", od, e)
 	}
@@ -242,7 +242,7 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	od, e = other.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "relaxed", Amount: 1})
+	od, e = other.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "relaxed", Amount: 1})
 	if e == nil || od != nil {
 		t.Fatal("conflicting borrower relaxed committed account limits")
 	}
@@ -276,7 +276,7 @@ func TestSharedAdmissionRestoresStrategyLimitsWithoutMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			od, e := other.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "missing-metadata", Amount: 1})
+			od, e := other.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "missing-metadata", Amount: 1})
 			if e != nil || od != nil {
 				t.Fatalf("missing metadata relaxed saved %s limit: %v %v", kind, od, e)
 			}
@@ -285,7 +285,7 @@ func TestSharedAdmissionRestoresStrategyLimitsWithoutMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			od, e = other.EnterOrder(f.job.Symbol, "1m", &strat.EnterReq{StratName: "legacy", Tag: "explicit-zero", Amount: 1})
+			od, e = other.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "explicit-zero", Amount: 1})
 			if e == nil || od != nil {
 				t.Fatalf("explicit zero relaxed saved %s limit", kind)
 			}

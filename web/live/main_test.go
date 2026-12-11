@@ -1,6 +1,11 @@
 package live
 
 import (
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -79,30 +84,38 @@ func TestAPIServerStopAndJoinAreIdempotent(t *testing.T) {
 	server.Join()
 }
 
-func TestStartAPIWithLifecycleFinishesAfterListenFailure(t *testing.T) {
-	oldConfig, oldDataDir := config.APIServer, config.DataDir
-	config.DataDir = t.TempDir()
-	config.APIServer = &config.APIServerConfig{
-		Enable: true, BindIPAddr: "127.0.0.1", Port: -1, JWTSecretKey: "test-secret",
-	}
-	t.Cleanup(func() {
-		config.APIServer, config.DataDir = oldConfig, oldDataDir
-	})
-
-	uiDir := filepath.Join(config.DataDir, "uidist")
+// startableAPIDeps returns the complete runtime an API server needs, bound to
+// its own data directory and a port that can never be listened on.
+func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
+	t.Helper()
+	deps := testHandlerDeps(t)
+	dataDir := t.TempDir()
+	uiDir := filepath.Join(dataDir, "uidist")
 	if err := os.MkdirAll(uiDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(uiDir, "index.html"), []byte("ok"), 0o644); err != nil {
-		t.Fatal(err)
+	for name, content := range map[string]string{"index.html": "ok", "version.txt": core.UIVersion} {
+		if err := os.WriteFile(filepath.Join(uiDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(uiDir, "version.txt"), []byte(core.UIVersion), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: &config.APIServerConfig{
+		Enable: true, BindIPAddr: "127.0.0.1", Port: -1, JWTSecretKey: "test-secret",
+	}}, dataDir, "")
+	deps.Symbols = orm.NewCatalogForVenue("start-api")
+	deps.Storage = orm.NewStorage(nil, false, "start-api-test")
+	deps.Catalog = data.NewDataSourceCatalog()
+	exchange := &apiExchangeStub{}
+	bindTestMarket(deps, exchange, "acc")
+	deps.Strategies = strat.NewState()
+	deps.Market = com.NewMarketState()
+	return deps
+}
 
-	server, err := startApiWithLifecycle(nil)
+func TestStartAPIWithDepsFinishesAfterListenFailure(t *testing.T) {
+	server, err := startApiWithDeps(nil, startableAPIDeps(t))
 	if err != nil || server == nil {
-		t.Fatalf("startApiWithLifecycle = %v, %v", server, err)
+		t.Fatalf("startApiWithDeps = %v, %v", server, err)
 	}
 	server.app.Get("/regression/panic", func(*fiber.Ctx) error { panic("regression") })
 	response, requestErr := server.app.Test(httptest.NewRequest("GET", "/regression/panic", nil))
@@ -116,13 +129,44 @@ func TestStartAPIWithLifecycleFinishesAfterListenFailure(t *testing.T) {
 	server.Join()
 }
 
-func TestStartApiWithLifecycleAllowsDisabledAPI(t *testing.T) {
-	oldConfig := config.APIServer
-	config.APIServer = nil
-	t.Cleanup(func() { config.APIServer = oldConfig })
-
-	server, err := startApiWithLifecycle(nil)
+func TestStartApiWithDepsAllowsDisabledAPI(t *testing.T) {
+	deps := testHandlerDeps(t)
+	deps.Config = config.NewSnapshot(&config.Config{})
+	server, err := startApiWithDeps(nil, deps)
 	if err != nil || server != nil {
 		t.Fatalf("disabled API start = %v, %v; want nil, nil", server, err)
+	}
+	if server, err := startApiWithDeps(nil, nil); err == nil || server != nil {
+		t.Fatalf("start without a runtime = %v, %v; want an error", server, err)
+	}
+}
+
+// An unbound handler owns an empty runtime: every read is neutral or an
+// error, whatever the process-wide configuration holds.
+func TestUnboundAPIHandlersNeverReadProcessState(t *testing.T) {
+	oldEnv, oldStart := core.RunEnv, core.StartAt
+	core.RunEnv, core.StartAt = core.RunEnvDryRun, 42
+	t.Cleanup(func() { core.RunEnv, core.StartAt = oldEnv, oldStart })
+
+	h := newAPIHandlers(nil)
+	if h.deps == nil || h.remote == nil {
+		t.Fatal("unbound handler has no owned runtime")
+	}
+	if h.configView() != nil || h.runEnv() != "" || h.startAt() != 0 || h.nowMS() != 0 || h.lastProcessMS() != 0 ||
+		len(h.marketRefs()) != 0 || h.symbolMarket("A/USDT") != nil || h.wallet("acc") != nil || h.jobs("acc") != nil || h.strategyVersions() != nil ||
+		h.taskID("acc") != -1 || len(h.apiUsers()) != 0 || h.envReal() || h.approvalDryRun() {
+		t.Fatal("unbound handler exposed process-wide state")
+	}
+	if exchange, err := h.accountExchange("acc"); err == nil || exchange != nil {
+		t.Fatal("unbound handler resolved an account venue")
+	}
+	if _, _, err := h.orderConn(false); err == nil {
+		t.Fatal("unbound handler opened an order database")
+	}
+	if h.remote.CanOperate("acc") {
+		t.Fatal("unbound command service accepted a process-wide account")
+	}
+	if _, _, err := h.readLog(10, 0); err != errNoLogFile {
+		t.Fatalf("unbound log read = %v", err)
 	}
 }

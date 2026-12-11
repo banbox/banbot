@@ -202,7 +202,7 @@ func prepareOptimizeLaunch(req OptimizeRequest, cfg *config.Config) (optimizeLau
 		}
 		probe := policy.Clone()
 		probe.PairParams = nil
-		if _, err := strat.NewChecked(probe); err != nil {
+		if err := strat.CheckPolicy(probe); err != nil {
 			return launch, err
 		}
 		defs := probe.HyperParams()

@@ -520,15 +520,25 @@ func (s *DevServer) mcpBacktestConfigSnapshot(ctx context.Context, id int64, sou
 		return nil, artifactError(mcp.CodeUnavailable, "task_id", "configuration snapshot is invalid")
 	}
 	public := make(map[string]any)
-	for _, key := range strings.Fields("config_version market_type time_start time_end timerange pairs stake_currency wallet_amounts stake_amount stake_pct run_timeframes timeframes run_policy pairlists pairmgr leverage bt_strict bt_record_signals bt_slippage_bps bt_funding_apr bt_no_kline_download") {
+	for _, key := range strings.Fields("config_version time_start time_end timerange pairs base_currency wallet_amounts stake_amount stake_pct run_timeframes timeframes run_policy pairlists pairmgr leverage bt_strict bt_record_signals bt_slippage_bps bt_funding_apr bt_no_kline_download") {
 		if value, ok := fields[key]; ok {
 			public[key] = scrubArtifactValue(value)
 		}
 	}
-	if exchange, ok := fields["exchange"].(map[string]any); ok {
-		if name, ok := exchange["name"].(string); ok {
-			public["exchange"] = map[string]any{"name": scrubArtifactValue(name)}
+	// Markets keep their identity and instrument filter; venue options (proxy, keys, fees) stay private.
+	if markets, ok := fields["markets"].(map[string]any); ok {
+		safeMarkets := make(map[string]any, len(markets))
+		for label, raw := range markets {
+			market, _ := raw.(map[string]any)
+			item := make(map[string]any)
+			for _, key := range strings.Fields("profile venue data broker type asset kind quote settle") {
+				if value, ok := market[key]; ok {
+					item[key] = scrubArtifactValue(value)
+				}
+			}
+			safeMarkets[label] = item
 		}
+		public["markets"] = safeMarkets
 	}
 	safe, err := yaml.Marshal(public)
 	if err != nil {

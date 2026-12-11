@@ -22,7 +22,7 @@ func hubOCOGroupOf(t *testing.T, f *hubTSFixture, od *ormo.InOutOrder) string {
 func TestHubOCOOwnerCancelsSimultaneousSiblings(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	first, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "own-1", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 50, OCOGroup: "g"})
 	if e != nil || first == nil {
 		t.Fatal(first, e)
@@ -50,7 +50,7 @@ func TestHubOCOOwnerCancelsSimultaneousSiblings(t *testing.T) {
 func TestHubOCOBreakoutBracketGapSingleFill(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	up, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "br-up", Amount: 1, Stop: 105, StopBars: 50, OCOGroup: "br"})
 	if e != nil || up == nil {
 		t.Fatal(up, e)

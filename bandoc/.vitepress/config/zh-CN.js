@@ -37,6 +37,21 @@ export default defineConfig({
                         { text: '常见问题', link: '/zh-CN/guide/faq' }
                     ]
                 },{
+                    text: '多市场',
+                    items: [
+                        { text: '多市场配置', link: '/zh-CN/guide/multi_market' },
+                        { text: '交易日历与时段', link: '/zh-CN/guide/calendar_sessions' },
+                        { text: '交易规则', link: '/zh-CN/guide/trading_rules' },
+                        { text: '复权', link: '/zh-CN/guide/adjustment' },
+                        { text: '公司行动', link: '/zh-CN/guide/corp_actions' },
+                        { text: '基本面（PIT）', link: '/zh-CN/guide/fundamentals' },
+                        { text: '品种池', link: '/zh-CN/guide/universe' },
+                        { text: '连续合约与换月', link: '/zh-CN/guide/continuous_futures' },
+                        { text: '期权与债券', link: '/zh-CN/guide/options_bonds' },
+                        { text: '报告口径', link: '/zh-CN/guide/reports' },
+                        { text: '从 0.3 升级到 0.4', link: '/zh-CN/guide/upgrade_0_4' }
+                    ]
+                },{
                     text: '进阶',
                     items: [
                         { text: '初始化新项目', link: '/zh-CN/guide/init_project' },

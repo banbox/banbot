@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // TerminalSettlement is an explicit permanent cash close, never a trade quote.
@@ -16,7 +16,7 @@ import (
 type TerminalSettlement struct {
 	Source, SourceVersion                  string
 	Instrument                             Instrument
-	CashValue                              decimal.Decimal
+	CashValue                              dnum.Dec
 	EventMS, PublishedMS, ReceivedMS, AtMS int64
 }
 
@@ -39,7 +39,7 @@ func (e TerminalSettlement) identity() (string, string) {
 	body, _ := payload(struct {
 		Source, SourceVersion string
 		Instrument            Instrument
-		CashValue             decimal.Decimal
+		CashValue             dnum.Dec
 		EventMS, PublishedMS  int64
 	}{e.Source, e.SourceVersion, e.Instrument, e.CashValue, e.EventMS, e.PublishedMS})
 	return "terminal-settlement:" + hex.EncodeToString(h[:]), body
@@ -115,6 +115,7 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 	id, _ := event.identity()
 	body, _ := payload(event)
 	applied := false
+	currency := event.Instrument.SettlementCurrency
 	err := s.commit(ctx, func(tx *storeTxn) error {
 		fresh, err := s.recordTerminalEvent(tx, event, id, body)
 		if err != nil || !fresh {
@@ -211,7 +212,7 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 			return errors.New("execution: terminal actual/attributed quantities do not reconcile")
 		}
 		payoff := event.CashValue
-		realizedTotal := decimal.Zero
+		realizedTotal := dnum.Zero
 		settle := func(lot *VirtualLot, kind string) error {
 			steps := lot.SignedSteps
 			if steps == 0 {
@@ -222,7 +223,7 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 			if steps < 0 {
 				side = Buy
 			}
-			realized, err := updateLot(lot, side, ExitIntent, absSteps(steps), amount.Abs(), decimal.Zero)
+			realized, err := updateLot(lot, side, ExitIntent, absSteps(steps), amount.Abs(), dnum.Zero)
 			if err != nil {
 				return err
 			}
@@ -239,7 +240,7 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 					return err
 				}
 			}
-			if err := s.addCash(tx, lot.Strategy, realized); err != nil {
+			if err := s.addCashIn(tx, currency, lot.Strategy, realized); err != nil {
 				return err
 			}
 			realizedTotal = realizedTotal.Add(realized)
@@ -261,13 +262,19 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 		}
 		steps := actual.SignedSteps
 		amount := event.Instrument.Notional(steps, payoff)
-		realized := decimal.Zero
-		if steps != 0 {
+		realized := dnum.Zero
+		if actual.Sides != nil {
+			// two-sided: both directions are cashed out by the Book, then restated (to nothing) by writeActual
+			if realized, err = s.bookTerminal(tx, event.Instrument, payoff, event.AtMS); err != nil {
+				return err
+			}
+			actual.RealizedPnL = actual.RealizedPnL.Add(realized)
+		} else if steps != 0 {
 			side := Sell
 			if steps < 0 {
 				side = Buy
 			}
-			realized, err = updateLot(&actual, side, ExitIntent, absSteps(steps), amount.Abs(), decimal.Zero)
+			realized, err = updateLot(&actual, side, ExitIntent, absSteps(steps), amount.Abs(), dnum.Zero)
 			if err != nil {
 				return err
 			}
@@ -277,13 +284,13 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 		}
 		// Internal crosses can leave attributed and actual cost bases different.
 		// Closing them must release the same cash bridge as an exchange fill.
-		if err := s.reclassify(tx, id, realizedTotal.Sub(realized), event.AtMS); err != nil {
+		if err := s.reclassifyIn(tx, currency, id, realizedTotal.Sub(realized), event.AtMS); err != nil {
 			return err
 		}
 		if err := s.ledger(tx, LedgerEntry{EventID: id, Kind: "RealAccountTerminalSettlement", QuantityDelta: -steps, CashDelta: realized, RealizedPnL: realized, AtMS: event.AtMS}); err != nil {
 			return err
 		}
-		if err := s.commitAccountEvent(tx, id, realized, nil); err != nil {
+		if err := s.commitEventCash(tx, id, currency, realized, nil); err != nil {
 			return err
 		}
 		applied = true
@@ -321,14 +328,21 @@ func (a *PaperAdapter) applyTerminalSettlementLocked(event TerminalSettlement) (
 		return false, nil
 	}
 	p := a.positions[event.Instrument.ID]
-	realized := decimal.Zero
-	if p.steps != 0 {
+	realized := dnum.Zero
+	if a.detailOpen(event.Instrument.ID) {
+		// a ledger position: both directions are cashed out against their own basis
+		if _, err := a.bookEventLocked(BookEvent{ID: id, Kind: EventDelist, Instrument: event.Instrument.ID, Price: event.CashValue, AtMS: event.AtMS}); err != nil {
+			return false, err
+		}
+		p = a.positions[event.Instrument.ID]
+		p.steps, p.costBasis = 0, dnum.Zero
+	} else if p.steps != 0 {
 		side := Sell
 		if p.steps < 0 {
 			side = Buy
 		}
 		var err error
-		realized, err = p.applyTrade(side, ExitIntent, absSteps(p.steps), event.Instrument.Notional(absSteps(p.steps), event.CashValue), decimal.Zero)
+		realized, err = p.applyTrade(side, ExitIntent, absSteps(p.steps), event.Instrument.Notional(absSteps(p.steps), event.CashValue), dnum.Zero)
 		if err != nil {
 			return false, err
 		}
@@ -336,8 +350,10 @@ func (a *PaperAdapter) applyTerminalSettlementLocked(event TerminalSettlement) (
 	if a.terminalSettlements == nil {
 		a.terminalSettlements = map[string]string{}
 	}
-	a.cash = a.cash.Add(realized)
-	p.instrument = event.Instrument
+	a.addCashLocked(event.Instrument.SettlementCurrency, realized)
+	if p.instrument.Rules == nil {
+		p.instrument = event.Instrument
+	}
 	a.positions[event.Instrument.ID] = p
 	a.terminalSettlements[id] = body
 	return true, nil

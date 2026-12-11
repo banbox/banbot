@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // CrossVenuePaper owns actual cash and spot units at each venue. It deliberately
@@ -19,10 +19,10 @@ type CrossVenuePaper struct{ db *sql.DB }
 
 type CrossVenueBalance struct {
 	Venue, Asset, Currency string
-	Cash, Units            decimal.Decimal
+	Cash, Units            dnum.Dec
 }
 
-type CrossVenueLevel struct{ Price, Units decimal.Decimal }
+type CrossVenueLevel struct{ Price, Units dnum.Dec }
 
 // ErrCrossVenueDepth reports a valid book with insufficient executable size.
 // Opportunity searches may skip that orientation without hiding invalid books.
@@ -34,18 +34,18 @@ type CrossVenueBook struct {
 	Venue, Asset, Currency        string
 	AtMS, PublishedMS, ReceivedMS int64
 	Bids, Asks                    []CrossVenueLevel
-	FeeRate                       decimal.Decimal
+	FeeRate                       dnum.Dec
 }
 
 type CrossVenueRequest struct {
 	ID                                       string
 	Buy, Sell                                CrossVenueBook
-	Units, MinProfit, EstimatedRebalanceCash decimal.Decimal
+	Units, MinProfit, EstimatedRebalanceCash dnum.Dec
 	NowMS, MaxAgeMS                          int64
 }
 
 type CrossVenueEstimate struct {
-	BuyNotional, SellNotional, BuyFee, SellFee, NetProfit decimal.Decimal
+	BuyNotional, SellNotional, BuyFee, SellFee, NetProfit dnum.Dec
 }
 
 // EstimateCrossVenue uses executable depth and visible timestamps, before any
@@ -82,7 +82,7 @@ func EstimateCrossVenue(r CrossVenueRequest) (CrossVenueEstimate, error) {
 
 type CrossVenueFill struct {
 	ID, TradeID, Venue, Side string
-	Units, Notional, Fee     decimal.Decimal
+	Units, Notional, Fee     dnum.Dec
 	AtMS, BookAtMS           int64
 }
 
@@ -92,14 +92,14 @@ type CrossVenueTrade struct {
 	Buy       CrossVenueFill
 	Exit      *CrossVenueFill `json:",omitempty"`
 	ExitQuote *CrossVenueBook `json:",omitempty"`
-	NetCash   decimal.Decimal
+	NetCash   dnum.Dec
 }
 
 // Transfers debit immediately and credit only at explicit completion at or
 // after ArrivalMS. Cash and asset fees are charged once at the origin.
 type CrossVenueTransfer struct {
 	ID, From, To                  string
-	Units, Cash, UnitFee, CashFee decimal.Decimal
+	Units, Cash, UnitFee, CashFee dnum.Dec
 	AtMS, ArrivalMS               int64
 	CompletedMS                   int64
 	Completed                     bool
@@ -121,7 +121,7 @@ type CrossVenueSnapshot struct {
 // transfers never reset it. Publication/reception changes do not create depth.
 type CrossVenueLiquidity struct {
 	Book         CrossVenueBook
-	Bought, Sold decimal.Decimal
+	Bought, Sold dnum.Dec
 }
 
 // OpenCrossVenuePaper creates or reopens a single paper experiment. Reopening
@@ -232,7 +232,7 @@ func crossVenueBalance(s *CrossVenueSnapshot, venue string) (*CrossVenueBalance,
 }
 
 func crossVenueBookCheck(b CrossVenueBook, now, age int64) error {
-	if !canonicalID(b.Venue) || !canonicalID(b.Asset) || !canonicalID(b.Currency) || age < 0 || b.AtMS <= 0 || b.PublishedMS < b.AtMS || b.ReceivedMS < b.PublishedMS || b.ReceivedMS > now || now-b.AtMS > age || b.FeeRate.IsNegative() || !b.FeeRate.LessThan(decimal.NewFromInt(1)) || len(b.Bids) == 0 || len(b.Asks) == 0 || len(b.Bids) > 1024 || len(b.Asks) > 1024 {
+	if !canonicalID(b.Venue) || !canonicalID(b.Asset) || !canonicalID(b.Currency) || age < 0 || b.AtMS <= 0 || b.PublishedMS < b.AtMS || b.ReceivedMS < b.PublishedMS || b.ReceivedMS > now || now-b.AtMS > age || b.FeeRate.IsNegative() || !b.FeeRate.LessThan(dnum.NewFromInt(1)) || len(b.Bids) == 0 || len(b.Asks) == 0 || len(b.Bids) > 1024 || len(b.Asks) > 1024 {
 		return errors.New("execution: invalid, unavailable or stale cross-venue book")
 	}
 	for side, levels := range [][]CrossVenueLevel{b.Bids, b.Asks} {
@@ -248,17 +248,17 @@ func crossVenueBookCheck(b CrossVenueBook, now, age int64) error {
 	return nil
 }
 
-func crossVenueNotional(levels []CrossVenueLevel, units decimal.Decimal) (decimal.Decimal, error) {
-	remaining, cost := units, decimal.Zero
+func crossVenueNotional(levels []CrossVenueLevel, units dnum.Dec) (dnum.Dec, error) {
+	remaining, cost := units, dnum.Zero
 	for _, l := range levels {
-		part := decimal.Min(remaining, l.Units)
+		part := dnum.Min(remaining, l.Units)
 		cost = cost.Add(part.Mul(l.Price))
 		remaining = remaining.Sub(part)
 		if remaining.IsZero() {
 			return cost, nil
 		}
 	}
-	return decimal.Zero, ErrCrossVenueDepth
+	return dnum.Zero, ErrCrossVenueDepth
 }
 
 func crossVenueSame(a, b any) bool {
@@ -289,10 +289,10 @@ func crossVenueLiquidity(s *CrossVenueSnapshot, b CrossVenueBook) (string, Cross
 	return key, CrossVenueLiquidity{Book: b}, nil
 }
 
-func crossVenueRemaining(levels []CrossVenueLevel, used decimal.Decimal) []CrossVenueLevel {
+func crossVenueRemaining(levels []CrossVenueLevel, used dnum.Dec) []CrossVenueLevel {
 	remaining := make([]CrossVenueLevel, 0, len(levels))
 	for _, l := range levels {
-		part := decimal.Min(used, l.Units)
+		part := dnum.Min(used, l.Units)
 		used = used.Sub(part)
 		l.Units = l.Units.Sub(part)
 		if l.Units.IsPositive() {
@@ -512,11 +512,11 @@ func (p *CrossVenuePaper) CompleteTransfer(ctx context.Context, id string, now i
 
 // Equity includes pending transfers, excludes already charged fees, and uses a
 // single explicit common-asset mark. It is aggregate economics, not venue NAV.
-func (s CrossVenueSnapshot) Equity(mark decimal.Decimal) (decimal.Decimal, error) {
+func (s CrossVenueSnapshot) Equity(mark dnum.Dec) (dnum.Dec, error) {
 	if mark.IsNegative() {
-		return decimal.Zero, fmt.Errorf("execution: negative cross-venue spot mark")
+		return dnum.Zero, fmt.Errorf("execution: negative cross-venue spot mark")
 	}
-	value := decimal.Zero
+	value := dnum.Zero
 	for _, b := range s.Balances {
 		value = value.Add(b.Cash).Add(b.Units.Mul(mark))
 	}

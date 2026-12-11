@@ -47,6 +47,122 @@ func (p OHLCProfile) StopEntryTriggered(isBuy bool, trigger, low, high float64) 
 	return trigger >= low && trigger <= high
 }
 
+// ohlcClock maps progress inside a matching bar (rate 0..1 of its trading) to time and back.
+//
+// Around the clock, and for a bar whose instrument has no session calendar or no EndMS, the bar trades from
+// bar.Time for one fixed timeframe: the historical arithmetic, unchanged. On a session grid the bar trades from
+// its real open (the first session of a daily bar, which is not its midnight label) to its own EndMS, and only
+// inside sessions: breaks, nights and weekends inside the bar take no progress, so a fill never lands in them
+// and a bar cut short by a close is as long as it really is.
+type ohlcClock struct {
+	session    bool
+	start, end int64      // first and last instant of the bar's trading
+	spanMS     int64      // trading time between them
+	secs       int        // spanMS in whole seconds, the resolution of fill times
+	gaps       [][2]int64 // closed stretches inside (start, end), in order
+}
+
+func newOHLCClock(bar *orm.SeriesOHLCV, tfSecs int) ohlcClock {
+	tfMS := int64(tfSecs) * 1000
+	c := ohlcClock{start: bar.Time, end: bar.Time + tfMS, spanMS: tfMS, secs: tfSecs}
+	if bar.Ins == nil || bar.EndMS <= 0 || tfSecs <= 0 {
+		return c
+	}
+	cal := bar.Ins.Calendar()
+	if cal.Full() {
+		return c
+	}
+	// Located by its end, so a remainder cut from the bar (CutBar keeps EndMS) resolves to the same bar.
+	label := cal.Align(tfMS, bar.EndMS-1)
+	if cal.BarEnd(tfMS, label) != bar.EndMS {
+		return c // not a bar of this calendar: fixed length
+	}
+	// BarOpen is the midnight label of a daily bar without a night session: trading begins after the
+	// closed stretch that follows it.
+	open := cal.BarOpen(tfMS, label)
+	gaps := cal.ClosedRanges(open, bar.EndMS)
+	if len(gaps) > 0 && gaps[0][0] <= open {
+		open, gaps = gaps[0][1], gaps[1:]
+	}
+	span := bar.EndMS - open
+	for _, g := range gaps {
+		span -= g[1] - g[0]
+	}
+	if span < 1000 {
+		return c
+	}
+	return ohlcClock{session: true, start: open, end: bar.EndMS, spanMS: span, secs: int(span / 1000), gaps: gaps}
+}
+
+// OHLCBarOpenMS returns the time bar begins to trade: bar.Time, or the real open of a session-grid bar (the
+// first session of a daily bar, which is not its midnight label).
+func OHLCBarOpenMS(bar *orm.SeriesOHLCV) int64 {
+	if bar.TimeFrame != "" {
+		if clock := newOHLCClock(bar, utils.TFToSecs(bar.TimeFrame)); clock.session {
+			return clock.start
+		}
+	}
+	return bar.Time
+}
+
+// wall returns the instant at which off milliseconds of the bar's trading have passed.
+func (c ohlcClock) wall(off int64) int64 {
+	t := c.start + off
+	for _, g := range c.gaps {
+		if t <= g[0] {
+			break
+		}
+		t += g[1] - g[0]
+	}
+	return t
+}
+
+// elapsed returns the trading time of the bar that has passed at ts.
+func (c ohlcClock) elapsed(ts int64) int64 {
+	d := ts - c.start
+	for _, g := range c.gaps {
+		if ts <= g[0] {
+			break
+		}
+		d -= min(ts, g[1]) - g[0]
+	}
+	return d
+}
+
+// at returns the fill time for rate, in whole seconds of trading from the bar's open.
+func (c ohlcClock) at(rate float64) int64 {
+	return c.wall(int64(float64(c.secs)*rate) * 1000)
+}
+
+// rate returns the progress of the bar at ts.
+func (c ohlcClock) rate(ts int64) float64 {
+	return float64(c.elapsed(ts)) / float64(c.spanMS)
+}
+
+// secRate is rate in whole seconds. Around the clock it is measured from originMS, the start of the
+// fixed-length period the caller aligned to.
+func (c ohlcClock) secRate(ts, originMS int64) float64 {
+	if c.session {
+		return float64(c.elapsed(ts)/1000) / float64(c.secs)
+	}
+	return float64((ts-originMS)/1000) / float64(c.secs)
+}
+
+// before returns the instant d milliseconds of trading before now.
+func (c ohlcClock) before(now, d int64) int64 {
+	t := now - d
+	for i := len(c.gaps) - 1; i >= 0; i-- {
+		g := c.gaps[i]
+		if g[0] >= now {
+			continue
+		}
+		if stop := min(g[1], now); t < stop {
+			t -= stop - g[0]
+		}
+	}
+	return t
+}
+
 // OHLCOrder is an order projection, not a second time-series transport.
 type OHLCOrder struct {
 	OrderType           string
@@ -70,23 +186,27 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 	if bar == nil {
 		return fill, false
 	}
-	tfMSecs := int64(tfSecs) * 1000
-	if bar.Time > 0 && tfMSecs > 0 {
-		barEndMS := bar.Time + tfMSecs
-		if order.CreateAt >= barEndMS {
+	clock := newOHLCClock(bar, tfSecs)
+	if bar.Time > 0 && tfSecs > 0 {
+		if order.CreateAt >= clock.end {
 			return fill, false
 		}
-		if order.CreateAt-bar.Time >= 1000 {
-			return p.matchMidBarPending(bar, order, tfSecs, tfMSecs, netCost)
+		if order.CreateAt-clock.start >= 1000 {
+			return p.matchMidBarPending(bar, order, clock, netCost)
 		}
 	}
-	barStartMS := utils.AlignTfMSecs(fill.TimeMS, int64(tfSecs*1000))
-	if bar.Time > 0 && fill.TimeMS <= bar.Time {
-		// An order carried across a data gap first becomes fillable on the available bar.
-		barStartMS = bar.Time
-		fill.TimeMS = bar.Time
+	// originMS is where the fill delay is measured from: the bar itself on a session grid, the fixed-length
+	// period holding the fill time around the clock.
+	originMS := clock.start
+	if !clock.session {
+		originMS = utils.AlignTfMSecs(fill.TimeMS, int64(tfSecs*1000))
 	}
-	orderRate := max(0, float64((order.CreateAt-barStartMS)/1000)/float64(tfSecs))
+	if bar.Time > 0 && fill.TimeMS <= clock.start {
+		// An order carried across a data gap first becomes fillable on the available bar.
+		originMS = clock.start
+		fill.TimeMS = clock.start
+	}
+	orderRate := max(0, clock.secRate(order.CreateAt, originMS))
 	var minRate float64
 	if order.Enter && order.Stop > 0 {
 		if !p.StopEntryTriggered(order.IsBuy, order.Stop, bar.Low, bar.High) {
@@ -99,7 +219,7 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 		}
 		minRate = p.MarketRate(bar, order.Stop, order.IsBuy, true, orderRate)
 		fill.Rate = minRate
-		fill.TimeMS = bar.Time + int64(float64(tfSecs)*minRate)*1000
+		fill.TimeMS = clock.at(minRate)
 	}
 	if strings.Contains(order.OrderType, "limit") && order.Price > 0 {
 		if fill.StopTriggered {
@@ -128,7 +248,7 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 					fill.Price = order.Price
 				}
 				fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
-				fill.TimeMS = bar.Time + int64(float64(tfSecs)*fill.Rate)*1000
+				fill.TimeMS = clock.at(fill.Rate)
 				return fill, true
 			}
 			remOpen, remHigh, remLow := p.PriceRange(bar, minRate)
@@ -152,7 +272,7 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 				fill.Price = order.Price
 			}
 			fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
-			fill.TimeMS = bar.Time + int64(float64(tfSecs)*fill.Rate)*1000
+			fill.TimeMS = clock.at(fill.Rate)
 			return fill, true
 		}
 		if order.IsBuy {
@@ -174,9 +294,9 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 			minRate = orderRate
 		}
 		fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
-		fill.TimeMS = bar.Time + int64(float64(tfSecs)*fill.Rate)*1000
+		fill.TimeMS = clock.at(fill.Rate)
 	} else if !fill.StopTriggered {
-		fill.Rate = float64((fill.TimeMS-barStartMS)/1000) / float64(tfSecs)
+		fill.Rate = clock.secRate(fill.TimeMS, originMS)
 		fill.Price = p.MarketPrice(bar, fill.Rate)
 	}
 	if p.SlippageBps > 0 && !(strings.Contains(order.OrderType, "limit") && order.Price > 0) {
@@ -192,18 +312,17 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 	return fill, true
 }
 
-// matchMidBarPending evaluates an order created strictly inside [bar.Time+1s, barEndMS)
-// (such as a counter-order submitted from OnOrderChange on a sub-bar fill) against ONLY
-// the causal post-activation remainder of bar, never matching pre-creation price extremes.
-func (p OHLCProfile) matchMidBarPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs int, tfMSecs int64, netCost float64) (fill OHLCFill, matched bool) {
+// matchMidBarPending evaluates an order created strictly inside [open+1s, end) of the bar's
+// trading window (such as a counter-order submitted from OnOrderChange on a sub-bar fill) against
+// ONLY the causal post-activation remainder of bar, never matching pre-creation price extremes.
+func (p OHLCProfile) matchMidBarPending(bar *orm.SeriesOHLCV, order OHLCOrder, clock ohlcClock, netCost float64) (fill OHLCFill, matched bool) {
 	activeMS := order.CreateAt + int64(netCost*1000)
 	fill.Price = order.Price
 	fill.TimeMS = activeMS
-	barEndMS := bar.Time + tfMSecs
-	if activeMS >= barEndMS {
+	if activeMS >= clock.end {
 		return fill, false
 	}
-	activeRate := float64(activeMS-bar.Time) / float64(tfMSecs)
+	activeRate := clock.rate(activeMS)
 	remOpen, remHigh, remLow := p.PriceRange(bar, activeRate)
 	isLimit := strings.Contains(order.OrderType, "limit") && order.Price > 0
 
@@ -215,7 +334,7 @@ func (p OHLCProfile) matchMidBarPending(bar *orm.SeriesOHLCV, order OHLCOrder, t
 		fill.StopTriggered = true
 		stopRate := max(activeRate, p.MarketRate(bar, order.Stop, order.IsBuy, true, activeRate))
 		fill.Rate = stopRate
-		fill.TimeMS = max(activeMS, bar.Time+int64(float64(tfSecs)*stopRate)*1000)
+		fill.TimeMS = max(activeMS, clock.at(stopRate))
 		if isLimit {
 			postOpen, postHigh, postLow := p.PriceRange(bar, stopRate)
 			if order.IsBuy {
@@ -239,7 +358,7 @@ func (p OHLCProfile) matchMidBarPending(bar *orm.SeriesOHLCV, order OHLCOrder, t
 			}
 			limRate := max(stopRate, p.MarketRate(bar, order.Price, order.IsBuy, false, stopRate))
 			fill.Rate = limRate
-			fill.TimeMS = max(activeMS, bar.Time+int64(float64(tfSecs)*limRate)*1000)
+			fill.TimeMS = max(activeMS, clock.at(limRate))
 			return fill, true
 		}
 		if p.SlippageBps > 0 {
@@ -278,7 +397,7 @@ func (p OHLCProfile) matchMidBarPending(bar *orm.SeriesOHLCV, order OHLCOrder, t
 		}
 		limRate := max(activeRate, p.MarketRate(bar, order.Price, order.IsBuy, false, activeRate))
 		fill.Rate = limRate
-		fill.TimeMS = max(activeMS, bar.Time+int64(float64(tfSecs)*limRate)*1000)
+		fill.TimeMS = max(activeMS, clock.at(limRate))
 		return fill, true
 	}
 
@@ -315,6 +434,17 @@ func ProtectionLimitPrice(bar *orm.SeriesOHLCV, short bool, trigger, limit float
 		}
 	}
 	return 0
+}
+
+// ProtectionTime is the time of a protection fill at rate of the matching bar, counted back from nowMS (the
+// bar's close on the matching clock): the part of the bar that is still ahead lies between the fill and nowMS.
+// bar is the matching bar or a remainder cut from it, tfSecs its timeframe. On a session grid the part ahead
+// is trading time, so breaks inside the bar are skipped.
+func (p OHLCProfile) ProtectionTime(bar *orm.SeriesOHLCV, tfSecs float64, nowMS int64, rate float64) int64 {
+	if clock := newOHLCClock(bar, int(tfSecs)); clock.session {
+		return clock.before(nowMS, int64(float64(clock.spanMS)*(1-rate)))
+	}
+	return nowMS - int64(tfSecs*(1-rate)*1000)
 }
 
 // MatchProtection preserves sticky hits, SL precedence on a dual hit, the
@@ -356,7 +486,7 @@ func (p OHLCProfile) MatchProtection(bar *orm.SeriesOHLCV, short bool, sl, tp *O
 			fill.Price = p.Slip(ref, short) // exit of a long sells, exit of a short buys
 		}
 	}
-	fill.TimeMS = nowMS - int64(tfSecs*(1-fill.Rate)*1000)
+	fill.TimeMS = p.ProtectionTime(bar, tfSecs, nowMS, fill.Rate)
 	fill.Ready = true
 	return fill
 }
@@ -458,13 +588,20 @@ func (p OHLCProfile) PriceRange(bar *orm.SeriesOHLCV, rate float64) (float64, fl
 	newLow = min(newOpen, newLow)
 	return newOpen, newHigh, newLow
 }
+
+// CutBar returns the part of bar after rate of its trading has passed. bar is a complete matching bar and
+// tfMSecs its timeframe; the remainder keeps EndMS and starts at the instant rate is reached.
 func (p OHLCProfile) CutBar(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64) *orm.SeriesOHLCV {
 	start, high, low := p.PriceRange(bar, rate)
+	cutMS := bar.Time + int64(float64(tfMSecs)*rate)
+	if clock := newOHLCClock(bar, int(tfMSecs/1000)); clock.session {
+		cutMS = clock.wall(int64(float64(clock.spanMS) * rate))
+	}
 	return &orm.SeriesOHLCV{
 		Sid:       bar.Sid,
-		ExSymbol:  bar.ExSymbol,
+		Ins:       bar.Ins,
 		Source:    bar.Source,
-		Time:      bar.Time + int64(float64(tfMSecs)*rate),
+		Time:      cutMS,
 		EndMS:     bar.EndMS,
 		TimeFrame: bar.TimeFrame,
 		Open:      start,

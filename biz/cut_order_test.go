@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -16,7 +17,7 @@ func (badSymbolExchange) PriceSymbolParts(string) ([4]string, *errs.Error) {
 }
 
 func TestCutOrderSkipsWalletSplitWhenSymbolPartsFail(t *testing.T) {
-	mgr := &OrderMgr{Account: "a", runtimeDeps: true, runtimeCore: &core.State{}, exchange: badSymbolExchange{}}
+	mgr := &OrderMgr{Account: "a", runtimeCore: &core.State{}, markets: exg.MarketsOf(badSymbolExchange{})}
 	od := &ormo.InOutOrder{
 		IOrder: &ormo.IOrder{ID: 1, Symbol: "BAD", Strategy: "s"},
 		Enter:  &ormo.ExOrder{Amount: 2},
@@ -31,12 +32,11 @@ func TestCutOrderSkipsWalletSplitWhenSymbolPartsFail(t *testing.T) {
 }
 
 func TestCloseAccOrdersMissingManagerReturnsError(t *testing.T) {
-	old := accOdMgrs
-	accOdMgrs = map[string]IOrderMgr{}
-	defer func() { accOdMgrs = old }()
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 1}}
-	ok, fail, err := CloseAccOrders("none", []*ormo.InOutOrder{od}, nil)
-	if err == nil || ok != 0 || fail != 1 {
-		t.Fatalf("got %d %d %v", ok, fail, err)
+	for name, state := range map[string]*TradingState{"no manager": NewTradingState(), "no runtime": nil} {
+		ok, fail, err := CloseAccOrdersWithState(state, "none", []*ormo.InOutOrder{od}, nil)
+		if err == nil || ok != 0 || fail != 1 {
+			t.Fatalf("%s: got %d %d %v", name, ok, fail, err)
+		}
 	}
 }

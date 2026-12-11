@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 func nextPrivateReport(t *testing.T, reports <-chan BanexgStreamReport) BanexgStreamReport {
@@ -200,7 +200,7 @@ func TestPrivateBalanceWakeupReconcilesAuthoritativeAccount(t *testing.T) {
 			}
 			borrow := service.Borrow()
 			defer func() { borrow.Release(); registry.Close(); _ = service.Close() }()
-			if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]decimal.Decimal{"strategy": decimal.NewFromInt(1000)}, 1); err != nil {
+			if err := borrow.BootstrapCapital(context.Background(), map[StrategyID]dnum.Dec{"strategy": dnum.NewFromInt(1000)}, 1); err != nil {
 				t.Fatal(err)
 			}
 			<-adapter.snapshots // Discard the bootstrap snapshot, before starting the worker.
@@ -246,7 +246,7 @@ func TestPrivateBalanceWakeupReconcilesAuthoritativeAccount(t *testing.T) {
 				}
 			}
 			snapshot, err := borrow.Snapshot(context.Background())
-			if err != nil || snapshot.RiskFrozen != failSnapshot || !snapshot.AccountSettledCash.Equal(decimal.NewFromInt(1000)) {
+			if err != nil || snapshot.RiskFrozen != failSnapshot || !snapshot.AccountSettledCash.Equal(dnum.NewFromInt(1000)) {
 				t.Fatal("account wakeup bypassed authoritative reconciliation", snapshot, err)
 			}
 			select {

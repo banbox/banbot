@@ -3,7 +3,7 @@ package runtime
 import (
 	"context"
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"testing"
 )
 
@@ -11,24 +11,24 @@ func TestSharedFactorUpdatePreservesPreparedLegacyConditions(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	a := f.rt.SharedExecution()
 	i := f.bridge.Instruments["BTC"]
-	if err := a.CashEvent(execution.CashEvent{ID: "split", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: decimal.NewFromInt(-500)}, {Strategy: "cs", Amount: decimal.NewFromInt(500)}}, AtMS: 101}); err != nil {
+	if err := a.CashEvent(execution.CashEvent{ID: "split", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
 	risk := f.bridge.Risk
-	risk.StrategyGrossLimits["cs"] = decimal.NewFromInt(1000)
+	risk.StrategyGrossLimits["cs"] = dnum.NewFromInt(1000)
 	if err := a.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		t.Fatal(err)
 	}
-	risk.Marks = map[string]decimal.Decimal{"BTC": decimal.NewFromInt(90)}
-	quote := execution.VisibleQuote{Bid: decimal.NewFromInt(90), Ask: decimal.NewFromInt(90), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 301, Bar: 1}
-	source := execution.EligibleIntent{ID: "original-limit", Account: f.key, Strategy: "ts", Lot: "pending", Instrument: "BTC", Side: execution.Buy, Kind: execution.EntryIntent, QuantitySteps: 10, Conditions: execution.IntentConditions{Limit: decimal.NewFromInt(90), CreatedBar: 1, StopBars: 5, ExpiresAtMS: 150}}
+	risk.Marks = map[string]dnum.Dec{"BTC": dnum.NewFromInt(90)}
+	quote := execution.VisibleQuote{Bid: dnum.NewFromInt(90), Ask: dnum.NewFromInt(90), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 301, Bar: 1}
+	source := execution.EligibleIntent{ID: "original-limit", Account: f.key, Strategy: "ts", Lot: "pending", Instrument: "BTC", Side: execution.Buy, Kind: execution.EntryIntent, QuantitySteps: 10, Conditions: execution.IntentConditions{Limit: dnum.NewFromInt(90), CreatedBar: 1, StopBars: 5, ExpiresAtMS: 150}}
 	old, err := a.PrepareRebalance(execution.CombinedRebalance{PlanID: "legacy-prepared", DecisionMS: 101, ExpiresMS: 150, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: quote, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: "pending", SignedSteps: 10}}, IntentConstraints: []execution.EligibleIntent{source}}}, Risk: risk})
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := execution.CombinedRebalance{PlanID: "factor-next", DecisionMS: 102, ExpiresMS: 200, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: quote, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: "pending", SignedSteps: 10}, {Strategy: "cs", Lot: "cs", SignedSteps: 2}}}}, Risk: risk}
-	request.Requests[0].Quote.Bid = decimal.NewFromInt(91)
-	request.Requests[0].Quote.Ask = decimal.NewFromInt(91)
+	request.Requests[0].Quote.Bid = dnum.NewFromInt(91)
+	request.Requests[0].Quote.Ask = dnum.NewFromInt(91)
 	if _, err := a.PrepareRebalance(request); err == nil {
 		t.Fatal("factor update dropped otherstrategy limit")
 	}
@@ -71,7 +71,7 @@ func TestSharedSendUsesCurrentAccountClockAfterQuoteCollection(t *testing.T) {
 	a := f.rt.SharedExecution()
 	i := f.bridge.Instruments["BTC"]
 	f.rt.Clock.SetTimeMS(101)
-	q := execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 150, Bar: 1}
+	q := execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 150, Bar: 1}
 	prepared, err := a.PrepareRebalance(execution.CombinedRebalance{PlanID: "clock-expiry", DecisionMS: 101, ExpiresMS: 150, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: "clock-lot", SignedSteps: 10}}}}})
 	if err != nil {
 		t.Fatal(err)

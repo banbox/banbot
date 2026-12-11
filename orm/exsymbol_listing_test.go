@@ -8,15 +8,15 @@ import (
 
 func TestListingEditsMarksMissingAndClearsRelisted(t *testing.T) {
 	const now = int64(1789232880000)
-	rows := map[int32]*ExSymbol{
-		1: {ID: 1, Exchange: "bybit", Market: "linear", Symbol: "BTC/USDT:USDT", ListMs: 10},
-		2: {ID: 2, Exchange: "bybit", Market: "linear", Symbol: "GONE/USDT:USDT", ListMs: 20},
-		3: {ID: 3, Exchange: "bybit", Market: "linear", Symbol: "ICP/USDT:USDT", ListMs: 30, DelistMs: 500},
-		4: {ID: 4, Exchange: "bybit", Market: "linear", Symbol: "OLD/USDT:USDT", ListMs: 40, DelistMs: 600},
-		5: {ID: 5, Exchange: "bybit", Market: "linear", Symbol: "HALT/USDT:USDT", ListMs: 50, DelistMs: 700},
-		6: {ID: 6, Exchange: "bybit", Market: "linear", Symbol: "BTC/USDT:USDT-270326", ListMs: 60, DelistMs: 800},
-		7: {ID: 7, Exchange: "bybit", Market: "spot", Symbol: "XMR/USDT", ListMs: 70, DelistMs: 900},
-		8: {ID: 8, Exchange: "binance", Market: "linear", Symbol: "ICP/USDT:USDT", ListMs: 80, DelistMs: 950},
+	rows := map[int32]*Instrument{
+		1: {ID: 1, Scope: "bybit", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 10},
+		2: {ID: 2, Scope: "bybit", Kind: KindPerp, Symbol: "GONE/USDT:USDT", Base: "GONE", Quote: "USDT", Settle: "USDT", ListMs: 20},
+		3: {ID: 3, Scope: "bybit", Kind: KindPerp, Symbol: "ICP/USDT:USDT", Base: "ICP", Quote: "USDT", Settle: "USDT", ListMs: 30, DelistMs: 500},
+		4: {ID: 4, Scope: "bybit", Kind: KindPerp, Symbol: "OLD/USDT:USDT", Base: "OLD", Quote: "USDT", Settle: "USDT", ListMs: 40, DelistMs: 600},
+		5: {ID: 5, Scope: "bybit", Kind: KindPerp, Symbol: "HALT/USDT:USDT", Base: "HALT", Quote: "USDT", Settle: "USDT", ListMs: 50, DelistMs: 700},
+		6: {ID: 6, Scope: "bybit", Kind: KindPerp, Symbol: "BTC/USDT:USDT-270326", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 60, DelistMs: 800},
+		7: {ID: 7, Scope: "bybit", Kind: KindSpot, Symbol: "XMR/USDT", Base: "XMR", Quote: "USDT", ListMs: 70, DelistMs: 900},
+		8: {ID: 8, Scope: "binance", Kind: KindPerp, Symbol: "ICP/USDT:USDT", Base: "ICP", Quote: "USDT", Settle: "USDT", ListMs: 80, DelistMs: 950},
 	}
 	markets := banexg.MarketMap{
 		"BTC/USDT:USDT":        {Active: true},
@@ -25,8 +25,8 @@ func TestListingEditsMarksMissingAndClearsRelisted(t *testing.T) {
 		"BTC/USDT:USDT-270326": {Active: true, Expiry: 800},
 		"XMR/USDT":             {Active: true},
 	}
-	edits := listingEdits(rows, "bybit", "linear", markets, now)
-	got := make(map[int32]*ExSymbol, len(edits))
+	edits := listingEdits(rows, func(ins *Instrument) bool { return ins.Scope == "bybit" && ins.Kind == KindPerp }, markets, now)
+	got := make(map[int32]*Instrument, len(edits))
 	for _, item := range edits {
 		got[item.ID] = item
 	}

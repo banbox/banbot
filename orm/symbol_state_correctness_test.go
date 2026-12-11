@@ -31,28 +31,26 @@ func TestQueriesSetAggRulesUpdatesExplicitStateOnly(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			IsQuestDB = questDB
-			defaultState := NewSymbolState()
-			previous := swapDefaultSymbolState(defaultState)
-			defer swapDefaultSymbolState(previous)
+			defaultState := NewCatalog()
 
 			const sid = int32(7)
-			explicitState := NewSymbolState()
-			explicitState.CacheExSymbol(&ExSymbol{
-				ID: sid, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT", AggRules: "old",
+			explicitState := NewCatalog()
+			explicitState.Cache(&Instrument{
+				ID: sid, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", AggRules: "old",
 			})
-			db := &setAggRulesDBStub{item: &ExSymbol{
-				ID: sid, Exchange: "binance", ExgReal: "binance", Market: "spot", Symbol: "BTC/USDT", AggRules: "old",
+			db := &setAggRulesDBStub{item: &Instrument{
+				ID: sid, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", AggRules: "old",
 			}}
 
-			if err := New(db).WithSymbolState(explicitState).SetAggRules(context.Background(), SetAggRulesParams{
+			if err := New(db).WithCatalog(explicitState).SetAggRules(context.Background(), SetAggRulesParams{
 				ID: sid, AggRules: `{"price":"mid"}`,
 			}); err != nil {
 				t.Fatalf("SetAggRules returned error: %v", err)
 			}
-			if got := explicitState.GetSymbolByID(sid); got == nil || got.AggRules != `{"price":"mid"}` {
+			if got := explicitState.BySID(sid); got == nil || got.AggRules != `{"price":"mid"}` {
 				t.Fatalf("explicit state was not updated: %+v", got)
 			}
-			if got := defaultState.GetSymbolByID(sid); got != nil {
+			if got := defaultState.BySID(sid); got != nil {
 				t.Fatalf("default state was polluted: %+v", got)
 			}
 		})
@@ -60,14 +58,14 @@ func TestQueriesSetAggRulesUpdatesExplicitStateOnly(t *testing.T) {
 }
 
 func TestCatalogCheckedCachePropagatesSIDConflict(t *testing.T) {
-	state := NewSymbolState()
-	if err := state.CacheExSymbolChecked(&ExSymbol{
-		ID: 7, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
+	state := NewCatalog()
+	if err := state.CacheChecked(&Instrument{
+		ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := state.CacheExSymbolChecked(&ExSymbol{
-		ID: 7, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT",
+	if err := state.CacheChecked(&Instrument{
+		ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT",
 	}); err == nil || !strings.Contains(err.Error(), "already cached") {
 		t.Fatalf("checked catalog conflict = %v, want propagated error", err)
 	}
@@ -84,10 +82,10 @@ func TestConcurrentCatalogCacheReservationsAreExclusive(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			state := NewSymbolStateWithAllocator(allocator)
+			state := NewCatalogWithAllocator(allocator)
 			<-start
-			results <- state.CacheExSymbolChecked(&ExSymbol{
-				ID: int32(i + 1), Exchange: "test", Market: "spot", Symbol: "BTC/USDT",
+			results <- state.CacheChecked(&Instrument{
+				ID: int32(i + 1), Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 			})
 		}()
 	}
@@ -104,14 +102,14 @@ func TestConcurrentCatalogCacheReservationsAreExclusive(t *testing.T) {
 	if successes != 1 {
 		t.Fatalf("concurrent cache successes = %d, want 1", successes)
 	}
-	reserved := allocator.reservationSID(exSymbolKey("test", "spot", "BTC/USDT"))
+	reserved := allocator.reservationSID(instrumentKey("test", "BTC/USDT"))
 	if reserved <= 0 {
 		t.Fatalf("shared logical reservation was not published: %d", reserved)
 	}
 
-	conflict := NewSymbolStateWithAllocator(allocator)
-	if err := conflict.CacheExSymbolChecked(&ExSymbol{
-		ID: reserved, Exchange: "other", Market: "spot", Symbol: "ETH/USDT",
+	conflict := NewCatalogWithAllocator(allocator)
+	if err := conflict.CacheChecked(&Instrument{
+		ID: reserved, Scope: "other", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT",
 	}); err == nil {
 		t.Fatal("cached SID was reused for another logical symbol")
 	}
@@ -119,14 +117,19 @@ func TestConcurrentCatalogCacheReservationsAreExclusive(t *testing.T) {
 
 func TestUpdateSymbolBaseReservesSID(t *testing.T) {
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocator(allocator)
-	base := &ExSymbol{ID: 7, Exchange: "test", Market: "spot", Symbol: "BTC/USDT"}
-	if got := state.updateListMS(base.ID, 10, 20, base); got == nil {
-		t.Fatal("base symbol was not cached")
+	state := NewCatalogWithAllocator(allocator)
+	base := &Instrument{ID: 7, Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	next := base.Clone()
+	next.ListMs, next.DelistMs = 10, 20
+	if err := state.publish(next, base); err != nil {
+		t.Fatal(err)
 	}
-	other := NewSymbolStateWithAllocator(allocator)
-	if err := other.CacheExSymbolChecked(&ExSymbol{
-		ID: 8, Exchange: base.Exchange, Market: base.Market, Symbol: base.Symbol,
+	if got := state.BySID(base.ID); got == nil || got.ListMs != 10 || got.DelistMs != 20 {
+		t.Fatalf("base symbol was not cached: %+v", got)
+	}
+	other := NewCatalogWithAllocator(allocator)
+	if err := other.CacheChecked(&Instrument{
+		ID: 8, Scope: base.Scope, Kind: base.Kind, Symbol: base.Symbol,
 	}); err == nil {
 		t.Fatal("base symbol SID reservation was bypassed")
 	}
@@ -144,30 +147,28 @@ func TestQueriesSetListMSUpdatesExplicitStateOnly(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			IsQuestDB = questDB
-			defaultState := NewSymbolState()
-			previous := swapDefaultSymbolState(defaultState)
-			defer swapDefaultSymbolState(previous)
+			defaultState := NewCatalog()
 
 			const sid = int32(7)
-			explicitState := NewSymbolState()
-			explicitState.CacheExSymbol(&ExSymbol{
-				ID: sid, Exchange: "binance", Market: "spot", Symbol: "BTC/USDT",
+			explicitState := NewCatalog()
+			explicitState.Cache(&Instrument{
+				ID: sid, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 				ListMs: 10, DelistMs: 20,
 			})
-			db := &setAggRulesDBStub{item: &ExSymbol{
-				ID: sid, Exchange: "binance", ExgReal: "binance", Market: "spot", Symbol: "BTC/USDT",
+			db := &setAggRulesDBStub{item: &Instrument{
+				ID: sid, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 				ListMs: 10, DelistMs: 20,
 			}}
 
-			if err := New(db).WithSymbolState(explicitState).SetListMS(context.Background(), SetListMSParams{
+			if err := New(db).WithCatalog(explicitState).SetListMS(context.Background(), SetListMSParams{
 				ID: sid, ListMs: 30, DelistMs: 40,
 			}); err != nil {
 				t.Fatalf("SetListMS returned error: %v", err)
 			}
-			if got := explicitState.GetSymbolByID(sid); got == nil || got.ListMs != 30 || got.DelistMs != 40 {
+			if got := explicitState.BySID(sid); got == nil || got.ListMs != 30 || got.DelistMs != 40 {
 				t.Fatalf("explicit state was not updated: %+v", got)
 			}
-			if got := defaultState.GetSymbolByID(sid); got != nil {
+			if got := defaultState.BySID(sid); got != nil {
 				t.Fatalf("default state was polluted: %+v", got)
 			}
 		})
@@ -201,13 +202,13 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					state := NewSymbolStateWithAllocator(allocator)
+					state := NewCatalogWithAllocator(allocator)
 					if err := BindExSymbolRecoveryDir(state, config.DataDir); err != nil {
 						errs <- err
 						return
 					}
-					_, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-						Exchange: "test", Market: "spot", Symbol: "PAIR-" + string(rune('A'+i)),
+					_, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+						Scope: "test", Kind: KindSpot, Symbol: "PAIR-" + string(rune('A'+i)),
 					}})
 					if err != nil {
 						errs <- err
@@ -236,34 +237,6 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 	}
 }
 
-func TestEnsureSymbolsDefaultStateUsesLegacyRecoveryRoot(t *testing.T) {
-	oldQuestDB, oldDataDir := IsQuestDB, config.DataDir
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-	})
-
-	defaultState := NewSymbolState()
-	previous := swapDefaultSymbolState(defaultState)
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-
-	dbCalls := 0
-	db := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
-		dbCalls++
-		return visibilityRowStub{}
-	}}
-	query := newEnsureSymbolQueries(New(db), defaultState)
-
-	if _, err := query.AddSymbols(context.Background(), nil); err != nil {
-		t.Fatalf("default EnsureSymbols query requires explicit recovery root: %v", err)
-	}
-	if dbCalls != 0 {
-		t.Fatalf("empty default EnsureSymbols query made %d database calls", dbCalls)
-	}
-}
-
 func TestMaxSIDQueryScanErrorsStopAllocation(t *testing.T) {
 	oldQuestDB := IsQuestDB
 	defer func() { IsQuestDB = oldQuestDB }()
@@ -275,19 +248,19 @@ func TestMaxSIDQueryScanErrorsStopAllocation(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			IsQuestDB = questDB
-			state := NewSymbolState()
+			state := NewCatalog()
 			if err := BindExSymbolRecoveryDir(state, t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
 			db := &sidAllocDBStub{maxErr: errors.New("max scan failed")}
-			_, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-				Exchange: "test", Market: "spot", Symbol: "BTC/USDT",
+			_, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+				Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 			}})
 			if err == nil || !strings.Contains(err.Error(), "max scan failed") {
 				t.Fatalf("AddSymbols error = %v, want max scan failure", err)
 			}
-			if state.MaxSID() != 0 || state.GetExSymbol2("test", "spot", "BTC/USDT") != nil {
-				t.Fatalf("failed max query assigned state: max=%d symbols=%v", state.MaxSID(), state.GetExSymbols("", ""))
+			if state.MaxSID() != 0 || state.Get("test", "BTC/USDT") != nil {
+				t.Fatalf("failed max query assigned state: max=%d symbols=%v", state.MaxSID(), state.ListVenue(""))
 			}
 			db.mu.Lock()
 			inserted := len(db.ids)
@@ -299,52 +272,34 @@ func TestMaxSIDQueryScanErrorsStopAllocation(t *testing.T) {
 	}
 }
 
-func TestAddSymbolsRejectsForeignIdentityBeforeSideEffects(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	t.Cleanup(func() { IsQuestDB = oldQuestDB })
-
+// A catalog is not tied to one venue any more (the old state rejected "foreign" identities): one AddInstruments
+// call stores instruments of several scopes, each with its own sid, on both backends.
+func TestAddInstrumentsAcceptsSeveralScopes(t *testing.T) {
 	for _, questDB := range []bool{false, true} {
 		name := "postgres"
 		if questDB {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			IsQuestDB = questDB
-			dataDir := t.TempDir()
-			state := NewSymbolStateWithIdentity("binance", "spot")
-			allocator := state.sidAllocator()
-			if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
-				t.Fatal(err)
-			}
-			dbCalls := 0
-			db := &visibilityDBStub{
-				exec: func(string, ...interface{}) (pgconn.CommandTag, error) {
-					dbCalls++
-					return pgconn.CommandTag{}, nil
-				},
-				queryRow: func(string, ...interface{}) pgx.Row {
-					dbCalls++
-					return visibilityRowStub{scan: func(...interface{}) error { return nil }}
-				},
-			}
-
-			n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{
-				{Exchange: "binance", Market: "spot", Symbol: "BTC/USDT"},
-				{Exchange: "okx", Market: "spot", Symbol: "ETH/USDT"},
+			state, db := newMemCatalog(t, questDB, "binance")
+			n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{
+				{Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+				{Scope: "okx", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
+				{Scope: "XNAS", Asset: banexg.AssetStock, Kind: KindSpot, Symbol: "AAPL", Base: "AAPL", Quote: "USD"},
 			})
-			if n != 0 || err == nil || !strings.Contains(err.Error(), "does not match symbol state identity") {
-				t.Fatalf("AddSymbols = (%d, %v), want foreign identity error", n, err)
+			if n != 3 || err != nil {
+				t.Fatalf("AddInstruments = (%d, %v), want three stored instruments", n, err)
 			}
-			if dbCalls != 0 {
-				t.Fatalf("foreign identity allowed %d database calls", dbCalls)
+			first, second, third := state.Get("binance", "BTC/USDT"), state.Get("okx", "ETH/USDT"), state.Get("XNAS", "AAPL")
+			if first == nil || second == nil || third == nil || first.ID == second.ID || second.ID == third.ID || first.ID == third.ID {
+				t.Fatalf("instruments of several scopes = %+v %+v %+v", first, second, third)
 			}
-			if state.MaxSID() != 0 || allocator.max.Load() != 0 || state.SymbolCount() != 0 {
-				t.Fatalf("foreign identity changed state: max=%d allocator=%d symbols=%v",
-					state.MaxSID(), allocator.max.Load(), state.GetExSymbols("", ""))
+			if db.InsWrites != 3 || state.SymbolCount() != 3 {
+				t.Fatalf("writes=%d symbols=%d, want 3 and 3", db.InsWrites, state.SymbolCount())
 			}
-			markers, globErr := filepath.Glob(filepath.Join(dataDir, "recovery", "exsymbol-*.pending.json"))
+			markers, globErr := filepath.Glob(filepath.Join(state.recoveryRoot, "exsymbol-*.pending.json"))
 			if globErr != nil || len(markers) != 0 {
-				t.Fatalf("foreign identity created recovery marker: markers=%v err=%v", markers, globErr)
+				t.Fatalf("confirmed rows left a recovery marker: markers=%v err=%v", markers, globErr)
 			}
 		})
 	}
@@ -355,34 +310,32 @@ func TestAddSymbolsPgCachesStoredConflictIdentity(t *testing.T) {
 	IsQuestDB = false
 	defer func() { IsQuestDB = oldQuestDB }()
 
-	stored := ExSymbol{
-		ID: 7, Exchange: "test", ExgReal: "stored", Market: "spot", Symbol: "BTC/USDT",
+	stored := Instrument{
+		ID: 7, Scope: "test", Asset: banexg.AssetCrypto, Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 		Combined: true, ListMs: 11, DelistMs: 22, AggRules: `{"price":"last"}`,
 	}
 	db := &sidAllocDBStub{
 		maxID:      7,
-		items:      map[int32]ExSymbol{7: stored},
-		identities: map[string]int32{exSymbolKey(stored.Exchange, stored.Market, stored.Symbol): 7},
+		items:      map[int32]Instrument{7: stored},
+		identities: map[string]int32{instrumentKey(stored.Scope, stored.Symbol): 7},
 	}
-	explicit := NewSymbolState()
-	defaultState := NewSymbolState()
-	previous := swapDefaultSymbolState(defaultState)
-	defer swapDefaultSymbolState(previous)
+	explicit := NewCatalog()
+	defaultState := NewCatalog()
 
-	if _, err := New(db).WithSymbolState(explicit).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: "test", ExgReal: "requested", Market: "spot", Symbol: "BTC/USDT",
+	if _, err := New(db).WithCatalog(explicit).AddInstruments(context.Background(), []*Instrument{{
+		Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	got := explicit.GetExSymbol2("test", "spot", "BTC/USDT")
-	if got == nil || *got != stored {
+	got := explicit.Get("test", "BTC/USDT")
+	if got == nil || !sameInstrument(got, &stored) {
 		t.Fatalf("explicit state cached %+v, want stored row %+v", got, stored)
 	}
-	if explicit.GetSymbolByID(8) != nil {
+	if explicit.BySID(8) != nil {
 		t.Fatal("conflict published invented SID 8")
 	}
 	if defaultState.SymbolCount() != 0 {
-		t.Fatalf("default state was polluted: %v", defaultState.GetExSymbols("", ""))
+		t.Fatalf("default state was polluted: %v", defaultState.ListVenue(""))
 	}
 }
 
@@ -392,21 +345,21 @@ func TestAddSymbolsRejectsReservationCanonicalMetadataConflict(t *testing.T) {
 	t.Cleanup(func() { IsQuestDB = oldQuestDB })
 
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "test", "spot")
-	old := &ExSymbol{ID: 7, Exchange: "test", Market: "spot", Symbol: "BTC/USDT", ListMs: 11}
-	state.CacheExSymbol(old)
-	if got := allocator.reserveSID(exSymbolKey(old.Exchange, old.Market, old.Symbol), old.ID); got != old.ID {
+	state := NewCatalogWithAllocatorForVenue(allocator, "test")
+	old := &Instrument{ID: 7, Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", ListMs: 11}
+	state.Cache(old)
+	if got := allocator.reserveSID(instrumentKey(old.Scope, old.Symbol), old.ID); got != old.ID {
 		t.Fatalf("initial reservation = %d, want %d", got, old.ID)
 	}
 	db := &sidAllocDBStub{}
 
-	n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), []AddSymbolsParams{{
-		Exchange: old.Exchange, Market: old.Market, Symbol: old.Symbol, ListMs: 22,
+	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+		Scope: old.Scope, Kind: old.Kind, Symbol: old.Symbol, Base: old.Base, Quote: old.Quote, ListMs: 22,
 	}})
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "canonical metadata") {
 		t.Fatalf("AddSymbols = (%d, %v), want canonical metadata conflict", n, err)
 	}
-	if got := state.GetSymbolByID(old.ID); got == nil || got.ListMs != old.ListMs {
+	if got := state.BySID(old.ID); got == nil || got.ListMs != old.ListMs {
 		t.Fatalf("canonical metadata was overwritten: %+v", got)
 	}
 	db.mu.Lock()
@@ -418,8 +371,8 @@ func TestAddSymbolsRejectsReservationCanonicalMetadataConflict(t *testing.T) {
 
 func TestSharedAllocatorResetDoesNotReuseSID(t *testing.T) {
 	allocator := NewSIDAllocator()
-	first := NewSymbolStateWithAllocator(allocator)
-	second := NewSymbolStateWithAllocator(allocator)
+	first := NewCatalogWithAllocator(allocator)
+	second := NewCatalogWithAllocator(allocator)
 	if got := first.NextSID(); got != 1 {
 		t.Fatalf("first SID = %d, want 1", got)
 	}
@@ -435,9 +388,9 @@ func TestSharedAllocatorResetDoesNotReuseSID(t *testing.T) {
 
 func TestSetExSymbolsFencesSharedAllocator(t *testing.T) {
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocator(allocator)
-	if err := state.SetExSymbols([]*ExSymbol{{
-		ID: 41, Exchange: "test", Market: "spot", Symbol: "FROZEN/USDT",
+	state := NewCatalogWithAllocator(allocator)
+	if err := state.SetInstruments([]*Instrument{{
+		ID: 41, Scope: "test", Kind: KindSpot, Symbol: "FROZEN/USDT", Base: "FROZEN", Quote: "USDT",
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -452,51 +405,56 @@ func TestSetExSymbolsFencesSharedAllocator(t *testing.T) {
 
 func TestSetExSymbolsKeepsLogicalSIDAcrossReplacement(t *testing.T) {
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocator(allocator)
-	original := &ExSymbol{ID: 11, Exchange: "test", Market: "spot", Symbol: "OLD/USDT"}
-	if err := state.SetExSymbols([]*ExSymbol{original}); err != nil {
+	state := NewCatalogWithAllocator(allocator)
+	original := &Instrument{ID: 11, Scope: "test", Kind: KindSpot, Symbol: "OLD/USDT", Base: "OLD", Quote: "USDT"}
+	if err := state.SetInstruments([]*Instrument{original}); err != nil {
 		t.Fatal(err)
 	}
 
-	updated := &ExSymbol{ID: original.ID, Exchange: original.Exchange, Market: original.Market,
+	updated := &Instrument{ID: original.ID, Scope: original.Scope, Kind: original.Kind,
 		Symbol: original.Symbol, ListMs: 123_000}
-	if err := state.SetExSymbols([]*ExSymbol{updated}); err != nil {
+	if err := state.SetInstruments([]*Instrument{updated}); err != nil {
 		t.Fatalf("same logical symbol replacement returned error: %v", err)
 	}
-	if got := state.GetExSymbol2(original.Exchange, original.Market, original.Symbol); got == nil || got.ID != original.ID || got.ListMs != updated.ListMs {
+	if got := state.Get(original.Scope, original.Symbol); got == nil || got.ID != original.ID || got.ListMs != updated.ListMs {
 		t.Fatalf("same logical symbol replacement = %+v, want sid %d with updated metadata", got, original.ID)
 	}
 
-	foreign := &ExSymbol{ID: original.ID, Exchange: original.Exchange, Market: original.Market, Symbol: "NEW/USDT"}
-	if err := state.SetExSymbols([]*ExSymbol{foreign}); err == nil || !strings.Contains(err.Error(), "already reserved for logical symbol") {
+	foreign := &Instrument{ID: original.ID, Scope: original.Scope, Kind: original.Kind, Symbol: "NEW/USDT", Base: "NEW", Quote: "USDT"}
+	if err := state.SetInstruments([]*Instrument{foreign}); err == nil || !strings.Contains(err.Error(), "already reserved for logical symbol") {
 		t.Fatalf("cross-logical SID replacement error = %v, want reservation conflict", err)
 	}
-	if got := state.GetSymbolByID(original.ID); got == nil || got.Symbol != original.Symbol || got.ListMs != updated.ListMs {
+	if got := state.BySID(original.ID); got == nil || got.Symbol != original.Symbol || got.ListMs != updated.ListMs {
 		t.Fatalf("failed cross-logical replacement changed catalog: %+v", got)
 	}
-	if got := state.GetExSymbol2(foreign.Exchange, foreign.Market, foreign.Symbol); got != nil {
+	if got := state.Get(foreign.Scope, foreign.Symbol); got != nil {
 		t.Fatalf("failed cross-logical replacement published foreign symbol: %+v", got)
 	}
 }
 
-func TestSetExSymbolsFencesEveryPhysicalSID(t *testing.T) {
+// A frozen catalog holds one sid per identity; a second physical row of an identity can still be cached, and
+// every physical SID stays fenced for that identity.
+func TestCatalogCacheFencesEveryPhysicalSID(t *testing.T) {
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocator(allocator)
-	items := []*ExSymbol{
-		{ID: 11, Exchange: "test", Market: "spot", Symbol: "PAIR/USDT", ExgReal: "venue"},
-		{ID: 12, Exchange: "test", Market: "spot", Symbol: "PAIR/USDT"},
+	state := NewCatalogWithAllocator(allocator)
+	items := []*Instrument{
+		{ID: 11, Scope: "test", Kind: KindSpot, Symbol: "PAIR/USDT", Base: "PAIR", Quote: "USDT"},
+		{ID: 12, Scope: "test", Kind: KindSpot, Symbol: "PAIR/USDT", Base: "PAIR", Quote: "USDT"},
 	}
-	if err := state.SetExSymbols(items); err != nil {
+	if err := state.SetInstruments(items[:1]); err != nil {
 		t.Fatal(err)
 	}
-	other := NewSymbolStateWithAllocator(allocator)
-	if err := other.CacheExSymbolChecked(&ExSymbol{
-		ID: 11, Exchange: "test", Market: "spot", Symbol: "OTHER/USDT",
+	if err := state.CacheChecked(items[1]); err != nil {
+		t.Fatal(err)
+	}
+	other := NewCatalogWithAllocator(allocator)
+	if err := other.CacheChecked(&Instrument{
+		ID: 11, Scope: "test", Kind: KindSpot, Symbol: "OTHER/USDT", Base: "OTHER", Quote: "USDT",
 	}); err == nil || !strings.Contains(err.Error(), "already reserved") {
 		t.Fatalf("physical SID 11 was not fenced: %v", err)
 	}
-	if err := other.CacheExSymbolChecked(&ExSymbol{
-		ID: 12, Exchange: "test", Market: "spot", Symbol: "OTHER/USDT",
+	if err := other.CacheChecked(&Instrument{
+		ID: 12, Scope: "test", Kind: KindSpot, Symbol: "OTHER/USDT", Base: "OTHER", Quote: "USDT",
 	}); err == nil || !strings.Contains(err.Error(), "already reserved") {
 		t.Fatalf("physical SID 12 was not fenced: %v", err)
 	}
@@ -504,11 +462,11 @@ func TestSetExSymbolsFencesEveryPhysicalSID(t *testing.T) {
 
 func TestSharedAllocatorFollowsCachedAndObservedSIDs(t *testing.T) {
 	allocator := NewSIDAllocator()
-	catalog := NewSymbolStateWithAllocator(allocator)
-	sibling := NewSymbolStateWithAllocator(allocator)
+	catalog := NewCatalogWithAllocator(allocator)
+	sibling := NewCatalogWithAllocator(allocator)
 
-	catalog.CacheExSymbol(&ExSymbol{
-		ID: 41, Exchange: "test", Market: "spot", Symbol: "CACHED/USDT",
+	catalog.Cache(&Instrument{
+		ID: 41, Scope: "test", Kind: KindSpot, Symbol: "CACHED/USDT", Base: "CACHED", Quote: "USDT",
 	})
 	if got := sibling.NextSID(); got != 42 {
 		t.Fatalf("SID after cached catalog = %d, want 42", got)
@@ -534,10 +492,10 @@ func TestSharedAllocatorReservesLogicalIdentity(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			state := NewSymbolStateWithAllocator(allocator)
+			state := NewCatalogWithAllocator(allocator)
 			unlock := allocator.lockEnsure()
 			defer unlock()
-			target := &ExSymbol{Exchange: "test", Market: "spot", Symbol: "BTC/USDT"}
+			target := &Instrument{Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 			resolved, err := resolveEnsuredSymbolLocked(allocator, state, target)
 			if err != nil {
 				t.Errorf("initial symbol resolution failed: %v", err)
@@ -551,7 +509,7 @@ func TestSharedAllocatorReservesLogicalIdentity(t *testing.T) {
 					t.Errorf("cache resolved symbol failed: %v", err)
 					return
 				}
-				allocator.reserveSID(exSymbolKey(target.Exchange, target.Market, target.Symbol), target.ID)
+				allocator.reserveSID(instrumentKey(target.Scope, target.Symbol), target.ID)
 			}
 			if _, err := resolveEnsuredSymbolLocked(allocator, state, target); err != nil {
 				t.Errorf("final symbol resolution failed: %v", err)
@@ -578,7 +536,7 @@ func TestSharedAllocatorNextSIDIsAtomicAcrossStates(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ids <- NewSymbolStateWithAllocator(allocator).NextSID()
+			ids <- NewCatalogWithAllocator(allocator).NextSID()
 		}()
 	}
 	wg.Wait()
@@ -608,8 +566,8 @@ func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
 	})
 
 	allocator := NewSIDAllocator()
-	first := NewSymbolStateWithAllocator(allocator)
-	second := NewSymbolStateWithAllocator(allocator)
+	first := NewCatalogWithAllocator(allocator)
+	second := NewCatalogWithAllocator(allocator)
 	if err := BindExSymbolRecoveryDir(first, dataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -617,11 +575,11 @@ func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := &sidAllocDBStub{hideMax: true}
-	arg := []AddSymbolsParams{{Exchange: "test", Market: "spot", Symbol: "BTC/USDT"}}
-	if n, err := New(db).WithSymbolState(first).AddSymbols(context.Background(), arg); err != nil || n != 1 {
+	arg := []*Instrument{{Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
+	if n, err := New(db).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("first AddSymbols = (%d, %v)", n, err)
 	}
-	if n, err := New(db).WithSymbolState(second).AddSymbols(context.Background(), arg); err != nil || n != 1 {
+	if n, err := New(db).WithCatalog(second).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("second AddSymbols = (%d, %v)", n, err)
 	}
 	db.mu.Lock()
@@ -630,7 +588,7 @@ func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
 	if len(ids) != 1 || ids[0] != 1 {
 		t.Fatalf("hidden WAL identity was inserted twice: ids=%v", ids)
 	}
-	if got := second.GetExSymbol2("test", "spot", "BTC/USDT"); got == nil || got.ID != 1 {
+	if got := second.Get("test", "BTC/USDT"); got == nil || got.ID != 1 {
 		t.Fatalf("second state did not reuse reservation: %+v", got)
 	}
 }
@@ -643,7 +601,7 @@ func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
 	db := &sidAllocDBStub{hideMax: true, queryDelay: time.Millisecond, execDelay: time.Millisecond}
-	arg := []AddSymbolsParams{{Exchange: "test", Market: "spot", Symbol: "BTC/USDT"}}
+	arg := []*Instrument{{Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
 
 	const workers = 16
 	start := make(chan struct{})
@@ -653,13 +611,13 @@ func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			state := NewSymbolStateWithAllocator(allocator)
+			state := NewCatalogWithAllocator(allocator)
 			if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
 				errs <- err
 				return
 			}
 			<-start
-			if n, err := New(db).WithSymbolState(state).AddSymbols(context.Background(), arg); err != nil || n != 1 {
+			if n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 				errs <- fmt.Errorf("AddSymbols = (%d, %v)", n, err)
 			}
 		}()
@@ -677,7 +635,7 @@ func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
 	if len(ids) != 1 || ids[0] != 1 {
 		t.Fatalf("concurrent identity was assigned more than once: ids=%v", ids)
 	}
-	if got := allocator.reservationSID(exSymbolKey("test", "spot", "BTC/USDT")); got != 1 {
+	if got := allocator.reservationSID(instrumentKey("test", "BTC/USDT")); got != 1 {
 		t.Fatalf("shared identity reservation = %d, want 1", got)
 	}
 }
@@ -689,8 +647,8 @@ func TestAddSymbolsSameIdentityAcrossRecoveryRootsReusesSharedSID(t *testing.T) 
 
 	reservationDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), reservationDir)
-	first := NewSymbolStateWithAllocatorAndIdentity(allocator, "test", "spot")
-	second := NewSymbolStateWithAllocatorAndIdentity(allocator, "test", "spot")
+	first := NewCatalogWithAllocatorForVenue(allocator, "test")
+	second := NewCatalogWithAllocatorForVenue(allocator, "test")
 	firstDir := t.TempDir()
 	secondDir := t.TempDir()
 	if err := BindExSymbolRecoveryDir(first, firstDir); err != nil {
@@ -701,11 +659,11 @@ func TestAddSymbolsSameIdentityAcrossRecoveryRootsReusesSharedSID(t *testing.T) 
 	}
 
 	db := &sidAllocDBStub{hideMax: true}
-	arg := []AddSymbolsParams{{Exchange: "test", Market: "spot", Symbol: "BTC/USDT"}}
-	if n, err := New(db).WithSymbolState(first).AddSymbols(context.Background(), arg); err != nil || n != 1 {
+	arg := []*Instrument{{Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
+	if n, err := New(db).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("first root AddSymbols = (%d, %v), want one symbol", n, err)
 	}
-	if n, err := New(db).WithSymbolState(second).AddSymbols(context.Background(), arg); err != nil || n != 1 {
+	if n, err := New(db).WithCatalog(second).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("second root AddSymbols = (%d, %v), want one reused symbol", n, err)
 	}
 
@@ -715,7 +673,7 @@ func TestAddSymbolsSameIdentityAcrossRecoveryRootsReusesSharedSID(t *testing.T) 
 	if len(ids) != 1 || ids[0] != 1 {
 		t.Fatalf("same logical symbol crossed roots with duplicate SID insert: ids=%v", ids)
 	}
-	if got := second.GetExSymbol2("test", "spot", "BTC/USDT"); got == nil || got.ID != 1 {
+	if got := second.Get("test", "BTC/USDT"); got == nil || got.ID != 1 {
 		t.Fatalf("second root did not reuse shared SID: %+v", got)
 	}
 }
@@ -725,14 +683,12 @@ func TestExchangeDependentEntriesRejectNil(t *testing.T) {
 		name string
 		call func() *errs.Error
 	}{
-		{name: "GetExSymbol", call: func() *errs.Error { _, err := GetExSymbol(nil, "BTC/USDT"); return err }},
-		{name: "SymbolState.GetExSymbol", call: func() *errs.Error { _, err := NewSymbolState().GetExSymbol(nil, "BTC/USDT"); return err }},
-		{name: "InitListDatesWithExchange", call: func() *errs.Error { return InitListDatesWithExchange(NewSymbolState(), nil) }},
-		{name: "GetExSHoles exchange", call: func() *errs.Error { _, err := GetExSHoles(nil, &ExSymbol{}, 0, 1, true); return err }},
-		{name: "GetExSHoles symbol", call: func() *errs.Error {
-			_, err := GetExSHoles(&listDateExchange{info: &banexg.ExgInfo{}}, nil, 0, 1, true)
+		{name: "nil SymbolState.GetExSymbol", call: func() *errs.Error {
+			_, err := (*Catalog)(nil).ResolveExchange(nil, "BTC/USDT")
 			return err
 		}},
+		{name: "SymbolState.GetExSymbol", call: func() *errs.Error { _, err := NewCatalog().ResolveExchange(nil, "BTC/USDT"); return err }},
+		{name: "InitListDatesWithExchange", call: func() *errs.Error { return InitListDatesWithExchange(NewCatalog(), nil) }},
 	}
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
@@ -747,48 +703,46 @@ func TestExchangeDependentEntriesRejectNil(t *testing.T) {
 func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 	oldQuestDB := IsQuestDB
 	oldBacktest := core.BackTestMode
-	oldNoDownload := config.Data.BTNoKlineDownload
+	oldNoDownload := DefaultConfig().BTNoKlineDownload
 	oldNetDisable := core.NetDisable
 	IsQuestDB = false
 	core.BackTestMode = false
-	config.Data.BTNoKlineDownload = false
+	DefaultConfig().BTNoKlineDownload = false
 	core.NetDisable = false
 	t.Cleanup(func() {
 		IsQuestDB = oldQuestDB
 		core.BackTestMode = oldBacktest
-		config.Data.BTNoKlineDownload = oldNoDownload
+		DefaultConfig().BTNoKlineDownload = oldNoDownload
 		core.NetDisable = oldNetDisable
 	})
 
-	state := NewSymbolState()
-	defaultState := NewSymbolState()
-	previous := swapDefaultSymbolState(defaultState)
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
+	state := NewCatalog()
+	defaultState := NewCatalog()
 
-	input := &ExSymbol{ID: 11, Exchange: "test", Market: banexg.MarketSpot, Symbol: "TEST/USDT"}
-	state.CacheExSymbol(input)
-	defaultState.CacheExSymbol(&ExSymbol{ID: 12, Exchange: "test", Market: banexg.MarketSpot, Symbol: "DEFAULT/USDT"})
+	input := &Instrument{ID: 11, Scope: "test", Kind: KindSpot, Symbol: "TEST/USDT", Base: "TEST", Quote: "USDT"}
+	state.Cache(input)
+	defaultState.Cache(&Instrument{ID: 12, Scope: "test", Kind: KindSpot, Symbol: "DEFAULT/USDT", Base: "DEFAULT", Quote: "USDT"})
 	exchange := &listDateExchange{
-		info: &banexg.ExgInfo{ID: input.Exchange, MarketType: banexg.MarketSpot},
+		info: &banexg.ExgInfo{ID: input.Scope, MarketType: banexg.MarketSpot},
 	}
-	query := New(&setAggRulesDBStub{item: input}).WithSymbolState(state)
-	inputs := map[int32]*ExSymbol{input.ID: input}
+	query := New(&setAggRulesDBStub{item: input}).WithCatalog(state)
+	inputs := map[int32]*Instrument{input.ID: input}
 	if err := query.EnsureListDates(exchange, inputs, nil); err != nil {
 		t.Fatal(err)
 	}
 	if input.ListMs != 0 {
 		t.Fatalf("caller input was mutated: %+v", input)
 	}
-	if got := state.GetSymbolByID(input.ID); got == nil || got.ListMs != 123_000 {
+	if got := state.BySID(input.ID); got == nil || got.ListMs != 123_000 {
 		t.Fatalf("state ListMs = %+v, want 123000", got)
 	}
 	if got := inputs[input.ID]; got == nil || got.ListMs != 123_000 || got == input {
 		t.Fatalf("query input map was not refreshed with a new snapshot: %+v", got)
 	}
-	if got := defaultState.GetSymbolByID(input.ID); got != nil {
+	if got := defaultState.BySID(input.ID); got != nil {
 		t.Fatalf("default state was updated by explicit query: %+v", got)
 	}
-	if got := defaultState.GetSymbolByID(12); got == nil || got.ListMs != 0 {
+	if got := defaultState.BySID(12); got == nil || got.ListMs != 0 {
 		t.Fatalf("default state changed unexpectedly: %+v", got)
 	}
 }
@@ -796,32 +750,30 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	oldQuestDB := IsQuestDB
 	oldBacktest := core.BackTestMode
-	oldNoDownload := config.Data.BTNoKlineDownload
+	oldNoDownload := DefaultConfig().BTNoKlineDownload
 	oldNetDisable := core.NetDisable
 	IsQuestDB = false
 	core.BackTestMode = false
-	config.Data.BTNoKlineDownload = false
+	DefaultConfig().BTNoKlineDownload = false
 	core.NetDisable = false
 	t.Cleanup(func() {
 		IsQuestDB = oldQuestDB
 		core.BackTestMode = oldBacktest
-		config.Data.BTNoKlineDownload = oldNoDownload
+		DefaultConfig().BTNoKlineDownload = oldNoDownload
 		core.NetDisable = oldNetDisable
 	})
 
 	const sid = int32(11)
-	defaultState := NewSymbolState()
-	previous := swapDefaultSymbolState(defaultState)
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-	explicitState := NewSymbolState()
-	explicitInput := &ExSymbol{ID: sid, Exchange: "test", Market: banexg.MarketSpot, Symbol: "EXPLICIT/USDT"}
-	defaultInput := &ExSymbol{ID: sid, Exchange: "test", Market: banexg.MarketSpot, Symbol: "DEFAULT/USDT"}
-	explicitState.CacheExSymbol(explicitInput)
-	defaultState.CacheExSymbol(defaultInput)
-	explicitBefore := explicitState.GetSymbolByID(sid)
-	defaultBefore := defaultState.GetSymbolByID(sid)
-	explicitMap := map[int32]*ExSymbol{sid: explicitInput}
-	defaultMap := map[int32]*ExSymbol{sid: defaultInput}
+	defaultState := NewCatalog()
+	explicitState := NewCatalog()
+	explicitInput := &Instrument{ID: sid, Scope: "test", Kind: KindSpot, Symbol: "EXPLICIT/USDT", Base: "EXPLICIT", Quote: "USDT"}
+	defaultInput := &Instrument{ID: sid, Scope: "test", Kind: KindSpot, Symbol: "DEFAULT/USDT", Base: "DEFAULT", Quote: "USDT"}
+	explicitState.Cache(explicitInput)
+	defaultState.Cache(defaultInput)
+	explicitBefore := explicitState.BySID(sid)
+	defaultBefore := defaultState.BySID(sid)
+	explicitMap := map[int32]*Instrument{sid: explicitInput}
+	defaultMap := map[int32]*Instrument{sid: defaultInput}
 	exchange := &listDateExchange{
 		info: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot},
 	}
@@ -830,8 +782,14 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	if err := EnsureListDatesWithState(sess, explicitState, exchange, explicitMap, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureListDates(sess, exchange, defaultMap, nil); err != nil {
+	// each state belongs to its own master: the stored row of sid 11 there is that state's instrument
+	defaultSess := New(&setAggRulesDBStub{item: defaultInput})
+	if err := EnsureListDatesWithState(defaultSess, defaultState, exchange, defaultMap, nil); err != nil {
 		t.Fatal(err)
+	}
+	// Without a symbol state there is no catalog to publish listing dates into.
+	if err := EnsureListDatesWithState(sess, nil, exchange, map[int32]*Instrument{sid: defaultInput}, nil); err == nil {
+		t.Fatal("listing-date discovery without a symbol state was accepted")
 	}
 	if got := exchange.calls.Load(); got != 2 {
 		t.Fatalf("FetchOHLCV calls = %d, want one per state", got)
@@ -839,8 +797,8 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	if explicitInput.ListMs != 0 || defaultInput.ListMs != 0 {
 		t.Fatalf("caller inputs were mutated: explicit=%+v default=%+v", explicitInput, defaultInput)
 	}
-	explicitAfter := explicitState.GetSymbolByID(sid)
-	defaultAfter := defaultState.GetSymbolByID(sid)
+	explicitAfter := explicitState.BySID(sid)
+	defaultAfter := defaultState.BySID(sid)
 	if explicitAfter == nil || explicitAfter.ListMs != 123_000 || explicitAfter == explicitBefore {
 		t.Fatalf("explicit state snapshot = %+v, before=%p", explicitAfter, explicitBefore)
 	}
@@ -859,22 +817,22 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 func TestEnsureListDatesDoesNotUpdateReplacementCatalog(t *testing.T) {
 	oldQuestDB := IsQuestDB
 	oldBacktest := core.BackTestMode
-	oldNoDownload := config.Data.BTNoKlineDownload
+	oldNoDownload := DefaultConfig().BTNoKlineDownload
 	oldNetDisable := core.NetDisable
 	IsQuestDB = false
 	core.BackTestMode = false
-	config.Data.BTNoKlineDownload = false
+	DefaultConfig().BTNoKlineDownload = false
 	core.NetDisable = false
 	t.Cleanup(func() {
 		IsQuestDB = oldQuestDB
 		core.BackTestMode = oldBacktest
-		config.Data.BTNoKlineDownload = oldNoDownload
+		DefaultConfig().BTNoKlineDownload = oldNoDownload
 		core.NetDisable = oldNetDisable
 	})
 
-	state := NewSymbolState()
-	oldItem := &ExSymbol{ID: 11, Exchange: "test", Market: banexg.MarketSpot, Symbol: "OLD/USDT"}
-	state.CacheExSymbol(oldItem)
+	state := NewCatalog()
+	oldItem := &Instrument{ID: 11, Scope: "test", Kind: KindSpot, Symbol: "OLD/USDT", Base: "OLD", Quote: "USDT"}
+	state.Cache(oldItem)
 	started := make(chan struct{})
 	release := make(chan struct{})
 	exchange := &listDateExchange{
@@ -885,18 +843,18 @@ func TestEnsureListDatesDoesNotUpdateReplacementCatalog(t *testing.T) {
 	db := &setAggRulesDBStub{item: oldItem}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		done <- EnsureListDatesWithState(New(db), state, exchange, map[int32]*ExSymbol{oldItem.ID: oldItem}, nil)
+		done <- EnsureListDatesWithState(New(db), state, exchange, map[int32]*Instrument{oldItem.ID: oldItem}, nil)
 	}()
 	<-started
-	newItem := &ExSymbol{ID: oldItem.ID + 1, Exchange: "test", Market: banexg.MarketSpot, Symbol: "NEW/USDT"}
-	if err := state.SetExSymbols([]*ExSymbol{newItem}); err != nil {
+	newItem := &Instrument{ID: oldItem.ID + 1, Scope: "test", Kind: KindSpot, Symbol: "NEW/USDT", Base: "NEW", Quote: "USDT"}
+	if err := state.SetInstruments([]*Instrument{newItem}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if got := state.GetSymbolByID(newItem.ID); got == nil || got.Symbol != newItem.Symbol || got.ListMs != 0 {
+	if got := state.BySID(newItem.ID); got == nil || got.Symbol != newItem.Symbol || got.ListMs != 0 {
 		t.Fatalf("replacement catalog was overwritten: %+v", got)
 	}
 	if got := db.execs.Load(); got != 0 {
@@ -929,7 +887,7 @@ func (e *listDateExchange) FetchOHLCV(string, string, int64, int, map[string]int
 }
 
 type setAggRulesDBStub struct {
-	item  *ExSymbol
+	item  *Instrument
 	execs atomic.Int32
 }
 
@@ -946,20 +904,8 @@ func (s *setAggRulesDBStub) QueryRow(_ context.Context, sql string, _ ...interfa
 	if row, ok := metadataTestQueryRow(sql); ok {
 		return row
 	}
-	if strings.Contains(sql, "LATEST BY sid") {
-		item := *s.item
-		return symbolStateRowStub{scan: func(dest ...interface{}) error {
-			*dest[0].(*int32) = item.ID
-			*dest[1].(*string) = item.Exchange
-			*dest[2].(*string) = item.ExgReal
-			*dest[3].(*string) = item.Market
-			*dest[4].(*string) = item.Symbol
-			*dest[5].(*bool) = item.Combined
-			*dest[6].(*int64) = item.ListMs
-			*dest[7].(*int64) = item.DelistMs
-			*dest[8].(*string) = item.AggRules
-			return nil
-		}}
+	if strings.Contains(sql, "LATEST BY sid") || strings.HasSuffix(sql, "FROM instrument WHERE sid = $1") {
+		return instrumentFakeRow(s.item)
 	}
 	if strings.Contains(sql, "SELECT max(ts)") {
 		return symbolStateRowStub{scan: func(dest ...interface{}) error {
@@ -987,7 +933,7 @@ type sidAllocDBStub struct {
 	mu         sync.Mutex
 	maxID      int32
 	ids        []int32
-	items      map[int32]ExSymbol
+	items      map[int32]Instrument
 	identities map[string]int32
 	hideMax    bool
 	maxErr     error
@@ -996,36 +942,17 @@ type sidAllocDBStub struct {
 }
 
 func (s *sidAllocDBStub) Exec(_ context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
-	if !strings.Contains(sql, "INSERT INTO exsymbol") {
+	if !strings.Contains(sql, "INSERT INTO instrument_q (") {
 		return pgconn.CommandTag{}, errors.New("unexpected Exec: " + sql)
 	}
 	if s.execDelay > 0 {
 		time.Sleep(s.execDelay)
 	}
-	sid := args[0].(int32)
-	item := ExSymbol{ID: sid}
-	if len(args) == 9 {
-		item.Exchange = args[1].(string)
-		item.ExgReal = args[2].(string)
-		item.Market = args[3].(string)
-		item.Symbol = args[4].(string)
-		item.Combined = args[5].(bool)
-		item.ListMs = args[6].(int64)
-		item.DelistMs = args[7].(int64)
-		item.AggRules = args[8].(string)
-	} else {
-		item.Exchange = args[2].(string)
-		item.ExgReal = args[3].(string)
-		item.Market = args[4].(string)
-		item.Symbol = args[5].(string)
-		item.Combined = args[6].(bool)
-		item.ListMs = args[7].(int64)
-		item.DelistMs = args[8].(int64)
-		item.AggRules = args[9].(string)
-	}
+	item := *instrumentFromArgs(args)
+	sid := item.ID
 	s.mu.Lock()
 	if s.items == nil {
-		s.items = make(map[int32]ExSymbol)
+		s.items = make(map[int32]Instrument)
 	}
 	s.ids = append(s.ids, sid)
 	s.items[sid] = item
@@ -1047,7 +974,7 @@ func (s *sidAllocDBStub) QueryRow(_ context.Context, sql string, args ...interfa
 	if s.queryDelay > 0 {
 		time.Sleep(s.queryDelay)
 	}
-	if strings.Contains(sql, "SELECT max(id) FROM exsymbol") || strings.Contains(sql, "SELECT max(sid) FROM exsymbol_q") {
+	if strings.Contains(sql, "SELECT max(sid) FROM instrument") {
 		if s.maxErr != nil {
 			return sidAllocRowStub{err: s.maxErr}
 		}
@@ -1059,17 +986,13 @@ func (s *sidAllocDBStub) QueryRow(_ context.Context, sql string, args ...interfa
 		}
 		return sidAllocRowStub{maxID: &maxID}
 	}
-	if strings.Contains(sql, "INSERT INTO exsymbol (") {
-		sid := args[0].(int32)
-		item := ExSymbol{
-			ID: sid, Exchange: args[1].(string), ExgReal: args[2].(string), Market: args[3].(string),
-			Symbol: args[4].(string), Combined: args[5].(bool), ListMs: args[6].(int64),
-			DelistMs: args[7].(int64), AggRules: args[8].(string),
-		}
-		key := exSymbolKey(item.Exchange, item.Market, item.Symbol)
+	if strings.Contains(sql, "INSERT INTO instrument (") {
+		item := *instrumentFromArgs(args)
+		sid := item.ID
+		key := instrumentKey(item.Scope, item.Symbol)
 		s.mu.Lock()
 		if s.items == nil {
-			s.items = make(map[int32]ExSymbol)
+			s.items = make(map[int32]Instrument)
 		}
 		if s.identities == nil {
 			s.identities = make(map[string]int32)
@@ -1088,9 +1011,19 @@ func (s *sidAllocDBStub) QueryRow(_ context.Context, sql string, args ...interfa
 		return sidAllocRowStub{item: &item}
 	}
 	if strings.Contains(sql, "LATEST BY sid") {
-		sid := args[0].(int32)
 		s.mu.Lock()
-		item, ok := s.items[sid]
+		var item Instrument
+		ok := false
+		if sid, bySID := args[0].(int32); bySID {
+			item, ok = s.items[sid]
+		} else {
+			// canonical lookup by (scope, symbol)
+			for _, cur := range s.items {
+				if cur.Scope == args[0].(string) && cur.Symbol == args[1].(string) && (!ok || cur.ID < item.ID) {
+					item, ok = cur, true
+				}
+			}
+		}
 		s.mu.Unlock()
 		if !ok {
 			return sidAllocRowStub{err: pgx.ErrNoRows}
@@ -1106,7 +1039,7 @@ func (s *sidAllocDBStub) CopyFrom(context.Context, pgx.Identifier, []string, pgx
 
 type sidAllocRowStub struct {
 	maxID *int32
-	item  *ExSymbol
+	item  *Instrument
 	err   error
 }
 
@@ -1118,15 +1051,5 @@ func (r sidAllocRowStub) Scan(dest ...interface{}) error {
 		*dest[0].(**int32) = r.maxID
 		return nil
 	}
-	item := r.item
-	*dest[0].(*int32) = item.ID
-	*dest[1].(*string) = item.Exchange
-	*dest[2].(*string) = item.ExgReal
-	*dest[3].(*string) = item.Market
-	*dest[4].(*string) = item.Symbol
-	*dest[5].(*bool) = item.Combined
-	*dest[6].(*int64) = item.ListMs
-	*dest[7].(*int64) = item.DelistMs
-	*dest[8].(*string) = item.AggRules
-	return nil
+	return fakeScan(dest, instrumentRowValues(r.item))
 }

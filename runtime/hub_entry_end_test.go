@@ -128,7 +128,7 @@ func hubEndFixture(t *testing.T) *hubTSFixture {
 	return f
 }
 
-var endSymbol = &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+var endSymbol = &orm.Instrument{ID: 1, Symbol: "BTC"}
 
 func TestHubEntryExpiryDeliversExitFillOnceAcrossRestart(t *testing.T) {
 	f := hubEndFixture(t)
@@ -161,7 +161,7 @@ func TestHubEntryExpiryDeliversExitFillOnceAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restarted.CleanUp()
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: endSymbol, TimeFrame: "1m"}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: endSymbol, TimeFrame: "1m"}
 	job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestHubEntryEndDeliveryIsDurableUntilJobsBound(t *testing.T) {
 			tags = append(tags, view.ExitTag)
 			mu.Unlock()
 		}
-	}}, Symbol: endSymbol, TimeFrame: "1m"}
+	}}, Ins: endSymbol, TimeFrame: "1m"}
 	job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
@@ -318,7 +318,7 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 		t.Fatal(rerr)
 	}
 	defer restarted.CleanUp()
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: endSymbol, TimeFrame: "ws"}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: endSymbol, TimeFrame: "ws"}
 	job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	_ = restarted.BindJobs([]*strat.StratJob{job})
 	time.Sleep(250 * time.Millisecond)
@@ -368,7 +368,7 @@ func TestHubEntryEndCallbackCanReenter(t *testing.T) {
 	}
 	t.Cleanup(func() { mgr.CleanUp() })
 	f.manager = mgr
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: endSymbol, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: endSymbol, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
 	job.Strat.OnOrderChange = func(j *strat.StratJob, od *ormo.InOutOrder, kind int) {
 		if kind == strat.OdChgExitFill && od.ExitTag == core.ExitTagEntExp && od.Status == ormo.InOutStatusDelete {
 			mu.Lock()
@@ -421,7 +421,7 @@ func TestHubDroppedEntryCallbackRequestIsFlushed(t *testing.T) {
 	t.Cleanup(func() { mgr.CleanUp() })
 	var mu sync.Mutex
 	drops := 0
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: endSymbol, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: endSymbol, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
 	job.Strat.OnOrderChange = func(j *strat.StratJob, od *ormo.InOutOrder, kind int) {
 		if kind == strat.OdChgExitFill && od.Status == ormo.InOutStatusDelete && od.EnterTag == "tiny" {
 			mu.Lock()

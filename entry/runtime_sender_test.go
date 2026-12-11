@@ -12,10 +12,11 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 type senderEntryExchange struct {
@@ -44,10 +45,29 @@ func (e *senderEntryExchange) Close() *errs.Error { e.closed.Add(1); return nil 
 func senderEntryFixture(t *testing.T, dir, env string, raw *senderEntryExchange) (*explicitEntrySession, *config.Snapshot) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, exchange: raw}
+	// the venue session of the process: owned by the caller of the session, shared by its runtimes
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, markets: map[string]*exg.Markets{senderEntryMarkets: exg.MarketsOf(raw)}}
 	t.Cleanup(session.close)
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: env, MarketType: banexg.MarketLinear, Exchange: &config.ExchangeConfig{Name: "senderentry"}, Accounts: map[string]*config.AccountConfig{"trade": {}, "observe": {NoTrade: true}}, StakeCurrency: []string{"USDT"}}, dir, "", nil)
+	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: env, Markets: config.SingleMarket("crypto", "senderentry", banexg.MarketLinear), BaseCurrency: "USDT", Accounts: map[string]*config.AccountConfig{"trade": {}, "observe": {NoTrade: true}}}, dir, "", nil)
 	return session, snapshot
+}
+
+const senderEntryMarkets = "senderentry"
+
+// senderEntryRuntime composes a runtime the way explicitEntrySession.newRuntime does (composeRuntime), over the
+// fixture's venue session.
+func senderEntryRuntime(session *explicitEntrySession, snapshot *config.Snapshot, mode string) (*runtime.Runtime, *errs.Error) {
+	return session.composeRuntime(session.ctx, snapshot, mode, 0, session.markets[senderEntryMarkets])
+}
+
+// senderEntryVenue is the trading venue session the runtime's market resolves to.
+func senderEntryVenue(t *testing.T, rt *runtime.Runtime) banexg.BanExchange {
+	t.Helper()
+	exchange, err := rt.Markets.First().TradeExchange()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exchange
 }
 func senderEntryKey() execution.AccountKey {
 	return execution.AccountKey{VenueSessionIdentity: "senderentry:" + core.RunEnvProd, Account: "trade", SettlementDomain: "USDT"}
@@ -59,14 +79,14 @@ func TestEntryProductionConstructorFencesPhysicalSender(t *testing.T) {
 			dir := t.TempDir()
 			raw := &senderEntryExchange{}
 			session, snapshot := senderEntryFixture(t, dir, core.RunEnvProd, raw)
-			rt, err := session.newStorageRuntime(snapshot, mode, 0)
+			rt, err := senderEntryRuntime(session, snapshot, mode)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !execution.IsLegacyExchange(rt.Exchange) || rt.BizDeps().Exchange != rt.Exchange {
+			if !execution.IsLegacyExchange(senderEntryVenue(t, rt)) || rt.BizDeps().Markets != rt.Markets {
 				t.Fatal("entry passed an unfenced exchange")
 			}
-			if _, err := rt.Exchange.CreateOrder("BTC", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: "observe"}); err == nil {
+			if _, err := senderEntryVenue(t, rt).CreateOrder("BTC", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: "observe"}); err == nil {
 				t.Fatal("no-trade account mutated venue")
 			}
 			key := senderEntryKey()
@@ -115,7 +135,7 @@ func TestEntrySenderLeaseChild(t *testing.T) {
 func TestEntryProductionConstructorRejectsExistingSharedSender(t *testing.T) {
 	dir := t.TempDir()
 	session, snapshot := senderEntryFixture(t, dir, core.RunEnvProd, &senderEntryExchange{})
-	paper, err := execution.NewPaperAdapter(decimal.NewFromInt(100), decimal.NewFromInt(0), decimal.NewFromInt(0))
+	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(100), dnum.NewFromInt(0), dnum.NewFromInt(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +143,7 @@ func TestEntryProductionConstructorRejectsExistingSharedSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.newStorageRuntime(snapshot, core.RunModeLive, 0); err == nil {
+	if _, err := senderEntryRuntime(session, snapshot, core.RunModeLive); err == nil {
 		t.Fatal("legacy entry admitted beside shared sender")
 	}
 }
@@ -132,15 +152,18 @@ func TestEntrySenderRuntimeCloseWaitsActualSDKCall(t *testing.T) {
 	dir := t.TempDir()
 	raw := &senderEntryExchange{started: make(chan struct{}), release: make(chan struct{})}
 	session, snapshot := senderEntryFixture(t, dir, core.RunEnvProd, raw)
-	rt, err := session.newStorageRuntime(snapshot, core.RunModeLive, 0)
+	rt, err := senderEntryRuntime(session, snapshot, core.RunModeLive)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result := make(chan *errs.Error, 1)
-	go func() { _, err := rt.Exchange.CreateOrder("BTC", "market", "buy", 1, 0, nil); result <- err }()
+	go func() {
+		_, err := senderEntryVenue(t, rt).CreateOrder("BTC", "market", "buy", 1, 0, nil)
+		result <- err
+	}()
 	<-raw.started
 	rt.Stop()
-	if _, err := rt.Exchange.CreateOrder("BTC", "market", "buy", 1, 0, nil); err == nil {
+	if _, err := senderEntryVenue(t, rt).CreateOrder("BTC", "market", "buy", 1, 0, nil); err == nil {
 		t.Fatal("stopped runtime admitted another mutation")
 	}
 	done := make(chan struct{})
@@ -169,11 +192,11 @@ func TestEntryHistoricalDataAndDryRunDoNotLeaseSender(t *testing.T) {
 		t.Run(item.env+"-"+item.mode, func(t *testing.T) {
 			dir := t.TempDir()
 			session, snapshot := senderEntryFixture(t, dir, item.env, &senderEntryExchange{})
-			rt, err := session.newStorageRuntime(snapshot, item.mode, 0)
+			rt, err := senderEntryRuntime(session, snapshot, item.mode)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if execution.IsLegacyExchange(rt.Exchange) {
+			if execution.IsLegacyExchange(senderEntryVenue(t, rt)) {
 				t.Fatal("nonproduction sender fenced")
 			}
 			if _, err := os.Stat(filepath.Join(dir, "execution", "leases")); !os.IsNotExist(err) {

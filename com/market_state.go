@@ -4,14 +4,11 @@ import (
 	"maps"
 	"sync"
 	"sync/atomic"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banexg"
 )
 
 // PairCopiedState owns crawler progress for one Runtime.
 type PairCopiedState struct {
-	values       map[string][2]int64
+	values       map[int32][2]int64
 	lastBarMs    atomic.Int64
 	lastCopiedMs atomic.Int64
 	lock         sync.RWMutex
@@ -19,15 +16,15 @@ type PairCopiedState struct {
 
 // NewPairCopiedState creates isolated crawler progress.
 func NewPairCopiedState() *PairCopiedState {
-	return &PairCopiedState{values: make(map[string][2]int64)}
+	return &PairCopiedState{values: make(map[int32][2]int64)}
 }
 
-func (s *PairCopiedState) SetPairMsAt(nowMS int64, pair string, barMS, waitMS int64) {
+func (s *PairCopiedState) SetPairMsAt(nowMS int64, sid int32, barMS, waitMS int64) {
 	if s == nil {
 		return
 	}
 	s.lock.Lock()
-	s.values[pair] = [2]int64{barMS, waitMS}
+	s.values[sid] = [2]int64{barMS, waitMS}
 	atomicMax(&s.lastBarMs, barMS)
 	atomicMax(&s.lastCopiedMs, nowMS)
 	s.lock.Unlock()
@@ -63,7 +60,7 @@ func (s *PairCopiedState) LastCopiedMs() int64 {
 	return s.lastCopiedMs.Load()
 }
 
-func (s *PairCopiedState) GetPairCopieds() map[string][2]int64 {
+func (s *PairCopiedState) GetPairCopieds() map[int32][2]int64 {
 	if s == nil {
 		return nil
 	}
@@ -73,22 +70,22 @@ func (s *PairCopiedState) GetPairCopieds() map[string][2]int64 {
 	return data
 }
 
-func (s *PairCopiedState) GetPairCopied(pair string) [2]int64 {
+func (s *PairCopiedState) GetPairCopied(sid int32) [2]int64 {
 	if s == nil {
 		return [2]int64{}
 	}
 	s.lock.RLock()
 	defer s.lock.RUnlock()
-	return s.values[pair]
+	return s.values[sid]
 }
 
-func (s *PairCopiedState) DelPairCopieds(keys ...string) {
+func (s *PairCopiedState) DelPairCopieds(keys ...int32) {
 	if s == nil {
 		return
 	}
 	s.lock.Lock()
 	if len(keys) == 0 {
-		s.values = make(map[string][2]int64)
+		s.values = make(map[int32][2]int64)
 		s.lastBarMs.Store(0)
 		s.lastCopiedMs.Store(0)
 	} else {
@@ -113,7 +110,7 @@ func (s *PairCopiedState) DelPairCopieds(keys ...string) {
 	s.lock.Unlock()
 }
 
-func (s *PairCopiedState) SetPairCopieds(items map[string][2]int64) {
+func (s *PairCopiedState) SetPairCopieds(items map[int32][2]int64) {
 	if s == nil {
 		return
 	}
@@ -131,17 +128,9 @@ type MarketState struct {
 	PairCopied *PairCopiedState
 }
 
-func NewMarketState(exgName string) *MarketState {
-	return NewMarketStateWithExchange(exgName, nil)
-}
-
-// NewMarketStateWithExchange binds exchange-owned symbol semantics at the
-// composition boundary while keeping PriceState's hot path typed and local.
-func NewMarketStateWithExchange(exgName string, exchange banexg.BanExchange) *MarketState {
-	return &MarketState{
-		Prices:     NewPriceStateWithStrategy(exgName, exg.NewPriceSymbolParser(exgName, exchange)),
-		PairCopied: NewPairCopiedState(),
-	}
+// NewMarketState creates the empty price and crawler-progress tables of one Runtime.
+func NewMarketState() *MarketState {
+	return &MarketState{Prices: NewPriceState(), PairCopied: NewPairCopiedState()}
 }
 
 func (m *MarketState) Reset() {

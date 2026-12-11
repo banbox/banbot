@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/exg"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,20 +15,11 @@ import (
 )
 
 func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
-	oldData, oldDataDir, oldTimeRange := config.Data, config.DataDir, config.TimeRange
-	t.Cleanup(func() {
-		config.Data, config.DataDir, config.TimeRange = oldData, oldDataDir, oldTimeRange
-	})
-
-	globalDir := t.TempDir()
+	// the process directory is not the runtime's: the back-test must write under the runtime directory
+	oldDataDir := config.DataDir
+	t.Cleanup(func() { config.DataDir = oldDataDir })
+	config.DataDir = t.TempDir()
 	runtimeDir := t.TempDir()
-	globalConfig := config.Config{
-		TimeRange:     &config.TimeTuple{StartMS: 900, EndMS: 1_000},
-		StakeCurrency: []string{"USDT"},
-	}
-	config.Data = globalConfig
-	config.DataDir = globalDir
-	config.TimeRange = globalConfig.TimeRange
 
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -35,16 +27,15 @@ func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 	}
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.ExgName, coreState.Market = "test", "spot"
 	runtimeConfig := config.NewSnapshotWithDirs(&config.Config{
-		TimeRange:     &config.TimeTuple{StartMS: 100, EndMS: 200},
-		StakeCurrency: []string{"USDT"},
-		BTStrict:      true,
-		Accounts:      map[string]*config.AccountConfig{"default": {}},
+		TimeRange:    &config.TimeTuple{StartMS: 100, EndMS: 200},
+		BaseCurrency: "USDT",
+		BTStrict:     true,
+		Accounts:     map[string]*config.AccountConfig{"default": {}},
 	}, runtimeDir, "")
 	deps := biz.RuntimeDeps{
 		Core: coreState, Clock: btime.NewClockState(true, nil), Config: runtimeConfig,
-		Symbols: orm.NewSymbolStateWithIdentity("test", "spot"), Exchange: newBacktestRuntimeExchangeStub("test", "spot"),
+		Symbols: orm.NewCatalogForVenue("test"), Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")),
 	}
 
 	trader := newBacktestTraderForTest(t, deps)
@@ -78,10 +69,6 @@ func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 }
 
 func TestExplicitBacktestUsesRuntimeDownloadPolicy(t *testing.T) {
-	oldData := config.Data
-	t.Cleanup(func() { config.Data = oldData })
-	config.Data.BTNoKlineDownload = false
-
 	coreState, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +86,7 @@ func TestExplicitBacktestUsesRuntimeDownloadPolicy(t *testing.T) {
 }
 
 func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Exchange: newBacktestRuntimeExchangeStub("test", "spot")})
+	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))})
 	deps.Clock = nil
 	_, err := NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "clock") {
@@ -108,7 +95,7 @@ func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
 }
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Exchange: &banexg.Exchange{}})
+	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))})
 	deps.Orders = nil
 	_, err := NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "order state") {

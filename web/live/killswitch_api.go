@@ -28,9 +28,6 @@ var (
 // initKillSwitch binds the process-wide kill switch to this runtime: state file under the data directory,
 // notification routing, and restoration of a switch tripped before the last restart.
 func (h *apiHandlers) initKillSwitch() {
-	if !h.runtime() {
-		return
-	}
 	if h.deps.Notifications != nil {
 		biz.SetApprovalNotifier(h.deps.Notifications.SendMsg)
 	} else {

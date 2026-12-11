@@ -7,11 +7,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 	"testing"
 )
 
@@ -251,22 +251,22 @@ func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 		return adapter
 	})
 	od := f.entry(t, &strat.EnterReq{Tag: "stop", Amount: 1, StopLoss: 95})
-	if err := f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "cs-allocation", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: decimal.NewFromInt(-500)}, {Strategy: "cs", Amount: decimal.NewFromInt(500)}}, AtMS: 101}); err != nil {
+	if err := f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "cs-allocation", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
 	i := f.bridge.Instruments["BTC"]
-	f.bridge.Risk.StrategyGrossLimits["cs"] = decimal.NewFromInt(1000)
+	f.bridge.Risk.StrategyGrossLimits["cs"] = dnum.NewFromInt(1000)
 	if err := f.rt.SharedExecution().RegisterRiskPolicy("shared-risk-v1", f.bridge.Risk); err != nil {
 		t.Fatal(err)
 	}
 	q, _ := f.bridge.Quote("BTC", 101)
 	risk := f.bridge.Risk
-	risk.Marks = map[string]decimal.Decimal{"BTC": decimal.NewFromInt(100)}
+	risk.Marks = map[string]dnum.Dec{"BTC": dnum.NewFromInt(100)}
 	if err := f.rt.SharedExecution().Rebalance(execution.CombinedRebalance{PlanID: "factor-short", DecisionMS: 101, ExpiresMS: 1000, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: execution.VirtualLotID(od.Info["shared_lot"].(string)), SignedSteps: 10}, {Strategy: "cs", Lot: "factor", SignedSteps: -6}}}}, Risk: risk}, 101); err != nil {
 		t.Fatal(err)
 	}
 	adapter.partialDecrease = true
-	f.price = decimal.NewFromInt(90)
+	f.price = dnum.NewFromInt(90)
 	f.rt.Clock.SetTimeMS(102)
 	if err := f.manager.UpdateByDataSeries(nil, &orm.DataSeries{Sid: 1, Closed: true, EndMS: 102}); err == nil {
 		t.Fatal("partial decrease did not gate increase")
@@ -314,7 +314,7 @@ func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n := 0; n < 600; n++ {
-		if err := borrower.SharedExecution().CashEvent(execution.CashEvent{ID: fmt.Sprintf("historical/%d", n), Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: decimal.NewFromInt(-1)}, {Amount: decimal.NewFromInt(1)}}, AtMS: 101}); err != nil {
+		if err := borrower.SharedExecution().CashEvent(execution.CashEvent{ID: fmt.Sprintf("historical/%d", n), Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-1)}, {Amount: dnum.NewFromInt(1)}}, AtMS: 101}); err != nil {
 			t.Fatal(err)
 		}
 	}

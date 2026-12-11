@@ -17,38 +17,43 @@ import (
 	"testing"
 )
 
-func initApp() *errs.Error {
+// initApp loads the process configuration and returns the exchange built from
+// it; the exchange is owned by the caller, not by a package global.
+func initApp() (banexg.BanExchange, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
-	err := config.LoadConfig(&args)
+	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	config.Args.SetLog(true)
-	err = exg.Setup()
+	args.SetLog(true)
+	cfg := snapshot.View()
+	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return orm.Setup()
+	market, err := markets.Sole("strategy run test")
+	if err != nil {
+		return nil, err
+	}
+	orm.SetDefaultConfig(cfg)
+	return market.DataExchange(), orm.Setup()
 }
 
 func TestStratRun(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := initApp()
+	exchange, err := initApp()
 	if err != nil {
 		panic(err)
 	}
-	core.ExgName = "binance"
-	core.Market = "linear"
-	exchange := exg.Default
-	_, err = orm.LoadMarkets(exchange, false)
+	info := exchange.Info()
+	exgName, market := info.ID, info.MarketType
+	symbols := orm.NewCatalogForVenue(exgName)
+	_, err = orm.LoadMarketsWithSymbolState(symbols, exchange, false)
 	if err != nil {
 		panic(err)
 	}
-	err = orm.EnsureExgSymbols(exchange)
-	if err != nil {
-		panic(err)
-	}
+	prices := com.NewPriceState()
 	barNum := 300
 	tf := "1h"
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
@@ -56,24 +61,28 @@ func TestStratRun(t *testing.T) {
 		"ARPA/USDT:USDT", "SOL/USDT:USDT", "1000XEC/USDT:USDT", "DOGE/USDT:USDT", "MANA/USDT:USDT",
 		"SAND/USDT:USDT", "BLUR/USDT:USDT", "1000LUNC/USDT:USDT", "BCH/USDT:USDT", "ID/USDT:USDT",
 		"SFP/USDT:USDT", "WAVES/USDT:USDT", "CHZ/USDT:USDT", "MASK/USDT:USDT", "BNB/USDT:USDT"}
-	stagy := strat.New(&config.RunPolicyConfig{Name: "hammer"})
+	stagy := strat.NewState().NewStrategy(&config.RunPolicyConfig{Name: "hammer"})
 	if stagy == nil {
 		panic("load strategy fail")
 	}
-	accJobs := strat.GetJobs(config.DefAcc)
+	accJobs := make(map[string]map[string]*strat.StratJob)
+	envs := make(map[string]*ta.BarEnv)
+	if err = orm.EnsureCurSymbolsWithSymbolState(symbols, exchange, pairs); err != nil {
+		panic(err)
+	}
 	for _, symbol := range pairs {
-		exs, err := orm.GetExSymbolCur(symbol)
+		exs, err := symbols.Resolve(symbol)
 		if err != nil {
 			panic(err)
 		}
 		envKey := strings.Join([]string{symbol, tf}, "_")
-		env, _ := ta.NewBarEnv(core.ExgName, core.Market, symbol, tf)
+		env, _ := ta.NewBarEnv(exgName, market, symbol, tf)
 		env.MaxCache = core.NumTaCache
-		strat.Envs[envKey] = env
+		envs[envKey] = env
 		job := &strat.StratJob{
 			Strat:         stagy,
 			Env:           env,
-			Symbol:        exs,
+			Ins:           exs,
 			TimeFrame:     tf,
 			TPMaxs:        make(map[int64]float64),
 			CloseLong:     true,
@@ -104,9 +113,10 @@ func TestStratRun(t *testing.T) {
 		for _, pair := range pairs {
 			bar.Symbol = pair
 			envKey := strings.Join([]string{pair, tf}, "_")
-			env, _ := strat.Envs[envKey]
+			env, _ := envs[envKey]
 			env.OnBar(bar.Time, bar.Open, bar.High, bar.Low, bar.Close, bar.Volume, 0, 0, 0)
-			com.SetBarPrice(pair, bar.Close)
+			pairIns, _ := symbols.Resolve(pair)
+			prices.SetBarPriceAt(bar.Time, pairIns, bar.Close)
 			jobs, _ := accJobs[envKey]
 			for _, job := range jobs {
 				job.InitBar(nil)

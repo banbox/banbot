@@ -10,32 +10,32 @@ import (
 )
 
 func TestValidKlineDownloadRange(t *testing.T) {
-	exs := &ExSymbol{ListMs: 200, DelistMs: 800}
+	exs := &Instrument{ListMs: 200, DelistMs: 800}
 	start, end := validKlineDownloadRange(exs, 100, 900)
 	if start != 200 || end != 800 {
 		t.Fatalf("download range = %d/%d, want 200/800", start, end)
 	}
-	start, end = validKlineDownloadRange(&ExSymbol{}, 100, 900)
+	start, end = validKlineDownloadRange(&Instrument{}, 100, 900)
 	if start != 100 || end != 900 {
 		t.Fatalf("active download range = %d/%d, want 100/900", start, end)
 	}
-	start, end = validKlineDownloadRange(&ExSymbol{ListMs: 200, DelistMs: 800}, 100, 0)
+	start, end = validKlineDownloadRange(&Instrument{ListMs: 200, DelistMs: 800}, 100, 0)
 	if start != 200 || end != 800 {
 		t.Fatalf("unbounded delisted range = %d/%d, want 200/800", start, end)
 	}
-	start, end = validKlineDownloadRange(&ExSymbol{DelistMs: 800}, 900, 0)
+	start, end = validKlineDownloadRange(&Instrument{DelistMs: 800}, 900, 0)
 	if start != 900 || end != 800 {
 		t.Fatalf("post-delist range = %d/%d, want 900/800", start, end)
 	}
 }
 
 func TestRepairKlineWindowAlignsAndDoesNotClampDelistedTail(t *testing.T) {
-	exs := &ExSymbol{ListMs: 200, DelistMs: 800}
+	exs := &Instrument{ListMs: 200, DelistMs: 800}
 	start, end := repairKlineWindow(exs, 100, 950, 100)
 	if start != 200 || end != 900 {
 		t.Fatalf("repair range = %d/%d, want 200/900", start, end)
 	}
-	start, end = repairKlineWindow(&ExSymbol{ListMs: 201}, 100, 999, 100)
+	start, end = repairKlineWindow(&Instrument{ListMs: 201}, 100, 999, 100)
 	if start != 300 || end != 900 {
 		t.Fatalf("aligned repair range = %d/%d, want 300/900", start, end)
 	}
@@ -46,16 +46,9 @@ func TestRefreshAggPgReturnsRepairedWindow(t *testing.T) {
 		base = int64(1_700_000_100_000)
 		sid  = int32(-101)
 	)
-	lockAlignOff.Lock()
-	alignOffs[sid] = map[int64]int64{300_000: 0}
-	lockAlignOff.Unlock()
-	t.Cleanup(func() {
-		lockAlignOff.Lock()
-		delete(alignOffs, sid)
-		lockAlignOff.Unlock()
-	})
+	// The query handle has no bound exchange adapter, so the alignment offset is 0.
 	db := &visibilityDBStub{exec: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
-		if !strings.Contains(sql, "DELETE FROM kline_5m target") || !strings.Contains(sql, "INSERT INTO kline_5m") ||
+		if !strings.Contains(sql, `DELETE FROM "bar_crypto_5m" target`) || !strings.Contains(sql, `INSERT INTO "bar_crypto_5m"`) ||
 			!strings.Contains(sql, "SELECT $1::integer AS sid") ||
 			!strings.Contains(sql, "HAVING COUNT(*) = 5 OR ($4::bigint >") ||
 			!strings.Contains(sql, "ON CONFLICT (sid, time) DO UPDATE") {
@@ -63,7 +56,7 @@ func TestRefreshAggPgReturnsRepairedWindow(t *testing.T) {
 		}
 		return pgconn.NewCommandTag("INSERT 0 2"), nil
 	}}
-	start, end, err := New(db).refreshAggPg(NewKlineAgg("5m", "kline_5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "", 0)
+	start, end, err := New(db).refreshAggPg(BarFamilyByName(BarFamilyCrypto), NewKlineAgg("5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

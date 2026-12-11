@@ -20,20 +20,25 @@ func setup071(t *testing.T, slipBps, penaltyBps float64) *LocalOrderMgr {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode, state.EnvReal = true, true
-	state.Market = banexg.MarketLinear
+	state.BackTestMode, state.EnvReal = true, false
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}},
+		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: slipBps, BTGapBars: 3, BTGapMinHours: 48, BTDelistPenaltyBps: penaltyBps}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewSymbolState(), Exchange: &cleanupTestExchange{}, DefaultAccount: "cleanup-test"})
+	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
 	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	// a simulated account: its money and positions are an account ledger
+	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000})
 	return mgr
 }
 
-func open071(mgr *LocalOrderMgr, id int64, short bool, t0 int64) *ormo.InOutOrder {
+func open071(t *testing.T, mgr *LocalOrderMgr, id int64, short bool, t0 int64) *ormo.InOutOrder {
+	t.Helper()
 	od := cleanupPendingExit(id, "DEAD/USDT:USDT")
+	od.BindState(mgr.orderState())
 	od.Timeframe, od.ExitTag, od.Exit, od.EnterAt, od.Short = "1h", "", nil, t0, short
 	od.Enter.Average, od.Enter.Filled = 2.0, 1
+	seedLedgerOrdersForTest(t, mgr, od)
 	openOds, lock := mgr.orderState().GetOpenODs(mgr.Account)
 	lock.Lock()
 	openOds[id] = od
@@ -62,8 +67,8 @@ func TestDataGapExitUsesWorsePriceAndConfirmTime(t *testing.T) {
 			mgr := setup071(t, 0, 100)
 			recover := last + 100*hour // hole of 100h
 			mgr.clock.SetTimeMS(recover)
-			mgr.prices.SetBarPriceAt(last, "DEAD/USDT:USDT", 2.0)
-			od := open071(mgr, 1, tc.short, t0)
+			mgr.prices.SetBarPriceAt(last, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
+			od := open071(t, mgr, 1, tc.short, t0)
 			req := &strat.ExitReq{Tag: ExitTagDataGap, Dirt: core.OdDirtBoth, Force: true, GapNextOpen: tc.nextOpen, GapRecoverMS: recover}
 			if err := mgr.ExitAndFill([]*ormo.InOutOrder{od}, req); err != nil {
 				t.Fatal(err)
@@ -84,8 +89,8 @@ func TestDataGapExitUsesWorsePriceAndConfirmTime(t *testing.T) {
 		// 1h tf: threshold is >48h; a hole booked via the guard could never be shorter, but the rule is min(.,.)
 		recover := last + 30*hour
 		mgr.clock.SetTimeMS(recover)
-		mgr.prices.SetBarPriceAt(last, "DEAD/USDT:USDT", 2.0)
-		od := open071(mgr, 1, false, t0)
+		mgr.prices.SetBarPriceAt(last, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
+		od := open071(t, mgr, 1, false, t0)
 		req := &strat.ExitReq{Tag: ExitTagDataGap, Dirt: core.OdDirtBoth, Force: true, GapNextOpen: 1.8, GapRecoverMS: recover}
 		if err := mgr.ExitAndFill([]*ormo.InOutOrder{od}, req); err != nil {
 			t.Fatal(err)
@@ -104,8 +109,8 @@ func TestDelistExitPenalty(t *testing.T) {
 	for _, short := range []bool{false, true} {
 		mgr := setup071(t, 10, 100)
 		mgr.clock.SetTimeMS(last + 30*day)
-		mgr.prices.SetBarPriceAt(last, "DEAD/USDT:USDT", 2.0)
-		od := open071(mgr, 1, short, t0)
+		mgr.prices.SetBarPriceAt(last, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
+		od := open071(t, mgr, 1, short, t0)
 		if err := mgr.ExitAndFill([]*ormo.InOutOrder{od}, &strat.ExitReq{Tag: ExitTagDelist, Dirt: core.OdDirtBoth, Force: true}); err != nil {
 			t.Fatal(err)
 		}

@@ -14,7 +14,7 @@ import (
 
 func TestOrmQueries(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := initApp()
+	_, err := initApp()
 	if err != nil {
 		panic(err)
 	}
@@ -109,7 +109,9 @@ func runOrmoTest() (int64, *errs.Error) {
 	start := btime.TimeMS()
 
 	// 获取数据库连接
-	sess, conn, err := ormo.Conn(orm.DbTrades, true)
+	state := ormo.NewOrderState()
+	state.BindTradesPath(orm.DbTrades)
+	sess, conn, err := state.Conn(true)
 	if err != nil {
 		return -1, err
 	}

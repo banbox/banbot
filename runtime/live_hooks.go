@@ -124,7 +124,7 @@ func (r *Runtime) runStrategyShutdown() {
 	// Feeding has stopped: every intake was refused when Stop moved the phase;
 	// wait for the ones already running to leave.
 	r.callbackWait.Wait()
-	if r.Strategies == nil || strat.IsLegacyState(r.Strategies) {
+	if r.Strategies == nil {
 		return
 	}
 	strat.ExitStratJobsWithState(r.Strategies)
@@ -146,7 +146,7 @@ func (r *Runtime) batchFeed(sub *strat.DataSub, series *orm.DataSeries) {
 	if !enabled {
 		return
 	}
-	view, err := series.OHLCV(sub.ExSymbol)
+	view, err := series.OHLCV(sub.Ins)
 	if err != nil {
 		return
 	}
@@ -344,9 +344,14 @@ func (r *Runtime) publishSeries(sub *strat.DataSub, series *orm.DataSeries) {
 			row.Values[k] = v
 		}
 	}
-	exs := sub.ExSymbol
+	exs := sub.Ins
+	// Market is the label of the instrument's market ("" outside every market); observers key by the row's sid.
+	label := ""
+	if market := r.Symbols.MarketOf(exs); market != nil {
+		label = market.Label
+	}
 	msg := &data.SeriesMsg{
-		ExgName: exs.Exchange, Market: exs.Market, Pair: exs.Symbol,
+		Sid: exs.ID, Market: label,
 		NotifySeries: data.NotifySeries{TFSecs: int((series.EndMS - series.TimeMS) / 1000), Rows: []*orm.DataSeries{&row}},
 	}
 	select {

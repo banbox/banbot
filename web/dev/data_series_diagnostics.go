@@ -61,7 +61,7 @@ func (s *DevServer) getDataSourceCapabilities(c *fiber.Ctx) error {
 			flexible = len(frames) == 1 && multi
 			tables = make(map[string]string, len(frames))
 			for _, tf := range frames {
-				if info, _, err := base.ResolveDiagnosticSeries(s.Data.Catalog, name, tf); err == nil {
+				if info, _, err := base.ResolveDiagnosticSeries(s.Data.Catalog, name, tf, nil); err == nil {
 					tables[tf] = info.Binding.Table
 				}
 			}
@@ -121,20 +121,21 @@ func (s *DevServer) getDataSeriesDiagnostics(c *fiber.Ctx) error {
 	if deps == nil || deps.Catalog == nil || deps.Symbols == nil || deps.Storage == nil {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "data runtime is unavailable")
 	}
-	info, stored, err := base.ResolveDiagnosticSeries(deps.Catalog, args.Source, args.Timeframe)
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "source or timeframe is not available")
-	}
-	var symbol *orm.ExSymbol
+	var symbol *orm.Instrument
 	if args.SID > 0 {
-		symbol = deps.Symbols.GetSymbolByID(args.SID)
+		symbol = deps.Symbols.BySID(args.SID)
 		if symbol == nil {
 			return fiber.NewError(fiber.StatusNotFound, "symbol is not registered")
 		}
 	}
+	// K-lines are described and read from the bar table of the instrument's family.
+	info, stored, err := base.ResolveDiagnosticSeries(deps.Catalog, args.Source, args.Timeframe, symbol)
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "source or timeframe is not available")
+	}
 	ctx, cancel := context.WithTimeout(c.UserContext(), 8*time.Second)
 	defer cancel()
-	schema, err := base.ReadDiagnosticSeriesSchema(ctx, deps.Storage, info, stored)
+	schema, err := base.ReadDiagnosticSeriesSchema(ctx, deps.Storage, info, stored, symbol)
 	if err != nil {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "series schema could not be read")
 	}
@@ -143,9 +144,12 @@ func (s *DevServer) getDataSeriesDiagnostics(c *fiber.Ctx) error {
 		return c.JSON(result)
 	}
 	result.Symbol = symbol.Symbol
-	exchange, market, identityErr := deps.ResolveIdentity()
-	result.DownloadAvailable = identityErr == nil && symbol.Exchange == exchange && symbol.Market == market &&
-		seriesDownloadAvailable(deps, info.Name) && seriesDownloadSupportsSymbol(deps.Exchange, info.Name, symbol)
+	// a download runs on the data venue of the instrument's market; an instrument outside every market has none
+	if market := deps.Symbols.MarketOf(symbol); market != nil {
+		scoped := deps.ForMarket(market)
+		result.DownloadAvailable = scoped.Exchange != nil && seriesDownloadAvailable(scoped, info.Name) &&
+			seriesDownloadSupportsSymbol(scoped.Exchange, info.Name, symbol)
+	}
 	fields, err := base.DiagnosticValueFields(schema, args.Fields)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())

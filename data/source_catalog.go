@@ -11,14 +11,13 @@ import (
 // DataSourceCatalog owns the data sources available to one runtime.
 // The zero value is ready for use.
 type DataSourceCatalog struct {
-	mu        sync.RWMutex
-	sources   map[string]DataSource
-	statuses  map[string]*DataSourceStatus
-	factories map[string]DataSourceFactory
+	mu       sync.RWMutex
+	sources  map[string]DataSource
+	statuses map[string]*DataSourceStatus
 }
 
 // DataSourceFactory must return a fresh provider instance for every Runtime.
-// Use it for stateful providers; direct registrations are legacy-only.
+// Process-level registration accepts factories only.
 type DataSourceFactory func() DataSource
 
 // RuntimeDepsBinder allows runtime-scoped built-in data sources to bind
@@ -36,33 +35,60 @@ type HistoryDownloadController interface {
 
 func NewDataSourceCatalog() *DataSourceCatalog {
 	return &DataSourceCatalog{
-		sources:   make(map[string]DataSource),
-		statuses:  make(map[string]*DataSourceStatus),
-		factories: make(map[string]DataSourceFactory),
+		sources:  make(map[string]DataSource),
+		statuses: make(map[string]*DataSourceStatus),
 	}
+}
+
+// sourceDefinitions is the process-wide static registration table filled by
+// init-time RegisterDataSourceFactory / RegisterFuncDataSource calls. It holds
+// only factories (definitions); provider instances, status and subscriptions
+// live in the DataSourceCatalog owned by each Runtime.
+var sourceDefinitions = struct {
+	mu        sync.RWMutex
+	factories map[string]DataSourceFactory
+}{factories: make(map[string]DataSourceFactory)}
+
+// RegisterDataSourceFactory registers a data source definition for every
+// Runtime created afterwards. The factory must return a fresh provider on each
+// call; RuntimeCatalogFromRegisteredSources instantiates one per Runtime.
+func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
+	if name == "" {
+		return fmt.Errorf("data source factory name is required")
+	}
+	if factory == nil {
+		return fmt.Errorf("data source factory is nil")
+	}
+	src := factory()
+	if src == nil || src.Info() == nil || src.Info().Name != name {
+		return fmt.Errorf("data source factory returned nil source")
+	}
+	sourceDefinitions.mu.Lock()
+	defer sourceDefinitions.mu.Unlock()
+	if _, exists := sourceDefinitions.factories[name]; exists {
+		return fmt.Errorf("data source %q already registered", name)
+	}
+	sourceDefinitions.factories[name] = factory
+	return nil
 }
 
 // RuntimeCatalogFromRegisteredSources creates the explicit runtime catalog at
 // the process-registration boundary. Registrations remain process-scoped
-// definitions, while every Runtime receives its own catalog and status state.
+// definitions, while every Runtime receives its own catalog, provider
+// instances and status state.
 func RuntimeCatalogFromRegisteredSources() (*DataSourceCatalog, error) {
 	catalog := NewDataSourceCatalog()
-	legacyDataSourceCatalog.mu.RLock()
-	factories := make(map[string]DataSourceFactory, len(legacyDataSourceCatalog.factories))
-	for name, factory := range legacyDataSourceCatalog.factories {
+	sourceDefinitions.mu.RLock()
+	names := make([]string, 0, len(sourceDefinitions.factories))
+	factories := make(map[string]DataSourceFactory, len(sourceDefinitions.factories))
+	for name, factory := range sourceDefinitions.factories {
+		names = append(names, name)
 		factories[name] = factory
 	}
-	sources := make(map[string]DataSource, len(legacyDataSourceCatalog.sources))
-	for name, source := range legacyDataSourceCatalog.sources {
-		sources[name] = source
-	}
-	legacyDataSourceCatalog.mu.RUnlock()
-	for name := range sources {
-		factory := factories[name]
-		if factory == nil {
-			return nil, fmt.Errorf("data source %q is registered without a runtime factory; use RegisterDataSourceFactory", name)
-		}
-		source := factory()
+	sourceDefinitions.mu.RUnlock()
+	sort.Strings(names)
+	for _, name := range names {
+		source := factories[name]()
 		if source == nil || source.Info() == nil || source.Info().Name != name {
 			return nil, fmt.Errorf("data source factory %q returned an invalid source", name)
 		}
@@ -80,13 +106,10 @@ func (c *DataSourceCatalog) initLocked() {
 	if c.statuses == nil {
 		c.statuses = make(map[string]*DataSourceStatus)
 	}
-	if c.factories == nil {
-		c.factories = make(map[string]DataSourceFactory)
-	}
 }
 
-// RegisterDataSourceFactory registers a definition and retains the factory
-// needed to instantiate isolated providers for explicit Runtime catalogs.
+// RegisterDataSourceFactory adds one fresh provider built by factory to this
+// runtime catalog.
 func (c *DataSourceCatalog) RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
 	if name == "" {
 		return fmt.Errorf("data source factory name is required")
@@ -106,7 +129,6 @@ func (c *DataSourceCatalog) RegisterDataSourceFactory(name string, factory DataS
 	}
 	c.sources[name] = src
 	c.statuses[name] = newDataSourceStatus(src, src.Info())
-	c.factories[name] = factory
 	return nil
 }
 

@@ -29,6 +29,13 @@ func isolatedCode(err error) (string, rejectionScope, bool) {
 			return "", rejectionScope{}, false
 		case *venueMinimumError:
 			return "venue_minimum", rejectionScope{Instrument: v.Instrument}, true
+		case *OrderRejection:
+			// an order-entry rejection by the instrument's rules or the ledger concerns that instrument's
+			// entry only: it is excluded like any other refused entry, the account keeps running
+			if orderRejectCodes[v.Code] {
+				return v.Code, rejectionScope{Instrument: v.Instrument}, true
+			}
+			return "", rejectionScope{}, false
 		}
 	}
 	return "", rejectionScope{}, false

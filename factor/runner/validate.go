@@ -6,9 +6,9 @@ import (
 	"math"
 	"path/filepath"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/shopspring/decimal"
 )
 
 // ValidateReplayConfig checks deterministic replay choices without opening an
@@ -127,7 +127,7 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 				return errors.New("runner: account capital is smaller than strategy capital")
 			}
 			e := c.Execution
-			if len(e.Instruments) == 0 || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(decimal.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() {
+			if len(e.Instruments) == 0 || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() {
 				return errors.New("runner: paper execution requires instrument units and risk limits")
 			}
 			seen := map[string]bool{}

@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
 )
@@ -25,13 +24,8 @@ func runExplicitDataServer(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Close(); rt.Join() }()
 
-	exchangeFor, closeExchanges := session.spiderExchangeFactory(snapshot, rt.Exchange)
-	defer closeExchanges()
 	runtimeFor := biz.DataServerRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
-		if name == rt.Core.ExgName && market == rt.Core.Market {
-			return rt.DataDeps(), func() {}, nil
-		}
-		return newDevChildRuntime(session, snapshot, ctx, name, market, exchangeFor)
+		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})
 	server, err := biz.NewDataServer(runtimeFor, rt.Core.Log())
 	if err != nil {
@@ -53,13 +47,11 @@ func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Close(); rt.Join() }()
 
-	q, conn, err := rt.Storage.Conn(rt.Context())
+	q, conn, err := runtimeToolQueries(rt, snapshot.View(), "correlation", args.Market)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	q = q.WithSeriesSymbolState(rt.Symbols).WithExchange(rt.Exchange).
-		WithKlineRuntimeOptions(orm.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage))
 	deps := rt.BizDeps()
 	return biz.CalcCorrelationWithRuntimeDeps(args, &biz.CorrelationRuntimeDeps{
 		Queries: q, Runtime: &deps, Logger: rt.Core.Log(),
@@ -86,6 +78,7 @@ func NewRuntimeKlineConsistencyCommand() *cobra.Command {
 		},
 	}
 	bindCommonFlags(args, options, command.Flags(), true)
+	bindMarket(args, command.Flags())
 	return command
 }
 
@@ -100,19 +93,11 @@ func runExplicitKlineConsistency(args *config.CmdArgs, dumpPath string) error {
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	if snapshot.View().Exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange config is required")
-	}
-	q, conn, err := rt.Storage.Conn(rt.Context())
+	q, conn, err := runtimeToolQueries(rt, snapshot.View(), "live kline comparison", args.Market)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	q = q.WithSeriesSymbolState(rt.Symbols).WithExchange(rt.Exchange).
-		WithKlineRuntimeOptions(orm.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage))
-	if err := q.LoadExgSymbols(snapshot.View().Exchange.Name); err != nil {
-		return err
-	}
 	return biz.TestKLineConsistencyWithRuntimeDeps(snapshot.ParsePath(dumpPath), biz.KlineConsistencyDeps{
 		Queries: q, Symbols: rt.Symbols, Logger: rt.Core.Log(), Location: snapshot.Location(),
 	})

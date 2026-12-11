@@ -2,8 +2,8 @@ package biz
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"math"
-	"strings"
 	"sync"
 	"testing"
 
@@ -41,24 +41,24 @@ func newTSGridFundingMockExchange(marketType string, symbols ...string) *tsGridF
 				Amount: 0.0001, Price: 0.0001,
 				ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize,
 			},
-			Limits: &banexg.MarketLimits{
-				Amount: &banexg.LimitRange{Min: 0.0001, Max: 1_000_000},
-				Cost:   &banexg.LimitRange{Min: 1, Max: 10_000_000},
+			Limits: banexg.MarketLimits{
+				Amount: banexg.LimitRange{Min: 0.0001, Max: 1_000_000},
+				Cost:   banexg.LimitRange{Min: 1, Max: 10_000_000},
 			},
 		}
 	}
-	baseEx := &banexg.Exchange{
+	baseEx := exg.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: marketType,
-			Markets:    markets,
 		},
-	}
+		MarketStore: banexg.MarketStore{Markets: markets},
+	})
 	return &tsGridFundingMockExchange{BanExchange: baseEx, markets: markets, marketT: marketType}
 }
 
 func (e *tsGridFundingMockExchange) Info() *banexg.ExgInfo {
-	return &banexg.ExgInfo{ID: "binance", MarketType: e.marketT, Markets: e.markets}
+	return &banexg.ExgInfo{ID: "binance", MarketType: e.marketT}
 }
 
 func (e *tsGridFundingMockExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
@@ -100,7 +100,7 @@ func (e *tsGridFundingMockExchange) CalculateFee(string, string, string, float64
 	return &banexg.Fee{Currency: "USDT", Cost: 0, QuoteCost: 0}, nil
 }
 
-func feedTestSeriesBar(t *testing.T, trader *Trader, exs *orm.ExSymbol, tf string, barMS, tfMS int64, o, h, l, c float64, warmup bool) {
+func feedTestSeriesBar(t *testing.T, trader *Trader, exs *orm.Instrument, tf string, barMS, tfMS int64, o, h, l, c float64, warmup bool) {
 	t.Helper()
 	endMS := barMS + tfMS
 	trader.SetTimeMS(endMS)
@@ -266,23 +266,20 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	coreState.SetRunMode(core.RunModeBackTest)
 	coreState.BackTestMode = true
 	coreState.EnvReal = false
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
-	coreState.SetPairs([]string{symbol}, nil)
-
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(baseHour - 2*hourMS)
 
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	if setErr := symbols.CacheExSymbolChecked(exs); setErr != nil {
+	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
+	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	if setErr := symbols.CacheChecked(exs); setErr != nil {
 		t.Fatal(setErr)
 	}
+	coreState.SetPairs([]int32{exs.ID}, nil)
 
 	cfgData := &config.Config{
 		Name:          "ts-grid-refine",
-		MarketType:    banexg.MarketLinear,
+		Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
+		BaseCurrency:  "USDT",
 		StakeAmount:   100,
 		Leverage:      5,
 		OpenVolRate:   1,
@@ -300,7 +297,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-	market := com.NewMarketStateWithExchange("binance", exgMock)
+	market := com.NewMarketState()
 	deps := RuntimeDeps{
 		Core:           coreState,
 		Clock:          clock,
@@ -313,7 +310,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}},
 		AccountsMu:     &sync.RWMutex{},
 		Symbols:        symbols,
-		Exchange:       exgMock,
+		Markets:        marketsTyped(exgMock, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -323,12 +320,12 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	wallets := InitFakeWalletsWithRuntimeDeps(deps)
 	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
 
-	tfScores := map[string]map[string]float64{symbol: {"1h": 1.0}}
-	warms, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []string{symbol}, tfScores, deps.Orders)
+	tfScores := map[int32]map[string]float64{exs.ID: {"1h": 1.0}}
+	warms, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, tfScores, deps.Orders)
 	if loadErr != nil {
 		t.Fatalf("LoadStratJobsWithState: %v", loadErr)
 	}
-	if _, has5m := warms[symbol]["5m"]; !has5m {
+	if _, has5m := warms[exs.ID]["5m"]; !has5m {
 		t.Fatalf("expected TradeStrat.RefineTF='5m' to register 5m sub-bar subscription in warms, got %+v", warms)
 	}
 	if !coreState.OrderMatchTfsSnapshot()["5m"] {
@@ -346,7 +343,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	feedTestSeriesBar(t, &trader, exs, "1h", baseHour-hourMS, hourMS, 100, 101, 99, 100, true)
 	feedTestSeriesBar(t, &trader, exs, "1h", baseHour, hourMS, 100, 100.5, 99.5, 100, false)
 
-	job := deps.Strategies.LookupJob("default", symbol+"_1h", stratKey)
+	job := deps.Strategies.LookupJob("default", strat.Key(exs, "1h"), stratKey)
 	if job == nil {
 		t.Fatal("expected StratJob registered")
 	}
@@ -525,21 +522,22 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			RunPolicy:     []*config.RunPolicyConfig{{Name: stratKey, RefineTF: "5m"}},
 		}, t.TempDir(), "")
-		symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-		if cErr := symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}); cErr != nil {
+		symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+		refIns := ledgerInsForTest(1, symbol, orm.KindPerp)
+		if cErr := symbols.CacheChecked(refIns); cErr != nil {
 			t.Fatal(cErr)
 		}
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		stState := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, exgMock)
+		stState := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, marketsTyped(exgMock, banexg.MarketLinear))
 		stState.BindRuntimeAccounts(map[string]*config.AccountConfig{"default": {}})
-		warms, _, err := strat.LoadStratJobsWithState(stState, coreState, symbols, []string{symbol}, map[string]map[string]float64{symbol: {"1h": 1}}, ormo.NewOrderState())
+		warms, _, err := strat.LoadStratJobsWithState(stState, coreState, symbols, []*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := stState.RefineTimeFrame(stratKey, "1h"); got != "5m" {
 			t.Fatalf("RefineTimeFrame = %q, want 5m from YAML override", got)
 		}
-		if _, ok := warms[symbol]["5m"]; !ok {
+		if _, ok := warms[refIns.ID]["5m"]; !ok {
 			t.Fatalf("expected 5m in warms, got %+v", warms)
 		}
 	})
@@ -549,20 +547,16 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		t.Cleanup(coreState.Close)
 		coreState.SetRunMode(core.RunModeBackTest)
 		coreState.BackTestMode = true
-		coreState.Market = banexg.MarketLinear
-		coreState.IsContract = true
-		coreState.ExgName = "binance"
-		coreState.SetPairs([]string{symbol}, nil)
-
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)
-		exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}
-		symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-		if cErr := symbols.CacheExSymbolChecked(exs); cErr != nil {
+		exs := ledgerInsForTest(1, symbol, orm.KindPerp)
+		symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+		if cErr := symbols.CacheChecked(exs); cErr != nil {
 			t.Fatal(cErr)
 		}
+		coreState.SetPairs([]int32{exs.ID}, nil)
 		cfg := config.NewSnapshotWithDirs(&config.Config{
-			Name: "fallback-bt", MarketType: banexg.MarketLinear, StakeAmount: 100, Leverage: 5,
+			Name: "fallback-bt", Markets: config.SingleMarket("crypto", "binance", banexg.MarketLinear), BaseCurrency: "USDT", StakeAmount: 100, Leverage: 5,
 			WalletAmounts: map[string]float64{"USDT": 10_000},
 			Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
 			RunTimeframes: []string{"1h"}, Pairs: []string{symbol},
@@ -570,10 +564,10 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 		deps := RuntimeDeps{
-			Core: coreState, Clock: clock, Market: com.NewMarketStateWithExchange("binance", exgMock),
+			Core: coreState, Clock: clock, Market: com.NewMarketState(),
 			Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
 			Trading: NewTradingState(), Config: cfg, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Exchange: exgMock, DefaultAccount: "default",
+			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear), DefaultAccount: "default",
 		}
 		if err := BindRuntimeDeps(deps); err != nil {
 			t.Fatal(err)
@@ -581,7 +575,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 		InitFakeWalletsWithRuntimeDeps(deps)
 		InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
-		if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []string{symbol}, map[string]map[string]float64{symbol: {"1h": 1}}, deps.Orders); err != nil {
+		if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, map[int32]map[string]float64{exs.ID: {"1h": 1}}, deps.Orders); err != nil {
 			t.Fatal(err)
 		}
 		trader, err := NewTraderWithRuntimeDeps(deps)
@@ -628,21 +622,19 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		t.Cleanup(coreState.Close)
 		coreState.SetRunMode(core.RunModeBackTest)
 		coreState.BackTestMode = true
-		coreState.Market = banexg.MarketLinear
-		coreState.IsContract = true
-		coreState.ExgName = "binance"
 
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)
-		exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol}
-		symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-		if cErr := symbols.CacheExSymbolChecked(exs); cErr != nil {
+		exs := ledgerInsForTest(1, symbol, orm.KindPerp)
+		symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+		if cErr := symbols.CacheChecked(exs); cErr != nil {
 			t.Fatal(cErr)
 		}
 
 		cfg := config.NewSnapshotWithDirs(&config.Config{
 			Name:                  "ts-funding-sym",
-			MarketType:            banexg.MarketLinear,
+			Markets:               config.SingleMarket("crypto", "binance", banexg.MarketLinear),
+			BaseCurrency:          "USDT",
 			StakeAmount:           1000,
 			Leverage:              5,
 			BTNetCost:             0,
@@ -653,10 +645,10 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 		deps := RuntimeDeps{
-			Core: coreState, Clock: clock, Market: com.NewMarketStateWithExchange("binance", exgMock),
+			Core: coreState, Clock: clock, Market: com.NewMarketState(),
 			Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
 			Trading: NewTradingState(), Config: cfg, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Exchange: exgMock, DefaultAccount: "default",
+			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear), DefaultAccount: "default",
 		}
 		if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 			t.Fatal(bindErr)
@@ -664,7 +656,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 		wallets := InitFakeWalletsWithRuntimeDeps(deps)
 		InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
-		deps.Market.Prices.SetBarPriceAt(baseMS, symbol, 100.0)
+		deps.Market.Prices.SetBarPriceAt(baseMS, exs, 100.0)
 		mgr := deps.Trading.OrderManager("default").(*LocalOrderMgr)
 
 		// Open equal-notional 1000 USDT (10 contracts @ 100) Long + Short at baseMS (makeLocalAfterEnter bumps +1ms; pin EnterAt=baseMS for exact 10d comparison).
@@ -680,7 +672,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 
 		// Fill both entries at baseMS @ 100.0
 		clock.SetTimeMS(baseMS + 3600_000)
-		deps.Market.Prices.SetBarPriceAt(baseMS+3600_000, symbol, 100.0)
+		deps.Market.Prices.SetBarPriceAt(baseMS+3600_000, exs, 100.0)
 		fillEvt := orm.NewDataSeriesFromKline(exs, "1h", &banexg.Kline{
 			Time: baseMS, Open: 100, High: 100, Low: 100, Close: 100, Volume: 1000,
 		}, nil, true, true)
@@ -694,7 +686,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		// Exit both legs 10 days later at flat price 100.0.
 		exitMS := baseMS + 10*dayMS
 		clock.SetTimeMS(exitMS)
-		deps.Market.Prices.SetBarPriceAt(exitMS, symbol, 100.0)
+		deps.Market.Prices.SetBarPriceAt(exitMS, exs, 100.0)
 		if err := mgr.ExitAndFill([]*ormo.InOutOrder{longOd, shortOd}, &strat.ExitReq{Tag: "hedge_close", Dirt: core.OdDirtBoth, Force: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -746,17 +738,31 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		}
 	})
 
-	t.Run("inverse contract skips both long and short and tags funding_skipped", func(t *testing.T) {
-		for _, isShort := range []bool{false, true} {
-			od := &ormo.InOutOrder{
-				IOrder: &ormo.IOrder{Short: isShort, EnterAt: baseMS},
-				Enter:  &ormo.ExOrder{Average: 100, Filled: 10},
-				Exit:   &ormo.ExOrder{UpdateAt: baseMS + 10*dayMS, Fee: 0.5, FeeQuote: 0.5},
+	t.Run("inverse contract funds both sides on its coin notional, 1:1 hedge has zero net drift", func(t *testing.T) {
+		// 10 contracts of 100 USD at price 100 are worth 10 BTC: 36.5% for ten days is 0.1 BTC
+		ins := ledgerInsForTest(1, "BTC/USD:BTC", orm.KindPerp)
+		ins.Inverse, ins.Multiplier = true, 100
+		rig := newLedgerRigForTest(t, &config.Config{BTFundingApr: 36.5, Leverage: 5, BaseCurrency: "BTC",
+			WalletAmounts: map[string]float64{"BTC": 100}}, ins)
+		rig.at(baseMS, ins, 100)
+		longOd := rig.open(t, ins, 100, &strat.EnterReq{Tag: "hedge_long", Amount: 10})
+		shortOd := rig.open(t, ins, 100, &strat.EnterReq{Tag: "hedge_short", Short: true, Amount: 10})
+		longOd.EnterAt, shortOd.EnterAt = baseMS, baseMS
+		rig.at(exitTimeForTest(baseMS, dayMS), ins, 100)
+		rig.close(t, ins, 100, longOd, shortOd)
+		if l := longOd.Ledger(); l == nil || !l.Inverse || l.Currency != "BTC" || math.Abs(l.Funding+0.1) > 1e-9 || math.Abs(longOd.Profit+0.1) > 1e-9 {
+			t.Fatalf("inverse long ledger=%+v profit=%v, want 0.1 BTC paid", l, longOd.Profit)
+		}
+		if l := shortOd.Ledger(); l == nil || math.Abs(l.Funding-0.1) > 1e-9 || math.Abs(shortOd.Profit-0.1) > 1e-9 {
+			t.Fatalf("inverse short ledger=%+v profit=%v, want 0.1 BTC received", l, shortOd.Profit)
+		}
+		for _, od := range []*ormo.InOutOrder{longOd, shortOd} {
+			if od.GetInfoString("funding_mode") != "approx" || od.GetInfoString("funding_skipped") != "" || od.Exit.FeeQuote != 0 {
+				t.Fatalf("inverse short=%v: mode=%q skipped=%q exit fee=%v", od.Short, od.GetInfoString("funding_mode"), od.GetInfoString("funding_skipped"), od.Exit.FeeQuote)
 			}
-			addApproxFunding(od, 36.5, true, true, exitTimeForTest(baseMS, dayMS))
-			if od.Exit.FeeQuote != 0.5 || od.GetInfoFloat64("funding") != 0 || !strings.EqualFold(od.GetInfoString("funding_skipped"), "inverse") {
-				t.Fatalf("inverse short=%v must skip and tag inverse: fee=%v info=%q", isShort, od.Exit.FeeQuote, od.GetInfoString("funding_skipped"))
-			}
+		}
+		if got := rig.cash("BTC"); math.Abs(got-100) > 1e-9 {
+			t.Fatalf("inverse 1:1 hedge final wallet = %.8f BTC, want 100", got)
 		}
 	})
 }

@@ -32,20 +32,19 @@ WebUI顶部有[策略]/[回测]/[数据]/[实盘交易]四个选项。
 - 在概览导出绩效、分组指标，在订单页导出匹配的订单和累计成交，格式均可选 CSV 或 JSON。启用了 `bt_record_signals` 的回测还可从分析页下载模拟成交事件。
 - 在订单分析打开「叠加时序字段」，查询本地 K 线扩展列或已注册的自定义时序。数值可以绘图，原始取值表保留 NULL 和字段类型。
 - 资产页和对比页提供月度收益、30 日滚动 Sharpe 和日收益分布。对比页可用本地持有基准计算共同 UTC 日末区间的累计超额收益、跟踪误差和信息比率。旧报告缺少逐日权益或成交记录时，页面会显示相应提示。
+- 报表按品种自己的交易日统计（A 股的日线按交易日而非 UTC 日，收盘后成交归入当日），金额统一折算为账户基础货币（`base_currency`）。某币种缺少汇率时，对应订单不会按 0 计入，而是被排除并在报告中标注 `fxUnavailable`（指标表 `FX Unavailable`）。Sharpe/Sortino 的年化因子取自市场日历：加密货币等 24x7 市场为 365，单一市场为其每年交易日数（美股约 252，A 股约 243）；混合市场组合取各市场交易日的并集，因子为并集每年的日期数（含 24x7 品种恒为 365）。`detail.json` 的 `annualDays` 给出所用因子，`rejectCounts` 按原因（如 `below_lot`、`no_short`、`insufficient_funds`）统计被拒订单。
 
 ### 从命令行回测
 在`BanDataDir`环境变量指向目录下打开 `config.local.yml`（或`config.yml`），对重要的回测参数进行配置：
 
 ```yaml
-exchange: {name: binance}
-market_type: linear
-contract_type: swap
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
 leverage: 10
 time_start: "20251101"
 time_end: "20251112"
 stake_amount: 30
 pairs: [BTC, ETH]
-stake_currency: [USDT]
 wallet_amounts:
   USDT: 1000
 run_policy:
@@ -131,6 +130,11 @@ run_policy:
 
 `bt_gap_bars > 0` 时启用：品种相邻两根 K 线间缺口同时超过 `bt_gap_bars` 个周期和 `bt_gap_min_hours` 小时（默认 48）时，其未平仓订单被强平，退出标签 `data_gap`；数据已终止的品种按 6 小时的模拟时间巡检，强平标签 `delist`，成交价为最后有效 bar 收盘价再按 `bt_delist_penalty_bps` 向不利方向偏移。仅回测生效，实盘忽略。这两类退出由缺数据引起，不应当作策略信号。
 
+### 连续合约
+
+连续合约品种在回测中按换月表逐段读取各合约日线，策略看到拼接后的连续价格，订单落在真实合约、按原始价成交。换月时旧腿在换月 K 线上按旧合约的原始 K 线正常撮合（涨跌停、停牌与时段生效），新腿在同一根 K 线以新合约开盘价成交；旧腿无法成交时按 `close_retry_bars` 重试。规则与细节见[连续合约 · 换月时的持仓](./continuous_futures.md#roll_policy)，到期保护见[到期保护](./continuous_futures.md#expiry_guard)。
+
+
 ## 高级回测功能
 
 ### 超参数优化
@@ -180,13 +184,25 @@ charge_on_bomb: false
 
 `charge_on_bomb: false` 时，账户强平或权益耗尽正常结束回测，退出码可为 0；最终收益为 −100%、最大回撤 100%、后续权益为 0，不再开仓。`detail.json` 可出现 `liquidated`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason` 和 `liquidated_cause`（`margin_liquidation` / `equity_depleted`）。`charge_on_bomb: true` 会重置余额继续，相当于追加本金；不可把这种报告当作固定本金结果。
 
-回测中余额不足时，`detail.json` 会出现 `fundShortage`：`entryRejects`（因余额不足取消的入场，不出现在订单列表中）、`entryReduced`（按 `min_open_rate` 缩量开仓）、`marginTopUpOrders` / `marginTopUpFails`（补缴保证金失败的订单数 / 次数），`events` 记录前 1000 条明细（同一订单的补缴失败只记首次）。出现这些记录时，结果已受资金约束影响。
+回测中余额不足时，`detail.json` 会出现 `fundShortage`：`entryRejects`（因资金不足取消的入场，不出现在订单列表中）、`entryReduced`（按 `min_open_rate` 缩量开仓），`events` 记录前 1000 条明细。出现这些记录时，结果已受资金约束影响。
 
-普通时序报告包含 `detail.json`、订单 CSV/Gob 和资产/入场 HTML 等。`orders.csv` 的 `funding` 是近似资金费，`exitFee` 不包含它。写不出最终 `detail.json` 会返回非零错误；无效浮点指标可能为 JSON null，不能视为 0。因子/混合结果使用它们自己的状态、NAV 和账本字段，不能套用所有时序字段。
+### 记账模型
+
+规则集与手数、T+N、费用的说明见[交易规则](./trading_rules.md)，报告字段见[回测报告](./reports.md)。
+
+回测对所有市场使用同一套账本，规则来自品种所属市场的规则集（profile）：
+
+- 下单金额（`stake_amount`，基准货币）先按汇率换成品种的结算货币，再按手数/数量步长向下取整；价格、涨跌停与持仓一律用未复权的原始价，策略读到的价格是否复权见[复权](./adjustment.md)。
+- 现金品种（股票、现货）用结算货币的已结算现金买入，不自动换汇；保证金品种（合约、外汇）共用账户的自由保证金（权益 − 全额持有品种市值 − 已占用初始保证金）。权益跌到维持保证金时账户强平。
+- 账本拒绝的订单带类型化原因（如 `below_lot` 不足一手、`not_sellable` T+1 未到可卖、`no_short` 不可做空、`insufficient_funds`、`fx_unavailable` 缺汇率），写入订单 `Info.Reject` 并在日志中首次以 WARN 给出；按原因汇总的统计见[报告 · 拒单统计](./reports.md#rejects)。
+- 手续费逐项记录（佣金、印花税、过户费、交易所费），资金费、隔夜利息与分红单独计入订单盈亏，见订单 `Info.Ledger`；费用汇总见[报告 · 费用明细](./reports.md#fees)。
+- 换日、期货逐日盯市、资金费、分红除权/派息、拆股、到期/退市了结由行情与日历数据驱动；缺少汇率或标记价时账户估值报告为不可用，不会按 0 计（见[报告 · 缺少汇率时](./reports.md#fx_unavailable)）；分红与拆股的处理见[公司行为](./corp_actions.md)。跨币种估值的汇率来自 `fx_rates` 或本地已存的该货币对品种价格。
+
+输出文件的完整清单见[报告 · 输出文件](./reports.md#files)。普通时序报告包含 `detail.json`、订单 CSV/Gob 和资产/入场 HTML 等。`orders.csv` 的 `funding` 是近似资金费，`exitFee` 不包含它。写不出最终 `detail.json` 会返回非零错误；无效浮点指标可能为 JSON null，不能视为 0。因子/混合结果使用它们自己的状态、NAV 和账本字段，不能套用所有时序字段。
 
 ### 指标的采样单位
 
-比较报告时先检查指标单位。`opt.BTResult.WinRatePct` 是百分数，实盘统计接口的 `winRate` 是 0–1 比例。`CalcExpectancy` 将非负样本计为胜：期望值为胜率×平均盈利−败率×平均亏损绝对值，等于输入样本的算术平均；期望比率为 `(1 + avgWin/avgLoss) × winRate - 1`，无亏损样本时返回 0。
+比较报告时先检查指标单位，年化与风险指标的采样见[报告 · 采样单位](./reports.md#sampling)。`opt.BTResult.WinRatePct` 是百分数，实盘统计接口的 `winRate` 是 0–1 比例。`CalcExpectancy` 将非负样本计为胜：期望值为胜率×平均盈利−败率×平均亏损绝对值，等于输入样本的算术平均；期望比率为 `(1 + avgWin/avgLoss) × winRate - 1`，无亏损样本时返回 0。
 
 实盘面板传入的是每日收益 `dayProfits`，因此该期望值按日采样，不能标为每笔交易收益。当前 `opt.BTResult` 没有导出 expectancy 字段；不要把实盘面板字段当作所有回测报告的固定输出。因子 weights、events 和研究 IC/标签的结果单位也不同，见[因子指南](./factor.md)。
 

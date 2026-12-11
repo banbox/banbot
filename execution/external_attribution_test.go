@@ -6,12 +6,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func attributionPolicy(t *testing.T, s *Store) {
 	t.Helper()
-	if err := s.RegisterAccountPolicy(context.Background(), AccountPolicy{Version: "v1", Currency: s.Account().SettlementDomain, MarginRate: intentPrice("0.1"), MaxAccountMargin: intentPrice("10000"), MaxVirtualGross: intentPrice("10000"), StrategyGrossLimits: map[StrategyID]decimal.Decimal{"a": intentPrice("10000")}}); err != nil {
+	if err := s.RegisterAccountPolicy(context.Background(), AccountPolicy{Version: "v1", Currency: s.Account().SettlementDomain, MarginRate: intentPrice("0.1"), MaxAccountMargin: intentPrice("10000"), MaxVirtualGross: intentPrice("10000"), StrategyGrossLimits: map[StrategyID]dnum.Dec{"a": intentPrice("10000")}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -304,7 +304,7 @@ func TestExternalFundingAttribution(t *testing.T) {
 						t.Fatal("funding retry", applied, err)
 					}
 					conflict := event
-					conflict.AccountAmount = decimal.Zero
+					conflict.AccountAmount = dnum.Zero
 					if _, err := s.ApplyFunding(ctx, conflict); err == nil {
 						t.Fatal("conflicting funding event accepted")
 					}

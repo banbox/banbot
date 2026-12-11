@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"time"
 
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
@@ -26,17 +28,17 @@ const (
 )
 
 type onboardingStatus struct {
-	Code             int             `json:"code"`
-	WorkspaceID      string          `json:"workspace_id"`
-	DataDir          onboardingState `json:"data_dir"`
-	Database         onboardingState `json:"database"`
-	MarketData       onboardingState `json:"market_data"`
-	Strategy         onboardingState `json:"strategy"`
-	Backtest         onboardingState `json:"backtest"`
-	SetupOnly        bool            `json:"setup_only,omitempty"`
-	Exchange         string          `json:"exchange,omitempty"`
-	Market           string          `json:"market,omitempty"`
-	LatestBacktestID int64           `json:"latest_backtest_id,omitempty"`
+	Code        int             `json:"code"`
+	WorkspaceID string          `json:"workspace_id"`
+	DataDir     onboardingState `json:"data_dir"`
+	Database    onboardingState `json:"database"`
+	MarketData  onboardingState `json:"market_data"`
+	Strategy    onboardingState `json:"strategy"`
+	Backtest    onboardingState `json:"backtest"`
+	SetupOnly   bool            `json:"setup_only,omitempty"`
+	// Markets are the configured markets (label, profile, data venue, trading venue, venue market type).
+	Markets          []core.MarketRef `json:"markets,omitempty"`
+	LatestBacktestID int64            `json:"latest_backtest_id,omitempty"`
 }
 
 func (s *DevServer) regOnboardingAPI(api fiber.Router) {
@@ -69,10 +71,7 @@ func (s *DevServer) inspectOnboarding(ctx context.Context) onboardingStatus {
 	var databaseURL string
 	cfg := s.Data.Config.View()
 	if cfg != nil {
-		if cfg.Exchange != nil {
-			status.Exchange = cfg.Exchange.Name
-		}
-		status.Market = cfg.MarketType
+		status.Markets = configMarketRefs(cfg)
 		if cfg.Database == nil {
 			status.Database = onboardingMissing
 		} else {
@@ -85,22 +84,18 @@ func (s *DevServer) inspectOnboarding(ctx context.Context) onboardingStatus {
 			savedURL := draft.expanded("database", "url")
 			useRuntimeStorage = useRuntimeStorage && databaseURL == savedURL
 			databaseURL = savedURL
-			status.Exchange = draft.expanded("exchange", "name")
-			status.Market = draft.expanded("market_type")
+			status.Markets = draft.marketRefs()
 			status.Database = onboardingMissing
 		}
 	}
-	if !setupName.MatchString(status.Exchange) {
-		status.Exchange = ""
-	}
-	if !setupName.MatchString(status.Market) {
-		status.Market = ""
-	}
+	status.Markets = slices.DeleteFunc(status.Markets, func(ref core.MarketRef) bool {
+		return !setupName.MatchString(ref.DataVenue) || (ref.Type != "" && !setupName.MatchString(ref.Type))
+	})
 
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if useRuntimeStorage {
-		status.Database, status.MarketData = s.inspectOnboardingMarket(probeCtx, status.Exchange, status.Market)
+		status.Database, status.MarketData = s.inspectOnboardingMarket(probeCtx, status.Markets)
 	} else if databaseURL != "" {
 		status.Database = onboardingError
 		select {
@@ -118,7 +113,9 @@ func (s *DevServer) inspectOnboarding(ctx context.Context) onboardingStatus {
 	return status
 }
 
-func (s *DevServer) inspectOnboardingMarket(ctx context.Context, exchange, market string) (onboardingState, onboardingState) {
+// inspectOnboardingMarket reports the database state and whether any configured market has stored K-lines. An
+// instrument counts for a market when it is listed on the market's data venue and its contract form is listed under the market's venue market type `type`.
+func (s *DevServer) inspectOnboardingMarket(ctx context.Context, markets []core.MarketRef) (onboardingState, onboardingState) {
 	q, conn, err := s.Data.Storage.Conn(ctx)
 	if err != nil {
 		return onboardingError, onboardingBlocked
@@ -127,24 +124,26 @@ func (s *DevServer) inspectOnboardingMarket(ctx context.Context, exchange, marke
 	if err := conn.Conn().Ping(ctx); err != nil {
 		return onboardingError, onboardingBlocked
 	}
-	if exchange == "" || market == "" {
+	if len(markets) == 0 {
 		return onboardingReady, onboardingBlocked
 	}
-	symbols, listErr := q.ListSymbols(ctx, exchange)
-	if listErr != nil {
-		return onboardingReady, onboardingError
-	}
-	for _, symbol := range symbols {
-		if symbol.Market != market {
-			continue
-		}
-		ranges, rangeErr := q.ListSRangesBySid(ctx, symbol.ID)
-		if rangeErr != nil {
+	for _, market := range markets {
+		symbols, listErr := q.ListInstruments(ctx, market.DataVenue)
+		if listErr != nil {
 			return onboardingReady, onboardingError
 		}
-		for _, span := range ranges {
-			if span.HasData && span.StopMs > span.StartMs && strings.HasPrefix(span.Table, "kline_") {
-				return onboardingReady, onboardingReady
+		for _, symbol := range symbols {
+			if market.Type != "" && exg.MarketTypeOf(symbol.Kind, symbol.Inverse) != market.Type {
+				continue
+			}
+			ranges, rangeErr := q.ListSRangesBySid(ctx, symbol.ID)
+			if rangeErr != nil {
+				return onboardingReady, onboardingError
+			}
+			for _, span := range ranges {
+				if span.HasData && span.StopMs > span.StartMs && orm.IsBarTable(span.Table) {
+					return onboardingReady, onboardingReady
+				}
 			}
 		}
 	}

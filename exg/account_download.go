@@ -78,19 +78,6 @@ func GetArchiveURLCapability(exchange banexg.BanExchange) ArchiveURLCapability {
 	return capability
 }
 
-// BuildArchiveURL preserves the old ID-based facade while delegating URL
-// construction to the matching adapter capability.
-func BuildArchiveURL(exchangeID, market, dataType, rawSymbol, date string) (string, *errs.Error) {
-	if exchangeID == "" {
-		return "", errs.NewMsg(errs.CodeParamInvalid, "exchange is required for archive data")
-	}
-	exchange, err := GetWith(exchangeID, "", "")
-	if err != nil {
-		return "", err
-	}
-	return BuildArchiveURLForExchange(exchange, market, dataType, rawSymbol, date)
-}
-
 // BuildArchiveURLForExchange is the checked adapter-owned form used by code
 // that already has the exchange instance and should avoid an adapter lookup.
 func BuildArchiveURLForExchange(exchange banexg.BanExchange, market, dataType, rawSymbol, date string) (string, *errs.Error) {

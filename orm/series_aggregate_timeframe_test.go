@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"regexp"
 	"sort"
@@ -49,7 +50,7 @@ func aggFakeHours(startMS int64, n int) []aggFakeBar {
 	return bars
 }
 
-// aggFakeDays builds the complete UTC days of kline_1d from the 1h rows (an incomplete day is not stored).
+// aggFakeDays builds the complete UTC days of bar_crypto_1d from the 1h rows (an incomplete day is not stored).
 func aggFakeDays(hours []aggFakeBar) []aggFakeBar {
 	var days []aggFakeBar
 	for i := 0; i < len(hours); {
@@ -91,13 +92,13 @@ var (
 
 func (d *aggFakeDB) Query(_ context.Context, sql string, _ ...interface{}) (pgx.Rows, error) {
 	d.calls++
-	table := "kline_1h"
+	table := "bar_crypto_1h"
 	source := d.hours
-	if strings.Contains(sql, "kline_1d") {
-		table, source = "kline_1d", aggFakeDays(d.hours)
+	if strings.Contains(sql, "bar_crypto_1d") {
+		table, source = "bar_crypto_1d", aggFakeDays(d.hours)
 	}
 	if !strings.Contains(sql, table) {
-		return nil, fmt.Errorf("fake db serves only kline_1h/kline_1d, got: %s", sql)
+		return nil, fmt.Errorf("fake db serves only bar_crypto_1h/bar_crypto_1d, got: %s", sql)
 	}
 	cols := []string{}
 	for _, c := range strings.Split(aggSQLProjection.FindStringSubmatch(sql)[1], ",") {
@@ -152,11 +153,11 @@ func (d *aggFakeDB) Query(_ context.Context, sql string, _ ...interface{}) (pgx.
 	return newInterfaceRows(out), nil
 }
 
-func aggQueries(t *testing.T, quest bool, hours []aggFakeBar) (*Queries, *ExSymbol, *aggFakeDB) {
+func aggQueries(t *testing.T, quest bool, hours []aggFakeBar) (*Queries, *Instrument, *aggFakeDB) {
 	t.Helper()
-	exs := &ExSymbol{ID: 7, Exchange: "runtime", Market: banexg.MarketLinear, Symbol: "BTC/USDT:USDT"}
+	exs := &Instrument{ID: 7, Scope: "runtime", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
 	db := &aggFakeDB{quest: quest, hours: hours}
-	exchange := &localReadExchange{info: &banexg.ExgInfo{ID: exs.Exchange, MarketType: exs.Market}, market: &banexg.Market{Symbol: exs.Symbol}}
+	exchange := &localReadExchange{info: &banexg.ExgInfo{ID: exs.Scope, MarketType: exg.MarketTypeOf(exs.Kind, exs.Inverse)}, market: &banexg.Market{Symbol: exs.Symbol}}
 	endMS := hours[len(hours)-1].timeMS + aggHourMS
 	q := NewWithStorage(db, NewStorage(nil, quest, t.Name())).WithExchange(exchange).
 		WithKlineRuntimeOptions(KlineRuntimeOptions{Backtest: true, NowMS: endMS, ClockValid: true})
@@ -211,7 +212,7 @@ func TestAggregatedTimeframeProjectionMatchesFullRead(t *testing.T) {
 	for _, quest := range []bool{true, false} {
 		for _, tf := range []string{"30m", "2h", "4h", "8h", "12h", "3d"} {
 			if tf == "30m" {
-				continue // sub-hour needs kline_15m rows; covered by ValidateKlineTimeframe
+				continue // sub-hour needs bar_crypto_15m rows; covered by ValidateKlineTimeframe
 			}
 			t.Run(fmt.Sprintf("quest=%v/%s", quest, tf), func(t *testing.T) {
 				q, exs, _ := aggQueries(t, quest, hours)
@@ -288,7 +289,7 @@ func TestAggregatedTimeframeMatchesIncrementalResample(t *testing.T) {
 		}
 		var prev []*DataSeries
 		for _, row := range all {
-			next, _, err := ResampleDataSeries(exs, tf, []*DataSeries{row}, prev, tfMS, 0, aggHourMS, 0, false)
+			next, _, err := ResampleDataSeries(exs, tf, []*DataSeries{row}, prev, tfMS, 0, aggHourMS, nil, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -418,7 +419,7 @@ func TestAggregatedTimeframeBatchProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []*DataSeries
-	err = q.querySeriesBatchFieldsRaw(map[int32]*ExSymbol{exs.ID: exs}, "8h", []string{"close"}, aggT0, endMS, 0,
+	err = q.querySeriesBatchFieldsRaw(map[int32]*Instrument{exs.ID: exs}, "8h", []string{"close"}, aggT0, endMS, 0,
 		func(_ int32, rows []*DataSeries) { got = rows })
 	if err != nil {
 		t.Fatalf("batch aggregated read: %v", err)
@@ -479,7 +480,7 @@ func TestAggregatedWarmupCoversRequestedBars(t *testing.T) {
 	for _, tf := range []string{"4h", "8h", "3d"} {
 		tfMS := int64(utils2.TFToSecs(tf)) * 1000
 		const warm = 5
-		start, err := SubscriptionWarmupStart(Subscription{Source: SeriesSourceKline, TimeFrame: tf, ExSymbol: exs, WarmupNum: warm}, anchor)
+		start, err := SubscriptionWarmupStart(Subscription{Source: SeriesSourceKline, TimeFrame: tf, Ins: exs, WarmupNum: warm}, anchor)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,7 +1,7 @@
 # 07 因子引擎（factor/）模块介绍
 
 > 读者：要修改、增删 `factor/` 功能的开发者或 AI。
-> 依据：当前工作区源码（非测试 `.go`，约 3.3 万行）。文档由源码分组阅读整理，行号可能随改动漂移，修改前请以源码为准。
+> 依据：当前工作区源码（非测试 `.go`，不含 `statistics` 约 3.4 万行）。文档按源码分组整理，修改前请以源码为准。
 > 配套阅读：`doc/factor_expression_architecture.md`（表达式架构原理）、`doc/factor_expression_guide.md`（使用指南）、`doc/factor_portfolio_guide.md`（组合与持仓生命周期）、`doc/factor_live_trading.md`（实盘）、`doc/statarb_guide.md`（统计套利）。
 
 ## 定位与职责
@@ -36,6 +36,11 @@
 | `indicators.go` / `indicators_runtime.go` / `rolling.go` | 技术指标与时序滚动统计算子声明、参数校验、lookback、增量与批量双运行时实现：覆盖均线与自适应滤波（`SMA`/`RMA`/`WMA`/`DecayLinear`/`DEMA`/`TEMA`/`HMA`/`KAMA`/`KAMABy`/`ALMA`/`TRIMA`/`ER`/`Kalman1D`/`Hurst`）、趋势/方向/通道（`TR`/`ATR`/`NATR`/`ADX`/`PlusDI`/`MinusDI`/`DMI`/`CHOP`/`Aroon*`/`Vortex*`/`Donchian*`/`Keltner*`/`Supertrend`/`SupertrendDir`/`SAR`/`STC`/`IchimokuConversion`/`IchimokuBase`/`MACD*`/`BBands*`）、动量/成交量/原生订单流（`RSI`/`ROC`/`MOM`/`CCI`/`Stoch`/`WillR`/`OBV`/`MFI`/`CMF`/`ADL`/`ChaikinOsc`(`ADOSC`)/`VWMA`/`VolumeDelta`/`CVD`/`RollingCVD`/`TakerBuyRatio`/`Highest`/`Lowest`）、OHLC 极值波动率估计（`ParkinsonVol`/`GarmanKlassVol`/`YangZhangVol`）及时序滚动统计（`ts-corr`/`ts-cov`/`ts-beta`/`ts-sum`/`ts-product`/`ts-rank`/`ts-zscore`/`ts-argmax`/`ts-argmin`/`ts-skew`/`ts-kurt`/`ts-slope`/`ts-rsquare`） |
 | `snapshot.go` | `Universe`、`SnapshotSpec`、`Freeze` 冻结输入（PIT 视图）、`Requirement`/`StreamKey`/`SnapshotStatus` |
 | `universe_rolling.go` | `RollingUniverseConfig`、`NormalizeRollingUniverseConfig`、`RollingUniverseSelector`：按时点（PIT）滚动成交额排名与最短上市天数筛选，定时重组 `Universe.Investable` |
+| `side_inputs.go` | 旁路时点输入：`SideInputs{Fin, Membership}`、`Session.SetSideInputs`、`Plan.BatchWith`；`Validity` 新状态 `Stale`（值存在但超过节点允许的陈旧度）；编译期 `compileSideMeta`（旁路叶子只在决策网格采样，禁止出现在 `AsOfNode` 子周期作用域内）；Session 每网格 `sessionSide.begin` 推进游标，`fork`/`commit` 随候选会话复制与提交 |
+| `fin_input.go` | 基本面叶子 `Fin(statement, period, field, tf, maxAgeMS)` / `FinSourceField`（算子 `fin-field`，`Field` 为 `name[@prev\|yoy\|growth\|yoy_growth]`，元字段 `period_end`/`pub_ms`/`age_ms`）；`Plan.FinInputs()` 汇总每个报表视图需要的字段；`FinSet`（不可变时间线集合）、`FinStore`（`Reload` 后原子替换）、`FinLoader`/`LoadFinSet`；逐标的游标状态 `finAssetState` 与取值 `finValue` |
+| `membership_input.go` | 成分输入 `MembershipSource`（`*orm.MembershipIndex` 满足）；布尔叶子 `Member`/`IndexMember`/`FlagMember`；按分类体系的行业组算子 `SectorDemeanBy`/`SectorZScoreBy`/`SectorRankBy`/`SectorPctRankBy`；`MembershipFilter` 与 `MembershipUniverse` |
+| `stale.go` | 混合日历的陈旧标记：`StaleFlag`（as-of 流在当前决策区间内没有新 bar 时为 1）与 `Fresh`（被标记时输出 `Stale`） |
+| `panel.go` / `panel_fin.go` / `panel_cs.go` | 日频物化面板：`PanelGrid`（参考日历的交易日 × 收盘时刻）、`Panel`/`PanelChunk`（按参考日历自然年分块的 dates × sids `float64` 矩阵 + 陈旧位图）、`AlignBars`（跨日历按 bar END 对齐）、`PanelFromFrames`；`PanelStore.FinPanel`（游标扫描构建、内存 LRU + 可选磁盘 gob 缓存、按发布窗口指纹失效）与 `BuildFinPanel`；面板截面算子 `PanelRank`/`PanelPctRank`/`PanelZScore`/`PanelGroup*`、`MembershipGroups`/`MembershipPanel`、`Fresh`/`Where`/`PanelMap2` |
 | `allocation.go` | `PortfolioTarget`、`Allocation`；十进制精确数量运算（`big.Rat`）、默认量子 1e-18 |
 | `portfolio.go` | `PortfolioSpec`、`FrozenBudget`、`TargetPortfolio`（Full/Patch 生效目标）、`TopBottomK*` / `ScoreGate`（含 `long_min_score`/`short_max_score` 绝对分数门控与 `unfilled_slot_policy`）、`ExposureScales` 与保留输出列判定（`IsExposureScaleOutput`/`IsRiskOutput`/`IsReservedOutput`） |
 | `policy.go` | `LifecyclePolicy.Propose` 主流程（含 `Frame` 中 `volatility`/`beta` 列自动绑定、逐持仓因果止损/追踪止盈 `evaluateAssetStop`、非调仓步独立 `Patch` 风险清仓与免调仓漂移缓冲 `applyDriftThreshold`）；`LifecycleState`、`AssetLifecycle`、`PortfolioCohort`；checkpoint 编解码；`AssetForgetter`/`LifecyclePolicy.ForgetAssets`（PIT 剔除时清洗 checkpoint） |
@@ -45,17 +50,19 @@
 | `policy_selection.go` / `policy_risk_alloc.go` | 分数排序、多空选股、`AllocateSelected`/`AllocateSelectedContext` 权重分配、等风险贡献 `EqualRiskContribution`（Spinu 坐标下降）、协方差收缩与预热回退 |
 | `barrier.go` | `RoundBarrier`：一个决策轮的 Begin/Observe/Freeze/Compute/Cancel/Stop |
 | `version_store.go` | `VersionStore`：有界内存分片；`Export`（gob + `os.Link` 原子发布）与 `OpenVersionStore`（校验 hash） |
-| `record_hash.go` | `RecordHasher`：标量 Values 的 `VersionRecord` 不经反射直接写出 canonical 字节再 sha256，摘要与 `ContentHash(record)` 逐位相同（回放 `InputDigest` 逐记录折入的就是它）。键序按键集缓存（长度相同且缓存键全在 map 中即同一键集）。`VersionRecord`/`orm.DataSeries` 的字段名或类型与 `init` 时预期不符、记录带 `ExSymbol`/`Adj`/私有聚合缓存（`DataSeries.HasNoAggRows`）或 Values 含非标量时自动退回反射路径（结果不变，只是变慢）；`TestRecordHasherMatchesLegacy` 对照旧实现并断言快路径仍启用 |
+| `regression.go` | `LeastSquares`：二次重正交 QR 最小二乘（相关列按声明顺序剔除，奇异暴露返回确定性基础解，权重须严格为正），供残差/中性化类算子使用 |
+| `record_hash.go` | `RecordHasher`：标量 Values 的 `VersionRecord` 不经反射直接写出 canonical 字节再 sha256，摘要与 `ContentHash(record)` 逐位相同（回放 `InputDigest` 逐记录折入的就是它）。键序按键集缓存（长度相同且缓存键全在 map 中即同一键集）。`VersionRecord`/`orm.DataSeries` 的字段名或类型与 `init` 时预期不符、记录带 `Ins`/`Adj`/私有聚合缓存（`DataSeries.HasNoAggRows`）或 Values 含非标量时自动退回反射路径（结果不变，只是变慢）；`TestRecordHasherMatchesLegacy` 对照旧实现并断言快路径仍启用 |
 | `version_store.go`（接管/浅复制） | `CloneVersionRecord` 深复制；`AdoptVersionRecord` 校验身份并去掉运行时对象，标量 Values 按引用接管（调用方独占该 map），否则深复制，返回是否全标量；`CloneScalarRecord` 对已接管的全标量记录用 `maps.Clone` 复制 |
 
 ### factor/expr（表达式前端）
 
 | 文件 | 作用 |
 |---|---|
-| `parser.go` | `text/scanner` 词法 + 递归下降解析为 AST（支持算术 `+ - * /` 与比较 `> >= < <=`）；定义上限常量（maxText/maxNodes/maxDepth/maxWindow/maxDefinitions，约 `parser.go:11-18`） |
+| `parser.go` | `text/scanner` 词法 + 递归下降解析为 AST（支持算术 `+ - * /` 与比较 `> >= < <=`）；定义上限常量（maxText/maxNodes/maxDepth/maxWindow/maxDefinitions） |
 | `compile.go` | `Spec`/`Binding`/`compiler`；名称绑定、参数检查、`lower` 为 `factor.Node`；每个定义先单独 `factor.Compile` 校验，再整体编译 |
 | `mtf_ref.go` | `mtf.asof`/`asof_tf` 源周期作用域切换（内部字段、常量、`lets` 与 `ts.*` 自动绑定至源周期）及 `ref.field` 特定参考标的字段解析 |
 | `sectors.go` | 内置赛道中性化与动态分位桶表达式下降（`compiler.sectorOrQuantileCall`：`sector_code()`、`cs.sector_demean`/`cs.sector_zscore`、`group.sector_demean`/`group.sector_zscore`、`group.demean(x, sector)`/`group.zscore(x, sector)`、`group.quantile_{demean,zscore,rank,pct_rank}`） |
+| `side.go` | 基本面、成分与陈旧度语法下降（`compiler.sideCall`/`finReference`）：`fin_<表>.[视图.]字段`、`fin.prev/yoy/growth/yoy_growth/asof/field`、`member`/`in_index`/`has_flag`、`group.*(x, sector("体系"))`、`stale(alias)`/`fresh(x, alias)`；绑定别名 `fin` 与 `fin_*` 表名保留 |
 
 ### factor/backtest（回测账本）
 
@@ -100,6 +107,7 @@
 | `decision.go` | `compileDecision`（默认合成列自动剔除 `exposure_scale`/`long_scale`/`short_scale`/`volatility`/`beta` 及显式 `volatility_column`/`beta_column` 保留列）、`decisionEngine`（`evaluate`→`combine`→`buildPortfolio`，支持动态敞口缩放与绝对分数门控） |
 | `input.go` | 归档输入 `archiveInput`（`OpenVersionStore` 全量加载后分批）与 `replayInput` |
 | `storage_input.go` | 分页存储输入：strict（需 `VersionPageFactory`）与 static-approximation（`QueryPage`）两种可见性策略；static 路径对 K 线流在后台预读下一页（页内容与顺序不变，`QueryPage` 对 K 线流须可并发调用）。后台并发由 `data.prefetch_concurrency`（缺省 4，范围 1..32，不进入输入身份）限制，且在同一 factory 的所有输入间共享：**每个回测进程额外占用的 Postgres 连接 ≤ `prefetch_concurrency`（缺省 4），另加每个正在回放的输入同步读取的 1 个**。已预读但未消费的页（每流至多一页，≤ `prefetch_rows` = 页大小×流数 ≤ `max_records/2` 行）不计入保留预算，常驻行数上界为 1.5×`max_records`；`pctx` 派生自首次 `Next` 的 ctx，调用方须全程传同一个运行级 ctx。页大小 = `prefetch_rows / 流数`，`prefetch_rows` 缺省取 `max_records / 2`，`max_records` 缺省 500000（`entry/factor_config.go:defaultFactorMaxRecords`；它进入输入身份哈希，因此改默认值会改变 ManifestID，不影响指标与事件） |
+| `input_digest.go` | `inputDigester`：按投递顺序把回放每条记录的内容摘要折入运行的输入摘要；无 `ObserveBatch` 回调时在独立 goroutine 中计算（`Run` 返回前等待），摘要字节与同步计算相同 |
 | `account_sink.go` | `AccountSink`：`RegisterExecution`、`ObserveQuote`、`StrategyState`（NAV）、`ProcessSnapshot`、资金费观测 |
 | `account_policy_sink.go` | `PolicyEvidence` 重建持仓、`RestorePolicy`、`AcceptProposal`（checkpoint 提交）、`CancelIncreasingPending` |
 | `account_application.go` | `AccountQueries`/`AccountCommands`/`AccountApplication` 接口与校验 |
@@ -112,15 +120,16 @@
 | `params.go` / `scan.go` / `config.go` | 参数容器（`Params`，`Unused` 校验）、参数扫描、运行配置辅助 |
 | `terminal.go` / `option_expiry.go` | 终止标的与期权到期结算相关处理 |
 | `source_events.go` / `timeline.go` / `incomplete.go` / `rolling_universe.go` | 数据源事件、同账户回放时间线排序、未完整数据处理（`IncompleteStream` 汇总；`pitReduceUniverse` 推导决策网格的时点宇宙）、滚动流动性宇宙重组与退池持仓优雅平仓桥接 |
+| `side_inputs.go` | 旁路输入装配：`Config.Fin`/`Config.FinLoader`/`Config.Membership`；`resolveFinSource`（回放按 chunk 窗口一次性 `LoadFinSet`，实盘建 `FinStore` 并首次加载）；`Live.RefreshFundamentals`；`FinQueries`（`*orm.Queries` 满足）与生产实现 `OrmFin`/`NewOrmFin`（同时实现 `factor.FinLoader` 与 `factor.FinChangeFeed`） |
 | `output.go` / `artifact.go` | 输出适配（`TargetAccepted` 优先，回退 `Executed`；可选扩展 `NavOutput.Nav`，`JSONOutput` 实现为 `nav` 事件 `{Kind, AtMS, NAV, Cash}`；`JSONOutput.NoPanel` 跳过每个决策的 panel 行）、运行产物 `.run-*.json` 原子写入 |
 
 ### factor/statistics（统计工具箱）
 
-按主题分组（括号内为代表文件，共约 99 个非测试文件）：
+按主题分组（括号内为代表文件，共约 101 个非测试文件）：
 
 - **统计套利/协整**：`johansen.go`（`Johansen` VECM，及匹配确定性项 `Intercept`/`Trend` 的 Osterwald-Lenum / MacKinnon-Haug-Michelis 90%/95%/99% 渐近临界值 `JohansenTraceCriticalValues`、`JohansenMaxEigCriticalValues`、顺序秩检验 `TraceRank`/`MaxEigRank`/`CointegrationRank` 与 `IsCointegrated`）、`stationarity.go`（ADF 统计量与 EngleGranger，非 p 值）、`vidyamurthy.go`（滞后价差滤波、Bootstrap 持续期、正则化选择）、`spreads.go`（阈值经验估计、穿越持续时间）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair` 等基础件，内含 `finite` 副本）。
 - **配对信号**：`pair_signal.go`（`BandTrader` z 分数滞回状态机，支持均值回归 `reversion` 与顺势突破 `momentum`；`RollingSpread`）、`spread_model.go`（统一在线价差估计器 `SpreadEstimator`：`log_ols`、`raw_ols`、`tls`、`kalman`、`ratio`、`return_diff`、`copula`，以及方差比尺度 `HurstExponent`、`WilderRSI` 与 1-bar 对数收益相关 `RollingReturnCorr`）、`copula.go`（确定性无前视滚动中位秩变换 `RankUniforms`、二元 Copula 解析条件概率与密度 `CopulaConditionalCDF`/`EmpiricalCopulaConditionalCDF`、`RollingCopula`、`CopulaTrader`，覆盖 `empirical`/`gaussian`/`clayton`/`gumbel`/`frank`/`auto`）、`kalman_fit.go`（Q/R 的 MLE 拟合）、`vid_*.go`（滞后选择、配对成交校验、二部图流、动态 AR(1)、合并失败概率）。
-- **Chan 系列**（`chan_*.go`，24 个）：时序（arima/arma/garch/var/vec/trend/locallevel/hmm）、机器学习（svm/nn/tree/classification/stepwise）、组合与风险（frontier/umd/multisort/calmar）、微观结构（orderbook/displayed_sweep/trade_classification/implied_quotes/crossvenue/moving_volume）。
+- **Chan 系列**（`chan_*.go`，25 个）：时序（arima/arma/garch/var/vec/trend/locallevel/hmm）、机器学习（svm/nn/tree/classification/stepwise）、组合与风险（frontier/umd/multisort/calmar）、微观结构（orderbook/displayed_sweep/trade_classification/implied_quotes/crossvenue/moving_volume）。
 - **AFML 系列**（`afml*.go`，49 个）：CUSUM 与三重屏障标签、活动/信息 bar、序贯 bootstrap 与随机森林、PurgedKFold/CPCV/PBO、PSR/DSR、HRP 与最小方差、双高斯仓位、熵特征、VPIN/PIN、流式协方差与 PCA。
 - **因子分析与组合**：`factor_analysis.go`（EM）、`factor_rotation.go`（varimax）、`pca.go`、`neutral_allocation.go`。
 - **期权**：`options.go`（BSM 与隐含波动率）、`options_american.go`（CRR 树）、`option_surface.go`（OI 加权 IV 价差、smirk）。
@@ -133,29 +142,29 @@
 | `Node` / `NodeSpec` | `dag.go:node` | 节点身份 = 规范化 NodeSpec 与有序依赖 ID 的内容哈希；相同 ID 合并 |
 | `Plan` / `Stage` | `dag.go:Compile` / `Plan.Stages` | 拓扑排序节点、交替 `StageTS`/`StageCS` 拓扑执行阶段、输出映射、`Inputs()`（实际可达的 source/timeframe/字段与预热长度）、warmup 与 retention |
 | `Session` | `session.go:NewSession` | 有状态增量计算；按资产维护 `assetState`；按拓扑阶段推进 `Warmup`/`Evaluate`；`fork`/`commit` 完整深拷贝跨阶段时序与指标状态 |
-| `Frame` | `session.go:16` | 一个决策网格上的因子列结果 |
-| `Numeric` / `Validity` | `value.go:27` / `value.go:15` | 值 + 有效性（如 Missing、NonFinite、Warmup）；无效值不参与截面统计 |
-| `Universe` / `SnapshotSpec` / `Snapshot` | `snapshot.go:11` / `:36` / `:94` | 冻结的输入视图；`Freeze` 按 Requirement 选取可见数据 |
-| `PortfolioTarget` / `Allocation` | `allocation.go:28` / `:21` | 目标持仓（十进制数量）与分配项；`NewPortfolioTarget` 规范化数值 |
-| `PortfolioSpec` / `TargetPortfolio` / `FrozenBudget` | `portfolio.go:24` / `:45` / `:19` | 组合规格、生效目标、冻结预算 |
-| `PortfolioPolicyConfig` | `policy_config.go:83` | 组合策略完整配置，子项 `RebalanceConfig`(:12)、`SelectionConfig`(:21)、`HoldingConfig`(:45)、`TransitionConfig`(:58)、`AllocationConfig`(:72) |
+| `Frame` | `session.go` | 一个决策网格上的因子列结果 |
+| `Numeric` / `Validity` | `value.go` | 值 + 有效性（如 Missing、NonFinite、Warmup）；无效值不参与截面统计 |
+| `Universe` / `SnapshotSpec` / `Snapshot` | `snapshot.go` | 冻结的输入视图；`Freeze` 按 Requirement 选取可见数据 |
+| `PortfolioTarget` / `Allocation` | `allocation.go` | 目标持仓（十进制数量）与分配项；`NewPortfolioTarget` 规范化数值 |
+| `PortfolioSpec` / `TargetPortfolio` / `FrozenBudget` | `portfolio.go` | 组合规格、生效目标、冻结预算 |
+| `PortfolioPolicyConfig` | `policy_config.go` | 组合策略完整配置，子项 `RebalanceConfig`、`SelectionConfig`、`HoldingConfig`、`TransitionConfig`、`AllocationConfig` |
 | `LifecyclePolicy` | `policy.go` | `Propose(PortfolioContext) → PortfolioProposal`；构造后配置不可变（已 clone） |
-| `LifecycleState` / `AssetLifecycle` / `PortfolioCohort` | `policy.go:160` / `:131` / `:152` | 跨轮次状态，经 checkpoint 持久化；需 `ConfigHash`、`SIDMappingVersion`、`AssetIdentities` 兼容 |
-| `RoundBarrier` / `RoundKey` / `RoundToken` | `barrier.go:55` / `:28` / `:34` | 一个决策代的并发屏障，保证同一轮只计算一次 |
-| `VersionRecord` / `VersionStore` | `version_store.go:17` / `:62` | 版本化数据记录的有界存储与不可变归档 |
+| `LifecycleState` / `AssetLifecycle` / `PortfolioCohort` | `policy.go` | 跨轮次状态，经 checkpoint 持久化；需 `ConfigHash`、`SIDMappingVersion`、`AssetIdentities` 兼容 |
+| `RoundBarrier` / `RoundKey` / `RoundToken` | `barrier.go` | 一个决策代的并发屏障，保证同一轮只计算一次 |
+| `VersionRecord` / `VersionStore` | `version_store.go` | 版本化数据记录的有界存储与不可变归档 |
 | `Book` | `backtest/book.go` | 回测账本；`Mark`、`ApplyFunding`、`Execute`、`ExecuteAllocation`、`ApplyTerminalSettlement`；`SetSpotSIDs` 登记现货 SID（拒绝负权重/负数量做空，且在 `ApplyFunding` 与常值 `SetFundingApr` 下资金费恒为 0） |
-| `expr.Spec` / `expr.Binding` | `expr/compile.go:22` / `:16` | 表达式规格与绑定别名（`kline.close` 中 `kline` 为绑定别名） |
-| `ComboSpec` / `ICHistory` | `research/combine.go:25` / `:48` | 合成方法（等权、IC 加权、质量加权等）与滚动 IC 窗口 |
-| `Manifest` / `ManifestSpec` | `research/manifest.go:52` / `:40` | 研究产物身份；strategy hash 排除部分字段 |
-| `Trial` / `TrialLedger` | `research/experiment.go:89` / `:131` | 实验试验记录与追加式台账 |
-| `Trainer` / `Predictor` / `ModelArtifact` | `research/model.go:99` / `:95` / `:201` | 模型训练接口与内容寻址产物 |
-| `Label` / `LabelQueue` | `research/labels.go:26` / `:61` | 标签与延迟解析队列 |
-| `Runner` 配置与模式 | `runner/runner.go:36`（`Config`）、`:22-29`（`Mode`） | Research / Weights / Events / Trade |
-| `Live` | `runner/live.go:19` | 实盘驱动；`mu`/`workMu` 双锁，持有 rows、quotes、pending、policyPending、barrier |
-| `AccountSink` | `runner/account_sink.go:29` | 账户视图与下单接纳，依赖 `AccountApplication` |
-| `AccountApplication` | `runner/account_application.go:30` | 查询 + 命令接口；本地与 hub 两种实现 |
-| `policySinkCheckpoint` | `runner/account_policy_sink.go:19` | 组合策略接纳的原子 checkpoint（Version、State、Target、Sequence 等） |
-| `HistoricalInput` / `storageInput` | `runner/input.go:42` / `runner/storage_input.go:150` | 回放输入抽象与分页存储实现 |
+| `expr.Spec` / `expr.Binding` | `expr/compile.go` | 表达式规格与绑定别名（`kline.close` 中 `kline` 为绑定别名） |
+| `ComboSpec` / `ICHistory` | `research/combine.go` | 合成方法（等权、IC 加权、质量加权等）与滚动 IC 窗口 |
+| `Manifest` / `ManifestSpec` | `research/manifest.go` | 研究产物身份；strategy hash 排除部分字段 |
+| `Trial` / `TrialLedger` | `research/experiment.go` | 实验试验记录与追加式台账 |
+| `Trainer` / `Predictor` / `ModelArtifact` | `research/model.go` | 模型训练接口与内容寻址产物 |
+| `Label` / `LabelQueue` | `research/labels.go` | 标签与延迟解析队列 |
+| `Runner` 配置与模式 | `runner/runner.go`（`Config`、`Mode`） | Research / Weights / Events / Trade |
+| `Live` | `runner/live.go` | 实盘驱动；`mu`/`workMu` 双锁，持有 rows、quotes、pending、policyPending、barrier |
+| `AccountSink` | `runner/account_sink.go` | 账户视图与下单接纳，依赖 `AccountApplication` |
+| `AccountApplication` | `runner/account_application.go` | 查询 + 命令接口；本地与 hub 两种实现 |
+| `policySinkCheckpoint` | `runner/account_policy_sink.go` | 组合策略接纳的原子 checkpoint（Version、State、Target、Sequence 等） |
+| `HistoricalInput` / `storageInput` | `runner/input.go` / `runner/storage_input.go` | 回放输入抽象与分页存储实现 |
 | `BandConfig` / `BandTrader` / `CopulaTrader` | `statistics/pair_signal.go` / `copula.go` | 价差 z 分数滞回状态机与 Copula 双向条件概率滞回状态机（`Mode`: `""`/`"reversion"` 均值回归或 `"momentum"` 顺势突破），+1 多价差，-1 空价差 |
 | `RollingSpread` / `SpreadEstimator` / `RollingCopula` / `KalmanPair` | `statistics/pair_signal.go` / `spread_model.go` / `copula.go` / `pairs.go` | 滚动 OLS 价差、统一两腿在线价差估计器（`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`）、滚动中位秩 Copula 估计器与 Kalman 预更新新息状态空间模型 |
 
@@ -178,17 +187,17 @@
 
 ### 4. 回放运行（archival / storage 输入）
 
-`runner.Run`（`runner.go:119`）：
-1. `PreparePortfolioConfig`（`runner.go:175`，`definition.go:126`）解析组合定义。
-2. `compileDecision` → `newDecisionEngine`（`decision.go:147`，`decision.go:18` 调用 `expr.Compile`）。
+`runner.Run`（`runner.go`）：
+1. `PreparePortfolioConfig`（`runner.go`，`definition.go`）解析组合定义。
+2. `compileDecision` → `newDecisionEngine`（`decision.go`，`decision.go` 调用 `expr.Compile`）。
 3. 按 chunk 循环 `driver.Next`，每批：更新报价与资金费、终止结算、`ObserveBatch`、策略 propose/accept、`ProcessSnapshot`、`finish`。
-4. 在决策网格上：`barrier.Begin/Observe/Freeze`（Weights 模式下快照不完整时见下文时点宇宙）→ Weights 模式向 `NavOutput` 输出该决策时刻的逐价值权益 → `engine.evaluate` → `combine` → `buildPortfolio`（`decision.go:195`）。
-5. 输入：归档路径 `openArchiveInput`（`input.go:99`）全量读取 `OpenVersionStore` 记录后按可见性分批；分页路径 `storageInputFactory.Open`（`storage_input.go:109`）→ `fill` → `Next` → `Visible`。
-6. 共享回放 `RunMany`（`computation.go:167`）为每个配置启动 goroutine 调用 `Run`（`computation.go:215-225`），同账户事件经 `replayTimeline`（`timeline.go`）排序。
+4. 在决策网格上：`barrier.Begin/Observe/Freeze`（Weights 模式下快照不完整时见下文时点宇宙）→ Weights 模式向 `NavOutput` 输出该决策时刻的逐价值权益 → `engine.evaluate` → `combine` → `buildPortfolio`（`decision.go`）。
+5. 输入：归档路径 `openArchiveInput`（`input.go`）全量读取 `OpenVersionStore` 记录后按可见性分批；分页路径 `storageInputFactory.Open`（`storage_input.go`）→ `fill` → `Next` → `Visible`。
+6. 共享回放 `RunMany`（`computation.go`）为每个配置启动 goroutine 调用 `Run`（`computation.go`），同账户事件经 `replayTimeline`（`timeline.go`）排序。
 
 NAV 破产（BtFeatureLevel 12，issue 162）：Weights 模式在每个决策点（价格/资金费/终局结算处理之后、挂单执行之前）检查 `Book.State().NAV`；≤ 0 时 `Book.Liquidate` 按最后标价平掉全部仓位并把现金核销为 0（NAV 0，不计强平成本），`Result.Liquidated/LiquidatedAtMS/LiquidatedCause(equity_depleted)/LiquidatedReason/LiquidatedNAV/WindowEndMS` 写入 `run.json.Results[0]`，最后一个 `nav` 事件为 0，之后不再决策（剩余 chunk 不读）；最后一次决策之后的标价把 NAV 打到 ≤ 0 的同样处理（时刻为最后一个事件）。统计套利配对路径共用同一账本，同样适用；`PairsNAVReturn` 记 −100%。`NewTargetPortfolio` 要求冻结时 NAV 有限且为正，故 NAV ≤ 0 必须在进入下一决策前处理。报告层（bansite）把 NAV 0 延到 `WindowEndMS`，总收益 −100%、最大回撤 100%、UPI 为负的有限值。NAV 始终 > 0 的运行字节不变（新增字段 omitempty）。
 
-时点宇宙（PIT）：Weights 模式（账本存在）下，网格上缺输入或输入无效的 Investable 标的（数据终止/未上市/空洞）被剔除，决策在缩减后的宇宙上继续，而不是整次跳过。生产形态下五个池相同（`Reference=Investable=Tradable=Evaluation=Tracked`，见 `entry/factor_storage.go:assembleFactorStorageInputs`）：可剔除集合是 Investable，`refOnly = Reference \ Investable` 里的标的（仅作参照）缺数据则不缩减；缩减后各池（含 Reference，截面算子 `crossSection` 以它为总体）都去掉被剔标的。若缺失的还有 Investable 之外的流，或剩余 Investable 少于 `PITMinUniverseRatio × 上一次被接受决策时的存活数`（滚动分母，首个决策用名义池大小；默认 0.5，被拒绝的决策不更新分母，完整快照与被接受的缩减决策都会把分母更新为当时的存活数；`< 0` 关闭 PIT），则不缩减（回到跳过整次决策）。逐个退市（30→29→28…）始终被接受，单轮内大面积缺失被拒绝；连续多轮“每轮少一点”的慢中断与逐步退市无法区分，同样被接受；单轮之内就永久失去超过 `1−ratio` 的标的则一直被拒绝（视为数据中断）。缩减后存活不足 2 个但通过门槛时（名义池 ≥3），被剔标的照常平仓并暂停该周期（计入 `PausedPeriods` 与 `UniverseDrops`，不计 `Incomplete`）；名义池只有 2 个时仍拒绝缩减。配对模式 `pitReducePairs` 没有比例门槛。`UniverseNominal` 仍是静态名义池，平均有效宇宙口径不变。`Config.PITMinUniverseRatio` 与 `Config.PITDelistPenaltyBps` 可由策略条目的 `pit_min_universe_ratio`（≤1，0=默认，<0 关 PIT）与 `pit_delist_penalty_bps`（有限数）配置；`PITDelistPenaltyBps`（0=默认 100bp，<0 关）为被剔除持仓平仓时额外的不利惩罚；若该标的数据之后恢复，惩罚被退回并改按“缺口前后更差价”规则计价（累计成本见 `Result.PITGapLoss/PITDelistLoss`）。缩减宇宙的 `Version` 带 `#pit-<hash>` 后缀；被剔除且仍持仓的标的由 `Book.ExitAtLastMark` 按最后有效标记价（含费用与滑点）平仓，并从 pending/executed/previous 目标中移除（`DropTargets`）。`Result` 记录 `UniverseDrops`、`UniverseDropDecisions`、`DelistExits`、`DroppedBySID` 与有界的 `UniverseDropLog`（上限 2000）；决策诊断带 `pit-universe-drop`。配对模式下 PIT 按配对判定（`Config.PITPairs`，显式给出或由已注册配对策略的 `registeredPairLegs` 推导）：某腿缺数据的配对平仓并暂停（诊断 `pair-closed-missing-leg`，`BandTrader.Reset`），其余配对继续，“宇宙过小”回退不适用；两腿恢复后可重新开仓；所有配对同期暂停的周期计入 `Result.PausedPeriods`，不计入 `Incomplete`。**不可用的腿（BtFeatureLevel 11）**：配对在形成期按当时信息选定，运行窗口内完全没有数据的腿（退市品种在留出段）已被池刷新从本次运行的宇宙里拿掉（`goods.RuntimeDeps.SkippedPairs` → `Config.UnavailableSymbols`，由 `entry/factor_storage.go:prepareFactorStorageInputsReport` 写入，`json:"-"`）；`newTrackedPairsBuilderSkipping` 对“腿既不在宇宙里、又在 `UnavailableSymbols` 中”的配对不再报错，而是整次运行跳过该配对（不计价差、不开仓、`PairResult.Unavailable="leg_unavailable"`、`UnavailableLeg` 为缺失的腿），其余配对照常运行。腿既不在宇宙也不在该集合（拼写错误、不在池中）仍报 `has a symbol missing from this run's universe`。每对敞口保持 `Gross`（默认 `1/配对总数`，按原配对数分配）：被跳过配对的敞口闲置，其余配对**不放大**，留出段不会因配对减少而自动加杠杆。全部配对都被跳过时 builder 每个决策给出显式空目标（诊断 `pairs-all-unavailable`），回测正常结束，权益恒为初始值、0 笔交易，`Result.AllPairsUnavailable=true`。窗口中途退市的腿不走这条路径，仍按上面的 PIT 规则在数据结束时平仓并暂停该配对。`run.json` 的变化见 02_data_storage（`skipped_pairs` 条目、`all_pairs_unavailable`）。`Result` 另含 `UniverseNominal/UniverseDecisions`（平均有效宇宙 = Nominal − Drops/Decisions）。
+时点宇宙（PIT）：Weights 模式（账本存在）下，网格上缺输入或输入无效的 Investable 标的（数据终止/未上市/空洞）被剔除，决策在缩减后的宇宙上继续，而不是整次跳过。生产形态下五个池相同（`Reference=Investable=Tradable=Evaluation=Tracked`，见 `entry/factor_storage.go:assembleFactorStorageInputs`）：可剔除集合是 Investable，属于 `Reference` 而不属于 `Investable` 的标的（仅作参照）缺数据则不缩减；缩减后各池（含 Reference，截面算子 `crossSection` 以它为总体）都去掉被剔标的。若缺失的还有 Investable 之外的流，或剩余 Investable 少于 `PITMinUniverseRatio × 上一次被接受决策时的存活数`（滚动分母，首个决策用名义池大小；默认 0.5，被拒绝的决策不更新分母，完整快照与被接受的缩减决策都会把分母更新为当时的存活数；`< 0` 关闭 PIT），则不缩减（回到跳过整次决策）。逐个退市（30→29→28…）始终被接受，单轮内大面积缺失被拒绝；连续多轮“每轮少一点”的慢中断与逐步退市无法区分，同样被接受；单轮之内就永久失去超过 `1−ratio` 的标的则一直被拒绝（视为数据中断）。缩减后存活不足 2 个但通过门槛时（名义池 ≥3），被剔标的照常平仓并暂停该周期（计入 `PausedPeriods` 与 `UniverseDrops`，不计 `Incomplete`）；名义池只有 2 个时仍拒绝缩减。配对模式 `pitReducePairs` 没有比例门槛。`UniverseNominal` 仍是静态名义池，平均有效宇宙口径不变。`Config.PITMinUniverseRatio` 与 `Config.PITDelistPenaltyBps` 可由策略条目的 `pit_min_universe_ratio`（≤1，0=默认，<0 关 PIT）与 `pit_delist_penalty_bps`（有限数）配置；`PITDelistPenaltyBps`（0=默认 100bp，<0 关）为被剔除持仓平仓时额外的不利惩罚；若该标的数据之后恢复，惩罚被退回并改按“缺口前后更差价”规则计价（累计成本见 `Result.PITGapLoss/PITDelistLoss`）。缩减宇宙的 `Version` 带 `#pit-<hash>` 后缀；被剔除且仍持仓的标的由 `Book.ExitAtLastMark` 按最后有效标记价（含费用与滑点）平仓，并从 pending/executed/previous 目标中移除（`DropTargets`）。`Result` 记录 `UniverseDrops`、`UniverseDropDecisions`、`DelistExits`、`DroppedBySID` 与有界的 `UniverseDropLog`（上限 2000）；决策诊断带 `pit-universe-drop`。配对模式下 PIT 按配对判定（`Config.PITPairs`，显式给出或由已注册配对策略的 `registeredPairLegs` 推导）：某腿缺数据的配对平仓并暂停（诊断 `pair-closed-missing-leg`，`BandTrader.Reset`），其余配对继续，“宇宙过小”回退不适用；两腿恢复后可重新开仓；所有配对同期暂停的周期计入 `Result.PausedPeriods`，不计入 `Incomplete`。**不可用的腿（BtFeatureLevel 11）**：配对在形成期按当时信息选定，运行窗口内完全没有数据的腿（退市品种在留出段）已被池刷新从本次运行的宇宙里拿掉（`goods.RuntimeDeps.SkippedPairs` → `Config.UnavailableSymbols`，由 `entry/factor_storage.go:prepareFactorStorageInputsReport` 写入，`json:"-"`）；`newTrackedPairsBuilderSkipping` 对“腿既不在宇宙里、又在 `UnavailableSymbols` 中”的配对不再报错，而是整次运行跳过该配对（不计价差、不开仓、`PairResult.Unavailable="leg_unavailable"`、`UnavailableLeg` 为缺失的腿），其余配对照常运行。腿既不在宇宙也不在该集合（拼写错误、不在池中）仍报 `has a symbol missing from this run's universe`。每对敞口保持 `Gross`（默认 `1/配对总数`，按原配对数分配）：被跳过配对的敞口闲置，其余配对**不放大**，留出段不会因配对减少而自动加杠杆。全部配对都被跳过时 builder 每个决策给出显式空目标（诊断 `pairs-all-unavailable`），回测正常结束，权益恒为初始值、0 笔交易，`Result.AllPairsUnavailable=true`。窗口中途退市的腿不走这条路径，仍按上面的 PIT 规则在数据结束时平仓并暂停该配对。`run.json` 的变化见 02_data_storage（`skipped_pairs` 条目、`all_pairs_unavailable`）。`Result` 另含 `UniverseNominal/UniverseDecisions`（平均有效宇宙 = Nominal − Drops/Decisions）。
 
 lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态（退市、空洞，非“从未出现过”），先由 `Book.ExitAtLastMark` 按最后有效价平仓（与无 policy 路径一致），再由 `Book.ForgetPolicyAssets` 清洗：policy checkpoint（经 `factor.AssetForgetter.ForgetAssets`，`LifecyclePolicy` 删除其 `Assets`/`AssetIdentities` 与 cohort 贡献，空 cohort 丢弃）、`previousAllocation` 与未确认成交事实；有变化时 `stateVersion++`，`policyRun` 据此重载状态；在途 `policyPending` 作废（计入 `Result.Skipped`），随后决策在缩减宇宙上继续，被剔标的对 policy 等同未曾持有（不占名额/持有期/冷却）。数据恢复后该标的当作新标的重新入选。策略未实现 `AssetForgetter`，或账本证据来自外部 `PolicySink` 时，回到“整轮不缩减、计入 `Incomplete`”。
 
@@ -211,24 +220,24 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - cohort 分支 `proposeCohort`（`policy_cohort.go`）：`ReconcileCohortContributions`、`TransferCohortContributions`；
 - 普通分支：`effectiveConfig`（按当期 `Frame` 中可选 `exposure_scale` / `long_scale` / `short_scale` 动态缩放多空预算，不修改静态 `ConfigHash`）→ 逐持仓因果止损/追踪止盈检查 `evaluateAssetStop`（基于 `PortfolioContext.BarClose`/`BarHigh`/`BarLow`，严格排除建仓决策当根 K 线极值以消除前视；触发标的进入 `cooldown_bars` 冷却集）→ `SelectPortfolioScoreCooldown`（含 `long_min_score` / `short_max_score` 阈值门控、`unfilled_slot_policy` 及冷却期标的跳过）→ `AllocateSelectedContext`（`policy_selection.go` / `policy_risk_alloc.go`，支持 `equal`/`score`/`fixed-notional`/`inverse-volatility`/`vol-target`/`erc`(`risk-parity`)/`hrp`/`min-variance`/`mean-variance`）→ `applyRetention`（`policy_constraints.go`，阈值门控不通过或处于冷却期的持仓不被 `retain_rank`/`dropout` 保留；成员变化时重算非等权分配）→ 逐资产过渡循环 → `allocateRemainder` → `constrain` → `applyDriftThreshold`（同向非零持仓 `|w_target - w_cur| < drift_threshold` 时保留精确持仓数量以避免微调换手）→ `finish`（非调仓步仅触发强制风险/止损清仓时以 `Patch` 模式单独输出清仓腿，其余持仓自然随市价漂移零换手）→ `NewPortfolioTarget`（`portfolio.go`）。
 
-运行态在 `runner/policy_run.go`：`policyRun.propose`（`:73`）与 `refresh`（`:151`）产出 `pendingProposal`（`:36`），版本号递增（`:194`）。
+运行态在 `runner/policy_run.go`：`policyRun.propose`与 `refresh`产出 `pendingProposal`，版本号递增。
 
 ### 6. 实盘 Live
 
-`NewLive`（`live.go:51`）→ `Warmup`（`:248`，加载历史）→ `Observe`（`:362`，provider 推送，在调用方 goroutine 同步 `process`）→ `FlushAt`（`:626`，外部 provider 驱动决策）→ `prepareRound` → `process` → `execute`（`:498`，普通策略）或 `executePolicy`（`live_policy.go:128`，组合策略）。唯一自起 goroutine 的是 `Join`（`:743`）；时间来自注入的 `clock`（`:51`），没有内部定时器。`Stop`（`:724`）结束运行。
+`NewLive`（`live.go`）→ `Warmup`（加载历史）→ `Observe`（provider 推送，在调用方 goroutine 同步 `process`）→ `FlushAt`（外部 provider 驱动决策）→ `prepareRound` → `process` → `execute`（普通策略）或 `executePolicy`（`live_policy.go`，组合策略）。唯一自起 goroutine 的是 `Join`；时间来自注入的 `clock`，没有内部定时器。`Stop`结束运行。
 
 `Live.DashboardPairs` 按需复制固定配对、滚动配对或篮子的模型方向（`-1` 空、`0` 平、`1` 多）。滚动配对列出当期入选配对和仍在退场的配对。读请求尝试取得已有的状态锁，正在计算或提交决策、已停止或策略未提供配对时返回不可用。形成期可返回可用的空列表。
 
 ### 7. 账户接纳与 checkpoint
 
-组合策略提案经 `AccountPolicySink.AcceptProposal`（`account_policy_sink.go:196`）：计算 quote 与 steps，调用 `application().AcceptPolicyBatchContext`；远程 hub 由 `HubAccountApplication` 注入 epoch 与 sequence（`hub_account_application.go:124` 的同一 PlanID 序号固定）。持仓与 NAV 由 `PolicyEvidence`（`account_policy_sink.go:46`）与 `StrategyState`（`account_sink.go:124`）重建。普通再平衡走 `ProcessSnapshot`（`account_sink.go:168`）。
+组合策略提案经 `AccountPolicySink.AcceptProposal`（`account_policy_sink.go`）：计算 quote 与 steps，调用 `application().AcceptPolicyBatchContext`；远程 hub 由 `HubAccountApplication` 注入 epoch 与 sequence（`hub_account_application.go` 的同一 PlanID 序号固定）。持仓与 NAV 由 `PolicyEvidence`（`account_policy_sink.go`）与 `StrategyState`（`account_sink.go`）重建。普通再平衡走 `ProcessSnapshot`（`account_sink.go`）。
 
 ### 8. 研究流程
 
-- 运行主链（`runner/runner.go` 调用）：`BuildManifest`（`manifest.go:81`，`runner.go:144`）→ `ReturnLabel`（`labels.go:45`，`runner.go:359`）→ `Evaluate`（`diagnostics.go:143`，`runner.go:365`）→ `Accumulator.Add`/`Summary`（`diagnostics.go:349/386`，`runner.go:915`）。
-- 合成：`decision.go:178` 调用 `Combine`（`combine.go:273`）；IC 历史 `ICHistory`（`combine.go:48`）滚动窗口默认 256（`runner.go:310` 硬编码）。
-- 模型：`FitModel`（`model.go:213`）按窗口训练 → `PublishModel`（`model.go:289`，内容寻址、同 ID 幂等写入）→ `LoadModel`/`RestoreModel`（`model.go:331/258`）按 AvailableAt 校验。
-- 实验：`TrialLedger.Append`（`experiment.go:188`）追加 JSONL 并 fsync；`SelectParameters`（`experiment.go:310`）→ `ResolveParameters`（`:438`）按 PIT 选择。
+- 运行主链（`runner/runner.go` 调用）：`BuildManifest`（`manifest.go`，`runner.go`）→ `ReturnLabel`（`labels.go`，`runner.go`）→ `Evaluate`（`diagnostics.go`，`runner.go`）→ `Accumulator.Add`/`Summary`（`diagnostics.go`，`runner.go`）。
+- 合成：`decision.go` 调用 `Combine`（`combine.go`）；IC 历史 `ICHistory`（`combine.go`）滚动窗口默认 256（`runner.go` 硬编码）。
+- 模型：`FitModel`（`model.go`）按窗口训练 → `PublishModel`（`model.go`，内容寻址、同 ID 幂等写入）→ `LoadModel`/`RestoreModel`（`model.go`）按 AvailableAt 校验。
+- 实验：`TrialLedger.Append`（`experiment.go`）追加 JSONL 并 fsync；`SelectParameters`（`experiment.go`）→ `ResolveParameters`按 PIT 选择。
 - 落盘只发生在 `TrialLedger`、`PublishModel` 与 `WritePanel`（任意 writer）三处；Manifest 本身不在本包落盘。
 
 开发端 `/factor` 的预览编译独立表达式规格。启用研究后，工作台将 `BanDataDir/factor-archives` 中的归档快照传给现有 `research` 命令，使用表达式或内置 `momentum-vol` 定义及 `top-bottom-k-v1` 组合。默认执行账户隔离，资金费口径可声明 `execution.funding_policy: explicit-zero` 或 `required-stream`。结果查看器直接读 CLI 的清单与统计摘要、评估事件（标签名、IC、Rank IC、五分位收益）、组合事件与 panel 行。未成熟标签与关闭 panel 的行为遵循 CLI。任务上限为单个开发端实例同时运行一个，每任务 10 分钟、归档快照 128 MiB、输出 64 MiB，`BanDataDir/factor-research` 最多保留 32 个任务目录，由本地管理员清理。
@@ -301,6 +310,27 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 实盘 `/dash/factor` 和 `/dash/exec` 从内嵌账户或 Hub 只读传输取得因子虚拟持仓与最新已接受计划中的目标步数。再平衡时间取该计划中非沿用的因子目标对应的决策时间。实盘启动入口在启用 API 时发布当前订阅，`/dash/factor` 通过订阅当前代按策略查询配对模型状态。
 
+### 12. 基本面、成分与日频面板
+
+**基本面是旁路输入，不是快照流。** 快照流的语义是“每个标的在 `EventTime <= GridTime` 的最新一行，缺失即屏障不完整”。基本面不满足它：当前报告是已发布版本中报告期最新的一期（不是 `EventTime` 最新的一行），派生视图需要上一期与去年同期，没有报告的标的应得到无效值而不是让整轮决策失败。因此 `fin-field` 节点不进入 `Plan.Inputs()` 与快照需求，由 `SideInputs.Fin` 提供 `orm.FinTimeline`，每个标的每个报表视图持有一个 `orm.FinCursor`。
+
+时点规则只有一条：网格时刻 `GridTime`（bar 的 END）只能看到 `pub_ms <= GridTime` 的行，恰好在网格时刻发布的报告当根可见，两根 bar 之间发布的报告下一根可见，修订从其自身发布时间起可见。各运行形态走同一段代码：
+
+| 形态 | 时间线来源 | 游标推进 |
+|---|---|---|
+| `Session.Evaluate` | `SetSideInputs` | `sessionSide.begin` 每网格对活跃标的 `Advance(GridTime)`；未发布新行时每视图一次比较、零分配 |
+| `Plan.BatchWith` | 参数 `SideInputs` | 每个标的连续区间内 `SeekTo` 起点后顺序推进 |
+| 回放 `Run` | `Config.Fin`，否则 `Config.FinLoader` 按 chunk 窗口加载一次 | 同 Session |
+| 实盘 `Live` | `Config.Fin`，否则由 `Config.FinLoader` 建 `FinStore` | 候选会话 `fork` 复制游标，`commit` 后生效；`RefreshFundamentals` 原子替换集合，下一轮决策重新定位游标 |
+
+取值有效性：首份报告发布前、视图不含该字段、所需基期不存在为 `Missing`；单元格未披露为 `Null`；增长率基期为 0 为 `NonFinite`；当前报告发布时间距网格超过 `MaxAge` 为 `Stale`。节点身份包含报表与视图（`Source`）、字段与派生视图（`Field`）、陈旧上限（`MaxAge`）。基本面没有入库时间维度，`ReplayTime` 不限制它。
+
+**成分** 由 `SideInputs.Membership` 提供，三个用途：布尔叶子（`Member` 等，`[start, end)` 区间包含网格时刻为 1）；行业组算子的分组键（`GroupField` 为分类体系名，逐网格取 `GroupCode(orm.SectorPrefix(体系), sid, GridTime)`，无分类的标的输出 `Missing`；`GroupField` 为空时沿用内置赛道字典）；宇宙筛选（`RollingUniverseConfig.Group`/`ExcludeGroups`：`mode: members` 每个网格取该组的存活成分，`rolling_liquid_top` 下排名只在合格成分内进行且两次重组之间离开成分的标的立即移出）。
+
+**混合日历。** 决策网格跟随一个参考日历。其他日历的标的按 bar END 对齐：取 `END <= GridTime` 的最新 bar，同日较晚收盘的市场只贡献上一交易日的收盘。自上一网格以来没有新 bar 的标的沿用旧值并被标记为陈旧。陈旧值默认参与 rank/zscore/组内中性化（它是该时刻的最新已知信息），`Fresh`（DAG）或 `CSOptions.DropStale`/`Panel.Fresh`（面板）把它排除；硬上限（as-of 流的 `MaxAge`、`AlignOptions.MaxStaleMS`）使其无效。DAG 中该规则由 `AsOfField` + `StaleFlag` 表达，面板中由 `AlignBars` 实现（`StaleByInterval` 默认，`StaleBySameDate` 要求 bar 属于网格当日）。
+
+**面板。** `Panel` 是 dates × sids 的 `float64` 矩阵，NaN 表示无效，另有陈旧位图。行按参考日历的自然年分块：年份是稳定键（追加日期不会移动旧块），与基本面到达方式一致（`P` 时刻发布的行只影响 `>= P` 的日期），5000 标的单字段单块约 10 MB。`PanelStore.FinPanel` 对缺失或失效的块做游标扫描构建。缓存键为（字段身份含视图/派生视图/陈旧上限，标的列表，日历与该块的网格时刻）；内存按字节 LRU，可选目录下每块一个 `panel-<key>.gob`（临时文件 + 原子改名，带数据哈希，损坏视为不存在），不新增数据库表。失效通过 `FinChangeFeed` 判断，每块记录三个发布窗口的指纹：上一自然年之前、上一自然年、本年至块内最后网格时刻。最旧窗口变化（回填）整块重建；仅近两个窗口变化时，只重算 `FinPublishedBetween` 返回的标的所在列（写时复制，已交出的面板不变）；结束于 `P` 之前的块不受 `P` 时刻发布的行影响。没有 `FinChangeFeed` 时不缓存。指纹为（行数，最大发布时间），依赖报表行只追加的存储约定。
+
 ## 配置项与外部依赖
 
 ### 配置来源
@@ -310,32 +340,34 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
   - `rebalance`：`every_bars`、`anchor`、`phase`、`duration`、`calendar`（daily/weekly/monthly）、`calendar_version`、`timezone`、`drift_threshold`（`[0, 1)` 免调仓权重漂移带宽，也可配在顶层 `portfolio.drift_threshold` 或 `allocation.drift_threshold`）。
   - `selection`：`long_k`、`short_k`、`long/short_quantile`、`long_min_score` / `short_max_score`（`*float64`，区分未设 `nil` 与显式 `0`，多头要求 `score >= *long_min_score`、空头要求 `score <= *short_max_score`）、`unfilled_slot_policy`（`cash` 默认按固定槽位留现 / `rescale` 集中分配并受 `asset_cap` 约束）、`retain_rank`、`dropout`、`group_quota`、`missing_scores`（skip/shrink/cash）。无 `policy` 的默认 `TopBottomK` 路径同样可在 `portfolio` 下直接配置 `long_min_score`、`short_max_score`、`unfilled_slot_policy`、`asset_cap`、`drift_threshold`。
   - 保留输出列：因子 `Outputs`（`RegisterFactor` 或 `expressions.outputs`）若声明敞口缩放列 `exposure_scale`、`long_scale`、`short_scale`，或风险列 `volatility`、`beta`（以及 `allocation.volatility_column` / `beta_column` 指定的列名），默认合成列自动排除它们；敞口列跨有效标的取均值钳制到 `[0, 1]` 乘到当期 `LongNotional` / `ShortNotional`；风险列自动填入 `PortfolioContext.Volatility` / `Beta`。未显式输出风险列时，`runner` 基于 PIT 决策网格历史价格（回看 `allocation.risk_window`，默认 20）自动计算滚动收益率标准差、市场 Beta 与收益率序列。
-  - `holding`：`min/max_bars`、`min/max_duration`、`stop_loss_pct`（`[0, 1)`，相对建仓均价不利跌幅止损）、`trailing_stop_pct`（`[0, 1)`，相对建仓后可见有利极值 `high`/`low`/`close` 回撤追踪止盈；存储回放自动订阅决策周期 `high`/`low`/`close`，见 `entry/factor_storage.go:collectFactorKlineFields`）、`by_asset`、`adopt`（adopt/reject）、`cooldown_bars`（强制/止损退出后冻结重入的后续 bar 数）。
+  - `holding`：`min/max_bars`、`min/max_duration`、`stop_loss_pct`（`[0, 1)`，相对建仓均价不利跌幅止损）、`trailing_stop_pct`（`[0, 1)`，相对建仓后可见有利极值 `high`/`low`/`close` 回撤追踪止盈；存储回放自动订阅决策周期 `high`/`low`/`close`，见 `entry/factor_storage.go:assembleFactorStorageInputs`）、`by_asset`、`adopt`（adopt/reject）、`cooldown_bars`（强制/止损退出后冻结重入的后续 bar 数）。
   - `transition`：`mode`（direct/target-step/linear-exit/geometric/cohort）、`basis`、`exit_steps`、`ratio`、`final_threshold`、`alpha`、`period_bars`、`startup`、`sizing`、`on_reselect`、`entry_window_bars`、`by_asset`。
   - `allocation`：`method`（`equal`/`score`/`fixed-notional`/`inverse-volatility`/`vol-target`/`erc`/`risk-parity`/`hrp`/`min-variance`/`mean-variance`；`risk-parity` 规范化为 `erc`，协方差样本不足 `risk_window` 时优雅回退为 `inverse-volatility` 或 `equal`）、`volatility_column`、`beta_column`、`risk_window`（默认 20，范围 `[2, 10000]`）、`shrinkage`（`[0, 1]`）、`risk_aversion`（仅 `mean-variance`，默认 `1.0`）、`drift_threshold`（`[0, 1)`）、`reserve_ratio`、`fixed_notional`、`vol_target`、`asset_cap`、`group_caps`、`turnover_limit`、`net_cap`、`beta_cap`。在 `portfolio` 下配置 `rebalance`/`selection`/`holding`/`transition`/`allocation` 且未设 `policy_params` 时，若省略 `policy` 自动启用 `lifecycle-v1`。
-  - cohort 要求 `every_bars > 0`，calendar/duration 调度与 cohort 互斥（`policy_config.go:303`）。
+  - cohort 要求 `every_bars > 0`，calendar/duration 调度与 cohort 互斥（`policy_config.go`）。
 - `run_policy[].factor.research` 键：`labels`、`label_wait_ms`、`panel`（字符串 `all`/`none`，其他类型或取值报错，见第 10 节）。
-- 运行配置：`runner/runner.go:36` 的 `Config`（含 `Chunks`、`HistoricalInput`、`ComputationGroup`、`Execution`、`Manifest`、`DecisionInterval`、`LatencyMS`、`ExpiryMS`、`MaxRecords`、`Snapshot.VisibilityPolicy` 等）。`Execution` 中含 `StorePath`、`SenderLeaseDir`、`HistoryPath`、`MarginRate` 等。
-- 研究默认值：动量因子窗口 24、1h、winsor 0.01（`research/combine.go:379`）；优化迭代默认 500、上限 10000（`risk.go:141-146`）；滚动窗口上限 100000（`model.go:84`）；Kalman 拟合 4000 次评估（`kalman_fit.go`）。
-- 版本常量：`"builtin-1/banta-0.4.1"`（`dag.go:55`）与 `"indicators-1/banta-0.4.1"`（`indicators.go:13`）须与 banta 版本同步；`MaxIndicatorPeriod = 10000`（`indicators.go:9`）。
+- 运行配置：`runner/runner.go` 的 `Config`（含 `Chunks`、`HistoricalInput`、`ComputationGroup`、`Execution`、`Manifest`、`DecisionInterval`、`LatencyMS`、`ExpiryMS`、`MaxRecords`、`Snapshot.VisibilityPolicy` 等）。`Execution` 中含 `StorePath`、`SenderLeaseDir`、`HistoryPath`、`MarginRate` 等。
+- 研究默认值：动量因子窗口 24、1h、winsor 0.01（`research/combine.go`）；优化迭代默认 500、上限 10000（`risk.go`）；滚动窗口上限 100000（`model.go`）；Kalman 拟合 4000 次评估（`kalman_fit.go`）。
+- 旁路输入：`runner.Config.Fin`/`FinLoader`/`Membership` 为运行时对象（`json:"-"`），由装配方注入；生产实现为 `runner.NewOrmFin(*orm.Queries)` / `runner.NewStorageFin(*orm.Storage)`（每次读取各取一个池化连接，可与运行同寿）与 `runner.LoadStorageMembership`（经 `orm.LoadMembershipIndex` 载入完整成分历史）。存储回放入口 `entry/factor_storage.go:assembleFactorStorageInputs` 在配置未给 `Fin`/`FinLoader`/`Membership` 时用后两者注入，所以经 YAML 启动的存储回放可直接读取基本面与成分。宇宙配置键 `group`、`exclude_groups` 与 `mode: members` 见 `universe_rolling.go`。
+- 版本常量：`"builtin-1/banta-0.4.1"`（`dag.go`）与 `"indicators-1/banta-0.4.1"`（`indicators.go`）须与 banta 版本同步；`MaxIndicatorPeriod = 10000`（`indicators.go`）。
 
 ### 外部依赖
 
-- 上游：`banta`、`banta/tav`（`go.mod` 用 replace 指向 `../banta`）、`banbot/orm`（`DataSeries`，`version_store.go:12`）、`execution`（`SharedAccount`、`HubClient`、`PaperAdapter`、`Quote`、`PolicyReceipt`）、`gonum`（统计子包）、`shopspring/decimal`（`backtest/terminal.go`）。
-- 文件系统：`VersionStore.Export/Open`（gob，`version_store.go:240`）、`TrialLedger`（JSONL）、`PublishModel`（JSON）、`Execution.StorePath/HistoryPath`、运行产物 `.run-*.json`（`artifact.go`）。runner 对归档 chunk 做 sha256（`computation.go:58`、`runner.go:232`）。
+- 上游：`banta`、`banta/tav`（`go.mod` 用 replace 指向 `../banta`）、`banbot/orm`（`DataSeries`，`version_store.go`）、`execution`（`SharedAccount`、`HubClient`、`PaperAdapter`、`Quote`、`PolicyReceipt`）、`gonum`（统计子包）、`shopspring/decimal`（`backtest/terminal.go`）。
+- 文件系统：`VersionStore.Export/Open`（gob，`version_store.go`）、`TrialLedger`（JSONL）、`PublishModel`（JSON）、`Execution.StorePath/HistoryPath`、运行产物 `.run-*.json`（`artifact.go`）。runner 对归档 chunk 做 sha256（`computation.go`、`runner.go`）。
 - 数据库：factor 包本身不直接访问 QuestDB/TimescaleDB。分页输入经 `VersionPageFactory` 或 `QueryPage` 间接读取（`storage_input.go`），由调用方提供实现。
+- 基本面与成分：`factor` 只依赖 `orm` 的内存类型（`FinTimeline`/`FinCursor`/`MembershipIndex`）与注入接口，不直接查询；`runner.OrmFin` 经 `FinQueries` 读取 `LoadFinTimelines`/`GetFinFingerprint`/`FinPublishedBetween`。
 - 无环境变量，无外部服务。
 
 ## 与其他模块的交互边界
 
 | 调用方 / 被调方 | 方向与内容 |
 |---|---|
-| `entry/`（21 个文件引用） | 唯一的装配入口：`entry/factor_config.go`（YAML → 配置）、`entry/factor_live.go`（`PreparePortfolioConfig` → `NewLive`，约 `:481`/`:741`）、`entry/factor_hub.go`（`:174`/`:195`）、`entry/factor_expression_commands.go`（离线编译检查）、`entry/audit.go`、`entry/factor.go`（使用 `VersionStore`） |
-| `runtime/`（6 处） | 运行时装配，引用 factor 包的运行入口 |
+| `entry/` | 唯一的装配入口：`entry/factor_config.go`（YAML → 配置）、`entry/factor_live.go`（`PreparePortfolioConfig` → `NewLive`）、`entry/factor_hub.go`、`entry/factor_expression_commands.go`（离线编译检查）、`entry/audit.go`、`entry/factor.go`（使用 `VersionStore`） |
+| `runtime/` | 运行时装配，引用 factor 包的运行入口 |
 | `execution`（经 `runner` 的 Sink） | 账户、纸面、hub 的下单与成交接纳；runner 只通过 `AccountApplication` 接口调用，不直接写交易所逻辑（符合 AGENTS.md 规约） |
 | `banta` / `banta/tav` | 技术指标与向量化计算后端（`batch.go`、`indicators_runtime.go`） |
 | `orm` | `DataSeries` 与版本记录（`version_store.go`、`storage_input.go`） |
-| `web/dev`（2 处） | 开发工具引用，未深入核实 |
+| `web/dev` | 开发端 `/factor` 工作台的预览编译与研究任务（见第 8 节） |
 
 依赖方向（应保持）：`expr → factor`、`factor/research → factor`、`factor/statistics → factor`（但 `factor` 根包不得 import 子包，否则成环）、`factor/backtest → factor, execution`、`factor/runner → 以上全部`。`research` 与 `statistics` 不依赖 `runner`；`backtest` 与 `expr` 互不依赖。
 
@@ -346,19 +378,19 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 1. `factor/dag.go`、`factor/pointwise.go` 或 `factor/operators.go` 增加节点 builder，并实现 `validateNode` 分支。
 2. `factor/pointwise.go`（逐点）、`factor/operators.go`（截面）或 `factor/indicators.go` + `indicators_runtime.go` + `rolling.go`（指标与滚动统计）补齐 **Session 增量** 与 **Batch 整段** 两条实现，两条路径必须语义一致。
 3. `factor/expr/compile.go`：在 `arities` 表加名字并在 `call` 显式分支中处理，或在 `indicatorCall` 中同步三处（指标名单与最小窗口、参数规则、switch）。
-4. 若修改了既有算子语义，升级 `dag.go:55` 或 `indicators.go:13` 的版本常量，否则 CSE 与历史计划哈希会误合并。
+4. 若修改了既有算子语义，升级 `dag.go` 或 `indicators.go` 的版本常量，否则 CSE 与历史计划哈希会误合并。
 
 易踩坑：窗口上限有两套常量（`expr/parser.go` 的 `maxWindow` 与 `factor.MaxIndicatorPeriod`），需保持一致；带更高最小窗口的统计量与指标（如 `HMA`/`CHOP`/`YangZhangVol` ≥ 2、`TsSkew` ≥ 3、`TsKurt` ≥ 4、`Hurst` ≥ 8）须在 `validateIndicator`（`indicators.go:validateIndicator`）与 `expr/compile.go:indicatorCall` 同步校验；在 `Session` 内维护自定义状态（`Series.More`）的指标必须注册 `Series.DupMore` 以满足 `Session.fork` 深拷贝契约。
 
 ### 新增 Custom 节点
 
-`Custom` 节点的身份只有 version 字符串（`dag.go:203`、`:372-378`）。同一 version 不同闭包会被 CSE 合并。闭包捕获外部可变状态时必须升级 version。
+`Custom` 节点的身份只有 version 字符串（`dag.go`）。同一 version 不同闭包会被 CSE 合并。闭包捕获外部可变状态时必须升级 version。
 
 ### 新增组合策略 / 选股 / 过渡 / 约束
 
 - 配置字段加在 `policy_config.go`（JSON 标签 + `NormalizePortfolioPolicyConfig` 校验）。
 - 逻辑加在 `policy.go` 的 `Propose` 分支，或 `policy_selection.go`/`policy_constraints.go`/`policy_cohort.go`。
-- 注意 checkpoint 兼容：状态依赖 `ConfigHash`、`SIDMappingVersion`、`AssetIdentities`（`policy.go:465/475`），改动可能使旧 checkpoint 失效，需同步升级相关版本字段。
+- 注意 checkpoint 兼容：状态依赖 `ConfigHash`、`SIDMappingVersion`、`AssetIdentities`（`policy.go`），改动可能使旧 checkpoint 失效，需同步升级相关版本字段。
 - 新配置键需在 `entry/factor_config.go` 做 YAML 映射，并更新 `doc/factor_portfolio_guide.md`。
 - 注册的新 policy 名称需加入 `runner/policy_registry.go`。
 
@@ -369,7 +401,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 新增研究模型或标签
 
-- 模型：实现 `Trainer`/`Predictor`（`research/model.go:95/99`），在 `init()` 中 `RegisterModel`（参考 `forest.go`、`model.go:180`）。注意 `RestoreModel` 当前不校验系数个数。
+- 模型：实现 `Trainer`/`Predictor`（`research/model.go`），在 `init()` 中 `RegisterModel`（参考 `forest.go`、`model.go`）。注意 `RestoreModel` 当前不校验系数个数。
 - 标签：扩展 `LabelKind` 与 `ReturnLabel`（`research/labels.go`），注意“成熟且可见”原则。
 
 ### 新增统计套利配对 builder
@@ -378,7 +410,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 修改回测账本或接纳语义
 
-`backtest/book.go` 的 `Execute` 与 `policy.go` 的 `ExecuteAllocation` 是两条路径，修改时需同时检查 `PolicyEvidence` 的 FillEvents 归因（`backtest/policy.go:136-141`、`factor/policy_cohort.go:54-66`）。
+`backtest/book.go` 的 `Execute` 与 `policy.go` 的 `ExecuteAllocation` 是两条路径，修改时需同时检查 `PolicyEvidence` 的 FillEvents 归因（`backtest/policy.go`、`factor/policy_cohort.go`）。
 
 ### 测试与验证
 
@@ -392,3 +424,8 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - `Result.Attribution.TopSymbols` 只统计账本（Weights 模式）持仓的标的，其他模式（Events/Trade 由账户 sink 记账）不输出 `Attribution`。
 - `storage_input` 对输入做 prune，属设计行为。
 - `Session` 路径在 `Warmup` 之后不再记录上一个 DecisionTime；`research.RestoreModel` 不校验系数个数；`Manifest` 的 strategy hash 排除部分字段。
+- 只读基本面/成分的计划没有快照需求，屏障无从就绪；计划至少要有一个快照流（通常是决策周期 K 线）。
+- 旁路叶子只在决策网格采样，不能放进 `mtf.asof`/`AsOfNode` 子周期作用域。
+- 成分宇宙（`mode: members`、`group`/`exclude_groups`）只在回放 `Run` 的滚动宇宙选择器中生效；`Live` 的作用域由装配方给定，实盘内按成分取舍用 `member()` 叶子。
+- 仅 `entry/factor_storage.go` 的存储回放装配注入 `Config.FinLoader`/`Config.Membership`；其他装配方（实盘入口、自写 Go 装配）读取基本面或成分时须自行设置，缺少输入时运行报错（`runner: the plan reads fundamentals; set Config.Fin or Config.FinLoader`）。
+- 面板缓存的指纹不能发现“相同发布时间原地改写”的行；`Config.Chunks` 为空的回放其基本面加载窗口不设上界。

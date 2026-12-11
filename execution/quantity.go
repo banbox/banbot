@@ -5,12 +5,12 @@ import (
 	"math/big"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // QuantitySteps shrinks toward zero to integral lot-step units. No float
 // tolerance is used; callers convert venue floats only at the adapter boundary.
-func QuantitySteps(quantity, step decimal.Decimal) (int64, error) {
+func QuantitySteps(quantity, step dnum.Dec) (int64, error) {
 	if !step.IsPositive() {
 		return 0, errors.New("execution: quantity step must be positive")
 	}

@@ -22,14 +22,14 @@ func runArchitectureDualMA(t testing.TB, assets, hours, consumers int) (uint64, 
 	jobs := make([][]*StratJob, assets)
 	var signals, peakHeap uint64
 	for asset := range jobs {
-		symbol := &orm.ExSymbol{ID: int32(asset + 1), Symbol: fmt.Sprintf("asset-%d", asset)}
+		symbol := &orm.Instrument{ID: int32(asset + 1), Symbol: fmt.Sprintf("asset-%d", asset)}
 		env, err := ta.NewBarEnv("fixture", "linear", symbol.Symbol, "1h")
 		if err != nil {
 			t.Fatal(err)
 		}
 		env.MaxCache = 512
 		for range consumers {
-			jobs[asset] = append(jobs[asset], &StratJob{Symbol: symbol, Env: env, TimeFrame: "1h", DataHub: NewDataHub(512), Strat: &TradeStrat{OnData: func(job *StratJob, event DataEvent) {
+			jobs[asset] = append(jobs[asset], &StratJob{Ins: symbol, Env: env, TimeFrame: "1h", DataHub: NewDataHub(512), Strat: &TradeStrat{OnData: func(job *StratJob, event DataEvent) {
 				if event.Float64("close") != job.Env.Close.Get(0) {
 					t.Fatal("callback lost input")
 				}
@@ -53,7 +53,7 @@ func runArchitectureDualMA(t testing.TB, assets, hours, consumers int) (uint64, 
 			}
 			for _, job := range consumers {
 				fields := job.SetData(event)
-				job.Strat.OnData(job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: job.Symbol})
+				job.Strat.OnData(job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: job.Ins})
 				if bar == hours {
 					big, ok := fields.RawValue("integer")
 					if !ok || big != int64(9007199254740993) || !fields.Has("nullable") || fields.Has("missing") {

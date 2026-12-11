@@ -1,11 +1,11 @@
 package data
 
 import (
+	"github.com/banbox/banbot/exg"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -60,7 +60,7 @@ func TestExplicitRuntimeIdentityRejectsAdapterMismatch(t *testing.T) {
 	deps := &RuntimeDeps{
 		ExchangeName: "runtime",
 		MarketType:   banexg.MarketSpot,
-		Exchange:     &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}},
+		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}}),
 	}
 	name, market := deps.identity()
 	if name != "" || market != "" {
@@ -72,7 +72,6 @@ func TestExplicitRuntimeIdentityRejectsPartialIdentity(t *testing.T) {
 	for name, deps := range map[string]*RuntimeDeps{
 		"exchange only": {ExchangeName: "runtime"},
 		"market only":   {MarketType: banexg.MarketSpot},
-		"core partial":  {Core: &core.State{ExgName: "runtime"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			gotName, gotMarket := deps.identity()

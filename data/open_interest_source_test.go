@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sort"
 	"testing"
@@ -16,7 +17,7 @@ import (
 )
 
 type mockOpenInterestExchange struct {
-	*banexg.Exchange
+	banexg.BanExchange
 	netDisable  bool
 	metricCalls int
 	byTF        map[string][]*banexg.DerivativesMetric
@@ -32,13 +33,13 @@ func newMockOpenInterestExchange(symbol string) *mockOpenInterestExchange {
 		Contract: true,
 	}
 	return &mockOpenInterestExchange{
-		Exchange: &banexg.Exchange{
+		BanExchange: exg.AsBanExchange(&banexg.Exchange{
 			ExgInfo: &banexg.ExgInfo{
 				ID:         "mockex",
 				MarketType: banexg.MarketLinear,
-				Markets:    banexg.MarketMap{symbol: market},
 			},
-		},
+			MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{symbol: market}},
+		}),
 		byTF: make(map[string][]*banexg.DerivativesMetric),
 	}
 }
@@ -191,7 +192,7 @@ func (r *memMultiTableSeriesRepo) MissingSeriesRanges(_ context.Context, info *o
 }
 
 func TestBuiltinOpenInterestRegisteredMultiTimeFrameAndRuntimeIsolated(t *testing.T) {
-	names := ListDataSources()
+	names := registeredDataSourceNamesForTest()
 	found := false
 	for _, name := range names {
 		if name == orm.SeriesSourceOpenInterest {
@@ -200,7 +201,7 @@ func TestBuiltinOpenInterestRegisteredMultiTimeFrameAndRuntimeIsolated(t *testin
 		}
 	}
 	if !found {
-		t.Fatalf("expected built-in %q in ListDataSources(), got %v", orm.SeriesSourceOpenInterest, names)
+		t.Fatalf("expected built-in %q in registeredDataSourceNamesForTest(), got %v", orm.SeriesSourceOpenInterest, names)
 	}
 
 	cat1, err := RuntimeCatalogFromRegisteredSources()
@@ -274,8 +275,8 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	cat.BindRuntimeDeps(rtDeps)
 
 	repo := newMemMultiTableSeriesRepo()
-	exs := &orm.ExSymbol{ID: 31, Symbol: symbol, Exchange: "mockex", Market: "linear"}
-	sub5m := &orm.Subscription{Source: orm.SeriesSourceOpenInterest, ExSymbol: exs, TimeFrame: "5m"}
+	exs := &orm.Instrument{ID: 31, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
+	sub5m := &orm.Subscription{Source: orm.SeriesSourceOpenInterest, Ins: exs, TimeFrame: "5m"}
 
 	if err := cat.EnsureSeriesSubsRange(context.Background(), repo, []*orm.Subscription{sub5m}, baseMS, baseMS+hourMS+2*fiveMinMS); err != nil {
 		t.Fatalf("EnsureSeriesSubsRange(5m) failed: %v", err)
@@ -311,7 +312,7 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	// Now read 1h from the stored 5m table (open_interest_1h is empty):
 	// - [00:00, 01:00) is complete and MUST take the closing snapshot (i=12 -> OI=10012, NOT sum!), preserving NULL!
 	// - [01:00, 02:00) only has [01:00, 01:10) and MUST NOT be emitted prematurely!
-	sub1h := orm.Subscription{Source: orm.SeriesSourceOpenInterest, ExSymbol: exs, TimeFrame: "1h"}
+	sub1h := orm.Subscription{Source: orm.SeriesSourceOpenInterest, Ins: exs, TimeFrame: "1h"}
 	page1h, rErr := cat.ReadSubscriptionPage(context.Background(), repo, nil, sub1h, baseMS, baseMS+2*hourMS, 10)
 	if rErr != nil {
 		t.Fatalf("ReadSubscriptionPage(1h from 5m) failed: %v", rErr)
@@ -357,7 +358,7 @@ func TestOpenInterestOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 				spec, loadErr := config.LoadRunSpec(&config.CmdArgs{
 					NoDefault:  true,
 					DataDir:    t.TempDir(),
-					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nexchange: {name: binance}\nmarket_type: linear\npairs: [%q]\nstake_currency: [USDT]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
+					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: [%q]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
 				}, false)
 				if loadErr != nil {
 					t.Fatal(loadErr)
@@ -378,7 +379,7 @@ func TestOpenInterestOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 			})
 
 			repo := newMemMultiTableSeriesRepo()
-			exs := &orm.ExSymbol{ID: 41, Symbol: symbol, Exchange: "mockex", Market: "linear"}
+			exs := &orm.Instrument{ID: 41, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
 			_ = repo.InsertSeriesBatch(context.Background(), orm.NewOpenInterestSeriesInfo("1h"), []*orm.DataRecord{{
 				Sid:    exs.ID,
 				TimeMS: baseMS,
@@ -394,7 +395,7 @@ func TestOpenInterestOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 				},
 			}})
 
-			sub := &orm.Subscription{Source: orm.SeriesSourceOpenInterest, ExSymbol: exs, TimeFrame: "1h"}
+			sub := &orm.Subscription{Source: orm.SeriesSourceOpenInterest, Ins: exs, TimeFrame: "1h"}
 			if err := cat.EnsureSeriesSubsRange(context.Background(), repo, []*orm.Subscription{sub}, baseMS, baseMS+4*hourMS); err != nil {
 				t.Fatalf("offline EnsureSeriesSubsRange failed: %v", err)
 			}

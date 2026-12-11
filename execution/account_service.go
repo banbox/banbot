@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // SharedExecutionOptions describes a process-owned service, never a second
@@ -28,6 +30,14 @@ type SharedExecutionOptions struct {
 	Adapter               ExecutionAdapter
 	AuthoritativeSnapshot bool
 	TakeoverStrategy      StrategyID
+	// FX values cash and positions in currencies other than the account's settlement domain (its base
+	// currency). An account without it only admits instruments settled in the settlement domain.
+	FX FXRates
+	// Instruments are the rule-derived descriptors the account trades. They are bound to the store
+	// (Store.BindInstruments) before the adapter is, so a durable paper venue can replay rule-bound orders.
+	Instruments []Instrument
+	// SubmitGuard is the submit policy of the account: throttle retry bounds and the order-rate guard (zero = defaults).
+	SubmitGuard SubmitGuardConfig
 }
 
 func (o SharedExecutionOptions) Validate() error {
@@ -79,6 +89,7 @@ type SharedAccount struct {
 	listenerSerial       uint64
 	markets              map[string]accountMarket
 	policyEvidenceCache  map[StrategyID]policyFillCache
+	guard                *SubmitGuard
 }
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {
@@ -98,6 +109,11 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	if err != nil {
 		return nil, err
 	}
+	store.SetFXRates(opts.FX)
+	if err := store.BindInstruments(opts.Instruments...); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
 	if binder, ok := opts.Adapter.(interface{ BindStore(*Store) error }); ok {
 		if err := binder.BindStore(store); err != nil {
 			_ = store.Close()
@@ -105,7 +121,11 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &SharedAccount{ctx: ctx, cancel: cancel, owner: owner, store: store, executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter}, opts: opts}, nil
+	guard := NewSubmitGuard(opts.SubmitGuard)
+	guard.OnTrip = func(h OrderHalt) {
+		log.Error("execution: the order-rate guard tripped: the account stops sending orders until it is reset", zap.String("account", owner.Token().Key.Account), zap.String("state", h.String()))
+	}
+	return &SharedAccount{ctx: ctx, cancel: cancel, owner: owner, store: store, guard: guard, executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard}, opts: opts}, nil
 }
 
 func (s *SharedAccount) Matches(opts SharedExecutionOptions) bool { return s.opts.Same(opts) }
@@ -295,7 +315,7 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 					}
 				}
 			}
-			cash, err := decimal.NewFromString(venue.Cash)
+			cash, err := dnum.NewFromString(venue.Cash)
 			if err != nil {
 				return err
 			}
@@ -315,7 +335,7 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 				AtMS      int64
 			}{cash.String(), venue.Positions, nowMS})
 			snapshotID := fmt.Sprintf("%s/%x", id, sha256.Sum256(revision))
-			_, err = s.store.Reconcile(ctx, AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, AtMS: nowMS})
+			_, err = s.store.Reconcile(ctx, AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS})
 			if err == nil {
 				s.ready = true
 			}
@@ -588,10 +608,21 @@ func (s *SharedAccount) rebalance(request CombinedRebalance, nowMS int64, ctx co
 	return s.sendPreparedRebalance(prepared, nowMS, ctx)
 }
 
-func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS int64, ctx context.Context) error {
+func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS int64, ctx context.Context) (sendErr error) {
 	if err := s.store.requireNoAccountPolicyCancellation(ctx, s.policyCancellationID); err != nil {
 		return err
 	}
+	// Orders the venue refused end the pending entries/exits that planned them (pending_refusal.go), also when a
+	// later order of the plan fails.
+	var refused []refusedOrder
+	defer func() {
+		if len(refused) == 0 {
+			return
+		}
+		if err := s.endRefusedPending(ctx, refused, s.sendTime(max(nowMS, prepared.Plan.DecisionMS))); err != nil {
+			sendErr = errors.Join(sendErr, err)
+		}
+	}()
 	for _, id := range prepared.OrderIDs {
 		order, err := s.store.Order(context.Background(), id)
 		if err != nil {
@@ -603,8 +634,36 @@ func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS 
 		if order.State != OrderPrepared {
 			continue
 		}
+		dependsOnRefused := false
+		for _, prerequisite := range order.Intent.RequiresFilled {
+			for _, r := range refused {
+				dependsOnRefused = dependsOnRefused || r.order.Intent.ID == prerequisite
+			}
+		}
+		if dependsOnRefused {
+			// the decrease leg this order follows was refused: the order can never be sent
+			if err := s.executorFor(ctx).Cancel(id, s.sendTime(max(nowMS, prepared.Plan.DecisionMS))); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := s.executorFor(ctx).Send(id, s.sendTime(max(nowMS, prepared.Plan.DecisionMS))); err != nil {
+			var halted *RejectedError
+			if errors.As(err, &halted) && halted.Code == RejectOrderHalted {
+				// the order-rate guard tripped on this order: it is never sent, the entry/exit that planned it ends
+				// with a typed rejection instead of being planned again (the guard says so, loudly)
+				if cancelErr := s.executorFor(ctx).Cancel(id, s.sendTime(max(nowMS, prepared.Plan.DecisionMS))); cancelErr != nil {
+					return errors.Join(err, cancelErr)
+				}
+				if unsent, readErr := s.store.Order(context.Background(), id); readErr == nil {
+					refused = append(refused, refusedOrder{order: unsent, code: RejectOrderHalted})
+				}
+				continue
+			}
 			return err
+		}
+		if sent, err := s.store.Order(context.Background(), id); err == nil && sent.State == OrderRejected {
+			refused = append(refused, refusedOrder{order: sent, code: s.store.orderRefusalCode(ctx, sent)})
 		}
 	}
 	return nil

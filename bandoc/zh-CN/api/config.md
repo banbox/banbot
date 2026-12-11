@@ -1,6 +1,6 @@
 # config 包
 
-配置文件的用户操作见[配置指南](../guide/configuration.md)。嵌入程序推荐通过 `LoadRunSpec` 加载统一配置，再按引擎装配；旧包级变量不是并行任务的配置容器。
+配置文件的用户操作见[配置指南](../guide/configuration.md)。嵌入程序推荐通过 `LoadRunSpec` 加载统一配置，再按引擎装配；运行中的任务只读取自己的 `config.Snapshot`（依赖中为 `deps.Config`），不读取 config 包级变量。
 
 ## 读取统一配置
 
@@ -26,8 +26,8 @@ _ = effective
 | --- | --- |
 | `CmdArgs` | CLI 输入，含 `Configs`、`ConfigData`、`DataDir`、`NoDefault`、时间/标的及优化参数；字段存在不表示每个子命令都绑定相应 flag |
 | `UnifiedConfig` | `Root *Config` 保存公共根字段；唯一策略列表在 `RunPolicy []*PolicyV2`，而不是 `Root.RunPolicy` |
-| `PolicyV2` | 内嵌 `RunPolicyConfig`，另含 `Engine`、`ID`、`Account`、`CapitalWeight *float64`、`Factor`、`ExplicitEngine` |
-| `RunPolicyConfig` | 时序名称、周期、`refine_tf`、方向、pairs、`Params map[string]float64`、`PairParams` 及开单/筛选参数；`Def` / `DefInt` 声明搜索参数 |
+| `PolicyV2` | 内嵌 `*RunPolicyConfig`，另含 `Engine`、`ID`、`Account`、`CapitalWeight *float64`、`Factor`、`ExplicitEngine` |
+| `RunPolicyConfig` | 时序名称、`Markets`（运行的市场标签，空为全部市场）、周期、`refine_tf`、方向、pairs、`Universe`、`Roll`、`Params map[string]float64`、`PairParams` 及开单/筛选参数；`Def` / `DefInt` 声明搜索参数，`PairDup(market, symbol)` 返回带单个品种参数的策略（`pair_params` 的键为 `market@symbol` 或品种代码） |
 | `RunSpec` | 保留合并结果、字段来源和路径基准；导出配置/来源方法返回副本 |
 | `Snapshot` | 任务只读配置及显式目录，`View()` 只读，`Clone()` 复制可变容器 |
 
@@ -58,7 +58,33 @@ _ = effective
 
 配置必须是无重复键的单文档 YAML mapping。`run_policy`、`wallet_amounts`、`fatal_stop`、`watch_jobs`、`historical_coverage` 后层整块替换，其他映射通常深合并。时间表示切换及环境变量展开见[配置指南](../guide/configuration.md)。
 
-常用根结构包括 `DatabaseConfig`（`DbType`、`Url`、`SIDRegistryURL` 等）、`APIServerConfig`、`UserConfig`、`PairMgrConfig`、`StratPerfConfig` 和 `AccountConfig`。完整 YAML 字段以配置模板为准；凭据在根 `accounts`，不能用执行账户配置替代真实交易授权。`Config.ExtraMarkets` 对应根 `extra_markets`，`NormalizeExtraMarkets(primary string, extras []string) ([]string, *errs.Error)` 去重、剔除与主市场相同的项并拒绝非法取值；`Config.LLMModels` 对应 `llm_models`，`GetLLMModel(name) (*llm.LLMModelConfig, error)` 按名读取，`GetLLMModelNames() []string` 返回升序模型名。`RPCChannels` 是类型配置映射，支持 `wework`、`mail`/`email`、`telegram`；根 `Webhook` 是消息模板。通知参数见[通知指南](../guide/notifications.md)。
+## 市场、场所与账户
+
+根 `markets` 必填，至少一个市场。`Config.Markets map[string]*MarketConfig` 的键是用户取的市场标签（匹配 `^[a-z][a-z0-9_]*$`），`Config.Venues map[string]map[string]interface{}` 是传给各场所适配器的参数，`Config.BaseCurrency` 是单笔金额、钱包与账户权益的计价货币，`Config.FxRates` 是固定汇率（`"FROM/TO": rate`）。
+
+| `MarketConfig` 字段 | yaml | 说明 |
+| --- | --- | --- |
+| `Profile` | `profile` | 规则 profile；标签本身是内置 profile 时可省略（`IsRuleProfile(name)`） |
+| `Venue` | `venue` | 行情与下单是同一场所时的简写，不能与 `data`/`broker` 同写 |
+| `Data` / `Broker` | `data` / `broker` | 行情场所（须能提供 K 线）与下单场所；没有 `broker` 的市场只能研究和回测 |
+| `Type` | `type` | 场所市场类型：`MarketTypes`（spot / margin / linear / inverse / option），空为场所默认 |
+| `Asset` / `Kind` / `Quote` / `Settle` | `asset` / `kind` / `quote` / `settle` | 品种过滤，可写单个值或列表；`MarketAssets`、`MarketKinds`（spot / perp / future / option）列出允许值 |
+| `Adjust` | `adjust` | 读取 bar 时的复权：`MarketAdjusts`（none / pre / post），空为 pre |
+| `Options` | `options` | 仅对本市场生效的场所参数，覆盖在 `venues.<id>` 之上 |
+| `Roll` | `roll` | 连续合约换月，`*RollConfig` |
+| `Universe` | `universe` | 本市场的品种池，`*UniverseConfig` |
+
+`MarketConfig.DataVenue()` / `TradeVenue()` 返回市场的行情场所与下单场所（后者为空表示只能研究和回测）。`(*Config).NormalizeMarkets()` 校验 `markets`、`venues`、`base_currency`、账户的场所绑定和各策略的 `markets` 并补全默认值（由 `NormalizeRuntime` 调用，只查询 banexg 注册表与内置规则 profile，不创建会话）；`base_currency` 省略时，只有各市场首个 `quote` 是同一种货币才能推导。相关方法：`MarketLabels()`（升序市场标签）、`PolicyMarkets(policy)`（策略运行的市场）、`TradeVenues()`（全部下单场所）、`QuoteCurrencies()`（基准货币在前的计价币列表）、`VenueOptions(venue, market)`（合并后的场所参数）、`UniverseOf(policy, label)`（策略自己的品种池，否则市场的）。`SingleMarket(label, venue, marketType)` 为代码中构造的配置生成单市场的 `markets`。
+
+`UniverseConfig` 写在 `markets.<label>.universe` 或 `run_policy[].universe`（后者优先）：至多一个产出器 `Symbols`（`symbols`）、`Index`（`index`）、`Future *FutureUniverseConfig`（`future`：`product`/`products`、`mode` 为 `main` 或 `chain`、`depth`、`min_days`）、`Producer` + `Args`（`producer`、`args`），都不写表示市场内全部上市品种；`TopBy`（`top_by`：amount / quote / volume）、`Max`、`MinValue`、`BackPeriod` 排名，`Filters` 为其后的过滤器。`ProducerKind()` 返回 symbols / index / future / producer / listed，`Normalize(path)` 拒绝未知键与多个产出器。
+
+`AccountConfig` 是根 `accounts.<name>` 的一个交易账户：`Venue`（`venue`，绑定的下单场所，只有一个下单场所时可省略）、`Prod` / `Test`（`*ApiSecretConfig`，生产与测试环境的凭据）、`NoTrade`、`StakeRate`、`MaxStakeAmt`、`Leverage`、`MaxPair`、`MaxOpenOrders`、`RPCChannels`、`APIServer`。`ApiSecretConfig` 的字段为 `api_key`、`api_secret`、`password`、`uid`、`token`、`extra`；哪些必填由场所声明，`CheckCredentials(venue, secret)` 校验。`Secret(venue, env)` 选出账户在某场所某环境的凭据，`TradesOn(venue)` 表示账户是否可向该场所下单（已绑定该场所，或未绑定的模拟账户），`HasCredentials()` 表示是否带凭据。
+
+场所、市场类型与计价币只在 `markets` 下声明；`markets.<label>` 下的未知键在加载时报错。凭据不嵌套在场所名下，写作 `accounts.<name>.venue` 与同级的 `prod`/`test`。
+
+`markets.<label>.roll`（`RollConfig`：`rule`（`RollKinds`：lead 默认 / calendar / venue）/`rank`/`lead_days`/`expiry_days`/`guard_days`/`close_retry_bars`，`Normalize` 校验规则名与非负值，`Guard()` 给出到期保护天数（默认 1，负数关闭），`CloseRetries()` 给出回测旧腿平仓重试 bar 数，默认 5，负数不重试）与 `run_policy[].roll`（`RollPolicies`：`auto` 默认/`manual`/`close_only`，`RollPolicyOf`）配置连续合约换月，见[连续合约](../guide/strat_custom.md#continuous)。
+
+常用根结构包括 `DatabaseConfig`（`DbType`、`Url`、`SIDRegistryURL` 等）、`APIServerConfig`、`UserConfig`、`PairMgrConfig`、`StratPerfConfig` 和 `AccountConfig`。完整 YAML 字段以配置模板为准；凭据在根 `accounts`，不能用执行账户配置替代真实交易授权。键的含义见[配置指南](../guide/configuration.md)。`Config.LLMModels` 对应 `llm_models`，`GetLLMModel(name) (*llm.LLMModelConfig, error)` 按名读取，`GetLLMModelNames() []string` 返回升序模型名。`RPCChannels` 是类型配置映射，支持 `wework`、`mail`/`email`、`telegram`；根 `Webhook` 是消息模板。通知参数见[通知指南](../guide/notifications.md)。
 
 ## 策略参数约束
 
@@ -87,13 +113,11 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | API | 边界 |
 | --- | --- |
 | `GetConfig(args, showLog)` / `ParseConfig(path)` / `ParseConfigs(paths, showLog)` | 返回旧时序 `Config`；不支持统一 factor/mixed 分派 |
-| `LoadConfig(args)` / `ApplyConfig(args, cfg)` | 安装旧进程全局配置；不能用来切换并行任务；已 Loaded 后 `LoadConfig` 不重新安装 |
 | `GetDataDir()` / `GetDataDirSafe()` | 旧全局数据目录访问；前者无目录时 panic（提示需 `BanDataDir` 或 `-datadir`），后者允许返回空字符串 |
 | `ResolveDataDir(explicit)` / `GetStratDir()` | 前者显式值优先于 `BanDataDir`，后者读取 `BanStratDir` |
 | `ParsePath(path)` | 旧数据目录前缀路径解析；新字段使用 `RunSpec.ResolvePath` |
-| `GetAccLeverage(account)` / `GetStakeAmount(account)` | 依赖旧配置状态的兼容查询 |
-| `DumpYaml(desensitize bool)` / `(*Config).DumpYaml()` | 导出旧配置，注意包级函数需传脱敏参数 |
+| `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | 导出配置为 YAML / 返回屏蔽了凭据、场所参数等敏感信息的副本 |
 | `ParseTimeRange(raw)` | 返回起止毫秒时间戳和 error |
-| `GetExportConfig(path)` / `LoadPerfs(inDir)` | 数据导出配置 / 旧性能加载 |
+| `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | 数据导出配置 / 把已保存的策略性能加载到指定任务状态 |
 
-编辑器写回使用 `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`：`expected` 是读取时原始字节，并发修改会拒绝写入；内部校验后原子替换，保留权限。加载不自动触发写回。`GetExgConfig` 已不是导出 API；使用只读 `Snapshot.View().Exchange`。更多生命周期约定见 [Runtime API](./runtime.md)。
+编辑器写回使用 `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`：`expected` 是读取时原始字节，并发修改会拒绝写入；内部校验后原子替换，保留权限。加载不自动触发写回。场所参数从只读的 `Snapshot.View()` 用 `VenueOptions(venue, market)` 读取。更多生命周期约定见 [Runtime API](./runtime.md)。

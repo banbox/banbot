@@ -8,7 +8,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func checkedSteps(a, b int64) (int64, error) {
@@ -23,15 +23,18 @@ func (s *Store) recordEvent(tx *storeTxn, id, kind, body string) (bool, error) {
 	err := tx.QueryRow(opReadEvent, s.accountID, id).Scan(&oldKind, &oldBody)
 	if err == nil {
 		if kind != oldKind || body != oldBody {
-			return false, errors.New("execution: event identity reused with different content")
+			return false, ErrEventReused
 		}
 		return false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	_, err = tx.Exec(opInsertEvent, s.accountID, id, kind, body)
-	return err == nil, err
+	if _, err = tx.Exec(opInsertEvent, s.accountID, id, kind, body); err != nil {
+		return false, err
+	}
+	tx.bookEventStart(id, kind)
+	return true, nil
 }
 
 func (s *Store) ledger(tx *storeTxn, entry LedgerEntry) error {
@@ -39,13 +42,13 @@ func (s *Store) ledger(tx *storeTxn, entry LedgerEntry) error {
 	return err
 }
 
-func (s *Store) addCash(tx *storeTxn, strategy StrategyID, amount decimal.Decimal) error {
+func (s *Store) addCash(tx *storeTxn, strategy StrategyID, amount dnum.Dec) error {
 	var value string
 	if strategy == "" {
 		if err := tx.QueryRow(opReadUnassignedCash, s.accountID).Scan(&value); err != nil {
 			return err
 		}
-		cash, err := decimal.NewFromString(value)
+		cash, err := dnum.NewFromString(value)
 		if err != nil {
 			return err
 		}
@@ -58,7 +61,7 @@ func (s *Store) addCash(tx *storeTxn, strategy StrategyID, amount decimal.Decima
 	} else if err != nil {
 		return err
 	}
-	cash, err := decimal.NewFromString(value)
+	cash, err := dnum.NewFromString(value)
 	if err != nil {
 		return err
 	}
@@ -66,7 +69,7 @@ func (s *Store) addCash(tx *storeTxn, strategy StrategyID, amount decimal.Decima
 	return err
 }
 
-func (s *Store) addStrategyTotals(tx *storeTxn, strategy StrategyID, fee, funding decimal.Decimal) error {
+func (s *Store) addStrategyTotals(tx *storeTxn, strategy StrategyID, fee, funding dnum.Dec) error {
 	if strategy == "" {
 		return nil
 	}
@@ -77,11 +80,11 @@ func (s *Store) addStrategyTotals(tx *storeTxn, strategy StrategyID, fee, fundin
 	if err := tx.QueryRow(opReadStrategyTotals, s.accountID, string(strategy)).Scan(&feeValue, &fundingValue); err != nil {
 		return err
 	}
-	oldFee, err := decimal.NewFromString(feeValue)
+	oldFee, err := dnum.NewFromString(feeValue)
 	if err != nil {
 		return err
 	}
-	oldFunding, err := decimal.NewFromString(fundingValue)
+	oldFunding, err := dnum.NewFromString(fundingValue)
 	if err != nil {
 		return err
 	}
@@ -89,12 +92,12 @@ func (s *Store) addStrategyTotals(tx *storeTxn, strategy StrategyID, fee, fundin
 	return err
 }
 
-func (s *Store) commitAccountEvent(tx *storeTxn, eventID string, delta decimal.Decimal, freeze *bool) error {
+func (s *Store) commitAccountEvent(tx *storeTxn, eventID string, delta dnum.Dec, freeze *bool) error {
 	var value string
 	if err := tx.QueryRow(opReadAccountCash, s.accountID).Scan(&value); err != nil {
 		return err
 	}
-	cash, err := decimal.NewFromString(value)
+	cash, err := dnum.NewFromString(value)
 	if err != nil {
 		return err
 	}
@@ -107,11 +110,13 @@ func (s *Store) commitAccountEvent(tx *storeTxn, eventID string, delta decimal.D
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(opCheckpointEvent, s.accountID, s.accountID, eventID)
-	return err
+	if _, err = tx.Exec(opCheckpointEvent, s.accountID, s.accountID, eventID); err != nil {
+		return err
+	}
+	return s.bookSyncCash(tx, delta)
 }
 
-func (s *Store) reclassify(tx *storeTxn, eventID string, amount decimal.Decimal, atMS int64) error {
+func (s *Store) reclassify(tx *storeTxn, eventID string, amount dnum.Dec, atMS int64) error {
 	if amount.IsZero() {
 		return nil
 	}
@@ -119,7 +124,7 @@ func (s *Store) reclassify(tx *storeTxn, eventID string, amount decimal.Decimal,
 	if err := tx.QueryRow(opReadPnLReclassification, s.accountID).Scan(&value); err != nil {
 		return err
 	}
-	old, err := decimal.NewFromString(value)
+	old, err := dnum.NewFromString(value)
 	if err != nil {
 		return err
 	}
@@ -181,6 +186,10 @@ func (s *Store) actualPosition(tx *storeTxn, instrument Instrument) (VirtualLot,
 }
 
 func (s *Store) writeActual(tx *storeTxn, position VirtualLot) error {
+	// the Book first: a two-sided position takes its sides from it
+	if err := s.bookSyncPosition(tx, &position); err != nil {
+		return err
+	}
 	body, err := payload(position)
 	if err != nil {
 		return err
@@ -189,40 +198,41 @@ func (s *Store) writeActual(tx *storeTxn, position VirtualLot) error {
 	return err
 }
 
-// updateLot accounts linear perpetual PnL: entry notional changes cost basis,
-// never cash. Partial closure truncates the basis at declared MoneyScale; the
+// updateLot accounts contract PnL: entry notional changes cost basis, never
+// cash. An inverse contract's notional falls as its price rises, so its PnL has
+// the opposite sign of the notional difference. Partial closure truncates the basis at declared MoneyScale; the
 // exact nonnegative residual stays in the lot until its final closure.
-func updateLot(lot *VirtualLot, side OrderSide, kind IntentKind, steps int64, notional, fee decimal.Decimal) (decimal.Decimal, error) {
+func updateLot(lot *VirtualLot, side OrderSide, kind IntentKind, steps int64, notional, fee dnum.Dec) (dnum.Dec, error) {
 	delta := steps
 	if side == Sell {
 		delta = -steps
 	}
 	old := lot.SignedSteps
 	if kind == ExitIntent && (old == 0 || old > 0 && delta > 0 || old < 0 && delta < 0 || steps > absSteps(old)) {
-		return decimal.Zero, errors.New("execution: exit exceeds own filled lot")
+		return dnum.Zero, errors.New("execution: exit exceeds own filled lot")
 	}
 	next, err := checkedSteps(old, delta)
 	if err != nil {
-		return decimal.Zero, err
+		return dnum.Zero, err
 	}
 	if !lot.Instrument.ShortAllowed() && next < 0 {
-		return decimal.Zero, errors.New("execution: spot position cannot be short")
+		return dnum.Zero, errors.New("execution: spot position cannot be short")
 	}
-	realized := decimal.Zero
+	realized := dnum.Zero
 	if old == 0 || old > 0 && delta > 0 || old < 0 && delta < 0 {
 		lot.CostBasis = lot.CostBasis.Add(notional)
 	} else {
 		closed := min(absSteps(old), steps)
 		basis := lot.CostBasis
 		if closed != absSteps(old) {
-			basis, _ = lot.CostBasis.Mul(decimal.NewFromInt(closed)).QuoRem(decimal.NewFromInt(absSteps(old)), lot.Instrument.MoneyScale)
+			basis, _ = lot.CostBasis.Mul(dnum.NewFromInt(closed)).QuoRem(dnum.NewFromInt(absSteps(old)), lot.Instrument.MoneyScale)
 		}
 		proceeds := notional
 		if closed != steps {
-			proceeds, _ = notional.Mul(decimal.NewFromInt(closed)).QuoRem(decimal.NewFromInt(steps), lot.Instrument.MoneyScale)
+			proceeds, _ = notional.Mul(dnum.NewFromInt(closed)).QuoRem(dnum.NewFromInt(steps), lot.Instrument.MoneyScale)
 		}
 		realized = proceeds.Sub(basis)
-		if old < 0 {
+		if (old < 0) != lot.Instrument.IsInverse() {
 			realized = basis.Sub(proceeds)
 		}
 		lot.CostBasis = lot.CostBasis.Sub(basis)
@@ -265,6 +275,7 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if err := order.Intent.Instrument.CheckExecutionTime(report.AtMS); err != nil {
 			return err
 		}
+		currency := order.Intent.Instrument.SettlementCurrency
 		if order.State == OrderPrepared || order.State == OrderRejected {
 			return errors.New("execution: fill for unsent/rejected order")
 		}
@@ -341,15 +352,15 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 			keys = append(keys, id)
 		}
 		sort.Strings(keys)
-		realizedTotal, allocatedFee := decimal.Zero, decimal.Zero
-		costShares := make(map[string]decimal.Decimal, len(keys))
+		realizedTotal, allocatedFee := dnum.Zero, dnum.Zero
+		costShares := make(map[string]dnum.Dec, len(keys))
 		costResidual := cost
-		moneyUnit := decimal.New(1, -order.Intent.Instrument.MoneyScale)
+		moneyUnit := dnum.New(1, -order.Intent.Instrument.MoneyScale)
 		last := ""
 		for _, id := range keys {
 			if assigned[id] > 0 {
 				last = id
-				part, _ := cost.Mul(decimal.NewFromInt(assigned[id])).QuoRem(decimal.NewFromInt(steps), order.Intent.Instrument.MoneyScale)
+				part, _ := cost.Mul(dnum.NewFromInt(assigned[id])).QuoRem(dnum.NewFromInt(steps), order.Intent.Instrument.MoneyScale)
 				costShares[id] = part
 				costResidual = costResidual.Sub(part)
 			}
@@ -360,7 +371,7 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 				continue
 			}
 			a := allocations[id]
-			partFee, _ := fee.Mul(decimal.NewFromInt(units)).QuoRem(decimal.NewFromInt(steps), order.Intent.Instrument.MoneyScale)
+			partFee, _ := fee.Mul(dnum.NewFromInt(units)).QuoRem(dnum.NewFromInt(steps), order.Intent.Instrument.MoneyScale)
 			lot, err := s.readLot(tx, a.Strategy, a.Lot, order.Intent.Instrument)
 			if err != nil {
 				return err
@@ -390,10 +401,10 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 				delta = -units
 			}
 			cash := tradeCash(lot.Instrument, a.Side, partCost, realized, partFee)
-			if err := s.addCash(tx, a.Strategy, cash); err != nil {
+			if err := s.addCashIn(tx, currency, a.Strategy, cash); err != nil {
 				return err
 			}
-			if err := s.addStrategyTotals(tx, a.Strategy, partFee, decimal.Zero); err != nil {
+			if err := s.addStrategyTotalsIn(tx, currency, a.Strategy, partFee, dnum.Zero); err != nil {
 				return err
 			}
 			postingCash := partFee.Neg()
@@ -408,7 +419,7 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		}
 		residual := fee.Sub(allocatedFee)
 		if !residual.IsZero() {
-			if err := s.addCash(tx, "", residual.Neg()); err != nil {
+			if err := s.addCashIn(tx, currency, "", residual.Neg()); err != nil {
 				return err
 			}
 			if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "FeeResidual", CashDelta: residual.Neg(), Fee: residual, AtMS: report.AtMS}); err != nil {
@@ -431,22 +442,34 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if err := s.setOrderState(tx, report.OrderID, state); err != nil {
 			return err
 		}
+		booked, err := s.bookFill(tx, order, report, steps, cost, fee)
+		if err != nil {
+			return err
+		}
 		actual, err := s.actualPosition(tx, order.Intent.Instrument)
 		if err != nil {
 			return err
 		}
-		actualRealized, err := updateLot(&actual, order.Intent.Side, EntryIntent, steps, cost, fee)
-		if err != nil {
-			return err
+		var actualRealized, accountCash dnum.Dec
+		if s.hedged(order.Intent.Instrument) {
+			// A two-sided account position is what the Book booked by the fill's open/close flag: opening
+			// the opposite side realises nothing. writeActual restates both sides from the Book.
+			actualRealized, accountCash = booked.Realized, booked.Cash
+			actual.RealizedPnL, actual.Fees = actual.RealizedPnL.Add(booked.Realized), actual.Fees.Add(fee)
+		} else {
+			if actualRealized, err = updateLot(&actual, order.Intent.Side, EntryIntent, steps, cost, fee); err != nil {
+				return err
+			}
+			accountCash = tradeCash(actual.Instrument, order.Intent.Side, cost, actualRealized, fee)
 		}
 		if err := s.writeActual(tx, actual); err != nil {
 			return err
 		}
 		reclassification := realizedTotal.Sub(actualRealized)
 		if order.Intent.Instrument.IsCashSettled() {
-			reclassification = decimal.Zero
+			reclassification = dnum.Zero
 		}
-		if err := s.reclassify(tx, report.EventID, reclassification, report.AtMS); err != nil {
+		if err := s.reclassifyIn(tx, currency, report.EventID, reclassification, report.AtMS); err != nil {
 			return err
 		}
 		if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "RealAccountFill", QuantityDelta: func() int64 {
@@ -454,10 +477,10 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 				return -steps
 			}
 			return steps
-		}(), CashDelta: tradeCash(actual.Instrument, order.Intent.Side, cost, actualRealized, fee), RealizedPnL: actualRealized, Fee: fee, AtMS: report.AtMS}); err != nil {
+		}(), CashDelta: accountCash, RealizedPnL: actualRealized, Fee: fee, AtMS: report.AtMS}); err != nil {
 			return err
 		}
-		if err := s.commitAccountEvent(tx, report.EventID, tradeCash(actual.Instrument, order.Intent.Side, cost, actualRealized, fee), nil); err != nil {
+		if err := s.commitEventCash(tx, report.EventID, currency, accountCash, nil); err != nil {
 			return err
 		}
 		applied = true
@@ -466,14 +489,15 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 	return applied, err
 }
 
-func (s *Store) feeCorrection(tx *storeTxn, order StoredOrder, report FillReport, fee decimal.Decimal) error {
-	allocated := decimal.Zero
+func (s *Store) feeCorrection(tx *storeTxn, order StoredOrder, report FillReport, fee dnum.Dec) error {
+	currency := order.Intent.Instrument.SettlementCurrency
+	allocated := dnum.Zero
 	for _, a := range order.Intent.Allocations {
 		filled := order.AllocationFilled[a.ID]
 		if filled == 0 {
 			continue
 		}
-		part, _ := fee.Mul(decimal.NewFromInt(filled)).QuoRem(decimal.NewFromInt(order.FilledSteps), order.Intent.Instrument.MoneyScale)
+		part, _ := fee.Mul(dnum.NewFromInt(filled)).QuoRem(dnum.NewFromInt(order.FilledSteps), order.Intent.Instrument.MoneyScale)
 		lot, err := s.readLot(tx, a.Strategy, a.Lot, order.Intent.Instrument)
 		if err != nil {
 			return err
@@ -482,10 +506,10 @@ func (s *Store) feeCorrection(tx *storeTxn, order StoredOrder, report FillReport
 		if err := s.writeLot(tx, lot); err != nil {
 			return err
 		}
-		if err := s.addCash(tx, a.Strategy, part.Neg()); err != nil {
+		if err := s.addCashIn(tx, currency, a.Strategy, part.Neg()); err != nil {
 			return err
 		}
-		if err := s.addStrategyTotals(tx, a.Strategy, part, decimal.Zero); err != nil {
+		if err := s.addStrategyTotalsIn(tx, currency, a.Strategy, part, dnum.Zero); err != nil {
 			return err
 		}
 		if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "FeeCorrection", Strategy: a.Strategy, Lot: a.Lot, CashDelta: part.Neg(), Fee: part, AtMS: report.AtMS}); err != nil {
@@ -495,7 +519,7 @@ func (s *Store) feeCorrection(tx *storeTxn, order StoredOrder, report FillReport
 	}
 	residual := fee.Sub(allocated)
 	if !residual.IsZero() {
-		if err := s.addCash(tx, "", residual.Neg()); err != nil {
+		if err := s.addCashIn(tx, currency, "", residual.Neg()); err != nil {
 			return err
 		}
 		if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "FeeResidual", CashDelta: residual.Neg(), Fee: residual, AtMS: report.AtMS}); err != nil {
@@ -516,14 +540,18 @@ func (s *Store) feeCorrection(tx *storeTxn, order StoredOrder, report FillReport
 	if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "RealAccountFeeCorrection", CashDelta: fee.Neg(), Fee: fee, AtMS: report.AtMS}); err != nil {
 		return err
 	}
-	return s.commitAccountEvent(tx, report.EventID, fee.Neg(), nil)
+	return s.commitEventCash(tx, report.EventID, currency, fee.Neg(), nil)
 }
 
 func (s *Store) ApplyCashEvent(ctx context.Context, event CashEvent) (bool, error) {
 	if !canonicalID(event.ID) || event.AtMS < 0 || len(event.Postings) == 0 {
 		return false, errors.New("execution: invalid cash event")
 	}
-	sum := decimal.Zero
+	currency := event.Currency
+	if currency == "" {
+		currency = s.key.SettlementDomain
+	}
+	sum := dnum.Zero
 	seen := make(map[StrategyID]bool)
 	for _, p := range event.Postings {
 		if seen[p.Strategy] || p.Strategy != "" && !canonicalID(string(p.Strategy)) {
@@ -563,25 +591,25 @@ func (s *Store) ApplyCashEvent(ctx context.Context, event CashEvent) (bool, erro
 			return err
 		}
 		for _, p := range event.Postings {
-			if err := s.addCash(tx, p.Strategy, p.Amount); err != nil {
+			if err := s.addCashIn(tx, currency, p.Strategy, p.Amount); err != nil {
 				return err
 			}
-			fee := decimal.Zero
+			fee := dnum.Zero
 			if event.Kind == Fee {
 				fee = p.Amount.Neg()
 			}
-			funding := decimal.Zero
+			funding := dnum.Zero
 			if event.Kind == Funding {
 				funding = p.Amount
 			}
-			if err := s.addStrategyTotals(tx, p.Strategy, fee, funding); err != nil {
+			if err := s.addStrategyTotalsIn(tx, currency, p.Strategy, fee, funding); err != nil {
 				return err
 			}
 			if err := s.ledger(tx, LedgerEntry{EventID: event.ID, Kind: string(event.Kind), Strategy: p.Strategy, CashDelta: p.Amount, Fee: fee, AtMS: event.AtMS}); err != nil {
 				return err
 			}
 		}
-		if err := s.commitAccountEvent(tx, event.ID, event.AccountDelta, freeze); err != nil {
+		if err := s.commitEventCash(tx, event.ID, currency, event.AccountDelta, freeze); err != nil {
 			return err
 		}
 		applied = true
@@ -591,22 +619,22 @@ func (s *Store) ApplyCashEvent(ctx context.Context, event CashEvent) (bool, erro
 }
 
 func (s *Store) Snapshot(ctx context.Context) (AccountSnapshot, error) {
-	snapshot := AccountSnapshot{SyntheticStrategyCash: make(map[StrategyID]decimal.Decimal)}
+	snapshot := AccountSnapshot{SyntheticStrategyCash: make(map[StrategyID]dnum.Dec)}
 	err := s.commit(ctx, func(tx *storeTxn) error {
 		var cash, unassigned, reclassification string
 		if err := tx.QueryRow(opReadAccountSnapshot, s.accountID).Scan(&cash, &unassigned, &reclassification, &snapshot.RiskFrozen, &snapshot.Checkpoint); err != nil {
 			return err
 		}
 		var err error
-		snapshot.AccountSettledCash, err = decimal.NewFromString(cash)
+		snapshot.AccountSettledCash, err = dnum.NewFromString(cash)
 		if err != nil {
 			return err
 		}
-		snapshot.UnassignedCash, err = decimal.NewFromString(unassigned)
+		snapshot.UnassignedCash, err = dnum.NewFromString(unassigned)
 		if err != nil {
 			return err
 		}
-		snapshot.PnLReclassification, err = decimal.NewFromString(reclassification)
+		snapshot.PnLReclassification, err = dnum.NewFromString(reclassification)
 		if err != nil {
 			return err
 		}
@@ -621,7 +649,7 @@ func (s *Store) Snapshot(ctx context.Context) (AccountSnapshot, error) {
 				rows.Close()
 				return err
 			}
-			d, err := decimal.NewFromString(value)
+			d, err := dnum.NewFromString(value)
 			if err != nil {
 				rows.Close()
 				return err
@@ -706,7 +734,7 @@ func (s *Store) Snapshot(ctx context.Context) (AccountSnapshot, error) {
 		// valuation exposure and must not demand subsequent trading quotes.
 		activePositions := snapshot.ActualPositions[:0]
 		for _, position := range snapshot.ActualPositions {
-			if position.SignedSteps == 0 {
+			if !position.open() {
 				var kind, body string
 				err := tx.QueryRow(opReadEvent, s.accountID, terminalID(position.Instrument)).Scan(&kind, &body)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -741,7 +769,7 @@ func (s *Store) Snapshot(ctx context.Context) (AccountSnapshot, error) {
 		if err != nil {
 			return err
 		}
-		return nil
+		return s.snapshotCurrencies(tx, &snapshot)
 	})
 	return snapshot, err
 }

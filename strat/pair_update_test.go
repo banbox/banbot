@@ -1,14 +1,14 @@
 package strat
 
 import (
-	"fmt"
+	"github.com/banbox/banbot/exg"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -16,28 +16,60 @@ import (
 	ta "github.com/banbox/banta"
 )
 
-func resetStratGlobals() {
-	Versions = map[string]int{}
-	Envs = map[string]*ta.BarEnv{}
-	TmpEnvs = map[string]*ta.BarEnv{}
-	AccJobs = map[string]map[string]map[string]*StratJob{
-		config.DefAcc: {},
+// pairUpdateSids are the instruments of the pair-update fixtures (one spot market of venue "runtime").
+var pairUpdateSids = map[string]int32{
+	"BTC/USDT": 1, "ETH/USDT": 2, "XRP/USDT": 3, "FIRST/USDT": 4, "SECOND/USDT": 5,
+	"FIRST-ADDED/USDT": 6, "SECOND-ADDED/USDT": 7, "MISSING/USDT": 8,
+}
+
+// pairID returns the sid of a fixture symbol.
+func pairID(symbol string) int32 {
+	sid, ok := pairUpdateSids[symbol]
+	if !ok {
+		panic("unknown fixture symbol " + symbol)
 	}
-	AccInfoJobs = map[string]map[string]map[string]*StratJob{
-		config.DefAcc: {},
+	return sid
+}
+
+// ek is the EnvKey of a fixture symbol and timeframe.
+func ek(symbol, tf string) EnvKey { return EnvKey{Sid: pairID(symbol), TF: tf} }
+
+// pairIns returns the fixture instrument of a symbol.
+func pairIns(symbol string) *orm.Instrument {
+	base, _, _ := strings.Cut(symbol, "/")
+	return &orm.Instrument{ID: pairID(symbol), Scope: "runtime", Kind: orm.KindSpot, Symbol: symbol, Base: base, Quote: "USDT"}
+}
+
+// newPairUpdateCatalog lists every fixture instrument.
+func newPairUpdateCatalog() *orm.Catalog {
+	symbols := orm.NewCatalogForVenue("runtime")
+	items := make([]*orm.Instrument, 0, len(pairUpdateSids))
+	for symbol := range pairUpdateSids {
+		items = append(items, pairIns(symbol))
 	}
-	PairStrats = map[string]map[string]*TradeStrat{}
-	ForbidJobs = map[string]map[string]bool{}
-	WsSubJobs = map[string]map[string]map[*StratJob]bool{}
-	RefreshWsSubJobsSnapshot()
-	core.StgPairTfs = map[string]map[string]string{}
-	core.Pairs = nil
-	core.PairsMap = map[string]bool{}
-	core.TFSecs = map[string]int{}
+	if err := symbols.SetInstruments(items); err != nil {
+		panic(err)
+	}
+	return symbols
+}
+
+// newPairUpdateRuntime builds one explicit runtime for pair-update tests: a core admission state and a strategy
+// state bound to it, with the default account registered and the recording test hooks installed.
+func newPairUpdateRuntime(t *testing.T) (*core.State, *State) {
+	t.Helper()
+	coreState, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(coreState.Close)
+	coreState.EnsureRuntimeMaps()
+	state := NewStateWithRuntime(coreState, nil, &config.Config{RunTimeframes: []string{"1s"}}, newPairUpdateCatalog(), exg.MarketsOf(&pairUpdateTestExchange{}))
+	state.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
+	state.SetPairUpdateHooks(testPairUpdateHooks())
+	return coreState, state
 }
 
 func TestUpdatePairs_NoHooks(t *testing.T) {
-	resetStratGlobals()
 	stg := &TradeStrat{Name: "test", Policy: &config.RunPolicyConfig{}}
 	_, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"BTC/USDT"}})
 	if err == nil {
@@ -45,8 +77,17 @@ func TestUpdatePairs_NoHooks(t *testing.T) {
 	}
 }
 
-func TestLegacyAdmissionHelpersSerializeConcurrentAdds(t *testing.T) {
-	resetStratGlobals()
+func TestAdmissionHelpersSerializeConcurrentAdds(t *testing.T) {
+	state, stateErr := core.NewState(nil)
+	if stateErr != nil {
+		t.Fatal(stateErr)
+	}
+	t.Cleanup(state.Close)
+	other, otherErr := core.NewState(nil)
+	if otherErr != nil {
+		t.Fatal(otherErr)
+	}
+	t.Cleanup(other.Close)
 
 	const workers = 8
 	const pairsPerWorker = 32
@@ -56,43 +97,53 @@ func TestLegacyAdmissionHelpersSerializeConcurrentAdds(t *testing.T) {
 		go func(worker int) {
 			defer wg.Done()
 			for i := 0; i < pairsPerWorker; i++ {
-				enableAdmissionPair(nil, fmt.Sprintf("PAIR-%d-%d/USDT", worker, i))
+				enableAdmissionPair(state, int32(worker*pairsPerWorker+i+1))
 			}
 		}(worker)
 	}
 	wg.Wait()
 
-	pairs := core.LegacyAdmissionPairs()
-	seen := make(map[string]bool, len(pairs))
+	pairs := admissionPairs(state)
+	seen := make(map[int32]bool, len(pairs))
 	for _, pair := range pairs {
 		if seen[pair] {
-			t.Fatalf("duplicate legacy pair: %s/%v", pair, pairs)
+			t.Fatalf("duplicate admission pair: %d/%v", pair, pairs)
 		}
 		seen[pair] = true
-		if !core.LegacyPairEnabled(pair) {
-			t.Fatalf("legacy pair is not enabled: %s", pair)
+		if !state.PairEnabled(pair) {
+			t.Fatalf("admission pair is not enabled: %d", pair)
 		}
 	}
 	if len(pairs) != workers*pairsPerWorker {
-		t.Fatalf("legacy pair count = %d, want %d", len(pairs), workers*pairsPerWorker)
+		t.Fatalf("admission pair count = %d, want %d", len(pairs), workers*pairsPerWorker)
 	}
 
-	active := map[string]bool{"REFRESHED/USDT": true}
-	setAdmissionSnapshot(nil, active)
-	active["REFRESHED/USDT"] = false
-	if !core.LegacyPairEnabled("REFRESHED/USDT") || !slices.Contains(core.LegacyAdmissionPairs(), "REFRESHED/USDT") {
-		t.Fatal("legacy snapshot did not publish a newly discovered pair")
+	const refreshed, nowhere int32 = 9000, 9001
+	active := map[int32]bool{refreshed: true}
+	setAdmissionSnapshot(state, active)
+	active[refreshed] = false
+	if !state.PairEnabled(refreshed) || !slices.Contains(admissionPairs(state), refreshed) {
+		t.Fatal("admission snapshot did not publish a newly discovered pair")
+	}
+	// Admission belongs to one core state; a missing state admits nothing.
+	if len(admissionPairs(other)) != 0 || other.PairEnabled(refreshed) {
+		t.Fatalf("admission leaked into another core state: %v", admissionPairs(other))
+	}
+	enableAdmissionPair(nil, nowhere)
+	setAdmissionSnapshot(nil, map[int32]bool{nowhere: true})
+	if len(admissionPairs(nil)) != 0 || state.PairEnabled(nowhere) || other.PairEnabled(nowhere) {
+		t.Fatal("admission without a core state was recorded somewhere")
 	}
 }
 
-var lastWarmPairs map[string]map[string]int
+var lastWarmPairs map[int32]map[string]int
 var exitCalls int
 
-func setTestHooks() {
+func testPairUpdateHooks() PairUpdateHooks {
 	lastWarmPairs = nil
 	exitCalls = 0
-	SetPairUpdateHooks(PairUpdateHooks{
-		SubWarmPairs: func(items map[string]map[string]int, delOther bool) *errs.Error {
+	return PairUpdateHooks{
+		SubWarmPairs: func(items map[int32]map[string]int, delOther bool) *errs.Error {
 			lastWarmPairs = items
 			return nil
 		},
@@ -100,10 +151,7 @@ func setTestHooks() {
 			exitCalls++
 			return nil
 		},
-		LookupSymbol: func(pair string) (*orm.ExSymbol, *errs.Error) {
-			return &orm.ExSymbol{ID: 1, Symbol: pair}, nil
-		},
-	})
+	}
 }
 
 type pairUpdateTestExchange struct {
@@ -111,58 +159,39 @@ type pairUpdateTestExchange struct {
 }
 
 func TestUpdatePairs_AddCreatesJobs(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	config.RunTimeframes = []string{"1s"}
-	core.Pairs = []string{"BTC/USDT"}
+	coreState, state := newPairUpdateRuntime(t)
+	coreState.SetPairs([]int32{pairID("BTC/USDT")}, nil)
 	stg := &TradeStrat{
 		Name:       "stg",
 		WarmupNum:  50,
 		MinTfScore: 0.1,
 		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
 	}
-	res, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"BTC/USDT"}})
+	res, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Add: []string{"BTC/USDT"}})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 	if len(res.Added) != 1 {
 		t.Fatalf("expected 1 add, got %v", res.Added)
 	}
-	envKey := "BTC/USDT_1s"
-	jobs := AccJobs[config.DefAcc][envKey]
+	envKey := EnvKey{Sid: pairID("BTC/USDT"), TF: "1s"}
+	jobs := state.accJobs[config.DefAcc][envKey]
 	if jobs == nil || jobs[stg.Name] == nil {
-		t.Fatalf("expected job created for %s", envKey)
+		t.Fatalf("expected job created for %v", envKey)
 	}
-	if _, ok := core.StgPairTfs[stg.Name]["BTC/USDT"]; !ok {
-		t.Fatalf("expected core.StgPairTfs updated")
+	if _, ok := coreState.StrategyTimeFramesSnapshot()[stg.Name][pairID("BTC/USDT")]; !ok {
+		t.Fatalf("expected the core strategy timeframes updated")
 	}
-	if lastWarmPairs["BTC/USDT"]["1s"] == 0 {
+	if lastWarmPairs[pairID("BTC/USDT")]["1s"] == 0 {
 		t.Fatalf("expected SubWarmPairs called with warmup")
 	}
 }
 
 func TestUpdatePairsRuntimeAdmissionIsIsolated(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	config.RunTimeframes = []string{"1s"}
-	oldExchange := exg.Default
-	exg.Default = nil
-	t.Cleanup(func() { exg.Default = oldExchange })
-	first, firstErr := core.NewState(nil)
-	if firstErr != nil {
-		t.Fatal(firstErr)
-	}
-	second, secondErr := core.NewState(nil)
-	if secondErr != nil {
-		first.Close()
-		t.Fatal(secondErr)
-	}
-	t.Cleanup(func() {
-		first.Close()
-		second.Close()
-	})
-	first.SetPairs([]string{"FIRST/USDT"}, nil)
-	second.SetPairs([]string{"SECOND/USDT"}, nil)
+	first, firstStrategies := newPairUpdateRuntime(t)
+	second, secondStrategies := newPairUpdateRuntime(t)
+	first.SetPairs([]int32{pairID("FIRST/USDT")}, nil)
+	second.SetPairs([]int32{pairID("SECOND/USDT")}, nil)
 
 	stg := &TradeStrat{
 		Name:       "isolated",
@@ -171,46 +200,46 @@ func TestUpdatePairsRuntimeAdmissionIsIsolated(t *testing.T) {
 		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
 	}
 	res, updateErr := stg.UpdatePairs(PairUpdateReq{
-		Core:     first,
-		Exchange: &pairUpdateTestExchange{},
-		Add:      []string{"FIRST-ADDED/USDT"},
-		Strat:    stg,
+		StrategyState: firstStrategies,
+		Core:          first,
+		Exchange:      &pairUpdateTestExchange{},
+		Add:           []string{"FIRST-ADDED/USDT"},
+		Strat:         stg,
 	})
 	if updateErr != nil {
 		t.Fatalf("unexpected err: %v", updateErr)
 	}
-	if len(res.Added) != 1 || !first.PairEnabled("FIRST-ADDED/USDT") {
+	if len(res.Added) != 1 || !first.PairEnabled(pairID("FIRST-ADDED/USDT")) {
 		t.Fatalf("first runtime admission = %v/%v", res.Added, first.AdmissionPairs())
 	}
 	secondRes, secondUpdateErr := stg.UpdatePairs(PairUpdateReq{
-		Core:     second,
-		Exchange: &pairUpdateTestExchange{},
-		Add:      []string{"SECOND-ADDED/USDT"},
-		Strat:    stg,
+		StrategyState: secondStrategies,
+		Core:          second,
+		Exchange:      &pairUpdateTestExchange{},
+		Add:           []string{"SECOND-ADDED/USDT"},
+		Strat:         stg,
 	})
 	if secondUpdateErr != nil {
 		t.Fatalf("second runtime update failed: %v", secondUpdateErr)
 	}
-	if len(secondRes.Added) != 1 || !second.PairEnabled("SECOND-ADDED/USDT") {
+	if len(secondRes.Added) != 1 || !second.PairEnabled(pairID("SECOND-ADDED/USDT")) {
 		t.Fatalf("second runtime admission = %v/%v", secondRes.Added, second.AdmissionPairs())
 	}
-	if first.PairEnabled("SECOND-ADDED/USDT") || second.PairEnabled("FIRST-ADDED/USDT") {
+	if first.PairEnabled(pairID("SECOND-ADDED/USDT")) || second.PairEnabled(pairID("FIRST-ADDED/USDT")) {
 		t.Fatalf("pair rotation leaked between runtimes: first=%v second=%v", first.AdmissionPairs(), second.AdmissionPairs())
 	}
-	if len(first.Pairs) != 2 || len(second.Pairs) != 2 || first.Pairs[0] != "FIRST/USDT" || second.Pairs[0] != "SECOND/USDT" {
+	if len(first.Pairs) != 2 || len(second.Pairs) != 2 || first.Pairs[0] != pairID("FIRST/USDT") || second.Pairs[0] != pairID("SECOND/USDT") {
 		t.Fatalf("runtime pair snapshots changed unexpectedly: first=%v second=%v", first.Pairs, second.Pairs)
 	}
-	if core.PairsMap["FIRST-ADDED/USDT"] || core.PairsMap["SECOND-ADDED/USDT"] {
-		t.Fatal("explicit runtime pair rotation changed the legacy global map")
+	if firstStrategies.accJobs[config.DefAcc][EnvKey{Sid: pairID("FIRST-ADDED/USDT"), TF: "1s"}][stg.Name] == nil ||
+		secondStrategies.accJobs[config.DefAcc][EnvKey{Sid: pairID("SECOND-ADDED/USDT"), TF: "1s"}][stg.Name] == nil ||
+		len(firstStrategies.accJobs[config.DefAcc]) != 1 || len(secondStrategies.accJobs[config.DefAcc]) != 1 {
+		t.Fatalf("pair rotation jobs leaked between runtimes: first=%v second=%v",
+			firstStrategies.accJobs[config.DefAcc], secondStrategies.accJobs[config.DefAcc])
 	}
 }
 
 func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
-	resetStratGlobals()
-	oldHooks := SnapshotPairUpdateHooks()
-	t.Cleanup(func() { SetPairUpdateHooks(oldHooks) })
-	setTestHooks()
-	config.RunTimeframes = []string{"1s"}
 	firstCore, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -226,19 +255,15 @@ func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
 	})
 	firstCore.EnsureRuntimeMaps()
 	secondCore.EnsureRuntimeMaps()
-	first := NewState()
-	second := NewState()
-	first.accJobs[config.DefAcc] = map[string]map[string]*StratJob{}
-	second.accJobs[config.DefAcc] = map[string]map[string]*StratJob{}
-	hooks := SnapshotPairUpdateHooks()
+	first := NewStateWithRuntime(firstCore, nil, nil, newPairUpdateCatalog(), nil)
+	second := NewStateWithRuntime(secondCore, nil, nil, newPairUpdateCatalog(), nil)
+	first.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
+	second.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
+	// The hooks name another runtime; the request's own state and core win.
+	hooks := testPairUpdateHooks()
 	hooks.StrategyState = second
 	hooks.Core = secondCore
-	SetPairUpdateHooks(hooks)
-	first.SetPairUpdateHooks(PairUpdateHooks{
-		SubWarmPairs: hooks.SubWarmPairs,
-		ExitOrders:   hooks.ExitOrders,
-		LookupSymbol: hooks.LookupSymbol,
-	})
+	first.SetPairUpdateHooks(hooks)
 
 	stg := &TradeStrat{
 		Name:       "explicit-state-pair-update",
@@ -259,23 +284,20 @@ func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
 	if len(res.Added) != 1 {
 		t.Fatalf("explicit state pair update added %v", res.Added)
 	}
-	if first.accJobs[config.DefAcc]["FIRST/USDT_1s"][stg.Name] == nil {
+	if first.accJobs[config.DefAcc][EnvKey{Sid: pairID("FIRST/USDT"), TF: "1s"}][stg.Name] == nil {
 		t.Fatal("explicit strategy state did not receive the new job")
 	}
 	if len(second.accJobs[config.DefAcc]) != 0 {
-		t.Fatalf("global hook strategy state was mutated: %+v", second.accJobs)
+		t.Fatalf("hook strategy state was mutated: %+v", second.accJobs)
 	}
 	if _, ok := secondCore.StrategyTimeFramesSnapshot()[stg.Name]; ok {
-		t.Fatalf("global hook core state was mutated: %+v", secondCore.StrategyTimeFramesSnapshot())
+		t.Fatalf("hook core state was mutated: %+v", secondCore.StrategyTimeFramesSnapshot())
 	}
 }
 
-func TestUpdatePairsExplicitStrategyStateDoesNotUseLegacyHooks(t *testing.T) {
-	resetStratGlobals()
-	oldHooks := SnapshotPairUpdateHooks()
-	t.Cleanup(func() { SetPairUpdateHooks(oldHooks) })
-	setTestHooks()
-
+// Hooks installed on one state are never borrowed by another.
+func TestUpdatePairsStrategyStateRequiresItsOwnHooks(t *testing.T) {
+	NewState().SetPairUpdateHooks(testPairUpdateHooks())
 	state := NewState()
 	stg := &TradeStrat{
 		Name:   "explicit-hooks-required",
@@ -294,14 +316,14 @@ func TestUpdatePairsExplicitStrategyStateDoesNotUseLegacyHooks(t *testing.T) {
 }
 
 func TestUpdatePairsExplicitRuntimeRequiresExchange(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	config.RunTimeframes = []string{"1s"}
 	runtimeState, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(runtimeState.Close)
+	strategyState := NewStateWithRuntime(runtimeState, nil, nil, newPairUpdateCatalog(), nil)
+	strategyState.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
+	strategyState.SetPairUpdateHooks(testPairUpdateHooks())
 
 	stg := &TradeStrat{
 		Name:       "missing-exchange",
@@ -310,39 +332,31 @@ func TestUpdatePairsExplicitRuntimeRequiresExchange(t *testing.T) {
 		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
 	}
 	_, updateErr := stg.UpdatePairs(PairUpdateReq{
-		Core:  runtimeState,
-		Add:   []string{"MISSING/USDT"},
-		Strat: stg,
+		StrategyState: strategyState,
+		Core:          runtimeState,
+		Add:           []string{"MISSING/USDT"},
+		Strat:         stg,
 	})
 	if updateErr == nil || updateErr.Code != core.ErrExgNotInit {
 		t.Fatalf("missing runtime exchange error = %v, want ErrExgNotInit", updateErr)
 	}
 }
 
-func TestCallStratSymbolsExplicitRuntimeUsesHookExchange(t *testing.T) {
-	resetStratGlobals()
-	oldHooks := SnapshotPairUpdateHooks()
-	t.Cleanup(func() { SetPairUpdateHooks(oldHooks) })
-	setTestHooks()
-	hooks := SnapshotPairUpdateHooks()
-	hooks.Exchange = &pairUpdateTestExchange{}
-	SetPairUpdateHooks(hooks)
-	oldExchange := exg.Default
-	exg.Default = nil
-	t.Cleanup(func() { exg.Default = oldExchange })
-	oldTimeframes := config.RunTimeframes
-	config.RunTimeframes = []string{"1s"}
-	t.Cleanup(func() { config.RunTimeframes = oldTimeframes })
-
+func TestCallStratSymbolsExplicitRuntimeUsesGivenExchange(t *testing.T) {
 	runtimeState, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(runtimeState.Close)
-	runtimeState.SetPairs([]string{"BASE/USDT"}, nil)
-	symbols := orm.NewSymbolStateWithIdentity("runtime", "spot")
-	symbols.CacheExSymbol(&orm.ExSymbol{ID: 1, Exchange: "runtime", Market: "spot", Symbol: "BASE/USDT"})
-	symbols.CacheExSymbol(&orm.ExSymbol{ID: 2, Exchange: "runtime", Market: "spot", Symbol: "ADDED/USDT"})
+	otherState, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(otherState.Close)
+	runtimeState.SetPairs([]int32{1}, nil)
+	symbols := orm.NewCatalogForVenue("runtime")
+	symbols.Cache(&orm.Instrument{ID: 1, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BASE/USDT", Base: "BASE", Quote: "USDT"})
+	symbols.Cache(&orm.Instrument{ID: 2, Scope: "runtime", Kind: orm.KindSpot, Symbol: "ADDED/USDT", Base: "ADDED", Quote: "USDT"})
 	stg := &TradeStrat{
 		Name: "runtime-symbols",
 		OnSymbols: func(pairs []string) []string {
@@ -350,37 +364,35 @@ func TestCallStratSymbolsExplicitRuntimeUsesHookExchange(t *testing.T) {
 		},
 	}
 
-	got, callErr := CallStratSymbolsWithRuntimeState(runtimeState, symbols, stg, []string{"BASE/USDT"}, map[string]map[string]float64{})
+	strategyState := NewStateWithRuntime(runtimeState, nil, &config.Config{RunTimeframes: []string{"1s"}}, symbols, nil)
+
+	// New symbols must be scored, which needs a venue: neither a market nor the given exchange serves them, and there
+	// is no process-wide exchange to fall back to.
+	_, missingErr := calcPairTfScoresForRuntime(strategyState, symbols, nil, []*orm.Instrument{symbols.BySID(2)})
+	if missingErr == nil || missingErr.Code != core.ErrExgNotInit {
+		t.Fatalf("symbol rotation without an exchange: error = %v, want ErrExgNotInit", missingErr)
+	}
+
+	// OnSymbols names are resolved through the markets of the catalog.
+	given := &pairUpdateTestExchange{}
+	venue := marketsJobsVenue("runtime", banexg.MarketSpot, "BASE/USDT", "ADDED/USDT")
+	markets := &exg.Markets{}
+	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{config.DefAcc}}, venue, venue)
+	symbols.BindMarkets(markets)
+
+	tfScores := map[int32]map[string]float64{}
+	got, callErr := callStratSymbolsWithExchange(strategyState, runtimeState, symbols, given, stg, []*orm.Instrument{symbols.BySID(1)}, tfScores)
 	if callErr != nil {
 		t.Fatalf("explicit exchange lookup failed: %v", callErr)
 	}
 	if len(got) != 2 || got[1].Symbol != "ADDED/USDT" {
 		t.Fatalf("runtime symbol rotation = %+v", got)
 	}
-	if !runtimeState.PairEnabled("ADDED/USDT") || core.PairsMap["ADDED/USDT"] {
-		t.Fatalf("runtime admission leaked into legacy state: runtime=%v legacy=%v", runtimeState.AdmissionPairs(), core.PairsMap)
+	if tfScores[2]["1s"] != 1 {
+		t.Fatalf("added symbol was not scored: %v", tfScores)
 	}
-}
-
-func TestPairUpdateHooksDefaultLookupUsesSymbolState(t *testing.T) {
-	oldHooks := SnapshotPairUpdateHooks()
-	t.Cleanup(func() { SetPairUpdateHooks(oldHooks) })
-
-	symbols := orm.NewSymbolStateWithIdentity("runtime", "spot")
-	symbols.CacheExSymbol(&orm.ExSymbol{ID: 9, Exchange: "runtime", Market: "spot", Symbol: "RUNTIME/USDT"})
-	SetPairUpdateHooks(PairUpdateHooks{
-		SymbolState: symbols,
-		SubWarmPairs: func(map[string]map[string]int, bool) *errs.Error {
-			return nil
-		},
-	})
-
-	got, lookupErr := SnapshotPairUpdateHooks().LookupSymbol("RUNTIME/USDT")
-	if lookupErr != nil {
-		t.Fatalf("runtime hook lookup failed: %v", lookupErr)
-	}
-	if got == nil || got.ID != 9 {
-		t.Fatalf("runtime hook lookup returned %+v, want sid 9", got)
+	if !runtimeState.PairEnabled(2) || otherState.PairEnabled(2) {
+		t.Fatalf("runtime admission leaked into another core state: runtime=%v other=%v", runtimeState.AdmissionPairs(), otherState.AdmissionPairs())
 	}
 }
 
@@ -392,38 +404,38 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetRunMode(core.RunModeBackTest)
 	const exchange, primary, valid, invalid, tf = "runtime", "spot", "ADA/USDT", "ETH/USDT", "1s"
-	state.ExgName, state.Market = exchange, primary
-	symbols := orm.NewSymbolStateWithIdentity(exchange, primary)
-	symbols.AllowExtraMarkets("margin")
-	ref := &orm.ExSymbol{ID: 13, Exchange: exchange, Market: "margin", Symbol: "BTC/USDT"}
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{
-		{ID: 10, Exchange: exchange, Market: primary, Symbol: valid},
-		{ID: 11, Exchange: exchange, Market: primary, Symbol: invalid},
-		{ID: 12, Exchange: exchange, Market: primary, Symbol: ref.Symbol}, ref,
+	symbols := orm.NewCatalogForVenue(exchange)
+	// the same symbol in another scope: the historical feed could not tell it from the venue's own BTC/USDT
+	ref := &orm.Instrument{ID: 13, Scope: "other", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	if err := symbols.SetInstruments([]*orm.Instrument{
+		{ID: 10, Scope: exchange, Kind: orm.KindSpot, Symbol: valid},
+		{ID: 11, Scope: exchange, Kind: orm.KindSpot, Symbol: invalid},
+		{ID: 12, Scope: exchange, Kind: orm.KindSpot, Symbol: ref.Symbol}, ref,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	strategies := NewState()
-	strategies.accJobs[config.DefAcc] = map[string]map[string]*StratJob{}
+	strategies.Symbols = symbols
+	strategies.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	warmed := false
 	var started, stopped []string
 	strategies.SetPairUpdateHooks(PairUpdateHooks{
 		Core: state, SymbolState: symbols, StrategyState: strategies,
-		Exchange: &pairUpdateTestExchange{}, LookupSymbol: symbols.GetExSymbolCur,
-		SubWarmPairs: func(map[string]map[string]int, bool) *errs.Error {
+		Exchange: &pairUpdateTestExchange{},
+		SubWarmPairs: func(map[int32]map[string]int, bool) *errs.Error {
 			warmed = true
 			return nil
 		},
 	})
 	strategy := &TradeStrat{
 		Name: "ambiguous_ref", Policy: &config.RunPolicyConfig{RunTimeframes: []string{tf}},
-		OnStartUp:  func(job *StratJob) { started = append(started, job.Symbol.Symbol) },
-		OnShutDown: func(job *StratJob) { stopped = append(stopped, job.Symbol.Symbol) },
+		OnStartUp:  func(job *StratJob) { started = append(started, job.Ins.Symbol) },
+		OnShutDown: func(job *StratJob) { stopped = append(stopped, job.Ins.Symbol) },
 		OnDataSubs: func(job *StratJob) []*DataSub {
-			if job.Symbol.Symbol != invalid {
+			if job.Ins.Symbol != invalid {
 				return nil
 			}
-			return []*DataSub{{Source: orm.SeriesSourceKline, ExSymbol: ref, TimeFrame: tf}}
+			return []*DataSub{{Source: orm.SeriesSourceKline, Ins: ref, TimeFrame: tf}}
 		},
 		OnData: func(*StratJob, DataEvent) {},
 	}
@@ -436,61 +448,56 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 	if !slices.Equal(started, []string{valid, invalid}) || !slices.Equal(stopped, []string{invalid, valid}) {
 		t.Fatalf("startup %v, shutdown %v, want each prepared job closed in reverse order", started, stopped)
 	}
-	for _, pair := range []string{valid, invalid} {
-		_, hasEnv := strategies.Env(pair + "_" + tf)
-		if state.PairEnabled(pair) || warmed || hasEnv || len(strategies.JobMapView(config.DefAcc, pair+"_"+tf)) != 0 {
-			t.Fatalf("rejected reference left %s active or subscribed to feeds", pair)
+	for _, pair := range []int32{10, 11} {
+		_, hasEnv := strategies.Env(EnvKey{Sid: pair, TF: tf})
+		if state.PairEnabled(pair) || warmed || hasEnv || len(strategies.JobMapView(config.DefAcc, EnvKey{Sid: pair, TF: tf})) != 0 {
+			t.Fatalf("rejected reference left sid %d active or subscribed to feeds", pair)
 		}
 	}
 }
 
 func TestInitBarEnvUsesSymbolIdentity(t *testing.T) {
-	resetStratGlobals()
-	oldExgName, oldMarket := core.ExgName, core.Market
-	t.Cleanup(func() { core.ExgName, core.Market = oldExgName, oldMarket })
-	core.ExgName, core.Market = "legacy", "spot"
+	coreState := &core.State{}
 
-	env := initBarEnv(&orm.ExSymbol{
-		Exchange: "runtime",
-		Market:   "linear",
-		Symbol:   "RUNTIME/USDT:USDT",
+	env := initBarEnvWithState(nil, coreState, &orm.Instrument{
+		Scope:  "runtime",
+		Kind:   orm.KindPerp,
+		Symbol: "RUNTIME/USDT:USDT", Base: "RUNTIME", Quote: "USDT", Settle: "USDT",
 	}, "1s")
-	if env.Exchange != "runtime" || env.MarketType != "linear" {
-		t.Fatalf("bar env identity = %s/%s, want runtime/linear", env.Exchange, env.MarketType)
+	if env.Exchange != "runtime" || env.MarketType != "" {
+		t.Fatalf("bar env identity = %s/%s, want runtime and no market label", env.Exchange, env.MarketType)
 	}
 }
 
 func TestUpdatePairs_AddIgnoresPolicyPairs(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	config.RunTimeframes = []string{"1s"}
-	core.Pairs = []string{"ETH/USDT"}
+	coreState, state := newPairUpdateRuntime(t)
+	coreState.SetPairs([]int32{pairID("ETH/USDT")}, nil)
 	stg := &TradeStrat{
 		Name:       "stg",
 		WarmupNum:  50,
 		MinTfScore: 0.1,
 		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}, Pairs: []string{"ETH/USDT"}},
 	}
-	res, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"BTC/USDT"}})
+	res, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Add: []string{"BTC/USDT"}})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 	if len(res.Added) != 1 || res.Added[0] != "BTC/USDT" {
 		t.Fatalf("expected BTC/USDT added, got %v", res.Added)
 	}
-	envKey := "BTC/USDT_1s"
-	jobs := AccJobs[config.DefAcc][envKey]
+	envKey := EnvKey{Sid: pairID("BTC/USDT"), TF: "1s"}
+	jobs := state.accJobs[config.DefAcc][envKey]
 	if jobs == nil || jobs[stg.Name] == nil {
-		t.Fatalf("expected job created for %s", envKey)
+		t.Fatalf("expected job created for %v", envKey)
 	}
 }
 
-func seedJobWithOrder(pair, tf, stratName string, entered bool) {
-	exs := &orm.ExSymbol{ID: 1, Symbol: pair}
+func seedJobWithOrder(coreState *core.State, state *State, pair, tf, stratName string, entered bool) {
+	exs := pairIns(pair)
 	stg := &TradeStrat{Name: stratName, WarmupNum: 10, Policy: &config.RunPolicyConfig{}}
 	job := &StratJob{
 		Strat:     stg,
-		Symbol:    exs,
+		Ins:       exs,
 		TimeFrame: tf,
 		Account:   config.DefAcc,
 		TPMaxs:    map[int64]float64{},
@@ -499,39 +506,33 @@ func seedJobWithOrder(pair, tf, stratName string, entered bool) {
 		job.EnteredNum = 1
 		job.LongOrders = []*ormo.InOutOrder{{}}
 	}
-	envKey := pair + "_" + tf
-	AccJobs[config.DefAcc][envKey] = map[string]*StratJob{stratName: job}
-	items, ok := PairStrats[pair]
+	state.accJobs[config.DefAcc][Key(exs, tf)] = map[string]*StratJob{stratName: job}
+	items, ok := state.pairStrats[exs.ID]
 	if !ok {
 		items = map[string]*TradeStrat{}
-		PairStrats[pair] = items
+		state.pairStrats[exs.ID] = items
 	}
 	items[stratName] = stg
-	if _, ok := core.StgPairTfs[stratName]; !ok {
-		core.StgPairTfs[stratName] = map[string]string{}
-	}
-	core.StgPairTfs[stratName][pair] = tf
-	core.PairsMap[pair] = true
-	core.Pairs = append(core.Pairs, pair)
+	coreState.SetStrategyTimeFrame(stratName, exs.ID, tf)
+	coreState.SetAdmissionPair(exs.ID, true)
 }
 
 func TestUpdatePairs_RemoveClose(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	seedJobWithOrder("BTC/USDT", "1s", "stg", true)
-	stg := PairStrats["BTC/USDT"]["stg"]
-	res, err := stg.UpdatePairs(PairUpdateReq{Remove: []string{"BTC/USDT"}, CloseOnRemove: true})
+	coreState, state := newPairUpdateRuntime(t)
+	seedJobWithOrder(coreState, state, "BTC/USDT", "1s", "stg", true)
+	stg := state.pairStrats[pairID("BTC/USDT")]["stg"]
+	res, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Remove: []string{"BTC/USDT"}, CloseOnRemove: true})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 	if len(res.Removed) != 1 {
 		t.Fatalf("expected removal")
 	}
-	job := AccJobs[config.DefAcc]["BTC/USDT_1s"]["stg"]
+	job := state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")]["stg"]
 	if job == nil || !job.pairRemovalPending {
 		t.Fatalf("non-terminal removal should remain routable: %+v", job)
 	}
-	if _, ok := core.StgPairTfs["stg"]["BTC/USDT"]; !ok {
+	if _, ok := coreState.StrategyTimeFramesSnapshot()["stg"][pairID("BTC/USDT")]; !ok {
 		t.Fatal("pending pair removal lost its admission mapping before terminal state")
 	}
 	if exitCalls == 0 {
@@ -539,21 +540,24 @@ func TestUpdatePairs_RemoveClose(t *testing.T) {
 	}
 	job.EnteredNum = 0
 	job.LongOrders = nil
-	FinalizePairRotation(nil)
-	if AccJobs[config.DefAcc]["BTC/USDT_1s"] != nil {
+	FinalizePairRotation(state)
+	if state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")] != nil {
 		t.Fatalf("terminal pair-removal job was not finalized")
 	}
-	if _, ok := core.StgPairTfs["stg"]["BTC/USDT"]; ok {
+	if _, ok := coreState.StrategyTimeFramesSnapshot()["stg"][pairID("BTC/USDT")]; ok {
 		t.Fatal("terminal pair-removal mapping was not finalized")
+	}
+	if coreState.PairEnabled(pairID("BTC/USDT")) {
+		t.Fatal("terminal pair-removal left the pair admitted")
 	}
 }
 
 func TestFinalizePairRotationKeepsPendingOrderRoutable(t *testing.T) {
-	resetStratGlobals()
+	state := NewState()
 	stg := &TradeStrat{Name: "stg", Policy: &config.RunPolicyConfig{}}
 	job := &StratJob{
 		Strat:     stg,
-		Symbol:    &orm.ExSymbol{ID: 1, Symbol: "BTC/USDT"},
+		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1s",
 		Account:   config.DefAcc,
 		TPMaxs:    map[int64]float64{},
@@ -563,38 +567,37 @@ func TestFinalizePairRotationKeepsPendingOrderRoutable(t *testing.T) {
 		}},
 		pairRemovalPending: true,
 	}
-	AccJobs[config.DefAcc]["BTC/USDT_1s"] = map[string]*StratJob{stg.Name: job}
-	PairStrats["BTC/USDT"] = map[string]*TradeStrat{stg.Name: stg}
+	state.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{ek("BTC/USDT", "1s"): {stg.Name: job}}
+	state.pairStrats[pairID("BTC/USDT")] = map[string]*TradeStrat{stg.Name: stg}
 
-	FinalizePairRotation(nil)
-	if AccJobs[config.DefAcc]["BTC/USDT_1s"][stg.Name] != job {
+	FinalizePairRotation(state)
+	if state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")][stg.Name] != job {
 		t.Fatal("pending pair-removal job was removed before its order reached terminal state")
 	}
 
 	job.ShortOrders[0].Status = ormo.InOutStatusFullExit
 	job.ShortOrders[0].Enter.Status = ormo.OdStatusClosed
-	FinalizePairRotation(nil)
-	if AccJobs[config.DefAcc]["BTC/USDT_1s"] != nil {
+	FinalizePairRotation(state)
+	if state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")] != nil {
 		t.Fatal("terminal pair-removal job was not finalized")
 	}
-	if PairStrats["BTC/USDT"] != nil {
+	if state.pairStrats[pairID("BTC/USDT")] != nil {
 		t.Fatal("terminal pair-removal strategy mapping was not finalized")
 	}
 }
 
 func TestUpdatePairs_RemoveHold(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	seedJobWithOrder("BTC/USDT", "1s", "stg", false)
-	stg := PairStrats["BTC/USDT"]["stg"]
-	res, err := stg.UpdatePairs(PairUpdateReq{Remove: []string{"BTC/USDT"}, CloseOnRemove: false})
+	coreState, state := newPairUpdateRuntime(t)
+	seedJobWithOrder(coreState, state, "BTC/USDT", "1s", "stg", false)
+	stg := state.pairStrats[pairID("BTC/USDT")]["stg"]
+	res, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Remove: []string{"BTC/USDT"}, CloseOnRemove: false})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 	if len(res.Removed) != 1 {
 		t.Fatalf("expected removal")
 	}
-	job := AccJobs[config.DefAcc]["BTC/USDT_1s"]["stg"]
+	job := state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")]["stg"]
 	if job == nil || job.MaxOpenLong != -1 || job.MaxOpenShort != -1 {
 		t.Fatalf("job should be kept but disabled")
 	}
@@ -604,27 +607,23 @@ func TestUpdatePairs_RemoveHold(t *testing.T) {
 }
 
 func TestUpdatePairs_RebuildsAllWarms(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	config.RunTimeframes = []string{"1s"}
-	core.Pairs = []string{"BTC/USDT", "ETH/USDT", "XRP/USDT"}
-	seedJobWithOrder("BTC/USDT", "1s", "stg1", false)
-	seedJobWithOrder("ETH/USDT", "5s", "stg1", false)
-	stg := PairStrats["BTC/USDT"]["stg1"]
-	_, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"XRP/USDT"}})
+	coreState, state := newPairUpdateRuntime(t)
+	coreState.SetPairs([]int32{pairID("BTC/USDT"), pairID("ETH/USDT"), pairID("XRP/USDT")}, nil)
+	seedJobWithOrder(coreState, state, "BTC/USDT", "1s", "stg1", false)
+	seedJobWithOrder(coreState, state, "ETH/USDT", "5s", "stg1", false)
+	stg := state.pairStrats[pairID("BTC/USDT")]["stg1"]
+	_, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Add: []string{"XRP/USDT"}})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if lastWarmPairs["ETH/USDT"]["5s"] == 0 {
+	if lastWarmPairs[pairID("ETH/USDT")]["5s"] == 0 {
 		t.Fatalf("expected existing pairs to be included in allWarms")
 	}
 }
 
 func TestUpdatePairs_RebuildsWarmsFromCurrentDataSubs(t *testing.T) {
-	resetStratGlobals()
-	setTestHooks()
-	config.RunTimeframes = []string{"1s"}
-	core.Pairs = []string{"BTC/USDT", "ETH/USDT"}
+	coreState, state := newPairUpdateRuntime(t)
+	coreState.SetPairs([]int32{pairID("BTC/USDT"), pairID("ETH/USDT")}, nil)
 
 	job := &StratJob{
 		Strat: &TradeStrat{
@@ -640,35 +639,35 @@ func TestUpdatePairs_RebuildsWarmsFromCurrentDataSubs(t *testing.T) {
 				}
 			},
 		},
-		Symbol:    &orm.ExSymbol{ID: 1, Symbol: "BTC/USDT"},
+		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1s",
 		Account:   config.DefAcc,
 		TPMaxs:    map[int64]float64{},
 	}
-	AccJobs[config.DefAcc]["BTC/USDT_1s"] = map[string]*StratJob{"stg": job}
-	PairStrats["BTC/USDT"] = map[string]*TradeStrat{"stg": job.Strat}
-	core.StgPairTfs["stg"] = map[string]string{"BTC/USDT": "1s"}
-	core.PairsMap["BTC/USDT"] = true
+	state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")] = map[string]*StratJob{"stg": job}
+	state.pairStrats[pairID("BTC/USDT")] = map[string]*TradeStrat{"stg": job.Strat}
+	coreState.SetStrategyTimeFrame("stg", pairID("BTC/USDT"), "1s")
 
 	stg := job.Strat
-	_, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"ETH/USDT"}})
+	_, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Add: []string{"ETH/USDT"}})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if lastWarmPairs["BTC/USDT"]["15m"] != 9 {
-		t.Fatalf("expected current-symbol kline side input warmup to be preserved, got %+v", lastWarmPairs["BTC/USDT"])
+	if lastWarmPairs[pairID("BTC/USDT")]["15m"] != 9 {
+		t.Fatalf("expected current-symbol kline side input warmup to be preserved, got %+v", lastWarmPairs[pairID("BTC/USDT")])
 	}
-	if _, ok := lastWarmPairs["BTC/USDT"]["1d"]; ok {
-		t.Fatalf("non-kline side inputs should not be added to warm kline subscriptions: %+v", lastWarmPairs["BTC/USDT"])
+	if _, ok := lastWarmPairs[pairID("BTC/USDT")]["1d"]; ok {
+		t.Fatalf("non-kline side inputs should not be added to warm kline subscriptions: %+v", lastWarmPairs[pairID("BTC/USDT")])
 	}
 }
 
 func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
-	resetStratGlobals()
-	core.OrderMatchTfs = map[string]bool{}
+	state := NewState()
+	state.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
+	state.accInfoJobs[config.DefAcc] = map[string]map[JobKey]*StratJob{}
 
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"}
-	env, err := ta.NewBarEnv(exs.Exchange, exs.Market, exs.Symbol, "15m")
+	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
+	env, err := ta.NewBarEnv(exs.Scope, "", exs.Symbol, "15m")
 	if err != nil {
 		t.Fatalf("create bar env: %v", err)
 	}
@@ -679,24 +678,28 @@ func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
 		OnPairInfos: func(s *StratJob) []*PairSub {
 			return []*PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
 		},
-		OnBatchInfos: func(string, map[string]*JobEnv) {},
+		OnBatchInfos: func(string, map[int32]*JobEnv) {},
 	}
 
-	ensureStratJob(stgy, "15m", exs, env, core.OdDirtBoth, func(string, string, int) {}, accStratLimits{})
+	ensureStratJobWithRuntimeState(state, nil, stgy, "15m", exs, env, core.OdDirtBoth, func(int32, string, int) {}, accStratLimits{}, nil)
 
-	job := AccJobs[config.DefAcc]["BTC/USDT:USDT_15m"][stgy.Name]
+	job := state.accJobs[config.DefAcc][Key(exs, "15m")][stgy.Name]
 	if job == nil {
 		t.Fatal("expected main job to be created")
 	}
 	key := DataSubKey(orm.SeriesSourceKline, exs.ID, "1h")
-	if AccInfoJobs[config.DefAcc][key][stgy.Name+"_"+exs.Symbol] != job {
+	if state.accInfoJobs[config.DefAcc][key][job.JobKey()] != job {
 		t.Fatal("expected batch-info strategy to be registered for its side input")
 	}
 }
 
 func TestEnsureStratJobWithRuntimeStateUsesBoundCore(t *testing.T) {
-	resetStratGlobals()
-	core.OrderMatchTfs = map[string]bool{"legacy": true}
+	otherCore, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherCore.Close()
+	otherCore.SetOrderMatchEnabled("other", true)
 
 	runtimeCore, err := core.NewState(nil)
 	if err != nil {
@@ -704,130 +707,141 @@ func TestEnsureStratJobWithRuntimeStateUsesBoundCore(t *testing.T) {
 	}
 	defer runtimeCore.Close()
 	strategyState := NewStateWithRuntime(runtimeCore, nil, nil, nil, nil)
-	strategyState.accJobs[config.DefAcc] = map[string]map[string]*StratJob{}
+	strategyState.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
-	env, envErr := ta.NewBarEnv(exs.Exchange, exs.Market, exs.Symbol, "15m")
+	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	env, envErr := ta.NewBarEnv(exs.Scope, "", exs.Symbol, "15m")
 	if envErr != nil {
 		t.Fatal(envErr)
 	}
 	stgy := &TradeStrat{Name: "runtime-match", Policy: &config.RunPolicyConfig{}}
 	ensureStratJobWithRuntimeState(strategyState, nil, stgy, "15m", exs, env, core.OdDirtBoth,
-		func(string, string, int) {}, accStratLimits{}, nil)
+		func(int32, string, int) {}, accStratLimits{}, nil)
 
 	if !runtimeCore.OrderMatchTfsSnapshot()["15m"] {
 		t.Fatalf("bound runtime core was not updated: %v", runtimeCore.OrderMatchTfsSnapshot())
 	}
-	if runtimeCore.OrderMatchTfsSnapshot()["legacy"] || core.OrderMatchTfs["15m"] {
-		t.Fatalf("order-match state leaked to the wrong owner: runtime=%v legacy=%v",
-			runtimeCore.OrderMatchTfsSnapshot(), core.OrderMatchTfs)
+	if runtimeCore.OrderMatchTfsSnapshot()["other"] || otherCore.OrderMatchTfsSnapshot()["15m"] {
+		t.Fatalf("order-match state leaked to the wrong owner: runtime=%v other=%v",
+			runtimeCore.OrderMatchTfsSnapshot(), otherCore.OrderMatchTfsSnapshot())
 	}
 }
 
-func TestEnsureStratJobWithRuntimeStateWithoutCoreDoesNotUseLegacy(t *testing.T) {
-	resetStratGlobals()
-	core.OrderMatchTfs = map[string]bool{"legacy": true}
+func TestEnsureStratJobWithRuntimeStateWithoutCoreTouchesNoCoreState(t *testing.T) {
+	otherCore, otherErr := core.NewState(nil)
+	if otherErr != nil {
+		t.Fatal(otherErr)
+	}
+	defer otherCore.Close()
+	otherCore.SetOrderMatchEnabled("other", true)
 
 	strategyState := NewState()
-	strategyState.accJobs[config.DefAcc] = map[string]map[string]*StratJob{}
-	exs := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
-	env, err := ta.NewBarEnv(exs.Exchange, exs.Market, exs.Symbol, "15m")
+	strategyState.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
+	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	env, err := ta.NewBarEnv(exs.Scope, "", exs.Symbol, "15m")
 	if err != nil {
 		t.Fatal(err)
 	}
 	stgy := &TradeStrat{Name: "runtime-without-core", Policy: &config.RunPolicyConfig{}}
 	ensureStratJobWithRuntimeState(strategyState, nil, stgy, "15m", exs, env, core.OdDirtBoth,
-		func(string, string, int) {}, accStratLimits{}, nil)
+		func(int32, string, int) {}, accStratLimits{}, nil)
 
-	if len(core.OrderMatchTfs) != 1 || !core.OrderMatchTfs["legacy"] {
-		t.Fatalf("unbound explicit state changed legacy order-match state: %v", core.OrderMatchTfs)
+	job := strategyState.accJobs[config.DefAcc][ek("BTC/USDT", "15m")][stgy.Name]
+	if job == nil || job.runtimeCore != nil {
+		t.Fatalf("unbound explicit state job = %+v, want a registered job without a core state", job)
+	}
+	if got := otherCore.OrderMatchTfsSnapshot(); len(got) != 1 || !got["other"] {
+		t.Fatalf("unbound explicit state changed an unrelated order-match state: %v", got)
 	}
 }
 
-func TestFinalizePairRotationUsesBoundCoreAndDoesNotTouchLegacy(t *testing.T) {
-	resetStratGlobals()
-	core.StgPairTfs = map[string]map[string]string{
-		"legacy": {"LEGACY/USDT": "1s"},
+func TestFinalizePairRotationUsesBoundCoreAndDoesNotTouchOtherCore(t *testing.T) {
+	otherCore, otherErr := core.NewState(nil)
+	if otherErr != nil {
+		t.Fatal(otherErr)
 	}
-	core.SetLegacyAdmissionPair("LEGACY/USDT", true)
+	defer otherCore.Close()
+	otherCore.SetPairs([]int32{pairID("BTC/USDT")}, nil)
+	otherCore.SetStrategyTimeFrame("runtime", pairID("BTC/USDT"), "1s")
 
 	runtimeCore, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer runtimeCore.Close()
-	runtimeCore.SetPairs([]string{"BTC/USDT"}, nil)
-	runtimeCore.SetStrategyTimeFrame("runtime", "BTC/USDT", "1s")
+	runtimeCore.SetPairs([]int32{pairID("BTC/USDT")}, nil)
+	runtimeCore.SetStrategyTimeFrame("runtime", pairID("BTC/USDT"), "1s")
 	strategyState := NewStateWithRuntime(runtimeCore, nil, nil, nil, nil)
 	stgy := &TradeStrat{Name: "runtime", Policy: &config.RunPolicyConfig{}}
 	job := &StratJob{
 		Strat:              stgy,
-		Symbol:             &orm.ExSymbol{ID: 1, Symbol: "BTC/USDT"},
+		Ins:                &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame:          "1s",
 		Account:            config.DefAcc,
 		TPMaxs:             map[int64]float64{},
 		pairRemovalPending: true,
 	}
-	strategyState.accJobs[config.DefAcc] = map[string]map[string]*StratJob{
-		"BTC/USDT_1s": {stgy.Name: job},
+	strategyState.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{
+		ek("BTC/USDT", "1s"): {stgy.Name: job},
 	}
-	strategyState.pairStrats["BTC/USDT"] = map[string]*TradeStrat{stgy.Name: stgy}
+	strategyState.pairStrats[pairID("BTC/USDT")] = map[string]*TradeStrat{stgy.Name: stgy}
 
 	FinalizePairRotation(strategyState)
 
-	if _, ok := runtimeCore.StrategyTimeFramesSnapshot()[stgy.Name]["BTC/USDT"]; ok {
+	if _, ok := runtimeCore.StrategyTimeFramesSnapshot()[stgy.Name][pairID("BTC/USDT")]; ok {
 		t.Fatalf("bound runtime mapping was not finalized: %v", runtimeCore.StrategyTimeFramesSnapshot())
 	}
-	if runtimeCore.PairEnabled("BTC/USDT") {
+	if runtimeCore.PairEnabled(pairID("BTC/USDT")) {
 		t.Fatal("finalized runtime pair remains admitted")
 	}
-	if _, ok := core.StgPairTfs["legacy"]["LEGACY/USDT"]; !ok || !core.LegacyPairEnabled("LEGACY/USDT") {
-		t.Fatalf("legacy state was changed while finalizing runtime pair: stg=%v pairs=%v",
-			core.StgPairTfs, core.LegacyAdmissionPairs())
+	if _, ok := otherCore.StrategyTimeFramesSnapshot()[stgy.Name][pairID("BTC/USDT")]; !ok || !otherCore.PairEnabled(pairID("BTC/USDT")) {
+		t.Fatalf("another core state was changed while finalizing runtime pair: stg=%v pairs=%v",
+			otherCore.StrategyTimeFramesSnapshot(), otherCore.AdmissionPairs())
 	}
 }
 
-func TestFinalizePairRotationWithoutCoreDoesNotUseLegacy(t *testing.T) {
-	resetStratGlobals()
-	core.StgPairTfs = map[string]map[string]string{
-		"runtime": {"BTC/USDT": "1s"},
+func TestFinalizePairRotationWithoutCoreTouchesNoCoreState(t *testing.T) {
+	otherCore, otherErr := core.NewState(nil)
+	if otherErr != nil {
+		t.Fatal(otherErr)
 	}
-	core.SetLegacyAdmissionPair("BTC/USDT", true)
+	defer otherCore.Close()
+	otherCore.SetPairs([]int32{pairID("BTC/USDT")}, nil)
+	otherCore.SetStrategyTimeFrame("runtime", pairID("BTC/USDT"), "1s")
 	strategyState := NewState()
 	stgy := &TradeStrat{Name: "runtime", Policy: &config.RunPolicyConfig{}}
 	job := &StratJob{
 		Strat:              stgy,
-		Symbol:             &orm.ExSymbol{ID: 1, Symbol: "BTC/USDT"},
+		Ins:                &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame:          "1s",
 		Account:            config.DefAcc,
 		TPMaxs:             map[int64]float64{},
 		pairRemovalPending: true,
 	}
-	strategyState.accJobs[config.DefAcc] = map[string]map[string]*StratJob{
-		"BTC/USDT_1s": {stgy.Name: job},
+	strategyState.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{
+		ek("BTC/USDT", "1s"): {stgy.Name: job},
 	}
-	strategyState.pairStrats["BTC/USDT"] = map[string]*TradeStrat{stgy.Name: stgy}
+	strategyState.pairStrats[pairID("BTC/USDT")] = map[string]*TradeStrat{stgy.Name: stgy}
 
 	FinalizePairRotation(strategyState)
 
-	if _, ok := core.StgPairTfs[stgy.Name]["BTC/USDT"]; !ok || !core.LegacyPairEnabled("BTC/USDT") {
-		t.Fatalf("unbound explicit state changed legacy state: stg=%v pairs=%v",
-			core.StgPairTfs, core.LegacyAdmissionPairs())
+	if len(strategyState.accJobs) != 0 || len(strategyState.pairStrats) != 0 {
+		t.Fatalf("unbound explicit state kept the finalized job: jobs=%v strats=%v", strategyState.accJobs, strategyState.pairStrats)
+	}
+	if _, ok := otherCore.StrategyTimeFramesSnapshot()[stgy.Name][pairID("BTC/USDT")]; !ok || !otherCore.PairEnabled(pairID("BTC/USDT")) {
+		t.Fatalf("unbound explicit state changed an unrelated core state: stg=%v pairs=%v",
+			otherCore.StrategyTimeFramesSnapshot(), otherCore.AdmissionPairs())
 	}
 }
 
 func TestUpdatePairs_CloseOnRemoveMissingHookHasNoSideEffects(t *testing.T) {
-	resetStratGlobals()
-	SetPairUpdateHooks(PairUpdateHooks{
-		LookupSymbol: func(pair string) (*orm.ExSymbol, *errs.Error) {
-			return &orm.ExSymbol{ID: 1, Symbol: pair}, nil
-		},
-	})
-	seedJobWithOrder("BTC/USDT", "1s", "stg", true)
-	stg := PairStrats["BTC/USDT"]["stg"]
-	job := AccJobs[config.DefAcc]["BTC/USDT_1s"]["stg"]
+	coreState, state := newPairUpdateRuntime(t)
+	state.SetPairUpdateHooks(PairUpdateHooks{})
+	seedJobWithOrder(coreState, state, "BTC/USDT", "1s", "stg", true)
+	stg := state.pairStrats[pairID("BTC/USDT")]["stg"]
+	job := state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")]["stg"]
 	before := job.MaxOpenLong
-	if _, err := stg.UpdatePairs(PairUpdateReq{Remove: []string{"BTC/USDT"}, CloseOnRemove: true}); err == nil {
+	if _, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Remove: []string{"BTC/USDT"}, CloseOnRemove: true}); err == nil {
 		t.Fatal("expected error without ExitOrders hook")
 	}
 	if job.pairRemovalPending || job.MaxOpenLong != before {

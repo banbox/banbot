@@ -74,16 +74,15 @@ func (e *marketLoadArgsExchange) LoadMarketsForSymbols(_ bool, symbols []string)
 }
 
 func TestLoadMarketsUsesGenericContractClassificationForSymbolParams(t *testing.T) {
-	previous := swapDefaultSymbolState(NewSymbolState())
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-	cacheExSymbol(&ExSymbol{
-		ID: 1, Exchange: "adapter", Market: banexg.MarketLinear, Symbol: "ABC/USDT:USDT",
+	catalog := NewCatalog()
+	catalog.Cache(&Instrument{
+		ID: 1, Scope: "adapter", Kind: KindPerp, Symbol: "ABC/USDT:USDT", Base: "ABC", Quote: "USDT", Settle: "USDT",
 	})
 	exchange := &marketLoadArgsExchange{
 		info:     &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		contract: true,
 	}
-	if _, err := LoadMarkets(exchange, false); err != nil {
+	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
 		t.Fatal(err)
 	}
 	if exchange.loadCalls != 1 || exchange.symbolLoadCalls != 1 {
@@ -110,16 +109,15 @@ func (e *marketLoadNoSymbolCapabilityExchange) LoadMarkets(bool, map[string]inte
 }
 
 func TestLoadMarketsDoesNotGuessSymbolScopedCapability(t *testing.T) {
-	previous := swapDefaultSymbolState(NewSymbolState())
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-	cacheExSymbol(&ExSymbol{
-		ID: 1, Exchange: "adapter", Market: banexg.MarketLinear, Symbol: "ABC/USDT:USDT",
+	catalog := NewCatalog()
+	catalog.Cache(&Instrument{
+		ID: 1, Scope: "adapter", Kind: KindPerp, Symbol: "ABC/USDT:USDT", Base: "ABC", Quote: "USDT", Settle: "USDT",
 	})
 	exchange := &marketLoadNoSymbolCapabilityExchange{
 		info:     &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		contract: true,
 	}
-	if _, err := LoadMarkets(exchange, false); err != nil {
+	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
 		t.Fatal(err)
 	}
 	if exchange.loads != 1 {
@@ -128,17 +126,16 @@ func TestLoadMarketsDoesNotGuessSymbolScopedCapability(t *testing.T) {
 }
 
 func TestLoadMarketsDoesNotPassSymbolsToPopulatedContractLoader(t *testing.T) {
-	previous := swapDefaultSymbolState(NewSymbolState())
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-	cacheExSymbol(&ExSymbol{
-		ID: 1, Exchange: "adapter", Market: banexg.MarketLinear, Symbol: "ABC/USDT:USDT",
+	catalog := NewCatalog()
+	catalog.Cache(&Instrument{
+		ID: 1, Scope: "adapter", Kind: KindPerp, Symbol: "ABC/USDT:USDT", Base: "ABC", Quote: "USDT", Settle: "USDT",
 	})
 	exchange := &marketLoadArgsExchange{
 		info:     &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		contract: true,
 		markets:  banexg.MarketMap{"ABC/USDT:USDT": {Symbol: "ABC/USDT:USDT"}},
 	}
-	if _, err := LoadMarkets(exchange, false); err != nil {
+	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
 		t.Fatal(err)
 	}
 	if exchange.loadCalls != 1 {
@@ -150,16 +147,15 @@ func TestLoadMarketsDoesNotPassSymbolsToPopulatedContractLoader(t *testing.T) {
 }
 
 func TestLoadMarketsDoesNotInjectSymbolParamsForNonContractMarkets(t *testing.T) {
-	previous := swapDefaultSymbolState(NewSymbolState())
-	t.Cleanup(func() { swapDefaultSymbolState(previous) })
-	cacheExSymbol(&ExSymbol{
-		ID: 1, Exchange: "adapter", Market: banexg.MarketSpot, Symbol: "ABC/USDT",
+	catalog := NewCatalog()
+	catalog.Cache(&Instrument{
+		ID: 1, Scope: "adapter", Kind: KindSpot, Symbol: "ABC/USDT", Base: "ABC", Quote: "USDT",
 	})
 	exchange := &marketLoadArgsExchange{
 		info:     &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 		contract: false,
 	}
-	if _, err := LoadMarkets(exchange, false); err != nil {
+	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := exchange.loadParams[banexg.ParamSymbols]; ok {

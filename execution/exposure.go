@@ -2,7 +2,7 @@ package execution
 
 import (
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // confirmedExposure projects every instrument, including instruments omitted
@@ -82,17 +82,17 @@ type exposureReservation struct {
 	alternatives []int64
 }
 
-func (r exposureReservation) riskGross(mark decimal.Decimal) decimal.Decimal {
+func (r exposureReservation) riskGross(mark dnum.Dec) dnum.Dec {
 	amount := r.Instrument.RiskGross(r.SignedSteps, mark)
 	for _, n := range r.alternatives {
-		amount = decimal.Max(amount, r.Instrument.RiskGross(n, mark))
+		amount = dnum.Max(amount, r.Instrument.RiskGross(n, mark))
 	}
 	return amount
 }
-func (r exposureReservation) collateral(mark, rate decimal.Decimal) decimal.Decimal {
+func (r exposureReservation) collateral(mark, rate dnum.Dec) dnum.Dec {
 	amount := r.Instrument.Collateral(r.SignedSteps, mark, rate)
 	for _, n := range r.alternatives {
-		amount = decimal.Max(amount, r.Instrument.Collateral(n, mark, rate))
+		amount = dnum.Max(amount, r.Instrument.Collateral(n, mark, rate))
 	}
 	return amount
 }
@@ -112,6 +112,9 @@ func reservedCarriedExposure(snapshot AccountSnapshot, targets []ExecutableTarge
 	}
 	units := make(map[string]Instrument)
 	for _, i := range instruments {
+		if i, err = snapshot.Valued(i); err != nil {
+			return nil, nil, err
+		}
 		units[i.ID] = i
 	}
 	virtual := make(map[key]exposureReservation)

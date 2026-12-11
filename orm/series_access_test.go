@@ -9,7 +9,7 @@ func TestBoundSeriesStorePreservesStoreContract(t *testing.T) {
 	repo := &stubStoreRepo{}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("macro")
-	target := &ExSymbol{ID: 7}
+	target := &Instrument{ID: 7}
 	bound := store.Bind(info, target)
 	ctx := context.Background()
 	values := map[string]any{"value": nil, "count": int64(9007199254740993), "label": "release", "valid": false}
@@ -29,7 +29,7 @@ func TestBoundSeriesStorePreservesStoreContract(t *testing.T) {
 		t.Fatalf("read: %v, %v", rows, err)
 	}
 	got := rows[0]
-	if got.Source != info.Name || got.TimeFrame != info.TimeFrame || got.ExSymbol != target {
+	if got.Source != info.Name || got.TimeFrame != info.TimeFrame || got.Ins != target {
 		t.Fatalf("identity lost: %+v", got)
 	}
 	if value, ok := got.Values["value"]; !ok || value != nil {
@@ -61,7 +61,7 @@ func TestBoundSeriesStorePreservesStoreContract(t *testing.T) {
 func BenchmarkSeriesStoreAccess(b *testing.B) {
 	ctx := context.Background()
 	info := testSeriesInfo("macro")
-	target := &ExSymbol{ID: 7}
+	target := &Instrument{ID: 7}
 	repo := &stubStoreRepo{queryRows: []*DataRecord{{Sid: 7, TimeMS: 1, EndMS: 2, Values: map[string]any{"value": 1.0, "null": nil}}}}
 	store := NewSeriesStore(repo)
 	bound := store.Bind(info, target)

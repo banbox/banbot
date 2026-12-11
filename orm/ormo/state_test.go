@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/sasha-s/go-deadlock"
 )
 
 func TestOrderStateIsolatesSameAccountAndFakeIDs(t *testing.T) {
@@ -26,8 +25,8 @@ func TestOrderStateIsolatesSameAccountAndFakeIDs(t *testing.T) {
 	if firstTriggerLock == secondTriggerLock {
 		t.Fatal("states share a trigger-order account lock")
 	}
-	firstTrigger["BTC/USDT"] = map[int64]*InOutOrder{2: &InOutOrder{}}
-	if _, ok := secondTrigger["BTC/USDT"]; ok {
+	firstTrigger[1] = map[int64]*InOutOrder{2: &InOutOrder{}}
+	if _, ok := secondTrigger[1]; ok {
 		t.Fatal("trigger orders leaked between states")
 	}
 
@@ -95,61 +94,6 @@ func TestOrderStateResetIsScoped(t *testing.T) {
 	}
 }
 
-func TestLegacyStateUsesLegacyRegistries(t *testing.T) {
-	oldOpen := accOpenODs
-	oldSync := accSyncStamps
-	oldTrigger := accTriggerODs
-	oldOpenLocks := lockOpenMap
-	oldTriggerLocks := lockTriggerMap
-	oldOrderLocks := lockOds
-	oldHist := HistODs
-	oldDone := doneODs
-	oldFakeID := FakeOdId
-	oldListener := OdEditListener
-	oldTasks := accTasks
-	oldTaskAccounts := taskIdAccMap
-	t.Cleanup(func() {
-		accOpenODs = oldOpen
-		accSyncStamps = oldSync
-		accTriggerODs = oldTrigger
-		lockOpenMap = oldOpenLocks
-		lockTriggerMap = oldTriggerLocks
-		lockOds = oldOrderLocks
-		HistODs = oldHist
-		doneODs = oldDone
-		FakeOdId = oldFakeID
-		OdEditListener = oldListener
-		accTasks = oldTasks
-		taskIdAccMap = oldTaskAccounts
-	})
-
-	accOpenODs = make(map[string]map[int64]*InOutOrder)
-	accSyncStamps = make(map[string]int64)
-	accTriggerODs = make(map[string]map[string]map[int64]*InOutOrder)
-	lockOpenMap = make(map[string]*deadlock.Mutex)
-	lockTriggerMap = make(map[string]*deadlock.Mutex)
-	lockOds = make(map[string]*deadlock.Mutex)
-	HistODs = nil
-	doneODs = make(map[int64]bool)
-	FakeOdId = 1
-	OdEditListener = nil
-	accTasks = make(map[string]*BotTask)
-	taskIdAccMap = make(map[int64]string)
-
-	legacy := legacyStateView()
-	orders, _ := legacy.GetOpenODs("legacy")
-	orders[1] = &InOutOrder{}
-	legacy.SetSyncStamp("legacy", 7)
-	legacy.SetTask("legacy", &BotTask{ID: 11})
-	legacy.AddHistoricalOrder(&InOutOrder{IOrder: &IOrder{ID: 12}})
-	legacy.NextFakeID()
-
-	if len(accOpenODs["legacy"]) != 1 || accSyncStamps["legacy"] != 7 || accTasks["legacy"].ID != 11 ||
-		len(HistODs) != 1 || FakeOdId != 2 {
-		t.Fatal("legacy state view is not backed by compatibility registries")
-	}
-}
-
 func TestInitTasksWithStateAssignsDistinctAccountIDs(t *testing.T) {
 	state := NewOrderState()
 	if err := InitTasksWithState(state, []string{"z-account", "a-account"}, "live", 10, 20, false); err != nil {
@@ -190,5 +134,32 @@ func TestOrderStateSimulationCounterDoesNotUseLegacyCore(t *testing.T) {
 	}
 	if runtimeCore.NewSimOrderCount() != 1 || core.NewNumInSim != 0 {
 		t.Fatalf("simulation counters runtime=%d legacy=%d, want 1/0", runtimeCore.NewSimOrderCount(), core.NewNumInSim)
+	}
+}
+
+func TestTriggerOrdersOfSameSymbolInTwoMarketsStaySeparate(t *testing.T) {
+	state := NewOrderState()
+	a := newFilledTestOrder()
+	a.ID = 1
+	a.Sid = 11
+	b := newFilledTestOrder()
+	b.ID = 2
+	b.Sid = 22
+	if a.Symbol != b.Symbol {
+		t.Fatal("the fixture must give both orders the same symbol")
+	}
+	state.AddTriggerOd("acc", a)
+	state.AddTriggerOd("acc", b)
+	triggers, lock := state.GetTriggerODs("acc")
+	lock.Lock()
+	defer lock.Unlock()
+	if len(triggers) != 2 || triggers[11][1] != a || triggers[22][2] != b {
+		t.Fatalf("trigger registry = %#v", triggers)
+	}
+	if _, ok := triggers[11][2]; ok {
+		t.Fatal("an order leaked into the other market's trigger set")
+	}
+	if a.key(5) == b.key(5) {
+		t.Fatalf("orders of two markets share the key %q", a.key(5))
 	}
 }

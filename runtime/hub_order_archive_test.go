@@ -34,7 +34,7 @@ func TestHubClosedOrdersAreArchivedOnceToTradesDatabase(t *testing.T) {
 		}
 		return rows
 	}
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
 	if err != nil || od == nil || od.Enter.Filled != 1 {
 		t.Fatal(od, err)

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 const migrationSchema = `CREATE TABLE IF NOT EXISTS exec_migration(account TEXT NOT NULL,id TEXT NOT NULL,source_hash TEXT NOT NULL,source_version TEXT NOT NULL,schema_version INTEGER NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,id));
@@ -122,7 +122,7 @@ func verifyLegacyFillMirrors(tx *sql.Tx) error {
 		if err := json.Unmarshal([]byte(body), &report); err != nil {
 			return err
 		}
-		fee, err := decimal.NewFromString(feeBody)
+		fee, err := dnum.NewFromString(feeBody)
 		if err != nil {
 			return err
 		}
@@ -147,7 +147,7 @@ func verifyLegacyFillMirrors(tx *sql.Tx) error {
 				postings.Close()
 				return err
 			}
-			value, err := decimal.NewFromString(retainedFee)
+			value, err := dnum.NewFromString(retainedFee)
 			if err != nil {
 				postings.Close()
 				return err

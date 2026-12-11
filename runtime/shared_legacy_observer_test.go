@@ -3,6 +3,7 @@ package runtime
 import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -15,27 +16,39 @@ func (*observerRuntimeExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "observer", MarketType: "linear"}
 }
 
+// observerMarkets is the one market of a runtime over the fake "observer" linear venue (label observer_linear).
+func observerMarkets() *exg.Markets { return exg.MarketsOf(&observerRuntimeExchange{}) }
+
+func observerConfig() *config.Config {
+	return &config.Config{Markets: config.SingleMarket("observer_linear", "observer", banexg.MarketLinear)}
+}
+
+// bareMarkets is one market over an adapter that carries only an identity (no market table, no network).
+func bareMarkets(id, marketType string) *exg.Markets {
+	return exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}))
+}
+
 func TestSharedLegacyTimeframeJobsBothObserveSharedReferenceOnce(t *testing.T) {
 	f := newSharedTriggerFixture(t)
-	rt, err := f.process.NewRuntime(Options{Mode: core.RunModeBackTest, Config: &config.Config{Exchange: &config.ExchangeConfig{Name: "observer"}, MarketType: "linear"}, Exchange: &observerRuntimeExchange{}, AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedOrderBridge: f.bridge})
+	rt, err := f.process.NewRuntime(Options{Mode: core.RunModeBackTest, Config: observerConfig(), Markets: observerMarkets(), AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedOrderBridge: f.bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.rt = rt
 	rt.Clock.SetTimeMS(100)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC", Exchange: "observer", Market: "linear"}
-	if err := f.rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC", Scope: "observer", Kind: orm.KindPerp}
+	if err := f.rt.Symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}
 	calls := map[string]int{}
 	source := "shared-reference"
-	reference := &strat.DataSub{Source: source, ExSymbol: symbol, TimeFrame: "1h", Fields: []string{"custom"}}
+	reference := &strat.DataSub{Source: source, Ins: symbol, TimeFrame: "1h", Fields: []string{"custom"}}
 	var jobs []*strat.StratJob
 	subs := []*strat.DataSub{reference}
 	for _, tf := range []string{"1m", "5m"} {
-		primary := &strat.DataSub{Source: source, ExSymbol: symbol, TimeFrame: tf, Fields: []string{"custom"}}
+		primary := &strat.DataSub{Source: source, Ins: symbol, TimeFrame: tf, Fields: []string{"custom"}}
 		subs = append(subs, primary)
-		job := &strat.StratJob{Account: "default", Symbol: symbol, TimeFrame: tf, Strat: &strat.TradeStrat{Name: "legacy"}}
+		job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: tf, Strat: &strat.TradeStrat{Name: "legacy"}}
 		job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{primary, reference} }
 		job.Strat.OnData = func(j *strat.StratJob, event strat.DataEvent) {
 			if event.Raw("custom") != int64(7) {

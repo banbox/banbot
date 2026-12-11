@@ -10,7 +10,7 @@ go mod tidy
 go build -o bot
 ```
 
-Replace `VERSION` with the version you intend to use. Editing `go.mod` or running `go mod tidy` does not replace an already deployed executable. Preserve configuration, databases and execution ledgers, and check [Configuration](./configuration.md) and strategy API compatibility. The current source requires Go 1.26.0 and declares toolchain Go 1.26.8.
+Replace `VERSION` with the version you intend to use. Editing `go.mod` or running `go mod tidy` does not replace an already deployed executable. Preserve configuration, databases and execution ledgers, and check [Configuration](./configuration.md) and strategy API compatibility; see [Upgrading to 0.4](./upgrade_0_4.md) when upgrading from an older version. The current source requires Go 1.26.0 and declares toolchain Go 1.26.8.
 
 For Docker, update containers using your selected image version while retaining data volumes. Follow that deployment project's build and startup instructions.
 
@@ -24,7 +24,7 @@ Go strategies compile together with Banbot into one executable. Use an example p
 - Factor strategies: cross-sectional factors, portfolio research, weights/events backtests, statistical pairs and mixed time-series/factor events replay.
 - Live trading: ordinary time-series and factor/mixed paths have different setup requirements. Real factor/mixed trading requires current-session data, execution and reconciliation verification; see [Live trading](./live_trading.md).
 
-Built-in exchange entry points are Binance, OKX and Bybit. Market-data and historical replay capabilities come from banexg adapters. Default Hub live execution currently accepts only linear perpetual accounts in `prod`/`dry_run`; see [Shared accounts and Hub](./execution.md). Statistical pairs do not imply ready-made triangular, cross-exchange or high-frequency strategies. China-market design documents do not constitute delivered stock/futures integration.
+The registered venue ids are listed in [Getting started](./start.md); market-data and historical replay capabilities come from banexg adapters. Default Hub live execution accepts `prod`/`dry_run` accounts, with spot, stock, linear and inverse contracts registered per instrument; see [Shared accounts and Hub](./execution.md). Statistical pairs do not imply ready-made triangular, cross-exchange or high-frequency strategies.
 
 ## Do backtests and downloads require API keys?
 

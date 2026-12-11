@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -140,7 +138,8 @@ func (s *PriceKlineDataSource) AllowHistoryDownload() bool {
 		if deps.Core != nil && deps.Core.NetDisable {
 			return false
 		}
-		if deps.Exchange != nil && deps.Exchange.GetNetDisable() {
+		// the venue of a single-market runtime; with several markets the venue is per instrument (FetchHistory)
+		if exchange := deps.exchange(); exchange != nil && exchange.GetNetDisable() {
 			return false
 		}
 		if deps.Config != nil {
@@ -150,39 +149,31 @@ func (s *PriceKlineDataSource) AllowHistoryDownload() bool {
 		}
 		return true
 	}
-	if core.NetDisable {
-		return false
-	}
-	if exg.Default != nil && exg.Default.GetNetDisable() {
-		return false
-	}
-	if config.Data.BTNoKlineDownload {
-		return false
-	}
-	return true
+	// An unbound source has no runtime to download through.
+	return false
 }
 
-func (s *PriceKlineDataSource) resolveExchange() banexg.BanExchange {
+// resolveExchange returns the venue the instrument's history is read from: the data venue of its market.
+func (s *PriceKlineDataSource) resolveExchange(ins *orm.Instrument) banexg.BanExchange {
 	if deps := s.runtimeDeps(); deps != nil {
-		return deps.Exchange
+		return deps.For(ins).exchange()
 	}
-	return exg.Default
+	return nil
 }
 
-func (s *PriceKlineDataSource) resolveTimeFrame(sub *orm.Subscription) (string, int64, int64, error) {
+func (s *PriceKlineDataSource) resolveTimeFrame(sub *orm.Subscription) (string, int64, error) {
 	tf := orm.DefaultPriceKlineTF
 	if sub != nil && strings.TrimSpace(sub.TimeFrame) != "" {
 		tf = strings.TrimSpace(sub.TimeFrame)
 	}
 	if !orm.IsPriceKlineTimeFrame(tf) {
-		return "", 0, 0, fmt.Errorf("unsupported %s timeframe %q", s.info.Name, tf)
+		return "", 0, fmt.Errorf("unsupported %s timeframe %q", s.info.Name, tf)
 	}
 	secs, err := utils2.TFToSecSafe(tf)
 	if err != nil || secs <= 0 {
-		return "", 0, 0, fmt.Errorf("invalid %s timeframe %q", s.info.Name, tf)
+		return "", 0, fmt.Errorf("invalid %s timeframe %q", s.info.Name, tf)
 	}
-	_, offSecs := utils2.GetTfAlignOrigin(secs)
-	return tf, int64(secs) * 1000, int64(offSecs) * 1000, nil
+	return tf, int64(secs) * 1000, nil
 }
 
 func (s *PriceKlineDataSource) FetchHistory(ctx context.Context, sub *orm.Subscription, startMS, endMS int64) ([]*orm.DataRecord, error) {
@@ -206,21 +197,24 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.Symbol == "" {
+	if sub == nil || sub.Ins == nil || sub.Ins.Symbol == "" {
 		return nil, fmt.Errorf("%s history requires subscription symbol", s.info.Name)
 	}
-	tf, tfMS, alignOffMS, err := s.resolveTimeFrame(sub)
+	tf, tfMS, err := s.resolveTimeFrame(sub)
 	if err != nil {
 		return nil, err
 	}
 	if !s.AllowHistoryDownload() {
 		return nil, nil
 	}
-	exchange := s.resolveExchange()
+	exchange := s.resolveExchange(sub.Ins)
 	if exchange == nil {
 		return nil, fmt.Errorf("%s source requires an initialized exchange", s.info.Name)
 	}
-	symbol := sub.ExSymbol.Symbol
+	if exchange.GetNetDisable() {
+		return nil, nil
+	}
+	symbol := sub.Ins.Symbol
 	if m, mErr := exchange.GetMarket(symbol); mErr == nil && m != nil {
 		if m.Spot || (!m.Contract && !m.Swap && !m.Linear && !m.Inverse && !m.Option) {
 			return nil, nil
@@ -233,17 +227,13 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 		}
 	}
 
-	firstOpen := utils2.AlignTfMSecsOffset(startMS, tfMS, alignOffMS)
-	if firstOpen < startMS {
-		firstOpen += tfMS
-	}
-	if firstOpen+tfMS > endMS {
+	// The bars of the instrument's calendar that are complete inside [startMS, endMS).
+	cal := sub.Ins.Calendar()
+	firstOpen := cal.FirstBar(tfMS, startMS)
+	if cal.BarEnd(tfMS, firstOpen) > endMS {
 		return nil, nil
 	}
-	closedEndMS := utils2.AlignTfMSecsOffset(endMS, tfMS, alignOffMS)
-	if closedEndMS > endMS {
-		closedEndMS -= tfMS
-	}
+	closedEndMS := cal.Align(tfMS, endMS)
 	if closedEndMS <= firstOpen {
 		return nil, nil
 	}
@@ -255,7 +245,7 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 			if bar == nil || bar.Time < startMS || bar.Time >= closedEndMS {
 				continue
 			}
-			endBarMS := bar.Time + tfMS
+			endBarMS := cal.BarEnd(tfMS, bar.Time)
 			if endBarMS > endMS || bar.Time <= 0 {
 				continue
 			}
@@ -263,7 +253,7 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 				continue
 			}
 			rec := &orm.DataRecord{
-				Sid:    sub.ExSymbol.ID,
+				Sid:    sub.Ins.ID,
 				TimeMS: bar.Time,
 				EndMS:  endBarMS,
 				Closed: true,
@@ -429,7 +419,7 @@ func (s *PriceKlineDataSource) SubscribeLive(ctx context.Context, subs []*orm.Su
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	for _, sub := range subs {
-		if sub == nil || sub.ExSymbol == nil {
+		if sub == nil || sub.Ins == nil {
 			continue
 		}
 		cp := *sub
@@ -444,7 +434,7 @@ func (s *PriceKlineDataSource) SubscribeLive(ctx context.Context, subs []*orm.Su
 	}
 	lastEndByKey := make(map[string]int64, len(cloned))
 	for _, sub := range cloned {
-		_, tfMS, _, err := s.resolveTimeFrame(sub)
+		_, tfMS, err := s.resolveTimeFrame(sub)
 		if err != nil || tfMS <= 0 {
 			tfMS = 60 * 1000
 		}

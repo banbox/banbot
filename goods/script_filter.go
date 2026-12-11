@@ -88,7 +88,7 @@ func (f *ScriptFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Err
 	return f.FilterWithRuntimeDeps(nil, pairs, timeMS)
 }
 
-func (f *ScriptFilter) FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *ScriptFilter) FilterWithSymbolState(state *orm.Catalog, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if state == nil {
 		return f.FilterWithRuntimeDeps(nil, pairs, timeMS)
 	}

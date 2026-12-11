@@ -63,8 +63,7 @@
     balanceTotal: number;
     balanceItems: BalanceItem[];
     runTfs: string[];
-    exchange: string;
-    market: string;
+    markets: { label: string; data_venue: string; trade_venue?: string; type?: string }[];
     pairs: string[];
     env: string;
   }
@@ -102,8 +101,7 @@
     balanceTotal: 0,
     balanceItems: [],
     runTfs: [],
-    exchange: '',
-    market: '',
+    markets: [],
     pairs: [],
     env: ''
   });
@@ -175,6 +173,10 @@
 
   const entryAllowed = $derived(data.allowTradeAt <= getUTCStamp());
   const envText = $derived(data.env === 'dry_run' ? m.env_dry_run() : data.env === 'prod' ? m.env_prod() : data.env);
+
+  function marketsText(markets: BotStatus['markets']) {
+    return markets.map(item => `${item.trade_venue || item.data_venue}.${item.label}`).join(', ');
+  }
 
   function signed(value: number, digits: number) {
     return (value > 0 ? '+' : '') + fmtAmount(value, digits, digits);
@@ -327,7 +329,7 @@
   <PageHeader title={m.nav_overview()}>
     {#snippet meta()}
       <span class="badge badge-soft {entryAllowed ? 'badge-success' : 'badge-warning'}">{entryStatus}</span>
-      {#if data.exchange}<span class="text-[0.8125rem] bb-muted">{data.exchange}.{data.market}</span>{/if}
+      {#if data.markets?.length}<span class="text-[0.8125rem] bb-muted">{marketsText(data.markets)}</span>{/if}
     {/snippet}
   </PageHeader>
   <ConnectHint live={true} />
@@ -590,7 +592,7 @@
       <Panel title={m.system_info()}>
         <dl class="bb-dl">
           <dt>{m.run_env()}</dt><dd>{envText || '-'}</dd>
-          <dt>{m.market()}</dt><dd>{data.exchange ? `${data.exchange}.${data.market}` : '-'}</dd>
+          <dt>{m.market()}</dt><dd>{data.markets?.length ? marketsText(data.markets) : '-'}</dd>
           <dt>{m.timeframes()}</dt><dd>{data.runTfs.join(', ') || '-'}</dd>
           <dt>{m.watch_pairs()}</dt><dd>{data.pairs.length}</dd>
           <dt>CPU</dt><dd>{data.cpuPct.toFixed(1)}%</dd>

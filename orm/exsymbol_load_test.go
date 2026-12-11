@@ -2,24 +2,30 @@ package orm
 
 import "testing"
 
-func TestCacheExgSymbolsForStateFiltersOtherMarketsAndFencesSID(t *testing.T) {
+// A catalog holds instruments of every kind (and scope) at once: loading stored rows caches all of them and
+// advances the shared SID allocator past the largest sid.
+func TestCacheExgSymbolsForStateCachesEveryKindAndFencesSID(t *testing.T) {
 	allocator := NewSIDAllocator()
-	state := NewSymbolStateWithAllocatorAndIdentity(allocator, "binance", "linear")
-	items := []*ExSymbol{
-		{ID: 17, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT"},
-		{ID: 41, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"},
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
+	items := []*Instrument{
+		{ID: 17, Scope: "binance", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
+		{ID: 41, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
+		{ID: 23, Scope: "XNAS", Asset: "stock", Kind: KindSpot, Symbol: "AAPL", Base: "AAPL", Quote: "USD"},
 	}
 
 	if err := cacheExgSymbolsForState(state, items); err != nil {
 		t.Fatal(err)
 	}
-	if got := state.GetExSymbol2("binance", "linear", "BTC/USDT:USDT"); got == nil || got.ID != 17 {
+	if got := state.Get("binance", "BTC/USDT:USDT"); got == nil || got.ID != 17 {
 		t.Fatalf("linear symbol = %+v, want sid 17", got)
 	}
-	if got := state.GetExSymbol2("binance", "spot", "ETH/USDT"); got != nil {
-		t.Fatalf("foreign market was cached: %+v", got)
+	if got := state.Get("binance", "ETH/USDT"); got == nil || got.ID != 41 {
+		t.Fatalf("spot symbol = %+v, want sid 41", got)
 	}
-	if got := NewSymbolStateWithAllocator(allocator).NextSID(); got != 42 {
-		t.Fatalf("SID after filtered catalog = %d, want 42", got)
+	if got := state.Get("XNAS", "AAPL"); got == nil || got.ID != 23 {
+		t.Fatalf("instrument of another scope = %+v, want sid 23", got)
+	}
+	if got := NewCatalogWithAllocator(allocator).NextSID(); got != 42 {
+		t.Fatalf("SID after loaded catalog = %d, want 42", got)
 	}
 }

@@ -24,7 +24,7 @@ func TestSettlementSourcesScheduleReceivedPagedRows(t *testing.T) {
 		ctx := context.Background()
 		row := factor.VersionRecord{Series: orm.DataSeries{Source: "settlement", TimeFrame: "event", Sid: 1, TimeMS: 100, EndMS: 100, Closed: true, Values: map[string]any{"fixing": "110", "terminal_cash_value": "0", "null": nil}}, EventTime: 100, AvailableAt: 110, IngestedAt: 200, Revision: 1, SourceVersion: "v1"}
 		reception := false
-		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "settlement", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, Streams: []StorageStream{{Subscription: orm.Subscription{Source: "settlement", TimeFrame: "event", ExSymbol: &orm.ExSymbol{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: settlementClockFactory{row, &reception}})
+		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "settlement", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, Streams: []StorageStream{{Subscription: orm.Subscription{Source: "settlement", TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: settlementClockFactory{row, &reception}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -6,8 +6,8 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
@@ -33,7 +33,7 @@ func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			f.price, f.bar = decimal.NewFromInt(80), 2
+			f.price, f.bar = dnum.NewFromInt(80), 2
 			f.rt.Clock.SetTimeMS(102)
 			if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 				t.Fatal(err)
@@ -51,7 +51,7 @@ func TestSharedPartialUnfilledCancellationPreservesRemainingEntry(t *testing.T) 
 	if _, err := f.manager.ExitOrder(od, &strat.ExitReq{Tag: "cancel-half", UnFillOnly: true, Amount: 0.5}); err != nil {
 		t.Fatal(err)
 	}
-	f.price, f.bar = decimal.NewFromInt(80), 2
+	f.price, f.bar = dnum.NewFromInt(80), 2
 	f.rt.Clock.SetTimeMS(102)
 	if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 		t.Fatal(err)

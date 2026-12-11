@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // These tests run the real private report worker against the durable paper
@@ -332,7 +332,7 @@ func TestPaperReportWorkerStopsCleanly(t *testing.T) {
 }
 
 func TestPaperReportWorkerStreamHonoursContext(t *testing.T) {
-	p, err := NewPaperAdapter(intentPrice("1000"), decimal.Zero, decimal.Zero)
+	p, err := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

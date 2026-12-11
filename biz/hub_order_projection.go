@@ -1,17 +1,20 @@
 package biz
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
+	"strconv"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 type hubProjectedLot struct {
@@ -20,7 +23,7 @@ type hubProjectedLot struct {
 	Terminal                                               bool
 	Record                                                 execution.TimeSeriesProjectionRecord
 	Entered, Exited                                        int64
-	EntryCost, ExitCost, Fees, ExitFees, Realized, Funding decimal.Decimal
+	EntryCost, ExitCost, Fees, ExitFees, Realized, Funding dnum.Dec
 	EntryMS, ExitMS                                        int64
 	// AutoExitTag is why the LAST reduction of the lot happened when the Hub
 	// owner's software/native protection (stop-loss, take-profit, ladder rung,
@@ -101,30 +104,99 @@ func hubLotKey(strategy execution.StrategyID, lot execution.VirtualLotID) string
 	return string(strategy) + "\x00" + string(lot)
 }
 
+// Delivery ownership.
+//
+// Folding the projection into the journal and running strategy callbacks
+// (deliverPending, deliverDrops) happen under one ownership, held by one
+// goroutine at a time and identified by that goroutine:
+//
+//   - another goroutine (the ticker in run, a bar feed, an API call) waits until
+//     the owner releases it and then does its own work, so every public call
+//     returns only after the facts committed before it were folded and their
+//     callbacks ran;
+//   - the owner itself may come back in through a callback it is running
+//     (requests flushed by deliver, or a strategy calling the manager directly).
+//     That acquisition nests: it never waits, and the section flags tell it what
+//     the outer frames are already doing (polling: the running poll folds the
+//     rest; draining: the running drain picks up newly queued drops).
+//
+// Callbacks therefore never run concurrently and never out of journal order.
+// m.mu is not held while waiting for the ownership or while a callback runs. A
+// callback must not block on another goroutine that calls the manager.
+type hubDeliveryOwner struct {
+	gid   uint64        // owning goroutine, 0 when free
+	depth int           // acquisitions held by gid
+	free  chan struct{} // closed when gid releases the ownership
+	// Sections the owner is inside; written and read only by the owner, under mu.
+	polling, draining bool
+}
+
+// hubGoroutineID returns the id of the calling goroutine. Go exposes it only in
+// the header of a stack trace ("goroutine 12 [running]:").
+func hubGoroutineID() uint64 {
+	var buf [64]byte
+	b := bytes.TrimPrefix(buf[:runtime.Stack(buf[:], false)], []byte("goroutine "))
+	if i := bytes.IndexByte(b, ' '); i > 0 {
+		if id, err := strconv.ParseUint(string(b[:i]), 10, 64); err == nil && id != 0 {
+			return id
+		}
+	}
+	panic("biz: goroutine id unavailable")
+}
+
+// acquireDelivery takes the delivery ownership for the calling goroutine,
+// waiting while another goroutine holds it. It fails only when the manager is
+// shut down while waiting. Every success is paired with releaseDelivery.
+func (m *HubOrderMgr) acquireDelivery() error {
+	me := hubGoroutineID()
+	m.mu.Lock()
+	for m.delivery.gid != 0 && m.delivery.gid != me {
+		free := m.delivery.free
+		m.mu.Unlock()
+		select {
+		case <-free:
+		case <-m.ctx.Done():
+			return m.ctx.Err()
+		}
+		m.mu.Lock()
+	}
+	if m.delivery.gid == 0 {
+		m.delivery.gid, m.delivery.free = me, make(chan struct{})
+	}
+	m.delivery.depth++
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *HubOrderMgr) releaseDelivery() {
+	m.mu.Lock()
+	if m.delivery.depth--; m.delivery.depth == 0 {
+		m.delivery.gid = 0
+		close(m.delivery.free)
+	}
+	m.mu.Unlock()
+}
+
 // poll folds committed facts in order. Snapshot hydration never supplies a
 // historical callback's fill totals, prices, fees, or status. The journal is
 // fsynced before ACK; callbacks carry stable IDs for crash-time deduplication.
 func (m *HubOrderMgr) poll(restore bool) error {
-	m.mu.Lock()
-	if m.polling {
-		done, reentrant := m.pollDone, m.delivering
-		m.mu.Unlock()
-		if reentrant {
-			return nil
-		}
-		select {
-		case <-done:
-			return m.poll(restore)
-		case <-m.ctx.Done():
-			return m.ctx.Err()
-		}
+	if err := m.acquireDelivery(); err != nil {
+		return err
 	}
-	m.polling = true
-	m.pollDone = make(chan struct{})
+	defer m.releaseDelivery()
+	m.mu.Lock()
+	if m.delivery.polling {
+		// Only the owner gets here: a callback of the running poll called back
+		// into the manager. The running poll folds what the callback committed.
+		m.mu.Unlock()
+		return nil
+	}
+	m.delivery.polling = true
 	m.mu.Unlock()
-	defer func() { m.mu.Lock(); m.polling = false; close(m.pollDone); m.mu.Unlock() }()
+	defer func() { m.mu.Lock(); m.delivery.polling = false; m.mu.Unlock() }()
 	if !restore {
-		m.deliverDrops(true)
+		m.deliverDrops()
 	}
 	if err := m.deliverPending(); err != nil {
 		return err
@@ -316,7 +388,15 @@ func (m *HubOrderMgr) poll(restore bool) error {
 					}
 					deliveries = append(deliveries, hubOrderDelivery{visible, kind, fmt.Sprintf("%s/%d", event.ID, entry.ID), true, isEnter})
 				}
-				if event.Kind == "StrategyAccepted" && !hubFollowupID(accepted.CommandID) && !hubEditID(accepted.CommandID) {
+				if event.Kind == "StrategyAccepted" && accepted.Rejected != "" && accepted.Kind == execution.ExitIntent && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
+					// The venue refused the lot's exit: the position stays open, the strategy hears of it once as a
+					// typed rejection (no exit callback: nothing was exited).
+					if !restore && m.deps.Strategies != nil {
+						if visible, e := m.viewLocked(lot, false); e == nil {
+							m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, visible, accepted.Rejected, false)
+						}
+					}
+				} else if event.Kind == "StrategyAccepted" && !hubFollowupID(accepted.CommandID) && !hubEditID(accepted.CommandID) {
 					visible, e := m.viewLocked(lot, false)
 					if e != nil {
 						m.mu.Unlock()
@@ -391,6 +471,7 @@ func (m *HubOrderMgr) poll(restore bool) error {
 				return e
 			}
 		}
+		m.trackUnknownLocked(page.Snapshot)
 		complete := m.journal.Cursor >= page.Snapshot.Checkpoint
 		var endDeliveries []hubOrderDelivery
 		for key, lot := range m.journal.Lots {
@@ -421,6 +502,11 @@ func (m *HubOrderMgr) poll(restore bool) error {
 			// that were announced differently: they are marked, not announced.
 			if newEnd && !restore && m.journal.EndNotifyInit {
 				endDeliveries = append(endDeliveries, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: hubEndDeliveryID(lot), Fill: lot.EndCancel})
+				if execution.IsRejectionCode(lot.EndReason) && m.deps.Strategies != nil {
+					// the owner ended the entry for a typed reason (risk, venue refusal...): one EvtOrderRejected
+					od.Info["reject_code"] = lot.EndReason
+					m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, od, lot.EndReason, true)
+				}
 			}
 		}
 		if complete {
@@ -462,14 +548,14 @@ func (m *HubOrderMgr) poll(restore bool) error {
 
 type hubFillTotal struct {
 	Steps int64
-	Cost  decimal.Decimal
+	Cost  dnum.Dec
 }
 
 // Reconstruct the same exact notional allocation used by the account ledger.
 // Cumulative reports are differences of frozen venue highwaters, not a new
 // execution at the lifetime average price.
-func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records map[string]execution.TimeSeriesProjectionRecord) (map[int64]decimal.Decimal, error) {
-	costs := map[int64]decimal.Decimal{}
+func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records map[string]execution.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
+	costs := map[int64]dnum.Dec{}
 	var instrument execution.Instrument
 	for _, e := range event.Ledger {
 		if e.Strategy == "" || e.Lot == "" {
@@ -488,7 +574,7 @@ func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records m
 		if err := json.Unmarshal(event.Payload, &match); err != nil {
 			return nil, err
 		}
-		units, _ := match.Quote.Bid.Add(match.Quote.Ask).Div(decimal.NewFromInt(2)).QuoRem(instrument.PriceTick, 0)
+		units, _ := match.Quote.Bid.Add(match.Quote.Ask).Div(dnum.NewFromInt(2)).QuoRem(instrument.PriceTick, 0)
 		price := units.Mul(instrument.PriceTick)
 		for _, e := range event.Ledger {
 			if e.Strategy == "" || e.Lot == "" {
@@ -503,7 +589,7 @@ func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records m
 		return costs, nil
 	}
 	if event.Kind == "TerminalSettlement" || event.Kind == "OptionExpiry" {
-		var price decimal.Decimal
+		var price dnum.Dec
 		if event.Kind == "TerminalSettlement" {
 			var e execution.TerminalSettlement
 			if err := json.Unmarshal(event.Payload, &e); err != nil {
@@ -573,12 +659,12 @@ func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records m
 		if n == 0 {
 			continue
 		}
-		part, _ := cost.Mul(decimal.NewFromInt(n)).QuoRem(decimal.NewFromInt(steps), instrument.MoneyScale)
+		part, _ := cost.Mul(dnum.NewFromInt(n)).QuoRem(dnum.NewFromInt(steps), instrument.MoneyScale)
 		costs[e.ID] = part
 		residual = residual.Sub(part)
 		last = e.ID
 	}
-	unit := decimal.New(1, -instrument.MoneyScale)
+	unit := dnum.New(1, -instrument.MoneyScale)
 	for _, e := range event.Ledger {
 		if e.Strategy == "" || e.Lot == "" {
 			continue
@@ -641,7 +727,7 @@ func (m *HubOrderMgr) deliver(d hubOrderDelivery) {
 	}
 
 	m.mu.Lock()
-	job := m.jobs[sharedJobIdentity{d.Order.Strategy, d.Order.Symbol, d.Order.Timeframe}]
+	job := m.jobOfOrderLocked(d.Order)
 	m.mu.Unlock()
 	fn := func() {
 		if d.Fill && m.callback != nil {
@@ -681,20 +767,20 @@ func (m *HubOrderMgr) viewLocked(lot *hubProjectedLot, latest bool) (*ormo.InOut
 	m.captureExitScopeLocked(lot)
 	amount := req.Amount
 	if payload.QuantitySteps > 0 {
-		amount = decimal.NewFromInt(payload.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
+		amount = dnum.NewFromInt(payload.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
 	}
 	if payload.QuantitySteps == 0 && p.Order.Entry.QuantitySteps > 0 {
-		amount = decimal.NewFromInt(p.Order.Entry.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
+		amount = dnum.NewFromInt(p.Order.Entry.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
 	}
 	// An entry whose remainder was cancelled/expired will never fill further:
 	// what was entered is the order's size (the payload keeps the original size).
 	if latest && lot.Entered > 0 && (p.Order.Canceled || p.Order.Entry.State == execution.Canceled || p.Order.Entry.State == execution.Expired || p.Order.Entry.State == execution.Filled) {
-		amount = decimal.NewFromInt(lot.Entered).Mul(instrument.QuantityStep).InexactFloat64()
+		amount = dnum.NewFromInt(lot.Entered).Mul(instrument.QuantityStep).InexactFloat64()
 	}
 	if amount == 0 {
-		amount = decimal.NewFromInt(lot.Entered).Mul(instrument.QuantityStep).InexactFloat64()
+		amount = dnum.NewFromInt(lot.Entered).Mul(instrument.QuantityStep).InexactFloat64()
 	}
-	quantity := decimal.NewFromInt(lot.Entered).Mul(instrument.QuantityStep)
+	quantity := dnum.NewFromInt(lot.Entered).Mul(instrument.QuantityStep)
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: r.OrderID, TaskID: m.deps.Orders.GetTaskID(m.deps.DefaultAccount), Symbol: r.Symbol, Sid: int64(payload.SID), Timeframe: r.TimeFrame, Short: r.Short, Strategy: r.StrategyName, EnterTag: r.EnterTag, ExitTag: r.ExitTag, Leverage: req.Leverage, Profit: lot.Realized.Add(lot.Funding).Sub(lot.Fees).InexactFloat64()}, Enter: &ormo.ExOrder{Enter: true, Symbol: r.Symbol, Amount: amount, Filled: quantity.InexactFloat64(), Price: req.Limit, Fee: lot.Fees.Sub(lot.ExitFees).InexactFloat64(), FeeQuote: lot.Fees.Sub(lot.ExitFees).InexactFloat64(), CreateAt: r.CreatedMS, UpdateAt: lot.EntryMS}, Info: map[string]any{}}
 	for k, v := range payload.SourceInfo {
 		od.Info[k] = v
@@ -716,19 +802,19 @@ func (m *HubOrderMgr) viewLocked(lot *hubProjectedLot, latest bool) (*ormo.InOut
 		od.Enter.Status = ormo.OdStatusClosed
 		od.Enter.Average = lot.EntryCost.Div(quantity.Mul(instrument.ContractSize)).InexactFloat64()
 		od.Status = ormo.InOutStatusFullEnter
-		if quantity.LessThan(decimal.NewFromFloat(amount)) {
+		if quantity.LessThan(dnum.NewFromFloat(amount)) {
 			od.Status = ormo.InOutStatusPartEnter
 			od.Enter.Status = ormo.OdStatusPartOK
 		}
 	}
 	if lot.Exited > 0 || r.ExitQuantitySteps > 0 || latest && p.Order.Exit != nil {
 		od.ExitAt = lot.ExitMS
-		od.Exit = &ormo.ExOrder{Symbol: r.Symbol, Amount: quantity.InexactFloat64(), Filled: decimal.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).InexactFloat64(), UpdateAt: lot.ExitMS, Fee: lot.ExitFees.InexactFloat64(), FeeQuote: lot.ExitFees.InexactFloat64(), OrderType: banexg.OdTypeMarket, Side: banexg.OdSideSell}
+		od.Exit = &ormo.ExOrder{Symbol: r.Symbol, Amount: quantity.InexactFloat64(), Filled: dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).InexactFloat64(), UpdateAt: lot.ExitMS, Fee: lot.ExitFees.InexactFloat64(), FeeQuote: lot.ExitFees.InexactFloat64(), OrderType: banexg.OdTypeMarket, Side: banexg.OdSideSell}
 		if r.Short {
 			od.Exit.Side = banexg.OdSideBuy
 		}
 		if r.ExitQuantitySteps > 0 {
-			od.Exit.Amount = decimal.NewFromInt(r.ExitQuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
+			od.Exit.Amount = dnum.NewFromInt(r.ExitQuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
 		}
 		if r.ExitConditions != nil {
 			od.Exit.Price = r.ExitConditions.Limit.InexactFloat64()
@@ -736,12 +822,12 @@ func (m *HubOrderMgr) viewLocked(lot *hubProjectedLot, latest bool) (*ormo.InOut
 				od.Exit.OrderType = banexg.OdTypeLimit
 			}
 			if r.ExitConditions.PostOnly {
-				od.Exit.OrderType = banexg.OdTypeLimitMaker
+				od.Exit.OrderType = core.OdTypeLimitMaker
 			}
 		}
 
 		if lot.Exited > 0 {
-			od.Exit.Average = lot.ExitCost.Div(decimal.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)).InexactFloat64()
+			od.Exit.Average = lot.ExitCost.Div(dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)).InexactFloat64()
 			od.Status = ormo.InOutStatusPartExit
 			if lot.Exited >= lot.Entered {
 				od.Status = ormo.InOutStatusFullExit
@@ -812,6 +898,14 @@ func (m *HubOrderMgr) viewLocked(lot *hubProjectedLot, latest bool) (*ormo.InOut
 	od.BindState(m.deps.Orders)
 	return od, nil
 }
+
+// PublishJobs hands the open orders to the bound jobs (see reconcileRolls).
+func (m *HubOrderMgr) PublishJobs() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.publishJobsLocked()
+}
+
 func (m *HubOrderMgr) publishJobsLocked() {
 	ods, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
 	lock.Lock()
@@ -824,7 +918,7 @@ func (m *HubOrderMgr) publishJobsLocked() {
 	for _, job := range m.jobs {
 		var long, short []*ormo.InOutOrder
 		for _, od := range copy {
-			if od.Strategy == job.Strat.Name && od.Symbol == job.Symbol.Symbol && od.Timeframe == job.TimeFrame && od.Status < ormo.InOutStatusFullExit {
+			if od.Strategy == job.Strat.Name && hubOwnsOrder(job, od) && od.Timeframe == job.TimeFrame && od.Status < ormo.InOutStatusFullExit {
 				if od.Short {
 					short = append(short, od)
 				} else {
@@ -849,21 +943,19 @@ func initHubOrderMgr(deps RuntimeDeps, callback FnOdCb) {
 	}
 	deps.Trading.SetOrderManager(deps.DefaultAccount, manager)
 	deps.Orders.SetSoftwareEditListener(manager.EditOrder)
+	if deps.Strategies != nil {
+		// contract rolls and ex-date events of the data layer (hub_roll.go)
+		deps.Strategies.AddAdjEventSub(manager.observeAdjEvent)
+	}
 }
 
 func (m *HubOrderMgr) deliverPending() error {
 	m.mu.Lock()
 	pending := append([]hubOrderDelivery(nil), m.journal.PendingDeliveries...)
 	m.mu.Unlock()
-	m.mu.Lock()
-	m.delivering = true
-	m.mu.Unlock()
 	for _, d := range pending {
 		m.deliver(d)
 	}
-	m.mu.Lock()
-	m.delivering = false
-	m.mu.Unlock()
 	if len(pending) == 0 {
 		return nil
 	}

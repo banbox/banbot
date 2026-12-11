@@ -106,7 +106,7 @@ func (r *Runtime) observeClosedOrder(od *ormo.InOutOrder, isEnter bool) {
 	if od.Status != ormo.InOutStatusFullExit || od.Enter.Filled == 0 || r.Strategies == nil {
 		return
 	}
-	cfg := r.Strategies.GetStratPerf(od.Symbol, od.Strategy)
+	cfg := r.Strategies.GetStratPerf(int32(od.Sid), od.Strategy)
 	if cfg == nil || !cfg.Enable {
 		return
 	}
@@ -190,7 +190,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 	if deps.Strategies == nil || deps.Core == nil || deps.Orders == nil {
 		return
 	}
-	cfg := deps.Strategies.GetStratPerf(od.Symbol, od.Strategy)
+	cfg := deps.Strategies.GetStratPerf(int32(od.Sid), od.Strategy)
 	if cfg == nil || !cfg.Enable {
 		return
 	}
@@ -198,7 +198,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 	if limit <= 0 {
 		limit = perfDefaultRing
 	}
-	jk := core.KeyStratPairTf(od.Strategy, od.Symbol, od.Timeframe)
+	jk := core.KeyStratSidTf(od.Strategy, int32(od.Sid), od.Timeframe)
 	job := t.jobs[jk]
 	if job == nil {
 		job = &perfJobHist{}
@@ -225,7 +225,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 		state.AddHistoricalOrder(e.od)
 	}
 	if err := strat.CalcJobScoresWithState(deps.Strategies, deps.Core, state, deps.DefaultAccount,
-		od.Symbol, od.Timeframe, od.Strategy); err != nil {
+		int32(od.Sid), od.Timeframe, od.Strategy); err != nil {
 		deps.Logger().Error("calc job performance fail", zap.Error(err),
 			zap.Strings("job", []string{od.Symbol, od.Timeframe, od.Strategy}))
 		return

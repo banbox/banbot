@@ -99,7 +99,7 @@ func TestFactorLiveProductionConsumerFlushesClosedGridWithoutEnvEnd(t *testing.T
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Snapshot.SIDMap[1] = "BTC"
 	for sid, symbol := range c.Snapshot.SIDMap {
-		if err := f.rt.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: sid, Symbol: symbol, Exchange: "<runtime-unconfigured>", Market: "<runtime-unconfigured>"}); err != nil {
+		if err := f.rt.Symbols.CacheChecked(&orm.Instrument{ID: sid, Symbol: symbol, Scope: "<runtime-unconfigured>"}); err != nil {
 			t.Fatal(err)
 		}
 	}

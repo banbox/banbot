@@ -11,6 +11,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -19,7 +21,6 @@ import (
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 var registerSpotCarryStrategiesOnce sync.Once
@@ -89,6 +90,7 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 type carryMultiMarketExchange struct {
 	banexg.BanExchange
 	info *banexg.ExgInfo
+	base *banexg.Exchange
 }
 
 func newCarryMultiMarketExchange() *carryMultiMarketExchange {
@@ -106,9 +108,9 @@ func newCarryMultiMarketExchange() *carryMultiMarketExchange {
 			Price:      2,
 			ModePrice:  banexg.PrecModeDecimalPlace,
 		},
-		Limits: &banexg.MarketLimits{
-			Amount: &banexg.LimitRange{Min: 0.001},
-			Cost:   &banexg.LimitRange{Min: 5},
+		Limits: banexg.MarketLimits{
+			Amount: banexg.LimitRange{Min: 0.001},
+			Cost:   banexg.LimitRange{Min: 5},
 		},
 	}
 	perpMarket := &banexg.Market{
@@ -129,36 +131,40 @@ func newCarryMultiMarketExchange() *carryMultiMarketExchange {
 			Price:      2,
 			ModePrice:  banexg.PrecModeDecimalPlace,
 		},
-		Limits: &banexg.MarketLimits{
-			Amount: &banexg.LimitRange{Min: 0.001},
-			Cost:   &banexg.LimitRange{Min: 5},
+		Limits: banexg.MarketLimits{
+			Amount: banexg.LimitRange{Min: 0.001},
+			Cost:   banexg.LimitRange{Min: 5},
 		},
 	}
 	usdt := &banexg.Currency{Code: "USDT", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}
 	info := &banexg.ExgInfo{
 		ID:         "binance",
 		MarketType: banexg.MarketLinear,
-		Markets: banexg.MarketMap{
-			spotMarket.Symbol: spotMarket,
-			perpMarket.Symbol: perpMarket,
-		},
-		CurrenciesByCode: banexg.CurrencyMap{"USDT": usdt},
 	}
-	return &carryMultiMarketExchange{info: info}
+	base := &banexg.Exchange{ExgInfo: info}
+	base.Markets = banexg.MarketMap{
+		spotMarket.Symbol: spotMarket,
+		perpMarket.Symbol: perpMarket,
+	}
+	base.CurrenciesByCode = banexg.CurrencyMap{"USDT": usdt}
+	return &carryMultiMarketExchange{info: info, base: base}
 }
 
 func (e *carryMultiMarketExchange) Info() *banexg.ExgInfo { return e.info }
 
+// GetExg exposes the market and currency catalog the way a banexg adapter does.
+func (e *carryMultiMarketExchange) GetExg() *banexg.Exchange { return e.base }
+
 func (e *carryMultiMarketExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
-	if mar := e.info.Markets[symbol]; mar != nil {
+	if mar := e.base.Markets[symbol]; mar != nil {
 		if mar.Spot && e.info.MarketType == banexg.MarketLinear {
-			if fut := e.info.Markets[symbol+":"+mar.Quote]; fut != nil {
+			if fut := e.base.Markets[symbol+":"+mar.Quote]; fut != nil {
 				return fut, nil
 			}
 		}
 		return mar, nil
 	}
-	return nil, errs.NewMsg(errs.CodeNoMarketForPair, "no market for %s", symbol)
+	return nil, errs.NewMsg(errs.CodeSymbolInvalid, "no market for %s", symbol)
 }
 
 func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T) {
@@ -198,28 +204,27 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 		process := runtimectx.NewProcess()
 		t.Cleanup(process.Close)
 		task, taskErr := process.NewRuntime(runtimectx.Options{
-			Context:      context.Background(),
-			Config:       snapshot.View(),
-			Catalog:      cat,
-			Exchange:     exgStub,
-			Mode:         core.RunModeBackTest,
-			ExchangeName: "binance",
-			Market:       banexg.MarketLinear,
-			StartAt:      snapshot.View().TimeRange.StartMS,
-			NetDisable:   true,
+			Context: context.Background(),
+			Config:  snapshot.View(),
+			Catalog: cat,
+			// both legs are traded: the venue's linear and spot instruments are two markets over one session
+			Markets:    fakeLabelledMarkets(exgStub, "perp", banexg.MarketLinear, "spot", banexg.MarketSpot),
+			Mode:       core.RunModeBackTest,
+			StartAt:    snapshot.View().TimeRange.StartMS,
+			NetDisable: true,
 		})
 		if taskErr != nil {
 			t.Fatal(taskErr)
 		}
 		t.Cleanup(func() { task.Close(); task.Join() })
 
-		if err := task.Symbols.CacheExSymbolChecked(&orm.ExSymbol{
-			ID: sidSpot, Symbol: "BTC/USDT", Exchange: "binance", Market: banexg.MarketSpot,
+		if err := task.Symbols.CacheChecked(&orm.Instrument{
+			ID: sidSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Scope: "binance", Kind: orm.KindSpot,
 		}); err != nil {
 			t.Fatalf("cache spot symbol failed: %v", err)
 		}
-		if err := task.Symbols.CacheExSymbolChecked(&orm.ExSymbol{
-			ID: sidPerp, Symbol: "BTC/USDT:USDT", Exchange: "binance", Market: banexg.MarketLinear,
+		if err := task.Symbols.CacheChecked(&orm.Instrument{
+			ID: sidPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", Scope: "binance", Kind: orm.KindPerp,
 		}); err != nil {
 			t.Fatalf("cache perp symbol failed: %v", err)
 		}
@@ -240,12 +245,12 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 				for ts := anchor - 8*hourMS; ts < end; ts += tfStep {
 					if ts >= start && ts < stop {
 						px := spotPriceFn(ts)
-						if sub.ExSymbol.ID == sidPerp {
+						if sub.Ins.ID == sidPerp {
 							px = perpPriceFn(ts)
 						}
 						out = append(out, &orm.DataSeries{
 							Source:    orm.SeriesSourceKline,
-							Sid:       sub.ExSymbol.ID,
+							Sid:       sub.Ins.ID,
 							TimeFrame: sub.TimeFrame,
 							TimeMS:    ts,
 							EndMS:     ts + tfStep,
@@ -259,13 +264,13 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 				}
 			case orm.SeriesSourceFundingRate:
 				if fundingRequestedSIDs != nil {
-					(*fundingRequestedSIDs)[sub.ExSymbol.ID]++
+					(*fundingRequestedSIDs)[sub.Ins.ID]++
 				}
 				for ts := anchor - 3*step8h; ts < end; ts += step8h {
 					if ts >= start && ts < stop {
 						out = append(out, &orm.DataSeries{
 							Source:    orm.SeriesSourceFundingRate,
-							Sid:       sub.ExSymbol.ID,
+							Sid:       sub.Ins.ID,
 							TimeFrame: "8h",
 							TimeMS:    ts,
 							EndMS:     ts + step8h,
@@ -281,7 +286,7 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 			return out, nil
 		}
 
-		prepared, prepErr := assembleFactorStorageInputs(context.Background(), spec, task, configs, snapshot.View().Pairs, query)
+		prepared, prepErr := assembleFactorStorageInputs(context.Background(), spec, task, configs, testPairInstruments(t, task, snapshot.View().Pairs), query)
 		if prepErr != nil {
 			t.Fatalf("assembleFactorStorageInputs failed: %v", prepErr)
 		}
@@ -299,12 +304,10 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 		baseYAML := "config_version: 2\n" +
 			"time_start: '20240101'\n" +
 			"time_end: '20240102'\n" +
-			"exchange: {name: binance}\n" +
-			"market_type: linear\n" +
-			"extra_markets: [spot]\n" +
+			"markets: {perp: {venue: binance, type: linear, profile: crypto}, spot: {venue: binance, type: spot, profile: crypto}}\n" +
 			"leverage: 5\n" +
 			"pairs: ['BTC/USDT', 'BTC/USDT:USDT']\n" +
-			"stake_currency: [USDT]\n" +
+			"base_currency: USDT\n" +
 			"wallet_amounts: {USDT: 10000}\n" +
 			"execution: {funding_policy: storage}\n" +
 			"data: {pit_policy: static-approximation, page_rows: 500, prefetch_rows: 1000, max_records: 8000}\n" +
@@ -380,8 +383,15 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 		preparedE, taskE := makeRuntimeAndPrepare(t, baseYAML, runner.Events, spotPx, perpPx, 0.002, &fundingQueriedE)
 		units := map[int32]execution.Instrument{}
 		for _, sid := range []int32{sidSpot, sidPerp} {
-			sym := taskE.Symbols.GetSymbolByID(sid)
-			mkt, mErr := orm.LookupExchangeMarket(taskE.Exchange, sym.Symbol, taskE.Symbols)
+			sym := taskE.Symbols.BySID(sid)
+			// exactly as the production path builds the missing execution units (prepareFactorStorageConfigs
+			// in factor_storage.go): the rule venue of the instrument's market, the venue's whole market
+			// table, the embedded rules of that venue, and the flat fee model (Plain)
+			venue := taskE.Symbols.PaperExchange(sym)
+			if venue == nil {
+				t.Fatalf("SID %d belongs to no market of the runtime", sid)
+			}
+			mkt, mErr := orm.LookupVenueMarket(venue, sym.Symbol)
 			if mErr != nil {
 				t.Fatal(mErr)
 			}
@@ -389,8 +399,9 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 			if mkt.Spot && settleCode == "" {
 				settleCode = mkt.Quote
 			}
-			cur := taskE.Exchange.Info().CurrenciesByCode[settleCode]
-			inst, iErr := execution.InstrumentFromBanexgMarket(sym.Symbol, mkt, cur)
+			cur := exg.CurrencyByCode(venue, settleCode)
+			inst, iErr := execution.InstrumentFromBanexgMarket(sym.Symbol, mkt, cur, banexgRules(exg.VenueID(venue), mkt))
+			inst = inst.Plain() // this replay path still uses the flat fee model
 			if iErr != nil {
 				t.Fatal(iErr)
 			}
@@ -414,14 +425,14 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 		//   24:00 @ 55000: +5445.00 * 0.002 = +10.89 => total funding = +31.779
 		// Price PnL at $55,000: Spot +$500.00, Perp -0.099 * 4500 = -$445.50 => +$54.50
 		// Exact Account Equity = 10000 + 54.50 + 31.779 = 10086.279!
-		eqFinal, eqErr := resE.Account.Equity(map[string]decimal.Decimal{
-			"BTC/USDT":      decimal.RequireFromString("55000"),
-			"BTC/USDT:USDT": decimal.RequireFromString("55000"),
+		eqFinal, eqErr := resE.Account.Equity(map[string]dnum.Dec{
+			"BTC/USDT":      dnum.RequireFromString("55000"),
+			"BTC/USDT:USDT": dnum.RequireFromString("55000"),
 		})
 		if eqErr != nil {
 			t.Fatal(eqErr)
 		}
-		if !eqFinal.Equal(decimal.RequireFromString("10086.279")) {
+		if !eqFinal.Equal(dnum.RequireFromString("10086.279")) {
 			t.Fatalf("Events final Account.Equity = %s, want exact 10086.279", eqFinal.String())
 		}
 	})
@@ -430,11 +441,9 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 		shortSpotYAML := "config_version: 2\n" +
 			"time_start: '20240101'\n" +
 			"time_end: '20240102'\n" +
-			"exchange: {name: binance}\n" +
-			"market_type: linear\n" +
-			"extra_markets: [spot]\n" +
+			"markets: {perp: {venue: binance, type: linear, profile: crypto}, spot: {venue: binance, type: spot, profile: crypto}}\n" +
 			"pairs: ['BTC/USDT', 'BTC/USDT:USDT']\n" +
-			"stake_currency: [USDT]\n" +
+			"base_currency: USDT\n" +
 			"wallet_amounts: {USDT: 10000}\n" +
 			"execution: {funding_policy: storage}\n" +
 			"data: {pit_policy: static-approximation, page_rows: 500, prefetch_rows: 1000, max_records: 8000}\n" +
@@ -459,11 +468,9 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 		pairsYAML := "config_version: 2\n" +
 			"time_start: '20240101'\n" +
 			"time_end: '20240102'\n" +
-			"exchange: {name: binance}\n" +
-			"market_type: linear\n" +
-			"extra_markets: [spot]\n" +
+			"markets: {perp: {venue: binance, type: linear, profile: crypto}, spot: {venue: binance, type: spot, profile: crypto}}\n" +
 			"pairs: ['BTC/USDT', 'BTC/USDT:USDT']\n" +
-			"stake_currency: [USDT]\n" +
+			"base_currency: USDT\n" +
 			"wallet_amounts: {USDT: 10000}\n" +
 			"execution: {funding_policy: storage}\n" +
 			"data: {pit_policy: static-approximation, page_rows: 500, prefetch_rows: 1000, max_records: 8000}\n" +

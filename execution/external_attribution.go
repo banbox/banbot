@@ -7,7 +7,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // ExternalAttribution explicitly assigns the complete quarantined instrument
@@ -45,7 +45,7 @@ func (s *Store) AttributeExternal(ctx context.Context, request ExternalAttributi
 			if err != nil {
 				return err
 			}
-			if !policy.StrategyGrossLimits[request.Strategy].IsPositive() || policy.Currency != request.Instrument.SettlementCurrency {
+			if !policy.StrategyGrossLimits[request.Strategy].IsPositive() || policy.Currency != s.key.SettlementDomain {
 				return errors.New("execution: external attribution requires registered strategy risk policy")
 			}
 			if err := s.rejectSettledOption(tx, request.Instrument); err != nil {
@@ -99,13 +99,14 @@ func (s *Store) AttributeExternal(ctx context.Context, request ExternalAttributi
 					cash = cash.Add(external.CostBasis)
 				}
 			}
-			if err := s.addCash(tx, "", cash.Neg()); err != nil {
+			currency := external.Instrument.SettlementCurrency
+			if err := s.addCashIn(tx, currency, "", cash.Neg()); err != nil {
 				return err
 			}
-			if err := s.addCash(tx, request.Strategy, cash); err != nil {
+			if err := s.addCashIn(tx, currency, request.Strategy, cash); err != nil {
 				return err
 			}
-			if err := s.addStrategyTotals(tx, request.Strategy, external.Fees, external.Funding); err != nil {
+			if err := s.addStrategyTotalsIn(tx, currency, request.Strategy, external.Fees, external.Funding); err != nil {
 				return err
 			}
 			if err := s.ledger(tx, LedgerEntry{EventID: request.ID, Kind: "ExternalAttribution", Strategy: request.Strategy, Lot: request.Lot, QuantityDelta: external.SignedSteps, CashDelta: cash, RealizedPnL: external.RealizedPnL, Fee: external.Fees, AtMS: request.AtMS}); err != nil {
@@ -124,7 +125,7 @@ func (s *Store) AttributeExternal(ctx context.Context, request ExternalAttributi
 			if _, err := tx.Exec(opPutExternalPosition, s.accountID, request.Instrument.ID, int64(0), emptyBody); err != nil {
 				return err
 			}
-			if err := s.commitAccountEvent(tx, request.ID, decimal.Zero, nil); err != nil {
+			if err := s.commitAccountEvent(tx, request.ID, dnum.Zero, nil); err != nil {
 				return err
 			}
 			applied = true

@@ -99,7 +99,7 @@ func TestHubExitTagStopLoss(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			r := newExitTagRig(t, true)
-			od, e := r.f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "sl", Amount: 1, StopLoss: 90, StopLossTag: tag})
+			od, e := r.f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "sl", Amount: 1, StopLoss: 90, StopLossTag: tag})
 			if e != nil || od == nil {
 				t.Fatal(od, e)
 			}
@@ -118,7 +118,7 @@ func TestHubExitTagTakeProfit(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			r := newExitTagRig(t, true)
-			od, e := r.f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "tp", Amount: 1, TakeProfit: 110, TakeProfitTag: tag})
+			od, e := r.f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "tp", Amount: 1, TakeProfit: 110, TakeProfitTag: tag})
 			if e != nil || od == nil {
 				t.Fatal(od, e)
 			}
@@ -133,7 +133,7 @@ func TestHubExitTagLadderLastRungAndBreakeven(t *testing.T) {
 	// Rung 2 closes the lot: final tag is the last reduction's rung tag, the
 	// whole sequence is kept in Info.
 	r := newExitTagRig(t, true)
-	od, e := r.f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", ladderReq("lad-tag", true))
+	od, e := r.f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", ladderReq("lad-tag", true))
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}
@@ -150,7 +150,7 @@ func TestHubExitTagLadderLastRungAndBreakeven(t *testing.T) {
 
 	// The break-even stop closes the remainder: stop-loss tag.
 	r2 := newExitTagRig(t, true)
-	od2, e := r2.f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", ladderReq("lad-be-tag", true))
+	od2, e := r2.f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", ladderReq("lad-be-tag", true))
 	if e != nil || od2 == nil {
 		t.Fatal(od2, e)
 	}
@@ -168,7 +168,7 @@ func hubSpecLevel(t *testing.T, f *hubTSFixture, od *ormo.InOutOrder) int64 {
 
 func TestHubExitTagExplicitExitUnchanged(t *testing.T) {
 	r := newExitTagRig(t, true)
-	od, e := r.f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "ex", Amount: 1, StopLoss: 90, TakeProfit: 110, StopLossTag: "my_sl"})
+	od, e := r.f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "ex", Amount: 1, StopLoss: 90, TakeProfit: 110, StopLossTag: "my_sl"})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}
@@ -183,7 +183,7 @@ func TestHubExitTagSurvivesRestartBeforeArchive(t *testing.T) {
 	// No trades database yet: the closed lot cannot be archived, the reason is
 	// only in the robot journal. A restarted robot archives it with the tag.
 	r := newExitTagRig(t, false)
-	od, e := r.f.manager.EnterOrder(&orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws", ladderReq("lad-restart-tag", false))
+	od, e := r.f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", ladderReq("lad-restart-tag", false))
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}

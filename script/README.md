@@ -1,6 +1,6 @@
 # script：沙箱 JS 引擎内核
 
-基于 goja（纯 Go）。所有接入点都是固定 `Slot`（入口函数、输入输出契约、能力上限固定），能力只能由 Go 宿主在绑定 `ctx` 时授予，脚本无法自行提权。契约见 `api.go`，设计见 `doc/script_agent_integration_plan.md`。
+基于 goja（纯 Go）。所有接入点都是固定 `Slot`（入口函数、输入输出契约、能力上限固定），能力只能由 Go 宿主在绑定 `ctx` 时授予，脚本无法自行提权。契约见 `api.go`，设计见 `doc/project/04_strategy_runtime.md` 与 `doc/project/08_entry_opt_web_rpc.md`。
 
 ## 文件
 

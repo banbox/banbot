@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -28,7 +29,6 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 func TestFactorLiveUnsupportedBindingFailsClosedBeforeRuntimeIO(t *testing.T) {
@@ -55,9 +55,9 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	c := configs[0]
 	c.Mode = runner.Trade
 	c.Chunks = nil
-	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]execution.Instrument{}, MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(10000), MaxVirtualGross: decimal.NewFromInt(20000), StrategyGrossLimit: decimal.NewFromInt(10000)}
+	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]execution.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
 	for sid, symbol := range c.Snapshot.SIDMap {
-		c.Execution.Instruments[sid] = execution.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.01"), PriceTick: decimal.RequireFromString("0.01"), ContractSize: decimal.NewFromInt(1), MoneyScale: 8}
+		c.Execution.Instruments[sid] = execution.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
 	}
 	if err := validateFactorLiveConfig(c); err != nil {
 		t.Fatal("invalid baseline fixture", err)
@@ -76,7 +76,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 		name, reason string
 		change       func(*runner.Config)
 	}{
-		{"risk", "positive absolute risk", func(c *runner.Config) { c.Execution.MarginRate = decimal.Zero }},
+		{"risk", "positive absolute risk", func(c *runner.Config) { c.Execution.MarginRate = dnum.Zero }},
 		{"path", "must be absolute", func(c *runner.Config) { c.Execution.StorePath = "relative.db" }},
 		{"window", "execution window", func(c *runner.Config) { c.DecisionInterval = 0 }},
 		{"unit", "instrument identity", func(c *runner.Config) { c.Manifest.Currency = "OTHER" }},
@@ -96,7 +96,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	}
 	other := c
 	other.StrategyID += "-other"
-	other.Execution.MaxVirtualGross = decimal.NewFromInt(30000)
+	other.Execution.MaxVirtualGross = dnum.NewFromInt(30000)
 	if err := runFactorLiveSpecWithArgs(context.Background(), &config.CmdArgs{}, spec, []runner.Config{c, other}, name, io.Discard, nil); err == nil || !strings.Contains(err.Error(), "incompatible shared live") {
 		t.Fatal("group incompatibility checked after session initialization", err)
 	}
@@ -162,15 +162,15 @@ func TestFactorLiveRejectsMissingUntrackedExecutionUnitsBeforeIO(t *testing.T) {
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	transport := &liveEntryTransport{key: key}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade)}
-	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.ExSymbol{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified", nil }, Record: func(*orm.DataSeries, int64) (factor.VersionRecord, error) { return factor.VersionRecord{}, nil }}
+	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified", nil }, Record: func(*orm.DataSeries, int64) (factor.VersionRecord, error) { return factor.VersionRecord{}, nil }}
 	for sid, symbol := range c.Snapshot.SIDMap {
-		binding.Symbols[sid] = &orm.ExSymbol{ID: sid, Exchange: "entrytest", Market: "linear", Symbol: symbol}
+		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, exchange: exchange}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange)}
 	defer session.close()
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Exchange: &config.ExchangeConfig{Name: "entrytest"}, MarketType: "linear"}, dir, "", nil)
+	snapshot := config.NewSnapshotWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
 	err = session.runFactorLive(ctx, snapshot, c, binding, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "execution live SID 2 has no instrument units") {
 		t.Fatal("missing investable-tradable units admitted", err)
@@ -304,7 +304,7 @@ func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*strat.DataS
 		slices.Reverse(subs)
 	}
 	for _, sub := range subs {
-		if err := sink.Emit(sub, []*orm.DataRecord{{Sid: sub.ExSymbol.ID, TimeMS: now, EndMS: now, Closed: s.closed, Values: map[string]any{"close": 100.0, "integer": int64(9), "bid": 99.0, "ask": 101.0, "nullable": nil}}}); err != nil {
+		if err := sink.Emit(sub, []*orm.DataRecord{{Sid: sub.Ins.ID, TimeMS: now, EndMS: now, Closed: s.closed, Values: map[string]any{"close": 100.0, "integer": int64(9), "bid": 99.0, "ask": 101.0, "nullable": nil}}}); err != nil {
 			return err
 		}
 		s.emitted.Add(1)
@@ -368,7 +368,7 @@ func TestFactorLiveAccountDeclarationsValidateBeforeMutation(t *testing.T) {
 			c.Execution.Instruments[1] = unit
 		},
 		"account risk": func(c *runner.Config) {
-			c.Execution.MaxAccountMargin = c.Execution.MaxAccountMargin.Add(decimal.NewFromInt(1))
+			c.Execution.MaxAccountMargin = c.Execution.MaxAccountMargin.Add(dnum.NewFromInt(1))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -461,7 +461,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		subscribed = func(subs []*strat.DataSub) error {
 			seen := make(map[int32]bool)
 			for _, sub := range subs {
-				sid := sub.ExSymbol.ID
+				sid := sub.Ins.ID
 				seen[sid] = true
 				if slices.Contains(sub.Fields, "integer") != (sid != 1) {
 					return fmt.Errorf("SID %d missing DAG field: %v", sid, sub.Fields)
@@ -501,12 +501,12 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		if err != nil {
 			t.Fatal(err)
 		}
-		postings := []execution.CashPosting{{Amount: decimal.NewFromInt(-10000)}}
+		postings := []execution.CashPosting{{Amount: dnum.NewFromInt(-10000)}}
 		for _, cfg := range configs {
-			postings = append(postings, execution.CashPosting{Strategy: execution.StrategyID(cfg.StrategyID), Amount: decimal.NewFromInt(10000).Div(decimal.NewFromInt(int64(strategyCount)))})
+			postings = append(postings, execution.CashPosting{Strategy: execution.StrategyID(cfg.StrategyID), Amount: dnum.NewFromInt(10000).Div(dnum.NewFromInt(int64(strategyCount)))})
 		}
 		for _, event := range []execution.CashEvent{
-			{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(10000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(10000)}}, AtMS: 100},
+			{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(10000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(10000)}}, AtMS: 100},
 			{ID: "allocate", Kind: execution.CapitalTransfer, Postings: postings, AtMS: 100},
 		} {
 			if _, err := store.ApplyCashEvent(ctx, event); err != nil {
@@ -519,7 +519,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		}
 	}
 	transport := &liveEntryTransport{key: key}
-	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.ExSymbol{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified-no-funding-fixture", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified-no-funding-fixture", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 		if _, ok := s.Values["nullable"]; !ok {
 			return factor.VersionRecord{}, errors.New("arbitrary field lost")
 		}
@@ -527,7 +527,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, Revision: 1, AvailableAt: s.EndMS, IngestedAt: received, SourceVersion: "v1"}, nil
 	}}
 	for sid, symbol := range c.Snapshot.SIDMap {
-		binding.Symbols[sid] = &orm.ExSymbol{ID: sid, Exchange: "entrytest", Market: "linear", Symbol: symbol}
+		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}
 	}
 	if err = RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error) {
 		return binding, nil
@@ -539,14 +539,14 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Exchange: &config.ExchangeConfig{Name: "entrytest"}, MarketType: "linear", SpiderAddr: listener.Addr().String()}
+	cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), SpiderAddr: listener.Addr().String()}
 	snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
 	binding, err = factory(ctx, exchange, snapshot, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sessionctx, sessioncancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionctx, cancel: sessioncancel, exchange: exchange}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionctx, cancel: sessioncancel, live: fakeSoleVenue(exchange)}
 	var output bytes.Buffer
 	err = session.runFactorsLive(ctx, snapshot, configs, binding, &output)
 	session.close()

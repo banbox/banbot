@@ -819,7 +819,7 @@ func TestProbeBypassOnlyWhenCoveredButNoKlines(t *testing.T) {
 
 func TestSrangesCacheSetAndGet(t *testing.T) {
 	sid := int32(99901)
-	tbl := "kline_1m"
+	tbl := "bar_crypto_1m"
 	tf := "1m"
 	// Clear any existing entry
 	srangesCacheDel(sid, tbl, tf)
@@ -847,7 +847,7 @@ func TestSrangesCacheSetAndGet(t *testing.T) {
 
 func TestSrangesCacheDelClearsEntry(t *testing.T) {
 	sid := int32(99902)
-	tbl := "kline_1m"
+	tbl := "bar_crypto_1m"
 	tf := "1m"
 	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 0, StopMs: 100, HasData: true}})
 	srangesCacheDel(sid, tbl, tf)
@@ -859,7 +859,7 @@ func TestSrangesCacheDelClearsEntry(t *testing.T) {
 func TestSrangesCacheWindowFilter(t *testing.T) {
 	// Simulate getCoveredRanges window filter from cache
 	sid := int32(99903)
-	tbl := "kline_1m"
+	tbl := "bar_crypto_1m"
 	tf := "1m"
 	spans := []srangeSpan{
 		{StartMs: 0, StopMs: 100, HasData: true},
@@ -894,7 +894,7 @@ func TestSrangesCachePreventsFalseRedownload(t *testing.T) {
 	// 2. QuestDB WAL not committed yet for sranges_q
 	// 3. Second call: DB returns empty → but cache returns covered → no redownload
 	sid := int32(99904)
-	tbl := "kline_1m"
+	tbl := "bar_crypto_1m"
 	tf := "1m"
 	startMS := int64(1_700_000_000_000)
 	stopMS := startMS + 100*60_000

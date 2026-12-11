@@ -13,6 +13,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -21,7 +23,6 @@ import (
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 type generationRuntimeExchange struct{ banexg.BanExchange }
@@ -38,26 +39,26 @@ func (s *generationRuntimeSink) ProcessSnapshot(_ context.Context, p *factor.Tar
 	return nil
 }
 
-func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config, map[int32]*orm.ExSymbol) {
+func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config, map[int32]*orm.Instrument) {
 	t.Helper()
 	dir := t.TempDir()
-	adapter, err := runner.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	adapter, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1), MoneyScale: 3}
+	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: decimal.RequireFromString("0.1"), MaxAccountMargin: decimal.NewFromInt(1000), MaxVirtualGross: decimal.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"ts": decimal.NewFromInt(1000)}}, Quote: func(_ string, at int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: at, ReceivedMS: at, ValidUntilMS: at + 600000, Bar: 1}, nil
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, at int64) (execution.VisibleQuote, error) {
+		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: at, ReceivedMS: at, ValidUntilMS: at + 600000, Bar: 1}, nil
 	}, IntentTTLMS: 600000}
 	process := runtimectx.NewProcess()
 	t.Cleanup(process.Close)
-	rt, err := process.NewRuntime(runtimectx.Options{Mode: core.RunModeBackTest, Config: &config.Config{Exchange: &config.ExchangeConfig{Name: "fixture"}, MarketType: "linear"}, Exchange: &generationRuntimeExchange{}, AccountOwnerKey: &key, SharedExecution: &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
+	rt, err := process.NewRuntime(runtimectx.Options{Mode: core.RunModeBackTest, Config: &config.Config{Markets: config.SingleMarket("fixture", "fixture", "linear")}, Markets: exg.MarketsOf(&generationRuntimeExchange{}), AccountOwnerKey: &key, SharedExecution: &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt.Clock.SetTimeMS(180002)
-	if err := rt.SharedExecution().CashEvent(execution.CashEvent{ID: "generation-deposit", Kind: execution.ExternalCashChange, AccountDelta: decimal.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(1000)}}, AtMS: rt.Clock.TimeMS()}); err != nil {
+	if err := rt.SharedExecution().CashEvent(execution.CashEvent{ID: "generation-deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: rt.Clock.TimeMS()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.SharedExecution().Reconcile("generation-start", rt.Clock.TimeMS()); err != nil {
@@ -82,10 +83,10 @@ func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config,
 	if err != nil {
 		t.Fatal(err)
 	}
-	symbols := map[int32]*orm.ExSymbol{}
+	symbols := map[int32]*orm.Instrument{}
 	for sid, name := range c.Snapshot.SIDMap {
-		symbol := &orm.ExSymbol{ID: sid, Symbol: name, Exchange: "fixture", Market: "linear"}
-		if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+		symbol := &orm.Instrument{ID: sid, Symbol: name, Scope: "fixture", Kind: orm.KindPerp}
+		if err := rt.Symbols.CacheChecked(symbol); err != nil {
 			t.Fatal(err)
 		}
 		symbols[sid] = symbol
@@ -117,8 +118,8 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				mapped++
 				return generationRuntimeMapper(series, received)
 			}
-			job := &strat.StratJob{Account: "default", Symbol: symbols[1], TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
-			sub := &strat.DataSub{Source: "kline", TimeFrame: "1m", ExSymbol: symbols[1], WarmupNum: 2, Fields: []string{"close", "integer", "nullable"}}
+			job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
+			sub := &strat.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbols[1], WarmupNum: 2, Fields: []string{"close", "integer", "nullable"}}
 			job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
 			job.Strat.OnData = func(_ *strat.StratJob, event strat.DataEvent) {
 				if event.IsWarmUp {
@@ -131,14 +132,14 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				t.Fatal(err)
 			}
 			harness, provider := data.NewFactorLiveGenerationHarness(rt.DataDeps())
-			harness.History = func(index int, symbol *orm.ExSymbol, tf string, count int) ([]*orm.DataSeries, error) {
+			harness.History = func(index int, symbol *orm.Instrument, tf string, count int) ([]*orm.DataSeries, error) {
 				if failure && index == 1 {
 					return nil, errors.New("candidate kline history unavailable")
 				}
 				var rows []*orm.DataSeries
 				for i := count; i > 0; i-- {
 					at := int64(180000 - i*60000)
-					rows = append(rows, &orm.DataSeries{Source: "kline", Sid: symbol.ID, ExSymbol: symbol, TimeFrame: tf, TimeMS: at, EndMS: at + 60000, Closed: true, Values: map[string]any{"close": 100 + float64(symbol.ID)*float64(i), "extra": float64(i + 1), "integer": int64(9007199254740993), "nullable": nil, "revision": uint64(1)}})
+					rows = append(rows, &orm.DataSeries{Source: "kline", Sid: symbol.ID, Ins: symbol, TimeFrame: tf, TimeMS: at, EndMS: at + 60000, Closed: true, Values: map[string]any{"close": 100 + float64(symbol.ID)*float64(i), "extra": float64(i + 1), "integer": int64(9007199254740993), "nullable": nil, "revision": uint64(1)}})
 				}
 				return rows, nil
 			}
@@ -155,7 +156,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				t.Fatalf("warmup polluted sessions/clock: warm=%d clock=%d", warm, rt.Clock.TimeMS())
 			}
 			rt.Clock.SetTimeMS(240002)
-			row := &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: symbols[1], TimeFrame: "1m", TimeMS: 180000, EndMS: 240000, Closed: true, Values: map[string]any{"close": 104.0, "extra": 4.0, "integer": int64(9007199254740993), "nullable": nil, "revision": uint64(1)}}
+			row := &orm.DataSeries{Source: "kline", Sid: 1, Ins: symbols[1], TimeFrame: "1m", TimeMS: 180000, EndMS: 240000, Closed: true, Values: map[string]any{"close": 104.0, "extra": 4.0, "integer": int64(9007199254740993), "nullable": nil, "revision": uint64(1)}}
 			if err := harness.Emit(0, row); err != nil {
 				t.Fatal(err)
 			}
@@ -163,7 +164,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				t.Fatal("initial canonical legacy observation missing")
 			}
 			// Prepare at the original decision boundary using fresh complete history.
-			harness.History = func(index int, symbol *orm.ExSymbol, tf string, count int) ([]*orm.DataSeries, error) {
+			harness.History = func(index int, symbol *orm.Instrument, tf string, count int) ([]*orm.DataSeries, error) {
 				if failure && index == 1 {
 					return nil, errors.New("candidate kline history unavailable")
 				}
@@ -174,7 +175,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 					if symbol.ID == 1 && at == 180000 {
 						closeValue, extra = 104, 4
 					}
-					rows = append(rows, &orm.DataSeries{Source: "kline", Sid: symbol.ID, ExSymbol: symbol, TimeFrame: tf, TimeMS: at, EndMS: at + 60000, Closed: true, Values: map[string]any{"close": closeValue, "extra": extra, "integer": int64(9007199254740993), "nullable": nil, "revision": uint64(1)}})
+					rows = append(rows, &orm.DataSeries{Source: "kline", Sid: symbol.ID, Ins: symbol, TimeFrame: tf, TimeMS: at, EndMS: at + 60000, Closed: true, Values: map[string]any{"close": closeValue, "extra": extra, "integer": int64(9007199254740993), "nullable": nil, "revision": uint64(1)}})
 				}
 				return rows, nil
 			}
@@ -239,7 +240,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 			if live != 3 || cached == nil || cached.Values["close"] != 105.0 {
 				t.Fatal("another correction resurrected stale raw revision")
 			}
-			if got := rt.Market.PairCopied.GetPairCopied("BTC")[0]; got != 240000 {
+			if got := rt.Market.PairCopied.GetPairCopied(1)[0]; got != 240000 {
 				t.Fatalf("current-generation progress absent/regressed: %d", got)
 			}
 			owner.Stop()
@@ -260,14 +261,14 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	symbol := &orm.ExSymbol{ID: 3, Symbol: "SOL", Exchange: "fixture", Market: "linear"}
-	if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+	symbol := &orm.Instrument{ID: 3, Symbol: "SOL", Scope: "fixture", Kind: orm.KindPerp}
+	if err := rt.Symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}
 	symbols[3] = symbol
 	live := 0
-	job := &strat.StratJob{Account: "default", Symbol: symbol, TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
-	sub := &strat.DataSub{Source: "kline", TimeFrame: "1m", ExSymbol: symbol, Fields: []string{"close"}}
+	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
+	sub := &strat.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbol, Fields: []string{"close"}}
 	job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
 	job.Strat.OnData = func(*strat.StratJob, strat.DataEvent) { live++ }
 	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*strat.DataSub{sub}); err != nil {
@@ -284,7 +285,7 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 	}
 	defer func() { owner.Stop(); _ = owner.Join() }()
 	makeRow := func(revision uint64, value float64) *orm.DataSeries {
-		return &orm.DataSeries{Source: "kline", Sid: 3, ExSymbol: symbol, TimeFrame: "1m", TimeMS: 120000, EndMS: 180000, Closed: true, Values: map[string]any{"close": value, "revision": revision}}
+		return &orm.DataSeries{Source: "kline", Sid: 3, Ins: symbol, TimeFrame: "1m", TimeMS: 120000, EndMS: 180000, Closed: true, Values: map[string]any{"close": value, "revision": revision}}
 	}
 	if err := h.Emit(0, makeRow(2, 105)); err != nil {
 		t.Fatal(err)

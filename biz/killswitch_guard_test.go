@@ -56,10 +56,7 @@ func isolateKillSwitch(t *testing.T) *killCapture {
 
 func TestKillSwitchBlocksAgentSourcesOnly(t *testing.T) {
 	isolateKillSwitch(t)
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"acc": {}}
-	defer func() { config.Accounts = oldAccounts }()
-	svc := NewRemoteCommandService()
+	svc := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {}})
 	closeCmd := func(source, key string) RemoteCommand {
 		return RemoteCommand{Source: source, Actor: "u", Principal: "u", Account: "acc", Action: RemoteActionCloseOrder,
 			OrderID: 7, Idempotency: key, Confirmed: true,

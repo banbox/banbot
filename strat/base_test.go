@@ -10,44 +10,46 @@ import (
 )
 
 func TestStratJobCanOpenUsesRuntimeLocalMarket(t *testing.T) {
-	oldMarket := core.Market
-	t.Cleanup(func() { core.Market = oldMarket })
-	core.Market = banexg.MarketSpot
+	spotCore := &core.State{}
 
 	linear := &StratJob{
-		Symbol:       &orm.ExSymbol{Exchange: "runtime-a", Market: banexg.MarketLinear},
+		runtimeCore:  spotCore,
+		Ins:          &orm.Instrument{Scope: "runtime-a", Kind: orm.KindPerp},
 		MaxOpenShort: 0,
 		CloseLong:    true,
 		CloseShort:   true,
 	}
 	spot := &StratJob{
-		Symbol:       &orm.ExSymbol{Exchange: "runtime-b", Market: banexg.MarketSpot},
+		Ins:          &orm.Instrument{Scope: "runtime-b", Kind: orm.KindSpot},
 		MaxOpenShort: 0,
 		CloseLong:    true,
 		CloseShort:   true,
 	}
 
 	if !linear.CanOpen(true) {
-		t.Fatal("linear runtime job inherited spot market from core.Market")
+		t.Fatal("linear runtime job inherited spot market from its runtime core")
 	}
 	if spot.CanOpen(true) {
 		t.Fatal("spot runtime job allowed short opening")
 	}
 }
 
-func TestStratJobCanOpenUsesEnvBeforeLegacyMarket(t *testing.T) {
-	oldMarket := core.Market
-	t.Cleanup(func() { core.Market = oldMarket })
-	core.Market = banexg.MarketLinear
-
-	job := &StratJob{Env: &ta.BarEnv{MarketType: banexg.MarketSpot}}
-	if job.CanOpen(true) {
-		t.Fatal("job env market was ignored")
+// Whether a job may sell short follows its own instrument, not the market name of its env or of the runtime core.
+func TestStratJobCanOpenFollowsInstrumentNotEnvMarket(t *testing.T) {
+	perp := &StratJob{runtimeCore: &core.State{}, Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindPerp},
+		Env: &ta.BarEnv{MarketType: banexg.MarketSpot}, CloseLong: true, CloseShort: true}
+	if !perp.CanOpen(true) {
+		t.Fatal("a perp instrument was treated as spot because of its env market")
+	}
+	spot := &StratJob{runtimeCore: &core.State{}, Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindSpot},
+		Env: &ta.BarEnv{MarketType: banexg.MarketLinear}, CloseLong: true, CloseShort: true}
+	if spot.CanOpen(true) {
+		t.Fatal("a spot instrument was allowed to short because of its env market")
 	}
 
-	legacy := &StratJob{}
-	if !legacy.CanOpen(true) {
-		t.Fatal("legacy zero-value job no longer follows core.Market")
+	// A zero-value job has no market at all: there is no process-wide market to inherit.
+	if unbound := (&StratJob{}); !unbound.CanOpen(true) {
+		t.Fatal("zero-value job cannot open")
 	}
 }
 

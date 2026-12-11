@@ -7,10 +7,10 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T) {
@@ -52,22 +52,22 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	for _, o := range adapter.orders {
 		stored = o
 	}
-	correction := execution.FillReport{EventID: "entry-fee-correction", OrderID: order.ID, Steps: 5, Price: decimal.NewFromInt(100), Cost: decimal.NewFromInt(50), Fee: decimal.RequireFromString("0.01"), Cumulative: true, AuthoritativeSnapshot: true, AtMS: 102}
+	correction := execution.FillReport{EventID: "entry-fee-correction", OrderID: order.ID, Steps: 5, Price: dnum.NewFromInt(100), Cost: dnum.NewFromInt(50), Fee: dnum.RequireFromString("0.01"), Cumulative: true, AuthoritativeSnapshot: true, AtMS: 102}
 	for n := 0; n < 2; n++ {
 		if err := f.rt.SharedExecution().ApplyTrade(correction); err != nil {
 			t.Fatal(err)
 		}
 	}
-	adapter.paper.ApplyCash(decimal.RequireFromString("-0.01"))
+	adapter.paper.ApplyCash(dnum.RequireFromString("-0.01"))
 	stored.fill.Fee = correction.Fee
 	// These cash/funding rows carry no order allocation and must not be
 	// attributed as another entry or exit fee correction.
-	fee := execution.CashEvent{ID: "strategy-cash-fee", Kind: execution.Fee, AccountDelta: decimal.RequireFromString("-0.04"), Postings: []execution.CashPosting{{Strategy: "ts", Amount: decimal.RequireFromString("-0.04")}}, AtMS: 102}
+	fee := execution.CashEvent{ID: "strategy-cash-fee", Kind: execution.Fee, AccountDelta: dnum.RequireFromString("-0.04"), Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.RequireFromString("-0.04")}}, AtMS: 102}
 	if err := f.rt.SharedExecution().CashEvent(fee); err != nil {
 		t.Fatal(err)
 	}
 	adapter.paper.ApplyCash(fee.AccountDelta)
-	funding := execution.FundingSettlement{ID: "entry-funding", Instrument: f.bridge.Instruments["BTC"], Mark: decimal.NewFromInt(100), Rate: decimal.RequireFromString("0.001"), AccountAmount: decimal.RequireFromString("-0.05"), AtMS: 102}
+	funding := execution.FundingSettlement{ID: "entry-funding", Instrument: f.bridge.Instruments["BTC"], Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.001"), AccountAmount: dnum.RequireFromString("-0.05"), AtMS: 102}
 	if _, err := f.rt.SharedExecution().ApplyFunding(funding); err != nil {
 		t.Fatal(err)
 	}
@@ -82,9 +82,9 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 		t.Fatal(err)
 	}
 	stored.fill.Steps = 7
-	stored.fill.Cost = decimal.NewFromInt(70)
-	stored.fill.Fee = decimal.RequireFromString("0.03")
-	adapter.paper.ApplyCash(decimal.RequireFromString("-0.02"))
+	stored.fill.Cost = dnum.NewFromInt(70)
+	stored.fill.Fee = dnum.RequireFromString("0.03")
+	adapter.paper.ApplyCash(dnum.RequireFromString("-0.02"))
 	fill := correction
 	fill.EventID = "entry-next-fill"
 	fill.Steps, fill.Cost, fill.Fee, fill.AtMS = 7, stored.fill.Cost, stored.fill.Fee, 103

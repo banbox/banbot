@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -12,18 +11,14 @@ import (
 )
 
 func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
-	oldAccounts := config.Accounts
-	oldInfoJobs := strat.AccInfoJobs
-	config.Accounts = map[string]*config.AccountConfig{
-		config.DefAcc: {},
-	}
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{
 		config.DefAcc: {},
 	}
 	t.Cleanup(func() {
-		config.Accounts = oldAccounts
-		strat.AccInfoJobs = oldInfoJobs
+		testAccounts = oldAccounts
 	})
+	trader, deps := explicitTraderForTest(t)
 
 	var got []*strat.DataFields
 	var gotWarmups []bool
@@ -38,11 +33,15 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 			},
 		},
 		DataHub: strat.NewDataHub(),
-		Symbol:  &orm.ExSymbol{ID: 11, Exchange: "macro", Market: "macro", Symbol: "CPI_US"},
+		Ins:     &orm.Instrument{ID: 11, Scope: "macro", Symbol: "CPI_US"},
 		Account: config.DefAcc,
 	}
 	key := strat.DataSubKey("macro", 11, "1d")
-	strat.AccInfoJobs[config.DefAcc][key] = map[string]*strat.StratJob{"job": job}
+	// A SID-only series is resolved through the runtime's own symbol catalog.
+	if err := deps.Symbols.CacheChecked(&orm.Instrument{ID: 11, Symbol: "CPI_US"}); err != nil {
+		t.Fatal(err)
+	}
+	deps.Strategies.SetInfoJobMap(config.DefAcc, key, job)
 
 	events := []*orm.DataSeries{
 		{
@@ -80,7 +79,6 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 			},
 		},
 	}
-	trader := &Trader{}
 	for idx, evt := range events {
 		if err := trader.FeedSeries(evt); err != nil {
 			t.Fatalf("FeedSeries returned error for source=%s sid=%d tf=%s: %v", evt.Source, evt.Sid, evt.TimeFrame, err)
@@ -109,31 +107,24 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 }
 
 func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
-	oldAccounts := config.Accounts
-	oldEnvs := strat.Envs
-	oldInfoJobs := strat.AccInfoJobs
-	oldMatchTfs := core.OrderMatchTfs
-	config.Accounts = map[string]*config.AccountConfig{
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{
 		config.DefAcc: {},
 	}
-	strat.Envs = map[string]*ta.BarEnv{}
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{
-		config.DefAcc: {},
-	}
-	core.OrderMatchTfs = map[string]bool{}
 	t.Cleanup(func() {
-		config.Accounts = oldAccounts
-		strat.Envs = oldEnvs
-		strat.AccInfoJobs = oldInfoJobs
-		core.OrderMatchTfs = oldMatchTfs
+		testAccounts = oldAccounts
 	})
+	trader, deps := explicitTraderForTest(t)
 
-	exs := &orm.ExSymbol{ID: 11, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	exs := &orm.Instrument{ID: 11, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
 	env, err := ta.NewBarEnv("binance", "spot", exs.Symbol, "5m")
 	if err != nil {
 		t.Fatalf("NewBarEnv failed: %v", err)
 	}
-	strat.Envs[exs.Symbol+"_5m"] = env
+	deps.Strategies.SetEnv(strat.Key(exs, "5m"), env)
+	if err := deps.Symbols.CacheChecked(exs); err != nil {
+		t.Fatal(err)
+	}
 
 	called := 0
 	job := &strat.StratJob{
@@ -146,11 +137,11 @@ func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
 			},
 		},
 		DataHub: strat.NewDataHub(),
-		Symbol:  &orm.ExSymbol{ID: 99, Symbol: "BTC/USDT"},
+		Ins:     &orm.Instrument{ID: 99, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Account: config.DefAcc,
 	}
 	key := strat.DataSubKey("kline", exs.ID, "5m")
-	strat.AccInfoJobs[config.DefAcc][key] = map[string]*strat.StratJob{"job": job}
+	deps.Strategies.SetInfoJobMap(config.DefAcc, key, job)
 
 	evt := orm.NewDataSeriesFromKline(exs, "5m", &banexg.Kline{
 		Time:      100,
@@ -167,7 +158,6 @@ func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
 		t.Fatalf("expected kline series event")
 	}
 
-	trader := &Trader{}
 	if err := trader.FeedSeries(evt); err != nil {
 		t.Fatalf("FeedSeries returned error: %v", err)
 	}
@@ -177,47 +167,44 @@ func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
 }
 
 func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
-	oldAccounts := config.Accounts
-	oldEnvs := strat.Envs
-	oldInfoJobs := strat.AccInfoJobs
-	oldMatchTfs := core.OrderMatchTfs
-	config.Accounts = map[string]*config.AccountConfig{
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{
 		config.DefAcc: {},
 	}
-	strat.Envs = map[string]*ta.BarEnv{}
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{
-		config.DefAcc: {},
-	}
-	core.OrderMatchTfs = map[string]bool{}
 	t.Cleanup(func() {
-		config.Accounts = oldAccounts
-		strat.Envs = oldEnvs
-		strat.AccInfoJobs = oldInfoJobs
-		core.OrderMatchTfs = oldMatchTfs
+		testAccounts = oldAccounts
 	})
+	trader, deps := explicitTraderForTest(t)
 
 	macroEvents := 0
 	macroJob := &strat.StratJob{
 		Strat: &strat.TradeStrat{
 			OnData: func(s *strat.StratJob, data strat.DataEvent) {
 				macroEvents++
-				if data.Source != "macro" || data.Sid != 11 || data.TimeFrame != "1d" {
+				if data.Source != "macro" || data.Sid != 12 || data.TimeFrame != "1d" {
 					t.Fatalf("unexpected macro routing identity: %+v", data)
 				}
 			},
 		},
 		DataHub: strat.NewDataHub(),
-		Symbol:  &orm.ExSymbol{ID: 11, Exchange: "macro", Market: "macro", Symbol: "CPI_US"},
+		Ins:     &orm.Instrument{ID: 12, Scope: "macro", Symbol: "CPI_US"},
 		Account: config.DefAcc,
 	}
-	strat.AccInfoJobs[config.DefAcc][strat.DataSubKey("macro", 11, "1d")] = map[string]*strat.StratJob{"macro": macroJob}
+	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("macro", 12, "1d"), macroJob)
+	// A SID-only series is resolved through the runtime's own symbol catalog.
+	if err := deps.Symbols.CacheChecked(&orm.Instrument{ID: 12, Symbol: "CPI_US"}); err != nil {
+		t.Fatal(err)
+	}
 
-	exs := &orm.ExSymbol{ID: 11, Exchange: "binance", Market: "spot", Symbol: "ETH/USDT"}
+	exs := &orm.Instrument{ID: 11, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
 	env, err := ta.NewBarEnv("binance", "spot", exs.Symbol, "5m")
 	if err != nil {
 		t.Fatalf("NewBarEnv failed: %v", err)
 	}
-	strat.Envs[exs.Symbol+"_5m"] = env
+	deps.Strategies.SetEnv(strat.Key(exs, "5m"), env)
+	if err := deps.Symbols.CacheChecked(exs); err != nil {
+		t.Fatal(err)
+	}
 
 	legacyCalls := 0
 	legacyJob := &strat.StratJob{
@@ -230,7 +217,7 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 			},
 		},
 		DataHub: strat.NewDataHub(),
-		Symbol:  &orm.ExSymbol{ID: 99, Symbol: "BTC/USDT"},
+		Ins:     &orm.Instrument{ID: 99, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Account: config.DefAcc,
 	}
 	infoCalls := 0
@@ -250,18 +237,14 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 			},
 		},
 		DataHub: strat.NewDataHub(),
-		Symbol:  &orm.ExSymbol{ID: 98, Symbol: "BTC/USDT"},
+		Ins:     &orm.Instrument{ID: 98, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Account: config.DefAcc,
 	}
-	strat.AccInfoJobs[config.DefAcc][strat.DataSubKey("kline", exs.ID, "5m")] = map[string]*strat.StratJob{
-		"legacy": legacyJob,
-		"modern": modernJob,
-	}
+	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("kline", exs.ID, "5m"), legacyJob, modernJob)
 
-	trader := &Trader{}
 	macroEvt := &orm.DataSeries{
 		Source:    "macro",
-		Sid:       11,
+		Sid:       12,
 		TimeMS:    100,
 		EndMS:     200,
 		TimeFrame: "1d",
@@ -300,7 +283,7 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 	if infoCalls != 1 {
 		t.Fatalf("expected modern info OnData once, got %d", infoCalls)
 	}
-	macroLatest := macroJob.DataHub.Get("1d", "macro", 11)
+	macroLatest := macroJob.DataHub.Get("1d", "macro", 12)
 	if macroLatest == nil || macroLatest.TimeMS != 100 {
 		t.Fatalf("expected macro DataHub latest at 100, got %+v", macroLatest)
 	}

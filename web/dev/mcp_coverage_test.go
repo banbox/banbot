@@ -71,11 +71,11 @@ func TestMCPKlineAndIndicatorValidation(t *testing.T) {
 	defer s.Stop()
 	r := s.MCPRegistry()
 	cases := []map[string]any{
-		{"exchange": "", "symbol": "BTC/USDT", "timeframe": "1h", "from_ms": 1, "to_ms": 2},
-		{"exchange": "binance", "symbol": "", "timeframe": "1h", "from_ms": 1, "to_ms": 2},
-		{"exchange": "binance", "symbol": "BTC/USDT", "timeframe": "1x", "from_ms": 1, "to_ms": 2},
-		{"exchange": "binance", "symbol": "BTC/USDT", "timeframe": "1h", "from_ms": 5, "to_ms": 5},
-		{"exchange": "binance", "symbol": "BTC/USDT", "timeframe": "1m", "from_ms": 1, "to_ms": 1 + 1501*60_000},
+		{"market": strings.Repeat("m", 65), "symbol": "BTC/USDT", "timeframe": "1h", "from_ms": 1, "to_ms": 2},
+		{"market": "crypto", "symbol": "", "timeframe": "1h", "from_ms": 1, "to_ms": 2},
+		{"market": "crypto", "symbol": "BTC/USDT", "timeframe": "1x", "from_ms": 1, "to_ms": 2},
+		{"symbol": "BTC/USDT", "timeframe": "1h", "from_ms": 5, "to_ms": 5},
+		{"symbol": "BTC/USDT", "timeframe": "1m", "from_ms": 1, "to_ms": 1 + 1501*60_000},
 	}
 	for _, args := range cases {
 		if result := callMCP(t, r, mcp.Read, "get_kline", args); result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument {
@@ -193,7 +193,7 @@ func TestMCPSetupYAMLPreviewAndApply(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestDevServer(dir)
 	defer s.Stop()
-	if err := os.WriteFile(filepath.Join(dir, "config.local.yml"), []byte("name: demo\nexchange:\n  name: binance\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.local.yml"), []byte("name: demo\nmarkets:\n  crypto: {venue: binance}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := s.MCPRegistry()

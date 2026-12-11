@@ -272,8 +272,6 @@ type dataDraftArgs struct {
 	Configs   map[string]string `json:"configs"`
 	Paths     []string          `json:"paths"`
 	SID       int32             `json:"sid" validate:"gt=0"`
-	Exchange  string            `json:"exchange" validate:"required"`
-	Market    string            `json:"market" validate:"required"`
 	Timeframe string            `json:"timeframe" validate:"required"`
 	StartMS   int64             `json:"start_ms" validate:"gt=0"`
 	EndMS     int64             `json:"end_ms" validate:"gt=0"`
@@ -320,19 +318,15 @@ func (s *DevServer) getDataBacktestDraft(c *fiber.Ctx) error {
 	if seconds, err := exgutils.TFToSecSafe(args.Timeframe); err != nil || seconds <= 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid K-line timeframe")
 	}
-	ctx, cancel := context.WithTimeout(c.UserContext(), 5*time.Second)
-	defer cancel()
-	deps, cleanup, err := s.dataFor(ctx, args.Exchange, args.Market)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	if deps.Symbols == nil {
+	symbols := s.symbols()
+	if symbols == nil {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "symbol registry is unavailable")
 	}
-	symbol := deps.Symbols.GetSymbolByID(args.SID)
-	if symbol == nil || symbol.Exchange != args.Exchange || symbol.Market != args.Market {
-		return fiber.NewError(fiber.StatusNotFound, "symbol not found for this exchange and market")
+	// the sid names the instrument; its market is the one the draft policies are narrowed to
+	symbol := symbols.BySID(args.SID)
+	market := symbols.MarketOf(symbol)
+	if symbol == nil || market == nil {
+		return fiber.NewError(fiber.StatusNotFound, "symbol not found in the markets of this runtime")
 	}
 	if len(args.Paths) == 0 {
 		args.Paths = defaultConfigPaths(args.Configs)
@@ -350,7 +344,7 @@ func (s *DevServer) getDataBacktestDraft(c *fiber.Ctx) error {
 	if yamlErr != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "could not resolve data draft configuration")
 	}
-	draft, draftErr := makeDataBacktestDraft(raw, &args, symbol.Symbol)
+	draft, draftErr := makeDataBacktestDraft(raw, &args, symbol.Symbol, market.Label)
 	if draftErr != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration: a time-series strategy is required")
 	}
@@ -360,7 +354,7 @@ func (s *DevServer) getDataBacktestDraft(c *fiber.Ctx) error {
 	}
 	source := researchDraftSource{SID: args.SID, Pair: symbol.Symbol, Timeframe: args.Timeframe,
 		StartMS: args.StartMS, EndMS: args.EndMS, DataSource: map[string]any{
-			"exchange": args.Exchange, "market": args.Market, "series": "kline",
+			"market": market.Label, "venue": market.DataVenueID(), "series": "kline",
 			"namespace": optimizeDraftEvidence(spec.Config().Data)["namespace"],
 		}}
 	return c.JSON(fiber.Map{"data": fiber.Map{"config": string(draft), "source": source}})
@@ -372,7 +366,9 @@ func setResearchWindow(fields map[string]any, start, end int64) {
 	fields["time_end"] = time.UnixMilli(end).UTC().Format(time.RFC3339Nano)
 }
 
-func makeDataBacktestDraft(raw []byte, args *dataDraftArgs, pair string) ([]byte, error) {
+// makeDataBacktestDraft narrows a configuration to one instrument of one of its markets: the time-series
+// policies keep only that pair, timeframe and market. The configuration must define the market.
+func makeDataBacktestDraft(raw []byte, args *dataDraftArgs, pair, market string) ([]byte, error) {
 	var fields map[string]any
 	if err := yaml.Unmarshal(raw, &fields); err != nil {
 		return nil, err
@@ -386,6 +382,7 @@ func makeDataBacktestDraft(raw []byte, args *dataDraftArgs, pair string) ([]byte
 			continue
 		}
 		policy["pairs"] = []string{pair}
+		policy["markets"] = []string{market}
 		policy["run_timeframes"] = []string{args.Timeframe}
 		delete(policy, "filters")
 		selected = append(selected, policy)
@@ -393,11 +390,9 @@ func makeDataBacktestDraft(raw []byte, args *dataDraftArgs, pair string) ([]byte
 	if len(selected) == 0 {
 		return nil, fmt.Errorf("configure a time-series strategy before starting a K-line backtest")
 	}
-	exchange, _ := fields["exchange"].(map[string]any)
-	if exchange == nil || exchange["name"] != args.Exchange {
-		fields["exchange"] = map[string]any{"name": args.Exchange}
+	if markets, _ := fields["markets"].(map[string]any); markets[market] == nil {
+		return nil, fmt.Errorf("the configuration does not define market %s", market)
 	}
-	fields["market_type"] = args.Market
 	fields["run_policy"] = selected
 	fields["pairs"] = []string{pair}
 	fields["run_timeframes"] = []string{args.Timeframe}
@@ -445,10 +440,7 @@ func (s *DevServer) getOptimizeTrialDraft(c *fiber.Ctx) error {
 	source := researchDraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
 		ConfigFingerprint: fingerprint}
 	if cfg, err := config.ParseUnifiedYAML(raw, "config.yml"); err == nil {
-		data := map[string]any{"market": cfg.Root.MarketType, "namespace": optimizeDraftEvidence(cfg.Data)["namespace"]}
-		if cfg.Root.Exchange != nil {
-			data["exchange"] = cfg.Root.Exchange.Name
-		}
+		data := configDataSource(cfg.Root, optimizeDraftEvidence(cfg.Data)["namespace"])
 		source.DataSource = data
 	}
 	return c.JSON(fiber.Map{"data": fiber.Map{"config": string(draft), "source": source, "legacy": trial.ReplayPolicy == ""}})

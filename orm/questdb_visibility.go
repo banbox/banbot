@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banexg"
 	"hash"
 	"math"
 	"os"
@@ -19,7 +20,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/jackc/pgx/v5"
@@ -183,8 +183,6 @@ var (
 	questReadAfterWriteTimeout      = 3 * time.Second
 	questReadAfterWritePollInterval = 50 * time.Millisecond
 	questWaitForCondition           = waitForQuestCondition
-	questGetWith                    = exg.GetWith
-	questGetExSHoles                = GetExSHoles
 	questRewriteRecoveryTimeout     = 5 * time.Second
 )
 
@@ -256,83 +254,6 @@ func cleanupQuestRewriteFailure(ctx context.Context, db questRewriteExecDB, tabl
 	return cause
 }
 
-func questExsymbolBySID(ctx context.Context, q *Queries, sid int32) (*ExSymbol, error) {
-	row := q.db.QueryRow(ctx, `SELECT sid, exchange, exg_real, market, symbol, combined, list_ms, delist_ms, coalesce(agg_rules, '')
-FROM (SELECT * FROM exsymbol_q
-  LATEST BY sid WHERE sid = $1)
-WHERE sid = $1 AND coalesce(is_deleted, false) = false`, sid)
-	var item ExSymbol
-	if err := row.Scan(&item.ID, &item.Exchange, &item.ExgReal, &item.Market, &item.Symbol, &item.Combined, &item.ListMs, &item.DelistMs, &item.AggRules); err != nil {
-		return nil, err
-	}
-	return &item, nil
-}
-
-func questExsymbolsVisible(ctx context.Context, q *Queries, expected []exSymbolRecoveryRow) (bool, error) {
-	if len(expected) == 0 {
-		return true, nil
-	}
-	return questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
-		for _, row := range expected {
-			item, err := questExsymbolBySID(ctx, q, row.ID)
-			if err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return false, nil
-				}
-				return false, err
-			}
-			if !row.matches(item) {
-				return false, nil
-			}
-		}
-		return true, nil
-	})
-}
-
-func pollQuestExsymbolVisible(ctx context.Context, q *Queries, sid int32) (*ExSymbol, bool, error) {
-	var item *ExSymbol
-	ok, err := questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
-		got, err := questExsymbolBySID(ctx, q, sid)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return false, nil
-			}
-			return false, err
-		}
-		item = got
-		return true, nil
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	return item, ok, nil
-}
-
-func waitForQuestExsymbolVisible(ctx context.Context, q *Queries, sid int32) (*ExSymbol, error) {
-	item, ok, err := pollQuestExsymbolVisible(ctx, q, sid)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, errs.NewMsg(core.ErrDbReadFail, "questdb row not visible before timeout: table=exsymbol_q sid=%d", sid)
-	}
-	return item, nil
-}
-
-func waitForQuestExsymbolTimestampVisible(ctx context.Context, q *Queries, sid int32, want time.Time) error {
-	return waitForQuestTimestampVisible(ctx, q, `SELECT max(ts) FROM exsymbol_q WHERE sid = $1`, []any{sid}, want,
-		func() error {
-			return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=exsymbol_q sid=%d", sid)
-		})
-}
-
-func waitForQuestCalendarTimestampVisible(ctx context.Context, q *Queries, market string, want time.Time) error {
-	return waitForQuestTimestampVisible(ctx, q, `SELECT max(ts) FROM calendars_q WHERE market = $1`, []any{market}, want,
-		func() error {
-			return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=calendars_q market=%s", market)
-		})
-}
-
 // waitForQuestTimestampVisible waits for QuestDB's WAL-applied max timestamp.
 // A successful INSERT can be temporarily invisible to a subsequent SELECT, so
 // timeout is reported as a retryable database-read error while query failures
@@ -364,15 +285,19 @@ func questKlineWindowVisible(ctx context.Context, q *Queries, sid int32, timefra
 
 // questKlineWindowVisibleWithSymbolState keeps explicit runtime catalogs
 // isolated from the legacy SID-only wrapper above.
-func questKlineWindowVisibleWithSymbolState(ctx context.Context, q *Queries, state *SymbolState, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
+func questKlineWindowVisibleWithSymbolState(ctx context.Context, q *Queries, state *Catalog, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
 	if state == nil {
 		return questKlineWindowVisible(ctx, q, sid, timeframe, startMS, endMS)
 	}
-	return questKlineWindowVisibleWithExSymbol(ctx, q, sid, state.GetSymbolByID(sid), timeframe, startMS, endMS)
+	return questKlineWindowVisibleWithExSymbol(ctx, q, sid, state.BySID(sid), timeframe, startMS, endMS)
 }
 
-func questKlineWindowVisibleWithExSymbol(ctx context.Context, q *Queries, sid int32, exs *ExSymbol, timeframe string, startMS, endMS int64) (bool, error) {
-	tblName := "kline_" + timeframe
+func questKlineWindowVisibleWithExSymbol(ctx context.Context, q *Queries, sid int32, exs *Instrument, timeframe string, startMS, endMS int64) (bool, error) {
+	// The instrument the caller resolved selects the family table; without one the query's catalog does.
+	tblName := exs.BarTable(timeframe)
+	if exs == nil {
+		tblName = q.barTable(sid, timeframe)
+	}
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
 	if startMS >= endMS || tfMSecs <= 0 {
 		return false, nil
@@ -423,46 +348,38 @@ ORDER BY ts`, tblName)
 	if len(holes) == 0 {
 		return true, nil
 	}
-	return questKlineWindowHolesAllowedWithExSymbol(exs, timeframe, startMS, endMS, tfMSecs, holes)
+	return questKlineWindowHolesAllowedWithExSymbol(q.exchange, exs, timeframe, startMS, endMS, tfMSecs, holes)
 }
 
-func questKlineWindowHolesAllowed(sid int32, timeframe string, startMS, endMS, tfMSecs int64, holes []MSRange) (bool, error) {
-	return questKlineWindowHolesAllowedWithExSymbol(GetSymbolByID(sid), timeframe, startMS, endMS, tfMSecs, holes)
-}
-
-func questKlineWindowHolesAllowedWithExSymbol(exs *ExSymbol, timeframe string, startMS, endMS, tfMSecs int64, holes []MSRange) (bool, error) {
-	// A missing catalog entry cannot prove that a gap is an exchange pause, so
+func questKlineWindowHolesAllowedWithExSymbol(exchange banexg.BanExchange, exs *Instrument, timeframe string, startMS, endMS, tfMSecs int64, holes []MSRange) (bool, error) {
+	// A missing catalog entry cannot prove that a gap is non-trading time, so
 	// fail closed and retain the pending marker for a later recovery pass.
 	if exs == nil {
 		return false, nil
 	}
-	exchange, err := questGetWith(exs.Exchange, exs.Market, "")
-	if err != nil {
-		return false, fmt.Errorf("construct exchange for QuestDB kline hole check: %w", err)
+	// Gaps without expected bars (breaks, nights, weekends, holidays of the instrument's calendar) are not
+	// missing rows. A round-the-clock instrument expects a bar at every step.
+	cal := exs.Calendar()
+	remaining := expectedHoles(cal, tfMSecs, holes)
+	if len(remaining) == 0 {
+		return true, nil
 	}
-	allowed, err := questGetExSHoles(exchange, exs, startMS, endMS, true)
-	if err != nil {
-		return false, fmt.Errorf("load exchange session holes for QuestDB kline hole check: %w", err)
+	if exchange == nil {
+		// Without the owner's adapter the tolerated size of a 1m gap is unknown. Report it instead of polling
+		// until the visibility timeout.
+		return false, fmt.Errorf("QuestDB kline hole check for %s requires an exchange adapter", exs.Key())
 	}
-	allowedRanges := make([]MSRange, 0, len(allowed))
-	for _, item := range allowed {
-		allowedRanges = append(allowedRanges, MSRange{Start: item[0], Stop: item[1]})
+	if tfMSecs != 60_000 {
+		return false, nil
 	}
-	remaining := make([]MSRange, 0, len(holes))
-	for _, hole := range holes {
-		remaining = append(remaining, subtractMSRanges(hole, allowedRanges)...)
-	}
-	if tfMSecs == 60_000 {
-		minHole := exchange.Info().Min1mHole
-		filtered := remaining[:0]
-		for _, hole := range remaining {
-			if int((hole.Stop-hole.Start)/tfMSecs) > minHole {
-				filtered = append(filtered, hole)
-			}
+	minHole := exchange.Info().Min1mHole
+	filtered := remaining[:0]
+	for _, hole := range remaining {
+		if cal.BarCount(tfMSecs, hole.Start, hole.Stop) > minHole {
+			filtered = append(filtered, hole)
 		}
-		remaining = filtered
 	}
-	return len(remaining) == 0, nil
+	return len(filtered) == 0, nil
 }
 
 func waitForQuestKlineWindowVisible(ctx context.Context, q *Queries, sid int32, timeframe string, startMS, endMS int64) (bool, *errs.Error) {
@@ -490,18 +407,43 @@ func waitForQuestKlineWindowVisible(ctx context.Context, q *Queries, sid int32, 
 func questKlineCoverageVisible(ctx context.Context, q *Queries, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
-	spans, err := q.loadSRangesSpansFromDB(ctx, sid, "kline_"+timeframe, timeframe, startMS, endMS)
+	spans, err := q.loadSRangesSpansFromDB(ctx, sid, q.barTable(sid, timeframe), timeframe, startMS, endMS)
 	if err != nil {
 		return false, err
 	}
 	covered := make([]MSRange, 0, len(spans))
 	for _, span := range spans {
-		if span.HasData && span.StopMs > span.StartMs {
-			covered = append(covered, MSRange{Start: span.StartMs, Stop: span.StopMs})
+		if span.StopMs <= span.StartMs {
+			continue
 		}
+		if !span.HasData {
+			// A hole recorded between the bars of the insert (updateKHoles) is part of the written coverage.
+			// A known-empty span over stored bars is stale: the has-data record that replaces it is not visible yet.
+			hasBars, barErr := questKlineBarsStored(ctx, q, sid, timeframe, span.StartMs, span.StopMs)
+			if barErr != nil {
+				return false, barErr
+			}
+			if hasBars {
+				continue
+			}
+		}
+		covered = append(covered, MSRange{Start: span.StartMs, Stop: span.StopMs})
 	}
 	missing := subtractMSRanges(MSRange{Start: startMS, Stop: endMS}, mergeMSRanges(covered))
 	return len(missing) == 0, nil
+}
+
+// questKlineBarsStored reports whether the bar table holds a bar of the sid in [startMS, endMS).
+func questKlineBarsStored(ctx context.Context, q *Queries, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
+	rows, err := q.db.Query(ctx, fmt.Sprintf(`select cast(ts as long)/1000 from %s
+where sid=%d and ts >= cast(%v as timestamp) and ts < cast(%v as timestamp) limit 1`,
+		q.barTable(sid, timeframe), sid, startMS*1000, endMS*1000))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := rows.Next()
+	return found, rows.Err()
 }
 
 func waitForQuestKlineCoverageVisible(ctx context.Context, q *Queries, sid int32, timeframe string, startMS, endMS int64) *errs.Error {
@@ -573,7 +515,7 @@ func waitForQuestSeriesCoverageVisible(ctx context.Context, q *Queries, info *Se
 }
 
 func waitForQuestKlineTimestampVisible(ctx context.Context, q *Queries, sid int32, timeframe string, timeMS int64) *errs.Error {
-	tblName := "kline_" + timeframe
+	tblName := q.barTable(sid, timeframe)
 	sqlText := fmt.Sprintf(`SELECT count(*) > 0 FROM %s
 	WHERE sid = $1 AND ts = cast($2 as timestamp)`, tblName)
 	// The row was just written through WAL; bulk backfill after downtime can keep the

@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
@@ -109,7 +110,7 @@ func TestHistoricalReferenceCutoffPreservesNextPrimaryBatchTimestamp(t *testing.
 	strategy := &strat.TradeStrat{Name: "cutoff", OnBatchJobs: func([]*strat.StratJob) {
 		decisions = append(decisions, bt.TimeMS())
 	}}
-	job := &strat.StratJob{Strat: strategy, Symbol: &orm.ExSymbol{Symbol: "BTC/USDT"}, Env: &ta.BarEnv{}}
+	job := &strat.StratJob{Strat: strategy, Ins: &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Env: &ta.BarEnv{}}
 	add := func(closeMS int64) {
 		deps.Batch.AddTask("1m_default_cutoff", "primary", &strat.JobEnv{Job: job}, 60_000, closeMS+core.DelayBatchMS)
 	}
@@ -154,18 +155,15 @@ func TestHistoricalCloseBoundariesPreserveLegacyAndSequenceInTime(t *testing.T) 
 }
 
 func TestBackTestLiteOptimizationLiquidationDoesNotStopLiveRuntime(t *testing.T) {
-	originalChargeOnBomb := config.ChargeOnBomb
 	originalStopAll := core.StopAll
 	t.Cleanup(func() {
-		config.ChargeOnBomb = originalChargeOnBomb
 		core.StopAll = originalStopAll
 	})
-	config.ChargeOnBomb = false
 	liveStopCalls := 0
 	core.StopAll = func() { liveStopCalls++ }
 	bt := &BackTestLite{
 		isOpt: true,
-		dp:    data.NewHistProvider(nil, nil, nil, false, nil),
+		dp:    newHistProviderForTest(t),
 	}
 
 	bt.onLiquidation("BTC/USDT")
@@ -173,6 +171,16 @@ func TestBackTestLiteOptimizationLiquidationDoesNotStopLiveRuntime(t *testing.T)
 	if liveStopCalls != 0 {
 		t.Fatalf("live StopAll calls = %d, want 0", liveStopCalls)
 	}
+}
+
+func newHistProviderForTest(t *testing.T) *data.HistProvider {
+	t.Helper()
+	deps := completeBacktestDepsForTest(biz.RuntimeDeps{})
+	provider, err := data.NewHistProviderWithRuntimeDeps(deps.DataDeps(), nil, nil, nil, false, nil)
+	if err != nil {
+		t.Fatalf("build historical provider: %v", err)
+	}
+	return provider
 }
 
 func newBackTestLiteForTest(t *testing.T, deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pbar *utils.StagedPrg) *BackTestLite {
@@ -205,18 +213,18 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	}
 	t.Cleanup(state.Close)
 	state.SetRunMode(core.RunModeBackTest)
-	state.ExgName = "test"
-	state.Market = banexg.MarketLinear
-	symbols := orm.NewSymbolStateWithIdentity(state.ExgName, state.Market)
-	symbols.AllowExtraMarkets(banexg.MarketSpot)
-	spot := &orm.ExSymbol{ID: 71, Exchange: state.ExgName, Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{spot}); err != nil {
+	// one linear market: the spot instrument of the same venue is outside it, a reference instrument
+	symbols := orm.NewCatalogForVenue("test")
+	spot := &orm.Instrument{ID: 71, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	if err := symbols.SetInstruments([]*orm.Instrument{spot}); err != nil {
 		t.Fatal(err)
 	}
 	const initialTime = 60_000
 	bt := &BackTest{
 		BackTestLite: &BackTestLite{
-			Trader:   newBacktestTraderForTest(t, biz.RuntimeDeps{Core: state, Symbols: symbols}),
+			Trader: newBacktestTraderForTest(t, biz.RuntimeDeps{Core: state, Symbols: symbols,
+				Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)),
+				Config:  config.NewSnapshot(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})}),
 			BTResult: &BTResult{lastTime: initialTime},
 		},
 		nextRefresh: 120_000,
@@ -224,16 +232,15 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	bt.SetTimeMS(initialTime)
 	bt.setCheckWallets(true)
 	strategy := &strat.TradeStrat{Name: "causal"}
-	job := &strat.StratJob{Symbol: spot, Strat: strategy, DataHub: strat.NewDataHub()}
-	env, envErr := ta.NewBarEnv(spot.Exchange, spot.Market, spot.Symbol, "1m")
+	job := &strat.StratJob{Ins: spot, Strat: strategy, DataHub: strat.NewDataHub()}
+	env, envErr := ta.NewBarEnv(spot.Scope, "", spot.Symbol, "1m")
 	if envErr != nil {
 		t.Fatal(envErr)
 	}
 	job.Env = env
 	deps := bt.RuntimeDependencies()
-	deps.Strategies.SetEnv(spot.Symbol+"_1m", env)
-	deps.Strategies.SetInfoJobMap(deps.DefaultAccount, strat.DataSubKey(orm.SeriesSourceKline, spot.ID, "1m"),
-		map[string]*strat.StratJob{"reference": job})
+	deps.Strategies.SetEnv(strat.Key(spot, "1m"), env)
+	deps.Strategies.SetInfoJobMap(deps.DefaultAccount, strat.DataSubKey(orm.SeriesSourceKline, spot.ID, "1m"), job)
 	var order []string
 	strategy.OnData = func(*strat.StratJob, strat.DataEvent) { order = append(order, "reference") }
 	strategy.OnBatchJobs = func([]*strat.StratJob) {

@@ -32,7 +32,14 @@ func newRunnerRollingUniverse(c Config, plan *factor.Plan) (*factor.RollingUnive
 	if volSource == "" && len(inputs) > 0 {
 		volSource, volTF = inputs[0].Source, inputs[0].TimeFrame
 	}
-	return factor.NewRollingUniverseSelector(*raw, c.Snapshot.Universe, c.Snapshot.SIDMap, c.DecisionInterval, volSource, volTF)
+	selector, err := factor.NewRollingUniverseSelector(*raw, c.Snapshot.Universe, c.Snapshot.SIDMap, c.DecisionInterval, volSource, volTF)
+	if err != nil {
+		return nil, err
+	}
+	if err = selector.SetMembership(c.Membership); err != nil {
+		return nil, err
+	}
+	return selector, nil
 }
 
 func seedArchiveRollingUniverse(c Config, chunk Chunk, rolling *factor.RollingUniverseSelector) error {

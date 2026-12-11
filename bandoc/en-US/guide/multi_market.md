@@ -1,0 +1,321 @@
+# Multi-Market Configuration
+
+One banbot runtime can research and trade several markets at once: crypto, US stocks, Hong Kong stocks, A-shares, futures, forex and bonds. Markets are declared entirely in the configuration and strategy code carries no market branches. This page is a task-oriented guide: how to declare markets, data and trading venues, accounts and the base currency, and how to move the same strategy to another market by changing configuration only.
+
+The full description of every `markets` key, the default rules and the validation error table live in [Configuration: Markets, Venues and Accounts](./configuration.md#markets-venues-and-accounts); the key table is not repeated here.
+
+## Three concepts
+
+| Concept | Where | Meaning |
+| --- | --- | --- |
+| Market | `markets.<label>` | A set of instruments plus their rules and calendar. You choose the label; it must match `^[a-z][a-z0-9_]*$` |
+| Venue | `venue` / `data` / `broker`, options under `venues.<venue id>` | A data source or trading channel registered in banexg, e.g. `binance`, `tushare`, `eodhd`, `longbridge` |
+| Account | `accounts.<name>` | A set of credentials bound to one trading venue; an account without credentials is a paper account |
+
+There is no "current exchange" or "main market": all markets are equal and are processed in label order. Each market picks one embedded rule profile through `profile` (lot, T+N, fees, margin, see [Trading Rules](./trading_rules.md)); the trading calendar of an instrument comes from the metadata of the data venue (see [Trading Calendars and Sessions](./calendar_sessions.md)).
+
+## Declaring a market
+
+A market answers four questions: where bars are read from, where orders go, which rule profile applies, and which of the venue's instruments belong to it. There are three shapes, by how data and trading relate.
+
+### Data and trading on the same venue
+
+Use the `venue` shorthand. Crypto exchanges usually look like this:
+
+```yaml
+name: crypto_perp
+env: dry_run
+markets:
+  crypto:  # the label is the embedded profile crypto
+    venue: binance  # data and broker are the same venue
+    type: linear
+    kind: perp
+    quote: USDT
+venues:
+  binance:
+    fees:
+      linear: {taker: 0.0005, maker: 0.0002}
+base_currency: USDT  # optional: derived from quote
+leverage: 2
+stake_amount: 100
+wallet_amounts: {USDT: 10000}
+time_start: "20240101"
+time_end: "20250101"
+run_timeframes: [1h]
+run_policy:
+  - name: Demo
+pairs: [BTC, 'ETH/USDT:USDT']  # BTC expands to BTC/USDT:USDT by quote
+accounts:
+  main:  # one trading venue only, so venue may be omitted
+    prod: {api_key: vvv, api_secret: vvv}
+    test: {api_key: vvv, api_secret: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+### A data venue and a separate broker
+
+For stocks and similar markets the data source and the broker are usually two companies: `data` names the venue bars and reference data are read from (it must serve klines), `broker` names the venue orders are sent to (it must support trading). `venue` cannot be combined with `data`/`broker`.
+
+```yaml
+name: us_live
+env: prod
+markets:
+  us_stock:  # the label is the embedded profile us_stock
+    data: eodhd
+    broker: longbridge
+    asset: [stock, etf]
+venues:
+  eodhd:
+    api_key: your-eodhd-token
+base_currency: USD
+stake_amount: 2000
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [AAPL.US, MSFT.US]
+accounts:
+  main:
+    venue: longbridge  # must be the broker of a market
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+The token of a data venue goes under `venues.<venue id>` (e.g. `api_key`); trading credentials go under `accounts`. The credential fields and extra options each venue needs are described in the banexg documentation of that venue.
+
+### A research-only market
+
+A market without `broker` (only `data`) can only be researched and backtested: strategies can subscribe to it, backtest on it and use it as reference data, but it has no trading venue, so a live order fails with `market <label> has no broker: ... can only be researched and backtested`. Accounts cannot name a `venue` in this case.
+
+```yaml
+name: ashare_research
+env: dry_run
+markets:
+  cn_stock:  # the label is the embedded profile cn_stock
+    data: tushare
+    asset: stock
+venues:
+  tushare:
+    api_key: your-tushare-token  # token of the data venue
+base_currency: CNY
+stake_amount: 20000
+wallet_amounts: {CNY: 1000000}
+time_start: "20220101"
+time_end: "20250101"
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [600519.SH, 000001.SZ]
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+### Labels and profiles
+
+When the label itself is an embedded profile name (`bond`, `cn_future`, `cn_stock`, `crypto`, `forex`, `hk_stock`, `us_future`, `us_stock`) `profile` may be omitted; any other label must name its `profile`. Several markets may use the same profile:
+
+```yaml
+markets:
+  us:
+    profile: us_stock
+    data: eodhd
+    asset: [stock, etf]
+  hk:
+    profile: hk_stock
+    data: eodhd
+    asset: stock
+```
+
+`type`, `asset`, `kind`, `quote` and `settle` select which of the venue's instruments belong to the market; empty means no restriction.
+
+## Base currency, FX rates and wallets
+
+- `base_currency` is the base currency: `stake_amount`, `EnterReq.LegalCost` and other per-order amounts, wallets and account equity are expressed in it, whatever currency an instrument is priced in. The framework converts an amount into an order quantity through the FX rate, the contract multiplier, the margin and the lot.
+- Without `base_currency` it can only be derived when the first `quote` of every market that declares one is the same currency; otherwise loading fails with `` `base_currency` is required ``. Markets priced in different currencies need it written explicitly.
+- `fx_rates` are fixed conversion rates, written `"FROM/TO": rate`: 1 FROM is worth that many TO; the opposite direction is the reciprocal. They are meant for pairs no price series covers (e.g. treating `USDT` as 1 `USD`); other pairs use the latest price of an instrument quoting the pair.
+- A missing rate is never counted as 0: the affected orders are rejected (`EvtOrderRejected`, reason `fx_unavailable`; `value_unavailable` when the account cannot be valued) and the account value is reported as unavailable.
+- `wallet_amounts` is the starting capital of backtests and `dry_run`: keys are currency codes, values the starting balance in that currency.
+
+```yaml
+base_currency: USD
+fx_rates: {USD/CNY: 7.2, USDT/USD: 1}  # 1 USD = 7.2 CNY; USDT counts as 1 USD
+wallet_amounts: {USD: 100000}
+stake_amount: 2000  # stake per order, a USD amount
+```
+
+## Running a strategy on chosen markets
+
+`run_policy[].markets` lists the market labels a strategy runs on, as one value or a list; omitted means every market. A label that is not configured fails with `run_policy[0].markets: unknown market "x", configured markets: ...`.
+
+Instruments are decided per (strategy, market), highest priority first:
+
+1. the strategy's own `pairs`;
+2. the strategy's own `universe`;
+3. the part of the root `pairs` that belongs to the market;
+4. the market's `universe`;
+5. `pairlists`.
+
+With none of them loading fails with `market <label> has no pairs or universe: ...`. A market that uses `pairs` does not affect the others. See [Universe](./universe.md) for the universe syntax and [Continuous Futures](./continuous_futures.md) for main and continuous contracts.
+
+### Instrument names and `label@symbol`
+
+`pairs`, `run_policy[].pairs` and the keys of `pair_params` accept three forms:
+
+| Form | Example | Resolution |
+| --- | --- | --- |
+| The venue's full symbol | `BTC/USDT`, `BTC/USDT:USDT`, `600519.SH`, `AAPL.US` | Looked up directly |
+| Short name (base currency or code) | `BTC`, `AAPL` | Expanded to one instrument by the market's `quote`, then by `base_currency` |
+| `label@name` | `us_stock@AAPL`, `crypto@BTC/USDT` | Resolved inside that market only |
+
+The root `pairs` are looked up in every market in label order; a strategy's `pairs` only in that strategy's markets. The same symbol may belong to two markets: they are two independent instruments (two sids, two jobs). A name without a label takes one instrument in each market that lists it; with a label it takes only that market's. A bare `BTC/USDT` is the full spot name and never expands to the perpetual; write `BTC/USDT:USDT` or the short name `BTC` for the perpetual.
+
+Possible resolution errors:
+
+- `<name> is not an instrument of markets <labels>`: the instrument does not belong to the listed markets.
+- ``symbol <name> is ambiguous: markets a, b; pass the market label (`label@<name>` in configuration)``: a place that needs a single instrument met a name shared by several markets without a label.
+- `unknown market "x", markets are ...`: the market named by `label@` does not exist.
+
+## Accounts and trading venues
+
+- `accounts.<name>.venue` is the venue the account trades on. It must be the broker of a market, otherwise loading fails with `accounts.<name>.venue: "x" is not the broker of any market`.
+- When the markets have one trading venue only, `venue` may be omitted and the account is bound to it.
+- With several trading venues, an account that carries credentials must name its `venue`, otherwise loading fails with `accounts.<name>.venue is required: the markets trade on several venues (...)`.
+- Credentials sit beside `venue` under `prod` (`env: prod`) and `test` (`env: test`), with the fields `api_key`, `api_secret`, `password`, `uid`, `token` and `extra`. The venue declares which are required, and a non-empty block is validated when the configuration loads, e.g. `accounts.main.prod: venue longbridge requires credential token`.
+
+Several trading venues, one account per venue:
+
+```yaml
+name: mixed
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+  cn_stock: {data: tushare, asset: stock}  # no broker: research / backtest only
+  us_stock: {data: eodhd, broker: longbridge, asset: [stock, etf]}
+venues:
+  tushare: {api_key: your-tushare-token}
+  eodhd: {api_key: your-eodhd-token}
+base_currency: USD
+stake_amount: 1000
+wallet_amounts: {USD: 100000}
+time_start: "20240101"
+time_end: "20250101"
+run_policy:
+  - name: Demo
+    markets: [crypto]  # runs on the crypto market only
+    run_timeframes: [1h]
+  - name: Demo
+    markets: [cn_stock, us_stock]
+    run_timeframes: [1d]
+pairs: [BTC, 600519.SH, AAPL.US]  # root pairs resolve in every market; each strategy takes those of its own markets
+accounts:
+  crypto_acc:
+    venue: binance
+    prod: {api_key: vvv, api_secret: vvv}
+  stock_acc:
+    venue: longbridge
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+### Paper accounts
+
+An account with neither credentials nor `venue` is a paper account: it is bound to no trading venue and can trade every market in backtests and `dry_run`. Leave the block empty:
+
+```yaml
+accounts:
+  paper: {}
+```
+
+An empty or omitted `prod`/`test` block is always legal, so backtests and `dry_run` need no credentials at all.
+
+## Switching markets by configuration only
+
+A strategy that uses only the generic API (base-currency amounts, `s.Rules()`, `s.Cal()`, `OnEvent`) runs unchanged on any market; rules and calendars carry the differences. The conventions are described in [Strategies that run on every market](./strat_custom.md#multi_market).
+
+The configuration below runs the built-in example `examples:ma_cross` on crypto, US stocks and A-shares at once, and `examples:quality_stock` on the two stock markets only:
+
+```yaml
+name: three_markets
+env: dry_run
+markets:
+  crypto:
+    venue: binance
+    type: spot
+    quote: USDT
+    universe: {symbols: [BTC/USDT, ETH/USDT]}
+  us_stock:
+    data: eodhd
+    asset: [stock, etf]
+    universe: {symbols: [AAPL, MSFT]}
+  cn_stock:
+    data: tushare
+    asset: stock
+    universe: {index: 000300.SH, top_by: amount, max: 20, min_value: 50000000, back_period: 20d}
+venues:
+  eodhd: {api_key: your-eodhd-token}
+  tushare: {api_key: your-tushare-token}
+base_currency: USD
+fx_rates: {USD/CNY: 7.2, USDT/USD: 1}  # 1 USD = 7.2 CNY; USDT counts as 1 USD
+wallet_amounts: {USD: 100000}
+stake_amount: 2000  # stake per order, a base_currency (USD) amount; an expensive A-share may not reach one lot (below_lot)
+time_start: "20240101"
+time_end: "20250101"
+run_timeframes: [1h]
+run_policy:
+  - name: examples:ma_cross
+    markets: [crypto, us_stock, cn_stock]
+    params: {fast: 5, slow: 20}
+  - name: examples:quality_stock
+    markets: [us_stock, cn_stock]
+    pairs: [us_stock@AAPL, 600519.SH]  # the strategy's own instruments (label@symbol names the market), overriding the universe of these two markets
+    params: {min_roe: 0.12, max_pe: 30, skip_open: 30, exit_before_close: 10}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+What differs between the three markets for the same strategy comes entirely from rules and calendars:
+
+| Behaviour | crypto (spot) | us_stock | cn_stock |
+| --- | --- | --- | --- |
+| Short selling | Not allowed (`no_short`) | Not allowed in a cash account | Not allowed |
+| Buy and sell on the same day | Yes | Yes | T+1: what was bought today cannot be sold (`not_sellable`) |
+| Minimum buy | The venue's step and minimum notional | 1 share | Multiples of 100 shares (`below_lot` otherwise) |
+| Trading hours | Around the clock | Exchange sessions | Exchange sessions with a lunch break |
+| Pricing currency | USDT, converted to USD by `fx_rates` | USD | CNY, converted to USD by `fx_rates` |
+
+To move a strategy from one market to another, change only `markets`, `run_policy[].markets`, the instruments (`pairs` or `universe`) and `base_currency`/`fx_rates`.
+
+## Related per-market settings
+
+- `markets.<label>.rules`: rule patches of the market (`class` and per-instrument `symbols`), see [Trading Rules](./trading_rules.md), "Override rules in the configuration".
+- `markets.<label>.adjust`: price adjustment of bars at read time, see [Price Adjustment](./adjustment.md) and [Corporate Actions](./corp_actions.md).
+- `markets.<label>.universe`: the market's universe, see [Universe](./universe.md).
+- `markets.<label>.roll` and `run_policy[].roll`: continuous contract rolls, see [Continuous Futures](./continuous_futures.md).
+- Rules and limits of options and bonds: see [Options and Bonds](./options_bonds.md).
+- Report currency and annualisation of a multi-market portfolio: see [Reports](./reports.md).
+
+## Common validation errors
+
+These errors are raised while the configuration loads, without network access. The full list is in [Configuration: Common validation errors](./configuration.md#common-validation-errors).
+
+| Case | Error |
+| --- | --- |
+| No `markets` | `` `markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}` `` |
+| `exchange`, `market_type`, `contract_type`, `extra_markets` or `stake_currency` still present | `` `exchange` is no longer a configuration key: ... ``, with the key to use instead |
+| Invalid label | `markets.<label>: a market label must match ^[a-z][a-z0-9_]*$` |
+| Misspelt key (e.g. `brokr`) | `markets.<label>.brokr is not a market key (known: ...)` |
+| `venue` together with `data`/`broker` | ``markets.<label>: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both`` |
+| No data venue | ``markets.<label>: a data venue is required (`venue` or `data`)`` |
+| Venue id not registered | `markets.<label>.data: unknown venue "x", registered venues: ...` |
+| The data venue cannot serve klines | `venue "x" cannot serve klines (it lacks the OHLCVFetcher capability), pick a data venue` |
+| `venue` names a read-only data source | ``venue "x" cannot trade (it lacks the OrderTrader capability); write `data: x` to research and backtest this market, and add a `broker` to trade it`` |
+| The label is not an embedded profile and `profile` is missing | `markets.<label>.profile is required: "<label>" is not an embedded rule profile (...)` |
+| Unknown `profile` | `markets.<label>.profile: unknown rule profile "x", embedded profiles: ...` |
+| Bad `type` | `markets.<label>.type: unknown market type "x", expected one of: spot, margin, linear, inverse, option` |
+| Bad `asset`/`kind` | `markets.<label>.asset: unknown value "x", expected one of: ...` |
+| Credentials still nested under the venue name | ``accounts.<name>.<venue>: credentials are no longer nested under the venue name; write `venue: <venue>` with `prod`/`test` beside it`` |
+| Misspelt credential key (e.g. `api_keyy`) | `accounts.<name>.prod.api_keyy is not a credential key (known: api_key, api_secret, password, uid, token, extra)` |
+| A credential field written under `extra` | `accounts.<name>.prod.extra.<key>: this is a credential field of the block, not an extra` |
+| No market has a broker but an account names a `venue` | `accounts.<name>.venue: "x" is not the broker of any market (no market has a broker)` |

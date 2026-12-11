@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/internal/testutil"
 	"sort"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 )
 
@@ -19,32 +22,59 @@ func TestPairRankings(t *testing.T) {
 	core.BackTestMode = true
 	args := &config.CmdArgs{NoDefault: false}
 
-	if err := SetupComs(args); err != nil {
-		t.Fatalf("setup filters failed: %v", err)
+	snapshot, err := config.LoadRuntimeSnapshot(args)
+	if err != nil {
+		t.Fatalf("load config failed: %v", err)
+	}
+	cfg := snapshot.View()
+	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env})
+	if err != nil {
+		t.Fatalf("setup markets failed: %v", err)
+	}
+	defer markets.Close()
+	orm.SetDefaultConfig(cfg)
+	defer orm.SetDefaultConfig(nil)
+	if err = orm.Setup(); err != nil {
+		t.Fatalf("setup storage failed: %v", err)
+	}
+	state, err := core.NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.SetRunMode(core.RunModeBackTest)
+	clock := btime.NewClockState(true, nil)
+	symbols := orm.NewCatalog()
+	symbols.BindMarkets(markets)
+	if _, err = symbols.SyncMarkets(context.Background(), markets, orm.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir, Core: state}); err != nil {
+		t.Fatalf("load markets failed: %v", err)
 	}
 
-	sourcePairs := config.Pairs
+	sourcePairs := cfg.Pairs
 	if len(sourcePairs) == 0 {
 		t.Skip("config.Pairs is empty")
 	}
-	config.Pairs = nil
+	// The pair list is refreshed from the pair manager only: drop the static pairs from the runtime config.
+	runCfg := snapshot.View()
+	runCfg.Pairs = nil
+	deps := &goods.RuntimeDeps{
+		Core: state, Clock: clock, Config: runCfg, DataDir: snapshot.DataDir,
+		Symbols: symbols, Markets: markets, ShowLog: false,
+	}
 
-	if config.PairMgr.Cron == "" {
+	if cfg.PairMgr == nil || cfg.PairMgr.Cron == "" {
 		t.Skip("config.PairMgr.Cron not configured")
 	}
 
-	schedule, err_ := utils.NewCronScheduler(config.PairMgr.Cron)
+	schedule, err_ := utils.NewCronScheduler(cfg.PairMgr.Cron)
 	if err_ != nil {
 		t.Fatalf("parse cron failed: %v", err_)
 	}
 
-	goods.ShowLog = false
-
 	t.Logf("Source pairs: %v\n", sourcePairs)
 
 	// Generate test times from TimeRange
-	startTime := time.UnixMilli(config.TimeRange.StartMS)
-	endTime := time.UnixMilli(config.TimeRange.EndMS)
+	startTime := time.UnixMilli(cfg.TimeRange.StartMS)
+	endTime := time.UnixMilli(cfg.TimeRange.EndMS)
 
 	currentTime := startTime
 	for currentTime.Before(endTime) {
@@ -54,15 +84,19 @@ func TestPairRankings(t *testing.T) {
 		}
 		cronTimeMS := cronTime.UnixMilli()
 
-		btime.CurTimeMS = cronTimeMS
-		dynamicPairs, err := goods.RefreshPairList(cronTimeMS)
+		clock.SetTimeMS(cronTimeMS)
+		dynamicPairs, err := goods.RefreshPairListWithRuntimeDeps(deps, cronTimeMS)
 		if err != nil {
 			t.Errorf("refresh pair list failed (%s): %v", cronTime.Format("2006-01-02"), err)
 			currentTime = cronTime.Add(time.Hour)
 			continue
 		}
 
-		rankings := calculateRankings(sourcePairs, dynamicPairs)
+		dynamicNames := make([]string, 0, len(dynamicPairs))
+		for _, ins := range dynamicPairs {
+			dynamicNames = append(dynamicNames, ins.Symbol)
+		}
+		rankings := calculateRankings(sourcePairs, dynamicNames)
 
 		t.Logf("\n=== %s ===", cronTime.Format("2006-01-02 15:04:05"))
 		t.Logf("Total count: %d, Rankings: %v", len(dynamicPairs), rankings)

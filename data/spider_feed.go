@@ -59,12 +59,13 @@ func (s *LiveSpider) PinClosedFeed(exchange, market, symbol string, expectedSID 
 	if miner.deps == nil || miner.deps.Symbols == nil {
 		return errors.New("spider: pinned feed symbol authority unavailable")
 	}
-	identity := miner.deps.Symbols.GetExSymbol2(exchange, market, symbol)
+	identity := miner.deps.Symbols.ResolveVenue(exchange, symbol)
 	if identity == nil {
-		if err := miner.deps.Symbols.EnsureSymbols([]*orm.ExSymbol{{Exchange: exchange, Market: market, Symbol: symbol}}, exchange); err != nil {
+		if err := orm.EnsureCurSymbolsWithRuntimeConfig(miner.deps.Symbols, miner.exchange, []string{symbol},
+			miner.deps.configView(), miner.deps.dataDir(), miner.deps.Core); err != nil {
 			return err
 		}
-		identity = miner.deps.Symbols.GetExSymbol2(exchange, market, symbol)
+		identity = miner.deps.Symbols.ResolveVenue(exchange, symbol)
 	}
 	if identity == nil || identity.ID != expectedSID {
 		return errors.New("spider: pinned feed SID does not match public exchange/market/symbol authority")

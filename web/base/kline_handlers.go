@@ -5,8 +5,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// HistHandler returns the K-line history handler bound to deps. A nil deps
-// selects the legacy process-global state. MCP tools call it in-process so the
+// HistHandler returns the K-line history handler bound to deps. A nil or
+// incomplete deps is rejected by the handler. MCP tools call it in-process so the
 // Web chart and the tools read through the same code path.
 func HistHandler(deps *data.RuntimeDeps) fiber.Handler { return klineHandlers{deps: deps}.getHist }
 

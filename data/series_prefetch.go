@@ -47,8 +47,8 @@ func (p *HistProvider) seriesPageRows(subs []*strat.DataSub) (int, *errs.Error) 
 	}
 	streams := make(map[string]bool)
 	for _, sub := range subs {
-		if sub != nil && sub.ExSymbol != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
-			streams[strat.DataSubKey(sub.Source, sub.ExSymbol.ID, sub.TimeFrame)] = true
+		if sub != nil && sub.Ins != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
+			streams[strat.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)] = true
 		}
 	}
 	if len(streams) == 0 {

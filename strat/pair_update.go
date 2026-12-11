@@ -1,9 +1,7 @@
 package strat
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -13,7 +11,6 @@ import (
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/sasha-s/go-deadlock"
 )
 
 type PairUpdateReq struct {
@@ -21,6 +18,8 @@ type PairUpdateReq struct {
 	StrategyState *State
 	Core          *core.State
 	Exchange      banexg.BanExchange
+	// Add and Remove name pairs: a symbol (read in every market of the policy), or `label@symbol` to name one
+	// market. A symbol listed by two markets of the policy adds or removes both instruments.
 	Add           []string
 	Remove        []string
 	CloseOnRemove bool
@@ -28,6 +27,7 @@ type PairUpdateReq struct {
 	Reason        string
 }
 
+// PairUpdateResult lists the pair names (symbol, or `label@symbol` when several markets list the symbol) of an update.
 type PairUpdateResult struct {
 	Added      []string
 	Removed    []string
@@ -37,12 +37,11 @@ type PairUpdateResult struct {
 }
 
 type PairUpdateHooks struct {
-	SubWarmPairs  func(items map[string]map[string]int, delOther bool) *errs.Error
+	SubWarmPairs  func(items map[int32]map[string]int, delOther bool) *errs.Error
 	ExitOrders    func(acc string, orders []*ormo.InOutOrder, req *ExitReq) *errs.Error
-	LookupSymbol  func(pair string) (*orm.ExSymbol, *errs.Error)
 	Core          *core.State
 	StrategyState *State
-	SymbolState   *orm.SymbolState
+	SymbolState   *orm.Catalog
 	Exchange      banexg.BanExchange
 }
 
@@ -51,44 +50,10 @@ type PairUpdateHooks struct {
 // the job before that hook runs would orphan the strategy's lifecycle state.
 type pairRemoval struct {
 	account string
-	envKey  string
+	envKey  EnvKey
 	name    string
-	pair    string
+	pair    *orm.Instrument
 	job     *StratJob
-}
-
-type PairUpdateManager struct {
-	mu    deadlock.Mutex
-	hooks PairUpdateHooks
-}
-
-var pairUpdateMgr = &PairUpdateManager{
-	hooks: PairUpdateHooks{LookupSymbol: orm.GetExSymbolCur},
-}
-
-func SetPairUpdateHooks(h PairUpdateHooks) {
-	pairUpdateMgr.mu.Lock()
-	if h.LookupSymbol == nil {
-		if h.SymbolState != nil {
-			h.LookupSymbol = h.SymbolState.GetExSymbolCur
-		} else {
-			h.LookupSymbol = orm.GetExSymbolCur
-		}
-	}
-	pairUpdateMgr.hooks = h
-	pairUpdateMgr.mu.Unlock()
-}
-
-func SnapshotPairUpdateHooks() PairUpdateHooks {
-	pairUpdateMgr.mu.Lock()
-	defer pairUpdateMgr.mu.Unlock()
-	return pairUpdateMgr.hooks
-}
-
-func PairUpdateHooksReady() bool {
-	pairUpdateMgr.mu.Lock()
-	defer pairUpdateMgr.mu.Unlock()
-	return pairUpdateMgr.hooks.SubWarmPairs != nil
 }
 
 func (s *TradeStrat) UpdatePairs(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
@@ -98,79 +63,54 @@ func (s *TradeStrat) UpdatePairs(req PairUpdateReq) (*PairUpdateResult, *errs.Er
 	if req.Strat != s {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "req.Strat mismatch")
 	}
-	return pairUpdateMgr.Apply(req)
+	return applyPairUpdate(req)
 }
 
-func resolveStratExchange(exchange banexg.BanExchange, state *core.State, symbols *orm.SymbolState, hooks PairUpdateHooks) (banexg.BanExchange, bool) {
-	if exchange == nil {
-		exchange = hooks.Exchange
+// calcPairTfScoresForRuntime scores instruments added to a running runtime. Every instrument must have a venue,
+// whatever the timeframes are: one no market serves cannot be rotated in.
+func calcPairTfScoresForRuntime(strategyState *State, symbols *orm.Catalog, exchange banexg.BanExchange, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+	if err := requirePairVenues(strategyState, symbols, exchange, pairs); err != nil {
+		return nil, err
 	}
-	explicit := exchange != nil || state != nil || symbols != nil || hooks.Core != nil || hooks.SymbolState != nil
-	return exchange, explicit
+	return CalcPairTfScoresWithState(strategyState, symbols, exchange, pairs)
 }
 
-func calcPairTfScoresForRuntime(strategyState *State, symbols *orm.SymbolState, exchange banexg.BanExchange, explicit bool, pairs []string) (map[string]map[string]float64, *errs.Error) {
-	if !explicit {
-		return CalcPairTfScores(nil, pairs)
+func requirePairVenues(strategyState *State, symbols *orm.Catalog, exchange banexg.BanExchange, pairs []*orm.Instrument) *errs.Error {
+	if symbols == nil && strategyState != nil {
+		symbols = strategyState.Symbols
 	}
-	if exchange == nil {
-		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required to score strategy pairs")
-	}
-	if strategyState != nil && strategyState != legacyState {
-		return CalcPairTfScoresWithState(strategyState, symbols, exchange, pairs)
-	}
-	return CalcPairTfScoresWithSymbolState(symbols, exchange, pairs)
-}
-
-func parsePairsForState(state *State, pairs ...string) ([]string, *errs.Error) {
-	if state == nil || state == legacyState {
-		return config.ParsePairs(pairs...)
-	}
-	cfg := state.Config
-	exchangeName, market, quote := "", "", ""
-	if cfg != nil {
-		if cfg.Exchange != nil {
-			exchangeName = cfg.Exchange.Name
-		}
-		market = cfg.MarketType
-		if len(cfg.StakeCurrency) > 0 {
-			quote = cfg.StakeCurrency[0]
-		}
-	}
-	if config.ExchangeUsesOpaqueSymbols(exchangeName) {
-		return slices.Clone(pairs), nil
-	}
-	result := make([]string, 0, len(pairs))
 	for _, pair := range pairs {
-		if strings.Contains(pair, "/") {
-			result = append(result, pair)
-			continue
-		}
-		if quote == "" {
-			return nil, errs.NewMsg(core.ErrBadConfig, "`stake_currency` is required")
-		}
-		switch market {
-		case banexg.MarketSpot:
-			result = append(result, fmt.Sprintf("%s/%s", pair, quote))
-		case banexg.MarketLinear:
-			result = append(result, fmt.Sprintf("%s/%s:%s", pair, quote, quote))
-		case banexg.MarketInverse:
-			result = append(result, fmt.Sprintf("%s/%s:%s", pair, quote, pair))
-		default:
-			return nil, errs.NewMsg(core.ErrBadConfig, "option market don't support short pair")
+		if _, err := pairScoreVenue(strategyState, symbols, exchange, pair); err != nil {
+			return err
 		}
 	}
-	return result, nil
+	return nil
 }
 
-func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
+// resolvePairNames turns the names of a pair update into the instruments they mean in the policy's markets
+// through the catalog (orm.Catalog.ResolveNames): a full symbol, a short name expanded by the market's quote
+// preference, or `label@name`. A name listed by two markets is two instruments.
+func resolvePairNames(state *State, pol *config.RunPolicyConfig, names ...string) ([]*orm.Instrument, *errs.Error) {
+	if state == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "strategy state is required to resolve pairs")
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	var labels []string
+	if state.Config != nil && pol != nil {
+		labels = pol.Markets
+	}
+	return state.resolveNames(state.Symbols, names, labels)
+}
+
+// applyPairUpdate rotates pairs inside the strategy state named by the
+// request. There is no process-wide registry: a request without
+// StrategyState has no hooks and is rejected like any runtime without them.
+func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 	var hooks PairUpdateHooks
-	if req.StrategyState != nil && req.StrategyState != legacyState {
+	if req.StrategyState != nil {
 		hooks = req.StrategyState.PairUpdateHooks()
-	} else {
-		m.mu.Lock()
-		hooks = m.hooks
-		m.mu.Unlock()
 	}
 	if hooks.SubWarmPairs == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "pair updates are not available in this runtime: hooks are installed only for backtests; on the execution-backed prod/dry_run path pairs are fixed at startup and must be declared in the configuration")
@@ -187,31 +127,20 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 		strategyState = hooks.StrategyState
 	}
 	if strategyState == nil {
-		strategyState = legacyStateView()
+		return nil, errs.NewMsg(core.ErrRunTime, "pair updates require the strategy state of the runtime")
 	}
-	explicitStrategyState := strategyState != legacyState
-	if hooks.SymbolState == nil && explicitStrategyState {
+	if hooks.SymbolState == nil {
 		hooks.SymbolState = strategyState.Symbols
 	}
-	if hooks.LookupSymbol == nil {
-		if hooks.SymbolState != nil {
-			hooks.LookupSymbol = hooks.SymbolState.GetExSymbolCur
-		} else if !explicitStrategyState {
-			hooks.LookupSymbol = orm.GetExSymbolCur
-		}
-	}
-	if explicitStrategyState && hooks.SubWarmPairs == nil {
-		return nil, errs.NewMsg(core.ErrRunTime, "pair updates are not available in this runtime: hooks are installed only for backtests; on the execution-backed prod/dry_run path pairs are fixed at startup and must be declared in the configuration")
-	}
-	if explicitStrategyState && hooks.LookupSymbol == nil {
-		return nil, errs.NewMsg(core.ErrRunTime, "explicit strategy state requires PairUpdateHooks.LookupSymbol or SymbolState")
-	}
-	if explicitStrategyState && hooks.Exchange == nil {
-		hooks.Exchange = strategyState.Exchange
+	if hooks.SymbolState == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "explicit strategy state requires PairUpdateHooks.SymbolState or a bound catalog")
 	}
 	strategyState.ensureMaps()
-	exchange, runtimeExplicit := resolveStratExchange(req.Exchange, admissionState, hooks.SymbolState, hooks)
-	var stgPairTfs map[string]map[string]string
+	exchange := req.Exchange
+	if exchange == nil {
+		exchange = hooks.Exchange
+	}
+	var stgPairTfs map[string]map[int32]string
 	var tfSecs map[string]int
 	if admissionState != nil {
 		admissionState.EnsureRuntimeMaps()
@@ -221,15 +150,14 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 		tfSecs = admissionState.TimeFrameSecondsSnapshot()
 		defer admissionState.ReplaceTimeFrameState(tfSecs, stgPairTfs)
 	} else {
-		tfSecs, stgPairTfs = core.LegacyTimeFrameStateSnapshot()
-		defer core.ReplaceLegacyTimeFrameState(tfSecs, stgPairTfs)
+		return nil, errs.NewMsg(core.ErrRunTime, "pair updates require the runtime core state")
 	}
 	res := &PairUpdateResult{ExitOrders: map[string][]*ormo.InOutOrder{}}
-	adds, err := parsePairsForState(strategyState, req.Add...)
+	adds, err := resolvePairNames(strategyState, req.Strat.Policy, req.Add...)
 	if err != nil {
 		return nil, err
 	}
-	removes, err := parsePairsForState(strategyState, req.Remove...)
+	removes, err := resolvePairNames(strategyState, req.Strat.Policy, req.Remove...)
 	if err != nil {
 		return nil, err
 	}
@@ -242,24 +170,24 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 	}()
 	curMap, ok := stgPairTfs[req.Strat.Name]
 	if !ok {
-		curMap = map[string]string{}
+		curMap = map[int32]string{}
 		stgPairTfs[req.Strat.Name] = curMap
 	}
-	allowedSet := map[string]bool{}
+	allowedSet := map[int32]bool{}
 	if !req.ForceAdd {
 		basePairs := admissionPairs(admissionState)
-		candidates := make([]string, 0, len(basePairs)+len(adds))
-		seen := map[string]bool{}
-		for _, pair := range basePairs {
-			if !seen[pair] {
-				seen[pair] = true
-				candidates = append(candidates, pair)
+		candidates := make([]*orm.Instrument, 0, len(basePairs)+len(adds))
+		seen := map[int32]bool{}
+		for _, sid := range basePairs {
+			if ins := hooks.SymbolState.BySID(sid); ins != nil && !seen[sid] {
+				seen[sid] = true
+				candidates = append(candidates, ins)
 			}
 		}
-		for _, pair := range adds {
-			if !seen[pair] {
-				seen[pair] = true
-				candidates = append(candidates, pair)
+		for _, ins := range adds {
+			if !seen[ins.ID] {
+				seen[ins.ID] = true
+				candidates = append(candidates, ins)
 			}
 		}
 		pol := *req.Strat.Policy
@@ -269,13 +197,12 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 			return nil, err
 		}
 		for _, p := range allowedPairs {
-			allowedSet[p] = true
+			allowedSet[p.ID] = true
 		}
 	}
-	if explicitStrategyState && admissionState != nil && admissionState.BackTestMode && hooks.LookupSymbol != nil {
-		for _, pair := range adds {
-			exs, _ := hooks.LookupSymbol(pair)
-			if err := checkBacktestTradingMarket(admissionState, exs); err != nil {
+	if admissionState != nil && admissionState.BackTestMode {
+		for _, exs := range adds {
+			if err := checkBacktestTradingMarket(admissionState, hooks.SymbolState, exs); err != nil {
 				return nil, err
 			}
 		}
@@ -283,11 +210,11 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 	if req.CloseOnRemove && hooks.ExitOrders == nil {
 		// Validate before any side effect (open limits, unwatch, shutdown).
 		for _, pair := range removes {
-			tf, ok := curMap[pair]
+			tf, ok := curMap[pair.ID]
 			if !ok {
 				continue
 			}
-			envKey := pair + "_" + tf
+			envKey := EnvKey{Sid: pair.ID, TF: tf}
 			for _, accJobs := range strategyState.accJobs {
 				job := accJobs[envKey][req.Strat.Name]
 				if job == nil {
@@ -301,40 +228,41 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 		}
 	}
 	removals := make([]pairRemoval, 0, len(removes))
-	pendingUnwatches := make(map[string][]string)
+	pendingUnwatches := make(map[string][]int32)
 	shutdownJobs := make([]*StratJob, 0, len(removes))
-	pendingScores := map[string]bool{}
+	pendingScores := map[int32]bool{}
 	for _, pair := range adds {
-		if _, exists := curMap[pair]; exists {
-			res.Skipped = append(res.Skipped, pair)
+		if _, exists := curMap[pair.ID]; exists {
+			res.Skipped = append(res.Skipped, strategyState.pairName(pair))
 			continue
 		}
-		_, exErr := hooks.LookupSymbol(pair)
-		if exErr != nil {
-			res.Skipped = append(res.Skipped, pair)
-			res.Warnings = append(res.Warnings, exErr.Short())
-			continue
-		}
-		pendingScores[pair] = true
+		pendingScores[pair.ID] = true
 	}
-	pairTfScores := map[string]map[string]float64{}
+	pairTfScores := map[int32]map[string]float64{}
 	if len(pendingScores) > 0 {
-		pairs := utils.KeysOfMap(pendingScores)
-		var scores map[string]map[string]float64
+		pairs := make([]*orm.Instrument, 0, len(pendingScores))
+		for _, ins := range adds {
+			if pendingScores[ins.ID] {
+				pairs = append(pairs, ins)
+				delete(pendingScores, ins.ID)
+				pendingScores[ins.ID] = true
+			}
+		}
+		var scores map[int32]map[string]float64
 		var err *errs.Error
 		// A dynamically supplied strategy may be updated before it is inserted
 		// into the runtime registry. Use its own policy projection for scoring
 		// rather than consulting the process-wide config.
-		if runtimeExplicit && strategyState != nil && strategyState.Config == nil && req.Strat.Policy != nil && len(req.Strat.Policy.RunTimeframes) > 0 {
-			if exchange == nil {
-				return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required to score strategy pairs")
-			}
+		if strategyState.Config == nil && req.Strat.Policy != nil && len(req.Strat.Policy.RunTimeframes) > 0 {
 			cfg := &config.Config{
 				RunTimeframes: req.Strat.Policy.RunTimeframes,
 			}
+			if err = requirePairVenues(strategyState, hooks.SymbolState, exchange, pairs); err != nil {
+				return nil, err
+			}
 			scores, err = calcPairTfScoresWithConfig(strategyState, cfg, hooks.SymbolState, exchange, runtimeTimeMSFor(strategyState), pairs)
 		} else {
-			scores, err = calcPairTfScoresForRuntime(strategyState, hooks.SymbolState, exchange, runtimeExplicit, pairs)
+			scores, err = calcPairTfScoresForRuntime(strategyState, hooks.SymbolState, exchange, pairs)
 		}
 		if err != nil {
 			return nil, err
@@ -353,32 +281,33 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 			}
 		}
 	}
-	logWarm := func(pair, tf string, num int) {}
+	logWarm := func(sid int32, tf string, num int) {}
 	dirt := req.Strat.Policy.OdDirt()
 	type pairAddition struct {
-		pair, tf        string
+		pair            *orm.Instrument
+		tf              string
 		publish, cancel func()
 	}
 	var additions []pairAddition
-	preparedPairs := make(map[string]bool)
-	for _, pair := range adds {
+	preparedPairs := make(map[int32]bool)
+	for _, exs := range adds {
+		pair := exs.ID
 		if _, exists := curMap[pair]; exists || preparedPairs[pair] {
 			continue
 		}
 		if !req.ForceAdd && !allowedSet[pair] {
-			res.Skipped = append(res.Skipped, pair)
+			res.Skipped = append(res.Skipped, strategyState.pairName(exs))
 			res.Warnings = append(res.Warnings, "pair not allowed by pairlist/filters")
 			continue
 		}
 		scores := pairTfScores[pair]
-		tf := req.Strat.pickTimeFrame(pair, scores)
+		tf := req.Strat.pickTimeFrame(exs.Symbol, scores)
 		if tf == "" {
-			res.Skipped = append(res.Skipped, pair)
+			res.Skipped = append(res.Skipped, strategyState.pairName(exs))
 			res.Warnings = append(res.Warnings, "no valid timeframe")
 			continue
 		}
-		exs, _ := hooks.LookupSymbol(pair)
-		envKey := pair + "_" + tf
+		envKey := Key(exs, tf)
 		env, exists := strategyState.Env(envKey)
 		if !exists {
 			env = newBarEnvForState(strategyState, admissionState, exs, tf)
@@ -394,7 +323,7 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 			return nil, err
 		}
 		preparedPairs[pair] = true
-		additions = append(additions, pairAddition{pair: pair, tf: tf, cancel: cancel, publish: func() {
+		additions = append(additions, pairAddition{pair: exs, tf: tf, cancel: cancel, publish: func() {
 			if !exists {
 				strategyState.SetEnv(envKey, env)
 			}
@@ -404,16 +333,16 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 	for _, addition := range additions {
 		pair, tf := addition.pair, addition.tf
 		addition.publish()
-		items, ok := strategyState.pairStrats[pair]
+		items, ok := strategyState.pairStrats[pair.ID]
 		if !ok {
 			items = map[string]*TradeStrat{}
-			strategyState.pairStrats[pair] = items
+			strategyState.pairStrats[pair.ID] = items
 		}
 		items[req.Strat.Name] = req.Strat
-		curMap[pair] = tf
-		enableAdmissionPair(admissionState, pair)
+		curMap[pair.ID] = tf
+		enableAdmissionPair(admissionState, pair.ID)
 		if len(req.Strat.WsSubs) > 0 {
-			envKey := pair + "_" + tf
+			envKey := Key(pair, tf)
 			for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
 				jobsMap := strategyState.accJobs[acc]
 				if stgMap, ok := jobsMap[envKey]; ok {
@@ -428,15 +357,15 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 		if _, ok := tfSecs[tf]; !ok {
 			tfSecs[tf] = utils2.TFToSecs(tf)
 		}
-		res.Added = append(res.Added, pair)
+		res.Added = append(res.Added, strategyState.pairName(pair))
 	}
 	for _, pair := range removes {
-		tf, ok := curMap[pair]
+		tf, ok := curMap[pair.ID]
 		if !ok {
-			res.Skipped = append(res.Skipped, pair)
+			res.Skipped = append(res.Skipped, strategyState.pairName(pair))
 			continue
 		}
-		envKey := pair + "_" + tf
+		envKey := EnvKey{Sid: pair.ID, TF: tf}
 		for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
 			accJobs := strategyState.accJobs[acc]
 			if stgMap, ok := accJobs[envKey]; ok {
@@ -470,7 +399,7 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 			}
 		}
 		if !req.CloseOnRemove {
-			res.Removed = append(res.Removed, pair)
+			res.Removed = append(res.Removed, strategyState.pairName(pair))
 		}
 	}
 	unlockJobsWriteForState(strategyState)
@@ -506,7 +435,7 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 					// The job remains in AccJobs as the callback route for the
 					// pending exit. FinalizePairRotation removes it after the
 					// terminal order event.
-					res.Removed = append(res.Removed, removal.pair)
+					res.Removed = append(res.Removed, strategyState.pairName(removal.pair))
 					continue
 				}
 				delete(stgMap, removal.name)
@@ -514,24 +443,24 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 					delete(accJobs, removal.envKey)
 				}
 			}
-			delete(curMap, removal.pair)
-			if items := strategyState.pairStrats[removal.pair]; items != nil && items[removal.name] == req.Strat {
+			delete(curMap, removal.pair.ID)
+			if items := strategyState.pairStrats[removal.pair.ID]; items != nil && items[removal.name] == req.Strat {
 				delete(items, removal.name)
 				if len(items) == 0 {
-					delete(strategyState.pairStrats, removal.pair)
+					delete(strategyState.pairStrats, removal.pair.ID)
 				}
 			}
 			used := false
 			for _, stgMap := range stgPairTfs {
-				if _, ok := stgMap[removal.pair]; ok {
+				if _, ok := stgMap[removal.pair.ID]; ok {
 					used = true
 					break
 				}
 			}
 			if !used {
-				setAdmissionPair(admissionState, removal.pair, false)
+				setAdmissionPair(admissionState, removal.pair.ID, false)
 			}
-			res.Removed = append(res.Removed, removal.pair)
+			res.Removed = append(res.Removed, strategyState.pairName(removal.pair))
 		}
 	}
 	allWarms := collectAllWarmsLockedWithState(strategyState)
@@ -545,30 +474,26 @@ func (m *PairUpdateManager) Apply(req PairUpdateReq) (*PairUpdateResult, *errs.E
 	return res, nil
 }
 
-func collectAllWarmsLocked() Warms {
-	return collectAllWarmsLockedWithState(legacyStateView())
-}
-
 func collectAllWarmsLockedWithState(strategyState *State) Warms {
+	all := make(Warms)
 	if strategyState == nil {
-		strategyState = legacyStateView()
+		return all
 	}
 	strategyState.ensureMaps()
-	all := make(Warms)
 	for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, nil)) {
 		accJobs := strategyState.accJobs[acc]
 		for _, stgMap := range accJobs {
 			for _, job := range stgMap {
-				pair := job.Symbol.Symbol
+				pair := job.Ins.ID
 				tf := job.TimeFrame
 				all.Update(pair, tf, job.Strat.WarmupNum)
 				matchTf := strategyState.refineTimeFrame(job.Strat.Name, tf)
 				all.Update(pair, matchTf, 0)
 				for _, sub := range CollectDataSubs(job) {
-					if sub == nil || orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline || sub.ExSymbol == nil {
+					if sub == nil || orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline || sub.Ins == nil {
 						continue
 					}
-					all.Update(sub.ExSymbol.Symbol, sub.TimeFrame, sub.WarmupNum)
+					all.Update(sub.Ins.ID, sub.TimeFrame, sub.WarmupNum)
 				}
 			}
 		}

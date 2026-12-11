@@ -12,7 +12,6 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -32,15 +31,15 @@ func (f *BaseFilter) GetName() string {
 	return f.Name
 }
 
-func (f *AgeFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.filterWithRuntimeDeps(nil, symbols, timeMS)
+// errNeedRuntime is returned by the dependency-free IFilter methods of filters
+// that read symbols, history or exchange metadata: those only run through
+// RuntimeFilter with one runtime's dependencies.
+func errNeedRuntime(name string) *errs.Error {
+	return errs.NewMsg(core.ErrRunTime, "pair filter %s requires runtime dependencies", name)
 }
 
-func (f *AgeFilter) FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	if state == nil {
-		return f.filterWithRuntimeDeps(nil, symbols, timeMS)
-	}
-	return f.filterWithRuntimeDeps(&RuntimeDeps{Symbols: state, Exchange: exchange}, symbols, timeMS)
+func (f *AgeFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
+	return nil, errNeedRuntime(f.Name)
 }
 
 func (f *AgeFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
@@ -51,59 +50,50 @@ func (f *AgeFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, t
 	if f.Min == 0 && f.Max == 0 {
 		return symbols, nil
 	}
-	var state *orm.SymbolState
-	var exchange banexg.BanExchange
-	var coreState *core.State
-	if deps != nil {
-		state = deps.Symbols
-		exchange = deps.Exchange
-		coreState = deps.Core
-		if state == nil {
-			return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for age filter")
-		}
-		if f.AllowEmpty && coreState == nil {
-			return nil, errs.NewMsg(core.ErrRunTime, "runtime core state is required for age filter with allow_empty")
-		}
+	if deps == nil {
+		return nil, errNeedRuntime(f.Name)
+	}
+	state, exchange, coreState := deps.Symbols, deps.Exchange, deps.Core
+	if state == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for age filter")
+	}
+	if f.AllowEmpty && coreState == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime core state is required for age filter with allow_empty")
 	}
 	if exchange == nil {
-		if deps != nil {
-			return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for age filter")
-		}
-		exchange = exg.Default
+		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for age filter")
 	}
 	dayMs := int64(utils2.TFToSecs("1d") * 1000)
 	result := make([]string, 0, len(symbols))
 	exInfo := exchange.Info()
-	var exsMap map[int32]*orm.ExSymbol
-	if state == nil {
-		exsMap = orm.GetExSymbols(core.ExgName, core.Market)
+	var exsMap map[int32]*orm.Instrument
+	if deps.Market != nil {
+		exsMap = state.ListMarket(deps.Market)
 	} else {
-		exsMap = state.GetExSymbols(exInfo.ID, exInfo.MarketType)
+		exsMap = state.ListSession(exInfo.ID, exInfo.MarketType)
 	}
 	var sess *orm.Queries
 	var conn *pgxpool.Conn
 	var err *errs.Error
-	if deps != nil && deps.Storage != nil {
+	if deps.Storage != nil {
 		sess, conn, err = deps.Storage.Conn(context.Background())
-	} else if state != nil {
-		sess, conn, err = state.Conn(context.Background())
 	} else {
-		sess, conn, err = orm.Conn(nil)
+		sess, conn, err = state.Conn(context.Background())
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Release()
-	pairMap := make(map[string]*orm.ExSymbol)
+	pairMap := make(map[string]*orm.Instrument)
 	for _, exs := range exsMap {
 		pairMap[exs.Symbol] = exs
 	}
-	careMap := make(map[int32]*orm.ExSymbol)
+	careMap := make(map[int32]*orm.Instrument)
 	for _, p := range symbols {
 		if exs, ok := pairMap[p]; ok {
 			careMap[exs.ID] = exs
 		} else {
-			return nil, errs.NewMsg(errs.CodeNoMarketForPair, "unknown %v", p)
+			return nil, errs.NewMsg(errs.CodeSymbolInvalid, "unknown %v", p)
 		}
 	}
 	err = orm.EnsureListDatesWithState(sess, state, exchange, careMap, nil)
@@ -119,11 +109,7 @@ func (f *AgeFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, t
 				continue
 			} else if f.Min > 0 && days < f.Min {
 				if f.AllowEmpty {
-					if coreState != nil {
-						coreState.SetPairBanUntil(exs.Symbol, minStartMS)
-					} else {
-						core.SetLegacyPairBanUntil(exs.Symbol, minStartMS)
-					}
+					coreState.SetPairBanUntil(exs.ID, minStartMS)
 				} else {
 					continue
 				}
@@ -142,15 +128,21 @@ func (f *AgeFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, t
 	return result, nil
 }
 
-func (f *VolumePairFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.filterWithRuntimeDeps(nil, symbols, timeMS)
+// Validate checks the configuration when the filter is created.
+func (f *VolumePairFilter) Validate() *errs.Error {
+	if f.TopBy != "" && !slices.Contains(config.UniverseTopBys, f.TopBy) {
+		return errs.NewMsg(core.ErrBadConfig, "%s: unknown top_by %q, expected one of: %s", f.Name, f.TopBy, strings.Join(config.UniverseTopBys, ", "))
+	}
+	if f.BackPeriod != "" {
+		if secs, err := utils2.TFToSecSafe(f.BackPeriod); err != nil || secs <= 0 {
+			return errs.NewMsg(core.ErrBadConfig, "%s: bad back_period %q, want a number and a unit like 20d or 4h", f.Name, f.BackPeriod)
+		}
+	}
+	return nil
 }
 
-func (f *VolumePairFilter) FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	if state == nil {
-		return f.filterWithRuntimeDeps(nil, symbols, timeMS)
-	}
-	return f.filterWithRuntimeDeps(&RuntimeDeps{Symbols: state, Exchange: exchange}, symbols, timeMS)
+func (f *VolumePairFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
+	return nil, errNeedRuntime(f.Name)
 }
 
 func (f *VolumePairFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
@@ -158,34 +150,29 @@ func (f *VolumePairFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []st
 }
 
 func (f *VolumePairFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	var state *orm.SymbolState
-	var exchange banexg.BanExchange
-	var cfg *config.Config
-	if deps != nil {
-		state = deps.Symbols
-		exchange = deps.Exchange
-		cfg = deps.Config
-		if state == nil {
-			return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for volume filter")
-		}
-		if exchange == nil {
-			return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume filter")
-		}
-		if cfg == nil {
-			return nil, errs.NewMsg(core.ErrBadConfig, "runtime config is required for volume filter")
-		}
-	}
-	var klineOptions orm.KlineRuntimeOptions
 	if deps == nil {
-		klineOptions = orm.LegacyKlineRuntimeOptions()
-	} else {
-		klineOptions = orm.NewKlineRuntimeOptions(deps.Core, cfg, runtimeFilterNow(deps, timeMS), deps.Storage)
+		return nil, errNeedRuntime(f.Name)
 	}
-	var symbolVols []*SymbolVol
-	backTf, backNum := utils.SecsToTfNum(utils2.TFToSecs(f.BackPeriod))
-	var err *errs.Error
-	symbolVols, err = getSymbolVolsWithOptions(state, exchange, symbols, backTf, backNum, timeMS, true, klineOptions)
+	state, exchange, cfg := deps.Symbols, deps.Exchange, deps.Config
+	if state == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for volume filter")
+	}
+	if exchange == nil {
+		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume filter")
+	}
+	if cfg == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config is required for volume filter")
+	}
+	backTf, backNum, err := deps.lookback(f.BackPeriod)
 	if err != nil {
+		return nil, err
+	}
+	symbolVols, err := deps.symbolVols(symbols, f.TopBy, backTf, backNum, timeMS, true)
+	if err != nil {
+		return nil, err
+	}
+	// turnover is compared and cut in the account base currency, whatever currencies the instruments are quoted in
+	if err = deps.toBaseCurrency(symbolVols, f.TopBy, timeMS, f.TopBy != ""); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(symbolVols, compareSymbolVol)
@@ -202,11 +189,7 @@ func (f *VolumePairFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []st
 			break
 		}
 	}
-	showLog := ShowLog
-	if deps != nil {
-		showLog = deps.ShowLog
-	}
-	resPairs, _ := filterByMinCostWithRuntime(exchange, symbolVols, cfg, showLog)
+	resPairs, _ := filterByMinCostWithRuntime(exchange, symbolVols, cfg, deps.ShowLog)
 	if f.LimitRate > 0 && f.LimitRate < 1 {
 		num := int(math.Round(f.LimitRate * float64(len(resPairs))))
 		resPairs = resPairs[:num]
@@ -217,48 +200,28 @@ func (f *VolumePairFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []st
 	return resPairs, nil
 }
 
-func (f *VolumePairFilter) GenSymbolsWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]string, *errs.Error) {
-	var state *orm.SymbolState
-	var exchange banexg.BanExchange
-	var cfg *config.Config
-	if deps != nil {
-		state = deps.Symbols
-		exchange = deps.Exchange
-		cfg = deps.Config
-	}
-	if exchange == nil {
-		if deps != nil {
-			return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume pair producer")
-		}
-		exchange = exg.Default
-	}
-	marketMap := exchange.GetCurMarkets()
-	pairs := volumeMarketSymbolsWithConfig(marketMap, cfg)
+// Produce lists the instruments the scoped market has on its data venue and ranks them by turnover.
+func (f *VolumePairFilter) Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
 	if deps == nil {
-		return f.filterWithRuntimeDeps(nil, pairs, timeMS)
+		return nil, errNeedRuntime(f.Name)
 	}
+	state, exchange, cfg := deps.Symbols, deps.Exchange, deps.Config
+	if exchange == nil {
+		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume pair producer")
+	}
+	pairs := volumeMarketSymbols(deps, exchange, cfg)
 	if err := orm.EnsureCurSymbolsWithRuntimeConfig(state, exchange, pairs, cfg, deps.DataDir, deps.Core); err != nil {
 		return nil, err
 	}
-	copyDeps := *deps
-	copyDeps.Symbols = state
-	copyDeps.Exchange = exchange
-	copyDeps.Config = cfg
-	return f.filterWithRuntimeDeps(&copyDeps, pairs, timeMS)
+	ranked, err := f.filterWithRuntimeDeps(deps, pairs, timeMS)
+	if err != nil {
+		return nil, err
+	}
+	return &Production{Symbols: ranked}, nil
 }
 
-func depsCore(deps *RuntimeDeps) *core.State {
-	if deps == nil {
-		return nil
-	}
-	return deps.Core
-}
-
-func (d *RuntimeDeps) querySeries(exs *orm.ExSymbol, timeframe string, startMS, endMS int64, limit int) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
-	if d == nil {
-		return orm.GetSeries(exs, timeframe, startMS, endMS, limit, false)
-	}
-	if d.Symbols == nil {
+func (d *RuntimeDeps) querySeries(exs *orm.Instrument, timeframe string, startMS, endMS int64, limit int) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
+	if d == nil || d.Symbols == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for historical filter")
 	}
 	var sess *orm.Queries
@@ -273,7 +236,7 @@ func (d *RuntimeDeps) querySeries(exs *orm.ExSymbol, timeframe string, startMS, 
 		return nil, nil, err
 	}
 	defer conn.Release()
-	sess = sess.WithSeriesSymbolState(d.Symbols).WithExchange(d.Exchange).WithKlineRuntimeOptions(
+	sess = sess.WithSeriesCatalog(d.Symbols).WithExchange(d.Exchange).WithKlineRuntimeOptions(
 		orm.NewKlineRuntimeOptions(d.Core, d.Config, runtimeFilterNow(d, endMS), d.Storage))
 	return sess.GetSeries(exs, timeframe, startMS, endMS, limit, false)
 }
@@ -282,6 +245,8 @@ type SymbolVol struct {
 	Symbol string
 	Vol    float64
 	Price  float64
+	// Rate converts an amount in the instrument's quote currency into the account base currency; 0 = 1.
+	Rate float64
 }
 
 func compareSymbolVol(a, b *SymbolVol) int {
@@ -291,70 +256,68 @@ func compareSymbolVol(a, b *SymbolVol) int {
 	return cmp.Compare(a.Symbol, b.Symbol)
 }
 
-func GetSymbolVols(symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error) {
-	return GetSymbolVolsWithSymbolState(nil, exg.Default, symbols, tf, num, endMS, withEmpty)
-}
-
-func GetSymbolVolsWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error) {
-	return getSymbolVolsWithOptions(state, exchange, symbols, tf, num, endMS, withEmpty,
-		orm.LegacyKlineRuntimeOptions())
-}
-
 // GetSymbolVolsWithRuntimeDeps loads historical volume using the supplied
 // runtime policy. The explicit path never snapshots package-level backtest,
 // download, clock, or storage settings.
 func GetSymbolVolsWithRuntimeDeps(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error) {
-	if deps == nil {
-		return GetSymbolVolsWithSymbolState(nil, exg.Default, symbols, tf, num, endMS, withEmpty)
-	}
-	if deps.Symbols == nil {
+	if deps == nil || deps.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for volume data")
 	}
-	if deps.Exchange == nil {
-		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume data")
+	if !deps.scoped() {
+		// every market reads its own data venue; the result keeps market order
+		var res []*SymbolVol
+		groups, err := deps.splitByMarket(symbols)
+		if err != nil {
+			return nil, err
+		}
+		for _, group := range groups {
+			if len(group.pairs) == 0 {
+				continue
+			}
+			part, partErr := GetSymbolVolsWithRuntimeDeps(group.deps, group.pairs, tf, num, endMS, withEmpty)
+			if partErr != nil {
+				return nil, partErr
+			}
+			res = append(res, part...)
+		}
+		return res, nil
 	}
-	storage := deps.Storage
-	if storage == nil {
-		storage = deps.Symbols.Storage()
-	}
-	options := orm.NewKlineRuntimeOptions(deps.Core, deps.Config, runtimeFilterNow(deps, endMS), storage)
-	return getSymbolVolsWithOptions(deps.Symbols, deps.Exchange, symbols, tf, num, endMS, withEmpty, options)
+	return deps.symbolVols(symbols, "", tf, num, endMS, withEmpty)
 }
 
-func getSymbolVolsWithOptions(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, tf string, num int,
-	endMS int64, withEmpty bool, options orm.KlineRuntimeOptions,
-) ([]*SymbolVol, *errs.Error) {
-	if exchange == nil && options.Storage != nil {
+// symbolVols loads the last num bars of timeframe tf before endMS of every symbol and averages the ranking
+// value of topBy over them (see barValue). An instrument with fewer bars is empty (value 0) when withEmpty.
+func (d *RuntimeDeps) symbolVols(symbols []string, topBy, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error) {
+	if d == nil || d.Symbols == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for volume data")
+	}
+	if d.Exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "exchange is required for volume data")
 	}
-	var symbolVols = make([]*SymbolVol, 0)
-	callBack := func(symbol string, _ string, klines []*banexg.Kline, adjs []*orm.AdjInfo) {
+	symbolVols := make([]*SymbolVol, 0)
+	handle := func(symbol string, klines []*banexg.Kline) {
 		if len(klines) == 0 || len(klines) < num {
 			if withEmpty {
-				symbolVols = append(symbolVols, &SymbolVol{symbol, 0, 0})
+				symbolVols = append(symbolVols, &SymbolVol{Symbol: symbol})
 			}
-		} else {
-			total := float64(0)
-			slices.Reverse(klines)
-			if len(klines) > num {
-				klines = klines[:num]
-			}
-			for _, k := range klines {
-				total += k.Close * k.Volume
-			}
-			vol := total / float64(len(klines))
-			// 已倒序，选择第一个最近价格；此价格可能不是实时最新价格，但为保持品种刷新历史一致性，应固定使用此价格
-			price := klines[0].Close
-			if withEmpty || vol > 0 {
-				symbolVols = append(symbolVols, &SymbolVol{symbol, vol, price})
-			}
+			return
+		}
+		total := float64(0)
+		slices.Reverse(klines)
+		if len(klines) > num {
+			klines = klines[:num]
+		}
+		for _, k := range klines {
+			total += barValue(topBy, k)
+		}
+		vol := total / float64(len(klines))
+		// 已倒序，选择第一个最近价格；此价格可能不是实时最新价格，但为保持品种刷新历史一致性，应固定使用此价格
+		price := klines[0].Close
+		if withEmpty || vol > 0 {
+			symbolVols = append(symbolVols, &SymbolVol{Symbol: symbol, Vol: vol, Price: price})
 		}
 	}
-	if exchange == nil {
-		exchange = exg.Default
-	}
-	err := orm.FastBulkOHLCVWithSymbolStateAndOptions(state, exchange, symbols, tf, 0, endMS, num, callBack, options)
-	if err != nil {
+	if err := d.loadBars(symbols, tf, num, endMS, handle); err != nil {
 		return nil, err
 	}
 	if len(symbolVols) == 0 {
@@ -363,36 +326,72 @@ func getSymbolVolsWithOptions(state *orm.SymbolState, exchange banexg.BanExchang
 	return symbolVols, nil
 }
 
-func runtimeFilterNow(deps *RuntimeDeps, fallback int64) int64 {
-	if deps != nil {
-		if deps.Clock != nil {
-			return deps.Clock.TimeMS()
-		}
-		return 0
+// loadBars hands the last num bars of timeframe tf before endMS of every symbol to handle: RuntimeDeps.LoadBars
+// when set, else the stored bars (downloaded first when the runtime allows it).
+func (d *RuntimeDeps) loadBars(symbols []string, tf string, num int, endMS int64, handle func(string, []*banexg.Kline)) *errs.Error {
+	if d.LoadBars != nil {
+		return d.LoadBars(d, symbols, tf, num, endMS, handle)
 	}
-	return fallback
+	storage := d.Storage
+	if storage == nil {
+		storage = d.Symbols.Storage()
+	}
+	options := orm.NewKlineRuntimeOptions(d.Core, d.Config, runtimeFilterNow(d, endMS), storage)
+	return orm.FastBulkOHLCVWithSymbolStateAndOptions(d.Symbols, d.Exchange, symbols, tf, 0, endMS, num,
+		func(symbol, _ string, klines []*banexg.Kline, _ []*orm.AdjInfo) { handle(symbol, klines) }, options)
 }
 
-func filterByMinCost(symbols []*SymbolVol) ([]string, map[string]float64) {
-	return filterByMinCostWithExchange(exg.Default, symbols)
+// barValue is the ranking value of one bar. top_by amount / quote use the turnover column the bar family
+// stores (crypto `quote`, stock and future `amount`, both read as Kline.Quote); a bar that carries none, and the
+// default ranking (""), value the bar as close * volume. top_by volume uses the traded volume.
+func barValue(topBy string, k *banexg.Kline) float64 {
+	switch topBy {
+	case config.TopByVolume:
+		return k.Volume
+	case config.TopByAmount, config.TopByQuote:
+		if k.Quote > 0 {
+			return k.Quote
+		}
+	}
+	return k.Close * k.Volume
 }
 
-func filterByMinCostWithExchange(exchange banexg.BanExchange, symbols []*SymbolVol) ([]string, map[string]float64) {
-	return filterByMinCostWithRuntime(exchange, symbols, nil, ShowLog)
+// lookback turns a back_period into the bars to read. Periods are counted in the market's own trading time: Nd
+// is the last N trading days (N daily bars), a period below a day is that many bars of the hour/minute
+// timeframe. On a market that trades around the clock a week or a month is 7 or 30 days as before; on a market
+// with a trading calendar they are ambiguous (5 or 7 trading days?) and rejected: write the days.
+func (d *RuntimeDeps) lookback(period string) (string, int, *errs.Error) {
+	if period == "" {
+		period = "1d"
+	}
+	secs, err := utils2.TFToSecSafe(period)
+	if err != nil || secs <= 0 {
+		return "", 0, errs.NewMsg(core.ErrBadConfig, "bad back_period %q, want a number and a unit like 20d or 4h", period)
+	}
+	if secs >= 7*utils2.SecsDay && !d.aroundTheClock() && !strings.HasSuffix(period, "d") {
+		return "", 0, errs.NewMsg(core.ErrBadConfig,
+			"back_period %q is ambiguous on market %s, which has a trading calendar: count trading days (e.g. %dd)",
+			period, d.marketLabel(), secs/utils2.SecsDay)
+	}
+	tf, num := utils.SecsToTfNum(secs)
+	return tf, num, nil
+}
+
+func runtimeFilterNow(deps *RuntimeDeps, _ int64) int64 {
+	if deps != nil && deps.Clock != nil {
+		return deps.Clock.TimeMS()
+	}
+	return 0
 }
 
 func filterByMinCostWithRuntime(exchange banexg.BanExchange, symbols []*SymbolVol, cfg *config.Config, showLog bool) ([]string, map[string]float64) {
 	res := make([]string, 0, len(symbols))
 	skip := make(map[string]float64)
-	if exchange == nil {
-		exchange = exg.Default
+	if cfg == nil {
+		cfg = &config.Config{}
 	}
 	accCost := float64(0)
-	accounts := config.Accounts
-	if cfg != nil {
-		accounts = cfg.Accounts
-	}
-	for name, account := range accounts {
+	for name, account := range cfg.Accounts {
 		if account.NoTrade {
 			continue
 		}
@@ -406,7 +405,7 @@ func filterByMinCostWithRuntime(exchange banexg.BanExchange, symbols []*SymbolVo
 		accCost = stakeAmount(cfg, "default", nil)
 	}
 	for _, item := range symbols {
-		mar, err := orm.LookupExchangeMarketForConfig(exchange, item.Symbol, cfg)
+		mar, err := orm.LookupVenueMarket(exchange, item.Symbol)
 		if err != nil {
 			if showLog {
 				log.Warn("no market found", zap.String("symbol", item.Symbol))
@@ -414,15 +413,14 @@ func filterByMinCostWithRuntime(exchange banexg.BanExchange, symbols []*SymbolVo
 			skip[item.Symbol] = 0
 			continue
 		}
-		if mar.Limits == nil || mar.Limits.Amount == nil {
-			skip[item.Symbol] = 0
-			continue
-		}
 		minAmt := mar.Limits.Amount.Min
 		minCost := minAmt * item.Price
 		// 部分市场只给出最小名义价值（Amount.Min 为 0），取两者较大者
-		if mar.Limits.Cost != nil && mar.Limits.Cost.Min > minCost {
+		if mar.Limits.Cost.Min > minCost {
 			minCost = mar.Limits.Cost.Min
+		}
+		if item.Rate > 0 {
+			minCost *= item.Rate // the stake is in the base currency, the market's limits in its quote currency
 		}
 		if accCost < minCost {
 			skip[item.Symbol] = minCost
@@ -443,9 +441,6 @@ func filterByMinCostWithRuntime(exchange banexg.BanExchange, symbols []*SymbolVo
 }
 
 func stakeAmount(cfg *config.Config, name string, account *config.AccountConfig) float64 {
-	if cfg == nil {
-		return config.GetStakeAmount(name)
-	}
 	amount := cfg.StakeAmount
 	if account != nil && account.StakePctAmt > 0 {
 		amount = account.StakePctAmt
@@ -461,65 +456,43 @@ func stakeAmount(cfg *config.Config, name string, account *config.AccountConfig)
 	return amount
 }
 
-func (f *VolumePairFilter) GenSymbols(timeMS int64) ([]string, *errs.Error) {
-	return f.GenSymbolsWithSymbolState(nil, exg.Default, timeMS)
-}
-
-func (f *VolumePairFilter) GenSymbolsWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, timeMS int64) ([]string, *errs.Error) {
-	if exchange == nil {
-		exchange = exg.Default
-	}
-	symbols := volumeMarketSymbols(exchange.GetCurMarkets())
-	if len(symbols) == 0 {
-		return nil, errs.NewMsg(errs.CodeRunTime, "no symbols generate from VolumePairFilter")
-	}
-	return f.FilterWithSymbolState(state, exchange, symbols, timeMS)
-}
-
-func volumeMarketSymbols(markets banexg.MarketMap) []string {
-	return volumeMarketSymbolsWithConfig(markets, nil)
-}
-
-func volumeMarketSymbolsWithConfig(markets banexg.MarketMap, cfg *config.Config) []string {
+// volumeMarketSymbols lists the candidates of the volume producer: the venue's current tradable markets that the
+// scoped market accepts and that are quoted in one of its quote currencies (the market's `quote`, else the
+// configuration's quote currencies).
+func volumeMarketSymbols(deps *RuntimeDeps, exchange banexg.BanExchange, cfg *config.Config) []string {
+	markets := exchange.GetCurMarkets()
 	pairs := make([]string, 0, len(markets))
-	stakeCurrencies := config.StakeCurrencyMap
-	if cfg != nil {
-		stakeCurrencies = make(map[string]bool, len(cfg.StakeCurrency))
-		for _, currency := range cfg.StakeCurrency {
-			stakeCurrencies[currency] = true
-		}
+	var quotes []string
+	if deps.Market != nil {
+		quotes = deps.Market.Quotes
 	}
+	if len(quotes) == 0 && cfg != nil {
+		quotes = cfg.QuoteCurrencies()
+	}
+	info := exchange.Info()
 	for _, pair := range slices.Sorted(maps.Keys(markets)) {
-		quote := ""
-		if market := markets[pair]; market != nil {
-			quote = market.Quote
+		market := markets[pair]
+		if market == nil || !slices.Contains(quotes, market.Quote) {
+			continue
 		}
-		if quote == "" {
-			_, quote, _, _ = core.SplitSymbol(pair)
+		if deps.Market != nil {
+			ins, err := orm.NewInstrument(info.ID, info, market)
+			if err != nil || !deps.Market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
+				continue
+			}
 		}
-		if _, ok := stakeCurrencies[quote]; ok {
-			pairs = append(pairs, pair)
-		}
+		pairs = append(pairs, pair)
 	}
 	return pairs
 }
 
 func (f *PriceFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.FilterWithSymbolState(nil, exg.Default, symbols, timeMS)
-}
-
-func (f *PriceFilter) FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return filterByOHLCVWithSymbolState(state, exchange, symbols, "1h", timeMS, 1, core.AdjFront, func(s string, klines []*banexg.Kline) bool {
-		if len(klines) == 0 {
-			return f.AllowEmpty
-		}
-		return f.validatePriceWithExchange(s, klines[len(klines)-1].Close, exchange)
-	})
+	return nil, errNeedRuntime(f.Name)
 }
 
 func (f *PriceFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
-		return f.FilterWithSymbolState(nil, exg.Default, symbols, timeMS)
+		return nil, errNeedRuntime(f.Name)
 	}
 	return filterByOHLCVWithRuntimeDeps(deps, symbols, "1h", timeMS, 1, core.AdjFront,
 		func(s string, klines []*banexg.Kline) bool {
@@ -530,13 +503,9 @@ func (f *PriceFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string,
 		})
 }
 
-func (f *PriceFilter) validatePrice(symbol string, price float64) bool {
-	return f.validatePriceWithExchange(symbol, price, exg.Default)
-}
-
 func (f *PriceFilter) validatePriceWithExchange(symbol string, price float64, exchange banexg.BanExchange) bool {
 	if exchange == nil {
-		exchange = exg.Default
+		return false
 	}
 	if f.Precision > 0 {
 		pip, err := exchange.PriceOnePip(symbol)
@@ -557,12 +526,8 @@ func (f *PriceFilter) validatePriceWithExchange(symbol string, price float64, ex
 			log.Error("PriceFilter drop, market not exist", zap.String("pair", symbol))
 			return false
 		}
-		minPrec := market.Precision.Amount
-		if minPrec > 0 {
-			if market.Precision.ModeAmount != banexg.PrecModeTickSize {
-				minPrec = math.Pow(0.1, minPrec)
-			}
-			unitVal := minPrec * price
+		if unit := buyUnit(market); unit > 0 {
+			unitVal := unit * price
 			if unitVal > f.MaxUnitValue {
 				log.Info("PriceFilter drop, unit value too small", zap.String("pair", symbol),
 					zap.Float64("uv", unitVal))
@@ -583,12 +548,27 @@ func (f *PriceFilter) validatePriceWithExchange(symbol string, price float64, ex
 	return true
 }
 
-func (f *RateOfChangeFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.FilterWithSymbolState(nil, exg.Default, symbols, timeMS)
+// buyUnit is the smallest quantity increment of a buy order: the venue's buy step (board lot of a stock), else
+// the amount precision step. 0 = unknown.
+func buyUnit(market *banexg.Market) float64 {
+	if market.Rules != nil && market.Rules.BuyQtyStep > 0 {
+		return market.Rules.BuyQtyStep
+	}
+	if lot := market.BoardLot(); lot > 1 {
+		return lot
+	}
+	if market.Precision == nil {
+		return 0
+	}
+	unit := market.Precision.Amount
+	if unit > 0 && market.Precision.ModeAmount != banexg.PrecModeTickSize {
+		unit = math.Pow(0.1, unit)
+	}
+	return unit
 }
 
-func (f *RateOfChangeFilter) FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return filterByOHLCVWithSymbolState(state, exchange, symbols, "1d", timeMS, f.BackDays, core.AdjFront, f.validate)
+func (f *RateOfChangeFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
+	return nil, errNeedRuntime(f.Name)
 }
 
 func (f *RateOfChangeFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
@@ -620,41 +600,10 @@ func (f *RateOfChangeFilter) validate(pair string, arr []*banexg.Kline) bool {
 	return true
 }
 
-func filterByOHLCV(symbols []string, timeFrame string, endMS int64, limit int, adj int, cb func(string, []*banexg.Kline) bool) ([]string, *errs.Error) {
-	return filterByOHLCVWithSymbolState(nil, exg.Default, symbols, timeFrame, endMS, limit, adj, cb)
-}
-
-func filterByOHLCVWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, timeFrame string, endMS int64, limit int, adj int, cb func(string, []*banexg.Kline) bool) ([]string, *errs.Error) {
-	if exchange == nil {
-		exchange = exg.Default
-	}
-	var has = make(map[string]struct{})
-	handle := func(pair string, _ string, arr []*banexg.Kline, adjs []*orm.AdjInfo) {
-		arr = orm.ApplyAdj(adjs, arr, adj, endMS, 0)
-		if cb(pair, arr) {
-			has[pair] = struct{}{}
-		}
-	}
-	err := orm.FastBulkOHLCVWithSymbolState(state, exchange, symbols, timeFrame, 0, endMS, limit, handle)
-	if err != nil {
-		return nil, err
-	}
-	var res = make([]string, 0, len(has))
-	for _, pair := range symbols {
-		if _, ok := has[pair]; ok {
-			res = append(res, pair)
-		}
-	}
-	return res, nil
-}
-
 func filterByOHLCVWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeFrame string, endMS int64, limit int,
 	adj int, cb func(string, []*banexg.Kline) bool,
 ) ([]string, *errs.Error) {
-	if deps == nil {
-		return filterByOHLCVWithSymbolState(nil, exg.Default, symbols, timeFrame, endMS, limit, adj, cb)
-	}
-	if deps.Exchange == nil {
+	if deps == nil || deps.Exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for historical filter")
 	}
 	if deps.Symbols == nil {
@@ -682,29 +631,23 @@ func filterByOHLCVWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeFrame
 }
 
 func (f *CorrelationFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.FilterWithSymbolState(nil, exg.Default, symbols, timeMS)
-}
-
-func (f *CorrelationFilter) FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.filterWithRuntimeDeps(nil, state, exchange, symbols, timeMS)
+	return nil, errNeedRuntime(f.Name)
 }
 
 func (f *CorrelationFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
-		return f.FilterWithSymbolState(nil, exg.Default, symbols, timeMS)
+		return nil, errNeedRuntime(f.Name)
 	}
 	return f.filterWithRuntimeDeps(deps, deps.Symbols, deps.Exchange, symbols, timeMS)
 }
 
-func (f *CorrelationFilter) filterWithRuntimeDeps(deps *RuntimeDeps, state *orm.SymbolState,
+func (f *CorrelationFilter) filterWithRuntimeDeps(deps *RuntimeDeps, state *orm.Catalog,
 	exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	if deps != nil {
-		if exchange == nil {
-			return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for correlation filter")
-		}
-		if state == nil {
-			return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for correlation filter")
-		}
+	if exchange == nil {
+		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for correlation filter")
+	}
+	if state == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for correlation filter")
 	}
 	if f.Timeframe == "" || f.BackNum == 0 || f.Max == 0 && f.TopN == 0 && f.TopRate == 0 {
 		return symbols, nil
@@ -717,23 +660,12 @@ func (f *CorrelationFilter) filterWithRuntimeDeps(deps *RuntimeDeps, state *orm.
 	var names = make([]string, 0, len(symbols))
 	var dataArr = make([][]float64, 0, len(symbols))
 	for _, pair := range symbols {
-		var exs *orm.ExSymbol
-		var err *errs.Error
-		if state == nil {
-			exs, err = orm.GetExSymbolCur(pair)
-		} else {
-			exs, err = state.GetExSymbolCur(pair)
-		}
+		exs, err := state.Resolve(pair)
 		if err != nil {
 			skips = append(skips, pair)
 			continue
 		}
-		var rows []*orm.DataSeries
-		if deps == nil {
-			_, rows, err = orm.GetSeries(exs, f.Timeframe, 0, timeMS, f.BackNum, false)
-		} else {
-			_, rows, err = deps.querySeries(exs, f.Timeframe, 0, timeMS, f.BackNum)
-		}
+		_, rows, err := deps.querySeries(exs, f.Timeframe, 0, timeMS, f.BackNum)
 		if err != nil || len(rows)*2 < f.BackNum {
 			skips = append(skips, pair)
 			continue
@@ -867,25 +799,7 @@ type IdVal struct {
 }
 
 func (f *VolatilityFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.FilterWithSymbolState(nil, exg.Default, symbols, timeMS)
-}
-
-func (f *VolatilityFilter) FilterWithSymbolState(state *orm.SymbolState, exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return filterByOHLCVWithSymbolState(state, exchange, symbols, "1d", timeMS, f.BackDays, core.AdjFront, func(s string, klines []*banexg.Kline) bool {
-		if len(klines) == 0 {
-			return f.AllowEmpty
-		}
-		var data = make([]float64, 0, len(klines))
-		for i, v := range klines[1:] {
-			data = append(data, v.Close/klines[i].Close)
-		}
-		res := utils.StdDevVolatility(data, 1)
-		if res < f.Min || f.Max > 0 && res > f.Max {
-			log.Info("VolatilityFilter drop", zap.String("pair", s), zap.Float64("v", res))
-			return false
-		}
-		return true
-	})
+	return nil, errNeedRuntime(f.Name)
 }
 
 func (f *VolatilityFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
@@ -924,6 +838,33 @@ func (f *BlockFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Er
 	res := make([]string, 0, len(symbols))
 	for _, s := range symbols {
 		if _, ok := f.pairMap[s]; !ok {
+			res = append(res, s)
+		}
+	}
+	return res, nil
+}
+
+// FilterWithRuntimeDeps drops the blocked instruments of the scoped market. The configured names resolve like
+// every configured name (orm.Catalog.MarketSymbol): a full symbol or a short name of the market; a name the
+// market does not know blocks nothing there.
+func (f *BlockFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+	if len(f.Pairs) == 0 || deps == nil || deps.Market == nil || deps.Symbols == nil {
+		return f.Filter(symbols, timeMS)
+	}
+	var prefer []string
+	if deps.Config != nil {
+		prefer = deps.Config.QuoteCurrencies()
+	}
+	blocked := make(map[string]bool, len(f.Pairs))
+	for _, name := range f.Pairs {
+		blocked[name] = true
+		if symbol, err := deps.Symbols.MarketSymbol(deps.Market, name, prefer...); err == nil {
+			blocked[symbol] = true
+		}
+	}
+	res := make([]string, 0, len(symbols))
+	for _, s := range symbols {
+		if !blocked[s] {
 			res = append(res, s)
 		}
 	}

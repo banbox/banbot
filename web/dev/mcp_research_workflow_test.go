@@ -56,7 +56,7 @@ func TestMCPResearchRunDirectoryBoundary(t *testing.T) {
 	initArgs := func(dir string) json.RawMessage {
 		args, _ := json.Marshal(map[string]any{
 			"run_dir": dir, "source_name": "strategy.pine", "source": "strategy source",
-			"config": "database: {url: local}\nexchange: {name: test}\n", "preset": "light",
+			"config": "database: {url: local}\nmarkets: {crypto: {venue: test}}\n", "preset": "light",
 			"markets": map[string]any{"markets": map[string]any{"BTC/USDT": map[string]any{}}},
 		})
 		return args

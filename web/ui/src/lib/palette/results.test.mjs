@@ -12,7 +12,7 @@ test('links preserve task IDs and round-trip strategy, market and job parameters
   }
   const path = 'trend/均线 + v2.go';
   assert.equal(url({ kind: 'strategy', path }, false).searchParams.get('path'), path);
-  assert.equal(url({ kind: 'symbol', id: '2', market: 'spot', exchange: 'binance' }, false).pathname, '/data/item');
+  assert.equal(url({ kind: 'symbol', id: '2', market: 'crypto', venue: 'binance' }, false).pathname, '/data/item');
   const pair = 'BTC/USDT:USDT';
   assert.equal(url({ kind: 'symbol', pair }, true).searchParams.get('pair'), pair);
   const job = url({ kind: 'job', strategy: 'Trend&pair=other', pair, timeframe: '5m' }, true);

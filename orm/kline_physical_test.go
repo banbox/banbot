@@ -16,16 +16,18 @@ func TestPhysicalKlineStorageUsesActualTable(t *testing.T) {
 		storage   string
 		table     string
 	}{
-		{requested: "1m", storage: "1m", table: "kline_1m"},
-		{requested: "5m", storage: "5m", table: "kline_5m"},
-		{requested: "15m", storage: "15m", table: "kline_15m"},
-		{requested: "4h", storage: "1h", table: "kline_1h"},
-		{requested: "3d", storage: "1d", table: "kline_1d"},
+		{requested: "1m", storage: "1m", table: "bar_crypto_1m"},
+		{requested: "5m", storage: "5m", table: "bar_crypto_5m"},
+		{requested: "15m", storage: "15m", table: "bar_crypto_15m"},
+		{requested: "4h", storage: "1h", table: "bar_crypto_1h"},
+		{requested: "3d", storage: "1d", table: "bar_crypto_1d"},
 	} {
-		storage, table, err := physicalKlineStorage(test.requested)
+		storage, err := physicalKlineStorage(test.requested)
 		if err != nil {
 			t.Fatalf("%s: %v", test.requested, err)
 		}
+		// The table is the one of the instrument's family; an instrument without an asset is the default family.
+		table := (*Instrument)(nil).BarTable(storage)
 		if storage != test.storage || table != test.table {
 			t.Fatalf("%s resolved to %s/%s, want %s/%s", test.requested, storage, table, test.storage, test.table)
 		}
@@ -113,7 +115,7 @@ func TestPhysicalKlineCollectorDetectsWholeMissingArchiveDay(t *testing.T) {
 		if timestamp >= missingStart && timestamp < missingStart+day {
 			continue
 		}
-		if err := collector.addRow(timestamp, 1, 2, 0.5, 1.5, 10, 15, 4, 3); err != nil {
+		if err := collector.addRow(timestamp, cryptoFam, physicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,7 +129,7 @@ func TestPhysicalKlineCollectorDetectsWholeMissingArchiveDay(t *testing.T) {
 func TestPhysicalKlineCollectorFlatZeroVolumeIsOnlyPhysicalCoverage(t *testing.T) {
 	collector := newPhysicalKlineCollector(0, 3*60_000, 60_000)
 	for timestamp := int64(0); timestamp < 3*60_000; timestamp += 60_000 {
-		if err := collector.addRow(timestamp, 10, 10, 10, 10, 0, 0, 0, 0); err != nil {
+		if err := collector.addRow(timestamp, cryptoFam, physicalRowForTest(10, 10, 10, 10, 0, 0, 0, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -141,10 +143,10 @@ func TestPhysicalKlineCollectorFlatZeroVolumeIsOnlyPhysicalCoverage(t *testing.T
 func TestPhysicalKlineCollectorDataHashDetectsOHLCVChanges(t *testing.T) {
 	first := newPhysicalKlineCollector(100, 200, 100)
 	second := newPhysicalKlineCollector(100, 200, 100)
-	if err := first.addRow(100, 1, 2, 0.5, 1.5, 10, 15, 4, 3); err != nil {
+	if err := first.addRow(100, cryptoFam, physicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.addRow(100, 1, 2, 0.5, 1.6, 10, 15, 4, 3); err != nil {
+	if err := second.addRow(100, cryptoFam, physicalRowForTest(1, 2, 0.5, 1.6, 10, 15, 4, 3)); err != nil {
 		t.Fatal(err)
 	}
 	_, _, _, _, firstTimestamp, firstData := first.finish()
@@ -251,4 +253,14 @@ func TestPhysicalKlineBoundsSkipPartialListingBucket(t *testing.T) {
 	if bounds.consumerStart != 5*minute || bounds.storageStart != 5*minute {
 		t.Fatalf("listed 5m bounds=%#v", bounds)
 	}
+}
+
+// cryptoFam is set in init: the family registry is itself built by an init of the package.
+var cryptoFam *BarFamily
+
+func init() { cryptoFam = BarFamilyByName(BarFamilyCrypto) }
+
+// physicalRowForTest is one scanned row of the crypto family: seven float columns and trade_num.
+func physicalRowForTest(open, high, low, close, volume, quote, buyVolume float64, tradeNum int64) []any {
+	return []any{&open, &high, &low, &close, &volume, &quote, &buyVolume, &tradeNum}
 }

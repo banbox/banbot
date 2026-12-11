@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type CommittedEvent struct {
@@ -68,17 +68,17 @@ func (s *Store) EventsAfter(ctx context.Context, checkpoint int64, limit int) ([
 					rows.Close()
 					return err
 				}
-				entry.CashDelta, err = decimal.NewFromString(cash)
+				entry.CashDelta, err = dnum.NewFromString(cash)
 				if err != nil {
 					rows.Close()
 					return err
 				}
-				entry.Fee, err = decimal.NewFromString(fee)
+				entry.Fee, err = dnum.NewFromString(fee)
 				if err != nil {
 					rows.Close()
 					return err
 				}
-				entry.RealizedPnL, err = decimal.NewFromString(realized)
+				entry.RealizedPnL, err = dnum.NewFromString(realized)
 				if err != nil {
 					rows.Close()
 					return err

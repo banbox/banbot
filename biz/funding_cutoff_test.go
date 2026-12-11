@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
 )
 
 // Stored funding is bounded by the backtest window: a settlement after TimeRange.EndMS was not observable.
@@ -19,9 +18,9 @@ func TestStoredFundingStopsAtBacktestCutoff(t *testing.T) {
 		TimeRange: &config.TimeTuple{StartMS: endMS - 2*stepMS, EndMS: endMS},
 	}, t.TempDir(), "")
 	mgr.runtimeCore.SetRunMode(core.RunModeBackTest)
-	mgr.symbols = orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	if err := mgr.symbols.CacheExSymbolChecked(&orm.ExSymbol{
-		ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol,
+	mgr.symbols = orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	if err := mgr.symbols.CacheChecked(&orm.Instrument{
+		ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +34,7 @@ func TestStoredFundingStopsAtBacktestCutoff(t *testing.T) {
 		row(endMS-1, endMS+stepMS-1),
 		row(endMS, endMS+stepMS),
 	}}}
-	points, ok := mgr.symbolFundingPoints(symbol)
+	points, ok := mgr.symbolFundingPoints(1)
 	if !ok || len(points) != 2 || points[0].AtMS != endMS-stepMS || points[1].AtMS != endMS {
 		t.Fatalf("funding points = %+v", points)
 	}

@@ -8,14 +8,14 @@ import (
 	"sort"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // LossStopWindow pauses new entries when account equity fell by MaxLossRate or
 // more over the trailing WindowMS.
 type LossStopWindow struct {
 	WindowMS    int64
-	MaxLossRate decimal.Decimal
+	MaxLossRate dnum.Dec
 }
 
 // LossStopPolicy is the account-level loss circuit breaker. Equity is settled
@@ -41,7 +41,7 @@ func (p LossStopPolicy) validate() error {
 	}
 	seen := make(map[int64]bool, len(p.Windows))
 	for _, w := range p.Windows {
-		if w.WindowMS < lossStopMinBucketMS || seen[w.WindowMS] || !w.MaxLossRate.IsPositive() || w.MaxLossRate.GreaterThan(decimal.NewFromInt(1)) {
+		if w.WindowMS < lossStopMinBucketMS || seen[w.WindowMS] || !w.MaxLossRate.IsPositive() || w.MaxLossRate.GreaterThan(dnum.NewFromInt(1)) {
 			return errors.New("execution: invalid loss stop window")
 		}
 		seen[w.WindowMS] = true
@@ -68,12 +68,12 @@ type LossStopStatus struct {
 	PausedUntilMS   int64
 	TrippedAtMS     int64
 	TrippedWindowMS int64
-	TrippedLossRate decimal.Decimal
+	TrippedLossRate dnum.Dec
 }
 
 type lossStopSample struct {
 	AtMS   int64
-	Equity decimal.Decimal
+	Equity dnum.Dec
 }
 
 type lossStopState struct {
@@ -102,7 +102,7 @@ func (st *lossStopState) bucketMS() int64 {
 // for a while) or absent (the account is younger than the window), the oldest
 // sample inside the window is used instead: the measured period shrinks rather
 // than silently growing beyond the configured window.
-func (st *lossStopState) observe(now int64, equity decimal.Decimal) bool {
+func (st *lossStopState) observe(now int64, equity dnum.Dec) bool {
 	if !st.Policy.enabled() || now <= 0 {
 		return false
 	}
@@ -246,12 +246,12 @@ func (b *SharedAccountBorrow) LossStopStatus(ctx context.Context, now int64) (Lo
 
 // markedEquity values the account at visible midpoints. ok is false when any
 // open position has no usable mark at now.
-func (s *SharedAccount) markedEquity(ctx context.Context, now int64) (decimal.Decimal, bool, error) {
+func (s *SharedAccount) markedEquity(ctx context.Context, now int64) (dnum.Dec, bool, error) {
 	snapshot, err := s.store.Snapshot(ctx)
 	if err != nil {
-		return decimal.Zero, false, err
+		return dnum.Zero, false, err
 	}
-	marks := make(map[string]decimal.Decimal)
+	marks := make(map[string]dnum.Dec)
 	for _, position := range snapshot.ActualPositions {
 		id := position.Instrument.ID
 		if position.SignedSteps == 0 {
@@ -262,24 +262,24 @@ func (s *SharedAccount) markedEquity(ctx context.Context, now int64) (decimal.De
 		}
 		market, ok := s.markets[id]
 		if !ok || !sameAccountInstrument(market.instrument, position.Instrument) {
-			return decimal.Zero, false, nil
+			return dnum.Zero, false, nil
 		}
 		q, err := market.quote(ctx, id, now)
 		if err != nil {
-			return decimal.Zero, false, nil
+			return dnum.Zero, false, nil
 		}
 		at := now
 		if market.clock != nil {
 			at = max(at, market.clock())
 		}
 		if !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS <= 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > at || q.ValidUntilMS <= at {
-			return decimal.Zero, false, nil
+			return dnum.Zero, false, nil
 		}
-		marks[id] = q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+		marks[id] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 	}
 	equity, err := snapshot.Equity(marks)
 	if err != nil {
-		return decimal.Zero, false, nil
+		return dnum.Zero, false, nil
 	}
 	return equity, true, nil
 }

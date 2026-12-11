@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -22,17 +23,19 @@ func completeBacktestDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 	if deps.Core == nil {
 		deps.Core = &core.State{}
 	}
-	if deps.Core.ExgName == "" {
-		deps.Core.ExgName = "test"
+	// the venue of the default (spot) market is the default venue of the caller's catalog
+	venue := "test"
+	if deps.Symbols != nil && deps.Symbols.Venue() != "" {
+		venue = deps.Symbols.Venue()
 	}
-	if deps.Core.Market == "" {
-		deps.Core.Market = "spot"
+	if deps.Markets.Len() == 0 {
+		deps.Markets = exg.MarketsOf(newBacktestRuntimeExchangeStub(venue, "spot"))
 	}
 	if deps.Clock == nil {
 		deps.Clock = btime.NewClockState(deps.Core.BackTestMode, nil)
 	}
 	if deps.Market == nil {
-		deps.Market = com.NewMarketState(deps.Core.ExgName)
+		deps.Market = com.NewMarketState()
 	}
 	if deps.Batch == nil {
 		deps.Batch = strat.NewBatchState()
@@ -59,13 +62,10 @@ func completeBacktestDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 		deps.AccountsMu = &sync.RWMutex{}
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewSymbolStateWithIdentity(deps.Core.ExgName, deps.Core.Market)
+		deps.Symbols = orm.NewCatalogForVenue(venue)
 	}
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
-	}
-	if deps.Exchange == nil {
-		deps.Exchange = newBacktestRuntimeExchangeStub(deps.Core.ExgName, deps.Core.Market)
 	}
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		panic(err)
@@ -93,6 +93,9 @@ func (*panicBacktestRuntimeExchange) Info() *banexg.ExgInfo {
 	panic("metadata unavailable")
 }
 
+// GetExg: the stub owns no market table, the catalog resolves names from its cached instruments.
+func (e *backtestRuntimeExchangeStub) GetExg() *banexg.Exchange { return nil }
+
 func (e *backtestRuntimeExchangeStub) Info() *banexg.ExgInfo {
 	return e.info
 }
@@ -108,18 +111,16 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 	}
 	defer state.Close()
 	state.SetRunMode(core.RunModeBackTest)
-	state.ExgName = "runtime-exchange"
-	state.Market = "spot"
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100)
 	configSnapshot := config.NewSnapshotWithDirs(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Accounts:  map[string]*config.AccountConfig{config.DefAcc: {}},
 	}, t.TempDir(), "")
-	symbols := orm.NewSymbolStateWithIdentity(state.ExgName, state.Market)
+	symbols := orm.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{
 		Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols,
-		Exchange: &panicBacktestRuntimeExchange{},
+		Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{}),
 	}, true, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
@@ -166,16 +167,26 @@ func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetPairs([]string{"OLD/USDT"}, nil)
-	state.SetPairBanUntil("OLD/USDT", 1)
+	symbols := orm.NewCatalogForVenue("test")
+	symbols.BindMarkets(exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")))
+	newIns := func(id int32, symbol, base string) *orm.Instrument {
+		ins := &orm.Instrument{ID: id, Scope: "test", Kind: orm.KindSpot, Symbol: symbol, Base: base, Quote: "USDT"}
+		symbols.Cache(ins)
+		return ins
+	}
+	oldIns, nextIns, policyIns := newIns(1, "OLD/USDT", "OLD"), newIns(2, "NEW/USDT", "NEW"), newIns(3, "POLICY/USDT", "POLICY")
+	state.SetPairs([]int32{oldIns.ID}, nil)
+	state.SetPairBanUntil(oldIns.ID, 1)
 
-	syncRuntimePairsWithConfig(state, []string{"NEW/USDT"}, cfg)
+	if err := syncRuntimePairsWithConfig(state, symbols, []*orm.Instrument{nextIns}, cfg); err != nil {
+		t.Fatal(err)
+	}
 
-	if !slices.Equal(state.Pairs, []string{"NEW/USDT"}) || !state.PairEnabled("NEW/USDT") ||
-		!state.PairEnabled("POLICY/USDT") || state.PairEnabled("OLD/USDT") {
+	if !slices.Equal(state.Pairs, []int32{nextIns.ID}) || !state.PairEnabled(nextIns.ID) ||
+		!state.PairEnabled(policyIns.ID) || state.PairEnabled(oldIns.ID) {
 		t.Fatalf("runtime pair state = %#v/%v", state.Pairs, state.AdmissionPairs())
 	}
-	if slices.Contains(state.BannedPairs(), "OLD/USDT") {
+	if slices.Contains(state.BannedPairs(), oldIns.ID) {
 		t.Fatal("removed pair retained its runtime ban state")
 	}
 }

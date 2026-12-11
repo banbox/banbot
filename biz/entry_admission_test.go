@@ -14,9 +14,9 @@ func TestLegacyAdmissionCountsExistingOrders(t *testing.T) {
 	clock := btime.NewClockState(false, nil)
 	clock.SetTimeMS(1700000000000)
 	orders := ormo.NewOrderState()
-	manager := &OrderMgr{Account: "default", clock: clock, runtimeCore: &core.State{RunMode: core.RunModeBackTest}, runtimeDeps: true, walletDeps: RuntimeDeps{Orders: orders, Strategies: strat.NewState()}, runtimeCfg: runtimeOrderConfig{maxOpenOrders: 1}}
+	manager := &OrderMgr{Account: "default", clock: clock, runtimeCore: &core.State{RunMode: core.RunModeBackTest}, walletDeps: RuntimeDeps{Orders: orders, Strategies: strat.NewState()}, runtimeCfg: runtimeOrderConfig{maxOpenOrders: 1}}
 	req := &strat.EnterReq{StratName: "legacy", Tag: "first"}
-	exs := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	exs := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	allowed, _ := manager.allowOrderEnter(exs, "1m", []*strat.EnterReq{req})
 	if len(allowed) != 1 {
 		t.Fatal("one free slot did not admit the first order")

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"maps"
 	"math"
 	"os"
@@ -70,7 +70,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 			return nil, nil, err
 		}
 	}
-	adapter, err := execution.NewPaperAdapterWithFillModel(decimal.NewFromFloat(accountNAV), decimal.NewFromFloat(c.Manifest.Costs.FeeRate), decimal.NewFromFloat(c.Manifest.Costs.SlippageRate), c.Execution.PaperFillModel)
+	adapter, err := execution.NewPaperAdapterWithFillModel(dnum.NewFromFloat(accountNAV), dnum.NewFromFloat(c.Manifest.Costs.FeeRate), dnum.NewFromFloat(c.Manifest.Costs.SlippageRate), c.Execution.PaperFillModel)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -110,8 +110,8 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 		registry.Close()
 		return service.Close()
 	}
-	nav := decimal.NewFromFloat(c.InitialNAV)
-	capital := decimal.NewFromFloat(accountNAV)
+	nav := dnum.NewFromFloat(c.InitialNAV)
+	capital := dnum.NewFromFloat(accountNAV)
 	if err = borrow.CashEvent(execution.CashEvent{ID: "paper-initial-capital", Kind: execution.ExternalCashChange, AccountDelta: capital, Postings: []execution.CashPosting{{Amount: capital}}}); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}
@@ -124,7 +124,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 	if err = borrow.Reconcile("paper-initial-reconciliation", 0); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}
-	sink := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: adapter, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{execution.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
+	sink := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: adapter, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{execution.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
 	// Archive valuation uses the last visible observation through one decision
 	// interval plus the configured arrival window. Execution still requires a
 	// strictly later quote; older valuation observations fail closed.

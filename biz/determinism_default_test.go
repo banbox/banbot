@@ -14,13 +14,13 @@ import (
 // configuration before issue 111).
 func enableDefaultBacktest(t *testing.T) {
 	t.Helper()
-	oldMode, oldData := core.BackTestMode, config.Data
+	oldMode, oldData := core.BackTestMode, testCfg
 	core.BackTestMode = true
-	config.Data.BTStrict = false
-	config.Data.BTLegacyWallet = false
+	testCfg.BTStrict = false
+	testCfg.BTLegacyWallet = false
 	t.Cleanup(func() {
 		core.BackTestMode = oldMode
-		config.Data = oldData
+		testCfg = oldData
 	})
 }
 
@@ -41,7 +41,7 @@ func TestDefaultBacktestCapitalCompetitionIsRepeatable(t *testing.T) {
 			open[id] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id, EnterAt: 1_700_000_000_000}}
 		}
 		var jobOrder []string
-		for job := range executionStratJobs(jobs) {
+		for job := range executionStratJobs(jobs, processDepsForTest(t)) {
 			jobOrder = append(jobOrder, job.TimeFrame)
 		}
 		if !slices.IsSorted(jobOrder) {
@@ -50,7 +50,7 @@ func TestDefaultBacktestCapitalCompetitionIsRepeatable(t *testing.T) {
 		// capital for 5 orders only: the first 5 in execution order are admitted
 		var admitted []int64
 		budget := 5.0
-		for _, od := range executionOpenOrders(open) {
+		for _, od := range executionOpenOrders(open, processDepsForTest(t)) {
 			if budget >= 1 {
 				budget--
 				admitted = append(admitted, od.ID)
@@ -67,17 +67,17 @@ func TestDefaultBacktestCapitalCompetitionIsRepeatable(t *testing.T) {
 
 func TestDefaultBacktestAccountsAndRuntimeDepsAreOrdered(t *testing.T) {
 	enableDefaultBacktest(t)
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"z": {}, "a": {}, "m": {}, "b": {}}
-	t.Cleanup(func() { config.Accounts = oldAccounts })
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{"z": {}, "a": {}, "m": {}, "b": {}}
+	t.Cleanup(func() { testAccounts = oldAccounts })
 	for range 50 {
-		if got := slices.Collect(executionAccountNames()); !slices.Equal(got, []string{"a", "b", "m", "z"}) {
+		if got := slices.Collect(executionAccountNames(processDepsForTest(t))); !slices.Equal(got, []string{"a", "b", "m", "z"}) {
 			t.Fatalf("accounts = %v", got)
 		}
 	}
 	// live mode keeps the cheap unordered walk
 	core.BackTestMode = false
-	if orderedBacktestFor() {
+	if orderedBacktestFor(processDepsForTest(t)) {
 		t.Fatal("non-backtest must not pay for ordering")
 	}
 }

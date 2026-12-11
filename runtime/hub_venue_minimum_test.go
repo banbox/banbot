@@ -32,7 +32,7 @@ func newHubMinimumFixture(t *testing.T, minSteps int64) *hubTSFixture {
 // error it would stop the robot via LastError.
 func TestHubRobotDropsEntryBelowVenueMinimumCleanly(t *testing.T) {
 	f := newHubMinimumFixture(t, 10) // 10 steps = 1 unit at QuantityStep 0.1
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	fills := f.owner.adapter.Metrics().Fills
 
 	od, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "tiny", Tag: "tiny", Amount: 0.5})

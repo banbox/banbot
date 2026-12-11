@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
@@ -40,7 +40,7 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := borrow.RegisterAccountQuotes([]execution.Instrument{initial.Instruments[0].Instrument}, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
+		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}, func() int64 { return time.Now().UnixMilli() }); err != nil {
 		t.Fatal(err)
 	}
@@ -76,14 +76,14 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	additional := initial
-	additional.Capital = map[execution.StrategyID]decimal.Decimal{"second": decimal.NewFromInt(200)}
-	additional.Risk.StrategyGrossLimits = map[execution.StrategyID]decimal.Decimal{"second": decimal.NewFromInt(500)}
+	additional.Capital = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(200)}
+	additional.Risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(500)}
 	request.Configuration, _ = json.Marshal(additional)
 	if err := second.Register(ctx, request); err != nil {
 		t.Fatal(err)
 	}
 	accepted, err := borrow.Snapshot(ctx)
-	if err != nil || !accepted.UnassignedCash.Equal(decimal.NewFromInt(700)) || !accepted.SyntheticStrategyCash["second"].Equal(decimal.NewFromInt(200)) || created != 1 {
+	if err != nil || !accepted.UnassignedCash.Equal(dnum.NewFromInt(700)) || !accepted.SyntheticStrategyCash["second"].Equal(dnum.NewFromInt(200)) || created != 1 {
 		t.Fatal("additional robot did not share original owner", accepted, err, created)
 	}
 	if err := second.Register(ctx, request); err != nil {
@@ -94,10 +94,10 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 		t.Fatal("registration retry allocated twice")
 	}
 	for name, mutate := range map[string]func(*HubAccountConfig){
-		"account-risk": func(c *HubAccountConfig) { c.Risk.MaxVirtualGross = decimal.NewFromInt(2000) },
-		"paper-cash":   func(c *HubAccountConfig) { c.PaperCash = decimal.NewFromInt(2000) },
+		"account-risk": func(c *HubAccountConfig) { c.Risk.MaxVirtualGross = dnum.NewFromInt(2000) },
+		"paper-cash":   func(c *HubAccountConfig) { c.PaperCash = dnum.NewFromInt(2000) },
 		"capital": func(c *HubAccountConfig) {
-			c.Capital = map[execution.StrategyID]decimal.Decimal{"second": decimal.NewFromInt(201)}
+			c.Capital = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(201)}
 		},
 		"universe": func(c *HubAccountConfig) {
 			c.Instruments = slicesCloneHubUnits(c.Instruments)

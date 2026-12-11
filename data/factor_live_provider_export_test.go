@@ -18,7 +18,7 @@ import (
 type FactorLiveGenerationHarness struct {
 	mu          sync.Mutex
 	providers   []*LiveProvider
-	History     func(int, *orm.ExSymbol, string, int) ([]*orm.DataSeries, error)
+	History     func(int, *orm.Instrument, string, int) ([]*orm.DataSeries, error)
 	WarmStarted func(int)
 }
 
@@ -37,7 +37,7 @@ func (f *generationWarmupFeeder) WarmTfs(_ int64, nums map[string]int, _ *utils.
 		if count == 0 {
 			continue
 		}
-		rows, err := f.harness.History(f.index, f.ExSymbol, tf, count)
+		rows, err := f.harness.History(f.index, f.Instrument, tf, count)
 		if err != nil {
 			return 0, nil, errs.New(1, err)
 		}
@@ -56,15 +56,13 @@ func NewFactorLiveGenerationHarness(deps *RuntimeDeps) (*FactorLiveGenerationHar
 	factory = func(_ context.Context, _ *SubscriptionPlan) (*LiveProvider, error) {
 		h.mu.Lock()
 		index := len(h.providers)
-		p := &LiveProvider{catalog: deps.Catalog, deps: deps, symbols: deps.Symbols, Provider: Provider[IDataFeeder]{holders: map[string]IDataFeeder{}, deps: deps, wsSubs: strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols)}}
+		p := &LiveProvider{catalog: deps.Catalog, deps: deps, symbols: deps.Symbols, Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{}, deps: deps, wsSubs: strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols)}}
 		p.generationFactory = factory
-		p.newFeeder = func(pair string, tfs []string) (IDataFeeder, *errs.Error) {
-			exchange, market := deps.identity()
-			symbol := deps.Symbols.GetExSymbol2(exchange, market, pair)
+		p.newFeeder = func(symbol *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 			if symbol == nil {
 				return nil, errs.NewMsg(1, "missing fixture symbol")
 			}
-			feeder := &SeriesFeeder{Feeder: Feeder{ExSymbol: symbol, deps: deps, symbols: deps.Symbols, tfBars: map[string][]*orm.DataSeries{}}}
+			feeder := &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, tfBars: map[string][]*orm.DataSeries{}}}
 			for _, tf := range tfs {
 				seconds, _ := utils2.TFToSecSafe(tf)
 				feeder.States = append(feeder.States, &PairTFCache{TimeFrame: tf, TFSecs: seconds})
@@ -86,12 +84,11 @@ func (h *FactorLiveGenerationHarness) Emit(index int, row *orm.DataSeries) error
 	if h.Stopped(index) {
 		return context.Canceled
 	}
-	if _, exists := p.getHolder(row.ExSymbol.Symbol); !exists {
+	if _, exists := p.getHolder(row.Ins.ID); !exists {
 		return fmt.Errorf("fixture generation lacks holder")
 	}
-	exchange, market := p.deps.identity()
 	seconds, _ := utils2.TFToSecSafe(row.TimeFrame)
-	makeOnSeriesMsg(p)(&SeriesMsg{ExgName: exchange, Market: market, Pair: row.ExSymbol.Symbol, NotifySeries: NotifySeries{TFSecs: seconds, Interval: seconds, Rows: []*orm.DataSeries{row}}})
+	makeOnSeriesMsg(p)(&SeriesMsg{Sid: row.Ins.ID, NotifySeries: NotifySeries{TFSecs: seconds, Interval: seconds, Rows: []*orm.DataSeries{row}}})
 	p.joinHandlers()
 	if p.subscriptionSink != nil {
 		p.subscriptionSink.mu.Lock()
@@ -118,7 +115,7 @@ func (h *FactorLiveGenerationHarness) EndEnvironment(index int, row *orm.DataSer
 	if h.Stopped(index) {
 		return context.Canceled
 	}
-	holder, found := p.getHolder(row.ExSymbol.Symbol)
+	holder, found := p.getHolder(row.Ins.ID)
 	if !found {
 		return fmt.Errorf("fixture generation lacks holder")
 	}
@@ -132,7 +129,11 @@ func (h *FactorLiveGenerationHarness) Cached(index int, pair, timeframe string, 
 	h.mu.Lock()
 	p := h.providers[index]
 	h.mu.Unlock()
-	holder, ok := p.getHolder(pair)
+	ins, lookupErr := p.symbols.Lookup(pair)
+	if lookupErr != nil {
+		return nil
+	}
+	holder, ok := p.getHolder(ins.ID)
 	if !ok {
 		return nil
 	}
@@ -148,11 +149,11 @@ func (h *FactorLiveGenerationHarness) Cached(index int, pair, timeframe string, 
 // FactorLiveProviderFixture installs in-memory, already-subscribed feeders only
 // in test builds. Delivery uses the real provider handler and SeriesFeeder.
 // Historical warming/storage and spider sockets are outside this fixture.
-func FactorLiveProviderFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.ExSymbol, consume FnDataSeries) (*LiveProvider, func(*SeriesMsg)) {
+func FactorLiveProviderFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.Instrument, consume FnDataSeries) (*LiveProvider, func(*SeriesMsg)) {
 	t.Helper()
-	p := &LiveProvider{Provider: Provider[IDataFeeder]{holders: map[string]IDataFeeder{}}, deps: deps, symbols: deps.Symbols}
+	p := &LiveProvider{Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{}}, deps: deps, symbols: deps.Symbols}
 	for _, symbol := range symbols {
-		p.setHolder(symbol.Symbol, &SeriesFeeder{Feeder: Feeder{ExSymbol: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: map[string][]*orm.DataSeries{}, States: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "1h", TFSecs: 3600}}}})
+		p.setHolder(symbol.ID, &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: map[string][]*orm.DataSeries{}, States: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "1h", TFSecs: 3600}}}})
 	}
 	onMessage := makeOnSeriesMsg(p)
 	t.Cleanup(func() { _ = p.Stop(); p.Join() })
@@ -183,16 +184,11 @@ func (f *factorWarmupFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *utils.Pr
 // FactorLiveWarmupFixture runs the real SubWarmPairs orchestration and the
 // actual SeriesFeeder warmup callbacks. Only historical storage fetches and
 // spider network subscription are replaced by already-loaded typed rows.
-func FactorLiveWarmupFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.ExSymbol, history map[int32][]*orm.DataSeries, consume FnDataSeries) *Provider[IDataFeeder] {
+func FactorLiveWarmupFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.Instrument, history map[int32][]*orm.DataSeries, consume FnDataSeries) *Provider[IDataFeeder] {
 	t.Helper()
-	byName := make(map[string]*orm.ExSymbol)
-	for _, symbol := range symbols {
-		byName[symbol.Symbol] = symbol
-	}
-	p := &Provider[IDataFeeder]{deps: deps, holders: make(map[string]IDataFeeder), wsSubs: strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols)}
-	p.newFeeder = func(pair string, tfs []string) (IDataFeeder, *errs.Error) {
-		symbol := byName[pair]
-		feeder := &SeriesFeeder{Feeder: Feeder{ExSymbol: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: make(map[string][]*orm.DataSeries)}}
+	p := &Provider[IDataFeeder]{deps: deps, holders: make(map[int32]IDataFeeder), wsSubs: strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols)}
+	p.newFeeder = func(symbol *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
+		feeder := &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: make(map[string][]*orm.DataSeries)}}
 		feeder.SubTfs(tfs, false)
 		return &factorWarmupFeeder{SeriesFeeder: feeder, rows: history[symbol.ID]}, nil
 	}

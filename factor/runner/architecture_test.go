@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/orm"
-	"github.com/shopspring/decimal"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -519,7 +519,7 @@ func TestPaperGroupSharesOwnerCapitalAndReplayTimeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snapshot.UnassignedCash.Equal(decimal.NewFromInt(2000)) {
+	if !snapshot.UnassignedCash.Equal(dnum.NewFromInt(2000)) {
 		t.Fatalf("unallocated cash changed %s", snapshot.UnassignedCash)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

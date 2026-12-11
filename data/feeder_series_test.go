@@ -1,6 +1,7 @@
 package data
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +12,16 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func TestApplyAdjSeriesKeepsGenericSeries(t *testing.T) {
+// A 2-for-1 split at t=1500: under pre the bars before it are halved (volume doubled) once the feeder is anchored
+// behind it.
+func testSplitAdjust(mode int, anchorMS int64) feederAdjust {
+	a := feederAdjust{mode: mode, appliedMS: math.MinInt64,
+		line: orm.NewFactorLine(7, []orm.AdjPoint{{StartMS: 1500, Factor: 2, Share: 2}})}
+	a.setAnchor(anchorMS)
+	return a
+}
+
+func TestFeederAdjustKeepsFieldsWithoutScalingRule(t *testing.T) {
 	rows := []*orm.DataSeries{{
 		Source:    "funding",
 		Sid:       7,
@@ -21,15 +31,17 @@ func TestApplyAdjSeriesKeepsGenericSeries(t *testing.T) {
 		Closed:    true,
 		Values:    map[string]any{"rate": 0.01},
 	}}
-	adj := &orm.AdjInfo{ExSymbol: &orm.ExSymbol{ID: 7}, CumFactor: 2}
-
-	got := applyAdjSeries(adj, rows)
+	a := testSplitAdjust(core.AdjFront, 2000)
+	got := a.apply(rows)
 	if len(got) != 1 || got[0].Values["rate"] != 0.01 || got[0].HasOHLCV() {
-		t.Fatalf("generic series should pass through unchanged: %+v", got)
+		t.Fatalf("fields without a scaling rule must keep their value: %+v", got)
+	}
+	if one := a.applyOne(rows[0]); one.Values["rate"] != 0.01 {
+		t.Fatalf("applyOne changed a field without a scaling rule: %+v", one)
 	}
 }
 
-func TestApplyAdjSeriesAdjustsDataSeriesWithoutKlineConversion(t *testing.T) {
+func TestFeederAdjustAdjustsDataSeriesWithoutKlineConversion(t *testing.T) {
 	rows := []*orm.DataSeries{{
 		Source:    "custom_kline",
 		Sid:       7,
@@ -50,34 +62,42 @@ func TestApplyAdjSeriesAdjustsDataSeriesWithoutKlineConversion(t *testing.T) {
 			"extra":      "keep",
 		},
 	}}
-	adj := &orm.AdjInfo{ExSymbol: &orm.ExSymbol{ID: 7}, CumFactor: 2}
-
-	got := applyAdjSeries(adj, rows)
-	if got[0] == rows[0] || got[0].Values["open"] != 2.0 || got[0].Values["volume"] != 20.0 || got[0].Values["buy_volume"] != 8.0 {
+	a := testSplitAdjust(core.AdjFront, 2000)
+	got := a.apply(rows)
+	if got[0] == rows[0] || got[0].Values["open"] != 0.5 || got[0].Values["volume"] != 20.0 || got[0].Values["buy_volume"] != 8.0 {
 		t.Fatalf("expected adjusted cloned series: %+v", got[0])
 	}
-	if got[0].Source != "custom_kline" || got[0].Values["extra"] != "keep" || got[0].Values["quote"] != 99.0 || got[0].Adj != adj {
+	if got[0].Source != "custom_kline" || got[0].Values["extra"] != "keep" || got[0].Values["quote"] != 99.0 ||
+		got[0].Values["trade_num"] != int64(3) || !got[0].IsWarmUp || got[0].Adj == nil || got[0].Adj.CumFactor != 0.5 ||
+		got[0].AdjFactor() != 0.5 {
 		t.Fatalf("series metadata should be preserved: %+v", got[0])
 	}
-	if rows[0].Values["open"] != 1.0 {
+	if rows[0].Values["open"] != 1.0 || rows[0].Adj != nil {
 		t.Fatalf("source row mutated: %+v", rows[0])
 	}
 }
 
-func TestApplyAdjSeriesListTrimsGenericSeries(t *testing.T) {
+func TestFeederAdjustReturnsRowsUntouchedWhenRatioIsOne(t *testing.T) {
 	rows := []*orm.DataSeries{
-		{Source: "funding", TimeMS: 1000, Values: map[string]any{"rate": 1.0}},
-		{Source: "funding", TimeMS: 2000, Values: map[string]any{"rate": 2.0}},
-		{Source: "funding", TimeMS: 3000, Values: map[string]any{"rate": 3.0}},
+		{Source: "custom_kline", TimeMS: 1000, Values: map[string]any{"close": 1.0}},
+		{Source: "custom_kline", TimeMS: 1400, Values: map[string]any{"close": 2.0}},
 	}
-
-	got := applyAdjSeriesList(&orm.ExSymbol{ID: 7}, nil, rows, core.AdjFront, 2500, 1)
-	if len(got) != 1 || got[0].TimeMS != 2000 || got[0].Values["rate"] != 2.0 {
-		t.Fatalf("unexpected trimmed generic series: %+v", got)
+	for name, a := range map[string]feederAdjust{
+		"none":                testSplitAdjust(core.AdjNone, 2000),
+		"anchor before split": testSplitAdjust(core.AdjFront, 1000),
+		"no factors":          {mode: core.AdjFront, appliedMS: math.MinInt64},
+	} {
+		got := a.apply(rows)
+		if len(got) != 2 || got[0] != rows[0] || got[1] != rows[1] {
+			t.Fatalf("%s: rows must be returned as they are", name)
+		}
+		if a.applyOne(rows[0]) != rows[0] {
+			t.Fatalf("%s: applyOne must return the row", name)
+		}
 	}
 }
 
-func TestApplyAdjSeriesListAdjustsDataSeries(t *testing.T) {
+func TestFeederAdjustAdjustsDataSeriesPerSegment(t *testing.T) {
 	rows := []*orm.DataSeries{
 		{Source: "custom_kline", TimeMS: 1000, Values: map[string]any{
 			"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10.0,
@@ -86,17 +106,18 @@ func TestApplyAdjSeriesListAdjustsDataSeries(t *testing.T) {
 			"open": 2.0, "high": 3.0, "low": 1.5, "close": 2.5, "volume": 20.0,
 		}},
 	}
-	adjs := []*orm.AdjInfo{
-		{Factor: 2, StartMS: 0, StopMS: 1500},
-		{Factor: 3, StartMS: 1500, StopMS: 10_000},
-	}
-
-	got := applyAdjSeriesList(&orm.ExSymbol{ID: 7}, adjs, rows, core.AdjFront, 0, 0)
-	if got[0] == rows[0] || got[0].Values["open"] != 3.0 || got[1].Values["close"] != 2.5 {
-		t.Fatalf("expected adjusted data series: %+v", got)
+	a := testSplitAdjust(core.AdjFront, 2000)
+	got := a.apply(rows)
+	if got[0] == rows[0] || got[0].Values["open"] != 0.5 || got[1] != rows[1] || got[1].Values["close"] != 2.5 {
+		t.Fatalf("expected the bar before the split adjusted and the newest raw: %+v", got)
 	}
 	if got[0].Source != "custom_kline" || rows[0].Values["open"] != 1.0 {
 		t.Fatalf("series should preserve metadata and leave source unchanged: got=%+v src=%+v", got[0], rows[0])
+	}
+	post := testSplitAdjust(core.AdjBehind, 2000)
+	got = post.apply(rows)
+	if got[0] != rows[0] || got[1].Values["close"] != 5.0 || got[1].Values["volume"] != 10.0 {
+		t.Fatalf("post: history is raw, bars after the split are scaled up: %+v", got)
 	}
 }
 
@@ -114,7 +135,7 @@ func TestLatestSeriesOHLCVOnlyChecksLastRow(t *testing.T) {
 }
 
 func TestEnrichKlineFieldRowsPropagatesReaderFailures(t *testing.T) {
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	row := &orm.DataSeries{
 		TimeMS: 100, EndMS: 60_100,
 		Values: map[string]any{"close": 3.0},
@@ -130,7 +151,7 @@ func TestEnrichKlineFieldRowsPropagatesReaderFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
 			got, err := enrichKlineFieldRows(exs, "1m", []string{"close", "open_interest"}, []*orm.DataSeries{row},
-				func(*orm.ExSymbol, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
+				func(*orm.Instrument, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
 					called = true
 					return nil, tc.err
 				})
@@ -142,10 +163,10 @@ func TestEnrichKlineFieldRowsPropagatesReaderFailures(t *testing.T) {
 }
 
 func TestEnrichKlineFieldRowsRejectsMissingTimestampRow(t *testing.T) {
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	row := &orm.DataSeries{TimeMS: 100, EndMS: 60_100, Values: map[string]any{"close": 3.0}}
 	got, err := enrichKlineFieldRows(exs, "1m", []string{"close", "open_interest"}, []*orm.DataSeries{row},
-		func(*orm.ExSymbol, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
+		func(*orm.Instrument, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
 			return []*orm.DataSeries{{TimeMS: 200, Values: map[string]any{"open_interest": 9.0}}}, nil
 		})
 	if got != nil || err == nil || err.Code != core.ErrDbReadFail || !strings.Contains(err.Short(), "time_ms=100") {
@@ -154,14 +175,14 @@ func TestEnrichKlineFieldRowsRejectsMissingTimestampRow(t *testing.T) {
 }
 
 func TestEnrichKlineFieldRowsPreservesExplicitNull(t *testing.T) {
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	row := &orm.DataSeries{
 		TimeMS: 100, EndMS: 60_100,
 		Values: map[string]any{"close": 3.0, "open_interest": nil},
 	}
 	called := false
 	got, err := enrichKlineFieldRows(exs, "1m", []string{"close", "open_interest"}, []*orm.DataSeries{row},
-		func(*orm.ExSymbol, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
+		func(*orm.Instrument, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
 			called = true
 			return nil, nil
 		})
@@ -187,36 +208,26 @@ func TestRuntimeKlineProjectionUsesOwnedStrategyState(t *testing.T) {
 	makeState := func(field string) *strat.State {
 		state := strat.NewState()
 		job := &strat.StratJob{
-			Symbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"},
+			Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: orm.SeriesSourceKline, ExSymbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"}, TimeFrame: tf, Fields: []string{field}}}
+				return []*strat.DataSub{{Source: orm.SeriesSourceKline, Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: tf, Fields: []string{field}}}
 			}},
 		}
-		state.SetInfoJobMap("default", strat.DataSubKey(orm.SeriesSourceKline, sid, tf), map[string]*strat.StratJob{"job": job})
+		state.SetInfoJobMap("default", strat.DataSubKey(orm.SeriesSourceKline, sid, tf), job)
 		return state
 	}
 
 	first := makeState("open_interest_a")
 	second := makeState("open_interest_b")
-	oldInfo := strat.AccInfoJobs
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{
-		"global": {
-			strat.DataSubKey(orm.SeriesSourceKline, sid, tf): {
-				"global": {Symbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"}, Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-					return []*strat.DataSub{{Source: orm.SeriesSourceKline, ExSymbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"}, TimeFrame: tf, Fields: []string{"global_field"}}}
-				}}},
-			},
-		},
-	}
-	t.Cleanup(func() { strat.AccInfoJobs = oldInfo })
+	makeState("global_field")
 
 	check := func(name string, state *strat.State, field string, value any) {
 		t.Helper()
 		var requested []string
 		got, err := enrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{Strategies: state},
-			&orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"}, tf,
+			&orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, tf,
 			[]*orm.DataSeries{{TimeMS: 100, EndMS: 60_100, Values: map[string]any{"close": 3.0}}},
-			func(_ *orm.ExSymbol, _ string, fields []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
+			func(_ *orm.Instrument, _ string, fields []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
 				requested = append([]string(nil), fields...)
 				return []*orm.DataSeries{{TimeMS: 100, Values: map[string]any{field: value}}}, nil
 			})
@@ -232,13 +243,13 @@ func TestRuntimeKlineProjectionUsesOwnedStrategyState(t *testing.T) {
 }
 
 func TestEnrichKlineFieldRowsMergesCompleteStoredRow(t *testing.T) {
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	row := &orm.DataSeries{
 		TimeMS: 100, EndMS: 60_100,
 		Values: map[string]any{"close": 3.0},
 	}
 	got, err := enrichKlineFieldRows(exs, "1m", []string{"close", "open_interest"}, []*orm.DataSeries{row},
-		func(gotExs *orm.ExSymbol, gotTF string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
+		func(gotExs *orm.Instrument, gotTF string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
 			if gotExs != exs || gotTF != "1m" || startMS != 100 || endMS != 60_100 || len(fields) != 2 {
 				t.Fatalf("reader args = (%v, %s, %v, %d, %d)", gotExs, gotTF, fields, startMS, endMS)
 			}
@@ -253,30 +264,18 @@ func TestEnrichKlineFieldRowsMergesCompleteStoredRow(t *testing.T) {
 }
 
 func TestSeriesFeederBlocksCallbackOnKlineEnrichmentError(t *testing.T) {
-	exs := &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	tf := "1m"
-	key := strat.DataSubKey(orm.SeriesSourceKline, exs.ID, tf)
-	oldJobs := strat.AccInfoJobs
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{
-		"test": {
-			key: {
-				"job": {
-					Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-						return []*strat.DataSub{{Source: orm.SeriesSourceKline, ExSymbol: exs, TimeFrame: tf, Fields: []string{"open_interest"}}}
-					}},
-				},
-			},
-		},
-	}
-	t.Cleanup(func() { strat.AccInfoJobs = oldJobs })
-
 	called := 0
 	feeder := &SeriesFeeder{Feeder: Feeder{
-		ExSymbol: exs,
-		States:   []*PairTFCache{{TimeFrame: tf, TFSecs: 60}},
-		tfBars:   make(map[string][]*orm.DataSeries),
-		CallBack: func(*orm.DataSeries) { called++ },
-		readKlineFields: func(*orm.ExSymbol, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
+		Instrument: exs,
+		deps:       histSeriesTestDeps(),
+		// The subscription requests a stored extension field the row lacks.
+		subscriptionFields: map[string][]string{tf: {"open_interest"}},
+		States:             []*PairTFCache{{TimeFrame: tf, TFSecs: 60}},
+		tfBars:             make(map[string][]*orm.DataSeries),
+		CallBack:           func(*orm.DataSeries) { called++ },
+		readKlineFields: func(*orm.Instrument, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
 			return nil, errs.NewMsg(core.ErrDbReadFail, "extension query failed")
 		},
 	}}
@@ -289,29 +288,21 @@ func TestSeriesFeederBlocksCallbackOnKlineEnrichmentError(t *testing.T) {
 }
 
 func TestBuildAggSeriesWithSymbolStateDoesNotUseLegacySIDCatalog(t *testing.T) {
-	restore, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 7, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restore()
-
-	state := orm.NewSymbolStateWithIdentity("runtime", "spot")
-	explicit := &orm.ExSymbol{ID: 7, Exchange: "runtime", Market: "spot", Symbol: "RUNTIME/USDT"}
-	state.CacheExSymbol(explicit)
+	state := orm.NewCatalogForVenue("runtime")
+	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
+	state.Cache(explicit)
 	rows := []*orm.DataSeries{{
 		Sid: 7, TimeMS: 1_700_000_040_000, EndMS: 1_700_000_100_000,
 		Source: orm.SeriesSourceKline, TimeFrame: "1m", Closed: true,
 		Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 1.0},
 	}}
 
-	got, _, aggErr := buildAggSeriesWithSymbolState(state, nil, "1m", rows, 60_000, 0, nil, 60_000, 0, false)
+	got, _, aggErr := buildAggSeriesWithSymbolState(state, nil, "1m", rows, 60_000, 0, nil, 60_000, false)
 	if aggErr != nil {
 		t.Fatal(aggErr)
 	}
-	if len(got) != 1 || got[0].ExSymbol == nil || got[0].ExSymbol.ID != explicit.ID ||
-		got[0].ExSymbol.Symbol != explicit.Symbol {
+	if len(got) != 1 || got[0].Ins == nil || got[0].Ins.ID != explicit.ID ||
+		got[0].Ins.Symbol != explicit.Symbol {
 		t.Fatalf("aggregate symbol = %+v, want explicit runtime symbol %+v", got, explicit)
 	}
 }

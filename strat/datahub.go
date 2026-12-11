@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -51,6 +52,12 @@ type DataFields struct {
 	configured            bool
 	limit                 int
 	explicitLimit         bool
+	// pit marks the view of a point-in-time reference subscription (see FinView): it changes when a report is
+	// published, not per bar, so AllReady does not wait for it.
+	pit bool
+	// calRef is the calendar handle of the stream's instrument (nil = trades around the clock): it decides
+	// at which times a bar of the stream's timeframe closes.
+	calRef atomic.Pointer[orm.CalRef]
 }
 
 func NewDataHub(limit ...int) *DataHub {
@@ -142,10 +149,10 @@ func (d *DataHub) Configure(subs []*DataSub) {
 	}
 	items := make([]pending, 0, len(subs))
 	for _, sub := range subs {
-		if sub == nil || sub.Hidden || sub.ExSymbol == nil || sub.TimeFrame == "" {
+		if sub == nil || sub.Hidden || sub.Ins == nil || sub.TimeFrame == "" {
 			continue
 		}
-		fields := d.ensureLocked(sub.TimeFrame, sub.Source, sub.ExSymbol.ID)
+		fields := d.ensureLocked(sub.TimeFrame, sub.Source, sub.Ins.ID)
 		items = append(items, pending{fields: fields, sub: sub})
 	}
 	d.mu.Unlock()
@@ -194,6 +201,37 @@ func (d *DataHub) Get(tf string, source string, sid int32) *DataFields {
 	return fields
 }
 
+// ResetSid clears the history of every view of one instrument's stream (all timeframes), keeping the views and
+// their field configuration. The data layer calls it before it replays the warm-up of an instrument whose price
+// adjustment changed, so the replayed bars rebuild the series instead of being dropped as already seen.
+func (d *DataHub) ResetSid(source string, sid int32) {
+	if d == nil {
+		return
+	}
+	source = orm.NormalizeSeriesSource(source)
+	var list []*DataFields
+	d.mu.RLock()
+	for _, bySource := range d.sourceMap {
+		if fields := bySource[source][sid]; fields != nil {
+			list = append(list, fields)
+		}
+	}
+	d.mu.RUnlock()
+	for _, fields := range list {
+		fields.reset()
+	}
+}
+
+func (d *DataFields) reset() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.DoneMS, d.TimeMS = 0, 0
+	clear(d.rawMap)
+	clear(d.seriesMap)
+	d.seriesList = nil
+	d.env = nil
+}
+
 // Set updates one subscribed stream and returns the processed field view.
 // seriesFields is optional; omitting it enables the default float-field policy.
 func (d *DataHub) Set(evt *orm.DataSeries, seriesFields ...[]string) *DataFields {
@@ -229,12 +267,26 @@ func (d *DataHub) AllReady() bool {
 		return false
 	}
 	for tf, bySource := range d.sourceMap {
-		if !timeFrameClosesAt(tf, d.curMS) {
-			continue
-		}
+		// Whether a bar of tf closes now is a property of each instrument's calendar: the epoch grid around
+		// the clock (computed once per timeframe), the session ends otherwise.
+		epochCloses := timeFrameClosesAt(tf, d.curMS)
+		tfMS := int64(0)
 		for _, bySID := range bySource {
 			for _, fields := range bySID {
-				if fields == nil || fields.DoneMS < d.curMS {
+				if fields == nil {
+					return false
+				}
+				if fields.pit {
+					continue
+				}
+				closes := epochCloses
+				if cal := fields.calRef.Load().Cal(); !cal.Full() {
+					if tfMS == 0 {
+						tfMS = int64(utils2.TFToSecs(tf)) * 1000
+					}
+					closes = tfMS <= 0 || cal.ClosesAt(tfMS, d.curMS)
+				}
+				if closes && fields.DoneMS < d.curMS {
 					return false
 				}
 			}
@@ -273,8 +325,11 @@ func (d *DataFields) configureSub(sub *DataSub, raiseWarmup bool) {
 		return
 	}
 	d.mu.Lock()
-	if sub.ExSymbol != nil && sub.ExSymbol.Symbol != "" && d.Symbol == "" {
-		d.Symbol = sub.ExSymbol.Symbol
+	if sub.Ins != nil && sub.Ins.Symbol != "" && d.Symbol == "" {
+		d.Symbol = sub.Ins.Symbol
+	}
+	if ref := sub.Ins.CalendarRef(); ref != nil {
+		d.calRef.Store(ref)
 	}
 	if orm.NormalizeSeriesSource(sub.Source) == orm.SeriesSourceKline {
 		d.isKlineEnv = true
@@ -425,8 +480,11 @@ func (d *DataFields) update(evt *orm.DataSeries, endMS int64) {
 	d.DoneMS = endMS
 	d.Source = orm.NormalizeSeriesSource(evt.Source)
 	d.Sid = evt.Sid
-	if evt.ExSymbol != nil && evt.ExSymbol.Symbol != "" {
-		d.Symbol = evt.ExSymbol.Symbol
+	if evt.Ins != nil && evt.Ins.Symbol != "" {
+		d.Symbol = evt.Ins.Symbol
+	}
+	if ref := evt.Ins.CalendarRef(); ref != nil && d.calRef.Load() != ref {
+		d.calRef.Store(ref)
 	}
 	d.TimeFrame = evt.TimeFrame
 	d.Closed = evt.Closed
@@ -459,12 +517,12 @@ func (d *DataFields) update(evt *orm.DataSeries, endMS int64) {
 		return
 	}
 	if d.env == nil {
+		// a data series has no market of its own: the environment is unlabeled
 		exgName, market, symName := "", "", fmt.Sprintf("%s:%d", d.Source, evt.Sid)
-		if evt.ExSymbol != nil {
-			exgName = evt.ExSymbol.Exchange
-			market = evt.ExSymbol.Market
-			if evt.ExSymbol.Symbol != "" {
-				symName = evt.ExSymbol.Symbol
+		if evt.Ins != nil {
+			exgName = evt.Ins.Scope
+			if evt.Ins.Symbol != "" {
+				symName = evt.Ins.Symbol
 			}
 		} else if d.Symbol != "" {
 			symName = d.Symbol
@@ -644,8 +702,6 @@ func (s *StratJob) defaultDataHubLimit() int {
 	if s != nil {
 		if s.runtimeCore != nil && s.runtimeCore.NumTaCache > limit {
 			limit = s.runtimeCore.NumTaCache
-		} else if (s.strategyState == nil || s.strategyState == legacyState) && s.runtimeCore == nil && core.NumTaCache > limit {
-			limit = core.NumTaCache
 		}
 		if s.Strat != nil && s.Strat.WarmupNum > 0 {
 			limit = max(limit, s.Strat.WarmupNum+100)
@@ -670,16 +726,24 @@ func (s *StratJob) SetData(evt *orm.DataSeries) *DataFields {
 	}
 	s.DataHub.raiseMinCache(minLimit)
 	if !s.dataHubConfigured {
-		subs := CollectDataSubs(s)
-		if s.Symbol != nil && s.TimeFrame != "" {
+		var fin []*DataSub
+		subs := collectDataSubs(s.symbols, s, &fin)
+		if s.fin == nil && s.inspectEffect == nil {
+			s.bindFinSubs(fin, dataEndMS(evt))
+		}
+		if s.Ins != nil && s.TimeFrame != "" {
 			subs = append(subs, &DataSub{
-				Source: orm.SeriesSourceKline, ExSymbol: s.Symbol, TimeFrame: s.TimeFrame,
+				Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: s.TimeFrame,
 			})
 		}
 		s.DataHub.Configure(subs)
 		s.dataHubConfigured = true
 	}
-	return s.DataHub.Set(evt)
+	fields := s.DataHub.Set(evt)
+	if s.fin != finNone {
+		s.advanceFin(dataEndMS(evt), evt.IsWarmUp)
+	}
+	return fields
 }
 
 func dataEndMS(evt *orm.DataSeries) int64 {
@@ -690,7 +754,8 @@ func dataEndMS(evt *orm.DataSeries) int64 {
 	if err != nil || secs <= 0 {
 		return evt.TimeMS
 	}
-	return evt.TimeMS + int64(secs)*1000
+	// The end of the bar on the instrument's calendar (TimeMS + timeframe around the clock).
+	return evt.Ins.Calendar().BarEnd(int64(secs)*1000, evt.TimeMS)
 }
 
 func timeFrameClosesAt(tf string, curMS int64) bool {

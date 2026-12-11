@@ -22,16 +22,17 @@
 		'database.db_type': m.setup_database_type,
 		'database.max_pool_size': m.setup_pool_size,
 		'database.auto_create': m.setup_auto_create,
-		'exchange.name': m.exchange,
-		market_type: m.setup_market_type,
-		contract_type: m.setup_contract_type,
+		'market.label': m.market,
+		'market.venue': m.exchange,
+		'market.type': m.setup_market_type,
 		'account.name': m.setup_account_name,
+		'account.venue': m.exchange,
 		'account.no_trade': m.setup_no_trade,
 		'account.api_key': m.setup_api_key,
 		'account.api_secret': m.setup_api_secret,
 		display_timezone: m.timezone,
 		stake_amount: m.setup_stake_amount,
-		stake_currency: m.setup_stake_currency,
+		base_currency: m.setup_stake_currency,
 		'starter.strategy': m.strategy,
 		'starter.pair': m.setup_first_pair,
 		'starter.timeframe': m.setup_first_timeframe,
@@ -53,10 +54,11 @@
 	let busy = $state(true);
 	let status = $state('');
 	let failed = $state(false);
-	let exchangeChanged = $derived(Object.hasOwn(draft, 'exchange.name') &&
-		draft['exchange.name'] !== config?.fields.find(({ key }) => key === 'exchange.name')?.value);
-	let exchange = $derived(display(draft['exchange.name'] ?? config?.fields.find(({ key }) =>
-		key === 'exchange.name')?.value));
+	// venue the selected account holds credentials for
+	let exchangeChanged = $derived(Object.hasOwn(draft, 'account.venue') &&
+		draft['account.venue'] !== config?.fields.find(({ key }) => key === 'account.venue')?.value);
+	let exchange = $derived(display(draft['account.venue'] ?? config?.fields.find(({ key }) =>
+		key === 'account.venue')?.value));
 
 	// 仅用于保存栏提示：与提交时相同的差异计算，不含密码输入框里的内容
 	let dirty = $derived(!!config && (Object.keys(replacing).length > 0 ||
@@ -135,7 +137,7 @@
 	}
 
 	function update(key: string, value: SetupValue) {
-		if (key === 'exchange.name' && value !== draft[key]) clearPasswords(true);
+		if (key === 'account.venue' && value !== draft[key]) clearPasswords(true);
 		draft[key] = value;
 		delete errors[key];
 		setStatus('');
@@ -148,7 +150,7 @@
 		setStatus(conflict ? m.setup_conflict() : fallback, true);
 	}
 
-	async function submit(target?: 'database' | 'exchange') {
+	async function submit(target?: 'database' | 'market') {
 		if (!config || busy || (target !== 'database' && accountInput.trim() !== account)) return;
 		const replacements: Record<string, string> = {};
 		for (const field of config.fields) {
@@ -304,7 +306,7 @@
 								<button type="button" class="btn btn-sm" onclick={() => submit('database')}>{m.setup_test_database()}</button>
 							{:else if group.key === 'account'}
 								<button type="button" class="btn btn-sm" disabled={accountInput.trim() !== account}
-									onclick={() => submit('exchange')}>{m.setup_test_exchange()}</button>
+									onclick={() => submit('market')}>{m.setup_test_exchange()}</button>
 							{/if}
 						</div>
 						<div class="bb-panel-body grid gap-x-6 gap-y-4 sm:grid-cols-2">

@@ -19,7 +19,8 @@ type PickTimeFrameFunc func(symbol string, tfScores []*core.TfScore) string
 type FnOdChange func(acc string, od *ormo.InOutOrder, evt int)
 type FnOnPostApi func(client *core.ApiClient, msg map[string]interface{}, jobs map[string]map[string]*StratJob) error
 
-type Warms map[string]map[string]int
+// Warms lists the timeframes to warm per instrument: sid -> timeframe -> bars.
+type Warms map[int32]map[string]int
 
 type TradeStrat struct {
 	Name            string
@@ -48,9 +49,9 @@ type TradeStrat struct {
 	// 信号推送：此策略信号的最大跟单延迟秒数，0用配置默认值；单个订单可通过EnterReq.Infos["max_delay_secs"]覆盖
 	SignalMaxDelaySecs int32
 
-	// Explicit runtimes bind these concrete dependencies once while loading a
-	// strategy. Legacy strategies leave them nil and keep the compatibility
-	// facade behavior.
+	// A State binds these concrete dependencies once while building a
+	// strategy. A strategy literal built outside a State leaves them nil and
+	// gets neutral values (no config, no clock).
 	runtimeConfig     *config.Config
 	runtimeAccounts   map[string]*config.AccountConfig
 	runtimeAccountsMu *sync.RWMutex
@@ -71,9 +72,10 @@ type TradeStrat struct {
 	OnWsKline           func(s *StratJob, pair string, k *banexg.Kline)        // websocket real-time kline(may unfinish) Websocket推送的实时K线
 	OnWsData            func(s *StratJob, evt *orm.DataSeries)
 	OnBatchJobs         func(jobs []*StratJob)                              // Main-timeframe jobs after OnData(RoleMain)/OnBar, used for bulk opening/closing 主周期OnData(RoleMain)/OnBar后的job，用于批量开单/平仓
-	OnBatchInfos        func(tf string, jobs map[string]*JobEnv)            // Auxiliary-timeframe jobs after OnData(RoleInfo)/OnInfoBar 辅助周期OnData(RoleInfo)/OnInfoBar后的job，用于批量处理
+	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // Auxiliary-timeframe jobs after OnData(RoleInfo)/OnInfoBar 辅助周期OnData(RoleInfo)/OnInfoBar后的job，用于批量处理
 	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) *ExitReq     // Custom order exit logic 自定义订单退出逻辑
 	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // Order update callback 订单更新回调
+	OnEvent             func(s *StratJob, evt *Event)                       // Session, day, corporate action, contract roll, suspension and rejection events (see Event) 交易日/时段/除权/换月/停复牌/拒单事件
 	GetDrawDownExitRate CalcDDExitRate                                      // Calculate the ratio of tracking profit taking, drawdown, and exit 计算跟踪止盈回撤退出的比率
 	PickTimeFrame       PickTimeFrameFunc                                   // Choose a suitable trading cycle for the specified currency 为指定币选择适合的交易周期
 	OnPostApi           FnOnPostApi                                         // callback for post api PostAPI时的策略回调
@@ -93,7 +95,8 @@ const (
 type JobEnv struct {
 	Job    *StratJob
 	Env    *ta.BarEnv
-	Symbol string
+	Sid    int32       // the instrument of Env (the key of the OnBatchInfos map)
+	Symbol string      // display name of the instrument
 	Data   *DataFields // populated for derived info batches
 }
 
@@ -108,8 +111,12 @@ type BatchMap struct {
 	ExecMS  int64 // The timestamp for executing batch tasks is delayed by a few seconds upon receiving a new target; Delay exceeded and BatchMS did not receive, start execution 执行批量任务的时间戳，每收到新的标的，推迟几秒；超过DelayBatchMS未收到，开始执行
 }
 
+// PairSub subscribes a job to the K-lines of another instrument. Pair is a symbol, or `label@symbol`; Market
+// optionally names the market label. Without a label the symbol is read in the market of the job's own
+// instrument first, then in the runtime's other markets (ambiguity there is an error that asks for the label).
 type PairSub struct {
 	Pair      string
+	Market    string
 	TimeFrame string
 	WarmupNum int
 }
@@ -120,11 +127,12 @@ type StratJob struct {
 	Strat         *TradeStrat
 	Env           *ta.BarEnv
 	DataHub       *DataHub
+	rollEntries   []*EnterReq // entries of the position moved at a contract roll, held until the new contract has a price
 	Entrys        []*EnterReq
 	Exits         []*ExitReq
 	LongOrders    []*ormo.InOutOrder
 	ShortOrders   []*ormo.InOutOrder
-	Symbol        *orm.ExSymbol     // The currently running currency 当前运行的币种
+	Ins           *orm.Instrument   // The currently running currency 当前运行的币种
 	TimeFrame     string            // The current running time cycle 当前运行的时间周期
 	Account       string            // The account to which the current task belongs 当前任务所属账号
 	TPMaxs        map[int64]float64 // Price at maximum profit of the order 订单最大盈利时价格
@@ -145,7 +153,7 @@ type StratJob struct {
 	IsWarmUp      bool              // whether in a preheating state 当前是否处于预热状态
 	More          interface{}       // Additional information for policy customization 策略自定义的额外信息
 
-	symbols            *orm.SymbolState
+	symbols            *orm.Catalog
 	strategyState      *State
 	runtimeCore        *core.State
 	runtimePrices      *com.PriceState
@@ -153,14 +161,16 @@ type StratJob struct {
 	runtimeExchange    banexg.BanExchange
 	inspectEffect      func(string)
 	dataHubConfigured  bool
+	fin                *jobFin // point-in-time fundamentals views; nil until the first event, finNone when none
 	derivedSubs        atomic.Pointer[derivedJobSubs]
 	pairRemovalPending bool
 	executionStateMu   atomic.Pointer[executionStateMu]
+	ev                 jobEvents // queued events and the session tracker of OnEvent
+	facts              jobFacts  // cached rule view (see Rules)
 }
 
-// BindRuntimeMarket attaches the explicit market clock to a job. Strategy
-// callbacks keep using direct receiver fields, while typed runtimes avoid the
-// legacy package price/time facades.
+// BindRuntimeMarket attaches the runtime's price state and market clock to a
+// job. Strategy callbacks keep using direct receiver fields.
 func (s *StratJob) BindRuntimeMarket(prices *com.PriceState, clock *btime.ClockState) {
 	if s == nil {
 		return
@@ -175,12 +185,12 @@ func (s *StratJob) BindRuntimeState(state *State, coreState *core.State, clock *
 		return
 	}
 	s.strategyState = state
-	if state != nil && state != legacyState {
+	if state != nil {
 		if s.symbols == nil {
 			s.symbols = state.Symbols
 		}
 		if s.runtimeExchange == nil {
-			s.runtimeExchange = state.Exchange
+			s.runtimeExchange = state.exchangeOf(s.Ins)
 		}
 		if s.Strat != nil && s.Strat.Name != "" {
 			if s.Strat.Policy != nil && s.Strat.Policy.RefineTF != nil {
@@ -204,9 +214,9 @@ func (s *StratJob) OpenOrdersSnapshot() ([]*ormo.InOutOrder, bool) {
 
 // NewInspectionJob creates the inert job state passed to startup-time
 // callbacks while keeping the effect hook outside strategy-facing fields.
-func NewInspectionJob(strategy *TradeStrat, env *ta.BarEnv, symbol *orm.ExSymbol, tf, account string, effect func(string)) *StratJob {
+func NewInspectionJob(strategy *TradeStrat, env *ta.BarEnv, symbol *orm.Instrument, tf, account string, effect func(string)) *StratJob {
 	job := &StratJob{
-		Strat: strategy, Env: env, Symbol: symbol, TimeFrame: tf, Account: account,
+		Strat: strategy, Env: env, Ins: symbol, TimeFrame: tf, Account: account,
 		TPMaxs: make(map[int64]float64), CloseLong: true, CloseShort: true,
 		ExgStopLoss: true, ExgTakeProfit: true, inspectEffect: effect,
 	}
@@ -231,6 +241,8 @@ EnterReq
 */
 type EnterReq struct {
 	CommandID       string             // Stable request identity; callback actions derive it from their source event.
+	Rolled          bool               // the entry continues a position closed at a contract roll (RollEntry)
+	SignalSid       int32              // set by the order manager: the continuous instrument whose job owns the order, 0 = the order's own instrument
 	Tag             string             // Entry signal 入场信号
 	StratName       string             // Strategy Name 策略名称
 	Short           bool               // Whether to short sell or not 是否做空
@@ -286,6 +298,8 @@ type ExitReq struct {
 	// this open, at min(last bar + confirmation delay, GapRecoverMS).
 	GapNextOpen  float64
 	GapRecoverMS int64
+	// SignalSid restricts the exit to orders owned by this continuous instrument (ormo.InOutOrder.SignalSid), 0 = any.
+	SignalSid int32
 }
 
 type accStratLimits map[string]*stgLimits

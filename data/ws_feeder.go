@@ -2,7 +2,6 @@ package data
 
 import (
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -15,7 +14,7 @@ import (
 
 // TradeFeeder feeds trade data from files for backtesting
 type TradeFeeder struct {
-	*orm.ExSymbol
+	*orm.Instrument
 	deps   *RuntimeDeps
 	wsSubs *strat.WsSubJobRegistry
 
@@ -36,58 +35,47 @@ type TradeFeeder struct {
 	num       int
 }
 
-// NewTradeFeeder creates a new trade data feeder
-func NewTradeFeeder(exs *orm.ExSymbol, l *WsDataLoader) *TradeFeeder {
-	return newTradeFeeder(nil, strat.LegacyWsSubJobRegistry(), exs, l)
-}
-
 // NewTradeFeederWithRuntimeDeps binds trade replay timing and loading to one
-// runtime. A nil dependency set preserves the legacy package facade.
-func NewTradeFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.ExSymbol, l *WsDataLoader) *TradeFeeder {
+// runtime.
+func NewTradeFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, l *WsDataLoader) (*TradeFeeder, *errs.Error) {
 	if deps == nil {
-		return NewTradeFeeder(exs, l)
+		return nil, errs.NewMsg(core.ErrBadConfig, "trade feeder requires explicit runtime dependencies")
 	}
-	return newTradeFeeder(deps, strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols), exs, l)
+	return newTradeFeeder(deps, strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols), exs, l), nil
 }
 
-func newTradeFeeder(deps *RuntimeDeps, wsSubs *strat.WsSubJobRegistry, exs *orm.ExSymbol, l *WsDataLoader) *TradeFeeder {
+func newTradeFeeder(deps *RuntimeDeps, wsSubs *strat.WsSubJobRegistry, exs *orm.Instrument, l *WsDataLoader) *TradeFeeder {
 	endMS := int64(0)
-	if deps == nil {
-		if config.TimeRange != nil {
-			endMS = config.TimeRange.EndMS
-		}
-	} else if timeRange := deps.timeRange(); timeRange != nil {
+	if timeRange := deps.timeRange(); timeRange != nil {
 		endMS = timeRange.EndMS
 	}
 	return &TradeFeeder{
-		ExSymbol: exs,
-		deps:     deps,
-		wsSubs:   wsSubs,
-		cache:    make([]*banexg.Trade, 0),
-		loader:   l,
-		endMS:    endMS,
+		Instrument: exs,
+		deps:       deps,
+		wsSubs:     wsSubs,
+		cache:      make([]*banexg.Trade, 0),
+		loader:     l,
+		endMS:      endMS,
 	}
 }
 
 func (f *TradeFeeder) wsRegistry() *strat.WsSubJobRegistry {
-	if f != nil && f.wsSubs != nil {
-		return f.wsSubs
-	}
-	if f != nil && f.deps != nil {
+	if f == nil {
 		return nil
 	}
-	return strat.LegacyWsSubJobRegistry()
+	return f.wsSubs
 }
 
 func (f *TradeFeeder) nowMS() int64 {
-	if f.deps != nil {
-		return f.deps.timeMS()
-	}
-	return btime.UTCStamp()
+	return f.deps.timeMS()
 }
 
 func (f *TradeFeeder) getSymbol() string {
 	return f.Symbol
+}
+
+func (f *TradeFeeder) getSid() int32 {
+	return f.ID
 }
 
 func (f *TradeFeeder) getNextMS() int64 {
@@ -148,8 +136,8 @@ func (f *TradeFeeder) RunBatch(batch Batch) *errs.Error {
 		if len(trades) == 0 {
 			return nil
 		}
-		pair := trades[0].Symbol
-		f.wsRegistry().ForEach(core.WsSubTrade, pair, func(job *strat.StratJob) {
+		pair := f.Symbol
+		f.wsRegistry().ForEach(core.WsSubTrade, f.ID, func(job *strat.StratJob) {
 			job.Strat.OnWsTrades(job, pair, trades)
 		})
 	} else {
@@ -215,9 +203,15 @@ func (f *TradeFeeder) loadNextBatch() {
 	if f.offsetMS >= f.endMS {
 		return
 	}
+	// Trades are archived per venue and venue market type: both come from the instrument's market.
+	venue, venueMarket, idErr := f.deps.For(f.Instrument).ResolveIdentity()
+	if idErr != nil {
+		log.Error("load ws trades fail", zap.String("pair", f.Symbol), zap.Error(idErr))
+		return
+	}
 	info := &WsSymbol{
-		ExgId:  f.Exchange,
-		Market: f.Market,
+		ExgId:  venue,
+		Market: venueMarket,
 		WsType: core.WsSubTrade,
 		Symbol: f.Symbol,
 		Date:   btime.ToDateStr(f.offsetMS, core.DateFmt),

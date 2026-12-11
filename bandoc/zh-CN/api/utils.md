@@ -287,7 +287,7 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 ## 网络通信
 
 ### NewBanServer
-创建一个新的BanServer实例，用于处理TCP网络通信。
+创建 `ServerIO` 并登记为进程默认服务端，用于处理TCP网络通信；`GetServerData`/`SetServerData` 优先读写该服务端。只需要独立实例时使用 `NewServerIO(addr, aesKey string) *ServerIO`。
 
 参数:
 - `addr string` - 服务器监听地址(如:"127.0.0.1:6789")
@@ -297,7 +297,7 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 - `*ServerIO` - 服务器实例
 
 ### NewClientIO
-创建一个新的BanClient实例，用于连接BanServer。
+创建一个新的BanClient实例，用于连接BanServer。需要让拨号与重连受指定 context 控制时使用 `NewClientIOWithContext(ctx context.Context, addr, aesKey string)`。
 
 参数:
 - `addr string` - 服务器地址(如:"127.0.0.1:6789")
@@ -335,7 +335,7 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 
 参数:
 - `key string` - 锁的键名
-- `timeout int` - 获取锁的超时时间(秒)
+- `timeout int` - 获取锁的超时时间(秒)，0 时取 30
 
 返回:
 - `int32` - 锁的值(用于解锁)
@@ -431,8 +431,8 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 - `initBalance float64` - 初始余额
 
 返回:
-- `float64` - 最大回撤金额
 - `float64` - 最大回撤比例
+- `float64` - 最大回撤金额
 - `int` - 回撤开始位置
 - `int` - 回撤结束位置
 - `float64` - 回撤开始时的余额
@@ -461,8 +461,8 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 计算标准差波动率。
 
 参数:
-- `data []float64` - 数据数组
-- `rate float64` - 衰减率
+- `data []float64` - 数据数组（正数）
+- `rate float64` - 对数值的缩放系数
 
 返回:
 - `float64` - 波动率
@@ -498,7 +498,7 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 - `sheet string` - 工作表名称(为空时使用第一个工作表)
 
 返回:
-- `[][]string` - Excel内容的二维数组
+- `[][]string` - Excel内容的二维数组；跳过隐藏行，并丢弃每行第一列（行号列）
 - `*errs.Error` - 错误信息
 
 ### ReadTextFile
@@ -537,7 +537,7 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 
 参数:
 - `klines []*banexg.Kline` - K线数据数组
-- `loc *time.Location` - 时区信息
+- `loc *time.Location` - 时区信息；为 nil 时时间列输出秒级时间戳
 
 返回:
 - `[][]string` - 转换后的字符串数组
@@ -648,7 +648,6 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 返回:
 - `*PrgBar` - 进度条对象
 
-
 ### NewStagedPrg
 创建多阶段进度条。
 
@@ -672,10 +671,9 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 | `CalcUlcerPerformance(nav []float64, elapsedYears, annualRiskFree float64) (*float64, *float64, error)` | 由净值序列计算 Ulcer Index 与 Ulcer Performance Index；净值需为有限正数 |
 | `CalcUlcerPerformanceByReturns(returns []float64, elapsedYears, annualRiskFree float64) (*float64, *float64, error)` | 同上，输入为逐期收益率（初始净值按 1） |
 | `CalcDrawDown(reals []float64, viewNum int) (float64, float64)` | 净值序列的最大回撤比率与回撤金额；`viewNum>0` 时序列过长会抽样 |
-| `CalcAssetStabilityScore(values []float64, method int) float64` | 净值曲线稳定性分数 [-1,1]；`method` 0 自动、1 仅回撤、2 仅线性拟合 |
+| `CalcAssetStabilityScore(values []float64, method int) float64` | 净值曲线稳定性分数 [-1,1]；`method` 0 线性拟合与回撤加权、1 仅回撤、2 仅线性拟合，其他值 panic |
 | `CalcAssetLinearScore(values []float64) float64` / `CalcAssetDrawDownScore(values []float64) float64` | 稳定性分数的线性拟合/回撤分量，[-1,1] |
 | `CalcAssetActivityScore(data []float64) float64` | 活跃度分数，订单太少或长时间无订单得分低 |
-| `NormalizeFloat64(values []float64, minBtm float64) []float64` | 归一化到 `minBtm`~1 范围 |
 
 ### 数值工具
 
@@ -697,25 +695,35 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 | `GetAddsRemoves[T comparable](news, olds []T) ([]T, []T)` | 返回 `news` 相对 `olds` 新增与移除的元素 |
 | `SplitToMap(text, sep string) map[string]bool` | 按分隔符拆分，去空白并忽略空项，返回集合 |
 | `Check(err error)` | `err` 非 nil 时 panic |
-| `ArrToStr[T any](arr []T, precFlt int) string` | 用逗号连接，浮点数保留 `precFlt` 位小数 |
+| `ArrToStr[T any](arr []T, precFlt int) string` | 用 `, ` 连接，浮点数保留 `precFlt` 位小数 |
 | `SplitLines(text string) []string` | 按行拆分，兼容 `\r\n` 与 `\r` |
 
 ### 调度、配置与邮件
 
 | 函数 | 说明 |
 | --- | --- |
-| `NewCronScheduler(exp string) (cron.Schedule, error)` | 解析六字段（含秒）cron 表达式，使用包级显示时区 |
+| `NewCronScheduler(exp string) (cron.Schedule, error)` | 解析六字段（含秒）cron 表达式，按 UTC 计算 |
 | `NewCronSchedulerWithLocation(exp string, location *time.Location) (cron.Schedule, error)` | 同上，显式指定时区（nil 为 UTC） |
 | `CronAlign(scd cron.Schedule, stamp time.Time) time.Time` | 返回不晚于 `stamp` 的最近一次触发时刻 |
 | `MergeYamlStr(paths []string, skips ...string) (string, error)` | 合并多个 YAML 文件内容，保持键顺序，后者覆盖前者 |
 | `SendEmailTo(subject, body string, toList ...string) error` | 向收件人发送邮件；需先配置邮件发送器 |
 
-## 工具归属校正
+### K 线与文件
 
-CountDigit(text string) int 和 GroupByPairQuotes(items map[string][]string, doSort bool) string 均属于 core。ReadLastNLines 已不是 utils 公共接口，文件工具应以实际导出方法为准。
+| 函数 | 说明 |
+| --- | --- |
+| `BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV []*banexg.Kline, fromTFMS int64, cal *calendar.Calendar) ([]*banexg.Kline, bool)` | 把小周期 K 线聚合为 `toTFMSecs` 周期，可续写已有的 `resOHLCV`；`fromTFMS` 为 0 时由数据推断；`cal` 是定义 bar 边界的交易日历（`github.com/banbox/banbot/calendar`），nil 表示 7x24 按 epoch 定长分桶；第二个返回值表示最后一根是否已完成 |
+| `FillOHLCVLacks(bars []*banexg.Kline, startMS, endMS, tfMSecs int64) ([]*banexg.Kline, int)` | 按固定间隔补全 `[startMS,endMS)` 内缺失的 K 线（头部用首根开盘价，其余用前收盘价，成交量为 0），返回补全后的序列和补入数量 |
+| `CopyDirExcluding(src, dst string, excludes ...string) error` | 复制目录树，跳过 `excludes` 中的路径及其子项 |
+| `ReadFileRange(filePath string, size int64, offset int64) ([]byte, int64, error)` | 从 `offset` 读取 `size` 字节；`offset<0` 从文件尾部定位（-1 为末尾），`size<0` 向前读取 |
+| `ReadFileTail(filePath string, size int64, end int64) ([]byte, int64, error)` | 从 `end`（0 为文件末尾）向前读取 `size` 字节，`size<=0` 时取 10240 |
+
+## core 中的相关工具
+
+`CountDigit(text string) int` 和 `FormatPairGroups(items map[string][]string, doSort bool) string` 属于 core 包。
 
 ## 策略计算注意事项
 
-`CalcCorrMat(arrLen, dataArr, useChgRate)` 必须传入窗口长度，至少需要两个序列。序列短于 arrLen 时会在前方补零；实际策略应先确认历史长度充足，避免补零扭曲相关性。辅助周期批量计算应读取 `JobEnv.Env`，而不是主周期 `Job.Env`。
+`CalcCorrMat(arrLen, dataArr, useChgRate)` 必须传入窗口长度，至少需要两个序列。序列短于 arrLen 时会在前方补零；实际策略应先确认历史长度充足，避免补零扭曲相关性。辅助周期批量计算应读取 `JobEnv.Env`，而不是主周期 `StratJob.Env`。
 
 `SharpeRatio`/`SortinoRatio` 默认 periods=252 且年化；输入为逐期简单收益率，riskFree 为年化利率。非日频数据使用 `SharpeRatioBy`/`SortinoRatioBy(returns, riskFree, periods, annualize)` 明确采样频率。

@@ -32,20 +32,19 @@ After the backtest is finished, you can go to the backtest report page to view t
 - Export metrics and group metrics from Overview, or export matching orders and cumulative fills from Orders. Each offers CSV and JSON. With `bt_record_signals` enabled, Order Analysis also exports recorded simulated fill events.
 - In Order Analysis, open **Additional time-series fields** to query local K-line columns or a registered custom source. Numeric values can be plotted, and the value table preserves NULL and field types.
 - Asset Curve and Compare show monthly returns, rolling 30-day Sharpe, and daily return distribution. Compare can use a local buy-and-hold benchmark to calculate excess return, tracking error, and information ratio over common UTC closes. Reports that lack daily equity or recorded fills display an availability message.
+- Reports group by each instrument's own trading day (A-share daily figures use the trading day rather than the UTC day; a fill at the close belongs to that day) and express amounts in the account base currency (`base_currency`). When a currency has no FX rate its orders are not counted as 0: they are excluded and flagged as `fxUnavailable` (the metrics table shows `FX Unavailable`). The Sharpe/Sortino annualisation factor comes from the market calendar: 365 for 24x7 markets such as crypto, the trading days per year for a single market (about 252 for US, 243 for A-shares); a mixed portfolio uses the union of the markets' trading days and the factor is the number of dates per year in that union (always 365 when a 24x7 instrument is involved). `annualDays` in `detail.json` shows the factor used and `rejectCounts` counts rejected orders by reason (for example `below_lot`, `no_short`, `insufficient_funds`).
 
 ### Backtesting from the Command Line
 Open `config.local.yml` (or `config.yml`) in the directory pointed to by the `BanDataDir` environment variable, and configure the important backtesting parameters:
 
 ```yaml
-exchange: {name: binance}
-market_type: linear
-contract_type: swap
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
 leverage: 10
 time_start: "20251101"
 time_end: "20251112"
 stake_amount: 30
 pairs: [BTC, ETH]
-stake_currency: [USDT]
 wallet_amounts:
   USDT: 1000
 run_policy:
@@ -131,6 +130,11 @@ See [custom strategies](./strat_custom.md) for field meaning and validation. Sli
 
 Enabled when `bt_gap_bars > 0`: if the gap between two consecutive bars of a symbol exceeds both `bt_gap_bars` periods and `bt_gap_min_hours` hours (default 48), its open orders are force-closed with exit tag `data_gap`. Symbols whose data has ended are swept every 6 hours of simulated time and force-closed with tag `delist` at the last valid bar's close, shifted adversely by `bt_delist_penalty_bps`. Backtest only; live trading ignores it. These exits are caused by missing data and should not be read as strategy signals.
 
+### Continuous futures
+
+Continuous instruments are read segment by segment from the per-contract daily bars of the roll table: the strategy sees the stitched continuous prices, and orders live on the actual contracts and fill at raw prices. At a roll the old leg is matched on the old contract's raw bar of the roll bar (price limits, suspension and sessions apply) and the new leg fills at the new contract's open on the same bar; an old leg that cannot fill is retried per `close_retry_bars`. Rules and details are in [Continuous futures · positions at a roll](./continuous_futures.md#roll_policy); the expiry guard is in [Expiry guard](./continuous_futures.md#expiry_guard).
+
+
 ## Advanced Backtesting Features
 
 ### Hyper-Optimization
@@ -181,13 +185,25 @@ For the data-gap guard see "Data gaps and delisting exits" above, and inspect `g
 
 With `charge_on_bomb: false`, margin liquidation or depleted equity ends normally and may exit 0. Final return is −100%, maximum drawdown 100%, later equity zero, and no further entries occur. `detail.json` may contain `liquidated`, `liquidated_at_ms`, `liquidated_symbol`, `liquidated_reason`, and `liquidated_cause` (`margin_liquidation` / `equity_depleted`). `charge_on_bomb: true` resets balances and continues, equivalent to additional capital; that is not a fixed-capital result.
 
-When the balance runs short during a backtest, `detail.json` contains `fundShortage`: `entryRejects` (entries cancelled for lack of balance, absent from the order list), `entryReduced` (entries reduced under `min_open_rate`), and `marginTopUpOrders` / `marginTopUpFails` (orders affected by failed margin top-ups / failed attempts). `events` holds the first 1000 records (only the first top-up failure per order). A result with these records was constrained by capital.
+When the balance runs short during a backtest, `detail.json` contains `fundShortage`: `entryRejects` (entries cancelled for lack of funds; they do not appear in the order list) and `entryReduced` (entries opened at a reduced size under `min_open_rate`); `events` keeps the first 1000 details. When these records appear, the result was shaped by the funding constraint.
 
-Ordinary time-series reports include `detail.json`, order CSV/Gob, and asset/entry HTML files. `orders.csv` field `funding` is approximate funding and is excluded from `exitFee`. Failure to write final `detail.json` returns a nonzero error. Undefined floating-point metrics may serialize as JSON null, not zero. Factor/mixed outputs have their own status, NAV, and ledger fields; not all time-series fields apply.
+### Accounting model
+
+Rule sets, lots, T+N and fees are described in [Trading rules](./trading_rules.md); report fields in [Reports](./reports.md).
+
+A backtest uses one ledger for every market; the rules come from the rule set (profile) of the instrument's market:
+
+- The order amount (`stake_amount`, in the base currency) is converted to the instrument's settlement currency and rounded down to the lot / quantity step; prices, price limits and positions always use raw (unadjusted) prices; whether the strategy sees adjusted prices is described in [Adjustment](./adjustment.md).
+- Cash instruments (stocks, spot) are bought with settled cash of the settlement currency, with no automatic conversion; margined instruments (contracts, forex) share the account's free margin (equity − fully paid holdings − initial margin in use). The account is liquidated when equity falls to the maintenance margin.
+- An order the ledger rejects carries a typed reason (for example `below_lot`, `not_sellable` for T+1 shares not yet sellable, `no_short`, `insufficient_funds`, `fx_unavailable`), stored in the order's `Info.Reject` and logged at WARN the first time; the per-reason statistics are in [Reports · reject statistics](./reports.md#rejects).
+- Fees are itemised (commission, stamp duty, transfer fee, exchange fee); funding, overnight swap and dividends are separate terms of the order's profit, see the order's `Info.Ledger`; the fee summary is in [Reports · fee breakdown](./reports.md#fees).
+- Day rolls, daily futures mark-to-market, funding, dividend ex/pay dates, splits and expiry/delisting cash-out are driven by market and calendar data. With a missing conversion rate or mark the account value is reported as unavailable, never counted as 0 (see [Reports · missing conversion rates](./reports.md#fx_unavailable)); dividends and splits are described in [Corporate actions](./corp_actions.md). Conversion rates come from `fx_rates` or the stored price of an instrument quoting the pair.
+
+The full file list is in [Reports · output files](./reports.md#files). Ordinary time-series reports include `detail.json`, order CSV/Gob, and asset/entry HTML files. `orders.csv` field `funding` is approximate funding and is excluded from `exitFee`. Failure to write final `detail.json` returns a nonzero error. Undefined floating-point metrics may serialize as JSON null, not zero. Factor/mixed outputs have their own status, NAV, and ledger fields; not all time-series fields apply.
 
 ### Metric sample units
 
-Check units before comparing reports. `opt.BTResult.WinRatePct` is a percentage; live `winRate` is a 0–1 fraction. `CalcExpectancy` counts nonnegative samples as wins. Expectancy is win rate × average win minus loss rate × average absolute loss, equal to the arithmetic mean of the input samples. Its ratio is `(1 + avgWin/avgLoss) × winRate - 1`, returning 0 when there are no losses.
+Check units before comparing reports; the sampling of annualised and risk metrics is in [Reports · sampling units](./reports.md#sampling). `opt.BTResult.WinRatePct` is a percentage; live `winRate` is a 0–1 fraction. `CalcExpectancy` counts nonnegative samples as wins. Expectancy is win rate × average win minus loss rate × average absolute loss, equal to the arithmetic mean of the input samples. Its ratio is `(1 + avgWin/avgLoss) × winRate - 1`, returning 0 when there are no losses.
 
 The live dashboard supplies daily `dayProfits`, so its expectancy is per daily sample, not per trade. `opt.BTResult` currently exports no expectancy field; live dashboard fields are not mandatory outputs of every backtest report. Factor weights, events and research IC/labels also have different units; see the [factor guide](./factor.md).
 

@@ -1,6 +1,6 @@
 # config package
 
-See [configuration](../guide/configuration.md) for user workflows. Embedded programs should load unified configuration with `LoadRunSpec` and then assemble the selected engines. Legacy package globals are not configuration containers for concurrent tasks.
+See [configuration](../guide/configuration.md) for user workflows. Embedded programs should load unified configuration with `LoadRunSpec` and then assemble the selected engines. A running task reads only its own `config.Snapshot` (`deps.Config` in dependencies), never config package variables.
 
 ## Load unified configuration
 
@@ -26,8 +26,8 @@ _ = effective
 | --- | --- |
 | `CmdArgs` | CLI inputs including `Configs`, `ConfigData`, `DataDir`, `NoDefault`, time/symbol and optimization options; a field does not imply every subcommand exposes its flag |
 | `UnifiedConfig` | `Root *Config` holds shared root fields; the single policy list is `RunPolicy []*PolicyV2`, not `Root.RunPolicy` |
-| `PolicyV2` | Embeds `RunPolicyConfig`, with `Engine`, `ID`, `Account`, `CapitalWeight *float64`, `Factor`, and `ExplicitEngine` |
-| `RunPolicyConfig` | Time-series name, timeframes, `refine_tf`, direction, pairs, `Params map[string]float64`, `PairParams`, sizing/filter options; `Def` / `DefInt` declare search parameters |
+| `PolicyV2` | Embeds `*RunPolicyConfig`, with `Engine`, `ID`, `Account`, `CapitalWeight *float64`, `Factor`, and `ExplicitEngine` |
+| `RunPolicyConfig` | Time-series name, `Markets` (market labels it runs on, empty for every market), timeframes, `refine_tf`, direction, pairs, `Universe`, `Roll`, `Params map[string]float64`, `PairParams`, sizing/filter options; `Def` / `DefInt` declare search parameters, and `PairDup(market, symbol)` returns the policy with one instrument's parameters (`pair_params` keyed `market@symbol` or by the symbol) |
 | `RunSpec` | Merged values, origins, and path bases; exported configuration/origin accessors return copies |
 | `Snapshot` | Task-owned read-only configuration and explicit directories; `View()` is read-only, `Clone()` copies mutable containers |
 
@@ -58,7 +58,33 @@ Canonical YAML puts factor fields directly in `run_policy[]`, shared execution d
 
 Configuration must be single-document YAML with a mapping root and no duplicate keys. Later layers wholly replace `run_policy`, `wallet_amounts`, `fatal_stop`, `watch_jobs`, and `historical_coverage`; other mappings normally deep-merge. See [configuration](../guide/configuration.md) for time representation changes and environment expansion.
 
-Common root structures include `DatabaseConfig` (`DbType`, `Url`, `SIDRegistryURL`, etc.), `APIServerConfig`, `UserConfig`, `PairMgrConfig`, `StratPerfConfig`, and `AccountConfig`. The configuration template is the complete YAML reference. Credentials remain in root `accounts`; execution settings do not replace actual trading authorization. `Config.ExtraMarkets` backs root `extra_markets`; `NormalizeExtraMarkets(primary string, extras []string) ([]string, *errs.Error)` de-duplicates, drops entries equal to the primary market and rejects invalid values. `Config.LLMModels` backs `llm_models`; `GetLLMModel(name) (*llm.LLMModelConfig, error)` reads one by name and `GetLLMModelNames() []string` returns the names in ascending order. `RPCChannels` maps channel configuration and supports `wework`, `mail`/`email`, and `telegram`; root `Webhook` holds message templates. See [notifications](../guide/notifications.md).
+## Markets, venues and accounts
+
+Root `markets` is required, with at least one market. The keys of `Config.Markets map[string]*MarketConfig` are user-chosen market labels (matching `^[a-z][a-z0-9_]*$`), `Config.Venues map[string]map[string]interface{}` holds the options passed to each venue adapter, `Config.BaseCurrency` is the currency stake amounts, wallets and account equity are expressed in, and `Config.FxRates` holds fixed conversion rates (`"FROM/TO": rate`).
+
+| `MarketConfig` field | yaml | Description |
+| --- | --- | --- |
+| `Profile` | `profile` | Rule profile; may be omitted when the label itself is an embedded profile (`IsRuleProfile(name)`) |
+| `Venue` | `venue` | Shorthand when data and orders use the same venue; cannot be combined with `data`/`broker` |
+| `Data` / `Broker` | `data` / `broker` | Data venue (must serve klines) and trading venue; a market without `broker` can only be researched and backtested |
+| `Type` | `type` | Venue market type: `MarketTypes` (spot / margin / linear / inverse / option), empty for the venue default |
+| `Asset` / `Kind` / `Quote` / `Settle` | `asset` / `kind` / `quote` / `settle` | Instrument filter, one value or a list; `MarketAssets` and `MarketKinds` (spot / perp / future / option) list the allowed values |
+| `Adjust` | `adjust` | Price adjustment when bars are read: `MarketAdjusts` (none / pre / post), empty is pre |
+| `Options` | `options` | Venue options for this market only, laid over `venues.<id>` |
+| `Roll` | `roll` | Continuous-futures roll, `*RollConfig` |
+| `Universe` | `universe` | The market's universe, `*UniverseConfig` |
+
+`MarketConfig.DataVenue()` / `TradeVenue()` return a market's data venue and trading venue (the latter empty means research and backtest only). `(*Config).NormalizeMarkets()` validates `markets`, `venues`, `base_currency`, the venue binding of accounts and the `markets` of every policy and fills their defaults (called by `NormalizeRuntime`; it only consults the banexg registry and the embedded rule profiles and creates no session); when `base_currency` is omitted it can be derived only if the first `quote` of every market is the same currency. Related methods: `MarketLabels()` (market labels ascending), `PolicyMarkets(policy)` (the markets a policy runs on), `TradeVenues()` (every trading venue), `QuoteCurrencies()` (quote currencies, base currency first), `VenueOptions(venue, market)` (the merged venue options) and `UniverseOf(policy, label)` (the policy's own universe, else the market's). `SingleMarket(label, venue, marketType)` builds a one-market `markets` section for a configuration constructed in code.
+
+`UniverseConfig` is written as `markets.<label>.universe` or `run_policy[].universe` (the latter wins): at most one producer among `Symbols` (`symbols`), `Index` (`index`), `Future *FutureUniverseConfig` (`future`: `product`/`products`, `mode` being `main` or `chain`, `depth`, `min_days`) and `Producer` + `Args` (`producer`, `args`), none meaning every instrument the market lists; `TopBy` (`top_by`: amount / quote / volume), `Max`, `MinValue` and `BackPeriod` rank the candidates, and `Filters` are the filters that follow. `ProducerKind()` returns symbols / index / future / producer / listed, and `Normalize(path)` rejects unknown keys and more than one producer.
+
+`AccountConfig` is one trading account under root `accounts.<name>`: `Venue` (`venue`, the trading venue it is bound to, optional when there is a single trading venue), `Prod` / `Test` (`*ApiSecretConfig`, the credentials of the production and the test environment), `NoTrade`, `StakeRate`, `MaxStakeAmt`, `Leverage`, `MaxPair`, `MaxOpenOrders`, `RPCChannels` and `APIServer`. The fields of `ApiSecretConfig` are `api_key`, `api_secret`, `password`, `uid`, `token` and `extra`; which ones are required is declared by the venue and checked by `CheckCredentials(venue, secret)`. `Secret(venue, env)` selects the account's credentials for a venue and environment, `TradesOn(venue)` reports whether the account may send orders to the venue (it is bound to it, or it is an unbound paper account), and `HasCredentials()` whether it carries credentials.
+
+Venues, market types and quote currencies are declared only under `markets`; an unknown key under `markets.<label>` is an error at load time. Credentials are not nested under a venue name: write `accounts.<name>.venue` with `prod`/`test` beside it.
+
+`markets.<label>.roll` (`RollConfig`: `rule` (`RollKinds`: lead default / calendar / venue) / `rank` / `lead_days` / `expiry_days` / `guard_days` / `close_retry_bars`; `Normalize` validates the rule name and non-negative values, `Guard()` gives the expiry guard distance (default 1, negative disables), `CloseRetries()` the back-test old-leg close retries, default 5, negative disables) and `run_policy[].roll` (`RollPolicies`: `auto` default / `manual` / `close_only`, `RollPolicyOf`) configure continuous-futures rolls, see [continuous futures](../guide/strat_custom.md#continuous).
+
+Common root structures include `DatabaseConfig` (`DbType`, `Url`, `SIDRegistryURL`, etc.), `APIServerConfig`, `UserConfig`, `PairMgrConfig`, `StratPerfConfig`, and `AccountConfig`. The configuration template is the complete YAML reference. Credentials remain in root `accounts`; execution settings do not replace actual trading authorization. The keys are described in the [configuration guide](../guide/configuration.md). `Config.LLMModels` backs `llm_models`; `GetLLMModel(name) (*llm.LLMModelConfig, error)` reads one by name and `GetLLMModelNames() []string` returns the names in ascending order. `RPCChannels` maps channel configuration and supports `wework`, `mail`/`email`, and `telegram`; root `Webhook` holds message templates. See [notifications](../guide/notifications.md).
 
 ## Strategy parameter constraints
 
@@ -87,13 +113,11 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | API | Boundary |
 | --- | --- |
 | `GetConfig(args, showLog)` / `ParseConfig(path)` / `ParseConfigs(paths, showLog)` | Return legacy time-series `Config`; not unified factor/mixed dispatch |
-| `LoadConfig(args)` / `ApplyConfig(args, cfg)` | Install legacy process globals; unsuitable for switching concurrent tasks; `LoadConfig` does not reinstall after Loaded |
 | `GetDataDir()` / `GetDataDirSafe()` | Legacy global directory access; the former panics when absent (asking for `BanDataDir` or `-datadir`), the latter may return an empty string |
 | `ResolveDataDir(explicit)` / `GetStratDir()` | Explicit data directory precedes `BanDataDir`; strategy directory comes from `BanStratDir` |
 | `ParsePath(path)` | Legacy data-directory prefix resolution; new fields use `RunSpec.ResolvePath` |
-| `GetAccLeverage(account)` / `GetStakeAmount(account)` | Compatibility lookups depending on legacy state |
-| `DumpYaml(desensitize bool)` / `(*Config).DumpYaml()` | Export legacy configuration; the package function requires a redaction argument |
+| `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | Export the configuration as YAML / return a copy with credentials, venue options and other sensitive values masked |
 | `ParseTimeRange(raw)` | Return start/end milliseconds and an error |
-| `GetExportConfig(path)` / `LoadPerfs(inDir)` | Export configuration / legacy performance loading |
+| `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | Export configuration / load persisted strategy performance into the given task state |
 
-Editors use `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`. `expected` is the original read bytes; concurrent changes reject the write. Validated atomic replacement preserves permissions. Loading does not automatically write. `GetExgConfig` is no longer exported; use read-only `Snapshot.View().Exchange`. See [Runtime API](./runtime.md) for lifecycle contracts.
+Editors use `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`. `expected` is the original read bytes; concurrent changes reject the write. Validated atomic replacement preserves permissions. Loading does not automatically write. Venue options are read from the read-only `Snapshot.View()` with `VenueOptions(venue, market)`. See [Runtime API](./runtime.md) for lifecycle contracts.

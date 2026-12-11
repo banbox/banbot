@@ -459,7 +459,7 @@
     detailExchange = '';
     let current = true;
     void untrack(() => getAccApi('/exs_map')).then(rsp => {
-      if (current && rsp.code === 200) detailExchange = rsp.data?.[symbol]?.exchange ?? '';
+      if (current && rsp.code === 200) detailExchange = rsp.data?.[symbol]?.venue ?? '';
     });
     return () => { current = false; };
   });

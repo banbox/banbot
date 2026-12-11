@@ -23,20 +23,19 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.ExgName, state.Market = "test", banexg.MarketSpot
 	state.SetRunMode(core.RunModeBackTest)
 	state.SetBotRunning(true)
-	symbols := orm.NewSymbolStateWithIdentity(state.ExgName, state.Market)
-	a := &orm.ExSymbol{ID: 1, Exchange: state.ExgName, Market: state.Market, Symbol: "BTC/USDT"}
-	b := &orm.ExSymbol{ID: 2, Exchange: state.ExgName, Market: state.Market, Symbol: "ETH/USDT"}
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{a, b}); err != nil {
+	symbols := orm.NewCatalogForVenue("test")
+	a := &orm.Instrument{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	b := &orm.Instrument{ID: 2, Scope: "test", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
+	if err := symbols.SetInstruments([]*orm.Instrument{a, b}); err != nil {
 		t.Fatal(err)
 	}
 	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{Core: state, Symbols: symbols,
 		Config: config.NewSnapshot(&config.Config{
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			WalletAmounts: map[string]float64{"USDT": 1_000},
-			StakeCurrency: []string{"USDT"},
+			BaseCurrency:  "USDT",
 		})}, true, nil, nil, nil)
 	if lite.runErr != nil {
 		t.Fatal(lite.runErr)
@@ -44,14 +43,14 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 	t.Cleanup(lite.dp.Terminate)
 	deps := lite.RuntimeDependencies()
 	deps.Orders.SetTask(deps.DefaultAccount, &ormo.BotTask{ID: 1})
-	for _, symbol := range []*orm.ExSymbol{a, b} {
-		env, err := ta.NewBarEnv(symbol.Exchange, symbol.Market, symbol.Symbol, tf)
+	for _, symbol := range []*orm.Instrument{a, b} {
+		env, err := ta.NewBarEnv(symbol.Scope, testMarketLabel(deps.Symbols, symbol), symbol.Symbol, tf)
 		if err != nil {
 			t.Fatal(err)
 		}
-		deps.Strategies.SetEnv(symbol.Symbol+"_"+tf, env)
+		deps.Strategies.SetEnv(strat.Key(symbol, tf), env)
 	}
-	envKey := a.Symbol + "_" + tf
+	envKey := strat.Key(a, tf)
 	env, _ := deps.Strategies.Env(envKey)
 	sub := strat.NewDeriveSub(&derive.Spec{TimeFrame: tf,
 		Outputs: []derive.Output{{Name: "value", Expr: "BTC-ETH"}}})
@@ -77,16 +76,16 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 			},
 		}),
 	}
-	job := &strat.StratJob{Account: deps.DefaultAccount, TimeFrame: tf, Symbol: a, Strat: strategy,
+	job := &strat.StratJob{Account: deps.DefaultAccount, TimeFrame: tf, Ins: a, Strat: strategy,
 		Env: env, DataHub: strat.NewDataHub()}
 	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	subs := strat.CollectDataSubsWithSymbolState(symbols, job)
 	job.DataHub.Configure(subs)
-	if err := deps.Strategies.ConfigureDerivedJob(job.Account, tag, job, subs); err != nil {
+	if err := deps.Strategies.ConfigureDerivedJob(job.Account, job, subs); err != nil {
 		t.Fatal(err)
 	}
 	deps.Strategies.SetJobMap(job.Account, envKey, map[string]*strat.StratJob{tag: job})
-	feed := func(symbol *orm.ExSymbol, price float64) {
+	feed := func(symbol *orm.Instrument, price float64) {
 		t.Helper()
 		bar := &banexg.Kline{Time: start, Open: price, High: price, Low: price, Close: price, Volume: 10}
 		if !lite.FeedDataSeries(orm.NewDataSeriesFromKline(symbol, tf, bar, nil, false, true)) {
@@ -110,4 +109,13 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 	if entries, exits := strat.GetJobInOutNum(job); entries != 0 || exits != 0 {
 		t.Fatalf("pending order requests = %d entries and %d exits", entries, exits)
 	}
+}
+
+// testMarketLabel is the label of the market listing an instrument ("" outside every market): the market a bar
+// environment names.
+func testMarketLabel(catalog *orm.Catalog, ins *orm.Instrument) string {
+	if market := catalog.MarketOf(ins); market != nil {
+		return market.Label
+	}
+	return ""
 }

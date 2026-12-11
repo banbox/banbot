@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"strings"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
@@ -28,7 +29,10 @@ type PhysicalKlineManifest struct {
 	SID                   int32              `json:"sid"`
 	Exchange              string             `json:"exchange"`
 	ExgReal               string             `json:"exg_real"`
-	Market                string             `json:"market"`
+	Asset                 string             `json:"asset"`
+	Kind                  string             `json:"kind"`
+	Inverse               bool               `json:"inverse,omitempty"`
+	Family                string             `json:"family"`
 	Symbol                string             `json:"symbol"`
 	Combined              bool               `json:"combined"`
 	RequestedTF           string             `json:"requested_timeframe"`
@@ -111,28 +115,53 @@ func (c *physicalKlineCollector) add(timestamp int64) error {
 	return nil
 }
 
-func (c *physicalKlineCollector) addRow(timestamp int64, open, high, low, close, volume, quote,
-	buyVolume float64, tradeNum int64,
-) error {
+// addRow hashes one stored row: the timestamp, then every family column in declaration order (a float as its
+// IEEE bits with -0 folded into 0, an int as its two's complement). values holds *float64 / *int64 per column;
+// a NULL column is hashed as a marker distinct from any value, and the OHLCV core must not be NULL.
+func (c *physicalKlineCollector) addRow(timestamp int64, fam *BarFamily, values []any) error {
 	if err := c.add(timestamp); err != nil {
 		return err
 	}
-	values := []float64{open, high, low, close, volume, quote, buyVolume}
 	var encoded [8]byte
 	binary.BigEndian.PutUint64(encoded[:], uint64(timestamp))
 	_, _ = c.dataHasher.Write(encoded[:])
-	for _, value := range values {
-		if math.IsNaN(value) || math.IsInf(value, 0) {
-			return fmt.Errorf("physical K-line contains non-finite value")
+	for i := range fam.Fields {
+		field := &fam.Fields[i]
+		var bits uint64
+		null := false
+		switch cell := values[i].(type) {
+		case *float64:
+			if cell == nil {
+				null = true
+				break
+			}
+			value := *cell
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return fmt.Errorf("physical K-line contains non-finite value")
+			}
+			if value == 0 {
+				value = 0
+			}
+			bits = math.Float64bits(value)
+		case *int64:
+			if cell == nil {
+				null = true
+				break
+			}
+			bits = uint64(*cell)
+		default:
+			return fmt.Errorf("physical K-line column %s has unsupported value %T", field.Name, values[i])
 		}
-		if value == 0 {
-			value = 0
+		if null {
+			if i < len(ohlcvBarFields) {
+				return fmt.Errorf("physical K-line column %s is NULL", field.Name)
+			}
+			_, _ = c.dataHasher.Write([]byte("\x00null\x00"))
+			continue
 		}
-		binary.BigEndian.PutUint64(encoded[:], math.Float64bits(value))
+		binary.BigEndian.PutUint64(encoded[:], bits)
 		_, _ = c.dataHasher.Write(encoded[:])
 	}
-	binary.BigEndian.PutUint64(encoded[:], uint64(tradeNum))
-	_, _ = c.dataHasher.Write(encoded[:])
 	return nil
 }
 
@@ -146,30 +175,26 @@ func (c *physicalKlineCollector) finish() (firstMS, lastMS, rowCount int64, miss
 		hex.EncodeToString(c.hasher.Sum(nil)), hex.EncodeToString(c.dataHasher.Sum(nil))
 }
 
-func physicalKlineStorage(requestedTF string) (string, string, *errs.Error) {
+// physicalKlineStorage resolves the stored timeframe that serves requestedTF; the table is the one of the
+// instrument's family for that timeframe.
+func physicalKlineStorage(requestedTF string) (string, *errs.Error) {
 	if secs, err := utils2.TFToSecSafe(requestedTF); err != nil || secs <= 0 {
-		return "", "", errs.NewMsg(core.ErrInvalidTF, "invalid timeframe: %s", requestedTF)
+		return "", errs.NewMsg(core.ErrInvalidTF, "invalid timeframe: %s", requestedTF)
 	}
-	table, storageTF, _ := resolveTablePg(requestedTF)
-	if storageTF == "" {
-		storageTF = requestedTF
+	storageTF := requestedTF
+	if !IsStoredKlineTimeframe(requestedTF) {
+		storageTF, _ = getSubTf(requestedTF)
 	}
-	switch table {
-	case "kline_1m", "kline_5m", "kline_15m", "kline_1h", "kline_1d":
-	default:
-		return "", "", errs.NewMsg(core.ErrInvalidTF, "timeframe %s has no physical K-line table", requestedTF)
+	if !IsStoredKlineTimeframe(storageTF) {
+		return "", errs.NewMsg(core.ErrInvalidTF, "timeframe %s has no physical K-line table", requestedTF)
 	}
-	if table != "kline_"+storageTF {
-		return "", "", errs.NewMsg(core.ErrInvalidTF, "timeframe %s resolved to inconsistent storage", requestedTF)
-	}
-	return storageTF, table, nil
+	return storageTF, nil
 }
 
 // PhysicalKlineStorageTimeframe returns the canonical physical timeframe used
 // to serve requestedTF in TimescaleDB.
 func PhysicalKlineStorageTimeframe(requestedTF string) (string, *errs.Error) {
-	storageTF, _, err := physicalKlineStorage(requestedTF)
-	return storageTF, err
+	return physicalKlineStorage(requestedTF)
 }
 
 func alignPhysicalKlineFloor(value, step, offset int64) int64 {
@@ -246,7 +271,7 @@ func applyAuditedPhysicalKlineStorageStart(bounds physicalKlineBounds, storageSt
 // InspectPhysicalKlineCoverage streams physical Timescale timestamps without
 // loading OHLCV rows into memory. It never downloads, repairs, or trusts
 // sranges metadata.
-func (q *Queries) InspectPhysicalKlineCoverage(ctx context.Context, exs *ExSymbol, requestedTF string,
+func (q *Queries) InspectPhysicalKlineCoverage(ctx context.Context, exs *Instrument, requestedTF string,
 	startMS, stopMS int64,
 ) (*PhysicalKlineManifest, *errs.Error) {
 	return q.inspectPhysicalKlineCoverage(ctx, exs, requestedTF, startMS, stopMS, 0)
@@ -255,7 +280,7 @@ func (q *Queries) InspectPhysicalKlineCoverage(ctx context.Context, exs *ExSymbo
 // InspectPhysicalKlineCoverageWithStorageStart permits an audited physical
 // storage prefix inside the first consumer bucket. It never changes ListMS or
 // the consumer coverage boundary.
-func (q *Queries) InspectPhysicalKlineCoverageWithStorageStart(ctx context.Context, exs *ExSymbol,
+func (q *Queries) InspectPhysicalKlineCoverageWithStorageStart(ctx context.Context, exs *Instrument,
 	requestedTF string, startMS, stopMS, storageStartMS int64,
 ) (*PhysicalKlineManifest, *errs.Error) {
 	if storageStartMS <= 0 {
@@ -264,7 +289,7 @@ func (q *Queries) InspectPhysicalKlineCoverageWithStorageStart(ctx context.Conte
 	return q.inspectPhysicalKlineCoverage(ctx, exs, requestedTF, startMS, stopMS, storageStartMS)
 }
 
-func (q *Queries) inspectPhysicalKlineCoverage(ctx context.Context, exs *ExSymbol, requestedTF string,
+func (q *Queries) inspectPhysicalKlineCoverage(ctx context.Context, exs *Instrument, requestedTF string,
 	startMS, stopMS, auditedStorageStartMS int64,
 ) (*PhysicalKlineManifest, *errs.Error) {
 	if q == nil || exs == nil || exs.ID <= 0 || startMS <= 0 || stopMS <= startMS {
@@ -273,18 +298,21 @@ func (q *Queries) inspectPhysicalKlineCoverage(ctx context.Context, exs *ExSymbo
 	if q.isQuestDB() {
 		return nil, errs.NewMsg(errs.CodeNotSupport, "physical K-line manifest currently requires TimescaleDB")
 	}
-	storageTF, table, err := physicalKlineStorage(requestedTF)
+	storageTF, err := physicalKlineStorage(requestedTF)
 	if err != nil {
 		return nil, err
 	}
+	fam := exs.BarFamily()
+	table := fam.Table(storageTF)
 	consumerStepMS := int64(utils2.TFToSecs(requestedTF) * 1000)
 	storageStepMS := int64(utils2.TFToSecs(storageTF) * 1000)
 	_, consumerOffsetSecs := utils2.GetTfAlignOrigin(int(consumerStepMS / 1000))
 	consumerOffsetMS := int64(consumerOffsetSecs * 1000)
-	storageOffsetMS := q.alignOff(exs, storageStepMS)
-	if storageOffsetMS == 0 && q.symbolByID(exs.ID) == nil && q.usesLegacySymbolCatalog() {
-		storageOffsetMS = GetAlignOff(exs.ID, storageStepMS)
+	// The manifest reasons on the fixed-length epoch grid: it covers round-the-clock instruments only.
+	if !q.calendarOf(exs).Full() {
+		return nil, errs.NewMsg(errs.CodeNotSupport, "physical K-line manifest requires a round-the-clock instrument: %s", exs.Symbol)
 	}
+	storageOffsetMS := int64(0)
 	requestedStart, requestedStop := startMS, stopMS
 	bounds := physicalKlineCoverageBounds(startMS, stopMS, exs.ListMs, exs.DelistMs,
 		consumerStepMS, consumerOffsetMS, storageStepMS, storageOffsetMS)
@@ -298,7 +326,7 @@ func (q *Queries) inspectPhysicalKlineCoverage(ctx context.Context, exs *ExSymbo
 	}
 	startMS, stopMS = bounds.storageStart, bounds.storageStop
 	base := PhysicalKlineManifest{
-		SID: exs.ID, Exchange: exs.Exchange, ExgReal: exs.ExgReal, Market: exs.Market,
+		SID: exs.ID, Exchange: exs.Scope, Asset: exs.Asset, Kind: exs.Kind, Inverse: exs.Inverse, Family: fam.Name,
 		Symbol: exs.Symbol, Combined: exs.Combined, RequestedTF: requestedTF, StorageTF: storageTF, Table: table,
 		RequestedStart: requestedStart, RequestedEnd: requestedStop,
 		ConsumerStartMS: bounds.consumerStart, ConsumerStopMS: bounds.consumerStop, ConsumerAlignMS: consumerOffsetMS,
@@ -317,23 +345,39 @@ func (q *Queries) inspectPhysicalKlineCoverage(ctx context.Context, exs *ExSymbo
 	}
 
 	rows, queryErr := q.db.Query(ctx, fmt.Sprintf(
-		"SELECT time,open,high,low,close,volume,quote,buy_volume,trade_num FROM %s "+
-			"WHERE sid=$1 AND time >= $2 AND time < $3 ORDER BY time", table),
+		"SELECT time,%s FROM %s WHERE sid=$1 AND time >= $2 AND time < $3 ORDER BY time",
+		strings.Join(quoteSeriesFields(fam.FieldNames()), ","), quoteIdent(table)),
 		exs.ID, startMS, stopMS)
 	if queryErr != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, queryErr)
 	}
 	defer rows.Close()
 	collector := newPhysicalKlineCollector(startMS, stopMS, storageStepMS)
+	floats := make([]*float64, len(fam.Fields))
+	ints := make([]*int64, len(fam.Fields))
+	var timestamp int64
+	targets := make([]any, 1, 1+len(fam.Fields))
+	targets[0] = &timestamp
+	for i := range fam.Fields {
+		if fam.Fields[i].Type == "int" {
+			targets = append(targets, &ints[i])
+		} else {
+			targets = append(targets, &floats[i])
+		}
+	}
+	values := make([]any, len(fam.Fields))
 	for rows.Next() {
-		var timestamp, tradeNum int64
-		var open, high, low, close, volume, quote, buyVolume float64
-		if scanErr := rows.Scan(&timestamp, &open, &high, &low, &close, &volume, &quote, &buyVolume,
-			&tradeNum); scanErr != nil {
+		if scanErr := rows.Scan(targets...); scanErr != nil {
 			return nil, NewDbErr(core.ErrDbReadFail, scanErr)
 		}
-		if collectErr := collector.addRow(timestamp, open, high, low, close, volume, quote, buyVolume,
-			tradeNum); collectErr != nil {
+		for i := range fam.Fields {
+			if fam.Fields[i].Type == "int" {
+				values[i] = ints[i]
+			} else {
+				values[i] = floats[i]
+			}
+		}
+		if collectErr := collector.addRow(timestamp, fam, values); collectErr != nil {
 			return nil, errs.New(core.ErrInvalidBars, collectErr)
 		}
 	}

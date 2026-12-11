@@ -4,7 +4,7 @@
 
 ## 项目总览与模块文档
 
-从 [project/README.md](project/README.md) 开始：项目整体概况，以及 `project/01~08` 按模块拆分的实现文档（文件地图、核心类型、关键流程、修改指南、已知问题）。
+从 [project/README.md](project/README.md) 开始：项目整体概况（含分层架构与核心数据流），以及 `project/` 下按模块拆分的实现文档（文件地图、核心类型、关键流程、修改指南、已知限制）。
 
 ## AI 知识库（附给 AI 对话即可生成策略）
 
@@ -13,7 +13,7 @@
 | [kb_ts_cn.md](../kb/kb_ts_cn.md) / [en](../kb/kb_ts_en.md) | 时序策略引擎（`engine: time_series`）接口与规则 |
 | [kb_factor_cn.md](../kb/kb_factor_cn.md) / [en](../kb/kb_factor_en.md) | 截面因子 / 多因子策略（`engine: factor`） |
 | [kb_statarb_cn.md](../kb/kb_statarb_cn.md) / [en](../kb/kb_statarb_en.md) | 统计套利、配对策略与研究运行合同 |
-| [banbot.md](banbot.md) | 旧版英文单文件（基线 v0.6.0-beta.8，已被 `kb_*_en.md` 取代） |
+| [kb_script_cn.md](../kb/kb_script_cn.md) / [en](../kb/kb_script_en.md) | 嵌入式 JS 脚本（goja）槽位与契约 |
 
 ## AI 操作 Banbot（skills 与用户指南）
 
@@ -26,7 +26,7 @@
 知识库文件位于 `kb/` 目录，并通过 `go:embed` 内置于 Go 包 `github.com/banbox/banbot/kb`，可在代码中读取：
 
 ```go
-// 第一个参数 "cn" | "en"；其后至少一个主题名："ts" | "factor" | "statarb"
+// 第一个参数 "cn" | "en"；其后至少一个主题名："ts" | "factor" | "statarb" | "script"
 text, err := kb.GetKB("cn", "ts", "factor")
 ```
 
@@ -34,9 +34,10 @@ text, err := kb.GetKB("cn", "ts", "factor")
 
 | 文件 | 内容 |
 |------|------|
-| [app_arch.md](app_arch.md) | 后端入口、业务流程、存储与模块交互 |
+| [multi_market_arch.md](multi_market_arch.md) | 多市场（加密、股票、期货、外汇、债券、期权）目标架构 |
 | [runtime_context.md](runtime_context.md) | `Process -> Runtime` 运行时所有权与生命周期 |
 | [db.md](db.md) | QuestDB / TimescaleDB 双后端、WAL 规则、表替换 |
+| [cn_markets/](cn_markets/readme.md) | 国内股票/期货的数据源、柜台接入与期货交易规则（纯参考资料） |
 | [banio.md](banio.md) | BanIO TCP 通信层 |
 | [help_ui.md](help_ui.md) | WebUI（SvelteKit）项目结构与风格 |
 | [contribute.md](contribute.md) | 贡献规范与常见开发问题 |
@@ -65,7 +66,7 @@ text, err := kb.GetKB("cn", "ts", "factor")
 | 文件 | 内容 |
 |------|------|
 | [config.yml](config.yml) | 完整配置参考模板 |
-| [config_compatibility.md](config_compatibility.md) | v0.5 → 双引擎 YAML 配置对比 |
+| [config_compatibility.md](config_compatibility.md) | v0.5 配置键到当前配置（`markets`/`venues`/双引擎）的对照 |
 | [usage.md](usage.md) | 常见问题（滑点、实盘回测对比、邮件通知、优化器选择） |
 | [check_bot.sh](check_bot.sh) | 机器人存活检查脚本（见实盘文档） |
 | [aifea.proto](aifea.proto) | AI 特征 gRPC 协议 |

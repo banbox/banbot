@@ -15,13 +15,12 @@ import (
 
 // OrderState owns the mutable order and task registries for one runtime.
 //
-// The fields are references so LegacyState can expose the existing package
-// globals without changing their names or the APIs that still use them. New
-// states allocate every registry independently.
+// Every state allocates its registries independently; there is no
+// process-wide order registry.
 type OrderState struct {
 	openOrders    *map[string]map[int64]*InOutOrder
 	syncStamps    *map[string]int64
-	triggerOrders *map[string]map[string]map[int64]*InOutOrder
+	triggerOrders *map[string]map[int32]map[int64]*InOutOrder
 	openLocks     *map[string]*deadlock.Mutex
 	triggerLocks  *map[string]*deadlock.Mutex
 	orderLocks    *map[string]*deadlock.Mutex
@@ -41,6 +40,7 @@ type OrderState struct {
 	runtimeClock     *btime.ClockState
 	runtimePrices    *com.PriceState
 	runtimeExchange  banexg.BanExchange
+	runtimeVenues    func(sid int32) banexg.BanExchange
 	runtimeConfig    *config.Config
 	tradesPath       string
 	executionOptions ExecutionOptions
@@ -61,7 +61,7 @@ type ExecutionOptions struct {
 func NewOrderState() *OrderState {
 	openOrders := make(map[string]map[int64]*InOutOrder)
 	syncStamps := make(map[string]int64)
-	triggerOrders := make(map[string]map[string]map[int64]*InOutOrder)
+	triggerOrders := make(map[string]map[int32]map[int64]*InOutOrder)
 	openLocks := make(map[string]*deadlock.Mutex)
 	triggerLocks := make(map[string]*deadlock.Mutex)
 	orderLocks := make(map[string]*deadlock.Mutex)
@@ -90,35 +90,6 @@ func NewOrderState() *OrderState {
 		tasks:            &tasks,
 		taskIDAccounts:   &taskIDAccounts,
 	}
-}
-
-var legacyOrderState = &OrderState{
-	openOrders:       &accOpenODs,
-	syncStamps:       &accSyncStamps,
-	triggerOrders:    &accTriggerODs,
-	openLocks:        &lockOpenMap,
-	triggerLocks:     &lockTriggerMap,
-	orderLocks:       &lockOds,
-	openGuard:        &mOpenLock,
-	triggerGuard:     &mTriggerLock,
-	orderGuard:       &mLockOds,
-	stateGuard:       &deadlock.Mutex{},
-	historicalOrders: &HistODs,
-	doneOrderIDs:     &doneODs,
-	fakeID:           &FakeOdId,
-	editListener:     &OdEditListener,
-	tasks:            &accTasks,
-	taskIDAccounts:   &taskIdAccMap,
-}
-
-func legacyStateView() *OrderState {
-	return legacyOrderState
-}
-
-// IsLegacyState reports whether state is the package compatibility view.
-// Explicit runtimes use it only to reject accidental global-state binding.
-func IsLegacyState(state *OrderState) bool {
-	return state == legacyOrderState
 }
 
 // GetOpenODs returns an account's open-order registry and its account lock.
@@ -165,17 +136,17 @@ func (s *OrderState) OpenNum(account string, status int64) int {
 }
 
 // GetTriggerODs returns an account's trigger-order registry and its account lock.
-func (s *OrderState) GetTriggerODs(account string) (map[string]map[int64]*InOutOrder, *deadlock.Mutex) {
+func (s *OrderState) GetTriggerODs(account string) (map[int32]map[int64]*InOutOrder, *deadlock.Mutex) {
 	if s == nil || s.triggerOrders == nil || s.triggerLocks == nil || s.triggerGuard == nil {
-		return make(map[string]map[int64]*InOutOrder), &deadlock.Mutex{}
+		return make(map[int32]map[int64]*InOutOrder), &deadlock.Mutex{}
 	}
 	s.triggerGuard.Lock()
 	if *s.triggerOrders == nil {
-		*s.triggerOrders = make(map[string]map[string]map[int64]*InOutOrder)
+		*s.triggerOrders = make(map[string]map[int32]map[int64]*InOutOrder)
 	}
 	orders := (*s.triggerOrders)[account]
 	if orders == nil {
-		orders = make(map[string]map[int64]*InOutOrder)
+		orders = make(map[int32]map[int64]*InOutOrder)
 		(*s.triggerOrders)[account] = orders
 	}
 	if *s.triggerLocks == nil {
@@ -198,12 +169,12 @@ func (s *OrderState) AddTriggerOd(account string, order *InOutOrder) {
 	order.BindState(s)
 	orders, lock := s.GetTriggerODs(account)
 	lock.Lock()
-	bySymbol := orders[order.Symbol]
-	if bySymbol == nil {
-		bySymbol = make(map[int64]*InOutOrder)
-		orders[order.Symbol] = bySymbol
+	bySid := orders[int32(order.Sid)]
+	if bySid == nil {
+		bySid = make(map[int64]*InOutOrder)
+		orders[int32(order.Sid)] = bySid
 	}
-	bySymbol[order.ID] = order
+	bySid[order.ID] = order
 	lock.Unlock()
 }
 
@@ -419,8 +390,8 @@ func (s *OrderState) softwareEditEnabled() bool {
 }
 
 // SaveDirtyODs saves dirty orders owned by this state and removes terminal
-// orders from its open-order registry. The path argument matches the legacy
-// wrapper and is intentionally unused because an order carries its own state.
+// orders from its open-order registry. The path argument is unused because an
+// order carries its own state.
 func (s *OrderState) SaveDirtyODs(_ string, account string) *errs.Error {
 	if s == nil || s.openOrders == nil || s.openGuard == nil {
 		return nil
@@ -499,6 +470,18 @@ func (s *OrderState) BindRuntime(clock *btime.ClockState, prices *com.PriceState
 	s.runtimeConfig = cfg
 }
 
+// BindVenues installs the lookup from an order's instrument (sid) to the venue of its instrument's market. A runtime
+// with several markets binds it instead of one exchange; the exchange given to BindRuntime stays the answer
+// for instruments the lookup does not know.
+func (s *OrderState) BindVenues(venues func(sid int32) banexg.BanExchange) {
+	if s == nil {
+		return
+	}
+	s.stateGuard.Lock()
+	s.runtimeVenues = venues
+	s.stateGuard.Unlock()
+}
+
 // CanBindRuntime reports whether this order state is unbound or already uses
 // the supplied runtime services. Construction checks it before rebinding so
 // two tasks cannot accidentally share and overwrite mutable order services.
@@ -564,17 +547,13 @@ func sameRuntimeExchange(left, right banexg.BanExchange) bool {
 }
 
 // TimeMS returns the timestamp owned by this order state. Explicit runtimes
-// use their bound clock; an unbound state uses wall time without consulting the
-// package compatibility clock.
+// use their bound clock; an unbound state uses wall time.
 func (s *OrderState) TimeMS() int64 {
 	if s == nil {
 		return time.Now().UnixMilli()
 	}
 	if s.runtimeClock != nil {
 		return s.runtimeClock.TimeMS()
-	}
-	if s == legacyOrderState {
-		return btime.UTCStamp()
 	}
 	return time.Now().UnixMilli()
 }
@@ -597,17 +576,8 @@ func (s *OrderState) LegacyOrderMetrics() bool {
 }
 
 func (s *OrderState) addSimOrder() {
-	if s != nil {
-		if s.runtimeCore != nil {
-			s.runtimeCore.AddSimOrder()
-			return
-		}
-		if s != legacyOrderState {
-			return
-		}
-	}
-	if core.SimOrderMatch {
-		core.NewNumInSim++
+	if s != nil && s.runtimeCore != nil {
+		s.runtimeCore.AddSimOrder()
 	}
 }
 
@@ -646,7 +616,7 @@ func (s *OrderState) Reset() {
 		*s.syncStamps = make(map[string]int64)
 	}
 	if s.triggerOrders != nil {
-		*s.triggerOrders = make(map[string]map[string]map[int64]*InOutOrder)
+		*s.triggerOrders = make(map[string]map[int32]map[int64]*InOutOrder)
 	}
 	if s.openLocks != nil {
 		*s.openLocks = make(map[string]*deadlock.Mutex)

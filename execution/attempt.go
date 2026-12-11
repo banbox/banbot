@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type AttemptKind string
@@ -71,7 +71,7 @@ func (s *Store) recordOrderAttempt(tx *storeTxn, attempt OrderAttempt) error {
 	if err != nil || !fresh {
 		return err
 	}
-	return s.commitAccountEvent(tx, id, decimal.Zero, nil)
+	return s.commitAccountEvent(tx, id, dnum.Zero, nil)
 }
 
 func (s *Store) readAttempt(tx *storeTxn, orderID string, number int64, phase AttemptPhase) (OrderAttempt, error) {

@@ -39,59 +39,56 @@ func TestHistoricalCoverageNormalizeAndAllows(t *testing.T) {
 	}
 }
 
-func TestHistoricalCoverageUnknownSymbolRejectsExtensionTail(t *testing.T) {
-	previous := HistoricalCoverage
-	HistoricalCoverage = &HistoricalCoverageConfig{
+func TestHistoricalCoverageWithoutBarPlanRejectsExtensionTail(t *testing.T) {
+	// A symbol absent from the archived bar plan is projected to a coverage without bars: it must not be
+	// allowed before the baseline nor in the extension tail.
+	unknown := &HistoricalCoverageConfig{BaselineEndMS: 500, HistoricalResultEndMS: 600}
+	if unknown.Allows("5m", 200) || unknown.Allows("5m", 700) {
+		t.Fatal("a coverage without a bar plan allowed rows")
+	}
+	known := &HistoricalCoverageConfig{
 		BaselineEndMS: 500,
 		Bars: map[string]map[string][]HistoricalCoverageRange{
 			"BNB/USDT:USDT": {"5m": {{StartMS: 100, StopMS: 500}}},
 		},
 	}
-	t.Cleanup(func() { HistoricalCoverage = previous })
-
-	unknown := HistoricalCoverageFor("NEW/USDT:USDT")
-	if unknown.Allows("5m", 200) || unknown.Allows("5m", 700) {
-		t.Fatal("unknown symbol was allowed by another symbol's archived bar plan")
-	}
-	known := HistoricalCoverageFor("BNB/USDT:USDT")
 	if !known.Allows("5m", 700) {
 		t.Fatal("known symbol/timeframe extension tail was rejected")
 	}
 }
 
 func TestHistoricalCoverageRejectsRowsAfterBacktestEnd(t *testing.T) {
-	previous := TimeRange
-	TimeRange = &TimeTuple{StartMS: 50, EndMS: 700}
-	t.Cleanup(func() { TimeRange = previous })
 	coverage := &HistoricalCoverageConfig{
 		BaselineEndMS: 500,
 		Bars: map[string]map[string][]HistoricalCoverageRange{
 			"BNB/USDT:USDT": {"5m": {{StartMS: 100, StopMS: 500}}},
 		},
 	}
-	if !coverage.Allows("5m", 699) || coverage.Allows("5m", 700) || coverage.Allows("5m", 900) {
+	if !coverage.AllowsWithEnd("5m", 699, 700) || coverage.AllowsWithEnd("5m", 700, 700) ||
+		coverage.AllowsWithEnd("5m", 900, 700) {
 		t.Fatal("historical coverage was not capped at the frozen backtest end")
 	}
 }
 
 func TestHistoricalCoverageAllowsWithEndUsesExplicitRange(t *testing.T) {
-	previous := TimeRange
-	TimeRange = &TimeTuple{StartMS: 50, EndMS: 300}
-	t.Cleanup(func() { TimeRange = previous })
 	coverage := &HistoricalCoverageConfig{
 		BaselineEndMS: 500,
 		Bars: map[string]map[string][]HistoricalCoverageRange{
 			"BNB/USDT:USDT": {"5m": {{StartMS: 100, StopMS: 500}}},
 		},
 	}
-	if coverage.Allows("5m", 400) {
-		t.Fatal("legacy coverage unexpectedly ignored the global range")
+	if coverage.AllowsWithEnd("5m", 400, 300) {
+		t.Fatal("coverage ignored the explicit end before the row")
 	}
 	if !coverage.AllowsWithEnd("5m", 400, 700) {
-		t.Fatal("explicit coverage range was overridden by the global range")
+		t.Fatal("explicit coverage range rejected a covered row")
 	}
 	if coverage.AllowsWithEnd("5m", 700, 700) {
 		t.Fatal("explicit coverage range did not cap the result")
+	}
+	// Allows carries no end of its own: only an explicit end caps the extension tail.
+	if !coverage.Allows("5m", 400) || !coverage.Allows("5m", 900) || !coverage.AllowsWithEnd("5m", 900, 0) {
+		t.Fatal("coverage without an explicit end was capped by hidden state")
 	}
 }
 
@@ -198,29 +195,6 @@ func TestHistoricalCoverageRejectsInvalidListingPrefix(t *testing.T) {
 	}
 	if err := coverage.Normalize(&TimeTuple{StartMS: 50, EndMS: 700}); err == nil {
 		t.Fatal("invalid listing prefix was accepted")
-	}
-}
-
-func TestHistoricalCoverageForPreservesListingPrefixes(t *testing.T) {
-	previous := HistoricalCoverage
-	HistoricalCoverage = &HistoricalCoverageConfig{
-		BaselineEndMS: 500, HistoricalResultEndMS: 600,
-		Bars: map[string]map[string][]HistoricalCoverageRange{
-			"BNB/USDT:USDT": {"5m": {{StartMS: 100, StopMS: 500}}},
-		},
-		ListingPrefixes: map[string]map[string][]HistoricalCoverageRange{
-			"BNB/USDT:USDT": {"1m": {{StartMS: 100, StopMS: 200}}},
-		},
-	}
-	t.Cleanup(func() { HistoricalCoverage = previous })
-
-	coverage := HistoricalCoverageFor("BNB/USDT:USDT")
-	if coverage.HistoricalResultEndMS != 600 || HistoricalCoverageFor("NEW/USDT:USDT").HistoricalResultEndMS != 600 {
-		t.Fatal("per-symbol coverage dropped historical result end")
-	}
-	ranges := coverage.ListingPrefixes["BNB/USDT:USDT"]["1m"]
-	if len(ranges) != 1 || ranges[0] != (HistoricalCoverageRange{StartMS: 100, StopMS: 200}) {
-		t.Fatalf("listing prefixes were not preserved: %#v", ranges)
 	}
 }
 

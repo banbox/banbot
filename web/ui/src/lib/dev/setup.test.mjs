@@ -6,7 +6,8 @@ const field = (key, group, kind, value) => ({ key, group, kind, value, effect: '
 const fields = [
 	field('database.url', 'database', 'secret', secretMask),
 	field('database.max_pool_size', 'database', 'number', 10),
-	field('exchange.name', 'market', 'text', 'exchange-a'),
+	field('market.label', 'market', 'text', 'crypto'),
+	field('market.venue', 'market', 'text', 'exchange-a'),
 	field('account.name', 'account', 'text', 'primary'),
 	field('account.no_trade', 'account', 'boolean', true),
 	field('account.api_key', 'account', 'secret', '$KEY'),
@@ -43,17 +44,17 @@ test('credential edits are explicit and scoped to a selected account', () => {
 test('account switches only carry changed shared non-secret inputs', () => {
 	assert.deepEqual(sharedDraft(fields, {
 		'account.name': 'secondary', 'account.no_trade': false, 'account.api_key': '$KEY',
-		'database.url': '$DB', 'exchange.name': 'exchange-b', stake_amount: 10, bt_strict: false
-	}), { 'exchange.name': 'exchange-b', bt_strict: false });
+		'database.url': '$DB', 'market.venue': 'exchange-b', stake_amount: 10, bt_strict: false
+	}), { 'market.venue': 'exchange-b', bt_strict: false });
 });
 
 test('connection tests send only drafts relevant to the selected target', () => {
-	const draft = { 'database.max_pool_size': '14', 'exchange.name': 'exchange-b', stake_amount: 'invalid' };
+	const draft = { 'database.max_pool_size': '14', 'market.venue': 'exchange-b', stake_amount: 'invalid' };
 	const replacements = { 'database.url': '$DB', 'account.api_key': '$KEY' };
 	assert.deepEqual(setupChanges(fields, draft, replacements, 'primary', false, 'database'), {
 		changes: { 'database.max_pool_size': 14, 'database.url': '$DB' }, errors: {}
 	});
-	assert.deepEqual(setupChanges(fields, draft, replacements, 'primary', false, 'exchange'), {
-		changes: { 'exchange.name': 'exchange-b', 'account.name': 'primary', 'account.api_key': '$KEY' }, errors: {}
+	assert.deepEqual(setupChanges(fields, draft, replacements, 'primary', false, 'market'), {
+		changes: { 'market.venue': 'exchange-b', 'market.label': 'crypto', 'account.name': 'primary', 'account.api_key': '$KEY' }, errors: {}
 	});
 });

@@ -9,7 +9,7 @@
 - 旧版 Kline 策略接口还保留到什么边界
 - TimescaleDB / QuestDB / 回测链路当前如何验证
 
-本文按当前源码说明，不再把已完成的任意字段支持当作候选方案。演进证据：6639e39 注册与补齐，666dba0 字段聚合，55ad533 feeder/主链路统一 DataSeries，95633ff Spider 传 Rows，f8c32c7 复权保留字段，5a8c387 DataFields，82166d9 Bind/NewDataSub/job.Data，f6f0198 双引擎与事件/PIT输入。提交记录用于说明演进，API 以当前源码为准。
+本文按当前源码说明；API 以源码为准。
 
 ---
 
@@ -19,7 +19,7 @@
 
 banbot 推荐两种接入方式：
 
-- 数据天然和 K 线一一对齐：使用 `orm.KLineSeriesStore` 写入已有 `kline_<timeframe>` 表的扩展列。
+- 数据天然和 K 线一一对齐：使用 `orm.KLineSeriesStore` 写入品种所在行情表族 `bar_<family>_<timeframe>` 表的扩展列。
 - 数据有自己的发布频率或字段结构：使用 `orm.SeriesStore` 创建独立时序表，并注册为 `data.DataSource`。
 
 ### 2.1 写入已有 kline 表扩展列
@@ -27,7 +27,7 @@ banbot 推荐两种接入方式：
 适用场景：
 
 - 每条记录对应某个已存在的 K 线时间戳。
-- 不希望新增一张表，只想把字段挂在 `kline_1h` / `kline_1d` 等表上。
+- 不希望新增一张表，只想把字段挂在 `bar_crypto_1h` / `bar_stock_1d` 等行情表上。
 - 数据用于研究、图表或策略计算，并希望和对应 K 线在同一个 `DataSeries` 事件中消费。
 
 外部示例见 `../banstrats/openinterest/store.go`：`Info` 使用 `orm.NewKLineSeriesInfo(...)`，写入和读取通过 `orm.NewKLineSeriesStore(Info).Write/Read(...)` 完成。
@@ -41,7 +41,7 @@ banbot 推荐两种接入方式：
 
 注意：
 
-- kline 扩展列名不能和内置列冲突：`sid`、`time`、`ts`、`open`、`high`、`low`、`close`、`volume`、`quote`、`buy_volume`、`trade_num`。
+- 扩展列名不能与所在表族的内置列及 `sid`、`time`、`ts`、`end_ms` 冲突；非默认表族（stock/future/fx）的表上也不能使用默认族的 `quote`、`buy_volume`、`trade_num` 作列名。表族列见 [project/02_data_storage.md](project/02_data_storage.md)「行情表族」。
 - 未指定字段的旧 `GetOHLCV` / K 线订阅仍只读取默认字段，保持兼容。
 - 策略可在 `OnDataSubs` 的 `DataSub.Fields` 中声明扩展列；运行时会把相同 `(source, sid, timeframe)` 的字段合并后一次查询，完整结果通过 `OnData` 和 `DataHub` 提供。
 - `OnBar` 只消费框架支持的 OHLCV 字段，扩展字段不会改变指标环境的结构。
@@ -60,7 +60,7 @@ banbot 推荐两种接入方式：
 
 #### 2.2.1 手动写入和读取
 
-不需要接入策略运行时、只想自己存取时，直接使用 `orm.DefaultSeriesStore().Write/Read(...)`。如果写入的是抽象标的，而不是交易所真实交易对，先用 `orm.EnsureExSymbol(...)` 注册或复用 sid。
+不需要接入策略运行时、只想自己存取时，直接使用 `orm.DefaultSeriesStore().Write/Read(...)`。如果写入的是抽象标的，而不是交易所真实交易对，先用品种目录的 `(*orm.Catalog).Register(...)` 登记或复用 sid（见 3.3）。
 
 #### 2.2.2 策略中订阅
 
@@ -68,7 +68,7 @@ banbot 推荐两种接入方式：
 
 回测和实盘启动时，banbot 会从 `OnDataSubs` 收集订阅，按 `(source, sid, timeframe)` 去重，取最大的 `WarmupNum` 并合并 `Fields` 字段并集，再调用已注册的 `DataSource.FetchHistory` 补齐缺口。
 
-`Fields` 控制数据源读取投影；为空时，kline 使用 `open, high, low, close, volume, quote, buy_volume, trade_num`，独立数据源使用其 `SeriesInfo.Binding.Fields`。`SeriesFields` 控制哪些字段维护为 `banta.Series`；未配置时默认选择 schema 中的 `float*` 字段，运行时无 schema 的数据按 `float32/float64` 值识别。显式 `SeriesFields` 会自动并入 `Fields`。
+`Fields` 控制数据源读取投影；为空时，kline 读取所在表族的全部列，独立数据源使用其 `SeriesInfo.Binding.Fields`。`SeriesFields` 控制哪些字段维护为 `banta.Series`；未配置时默认选择 schema 中的 `float*` 字段，运行时无 schema 的数据按 `float32/float64` 值识别。显式 `SeriesFields` 会自动并入 `Fields`。
 
 读取 kline 扩展列时仍使用同一个订阅入口，例如 `DataSub{Source: "kline", SeriesFields: []string{"open_interest"}, ...}`。主 kline 的默认字段会和显式字段合并，因此 `OnData` 可通过 `data.Series("open_interest")` 或 `data.Float64("open_interest")` 读取；未实现 `OnData` 的旧策略仍可通过 `OnBar` 消费 OHLCV。
 
@@ -87,7 +87,7 @@ banbot 推荐两种接入方式：
 source=<source>&sid=<sid>&timeframe=<tf>&start=<ms>&end=<ms>&limit=<n>&fields=a,b
 ```
 
-其中 `source` 为已注册数据源名，`sid` 为 `ExSymbol.ID`。内置 `kline` 也可通过该接口读取默认 OHLCV 字段，或在 `fields` 中声明数值型扩展列。写入、补齐与删除仍应通过 `SeriesStore` / 数据源运行时完成；查看器不执行任何修改。
+其中 `source` 为已注册数据源名，`sid` 为 `Instrument.ID`。内置 `kline` 也可通过该接口读取默认 OHLCV 字段，或在 `fields` 中声明数值型扩展列。写入、补齐与删除仍应通过 `SeriesStore` / 数据源运行时完成；查看器不执行任何修改。
 
 ---
 
@@ -122,7 +122,8 @@ type SeriesRepo interface {
 
 ```go
 store := orm.DefaultSeriesStore()
-target, err := orm.EnsureExSymbol("custom", "funding", "BTCUSDT", "binance")
+// target 是带 sid 的 *orm.Instrument：交易所品种取自品种目录（如 catalog.Resolve("BTC/USDT:USDT")），
+// 自定义品种用 catalog.Register 登记（见 3.3）
 info := orm.NewSeriesInfo("funding_rate", "1h", []orm.SeriesField{
     {Name: "rate", Type: "float", Role: "value"},
 })
@@ -154,30 +155,42 @@ _ = store.Delete(ctx, info, target, startMS, endMS)
 - 缺口查询：`Missing`
 - 缺口补齐：`FillMissing`
 - 覆盖范围查询：`Coverage`
-- `Sid=0` 行自动补成目标 `ExSymbol.ID`
+- `Sid=0` 行自动补成目标 `Instrument.ID`
 - 写入后通过 `SeriesRepo.UpdateSeriesCoverage(...)` 更新覆盖范围
 
-### 3.3 `ExSymbol` 身份由 `exchange + market + symbol` 确定
+### 3.3 品种身份：`orm.Instrument` 由 `scope + symbol` 确定
 
-当前实现中，`ExSymbol` 的 sid 解析、缓存 key、查询接口均以三元组为准：
+所有序列都挂在一个 sid 上，sid 属于证券主表里的一个品种 `orm.Instrument`。品种的身份是 `(Scope, Symbol)`：
 
-- `exchange`
-- `market`
-- `symbol`
+- `Scope`：上市品种为上市交易所的 ISO 10383 MIC；没有上市交易所的品种（加密、场外）为场所 ID（如 `binance`）；没有任何场所列出的自定义/抽象品种为 `orm.ScopeCustom`（`custom`）
+- `Symbol`：品种符号
 
-`exg_real` 继续保留在 `ExSymbol` 中作为来源元信息，但 **不再参与 sid 身份判定**，也不参与 `GetExSymbol2` 查询命中。
+资产类别与合约形态是字段 `Asset`（banexg `Asset*`）、`Kind`（`orm.KindSpot/KindPerp/KindFuture/KindOption`）与 `Inverse`，币种是字段 `Base/Quote/Settle`，都不参与身份，也不从符号字符串解析。各场所/数据商自己的代码写法记录在别名 `orm.SymbolAlias`（`Source` + `RawID`）里，同样不是身份维度。source 则由数据源 catalog 中的名称区分。
 
-因此当前规则是：
+品种目录是各 Runtime 自己的 `*orm.Catalog`（没有进程级目录）：
 
-> 一个 ExSymbol 由 `exchange + market + symbol` 唯一确定，source 则由 catalog 中的名称区分；`exg_real` 只是附带元数据，不再是身份维度。
+- Runtime 内：`runtime.Runtime.Symbols`；自定义数据源实现 `data.RuntimeDepsBinder` 后从 `deps.Symbols` 取得；策略运行时的同一实例也在 `strat.State.Symbols`
+- 只用默认连接池的独立工具（已 `orm.Setup()`）：`orm.NewCatalog()`
 
-自定义/抽象标的通过 `orm.EnsureExSymbol(exchange, market, symbol, exgReal...)` 创建或复用：
+自定义/抽象标的通过 `Catalog.Register` 显式登记，返回带 sid 的品种：
 
 ```go
-macroTarget, err := orm.EnsureExSymbol("custom", "macro", "CPI_US", "fred")
+items, err := catalog.Register(ctx, &orm.Instrument{
+    Scope:  orm.ScopeCustom,   // 留空时同样取 orm.ScopeCustom
+    Symbol: "CPI_US",
+    Asset:  banexg.AssetIndex, // 留空按 crypto；Kind 留空按 spot，应按数据的实际类别设置
+})
+if err != nil {
+    return err
+}
+macroTarget := items[0] // macroTarget.ID 即 sid
 ```
 
-它和交易所交易对共用同一个 `ExSymbol`/sid 注册表，因此资金费率、持仓、宏观指标、用户自定义指标都可以挂到统一 sid 上。
+- 同一 `(Scope, Symbol)` 重复登记是幂等的，返回同一个 sid；登记的事实与库内不同时写入一个新版本（主表按版本追加，sid 不变）
+- 登记后可用 `catalog.Get(orm.ScopeCustom, "CPI_US")` 或 `catalog.BySID(sid)` 取回
+- QuestDB 下登记会等待新行可见后才返回；超时返回错误，已写入的行与恢复标记保留，重试即可
+
+它和交易所品种共用同一张证券主表与 sid 空间，因此资金费率、持仓、宏观指标、用户自定义指标都可以挂到统一 sid 上。交易所品种由 `Catalog.SyncVenue` / 运行时的品种登记写入，不需要手工 `Register`。
 
 ### 3.4 `SeriesBinding.SIDColumn` 可留空，默认 `sid`
 
@@ -272,12 +285,12 @@ type SeriesInfo struct {
 - `bool`
 - `json`
 
-### 4.2 列级聚合规则：`ExSymbol.AggRules`
+### 4.2 列级聚合规则：`Instrument.AggRules`
 
-`ExSymbol` 现在带有 `agg_rules` 文本列，两套后端均支持：
+`Instrument` 带有 `agg_rules` 文本列（字段 `AggRules`），两套后端均支持：
 
-- TimescaleDB / PostgreSQL：`exsymbol.agg_rules`
-- QuestDB：`exsymbol_q.agg_rules`
+- TimescaleDB / PostgreSQL：`instrument.agg_rules`
+- QuestDB：`instrument_q.agg_rules`
 
 字段内容是 JSON 对象，key 为列名，value 为聚合规则：
 
@@ -286,6 +299,8 @@ type SeriesInfo struct {
 ```
 
 支持规则：`min`、`max`、`last`、`first`、`sum`、`avg`、`mid`，也可以通过 `orm.RegisterAggRule(name, fn)` 注册自定义聚合方法后在 JSON 中使用。未配置、未注册或非法值默认按 `last` 处理。
+
+复权类别同样是按列的数据：表族内置列由 `orm.BarField.Adj` 定义（价格类 `AdjScalePrice`、数量类 `AdjScaleVolume`、其余不调整），扩展列默认不调整，需要随价格或数量换算时用 `orm.RegisterFieldAdjRule(name, scale)` 注册；feeder 复权后 `Values["factor"]` 为已应用的价格比，`DataSeries.RawFloat(key)` 可还原原始值。
 
 K 线不再有特殊 `info` 字段，也没有按市场分支的 `InfoBy()` 兼容层。内置 OHLCV 字段仍按固定 K 线语义聚合；自定义扩展列按 `AggRule(field)` 读取列级规则。
 
@@ -308,7 +323,7 @@ type DataRecord struct {
 - `Values map[string]any` 按 `SeriesBinding.Fields` 写入固定列；运行时保留具体类型、NULL 和缺键
 - 数据库规范化 float/int，并编码 JSON；未声明字段不会自动建列，固定列往返不能恢复写入前的缺键状态或所有 Go 类型
 
-`EnsureSeriesRange(...)` 会自动把 `Sid=0` 的记录补成目标 `sub.ExSymbol.ID`，但最终入库前 sid 必须确定。
+`EnsureSeriesRange(...)` 会自动把 `Sid=0` 的记录补成目标 `sub.Ins.ID`，但最终入库前 sid 必须确定。
 
 ### 4.4 运行时事件：`DataSeries`
 
@@ -322,7 +337,7 @@ type DataSeries struct {
     Closed    bool
     IsWarmUp  bool
     Values    map[string]any
-    ExSymbol  *ExSymbol
+    Ins       *Instrument
     Adj       *AdjInfo
 }
 ```
@@ -331,7 +346,7 @@ type DataSeries struct {
 
 - `Source` 统一用来区分 `kline` / `macro_xxx` / `open_interest` 等来源
 - `Sid` 是运行时检索与分发的主键
-- `ExSymbol` 在 kline/交易路径下可直接带上标的信息
+- `Ins` 在 kline/交易路径下可直接带上标的信息
 - `Adj` 仅对内置 OHLCV 适配链路有意义
 
 ### 4.5 OHLCV 兼容适配：`AsKline`
@@ -366,11 +381,12 @@ type DataSource interface {
 }
 ```
 
-进程定义注册入口（复杂源应提供工厂，运行时使用所属 catalog）：
+进程级注册入口只保存定义（复杂源应提供工厂，每个 Runtime 实例化自己的源）；运行时使用所属 `DataSourceCatalog`：
 
 ```go
-func RegisterDataSource(src DataSource) error
 func RegisterDataSourceFactory(name string, factory DataSourceFactory) error
+func RegisterFuncDataSource(info *orm.SeriesInfo, fetch FetchHistoryFunc, subscribe SubscribeLiveFunc) error
+func (c *DataSourceCatalog) RegisterDataSource(src DataSource) error
 ```
 
 注册时会校验：
@@ -384,7 +400,7 @@ func RegisterDataSourceFactory(name string, factory DataSourceFactory) error
 ```go
 type DataSub struct {
     Source    string
-    ExSymbol  *orm.ExSymbol
+    Ins       *orm.Instrument
     TimeFrame string
     WarmupNum    int
     Fields       []string
@@ -397,7 +413,7 @@ type DataSub struct {
 说明：
 
 - `Source`：数据源名；空值会归一化为 `kline`
-- `ExSymbol`：所有订阅最终都必须挂到一个 sid 上
+- `Ins`：所有订阅最终都必须挂到一个 sid 上
 - `TimeFrame`：订阅周期
 - `WarmupNum`：规则周期为预热条数；event 流为观测条数，source 需实现 ObservationWarmupSource 解析真实起点
 - `Frequency`：bar/event；event 使用 TimeFrame="event"，合法声明仍需要 reader 支持
@@ -415,18 +431,17 @@ type DataSub struct {
 6. 通过 `SeriesStore.WriteBatch(...)` 入库
 7. 通过 `SeriesStore.UpdateCoverage(...)` 记录空洞或覆盖范围
 
-`data.EnsureRuntimeSeriesRange(...)` / `data.EnsureSeriesSubsRange(...)` 是当前中性的运行时补齐入口；旧的
-`EnsureThirdPartySeriesRange(...)` / `EnsureThirdPartySeriesSubsRange(...)` 仍保留为兼容 alias。
+`DataSourceCatalog.EnsureRuntimeSeriesRange(...)` / `EnsureSeriesSubsRange(...)` 是运行时补齐入口。
 
 也可以在回测或参数优化前显式补齐已注册的数据源：
 
 ```bash
 ./bot series list
-./bot series down -pairs BTC/USDT,ETH/USDT -tables funding_rate \
-  -timestart 2025-01-01 -timeend 2026-01-01
+./bot series down --pairs BTC/USDT,ETH/USDT --tables funding_rate \
+  --timestart 2025-01-01 --timeend 2026-01-01
 ```
 
-`series list` 输出包含 source 名称、周期、物理表和字段定义的 JSON。`series down` 中的 `-tables`
+`series list` 输出包含 source 名称、周期、物理表和字段定义的 JSON。`series down` 中的 `--tables`
 按 source 名称筛选；不传时补齐全部已注册 source。下载结束时间会按各 source 的周期截断到最后一个
 已闭合区间，QuestDB 下还会等待 `sranges_q` 覆盖范围可见后再退出。
 
@@ -453,7 +468,7 @@ type DataSub struct {
 - 回测调用 `SeriesRuntime.Ensure(...)`，只补齐历史
 - 实盘调用 `SeriesRuntime.SyncLive(...)`，先补历史，再通过 `ActivateDataSources(...)` 激活实时源
 
-实盘定时刷新交易对后会重新生成计划并补齐新增订阅；`SeriesRuntime` 会记住已激活的 `(source, sid, timeframe)`，避免重复订阅。旧的 `ThirdPartySeriesBootstrap` 名称保留为 `SeriesPlan` 的兼容 alias。
+实盘定时刷新交易对后会重新生成计划并补齐新增订阅；`SeriesRuntime` 会记住已激活的 `(source, sid, timeframe)`，避免重复订阅。
 
 ### 5.6 TimescaleDB / QuestDB 的字段映射
 
@@ -512,7 +527,7 @@ QuestDB 自定义时序删除不是“永远逻辑删除”，也不是每次删
 
 `biz.Trader.FeedDataSeries(...)` 当前逻辑：
 
-1. 按所属 Runtime 的 SymbolState 解析并验证标的
+1. 按所属 Runtime 的品种目录（`orm.Catalog`）解析并验证标的
 2. 非 kline source，或不具备 OHLCV 的事件走 `feedDataOnlySeries(...)`
 3. 只有 source=kline 且具备 OHLCV 的事件走 `feedClosedSeries(...)`
 
@@ -599,7 +614,7 @@ func init() {
 				return []*strat.DataSub{
 					{
 						Source:       "macro_cpi",
-						ExSymbol:     job.Symbol,
+						Ins:          job.Ins,
 						TimeFrame:    "1d",
 						WarmupNum:    30,
 						Fields:       []string{"value", "revision"},
@@ -700,82 +715,17 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 ---
 
-## 9. 当前测试与回归关注点
-
-### 9.1 已覆盖的关键回归点
-
-当前仓库中已有针对这次重构的关键测试：
-
-#### `orm`
-
-- `TestGetExSymbol2UsesThreeFieldIdentity`
-- `TestEnsureSymbolsReusesIdentityAcrossExgReal`
-- `TestValidateSeriesInfoDefaultsSIDColumn`
-- `TestSeriesRepoTimescaleRoundTrip`
-- `TestSeriesRepoQuestDBRoundTrip`
-
-#### `data`
-
-- `TestRegisterDataSourceRejectsDuplicates`
-- `TestEnsureSeriesRangeTimescale`
-- `TestEnsureSeriesRangeQuestDB`
-- `TestHistSeriesFeederJoinsUnifiedTimeline`
-
-#### `web/base`
-
-- `TestResolveSeriesQueryInfoProjectsRegisteredFields`
-- `TestResolveSeriesQueryInfoBuildsKlineMetadata`
-
-#### `biz`
-
-- `TestOHLCVSeriesUsesOnDataWithMainRole`
-- `TestNonKlineOHLCVShapeTriggersOnlyOnData`
-- `TestFeedSeriesRoutesNonKlineDataSubs`
-- `TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs`
-
-#### `strat`
-
-- `TestDataHubBuildsConfiguredAndDefaultSeries`
-- `TestDataHubAllReadyOnlyChecksClosingTimeframes`
-- `TestCollectDataSubsBridgesLegacyPairInfos`
-- `TestUpdatePairs_RebuildsWarmsFromCurrentDataSubs`
-
-### 9.2 推荐回归顺序
-
-每次继续扩展 custom data 时，至少按下面顺序回归：
-
-1. 在 `banstrats` 仓库根目录执行 `bash scripts/verify_third_party_regression.sh`
-2. 如需单独查看某一层失败，再按脚本打印出的原始 `go test` 命令逐层重跑
-3. 针对 TimescaleDB / QuestDB 的真实 round-trip，只在需要数据库验证时单独执行对应测试
-4. 进入 `../banstrats` 完成策略编译
-5. 用同一组配置分别跑基线回测与改造后回测
-6. 对比订单、资金曲线、报表摘要是否一致
-
-这份脚本是当前第三方时序接入回归的**规范入口**：默认只跑 hermetic proof layers，不依赖 `BANBOT_TEST_DATA_SERVER`、`BANBOT_TEST_STRAT_RUN` 或外部实时网络。脚本会在每一层开始前打印层名和完整命令，并在首个失败处停止，便于直接定位是示例注册/抓取/策略行为、框架启动激活链路，还是 legacy OHLCV/DataHub 兼容语义发生了回归。
-
-### 9.3 回归目标
-
-重点确认：
-
-- 自定义数据不会破坏原有 OHLCV 回测结果
-- 老策略只实现 `OnBar` / `OnInfoBar` 时行为不变
-- 新策略只实现 `OnData` / `OnDataSubs` 时可独立工作
-- TimescaleDB / QuestDB 的 series 落库、查询、coverage 更新一致
-- 回测报告与原有策略结果保持一致
-
----
-
-## 10. 最终规范
+## 9. 最终规范
 
 1. **统一数据模型使用 `DataSeries`，不是 `Kline` / `InfoKline`。**
 2. **统一仓储名称使用 `SeriesRepo`。**
-3. **source / ExSymbol 身份只认 `exchange + market + symbol`。**
-4. **`exg_real` 仅保留为元信息，不参与 sid 身份判定。**
+3. **品种（`orm.Instrument`）身份只认 `scope + symbol`；source 由数据源 catalog 中的名称区分。**
+4. **资产类别、合约形态、币种是品种的字段，场所/数据商代码是别名，都不参与 sid 身份判定；自定义品种用 `Catalog.Register` 显式登记。**
 5. **`SeriesBinding.SIDColumn` 可为空，默认 `sid`。**
 6. **内部通用数据链路一律使用 `DataSeries` / `DataRecord` / `SeriesInfo` / `SeriesBinding`。**
 7. **新功能使用通用 DataSeries；旧 Kline 策略接口和默认 OHLCV 查询只用于兼容视图。**
 8. **Spider/BanIO 的 JSON payload 需要类型恢复校验，不能宣称 map 的 Go 类型自动无损往返。**
 9. **QuestDB 写后读等待目标可见，替换前验证快照，超时保留恢复标记。**
-8. **所有新接入的第三方时序数据都应先注册 source，再通过 `DataSub + ExSymbol.sid` 接入统一主链路。**
-9. **管理端和 Dashboard 的明细查看统一使用 `/api/kline/series`；该接口只读，不替代数据源的写入与补齐流程。**
-10. **性能优化不得回退 v0.4.3 的任意时序数据和 K 线自定义列能力；`DataSeries.Values` 是必须保留的通用兼容边界。**
+10. **所有新接入的第三方时序数据都应先注册 source，再通过 `DataSub + Instrument.ID（sid）` 接入统一主链路。**
+11. **管理端和 Dashboard 的明细查看统一使用 `/api/kline/series`；该接口只读，不替代数据源的写入与补齐流程。**
+12. **性能优化不得回退 v0.4.3 的任意时序数据和 K 线自定义列能力；`DataSeries.Values` 是必须保留的通用兼容边界。**

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"archive/zip"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/gob"
@@ -36,15 +37,17 @@ import (
 )
 
 // KlineLoadRuntimeDeps owns the concrete dependencies used while importing a
-// zip member. The query handle, symbols, and exchange all come from one
+// zip member. The query handle, symbols, and markets all come from one
 // Runtime so the import never reaches package-level ORM or exchange facades.
+// The archive names its members by the market ids of ONE venue, so the import
+// works on one market: Market, else the runtime's only market.
 type KlineLoadRuntimeDeps struct {
-	Context      context.Context
-	Queries      *orm.Queries
-	Symbols      *orm.SymbolState
-	Exchange     banexg.BanExchange
-	ExchangeName string
-	Market       string
+	Context context.Context
+	Queries *orm.Queries
+	Symbols *orm.Catalog
+	Markets *exg.Markets
+	// Market is the market the archive belongs to; nil = the runtime's only market (typed error with several).
+	Market *exg.MarketCtx
 }
 
 func LoadZipSeriesWithRuntimeDeps(deps *KlineLoadRuntimeDeps) data.FuncReadZipItem {
@@ -54,12 +57,20 @@ func LoadZipSeriesWithRuntimeDeps(deps *KlineLoadRuntimeDeps) data.FuncReadZipIt
 }
 
 func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDeps) *errs.Error {
-	if deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Exchange == nil {
+	if deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "kline import runtime dependencies are required")
 	}
+	market := deps.Market
+	if market == nil {
+		var marketErr *errs.Error
+		market, marketErr = deps.Markets.Pick("kline zip import", "", "--market <label>")
+		if marketErr != nil {
+			return marketErr
+		}
+	}
 	cleanName := strings.Split(filepath.Base(file.Name), ".")[0]
-	exgName, market := deps.ExchangeName, deps.Market
-	exchange := deps.Exchange
+	exgName := market.DataVenueID()
+	exchange := market.DataExchange()
 	yearStr := strings.Split(filepath.Base(inPath), ".")[0]
 	year, _ := strconv.Atoi(yearStr)
 	mar, err := exchange.MapMarket(cleanName, year)
@@ -67,8 +78,11 @@ func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *Kl
 		log.Warn("symbol invalid", zap.String("id", cleanName), zap.String("err", err.Short()))
 		return nil
 	}
-	exs := &orm.ExSymbol{Symbol: mar.Symbol, Exchange: exgName, ExgReal: mar.ExgReal, Market: market}
-	err = deps.Symbols.EnsureSymbols([]*orm.ExSymbol{exs})
+	exs, err_ := orm.NewInstrument(exgName, exchange.Info(), mar)
+	if err_ != nil {
+		return errs.New(core.ErrInvalidSymbol, err_)
+	}
+	err = deps.Symbols.EnsureInstruments([]*orm.Instrument{exs})
 	if err != nil {
 		return err
 	}
@@ -133,13 +147,16 @@ func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *Kl
 	}
 	tfMSecs = int64(utils2.TFToSecs(timeFrame) * 1000)
 	// Filter non-trading time periods and trading volumes of 0
-	// Since some trading days are not recorded in the historical data, the trading calendar is not applicable to filter K-lines
 	// 过滤非交易时间段，成交量为0的
-	// 由于历史数据中部分交易日未录入，故不适用交易日历过滤K线
-	holes, err := orm.GetExSHoles(exchange, exs, startMS, endMS, true)
-	if err != nil {
-		return err
+	// The non-trading stretches come from the instrument's calendar (none for one that trades around the
+	// clock). Load it for the imported range first; without a calendar nothing is filtered.
+	if calErr := deps.Symbols.Calendars().Ensure(deps.Context, orm.CalendarNeed{
+		Instruments: []*orm.Instrument{exs}, StartMS: startMS, EndMS: endMS + tfMSecs,
+	}); calErr != nil {
+		log.Warn("trading calendar does not cover the imported klines, non-trading time is not filtered",
+			zap.String("id", exs.Symbol), zap.String("err", calErr.Short()))
 	}
+	holes := orm.ClosedRanges(exs, startMS, endMS)
 	holeNum := len(holes)
 	if holeNum > 0 {
 		newKlines := make([]*banexg.Kline, 0, len(klines))
@@ -251,7 +268,7 @@ func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *Kl
 	return err
 }
 
-func aggBigSeriesWithSymbolState(symbols *orm.SymbolState, sess *orm.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.ExSymbol,
+func aggBigSeriesWithSymbolState(symbols *orm.Catalog, sess *orm.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.Instrument,
 	exchange banexg.BanExchange,
 ) *errs.Error {
 	if len(rows) == 0 {
@@ -264,8 +281,7 @@ func aggBigSeriesWithSymbolState(symbols *orm.SymbolState, sess *orm.Queries, ro
 		if agg.MSecs <= tfMSecs {
 			continue
 		}
-		offMS := int64(exg.GetAlignOffForExchange(exchange, exs.Symbol, int(agg.MSecs/1000)) * 1000)
-		aggRows, _, err_ := orm.ResampleDataSeriesWithSymbolState(symbols, exs, agg.TimeFrame, rows, nil, agg.MSecs, 0, tfMSecs, offMS, false)
+		aggRows, _, err_ := orm.ResampleDataSeriesWithSymbolState(symbols, exs, agg.TimeFrame, rows, nil, agg.MSecs, 0, tfMSecs, symbols.Calendar(exs), false)
 		if err_ != nil {
 			return errs.New(core.ErrInvalidBars, err_)
 		}
@@ -286,19 +302,50 @@ func aggBigSeriesWithSymbolState(symbols *orm.SymbolState, sess *orm.Queries, ro
 // KlineAggRuntimeDeps defines the runtime-owned aggregate inputs. Confirm is
 // kept injectable so the command retains its destructive-operation prompt.
 type KlineAggRuntimeDeps struct {
-	Context      context.Context
-	Queries      *orm.Queries
-	Symbols      *orm.SymbolState
-	Exchange     banexg.BanExchange
-	ExchangeName string
-	Market       string
-	StartMS      int64
-	EndMS        int64
-	Confirm      func([]string, string, string, bool) bool
+	Context context.Context
+	Queries *orm.Queries
+	Symbols *orm.Catalog
+	Markets *exg.Markets
+	StartMS int64
+	EndMS   int64
+	Confirm func([]string, string, string, bool) bool
+}
+
+// marketInstruments lists the instruments of every market, by symbol. Symbols are unique across the markets of
+// one runtime; a duplicate keeps the first market in label order, as Catalog.Resolve does.
+func marketInstruments(symbols *orm.Catalog, markets *exg.Markets) map[string]*orm.Instrument {
+	res := make(map[string]*orm.Instrument)
+	for _, market := range markets.List() {
+		for symbol, exs := range symbols.MarketSymbols(market) {
+			if _, ok := res[symbol]; !ok {
+				res[symbol] = exs
+			}
+		}
+	}
+	return res
+}
+
+// marketNames describes the markets for a prompt: "label (data venue)".
+func marketNames(markets *exg.Markets) string {
+	names := make([]string, 0, markets.Len())
+	for _, market := range markets.List() {
+		names = append(names, fmt.Sprintf("%s (%s)", market.Label, market.DataVenueID()))
+	}
+	return strings.Join(names, ", ")
+}
+
+// resolveInMarkets looks a canonical symbol up in the markets, in label order.
+func resolveInMarkets(symbols *orm.Catalog, markets *exg.Markets, symbol string) (*orm.Instrument, *exg.MarketCtx, *errs.Error) {
+	for _, market := range markets.List() {
+		if exs, err := symbols.ResolveIn(market, symbol); err == nil {
+			return exs, market, nil
+		}
+	}
+	return nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "%s is not an instrument of markets %s", symbol, strings.Join(markets.Labels(), ", "))
 }
 
 func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
-	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Exchange == nil {
+	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "kline aggregate runtime dependencies are required")
 	}
 	minTF := "1m"
@@ -307,7 +354,7 @@ func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps
 	}
 	log.Info("try agg timeFrames above " + minTF)
 	pairs := args.Pairs
-	exsMap := deps.Symbols.GetExSymbolMap(deps.ExchangeName, deps.Market)
+	exsMap := marketInstruments(deps.Symbols, deps.Markets)
 	if len(pairs) == 0 {
 		confirm := deps.Confirm
 		if confirm == nil {
@@ -319,7 +366,7 @@ func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps
 			return nil
 		}
 	} else {
-		keeps := make(map[string]*orm.ExSymbol)
+		keeps := make(map[string]*orm.Instrument)
 		for _, pair := range pairs {
 			exs, ok := exsMap[pair]
 			if !ok {
@@ -330,7 +377,6 @@ func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps
 		exsMap = keeps
 	}
 	sess := deps.Queries
-	exchange := deps.Exchange
 	minMSecs := int64(utils2.TFToSecs(minTF) * 1000)
 	yearMSecs := int64(utils2.TFToSecs("1y") * 1000)
 	startMS, endMS := deps.StartMS, deps.EndMS
@@ -346,6 +392,8 @@ func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps
 				return err
 			}
 			if len(rows) > 0 {
+				// the alignment offsets are those of the instrument's own data venue
+				exchange := instrumentMarket(deps.Symbols, deps.Markets, exs).DataExchange()
 				err = aggBigSeriesWithSymbolState(deps.Symbols, sess, rows, minMSecs, exs, exchange)
 				if err != nil {
 					return err
@@ -358,74 +406,6 @@ func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps
 	return nil
 }
 
-type CalendarWriter interface {
-	SetCalendars(string, [][2]int64) *errs.Error
-}
-
-// LoadCalendarRows validates and persists calendar records using the caller's
-// storage owner. It deliberately returns write failures so a command cannot
-// report a successful import after only part of the input was stored.
-func LoadCalendarRows(rows [][]string, store CalendarWriter, logger *zap.Logger) *errs.Error {
-	if store == nil {
-		return errs.NewMsg(core.ErrBadConfig, "calendar storage is required")
-	}
-	if logger == nil {
-		logger = zap.NewNop()
-	}
-	lastExg := ""
-	dateList := make([][2]int64, 0)
-	dtLay := "2006-01-02"
-	flush := func() *errs.Error {
-		if len(dateList) == 0 {
-			return nil
-		}
-		if err := store.SetCalendars(lastExg, dateList); err != nil {
-			return err
-		}
-		dateList = make([][2]int64, 0)
-		return nil
-	}
-	for index, row := range rows {
-		if len(row) < 3 || strings.TrimSpace(row[0]) == "" {
-			return errs.NewMsg(errs.CodeParamInvalid, "calendar row %d must contain exchange, start date, and stop date", index+1)
-		}
-		startMS, err := btime.ParseTimeMSBy(dtLay, row[1])
-		if err != nil {
-			return errs.New(errs.CodeRunTime, err)
-		}
-		stopMS, err := btime.ParseTimeMSBy(dtLay, row[2])
-		if err != nil {
-			return errs.New(errs.CodeRunTime, err)
-		}
-		if lastExg == "" {
-			lastExg = row[0]
-		}
-		if lastExg != row[0] {
-			if err := flush(); err != nil {
-				return err
-			}
-			lastExg = row[0]
-		}
-		dateList = append(dateList, [2]int64{startMS, stopMS})
-	}
-	if err := flush(); err != nil {
-		return err
-	}
-	logger.Info("load calendars success", zap.Int("num", len(rows)))
-	return nil
-}
-
-func LoadCalendarsWithDeps(args *config.CmdArgs, store CalendarWriter, logger *zap.Logger) *errs.Error {
-	if args == nil || args.InPath == "" {
-		return errs.NewMsg(errs.CodeParamRequired, "--in is required")
-	}
-	rows, err := utils.ReadCSV(args.InPath)
-	if err != nil {
-		return err
-	}
-	return LoadCalendarRows(rows, store, logger)
-}
-
 var adjMap = map[string]int{
 	"pre":  core.AdjFront,
 	"post": core.AdjBehind,
@@ -436,29 +416,26 @@ var adjMap = map[string]int{
 type KlineMaintenanceDeps struct {
 	Context  context.Context
 	Queries  *orm.Queries
-	Symbols  *orm.SymbolState
+	Symbols  *orm.Catalog
 	Config   *config.Config
-	Exchange banexg.BanExchange
+	Markets  *exg.Markets
 	Logger   *zap.Logger
 	Location *time.Location
 	Confirm  func([]string, string, string, bool) bool
 }
 
 func ExportKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg utils.PrgCB) *errs.Error {
-	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Exchange == nil || deps.Logger == nil || deps.Location == nil {
+	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline export runtime dependencies are required")
 	}
 	if args.OutPath == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
 	if len(args.Pairs) == 0 {
-		// No target is provided, export all current market
-		// 未提供标的，导出当前市场所有
-		for _, exs := range deps.Symbols.GetExSymbolsByID("", "") {
-			if deps.Config.Exchange == nil || exs.Exchange != deps.Config.Exchange.Name || exs.Market != deps.Config.MarketType {
-				continue
-			}
-			args.Pairs = append(args.Pairs, exs.Symbol)
+		// No target is provided, export every market of the runtime
+		// 未提供标的，导出当前所有市场
+		for symbol := range marketInstruments(deps.Symbols, deps.Markets) {
+			args.Pairs = append(args.Pairs, symbol)
 		}
 		if len(args.Pairs) == 0 {
 			return errs.NewMsg(errs.CodeParamRequired, "--pairs is required")
@@ -508,7 +485,7 @@ func ExportKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDep
 			continue
 		}
 		deps.Logger.Info("handle", zap.String("symbol", symbol))
-		exs, err := deps.Symbols.GetExSymbol(deps.Exchange, symbol)
+		exs, _, err := resolveInMarkets(deps.Symbols, deps.Markets, symbol)
 		if err != nil {
 			pBar.Add(tfNum)
 			deps.Logger.Warn("export fail", zap.String("symbol", symbol), zap.Error(err))
@@ -534,32 +511,30 @@ func ExportKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDep
 }
 
 func PurgeKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
-	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Config.Exchange == nil || deps.Exchange == nil || deps.Logger == nil {
+	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline purge runtime dependencies are required")
 	}
-	sess, exchange := deps.Queries, deps.Exchange
+	sess := deps.Queries
 	// 搜索需要删除的标的
 	// Search for the target to be deleted
-	exsList := make([]*orm.ExSymbol, 0)
+	exsList := make([]*orm.Instrument, 0)
 	if len(args.Pairs) > 0 {
 		for _, symbol := range args.Pairs {
-			exs, err := deps.Symbols.GetExSymbol(exchange, symbol)
+			exs, _, err := resolveInMarkets(deps.Symbols, deps.Markets, symbol)
 			if err != nil {
 				return err
 			}
 			exsList = append(exsList, exs)
 		}
 	} else {
-		exInfo := exchange.Info()
-		exMap := deps.Symbols.GetExSymbols(exInfo.ID, exInfo.MarketType)
-		for _, exs := range exMap {
+		for _, exs := range marketInstruments(deps.Symbols, deps.Markets) {
 			exsList = append(exsList, exs)
 		}
 	}
 	if args.ExgReal != "" {
-		filtered := make([]*orm.ExSymbol, 0, len(exsList))
+		filtered := make([]*orm.Instrument, 0, len(exsList))
 		for _, exs := range exsList {
-			if exs.ExgReal == args.ExgReal {
+			if exs.Scope == args.ExgReal {
 				filtered = append(filtered, exs)
 			}
 		}
@@ -586,7 +561,7 @@ func PurgeKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps
 		confirm = utils.ReadConfirm
 	}
 	isOk := confirm([]string{
-		fmt.Sprintf("exchange: %s, exg_real: %s", deps.Config.Exchange.Name, args.ExgReal),
+		fmt.Sprintf("markets: %s, exg_real: %s", marketNames(deps.Markets), args.ExgReal),
 		fmt.Sprintf("date range: all"),
 		fmt.Sprintf("timeFrames: %s", strings.Join(tfList, ", ")),
 		fmt.Sprintf("symbols(%v): %s", len(exsList), strings.Join(pairs, ", ")),
@@ -606,7 +581,7 @@ func PurgeKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps
 }
 
 func ExportAdjFactorsWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
-	if args == nil || deps == nil || deps.Context == nil || deps.Queries == nil || deps.Symbols == nil || deps.Exchange == nil || deps.Logger == nil || deps.Location == nil {
+	if args == nil || deps == nil || deps.Context == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
 		return errs.NewMsg(core.ErrBadConfig, "adjustment export runtime dependencies are required")
 	}
 	if args.OutPath == "" {
@@ -622,7 +597,7 @@ func ExportAdjFactorsWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanc
 	sess := deps.Queries
 	for _, symbol := range args.Pairs {
 		deps.Logger.Info("handle", zap.String("symbol", symbol))
-		exs, err := deps.Symbols.GetExSymbol(deps.Exchange, symbol)
+		exs, _, err := resolveInMarkets(deps.Symbols, deps.Markets, symbol)
 		if err != nil {
 			return err
 		}
@@ -638,7 +613,7 @@ func ExportAdjFactorsWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanc
 			dateStr := time.UnixMilli(f.StartMs).In(deps.Location).Format(core.DefaultDateFmt)
 			subCode := ""
 			if f.SubID > 0 {
-				it := deps.Symbols.GetSymbolByID(f.SubID)
+				it := deps.Symbols.BySID(f.SubID)
 				if it != nil {
 					subCode = it.Symbol
 				}
@@ -696,27 +671,23 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	if args.OutPath == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
-	var pairs []string
+	var pairs []*orm.Instrument
 	var err *errs.Error
 	pairs, err = goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
 		Core: deps.Runtime.Core, Clock: deps.Runtime.Clock, Config: deps.Runtime.ConfigView(),
 		DataDir: deps.Runtime.Config.DataDir, Storage: deps.Runtime.Storage, Symbols: deps.Runtime.Symbols,
-		Exchange: deps.Runtime.Exchange,
+		Markets: deps.Runtime.Markets,
 	}, deps.Runtime.Clock.TimeMS())
 	if err != nil {
 		return err
 	}
-	slices.Sort(pairs)
-	exsList := make([]*orm.ExSymbol, 0, len(pairs))
-	for _, pair := range pairs {
-		var exs *orm.ExSymbol
-		exs, err = deps.Runtime.Symbols.GetExSymbolCur(pair)
-		if err != nil {
-			deps.Logger.Warn("get exs fail, skip", zap.String("code", pair), zap.Error(err))
-			continue
+	exsList := slices.Clone(pairs)
+	slices.SortFunc(exsList, func(a, b *orm.Instrument) int {
+		if c := cmp.Compare(a.Symbol, b.Symbol); c != 0 {
+			return c
 		}
-		exsList = append(exsList, exs)
-	}
+		return cmp.Compare(a.ID, b.ID)
+	})
 	tf := args.TimeFrames[0]
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	gapTFMSecs := int64(utils2.TFToSecs(args.RunEveryTF) * 1000)
@@ -736,10 +707,9 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	pBar := utils.NewPrgBar(int((endMS-startMs)/gapTFMSecs)+1, "Corr")
 	defer pBar.Close()
 	var csvRows [][]string
-	codes := make([]string, 0, len(pairs))
-	for _, pair := range pairs {
-		id, _, _, _ := core.SplitSymbol(pair)
-		codes = append(codes, id)
+	codes := make([]string, 0, len(exsList))
+	for _, exs := range exsList {
+		codes = append(codes, exs.Base)
 	}
 	emptyRow := make(map[string]string)
 	// make csv head; first avg corr for each code
@@ -847,7 +817,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 }
 
 type RunHistSeriesArgs struct {
-	ExsList     []*orm.ExSymbol
+	ExsList     []*orm.Instrument
 	Start       int64
 	End         int64
 	ViewNextNum int // number of future bars to get
@@ -898,8 +868,8 @@ func RunHistSeriesWithRuntimeDeps(args *RunHistSeriesArgs, deps RuntimeDeps) *er
 	if deps.Strategies == nil {
 		missing = append(missing, "strategies")
 	}
-	if deps.Exchange == nil {
-		missing = append(missing, "exchange")
+	if deps.Markets.Len() == 0 {
+		missing = append(missing, "markets")
 	}
 	if len(missing) > 0 {
 		return errs.NewMsg(core.ErrBadConfig, "historical series runtime requires %s", strings.Join(missing, ", "))
@@ -914,12 +884,11 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Erro
 	if args.OnData == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "historical series callback is required")
 	}
-	var dataDeps *data.RuntimeDeps
-	logger := log.L()
-	if runtimeDeps != nil {
-		dataDeps = runtimeDeps.DataDeps()
-		logger = runtimeDeps.Logger()
+	if runtimeDeps == nil {
+		return errs.NewMsg(core.ErrBadConfig, "historical series runtime dependencies are required")
 	}
+	dataDeps := runtimeDeps.DataDeps()
+	logger := runtimeDeps.Logger()
 	if args.VerCh == nil {
 		args.VerCh = make(chan int, 5)
 	}
@@ -984,13 +953,7 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Erro
 			})
 		}
 		futures[exs.Symbol] = tfList
-		var feeder *data.DBSeriesFeeder
-		var err *errs.Error
-		if dataDeps == nil {
-			feeder, err = data.NewDBSeriesFeeder(exs, onItemBar, true)
-		} else {
-			feeder, err = data.NewDBSeriesFeederWithRuntimeDeps(dataDeps, exs, onItemBar, true)
-		}
+		feeder, err := data.NewDBSeriesFeederWithRuntimeDeps(dataDeps, exs, onItemBar, true)
 		if err != nil {
 			return err
 		}
@@ -1002,17 +965,13 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Erro
 			}
 		}
 		feeder.SubTfs(utils.KeysOfMap(args.TfWarms), true)
-		var exchange banexg.BanExchange
-		if runtimeDeps == nil {
-			exchange, err = exg.GetWith(exs.Exchange, exs.Market, "")
-			if err != nil {
-				return err
-			}
-		} else {
-			exchange = runtimeDeps.Exchange
-			if exchange == nil {
-				return errs.NewMsg(core.ErrBadConfig, "historical series runtime exchange is required")
-			}
+		if runtimeDeps == nil || runtimeDeps.Markets.Len() == 0 {
+			return errs.NewMsg(core.ErrBadConfig, "historical series runtime markets are required")
+		}
+		// each instrument downloads from the data venue of its own market
+		exchange, err := runtimeDeps.Symbols.DataExchange(exs)
+		if err != nil {
+			return err
 		}
 		err = feeder.DownIfNeed(nil, exchange, nil)
 		if err != nil {
@@ -1040,12 +999,7 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Erro
 		}
 		return feeders
 	}
-	var err *errs.Error
-	if dataDeps == nil {
-		err = data.RunHistFeeders(makeFeeders, args.VerCh, nil)
-	} else {
-		err = data.RunHistFeedersWithRuntimeDeps(dataDeps, makeFeeders, args.VerCh, nil)
-	}
+	err := data.RunHistFeedersWithRuntimeDeps(dataDeps, makeFeeders, args.VerCh, nil)
 	if args.OnEnvEnd != nil {
 		args.OnEnvEnd(nil)
 	}
@@ -1070,75 +1024,35 @@ type ExgOrderSet struct {
 	location *time.Location
 }
 
-// GetExgOrderSet preserves the public serial tool facade. Isolated callers
-// should use NewExgOrderSetWithRuntimeDeps.
-func GetExgOrderSet(account, exgName, market string) (*ExgOrderSet, *errs.Error) {
-	if err := validateOrderCacheIdentity(account, exgName, market); err != nil {
-		return nil, err
+// NewExgOrderSetWithRuntimeDeps opens the persisted order cache owned by one
+// runtime. The orders are those of the account's trading venue (an account
+// without a broker yields the typed not-supported error); exgName and market
+// default to that venue's identity and must match it when given.
+func NewExgOrderSetWithRuntimeDeps(deps RuntimeDeps, account, exgName, market string) (*ExgOrderSet, *errs.Error) {
+	if deps.Config == nil || deps.Config.DataDir == "" || deps.Markets.Len() == 0 || deps.Core == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config, markets, and core are required")
 	}
-	accountCfg := config.Accounts[account]
-	if accountCfg == nil {
+	if deps.AccountConfigs()[account] == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "account invalid: %s", account)
 	}
-	apiKey := accountCfg.GetApiSecretFor(exgName, core.RunEnv).APIKey
-	if len(apiKey) > 5 {
-		apiKey = apiKey[:5]
+	exchange, exgErr := deps.Markets.AccountExchange(account)
+	if exgErr != nil {
+		return nil, exgErr
 	}
-	if apiKey == "" {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "account API key is required: %s", account)
-	}
-	if err := validateOrderCacheSegment("API key prefix", apiKey); err != nil {
-		return nil, err
-	}
-	exchange, err := exg.GetWith(exgName, market, "")
-	if err != nil {
-		return nil, err
-	}
-	orderDir := filepath.Join(config.GetDataDir(), "exgOrders")
-	if err := utils.EnsureDir(orderDir, 0755); err != nil {
-		return nil, errs.New(errs.CodeIOWriteFail, err)
-	}
-	path := filepath.Join(orderDir, fmt.Sprintf("%s_%s_%s_%s.gob", exgName, market, account, apiKey))
-	result := &ExgOrderSet{Account: account, Name: exgName, Market: market, Data: make(map[string]*PairOrders), path: path, logger: log.L()}
-	if _, statErr := os.Stat(path); statErr == nil {
-		if err := utils.DecodeGobFile(path, result); err != nil {
-			return nil, err
-		}
-	} else if !os.IsNotExist(statErr) {
-		return nil, errs.New(errs.CodeIOReadFail, statErr)
-	}
-	result.Account, result.Name, result.Market, result.path, result.exchange, result.logger = account, exgName, market, path, exchange, log.L()
-	if result.Data == nil {
-		result.Data = make(map[string]*PairOrders)
-	}
-	return result, nil
-}
-
-// NewExgOrderSetWithRuntimeDeps opens the persisted order cache owned by one
-// runtime. It uses the runtime exchange directly and never resolves a global
-// exchange or account configuration.
-func NewExgOrderSetWithRuntimeDeps(deps RuntimeDeps, account, exgName, market string) (*ExgOrderSet, *errs.Error) {
-	if deps.Config == nil || deps.Config.DataDir == "" || deps.Exchange == nil || deps.Core == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config, exchange, and core are required")
-	}
+	info := exchange.Info()
 	if exgName == "" {
-		exgName = deps.Core.ExgName
+		exgName = infoID(info)
 	}
 	if market == "" {
-		market = deps.Core.Market
+		market = infoMarket(info)
 	}
 	if err := validateOrderCacheIdentity(account, exgName, market); err != nil {
 		return nil, err
 	}
-	info := deps.Exchange.Info()
 	if info == nil || info.ID != exgName || info.MarketType != market {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime exchange identity %q/%q does not match order cache %q/%q", infoID(info), infoMarket(info), exgName, market)
 	}
-	accountCfg := deps.AccountConfigs()[account]
-	if accountCfg == nil {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "account invalid: %s", account)
-	}
-	apiKey := accountCfg.GetApiSecretFor(exgName, deps.Core.RunEnv).APIKey
+	apiKey := deps.AccountConfigs()[account].Secret(exgName, deps.Core.RunEnv).APIKey
 	if len(apiKey) > 5 {
 		apiKey = apiKey[:5]
 	}
@@ -1153,7 +1067,7 @@ func NewExgOrderSetWithRuntimeDeps(deps RuntimeDeps, account, exgName, market st
 		return nil, errs.New(errs.CodeIOWriteFail, err)
 	}
 	path := filepath.Join(orderDir, fmt.Sprintf("%s_%s_%s_%s.gob", exgName, market, account, apiKey))
-	result := &ExgOrderSet{Account: account, Name: exgName, Market: market, Data: make(map[string]*PairOrders), path: path, exchange: deps.Exchange, logger: deps.Core.Log()}
+	result := &ExgOrderSet{Account: account, Name: exgName, Market: market, Data: make(map[string]*PairOrders), path: path, exchange: exchange, logger: deps.Core.Log()}
 	if _, statErr := os.Stat(path); statErr == nil {
 		if err := utils.DecodeGobFile(path, result); err != nil {
 			return nil, err
@@ -1166,7 +1080,7 @@ func NewExgOrderSetWithRuntimeDeps(deps RuntimeDeps, account, exgName, market st
 	}
 	// Gob contains historical fields, but never gets authority to replace the
 	// runtime-bound exchange or the cache path selected from current secrets.
-	result.Account, result.Name, result.Market, result.path, result.exchange, result.logger = account, exgName, market, path, deps.Exchange, deps.Core.Log()
+	result.Account, result.Name, result.Market, result.path, result.exchange, result.logger = account, exgName, market, path, exchange, deps.Core.Log()
 	result.location = deps.Config.Location()
 	if result.Data == nil {
 		result.Data = make(map[string]*PairOrders)
@@ -1386,7 +1300,7 @@ func (s *ExgOrderSet) Get(startMS, endMS int64, pairs []string, botName string) 
 // 3. Reports any missing K-lines
 type KlineConsistencyDeps struct {
 	Queries  *orm.Queries
-	Symbols  *orm.SymbolState
+	Symbols  *orm.Catalog
 	Logger   *zap.Logger
 	Location *time.Location
 }
@@ -1439,7 +1353,7 @@ func TestKLineConsistencyWithRuntimeDeps(path string, deps KlineConsistencyDeps)
 			if tfMSecs <= 0 {
 				return fmt.Errorf("invalid timeframe %q", tf)
 			}
-			exs, symbolErr := deps.Symbols.GetExSymbolCur(symbol)
+			exs, symbolErr := deps.Symbols.Resolve(symbol)
 			if symbolErr != nil {
 				return symbolErr
 			}

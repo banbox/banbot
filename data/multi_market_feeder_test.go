@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/exg"
 	"slices"
 	"strings"
 	"testing"
@@ -11,23 +12,24 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
-	spotSym := &orm.ExSymbol{ID: 1, Exchange: "binance", Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
-	perpSym := &orm.ExSymbol{ID: 2, Exchange: "binance", Market: banexg.MarketLinear, Symbol: "BTC/USDT:USDT"}
-	invSym := &orm.ExSymbol{ID: 3, Exchange: "binance", Market: banexg.MarketInverse, Symbol: "BTC/USD:BTC"}
-	foreignSym := &orm.ExSymbol{ID: 4, Exchange: "okx", Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
+	spotSym := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	perpSym := &orm.Instrument{ID: 2, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
+	invSym := &orm.Instrument{ID: 3, Scope: "binance", Kind: orm.KindPerp, Inverse: true, Symbol: "BTC/USD:BTC", Base: "BTC", Quote: "USD", Settle: "BTC"}
+	foreignSym := &orm.Instrument{ID: 4, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 
-	strictSymbols := orm.NewSymbolStateWithIdentity("binance", banexg.MarketLinear)
+	strictSymbols := testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)), spotSym, perpSym)
 	strictDeps := &RuntimeDeps{
-		Core:         &core.State{ExgName: "binance", Market: banexg.MarketLinear},
+		Core:         &core.State{},
 		Clock:        btime.NewClockState(true, nil),
-		Config:       config.NewSnapshotWithDirs(&config.Config{MarketType: banexg.MarketLinear}, "", ""),
+		Config:       config.NewSnapshotWithDirs(&config.Config{}, "", ""),
 		Symbols:      strictSymbols,
 		ExchangeName: "binance",
 		MarketType:   banexg.MarketLinear,
-		Exchange:     &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}},
+		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
 	if err := validateFeederRuntimeIdentity(strictDeps, perpSym); err != nil {
 		t.Fatalf("primary linear symbol rejected: %v", err)
@@ -36,16 +38,19 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 		t.Fatalf("expected strict single-market feeder to reject spot symbol, got %v", err)
 	}
 
-	multiSymbols := orm.NewSymbolStateWithIdentity("binance", banexg.MarketLinear)
-	multiSymbols.AllowExtraMarkets(banexg.MarketSpot)
+	// a runtime opts into the spot instruments of the venue by configuring a spot market next to the linear one
+	// the linear market lists USDT-settled contracts only: the inverse perp is no instrument of the runtime
+	linearVenue, spotVenue := testVenue("binance", banexg.MarketLinear), testVenue("binance", banexg.MarketSpot)
+	multiMarkets := &exg.Markets{}
+	multiMarkets.AddMarket(&exg.MarketCtx{Label: "linear", Type: banexg.MarketLinear, Settles: []string{"USDT"}}, linearVenue, linearVenue)
+	multiMarkets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, spotVenue, spotVenue)
+	multiSymbols := testMarketCatalog(multiMarkets, spotSym, perpSym, invSym, foreignSym)
 	multiDeps := &RuntimeDeps{
-		Core:         &core.State{ExgName: "binance", Market: banexg.MarketLinear},
-		Clock:        btime.NewClockState(true, nil),
-		Config:       config.NewSnapshotWithDirs(&config.Config{MarketType: banexg.MarketLinear, ExtraMarkets: []string{banexg.MarketSpot}}, "", ""),
-		Symbols:      multiSymbols,
-		ExchangeName: "binance",
-		MarketType:   banexg.MarketLinear,
-		Exchange:     &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}},
+		Core:    &core.State{},
+		Clock:   btime.NewClockState(true, nil),
+		Config:  config.NewSnapshotWithDirs(&config.Config{}, "", ""),
+		Symbols: multiSymbols,
+		Markets: multiMarkets,
 	}
 	if err := validateFeederRuntimeIdentity(multiDeps, perpSym); err != nil {
 		t.Fatalf("multi-market feeder rejected linear symbol: %v", err)
@@ -61,45 +66,72 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 	}
 }
 
-func TestHistoricalProviderRejectsReferenceSymbolCollidingWithPrimaryMarket(t *testing.T) {
-	const exchange, pair, tf, account = "binance", "BTC/USDT", "1h", "default"
-	primary := &orm.ExSymbol{ID: 1, Exchange: exchange, Market: banexg.MarketSpot, Symbol: pair}
-	reference := &orm.ExSymbol{ID: 2, Exchange: exchange, Market: banexg.MarketMargin, Symbol: pair}
-	symbols := orm.NewSymbolStateWithIdentity(exchange, primary.Market)
-	symbols.AllowExtraMarkets(reference.Market)
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{primary, reference}); err != nil {
+// The same symbol listed by two markets is two instruments: the provider holds one feeder per sid, warms them in
+// symbol-then-sid order and drops them independently.
+func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
+	const tf = "1h"
+	insA := &orm.Instrument{ID: 1, Scope: "venue_a", Kind: orm.KindSpot, Symbol: "AAA", Base: "AAA", Quote: "USD"}
+	insB := &orm.Instrument{ID: 2, Scope: "venue_b", Kind: orm.KindSpot, Symbol: "AAA", Base: "AAA", Quote: "USD"}
+	symbols := orm.NewCatalogForVenue("venue_a")
+	if err := symbols.SetInstruments([]*orm.Instrument{insB, insA}); err != nil {
 		t.Fatal(err)
 	}
-	state := strat.NewState()
-	job := &strat.StratJob{Symbol: primary, Strat: &strat.TradeStrat{}}
-	jobs := map[string]*strat.StratJob{"strategy": job}
-	state.SetJobMap(account, pair+"_"+tf, jobs)
-	p := &HistProvider{symbols: symbols}
-	p.deps = &RuntimeDeps{Core: &core.State{ExgName: exchange, Market: primary.Market, BackTestMode: true}, Strategies: state}
-	items := map[string]map[string]int{pair: {tf: 20}}
-	if err := p.validateReferenceSymbols(items); err != nil {
-		t.Fatalf("unused extra-market symbol blocked the primary feed: %v", err)
+	var created, warmed []string
+	p := &Provider[IDataFeeder]{
+		deps:    &RuntimeDeps{Symbols: symbols},
+		holders: make(map[int32]IDataFeeder),
+		wsSubs:  strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
+		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
+			created = append(created, ins.Scope)
+			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil
+		},
 	}
-	state.SetInfoJobMap(account, strat.DataSubKey(orm.SeriesSourceKline, reference.ID, tf), jobs)
-	if err := p.SubWarmPairs(items, true); err == nil || err.Code != core.ErrInvalidSymbol {
-		t.Fatalf("colliding reference returned %v, want InvalidSymbol before grouping", err)
+	items := map[int32]map[string]int{insB.ID: {tf: 5}, insA.ID: {tf: 7}}
+	holds, sinceMap, _, err := p.SubWarmPairs(items, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holds) != 2 || len(sinceMap) != 2 || len(p.holderSnapshot()) != 2 {
+		t.Fatalf("holders=%d since=%v snapshot=%d, want two of each", len(holds), sinceMap, len(p.holderSnapshot()))
+	}
+	if !slices.Equal(created, []string{"venue_a", "venue_b"}) || !slices.Equal(warmed, []string{"AAA:7", "AAA:5"}) {
+		t.Fatalf("created=%v warmed=%v, want sid order venue_a, venue_b", created, warmed)
+	}
+	holdA, okA := p.getHolder(insA.ID)
+	holdB, okB := p.getHolder(insB.ID)
+	if !okA || !okB || holdA == holdB || holdA.getSid() != insA.ID || holdB.getSid() != insB.ID {
+		t.Fatalf("holders are not kept apart per sid: %v %v", holdA, holdB)
+	}
+	// dropping one market's instrument leaves the other's holder in place
+	p.UnSubPairs(insA.ID)
+	if _, ok := p.getHolder(insA.ID); ok {
+		t.Fatal("UnSubPairs kept the holder of the removed sid")
+	}
+	if _, ok := p.getHolder(insB.ID); !ok {
+		t.Fatal("UnSubPairs removed the holder of the other market's sid")
+	}
+	// delOther: a subscription of one sid drops the other
+	if _, _, del, err := p.SubWarmPairs(map[int32]map[string]int{insA.ID: {tf: 7}}, true, nil); err != nil || !slices.Equal(del, []int32{insB.ID}) {
+		t.Fatalf("delOther dropped %v, err=%v, want only sid %d", del, err, insB.ID)
 	}
 }
 
 func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	const initial = 120_000
 	clock := btime.NewClockState(true, nil)
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true, Market: banexg.MarketLinear}, Clock: clock}
+	// one linear market: the spot instrument is outside the runtime's markets = reference data
+	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Clock: clock,
+		Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))}
 	provider := &Provider[IHistDataFeeder]{deps: deps}
 	var closed []int64
-	makeFeeder := func(market string) *DBSeriesFeeder {
+	makeFeeder := func(kind string) *DBSeriesFeeder {
 		return &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{
-			ExSymbol: &orm.ExSymbol{Market: market},
-			CallBack: func(event *orm.DataSeries) { closed = append(closed, event.EndMS) },
+			Instrument: &orm.Instrument{Kind: kind},
+			CallBack:   func(event *orm.DataSeries) { closed = append(closed, event.EndMS) },
 		}}}
 	}
-	primary := makeFeeder(banexg.MarketLinear)
-	reference := makeFeeder(banexg.MarketSpot)
+	primary := makeFeeder(orm.KindPerp)
+	reference := makeFeeder(orm.KindSpot)
 	replay := provider.collectMarketWarmupCallbacks([]*WarmJob{{hold: primary}, {hold: reference}}, initial)
 	primary.CallBack(&orm.DataSeries{EndMS: 180_000})
 	primary.CallBack(&orm.DataSeries{EndMS: 240_000})

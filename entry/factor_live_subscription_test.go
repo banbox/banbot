@@ -40,9 +40,9 @@ func TestFactorLiveKlinePlanRetainsFieldsTimeFramesAndAllPools(t *testing.T) {
 	}
 	c.Plan = plan
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"integer"}, Weights: map[string]float64{"integer": 1}}
-	symbols := make(map[int32]*orm.ExSymbol)
+	symbols := make(map[int32]*orm.Instrument)
 	for sid, symbol := range c.Snapshot.SIDMap {
-		symbols[sid] = &orm.ExSymbol{ID: sid, Symbol: symbol}
+		symbols[sid] = &orm.Instrument{ID: sid, Symbol: symbol}
 	}
 	for _, priceTF := range []string{"1m", "1h"} {
 		t.Run(priceTF, func(t *testing.T) {
@@ -70,10 +70,10 @@ func TestFactorLiveKlinePlanRetainsFieldsTimeFramesAndAllPools(t *testing.T) {
 			}
 			seen := make(map[int32]map[string][]string)
 			for _, sub := range subs {
-				if seen[sub.ExSymbol.ID] == nil {
-					seen[sub.ExSymbol.ID] = make(map[string][]string)
+				if seen[sub.Ins.ID] == nil {
+					seen[sub.Ins.ID] = make(map[string][]string)
 				}
-				seen[sub.ExSymbol.ID][sub.TimeFrame] = sub.Fields
+				seen[sub.Ins.ID][sub.TimeFrame] = sub.Fields
 			}
 			if seen[4] != nil {
 				t.Fatal("evaluation-only member acquired a required live subscription", seen[4])

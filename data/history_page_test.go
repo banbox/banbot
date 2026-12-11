@@ -58,7 +58,7 @@ func TestHistoryPagesStreamBootstrapTypedValues(t *testing.T) {
 				t.Fatal(err)
 			}
 			repo := &pageCaptureRepo{stubSeriesRepo: &stubSeriesRepo{}}
-			sub := Subscription{Source: base.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}, TimeFrame: tf}
+			sub := Subscription{Source: base.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: tf}
 			plan, err := catalog.CompileSubscriptionPlan(context.Background(), []SubscriptionRequest{{Subscription: sub, Consumer: "test", Required: true}}, SubscriptionPlanOptions{AnchorMS: 10, EndMS: 40, PageRows: 1, PageBytes: 10000})
 			if err != nil {
 				t.Fatal(err)
@@ -81,7 +81,7 @@ func TestHistoryPagesStreamBootstrapTypedValues(t *testing.T) {
 
 func TestHistoryPagesRejectWholeInvalidPageBeforeConsumer(t *testing.T) {
 	base := newStubRegistrySource("invalid_history")
-	sub := &Subscription{Source: base.info.Name, TimeFrame: "1d", ExSymbol: &orm.ExSymbol{ID: 7}}
+	sub := &Subscription{Source: base.info.Name, TimeFrame: "1d", Ins: &orm.Instrument{ID: 7}}
 	valid := &orm.DataRecord{Sid: 7, TimeMS: 10, EndMS: 11, Values: map[string]any{"value": "small"}}
 	for name, rows := range map[string][]*orm.DataRecord{
 		"wide":     {{Sid: 7, TimeMS: 10, EndMS: 11, Values: map[string]any{"value": strings.Repeat("x", 10000)}}},
@@ -101,7 +101,7 @@ func TestHistoryPagesRejectWholeInvalidPageBeforeConsumer(t *testing.T) {
 
 func TestHistoryPagesCancellationAndMinimumTimestamp(t *testing.T) {
 	base := newStubRegistrySource("cancel_history")
-	sub := &Subscription{Source: base.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}}
+	sub := &Subscription{Source: base.info.Name, Ins: &orm.Instrument{ID: 7}}
 	source := &pagedTestSource{stubSeriesSource: base, page: func(_ context.Context, start, end int64, limit int) ([]*orm.DataRecord, error) {
 		return []*orm.DataRecord{{TimeMS: start}}, nil
 	}}
@@ -125,7 +125,7 @@ func TestHistoryPagesCancellationAndMinimumTimestamp(t *testing.T) {
 func TestHistoryByteBudgetLegacyRejectsOnlyUncachedFetch(t *testing.T) {
 	base := newStubRegistrySource("legacy_history")
 	base.rows = []*orm.DataRecord{{TimeMS: 10, EndMS: 11, Values: map[string]any{"value": int64(1)}}}
-	sub := &Subscription{Source: base.info.Name, TimeFrame: "1d", ExSymbol: &orm.ExSymbol{ID: 7}}
+	sub := &Subscription{Source: base.info.Name, TimeFrame: "1d", Ins: &orm.Instrument{ID: 7}}
 	repo := &stubSeriesRepo{}
 	ctx := orm.WithSeriesReadByteLimit(context.Background(), 1000)
 	if err := ensureSeriesRangeWithRepo(nil, ctx, repo, base, sub, 10, 40); err == nil || base.fetchCount != 0 || repo.insertCalls != 0 {
@@ -145,7 +145,7 @@ func TestHistSeriesFeederByteBudgetReturnsReadError(t *testing.T) {
 	info := orm.NewSeriesInfo("budget_feeder", "event", []orm.SeriesField{{Name: "value", Type: "string"}})
 	repo := &stubSeriesRepo{queryRows: []*orm.DataRecord{{Sid: 7, TimeMS: 10, EndMS: 11, Values: map[string]any{"value": strings.Repeat("x", 10000)}}}}
 	called := false
-	feeder, err := NewHistSeriesFeeder(repo, info, &Subscription{ExSymbol: &orm.ExSymbol{ID: 7}}, func(*orm.DataSeries) { called = true }, 1)
+	feeder, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &Subscription{Ins: &orm.Instrument{ID: 7}}, func(*orm.DataSeries) { called = true }, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

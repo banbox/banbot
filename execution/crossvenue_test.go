@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
-func cvd(s string) decimal.Decimal { return decimal.RequireFromString(s) }
+func cvd(s string) dnum.Dec { return dnum.RequireFromString(s) }
 func cvInitial() []CrossVenueBalance {
 	return []CrossVenueBalance{{"cheap", "BTC", "USD", cvd("1000"), cvd("1")}, {"rich", "BTC", "USD", cvd("1000"), cvd("2")}}
 }
@@ -16,7 +16,7 @@ func cvBook(venue, bid, ask string) CrossVenueBook {
 	return CrossVenueBook{Venue: venue, Asset: "BTC", Currency: "USD", AtMS: 100, PublishedMS: 101, ReceivedMS: 102, Bids: []CrossVenueLevel{{cvd(bid), cvd("2")}}, Asks: []CrossVenueLevel{{cvd(ask), cvd("2")}}, FeeRate: cvd("0.002")}
 }
 func cvRequest() CrossVenueRequest {
-	return CrossVenueRequest{ID: "trade", Buy: cvBook("cheap", "233.232", "233.546"), Sell: cvBook("rich", "239.19", "239.48"), Units: cvd("1"), MinProfit: decimal.Zero, EstimatedRebalanceCash: cvd("2.33546"), NowMS: 102, MaxAgeMS: 10}
+	return CrossVenueRequest{ID: "trade", Buy: cvBook("cheap", "233.232", "233.546"), Sell: cvBook("rich", "239.19", "239.48"), Units: cvd("1"), MinProfit: dnum.Zero, EstimatedRebalanceCash: cvd("2.33546"), NowMS: 102, MaxAgeMS: 10}
 }
 func cvOpen(t *testing.T) *CrossVenuePaper {
 	t.Helper()
@@ -27,7 +27,7 @@ func cvOpen(t *testing.T) *CrossVenuePaper {
 	t.Cleanup(func() { _ = p.Close() })
 	return p
 }
-func cvEqual(t *testing.T, actual decimal.Decimal, expected string) {
+func cvEqual(t *testing.T, actual dnum.Dec, expected string) {
 	t.Helper()
 	if !actual.Equal(cvd(expected)) {
 		t.Fatalf("got %s want %s", actual, expected)

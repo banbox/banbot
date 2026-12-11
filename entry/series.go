@@ -37,11 +37,19 @@ func newSeriesListCommand() *cobra.Command {
 		Short: "list registered custom series as JSON",
 		Args:  cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			return writeSeriesDefinitions(command.OutOrStdout(), registeredSeriesSources())
+			sources, err := registeredSeriesSources()
+			if err != nil {
+				return err
+			}
+			return writeSeriesDefinitions(command.OutOrStdout(), sources)
 		},
 	}
 	addJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
-		return seriesDefinitions(registeredSeriesSources()), nil
+		sources, err := registeredSeriesSources()
+		if err != nil {
+			return nil, err
+		}
+		return seriesDefinitions(sources), nil
 	})
 	return cmd
 }
@@ -90,29 +98,18 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 	}
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
 		Core: rt.Core, Clock: rt.Clock, Config: cfg, DataDir: snapshot.DataDir,
-		Symbols: rt.Symbols, Storage: rt.Storage, Exchange: rt.Exchange,
+		Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets,
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err
 	}
-	targets := make([]*orm.ExSymbol, 0, len(pairs))
-	for _, pair := range pairs {
-		target, targetErr := rt.Symbols.GetExSymbolCur(pair)
-		if targetErr != nil {
-			return targetErr
-		}
-		targets = append(targets, target)
-	}
+	targets := pairs
 	var startMS, endMS int64
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return ensureSeriesRanges(rt.Context(), orm.NewSeriesRepo(rt.Storage), sources, targets,
+	return ensureSeriesRanges(rt.Context(), rt.Catalog, orm.NewSeriesRepo(rt.Storage), sources, targets,
 		startMS, endMS, rt.Clock.TimeMS())
-}
-
-func resolveSeriesSources(names []string) ([]data.DataSource, *errs.Error) {
-	return resolveSeriesSourcesWithCatalog(data.LegacyDataSourceCatalog(), names)
 }
 
 func resolveSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog, names []string) ([]data.DataSource, *errs.Error) {
@@ -138,8 +135,14 @@ func resolveSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog, names []st
 	return sources, nil
 }
 
-func registeredSeriesSources() []data.DataSource {
-	return registeredSeriesSourcesWithCatalog(data.LegacyDataSourceCatalog())
+// registeredSeriesSources lists the statically registered source definitions
+// through a throwaway catalog; no Runtime is involved.
+func registeredSeriesSources() ([]data.DataSource, error) {
+	catalog, err := data.RuntimeCatalogFromRegisteredSources()
+	if err != nil {
+		return nil, err
+	}
+	return registeredSeriesSourcesWithCatalog(catalog), nil
 }
 
 func registeredSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog) []data.DataSource {
@@ -156,7 +159,7 @@ func registeredSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog) []data.
 	return sources
 }
 
-func ensureSeriesRanges(ctx context.Context, repo orm.SeriesRepo, sources []data.DataSource, targets []*orm.ExSymbol,
+func ensureSeriesRanges(ctx context.Context, catalog *data.DataSourceCatalog, repo orm.SeriesRepo, sources []data.DataSource, targets []*orm.Instrument,
 	startMS, endMS, nowMS int64) *errs.Error {
 	for _, source := range sources {
 		info := source.Info()
@@ -168,8 +171,8 @@ func ensureSeriesRanges(ctx context.Context, repo orm.SeriesRepo, sources []data
 			continue
 		}
 		for _, target := range targets {
-			sub := &strat.DataSub{Source: info.Name, ExSymbol: target, TimeFrame: info.TimeFrame}
-			if err := data.EnsureSeriesRangeWithRepo(ctx, repo, source, sub, startMS, closedEnd); err != nil {
+			sub := &strat.DataSub{Source: info.Name, Ins: target, TimeFrame: info.TimeFrame}
+			if err := catalog.EnsureSeriesRange(ctx, repo, source, sub, startMS, closedEnd); err != nil {
 				return errs.NewMsg(err.Code, "download custom series source=%s pair=%s: %s", info.Name, target.Symbol, err.Short())
 			}
 			if err := orm.WaitForSeriesCoverageVisible(ctx, info, target.ID, startMS, closedEnd); err != nil {

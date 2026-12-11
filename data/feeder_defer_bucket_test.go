@@ -26,15 +26,15 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 	deferOpenBuckets = enabled
 	defer func() { deferOpenBuckets = old }()
 
-	exs := &orm.ExSymbol{ID: 7, Exchange: "runtime", Market: "spot", Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	state := &core.State{BackTestMode: true}
-	symbols := orm.NewSymbolStateWithIdentity("runtime", "spot")
-	symbols.CacheExSymbol(exs)
+	symbols := orm.NewCatalogForVenue("runtime")
+	symbols.Cache(exs)
 	deps := &RuntimeDeps{Core: state, Symbols: symbols}
 	var got []deferBucketEvent
 	feeder := &SeriesFeeder{Feeder: Feeder{
-		ExSymbol: exs,
-		deps:     deps,
+		Instrument: exs,
+		deps:       deps,
 		States: []*PairTFCache{
 			{TimeFrame: "1h", TFSecs: 3600},
 			{TimeFrame: tf, TFSecs: tfSecs},
@@ -72,7 +72,7 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 		}
 		row := &orm.DataSeries{
 			Source: orm.SeriesSourceKline, Sid: exs.ID, TimeMS: start + int64(i)*hourMS, EndMS: start + int64(i+1)*hourMS,
-			TimeFrame: "1h", Closed: true, Values: values, ExSymbol: exs,
+			TimeFrame: "1h", Closed: true, Values: values, Ins: exs,
 		}
 		if _, err := feeder.onNewData(hourMS, []*orm.DataSeries{row}); err != nil {
 			t.Fatalf("bar %d: %v", i, err)

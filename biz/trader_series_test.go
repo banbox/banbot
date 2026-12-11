@@ -1,12 +1,14 @@
 package biz
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -62,7 +64,7 @@ func TestOHLCVSeriesUsesOnDataWithMainRole(t *testing.T) {
 		},
 		Env:       env,
 		DataHub:   strat.NewDataHub(),
-		Symbol:    &orm.ExSymbol{ID: 11, Symbol: "BTC/USDT"},
+		Ins:       &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1m",
 		Account:   config.DefAcc,
 		IsWarmUp:  true,
@@ -90,14 +92,12 @@ func TestOHLCVSeriesUsesOnDataWithMainRole(t *testing.T) {
 }
 
 func TestNonKlineOHLCVShapeTriggersOnlyOnData(t *testing.T) {
-	oldAccounts := config.Accounts
-	oldInfoJobs := strat.AccInfoJobs
-	config.Accounts = map[string]*config.AccountConfig{config.DefAcc: {}}
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{config.DefAcc: {}}
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{config.DefAcc: {}}
 	t.Cleanup(func() {
-		config.Accounts = oldAccounts
-		strat.AccInfoJobs = oldInfoJobs
+		testAccounts = oldAccounts
 	})
+	trader, deps := explicitTraderForTest(t, &orm.Instrument{ID: 11, Symbol: "CPI_US"})
 
 	dataCalls := 0
 	job := &strat.StratJob{
@@ -111,14 +111,14 @@ func TestNonKlineOHLCVShapeTriggersOnlyOnData(t *testing.T) {
 			OnBar: func(_ *strat.StratJob) { t.Fatal("custom source must not enter OnBar") },
 		},
 		DataHub: strat.NewDataHub(),
-		Symbol:  &orm.ExSymbol{ID: 11, Symbol: "CPI_US"},
+		Ins:     &orm.Instrument{ID: 11, Symbol: "CPI_US"},
 	}
-	strat.AccInfoJobs[config.DefAcc][strat.DataSubKey("macro", 11, "1d")] = map[string]*strat.StratJob{"job": job}
+	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("macro", 11, "1d"), job)
 	evt := &orm.DataSeries{
 		Source: "macro", Sid: 11, TimeFrame: "1d", TimeMS: 100, EndMS: 200, Closed: true,
 		Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0},
 	}
-	if err := (&Trader{}).FeedDataSeries(evt); err != nil {
+	if err := trader.FeedDataSeries(evt); err != nil {
 		t.Fatalf("FeedDataSeries returned error: %v", err)
 	}
 	if dataCalls != 1 {
@@ -127,19 +127,10 @@ func TestNonKlineOHLCVShapeTriggersOnlyOnData(t *testing.T) {
 }
 
 func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
-	oldJobs := strat.AccJobs
-	oldInfoJobs := strat.AccInfoJobs
-	oldParallel := core.ParallelOnBar
-	strat.AccJobs = map[string]map[string]map[string]*strat.StratJob{config.DefAcc: {}}
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{config.DefAcc: {}}
-	core.ParallelOnBar = false
-	t.Cleanup(func() {
-		strat.AccJobs = oldJobs
-		strat.AccInfoJobs = oldInfoJobs
-		core.ParallelOnBar = oldParallel
-	})
+	trader, deps := explicitTraderForTest(t)
+	deps.Core.ParallelOnBar = false
 
-	exs := &orm.ExSymbol{ID: 11, Symbol: "BTC/USDT"}
+	exs := &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	env, err := ta.NewBarEnv("binance", "spot", exs.Symbol, "1m")
 	if err != nil {
 		t.Fatalf("NewBarEnv failed: %v", err)
@@ -156,12 +147,12 @@ func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
 			},
 			OnBar: func(_ *strat.StratJob) { barCalls++ },
 		},
-		Env: env, DataHub: strat.NewDataHub(), Symbol: exs, TimeFrame: "1m", Account: config.DefAcc,
+		Env: env, DataHub: strat.NewDataHub(), Ins: exs, TimeFrame: "1m", Account: config.DefAcc,
 	}
-	strat.AccJobs[config.DefAcc][exs.Symbol+"_1m"] = map[string]*strat.StratJob{"job": job}
-	strat.AccInfoJobs[config.DefAcc][strat.DataSubKey("kline", exs.ID, "1m")] = map[string]*strat.StratJob{"job": job}
+	deps.Strategies.SetJobMap(config.DefAcc, strat.Key(exs, "1m"), map[string]*strat.StratJob{"job": job})
+	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("kline", exs.ID, "1m"), job)
 	evt := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 60_000, Close: 1}, nil, true, true)
-	if err := (&Trader{}).onAccountDataSeries(config.DefAcc, env, evt, nil, false); err != nil {
+	if err := trader.onAccountDataSeries(config.DefAcc, env, evt, nil, false); err != nil {
 		t.Fatalf("onAccountDataSeries returned error: %v", err)
 	}
 	if dataCalls != 1 || barCalls != 0 {
@@ -169,30 +160,9 @@ func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
 	}
 }
 
+// Two runtimes that own different symbol catalogs resolve the same SID-only
+// series to their own symbol; neither reads a process-wide catalog.
 func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
-	oldAccounts, oldInfoJobs := config.Accounts, strat.AccInfoJobs
-	config.Accounts = map[string]*config.AccountConfig{config.DefAcc: {}}
-	strat.AccInfoJobs = map[string]map[string]map[string]*strat.StratJob{config.DefAcc: {}}
-	t.Cleanup(func() {
-		config.Accounts = oldAccounts
-		strat.AccInfoJobs = oldInfoJobs
-	})
-
-	restoreLegacy, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 7, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(restoreLegacy)
-
-	runtimeSymbols := orm.NewSymbolStateWithIdentity("runtime", "spot")
-	if err := runtimeSymbols.SetExSymbols([]*orm.ExSymbol{{
-		ID: 7, Exchange: "runtime", Market: "spot", Symbol: "RUNTIME/USDT",
-	}}); err != nil {
-		t.Fatal(err)
-	}
-
 	var got []string
 	newJob := func() *strat.StratJob {
 		return &strat.StratJob{
@@ -206,42 +176,48 @@ func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
 		}
 	}
 	subKey := strat.DataSubKey("macro", 7, "1d")
-	strat.AccInfoJobs[config.DefAcc][subKey] = map[string]*strat.StratJob{"legacy": newJob()}
-	runtimeStrategies := strat.NewState()
-	runtimeStrategies.SetInfoJobMap(config.DefAcc, subKey, map[string]*strat.StratJob{"runtime": newJob()})
-
-	legacy := Trader{}
-	if err := legacy.FeedDataSeries(&orm.DataSeries{
-		Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"signal": 1.0},
-	}); err != nil {
-		t.Fatalf("legacy FeedDataSeries returned error: %v", err)
+	for index, name := range []string{"first", "second"} {
+		symbols := orm.NewCatalogForVenue(name)
+		if err := symbols.SetInstruments([]*orm.Instrument{{
+			ID: 7, Scope: name, Kind: orm.KindSpot, Symbol: strings.ToUpper(name) + "/USDT",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		strategies := strat.NewState()
+		strategies.SetInfoJobMap(config.DefAcc, subKey, newJob())
+		trader := newCompleteTraderForTest(t, RuntimeDeps{Symbols: symbols, Strategies: strategies,
+			// the runtime's market is the spot market of the venue the instrument is scoped to
+			Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: banexg.MarketSpot}}), banexg.MarketSpot)})
+		if err := trader.FeedDataSeries(&orm.DataSeries{
+			Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"signal": float64(index + 1)},
+		}); err != nil {
+			t.Fatalf("%s FeedDataSeries returned error: %v", name, err)
+		}
 	}
-	runtimeTrader := newCompleteTraderForTest(t, RuntimeDeps{Symbols: runtimeSymbols, Strategies: runtimeStrategies})
-	if err := runtimeTrader.FeedDataSeries(&orm.DataSeries{
-		Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"signal": 2.0},
-	}); err != nil {
-		t.Fatalf("typed FeedDataSeries returned error: %v", err)
+	if len(got) != 2 || got[0] != "FIRST/USDT" || got[1] != "SECOND/USDT" {
+		t.Fatalf("resolved symbols = %v, want [FIRST/USDT SECOND/USDT]", got)
 	}
 
-	if len(got) != 2 || got[0] != "LEGACY/USDT" || got[1] != "RUNTIME/USDT" {
-		t.Fatalf("resolved symbols = %v, want [LEGACY/USDT RUNTIME/USDT]", got)
+	// A trader without runtime dependencies has no catalog to resolve from.
+	if err := (&Trader{}).FeedDataSeries(&orm.DataSeries{
+		Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"signal": 3.0},
+	}); err == nil || len(got) != 2 {
+		t.Fatalf("trader without runtime resolved a series: err=%v got=%v", err, got)
 	}
 }
 
 func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
-	oldAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{"legacy-only": {}}
-	t.Cleanup(func() { config.Accounts = oldAccounts })
+	oldAccounts := testAccounts
+	testAccounts = map[string]*config.AccountConfig{"legacy-only": {}}
+	t.Cleanup(func() { testAccounts = oldAccounts })
 
 	const account = "runtime-only"
 	const subKey = "macro:1:1d"
 	strategies := strat.NewState()
 	calls := 0
-	strategies.SetInfoJobMap(account, subKey, map[string]*strat.StratJob{
-		"job": {
-			Strat:   &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { calls++ }},
-			DataHub: strat.NewDataHub(),
-		},
+	strategies.SetInfoJobMap(account, subKey, &strat.StratJob{
+		Strat:   &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { calls++ }},
+		DataHub: strat.NewDataHub(),
 	})
 	trader := newCompleteTraderForTest(t, RuntimeDeps{
 		Core:       &core.State{EnvReal: true},
@@ -255,7 +231,7 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 		Source: "macro", Sid: 1, TimeFrame: "1d",
 		Values: map[string]any{"value": 1.0},
 	}
-	if err := trader.feedDataOnlySeries(evt, &orm.ExSymbol{ID: 1, Symbol: "RUNTIME/USDT"}); err != nil {
+	if err := trader.feedDataOnlySeries(evt, &orm.Instrument{ID: 1, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {
@@ -264,18 +240,9 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 }
 
 func TestTraderTypedSeriesRejectsForeignAndMissingSymbols(t *testing.T) {
-	restoreLegacy, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{
-		{ID: 7, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT"},
-		{ID: 8, Exchange: "legacy", Market: "spot", Symbol: "LEGACY-ONLY/USDT"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(restoreLegacy)
-
-	runtimeSymbols := orm.NewSymbolStateWithIdentity("runtime", "spot")
-	if err := runtimeSymbols.SetExSymbols([]*orm.ExSymbol{{
-		ID: 7, Exchange: "runtime", Market: "spot", Symbol: "RUNTIME/USDT",
+	runtimeSymbols := orm.NewCatalogForVenue("runtime")
+	if err := runtimeSymbols.SetInstruments([]*orm.Instrument{{
+		ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT",
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +250,7 @@ func TestTraderTypedSeriesRejectsForeignAndMissingSymbols(t *testing.T) {
 
 	foreign := &orm.DataSeries{
 		Source: "macro", Sid: 7, TimeFrame: "1d",
-		ExSymbol: &orm.ExSymbol{ID: 7, Exchange: "legacy", Market: "spot", Symbol: "LEGACY/USDT"},
+		Ins: &orm.Instrument{ID: 7, Scope: "legacy", Kind: orm.KindSpot, Symbol: "LEGACY/USDT", Base: "LEGACY", Quote: "USDT"},
 	}
 	if err := trader.FeedDataSeries(foreign); err == nil {
 		t.Fatal("typed Trader accepted a foreign symbol")
@@ -293,19 +260,18 @@ func TestTraderTypedSeriesRejectsForeignAndMissingSymbols(t *testing.T) {
 	}
 }
 
-func TestTraderFeedsOptedInSpotReferenceDuringLinearBacktest(t *testing.T) {
+func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 	const (
 		exchange  = "binance"
 		account   = "default"
 		timeframe = "1d"
 	)
-	spot := &orm.ExSymbol{ID: 71, Exchange: exchange, Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
-	symbols := orm.NewSymbolStateWithIdentity(exchange, banexg.MarketLinear)
-	symbols.AllowExtraMarkets(banexg.MarketSpot)
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{spot}); err != nil {
+	spot := &orm.Instrument{ID: 71, Scope: exchange, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	symbols := orm.NewCatalogForVenue(exchange)
+	if err := symbols.SetInstruments([]*orm.Instrument{spot}); err != nil {
 		t.Fatal(err)
 	}
-	env, err := ta.NewBarEnv(exchange, spot.Market, spot.Symbol, timeframe)
+	env, err := ta.NewBarEnv(exchange, "", spot.Symbol, timeframe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,27 +279,29 @@ func TestTraderFeedsOptedInSpotReferenceDuringLinearBacktest(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	var roles []strat.DataRole
 	strategies := strat.NewState()
-	strategies.SetEnv(spot.Symbol+"_"+timeframe, env)
+	strategies.SetEnv(strat.Key(spot, timeframe), env)
 	strategies.SetInfoJobMap(account, strat.DataSubKey(orm.SeriesSourceKline, spot.ID, timeframe),
-		map[string]*strat.StratJob{"reference": {
-			Symbol: spot,
+		&strat.StratJob{
+			Ins: spot,
 			Strat: &strat.TradeStrat{OnData: func(_ *strat.StratJob, event strat.DataEvent) {
-				if event.Symbol == nil || event.Symbol.Market != spot.Market {
+				if event.Symbol == nil || event.Symbol.Kind != spot.Kind {
 					t.Fatalf("reference delivered with wrong symbol: %+v", event.Symbol)
 				}
 				roles = append(roles, event.Role)
 			}},
 			DataHub: strat.NewDataHub(),
-		}},
+		},
 	)
 	trader := newCompleteTraderForTest(t, RuntimeDeps{
-		Core:       &core.State{ExgName: exchange, Market: banexg.MarketLinear, BackTestMode: true},
-		Clock:      clock,
-		Symbols:    symbols,
+		Core:    &core.State{BackTestMode: true},
+		Clock:   clock,
+		Symbols: symbols,
+		// one linear market on the venue: its spot instrument is outside the markets = reference data
+		Markets:    marketsForTest(banexg.MarketLinear),
 		Strategies: strategies,
 		Config: config.NewSnapshot(&config.Config{
-			MarketType: banexg.MarketLinear,
-			Accounts:   map[string]*config.AccountConfig{account: {}},
+			Markets:  config.SingleMarket("crypto", "binance", banexg.MarketLinear),
+			Accounts: map[string]*config.AccountConfig{account: {}},
 		}),
 	})
 	bar := func(warm bool) *orm.DataSeries {
@@ -356,19 +324,15 @@ func TestTraderFeedsOptedInSpotReferenceDuringLinearBacktest(t *testing.T) {
 	if env.BarNum != 2 {
 		t.Fatalf("reference environment has %d bars, want 2", env.BarNum)
 	}
-	if price := trader.runtime.Market.Prices.GetLastBarPriceAt(spot.Symbol); price != -1 {
+	if price := trader.runtime.Market.Prices.GetLastBarPriceAt(spot.ID); price != -1 {
 		t.Fatalf("reference bar set a trading price of %v", price)
 	}
 
-	// Even a compatibility catalog carrying the symbol needs a runtime market opt-in.
-	unboundSymbols := orm.NewSymbolState()
-	if err := unboundSymbols.SetExSymbols([]*orm.ExSymbol{spot}); err != nil {
-		t.Fatal(err)
-	}
-	depsWithoutOptIn := *trader.runtime
-	depsWithoutOptIn.Symbols = unboundSymbols
-	restrictedTrader := Trader{runtime: &depsWithoutOptIn}
-	if _, err := restrictedTrader.ResolveDataSeriesSymbol(bar(true)); err == nil || err.Code != core.ErrInvalidSymbol {
-		t.Fatalf("spot reference without extra_markets returned %v, want InvalidSymbol", err)
+	// A reference instrument is only a back-test kline reference: a live runtime rejects it.
+	liveDeps := *trader.runtime
+	liveDeps.Core = &core.State{LiveMode: true}
+	liveTrader := Trader{runtime: &liveDeps}
+	if _, err := liveTrader.ResolveDataSeriesSymbol(bar(true)); err == nil || err.Code != core.ErrInvalidSymbol {
+		t.Fatalf("spot reference in a live runtime returned %v, want InvalidSymbol", err)
 	}
 }

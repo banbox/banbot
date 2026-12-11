@@ -1,10 +1,8 @@
 package data
 
 import (
-	"context"
 	"math"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -16,7 +14,7 @@ type HistSeriesFeeder struct {
 	BatchRows  int
 	BatchBytes int64
 	info       *orm.SeriesInfo
-	target     *orm.ExSymbol
+	target     *orm.Instrument
 	callback   FnDataSeries
 	store      *orm.SeriesStore
 	source     DataSource
@@ -36,43 +34,29 @@ type seriesLoadErrorBatch struct {
 
 func (b *seriesLoadErrorBatch) TimeMS() int64 { return 0 }
 
-func NewHistSeriesFeeder(repo orm.SeriesRepo, info *orm.SeriesInfo, sub *strat.DataSub, callback FnDataSeries, warmEndMS int64) (*HistSeriesFeeder, error) {
-	return newHistSeriesFeeder(nil, repo, info, sub, callback, warmEndMS)
-}
-
 // NewHistSeriesFeederWithRuntimeDeps binds reads and callback time to one
-// runtime. A nil dependency set preserves the legacy package facade.
+// runtime.
 func NewHistSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.SeriesInfo,
 	sub *strat.DataSub, callback FnDataSeries, warmEndMS int64) (*HistSeriesFeeder, error) {
 	if deps == nil {
-		return NewHistSeriesFeeder(repo, info, sub, callback, warmEndMS)
+		return nil, errs.NewMsg(core.ErrBadConfig, "historical series feeder requires explicit runtime dependencies")
 	}
-	return newHistSeriesFeeder(deps, repo, info, sub, callback, warmEndMS)
-}
-
-func newHistSeriesFeeder(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.SeriesInfo, sub *strat.DataSub,
-	callback FnDataSeries, warmEndMS int64) (*HistSeriesFeeder, error) {
 	if info == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series info is required")
 	}
-	if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.ID <= 0 {
+	if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "data sub exsymbol is required")
 	}
-	if deps != nil && repo == nil {
+	if repo == nil {
 		repo = orm.NewSeriesRepo(deps.Storage)
 	}
 	projected, err := projectSeriesInfo(info, sub.Fields)
 	if err != nil {
 		return nil, err
 	}
-	var src DataSource
-	if deps != nil && deps.Catalog != nil {
-		src = deps.Catalog.GetDataSource(info.Name)
-	} else {
-		src = GetDataSource(info.Name)
-	}
+	src := deps.Catalog.GetDataSource(info.Name)
 	return &HistSeriesFeeder{
-		info: projected, target: sub.ExSymbol, callback: callback,
+		info: projected, target: sub.Ins, callback: callback,
 		store: orm.NewSeriesStore(repo), source: src, deps: deps, warmEndMS: warmEndMS,
 	}, nil
 }
@@ -136,11 +120,7 @@ func (f *HistSeriesFeeder) RunBatch(batch Batch) *errs.Error {
 	}
 	evt := item.DataSeries
 	evt.IsWarmUp = evt.EndMS <= f.warmEndMS
-	if f.deps == nil {
-		btime.CurTimeMS = evt.EndMS
-	} else {
-		f.deps.setTimeMS(evt.EndMS)
-	}
+	f.deps.setTimeMS(evt.EndMS)
 	if f.callback != nil {
 		f.callback(evt)
 	}
@@ -167,11 +147,7 @@ func (f *HistSeriesFeeder) CallNext() {
 	if endMS <= 0 {
 		endMS = math.MaxInt64
 	}
-	ctx := context.Background()
-	if f.deps != nil {
-		ctx = f.deps.context()
-	}
-	ctx = orm.WithSeriesReadByteLimit(ctx, f.BatchBytes)
+	ctx := orm.WithSeriesReadByteLimit(f.deps.context(), f.BatchBytes)
 	if err := ctx.Err(); err != nil {
 		f.loadErr = errs.New(core.ErrDbReadFail, err)
 		f.rowIdx = -1

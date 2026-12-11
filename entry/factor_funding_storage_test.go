@@ -68,10 +68,9 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 			yamlCfg := "config_version: 2\n" +
 				"time_start: '20240101'\n" +
 				"time_end: '20240102'\n" +
-				"exchange: {name: binance}\n" +
-				"market_type: linear\n" +
+				"markets: {crypto: {venue: binance, type: linear}}\n" +
 				"pairs: ['A/USDT:USDT', 'B/USDT:USDT']\n" +
-				"stake_currency: [USDT]\n" +
+				"base_currency: USDT\n" +
 				"wallet_amounts: {USDT: 10000}\n" +
 				"execution: {funding_policy: " + policyMode + "}\n" +
 				"data: {pit_policy: static-approximation, page_rows: 500, prefetch_rows: 1000, max_records: 5000}\n" +
@@ -111,14 +110,13 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 			process := runtimectx.NewProcess()
 			t.Cleanup(process.Close)
 			task, taskErr := process.NewRuntime(runtimectx.Options{
-				Context:      context.Background(),
-				Config:       snapshot.View(),
-				Catalog:      cat,
-				Mode:         core.RunModeBackTest,
-				ExchangeName: "binance",
-				Market:       "linear",
-				StartAt:      snapshot.View().TimeRange.StartMS,
-				NetDisable:   true,
+				Context:    context.Background(),
+				Config:     snapshot.View(),
+				Catalog:    cat,
+				Mode:       core.RunModeBackTest,
+				Markets:    fakeVenueMarkets("binance", "linear"),
+				StartAt:    snapshot.View().TimeRange.StartMS,
+				NetDisable: true,
 			})
 			if taskErr != nil {
 				t.Fatal(taskErr)
@@ -126,8 +124,8 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 			t.Cleanup(func() { task.Close(); task.Join() })
 
 			for i, pair := range snapshot.View().Pairs {
-				if err := task.Symbols.CacheExSymbolChecked(&orm.ExSymbol{
-					ID: int32(i + 1), Symbol: pair, Exchange: "binance", Market: "linear",
+				if err := task.Symbols.CacheChecked(&orm.Instrument{
+					ID: int32(i + 1), Symbol: pair, Scope: "binance", Kind: orm.KindPerp,
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -179,7 +177,7 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 						if ts >= start && ts < stop {
 							out = append(out, &orm.DataSeries{
 								Source:    orm.SeriesSourceKline,
-								Sid:       sub.ExSymbol.ID,
+								Sid:       sub.Ins.ID,
 								TimeFrame: "1m",
 								TimeMS:    ts,
 								EndMS:     ts + minMS,
@@ -197,12 +195,12 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 							endMS := ts + step8h
 							out = append(out, &orm.DataSeries{
 								Source:    orm.SeriesSourceFundingRate,
-								Sid:       sub.ExSymbol.ID,
+								Sid:       sub.Ins.ID,
 								TimeFrame: "8h",
 								TimeMS:    ts,
 								EndMS:     endMS,
 								Closed:    true,
-								Values:    map[string]any{"rate": rateFor(sub.ExSymbol.ID, endMS)},
+								Values:    map[string]any{"rate": rateFor(sub.Ins.ID, endMS)},
 							})
 							if limit > 0 && len(out) >= limit {
 								break
@@ -213,7 +211,7 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 				return out, nil
 			}
 
-			prepared, prepErr := assembleFactorStorageInputs(context.Background(), spec, task, configs, snapshot.View().Pairs, query)
+			prepared, prepErr := assembleFactorStorageInputs(context.Background(), spec, task, configs, testPairInstruments(t, task, snapshot.View().Pairs), query)
 			if prepErr != nil {
 				t.Fatalf("assembleFactorStorageInputs failed: %v", prepErr)
 			}

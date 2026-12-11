@@ -41,7 +41,7 @@ func completeCryptoTraderDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 		deps.Clock = btime.NewClockState(deps.Core.BackTestMode, nil)
 	}
 	if deps.Market == nil {
-		deps.Market = com.NewMarketState(deps.Core.ExgName)
+		deps.Market = com.NewMarketState()
 	}
 	if deps.Batch == nil {
 		deps.Batch = strat.NewBatchState()
@@ -68,10 +68,10 @@ func completeCryptoTraderDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 		deps.AccountsMu = &sync.RWMutex{}
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewSymbolState()
+		deps.Symbols = orm.NewCatalog()
 	}
-	if deps.Exchange == nil {
-		deps.Exchange = &banexg.Exchange{}
+	if deps.Markets.Len() == 0 {
+		deps.Markets = exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))
 	}
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
@@ -175,9 +175,9 @@ func TestCryptoTraderExplicitRuntimeRejectsIncompleteWebAPIDeps(t *testing.T) {
 	}
 	defer state.Close()
 	cfg := &config.Config{
-		Exchange:      &config.ExchangeConfig{Name: "binance"},
-		StakeCurrency: []string{"USDT"},
-		APIServer:     &config.APIServerConfig{Enable: true},
+		Markets:      config.SingleMarket("crypto", "binance", banexg.MarketLinear),
+		BaseCurrency: "USDT",
+		APIServer:    &config.APIServerConfig{Enable: true},
 	}
 	snapshot := config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
 	trader := newCryptoTraderForTest(biz.RuntimeDeps{Core: state, Config: snapshot})
@@ -199,7 +199,7 @@ func TestCryptoTraderWithRuntimeDepsRejectsMissingState(t *testing.T) {
 }
 
 func TestCryptoTraderWithRuntimeDepsRequiresCallbackOwnerLifecycle(t *testing.T) {
-	rt, err := runtimepkg.NewProcess().NewRuntime(runtimepkg.Options{Config: &config.Config{}, Exchange: &banexg.Exchange{}})
+	rt, err := runtimepkg.NewProcess().NewRuntime(runtimepkg.Options{Config: &config.Config{}, Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,21 +212,16 @@ func TestCryptoTraderWithRuntimeDepsRequiresCallbackOwnerLifecycle(t *testing.T)
 	}
 }
 
-func TestCryptoTraderExplicitRuntimeRequiresExchangeInsteadOfGlobalFallback(t *testing.T) {
-	oldDefault := exg.Default
-	global := &banexg.Exchange{}
-	exg.Default = global
-	t.Cleanup(func() { exg.Default = oldDefault })
-
+func TestCryptoTraderExplicitRuntimeRequiresMarketsInsteadOfGlobalFallback(t *testing.T) {
 	deps := completeCryptoTraderDepsForTest(biz.RuntimeDeps{})
-	deps.Exchange = nil
-	if _, err := NewCryptoTraderWithRuntimeDeps(deps); err == nil || !strings.Contains(err.Error(), "exchange") {
-		t.Fatalf("explicit live constructor error = %v, want missing exchange", err)
+	deps.Markets = nil
+	if _, err := NewCryptoTraderWithRuntimeDeps(deps); err == nil || !strings.Contains(err.Error(), "markets") {
+		t.Fatalf("explicit live constructor error = %v, want missing markets", err)
 	}
 }
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
-	deps := completeCryptoTraderDepsForTest(biz.RuntimeDeps{Exchange: &banexg.Exchange{}})
+	deps := completeCryptoTraderDepsForTest(biz.RuntimeDeps{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))})
 	deps.Orders = nil
 	_, err := NewCryptoTraderWithRuntimeDeps(deps)
 	if err == nil || !strings.Contains(err.Error(), "order state") {
@@ -235,7 +230,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 }
 
 func TestCryptoTraderRuntimeDepsRetainOneSymbolState(t *testing.T) {
-	symbols := orm.NewSymbolState()
+	symbols := orm.NewCatalog()
 	catalog := data.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
 	trader := newCryptoTraderForTest(biz.RuntimeDeps{
@@ -247,4 +242,16 @@ func TestCryptoTraderRuntimeDepsRetainOneSymbolState(t *testing.T) {
 	if trader.dataDeps.Symbols != symbols || trader.dataDeps.Catalog != catalog || trader.dataDeps.Callbacks != callbacks {
 		t.Fatal("runtime data projection did not retain its catalog, callback tracker, and symbol state")
 	}
+}
+
+func TestCryptoTraderRuntimeDepsValidationRejectsNilDeps(t *testing.T) {
+	if err := validateCryptoTraderRuntimeDeps(nil); err == nil || !strings.Contains(err.Error(), "runtime dependencies") {
+		t.Fatalf("nil runtime deps validation error = %v, want missing runtime dependencies", err)
+	}
+}
+
+func TestSendRuntimeMessageWithoutBoundNotifierIsNoOp(t *testing.T) {
+	message := map[string]interface{}{"type": "exception", "status": "unbound"}
+	sendRuntimeMessage(nil, message)
+	sendRuntimeMessage(&biz.RuntimeDeps{}, message)
 }

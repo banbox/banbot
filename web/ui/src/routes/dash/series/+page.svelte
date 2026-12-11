@@ -8,16 +8,16 @@
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
 	import { diagnosticFailure, readDiagnostics, type DiagnosticContext } from '$lib/dash/diagnostics';
-	import type { ExSymbol } from '$lib/dev/common';
+	import type { SymbolView } from '$lib/dev/common';
 	import Icon from '$lib/Icon.svelte';
 
 	const linked = $derived(readDiagnostics(typeof window !== 'undefined' ? page.url.searchParams : new URLSearchParams()));
-	let symbols = $state.raw<Record<string, ExSymbol>>();
+	let symbols = $state.raw<Record<string, SymbolView>>();
 	let error = $state<ReturnType<typeof diagnosticFailure>>();
 	let lookingUp = $state(false);
 	let selection = $state<DiagnosticContext>();
 	const sid = $derived(linked.sid ?? (linked.pair && symbols && Object.hasOwn(symbols, linked.pair)
-		? symbols[linked.pair].id : undefined));
+		? symbols[linked.pair].sid : undefined));
 
 	$effect(() => {
 		const context = linked;
@@ -38,7 +38,7 @@
 	});
 
 	function useSelection(query: { sid: number; tf: string; start_ms: number; end_ms: number }) {
-		const pair = query.sid === sid ? linked.pair : Object.values(symbols ?? {}).find(item => item.id === query.sid)?.symbol;
+		const pair = query.sid === sid ? linked.pair : Object.values(symbols ?? {}).find(item => item.sid === query.sid)?.symbol;
 		selection = { ...query, pair, order_id: query.sid === sid ? linked.order_id : undefined,
 			strategy: query.sid === sid ? linked.strategy : undefined };
 	}

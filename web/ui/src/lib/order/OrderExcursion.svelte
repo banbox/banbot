@@ -9,7 +9,7 @@
   let loading = $state(false);
 
   $effect(() => {
-    const { enter, exit, status, symbol, timeframe, short } = order;
+    const { enter, exit, status, symbol, sid, timeframe, short } = order;
     excursion = null;
     loading = false;
     if (!exchange || status !== 4 || !enter?.filled || !exit?.filled || !enter.update_at || !exit.update_at ||
@@ -17,7 +17,7 @@
     let active = true;
     loading = true;
     void getApi('/kline/order_excursion', {
-      exchange, symbol, timeframe, short, entry_ms: enter.update_at, exit_ms: exit.update_at,
+      sid, symbol, timeframe, short, entry_ms: enter.update_at, exit_ms: exit.update_at,
       entry_price: enter.average, exit_price: exit.average
     }).then(result => {
       if (active) excursion = result.code === 200 ? result.data : null;

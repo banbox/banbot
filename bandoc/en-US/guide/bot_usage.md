@@ -79,7 +79,7 @@ bot research --datadir /path/to/data --config factor.yml
 
 `backtest` / `trade` dispatch time-series, factor, or mixed policies using `run_policy[].engine`. Omitting `engine` retains legacy time-series semantics; declare it explicitly in new configurations.
 
-Default live time-series, factor, and mixed entries all use the shared Hub. Start `hub` first, then use `env: dry_run` for Hub paper live simulation or `env: prod` for production. The default entry requires linear perpetuals, an explicit settlement currency, and complete execution declarations; it does not support `test`, spot, or inverse contracts. Adapter support for testnets/spot does not make them supported by ordinary `trade`. `--spider` cannot replace the private execution Hub; a missing Hub fails without falling back to a local sender. See [shared accounts and Hub](./execution.md) for configuration, limitations, and recovery. The trading Dashboard separately needs `api_server` users and account roles; see [live trading](./live_trading.md).
+Default live time-series, factor, and mixed entries all use the shared Hub. Start `hub` first, then use `env: dry_run` for Hub paper live simulation or `env: prod` for production. The default entry requires complete execution declarations and one settlement currency per account; spot, stock, linear and inverse contracts are registered per instrument, while `test`, options and physically delivered contracts are not supported. `--spider` cannot replace the private execution Hub; a missing Hub fails without falling back to a local sender. See [shared accounts and Hub](./execution.md) for configuration, limitations, and recovery. The trading Dashboard separately needs `api_server` users and account roles; see [live trading](./live_trading.md).
 
 For factor backtests, `--mode weights|events` overrides root `execution.mode`, defaulting to `events` when both are absent. Mixed backtests require `events`. Factor/mixed `trade --dry-run` replays historical events; it is not the time-series live-simulation switch. Real factor/mixed trading can select `--live-provider`; missing verified session capabilities fail preflight without falling back to paper execution.
 
@@ -107,7 +107,7 @@ Check `bot <group> <command> --help` for input formats. Unless a positional argu
 | `tool cmp-orders` | Fetch an account's venue orders and compare them with backtest orders; requires `--bot-name`, `--account` and `--bt-path`; also `--amt-rate` (default 0.1) and `--skip-unhit` (default on) |
 | `tool data-audit refresh-review` / `funding` | Read-only data audits: compare typed archives and stage a proposed refresh (`--baseline --candidate --stage`) / compare account funding snapshots with committed events (`--venue --ledger`); neither writes to the database |
 | `tool calc-perfs` / `corr` / `merge-assets` | Performance metrics, correlation matrices, combined asset curves |
-| `tool load-cal` / `data-server` | Import calendars / serve gRPC data |
+| `data-server` | Serve gRPC data |
 | `tool bt-factor` | Rolling symbol selection over existing `orders.gob`, separate from native factor runner |
 | `live down-order` / `close-order` | Download account orders / close by account, symbol, or strategy |
 
@@ -116,7 +116,7 @@ bot live down-order --datadir /path/to/data --account user1 --timestart 20250401
 bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path/to/orders.gob --out /path/to/rebuilt
 ```
 
-`live down-order` also accepts `--exchange`, `--market` (`spot`, `linear`, `inverse`, `option`) and `--force`. Empty `--account`, `--pair`, or `--strat` on `live close-order` leaves that dimension unrestricted; `--exg` closes venue positions directly. Select the scope explicitly before execution. Custom factors for `tool bt-factor` register in `opt.RegisterFactor`, not the nonexistent `strat.FactorMap`.
+`kline load/agg/export/purge/adj-calc/adj-export` and `tool corr/test-live-bars` need `--market <label>` to pick one market when the configuration has several (not needed with one market). `live down-order` also accepts `--exchange`, `--market` (`spot`, `linear`, `inverse`, `option`) and `--force`. Empty `--account`, `--pair`, or `--strat` on `live close-order` leaves that dimension unrestricted; `--exg` closes venue positions directly. Select the scope explicitly before execution. Custom factors for `tool bt-factor` register in `opt.RegisterFactor`, not the nonexistent `strat.FactorMap`.
 
 Standalone expressions use root `bot validate --spec formula.yml` / `bot explain --spec formula.yml`. See the [factor guide](./factor.md) for configuration and data requirements.
 

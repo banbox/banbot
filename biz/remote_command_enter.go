@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -30,6 +29,9 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if !remoteFinite(entry.Cost) || entry.Cost <= 0 || !remoteFinite(entry.Limit) || entry.Limit < 0 ||
 		!remoteFinite(entry.StopLoss) || entry.StopLoss < 0 {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "entry cost must be positive; limit and stop loss must be nonnegative")
+	}
+	if s.deps.Core == nil || s.deps.Clock == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime core and clock are required")
 	}
 	mgr, err := s.remoteOrderManager(cmd.Account)
 	if err != nil {
@@ -86,18 +88,14 @@ func remoteFinite(value float64) bool {
 }
 
 func (s *RemoteCommandService) clockMS() int64 {
-	if s.deps != nil && s.deps.Clock != nil {
-		return s.deps.Clock.TimeMS()
-	}
-	return btime.TimeMS()
+	return s.deps.Clock.TimeMS()
 }
 
 func (s *RemoteCommandService) EntryPauseUntil(account string) int64 {
-	if s.deps != nil {
-		until, _ := s.deps.Core.NoEnterUntilFor(account)
-		return until
+	if s.deps.Core == nil {
+		return 0
 	}
-	until, _ := core.LegacyNoEnterUntilFor(account)
+	until, _ := s.deps.Core.NoEnterUntilFor(account)
 	return until
 }
 

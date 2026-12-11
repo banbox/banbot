@@ -1,12 +1,12 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/script"
+	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -105,13 +106,11 @@ func (s *RemoteCommandService) SetScriptController(c RemoteScriptController) {
 	s.mu.Unlock()
 }
 
-// scriptControllers binds one controller per runtime (nil key: legacy single
-// runtime), so every RemoteCommandService of that runtime reaches the same
+// scriptControllers binds one controller per runtime, so every RemoteCommandService of that runtime reaches the same
 // signal runner without being constructed after it.
 var scriptControllers sync.Map // *core.State -> RemoteScriptController
 
-// BindScriptController attaches c to the runtime owned by state (nil: legacy
-// runtime) and returns the function that detaches it.
+// BindScriptController attaches c to the runtime owned by state and returns the function that detaches it.
 func BindScriptController(state *core.State, c RemoteScriptController) (unbind func()) {
 	scriptControllers.Store(state, c)
 	return func() { scriptControllers.CompareAndDelete(state, c) }
@@ -124,11 +123,10 @@ func (s *RemoteCommandService) scriptController() RemoteScriptController {
 	if own != nil {
 		return own
 	}
-	var state *core.State
-	if s.deps != nil {
-		state = s.deps.Core
+	if s.deps.Core == nil {
+		return nil
 	}
-	if v, ok := scriptControllers.Load(state); ok {
+	if v, ok := scriptControllers.Load(s.deps.Core); ok {
 		return v.(RemoteScriptController)
 	}
 	return nil
@@ -203,10 +201,11 @@ func (s *RemoteCommandService) ScriptAccountMode(account string) (real, dry, rea
 }
 
 func (s *RemoteCommandService) scriptEnvFlags(account string) (real, dry bool) {
-	if s.deps != nil && s.deps.Core != nil {
-		return s.deps.Core.EnvReal, s.deps.Core.RunEnv == core.RunEnvDryRun
+	if s.deps.Core == nil {
+		// Without a runtime core the most restrictive (real account) rules apply.
+		return true, false
 	}
-	return core.EnvReal, core.RunEnv == core.RunEnvDryRun
+	return s.deps.Core.EnvReal, s.deps.Core.RunEnv == core.RunEnvDryRun
 }
 
 // scriptTradeBlock reports why script trading is not allowed on account for
@@ -338,13 +337,9 @@ func (s *RemoteCommandService) sendScriptPreview(cmd RemoteCommand, kind string,
 			kind, strings.Join(d.Reasons, "; "), strings.Join(capText, ",")),
 		"extra": "",
 	}
-	if s.deps != nil {
-		if s.deps.Notifications != nil {
-			s.deps.Notifications.SendMsg(msg)
-		}
-		return
+	if s.deps.Notifications != nil {
+		s.deps.Notifications.SendMsg(msg)
 	}
-	rpc.SendMsg(msg)
 }
 
 func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -398,11 +393,9 @@ func (s *RemoteCommandService) noteScriptDenied(cmd RemoteCommand, text string) 
 		"type": rpc.MsgTypeScriptNotify, "account": cmd.Account, "script": cmd.Script.ID, "version": "?",
 		"hash": shortScriptHash(cmd.Script.Hash), "symbol": cmd.Script.Symbol, "timeframe": "", "level": "warn", "text": text, "extra": "",
 	}
-	if s.deps != nil && s.deps.Notifications != nil {
+	if s.deps.Notifications != nil {
 		s.deps.Notifications.SendMsg(msg)
-		return
 	}
-	rpc.SendMsg(msg)
 }
 
 func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -430,19 +423,24 @@ func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*Remot
 // scriptCarrierJob picks the strategy task that carries script orders: the
 // named strategy on the symbol, lowest timeframe key first for determinism.
 func (s *RemoteCommandService) scriptCarrierJob(account, symbol, strategy string) (RemoteJobID, bool) {
-	var keys []string
+	var keys []strat.EnvKey
 	jobs := s.remoteJobs(account)
 	for key, byStrat := range jobs {
-		if job := byStrat[strategy]; job != nil && job.Symbol != nil && job.Symbol.Symbol == symbol && job.Strat != nil {
+		if job := byStrat[strategy]; job != nil && job.Ins != nil && job.Ins.Symbol == symbol && job.Strat != nil {
 			keys = append(keys, key)
 		}
 	}
 	if len(keys) == 0 {
 		return RemoteJobID{}, false
 	}
-	sort.Strings(keys)
+	slices.SortFunc(keys, func(a, b strat.EnvKey) int {
+		if c := cmp.Compare(a.TF, b.TF); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Sid, b.Sid)
+	})
 	job := jobs[keys[0]][strategy]
-	return RemoteJobID{Pair: symbol, TF: job.TimeFrame, Strategy: strategy}, true
+	return RemoteJobID{Pair: symbol, Sid: job.Ins.ID, TF: job.TimeFrame, Strategy: strategy}, true
 }
 
 func (s *RemoteCommandService) runScriptExit(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -473,22 +471,15 @@ func (s *RemoteCommandService) runScriptExit(cmd RemoteCommand) (*RemoteCommandR
 
 func (s *RemoteCommandService) scriptOpenOrderIDs(account, symbol, strategy, side string) ([]int64, *errs.Error) {
 	var orders []*ormo.InOutOrder
-	if s.deps != nil {
-		if s.deps.Orders == nil {
-			return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		open, lock := s.deps.Orders.GetOpenODs(account)
-		lock.Lock()
-		for _, od := range open {
-			orders = append(orders, od)
-		}
-		lock.Unlock()
-	} else {
-		var err *errs.Error
-		if orders, err = FindOpenOrders(account, 0); err != nil {
-			return nil, err
-		}
+	if s.deps.Orders == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
+	open, lock := s.deps.Orders.GetOpenODs(account)
+	lock.Lock()
+	for _, od := range open {
+		orders = append(orders, od)
+	}
+	lock.Unlock()
 	var ids []int64
 	for _, od := range orders {
 		if od == nil || od.IOrder == nil || od.Status >= ormo.InOutStatusFullExit ||

@@ -84,7 +84,7 @@ strategy := &strat.TradeStrat{
 _ = strategy
 ```
 
-省略 `ExSymbol` 表示当前 job 的标的；跨标的时在订阅上显式设置 `ExSymbol`。同一个订阅用于 `OnDataSubs` 和 `job.Data(sub)`，无需再次填写周期、source 和 sid。读取的是当前 job 的 DataHub，不会重新查询数据库。这个方法不启动订阅，也不会等待数据；在配置之后收到事件时视图才会更新。
+省略 `Ins` 表示当前 job 的标的；跨标的时在订阅上显式设置 `Ins`（`*orm.Instrument`）。同一个订阅用于 `OnDataSubs` 和 `job.Data(sub)`，无需再次填写周期、source 和 sid。读取的是当前 job 的 DataHub，不会重新查询数据库。这个方法不启动订阅，也不会等待数据；在配置之后收到事件时视图才会更新。
 
 需要每次数据更新立即计算时，直接在 `OnData` 中处理对应 source 的事件，或使用已有 `RouteData`。上面的例子选择在主 K 线回调中消费最近已到达的资金费率。业务若要求同一时刻所有闭合周期到齐，可以检查 `job.DataHub.AllReady()`；稀疏发布的数据应按自己的新鲜度规则判断，不能把 `AllReady` 当作任意数据的通用等待器。
 
@@ -124,11 +124,11 @@ K 线扩展定义的 Name 可以是业务标签，不是独立 source 名；订�
 
 “任意时序”同时保留任意已声明字段和引擎各自的时间合同。Subscription 支持 FrequencyBar 与 FrequencyEvent；event 使用 TimeFrame="event"，计数预热需要 ObservationWarmupSource 按真实观测查找起点，合法声明不代表所有历史 reader 都支持它。SeriesInfo 与订阅周期仍需一致，主交易角色仍以 kline source 为准。
 
-因子 VersionRecord/VersionStore/Snapshot 提供事件、可见、接收时间和修订版本的 PIT 流程；普通最新值 SeriesStore 不能据 K 线时间推导这些证据。使用数据库最新值进行因子回测必须明确 static-approximation；需要严格 PIT 时提供有版本和可见性证据的历史输入。TS DataHub 是事件驱动的最近值/数值历史视图，不是任意源的 as-of join。
+因子 VersionRecord/VersionStore/Snapshot 提供事件、可见、接收时间和修订版本的 PIT 流程；普通最新值 SeriesStore 不能据 K 线时间推导这些证据。使用数据库最新值进行因子回测必须明确 static-approximation；需要严格 PIT 时提供有版本和可见性证据的历史输入。TS DataHub 是事件驱动的最近值/数值历史视图，不是任意源的 as-of join。基本面是例外的专用路径：它按发布时间存储，策略通过时点视图读取（见 §9），不经过数据源与 feeder。
 
 实时逐笔成交和盘口仍提供 `OnWsTrades` / `OnWsDepth` 专门回调；`OnWsData` 当前主要用于 WebSocket K 线事件，不能把它当成自动接管所有实时数据的入口。
 
-需要这些能力时，应先明确事件时间、可用时间、修订版本和聚合语义，再扩展现有链路。自定义聚合使用 `orm.RegisterAggRule` 与 ExSymbol.AggRules，未配置扩展列默认 last；first/last 保留所选原始值，数值规则有转换/NULL 校验。feeder 复权调整 open/high/low/close/volume/buy_volume，其他扩展列保持原值。不要丢弃非 OHLCV 字段或把 map 收窄为固定 K 线模型。
+需要这些能力时，应先明确事件时间、可用时间、修订版本和聚合语义，再扩展现有链路。自定义聚合使用 `orm.RegisterAggRule` 与 `Instrument.AggRules`，未配置扩展列默认 last；first/last 保留所选原始值，数值规则有转换/NULL 校验。feeder 复权在 bar 进入时执行（`markets.<label>.adjust`：none/pre/post，默认 pre 动态前复权，最新 bar 为原始价）：被调整的行是拷贝，价格类字段乘价格比、数量类字段按股本因子换算、金额类与其余字段保持原值，字段类别来自表族列定义与 `orm.RegisterFieldAdjRule`，`Values["factor"]` 为已应用的价格比（缺省即 1）。不要丢弃非 OHLCV 字段或把 map 收窄为固定 K 线模型。
 
 ## 7. 序列化和写后读
 
@@ -169,6 +169,40 @@ strategy := &strat.TradeStrat{
 - `OHLC: true` 将第一条表达式的腿替换为各自的 open、high、low、close 来计算四次，最大值和最小值分别作为合成 high、low，volume 为 0。此 high/low 是近似值，价差的真实区间需要更细粒度数据。首个表达式只允许逐点运算和隐式腿字段。其余输出在 close 计算之后推进，可使用滚动函数。`d.BarEnv()` 可用于 banta 指标。
 - `DataRoleDerived` 由 `RouteData` 路由到 `Derived`。启用 `BatchInfo` 时，`OnBatchInfos` 的派生任务可从 `JobEnv.Data` 读取字段。派生回调与辅助数据回调一样，发单须在回调内显式调用 `biz.ProcessJobOrders(s)`。
 
-表达式支持数字、括号、`+ - * / ^`、一元 `-`、`> >= < <= == != && || !`。比较和逻辑运算返回 0 或 1。可引用较早输出名、裸符号（如 `BTC`）、引号内完整符号（如 `"USDC/USDT".close`）及 `a.volume` 等字段。隐式字段默认为 close，可用 `Leg.Field` 覆盖。保留函数名优先解析为函数。附加市场需使用已启用的参考 K 线市场和完整符号。
+表达式支持数字、括号、`+ - * / ^`、一元 `-`、`> >= < <= == != && || !`。比较和逻辑运算返回 0 或 1。可引用较早输出名、裸符号（如 `BTC`）、引号内完整符号（如 `"USDC/USDT".close`）及 `a.volume` 等字段。隐式字段默认为 close，可用 `Leg.Field` 覆盖。保留函数名优先解析为函数。
 
 逐点函数为 `abs`、`log`、`exp`、`sqrt`、`pow`、`min`、`max`、`mean`、`sum`、`sign`、`clip(x,lo,hi)`、`if(cond,a,b)` 和 `nz(x,default)`。滚动函数为 `lag`、`delta`、`ret`、`ma`、`ema`、`std`、`zscore`、`highest`、`lowest`、`tsum`（别名 `sum_n`）、`corr(x,y,n)` 和 `beta(y,x,n)`。窗口是 1 到 100000 的整数字面量。`std` 使用总体标准差，`ret` 为 `x/lag(x,n)-1`，`beta` 是带截距的 OLS 斜率，EMA 以窗口均值初始化。
+
+## 9. 基本面时点视图
+
+财务报表与估值（表 `fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`）按发布时间存储。策略用 `strat.FinSub` 声明视图，用 `job.Fin(sub)` 读取：每个事件处理前，视图被推进到该事件的结束时间，只包含此前（含该时刻）已发布的报告。回测与实盘是同一段代码；不需要注册数据源、不占预热、不逐 bar 查库。
+
+```go
+var (
+	income    = strat.FinSub(orm.FinIncome, "", "net_income", "revenue") // 最新已发布报告
+	valuation = strat.FinSub(orm.FinValuation, "", "pe")                 // 日度估值快照
+)
+
+func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	return &strat.TradeStrat{
+		WarmupNum: 30,
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			return []*strat.DataSub{income, valuation}
+		},
+		OnBar: func(s *strat.StratJob) {
+			fin, val := s.Fin(income), s.Fin(valuation)
+			// 净利润同比增长超过 20%，市盈率低于 15，且估值快照不超过 10 天
+			growth, pe := fin.YoYGrowth("net_income"), val.Float("pe")
+			if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && len(s.LongOrders) == 0 {
+				s.OpenOrder(&strat.EnterReq{Tag: "growth_value"})
+			}
+		},
+	}
+}
+```
+
+- `FinSub(statement, period, fields...)`：`period` 为空是默认视图（财报为最新已发布的季报/年报，估值为日度快照），`orm.FinPeriodTTM`、`FinPeriodAnnual`、`FinPeriodQuarter` 选择其它视图。`fields` 可以是标准字段，也可以是数据来源的任意字段；不写则为该报表的标准字段。读其它品种用 `s.RefFinSub(symbol, statement, period, fields...)`。
+- `FinView`：`Float(name)` 当前报告，`Prev`/`YoY` 上一期与去年同期，`Growth`/`YoYGrowth` 环比与同比变化率，`Lag(k, name)` 往前第 k 期，`PeriodEnd()`、`PubMS()`、`Fresh(maxAgeMS)`。无可用值时返回 NaN（与任何数比较都为 false）。热路径先 `idx := fin.Field("net_income")`，再用 `fin.At(idx)`、`fin.YoYGrowthAt(idx)`。
+- 重述：当前报告期的重述自其发布时刻起替换当前值；旧报告期的重述不改变当前报告，只从其发布时刻起改变 `Prev`/`YoY`。
+- `job.Data(sub)` 返回同一份当前报告的 `DataFields`（字段加 `period_end`、`period`、`currency`、`pub_ms`），各字段的 `Series` 是历次当前报告的序列。
+- 数据：运行开始时会对声明了视图的品种按需同步（数据 venue 支持基本面且未禁用下载时），实盘在各市场收盘后每日同步并刷新；也可用 `banbot series fin-down --pairs ... [--statements income,valuation] [--since 20200101] [--force]` 预先下载。没有任何报告的品种得到空视图（`OK()==false`）。

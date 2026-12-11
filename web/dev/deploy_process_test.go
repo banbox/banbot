@@ -30,10 +30,9 @@ const deployFixtureSecret = "fixture-secret"
 func deployFixture(id string, port int) []byte {
 	return []byte(fmt.Sprintf(`name: deploy-%s
 env: dry_run
-market_type: linear
-stake_currency: [USDT]
-exchange:
-  name: binance
+markets:
+  crypto: {venue: binance, type: linear}
+base_currency: USDT
 api_server:
   enable: true
   bind_ip: 127.0.0.1

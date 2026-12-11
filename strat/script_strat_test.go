@@ -106,13 +106,13 @@ func recordIntents(rec *intentRec) {
 
 func newScriptJob(t *testing.T, ts *TradeStrat, sym string) *StratJob {
 	t.Helper()
-	symbol := &orm.ExSymbol{ID: 1, Symbol: sym}
+	symbol := &orm.Instrument{ID: 1, Symbol: sym}
 	env, err := ta.NewBarEnv("fixture", "linear", sym, "1h")
 	if err != nil {
 		t.Fatal(err)
 	}
 	env.MaxCache = 512
-	return &StratJob{Symbol: symbol, Env: env, TimeFrame: "1h", DataHub: NewDataHub(512), Strat: ts,
+	return &StratJob{Ins: symbol, Env: env, TimeFrame: "1h", DataHub: NewDataHub(512), Strat: ts,
 		TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true}
 }
 
@@ -131,7 +131,7 @@ func feedBar(t testing.TB, job *StratJob, bar int) {
 		t.Fatal(err)
 	}
 	fields := job.SetData(event)
-	job.Strat.OnData(job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: job.Symbol})
+	job.Strat.OnData(job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: job.Ins})
 }
 
 func TestScriptDualMAMatchesGoVersion(t *testing.T) {

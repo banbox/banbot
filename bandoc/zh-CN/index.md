@@ -24,6 +24,8 @@ features:
     details: 时序策略、多因子截面、配对统计套利与混合 events 回放
   - title: 规模化
     details: 可将一批策略同时应用到多个交易所账户
+  - title: 多市场
+    details: 加密货币、美股、港股、A 股、期货等按配置切换，规则、日历、复权与基准币统一处理
   - title: 任意时序数据
     details: 统一读取 K 线、自定义字段与第三方序列，保留字段类型和 NULL
   - title: 超参数调优

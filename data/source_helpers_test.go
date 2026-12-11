@@ -15,7 +15,7 @@ func TestNormalizeDataSub(t *testing.T) {
 		{Name: "value", Type: "float64"},
 		{Name: "count", Type: "int64"},
 	})
-	sub := &strat.DataSub{ExSymbol: &orm.ExSymbol{Symbol: "BTCUSDT"}}
+	sub := &strat.DataSub{Ins: &orm.Instrument{Symbol: "BTCUSDT"}}
 	got, err := NormalizeDataSub(info, sub)
 	if err != nil {
 		t.Fatalf("NormalizeDataSub failed: %v", err)
@@ -23,7 +23,7 @@ func TestNormalizeDataSub(t *testing.T) {
 	if got == sub {
 		t.Fatalf("expected a copy")
 	}
-	if got.Source != info.Name || got.TimeFrame != info.TimeFrame || got.ExSymbol != sub.ExSymbol {
+	if got.Source != info.Name || got.TimeFrame != info.TimeFrame || got.Ins != sub.Ins {
 		t.Fatalf("unexpected normalized sub: %+v", got)
 	}
 	if !reflect.DeepEqual(got.Fields, []string{"value", "count"}) {
@@ -39,7 +39,7 @@ func TestNormalizeDataSubValidatesAndProjectsSeriesFields(t *testing.T) {
 		{Name: "value", Type: "float"}, {Name: "count", Type: "int"},
 	})
 	sub := &strat.DataSub{
-		ExSymbol: &orm.ExSymbol{Symbol: "BTCUSDT"}, Fields: []string{"value"}, SeriesFields: []string{"count"},
+		Ins: &orm.Instrument{Symbol: "BTCUSDT"}, Fields: []string{"value"}, SeriesFields: []string{"count"},
 	}
 	got, err := NormalizeDataSub(info, sub)
 	if err != nil {
@@ -59,7 +59,7 @@ func TestNormalizeDataSubSelectedProjectionKeepsNumericViewsScoped(t *testing.T)
 		{Name: "integer", Type: "int"}, {Name: "close", Type: "float"}, {Name: "bid", Type: "float"},
 	})
 	for _, fields := range [][]string{{"integer"}, {"close"}, {"integer", "close"}} {
-		sub := &strat.DataSub{Source: "quotes", TimeFrame: "event", ExSymbol: &orm.ExSymbol{ID: 1, Symbol: "asset"}, Fields: fields, Projection: orm.ProjectionSelected}
+		sub := &strat.DataSub{Source: "quotes", TimeFrame: "event", Ins: &orm.Instrument{ID: 1, Symbol: "asset"}, Fields: fields, Projection: orm.ProjectionSelected}
 		got, err := NormalizeDataSub(info, sub)
 		if err != nil {
 			t.Fatal(err)
@@ -88,9 +88,9 @@ func TestNormalizeDataSubRejectsBadInput(t *testing.T) {
 	}{
 		{"nil sub", nil, "data sub is required"},
 		{"missing exsymbol", &strat.DataSub{}, "exsymbol is required"},
-		{"missing symbol", &strat.DataSub{ExSymbol: &orm.ExSymbol{}}, "symbol is required"},
-		{"wrong source", &strat.DataSub{Source: "other", ExSymbol: &orm.ExSymbol{Symbol: "BTCUSDT"}}, `unsupported source "other"`},
-		{"wrong timeframe", &strat.DataSub{TimeFrame: "4h", ExSymbol: &orm.ExSymbol{Symbol: "BTCUSDT"}}, `unsupported timeframe "4h"`},
+		{"missing symbol", &strat.DataSub{Ins: &orm.Instrument{}}, "symbol is required"},
+		{"wrong source", &strat.DataSub{Source: "other", Ins: &orm.Instrument{Symbol: "BTCUSDT"}}, `unsupported source "other"`},
+		{"wrong timeframe", &strat.DataSub{TimeFrame: "4h", Ins: &orm.Instrument{Symbol: "BTCUSDT"}}, `unsupported timeframe "4h"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

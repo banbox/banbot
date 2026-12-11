@@ -1,7 +1,7 @@
 # Banbot user guide
 
 Banbot is a high-performance, easy-to-use, multi-variety, multi-strategy, multi-period, multi-account event-driven trading robot. It supports backtesting, hyperparameter tuning, and real-time trading.
-Currently supports Binance, OKX, and Bybit Exchange, and the robot can be viewed through the WebUI.
+Supports crypto, stock, futures and forex markets, and the robot can be viewed through the WebUI.
 ::: danger Disclaimer
 This software is for research and educational purposes only. Do not invest more money than you can afford. Use this software at your own risk. The author and all related parties are not responsible for your trading results.
 
@@ -17,6 +17,8 @@ We strongly recommend that you have basic golang programming knowledge and under
 | See the full path from install to live trading and AI | [Typical workflow](./workflow.md) |
 | Install and run a first backtest | [Quick start](./quick_local.md), [Configuration](./configuration.md), [Backtesting](./backtest.md) |
 | Write Go strategies or add data | [Initialize a project](./init_project.md), [Custom strategy](./strat_custom.md), [Custom time-series data](./custom_data.md) |
+| Research several markets together (stocks, futures, forex, bonds, ...) | [Multi-market configuration](./multi_market.md), [Calendars and sessions](./calendar_sessions.md), [Trading rules](./trading_rules.md), [Adjustment](./adjustment.md), [Corporate actions](./corp_actions.md), [Fundamentals](./fundamentals.md), [Universe](./universe.md), [Continuous futures](./continuous_futures.md), [Options and bonds](./options_bonds.md), [Reports](./reports.md) |
+| Upgrade from an older version to 0.4 | [Upgrading to 0.4](./upgrade_0_4.md) |
 | Research factors, pairs and portfolios | [Multi-factor strategies](./factor.md) |
 | Run simulated/live trading and shared accounts | [Live trading](./live_trading.md) |
 | Manage storage and historical data | [Database](./database.md), [Data tools](../advanced/kline_tools.md) |
@@ -56,17 +58,16 @@ For managing live trading robots, it is recommended to deploy on servers closer 
 ![image](https://docs.banbot.site/dashboard.gif)
 
 ## Supported exchanges
-Based on the unified interface provided by [banexg](https://github.com/banbox/banexg), currently supports Binance, OKX, and Bybit Exchange.
+Based on the unified interface provided by [banexg](https://github.com/banbox/banexg), data and trading venues are referenced in `markets` by their registered name (venue id); see [Configuration](./configuration.md#markets-venues-and-accounts) and [Multi-market](./multi_market.md).
 
 > We support [agent workflow script](https://github.com/banbox/banexg/blob/main/docs/dev_exg.py), which enables automated exchange integration based on codex/claude code. If you need support for other exchanges and have some development experience, you can use this script to quickly complete the development.
 
-| id | Exchange |
+| Capability | Venue ids |
 | --- | --- |
-| `binance` | Binance |
-| `okx` | OKX |
-| `bybit` | Bybit |
+| Market data and trading | `alpaca` `aster` `backpack` `binance` `bingx` `bitget` `bybit` `coinbase` `cryptocom` `ctrader` `deribit` `dydx` `edgex` `extended` `gate` `grvt` `htx` `hyperliquid` `ig` `kis` `kraken` `kucoin` `lighter` `longbridge` `mexc` `oanda` `okx` `pacifica` `paradex` `saxo` `tiger` `tqsdk` `tradovate` `webull` `zerodha` |
+| Market data and reference data only | `china` `databento` `eodhd` `massive` `tushare` `ustreasury` |
 
-Market-data and historical replay capabilities depend on the banexg adapter. Default Hub live execution currently accepts only linear perpetual accounts in `prod`/`dry_run`; adapter spot, inverse, testnet or options capabilities do not establish default live support. See [Shared accounts and Hub](./execution.md). Symbol naming examples do not imply support on every exchange. The China-market documents describe designs, not delivered exchange integrations.
+Market-data and historical replay capabilities depend on the banexg adapter. Default Hub live execution accepts `prod`/`dry_run` accounts, with spot, stock, linear and inverse contracts registered per instrument; testnet, live options and physically delivered contracts are not supported. See [Shared accounts and Hub](./execution.md). Symbol naming examples do not imply support on every exchange. The data, instruments and trading abilities each venue provides follow the documentation of its banexg adapter.
 
 ## Skill Requirements
 * Basic Linux/Windows operations (environment variables, command line, editing configuration files)

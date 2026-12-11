@@ -16,12 +16,12 @@ import (
 func newQuerySymbolsCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "symbols", Short: "list persisted instruments by SID", Args: cobra.NoArgs}
 	var args config.CmdArgs
-	var exchange, market, match string
+	var exchange, kind, match string
 	var after int32
 	var limit int
 	bindQueryConfig(&args, cmd.Flags())
 	cmd.Flags().StringVar(&exchange, "exchange", "", "exchange identifier")
-	cmd.Flags().StringVar(&market, "market", "", "filter by market type")
+	cmd.Flags().StringVar(&kind, "kind", "", "filter by contract form: spot, perp, future or option")
 	cmd.Flags().StringVar(&match, "symbol", "", "filter by case-insensitive symbol substring")
 	cmd.Flags().Int32Var(&after, "after-id", 0, "return SIDs greater than this cursor")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum rows (1 to 500)")
@@ -30,15 +30,15 @@ func newQuerySymbolsCommand() *cobra.Command {
 			return nil, &queryError{"invalid_arguments", "Specify --exchange, a non-negative cursor and a limit from 1 to 500."}
 		}
 		return queryMarket(cmd.Context(), &args, func(ctx context.Context, q *orm.Queries) (any, error) {
-			rows, err := q.ListSymbols(ctx, exchange)
+			rows, err := q.ListInstruments(ctx, exchange)
 			if err != nil {
 				return nil, err
 			}
-			items := make([]*orm.ExSymbol, 0, min(limit, len(rows)))
+			items := make([]*orm.Instrument, 0, min(limit, len(rows)))
 			matchText := strings.ToLower(match)
 			var next int32
 			for _, row := range rows {
-				if row.ID <= after || (market != "" && row.Market != market) ||
+				if row.ID <= after || (kind != "" && row.Kind != kind) ||
 					!strings.Contains(strings.ToLower(row.Symbol), matchText) {
 					continue
 				}

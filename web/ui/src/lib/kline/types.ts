@@ -4,11 +4,14 @@ export interface SymbolInfo {
   ticker: string
   name?: string
   shortName?: string
+  /** Instrument id; selects the instrument exactly when present. */
+  sid?: number
+  /** Data venue of the instrument (display only). */
   exchange?: string
+  /** Market label of the runtime. */
   market?: string
   pricePrecision?: number
   volumePrecision?: number
-  priceCurrency?: string
   type?: string
   logo?: string
 }

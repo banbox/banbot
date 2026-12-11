@@ -1,10 +1,10 @@
 package biz
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,11 +17,11 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	ta "github.com/banbox/banta"
@@ -44,7 +44,7 @@ var runtimeDepsBindMu sync.Mutex
 
 // RuntimeDeps is the mutable runtime state consumed directly by Trader.
 // Each explicit trader owns its strategy, order, trading, market, and clock
-// state; legacy package facades are used only by traders without RuntimeDeps.
+// state. A trader without RuntimeDeps has no state: its entry points fail.
 type RuntimeDeps struct {
 	HubOrderBridge    *HubOrderBridgeConfig
 	SharedExecution   *SharedAccountBorrow
@@ -63,12 +63,17 @@ type RuntimeDeps struct {
 	// AccountsMu protects mutable execution fields (currently StakePctAmt) in
 	// Accounts. The composition root owns the lock and passes the same pointer
 	// to Trader, Wallet, and Strategy.
-	AccountsMu     *sync.RWMutex
-	Symbols        *orm.SymbolState
-	Catalog        *data.DataSourceCatalog
-	Callbacks      data.CallbackTracker
-	Storage        *orm.Storage
-	Exchange       banexg.BanExchange
+	AccountsMu *sync.RWMutex
+	Symbols    *orm.Catalog
+	Catalog    *data.DataSourceCatalog
+	Callbacks  data.CallbackTracker
+	Storage    *orm.Storage
+	// CorpActions reads the stored corporate actions of an instrument with ex time in [startMS, endMS); nil reads
+	// Storage. The embedded Hub account uses it to catch up ex-dates that passed while the process was stopped.
+	CorpActions func(ctx context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error)
+	// Markets are the runtime's markets. A venue is reached from an instrument through Symbols.MarketFor (data
+	// venue, trading venue, paper rules) or from an account through Markets.AccountExchange.
+	Markets        *exg.Markets
 	Scheduler      com.Scheduler
 	Notifications  *rpc.Session
 	Dump           *orm.DumpSink
@@ -85,11 +90,11 @@ func (d *RuntimeDeps) ConfigView() *config.Config {
 	return d.Config.View()
 }
 
-// StrictBacktest reports the execution policy bound to this runtime. The
-// legacy facade remains available only when no runtime dependencies exist.
+// StrictBacktest reports the execution policy bound to this runtime (false
+// without runtime dependencies).
 func (d *RuntimeDeps) StrictBacktest() bool {
 	if d == nil {
-		return config.StrictBacktest()
+		return false
 	}
 	cfg := d.ConfigView()
 	return d.Core != nil && d.Core.BackTestMode && cfg != nil && cfg.BTStrict
@@ -99,7 +104,7 @@ func (d *RuntimeDeps) StrictBacktest() bool {
 // order regardless of `bt_strict` (see config.OrderedBacktest).
 func (d *RuntimeDeps) OrderedBacktest() bool {
 	if d == nil {
-		return config.OrderedBacktest()
+		return false
 	}
 	return d.Core != nil && d.Core.BackTestMode
 }
@@ -108,7 +113,7 @@ func (d *RuntimeDeps) OrderedBacktest() bool {
 // using only this runtime's configuration snapshot.
 func (d *RuntimeDeps) StrictHistoricalReplay() bool {
 	if d == nil {
-		return config.StrictHistoricalReplay(config.HistoricalCoverage)
+		return false
 	}
 	cfg := d.ConfigView()
 	return d.StrictBacktest() && cfg != nil && cfg.BTNoKlineDownload && cfg.HistoricalCoverage != nil
@@ -143,10 +148,10 @@ func NewTraderWithRuntimeDeps(deps RuntimeDeps) (Trader, *errs.Error) {
 	if err := validateTraderRuntimeDeps(deps); err != nil {
 		return Trader{}, err
 	}
-	if !deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, deps.Exchange, deps.ConfigView()) {
+	if !deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "order state is not bound to this runtime")
 	}
-	if !deps.Strategies.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Exchange, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.AccountsMu, deps.Orders) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "strategy state is not bound to this runtime")
 	}
 	if !deps.Strategies.OrderProcessorBindingsMatch(deps.Trading, deps.DefaultAccount) {
@@ -165,22 +170,28 @@ func BindRuntimeDeps(deps RuntimeDeps) *errs.Error {
 	}
 	runtimeDepsBindMu.Lock()
 	defer runtimeDepsBindMu.Unlock()
-	if deps.Strategies.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Exchange, deps.AccountsMu, deps.Orders) &&
-		deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, deps.Exchange, deps.ConfigView()) {
+	if deps.Strategies.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.AccountsMu, deps.Orders) &&
+		deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return bindRuntimeOrderProcessor(deps)
 	}
-	if !deps.Strategies.CanBindRuntime(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Exchange, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.CanBindRuntime(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.AccountsMu, deps.Orders) {
 		return errs.NewMsg(core.ErrBadConfig, "strategy state is already bound to another runtime")
 	}
-	if !deps.Orders.CanBindRuntime(deps.Core, deps.Clock, deps.Market.Prices, deps.Exchange, deps.ConfigView()) {
+	if !deps.Orders.CanBindRuntime(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return errs.NewMsg(core.ErrBadConfig, "order state is already bound to another runtime")
 	}
-	if !deps.Strategies.BindRuntimeOnce(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Exchange, deps.Accounts, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.BindRuntimeOnce(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.Accounts, deps.AccountsMu, deps.Orders) {
 		return errs.NewMsg(core.ErrBadConfig, "strategy state changed while binding runtime")
 	}
-	if !deps.Orders.BindRuntimeOnce(deps.Core, deps.Clock, deps.Market.Prices, deps.Exchange, deps.ConfigView()) {
+	if !deps.Orders.BindRuntimeOnce(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return errs.NewMsg(core.ErrBadConfig, "order state changed while binding runtime")
 	}
+	if deps.Symbols.Markets() == nil {
+		// a catalog the composition root did not bind yet: instruments reach their market through it
+		deps.Symbols.BindMarkets(deps.Markets)
+	}
+	// an order reaches its venue from its symbol: the venue of the instrument's market
+	deps.Orders.BindVenues(deps.Symbols.SIDPaperExchange)
 	if err := bindRuntimeOrderProcessor(deps); err != nil {
 		return err
 	}
@@ -219,8 +230,8 @@ func validateTraderRuntimeDeps(deps RuntimeDeps) *errs.Error {
 	if deps.AccountsMu == nil {
 		missing = append(missing, "accounts lock")
 	}
-	if deps.Exchange == nil {
-		missing = append(missing, "exchange")
+	if deps.Markets.Len() == 0 {
+		missing = append(missing, "markets")
 	}
 	if deps.DefaultAccount == "" {
 		missing = append(missing, "default account")
@@ -251,10 +262,10 @@ func validateRuntimeStateBindings(deps RuntimeDeps) *errs.Error {
 	if deps.Market == nil || deps.Market.Prices == nil {
 		missing = append(missing, "market prices")
 	}
-	if deps.Strategies == nil || strat.IsLegacyState(deps.Strategies) {
+	if deps.Strategies == nil {
 		missing = append(missing, "strategy state")
 	}
-	if deps.Orders == nil || ormo.IsLegacyState(deps.Orders) {
+	if deps.Orders == nil {
 		missing = append(missing, "order state")
 	}
 	if deps.Symbols == nil {
@@ -285,12 +296,9 @@ func (t *Trader) strategyState() *strat.State {
 	return t.runtime.Strategies
 }
 
-func (t *Trader) strategyEnv(key string) (*ta.BarEnv, bool) {
+func (t *Trader) strategyEnv(key strat.EnvKey) (*ta.BarEnv, bool) {
 	if state := t.strategyState(); state != nil {
 		return state.Env(key)
-	}
-	if t == nil || t.runtime == nil {
-		return strat.GetEnv(key)
 	}
 	return nil, false
 }
@@ -308,21 +316,21 @@ func (t *Trader) orderManager(account string) IOrderMgr {
 	if t != nil && t.runtime != nil && t.runtime.Trading != nil {
 		return t.runtime.Trading.OrderManager(t.accountName(account))
 	}
-	return GetOdMgr(account)
+	return nil
 }
 
 func (t *Trader) openOrders(account string) (map[int64]*ormo.InOutOrder, *deadlock.Mutex) {
 	if t != nil && t.runtime != nil && t.runtime.Orders != nil {
 		return t.runtime.Orders.GetOpenODs(t.accountName(account))
 	}
-	return ormo.GetOpenODs(account)
+	return map[int64]*ormo.InOutOrder{}, &deadlock.Mutex{}
 }
 
 func (t *Trader) allOrderManagers() map[string]IOrderMgr {
 	if t != nil && t.runtime != nil && t.runtime.Trading != nil {
 		return t.runtime.Trading.OrderManagersSnapshot()
 	}
-	return GetAllOdMgr()
+	return nil
 }
 
 func (t *Trader) BatchState() *strat.BatchState {
@@ -375,51 +383,46 @@ func (t *Trader) TimeMS() int64 {
 	if clock := t.clockState(); clock != nil {
 		return clock.TimeMS()
 	}
-	return btime.TimeMS()
+	return 0
 }
 
 func (t *Trader) SetTimeMS(timeMS int64) {
 	if clock := t.clockState(); clock != nil {
 		clock.SetTimeMS(timeMS)
-		return
 	}
-	btime.SetTimeMS(timeMS)
 }
 
 func (t *Trader) liveMode() bool {
 	if state := t.coreState(); state != nil {
 		return state.LiveMode
 	}
-	return core.LiveMode
+	return false
 }
 
 func (t *Trader) parallelOnBar() bool {
 	if state := t.coreState(); state != nil {
 		return state.ParallelOnBar
 	}
-	return core.ParallelOnBar
+	return false
 }
 
 func (t *Trader) setBotRunning(running bool) {
 	if state := t.coreState(); state != nil {
 		state.SetBotRunning(running)
-		return
 	}
-	core.BotRunning = running
 }
 
-// ResolveDataSeriesSymbol resolves a series for this trader. Typed traders
-// never consult the legacy symbol catalog; legacy traders retain the old
-// resolver for compatibility.
-func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.ExSymbol, *errs.Error) {
+// ResolveDataSeriesSymbol resolves a series through the symbol catalog owned
+// by this trader's runtime; a trader without runtime dependencies is rejected.
+func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.Instrument, *errs.Error) {
 	if evt == nil {
 		return nil, nil
 	}
 	if t == nil || t.runtime == nil {
-		return orm.ResolveSeriesExSymbol(evt), nil
+		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required to resolve a data series")
 	}
 	deps := t.runtime
-	if deps.Symbols == nil && evt.ExSymbol == nil {
+	if deps.Symbols == nil && evt.Ins == nil {
 		return nil, invalidRuntimeSeriesSymbol(evt)
 	}
 	exs := orm.ResolveSeriesExSymbolWithSymbolState(deps.Symbols, evt)
@@ -438,7 +441,7 @@ func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.ExSymbol, *e
 		if deps.Symbols == nil {
 			return nil, invalidRuntimeSeriesSymbol(evt)
 		}
-		owned := deps.Symbols.GetSymbolByID(sid)
+		owned := deps.Symbols.BySID(sid)
 		if owned == nil || !sameRuntimeSymbol(owned, exs) {
 			return nil, invalidRuntimeSeriesSymbol(evt)
 		}
@@ -447,28 +450,26 @@ func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.ExSymbol, *e
 	if deps.Symbols == nil && exs.ID > 0 {
 		return nil, invalidRuntimeSeriesSymbol(evt)
 	}
-	if exs.Exchange != "" || exs.Market != "" {
-		if exs.Exchange == "" || exs.Market == "" || deps.Symbols == nil ||
-			deps.Symbols.GetExSymbol2(exs.Exchange, exs.Market, exs.Symbol) == nil {
-			return nil, invalidRuntimeSeriesSymbol(evt)
-		}
+	// A scoped instrument must be the catalog's; a scope-less one is a SID-only series of a custom source and
+	// has no venue or market to check (the catalog gives every instrument a kind, so the kind says nothing here).
+	if exs.Scope != "" && (deps.Symbols == nil || deps.Symbols.Get(exs.Scope, exs.Symbol) == nil) {
+		return nil, invalidRuntimeSeriesSymbol(evt)
 	}
 	if state := t.coreState(); state != nil {
-		if state.ExgName != "" && exs.Exchange != "" && state.ExgName != exs.Exchange {
+		// The venue part: one of the runtime's venues must list the instrument (scoped to it or aliased by it).
+		if exs.Scope != "" && !deps.onRuntimeVenue(exs) {
 			return nil, invalidRuntimeSeriesSymbol(evt)
 		}
-		if differentMarket(state, exs) {
-			if !state.BackTestMode || exs.Exchange == "" || exs.Exchange != state.ExgName || deps.Symbols == nil ||
-				!slices.Contains(deps.Symbols.ExtraMarkets(), exs.Market) ||
+		// The market part: an instrument outside every market is only a back-test kline reference.
+		// (scope, symbol) is unique in the catalog, so such a reference cannot shadow a market's symbol.
+		if exs.Scope != "" && deps.outsideMarkets(exs) {
+			if !state.BackTestMode ||
 				orm.NormalizeSeriesSource(evt.Source) != orm.SeriesSourceKline || !evt.HasOHLCV() {
 				return nil, invalidRuntimeSeriesSymbol(evt)
 			}
-			if deps.Symbols.GetExSymbol2(exs.Exchange, state.Market, exs.Symbol) != nil {
-				return nil, errs.NewMsg(core.ErrInvalidSymbol, "reference symbol %q is ambiguous across markets", exs.Symbol)
-			}
 		}
 	}
-	evt.ExSymbol = exs
+	evt.Ins = exs
 	if evt.Sid == 0 && exs.ID > 0 {
 		evt.Sid = exs.ID
 	}
@@ -482,42 +483,58 @@ func (t *Trader) IsAuxiliaryMarketSeries(evt *orm.DataSeries) bool {
 		return false
 	}
 	if evt.Sid > 0 && t.runtime.Symbols != nil {
-		if owned := t.runtime.Symbols.GetSymbolByID(evt.Sid); owned != nil {
-			return differentMarket(t.runtime.Core, owned)
+		if owned := t.runtime.Symbols.BySID(evt.Sid); owned != nil {
+			return t.runtime.outsideMarkets(owned)
 		}
 	}
-	return differentMarket(t.runtime.Core, evt.ExSymbol)
+	return t.runtime.outsideMarkets(evt.Ins)
 }
 
-func differentMarket(state *core.State, exs *orm.ExSymbol) bool {
-	return state != nil && exs != nil && state.Market != "" && exs.Market != "" && state.Market != exs.Market
+// onRuntimeVenue reports whether a venue of the runtime's markets lists the instrument. A runtime without
+// markets has no venue to check against.
+func (d *RuntimeDeps) onRuntimeVenue(exs *orm.Instrument) bool {
+	if d == nil || d.Symbols == nil || d.Markets.Len() == 0 {
+		return true
+	}
+	for _, venue := range d.Markets.Venues() {
+		if d.Symbols.OnVenue(exs, venue.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// outsideMarkets reports whether an instrument with a market type belongs to no market of the runtime: it is
+// reference data (never traded, never part of back-test accounting).
+func (d *RuntimeDeps) outsideMarkets(exs *orm.Instrument) bool {
+	if d == nil || d.Symbols == nil || exs == nil || exs.Kind == "" || d.Symbols.Markets().Len() == 0 {
+		return false
+	}
+	return d.Symbols.MarketOf(exs) == nil
 }
 
 func invalidRuntimeSeriesSymbol(evt *orm.DataSeries) *errs.Error {
 	return errs.NewMsg(core.ErrInvalidSymbol, "series sid %d is not valid for runtime symbol state", evt.Sid)
 }
 
-func sameRuntimeSymbol(owned, actual *orm.ExSymbol) bool {
+func sameRuntimeSymbol(owned, actual *orm.Instrument) bool {
 	if owned == nil || actual == nil || (actual.ID > 0 && owned.ID != actual.ID) || owned.Symbol != actual.Symbol {
 		return false
 	}
-	if actual.Exchange != "" && actual.Exchange != owned.Exchange {
+	if actual.Scope != "" && actual.Scope != owned.Scope {
 		return false
 	}
-	return actual.Market == "" || actual.Market == owned.Market
+	return actual.Kind == "" || actual.Kind == owned.Kind && actual.Inverse == owned.Inverse
 }
 
 func (t *Trader) seriesSymbol(evt *orm.DataSeries) string {
 	if evt == nil {
 		return ""
 	}
-	if t != nil && t.runtime != nil {
-		if evt.ExSymbol == nil {
-			return ""
-		}
-		return evt.ExSymbol.Symbol
+	if evt.Ins == nil {
+		return ""
 	}
-	return evt.Symbol()
+	return evt.Ins.Symbol
 }
 
 func (t *Trader) OnEnvSeries(evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
@@ -531,9 +548,8 @@ func (t *Trader) OnEnvSeries(evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
 	if exs == nil {
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "series sid %d not found", evt.Sid)
 	}
-	symbol := exs.Symbol
-	envKey := strings.Join([]string{symbol, evt.TimeFrame}, "_")
-	if t != nil && t.runtime != nil && t.strategyState() == nil {
+	envKey := strat.Key(exs, evt.TimeFrame)
+	if t.strategyState() == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
 	}
 	env, ok := t.strategyEnv(envKey)
@@ -541,9 +557,9 @@ func (t *Trader) OnEnvSeries(evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
 		// 额外订阅1h没有对应的env，无需处理
 		return nil, nil
 	}
-	if t.runtime != nil && differentMarket(t.coreState(), exs) &&
-		(env.Exchange != exs.Exchange || env.MarketType != exs.Market) {
-		return nil, errs.NewMsg(core.ErrInvalidSymbol, "reference environment %q belongs to another market", envKey)
+	if t.runtime.outsideMarkets(exs) &&
+		(env.Exchange != exs.Scope || env.MarketType != "") {
+		return nil, errs.NewMsg(core.ErrInvalidSymbol, "reference environment %s_%s belongs to another market", exs.Symbol, evt.TimeFrame)
 	}
 	if t.liveMode() {
 		if env.TimeStop > evt.TimeMS {
@@ -552,7 +568,7 @@ func (t *Trader) OnEnvSeries(evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
 		} else if env.TimeStop > 0 && env.TimeStop < evt.TimeMS {
 			lackNum := int(math.Round(float64(evt.TimeMS-env.TimeStop) / float64(env.TFMSecs)))
 			if lackNum > 0 {
-				t.Logger().Warn("taEnv bar lack", zap.Int("num", lackNum), zap.String("env", envKey))
+				t.Logger().Warn("taEnv bar lack", zap.Int("num", lackNum), zap.String("env", exs.Symbol+"_"+evt.TimeFrame))
 			}
 		}
 	}
@@ -608,26 +624,22 @@ func (t *Trader) installDerivedHub(h unsafe.Pointer) bool {
 }
 
 func (t *Trader) dispatchDataSeries(evt *orm.DataSeries) *errs.Error {
-	var exs *orm.ExSymbol
+	var exs *orm.Instrument
 	var errSymbol *errs.Error
-	if t != nil && t.runtime != nil {
-		exs, errSymbol = t.ResolveDataSeriesSymbol(evt)
-	} else {
-		exs = evt.EnsureExSymbol()
-	}
+	exs, errSymbol = t.ResolveDataSeriesSymbol(evt)
 	if errSymbol != nil {
 		return errSymbol
 	}
 	if exs == nil && orm.NormalizeSeriesSource(evt.Source) == orm.SeriesSourceKline {
 		return errs.NewMsg(core.ErrInvalidSymbol, "series sid %d not found", evt.Sid)
 	}
-	if t != nil && t.runtime != nil && exs == nil {
+	if exs == nil {
 		return invalidRuntimeSeriesSymbol(evt)
 	}
 	if orm.NormalizeSeriesSource(evt.Source) != orm.SeriesSourceKline || !evt.HasOHLCV() {
 		return t.feedDataOnlySeries(evt, exs)
 	}
-	if t.runtime != nil && differentMarket(t.coreState(), exs) {
+	if t.runtime.outsideMarkets(exs) {
 		return t.feedReferenceKline(evt)
 	}
 	return t.feedClosedSeries(evt, exs)
@@ -656,38 +668,34 @@ func (t *Trader) FeedSeries(evt *orm.DataSeries) *errs.Error {
 	return t.FeedDataSeries(evt)
 }
 
-func (t *Trader) feedDataOnlySeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol) *errs.Error {
+func (t *Trader) feedDataOnlySeries(evt *orm.DataSeries, resolved ...*orm.Instrument) *errs.Error {
 	if evt == nil {
 		return nil
 	}
 	strategyState := t.strategyState()
-	if t != nil && t.runtime != nil && strategyState == nil {
+	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
 	}
-	var exs *orm.ExSymbol
+	var exs *orm.Instrument
 	if len(resolved) > 0 {
 		exs = resolved[0]
-	} else if t != nil && t.runtime != nil {
+	} else {
 		var err *errs.Error
 		exs, err = t.ResolveDataSeriesSymbol(evt)
 		if err != nil {
 			return err
 		}
-	} else {
-		exs = evt.EnsureExSymbol()
 	}
 	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	if !evt.IsWarmUp && orm.NormalizeSeriesSource(evt.Source) == orm.SeriesSourceFundingRate {
-		symbol := ""
+		sid := evt.Sid
 		if exs != nil {
-			symbol = exs.Symbol
-		} else {
-			symbol = evt.Symbol()
+			sid = exs.ID
 		}
-		if symbol != "" {
+		if sid != 0 {
 			for _, mgr := range t.allOrderManagers() {
-				if recorder, ok := mgr.(interface{ RecordFundingSeries(string, *orm.DataSeries) }); ok {
-					recorder.RecordFundingSeries(symbol, evt)
+				if recorder, ok := mgr.(interface{ RecordFundingSeries(int32, *orm.DataSeries) }); ok {
+					recorder.RecordFundingSeries(sid, evt)
 				}
 			}
 		}
@@ -700,37 +708,23 @@ func (t *Trader) feedDataOnlySeries(evt *orm.DataSeries, resolved ...*orm.ExSymb
 			continue
 		}
 		dispatched = true
-		var jobMap map[string]*strat.StratJob
-		if t.runtime != nil {
-			jobMap = strategyState.InfoJobMapView(t.accountName(account))[subKey]
-		} else {
-			strat.LockJobsRead()
-			jobMap, _ = strat.GetInfoJobs(account)[subKey]
-			strat.UnlockJobsRead()
-		}
+		jobMap := strategyState.InfoJobMapView(t.accountName(account))[subKey]
 		deliverDataOnlySeries(jobMap, evt, exs, t.runtime)
 	}
 	if !dispatched {
-		var jobMap map[string]*strat.StratJob
-		if t.runtime != nil {
-			jobMap = strategyState.InfoJobMapView(t.runtime.DefaultAccount)[subKey]
-		} else {
-			strat.LockJobsRead()
-			jobMap, _ = strat.GetInfoJobs(config.DefAcc)[subKey]
-			strat.UnlockJobsRead()
-		}
+		jobMap := strategyState.InfoJobMapView(t.runtime.DefaultAccount)[subKey]
 		deliverDataOnlySeries(jobMap, evt, exs, t.runtime)
 	}
 	return nil
 }
 
-func deliverDataOnlySeries(jobMap map[string]*strat.StratJob, evt *orm.DataSeries, exs *orm.ExSymbol, deps *RuntimeDeps) {
-	for job := range executionStratJobs(jobMap, deps) {
+func deliverDataOnlySeries(jobMap map[strat.JobKey]*strat.StratJob, evt *orm.DataSeries, exs *orm.Instrument, deps *RuntimeDeps) {
+	for job := range executionInfoJobs(jobMap, deps) {
 		deliverDataOnlyJob(job, evt, exs, strat.DataRoleCustom)
 	}
 }
 
-func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.ExSymbol, role strat.DataRole) *strat.DataFields {
+func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.Instrument, role strat.DataRole) *strat.DataFields {
 	if job.Strat.OnData == nil {
 		return nil
 	}
@@ -742,18 +736,16 @@ func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.ExSym
 	return fields
 }
 
-func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol) *errs.Error {
-	var exs *orm.ExSymbol
+func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrument) *errs.Error {
+	var exs *orm.Instrument
 	if len(resolved) > 0 {
 		exs = resolved[0]
-	} else if t != nil && t.runtime != nil {
+	} else {
 		var err *errs.Error
 		exs, err = t.ResolveDataSeriesSymbol(evt)
 		if err != nil {
 			return err
 		}
-	} else {
-		exs = evt.EnsureExSymbol()
 	}
 	if exs == nil {
 		return errs.NewMsg(core.ErrInvalidSymbol, "series sid %d not found", evt.Sid)
@@ -765,9 +757,9 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol
 	}
 	if !evt.IsWarmUp {
 		// backtest data-gap guard (bt_gap_bars): runs before the new bar's price is registered
-		if genv, ok := t.strategyEnv(symbol + "_" + evt.TimeFrame); ok && genv != nil {
+		if genv, ok := t.strategyEnv(strat.Key(exs, evt.TimeFrame)); ok && genv != nil {
 			nextOpen, _ := evt.FloatValue("open")
-			if gerr := t.guardBarGap(evt.TimeMS, evt.TimeFrame, symbol, genv.TimeStop, genv.TFMSecs, nextOpen); gerr != nil {
+			if gerr := t.guardBarGap(exs.Calendar(), evt.TimeMS, evt.TimeFrame, symbol, genv.TimeStop, genv.TFMSecs, nextOpen); gerr != nil {
 				return gerr
 			}
 		}
@@ -776,28 +768,42 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol
 		}
 	}
 	state := t.coreState()
-	var odMatch bool
-	if state == nil {
-		odMatch = core.LegacyOrderMatchEnabled(evt.TimeFrame)
-	} else {
-		odMatch = state.OrderMatchEnabled(evt.TimeFrame)
-	}
-	var accOrders map[string][]*ormo.InOutOrder
+	odMatch := state.OrderMatchEnabled(evt.TimeFrame)
+	var accOrdersBuf [2]accountOrdersEntry
+	accOrders := accountOrders(accOrdersBuf[:0])
+	// Orders live on actual contracts at raw prices: a bar of a continuous series is matched, marked and priced
+	// as the raw bar of the contract in effect (mevt); the strategy sees evt.
+	mevt := t.contractBar(evt, exs)
 	if market := t.marketState(); market != nil {
 		if market.Prices != nil {
-			market.Prices.SetBarPriceAt(t.TimeMS(), symbol, closeVal)
+			market.Prices.SetBarPriceAt(t.TimeMS(), exs, closeVal)
+			if mevt != evt && !evt.IsWarmUp {
+				if raw, rawErr := mevt.CloseValue(); rawErr == nil {
+					market.Prices.SetBarPriceAt(t.TimeMS(), mevt.Ins, raw)
+				}
+			}
 		}
-	} else {
-		com.SetBarPrice(symbol, closeVal)
 	}
 	if !evt.IsWarmUp {
-		t.recordAccountSeriesObserved(symbol, evt)
+		if !t.backtestMode() && exs.Combined && t.strategyState().FirstRollCheck(exs.ID) {
+			reconcileRolls(t.strategyState(), t.orderManager, exs.ID, t.Logger())
+		}
+		if mevt != evt {
+			// the old leg of a roll is matched on the old contract's raw bar of this bar before the new leg is placed
+			for _, mgr := range t.allOrderManagers() {
+				if rc, ok := mgr.(rollCloser); ok {
+					rc.SettleRollCloses(evt)
+				}
+			}
+			placeRollEntries(t.strategyState(), t.orderManager, exs.ID, evt.TimeMS, t.Logger())
+		}
+		t.expiryGuard(mevt)
+		t.recordAccountSeriesObserved(mevt.Sid, mevt)
 	}
-	if !odMatch && !evt.IsWarmUp && t.backtestMode() && t.hasCoarseFallbackOrders(symbol, evt) {
+	if !odMatch && !evt.IsWarmUp && t.backtestMode() && t.hasCoarseFallbackOrders(mevt.Sid, mevt) {
 		odMatch = true
 	}
 	if odMatch && !evt.IsWarmUp {
-		accOrders = make(map[string][]*ormo.InOutOrder)
 		accounts := executionAccountConfigs(t.runtime)
 		for account := range executionAccountNames(t.runtime) {
 			cfg := accounts[account]
@@ -813,16 +819,16 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol
 				if odMgr == nil {
 					return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", account)
 				}
-				if updateErr := odMgr.UpdateByDataSeries(allOrders, evt); updateErr != nil {
+				if updateErr := odMgr.UpdateByDataSeries(allOrders, mevt); updateErr != nil {
 					return updateErr
 				}
-				newOpens := make([]*ormo.InOutOrder, 0, len(allOrders))
-				for _, od := range allOrders {
-					if od.Status < ormo.InOutStatusFullExit {
-						newOpens = append(newOpens, od)
-					}
+				accOrders = append(accOrders, accountOrdersEntry{account, stillOpen(allOrders)})
+			} else if local, ok := odMgr.(*LocalOrderMgr); ok {
+				// a simulated account's ledger follows the clock also while it holds no order: trading-day
+				// rolls, T+N cash settlement, dividend payments and the instrument's mark
+				if updateErr := local.UpdateByDataSeries(nil, mevt); updateErr != nil {
+					return updateErr
 				}
-				accOrders[account] = newOpens
 			}
 		}
 	}
@@ -837,7 +843,11 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol
 		return nil
 	}
 	tfSecs := utils2.TFToSecs(evt.TimeFrame)
+	// Measured from the bar's own end: a session-grid bar is not TimeMS + timeframe long.
 	delaySecs := int((t.TimeMS()-evt.TimeMS)/1000) - tfSecs
+	if sessionCalendar(evt.Ins) != nil {
+		delaySecs = int((t.TimeMS() - seriesEndMSForMatch(evt)) / 1000)
+	}
 	barExpired := delaySecs >= max(60, tfSecs/2)
 	if barExpired {
 		if t.liveMode() && !evt.IsWarmUp {
@@ -847,13 +857,92 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.ExSymbol
 		}
 	}
 	if t.parallelOnBar() && !orderedBacktestFor(t.runtime) {
-		return t.feedClosedSeriesParallel(evt, env, symbol, odMatch, accOrders, barExpired)
+		return t.feedClosedSeriesParallel(evt, env, exs, odMatch, accOrders, barExpired)
 	}
-	return t.feedClosedSeriesSerial(evt, env, symbol, odMatch, accOrders, barExpired)
+	return t.feedClosedSeriesSerial(evt, env, exs, odMatch, accOrders, barExpired)
 }
 
-func (t *Trader) feedClosedSeriesSerial(evt *orm.DataSeries, env *ta.BarEnv, symbol string,
-	odMatch bool, accOrders map[string][]*ormo.InOutOrder, barExpired bool) *errs.Error {
+// accountOrders holds the still-open orders of each account for the bar being fed. A runtime has a handful of
+// accounts, so a linear scan over a stack-backed slice replaces a map built per bar.
+type accountOrders []accountOrdersEntry
+
+type accountOrdersEntry struct {
+	account string
+	orders  []*ormo.InOutOrder
+}
+
+func (a accountOrders) get(account string) []*ormo.InOutOrder {
+	for i := range a {
+		if a[i].account == account {
+			return a[i].orders
+		}
+	}
+	return nil
+}
+
+// stillOpen returns orders without the finished ones; when none finished, orders itself (read-only snapshot).
+func stillOpen(orders []*ormo.InOutOrder) []*ormo.InOutOrder {
+	for i, od := range orders {
+		if od.Status < ormo.InOutStatusFullExit {
+			continue
+		}
+		open := make([]*ormo.InOutOrder, i, len(orders))
+		copy(open, orders[:i])
+		for _, od := range orders[i+1:] {
+			if od.Status < ormo.InOutStatusFullExit {
+				open = append(open, od)
+			}
+		}
+		return open
+	}
+	return orders
+}
+
+// contractBar returns the bar the order managers see for a bar of the series of exs: the bar itself, or for a
+// continuous series (Instrument.Combined) the raw bar of the contract in effect (Sid and Ins of the contract,
+// prices and volumes unadjusted, no segment). The bar also tells the strategy state which contract the series
+// trades from. A continuous series without a known contract yields the bar itself.
+func (t *Trader) contractBar(evt *orm.DataSeries, exs *orm.Instrument) *orm.DataSeries {
+	if exs == nil || !exs.Combined {
+		return evt
+	}
+	state := t.strategyState()
+	if state == nil {
+		return evt
+	}
+	state.NoteBar(evt)
+	// the contract the bar itself was read from; the one in effect for a bar that carries no segment
+	var contract *orm.Instrument
+	if evt.Adj != nil {
+		contract = evt.Adj.Instrument
+	}
+	if contract == nil {
+		contract = state.MappedOf(exs.ID)
+	}
+	if contract == nil {
+		return evt
+	}
+	out := *evt
+	price, volume := 1/evt.AdjFactor(), 1.0
+	if evt.Adj != nil && evt.Adj.VolFactor > 0 {
+		volume = 1 / evt.Adj.VolFactor
+	}
+	if price != 1 || volume != 1 {
+		raw := orm.RescaleSeries(evt, price, volume)
+		out = *raw
+		out.Values = make(map[string]any, len(raw.Values))
+		for k, v := range raw.Values {
+			if k != orm.FieldFactor {
+				out.Values[k] = v
+			}
+		}
+	}
+	out.Sid, out.Ins, out.Adj = contract.ID, contract, nil
+	return &out
+}
+
+func (t *Trader) feedClosedSeriesSerial(evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
+	odMatch bool, accOrders accountOrders, barExpired bool) *errs.Error {
 	var runErr *errs.Error
 	var accOdArr []string
 	accounts := executionAccountConfigs(t.runtime)
@@ -865,7 +954,7 @@ func (t *Trader) feedClosedSeriesSerial(evt *orm.DataSeries, env *ta.BarEnv, sym
 		if cfg == nil || cfg.NoTrade {
 			continue
 		}
-		allOrders, _ := accOrders[account]
+		allOrders := accOrders.get(account)
 		if !odMatch {
 			openOds, lock := t.openOrders(account)
 			odMgr := t.orderManager(account)
@@ -873,14 +962,14 @@ func (t *Trader) feedClosedSeriesSerial(evt *orm.DataSeries, env *ta.BarEnv, sym
 			allOrders = t.closedBarOpenOrders(openOds, odMgr)
 			lock.Unlock()
 		}
-		var curOrders []*ormo.InOutOrder
-		for _, od := range allOrders {
-			if od.Status < ormo.InOutStatusFullExit && od.Symbol == symbol && od.Timeframe == evt.TimeFrame {
-				curOrders = append(curOrders, od)
+		if t.liveMode() && !evt.IsWarmUp { // the per-series order count only feeds this log line
+			curNum := 0
+			for _, od := range allOrders {
+				if od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == exs.ID && od.Timeframe == evt.TimeFrame {
+					curNum++
+				}
 			}
-		}
-		if t.liveMode() && !evt.IsWarmUp {
-			accOdArr = append(accOdArr, fmt.Sprintf("%s: %d/%d", account, len(curOrders), len(allOrders)))
+			accOdArr = append(accOdArr, fmt.Sprintf("%s: %d/%d", account, curNum, len(allOrders)))
 		}
 		if curErr := t.onAccountDataSeries(account, env, evt, allOrders, barExpired); curErr != nil {
 			if runErr != nil {
@@ -891,7 +980,7 @@ func (t *Trader) feedClosedSeriesSerial(evt *orm.DataSeries, env *ta.BarEnv, sym
 		}
 	}
 	if t.liveMode() && len(accOdArr) > 0 {
-		t.Logger().Info("OnSeries", zap.String("pair", symbol), zap.String("tf", evt.TimeFrame),
+		t.Logger().Info("OnSeries", zap.String("pair", exs.Symbol), zap.String("tf", evt.TimeFrame),
 			zap.Strings("accOdNums", accOdArr))
 	}
 	return runErr
@@ -901,11 +990,11 @@ func (t *Trader) backtestMode() bool {
 	if state := t.coreState(); state != nil {
 		return state.BackTestMode
 	}
-	return core.BackTestMode
+	return false
 }
 
-func (t *Trader) recordAccountSeriesObserved(symbol string, evt *orm.DataSeries) {
-	if evt == nil || symbol == "" || evt.TimeFrame == "" {
+func (t *Trader) recordAccountSeriesObserved(sid int32, evt *orm.DataSeries) {
+	if evt == nil || sid == 0 || evt.TimeFrame == "" {
 		return
 	}
 	endMS := seriesEndMSForMatch(evt)
@@ -916,13 +1005,13 @@ func (t *Trader) recordAccountSeriesObserved(symbol string, evt *orm.DataSeries)
 			continue
 		}
 		if localMgr, ok := t.orderManager(account).(*LocalOrderMgr); ok && localMgr != nil {
-			localMgr.recordSeriesObserved(symbol, evt.TimeFrame, endMS)
+			localMgr.recordSeriesObserved(sid, evt.TimeFrame, endMS)
 		}
 	}
 }
 
-func (t *Trader) hasCoarseFallbackOrders(symbol string, evt *orm.DataSeries) bool {
-	if evt == nil || symbol == "" || evt.TimeFrame == "" {
+func (t *Trader) hasCoarseFallbackOrders(sid int32, evt *orm.DataSeries) bool {
+	if evt == nil || sid == 0 || evt.TimeFrame == "" {
 		return false
 	}
 	accounts := executionAccountConfigs(t.runtime)
@@ -939,7 +1028,7 @@ func (t *Trader) hasCoarseFallbackOrders(symbol string, evt *orm.DataSeries) boo
 		lock.Lock()
 		matched := false
 		for _, od := range openOds {
-			if od != nil && od.Status < ormo.InOutStatusFullExit && od.Symbol == symbol &&
+			if od != nil && od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == sid &&
 				od.Timeframe == evt.TimeFrame && localMgr.effectiveMatchTimeFrame(od, evt) == evt.TimeFrame {
 				matched = true
 				break
@@ -953,8 +1042,8 @@ func (t *Trader) hasCoarseFallbackOrders(symbol string, evt *orm.DataSeries) boo
 	return false
 }
 
-func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, symbol string,
-	odMatch bool, accOrders map[string][]*ormo.InOutOrder, barExpired bool) *errs.Error {
+func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
+	odMatch bool, accOrders accountOrders, barExpired bool) *errs.Error {
 	var accOdArr []string
 	accounts := executionAccountConfigs(t.runtime)
 	if t.liveMode() {
@@ -967,7 +1056,7 @@ func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, s
 		if cfg == nil || cfg.NoTrade {
 			continue
 		}
-		allOrders, _ := accOrders[account]
+		allOrders := accOrders.get(account)
 		if !odMatch {
 			openOds, lock := t.openOrders(account)
 			odMgr := t.orderManager(account)
@@ -975,14 +1064,14 @@ func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, s
 			allOrders = t.closedBarOpenOrders(openOds, odMgr)
 			lock.Unlock()
 		}
-		var curOrders []*ormo.InOutOrder
-		for _, od := range allOrders {
-			if od.Status < ormo.InOutStatusFullExit && od.Symbol == symbol && od.Timeframe == evt.TimeFrame {
-				curOrders = append(curOrders, od)
+		if t.liveMode() && !evt.IsWarmUp { // the per-series order count only feeds this log line
+			curNum := 0
+			for _, od := range allOrders {
+				if od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == exs.ID && od.Timeframe == evt.TimeFrame {
+					curNum++
+				}
 			}
-		}
-		if t.liveMode() && !evt.IsWarmUp {
-			accOdArr = append(accOdArr, fmt.Sprintf("%s: %d/%d", account, len(curOrders), len(allOrders)))
+			accOdArr = append(accOdArr, fmt.Sprintf("%s: %d/%d", account, curNum, len(allOrders)))
 		}
 		wg.Add(1)
 		go func(acc string, ods []*ormo.InOutOrder) {
@@ -998,7 +1087,7 @@ func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, s
 		return err
 	}
 	if t.liveMode() && len(accOdArr) > 0 {
-		t.Logger().Info("OnSeries", zap.String("pair", symbol), zap.String("tf", evt.TimeFrame),
+		t.Logger().Info("OnSeries", zap.String("pair", exs.Symbol), zap.String("tf", evt.TimeFrame),
 			zap.Strings("accOdNums", accOdArr))
 	}
 	return nil
@@ -1013,29 +1102,19 @@ func (t *Trader) onAccountDataSeries(account string, env *ta.BarEnv, evt *orm.Da
 
 func (t *Trader) onAccountDataSeriesSerial(account string, env *ta.BarEnv, evt *orm.DataSeries,
 	curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
-	symbol := t.seriesSymbol(evt)
-	envKey := symbol + "_" + evt.TimeFrame
+	envKey := strat.EnvKey{Sid: evt.Sid, TF: evt.TimeFrame}
 	var jobs map[string]*strat.StratJob
-	var infoJobMap map[string]map[string]*strat.StratJob
+	var infoJobMap map[string]map[strat.JobKey]*strat.StratJob
 	strategyState := t.strategyState()
-	if t != nil && t.runtime != nil && strategyState == nil {
+	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
 	}
-	if t.runtime != nil {
-		accountName := t.accountName(account)
-		jobs = strategyState.JobMapView(accountName, envKey)
-		infoJobMap = strategyState.InfoJobMapView(accountName)
-	} else {
-		strat.LockJobsRead()
-		jobs, _ = strat.GetJobs(account)[envKey]
-		infoJobMap = strat.GetInfoJobs(account)
-	}
-	var infoJobs map[string]*strat.StratJob
+	accountName := t.accountName(account)
+	jobs = strategyState.JobMapView(accountName, envKey)
+	infoJobMap = strategyState.InfoJobMapView(accountName)
+	var infoJobs map[strat.JobKey]*strat.StratJob
 	if len(infoJobMap) > 0 {
 		infoJobs = infoJobMap[strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)]
-	}
-	if t.runtime == nil {
-		strat.UnlockJobsRead()
 	}
 	if len(jobs) == 0 && len(infoJobs) == 0 {
 		return nil
@@ -1064,11 +1143,11 @@ func (t *Trader) onAccountDataSeriesSerial(account string, env *ta.BarEnv, evt *
 }
 
 func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.DataSeries,
-	infoJobs map[string]*strat.StratJob, handledJobs map[*strat.StratJob]bool) *errs.Error {
+	infoJobs map[strat.JobKey]*strat.StratJob, handledJobs map[*strat.StratJob]bool) *errs.Error {
 	symbol := t.seriesSymbol(evt)
 	isWarmup := evt.IsWarmUp
 	key := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
-	for job := range executionStratJobs(infoJobs, t.runtime) {
+	for job := range executionInfoJobs(infoJobs, t.runtime) {
 		t.bindJobRuntime(job)
 		if handledJobs[job] || job.HiddenDataSub(key) {
 			continue
@@ -1080,7 +1159,7 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 			job.Strat.OnData(job, strat.DataEvent{
 				DataFields: fields,
 				Role:       strat.DataRoleInfo,
-				Symbol:     evt.ExSymbol,
+				Symbol:     evt.Ins,
 			})
 			strat.CheckJobInOutNum(job, "OnData", num1, num2)
 		} else if job.Strat.OnInfoBar != nil {
@@ -1117,30 +1196,21 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 
 func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt *orm.DataSeries, curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
 	symbol := t.seriesSymbol(evt)
-	envKey := symbol + "_" + evt.TimeFrame
+	envKey := strat.EnvKey{Sid: evt.Sid, TF: evt.TimeFrame}
 	var jobs map[string]*strat.StratJob
-	var infoJobMap map[string]map[string]*strat.StratJob
+	var infoJobMap map[string]map[strat.JobKey]*strat.StratJob
 	strategyState := t.strategyState()
-	if t != nil && t.runtime != nil && strategyState == nil {
+	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
 	}
-	if t.runtime != nil {
-		accountName := t.accountName(account)
-		jobs = strategyState.JobMapView(accountName, envKey)
-		infoJobMap = strategyState.InfoJobMapView(accountName)
-	} else {
-		strat.LockJobsRead()
-		jobs, _ = strat.GetJobs(account)[envKey]
-		infoJobMap = strat.GetInfoJobs(account)
-	}
-	var infoJobs map[string]*strat.StratJob
+	accountName := t.accountName(account)
+	jobs = strategyState.JobMapView(accountName, envKey)
+	infoJobMap = strategyState.InfoJobMapView(accountName)
+	var infoJobs map[strat.JobKey]*strat.StratJob
 	var subKey string
 	if len(infoJobMap) > 0 {
 		subKey = strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 		infoJobs = infoJobMap[subKey]
-	}
-	if t.runtime == nil {
-		strat.UnlockJobsRead()
 	}
 	if len(jobs) == 0 && len(infoJobs) == 0 {
 		return nil
@@ -1196,7 +1266,7 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 			return err
 		}
 	}
-	for job := range executionStratJobs(infoJobs, t.runtime) {
+	for job := range executionInfoJobs(infoJobs, t.runtime) {
 		if handledJobs[job] || job.HiddenDataSub(subKey) {
 			continue
 		}
@@ -1208,7 +1278,7 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 			job.Strat.OnData(job, strat.DataEvent{
 				DataFields: fields,
 				Role:       strat.DataRoleInfo,
-				Symbol:     evt.ExSymbol,
+				Symbol:     evt.Ins,
 			})
 			strat.CheckJobInOutNum(job, "OnData", num1, num2)
 		} else if job.Strat.OnInfoBar != nil {
@@ -1246,15 +1316,17 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, evt *orm.DataSeries, fields *strat.DataFields, barExpired bool) *errs.Error {
 	t.bindJobRuntime(job)
 	account := job.Account
+	job.BeforeBar(evt) // day roll, session open, suspension, queued rejections (OnEvent); warm-up bars only advance the tracker
 	if job.Strat.OnData != nil {
 		job.Strat.OnData(job, strat.DataEvent{
 			DataFields: fields,
 			Role:       strat.DataRoleMain,
-			Symbol:     job.Symbol,
+			Symbol:     job.Ins,
 		})
 	} else if job.Strat.OnBar != nil {
 		job.Strat.OnBar(job)
 	}
+	job.AfterBar(evt) // session close
 	isWarmup := job.IsWarmUpState()
 	isBatch := job.Strat.BatchInOut && job.Strat.OnBatchJobs != nil
 	if !barExpired {
@@ -1267,12 +1339,8 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 			t.Logger().Info("skip open orders by bar expired", zap.String("acc", account),
 				zap.String("pair", t.seriesSymbol(evt)), zap.String("tf", evt.TimeFrame),
 				zap.Int("num", entryNum))
-			if t.runtime != nil {
-				if strategyState := t.strategyState(); strategyState != nil {
-					strategyState.AddAccFailOpens(account, strat.FailOpenBarTooLate, entryNum)
-				}
-			} else {
-				strat.AddAccFailOpens(account, strat.FailOpenBarTooLate, entryNum)
+			if strategyState := t.strategyState(); strategyState != nil {
+				strategyState.AddAccFailOpens(account, strat.FailOpenBarTooLate, entryNum)
 			}
 			_ = job.DropEntryRequests()
 		}
@@ -1294,7 +1362,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 }
 
 func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {
-	symbol := ""
+	var envKey strat.EnvKey
 	if evt != nil {
 		exs, err := t.ResolveDataSeriesSymbol(evt)
 		if err != nil {
@@ -1305,17 +1373,17 @@ func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {
 			t.Logger().Warn("series symbol missing on env end", zap.Int32("sid", evt.Sid))
 			return
 		}
-		symbol = exs.Symbol
-		if t.runtime != nil && differentMarket(t.coreState(), exs) {
-			if env, ok := t.strategyEnv(symbol + "_" + evt.TimeFrame); ok &&
-				env.Exchange == exs.Exchange && env.MarketType == exs.Market {
+		envKey = strat.Key(exs, evt.TimeFrame)
+		if t.runtime.outsideMarkets(exs) {
+			if env, ok := t.strategyEnv(envKey); ok &&
+				env.Exchange == exs.Scope && env.MarketType == "" {
 				env.Reset()
 			}
 			return
 		}
 	}
 	mgrs := t.allOrderManagers()
-	for acc := range executionMapKeys(mgrs) {
+	for acc := range executionMapKeys(mgrs, t.runtime) {
 		mgr := mgrs[acc]
 		err := mgr.OnEnvEnd(evt)
 		if err != nil {
@@ -1325,9 +1393,82 @@ func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {
 	if evt == nil {
 		return
 	}
-	envKey := strings.Join([]string{symbol, evt.TimeFrame}, "_")
 	env, ok := t.strategyEnv(envKey)
 	if ok {
 		env.Reset()
 	}
+}
+
+// expiryGuard is the expiry safety net: a position still open in a dated future when at most GuardDays trading
+// days (config.RollConfig.Guard, default 1) remain before its expiry is closed at the market with
+// core.ExitTagExpiryGuard, so it never runs into physical delivery. bar is the bar of the contract. A continuous
+// instrument under auto policy is normally rolled earlier by the roll table (its expiry rule); this net catches
+// contracts the strategy trades directly, policies that do not roll, and a missing roll table. Cash-settled
+// contracts that reach expiry open are still settled by the ledger's Expiry event, the last resort.
+func (t *Trader) expiryGuard(bar *orm.DataSeries) {
+	ins := bar.Ins
+	if ins == nil || ins.Kind != orm.KindFuture || ins.Combined || ins.Expiry <= 0 {
+		return
+	}
+	state := t.strategyState()
+	guard := config.DefaultGuardDays
+	if state != nil {
+		if rc := state.RollConfigOf(ins); rc != nil {
+			guard = rc.Guard()
+		}
+	}
+	if guard <= 0 {
+		return
+	}
+	if tradingDaysLeft(ins, seriesEndMSForMatch(bar)) > guard {
+		return
+	}
+	for account, mgr := range t.allOrderManagers() {
+		if mgr == nil {
+			continue
+		}
+		openOds, lock := t.openOrders(account)
+		lock.Lock()
+		var hold []*ormo.InOutOrder
+		for _, od := range openOds {
+			if od != nil && od.Status < ormo.InOutStatusFullExit && od.Sid == int64(ins.ID) {
+				hold = append(hold, od)
+			}
+		}
+		lock.Unlock()
+		if len(hold) == 0 {
+			continue
+		}
+		if err := mgr.ExitAndFill(hold, &strat.ExitReq{Tag: core.ExitTagExpiryGuard, Force: true}); err != nil {
+			t.Logger().Error("expiry guard exit failed", zap.String("pair", ins.Symbol), zap.Error(err))
+		}
+	}
+}
+
+// tradingDaysLeft counts the trading days after nowMS up to and including the expiry day of ins. A calendar
+// without listed days (around the clock) counts calendar days.
+func tradingDaysLeft(ins *orm.Instrument, nowMS int64) int {
+	cal := ins.Calendar()
+	if cal.Is24x7() {
+		left := (ins.Expiry - nowMS + 86400000 - 1) / 86400000
+		return int(max(left, 0))
+	}
+	day, ok := cal.TradingDay(nowMS - 1)
+	if !ok {
+		return 1 << 30
+	}
+	expDay, ok := cal.TradingDay(ins.Expiry - 1)
+	if !ok {
+		expDay, ok = cal.TradingDay(ins.Expiry)
+		if !ok {
+			return 1 << 30
+		}
+	}
+	n := 0
+	for _, d := range cal.Days(day, expDay) {
+		if d.Date > day {
+			n++
+		}
+	}
+	return n
 }

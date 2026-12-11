@@ -12,7 +12,10 @@ import (
 )
 
 type RemoteJobID struct {
+	// Pair is the symbol (`label@symbol` names the market when several markets list it); Sid, when set, is the
+	// instrument id and wins over Pair.
 	Pair     string `json:"pair"`
+	Sid      int32  `json:"sid,omitempty"`
 	TF       string `json:"tf"`
 	Strategy string `json:"strategy"`
 }
@@ -48,12 +51,7 @@ type remoteJobState struct {
 }
 
 func (s *RemoteCommandService) remoteOrderManager(account string) (IOrderMgr, *errs.Error) {
-	var mgr IOrderMgr
-	if s.deps != nil {
-		mgr = GetOdMgrWithState(s.deps.Trading, account)
-	} else {
-		mgr = GetAllOdMgr()[account]
-	}
+	mgr := GetOdMgrWithState(s.deps.Trading, account)
 	if mgr == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "robot is read-only: no order manager for account %s", account)
 	}
@@ -65,16 +63,29 @@ func (s *RemoteCommandService) CanOperate(account string) bool {
 	return err == nil && s.checkAccount(account) == nil
 }
 
-func (s *RemoteCommandService) remoteJobs(account string) map[string]map[string]*strat.StratJob {
-	if s.deps == nil {
-		return strat.GetJobs(account)
+func (s *RemoteCommandService) remoteJobs(account string) map[strat.EnvKey]map[string]*strat.StratJob {
+	if s.deps.Strategies == nil {
+		return nil
 	}
 	return s.deps.Strategies.JobMapsView(account)
 }
 
 func (s *RemoteCommandService) remoteJob(account string, id RemoteJobID) *strat.StratJob {
-	job := s.remoteJobs(account)[id.Pair+"_"+id.TF][id.Strategy]
-	if job == nil || job.Strat == nil || job.Symbol == nil || job.TimeFrame != id.TF || job.Symbol.Symbol != id.Pair {
+	sid := id.Sid
+	if sid == 0 {
+		var market string
+		name := id.Pair
+		if s.deps.Symbols != nil {
+			market, name = s.deps.Symbols.SplitPairName(name)
+		}
+		ins, err := s.deps.Symbols.Lookup(name, market)
+		if err != nil || ins == nil {
+			return nil
+		}
+		sid = ins.ID
+	}
+	job := s.remoteJobs(account)[strat.EnvKey{Sid: sid, TF: id.TF}][id.Strategy]
+	if job == nil || job.Strat == nil || job.Ins == nil || job.TimeFrame != id.TF || job.Ins.ID != sid {
 		return nil
 	}
 	return job
@@ -137,10 +148,10 @@ func (s *RemoteCommandService) JobControls(account string) []RemoteJobControl {
 	controls := make([]RemoteJobControl, 0)
 	for _, jobs := range s.remoteJobs(account) {
 		for name, job := range jobs {
-			if job == nil || job.Symbol == nil || job.Strat == nil {
+			if job == nil || job.Ins == nil || job.Strat == nil {
 				continue
 			}
-			id := RemoteJobID{Pair: job.Symbol.Symbol, TF: job.TimeFrame, Strategy: name}
+			id := RemoteJobID{Pair: job.Ins.Symbol, Sid: job.Ins.ID, TF: job.TimeFrame, Strategy: name}
 			state := s.jobControlState(account, id, job)
 			state.mu.Lock()
 			snap := job.ExecutionSnapshot()
@@ -221,7 +232,7 @@ func (s *RemoteCommandService) applyRemoteJobParams(cmd RemoteCommand, state *re
 			return errs.NewMsg(errs.CodeParamInvalid, "invalid value for strategy parameter %q", name)
 		}
 	}
-	scope := map[string]map[string]*strat.StratJob{cmd.Account: {cmd.Job.Pair + "_" + cmd.Job.TF: job}}
+	scope := map[string]map[string]*strat.StratJob{cmd.Account: {job.Ins.Symbol + "_" + job.TimeFrame: job}}
 	payload := map[string]any{
 		"action": RemoteActionSetJobParams, "params": maps.Clone(cmd.Params),
 		"applied": false,

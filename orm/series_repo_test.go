@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -527,7 +526,7 @@ func TestSeriesRepoTimescaleShorterUpsertClearsStaleCoverage(t *testing.T) {
 	repo := DefaultSeriesRepo()
 	store := NewSeriesStore(repo)
 	defer cleanupSeriesRepoTestTable(t, info)
-	target := &ExSymbol{ID: sid}
+	target := &Instrument{ID: sid}
 	row := &DataRecord{Sid: sid, TimeMS: 100, EndMS: 300, Values: map[string]any{"value": 1.0}}
 	if err := store.WriteBatch(ctx, info, target, []*DataRecord{row}); err != nil {
 		t.Fatal(err)
@@ -638,7 +637,7 @@ func runSeriesRepoRoundTrip(t *testing.T, backend string) {
 		},
 	}
 	store := NewSeriesStore(repo)
-	target := &ExSymbol{ID: sid}
+	target := &Instrument{ID: sid}
 	if err := store.WriteBatch(ctx, info, target, rows); err != nil {
 		t.Fatalf("WriteBatch failed: %v", err)
 	}
@@ -765,21 +764,43 @@ func initSeriesRepoTestApp(t *testing.T, cfgPath string) {
 	t.Helper()
 	dataDir := filepath.Dir(cfgPath)
 	t.Setenv("BanDataDir", dataDir)
-	config.Loaded = false
+	// GetDataDir caches the resolved directory in a package variable; restore it so later tests resolve the
+	// process data directory again instead of inheriting this fixture directory.
+	previousDataDir := config.DataDir
+	t.Cleanup(func() { config.DataDir = previousDataDir })
 	config.DataDir = ""
-	config.Args = nil
-	swapDefaultSymbolState(NewSymbolState())
 	var args config.CmdArgs
 	args.NoDefault = true
 	args.Configs = []string{cfgPath}
 	if filepath.Base(cfgPath) == "config.local.yml" {
 		args.Configs = []string{filepath.Join(filepath.Dir(cfgPath), "config.yml"), cfgPath}
 	}
-	if err := config.LoadConfig(&args); err != nil {
-		t.Fatalf("LoadConfig failed: %v", err)
+	snapshot, err := config.LoadRuntimeSnapshot(&args)
+	if err != nil {
+		t.Fatalf("LoadRuntimeSnapshot failed: %v", err)
 	}
-	if err := exg.Setup(); err != nil {
-		t.Fatalf("exg.Setup failed: %v", err)
+	previous := defaultCfg.Load()
+	cfg := snapshot.View()
+	// The fixture files carry no database of their own that a test machine has: config.yml (the QuestDB
+	// tests) names a local QuestDB, config.local.yml (the TimescaleDB tests) none at all. The tests run
+	// against the servers the integration switch names.
+	db := *cfg.Database
+	if filepath.Base(cfgPath) == "config.local.yml" {
+		url := os.Getenv(realDBPgEnv)
+		if url == "" {
+			t.Skipf("set %s to run the TimescaleDB series tests", realDBPgEnv)
+		}
+		db.Url, db.DbType = url, "timescale"
+	} else if url := os.Getenv(realDBQuestEnv); url != "" {
+		db.Url, db.DbType = url, "questdb"
+	} else {
+		t.Skipf("set %s to run the QuestDB series tests", realDBQuestEnv)
+	}
+	cfg.Database = &db
+	SetDefaultConfig(cfg)
+	t.Cleanup(func() { SetDefaultConfig(previous) })
+	if err := setupTestExchange(); err != nil {
+		t.Fatalf("exchange setup failed: %v", err)
 	}
 	if err := Setup(); err != nil {
 		t.Fatalf("Setup failed: %v", err)

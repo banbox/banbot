@@ -90,16 +90,16 @@ func TestCanonicalDatabaseIdentityExplicitTypeOverridesPortInference(t *testing.
 }
 
 func TestCompactProcessLockRootUsesCanonicalDatabaseIdentityDigest(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, config.Database
+	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
 	t.Cleanup(func() {
 		config.DataDir = oldDataDir
-		config.Database = oldDatabase
+		DefaultConfig().Database = oldDatabase
 	})
 
 	dataDir := t.TempDir()
 	url := "postgresql://user:pass@[::1]:8812/qdb"
 	config.DataDir = dataDir
-	config.Database = &config.DatabaseConfig{Url: url}
+	DefaultConfig().Database = &config.DatabaseConfig{Url: url}
 
 	identity := CanonicalDatabaseIdentity(url, dataDir)
 	digest := sha256.Sum256([]byte(identity))
@@ -112,7 +112,7 @@ func TestCompactProcessLockRootUsesCanonicalDatabaseIdentityDigest(t *testing.T)
 		"postgres://other:credentials@127.0.0.1:8812/qdb",
 		"postgresql://USER:PASSWORD@LOCALHOST:8812/qdb",
 	} {
-		config.Database.Url = equivalentURL
+		DefaultConfig().Database.Url = equivalentURL
 		if got := compactProcessLockRoot(); got != want {
 			t.Fatalf("equivalent database URL %q changed compact process lock root to %q", equivalentURL, got)
 		}

@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/orm"
-	"github.com/shopspring/decimal"
 )
 
 func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
@@ -21,8 +21,8 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	c.Manifest.Costs.SlippageRate = 0
 	i := c.Execution.Instruments[1]
 	i.Valuation = "cash_european_option"
-	i.QuantityStep = decimal.NewFromInt(1)
-	i.Option = &execution.EuropeanOption{UnderlyingID: "underlying", Right: "call", Strike: decimal.NewFromInt(100), ExpiryMS: 1000, UnderlyingStressMax: decimal.NewFromInt(200)}
+	i.QuantityStep = dnum.NewFromInt(1)
+	i.Option = &execution.EuropeanOption{UnderlyingID: "underlying", Right: "call", Strike: dnum.NewFromInt(100), ExpiryMS: 1000, UnderlyingStressMax: dnum.NewFromInt(200)}
 	c.Execution.Instruments[1] = i
 	sink, done, err := NewPaperSink(ctx, c)
 	if err != nil {

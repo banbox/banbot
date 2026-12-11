@@ -1,0 +1,177 @@
+# Reports: Trading Days and Base Currency
+
+Backtest reports and live statistics are built for multi-market accounts: money is converted to the account's `base_currency`, a "day" follows the trading calendar of each instrument, and the annualization factor comes from the markets actually traded. This page explains how these numbers are computed, which fields a report carries, and how a report flags a missing FX rate.
+
+The accounting rules (stake conversion, cash and margin, fees) are in the [backtest guide](./backtest.md#accounting-model), market and currency configuration in [multi-market configuration](./multi_market.md), and trading calendars in [calendars and sessions](./calendar_sessions.md).
+
+## Related configuration
+
+Reports have no configuration keys of their own. They use the account's base currency, the fixed FX rates and the calendar of the market each instrument belongs to:
+
+```yaml
+markets:
+  crypto:
+    venue: binance
+    type: spot
+    quote: USDT
+  us_stock:
+    data: eodhd
+    asset: [stock, etf]
+  cn_stock:
+    data: tushare
+    asset: stock
+venues:
+  eodhd: {api_key: your-eodhd-token}
+  tushare: {api_key: your-tushare-token}
+base_currency: USD
+fx_rates: {USD/CNY: 7.2, USDT/USD: 1}
+wallet_amounts: {USD: 100000}
+stake_amount: 2000
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [BTC/USDT, AAPL.US, 600519.SH]
+```
+
+- `base_currency`: the currency of every money total in a report. When omitted it is derived only if the first `quote` of every market is the same currency.
+- `fx_rates`: fixed rates, `"FROM/TO": value` means 1 FROM is worth that many TO; the opposite direction uses the reciprocal.
+
+## Base currency conversion
+
+Every order has its own settlement currency, recorded as `Ledger.currency` in the order's `Info` (CNY for an A-share order, USDT for a USDT-margined contract). Totals convert each order to the base currency:
+
+- Rate time: the exit time of the order; an order that has not exited uses its entry time (open orders in live statistics use the current time).
+- Rate sources, in order: a fixed rate of `fx_rates` (direct or inverse) → the locally stored FX series as of that time → the rate the account wallet currently uses.
+- No conversion happens when the settlement currency is the base currency, or when the order records no settlement currency.
+
+Converted fields: `totProfit`, `totFee`, `totCost`, the `profitSum` and `costSum` of every group, and the order equity curves behind the group Sharpe, Sortino and Ulcer values. The per-order prices, amounts, fees and profit in `orders.csv` keep the original settlement currency values and are not converted; percentage fields (`profitRate`, `profitPctSum`) do not depend on a currency.
+
+### When a rate is missing {#fx_unavailable}
+
+A currency without a rate is not counted as 0, not counted as 1, and not skipped silently:
+
+- Orders in that currency are left out of the money totals, and `fxUnavailable` in `detail.json` lists the currencies; group rows (the elements of `pairGrps`, `dateGrps`, `enterGrps`, `exitGrps`, `profitGrps`) carry their own `fxUnavailable`.
+- The metric table of the text report gains a `FX Unavailable (excluded)` row.
+- The live endpoints `statistics` and `today_num` return `fxUnavailable`.
+
+A non-empty `fxUnavailable` marks the report as incomplete: the totals cover only the orders that could be converted. Add an `fx_rates` entry for the pair, or store its FX series locally with a command such as `series ref-sync --fx USD/CNY`. During a run a missing rate also rejects the affected orders with `fx_unavailable`, see [rejection counts](#rejects).
+
+## Trading days {#trading_day}
+
+A "day" is a trading day of the instrument's calendar, not a UTC day:
+
+- The closing instant belongs to the day that closes; an instant between two trading days (weekend, holiday, after the close) belongs to the next trading day.
+- "Today" in live statistics is the latest trading day: while the market is closed "today" is still the previous trading day, and the day rolls at the instrument's own close, not at UTC midnight.
+- For a 24x7 market (crypto) the trading day is the UTC day.
+
+Outputs that depend on the trading day:
+
+| Output | Behaviour |
+| --- | --- |
+| `dateGrps` (groups by date) | The granularity is chosen from the number of orders and the time span (year, quarter, month, week, day, 6 hours, 1 hour). At day granularity the title is the trading day `YYYY-MM-DD` of the order's entry time on its instrument's calendar |
+| Order equity curve of a group | When the orders include an instrument that is not 24x7, the daily curve is built on the union of the instruments' trading days; on a date where one instrument is closed while another trades, the closed one carries its previous close and returns 0 for that day |
+| Live `today_num` | `dayDoneNum` and `dayDonePft` count the orders that exited on the current trading day of their instrument |
+| Live `statistics` | The daily profit series is accumulated by the trading day of each order's entry time and feeds `expectancy`, `expectancyRatio`, `maxDrawdownPct`, `maxDrawdownVal` |
+
+The daily series of a mixed portfolio is observed on the union of the trading days of all instruments involved: a date is an observation as soon as one market trades; with a 24x7 instrument every UTC day is an observation.
+
+## Sampling unit of annualized and risk metrics {#sampling}
+
+| Metric | Sampling and annualization |
+| --- | --- |
+| `annualDays` | The annualization factor: daily observations per year. It is taken on the union of the calendars of the traded instruments: of the 365 dates ending at the backtest end date, the number on which at least one calendar trades, scaled to a 365-day year. A 24x7 market, or any portfolio containing a 24x7 instrument, is always 365; a single market equals its own trading days per year (about 252 for US equities, about 243 for A-shares); 365 when no calendar covers the window |
+| `sharpeRatio`, `sortinoRatio` | Computed from the equity curve `plots.real` with a daily target period and `annualDays` (rounded) periods per year. When the curve has far fewer samples than the expected daily observations, the actual sample spacing is used as the period |
+| Group `sharpe`, `sortino` | Computed from the daily equity curve of the group's orders; the factor uses the calendars of those orders |
+| `ulcerIndex`, `ulcerPerformanceIndex` | Source `ulcerSource: daily_equity`. `dailyEquity` records one row `[UTC day end ms, equity]` per UTC day and is never decimated. When the portfolio contains an instrument that is not 24x7, only rows whose UTC date is in the union of trading days take part (the starting equity is always the first observation), so repeated weekend and holiday closes do not dilute the index. The years of UPI are calendar time (365.2425 days per year) and do not change with the market |
+| Group `ulcerIndex`, `ulcerPerformanceIndex` | Source `ulcerSource: daily_order_equity`, computed from the daily equity curve of the group's orders |
+
+When `annualDays` is not 365, the metric table of the text report gains a `Trading Days / Year` row. Before comparing the Sharpe or Sortino of two reports, check that their `annualDays` match.
+
+`winRatePct` is a percentage while `winRate` of the live `statistics` endpoint is a 0–1 ratio; the live `expectancy` is sampled per daily profit, not per order.
+
+## Group breakdowns {#groups}
+
+All groups in `detail.json` share one row shape (`title`, `orderNum`, `winCount`, `profitSum`, `profitPctSum`, `costSum`, `sharpe`, `sortino`, `ulcerIndex`, `ulcerPerformanceIndex`, `ulcerSource`, `fxUnavailable`):
+
+| Field | Group key |
+| --- | --- |
+| `pairGrps` | Instrument symbol, sorted by Sharpe descending |
+| `dateGrps` | Date (see [trading days](#trading_day)) |
+| `enterGrps` | `strategy:enter tag` |
+| `exitGrps` | `strategy:exit tag` |
+| `profitGrps` | Profit rate range |
+
+A report has no group by market. To aggregate by market, classify the rows of `orders.csv` by their `sid` and `symbol` columns; instruments of different markets have different `sid` values even when their symbols are equal.
+
+## Rejection counts {#rejects}
+
+Entry and exit requests refused by the rule set or the ledger are counted by reason code:
+
+- `rejectCounts` in `detail.json` maps `reason code -> count`; the field is absent when nothing was rejected.
+- The metric table of the text report has a `Rejections` row formatted as `code=count`, sorted by code.
+
+Common reason codes:
+
+| Code | Meaning |
+| --- | --- |
+| `below_lot`, `below_min_qty`, `below_min_notional` | Less than one lot or quantity step, below the minimum quantity, below the minimum notional |
+| `rounds_to_zero` | The quantity sized from the stake is zero |
+| `no_short` | The instrument cannot be sold short |
+| `not_sellable`, `exceeds_sellable` | The position is not sellable yet (for example T+1), or the sell quantity exceeds the sellable quantity |
+| `suspended`, `close_only` | The instrument is suspended, or only closing is allowed |
+| `limit_up`, `limit_down` | The price is at the upper or lower limit |
+| `insufficient_funds` | The account cannot pay for the order |
+| `fx_unavailable`, `value_unavailable` | No FX rate for the conversion, or the account cannot be valued (missing mark or rate) |
+
+A strategy receives the same codes at run time through `EvtOrderRejected` in `OnEvent`, see [custom strategies](./strat_custom.md#multi_market). Where each market's rules come from is described in [trading rules](./trading_rules.md).
+
+## Fee breakdown {#fees}
+
+`totFee` is the base currency total of the entry and exit fees of all orders. The itemized fees are recorded in `Ledger` of the order's `Info`, in the order's settlement currency:
+
+| Field | Content |
+| --- | --- |
+| `currency` | Settlement currency of the order's profit and fees |
+| `enter_fees`, `exit_fees` | Items of the entry and exit legs: `commission`, `tax` (stamp duty and other transaction taxes), `transfer` (transfer fee), `exchange` (exchange fee), `other` (regulatory, clearing and other components) |
+| `funding` | Funding and overnight interest attributed to the order, positive when received, already part of the order profit |
+| `income` | Dividends and coupons, already part of the order profit |
+| `legs` | Quantity, price, time and fee of each fill |
+
+`entFee` and `exitFee` in `orders.csv` are the fee totals of the two legs; the `funding` column reports the order's funding separately and `exitFee` excludes it.
+
+## Output files {#files}
+
+The result directory of a time-series backtest contains:
+
+| File | Content |
+| --- | --- |
+| `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `fxUnavailable`, `rejectCounts` of this page |
+| `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency |
+| `orders.gob` | Binary dump of the orders |
+| `assets.html`, `enters.html` | Asset curve and entry distribution charts |
+| `config.yml` | Desensitized configuration of the run |
+| `out.log` | Run log and text report |
+
+The metric table of the text report gains these rows when they apply:
+
+| Row | Shown when |
+| --- | --- |
+| `Trading Days / Year` | `annualDays` is not 365 |
+| `FX Unavailable (excluded)` | A currency has no FX rate |
+| `Rejections` | Orders were rejected |
+
+Factor and mixed backtests use their own NAV and ledger artifacts, see the [factor guide](./factor.md).
+
+## Live statistics {#live}
+
+Two endpoints of the live dashboard follow the same rules:
+
+- `today_num`: `dayDoneNum` and `dayDonePft` are the number and base currency profit of orders that exited on the current trading day of their instrument; `dayOpenNum` and `dayOpenPft` are the number of open orders and their floating profit converted at the current rate; `fxUnavailable` appears when a currency has no rate.
+- `statistics`: profit totals (`doneProfitSum`, `allProfitSum` and so on) are base currency amounts, orders without a rate are left out and listed in `fxUnavailable`; `markets` lists the markets of the runtime (`label`, `profile`, `data_venue`, `trade_venue`, `type`).
+
+## Limits
+
+- Rows of `dailyEquity` are always recorded per UTC day; trading days only decide which rows take part in the Ulcer calculation and which dates the group curves observe.
+- `dateGrps` uses the instrument's trading day only at day granularity; week, month and other granularities align by time.
+- The report converts at the order's exit time, which can differ from the rate the ledger used at fill time; with fixed `fx_rates` both agree.
+- An order that records no settlement currency is treated as already being in the base currency.

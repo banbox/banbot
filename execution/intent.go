@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type StrategyID string
@@ -41,11 +41,11 @@ const (
 // stops require price >= stop; sell comparisons are reversed. TrailingPercent
 // is a percentage (1 means 1%), not a fraction.
 type IntentConditions struct {
-	Limit           decimal.Decimal
+	Limit           dnum.Dec
 	PostOnly        bool // requires a limit and verified passive venue execution
-	Stop            decimal.Decimal
-	ActivationPrice decimal.Decimal
-	TrailingPercent decimal.Decimal
+	Stop            dnum.Dec
+	ActivationPrice dnum.Dec
+	TrailingPercent dnum.Dec
 	CreatedBar      int64
 	StopBars        int64
 	ExpiresAtMS     int64 // exclusive; zero means no timestamp expiry
@@ -69,7 +69,7 @@ type EligibleIntent struct {
 	ReservedSteps  int64
 	Triggered      bool
 	TrailingActive bool
-	TrailingAnchor decimal.Decimal
+	TrailingAnchor dnum.Dec
 	VenueLimit     *OrderPolicy `json:",omitempty"` // submission permission; never changes internal matching
 }
 
@@ -89,7 +89,7 @@ func (i *EligibleIntent) Validate() error {
 	if (i.Side != Buy && i.Side != Sell) || (i.Kind != EntryIntent && i.Kind != ExitIntent) || i.QuantitySteps <= 0 ||
 		i.FilledSteps < 0 || i.FilledSteps > i.QuantitySteps || i.ReservedSteps < 0 || i.ReservedSteps > i.QuantitySteps-i.FilledSteps ||
 		c.Limit.IsNegative() || c.Stop.IsNegative() || c.ActivationPrice.IsNegative() || c.TrailingPercent.IsNegative() ||
-		c.TrailingPercent.GreaterThanOrEqual(decimal.NewFromInt(100)) || c.CreatedBar < 0 || c.StopBars < 0 || c.ExpiresAtMS < 0 ||
+		c.TrailingPercent.GreaterThanOrEqual(dnum.NewFromInt(100)) || c.CreatedBar < 0 || c.StopBars < 0 || c.ExpiresAtMS < 0 ||
 		(c.ActivationPrice.IsPositive() && !c.TrailingPercent.IsPositive()) || (c.Stop.IsPositive() && c.TrailingPercent.IsPositive()) {
 		return errors.New("execution: invalid intent quantities or conditions")
 	}
@@ -108,7 +108,7 @@ func (i *EligibleIntent) Validate() error {
 // Evaluate consumes a visible execution price, never an OHLC future range.
 // Stop activation latches, but a stop-limit must still satisfy its limit on each
 // evaluation. StopBars expires at the start of CreatedBar+StopBars.
-func (i *EligibleIntent) Evaluate(price decimal.Decimal, nowMS, bar int64) (int64, error) {
+func (i *EligibleIntent) Evaluate(price dnum.Dec, nowMS, bar int64) (int64, error) {
 	if err := i.Validate(); err != nil {
 		return 0, err
 	}
@@ -161,7 +161,7 @@ func (i *EligibleIntent) Evaluate(price decimal.Decimal, nowMS, bar int64) (int6
 	return i.QuantitySteps - i.FilledSteps - i.ReservedSteps, nil
 }
 
-func (i *EligibleIntent) Reserve(steps int64, price decimal.Decimal, nowMS, bar int64) error {
+func (i *EligibleIntent) Reserve(steps int64, price dnum.Dec, nowMS, bar int64) error {
 	available, err := i.Evaluate(price, nowMS, bar)
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sync"
 	"testing"
@@ -45,7 +46,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 					OnDataSubs: func(j *strat.StratJob) []*strat.DataSub {
 						return []*strat.DataSub{{
 							Source:    orm.SeriesSourceOpenInterest,
-							ExSymbol:  j.Symbol,
+							Ins:       j.Ins,
 							TimeFrame: "1h",
 							WarmupNum: 1,
 						}}
@@ -89,7 +90,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	spec, err := config.LoadRunSpec(&config.CmdArgs{
 		NoDefault:  true,
 		DataDir:    t.TempDir(),
-		ConfigData: "config_version: 2\ntime_start: '20240101'\nexchange: {name: binance}\nmarket_type: linear\npairs: ['BTC/USDT:USDT']\nstake_currency: [USDT]\nrun_policy:\n  - name: test_oi_sub:v1\n    run_timeframes: [1h]\n",
+		ConfigData: "config_version: 2\ntime_start: '20240101'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['BTC/USDT:USDT']\nbase_currency: USDT\nrun_policy:\n  - name: test_oi_sub:v1\n    run_timeframes: [1h]\n",
 	}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -102,31 +103,27 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.Market = banexg.MarketLinear
-	coreState.IsContract = true
-	coreState.ExgName = "binance"
-	coreState.SetPairs([]string{symbol}, nil)
-
-	symbols := orm.NewSymbolStateWithAllocatorAndIdentity(orm.NewSIDAllocator(), "binance", banexg.MarketLinear)
-	btc := &orm.ExSymbol{ID: 301, Symbol: symbol, Exchange: "binance", Market: banexg.MarketLinear}
-	if err := symbols.CacheExSymbolChecked(btc); err != nil {
+	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	btc := &orm.Instrument{ID: 301, Symbol: symbol, Scope: "binance", Kind: orm.KindPerp}
+	if err := symbols.CacheChecked(btc); err != nil {
 		t.Fatal(err)
 	}
+	coreState.SetPairs([]int32{btc.ID}, nil)
 
 	strategies := strat.NewState()
 	orders := ormo.NewOrderState()
 	trading := NewTradingState()
 	clock := btime.NewClockState(true, nil)
-	mockExg := &struct{ *banexg.Exchange }{Exchange: &banexg.Exchange{
+	mockExg := exg.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: banexg.MarketLinear,
-			Markets: banexg.MarketMap{
-				symbol: {ID: "BTCUSDT", Symbol: symbol, Type: banexg.MarketLinear, Linear: true, Swap: true, Contract: true},
-			},
 		},
-	}}
-	market := com.NewMarketStateWithExchange("binance", mockExg)
+		MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{
+			symbol: {ID: "BTCUSDT", Symbol: symbol, Type: banexg.MarketLinear, Linear: true, Swap: true, Contract: true},
+		}},
+	})
+	market := com.NewMarketState()
 	accountsMu := sync.RWMutex{}
 	deps := RuntimeDeps{
 		Core:           coreState,
@@ -140,7 +137,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 		Accounts:       map[string]*config.AccountConfig{"default": {}},
 		AccountsMu:     &accountsMu,
 		Symbols:        symbols,
-		Exchange:       mockExg,
+		Markets:        marketsTyped(mockExg, banexg.MarketLinear),
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {
@@ -150,8 +147,8 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	mgr.bindRuntimeDeps(deps)
 	trading.SetOrderManager("default", mgr)
 
-	tfScores := map[string]map[string]float64{symbol: {"1h": 1.0}}
-	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []string{symbol}, tfScores, orders); err != nil {
+	tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1.0}}
+	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []*orm.Instrument{btc}, tfScores, orders); err != nil {
 		t.Fatal(err)
 	}
 	trader, err := NewTraderWithRuntimeDeps(deps)
@@ -161,7 +158,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 
 	// 1) Warmup OI bar [baseMS-1h, baseMS): populates ta.Series history without triggering live signal capture.
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourceOpenInterest, Sid: btc.ID, ExSymbol: btc, TimeFrame: "1h",
+		Source: orm.SeriesSourceOpenInterest, Sid: btc.ID, Ins: btc, TimeFrame: "1h",
 		TimeMS: baseMS - hourMS, EndMS: baseMS, Closed: true, IsWarmUp: true,
 		Values: map[string]any{
 			orm.FieldOpenInterest:      10000.0,
@@ -177,7 +174,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 
 	// 2) Live OI bar [baseMS, baseMS+1h) with OI surge and explicit NULL on taker_ls_vol_ratio.
 	if err := trader.FeedDataSeries(&orm.DataSeries{
-		Source: orm.SeriesSourceOpenInterest, Sid: btc.ID, ExSymbol: btc, TimeFrame: "1h",
+		Source: orm.SeriesSourceOpenInterest, Sid: btc.ID, Ins: btc, TimeFrame: "1h",
 		TimeMS: baseMS, EndMS: baseMS + hourMS, Closed: true, IsWarmUp: false,
 		Values: map[string]any{
 			orm.FieldOpenInterest:      12500.0,

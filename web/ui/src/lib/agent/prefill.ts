@@ -160,9 +160,10 @@ export function deploySummary(d: { source: string; strategy: string; taskId?: nu
 
 // --- Data download --------------------------------------------------------
 
-export type DownloadDraft = { exchange?: string; market?: string; symbols?: string[]; periods?: string[]; startTime?: string; endTime?: string };
-export type DownloadOptions = { exchanges: readonly string[]; markets: readonly string[]; periods: readonly string[] };
-const DL_KEYS = ['exchange', 'market', 'symbols', 'periods', 'start_time', 'end_time'];
+export type DownloadDraft = { market?: string; symbols?: string[]; periods?: string[]; startTime?: string; endTime?: string };
+/** markets: market labels of the runtime. */
+export type DownloadOptions = { markets: readonly string[]; periods: readonly string[] };
+const DL_KEYS = ['market', 'symbols', 'periods', 'start_time', 'end_time'];
 const SYMBOL = /^[A-Za-z0-9._:/-]{1,40}$/;
 const WALL = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$/;
 
@@ -170,12 +171,8 @@ export function mapDownloadPrefill(fields: Record<string, unknown>, options: Dow
 	const extra = unknownKeys(fields, DL_KEYS);
 	if (extra) return fail(extra);
 	const values: DownloadDraft = {};
-	if (fields.exchange !== undefined) {
-		if (!text(fields.exchange, 32) || !options.exchanges.includes(fields.exchange)) return fail('unknown exchange');
-		values.exchange = fields.exchange;
-	}
 	if (fields.market !== undefined) {
-		if (!text(fields.market, 16) || (fields.market !== '' && !options.markets.includes(fields.market))) return fail('unknown market');
+		if (!text(fields.market, 64) || (fields.market !== '' && !options.markets.includes(fields.market))) return fail('unknown market');
 		values.market = fields.market;
 	}
 	if (fields.symbols !== undefined) {

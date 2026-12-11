@@ -13,7 +13,7 @@ type SeriesStore struct {
 	repo SeriesRepo
 }
 
-type SeriesFetchFunc func(ctx context.Context, target *ExSymbol, startMS, endMS int64) ([]*DataRecord, error)
+type SeriesFetchFunc func(ctx context.Context, target *Instrument, startMS, endMS int64) ([]*DataRecord, error)
 
 func NewSeriesStore(repo SeriesRepo) *SeriesStore {
 	if repo == nil {
@@ -26,18 +26,28 @@ func DefaultSeriesStore() *SeriesStore {
 	return NewSeriesStore(nil)
 }
 
+// SeriesStoreOf is the series store of the runtime that owns the catalog: bound to the catalog's storage (the
+// explicit-storage runtimes of a back-test or a bot have no process-wide default pool), the default store for a
+// catalog without storage (legacy callers).
+func SeriesStoreOf(symbols *Catalog) *SeriesStore {
+	if storage := symbols.Storage(); storage != nil {
+		return NewSeriesStore(NewSeriesRepo(storage))
+	}
+	return DefaultSeriesStore()
+}
+
 func (s *SeriesStore) Ensure(ctx context.Context, info *SeriesInfo) *errs.Error {
 	return s.repoOrDefault().EnsureSeriesTable(ctx, info)
 }
 
-func (s *SeriesStore) Write(ctx context.Context, info *SeriesInfo, target *ExSymbol, row *DataRecord) *errs.Error {
+func (s *SeriesStore) Write(ctx context.Context, info *SeriesInfo, target *Instrument, row *DataRecord) *errs.Error {
 	if row == nil {
 		return errs.NewMsg(core.ErrBadConfig, "series row is nil")
 	}
 	return s.WriteBatch(ctx, info, target, []*DataRecord{row})
 }
 
-func (s *SeriesStore) WriteBatch(ctx context.Context, info *SeriesInfo, target *ExSymbol, rows []*DataRecord) *errs.Error {
+func (s *SeriesStore) WriteBatch(ctx context.Context, info *SeriesInfo, target *Instrument, rows []*DataRecord) *errs.Error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -66,14 +76,14 @@ func (s *SeriesStore) WriteBatch(ctx context.Context, info *SeriesInfo, target *
 	return repo.UpdateSeriesCoverage(ctx, info, target.ID, startMS, endMS, items)
 }
 
-func (s *SeriesStore) WriteSeries(ctx context.Context, info *SeriesInfo, target *ExSymbol, evt *DataSeries) *errs.Error {
+func (s *SeriesStore) WriteSeries(ctx context.Context, info *SeriesInfo, target *Instrument, evt *DataSeries) *errs.Error {
 	if evt == nil {
 		return errs.NewMsg(core.ErrBadConfig, "series event is nil")
 	}
 	return s.WriteSeriesBatch(ctx, info, target, []*DataSeries{evt})
 }
 
-func (s *SeriesStore) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, target *ExSymbol, rows []*DataSeries) *errs.Error {
+func (s *SeriesStore) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, target *Instrument, rows []*DataSeries) *errs.Error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -91,7 +101,7 @@ func (s *SeriesStore) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, ta
 	return s.WriteBatch(ctx, info, target, records)
 }
 
-func (s *SeriesStore) Read(ctx context.Context, info *SeriesInfo, target *ExSymbol, startMS, endMS int64, limit int) ([]*DataSeries, *errs.Error) {
+func (s *SeriesStore) Read(ctx context.Context, info *SeriesInfo, target *Instrument, startMS, endMS int64, limit int) ([]*DataSeries, *errs.Error) {
 	if target == nil || target.ID <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
@@ -129,14 +139,14 @@ func CheckDataRecordPage(ctx context.Context, rows []*DataRecord, sid int32, sta
 	return CheckDataRecordBytes(ctx, rows)
 }
 
-func (s *SeriesStore) Delete(ctx context.Context, info *SeriesInfo, target *ExSymbol, startMS, endMS int64) *errs.Error {
+func (s *SeriesStore) Delete(ctx context.Context, info *SeriesInfo, target *Instrument, startMS, endMS int64) *errs.Error {
 	if target == nil || target.ID <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
 	return s.repoOrDefault().DeleteSeriesRange(ctx, info, target.ID, startMS, endMS)
 }
 
-func (s *SeriesStore) Missing(ctx context.Context, info *SeriesInfo, target *ExSymbol, startMS, endMS int64) ([]MSRange, *errs.Error) {
+func (s *SeriesStore) Missing(ctx context.Context, info *SeriesInfo, target *Instrument, startMS, endMS int64) ([]MSRange, *errs.Error) {
 	if target == nil || target.ID <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
@@ -151,7 +161,7 @@ func (s *SeriesStore) Missing(ctx context.Context, info *SeriesInfo, target *ExS
 	return rangeRepo.MissingSeriesRanges(ctx, info, target.ID, startMS, endMS)
 }
 
-func (s *SeriesStore) FillMissing(ctx context.Context, info *SeriesInfo, target *ExSymbol, startMS, endMS int64, fetch SeriesFetchFunc) *errs.Error {
+func (s *SeriesStore) FillMissing(ctx context.Context, info *SeriesInfo, target *Instrument, startMS, endMS int64, fetch SeriesFetchFunc) *errs.Error {
 	if fetch == nil {
 		return errs.NewMsg(core.ErrBadConfig, "series fetch function is required")
 	}
@@ -177,7 +187,7 @@ func (s *SeriesStore) FillMissing(ctx context.Context, info *SeriesInfo, target 
 	return nil
 }
 
-func (s *SeriesStore) UpdateCoverage(ctx context.Context, info *SeriesInfo, target *ExSymbol, startMS, endMS int64, rows []*DataRecord) *errs.Error {
+func (s *SeriesStore) UpdateCoverage(ctx context.Context, info *SeriesInfo, target *Instrument, startMS, endMS int64, rows []*DataRecord) *errs.Error {
 	if target == nil || target.ID <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
@@ -187,7 +197,7 @@ func (s *SeriesStore) UpdateCoverage(ctx context.Context, info *SeriesInfo, targ
 	return s.repoOrDefault().UpdateSeriesCoverage(ctx, info, target.ID, startMS, endMS, rows)
 }
 
-func (s *SeriesStore) Coverage(ctx context.Context, info *SeriesInfo, target *ExSymbol) (int64, int64, *errs.Error) {
+func (s *SeriesStore) Coverage(ctx context.Context, info *SeriesInfo, target *Instrument) (int64, int64, *errs.Error) {
 	if target == nil || target.ID <= 0 {
 		return 0, 0, errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
@@ -231,7 +241,7 @@ func NormalizeDataRecords(sid int32, rows []*DataRecord) ([]*DataRecord, *errs.E
 	return items, nil
 }
 
-func RecordToSeries(info *SeriesInfo, target *ExSymbol, row *DataRecord) *DataSeries {
+func RecordToSeries(info *SeriesInfo, target *Instrument, row *DataRecord) *DataSeries {
 	if info == nil || target == nil || row == nil {
 		return nil
 	}
@@ -243,11 +253,11 @@ func RecordToSeries(info *SeriesInfo, target *ExSymbol, row *DataRecord) *DataSe
 		TimeFrame: info.TimeFrame,
 		Closed:    row.Closed,
 		Values:    row.Values,
-		ExSymbol:  target,
+		Ins:       target,
 	}
 }
 
-func RecordsToSeries(info *SeriesInfo, target *ExSymbol, rows []*DataRecord) []*DataSeries {
+func RecordsToSeries(info *SeriesInfo, target *Instrument, rows []*DataRecord) []*DataSeries {
 	if len(rows) == 0 {
 		return nil
 	}

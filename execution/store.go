@@ -12,8 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	_ "modernc.org/sqlite"
 )
 
@@ -31,6 +32,11 @@ type Store struct {
 	closeOnce    sync.Once
 	closeErr     error
 	releaseLease func() error
+
+	boundMu sync.RWMutex
+	bound   map[string]Instrument // rule-derived descriptors by identity (BindInstruments)
+	fx      FXRates               // values other currencies in the settlement domain (SetFXRates)
+	extras  atomic.Int32          // whether per-currency attribution / receivable records exist
 }
 
 type storeTxContextKey struct{}
@@ -306,7 +312,7 @@ func (s *Store) SavePlan(ctx context.Context, plan Plan) error {
 			definition.ReservedSteps = 0
 			definition.Triggered = false
 			definition.TrailingActive = false
-			definition.TrailingAnchor = decimal.Zero
+			definition.TrailingAnchor = dnum.Zero
 			b, err := payload(definition)
 			if err != nil {
 				return err
@@ -362,6 +368,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 	if sum != order.Steps {
 		return errors.New("execution: allocation quantity must equal real order")
 	}
+	s.rememberInstrument(order.Instrument)
 	body, err := payload(order)
 	if err != nil {
 		return err
@@ -381,6 +388,9 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 			return err
 		}
 		if err := s.rejectSettledOption(tx, order.Instrument); err != nil {
+			return err
+		}
+		if err := s.admitByRules(tx, order); err != nil {
 			return err
 		}
 		var planBody string
@@ -483,14 +493,18 @@ func (s *Store) readOrder(ctx context.Context, db *storeTxn, id string) (StoredO
 	if err != nil {
 		return o, err
 	}
-	o.ReportedCost, err = decimal.NewFromString(cost)
+	o.ReportedCost, err = dnum.NewFromString(cost)
 	if err != nil {
 		return o, err
 	}
 	if err := json.Unmarshal([]byte(body), &o.Intent); err != nil {
 		return o, err
 	}
-	o.ReportedFee, err = decimal.NewFromString(fee)
+	// the stored descriptor carries no rule set: re-bind it, or refuse a rule-derived one that is unbound
+	if o.Intent.Instrument, err = s.boundInstrument(o.Intent.Instrument); err != nil {
+		return o, err
+	}
+	o.ReportedFee, err = dnum.NewFromString(fee)
 	if err != nil {
 		return o, err
 	}
@@ -537,5 +551,5 @@ func (s *Store) recordOrderState(tx *storeTxn, id string) error {
 	if err != nil || !fresh {
 		return err
 	}
-	return s.commitAccountEvent(tx, eventID, decimal.Zero, nil)
+	return s.commitAccountEvent(tx, eventID, dnum.Zero, nil)
 }

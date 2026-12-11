@@ -258,32 +258,27 @@ func TestTelegramCloseOwnsSenderAndListener(t *testing.T) {
 }
 
 func TestRPCFacadeReinitializesAfterCleanUp(t *testing.T) {
-	oldChannels := config.RPCChannels
-	oldAccounts := config.Accounts
-	oldWebhook := config.Webhook
-	oldName := config.Name
+	oldDefault := defaultCfg.Load()
 	t.Cleanup(func() {
 		CleanUp()
-		config.RPCChannels = oldChannels
-		config.Accounts = oldAccounts
-		config.Webhook = oldWebhook
-		config.Name = oldName
+		defaultCfg.Store(oldDefault)
 	})
 
 	CleanUp()
-	config.RPCChannels = map[string]map[string]interface{}{
-		"lifecycle": {
-			"type":   "email",
-			"touser": "test@example.com",
+	cfg := &config.Config{
+		Name: "lifecycle",
+		RPCChannels: map[string]map[string]interface{}{
+			"lifecycle": {
+				"type":   "email",
+				"touser": "test@example.com",
+			},
+		},
+		Webhook: map[string]map[string]string{
+			MsgTypeStatus: {"content": "ok"},
 		},
 	}
-	config.Accounts = nil
-	config.Webhook = map[string]map[string]string{
-		MsgTypeStatus: {"content": "ok"},
-	}
-	config.Name = "lifecycle"
 
-	if err := InitRPC(); err != nil {
+	if err := InitRPCWithConfig(cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	channelsMu.RLock()
@@ -335,22 +330,18 @@ func TestRPCFacadeReinitializesAfterCleanUp(t *testing.T) {
 }
 
 func TestRPCFacadeConcurrentSendStopJoin(t *testing.T) {
-	oldRPCChannels := config.RPCChannels
-	oldWebhook := config.Webhook
-	oldName := config.Name
+	oldDefault := defaultCfg.Load()
 	t.Cleanup(func() {
 		CleanUp()
-		config.RPCChannels = oldRPCChannels
-		config.Webhook = oldWebhook
-		config.Name = oldName
+		defaultCfg.Store(oldDefault)
 	})
 
 	CleanUp()
-	config.RPCChannels = nil
-	config.Webhook = map[string]map[string]string{
-		MsgTypeStatus: {"content": "ok"},
-	}
-	config.Name = "lifecycle"
+	// the process-default session a racing SendMsg re-initializes has no channels
+	defaultCfg.Store(&config.Config{
+		Name:    "lifecycle",
+		Webhook: map[string]map[string]string{MsgTypeStatus: {"content": "ok"}},
+	})
 	hook := newLifecycleWebHook()
 	hook.doSendMsgs = func(msgs []map[string]string) []map[string]string {
 		return nil
@@ -360,6 +351,8 @@ func TestRPCFacadeConcurrentSendStopJoin(t *testing.T) {
 	channelsMu.Lock()
 	rpcGeneration++
 	channels = []IWebHook{hook}
+	rpcName = "lifecycle"
+	rpcWebhook = map[string]map[string]string{MsgTypeStatus: {"content": "ok"}}
 	rpcReady = true
 	rpcClosed = false
 	rpcStopDone = closedRPCSignal()

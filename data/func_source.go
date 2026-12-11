@@ -32,22 +32,37 @@ func NewFuncDataSource(info *orm.SeriesInfo, fetch FetchHistoryFunc, subscribe S
 	}, nil
 }
 
+// RegisterFuncDataSource registers a function-backed data source definition
+// for every Runtime created afterwards (static, init-time registration).
 func RegisterFuncDataSource(info *orm.SeriesInfo, fetch FetchHistoryFunc, subscribe SubscribeLiveFunc) error {
-	return legacyDataSourceCatalog.RegisterFuncDataSource(info, fetch, subscribe)
-}
-
-func (c *DataSourceCatalog) RegisterFuncDataSource(info *orm.SeriesInfo, fetch FetchHistoryFunc, subscribe SubscribeLiveFunc) error {
-	if _, err := NewFuncDataSource(info, fetch, subscribe); err != nil {
+	factory, err := funcDataSourceFactory(info, fetch, subscribe)
+	if err != nil {
 		return err
 	}
-	return c.RegisterDataSourceFactory(info.Name, func() DataSource {
+	return RegisterDataSourceFactory(info.Name, factory)
+}
+
+// RegisterFuncDataSource adds a function-backed source to this runtime catalog.
+func (c *DataSourceCatalog) RegisterFuncDataSource(info *orm.SeriesInfo, fetch FetchHistoryFunc, subscribe SubscribeLiveFunc) error {
+	factory, err := funcDataSourceFactory(info, fetch, subscribe)
+	if err != nil {
+		return err
+	}
+	return c.RegisterDataSourceFactory(info.Name, factory)
+}
+
+func funcDataSourceFactory(info *orm.SeriesInfo, fetch FetchHistoryFunc, subscribe SubscribeLiveFunc) (DataSourceFactory, error) {
+	if _, err := NewFuncDataSource(info, fetch, subscribe); err != nil {
+		return nil, err
+	}
+	return func() DataSource {
 		// FuncDataSource stores immutable callback definitions. Copy the schema
 		// too, so runtime-local providers cannot mutate a shared binding.
 		infoCopy := *info
 		infoCopy.Binding.Fields = append([]orm.SeriesField(nil), info.Binding.Fields...)
 		src, _ := NewFuncDataSource(&infoCopy, fetch, subscribe)
 		return src
-	})
+	}, nil
 }
 
 func (s *FuncDataSource) Info() *orm.SeriesInfo {

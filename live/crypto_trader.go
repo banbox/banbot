@@ -137,10 +137,10 @@ func bindCryptoTraderRuntime(trader *CryptoTrader, lifecycle RuntimeLifecycle) *
 
 func validateCryptoTraderRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 	if deps == nil {
-		return nil
+		return errs.NewMsg(core.ErrRunTime, "explicit live runtime requires runtime dependencies")
 	}
-	if deps.Exchange == nil {
-		return errs.NewMsg(core.ErrRunTime, "explicit live runtime requires exchange")
+	if deps.Markets.Len() == 0 {
+		return errs.NewMsg(core.ErrRunTime, "explicit live runtime requires markets")
 	}
 	return nil
 }

@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/rule"
 )
 
 type VisibleQuote struct {
-	Bid          decimal.Decimal
-	Ask          decimal.Decimal
+	Bid          dnum.Dec
+	Ask          dnum.Dec
 	AtMS         int64
 	ReceivedMS   int64
 	ValidUntilMS int64
@@ -44,7 +45,7 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 	if !canonicalID(match.ID) || !canonicalID(match.PlanID) || match.Steps <= 0 || match.BuyIntent == match.SellIntent || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS < 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > match.AtMS || q.ValidUntilMS <= match.AtMS || q.Bar < 0 {
 		return false, errors.New("execution: invalid or invisible internal quote")
 	}
-	units, _ := q.Bid.Add(q.Ask).Mul(decimal.RequireFromString("0.5")).QuoRem(match.Instrument.PriceTick, 0)
+	units, _ := q.Bid.Add(q.Ask).Mul(dnum.RequireFromString("0.5")).QuoRem(match.Instrument.PriceTick, 0)
 	price := units.Mul(match.Instrument.PriceTick)
 	if price.LessThan(q.Bid) || price.GreaterThan(q.Ask) {
 		return false, errors.New("execution: rounded midpoint outside accepted quote")
@@ -134,28 +135,28 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 		if buy.Strategy == sell.Strategy && (buy.Kind != ExitIntent || sell.Kind != ExitIntent || buy.Lot == sell.Lot) {
 			return errors.New("execution: internal counterparties must be distinct strategies")
 		}
-		reclassified := decimal.Zero
+		reclassified := dnum.Zero
 		for _, intent := range []EligibleIntent{buy, sell} {
 			lot, err := s.readLot(tx, intent.Strategy, intent.Lot, match.Instrument)
 			if err != nil {
 				return err
 			}
-			realized, err := updateLot(&lot, intent.Side, intent.Kind, match.Steps, match.Instrument.Notional(match.Steps, price), decimal.Zero)
+			realized, err := updateLot(&lot, intent.Side, intent.Kind, match.Steps, match.Instrument.Notional(match.Steps, price), dnum.Zero)
 			if err != nil {
 				return err
 			}
 			if err := s.writeLot(tx, lot); err != nil {
 				return err
 			}
-			cash := tradeCash(match.Instrument, intent.Side, match.Instrument.Notional(match.Steps, price), realized, decimal.Zero)
-			if err := s.addCash(tx, intent.Strategy, cash); err != nil {
+			cash := tradeCash(match.Instrument, intent.Side, match.Instrument.Notional(match.Steps, price), realized, dnum.Zero)
+			if err := s.addCashIn(tx, match.Instrument.SettlementCurrency, intent.Strategy, cash); err != nil {
 				return err
 			}
 			delta := match.Steps
 			if intent.Side == Sell {
 				delta = -delta
 			}
-			postingCash := decimal.Zero
+			postingCash := dnum.Zero
 			if match.Instrument.IsCashSettled() {
 				postingCash = cash
 			}
@@ -167,10 +168,10 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 			}
 			reclassified = reclassified.Add(cash)
 		}
-		if err := s.reclassify(tx, match.ID, reclassified, match.AtMS); err != nil {
+		if err := s.reclassifyIn(tx, match.Instrument.SettlementCurrency, match.ID, reclassified, match.AtMS); err != nil {
 			return err
 		}
-		if err := s.commitAccountEvent(tx, match.ID, decimal.Zero, nil); err != nil {
+		if err := s.commitAccountEvent(tx, match.ID, dnum.Zero, nil); err != nil {
 			return err
 		}
 		applied = true
@@ -182,10 +183,12 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 type FundingSettlement struct {
 	ID            string
 	Instrument    Instrument
-	Mark          decimal.Decimal
-	Rate          decimal.Decimal
-	AccountAmount decimal.Decimal // authoritative venue settlement, signed cash delta
-	AtMS          int64
+	Mark          dnum.Dec
+	Rate          dnum.Dec
+	AccountAmount dnum.Dec // authoritative venue settlement, signed cash delta
+	// Modelled says there is no venue amount: the account is charged rate × notional of its positions.
+	Modelled bool `json:",omitempty"`
+	AtMS     int64
 }
 
 func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool, error) {
@@ -206,6 +209,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 		return false, err
 	}
 	applied := false
+	currency := event.Instrument.SettlementCurrency
 	err = s.commit(ctx, func(tx *storeTxn) error {
 		fresh, err := s.recordEvent(tx, event.ID, "Funding", body)
 		if err != nil || !fresh {
@@ -236,7 +240,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 		if err != nil {
 			return err
 		}
-		assigned := decimal.Zero
+		assigned := dnum.Zero
 		for _, lot := range lots {
 			a, _ := payload(lot.Instrument)
 			b, _ := payload(event.Instrument)
@@ -248,10 +252,10 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 			if err := s.writeLot(tx, lot); err != nil {
 				return err
 			}
-			if err := s.addCash(tx, lot.Strategy, amount); err != nil {
+			if err := s.addCashIn(tx, currency, lot.Strategy, amount); err != nil {
 				return err
 			}
-			if err := s.addStrategyTotals(tx, lot.Strategy, decimal.Zero, amount); err != nil {
+			if err := s.addStrategyTotalsIn(tx, currency, lot.Strategy, dnum.Zero, amount); err != nil {
 				return err
 			}
 			if err := s.ledger(tx, LedgerEntry{EventID: event.ID, Kind: "Funding", Strategy: lot.Strategy, Lot: lot.ID, CashDelta: amount, AtMS: event.AtMS}); err != nil {
@@ -284,7 +288,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 				if _, err := tx.Exec(opPutExternalPosition, s.accountID, event.Instrument.ID, external.SignedSteps, externalBody); err != nil {
 					return err
 				}
-				if err := s.addCash(tx, "", amount); err != nil {
+				if err := s.addCashIn(tx, currency, "", amount); err != nil {
 					return err
 				}
 				if err := s.ledger(tx, LedgerEntry{EventID: event.ID, Kind: "ExternalFunding", CashDelta: amount, AtMS: event.AtMS}); err != nil {
@@ -295,16 +299,20 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if event.Modelled {
+			// no venue amount: the account settles exactly what its positions were charged
+			event.AccountAmount = assigned
+		}
 		residual := event.AccountAmount.Sub(assigned)
 		if !residual.IsZero() {
-			if err := s.addCash(tx, "", residual); err != nil {
+			if err := s.addCashIn(tx, currency, "", residual); err != nil {
 				return err
 			}
 			if err := s.ledger(tx, LedgerEntry{EventID: event.ID, Kind: "FundingReconciliation", CashDelta: residual, AtMS: event.AtMS}); err != nil {
 				return err
 			}
 		}
-		if err := s.commitAccountEvent(tx, event.ID, event.AccountAmount, nil); err != nil {
+		if err := s.commitEventCash(tx, event.ID, currency, event.AccountAmount, nil); err != nil {
 			return err
 		}
 		applied = true
@@ -319,9 +327,12 @@ type ExternalPositionEvent struct {
 	Instrument Instrument
 	Side       OrderSide
 	Steps      int64
-	Price      decimal.Decimal
-	Fee        decimal.Decimal
+	Price      dnum.Dec
+	Fee        dnum.Dec
 	AtMS       int64
+	// Offset is the open/close flag of the trade on a two-sided (hedged) instrument: which side it opened
+	// or closed. rule.OffsetNone reduces the opposite side first and opens the rest.
+	Offset rule.Offset `json:",omitempty"`
 }
 
 // ApplyExternalPosition isolates manual/forced trades in an explicit unassigned
@@ -364,9 +375,25 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 			return err
 		}
 		notional := event.Instrument.Notional(event.Steps, event.Price)
-		realized, err := updateLot(&actual, event.Side, EntryIntent, event.Steps, notional, event.Fee)
+		currency := event.Instrument.SettlementCurrency
+		bound, err := s.boundInstrument(event.Instrument)
 		if err != nil {
 			return err
+		}
+		var realized, accountCash dnum.Dec
+		if bound.Hedged() {
+			// two-sided: the Book books the trade on the side its flag names; writeActual restates both sides
+			booked, err := s.bookVenueTrade(tx, bound, event.ID, event.Side, event.Offset, event.Steps, event.Price, notional, event.Fee, event.AtMS)
+			if err != nil {
+				return err
+			}
+			realized, accountCash = booked.Realized, booked.Cash
+			actual.RealizedPnL, actual.Fees = actual.RealizedPnL.Add(booked.Realized), actual.Fees.Add(event.Fee)
+		} else {
+			if realized, err = updateLot(&actual, event.Side, EntryIntent, event.Steps, notional, event.Fee); err != nil {
+				return err
+			}
+			accountCash = tradeCash(event.Instrument, event.Side, notional, realized, event.Fee)
 		}
 		virtualRealized, err := updateLot(&external, event.Side, EntryIntent, event.Steps, notional, event.Fee)
 		if err != nil {
@@ -382,7 +409,7 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 		if _, err := tx.Exec(opPutExternalPosition, s.accountID, event.Instrument.ID, external.SignedSteps, b); err != nil {
 			return err
 		}
-		if err := s.addCash(tx, "", tradeCash(event.Instrument, event.Side, notional, virtualRealized, event.Fee)); err != nil {
+		if err := s.addCashIn(tx, currency, "", tradeCash(event.Instrument, event.Side, notional, virtualRealized, event.Fee)); err != nil {
 			return err
 		}
 		delta := event.Steps
@@ -398,13 +425,13 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 		}
 		reclassification := virtualRealized.Sub(realized)
 		if event.Instrument.IsCashSettled() {
-			reclassification = decimal.Zero
+			reclassification = dnum.Zero
 		}
-		if err := s.reclassify(tx, event.ID, reclassification, event.AtMS); err != nil {
+		if err := s.reclassifyIn(tx, currency, event.ID, reclassification, event.AtMS); err != nil {
 			return err
 		}
 		freeze := true
-		if err := s.commitAccountEvent(tx, event.ID, tradeCash(event.Instrument, event.Side, notional, realized, event.Fee), &freeze); err != nil {
+		if err := s.commitEventCash(tx, event.ID, currency, accountCash, &freeze); err != nil {
 			return err
 		}
 		applied = true
@@ -415,9 +442,12 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 
 type AccountReconciliation struct {
 	ID          string
-	AccountCash decimal.Decimal
+	AccountCash dnum.Dec
 	Positions   map[string]int64
-	AtMS        int64
+	// Buckets is the venue's per-side detail (two-sided positions, today's quantity). For instruments whose
+	// market distinguishes them, the account book's buckets are restated from it; side totals must agree.
+	Buckets map[string]VenuePosition `json:",omitempty"`
+	AtMS    int64
 }
 
 // ErrReconciliationCashMismatch: venue cash differs from the settled ledger
@@ -456,7 +486,7 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		if err := tx.QueryRow(opReadAccountCash, s.accountID).Scan(&value); err != nil {
 			return err
 		}
-		cash, err := decimal.NewFromString(value)
+		cash, err := dnum.NewFromString(value)
 		if err != nil {
 			return err
 		}
@@ -520,8 +550,11 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		if blocked > 0 {
 			return errors.New("execution: unresolved orders block reconciliation")
 		}
+		if err := s.bookVenueBuckets(tx, event); err != nil {
+			return err
+		}
 		freeze := false
-		if err := s.commitAccountEvent(tx, event.ID, decimal.Zero, &freeze); err != nil {
+		if err := s.commitAccountEvent(tx, event.ID, dnum.Zero, &freeze); err != nil {
 			return err
 		}
 		applied = true

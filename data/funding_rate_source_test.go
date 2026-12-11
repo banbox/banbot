@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/exg"
 	"math"
 	"sort"
 	"testing"
@@ -16,7 +17,7 @@ import (
 )
 
 type mockFundingExchange struct {
-	*banexg.Exchange
+	banexg.BanExchange
 	netDisable   bool
 	historyCalls int
 	archiveCalls int
@@ -35,13 +36,13 @@ func newMockFundingExchange(symbol string) *mockFundingExchange {
 		Contract: true,
 	}
 	return &mockFundingExchange{
-		Exchange: &banexg.Exchange{
+		BanExchange: exg.AsBanExchange(&banexg.Exchange{
 			ExgInfo: &banexg.ExgInfo{
 				ID:         "mockex",
 				MarketType: banexg.MarketLinear,
-				Markets:    banexg.MarketMap{symbol: market},
 			},
-		},
+			MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{symbol: market}},
+		}),
 	}
 }
 
@@ -213,7 +214,7 @@ func mergeMemRanges(items []orm.MSRange) []orm.MSRange {
 }
 
 func TestBuiltinFundingRateRegisteredAndRuntimeIsolated(t *testing.T) {
-	names := ListDataSources()
+	names := registeredDataSourceNamesForTest()
 	found := false
 	for _, name := range names {
 		if name == orm.SeriesSourceFundingRate {
@@ -222,7 +223,7 @@ func TestBuiltinFundingRateRegisteredAndRuntimeIsolated(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("expected built-in %q in ListDataSources(), got %v", orm.SeriesSourceFundingRate, names)
+		t.Fatalf("expected built-in %q in registeredDataSourceNamesForTest(), got %v", orm.SeriesSourceFundingRate, names)
 	}
 
 	cat1, err := RuntimeCatalogFromRegisteredSources()
@@ -275,8 +276,8 @@ func TestFundingRateSourceBackfillGapFillAndZeroLookaheadVisibility(t *testing.T
 	})
 
 	repo := newMemFundingRepo()
-	exs := &orm.ExSymbol{ID: 11, Symbol: symbol, Exchange: "mockex", Market: "linear"}
-	sub := &orm.Subscription{Source: orm.SeriesSourceFundingRate, ExSymbol: exs, TimeFrame: "8h"}
+	exs := &orm.Instrument{ID: 11, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
+	sub := &orm.Subscription{Source: orm.SeriesSourceFundingRate, Ins: exs, TimeFrame: "8h"}
 
 	// First ensure [00:00, 16:00): should persist 08:00 and 16:00 settlements without including 00:00.
 	if err := cat.EnsureSeriesSubsRange(context.Background(), repo, []*orm.Subscription{sub}, baseMS, baseMS+2*stepMS); err != nil {
@@ -365,7 +366,7 @@ func TestFundingRateSourceOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 				spec, loadErr := config.LoadRunSpec(&config.CmdArgs{
 					NoDefault:  true,
 					DataDir:    t.TempDir(),
-					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nexchange: {name: binance}\nmarket_type: linear\npairs: [%q]\nstake_currency: [USDT]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
+					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: [%q]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
 				}, false)
 				if loadErr != nil {
 					t.Fatal(loadErr)
@@ -384,12 +385,12 @@ func TestFundingRateSourceOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 				Exchange: ex,
 			})
 			repo := newMemFundingRepo()
-			exs := &orm.ExSymbol{ID: 21, Symbol: symbol, Exchange: "mockex", Market: "linear"}
+			exs := &orm.Instrument{ID: 21, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
 			// Pre-populate 1 local row and verify offline ensure neither hits network nor overwrites coverage.
 			_ = repo.InsertSeriesBatch(context.Background(), orm.NewFundingRateSeriesInfo("8h"), []*orm.DataRecord{{
 				Sid: exs.ID, TimeMS: baseMS, EndMS: baseMS + stepMS, Closed: true, Values: map[string]any{"rate": -0.00025},
 			}})
-			sub := &orm.Subscription{Source: orm.SeriesSourceFundingRate, ExSymbol: exs, TimeFrame: "8h"}
+			sub := &orm.Subscription{Source: orm.SeriesSourceFundingRate, Ins: exs, TimeFrame: "8h"}
 			if err := cat.EnsureSeriesSubsRange(context.Background(), repo, []*orm.Subscription{sub}, baseMS, baseMS+3*stepMS); err != nil {
 				t.Fatalf("offline EnsureSeriesSubsRange failed: %v", err)
 			}

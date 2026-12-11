@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -26,7 +27,6 @@ import (
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/utils"
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/shopspring/decimal"
 )
 
 func decodeFactorFields(fields map[string]any, target any) error {
@@ -54,14 +54,14 @@ func decodeFactorFields(fields map[string]any, target any) error {
 					return &f, nil
 				}
 			}
-			if to == reflect.TypeOf(decimal.Decimal{}) {
+			if to == reflect.TypeOf(dnum.Dec{}) {
 				switch n := value.(type) {
 				case string:
-					return decimal.NewFromString(n)
+					return dnum.NewFromString(n)
 				case float64:
-					return decimal.NewFromFloat(n), nil
+					return dnum.NewFromFloat(n), nil
 				case int:
-					return decimal.NewFromInt(int64(n)), nil
+					return dnum.NewFromInt(int64(n)), nil
 				}
 			}
 			return value, nil
@@ -92,8 +92,8 @@ func buildFactorConfigsWithArchiveInspection(spec *config.RunSpec, mode runner.M
 			c.Definition = "momentum-vol"
 		}
 		c.Manifest = research.ManifestSpec{CodeRevision: core.Version, Currency: "USD", Portfolio: research.PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}}
-		if len(u.Root.StakeCurrency) > 0 {
-			c.Manifest.Currency = u.Root.StakeCurrency[0]
+		if u.Root.BaseCurrency != "" {
+			c.Manifest.Currency = u.Root.BaseCurrency
 		}
 		if nav := u.Root.WalletAmounts[c.Manifest.Currency]; nav > 0 {
 			c.InitialNAV = nav
@@ -505,8 +505,8 @@ func inspectArchiveChunk(c *runner.Config, index int, sids map[int32]bool, schem
 		to = max(to, row.EventTime)
 		if sids != nil {
 			if c.Snapshot.SIDMap[row.Series.Sid] == "" {
-				if row.Series.ExSymbol != nil && row.Series.ExSymbol.Symbol != "" {
-					c.Snapshot.SIDMap[row.Series.Sid] = row.Series.ExSymbol.Symbol
+				if row.Series.Ins != nil && row.Series.Ins.Symbol != "" {
+					c.Snapshot.SIDMap[row.Series.Sid] = row.Series.Ins.Symbol
 				} else {
 					c.Snapshot.SIDMap[row.Series.Sid] = fmt.Sprintf("sid:%d", row.Series.Sid)
 				}

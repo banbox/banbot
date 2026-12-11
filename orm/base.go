@@ -77,9 +77,6 @@ var ddlQdbMigrations string
 //go:embed sql/pg_schema.sql
 var ddlPgSchema string
 
-//go:embed sql/pg_schema2.sql
-var ddlPgSchema2 string
-
 //go:embed sql/pg_migrations.sql
 var ddlPgMigrations string
 
@@ -143,7 +140,7 @@ func setup(autoCompact bool) *errs.Error {
 		}
 		_ = db.Close()
 	}
-	dbCfg := config.Database
+	dbCfg := defaultDatabase()
 	ctx := context.Background()
 	if dbCfg != nil && dbCfg.AutoCreate {
 		if IsQuestDB {
@@ -158,21 +155,11 @@ func setup(autoCompact bool) *errs.Error {
 	}
 	log.Info("connect db ok", zap.String("url", utils2.MaskDBUrl(dbCfg.Url)), zap.Int("pool", dbCfg.MaxPoolSize),
 		zap.Bool("questdb", IsQuestDB))
-	err2 = LoadAllExSymbols()
-	if err2 != nil {
-		return err2
-	}
 	sess, conn, err2 := Conn(ctx)
 	if err2 != nil {
 		return err2
 	}
 	defer conn.Release()
-	if exg.Default != nil {
-		_, err2 = LoadMarkets(exg.Default, false)
-		if err2 != nil {
-			return err2
-		}
-	}
 	if err2 = sess.UpdatePendingIns(); err2 != nil {
 		return err2
 	}
@@ -212,7 +199,8 @@ func isQuestDuplicateColumnErr(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "duplicate column") || strings.Contains(msg, "column 'agg_rules' already exists") || strings.Contains(msg, "column 'bar_ts' already exists")
+	// "column 'x' already exists": an ADD COLUMN that was applied by an earlier, interrupted run
+	return strings.Contains(msg, "duplicate column") || (strings.Contains(msg, "column '") && strings.Contains(msg, "' already exists"))
 }
 
 // execMultiSQLTx executes multiple semicolon-separated SQL statements inside a pgx.Tx.
@@ -231,7 +219,7 @@ func execMultiSQLTx(ctx context.Context, tx pgx.Tx, sqlText string) error {
 }
 
 func pgConnPool() (*pgxpool.Pool, *errs.Error) {
-	dbPool, questDB, err := pgConnPoolForConfig(context.Background(), config.Database)
+	dbPool, questDB, err := pgConnPoolForConfig(context.Background(), defaultDatabase())
 	if err == nil {
 		IsQuestDB = questDB
 	}
@@ -264,6 +252,8 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pg
 		poolCfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 		poolCfg.ConnConfig.StatementCacheCapacity = 0
 		poolCfg.ConnConfig.DescriptionCacheCapacity = 0
+		// In that mode parameters travel as text, and QuestDB reads pgx's boolean "t" as false.
+		poolCfg.AfterConnect = registerQuestBoolCodec
 	}
 
 	if dbCfg.MaxPoolSize == 0 {
@@ -801,18 +791,18 @@ func LoadMarkets(exchange banexg.BanExchange, reload bool) (banexg.MarketMap, *e
 // LoadMarketsWithSymbolState loads exchange markets without consulting the
 // process-wide symbol catalog. Runtime-owned callers pass their SymbolState so
 // contract-market capability reloads stay on the same task identity.
-func LoadMarketsWithSymbolState(state *SymbolState, exchange banexg.BanExchange, reload bool) (banexg.MarketMap, *errs.Error) {
-	return loadMarketsWithRuntimeConfig(state, exchange, reload, &config.Data, config.GetDataDirSafe(), nil, false)
+func LoadMarketsWithSymbolState(state *Catalog, exchange banexg.BanExchange, reload bool) (banexg.MarketMap, *errs.Error) {
+	return loadMarketsWithRuntimeConfig(state, exchange, reload, DefaultConfig(), config.GetDataDirSafe(), nil, false)
 }
 
 // LoadMarketsWithRuntime loads markets using the runtime-owned configuration
 // and core mode. The legacy LoadMarkets/LoadMarketsWithSymbolState facades
 // pass nil and retain their process-wide behavior.
-func LoadMarketsWithRuntime(state *SymbolState, exchange banexg.BanExchange, reload bool,
+func LoadMarketsWithRuntime(state *Catalog, exchange banexg.BanExchange, reload bool,
 	snapshot *config.Snapshot, runtimeCore *core.State,
 ) (banexg.MarketMap, *errs.Error) {
 	if snapshot == nil {
-		return loadMarketsWithRuntimeConfig(state, exchange, reload, &config.Data, config.GetDataDirSafe(), nil, false)
+		return loadMarketsWithRuntimeConfig(state, exchange, reload, DefaultConfig(), config.GetDataDirSafe(), nil, false)
 	}
 	return loadMarketsWithRuntimeConfig(state, exchange, reload, snapshot.View(), snapshot.DataDir, runtimeCore, true)
 }
@@ -820,24 +810,22 @@ func LoadMarketsWithRuntime(state *SymbolState, exchange banexg.BanExchange, rel
 // LoadMarketsWithRuntimeConfig is the config-level counterpart used by
 // domain helpers that already carry a cloned Config but not its Snapshot.
 // dataDir is the only filesystem root consulted for a configured snapshot.
-func LoadMarketsWithRuntimeConfig(state *SymbolState, exchange banexg.BanExchange, reload bool,
+func LoadMarketsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, reload bool,
 	cfg *config.Config, dataDir string, runtimeCore *core.State,
 ) (banexg.MarketMap, *errs.Error) {
 	return loadMarketsWithRuntimeConfig(state, exchange, reload, cfg, dataDir, runtimeCore, true)
 }
 
-func loadMarketsWithRuntimeConfig(state *SymbolState, exchange banexg.BanExchange, reload bool,
+func loadMarketsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, reload bool,
 	cfg *config.Config, dataDir string, runtimeCore *core.State, explicit bool,
 ) (banexg.MarketMap, *errs.Error) {
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
 	if !explicit {
-		legacyConfig := config.Data
-		legacyConfig.Exchange = config.Exchange
-		cfg = &legacyConfig
+		cfg = DefaultConfig()
 	}
-	if hasConfiguredMarketSnapshotForConfig(cfg, runtimeCore, explicit) {
+	if hasConfiguredMarketSnapshotForConfig(cfg, exg.VenueID(exchange), runtimeCore, explicit) {
 		markets := make(banexg.MarketMap)
 		if err := applyConfiguredMarketSnapshotForConfig(cfg, dataDir, runtimeCore, explicit, exchange, markets); err != nil {
 			return nil, err
@@ -852,12 +840,7 @@ func loadMarketsWithRuntimeConfig(state *SymbolState, exchange banexg.BanExchang
 	if err != nil || len(markets) > 0 || !exchange.IsContract(exInfo.MarketType) {
 		return markets, err
 	}
-	var items map[int32]*ExSymbol
-	if state != nil {
-		items = state.GetExSymbols(exInfo.ID, exInfo.MarketType)
-	} else {
-		items = GetExSymbols(exInfo.ID, exInfo.MarketType)
-	}
+	items := state.ListSession(exInfo.ID, exInfo.MarketType)
 	if len(items) == 0 {
 		return markets, nil
 	}
@@ -882,43 +865,13 @@ func symbolScopedMarketLoader(exchange banexg.BanExchange) banexg.SymbolScopedMa
 	if exchange == nil {
 		return nil
 	}
-	if loader, ok := exchange.(banexg.SymbolScopedMarketLoader); ok {
-		return loader
-	}
-	if wrapper, ok := exchange.(*exg.BotExchange); ok && wrapper != nil {
-		loader, _ := wrapper.BanExchange.(banexg.SymbolScopedMarketLoader)
-		return loader
-	}
-	return nil
-}
-
-func InitExg(exchange banexg.BanExchange) *errs.Error {
-	// LoadMarkets will be called internally
-	// 内部会调用LoadMarkets
-	err := EnsureExgSymbols(exchange)
-	if err != nil {
-		return err
-	}
-	lastAcc, validAcc := "", ""
-	for name, acc := range config.Accounts {
-		if !acc.NoTrade {
-			validAcc = name
-		}
-		lastAcc = name
-	}
-	if validAcc == "" {
-		validAcc = lastAcc
-	}
-	marketType := exchange.Info().MarketType
-	if marketType == banexg.MarketLinear || marketType == banexg.MarketInverse {
-		initializeLeverageBrackets(exchange, validAcc)
-	}
-	return nil
+	loader, _ := exg.Capability[banexg.SymbolScopedMarketLoader](exchange)
+	return loader
 }
 
 func initializeLeverageBrackets(exchange banexg.BanExchange, account string) {
-	if hasConfiguredMarketSnapshot() {
-		if err := exchange.InitLeverageBrackets(); err != nil {
+	if hasConfiguredMarketSnapshot(exchange) {
+		if err := exg.InitLeverageBrackets(exchange); err != nil {
 			log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
 		}
 		return
@@ -935,33 +888,41 @@ func initializeLeverageBrackets(exchange banexg.BanExchange, account string) {
 		log.Error("LoadLeverageBrackets fail, skip, maint margin calculation may have large deviation",
 			zap.String("err", err.Short()))
 	}
-	if err = exchange.InitLeverageBrackets(); err != nil {
+	if err = exg.InitLeverageBrackets(exchange); err != nil {
 		log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
 	}
 }
 
+// Apply returns bars adjusted with the ratios of this segment; bars are not modified. core.AdjBehind uses the
+// segment's own cumulative factors (price * Factor, volume / Share). core.AdjFront uses CumFactor and VolFactor,
+// the ratios the segment was built with (FactorLine.Segments: they depend on the anchor). Any other mode, and a
+// segment whose ratios are 1, returns bars as they are.
 func (a *AdjInfo) Apply(bars []*banexg.Kline, adj int) []*banexg.Kline {
-	if a == nil || a.CumFactor == 1 || a.CumFactor == 0 {
+	if a == nil {
+		return bars
+	}
+	price, volume := 1.0, 1.0
+	switch adj {
+	case core.AdjFront:
+		price, volume = a.CumFactor, a.VolFactor
+	case core.AdjBehind:
+		price = a.Factor
+		if a.Share > 0 {
+			volume = 1 / a.Share
+		}
+	}
+	if !(price > 0) {
+		price = 1
+	}
+	if !(volume > 0) {
+		volume = 1
+	}
+	if price == 1 && volume == 1 {
 		return bars
 	}
 	result := make([]*banexg.Kline, 0, len(bars))
-	factor := float64(1)
-	if adj == core.AdjFront {
-		factor = a.CumFactor
-	} else if adj == core.AdjBehind {
-		factor = 1 / a.CumFactor
-	} else {
-		return bars
-	}
 	for _, b := range bars {
-		k := b.Clone()
-		k.Open *= factor
-		k.High *= factor
-		k.Low *= factor
-		k.Close *= factor
-		k.Volume *= factor
-		k.BuyVolume *= factor
-		result = append(result, k)
+		result = append(result, scaleKline(b, price, volume))
 	}
 	return result
 }
@@ -1115,7 +1076,7 @@ create table if not exists schema_migrations (
 	}
 	initVersion := currentVersion
 
-	currentVersion, err = applyQuestDBMigrations(ctx, pool, ddlQdbMigrations, currentVersion)
+	currentVersion, err = applyQuestDBMigrationsAtRoot(ctx, pool, ddlQdbMigrations, currentVersion, root)
 	if err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
@@ -1123,6 +1084,15 @@ create table if not exists schema_migrations (
 		log.Info("database migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
 	}
 	if err := ensureQuestDBCreateTables(ctx, pool, ddlQdbMigrations); err != nil {
+		return NewDbErr(core.ErrDbExecFail, err)
+	}
+	// The bar tables of every family are generated from the family registry, after the migrations (version 8
+	// renames the former kline tables into the default family first).
+	if err := ensureQuestBarTables(ctx, pool); err != nil {
+		return NewDbErr(core.ErrDbExecFail, err)
+	}
+	// Reference tables (fundamentals, membership, ...) are ensured by their owners' registered steps.
+	if err := ensureQuestRefTables(ctx, pool); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
@@ -1189,10 +1159,11 @@ func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
 			return NewDbErr(core.ErrDbExecFail, err2)
 		}
 		log.Info("initializing timescaledb base schema...")
-		if err2 := execMultiSQL(ctx, pool, ddlPgSchema); err2 != nil {
+		// TimescaleDB is optional: without it the bar tables are plain PostgreSQL tables.
+		if err2 := ensurePgTimescaleExtension(ctx, pool); err2 != nil {
 			return NewDbErr(core.ErrDbExecFail, err2)
 		}
-		if err2 := execMultiSQL(ctx, pool, ddlPgSchema2); err2 != nil {
+		if err2 := execMultiSQL(ctx, pool, ddlPgSchema); err2 != nil {
 			return NewDbErr(core.ErrDbExecFail, err2)
 		}
 	}
@@ -1231,8 +1202,9 @@ func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
 			if strings.HasPrefix(versionStr, "--") || strings.Contains(versionStr, "<") {
 				continue
 			}
-			log.Warn("invalid pg migration version", zap.String("version", versionStr))
-			continue
+			// A section whose marker is not a number would be dropped while the version before it is
+			// still recorded as applied, leaving its tables missing for good.
+			return NewDbErr(core.ErrDbExecFail, fmt.Errorf("invalid pg migration version marker %q", versionStr))
 		}
 		if version <= currentVersion {
 			continue
@@ -1246,6 +1218,12 @@ func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
 			_ = tx.Rollback(ctx)
 			return NewDbErr(core.ErrDbExecFail, err2)
 		}
+		if hook := pgMigrationHooks[version]; hook != nil {
+			if err2 = hook(ctx, tx); err2 != nil {
+				_ = tx.Rollback(ctx)
+				return NewDbErr(core.ErrDbExecFail, fmt.Errorf("pg migration %d: %w", version, err2))
+			}
+		}
 		if _, err2 = tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING`, version); err2 != nil {
 			_ = tx.Rollback(ctx)
 			return NewDbErr(core.ErrDbExecFail, err2)
@@ -1257,6 +1235,17 @@ func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
 	}
 	if initVersion < currentVersion {
 		log.Info("pg migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
+	}
+	// The bar tables of every family are generated from the family registry and ensured at every setup, after
+	// the migrations (version 13 renames the former kline tables into the default family first).
+	if err2 := ensurePgBarTables(ctx, pool); err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	if err2 := ensurePgRefTables(ctx, pool); err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	if err2 := ensureTimescaleCompression(ctx, pool); err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
 	}
 	return nil
 }

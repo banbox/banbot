@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -94,25 +93,12 @@ func (c *Config) NormalizeRuntime() *errs.Error {
 	if err := validateTimeSeriesPolicies(c.RunPolicy); err != nil {
 		return err
 	}
-	if c.Exchange == nil || c.Exchange.Name == "" {
-		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
-	}
-	if len(c.StakeCurrency) == 0 {
-		return errs.NewMsg(core.ErrBadConfig, "stake_currency is required")
-	}
 	if c.Env == "" {
 		c.Env = core.RunEnvDryRun
 	}
-	if !banexg.IsContract(c.MarketType) {
-		c.ContractType = ""
-	} else if c.ContractType == "" {
-		c.ContractType = banexg.MarketSwap
+	if err := c.NormalizeMarkets(); err != nil {
+		return err
 	}
-	normalizedExtra, extraErr := NormalizeExtraMarkets(c.MarketType, c.ExtraMarkets)
-	if extraErr != nil {
-		return extraErr
-	}
-	c.ExtraMarkets = normalizedExtra
 	for _, item := range []struct {
 		value    *int
 		fallback int
@@ -143,11 +129,6 @@ func (c *Config) NormalizeRuntime() *errs.Error {
 	if c.ShowLangCode == "" {
 		c.ShowLangCode = "zh-CN"
 	}
-	if c.LowCostAction != "" {
-		if _, ok := core.LowCostVals[c.LowCostAction]; !ok {
-			return errs.NewMsg(core.ErrBadConfig, "invalid low_cost_action: %s", c.LowCostAction)
-		}
-	}
 	if c.PairMgr == nil {
 		c.PairMgr = &PairMgrConfig{}
 	}
@@ -162,42 +143,7 @@ func (c *Config) NormalizeRuntime() *errs.Error {
 	if c.SpiderAddr == "" {
 		c.SpiderAddr = "127.0.0.1:6789"
 	}
-	var err *errs.Error
-	c.Pairs, err = parsePairs(c.Exchange.Name, c.MarketType, c.StakeCurrency, c.Pairs...)
-	if err != nil {
-		return err
-	}
 	return c.NormalizeRunPolicies()
-}
-
-// NormalizeExtraMarkets validates and canonicalizes opt-in auxiliary market
-// types on the runtime's primary exchange.
-func NormalizeExtraMarkets(primary string, extras []string) ([]string, *errs.Error) {
-	if len(extras) == 0 {
-		return nil, nil
-	}
-	primary = strings.ToLower(strings.TrimSpace(primary))
-	seen := make(map[string]bool, len(extras))
-	out := make([]string, 0, len(extras))
-	for _, raw := range extras {
-		m := strings.ToLower(strings.TrimSpace(raw))
-		if m == "" || m == primary {
-			continue
-		}
-		switch m {
-		case banexg.MarketSpot, banexg.MarketLinear, banexg.MarketInverse, banexg.MarketMargin, banexg.MarketOption:
-		default:
-			return nil, errs.NewMsg(core.ErrBadConfig, "invalid extra_markets entry: %s", raw)
-		}
-		if !seen[m] {
-			seen[m] = true
-			out = append(out, m)
-		}
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
 }
 
 // NormalizeRunPolicies prepares policy fields for an explicit runtime without
@@ -206,7 +152,6 @@ func (c *Config) NormalizeRunPolicies() *errs.Error {
 	if err := validateTimeSeriesPolicies(c.RunPolicy); err != nil {
 		return err
 	}
-	var err *errs.Error
 	counts := make(map[string]int)
 	for _, policy := range c.RunPolicy {
 		if policy == nil {
@@ -217,23 +162,14 @@ func (c *Config) NormalizeRunPolicies() *errs.Error {
 		if policy.TimeFrames != "" && len(policy.RunTimeframes) == 0 {
 			policy.RunTimeframes = SplitTimeFrames(policy.TimeFrames)
 		}
-		policy.Pairs, err = parsePairs(c.Exchange.Name, c.MarketType, c.StakeCurrency, policy.Pairs...)
-		if err != nil {
-			return err
+		policy.Roll = strings.ToLower(strings.TrimSpace(policy.Roll))
+		if policy.Roll != "" && !slices.Contains(RollPolicies, policy.Roll) {
+			return errs.NewMsg(core.ErrBadConfig, "run_policy %s: roll %q is unknown, expected one of: %s", policy.Name, policy.Roll, strings.Join(RollPolicies, ", "))
 		}
 		if policy.Params == nil {
 			policy.Params = make(map[string]float64)
 		}
 		policy.defs = make(map[string]*core.Param)
-		pairParams := make(map[string]map[string]float64, len(policy.PairParams))
-		for pair, params := range policy.PairParams {
-			pairs, parseErr := parsePairs(c.Exchange.Name, c.MarketType, c.StakeCurrency, pair)
-			if parseErr != nil {
-				return parseErr
-			}
-			pairParams[pairs[0]] = params
-		}
-		policy.PairParams = pairParams
 	}
 	return nil
 }

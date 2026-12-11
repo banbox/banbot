@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type StrategyTotals struct {
-	Fees    decimal.Decimal
-	Funding decimal.Decimal
+	Fees    dnum.Dec
+	Funding dnum.Dec
 }
 
 // LotEntryTime is the latest committed fill in the lot's entry direction.
@@ -136,7 +136,7 @@ func (s *Store) saveAcceptedCheckpoint(ctx context.Context, checkpoint StrategyC
 					return err
 				}
 				if fresh {
-					if err := s.commitAccountEvent(tx, id, decimal.Zero, nil); err != nil {
+					if err := s.commitAccountEvent(tx, id, dnum.Zero, nil); err != nil {
 						return err
 					}
 				}
@@ -154,11 +154,11 @@ func (s *Store) StrategyTotals(ctx context.Context, strategy StrategyID) (Strate
 			return err
 		}
 		var err error
-		totals.Fees, err = decimal.NewFromString(fee)
+		totals.Fees, err = dnum.NewFromString(fee)
 		if err != nil {
 			return err
 		}
-		totals.Funding, err = decimal.NewFromString(funding)
+		totals.Funding, err = dnum.NewFromString(funding)
 		return err
 	})
 	return totals, err

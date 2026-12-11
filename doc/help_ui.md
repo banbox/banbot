@@ -53,8 +53,7 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 
 ### 配置文件
 - **package.json**: 项目依赖和脚本配置。
-- **svelte.config.js**: SvelteKit配置，使用 `adapter-static` 进行静态站点生成。
-- **vite.config.ts**: Vite构建配置，集成TailwindCSS和Paraglide。
+- **vite.config.ts**: Vite 与 SvelteKit 配置（`adapter-static` 静态站点生成），集成 TailwindCSS 和 Paraglide。
 - **tailwind.config.cjs**: TailwindCSS和DaisyUI配置。
 - **tsconfig.json**: TypeScript配置。
 
@@ -113,6 +112,10 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/routes/(dev)/data/item/+page.svelte**: 单个品种的数据详情页。
 - **src/routes/(dev)/data/download/+page.svelte**: 从助手的任务引用打开 K 线下载详情，查看品种、周期、时间窗和状态。
 - **src/routes/(dev)/data/series/+page.svelte**: 开发环境中的任意时序数据查询页。
+- **src/routes/(dev)/data/diagnostics/+page.svelte**、**.../audit/+page.svelte**: 数据诊断与审计页。
+- **src/routes/(dev)/factor/+page.svelte**: 因子工作台：编辑配置草稿、校验并发起因子研究，结果由 `src/lib/factor/ResearchResults.svelte` 展示。
+- **src/routes/(dev)/tasks/+page.svelte**: 开发任务中心：下载、导入、构建、回测和优化任务的列表与详情。
+- **src/routes/(dev)/agent/+page.svelte**、**src/routes/(dev)/ai/+page.svelte**: 助手设置（`AgentSettings`）与 AI 连接（`ConnectAI`）。
 - **src/routes/(dev)/setting/+page.svelte**: 全局配置、编译、语言、时区、主题等设置页面（右上角齿轮进入）。
 - **src/routes/(dev)/trade/+page.svelte**: 实盘交易指引页面。
 
@@ -126,6 +129,10 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 - **src/routes/dash/script/+page.svelte**: 实盘脚本只读列表、版本与差异，以及审批入口；启用、回滚、停用需要在审批页确认。
 - **src/routes/(dev)/script/+page.svelte**: 研究端脚本管理页（`ScriptManager`，可试跑与启用）。
 - **src/routes/dash/series/+page.svelte**: 当前机器人运行时的任意时序数据查询页。
+- **src/routes/dash/factor/+page.svelte**: 当前机器人的因子运行状态。
+- **src/routes/dash/exec/+page.svelte**: 执行页：账本与停机证据。
+- **src/routes/dash/risk/+page.svelte**、**src/routes/dash/audit/+page.svelte**、**src/routes/dash/inspect/+page.svelte**: 风险、远程命令审计与节点巡检结果。
+- **src/routes/dash/agent/+page.svelte**、**src/routes/dash/ai/+page.svelte**、**src/routes/dash/ai/safety/+page.svelte**: 助手设置、AI 连接与 AI 操作的安全说明。
 - **src/routes/dash/perf/+page.svelte**: 账户收益表现统计页面。
 - **src/routes/dash/order/+page.svelte**: 订单和持仓管理页面。
 - **src/routes/dash/rebate/+page.svelte**: 账户资金流水页面。Hub 账户显示凭据归属说明。
@@ -139,7 +146,7 @@ BanBot UI 是一个为量化交易机器人 BanBot 设计的前端项目。它�
 
 ## 前端UI风格特征总结
 
-开发后端由 `web/dev.DevServer` 持有任务列表、订单缓存、WebSocket 客户端和数据工具状态，通过注入的 Runtime 工厂为请求解析数据依赖。实盘后端由 `web/live.ApiServer` 使用对应 Runtime，前端切换机器人不会把后端任务状态合并为进程全局状态。统一配置与因子入口的能力以 [当前架构](app_arch.md) 和 [因子指南](../bandoc/zh-CN/guide/factor.md) 为准；现有优化和订单报表界面不能替代因子研究产物。
+开发后端由 `web/dev.DevServer` 持有任务列表、订单缓存、WebSocket 客户端和数据工具状态，通过注入的 Runtime 工厂为请求解析数据依赖。实盘后端由 `web/live.ApiServer` 使用对应 Runtime，前端切换机器人不会把后端任务状态合并为进程全局状态。统一配置与因子入口的能力以 [项目总览](project/README.md) 和 [因子指南](../bandoc/zh-CN/guide/factor.md) 为准；现有优化和订单报表界面不能替代因子研究产物。
 
 ### 1. 框架技术与基础风格
 - **技术栈**: 采用 SvelteKit + TypeScript，组件化开发，利用 Svelte 5 的符文（Runes）进行状态管理。

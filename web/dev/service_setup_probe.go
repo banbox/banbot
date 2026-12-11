@@ -27,10 +27,10 @@ func (d *setupDraft) expanded(path ...string) string {
 
 func (s *DevServer) postSetupTest(c *fiber.Ctx) error {
 	request, ok := readSetupChange(c)
-	if !ok || (request.Target != "database" && request.Target != "exchange") {
+	if !ok || (request.Target != "database" && request.Target != "market") {
 		return setupError(c, 400, "Invalid connection check", nil)
 	}
-	draft, _, response := s.setupCandidate(c, request)
+	draft, selected, response := s.setupCandidate(c, request)
 	if draft == nil {
 		return response
 	}
@@ -56,14 +56,14 @@ func (s *DevServer) postSetupTest(c *fiber.Ctx) error {
 		result := make(chan [2]string, 1)
 		go func() {
 			defer func() { <-setupExchangeProbes }()
-			key, issue := probeSetupExchange(ctx, draft)
+			key, issue := probeSetupMarket(ctx, draft, draft.marketLabel(selected[1]))
 			result <- [2]string{key, issue}
 		}()
 		select {
 		case issue := <-result:
 			field, code = issue[0], issue[1]
 		case <-ctx.Done():
-			field, code = "exchange.name", "connection_failed"
+			field, code = "market.venue", "connection_failed"
 		}
 	}
 	if code != "" {
@@ -94,48 +94,61 @@ func probeSetupDatabase(ctx context.Context, value string) string {
 	return ""
 }
 
-func probeSetupExchange(ctx context.Context, draft *setupDraft) (string, string) {
-	name := draft.expanded("exchange", "name")
+// probeSetupMarket checks that the data venue of one market of the draft answers a public market-data request.
+// The venue is looked up in the banexg registry: an unknown id or one without market data is reported on the
+// venue field, an unsupported market type on the type field.
+func probeSetupMarket(ctx context.Context, draft *setupDraft, label string) (string, string) {
+	if label == "" {
+		return "market.label", "required"
+	}
+	name := draft.marketDataVenue(label)
 	if name == "" {
-		return "exchange.name", "required"
+		return "market.venue", "required"
 	}
-	if !setupName.MatchString(name) {
-		return "exchange.name", "invalid"
+	if !setupName.MatchString(name) || !bex.Supports[banexg.Venue](name) {
+		return "market.venue", "invalid"
 	}
-	market, contract := draft.expanded("market_type"), draft.expanded("contract_type")
-	if market == "" {
-		return "market_type", "required"
+	if !bex.Supports[banexg.TickerFetcher](name) {
+		return "market.venue", "unsupported"
 	}
-	options := map[string]any{
-		banexg.OptMarketType: market, banexg.OptContractType: contract,
+	market := draft.expanded("markets", label, "type")
+	options := map[string]any{}
+	if market != "" {
+		options[banexg.OptMarketType] = market
 	}
 	var proxy map[string]any
-	if node, _ := draft.lookup("exchange", name, "proxy"); node != nil && node.Kind == yaml.ScalarNode {
+	if node, _ := draft.lookup("venues", name, "proxy"); node != nil && node.Kind == yaml.ScalarNode {
 		proxy = map[string]any{"proxy": os.ExpandEnv(node.Value)}
 	}
 	options[banexg.OptProxy] = config.ExchangeProxyOption(proxy)
 	client, fail := bex.New(name, options)
 	if fail != nil {
 		if fail.Code == errs.CodeBadExgName {
-			return "exchange.name", "invalid"
+			return "market.venue", "invalid"
 		}
-		return "market_type", "invalid"
+		return "market.type", "invalid"
 	}
 	defer client.Close()
-	if !client.HasApi(banexg.ApiFetchTickers, market) {
-		return "market_type", "unsupported"
+	if market == "" {
+		market = client.Info().MarketType
+	}
+	tickerFetcher, hasTickers := client.(banexg.TickerFetcher)
+	if !hasTickers || !client.HasApi(banexg.ApiFetchTickers, market) {
+		return "market.type", "unsupported"
 	}
 	if transport := client.GetExg().HttpClient; transport != nil {
 		transport.Timeout = 5 * time.Second
 	}
-	tickers, fail := client.FetchTickers(nil, map[string]any{
-		banexg.ParamContext: ctx, banexg.ParamNoCache: true, banexg.ParamMarket: market,
-	})
+	params := map[string]any{banexg.ParamContext: ctx, banexg.ParamNoCache: true}
+	if market != "" {
+		params[banexg.ParamMarket] = market
+	}
+	tickers, fail := tickerFetcher.FetchTickers(nil, params)
 	if fail != nil || len(tickers) == 0 {
 		if fail != nil && (fail.Code == errs.CodeUnsupportMarket || fail.Code == errs.CodeParamRequired) {
-			return "market_type", "unsupported"
+			return "market.type", "unsupported"
 		}
-		return "exchange.name", "connection_failed"
+		return "market.venue", "connection_failed"
 	}
 	return "", ""
 }

@@ -5,13 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -24,8 +25,8 @@ type historicalMarketSnapshot struct {
 	Markets    banexg.MarketMap `json:"markets"`
 }
 
-func hasConfiguredMarketSnapshot() bool {
-	return hasConfiguredMarketSnapshotWithRuntime(nil, nil)
+func hasConfiguredMarketSnapshot(exchange banexg.BanExchange) bool {
+	return hasConfiguredMarketSnapshotWithRuntime(nil, nil, exchange)
 }
 
 func applyConfiguredMarketSnapshot(exchange banexg.BanExchange, markets banexg.MarketMap) *errs.Error {
@@ -35,20 +36,20 @@ func applyConfiguredMarketSnapshot(exchange banexg.BanExchange, markets banexg.M
 // hasConfiguredMarketSnapshotWithRuntime reports whether an explicit runtime
 // configured a historical market snapshot. A nil snapshot/core pair is the
 // legacy facade and intentionally reads the process configuration.
-func hasConfiguredMarketSnapshotWithRuntime(snapshot *config.Snapshot, runtimeCore *core.State) bool {
+func hasConfiguredMarketSnapshotWithRuntime(snapshot *config.Snapshot, runtimeCore *core.State, exchange banexg.BanExchange) bool {
 	if snapshot == nil {
-		legacyConfig := config.Data
-		legacyConfig.Exchange = config.Exchange
-		return hasConfiguredMarketSnapshotForConfig(&legacyConfig, nil, false)
+		return hasConfiguredMarketSnapshotForConfig(DefaultConfig(), exg.VenueID(exchange), nil, false)
 	}
-	return hasConfiguredMarketSnapshotForConfig(snapshot.View(), runtimeCore, true)
+	return hasConfiguredMarketSnapshotForConfig(snapshot.View(), exg.VenueID(exchange), runtimeCore, true)
 }
 
-func hasConfiguredMarketSnapshotForConfig(cfg *config.Config, runtimeCore *core.State, explicit bool) bool {
-	if !marketSnapshotModeFor(runtimeCore, explicit) || cfg == nil || cfg.Exchange == nil {
+// hasConfiguredMarketSnapshotForConfig reports whether `venues.<venue>.market_snapshot` is set for a run mode
+// that replays a historical market table.
+func hasConfiguredMarketSnapshotForConfig(cfg *config.Config, venue string, runtimeCore *core.State, explicit bool) bool {
+	if !marketSnapshotModeFor(runtimeCore, explicit) {
 		return false
 	}
-	return cfg.Exchange.Items[cfg.Exchange.Name]["market_snapshot"] != nil
+	return venueOptions(cfg, venue)["market_snapshot"] != nil
 }
 
 // applyConfiguredMarketSnapshotWithRuntime applies the snapshot owned by an
@@ -58,9 +59,7 @@ func applyConfiguredMarketSnapshotWithRuntime(snapshot *config.Snapshot, runtime
 	exchange banexg.BanExchange, markets banexg.MarketMap,
 ) *errs.Error {
 	if snapshot == nil {
-		legacyConfig := config.Data
-		legacyConfig.Exchange = config.Exchange
-		return applyConfiguredMarketSnapshotForConfig(&legacyConfig, config.GetDataDir(), nil, false, exchange, markets)
+		return applyConfiguredMarketSnapshotForConfig(DefaultConfig(), config.GetDataDir(), nil, false, exchange, markets)
 	}
 	return applyConfiguredMarketSnapshotForConfig(snapshot.View(), snapshot.DataDir, runtimeCore, true, exchange, markets)
 }
@@ -68,10 +67,10 @@ func applyConfiguredMarketSnapshotWithRuntime(snapshot *config.Snapshot, runtime
 func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, runtimeCore *core.State,
 	explicit bool, exchange banexg.BanExchange, markets banexg.MarketMap,
 ) *errs.Error {
-	if !marketSnapshotModeFor(runtimeCore, explicit) || cfg == nil || cfg.Exchange == nil {
+	if !marketSnapshotModeFor(runtimeCore, explicit) || cfg == nil {
 		return nil
 	}
-	options := cfg.Exchange.Items[cfg.Exchange.Name]
+	options := venueOptions(cfg, exg.VenueID(exchange))
 	rawPath, _ := options["market_snapshot"].(string)
 	if rawPath == "" {
 		return nil
@@ -116,7 +115,7 @@ func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, 
 	if err = json.Unmarshal(data, &snapshot); err != nil {
 		return errs.New(errs.CodeUnmarshalFail, err)
 	}
-	count, err := mergeHistoricalMarketSnapshot(exchange.Info(), markets, &snapshot)
+	count, err := mergeHistoricalMarketSnapshot(exchange.Info(), exg.GetMarketStore(exchange), markets, &snapshot)
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
@@ -136,10 +135,10 @@ func marketSnapshotModeFor(runtimeCore *core.State, explicit bool) bool {
 	return core.BackTestMode || core.RunMode == core.RunModeData
 }
 
-func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, markets banexg.MarketMap,
+func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, store *banexg.MarketStore, markets banexg.MarketMap,
 	snapshot *historicalMarketSnapshot,
 ) (int, error) {
-	if info == nil || snapshot == nil || len(snapshot.Markets) == 0 {
+	if info == nil || store == nil || snapshot == nil || len(snapshot.Markets) == 0 {
 		return 0, fmt.Errorf("market snapshot is empty")
 	}
 	if snapshot.Exchange != info.ID || snapshot.MarketType != info.MarketType {
@@ -160,7 +159,7 @@ func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, markets banexg.MarketMa
 	for symbol, market := range frozen {
 		markets[symbol] = market
 	}
-	rebuildMarketIndexes(info, markets)
+	rebuildMarketIndexes(store, markets)
 	return len(frozen), nil
 }
 
@@ -181,10 +180,7 @@ func cloneHistoricalMarket(historical *banexg.Market, marketType string) *banexg
 		precision.ModeQuote = banexg.PrecModeDecimalPlace
 	}
 	copy.Precision = &precision
-	copy.Limits = cloneMarketLimits(historical.Limits)
-	copy.DayTimes = append([][2]int64(nil), historical.DayTimes...)
-	copy.NightTimes = append([][2]int64(nil), historical.NightTimes...)
-	copy.Info = maps.Clone(historical.Info)
+	copy.Sessions = slices.Clone(historical.Sessions)
 	return &copy
 }
 
@@ -203,27 +199,7 @@ func historicalMarketType(market *banexg.Market) string {
 	}
 }
 
-func cloneMarketLimits(limits *banexg.MarketLimits) *banexg.MarketLimits {
-	if limits == nil {
-		return nil
-	}
-	copy := *limits
-	clone := func(value *banexg.LimitRange) *banexg.LimitRange {
-		if value == nil {
-			return nil
-		}
-		result := *value
-		return &result
-	}
-	copy.Leverage = clone(limits.Leverage)
-	copy.Amount = clone(limits.Amount)
-	copy.Price = clone(limits.Price)
-	copy.Cost = clone(limits.Cost)
-	copy.Market = clone(limits.Market)
-	return &copy
-}
-
-func rebuildMarketIndexes(info *banexg.ExgInfo, markets banexg.MarketMap) {
+func rebuildMarketIndexes(info *banexg.MarketStore, markets banexg.MarketMap) {
 	byID := make(banexg.MarketArrMap)
 	for _, market := range markets {
 		byID[market.ID] = append(byID[market.ID], market)

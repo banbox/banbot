@@ -9,10 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/lifecycle"
-	"github.com/banbox/banexg/log"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -128,7 +125,7 @@ func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
 	topics := conn.Locals("dashboardEventTopics").(map[string]bool)
 	expires := conn.Locals("dashboardEventExpiry").(time.Time)
 	parent := context.Background()
-	if h.runtime() && h.deps.Core != nil {
+	if h.deps.Core != nil {
 		if ctx := h.deps.Core.Context(); ctx != nil {
 			parent = ctx
 		}
@@ -162,12 +159,8 @@ func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
 	}
 	var changes <-chan biz.DashboardChange
 	account := conn.Locals("dashboardEventAccount").(string)
-	if (!h.runtime() || h.deps.Core != nil) && (topics["orders"] || topics["balance"]) {
-		var state *core.State
-		if h.runtime() {
-			state = h.deps.Core
-		}
-		updates, unsubscribe := biz.SubscribeDashboardChanges(state, account, topics["orders"], topics["balance"])
+	if h.deps.Core != nil && (topics["orders"] || topics["balance"]) {
+		updates, unsubscribe := biz.SubscribeDashboardChanges(h.deps.Core, account, topics["orders"], topics["balance"])
 		defer unsubscribe()
 		changes = updates
 	}
@@ -273,15 +266,8 @@ type dashboardLogState struct {
 
 func (h *apiHandlers) dashboardLogState() dashboardLogState {
 	path := ""
-	if h.runtime() {
-		if h.deps.Core != nil {
-			path = h.deps.Core.LogFile
-		}
-	} else {
-		path = log.LogFilePath()
-		if config.Args != nil && config.Args.Logfile != "" {
-			path = config.Args.Logfile
-		}
+	if h.deps.Core != nil {
+		path = h.deps.Core.LogFile
 	}
 	if path != "" {
 		if info, err := os.Stat(path); err == nil {

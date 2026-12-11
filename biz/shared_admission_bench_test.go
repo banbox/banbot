@@ -10,9 +10,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // BenchmarkSharedAdmission isolates the committed-order admission scan from
@@ -64,7 +64,7 @@ func BenchmarkSharedAdmission(b *testing.B) {
 	}
 }
 
-func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, *sharedTSCheckpoint, execution.AccountSnapshot, *orm.ExSymbol, *strat.EnterReq) {
+func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, *sharedTSCheckpoint, execution.AccountSnapshot, *orm.Instrument, *strat.EnterReq) {
 	b.Helper()
 	const strategyName, accountName = "BenchTS", "bench-account"
 	const barMS int64 = 1700000040000 // Aligned to the fixed one-minute clock.
@@ -95,8 +95,8 @@ func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, 
 		},
 	}
 	account := execution.AccountKey{VenueSessionIdentity: "benchmark-paper", Account: accountName, SettlementDomain: "USDT"}
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: decimal.NewFromInt(1), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.NewFromInt(1)}
-	snapshot := execution.AccountSnapshot{AccountSettledCash: decimal.NewFromInt(100000), Checkpoint: int64(ended + 4)}
+	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
+	snapshot := execution.AccountSnapshot{AccountSettledCash: dnum.NewFromInt(100000), Checkpoint: int64(ended + 4)}
 	for i := 0; i < ended+4; i++ {
 		id := int64(i + 1)
 		lot := execution.VirtualLotID(fmt.Sprintf("lot-%d", id))
@@ -121,5 +121,5 @@ func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, 
 	if len(snapshot.Lots) != 2 || len(checkpoint.Orders) != ended+4 {
 		b.Fatal("invalid active/ended order fixture")
 	}
-	return manager, checkpoint, snapshot, &orm.ExSymbol{ID: 1, Symbol: "BTC/USDT:USDT"}, &strat.EnterReq{StratName: strategyName, Amount: 1}
+	return manager, checkpoint, snapshot, &orm.Instrument{ID: 1, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, &strat.EnterReq{StratName: strategyName, Amount: 1}
 }

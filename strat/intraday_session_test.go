@@ -32,7 +32,7 @@ func makeTestJob(t *testing.T, stgy *TradeStrat, symbol, tf string, sid int32) *
 		Strat:     stgy,
 		Env:       env,
 		DataHub:   NewDataHub(),
-		Symbol:    &orm.ExSymbol{ID: sid, Symbol: symbol, Market: "linear"},
+		Ins:       &orm.Instrument{ID: sid, Symbol: symbol, Kind: orm.KindPerp},
 		TimeFrame: tf,
 		Account:   "default",
 	}

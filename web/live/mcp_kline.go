@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	utils2 "github.com/banbox/banexg/utils"
@@ -39,16 +38,8 @@ func (h *apiHandlers) registerMCPKline(r *mcp.Registry) {
 			if (args.ToMS-args.FromMS)/(int64(secs)*1000) > liveKlineMaxBars {
 				return nil, liveToolError("validation", "to_ms", "range covers more than 1500 bars; split it into pages")
 			}
-			exchange := h.exchangeName()
-			if exchange == "" {
-				return nil, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "lookup", Reason: "the robot exchange is unknown"}
-			}
-			var deps *data.RuntimeDeps
-			if h.runtime() {
-				deps = h.deps.DataDeps()
-			}
-			return h.callREST(ctx, account, base.HistHandler(deps), mcp.FiberCall{Query: url.Values{
-				"exchange": {exchange}, "symbol": {args.Symbol}, "timeframe": {args.Timeframe},
+			return h.callREST(ctx, account, base.HistHandler(h.deps.DataDeps()), mcp.FiberCall{Query: url.Values{
+				"symbol": {args.Symbol}, "timeframe": {args.Timeframe},
 				"from": {strconv.FormatInt(args.FromMS, 10)}, "to": {strconv.FormatInt(args.ToMS, 10)}}})
 		})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banexg/errs"
 	"io"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
@@ -27,7 +29,6 @@ import (
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 type replayAccount struct {
@@ -38,10 +39,24 @@ type replayAccount struct {
 	paperSink      *runner.AccountSink
 }
 
-func mixedTimeFrameScores(rt *runtimepkg.Runtime, pairs []string) (map[string]map[string]float64, error) {
-	scores := make(map[string]map[string]float64, len(pairs))
+// mixedPairs resolves configured pair names to the instruments of the runtime (each name in every market that
+// lists it, `label@symbol` for one market).
+func mixedPairs(rt *runtimepkg.Runtime, names []string) ([]*orm.Instrument, error) {
+	var quotes []string
+	if cfg := rt.Config.View(); cfg != nil {
+		quotes = cfg.QuoteCurrencies()
+	}
+	items, err := rt.Symbols.ResolveNames(names, nil, quotes...)
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func mixedTimeFrameScores(rt *runtimepkg.Runtime, pairs []*orm.Instrument) (map[int32]map[string]float64, error) {
+	scores := make(map[int32]map[string]float64, len(pairs))
 	for _, pair := range pairs {
-		scores[pair] = map[string]float64{}
+		scores[pair.ID] = map[string]float64{}
 	}
 	for _, policy := range rt.Config.View().RunPolicy {
 		stgy, err := rt.Strategies.NewStrategyChecked(policy)
@@ -53,7 +68,7 @@ func mixedTimeFrameScores(rt *runtimepkg.Runtime, pairs []string) (map[string]ma
 		}
 		for _, tf := range stgy.RunTimeFrames {
 			for _, pair := range pairs {
-				scores[pair][tf] = 1
+				scores[pair.ID][tf] = 1
 			}
 		}
 	}
@@ -67,25 +82,41 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []
 	if err != nil {
 		return nil, err
 	}
-	exchange, err := exg.NewForRuntime(snapshot, true)
-	if err != nil {
-		return nil, err
+	// offline replay: the venue sessions of the configuration, one paper account
+	markets, marketsErr := exg.NewMarkets(snapshot.View(), exg.MarketOptions{Env: snapshot.View().Env, NetDisable: true})
+	if marketsErr != nil {
+		return nil, marketsErr
 	}
-	defer func() {
-		if closeErr := exchange.Close(); closeErr != nil {
-			resultErr = errors.Join(resultErr, closeErr)
+	defer markets.Close()
+	// the replay derives its bridge instruments from the venue's market table (the configured market snapshot
+	// in a back-test) before any runtime exists; every runtime then runs the common start-up sync
+	replayCore := &core.State{}
+	replayCore.SetRunMode(core.RunModeBackTest)
+	for _, venue := range markets.Venues() {
+		if _, loadErr := orm.LoadMarketsWithRuntime(nil, venue.Exchange(), false, snapshot, replayCore); loadErr != nil {
+			return nil, loadErr
 		}
-	}()
-	if err := initializeExplicitExchange(exchange, snapshot, true, core.RunModeBackTest, nil); err != nil {
-		return nil, err
 	}
-	return replayMixedEngines(ctx, spec, snapshot, exchange, configs, writer)
+	if bracketErr := initLeverageBrackets(markets, snapshot, core.RunModeBackTest, true, nil, map[banexg.BanExchange]bool{}); bracketErr != nil {
+		return nil, bracketErr
+	}
+	return replayMixedEngines(ctx, spec, snapshot, markets, configs, writer)
 }
 
-func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *config.Snapshot, exchange banexg.BanExchange, configs []runner.Config, writer io.Writer) (results []runner.Result, resultErr error) {
+// replayMixedEngines replays factor and time-series strategies over one shared account owner. The shared
+// execution composition drives ONE trading venue: markets must be a single market (typed error of Markets.Sole).
+func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *config.Snapshot, markets *exg.Markets, configs []runner.Config, writer io.Writer) (results []runner.Result, resultErr error) {
 	if len(configs) == 0 || configs[0].Mode != runner.Events {
 		return nil, errors.New("mixed backtest requires execution.mode: events")
 	}
+	sole, soleErr := markets.Sole("mixed factor backtest")
+	if soleErr != nil {
+		if soleErr.Code == errs.CodeNotSupport {
+			return nil, errs.NewMsg(errs.CodeNotSupport, "%s; configure only the market to replay in `markets`", soleErr.Message())
+		}
+		return nil, soleErr
+	}
+	exchange := sole.PaperExchange()
 	configs = append([]runner.Config(nil), configs...)
 	for index, cfg := range configs {
 		if err := runner.ValidateReplayConfig(cfg, true); err != nil {
@@ -168,7 +199,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 	var consumers []consumer
 	var subscriptions []*orm.Subscription
 	tsUnits := map[int32]execution.Instrument{}
-	tsSymbols := map[int32]*orm.ExSymbol{}
+	tsSymbols := map[int32]*orm.Instrument{}
 	accountNames := make([]string, 0, len(accounts))
 	for account := range accounts {
 		accountNames = append(accountNames, account)
@@ -192,7 +223,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 		owner.base = base
 		accounts[account] = owner
 		quotes := map[string]execution.VisibleQuote{}
-		risk := execution.PortfolioRisk{MarginRate: base.Execution.MarginRate, MaxAccountMargin: base.Execution.MaxAccountMargin, MaxVirtualGross: base.Execution.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{}}
+		risk := execution.PortfolioRisk{MarginRate: base.Execution.MarginRate, MaxAccountMargin: base.Execution.MaxAccountMargin, MaxVirtualGross: base.Execution.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{}}
 		bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, Risk: risk, IntentTTLMS: base.ExpiryMS,
 			Quote: func(id string, _ int64) (execution.VisibleQuote, error) {
 				q, ok := quotes[id]
@@ -227,13 +258,13 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 			if capital == 0 {
 				capital = base.InitialNAV
 			}
-			nav := decimal.NewFromFloat(capital * policyCapitalWeight(u, policy, account))
+			nav := dnum.NewFromFloat(capital * policyCapitalWeight(u, policy, account))
 			if !nav.IsPositive() {
 				return nil, errors.New("mixed replay: TS capital allocation must be positive")
 			}
-			stake := decimal.NewFromFloat(cfg.StakePct / 100)
+			stake := dnum.NewFromFloat(cfg.StakePct / 100)
 			if stake.IsZero() && cfg.StakeAmount > 0 {
-				stake = decimal.NewFromFloat(cfg.StakeAmount).Div(nav)
+				stake = dnum.NewFromFloat(cfg.StakeAmount).Div(nav)
 			}
 			bridge.Strategies[policy.RunPolicyConfig.ID()] = biz.SharedStrategyBinding{ID: execution.StrategyID(id), StakeNAVFraction: stake, MaxNotional: base.Execution.StrategyGrossLimit}
 			bridge.Risk.StrategyGrossLimits[execution.StrategyID(id)] = base.Execution.StrategyGrossLimit
@@ -280,7 +311,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 		if configs[0].HistoricalInput != nil {
 			start = configs[0].HistoricalInput.Ranges()
 		}
-		rt, err := p.NewRuntime(runtimepkg.Options{Context: ctx, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, StartAt: start[0].From, Exchange: exchange, ExchangeName: info.ID, Market: info.MarketType, NetDisable: true, AccountOwnerKey: &owner.key, SharedExecution: &owner.opts, SharedOrderBridge: bridge})
+		rt, err := p.NewRuntime(runtimepkg.Options{Context: ctx, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, StartAt: start[0].From, Markets: accountMarketsView(markets, &accountVenue{Account: owner.key.Account, Markets: markets.List()}), NetDisable: true, AccountOwnerKey: &owner.key, SharedExecution: &owner.opts, SharedOrderBridge: bridge})
 		if err != nil {
 			return nil, err
 		}
@@ -289,8 +320,8 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 		// the factor universe. Archives provide identities through SIDMap below.
 		for _, c := range configs {
 			if input, ok := c.HistoricalInput.(*factorStorageInput); ok {
-				for _, symbol := range input.assembly.runtime.Symbols.GetExSymbols(info.ID, info.MarketType) {
-					if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+				for _, symbol := range input.assembly.runtime.Symbols.ListSession(info.ID, info.MarketType) {
+					if err := rt.Symbols.CacheChecked(symbol); err != nil {
 						return nil, err
 					}
 				}
@@ -298,18 +329,40 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 		}
 		for _, c := range append(append([]runner.Config(nil), configs...), base) {
 			for sid, symbol := range c.Snapshot.SIDMap {
-				if err := rt.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: sid, Exchange: info.ID, Market: info.MarketType, Symbol: symbol}); err != nil {
+				// the storage catalog already describes the SIDs it owns; the venue describes the rest
+				if known := rt.Symbols.BySID(sid); known != nil && known.Symbol == symbol {
+					continue
+				}
+				market, err := exchange.GetMarket(symbol)
+				if err != nil {
+					return nil, err
+				}
+				ins, insErr := orm.NewInstrument(info.ID, info, market)
+				if insErr != nil {
+					return nil, insErr
+				}
+				ins.ID = sid
+				if err := rt.Symbols.CacheChecked(ins); err != nil {
 					return nil, err
 				}
 			}
 		}
-		scores, err := mixedTimeFrameScores(rt, pairs)
+		// start-up sync of the runtime's markets (Runtime.SyncMarkets): the venue's instruments join the
+		// identities cached above, and the configured names become canonical symbols
+		if _, syncErr := rt.SyncMarkets(ctx); syncErr != nil {
+			return nil, syncErr
+		}
+		instruments, err := mixedPairs(rt, pairs)
+		if err != nil {
+			return nil, err
+		}
+		scores, err := mixedTimeFrameScores(rt, instruments)
 		if err != nil {
 			return nil, err
 		}
 		biz.InitFakeWalletsWithRuntimeDeps(rt.BizDeps())
 		biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
-		if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, pairs, scores, rt.Orders); err != nil {
+		if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, instruments, scores, rt.Orders); err != nil {
 			return nil, err
 		}
 		manager, ok := biz.GetOdMgrWithState(rt.Trading, account).(*biz.SharedOrderMgr)
@@ -320,12 +373,12 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 			return nil, err
 		}
 		for _, job := range rt.Strategies.CollectJobs() {
-			unit := bridge.Instruments[job.Symbol.Symbol]
-			if previous, exists := tsUnits[job.Symbol.ID]; exists && !sameFactorInstrument(previous, unit) {
-				return nil, fmt.Errorf("mixed replay: conflicting TS execution unit for SID %d", job.Symbol.ID)
+			unit := bridge.Instruments[job.Ins.Symbol]
+			if previous, exists := tsUnits[job.Ins.ID]; exists && !sameFactorInstrument(previous, unit) {
+				return nil, fmt.Errorf("mixed replay: conflicting TS execution unit for SID %d", job.Ins.ID)
 			}
-			tsUnits[job.Symbol.ID], tsSymbols[job.Symbol.ID] = unit, job.Symbol
-			subscriptions = append(subscriptions, &orm.Subscription{Source: orm.SeriesSourceKline, ExSymbol: job.Symbol, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
+			tsUnits[job.Ins.ID], tsSymbols[job.Ins.ID] = unit, job.Ins
+			subscriptions = append(subscriptions, &orm.Subscription{Source: orm.SeriesSourceKline, Ins: job.Ins, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
 			for _, sub := range strat.CollectDataSubsWithSymbolState(rt.Symbols, job) {
 				if sub.Source == orm.SeriesSourceDerived {
 					continue
@@ -400,7 +453,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 					if row.Series.Source != consumer.base.Prices.Source || row.Series.TimeFrame != consumer.base.Prices.TimeFrame {
 						continue
 					}
-					symbol := consumer.task.Symbols.GetSymbolByID(row.Series.Sid)
+					symbol := consumer.task.Symbols.BySID(row.Series.Sid)
 					if symbol == nil {
 						continue
 					}
@@ -411,7 +464,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 						if b.Validity == factor.Valid && a.Validity == factor.Valid && b.Value > 0 && a.Value >= b.Value {
 							bid, ask = b.Value, a.Value
 						}
-						consumer.quotes[symbol.Symbol] = execution.VisibleQuote{Bid: decimal.NewFromFloat(bid), Ask: decimal.NewFromFloat(ask), AtMS: row.EventTime, ReceivedMS: batch.AtMS, ValidUntilMS: batch.AtMS + consumer.base.DecisionInterval + consumer.base.ExpiryMS, Bar: row.EventTime / consumer.base.DecisionInterval}
+						consumer.quotes[symbol.Symbol] = execution.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: row.EventTime, ReceivedMS: batch.AtMS, ValidUntilMS: batch.AtMS + consumer.base.DecisionInterval + consumer.base.ExpiryMS, Bar: row.EventTime / consumer.base.DecisionInterval}
 						if sink := accounts[consumer.account].paperSink; sink != nil {
 							if err := sink.ObserveQuote(ctx, row.Series.Sid, backtest.Quote{Price: price.Value, Bid: bid, Ask: ask, AtMS: row.EventTime, AvailableAt: batch.AtMS}, batch.AtMS); err != nil {
 								return err
@@ -438,7 +491,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 					if err := ctx.Err(); err != nil {
 						return err
 					}
-					if consumer.task.Symbols.GetSymbolByID(row.Series.Sid) == nil {
+					if consumer.task.Symbols.BySID(row.Series.Sid) == nil {
 						continue
 					}
 					series := row.Series
@@ -556,11 +609,9 @@ func mixedReplayInstrument(exchange banexg.BanExchange, symbol, currency string)
 	if err != nil {
 		return execution.Instrument{}, err
 	}
-	info := exchange.Info()
-	info.CurrByCodeLock.Lock()
-	settlement := info.CurrenciesByCode[market.Settle]
-	info.CurrByCodeLock.Unlock()
-	unit, unitErr := execution.InstrumentFromBanexgMarket(symbol, market, settlement)
+	settlement := exg.CurrencyByCode(exchange, market.Settle)
+	unit, unitErr := execution.InstrumentFromBanexgMarket(symbol, market, settlement, banexgRules(exchange.Info().ID, market))
+	unit = unit.Plain() // this replay path still uses the flat fee model
 	if unitErr != nil {
 		return unit, unitErr
 	}
@@ -588,8 +639,8 @@ func mergeMixedReplayUnits(base, extra map[int32]execution.Instrument) (map[int3
 	return units, nil
 }
 
-func mixedReplayExecutionSubscriptions(c runner.Config, catalog *data.DataSourceCatalog, symbol *orm.ExSymbol) []*orm.Subscription {
-	subs := []*orm.Subscription{{Source: c.Prices.Source, TimeFrame: c.Prices.TimeFrame, Fields: []string{c.Prices.Field}, ExSymbol: symbol}}
+func mixedReplayExecutionSubscriptions(c runner.Config, catalog *data.DataSourceCatalog, symbol *orm.Instrument) []*orm.Subscription {
+	subs := []*orm.Subscription{{Source: c.Prices.Source, TimeFrame: c.Prices.TimeFrame, Fields: []string{c.Prices.Field}, Ins: symbol}}
 	if c.Manifest.Costs.FundingPolicy == "required-stream" || c.Manifest.Costs.FundingPolicy == "storage" {
 		fundingTF := "event"
 		fundingWarm := 0
@@ -601,7 +652,7 @@ func mixedReplayExecutionSubscriptions(c runner.Config, catalog *data.DataSource
 				}
 			}
 		}
-		subs = append(subs, &orm.Subscription{Source: c.FundingSource, TimeFrame: fundingTF, WarmupNum: fundingWarm, Fields: []string{"rate"}, ExSymbol: symbol})
+		subs = append(subs, &orm.Subscription{Source: c.FundingSource, TimeFrame: fundingTF, WarmupNum: fundingWarm, Fields: []string{"rate"}, Ins: symbol})
 	}
 	return subs
 }

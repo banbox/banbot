@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/shopspring/decimal"
 	"math"
 	"sort"
 )
@@ -16,11 +16,11 @@ import (
 type ExecutionConfig struct {
 	OrderMode                                                         execution.OrderMode
 	ProtectionMode                                                    execution.ProtectionMode
-	NearLimitBPS                                                      decimal.Decimal
+	NearLimitBPS                                                      dnum.Dec
 	PaperFillModel                                                    execution.PaperFillModel
 	StorePath, SenderLeaseDir, HistoryPath                            string
 	Instruments                                                       map[int32]execution.Instrument
-	MarginRate, MaxAccountMargin, MaxVirtualGross, StrategyGrossLimit decimal.Decimal
+	MarginRate, MaxAccountMargin, MaxVirtualGross, StrategyGrossLimit dnum.Dec
 }
 
 // AccountSink routes through the same process-owned ledger/coordinator as P4.
@@ -43,7 +43,7 @@ type AccountSink struct {
 	QuoteTTLMS                      int64
 	DriftThreshold                  float64
 	observed                        map[string]execution.VisibleQuote
-	marks                           map[string]decimal.Decimal
+	marks                           map[string]dnum.Dec
 	previous                        *factor.TargetPortfolio
 	previousAllocation              *factor.PortfolioTarget
 	acceptedPolicy                  map[string]accountAcceptedProposal
@@ -63,7 +63,7 @@ func (s *AccountSink) RegisterExecution() error {
 		return errors.New("runner: explicit factor strategy policy required")
 	}
 	risk := s.Risk
-	risk.StrategyGrossLimits = map[execution.StrategyID]decimal.Decimal{execution.StrategyID(s.StrategyID): cap}
+	risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{execution.StrategyID(s.StrategyID): cap}
 	if err := s.Account.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		return err
 	}
@@ -99,9 +99,9 @@ func (s *AccountSink) ObserveQuote(ctx context.Context, sid int32, q backtest.Qu
 		return errors.New("runner: chosen paper fill model requires an explicitly observed finite bid/ask")
 	}
 	if s.marks == nil {
-		s.marks = map[string]decimal.Decimal{}
+		s.marks = map[string]dnum.Dec{}
 	}
-	s.marks[i.ID] = decimal.NewFromFloat(q.Price)
+	s.marks[i.ID] = dnum.NewFromFloat(q.Price)
 	if s.observed == nil {
 		s.observed = map[string]execution.VisibleQuote{}
 	}
@@ -109,7 +109,7 @@ func (s *AccountSink) ObserveQuote(ctx context.Context, sid int32, q backtest.Qu
 	if spreadValid {
 		bid, ask = q.Bid, q.Ask
 	}
-	s.observed[i.ID] = execution.VisibleQuote{Bid: decimal.NewFromFloat(bid), Ask: decimal.NewFromFloat(ask), AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: q.AtMS + s.QuoteTTLMS, Bar: q.AtMS}
+	s.observed[i.ID] = execution.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: q.AtMS + s.QuoteTTLMS, Bar: q.AtMS}
 	if s.paperMarket != nil {
 		s.paperMarket.observe(i.ID, s.observed[i.ID])
 	}
@@ -152,7 +152,7 @@ func (s *AccountSink) StrategyState(ctx context.Context, now int64) (backtest.St
 			return state, errors.New("runner: strategy NAV mark unavailable")
 		}
 		nav = nav.Add(lot.EquityValue(mark))
-		state.Quantities[sid] += decimal.NewFromInt(lot.SignedSteps).Mul(lot.Instrument.QuantityStep).Mul(lot.Instrument.ContractSize).InexactFloat64()
+		state.Quantities[sid] += dnum.NewFromInt(lot.SignedSteps).Mul(lot.Instrument.QuantityStep).Mul(lot.Instrument.ContractSize).InexactFloat64()
 	}
 	state.NAV = nav.InexactFloat64()
 	totals, err := s.application().StrategyTotals(ctx, id)
@@ -243,10 +243,10 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 		if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || math.IsNaN(q.Price) || math.IsInf(q.Price, 0) {
 			return errors.New("runner: unavailable executable quote")
 		}
-		price := decimal.NewFromFloat(q.Price)
+		price := dnum.NewFromFloat(q.Price)
 		bid, ask := price, price
 		if q.Bid > 0 && q.Ask >= q.Bid && !math.IsInf(q.Bid, 0) && !math.IsInf(q.Ask, 0) {
-			bid, ask = decimal.NewFromFloat(q.Bid), decimal.NewFromFloat(q.Ask)
+			bid, ask = dnum.NewFromFloat(q.Bid), dnum.NewFromFloat(q.Ask)
 		} else if s.Paper == nil && s.VisibleQuote == nil {
 			return errors.New("runner: live execution requires a visible bid/ask spread")
 		}
@@ -266,7 +266,7 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 			if !visible.Bid.IsPositive() || visible.Ask.LessThan(visible.Bid) || visible.AtMS < sp.ExecutableAt || visible.AtMS > visible.ReceivedMS || visible.ReceivedMS > now || visible.ValidUntilMS <= now || now >= sp.ExpireAt {
 				return errors.New("runner: fetched bid/ask is stale, unavailable or outside target window")
 			}
-			ticks := visible.Bid.Add(visible.Ask).Mul(decimal.RequireFromString("0.5")).Div(i.PriceTick).Floor()
+			ticks := visible.Bid.Add(visible.Ask).Mul(dnum.RequireFromString("0.5")).Div(i.PriceTick).Floor()
 			price = ticks.Mul(i.PriceTick)
 			if price.LessThan(visible.Bid) || price.GreaterThan(visible.Ask) {
 				return errors.New("runner: bid/ask has no compatible execution tick")
@@ -274,14 +274,14 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 			request.DecisionMS = now
 		}
 		wTarget := targetsToExecute[sid]
-		qty := decimal.NewFromFloat(wTarget).Mul(decimal.NewFromFloat(sp.Budget.NAV)).Div(price).Div(i.ContractSize)
+		qty := dnum.NewFromFloat(wTarget).Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price).Div(i.ContractSize)
 		steps, err := execution.QuantitySteps(qty, i.QuantityStep)
 		if err != nil {
 			return err
 		}
 		if heldSteps != nil && wTarget != 0 {
 			if curSteps := heldSteps[sid]; curSteps != 0 {
-				curQty := decimal.NewFromInt(curSteps).Mul(i.QuantityStep).Mul(i.ContractSize).InexactFloat64()
+				curQty := dnum.NewFromInt(curSteps).Mul(i.QuantityStep).Mul(i.ContractSize).InexactFloat64()
 				wCur := curQty * price.InexactFloat64() / driftValNAV
 				if wCur*wTarget > 0 && math.Abs(wTarget-wCur) < s.DriftThreshold {
 					steps = curSteps
@@ -373,7 +373,7 @@ func (s *AccountSink) ObserveFunding(ctx context.Context, f backtest.Funding, no
 	if !visible || quote.AtMS < 0 || quote.AtMS > f.AtMS || quote.ReceivedMS < quote.AtMS || quote.ReceivedMS > now || f.AvailableAt < f.AtMS || math.IsNaN(f.Rate) || math.IsInf(f.Rate, 0) {
 		return errors.New("runner: invalid funding chronology or rate")
 	}
-	_, err := s.Account.ApplyPaperFunding(ctx, execution.PaperFundingObservation{ID: f.ID, Instrument: i, Mark: mark, Rate: decimal.NewFromFloat(f.Rate), AtMS: f.AtMS, AvailableAt: f.AvailableAt}, now)
+	_, err := s.Account.ApplyPaperFunding(ctx, execution.PaperFundingObservation{ID: f.ID, Instrument: i, Mark: mark, Rate: dnum.NewFromFloat(f.Rate), AtMS: f.AtMS, AvailableAt: f.AvailableAt}, now)
 	return err
 }
 
@@ -403,12 +403,12 @@ func (s *AccountSink) ObserveFundingRecord(ctx context.Context, r factor.Version
 	if !ok || id == "" || r.EventTime < 0 || r.EventTime > now || r.AvailableAt > now || r.IngestedAt > now {
 		return errors.New("runner: incomplete/unavailable authoritative funding settlement")
 	}
-	parse := func(key string) (decimal.Decimal, error) {
+	parse := func(key string) (dnum.Dec, error) {
 		raw, ok := r.Series.Values[key].(string)
 		if !ok {
-			return decimal.Zero, fmt.Errorf("runner: funding %s requires an exact decimal string", key)
+			return dnum.Zero, fmt.Errorf("runner: funding %s requires an exact decimal string", key)
 		}
-		return decimal.NewFromString(raw)
+		return dnum.NewFromString(raw)
 	}
 	mark, err := parse("mark")
 	if err != nil {

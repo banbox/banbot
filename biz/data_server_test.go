@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -21,14 +22,13 @@ import (
 )
 
 func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
-	state := orm.NewSymbolStateWithIdentity("test-exchange", banexg.MarketSpot)
-	if err := state.SetExSymbols([]*orm.ExSymbol{{ID: 7, Exchange: "test-exchange", Market: banexg.MarketSpot, Symbol: "BTC/USDT"}}); err != nil {
+	state := orm.NewCatalogForVenue("test-exchange")
+	if err := state.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "test-exchange", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{
+	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
 		ID: "test-exchange", MarketType: banexg.MarketSpot,
-		Markets: banexg.MarketMap{"BTC/USDT": {Symbol: "BTC/USDT", Type: banexg.MarketSpot, Spot: true}},
-	}}
+	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"BTC/USDT": {Symbol: "BTC/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	var gotName, gotMarket string
 	cleaned := 0
 	server, err := NewDataServer(func(_ context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
@@ -38,7 +38,7 @@ func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	RegisterFeaGenerator("data-server-test", func([]*orm.ExSymbol, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
+	RegisterFeaGenerator("data-server-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
 	exs, _, cleanup, resolveErr := server.resolveFeatures(context.Background(), &SubReq{
 		Exchange: "test-exchange", Market: banexg.MarketSpot, Codes: []string{"BTC/USDT", "BTC/USDT"}, Task: "data-server-test",
 	})
@@ -60,7 +60,7 @@ func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
 func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 	cleaned := 0
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
-		return &data.RuntimeDeps{Symbols: orm.NewSymbolState(), Exchange: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}}, func() { cleaned++ }, nil
+		return &data.RuntimeDeps{Symbols: orm.NewCatalog(), Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}, func() { cleaned++ }, nil
 	}, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 
 func TestFeatureGeneratorSnapshotCannotMutateRegistry(t *testing.T) {
 	const task = "data-server-registry-snapshot-test"
-	gen := func([]*orm.ExSymbol, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil }
+	gen := func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil }
 	RegisterFeaGenerator(task, gen)
 	if got, ok := GetFeaGenerator(task); !ok || got == nil {
 		t.Fatal("registered feature generator was not found")
@@ -92,8 +92,8 @@ func TestDataServerRejectsMismatchedRuntimeIdentity(t *testing.T) {
 	cleaned := false
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return &data.RuntimeDeps{
-			Symbols:  orm.NewSymbolStateWithIdentity("other", banexg.MarketSpot),
-			Exchange: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "other", MarketType: banexg.MarketSpot}},
+			Symbols:  orm.NewCatalogForVenue("other"),
+			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "other", MarketType: banexg.MarketSpot}}),
 		}, func() { cleaned = true }, nil
 	}, zap.NewNop())
 	if err != nil {
@@ -111,14 +111,13 @@ func TestDataServerRejectsMismatchedRuntimeIdentity(t *testing.T) {
 }
 
 func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
-	state := orm.NewSymbolStateWithIdentity("serve-exchange", banexg.MarketSpot)
-	if err := state.SetExSymbols([]*orm.ExSymbol{{ID: 8, Exchange: "serve-exchange", Market: banexg.MarketSpot, Symbol: "ETH/USDT"}}); err != nil {
+	state := orm.NewCatalogForVenue("serve-exchange")
+	if err := state.SetInstruments([]*orm.Instrument{{ID: 8, Scope: "serve-exchange", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{
+	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
 		ID: "serve-exchange", MarketType: banexg.MarketSpot,
-		Markets: banexg.MarketMap{"ETH/USDT": {Symbol: "ETH/USDT", Type: banexg.MarketSpot, Spot: true}},
-	}}
+	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"ETH/USDT": {Symbol: "ETH/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	cleaned := make(chan struct{}, 1)
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return &data.RuntimeDeps{Symbols: state, Exchange: exchange}, func() { cleaned <- struct{}{} }, nil
@@ -126,7 +125,7 @@ func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	RegisterFeaGenerator("data-server-serve-test", func([]*orm.ExSymbol, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
+	RegisterFeaGenerator("data-server-serve-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
 	serveDone := make(chan *errs.Error, 1)
 	go func() { serveDone <- server.Serve(context.Background(), "127.0.0.1:0") }()
 	deadline := time.Now().Add(time.Second)
@@ -167,14 +166,13 @@ func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
 }
 
 func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
-	state := orm.NewSymbolStateWithIdentity("stop-exchange", banexg.MarketSpot)
-	if err := state.SetExSymbols([]*orm.ExSymbol{{ID: 9, Exchange: "stop-exchange", Market: banexg.MarketSpot, Symbol: "SOL/USDT"}}); err != nil {
+	state := orm.NewCatalogForVenue("stop-exchange")
+	if err := state.SetInstruments([]*orm.Instrument{{ID: 9, Scope: "stop-exchange", Kind: orm.KindSpot, Symbol: "SOL/USDT", Base: "SOL", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{
+	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
 		ID: "stop-exchange", MarketType: banexg.MarketSpot,
-		Markets: banexg.MarketMap{"SOL/USDT": {Symbol: "SOL/USDT", Type: banexg.MarketSpot, Spot: true}},
-	}}
+	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"SOL/USDT": {Symbol: "SOL/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return &data.RuntimeDeps{Symbols: state, Exchange: exchange}, func() {}, nil
 	}, zap.NewNop())
@@ -182,7 +180,7 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	started, release := make(chan struct{}), make(chan struct{})
-	RegisterFeaGenerator("data-server-stop-test", func([]*orm.ExSymbol, *SubReq, FeaFeeder_SubFeaturesServer) error {
+	RegisterFeaGenerator("data-server-stop-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error {
 		close(started)
 		server.Stop() // A callback must be able to stop its owner without self-waiting.
 		<-release

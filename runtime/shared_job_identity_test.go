@@ -16,7 +16,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	var callbacks []string
 	jobs := func() (*strat.StratJob, *strat.StratJob) {
 		build := func(tf string) *strat.StratJob {
-			j := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default", CloseLong: true, CloseShort: true}
+			j := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default", CloseLong: true, CloseShort: true}
 			j.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 			j.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 			j.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {

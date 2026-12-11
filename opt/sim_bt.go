@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -45,7 +44,13 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestF
 	cfg := snapshot.View()
 
 	logPath := filepath.Join(args.InPath, "out.log")
-	sections, err := parseLogFile(logPath, cfg.MarketType, cfg.TimeRange.EndMS)
+	// the log lists the pairs of a section as written (core.FormatPairGroups); one market keeps them unambiguous
+	labels := cfg.MarketLabels()
+	if len(labels) != 1 {
+		return errs.NewMsg(errs.CodeNotSupport, "simulation from a backtest log works on one market, the config has %d (%s)",
+			len(labels), strings.Join(labels, ", "))
+	}
+	sections, err := parseLogFile(logPath, cfg.TimeRange.EndMS)
 	if err != nil {
 		return err
 	}
@@ -125,7 +130,7 @@ func sectionPairs(pairMap map[string]bool, strict bool) []string {
 }
 
 // parseLogFile 解析日志文件，提取每个回测区间的信息
-func parseLogFile(logPath, market string, endMS int64) ([]*BTSection, *errs.Error) {
+func parseLogFile(logPath string, endMS int64) ([]*BTSection, *errs.Error) {
 	file, err := os.Open(logPath)
 	if err != nil {
 		return nil, errs.New(errs.CodeIOReadFail, err)
@@ -136,7 +141,7 @@ func parseLogFile(logPath, market string, endMS int64) ([]*BTSection, *errs.Erro
 	var sec *BTSection
 
 	bulkReg := regexp.MustCompile(`bulk down (\w+) \d+ pairs [\d-]+ \d+:\d+:\d+-(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
-	pairReg := regexp.MustCompile(`(\w+)\(\d+\): (.+)`)
+	pairReg := regexp.MustCompile(`^\(\d+\): (.+)$`)
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -165,24 +170,9 @@ func parseLogFile(logPath, market string, endMS int64) ([]*BTSection, *errs.Erro
 			}
 		} else if sec != nil {
 			// 解析交易品种
-			if matches = pairReg.FindStringSubmatch(line); len(matches) > 2 {
-				quote := matches[1]
-				suffix := "/" + quote
-				codes := strings.Split(matches[2], " ")
-				isInverse := false
-				if market == banexg.MarketLinear {
-					suffix += ":" + quote
-				} else if market == banexg.MarketInverse {
-					isInverse = true
-				}
-				for _, p := range codes {
-					if p != "" {
-						pair := p + suffix
-						if isInverse {
-							pair += ":" + p
-						}
-						sec.PairMap[pair] = true
-					}
+			if matches = pairReg.FindStringSubmatch(line); len(matches) > 1 {
+				for _, pair := range strings.Fields(matches[1]) {
+					sec.PairMap[pair] = true
 				}
 			}
 		}

@@ -1,6 +1,6 @@
 banbot has a wide range of configuration options. By default, these are configured through the `yaml` configuration file.
 
-The maintained field reference, including optional factor, account and historical replay examples, is [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml). See the [v0.5 compatibility comparison](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md) for exact key changes. Optional example blocks must be selected for the intended mode and filled with actual resources.
+The maintained field reference, including optional factor, account and historical replay examples, is [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml). See the [configuration compatibility comparison](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md) for exact key changes. Optional example blocks must be selected for the intended mode and filled with actual resources.
 
 ## Data Directory
 
@@ -55,11 +55,21 @@ name: local  # Bot name, used to distinguish different bots in message notificat
 env: dry_run  # Field reference; see live environment/market restrictions below this template
 leverage: 2  # Leverage ratio, only valid in the futures market
 limit_vol_secs: 5  # The expiration time for the order book price based on trading volume, in seconds, default is 10
-put_limit_secs: 120  # Expected fill horizon for submitting limit orders, seconds; runtime default is 180 (ignored on the execution live path)
+put_limit_secs: 180  # Expected fill horizon for submitting limit orders, seconds; runtime default is 180 (ignored on the execution live path)
 account_pull_secs: 60  # The interval in seconds for regularly updating account balance and positions, default is 60 seconds.
-market_type: spot  # Market type: spot for spot trading, linear for USDT-margined contracts, inverse for coin-margined contracts, option for options contracts
-extra_markets: [spot]  # Additional market types admitted on the same exchange: spot/linear/inverse/margin/option; entries equal to market_type are ignored; off by default
-contract_type: swap  # swap for perpetual contracts, future for expiring contracts
+markets:  # Markets, required; each key is a market label of your choice, see "Markets, Venues and Accounts" below
+  crypto:
+    venue: binance  # One venue for market data and orders; data and broker can also be set separately
+    type: spot  # Market type: spot, margin, linear for USDT-margined contracts, inverse for coin-margined contracts, option for options contracts
+    quote: [USDT, TUSD]  # Only trade instruments quoted in these currencies; also the quote preference when short names are expanded
+venues:  # Venue parameters, keyed by venue id
+  binance:  # Parameters for initializing the venue via banexg, keys will be automatically converted from snake_case to CamelCase.
+    # proxy: http://127.0.0.1:10808  # Proxy URL; no disables the proxy; auto-detected when unset, see Network Proxy below
+    fees:
+      linear:  # linear/inverse/main(spot or margin)
+        taker: 0.0005
+        maker: 0.0002
+base_currency: USDT  # Base currency: stake amounts, wallets and account equity are expressed in it
 odbook_ttl: 1000  # Order book expiration time, in milliseconds, default is 500 (ignored on the execution live path)
 concur_num: 2  # Concurrent number of symbol candle downloads, default is 2 symbols
 order_type: market  # Order type: market for market orders, limit for limit orders
@@ -75,8 +85,17 @@ take_over_strat: ma:demo # The strategy for taking over user orders during real 
 close_on_stuck: 20 # If no K-line is received within 20 minutes, all positions will be closed. The default value is 20. (Only valid for live trading)
 open_vol_rate: 1  # Maximum allowed open order quantity / average candle volume ratio when not specifying order quantity, default is 1
 min_open_rate: 0.5  # Minimum open order ratio, allows order if balance / per order amount exceeds this ratio when balance is insufficient, default is 0.5 (50%)
-low_cost_action: ignore # Action when stake amount < the minimum amount: ignore/keepBig/keepAll
 max_simul_open: 0 # Maximum number of simultaneously open orders on one candlestick
+order_guard: # Live order-submission safety policy (optional, defaults shown); see "Order submission failure policy" in live_trading
+  max_orders: 300 # Orders per account within the window before the account halts and stops sending; negative disables
+  window_secs: 60 # Sliding window of the rate guard
+  throttle_attempts: 4 # Sends of a rate-limited order, the first included
+  throttle_base_ms: 250 # First backoff, doubled each attempt, with jitter
+  throttle_cap_ms: 4000 # Largest single backoff
+  throttle_total_ms: 10000 # Largest total backoff per order
+  protection_retry_secs: 60 # Wait before a refused stop-loss/take-profit exit fires again
+  protection_attempts: 3 # Sends of a stop-loss/take-profit exit before it is given up
+  unknown_deadline_secs: 900 # An order whose outcome stays unknown this long is reported as a typed failure (it keeps being reconciled, never resent)
 bt_net_cost: 15  # Order delay in backtest, can be used to simulate slippage, in seconds, default is 15
 bt_strict: false  # Strict historical checks; ordinary backtests also use stable ordering
 bt_slippage_bps: 0  # One-sided adverse slippage (bp) on market/stop fills, default 0 (off)
@@ -89,7 +108,11 @@ order_bar_max: 500  # Find the maximum number of bars for forward simulation fro
 ntp_lang_code: none  # NTP (Network Time Protocol) real-time synchronization. The default is `none`(disabled). Supported codes: zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, and global (indicating global NTP servers such as Google, Apple, Facebook, etc.).
 wallet_amounts:  # Wallet balance, used for backtesting
   USDT: 10000
-stake_currency: [USDT, TUSD]  # Limit trading pairs to those priced in these currencies
+# Fixed conversion rates (optional): "FROM/TO": how many TO one FROM is worth. Only for pairs no price series
+# covers (e.g. a peg); other pairs use the stored price of an instrument quoting the pair. With no rate the
+# affected orders are rejected and the account value is reported as unavailable, never counted as 0.
+# fx_rates:
+#   USD/CNY: 7.2
 fatal_stop:  # Global stop loss, forbids order placement when total loss reaches these limits
   '1440': 0.1  # 10% loss in a day
   '180': 0.2  # 20% loss in 3 hours
@@ -101,6 +124,7 @@ run_timeframes: [5m]  # All allowed timeframes for the bot. The strategy will ch
 run_policy:  # The strategy to run, multiple strategies can run simultaneously or a strategy can be run with different parameters
   - engine: time_series
     name: Demo  # Strategy name
+    # markets: [crypto]  # Market labels this policy runs on; omitted = every market
     run_timeframes: [5m]  # Timeframes supported by this strategy, overrides the root run_timeframes when provided
     refine_tf: 1m  # Matching period, a string or a number, where a number represents a reduction factor relative to timeframes: '1m', '5m', '3-6', 5
     filters:  # All filters from pairlists can be used
@@ -183,36 +207,23 @@ accounts:
     max_stake_amt: 0  #  Max allowed stake amount per order
     max_pair: 0  # max pairs number for this account
     max_open_orders: 0  # max open orders for this account
-    binance:
-      prod:  # API key and secret for production network, required when env is set to prod
-        api_key: ${bnb_user1_key}
-        api_secret: ${bnb_user1_secret}
-      test:  # API key and secret for test network, required when env is set to test
-        api_key: vvv
-        api_secret: vvv
-    okx:
-      prod:
-        api_key: ${okx_user1_key}
-        api_secret: ${okx_user1_secret}
-        password: ${okx_user1_password}
-    bybit:
-      prod:
-        api_key: ${bybit_user1_key}
-        api_secret: ${bybit_user1_secret}
+    venue: binance  # Venue this account trades on; it must be the trading venue of a market; optional when the markets have exactly one trading venue
+    prod:  # API key and secret for production network, required when env is set to prod
+      api_key: ${bnb_user1_key}
+      api_secret: ${bnb_user1_secret}
+      # password: ${bnb_user1_password}  # For venues that need a trading password / passphrase
+      # uid: '123456'  # account / user id, when the venue needs one
+      # token: ${user1_token}  # access token, when the venue needs one
+      # extra: {refresh_token: ${user1_refresh}}  # venue-specific account options, passed to the venue as they are (keys converted from snake_case to CamelCase)
+    test:  # API key and secret for test network, required when env is set to test
+      api_key: vvv
+      api_secret: vvv
     rpc_channels:  # send msg to social app(or control with commands)
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # password & role for dashboard ui
       pwd: abc
       role: admin  # admin/guest
-exchange:  # Exchange configuration
-  name: binance  # The exchange being used
-  binance:  # Parameters for initializing the exchange via banexg, keys will be automatically converted from snake_case to CamelCase.
-    # proxy: http://127.0.0.1:10808  # Proxy URL; no disables the proxy; auto-detected when unset, see Network Proxy below
-    fees:
-      linear:  # linear/inverse/main(spot or margin)
-        taker: 0.0005
-        maker: 0.0002
 database:  # Database configuration, supports QuestDB and TimescaleDB
   retention: all
   max_pool_size: 50
@@ -320,12 +331,206 @@ llm_models:  # LLM model configs keyed by model name; called explicitly by strat
 
 ```
 
-The block above is a field reference, not a runnable live configuration. Default Hub live entry does not support `market_type: spot`, `env: test`, or inverse contracts. Ordinary `trade`, including pure time-series, uses the shared Hub and requires `prod` / `dry_run` linear perpetuals plus complete account execution declarations. Changing only `env: prod` does not make this template runnable. Follow [shared accounts and Hub](./execution.md) for instruments, funding, risk, store, sender leases, and accounts, then start Hub first.
+The block above is a field reference, not a runnable live configuration. Default Hub live entry does not support `env: test`. Ordinary `trade`, including pure time-series, uses the shared Hub and requires `prod` / `dry_run` plus complete account execution declarations; spot, shares, linear and inverse contracts are registered per instrument, while options and physically delivered contracts are refused per instrument. Changing only `env: prod` does not make this template runnable. Follow [shared accounts and Hub](./execution.md) for instruments, funding, risk, store, sender leases, and accounts, then start Hub first.
 
+
+## Markets, Venues and Accounts
+
+`markets` declares every market a runtime trades and researches: at least one, and several can be configured together. There is no "current exchange" or "primary market". Each key is a market label you choose (it must match `^[a-z][a-z0-9_]*$`); markets are processed in the sorted order of their labels. A venue id is the name the venue is registered under in banexg (for example `binance`, `okx`, `bybit`, `tushare`, `eodhd`, `longbridge`). The legacy keys rejected when upgrading from 0.3.x and rewrite examples are in [Upgrading to 0.4.x · configuration](./upgrade_0_4.md#config).
+
+| Key | Meaning |
+| --- | --- |
+| `adjust` | Price adjustment of bars at read time: `none`, `pre` (default, dynamic forward adjustment: the newest bar is the raw tradable price; on an ex-date or contract roll the warm-up is replayed and stop-loss/take-profit levels are rescaled) or `post`. Bars are always stored raw; see [Adjustment](./adjustment.md) |
+| `roll` | Continuous-futures roll rule (futures only): `rule` (`lead` default / `calendar` / `venue`), `rank`, `lead_days`, `expiry_days`, `guard_days`, `close_retry_bars` (see [the roll table](./continuous_futures.md#roll_table)); `run_policy[].roll` (`auto` default / `manual` / `close_only`) decides what happens to positions at a roll, see [continuous futures](./continuous_futures.md#roll_policy) |
+| `profile` | Rule profile (trading calendar, lot size, T+N, fee template). Built in: `bond`, `cn_future`, `cn_stock`, `crypto`, `forex`, `hk_stock`, `us_future`, `us_stock` |
+| `venue` | Shorthand for a venue that serves both market data and orders; cannot be combined with `data`/`broker` |
+| `data` | Venue for market data and reference data; it must be able to serve K-lines |
+| `broker` | Venue orders are sent to; it must support trading. Without it the market can only be researched and backtested |
+| `type` | The venue's market type: `spot`, `margin`, `linear` (USDT-margined contracts), `inverse` (coin-margined contracts), `option`; the venue's default when omitted |
+| `asset` | Asset class filter: `crypto`, `stock`, `etf`, `index`, `future`, `forex`, `cfd`, `bond` |
+| `kind` | Contract form filter: `spot`, `perp` (perpetual), `future` (dated contract), `option`. A single `perp` or `future` also restricts the venue connection to that contract type |
+| `quote` | Quote currency filter; also the quote preference order used when a short instrument name is expanded |
+| `settle` | Settlement currency filter |
+| `options` | Venue parameters that apply to this market only, on top of `venues.<venue id>` |
+
+Task-oriented guidance for several markets is in [Multi-market configuration](./multi_market.md). `asset`, `kind`, `quote` and `settle` do not restrict anything when empty, and accept one value (`quote: USDT`) or a list (`quote: [USDT, USDC]`).
+
+Related root keys:
+
+- `venues.<venue id>`: parameters passed to banexg when the venue is created; keys are converted from snake_case to CamelCase (for example `proxy`, `fees`, the `api_key` of a data venue; `market_snapshot` is the historical market table snapshot used by backtests).
+- `base_currency`: the currency stake amounts, wallets and account equity are expressed in.
+- `run_policy[].markets`: the market labels the policy runs on.
+- `accounts.<account name>`: `venue` (the trading venue) with the `prod`/`test` credentials beside it. The credential fields are `api_key`, `api_secret`, `password`, `uid` (account / user id), `token` (access token) and `extra` (venue-specific account options, passed to the venue as they are with keys converted from snake_case to CamelCase, for example `refresh_token`). The venue declares which fields are required: a non-empty `prod`/`test` block is checked against its venue when the configuration is loaded; an empty or absent block is legal (paper / dry-run accounts). Exports and desensitized dumps mask every credential field except `uid`, and every value under `extra`.
+
+#### Defaults
+
+- `profile`: may be omitted when the label itself is a built-in profile (the label is used); any other label needs `profile`.
+- `base_currency`: when omitted it is derived only if the first `quote` of every market that declares `quote` is the same currency; otherwise it is required.
+- Account `venue`: may be omitted when the markets have exactly one trading venue; with several trading venues an account that carries credentials must set it. An account with neither credentials nor `venue` is a paper account that can trade every market in `dry_run` and backtests.
+- `run_policy[].markets`: when omitted the policy runs on every market.
+
+#### How instrument names are resolved
+
+`pairs`, `run_policy[].pairs` and the keys of `pair_params` accept:
+
+1. the venue's full symbol: `BTC/USDT` (spot), `BTC/USDT:USDT` (USDT-margined perpetual), `600519.SH`, `AAPL.US`;
+2. a short name (base currency or code): it is expanded to exactly one instrument through the venue's market table and the local instrument master, preferring the market's `quote` and then `base_currency`. For example `BTC` becomes `BTC/USDT:USDT` in a `linear` market with `quote: USDT`.
+
+Names are resolved at startup: root `pairs` are looked up in every market in label order, a policy's `pairs` only in that policy's markets; a policy creates jobs only for instruments of its own markets. One symbol may belong to several markets (for example two markets both list `AAA`); they are separate instruments (different sids). A bare name selects the instrument in every market that lists it, while `label@symbol` (for example `us@AAA`) selects only that market's instrument. Interfaces that need a single instrument (scripts, command-line arguments) fail on a cross-market symbol without a label with `symbol X is ambiguous: markets a, b; pass the market label`.
+
+#### Common validation errors
+
+These errors are reported when the configuration is loaded, without any network access:
+
+| Situation | Key part of the error |
+| --- | --- |
+| `exchange`, `market_type`, `contract_type`, `extra_markets` or `stake_currency` is still present | `` `<key>` is no longer a configuration key ``, with the replacement |
+| Credentials still nested under the venue name (`accounts.<name>.<venue>.prod`) | `credentials are no longer nested under the venue name` |
+| `markets` is missing | `` `markets` is required `` |
+| Invalid label; unknown key under `markets.<label>` | `a market label must match ...`; `... is not a market key` |
+| `venue` together with `data`/`broker`; no data venue | `use either venue ... or data with an optional broker`; `a data venue is required` |
+| Venue id is not registered | `unknown venue ...`, with the registered venues |
+| Data venue cannot serve K-lines; broker cannot trade | `cannot serve klines`; `cannot trade` |
+| Label is not a built-in profile and `profile` is missing; unknown `profile` | `profile is required`; `unknown rule profile` |
+| `type`, `asset` or `kind` outside the allowed values | `unknown market type`; `unknown value` |
+| `base_currency` omitted and not derivable | `` `base_currency` is required `` |
+| Account `venue` is not the broker of any market; account with credentials lacks `venue` while there are several trading venues | `is not the broker of any market`; `venue is required` |
+| A non-empty `prod`/`test` block lacks a credential field its venue requires | `accounts.main.prod: venue longbridge requires credential token` |
+| Unknown key under `prod`/`test` (a typo such as `api_keyy`) | `... is not a credential key` |
+| `run_policy[].markets` names an unconfigured label | `unknown market` |
+
+Instrument names are resolved after the venue market tables are loaded and may fail with: the name is not an instrument of the listed markets (`is not an instrument of market`), a short name matches several equally preferred instruments (`is ambiguous in market`; write the full symbol or set the market's `quote`), or a single-instrument lookup of a symbol listed by several markets carries no market label (`is ambiguous: markets a, b`).
+
+#### Examples
+
+Each example below is a complete minimal configuration; replace `Demo` with a registered strategy, and the credentials are placeholders. The credential fields and extra parameters a venue needs are described in that venue's banexg documentation. The market type restrictions of the default live entry are described above.
+
+Example 1: Crypto only (binance USDT-margined perpetuals)
+
+```yaml
+name: crypto_perp
+env: dry_run
+markets:
+  crypto:  # the label is the built-in profile crypto
+    venue: binance  # market data and orders on the same venue
+    type: linear
+    kind: perp
+    quote: USDT
+venues:
+  binance:
+    fees:
+      linear: {taker: 0.0005, maker: 0.0002}
+base_currency: USDT  # optional: derived from quote
+leverage: 2
+stake_amount: 100
+wallet_amounts: {USDT: 10000}
+time_start: "20240101"
+time_end: "20250101"
+run_timeframes: [1h]
+run_policy:
+  - name: Demo
+pairs: [BTC, 'ETH/USDT:USDT']  # BTC expands to BTC/USDT:USDT through quote
+accounts:
+  main:  # one trading venue only, so venue may be omitted
+    prod: {api_key: vvv, api_secret: vvv}
+    test: {api_key: vvv, api_secret: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+Example 2: A-share research (a data venue only, no broker)
+
+```yaml
+name: ashare_research
+env: dry_run
+markets:
+  cn_stock:  # the label is the built-in profile cn_stock
+    data: tushare
+    asset: stock
+venues:
+  tushare:
+    api_key: your-tushare-token  # token of the data venue
+base_currency: CNY
+stake_amount: 20000
+wallet_amounts: {CNY: 1000000}
+time_start: "20220101"
+time_end: "20250101"
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [600519.SH, 000001.SZ]
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+Example 3: US stock live trading (data venue + broker + account)
+
+```yaml
+name: us_live
+env: prod
+markets:
+  us_stock:  # the label is the built-in profile us_stock
+    data: eodhd
+    broker: longbridge
+    asset: [stock, etf]
+venues:
+  eodhd:
+    api_key: your-eodhd-token
+base_currency: USD
+stake_amount: 2000
+run_timeframes: [1d]
+run_policy:
+  - name: Demo
+pairs: [AAPL.US, MSFT.US]
+accounts:
+  main:
+    venue: longbridge  # must be the broker of a market
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
+
+Example 4: Mixed (crypto + A shares + US stocks in one runtime)
+
+```yaml
+name: mixed
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+  cn_stock: {data: tushare, asset: stock}  # no broker: research / backtest only
+  us_stock: {data: eodhd, broker: longbridge, asset: [stock, etf]}
+venues:
+  tushare: {api_key: your-tushare-token}
+  eodhd: {api_key: your-eodhd-token}
+base_currency: USD
+stake_amount: 1000
+wallet_amounts: {USD: 100000}
+time_start: "20240101"
+time_end: "20250101"
+run_policy:
+  - name: Demo
+    markets: [crypto]  # runs on the crypto market only
+    run_timeframes: [1h]
+  - name: Demo
+    markets: [cn_stock, us_stock]
+    run_timeframes: [1d]
+pairs: [BTC, 600519.SH, AAPL.US]  # root pairs resolve across all markets; each policy takes the instruments of its own markets
+accounts:
+  crypto_acc:
+    venue: binance
+    prod: {api_key: vvv, api_secret: vvv}
+  stock_acc:
+    venue: longbridge
+    prod: {api_key: vvv, api_secret: vvv, token: vvv}
+database:
+  url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
+```
 
 ## Important details configuration
 #### Configure single order amount
 The minimum order amount depends on the exchange and currency pair, and is usually listed on the exchange support page.
+
+banbot has no global minimum order amount: the minimum order is decided by the rule set of the instrument (lot, quantity step, minimum quantity and minimum notional); a smaller order is rejected and reported to the strategy as `EvtOrderRejected` (`below_lot`, ...). Every stake (`stake_amount`, `LegalCost`) is an amount in `base_currency`; instruments quoted in another currency are converted at the FX rates.
 
 When the robot starts, it will automatically load the exchange market information, which includes the order amount and other restrictions for all varieties. BanBot uses an internal minimum stake constant of 5.5; exchange-specific quantity, precision, and notional limits still apply.
 
@@ -348,7 +553,7 @@ The default prod / dry-run path (shared account and Hub) does not run the legacy
 - `pairlists`: reported only when no static `pairs` is set (root or any `run_policy`) or `pairmgr.force_filters` is on; pairs are fixed at startup and must be listed in the configuration.
 - `pairmgr.cron` (periodic pair refresh and rotation does not run), `min_open_rate` (other than 0.5), `charge_on_bomb`, `margin_add_rate` (other than 0.66), `put_limit_secs` (other than 180), `odbook_ttl` (other than 500), `account_pull_secs` (other than 60), and `bt_in_live` (with a `cron`).
 
-Related: live `env: test` (testnet) and spot/margin/inverse markets are refused at startup; `--out` (kline/API dump) is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
+Related: live `env: test` (testnet) is refused at startup; `--out` (kline/API dump) is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
 
 #### Environment
 The optional values for `env` are:
@@ -359,17 +564,11 @@ The optional values for `env` are:
 Changing `env` is not historical-data isolation. Check database and market identities before switching networks; retain existing data and verify using separate configuration/databases.
 
 #### Product Filtering and Periodic Refresh
-In addition to configuring fixed products through `pairs`, you can also use `pairlists` to dynamically filter and determine trading products. If you want to enable this, make sure `pairs` is empty.
-
-`pairlists` provides several filters that can be used to filter products based on dimensions such as trading volume, price, volatility, liquidity, and correlation.
-
-If you need to periodically recalculate the product list, you can configure `pairmgr.cron`. When `force_filters` is set to `true`, the `pairlists` filters will be forcibly applied to `pairs` (the first filter is the pair producer and does not apply to a fixed list).
-
-To rank pairs as of each historical date (for example a monthly re-selection by volume), configure no `pairs` at the root or in any `run_policy`, put `VolumePairList` first in `pairlists` and set `pairmgr.cron` (6 fields including seconds; `0 0 0 1 * *` is the 1st of each month). Candidates come only from the current market list or `market_snapshot`; delisted pairs missing from it cannot be selected.
+In addition to configuring fixed products through `pairs`, you can also use a `universe` (`markets.<label>.universe` or `run_policy[].universe`) or `pairlists` to determine trading products dynamically. The source priority, producers, ranking, `pairmgr` refresh and back-test point-in-time semantics are described in [Universe](./universe.md); filter parameters are in [pair filters](./pair_filters.md). `pairmgr.cron` and `pairlists` only take effect in backtests; the default dry-run / live path fixes its pairs at startup, see "Settings not applied on the default Hub live path" above.
 
 A strategy only starts a job for a pair whose K-line quality score reaches its threshold (default 0.75); pairs below it are dropped with a warning. To keep a fixed universe whole, set `min_tf_score: 0` on that `run_policy`.
 
-Both `pairmgr` and `pairlists` support live trading and backtesting. If you enable them during backtesting, historical data will be used for filtering. Results still depend on historical coverage, market metadata, and configuration; equality with later live selections is not guaranteed.
+When `pairmgr` and `pairlists` are enabled in a backtest, historical data is used for filtering. Results still depend on historical coverage, market metadata, and configuration; equality with later live selections is not guaranteed.
 
 #### Real-Time Synchronization Settings
 When requesting authenticated exchange interfaces, a timestamp is generally required. If the local computer's time has a large deviation from the network time, it may cause the request to fail.
@@ -390,6 +589,7 @@ The optional values for `ntp_lang_code` are:
 You can configure multiple accounts in `accounts`, and each account can have different parameters.
 
 The parameters that can be configured for each account are:
+- `venue`: the venue this account trades on; `prod`/`test`: credentials for that environment (see "Markets, Venues and Accounts")
 - `no_trade`: Whether to prohibit trading for this account
 - `stake_rate`: Account sizing multiplier relative to the baseline; policy sizing uses `run_policy[].stake_rate`
 - `leverage`: Contract leverage
@@ -448,25 +648,9 @@ rpc_channels:
 ```
 > **Sending TimeFrame**: It's recommended to set `min_intv_secs` to avoid frequent email sending
 
-## Live Trading Scheduled Backtest Comparison Feature
-
-This feature allows scheduled execution of backtests during live trading and compares backtest order results with live trading orders to help confirm whether the strategy's performance in live trading meets expectations.
-
-### Configure Live Trading Backtest
-
-```yaml
-bt_in_live:
-  cron: "30 3 0 * * *"           # Cron expression (second minute hour day month weekday), execute at 00:03:30 daily
-  account: "user1"               # Specify the account to execute backtest
-  mail_to:                       # Email notification recipient list
-    - "trader1@example.com"
-    - "manager@example.com"
-```
-
-
 ## Factor and mixed configuration fields
 
-Configuration keeps the v0.5 root keys and run_policy list without requiring config_version. Ordinary YAML loading is read-only: it creates no backups and rewrites no files. Omitted engine retains legacy time-series and open parameter semantics; explicit engine: time_series or factor enables the new id/account/capital_weight semantics. capital_weight differs from stake_rate. Factors accept one run_timeframes. Enabled advanced fields reject unknown keys and invalid NULL.
+Configuration uses the root keys and the run_policy list without requiring config_version. Ordinary YAML loading is read-only: it creates no backups and rewrites no files. Omitted engine retains legacy time-series and open parameter semantics; explicit engine: time_series or factor enables the new id/account/capital_weight semantics. capital_weight differs from stake_rate. Factors accept one run_timeframes. Enabled advanced fields reject unknown keys and invalid NULL.
 
 | Path | Fields |
 | --- | --- |
@@ -512,11 +696,11 @@ This is an account overlay fragment; retain credentials. `history` is cold histo
 
 Use one spelling per field in each configuration file: declaring both `run_policy[].factor.archive` and `run_policy[].archive`, or the same account execution field in both root `accounts` and legacy `execution.accounts`, is a conflict. Across files, later layers still override earlier ones after aliases are normalized. Relative paths follow the file that supplied the final field. Canonical exports omit `config_version` and legacy wrappers.
 
-Existing v0.5 `timeframes` and `run_timeframes` keep their names. The v0.6-only `frequency` field uses `timeframe`; it has no alias. Legacy policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`. If a custom legacy parameter already uses `engine: factor` or `engine: time_series`, review that collision before upgrading.
+The period fields are `timeframes` and `run_timeframes`; factor configuration uses `timeframe` throughout and has no `frequency` alias. Policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`; if a custom parameter collides with a field of `engine: factor` or `engine: time_series`, review that collision.
 
 ## Network Proxy
 
-The exchange proxy is read from `exchange.<name>.proxy`:
+The venue proxy is read from `venues.<venue id>.proxy` (or the market's `options.proxy`):
 - A non-empty URL: that address is used.
 - `no`: no proxy is used.
 - Unset: the environment proxy is tried first, then the system proxy (on macOS via `scutil --proxy`); if none is found, no proxy is used. Auto-detection is resolved once per process.

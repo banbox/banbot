@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestPaperSourceMidEntryMarketExitChargesBothOptionSpreads(t *testing.T) {
 	for _, side := range []OrderSide{Buy, Sell} {
-		paper, err := NewPaperAdapterWithFillModel(intentPrice("2000"), decimal.Zero, decimal.Zero, PaperMidEntryMarketExit)
+		paper, err := NewPaperAdapterWithFillModel(intentPrice("2000"), dnum.Zero, dnum.Zero, PaperMidEntryMarketExit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,10 +58,10 @@ func TestPaperSourceMidEntryMarketExitChargesBothOptionSpreads(t *testing.T) {
 }
 
 func TestPaperBidAskModelAndUnknownModel(t *testing.T) {
-	if _, err := NewPaperAdapterWithFillModel(intentPrice("1000"), decimal.Zero, decimal.Zero, "magic"); err == nil {
+	if _, err := NewPaperAdapterWithFillModel(intentPrice("1000"), dnum.Zero, dnum.Zero, "magic"); err == nil {
 		t.Fatal("unknown paper assumption")
 	}
-	paper, _ := NewPaperAdapterWithFillModel(intentPrice("1000"), decimal.Zero, decimal.Zero, PaperBidAsk)
+	paper, _ := NewPaperAdapterWithFillModel(intentPrice("1000"), dnum.Zero, dnum.Zero, PaperBidAsk)
 	i := cashOption("call")
 	i.PriceTick = intentPrice("0.1")
 	o := OrderIntent{ID: "market", Instrument: i, Side: Buy, Steps: 1, SubmitAtMS: 10, Observation: ExecutionObservation{Price: intentPrice("5"), AtMS: 10, ValidUntilMS: 20}}

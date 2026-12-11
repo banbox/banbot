@@ -57,19 +57,29 @@ var compactTables = map[string]*TableCompactMeta{
 		StartupDelay:     90 * time.Second,
 		MinPendingRows:   128,
 	},
-	"calendars_q": {
-		LatestByKeys:     "market, start_ms",
-		SelectCols:       "ts, market, start_ms, stop_ms",
+	"calendar_day_q": {
+		LatestByKeys:     "calendar_id, trading_day",
+		SelectCols:       "ts, calendar_id, trading_day, sessions, half_day",
 		PartitionBy:      "YEAR",
-		DedupKeys:        "market, start_ms, ts",
+		DedupKeys:        "calendar_id, trading_day, ts",
 		CheckInterval:    6 * time.Hour,
 		FullScanInterval: 24 * time.Hour,
-		StartupDelay:     2 * time.Minute,
-		MinPendingRows:   64,
+		StartupDelay:     130 * time.Second,
+		MinPendingRows:   256,
+	},
+	"calendar_cov_q": {
+		LatestByKeys:     "calendar_id",
+		SelectCols:       "ts, calendar_id, tz, from_day, to_day, source, template, updated_ms",
+		PartitionBy:      "YEAR",
+		DedupKeys:        "calendar_id, ts",
+		CheckInterval:    12 * time.Hour,
+		FullScanInterval: 24 * time.Hour,
+		StartupDelay:     140 * time.Second,
+		MinPendingRows:   32,
 	},
 	"adj_factors_q": {
 		LatestByKeys:     "sid, sub_id, start_ms",
-		SelectCols:       "ts, sid, sub_id, start_ms, factor",
+		SelectCols:       "ts, sid, sub_id, start_ms, factor, share",
 		PartitionBy:      "MONTH",
 		DedupKeys:        "sid, sub_id, start_ms, ts",
 		CheckInterval:    12 * time.Hour,
@@ -77,25 +87,25 @@ var compactTables = map[string]*TableCompactMeta{
 		StartupDelay:     150 * time.Second,
 		MinPendingRows:   128,
 	},
-	"exsymbol_q": {
-		LatestByKeys:     "sid",
-		SelectCols:       "sid, ts, exchange, exg_real, market, symbol, combined, list_ms, delist_ms, agg_rules",
-		PartitionBy:      "YEAR",
-		DedupKeys:        "sid, ts",
-		CheckInterval:    12 * time.Hour,
-		FullScanInterval: 24 * time.Hour,
-		StartupDelay:     3 * time.Minute,
-		MinPendingRows:   32,
-	},
 }
 
 var compactTableOrder = []string{
 	"sranges_q",
 	"kline_un_q",
 	"ins_kline_q",
-	"calendars_q",
+	"calendar_day_q",
+	"calendar_cov_q",
 	"adj_factors_q",
-	"exsymbol_q",
+}
+
+// versionedMetaTables are the append-only metadata tables that share the metadata version highwater and the
+// process write lease of the compact tables but are never compacted: their old versions are history.
+var versionedMetaTables = map[string]bool{instrumentTableQ: true, aliasTableQ: true, corpActionTableQ: true}
+
+// isVersionedTable reports whether table is written with reserved metadata versions (compacted or not).
+func isVersionedTable(table string) bool {
+	_, ok := compactTables[table]
+	return ok || versionedMetaTables[table]
 }
 
 const (
@@ -247,7 +257,7 @@ func lockCompactTableReadExclusiveProcessAtRootForBackend(ctx context.Context, t
 	if !questDB {
 		return func() error { return nil }, nil
 	}
-	if _, ok := compactTables[table]; !ok {
+	if !isVersionedTable(table) {
 		return func() error { return nil }, nil
 	}
 	releaseProcessLock, err := acquireCompactProcessExclusiveLock(ctx, root, table)

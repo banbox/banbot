@@ -7,13 +7,11 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
@@ -23,12 +21,36 @@ import (
 
 type FuncMakeStrat = func(pol *config.RunPolicyConfig) *TradeStrat
 
+// stratFactories is the process-wide static strategy registration table
+// (code registration, not runtime state). Every State snapshots it at
+// construction and owns its own strategy instances and caches.
 var (
 	stratFactories = make(map[string]FuncMakeStrat)
-	cacheStrats    = make(map[string]*TradeStrat)
-	cacheMu        sync.Mutex
 	stratMakeMu    sync.RWMutex
 )
+
+// CheckPolicy validates pol against the static registration table without any
+// Runtime: it builds the strategy in a throwaway State and merges the
+// hyper-parameter definitions and refine_tf default declared by the factory
+// into pol, so callers can read pol.HyperParams() afterwards.
+func CheckPolicy(pol *config.RunPolicyConfig) *errs.Error {
+	if pol == nil {
+		return errs.NewMsg(core.ErrBadConfig, "run policy is required")
+	}
+	stgy, err := NewState().NewStrategyChecked(pol)
+	if err != nil {
+		return err
+	}
+	if stgy != nil {
+		if stgy.Policy != nil && stgy.Policy != pol {
+			pol.MergeDefsFrom(stgy.Policy)
+		}
+		if pol.RefineTF == nil && stgy.RefineTF != nil {
+			pol.RefineTF = stgy.RefineTF
+		}
+	}
+	return nil
+}
 
 func isRuntimePanic(recovered any) bool {
 	if _, ok := recovered.(runtime.Error); ok {
@@ -62,135 +84,6 @@ func invokeStratFactory(makeFn FuncMakeStrat, pol *config.RunPolicyConfig) (stgy
 	}()
 	stgy = makeFn(pol)
 	return
-}
-
-func New(pol *config.RunPolicyConfig) *TradeStrat {
-	stgy, badParam := newLegacyStrategy(pol)
-	if badParam != nil {
-		panic(badParam)
-	}
-	return stgy
-}
-
-// NewChecked constructs a strategy via the legacy package cache, returning a
-// BadConfig error for an unknown strategy or rejected policy parameters.
-// Genuine Go runtime.Error panics still propagate unchanged.
-func NewChecked(pol *config.RunPolicyConfig) (*TradeStrat, *errs.Error) {
-	stgy, badParam := newLegacyStrategy(pol)
-	if badParam != nil {
-		return nil, badParam.BanError()
-	}
-	return stgy, nil
-}
-
-func newLegacyStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *config.BadParamError) {
-	prepareStratPolicy(pol)
-	polID := pol.ID()
-	cacheKey := utils.MD5([]byte(polID + "\n" + pol.ToYaml()))
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	if obj, ok := cacheStrats[cacheKey]; ok {
-		if pol.RefineTF == nil && obj.RefineTF != nil {
-			pol.RefineTF = obj.RefineTF
-		}
-		// The factory (which registers hyper-param defs on its policy) is skipped on a hit,
-		// so propagate the defs the previous policy instance holds to the caller's pol.
-		if obj.Policy != nil && obj.Policy != pol {
-			pol.MergeDefsFrom(obj.Policy)
-		}
-		obj.Policy = pol
-		return obj, nil
-	}
-	stratMakeMu.RLock()
-	makeFn, ok := lookupStratFactoryLocked(stratFactories, pol.Name)
-	stratMakeMu.RUnlock()
-	if !ok {
-		return nil, config.NewBadParamError(polID, "strategy not found: "+pol.Name)
-	}
-	stgy, badParam := invokeStratFactory(makeFn, pol)
-	if badParam != nil || stgy == nil {
-		return stgy, badParam
-	}
-	stgy.Name = polID
-	validateDataCallbacks(stgy)
-	cacheStrats[cacheKey] = stgy
-	if stgy.MinTfScore == 0 {
-		stgy.MinTfScore = 0.75
-	}
-	if pol.MinTfScore != nil {
-		stgy.MinTfScore = *pol.MinTfScore
-	}
-	if pol.RefineTF == nil && stgy.RefineTF != nil {
-		pol.RefineTF = stgy.RefineTF
-	}
-	stgy.Policy = pol
-	if pol.StakeRate > 0 {
-		stgy.StakeRate = pol.StakeRate
-	}
-	if pol.OrderBarMax > 0 {
-		stgy.OdBarMax = pol.OrderBarMax
-	}
-	if len(pol.RunTimeframes) > 0 {
-		stgy.RunTimeFrames = pol.RunTimeframes
-	} else if len(stgy.RunTimeFrames) == 0 {
-		if len(stgy.TimeFrames) > 0 {
-			stgy.RunTimeFrames = config.SplitTimeFrames(stgy.TimeFrames)
-		}
-	}
-	if pol.StopLoss != nil {
-		slRate, isFlt := pol.StopLoss.(float64)
-		if isFlt {
-			if slRate > 0 {
-				stgy.StopLoss = slRate
-			} else if slRate < 0 {
-				log.Error("stop_loss should > 0", zap.String("policy", pol.Name))
-			}
-		} else if slStr, ok := pol.StopLoss.(string); ok {
-			if strings.TrimSpace(slStr) != "" {
-				var err error
-				slStr = strings.TrimSpace(slStr)
-				if strings.HasSuffix(slStr, "%") {
-					slRate, err = strconv.ParseFloat(slStr[:len(slStr)-1], 64)
-					slRate /= 100
-				} else {
-					slRate, err = strconv.ParseFloat(slStr, 64)
-				}
-				if err != nil {
-					log.Error("invalid stop_loss", zap.String("policy", pol.Name), zap.Error(err))
-				} else if slRate > 0 {
-					stgy.StopLoss = slRate
-				}
-			}
-		} else if slInt, ok := pol.StopLoss.(int); ok {
-			if slInt != 0 {
-				log.Error("stop_loss format error, expect to be 5% or 0.05", zap.String("policy", pol.Name))
-			}
-		} else {
-			log.Error("invalid stop_loss type, expect e.g.: 5% or 0.05", zap.String("policy", pol.Name),
-				zap.String("type", fmt.Sprintf("%T", pol.StopLoss)))
-		}
-	}
-	return stgy, nil
-}
-
-func Get(pair, stratID string) *TradeStrat {
-	data, _ := PairStrats[pair]
-	if len(data) == 0 {
-		return nil
-	}
-	res, _ := data[stratID]
-	return res
-}
-
-func GetStratPerf(pair, strat string) *config.StratPerfConfig {
-	stg := Get(pair, strat)
-	if stg == nil {
-		return nil
-	}
-	if stg.Policy.StratPerf != nil {
-		return stg.Policy.StratPerf
-	}
-	return config.Data.StratPerf
 }
 
 //func loadNative(stratName string) *TradeStrat {
@@ -259,6 +152,8 @@ func GetStratPerf(pair, strat string) *config.StratPerfConfig {
 func (q *EnterReq) Clone() *EnterReq {
 	res := &EnterReq{
 		CommandID:       q.CommandID,
+		Rolled:          q.Rolled,
+		SignalSid:       q.SignalSid,
 		Tag:             q.Tag,
 		StratName:       q.StratName,
 		Short:           q.Short,
@@ -315,7 +210,7 @@ func (q *EnterReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 		zap.String("dirt", dirt))
 	if s != nil {
 		fields = append(fields, zap.String("acc", s.Account),
-			zap.String("pair", s.Symbol.Symbol), zap.String("tf", s.TimeFrame))
+			zap.String("pair", s.Ins.Symbol), zap.String("tf", s.TimeFrame))
 	}
 	if q.OrderType != core.OrderTypeEmpty {
 		odType, _ := core.OdTypeMap[q.OrderType]
@@ -402,7 +297,7 @@ func (q *ExitReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 	fields = append(fields, zap.String("strat", stgName), zap.String("tag", q.Tag))
 	if s != nil {
 		fields = append(fields, zap.String("acc", s.Account),
-			zap.String("pair", s.Symbol.Symbol), zap.String("tf", s.TimeFrame))
+			zap.String("pair", s.Ins.Symbol), zap.String("tf", s.TimeFrame))
 	}
 
 	if q.Dirt != 0 {
@@ -451,8 +346,17 @@ func (s *StratJob) UpdateOrders(curOrders []*ormo.InOutOrder) {
 	s.LongOrders = nil
 	s.ShortOrders = nil
 	enteredNum := 0
+	// only a continuous instrument owns orders signalled onto other (contract) symbols; any other job owns just
+	// the orders on its own symbol, so the Info lookup of SignalSymbol is needed only for those
+	ownOnly := !s.Ins.Combined
 	for _, od := range curOrders {
-		if od.Symbol == s.Symbol.Symbol && od.Timeframe == s.TimeFrame && od.Strategy == s.Strat.Name {
+		if od.Timeframe != s.TimeFrame || od.Strategy != s.Strat.Name {
+			continue
+		}
+		if ownOnly && od.Symbol != s.Ins.Symbol {
+			continue
+		}
+		if od.SignalSymbol() == s.Ins.Symbol {
 			if od.Status >= ormo.InOutStatusPartEnter && od.Status <= ormo.InOutStatusPartExit {
 				enteredNum += 1
 			}
@@ -481,6 +385,10 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 	isWarmUp := s.IsWarmUp
 	orderNum := s.OrderNum
 	state.mu.Unlock()
+	if s.fin != finNone {
+		// a job whose main bar arrives without SetData (OnBar strategies) advances its views here
+		s.advanceFin(lastBarMS, isWarmUp)
+	}
 	if isWarmUp {
 		state.mu.Lock()
 		s.LongOrders = nil
@@ -521,183 +429,23 @@ func CheckCustomExits(job *StratJob) *errs.Error {
 	return nil
 }
 
-func LockJobsRead() {
-	lockJobs.RLock()
-}
-
-func UnlockJobsRead() {
-	lockJobs.RUnlock()
-}
-
-func LockJobsWrite() {
-	lockJobs.Lock()
-}
-
-func UnlockJobsWrite() {
-	lockJobs.Unlock()
-}
-
 /*
 GetJobs 返回：pair_tf: [stratID]StratJob
 */
-func GetJobs(account string) map[string]map[string]*StratJob {
-	if !core.EnvReal {
-		account = config.DefAcc
-	}
-	return legacyStateView().jobsLocked(account)
-}
-
-func GetInfoJobs(account string) map[string]map[string]*StratJob {
-	if !core.EnvReal {
-		account = config.DefAcc
-	}
-	return legacyStateView().infoJobsLocked(account)
-}
-
-func GetHistOrders(args ormo.GetHistOrdersArgs) ([]*ormo.InOutOrder, *errs.Error) {
-	var orders []*ormo.InOutOrder
-	if core.LiveMode {
-		// Retrieve recent orders from the database
-		// 从数据库查询最近订单
-		sess, conn, err := ormo.Conn(orm.DbTrades, false)
-		if err != nil {
-			return nil, err
-		}
-		defer conn.Close()
-		odBy := "id desc"
-		if args.IDAsc {
-			odBy = "id asc"
-		}
-		orders, err = sess.GetOrders(ormo.GetOrdersArgs{
-			Strategy:    args.Strategy,
-			Pairs:       args.Pairs,
-			TimeFrame:   args.TimeFrame,
-			TaskID:      args.TaskID,
-			Dirt:        args.Dirt,
-			EnterTag:    args.EnterTag,
-			ExitTag:     args.ExitTag,
-			CloseAfter:  args.CloseAfter,
-			CloseBefore: args.CloseBefore,
-			Limit:       args.Limit,
-			AfterID:     args.AfterID,
-			Status:      2,
-			OrderBy:     odBy,
-		})
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		// 从HistODs查询
-		pairMap := make(map[string]bool)
-		for _, pair := range args.Pairs {
-			pairMap[pair] = true
-		}
-		for _, od := range ormo.HistODs {
-			// Filter by TaskID: 0 means all, >0 means specific task
-			if args.TaskID > 0 && od.TaskID != args.TaskID {
-				continue
-			}
-
-			// Filter by Strategy
-			if args.Strategy != "" && od.Strategy != args.Strategy {
-				continue
-			}
-
-			// Filter by Pairs (Symbol)
-			if len(args.Pairs) > 0 {
-				if _, found := pairMap[od.Symbol]; !found {
-					continue
-				}
-			}
-
-			// Filter by TimeFrame
-			if args.TimeFrame != "" && od.Timeframe != args.TimeFrame {
-				continue
-			}
-
-			// Filter by Direction (Dirt): OdDirtLong/OdDirtShort/OdDirtBoth
-			if args.Dirt == core.OdDirtLong && od.Short {
-				continue
-			}
-			if args.Dirt == core.OdDirtShort && !od.Short {
-				continue
-			}
-
-			// Filter by EnterTag
-			if args.EnterTag != "" && od.EnterTag != args.EnterTag {
-				continue
-			}
-
-			// Filter by ExitTag
-			if args.ExitTag != "" && od.ExitTag != args.ExitTag {
-				continue
-			}
-
-			// Filter by CloseAfter (exit_at >= CloseAfter)
-			if args.CloseAfter > 0 && od.ExitAt < args.CloseAfter {
-				continue
-			}
-
-			// Filter by CloseBefore (exit_at < CloseBefore)
-			if args.CloseBefore > 0 && od.ExitAt >= args.CloseBefore {
-				continue
-			}
-
-			orders = append(orders, od)
-		}
-
-		// Sort by ID (default order)
-		slices.SortFunc(orders, func(a, b *ormo.InOutOrder) int {
-			return int(a.ID - b.ID)
-		})
-
-		// Handle AfterID pagination
-		if args.AfterID != 0 {
-			var filtered []*ormo.InOutOrder
-			if args.AfterID > 0 {
-				// Get orders after this ID (ascending order)
-				for _, od := range orders {
-					if od.ID > int64(args.AfterID) {
-						filtered = append(filtered, od)
-					}
-				}
-				orders = filtered
-			} else {
-				// Get orders before this ID (descending order)
-				targetID := int64(-args.AfterID)
-				for i := len(orders) - 1; i >= 0; i-- {
-					if orders[i].ID < targetID {
-						filtered = append(filtered, orders[i])
-					}
-				}
-				orders = filtered
-			}
-		}
-
-		if !args.IDAsc {
-			slices.SortFunc(orders, func(a, b *ormo.InOutOrder) int {
-				return int(b.ID - a.ID)
-			})
-		}
-
-		// Apply Limit
-		if args.Limit > 0 && len(orders) > args.Limit {
-			orders = orders[:args.Limit]
-		}
-	}
-	return orders, nil
-}
 
 // GetHistOrdersWithState filters the in-memory history owned by an explicit
-// runtime. It deliberately never consults the package-level history facade;
-// callers that pass nil retain the legacy behavior above.
+// runtime.
 func GetHistOrdersWithState(state *ormo.OrderState, args ormo.GetHistOrdersArgs) ([]*ormo.InOutOrder, *errs.Error) {
 	if state == nil {
-		return GetHistOrders(args)
+		return nil, errs.NewMsg(core.ErrRunTime, "order state is required")
 	}
 	pairMap := make(map[string]bool, len(args.Pairs))
 	for _, pair := range args.Pairs {
 		pairMap[pair] = true
+	}
+	sidMap := make(map[int32]bool, len(args.Sids))
+	for _, sid := range args.Sids {
+		sidMap[sid] = true
 	}
 	orders := make([]*ormo.InOutOrder, 0)
 	for _, od := range state.HistoricalOrders() {
@@ -711,6 +459,9 @@ func GetHistOrdersWithState(state *ormo.OrderState, args ormo.GetHistOrdersArgs)
 			continue
 		}
 		if len(args.Pairs) > 0 && !pairMap[od.Symbol] {
+			continue
+		}
+		if len(args.Sids) > 0 && !sidMap[int32(od.Sid)] {
 			continue
 		}
 		if args.TimeFrame != "" && od.Timeframe != args.TimeFrame {
@@ -752,21 +503,20 @@ func GetHistOrdersWithState(state *ormo.OrderState, args ormo.GetHistOrdersArgs)
 }
 
 // CalcJobScoresWithState updates strategy and performance counters owned by
-// one runtime. It is the explicit counterpart to CalcJobScores and keeps all
-// hot-path state in the supplied concrete receivers.
+// one runtime, keeping all hot-path state in the supplied concrete receivers.
 func CalcJobScoresWithState(strategyState *State, coreState *core.State, orderState *ormo.OrderState,
-	account, pair, tf, stgy string,
+	account string, sid int32, tf, stgy string,
 ) *errs.Error {
 	if strategyState == nil || coreState == nil || orderState == nil {
-		return CalcJobScores(pair, tf, stgy)
+		return errs.NewMsg(core.ErrRunTime, "job scores require strategy, core and order state")
 	}
-	cfg := strategyState.GetStratPerf(pair, stgy)
+	cfg := strategyState.GetStratPerf(sid, stgy)
 	if cfg == nil {
 		return nil
 	}
 	orders, err := GetHistOrdersWithState(orderState, ormo.GetHistOrdersArgs{
 		TaskID: orderState.GetTaskID(account), Strategy: stgy, TimeFrame: tf,
-		Pairs: []string{pair}, Limit: cfg.MaxOdNum,
+		Sids: []int32{sid}, Limit: cfg.MaxOdNum,
 	})
 	if err != nil {
 		return err
@@ -775,7 +525,7 @@ func CalcJobScoresWithState(strategyState *State, coreState *core.State, orderSt
 	for _, od := range orders {
 		totalPft += od.ProfitRate
 	}
-	prefKey := core.KeyStratPairTf(stgy, pair, tf)
+	prefKey := core.KeyStratSidTf(stgy, sid, tf)
 	coreState.WithPerformance(func(jobPerfs map[string]*core.JobPerf, stratPerfSta map[string]*core.PerfSta) {
 		sta := stratPerfSta[stgy]
 		if sta == nil {
@@ -801,66 +551,6 @@ func CalcJobScoresWithState(strategyState *State, coreState *core.State, orderSt
 		}
 		perf.Score = defaultCalcJobScore(cfg, sta, perf, prefs)
 	})
-	return nil
-}
-
-func CalcJobScores(pair, tf, stgy string) *errs.Error {
-	cfg := GetStratPerf(pair, stgy)
-	orders, err := GetHistOrders(ormo.GetHistOrdersArgs{
-		TaskID:    ormo.GetTaskID(config.DefAcc),
-		Strategy:  stgy,
-		TimeFrame: tf,
-		Pairs:     []string{pair},
-		Limit:     cfg.MaxOdNum,
-	})
-	if err != nil {
-		return err
-	}
-	var updated bool
-	totalPft := 0.0
-	if len(orders) >= cfg.MinOdNum {
-		for _, od := range orders {
-			totalPft += od.ProfitRate
-		}
-	}
-	var prefKey = core.KeyStratPairTf(stgy, pair, tf)
-	core.WithLegacyPerformance(func(jobPerfs map[string]*core.JobPerf, stratPerfSta map[string]*core.PerfSta) {
-		sta := stratPerfSta[stgy]
-		if sta == nil {
-			sta = &core.PerfSta{}
-			stratPerfSta[stgy] = sta
-		}
-		sta.OdNum++
-		if len(orders) < cfg.MinOdNum {
-			return
-		}
-		perf := jobPerfs[prefKey]
-		if perf == nil {
-			perf = &core.JobPerf{
-				Num:       len(orders),
-				TotProfit: totalPft,
-				Score:     1,
-			}
-			jobPerfs[prefKey] = perf
-		} else {
-			perf.Num = len(orders)
-		}
-		// Collect all trade jobs for this strategy while the compatibility
-		// performance lock is held; score calculation mutates these values.
-		var prefs []*core.JobPerf
-		for key, p := range jobPerfs {
-			if strings.HasPrefix(key, stgy) {
-				prefs = append(prefs, p)
-			}
-		}
-		perf.Score = defaultCalcJobScore(cfg, sta, perf, prefs)
-		updated = true
-	})
-	if updated && core.LiveMode {
-		// Real disk mode, immediately save to data directory
-		// 实盘模式，立刻保存到数据目录
-		core.DumpPerfs(config.GetDataDir())
-	}
 	return nil
 }
 
@@ -966,26 +656,10 @@ func CalcJobPerfs(cfg *config.StratPerfConfig, p *core.PerfSta, perfs []*core.Jo
 	}
 }
 
-func AddOdSub(acc string, cb FnOdChange) {
-	lockOdSub.Lock()
-	subs, _ := accOdSubs[acc]
-	accOdSubs[acc] = append(subs, cb)
-	lockOdSub.Unlock()
-}
-
-func FireOdChange(acc string, od *ormo.InOutOrder, evt int) {
-	lockOdSub.Lock()
-	subs, _ := accOdSubs[acc]
-	subs2, _ := accOdSubs["*"]
-	lockOdSub.Unlock()
-	fireOdChange(subs, subs2, acc, od, evt)
-}
-
 // FireOdChangeWithState dispatches an order event through one runtime's
-// strategy callbacks. A nil state keeps the legacy global behavior.
+// strategy callbacks. A nil state has no subscribers.
 func FireOdChangeWithState(state *State, acc string, od *ormo.InOutOrder, evt int) {
 	if state == nil {
-		FireOdChange(acc, od, evt)
 		return
 	}
 	state.orderSubLock.Lock()
@@ -1132,8 +806,7 @@ func prepareStratPolicy(pol *config.RunPolicyConfig) {
 	}
 }
 
-// UnregisterStrategy removes a process-wide strategy definition. Callers must
-// not remove definitions still in use by an existing legacy facade; Runtime
+// UnregisterStrategy removes a process-wide strategy definition. Runtime
 // states retain the construction snapshot they already own.
 func UnregisterStrategy(name string) {
 	deleteStratFactory(name)
@@ -1161,30 +834,27 @@ func SnapshotStrategyFactories() map[string]FuncMakeStrat {
 	return snapshotStratFactories()
 }
 
-func (w Warms) Update(pair, tf string, num int) {
-	if warms, ok := w[pair]; ok {
+func (w Warms) Update(sid int32, tf string, num int) {
+	if warms, ok := w[sid]; ok {
 		if oldNum, ok := warms[tf]; ok {
 			warms[tf] = max(oldNum, num)
 		} else {
 			warms[tf] = num
 		}
 	} else {
-		w[pair] = map[string]int{tf: num}
+		w[sid] = map[string]int{tf: num}
 	}
 }
 
 /*
 JobForbidType 0 allow; 1 forbid; 2 forbid & occupy a slot
 */
-func JobForbidType(pair, tf, stratID string) int {
-	return jobForbidType(legacyStateView(), pair, tf, stratID)
-}
 
-func jobForbidType(state *State, pair, tf, stratID string) int {
+func jobForbidType(state *State, sid int32, tf, stratID string) int {
 	if state == nil {
-		state = legacyStateView()
+		return 0
 	}
-	if jobs, ok := state.forbidJobs[fmt.Sprintf("%s_%s", pair, tf)]; ok {
+	if jobs, ok := state.forbidJobs[EnvKey{Sid: sid, TF: tf}]; ok {
 		hold, ok2 := jobs[stratID]
 		if ok2 {
 			if hold {
@@ -1200,58 +870,11 @@ func jobForbidType(state *State, pair, tf, stratID string) int {
 GetJobKeys 获取已订阅的所有策略任务记录
 return map[pair_tf][stratID]bool
 */
-func GetJobKeys() map[string]map[string]bool {
-	jobs := make(map[string]map[string]bool)
-	for acc := range utils.MapKeys(AccJobs, config.OrderedBacktest()) {
-		jobsMap := AccJobs[acc]
-		for pairTF, stgMap := range jobsMap {
-			idMap := make(map[string]bool)
-			for polID := range stgMap {
-				idMap[polID] = true
-			}
-			jobs[pairTF] = idMap
-		}
-		break
-	}
-	return jobs
-}
-
-func AddAccFailOpen(acc, tag string) {
-	AddAccFailOpens(acc, tag, 1)
-}
-
-func AddAccFailOpens(acc, tag string, num int) {
-	addAccFailOpens(nil, acc, tag, num)
-}
 
 // AddAccFailOpensWithState records a failed-entry reason in one runtime's
-// strategy state. The legacy helper above remains the package facade.
+// strategy state. A nil state is ignored.
 func AddAccFailOpensWithState(state *State, acc, tag string, num int) {
-	if state == nil {
-		AddAccFailOpens(acc, tag, num)
-		return
-	}
 	state.AddAccFailOpens(acc, tag, num)
-}
-
-func addAccFailOpens(state *State, acc, tag string, num int) {
-	if state != nil {
-		state.AddAccFailOpens(acc, tag, num)
-		return
-	}
-	lockAccFailOpen.Lock()
-	tagMap, ok1 := accFailOpens[acc]
-	if !ok1 {
-		tagMap = make(map[string]int)
-		accFailOpens[acc] = tagMap
-	}
-	count, _ := tagMap[tag]
-	tagMap[tag] = count + num
-	lockAccFailOpen.Unlock()
-}
-
-func DumpAccFailOpens() string {
-	return dumpAccFailOpens(nil)
 }
 
 // DumpAccFailOpensWithState returns failed-entry counters owned by a runtime.
@@ -1260,14 +883,12 @@ func DumpAccFailOpensWithState(state *State) string {
 }
 
 func dumpAccFailOpens(state *State) string {
-	if state != nil {
-		state.failOpenLock.Lock()
-		defer state.failOpenLock.Unlock()
-		return formatFailOpenCounts(state.AccFailOpens)
+	if state == nil {
+		return ""
 	}
-	lockAccFailOpen.Lock()
-	defer lockAccFailOpen.Unlock()
-	return formatFailOpenCounts(accFailOpens)
+	state.failOpenLock.Lock()
+	defer state.failOpenLock.Unlock()
+	return formatFailOpenCounts(state.AccFailOpens)
 }
 
 func formatFailOpenCounts(counts map[string]map[string]int) string {
@@ -1284,10 +905,6 @@ func formatFailOpenCounts(counts map[string]map[string]int) string {
 		b.WriteString(utils.MapToStr(v, true, 0))
 	}
 	return b.String()
-}
-
-func newAccStratLimits() (accStratLimits, int) {
-	return newAccStratLimitsForState(nil)
 }
 
 func newAccStratLimitsForState(state *State) (accStratLimits, int) {
@@ -1342,75 +959,31 @@ PrintStratGroups
 print strategy+timeframe from `core.StgPairTfs`
 从core.StgPairTfs输出策略+时间周期的币种信息到控制台
 */
-func PrintStratGroups() {
-	text := core.GroupByPairQuotes(map[string][]string{"Pairs": core.LegacyAdmissionPairs()}, false)
-	log.Info("global pairs", zap.String("res", "\n"+text))
-	for acc, jobMap := range AccJobs {
-		allows := make(map[string][]string)
-		disables := make(map[string][]string)
-		for pairTF, stratMap := range jobMap {
-			arrP := strings.Split(pairTF, "_")
-			pair, tf := arrP[0], arrP[1]
-			for stratID := range stratMap {
-				key := fmt.Sprintf("%s_%s", stratID, tf)
-				if core.LegacyPairEnabled(pair) {
-					arr, _ := allows[key]
-					allows[key] = append(arr, pair)
-				} else {
-					arr, _ := disables[key]
-					disables[key] = append(arr, pair)
-				}
-			}
-		}
-		if len(allows) > 0 {
-			text := core.GroupByPairQuotes(allows, true)
-			log.Info("group jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+text))
-		}
-		if len(disables) > 0 {
-			text := core.GroupByPairQuotes(disables, true)
-			log.Info("group disable jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+text))
-		}
-	}
-}
 
-// PrintStratGroupsWithState is the typed logging view used by Runtime
-// runners. It intentionally performs the same low-frequency formatting as
-// PrintStratGroups while reading only the supplied strategy/core registries.
+// PrintStratGroupsWithState logs strategy+timeframe groups of the supplied
+// strategy/core registries.
 func PrintStratGroupsWithState(strategyState *State, coreState *core.State) {
 	if strategyState == nil {
-		PrintStratGroups()
 		return
 	}
 	strategyState.ensureMaps()
-	if coreState == nil && strategyState != legacyState {
+	if coreState == nil {
 		coreState = strategyState.Core
 	}
-	pairs := []string(nil)
-	if coreState != nil {
-		pairs = coreState.AdmissionPairs()
-	} else {
-		pairs = core.LegacyAdmissionPairs()
+	pairs := make([]string, 0)
+	for _, sid := range coreState.AdmissionPairs() {
+		pairs = append(pairs, strategyState.pairNameOf(sid))
 	}
-	log.Info("global pairs", zap.String("res", "\n"+core.GroupByPairQuotes(map[string][]string{"Pairs": pairs}, false)))
+	log.Info("global pairs", zap.String("res", "\n"+groupPairsForLog(map[string][]string{"Pairs": pairs}, false)))
 	for _, acc := range strategyState.Accounts() {
 		jobMap := strategyState.JobMapsView(acc)
 		allows := make(map[string][]string)
 		disables := make(map[string][]string)
-		for pairTF, stratMap := range jobMap {
-			arrP := strings.Split(pairTF, "_")
-			if len(arrP) != 2 {
-				continue
-			}
-			pair, tf := arrP[0], arrP[1]
+		for envKey, stratMap := range jobMap {
+			pair, tf := strategyState.pairNameOf(envKey.Sid), envKey.TF
 			for stratID := range stratMap {
 				key := fmt.Sprintf("%s_%s", stratID, tf)
-				enabled := false
-				if coreState != nil {
-					enabled = coreState.PairEnabled(pair)
-				} else {
-					enabled = core.LegacyPairEnabled(pair)
-				}
-				if enabled {
+				if coreState.PairEnabled(envKey.Sid) {
 					allows[key] = append(allows[key], pair)
 				} else {
 					disables[key] = append(disables[key], pair)
@@ -1418,10 +991,10 @@ func PrintStratGroupsWithState(strategyState *State, coreState *core.State) {
 			}
 		}
 		if len(allows) > 0 {
-			log.Info("group jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+core.GroupByPairQuotes(allows, true)))
+			log.Info("group jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+groupPairsForLog(allows, true)))
 		}
 		if len(disables) > 0 {
-			log.Info("group disable jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+core.GroupByPairQuotes(disables, true)))
+			log.Info("group disable jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+groupPairsForLog(disables, true)))
 		}
 	}
 }
@@ -1440,4 +1013,22 @@ func CheckJobInOutNum(job *StratJob, tag string, inNum, outNum int) {
 	if len(snapshot.Exits) > outNum {
 		log.Warn("CloseOrder "+msg, zap.String("method", tag))
 	}
+}
+
+// groupPairsForLog renders group -> pairs lines (keys sorted, pairs sorted when sorted is set) for the rotation log.
+func groupPairsForLog(groups map[string][]string, sorted bool) string {
+	keys := make([]string, 0, len(groups))
+	for key := range groups {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	lines := make([]string, 0, len(keys))
+	for _, key := range keys {
+		items := slices.Clone(groups[key])
+		if sorted {
+			slices.Sort(items)
+		}
+		lines = append(lines, fmt.Sprintf("%s(%d): %s", key, len(items), strings.Join(items, " ")))
+	}
+	return strings.Join(lines, "\n")
 }

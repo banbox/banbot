@@ -30,13 +30,10 @@ func TestProtectionFillAfterMidBarEntryIsNotBackdated(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		mgr := setupLocalCleanupTest(t, true, false)
 		mgr.runtimeCfg.legacyIntrabar = legacy
-		if err := mgr.symbols.SetExSymbols([]*orm.ExSymbol{{
-			ID: 1, Exchange: "binance", Market: banexg.MarketLinear, Symbol: symbol,
-		}}); err != nil {
+		if err := mgr.symbols.SetInstruments([]*orm.Instrument{ledgerInsForTest(1, symbol, orm.KindPerp)}); err != nil {
 			t.Fatal(err)
 		}
-		mgr.exchange = &protectionTimeExchange{}
-		mgr.walletsForOrder().runtimeExg = mgr.exchange
+		rebindExchangeForTest(mgr, &protectionTimeExchange{})
 		mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1000})
 		mgr.clock.SetTimeMS(startMS + 60_000)
 		od := cleanupPendingExit(1, symbol)
@@ -48,8 +45,8 @@ func TestProtectionFillAfterMidBarEntryIsNotBackdated(t *testing.T) {
 		od.BindState(mgr.orderState())
 		od.SetInfo(ormo.OdInfoStopLoss, &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: 92, Tag: "sl"}})
 		mgr.callBack = func(*ormo.InOutOrder, bool) {}
-		mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), symbol, 100)
-		event := orm.NewDataSeriesFromKline(&orm.ExSymbol{ID: 1, Symbol: symbol}, "1m",
+		mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 100)
+		event := orm.NewDataSeriesFromKline(&orm.Instrument{ID: 1, Symbol: symbol}, "1m",
 			&banexg.Kline{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105, Volume: 1}, nil, false, true)
 		if _, err := mgr.fillPendingOrders([]*ormo.InOutOrder{od}, event); err != nil {
 			t.Fatal(err)
@@ -61,4 +58,13 @@ func TestProtectionFillAfterMidBarEntryIsNotBackdated(t *testing.T) {
 			t.Fatalf("legacy=%v: entry at +%dms, exit at +%dms", legacy, od.Enter.UpdateAt-startMS, od.Exit.UpdateAt-startMS)
 		}
 	}
+}
+
+// rebindExchangeForTest makes exchange the venue of the manager's (linear) market: manager, catalog and wallet
+// resolve instruments to it.
+func rebindExchangeForTest(mgr *LocalOrderMgr, exchange banexg.BanExchange) {
+	markets := marketsTyped(exchange, banexg.MarketLinear)
+	mgr.markets = markets
+	mgr.symbols.BindMarkets(markets)
+	mgr.walletsForOrder().runtimeMarkets = markets
 }

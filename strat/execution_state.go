@@ -51,9 +51,6 @@ func (s *StratJob) ProcessRuntimeOrders() ([]*ormo.InOutOrder, []*ormo.InOutOrde
 		}
 		return nil, nil, nil, false
 	}
-	if s.strategyState == legacyState {
-		return nil, nil, nil, false
-	}
 	state := s.strategyState
 	state.runtimeBindMu.Lock()
 	process := state.orderProcessor

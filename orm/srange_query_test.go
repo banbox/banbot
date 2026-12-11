@@ -13,7 +13,7 @@ func TestBuildSeriesRangeSummaryWhere(t *testing.T) {
 		Sid:       12,
 		HasData:   &hasData,
 	})
-	if !strings.Contains(where, "tbl LIKE 'kline_%'") || !strings.Contains(where, "sid = $1") || !strings.Contains(where, "timeframe = $2") || !strings.Contains(where, "has_data = $3") {
+	if !strings.Contains(where, "tbl IN ('bar_crypto_1m',") || !strings.Contains(where, "'bar_fx_1d')") || strings.Contains(where, "kline_") || !strings.Contains(where, "sid = $1") || !strings.Contains(where, "timeframe = $2") || !strings.Contains(where, "has_data = $3") {
 		t.Fatalf("unexpected kline where clause: %s", where)
 	}
 	if len(params) != 3 || params[0] != int32(12) || params[1] != "1h" || params[2] != true {

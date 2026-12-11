@@ -364,10 +364,9 @@ func TestStorageYAMLRollingUniverseProjectsVolumeAndExecutes(t *testing.T) {
 	yamlBody := `config_version: 2
 time_start: '20240115'
 time_end: '20240220'
-exchange: {name: binance}
-market_type: linear
+markets: {crypto: {venue: binance, type: linear}}
 pairs: ['AAA/USDT:USDT', 'BBB/USDT:USDT', 'CCC/USDT:USDT', 'CORE/USDT:USDT']
-stake_currency: [USDT]
+base_currency: USDT
 execution: {mode: weights, funding_policy: explicit-zero}
 data: {pit_policy: static-approximation, page_rows: 200, prefetch_rows: 1000, max_records: 50000}
 run_policy:
@@ -413,13 +412,13 @@ run_policy:
 	}
 	process := runtimectx.NewProcess()
 	t.Cleanup(process.Close)
-	task, err := process.NewRuntime(runtimectx.Options{Context: context.Background(), Config: snapshot.View(), Mode: core.RunModeBackTest, ExchangeName: "binance", Market: "linear", StartAt: snapshot.View().TimeRange.StartMS, NetDisable: true})
+	task, err := process.NewRuntime(runtimectx.Options{Context: context.Background(), Config: snapshot.View(), Mode: core.RunModeBackTest, Markets: fakeVenueMarkets("binance", "linear"), StartAt: snapshot.View().TimeRange.StartMS, NetDisable: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { task.Close(); task.Join() })
 	for i, pair := range snapshot.View().Pairs {
-		if err := task.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: int32(i + 1), Symbol: pair, Exchange: "binance", Market: "linear"}); err != nil {
+		if err := task.Symbols.CacheChecked(&orm.Instrument{ID: int32(i + 1), Symbol: pair, Scope: "binance", Kind: orm.KindPerp}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -438,7 +437,7 @@ run_policy:
 			}
 			var rows []*orm.DataSeries
 			firstOpen := anchor - 12*day
-			if sub.ExSymbol.ID == 3 {
+			if sub.Ins.ID == 3 {
 				// CCC lists 2 days after anchor -> excluded at first reconstitution, included later!
 				firstOpen = anchor + 2*day
 			}
@@ -449,7 +448,7 @@ run_policy:
 				}
 				dIdx := float64((openMS - firstOpen) / day)
 				var price, quote float64
-				switch sub.ExSymbol.ID {
+				switch sub.Ins.ID {
 				case 1: // AAA: strong early volume, collapses 12 days after anchor
 					price = 100 * math.Pow(1.02, dIdx+1)
 					quote = 5_000_000
@@ -467,7 +466,7 @@ run_policy:
 					quote = 500
 				}
 				rows = append(rows, &orm.DataSeries{
-					Source: sub.Source, Sid: sub.ExSymbol.ID, TimeFrame: "1d",
+					Source: sub.Source, Sid: sub.Ins.ID, TimeFrame: "1d",
 					TimeMS: openMS, EndMS: endMS, Closed: true,
 					Values: map[string]any{"close": price, "volume": quote / price, "quote": quote},
 				})
@@ -480,7 +479,7 @@ run_policy:
 		// 1m price stream: emit one 1m bar right after each daily close so execution fills promptly without generating 50k rows.
 		var rows []*orm.DataSeries
 		firstOpen := anchor
-		if sub.ExSymbol.ID == 3 {
+		if sub.Ins.ID == 3 {
 			firstOpen = anchor + 2*day
 		}
 		for dayClose := firstOpen + day; dayClose <= end; dayClose += day {
@@ -491,7 +490,7 @@ run_policy:
 			}
 			dIdx := float64((dayClose - firstOpen) / day)
 			price := 100.0
-			switch sub.ExSymbol.ID {
+			switch sub.Ins.ID {
 			case 1:
 				price = 100 * math.Pow(1.02, dIdx)
 			case 2:
@@ -502,7 +501,7 @@ run_policy:
 				price = 200 * math.Pow(1.001, dIdx)
 			}
 			rows = append(rows, &orm.DataSeries{
-				Source: sub.Source, Sid: sub.ExSymbol.ID, TimeFrame: "1m",
+				Source: sub.Source, Sid: sub.Ins.ID, TimeFrame: "1m",
 				TimeMS: barOpen, EndMS: barEnd, Closed: true,
 				Values: map[string]any{"close": price},
 			})
@@ -513,7 +512,7 @@ run_policy:
 		return rows, nil
 	}
 
-	prepared, err := assembleFactorStorageInputs(context.Background(), spec, task, configs, snapshot.View().Pairs, query)
+	prepared, err := assembleFactorStorageInputs(context.Background(), spec, task, configs, testPairInstruments(t, task, snapshot.View().Pairs), query)
 	if err != nil {
 		t.Fatalf("assembleFactorStorageInputs: %v", err)
 	}

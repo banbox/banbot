@@ -13,12 +13,12 @@ import (
 )
 
 func hubCloseDeps(deps biz.RuntimeDeps) biz.RuntimeDeps {
-	deps.Config = config.NewSnapshot(&config.Config{StakeCurrency: []string{"USDT"}})
+	deps.Config = config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})
 	deps.Accounts = map[string]*config.AccountConfig{"default": {}}
 	return deps
 }
 
-func checkHubCliClose(t *testing.T, deps biz.RuntimeDeps, manager *biz.HubOrderMgr, rt *Runtime, symbol *orm.ExSymbol, tf string) {
+func checkHubCliClose(t *testing.T, deps biz.RuntimeDeps, manager *biz.HubOrderMgr, rt *Runtime, symbol *orm.Instrument, tf string) {
 	t.Helper()
 	deps = hubCloseDeps(deps)
 	od, e := manager.EnterOrder(symbol, tf, &strat.EnterReq{CommandID: "cli-open", Tag: "cli"})
@@ -55,7 +55,7 @@ func TestCliCloseThroughRemoteHubOrderMgr(t *testing.T) {
 	if deps.SharedExecution != nil || deps.HubOrderBridge == nil {
 		t.Fatal("not a remote Hub runtime")
 	}
-	checkHubCliClose(t, deps, f.manager, f.rt, &orm.ExSymbol{ID: 1, Symbol: "BTC"}, "ws")
+	checkHubCliClose(t, deps, f.manager, f.rt, &orm.Instrument{ID: 1, Symbol: "BTC"}, "ws")
 }
 
 func TestCliCloseThroughLocalAccountHubOrderMgr(t *testing.T) {
@@ -64,7 +64,7 @@ func TestCliCloseThroughLocalAccountHubOrderMgr(t *testing.T) {
 	if deps.SharedExecution == nil || deps.HubOrderBridge == nil {
 		t.Fatal("not an embedded Hub order manager runtime")
 	}
-	checkHubCliClose(t, deps, f.manager, f.rt, &orm.ExSymbol{ID: 1, Symbol: "BTC"}, "1m")
+	checkHubCliClose(t, deps, f.manager, f.rt, &orm.Instrument{ID: 1, Symbol: "BTC"}, "1m")
 }
 
 // A Hub runtime without an order manager for the account must fail closed, not

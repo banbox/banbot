@@ -7,7 +7,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // DashboardAccountStatus contains observations from the local ledger and
@@ -16,17 +16,17 @@ type DashboardAccountStatus struct {
 	Ready         bool
 	ReconciledAt  int64
 	SenderPID     int
-	DailyPeak     *decimal.Decimal
+	DailyPeak     *dnum.Dec
 	PausedUntilMS int64
 	LastLossStop  *DashboardLossStop
 }
 
 // DashboardLossStop is the most recent trip retained by the loss-stop checkpoint.
 type DashboardLossStop struct {
-	TrippedAtMS   int64           `json:"tripped_at_ms"`
-	PausedUntilMS int64           `json:"paused_until_ms"`
-	WindowMS      int64           `json:"window_ms"`
-	LossRate      decimal.Decimal `json:"loss_rate"`
+	TrippedAtMS   int64    `json:"tripped_at_ms"`
+	PausedUntilMS int64    `json:"paused_until_ms"`
+	WindowMS      int64    `json:"window_ms"`
+	LossRate      dnum.Dec `json:"loss_rate"`
 }
 
 // DashboardTargetPlan is the display subset of the latest accepted account plan.

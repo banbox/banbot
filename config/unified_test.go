@@ -195,17 +195,15 @@ func TestLegacyEntrypointsRejectFactorBeforeMutation(t *testing.T) {
 		}
 	}
 	policy := &RunPolicyConfig{Name: "Demo", More: map[string]any{"engine": EngineFactor}}
-	oldLoaded, oldName, oldPolicies := Loaded, Name, RunPolicy
-	t.Cleanup(func() { Loaded, Name, RunPolicy = oldLoaded, oldName, oldPolicies })
-	Loaded, Name = false, "before"
-	if err := ApplyConfig(&CmdArgs{}, &Config{Name: "after", RunPolicy: []*RunPolicyConfig{policy}}); err == nil {
-		t.Fatal("legacy apply accepted factor")
+	runtimeConfig := &Config{
+		Name: "after", Markets: SingleMarket("crypto", "binance", "linear"), BaseCurrency: "USDT",
+		RunPolicy: []*RunPolicyConfig{policy},
 	}
-	if Loaded || Name != "before" {
-		t.Fatal("legacy apply mutated globals before rejecting factor")
+	if err := runtimeConfig.NormalizeRuntime(); err == nil {
+		t.Fatal("runtime normalizer accepted factor")
 	}
-	if err := SetRunPolicy(true, policy); err == nil {
-		t.Fatal("legacy policy installer accepted factor")
+	if runtimeConfig.Env != "" || runtimeConfig.Markets["crypto"].Profile != "" {
+		t.Fatal("runtime normalizer mutated the config before rejecting factor")
 	}
 	if err := (&Config{RunPolicy: []*RunPolicyConfig{policy}}).NormalizeRunPolicies(); err == nil {
 		t.Fatal("legacy normalizer accepted factor")

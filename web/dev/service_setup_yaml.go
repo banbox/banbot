@@ -176,6 +176,13 @@ func setupSensitiveKey(key string) bool {
 		key == "pwd" || key == "pwdhash" || key == "authorization" || key == "cookie" || key == "accesskey"
 }
 
+// setupCredentialExtra reports a value under accounts.<name>.(prod|test).extra: venue-specific account options,
+// secret whatever their key.
+func setupCredentialExtra(path string) bool {
+	parts := strings.Split(path, "/")
+	return len(parts) == 6 && parts[1] == "accounts" && (parts[3] == "prod" || parts[3] == "test") && parts[4] == "extra"
+}
+
 func setupSecretValue(value string) string {
 	if value == "" || setupEnvRef.MatchString(value) {
 		return value
@@ -208,7 +215,7 @@ func projectSetupYAML(node *yaml.Node, parent string) error {
 	if node.Tag == "!!merge" {
 		return errSetupYAML
 	}
-	if parent == "/database/url" || parent == "/database/sid_registry_url" || setupSensitiveKey(filepath.Base(parent)) {
+	if parent == "/database/url" || parent == "/database/sid_registry_url" || setupSensitiveKey(filepath.Base(parent)) || setupCredentialExtra(parent) {
 		value := setupMask
 		if node.Kind == yaml.ScalarNode {
 			value = setupSecretValue(node.Value)

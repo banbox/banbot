@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -75,10 +76,19 @@ func stopAndJoinChannels(channels []IWebHook) {
 // InitRPC initializes the current RPC session. It is idempotent while the
 // session is open and starts a new generation after Stop or CleanUp.
 func InitRPC() *errs.Error {
-	cfg := config.Data
-	cfg.RPCChannels = config.RPCChannels
-	cfg.Webhook = config.Webhook
-	return InitRPCWithConfig(&cfg, config.Accounts)
+	cfg := defaultConfig()
+	return InitRPCWithConfig(cfg, cfg.Accounts)
+}
+
+// defaultCfg is the configuration of the process-default RPC session (the package-level SendMsg path used
+// without a Session). InitRPCWithConfig records the configuration it was started with.
+var defaultCfg atomic.Pointer[config.Config]
+
+func defaultConfig() *config.Config {
+	if cfg := defaultCfg.Load(); cfg != nil {
+		return cfg
+	}
+	return &config.Config{}
 }
 
 // InitRPCWithConfig starts an RPC session from an owned configuration
@@ -88,6 +98,9 @@ func InitRPC() *errs.Error {
 func InitRPCWithConfig(cfg *config.Config, accounts map[string]*config.AccountConfig) *errs.Error {
 	rpcInitMu.Lock()
 	defer rpcInitMu.Unlock()
+	if cfg != nil {
+		defaultCfg.Store(cfg)
+	}
 
 	channelsMu.RLock()
 	ready, closed := rpcReady, rpcClosed

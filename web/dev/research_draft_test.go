@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banexg"
 )
 
 func TestBacktestOptimizeDraftReadOnly(t *testing.T) {
@@ -31,8 +32,8 @@ func TestBacktestOptimizeDraftReadOnly(t *testing.T) {
 	snapshot := strings.Replace(optimizeTestConfig, "postgres://local/test", dbURL, 1) + `
 accounts:
   sample:
-    binance:
-      prod: {api_key: exchange-key, api_secret: exchange-secret}
+    venue: binance
+    prod: {api_key: exchange-key, api_secret: exchange-secret}
 llm_models:
   sample:
     base_url: https://test-user:proxy-pass@example.test/v1
@@ -56,7 +57,7 @@ llm_models:
 	source := response.Data.Source
 	if source.TaskID != task.ID || source.StartMS != start || source.EndMS != end ||
 		source.ConfigFingerprint == nil || source.InputFingerprint == nil || source.StrategyVersion == nil ||
-		source.DataSource.(map[string]any)["exchange"] != "binance" {
+		source.DataSource.(map[string]any)["venues"] != "binance" || source.DataSource.(map[string]any)["markets"] != "crypto" {
 		t.Fatalf("unexpected draft source: %+v", source)
 	}
 	for _, value := range []string{"2024-01-01T00:00:00.123Z", "2024-01-02T00:00:00.456Z",
@@ -182,12 +183,12 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 
 func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 	s, app := optimizeTestServer(t)
-	s.Data.ExchangeName, s.Data.MarketType = "binance", "linear"
-	s.Data.Symbols = orm.NewSymbolStateWithIdentity("binance", "linear")
+	s.Data.Symbols = orm.NewCatalogForVenue("binance")
 	const pair = "ETH/USDT:USDT"
-	if err := s.Data.Symbols.SetExSymbols([]*orm.ExSymbol{{ID: 7, Exchange: "binance", Market: "linear", Symbol: pair}}); err != nil {
+	if err := s.Data.Symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "binance", Kind: orm.KindPerp, Symbol: pair}}); err != nil {
 		t.Fatal(err)
 	}
+	bindLabelledMarket(s, "crypto", fakeVenue("binance", banexg.MarketLinear))
 	s.regBtExtAPI(app.Group("/api/dev"))
 	const secret = "data-fixture-credential"
 	config := strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)
@@ -195,7 +196,7 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := dataDraftArgs{Paths: []string{"@config.yml"},
-		SID: 7, Exchange: "binance", Market: "linear", Timeframe: "1m", StartMS: 1704067200123, EndMS: 1704153600456}
+		SID: 7, Timeframe: "1m", StartMS: 1704067200123, EndMS: 1704153600456}
 	var response struct {
 		Data struct {
 			Config string

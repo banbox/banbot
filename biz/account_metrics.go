@@ -5,26 +5,15 @@ import (
 	"context"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/com"
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
-
-func init() {
-	strat.RegisterLegacyAccountMetrics(readLegacyAccountMetrics)
-}
-
-func resetLegacyWalletPeaks() {
-	strat.ResetLegacyAccountPeaks()
-}
 
 func bindRuntimeAccountMetrics(deps RuntimeDeps) *errs.Error {
 	if deps.Trading == nil || deps.DefaultAccount == "" {
@@ -69,26 +58,6 @@ func readRuntimeAccountMetrics(deps RuntimeDeps, account string) strat.AccountMe
 		open = snapshotOpenOrdersSlice(openOds)
 		lock.Unlock()
 	}
-	return wallet.AccountMetrics(open, ordersSynced)
-}
-
-func readLegacyAccountMetrics(account string) strat.AccountMetrics {
-	acc := account
-	if !core.EnvReal {
-		acc = config.DefAcc
-	}
-	if acc == "" {
-		acc = "default"
-	}
-	wallet, ok := accWallets[acc]
-	if !ok || wallet == nil || len(wallet.Items) == 0 {
-		return strat.AccountMetrics{}
-	}
-	openOds, lock := ormo.GetOpenODs(acc)
-	lock.Lock()
-	open := snapshotOpenOrdersSlice(openOds)
-	lock.Unlock()
-	ordersSynced := !core.EnvReal || len(open) > 0
 	return wallet.AccountMetrics(open, ordersSynced)
 }
 
@@ -406,138 +375,98 @@ func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InO
 	fn(tmp)
 }
 
-func (w *BanWallets) realtimeCoinPrice(coin string) float64 {
-	if core.IsFiat(coin) && !strings.Contains(coin, "/") {
-		return 1
-	}
-	if p := w.markPrice(coin); p > 0 {
-		return p
-	}
-	if w != nil && w.runtimeBound {
-		if w.runtimePrices != nil {
-			if p := lastBarPriceOfCoin(w.runtimePrices.GetLastBarPriceAt, coin); p > 0 {
-				return p
-			}
-			if w.runtimeClock != nil {
-				if p := w.runtimePrices.GetPriceSafeExpAt(w.runtimeClock.TimeMS(), coin, "", com.Day10MSecs); p > 0 {
-					return p
-				}
-			}
-		}
-		return -1
-	}
-	if p := lastBarPriceOfCoin(com.GetLastBarPrice, coin); p > 0 {
-		return p
-	}
-	if p := com.GetPriceSafeExp(coin, "", com.Day10MSecs); p > 0 {
-		return p
-	}
-	return -1
-}
-
 func (w *BanWallets) observeWalletMetrics(open []*ormo.InOutOrder, ordersSynced bool) strat.AccountMetrics {
 	return w.AccountMetrics(open, ordersSynced)
 }
 
-// AccountMetrics computes the wallet's real-time equity, available balance, and
-// High-Water Mark without relying on stale cached UnrealizedPOL in simulated modes.
+// AccountMetrics computes the account's real-time equity, the funds free for new positions and the
+// high-water mark, in the base currency.
+//
+// A simulated account reads them from its ledger (positions at their marks, free funds = equity less fully
+// paid holdings and initial margin); while the ledger cannot be valued (a missing mark or conversion rate)
+// the metrics are invalid rather than zero. A real account sums the venue's balances at the FX provider's
+// rates and adds the open profit the venue reports, or that of the synced orders when it reports none.
 func (w *BanWallets) AccountMetrics(open []*ormo.InOutOrder, ordersSynced bool) strat.AccountMetrics {
-	if w == nil || len(w.Items) == 0 {
+	return w.accountMetrics(open, ordersSynced, true)
+}
+
+// accountMetrics is AccountMetrics; wantAvailable false leaves Available at 0 for callers that read only the
+// equity (the per-bar high-water-mark observation), which spares a second pass over the ledger's positions.
+func (w *BanWallets) accountMetrics(open []*ormo.InOutOrder, ordersSynced, wantAvailable bool) strat.AccountMetrics {
+	if w == nil {
 		return strat.AccountMetrics{}
 	}
-	isContract := w.contractMarket()
-	isReal := w.envReal()
-
-	var openSpotHeld map[string]float64
-	if !isContract && !isReal && len(open) > 0 {
-		openSpotHeld = make(map[string]float64)
-		for _, od := range open {
-			if od == nil || od.Short || od.Status < ormo.InOutStatusPartEnter || od.Status >= ormo.InOutStatusFullExit {
-				continue
-			}
-			// Once ExitOd has locked the base coin into Pendings, od.Exit is non-nil
-			// and baseWallet.Available has already been debited.
-			if od.Exit != nil && od.Exit.Amount > 0 {
-				continue
-			}
-			parts, err := w.settlementSymbolParts(od.Symbol)
-			if err != nil || parts[0] == "" {
-				continue
-			}
-			if held := od.HoldAmount(); held > 0 {
-				openSpotHeld[parts[0]] += held
+	var equity, available float64
+	if w.ledger != nil {
+		v, err := w.ledger.Value()
+		if err != nil || !v.Available {
+			return strat.AccountMetrics{}
+		}
+		equity = v.Equity.InexactFloat64() + w.ledger.withdrawnBase()
+		if wantAvailable {
+			available, _ = w.ledger.FreeFunds()
+		}
+		if equity == 0 && len(open) == 0 {
+			w.peakMu.Lock()
+			peak := w.peakEquity
+			w.peakMu.Unlock()
+			if peak == 0 {
+				return strat.AccountMetrics{}
 			}
 		}
-	}
-
-	var scratch [16]string
-	keys := sortedWalletKeys(w.Items, scratch[:0])
-	var availableLegal, settledTotal, cachedUPol float64
-	var pricedCoins int
-	var hasNonZero bool
-
-	for _, key := range keys {
-		item := w.Items[key]
-		if item == nil {
-			continue
+	} else {
+		if len(w.Items) == 0 {
+			return strat.AccountMetrics{}
 		}
-		used := item.Used()
-		item.lock.Lock()
-		ava := item.Available
-		withdraw := item.Withdraw
-		upol := item.UnrealizedPOL
-		item.lock.Unlock()
-		if ava != 0 || withdraw != 0 || used != 0 || upol != 0 {
+		var scratch [16]string
+		var cachedUPol float64
+		var priced int
+		var hasNonZero bool
+		for _, key := range sortedWalletKeys(w.Items, scratch[:0]) {
+			item := w.Items[key]
+			if item == nil {
+				continue
+			}
+			used := item.Used()
+			item.lock.Lock()
+			ava, withdraw, upol := item.Available, item.Withdraw, item.UnrealizedPOL
+			item.lock.Unlock()
+			if ava == 0 && withdraw == 0 && used == 0 && upol == 0 {
+				continue
+			}
 			hasNonZero = true
+			rate, ok := w.rateToBase(key)
+			if !ok {
+				w.warnUnpriced(key)
+				continue
+			}
+			priced++
+			available += ava * rate
+			equity += (ava + withdraw + used) * rate
+			cachedUPol += upol * rate
 		}
-		price := w.realtimeCoinPrice(key)
-		if price <= 0 {
-			continue
+		if priced == 0 {
+			return strat.AccountMetrics{}
 		}
-		pricedCoins++
-		freeCoin := ava
-		if held := openSpotHeld[key]; held > 0 && freeCoin > 0 {
-			freeCoin -= min(freeCoin, held)
-		}
-		availableLegal += freeCoin * price
-		settledTotal += (ava + withdraw + used) * price
-		cachedUPol += upol * price
-	}
-
-	if pricedCoins == 0 {
-		return strat.AccountMetrics{}
-	}
-
-	equity := settledTotal
-	if isReal {
 		if cachedUPol != 0 {
 			equity += cachedUPol
-		} else if isContract && ordersSynced {
-			equity += sumOpenContractProfitsWith(&w.odIDCache, open)
+		} else if w.contractMarket() && ordersSynced {
+			equity += sumOpenContractProfits(open)
 		}
-	} else if isContract {
-		equity += sumOpenContractProfitsWith(&w.odIDCache, open)
+		if !hasNonZero && len(open) == 0 {
+			return strat.AccountMetrics{}
+		}
 	}
-
 	w.peakMu.Lock()
 	if !math.IsNaN(equity) && !math.IsInf(equity, 0) && equity > w.peakEquity {
 		w.peakEquity = equity
 	}
 	peak := w.peakEquity
 	w.peakMu.Unlock()
-
-	if !hasNonZero && peak == 0 && len(open) == 0 {
-		return strat.AccountMetrics{}
+	if available < 0 || math.IsNaN(available) || math.IsInf(available, 0) {
+		available = 0
 	}
-	if availableLegal < 0 || math.IsNaN(availableLegal) || math.IsInf(availableLegal, 0) {
-		availableLegal = 0
-	}
-	return strat.AccountMetrics{
-		Equity:    equity,
-		Available: availableLegal,
-		Peak:      peak,
-		Valid:     true,
-	}
+	return strat.AccountMetrics{Equity: equity, Available: available, Peak: peak, Valid: true}
 }
 
 func readSharedAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
@@ -545,7 +474,7 @@ func readSharedAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
 		return strat.AccountMetrics{}
 	}
 	var snapshot execution.AccountSnapshot
-	marks := make(map[string]decimal.Decimal)
+	marks := make(map[string]dnum.Dec)
 	var nowMS int64
 	if deps.Clock != nil {
 		nowMS = deps.Clock.TimeMS()
@@ -565,7 +494,7 @@ func readSharedAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
 			}
 			if q, qErr := sa.ReadQuote(deps.SharedExecution.Context(), pos.Instrument.ID, nowMS); qErr == nil &&
 				q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
-				marks[pos.Instrument.ID] = q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+				marks[pos.Instrument.ID] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 			}
 		}
 		return nil
@@ -592,7 +521,7 @@ func readHubAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
 	return reader.read(deps)
 }
 
-func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapshot, marks map[string]decimal.Decimal, bridge *SharedOrderBridgeConfig) strat.AccountMetrics {
+func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapshot, marks map[string]dnum.Dec, bridge *SharedOrderBridgeConfig) strat.AccountMetrics {
 	hasActivity := !snapshot.AccountSettledCash.IsZero() ||
 		len(snapshot.ActualPositions) > 0 ||
 		len(snapshot.Lots) > 0 ||
@@ -606,7 +535,7 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 			instrumentToSymbol[inst.ID] = sym
 		}
 	}
-	fillInstrumentMark := func(inst execution.Instrument, costBasis decimal.Decimal, steps int64) decimal.Decimal {
+	fillInstrumentMark := func(inst execution.Instrument, costBasis dnum.Dec, steps int64) dnum.Dec {
 		if m, ok := marks[inst.ID]; ok && inst.ValidMark(m) {
 			return m
 		}
@@ -625,12 +554,16 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 				if candidate == "" {
 					continue
 				}
-				px := deps.Market.Prices.GetPriceSafeExpAt(nowMS, candidate, "", com.Day10MSecs)
+				sid := deps.symbolSid(candidate)
+				if sid == 0 {
+					continue
+				}
+				px := deps.Market.Prices.GetPriceSafeExpAt(nowMS, sid, "", com.Day10MSecs)
 				if px <= 0 {
-					px = deps.Market.Prices.GetLastBarPriceAt(candidate)
+					px = deps.Market.Prices.GetLastBarPriceAt(sid)
 				}
 				if px > 0 {
-					m := decimal.NewFromFloat(px)
+					m := dnum.NewFromFloat(px)
 					if inst.ValidMark(m) {
 						marks[inst.ID] = m
 						return m
@@ -643,7 +576,7 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 			absN = -absN
 		}
 		if absN > 0 && !inst.IsOption() && costBasis.IsPositive() {
-			denom := decimal.NewFromInt(absN).Mul(inst.QuantityStep).Mul(inst.ContractSize)
+			denom := dnum.NewFromInt(absN).Mul(inst.QuantityStep).Mul(inst.ContractSize)
 			if denom.IsPositive() {
 				m := costBasis.Div(denom)
 				if inst.ValidMark(m) {
@@ -652,7 +585,7 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 				}
 			}
 		}
-		return decimal.Zero
+		return dnum.Zero
 	}
 
 	for _, pos := range snapshot.ActualPositions {
@@ -666,14 +599,14 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 		return strat.AccountMetrics{}
 	}
 
-	marginRate := decimal.NewFromInt(1)
+	marginRate := dnum.NewFromInt(1)
 	if bridge != nil && bridge.Risk.MarginRate.IsPositive() {
 		marginRate = bridge.Risk.MarginRate
 	} else {
 		defaults := makeRuntimeOrderConfig(deps, deps.DefaultAccount)
-		gate := OrderMgr{runtimeDeps: true, runtimeCfg: defaults}
+		gate := OrderMgr{runtimeCfg: defaults}
 		if lvg := gate.accountLeverage(); lvg > 0 {
-			marginRate = decimal.NewFromInt(1).Div(decimal.NewFromFloat(lvg))
+			marginRate = dnum.NewFromInt(1).Div(dnum.NewFromFloat(lvg))
 		}
 	}
 
@@ -706,20 +639,20 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 		}
 	}
 
-	usedCollateral := decimal.Zero
+	usedCollateral := dnum.Zero
 	for id, steps := range netSteps {
 		if steps == 0 {
 			continue
 		}
 		inst := instruments[id]
-		mark := fillInstrumentMark(inst, decimal.Zero, steps)
+		mark := fillInstrumentMark(inst, dnum.Zero, steps)
 		if mark.IsPositive() {
 			usedCollateral = usedCollateral.Add(inst.Collateral(steps, mark, marginRate))
 		}
 	}
 	availDec := equityDec.Sub(usedCollateral)
 	if availDec.IsNegative() {
-		availDec = decimal.Zero
+		availDec = dnum.Zero
 	}
 	return strat.AccountMetrics{
 		Equity:    equityDec.InexactFloat64(),
@@ -728,80 +661,57 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 	}
 }
 
-func (t *Trader) observeAccountsEquity(odMatch bool, accOrders map[string][]*ormo.InOutOrder) {
+func (t *Trader) observeAccountsEquity(odMatch bool, accOrders accountOrders) {
+	if t == nil || t.runtime == nil {
+		return
+	}
 	accounts := executionAccountConfigs(t.runtime)
 	for account := range executionAccountNames(t.runtime) {
 		cfg := accounts[account]
 		if cfg == nil || cfg.NoTrade {
 			continue
 		}
-		if t.runtime != nil {
-			if t.runtime.SharedExecution != nil || t.runtime.HubOrderBridge != nil || lookupHubAccountReader(*t.runtime) != nil {
-				if state := t.strategyState(); state != nil {
-					accName := t.accountName(account)
-					if m := readRuntimeAccountMetrics(*t.runtime, accName); m.Valid && m.Equity > 0 {
-						state.ObserveAccountEquity(accName, m.Equity)
-					}
-				}
-				continue
-			}
-			if t.runtime.Trading == nil {
-				continue
-			}
-			accName := t.accountName(account)
-			wallet := t.runtime.Trading.LookupWallet(accName)
-			if wallet == nil || len(wallet.Items) == 0 {
-				continue
-			}
-			var open []*ormo.InOutOrder
-			var snapBuf *[]*ormo.InOutOrder
-			if odMatch {
-				open = accOrders[account]
-			} else {
-				openOds, lock := t.openOrders(account)
-				lock.Lock()
-				snapBuf = openSnapshotPool.Get().(*[]*ormo.InOutOrder)
-				open = appendOpenOrders((*snapBuf)[:0], openOds)
-				lock.Unlock()
-			}
-			ordersSynced := t.runtime.Core == nil || !t.runtime.Core.EnvReal ||
-				(t.runtime.Orders != nil && t.runtime.Orders.GetSyncStamp(accName) > 0)
-			m := wallet.AccountMetrics(open, ordersSynced)
-			if snapBuf != nil {
-				// AccountMetrics does not retain the slice.
-				clear(open)
-				*snapBuf = open[:0]
-				openSnapshotPool.Put(snapBuf)
-			}
-			if m.Valid && m.Equity > 0 {
-				if state := t.strategyState(); state != nil {
+		if t.runtime.SharedExecution != nil || t.runtime.HubOrderBridge != nil || lookupHubAccountReader(*t.runtime) != nil {
+			if state := t.strategyState(); state != nil {
+				accName := t.accountName(account)
+				if m := readRuntimeAccountMetrics(*t.runtime, accName); m.Valid && m.Equity > 0 {
 					state.ObserveAccountEquity(accName, m.Equity)
 				}
 			}
 			continue
 		}
-
-		accName := account
-		if !core.EnvReal {
-			accName = config.DefAcc
+		if t.runtime.Trading == nil {
+			continue
 		}
-		wallet, ok := accWallets[accName]
-		if !ok || wallet == nil || len(wallet.Items) == 0 {
+		accName := t.accountName(account)
+		wallet := t.runtime.Trading.LookupWallet(accName)
+		if wallet == nil || len(wallet.Items) == 0 {
 			continue
 		}
 		var open []*ormo.InOutOrder
+		var snapBuf *[]*ormo.InOutOrder
 		if odMatch {
-			open = accOrders[account]
+			open = accOrders.get(account)
 		} else {
 			openOds, lock := t.openOrders(account)
 			lock.Lock()
-			open = snapshotOpenOrdersSlice(openOds)
+			snapBuf = openSnapshotPool.Get().(*[]*ormo.InOutOrder)
+			open = appendOpenOrders((*snapBuf)[:0], openOds)
 			lock.Unlock()
 		}
-		ordersSynced := !core.EnvReal || len(open) > 0
-		m := wallet.AccountMetrics(open, ordersSynced)
+		ordersSynced := t.runtime.Core == nil || !t.runtime.Core.EnvReal ||
+			(t.runtime.Orders != nil && t.runtime.Orders.GetSyncStamp(accName) > 0)
+		m := wallet.accountMetrics(open, ordersSynced, false) // only the equity is observed
+		if snapBuf != nil {
+			// AccountMetrics does not retain the slice.
+			clear(open)
+			*snapBuf = open[:0]
+			openSnapshotPool.Put(snapBuf)
+		}
 		if m.Valid && m.Equity > 0 {
-			strat.ObserveLegacyAccountEquity(accName, m.Equity)
+			if state := t.strategyState(); state != nil {
+				state.ObserveAccountEquity(accName, m.Equity)
+			}
 		}
 	}
 }

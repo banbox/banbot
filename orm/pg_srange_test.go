@@ -17,7 +17,7 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	}
 
 	const (
-		tbl = "kline_1h"
+		tbl = "bar_crypto_1h"
 		tf  = "1h"
 	)
 	sid := int32(time.Now().UnixNano()%1_000_000 + 1_000_000)
@@ -84,49 +84,42 @@ func TestRefreshAggPgRemovesIncompleteStaleBucket(t *testing.T) {
 		t.Fatalf("Conn fail: %v", err)
 	}
 	defer conn.Release()
-	defer q.db.Exec(ctx, `DELETE FROM kline_1m WHERE sid = $1; DELETE FROM kline_5m WHERE sid = $1`, sid)
+	defer q.db.Exec(ctx, `DELETE FROM bar_crypto_1m WHERE sid = $1; DELETE FROM bar_crypto_5m WHERE sid = $1`, sid)
 
-	lockAlignOff.Lock()
-	alignOffs[sid] = map[int64]int64{300_000: 0}
-	lockAlignOff.Unlock()
-	defer func() {
-		lockAlignOff.Lock()
-		delete(alignOffs, sid)
-		lockAlignOff.Unlock()
-	}()
+	// The query handle has no bound exchange adapter, so the alignment offset is 0.
 
 	if _, execErr := q.db.Exec(ctx, `
-INSERT INTO kline_5m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
+INSERT INTO bar_crypto_5m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
 VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base); execErr != nil {
 		t.Fatal(execErr)
 	}
 	for index := int64(0); index < 4; index++ {
 		if _, execErr := q.db.Exec(ctx, `
-INSERT INTO kline_1m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
+INSERT INTO bar_crypto_1m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
 VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+index*60_000); execErr != nil {
 			t.Fatal(execErr)
 		}
 	}
-	agg := NewKlineAgg("5m", "kline_5m", "1m", "", "", "", "", "")
-	if _, _, err = q.refreshAggPg(agg, sid, base, base+300_000, "", 0); err != nil {
+	agg := NewKlineAgg("5m", "1m", "", "", "", "", "")
+	if _, _, err = q.refreshAggPg(BarFamilyByName(BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	var count int
-	if scanErr := q.db.QueryRow(ctx, `SELECT count(*) FROM kline_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
+	if scanErr := q.db.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
 		t.Fatal(scanErr)
 	}
 	if count != 0 {
 		t.Fatal("stale aggregate survived an incomplete source bucket")
 	}
 	if _, execErr := q.db.Exec(ctx, `
-INSERT INTO kline_1m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
+INSERT INTO bar_crypto_1m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
 VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+240_000); execErr != nil {
 		t.Fatal(execErr)
 	}
-	if _, _, err = q.refreshAggPg(agg, sid, base, base+300_000, "", 0); err != nil {
+	if _, _, err = q.refreshAggPg(BarFamilyByName(BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if scanErr := q.db.QueryRow(ctx, `SELECT count(*) FROM kline_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
+	if scanErr := q.db.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
 		t.Fatal(scanErr)
 	}
 	if count != 1 {

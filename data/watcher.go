@@ -7,10 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -22,18 +20,24 @@ import (
 
 type SeriesWatcher struct {
 	*utils.ClientIO
-	deps      *RuntimeDeps
-	symbols   *orm.SymbolState
-	jobs      map[string]map[string]*PairTFCache
-	jobLock   sync.RWMutex
+	deps    *RuntimeDeps
+	symbols *orm.Catalog
+	jobs    map[string]map[int32]*PairTFCache
+	jobLock sync.RWMutex
+	// idents is the spider identity (data venue id, venue market type) of every watched pair: the identity of
+	// the market that serves its instrument. An instrument (sid) belongs to one market, so it has one identity.
+	idents    map[int32][2]string
 	initMsgs  []*utils.IOMsg
 	initMu    sync.RWMutex
 	OnDataMsg func(msg *SeriesMsg) // 收到爬虫K线消息
-	OnTrades  func(exgName, market, pair string, trades []*banexg.Trade)
-	OnDepth   func(dep *banexg.OrderBook)
+	OnTrades  func(ins *orm.Instrument, trades []*banexg.Trade)
+	OnDepth   func(ins *orm.Instrument, dep *banexg.OrderBook)
 }
 
+// WatchJob subscribes one instrument. Ins names it (its market gives the spider identity); Symbol, the
+// symbol the spider is sent, defaults to Ins.Symbol.
 type WatchJob struct {
+	Ins       *orm.Instrument
 	Symbol    string
 	TimeFrame string
 	Since     int64
@@ -51,34 +55,17 @@ func (j *PairTFCache) getFinishes(rows []*orm.DataSeries, lastFinish bool) []*or
 	return rows
 }
 
-func NewSeriesWatcher(addr string) (*SeriesWatcher, *errs.Error) {
-	return newSeriesWatcher(nil, nil, addr)
-}
-
-func NewSeriesWatcherWithSymbolState(symbols *orm.SymbolState, addr string) (*SeriesWatcher, *errs.Error) {
-	return newSeriesWatcher(nil, symbols, addr)
-}
-
 // NewSeriesWatcherWithRuntimeDeps binds websocket callbacks and mutable
-// market state to one runtime. A nil dependency set preserves legacy globals.
+// market state to one runtime.
 func NewSeriesWatcherWithRuntimeDeps(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Error) {
 	if deps == nil {
-		return NewSeriesWatcher(addr)
+		return nil, errs.NewMsg(core.ErrBadConfig, "series watcher requires explicit runtime dependencies")
 	}
 	if addr == "" {
 		addr = deps.spiderAddr()
 	}
-	return newSeriesWatcher(deps, deps.Symbols, addr)
-}
-
-func newSeriesWatcher(deps *RuntimeDeps, symbols *orm.SymbolState, addr string) (*SeriesWatcher, *errs.Error) {
-	var client *utils.ClientIO
-	var err *errs.Error
-	if deps == nil {
-		client, err = utils.NewClientIO(addr, "")
-	} else {
-		client, err = utils.NewClientIOWithState(deps.Core, addr, "", deps.context())
-	}
+	symbols := deps.Symbols
+	client, err := utils.NewClientIOWithState(deps.Core, addr, "", deps.context())
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +73,7 @@ func newSeriesWatcher(deps *RuntimeDeps, symbols *orm.SymbolState, addr string) 
 		ClientIO: client,
 		deps:     deps,
 		symbols:  symbols,
-		jobs:     make(map[string]map[string]*PairTFCache),
+		jobs:     make(map[string]map[int32]*PairTFCache),
 	}
 	res.Listens[core.WsSubKLine] = res.onSpiderSeries
 	res.Listens["ohlcv"] = res.onSpiderSeries
@@ -106,11 +93,7 @@ func newSeriesWatcher(deps *RuntimeDeps, symbols *orm.SymbolState, addr string) 
 			}
 		}
 	}
-	if deps == nil {
-		go res.LoopPing(10)
-	} else {
-		go res.LoopPingContext(deps.context(), 10)
-	}
+	go res.LoopPingContext(deps.context(), 10)
 	return res, nil
 }
 
@@ -141,71 +124,166 @@ func (w *SeriesWatcher) Join() {
 	w.ClientIO.Join()
 }
 
+// identity is the identity of a runtime with ONE data venue ("" with several markets: the identity is then per
+// pair, see pairIdentity).
 func (w *SeriesWatcher) identity() (string, string) {
-	if w != nil && w.deps != nil {
+	if w != nil {
 		return w.deps.identity()
 	}
-	return core.ExgName, core.Market
+	return "", ""
+}
+
+// insIdentity returns the spider identity of an instrument: the data venue of its market and that venue's
+// market type.
+func (w *SeriesWatcher) insIdentity(ins *orm.Instrument) (string, string) {
+	if w == nil || w.deps == nil {
+		return "", ""
+	}
+	if ins == nil {
+		return w.deps.identity()
+	}
+	return w.deps.For(ins).identity()
+}
+
+// pairIdentity returns the spider identity of a pair: the one it was watched with, else the identity of the
+// market that serves the instrument of that symbol (the runtime's only identity when it has one market).
+func (w *SeriesWatcher) pairIdentity(sid int32) (string, string) {
+	if w == nil {
+		return "", ""
+	}
+	if exgName, market, ok := w.watchedIdentity(sid); ok {
+		return exgName, market
+	}
+	if exgName, market := w.identity(); exgName != "" {
+		return exgName, market
+	}
+	var ins *orm.Instrument
+	if w.symbols != nil {
+		ins = w.symbols.BySID(sid)
+	}
+	return w.insIdentity(ins)
+}
+
+// wireInstrument maps the (exchange, market, symbol) a spider message names to the instrument of this runtime:
+// the symbol is read in the venue it was sent for (a symbol is unique inside one venue), and the message must
+// carry the spider identity of that instrument's market. nil = not a pair of this runtime.
+func (w *SeriesWatcher) wireInstrument(exgName, market, pair string) *orm.Instrument {
+	if w == nil || w.symbols == nil {
+		return nil
+	}
+	return wireInstrument(w.symbols, exgName, pair)
+}
+
+func wireInstrument(symbols *orm.Catalog, exgName, pair string) *orm.Instrument {
+	if symbols == nil {
+		return nil
+	}
+	if exgName != "" {
+		if ins := symbols.ResolveVenue(exgName, pair); ins != nil {
+			return ins
+		}
+	}
+	ins, _ := symbols.Lookup(pair)
+	return ins
+}
+
+// watchedIdentity returns the identity a pair was watched with (WatchJobs).
+func (w *SeriesWatcher) watchedIdentity(sid int32) (string, string, bool) {
+	w.jobLock.RLock()
+	id, ok := w.idents[sid]
+	w.jobLock.RUnlock()
+	return id[0], id[1], ok
+}
+
+// acceptsPair reports whether a spider message of (exgName, market) is for the pair as this runtime watches it.
+// A watcher without runtime dependencies checks nothing.
+func (w *SeriesWatcher) acceptsPair(exgName, market string, sid int32) bool {
+	if w == nil || w.deps == nil {
+		return true
+	}
+	wantExg, wantMarket := w.pairIdentity(sid)
+	return exgName == wantExg && market == wantMarket
+}
+
+// watchesIdentity reports whether (exgName, market) is an identity this runtime watches: the identity of one of
+// its watched pairs, or the runtime's only identity.
+func (w *SeriesWatcher) watchesIdentity(exgName, market string) bool {
+	if runtimeExg, runtimeMarket := w.identity(); runtimeExg != "" || runtimeMarket != "" {
+		return exgName == runtimeExg && market == runtimeMarket
+	}
+	w.jobLock.RLock()
+	defer w.jobLock.RUnlock()
+	for _, id := range w.idents {
+		if id[0] == exgName && id[1] == market {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *SeriesWatcher) setPairIdentity(pair int32, exgName, market string) {
+	w.jobLock.Lock()
+	if w.idents == nil {
+		w.idents = make(map[int32][2]string)
+	}
+	w.idents[pair] = [2]string{exgName, market}
+	w.jobLock.Unlock()
 }
 
 func (w *SeriesWatcher) nowMS() int64 {
-	if w != nil && w.deps != nil {
-		return w.deps.timeMS()
+	if w == nil {
+		return 0
 	}
-	return btime.TimeMS()
+	return w.deps.timeMS()
 }
 
-func (w *SeriesWatcher) setPairMS(pair string, barMS, waitMS int64) {
+func (w *SeriesWatcher) setPairMS(pair int32, barMS, waitMS int64) {
 	if w != nil && w.deps != nil {
 		if state := w.deps.pairCopiedState(); state != nil {
 			state.SetPairMsAt(w.nowMS(), pair, barMS, waitMS)
 		}
 		return
 	}
-	com.SetPairMs(pair, barMS, waitMS)
 }
 
-func (w *SeriesWatcher) delPairCopied(pair string) {
+func (w *SeriesWatcher) delPairCopied(pair int32) {
 	if w != nil && w.deps != nil {
 		if state := w.deps.pairCopiedState(); state != nil {
 			state.DelPairCopieds(pair)
 		}
 		return
 	}
-	com.DelPairCopieds(pair)
 }
 
-func (w *SeriesWatcher) setPrices(data map[string]float64) {
+func (w *SeriesWatcher) setPrices(data []com.PricePoint) {
 	if w != nil && w.deps != nil {
 		if state := w.deps.priceState(); state != nil {
 			state.SetPricesAt(w.nowMS(), data, "")
 		}
 		return
 	}
-	com.SetPrices(data, "")
 }
 
-func (w *SeriesWatcher) setPrice(pair string, ask, bid float64) {
+func (w *SeriesWatcher) setPrice(pair *orm.Instrument, ask, bid float64) {
 	if w != nil && w.deps != nil {
 		if state := w.deps.priceState(); state != nil {
 			state.SetPriceAt(w.nowMS(), pair, ask, bid)
 		}
 		return
 	}
-	com.SetPrice(pair, ask, bid)
 }
 
-func (w *SeriesWatcher) getOrderBook(pair string) (*banexg.OrderBook, bool) {
+func (w *SeriesWatcher) getOrderBook(pair int32) (*banexg.OrderBook, bool) {
 	if w != nil && w.deps != nil {
 		if w.deps.Core == nil {
 			return nil, false
 		}
 		return w.deps.Core.GetOdBook(pair)
 	}
-	return core.GetOdBook(pair)
+	return nil, false
 }
 
-func (w *SeriesWatcher) setOrderBook(pair string, book *banexg.OrderBook) {
+func (w *SeriesWatcher) setOrderBook(pair int32, book *banexg.OrderBook) {
 	if w != nil && w.deps != nil {
 		if w.deps.IsolatedSubscriptions {
 			return
@@ -215,10 +293,9 @@ func (w *SeriesWatcher) setOrderBook(pair string, book *banexg.OrderBook) {
 		}
 		return
 	}
-	core.SetOdBook(pair, book)
 }
 
-func (w *SeriesWatcher) addTfPairHits(timeFrame, pair string, count int) {
+func (w *SeriesWatcher) addTfPairHits(timeFrame string, pair int32, count int) {
 	if w != nil && w.deps != nil {
 		if w.deps.IsolatedSubscriptions {
 			return
@@ -228,7 +305,6 @@ func (w *SeriesWatcher) addTfPairHits(timeFrame, pair string, count int) {
 		}
 		return
 	}
-	core.AddLegacyTfPairHits(timeFrame, pair, count)
 }
 
 func (w *SeriesWatcher) beginCallback() bool {
@@ -253,7 +329,7 @@ func (w *SeriesWatcher) getPrefix(exgName, marketType, jobType string) string {
 	return fmt.Sprintf("%s_%s_%s_", jobType, exgName, marketType)
 }
 
-func (w *SeriesWatcher) GetJob(msgType, symbol string) *PairTFCache {
+func (w *SeriesWatcher) GetJob(msgType string, symbol int32) *PairTFCache {
 	w.jobLock.RLock()
 	pairMap, ok := w.jobs[msgType]
 	if ok {
@@ -265,10 +341,10 @@ func (w *SeriesWatcher) GetJob(msgType, symbol string) *PairTFCache {
 	return nil
 }
 
-func (w *SeriesWatcher) GetJobs(msgType string) map[string]*PairTFCache {
+func (w *SeriesWatcher) GetJobs(msgType string) map[int32]*PairTFCache {
 	w.jobLock.RLock()
 	pairMap, _ := w.jobs[msgType]
-	var res map[string]*PairTFCache
+	var res map[int32]*PairTFCache
 	if len(pairMap) > 0 {
 		res = maps.Clone(pairMap)
 	}
@@ -277,12 +353,12 @@ func (w *SeriesWatcher) GetJobs(msgType string) map[string]*PairTFCache {
 }
 
 // job=nil means delete
-func (w *SeriesWatcher) setJob(msgType, symbol string, job *PairTFCache) {
+func (w *SeriesWatcher) setJob(msgType string, symbol int32, job *PairTFCache) {
 	w.jobLock.Lock()
 	pairMap, ok := w.jobs[msgType]
 	if job != nil {
 		if !ok {
-			pairMap = make(map[string]*PairTFCache)
+			pairMap = make(map[int32]*PairTFCache)
 			w.jobs[msgType] = pairMap
 		}
 		pairMap[symbol] = job
@@ -294,54 +370,103 @@ func (w *SeriesWatcher) setJob(msgType, symbol string, job *PairTFCache) {
 
 /*
 WatchJobs
-Subscribe data from crawlers.
+Subscribe data from crawlers. Every job is subscribed with the identity (data venue, venue market type) of the
+market that serves its instrument, so one runtime can watch several markets. exgName/marketType, when given,
+name the identity the caller expects: a job of another identity is rejected. Empty = per job.
 从爬虫订阅数据。ohlcv/uohlcv/trade/depth
 */
 func (w *SeriesWatcher) WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob) *errs.Error {
-	if w.deps != nil {
-		runtimeExg, runtimeMarket := w.identity()
-		if exgName == "" {
-			exgName = runtimeExg
+	if runtimeExg, runtimeMarket := w.identity(); (runtimeExg != "" && exgName != "" && exgName != runtimeExg) ||
+		(runtimeMarket != "" && marketType != "" && marketType != runtimeMarket) {
+		return errs.NewMsg(core.ErrBadConfig, "watch identity %s:%s does not match runtime %s:%s",
+			exgName, marketType, runtimeExg, runtimeMarket)
+	}
+	if w.symbols == nil {
+		return errs.NewMsg(core.ErrInvalidSymbol, "runtime symbol state is required")
+	}
+	// Resolve and validate every job before anything is saved or sent.
+	type watchGroup struct {
+		exgName, market string
+		jobs            []WatchJob
+		resolved        []*orm.Instrument
+	}
+	var groups []*watchGroup
+	for _, job := range jobs {
+		ins := job.Ins
+		if ins == nil && exgName != "" {
+			ins = w.symbols.ResolveVenue(exgName, job.Symbol)
+		} else if ins == nil {
+			ins, _ = w.symbols.Lookup(job.Symbol)
 		}
-		if marketType == "" {
-			marketType = runtimeMarket
+		if job.Symbol == "" && ins != nil {
+			job.Symbol = ins.Symbol
 		}
-		if (runtimeExg != "" && exgName != runtimeExg) || (runtimeMarket != "" && marketType != runtimeMarket) {
-			return errs.NewMsg(core.ErrBadConfig, "watch identity %s:%s does not match runtime %s:%s",
-				exgName, marketType, runtimeExg, runtimeMarket)
+		if ins == nil {
+			return errs.NewMsg(core.ErrInvalidSymbol, "%s:%s:%s not found in runtime symbol state",
+				exgName, marketType, job.Symbol)
+		}
+		jobExg, jobMarket := w.insIdentity(ins)
+		if (jobExg != "" && exgName != "" && exgName != jobExg) || (jobMarket != "" && marketType != "" && marketType != jobMarket) {
+			return errs.NewMsg(core.ErrBadConfig, "watch identity %s:%s does not match %s:%s of the market of %s",
+				exgName, marketType, jobExg, jobMarket, job.Symbol)
+		}
+		if jobExg == "" {
+			jobExg = exgName
+		}
+		if jobMarket == "" {
+			jobMarket = marketType
+		}
+		var group *watchGroup
+		for _, item := range groups {
+			if item.exgName == jobExg && item.market == jobMarket {
+				group = item
+			}
+		}
+		if group == nil {
+			group = &watchGroup{exgName: jobExg, market: jobMarket}
+			groups = append(groups, group)
+		}
+		group.jobs = append(group.jobs, job)
+		group.resolved = append(group.resolved, ins)
+	}
+	if len(jobs) == 0 {
+		// a subscription without pairs (price) is per identity
+		groups = append(groups, &watchGroup{exgName: exgName, market: marketType})
+		if exgName == "" && marketType == "" {
+			groups[0].exgName, groups[0].market = w.identity()
 		}
 	}
+	for _, group := range groups {
+		var exchange banexg.BanExchange
+		if len(group.resolved) > 0 {
+			exchange = w.deps.For(group.resolved[0]).exchange()
+		} else {
+			exchange = w.deps.exchange()
+		}
+		if exchange == nil {
+			if len(group.resolved) > 0 && w.deps.markets().Len() > 1 {
+				return errs.NewMsg(core.ErrInvalidSymbol, "%s belongs to no market of the runtime: live data needs a market for it in `markets`", group.resolved[0].Symbol)
+			}
+			return errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
+		}
+	}
+	for _, group := range groups {
+		if err := w.watchGroup(group.exgName, group.market, jobType, group.jobs, group.resolved); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []WatchJob, resolved []*orm.Instrument) *errs.Error {
 	prefix := w.getPrefix(exgName, marketType, jobType)
 	tags := make([]string, 0, len(jobs))
 	pairs := make([]string, 0, len(jobs))
 	minTfSecs := 300
-	resolved := make([]*orm.ExSymbol, len(jobs))
-	if w.symbols != nil {
-		for i, job := range jobs {
-			resolved[i] = w.symbols.GetExSymbol2(exgName, marketType, job.Symbol)
-			if resolved[i] == nil {
-				return errs.NewMsg(core.ErrInvalidSymbol, "%s:%s:%s not found in runtime symbol state",
-					exgName, marketType, job.Symbol)
-			}
-		}
-	} else if w.deps != nil {
-		return errs.NewMsg(core.ErrInvalidSymbol, "runtime symbol state is required")
-	}
-	var exchange banexg.BanExchange
-	var err *errs.Error
-	if w.deps == nil {
-		exchange, err = exg.GetWith(exgName, marketType, "")
-	} else {
-		exchange = w.deps.exchange()
-		if exchange == nil {
-			err = errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
-		}
-	}
-	if err != nil {
-		return err
-	}
 	for i, j := range jobs {
-		job := w.GetJob(jobType, j.Symbol)
+		exs := resolved[i]
+		w.setPairIdentity(exs.ID, exgName, marketType)
+		job := w.GetJob(jobType, exs.ID)
 		if job != nil {
 			continue
 		}
@@ -351,26 +476,18 @@ func (w *SeriesWatcher) WatchJobs(exgName, marketType, jobType string, jobs ...W
 			tags = append(tags, prefix+j.Symbol)
 		}
 		pairs = append(pairs, j.Symbol)
-		alignOffMs := int64(exg.GetAlignOffForExchange(exchange, j.Symbol, tfSecs) * 1000)
-		var exs *orm.ExSymbol
-		if w.symbols == nil {
-			exs = orm.GetExSymbol2(exgName, marketType, j.Symbol)
-		} else {
-			exs = resolved[i]
-		}
-		w.setJob(jobType, j.Symbol, &PairTFCache{TimeFrame: j.TimeFrame, TFSecs: tfSecs, exSymbol: exs, SubNextMS: j.Since,
-			AlignOffMS: alignOffMs})
+		w.setJob(jobType, exs.ID, &PairTFCache{TimeFrame: j.TimeFrame, TFSecs: tfSecs, exSymbol: exs, SubNextMS: j.Since})
 		if j.Since > 0 {
 			// 尽早启动延迟监听，避免spider始终未发送k线
 			tfMSecs := int64(tfSecs * 1000)
-			alignBarMs := utils2.AlignTfMSecsOffset(w.nowMS(), tfMSecs, alignOffMs)
-			w.setPairMS(j.Symbol, alignBarMs, tfMSecs)
+			alignBarMs := exs.Calendar().Align(tfMSecs, w.nowMS())
+			w.setPairMS(exs.ID, alignBarMs, tfMSecs)
 		}
 	}
 	if !strings.HasSuffix(prefix, "_") {
 		tags = append(tags, prefix)
 	}
-	err = w.SendMsg("subscribe", tags)
+	err := w.SendMsg("subscribe", tags)
 	if err != nil {
 		return err
 	}
@@ -406,26 +523,38 @@ func (w *SeriesWatcher) initMsgsSnapshot() []*utils.IOMsg {
 	return msgs
 }
 
-func (w *SeriesWatcher) UnWatchJobs(exgName, marketType, jobType string, pairs []string) *errs.Error {
+// UnWatchJobs drops the subscriptions of pairs. Every pair is unsubscribed with the identity it was watched
+// with (see WatchJobs); exgName/marketType, when given, name the identity the caller expects.
+func (w *SeriesWatcher) UnWatchJobs(exgName, marketType, jobType string, pairs []int32) *errs.Error {
 	if w.deps != nil {
-		runtimeExg, runtimeMarket := w.identity()
-		if exgName == "" {
-			exgName = runtimeExg
-		}
-		if marketType == "" {
-			marketType = runtimeMarket
-		}
-		if (runtimeExg != "" && exgName != runtimeExg) || (runtimeMarket != "" && marketType != runtimeMarket) {
+		if runtimeExg, runtimeMarket := w.identity(); (runtimeExg != "" && exgName != "" && exgName != runtimeExg) ||
+			(runtimeMarket != "" && marketType != "" && marketType != runtimeMarket) {
 			return errs.NewMsg(core.ErrBadConfig, "watch identity %s:%s does not match runtime %s:%s",
 				exgName, marketType, runtimeExg, runtimeMarket)
 		}
 	}
-	prefix := w.getPrefix(exgName, marketType, jobType)
 	tags := make([]string, 0, len(pairs))
 	for _, pair := range pairs {
-		if strings.HasSuffix(prefix, "_") {
-			tags = append(tags, prefix+pair)
+		pairExg, pairMarket := exgName, marketType
+		if w.deps != nil {
+			wantExg, wantMarket := w.pairIdentity(pair)
+			if (wantExg != "" && exgName != "" && exgName != wantExg) || (wantMarket != "" && marketType != "" && marketType != wantMarket) {
+				return errs.NewMsg(core.ErrBadConfig, "watch identity %s:%s does not match %s:%s of the market of %s",
+					exgName, marketType, wantExg, wantMarket, w.sidSymbol(pair))
+			}
+			if pairExg == "" {
+				pairExg = wantExg
+			}
+			if pairMarket == "" {
+				pairMarket = wantMarket
+			}
 		}
+		prefix := w.getPrefix(pairExg, pairMarket, jobType)
+		if strings.HasSuffix(prefix, "_") {
+			tags = append(tags, prefix+w.sidSymbol(pair))
+		}
+	}
+	for _, pair := range pairs {
 		w.setJob(jobType, pair, nil)
 		w.delPairCopied(pair)
 	}
@@ -433,6 +562,14 @@ func (w *SeriesWatcher) UnWatchJobs(exgName, marketType, jobType string, pairs [
 		return nil
 	}
 	return w.WriteMsg(&utils.IOMsg{Action: "unsubscribe", Data: tags})
+}
+
+// sidSymbol is the symbol the spider knows an instrument by.
+func (w *SeriesWatcher) sidSymbol(sid int32) string {
+	if w != nil {
+		return sidSymbol(w.symbols, sid)
+	}
+	return ""
 }
 
 func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
@@ -452,13 +589,12 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 		return
 	}
 	msgType, exgName, market, pair := parts[0], parts[1], parts[2], strings.Join(parts[3:], "_")
-	if w.deps != nil {
-		runtimeExg, runtimeMarket := w.identity()
-		if exgName != runtimeExg || market != runtimeMarket {
-			return
-		}
+	ins := w.wireInstrument(exgName, market, pair)
+	if ins == nil || !w.acceptsPair(exgName, market, ins.ID) {
+		return
 	}
-	job := w.GetJob(msgType, pair)
+	sid := ins.ID
+	job := w.GetJob(msgType, sid)
 	if job == nil {
 		// 未监听，忽略
 		log.Debug("spider series ignored", zap.String("key", key))
@@ -477,13 +613,13 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 	// 更新收到的时间戳
 	lastRowMS := series.Rows[len(series.Rows)-1].TimeMS
 	tfMSecs := int64(series.TFSecs * 1000)
-	nextBarMS := lastRowMS + tfMSecs
-	w.setPairMS(pair, nextBarMS, tfMSecs)
+	// The label of the next bar the instrument's calendar expects (the next open across a break or a close).
+	nextBarMS := job.exSymbol.Calendar().NextBar(tfMSecs, lastRowMS)
+	w.setPairMS(sid, nextBarMS, tfMSecs)
 	var msg = &SeriesMsg{
 		NotifySeries: series,
-		ExgName:      exgName,
-		Market:       market,
-		Pair:         pair,
+		Sid:          sid,
+		Market:       marketLabelOf(w.symbols, ins),
 	}
 	logFields := []zap.Field{zap.String("key", key), zap.Int("num", len(series.Rows)),
 		zap.Int64("nextMS", nextBarMS)}
@@ -495,15 +631,9 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 	log.Debug("spider ohlcv", logFields...)
 	// 记录收到的bar数量
 	timeFrame := utils2.SecsToTF(series.TFSecs)
-	w.addTfPairHits(timeFrame, pair, len(series.Rows))
+	w.addTfPairHits(timeFrame, sid, len(series.Rows))
 	// 检测并填充缺失的K线
-	var olds []*orm.DataSeries
-	var err *errs.Error
-	if w.deps == nil {
-		olds, err = job.fillLacksWithSymbolState(w.symbols, job.exSymbol, series.TFSecs, series.Rows[0].TimeMS, nextBarMS)
-	} else {
-		olds, err = job.fillLacksWithRuntimeDeps(w.deps, job.exSymbol, series.TFSecs, series.Rows[0].TimeMS, nextBarMS)
-	}
+	olds, err := job.fillLacksWithRuntimeDeps(w.deps, job.exSymbol, series.TFSecs, series.Rows[0].TimeMS, nextBarMS)
 	if err != nil {
 		log.Error("fillLacks fail", zap.String("pair", pair), zap.Error(err))
 		return
@@ -519,13 +649,8 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 		jobMSecs := int64(job.TFSecs * 1000)
 		var aggRows []*orm.DataSeries
 		var lastDone bool
-		if w.deps == nil {
-			aggRows, lastDone, err = buildAggSeriesWithSymbolState(w.symbols, job.exSymbol, utils2.SecsToTF(job.TFSecs),
-				curRows, jobMSecs, 0, olds, tfMSecs, job.AlignOffMS, false)
-		} else {
-			aggRows, lastDone, err = buildAggSeriesWithRuntimeDeps(w.deps, job.exSymbol, utils2.SecsToTF(job.TFSecs),
-				curRows, jobMSecs, 0, olds, tfMSecs, job.AlignOffMS, false)
-		}
+		aggRows, lastDone, err = buildAggSeriesWithRuntimeDeps(w.deps, job.exSymbol, utils2.SecsToTF(job.TFSecs),
+			curRows, jobMSecs, 0, olds, tfMSecs, false)
 		if err != nil {
 			log.Error("build series fail", zap.String("pair", pair), zap.Error(err))
 			return
@@ -553,8 +678,7 @@ func (w *SeriesWatcher) onPriceUpdate(raw *utils.IOMsgRaw) {
 		return
 	}
 	exgName, market := parts[1], parts[2]
-	runtimeExg, runtimeMarket := w.identity()
-	if exgName != runtimeExg || market != runtimeMarket {
+	if !w.watchesIdentity(exgName, market) {
 		return
 	}
 	var msg map[string]float64
@@ -563,7 +687,14 @@ func (w *SeriesWatcher) onPriceUpdate(raw *utils.IOMsgRaw) {
 		log.Warn("onPriceUpdate receive invalid msg", zap.String("raw", string(data)), zap.Error(err))
 		return
 	}
-	w.setPrices(msg)
+	// the symbols of one price message belong to the venue it was sent for
+	points := make([]com.PricePoint, 0, len(msg))
+	for _, pair := range slices.Sorted(maps.Keys(msg)) {
+		if ins := w.wireInstrument(exgName, market, pair); ins != nil {
+			points = append(points, com.PricePoint{Ins: ins, Price: msg[pair]})
+		}
+	}
+	w.setPrices(points)
 }
 
 func (w *SeriesWatcher) onTrades(msg *utils.IOMsgRaw) {
@@ -580,11 +711,9 @@ func (w *SeriesWatcher) onTrades(msg *utils.IOMsgRaw) {
 		return
 	}
 	exgName, market, pair := parts[1], parts[2], strings.Join(parts[3:], "_")
-	if w.deps != nil {
-		runtimeExg, runtimeMarket := w.identity()
-		if exgName != runtimeExg || market != runtimeMarket {
-			return
-		}
+	ins := w.wireInstrument(exgName, market, pair)
+	if ins == nil || !w.acceptsPair(exgName, market, ins.ID) {
+		return
 	}
 	var trades []*banexg.Trade
 	err := utils2.Unmarshal(data, &trades, utils2.JsonNumDefault)
@@ -597,10 +726,10 @@ func (w *SeriesWatcher) onTrades(msg *utils.IOMsgRaw) {
 		return
 	}
 	last := trades[len(trades)-1]
-	if _, ok := w.getOrderBook(pair); !ok {
-		w.setPrice(pair, last.Price, last.Price)
+	if _, ok := w.getOrderBook(ins.ID); !ok {
+		w.setPrice(ins, last.Price, last.Price)
 	}
-	w.OnTrades(exgName, market, pair, trades)
+	w.OnTrades(ins, trades)
 }
 
 func (w *SeriesWatcher) onBook(msg *utils.IOMsgRaw) {
@@ -614,10 +743,14 @@ func (w *SeriesWatcher) onBook(msg *utils.IOMsgRaw) {
 		return
 	}
 	msgType, exgName, market, pair := parts[0], parts[1], parts[2], strings.Join(parts[3:], "_")
-	if runtimeExg, runtimeMarket := w.identity(); exgName != runtimeExg || market != runtimeMarket {
+	ins := w.wireInstrument(exgName, market, pair)
+	if ins == nil {
 		return
 	}
-	job := w.GetJob(msgType, pair)
+	if wantExg, wantMarket := w.pairIdentity(ins.ID); exgName != wantExg || market != wantMarket {
+		return
+	}
+	job := w.GetJob(msgType, ins.ID)
 	if job == nil {
 		// 未监听，忽略
 		return
@@ -635,9 +768,9 @@ func (w *SeriesWatcher) onBook(msg *utils.IOMsgRaw) {
 	if len(book.Asks.Price) == 0 || len(book.Bids.Price) == 0 {
 		return
 	}
-	w.setPrice(pair, book.Asks.Price[0], book.Bids.Price[0])
-	w.setOrderBook(pair, &book)
+	w.setPrice(ins, book.Asks.Price[0], book.Bids.Price[0])
+	w.setOrderBook(ins.ID, &book)
 	if w.OnDepth != nil {
-		w.OnDepth(&book)
+		w.OnDepth(ins, &book)
 	}
 }

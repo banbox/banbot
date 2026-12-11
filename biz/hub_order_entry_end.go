@@ -187,6 +187,10 @@ func (m *HubOrderMgr) queueDropLocked(id string, od *ormo.InOutOrder) {
 		}
 	}
 	m.journal.EntryDrops = append(m.journal.EntryDrops, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: id})
+	if m.deps.Strategies != nil && od != nil && od.IOrder != nil {
+		// the same typed refusal event and counter as the simulated ledger (the code is the owner's)
+		m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, od, od.GetInfoString("reject_code"), true)
+	}
 }
 
 // queueRequestDropLocked records the drop of an entry request that never became
@@ -223,22 +227,24 @@ func (m *HubOrderMgr) queueCommandDropLocked(command *hubFrozenCommand, code str
 }
 
 // deliverDrops delivers queued dropped-entry callbacks outside m.mu, oldest
-// first, removing each only after its delivery. Drains never nest: a drop
-// raised from inside a callback is appended and picked up by the running drain
-// (TryLock), so callback-queued requests are flushed by deliver without
-// recursion. inPoll marks calls made under poll's exclusivity so a callback
-// that submits an order does not wait for the poll that is running it.
-func (m *HubOrderMgr) deliverDrops(inPoll bool) {
-	if !m.dropMu.TryLock() {
+// first, removing each only after its delivery. It runs under the delivery
+// ownership (hub_order_projection.go): a caller on another goroutine waits for
+// the running poll or drain and then drains what is left, so its own drop was
+// delivered when it returns. Drains never nest: a drop raised from inside a
+// drop callback is appended and picked up by the running drain.
+func (m *HubOrderMgr) deliverDrops() {
+	if m.acquireDelivery() != nil {
 		return
 	}
-	defer m.dropMu.Unlock()
-	if inPoll {
-		m.mu.Lock()
-		m.delivering = true
+	defer m.releaseDelivery()
+	m.mu.Lock()
+	if m.delivery.draining {
 		m.mu.Unlock()
-		defer func() { m.mu.Lock(); m.delivering = false; m.mu.Unlock() }()
+		return
 	}
+	m.delivery.draining = true
+	m.mu.Unlock()
+	defer func() { m.mu.Lock(); m.delivery.draining = false; m.mu.Unlock() }()
 	for {
 		m.mu.Lock()
 		if len(m.journal.EntryDrops) == 0 {

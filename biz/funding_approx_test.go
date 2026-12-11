@@ -4,7 +4,10 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
 )
 
 func TestFundingApproxCost055(t *testing.T) {
@@ -18,43 +21,98 @@ func TestFundingApproxCost055(t *testing.T) {
 	}
 }
 
-func TestAddApproxFunding055(t *testing.T) {
+// approxFundingRoundTrip holds 10 units entered at 100 for ten days on a flat price and closes them. The
+// instrument charges a 0.1% taker fee, so that funding and fees can be told apart.
+func approxFundingRoundTrip(t *testing.T, ins *orm.Instrument, short bool, apr float64, legacy bool) (*ormo.InOutOrder, *ledgerRig) {
+	t.Helper()
 	const day = int64(86400000)
-	mk := func(short bool) *ormo.InOutOrder {
-		return &ormo.InOutOrder{IOrder: &ormo.IOrder{Short: short, EnterAt: 100 * day},
-			Enter: &ormo.ExOrder{Average: 100, Filled: 10},
-			Exit:  &ormo.ExOrder{UpdateAt: 110 * day, Fee: 1, FeeQuote: 1}}
+	ins.Taker, ins.Maker = 0.001, 0.001
+	rig := newLedgerRigForTest(t, &config.Config{BTFundingApr: apr, BTLegacyApproxFunding: legacy, Leverage: 2}, ins)
+	enterMS := rig.deps.Clock.TimeMS()
+	od := rig.open(t, ins, 100, &strat.EnterReq{Tag: "hold", Short: short, Amount: 10})
+	od.EnterAt = enterMS
+	rig.at(enterMS+10*day, ins, 100)
+	rig.close(t, ins, 100, od)
+	if od.Status != ormo.InOutStatusFullExit {
+		t.Fatalf("order not closed: status=%d", od.Status)
 	}
-	long := mk(false)
-	addApproxFunding(long, 36.5, true, false, 0) // 1000 * 36.5% * 10/365 = 10
-	if math.Abs(long.Exit.FeeQuote-11) > 1e-9 || math.Abs(long.Exit.Fee-11) > 1e-9 {
-		t.Fatalf("long fee %v %v", long.Exit.Fee, long.Exit.FeeQuote)
+	return od, rig
+}
+
+// The constant-rate funding approximation (bt_funding_apr) is booked to the ledger as cash and attributed to
+// the order's ledger terms: it is part of the order's profit and is not added to the exit fee.
+func TestAddApproxFunding055(t *testing.T) {
+	const fee = 1.0 // 0.1% of the 1000 notional, on each leg
+	check := func(name string, od *ormo.InOutOrder, rig *ledgerRig, wantFunding float64, wantMode string) {
+		t.Helper()
+		ledger := od.Ledger()
+		if ledger == nil {
+			t.Fatalf("%s: order has no ledger terms", name)
+		}
+		// OrderLedger.Funding is what the order received; the "funding" info is what it paid
+		if math.Abs(ledger.Funding-wantFunding) > 1e-9 || math.Abs(od.GetInfoFloat64("funding")+wantFunding) > 1e-9 {
+			t.Fatalf("%s: ledger funding=%v info=%v, want %v and %v", name, ledger.Funding, od.GetInfoFloat64("funding"), wantFunding, -wantFunding)
+		}
+		if math.Abs(od.Exit.Fee-fee) > 1e-9 || math.Abs(od.Exit.FeeQuote-fee) > 1e-9 || math.Abs(ledger.ExitFees.Total()-fee) > 1e-9 {
+			t.Fatalf("%s: exit fee=%v feeQuote=%v items=%+v, want the %v commission only", name, od.Exit.Fee, od.Exit.FeeQuote, ledger.ExitFees, fee)
+		}
+		if got := od.GetInfoString("funding_mode"); got != wantMode {
+			t.Fatalf("%s: funding_mode=%q, want %q", name, got, wantMode)
+		}
+		if want := wantFunding - 2*fee; math.Abs(od.Profit-want) > 1e-9 {
+			t.Fatalf("%s: profit=%v, want funding less fees = %v", name, od.Profit, want)
+		}
+		if got := rig.cash(ledger.Currency); math.Abs(got-(10_000+od.Profit)) > 1e-9 {
+			t.Fatalf("%s: cash=%v, want initial + profit = %v", name, got, 10_000+od.Profit)
+		}
 	}
-	if f := long.GetInfoFloat64("funding"); math.Abs(f-10) > 1e-9 {
-		t.Fatalf("funding info %v", f)
-	}
-	inv := mk(false)
-	addApproxFunding(inv, 36.5, true, true, 0)
-	if inv.Exit.FeeQuote != 1 || inv.GetInfoString("funding_skipped") != "inverse" || inv.GetInfoFloat64("funding") != 0 {
-		t.Fatalf("inverse must be skipped and tagged")
-	}
-	sh := mk(true)
-	addApproxFunding(sh, 36.5, true, false, 0) // bilateral symmetric: short receives +10 credit (FeeQuote = 1 - 10 = -9)
-	if math.Abs(sh.Exit.FeeQuote-(-9)) > 1e-9 || math.Abs(sh.Exit.Fee-(-9)) > 1e-9 {
-		t.Fatalf("short bilateral fee %v %v, want -9", sh.Exit.Fee, sh.Exit.FeeQuote)
-	}
-	if f := sh.GetInfoFloat64("funding"); math.Abs(f-(-10)) > 1e-9 {
-		t.Fatalf("short bilateral funding info %v, want -10", f)
-	}
-	shLegacy := mk(true)
-	addApproxFundingWithMode(shLegacy, 36.5, true, false, true, 0)
-	spot := mk(false)
-	addApproxFunding(spot, 36.5, false, false, 0)
-	off := mk(false)
-	addApproxFunding(off, 0, true, false, 0)
-	for _, od := range []*ormo.InOutOrder{shLegacy, spot, off} {
-		if od.Exit.FeeQuote != 1 || od.GetInfoFloat64("funding") != 0 {
-			t.Fatalf("must not charge: fee=%v funding=%v", od.Exit.FeeQuote, od.GetInfoFloat64("funding"))
+	perp := func() *orm.Instrument { return ledgerInsForTest(1, "APX/USDT:USDT", orm.KindPerp) }
+
+	// 1000 * 36.5% * 10/365 = 10: the long pays it, the short receives it
+	long, rig := approxFundingRoundTrip(t, perp(), false, 36.5, false)
+	check("long", long, rig, -10, "approx")
+	sh, rig := approxFundingRoundTrip(t, perp(), true, 36.5, false)
+	check("short", sh, rig, 10, "approx")
+	// a negative rate reverses the direction
+	neg, rig := approxFundingRoundTrip(t, perp(), false, -36.5, false)
+	check("long negative apr", neg, rig, 10, "approx")
+
+	// bt_legacy_approx_funding charges longs under a positive rate only
+	legacyLong, rig := approxFundingRoundTrip(t, perp(), false, 36.5, true)
+	check("legacy long", legacyLong, rig, -10, "approx")
+	legacyShort, rig := approxFundingRoundTrip(t, perp(), true, 36.5, true)
+	check("legacy short", legacyShort, rig, 0, "")
+	// no rate, or an instrument without funding (fully paid): nothing is charged
+	off, rig := approxFundingRoundTrip(t, perp(), false, 0, false)
+	check("apr off", off, rig, 0, "")
+	spot, rig := approxFundingRoundTrip(t, ledgerInsForTest(2, "APX/USDT", orm.KindSpot), false, 36.5, false)
+	check("spot", spot, rig, 0, "")
+}
+
+// An inverse perpetual is funded like a linear one, on its notional in the settlement (base) currency:
+// 10 contracts of 100 USD at price 100 are worth 10 coins, so 36.5% for ten days is 0.1 coin.
+func TestApproxFundingInverseContract(t *testing.T) {
+	const day = int64(86400000)
+	for _, short := range []bool{false, true} {
+		ins := ledgerInsForTest(1, "APX/USD:APX", orm.KindPerp)
+		ins.Inverse, ins.Multiplier = true, 100
+		rig := newLedgerRigForTest(t, &config.Config{BTFundingApr: 36.5, Leverage: 2, BaseCurrency: "APX",
+			WalletAmounts: map[string]float64{"APX": 100}}, ins)
+		enterMS := rig.deps.Clock.TimeMS()
+		od := rig.open(t, ins, 100, &strat.EnterReq{Tag: "hold", Short: short, Amount: 10})
+		od.EnterAt = enterMS
+		rig.at(enterMS+10*day, ins, 100)
+		rig.close(t, ins, 100, od)
+		want := -0.1
+		if short {
+			want = 0.1
+		}
+		ledger := od.Ledger()
+		if ledger == nil || !ledger.Inverse || ledger.Currency != "APX" || math.Abs(ledger.Funding-want) > 1e-9 {
+			t.Fatalf("short=%v: ledger terms = %+v, want inverse APX funding %v", short, ledger, want)
+		}
+		if math.Abs(od.Profit-want) > 1e-9 || math.Abs(rig.cash("APX")-(100+want)) > 1e-9 {
+			t.Fatalf("short=%v: profit=%v cash=%v, want %v and %v", short, od.Profit, rig.cash("APX"), want, 100+want)
 		}
 	}
 }

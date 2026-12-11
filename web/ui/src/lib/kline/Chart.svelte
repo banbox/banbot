@@ -192,6 +192,12 @@
     $ctx.loadingPairs = true;
     const symbols = await datafeed.getSymbols();
     $save.allSymbols = symbols;
+    // the built-in default symbol may not exist in this runtime (e.g. no crypto market): start from its first instrument
+    const cur = $save.symbol;
+    if (symbols.length && !customLoad && !symbols.some(s => cur.sid ? s.sid === cur.sid : s.ticker === cur.ticker
+        && (!cur.market || s.market === cur.market))) {
+      $save.symbol = symbols[0];
+    }
     const exgs = new Set<string>();
     symbols.forEach(s => {
       if (s.exchange){

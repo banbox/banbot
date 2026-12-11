@@ -129,14 +129,6 @@ func StartApiWithRuntimeDeps(lifecycle ServerLifecycle, deps biz.RuntimeDeps) (*
 	return startApiWithDeps(lifecycle, &deps)
 }
 
-func startApiWithLifecycle(lifecycle ServerLifecycle) (*apiServer, *errs.Error) {
-	cfg := config.APIServer
-	if cfg == nil || !cfg.Enable {
-		return nil, nil
-	}
-	return startAPIServer(lifecycle, cfg, nil)
-}
-
 func startApiWithDeps(lifecycle ServerLifecycle, deps *biz.RuntimeDeps) (*apiServer, *errs.Error) {
 	if deps == nil || deps.ConfigView() == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "runtime configuration is required")
@@ -152,8 +144,8 @@ func startApiWithDeps(lifecycle ServerLifecycle, deps *biz.RuntimeDeps) (*apiSer
 }
 
 func validateAPIRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
-	if deps == nil || deps.Core == nil || deps.Clock == nil || deps.Symbols == nil || deps.Storage == nil || deps.Catalog == nil || deps.Exchange == nil || deps.Strategies == nil || deps.Orders == nil || deps.Trading == nil {
-		return errs.NewMsg(core.ErrBadConfig, "runtime api requires core, clock, symbols, storage, catalog, exchange, strategies, orders, and trading state")
+	if deps == nil || deps.Core == nil || deps.Clock == nil || deps.Symbols == nil || deps.Storage == nil || deps.Catalog == nil || deps.Markets.Len() == 0 || deps.Strategies == nil || deps.Orders == nil || deps.Trading == nil {
+		return errs.NewMsg(core.ErrBadConfig, "runtime api requires core, clock, symbols, storage, catalog, markets, strategies, orders, and trading state")
 	}
 	return nil
 }
@@ -169,7 +161,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	cfg.LogSecurityWarnings()
 	app := fiber.New(fiber.Config{
 		AppName:      "banbot",
-		ErrorHandler: base.ErrHandler,
+		ErrorHandler: errHandler,
 		JSONEncoder:  utils.Marshal,
 	})
 
@@ -217,15 +209,11 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 
 	// 添加静态文件服务
 	var err_ error
-	if deps == nil {
-		err_ = ui.ServeStatic(app)
-	} else {
-		sysLang := ""
-		if deps.Core != nil {
-			sysLang = deps.Core.SysLang
-		}
-		err_ = ui.ServeStaticAt(app, deps.Config.DataDir, sysLang)
+	sysLang := ""
+	if deps.Core != nil {
+		sysLang = deps.Core.SysLang
 	}
+	err_ = ui.ServeStaticAt(app, deps.Config.DataDir, sysLang)
 	if err_ != nil {
 		handlers.approvals.close()
 		if hub != nil {
@@ -248,17 +236,6 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	return server, nil
 }
 
-func StartApi() *errs.Error {
-	server, err := startApiWithLifecycle(nil)
-	if err != nil || server == nil {
-		return err
-	}
-	go func() {
-		server.Join()
-	}()
-	return nil
-}
-
 func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
 	if s != nil {
 		s.marketFeed.observe(msg)
@@ -273,4 +250,14 @@ func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
 // is the authenticated server used by robots.
 func RegisterBotAPI(router fiber.Router, deps biz.RuntimeDeps) {
 	newAPIHandlers(&deps).regApiBiz(router)
+}
+
+// errHandler answers a request the runtime's markets cannot serve (a venue without the capability, an operation
+// that needs one market on a runtime with several) as a client error; every other error as base.ErrHandler does.
+func errHandler(c *fiber.Ctx, err error) error {
+	var typed *errs.Error
+	if errors.As(err, &typed) && typed != nil && typed.Code == errs.CodeNotSupport {
+		err = fiber.NewError(fiber.StatusBadRequest, typed.Short())
+	}
+	return base.ErrHandler(c, err)
 }

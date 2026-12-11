@@ -11,16 +11,17 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -41,6 +42,13 @@ type HubOrderBridgeConfig struct {
 	// Nobody else observes public feeds then, so this manager forwards closed
 	// bars to the account itself (UpdateByDataSeries).
 	LocalAccount bool
+	// Refused lists, by symbol, the instruments this account does not trade, each with the typed reason an
+	// order on it is answered with: an instrument of a market another broker (or no broker) trades
+	// (errs.CodeNotSupport), or one the account ledger cannot carry (*execution.UnsupportedError).
+	Refused map[string]error
+	// SyncSend makes a strategy call wait for the owner's answer instead of handing the frozen command to the
+	// asynchronous sender (hub_order_send.go). It exists for deterministic harnesses; a live runtime never sets it.
+	SyncSend bool
 }
 
 func (c *HubOrderBridgeConfig) Validate() error {
@@ -86,6 +94,13 @@ type hubFrozenCommand struct {
 	// resends it. OrderIDs are the legacy record's orders.
 	Imported bool    `json:",omitempty"`
 	OrderIDs []int64 `json:",omitempty"`
+
+	// Memory only: the asynchronous sender (hub_order_send.go) is applying the command, how often the owner
+	// could not take it, when it is offered again, and the admission state to give back if the entry is refused.
+	inflight      bool
+	sendFails     int
+	retryAt       time.Time
+	prevAdmission *sharedEntryAdmission
 }
 type hubOrderJournal struct {
 	OrderKinds        map[string]map[string]execution.IntentKind
@@ -113,6 +128,9 @@ type hubOrderJournal struct {
 	// Migrated records the one-time import of the SharedOrderMgr checkpoint
 	// (hub_order_legacy_import.go). Additive and informational.
 	Migrated *hubLegacyMigration `json:",omitempty"`
+	// RollIntents are the entry legs of positions closed at a contract roll, recorded before the old leg is
+	// sent (hub_roll.go): a restart between the two legs places the missing one, once.
+	RollIntents map[string]*hubRollIntent `json:",omitempty"`
 }
 
 type HubOrderMgr struct {
@@ -120,7 +138,6 @@ type HubOrderMgr struct {
 	config   HubOrderBridgeConfig
 	callback FnOdCb
 	mu       sync.Mutex
-	dropMu   sync.Mutex // serializes deliverDrops; never held while waiting for mu's holders
 	journal  hubOrderJournal
 	jobs     map[sharedJobIdentity]*strat.StratJob
 	archiver orderArchiver
@@ -137,14 +154,25 @@ type HubOrderMgr struct {
 	infoStage  map[int64]map[string]hubInfoWrite
 	infoWarned map[string]bool
 	lastError  error
-	polling    bool
 	started    bool
-	delivering bool
-	pollDone   chan struct{}
 	ctx        context.Context
 	cancel     context.CancelFunc
 	done       chan struct{}
 	lockFile   *os.File
+	// delivery is the single ownership under which the journal is folded and
+	// strategy callbacks run (hub_order_projection.go, "Delivery ownership").
+	delivery hubDeliveryOwner
+	// settle drives the ledger events of an embedded account (hub_roll.go)
+	settle     *execution.SettleHost
+	settleOnce sync.Once
+	// sendWake/sendDone/sendReady drive the asynchronous sender (hub_order_send.go); unknownLots marks the orders
+	// (facade ids) whose venue outcome is unknown; unknownSince/unknownNotified bound that state in time.
+	sendWake        chan struct{}
+	sendDone        chan struct{}
+	sendReady       bool
+	unknownLots     map[int64]bool
+	unknownSince    map[string]int64
+	unknownNotified map[string]bool
 }
 
 func hubRandomID() (string, error) {
@@ -173,7 +201,7 @@ func NewHubOrderMgr(deps RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdCb
 		return c.Client.DefaultLimitPrice(ctx, c.Account, id, side, secs)
 	}
 	ctx, cancel := context.WithCancel(deps.Core.Context())
-	m := &HubOrderMgr{deps: deps, config: c, callback: callback, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]execution.PendingDefinition{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	m := &HubOrderMgr{deps: deps, config: c, callback: callback, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]execution.PendingDefinition{}, ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, unknownSince: map[string]int64{}, unknownNotified: map[string]bool{}}
 	if err := os.MkdirAll(filepath.Dir(c.StatePath), 0700); err != nil {
 		cancel()
 		return nil, err
@@ -297,7 +325,12 @@ func NewHubOrderMgr(deps RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdCb
 		return nil, err
 	}
 	success = true
+	m.mu.Lock()
+	m.sendReady = true
+	m.mu.Unlock()
 	go m.run()
+	go m.sendLoop()
+	m.wakeSender()
 	return m, nil
 }
 
@@ -391,7 +424,7 @@ func (m *HubOrderMgr) fail(err error) {
 }
 func (m *HubOrderMgr) LastError() error { m.mu.Lock(); defer m.mu.Unlock(); return m.lastError }
 
-func (m *HubOrderMgr) CleanUp() *errs.Error { m.cancel(); <-m.done; return nil }
+func (m *HubOrderMgr) CleanUp() *errs.Error { m.cancel(); <-m.done; <-m.sendDone; return nil }
 
 func (m *HubOrderMgr) resumeCommands() error {
 	// The owner accepts a strategy's commands only with a strictly increasing
@@ -446,10 +479,17 @@ func (m *HubOrderMgr) logResend(command *hubFrozenCommand) {
 	m.deps.Logger().Info("hub resends a frozen command", fields...)
 }
 func (m *HubOrderMgr) sendLocked(command *hubFrozenCommand) error {
+	results, err := m.callHub(command)
+	return m.finishSendLocked(command, results, err)
+}
+
+// callHub applies the command at the owner. Entries and exits are retried until the hub answers: the frozen
+// command keeps its CommandID/sequence, so a resend is idempotent. Edits are advisory and bounded by
+// hubEditAttempts instead. It reads only the immutable command body, so the asynchronous sender runs it without
+// m.mu.
+func (m *HubOrderMgr) callHub(command *hubFrozenCommand) ([]execution.TimeSeriesExitResult, error) {
 	var err error
-	// Entries and exits are retried until the hub answers: the frozen command
-	// keeps its CommandID/sequence, so a resend is idempotent. Edits are
-	// advisory and bounded by hubEditAttempts instead.
+	var results []execution.TimeSeriesExitResult
 	advisory := command.Pending != nil && command.Pending.Action != execution.PendingCreate
 	if command.Pending != nil {
 		err = m.retryHub("apply pending command", advisory, func() error {
@@ -458,9 +498,18 @@ func (m *HubOrderMgr) sendLocked(command *hubFrozenCommand) error {
 		})
 	} else {
 		err = m.retryHub("apply exit", false, func() (e error) {
-			command.Results, e = m.config.Client.ApplyTimeSeriesExit(m.ctx, m.config.Account, *command.Exit)
+			results, e = m.config.Client.ApplyTimeSeriesExit(m.ctx, m.config.Account, *command.Exit)
 			return
 		})
+	}
+	return results, err
+}
+
+// finishSendLocked records the owner's answer of one send (m.mu held): done, refused for good, or left for a later
+// send.
+func (m *HubOrderMgr) finishSendLocked(command *hubFrozenCommand, results []execution.TimeSeriesExitResult, err error) error {
+	if command.Exit != nil && err == nil {
+		command.Results = results
 	}
 	if errors.Is(err, execution.ErrVenueMinimum) {
 		command.Done, command.Rejected = true, true
@@ -550,7 +599,8 @@ func (m *HubOrderMgr) nextSeqLocked(strategy execution.StrategyID, resume bool) 
 	if w == nil || w.Sequence == ^uint64(0) {
 		return "", 0, 0, errors.New("biz: Hub writer sequence unavailable")
 	}
-	if resume {
+	if resume && !m.sendReady {
+		// before the sender runs (start-up) the frozen commands are resent here; afterwards the sender owns them
 		if err := m.resumeCommands(); err != nil {
 			return "", 0, 0, err
 		}
@@ -571,23 +621,58 @@ func (m *HubOrderMgr) strategy(name string) (string, SharedStrategyBinding, erro
 	}
 	return name, b, nil
 }
-func (m *HubOrderMgr) EnterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
+
+// routeLocked decides, per instrument, whether this account may send an order: the instrument's market
+// (Catalog.MarketOf) must have a broker and be traded by the account, and the account must not have refused the
+// instrument when it registered its units. The refusal is typed and concerns this order only; the account and
+// its other instruments keep trading.
+func (m *HubOrderMgr) routeLocked(exs *orm.Instrument) error {
+	if refusal := m.config.Refused[exs.Symbol]; refusal != nil {
+		return refusal
+	}
+	if m.deps.Symbols == nil || m.deps.Markets.Len() == 0 {
+		return nil
+	}
+	market := m.deps.Symbols.MarketOf(exs)
+	if market == nil {
+		// no market lists the instrument (a runtime with one market serves it as before)
+		if m.deps.Markets.Len() == 1 {
+			return nil
+		}
+		return errs.NewMsg(errs.CodeNotSupport, "instrument %s belongs to no market of this runtime: no trading venue", exs.Symbol)
+	}
+	if _, err := market.TradeExchange(); err != nil {
+		return err
+	}
+	if account := m.config.Account.Account; !market.TradedBy(account) && !market.TradedBy(m.deps.DefaultAccount) {
+		return errs.NewMsg(errs.CodeNotSupport, "instrument %s belongs to market %s (broker %s), which account %s does not trade", exs.Symbol, market.Label, market.TradeVenueID(), account)
+	}
+	return nil
+}
+
+func (m *HubOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
 	return m.enter(exs, tf, req, nil)
 }
-func (m *HubOrderMgr) enter(exs *orm.ExSymbol, tf string, req *strat.EnterReq, source map[string]any) (*ormo.InOutOrder, *errs.Error) {
+func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (*ormo.InOutOrder, *errs.Error) {
 	if exs == nil || req == nil {
 		return nil, sharedBridgeError(errors.New("biz: missing Hub entry"))
 	}
 	m.mu.Lock()
 	m.started = true
 	id, err := m.enterLocked(exs, tf, req, source)
+	m.markRollDoneLocked(req, err)
 	m.mu.Unlock()
 	// Callbacks of entries dropped by this request (or by an older frozen command
 	// resent on the way) run here, outside m.mu; requests they queue are flushed
 	// by deliver, or by the enclosing ProcessOrders drain.
-	m.deliverDrops(false)
+	m.deliverDrops()
 	if errors.Is(err, errSharedEntryRejected) {
 		return nil, nil
+	}
+	if refusal := hubRouteRefusal(err); refusal != nil {
+		// a typed per-instrument refusal: reported as it is, nothing was sent and nothing is frozen
+		m.deps.Logger().Warn("order refused: the instrument is not traded by this account", zap.String("account", m.config.Account.Account), zap.String("symbol", exs.Symbol), zap.Error(err))
+		return nil, refusal
 	}
 	if err == nil {
 		err = m.poll(false)
@@ -624,7 +709,7 @@ func (m *HubOrderMgr) enter(exs *orm.ExSymbol, tf string, req *strat.EnterReq, s
 	}
 	return od, nil
 }
-func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
+func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
 	if m.lastError != nil {
 		return 0, m.lastError
 	}
@@ -632,8 +717,15 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 	if err != nil {
 		return 0, err
 	}
+	// The order goes to the broker of the instrument's own market, and only when this account trades it.
+	if err := m.routeLocked(exs); err != nil {
+		return 0, err
+	}
 	instrument, ok := m.config.Bridge.Instruments[exs.Symbol]
 	if !ok {
+		if exs.Kind == orm.KindFuture && !exs.Combined && source[ormo.OdInfoSignalSymbol] != nil {
+			return 0, errs.NewMsg(errs.CodeNotSupport, "contract %s of continuous instrument %v is not declared by this account: declare every contract of the product in the account's execution instruments", exs.Symbol, source[ormo.OdInfoSignalSymbol])
+		}
 		return 0, errors.New("biz: undeclared Hub symbol")
 	}
 	hash, err := sharedHash(struct {
@@ -657,7 +749,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 				return 0, errors.New("biz: Hub command ID reused")
 			}
 			if !cmd.Done {
-				err = m.sendLocked(cmd)
+				err = m.submitLocked(cmd)
 			}
 			if cmd.Rejected {
 				return 0, errSharedEntryRejected
@@ -669,7 +761,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 	copy.StratName = name
 	defaults := makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
 	// Rejected in dry_run as in live: the owner trades one account leverage.
-	gate := OrderMgr{runtimeDeps: true, runtimeCfg: defaults}
+	gate := OrderMgr{runtimeCfg: defaults}
 	if copy.Leverage != 0 && copy.Leverage != gate.accountLeverage() {
 		return 0, errors.New("biz: Hub leverage changes are unsupported")
 	}
@@ -732,7 +824,12 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 			return 0, err
 		}
 	}
-	allowed, err := admitTimeSeriesEntryAdopting(m.deps, timeSeriesJobPolicies(m.jobs, exs.Symbol, tf), &state, snapshot, exs, tf, &copy)
+	// the job that owns the order: the continuous instrument that signalled it, else the instrument itself
+	policySymbol := exs.Symbol
+	if sym, _ := source[ormo.OdInfoSignalSymbol].(string); sym != "" {
+		policySymbol = sym
+	}
+	allowed, err := admitTimeSeriesEntryAdopting(m.deps, timeSeriesJobPolicies(m.jobs, policySymbol, tf), &state, snapshot, exs, tf, &copy)
 	if err != nil {
 		return 0, err
 	}
@@ -741,7 +838,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 	}
 	// Ladder / OCO are orchestrated by the robot from the first rung and the
 	// group id; a request that cannot be expressed is refused, never dropped.
-	plan, err := newHubLotPlan(&copy, q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2)).InexactFloat64())
+	plan, err := newHubLotPlan(&copy, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)).InexactFloat64())
 	if err != nil {
 		rejected := hubRejectLadderPlan(m, name, exs.Symbol, req.Tag, err)
 		if saveErr := m.queueRequestDropLocked(name, exs.Symbol, tf, int32(exs.ID), &copy, 0, hubDropLadder, "entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path: "+err.Error()); saveErr != nil {
@@ -756,7 +853,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 			if err != nil {
 				return 0, err
 			}
-			nav = nav.Add(lot.EquityValue(mark.Bid.Add(mark.Ask).Div(decimal.NewFromInt(2))))
+			nav = nav.Add(lot.EquityValue(mark.Bid.Add(mark.Ask).Div(dnum.NewFromInt(2))))
 		}
 	}
 	commandID, epoch, sequence, err := m.nextLocked(b.ID)
@@ -780,7 +877,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 	}
 	orderID++
 	lot := execution.VirtualLotID("ts/" + m.journal.Session + "/" + fmt.Sprint(m.journal.Serial))
-	c := IntentBridgeContext{Account: m.config.Account, Strategy: b.ID, StrategyName: name, Lot: lot, Intent: execution.VirtualIntentID(commandID), Instrument: instrument.ID, QuantityStep: instrument.QuantityStep, ContractSize: instrument.ContractSize, ReferencePrice: q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2)), StrategyNAV: nav, StakeNAVFraction: b.StakeNAVFraction, MaxNotional: b.MaxNotional, NowMS: m.deps.Clock.TimeMS()}
+	c := IntentBridgeContext{Account: m.config.Account, Strategy: b.ID, StrategyName: name, Lot: lot, Intent: execution.VirtualIntentID(commandID), Instrument: instrument.ID, QuantityStep: instrument.QuantityStep, ContractSize: instrument.ContractSize, ReferencePrice: q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)), StrategyNAV: nav, StakeNAVFraction: b.StakeNAVFraction, MaxNotional: b.MaxNotional, NowMS: m.deps.Clock.TimeMS()}
 	info := map[string]any{}
 	for k, v := range req.Infos {
 		info[k] = v
@@ -827,7 +924,8 @@ func (m *HubOrderMgr) enterLocked(exs *orm.ExSymbol, tf string, req *strat.Enter
 	if err = m.saveLocked(); err != nil {
 		return 0, err
 	}
-	err = m.sendLocked(frozen)
+	frozen.prevAdmission = &previousAdmission
+	err = m.submitLocked(frozen)
 	if errors.Is(err, errSharedEntryRejected) {
 		// The owner refused the entry before committing anything: it must not
 		// use up this bar's open-order capacity.
@@ -880,7 +978,37 @@ func (m *HubOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutO
 			ods = append(ods, od)
 		}
 	}
+	if len(results) == 0 {
+		// the exit is applied asynchronously: the orders it targets, as they stand now
+		ods = m.exitTargets(pairs, req)
+	}
 	return ods, nil
+}
+
+// exitTargets lists the open order views an exit request names (an order id, or symbols and a direction).
+func (m *HubOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOutOrder {
+	symbols := map[string]bool{}
+	for _, symbol := range strings.Split(pairs, ",") {
+		if symbol = strings.TrimSpace(symbol); symbol != "" {
+			symbols[symbol] = true
+		}
+	}
+	open, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
+	lock.Lock()
+	defer lock.Unlock()
+	var out []*ormo.InOutOrder
+	for _, od := range open {
+		switch {
+		case req.OrderID > 0 && od.ID != req.OrderID, req.OrderID == 0 && len(symbols) > 0 && !symbols[od.Symbol],
+			req.Dirt == core.OdDirtLong && od.Short, req.Dirt == core.OdDirtShort && !od.Short:
+			continue
+		}
+		if od.Status < ormo.InOutStatusFullExit {
+			out = append(out, od)
+		}
+	}
+	sortOrdersByID(out)
+	return out
 }
 func (m *HubOrderMgr) exitLocked(pairs, tf string, req *strat.ExitReq) ([]execution.TimeSeriesExitResult, error) {
 	return m.exitLockedMode(pairs, tf, req, true)
@@ -921,7 +1049,7 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 				return nil, errors.New("biz: Hub exit ID reused")
 			}
 			if !cmd.Done && send {
-				err = m.sendLocked(cmd)
+				err = m.submitLocked(cmd)
 			}
 			if err == nil {
 				err = deferred
@@ -929,7 +1057,7 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 			return cmd.Results, err
 		}
 	}
-	if send {
+	if send && !m.sendReady {
 		if e := m.resumeCommands(); e != nil {
 			deferred, send = e, false
 		}
@@ -966,7 +1094,7 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 	frozen := &hubFrozenCommand{Hash: hash, Exit: &command}
 	m.journal.Commands[key] = frozen
 	if err = m.saveLocked(); err == nil && send {
-		err = m.sendLocked(frozen)
+		err = m.submitLocked(frozen)
 	}
 	if err == nil {
 		err = deferred
@@ -987,8 +1115,23 @@ func (m *HubOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.
 	return nil, err
 }
 func (m *HubOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
+	rollExit := req != nil && (req.Tag == core.ExitTagRoll || req.Tag == core.ExitTagExpiryGuard)
+	if req != nil && req.Tag == core.ExitTagRoll {
+		// the entry leg that follows is recorded before the old leg is sent
+		if err := m.noteRollExits(ods); err != nil {
+			return sharedBridgeError(err)
+		}
+	}
 	for _, od := range ods {
-		if _, err := m.ExitOrder(od, req); err != nil {
+		exit := req
+		if rollExit && req.CommandID == "" && od != nil {
+			// a roll or expiry exit replayed after a restart, or repeated by the next bar while the Hub
+			// still works on it, is the same command
+			copy := *req
+			copy.CommandID = strat.RollExitCommandID(req.Tag, od.ID)
+			exit = &copy
+		}
+		if _, err := m.ExitOrder(od, exit); err != nil {
 			return err
 		}
 	}
@@ -1001,6 +1144,9 @@ func (m *HubOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 	return nil
 }
 func (m *HubOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+	if err := m.observeLedgerBar(evt); err != nil {
+		return sharedBridgeError(err)
+	}
 	m.mu.Lock()
 	m.started = true
 	if evt != nil && !evt.IsWarmUp {
@@ -1048,15 +1194,18 @@ func (m *HubOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
 }
 
 func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
+	if err := m.CheckContinuous(jobs); err != nil {
+		return err
+	}
 	pending := map[sharedJobIdentity]*strat.StratJob{}
 	for _, j := range jobs {
-		if j == nil || j.Strat == nil || j.Symbol == nil || j.TimeFrame == "" {
+		if j == nil || j.Strat == nil || j.Ins == nil || j.TimeFrame == "" {
 			return errors.New("biz: incomplete Hub job")
 		}
 		if _, ok := m.config.Bridge.Strategies[j.Strat.Name]; !ok {
 			return errors.New("biz: unknown Hub job strategy")
 		}
-		key := sharedJobIdentity{j.Strat.Name, j.Symbol.Symbol, j.TimeFrame}
+		key := sharedJobIdentity{j.Strat.Name, j.Ins.Symbol, j.TimeFrame}
 		if pending[key] != nil {
 			return errors.New("biz: duplicate Hub job")
 		}
@@ -1082,9 +1231,9 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 			job.EndOrderProcessing()
 		}
 	}()
-	if job.Strat != nil && job.Symbol != nil {
+	if job.Strat != nil && job.Ins != nil {
 		m.mu.Lock()
-		m.jobs[sharedJobIdentity{job.Strat.Name, job.Symbol.Symbol, job.TimeFrame}] = job
+		m.jobs[sharedJobIdentity{job.Strat.Name, job.Ins.Symbol, job.TimeFrame}] = job
 		m.started = true
 		m.mu.Unlock()
 		if err := m.poll(false); err != nil {
@@ -1093,6 +1242,9 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 		}
 	}
 	var entries, exits []*ormo.InOutOrder
+	// Orders live on actual contracts: a job on a continuous instrument trades the contract in effect, signals
+	// for it and exits on every contract it holds (hub_roll.go).
+	exs, source, pairs := hubJobTarget(job)
 	for {
 		ent, ext := job.DrainOrderRequests()
 		if len(ent) == 0 && len(ext) == 0 {
@@ -1102,12 +1254,16 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 			}
 			continue
 		}
+		if exs == nil {
+			// a continuous instrument without a contract in effect cannot trade; the requests are dropped
+			return entries, exits, errs.NewMsg(core.ErrInvalidSymbol, "continuous instrument %s has no contract in effect", job.Ins.Symbol)
+		}
 		for i, r := range ent {
 			copy := *r
 			if copy.StratName == "" && job.Strat != nil {
 				copy.StratName = job.Strat.Name
 			}
-			od, err := m.EnterOrder(job.Symbol, job.TimeFrame, &copy)
+			od, err := m.enter(exs, job.TimeFrame, &copy, source)
 			if err != nil {
 				m.salvageQueued(job, ent[i+1:], ext)
 				return entries, exits, err
@@ -1121,7 +1277,7 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 			if copy.StratName == "" && job.Strat != nil {
 				copy.StratName = job.Strat.Name
 			}
-			ods, err := m.exit(job.Symbol.Symbol, job.TimeFrame, &copy)
+			ods, err := m.exit(pairs, job.TimeFrame, &copy)
 			if err != nil {
 				m.salvageQueued(job, nil, ext[i+1:])
 				return entries, exits, err
@@ -1148,7 +1304,7 @@ func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, 
 		m.deps.Logger().Warn("hub dropped a queued entry after an order processing failure",
 			zap.String("strategy", r.StratName), zap.String("tag", r.Tag), zap.String("command_id", r.CommandID))
 	}
-	if len(ext) == 0 || job.Symbol == nil {
+	if len(ext) == 0 || job.Ins == nil {
 		return
 	}
 	m.mu.Lock()
@@ -1161,7 +1317,8 @@ func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, 
 		if copy.StratName == "" && job.Strat != nil {
 			copy.StratName = job.Strat.Name
 		}
-		if _, err := m.exitLockedMode(job.Symbol.Symbol, job.TimeFrame, &copy, false); err != nil {
+		_, _, pairs := hubJobTarget(job)
+		if _, err := m.exitLockedMode(pairs, job.TimeFrame, &copy, false); err != nil {
 			m.deps.Logger().Error("hub could not journal a queued exit after an order processing failure",
 				zap.String("strategy", copy.StratName), zap.String("tag", copy.Tag), zap.String("command_id", copy.CommandID), zap.Error(err))
 			continue
@@ -1183,4 +1340,21 @@ func hubPortNil(p execution.HubPort) bool {
 		return v == nil
 	}
 	return false
+}
+
+// hubRouteRefusal returns the typed refusal of an order whose instrument this account does not trade: a market
+// without a broker or of another broker (errs.CodeNotSupport) or an instrument the ledger does not support
+// (*execution.UnsupportedError, reported as errs.CodeNotSupport with the cause attached). nil for anything else.
+func hubRouteRefusal(err error) *errs.Error {
+	if err == nil {
+		return nil
+	}
+	var typed *errs.Error
+	if errors.As(err, &typed) && typed.Code == errs.CodeNotSupport {
+		return typed
+	}
+	if errors.Is(err, execution.ErrUnsupported) {
+		return errs.New(errs.CodeNotSupport, err)
+	}
+	return nil
 }

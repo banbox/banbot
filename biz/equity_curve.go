@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -96,46 +95,20 @@ func CollectEquityInputs(ctx context.Context, deps RuntimeDeps, account string, 
 
 	currency, metrics, backed, _ := ExecutionAccountBalance(deps, account)
 	if !backed {
-		if refresh && in.Real && deps.Trading != nil && deps.Exchange != nil {
+		if refresh && in.Real && deps.Trading != nil && deps.Markets.Len() > 0 {
 			if wallet := deps.Trading.LookupWallet(account); wallet != nil {
-				if e := wallet.RefreshIfStaleWith(deps.Exchange, WalletStaleMS); e != nil {
+				// nil = the trading venue of the wallet's account
+				if e := wallet.RefreshIfStaleWith(nil, WalletStaleMS); e != nil {
 					log.Warn("equity curve: refresh stale wallet fail", zap.String("acc", account), zap.Error(e))
 				}
 			}
 		}
 		metrics = readRuntimeAccountMetrics(deps, account)
-		if cfg := deps.ConfigView(); cfg != nil && len(cfg.StakeCurrency) > 0 {
-			currency = cfg.StakeCurrency[0]
+		if cfg := deps.ConfigView(); cfg != nil && cfg.BaseCurrency != "" {
+			currency = cfg.BaseCurrency
 		}
 	}
 	in.Currency = currency
-	in.Equity, in.EquityValid = metrics.Equity, validEquity(metrics)
-	return in, nil
-}
-
-// CollectLegacyEquityInputs is CollectEquityInputs for the process-global
-// (non-runtime) stack.
-func CollectLegacyEquityInputs(ctx context.Context, account string) (EquityInputs, *errs.Error) {
-	in := EquityInputs{Account: account, TaskID: ormo.GetTaskID(account), Real: core.EnvReal}
-	if in.TaskID <= 0 {
-		return in, nil
-	}
-	_, conn, err := (*ormo.OrderState)(nil).ReadConn(ctx)
-	if err != nil {
-		return in, err
-	}
-	closed, err := ormo.ClosedProfitSum(ctx, conn, in.TaskID)
-	conn.Close()
-	if err != nil {
-		return in, err
-	}
-	openOds, lock := ormo.GetOpenODs(account)
-	openPnl, openNum := sumOpenProfit(openOds, lock)
-	in.BotPnL, in.OpenOrders = closed+openPnl, openNum
-	metrics := readLegacyAccountMetrics(account)
-	if len(config.StakeCurrency) > 0 {
-		in.Currency = config.StakeCurrency[0]
-	}
 	in.Equity, in.EquityValid = metrics.Equity, validEquity(metrics)
 	return in, nil
 }

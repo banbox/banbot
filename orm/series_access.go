@@ -12,13 +12,13 @@ import (
 type BoundSeriesStore struct {
 	store  *SeriesStore
 	info   *SeriesInfo
-	target *ExSymbol
+	target *Instrument
 }
 
 // Bind selects a series and target without performing database I/O. Validation
 // remains in each underlying operation. For columns attached to existing K-line
 // rows, use KLineSeriesStore instead: those writes update existing rows only.
-func (s *SeriesStore) Bind(info *SeriesInfo, target *ExSymbol) *BoundSeriesStore {
+func (s *SeriesStore) Bind(info *SeriesInfo, target *Instrument) *BoundSeriesStore {
 	return &BoundSeriesStore{store: s, info: info, target: target}
 }
 

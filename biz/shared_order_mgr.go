@@ -8,28 +8,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.uber.org/zap"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/utils"
-	"github.com/shopspring/decimal"
 )
 
 type SharedStrategyBinding struct {
 	ID               execution.StrategyID
-	StakeNAVFraction decimal.Decimal
-	MaxNotional      decimal.Decimal
+	StakeNAVFraction dnum.Dec
+	MaxNotional      dnum.Dec
 }
 
 // SharedOrderBridgeConfig fixes strategy attribution and instrument units.
@@ -55,7 +57,7 @@ func (c *SharedOrderBridgeConfig) Validate() error {
 	}
 	seen := map[execution.StrategyID]bool{}
 	for name, b := range c.Strategies {
-		if name == "" || b.ID == "" || seen[b.ID] || !b.MaxNotional.IsPositive() || b.StakeNAVFraction.IsNegative() || b.StakeNAVFraction.GreaterThan(decimal.NewFromInt(1)) {
+		if name == "" || b.ID == "" || seen[b.ID] || !b.MaxNotional.IsPositive() || b.StakeNAVFraction.IsNegative() || b.StakeNAVFraction.GreaterThan(dnum.NewFromInt(1)) {
 			return errors.New("biz: invalid shared strategy attribution/budget")
 		}
 		seen[b.ID] = true
@@ -91,7 +93,7 @@ type sharedTSOrder struct {
 	SourceEntrySteps *int64 `json:",omitempty"`
 	SourceInfo       map[string]any
 	SourceExit       *ormo.ExOrder
-	SourceLotFees    decimal.Decimal
+	SourceLotFees    dnum.Dec
 	CreatedMS        int64
 	InitPrice        float64
 	ExitTag          string
@@ -249,9 +251,9 @@ func resolveSharedTPLadder(od *sharedTSOrder, fillPrice float64) {
 
 func sharedProtectionSpecs(req strat.EnterReq) []execution.PositionProtection {
 	return []execution.PositionProtection{
-		{Kind: execution.StopLossProtection, Level: decimal.NewFromFloat(req.StopLoss), Distance: decimal.NewFromFloat(req.StopLossVal), Limit: decimal.NewFromFloat(req.StopLossLimit), Rate: decimal.NewFromFloat(req.StopLossRate)},
-		{Kind: execution.TakeProfitProtection, Level: decimal.NewFromFloat(req.TakeProfit), Distance: decimal.NewFromFloat(req.TakeProfitVal), Limit: decimal.NewFromFloat(req.TakeProfitLimit), Rate: decimal.NewFromFloat(req.TakeProfitRate)},
-		{Kind: execution.TrailingProtection, TrailingPercent: decimal.NewFromFloat(req.CallbackPct), ActivationPrice: decimal.NewFromFloat(req.ActivationPrice)},
+		{Kind: execution.StopLossProtection, Level: dnum.NewFromFloat(req.StopLoss), Distance: dnum.NewFromFloat(req.StopLossVal), Limit: dnum.NewFromFloat(req.StopLossLimit), Rate: dnum.NewFromFloat(req.StopLossRate)},
+		{Kind: execution.TakeProfitProtection, Level: dnum.NewFromFloat(req.TakeProfit), Distance: dnum.NewFromFloat(req.TakeProfitVal), Limit: dnum.NewFromFloat(req.TakeProfitLimit), Rate: dnum.NewFromFloat(req.TakeProfitRate)},
+		{Kind: execution.TrailingProtection, TrailingPercent: dnum.NewFromFloat(req.CallbackPct), ActivationPrice: dnum.NewFromFloat(req.ActivationPrice)},
 	}
 }
 
@@ -271,6 +273,8 @@ type SharedOrderMgr struct {
 	projecting        bool
 	projectionPending bool
 	lastError         error
+	settleOnce        sync.Once
+	settle            *execution.SettleHost
 }
 
 func NewSharedOrderMgr(deps RuntimeDeps, account *SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
@@ -333,14 +337,14 @@ func NewSharedOrderMgr(deps RuntimeDeps, account *SharedAccountBorrow, config *S
 func (m *SharedOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	pending := map[sharedJobIdentity]*strat.StratJob{}
 	for _, job := range jobs {
-		if job == nil || job.Strat == nil || job.Symbol == nil {
+		if job == nil || job.Strat == nil || job.Ins == nil {
 			return errors.New("biz: invalid shared legacy job")
 		}
 		binding, ok := m.config.Strategies[job.Strat.Name]
 		if !ok || binding.ID == "" {
 			return errors.New("biz: legacy job strategy not declared")
 		}
-		key := sharedJobIdentity{job.Strat.Name, job.Symbol.Symbol, job.TimeFrame}
+		key := sharedJobIdentity{job.Strat.Name, job.Ins.Symbol, job.TimeFrame}
 		if job.TimeFrame == "" || pending[key] != nil {
 			return errors.New("biz: duplicate or incomplete shared legacy job identity")
 		}
@@ -369,6 +373,9 @@ func initSharedOrderMgr(deps RuntimeDeps, callback FnOdCb) {
 		panic(err)
 	}
 	deps.Trading.SetOrderManager(deps.DefaultAccount, manager)
+	if deps.Strategies != nil {
+		deps.Strategies.AddAdjEventSub(manager.observeAdjEvent)
+	}
 	deps.Orders.SetSoftwareEditListener(func(od *ormo.InOutOrder, action string) { manager.EditOrder(od, action) })
 	unsubscribe, err := deps.SharedExecution.SubscribeCommitted(func() {
 		if deps.Callbacks != nil {
@@ -508,20 +515,20 @@ func (m *SharedOrderMgr) contextFor(s *SharedAccount, snapshot execution.Account
 			// EquityValue, as on the Hub path: for cash-settled instruments the
 			// strategy cash has already paid the cost basis, so the lot adds its
 			// market value; for perpetuals it equals the unrealized PnL.
-			nav = nav.Add(l.EquityValue(q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))))
+			nav = nav.Add(l.EquityValue(q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))))
 		}
 	}
 	if quote.ValidUntilMS <= now {
 		return IntentBridgeContext{}, errors.New("biz: execution quote expired during NAV collection")
 	}
-	return IntentBridgeContext{Account: s.AccountKey(), Strategy: b.ID, StrategyName: name, Lot: lot, Intent: intent, Instrument: instrument.ID, QuantityStep: instrument.QuantityStep, ContractSize: instrument.ContractSize, ReferencePrice: quote.Bid.Add(quote.Ask).Div(decimal.NewFromInt(2)), StrategyNAV: nav, StakeNAVFraction: b.StakeNAVFraction, MaxNotional: b.MaxNotional, NowMS: now, Bar: bar}, nil
+	return IntentBridgeContext{Account: s.AccountKey(), Strategy: b.ID, StrategyName: name, Lot: lot, Intent: intent, Instrument: instrument.ID, QuantityStep: instrument.QuantityStep, ContractSize: instrument.ContractSize, ReferencePrice: quote.Bid.Add(quote.Ask).Div(dnum.NewFromInt(2)), StrategyNAV: nav, StakeNAVFraction: b.StakeNAVFraction, MaxNotional: b.MaxNotional, NowMS: now, Bar: bar}, nil
 }
 
-func (m *SharedOrderMgr) EnterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
+func (m *SharedOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
 	return m.enterOrder(exs, tf, req, nil, false)
 }
 
-func (m *SharedOrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.EnterReq, sourceInfo map[string]any, relay bool) (*ormo.InOutOrder, *errs.Error) {
+func (m *SharedOrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq, sourceInfo map[string]any, relay bool) (*ormo.InOutOrder, *errs.Error) {
 	if exs == nil || req == nil {
 		return nil, sharedBridgeError(errors.New("biz: missing shared entry symbol/request"))
 	}
@@ -586,7 +593,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.Ent
 			}
 		}
 		if copy.Leverage == 0 {
-			gate := OrderMgr{runtimeDeps: true, runtimeCfg: defaults}
+			gate := OrderMgr{runtimeCfg: defaults}
 			copy.Leverage = gate.accountLeverage()
 		}
 		allowed, err := m.allowEntry(state, snapshot, exs, tf, &copy)
@@ -622,7 +629,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.Ent
 				if value <= 0 {
 					return errors.New("biz: execution default limit price unavailable")
 				}
-				price = decimal.NewFromFloat(value)
+				price = dnum.NewFromFloat(value)
 			}
 			copy.Limit = price.InexactFloat64()
 		}
@@ -645,7 +652,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.Ent
 				return err
 			}
 		}
-		record.CreatedMS, record.InitPrice = c.NowMS, q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2)).InexactFloat64()
+		record.CreatedMS, record.InitPrice = c.NowMS, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)).InexactFloat64()
 		record.SourceInfo = map[string]any{}
 		for key, value := range req.Infos {
 			record.SourceInfo[key] = value
@@ -695,7 +702,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.ExSymbol, tf string, req *strat.Ent
 	return od, nil
 }
 
-func (m *SharedOrderMgr) allowEntry(state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.ExSymbol, tf string, req *strat.EnterReq) (bool, error) {
+func (m *SharedOrderMgr) allowEntry(state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	m.mu.Lock()
 	jobPolicies := timeSeriesJobPolicies(m.jobs, exs.Symbol, tf)
 	m.mu.Unlock()
@@ -777,7 +784,7 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 			}
 			return filled, pending
 		}
-		remaining := decimal.Zero
+		remaining := dnum.Zero
 		for _, od := range state.Orders {
 			if len(pairSet) > 0 && !pairSet[od.Symbol] || req.StratName != "" && req.StratName != od.StrategyName || timeframe != "" && timeframe != od.TimeFrame || req.OrderID != 0 && req.OrderID != od.ID || req.EnterTag != "" && req.EnterTag != od.Request.Tag || req.Dirt == core.OdDirtLong && od.Request.Short || req.Dirt == core.OdDirtShort && !od.Request.Short {
 				continue
@@ -791,16 +798,16 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 				continue
 			}
 			instrument := m.config.Instruments[od.Symbol]
-			amount := decimal.NewFromInt(filled + pending).Mul(instrument.QuantityStep)
+			amount := dnum.NewFromInt(filled + pending).Mul(instrument.QuantityStep)
 			remaining = remaining.Add(amount)
-			views[od.ID] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: od.ID, EnterAt: od.CreatedMS, InitPrice: od.InitPrice}, Enter: &ormo.ExOrder{Amount: amount.InexactFloat64(), Filled: decimal.NewFromInt(filled).Mul(instrument.QuantityStep).InexactFloat64()}}
+			views[od.ID] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: od.ID, EnterAt: od.CreatedMS, InitPrice: od.InitPrice}, Enter: &ormo.ExOrder{Amount: amount.InexactFloat64(), Filled: dnum.NewFromInt(filled).Mul(instrument.QuantityStep).InexactFloat64()}}
 			matches = append(matches, od)
 		}
 		useRate := req.ExitRate > 0 && req.ExitRate < 1
 		if useRate {
-			remaining = remaining.Mul(decimal.NewFromFloat(req.ExitRate))
+			remaining = remaining.Mul(dnum.NewFromFloat(req.ExitRate))
 		} else if req.Amount > 0 {
-			remaining = decimal.NewFromFloat(req.Amount)
+			remaining = dnum.NewFromFloat(req.Amount)
 		}
 		isTakeProfit := false
 		if req.Limit > 0 && core.IsLimitOrder(req.OrderType) && len(matches) > 0 {
@@ -817,7 +824,7 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 			if req.Dirt == core.OdDirtShort {
 				price = quote.Ask
 			}
-			isTakeProfit = decimal.NewFromFloat(req.Limit).Sub(price).Mul(decimal.NewFromInt(int64(req.Dirt))).IsPositive()
+			isTakeProfit = dnum.NewFromFloat(req.Limit).Sub(price).Mul(dnum.NewFromInt(int64(req.Dirt))).IsPositive()
 		}
 		sort.Slice(matches, func(a, b int) bool {
 			return compareExitOpenOrders(views[matches[a].ID], views[matches[b].ID], isTakeProfit || req.FilledOnly) < 0
@@ -869,7 +876,7 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 						if value <= 0 {
 							return errors.New("biz: execution default exit limit price unavailable")
 						}
-						price = decimal.NewFromFloat(value)
+						price = dnum.NewFromFloat(value)
 					}
 					localReq.Limit = price.InexactFloat64()
 				}
@@ -973,7 +980,7 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 			if bridge.Reduction != nil {
 				used += bridge.Reduction.QuantitySteps
 			}
-			remaining = remaining.Sub(decimal.NewFromInt(used).Mul(instrument.QuantityStep))
+			remaining = remaining.Sub(dnum.NewFromInt(used).Mul(instrument.QuantityStep))
 			ids = append(ids, od.ID)
 			acceptedID := req.CommandID
 			if acceptedID == "" {
@@ -1119,7 +1126,7 @@ func (m *SharedOrderMgr) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
 				info[key] = value
 			}
 		}
-		od, err := m.enterOrder(&orm.ExSymbol{ID: int32(source.Sid), Symbol: source.Symbol}, source.Timeframe, req, info, true)
+		od, err := m.enterOrder(&orm.Instrument{ID: int32(source.Sid), Symbol: source.Symbol}, source.Timeframe, req, info, true)
 		if err != nil {
 			return err
 		}
@@ -1171,7 +1178,7 @@ func (m *SharedOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 				return err
 			}
 			record.Request.Limit = od.Enter.Price
-			record.Entry.Conditions.Limit = decimal.NewFromFloat(od.Enter.Price)
+			record.Entry.Conditions.Limit = dnum.NewFromFloat(od.Enter.Price)
 			record.Entry.ID = execution.VirtualIntentID(fmt.Sprintf("legacy-entry-edit/%s/%d", record.Lot, serial))
 			record.Entry.State = execution.PendingCondition
 		case ormo.OdActionLimitExit:
@@ -1195,7 +1202,7 @@ func (m *SharedOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 				remaining = -remaining
 			}
 			record.Exit.QuantitySteps, record.Exit.FilledSteps = remaining, 0
-			record.Exit.Conditions.Limit = decimal.NewFromFloat(od.Exit.Price)
+			record.Exit.Conditions.Limit = dnum.NewFromFloat(od.Exit.Price)
 			record.Exit.ID = execution.VirtualIntentID(fmt.Sprintf("legacy-exit-edit/%s/%d", record.Lot, serial))
 			record.Exit.State = execution.PendingCondition
 			record.NativeExitOrders = nil
@@ -1247,6 +1254,9 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 	if evt == nil {
 		return nil
 	}
+	if err := m.observeLedgerBar(evt); err != nil {
+		return sharedBridgeError(err)
+	}
 	if _, err := m.account.ObservePendingFeed(m.account.Context(), execution.PendingFeedObservation{
 		Feed: execution.PendingFeedID(sharedFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: evt.Closed, WarmUp: evt.IsWarmUp,
 	}); err != nil {
@@ -1286,7 +1296,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 			if abs < 0 {
 				abs = -abs
 			}
-			denom := decimal.NewFromInt(abs).Mul(lot.Instrument.QuantityStep).Mul(lot.Instrument.ContractSize)
+			denom := dnum.NewFromInt(abs).Mul(lot.Instrument.QuantityStep).Mul(lot.Instrument.ContractSize)
 			if denom.IsPositive() {
 				lotFillPrices[sharedPendingKey{lot.Strategy, lot.ID}] = lot.CostBasis.Div(denom).InexactFloat64()
 			}
@@ -1474,13 +1484,13 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 	var snapshot execution.AccountSnapshot
 	var startCursor int64
 	var projected []*ormo.InOutOrder
-	projectedFees := map[int64]decimal.Decimal{}
-	projectedExitFees := map[int64]decimal.Decimal{}
+	projectedFees := map[int64]dnum.Dec{}
+	projectedExitFees := map[int64]dnum.Dec{}
 	var reconciled bool
 	type projectionDelta struct {
 		held, buy, sell   int64
-		fees              decimal.Decimal
-		buyFees, sellFees decimal.Decimal
+		fees              dnum.Dec
+		buyFees, sellFees dnum.Dec
 	}
 	unread := map[[2]string]projectionDelta{}
 	var strategyIDs []string
@@ -1599,7 +1609,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 			} else if err != nil {
 				return err
 			}
-			amount := decimal.NewFromInt(record.Entry.QuantitySteps).Mul(lot.Instrument.QuantityStep).InexactFloat64()
+			amount := dnum.NewFromInt(record.Entry.QuantitySteps).Mul(lot.Instrument.QuantityStep).InexactFloat64()
 			filled := lot.SignedSteps
 			if filled < 0 {
 				filled = -filled
@@ -1609,7 +1619,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 				return err
 			}
 			entered = max(entered, filled)
-			quantity := decimal.NewFromInt(entered).Mul(lot.Instrument.QuantityStep).InexactFloat64()
+			quantity := dnum.NewFromInt(entered).Mul(lot.Instrument.QuantityStep).InexactFloat64()
 			od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: record.ID, TaskID: m.deps.Orders.GetTaskID(m.deps.DefaultAccount), Symbol: record.Symbol, Sid: int64(record.SID), Timeframe: record.TimeFrame, Short: record.Request.Short, Strategy: record.StrategyName, EnterTag: record.Request.Tag, ExitTag: record.ExitTag, Leverage: record.Request.Leverage, Profit: lot.RealizedPnL.Sub(lot.Fees).InexactFloat64()}, Enter: &ormo.ExOrder{Enter: true, Symbol: record.Symbol, Amount: amount, Filled: quantity, Fee: lot.Fees.InexactFloat64(), FeeQuote: lot.Fees.InexactFloat64()}, Info: map[string]interface{}{"shared_lot": string(record.Lot), "shared_checkpoint": snapshot.Checkpoint}, OCOGroup: record.Request.OCOGroup}
 			od.Enter.Side = banexg.OdSideBuy
 			od.InitPrice, od.EnterAt, od.Enter.CreateAt, od.Enter.Price = record.InitPrice, record.CreatedMS, record.CreatedMS, record.Request.Limit
@@ -1658,14 +1668,14 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 				if filled < record.Entry.QuantitySteps {
 					od.Status = ormo.InOutStatusPartEnter
 				}
-				od.Enter.Average = lot.CostBasis.Div(decimal.NewFromInt(filled).Mul(lot.Instrument.QuantityStep).Mul(lot.Instrument.ContractSize)).InexactFloat64()
+				od.Enter.Average = lot.CostBasis.Div(dnum.NewFromInt(filled).Mul(lot.Instrument.QuantityStep).Mul(lot.Instrument.ContractSize)).InexactFloat64()
 			}
 			if record.Canceled && filled < entered {
 				od.Status = ormo.InOutStatusPartExit
-				od.Exit = &ormo.ExOrder{Symbol: record.Symbol, Enter: false, Amount: quantity, Filled: decimal.NewFromInt(entered - filled).Mul(lot.Instrument.QuantityStep).InexactFloat64()}
+				od.Exit = &ormo.ExOrder{Symbol: record.Symbol, Enter: false, Amount: quantity, Filled: dnum.NewFromInt(entered - filled).Mul(lot.Instrument.QuantityStep).InexactFloat64()}
 			}
 			if record.Exit != nil && od.Exit == nil {
-				od.Exit = &ormo.ExOrder{Symbol: record.Symbol, Enter: false, Amount: decimal.NewFromInt(record.Exit.QuantitySteps).Mul(lot.Instrument.QuantityStep).InexactFloat64(), Price: record.Exit.Conditions.Limit.InexactFloat64()}
+				od.Exit = &ormo.ExOrder{Symbol: record.Symbol, Enter: false, Amount: dnum.NewFromInt(record.Exit.QuantitySteps).Mul(lot.Instrument.QuantityStep).InexactFloat64(), Price: record.Exit.Conditions.Limit.InexactFloat64()}
 			}
 			if record.Canceled && filled == 0 {
 				od.Status = ormo.InOutStatusFullExit
@@ -1687,18 +1697,18 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 						od.Exit.OrderType = banexg.OdTypeLimit
 					}
 					if record.Exit.Conditions.PostOnly {
-						od.Exit.OrderType = banexg.OdTypeLimitMaker
+						od.Exit.OrderType = core.OdTypeLimitMaker
 					}
 				}
 			}
 			if record.SourceExit != nil {
 				exit := *record.SourceExit
-				exit.Filled = decimal.NewFromInt(max(int64(0), entered-filled)).Mul(lot.Instrument.QuantityStep).InexactFloat64()
+				exit.Filled = dnum.NewFromInt(max(int64(0), entered-filled)).Mul(lot.Instrument.QuantityStep).InexactFloat64()
 				feeDelta := lot.Fees.Sub(record.SourceLotFees)
-				projectedExitFees[od.ID] = decimal.NewFromFloat(exit.FeeQuote).Add(feeDelta)
+				projectedExitFees[od.ID] = dnum.NewFromFloat(exit.FeeQuote).Add(feeDelta)
 				exit.FeeQuote = projectedExitFees[od.ID].InexactFloat64()
 				if exit.FeeType == "" || exit.FeeType == lot.Instrument.SettlementCurrency {
-					exit.Fee = decimal.NewFromFloat(exit.Fee).Add(feeDelta).InexactFloat64()
+					exit.Fee = dnum.NewFromFloat(exit.Fee).Add(feeDelta).InexactFloat64()
 				}
 				if record.Exit != nil && record.Exit.State == execution.Canceled || exit.Filled >= exit.Amount {
 					exit.Status = ormo.OdStatusClosed
@@ -1741,7 +1751,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 	for _, job := range jobs {
 		var long, short []*ormo.InOutOrder
 		for _, od := range projected {
-			if od.Strategy == job.Strat.Name && od.Symbol == job.Symbol.Symbol && od.Timeframe == job.TimeFrame && od.Status < ormo.InOutStatusFullExit {
+			if od.Strategy == job.Strat.Name && od.Symbol == job.Ins.Symbol && od.Timeframe == job.TimeFrame && od.Status < ormo.InOutStatusFullExit {
 				if od.Short {
 					short = append(short, od)
 				} else {
@@ -1753,8 +1763,8 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 	}
 	held := map[int64]int64{}
 	entered := map[int64]int64{}
-	fees := map[int64]decimal.Decimal{}
-	exitFees := map[int64]decimal.Decimal{}
+	fees := map[int64]dnum.Dec{}
+	exitFees := map[int64]dnum.Dec{}
 	for _, od := range projected {
 		delta := unread[[2]string{string(m.config.Strategies[od.Strategy].ID), od.Info["shared_lot"].(string)}]
 		held[od.ID] = od.Info["shared_signed_steps"].(int64) - delta.held
@@ -1813,7 +1823,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 					visible := od.Clone()
 					visible.Info["shared_event_id"] = event.ID
 					instrument := m.config.Instruments[od.Symbol]
-					visible.Enter.Filled = decimal.NewFromInt(entered[od.ID]).Mul(instrument.QuantityStep).InexactFloat64()
+					visible.Enter.Filled = dnum.NewFromInt(entered[od.ID]).Mul(instrument.QuantityStep).InexactFloat64()
 					if entered[od.ID] == 0 {
 						visible.Enter.UpdateAt, visible.Enter.Average = 0, 0
 						visible.Enter.Fee, visible.Enter.FeeQuote = 0, 0
@@ -1842,7 +1852,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 							visible := od.Clone()
 							visible.Info["shared_event_id"], visible.Info["shared_order_state"] = event.ID, string(changed.State)
 							visible.Info["shared_real_order_id"] = changed.OrderID
-							visible.Enter.Filled = decimal.NewFromInt(entered[od.ID]).Mul(m.config.Instruments[od.Symbol].QuantityStep).InexactFloat64()
+							visible.Enter.Filled = dnum.NewFromInt(entered[od.ID]).Mul(m.config.Instruments[od.Symbol].QuantityStep).InexactFloat64()
 							m.dispatchOrderEvent(visible, strat.OdChgOrderChanged, event.ID+"/"+string(allocation.Lot))
 						}
 					}
@@ -1876,7 +1886,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 							visible.Info["shared_cumulative_fee"] = fees[od.ID].String()
 							visible.Enter.Fee, visible.Enter.FeeQuote = fees[od.ID].InexactFloat64(), fees[od.ID].InexactFloat64()
 							instrument := m.config.Instruments[od.Symbol]
-							visible.Enter.Filled = decimal.NewFromInt(entered[od.ID]).Mul(instrument.QuantityStep).InexactFloat64()
+							visible.Enter.Filled = dnum.NewFromInt(entered[od.ID]).Mul(instrument.QuantityStep).InexactFloat64()
 							if isEntry {
 								visible.Enter.UpdateAt = entry.AtMS
 							} else if visible.Exit != nil {
@@ -1896,10 +1906,10 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 								if visible.Exit == nil {
 									visible.Exit = &ormo.ExOrder{Symbol: visible.Symbol, Amount: visible.Enter.Filled}
 								}
-								visible.Exit.Filled = decimal.NewFromInt(exited).Mul(instrument.QuantityStep).InexactFloat64()
+								visible.Exit.Filled = dnum.NewFromInt(exited).Mul(instrument.QuantityStep).InexactFloat64()
 								if finalExitFees, hasSourceFees := projectedExitFees[od.ID]; hasSourceFees {
 									if visible.Exit.FeeType == "" || visible.Exit.FeeType == instrument.SettlementCurrency {
-										visible.Exit.Fee = decimal.NewFromFloat(visible.Exit.Fee).Add(exitFees[od.ID].Sub(finalExitFees)).InexactFloat64()
+										visible.Exit.Fee = dnum.NewFromFloat(visible.Exit.Fee).Add(exitFees[od.ID].Sub(finalExitFees)).InexactFloat64()
 									}
 									visible.Exit.FeeQuote = exitFees[od.ID].InexactFloat64()
 								}
@@ -1967,9 +1977,9 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 			job.EndOrderProcessing()
 		}
 	}()
-	if job.Strat != nil && job.Symbol != nil {
+	if job.Strat != nil && job.Ins != nil {
 		m.mu.Lock()
-		m.jobs[sharedJobIdentity{job.Strat.Name, job.Symbol.Symbol, job.TimeFrame}] = job
+		m.jobs[sharedJobIdentity{job.Strat.Name, job.Ins.Symbol, job.TimeFrame}] = job
 		m.mu.Unlock()
 	}
 	var entries, exits []*ormo.InOutOrder
@@ -1987,7 +1997,7 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 			if copy.StratName == "" && job.Strat != nil {
 				copy.StratName = job.Strat.Name
 			}
-			od, err := m.EnterOrder(job.Symbol, job.TimeFrame, &copy)
+			od, err := m.EnterOrder(job.Ins, job.TimeFrame, &copy)
 			if err != nil {
 				return entries, exits, err
 			}
@@ -2000,7 +2010,7 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 			if copy.StratName == "" && job.Strat != nil {
 				copy.StratName = job.Strat.Name
 			}
-			ods, err := m.exitOpenOrders(job.Symbol.Symbol, &copy, job.TimeFrame)
+			ods, err := m.exitOpenOrders(job.Ins.Symbol, &copy, job.TimeFrame)
 			if err != nil {
 				return entries, exits, err
 			}
@@ -2013,14 +2023,14 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 func (m *SharedOrderMgr) coordinate(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now int64) (execution.CombinedRebalance, error) {
 	var result execution.CombinedRebalance
 	requests := map[string]*execution.InstrumentRebalance{}
-	marks := map[string]decimal.Decimal{}
+	marks := map[string]dnum.Dec{}
 	for _, instrument := range m.config.Instruments {
 		q, err := m.quote(s, instrument.ID, now)
 		if err != nil {
 			return result, err
 		}
 		now = s.SendTime(now)
-		marks[instrument.ID] = q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+		marks[instrument.ID] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 		requests[instrument.ID] = &execution.InstrumentRebalance{Instrument: instrument, Quote: q}
 	}
 	for _, request := range requests {
@@ -2214,7 +2224,7 @@ func (m *SharedOrderMgr) cancelSimultaneousOCOSiblings(s *SharedAccount, state *
 			if !ok {
 				continue
 			}
-			mid := q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+			mid := q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 			preview := od.Entry
 			avail, err := preview.Evaluate(mid, now, q.Bar)
 			if err == nil && avail > 0 {
@@ -2247,4 +2257,92 @@ func sharedEmptyCanceledEntry(order *sharedTSOrder) bool {
 	return order.Canceled && order.Entry.State == execution.Canceled && order.Entry.QuantitySteps == 0 &&
 		order.Entry.FilledSteps == 0 && order.Entry.ReservedSteps == 0 && order.Desired == 0 &&
 		order.ResumeEntrySteps == 0 && order.Exit == nil && len(order.NativeExitOrders) == 0
+}
+
+// observeLedgerBar feeds a closed bar to the account's settlement host: the same execution.SettleEmitter as
+// the back-test drives day rolls (instrument calendar), futures marks (stored settle price, else close),
+// funding and corporate-action cash from the bar rows of the live data stream. Instruments without rules are
+// not tracked, so a crypto-only account does nothing here.
+func (m *SharedOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
+	if evt == nil || !evt.Closed || evt.IsWarmUp {
+		return nil
+	}
+	m.ensureSettleHost()
+	if m.settle == nil {
+		return nil
+	}
+	exs := orm.ResolveSeriesExSymbolWithSymbolState(m.deps.Symbols, evt)
+	if exs == nil || exs.Symbol == "" {
+		return nil
+	}
+	return m.settle.ObserveBar(exs.Symbol, evt.EndMS, evt.Values)
+}
+
+// ensureSettleHost builds the account's settlement host once; nil when the account tracks no rule-bound
+// instrument.
+func (m *SharedOrderMgr) ensureSettleHost() {
+	m.settleOnce.Do(func() {
+		units := make([]execution.BanexgInstrument, 0, len(m.config.Instruments))
+		cals := map[string]*calendar.Calendar{}
+		delists := map[string]int64{} // venue symbol -> delisting time
+		for symbol, inst := range m.config.Instruments {
+			units = append(units, execution.BanexgInstrument{Symbol: symbol, Instrument: inst})
+			if ins, err := m.deps.Symbols.Resolve(symbol); err == nil {
+				if inst.Calendar != "" {
+					cals[inst.Calendar] = m.deps.Symbols.Calendar(ins)
+				}
+				if ins != nil && ins.DelistMs > 0 {
+					delists[symbol] = ins.DelistMs
+				}
+			}
+		}
+		host := execution.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
+			cal, ok := cals[id]
+			return cal, ok
+		}, nil, func(event execution.BookEvent) error {
+			return m.account.WithState(func(s *SharedAccount) error {
+				_, err := s.Store().ApplyBookEvent(m.account.Context(), event)
+				return err
+			})
+		})
+		for symbol, at := range delists {
+			host.SetDelist(symbol, at)
+		}
+		host.SetSource(execution.StoreSettleSource(m.account.Context(), func(fn func(*execution.Store) error) error {
+			return m.account.WithState(func(s *SharedAccount) error { return fn(s.Store()) })
+		}))
+		if host.Tracked() > 0 {
+			m.settle = host
+		}
+	})
+}
+
+// observeAdjEvent is the live and dry-run end of the data layer's ex-date events: the same translation as the
+// back-test ledger (CorpActionsOf) schedules the dividend, its payment and the split of the account's holding at
+// the ex time; the settlement host applies them with the next closed bar or tick.
+func (m *SharedOrderMgr) observeAdjEvent(evt *orm.AdjEvent) {
+	if evt != nil && evt.Kind == orm.AdjEventRoll {
+		m.mu.Lock()
+		mine := make(map[*strat.StratJob]bool, len(m.jobs))
+		for _, j := range m.jobs {
+			mine[j] = true
+		}
+		m.mu.Unlock()
+		rollPositions(m.deps.Strategies, func(j *strat.StratJob) bool { return mine[j] }, m, evt, zap.L())
+		return
+	}
+	if evt == nil || evt.Kind != orm.AdjEventCorpAction || m.deps.Symbols == nil {
+		return
+	}
+	ins := m.deps.Symbols.BySID(evt.Sid)
+	if ins == nil {
+		return
+	}
+	m.ensureSettleHost()
+	if m.settle == nil {
+		return
+	}
+	m.settle.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []execution.CorpAction {
+		return CorpActionsOf(id, evt, last)
+	})
 }

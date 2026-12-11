@@ -20,7 +20,7 @@
   import { fmtAmount } from '$lib/common';
   import Icon from '$lib/Icon.svelte';
   import { EmptyState } from '$lib/ui';
-  import type {ExSymbol} from "$lib/dev/common";
+  import type {SymbolView} from "$lib/dev/common";
   import {InOutOrderDetail} from "$lib/order";
   import {getFirstValid} from "$lib/common";
   import _ from "lodash"
@@ -64,7 +64,7 @@
   let gpEnd = $state(0);
   let timeRange = $state({ start: 0, end: 300 });
   let odNums = $state<number[]>([]);
-  let exsMap = $state<Record<string, ExSymbol> | null>(null);
+  let exsMap = $state<Record<string, SymbolView> | null>(null);
   let showOrderModal = $state(false);
 
   // 分组统计相关
@@ -138,9 +138,9 @@
     });
   });
 
-  function focusChart(pair: string, exs: ExSymbol, period: ReturnType<typeof makePeriod>, start: number, end: number) {
+  function focusChart(pair: string, exs: SymbolView, period: ReturnType<typeof makePeriod>, start: number, end: number) {
     kcSave.update(c => {
-      c.symbol = { market: exs.market, exchange: exs.exchange, ticker: pair, name: pair, shortName: pair };
+      c.symbol = { sid: exs.sid, market: exs.market, exchange: exs.venue, ticker: pair, name: pair, shortName: pair };
       c.period = period;
       c.dateStart = fmtDateStr(start, 'YYYYMMDD', $displayTimezone);
       c.dateEnd = fmtDateStr(end + 86_400_000, 'YYYYMMDD', $displayTimezone);

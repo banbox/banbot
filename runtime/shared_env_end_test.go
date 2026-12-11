@@ -7,11 +7,11 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestSharedEnvEndClosesSymbolAcrossTimeframesAndCancelsPending(t *testing.T) {
@@ -23,7 +23,7 @@ func TestSharedEnvEndClosesSymbolAcrossTimeframesAndCancelsPending(t *testing.T)
 	pending := f.entry(t, &strat.EnterReq{Tag: "pending", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 	// The legacy EnvEnd request retains the ordinary close-delay policy.
 	f.rt.Clock.SetTimeMS(1_000_000)
-	event := &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: f.job.Symbol, TimeFrame: "1m", EndMS: 1_000_000,
+	event := &orm.DataSeries{Source: "kline", Sid: 1, Ins: f.job.Ins, TimeFrame: "1m", EndMS: 1_000_000,
 		Values: map[string]any{"high": 1000.0, "low": 1.0, "close": 1.0}}
 	if err := f.manager.OnEnvEnd(event); err != nil {
 		t.Fatal(err)
@@ -65,8 +65,8 @@ func TestSharedEnvEndUnrelatedSymbolDoesNotEvaluateProtections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.price = decimal.NewFromInt(94)
-	if err := f.manager.OnEnvEnd(&orm.DataSeries{Source: "kline", Sid: 2, ExSymbol: &orm.ExSymbol{ID: 2, Symbol: "OTHER"}, TimeFrame: "1m"}); err != nil {
+	f.price = dnum.NewFromInt(94)
+	if err := f.manager.OnEnvEnd(&orm.DataSeries{Source: "kline", Sid: 2, Ins: &orm.Instrument{ID: 2, Symbol: "OTHER"}, TimeFrame: "1m"}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := f.rt.SharedExecution().Snapshot(context.Background())
@@ -83,7 +83,7 @@ func TestSharedEnvEndUsesFinalCancelFill(t *testing.T) {
 	})
 	f.entry(t, &strat.EnterReq{Tag: "partial", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 100})
 	adapter.cancelFillSteps = 2
-	if err := f.manager.OnEnvEnd(&orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: f.job.Symbol, TimeFrame: "ws"}); err != nil {
+	if err := f.manager.OnEnvEnd(&orm.DataSeries{Source: "kline", Sid: 1, Ins: f.job.Ins, TimeFrame: "ws"}); err != nil {
 		t.Fatal(err)
 	}
 	if f.steps(t) != 0 || len(adapter.trace) != 2 || adapter.trace[1].Steps != 7 {
@@ -95,7 +95,7 @@ func TestSharedEnvEndClosesShortAndPreservesCloseDelay(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	f.job.TimeFrame = "1m"
 	f.entry(t, &strat.EnterReq{Tag: "short", Short: true, Amount: 1})
-	event := &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: f.job.Symbol, TimeFrame: "1m"}
+	event := &orm.DataSeries{Source: "kline", Sid: 1, Ins: f.job.Ins, TimeFrame: "1m"}
 	if err := f.manager.OnEnvEnd(event); err != nil {
 		t.Fatal(err)
 	}

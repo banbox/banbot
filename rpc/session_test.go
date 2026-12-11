@@ -110,11 +110,12 @@ func TestTelegramSessionStateIsolation(t *testing.T) {
 }
 
 func TestTelegramSessionAccountsAreIsolated(t *testing.T) {
-	previousAccounts := config.Accounts
-	config.Accounts = map[string]*config.AccountConfig{
+	// the process-default session has its own accounts; a runtime session must never see them
+	previousDefault := defaultCfg.Load()
+	defaultCfg.Store(&config.Config{Accounts: map[string]*config.AccountConfig{
 		"legacy": {},
-	}
-	t.Cleanup(func() { config.Accounts = previousAccounts })
+	}})
+	t.Cleanup(func() { defaultCfg.Store(previousDefault) })
 
 	first := &Session{accounts: map[string]*config.AccountConfig{
 		"first": {}, "first-other": {},

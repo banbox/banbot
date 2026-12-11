@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 const autoTakeoverStrategy StrategyID = "execution-takeover"
 
-func takeoverSnapshotMatches(local AccountSnapshot, cash decimal.Decimal, positions map[string]int64) bool {
+func takeoverSnapshotMatches(local AccountSnapshot, cash dnum.Dec, positions map[string]int64) bool {
 	if !local.AccountSettledCash.Equal(cash) {
 		return false
 	}
@@ -63,7 +63,7 @@ func (s *Store) takeoverSource(ctx context.Context, external VirtualLot) (string
 	var cursor int64
 	var source string
 	var steps int64
-	cost, fees := decimal.Zero, decimal.Zero
+	cost, fees := dnum.Zero, dnum.Zero
 	blocked := false
 	owned := make(map[[2]string]int64)
 	for {
@@ -81,7 +81,7 @@ func (s *Store) takeoverSource(ctx context.Context, external VirtualLot) (string
 					return "", false, err
 				}
 				if attribution.Instrument.ID == external.Instrument.ID {
-					source, steps, cost, fees, blocked = "", 0, decimal.Zero, decimal.Zero, false
+					source, steps, cost, fees, blocked = "", 0, dnum.Zero, dnum.Zero, false
 				}
 			}
 			if event.Kind == string(ExternalCashChange) || event.Kind == string(Liquidation) {

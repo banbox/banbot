@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestFillCostRoundingFiveContributors(t *testing.T) {
@@ -31,7 +31,7 @@ func TestFillCostRoundingFiveContributors(t *testing.T) {
 			}
 			t.Cleanup(func() { s.Close() })
 			instrument := ledgerInstrument()
-			instrument.QuantityStep = decimal.NewFromInt(1)
+			instrument.QuantityStep = dnum.NewFromInt(1)
 			instrument.PriceTick = intentPrice("0.1")
 			instrument.MoneyScale = 0
 			plan := Plan{ID: "rounding-plan", Sequence: 1, DecisionMS: 10, ExpiresMS: 1000}
@@ -63,11 +63,11 @@ func TestFillCostRoundingFiveContributors(t *testing.T) {
 			if len(snapshot.Lots) != 5 || len(snapshot.ActualPositions) != 1 {
 				t.Fatalf("unexpected positions: %+v", snapshot)
 			}
-			total := decimal.Zero
+			total := dnum.Zero
 			for _, lot := range snapshot.Lots {
-				want := decimal.Zero
+				want := dnum.Zero
 				if lot.Strategy <= "c" {
-					want = decimal.NewFromInt(1)
+					want = dnum.NewFromInt(1)
 				} else if lot.Strategy == "e" {
 					want = intentPrice(fixture.lastBasis)
 				}
@@ -140,7 +140,7 @@ func TestLotBasisRoundingPartialCloseAndReverse(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := intentPrice("0.9").Mul(decimal.NewFromInt(sign))
+				want := intentPrice("0.9").Mul(dnum.NewFromInt(sign))
 				if lot.SignedSteps != 0 || !lot.CostBasis.IsZero() || !first.Add(last).Equal(want) || !lot.RealizedPnL.Equal(want) || !lot.Fees.Equal(intentPrice("0.3")) {
 					t.Fatalf("partial/final close not conserved: %+v", lot)
 				}
@@ -151,7 +151,7 @@ func TestLotBasisRoundingPartialCloseAndReverse(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				proceeds := intentPrice("0.6").Add(realized.Mul(decimal.NewFromInt(sign)))
+				proceeds := intentPrice("0.6").Add(realized.Mul(dnum.NewFromInt(sign)))
 				if lot.CostBasis.IsNegative() || proceeds.IsNegative() || !proceeds.Add(lot.CostBasis).Equal(intentPrice("0.9")) || !lot.CostBasis.Equal(intentPrice("0.9")) || lot.SignedSteps != -sign {
 					t.Errorf("reversal proceeds/open basis not conserved: %+v proceeds=%s", lot, proceeds)
 				}

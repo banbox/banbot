@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestHubLadderRatesMatchSharedCutFraction(t *testing.T) {
@@ -18,7 +18,7 @@ func TestHubLadderRatesMatchSharedCutFraction(t *testing.T) {
 	want := []string{"0.3", "0.4285714285714286", "1"}
 	for i, w := range want {
 		got := l.tpSpec().Rate
-		if got.Sub(decimal.RequireFromString(w)).Abs().GreaterThan(decimal.RequireFromString("0.000001")) || !l.tpSpec().Level.Equal(decimal.NewFromFloat(l.Rungs[i].Price)) {
+		if got.Sub(dnum.RequireFromString(w)).Abs().GreaterThan(dnum.RequireFromString("0.000001")) || !l.tpSpec().Level.Equal(dnum.NewFromFloat(l.Rungs[i].Price)) {
 			t.Fatalf("rung %d rate %s want %s", i, got, w)
 		}
 		l.advance()
@@ -32,12 +32,12 @@ func TestHubLadderRatesMatchSharedCutFraction(t *testing.T) {
 }
 
 func TestTightenStopNeverLoosens(t *testing.T) {
-	avg := decimal.NewFromInt(100)
-	long := tightenStop(protectionStop(90, 0), decimal.Zero, avg, false)
-	tight := tightenStop(protectionStop(102, 0), decimal.Zero, avg, false)
-	short := tightenStop(protectionStop(110, 0), decimal.Zero, avg, true)
-	shortTight := tightenStop(protectionStop(98, 0), decimal.Zero, avg, true)
-	dist := tightenStop(protectionStop(0, 5), decimal.Zero, avg, false)
+	avg := dnum.NewFromInt(100)
+	long := tightenStop(protectionStop(90, 0), dnum.Zero, avg, false)
+	tight := tightenStop(protectionStop(102, 0), dnum.Zero, avg, false)
+	short := tightenStop(protectionStop(110, 0), dnum.Zero, avg, true)
+	shortTight := tightenStop(protectionStop(98, 0), dnum.Zero, avg, true)
+	dist := tightenStop(protectionStop(0, 5), dnum.Zero, avg, false)
 	for i, c := range []struct{ got, want int64 }{{long.Level.IntPart(), 100}, {tight.Level.IntPart(), 102}, {short.Level.IntPart(), 100}, {shortTight.Level.IntPart(), 98}, {dist.Level.IntPart(), 100}} {
 		if c.got != c.want {
 			t.Fatalf("case %d: %d != %d", i, c.got, c.want)
@@ -57,5 +57,5 @@ func TestHubJournalPlansAreAdditive(t *testing.T) {
 }
 
 func protectionStop(level, dist int64) execution.PositionProtection {
-	return execution.PositionProtection{Kind: execution.StopLossProtection, Level: decimal.NewFromInt(level), Distance: decimal.NewFromInt(dist)}
+	return execution.PositionProtection{Kind: execution.StopLossProtection, Level: dnum.NewFromInt(level), Distance: dnum.NewFromInt(dist)}
 }

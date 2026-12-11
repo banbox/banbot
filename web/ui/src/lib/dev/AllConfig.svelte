@@ -9,10 +9,12 @@
 env: prod  # ${m.cfg_env()}
 leverage: 2  # ${m.cfg_leverage()}
 limit_vol_secs: 5  # ${m.cfg_limit_vol_secs()}
-put_limit_secs: 120  # ${m.cfg_put_limit_secs()}
+put_limit_secs: 180  # ${m.cfg_put_limit_secs()}
 account_pull_secs: 60  # ${m.cfg_account_pull_secs()}
-market_type: spot  # ${m.cfg_market_type()}
-contract_type: swap  # ${m.cfg_contract_type()}
+markets:
+  crypto:
+    venue: binance  # ${m.cfg_exg_name()}
+    type: spot  # ${m.cfg_market_type()}
 odbook_ttl: 1000  # ${m.cfg_odbook_ttl()}
 concur_num: 2  # ${m.cfg_concur_num()}
 order_type: market  # ${m.cfg_order_type()}
@@ -28,7 +30,6 @@ take_over_strat: ma:demo # ${m.cfg_take_over_strat()}
 close_on_stuck: 20  # ${m.cfg_close_on_stuck()}
 open_vol_rate: 1  # ${m.cfg_open_vol_rate()}
 min_open_rate: 0.5  # ${m.cfg_min_open_rate()}
-low_cost_action: ignore  # ${m.cfg_low_cost_action()}
 bt_net_cost: 15  # ${m.cfg_bt_net_cost()}
 # bt_record_signals: true  # ${m.cfg_bt_record_signals()}
 relay_sim_unfinish: false  # ${m.cfg_relay_sim_unfinish()}
@@ -36,7 +37,7 @@ order_bar_max: 500  # ${m.cfg_order_bar_max()}
 ntp_lang_code: none  # ${m.cfg_ntp_lang_code()}
 wallet_amounts:  # ${m.cfg_wallet_amounts()}
   USDT: 10000
-stake_currency: [USDT, TUSD]  # ${m.cfg_stake_currency()}
+base_currency: USDT  # ${m.cfg_stake_currency()}
 fatal_stop:  # ${m.cfg_fatal_stop()}
   '1440': 0.1  # ${m.cfg_fatal_stop_1440()}
   '180': 0.2  # ${m.cfg_fatal_stop_180()}
@@ -130,21 +131,20 @@ accounts:
     max_stake_amt: 0  # ${m.cfg_acc_max_stake()}
     max_pair: 0  # ${m.cfg_acc_max_pair()}
     max_open_orders: 0  # ${m.cfg_acc_max_open_orders()}
-    binance:
-      prod:  # ${m.cfg_acc_prod()}
-        api_key: vvv
-        api_secret: vvv
-      test:  # ${m.cfg_acc_test()}
-        api_key: vvv
-        api_secret: vvv
+    venue: binance
+    prod:  # ${m.cfg_acc_prod()}
+      api_key: vvv
+      api_secret: vvv
+    test:  # ${m.cfg_acc_test()}
+      api_key: vvv
+      api_secret: vvv
     rpc_channels:  # ${m.cfg_rpc_channels()}
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # ${m.cfg_acc_api_server()}
       pwd: abc
       role: admin
-exchange:
-  name: binance  # ${m.cfg_exg_name()}
+venues:
   binance:  # ${m.cfg_exg_options()}
     fees:
       linear:

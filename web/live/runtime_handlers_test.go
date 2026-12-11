@@ -59,9 +59,9 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 	}
 }
 
-func TestRegApiBizLegacyRegistersRoutes(t *testing.T) {
+func TestRegApiBizRegistersRoutes(t *testing.T) {
 	app := fiber.New()
-	regApiBiz(app)
+	newAPIHandlers(testHandlerDeps(t)).regApiBiz(app)
 
 	for _, path := range []string{"/version", "/balance", "/kline/data_sources", "/kline/series"} {
 		found := false
@@ -120,9 +120,10 @@ func TestAPIHandlersStrategyVersionsAreSnapshot(t *testing.T) {
 func TestAPIHandlersRemoteSwitchUsesOwnedCore(t *testing.T) {
 	deps := testHandlerDeps(t)
 	handler := newAPIHandlers(deps)
-	core.SetLegacyNoEnterUntil("acc", 0)
-	t.Cleanup(func() { core.SetLegacyNoEnterUntil("acc", 0) })
-
+	other, stateErr := core.NewState(context.Background())
+	if stateErr != nil {
+		t.Fatal(stateErr)
+	}
 	const untilMS = int64(123456)
 	_, err := handler.remote.Run(biz.RemoteCommand{
 		Source: "test", Actor: "test", Account: "acc",
@@ -134,8 +135,8 @@ func TestAPIHandlersRemoteSwitchUsesOwnedCore(t *testing.T) {
 	if got, _ := deps.Core.NoEnterUntilFor("acc"); got != untilMS {
 		t.Fatalf("runtime no-enter-until = %d, want %d", got, untilMS)
 	}
-	if got, _ := core.LegacyNoEnterUntilFor("acc"); got != 0 {
-		t.Fatalf("legacy no-enter-until = %d, want unchanged", got)
+	if got, _ := other.NoEnterUntilFor("acc"); got != 0 {
+		t.Fatalf("unrelated core no-enter-until = %d, want unchanged", got)
 	}
 }
 

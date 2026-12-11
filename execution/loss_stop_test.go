@@ -7,17 +7,17 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestLossStopPolicyValidation(t *testing.T) {
-	rate := decimal.RequireFromString("0.1")
+	rate := dnum.RequireFromString("0.1")
 	for name, policy := range map[string]LossStopPolicy{
 		"pause without window": {PauseMS: 1},
 		"no pause":             {Windows: []LossStopWindow{{WindowMS: 60_000, MaxLossRate: rate}}},
 		"window below minute":  {Windows: []LossStopWindow{{WindowMS: 59_999, MaxLossRate: rate}}, PauseMS: 1},
 		"zero rate":            {Windows: []LossStopWindow{{WindowMS: 60_000}}, PauseMS: 1},
-		"rate above one":       {Windows: []LossStopWindow{{WindowMS: 60_000, MaxLossRate: decimal.NewFromInt(2)}}, PauseMS: 1},
+		"rate above one":       {Windows: []LossStopWindow{{WindowMS: 60_000, MaxLossRate: dnum.NewFromInt(2)}}, PauseMS: 1},
 		"duplicate window":     {Windows: []LossStopWindow{{WindowMS: 60_000, MaxLossRate: rate}, {WindowMS: 60_000, MaxLossRate: rate}}, PauseMS: 1},
 	} {
 		if policy.validate() == nil {
@@ -32,10 +32,10 @@ func TestLossStopPolicyValidation(t *testing.T) {
 func TestLossStopObserveWindows(t *testing.T) {
 	minute := int64(60_000)
 	policy := LossStopPolicy{PauseMS: 8 * 60 * minute, Windows: []LossStopWindow{
-		{WindowMS: 30 * minute, MaxLossRate: decimal.RequireFromString("0.3")},
-		{WindowMS: 180 * minute, MaxLossRate: decimal.RequireFromString("0.2")},
+		{WindowMS: 30 * minute, MaxLossRate: dnum.RequireFromString("0.3")},
+		{WindowMS: 180 * minute, MaxLossRate: dnum.RequireFromString("0.2")},
 	}}
-	eq := func(v int64) decimal.Decimal { return decimal.NewFromInt(v) }
+	eq := func(v int64) dnum.Dec { return dnum.NewFromInt(v) }
 	t0 := int64(1_700_000_000_000)
 
 	t.Run("slow loss trips the long window only", func(t *testing.T) {
@@ -97,7 +97,7 @@ func TestLossStopObserveWindows(t *testing.T) {
 	})
 }
 
-func lossStopService(t *testing.T, memory bool, price *decimal.Decimal, quoteErr *error) *SharedAccountBorrow {
+func lossStopService(t *testing.T, memory bool, price *dnum.Dec, quoteErr *error) *SharedAccountBorrow {
 	t.Helper()
 	registry := &AccountRegistry{}
 	owner, err := registry.Acquire(testIntent(Buy).Account)
@@ -154,7 +154,7 @@ func TestLossStopCountsFloatingLossAndPersists(t *testing.T) {
 			if status, err := borrow.LossStopStatus(ctx, t0); err != nil || status.PausedUntilMS != 0 || len(status.Policy.Windows) != 0 {
 				t.Fatalf("no policy must report a disabled breaker: %+v %v", status, err)
 			}
-			policy := LossStopPolicy{PauseMS: 60 * minute, Windows: []LossStopWindow{{WindowMS: 10 * minute, MaxLossRate: decimal.RequireFromString("0.05")}}}
+			policy := LossStopPolicy{PauseMS: 60 * minute, Windows: []LossStopWindow{{WindowMS: 10 * minute, MaxLossRate: dnum.RequireFromString("0.05")}}}
 			if err := borrow.SetLossStopPolicy(ctx, policy); err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +192,7 @@ func TestLossStopCountsFloatingLossAndPersists(t *testing.T) {
 			if err != nil || status.PausedUntilMS != t0+4*minute+policy.PauseMS || status.TrippedWindowMS != 10*minute {
 				t.Fatalf("8%% floating loss must pause entries: %+v %v", status, err)
 			}
-			if !status.TrippedLossRate.Equal(decimal.RequireFromString("0.08")) {
+			if !status.TrippedLossRate.Equal(dnum.RequireFromString("0.08")) {
 				t.Fatalf("loss rate %s, want 0.08", status.TrippedLossRate)
 			}
 			// The pause is durable owner state, also after a recovery in price.
@@ -202,7 +202,7 @@ func TestLossStopCountsFloatingLossAndPersists(t *testing.T) {
 				t.Fatalf("pause must persist: %+v %v", again, err)
 			}
 			// Replacing the policy keeps the active pause.
-			policy.Windows[0].MaxLossRate = decimal.RequireFromString("0.5")
+			policy.Windows[0].MaxLossRate = dnum.RequireFromString("0.5")
 			if err := borrow.SetLossStopPolicy(ctx, policy); err != nil {
 				t.Fatal(err)
 			}
@@ -241,7 +241,7 @@ func TestHubLossStopRPCRoundTrip(t *testing.T) {
 	if err := client.SetLossStopPolicy(ctx, registration.Account, LossStopPolicy{PauseMS: 1}); err == nil {
 		t.Fatal("invalid policy accepted over RPC")
 	}
-	policy := LossStopPolicy{PauseMS: 3600_000, Windows: []LossStopWindow{{WindowMS: 30 * 60_000, MaxLossRate: decimal.RequireFromString("0.25")}}}
+	policy := LossStopPolicy{PauseMS: 3600_000, Windows: []LossStopWindow{{WindowMS: 30 * 60_000, MaxLossRate: dnum.RequireFromString("0.25")}}}
 	if err := client.SetLossStopPolicy(ctx, registration.Account, policy); err != nil {
 		t.Fatal(err)
 	}

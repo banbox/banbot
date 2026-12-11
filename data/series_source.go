@@ -148,17 +148,13 @@ type SeriesRuntime struct {
 	active map[string][]string
 }
 
-func NewSeriesRuntime(sink DataSink) *SeriesRuntime {
-	return &SeriesRuntime{Catalog: legacyDataSourceCatalog, Sink: sink}
-}
-
 func NewSeriesRuntimeWithCatalog(catalog *DataSourceCatalog, sink DataSink) *SeriesRuntime {
 	return &SeriesRuntime{Catalog: catalog, Sink: sink}
 }
 
 func NewSeriesRuntimeWithRuntimeDeps(deps *RuntimeDeps, sink DataSink) *SeriesRuntime {
 	if deps == nil {
-		return NewSeriesRuntime(sink)
+		return NewSeriesRuntimeWithCatalog(nil, sink)
 	}
 	return NewSeriesRuntimeWithCatalog(deps.Catalog, sink)
 }
@@ -190,6 +186,12 @@ func (r *SeriesRuntime) Apply(ctx context.Context, plan *SeriesPlan) error {
 }
 
 func (r *SeriesRuntime) Ensure(ctx context.Context, plan *SeriesPlan) error {
+	if plan != nil && len(plan.jobs) > 0 {
+		// Point-in-time fundamentals have no feed: they are synced and loaded here, before the first event.
+		if err := strat.LoadJobFundamentals(ctx, plan.jobs, plan.anchorMS, plan.EndMS); err != nil {
+			return err
+		}
+	}
 	if plan == nil || !plan.HasSubs() {
 		return nil
 	}
@@ -297,7 +299,7 @@ func fieldsContain(have, want []string) bool {
 }
 
 func runtimeSubKey(sub *orm.Subscription) (string, bool) {
-	if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.ID <= 0 {
+	if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
 		return "", false
 	}
 	source := orm.NormalizeSeriesSource(sub.Source)
@@ -311,13 +313,12 @@ type SeriesPlan struct {
 	Subs    []*orm.Subscription
 	StartMS int64
 	EndMS   int64
+	// jobs and anchorMS (the first time of the run, before warm-up) select the fundamentals Ensure loads.
+	jobs     []*strat.StratJob
+	anchorMS int64
 }
 
 type ThirdPartySeriesBootstrap = SeriesPlan
-
-func NewSeriesPlan(jobs []*strat.StratJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
-	return newSeriesPlan(legacyDataSourceCatalog, jobs, warmupAnchorMS, endMS)
-}
 
 func NewSeriesPlanWithCatalog(catalog *DataSourceCatalog, jobs []*strat.StratJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
 	return newSeriesPlan(catalog, jobs, warmupAnchorMS, endMS)
@@ -345,14 +346,12 @@ func newSeriesPlan(catalog *DataSourceCatalog, jobs []*strat.StratJob, warmupAnc
 		}
 	}
 	return &SeriesPlan{
-		Subs:    subs,
-		StartMS: startMS,
-		EndMS:   endMS,
+		Subs:     subs,
+		StartMS:  startMS,
+		EndMS:    endMS,
+		jobs:     jobs,
+		anchorMS: warmupAnchorMS,
 	}, nil
-}
-
-func NewThirdPartySeriesBootstrap(jobs []*strat.StratJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
-	return NewSeriesPlan(jobs, warmupAnchorMS, endMS)
 }
 
 func (p *SeriesPlan) HasSubs() bool {
@@ -363,58 +362,11 @@ func (p *SeriesPlan) HasHistoryRange() bool {
 	return p != nil && len(p.Subs) > 0 && p.StartMS < p.EndMS
 }
 
-func (p *SeriesPlan) Ensure(ctx context.Context, repo orm.SeriesRepo) *errs.Error {
-	if p == nil {
-		return nil
-	}
-	return EnsureSeriesSubsRange(ctx, repo, p.Subs, p.StartMS, p.EndMS)
-}
-
 func (p *SeriesPlan) ensure(ctx context.Context, catalog *DataSourceCatalog, repo orm.SeriesRepo) *errs.Error {
 	if p == nil {
 		return nil
 	}
 	return ensureSeriesSubsRange(catalog, ctx, repo, p.Subs, p.StartMS, p.EndMS)
-}
-
-func (p *SeriesPlan) Activate(ctx context.Context, sink DataSink) ([]*orm.Subscription, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return ActivateDataSources(ctx, p.Subs, sink)
-}
-
-var legacyDataSourceCatalog = NewDataSourceCatalog()
-
-func LegacyDataSourceCatalog() *DataSourceCatalog {
-	return legacyDataSourceCatalog
-}
-
-func RegisterDataSource(src DataSource) error {
-	// Direct registration is retained for legacy callers only. Explicit Runtime
-	// construction rejects it because an arbitrary interface value cannot be
-	// cloned safely; register a factory for runtime-capable providers instead.
-	return legacyDataSourceCatalog.RegisterDataSource(src)
-}
-
-func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
-	return legacyDataSourceCatalog.RegisterDataSourceFactory(name, factory)
-}
-
-func GetDataSource(name string) DataSource {
-	return legacyDataSourceCatalog.GetDataSource(name)
-}
-
-func ListDataSources() []string {
-	return legacyDataSourceCatalog.ListDataSources()
-}
-
-func ListDataSourceStatus() []*DataSourceStatus {
-	return legacyDataSourceCatalog.ListDataSourceStatus()
-}
-
-func ActivateDataSources(ctx context.Context, subs []*orm.Subscription, sink DataSink) ([]*orm.Subscription, error) {
-	return legacyDataSourceCatalog.ActivateDataSources(ctx, subs, sink)
 }
 
 func (c *DataSourceCatalog) ActivateDataSources(ctx context.Context, subs []*orm.Subscription, sink DataSink) ([]*orm.Subscription, error) {
@@ -484,10 +436,6 @@ func validateActivationSub(sub *orm.Subscription) (*orm.Subscription, error) {
 	return &normalized, err
 }
 
-func validateBootstrapSub(sub *orm.Subscription) (*orm.Subscription, error) {
-	return validateBootstrapSubWithCatalog(legacyDataSourceCatalog, sub)
-}
-
 func validateBootstrapSubWithCatalog(catalog *DataSourceCatalog, sub *orm.Subscription) (*orm.Subscription, error) {
 	normalized, err := validateActivationSub(sub)
 	if err != nil {
@@ -536,10 +484,6 @@ func sortedSourceNames(grouped map[string][]*orm.Subscription) []string {
 	return items
 }
 
-func CollectRuntimeDataSubs(jobs []*strat.StratJob) ([]*orm.Subscription, error) {
-	return collectRuntimeDataSubs(legacyDataSourceCatalog, jobs)
-}
-
 func (c *DataSourceCatalog) CollectRuntimeDataSubs(jobs []*strat.StratJob) ([]*orm.Subscription, error) {
 	return collectRuntimeDataSubs(c, jobs)
 }
@@ -554,7 +498,7 @@ func collectRuntimeDataSubs(catalog *DataSourceCatalog, jobs []*strat.StratJob) 
 			continue
 		}
 		for _, sub := range strat.CollectDataSubs(job) {
-			if sub.Source == orm.SeriesSourceDerived {
+			if sub.Source == orm.SeriesSourceDerived || orm.IsFinSource(sub.Source) {
 				continue
 			}
 			normalized, err := validateBootstrapSubWithCatalog(catalog, sub)
@@ -571,7 +515,7 @@ func collectRuntimeDataSubs(catalog *DataSourceCatalog, jobs []*strat.StratJob) 
 }
 
 func mergeDataSub(seen map[string]*orm.Subscription, sub *orm.Subscription) {
-	if seen == nil || sub == nil || sub.ExSymbol == nil {
+	if seen == nil || sub == nil || sub.Ins == nil {
 		return
 	}
 	key := sub.Key().String()
@@ -587,14 +531,6 @@ func mergeDataSub(seen map[string]*orm.Subscription, sub *orm.Subscription) {
 	cp.Fields = append([]string(nil), sub.Fields...)
 	cp.SeriesFields = append([]string(nil), sub.SeriesFields...)
 	seen[key] = &cp
-}
-
-func EnsureThirdPartySeriesRange(ctx context.Context, repo orm.SeriesRepo, jobs []*strat.StratJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
-	return EnsureRuntimeSeriesRange(ctx, repo, jobs, startMS, endMS)
-}
-
-func EnsureRuntimeSeriesRange(ctx context.Context, repo orm.SeriesRepo, jobs []*strat.StratJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
-	return ensureRuntimeSeriesRange(legacyDataSourceCatalog, ctx, repo, jobs, startMS, endMS)
 }
 
 func (c *DataSourceCatalog) EnsureRuntimeSeriesRange(ctx context.Context, repo orm.SeriesRepo, jobs []*strat.StratJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
@@ -613,14 +549,6 @@ func ensureRuntimeSeriesRange(catalog *DataSourceCatalog, ctx context.Context, r
 		return nil, err
 	}
 	return subs, nil
-}
-
-func EnsureThirdPartySeriesSubsRange(ctx context.Context, repo orm.SeriesRepo, subs []*orm.Subscription, startMS, endMS int64) *errs.Error {
-	return EnsureSeriesSubsRange(ctx, repo, subs, startMS, endMS)
-}
-
-func EnsureSeriesSubsRange(ctx context.Context, repo orm.SeriesRepo, subs []*orm.Subscription, startMS, endMS int64) *errs.Error {
-	return ensureSeriesSubsRange(legacyDataSourceCatalog, ctx, repo, subs, startMS, endMS)
 }
 
 func (c *DataSourceCatalog) EnsureSeriesSubsRange(ctx context.Context, repo orm.SeriesRepo, subs []*orm.Subscription, startMS, endMS int64) *errs.Error {
@@ -643,9 +571,9 @@ func ensureSeriesSubsRange(catalog *DataSourceCatalog, ctx context.Context, repo
 		if src == nil {
 			return errs.NewMsg(core.ErrBadConfig,
 				"bootstrap ensure source=%s sid=%d tf=%s phase=ensure: data source is not registered",
-				normalized.Source, normalized.ExSymbol.ID, normalized.TimeFrame)
+				normalized.Source, normalized.Ins.ID, normalized.TimeFrame)
 		}
-		if err := ensureSeriesRangeWithRepo(catalog, ctx, repoOrDefault(repo), src, normalized, startMS, endMS); err != nil {
+		if err := ensureSeriesRangeWithRepo(catalog, ctx, repo, src, normalized, startMS, endMS); err != nil {
 			return wrapBootstrapEnsureErr(normalized, err)
 		}
 	}
@@ -689,26 +617,19 @@ func ThirdPartyWarmupStart(subs []*orm.Subscription, endMS int64) (int64, error)
 }
 
 func bootstrapSubSID(sub *orm.Subscription) int32 {
-	if sub == nil || sub.ExSymbol == nil {
+	if sub == nil || sub.Ins == nil {
 		return 0
 	}
-	return sub.ExSymbol.ID
-}
-
-func repoOrDefault(repo orm.SeriesRepo) orm.SeriesRepo {
-	if repo != nil {
-		return repo
-	}
-	return orm.DefaultSeriesRepo()
+	return sub.Ins.ID
 }
 
 func wrapBootstrapEnsureErr(sub *orm.Subscription, err *errs.Error) *errs.Error {
-	if sub == nil || sub.ExSymbol == nil {
+	if sub == nil || sub.Ins == nil {
 		return err
 	}
 	return errs.NewMsg(err.Code,
 		"bootstrap ensure source=%s sid=%d tf=%s phase=ensure: %s",
-		sub.Source, sub.ExSymbol.ID, sub.TimeFrame, err.Short())
+		sub.Source, sub.Ins.ID, sub.TimeFrame, err.Short())
 }
 
 func wrapBootstrapActivateErr(subs []*orm.Subscription, err error) error {
@@ -745,12 +666,10 @@ func sortedSubSources(items map[string]*orm.Subscription) []string {
 	return names
 }
 
-func EnsureSeriesRange(ctx context.Context, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
-	return ensureSeriesRangeWithRepo(legacyDataSourceCatalog, ctx, orm.DefaultSeriesRepo(), src, sub, startMS, endMS)
-}
-
-func EnsureSeriesRangeWithRepo(ctx context.Context, repo orm.SeriesRepo, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
-	return ensureSeriesRangeWithRepo(legacyDataSourceCatalog, ctx, repo, src, sub, startMS, endMS)
+// EnsureSeriesRange backfills one subscription of src into repo and records the
+// backfill status in this runtime catalog.
+func (c *DataSourceCatalog) EnsureSeriesRange(ctx context.Context, repo orm.SeriesRepo, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
+	return ensureSeriesRangeWithRepo(c, ctx, repo, src, sub, startMS, endMS)
 }
 
 func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, repo orm.SeriesRepo, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
@@ -763,7 +682,7 @@ func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, 
 	if repo == nil {
 		return errs.NewMsg(core.ErrBadConfig, "series repository is required")
 	}
-	if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.ID <= 0 {
+	if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "data sub exsymbol is required")
 	}
 	info, tfErr := resolveSourceSeriesInfo(src, sub.TimeFrame)
@@ -779,7 +698,7 @@ func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, 
 			catalog.markDataSourceBackfill(info.Name, DataSourceOpStatus{
 				State:     "ok",
 				AtMS:      time.Now().UnixMilli(),
-				Sid:       sub.ExSymbol.ID,
+				Sid:       sub.Ins.ID,
 				TimeFrame: tf,
 				StartMS:   startMS,
 				EndMS:     endMS,
@@ -804,11 +723,11 @@ func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, 
 				return errs.NewMsg(core.ErrBadConfig, "event history source returned an observation outside its requested range")
 			}
 		}
-		return store.WriteBatch(ctx, info, sub.ExSymbol, rows)
+		return store.WriteBatch(ctx, info, sub.Ins, rows)
 	}
 	rows := 0
-	err := store.FillMissing(ctx, info, sub.ExSymbol, startMS, endMS,
-		func(ctx context.Context, _ *orm.ExSymbol, gapStartMS, gapEndMS int64) ([]*orm.DataRecord, error) {
+	err := store.FillMissing(ctx, info, sub.Ins, startMS, endMS,
+		func(ctx context.Context, _ *orm.Instrument, gapStartMS, gapEndMS int64) ([]*orm.DataRecord, error) {
 			got, err := src.FetchHistory(ctx, sub, gapStartMS, gapEndMS)
 			rows += len(got)
 			return got, err
@@ -816,7 +735,7 @@ func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, 
 	status := DataSourceOpStatus{
 		State:     "ok",
 		AtMS:      time.Now().UnixMilli(),
-		Sid:       sub.ExSymbol.ID,
+		Sid:       sub.Ins.ID,
 		TimeFrame: tf,
 		StartMS:   startMS,
 		EndMS:     endMS,
@@ -867,14 +786,6 @@ func callerSource() string {
 		return fmt.Sprintf("%s:%d", file, line)
 	}
 	return ""
-}
-
-func markDataSourceBackfill(name string, status DataSourceOpStatus, lastErr string) {
-	legacyDataSourceCatalog.markDataSourceBackfill(name, status, lastErr)
-}
-
-func markDataSourceSubscription(name string, status DataSourceOpStatus, lastErr string) {
-	legacyDataSourceCatalog.markDataSourceSubscription(name, status, lastErr)
 }
 
 func updateDataSourceStatusLocked(statuses map[string]*DataSourceStatus, name string, cb func(*DataSourceStatus)) {

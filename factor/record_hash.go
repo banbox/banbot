@@ -51,7 +51,7 @@ type recordLayoutBytes struct {
 	closed     []byte
 	isWarmUp   []byte
 	values     []byte // "Values" + map header
-	tail       []byte // "ExSymbol" ptr nil, "Adj" ptr nil, "aggRows" nil, then EventTime...
+	tail       []byte // "Ins" ptr nil, "Adj" ptr nil, "aggRows" nil, then EventTime...
 	eventTime  []byte
 	revision   []byte
 	availableA []byte
@@ -82,7 +82,7 @@ func buildRecordLayout() recordLayoutBytes {
 		{"Source", reflect.TypeOf("")}, {"Sid", reflect.TypeOf(int32(0))}, {"TimeMS", reflect.TypeOf(int64(0))},
 		{"EndMS", reflect.TypeOf(int64(0))}, {"TimeFrame", reflect.TypeOf("")}, {"Closed", reflect.TypeOf(false)},
 		{"IsWarmUp", reflect.TypeOf(false)}, {"Values", reflect.TypeOf(map[string]any(nil))},
-		{"ExSymbol", reflect.TypeOf((*orm.ExSymbol)(nil))}, {"Adj", reflect.TypeOf((*orm.AdjInfo)(nil))},
+		{"Ins", reflect.TypeOf((*orm.Instrument)(nil))}, {"Adj", reflect.TypeOf((*orm.AdjInfo)(nil))},
 		{"aggRows", reflect.TypeOf([]*orm.DataSeries(nil))},
 	}
 	if st.NumField() != len(wantS) {
@@ -104,7 +104,7 @@ func buildRecordLayout() recordLayoutBytes {
 	l.isWarmUp = []byte("IsWarmUp" + h(wantS[6].typ))
 	l.values = []byte("Values" + h(wantS[7].typ))
 	l.nilValues = []byte("nil;")
-	l.tail = []byte("ExSymbol" + h(wantS[8].typ) + "nil;" + "Adj" + h(wantS[9].typ) + "nil;" + "aggRows" + h(wantS[10].typ) + "nil;" + "EventTime" + h(reflect.TypeOf(int64(0))))
+	l.tail = []byte("Ins" + h(wantS[8].typ) + "nil;" + "Adj" + h(wantS[9].typ) + "nil;" + "aggRows" + h(wantS[10].typ) + "nil;" + "EventTime" + h(reflect.TypeOf(int64(0))))
 	l.revision = []byte("Revision" + h(reflect.TypeOf(uint64(0))))
 	l.availableA = []byte("AvailableAt" + h(reflect.TypeOf(int64(0))))
 	l.ingestedAt = []byte("IngestedAt" + h(reflect.TypeOf(int64(0))))
@@ -164,7 +164,7 @@ func appendScalarAny(b []byte, v any) ([]byte, bool) {
 // outside the fast contract.
 func (h *RecordHasher) fastEncode(r *VersionRecord) bool {
 	l := &recordLayout
-	if !l.ok || r.Series.ExSymbol != nil || r.Series.Adj != nil || !r.Series.HasNoAggRows() {
+	if !l.ok || r.Series.Ins != nil || r.Series.Adj != nil || !r.Series.HasNoAggRows() {
 		return false
 	}
 	b := h.buf[:0]

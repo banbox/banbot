@@ -45,7 +45,7 @@ func TestSaveOrdersUsesReportLocation(t *testing.T) {
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	path := t.TempDir() + "/orders"
 	deps := &ReportDeps{Config: config.NewSnapshotWithDirs(&config.Config{
-		Exchange: &config.ExchangeConfig{Name: "china"},
+		Markets: config.SingleMarket("cn_stock", "china", ""),
 	}, t.TempDir(), "", time.FixedZone("display", 8*60*60))}
 	if err := saveOrders([]*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+1000, "zone", 1),

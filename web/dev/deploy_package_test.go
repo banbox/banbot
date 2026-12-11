@@ -31,9 +31,9 @@ env: dry_run
 time_start: "2024-01-01T00:00:00Z"
 time_end: "2024-06-01T00:00:00Z"
 bt_slippage_bps: 3
-market_type: linear
-exchange:
-  name: demo
+markets:
+  crypto: {venue: demo, type: linear}
+venues:
   demo:
     proxy: http://127.0.0.1:7890
     fees: {maker: 0.0002}
@@ -41,7 +41,7 @@ database:
   url: postgresql://qdbuser:db-password-1@localhost:8812/qdb
   auto_create: true
 spider_addr: 127.0.0.1:19223
-stake_currency: [USDT]
+base_currency: USDT
 wallet_amounts: {USDT: 1000}
 pairs: ["BTC/USDT:USDT"]
 llm_models:
@@ -59,9 +59,9 @@ accounts:
     funding_policy: required-stream
     api_server:
       pwd: dev-dash-password
-    demo:
-      prod: {api_key: live-api-key-1, api_secret: 'live-api-secret-$1'}
-      test: {api_key: test-api-key-1, api_secret: test-api-secret-1}
+    venue: demo
+    prod: {api_key: live-api-key-1, api_secret: 'live-api-secret-$1'}
+    test: {api_key: test-api-key-1, api_secret: test-api-secret-1}
   watch:
     no_trade: true
 run_policy:
@@ -106,7 +106,7 @@ func TestPackageConfigWithoutSecrets(t *testing.T) {
 			t.Fatalf("development-only key %q must be removed:\n%s", unwanted, text)
 		}
 	}
-	for _, want := range []string{"BANBOT_ACCOUNTS_LIVE_DEMO_PROD_API_KEY", "BANBOT_DATABASE_URL", "BANBOT_RPC_CHANNELS_TG_TOKEN",
+	for _, want := range []string{"BANBOT_ACCOUNTS_LIVE_PROD_API_KEY", "BANBOT_DATABASE_URL", "BANBOT_RPC_CHANNELS_TG_TOKEN",
 		"$execution/hub.sock", "env: prod"} {
 		if !strings.Contains(strings.ReplaceAll(text, `\u0024`, "\x24"), want) {
 			t.Fatalf("missing %q in config.yml:\n%s", want, text)
@@ -116,11 +116,11 @@ func TestPackageConfigWithoutSecrets(t *testing.T) {
 	for _, v := range res.EnvVars {
 		names[v.Name] = true
 	}
-	if !names["BANBOT_ACCOUNTS_LIVE_DEMO_PROD_API_SECRET"] || !names["BANBOT_DATABASE_URL"] {
+	if !names["BANBOT_ACCOUNTS_LIVE_PROD_API_SECRET"] || !names["BANBOT_DATABASE_URL"] {
 		t.Fatalf("env vars incomplete: %+v", res.EnvVars)
 	}
 	// The account without credentials is not tradable and gets no placeholder.
-	if names["BANBOT_ACCOUNTS_WATCH_DEMO_PROD_API_KEY"] || len(res.Accounts) != 1 || res.Accounts[0] != "live" {
+	if names["BANBOT_ACCOUNTS_WATCH_PROD_API_KEY"] || len(res.Accounts) != 1 || res.Accounts[0] != "live" {
 		t.Fatalf("unexpected accounts %v / vars %+v", res.Accounts, res.EnvVars)
 	}
 
@@ -246,7 +246,7 @@ func TestPackageConfigLoadsWithSecretsFile(t *testing.T) {
 		t.Fatal(loadErr)
 	}
 	root := spec.Config().Root
-	prod := root.Accounts["live"].Exchanges["demo"].Prod
+	prod := root.Accounts["live"].Prod
 	if root.Env != "prod" || prod == nil || prod.APIKey != "live-api-key-1" || prod.APISecret != "live-api-secret-$1" ||
 		root.Database.Url != "postgresql://qdbuser:db-password-1@localhost:8812/qdb" {
 		t.Fatalf("merged config lost values: env=%s prod=%+v db=%+v", root.Env, prod, root.Database)
@@ -267,7 +267,7 @@ func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("BANBOT_ACCOUNTS_LIVE_DEMO_PROD_API_KEY", "env-key")
+	t.Setenv("BANBOT_ACCOUNTS_LIVE_PROD_API_KEY", "env-key")
 	t.Setenv("BANBOT_DATABASE_URL", "postgresql://u:p@h:1/db")
 	t.Setenv(packageTurnstileEnv, "ts-secret")
 	main := filepath.Join(dir, "config.yml")
@@ -279,7 +279,7 @@ func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 		t.Fatal(loadErr)
 	}
 	root := spec.Config().Root
-	if root.Accounts["live"].Exchanges["demo"].Prod.APIKey != "env-key" || root.Database.Url != "postgresql://u:p@h:1/db" {
+	if root.Accounts["live"].Prod.APIKey != "env-key" || root.Database.Url != "postgresql://u:p@h:1/db" {
 		t.Fatalf("environment placeholders not expanded: %+v", root.Accounts["live"])
 	}
 	if ts := root.APIServer.Turnstile; ts.SecretEnv != packageTurnstileEnv || ts.SecretKey != "" || ts.SiteKey != "0xSITE" {
@@ -297,9 +297,10 @@ func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 func TestPackageConfigRejectsUnusableWorkspace(t *testing.T) {
 	params := testPackageParams(t, packageRequest{OS: "linux", Arch: "amd64"})
 	for name, raw := range map[string]string{
-		"no accounts":  "exchange: {name: demo}\n",
-		"no exchange":  "accounts: {a: {}}\n",
-		"all no_trade": "exchange: {name: demo}\naccounts: {a: {no_trade: true}}\n",
+		"no accounts":  "markets: {crypto: {venue: demo}}\n",
+		"no broker":    "markets: {research: {data: demo}}\naccounts: {a: {}}\n",
+		"no markets":   "accounts: {a: {}}\n",
+		"all no_trade": "markets: {crypto: {venue: demo}}\naccounts: {a: {no_trade: true}}\n",
 		"bad yaml":     "a: [",
 	} {
 		if _, err := buildPackageConfig(raw, params); err == nil {
@@ -511,6 +512,10 @@ func newPackageTestServer(t *testing.T) (*DevServer, *fiber.App, string) {
 		t.Fatal(err)
 	}
 	s := newTestDevServer(dir)
+	// A build goroutine keeps removing its work directory and writing the task
+	// center after its status turns terminal; let it return before t.TempDir
+	// is deleted (cleanups run last-in first-out).
+	t.Cleanup(s.packages.running.Wait)
 	app := fiber.New()
 	s.regPackageAPI(app.Group("/api/dev"))
 	return s, app, dir

@@ -5,8 +5,6 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/com"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -57,6 +55,9 @@ type BatchRebalanceOpts struct {
 	CallbackPct float64
 	// Leverage overrides per-order leverage on newly opened / scaled-in orders when > 0.
 	Leverage float64
+	// MinCost skips adjustments smaller than this amount in the account base currency (counted in
+	// SkippedDustCount). 0 leaves dust to the rule set (below_lot / below_min_notional rejections).
+	MinCost float64
 }
 
 // BatchRebalanceAction records one order action issued during RebalanceBatchWeights in execution order.
@@ -109,8 +110,8 @@ type pendingBatchOpen struct {
 //     overweight same-direction legs where |target| < |cur| - DriftThreshold, freeing margin first.
 //  2. Pass 2 opens new legs and scales into underweight legs (|target| > |cur| + DriftThreshold)
 //     in descending LegalCost order (tie-broken by neutral BarPriority then symbol), silently
-//     skipping sub-MinStakeAmount dust orders.
-func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[string]float64, opts BatchRebalanceOpts) BatchRebalanceResult {
+//     leaving dust orders to the rule set (below_lot / below_min_notional rejections).
+func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult {
 	tag := opts.Tag
 	if tag == "" {
 		tag = DefaultBatchRebalanceTag
@@ -143,7 +144,7 @@ func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[string]float64, o
 
 	var equity float64
 	for _, job := range jobs {
-		if job != nil && job.Symbol != nil && job.Symbol.Symbol != "" {
+		if job != nil && job.Ins != nil && job.Ins.Symbol != "" {
 			if job.IsWarmUpState() {
 				return res
 			}
@@ -157,22 +158,22 @@ func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[string]float64, o
 	}
 
 	barMS, seed := batchJobsBarMSAndSeed(jobs)
-	seen := make(map[string]struct{}, len(jobs))
+	seen := make(map[int32]struct{}, len(jobs))
 	var pendingOpens []pendingBatchOpen
 
 	// Pass 1: full closes, opposite-side reversal closes, and same-side partial reductions.
 	for _, job := range jobs {
-		if job == nil || job.Symbol == nil || job.Symbol.Symbol == "" || job.IsWarmUpState() {
+		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || job.IsWarmUpState() {
 			continue
 		}
-		sym := job.Symbol.Symbol
-		if _, dup := seen[sym]; dup {
+		sym, sid := job.Ins.Symbol, job.Ins.ID
+		if _, dup := seen[sid]; dup {
 			continue
 		}
-		seen[sym] = struct{}{}
+		seen[sid] = struct{}{}
 
 		targetW := 0.0
-		if w, ok := targetWeights[sym]; ok && !math.IsNaN(w) && !math.IsInf(w, 0) {
+		if w, ok := targetWeights[sid]; ok && !math.IsNaN(w) && !math.IsInf(w, 0) {
 			targetW = w * scale
 		}
 		if math.Abs(targetW) <= rebalanceWeightZeroEps {
@@ -374,11 +375,14 @@ func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[string]float64, o
 		if barMS > 0 && a.priority != b.priority {
 			return cmp.Compare(a.priority, b.priority)
 		}
-		return cmp.Compare(a.symbol, b.symbol)
+		if c := cmp.Compare(a.symbol, b.symbol); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.job.Ins.ID, b.job.Ins.ID)
 	})
 
 	for _, item := range pendingOpens {
-		if !isFinitePositive(item.legalCost) || item.legalCost < core.MinStakeAmount {
+		if !isFinitePositive(item.legalCost) || item.legalCost < opts.MinCost {
 			res.SkippedDustCount++
 			continue
 		}
@@ -419,8 +423,8 @@ func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[string]float64, o
 //
 // It evaluates ta.NATR unconditionally across every job in jobs on each call so incremental banta
 // series caches stay aligned even when a symbol's signal is 0 on intermediate bars.
-func InverseVolWeights(jobs []*StratJob, signals map[string]float64, atrPeriod int, targetGross float64) map[string]float64 {
-	weights := make(map[string]float64)
+func InverseVolWeights(jobs []*StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64 {
+	weights := make(map[int32]float64)
 	if len(jobs) == 0 {
 		return weights
 	}
@@ -430,20 +434,21 @@ func InverseVolWeights(jobs []*StratJob, signals map[string]float64, atrPeriod i
 
 	type rawCandidate struct {
 		symbol string
+		sid    int32
 		raw    float64
 	}
-	seen := make(map[string]struct{}, len(jobs))
+	seen := make(map[int32]struct{}, len(jobs))
 	candidates := make([]rawCandidate, 0, len(jobs))
 
 	for _, job := range jobs {
-		if job == nil || job.Symbol == nil || job.Symbol.Symbol == "" || job.Env == nil {
+		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || job.Env == nil {
 			continue
 		}
-		sym := job.Symbol.Symbol
-		if _, dup := seen[sym]; dup {
+		sym, sid := job.Ins.Symbol, job.Ins.ID
+		if _, dup := seen[sid]; dup {
 			continue
 		}
-		seen[sym] = struct{}{}
+		seen[sid] = struct{}{}
 		if job.Env.High == nil || job.Env.Low == nil || job.Env.Close == nil {
 			continue
 		}
@@ -452,7 +457,7 @@ func InverseVolWeights(jobs []*StratJob, signals map[string]float64, atrPeriod i
 		if len(signals) == 0 || !isFinitePositive(targetGross) {
 			continue
 		}
-		sig, ok := signals[sym]
+		sig, ok := signals[sid]
 		if !ok || sig == 0 || math.IsNaN(sig) || math.IsInf(sig, 0) {
 			continue
 		}
@@ -463,7 +468,7 @@ func InverseVolWeights(jobs []*StratJob, signals map[string]float64, atrPeriod i
 		if math.IsNaN(raw) || math.IsInf(raw, 0) || raw == 0 {
 			continue
 		}
-		candidates = append(candidates, rawCandidate{symbol: sym, raw: raw})
+		candidates = append(candidates, rawCandidate{symbol: sym, sid: sid, raw: raw})
 	}
 
 	if len(candidates) == 0 || !isFinitePositive(targetGross) {
@@ -471,7 +476,10 @@ func InverseVolWeights(jobs []*StratJob, signals map[string]float64, atrPeriod i
 	}
 
 	slices.SortFunc(candidates, func(a, b rawCandidate) int {
-		return cmp.Compare(a.symbol, b.symbol)
+		if c := cmp.Compare(a.symbol, b.symbol); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.sid, b.sid)
 	})
 	sumAbs := 0.0
 	for _, c := range candidates {
@@ -484,7 +492,7 @@ func InverseVolWeights(jobs []*StratJob, signals map[string]float64, atrPeriod i
 	for _, c := range candidates {
 		w := c.raw * norm
 		if !math.IsNaN(w) && !math.IsInf(w, 0) && w != 0 {
-			weights[c.symbol] = w
+			weights[c.sid] = w
 		}
 	}
 	return weights
@@ -521,7 +529,6 @@ func batchJobsBarMSAndSeed(jobs []*StratJob) (int64, uint64) {
 	var barMS int64
 	var seed uint64
 	var resolvedSeed bool
-	var fallbackLegacy bool
 	for _, job := range jobs {
 		if job == nil {
 			continue
@@ -540,13 +547,8 @@ func batchJobsBarMSAndSeed(jobs []*StratJob) (int64, uint64) {
 			if cfg := job.Strat.runtimeConfigFor(job); cfg != nil {
 				seed = cfg.BTBarOrderSeed
 				resolvedSeed = true
-			} else if !job.isExplicitRuntimeJob() {
-				fallbackLegacy = true
 			}
 		}
-	}
-	if !resolvedSeed && fallbackLegacy {
-		seed = config.Data.BTBarOrderSeed
 	}
 	return barMS, seed
 }
@@ -555,13 +557,9 @@ func jobMarkPrice(job *StratJob) float64 {
 	if job == nil {
 		return 0
 	}
-	if !job.IsWarmUpState() && job.Symbol != nil && job.Symbol.Symbol != "" {
+	if !job.IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
 		if job.runtimePrices != nil {
 			if px := job.currentPrice(""); isFinitePositive(px) {
-				return px
-			}
-		} else if !job.isExplicitRuntimeJob() {
-			if px := com.GetPriceSafe(job.Symbol.Symbol, ""); isFinitePositive(px) {
 				return px
 			}
 		}
@@ -582,13 +580,9 @@ func jobEntryRefPrice(job *StratJob, short bool) float64 {
 	if short {
 		odSide = banexg.OdSideSell
 	}
-	if !job.IsWarmUpState() && job.Symbol != nil && job.Symbol.Symbol != "" {
+	if !job.IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
 		if job.runtimeCore != nil {
 			if px := job.currentPrice(odSide); isFinitePositive(px) {
-				return px
-			}
-		} else if !job.isExplicitRuntimeJob() {
-			if px := com.GetPriceSafe(job.Symbol.Symbol, odSide); isFinitePositive(px) {
 				return px
 			}
 		}

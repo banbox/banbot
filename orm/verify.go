@@ -20,7 +20,7 @@ import (
 
 // ParseVerifyArgsWithSymbolState resolves configured symbols from one runtime
 // catalog instead of package-level exchange and symbol state.
-func ParseVerifyArgsWithSymbolState(args *config.CmdArgs, symbols *SymbolState, exchange, market string) (*VerifyArgs, *errs.Error) {
+func ParseVerifyArgsWithSymbolState(args *config.CmdArgs, symbols *Catalog, exchange, market string) (*VerifyArgs, *errs.Error) {
 	if args == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "verify arguments are required")
 	}
@@ -42,7 +42,7 @@ func ParseVerifyArgsWithSymbolState(args *config.CmdArgs, symbols *SymbolState, 
 			}
 			vArgs.Sids = append(vArgs.Sids, int32(sid))
 		} else {
-			exs := symbols.GetExSymbol2(exchange, market, pair)
+			exs := symbols.Get(exchange, pair)
 			if exs == nil {
 				return nil, errs.NewMsg(core.ErrInvalidSymbol, "symbol not found: %s", pair)
 			}
@@ -70,13 +70,13 @@ type VerifyTFResult struct {
 
 type VerifyArgs struct {
 	Sids      []int32
-	Tables    []string // 留空默认检查kline
+	Tables    []string // 留空默认检查kline（各表族的 bar 表）；其它值为 sranges.tbl 前缀
 	BatchSize int      // 分批读取时间戳数量，默认500000
 }
 
 // VerifyDataRangesWithQueries reads range metadata through the supplied
 // storage-bound handle and resolves labels from the supplied runtime catalog.
-func VerifyDataRangesWithQueries(sess *Queries, symbols *SymbolState, args *VerifyArgs) ([]*VerifyTFResult, *errs.Error) {
+func VerifyDataRangesWithQueries(sess *Queries, symbols *Catalog, args *VerifyArgs) ([]*VerifyTFResult, *errs.Error) {
 	if sess == nil {
 		return nil, errs.NewMsg(core.ErrDbConnFail, "verify queries are required")
 	}
@@ -91,7 +91,7 @@ func VerifyDataRangesWithQueries(sess *Queries, symbols *SymbolState, args *Veri
 	}
 	tables := args.Tables
 	if len(tables) == 0 {
-		tables = []string{"kline"}
+		tables = []string{verifyKlineSource}
 	}
 	sids := args.Sids
 	if len(sids) == 0 {
@@ -113,7 +113,7 @@ func VerifyDataRangesWithQueries(sess *Queries, symbols *SymbolState, args *Veri
 
 	var results []*VerifyTFResult
 	for _, sid := range sids {
-		exs := symbols.GetSymbolByID(sid)
+		exs := symbols.BySID(sid)
 		symbol := fmt.Sprintf("sid:%d", sid)
 		if exs != nil {
 			symbol = exs.Symbol
@@ -127,7 +127,7 @@ func VerifyDataRangesWithQueries(sess *Queries, symbols *SymbolState, args *Veri
 			// 按timeframe分组，只处理匹配tblPrefix的
 			tfRanges := make(map[string][]*SRange)
 			for _, r := range allRanges {
-				if !strings.HasPrefix(r.Table, tblPrefix+"_") {
+				if !verifyTableMatches(r.Table, tblPrefix, exs.BarTable(r.Timeframe)) {
 					continue
 				}
 				tfRanges[r.Timeframe] = append(tfRanges[r.Timeframe], r)
@@ -333,7 +333,7 @@ func listSRangeSidsQuery(tables []string, questDB bool) (string, []any) {
 	args := make([]any, 0, len(tables))
 	if len(tables) > 0 {
 		for _, t := range tables {
-			args = append(args, t+"_.*")
+			args = append(args, verifyTablePrefix(t)+"_.*")
 			predicates = append(predicates, fmt.Sprintf("tbl ~ $%d", len(args)))
 		}
 	}
@@ -389,4 +389,25 @@ func PrintVerifyResultsWithLocation(results []*VerifyTFResult, location *time.Lo
 			}
 		}
 	}
+}
+
+// verifyKlineSource is the Tables entry that selects the bars of every family.
+const verifyKlineSource = "kline"
+
+// verifyTablePrefix is the sranges.tbl prefix a Tables entry selects: the kline source is stored in the bar
+// tables of the families.
+func verifyTablePrefix(table string) string {
+	if table == verifyKlineSource {
+		return "bar"
+	}
+	return table
+}
+
+// verifyTableMatches reports whether an sranges row of table belongs to a Tables entry. For the kline source
+// only the table of the instrument's own family (barTable) is checked: its bars are read from that table.
+func verifyTableMatches(table, entry, barTable string) bool {
+	if entry == verifyKlineSource {
+		return table == barTable
+	}
+	return strings.HasPrefix(table, entry+"_")
 }

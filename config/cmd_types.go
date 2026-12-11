@@ -30,6 +30,7 @@ type CmdArgs struct {
 	StakePct      float64
 	RawPairs      string
 	Pairs         []string
+	Market        string // optional market label of a runtime with several markets, for tools that act on one market
 	RawTables     string
 	Tables        []string
 	Force         bool

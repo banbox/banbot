@@ -99,7 +99,9 @@ func (e *LegacyExchange) Stop() {
 func (e *LegacyExchange) Join() { e.work.Wait() }
 
 func NewLegacyExchange(ctx context.Context, exchange banexg.BanExchange, defaultAccount string, senders map[string]*LegacySender) (*LegacyExchange, error) {
-	if ctx == nil || exchange == nil || len(senders) == 0 || senders[defaultAccount] == nil {
+	// defaultAccount "" = no default: every write on this venue must name its account (a venue session of a
+	// runtime whose default account trades elsewhere)
+	if ctx == nil || exchange == nil || len(senders) == 0 || defaultAccount != "" && senders[defaultAccount] == nil {
 		return nil, errors.New("execution: legacy exchange requires a resolved default sender")
 	}
 	owned := make(map[string]*LegacySender, len(senders))
@@ -152,9 +154,13 @@ func (e *LegacyExchange) invoke(params map[string]any, call func(map[string]any)
 			return errs.NewMsg(errs.CodeParamInvalid, "execution: unresolved sender account")
 		}
 	}
+	if account == "" {
+		return errs.NewMsg(errs.CodeParamInvalid, "execution: an account is required: the runtime's default account does not trade on venue %s", legacyVenueID(e.BanExchange))
+	}
 	sender := e.senders[account]
 	if sender == nil {
-		return errs.NewMsg(errs.CodeParamInvalid, "execution: account has no owned sender")
+		// the account is bound to another broker (accounts.<name>.venue): it has no sender on this venue
+		return errs.NewMsg(errs.CodeParamInvalid, "execution: account %s has no owned sender on venue %s", account, legacyVenueID(e.BanExchange))
 	}
 	args := make(map[string]any, len(params)+1)
 	for key, value := range params {
@@ -175,6 +181,9 @@ func (e *LegacyExchange) CreateOrder(symbol, kind, side string, amount, price fl
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
+		// sent once: a request whose outcome is unknown (banexg.CodeExecutionUnknown) is reconciled by its client
+		// order id, never resent, whatever retry count the caller or the venue options ask for
+		args[banexg.ParamRetry] = 0
 		result, err = e.BanExchange.CreateOrder(symbol, kind, side, amount, price, args)
 		if err != nil {
 			return err
@@ -201,6 +210,9 @@ func (e *LegacyExchange) EditOrder(symbol, id, side string, amount, price float6
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
+		// sent once: a request whose outcome is unknown (banexg.CodeExecutionUnknown) is reconciled by its client
+		// order id, never resent, whatever retry count the caller or the venue options ask for
+		args[banexg.ParamRetry] = 0
 		result, err = e.BanExchange.EditOrder(symbol, id, side, amount, price, args)
 		if err != nil {
 			return err
@@ -234,4 +246,12 @@ func (e *LegacyExchange) Call(method string, params map[string]any) (*banexg.Htt
 		return nil
 	})
 	return result, err
+}
+
+func legacyVenueID(exchange banexg.BanExchange) (id string) {
+	defer func() { _ = recover() }()
+	if info := exchange.Info(); info != nil {
+		id = info.ID
+	}
+	return id
 }

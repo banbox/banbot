@@ -21,26 +21,29 @@ func TestRitaDelistExitTimestampAndFunding(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode, state.EnvReal = true, true
-	state.Market = banexg.MarketLinear
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}},
+	state.BackTestMode, state.EnvReal = true, false
+	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: 10, BTGapBars: 3, BTGapMinHours: 48, BTFundingApr: 10}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewSymbolState(), Exchange: &cleanupTestExchange{}, DefaultAccount: "cleanup-test"})
+	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
 	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000}) // a simulated account on its ledger
 
 	t0 := int64(1_600_000_000_000)
 	deadLast := t0 + 30*day     // data of DEAD ends 30d after entry...
 	end := deadLast + 3*365*day // ...backtest ends 3 years later (FTT-like)
 	mgr.clock.SetTimeMS(deadLast)
-	mgr.prices.SetBarPriceAt(deadLast, "DEAD/USDT:USDT", 2.0)
+	mgr.prices.SetBarPriceAt(deadLast, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
 	mgr.clock.SetTimeMS(end)
-	mgr.prices.SetBarPriceAt(end, "ALIVE/USDT:USDT", 5.0)
+	mgr.prices.SetBarPriceAt(end, insForTest(t, mgr.symbols, "ALIVE/USDT:USDT", 0), 5.0)
 	dead, alive := cleanupPendingExit(1, "DEAD/USDT:USDT"), cleanupPendingExit(2, "ALIVE/USDT:USDT")
+	dead.BindState(mgr.orderState())
+	alive.BindState(mgr.orderState())
 	for _, od := range []*ormo.InOutOrder{dead, alive} {
 		od.Timeframe, od.ExitTag, od.Exit, od.EnterAt = "1d", "", nil, t0
 		od.Enter.Average, od.Enter.Filled = 10, 1
 	}
+	seedLedgerOrdersForTest(t, mgr, dead, alive)
 	openOds, lock := mgr.orderState().GetOpenODs(mgr.Account)
 	lock.Lock()
 	openOds[1], openOds[2] = dead, alive
@@ -67,6 +70,15 @@ func TestRitaDelistExitTimestampAndFunding(t *testing.T) {
 	if math.Abs(fundingGot-fundingTrue) > 1e-9 {
 		t.Fatalf("funding %.6f want %.6f (30d hold)", fundingGot, fundingTrue)
 	}
+	// the funding is cash booked in the ledger and part of the order's profit, not of its exit fee:
+	// (1.998 - 10) x 1 - funding
+	if l := dead.Ledger(); l == nil || math.Abs(l.Funding+fundingTrue) > 1e-9 || dead.Exit.FeeQuote != 0 ||
+		math.Abs(dead.Profit-(wantPx-10-fundingTrue)) > 1e-9 {
+		t.Fatalf("ledger terms %+v exit fee %v profit %v, want funding %v in the profit %v", l, dead.Exit.FeeQuote, dead.Profit, -fundingTrue, wantPx-10-fundingTrue)
+	}
+	if left := mgr.walletsForOrder().Ledger().OpenPositions(); len(left) != 1 || left[0] != alive.Symbol {
+		t.Fatalf("ledger positions = %v, want only %s", left, alive.Symbol)
+	}
 }
 
 // 066: the in-run sweep closes the dead symbol when data has been missing long enough, at the last bar's time,
@@ -78,20 +90,22 @@ func TestDelistSweepInRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode, state.EnvReal = true, true
-	state.Market = banexg.MarketLinear
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}},
+	state.BackTestMode, state.EnvReal = true, false
+	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: 10, BTGapBars: 3, BTGapMinHours: 48, BTFundingApr: 10}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewSymbolState(), Exchange: &cleanupTestExchange{}, DefaultAccount: "cleanup-test"})
+	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
 	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000}) // a simulated account on its ledger
 	t0 := int64(1_600_000_000_000)
 	deadLast := t0 + 30*day
 	mgr.clock.SetTimeMS(deadLast + 10*day)
-	mgr.prices.SetBarPriceAt(deadLast, "DEAD/USDT:USDT", 2.0)
+	mgr.prices.SetBarPriceAt(deadLast, insForTest(t, mgr.symbols, "DEAD/USDT:USDT", 0), 2.0)
 	dead := cleanupPendingExit(1, "DEAD/USDT:USDT")
+	dead.BindState(mgr.orderState())
 	dead.Timeframe, dead.ExitTag, dead.Exit, dead.EnterAt = "1d", "", nil, t0
 	dead.Enter.Average, dead.Enter.Filled = 10, 1
+	seedLedgerOrdersForTest(t, mgr, dead)
 	openOds, lock := mgr.orderState().GetOpenODs(mgr.Account)
 	lock.Lock()
 	openOds[1] = dead

@@ -11,7 +11,7 @@ import (
 func TestBridgeTimeSeriesEntryCommandCarriesOCOGroup(t *testing.T) {
 	for _, group := range []string{"", "bracket-1"} {
 		req := strat.EnterReq{CommandID: "c1", Amount: 1, OCOGroup: group}
-		command, err := BridgeTimeSeriesEntryCommand(bridgeContext(), &orm.ExSymbol{ID: 7, Symbol: "BTC/USDT:USDT"}, "1m", 42, &req, execution.OrderPolicy{Mode: execution.LocalFirst}, nil)
+		command, err := BridgeTimeSeriesEntryCommand(bridgeContext(), &orm.Instrument{ID: 7, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, "1m", 42, &req, execution.OrderPolicy{Mode: execution.LocalFirst}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -37,7 +37,7 @@ func (s *RemoteCommandService) runNotificationTest(cmd RemoteCommand) (*RemoteCo
 	}
 	defer notificationTestBatch.Unlock()
 
-	cfg := &config.Data
+	var cfg *config.Config
 	if s.deps != nil {
 		cfg = s.deps.ConfigView()
 	}

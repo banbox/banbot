@@ -273,7 +273,7 @@ func compileSubTFMeta(p *Plan) *subTFPlanMeta {
 	for i, n := range p.nodes {
 		tf := n.spec.TimeFrame
 		var streams []subStreamRef
-		if n.spec.Source != "" && n.spec.Operator != opAsOfNode {
+		if n.spec.Source != "" && n.spec.Operator != opAsOfNode && n.spec.Operator != opFinField {
 			srcTF := n.spec.SourceTimeFrame
 			if srcTF == "" {
 				srcTF = tf
@@ -415,7 +415,7 @@ func (p *Plan) buildInputs() ([]InputSpec, []ScopedInputSpec) {
 
 	items := make(map[string]*accum)
 	for _, n := range p.nodes {
-		if n.spec.Source == "" || n.spec.Operator == opAsOfNode {
+		if n.spec.Source == "" || n.spec.Operator == opAsOfNode || n.spec.Operator == opFinField {
 			continue
 		}
 		key := n.spec.Source + "\x00" + n.spec.SourceTimeFrame
@@ -578,7 +578,7 @@ func isUnclosedAsOfBar(row VersionRecord, gridTime int64) bool {
 func (p *Plan) validateSnapshotStreams(snapshot *Snapshot, expected map[StreamKey]bool) error {
 	var active []int32
 	for _, node := range p.nodes {
-		if node.spec.Source == "" || node.spec.Operator == opAsOfNode {
+		if node.spec.Source == "" || node.spec.Operator == opAsOfNode || node.spec.Operator == opFinField {
 			continue
 		}
 		isSubTF := node.spec.TimeFrame != p.timeframe

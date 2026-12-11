@@ -24,6 +24,8 @@ features:
     details: Time-series strategies, factor portfolios, statistical pairs and mixed events replay
   - title: Scalability
     details: A batch of strategies can be applied to multiple exchange accounts at the same time
+  - title: Multi-market
+    details: Crypto, US/HK/A-share stocks and futures are selected by configuration; rules, calendars, adjustment and base currency are handled uniformly
   - title: Arbitrary time-series data
     details: Read K-lines, extension fields and external series while preserving types and NULL
   - title: Hyperparameter tuning

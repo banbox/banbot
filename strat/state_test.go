@@ -14,12 +14,11 @@ import (
 )
 
 func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
-	oldMode, oldStrict := core.BackTestMode, config.Data.BTStrict
+	oldMode := core.BackTestMode
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data.BTStrict = oldMode, oldStrict
+		core.BackTestMode = oldMode
 	})
 	core.BackTestMode = false
-	config.Data.BTStrict = false
 
 	firstCore, err := core.NewState(nil)
 	if err != nil {
@@ -218,28 +217,19 @@ func TestExplicitStrategyStateProjectsOnlyItsKlineFields(t *testing.T) {
 	makeState := func(field string) *State {
 		state := NewState()
 		job := &StratJob{
-			Symbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"},
-			Strat: &TradeStrat{OnDataSubs: func(*StratJob) []*DataSub {
-				return []*DataSub{{Source: orm.SeriesSourceKline, ExSymbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"}, TimeFrame: tf, Fields: []string{field}}}
+			Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+			Strat: &TradeStrat{Name: "job", OnDataSubs: func(*StratJob) []*DataSub {
+				return []*DataSub{{Source: orm.SeriesSourceKline, Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: tf, Fields: []string{field}}}
 			}},
 		}
-		state.SetInfoJobMap("default", DataSubKey(orm.SeriesSourceKline, sid, tf), map[string]*StratJob{"job": job})
+		state.SetInfoJobMap("default", DataSubKey(orm.SeriesSourceKline, sid, tf), job)
 		return state
 	}
 
 	first := makeState("open_interest_a")
 	second := makeState("open_interest_b")
-	oldInfo := AccInfoJobs
-	AccInfoJobs = map[string]map[string]map[string]*StratJob{
-		"global": {
-			DataSubKey(orm.SeriesSourceKline, sid, tf): {
-				"global": {Symbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"}, Strat: &TradeStrat{OnDataSubs: func(*StratJob) []*DataSub {
-					return []*DataSub{{Source: orm.SeriesSourceKline, ExSymbol: &orm.ExSymbol{ID: sid, Symbol: "BTC/USDT"}, TimeFrame: tf, Fields: []string{"global_field"}}}
-				}}},
-			},
-		},
-	}
-	t.Cleanup(func() { AccInfoJobs = oldInfo })
+	third := makeState("global_field")
+	_ = third
 
 	firstFields := first.CollectKlineSubFields(nil, sid, tf)
 	secondFields := second.CollectKlineSubFields(nil, sid, tf)
@@ -257,12 +247,12 @@ func TestStateRegistriesAreIndependent(t *testing.T) {
 	second := NewState()
 
 	first.versions["first"] = 1
-	first.envs["first"] = nil
-	first.tmpEnvs["first"] = nil
+	first.envs[EnvKey{Sid: 1, TF: "1m"}] = nil
+	first.tmpEnvs[EnvKey{Sid: 1, TF: "1m"}] = nil
 	first.accJobs["first"] = nil
 	first.accInfoJobs["first"] = nil
-	first.pairStrats["first"] = nil
-	first.forbidJobs["first"] = nil
+	first.pairStrats[1] = nil
+	first.forbidJobs[EnvKey{Sid: 1, TF: "1m"}] = nil
 	first.wsSubJobs["first"] = nil
 	first.AccOdSubs["first"] = []FnOdChange{nil}
 	first.AccFailOpens["first"] = map[string]int{"reason": 1}
@@ -279,11 +269,11 @@ func TestStateRegistriesAreIndependent(t *testing.T) {
 func TestStateSetForbidJobsIsInstanceLocal(t *testing.T) {
 	first := NewState()
 	second := NewState()
-	first.SetForbidJobs(map[string]map[string]bool{"BTC/USDT_1m": {"first": true}})
-	if got := jobForbidType(first, "BTC/USDT", "1m", "first"); got != 2 {
+	first.SetForbidJobs(map[EnvKey]map[string]bool{{Sid: 1, TF: "1m"}: {"first": true}})
+	if got := jobForbidType(first, 1, "1m", "first"); got != 2 {
 		t.Fatalf("first runtime forbid type = %d, want 2", got)
 	}
-	if got := jobForbidType(second, "BTC/USDT", "1m", "first"); got != 0 {
+	if got := jobForbidType(second, 1, "1m", "first"); got != 0 {
 		t.Fatalf("second runtime forbid type = %d, want 0", got)
 	}
 }
@@ -299,7 +289,7 @@ func TestStateResetIsLocal(t *testing.T) {
 	second.AddAccFailOpen("second", "reason")
 	first.SetCachedStrategy("first", &TradeStrat{Name: "first"})
 	second.SetCachedStrategy("second", &TradeStrat{Name: "second"})
-	first.WsSubUnWatch = func(map[string][]string) {}
+	first.WsSubUnWatch = func(map[string][]int32) {}
 
 	first.Reset()
 
@@ -316,27 +306,9 @@ func TestStateResetIsLocal(t *testing.T) {
 	}
 }
 
-func TestLegacyStateTracksPackageGlobals(t *testing.T) {
-	oldVersions := Versions
-	t.Cleanup(func() { Versions = oldVersions })
-	const key = "legacy_state_test"
-	Versions = map[string]int{key: 3}
-
-	state := legacyStateView()
-	if state.versions[key] != 3 {
-		t.Fatal("legacy state did not track the current global map")
-	}
-	state.versions[key] = 4
-	if oldVersions[key] != 0 {
-		t.Fatal("legacy state did not bind the current global map")
-	}
-}
-
 func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 	const name = "explicit_state_cleanup_probe"
 	oldFactory, hadFactory := GetStrategyFactory(name)
-	oldCache := cacheStrats
-	cacheStrats = make(map[string]*TradeStrat)
 	exits := 0
 	RegisterStrategy(name, func(*config.RunPolicyConfig) *TradeStrat {
 		return &TradeStrat{
@@ -353,15 +325,13 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 		} else {
 			deleteStratFactory(name)
 		}
-		cacheStrats = oldCache
 	})
 
 	policy := &config.RunPolicyConfig{Name: name}
-	legacy := New(policy)
 	first, second := NewState(), NewState()
 	firstStgy := first.NewStrategy(policy)
 	secondStgy := second.NewStrategy(policy)
-	if firstStgy == secondStgy || firstStgy == legacy {
+	if firstStgy == secondStgy {
 		t.Fatal("explicit states reused a global strategy object")
 	}
 	if first.NewStrategy(policy) != firstStgy {
@@ -374,34 +344,31 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 	firstStgy.WsSubs[core.WsSubTrade] = "_cur_"
 
 	var firstUnwatch, secondUnwatch, legacyUnwatch int
-	oldUnwatch := WsSubUnWatch
-	first.WsSubUnWatch = func(map[string][]string) { firstUnwatch++ }
-	second.WsSubUnWatch = func(map[string][]string) { secondUnwatch++ }
-	WsSubUnWatch = func(map[string][]string) { legacyUnwatch++ }
-	oldJobs, oldWsJobs := AccJobs, WsSubJobs
-	t.Cleanup(func() {
-		AccJobs, WsSubJobs = oldJobs, oldWsJobs
-		WsSubUnWatch = oldUnwatch
-	})
-	job := func(state *State, stgy *TradeStrat, pair string) *StratJob {
-		job := &StratJob{Strat: stgy, Symbol: &orm.ExSymbol{Symbol: pair}, TimeFrame: "1m"}
-		state.accJobs[config.DefAcc] = map[string]map[string]*StratJob{
-			pair + "_1m": {stgy.Name: job},
+	first.WsSubUnWatch = func(map[string][]int32) { firstUnwatch++ }
+	second.WsSubUnWatch = func(map[string][]int32) { secondUnwatch++ }
+	third := NewState()
+	third.WsSubUnWatch = func(map[string][]int32) { legacyUnwatch++ }
+	firstIns := &orm.Instrument{ID: 1, Symbol: "FIRST/USDT"}
+	secondIns := &orm.Instrument{ID: 2, Symbol: "SECOND/USDT"}
+	job := func(state *State, stgy *TradeStrat, ins *orm.Instrument) *StratJob {
+		job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1m"}
+		state.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{
+			Key(ins, "1m"): {stgy.Name: job},
 		}
-		state.wsSubJobs[core.WsSubTrade] = map[string]map[*StratJob]bool{
-			pair: {job: true},
+		state.wsSubJobs[core.WsSubTrade] = map[int32]map[*StratJob]bool{
+			ins.ID: {job: true},
 		}
 		return job
 	}
-	job(first, firstStgy, "FIRST/USDT")
-	job(second, secondStgy, "SECOND/USDT")
-	WsSubJobs = map[string]map[string]map[*StratJob]bool{
-		core.WsSubTrade: {"FIRST/USDT": {first.accJobs[config.DefAcc]["FIRST/USDT_1m"][firstStgy.Name]: true}},
+	job(first, firstStgy, firstIns)
+	job(second, secondStgy, secondIns)
+	third.wsSubJobs[core.WsSubTrade] = map[int32]map[*StratJob]bool{
+		firstIns.ID: {first.accJobs[config.DefAcc][Key(firstIns, "1m")][firstStgy.Name]: true},
 	}
 
 	ExitStratJobsWithState(first)
 	if firstUnwatch != 1 || secondUnwatch != 0 || legacyUnwatch != 0 {
-		t.Fatalf("first cleanup callbacks = first %d, second %d, legacy %d", firstUnwatch, secondUnwatch, legacyUnwatch)
+		t.Fatalf("first cleanup callbacks = first %d, second %d, third %d", firstUnwatch, secondUnwatch, legacyUnwatch)
 	}
 	if len(first.wsSubJobs) != 1 || len(first.wsSubJobs[core.WsSubTrade]) != 1 {
 		t.Fatal("first cleanup did not preserve independent registry shape")
@@ -412,6 +379,6 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 
 	ExitStratJobsWithState(second)
 	if secondUnwatch != 1 || legacyUnwatch != 0 || exits != 2 {
-		t.Fatalf("second cleanup callbacks = second %d, legacy %d, exits %d", secondUnwatch, legacyUnwatch, exits)
+		t.Fatalf("second cleanup callbacks = second %d, third %d, exits %d", secondUnwatch, legacyUnwatch, exits)
 	}
 }

@@ -12,10 +12,10 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // startHubBar is startHub with an adjustable quote Bar. Production hub quotes
@@ -24,7 +24,7 @@ import (
 func (s *legacyScenario) startHubBar(t *testing.T, price int64, bar *atomic.Int64) (*legacyHubRun, error) {
 	t.Helper()
 	f := s.f
-	r := &legacyHubRun{t: t, price: decimal.NewFromInt(price)}
+	r := &legacyHubRun{t: t, price: dnum.NewFromInt(price)}
 	r.process = NewProcess()
 	var err error
 	if r.borrow, err = r.process.BorrowAccount(f.key, *f.opts); err != nil {
@@ -41,7 +41,7 @@ func (s *legacyScenario) startHubBar(t *testing.T, price int64, bar *atomic.Int6
 		now := time.Now().UnixMilli()
 		return execution.VisibleQuote{Bid: p, Ask: p, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 5000, Bar: bar.Load()}, nil
 	}
-	r.bridge = &biz.HubOrderBridgeConfig{Client: r.hub.Port(), Account: f.key, Bridge: bridge, WriterID: "ts-local-test", StatePath: s.statePath, LocalAccount: true}
+	r.bridge = &biz.HubOrderBridgeConfig{Client: r.hub.Port(), Account: f.key, Bridge: bridge, WriterID: "ts-local-test", StatePath: s.statePath, LocalAccount: true, SyncSend: true}
 	r.rt, err = r.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedMarketData: true, HubOrderBridge: r.bridge})
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestHubLegacyCommandRetries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	fills := f.adapter.Metrics().Fills
 	before := r.orders(t)
 	// Entry retries return the original order even when the payload differs

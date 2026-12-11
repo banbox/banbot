@@ -43,7 +43,7 @@ func (p *flushProbe) count() int {
 }
 
 func hubFlushJob(f *hubTSFixture, stg *strat.TradeStrat) *strat.StratJob {
-	job := &strat.StratJob{Strat: stg, Symbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: stg, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
 	job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	return job
@@ -68,7 +68,7 @@ func TestHubCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
-	od, e := f.manager.EnterOrder(job.Symbol, "1m", &strat.EnterReq{CommandID: "tp-entry", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
+	od, e := f.manager.EnterOrder(job.Ins, "1m", &strat.EnterReq{CommandID: "tp-entry", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}
@@ -121,7 +121,7 @@ func hubInjectDelivery(t *testing.T, path string, od *ormo.InOutOrder, id string
 func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "redeliver", Amount: 1})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -161,7 +161,7 @@ func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 func TestHubRestoreReplayDoesNotFlushFollowups(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "history", Amount: 1})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -270,11 +270,11 @@ func TestHubHedgeOffClosesOppositeSideOnEntryFill(t *testing.T) {
 		if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 			t.Fatal(err)
 		}
-		long, e := f.manager.EnterOrder(job.Symbol, "1m", &strat.EnterReq{CommandID: "long", Amount: 1})
+		long, e := f.manager.EnterOrder(job.Ins, "1m", &strat.EnterReq{CommandID: "long", Amount: 1})
 		if e != nil || long == nil {
 			t.Fatal(long, e)
 		}
-		if _, e = f.manager.EnterOrder(job.Symbol, "1m", &strat.EnterReq{CommandID: "short", Amount: 1, Short: true}); e != nil {
+		if _, e = f.manager.EnterOrder(job.Ins, "1m", &strat.EnterReq{CommandID: "short", Amount: 1, Short: true}); e != nil {
 			t.Fatal(e)
 		}
 		hubTSOrder(t, f, long.ID) // the first poll commits the flushed exit; the second folds it

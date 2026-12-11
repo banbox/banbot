@@ -10,8 +10,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg/utils"
-	"github.com/shopspring/decimal"
 )
 
 type PendingCommandAction string
@@ -63,7 +63,7 @@ type PendingCommand struct {
 	Action           PendingCommandAction
 	Create           *PendingCreateSpec `json:",omitempty"`
 	Exit             *PendingExitSpec   `json:",omitempty"`
-	Limit            decimal.Decimal
+	Limit            dnum.Dec
 	Protections      []PositionProtection
 	Metadata         *TimeSeriesMetadata `json:",omitempty"`
 }
@@ -117,7 +117,7 @@ func validateCommandProtections(specs []PositionProtection) error {
 		}
 		seen[spec.Kind] = true
 		template := EligibleIntent{ID: "validate-protection", Account: AccountKey{"validate", "validate", "validate"}, Strategy: "validate", Lot: "validate", Instrument: "validate", Kind: ExitIntent, Side: Sell}
-		if _, _, _, err := PreparePositionProtection(template, spec, 1, spec.Distance.Add(decimal.NewFromInt(1)), 0); err != nil {
+		if _, _, _, err := PreparePositionProtection(template, spec, 1, spec.Distance.Add(dnum.NewFromInt(1)), 0); err != nil {
 			return err
 		}
 	}
@@ -130,7 +130,7 @@ func validateCommandProtections(specs []PositionProtection) error {
 // retrying, and freeze the whole account. Trigger levels, stops and trailing
 // activation are thresholds compared with quotes, never sent as order prices,
 // so they are not required to sit on the tick.
-func checkOrderPriceTick(instrument Instrument, prices ...decimal.Decimal) error {
+func checkOrderPriceTick(instrument Instrument, prices ...dnum.Dec) error {
 	for _, price := range prices {
 		if !price.IsPositive() {
 			continue
@@ -142,8 +142,8 @@ func checkOrderPriceTick(instrument Instrument, prices ...decimal.Decimal) error
 	return nil
 }
 
-func protectionLimits(specs []PositionProtection) []decimal.Decimal {
-	limits := make([]decimal.Decimal, 0, len(specs))
+func protectionLimits(specs []PositionProtection) []dnum.Dec {
+	limits := make([]dnum.Dec, 0, len(specs))
 	for _, spec := range specs {
 		limits = append(limits, spec.Limit)
 	}

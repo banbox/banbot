@@ -15,17 +15,17 @@
 banbot的所有利润计算均包含手续费。对于回测、超参数优化、实时模拟模式，将使用交易所默认手续费；对于实盘交易，将使用交易所收取的实际手续费（扣除返佣等）。
 
 ## 品种命名
-数字货币通常用Base/Quote格式（如现货BTC/USDT，U本位合约BTC/USDT:USDT，币本位合约BTC/USDT:BTC）**推荐在`pairs`中直接写Base部分**，banbot将根据`stake_currency`第一项和`market_type`自动补全交易对。
+数字货币通常用Base/Quote格式（如现货BTC/USDT，U本位合约BTC/USDT:USDT，币本位合约BTC/USDT:BTC）**推荐在`pairs`中直接写Base部分**，banbot将根据市场的`type`和`quote`第一项自动补全交易对。
 
 ```yaml
-stake_currency: [USDT]
-market_type: spot
+markets:
+  crypto: {venue: binance, type: spot, quote: USDT}
 pairs: [BTC, ETH, DASH]
 ```
 上面配置和下面配置完全相同：
 ```yaml
-stake_currency: [USDT]
-market_type: spot
+markets:
+  crypto: {venue: binance, type: spot, quote: USDT}
 pairs: [BTC/USDT, ETH/USDT, DASH/USDT]
 ```
 
@@ -57,7 +57,7 @@ pairs: [BTC/USDT, ETH/USDT, DASH/USDT]
 ```
 合约交易中交易对是":"隔开的三部分，分别表示基础货币/报价货币:结算货币。其中结算货币是作为保证金和盈亏计算的货币。
 
-合约按结算货币分两种：线性合约（U本位合约）和反向合约（币本位合约）。前者是以USDT/USDC等稳定币作为结算货币，后者是以BTC/ETH等数字货币作为结算货币。在yml中通过`market_type`配置为`linear`和`inverse`表示启用线性合约或反向合约。
+合约按结算货币分两种：线性合约（U本位合约）和反向合约（币本位合约）。前者是以USDT/USDC等稳定币作为结算货币，后者是以BTC/ETH等数字货币作为结算货币。在yml中把市场的`type`（`markets.<标签>.type`）配置为`linear`或`inverse`表示该市场是线性合约或反向合约。
 
 合约按是否有交割日期分为永续合约和交割合约：
 ```text
@@ -73,7 +73,7 @@ pairs: [BTC/USDT, ETH/USDT, DASH/USDT]
 'BTC/USDT:BTC-211225'  // BTC/USDT 以BTC结算的反向合约，交割日期 2021-12-25
 'BTC/USDT:USDT-210625' // BTC/USDT 以USDT结算的线性合约，交割日期 2021-06-25
 ```
-在yml中通过`contract_type`配置为`swap`和`future`表示启用永续合约或交割合约。
+在yml中把市场的`kind`（`markets.<标签>.kind`）配置为`perp`或`future`表示只使用永续合约或交割合约。
 
 期权：
 ```text
@@ -153,4 +153,4 @@ run_policy:
 | 因子/混合历史 events 模拟 | `bot trade --dry-run`，不是实时模拟盘 |
 | 真实交易 | `bot trade`；配置账户、数据与执行依赖，按引擎完成启动校验 |
 
-默认实时入口通过 Hub 执行，当前只接受 `prod`/`dry_run` 线性永续账户。详细约束和恢复步骤见[共享账户与 Hub](./execution.md)。参见[命令行](./bot_usage.md)、[回测](./backtest.md)和[实时交易](./live_trading.md)。
+默认实时入口通过 Hub 执行，只接受 `prod`/`dry_run` 账户；现货、股票、线性与反向合约按品种注册，期权与实物交割合约被拒绝。详细约束和恢复步骤见[共享账户与 Hub](./execution.md)。参见[命令行](./bot_usage.md)、[回测](./backtest.md)和[实时交易](./live_trading.md)。

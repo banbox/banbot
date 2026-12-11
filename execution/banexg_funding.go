@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 func fundingCapability(exchange banexg.BanExchange) (banexg.FundingCashCapability, bool) {
@@ -94,15 +94,15 @@ func (a *BanexgAdapter) RecoverCash(ctx context.Context, account *SharedAccountB
 			if !ok || row.Currency != a.config.Account.SettlementDomain || row.AtMS < since || row.AtMS > until || row.ID == "" {
 				return errors.New("execution: unexplained funding settlement identity")
 			}
-			amount, err := decimal.NewFromString(row.Amount)
+			amount, err := dnum.NewFromString(row.Amount)
 			if err != nil {
 				return err
 			}
-			mark, err := decimal.NewFromString(row.Mark)
+			mark, err := dnum.NewFromString(row.Mark)
 			if err != nil {
 				return err
 			}
-			rate, err := decimal.NewFromString(row.Rate)
+			rate, err := dnum.NewFromString(row.Rate)
 			if err != nil {
 				return err
 			}
@@ -111,7 +111,7 @@ func (a *BanexgAdapter) RecoverCash(ctx context.Context, account *SharedAccountB
 			}
 		}
 		// Do not use an in-memory cursor: a crash may happen after any commit.
-		if err := account.CashEvent(CashEvent{ID: "funding-watermark/" + decimal.NewFromInt(until).String(), Kind: Reconciliation, Postings: []CashPosting{{Amount: decimal.Zero}}, AtMS: until}); err != nil {
+		if err := account.CashEvent(CashEvent{ID: "funding-watermark/" + dnum.NewFromInt(until).String(), Kind: Reconciliation, Postings: []CashPosting{{Amount: dnum.Zero}}, AtMS: until}); err != nil {
 			return err
 		}
 		since = until + 1

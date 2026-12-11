@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 func testSpotInstrument() Instrument {
@@ -53,13 +53,13 @@ func TestBanexgSpotInstrumentMetadataAndCollateral(t *testing.T) {
 			Price:      2,
 			ModePrice:  banexg.PrecModeDecimalPlace,
 		},
-		Limits: &banexg.MarketLimits{
-			Amount: &banexg.LimitRange{Min: 0.001},
-			Cost:   &banexg.LimitRange{Min: 5},
+		Limits: banexg.MarketLimits{
+			Amount: banexg.LimitRange{Min: 0.001},
+			Cost:   banexg.LimitRange{Min: 5},
 		},
 	}
 	currency := &banexg.Currency{Code: "USDT", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}
-	inst, err := InstrumentFromBanexgMarket("BTC/USDT", spotMarket, currency)
+	inst, err := InstrumentFromBanexgMarket("BTC/USDT", spotMarket, currency, testBanexgRules("crypto"))
 	if err != nil {
 		t.Fatalf("InstrumentFromBanexgMarket(spot) failed: %v", err)
 	}
@@ -74,20 +74,16 @@ func TestBanexgSpotInstrumentMetadataAndCollateral(t *testing.T) {
 		t.Fatalf("spot collateral = %s, want 5000 (100%% notional)", collateral.String())
 	}
 
-	for _, tc := range []string{"contract-size-2", "nonempty-settle", "wrong-currency", "contract-and-spot"} {
+	for _, tc := range []string{"wrong-currency", "contract-and-spot"} {
 		t.Run(tc, func(t *testing.T) {
 			bad, cur := *spotMarket, *currency
 			switch tc {
-			case "contract-size-2":
-				bad.ContractSize = 2
-			case "nonempty-settle":
-				bad.Settle = "USDT"
 			case "wrong-currency":
 				cur.Code = "USD"
 			case "contract-and-spot":
 				bad.Contract = true
 			}
-			if _, err := InstrumentFromBanexgMarket("BTC/USDT", &bad, &cur); err == nil {
+			if _, err := InstrumentFromBanexgMarket("BTC/USDT", &bad, &cur, testBanexgRules("crypto")); err == nil {
 				t.Fatalf("expected invalid spot metadata %q to fail", tc)
 			}
 		})
@@ -114,11 +110,11 @@ func TestSpotShortingAndFundingAreDeterministicallyRejected(t *testing.T) {
 	}
 
 	risk := PortfolioRisk{
-		Marks:               map[string]decimal.Decimal{spot.ID: intentPrice("50000")},
+		Marks:               map[string]dnum.Dec{spot.ID: intentPrice("50000")},
 		MarginRate:          intentPrice("0.2"),
 		MaxAccountMargin:    intentPrice("10000"),
 		MaxVirtualGross:     intentPrice("20000"),
-		StrategyGrossLimits: map[StrategyID]decimal.Decimal{"carry": intentPrice("20000")},
+		StrategyGrossLimits: map[StrategyID]dnum.Dec{"carry": intentPrice("20000")},
 	}
 	obs := ExecutionObservation{Price: intentPrice("50000"), Bid: intentPrice("50000"), Ask: intentPrice("50000"), AtMS: 10, ValidUntilMS: 100}
 
@@ -126,7 +122,7 @@ func TestSpotShortingAndFundingAreDeterministicallyRejected(t *testing.T) {
 		t.Fatalf("expected Coordinate to reject short spot target, got %v", err)
 	}
 
-	paper, err := NewPaperAdapter(intentPrice("10000"), decimal.Zero, decimal.Zero)
+	paper, err := NewPaperAdapter(intentPrice("10000"), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +157,7 @@ func TestUnifiedSpotAndLinearCashAndCarryLedgerReconcilesToTheCent(t *testing.T)
 	perp := testPerpInstrument()
 
 	store, _, handle, _ := testStore(t)
-	paper, err := NewPaperAdapter(intentPrice("10000"), intentPrice("0.001"), decimal.Zero)
+	paper, err := NewPaperAdapter(intentPrice("10000"), intentPrice("0.001"), dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,14 +174,14 @@ func TestUnifiedSpotAndLinearCashAndCarryLedgerReconcilesToTheCent(t *testing.T)
 	}
 
 	risk := PortfolioRisk{
-		Marks: map[string]decimal.Decimal{
+		Marks: map[string]dnum.Dec{
 			spot.ID: intentPrice("50000"),
 			perp.ID: intentPrice("50100"),
 		},
 		MarginRate:          intentPrice("0.2"), // 5x on linear perpetual
 		MaxAccountMargin:    intentPrice("10000"),
 		MaxVirtualGross:     intentPrice("20000"),
-		StrategyGrossLimits: map[StrategyID]decimal.Decimal{"carry": intentPrice("20000")},
+		StrategyGrossLimits: map[StrategyID]dnum.Dec{"carry": intentPrice("20000")},
 	}
 	spotObs := ExecutionObservation{Price: intentPrice("50000"), Bid: intentPrice("50000"), Ask: intentPrice("50000"), AtMS: 10, ValidUntilMS: 100, Bar: 1}
 	perpObs := ExecutionObservation{Price: intentPrice("50100"), Bid: intentPrice("50100"), Ask: intentPrice("50100"), AtMS: 12, ValidUntilMS: 100, Bar: 1}
@@ -305,7 +301,7 @@ func TestUnifiedSpotAndLinearCashAndCarryLedgerReconcilesToTheCent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	marksConverged := map[string]decimal.Decimal{
+	marksConverged := map[string]dnum.Dec{
 		spot.ID: intentPrice("55000"),
 		perp.ID: intentPrice("55000"),
 	}

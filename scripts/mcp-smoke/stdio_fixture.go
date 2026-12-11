@@ -28,12 +28,11 @@ const stdioFixtureStrategy = "smoke"
 
 // The handler validates this configuration without connecting to the database.
 // The scheduler starts this same executable as the cancellable backtest child.
-const stdioBacktestConfig = `exchange: {name: binance}
-market_type: spot
+const stdioBacktestConfig = `markets: {crypto: {venue: binance, type: spot}}
 time_start: '2024-01-01'
 time_end: '2024-01-02'
 wallet_amounts: {USDT: 1000}
-stake_currency: [USDT]
+base_currency: USDT
 stake_amount: 10
 run_timeframes: [1m]
 run_policy: [{name: smoke}]
@@ -63,12 +62,18 @@ func runStdioFixture(args []string) error {
 		return errors.New("stdio fixture requires datadir, project-dir and config")
 	}
 
-	cfg := &config.Config{Exchange: &config.ExchangeConfig{Name: "binance"}, MarketType: "spot"}
+	cfg := &config.Config{Markets: config.SingleMarket("crypto", "binance", "spot"), BaseCurrency: "USDT"}
+	if cfgErr := cfg.NormalizeMarkets(); cfgErr != nil {
+		return cfgErr
+	}
 	snapshot := config.NewSnapshotWithDirs(cfg, *dataDir, *project, time.UTC)
-	exchange, exErr := exg.NewForRuntime(snapshot, true)
+	markets, exErr := exg.NewMarkets(cfg, exg.MarketOptions{NetDisable: true})
 	if exErr != nil {
 		return exErr
 	}
+	defer markets.Close()
+	symbols := orm.NewCatalog()
+	symbols.BindMarkets(markets)
 	ctx := context.Background()
 	state, stateErr := core.NewState(ctx)
 	if stateErr != nil {
@@ -79,8 +84,8 @@ func runStdioFixture(args []string) error {
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
 			Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC),
-			Storage: orm.NewStorage(nil, false, ""), Symbols: orm.NewSymbolState(),
-			Catalog: data.NewDataSourceCatalog(), Exchange: exchange,
+			Storage: orm.NewStorage(nil, false, ""), Symbols: symbols,
+			Catalog: data.NewDataSourceCatalog(), Markets: markets,
 		},
 		BacktestPreflight: entry.ValidateBacktestRunSpec,
 	})

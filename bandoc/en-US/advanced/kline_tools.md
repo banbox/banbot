@@ -36,18 +36,18 @@ You can execute the following command to export candlesticks:
 Where `--config` and `--out` are required parameters. You can use `--config` to specify both robot configuration and export configuration. banbot uses the final YAML file only as the export task definition, with earlier files used as bot configuration. Export configuration example:
 ```yaml
 klines:
-  - exchange: 'binance'
-    market: 'linear'
+  - venue: 'binance'
+    market: 'perp'
     timeframes: ['15m', '1h', '1d']
     time_range: '20210101-20250101'
     symbols: []
-  # - exchange: 'binance'
+  # - venue: 'binance'
   #   market: 'spot'
   #   timeframes: ['1h', '1d']
   #   time_range: '20240101-20250101'
   #   symbols: []
 ```
-As shown above, you can specify multiple export tasks. The following items can be left empty: `exchange`, `market`, `timeframes`, `symbols`. When these items are empty, they will be treated as selecting all. `time_range` cannot be left empty.
+`venue` is a venue id (or the listing scope of the instruments), and `market` is a market label (a name under `markets`) or a contract form (`spot`, `perp`, `future`, `option`). The same export file may also carry `adj_factors` (adjustment factors and corporate actions, with `symbols`) and `calendars` (trading calendars, with only `venue`, `market` and `time_range`) lists written the same way. As shown above, you can specify multiple export tasks. The following items can be left empty: `venue`, `market`, `timeframes`, `symbols`. When these items are empty, they will be treated as selecting all. `time_range` cannot be left empty.
 
 Two types of data files will be exported: `exInfo1.dat` and `kline[num].dat`. The former stores symbol information, while the latter contains chunked candlestick data; each `kline[num].dat` file has a maximum size of 1G.
 
@@ -97,7 +97,7 @@ You can use the following command to clean candlestick data from the database:
 
 `bot kline purge --timeframes 1h,1d --pairs BTC,ETH`
 
-Omitting `--timeframes` selects all built-in storage timeframes. Pairs can come from configuration; if the resulting list is empty, all registered symbols in the current exchange/market are selected. This command deletes all history for the selected symbols and timeframes and accepts no time-range flag. Check the confirmation summary carefully.
+`--exg-real <scope>` restricts the selection to the instruments of one listing scope (for example an exchange MIC); without it every scope of the configured markets is selected. Omitting `--timeframes` selects all built-in storage timeframes. Pairs can come from configuration; if the resulting list is empty, all registered symbols in the current exchange/market are selected. This command deletes all history for the selected symbols and timeframes and accepts no time-range flag. Check the confirmation summary carefully.
 
 Before starting deletion, summary information will be output, requiring you to input `y` to confirm deletion.
 
@@ -120,7 +120,7 @@ This requires an explicit static symbol list and rebuilds coverage from stored r
 
 `bot kline verify` checks whether candlestick data is consistent with the internal coverage metadata:
 
-`bot kline verify --pairs BTC,ETH --tables kline_1m,kline_1h --batch-size 1000`
+`bot kline verify --pairs BTC,ETH --tables bar_crypto_1m,bar_crypto_1h --batch-size 1000`
 
 All parameters are optional. `--pairs` limits symbols, `--tables` limits data tables, and `--batch-size` controls the number of rows checked per batch. When an inconsistency is found, back up the data first, then use `bot kline correct` or download the data again.
 

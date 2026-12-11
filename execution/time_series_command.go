@@ -11,8 +11,8 @@ import (
 	"math"
 	"sort"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg/utils"
-	"github.com/shopspring/decimal"
 )
 
 // TimeSeriesMetadata is presentation and selection state, committed with the
@@ -25,11 +25,15 @@ type TimeSeriesMetadata struct {
 	EnterTag          string
 	Short             bool
 	CreatedMS         int64
-	InitPrice         decimal.Decimal
+	InitPrice         dnum.Dec
 	ExitTag           string
 	ExitQuantitySteps int64             `json:",omitempty"`
 	ExitConditions    *IntentConditions `json:",omitempty"`
 	Payload           json.RawMessage
+	// RoundMS is the label of the bar of TimeFrame the request was created in on
+	// the instrument's session calendar: the admission round (max_simul_open).
+	// Zero around the clock, where the owner derives it from CreatedMS.
+	RoundMS int64 `json:",omitempty"`
 }
 
 func (m TimeSeriesMetadata) sameIdentity(other TimeSeriesMetadata) bool {
@@ -77,10 +81,26 @@ type TimeSeriesExitCommand struct {
 	FilledOnly       bool
 	UnFillOnly       bool
 	Force            bool
-	Amount           decimal.Decimal
-	Rate             decimal.Decimal
+	Amount           dnum.Dec
+	Rate             dnum.Dec
 	Conditions       IntentConditions
 	ExitTag          string
+	// SignalSID restricts the exit to the lots a continuous instrument's job opened (0 = any): two jobs on the
+	// same contract never close each other's lots.
+	SignalSID int32 `json:",omitempty"`
+}
+
+// timeSeriesSignalSID is the continuous instrument whose signal opened a lot (the "SignalSid" key of the entry's
+// source info), 0 when the lot was opened by a job of its own contract.
+func timeSeriesSignalSID(m TimeSeriesMetadata) int32 {
+	var payload struct{ SourceInfo map[string]any }
+	if len(m.Payload) == 0 || json.Unmarshal(m.Payload, &payload) != nil {
+		return 0
+	}
+	if v, ok := payload.SourceInfo["SignalSid"].(float64); ok {
+		return int32(v)
+	}
+	return 0
 }
 
 type TimeSeriesExitResult struct {
@@ -120,7 +140,7 @@ func (b *SharedAccountBorrow) ApplyTimeSeriesExit(caller context.Context, comman
 }
 
 func (c TimeSeriesExitCommand) validate() error {
-	if !canonicalID(c.ID) || len(c.ID) > 512 || !canonicalID(string(c.Strategy)) || c.OrderID < 0 || c.FilledOnly && c.UnFillOnly || c.Side != "" && c.Side != Buy && c.Side != Sell || c.Amount.IsNegative() || c.Rate.IsNegative() || c.Rate.GreaterThan(decimal.NewFromInt(1)) || c.Conditions.StopBars != 0 {
+	if !canonicalID(c.ID) || len(c.ID) > 512 || !canonicalID(string(c.Strategy)) || c.OrderID < 0 || c.FilledOnly && c.UnFillOnly || c.Side != "" && c.Side != Buy && c.Side != Sell || c.Amount.IsNegative() || c.Rate.IsNegative() || c.Rate.GreaterThan(dnum.NewFromInt(1)) || c.Conditions.StopBars != 0 {
 		return errors.New("execution: invalid time-series exit command")
 	}
 	if c.TimeFrame != "" && c.TimeFrame != "ws" {
@@ -146,6 +166,9 @@ type timeSeriesExitLot struct {
 
 func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExitCommand, hash [32]byte, now int64) ([]TimeSeriesExitResult, error) {
 	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	if err := s.requireSending(true); err != nil {
 		return nil, err
 	}
 	receiptName := "time-series/exit:" + c.ID
@@ -205,7 +228,7 @@ func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExi
 		symbols[symbol] = true
 	}
 	matches := []timeSeriesExitLot{}
-	remaining := decimal.Zero
+	remaining := dnum.Zero
 	for i, d := range definitions {
 		if d.Order.Strategy != c.Strategy {
 			continue
@@ -224,7 +247,7 @@ func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExi
 		if err = m.validate(); err != nil {
 			return nil, err
 		}
-		if len(symbols) > 0 && !symbols[m.Symbol] || c.TimeFrame != "" && c.TimeFrame != m.TimeFrame || c.OrderID != 0 && c.OrderID != m.OrderID || c.EnterTag != "" && c.EnterTag != m.EnterTag || c.Side != "" && c.Side != d.Order.Entry.Side {
+		if len(symbols) > 0 && !symbols[m.Symbol] || c.TimeFrame != "" && c.TimeFrame != m.TimeFrame || c.OrderID != 0 && c.OrderID != m.OrderID || c.EnterTag != "" && c.EnterTag != m.EnterTag || c.Side != "" && c.Side != d.Order.Entry.Side || c.SignalSID != 0 && c.SignalSID != timeSeriesSignalSID(m) {
 			continue
 		}
 		held := pendingLot(snapshot, &d.Order, d.Instrument.ID).SignedSteps
@@ -244,9 +267,9 @@ func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExi
 			entryAt = m.CreatedMS
 		}
 		matches = append(matches, timeSeriesExitLot{i, m, filled, pending, entryAt})
-		remaining = remaining.Add(decimal.NewFromInt(filled).Add(decimal.NewFromInt(pending)).Mul(d.Instrument.QuantityStep))
+		remaining = remaining.Add(dnum.NewFromInt(filled).Add(dnum.NewFromInt(pending)).Mul(d.Instrument.QuantityStep))
 	}
-	if c.Rate.IsPositive() && c.Rate.LessThan(decimal.NewFromInt(1)) {
+	if c.Rate.IsPositive() && c.Rate.LessThan(dnum.NewFromInt(1)) {
 		remaining = remaining.Mul(c.Rate)
 	} else if c.Amount.IsPositive() {
 		remaining = c.Amount
@@ -284,7 +307,7 @@ func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExi
 	sort.Slice(matches, func(i, j int) bool {
 		a, b := matches[i], matches[j]
 		cost := func(m timeSeriesExitLot, steps int64) float64 {
-			return math.Round(decimal.NewFromInt(steps).Mul(definitions[m.index].Instrument.QuantityStep).Mul(m.metadata.InitPrice).Mul(decimal.NewFromInt(100)).InexactFloat64())
+			return math.Round(dnum.NewFromInt(steps).Mul(definitions[m.index].Instrument.QuantityStep).Mul(m.metadata.InitPrice).Mul(dnum.NewFromInt(100)).InexactFloat64())
 		}
 		af, bf := cost(a, a.filled), cost(b, b.filled)
 		if preferFilled && af != bf {
@@ -401,7 +424,7 @@ func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExi
 		metadata.Events = []StrategyAcceptedEvent{{Strategy: c.Strategy, Lot: o.Lot, Kind: ExitIntent, CommandID: c.ID, AtMS: now, Metadata: &m}}
 		checkpoints = append(checkpoints, metadata)
 		results = append(results, TimeSeriesExitResult{c.Strategy, o.Lot, m.OrderID, d.CommandRevision, reduce, cancel})
-		remaining = remaining.Sub(decimal.NewFromInt(reduce + cancel).Mul(d.Instrument.QuantityStep))
+		remaining = remaining.Sub(dnum.NewFromInt(reduce + cancel).Mul(d.Instrument.QuantityStep))
 	}
 	planID := fmt.Sprintf("time-series-exit-%x", hash)
 	if len(definitions) == 0 {

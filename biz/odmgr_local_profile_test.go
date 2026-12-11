@@ -70,17 +70,19 @@ func TestOHLCProfilePendingExitFixedReplay(t *testing.T) {
 		{"unfilled sell", banexg.OdTypeLimit, banexg.OdSideSell, false, 115, 0, 0, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			mgr := setupLocalCleanupTest(t, true, true)
+			mgr := setupLocalCleanupTest(t, true, false)
 			mgr.runtimeCfg.legacyIntrabar = test.legacy
 			mgr.clock.SetTimeMS(startMS + 60_000)
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
 			od.Exit.CreateAt, od.Exit.OrderType, od.Exit.Side, od.Exit.Price = startMS, test.orderType, test.side, test.limit
+			od.BindState(mgr.orderState())
+			seedLedgerOrdersForTest(t, mgr, od)
 			callbacks := 0
 			mgr.callBack = func(*ormo.InOutOrder, bool) {
 				callbacks++
 				mgr.runtimeCore.AddSimOrder()
 			}
-			event := orm.NewDataSeriesFromKline(&orm.ExSymbol{ID: 1, Symbol: od.Symbol}, "1m", &banexg.Kline{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}, nil, true, true)
+			event := orm.NewDataSeriesFromKline(&orm.Instrument{ID: 1, Symbol: od.Symbol}, "1m", &banexg.Kline{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}, nil, true, true)
 			event.Values["custom"] = int64(17)
 			count, newCount, err := mgr.fillPendingOrdersPass([]*ormo.InOutOrder{od}, event)
 			if err != nil {
@@ -135,7 +137,7 @@ func TestOHLCProfileRejectsNonFinitePendingFill(t *testing.T) {
 				bar.Open, bar.High = 100, math.Inf(1)
 				od.Stop, od.OCOGroup = math.Inf(1), test.ocoGroup
 			}
-			event := orm.NewDataSeriesFromKline(&orm.ExSymbol{ID: 1, Symbol: symbol}, "1m", bar, nil, false, true)
+			event := orm.NewDataSeriesFromKline(&orm.Instrument{ID: 1, Symbol: symbol}, "1m", bar, nil, false, true)
 			beforeOrder, beforeStatus, beforeStop := *order, od.Status, od.Stop
 			count, _, err := mgr.fillPendingOrdersPass([]*ormo.InOutOrder{od}, event)
 			if count != 0 || *order != beforeOrder || od.Status != beforeStatus || od.Stop != beforeStop || od.ExitAt != 0 {
@@ -155,7 +157,7 @@ func TestOHLCProfileRejectsNonFinitePendingFill(t *testing.T) {
 
 func TestOHLCProfileOCORejectsInvalidCandidateInEitherOrder(t *testing.T) {
 	const startMS int64 = 1_700_000_040_000
-	exs := &orm.ExSymbol{ID: 1, Symbol: "OHLC/USDT:USDT"}
+	exs := &orm.Instrument{ID: 1, Symbol: "OHLC/USDT:USDT", Base: "OHLC", Quote: "USDT", Settle: "USDT"}
 	for _, name := range []string{"finite first", "invalid first"} {
 		t.Run(name, func(t *testing.T) {
 			mgr := setupLocalCleanupTest(t, true, true)
@@ -186,7 +188,7 @@ func TestOHLCProfileOCORejectsInvalidCandidateInEitherOrder(t *testing.T) {
 
 func TestOHLCProfileRejectedFillKeepsLaterStopArmed(t *testing.T) {
 	const startMS int64 = 1_700_000_040_000
-	exs := &orm.ExSymbol{ID: 1, Symbol: "OHLC/USDT:USDT"}
+	exs := &orm.Instrument{ID: 1, Symbol: "OHLC/USDT:USDT", Base: "OHLC", Quote: "USDT", Settle: "USDT"}
 	mgr := setupLocalCleanupTest(t, true, true)
 	mgr.clock.SetTimeMS(startMS + 60_000)
 	mgr.runtimeCfg.slippageBps = 100
@@ -265,7 +267,7 @@ func TestOHLCProfileProtectiveExitPreservesTSCallbacks(t *testing.T) {
 				}
 				wantType := banexg.OdTypeMarket
 				if test.slLimit > 0 {
-					wantType = banexg.OdTypeLimitMaker
+					wantType = core.OdTypeLimitMaker
 				}
 				if od.Exit.OrderType != wantType {
 					t.Fatalf("order type=%s, want %s", od.Exit.OrderType, wantType)

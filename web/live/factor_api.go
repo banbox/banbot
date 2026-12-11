@@ -37,13 +37,13 @@ func (h *apiHandlers) regFactorAPI(api fiber.Router) {
 
 func (h *apiHandlers) getFactorState(c *fiber.Ctx) error {
 	return wrapAccount(c, func(account string) error {
-		if h.runtime() && h.deps.DefaultAccount != "" && h.deps.DefaultAccount != account {
+		if h.deps.DefaultAccount != "" && h.deps.DefaultAccount != account {
 			return fiber.ErrForbidden
 		}
 		ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
 		defer cancel()
 		state := h.readFactorState(ctx)
-		if state.Enabled && h.runtime() && c.Query("include_pairs") != "0" {
+		if state.Enabled && c.Query("include_pairs") != "0" {
 			if source, ok := h.deps.Callbacks.(interface {
 				DashboardFactorPairs() []runner.DashboardStrategyPairs
 			}); ok {
@@ -63,7 +63,7 @@ func (h *apiHandlers) factorConfigured() bool {
 
 func (h *apiHandlers) readFactorState(ctx context.Context) factorDashboardState {
 	configured := h.factorConfigured()
-	remote := h.runtime() && h.deps.SharedExecution == nil && h.deps.HubOrderBridge != nil
+	remote := h.deps.SharedExecution == nil && h.deps.HubOrderBridge != nil
 	if remote && !configured {
 		state := factorStateFromLedger(false, nil, nil)
 		state.Hub = true

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
@@ -134,8 +135,8 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 		`INSERT INTO exsymbol VALUES (1, 'binance', '', 'spot', 'BTC/USDT', false, 0, 0, ''),
 			(2, 'binance', '', 'linear', 'BTC/USDT:USDT', false, 0, 0, ''),
 			(3, 'bybit', '', 'spot', 'BTC/USDT', false, 0, 0, '')`,
-		`INSERT INTO sranges VALUES (1, 'kline_1m', '1m', 60, 120, false), (1, 'funding_rate', '1h', 60, 120, true),
-			(2, 'kline_1m', '1m', 60, 120, true), (3, 'kline_1m', '1m', 60, 120, true)`,
+		`INSERT INTO sranges VALUES (1, 'bar_crypto_1m', '1m', 60, 120, false), (1, 'funding_rate', '1h', 60, 120, true),
+			(2, 'bar_crypto_1m', '1m', 60, 120, true), (3, 'bar_crypto_1m', '1m', 60, 120, true)`,
 	} {
 		if _, err := pool.Exec(ctx, query); err != nil {
 			t.Fatalf("prepare temporary market fixtures: %v", err)
@@ -150,30 +151,38 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 		{"binance", "spot", onboardingMissing},
 		{"binance", "linear", onboardingReady},
 		{"bybit", "spot", onboardingReady},
-		{"binance", "", onboardingBlocked},
+		// no venue market type = every instrument of the venue
+		{"binance", "", onboardingReady},
+		// no configured market
+		{"", "", onboardingBlocked},
 	} {
-		database, coverage := s.inspectOnboardingMarket(ctx, test.exchange, test.market)
+		var markets []core.MarketRef
+		if test.exchange != "" {
+			markets = []core.MarketRef{{Label: "main", DataVenue: test.exchange, TradeVenue: test.exchange, Type: test.market}}
+		}
+		database, coverage := s.inspectOnboardingMarket(ctx, markets)
 		if database != onboardingReady || coverage != test.want {
 			t.Errorf("%s %s: database %s, coverage %s, want ready/%s", test.exchange, test.market, database, coverage, test.want)
 		}
 	}
 	pool.Close()
-	if db, coverage := s.inspectOnboardingMarket(ctx, "binance", "spot"); db != onboardingError || coverage != onboardingBlocked {
+	if db, coverage := s.inspectOnboardingMarket(ctx, []core.MarketRef{{Label: "main", DataVenue: "binance", Type: "spot"}}); db != onboardingError || coverage != onboardingBlocked {
 		t.Fatalf("closed database = %s/%s", db, coverage)
 	}
 
 	t.Setenv("ONBOARDING_TEST_DB_URL", dsn)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.local.yml"), []byte("database: {url: '${ONBOARDING_TEST_DB_URL}'}\nexchange: {name: binance}\nmarket_type: spot\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.local.yml"), []byte("database: {url: '${ONBOARDING_TEST_DB_URL}'}\nmarkets: {main: {venue: binance, type: spot}}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	draftServer := newDevServer(DevDeps{
 		Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, dir, "")}, SetupOnly: true,
-		SetupArgs: &config.CmdArgs{ConfigData: "market_type: linear"},
+		SetupArgs: &config.CmdArgs{ConfigData: "markets: {main: {type: linear}}"},
 	})
 	t.Cleanup(draftServer.Stop)
 	status := draftServer.inspectOnboarding(ctx)
-	if status.Database != onboardingReady || status.MarketData != onboardingBlocked || status.Exchange != "binance" || status.Market != "linear" {
+	if status.Database != onboardingReady || status.MarketData != onboardingBlocked || len(status.Markets) != 1 ||
+		status.Markets[0] != (core.MarketRef{Label: "main", DataVenue: "binance", TradeVenue: "binance", Type: "linear"}) {
 		t.Fatalf("unexpected status from setup draft: %+v", status)
 	}
 }

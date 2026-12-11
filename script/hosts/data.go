@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/script"
@@ -39,9 +40,11 @@ type DataDeps struct {
 	Runtime *data.RuntimeDeps // required unless Series/Symbols are injected
 	Clock   func() int64      // fallback AsOf when a request carries none; defaults to Runtime clock
 	Series  SeriesFunc        // optional override
-	Symbols func(exchange, market string) []*orm.ExSymbol
+	Symbols func(exchange, market string) []*orm.Instrument
 	Vols    VolsFunc // optional; default reads 1d bars through Series
-	// Exchange/Market default for requests that leave them empty.
+	// Exchange/Market default for requests that leave both empty. Market is a market type, or the label of a
+	// market of the runtime. A runtime with one market defaults to that market's data venue and type; with
+	// several markets an unnamed request searches every market in label order.
 	Exchange, Market string
 }
 
@@ -74,31 +77,71 @@ func NewDataReader(deps DataDeps, opts DataOptions) *DataReader {
 		}
 	}
 	if deps.Symbols == nil && rt != nil && rt.Symbols != nil {
-		deps.Symbols = func(exchange, market string) []*orm.ExSymbol {
-			return sortedSymbols(rt.Symbols.GetExSymbols(exchange, market))
+		deps.Symbols = func(exchange, market string) []*orm.Instrument {
+			return listSymbols(rt.Symbols, runtimeMarkets(rt), exchange, market)
 		}
 	}
 	if deps.Clock == nil && rt != nil && rt.Clock != nil {
 		deps.Clock = rt.Clock.TimeMS
 	}
-	if rt != nil && rt.Core != nil {
-		if deps.Exchange == "" {
-			deps.Exchange = rt.Core.ExgName
-		}
-		if deps.Market == "" {
-			deps.Market = rt.Core.Market
-		}
+	if markets := runtimeMarkets(rt); markets.Len() == 1 && deps.Exchange == "" && deps.Market == "" {
+		only := markets.List()[0]
+		deps.Exchange, deps.Market = only.DataVenueID(), only.Label
 	}
 	return &DataReader{deps: deps, opts: opts}
 }
 
-func sortedSymbols(m map[int32]*orm.ExSymbol) []*orm.ExSymbol {
-	res := make([]*orm.ExSymbol, 0, len(m))
+// runtimeMarkets returns the markets of the runtime a reader is bound to (nil when it has none).
+func runtimeMarkets(rt *data.RuntimeDeps) *exg.Markets {
+	if rt == nil {
+		return nil
+	}
+	if rt.Markets.Len() > 0 {
+		return rt.Markets
+	}
+	return rt.Symbols.Markets()
+}
+
+// listSymbols is the instrument listing behind a script request:
+//   - market is the label of a runtime market (on that venue when exchange is given): the market's instruments;
+//   - no exchange: the instruments of the runtime's markets in label order; a runtime without markets lists every
+//     cached instrument;
+//   - an exchange: the instruments that venue lists.
+//
+// A market that names no runtime market lists nothing. Each group is sorted by symbol.
+func listSymbols(catalog *orm.Catalog, markets *exg.Markets, exchange, market string) []*orm.Instrument {
+	if named := markets.Get(market); named != nil && (exchange == "" || exchange == named.DataVenueID()) {
+		return sortedSymbols(catalog.ListMarket(named))
+	}
+	if market != "" {
+		return nil
+	}
+	if exchange != "" || markets.Len() == 0 {
+		return sortedSymbols(catalog.ListVenue(exchange))
+	}
+	var res []*orm.Instrument
+	for _, item := range markets.List() {
+		res = append(res, sortedSymbols(catalog.ListMarket(item))...)
+	}
+	return res
+}
+
+func sortedSymbols(m map[int32]*orm.Instrument) []*orm.Instrument {
+	res := make([]*orm.Instrument, 0, len(m))
 	for _, v := range m {
 		res = append(res, v)
 	}
-	slices.SortFunc(res, func(a, b *orm.ExSymbol) int { return strings.Compare(a.Symbol, b.Symbol) })
+	slices.SortFunc(res, func(a, b *orm.Instrument) int { return strings.Compare(a.Symbol, b.Symbol) })
 	return res
+}
+
+// scope applies the reader's default venue and market to a request that names neither. A request that names
+// one of them is taken as written: the other stays open.
+func (r *DataReader) scope(exchange, market string) (string, string) {
+	if exchange == "" && market == "" {
+		return r.deps.Exchange, r.deps.Market
+	}
+	return exchange, market
 }
 
 // RowsRead returns the cumulative number of rows handed to scripts.
@@ -146,13 +189,7 @@ func (r *DataReader) Series(ctx context.Context, req script.SeriesReq) (*script.
 	if source == "" {
 		source = orm.SeriesSourceKline
 	}
-	exchange, market := req.Exchange, req.Market
-	if exchange == "" {
-		exchange = r.deps.Exchange
-	}
-	if market == "" {
-		market = r.deps.Market
-	}
+	exchange, market := r.scope(req.Exchange, req.Market)
 	sid := int32(0)
 	for _, exs := range r.deps.Symbols(exchange, market) {
 		if exs.Symbol == req.Symbol {
@@ -267,12 +304,10 @@ func (r *DataReader) Symbols(ctx context.Context, req script.SymbolsReq) ([]scri
 	if r.deps.Symbols == nil {
 		return nil, &script.ScriptError{Kind: "runtime", Message: "data reader is not bound to a runtime"}
 	}
-	exchange, market := req.Exchange, req.Market
-	if exchange == "" {
-		exchange = r.deps.Exchange
-	}
-	if market == "" {
-		market = r.deps.Market
+	exchange, market := r.scope(req.Exchange, req.Market)
+	var catalog *orm.Catalog
+	if r.deps.Runtime != nil {
+		catalog = r.deps.Runtime.Symbols
 	}
 	limit := req.Limit
 	if limit <= 0 || limit > DefaultMaxRowsPerCall {
@@ -280,10 +315,25 @@ func (r *DataReader) Symbols(ctx context.Context, req script.SymbolsReq) ([]scri
 	}
 	var res []script.SymbolInfo
 	for _, exs := range r.deps.Symbols(exchange, market) {
-		if req.Quote != "" && !strings.HasSuffix(exs.Symbol, "/"+req.Quote) && !strings.Contains(exs.Symbol, "/"+req.Quote+":") {
+		if req.Quote != "" && exs.Quote != req.Quote {
 			continue
 		}
-		res = append(res, script.SymbolInfo{Exchange: exs.Exchange, Market: exs.Market, Symbol: exs.Symbol, SID: exs.ID})
+		// Exchange is the venue the symbol was listed for, so a script can pass it back: the requested venue,
+		// else the instrument's own data venue (the venue of its market); an unbound listing has only the
+		// instrument scope to show. Market is the label of the runtime market the instrument belongs to.
+		venue, label := exchange, ""
+		if catalog != nil {
+			if own := catalog.MarketOf(exs); own != nil {
+				label = own.Label
+			}
+			if venue == "" {
+				venue = catalog.VenueOf(exs)
+			}
+		}
+		if venue == "" {
+			venue = exs.Scope
+		}
+		res = append(res, script.SymbolInfo{Exchange: venue, Market: label, Symbol: exs.Symbol, SID: exs.ID})
 		if len(res) >= limit {
 			break
 		}
@@ -316,7 +366,9 @@ func (r *DataReader) RankByVolume(ctx context.Context, req script.RankReq) ([]sc
 	}
 	vols := r.deps.Vols
 	if vols == nil {
-		vols = r.readVols
+		vols = func(ctx context.Context, symbols []string, tf string, num int, endMS int64) ([]*goods.SymbolVol, error) {
+			return r.readVols(ctx, req.Exchange, req.Market, symbols, tf, num, endMS)
+		}
 	}
 	items, verr := vols(ctx, names, "1d", days, asOf)
 	if verr != nil {
@@ -348,7 +400,7 @@ func (r *DataReader) RankByVolume(ctx context.Context, req script.RankReq) ([]sc
 // readVols is the default no-download volume ranking: mean(close*volume) over
 // the last num finished bars, skipping symbols with fewer than num bars (same
 // rule as goods.GetSymbolVolsWithRuntimeDeps).
-func (r *DataReader) readVols(ctx context.Context, symbols []string, tf string, num int, endMS int64) ([]*goods.SymbolVol, error) {
+func (r *DataReader) readVols(ctx context.Context, exchange, market string, symbols []string, tf string, num int, endMS int64) ([]*goods.SymbolVol, error) {
 	var res []*goods.SymbolVol
 	for _, sym := range symbols {
 		if err := ctx.Err(); err != nil {
@@ -357,7 +409,7 @@ func (r *DataReader) readVols(ctx context.Context, symbols []string, tf string, 
 		if r.total.Load() >= int64(r.opts.MaxTotalRows) {
 			return nil, &script.ScriptError{Kind: "limit", Message: "total data row budget exhausted"}
 		}
-		out, err := r.Series(ctx, script.SeriesReq{Source: orm.SeriesSourceKline, Symbol: sym, TimeFrame: tf,
+		out, err := r.Series(ctx, script.SeriesReq{Source: orm.SeriesSourceKline, Exchange: exchange, Market: market, Symbol: sym, TimeFrame: tf,
 			Limit: num, AsOfMS: endMS, Fields: []string{"close", "volume"}})
 		if err != nil {
 			var se *script.ScriptError

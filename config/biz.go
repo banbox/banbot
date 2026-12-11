@@ -18,7 +18,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/llm"
 	utils2 "github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -89,17 +88,6 @@ func getEnvPath(key string) string {
 		panic(err)
 	}
 	return strings.TrimSpace(absPath)
-}
-
-func LoadConfig(args *CmdArgs) *errs.Error {
-	if Loaded {
-		return nil
-	}
-	cfg, err := GetConfig(args, true)
-	if err != nil {
-		return err
-	}
-	return ApplyConfig(args, cfg)
 }
 
 /*
@@ -384,360 +372,32 @@ func (c *Config) applyArguments(args *CmdArgs) {
 	}
 }
 
-func ApplyConfig(args *CmdArgs, c *Config) *errs.Error {
-	if err := validateTimeSeriesPolicies(c.RunPolicy); err != nil {
-		return err
-	}
-	if c.APIServer != nil && c.APIServer.Enable {
-		if err := c.APIServer.Validate(); err != nil {
-			return errs.New(core.ErrBadConfig, err)
-		}
-	}
-	location, timeErr := c.ResolveDisplayLocation(args.TimeZone)
-	if timeErr != nil {
-		return errs.New(core.ErrBadConfig, timeErr)
-	}
-	btime.LocShow = location
-	Loaded = true
-	Name = c.Name
-	Args = args
-	runtimeAccounts := c.Accounts
-	Data = *c
-	Data.Accounts = cloneAccountConfigs(runtimeAccounts)
-	if args.DataDir != "" {
-		DataDir = args.DataDir
-	}
-	core.SetRunEnv(c.Env)
-	Leverage = c.Leverage
-	LimitVolSecs = c.LimitVolSecs
-	if LimitVolSecs == 0 {
-		LimitVolSecs = 10
-	}
-	PutLimitSecs = c.PutLimitSecs
-	if PutLimitSecs == 0 {
-		PutLimitSecs = 180
-	}
-	AccountPullSecs = c.AccountPullSecs
-	if AccountPullSecs == 0 {
-		AccountPullSecs = 60
-	}
-	if c.Exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange in yaml is required")
-	}
-	core.ExgName = c.Exchange.Name
-	core.Market = c.MarketType
-	if core.Market == banexg.MarketSpot || core.Market == banexg.MarketMargin {
-		c.ContractType = ""
-	} else if c.ContractType == "" {
-		c.ContractType = banexg.MarketSwap
-	}
-	core.ContractType = c.ContractType
-	OdBookTtl = c.OdBookTtl
-	if OdBookTtl == 0 {
-		OdBookTtl = 500
-	}
-	StopEnterBars = c.StopEnterBars
-	core.ConcurNum = c.ConcurNum
-	if core.ConcurNum == 0 {
-		core.ConcurNum = 2
-	}
-	OrderType = c.OrderType
-	PreFire = c.PreFire
-	MarginAddRate = c.MarginAddRate
-	if MarginAddRate == 0 {
-		MarginAddRate = 0.66
-	}
-	ChargeOnBomb = c.ChargeOnBomb
-	TakeOverStrat = c.TakeOverStrat
-	CloseOnStuck = c.CloseOnStuck
-	if CloseOnStuck == 0 {
-		CloseOnStuck = 20
-	}
-	StakeAmount = c.StakeAmount
-	StakePct = c.StakePct
-	MaxStakeAmt = c.MaxStakeAmt
-	OpenVolRate = c.OpenVolRate
-	if OpenVolRate == 0 {
-		OpenVolRate = 1
-	}
-	MinOpenRate = c.MinOpenRate
-	if MinOpenRate == 0 {
-		MinOpenRate = 0.5
-	}
-	if c.LowCostAction != "" {
-		if _, ok := core.LowCostVals[c.LowCostAction]; !ok {
-			return errs.NewMsg(core.ErrBadConfig, "invalid low_cost_action: %s", c.LowCostAction)
-		}
-	}
-	LowCostAction = c.LowCostAction
-	BTNetCost = c.BTNetCost
-	HistoricalCoverage = c.HistoricalCoverage
-	if BTNetCost == 0 {
-		BTNetCost = 15
-	}
-	RelaySimUnFinish = c.RelaySimUnFinish
-	NTPLangCode = c.NTPLangCode
-	if NTPLangCode == "" {
-		NTPLangCode = "none"
-	}
-	ShowLangCode = c.ShowLangCode
-	if ShowLangCode == "" {
-		ShowLangCode = "zh-CN"
-	}
-	BTInLive = c.BTInLive
-	if BTInLive == nil {
-		BTInLive = &BtInLiveConfig{}
-	}
-	OrderBarMax = c.OrderBarMax
-	if OrderBarMax == 0 {
-		OrderBarMax = 500
-	}
-	MaxOpenOrders = c.MaxOpenOrders
-	MaxSimulOpen = c.MaxSimulOpen
-	WalletAmounts = c.WalletAmounts
-	DrawBalanceOver = c.DrawBalanceOver
-	StakeCurrency = c.StakeCurrency
-	if len(StakeCurrency) == 0 {
-		panic("config `stake_currency` cannot be empty")
-	}
-	StakeCurrencyMap = make(map[string]bool)
-	for _, curr := range c.StakeCurrency {
-		StakeCurrencyMap[curr] = true
-	}
-	FatalStop = make(map[int]float64)
-	if len(c.FatalStop) > 0 {
-		for text, rate := range c.FatalStop {
-			mins, err_ := strconv.Atoi(text)
-			if err_ != nil || mins < 1 {
-				panic("config fatal_stop." + text + " invalid, must be int >= 1")
-			}
-			FatalStop[mins] = rate
-		}
-	}
-	if c.FatalStopHours == 0 {
-		c.FatalStopHours = 8
-	}
-	FatalStopHours = c.FatalStopHours
-	TimeRange = c.TimeRange
-	RunTimeframes = c.RunTimeframes
-	WatchJobs = c.WatchJobs
-	if c.StratPerf == nil {
-		c.StratPerf = &StratPerfConfig{}
-	}
-	c.StratPerf.Validate()
-	StratPerf = c.StratPerf
-	Pairs, _ = utils2.UniqueItems(c.Pairs)
-	err := SetRunPolicy(true, c.RunPolicy...)
-	if err != nil {
-		return err
-	}
-	_, needCalc := GetStaticPairs()
-	if needCalc && len(c.PairFilters) == 0 {
-		return errs.NewMsg(core.ErrBadConfig, "`pairs` or `pairlists` is required")
-	}
-	if c.PairMgr == nil {
-		c.PairMgr = &PairMgrConfig{}
-	}
-	PairMgr = c.PairMgr
-	PairFilters = c.PairFilters
-	Exchange = c.Exchange
-	if Exchange == nil {
-		Exchange = &ExchangeConfig{
-			Name:  "binance",
-			Items: make(map[string]map[string]interface{}),
-		}
-	}
-	// 解析交易所代理配置，设置全局代理，后续所有banexg.NewHttpClient()自动继承
-	if proxyUrl, proxyErr := GetExchangeProxy(Exchange.Name); proxyErr == nil {
-		if proxyUrl == "" {
-			// Explicitly no proxy: stops banexg from probing the system proxy again.
-			_ = banexg.SetProxy("no")
-		} else if setErr := banexg.SetProxy(proxyUrl); setErr != nil {
-			return setErr
-		}
-	}
-	err = initExgAccs(runtimeAccounts)
-	if err != nil {
-		return err
-	}
-	Pairs, err = ParsePairs(Pairs...)
-	if err != nil {
-		return err
-	}
-	Database = c.Database
-	SpiderAddr = strings.ReplaceAll(c.SpiderAddr, "host.docker.internal", "127.0.0.1")
-	if SpiderAddr == "" {
-		SpiderAddr = "127.0.0.1:6789"
-	}
-	APIServer = c.APIServer
-	RPCChannels = c.RPCChannels
-	Mail = c.Mail
-	if Mail == nil {
-		Mail = &MailConfig{}
-	}
-	Webhook = c.Webhook
-	return nil
-}
-
-// SetRunPolicy set run_policy and their indexs
-func SetRunPolicy(index bool, items ...*RunPolicyConfig) *errs.Error {
-	if err := validateTimeSeriesPolicies(items); err != nil {
-		return err
-	}
-	if items == nil {
-		items = make([]*RunPolicyConfig, 0)
-	}
-	nameCnts := make(map[string]int)
-	var err *errs.Error
-	var pairMap = make(map[string]string)
-	for _, pol := range items {
-		num, _ := nameCnts[pol.Name]
-		if index {
-			pol.Index = num
-		}
-		nameCnts[pol.Name] = num + 1
-		if pol.TimeFrames != "" && len(pol.RunTimeframes) == 0 {
-			pol.RunTimeframes = SplitTimeFrames(pol.TimeFrames)
-		}
-		if len(pol.Pairs) > 0 {
-			pol.Pairs, err = ParsePairs(pol.Pairs...)
-			if err != nil {
-				return err
-			}
-		}
-		if pol.Params == nil {
-			pol.Params = make(map[string]float64)
-		}
-		if len(pol.PairParams) > 0 {
-			for p := range pol.PairParams {
-				pairMap[p] = ""
-			}
-		}
-		pol.defs = make(map[string]*core.Param)
-	}
-	if len(pairMap) > 0 {
-		olds := utils.KeysOfMap(pairMap)
-		stdPairs, err := ParsePairs(olds...)
-		if err != nil {
-			return err
-		}
-		for i, p := range olds {
-			pairMap[p] = stdPairs[i]
-		}
-		for _, pol := range items {
-			pairParams := make(map[string]map[string]float64)
-			for p, v := range pol.PairParams {
-				pairParams[pairMap[p]] = v
-			}
-			pol.PairParams = pairParams
-		}
-	}
-	RunPolicy = items
-	return nil
-}
-
-// GetStaticPairs 合并pairs和run_policy.pairs返回，bool表示是否需要动态计算
-func GetStaticPairs() ([]string, bool) {
-	return Data.StaticPairs()
-}
-
-// StaticPairs returns this immutable configuration's explicit pair set and
-// whether a policy still requires dynamic pair discovery.
+// StaticPairs returns the explicit pair names of this configuration (`pairs` and `run_policy[].pairs`, as
+// written) and whether a policy still selects instruments by a universe: a policy without its own pairs that
+// has a universe, or that has no pairs to fall back to in `pairs`. Whether a market produces dynamically is
+// decided per (policy, market) by goods.RefreshSelection; this answers only for the names written here.
 func (c *Config) StaticPairs() ([]string, bool) {
 	if c == nil {
 		return nil, false
 	}
-	var res = make([]string, 0, len(c.Pairs))
+	res := make([]string, 0, len(c.Pairs))
 	res = append(res, c.Pairs...)
-	needCalc := false
+	dynamic := false
 	for _, p := range c.RunPolicy {
-		if p == nil {
-			needCalc = true
-			continue
-		}
-		if len(p.Pairs) > 0 {
+		switch {
+		case p == nil:
+			dynamic = dynamic || len(c.Pairs) == 0
+		case len(p.Pairs) > 0:
 			res = append(res, p.Pairs...)
-		} else {
-			needCalc = true
+		case p.Universe != nil || len(c.Pairs) == 0:
+			dynamic = true
 		}
-	}
-	if len(c.Pairs) > 0 {
-		needCalc = false
 	}
 	if len(res) == 0 {
 		return nil, false
 	}
 	res, _ = utils2.UniqueItems(res)
-	return res, needCalc
-}
-
-func GetAccLeverage(account string) float64 {
-	acc, ok := Accounts[account]
-	if ok && acc.Leverage > 0 {
-		return acc.Leverage
-	} else {
-		return Leverage
-	}
-}
-
-func initExgAccs(accs map[string]*AccountConfig) *errs.Error {
-	Accounts = make(map[string]*AccountConfig)
-	BakAccounts = make(map[string]*AccountConfig)
-	if core.EnvReal {
-		DefAcc = ""
-	} else {
-		DefAcc = "default"
-	}
-	for _, name := range slices.Sorted(maps.Keys(accs)) {
-		val := accs[name]
-		if val.NoTrade {
-			BakAccounts[name] = val
-		} else if !core.EnvReal {
-			// Prefer an explicitly named default account, otherwise use the first name.
-			if _, exists := Accounts[DefAcc]; !exists || name == DefAcc {
-				Accounts[DefAcc] = val
-			}
-		} else {
-			Accounts[name] = val
-			if DefAcc == "" {
-				// Production environment, the first record is the default account
-				// 生产环境，第一个记录为默认账户
-				DefAcc = name
-			}
-		}
-	}
-	if len(Accounts) == 0 {
-		if core.EnvReal {
-			return errs.NewMsg(core.ErrBadConfig, "no valid accounts for %s", Exchange.Name)
-		}
-		log.Warn("no account configured, use default", zap.String("exg", Exchange.Name))
-		Accounts[DefAcc] = &AccountConfig{}
-	}
-	return nil
-}
-
-func StrictBacktest() bool {
-	return core.BackTestMode && Data.BTStrict
-}
-
-// OrderedBacktest reports whether every set / map walk that can influence fills (symbol order within one bar,
-// account / job / open-order / wallet-settle order, capital competition between symbols) must use a stable key
-// order. It is on for EVERY backtest, independent of `bt_strict` (which additionally selects replay-coverage and
-// legacy-wallet semantics): without it two identical runs could fill different orders (issue 111).
-func OrderedBacktest() bool {
-	return core.BackTestMode
-}
-
-// IsFrozenStaticPairs reports whether strict replay may use the submitted
-// static universe without discovering market data or applying pair filters.
-func IsFrozenStaticPairs(pairs []string) bool {
-	return len(pairs) > 0 && len(PairFilters) == 0 &&
-		(PairMgr == nil || !PairMgr.ForceFilters) &&
-		StrictBacktest() && Data.BTNoKlineDownload
-}
-
-func StrictHistoricalReplay(coverage *HistoricalCoverageConfig) bool {
-	return StrictBacktest() && Data.BTNoKlineDownload && coverage != nil
+	return res, dynamic
 }
 
 func (p *StratPerfConfig) Validate() {
@@ -771,31 +431,6 @@ func ParsePath(path string) string {
 		return filepath.Join(GetDataDir(), path)
 	}
 	return path
-}
-
-func GetStakeAmount(accName string) float64 {
-	var amount float64
-	acc, ok := Accounts[accName]
-	// Prioritize using percentage to open orders
-	// 优先使用百分比开单
-	if ok && acc.StakePctAmt > 0 {
-		amount = acc.StakePctAmt
-	} else {
-		amount = StakeAmount
-	}
-	// Multiply by the account multiplier
-	// 乘以账户倍率
-	if ok && acc.StakeRate > 0 {
-		amount *= acc.StakeRate
-	}
-	// Check if the maximum amount is exceeded
-	// 检查是否超出最大金额
-	if ok && acc.MaxStakeAmt > 0 && acc.MaxStakeAmt < amount {
-		amount = acc.MaxStakeAmt
-	} else if MaxStakeAmt > 0 && MaxStakeAmt < amount {
-		amount = MaxStakeAmt
-	}
-	return amount
 }
 
 func (c *Config) DumpYaml() ([]byte, *errs.Error) {
@@ -893,76 +528,75 @@ func (c *Config) FreshEquity() bool {
 
 func (c *Config) Clone() *Config {
 	res := &Config{
-		Name:                 c.Name,
-		Env:                  c.Env,
-		Leverage:             c.Leverage,
-		LimitVolSecs:         c.LimitVolSecs,
-		PutLimitSecs:         c.PutLimitSecs,
-		AccountPullSecs:      c.AccountPullSecs,
-		MarketType:           c.MarketType,
-		ExtraMarkets:         slices.Clone(c.ExtraMarkets),
-		ContractType:         c.ContractType,
-		OdBookTtl:            c.OdBookTtl,
-		StopEnterBars:        c.StopEnterBars,
-		ConcurNum:            c.ConcurNum,
-		OrderType:            c.OrderType,
-		PreFire:              c.PreFire,
-		MarginAddRate:        c.MarginAddRate,
-		ChargeOnBomb:         c.ChargeOnBomb,
-		TakeOverStrat:        c.TakeOverStrat,
-		CloseOnStuck:         c.CloseOnStuck,
-		StakeAmount:          c.StakeAmount,
-		StakePct:             c.StakePct,
-		MaxStakeAmt:          c.MaxStakeAmt,
-		OpenVolRate:          c.OpenVolRate,
-		MinOpenRate:          c.MinOpenRate,
-		LowCostAction:        c.LowCostAction,
-		BTNetCost:            c.BTNetCost,
-		BTLegacyIntrabar:     c.BTLegacyIntrabar,
-		BTLegacyOrderMetrics: c.BTLegacyOrderMetrics,
-		BTLegacyWallet:       c.BTLegacyWallet,
-		BTNoKlineDownload:    c.BTNoKlineDownload,
+		Name:                  c.Name,
+		Env:                   c.Env,
+		Leverage:              c.Leverage,
+		LimitVolSecs:          c.LimitVolSecs,
+		PutLimitSecs:          c.PutLimitSecs,
+		AccountPullSecs:       c.AccountPullSecs,
+		Markets:               cloneMarketConfigs(c.Markets),
+		Venues:                cloneNestedConfigMap(c.Venues),
+		BaseCurrency:          c.BaseCurrency,
+		OdBookTtl:             c.OdBookTtl,
+		StopEnterBars:         c.StopEnterBars,
+		ConcurNum:             c.ConcurNum,
+		OrderType:             c.OrderType,
+		PreFire:               c.PreFire,
+		MarginAddRate:         c.MarginAddRate,
+		ChargeOnBomb:          c.ChargeOnBomb,
+		TakeOverStrat:         c.TakeOverStrat,
+		CloseOnStuck:          c.CloseOnStuck,
+		StakeAmount:           c.StakeAmount,
+		StakePct:              c.StakePct,
+		MaxStakeAmt:           c.MaxStakeAmt,
+		OpenVolRate:           c.OpenVolRate,
+		MinOpenRate:           c.MinOpenRate,
+		BTNetCost:             c.BTNetCost,
+		BTLegacyIntrabar:      c.BTLegacyIntrabar,
+		BTLegacyOrderMetrics:  c.BTLegacyOrderMetrics,
+		BTLegacyWallet:        c.BTLegacyWallet,
+		BTNoKlineDownload:     c.BTNoKlineDownload,
 		BTSlippageBps:         c.BTSlippageBps,
 		BTFundingApr:          c.BTFundingApr,
 		BTLegacyApproxFunding: c.BTLegacyApproxFunding,
 		BTGapBars:             c.BTGapBars,
-		BTBarOrderSeed:       c.BTBarOrderSeed,
-		BTGapMinHours:        c.BTGapMinHours,
-		BTDelistPenaltyBps:   c.BTDelistPenaltyBps,
-		BTFreshEquity:        cloneBoolPtr(c.BTFreshEquity),
-		BTStrict:             c.BTStrict,
-		BTRecordSignals:      c.BTRecordSignals,
-		HistoricalCoverage:   c.HistoricalCoverage.Clone(),
-		RelaySimUnFinish:     c.RelaySimUnFinish,
-		NTPLangCode:          c.NTPLangCode,
-		ShowLangCode:         c.ShowLangCode,
+		BTBarOrderSeed:        c.BTBarOrderSeed,
+		BTGapMinHours:         c.BTGapMinHours,
+		BTDelistPenaltyBps:    c.BTDelistPenaltyBps,
+		BTFreshEquity:         cloneBoolPtr(c.BTFreshEquity),
+		BTStrict:              c.BTStrict,
+		BTRecordSignals:       c.BTRecordSignals,
+		HistoricalCoverage:    c.HistoricalCoverage.Clone(),
+		RelaySimUnFinish:      c.RelaySimUnFinish,
+		NTPLangCode:           c.NTPLangCode,
+		ShowLangCode:          c.ShowLangCode,
 		DisplayTimezone:       c.DisplayTimezone,
-		OrderBarMax:          c.OrderBarMax,
-		MaxOpenOrders:        c.MaxOpenOrders,
-		MaxSimulOpen:         c.MaxSimulOpen,
-		WalletAmounts:        c.WalletAmounts,
-		DrawBalanceOver:      c.DrawBalanceOver,
-		StakeCurrency:        c.StakeCurrency,
-		FatalStop:            c.FatalStop,
-		FatalStopHours:       c.FatalStopHours,
-		TimeRangeRaw:         c.TimeRangeRaw,
-		TimeStart:            c.TimeStart,
-		TimeEnd:              c.TimeEnd,
-		TimeRange:            c.TimeRange,
-		TimeFrames:           c.TimeFrames,
-		RunTimeframes:        c.RunTimeframes,
-		KlineSource:          c.KlineSource,
-		WatchJobs:            c.WatchJobs,
-		RunPolicy:            c.RunPolicy,
-		StratPerf:            c.StratPerf,
-		Pairs:                c.Pairs,
-		PairMgr:              c.PairMgr,
-		PairFilters:          c.PairFilters,
-		SpiderAddr:           c.SpiderAddr,
-		Webhook:              c.Webhook,
-		Accounts:             c.Accounts,
-		Exchange:             c.Exchange,
-		SignalPush:           c.SignalPush.Clone(),
+		OrderBarMax:           c.OrderBarMax,
+		MaxOpenOrders:         c.MaxOpenOrders,
+		MaxSimulOpen:          c.MaxSimulOpen,
+		OrderGuard:            c.OrderGuard.Clone(),
+		WalletAmounts:         c.WalletAmounts,
+		FxRates:               maps.Clone(c.FxRates),
+		DrawBalanceOver:       c.DrawBalanceOver,
+		FatalStop:             c.FatalStop,
+		FatalStopHours:        c.FatalStopHours,
+		TimeRangeRaw:          c.TimeRangeRaw,
+		TimeStart:             c.TimeStart,
+		TimeEnd:               c.TimeEnd,
+		TimeRange:             c.TimeRange,
+		TimeFrames:            c.TimeFrames,
+		RunTimeframes:         c.RunTimeframes,
+		KlineSource:           c.KlineSource,
+		WatchJobs:             c.WatchJobs,
+		RunPolicy:             c.RunPolicy,
+		StratPerf:             c.StratPerf,
+		Pairs:                 c.Pairs,
+		PairMgr:               c.PairMgr,
+		PairFilters:           c.PairFilters,
+		SpiderAddr:            c.SpiderAddr,
+		Webhook:               c.Webhook,
+		Accounts:              c.Accounts,
+		SignalPush:            c.SignalPush.Clone(),
 	}
 	if c.BTInLive != nil {
 		item := *c.BTInLive
@@ -997,7 +631,8 @@ func (c *Config) Clone() *Config {
 Desensitize
 屏蔽配置对象中的敏感信息
 database.url
-exchange.account_*.*.(api_key|api_secret)
+accounts.*.(prod|test) (the whole credential block: api_key, api_secret, password, uid, token, extra)
+venues.*, markets.*.options (may carry tokens)
 rpc_channels.*.*secret
 signal_push.secret
 api_server.jwt_secret_key
@@ -1010,8 +645,14 @@ func (c *Config) Desensitize() *Config {
 	res.Accounts = cloneAccountConfigs(c.Accounts)
 	for _, account := range res.Accounts {
 		if account != nil {
-			account.Exchanges = nil
+			account.Prod, account.Test = nil, nil
 			account.APIServer = nil
+		}
+	}
+	res.Venues = nil
+	for _, market := range res.Markets {
+		if market != nil {
+			market.Options = nil
 		}
 	}
 
@@ -1078,18 +719,6 @@ func (c *Config) Desensitize() *Config {
 	}
 
 	return res
-}
-
-func DumpYaml(desensitize bool) ([]byte, *errs.Error) {
-	c := &Data
-	if desensitize {
-		c = c.Desensitize()
-	}
-	data, err := c.DumpYaml()
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
 }
 
 // ID return name_index
@@ -1363,8 +992,10 @@ func (c *RunPolicyConfig) ToYaml() string {
 
 func (c *RunPolicyConfig) Clone() *RunPolicyConfig {
 	res := *c
+	res.Markets = slices.Clone(c.Markets)
 	res.RunTimeframes = slices.Clone(c.RunTimeframes)
 	res.Pairs = slices.Clone(c.Pairs)
+	res.Universe = c.Universe.Clone()
 	res.Params = maps.Clone(c.Params)
 	if c.MinTfScore != nil {
 		value := *c.MinTfScore
@@ -1442,25 +1073,7 @@ func cloneAccountConfigsWithStake(src map[string]*AccountConfig, preserveStakePc
 			apiServer := *account.APIServer
 			item.APIServer = &apiServer
 		}
-		if account.Exchanges != nil {
-			item.Exchanges = make(map[string]*ExgApiSecrets, len(account.Exchanges))
-			for exchange, secrets := range account.Exchanges {
-				if secrets == nil {
-					item.Exchanges[exchange] = nil
-					continue
-				}
-				secretCopy := &ExgApiSecrets{}
-				if secrets.Prod != nil {
-					prod := *secrets.Prod
-					secretCopy.Prod = &prod
-				}
-				if secrets.Test != nil {
-					test := *secrets.Test
-					secretCopy.Test = &test
-				}
-				item.Exchanges[exchange] = secretCopy
-			}
-		}
+		item.Prod, item.Test = account.Prod.Clone(), account.Test.Clone()
 		res[name] = &item
 	}
 	return res
@@ -1534,8 +1147,14 @@ func cloneConfigReflect(val reflect.Value) reflect.Value {
 	}
 }
 
-func (c *RunPolicyConfig) PairDup(pair string) (*RunPolicyConfig, bool) {
-	params, _ := c.PairParams[pair]
+// PairDup returns the policy with the parameters of one instrument: `pair_params` keyed `market@symbol`, else
+// keyed by the plain symbol. market is the label of the instrument's market ("" = none). The boolean reports
+// whether the instrument has its own parameters.
+func (c *RunPolicyConfig) PairDup(market, symbol string) (*RunPolicyConfig, bool) {
+	params := c.PairParams[market+"@"+symbol]
+	if len(params) == 0 {
+		params = c.PairParams[symbol]
+	}
 	isDiff := true
 	if len(params) == 0 {
 		params = c.Params
@@ -1546,40 +1165,10 @@ func (c *RunPolicyConfig) PairDup(pair string) (*RunPolicyConfig, bool) {
 	return res, isDiff
 }
 
-// GetApiSecretFor selects credentials using the supplied exchange and
-// environment. Explicit Runtime construction must use this method so it does
-// not depend on the process-wide config.Exchange or core.RunEnv values.
-func (a *AccountConfig) GetApiSecretFor(exchangeName, env string) *ApiSecretConfig {
-	if a == nil || len(a.Exchanges) == 0 {
-		return &ApiSecretConfig{}
-	}
-	cfg, _ := a.Exchanges[exchangeName]
-	if cfg != nil {
-		if env != core.RunEnvTest && cfg.Prod != nil {
-			return cfg.Prod
-		} else if env == core.RunEnvTest && cfg.Test != nil {
-			return cfg.Test
-		}
-	}
-	return &ApiSecretConfig{}
-}
-
-// GetApiSecret is the legacy facade. New Runtime code should pass its own
-// exchange and environment to GetApiSecretFor instead.
-func (a *AccountConfig) GetApiSecret() *ApiSecretConfig {
-	exchangeName := ""
-	if Exchange != nil {
-		exchangeName = Exchange.Name
-	}
-	return a.GetApiSecretFor(exchangeName, core.RunEnv)
-}
-
 // LoadPerfsWithCoreState loads persisted strategy performance into the
-// supplied runtime state. Passing a non-nil state and configuration keeps an
-// explicit run independent from the process-wide performance facade; nil
-// state retains the legacy behavior.
+// supplied runtime state.
 func LoadPerfsWithCoreState(inDir string, state *core.State, perfCfg *StratPerfConfig) {
-	if perfCfg == nil || !perfCfg.Enable {
+	if state == nil || perfCfg == nil || !perfCfg.Enable {
 		return
 	}
 	inPath := fmt.Sprintf("%s/strat_perfs.yml", inDir)
@@ -1633,25 +1222,14 @@ func LoadPerfsWithCoreState(inDir string, state *core.State, perfCfg *StratPerfC
 			}
 		}
 	}
-	if state != nil {
-		state.WithPerformance(func(jobPerfs map[string]*core.JobPerf, stratPerfSta map[string]*core.PerfSta) {
-			for key, sta := range loadedSta {
-				stratPerfSta[key] = sta
-			}
-			for key, perf := range loadedPerfs {
-				jobPerfs[key] = perf
-			}
-		})
-	} else {
-		core.WithLegacyPerformance(func(jobPerfs map[string]*core.JobPerf, stratPerfSta map[string]*core.PerfSta) {
-			for key, sta := range loadedSta {
-				stratPerfSta[key] = sta
-			}
-			for key, perf := range loadedPerfs {
-				jobPerfs[key] = perf
-			}
-		})
-	}
+	state.WithPerformance(func(jobPerfs map[string]*core.JobPerf, stratPerfSta map[string]*core.PerfSta) {
+		for key, sta := range loadedSta {
+			stratPerfSta[key] = sta
+		}
+		for key, perf := range loadedPerfs {
+			jobPerfs[key] = perf
+		}
+	})
 	log.Info("load strat_perfs ok", zap.String("path", inPath))
 }
 
@@ -1687,20 +1265,34 @@ func GetExportConfig(path string) (*ExportConfig, *errs.Error) {
 	if err = yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
-	var err2 *errs.Error
-	for _, c := range cfg.Klines {
-		c.Symbols, err2 = ParsePairs(c.Symbols...)
-		if err2 != nil {
-			return nil, err2
-		}
-	}
-	for _, c := range cfg.AdjFactors {
-		c.Symbols, err2 = ParsePairs(c.Symbols...)
-		if err2 != nil {
-			return nil, err2
-		}
+	if err = cfg.Validate(); err != nil {
+		return nil, errs.New(core.ErrBadConfig, err)
 	}
 	return &cfg, nil
+}
+
+// Validate checks every selector of the export file.
+func (c *ExportConfig) Validate() error {
+	for _, item := range c.Klines {
+		if item != nil && item.MarketSymbolsRange != nil {
+			if err := item.MarketSymbolsRange.MarketRange.Validate(); err != nil {
+				return err
+			}
+		}
+	}
+	for _, item := range c.AdjFactors {
+		if item != nil {
+			if err := item.MarketRange.Validate(); err != nil {
+				return err
+			}
+		}
+	}
+	for _, item := range c.Calendars {
+		if err := item.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (tr *TimeTuple) Clone() *TimeTuple {
@@ -1708,65 +1300,6 @@ func (tr *TimeTuple) Clone() *TimeTuple {
 		StartMS: tr.StartMS,
 		EndMS:   tr.EndMS,
 	}
-}
-
-func GetApiUsers() []*UserConfig {
-	res := make([]*UserConfig, 0)
-	for name, acc := range Accounts {
-		if acc == nil || acc.APIServer == nil || acc.NoTrade {
-			continue
-		}
-		res = append(res, &UserConfig{
-			Username:     name,
-			Password:     acc.APIServer.Pwd,
-			PasswordHash: acc.APIServer.PasswordHash,
-			AccRoles: map[string]string{
-				name: acc.APIServer.Role,
-			},
-		})
-	}
-	if APIServer == nil {
-		return res
-	}
-	return append(res, APIServer.Users...)
-}
-
-/*
-MergeAccounts 合并当前多个账户为1个，返回合并前的账户。
-用于实盘时单账户回测
-*/
-func MergeAccounts() map[string]*AccountConfig {
-	if len(Accounts) <= 1 {
-		return Accounts
-	}
-	acc := Accounts[DefAcc]
-	merge := &AccountConfig{
-		NoTrade:       acc.NoTrade,
-		MaxPair:       acc.MaxPair,
-		MaxOpenOrders: acc.MaxOpenOrders,
-		RPCChannels:   acc.RPCChannels,
-		APIServer:     acc.APIServer,
-		Exchanges:     acc.Exchanges,
-	}
-	if merge.MaxPair > 0 || merge.MaxOpenOrders > 0 {
-		// 限制品种数量，查找允许的最大数量
-		for _, a := range Accounts {
-			if a.NoTrade {
-				continue
-			}
-			if merge.MaxPair > 0 && a.MaxPair > merge.MaxPair {
-				merge.MaxPair = a.MaxPair
-			}
-			if merge.MaxOpenOrders > 0 && a.MaxOpenOrders > merge.MaxOpenOrders {
-				merge.MaxOpenOrders = a.MaxOpenOrders
-			}
-		}
-	}
-	bakAccs := Accounts
-	Accounts = map[string]*AccountConfig{
-		DefAcc: merge,
-	}
-	return bakAccs
 }
 
 func ReadLangFile(lang, name string) (string, error) {
@@ -1832,13 +1365,9 @@ func LoadLangMessages() {
 	}
 }
 
-func GetLangMsg(code, defVal string) string {
-	return GetLangMsgBy(ShowLangCode, code, defVal)
-}
-
 func GetLangMsgBy(lang, code, defVal string) string {
 	if lang == "" {
-		lang = ShowLangCode
+		lang = "zh-CN"
 	}
 	langMap, ok := langMsgs[code]
 	if ok {
@@ -1890,42 +1419,13 @@ func SplitTimeFrames(timeframes string) []string {
 	return result
 }
 
-// ParsePairs parse short pairs to standard pair format
-func ParsePairs(pairs ...string) ([]string, *errs.Error) {
-	exchangeName := core.ExgName
-	if Exchange != nil && Exchange.Name != "" {
-		exchangeName = Exchange.Name
+// Clone returns a copy; a nil receiver gives nil.
+func (c *OrderGuardConfig) Clone() *OrderGuardConfig {
+	if c == nil {
+		return nil
 	}
-	return parsePairs(exchangeName, core.Market, StakeCurrency, pairs...)
-}
-
-func parsePairs(exchangeName, market string, stakeCurrency []string, pairs ...string) ([]string, *errs.Error) {
-	if ExchangeUsesOpaqueSymbols(exchangeName) {
-		return slices.Clone(pairs), nil
-	}
-	quote := ""
-	if len(stakeCurrency) > 0 {
-		quote = stakeCurrency[0]
-	}
-	var result = make([]string, 0, len(pairs))
-	for _, p := range pairs {
-		if strings.Contains(p, "/") {
-			result = append(result, p)
-			continue
-		} else if quote == "" {
-			return nil, errs.NewMsg(core.ErrBadConfig, "`stake_currency` is required")
-		}
-		if market == banexg.MarketSpot {
-			result = append(result, fmt.Sprintf("%s/%s", p, quote))
-		} else if market == banexg.MarketLinear {
-			result = append(result, fmt.Sprintf("%s/%s:%s", p, quote, quote))
-		} else if market == banexg.MarketInverse {
-			result = append(result, fmt.Sprintf("%s/%s:%s", p, quote, p))
-		} else {
-			return nil, errs.NewMsg(core.ErrBadConfig, "short pair `%s` is only supported for spot/linear/inverse market, current market: %s", p, market)
-		}
-	}
-	return result, nil
+	res := *c
+	return &res
 }
 
 // Clone returns a deep copy; a nil receiver gives nil.

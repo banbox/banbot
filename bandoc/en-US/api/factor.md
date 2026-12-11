@@ -1,9 +1,8 @@
 # Factor and cross-sectional API
 
+This page covers `factor`, `factor/expr`, `factor/research` and `factor/runner`. See [Multi-factor strategies](../guide/factor.md) for configuration and workflows.
 
-This page covers factor, factor/expr, factor/research and factor/runner. See [Multi-factor strategies](../guide/factor.md) for configuration and workflows.
-
-CLI startup is unified: root `backtest` / `trade` dispatch factor, time-series or mixed policies from one YAML `RunSpec`. Root `research`, `validate --spec`, `explain --spec` and `data archive` provide research, standalone compilation and archive conversion. Embedding APIs below retain their existing contracts.
+Root `backtest` / `trade` dispatch factor, time-series or mixed policies from one YAML `RunSpec`. Root `research`, `validate --spec`, `explain --spec` and `data archive` provide research, standalone expression compilation and archive conversion. The APIs below embed the factor engine in your own Go program.
 
 | Package | Components | Responsibility |
 | --- | --- | --- |
@@ -13,15 +12,23 @@ CLI startup is unified: root `backtest` / `trade` dispatch factor, time-series o
 | factor/backtest | Book | Approximate quantity accounting with allocation support |
 | factor/runner | Config, Run, NewLive, ComputationGroup, AccountSink | Replay/live drivers and account targets |
 
+## Common technical indicators
+
+Technical, order-flow and volatility-estimator functions have matching Go constructors and DSL names (for example `ATR` and `ts.atr`) and all support `Plan.Batch` and incremental `Session`. They cover moving averages and adaptive filters (SMA/RMA/WMA/DEMA/TEMA/HMA/KAMA/ALMA/TRIMA/ER/Kalman1D/Hurst), momentum and channels (RSI/ROC/MOM/CCI/MACD/BBands/Stoch/WillR/ATR/ADX/DMI/Aroon/Vortex/Donchian/Keltner/Supertrend/SAR/STC/Ichimoku/CHOP/NATR), volume and order flow (VWMA/OBV/MFI/CMF/ADL/ADOSC/VolumeDelta/CVD/RollingCVD/TakerBuyRatio) and OHLC volatility (ParkinsonVol/GarmanKlassVol/YangZhangVol). Operator names and arguments are in the [operator reference](../guide/factor.md#expression-operator-reference); formulas, lookbacks and missing-data rules are in the [indicator guide](https://github.com/banbox/banbot/blob/main/doc/factor_indicators.md).
+
+`MACD(price,12,26,9)` returns line, signal and hist, written in the DSL as `ts.macd`, `ts.macd_signal` and `ts.macd_hist`, each taking all four arguments explicitly; `BBands(price,20,2,2)` returns upper, middle and lower. Periods are integers in `[1,10000]`, MACD requires fast < slow, and band multipliers must be finite and nonnegative. `ROC` returns a percentage while `Return` returns a ratio. An indicator advances once only when all inputs are valid; the invalid reason and the field type/NULL semantics of the original `DataSeries.Values` are retained. Windows count valid tuples, and cross-timeframe inputs need explicit asof sampling.
+
+Other pointwise and cross-sectional constructors include `Where`, `Clip`, `Sign`, `Gt/Ge/Lt/Le`, `TsSum/TsRank/TsSkew/TsKurt/TsSlope/TsRSquare/TsCorr/TsCov/TsBeta`, `PctRank`, `CsMean/CsSum`, `SectorDemean/SectorZScore`, `QuantileGroupDemean/ZScore/Rank/PctRank`, and the cross-timeframe and benchmark readers `AsOfNode`, `SubTF`, `RefAssetField`, `AsOfRefAssetField` and `AsOfField`.
+
 ## Registration and compilation
 
-runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error registers a Go graph. DefinitionBuilder is func(runner.Config) (*factor.Plan, research.ComboSpec, error). Duplicate names fail; momentum-vol is built in.
+`runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` registers a Go graph. `DefinitionBuilder` is `func(runner.Config) (*factor.Plan, research.ComboSpec, error)`. Duplicate names fail; momentum-vol is built in.
 
-runner.RegisterPortfolioBuilder registers a uniquely versioned PortfolioBuilder accepting Frame, Universe, PortfolioSpec and PortfolioDefinition and returning a target, diagnostics and error. top-bottom-k-v1 is reserved.
+`runner.RegisterPortfolioBuilder(name string, builder runner.PortfolioBuilder) error` registers a uniquely versioned PortfolioBuilder accepting Frame, Universe, PortfolioSpec and PortfolioDefinition and returning a target, diagnostics and error. top-bottom-k-v1 is reserved.
 
 `runner.RegisterPortfolioPolicy(name string, factory runner.PortfolioPolicyFactory) error` registers a complete stateful policy. Names include a version, such as `my-policy-v1`; duplicates fail. Each run/strategy receives a private instance from its factory. `lifecycle-v1` is built in. A builder supplies the ideal portfolio; a policy uses actual positions and pending evidence to propose an admissible target. Explicit builders retain their ideal weights when allocation is omitted.
 
-runner.CompileDefinition uses the same definition resolution as replay/live. Config.Expressions is exclusive with Plan/Definition. Explicit schema, missing-data policy and operator versions define reproducible graph identity.
+`runner.CompileDefinition(c runner.Config)` uses the same definition resolution as replay/live. Config.Expressions is exclusive with Plan/Definition. Explicit schema, missing-data policy and operator versions define reproducible graph identity.
 
 ## A compilable Go definition
 
@@ -73,36 +80,6 @@ run_policy:
     definition: CodeMomentumV1
 ```
 
-## Technical indicators
-
-Technical, order-flow and volatility-estimator functions have matching Go constructors and DSL names (for example `ATR` and `ts.atr`) and all support `Plan.Batch` and incremental `Session`. Beyond the table below the set covers adaptive averages (DEMA/TEMA/HMA/KAMA/ALMA/TRIMA/ER/Kalman1D/Hurst), trend and channel indicators (ADX/DMI/Aroon/Vortex/Donchian/Keltner/Supertrend/SAR/STC/Ichimoku/CHOP/NATR), volume and order flow (CMF/ADL/ADOSC/VolumeDelta/CVD/RollingCVD/TakerBuyRatio) and OHLC volatility (ParkinsonVol/GarmanKlassVol/YangZhangVol). Operator names and arguments are in the [operator reference](../guide/factor.md#expression-operator-reference); formulas, lookbacks and missing-data rules are in the [indicator guide](https://github.com/banbox/banbot/blob/main/doc/factor_indicators.md). Other pointwise and cross-sectional constructors include `Where`, `Clip`, `Sign`, `Gt/Ge/Lt/Le`, `TsSum/TsRank/TsSkew/TsKurt/TsSlope/TsRSquare/TsCorr/TsCov/TsBeta`, `PctRank`, `CsMean/CsSum`, `SectorDemean/SectorZScore`, `QuantileGroupDemean/ZScore/Rank/PctRank`, and the cross-timeframe and benchmark readers `AsOfNode`, `SubTF`, `RefAssetField`, `AsOfRefAssetField` and `AsOfField`. The table lists the base set; inputs are ordinary field/expression nodes and custom columns continue through `DataSeries.Values`. Inputs are ordinary field/expression nodes; custom columns continue through `DataSeries.Values`. The input names h/l/c/v below mean explicit high/low/close/volume nodes.
-
-| Go constructor | DSL functions | Meaning |
-| --- | --- | --- |
-| `SMA(x,n)` | `ts.sma(x,n)` | Arithmetic moving mean |
-| `RMA(x,n)` | `ts.rma(x,n)` | Wilder smoothing, seeded with an n-observation mean |
-| `WMA(x,n)` | `ts.wma(x,n)` | Weights 1 through n, newest weight n |
-| `VWMA(c,v,n)` | `ts.vwma(c,v,n)` | `sum(c*v)/sum(v)` |
-| `RSI(x,n)` | `ts.rsi(x,n)` | Wilder relative strength, 0–100 |
-| `ROC(x,n)` | `ts.roc(x,n)` | Percentage change, `100*(x-prev)/prev` |
-| `MOM(x,n)` | `ts.mom(x,n)` | Absolute change, `x-prev` |
-| `TR(h,l,c)` | `ts.tr(h,l,c)` | True range with previous valid close |
-| `ATR(h,l,c,n)` | `ts.atr(h,l,c,n)` | Wilder smoothing of true range |
-| `CCI(x,n)` | `ts.cci(x,n)` | Commodity channel index of the explicit price expression |
-| `Stoch(h,l,c,n)` | `ts.stoch(h,l,c,n)` | Raw stochastic %K, no extra smoothing |
-| `WillR(h,l,c,n)` | `ts.willr(h,l,c,n)` | Williams %R, normally -100–0 |
-| `OBV(c,v)` | `ts.obv(c,v)` | On-balance volume, initial value is first volume |
-| `MFI(h,l,c,v,n)` | `ts.mfi(h,l,c,v,n)` | Typical-price money flow index |
-| `Highest(x,n)`, `Lowest(x,n)` | `ts.highest(x,n)`, `ts.lowest(x,n)` | Rolling extremes |
-| `MACD(x,fast,slow,signal)` → line, signalLine, hist | `ts.macd(...)`, `ts.macd_signal(...)`, `ts.macd_hist(...)` | Fast-minus-slow EMA, signal EMA, line-minus-signal; histogram has no factor of 2 |
-| `BBands(x,n,up,down)` → upper, middle, lower | `ts.bbands_upper(...)`, `ts.bbands_middle(...)`, `ts.bbands_lower(...)` | SMA ± explicit multiples of population standard deviation |
-
-Every DSL call is scalar. MACD calls all take `(x,fast,slow,signal)`; every Bollinger call takes `(x,n,up,down)`, including middle. Periods must be integers in `[1,10000]`, MACD requires `fast < slow`, and band multipliers must be finite and nonnegative. `ROC` returns 10 for a move from 100 to 110; existing `Return` returns 0.1.
-
-New indicators advance only on complete valid input tuples. An invalid dependency propagates its original validity and skips that observation without resetting state. ROC/MOM periods count valid tuples; existing Return/Lag keep their original observation-position behavior. Flat Stoch is 50; flat RSI follows tav at 100; zero negative MFI flow remains undefined. Undefined NaN results retain `Warmup` validity; infinite results have `NonFinite` validity.
-
-Lookback is n-1 for rolling averages/extremes/bands, CCI, Stoch, WillR and MFI; n for RSI/ROC/MOM/ATR; 1 for TR; 0 for OBV; slow-1 for MACD line; slow+signal-2 for signal/hist. Upstream lookbacks accumulate, and missing observations can extend elapsed warmup. Continue the same Session across chunks for recursive state. See the repository [indicator guide](https://github.com/banbox/banbot/blob/main/doc/factor_indicators.md) for examples and retention formulas.
-
 ## Simple registration and statistical arbitrage
 
 `runner.RegisterFactor(name string, build func(runner.FactorContext) (runner.FactorSpec, error)) error` registers a simple cross-sectional factor. `FactorContext` provides node constructors such as `Open/High/Low/Close/Volume/Quote/BuyVolume`, `Field`, `SourceField`, `RefField`, `RefSourceField`, `SubTF` and `SectorCode` (described in the [guide](../guide/factor.md#cross-section-factor-in-one-call)), and `Params` reads parameters. Check both the registration error and `Params.Err()` in the builder. `FactorSpec.Outputs` contains named nodes; omitted Combine uses equal weights.
@@ -125,7 +102,7 @@ Statistical arbitrage registrations (see [Statistical Arbitrage & Carry](../guid
 
 ## Configuration ownership
 
-runner.CloneConfig(c Config) (Config, error) owns chunks, snapshot Universe lists/maps, expressions, combo, manifest and execution instruments. It preserves list order, duplicates and nil/empty distinctions. One JSON serialization check retains NaN/Inf rejection.
+`runner.CloneConfig(c Config) (Config, error)` owns chunks, snapshot Universe lists/maps, expressions, combo, manifest and execution instruments. It preserves list order, duplicates and nil/empty distinctions. One JSON serialization check retains NaN/Inf rejection.
 
 Plan, ComputationGroup, PortfolioBuilder, PolicyContext, HistoricalInput, ObserveBatch and the internal timeline remain borrowed. Copying opens no input/account and does not replace ValidateReplayConfig/ValidateLiveConfig. Owners keep borrowed services usable until all drivers Join. expr.CloneSpec, research.CloneComboSpec and research.CloneManifestSpec expose the corresponding container copies; policy maps, override pointers and policy_params are also copied.
 
@@ -148,15 +125,15 @@ This is the signature of `factor.PortfolioPolicy`. PortfolioContext supplies a f
 | `nav-fraction` | Signed fraction of strategy NAV |
 | `absolute-quantity` | Signed standard asset quantity, rather than contract count |
 
-Full zeros omitted previous assets; Patch retains omitted targets. Identity includes strategy, account, budget, sequence, frozen snapshot and validity window; policies must preserve it. `PortfolioTargetFromWeights` adapts legacy TargetPortfolio. `AsWeightPortfolio` accepts weight-only targets and rejects absolute quantities. Outputs consuming quantities implement `runner.AllocationOutput`; JSONL uses `allocation-decision` / `allocation-accepted`.
+Full zeros omitted previous assets; Patch retains omitted targets. Identity includes strategy, account, budget, sequence, frozen snapshot and validity window; policies must preserve it. `PortfolioTargetFromWeights` converts a TargetPortfolio of weights into a target. `AsWeightPortfolio` accepts weight-only targets and rejects absolute quantities. Outputs consuming quantities implement `runner.AllocationOutput`; JSONL uses `allocation-decision` / `allocation-accepted`.
 
 `runner.PolicySink` supplies PolicyEvidence and AcceptProposal. The weights Book supplies its own evidence/admission; events/live use the account owner. Pure research has no default position book: an embedding that enables a policy must supply an allocation-capable PolicySink. Ordinary CLI `research` cannot acquire this capability through YAML alone.
 
 The owner atomically admits the plan, target and checkpoint with StateVersion/LedgerCursor fences. Changed evidence triggers a new proposal using the same frozen Frame. State-only changes also use a transaction. Repeated admission verifies content; conflicts fail. Recovery restores persisted sequences, checkpoint, previous target and fill provenance. Sending can fail after admission; the accepted receipt remains valid and cannot be rolled back or treated as a fill.
 
-Live execution scope retains price/funding subscriptions for actual positions, pending orders and active cohorts. Leaving the selection Universe retains tail positions until zero and settled. Cohorts track aggregate execution contributions and conserve internal net transfers. Separate batch execution lots, strict per-batch fill deadlines and per-batch PnL are future extensions.
+Live execution scope retains price/funding subscriptions for actual positions, pending orders and active cohorts. Leaving the selection Universe retains tail positions until zero and settled. Cohorts track aggregate execution contributions and conserve internal net transfers. Separate batch execution lots, strict per-batch fill deadlines and per-batch PnL are not provided.
 
-See the [lifecycle guide](../guide/factor.md#independent-rebalancing-and-holding-lifecycle) for defaults, modes and examples. Omitting policy preserves the legacy builder, weight contract and configuration identity.
+See the [lifecycle guide](../guide/factor.md#independent-rebalancing-and-holding-lifecycle) for defaults, modes and examples. Without an explicit policy the weight-only target of the builder is used directly and the configuration identity contains no policy.
 
 ## Multiple horizons and historical combination
 
@@ -183,7 +160,7 @@ ColumnMetrics.RankAutocorrelation compares adjacent reference sections; Decay() 
 | `FactorRegistry` / `OpenTrialLedger` / `CompareTrials` / `RandomBaselineScores` | Versioned metadata, JSONL trials, separate training/out-of-sample metrics and repeatable random baselines |
 | `NewResearchCache` | Byte-budget LRU with copied reads/writes and manifest/algorithm/schema/universe/revision/window identity |
 
-Model builders produce predicted ideal portfolios. Lifecycle retain/dropout still uses the base score by default; supply matching predicted scores through PolicyContext when needed. Risk builders have no history state; turnover limits require a policy or OptimizePortfolio.Previous. Infeasible results must not become targets, and global optimality is not promised. Third-party ML/solver backends require registered extensions; no default dependency is added.
+Model builders produce predicted ideal portfolios. Lifecycle retain/dropout still uses the base score by default; supply matching predicted scores through PolicyContext when needed. Risk builders have no history state; turnover limits require a policy or OptimizePortfolio.Previous. Infeasible results must not become targets, and global optimality is not promised. Third-party ML/solver backends require registered extensions and are not default dependencies.
 
 Reports do not infer fill age from target admission. Do not invent BatchID attribution when aggregate lots cannot prove it. Ordinary CLI does not automatically collect complete per-batch fill reports. Trial corruption/content conflicts refuse recovery and preserve the file; multiple processes require external owner serialization. CompareTrials does not select models by sorting out-of-sample performance.
 
@@ -195,13 +172,13 @@ Fuller Go examples are in `doc/factor_research_extensions.md`. Costs, capacity a
 
 Embedded data assembly uses `runtime.CompileFactorsLivePlan`, `SubscribeFactorsLive`, `InstallFactorsLive` and `BindFactorsLive`. CLI defaults to Hub: omitted `execution.live_provider`, `banexg` or `hub` selects the local private socket. `runner.NewHubAccountSink` uses the Hub account application interface; robots do not own accounts.
 
-Custom production embedding uses `entry.RegisterFactorLiveBinding` to provide transport, metadata, revision/funding and account evidence, and cannot mix with Hub in one robot. Live `env: dry_run` permits only Hub paper; `trade --dry-run` is historical replay. Live rejects all history combinations, source-event decisions and replay-only option/terminal settlement features. There is no completed real-venue production acceptance guarantee. See [Shared accounts](../guide/execution.md) for operation and recovery.
+Custom production embedding uses `entry.RegisterFactorLiveBinding` to provide transport, metadata, revision/funding and account evidence, and cannot mix with Hub in one robot. Live `env: dry_run` permits only Hub paper; `trade --dry-run` is historical replay. Live rejects all history combinations, source-event decisions and replay-only option/terminal settlement features. A completed real-venue production acceptance is not guaranteed. See [Shared accounts](../guide/execution.md) for operation and recovery.
 
 ## Data and output
 
 VersionRecord retains event/visibility/reception times, revisions and typed Values. Snapshot getter copies are ownership boundaries; arbitrary columns and NULL must remain. Session and Batch differ in recursive-history semantics.
 
-Manifest records code, plan, Universe, visibility, input references, labels and execution assumptions. It is not a raw-record clone. Result.Unresolved retains immature labels. Account event/posting Gob and legacy time-series orders.gob have different audit/report contracts.
+Manifest records code, plan, Universe, visibility, input references, labels and execution assumptions. It is not a raw-record clone. Result.Unresolved retains immature labels. Account event/posting Gob is the account audit output and the time-series orders.gob is an order report; they are not interchangeable.
 
 ## Result fields and report boundaries
 

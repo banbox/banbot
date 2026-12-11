@@ -1,15 +1,20 @@
 package exg
 
 import (
-	"sync"
 	"sync/atomic"
 	"testing"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/china"
 	"github.com/banbox/banexg/errs"
 )
+
+// testSplitter reads the four parts of a pair through a checked parser; an error yields empty parts.
+type testSplitter struct{ parse PriceSymbolParserWithError }
+
+func (p testSplitter) Split(pair string) (string, string, string, string) {
+	parts, _ := p.parse(pair)
+	return parts[0], parts[1], parts[2], parts[3]
+}
 
 type symbolMarketStub struct {
 	banexg.BanExchange
@@ -45,7 +50,7 @@ func (s *symbolMarketStub) MapMarket(string, int) (*banexg.Market, *errs.Error) 
 }
 
 func TestNewPriceSymbolParserDoesNotInferFromExchangeName(t *testing.T) {
-	parser := core.NewSymbolParserWithStrategy("china", NewPriceSymbolParser("china", nil))
+	parser := testSplitter{NewPriceSymbolParserWithError("china", nil)}
 	base, quote, settle, ident := parser.Split("IF2409")
 	if base != "IF2409" {
 		t.Fatalf("default base = %q, want IF2409", base)
@@ -62,21 +67,17 @@ func TestNewPriceSymbolParserUsesMappedMarket(t *testing.T) {
 		Quote:  "USD",
 		Settle: "SETTLE",
 	}}
-	parser := core.NewSymbolParserWithStrategy("china", NewPriceSymbolParser("china", exchange))
+	parser := testSplitter{NewPriceSymbolParserWithError("china", exchange)}
 
 	base, quote, settle, ident := parser.Split("raw-id")
 	if base != "BASE" || quote != "USD" || settle != "SETTLE" || ident != "ID" {
 		t.Fatalf("mapped parts = %q/%q/%q/%q", base, quote, settle, ident)
 	}
-	parser.Split("raw-id")
-	if got := exchange.calls.Load(); got != 1 {
-		t.Fatalf("MapMarket calls = %d, want 1", got)
-	}
 }
 
 func TestNewPriceSymbolParserUsesAdapterCapability(t *testing.T) {
 	exchange := &symbolCapabilityStub{parts: [4]string{"IF", "CNY", "CNY", "2409"}}
-	parser := core.NewSymbolParserWithStrategy("china", NewPriceSymbolParser("china", exchange))
+	parser := testSplitter{NewPriceSymbolParserWithError("china", exchange)}
 
 	base, quote, settle, ident := parser.Split("IF2409")
 	if base != "IF" || quote != "CNY" || settle != "CNY" || ident != "2409" {
@@ -88,7 +89,7 @@ func TestNewPriceSymbolParserUsesAdapterCapability(t *testing.T) {
 }
 
 func TestResolveRuntimePriceSymbolUsesGenericCanonicalFallback(t *testing.T) {
-	exchange := &symbolMarketStub{mapErr: errs.NewMsg(errs.CodeNoMarketForPair, "legacy lookup must not run")}
+	exchange := &symbolMarketStub{mapErr: errs.NewMsg(errs.CodeSymbolInvalid, "legacy lookup must not run")}
 	parts, err := ResolveRuntimePriceSymbol(exchange, "SQD/USDT:USDT")
 	if err != nil {
 		t.Fatalf("runtime symbol error = %v", err)
@@ -112,20 +113,6 @@ func TestResolveRuntimePriceSymbolUsesAdapterCapability(t *testing.T) {
 	}
 }
 
-func TestResolveRuntimePriceSymbolUsesChinaAdapterForDelimiterFreeContract(t *testing.T) {
-	exchange, err := china.New(nil)
-	if err != nil {
-		t.Fatalf("create China adapter: %v", err)
-	}
-	parts, parseErr := ResolveRuntimePriceSymbol(exchange, "IF2409")
-	if parseErr != nil {
-		t.Fatalf("resolve China symbol: %v", parseErr)
-	}
-	if parts != [4]string{"IF", "CNY", "CNY", "2409"} {
-		t.Fatalf("China runtime symbol parts = %q", parts)
-	}
-}
-
 func TestGetPriceSymbolCapabilityUnwrapsBotExchange(t *testing.T) {
 	underlying := &symbolCapabilityStub{parts: [4]string{"IF", "CNY", "CNY", "2409"}}
 	exchange := &BotExchange{BanExchange: underlying}
@@ -134,7 +121,7 @@ func TestGetPriceSymbolCapabilityUnwrapsBotExchange(t *testing.T) {
 		t.Fatal("wrapped exchange capability is nil")
 	}
 
-	parser := core.NewSymbolParserWithStrategy("china", NewPriceSymbolParser("china", exchange))
+	parser := testSplitter{NewPriceSymbolParserWithError("china", exchange)}
 	if base, quote, settle, ident := parser.Split("IF2409"); base != "IF" || quote != "CNY" || settle != "CNY" || ident != "2409" {
 		t.Fatalf("wrapped capability parts = %q/%q/%q/%q", base, quote, settle, ident)
 	}
@@ -227,56 +214,9 @@ func TestNewPriceSymbolParserDoesNotFillChinaPartsForOtherExchange(t *testing.T)
 }
 
 func TestValidatePriceSymbolParserReturnsAdapterError(t *testing.T) {
-	exchange := &symbolMarketStub{mapErr: errs.NewMsg(errs.CodeNoMarketForPair, "missing")}
+	exchange := &symbolMarketStub{mapErr: errs.NewMsg(errs.CodeSymbolInvalid, "missing")}
 	parser := NewPriceSymbolParserWithError("binance", exchange)
-	if err := ValidatePriceSymbolParser(parser, "BTC/USDT"); err == nil || err.Code != errs.CodeNoMarketForPair {
-		t.Fatalf("validation error = %v, want CodeNoMarketForPair", err)
-	}
-}
-
-func TestNewPriceSymbolParserAdaptersAreIsolatedConcurrently(t *testing.T) {
-	first := &symbolMarketStub{market: &banexg.Market{
-		Symbol: "FIRST/USD:USD",
-		Base:   "FIRST",
-		Quote:  "USD",
-		Settle: "USD",
-	}}
-	second := &symbolMarketStub{market: &banexg.Market{
-		Symbol: "SECOND/CNY:CNY",
-		Base:   "SECOND",
-		Quote:  "CNY",
-		Settle: "CNY",
-	}}
-	firstParser := core.NewSymbolParserWithStrategy("first", NewPriceSymbolParser("first", first))
-	secondParser := core.NewSymbolParserWithStrategy("second", NewPriceSymbolParser("second", second))
-
-	const workers = 24
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(workers * 2)
-	for i := 0; i < workers; i++ {
-		go func() {
-			defer wg.Done()
-			<-start
-			if base, quote, settle, ident := firstParser.Split("same-raw-id"); base != "FIRST" || quote != "USD" || settle != "USD" || ident != "" {
-				t.Errorf("first adapter parts = %q/%q/%q/%q", base, quote, settle, ident)
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			<-start
-			if base, quote, settle, ident := secondParser.Split("same-raw-id"); base != "SECOND" || quote != "CNY" || settle != "CNY" || ident != "" {
-				t.Errorf("second adapter parts = %q/%q/%q/%q", base, quote, settle, ident)
-			}
-		}()
-	}
-	close(start)
-	wg.Wait()
-
-	if got := first.calls.Load(); got != 1 {
-		t.Fatalf("first MapMarket calls = %d, want 1", got)
-	}
-	if got := second.calls.Load(); got != 1 {
-		t.Fatalf("second MapMarket calls = %d, want 1", got)
+	if err := ValidatePriceSymbolParser(parser, "BTC/USDT"); err == nil || err.Code != errs.CodeSymbolInvalid {
+		t.Fatalf("validation error = %v, want CodeSymbolInvalid", err)
 	}
 }

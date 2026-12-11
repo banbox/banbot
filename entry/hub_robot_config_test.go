@@ -21,30 +21,40 @@ type robotPublicExchange struct {
 
 func (e *robotPublicExchange) GetMarket(string) (*banexg.Market, *errs.Error) { return e.market, nil }
 func (e *robotPublicExchange) GetExg() *banexg.Exchange {
-	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{}}
+	exchange := &banexg.Exchange{ExgInfo: e.Info()}
 	exchange.CurrenciesByCode = map[string]*banexg.Currency{"USDT": e.currency}
 	return exchange
 }
+func (e *robotPublicExchange) Info() *banexg.ExgInfo { return &banexg.ExgInfo{ID: "fixture"} }
 
 func TestRobotPublicBindingHasNoPrivateExecutionAndPreservesFields(t *testing.T) {
-	market := &banexg.Market{ID: "BTCUSDTPERP", Symbol: "BTC/USDT:USDT", Contract: true, Linear: true, Swap: true, Settle: "USDT", ContractSize: 1, Precision: &banexg.Precision{Amount: 0.001, ModeAmount: banexg.PrecModeTickSize, Price: 2, ModePrice: banexg.PrecModeDecimalPlace}, Limits: &banexg.MarketLimits{Amount: &banexg.LimitRange{Min: 0.001}, Cost: &banexg.LimitRange{Min: 5}}}
+	market := &banexg.Market{ID: "BTCUSDTPERP", Symbol: "BTC/USDT:USDT", Contract: true, Linear: true, Swap: true, Settle: "USDT", ContractSize: 1, Precision: &banexg.Precision{Amount: 0.001, ModeAmount: banexg.PrecModeTickSize, Price: 2, ModePrice: banexg.PrecModeDecimalPlace}, Limits: banexg.MarketLimits{Amount: banexg.LimitRange{Min: 0.001}, Cost: banexg.LimitRange{Min: 5}}}
 	currency := &banexg.Currency{Code: "USDT", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}
 	exchange := &robotPublicExchange{market: market, currency: currency}
-	unit, err := execution.InstrumentFromBanexgMarket("BTC", market, currency)
+	unit, err := execution.InstrumentFromBanexgMarket("BTC", market, currency, banexgRules("fixture", market))
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: "dry_run", MarketType: "linear", Exchange: &config.ExchangeConfig{Name: "fixture", Items: map[string]map[string]any{"private": {"secret": "must-not-leak"}}}, Accounts: map[string]*config.AccountConfig{"a": {}}}, t.TempDir(), "")
+	unit = unit.Plain() // a declaration read from YAML carries explicit units and no rule set
+	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: "dry_run", Markets: config.SingleMarket("crypto", "fixture", "linear"), Venues: map[string]map[string]any{"private": {"secret": "must-not-leak"}}, Accounts: map[string]*config.AccountConfig{"a": {}}}, t.TempDir(), "")
 	public, err := robotPublicSnapshot(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if public.View().Accounts != nil || public.View().Exchange.Items != nil || snapshot.View().Accounts == nil || snapshot.View().Exchange.Items == nil {
+	if public.View().Accounts != nil || public.View().Venues != nil || snapshot.View().Accounts == nil || snapshot.View().Venues == nil {
 		t.Fatal("credentials retained or original snapshot mutated")
 	}
 	c := runner.Config{AccountID: "a", Manifest: runner.Config{}.Manifest, Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"custom": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]execution.Instrument{1: unit}}}
 	c.Manifest.Currency = "USDT"
-	binding, err := robotPublicBinding(context.Background(), exchange, public, c)
+	markets := fakeAccountMarkets(exchange, "linear", "a")
+	venue, venueErr := resolveAccountVenue(snapshot.View(), markets, "a")
+	if venueErr != nil {
+		t.Fatal(venueErr)
+	}
+	if venue.Identity("dry_run") != "fixture/linear/dry_run" {
+		t.Fatalf("venue session identity = %q", venue.Identity("dry_run"))
+	}
+	binding, err := robotPublicBinding(context.Background(), venue, markets, public, &c)
 	if err != nil {
 		t.Fatal(err)
 	}

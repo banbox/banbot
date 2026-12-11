@@ -58,7 +58,7 @@ func (h *apiHandlers) startGatewayLink(ctx context.Context, cfg config.GatewayLi
 }
 
 func (h *apiHandlers) newGatewayLink(cfg config.GatewayLinkConfig, market *dashboardMarket) (*gatewayLink, error) {
-	if !h.runtime() || !gateway.ValidIdentity(h.deps.DefaultAccount) {
+	if !gateway.ValidIdentity(h.deps.DefaultAccount) {
 		return nil, errors.New("gateway link requires a bound runtime account")
 	}
 	if !gateway.ValidIdentity(cfg.NodeID) {

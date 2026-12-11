@@ -24,9 +24,12 @@ func hubAdditionalRegistration(account *execution.SharedAccount, initial HubAcco
 			}) {
 				return errors.New("hub: additional robot requires host instrument expansion")
 			}
+			if initial.Markets[unit.Symbol] != incoming.Markets[unit.Symbol] {
+				return errors.New("hub: additional robot declares another market for a host instrument")
+			}
 		}
 		baseline := func(c HubAccountConfig) ([]byte, error) {
-			c.Capital, c.Instruments, c.Risk.StrategyGrossLimits = nil, nil, nil
+			c.Capital, c.Instruments, c.Markets, c.Risk.StrategyGrossLimits = nil, nil, nil, nil
 			return json.Marshal(c)
 		}
 		want, err := baseline(initial)

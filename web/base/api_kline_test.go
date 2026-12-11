@@ -14,12 +14,13 @@ func TestResolveSeriesQueryInfoProjectsRegisteredFields(t *testing.T) {
 		{Name: "rate", Type: "float"},
 		{Name: "label", Type: "string"},
 	})
-	if err := data.RegisterFuncDataSource(info,
+	catalog := data.NewDataSourceCatalog()
+	if err := catalog.RegisterFuncDataSource(info,
 		func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	got, fields, err := resolveSeriesQueryInfo(info.Name, "1h", []string{"label"})
+	got, fields, err := resolveSeriesQueryInfoWithCatalog(catalog, info.Name, "1h", []string{"label"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,16 +30,17 @@ func TestResolveSeriesQueryInfoProjectsRegisteredFields(t *testing.T) {
 	if len(fields) != 1 || fields[0] != "label" {
 		t.Fatalf("unexpected selected fields: %v", fields)
 	}
-	if _, _, err := resolveSeriesQueryInfo(info.Name, "1h", []string{"missing"}); err == nil {
+	if _, _, err := resolveSeriesQueryInfoWithCatalog(catalog, info.Name, "1h", []string{"missing"}); err == nil {
 		t.Fatal("expected unknown field error")
 	}
-	if _, _, err := resolveSeriesQueryInfo(info.Name, "5m", nil); err == nil {
+	if _, _, err := resolveSeriesQueryInfoWithCatalog(catalog, info.Name, "5m", nil); err == nil {
 		t.Fatal("expected timeframe mismatch error")
 	}
 }
 
 func TestResolveSeriesQueryInfoBuildsKlineMetadata(t *testing.T) {
-	info, fields, err := resolveSeriesQueryInfo("kline", "15m", []string{"close", "trade_num"})
+	catalog := data.NewDataSourceCatalog()
+	info, fields, err := resolveSeriesQueryInfoWithCatalog(catalog, "kline", "15m", []string{"close", "trade_num"})
 	if err != nil {
 		t.Fatal(err)
 	}

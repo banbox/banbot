@@ -16,34 +16,35 @@ import (
 	"github.com/sasha-s/go-deadlock"
 )
 
-// newEntryRuntime is a test-only adapter for exercising the legacy facade's
-// runtime construction. Production entrypoints use explicitEntrySession and
-// never need to rebuild a Runtime from package globals.
-func newEntryRuntime(process *runtime.Process, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
+// entryRuntimeIdentity is the explicit composition of a test runtime: its configuration, directories, active
+// pairs and (optionally) the venue session of its one market.
+type entryRuntimeIdentity struct {
+	exchange banexg.BanExchange
+	cfg      *config.Config
+	dataDir  string
+	pairs    []string
+}
+
+// newEntryRuntime is a test-only adapter building a Runtime from an explicit
+// composition.
+func newEntryRuntime(process *runtime.Process, mode string, startAt int64, id entryRuntimeIdentity) (*runtime.Runtime, *errs.Error) {
+	cfg := id.cfg
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
 	rt, err := process.NewRuntime(runtime.Options{
-		Context:      core.Ctx,
-		Config:       &config.Data,
-		DataDir:      config.GetDataDirSafe(),
-		StrategyDir:  config.GetStratDir(),
-		Mode:         mode,
-		Env:          core.RunEnv,
-		StartAt:      startAt,
-		Exchange:     exg.Default,
-		Storage:      orm.CurrentStorage(),
-		ExchangeName: core.ExgName,
-		Market:       core.Market,
-		ContractType: core.ContractType,
-		Pairs:        config.Pairs,
+		Context: core.Ctx,
+		Config:  cfg,
+		DataDir: id.dataDir,
+		Mode:    mode,
+		Env:     core.RunEnv,
+		StartAt: startAt,
+		Markets: exg.MarketsOf(id.exchange),
+		Storage: orm.CurrentStorage(),
+		Pairs:   id.pairs,
 	})
 	if err != nil {
 		return nil, errs.New(errs.CodeRunTime, err)
-	}
-	for _, item := range orm.GetExSymbols(core.ExgName, core.Market) {
-		if cacheErr := rt.Symbols.CacheExSymbolChecked(item); cacheErr != nil {
-			rt.Close()
-			rt.Join()
-			return nil, errs.New(errs.CodeRunTime, cacheErr)
-		}
 	}
 	return rt, nil
 }
@@ -84,12 +85,11 @@ func TestOpenExplicitEntrySessionDoesNotChangeProcessDeadlockOptions(t *testing.
 		ConfigData: `
 name: isolated
 env: dry_run
-exchange:
-  name: binance
-market_type: linear
+markets:
+  crypto: {venue: binance, type: linear}
+base_currency: USDT
 time_start: "2024-01-01"
 time_end: "2024-01-02"
-stake_currency: [USDT]
 pairs: [BTC]
 accounts:
   default: {}
@@ -110,36 +110,37 @@ database:
 }
 
 func TestNewEntryRuntimeUsesExplicitOptionsAndLifecycle(t *testing.T) {
-	oldData, oldDataDir, oldPairs := config.Data, config.DataDir, config.Pairs
-	oldRunEnv, oldExgName, oldMarket, oldContractType, oldCtx := core.RunEnv, core.ExgName, core.Market, core.ContractType, core.Ctx
+	oldRunEnv, oldCtx := core.RunEnv, core.Ctx
 	t.Cleanup(func() {
-		config.Data, config.DataDir, config.Pairs = oldData, oldDataDir, oldPairs
-		core.RunEnv, core.ExgName, core.Market, core.ContractType, core.Ctx = oldRunEnv, oldExgName, oldMarket, oldContractType, oldCtx
+		core.RunEnv, core.Ctx = oldRunEnv, oldCtx
 	})
 
-	config.Data = config.Config{
-		Env:      "config-env",
-		Pairs:    []string{"configured-pair"},
-		Exchange: &config.ExchangeConfig{Name: "config-exchange"},
-	}
-	config.DataDir = t.TempDir()
-	config.Pairs = []string{"active-pair"}
+	dataDir := t.TempDir()
 	core.RunEnv = core.RunEnvTest
-	core.ExgName = "explicit-exchange"
-	core.Market = "explicit-market"
-	core.ContractType = "explicit-contract"
+	// the venue session is explicit; the `markets` of the configuration name another venue
+	identity := entryRuntimeIdentity{
+		exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "explicitvenue", MarketType: banexg.MarketLinear}}),
+		cfg: &config.Config{
+			Env:     "config-env",
+			Pairs:   []string{"configured-pair"},
+			Markets: config.SingleMarket("crypto", "configvenue", banexg.MarketSpot),
+		},
+		dataDir: dataDir,
+		pairs:   []string{},
+	}
 
 	process := runtime.NewProcess()
-	rt, err := newEntryRuntime(process, core.RunModeLive, 123)
+	rt, err := newEntryRuntime(process, core.RunModeLive, 123, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rt.Core.RunMode != core.RunModeLive || rt.Core.RunEnv != core.RunEnvTest ||
-		rt.Core.ExgName != "explicit-exchange" || rt.Core.Market != "explicit-market" ||
-		rt.Core.ContractType != "explicit-contract" || rt.Core.Pairs[0] != "active-pair" {
+	refs := rt.Core.MarketRefs()
+	if rt.Core.RunMode != core.RunModeLive || rt.Core.RunEnv != core.RunEnvTest || len(refs) != 1 ||
+		refs[0].DataVenue != "explicitvenue" || refs[0].TradeVenue != "explicitvenue" ||
+		refs[0].Type != banexg.MarketLinear || len(rt.Core.Pairs) != 0 {
 		t.Fatalf("runtime options were not explicit: %#v", rt.Core)
 	}
-	if rt.Config.DataDir != config.DataDir || rt.Config.View().Pairs[0] != "configured-pair" {
+	if rt.Config.DataDir != dataDir || rt.Config.View().Pairs[0] != "configured-pair" {
 		t.Fatalf("runtime config snapshot = %#v", rt.Config)
 	}
 	rt.Batch.SetLastBatchMS(123)
@@ -155,20 +156,14 @@ func TestNewEntryRuntimeUsesExplicitOptionsAndLifecycle(t *testing.T) {
 }
 
 func TestEntryRuntimesShareSessionProcess(t *testing.T) {
-	oldData, oldDataDir, oldExgName, oldMarket := config.Data, config.DataDir, core.ExgName, core.Market
-	t.Cleanup(func() {
-		config.Data, config.DataDir = oldData, oldDataDir
-		core.ExgName, core.Market = oldExgName, oldMarket
-	})
-	config.DataDir = t.TempDir()
-	core.ExgName, core.Market = "test", "spot"
+	identity := entryRuntimeIdentity{dataDir: t.TempDir()}
 
 	process := runtime.NewProcess()
-	first, err := newEntryRuntime(process, core.RunModeBackTest, 1)
+	first, err := newEntryRuntime(process, core.RunModeBackTest, 1, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := newEntryRuntime(process, core.RunModeBackTest, 2)
+	second, err := newEntryRuntime(process, core.RunModeBackTest, 2, identity)
 	if err != nil {
 		first.Close()
 		t.Fatal(err)
@@ -183,63 +178,18 @@ func TestEntryRuntimesShareSessionProcess(t *testing.T) {
 	}
 }
 
-func TestNewEntryRuntimeRejectsSeedSIDConflict(t *testing.T) {
-	oldData, oldDataDir, oldExgName, oldMarket := config.Data, config.DataDir, core.ExgName, core.Market
-	t.Cleanup(func() {
-		config.Data, config.DataDir = oldData, oldDataDir
-		core.ExgName, core.Market = oldExgName, oldMarket
-	})
-	config.Data = config.Config{}
-	config.DataDir = t.TempDir()
-	core.ExgName, core.Market = "binance", "spot"
-
-	restoreFirst, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 7, Exchange: core.ExgName, Market: core.Market, Symbol: "BTC/USDT",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	process := runtime.NewProcess()
-	first, runtimeErr := newEntryRuntime(process, core.RunModeBackTest, 1)
-	if runtimeErr != nil {
-		restoreFirst()
-		t.Fatal(runtimeErr)
-	}
-	t.Cleanup(first.Close)
-	restoreFirst()
-
-	restoreSecond, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 7, Exchange: core.ExgName, Market: core.Market, Symbol: "ETH/USDT",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(restoreSecond)
-
-	second, runtimeErr := newEntryRuntime(process, core.RunModeBackTest, 2)
-	if runtimeErr == nil {
-		second.Close()
-		t.Fatal("entry startup discarded a conflicting SID reservation")
-	}
-}
-
 func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
-	oldData, oldDataDir, oldExgName, oldMarket, oldExchange := config.Data, config.DataDir, core.ExgName, core.Market, exg.Default
-	t.Cleanup(func() {
-		config.Data, config.DataDir = oldData, oldDataDir
-		core.ExgName, core.Market = oldExgName, oldMarket
-		exg.Default = oldExchange
-	})
-	config.DataDir = t.TempDir()
-	core.ExgName, core.Market = "test", "spot"
-	exg.Default = &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: "spot"}}
+	identity := entryRuntimeIdentity{
+		exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: "spot"}}),
+		dataDir:  t.TempDir(),
+	}
 
 	process := runtime.NewProcess()
-	backtestRuntime, err := newEntryRuntime(process, core.RunModeBackTest, 100)
+	backtestRuntime, err := newEntryRuntime(process, core.RunModeBackTest, 100, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	liveRuntime, err := newEntryRuntime(process, core.RunModeLive, 200)
+	liveRuntime, err := newEntryRuntime(process, core.RunModeLive, 200, identity)
 	if err != nil {
 		backtestRuntime.Close()
 		t.Fatal(err)
@@ -270,9 +220,11 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 		t.Fatal("live runner did not retain its runtime dependencies")
 	}
 
+	btc := &orm.Instrument{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	backtestRuntime.Symbols.Cache(btc)
 	if !backtest.FeedDataSeries(&orm.DataSeries{
 		TimeMS: 300, TimeFrame: "1m", IsWarmUp: true,
-		ExSymbol: &orm.ExSymbol{Symbol: "BTC/USDT"},
+		Ins: btc,
 		Values: map[string]any{
 			"open": 10.0, "high": 12.0, "low": 9.0, "close": 11.0, "volume": 1.0,
 		},
@@ -280,7 +232,7 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 		t.Fatal("backtest runner rejected isolated runtime event")
 	}
 	if backtestRuntime.Clock.TimeMS() != 60_300 ||
-		backtestRuntime.Market.Prices.GetLastBarPriceAt("BTC/USDT") != 11 ||
+		backtestRuntime.Market.Prices.GetLastBarPriceAt(1) != 11 ||
 		backtestRuntime.Batch.LastBatchMS() != 60_300 {
 		t.Fatal("backtest runner did not consume its typed clock, market, and batch state")
 	}
@@ -289,7 +241,7 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 	backtestRuntime.Core.CheckWallets = true
 	backtestRuntime.Batch.SetLastBatchMS(333)
 	if liveRuntime.Clock.TimeMS() == 111 || !liveRuntime.Core.BotRunning || liveRuntime.Core.CheckWallets ||
-		liveRuntime.Market.Prices.GetLastBarPriceAt("BTC/USDT") != -1 || liveRuntime.Batch.LastBatchMS() != 0 {
+		liveRuntime.Market.Prices.GetLastBarPriceAt(1) != -1 || liveRuntime.Batch.LastBatchMS() != 0 {
 		t.Fatal("backtest runtime state leaked into the live runner")
 	}
 	if backtest.TimeMS() != 111 || liveTrader.TimeMS() < 1_000_000_000_000 {

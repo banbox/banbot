@@ -13,18 +13,18 @@ import (
 )
 
 func TestHourOnlySymbolsFromSubs(t *testing.T) {
-	a := &orm.ExSymbol{ID: 1, Symbol: "A"}
-	b := &orm.ExSymbol{ID: 2, Symbol: "B"}
-	c := &orm.ExSymbol{ID: 3, Symbol: "C"}
+	a := &orm.Instrument{ID: 1, Symbol: "A"}
+	b := &orm.Instrument{ID: 2, Symbol: "B"}
+	c := &orm.Instrument{ID: 3, Symbol: "C"}
 	subs := []*strat.DataSub{
-		{Source: orm.SeriesSourceKline, ExSymbol: a, TimeFrame: "1h"},
-		{Source: orm.SeriesSourceKline, ExSymbol: a, TimeFrame: "4h"},
-		{Source: orm.SeriesSourceKline, ExSymbol: b, TimeFrame: "1h"},
-		{Source: orm.SeriesSourceKline, ExSymbol: b, TimeFrame: "15m"}, // sub-hour wins
-		{Source: "", ExSymbol: c, TimeFrame: "1d"},                     // default source is kline
-		{Source: "funding_rate", ExSymbol: b, TimeFrame: "1m"},         // non-kline ignored
+		{Source: orm.SeriesSourceKline, Ins: a, TimeFrame: "1h"},
+		{Source: orm.SeriesSourceKline, Ins: a, TimeFrame: "4h"},
+		{Source: orm.SeriesSourceKline, Ins: b, TimeFrame: "1h"},
+		{Source: orm.SeriesSourceKline, Ins: b, TimeFrame: "15m"}, // sub-hour wins
+		{Source: "", Ins: c, TimeFrame: "1d"},                     // default source is kline
+		{Source: "funding_rate", Ins: b, TimeFrame: "1m"},         // non-kline ignored
 		nil,
-		{ExSymbol: nil, TimeFrame: "1h"},
+		{Ins: nil, TimeFrame: "1h"},
 	}
 	got := hourOnlySymbolsFromSubs(subs)()
 	if len(got) != 2 || got[1] != a || got[3] != c || got[2] != nil {

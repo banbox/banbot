@@ -2,6 +2,7 @@ package orm
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/calendar"
 	"sort"
 	"strings"
 
@@ -216,7 +217,11 @@ func MergeSeriesFields(groups ...[]string) []string {
 }
 
 type SeriesBinding struct {
-	Table      string
+	Table string
+	// PerFamily marks a kline extension binding: Table is the bar table of the default family (the real
+	// table the binding resolves to for an instrument of that family), and every operation resolves the
+	// bar table of the target instrument's own family (bar_<family>_<tf>) instead.
+	PerFamily  bool
 	TimeColumn string
 	EndColumn  string
 	SIDColumn  string
@@ -267,7 +272,7 @@ type DataSeries struct {
 	Closed    bool
 	IsWarmUp  bool
 	Values    map[string]any
-	ExSymbol  *ExSymbol
+	Ins       *Instrument
 	Adj       *AdjInfo
 	// aggRows is the original input for an unfinished aggregate bucket. It is
 	// deliberately private: it is runtime bookkeeping, not a user field, and
@@ -280,23 +285,23 @@ type DataSeries struct {
 // version-store record is).
 func (s *DataSeries) HasNoAggRows() bool { return s.aggRows == nil }
 
-func ResolveSeriesExSymbol(evt *DataSeries, extras ...*ExSymbol) *ExSymbol {
+func ResolveSeriesExSymbol(evt *DataSeries, extras ...*Instrument) *Instrument {
 	return resolveSeriesExSymbol(nil, evt, extras...)
 }
 
 // ResolveSeriesExSymbolWithSymbolState resolves SID-only series against the
 // supplied runtime catalog. A non-nil state never consults the legacy catalog;
 // the nil-state wrapper above preserves the old facade for legacy callers.
-func ResolveSeriesExSymbolWithSymbolState(state *SymbolState, evt *DataSeries, extras ...*ExSymbol) *ExSymbol {
+func ResolveSeriesExSymbolWithSymbolState(state *Catalog, evt *DataSeries, extras ...*Instrument) *Instrument {
 	return resolveSeriesExSymbol(state, evt, extras...)
 }
 
-func resolveSeriesExSymbol(state *SymbolState, evt *DataSeries, extras ...*ExSymbol) *ExSymbol {
+func resolveSeriesExSymbol(state *Catalog, evt *DataSeries, extras ...*Instrument) *Instrument {
 	if evt == nil {
 		return nil
 	}
-	if evt.ExSymbol != nil {
-		return evt.ExSymbol
+	if evt.Ins != nil {
+		return evt.Ins
 	}
 	for _, exs := range extras {
 		if exs != nil {
@@ -304,15 +309,12 @@ func resolveSeriesExSymbol(state *SymbolState, evt *DataSeries, extras ...*ExSym
 		}
 	}
 	if evt.Sid > 0 {
-		if state != nil {
-			return state.GetSymbolByID(evt.Sid)
-		}
-		return GetSymbolByID(evt.Sid)
+		return state.BySID(evt.Sid)
 	}
 	return nil
 }
 
-func (evt *DataSeries) CloneWithExSymbol(exs *ExSymbol) *DataSeries {
+func (evt *DataSeries) CloneWithExSymbol(exs *Instrument) *DataSeries {
 	if evt == nil {
 		return nil
 	}
@@ -320,7 +322,7 @@ func (evt *DataSeries) CloneWithExSymbol(exs *ExSymbol) *DataSeries {
 	if exs == nil {
 		exs = ResolveSeriesExSymbol(evt)
 	}
-	cp.ExSymbol = exs
+	cp.Ins = exs
 	if cp.Sid == 0 && exs != nil {
 		cp.Sid = exs.ID
 	}
@@ -335,13 +337,13 @@ func (evt *DataSeries) Symbol() string {
 	return exs.Symbol
 }
 
-func (evt *DataSeries) EnsureExSymbol(extras ...*ExSymbol) *ExSymbol {
+func (evt *DataSeries) EnsureExSymbol(extras ...*Instrument) *Instrument {
 	if evt == nil {
 		return nil
 	}
 	exs := ResolveSeriesExSymbol(evt, extras...)
 	if exs != nil {
-		evt.ExSymbol = exs
+		evt.Ins = exs
 		if evt.Sid == 0 {
 			evt.Sid = exs.ID
 		}
@@ -390,8 +392,17 @@ func (evt *DataSeries) VolumeValue() (float64, error) {
 	return evt.FloatValue("volume")
 }
 
+// QuoteValue is the turnover of the bar: the column of the instrument's bar family fed by Kline.Quote (quote
+// for crypto, amount for stocks and futures), zero when it is absent, NULL or the family has none.
 func (evt *DataSeries) QuoteValue() float64 {
-	val, _ := evt.FloatValueDefault("quote")
+	if evt == nil {
+		return 0
+	}
+	field := evt.Ins.BarFamily().quote
+	if field == "" {
+		return 0
+	}
+	val, _ := evt.FloatValueDefault(field)
 	return val
 }
 
@@ -424,7 +435,10 @@ func NormalizeSeriesSource(source string) string {
 	return source
 }
 
-func NewDataSeriesFromKline(exs *ExSymbol, tf string, bar *banexg.Kline, adj *AdjInfo, isWarmUp, closed bool) *DataSeries {
+// NewDataSeriesFromKline wraps a K-line labelled by its bar start; its Values are the columns of the
+// instrument's bar family fed by the Kline (see BarFamily.KlineValues), the other family columns are absent. EndMS is the real end of the bar on the
+// instrument's calendar (an explicit calendar may be passed for instruments no catalog published).
+func NewDataSeriesFromKline(exs *Instrument, tf string, bar *banexg.Kline, adj *AdjInfo, isWarmUp, closed bool, cals ...*calendar.Calendar) *DataSeries {
 	if bar == nil {
 		return nil
 	}
@@ -432,26 +446,21 @@ func NewDataSeriesFromKline(exs *ExSymbol, tf string, bar *banexg.Kline, adj *Ad
 	if exs != nil {
 		sid = exs.ID
 	}
+	cal := exs.Calendar()
+	if len(cals) > 0 && cals[0] != nil {
+		cal = cals[0]
+	}
 	return &DataSeries{
 		Source:    SeriesSourceKline,
 		Sid:       sid,
 		TimeMS:    bar.Time,
-		EndMS:     bar.Time + int64(utils2.TFToSecs(tf))*1000,
+		EndMS:     cal.BarEnd(int64(utils2.TFToSecs(tf))*1000, bar.Time),
 		TimeFrame: tf,
 		Closed:    closed,
 		IsWarmUp:  isWarmUp,
-		Values: map[string]any{
-			"open":       bar.Open,
-			"high":       bar.High,
-			"low":        bar.Low,
-			"close":      bar.Close,
-			"volume":     bar.Volume,
-			"quote":      bar.Quote,
-			"buy_volume": bar.BuyVolume,
-			"trade_num":  bar.TradeNum,
-		},
-		ExSymbol: exs,
-		Adj:      adj,
+		Values:    exs.BarFamily().KlineValues(bar),
+		Ins:       exs,
+		Adj:       adj,
 	}
 }
 
@@ -459,9 +468,9 @@ func NewDataSeriesFromInfoKline(bar *InfoKline) *DataSeries {
 	if bar == nil || bar.PairTFKline == nil {
 		return nil
 	}
-	var exs *ExSymbol
+	var exs *Instrument
 	if bar.Adj != nil {
-		exs = bar.Adj.ExSymbol
+		exs = bar.Adj.Instrument
 	}
 	evt := NewDataSeriesFromKline(exs, bar.TimeFrame, &bar.Kline, bar.Adj, bar.IsWarmUp, true)
 	if evt != nil && evt.Sid == 0 {
@@ -521,7 +530,7 @@ func (evt *DataSeries) readOHLCVFields() (seriesOHLCVFields, error) {
 	}, nil
 }
 
-func (evt *DataSeries) resolveOHLCV(extras ...*ExSymbol) (*ExSymbol, seriesOHLCVFields, error) {
+func (evt *DataSeries) resolveOHLCV(extras ...*Instrument) (*Instrument, seriesOHLCVFields, error) {
 	if evt == nil {
 		return nil, seriesOHLCVFields{}, fmt.Errorf("series event is nil")
 	}
@@ -550,14 +559,14 @@ func (fields seriesOHLCVFields) klineValue(timeMS int64) banexg.Kline {
 	}
 }
 
-func (evt *DataSeries) OHLCV(extras ...*ExSymbol) (*SeriesOHLCV, error) {
+func (evt *DataSeries) OHLCV(extras ...*Instrument) (*SeriesOHLCV, error) {
 	exs, fields, err := evt.resolveOHLCV(extras...)
 	if err != nil {
 		return nil, err
 	}
 	return &SeriesOHLCV{
 		Sid:       exs.ID,
-		ExSymbol:  exs,
+		Ins:       exs,
 		Source:    evt.Source,
 		Time:      evt.TimeMS,
 		EndMS:     evt.EndMS,
@@ -577,9 +586,9 @@ func (evt *DataSeries) OHLCV(extras ...*ExSymbol) (*SeriesOHLCV, error) {
 }
 
 func AsKline(evt *DataSeries, extras ...any) (*InfoKline, error) {
-	var extraExs *ExSymbol
+	var extraExs *Instrument
 	for _, item := range extras {
-		if val, ok := item.(*ExSymbol); ok && val != nil {
+		if val, ok := item.(*Instrument); ok && val != nil {
 			extraExs = val
 			break
 		}
@@ -595,7 +604,9 @@ func KlineToSeries(bar *InfoKline) *DataSeries {
 	return KlineToDataSeries(bar)
 }
 
-func ResampleSeriesRecords(info *SeriesInfo, exs *ExSymbol, rows []*DataRecord, toTFMS, offMS int64) ([]*DataRecord, error) {
+// ResampleSeriesRecords aggregates records into bars of toTFMS on the calendar cal (nil: around the clock).
+// shiftMS moves every record forward before bucketing (pre-fire).
+func ResampleSeriesRecords(info *SeriesInfo, exs *Instrument, rows []*DataRecord, toTFMS, shiftMS int64, cal *calendar.Calendar) ([]*DataRecord, error) {
 	if info == nil {
 		return nil, fmt.Errorf("series info is required")
 	}
@@ -605,12 +616,10 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *ExSymbol, rows []*DataRecord, 
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	_, offset := utils2.GetTfAlignOrigin(int(toTFMS / 1000))
-	alignOffMS := int64(offset * 1000)
 	fields := normalizedSeriesBinding(info.Binding).Fields
 	var out []*DataRecord
 	var bucket []*DataRecord
-	var bucketTime int64
+	var bucketTime, bucketEnd int64
 	flush := func() error {
 		if len(bucket) == 0 {
 			return nil
@@ -630,7 +639,7 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *ExSymbol, rows []*DataRecord, 
 		out = append(out, &DataRecord{
 			Sid:    bucket[0].Sid,
 			TimeMS: bucketTime,
-			EndMS:  bucketTime + toTFMS,
+			EndMS:  bucketEnd,
 			Closed: bucket[len(bucket)-1].Closed,
 			Values: values,
 		})
@@ -641,14 +650,14 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *ExSymbol, rows []*DataRecord, 
 		if row == nil {
 			continue
 		}
-		timeAlign := utils2.AlignTfMSecsOffset(row.TimeMS+offMS, toTFMS, alignOffMS)
+		timeAlign, timeEnd := cal.Slot(toTFMS, shiftMS, row.TimeMS)
 		if len(bucket) > 0 && timeAlign != bucketTime {
 			if err := flush(); err != nil {
 				return nil, err
 			}
 		}
 		if len(bucket) == 0 {
-			bucketTime = timeAlign
+			bucketTime, bucketEnd = timeAlign, timeEnd
 		}
 		bucket = append(bucket, row)
 	}
@@ -658,14 +667,17 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *ExSymbol, rows []*DataRecord, 
 	return out, nil
 }
 
-func ResampleDataSeries(exs *ExSymbol, tf string, rows, prev []*DataSeries, toTFMS int64, preFire float64, fromTFMS, offMS int64, isWarmUp bool) ([]*DataSeries, bool, error) {
-	return ResampleDataSeriesWithSymbolState(nil, exs, tf, rows, prev, toTFMS, preFire, fromTFMS, offMS, isWarmUp)
+// ResampleDataSeries aggregates rows of timeframe fromTFMS into bars of toTFMS. Bars are the buckets of cal
+// (nil or calendar.FullDay: fixed-length epoch buckets): TimeMS is the bucket label and EndMS its real end. The
+// second result tells whether the last returned bar is complete.
+func ResampleDataSeries(exs *Instrument, tf string, rows, prev []*DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar, isWarmUp bool) ([]*DataSeries, bool, error) {
+	return ResampleDataSeriesWithSymbolState(nil, exs, tf, rows, prev, toTFMS, preFire, fromTFMS, cal, isWarmUp)
 }
 
 // ResampleDataSeriesWithSymbolState keeps SID-only rows on the supplied
 // runtime symbol catalog while retaining the legacy wrapper above.
-func ResampleDataSeriesWithSymbolState(state *SymbolState, exs *ExSymbol, tf string,
-	rows, prev []*DataSeries, toTFMS int64, preFire float64, fromTFMS, offMS int64, isWarmUp bool,
+func ResampleDataSeriesWithSymbolState(state *Catalog, exs *Instrument, tf string,
+	rows, prev []*DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar, isWarmUp bool,
 ) ([]*DataSeries, bool, error) {
 	if len(rows) == 0 {
 		return nil, false, nil
@@ -678,7 +690,7 @@ func ResampleDataSeriesWithSymbolState(state *SymbolState, exs *ExSymbol, tf str
 	}
 	source := NormalizeSeriesSource(rows[0].Source)
 	if source == SeriesSourceKline {
-		return resampleOHLCVSeries(state, exs, tf, rows, prev, toTFMS, preFire, fromTFMS, offMS, isWarmUp)
+		return resampleOHLCVSeries(state, exs, tf, rows, prev, toTFMS, preFire, fromTFMS, cal, isWarmUp)
 	}
 	info := NewSeriesInfo(source, tf, inferSeriesFields(prev, rows))
 	result := make([]*DataSeries, 0, len(prev)+len(rows))
@@ -701,8 +713,8 @@ func ResampleDataSeriesWithSymbolState(state *SymbolState, exs *ExSymbol, tf str
 		active = aggregationRows(prev[len(prev)-1])
 	}
 	active = append(active, rows...)
-	offsetMS := int64(float64(toTFMS)*preFire) + offMS
-	aggRecords, sources, err := resampleSeriesWithSources(info, exs, active, toTFMS, offsetMS)
+	shiftMS := int64(float64(toTFMS) * preFire)
+	aggRecords, sources, err := resampleSeriesWithSources(info, exs, active, toTFMS, shiftMS, cal)
 	if err != nil {
 		return nil, false, err
 	}
@@ -719,10 +731,7 @@ func ResampleDataSeriesWithSymbolState(state *SymbolState, exs *ExSymbol, tf str
 	}
 	lastFinished := false
 	if fromTFMS > 0 && len(result) > 0 {
-		_, offset := utils2.GetTfAlignOrigin(int(toTFMS / 1000))
-		alignOffMS := int64(offset * 1000)
-		finishMS := utils2.AlignTfMSecsOffset(rows[len(rows)-1].TimeMS+fromTFMS+offsetMS, toTFMS, alignOffMS)
-		lastFinished = finishMS > result[len(result)-1].TimeMS
+		lastFinished = cal.SlotDone(toTFMS, fromTFMS, shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
 	}
 	for i, row := range result {
 		if i < len(result)-1 || lastFinished {
@@ -747,19 +756,17 @@ func aggregationRows(row *DataSeries) []*DataSeries {
 // resampleSeriesWithSources performs one aggregation pass and retains the
 // source rows for each output bucket so an unfinished bucket can be resumed
 // without treating its prior aggregate as a raw input.
-func resampleSeriesWithSources(info *SeriesInfo, exs *ExSymbol, rows []*DataSeries,
-	toTFMS, offMS int64) ([]*DataRecord, [][]*DataSeries, error) {
+func resampleSeriesWithSources(info *SeriesInfo, exs *Instrument, rows []*DataSeries,
+	toTFMS, shiftMS int64, cal *calendar.Calendar) ([]*DataRecord, [][]*DataSeries, error) {
 	if len(rows) == 0 {
 		return nil, nil, nil
 	}
-	_, offset := utils2.GetTfAlignOrigin(int(toTFMS / 1000))
-	alignOffMS := int64(offset * 1000)
 	fields := normalizedSeriesBinding(info.Binding).Fields
 	var records []*DataRecord
 	var sources [][]*DataSeries
 	var bucket []*DataRecord
 	var bucketSources []*DataSeries
-	var bucketTime int64
+	var bucketTime, bucketEnd int64
 	flush := func() error {
 		if len(bucket) == 0 {
 			return nil
@@ -779,7 +786,7 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *ExSymbol, rows []*DataSeri
 		records = append(records, &DataRecord{
 			Sid:    bucket[0].Sid,
 			TimeMS: bucketTime,
-			EndMS:  bucketTime + toTFMS,
+			EndMS:  bucketEnd,
 			Closed: bucket[len(bucket)-1].Closed,
 			Values: values,
 		})
@@ -796,14 +803,14 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *ExSymbol, rows []*DataSeri
 		if record == nil {
 			continue
 		}
-		timeAlign := utils2.AlignTfMSecsOffset(row.TimeMS+offMS, toTFMS, alignOffMS)
+		timeAlign, timeEnd := cal.Slot(toTFMS, shiftMS, row.TimeMS)
 		if len(bucket) > 0 && timeAlign != bucketTime {
 			if err := flush(); err != nil {
 				return nil, nil, err
 			}
 		}
 		if len(bucket) == 0 {
-			bucketTime = timeAlign
+			bucketTime, bucketEnd = timeAlign, timeEnd
 		}
 		bucket = append(bucket, record)
 		bucketSources = append(bucketSources, row)
@@ -856,7 +863,7 @@ func inferSeriesFieldType(val any) string {
 	}
 }
 
-func seriesAggRule(info *SeriesInfo, exs *ExSymbol, field string) string {
+func seriesAggRule(info *SeriesInfo, exs *Instrument, field string) string {
 	if exs != nil {
 		if rule, ok := exs.AggRuleMap()[field]; ok {
 			return rule
@@ -866,17 +873,12 @@ func seriesAggRule(info *SeriesInfo, exs *ExSymbol, field string) string {
 		return rule
 	}
 	if info != nil && IsOHLCSeriesSource(info.Name) {
-		switch field {
-		case "open":
-			return "first"
-		case "high":
-			return "max"
-		case "low":
-			return "min"
-		case "close":
-			return "last"
-		case "volume", "quote", "buy_volume", "trade_num":
-			return "sum"
+		// The bar family data: the column of the instrument's own family first, then any family's column.
+		if def, ok := exs.BarFamily().byName[field]; ok {
+			return def.Agg
+		}
+		if rule, ok := barFieldAggRule(field); ok {
+			return rule
 		}
 	}
 	return "last"

@@ -32,7 +32,7 @@ func timeSeriesJobPolicies(jobs map[sharedJobIdentity]*strat.StratJob, symbol, t
 // jobPolicies are the policies of the bound jobs for this symbol and timeframe.
 // The limits saved in state must equal the configured ones (replay determinism
 // of the backtest manager); a change is an error.
-func admitTimeSeriesEntry(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.ExSymbol, tf string, req *strat.EnterReq) (bool, error) {
+func admitTimeSeriesEntry(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, false)
 }
 
@@ -40,11 +40,11 @@ func admitTimeSeriesEntry(deps RuntimeDeps, jobPolicies map[string]*config.RunPo
 // path: a configured limit that differs from the saved one replaces it (WARN
 // once the new limits are persisted), because the Hub manager pushes the
 // configured limits to the owner at start and nothing else could update them.
-func admitTimeSeriesEntryAdopting(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.ExSymbol, tf string, req *strat.EnterReq) (bool, error) {
+func admitTimeSeriesEntryAdopting(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, true)
 }
 
-func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.ExSymbol, tf string, req *strat.EnterReq, adopt bool) (bool, error) {
+func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq, adopt bool) (bool, error) {
 	// Admission state is staged with the request checkpoint and serialized by
 	// the account owner. Rejected or failed requests do not spend bar capacity.
 	counts := make(map[string]int)
@@ -72,7 +72,7 @@ func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.R
 		policies[name] = policy
 	}
 	previous := state.Admission
-	gate := OrderMgr{Account: deps.DefaultAccount, clock: deps.Clock, runtimeCore: deps.Core, runtimeDeps: true, walletDeps: deps, runtimeCfg: makeRuntimeOrderConfig(deps, deps.DefaultAccount), BarMS: previous.BarMS, simulOpen: previous.SimulOpen, simulOpenSt: maps.Clone(previous.Strategies)}
+	gate := OrderMgr{Account: deps.DefaultAccount, clock: deps.Clock, runtimeCore: deps.Core, walletDeps: deps, runtimeCfg: makeRuntimeOrderConfig(deps, deps.DefaultAccount), BarMS: previous.BarMS, simulOpen: previous.SimulOpen, simulOpenSt: maps.Clone(previous.Strategies)}
 	limits := sharedEntryLimits{MaxOpen: gate.maxOpenOrders(), MaxSimul: gate.maxSimulOpen()}
 	if previous.AccountLimits != nil && *previous.AccountLimits != limits {
 		if !adopt {
@@ -89,7 +89,7 @@ func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.R
 	}
 	declared := policies[req.StratName]
 	if declared == nil && deps.Strategies != nil {
-		if strategy := deps.Strategies.Get(exs.Symbol, req.StratName); strategy != nil {
+		if strategy := deps.Strategies.Get(exs.ID, req.StratName); strategy != nil {
 			declared = strategy.Policy
 		}
 	}
@@ -114,7 +114,7 @@ func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.R
 	barMS := deps.Clock.TimeMS()
 	if secs, err := utils.TFToSecSafe(tf); err == nil && secs > 0 {
 		if barMS >= 100000000000 {
-			barMS = utils.AlignTfMSecs(barMS, int64(secs)*1000)
+			barMS = barRoundMS(exs, tf, barMS)
 		} else {
 			barMS = barMS / (int64(secs) * 1000) * (int64(secs) * 1000)
 		}
@@ -129,10 +129,23 @@ func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.R
 	return true, nil
 }
 
+// timeSeriesRoundMS is the admission round a robot names to the account owner for an entry created at nowMS
+// (execution.TimeSeriesMetadata.RoundMS): the label of the bar on the instrument's session calendar. It is 0
+// around the clock and for requests without a timeframe window, where the owner derives the round itself.
+func timeSeriesRoundMS(exs *orm.Instrument, tf string, nowMS int64) int64 {
+	if sessionCalendar(exs) == nil || tf == "ws" || nowMS < 100000000000 {
+		return 0
+	}
+	if secs, err := utils.TFToSecSafe(tf); err != nil || secs <= 0 {
+		return 0
+	}
+	return max(int64(1), barRoundMS(exs, tf, nowMS))
+}
+
 // timeSeriesAdmissionPolicy converts max_open_orders / max_simul_open into the
 // account admission policy registered with the account owner. The owner is the
 // authority across robots; the robot-side check stays as the early filter.
 func timeSeriesAdmissionPolicy(deps RuntimeDeps) execution.AdmissionPolicy {
-	gate := OrderMgr{Account: deps.DefaultAccount, runtimeCore: deps.Core, runtimeDeps: true, walletDeps: deps, runtimeCfg: makeRuntimeOrderConfig(deps, deps.DefaultAccount)}
+	gate := OrderMgr{Account: deps.DefaultAccount, runtimeCore: deps.Core, walletDeps: deps, runtimeCfg: makeRuntimeOrderConfig(deps, deps.DefaultAccount)}
 	return execution.AdmissionPolicy{MaxOpenOrders: max(0, gate.maxOpenOrders()), MaxSimulOpen: max(0, gate.maxSimulOpen())}
 }

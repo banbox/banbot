@@ -101,7 +101,7 @@ export class ChartSave {
   constructor() {
     this.showDrawBar =  true
 
-    this.symbol = {name: 'BTC/USDT.P', ticker: 'BTC/USDT:USDT', market: 'linear', exchange: 'binance'}
+    this.symbol = {name: 'BTC/USDT.P', ticker: 'BTC/USDT:USDT', exchange: 'binance'}
     this.period = {multiplier: 1, timespan: 'day', timeframe: '1d', secs: 86400}
     
     const timeEnd = getUTCStamp()

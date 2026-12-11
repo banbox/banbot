@@ -27,7 +27,7 @@ func TestInitWorkspace(t *testing.T) {
 	}
 	opts := InitOptions{
 		Source: input("external.pine", "// strategy"), Dir: filepath.Join(dir, "run"),
-		Config:  input("local.yml", "env: prod\ndatabase: {auto_create: true, url: local}\nexchange: {name: binance}\n"),
+		Config:  input("local.yml", "env: prod\ndatabase: {auto_create: true, url: local}\nmarkets: {crypto: {venue: binance}}\n"),
 		Markets: input("snapshot.json", `{"markets":{"BTC/USDT:USDT":{}}}`),
 	}
 	if err := Init(opts); err != nil {

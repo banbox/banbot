@@ -7,8 +7,8 @@ import (
 )
 
 func TestParseVerifyArgsUsesProvidedSymbolState(t *testing.T) {
-	state := NewSymbolStateWithIdentity("runtime", "spot")
-	if err := state.CacheExSymbolChecked(&ExSymbol{ID: 17, Exchange: "runtime", Market: "spot", Symbol: "BOUND/USDT"}); err != nil {
+	state := NewCatalogForVenue("runtime")
+	if err := state.CacheChecked(&Instrument{ID: 17, Scope: "runtime", Kind: KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT"}); err != nil {
 		t.Fatal(err)
 	}
 	args, err := ParseVerifyArgsWithSymbolState(&config.CmdArgs{Pairs: []string{"BOUND/USDT"}}, state, "runtime", "spot")
@@ -21,7 +21,7 @@ func TestParseVerifyArgsUsesProvidedSymbolState(t *testing.T) {
 }
 
 func TestVerifyDataRangesRequiresExplicitDependencies(t *testing.T) {
-	if _, err := VerifyDataRangesWithQueries(nil, NewSymbolState(), &VerifyArgs{}); err == nil {
+	if _, err := VerifyDataRangesWithQueries(nil, NewCatalog(), &VerifyArgs{}); err == nil {
 		t.Fatal("nil queries were accepted")
 	}
 	if _, err := VerifyDataRangesWithQueries(New(nil), nil, &VerifyArgs{}); err == nil {

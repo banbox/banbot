@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/calendar"
 	"math"
 
 	"github.com/banbox/banbot/core"
@@ -41,14 +42,14 @@ func (c *DataSourceCatalog) ReadSubscriptionPage(ctx context.Context, repo orm.S
 	if err != nil {
 		return nil, err
 	}
-	rows, readErr := readSeriesStoreOrResample(ctx, orm.NewSeriesStore(repo), source, info, sub.ExSymbol, start, end, limit)
+	rows, readErr := readSeriesStoreOrResample(ctx, orm.NewSeriesStore(repo), source, info, sub.Ins, start, end, limit)
 	if readErr != nil {
 		return nil, readErr
 	}
 	return rows, nil
 }
 
-func readSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, source DataSource, info *orm.SeriesInfo, target *orm.ExSymbol, startMS, endMS int64, limit int) ([]*orm.DataSeries, *errs.Error) {
+func readSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, source DataSource, info *orm.SeriesInfo, target *orm.Instrument, startMS, endMS int64, limit int) ([]*orm.DataSeries, *errs.Error) {
 	rows, err := store.Read(ctx, info, target, startMS, endMS, limit)
 	if err != nil || len(rows) > 0 || source == nil {
 		return rows, err
@@ -63,12 +64,9 @@ func readSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, sour
 		return nil, nil
 	}
 	toTFMS := int64(toTFSecs) * 1000
-	_, offSecs := utils2.GetTfAlignOrigin(toTFSecs)
-	alignOffMS := int64(offSecs) * 1000
-	alignedStart := utils2.AlignTfMSecsOffset(startMS, toTFMS, alignOffMS)
-	if alignedStart < startMS {
-		alignedStart += toTFMS
-	}
+	// Buckets follow the target's calendar: the epoch grid around the clock, sessions otherwise.
+	cal := target.Calendar()
+	alignedStart := cal.FirstBar(toTFMS, startMS)
 	if alignedStart >= endMS {
 		return nil, nil
 	}
@@ -76,18 +74,21 @@ func readSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, sour
 	if endMS == math.MaxInt64 {
 		subEndMS = math.MaxInt64
 	} else {
-		lastBucketStart := utils2.AlignTfMSecsOffset(endMS-1, toTFMS, alignOffMS)
+		// The label after the bucket that holds endMS-1 (or after the next one when endMS-1 is not traded).
+		lastBucketStart := cal.Align(toTFMS, endMS-1)
 		if math.MaxInt64-toTFMS < lastBucketStart {
 			subEndMS = math.MaxInt64
 		} else {
-			subEndMS = lastBucketStart + toTFMS
+			subEndMS = cal.NextBar(toTFMS, lastBucketStart)
 		}
 	}
 	if limit > 0 && int64(limit) <= (math.MaxInt64-alignedStart)/toTFMS {
-		if capEnd := alignedStart + int64(limit)*toTFMS; capEnd < subEndMS {
+		if capEnd := cal.BarsAhead(toTFMS, alignedStart, limit); capEnd < subEndMS {
 			subEndMS = capEnd
 		}
 	}
+	// A daily or longer bucket can open before its label (night session): read its sub-rows from there.
+	subStartMS := cal.BarOpen(toTFMS, alignedStart)
 
 	rawReadCtx := orm.WithSeriesReadByteLimit(ctx, 0)
 	for _, subTF := range resampler.SubTimeFrames(info.TimeFrame) {
@@ -103,21 +104,22 @@ func readSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, sour
 		projSubInfo.Binding = baseSubInfo.Binding
 		projSubInfo.Binding.Fields = append([]orm.SeriesField(nil), info.Binding.Fields...)
 		subLimit := 0
-		if limit > 0 {
+		if limit > 0 && cal.Full() {
+			// On a session calendar the number of sub-rows per bucket varies: the time range bounds the read.
 			ratio := int(toTFMS / (int64(subSecs) * 1000))
 			if ratio > 0 && limit <= math.MaxInt/ratio {
 				subLimit = limit * ratio
 			}
 		}
-		subSeries, subErr := store.Read(rawReadCtx, &projSubInfo, target, alignedStart, subEndMS, subLimit)
+		subSeries, subErr := store.Read(rawReadCtx, &projSubInfo, target, subStartMS, subEndMS, subLimit)
 		if subErr != nil || len(subSeries) == 0 {
 			continue
 		}
-		closedSubRecs := filterClosedBucketSubRecords(subSeries, startMS, endMS, toTFMS, alignOffMS)
+		closedSubRecs := filterClosedBucketSubRecords(subSeries, startMS, endMS, toTFMS, cal)
 		if len(closedSubRecs) == 0 {
 			continue
 		}
-		aggRecs, aggErr := orm.ResampleSeriesRecords(info, target, closedSubRecs, toTFMS, 0)
+		aggRecs, aggErr := orm.ResampleSeriesRecords(info, target, closedSubRecs, toTFMS, 0, cal)
 		if aggErr != nil {
 			return nil, errs.New(core.ErrDbReadFail, aggErr)
 		}
@@ -133,7 +135,7 @@ func readSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, sour
 	return nil, nil
 }
 
-func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, toTFMS, alignOffMS int64) []*orm.DataRecord {
+func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, toTFMS int64, cal *calendar.Calendar) []*orm.DataRecord {
 	var out []*orm.DataRecord
 	var bucket []*orm.DataRecord
 	var bucketTime int64
@@ -141,7 +143,7 @@ func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, t
 		if len(bucket) == 0 {
 			return
 		}
-		if bucketTime >= startMS && bucketTime < endMS && bucket[len(bucket)-1].EndMS == bucketTime+toTFMS {
+		if bucketTime >= startMS && bucketTime < endMS && bucket[len(bucket)-1].EndMS == cal.BarEnd(toTFMS, bucketTime) {
 			out = append(out, bucket...)
 		}
 		bucket = nil
@@ -151,7 +153,7 @@ func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, t
 		if rec == nil {
 			continue
 		}
-		bt := utils2.AlignTfMSecsOffset(rec.TimeMS, toTFMS, alignOffMS)
+		bt, _ := cal.Slot(toTFMS, 0, rec.TimeMS)
 		if len(bucket) > 0 && bt != bucketTime {
 			flush()
 		}
@@ -193,14 +195,15 @@ func (c *DataSourceCatalog) ReadSubscriptionPageWithRuntimeDeps(ctx context.Cont
 		return nil, readErr
 	}
 	defer conn.Release()
-	if deps.Exchange != nil {
-		sess = sess.WithExchange(deps.Exchange)
+	// K-lines are read with the data venue of the instrument's market
+	if exchange := deps.For(sub.Ins).exchange(); exchange != nil {
+		sess = sess.WithExchange(exchange)
 	}
 	if deps.Symbols != nil {
-		sess = sess.WithSeriesSymbolState(deps.Symbols)
+		sess = sess.WithSeriesCatalog(deps.Symbols)
 	}
 	sess = sess.WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
-	rows, readErr := sess.QuerySeriesFields(sub.ExSymbol, sub.TimeFrame, orm.MergeSeriesFields(sub.Fields, sub.SeriesFields), start, end, limit, false)
+	rows, readErr := sess.QuerySeriesFields(sub.Ins, sub.TimeFrame, orm.MergeSeriesFields(sub.Fields, sub.SeriesFields), start, end, limit, false)
 	if readErr != nil {
 		return nil, readErr
 	}

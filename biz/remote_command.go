@@ -11,10 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
@@ -102,7 +99,7 @@ func (s *RemoteCommandService) SetRealAccountApprovals(on bool) { s.realApproval
 // approvalEnvOK reports whether approved MCP commands may be dispatched here: always on dry_run, and on a
 // real account only when explicitly enabled and the runtime has exactly one tradable account.
 func (s *RemoteCommandService) approvalEnvOK() bool {
-	if s.deps == nil || s.deps.Core == nil {
+	if s.deps.Core == nil {
 		return false
 	}
 	if s.deps.Core.RunEnv == core.RunEnvDryRun && !s.deps.Core.EnvReal {
@@ -120,30 +117,23 @@ func (s *RemoteCommandService) approvalEnvOK() bool {
 	return tradable == 1
 }
 
-func NewRemoteCommandService() *RemoteCommandService {
-	return &RemoteCommandService{
+// NewRemoteCommandServiceWithRuntimeDeps is the only constructor: a service
+// always owns the dependencies of exactly one runtime and never reads
+// process-wide accounts, order managers, strategy registries or clocks.
+func NewRemoteCommandServiceWithRuntimeDeps(deps RuntimeDeps) *RemoteCommandService {
+	service := &RemoteCommandService{
+		deps:    &deps,
 		seen:    make(map[remoteCommandKey]remoteCommandOutcome),
 		pending: make(map[remoteCommandKey][32]byte),
 		lastHit: make(map[string]time.Time),
 		now:     time.Now,
 		jobs:    make(map[remoteJobKey]*remoteJobState),
 	}
-}
-
-func NewRemoteCommandServiceWithRuntimeDeps(deps RuntimeDeps) *RemoteCommandService {
-	service := NewRemoteCommandService()
-	service.deps = &deps
 	if deps.Config != nil {
 		path := remoteAuditPathForConfig(deps.Config.DataDir, deps.ConfigView())
 		service.audit = getRemoteAuditWriter(deps.Core, path)
 	}
 	return service
-}
-
-var defaultRemoteCommandService = NewRemoteCommandService()
-
-func RunRemoteCommand(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
-	return defaultRemoteCommandService.Run(cmd)
 }
 
 func (s *RemoteCommandService) Run(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -319,11 +309,7 @@ func (cmd RemoteCommand) commandPrincipal() string {
 }
 
 func (s *RemoteCommandService) checkAccount(account string) *errs.Error {
-	accounts := config.Accounts
-	if s.deps != nil {
-		accounts = s.deps.AccountConfigs()
-	}
-	cfg := accounts[account]
+	cfg := s.deps.AccountConfigs()[account]
 	if cfg == nil {
 		return errs.NewMsg(errs.CodeParamInvalid, "account invalid: %s", account)
 	}
@@ -364,29 +350,18 @@ func (s *RemoteCommandService) runTradingSwitch(cmd RemoteCommand) (*RemoteComma
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "set exactly one trading switch action")
 	}
 	var untilMS int64
-	nowMS := btime.TimeMS
-	if s.deps != nil {
-		if s.deps.Core == nil || s.deps.Clock == nil {
-			return nil, errs.NewMsg(core.ErrBadConfig, "runtime core and clock are required")
-		}
-		nowMS = s.deps.Clock.TimeMS
+	if s.deps.Core == nil || s.deps.Clock == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime core and clock are required")
 	}
+	nowMS := s.deps.Clock.TimeMS
 	if cmd.Enable {
-		if s.deps != nil {
-			s.deps.Core.SetNoEnterUntil(cmd.Account, 0)
-		} else {
-			core.SetLegacyNoEnterUntil(cmd.Account, 0)
-		}
+		s.deps.Core.SetNoEnterUntil(cmd.Account, 0)
 	} else {
 		untilMS = cmd.UntilMS
 		if untilMS == 0 {
 			untilMS = nowMS() + int64(cmd.DisableHours)*3600*1000
 		}
-		if s.deps != nil {
-			s.deps.Core.SetNoEnterUntil(cmd.Account, untilMS)
-		} else {
-			core.SetLegacyNoEnterUntil(cmd.Account, untilMS)
-		}
+		s.deps.Core.SetNoEnterUntil(cmd.Account, untilMS)
 	}
 	return &RemoteCommandResult{UntilMS: untilMS}, nil
 }
@@ -439,10 +414,6 @@ func (cmd RemoteCommand) defaultKey() string {
 	return strings.Join(parts, ":")
 }
 
-func CloseBotOrdersRemote(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
-	return defaultRemoteCommandService.CloseOrders(cmd)
-}
-
 func (s *RemoteCommandService) CloseOrders(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
 	if cmd.ExitTag == "" {
 		cmd.ExitTag = core.ExitTagUserExit
@@ -453,65 +424,29 @@ func (s *RemoteCommandService) CloseOrders(cmd RemoteCommand) (*RemoteCommandRes
 
 func (s *RemoteCommandService) prepareBotClose(cmd RemoteCommand) (func() (int, int, *errs.Error), *errs.Error) {
 	req := &strat.ExitReq{Tag: cmd.ExitTag, Force: true}
-	if s.deps != nil {
-		if s.deps.Orders == nil {
-			return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		openOrders, lock := s.deps.Orders.GetOpenODs(cmd.Account)
-		lock.Lock()
-		orders := make([]*ormo.InOutOrder, 0, len(openOrders))
-		for _, order := range openOrders {
-			// Terminal projections stay in the registry on execution-backed managers.
-			if order == nil || order.Status >= ormo.InOutStatusFullExit {
-				continue
-			}
-			if cmd.OrderID <= 0 || order.ID == cmd.OrderID {
-				orders = append(orders, order)
-			}
-		}
-		lock.Unlock()
-		if cmd.OrderID > 0 && len(orders) == 0 {
-			return nil, errs.NewMsg(errs.CodeParamInvalid, "order not found: %d", cmd.OrderID)
-		}
-		if s.deps.Trading == nil || s.deps.Trading.OrderManager(cmd.Account) == nil {
-			return nil, errs.NewMsg(core.ErrRunTime, "order manager is not initialized: %s", cmd.Account)
-		}
-		return func() (int, int, *errs.Error) {
-			return CloseAccOrdersWithState(s.deps.Trading, cmd.Account, orders, req)
-		}, nil
+	if s.deps.Orders == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
-	orders, err := FindOpenOrders(cmd.Account, cmd.OrderID)
-	if err != nil {
-		return nil, err
+	openOrders, lock := s.deps.Orders.GetOpenODs(cmd.Account)
+	lock.Lock()
+	orders := make([]*ormo.InOutOrder, 0, len(openOrders))
+	for _, order := range openOrders {
+		// Terminal projections stay in the registry on execution-backed managers.
+		if order == nil || order.Status >= ormo.InOutStatusFullExit {
+			continue
+		}
+		if cmd.OrderID <= 0 || order.ID == cmd.OrderID {
+			orders = append(orders, order)
+		}
 	}
-	if GetOdMgr(cmd.Account) == nil {
-		return nil, errs.NewMsg(errs.CodeRunTime, "order manager not found for account: %s", cmd.Account)
+	lock.Unlock()
+	if cmd.OrderID > 0 && len(orders) == 0 {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "order not found: %d", cmd.OrderID)
+	}
+	if s.deps.Trading == nil || s.deps.Trading.OrderManager(cmd.Account) == nil {
+		return nil, errs.NewMsg(core.ErrRunTime, "order manager is not initialized: %s", cmd.Account)
 	}
 	return func() (int, int, *errs.Error) {
-		return CloseAccOrders(cmd.Account, orders, req)
+		return CloseAccOrdersWithState(s.deps.Trading, cmd.Account, orders, req)
 	}, nil
-}
-
-func FindOpenOrders(account string, orderID int64) ([]*ormo.InOutOrder, *errs.Error) {
-	sess, conn, err := ormo.Conn(orm.DbTrades, false)
-	if err != nil {
-		return nil, errs.New(errs.CodeRunTime, err)
-	}
-	defer conn.Close()
-	orders, getErr := sess.GetOrders(ormo.GetOrdersArgs{
-		TaskID: ormo.GetTaskID(account),
-		Status: 1,
-	})
-	if getErr != nil {
-		return nil, errs.New(errs.CodeRunTime, getErr)
-	}
-	if orderID <= 0 {
-		return orders, nil
-	}
-	for _, od := range orders {
-		if od.ID == orderID {
-			return []*ormo.InOutOrder{od}, nil
-		}
-	}
-	return nil, errs.NewMsg(errs.CodeParamInvalid, "order not found: %d", orderID)
 }

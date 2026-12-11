@@ -13,84 +13,79 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/strat"
 	"github.com/sasha-s/go-deadlock"
 
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
 type IProvider interface {
 	LoopMain() *errs.Error
-	SubWarmPairs(items map[string]map[string]int, delOther bool) *errs.Error
-	UnSubPairs(pairs ...string) *errs.Error
+	SubWarmPairs(items map[int32]map[string]int, delOther bool) *errs.Error
+	UnSubPairs(sids ...int32) *errs.Error
 	SetDirty()
 }
 
-func resolveExSymbolCur(state *orm.SymbolState, pair string) (*orm.ExSymbol, *errs.Error) {
-	if state == nil {
-		return orm.GetExSymbolCur(pair)
-	}
-	return state.GetExSymbolCur(pair)
-}
-
-func resolveExSymbol(state *orm.SymbolState, exchange banexg.BanExchange, pair string) (*orm.ExSymbol, *errs.Error) {
-	if state == nil {
-		return orm.GetExSymbol(exchange, pair)
-	}
-	return state.GetExSymbol(exchange, pair)
-}
-
-func getExSymbol2(state *orm.SymbolState, exchange, market, pair string) *orm.ExSymbol {
-	if state == nil {
-		return orm.GetExSymbol2(exchange, market, pair)
-	}
-	return state.GetExSymbol2(exchange, market, pair)
-}
-
-func resolveExSymbolCurWithRuntimeDeps(deps *RuntimeDeps, state *orm.SymbolState, pair string) (*orm.ExSymbol, *errs.Error) {
-	if deps != nil {
-		if state == nil {
-			return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not found in runtime symbol state", pair)
-		}
-		return state.GetExSymbolCur(pair)
-	}
-	return resolveExSymbolCur(state, pair)
-}
-
-func resolveExSymbolWithRuntimeDeps(deps *RuntimeDeps, state *orm.SymbolState, exchange banexg.BanExchange, pair string) (*orm.ExSymbol, *errs.Error) {
-	if deps != nil {
-		if state == nil {
-			return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not found in runtime symbol state", pair)
-		}
-		return state.GetExSymbol(exchange, pair)
-	}
-	return resolveExSymbol(state, exchange, pair)
-}
-
-func getExSymbol2WithRuntimeDeps(deps *RuntimeDeps, state *orm.SymbolState, exchange, market, pair string) *orm.ExSymbol {
-	if deps != nil && state == nil {
+// msgInstrument is the instrument a spider message is for (nil when the runtime has none for it).
+func (p *LiveProvider) msgInstrument(msg *SeriesMsg) *orm.Instrument {
+	if msg == nil || p.symbols == nil {
 		return nil
 	}
-	return getExSymbol2(state, exchange, market, pair)
+	return p.symbols.BySID(msg.Sid)
+}
+
+// marketLabelOf is the label of the market an instrument belongs to ("" outside every market).
+func marketLabelOf(symbols *orm.Catalog, ins *orm.Instrument) string {
+	if market := symbols.MarketOf(ins); market != nil {
+		return market.Label
+	}
+	return ""
+}
+
+// marketLabel is marketLabelOf on the symbols of the provider.
+func (p *LiveProvider) marketLabel(ins *orm.Instrument) string {
+	return marketLabelOf(p.symbols, ins)
+}
+
+// sidSymbol is the display symbol of an instrument id ("" when the catalog does not know it).
+func sidSymbol(state *orm.Catalog, sid int32) string {
+	if state != nil {
+		if ins := state.BySID(sid); ins != nil {
+			return ins.Symbol
+		}
+	}
+	return ""
+}
+
+// sortedSids orders instrument ids by symbol then id: the legacy iteration order of the symbol-keyed
+// registries (a symbol is unique inside one market), with the id as the tie-break between markets.
+func sortedSids[V any](state *orm.Catalog, items map[int32]V) []int32 {
+	sids := slices.Collect(maps.Keys(items))
+	names := make(map[int32]string, len(sids))
+	for _, sid := range sids {
+		names[sid] = sidSymbol(state, sid)
+	}
+	slices.SortFunc(sids, func(a, b int32) int {
+		if c := cmp.Compare(names[a], names[b]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	return sids
 }
 
 type Provider[T IDataFeeder] struct {
-	holders     map[string]T
+	holders     map[int32]T
 	holdersMu   sync.RWMutex
 	opMu        sync.Mutex
-	newFeeder   func(pair string, tfs []string) (T, *errs.Error)
+	newFeeder   func(ins *orm.Instrument, tfs []string) (T, *errs.Error)
 	dirtyVers   chan int
 	dirtyLast   int
 	showLog     bool
@@ -100,55 +95,52 @@ type Provider[T IDataFeeder] struct {
 }
 
 func (p *Provider[T]) wsRegistry() *strat.WsSubJobRegistry {
-	if p != nil && p.wsSubs != nil {
-		return p.wsSubs
-	}
-	if p != nil && p.deps != nil {
+	if p == nil {
 		return nil
 	}
-	return strat.LegacyWsSubJobRegistry()
+	return p.wsSubs
 }
 
-func (p *Provider[T]) getHolder(pair string) (T, bool) {
+func (p *Provider[T]) getHolder(pair int32) (T, bool) {
 	p.holdersMu.RLock()
 	hold, ok := p.holders[pair]
 	p.holdersMu.RUnlock()
 	return hold, ok
 }
 
-func (p *Provider[T]) holderSnapshot() map[string]T {
+func (p *Provider[T]) holderSnapshot() map[int32]T {
 	p.holdersMu.RLock()
 	holders := maps.Clone(p.holders)
 	p.holdersMu.RUnlock()
 	return holders
 }
 
-func (p *Provider[T]) setHolder(pair string, hold T) {
+func (p *Provider[T]) setHolder(pair int32, hold T) {
 	p.holdersMu.Lock()
 	p.holders[pair] = hold
 	p.holdersMu.Unlock()
 }
 
-func (p *Provider[T]) deleteHolder(pair string) {
+func (p *Provider[T]) deleteHolder(pair int32) {
 	p.holdersMu.Lock()
 	delete(p.holders, pair)
 	p.holdersMu.Unlock()
 }
 
-func (p *Provider[T]) replaceHolders(holders map[string]T) {
+func (p *Provider[T]) replaceHolders(holders map[int32]T) {
 	p.holdersMu.Lock()
 	p.holders = holders
 	p.holdersMu.Unlock()
 }
 
-func (p *Provider[IDataFeeder]) UnSubPairs(pairs ...string) []string {
+func (p *Provider[IDataFeeder]) UnSubPairs(pairs ...int32) []int32 {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	return p.unSubPairs(pairs...)
 }
 
-func (p *Provider[IDataFeeder]) unSubPairs(pairs ...string) []string {
-	var removed []string
+func (p *Provider[IDataFeeder]) unSubPairs(pairs ...int32) []int32 {
+	var removed []int32
 	for _, pair := range pairs {
 		if _, ok := p.getHolder(pair); ok {
 			p.deleteHolder(pair)
@@ -173,34 +165,45 @@ type WarmJob struct {
 SubWarmPairs
 Add new trading pair subscription from data provider.
 
-items: pair[timeFrame]warmNum
+items: sid[timeFrame]warmNum
 Return the trading pairs with the smallest period change (new/old pairs new period), warm-up tasks
 从数据提供者添加新的交易对订阅。
 
-	items: pair[timeFrame]warmNum
+	items: sid[timeFrame]warmNum
 	返回最小周期变化的交易对(新增/旧对新周期)、预热任务
 */
-func (p *Provider[IDataFeeder]) SubWarmPairs(items map[string]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[string]int64, []string, *errs.Error) {
+func (p *Provider[IDataFeeder]) SubWarmPairs(items map[int32]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	return p.subWarmPairs(items, delOther, pBar)
 }
 
-func (p *Provider[IDataFeeder]) subWarmPairs(items map[string]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[string]int64, []string, *errs.Error) {
+func (p *Provider[IDataFeeder]) subWarmPairs(items map[int32]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
 	registry := p.wsRegistry()
-	if registry == nil && p != nil && p.deps != nil {
+	if registry == nil {
 		return nil, nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit data provider websocket registry is required")
 	}
 	registry.Refresh()
 	var newHolds []IDataFeeder
 	var warmJobs []*WarmJob
-	var oldSince = make(map[string]int64)
+	var oldSince = make(map[int32]int64)
 	var err *errs.Error
-	for _, pair := range slices.Sorted(maps.Keys(items)) {
+	var symbols *orm.Catalog
+	if p.deps != nil {
+		symbols = p.deps.Symbols
+	}
+	for _, pair := range sortedSids(symbols, items) {
 		tfWarms := items[pair]
 		hold, ok := p.getHolder(pair)
 		if !ok {
-			hold, err = p.newFeeder(pair, sortedTimeframes(tfWarms))
+			var ins *orm.Instrument
+			if symbols != nil {
+				ins = symbols.BySID(pair)
+			}
+			if ins == nil {
+				return nil, nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "instrument %d not found in runtime symbol state", pair)
+			}
+			hold, err = p.newFeeder(ins, sortedTimeframes(tfWarms))
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -225,9 +228,9 @@ func (p *Provider[IDataFeeder]) subWarmPairs(items map[string]map[string]int, de
 			}
 		}
 	}
-	var delPairs []string
+	var delPairs []int32
 	if delOther {
-		for _, pair := range slices.Sorted(maps.Keys(p.holderSnapshot())) {
+		for _, pair := range sortedSids(symbols, p.holderSnapshot()) {
 			if _, ok := items[pair]; !ok {
 				p.deleteHolder(pair)
 				delPairs = append(delPairs, pair)
@@ -253,8 +256,8 @@ func sortedTimeframes(items map[string]int) []string {
 	return timeframes
 }
 
-func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPrg) (map[string]int64, *errs.Error) {
-	sinceMap := make(map[string]int64)
+func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPrg) (map[int32]int64, *errs.Error) {
+	sinceMap := make(map[int32]int64)
 	lockMap := deadlock.Mutex{}
 	jobNum := 0
 	// 预热所需的必要数据
@@ -273,12 +276,7 @@ func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPr
 		}
 	}
 	skipWarms := make(map[string][2]int)
-	var startTime int64
-	if p.deps == nil {
-		startTime = btime.TimeMS()
-	} else {
-		startTime = p.deps.timeMS()
-	}
+	startTime := p.deps.timeMS()
 	replay := p.collectMarketWarmupCallbacks(warmJobs, startTime)
 	// 这里不可使用并行预热，因预热过程会读写btime等全局变量，可能导致指标计算时repeat append on Series panic
 	for _, job := range warmJobs {
@@ -288,7 +286,7 @@ func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPr
 		}
 		since, skips, err := hold.WarmTfs(job.timeMS, job.tfWarms, pBar)
 		lockMap.Lock()
-		sinceMap[hold.getSymbol()] = since
+		sinceMap[hold.getSid()] = since
 		for k, v := range skips {
 			skipWarms[k] = v
 		}
@@ -310,12 +308,12 @@ func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPr
 func (p *Provider[IDataFeeder]) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
 	deps := p.deps
 	align := p.alignWarmup || (deps != nil && deps.Strategies.DerivedSubscriptions() != nil)
-	if !align && (deps == nil || !deps.isBacktest() || deps.Core == nil || deps.Core.Market == "") {
+	if !align && (deps == nil || !deps.isBacktest() || deps.Symbols == nil || deps.Symbols.Markets().Len() == 0) {
 		return func(bool) {}
 	}
 	hasReference := align || slices.ContainsFunc(warmJobs, func(job *WarmJob) bool {
 		hold, ok := job.hold.(*DBSeriesFeeder)
-		return ok && hold.Feeder.ExSymbol != nil && hold.Feeder.Market != "" && hold.Feeder.Market != deps.Core.Market
+		return ok && hold.Feeder.Instrument != nil && hold.Feeder.Kind != "" && deps.IsReference(hold.Feeder.Instrument)
 	})
 	if !hasReference {
 		return func(bool) {}
@@ -367,7 +365,7 @@ type HistProvider struct {
 	Provider[IHistDataFeeder]
 	deps                      *RuntimeDeps
 	catalog                   *DataSourceCatalog
-	symbols                   *orm.SymbolState
+	symbols                   *orm.Catalog
 	getEnd                    FnGetInt64
 	maxTfSecs                 int
 	pBar                      *utils.StagedPrg
@@ -379,7 +377,7 @@ type HistProvider struct {
 	seriesPageBytes           int64
 	seriesPrefetchBudget      int
 	onTimeDrained             HistDrainObserver
-	genericKlineSubs          map[string][]Subscription
+	genericKlineSubs          map[int32][]Subscription
 	genericPageRows           int
 	genericSubscriptionsSet   bool
 	genericSubscriptionsReady bool
@@ -387,7 +385,7 @@ type HistProvider struct {
 	compiledSubscriptions     *SubscriptionPlan
 
 	wsLoader *WsDataLoader
-	trades   map[string]*TradeFeeder
+	trades   map[int32]*TradeFeeder
 }
 
 func (p *HistProvider) DataSourceCatalog() *DataSourceCatalog {
@@ -397,81 +395,33 @@ func (p *HistProvider) DataSourceCatalog() *DataSourceCatalog {
 	return p.catalog
 }
 
-func NewHistProvider(callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) *HistProvider {
-	return newHistProvider(nil, nil, callBack, envEnd, getEnd, showLog, pBar)
-}
-
-func NewHistProviderWithCatalog(catalog *DataSourceCatalog, symbols *orm.SymbolState, callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) *HistProvider {
-	return newHistProviderWithCatalog(nil, symbols, catalog, callBack, envEnd, getEnd, showLog, pBar)
-}
-
-// NewHistProviderWithSymbolState binds symbol resolution and subscription
-// bookkeeping to one runtime. A nil state preserves the legacy facade.
-func NewHistProviderWithSymbolState(symbols *orm.SymbolState, callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) *HistProvider {
-	return newHistProvider(nil, symbols, callBack, envEnd, getEnd, showLog, pBar)
-}
-
 // NewHistProviderWithRuntimeDeps binds all runtime-owned data dependencies to
 // the provider and every feeder it creates.
 func NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error) {
-	if deps == nil || deps.Strategies == nil {
+	if deps == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "historical provider requires explicit runtime dependencies")
+	}
+	if deps.Strategies == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical provider requires explicit strategy state")
 	}
-	return newHistProviderWithCatalog(deps, deps.Symbols, deps.Catalog, callBack, envEnd, getEnd, showLog, pBar), nil
-}
-
-func newHistProvider(deps *RuntimeDeps, symbols *orm.SymbolState, callBack FnDataSeries, envEnd FuncEnvEnd,
-	getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) *HistProvider {
-	catalog := legacyDataSourceCatalog
-	if deps != nil {
-		catalog = deps.Catalog
-	}
-	return newHistProviderWithCatalog(deps, symbols, catalog, callBack, envEnd, getEnd, showLog, pBar)
-}
-
-func newHistProviderWithCatalog(deps *RuntimeDeps, symbols *orm.SymbolState, catalog *DataSourceCatalog, callBack FnDataSeries, envEnd FuncEnvEnd,
-	getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) *HistProvider {
-	var wsSubs *strat.WsSubJobRegistry
-	if deps != nil {
-		wsSubs = strat.NewWsSubJobRegistryWithState(deps.Strategies, symbols)
-	} else {
-		wsSubs = strat.NewWsSubJobRegistry(symbols)
-	}
-	if deps == nil && symbols == nil {
-		wsSubs = strat.LegacyWsSubJobRegistry()
-	}
-	var seriesRepo orm.SeriesRepo
-	if deps != nil {
-		seriesRepo = orm.NewSeriesRepo(deps.storage())
-	} else {
-		seriesRepo = orm.DefaultSeriesRepo()
-	}
+	symbols, catalog := deps.Symbols, deps.Catalog
+	InstallFundamentals(deps)
+	wsSubs := strat.NewWsSubJobRegistryWithState(deps.Strategies, symbols)
+	seriesRepo := orm.NewSeriesRepo(deps.storage())
 	var p *HistProvider
 	p = &HistProvider{
 		Provider: Provider[IHistDataFeeder]{
-			holders: make(map[string]IHistDataFeeder),
-			newFeeder: func(pair string, tfs []string) (IHistDataFeeder, *errs.Error) {
-				var exs *orm.ExSymbol
-				var err *errs.Error
-				if subs := p.genericKlineSubs[pair]; len(subs) > 0 {
-					exs = subs[0].ExSymbol
-				} else {
-					exs, err = resolveExSymbolCurWithRuntimeDeps(deps, symbols, pair)
+			holders: make(map[int32]IHistDataFeeder),
+			newFeeder: func(exs *orm.Instrument, tfs []string) (IHistDataFeeder, *errs.Error) {
+				if subs := p.genericKlineSubs[exs.ID]; len(subs) > 0 {
+					exs = subs[0].Ins
 				}
-				if err != nil {
-					return nil, err
-				}
-				var feeder *DBSeriesFeeder
-				if deps == nil {
-					feeder, err = NewDBSeriesFeederWithSymbolState(symbols, exs, callBack, showLog)
-				} else {
-					feeder, err = NewDBSeriesFeederWithRuntimeDeps(deps, exs, callBack, showLog)
-				}
+				feeder, err := NewDBSeriesFeederWithRuntimeDeps(deps, exs, callBack, showLog)
 				if err != nil {
 					return nil, err
 				}
 				feeder.OnEnvEnd = envEnd
-				configureKlineSubscriptions(feeder, p.genericKlineSubs[pair], p.genericPageRows, p.seriesPageBytes)
+				configureKlineSubscriptions(feeder, p.genericKlineSubs[exs.ID], p.genericPageRows, p.seriesPageBytes)
 				feeder.SubTfs(tfs, false)
 				return feeder, nil
 			},
@@ -486,13 +436,13 @@ func newHistProviderWithCatalog(deps *RuntimeDeps, symbols *orm.SymbolState, cat
 		symbols:       symbols,
 		pBar:          pBar,
 		allowDownload: true,
-		trades:        make(map[string]*TradeFeeder),
+		trades:        make(map[int32]*TradeFeeder),
 		series:        make(map[string]*HistSeriesFeeder),
 		seriesCB:      callBack,
 		seriesRepo:    seriesRepo,
 	}
 
-	return p
+	return p, nil
 }
 
 func (p *HistProvider) SetAllowDownload(allow bool) {
@@ -501,7 +451,7 @@ func (p *HistProvider) SetAllowDownload(allow bool) {
 
 func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 	for _, sub := range subs {
-		if sub != nil && sub.ExSymbol != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline && p.catalog.GetDataSource(sub.Source) == nil {
+		if sub != nil && sub.Ins != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline && p.catalog.GetDataSource(sub.Source) == nil {
 			return errs.NewMsg(core.ErrBadConfig, "data source %q is not registered", sub.Source)
 		}
 	}
@@ -511,7 +461,7 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 	}
 	seen := make(map[string]*strat.DataSub)
 	for _, sub := range subs {
-		if sub != nil && sub.ExSymbol != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
+		if sub != nil && sub.Ins != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
 			cp := *sub
 			// An empty legacy projection means all source fields, so resolve it
 			// before unioning it with an explicit projection of the same stream.
@@ -528,12 +478,7 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 		}
 	}
 	subs = sortedDataSubs(seen)
-	var timeRange *config.TimeTuple
-	if p.deps == nil {
-		timeRange = config.TimeRange
-	} else {
-		timeRange = p.deps.timeRange()
-	}
+	timeRange := p.deps.timeRange()
 	if timeRange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "time range is required for historical series subscriptions")
 	}
@@ -544,7 +489,7 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 	}
 	var err error
 	for _, sub := range subs {
-		if sub == nil || sub.ExSymbol == nil || orm.NormalizeSeriesSource(sub.Source) == orm.SeriesSourceKline {
+		if sub == nil || sub.Ins == nil || orm.NormalizeSeriesSource(sub.Source) == orm.SeriesSourceKline {
 			continue
 		}
 		src := p.catalog.GetDataSource(sub.Source)
@@ -558,13 +503,9 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 		if tfErr != nil {
 			return tfErr
 		}
-		key := strat.DataSubKey(info.Name, sub.ExSymbol.ID, info.TimeFrame)
+		key := strat.DataSubKey(info.Name, sub.Ins.ID, info.TimeFrame)
 		var feeder *HistSeriesFeeder
-		if p.deps == nil {
-			feeder, err = NewHistSeriesFeeder(p.seriesRepo, info, sub, p.seriesCB, timeRange.StartMS)
-		} else {
-			feeder, err = NewHistSeriesFeederWithRuntimeDeps(p.deps, p.seriesRepo, info, sub, p.seriesCB, timeRange.StartMS)
-		}
+		feeder, err = NewHistSeriesFeederWithRuntimeDeps(p.deps, p.seriesRepo, info, sub, p.seriesCB, timeRange.StartMS)
 		if err != nil {
 			return errs.New(core.ErrBadConfig, err)
 		}
@@ -581,20 +522,12 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 				continue
 			}
 		}
-		ctx := context.Background()
-		if p.deps != nil {
-			ctx = p.deps.context()
-		}
+		ctx := p.deps.context()
 		startMS, err_ := p.subscriptionWarmupStart(ctx, sub, timeRange.StartMS)
 		if err_ != nil {
 			return errs.New(core.ErrBadConfig, err_)
 		}
-		var curMS int64
-		if p.deps == nil {
-			curMS = btime.TimeMS()
-		} else {
-			curMS = p.deps.timeMS()
-		}
+		curMS := p.deps.timeMS()
 		if curMS > timeRange.StartMS {
 			startMS, err_ = p.subscriptionWarmupStart(ctx, sub, curMS)
 			if err_ != nil {
@@ -604,11 +537,7 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 			feeder.SetEndMS(curMS)
 			feeder.SetSeek(startMS)
 			err := drainHistSeriesFeeder(feeder)
-			if p.deps == nil {
-				btime.CurTimeMS = curMS
-			} else {
-				p.deps.setTimeMS(curMS)
-			}
+			p.deps.setTimeMS(curMS)
 			if err != nil {
 				return err
 			}
@@ -643,35 +572,21 @@ func (p *HistProvider) downIfNeed() *errs.Error {
 	if !p.allowDownload {
 		return nil
 	}
-	var exchange banexg.BanExchange
-	var market string
-	if p.deps == nil {
-		exchange = exg.Default
-		market = core.Market
-	} else {
-		exchange = p.deps.exchange()
-		_, market = p.deps.identity()
-		if exchange == nil {
-			return errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
-		}
+	// every feeder downloads from the data venue of its instrument's market
+	holders := p.holderSnapshot()
+	venues, canDown, venueErr := feederDownloadVenues(p.deps, holders)
+	if venueErr != nil {
+		return venueErr
 	}
-	if !exchange.HasApi(banexg.ApiFetchOHLCV, market) {
+	if !canDown {
 		return nil
 	}
-	var err *errs.Error
-	var sess *orm.Queries
-	var conn *pgxpool.Conn
-	if p.deps == nil {
-		sess, conn, err = orm.Conn(nil)
-	} else {
-		sess, conn, err = p.deps.conn()
-	}
+	sess, conn, err := p.deps.conn()
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
 	var pBar *utils.PrgBar
-	holders := p.holderSnapshot()
 	if p.showLog {
 		pBar = utils.NewPrgBar(len(holders)*core.StepTotal, "DownHist")
 		defer pBar.Close()
@@ -681,8 +596,15 @@ func (p *HistProvider) downIfNeed() *errs.Error {
 			})
 		}
 	}
-	for _, h := range holders {
-		err = h.DownIfNeed(sess, exchange, pBar)
+	for key, h := range holders {
+		if venues[key] == nil {
+			// the venue of this feeder's market serves no K-lines
+			if pBar != nil {
+				pBar.Add(core.StepTotal)
+			}
+			continue
+		}
+		err = h.DownIfNeed(sess, venues[key], pBar)
 		if err != nil {
 			p.deps.logger().Error("download ohlcv fail", zap.String("pair", h.getSymbol()), zap.Error(err))
 			return err
@@ -691,62 +613,18 @@ func (p *HistProvider) downIfNeed() *errs.Error {
 	return nil
 }
 
-// Historical feeders group warmup requests by symbol name, so reject an
-// active reference subscription that would be merged into the primary feed.
-func (p *HistProvider) validateReferenceSymbols(items map[string]map[string]int) *errs.Error {
-	deps := p.deps
-	if deps == nil || deps.Core == nil || !deps.Core.BackTestMode || deps.Strategies == nil || p.symbols == nil {
-		return nil
-	}
-	extras := p.symbols.ExtraMarkets()
-	if len(extras) == 0 {
-		return nil
-	}
-	exchange, market := deps.Core.ExgName, deps.Core.Market
-	accounts := deps.Strategies.Accounts()
-	for _, symbol := range slices.Sorted(maps.Keys(items)) {
-		selected, _ := p.symbols.GetExSymbolCur(symbol)
-		for _, extra := range extras {
-			ref := p.symbols.GetExSymbol2(exchange, extra, symbol)
-			if ref == nil {
-				continue
-			}
-			for _, account := range accounts {
-				infoJobs := deps.Strategies.InfoJobMapView(account)
-				for tf := range items[symbol] {
-					if len(infoJobs[strat.DataSubKey(orm.SeriesSourceKline, ref.ID, tf)]) == 0 {
-						continue
-					}
-					if selected == nil || selected.ID != ref.ID || p.symbols.GetExSymbol2(exchange, market, symbol) != nil {
-						return errs.NewMsg(core.ErrInvalidSymbol, "reference symbol %q is ambiguous across markets", symbol)
-					}
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func (p *HistProvider) SubWarmPairs(items map[string]map[string]int, delOther bool) *errs.Error {
+func (p *HistProvider) SubWarmPairs(items map[int32]map[string]int, delOther bool) *errs.Error {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
-	if err := p.validateReferenceSymbols(items); err != nil {
-		return err
-	}
 	newHolds, sinceMap, delPairs, err := p.subWarmPairs(items, delOther, p.pBar)
 	if err != nil {
 		return err
 	}
 	registry := p.wsRegistry()
 	maxSince := int64(0)
-	holders := make(map[string]IHistDataFeeder)
-	var defSince int64
-	if p.deps == nil {
-		defSince = btime.TimeMS()
-	} else {
-		defSince = p.deps.timeMS()
-	}
-	needSeek := make(map[string]int64)
+	holders := make(map[int32]IHistDataFeeder)
+	defSince := p.deps.timeMS()
+	needSeek := make(map[int32]int64)
 	for pair, since := range sinceMap {
 		hold, ok := p.getHolder(pair)
 		if !ok {
@@ -771,7 +649,7 @@ func (p *HistProvider) SubWarmPairs(items map[string]map[string]int, delOther bo
 		if last.TFSecs > p.maxTfSecs {
 			p.maxTfSecs = last.TFSecs
 		}
-		pair := hold.getSymbol()
+		pair := hold.getSid()
 		if _, ok := holders[pair]; ok {
 			continue
 		}
@@ -783,33 +661,23 @@ func (p *HistProvider) SubWarmPairs(items map[string]map[string]int, delOther bo
 	pairJobs := registry.Pairs(core.WsSubTrade)
 	if len(pairJobs) > 0 {
 		if p.wsLoader == nil {
-			if p.deps == nil {
-				p.wsLoader, err = NewWsDataLoader()
-			} else {
-				p.wsLoader, err = NewWsDataLoaderWithRuntimeDeps(p.deps)
-			}
+			p.wsLoader, err = NewWsDataLoaderWithRuntimeDeps(p.deps)
 			if err != nil {
 				return err
 			}
 		}
-		var curMS int64
-		if p.deps == nil {
-			curMS = btime.TimeMS()
-		} else {
-			curMS = p.deps.timeMS()
-		}
+		curMS := p.deps.timeMS()
 		tradeMap := maps.Clone(p.trades)
 		for _, pair := range pairJobs {
 			delete(tradeMap, pair)
 			if _, ok := p.trades[pair]; ok {
 				continue
 			}
-			exs, err := resolveExSymbolCurWithRuntimeDeps(p.deps, p.symbols, pair)
-			if err != nil {
-				return err
+			exs := p.symbols.BySID(pair)
+			if exs == nil {
+				return errs.NewMsg(core.ErrInvalidSymbol, "instrument %d not found in runtime symbol state", pair)
 			}
-			var feed *TradeFeeder
-			feed = newTradeFeeder(p.deps, registry, exs, p.wsLoader)
+			feed := newTradeFeeder(p.deps, registry, exs, p.wsLoader)
 			feed.SetSeek(curMS)
 			p.trades[pair] = feed
 		}
@@ -821,20 +689,11 @@ func (p *HistProvider) SubWarmPairs(items map[string]map[string]int, delOther bo
 	// Delete items that are not warmed up
 	// 删除未预热的项
 	p.replaceHolders(holders)
-	if p.deps == nil {
-		btime.CurTimeMS = maxSince
-	} else {
-		p.deps.setTimeMS(maxSince)
-	}
+	p.deps.setTimeMS(maxSince)
 	if p.getEnd != nil {
 		// 结束时间推迟3个bar，以便触发下次品种刷新
 		endMs := p.getEnd() + int64(p.maxTfSecs*1000*3)
-		var timeRange *config.TimeTuple
-		if p.deps == nil {
-			timeRange = config.TimeRange
-		} else {
-			timeRange = p.deps.timeRange()
-		}
+		timeRange := p.deps.timeRange()
 		if timeRange == nil {
 			return errs.NewMsg(core.ErrBadConfig, "time range is required for historical provider")
 		}
@@ -866,7 +725,7 @@ func (p *HistProvider) SubWarmPairs(items map[string]map[string]int, delOther bo
 	return err
 }
 
-func (p *HistProvider) UnSubPairs(pairs ...string) *errs.Error {
+func (p *HistProvider) UnSubPairs(pairs ...int32) *errs.Error {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	_ = p.unSubPairs(pairs...)
@@ -881,12 +740,7 @@ func (p *HistProvider) LoopMain() *errs.Error {
 	if len(p.holderSnapshot()) == 0 && len(p.series) == 0 && len(p.trades) == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "no pairs to run")
 	}
-	var timeRange *config.TimeTuple
-	if p.deps == nil {
-		timeRange = config.TimeRange
-	} else {
-		timeRange = p.deps.timeRange()
-	}
+	timeRange := p.deps.timeRange()
 	if timeRange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "time range is required for historical provider")
 	}
@@ -912,10 +766,10 @@ func (p *HistProvider) LoopMain() *errs.Error {
 func (p *HistProvider) makeFeeders() []IHistFeeder {
 	holders := p.holderSnapshot()
 	feeders := make([]IHistFeeder, 0, len(holders)+len(p.trades)+len(p.series))
-	for _, key := range slices.Sorted(maps.Keys(holders)) {
+	for _, key := range sortedSids(p.symbols, holders) {
 		feeders = append(feeders, holders[key])
 	}
-	for _, key := range slices.Sorted(maps.Keys(p.trades)) {
+	for _, key := range sortedSids(p.symbols, p.trades) {
 		feeders = append(feeders, p.trades[key])
 	}
 	for _, key := range slices.Sorted(maps.Keys(p.series)) {
@@ -929,27 +783,15 @@ func (p *HistProvider) Terminate() {
 }
 
 /*
-RunHistFeeders run hist feeders for historical data
+RunHistFeedersWithRuntimeDeps replays historical feeders using one explicit
+runtime's clock and cancellation state.
 
 versions: When an integer greater than the previous value is received, makeFeeders will be called to re-acquire and continue running; when a negative number is received, exit immediately
 
 pBar: optional, used to display a progress bar
 */
-func RunHistFeeders(makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
-	return runHistFeedersWithRuntimeDeps(nil, makeFeeders, versions, pBar)
-}
-
-// RunHistFeedersWithRuntimeDeps replays historical feeders using one explicit
-// runtime's clock and cancellation state.
 func RunHistFeedersWithRuntimeDeps(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
-	if deps == nil {
-		return errs.NewMsg(core.ErrBadConfig, "historical feeder replay requires explicit runtime dependencies")
-	}
-	return runHistFeedersWithRuntimeDeps(deps, makeFeeders, versions, pBar)
-}
-
-func runHistFeedersWithRuntimeDeps(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
-	return runHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, nil)
+	return RunHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, nil)
 }
 
 // HistDrainObserver runs after all scheduled events at visibleMS have succeeded,
@@ -959,6 +801,9 @@ type HistDrainObserver func(visibleMS int64) *errs.Error
 func (p *HistProvider) SetDrainObserver(observer HistDrainObserver) { p.onTimeDrained = observer }
 
 func RunHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar, observer HistDrainObserver) *errs.Error {
+	if deps == nil {
+		return errs.NewMsg(core.ErrBadConfig, "historical feeder replay requires explicit runtime dependencies")
+	}
 	return runHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, observer)
 }
 
@@ -970,7 +815,7 @@ func runHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHi
 	var firstInit = true
 	barOrder := histBarOrderFor(deps)
 	for {
-		if deps != nil && deps.Core != nil {
+		if deps.Core != nil {
 			select {
 			case <-deps.Core.Done():
 				return nil
@@ -1013,7 +858,7 @@ func runHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHi
 		nextOrder++
 		heap.Push(&holds, item)
 		if observer != nil && holds[0].feeder.getNextMS() > visibleMS {
-			if deps != nil && deps.context().Err() != nil {
+			if deps.context().Err() != nil {
 				return nil
 			}
 			if err := observer(visibleMS); err != nil {
@@ -1040,10 +885,7 @@ func updateHistReplayProgress(pBar *utils.PrgBar, lastBarMs, batchTime int64, de
 		return lastBarMs
 	}
 	if pBar != nil {
-		curMS := btime.TimeMS()
-		if deps != nil {
-			curMS = deps.timeMS()
-		}
+		curMS := deps.timeMS()
 		if pBar.Last == 0 {
 			pBar.Last = curMS
 		} else if curMS > pBar.Last {
@@ -1075,19 +917,14 @@ type histBarOrder struct {
 }
 
 func histBarOrderFor(deps *RuntimeDeps) histBarOrder {
-	if deps != nil {
-		if deps.Core == nil || !deps.Core.BackTestMode {
-			return histBarOrder{}
-		}
-		if cfg := deps.configView(); cfg != nil {
-			return histBarOrder{hashed: true, seed: cfg.BTBarOrderSeed}
-		}
-		return histBarOrder{hashed: true, seed: config.Data.BTBarOrderSeed}
-	}
-	if !config.OrderedBacktest() {
+	if !deps.isBacktest() {
 		return histBarOrder{}
 	}
-	return histBarOrder{hashed: true, seed: config.Data.BTBarOrderSeed}
+	order := histBarOrder{hashed: true}
+	if cfg := deps.configView(); cfg != nil {
+		order.seed = cfg.BTBarOrderSeed
+	}
+	return order
 }
 
 // BarPriority is the neutral, reproducible priority of a symbol within one bar time: 64-bit FNV-1a over
@@ -1171,7 +1008,7 @@ type LiveProvider struct {
 	Provider[IDataFeeder]
 	deps    *RuntimeDeps
 	catalog *DataSourceCatalog
-	symbols *orm.SymbolState
+	symbols *orm.Catalog
 	*SeriesWatcher
 	OnDataSeries          func(msg *SeriesMsg, rows []*orm.DataSeries) *errs.Error
 	handlerLock           sync.Mutex
@@ -1184,9 +1021,11 @@ type LiveProvider struct {
 	loopOnce              sync.Once
 	loopDone              chan struct{}
 	loopErr               *errs.Error
-	ingressLocks          sync.Map // pair -> *sync.Mutex, ordered feeder ingress
+	ingressLocks          sync.Map // sid -> *sync.Mutex, ordered feeder ingress
 	revisions             liveSeriesRevisionLedger
 	revisionStreams       int
+	// cont holds the routes of locally stitched continuous instruments (live_continuous.go)
+	cont contRoutes
 }
 
 func (p *LiveProvider) DataSourceCatalog() *DataSourceCatalog {
@@ -1196,86 +1035,35 @@ func (p *LiveProvider) DataSourceCatalog() *DataSourceCatalog {
 	return p.catalog
 }
 
-func NewLiveProvider(callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
-	return newLiveProvider(nil, nil, callBack, envEnd)
-}
-
-func NewLiveProviderWithCatalog(catalog *DataSourceCatalog, symbols *orm.SymbolState, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
-	return newLiveProviderWithCatalog(nil, symbols, catalog, callBack, envEnd)
-}
-
-// NewLiveProviderWithSymbolState binds symbol resolution and subscription
-// bookkeeping to one runtime. A nil state preserves the legacy facade.
-func NewLiveProviderWithSymbolState(symbols *orm.SymbolState, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
-	return newLiveProvider(nil, symbols, callBack, envEnd)
-}
-
 // NewLiveProviderWithRuntimeDeps binds the provider, watcher, and all live
 // feeders to one runtime.
 func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
-	if deps == nil || deps.Strategies == nil {
+	if deps == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "live provider requires explicit runtime dependencies")
+	}
+	if deps.Strategies == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "live provider requires explicit strategy state")
 	}
-	return newLiveProviderWithCatalog(deps, deps.Symbols, deps.Catalog, callBack, envEnd)
-}
-
-func newLiveProvider(deps *RuntimeDeps, symbols *orm.SymbolState, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
-	catalog := legacyDataSourceCatalog
-	if deps != nil {
-		catalog = deps.Catalog
-	}
-	return newLiveProviderWithCatalog(deps, symbols, catalog, callBack, envEnd)
-}
-
-func newLiveProviderWithCatalog(deps *RuntimeDeps, symbols *orm.SymbolState, catalog *DataSourceCatalog, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
-	var wsSubs *strat.WsSubJobRegistry
-	if deps != nil {
-		wsSubs = strat.NewWsSubJobRegistryWithState(deps.Strategies, symbols)
-	} else {
-		wsSubs = strat.NewWsSubJobRegistry(symbols)
-	}
-	if deps == nil && symbols == nil {
-		wsSubs = strat.LegacyWsSubJobRegistry()
-	}
-	var addr string
-	if deps == nil {
-		addr = config.SpiderAddr
-	} else {
-		addr = deps.spiderAddr()
-	}
-	var watcher *SeriesWatcher
-	var err *errs.Error
-	if deps == nil {
-		watcher, err = NewSeriesWatcherWithSymbolState(symbols, addr)
-	} else {
-		watcher, err = NewSeriesWatcherWithRuntimeDeps(deps, addr)
-	}
+	symbols, catalog := deps.Symbols, deps.Catalog
+	InstallFundamentals(deps)
+	wsSubs := strat.NewWsSubJobRegistryWithState(deps.Strategies, symbols)
+	watcher, err := NewSeriesWatcherWithRuntimeDeps(deps, deps.spiderAddr())
 	if err != nil {
 		return nil, err
 	}
 	provider := &LiveProvider{
 		Provider: Provider[IDataFeeder]{
-			holders: make(map[string]IDataFeeder),
-			newFeeder: func(pair string, tfs []string) (IDataFeeder, *errs.Error) {
-				var exchange banexg.BanExchange
-				if deps == nil {
-					exchange = exg.Default
-				} else {
-					exchange = deps.exchange()
-					if exchange == nil {
-						return nil, errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
-					}
-				}
-				exs, err := resolveExSymbolWithRuntimeDeps(deps, symbols, exchange, pair)
-				if err != nil {
+			holders: make(map[int32]IDataFeeder),
+			newFeeder: func(exs *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
+				// the instrument belongs to one of the runtime's markets: its feeder reads that market's venue
+				if err := checkLiveInstrument(deps, exs); err != nil {
 					return nil, err
 				}
-				var feeder *SeriesFeeder
-				if deps == nil {
-					feeder, err = NewSeriesFeederWithSymbolState(symbols, exs, callBack, true)
-				} else {
-					feeder, err = NewSeriesFeederWithRuntimeDeps(deps, exs, callBack, true)
+				if exs.Combined {
+					// a continuous instrument starts from a roll table that is current for the closed days
+					catchUpRollTable(deps, exs)
 				}
+				feeder, err := NewSeriesFeederWithRuntimeDeps(deps, exs, callBack, true)
 				if err != nil {
 					return nil, err
 				}
@@ -1296,9 +1084,6 @@ func newLiveProviderWithCatalog(deps *RuntimeDeps, symbols *orm.SymbolState, cat
 	watcher.OnTrades = makeOnTrade(provider)
 	watcher.OnDepth = makeOnDepth(provider)
 	provider.generationFactory = func(ctx context.Context, plan *SubscriptionPlan) (*LiveProvider, error) {
-		if deps == nil {
-			return nil, fmt.Errorf("provider generations require explicit runtime dependencies")
-		}
 		isolated, err := isolateSubscriptionDeps(deps, ctx, plan)
 		if err != nil {
 			return nil, err
@@ -1312,7 +1097,7 @@ func newLiveProviderWithCatalog(deps *RuntimeDeps, symbols *orm.SymbolState, cat
 	provider.registerLifecycle()
 	// 立刻订阅实时价格
 	//err = watcher.SendMsg("subscribe", []string{
-	//	fmt.Sprintf("price_%s_%s", core.ExgName, core.Market),
+	//	fmt.Sprintf("price_%s_%s", exchangeName, market),
 	//})
 	//if err != nil {
 	//	return nil, err
@@ -1340,7 +1125,7 @@ func (p *LiveProvider) registerLifecycle() {
 	})
 }
 
-func (p *LiveProvider) SubWarmPairs(items map[string]map[string]int, delOther bool) *errs.Error {
+func (p *LiveProvider) SubWarmPairs(items map[int32]map[string]int, delOther bool) *errs.Error {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	newHolds, sinceMap, delPairs, err := p.subWarmPairs(items, delOther, nil)
@@ -1349,62 +1134,45 @@ func (p *LiveProvider) SubWarmPairs(items map[string]map[string]int, delOther bo
 	}
 	if len(newHolds) > 0 {
 		var jobs []WatchJob
-		var minSince int64
-		if p.deps == nil {
-			minSince = btime.UTCStamp()
-		} else {
-			minSince = p.deps.timeMS()
-		}
+		minSince := p.deps.timeMS()
 		for _, h := range newHolds {
 			sta := h.getStates()[0]
+			sid := h.getSid()
 			symbol := h.getSymbol()
-			since, ok := sinceMap[symbol]
+			since, ok := sinceMap[sid]
 			if ok {
 				minSince = min(minSince, since)
 			}
+			if p.symbols == nil {
+				return errs.NewMsg(core.ErrInvalidSymbol, "%s not found in runtime symbol state", symbol)
+			}
+			exs := p.symbols.BySID(sid)
+			if exs == nil {
+				return errs.NewMsg(core.ErrInvalidSymbol, "%s not found in runtime symbol state", symbol)
+			}
+			if line, stitched := p.locallyStitched(exs); stitched {
+				// a continuous instrument has no live series of its own: its contracts are watched instead
+				// and their bars are routed to its feeder (live_continuous.go)
+				jobs = append(jobs, p.continuousJobs(exs, line, sta.TimeFrame, since)...)
+				continue
+			}
 			if sta.TFSecs >= 3600 {
-				exs, err := resolveExSymbolCurWithRuntimeDeps(p.deps, p.symbols, symbol)
-				if err != nil {
-					return err
-				}
-				if p.deps != nil {
-					if p.symbols == nil {
-						return errs.NewMsg(core.ErrInvalidSymbol, "%s not found in runtime symbol state", symbol)
-					}
-					p.symbols.AddHourSymbol(exs)
-				} else if p.symbols == nil {
-					orm.AddHourSymbol(exs)
-				} else {
-					p.symbols.AddHourSymbol(exs)
-				}
+				p.symbols.AddHourSymbol(exs)
 			} else {
 				if ok {
 					jobs = append(jobs, WatchJob{
+						Ins:       exs,
 						Symbol:    symbol,
 						TimeFrame: sta.TimeFrame,
 						Since:     since,
 					})
 				}
-				if p.deps != nil {
-					if p.symbols == nil {
-						return errs.NewMsg(core.ErrInvalidSymbol, "%s not found in runtime symbol state", symbol)
-					}
-					p.symbols.Sub1mSymbol(symbol)
-				} else if p.symbols == nil {
-					orm.Sub1mSymbol(symbol)
-				} else {
-					p.symbols.Sub1mSymbol(symbol)
-				}
+				p.symbols.Sub1mSymbol(exs)
 			}
 		}
 		if len(jobs) > 0 && p.SeriesWatcher != nil {
-			var exchangeName, market string
-			if p.deps == nil {
-				exchangeName, market = core.ExgName, core.Market
-			} else {
-				exchangeName, market = p.deps.identity()
-			}
-			err = p.WatchJobs(exchangeName, market, "ohlcv", jobs...)
+			// each job is watched with the identity of its instrument's market
+			err = p.WatchJobs("", "", "ohlcv", jobs...)
 			if err != nil {
 				return err
 			}
@@ -1413,31 +1181,25 @@ func (p *LiveProvider) SubWarmPairs(items map[string]map[string]int, delOther bo
 			pairs := p.wsRegistry().Pairs(msgType)
 			jobs = make([]WatchJob, 0, len(pairs))
 			for _, pair := range pairs {
-				jobs = append(jobs, WatchJob{Symbol: pair, TimeFrame: "1m"})
-			}
-			var exchangeName, market string
-			if p.deps == nil {
-				exchangeName, market = core.ExgName, core.Market
-			} else {
-				exchangeName, market = p.deps.identity()
+				ins := p.symbols.BySID(pair)
+				if ins == nil {
+					return errs.NewMsg(core.ErrInvalidSymbol, "instrument %d not found in runtime symbol state", pair)
+				}
+				for _, target := range p.watchTargets(ins) {
+					jobs = append(jobs, WatchJob{Ins: target, Symbol: target.Symbol, TimeFrame: "1m"})
+				}
 			}
 			if p.SeriesWatcher == nil {
 				continue
 			}
-			err = p.WatchJobs(exchangeName, market, msgType, jobs...)
+			err = p.WatchJobs("", "", msgType, jobs...)
 			if err != nil {
 				return err
 			}
 		}
 	}
 	if len(delPairs) > 0 {
-		var exchangeName, market string
-		if p.deps == nil {
-			exchangeName, market = core.ExgName, core.Market
-		} else {
-			exchangeName, market = p.deps.identity()
-		}
-		err = p.UnWatchJobs(exchangeName, market, "ohlcv", delPairs)
+		err = p.UnWatchJobs("", "", "ohlcv", p.unwatchPairs(delPairs))
 		if err != nil {
 			return err
 		}
@@ -1445,20 +1207,28 @@ func (p *LiveProvider) SubWarmPairs(items map[string]map[string]int, delOther bo
 	return nil
 }
 
-func (p *LiveProvider) UnSubPairs(pairs ...string) *errs.Error {
+// unwatchPairs maps removed holders to what stops being watched: a continuous instrument stands for its
+// contracts (the ones nothing else needs).
+func (p *LiveProvider) unwatchPairs(pairs []int32) []int32 {
+	out := make([]int32, 0, len(pairs))
+	for _, pair := range pairs {
+		if p.cont.get(pair) != nil {
+			out = append(out, p.dropContinuous(pair)...)
+			continue
+		}
+		out = append(out, pair)
+	}
+	return out
+}
+
+func (p *LiveProvider) UnSubPairs(pairs ...int32) *errs.Error {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	removed := p.unSubPairs(pairs...)
 	if len(removed) == 0 {
 		return nil
 	}
-	var exchangeName, market string
-	if p.deps == nil {
-		exchangeName, market = core.ExgName, core.Market
-	} else {
-		exchangeName, market = p.deps.identity()
-	}
-	return p.UnWatchJobs(exchangeName, market, "ohlcv", pairs)
+	return p.UnWatchJobs("", "", "ohlcv", p.unwatchPairs(pairs))
 }
 
 func (p *LiveProvider) LoopMain() *errs.Error {
@@ -1531,9 +1301,13 @@ func (p *LiveProvider) runHandler(hold IDataFeeder, tfMSecs int64, msg *SeriesMs
 			return
 		}
 	}
+	if exs := rows[0].Ins; exs != nil && exs.Combined {
+		// the roll table the route has loaded is in effect for the very bar that needs it
+		p.adoptLine(hold, exs)
+	}
 	_, err := hold.onNewData(tfMSecs, rows)
 	if err != nil {
-		p.deps.logger().Error("onNewData fail", zap.String("p", msg.Pair), zap.Error(err))
+		p.deps.logger().Error("onNewData fail", zap.Int32("sid", msg.Sid), zap.Error(err))
 		if p.subscriptionSink != nil {
 			p.subscriptionSink.report(err)
 		}
@@ -1542,7 +1316,7 @@ func (p *LiveProvider) runHandler(hold IDataFeeder, tfMSecs int64, msg *SeriesMs
 	if p.OnDataSeries != nil {
 		err = p.OnDataSeries(msg, rows)
 		if err != nil {
-			p.deps.logger().Error("OnDataSeries fail", zap.String("p", msg.Pair), zap.Error(err))
+			p.deps.logger().Error("OnDataSeries fail", zap.Int32("sid", msg.Sid), zap.Error(err))
 			if p.subscriptionSink != nil {
 				p.subscriptionSink.report(err)
 			}
@@ -1559,6 +1333,7 @@ func (p *LiveProvider) Close() *errs.Error {
 	p.handlerLock.Lock()
 	p.handlerStop = true
 	p.handlerLock.Unlock()
+	p.stopContinuousLoop()
 	if p.SeriesWatcher == nil || p.SeriesWatcher.ClientIO == nil {
 		return nil
 	}
@@ -1586,6 +1361,7 @@ func (p *LiveProvider) Join() {
 	if p.SeriesWatcher != nil && p.SeriesWatcher.ClientIO != nil {
 		p.SeriesWatcher.ClientIO.Join()
 	}
+	p.joinContinuousLoop()
 	p.joinHandlers()
 }
 
@@ -1594,124 +1370,115 @@ func makeOnSeriesMsg(p *LiveProvider) func(msg *SeriesMsg) {
 		if !p.beginHandler() {
 			return
 		}
-		admitted := true
-		defer func() {
-			if admitted {
-				p.leaveHandler()
-			}
-		}()
-		var exchangeName, market string
-		if p.deps == nil {
-			exchangeName, market = core.ExgName, core.Market
-		} else {
-			exchangeName, market = p.deps.identity()
-		}
-		if msg.ExgName != exchangeName || msg.Market != market {
+		// a message is admitted for an instrument the runtime knows, and with the label of that instrument's market
+		exs := p.msgInstrument(msg)
+		if exs == nil || msg.Market != "" && msg.Market != p.marketLabel(exs) {
+			p.leaveHandler()
 			return
 		}
 		if len(msg.Rows) == 0 {
+			p.leaveHandler()
 			return
 		}
 		if msg.Interval < msg.TFSecs {
 			fireWsSeries(p, msg)
 		}
-		hold, ok := p.getHolder(msg.Pair)
-		if !ok {
+		// the feeder of the instrument itself, and the feeder of every continuous instrument that trades from
+		// it at the time of the rows (relabelled, see live_continuous.go)
+		targets := p.seriesTargets(exs, msg)
+		if len(targets) == 0 {
+			p.leaveHandler()
 			return
 		}
-		lockValue, _ := p.ingressLocks.LoadOrStore(msg.Pair, &sync.Mutex{})
-		ingressLock := lockValue.(*sync.Mutex)
-		// Acquire before dispatch so socket arrival order is also feeder order.
-		ingressLock.Lock()
-		lockOwned := true
-		defer func() {
-			if lockOwned {
-				ingressLock.Unlock()
+		for i, target := range targets {
+			if target.ins != exs && target.msg.Interval < target.msg.TFSecs {
+				fireWsSeries(p, target.msg)
 			}
+			// the first target takes over the admission of the message, each further one is admitted itself
+			p.deliverSeries(target, i == 0)
+		}
+	}
+}
+
+// deliverSeries hands a message to the feeder of one instrument: complete bars go on at once, an update of a bar
+// that is still open waits for the next update or for the bar's end.
+func (p *LiveProvider) deliverSeries(target seriesTarget, admittedAlready bool) {
+	if !admittedAlready && !p.beginHandler() {
+		return
+	}
+	admitted := true
+	defer func() {
+		if admitted {
+			p.leaveHandler()
+		}
+	}()
+	exs, msg, hold := target.ins, target.msg, target.hold
+	lockValue, _ := p.ingressLocks.LoadOrStore(exs.ID, &sync.Mutex{})
+	ingressLock := lockValue.(*sync.Mutex)
+	// Acquire before dispatch so socket arrival order is also feeder order.
+	ingressLock.Lock()
+	lockOwned := true
+	defer func() {
+		if lockOwned {
+			ingressLock.Unlock()
+		}
+	}()
+	tfMSecs := int64(msg.TFSecs * 1000)
+	handleNewRows := func(rows []*orm.DataSeries) {
+		// Transfer the admission token explicitly to the asynchronous callback.
+		// The callback is admitted before Stop seals the provider.
+		admitted = false
+		lockOwned = false
+		go func() {
+			defer p.leaveHandler()
+			defer ingressLock.Unlock()
+			p.runHandler(hold, tfMSecs, msg, rows)
 		}()
-		tfMSecs := int64(msg.TFSecs * 1000)
-		exs := getExSymbol2WithRuntimeDeps(p.deps, p.symbols, msg.ExgName, msg.Market, msg.Pair)
-		handleNewRows := func(rows []*orm.DataSeries) {
-			// Transfer the admission token explicitly to the asynchronous callback.
-			// The callback is admitted before Stop seals the provider.
-			admitted = false
-			lockOwned = false
-			go func() {
-				defer p.leaveHandler()
-				defer ingressLock.Unlock()
-				p.runHandler(hold, tfMSecs, msg, rows)
-			}()
-		}
-		// The weighting factor has been calculated during the start-up or market break, and the weighting is automatically carried out internally
-		// 已在启动或休市期间计算复权因子，内部会自动进行复权
-		if msg.Interval >= msg.TFSecs {
-			handleNewRows(msg.Rows)
-			return
-		}
-		// The frequency of updates is lower than the bar cycle, and what is received may not be completed
-		// 更新频率低于bar周期，收到的可能未完成
-		lastIdx := len(msg.Rows) - 1
-		doneRows, lastRow := msg.Rows[:lastIdx], msg.Rows[lastIdx]
-		waitData := hold.getWaitData()
-		if waitData != nil && waitData.TimeMS < lastRow.TimeMS {
-			doneRows = append([]*orm.DataSeries{waitData}, doneRows...)
-			hold.setWaitData(nil)
-		}
-		if len(doneRows) > 0 {
-			handleNewRows(doneRows)
-			return
-		}
-		if msg.Interval <= 5 && hold.getStates()[0].TFSecs >= 60 {
-			// The update is fast, and the cycle required is relatively long, so it is required to be considered complete when the next bar occurs (follow the above logic)
-			// 更新很快，需要的周期相对较长，则要求出现下一个bar时认为完成（走上面逻辑）
-			hold.setWaitData(lastRow.CloneWithExSymbol(exs))
-			return
-		}
-		// The frequency of updates is relatively low, or the proportion of the required cycle is large, and the approximate completion is considered complete
-		// 更新频率相对不高，或占需要的周期比率较大，近似完成认为完成
-		var nowMS int64
-		if p.deps == nil {
-			nowMS = btime.TimeMS()
-		} else {
-			nowMS = p.deps.timeMS()
-		}
-		endLackSecs := int((lastRow.TimeMS + tfMSecs - nowMS) / 1000)
-		if endLackSecs*2 < msg.Interval {
-			// The missing time is less than half of the update interval and is considered complete.
-			// 缺少的时间不足更新间隔的一半，认为完成。
-			handleNewRows([]*orm.DataSeries{lastRow})
-		} else {
-			hold.setWaitData(lastRow.CloneWithExSymbol(exs))
-		}
+	}
+	// The weighting factor has been calculated during the start-up or market break, and the weighting is automatically carried out internally
+	// 已在启动或休市期间计算复权因子，内部会自动进行复权
+	if msg.Interval >= msg.TFSecs {
+		handleNewRows(msg.Rows)
+		return
+	}
+	// The frequency of updates is lower than the bar cycle, and what is received may not be completed
+	// 更新频率低于bar周期，收到的可能未完成
+	lastIdx := len(msg.Rows) - 1
+	doneRows, lastRow := msg.Rows[:lastIdx], msg.Rows[lastIdx]
+	waitData := hold.getWaitData()
+	if waitData != nil && waitData.TimeMS < lastRow.TimeMS {
+		doneRows = append([]*orm.DataSeries{waitData}, doneRows...)
+		hold.setWaitData(nil)
+	}
+	if len(doneRows) > 0 {
+		handleNewRows(doneRows)
+		return
+	}
+	if msg.Interval <= 5 && hold.getStates()[0].TFSecs >= 60 {
+		// The update is fast, and the cycle required is relatively long, so it is required to be considered complete when the next bar occurs (follow the above logic)
+		// 更新很快，需要的周期相对较长，则要求出现下一个bar时认为完成（走上面逻辑）
+		hold.setWaitData(lastRow.CloneWithExSymbol(exs))
+		return
+	}
+	// The frequency of updates is relatively low, or the proportion of the required cycle is large, and the approximate completion is considered complete
+	// 更新频率相对不高，或占需要的周期比率较大，近似完成认为完成
+	nowMS := p.deps.timeMS()
+	endLackSecs := int((exs.Calendar().BarEnd(tfMSecs, lastRow.TimeMS) - nowMS) / 1000)
+	if endLackSecs*2 < msg.Interval {
+		// The missing time is less than half of the update interval and is considered complete.
+		// 缺少的时间不足更新间隔的一半，认为完成。
+		handleNewRows([]*orm.DataSeries{lastRow})
+	} else {
+		hold.setWaitData(lastRow.CloneWithExSymbol(exs))
 	}
 }
 
-type klineFieldReader func(exs *orm.ExSymbol, tf string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error)
+type klineFieldReader func(exs *orm.Instrument, tf string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error)
 
-func queryStoredKlineFields(exs *orm.ExSymbol, tf string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
-	sess, conn, err := orm.Conn(nil)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Release()
-	return sess.QuerySeriesFields(exs, tf, fields, startMS, endMS, 0, false)
-}
-
-func enrichStoredKlineFields(symbols *orm.SymbolState, exs *orm.ExSymbol, tf string, rows []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error) {
-	return enrichStoredKlineFieldsWithReader(symbols, exs, tf, rows, nil)
-}
-
-func enrichStoredKlineFieldsWithRuntimeDeps(deps *RuntimeDeps, exs *orm.ExSymbol, tf string, rows []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error) {
-	return enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps, exs, tf, rows, nil)
-}
-
-func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm.ExSymbol, tf string,
+func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
-	if deps == nil {
-		return enrichStoredKlineFieldsWithReader(nil, exs, tf, rows, reader, extraFields...)
-	}
-	var symbols *orm.SymbolState
+	var symbols *orm.Catalog
 	var strategies *strat.State
 	if deps != nil {
 		symbols = deps.Symbols
@@ -1721,14 +1488,14 @@ func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 		symbols = strategies.Symbols
 	}
 	if reader == nil && deps != nil {
-		reader = func(exs *orm.ExSymbol, tf string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
+		reader = func(exs *orm.Instrument, tf string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
 			sess, conn, connErr := deps.conn()
 			if connErr != nil {
 				return nil, connErr
 			}
 			defer conn.Release()
 			if symbols != nil {
-				sess = sess.WithSeriesSymbolState(symbols)
+				sess = sess.WithSeriesCatalog(symbols)
 			}
 			return sess.QuerySeriesFields(exs, tf, fields, startMS, endMS, 0, false)
 		}
@@ -1736,19 +1503,7 @@ func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 	return enrichStoredKlineFieldsWithState(strategies, symbols, exs, tf, rows, reader, extraFields...)
 }
 
-func enrichStoredKlineFieldsWithReader(symbols *orm.SymbolState, exs *orm.ExSymbol, tf string,
-	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
-) ([]*orm.DataSeries, *errs.Error) {
-	fields := strat.CollectKlineSubFieldsWithSymbolState(symbols, exs.ID, tf)
-	for _, extra := range extraFields {
-		if len(extra) > 0 {
-			fields = orm.MergeSeriesFields(fields, extra)
-		}
-	}
-	return enrichKlineFieldRows(exs, tf, fields, rows, reader)
-}
-
-func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.SymbolState, exs *orm.ExSymbol, tf string,
+func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Catalog, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
 	if exs == nil || len(rows) == 0 {
@@ -1758,8 +1513,7 @@ func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Symb
 	if strategies != nil {
 		fields = strategies.KlineSubFieldsShared(symbols, exs.ID, tf)
 	} else {
-		// Explicit providers do not fall back to the process-wide strategy
-		// registry when no strategy state was supplied.
+		// Without a strategy state only the base projection is requested.
 		fields = orm.NormalizeSeriesFields(orm.SeriesSourceKline, nil)
 	}
 	for _, extra := range extraFields {
@@ -1770,7 +1524,7 @@ func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Symb
 	return enrichKlineFieldRows(exs, tf, fields, rows, reader)
 }
 
-func enrichKlineFieldRows(exs *orm.ExSymbol, tf string, fields []string, rows []*orm.DataSeries,
+func enrichKlineFieldRows(exs *orm.Instrument, tf string, fields []string, rows []*orm.DataSeries,
 	reader klineFieldReader,
 ) ([]*orm.DataSeries, *errs.Error) {
 	var extraFields []string
@@ -1783,7 +1537,8 @@ func enrichKlineFieldRows(exs *orm.ExSymbol, tf string, fields []string, rows []
 		return rows, nil
 	}
 	if reader == nil {
-		reader = queryStoredKlineFields
+		return nil, errs.NewMsg(core.ErrBadConfig,
+			"stored kline field enrichment requires an explicit reader: pair=%s timeframe=%s", exs.Symbol, tf)
 	}
 
 	needsRead := make(map[int64]bool)
@@ -1882,7 +1637,8 @@ func mergeKlineFieldRows(rows []*orm.DataSeries, byTime map[int64]*orm.DataSerie
 				if _, exists := cp.Values[key]; exists {
 					continue
 				}
-				cp.Values[key] = val
+				// stored columns are raw: a field joined to an adjusted bar moves to the bar's price space
+				cp.Values[key] = row.Adj.ScaleValue(key, val)
 			}
 		}
 		out = append(out, &cp)
@@ -1908,8 +1664,8 @@ func isDefaultKlineField(field string) bool {
 	}
 }
 
-func makeOnTrade(p *LiveProvider) func(exgName, market, pair string, trades []*banexg.Trade) {
-	return func(exgName, market, pair string, trades []*banexg.Trade) {
+func makeOnTrade(p *LiveProvider) func(ins *orm.Instrument, trades []*banexg.Trade) {
+	return func(ins *orm.Instrument, trades []*banexg.Trade) {
 		if !p.beginHandler() {
 			return
 		}
@@ -1917,21 +1673,21 @@ func makeOnTrade(p *LiveProvider) func(exgName, market, pair string, trades []*b
 		if len(trades) == 0 {
 			return
 		}
-		p.wsRegistry().ForEach(core.WsSubTrade, pair, func(job *strat.StratJob) {
+		p.wsRegistry().ForEach(core.WsSubTrade, ins.ID, func(job *strat.StratJob) {
 			num1, num2 := strat.GetJobInOutNum(job)
-			job.Strat.OnWsTrades(job, pair, trades)
+			job.Strat.OnWsTrades(job, ins.Symbol, trades)
 			strat.CheckJobInOutNum(job, "OnWsTrades", num1, num2)
 		})
 	}
 }
 
-func makeOnDepth(p *LiveProvider) func(dep *banexg.OrderBook) {
-	return func(dep *banexg.OrderBook) {
+func makeOnDepth(p *LiveProvider) func(ins *orm.Instrument, dep *banexg.OrderBook) {
+	return func(ins *orm.Instrument, dep *banexg.OrderBook) {
 		if !p.beginHandler() {
 			return
 		}
 		defer p.leaveHandler()
-		p.wsRegistry().ForEach(core.WsSubDepth, dep.Symbol, func(job *strat.StratJob) {
+		p.wsRegistry().ForEach(core.WsSubDepth, ins.ID, func(job *strat.StratJob) {
 			num1, num2 := strat.GetJobInOutNum(job)
 			job.Strat.OnWsDepth(job, dep)
 			strat.CheckJobInOutNum(job, "OnWsDepth", num1, num2)
@@ -1944,33 +1700,33 @@ func fireWsSeries(p *LiveProvider, msg *SeriesMsg) {
 		return
 	}
 	last := msg.Rows[len(msg.Rows)-1]
-	view, err := last.OHLCV(getExSymbol2WithRuntimeDeps(p.deps, p.symbols, msg.ExgName, msg.Market, msg.Pair))
-	if err != nil {
-		log.Error("ws series missing OHLCV", zap.String("p", msg.Pair), zap.Error(err))
+	exs := p.msgInstrument(msg)
+	if exs == nil {
 		return
 	}
-	if p.deps == nil {
-		if _, ok := core.GetOdBook(msg.Pair); !ok {
-			com.SetPrice(msg.Pair, view.Close, view.Close)
-		}
-	} else {
+	view, err := last.OHLCV(exs)
+	if err != nil {
+		log.Error("ws series missing OHLCV", zap.String("p", exs.Symbol), zap.Error(err))
+		return
+	}
+	if p.deps != nil {
 		hasBook := false
 		if p.deps.Core != nil {
-			_, hasBook = p.deps.Core.GetOdBook(msg.Pair)
+			_, hasBook = p.deps.Core.GetOdBook(exs.ID)
 		}
 		if !hasBook {
 			if prices := p.deps.priceState(); prices != nil {
-				prices.SetPriceAt(p.deps.timeMS(), msg.Pair, view.Close, view.Close)
+				prices.SetPriceAt(p.deps.timeMS(), exs, view.Close, view.Close)
 			}
 		}
 	}
-	p.wsRegistry().ForEach(core.WsSubKLine, msg.Pair, func(job *strat.StratJob) {
+	p.wsRegistry().ForEach(core.WsSubKLine, exs.ID, func(job *strat.StratJob) {
 		num1, num2 := strat.GetJobInOutNum(job)
 		if job.Strat.OnWsData != nil {
 			job.Strat.OnWsData(job, last)
 			strat.CheckJobInOutNum(job, "OnWsData", num1, num2)
 		} else {
-			job.Strat.OnWsKline(job, msg.Pair, view.Bar())
+			job.Strat.OnWsKline(job, exs.Symbol, view.Bar())
 			strat.CheckJobInOutNum(job, "OnWsKline", num1, num2)
 		}
 	})

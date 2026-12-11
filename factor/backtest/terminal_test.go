@@ -1,15 +1,15 @@
 package backtest
 
 import (
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
-	"github.com/shopspring/decimal"
 	"testing"
 )
 
 func TestTerminalSettlementSignedCashZeroAndNoResurrection(t *testing.T) {
 	for _, qty := range []string{"2", "-2"} {
 		for _, value := range []int64{0, 60} {
-			t.Run(qty+decimal.NewFromInt(value).String(), func(t *testing.T) {
+			t.Run(qty+dnum.NewFromInt(value).String(), func(t *testing.T) {
 				b, _ := NewBook(1000)
 				p := allocationPortfolio(t, 1, factor.Full, 1000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: qty}, 2: {Basis: factor.AbsoluteQuantity, Value: "1"}})
 				quotes := map[int32]Quote{1: {Price: 100, AtMS: 11, AvailableAt: 11}, 2: {Price: 100, AtMS: 11, AvailableAt: 11}}
@@ -17,7 +17,7 @@ func TestTerminalSettlementSignedCashZeroAndNoResurrection(t *testing.T) {
 					t.Fatal(err)
 				}
 				before := b.State()
-				e := TerminalSettlement{Source: "terminal", SourceVersion: "v1", SID: 1, CashValue: decimal.NewFromInt(value), EventMS: 20, PublishedMS: 21, ReceivedMS: 25}
+				e := TerminalSettlement{Source: "terminal", SourceVersion: "v1", SID: 1, CashValue: dnum.NewFromInt(value), EventMS: 20, PublishedMS: 21, ReceivedMS: 25}
 				if _, err := b.ApplyTerminalSettlement(e, 24); err == nil {
 					t.Fatal("future receipt accepted")
 				}
@@ -33,7 +33,7 @@ func TestTerminalSettlementSignedCashZeroAndNoResurrection(t *testing.T) {
 				if ok, err := b.ApplyTerminalSettlement(e, 27); err != nil || ok {
 					t.Fatal("retry", ok, err)
 				}
-				e.CashValue = e.CashValue.Add(decimal.NewFromInt(1))
+				e.CashValue = e.CashValue.Add(dnum.NewFromInt(1))
 				if _, err := b.ApplyTerminalSettlement(e, 27); err == nil {
 					t.Fatal("conflict accepted")
 				}

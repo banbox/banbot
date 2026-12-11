@@ -22,12 +22,12 @@ func setupSlipExitTest(t *testing.T, bps float64) *LocalOrderMgr {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode, state.EnvReal = true, true
-	state.Market = banexg.MarketLinear
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BTNetCost: 15, BTSlippageBps: bps}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewSymbolState(), Exchange: &cleanupTestExchange{}, DefaultAccount: "cleanup-test"})
+	state.BackTestMode, state.EnvReal = true, false
+	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000}, BTNetCost: 15, BTSlippageBps: bps}, t.TempDir(), "")
+	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
 	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000}) // a simulated account on its ledger
 	return mgr
 }
 
@@ -48,10 +48,12 @@ func TestRitaExitAndFillPaysSlippage(t *testing.T) {
 			mgr := setupSlipExitTest(t, tc.bps)
 			sym := "RITA-SLIP/USDT:USDT"
 			mgr.clock.SetTimeMS(1_700_000_000_000)
-			mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), sym, last)
+			mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, sym, 0), last)
 			mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
 			od := cleanupPendingExit(1, sym)
+			od.BindState(mgr.orderState())
 			od.ExitTag, od.Exit, od.Short = "", nil, tc.short
+			seedLedgerOrdersForTest(t, mgr, od)
 			if err := mgr.ExitAndFill([]*ormo.InOutOrder{od}, &strat.ExitReq{Tag: core.ExitTagBotStop, Force: true}); err != nil {
 				t.Fatal(err)
 			}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"sort"
 )
 
@@ -125,7 +125,7 @@ func (s *SharedAccount) CoordinatePending(ctx context.Context, definitions []Pen
 		}
 		exitReduction := filled > 0 && desired >= 0 && desired < filled || filled < 0 && desired <= 0 && desired > filled
 		if od.Exit != nil && exitReduction && !confirmedExit {
-			price := q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+			price := q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 			var intents []EligibleIntent
 			for _, other := range definitions {
 				intents = append(intents, other.Order.Entry)

@@ -4,8 +4,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 // The account owner refuses a limit price that is not a multiple of the
@@ -19,11 +19,11 @@ import (
 
 // roundToTick rounds a positive price to the nearest multiple of tick.
 // Non-positive prices and ticks are returned unchanged.
-func roundToTick(price float64, tick decimal.Decimal) float64 {
+func roundToTick(price float64, tick dnum.Dec) float64 {
 	if price <= 0 || !tick.IsPositive() {
 		return price
 	}
-	rounded := decimal.NewFromFloat(price).Div(tick).Round(0).Mul(tick)
+	rounded := dnum.NewFromFloat(price).Div(tick).Round(0).Mul(tick)
 	if !rounded.IsPositive() {
 		rounded = tick
 	}
@@ -31,7 +31,7 @@ func roundToTick(price float64, tick decimal.Decimal) float64 {
 }
 
 // roundEntryLimits rounds every order price of an entry request in place.
-func roundEntryLimits(req *strat.EnterReq, tick decimal.Decimal) {
+func roundEntryLimits(req *strat.EnterReq, tick dnum.Dec) {
 	if req == nil {
 		return
 	}
@@ -52,7 +52,7 @@ func roundEntryLimits(req *strat.EnterReq, tick decimal.Decimal) {
 // symbol named by pairs, else the symbol of the addressed order, else the only
 // declared instrument. ok is false when the request spans several instruments,
 // where one limit price cannot be rounded for all of them.
-func exitTick(instruments map[string]execution.Instrument, pairs, orderSymbol string) (decimal.Decimal, bool) {
+func exitTick(instruments map[string]execution.Instrument, pairs, orderSymbol string) (dnum.Dec, bool) {
 	symbol := strings.TrimSpace(pairs)
 	if symbol == "" || strings.Contains(symbol, ",") {
 		symbol = orderSymbol
@@ -65,5 +65,5 @@ func exitTick(instruments map[string]execution.Instrument, pairs, orderSymbol st
 			return instrument.PriceTick, true
 		}
 	}
-	return decimal.Zero, false
+	return dnum.Zero, false
 }

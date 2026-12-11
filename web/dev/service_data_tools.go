@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -36,15 +38,13 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	}
 	var errMsg string
 	mustMarket := false
+	var market *exg.MarketCtx
 	if args.Action == "export" || args.Action == "import" {
 		if args.Folder == "" {
 			errMsg = "folder is required"
 		}
 	} else {
 		mustMarket = true
-		if args.Exchange == "" || args.Market == "" {
-			errMsg = "exchange & market is required"
-		}
 		if args.Action != "correct" {
 			if args.StartMs == 0 {
 				errMsg = "startTime is required"
@@ -89,25 +89,23 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 			cancel()
 		}
 	}()
-	deps, cleanup, err := s.dataFor(runCtx, args.Exchange, args.Market)
-	if err != nil {
-		return dataToolSubmission{}, err
-	}
-	defer func() {
-		if claimed {
-			cleanup()
-		}
-	}()
-
+	// export / import work on the shared storage; the other actions on the data venue of the selected market
+	// The market is named by label; a runtime with one market needs none, one with several answers the typed
+	// several-markets error.
+	deps, cleanup := s.Data, func() {}
 	if mustMarket {
-		args.Exg = deps.Exchange
+		var err *errs.Error
+		if deps, market, cleanup, err = s.dataFor(runCtx, strings.TrimSpace(args.Market), "data "+args.Action); err != nil {
+			return dataToolSubmission{}, err
+		}
+		args.Market, args.Exg = market.Label, deps.Exchange
 
 		if len(args.Pairs) == 0 {
 			symbols := deps.Symbols
 			if symbols == nil {
 				return dataToolSubmission{}, errs.NewMsg(errs.CodeParamRequired, "dev server symbol state is required")
 			}
-			exsMap := symbols.GetExSymbols(args.Exchange, args.Market)
+			exsMap := symbols.ListMarket(market)
 			for _, exs := range exsMap {
 				args.Pairs = append(args.Pairs, exs.Symbol)
 			}
@@ -115,8 +113,8 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	}
 
 	if !args.Force {
-		msgTpl := "\nExchange: %s\nExgReal: %s\nMarket: %s\nPairs: %v\nPeriods: %v\nStartMs: %d\nEndMs: %d\n"
-		msg := fmt.Sprintf(msgTpl, args.Exchange, args.ExgReal, args.Market, len(args.Pairs),
+		msgTpl := "\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nStartMs: %d\nEndMs: %d\n"
+		msg := fmt.Sprintf(msgTpl, args.Market, market.DataVenueID(), len(args.Pairs),
 			args.Periods, args.StartMs, args.EndMs)
 		if args.Action == "download" {
 			barNum := 0

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
@@ -113,7 +112,7 @@ func SaveWalletSnapshot(taskID int64, account string, timeMS int64, items []*Wal
 		return errs.New(core.ErrDbExecFail, err_)
 	}
 	res, err_ := tx.ExecContext(ctx, `insert into wallet_snapshot (task_id, account, time_ms, created_at) values (?, ?, ?, ?)`,
-		taskID, account, timeMS, btime.UTCStamp())
+		taskID, account, timeMS, snapshotOrderState(states).TimeMS())
 	if err_ != nil {
 		tx.Rollback()
 		return errs.New(core.ErrDbExecFail, err_)
@@ -281,7 +280,7 @@ func SaveWalletSnapshotCompactUntil(taskID int64, account string, compactedUntil
 		on conflict(task_id, account) do update set
 			compacted_until_ms=excluded.compacted_until_ms,
 			updated_at=excluded.updated_at`,
-		taskID, account, compactedUntilMS, btime.UTCStamp()); err != nil {
+		taskID, account, compactedUntilMS, snapshotOrderState(states).TimeMS()); err != nil {
 		return errs.New(core.ErrDbExecFail, err)
 	}
 	return nil

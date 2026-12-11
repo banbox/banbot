@@ -146,11 +146,17 @@ func (b *SharedAccountBorrow) AdmissionStatus(caller context.Context) (Admission
 	return status, err
 }
 
-// admissionRound returns the aligned round start of a create, or 0 when the
-// request has no timeframe window.
+// admissionRound returns the round of a create: the label of the bar its
+// request belongs to, or 0 when the request has no timeframe window. The owner
+// holds no trading calendars, so a robot whose instrument trades in sessions
+// supplies the label (TimeSeriesMetadata.RoundMS); without one the round is the
+// fixed-length epoch period of the timeframe, the grid of an always-open market.
 func admissionRound(m *TimeSeriesMetadata) int64 {
 	if m == nil || m.TimeFrame == "ws" {
 		return 0
+	}
+	if m.RoundMS > 0 {
+		return m.RoundMS
 	}
 	seconds, err := utils.TFToSecSafe(m.TimeFrame)
 	if err != nil || seconds <= 0 {

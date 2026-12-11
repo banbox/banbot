@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
@@ -26,7 +27,6 @@ import (
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 // FactorLiveBinding is supplied at the banbot composition boundary. The SDK
@@ -35,7 +35,7 @@ import (
 type FactorLiveBinding struct {
 	Account            execution.AccountKey
 	Transport          execution.BanexgExecutionTransport
-	Symbols            map[int32]*orm.ExSymbol
+	Symbols            map[int32]*orm.Instrument
 	Absence            func(error) bool
 	Record             func(*orm.DataSeries, int64) (factor.VersionRecord, error)
 	AccountInstruments []execution.BanexgInstrument
@@ -47,6 +47,11 @@ type FactorLiveBinding struct {
 	Sources []data.DataSource
 	// BootstrapCapital seeds only an empty ledger from a verified flat account.
 	BootstrapCapital bool
+	// venue is the account's broker session and refused the instruments the account does not trade, with the
+	// typed reason an order on one of them gets (resolveAccount).
+	venue   *accountVenue
+	refused map[string]error
+	units   []accountUnit
 	// Close joins resources created by this factory, after account work joins.
 	// It also cleans partial resources when the factory returns an error. The
 	// entry session owns the shared SDK exchange; Close must not close it.
@@ -58,7 +63,7 @@ type FactorLegacyLiveBinding struct {
 	Jobs          []*strat.StratJob
 	Subscriptions []*strat.DataSub
 	automatic     bool
-	capital       map[execution.StrategyID]decimal.Decimal
+	capital       map[execution.StrategyID]dnum.Dec
 }
 
 type FactorLiveBindingFactory func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error)
@@ -281,8 +286,17 @@ func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *
 	}
 	var bindings []FactorLiveBinding
 	defer func() { resultErr = errors.Join(resultErr, closeFactorLiveSession(session, bindings)) }()
-	if err := session.ensureExchange(snapshot, core.RunModeLive); err != nil {
+	// every embedded account owner drives the session of its own broker (accounts.<name>.venue)
+	if _, err := session.ensureVenues(snapshot, core.RunModeLive); err != nil {
 		return err
+	}
+	venues := map[string]*accountVenue{}
+	for _, account := range accounts {
+		venue, venueErr := session.accountVenue(snapshot.View(), account)
+		if venueErr != nil {
+			return venueErr
+		}
+		venues[account] = venue
 	}
 	if err := session.startProfiles(); err != nil {
 		return err
@@ -293,14 +307,17 @@ func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *
 	results := make(chan error, len(accounts)+len(tsAccounts))
 	// prepareFactorLiveBindings is account-scoped; route each request to its
 	// already validated provider while retaining one cleanup lifecycle.
-	routedFactory := func(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Snapshot, cfg runner.Config) (FactorLiveBinding, error) {
+	routedFactory := func(ctx context.Context, _ banexg.BanExchange, snapshot *config.Snapshot, cfg runner.Config) (FactorLiveBinding, error) {
 		factory := factories[cfg.AccountID]
 		if factory == nil {
 			return FactorLiveBinding{}, fmt.Errorf("account %s: live provider is not configured", cfg.AccountID)
 		}
-		return factory(ctx, exchange, snapshot, cfg)
+		// the session of the account's own broker
+		binding, err := factory(ctx, venues[cfg.AccountID].Exchange, snapshot, cfg)
+		binding.venue = venues[cfg.AccountID]
+		return binding, err
 	}
-	bindings, err = prepareFactorLiveBindings(ctx, routedFactory, session.exchange, snapshot, accounts, mergedAccounts)
+	bindings, err = prepareFactorLiveBindings(ctx, routedFactory, nil, snapshot, accounts, mergedAccounts)
 	if err != nil {
 		return err
 	}
@@ -314,7 +331,14 @@ func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *
 		if tsFactories == nil {
 			continue
 		}
-		binding, err := tsFactories[account](ctx, session.exchange, snapshot, tsConfigs[account])
+		c := tsConfigs[account]
+		venue, _, refused, resolveErr := session.resolveAccount(snapshot.View(), &c)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		tsConfigs[account] = c
+		binding, err := tsFactories[account](ctx, venue.Exchange, snapshot, c)
+		binding.venue, binding.refused = venue, refused
 		bindings = append(bindings, binding)
 		if err != nil {
 			return err
@@ -360,7 +384,7 @@ func validateFactorLiveConfigMode(c runner.Config, local bool) error {
 		return errors.New("factor: live trade refuses archive chunks; use --dry-run for archive replay")
 	}
 	e := c.Execution
-	if !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(decimal.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() || len(e.Instruments) == 0 {
+	if !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() || len(e.Instruments) == 0 {
 		return errors.New("factor: live requires explicit instrument units and positive absolute risk limits")
 	}
 	if local && (!filepath.IsAbs(e.StorePath) || !filepath.IsAbs(e.SenderLeaseDir)) {
@@ -477,8 +501,12 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if len(c.Chunks) != 0 || binding.Record == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency {
 		return errors.New("factor: live requires current record metadata, verified transport and matching account/currency")
 	}
-	if snapshot == nil || snapshot.View() == nil || snapshot.View().Exchange == nil {
+	if snapshot == nil || snapshot.View() == nil || s.liveMarkets() == nil {
 		return errors.New("factor: live runtime exchange configuration required")
+	}
+	venue, venueErr := s.bindingVenue(snapshot.View(), &binding, c.AccountID)
+	if venueErr != nil {
+		return venueErr
 	}
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &resultErr)
@@ -557,7 +585,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if err := os.MkdirAll(e.SenderLeaseDir, 0755); err != nil {
 		return err
 	}
-	adapter, err := execution.NewBanexgAdapter(ctx, s.exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: units, Transport: binding.Transport, Absence: binding.Absence})
+	adapter, err := execution.NewBanexgAdapter(ctx, venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: units, Transport: binding.Transport, Absence: binding.Absence})
 	if err != nil {
 		return err
 	}
@@ -578,7 +606,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 		cfg = mixedLiveAccountConfig(root, c.AccountID, mixedLivePolicies(s.runSpec, c.AccountID))
 		cfg.APIServer = accountDashboardConfig(root, c.AccountID)
 	}
-	opts := biz.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true}
+	opts := biz.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
 	var bridge *biz.SharedOrderBridgeConfig
 	if binding.Legacy != nil {
 		if binding.Legacy.Bridge == nil || !autoLegacy && len(binding.Legacy.Jobs) == 0 {
@@ -640,7 +668,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 			return err
 		}
 	}
-	rt, err := s.process.NewRuntime(runtime.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Exchange: s.exchange, Storage: s.storage, ExchangeName: cfg.Exchange.Name, Market: cfg.MarketType, ContractType: cfg.ContractType, Pairs: cfg.Pairs, Catalog: catalog, AccountOwnerKey: &binding.Account, SharedExecution: &opts, HubOrderBridge: hubBridge, SharedMarketData: true, SourcePlanOptions: planOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()})
+	rt, err := s.process.NewRuntime(runtime.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, AccountOwnerKey: &binding.Account, SharedExecution: &opts, HubOrderBridge: hubBridge, SharedMarketData: true, SourcePlanOptions: planOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()})
 	if err != nil {
 		return err
 	}
@@ -656,9 +684,13 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 		return checkErr
 	}
 	for _, symbol := range binding.Symbols {
-		if err := rt.Symbols.CacheExSymbolChecked(symbol); err != nil {
+		if err := rt.Symbols.CacheChecked(symbol); err != nil {
 			return err
 		}
+	}
+	// start-up sync of the runtime's markets: instruments, then the configured names (Runtime.SyncMarkets)
+	if syncErr := s.syncRuntime(ctx, rt); syncErr != nil {
+		return syncErr
 	}
 	account := rt.SharedExecution()
 	instruments := make([]execution.Instrument, 0, len(units))
@@ -694,7 +726,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 		return err
 	}
 	if binding.BootstrapCapital {
-		capital := map[execution.StrategyID]decimal.Decimal{}
+		capital := map[execution.StrategyID]dnum.Dec{}
 		for id, value := range tsCapital {
 			capital[id] = value
 		}
@@ -702,7 +734,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 			if cfg.InitialNAV <= 0 || math.IsNaN(cfg.InitialNAV) || math.IsInf(cfg.InitialNAV, 0) {
 				return errors.New("factor: explicit positive initial_nav required for live capital allocation")
 			}
-			capital[execution.StrategyID(cfg.StrategyID)] = decimal.NewFromFloat(cfg.InitialNAV)
+			capital[execution.StrategyID(cfg.StrategyID)] = dnum.NewFromFloat(cfg.InitialNAV)
 		}
 		if err := account.BootstrapCapital(ctx, capital, rt.Clock.TimeMS()); err != nil {
 			return err
@@ -773,7 +805,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 			VisibleQuote: func(ctx context.Context, instrument string, _ int64) (execution.VisibleQuote, error) {
 				return account.VisibleQuote(ctx, instrument, rt.Clock.TimeMS())
 			},
-			Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{execution.StrategyID(cfg.StrategyID): e.StrategyGrossLimit}}}
+			Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{execution.StrategyID(cfg.StrategyID): e.StrategyGrossLimit}}}
 		if policy == "required-stream" {
 			sink.FundingInstruments = map[int32]execution.Instrument{}
 			for _, unit := range units {
@@ -879,7 +911,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	return result
 }
 
-func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols map[int32]*orm.ExSymbol) ([]data.Subscription, error) {
+func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols map[int32]*orm.Instrument) ([]data.Subscription, error) {
 	var subs []data.Subscription
 	add := func(input factor.InputSpec, sids []int32) error {
 		if input.Source != orm.SeriesSourceKline {
@@ -890,7 +922,7 @@ func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols 
 			if symbol == nil || symbol.ID != sid || symbol.Symbol != c.Snapshot.SIDMap[sid] {
 				return fmt.Errorf("factor: live kline SID %d mapping is absent or mismatched", sid)
 			}
-			subs = append(subs, data.Subscription{Source: input.Source, ExSymbol: symbol, TimeFrame: input.TimeFrame, Fields: append([]string(nil), input.Fields...), WarmupNum: input.WarmupLength})
+			subs = append(subs, data.Subscription{Source: input.Source, Ins: symbol, TimeFrame: input.TimeFrame, Fields: append([]string(nil), input.Fields...), WarmupNum: input.WarmupLength})
 		}
 		return nil
 	}

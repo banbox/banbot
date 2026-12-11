@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -43,10 +44,10 @@ func (e *closeToolExchange) CreateOrder(symbol, _ string, _ string, _ float64, _
 }
 
 func closeToolDeps(exchange banexg.BanExchange) biz.RuntimeDeps {
-	state := &core.State{IsContract: true}
+	state := &core.State{}
 	return biz.RuntimeDeps{
-		Core: state, Clock: btime.NewClockState(true, nil), Exchange: exchange,
-		Config:   config.NewSnapshot(&config.Config{StakeCurrency: []string{"USDT"}}),
+		Core: state, Clock: btime.NewClockState(true, nil), Markets: exg.MarketsOf(exchange),
+		Config:   config.NewSnapshot(&config.Config{BaseCurrency: "USDT"}),
 		Accounts: map[string]*config.AccountConfig{"a": {}, "b": {}},
 	}
 }

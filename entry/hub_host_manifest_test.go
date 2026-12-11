@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func hostManifestRequest(request execution.HubAccountRegistration, c HubAccountConfig) execution.HubAccountRegistration {
@@ -26,14 +26,14 @@ func TestHubHostManifestCredentialFreeImmutableAndPrivate(t *testing.T) {
 	request, c := hubConfigFixture()
 	request.Env = core.RunEnvProd
 	request.Account.VenueSessionIdentity = "example/linear/prod"
-	c.PaperCash = decimal.Zero
-	c.Credential = &config.AccountConfig{Exchanges: map[string]*config.ExgApiSecrets{"example": {Prod: &config.ApiSecretConfig{APIKey: "private-key", APISecret: "private-secret"}}}}
+	c.PaperCash = dnum.Zero
+	c.Credential = &config.AccountConfig{Venue: "example", Prod: &config.ApiSecretConfig{APIKey: "private-key", APISecret: "private-secret"}}
 	request = hostManifestRequest(request, c)
 	initial, err := loadOrCreateHubHostConfig(ctx, root, request, c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if initial.Credential == nil || initial.Credential.GetApiSecretFor("example", core.RunEnvProd).APISecret != "private-secret" {
+	if initial.Credential == nil || initial.Credential.Secret("example", core.RunEnvProd).APISecret != "private-secret" {
 		t.Fatal("ephemeral credentials not restored")
 	}
 	path := filepath.Join(hubAccountDirectory(root, request.Account), hubHostManifestName)
@@ -55,12 +55,12 @@ func TestHubHostManifestCredentialFreeImmutableAndPrivate(t *testing.T) {
 			changed := c
 			switch mode {
 			case "baseline":
-				changed.Risk.MaxVirtualGross = decimal.NewFromInt(999)
+				changed.Risk.MaxVirtualGross = dnum.NewFromInt(999)
 			case "universe":
 				changed.Instruments = slicesCloneHubUnits(c.Instruments)
 				changed.Instruments[0].Symbol = "ETH/USDT:USDT"
 			case "bootstrap-capital":
-				changed.Capital = map[execution.StrategyID]decimal.Decimal{"s": decimal.NewFromInt(101)}
+				changed.Capital = map[execution.StrategyID]dnum.Dec{"s": dnum.NewFromInt(101)}
 			}
 			if _, err := loadOrCreateHubHostConfig(ctx, root, hostManifestRequest(request, changed), changed); err == nil {
 				t.Fatal("manifest baseline changed")
@@ -116,7 +116,7 @@ func TestHubHostManifestDryRunBaselineAndSymlinkFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := c
-	changed.PaperCash = decimal.NewFromInt(2000)
+	changed.PaperCash = dnum.NewFromInt(2000)
 	if _, err := loadOrCreateHubHostConfig(ctx, root, hostManifestRequest(request, changed), changed); err == nil {
 		t.Fatal("paper baseline changed")
 	}
@@ -135,7 +135,7 @@ func TestHubHostManifestDryRunBaselineAndSymlinkFailClosed(t *testing.T) {
 
 // Use the actual declaration/account/callback helpers while replacing only the
 // network market stream with deterministic quotes.
-func mockDeclaredHubFactory(t *testing.T, root string, prices map[string]decimal.Decimal) execution.HubAccountFactory {
+func mockDeclaredHubFactory(t *testing.T, root string, prices map[string]dnum.Dec) execution.HubAccountFactory {
 	t.Helper()
 	return func(ctx context.Context, request execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
 		incoming, err := decodeHubAccountConfig(request)
@@ -212,14 +212,14 @@ func TestHubHostManifestRestartSecondRobotRetainsOfflineInitialProtection(t *tes
 	eth.Symbol = "ETH/USDT:USDT"
 	eth.Instrument.ID = "ETH"
 	initial.Instruments = append(initial.Instruments, eth)
-	prices := map[string]decimal.Decimal{"BTC": decimal.NewFromInt(100), "ETH": decimal.NewFromInt(100)}
+	prices := map[string]dnum.Dec{"BTC": dnum.NewFromInt(100), "ETH": dnum.NewFromInt(100)}
 	factory := mockDeclaredHubFactory(t, root, prices)
 	first, err := factory(ctx, hostManifestRequest(request, initial))
 	if err != nil {
 		t.Fatal(err)
 	}
 	borrow := first.Account.Borrow()
-	command := execution.PendingCommand{ID: "initial-entry", Strategy: "s", Lot: "offline-initial", Action: execution.PendingCreate, Create: &execution.PendingCreateSpec{Instrument: "ETH", Side: execution.Buy, QuantitySteps: 10, Protections: []execution.PositionProtection{{Kind: execution.StopLossProtection, Level: decimal.NewFromInt(90)}}}}
+	command := execution.PendingCommand{ID: "initial-entry", Strategy: "s", Lot: "offline-initial", Action: execution.PendingCreate, Create: &execution.PendingCreateSpec{Instrument: "ETH", Side: execution.Buy, QuantitySteps: 10, Protections: []execution.PositionProtection{{Kind: execution.StopLossProtection, Level: dnum.NewFromInt(90)}}}}
 	if _, err := borrow.ApplyPendingCommand(ctx, command, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -229,8 +229,8 @@ func TestHubHostManifestRestartSecondRobotRetainsOfflineInitialProtection(t *tes
 	}
 	second := initial
 	second.Instruments = initial.Instruments[:1]
-	second.Capital = map[execution.StrategyID]decimal.Decimal{"second": decimal.NewFromInt(200)}
-	second.Risk.StrategyGrossLimits = map[execution.StrategyID]decimal.Decimal{"second": decimal.NewFromInt(500)}
+	second.Capital = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(200)}
+	second.Risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(500)}
 	secondRequest := hostManifestRequest(request, second)
 	if err := first.RegisterAdditional(ctx, secondRequest); err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ func TestHubHostManifestRestartSecondRobotRetainsOfflineInitialProtection(t *tes
 	if err != nil || len(book) != 1 || book[0].Order.Strategy != "s" || len(book[0].Specs) != 1 {
 		t.Fatal("offline initial protection not recovered", book, err)
 	}
-	prices["ETH"] = decimal.NewFromInt(89)
+	prices["ETH"] = dnum.NewFromInt(89)
 	if err := recovered.AdvancePendingExecution(ctx, 20); err != nil {
 		t.Fatal("offline initial stop did not advance", err)
 	}
@@ -284,7 +284,7 @@ func TestHubHostManifestConcurrentInitialDeclarationsNeverReplaceWinner(t *testi
 	root := t.TempDir()
 	request, first := hubConfigFixture()
 	second := first
-	second.PaperCash = decimal.NewFromInt(2000)
+	second.PaperCash = dnum.NewFromInt(2000)
 	type result struct {
 		config HubAccountConfig
 		err    error
@@ -321,7 +321,7 @@ func TestHubHostManifestNewContributorFirstRequestAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	request, initial := hubConfigFixture()
-	factory := mockDeclaredHubFactory(t, root, map[string]decimal.Decimal{"BTC": decimal.NewFromInt(100)})
+	factory := mockDeclaredHubFactory(t, root, map[string]dnum.Dec{"BTC": dnum.NewFromInt(100)})
 	first, err := factory(ctx, hostManifestRequest(request, initial))
 	if err != nil {
 		t.Fatal(err)
@@ -330,8 +330,8 @@ func TestHubHostManifestNewContributorFirstRequestAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	newcomer := initial
-	newcomer.Capital = map[execution.StrategyID]decimal.Decimal{"new-robot": decimal.NewFromInt(200)}
-	newcomer.Risk.StrategyGrossLimits = map[execution.StrategyID]decimal.Decimal{"new-robot": decimal.NewFromInt(500)}
+	newcomer.Capital = map[execution.StrategyID]dnum.Dec{"new-robot": dnum.NewFromInt(200)}
+	newcomer.Risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"new-robot": dnum.NewFromInt(500)}
 	incoming := hostManifestRequest(request, newcomer)
 	restored, err := factory(ctx, incoming)
 	if err != nil {
@@ -341,7 +341,7 @@ func TestHubHostManifestNewContributorFirstRequestAfterRestart(t *testing.T) {
 	borrow := restored.Account.Borrow()
 	defer borrow.Release()
 	snapshot, err := borrow.Snapshot(ctx)
-	if err != nil || !snapshot.UnassignedCash.Equal(decimal.NewFromInt(700)) || !snapshot.SyntheticStrategyCash["s"].Equal(decimal.NewFromInt(100)) || !snapshot.SyntheticStrategyCash["new-robot"].Equal(decimal.NewFromInt(200)) {
+	if err != nil || !snapshot.UnassignedCash.Equal(dnum.NewFromInt(700)) || !snapshot.SyntheticStrategyCash["s"].Equal(dnum.NewFromInt(100)) || !snapshot.SyntheticStrategyCash["new-robot"].Equal(dnum.NewFromInt(200)) {
 		t.Fatal("first reconnect lost bootstrap allocation or skipped contributor admission", snapshot, err)
 	}
 	if err := restored.RegisterAdditional(ctx, incoming); err != nil {

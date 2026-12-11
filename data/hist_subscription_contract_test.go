@@ -11,7 +11,7 @@ import (
 func TestLegacyHistoricalSeriesSubscriptionRejectsUnknownSourceBeforeInstall(t *testing.T) {
 	old := &HistSeriesFeeder{}
 	p := &HistProvider{series: map[string]*HistSeriesFeeder{"previous": old}}
-	err := p.SetSeriesSubs([]*strat.DataSub{{Source: "events", ExSymbol: &orm.ExSymbol{ID: 1, Symbol: "BTC"}, TimeFrame: "event", Frequency: orm.FrequencyEvent}})
+	err := p.SetSeriesSubs([]*strat.DataSub{{Source: "events", Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "event", Frequency: orm.FrequencyEvent}})
 	if err == nil || !strings.Contains(err.Error(), "not registered") {
 		t.Fatalf("unknown source was not rejected explicitly: %v", err)
 	}

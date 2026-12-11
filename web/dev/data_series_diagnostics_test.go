@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,9 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestDataDiagnosticRoutesHonorWebAuthAndOrigin(t *testing.T) {
@@ -116,76 +118,190 @@ func TestDataSeriesDiagnosticsSchemaOnly(t *testing.T) {
 	}
 }
 
-func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
+// seriesTestPg opens the PostgreSQL named by BANBOT_TEST_SERIES_DOWNLOAD_PG through the production path
+// (orm.OpenStorage + Storage.EnsureSchema), so the tests run on the real banbot schema: bar tables of every
+// family, sranges. The database is shared: tests write under sids unique to the run (the returned base and the
+// ids after it), delete their own rows and never drop or truncate a production table.
+func seriesTestPg(t *testing.T) (*orm.Storage, int32) {
+	t.Helper()
 	dsn := os.Getenv("BANBOT_TEST_SERIES_DOWNLOAD_PG")
 	if dsn == "" {
-		t.Skip("set BANBOT_TEST_SERIES_DOWNLOAD_PG to a PostgreSQL connection string")
+		t.Skip("set BANBOT_TEST_SERIES_DOWNLOAD_PG to a TimescaleDB connection string")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	control, err := pgx.Connect(ctx, dsn)
+	cfg := &config.DatabaseConfig{Url: dsn, DbType: "timescale", AutoCreate: true, MaxPoolSize: 10}
+	storage, err := orm.OpenStorage(ctx, cfg, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer control.Close(context.Background())
-	schema := fmt.Sprintf("series_diagnostics_test_%d", time.Now().UnixNano())
-	identifier := pgx.Identifier{schema}.Sanitize()
-	if _, err := control.Exec(ctx, "CREATE SCHEMA "+identifier); err != nil {
+	t.Cleanup(storage.Close)
+	if storage.IsQuestDB() {
+		t.Fatal("BANBOT_TEST_SERIES_DOWNLOAD_PG names a QuestDB server")
+	}
+	if err := storage.EnsureSchema(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if _, err := control.Exec(context.Background(), "DROP SCHEMA "+identifier+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
+	return storage, int32(1_100_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(90_000_000))
+}
+
+func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
+	storage, base := seriesTestPg(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool := storage.Pool()
+	run := fmt.Sprintf("D%d", base)
+	crypto := &orm.Instrument{ID: base, Scope: "fixture", Kind: orm.KindSpot, Symbol: run + "/USDT", Base: run, Quote: "USDT"}
+	stock := &orm.Instrument{ID: base + 1, Scope: "fixture", Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: run + ".SH", Base: run, Quote: "CNY"}
+	if crypto.BarTable("1m") != "bar_crypto_1m" || stock.BarTable("1m") != "bar_stock_1m" {
+		t.Fatalf("fixture tables: %s, %s", crypto.BarTable("1m"), stock.BarTable("1m"))
 	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	for _, statement := range []string{
-		`CREATE TABLE kline_1m (sid INTEGER NOT NULL, time BIGINT NOT NULL, exact_int BIGINT, custom_flag BOOLEAN, label TEXT)`,
-		`CREATE TABLE sranges (sid INTEGER, tbl TEXT, timeframe TEXT, start_ms BIGINT, stop_ms BIGINT, has_data BOOLEAN)`,
-		`INSERT INTO kline_1m VALUES (7, 1704067200000, 9007199254740993, FALSE, NULL)`,
-		`INSERT INTO sranges VALUES (7, 'kline_1m', '1m', 1704067200000, 1704067260000, TRUE), (7, 'kline_1m', '1m', 1704067260000, 1704067320000, FALSE)`,
-	} {
-		if _, err := pool.Exec(ctx, statement); err != nil {
+	s, _ := newSeriesDownloadTestServer(t)
+	s.Data.Storage = storage
+	for _, ins := range []*orm.Instrument{crypto, stock} {
+		if err := s.Data.Symbols.CacheChecked(ins); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s, _ := newSeriesDownloadTestServer(t)
-	s.Data.Storage = orm.NewStorage(pool, false, schema)
+	t.Cleanup(func() {
+		for _, ins := range []*orm.Instrument{crypto, stock} {
+			for _, statement := range []string{
+				"DELETE FROM " + pgx.Identifier{ins.BarTable("1m")}.Sanitize() + " WHERE sid = $1",
+				"DELETE FROM sranges WHERE sid = $1",
+			} {
+				if _, err := pool.Exec(context.Background(), statement, ins.ID); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	})
+	// Extension columns are added to the bar table of the instrument's family only (production path), and
+	// written onto an existing bar row.
+	const startMS = int64(1704067200000)
+	ext := orm.NewKLineSeriesStoreWithStorage(orm.NewKLineSeriesInfo(orm.SeriesSourceKline, "1m", []orm.SeriesField{
+		{Name: "diag_exact_int", Type: "int"}, {Name: "diag_flag", Type: "bool"}, {Name: "diag_label", Type: "string"},
+	}), storage)
+	if err := ext.EnsureFor(ctx, crypto); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO "+pgx.Identifier{crypto.BarTable("1m")}.Sanitize()+
+		" (sid, time, open, high, low, close, volume) VALUES ($1, $2, 1, 2, 0.5, 1.5, 10)", crypto.ID, startMS); err != nil {
+		t.Fatal(err)
+	}
+	if err := ext.Write(ctx, crypto, []*orm.DataRecord{{TimeMS: startMS, Values: map[string]any{
+		"diag_exact_int": int64(9007199254740993), "diag_flag": false, "diag_label": nil,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	q, conn, connErr := storage.Conn(ctx)
+	if connErr != nil {
+		t.Fatal(connErr)
+	}
+	for _, span := range []struct {
+		start   int64
+		hasData bool
+	}{{startMS, true}, {startMS + 60000, false}} {
+		if err := q.UpdateSRanges(ctx, crypto.ID, crypto.BarTable("1m"), "1m", span.start, span.start+60000, span.hasData); err != nil {
+			conn.Release()
+			t.Fatal(err)
+		}
+	}
+	conn.Release()
+
 	app := newWebApp()
 	s.RegAPI(app.Group("/api/dev"))
-	req := httptest.NewRequest(http.MethodGet, "/api/dev/data_series_diagnostics?source=kline&timeframe=1m&sid=7&start=1704067200000&end=1704067380000", nil)
-	req.Host = "localhost"
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatal(err)
+	get := func(sid int32) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf(
+			"/api/dev/data_series_diagnostics?source=kline&timeframe=1m&sid=%d&start=1704067200000&end=1704067380000", sid), nil)
+		req.Host = "localhost"
+		resp, err := app.Test(req, 20000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != 200 {
+			t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+		}
+		return string(body)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != 200 {
-		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
-	}
+	body := get(crypto.ID)
 	for _, part := range []string{
-		`"name":"exact_int","type":"bigint","nullability":"nullable"`,
+		`"table":"bar_crypto_1m"`,
+		`"name":"diag_exact_int","type":"bigint","nullability":"nullable"`,
 		`"name":"time","type":"bigint","nullability":"not-null"`,
-		`"exact_int":9007199254740993`, `"label":null`, `"custom_flag":false`,
+		`"name":"quote"`, `"name":"trade_num"`,
+		`"diag_exact_int":9007199254740993`, `"diag_label":null`, `"diag_flag":false`,
 		`"start_ms":1704067200000,"end_ms":1704067260000,"state":"covered"`,
 		`"start_ms":1704067260000,"end_ms":1704067320000,"state":"known_empty"`,
 		`"start_ms":1704067320000,"end_ms":1704067380000,"state":"unverified"`,
 	} {
-		if !strings.Contains(string(body), part) {
+		if !strings.Contains(body, part) {
 			t.Errorf("missing %s in %s", part, body)
 		}
+	}
+	for _, part := range []string{`"name":"limit_up"`, `"name":"amount"`} {
+		if strings.Contains(body, part) {
+			t.Errorf("default-family schema carries %s: %s", part, body)
+		}
+	}
+	// A stock is described by the table of its own family: its columns, none of the default family's and none
+	// of the extension columns added to bar_crypto_1m.
+	body = get(stock.ID)
+	for _, part := range []string{
+		`"table":"bar_stock_1m"`,
+		`"name":"amount","type":"double precision","nullability":"nullable"`,
+		`"name":"pre_close","type":"double precision","nullability":"nullable"`,
+		`"name":"limit_up","type":"double precision","nullability":"nullable"`,
+		`"name":"limit_down","type":"double precision","nullability":"nullable"`,
+		`"name":"close","type":"double precision","nullability":"not-null"`,
+	} {
+		if !strings.Contains(body, part) {
+			t.Errorf("missing %s in %s", part, body)
+		}
+	}
+	for _, part := range []string{`"name":"quote"`, `"name":"buy_volume"`, `"name":"trade_num"`, `"name":"diag_exact_int"`} {
+		if strings.Contains(body, part) {
+			t.Errorf("stock schema carries %s: %s", part, body)
+		}
+	}
+
+	// The MCP schema tool describes the family table of the instrument it is asked about.
+	schemaOf := func(sid int32, fields ...string) (orm.KlineProjectionSchema, error) {
+		got, err := s.mcpSeriesSchema(ctx, mcpSeriesSchemaToolArgs{
+			mcpSeriesSchemaArgs: mcpSeriesSchemaArgs{Source: orm.SeriesSourceKline, TimeFrame: "1m", Fields: fields}, SID: sid,
+		})
+		if err != nil {
+			return orm.KlineProjectionSchema{}, err
+		}
+		return got.(orm.KlineProjectionSchema), nil
+	}
+	names := func(schema orm.KlineProjectionSchema) string {
+		out := make([]string, len(schema.Fields))
+		for i, field := range schema.Fields {
+			out[i] = field.Name
+		}
+		return strings.Join(out, ",")
+	}
+	if got, err := schemaOf(0); err != nil || got.Table != "bar_crypto_1m" ||
+		names(got) != "buy_volume,close,high,low,open,quote,sid,time,trade_num,volume" {
+		t.Fatalf("default schema = %s %q, %v", got.Table, names(got), err)
+	}
+	if got, err := schemaOf(crypto.ID, "diag_exact_int"); err != nil || got.Table != "bar_crypto_1m" || names(got) != "diag_exact_int,sid,time" {
+		t.Fatalf("crypto extension schema = %s %q, %v", got.Table, names(got), err)
+	}
+	if got, err := schemaOf(stock.ID); err != nil || got.Table != "bar_stock_1m" ||
+		names(got) != "amount,close,high,limit_down,limit_up,low,open,pre_close,sid,time,volume" {
+		t.Fatalf("stock schema = %s %q, %v", got.Table, names(got), err)
+	}
+	if _, err := schemaOf(stock.ID, "diag_exact_int"); err == nil {
+		t.Fatal("an extension column of bar_crypto_1m was admitted for a stock")
+	}
+	if _, err := schemaOf(base + 2); err == nil {
+		t.Fatal("an unregistered sid was described")
 	}
 }

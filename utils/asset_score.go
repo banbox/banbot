@@ -274,7 +274,7 @@ func NormalizeFloat64(values []float64, minBtm float64) []float64 {
 	// 归一化到minBtm-1范围
 	result := make([]float64, len(values))
 	range_ := maxVal - minVal
-	scaleRate := 1/(1+minBtm) - 1e5
+	scaleRate := 1/(1+minBtm) - 1e-5
 	for i, v := range values {
 		result[i] = ((v-minVal)/range_ + minBtm) * scaleRate
 	}

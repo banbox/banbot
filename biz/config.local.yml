@@ -1,4 +1,8 @@
-market_type: linear
+markets:
+  crypto:
+    venue: binance
+    type: linear
+    quote: USDT
 time_start: "20230701"
 time_end: "20260101"
 stake_amount: 200
@@ -12,7 +16,7 @@ run_policy:
     params: {atr: 15}
 accounts:
   user1:
-    binance:
-      prod:
-        api_key: ${BNB_API_KEY}
-        api_secret: ${BNB_API_SECRET}
+    venue: binance
+    prod:
+      api_key: ${BNB_API_KEY}
+      api_secret: ${BNB_API_SECRET}

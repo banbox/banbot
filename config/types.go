@@ -1,74 +1,23 @@
 package config
 
 import (
+	"fmt"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/llm"
 	"github.com/banbox/banexg/errs"
 )
 
-var (
-	Data        Config
-	Args        *CmdArgs
-	Accounts    map[string]*AccountConfig // Exchange tradable account 交易所可交易账户
-	BakAccounts map[string]*AccountConfig // Exchange account, not tradable 交易所账户，不可交易
-	DefAcc      = "default"               // For non-real trading, the default key of the account (backtesting, simulated trading) 非实盘交易时，账户默认的key（回测、模拟交易）
+// DefAcc is the account key of runs without real accounts (backtests, dry runs).
+// 非实盘交易时账户的默认 key（回测、模拟交易）
+const DefAcc = "default"
 
-	Name                 string
-	Loaded               bool
-	Leverage             float64
-	LimitVolSecs         int // How long the limit order is expected to wait for execution, in seconds 限价单预期等待多长时间成交，单位秒
-	PutLimitSecs         int // Only limit orders executed within this expected time will be submitted to the exchange. 在此预期时间内成交的限价单，才提交到交易所
-	AccountPullSecs      int
-	OdBookTtl            int64
-	StopEnterBars        int // The entry limit order will be canceled if it is not filled after the number of candles. 入场限价单超过多少个蜡烛未成交则取消
-	OrderType            string
-	PreFire              float64
-	MarginAddRate        float64 // When trading contracts, if a loss occurs and the loss reaches this value of the initial margin ratio, additional margin will be required to avoid forced liquidation. 交易合约时，如出现亏损，亏损达到初始保证金比率的此值时，进行追加保证金，避免强平
-	ChargeOnBomb         bool
-	TakeOverStrat        string
-	CloseOnStuck         int
-	StakeAmount          float64 // The amount of a single order, the priority is lower than StakePct 单笔开单金额，优先级低于StakePct
-	StakePct             float64 // Percentage of single bill amount 单笔开单金额百分比
-	MaxStakeAmt          float64 // Maximum bill amount for a single transaction 单笔最大开单金额
-	OpenVolRate          float64 // When opening an order without specifying a quantity, the multiple of the maximum allowed order quantity/average candle trading volume, defaults to 1 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的倍数，默认1
-	MinOpenRate          float64 // When the wallet balance is less than the single amount, orders are allowed to be issued when it reaches this ratio of the single amount. 钱包余额不足单笔金额时，达到单笔金额的此比例则允许开单
-	LowCostAction        string  // Actions taken when stake amount less than the minimum amount 花费不足最小金额时的动作：ignore, keep
-	BTNetCost            float64 // Order placement delay during backtesting, simulated slippage, unit seconds 回测时下单延迟，模拟滑点，单位秒
-	BTLegacyIntrabar     bool    // Preserve the pre-v0.2.22 intrabar price path for historical comparisons
-	BTLegacyOrderMetrics bool    // Preserve historical per-order drawdown semantics
-	BTLegacyWallet       bool    // Use the last historical bar for legacy margin refreshes
-	HistoricalCoverage   *HistoricalCoverageConfig
-	RelaySimUnFinish     bool   // 交易新品种时(回测/实盘)，是否从开始时间未平仓订单接力开始交易
-	NTPLangCode          string // NTP真实时间同步所用langCode，默认none不启用
-	ShowLangCode         string
-	BTInLive             *BtInLiveConfig
-	OrderBarMax          int // 查找开始时间未平仓订单向前模拟最大bar数量
-	MaxOpenOrders        int
-	MaxSimulOpen         int
-	WalletAmounts        map[string]float64
-	DrawBalanceOver      float64
-	StakeCurrency        []string
-	StakeCurrencyMap     map[string]bool
-	FatalStop            map[int]float64
-	FatalStopHours       int
-	TimeRange            *TimeTuple
-	RunTimeframes        []string
-	KlineSource          string
-	WatchJobs            map[string][]string
-	RunPolicy            []*RunPolicyConfig
-	StratPerf            *StratPerfConfig
-	Pairs                []string
-	PairMgr              *PairMgrConfig
-	PairFilters          []*CommonPairFilter
-	Exchange             *ExchangeConfig
-	DataDir              string
-	stratDir             string
-	Database             *DatabaseConfig
-	SpiderAddr           string
-	APIServer            *APIServerConfig
-	RPCChannels          map[string]map[string]interface{}
-	Mail                 *MailConfig
-	Webhook              map[string]map[string]string
+// DataDir and stratDir cache the process directories resolved from the command line or the BanDataDir /
+// BanStratDir environment variables. They are the only package-level values of this package: every other
+// setting lives in a Config owned by a Snapshot.
+var (
+	DataDir  string
+	stratDir string
 )
 
 const (
@@ -93,9 +42,9 @@ type Config struct {
 	LimitVolSecs          int                               `yaml:"limit_vol_secs,omitempty" mapstructure:"limit_vol_secs"`
 	PutLimitSecs          int                               `yaml:"put_limit_secs,omitempty" mapstructure:"put_limit_secs"`
 	AccountPullSecs       int                               `yaml:"account_pull_secs,omitempty" mapstructure:"account_pull_secs"`
-	MarketType            string                            `yaml:"market_type,omitempty" mapstructure:"market_type"`
-	ExtraMarkets          []string                          `yaml:"extra_markets,omitempty,flow" mapstructure:"extra_markets"`
-	ContractType          string                            `yaml:"contract_type,omitempty" mapstructure:"contract_type"`
+	Markets               map[string]*MarketConfig          `yaml:"markets,omitempty" mapstructure:"markets"`
+	Venues                map[string]map[string]interface{} `yaml:"venues,omitempty" mapstructure:"venues"`
+	BaseCurrency          string                            `yaml:"base_currency,omitempty" mapstructure:"base_currency"`
 	OdBookTtl             int64                             `yaml:"odbook_ttl,omitempty" mapstructure:"odbook_ttl"`
 	StopEnterBars         int                               `yaml:"stop_enter_bars,omitempty" mapstructure:"stop_enter_bars"`
 	ConcurNum             int                               `yaml:"concur_num,omitempty" mapstructure:"concur_num"`
@@ -110,7 +59,6 @@ type Config struct {
 	MaxStakeAmt           float64                           `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt"`
 	OpenVolRate           float64                           `yaml:"open_vol_rate,omitempty" mapstructure:"open_vol_rate"`
 	MinOpenRate           float64                           `yaml:"min_open_rate,omitempty" mapstructure:"min_open_rate"`
-	LowCostAction         string                            `yaml:"low_cost_action,omitempty" mapstructure:"low_cost_action"`
 	BTNetCost             float64                           `yaml:"bt_net_cost,omitempty" mapstructure:"bt_net_cost"`
 	BTLegacyIntrabar      bool                              `yaml:"bt_legacy_intrabar,omitempty" mapstructure:"bt_legacy_intrabar"`
 	BTLegacyOrderMetrics  bool                              `yaml:"bt_legacy_order_metrics,omitempty" mapstructure:"bt_legacy_order_metrics"`
@@ -135,40 +83,58 @@ type Config struct {
 	OrderBarMax           int                               `yaml:"order_bar_max,omitempty" mapstructure:"order_bar_max"`
 	MaxOpenOrders         int                               `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders"`
 	MaxSimulOpen          int                               `yaml:"max_simul_open,omitempty" mapstructure:"max_simul_open"`
+	OrderGuard            *OrderGuardConfig                 `yaml:"order_guard,omitempty" mapstructure:"order_guard"`
 	WalletAmounts         map[string]float64                `yaml:"wallet_amounts,omitempty" mapstructure:"wallet_amounts"`
-	DrawBalanceOver       float64                           `yaml:"draw_balance_over,omitempty" mapstructure:"draw_balance_over"`
-	StakeCurrency         []string                          `yaml:"stake_currency,omitempty,flow" mapstructure:"stake_currency"`
-	FatalStop             map[string]float64                `yaml:"fatal_stop,omitempty" mapstructure:"fatal_stop"`
-	FatalStopHours        int                               `yaml:"fatal_stop_hours,omitempty" mapstructure:"fatal_stop_hours"`
-	TimeRangeRaw          string                            `yaml:"timerange,omitempty" mapstructure:"timerange"`
-	TimeStart             string                            `yaml:"time_start,omitempty" mapstructure:"time_start"`
-	TimeEnd               string                            `yaml:"time_end,omitempty" mapstructure:"time_end"`
-	TimeRange             *TimeTuple                        `yaml:"-" json:"-" mapstructure:"-"`
-	TimeFrames            string                            `yaml:"timeframes" mapstructure:"timeframes"`
-	RunTimeframes         []string                          `yaml:"run_timeframes,omitempty,flow" mapstructure:"run_timeframes"`
-	KlineSource           string                            `yaml:"kline_source,omitempty" mapstructure:"kline_source"`
-	WatchJobs             map[string][]string               `yaml:"watch_jobs,omitempty" mapstructure:"watch_jobs"`
-	RunPolicy             []*RunPolicyConfig                `yaml:"run_policy,omitempty" mapstructure:"run_policy"`
-	StratPerf             *StratPerfConfig                  `yaml:"strat_perf,omitempty" mapstructure:"strat_perf"`
-	Pairs                 []string                          `yaml:"pairs,omitempty,flow" mapstructure:"pairs"`
-	PairMgr               *PairMgrConfig                    `yaml:"pairmgr,omitempty" mapstructure:"pairmgr"`
-	PairFilters           []*CommonPairFilter               `yaml:"pairlists,omitempty" mapstructure:"pairlists"`
-	Accounts              map[string]*AccountConfig         `yaml:"accounts,omitempty" mapstructure:"accounts,omitempty"`
-	Exchange              *ExchangeConfig                   `yaml:"exchange,omitempty" mapstructure:"exchange"`
-	Database              *DatabaseConfig                   `yaml:"database,omitempty" mapstructure:"database"`
-	SpiderAddr            string                            `yaml:"spider_addr,omitempty" mapstructure:"spider_addr"`
-	APIServer             *APIServerConfig                  `yaml:"api_server,omitempty" mapstructure:"api_server"`
-	RPCChannels           map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels"`
-	Mail                  *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail"`
-	Webhook               map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook"`
-	SignalPush            *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push"`
-	LLMModels             map[string]*llm.LLMModelConfig    `yaml:"llm_models" mapstructure:"llm_models"`
+	// FxRates are fixed currency conversion rates, "FROM/TO": rate (1 FROM = rate TO), for pairs no stored price
+	// series covers (e.g. a peg). A pair with neither a fixed rate nor a price is unavailable, never assumed.
+	FxRates         map[string]float64                `yaml:"fx_rates,omitempty" mapstructure:"fx_rates"`
+	DrawBalanceOver float64                           `yaml:"draw_balance_over,omitempty" mapstructure:"draw_balance_over"`
+	FatalStop       map[string]float64                `yaml:"fatal_stop,omitempty" mapstructure:"fatal_stop"`
+	FatalStopHours  int                               `yaml:"fatal_stop_hours,omitempty" mapstructure:"fatal_stop_hours"`
+	TimeRangeRaw    string                            `yaml:"timerange,omitempty" mapstructure:"timerange"`
+	TimeStart       string                            `yaml:"time_start,omitempty" mapstructure:"time_start"`
+	TimeEnd         string                            `yaml:"time_end,omitempty" mapstructure:"time_end"`
+	TimeRange       *TimeTuple                        `yaml:"-" json:"-" mapstructure:"-"`
+	TimeFrames      string                            `yaml:"timeframes" mapstructure:"timeframes"`
+	RunTimeframes   []string                          `yaml:"run_timeframes,omitempty,flow" mapstructure:"run_timeframes"`
+	KlineSource     string                            `yaml:"kline_source,omitempty" mapstructure:"kline_source"`
+	WatchJobs       map[string][]string               `yaml:"watch_jobs,omitempty" mapstructure:"watch_jobs"`
+	RunPolicy       []*RunPolicyConfig                `yaml:"run_policy,omitempty" mapstructure:"run_policy"`
+	StratPerf       *StratPerfConfig                  `yaml:"strat_perf,omitempty" mapstructure:"strat_perf"`
+	Pairs           []string                          `yaml:"pairs,omitempty,flow" mapstructure:"pairs"`
+	PairMgr         *PairMgrConfig                    `yaml:"pairmgr,omitempty" mapstructure:"pairmgr"`
+	PairFilters     []*CommonPairFilter               `yaml:"pairlists,omitempty" mapstructure:"pairlists"`
+	Accounts        map[string]*AccountConfig         `yaml:"accounts,omitempty" mapstructure:"accounts,omitempty"`
+	Database        *DatabaseConfig                   `yaml:"database,omitempty" mapstructure:"database"`
+	SpiderAddr      string                            `yaml:"spider_addr,omitempty" mapstructure:"spider_addr"`
+	APIServer       *APIServerConfig                  `yaml:"api_server,omitempty" mapstructure:"api_server"`
+	RPCChannels     map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels"`
+	Mail            *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail"`
+	Webhook         map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook"`
+	SignalPush      *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push"`
+	LLMModels       map[string]*llm.LLMModelConfig    `yaml:"llm_models" mapstructure:"llm_models"`
+}
+
+// OrderGuardConfig is the live order-submission safety policy of every execution account (see
+// doc/project/06_execution.md "Order submission failure policy"). Zero fields take the defaults.
+type OrderGuardConfig struct {
+	MaxOrders           int `yaml:"max_orders,omitempty" mapstructure:"max_orders"`                       // orders sent per account within window_secs before the account halts (default 300; negative disables)
+	WindowSecs          int `yaml:"window_secs,omitempty" mapstructure:"window_secs"`                     // sliding window of the rate guard (default 60)
+	ThrottleAttempts    int `yaml:"throttle_attempts,omitempty" mapstructure:"throttle_attempts"`         // sends of an order the venue answers with a rate limit, the first included (default 4)
+	ThrottleBaseMS      int `yaml:"throttle_base_ms,omitempty" mapstructure:"throttle_base_ms"`           // first backoff, doubled per attempt, with jitter (default 250)
+	ThrottleCapMS       int `yaml:"throttle_cap_ms,omitempty" mapstructure:"throttle_cap_ms"`             // largest single backoff (default 4000)
+	ThrottleTotalMS     int `yaml:"throttle_total_ms,omitempty" mapstructure:"throttle_total_ms"`         // largest total backoff time per order (default 10000)
+	ProtectionRetrySecs int `yaml:"protection_retry_secs,omitempty" mapstructure:"protection_retry_secs"` // hold before a refused stop-loss/take-profit exit fires again (default 60)
+	ProtectionAttempts  int `yaml:"protection_attempts,omitempty" mapstructure:"protection_attempts"`     // sends of a stop-loss/take-profit exit before it is given up (default 3)
+	UnknownDeadlineSecs int `yaml:"unknown_deadline_secs,omitempty" mapstructure:"unknown_deadline_secs"` // an order whose outcome stays unknown this long is reported as a typed failure (default 900)
 }
 
 // The strategy to run, multiple strategies can be run at the same time 运行的策略，可以多个策略同时运行
 type RunPolicyConfig struct {
 	Name          string                        `yaml:"name" mapstructure:"name"`
+	Markets       []string                      `yaml:"markets,omitempty,flow" mapstructure:"markets"` // market labels this policy runs on; empty = every market
 	Filters       []*CommonPairFilter           `yaml:"filters,omitempty" mapstructure:"filters"`
+	Universe      *UniverseConfig               `yaml:"universe,omitempty" mapstructure:"universe"` // overrides the universe of the policy's markets
 	TimeFrames    string                        `yaml:"timeframes" mapstructure:"timeframes"`
 	RunTimeframes []string                      `yaml:"run_timeframes,omitempty,flow" mapstructure:"run_timeframes"`
 	RefineTF      interface{}                   `yaml:"refine_tf" mapstructure:"refine_tf"`
@@ -182,6 +148,7 @@ type RunPolicyConfig struct {
 	StopLoss      interface{}                   `yaml:"stop_loss,omitempty" mapstructure:"stop_loss"`
 	StratPerf     *StratPerfConfig              `yaml:"strat_perf,omitempty" mapstructure:"strat_perf"`
 	Pairs         []string                      `yaml:"pairs,omitempty,flow" mapstructure:"pairs"`
+	Roll          string                        `yaml:"roll,omitempty" mapstructure:"roll"` // position policy at a contract roll: auto (default) / manual / close_only
 	Params        map[string]float64            `yaml:"params,omitempty" mapstructure:"params"`
 	PairParams    map[string]map[string]float64 `yaml:"pair_params,omitempty" mapstructure:"pair_params"`
 	More          map[string]interface{}        `yaml:",inline" mapstructure:",remain"`
@@ -400,37 +367,41 @@ type CommonPairFilter struct {
 	Items map[string]interface{} `yaml:",inline" mapstructure:",remain"`
 }
 
-/** ********************************** Exchange part configuration 交易所部分配置 ******************************** */
+/** ********************************** Accounts 账户 ******************************** */
 
-// ExchangeConfig Represents the configuration information of the exchange 表示交易所的配置信息
-type ExchangeConfig struct {
-	Name  string                            `yaml:"name" mapstructure:"name"`
-	Items map[string]map[string]interface{} `yaml:",inline" mapstructure:",remain"`
-}
-
-// AccountConfig Configuration to store API keys and secrets 存储 API 密钥和秘密的配置
+// AccountConfig is one trading account. It belongs to one trading venue (the `broker` of one or more markets):
+// Venue names it, and may be omitted when the markets use a single trading venue. Prod/Test hold the credentials
+// of the production and the test environment.
+// 一个交易账户，绑定一个交易场所（某些市场的 broker）；只有一个交易场所时 venue 可省略。
 type AccountConfig struct {
-	NoTrade       bool                      `yaml:"no_trade,omitempty" mapstructure:"no_trade"`
-	StakeRate     float64                   `yaml:"stake_rate,omitempty" mapstructure:"stake_rate"`       // Multiple of billing amount relative to benchmark  相对基准的开单金额倍数
-	StakePctAmt   float64                   `yaml:"-"`                                                    // The amount currently allowed when billing by percentage按百分比开单时，当前允许的金额
-	MaxStakeAmt   float64                   `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt"` // Maximum amount allowed for a single transaction 允许的单笔最大金额
-	Leverage      float64                   `yaml:"leverage,omitempty" mapstructure:"leverage"`
-	MaxPair       int                       `yaml:"max_pair,omitempty" mapstructure:"max_pair"`
-	MaxOpenOrders int                       `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders"`
-	RPCChannels   []map[string]interface{}  `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels"`
-	APIServer     *AccPwdRole               `yaml:"api_server,omitempty" mapstructure:"api_server"`
-	Exchanges     map[string]*ExgApiSecrets `yaml:",inline" mapstructure:",remain"`
+	Venue         string                   `yaml:"venue,omitempty" mapstructure:"venue"`
+	Prod          *ApiSecretConfig         `yaml:"prod,omitempty" mapstructure:"prod"`
+	Test          *ApiSecretConfig         `yaml:"test,omitempty" mapstructure:"test"`
+	NoTrade       bool                     `yaml:"no_trade,omitempty" mapstructure:"no_trade"`
+	StakeRate     float64                  `yaml:"stake_rate,omitempty" mapstructure:"stake_rate"`       // Multiple of billing amount relative to benchmark  相对基准的开单金额倍数
+	StakePctAmt   float64                  `yaml:"-"`                                                    // The amount currently allowed when billing by percentage按百分比开单时，当前允许的金额
+	MaxStakeAmt   float64                  `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt"` // Maximum amount allowed for a single transaction 允许的单笔最大金额
+	Leverage      float64                  `yaml:"leverage,omitempty" mapstructure:"leverage"`
+	MaxPair       int                      `yaml:"max_pair,omitempty" mapstructure:"max_pair"`
+	MaxOpenOrders int                      `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders"`
+	RPCChannels   []map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels"`
+	APIServer     *AccPwdRole              `yaml:"api_server,omitempty" mapstructure:"api_server"`
 }
 
-type ExgApiSecrets struct {
-	Prod *ApiSecretConfig `yaml:"prod,omitempty" mapstructure:"prod"`
-	Test *ApiSecretConfig `yaml:"test,omitempty" mapstructure:"test"`
-}
-
+// ApiSecretConfig is the credential block of one account in one environment (`prod` / `test`). Which fields are
+// required is declared by the venue (CheckCredentials); Extra carries the venue-specific account options.
+// 账户在一个环境下的凭据；必填字段由场所声明，extra 为场所专有的账户选项。
 type ApiSecretConfig struct {
 	APIKey    string `yaml:"api_key,omitempty" mapstructure:"api_key"`
 	APISecret string `yaml:"api_secret,omitempty" mapstructure:"api_secret"`
 	Password  string `yaml:"password,omitempty" mapstructure:"password"`
+	// UID is an account / user id some venues need besides the key. It is an identifier, not a secret.
+	UID string `yaml:"uid,omitempty" mapstructure:"uid"`
+	// Token is an access token.
+	Token string `yaml:"token,omitempty" mapstructure:"token"`
+	// Extra is passed verbatim to the venue's account (keys converted from snake_case to CamelCase, like venue
+	// options), e.g. `refresh_token`. Every value is treated as a secret.
+	Extra map[string]interface{} `yaml:"extra,omitempty" mapstructure:"extra"`
 }
 
 type AccPwdRole struct {
@@ -444,11 +415,28 @@ type TimeTuple struct {
 	EndMS   int64
 }
 
+// MarketRange selects instruments by data venue (or listing scope) and market selector, plus a time range.
+// Venue and Market may be empty (every venue / every instrument). Exchange and ExgReal are the keys of the
+// pre-0.4 export files: they are only read to reject such a file with a clear message (see Validate).
 type MarketRange struct {
-	Exchange  string `yaml:"exchange"`
-	ExgReal   string `yaml:"exg_real"`
+	Venue     string `yaml:"venue"`
 	Market    string `yaml:"market"`
 	TimeRange string `yaml:"time_range"`
+
+	Exchange string `yaml:"exchange,omitempty"`
+	ExgReal  string `yaml:"exg_real,omitempty"`
+}
+
+// Validate rejects the pre-0.4 keys: `exchange` was silently ignored otherwise and selected every venue.
+func (r *MarketRange) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.Exchange != "" || r.ExgReal != "" {
+		return fmt.Errorf("export selector keys `exchange` / `exg_real` are replaced by `venue` (a venue id or listing scope): %q %q",
+			r.Exchange, r.ExgReal)
+	}
+	return nil
 }
 
 type MarketSymbolsRange struct {

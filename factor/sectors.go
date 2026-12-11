@@ -195,7 +195,7 @@ func QuantileGroupPctRank(x, metric *Node, nBuckets int) *Node {
 
 func isSectorOrQuantileOperator(op string) bool {
 	switch op {
-	case "sector-code", "sector-demean", "sector-zscore",
+	case "sector-code", "sector-demean", "sector-zscore", "sector-rank", "sector-pct-rank",
 		"quantile-group-demean", "quantile-group-zscore", "quantile-group-rank", "quantile-group-pct-rank":
 		return true
 	}
@@ -203,7 +203,8 @@ func isSectorOrQuantileOperator(op string) bool {
 }
 
 func validateSectorOrQuantileNode(spec NodeSpec, count int) error {
-	if spec.Source != "" || spec.Field != "" || spec.GroupField != "" {
+	// GroupField names a membership sector scheme on the sector group operators; "" is the built-in classification.
+	if spec.Source != "" || spec.Field != "" || (spec.GroupField != "" && sectorScheme(spec) == "") {
 		return fmt.Errorf("factor: %s does not accept raw stream fields", spec.Operator)
 	}
 	switch spec.Operator {
@@ -215,7 +216,7 @@ func validateSectorOrQuantileNode(spec NodeSpec, count int) error {
 			return errors.New("factor: sector-code does not accept scalar parameters")
 		}
 		return nil
-	case "sector-demean", "sector-zscore":
+	case "sector-demean", "sector-zscore", "sector-rank", "sector-pct-rank":
 		if count != 1 {
 			return fmt.Errorf("factor: %s requires one dependency", spec.Operator)
 		}
@@ -256,20 +257,28 @@ func evaluateSectorOrQuantileCS(
 	points []point,
 	targets []point,
 	result map[int32]Numeric,
+	side *sideEval,
 ) (map[int32]Numeric, bool) {
 	switch node.spec.Operator {
-	case "sector-demean", "sector-zscore":
+	case "sector-demean", "sector-zscore", "sector-rank", "sector-pct-rank":
+		// The classification is the built-in dictionary or, for a membership scheme, the sector the instrument
+		// belongs to as of the grid time; an instrument without one is left out and yields Missing.
+		keyOf := sectorKeyFunc(node.spec, snapshot, side)
 		groups := make(map[string][]point, 8)
 		groupTargets := make(map[string][]point, 8)
 		for _, p := range points {
-			key := CryptoSector(snapshot.spec.SIDMap[p.sid])
-			groups[key] = append(groups[key], p)
+			if key, ok := keyOf(p.sid); ok {
+				groups[key] = append(groups[key], p)
+			}
 		}
 		for _, p := range targets {
-			key := CryptoSector(snapshot.spec.SIDMap[p.sid])
+			key, ok := keyOf(p.sid)
+			if !ok {
+				result[p.sid] = Numeric{math.NaN(), Missing}
+				continue
+			}
 			groupTargets[key] = append(groupTargets[key], p)
 		}
-		zscore := node.spec.Operator == "sector-zscore"
 		for key, gt := range groupTargets {
 			grp := groups[key]
 			if len(grp) == 0 {
@@ -278,7 +287,14 @@ func evaluateSectorOrQuantileCS(
 				}
 				continue
 			}
-			standardize(grp, gt, result, zscore)
+			switch node.spec.Operator {
+			case "sector-demean":
+				standardize(grp, gt, result, false)
+			case "sector-zscore":
+				standardize(grp, gt, result, true)
+			default:
+				rankWithin(grp, gt, result, node.spec.Operator == "sector-pct-rank")
+			}
 		}
 		return result, true
 
@@ -420,4 +436,29 @@ func evaluateQuantileGroupCS(node compiledNode, snapshot *Snapshot, columns []ma
 		}
 	}
 	return result
+}
+
+// rankWithin writes the 0-based ascending average rank (or its [0, 1] normalization) of every target among
+// points, which are sorted by value.
+func rankWithin(points, targets []point, result map[int32]Numeric, pct bool) {
+	denom := float64(len(points) - 1)
+	for _, p := range targets {
+		lower := sort.Search(len(points), func(i int) bool { return points[i].value >= p.value })
+		upper := sort.Search(len(points), func(i int) bool { return points[i].value > p.value })
+		r := float64(lower+upper-1) / 2
+		if pct {
+			if len(points) == 1 {
+				if p.value < points[0].value {
+					r = 0
+				} else if p.value > points[0].value {
+					r = 1
+				} else {
+					r = 0.5
+				}
+			} else {
+				r = max(0.0, min(1.0, r/denom))
+			}
+		}
+		result[p.sid] = Numeric{r, Valid}
+	}
 }

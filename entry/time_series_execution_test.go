@@ -16,17 +16,17 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/shopspring/decimal"
 )
 
 func TestTimeSeriesExecutionRequiresExplicitLivePolicyBeforeIO(t *testing.T) {
-	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nexchange: {name: test}\nmarket_type: linear\nstake_currency: [USDT]\nwallet_amounts: {USDT: 1000}\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db}\n"
+	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\nwallet_amounts: {USDT: 1000}\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db}\n"
 	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -44,9 +44,8 @@ func timeSeriesExecutionYAML() string {
 	return `time_start: '20240101'
 time_end: '20240102'
 env: prod
-exchange: {name: test}
-market_type: linear
-stake_currency: [USDT]
+markets: {crypto: {venue: binance, type: linear}}
+base_currency: USDT
 wallet_amounts: {USDT: 1000}
 pairs: ['BTC/USDT:USDT']
 accounts: {default: {}}
@@ -89,7 +88,6 @@ func TestTimeSeriesExecutionBuildsExplicitAccountWithoutFactor(t *testing.T) {
 func TestTimeSeriesExecutionRejectsUnmigratedChoices(t *testing.T) {
 	for _, change := range []struct{ name, from, to, reason string }{
 		{"native", "protection_mode: software", "protection_mode: native", "protection_mode"},
-		{"spot", "market_type: linear", "market_type: spot", "linear"},
 		{"missing-unit", "pairs: ['BTC/USDT:USDT']", "pairs: ['ETH/USDT:USDT']", "explicit SID"},
 	} {
 		t.Run(change.name, func(t *testing.T) {
@@ -109,7 +107,7 @@ func TestTimeSeriesExecutionRejectsUnmigratedChoices(t *testing.T) {
 }
 
 func TestTimeSeriesExecutionDoesNotGuessCapital(t *testing.T) {
-	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nexchange: {name: test}\nmarket_type: linear\nstake_currency: [USDT]\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db, sender_lease_dir: leases, margin_rate: '0.1', max_account_margin: '100', max_virtual_gross: '1000', strategy_gross_limit: '100', funding_policy: required-stream}\n"
+	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db, sender_lease_dir: leases, margin_rate: '0.1', max_account_margin: '100', max_virtual_gross: '1000', strategy_gross_limit: '100', funding_policy: required-stream}\n"
 	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +160,7 @@ func TestTimeSeriesExecutionOrderModeAndDefaultProtection(t *testing.T) {
 			} else if mode != tc.mode {
 				t.Fatalf("order mode not propagated: got %q, want %q", mode, tc.mode)
 			}
-			if tc.name == "exchange-first" && !configs["default"].Execution.NearLimitBPS.Equal(decimal.NewFromInt(25)) {
+			if tc.name == "exchange-first" && !configs["default"].Execution.NearLimitBPS.Equal(dnum.NewFromInt(25)) {
 				t.Fatal("near_limit_bps not propagated")
 			}
 		})
@@ -259,7 +257,6 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	t.Helper()
 	dir := t.TempDir()
 	body := strings.ReplaceAll(timeSeriesExecutionYAML(), "USDT", "USD")
-	body = strings.Replace(body, "exchange: {name: test}", "exchange: {name: entrytest}", 1)
 	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -278,23 +275,23 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade), cash: 1000}
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: ctx, cancel: cancel, exchange: exchange, netDisable: true}
+	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), netDisable: true}
 	t.Cleanup(func() { session.close() })
 	unit := c.Execution.Instruments[1]
-	symbol := &orm.ExSymbol{ID: 1, Symbol: unit.ID, Exchange: "entrytest", Market: "linear"}
+	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "entrytest", Kind: orm.KindPerp}
 	bridge := &biz.SharedOrderBridgeConfig{
 		Version: "v1", IntentTTLMS: 60000,
 		Instruments: map[string]execution.Instrument{unit.ID: unit},
-		Strategies:  map[string]biz.SharedStrategyBinding{"ts-fixture": {ID: "current", MaxNotional: decimal.NewFromInt(100)}},
-		Risk:        execution.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{"current": c.Execution.StrategyGrossLimit}},
+		Strategies:  map[string]biz.SharedStrategyBinding{"ts-fixture": {ID: "current", MaxNotional: dnum.NewFromInt(100)}},
+		Risk:        execution.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"current": c.Execution.StrategyGrossLimit}},
 	}
 	binding := FactorLiveBinding{
-		Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.ExSymbol{1: symbol}, BootstrapCapital: true,
+		Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.Instrument{1: symbol}, BootstrapCapital: true,
 		VerifyFunding: func(context.Context, string) (string, error) { return "verified-required-stream", nil },
 		Legacy: &FactorLegacyLiveBinding{
-			Bridge: bridge, capital: map[execution.StrategyID]decimal.Decimal{"current": decimal.NewFromInt(1000)},
-			Jobs:          []*strat.StratJob{{Account: c.AccountID, Symbol: symbol, TimeFrame: "event", Strat: &strat.TradeStrat{Name: "ts-fixture"}}},
-			Subscriptions: []*strat.DataSub{{Source: "startup-fixture", ExSymbol: symbol, TimeFrame: "event"}},
+			Bridge: bridge, capital: map[execution.StrategyID]dnum.Dec{"current": dnum.NewFromInt(1000)},
+			Jobs:          []*strat.StratJob{{Account: c.AccountID, Ins: symbol, TimeFrame: "event", Strat: &strat.TradeStrat{Name: "ts-fixture"}}},
+			Subscriptions: []*strat.DataSub{{Source: "startup-fixture", Ins: symbol, TimeFrame: "event"}},
 		},
 	}
 	return session, snapshot, c, binding, exchange
@@ -353,7 +350,7 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	paper, err := execution.NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +369,7 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 	}
 	unit := c.Execution.Instruments[1]
 	if err := borrow.RegisterAccountQuotes([]execution.Instrument{unit}, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: decimal.NewFromInt(100), Ask: decimal.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
+		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}, func() int64 { return time.Now().UnixMilli() }); err != nil {
 		t.Fatal(err)
 	}
@@ -468,8 +465,8 @@ func TestTimeSeriesExecutionAccountValidatesRestoredBindingsBeforeRecovery(t *te
 				strategy = "removed"
 			case "declared-without-job":
 				strategy = "unused"
-				binding.Legacy.Bridge.Strategies["unused"] = biz.SharedStrategyBinding{ID: strategy, MaxNotional: decimal.NewFromInt(100)}
-				binding.Legacy.Bridge.Risk.StrategyGrossLimits[strategy] = decimal.NewFromInt(100)
+				binding.Legacy.Bridge.Strategies["unused"] = biz.SharedStrategyBinding{ID: strategy, MaxNotional: dnum.NewFromInt(100)}
+				binding.Legacy.Bridge.Risk.StrategyGrossLimits[strategy] = dnum.NewFromInt(100)
 			case "changed-instrument":
 				unit.Version = "old-version"
 				reason = "restored account instrument mapping missing or changed"

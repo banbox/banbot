@@ -399,8 +399,8 @@ func hubReplyError(result hubRPCResponse) error {
 		err = ErrVenueMinimum
 	} else if err == nil && result.Rejected == hubRejectedStaleWriter {
 		err = ErrStaleStrategyWriter
-	} else if err == nil && hubRejectCodes[result.Rejected] {
-		err = &RejectedError{Code: result.Rejected, Err: errors.New("execution: hub rejected the command: " + result.Rejected)}
+	} else if err == nil && IsRejectionCode(result.Rejected) {
+		err = hubRejection(result.Rejected)
 	} else if err == nil && result.Rejected != "" {
 		err = errors.New("execution: hub rejected the command")
 	}

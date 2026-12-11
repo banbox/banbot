@@ -2,6 +2,7 @@ package utils
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/utils"
 	"math"
@@ -21,19 +22,17 @@ ToTFSecs: Specify the time granularity to be built, in milliseconds
 PreFire: The rate at which builds are triggered ahead of schedule;
 ResOHLCV: Existing array to be updated
 From TFSets: The interval between the arr subarrays passed in, calculated when not provided, in milliseconds
-OffMS: offset of alignment time
+Cal: the trading calendar that defines the bars (nil: around the clock, fixed-length epoch bars)
 从交易或子OHLC数组中，构建或更新更粗粒度OHLC数组。
 arr: 子OHLC列表。
 toTFSecs: 指定要构建的时间粒度，单位：毫秒
 preFire: 提前触发构建完成的比率；
 resOHLCV: 已有的待更新数组
 fromTFSecs: 传入的arr子数组间隔，未提供时计算，单位：毫秒
-offMS: 对齐时间的偏移
+cal: 定义bar边界的交易日历（nil表示7x24，按epoch定长分桶）
 */
-func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV []*banexg.Kline, fromTFMS, offMS int64) ([]*banexg.Kline, bool) {
-	_, offset := utils.GetTfAlignOrigin(int(toTFMSecs / 1000))
-	alignOffMS := int64(offset * 1000)
-	offsetMS := int64(float64(toTFMSecs)*preFire) + offMS
+func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV []*banexg.Kline, fromTFMS int64, cal *calendar.Calendar) ([]*banexg.Kline, bool) {
+	shiftMS := int64(float64(toTFMSecs) * preFire)
 	subNum := len(arr)
 	if fromTFMS == 0 && subNum >= 2 {
 		fromTFMS = arr[subNum-1].Time - arr[subNum-2].Time
@@ -43,6 +42,10 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 	if fromTFMS > 0 {
 		aggNum = int(toTFMSecs / fromTFMS) // 大周期由几个小周期组成
 		cacheNum = len(arr)/aggNum + 3
+		if !cal.Full() {
+			// A session bar holds fewer source bars than its nominal length: learn the count from the data.
+			aggNum = 0
+		}
 	}
 	if resOHLCV == nil {
 		resOHLCV = make([]*banexg.Kline, 0, cacheNum)
@@ -53,7 +56,7 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 	}
 	aggCnt := 0 // 当前大周期bar从小周期聚合的数量
 	for _, bar := range arr {
-		timeAlign := utils.AlignTfMSecsOffset(bar.Time+offsetMS, toTFMSecs, alignOffMS)
+		timeAlign, _ := cal.Slot(toTFMSecs, shiftMS, bar.Time)
 		if big != nil && big.Time == timeAlign {
 			// 属于同一个
 			if bar.Volume > 0 {
@@ -98,8 +101,7 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 	lastFinished := false
 	if fromTFMS > 0 && len(resOHLCV) > 0 {
 		// 判断最后一个bar是否结束：假定arr中每个bar间隔相等，最后一个bar+间隔属于下一个规划区间，则认为最后一个bar结束
-		finishMS := utils.AlignTfMSecsOffset(arr[subNum-1].Time+fromTFMS+offsetMS, toTFMSecs, alignOffMS)
-		lastFinished = finishMS > resOHLCV[len(resOHLCV)-1].Time
+		lastFinished = cal.SlotDone(toTFMSecs, fromTFMS, shiftMS, arr[subNum-1].Time, resOHLCV[len(resOHLCV)-1].Time)
 	}
 	return resOHLCV, lastFinished
 }
@@ -156,9 +158,9 @@ func SecsToTfNum(secs int) (string, int) {
 		return "1d", secs / utils.SecsDay
 	} else if secs%utils.SecsHour == 0 {
 		return "1h", secs / utils.SecsHour
-	} else if secs%utils.SecsMin*15 == 0 {
+	} else if secs%(utils.SecsMin*15) == 0 {
 		return "15m", secs / utils.SecsMin / 15
-	} else if secs%utils.SecsMin*5 == 0 {
+	} else if secs%(utils.SecsMin*5) == 0 {
 		return "5m", secs / utils.SecsMin / 5
 	} else if secs%utils.SecsMin == 0 {
 		return "1m", secs / utils.SecsMin

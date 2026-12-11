@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banexg"
@@ -80,31 +79,14 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	if err != nil {
 		return setup(snapshot, session)
 	}
-	queries, conn, err := runtimeWebQueries(rt, snapshot)
-	if err != nil {
-		rt.Close()
-		rt.Join()
-		return setup(snapshot, session)
-	}
-	if err := queries.LoadExgSymbols(snapshot.View().Exchange.Name); err != nil {
-		conn.Release()
-		rt.Close()
-		rt.Join()
-		return setup(snapshot, session)
-	}
-	conn.Release()
-	exchangeFor, closeExchanges := session.spiderExchangeFactory(snapshot, rt.Exchange)
-	runtimeFor := dev.RuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
-		if name == rt.Core.ExgName && market == rt.Core.Market {
-			return rt.BizDeps().DataDeps(), func() {}, nil
-		}
-		return newDevChildRuntime(session, snapshot, ctx, name, market, exchangeFor)
+	// the instrument master of the venues is loaded by the runtime's start-up sync (newRuntime)
+	exchangeFor := data.SpiderExchangeFactory(func(name, market string) (banexg.BanExchange, *errs.Error) {
+		return session.identityExchange(rt.Markets, snapshot, name, market)
 	})
 	server, err := dev.NewDevServer(dev.DevDeps{
 		Data:              rt.BizDeps().DataDeps(),
 		ConfigPaths:       configArgs.Configs,
 		SetupArgs:         configArgs,
-		RuntimeFor:        runtimeFor,
 		Maintenance:       devMaintenanceRunner(exchangeFor),
 		BacktestPreflight: ValidateBacktestRunSpec,
 		InspectBacktest:   InspectBacktestRunSpec,
@@ -112,7 +94,6 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 		InspectPaper:      inspectManagedPaper(rt.BizDeps().DataDeps()),
 	})
 	if err != nil {
-		closeExchanges()
 		rt.Close()
 		rt.Join()
 		session.close()
@@ -121,7 +102,6 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	cleanup := func() {
 		server.Stop()
 		server.Join()
-		closeExchanges()
 		rt.Close()
 		rt.Join()
 		session.close()
@@ -164,58 +144,6 @@ func configPathsForSnapshot(snapshot *config.Snapshot, paths []string) []string 
 	return result
 }
 
-func runtimeWebQueries(rt *runtime.Runtime, snapshot *config.Snapshot) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
-	q, conn, err := rt.Storage.Conn(rt.Context())
-	if err != nil {
-		return nil, nil, err
-	}
-	return q.WithSeriesSymbolState(rt.Symbols).WithExchange(rt.Exchange).WithKlineRuntimeOptions(orm.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage)), conn, nil
-}
-
-func newDevChildRuntime(session *explicitEntrySession, parent *config.Snapshot, ctx context.Context, name, market string, exchangeFor data.SpiderExchangeFactory) (*data.RuntimeDeps, func(), *errs.Error) {
-	cfg := parent.View().Clone()
-	if cfg.Exchange == nil {
-		return nil, nil, errs.NewMsg(core.ErrBadConfig, "exchange config is required")
-	}
-	normalizeDevChildConfig(cfg, name, market)
-	snapshot := config.NewSnapshotWithDirs(cfg, parent.DataDir, parent.StrategyDir, parent.Location())
-	exchange, err := exchangeFor(name, market)
-	if err != nil {
-		return nil, nil, err
-	}
-	catalog, catalogErr := data.RuntimeCatalogFromRegisteredSources()
-	if catalogErr != nil {
-		return nil, nil, errs.New(errs.CodeRunTime, catalogErr)
-	}
-	child, createErr := session.process.NewRuntime(runtime.Options{Context: ctx, Logger: session.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeData, Env: cfg.Env, StartAt: btime.UTCStamp(), DisplayLocation: snapshot.Location(), NetDisable: session.netDisable, Exchange: exchange, Storage: session.storage, ExchangeName: name, Market: market, ContractType: cfg.ContractType, Pairs: cfg.Pairs, Catalog: catalog})
-	if createErr != nil {
-		return nil, nil, errs.New(errs.CodeRunTime, createErr)
-	}
-	q, conn, queryErr := runtimeWebQueries(child, snapshot)
-	if queryErr != nil {
-		child.Close()
-		child.Join()
-		return nil, nil, queryErr
-	}
-	if queryErr = q.LoadExgSymbols(name); queryErr != nil {
-		conn.Release()
-		child.Close()
-		child.Join()
-		return nil, nil, queryErr
-	}
-	conn.Release()
-	return child.BizDeps().DataDeps(), func() { child.Close(); child.Join() }, nil
-}
-
-func normalizeDevChildConfig(cfg *config.Config, name, market string) {
-	cfg.Exchange.Name, cfg.MarketType = name, market
-	if !banexg.IsContract(market) {
-		cfg.ContractType = ""
-	} else if cfg.ContractType == "" {
-		cfg.ContractType = banexg.MarketSwap
-	}
-}
-
 func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsRunner {
 	return func(ctx context.Context, deps *data.RuntimeDeps, args *dev.DataToolsArgs, pb *utils.StagedPrg) *errs.Error {
 		q, conn, err := runtimeWebQueriesFor(ctx, deps)
@@ -223,12 +151,12 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 			return err
 		}
 		defer conn.Release()
-		cmd := &config.CmdArgs{Pairs: args.Pairs, TimeFrames: args.Periods, ExgReal: args.ExgReal, OutPath: args.Folder, InPath: args.Folder, Force: true}
+		cmd := &config.CmdArgs{Pairs: args.Pairs, TimeFrames: args.Periods, OutPath: args.Folder, InPath: args.Folder, Force: true}
 		switch args.Action {
 		case "download":
-			exs := make(map[int32]*orm.ExSymbol)
+			exs := make(map[int32]*orm.Instrument)
 			for _, pair := range args.Pairs {
-				item, itemErr := deps.Symbols.GetExSymbol(args.Exg, pair)
+				item, itemErr := deps.Symbols.ResolveExchange(args.Exg, pair)
 				if itemErr != nil {
 					return itemErr
 				}
@@ -281,9 +209,9 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 			}
 			return orm.ImportDataWithDeps(args.Folder, args.Concurrency, transfer, pb)
 		case "purge":
-			exs := make([]*orm.ExSymbol, 0, len(args.Pairs))
+			exs := make([]*orm.Instrument, 0, len(args.Pairs))
 			for _, pair := range args.Pairs {
-				item, itemErr := deps.Symbols.GetExSymbol(args.Exg, pair)
+				item, itemErr := deps.Symbols.ResolveExchange(args.Exg, pair)
 				if itemErr != nil {
 					return itemErr
 				}
@@ -291,13 +219,13 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 			}
 			return q.DelKData(exs, args.Periods, args.StartMs, args.EndMs)
 		case "correct":
-			all := make([]*orm.ExSymbol, 0)
-			exchanges, listErr := q.ListExchanges(ctx)
+			all := make([]*orm.Instrument, 0)
+			exchanges, listErr := q.ListScopes(ctx)
 			if listErr != nil {
 				return errs.New(errs.CodeRunTime, listErr)
 			}
 			for _, name := range exchanges {
-				items, listErr := q.ListSymbols(ctx, name)
+				items, listErr := q.ListInstruments(ctx, name)
 				if listErr != nil {
 					return errs.New(errs.CodeRunTime, listErr)
 				}
@@ -319,7 +247,13 @@ func runtimeWebQueriesFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Que
 	if err != nil {
 		return nil, nil, err
 	}
-	return q.WithSeriesSymbolState(deps.Symbols).WithExchange(deps.Exchange).WithKlineRuntimeOptions(klineOptionsFor(deps)), conn, nil
+	// the view the dev server scoped to the requested market; an unscoped view answers for the runtime's only
+	// market (a query session reads venue metadata from one session)
+	exchange := deps.Exchange
+	if exchange == nil && deps.Markets.Len() == 1 {
+		exchange = deps.Markets.First().DataExchange()
+	}
+	return q.WithSeriesCatalog(deps.Symbols).WithExchange(exchange).WithKlineRuntimeOptions(klineOptionsFor(deps)), conn, nil
 }
 
 func klineOptionsFor(deps *data.RuntimeDeps) orm.KlineRuntimeOptions {

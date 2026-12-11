@@ -62,7 +62,7 @@ DEDUP UPSERT KEYS(sid, timeframe, ts)`)
 
 func (q *Queries) DelKInfo(sid int32, timeFrame string) *errs.Error {
 	ctx := context.Background()
-	tbl := "kline_" + timeFrame
+	tbl := q.barTable(sid, timeFrame)
 	if !q.isQuestDB() {
 		if err := q.delKInfoPg(ctx, sid, tbl, timeFrame); err != nil {
 			return NewDbErr(core.ErrDbExecFail, err)
@@ -118,7 +118,7 @@ WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND coalesce(is_deleted, false) =
 
 func (q *Queries) GetKlineRange(sid int32, timeFrame string) (int64, int64) {
 	ctx := context.Background()
-	tbl := "kline_" + timeFrame
+	tbl := q.barTable(sid, timeFrame)
 	if !q.isQuestDB() {
 		return q.getKlineRangePg(ctx, sid, tbl, timeFrame)
 	}
@@ -139,12 +139,28 @@ FROM (
 	return *start, *stop
 }
 
+// GetKlineRanges returns the recorded data range of every sid of sidList for timeFrame, read from the sranges of
+// each sid's bar family table.
 func (q *Queries) GetKlineRanges(sidList []int32, timeFrame string) map[int32][2]int64 {
-	if len(sidList) == 0 {
-		return map[int32][2]int64{}
+	res := make(map[int32][2]int64)
+	groups := make(map[*BarFamily][]int32)
+	for _, sid := range sidList {
+		fam := q.barFamilyOf(sid)
+		groups[fam] = append(groups[fam], sid)
 	}
+	for _, fam := range barFamilies {
+		if len(groups[fam]) == 0 {
+			continue
+		}
+		for sid, rg := range q.getBarTableRanges(groups[fam], fam.Table(timeFrame), timeFrame) {
+			res[sid] = rg
+		}
+	}
+	return res
+}
+
+func (q *Queries) getBarTableRanges(sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
 	ctx := context.Background()
-	tbl := "kline_" + timeFrame
 	if !q.isQuestDB() {
 		return q.getKlineRangesPg(ctx, sidList, tbl, timeFrame)
 	}
@@ -180,69 +196,6 @@ GROUP BY sid`, sidText)
 		res[sid] = [2]int64{start, stop}
 	}
 	return res
-}
-
-func (q *Queries) DelFactors(sid int32, startMS, endMS int64) *errs.Error {
-	ctx := context.Background()
-	if !q.isQuestDB() {
-		return q.delFactorsPg(ctx, sid, startMS, endMS)
-	}
-	unlock := q.LockCompactTableRead("adj_factors_q")
-	defer unlock()
-	sqlText := `SELECT sid, sub_id, start_ms, factor
-FROM (SELECT * FROM adj_factors_q
-  LATEST BY sid, sub_id, start_ms WHERE (sid = $1 OR sub_id = $1))
-WHERE (sid = $1 OR sub_id = $1) AND coalesce(is_deleted, false) = false`
-	args := []any{sid}
-	if startMS > 0 {
-		sqlText += fmt.Sprintf(" AND start_ms >= %d", startMS)
-	}
-	if endMS > 0 {
-		sqlText += fmt.Sprintf(" AND start_ms < %d", endMS)
-	}
-	rows, err := q.db.Query(ctx, sqlText, args...)
-	if err != nil {
-		return NewDbErr(core.ErrDbReadFail, err)
-	}
-	defer rows.Close()
-
-	type factorKey struct {
-		sid     int32
-		subId   int32
-		startMs int64
-		factor  float64
-	}
-	var items []factorKey
-	for rows.Next() {
-		var k factorKey
-		if err := rows.Scan(&k.sid, &k.subId, &k.startMs, &k.factor); err != nil {
-			return NewDbErr(core.ErrDbReadFail, err)
-		}
-		items = append(items, k)
-	}
-	if err := rows.Err(); err != nil {
-		return NewDbErr(core.ErrDbReadFail, err)
-	}
-
-	now := time.Now().UTC()
-	if len(items) > 0 {
-		const cols = 5
-		var err error
-		now, err = q.reserveMetadataVersions(ctx, "adj_factors_q", len(items), now)
-		if err != nil {
-			return NewDbErr(core.ErrDbExecFail, err)
-		}
-		batchArgs := make([]any, 0, len(items)*cols)
-		for i, k := range items {
-			batchArgs = append(batchArgs, now.Add(time.Duration(i)*time.Microsecond), k.sid, k.subId, k.startMs, k.factor)
-		}
-		batchSQL := "INSERT INTO adj_factors_q (ts,sid,sub_id,start_ms,factor,is_deleted) VALUES " + buildBatchValues(len(items), cols, ",true")
-		if _, err := q.db.Exec(ctx, batchSQL, batchArgs...); err != nil {
-			return NewDbErr(core.ErrDbExecFail, err)
-		}
-	}
-	q.MarkTableForCompact("adj_factors_q", len(items))
-	return nil
 }
 
 func (q *Queries) DelKLineUn(sid int32, timeFrame string) *errs.Error {

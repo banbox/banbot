@@ -4,7 +4,7 @@
 // Every place that runs scripts is a Slot with a FIXED entry function, input
 // and output contract and a capability ceiling. Capabilities are granted by Go
 // when binding ctx, never by the script itself. See
-// doc/script_agent_integration_plan.md and doc/script_strategy_research.md.
+// script/README.md and the script row of doc/project/README.md.
 //
 // This file is the CONTRACT shared by all integrations (MCP tools, strategy
 // adapter, goods filter, UI, factor hooks). Keep changes backward compatible.
@@ -165,9 +165,10 @@ type SymbolsReq struct {
 }
 type SymbolInfo struct {
 	Exchange string `json:"exchange"`
-	Market   string `json:"market"`
-	Symbol   string `json:"symbol"`
-	SID      int32  `json:"sid,omitempty"`
+	// Market is the label of the runtime market the instrument belongs to, empty outside every market.
+	Market string `json:"market,omitempty"`
+	Symbol string `json:"symbol"`
+	SID    int32  `json:"sid,omitempty"`
 }
 type RankReq struct {
 	Exchange, Market string

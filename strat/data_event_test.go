@@ -68,7 +68,7 @@ func TestNewRejectsOnDataWithLegacyDataCallbacks(t *testing.T) {
 					t.Fatalf("unexpected validation panic: %q", got)
 				}
 			}()
-			New(&config.RunPolicyConfig{Name: name})
+			NewState().NewStrategy(&config.RunPolicyConfig{Name: name})
 		})
 	}
 }

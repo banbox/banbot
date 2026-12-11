@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type TriggerReference string
@@ -21,11 +21,11 @@ const (
 // intent is deliberately separate from the executable intents crossed locally.
 type ConditionalOrder struct {
 	Kind            ProtectionKind
-	TriggerPrice    decimal.Decimal
-	Limit           decimal.Decimal
-	TrailingPercent decimal.Decimal
-	ActivationPrice decimal.Decimal
-	TrailingAnchor  decimal.Decimal
+	TriggerPrice    dnum.Dec
+	Limit           dnum.Dec
+	TrailingPercent dnum.Dec
+	ActivationPrice dnum.Dec
+	TrailingAnchor  dnum.Dec
 	SourceHash      string
 	Reference       TriggerReference
 }
@@ -63,7 +63,7 @@ func (c ConditionalOrder) Validate() error {
 		return errors.New("execution: unknown conditional trigger reference")
 	}
 	if c.Kind == TrailingProtection {
-		if !c.TrailingPercent.IsPositive() || c.TrailingPercent.GreaterThanOrEqual(decimal.NewFromInt(100)) || !c.TriggerPrice.IsZero() || !c.Limit.IsZero() {
+		if !c.TrailingPercent.IsPositive() || c.TrailingPercent.GreaterThanOrEqual(dnum.NewFromInt(100)) || !c.TriggerPrice.IsZero() || !c.Limit.IsZero() {
 			return errors.New("execution: invalid native trailing descriptor")
 		}
 	} else if c.Kind != StopLossProtection && c.Kind != TakeProfitProtection || !c.TriggerPrice.IsPositive() || !c.TrailingPercent.IsZero() || !c.ActivationPrice.IsZero() || !c.TrailingAnchor.IsZero() {
@@ -140,7 +140,7 @@ func ConditionalSourceHash(definition PendingDefinition, kind ProtectionKind) (s
 		Entry         VirtualIntentID
 		Instrument    Instrument
 		Spec          PositionProtection
-		Level         decimal.Decimal
+		Level         dnum.Dec
 		QuantitySteps int64
 	}{definition.Order.Strategy, definition.Order.Lot, definition.Order.Entry.ID, definition.Instrument, *spec, definition.Order.ProtectionLevels[string(kind)], definition.Order.Protections[string(kind)].QuantitySteps})
 	if err != nil {
@@ -164,7 +164,7 @@ func conditionalReservationFor(plan Plan, order OrderIntent) (*ConditionalReserv
 	if !order.ReduceOnly || order.PostOnly || len(order.RequiresFilled) != 0 || len(order.Allocations) != 1 {
 		return nil, errors.New("execution: conditional order requires one independent reduce-only allocation")
 	}
-	for _, price := range []decimal.Decimal{order.Conditional.TriggerPrice, order.Conditional.Limit} {
+	for _, price := range []dnum.Dec{order.Conditional.TriggerPrice, order.Conditional.Limit} {
 		if price.IsPositive() {
 			_, remainder := price.QuoRem(order.Instrument.PriceTick, 0)
 			if !remainder.IsZero() {

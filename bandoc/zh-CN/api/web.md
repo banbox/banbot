@@ -4,7 +4,7 @@ web 是 HTTP 装配入口，不拥有另一套策略引擎或账户模型。开�
 
 ## 开发界面
 
-web.NewDevCommandWithFactory(factory) 将 entry 提供的 server factory 注入命令。web/dev 的 RuntimeFactory 接受 context、exchangeName、market，返回 data.RuntimeDeps、cleanup 和 error；临时数据工具任务使用自己的状态，外部依赖按借用合同释放。
+`web.NewDevCommandWithFactory(factory DevServerFactory)` 将 entry 提供的 server factory 注入命令；`web.NewCommand(factories...)` 与 `web.RunDev(args, factories...)` 是对应的命令与执行入口。`DevServerFactory` 即 `web/dev.ServerFactory`：`func(*dev.CmdArgs) (*dev.DevServer, func(), error)`，由 entry 创建 Runtime 与会话并返回 cleanup。`dev.NewDevServer(dev.DevDeps)` 接收 `Data *data.RuntimeDeps`、配置路径、数据维护执行器和回测预检函数。临时数据工具任务使用自己的状态，外部依赖按借用合同释放。
 
 开发 API 调用同一 entry 回测预检和执行工厂，统一配置、字段来源和 TS/CS/mixed 路由不在 Web 重建。配置加载只读，显式编辑保存使用冲突检查和原子写；读取旧 YAML 不自动迁移生产数据。
 
@@ -14,13 +14,31 @@ web.NewDevCommandWithFactory(factory) 将 entry 提供的 server factory 注入�
 
 ## 实时监控
 
-web.StartApiWithRuntimeDeps(lifecycle, deps biz.RuntimeDeps) 与 web/live.StartApiWithRuntimeDeps 绑定当前任务。HTTP、认证、WebSocket、订单/钱包查询都使用实例状态；生命周期 owner 在取消时 Stop，然后 Join 等待 handler/writer。
+`web.StartApiWithRuntimeDeps(lifecycle live.ServerLifecycle, deps biz.RuntimeDeps) (*ApiServer, *errs.Error)` 与 web/live 的同名函数绑定当前任务。HTTP、认证、WebSocket、订单/钱包查询都使用实例状态；生命周期 owner 在取消时 Stop，然后 Join 等待 handler/writer。
 
-监控发送对慢 WebSocket 客户端有界，不阻塞交易 callback；停止时不再接纳新 handler，等待已接纳工作后清理。web.StartApi() 是兼容 facade，新多任务流程使用显式版本。
+监控发送对慢 WebSocket 客户端有界，不阻塞交易 callback；停止时不再接纳新 handler，等待已接纳工作后清理。`live.RegisterBotAPI(router, deps)` 把一个任务的账户路由不带鉴权地挂到 router 上，访问控制由调用方负责。
 
-OrderArgs、ForceExitArgs、CloseArgs、JobItem、LoginRequest 等 API 请求/响应类型属于 web/live，不是 live 包公共策略 API。具体路由和验证以该服务器实际注册为准。
+实盘 API 的请求/响应结构定义在 web/live 的各 handler 内，不是导出的 Go 类型。web/live 导出的入口是 `StartApiWithRuntimeDeps`、`RegisterBotAPI`、`RegisterGatewayReadAPI`、`RegisterGatewayLink` 和 `CreateAuthToken`；具体路由和验证以该服务器实际注册为准。
 
 见[entry](entry.md)、[runtime](runtime.md)、[实盘](../guide/live_trading.md)。
+
+## 品种与市场标识
+
+HTTP、WebSocket 与 MCP 载荷用同一组字段标识品种（`web/base.SymbolView`）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `sid` | 品种 id |
+| `symbol` | 规范代码 |
+| `scope` | 品种的上市范围 |
+| `asset`、`kind` | 资产类别和品种类型（`spot`、`perp`、`future`、`option` 等） |
+| `market` | 品种所属的任务市场的标签（配置 `markets` 下的键）；不属于任何市场时为空 |
+| `venue` | 读取该品种所经的行情场所 id |
+| `combined`、`list_ms`、`delist_ms`、`agg_rules` | 是否合成品种、上市/退市时间（毫秒）、聚合规则 |
+
+请求用 `base.InstrumentRef{sid, market, symbol}` 选择品种，由 `base.ResolveInstrument(catalog, ref)` 解析：`sid > 0` 时按 sid 取，忽略其余字段；否则给出 `market`（市场标签）时在该市场内按 `symbol` 查找，未给出时按标签顺序在任务的各市场中查找。既无 `sid` 也无 `symbol`、未知的市场标签或未知代码返回错误。
+
+K 线路由组 `/api/kline`（开发端与实盘相同）：`GET /symbols`（可选 `market` 标签，结果按市场标签和代码排序）、`GET /hist` 与 `GET /order_excursion`（`sid`，或 `symbol` 加可选的 `market`）、`GET /series`、`GET /data_sources`、`GET /all_inds`、`POST /calc_ind`。`/api/ws` 的 subscribe/unsubscribe 消息同样使用 `sid`，或 `symbol` 加可选的 `market`。实盘登录响应和统计信息用 `markets` 数组描述任务的市场，元素为 `core.MarketRef`：`label`、`profile`、`data_venue`、`trade_venue`、`type`。只针对一个市场的请求在多市场任务上未指明市场时返回 400。
 
 ## 只读 OpenAPI
 
@@ -33,7 +51,7 @@ OrderArgs、ForceExitArgs、CloseArgs、JobItem、LoginRequest 等 API 请求/�
 
 - 开发 WebUI：`bot web --host 127.0.0.1 --port 8000`；绑定 `0.0.0.0` 或 `::` 必须传 `--password`，Basic Auth 用户名为 `banbot`。界面包含策略文件编辑与构建能力。
 - 实盘 Dashboard：由 `api_server` 启用，登录和账户角色通过 `users` 配置；`enable: true` 时必须设置非空 `api_server.jwt_secret_key`（JWT 签名密钥，请勿泄露），否则拒绝启动。它与开发 WebUI 的 Basic Auth 相互独立。登录自带防暴力破解：按 IP 与用户名统计失败，默认 5 次后锁定 30 秒并指数退避（上限 1 小时），锁定期间密码正确也返回 429 和 `Retry-After`；`api_server.pow_captcha` 可启用内置工作量证明验证码（见下），`api_server.turnstile` 可启用 Cloudflare Turnstile 验证码，二者互斥（`GET /api/auth_options` 返回是否启用与 site_key，登录体附带 `turnstile_token`，Cloudflare 不可达时拒绝登录）；部署在反向代理后须配置 `api_server.trusted_proxy_header`，否则所有用户共享代理 IP 的计数。`jwt_secret_key` 建议至少 32 位随机串，短于 32 位会警告。
-- 实盘 `/api/kline`、`/api/kline/csv/upload`、`/api/ws` 不在 JWT 分组内；远程部署应限制监听或通过反向代理认证，不能仅凭 Dashboard 登录认为所有路由已受保护。
+- 实盘 `/api/kline`、`/api/kline/csv/upload`、`/api/ws` 默认要求 JWT；WebSocket 握手可用 `Sec-WebSocket-Protocol` 中的 `bearer.<JWT>` 携带令牌。`api_server.allow_unauthenticated_chart_api: true` 时这三组路由不鉴权，远程部署应保持默认值，或通过反向代理认证。
 
 #### 登录验证码：内置工作量证明（PoW）
 

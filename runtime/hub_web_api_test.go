@@ -10,11 +10,11 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	weblive "github.com/banbox/banbot/web/live"
 	"github.com/gofiber/fiber/v2"
-	"github.com/shopspring/decimal"
 )
 
 // The dashboard API of a Hub robot must answer from the execution ledger and
@@ -70,7 +70,7 @@ func TestHubRobotDashboardAPIUsesExecutionLedger(t *testing.T) {
 		t.Fatalf("refresh wallet: %d %v", code, body)
 	}
 
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
 	if err != nil || od == nil || od.Enter.Filled != 1 {
 		t.Fatal(od, err)
@@ -106,7 +106,7 @@ func TestHubRobotDashboardAPIUsesExecutionLedger(t *testing.T) {
 
 	// Closing through the dashboard goes to the strategy order manager. The
 	// exit fills 10 above the entry, so the closed order has a real profit.
-	f.owner.price = decimal.NewFromInt(110)
+	f.owner.price = dnum.NewFromInt(110)
 	code, closed := call(http.MethodPost, "/exit_order", `{"orderId":"`+jsonInt(od.ID)+`"}`)
 	if code != http.StatusOK || closed["closeNum"].(float64) != 1 || closed["errMsg"] != "" {
 		t.Fatalf("exit order: %d %v", code, closed)
@@ -126,8 +126,8 @@ func TestHubRobotDashboardAPIUsesExecutionLedger(t *testing.T) {
 	}
 	// History shows the realized result, also after the market moved away: a
 	// closed order must never be re-marked at the current price.
-	f.owner.price = decimal.NewFromInt(50)
-	f.rt.Market.Prices.SetBarPriceAt(f.rt.Clock.TimeMS(), "BTC", 50)
+	f.owner.price = dnum.NewFromInt(50)
+	f.rt.Market.Prices.SetBarPriceAt(f.rt.Clock.TimeMS(), &orm.Instrument{ID: 1, Symbol: "BTC"}, 50)
 	closedRow := orders("his")[0].(map[string]any)
 	if closedRow["profit"].(float64) != 10 || closedRow["profit_rate"].(float64) != 0.1 || closedRow["curPrice"].(float64) != 110 {
 		t.Fatalf("closed order was re-marked: profit=%v rate=%v curPrice=%v", closedRow["profit"], closedRow["profit_rate"], closedRow["curPrice"])

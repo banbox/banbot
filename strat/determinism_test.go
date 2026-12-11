@@ -12,10 +12,8 @@ import (
 )
 
 func TestPickTimeFrameUsesExactScoreAndNameTieBreak(t *testing.T) {
-	oldTfs := config.RunTimeframes
-	config.RunTimeframes = []string{"1m", "3m", "5m"}
-	t.Cleanup(func() { config.RunTimeframes = oldTfs })
-	strategy := &TradeStrat{Policy: &config.RunPolicyConfig{}, MinTfScore: -1}
+	strategy := &TradeStrat{Policy: &config.RunPolicyConfig{}, MinTfScore: -1,
+		runtimeConfig: &config.Config{RunTimeframes: []string{"1m", "3m", "5m"}}}
 	scores := map[string]float64{"5m": 0.1008, "3m": 0.1004, "1m": 0.1004}
 
 	for range 32 {
@@ -50,17 +48,18 @@ func TestResetJobsUsesCanonicalOpenOrderView(t *testing.T) {
 	lock.Lock()
 	for id := int64(6); id >= 1; id-- {
 		openOrders[id] = &ormo.InOutOrder{IOrder: &ormo.IOrder{
-			ID: id, Symbol: "BTC/USDT", Timeframe: "1m", Strategy: "rotation",
+			ID: id, Sid: 1, Symbol: "BTC/USDT", Timeframe: "1m", Strategy: "rotation",
 			EnterAt: ((id + 1) / 2) * 100, Short: id%2 == 1, Status: ormo.InOutStatusFullEnter,
 		}}
 	}
 	lock.Unlock()
 
+	btc := &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	job := &StratJob{
 		Strat: &TradeStrat{Name: "rotation", OrderOnRotation: "open"},
-		Env:   &ta.BarEnv{}, Symbol: &orm.ExSymbol{Symbol: "BTC/USDT"}, TimeFrame: "1m", OrderNum: 6,
+		Env:   &ta.BarEnv{}, Ins: btc, TimeFrame: "1m", OrderNum: 6,
 	}
-	strategies.SetJobMap("default", "BTC/USDT_1m", map[string]*StratJob{"rotation": job})
+	strategies.SetJobMap("default", Key(btc, "1m"), map[string]*StratJob{"rotation": job})
 	resetJobsWithState(strategies, state, orders)
 
 	longIDs := make([]int64, len(job.LongOrders))

@@ -40,7 +40,7 @@ func TestProductionVerifierFailsClosedAndIsLiveVerifier(t *testing.T) {
 	cfg := &config.AccountConfig{}
 	err := realVerifyEmbeddedAccounts(biz.RuntimeDeps{
 		Core:     &core.State{EnvReal: true},
-		Exchange: deniedAccessExchange{},
+		Markets:  fakeAccountMarkets(deniedAccessExchange{}, "", "acc"),
 		Accounts: map[string]*config.AccountConfig{"acc": cfg},
 		Config:   config.NewSnapshot(&config.Config{}),
 	})

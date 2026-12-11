@@ -17,10 +17,10 @@ func NormalizeDataSub(info *orm.SeriesInfo, sub *strat.DataSub) (*strat.DataSub,
 	if sub == nil {
 		return nil, fmt.Errorf("data sub is required")
 	}
-	if sub.ExSymbol == nil {
+	if sub.Ins == nil {
 		return nil, fmt.Errorf("exsymbol is required")
 	}
-	if strings.TrimSpace(sub.ExSymbol.Symbol) == "" {
+	if strings.TrimSpace(sub.Ins.Symbol) == "" {
 		return nil, fmt.Errorf("symbol is required")
 	}
 	if sub.Source != "" && sub.Source != info.Name {

@@ -30,13 +30,13 @@ func TestSubscriptionStartupClonesSeriesOwnership(t *testing.T) {
 	value := int64(9007199254740993)
 	bytes := []byte{1, 2}
 	nested := map[string][]int64{"a": {value}}
-	symbol := &orm.ExSymbol{ID: 7}
+	symbol := &orm.Instrument{ID: 7}
 	row := &orm.DataSeries{Source: "custom", Sid: 7, TimeMS: 10, EndMS: 20, TimeFrame: "event", Closed: true, IsWarmUp: true,
-		ExSymbol: symbol, Adj: &orm.AdjInfo{ExSymbol: symbol, Factor: 2},
+		Ins: symbol, Adj: &orm.AdjInfo{Instrument: symbol, Factor: 2},
 		Values: map[string]any{"integer": value, "pointer": &value, "bytes": bytes, "nested": nested, "null": nil, "nilmap": map[string]int(nil), "nilptr": (*int64)(nil)}}
 	rows := cloneStartupSeries([]*orm.DataSeries{row, nil, {Values: nil}, {Values: map[string]any{}}})
 	want := *row
-	if rows[0] == row || rows[0].Adj == row.Adj || rows[0].ExSymbol != symbol || !reflect.DeepEqual(*rows[0], want) {
+	if rows[0] == row || rows[0].Adj == row.Adj || rows[0].Ins != symbol || !reflect.DeepEqual(*rows[0], want) {
 		t.Fatal("series metadata or ownership lost")
 	}
 	if rows[1] != nil || rows[2].Values != nil || rows[3].Values == nil || cloneStartupSeries(nil) != nil {
@@ -69,7 +69,7 @@ func (s *generationSeriesSink) SeriesRevision(sub *orm.Subscription, row *orm.Da
 func TestLiveKlineGenerationHydratesTypedFieldsBeforeRevisionWithOneRead(t *testing.T) {
 	h, p, _, deps, symbol := generationDataFixture(t, "1m")
 	fields := []string{"close", "integer", "label", "flag", "nullable"}
-	plan, err := deps.Catalog.CompileSubscriptionPlan(context.Background(), []SubscriptionRequest{{Subscription: Subscription{Source: "kline", TimeFrame: "1m", ExSymbol: symbol, Fields: fields}, Consumer: "factor", Required: true}}, SubscriptionPlanOptions{AnchorMS: 1_000_000, EndMS: 1_000_000, PrefetchRows: 20})
+	plan, err := deps.Catalog.CompileSubscriptionPlan(context.Background(), []SubscriptionRequest{{Subscription: Subscription{Source: "kline", TimeFrame: "1m", Ins: symbol, Fields: fields}, Consumer: "factor", Required: true}}, SubscriptionPlanOptions{AnchorMS: 1_000_000, EndMS: 1_000_000, PrefetchRows: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,17 +94,17 @@ func TestLiveKlineGenerationHydratesTypedFieldsBeforeRevisionWithOneRead(t *test
 		t.Fatal(err)
 	}
 	defer func() { installation.Stop(); _ = installation.Join() }()
-	holder, _ := p.getHolder(symbol.Symbol)
+	holder, _ := p.getHolder(symbol.ID)
 	feeder := holder.(*generationWarmupFeeder)
 	reads := 0
-	feeder.readKlineFields = func(_ *orm.ExSymbol, tf string, projected []string, start, end int64) ([]*orm.DataSeries, *errs.Error) {
+	feeder.readKlineFields = func(_ *orm.Instrument, tf string, projected []string, start, end int64) ([]*orm.DataSeries, *errs.Error) {
 		reads++
 		if tf != "1m" || start != 60_000 || end != 120_000 {
 			t.Fatalf("unexpected projection range: %s %d..%d %v", tf, start, end, projected)
 		}
 		return []*orm.DataSeries{{TimeMS: 60_000, Values: want}}, nil
 	}
-	row := &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: symbol, TimeFrame: "1m", TimeMS: 60_000, EndMS: 120_000, Closed: true, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 1.0}}
+	row := &orm.DataSeries{Source: "kline", Sid: 1, Ins: symbol, TimeFrame: "1m", TimeMS: 60_000, EndMS: 120_000, Closed: true, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 1.0}}
 	p.RememberSeriesRevision(row, LiveSeriesRevision{Revision: 1, EventTime: 120_000, SourceVersion: "v1", Warmup: true})
 	if err := h.Emit(0, row); err != nil {
 		t.Fatal(err)
@@ -135,23 +135,22 @@ func (s *generationSeriesSink) EmitSeries(_ *orm.Subscription, rows []*orm.DataS
 	return nil
 }
 
-func generationDataFixture(t *testing.T, timeframes ...string) (*FactorLiveGenerationHarness, *LiveProvider, *SubscriptionPlan, *RuntimeDeps, *orm.ExSymbol) {
+func generationDataFixture(t *testing.T, timeframes ...string) (*FactorLiveGenerationHarness, *LiveProvider, *SubscriptionPlan, *RuntimeDeps, *orm.Instrument) {
 	t.Helper()
 	state, err := core.NewState(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.ExgName, state.Market = "fixture", "linear"
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC", Exchange: "fixture", Market: "linear"}
-	symbols := orm.NewSymbolStateWithIdentity("fixture", "linear")
-	if err := symbols.CacheExSymbolChecked(symbol); err != nil {
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC", Scope: "fixture", Kind: orm.KindPerp}
+	symbols := orm.NewCatalogForVenue("fixture")
+	if err := symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}
-	deps := &RuntimeDeps{Core: state, Clock: btime.NewClockState(true, time.UTC), ExchangeName: "fixture", MarketType: "linear", Symbols: symbols, Strategies: strat.NewState(), Market: com.NewMarketState("fixture"), Catalog: NewDataSourceCatalog()}
+	deps := &RuntimeDeps{Core: state, Clock: btime.NewClockState(true, time.UTC), ExchangeName: "fixture", MarketType: "linear", Symbols: symbols, Strategies: strat.NewState(), Market: com.NewMarketState(), Catalog: NewDataSourceCatalog()}
 	deps.Clock.SetTimeMS(1_000_000)
 	var requests []SubscriptionRequest
 	for _, timeframe := range timeframes {
-		requests = append(requests, SubscriptionRequest{Subscription: Subscription{Source: "kline", TimeFrame: timeframe, ExSymbol: symbol, Fields: []string{"close"}}, Consumer: "factor", Required: true})
+		requests = append(requests, SubscriptionRequest{Subscription: Subscription{Source: "kline", TimeFrame: timeframe, Ins: symbol, Fields: []string{"close"}}, Consumer: "factor", Required: true})
 	}
 	plan, planErr := deps.Catalog.CompileSubscriptionPlan(context.Background(), requests, SubscriptionPlanOptions{AnchorMS: 1_000_000, EndMS: 1_000_000, PrefetchRows: 20})
 	if planErr != nil {
@@ -170,8 +169,8 @@ func TestLiveKlineGenerationQueuesFullSeriesMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { installation.Stop(); _ = installation.Join() }()
-	adj := &orm.AdjInfo{ExSymbol: symbol, Factor: .5, CumFactor: .25, StartMS: 60_000, StopMS: 600_000}
-	row := &orm.DataSeries{Source: "", Sid: 1, ExSymbol: symbol, TimeFrame: "1m", TimeMS: 60_000, EndMS: 120_000, Closed: true, Adj: adj, Values: map[string]any{"close": 100.0, "integer": int64(9007199254740993), "nullable": nil}}
+	adj := &orm.AdjInfo{Instrument: symbol, Factor: .5, CumFactor: .25, StartMS: 60_000, StopMS: 600_000}
+	row := &orm.DataSeries{Source: "", Sid: 1, Ins: symbol, TimeFrame: "1m", TimeMS: 60_000, EndMS: 120_000, Closed: true, Adj: adj, Values: map[string]any{"close": 100.0, "integer": int64(9007199254740993), "nullable": nil}}
 	if err := h.Emit(0, row); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +205,7 @@ func TestLiveKlineGenerationRealIngressRejectsUnprovenCoarseCorrection(t *testin
 	}
 	defer func() { installation.Stop(); _ = installation.Join() }()
 	makeRow := func(at int64, volume float64) *orm.DataSeries {
-		return &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: symbol, TimeFrame: "1m", TimeMS: at, EndMS: at + 60_000, Closed: true, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": volume, "revision": uint64(1), "integer": int64(9007199254740993), "nullable": nil}}
+		return &orm.DataSeries{Source: "kline", Sid: 1, Ins: symbol, TimeFrame: "1m", TimeMS: at, EndMS: at + 60_000, Closed: true, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": volume, "revision": uint64(1), "integer": int64(9007199254740993), "nullable": nil}}
 	}
 	for _, at := range []int64{base + 180_000, base + 240_000, base + 300_000} {
 		if err := h.Emit(0, makeRow(at, 1)); err != nil {
@@ -217,7 +216,7 @@ func TestLiveKlineGenerationRealIngressRejectsUnprovenCoarseCorrection(t *testin
 	if err := h.Emit(0, makeRow(base+360_000, 1)); err != nil {
 		t.Fatal(err)
 	}
-	holder, _ := p.getHolder("BTC")
+	holder, _ := p.getHolder(1)
 	states := holder.getStates()
 	previousWait, previousLatest, nextMS := states[1].WaitBar, states[1].Latest, states[1].NextMS
 	before := len(sink.rows)
@@ -241,7 +240,7 @@ func TestLiveKlineGenerationRealHandlerFailureStopsInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	makeOnSeriesMsg(p)(&SeriesMsg{ExgName: "fixture", Market: "linear", Pair: symbol.Symbol, NotifySeries: NotifySeries{TFSecs: 120, Interval: 120, Rows: []*orm.DataSeries{{TimeMS: 60_000}}}})
+	makeOnSeriesMsg(p)(&SeriesMsg{Sid: symbol.ID, NotifySeries: NotifySeries{TFSecs: 120, Interval: 120, Rows: []*orm.DataSeries{{TimeMS: 60_000}}}})
 	p.joinHandlers()
 	select {
 	case err := <-installation.Errors():
@@ -277,7 +276,7 @@ func TestLiveKlineGenerationRealIngressSerializesPairAndJoin(t *testing.T) {
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblock()
 	send := func(at int64) {
-		makeOnSeriesMsg(p)(&SeriesMsg{ExgName: "fixture", Market: "linear", Pair: symbol.Symbol, NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{Source: "kline", Sid: 1, ExSymbol: symbol, TimeFrame: "1m", TimeMS: at, EndMS: at + 60_000, Values: map[string]any{"close": 100.0}}}}})
+		makeOnSeriesMsg(p)(&SeriesMsg{Sid: symbol.ID, NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{Source: "kline", Sid: 1, Ins: symbol, TimeFrame: "1m", TimeMS: at, EndMS: at + 60_000, Values: map[string]any{"close": 100.0}}}}})
 	}
 	send(60_000)
 	select {
@@ -355,8 +354,8 @@ func TestLiveKlineGenerationIsolatesMarketAndLifecycle(t *testing.T) {
 	}
 	watcher := &SeriesWatcher{deps: isolated}
 	before := deps.Market.PairCopied.GetPairCopieds()
-	watcher.setPairMS("BTC", 180_000, 60_000)
-	watcher.addTfPairHits("1m", "BTC", 1)
+	watcher.setPairMS(1, 180_000, 60_000)
+	watcher.addTfPairHits("1m", 1, 1)
 	if !reflect.DeepEqual(before, deps.Market.PairCopied.GetPairCopieds()) || len(deps.Core.DrainTfPairHits()) != 0 {
 		t.Fatal("prepared ingress mutated published runtime progress")
 	}
@@ -377,7 +376,7 @@ func TestLiveKlineGenerationRejectsDuplicateLogicalRowsBeforeCacheMutation(t *te
 		t.Fatal(err)
 	}
 	defer func() { installation.Stop(); _ = installation.Join() }()
-	row := &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: symbol, TimeFrame: "1m", TimeMS: 60000, EndMS: 120000, Closed: true, Values: map[string]any{"close": 100.0}}
+	row := &orm.DataSeries{Source: "kline", Sid: 1, Ins: symbol, TimeFrame: "1m", TimeMS: 60000, EndMS: 120000, Closed: true, Values: map[string]any{"close": 100.0}}
 	if err := h.Emit(0, row); err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +385,7 @@ func TestLiveKlineGenerationRejectsDuplicateLogicalRowsBeforeCacheMutation(t *te
 	newer, older := *row, *row
 	newer.Values = map[string]any{"close": 105.0, "revision": uint64(3)}
 	older.Values = map[string]any{"close": 104.0, "revision": uint64(2)}
-	makeOnSeriesMsg(p)(&SeriesMsg{ExgName: "fixture", Market: "linear", Pair: "BTC", NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{&newer, &older}}})
+	makeOnSeriesMsg(p)(&SeriesMsg{Sid: symbol.ID, NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{&newer, &older}}})
 	p.joinHandlers()
 	if err := installation.Join(); err == nil || !strings.Contains(err.Error(), "duplicate logical observations") || h.Cached(0, "BTC", "1m", 60000).Values["close"] != before.Values["close"] {
 		t.Fatal("same-key batch changed cached latest revision")
@@ -402,7 +401,7 @@ func TestLiveKlineGenerationEqualWarmCoarseOverlapDoesNotFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { installation.Stop(); _ = installation.Join() }()
-	row := &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: symbol, TimeFrame: "1m", TimeMS: base, EndMS: base + 60000, Closed: true, Values: map[string]any{"close": 100.0, "revision": uint64(1)}}
+	row := &orm.DataSeries{Source: "kline", Sid: 1, Ins: symbol, TimeFrame: "1m", TimeMS: base, EndMS: base + 60000, Closed: true, Values: map[string]any{"close": 100.0, "revision": uint64(1)}}
 	p.RememberSeriesRevision(row, LiveSeriesRevision{Revision: 1, EventTime: row.EndMS, SourceVersion: "v1", Warmup: true})
 	if err := h.Emit(0, row); err != nil {
 		t.Fatal(err)

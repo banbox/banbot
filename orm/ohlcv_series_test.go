@@ -2,6 +2,9 @@ package orm
 
 import (
 	"context"
+	"fmt"
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/exg"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,28 +15,44 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestExplicitQueryAlignmentUsesBoundExchange(t *testing.T) {
-	const hourMS = int64(60 * 60 * 1000)
-	const dayMS = 24 * hourMS
-	const wantOffsetMS = 6 * hourMS
-	exs := &ExSymbol{ID: 7, Exchange: "legacy", Market: banexg.MarketSpot, Symbol: "RUNTIME/USDT"}
-	exchange := &localReadExchange{
-		info: &banexg.ExgInfo{ID: "runtime", MarketType: banexg.MarketSpot},
-		market: &banexg.Market{
-			Symbol:     exs.Symbol,
-			DayTimes:   [][2]int64{{9 * hourMS, 15 * hourMS}},
-			NightTimes: [][2]int64{{21 * hourMS, 23 * hourMS}},
+// The bar grid of a query comes from the calendar of the instrument in the catalog the query is bound to, not
+// from the session list of the exchange adapter: a night session moves the end of a daily bar, never its label.
+func TestExplicitQueryGridUsesCatalogCalendar(t *testing.T) {
+	const dayMS = int64(24 * 60 * 60 * 1000)
+	cal := testTemplateCalendar(t, calendar.TemplateSpec{
+		TZ: "Asia/Shanghai", From: 20240304, To: 20240315,
+		Sessions: []calendar.Template{
+			{Kind: calendar.KindNight, Start: 21 * 60, End: 23 * 60},
+			{Kind: calendar.KindRegular, Start: 9 * 60, End: 15 * 60},
 		},
-	}
-	state := NewSymbolStateWithIdentity(exs.Exchange, exs.Market)
-	q := NewWithStorage(nil, NewStorage(nil, true, "storage:alignment"))
-	q = q.WithSeriesSymbolState(state).WithExchange(exchange)
+	}, true)
+	state := NewCatalogForVenue("legacy")
+	bound := testBindCalendar(state, &Instrument{ID: 7, Scope: "legacy", Kind: KindFuture, Symbol: "RUNTIME2405", Base: "RUNTIME", Quote: "CNY"}, "TEST.NIGHT", cal)
+	q := NewWithStorage(nil, NewStorage(nil, true, "storage:alignment")).WithSeriesCatalog(state)
 
-	if got := q.alignOff(exs, dayMS); got != wantOffsetMS {
-		t.Fatalf("explicit alignment offset = %d, want %d", got, wantOffsetMS)
+	// A literal that no catalog published resolves through the catalog of the query.
+	literal := &Instrument{ID: 7, Scope: "legacy", Kind: KindFuture, Symbol: "RUNTIME2405", CalendarID: "TEST.NIGHT"}
+	for _, exs := range []*Instrument{bound, literal} {
+		got := q.calendarOf(exs)
+		if got != cal {
+			t.Fatalf("calendarOf = %p, want the catalog calendar %p", got, cal)
+		}
+		// Monday night 21:30 belongs to Tuesday: the daily label is Tuesday local midnight and the bar ends at
+		// Tuesday 15:00.
+		label := got.Align(dayMS, testCalMS(t, "Asia/Shanghai", "2024-03-11 21:30"))
+		if want := testCalMS(t, "Asia/Shanghai", "2024-03-12 00:00"); label != want {
+			t.Fatalf("daily label = %d, want %d", label, want)
+		}
+		if end, want := got.BarEnd(dayMS, label), testCalMS(t, "Asia/Shanghai", "2024-03-12 15:00"); end != want {
+			t.Fatalf("daily end = %d, want %d", end, want)
+		}
 	}
-	if got := q.alignOff(exs, hourMS); got != 0 {
-		t.Fatalf("short timeframe alignment offset = %d, want 0", got)
+	plain := &Instrument{ID: 8, Scope: "legacy", Kind: KindSpot, Symbol: "RUNTIME/USDT"}
+	if got := q.calendarOf(plain); got != calendar.FullDay {
+		t.Fatalf("round-the-clock instrument calendar = %p, want FullDay", got)
+	}
+	if got := q.calendarOf(plain).Align(dayMS, 1_700_000_000_000); got != 1_700_000_000_000/dayMS*dayMS {
+		t.Fatalf("round-the-clock daily label = %d", got)
 	}
 }
 
@@ -42,8 +61,8 @@ func TestSeriesForwardReadKeepsHistoricalEndAndClampsLiveUnfinishedBar(t *testin
 		startMS = int64(1_767_225_600_000)
 		endMS   = startMS + 4*60*60*1000
 	)
-	exs := &ExSymbol{ID: 7, Exchange: "runtime", Market: banexg.MarketSpot, Symbol: "BTC/USDT"}
-	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{ID: exs.Exchange, MarketType: exs.Market}}
+	exs := &Instrument{ID: 7, Scope: "runtime", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	exchange := &questVisibilityExchangeStub{info: &banexg.ExgInfo{ID: exs.Scope, MarketType: exg.MarketTypeOf(exs.Kind, exs.Inverse)}}
 	readEnd := func(backtest, withUnFinish bool) string {
 		var sqlText string
 		q := NewWithStorage(&visibilityDBStub{query: func(sql string, _ ...interface{}) (pgx.Rows, error) {
@@ -66,7 +85,7 @@ func TestSeriesForwardReadKeepsHistoricalEndAndClampsLiveUnfinishedBar(t *testin
 }
 
 func TestResampleDataSeriesPreservesOHLCVSemantics(t *testing.T) {
-	exs := &ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	rows := []*DataSeries{
 		NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 			Time: 1_700_000_040_000, Open: 10, High: 13, Low: 9, Close: 12,
@@ -78,7 +97,7 @@ func TestResampleDataSeriesPreservesOHLCVSemantics(t *testing.T) {
 		}, nil, false, true),
 	}
 
-	got, done, err := ResampleDataSeries(exs, "2m", rows, nil, 120_000, 0, 60_000, 0, false)
+	got, done, err := ResampleDataSeries(exs, "2m", rows, nil, 120_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -98,7 +117,7 @@ func TestResampleDataSeriesPreservesOHLCVSemantics(t *testing.T) {
 }
 
 func TestResampleDataSeriesPreservesCustomFields(t *testing.T) {
-	exs := &ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	first := NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 		Time: 1_700_000_040_000, Open: 10, High: 13, Low: 9, Close: 12, Volume: 2,
 	}, nil, false, true)
@@ -108,7 +127,7 @@ func TestResampleDataSeriesPreservesCustomFields(t *testing.T) {
 	first.Values["signal"] = "buy"
 	second.Values["signal"] = "sell"
 
-	got, _, err := ResampleDataSeries(exs, "2m", []*DataSeries{first, second}, nil, 120_000, 0, 60_000, 0, false)
+	got, _, err := ResampleDataSeries(exs, "2m", []*DataSeries{first, second}, nil, 120_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -134,8 +153,8 @@ func TestResampleDataSeriesUsesAggRulesForKlineExtensionsAndPreservesBuiltins(t 
 		t.Fatal("expected custom agg rule registration to succeed")
 	}
 
-	exs := &ExSymbol{
-		ID: 7, Symbol: "BTC/USDT",
+	exs := &Instrument{
+		ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 		AggRules: `{"open":"last","high":"min","low":"max","close":"first","volume":"last","quote":"last","buy_volume":"last","trade_num":"last","signal":"first","count":"sum","nullable":"first","captured":"ohlcv_series_capture","average":"avg"}`,
 	}
 	base := int64(1_700_000_100_000)
@@ -166,7 +185,7 @@ func TestResampleDataSeriesUsesAggRulesForKlineExtensionsAndPreservesBuiltins(t 
 	rows[1].Values["average"] = 3.0
 	rows[2].Values["average"] = 9.0
 
-	got, done, err := ResampleDataSeries(exs, "3m", rows, nil, 180_000, 0, 60_000, 0, false)
+	got, done, err := ResampleDataSeries(exs, "3m", rows, nil, 180_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -202,8 +221,8 @@ func TestResampleDataSeriesUsesAggRulesForKlineExtensionsAndPreservesBuiltins(t 
 }
 
 func TestResampleDataSeriesPreservesRawInputsAcrossBatches(t *testing.T) {
-	exs := &ExSymbol{
-		ID: 7, Symbol: "BTC/USDT",
+	exs := &Instrument{
+		ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 		AggRules: `{"average":"avg"}`,
 	}
 	base := int64(1_700_000_100_000)
@@ -216,14 +235,14 @@ func TestResampleDataSeriesPreservesRawInputsAcrossBatches(t *testing.T) {
 		rows = append(rows, row)
 	}
 
-	first, done, err := ResampleDataSeries(exs, "3m", rows[:2], nil, 180_000, 0, 60_000, 0, false)
+	first, done, err := ResampleDataSeries(exs, "3m", rows[:2], nil, 180_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("first batch returned error: %v", err)
 	}
 	if done || len(first) != 1 {
 		t.Fatalf("first batch should leave one unfinished bucket, done=%v len=%d", done, len(first))
 	}
-	second, done, err := ResampleDataSeries(exs, "3m", rows[2:], first, 180_000, 0, 60_000, 0, false)
+	second, done, err := ResampleDataSeries(exs, "3m", rows[2:], first, 180_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("second batch returned error: %v", err)
 	}
@@ -258,20 +277,20 @@ func TestResampleGenericSeriesPreservesRawInputsAcrossBatches(t *testing.T) {
 	}) {
 		t.Fatal("expected custom generic aggregation rule registration to succeed")
 	}
-	exs := &ExSymbol{ID: 8, Symbol: "CPI", AggRules: `{"value":"generic_batch_average"}`}
+	exs := &Instrument{ID: 8, Symbol: "CPI", AggRules: `{"value":"generic_batch_average"}`}
 	base := int64(1_700_000_100_000)
 	rows := make([]*DataSeries, 0, 3)
 	for i, value := range []float64{1, 3, 9} {
 		rows = append(rows, &DataSeries{
 			Source: source, Sid: exs.ID, TimeMS: base + int64(i)*60_000, TimeFrame: "1m",
-			Values: map[string]any{"value": value}, ExSymbol: exs,
+			Values: map[string]any{"value": value}, Ins: exs,
 		})
 	}
-	first, done, err := ResampleDataSeries(exs, "3m", rows[:2], nil, 180_000, 0, 60_000, 0, false)
+	first, done, err := ResampleDataSeries(exs, "3m", rows[:2], nil, 180_000, 0, 60_000, nil, false)
 	if err != nil || done || len(first) != 1 {
 		t.Fatalf("first generic batch = len:%d done:%v err:%v", len(first), done, err)
 	}
-	second, done, err := ResampleDataSeries(exs, "3m", rows[2:], first, 180_000, 0, 60_000, 0, false)
+	second, done, err := ResampleDataSeries(exs, "3m", rows[2:], first, 180_000, 0, 60_000, nil, false)
 	if err != nil || !done || len(second) != 1 {
 		t.Fatalf("second generic batch = len:%d done:%v err:%v", len(second), done, err)
 	}
@@ -290,13 +309,13 @@ func TestResampleDataSeriesUsesAggRulesForKlineExtensions(t *testing.T) {
 		t.Fatal("expected custom agg rule registration to succeed")
 	}
 
-	exs := &ExSymbol{ID: 7, Symbol: "BTC/USDT", AggRules: `{"bucket_size":"` + ruleName + `"}`}
+	exs := &Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", AggRules: `{"bucket_size":"` + ruleName + `"}`}
 	row := NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 		Time: 1_700_000_040_000, Open: 10, High: 13, Low: 9, Close: 12, Volume: 2,
 	}, nil, false, true)
 	row.Values["bucket_size"] = 30.0
 
-	got, _, err := ResampleDataSeries(exs, "2m", []*DataSeries{row}, nil, 120_000, 0, 60_000, 0, false)
+	got, _, err := ResampleDataSeries(exs, "2m", []*DataSeries{row}, nil, 120_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -312,7 +331,7 @@ func TestResampleDataSeriesUsesAggRulesForKlineExtensions(t *testing.T) {
 }
 
 func TestResampleDataSeriesPreservesNullCustomField(t *testing.T) {
-	exs := &ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	first := NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 		Time: 1_700_000_040_000, Open: 10, High: 13, Low: 9, Close: 12, Volume: 2,
 	}, nil, false, true)
@@ -322,7 +341,7 @@ func TestResampleDataSeriesPreservesNullCustomField(t *testing.T) {
 	first.Values["optional_note"] = "present"
 	second.Values["optional_note"] = nil
 
-	got, _, err := ResampleDataSeries(exs, "2m", []*DataSeries{first, second}, nil, 120_000, 0, 60_000, 0, false)
+	got, _, err := ResampleDataSeries(exs, "2m", []*DataSeries{first, second}, nil, 120_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -333,7 +352,7 @@ func TestResampleDataSeriesPreservesNullCustomField(t *testing.T) {
 }
 
 func TestResampleDataSeriesIgnoresZeroVolumePrices(t *testing.T) {
-	exs := &ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	rows := []*DataSeries{
 		NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 			Time: 1_700_000_040_000, Open: 100, High: 200, Low: 50, Close: 150,
@@ -343,7 +362,7 @@ func TestResampleDataSeriesIgnoresZeroVolumePrices(t *testing.T) {
 		}, nil, false, true),
 	}
 
-	got, done, err := ResampleDataSeries(exs, "2m", rows, nil, 120_000, 0, 60_000, 0, false)
+	got, done, err := ResampleDataSeries(exs, "2m", rows, nil, 120_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -360,14 +379,14 @@ func TestResampleDataSeriesIgnoresZeroVolumePrices(t *testing.T) {
 }
 
 func TestResampleDataSeriesDropsSparseZeroVolumeBucket(t *testing.T) {
-	exs := &ExSymbol{ID: 7, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	rows := []*DataSeries{
 		NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 			Time: 1_700_000_040_000, Open: 10, High: 10, Low: 10, Close: 10,
 		}, nil, false, true),
 	}
 
-	got, done, err := ResampleDataSeries(exs, "5m", rows, nil, 300_000, 0, 60_000, 0, false)
+	got, done, err := ResampleDataSeries(exs, "5m", rows, nil, 300_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -391,7 +410,7 @@ func TestResampleDataSeriesDoesNotRequireExSymbolForOHLCV(t *testing.T) {
 		},
 	}
 
-	got, done, err := ResampleDataSeries(nil, "2m", rows, nil, 120_000, 0, 60_000, 0, false)
+	got, done, err := ResampleDataSeries(nil, "2m", rows, nil, 120_000, 0, 60_000, nil, false)
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
@@ -401,7 +420,7 @@ func TestResampleDataSeriesDoesNotRequireExSymbolForOHLCV(t *testing.T) {
 }
 
 func TestOHLCVSeriesValuesPreserveFieldsAndUseTargetSID(t *testing.T) {
-	exs := &ExSymbol{ID: 11, Symbol: "ETH/USDT"}
+	exs := &Instrument{ID: 11, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
 	row := NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 		Time: 123_000, Open: 1, High: 2, Low: 0.5, Close: 1.5,
 		Volume: 10, Quote: 15, BuyVolume: 6, TradeNum: 8,
@@ -421,7 +440,7 @@ func TestOHLCVSeriesValuesPreserveFieldsAndUseTargetSID(t *testing.T) {
 }
 
 func TestOHLCVSeriesValuesPreserveExtraFieldsForWrite(t *testing.T) {
-	row := NewDataSeriesFromKline(&ExSymbol{ID: 11}, "1m", &banexg.Kline{Time: 123_000}, nil, false, true)
+	row := NewDataSeriesFromKline(&Instrument{ID: 11}, "1m", &banexg.Kline{Time: 123_000}, nil, false, true)
 	row.Values["signal_b"] = "sell"
 	row.Values["signal_a"] = 1.25
 	row.Values["signal_nil"] = nil
@@ -430,7 +449,7 @@ func TestOHLCVSeriesValuesPreserveExtraFieldsForWrite(t *testing.T) {
 		t.Fatalf("normalizeOHLCVSeries returned error: %v", err)
 	}
 	wantFields := []string{"signal_a", "signal_b", "signal_nil"}
-	if len(got) != 1 || !reflect.DeepEqual(klineExtraFields(got), wantFields) {
+	if len(got) != 1 || !reflect.DeepEqual(klineExtraFields(BarFamilyByName(BarFamilyCrypto), got), wantFields) {
 		t.Fatalf("unexpected extra fields: %+v", got)
 	}
 	if got[0].Values["signal_a"] != 1.25 || got[0].Values["signal_b"] != "sell" {
@@ -440,18 +459,24 @@ func TestOHLCVSeriesValuesPreserveExtraFieldsForWrite(t *testing.T) {
 		t.Fatalf("explicit nil extra value was dropped: %#v, present=%v", value, ok)
 	}
 	wantCols := []string{"sid", "ts", "open", "high", "low", "close", "volume", "quote", "buy_volume", "trade_num", "signal_a", "signal_b", "signal_nil"}
-	if cols := klineInsertColumns("ts", wantFields); !reflect.DeepEqual(cols, wantCols) {
+	if cols := BarFamilyByName(BarFamilyCrypto).insertColumns("ts", wantFields); !reflect.DeepEqual(cols, wantCols) {
 		t.Fatalf("unexpected insert columns: %v", cols)
 	}
 }
 
 func TestKlineSelectProjectionUsesDefaultsOrRequestedFields(t *testing.T) {
+	// The projection is resolved by the bar family: no fields means every column of that family.
+	crypto, stock := BarFamilyByName(BarFamilyCrypto), BarFamilyByName(BarFamilyStock)
 	wantDefault := `"open","high","low","close","volume","quote","buy_volume","trade_num"`
-	if got := klineSelectProjection(nil, false); got != wantDefault {
+	if got := klineSelectProjection(crypto.ResolveFields(nil), false); got != wantDefault {
 		t.Fatalf("unexpected default projection: %s", got)
 	}
+	wantStock := `"open","high","low","close","volume","amount","pre_close","limit_up","limit_down"`
+	if got := klineSelectProjection(stock.ResolveFields(nil), false); got != wantStock {
+		t.Fatalf("unexpected stock projection: %s", got)
+	}
 	wantRequested := `"close","signal","sid"`
-	if got := klineSelectProjection([]string{"close", "signal", "close"}, true); got != wantRequested {
+	if got := klineSelectProjection(crypto.ResolveFields([]string{"close", "signal", "close"}), true); got != wantRequested {
 		t.Fatalf("unexpected requested projection: %s", got)
 	}
 }
@@ -470,14 +495,14 @@ func TestBuildQuestKlineAggregateQueryIncludesDynamicColumns(t *testing.T) {
 		{Name: "trade_num", Type: "LONG"},
 		{Name: "optional_note", Type: "STRING"},
 	}
-	query, fields, err := buildQuestKlineAggregateQuery("kline_1m", columns)
+	query, fields, err := buildQuestKlineAggregateQuery("bar_crypto_1m", columns)
 	if err != nil {
 		t.Fatalf("buildQuestKlineAggregateQuery returned error: %v", err)
 	}
 	if !reflect.DeepEqual(fields, []string{"open", "high", "low", "close", "volume", "quote", "buy_volume", "trade_num", "optional_note"}) {
 		t.Fatalf("unexpected aggregate fields: %v", fields)
 	}
-	for _, want := range []string{`cast("ts" as long)/1000`, `"open"`, `"optional_note"`, `FROM "kline_1m"`} {
+	for _, want := range []string{`cast("ts" as long)/1000`, `"open"`, `"optional_note"`, `FROM "bar_crypto_1m"`} {
 		if !strings.Contains(query, want) {
 			t.Fatalf("aggregate query %q missing %q", query, want)
 		}
@@ -493,7 +518,7 @@ func TestMapToSeriesFieldsPreservesNullKeysAndValueTypes(t *testing.T) {
 		int64(123_000), float64(1.25), nil, "buy",
 	}})
 
-	got, err := mapToSeriesFields(&ExSymbol{ID: 7}, "1m", fields, rows, nil)
+	got, err := mapToSeriesFields(&Instrument{ID: 7}, "1m", fields, rows, nil)
 	if err != nil {
 		t.Fatalf("mapToSeriesFields returned error: %v", err)
 	}
@@ -514,7 +539,7 @@ func TestMapToSeriesFieldsPreservesNullKeysAndValueTypes(t *testing.T) {
 
 func TestHandleSeriesBatchFieldsPreservesNullKeysAndValueTypes(t *testing.T) {
 	fields := []string{"open", "quote", "signal"}
-	exsMap := map[int32]*ExSymbol{7: {ID: 7}, 8: {ID: 8}}
+	exsMap := map[int32]*Instrument{7: {ID: 7}, 8: {ID: 8}}
 	rows := newInterfaceRows([][]any{
 		{int64(123_000), float64(1.25), nil, "buy", int32(7)},
 		{int64(183_000), nil, float32(2.5), int64(42), int32(8)},
@@ -574,7 +599,7 @@ func TestOHLCVSeriesValuesRejectsInvalidRows(t *testing.T) {
 }
 
 func TestNormalizeOHLCVSeriesValidatesWholeBatchBeforeWrite(t *testing.T) {
-	exs := &ExSymbol{ID: 1, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	valid := NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 60_000}, nil, false, true)
 	invalid := &DataSeries{Sid: 1, TimeMS: 120_000, Values: map[string]any{"open": 1.0}}
 
@@ -588,7 +613,7 @@ func TestNormalizeOHLCVSeriesValidatesWholeBatchBeforeWrite(t *testing.T) {
 }
 
 func TestUpdateSeriesValidatesRowsBeforeRangeUpdate(t *testing.T) {
-	exs := &ExSymbol{ID: 1, Symbol: "BTC/USDT"}
+	exs := &Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	invalid := &DataSeries{Sid: 1, TimeMS: 60_000, Values: map[string]any{"open": 1.0}}
 
 	if err := (&Queries{}).UpdateSeries(exs, "1m", 60_000, 120_000, []*DataSeries{invalid}, false); err == nil {
@@ -611,33 +636,50 @@ func TestInsertOHLCVSeriesAutoPostgresRollbackKeepsRecoveryJob(t *testing.T) {
 	defer conn.Release()
 	sid := int32(time.Now().UnixNano()%1_000_000 + 5_000_000)
 	startMS := int64(1_700_000_040_000)
-	exs := &ExSymbol{ID: sid, Symbol: "ROLLBACK/USDT"}
+	exs := &Instrument{ID: sid, Symbol: "ROLLBACK/USDT", Base: "ROLLBACK", Quote: "USDT"}
 	row := NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
 		Time: startMS, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 3,
 	}, nil, false, true)
 	defer func() {
-		_, _ = q.db.Exec(ctx, `DELETE FROM kline_1m WHERE sid = $1`, sid)
-		_, _ = q.db.Exec(ctx, `DELETE FROM sranges WHERE sid = $1 AND tbl = 'kline_1m' AND timeframe = '1m'`, sid)
+		_, _ = q.db.Exec(ctx, `DELETE FROM bar_crypto_1m WHERE sid = $1`, sid)
+		_, _ = q.db.Exec(ctx, `DELETE FROM sranges WHERE sid = $1 AND tbl = 'bar_crypto_1m' AND timeframe = '1m'`, sid)
 		_ = q.delInsKlinePg(ctx, sid, "1m")
 	}()
 
-	tx, write, txErr := q.begin(ctx)
-	if txErr != nil {
-		t.Fatal(txErr)
-	}
-	if _, err := write.InsertOHLCVSeriesAuto("1m", exs, []*DataSeries{row}, false); err != nil {
-		_ = tx.Rollback(ctx)
+	// The recovery job is written (and committed) on the caller's connection before the data transaction
+	// opens, so a failure of the row insert inside InsertOHLCVSeriesAuto rolls back only the data and the
+	// range, never the job. A trigger rejecting this sid's rows makes the insert fail deterministically.
+	trigFn := fmt.Sprintf("rollback_job_guard_%d", sid)
+	if _, err := q.db.Exec(ctx, `CREATE FUNCTION `+trigFn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF NEW.sid = `+fmt.Sprint(sid)+` THEN RAISE EXCEPTION 'reject sid %', NEW.sid; END IF;
+	RETURN NEW;
+END $$`); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Rollback(ctx); err != nil {
+	defer func() { _, _ = q.db.Exec(ctx, `DROP FUNCTION IF EXISTS `+trigFn+`() CASCADE`) }()
+	if _, err := q.db.Exec(ctx, `CREATE TRIGGER `+trigFn+` BEFORE INSERT ON bar_crypto_1m
+FOR EACH ROW EXECUTE FUNCTION `+trigFn+`()`); err != nil {
 		t.Fatal(err)
+	}
+	defer func() { _, _ = q.db.Exec(ctx, `DROP TRIGGER IF EXISTS `+trigFn+` ON bar_crypto_1m`) }()
+	// The failed write keeps the in-process and file ownership of the job for its recovery; release both.
+	defer func() {
+		insKlineLocksmu.Lock()
+		ts := insKlineLocks[q.insertLockKey(sid, "1m")]
+		insKlineLocksmu.Unlock()
+		_ = q.releaseInsertOwnership(sid, "1m", ts)
+	}()
+
+	if _, err := q.InsertOHLCVSeriesAuto("1m", exs, []*DataSeries{row}, false); err == nil {
+		t.Fatal("expected the row insert to fail")
 	}
 
 	var rowCount, rangeCount int
-	if err := q.db.QueryRow(ctx, `SELECT count(*) FROM kline_1m WHERE sid = $1`, sid).Scan(&rowCount); err != nil {
+	if err := q.db.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_1m WHERE sid = $1`, sid).Scan(&rowCount); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.db.QueryRow(ctx, `SELECT count(*) FROM sranges WHERE sid = $1 AND tbl = 'kline_1m' AND timeframe = '1m'`, sid).Scan(&rangeCount); err != nil {
+	if err := q.db.QueryRow(ctx, `SELECT count(*) FROM sranges WHERE sid = $1 AND tbl = 'bar_crypto_1m' AND timeframe = '1m'`, sid).Scan(&rangeCount); err != nil {
 		t.Fatal(err)
 	}
 	job, jobErr := q.getInsKlinePg(ctx, sid, "1m")
@@ -650,90 +692,117 @@ func TestInsertOHLCVSeriesAutoPostgresRollbackKeepsRecoveryJob(t *testing.T) {
 }
 
 func TestBindSeriesTargetPreservesAdjustmentAndUsesRequestedIdentity(t *testing.T) {
-	underlying := &ExSymbol{ID: 12, Symbol: "AU2406"}
-	target := &ExSymbol{ID: 99, Symbol: "AU888"}
-	adj := &AdjInfo{ExSymbol: underlying, Factor: 1.2}
+	underlying := &Instrument{ID: 12, Symbol: "AU2406"}
+	target := &Instrument{ID: 99, Symbol: "AU888"}
+	adj := &AdjInfo{Instrument: underlying, Factor: 1.2}
 	row := NewDataSeriesFromKline(underlying, "1d", &banexg.Kline{Time: 1_700_000_000_000}, adj, false, true)
 
 	got := bindSeriesTarget([]*DataSeries{row}, target)
 	if len(got) != 1 {
 		t.Fatalf("expected one row, got %d", len(got))
 	}
-	if got[0].Sid != target.ID || got[0].ExSymbol != target {
+	if got[0].Sid != target.ID || got[0].Ins != target {
 		t.Fatalf("unexpected target identity: %+v", got[0])
 	}
-	if got[0].Adj != adj || got[0].Adj.ExSymbol != underlying {
+	if got[0].Adj != adj || got[0].Adj.Instrument != underlying {
 		t.Fatalf("adjustment source was not preserved: %+v", got[0].Adj)
 	}
-	if row.Sid != underlying.ID || row.ExSymbol != underlying {
+	if row.Sid != underlying.ID || row.Ins != underlying {
 		t.Fatalf("source row was mutated: %+v", row)
 	}
 }
 
 func TestSeriesAdjustmentRoutingUsesMarketBoundaryMetadata(t *testing.T) {
-	const sid = int32(910001)
 	const startMS = int64(1_700_000_000_000)
-	underlying := &ExSymbol{ID: 12, Symbol: "AU2406"}
-	cached := []*AdjInfo{{ExSymbol: underlying, StartMS: startMS, StopMS: startMS + 60_000}}
-	amLock.Lock()
-	previous, hadPrevious := adjMap[sid]
-	adjMap[sid] = cached
-	amLock.Unlock()
-	t.Cleanup(func() {
-		amLock.Lock()
-		if hadPrevious {
-			adjMap[sid] = previous
-		} else {
-			delete(adjMap, sid)
-		}
-		amLock.Unlock()
-	})
-
-	oldQuestDB := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuestDB })
-	q := New(&visibilityDBStub{query: func(_ string, _ ...interface{}) (pgx.Rows, error) {
+	env := newAdjTestEnv(t, true, 3)
+	barReads := 0
+	env.db.other = func(string, ...any) (pgx.Rows, error) {
+		barReads++
 		return newInterfaceRows(nil), nil
-	}})
+	}
+	underlying := &Instrument{ID: 12, Scope: "china", Asset: banexg.AssetFuture, Kind: KindFuture, Symbol: "AU2406", Base: "AU", Quote: "CNY"}
+	if err := env.catalog.CacheChecked(underlying); err != nil {
+		t.Fatal(err)
+	}
+	underlying = env.catalog.BySID(12)
+	// 910001 and 910002 are continuous series trading contract 12, 910003 is a stock with one ex-date, 910004
+	// has no factors.
+	if _, err := env.q.AddAdjFactors(context.Background(), []AddAdjFactorsParams{
+		{Sid: 910001, SubID: 12, StartMs: startMS, Factor: 1},
+		{Sid: 910002, SubID: 12, StartMs: startMS, Factor: 1},
+		{Sid: 910003, StartMs: startMS + 30_000, Factor: 2, Share: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := env.at(startMS+3_600_000, true)
 
 	tests := []struct {
-		name         string
-		exchange     string
-		market       *banexg.Market
-		wantAdjusted bool
+		name       string
+		sid        int32
+		exchange   string
+		market     *banexg.Market
+		wantAdjs   int
+		wantSource *Instrument // contract the rows are read from, nil: the instrument itself
 	}{
 		{
-			name:     "non China suffix is not enough",
-			exchange: "binance",
-			market:   &banexg.Market{Symbol: "AU888", Type: banexg.MarketLinear, Combined: false},
+			name: "an instrument without factors has no segments", sid: 910004, exchange: "binance",
+			market: &banexg.Market{Symbol: "AU888", Type: banexg.MarketLinear, Combined: false},
 		},
 		{
-			name:         "China special market uses combined metadata",
-			exchange:     "china",
-			market:       &banexg.Market{Symbol: "AU888", Type: banexg.MarketLinear, Combined: true},
-			wantAdjusted: true,
+			name: "China special market uses combined metadata", sid: 910001, exchange: "china",
+			market:   &banexg.Market{Symbol: "AU888", Type: banexg.MarketLinear, Combined: true},
+			wantAdjs: 1, wantSource: underlying,
 		},
 		{
-			name:         "non China combined market uses combined metadata",
-			exchange:     "binance",
-			market:       &banexg.Market{Symbol: "MAIN", Type: banexg.MarketLinear, Combined: true},
-			wantAdjusted: true,
+			name: "non China combined market uses combined metadata", sid: 910002, exchange: "binance",
+			market:   &banexg.Market{Symbol: "MAIN", Type: banexg.MarketLinear, Combined: true},
+			wantAdjs: 1, wantSource: underlying,
+		},
+		{
+			name: "an ordinary instrument with factors returns its segments and reads its own rows", sid: 910003, exchange: "xshg",
+			market:   &banexg.Market{Symbol: "600000", Type: banexg.MarketSpot, Combined: false},
+			wantAdjs: 1,
+		},
+		{
+			name: "a combined instrument without a roll table has no rows", sid: 910005, exchange: "china",
+			market: &banexg.Market{Symbol: "CU888", Type: banexg.MarketLinear, Combined: true},
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			exs := &ExSymbol{
-				ID: sid, Exchange: test.exchange, Market: test.market.Type,
+			exs := &Instrument{
+				ID: test.sid, Scope: test.exchange, Kind: KindPerp,
 				Symbol: test.market.Symbol, Combined: test.market.Combined,
 			}
+			barReads = 0
 			adjs, _, err := q.getSeriesFieldsRawMode(exs, "1m", nil, startMS, startMS+60_000, 0, false, false)
 			if err != nil {
 				t.Fatalf("getSeriesFieldsRawMode returned error: %v", err)
 			}
-			gotAdjusted := len(adjs) > 0
-			if gotAdjusted != test.wantAdjusted {
-				t.Fatalf("adjustment routing = %v, want %v for market=%+v", gotAdjusted, test.wantAdjusted, test.market)
+			if len(adjs) != test.wantAdjs {
+				t.Fatalf("segments = %d, want %d for market=%+v", len(adjs), test.wantAdjs, test.market)
+			}
+			if test.wantSource != nil {
+				if adjs[0].Instrument != test.wantSource {
+					t.Fatalf("segment contract = %+v, want %+v", adjs[0].Instrument, test.wantSource)
+				}
+			} else if len(adjs) > 0 && adjs[0].Instrument != nil {
+				t.Fatalf("segment of an ordinary instrument names a contract: %+v", adjs[0].Instrument)
+			}
+			// A continuous series has no rows of its own: without a roll table nothing is read.
+			if wantReads := !test.market.Combined || test.wantAdjs > 0; wantReads != (barReads > 0) {
+				t.Fatalf("bar table reads = %d, want reads: %v", barReads, wantReads)
 			}
 		})
+	}
+
+	// A contract that the catalog does not hold cannot be read: that is an error, not an empty series.
+	if _, err := env.q.AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 910006, SubID: 999, StartMs: startMS, Factor: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	orphan := &Instrument{ID: 910006, Scope: "china", Kind: KindPerp, Symbol: "ZZ888", Combined: true}
+	if _, _, err := q.getSeriesFieldsRawMode(orphan, "1m", nil, startMS, startMS+60_000, 0, false, false); err == nil ||
+		!strings.Contains(err.Short(), "contract sid 999") {
+		t.Fatalf("unknown contract: err=%v", err)
 	}
 }

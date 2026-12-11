@@ -7,12 +7,12 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func bridgeContext() IntentBridgeContext {
-	return IntentBridgeContext{Account: execution.AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "USDT"}, Strategy: "strategy-id", StrategyName: "strategy-name", Lot: "lot-id", Intent: "intent-id", Instrument: "BTC", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), ReferencePrice: decimal.NewFromInt(100), StrategyNAV: decimal.NewFromInt(1000), StakeNAVFraction: decimal.RequireFromString("0.1"), MaxNotional: decimal.NewFromInt(1000), NowMS: 10, Bar: 5}
+	return IntentBridgeContext{Account: execution.AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "USDT"}, Strategy: "strategy-id", StrategyName: "strategy-name", Lot: "lot-id", Intent: "intent-id", Instrument: "BTC", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), ReferencePrice: dnum.NewFromInt(100), StrategyNAV: dnum.NewFromInt(1000), StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000), NowMS: 10, Bar: 5}
 }
 
 func TestIntentBridgeEntryEligibility(t *testing.T) {
@@ -39,10 +39,10 @@ func TestIntentBridgeEntryEligibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := got.Intent.Evaluate(decimal.NewFromInt(90), 11, 6); err != nil || n != 10 {
+	if n, err := got.Intent.Evaluate(dnum.NewFromInt(90), 11, 6); err != nil || n != 10 {
 		t.Fatal(n, err)
 	}
-	if n, err := got.Intent.Evaluate(decimal.NewFromInt(90), 12, 7); err != nil || n != 0 || got.Intent.State != execution.Expired {
+	if n, err := got.Intent.Evaluate(dnum.NewFromInt(90), 12, 7); err != nil || n != 0 || got.Intent.State != execution.Expired {
 		t.Fatal(n, err)
 	}
 }
@@ -79,12 +79,12 @@ func TestIntentBridgeEntrySizingAndBudget(t *testing.T) {
 			t.Fatal(got, err)
 		}
 	}
-	c.ContractSize = decimal.NewFromInt(2)
+	c.ContractSize = dnum.NewFromInt(2)
 	got, err := BridgeEntryReq(c, &strat.EnterReq{LegalCost: 100})
 	if err != nil || got.Intent.QuantitySteps != 5 {
 		t.Fatal(got, err)
 	}
-	c.MaxNotional = decimal.NewFromInt(99)
+	c.MaxNotional = dnum.NewFromInt(99)
 	if _, err := BridgeEntryReq(c, &strat.EnterReq{Amount: 1}); err == nil {
 		t.Fatal("risk allowance ignored")
 	}
@@ -94,7 +94,7 @@ func TestIntentBridgeEntrySizingAndBudget(t *testing.T) {
 		}
 	}
 	c = bridgeContext()
-	c.QuantityStep = decimal.Zero
+	c.QuantityStep = dnum.Zero
 	if _, err := BridgeEntryReq(c, &strat.EnterReq{Amount: 1}); err == nil {
 		t.Fatal("invalid precision accepted")
 	}

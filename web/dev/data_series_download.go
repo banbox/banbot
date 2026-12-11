@@ -12,6 +12,7 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -174,7 +175,16 @@ func (s *DevServer) submitSeriesDownload(ctx context.Context, args seriesDownloa
 	if s.stopped.Load() {
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "dev server is stopping")
 	}
-	deps := s.Data
+	if s.Data == nil || s.Data.Symbols == nil {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "download is unavailable for this source")
+	}
+	// the sid names the instrument, the instrument its market: the download runs on that market's data venue
+	symbol := s.Data.Symbols.BySID(args.SID)
+	market := s.Data.Symbols.MarketOf(symbol)
+	if symbol == nil || market == nil || symbol.Symbol == "" {
+		return nil, fiber.NewError(fiber.StatusNotFound, "sid is unavailable in the markets of this runtime")
+	}
+	deps := s.Data.ForMarket(market)
 	if !seriesDownloadAvailable(deps, args.Source) {
 		return nil, fiber.NewError(fiber.StatusBadRequest, "download is unavailable for this source")
 	}
@@ -188,25 +198,20 @@ func (s *DevServer) submitSeriesDownload(ctx context.Context, args seriesDownloa
 	} else if interval := seriesDownloadIntervalMS(args.TimeFrame); interval == 0 || !seriesDownloadSpanAllowed(span, interval, interval) {
 		return nil, fiber.NewError(fiber.StatusBadRequest, "unsupported timeframe or range exceeds download limits")
 	}
-	exchange, market, _ := deps.ResolveIdentity()
-	symbol := deps.Symbols.GetSymbolByID(args.SID)
-	if symbol == nil || symbol.Exchange != exchange || symbol.Market != market || symbol.Symbol == "" {
-		return nil, fiber.NewError(fiber.StatusNotFound, "sid is unavailable in the active exchange and market")
-	}
 	if args.Source == orm.SeriesSourceKline {
-		canonical, err := deps.Symbols.GetExSymbol(deps.Exchange, symbol.Symbol)
+		canonical, err := deps.Symbols.ResolveExchange(deps.Exchange, symbol.Symbol)
 		if err != nil || canonical == nil || canonical.ID != symbol.ID {
 			return nil, fiber.NewError(fiber.StatusBadRequest, "sid cannot be resolved for K-line download")
 		}
 		return s.mcpDownload(ctx, mcpDownloadArgs{
-			Key: args.Key, Exchange: exchange, Market: market, Pairs: []string{symbol.Symbol},
+			Key: args.Key, Market: market.Label, Pairs: []string{symbol.Symbol},
 			Periods: []string{args.TimeFrame}, StartMS: args.StartMS, EndMS: args.EndMS,
 		}, &mcp.Source{})
 	}
 	if !seriesDownloadSupportsSymbol(deps.Exchange, args.Source, symbol) {
 		return nil, fiber.NewError(fiber.StatusBadRequest, "download is unavailable for this symbol")
 	}
-	sub := &orm.Subscription{Source: args.Source, TimeFrame: args.TimeFrame, ExSymbol: symbol, Projection: orm.ProjectionAll}
+	sub := &orm.Subscription{Source: args.Source, TimeFrame: args.TimeFrame, Ins: symbol, Projection: orm.ProjectionAll}
 	return s.submitCatalogSeriesDownload(ctx, deps, args, sub)
 }
 
@@ -250,12 +255,12 @@ func seriesDownloadSupportsTimeframe(src data.DataSource, timeframe string) bool
 	return ok && info != nil && info.TimeFrame == timeframe && orm.ValidateSeriesInfo(info) == nil
 }
 
-func seriesDownloadSupportsSymbol(exchange banexg.BanExchange, source string, symbol *orm.ExSymbol) bool {
+func seriesDownloadSupportsSymbol(exchange banexg.BanExchange, source string, symbol *orm.Instrument) bool {
 	switch source {
 	case orm.SeriesSourceFundingRate, orm.SeriesSourceOpenInterest, orm.SeriesSourceMarkKline,
 		orm.SeriesSourceIndexKline, orm.SeriesSourcePremiumKline:
 		market, err := exchange.GetMarket(symbol.Symbol)
-		if err != nil || market == nil || market.Type != symbol.Market || market.Spot || market.Option ||
+		if err != nil || market == nil || market.Inverse != symbol.Inverse || market.Future != (symbol.Kind == orm.KindFuture) || market.Spot || market.Option ||
 			(!market.Swap && !market.Linear && !market.Inverse && !market.Contract) {
 			return false
 		}
@@ -304,8 +309,8 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 	}()
 
 	params, details := maintenanceTaskParams(&DataToolsArgs{
-		Action: "download", Exchange: sub.ExSymbol.Exchange, Market: sub.ExSymbol.Market,
-		Pairs: []string{sub.ExSymbol.Symbol}, Periods: []string{sub.TimeFrame},
+		Action: "download", Market: base.MarketLabel(deps.Symbols, sub.Ins), Exg: deps.Exchange,
+		Pairs: []string{sub.Ins.Symbol}, Periods: []string{sub.TimeFrame},
 		StartMs: args.StartMS, EndMs: args.EndMS,
 	})
 	details.Records = nil

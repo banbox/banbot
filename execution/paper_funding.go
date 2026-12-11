@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // PaperFundingObservation identifies the source fact, independent of the lots
@@ -13,7 +13,7 @@ import (
 type PaperFundingObservation struct {
 	ID                string
 	Instrument        Instrument
-	Mark, Rate        decimal.Decimal
+	Mark, Rate        dnum.Dec
 	AtMS, AvailableAt int64
 }
 
@@ -48,7 +48,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 			if err != nil {
 				return err
 			}
-			delta := decimal.Zero
+			delta := dnum.Zero
 			paper.mu.Lock()
 			defer paper.mu.Unlock()
 			err = paper.mutatePaperLocked(ctx, paperOperation{Kind: "cash", Cash: &delta}, func(ctx context.Context) error {
@@ -57,8 +57,8 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 					if err != nil || !fresh {
 						return err
 					}
-					virtual, actual := decimal.Zero, decimal.Zero
-					byStrategy := map[StrategyID]decimal.Decimal{}
+					virtual, actual := dnum.Zero, dnum.Zero
+					byStrategy := map[StrategyID]dnum.Dec{}
 					for _, lot := range snap.ExternalPositions {
 						if lot.Instrument.ID == event.Instrument.ID && lot.SignedSteps != 0 {
 							return errors.New("execution: external funding exposure requires reconciliation")
@@ -66,7 +66,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 					}
 					for _, lot := range snap.ActualPositions {
 						if lot.Instrument.ID == event.Instrument.ID {
-							actual = actual.Add(decimal.NewFromInt(lot.SignedSteps))
+							actual = actual.Add(dnum.NewFromInt(lot.SignedSteps))
 						}
 					}
 					for _, lot := range snap.Lots {
@@ -80,7 +80,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 						if instrumentBody != expectedInstrument {
 							return errors.New("execution: funding instrument revision mismatch")
 						}
-						virtual = virtual.Add(decimal.NewFromInt(lot.SignedSteps))
+						virtual = virtual.Add(dnum.NewFromInt(lot.SignedSteps))
 						amount := event.Instrument.Notional(lot.SignedSteps, event.Mark).Mul(event.Rate).Neg().Round(event.Instrument.MoneyScale)
 						byStrategy[lot.Strategy] = byStrategy[lot.Strategy].Add(amount)
 						delta = delta.Add(amount)
@@ -89,7 +89,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 						return errors.New("execution: unassigned funding exposure requires reconciliation")
 					}
 					if len(byStrategy) == 0 {
-						byStrategy[""] = decimal.Zero
+						byStrategy[""] = dnum.Zero
 					}
 					ids := make([]string, 0, len(byStrategy))
 					for id := range byStrategy {
@@ -102,7 +102,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 						if err := s.store.addCash(tx, strategy, amount); err != nil {
 							return err
 						}
-						if err := s.store.addStrategyTotals(tx, strategy, decimal.Zero, amount); err != nil {
+						if err := s.store.addStrategyTotals(tx, strategy, dnum.Zero, amount); err != nil {
 							return err
 						}
 						if err := s.store.ledger(tx, LedgerEntry{EventID: event.ID, Kind: string(Funding), Strategy: strategy, CashDelta: amount, AtMS: event.AtMS}); err != nil {

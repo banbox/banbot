@@ -15,6 +15,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -23,20 +25,22 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/shopspring/decimal"
 )
 
 type mixedReplayExchange struct{ banexg.BanExchange }
 
 func (*mixedReplayExchange) Info() *banexg.ExgInfo {
-	return &banexg.ExgInfo{ID: "mixedfixture", MarketType: banexg.MarketLinear, CurrenciesByCode: map[string]*banexg.Currency{"USD": {Code: "USD", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}}}
+	return &banexg.ExgInfo{ID: "mixedfixture", MarketType: banexg.MarketLinear}
+}
+func (e *mixedReplayExchange) GetExg() *banexg.Exchange {
+	return &banexg.Exchange{ExgInfo: e.Info(), MarketStore: banexg.MarketStore{CurrenciesByCode: map[string]*banexg.Currency{"USD": {Code: "USD", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}}}}
 }
 func (*mixedReplayExchange) IsContract(string) bool                              { return true }
 func (*mixedReplayExchange) CheckSymbols(symbols ...string) ([]string, []string) { return symbols, nil }
 func (*mixedReplayExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
-	return &banexg.Market{Symbol: symbol, Base: "ASSET", Quote: "USD", Settle: "USD", Type: banexg.MarketLinear, Contract: true, Linear: true, Swap: true, ContractSize: 1,
+	return &banexg.Market{Symbol: symbol, Base: "ASSET", Quote: "USD", Settle: "USD", Type: banexg.MarketLinear, Active: true, Contract: true, Linear: true, Swap: true, ContractSize: 1,
 		Precision: &banexg.Precision{Amount: 0.01, Price: 0.01, ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize},
-		Limits:    &banexg.MarketLimits{Amount: &banexg.LimitRange{}, Cost: &banexg.LimitRange{}}}, nil
+		Limits:    banexg.MarketLimits{Amount: banexg.LimitRange{}, Cost: banexg.LimitRange{}}}, nil
 }
 func (*mixedReplayExchange) GetLeverage(string, float64, string) (float64, float64) { return 1, 1 }
 
@@ -72,7 +76,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 			if separate {
 				account = "ts-only"
 			}
-			body := "config_version: 2\ntime_start: '20240101'\ntime_end: '202401010400'\nexchange: {name: mixedfixture}\nmarket_type: linear\npairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD', 'ASSET3/USD:USD']\nstake_currency: [USD]\naccounts: {default: {}, ts-only: {}}\nexecution: {funding_policy: required-stream}\ndata: {pit_policy: static-approximation, page_rows: 32, prefetch_rows: 64, max_records: 1024}\nrun_policy:\n  - name: momentum-vol\n    engine: factor\n    factor: {funding_source: funding}\n    capital_weight: 0.5\n    pairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD']\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n  - name: outside-factor-ts\n    account: " + account + "\n    capital_weight: 0.5\n    pairs: ['ASSET3/USD:USD']\n"
+			body := "config_version: 2\ntime_start: '20240101'\ntime_end: '202401010400'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD', 'ASSET3/USD:USD']\nbase_currency: USD\naccounts: {default: {}, ts-only: {}}\nexecution: {funding_policy: required-stream}\ndata: {pit_policy: static-approximation, page_rows: 32, prefetch_rows: 64, max_records: 1024}\nrun_policy:\n  - name: momentum-vol\n    engine: factor\n    factor: {funding_source: funding}\n    capital_weight: 0.5\n    pairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD']\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n  - name: outside-factor-ts\n    account: " + account + "\n    capital_weight: 0.5\n    pairs: ['ASSET3/USD:USD']\n"
 			spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 			if loadErr != nil {
 				t.Fatal(loadErr)
@@ -87,13 +91,13 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 			}
 			process := runtimepkg.NewProcess()
 			t.Cleanup(process.Close)
-			task, err := process.NewRuntime(runtimepkg.Options{Context: context.Background(), Config: snapshot.View(), Mode: core.RunModeBackTest, ExchangeName: "mixedfixture", Market: "linear", StartAt: snapshot.View().TimeRange.StartMS, NetDisable: true})
+			task, err := process.NewRuntime(runtimepkg.Options{Context: context.Background(), Config: snapshot.View(), Mode: core.RunModeBackTest, Markets: fakeVenueMarkets("mixedfixture", "linear"), StartAt: snapshot.View().TimeRange.StartMS, NetDisable: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { task.Close(); task.Join() })
 			for i, pair := range snapshot.View().Pairs {
-				if err := task.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: int32(i + 1), Symbol: pair, Exchange: "mixedfixture", Market: "linear"}); err != nil {
+				if err := task.Symbols.CacheChecked(&orm.Instrument{ID: int32(i + 1), Symbol: pair, Scope: "mixedfixture", Kind: orm.KindPerp}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -112,7 +116,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 					return nil, err
 				}
 				queriedMu.Lock()
-				queried[fmt.Sprintf("%d/%s/%s", sub.ExSymbol.ID, sub.Source, sub.TimeFrame)] = true
+				queried[fmt.Sprintf("%d/%s/%s", sub.Ins.ID, sub.Source, sub.TimeFrame)] = true
 				queriedMu.Unlock()
 				interval := int64(60000)
 				switch sub.TimeFrame {
@@ -125,7 +129,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 				}
 				var rows []*orm.DataSeries
 				for at := anchor - 4*3600000; at <= end; at += interval {
-					price := 100 + float64(sub.ExSymbol.ID)*float64(at-anchor)/3600000
+					price := 100 + float64(sub.Ins.ID)*float64(at-anchor)/3600000
 					values := map[string]any{"open": price, "high": price, "low": price, "close": price, "volume": 100.0}
 					timeMS := at - interval
 					if sub.Source == "funding" {
@@ -138,21 +142,21 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 					if timeMS < start || timeMS >= stop {
 						continue
 					}
-					rows = append(rows, &orm.DataSeries{Source: sub.Source, Sid: sub.ExSymbol.ID, TimeFrame: sub.TimeFrame, TimeMS: timeMS, EndMS: at, Closed: true, Values: values})
+					rows = append(rows, &orm.DataSeries{Source: sub.Source, Sid: sub.Ins.ID, TimeFrame: sub.TimeFrame, TimeMS: timeMS, EndMS: at, Closed: true, Values: values})
 					if len(rows) == limit {
 						break
 					}
 				}
 				return rows, nil
 			}
-			configs, err = assembleFactorStorageInputs(context.Background(), spec, task, configs, snapshot.View().Pairs, query)
+			configs, err = assembleFactorStorageInputs(context.Background(), spec, task, configs, testPairInstruments(t, task, snapshot.View().Pairs), query)
 			if err != nil {
 				t.Fatal(err)
 			}
 			configs[0].ArtifactPath = filepath.Join(dir, "factor-result.json")
 			configs[0].Execution.Instruments = map[int32]execution.Instrument{}
 			for _, sid := range []int32{1, 2} {
-				unit, err := mixedReplayInstrument(&mixedReplayExchange{}, task.Symbols.GetSymbolByID(sid).Symbol, "USD")
+				unit, err := mixedReplayInstrument(&mixedReplayExchange{}, task.Symbols.BySID(sid).Symbol, "USD")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -162,7 +166,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 			strat.RegisterStrategy("outside-factor-ts", func(*config.RunPolicyConfig) *strat.TradeStrat {
 				return &strat.TradeStrat{TimeFrames: "5m", OnBar: func(job *strat.StratJob) {
 					callbacks++
-					if job.Symbol.ID != 3 {
+					if job.Ins.ID != 3 {
 						t.Fatal("TS pair policy was ignored")
 					}
 					if job.Env.BarNum == 2 {
@@ -177,7 +181,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 				}}
 			})
 			t.Cleanup(func() { strat.UnregisterStrategy("outside-factor-ts") })
-			results, err := replayMixedEngines(context.Background(), spec, snapshot, &mixedReplayExchange{}, configs, io.Discard)
+			results, err := replayMixedEngines(context.Background(), spec, snapshot, fakeAccountMarkets(&mixedReplayExchange{}, banexg.MarketLinear, config.DefAcc), configs, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +205,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 						found = true
 					}
 				}
-				if !result.Account.SyntheticStrategyCash["outside-factor-ts"].LessThan(decimal.NewFromInt(5000)) {
+				if !result.Account.SyntheticStrategyCash["outside-factor-ts"].LessThan(dnum.NewFromInt(5000)) {
 					t.Fatal("TS asset funding was not charged")
 				}
 			}
@@ -225,7 +229,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 		body = []byte(strings.Replace(string(body), "funding_policy: explicit-zero", "funding_policy: explicit-zero, "+settings, 1))
 	}
 	body = []byte(strings.Replace(string(body), "    engine: factor", "    engine: factor\n    capital_weight: 0.5", 1))
-	body = append([]byte("time_start: '19700101'\ntime_end: '19700102'\nexchange: {name: mixedfixture}\nmarket_type: linear\nstake_currency: [USD]\n"), body...)
+	body = append([]byte("time_start: '19700101'\ntime_end: '19700102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\n"), body...)
 	if secondCS {
 		body = append(body, []byte("  - name: MomentumVol\n    engine: factor\n    id: second-factor\n    account: ts-only\n    capital_weight: 0.5\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n    factor: {archive: data.gob}\n")...)
 	}
@@ -255,15 +259,15 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 		c.FundingSource = "funding"
 	}
 	c.ArtifactPath = filepath.Join(dir, "strategy.json")
-	c.Execution.MarginRate = decimal.RequireFromString("0.1")
-	c.Execution.MaxAccountMargin = decimal.NewFromInt(10000)
-	c.Execution.MaxVirtualGross = decimal.NewFromInt(20000)
-	c.Execution.StrategyGrossLimit = decimal.NewFromInt(10000)
+	c.Execution.MarginRate = dnum.RequireFromString("0.1")
+	c.Execution.MaxAccountMargin = dnum.NewFromInt(10000)
+	c.Execution.MaxVirtualGross = dnum.NewFromInt(20000)
+	c.Execution.StrategyGrossLimit = dnum.NewFromInt(10000)
 	c.Execution.Instruments = map[int32]execution.Instrument{}
 	for sid := range c.Snapshot.SIDMap {
 		symbol := fmt.Sprintf("ASSET%d/USD:USD", sid)
 		c.Snapshot.SIDMap[sid] = symbol
-		c.Execution.Instruments[sid] = execution.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.01"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.RequireFromString("0.01"), MoneyScale: 8}
+		c.Execution.Instruments[sid] = execution.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	source, err := factor.OpenVersionStore(c.Chunks[0].Path, 100)
 	if err != nil {
@@ -318,7 +322,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 		return &strat.TradeStrat{
 			OnBar: func(job *strat.StratJob) {
 				callbacks++
-				if job.Symbol.ID == 1 && job.Env.BarNum == 2 {
+				if job.Ins.ID == 1 && job.Env.BarNum == 2 {
 					if err := job.OpenOrder(&strat.EnterReq{Tag: "fixture", Amount: 1}); err != nil {
 						t.Error(err)
 					}
@@ -336,7 +340,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}
-	results, err := replayMixedEngines(context.Background(), spec, snapshot, &mixedReplayExchange{}, configs, io.Discard)
+	results, err := replayMixedEngines(context.Background(), spec, snapshot, exg.MarketsOf(&mixedReplayExchange{}), configs, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +369,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	if !found {
 		t.Fatal("TS attribution missing from shared CS account result")
 	}
-	if funding && !results[wantResults-1].Account.SyntheticStrategyCash[execution.StrategyID("mixed-fixture-ts")].LessThan(decimal.NewFromInt(5000)) {
+	if funding && !results[wantResults-1].Account.SyntheticStrategyCash[execution.StrategyID("mixed-fixture-ts")].LessThan(dnum.NewFromInt(5000)) {
 		t.Fatal("TS-only account did not charge funding to its strategy")
 	}
 	if separate {

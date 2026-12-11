@@ -11,13 +11,13 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -101,8 +101,8 @@ func mixedLivePolicyAccount(u *config.UnifiedConfig, policy *config.PolicyV2, ac
 	accounts, err := u.PolicyAccounts(policy)
 	return err == nil && slices.Contains(accounts, account)
 }
-func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding) (map[execution.StrategyID]decimal.Decimal, error) {
-	capital := map[execution.StrategyID]decimal.Decimal{}
+func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding) (map[execution.StrategyID]dnum.Dec, error) {
+	capital := map[execution.StrategyID]dnum.Dec{}
 	binding.Symbols = maps.Clone(binding.Symbols)
 	policies := mixedLivePolicies(s.runSpec, c.AccountID)
 	if len(policies) == 0 {
@@ -148,12 +148,12 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot
 			if nav <= 0 {
 				nav = c.InitialNAV
 			}
-			capital[bound.ID] = decimal.NewFromFloat(nav * policyCapitalWeight(u, policy, c.AccountID))
+			capital[bound.ID] = dnum.NewFromFloat(nav * policyCapitalWeight(u, policy, c.AccountID))
 		}
 		return capital, nil
 	}
 	e := c.Execution
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, IntentTTLMS: c.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]decimal.Decimal{}}}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, IntentTTLMS: c.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{}}}
 	bridge.OrderPolicy = execution.OrderPolicy{Mode: e.OrderMode, NearLimitBPS: e.NearLimitBPS, ProtectionMode: e.ProtectionMode}
 	for _, unit := range e.Instruments {
 		bridge.Instruments[unit.ID] = unit
@@ -174,8 +174,23 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot
 	for _, pair := range pairs {
 		unit, ok := bridge.Instruments[pair]
 		if !ok {
+			if binding.refused[pair] != nil {
+				// a pair of a market this account does not trade: read for its data, orders are refused
+				continue
+			}
+			venue, venueErr := s.bindingVenue(snapshot.View(), binding, c.AccountID)
+			if venueErr != nil {
+				return nil, venueErr
+			}
+			if listed, listErr := venue.Exchange.GetMarket(pair); listErr != nil || listed == nil {
+				if binding.refused == nil {
+					binding.refused = map[string]error{}
+				}
+				binding.refused[pair] = notTradedHere(venue, s.liveMarkets(), pair)
+				continue
+			}
 			var err error
-			unit, err = mixedReplayInstrument(s.exchange, pair, c.Manifest.Currency)
+			unit, err = mixedReplayInstrument(venue.Exchange, pair, c.Manifest.Currency)
 			if err != nil {
 				return nil, err
 			}
@@ -210,13 +225,13 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot
 		if nav <= 0 {
 			nav = c.InitialNAV
 		}
-		amount := decimal.NewFromFloat(nav * policyCapitalWeight(u, p, c.AccountID))
+		amount := dnum.NewFromFloat(nav * policyCapitalWeight(u, p, c.AccountID))
 		if !amount.IsPositive() {
 			return nil, fmt.Errorf("mixed live: TS strategy %s requires positive capital", id)
 		}
-		stake := decimal.NewFromFloat(cfg.StakePct / 100)
+		stake := dnum.NewFromFloat(cfg.StakePct / 100)
 		if stake.IsZero() && cfg.StakeAmount > 0 {
-			stake = decimal.NewFromFloat(cfg.StakeAmount).Div(amount)
+			stake = dnum.NewFromFloat(cfg.StakeAmount).Div(amount)
 		}
 		sid := execution.StrategyID(id)
 		bridge.Strategies[p.RunPolicyConfig.ID()] = biz.SharedStrategyBinding{ID: sid, StakeNAVFraction: stake, MaxNotional: e.StrategyGrossLimit}
@@ -239,18 +254,22 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 	}
 	sort.Strings(pairs)
 	pairs = slices.Compact(pairs)
-	scores, err := mixedTimeFrameScores(rt, pairs)
+	instruments, err := mixedPairs(rt, pairs)
+	if err != nil {
+		return err
+	}
+	scores, err := mixedTimeFrameScores(rt, instruments)
 	if err != nil {
 		return err
 	}
 	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), rt.OrderNotifyCallback(), false)
-	if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, pairs, scores, rt.Orders); err != nil {
+	if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, instruments, scores, rt.Orders); err != nil {
 		return err
 	}
 	binding.Legacy.Jobs = rt.Strategies.CollectJobs()
 	for _, job := range binding.Legacy.Jobs {
-		binding.Symbols[job.Symbol.ID] = job.Symbol
-		binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, &strat.DataSub{Source: orm.SeriesSourceKline, ExSymbol: job.Symbol, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
+		binding.Symbols[job.Ins.ID] = job.Ins
+		binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, &strat.DataSub{Source: orm.SeriesSourceKline, Ins: job.Ins, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
 		for _, sub := range strat.CollectDataSubsWithSymbolState(rt.Symbols, job) {
 			if sub.Source != orm.SeriesSourceDerived {
 				binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, sub)
@@ -258,8 +277,8 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 		}
 	}
 	for _, sub := range binding.Legacy.Subscriptions {
-		if sub.ExSymbol != nil {
-			binding.Symbols[sub.ExSymbol.ID] = sub.ExSymbol
+		if sub.Ins != nil {
+			binding.Symbols[sub.Ins.ID] = sub.Ins
 		}
 	}
 	return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
@@ -281,7 +300,12 @@ func (s *explicitEntrySession) runMixedLiveTSAccount(ctx context.Context, snapsh
 		if err != nil {
 			return err
 		}
-		binding, err := factories[account](ctx, s.exchange, snapshot, c)
+		venue, _, refused, resolveErr := s.resolveAccount(snapshot.View(), &c)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		binding, err := factories[account](ctx, venue.Exchange, snapshot, c)
+		binding.venue, binding.refused = venue, refused
 		if binding.Close != nil {
 			defer binding.Close()
 		}

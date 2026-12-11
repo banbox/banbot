@@ -3,13 +3,12 @@ package core
 import (
 	"bytes"
 	"fmt"
-	"maps"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"unicode"
 
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/dgraph-io/ristretto"
@@ -69,37 +68,21 @@ func RunExitCalls() {
 	}
 }
 
-func KeyStratPairTf(stagy, pair, tf string) string {
+// KeyStratSidTf is the key of one job's performance record: strategy, instrument sid and timeframe. The sid is
+// the identity of the instrument, so one symbol traded in two markets keeps two records.
+func KeyStratSidTf(stagy string, sid int32, tf string) string {
 	var b strings.Builder
-	b.Grow(len(pair) + len(tf) + len(stagy) + 2)
+	b.Grow(len(tf) + len(stagy) + 14)
 	b.WriteString(stagy)
 	b.WriteString("_")
-	b.WriteString(pair)
+	b.WriteString(strconv.FormatInt(int64(sid), 10))
 	b.WriteString("_")
 	b.WriteString(tf)
 	return b.String()
 }
 
 func (p *JobPerf) GetAmount(amount float64) float64 {
-	if p.Score == PrefMinRate {
-		// Open an order based on the minimum amount 按最小金额开单
-		return MinStakeAmount
-	}
 	return amount * p.Score
-}
-
-func GetPerfSta(stagy string) *PerfSta {
-	legacyFlagsMu.Lock()
-	defer legacyFlagsMu.Unlock()
-	if StratPerfSta == nil {
-		StratPerfSta = make(map[string]*PerfSta)
-	}
-	p, ok := StratPerfSta[stagy]
-	if !ok || p == nil {
-		p = &PerfSta{}
-		StratPerfSta[stagy] = p
-	}
-	return p
 }
 
 func (p *PerfSta) FindGID(val float64) int {
@@ -120,11 +103,6 @@ func (p *PerfSta) Log2(profit float64) float64 {
 		logPft = -logPft
 	}
 	return logPft
-}
-
-func DumpPerfs(outDir string) {
-	jobPerfs, stratPerfSta := LegacyPerformanceSnapshot()
-	dumpPerfs(outDir, jobPerfs, stratPerfSta)
 }
 
 func (s *State) DumpPerfs(outDir string) {
@@ -339,40 +317,6 @@ func SplitDigits(s string) []string {
 	}
 
 	return result
-}
-
-func GetOdBook(pair string) (*banexg.OrderBook, bool) {
-	lockOdBook.Lock()
-	data, ok := OdBooks[pair]
-	lockOdBook.Unlock()
-	return data, ok
-}
-
-func SetOdBook(pair string, book *banexg.OrderBook) {
-	lockOdBook.Lock()
-	if OdBooks == nil {
-		OdBooks = make(map[string]*banexg.OrderBook)
-	}
-	OdBooks[pair] = book
-	lockOdBook.Unlock()
-}
-
-// LegacyOdBooksSnapshot returns a stable compatibility order-book index.
-func LegacyOdBooksSnapshot() map[string]*banexg.OrderBook {
-	lockOdBook.Lock()
-	result := maps.Clone(OdBooks)
-	lockOdBook.Unlock()
-	return result
-}
-
-// ReplaceLegacyOdBooks restores the compatibility order-book index.
-func ReplaceLegacyOdBooks(books map[string]*banexg.OrderBook) {
-	lockOdBook.Lock()
-	OdBooks = maps.Clone(books)
-	if OdBooks == nil {
-		OdBooks = make(map[string]*banexg.OrderBook)
-	}
-	lockOdBook.Unlock()
 }
 
 func (t *TimeValueRange) SetEnd(timeMS int64, val float64) {

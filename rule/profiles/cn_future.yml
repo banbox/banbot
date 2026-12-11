@@ -1,0 +1,65 @@
+# China futures exchanges (SHFE, INE, DCE, CZCE, CFFEX, GFEX).
+# Multiplier, tick, margin (rate or amount per lot), the fee table, the close mode of the
+# exchange, the price-limit band and the delivery type are per product or per exchange and
+# come from the venue (Spec). The default values and the product examples below are
+# fallbacks for instruments whose venue does not report them, and for research.
+name: cn_future
+desc: China commodity and financial futures
+timezone: Asia/Shanghai
+default:
+  tradability:
+    sell_lock_days: 0
+    short_allowed: true
+    price_limit: lock # limit prices come from the data
+    sessions:
+      default: continuous
+      open_auc: auction
+  sizing:
+    lot: 1
+    qty_step: 1
+    min_qty: 1
+    odd_lot: none
+  fees:
+    # UNVERIFIED fallback: 0.01% of value on open and close. Real fees are per product,
+    # by value or per lot, with a separate close-today rate (`close_today`), plus the
+    # broker's markup. A fee item reported by the venue (Spec.Fees) replaces this component.
+    - name: commission
+      type: commission
+      basis: notional
+      rate: 0.0001
+      rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
+      round: 2
+  margin:
+    mode: rate
+    rate: 0.12 # UNVERIFIED fallback: exchange minimum (about 5%-15%) plus a broker add-on
+  settlement:
+    cash_days: 0
+    cash_reuse: true
+    daily_mark: true # daily settlement at the settlement price
+  position:
+    mode: hedge
+    # Fallback when the venue does not report the close mode (Spec.Cover): one close flag,
+    # and no claim about which position the exchange and the broker consume. The mode is a
+    # property of the exchange (SHFE and INE need close_today for positions opened in the
+    # current trading day; the others take one close flag whose consumption order is
+    # broker-side accounting), so it comes from the venue metadata, not from this file.
+    cover: close
+rules:
+  # Product examples, matched by the product root in the exchange's spelling. UNVERIFIED snapshots of exchange fees without broker markup.
+  # CFFEX stock index futures: 0.0023% of value, close-today 0.023% (since 2023-03-20).
+  - match: {product: [IF, IH]}
+    set:
+      multiplier: 300
+      fees:
+        - {name: commission, rate: 0.000023, close_today: 0.00023}
+  - match: {product: [IC, IM]}
+    set:
+      multiplier: 200
+      fees:
+        - {name: commission, rate: 0.000023, close_today: 0.00023}
+  # SHFE rebar: 0.01% of value, same for close-today.
+  - match: {product: rb}
+    set:
+      multiplier: 10
+      fees:
+        - {name: commission, rate: 0.0001, close_today: 0.0001}

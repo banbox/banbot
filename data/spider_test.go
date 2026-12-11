@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -25,11 +26,34 @@ import (
 func TestWatchOhlcv(t *testing.T) {
 	testutil.RequireIntegration(t)
 	core.SetRunMode(core.RunModeLive)
-	err := initApp()
+	snapshot, markets, err := initApp()
 	if err != nil {
 		panic(err)
 	}
-	client, err := NewSeriesWatcher("127.0.0.1:6789")
+	defer markets.Close()
+	// the runtime watches its only market; the watcher accepts spider messages of that market's identity
+	only, err := markets.Sole("TestWatchOhlcv")
+	if err != nil {
+		panic(err)
+	}
+	exchange := only.DataExchange()
+	market := exchange.Info().MarketType
+	state, err_ := core.NewState(context.Background())
+	if err_ != nil {
+		panic(err_)
+	}
+	state.LiveMode = true
+	symbols := orm.NewCatalogForVenue(only.DataVenueID())
+	symbols.BindMarkets(markets)
+	deps := &RuntimeDeps{
+		Core:    state,
+		Clock:   btime.NewClockState(false, nil),
+		Config:  snapshot,
+		Market:  com.NewMarketState(),
+		Symbols: symbols,
+		Markets: markets,
+	}
+	client, err := NewSeriesWatcherWithRuntimeDeps(deps, "127.0.0.1:6789")
 	if err != nil {
 		panic(err)
 	}
@@ -37,7 +61,7 @@ func TestWatchOhlcv(t *testing.T) {
 		if len(msg.Rows) == 0 {
 			return
 		}
-		code := fmt.Sprintf("%s.%s.%s", msg.ExgName, msg.Market, msg.Pair)
+		code := fmt.Sprintf("%s.%d", msg.Market, msg.Sid)
 		k, err := msg.Rows[0].OHLCV()
 		if err != nil {
 			return
@@ -48,7 +72,7 @@ func TestWatchOhlcv(t *testing.T) {
 			zap.Int("tfSecs", msg.TFSecs), zap.Int("intv", msg.Interval),
 			zap.String("date", dateStr), zap.String("bar", barStr))
 	}
-	market, quote := banexg.MarketLinear, "USDT"
+	quote := "USDT"
 	codes := []string{"BTC", "ETH", "SOL"}
 	jobs := make([]WatchJob, 0, len(codes))
 	for _, code := range codes {
@@ -67,7 +91,7 @@ func TestWatchOhlcv(t *testing.T) {
 			TimeFrame: "1m",
 		})
 	}
-	err = client.WatchJobs("binance", market, "ohlcv", jobs...)
+	err = client.WatchJobs(only.DataVenueID(), market, "ohlcv", jobs...)
 	if err != nil {
 		panic(err)
 	}
@@ -77,27 +101,30 @@ func TestWatchOhlcv(t *testing.T) {
 	}
 }
 
-func initApp() *errs.Error {
+// initApp loads the configuration of an integration test, creates its markets and sets up the process-default
+// storage from it.
+func initApp() (*config.Snapshot, *exg.Markets, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	errs.PrintErr = utils.PrintErr
 	ctx, cancel := context.WithCancel(context.Background())
 	core.Ctx = ctx
 	core.StopAll = cancel
-	err := config.LoadConfig(&args)
+	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	config.Args.SetLog(true)
-	err = exg.Setup()
+	args.SetLog(true)
+	markets, err := exg.NewMarkets(snapshot.View(), exg.MarketOptions{})
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	return orm.Setup()
+	orm.SetDefaultConfig(snapshot.View())
+	return snapshot, markets, orm.Setup()
 }
 
 func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
-	exs := &orm.ExSymbol{ID: 7, Exchange: "custom", Market: "macro", Symbol: "CPI_US"}
+	exs := &orm.Instrument{ID: 7, Scope: orm.ScopeCustom, Asset: banexg.AssetIndex, Symbol: "CPI_US"}
 	row := &orm.DataSeries{
 		Source:    "macro",
 		Sid:       exs.ID,
@@ -106,15 +133,23 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 		TimeFrame: "1d",
 		Closed:    true,
 		Values:    map[string]any{"value": 3.14},
-		ExSymbol:  exs,
+		Ins:       exs,
 	}
 	raw, err := utils2.Marshal(NotifySeries{TFSecs: 86400, Interval: 86400, Rows: []*orm.DataSeries{row}})
 	if err != nil {
 		t.Fatalf("marshal notify series: %v", err)
 	}
-	w := &SeriesWatcher{jobs: map[string]map[string]*PairTFCache{
-		"ohlcv": {"CPI_US": {TimeFrame: "1d", TFSecs: 86400}},
-	}}
+	symbols := orm.NewCatalogForVenue("custom")
+	if err := symbols.SetInstruments([]*orm.Instrument{exs}); err != nil {
+		t.Fatalf("set runtime symbols: %v", err)
+	}
+	w := &SeriesWatcher{
+		deps:    &RuntimeDeps{Symbols: symbols, ExchangeName: "custom", MarketType: "macro"},
+		symbols: symbols,
+		jobs: map[string]map[int32]*PairTFCache{
+			"ohlcv": {exs.ID: {TimeFrame: "1d", TFSecs: 86400, exSymbol: exs}},
+		},
+	}
 	var got *SeriesMsg
 	w.OnDataMsg = func(msg *SeriesMsg) { got = msg }
 
@@ -133,6 +168,10 @@ type noFetchExchange struct {
 }
 
 func (noFetchExchange) HasApi(string, string) bool { return false }
+
+func (noFetchExchange) Info() *banexg.ExgInfo {
+	return &banexg.ExgInfo{ID: "china", MarketType: banexg.MarketSpot}
+}
 
 type fetchExchange struct {
 	banexg.BanExchange
@@ -165,29 +204,17 @@ func (s *spiderTradeWatchExchange) WatchTrades([]string, map[string]interface{})
 	return s.trades, nil
 }
 
-type legacyFacadePanicExchange struct {
-	banexg.BanExchange
-}
-
-func (legacyFacadePanicExchange) GetMarket(string) (*banexg.Market, *errs.Error) {
-	panic("gap recovery accessed legacy symbol facade")
-}
-
 func TestGapRecoverySymbolUsesExplicitStateWithoutLegacyFacade(t *testing.T) {
-	oldDefault := exg.Default
-	exg.Default = legacyFacadePanicExchange{}
-	t.Cleanup(func() { exg.Default = oldDefault })
-
 	const pair = "RATE_US"
-	symbols := orm.NewSymbolStateWithIdentity("china", "spot")
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{{
-		ID: 2, Exchange: "china", Market: "spot", Symbol: pair,
+	symbols := orm.NewCatalogForVenue("china")
+	if err := symbols.SetInstruments([]*orm.Instrument{{
+		ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: pair,
 	}}); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := gapRecoverySymbol(symbols, &orm.ExSymbol{
-		ID: 1, Exchange: "china", Market: "spot", Symbol: pair,
+	got, err := gapRecoverySymbol(symbols, &orm.Instrument{
+		ID: 1, Scope: "china", Kind: orm.KindSpot, Symbol: pair,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -197,46 +224,49 @@ func TestGapRecoverySymbolUsesExplicitStateWithoutLegacyFacade(t *testing.T) {
 	}
 }
 
-func TestAutoFetchOhlcvUsesSymbolExchange(t *testing.T) {
-	oldConfig, oldDefault := config.Exchange, exg.Default
-	config.Exchange = &config.ExchangeConfig{Name: "china", Items: map[string]map[string]interface{}{}}
-	exg.Default = fetchExchange{}
-	t.Cleanup(func() { config.Exchange, exg.Default = oldConfig, oldDefault })
+// OHLCV gap recovery has no process-wide exchange any more: the adapter must
+// come from the explicit runtime dependencies and nothing else is consulted.
+func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
+	exs := &orm.Instrument{Scope: "china", Kind: orm.KindSpot, Symbol: "RATE_US"}
+	const startMS, endMS = int64(1_700_000_000_000), int64(1_700_000_060_000)
 
-	_, rows, err := autoFetchOhlcv(&orm.ExSymbol{Exchange: "china", Market: "spot", Symbol: "RATE_US"}, "1m", 1_700_000_000_000, 1_700_000_060_000)
+	if _, _, err := autoFetchOhlcvWithRuntimeDeps(nil, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("nil runtime deps must be rejected, got %v", err)
+	}
+	if _, _, err := autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("deps without an exchange must be rejected, got %v", err)
+	}
+	// An adapter that cannot fetch OHLCV skips recovery without touching storage.
+	_, rows, err := autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{Exchange: noFetchExchange{}}, exs, "1m", startMS, endMS)
 	if err != nil || len(rows) != 0 {
-		t.Fatalf("autoFetchOhlcv used the wrong exchange: rows=%v err=%v", rows, err)
+		t.Fatalf("autoFetchOhlcv ignored the explicit exchange capability: rows=%v err=%v", rows, err)
+	}
+	// An adapter that can fetch proceeds to the explicit storage, which is absent here.
+	if _, _, err = autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{Exchange: fetchExchange{}}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrDbConnFail {
+		t.Fatalf("fetch-capable explicit exchange must reach explicit storage, got %v", err)
 	}
 }
 
 func TestSeriesWatcherGapRecoveryUsesExplicitSymbolState(t *testing.T) {
 	const pair = "RATE_US"
 	const startMS = int64(1_700_000_040_000)
-	oldConfig := config.Exchange
-	config.Exchange = &config.ExchangeConfig{Name: "china", Items: map[string]map[string]interface{}{}}
-	t.Cleanup(func() { config.Exchange = oldConfig })
-	legacyRestore, err := orm.InstallFrozenExSymbols([]*orm.ExSymbol{{
-		ID: 1, Exchange: "china", Market: "spot", Symbol: pair, AggRules: `{"rate":"sum"}`,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(legacyRestore)
-	oldDefault := exg.Default
-	exg.Default = noFetchExchange{}
-	t.Cleanup(func() { exg.Default = oldDefault })
-
-	symbols := orm.NewSymbolStateWithIdentity("china", "spot")
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{{
-		ID: 2, Exchange: "china", Market: "spot", Symbol: pair, AggRules: `{"rate":"avg"}`,
+	symbols := orm.NewCatalogForVenue("china")
+	if err := symbols.SetInstruments([]*orm.Instrument{{
+		ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: pair, AggRules: `{"rate":"avg"}`,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	exs := symbols.GetExSymbol2("china", "spot", pair)
+	exs := symbols.Get("china", pair)
 	w := &SeriesWatcher{
+		deps: &RuntimeDeps{
+			Symbols:      symbols,
+			Exchange:     noFetchExchange{},
+			ExchangeName: "china",
+			MarketType:   "spot",
+		},
 		symbols: symbols,
-		jobs: map[string]map[string]*PairTFCache{
-			"ohlcv": {pair: {TimeFrame: "2m", TFSecs: 120, exSymbol: exs, SubNextMS: startMS - 60_000}},
+		jobs: map[string]map[int32]*PairTFCache{
+			"ohlcv": {exs.ID: {TimeFrame: "2m", TFSecs: 120, exSymbol: exs, SubNextMS: startMS - 60_000}},
 		},
 	}
 	var got *SeriesMsg
@@ -262,10 +292,11 @@ func TestSeriesWatcherGapRecoveryUsesExplicitSymbolState(t *testing.T) {
 
 func TestSaveKlines(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := initApp()
+	_, markets, err := initApp()
 	if err != nil {
 		panic(err)
 	}
+	defer markets.Close()
 	var arr []*banexg.Kline
 	err_ := utils2.ReadJsonFile("testdata/btc_1m.json", &arr, utils2.JsonNumDefault)
 	if err_ != nil {
@@ -274,16 +305,6 @@ func TestSaveKlines(t *testing.T) {
 	sid := int32(-1)
 	timeFrame := "1m"
 	sess, conn, err := orm.Conn(nil)
-	if err != nil {
-		panic(err)
-	}
-	err = sess.Exec(fmt.Sprintf(`
-delete from kline_1m where sid=%v;
-delete from kline_5m where sid=%v;
-delete from kline_15m where sid=%v;
-delete from kline_1h where sid=%v;
-delete from kline_1d where sid=%v;
-`, sid, sid, sid, sid, sid))
 	if err != nil {
 		panic(err)
 	}
@@ -299,7 +320,27 @@ delete from kline_1d where sid=%v;
 	}
 	core.SetRunMode(core.RunModeBackTest)
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
-	exs := orm.GetSymbolByID(sid)
+	symbols := orm.NewCatalog()
+	{
+		sess, conn, err = orm.Conn(nil)
+		if err != nil {
+			panic(err)
+		}
+		exchanges, listErr := sess.ListScopes(context.Background())
+		if listErr != nil {
+			panic(listErr)
+		}
+		for _, exgID := range exchanges {
+			if err = sess.WithCatalog(symbols).LoadVenue(exgID); err != nil {
+				panic(err)
+			}
+		}
+		conn.Release()
+	}
+	exs := symbols.BySID(sid)
+	if exs == nil {
+		t.Skipf("manual smoke test: the instrument master has no pre-seeded sid %d", sid)
+	}
 	for i, bar := range arr {
 		btime.CurTimeMS = bar.Time + tfMSecs
 		sess, conn, err = orm.Conn(nil)
@@ -353,15 +394,15 @@ func testSpiderDeps() *RuntimeDeps {
 		Core:    &core.State{},
 		Clock:   btime.NewClockState(true, nil),
 		Config:  config.NewSnapshot(&config.Config{}),
-		Symbols: orm.NewSymbolState(),
+		Symbols: orm.NewCatalog(),
 		Storage: orm.NewStorage(nil, true, "spider:test"),
 	}
 }
 
 func TestPrepareLiveSpiderSkipsActivationWithoutStartup(t *testing.T) {
-	resetDataSourcesForTest(t)
+	catalog := resetDataSourcesForTest(t)
 	source := newStubRegistrySource("spider_no_callback_source")
-	if err := RegisterDataSource(source); err != nil {
+	if err := catalog.RegisterDataSource(source); err != nil {
 		t.Fatal(err)
 	}
 	storage := &fakeSpiderStorage{}
@@ -378,21 +419,21 @@ func TestPrepareLiveSpiderSkipsActivationWithoutStartup(t *testing.T) {
 }
 
 func TestPrepareLiveSpiderActivatesSelectedSourcesOnce(t *testing.T) {
-	resetDataSourcesForTest(t)
+	catalog := resetDataSourcesForTest(t)
 	alpha := newStubRegistrySource("spider_activation_alpha")
 	beta := newStubRegistrySource("spider_activation_beta")
 	for _, source := range []*stubSeriesSource{alpha, beta} {
-		if err := RegisterDataSource(source); err != nil {
+		if err := catalog.RegisterDataSource(source); err != nil {
 			t.Fatal(err)
 		}
 	}
 	storage := &fakeSpiderStorage{}
 	spider, err := prepareLiveSpider(context.Background(), &utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}},
 		testSpiderDeps(), nil, func(ctx context.Context, _ *LiveSpider) error {
-			_, err := ActivateDataSources(ctx, []*strat.DataSub{
-				{Source: alpha.info.Name, ExSymbol: &orm.ExSymbol{ID: 101}, TimeFrame: alpha.info.TimeFrame},
-				{Source: beta.info.Name, ExSymbol: &orm.ExSymbol{ID: 202}, TimeFrame: beta.info.TimeFrame},
-				{Source: alpha.info.Name, ExSymbol: &orm.ExSymbol{ID: 303}, TimeFrame: alpha.info.TimeFrame},
+			_, err := catalog.ActivateDataSources(ctx, []*strat.DataSub{
+				{Source: alpha.info.Name, Ins: &orm.Instrument{ID: 101}, TimeFrame: alpha.info.TimeFrame},
+				{Source: beta.info.Name, Ins: &orm.Instrument{ID: 202}, TimeFrame: beta.info.TimeFrame},
+				{Source: alpha.info.Name, Ins: &orm.Instrument{ID: 303}, TimeFrame: alpha.info.TimeFrame},
 			}, stubDataSink{})
 			return err
 		}, storage)
@@ -412,11 +453,11 @@ func TestLiveSpiderQueuePreservesCompleteDataSeries(t *testing.T) {
 	spider := NewLiveSpider(&utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, nil,
 		nil)
 	row := &orm.DataSeries{Source: "macro", Sid: 7, TimeMS: 100, EndMS: 200, TimeFrame: "1d", Closed: true,
-		Values: map[string]any{"value": 3.14}, ExSymbol: &orm.ExSymbol{ID: 7, Symbol: "CPI_US"}}
+		Values: map[string]any{"value": 3.14}, Ins: &orm.Instrument{ID: 7, Symbol: "CPI_US"}}
 	job := &SaveSeries{Sid: row.Sid, TimeFrame: row.TimeFrame, Rows: []*orm.DataSeries{row}, MsgAction: "ohlcv_macro"}
 	spider.writeQ <- job
 	got := <-spider.writeQ
-	if got.Rows[0] != row || got.Rows[0].Values["value"] != 3.14 || got.Rows[0].ExSymbol != row.ExSymbol {
+	if got.Rows[0] != row || got.Rows[0].Values["value"] != 3.14 || got.Rows[0].Ins != row.Ins {
 		t.Fatalf("spider queue changed data series fields: %#v", got.Rows[0])
 	}
 }

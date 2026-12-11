@@ -23,7 +23,7 @@ type historyPageRowsKey struct{}
 // With a byte limit, non-paged adapters fail before their whole-range Fetch.
 // Without a byte limit, their existing full-range behavior remains available.
 func ReadSourceHistory(ctx context.Context, source DataSource, sub *orm.Subscription, start, end int64, pageRows int, consume func([]*orm.DataRecord) error) error {
-	if ctx == nil || source == nil || sub == nil || sub.ExSymbol == nil || consume == nil || pageRows <= 0 {
+	if ctx == nil || source == nil || sub == nil || sub.Ins == nil || consume == nil || pageRows <= 0 {
 		return fmt.Errorf("history pages require context, source, subscription, consumer and positive page rows")
 	}
 	if err := ctx.Err(); err != nil {
@@ -63,7 +63,7 @@ func ReadSourceHistory(ctx context.Context, source DataSource, sub *orm.Subscrip
 		if len(rows) == 0 {
 			return nil
 		}
-		if err := orm.CheckDataRecordPage(ctx, rows, sub.ExSymbol.ID, cursor, end, pageRows); err != nil {
+		if err := orm.CheckDataRecordPage(ctx, rows, sub.Ins.ID, cursor, end, pageRows); err != nil {
 			return fmt.Errorf("source %s: %w", sub.Source, err)
 		}
 		previous := rows[len(rows)-1].TimeMS
@@ -90,7 +90,7 @@ func ensurePagedSeriesRange(catalog *DataSourceCatalog, ctx context.Context, sto
 			catalog.markDataSourceBackfill(info.Name, DataSourceOpStatus{
 				State:     "ok",
 				AtMS:      time.Now().UnixMilli(),
-				Sid:       sub.ExSymbol.ID,
+				Sid:       sub.Ins.ID,
 				TimeFrame: info.TimeFrame,
 				StartMS:   start,
 				EndMS:     end,
@@ -104,7 +104,7 @@ func ensurePagedSeriesRange(catalog *DataSourceCatalog, ctx context.Context, sto
 		if catalog == nil {
 			return
 		}
-		status := DataSourceOpStatus{State: "ok", AtMS: time.Now().UnixMilli(), Sid: sub.ExSymbol.ID, TimeFrame: info.TimeFrame, StartMS: start, EndMS: end, Rows: rowsWritten}
+		status := DataSourceOpStatus{State: "ok", AtMS: time.Now().UnixMilli(), Sid: sub.Ins.ID, TimeFrame: info.TimeFrame, StartMS: start, EndMS: end, Rows: rowsWritten}
 		if result != nil {
 			status.State, status.Error = "error", result.Short()
 		}
@@ -113,7 +113,7 @@ func ensurePagedSeriesRange(catalog *DataSourceCatalog, ctx context.Context, sto
 	gaps := []orm.MSRange{{Start: start, Stop: end}}
 	if info.TimeFrame != "event" {
 		var err *errs.Error
-		gaps, err = store.Missing(ctx, info, sub.ExSymbol, start, end)
+		gaps, err = store.Missing(ctx, info, sub.Ins, start, end)
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func ensurePagedSeriesRange(catalog *DataSourceCatalog, ctx context.Context, sto
 			if len(rows) == 0 {
 				return nil
 			}
-			if err := store.WriteBatch(ctx, info, sub.ExSymbol, rows); err != nil {
+			if err := store.WriteBatch(ctx, info, sub.Ins, rows); err != nil {
 				return err
 			}
 			rowsWritten += len(rows)
@@ -139,7 +139,7 @@ func ensurePagedSeriesRange(catalog *DataSourceCatalog, ctx context.Context, sto
 			return errs.New(core.ErrDbReadFail, err)
 		}
 		if gapRows == 0 && info.TimeFrame != "event" {
-			if err := store.UpdateCoverage(ctx, info, sub.ExSymbol, gap.Start, gap.Stop, nil); err != nil {
+			if err := store.UpdateCoverage(ctx, info, sub.Ins, gap.Start, gap.Stop, nil); err != nil {
 				return err
 			}
 		}

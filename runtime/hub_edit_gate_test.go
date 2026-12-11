@@ -9,10 +9,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 type hubEventLog struct {
@@ -58,7 +58,7 @@ func hubEditable(t *testing.T, f *hubTSFixture, id int64) *ormo.InOutOrder {
 func TestHubEditUnfilledOrderThroughSettersReachesOwner(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	events := hubWatchEvents(f)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "unfilled", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopLoss: 80})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -79,20 +79,20 @@ func TestHubEditUnfilledOrderThroughSettersReachesOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	sl := hubSpec(hubPendingOf(t, f, od), execution.StopLossProtection)
-	if !sl.Level.Equal(decimal.NewFromInt(85)) || !sl.Limit.Equal(decimal.NewFromInt(84)) {
+	if !sl.Level.Equal(dnum.NewFromInt(85)) || !sl.Limit.Equal(dnum.NewFromInt(84)) {
 		t.Fatalf("stop-loss edit not applied on the unfilled lot: %+v", sl)
 	}
 	if err := od.SetTakeProfit(&ormo.ExitTrigger{Price: 120, Limit: 119.6}); err != nil {
 		t.Fatal(err)
 	}
 	tp := hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection)
-	if !tp.Level.Equal(decimal.NewFromInt(120)) || !tp.Limit.Equal(decimal.NewFromInt(120)) {
+	if !tp.Level.Equal(dnum.NewFromInt(120)) || !tp.Limit.Equal(dnum.NewFromInt(120)) {
 		t.Fatalf("take-profit edit not applied on the unfilled lot: %+v", tp)
 	}
 	if err := od.SetTrailingStop(1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if tr := hubSpec(hubPendingOf(t, f, od), execution.TrailingProtection); !tr.TrailingPercent.Equal(decimal.NewFromInt(1)) {
+	if tr := hubSpec(hubPendingOf(t, f, od), execution.TrailingProtection); !tr.TrailingPercent.Equal(dnum.NewFromInt(1)) {
 		t.Fatalf("trailing edit not applied on the unfilled lot: %+v", tr)
 	}
 	// The resting limit moves to 95: the next quote at 94 fills it.
@@ -114,7 +114,7 @@ func TestHubEditUnfilledOrderThroughSettersReachesOwner(t *testing.T) {
 // An edit of an order whose lot is already gone is a logged no-op, not a stop.
 func TestHubEditOfClosedLotDoesNotStopRobot(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "closing", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopLoss: 80})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -136,7 +136,7 @@ func TestHubEditOfClosedLotDoesNotStopRobot(t *testing.T) {
 // stops the robot nor blocks later commands.
 func TestHubEditRefusedByOwnerIsDroppedNotFatal(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "refused", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
@@ -172,13 +172,13 @@ func TestHubStopEntryKeepsNoLimitAndLeverageRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { manager.CleanUp() })
-	symbol := &orm.ExSymbol{ID: 1, Symbol: "BTC"}
+	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "stop-entry", Amount: 1, Stop: 105})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}
 	cond := hubPendingOf(t, f, od).Order.Entry.Conditions
-	if !cond.Stop.Equal(decimal.NewFromInt(105)) || cond.Limit.IsPositive() {
+	if !cond.Stop.Equal(dnum.NewFromInt(105)) || cond.Limit.IsPositive() {
 		t.Fatalf("stop entry was turned into a stop-limit: %+v", cond)
 	}
 	if od, e = manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "lev", Amount: 1, Leverage: 7}); e == nil || od != nil {

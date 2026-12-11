@@ -1,7 +1,6 @@
 package biz
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -27,33 +26,45 @@ import (
 	"go.uber.org/zap"
 )
 
-var (
-	accWallets = make(map[string]*BanWallets)
-)
-
+// ItemWallet is the balance of one currency as BanWallets shows it. It is a snapshot for reading: in a
+// simulated account it is derived from the account ledger, in a real account from the venue's balance
+// report. Nothing is accounted here.
+//
+// Available is cash free to use, Frozens the cash committed as margin, Pendings cash not settled yet
+// (T+N proceeds, declared dividends); the real-account snapshot keeps the venue's single "used" figure under
+// the key "*". UnrealizedPOL is the open profit of margined positions settled in this currency and Withdraw
+// cash taken out of trading.
 type ItemWallet struct {
-	Coin          string             // Coin code, not pair 币代码，非交易对
-	Available     float64            // Available balance 可用余额
-	Pendings      map[string]float64 // Lock the amount when buying or selling. The key can be the order id. 买入卖出时锁定金额，键可以是订单id
-	Frozens       map[string]float64 // Long-term frozen amount for short orders, etc. The key can be the order ID. 空单等长期冻结金额，键可以是订单id
-	UnrealizedPOL float64            // The public unrealized profit and loss of this currency, used by the contract, can be deducted from the margin of other orders. Recalculated every bar. 此币的公共未实现盈亏，合约用到，可抵扣其他订单保证金占用。每个bar重新计算
-	UsedUPol      float64            // Used unrealized profit and loss (used as margin for other orders). 已占用的未实现盈亏（用作其他订单的保证金）
-	Withdraw      float64            // Cash withdrawal from balance will not be used for trading. 从余额提现的，不会用于交易
+	Coin          string
+	Available     float64
+	Pendings      map[string]float64
+	Frozens       map[string]float64
+	UnrealizedPOL float64
+	UsedUPol      float64
+	Withdraw      float64
 	lock          deadlock.Mutex
-	// pendKeys/frozKeys cache the sorted keys of Pendings/Frozens for Used (guarded by lock).
-	// They are re-validated against the live map on every use, so direct map edits stay safe.
-	pendKeys []string
-	frozKeys []string
-	// lastMarginNeed is the shortfall of the last failed setMargin (read right after it, by the same caller).
-	lastMarginNeed float64
 }
 
+// BanWallets is the read view of an account's money.
+//
+// A simulated account (back-test, dry run without a venue) is backed by an AccountLedger: the in-memory
+// execution.Book is the source of truth for cash, positions, fees and margin, and every figure here is read
+// from it (Ledger). A real account is backed by the venue's balance report (UpdateWalletByBalances). The view
+// never accounts anything itself: orders change the ledger through the order manager.
+//
+// Values "in legal" are amounts in the account's base currency (config base_currency), converted by the
+// account's FX provider: fixed rates of config fx_rates, else the price of an instrument quoting the pair.
+// A currency without a rate is not valued and is reported by Unpriced; it is never assumed to be worth 1 or 0.
 type BanWallets struct {
 	Items             map[string]*ItemWallet
 	Account           string
 	IsWatch           bool
-	runtimeSymbols    *orm.SymbolState
-	runtimeExg        banexg.BanExchange
+	ledger            *AccountLedger
+	fx                *ledgerFX
+	base              string
+	runtimeSymbols    *orm.Catalog
+	runtimeMarkets    *exg.Markets
+	runtimeContract   bool
 	runtimeCore       *core.State
 	runtimeClock      *btime.ClockState
 	runtimePrices     *com.PriceState
@@ -61,24 +72,17 @@ type BanWallets struct {
 	runtimeAccounts   map[string]*config.AccountConfig
 	runtimeAccountsMu *sync.RWMutex
 	runtimeBacktest   bool
-	runtimeBTLegacy   bool
-	runtimeBTStrict   bool
-	runtimeCharge     bool
-	runtimeMargin     float64
-	runtimeBound      bool
+	// itemsVer is the ledger version Items was derived from.
+	itemsVer uint64
 	// syncMS is the wall-clock time of the last successful FetchBalance applied
 	// to this wallet. WebSocket pushes are not counted since they may drift silently.
 	syncMS   atomic.Int64
 	syncLock sync.Mutex
-	// skipWarned records coins already reported by calcLegal as having no valid
-	// mark price, so the (per-bar, high frequency) warning is emitted once per coin.
-	skipWarned    sync.Map
-	peakMu        sync.Mutex
-	peakEquity    float64
-	shortage      fundShortageLog
-	odIDCache     idOrderCache
-	odViewCache   idOrderCache
-	odEquityCache idOrderCache
+	// skipWarned records currencies already reported as having no conversion rate.
+	skipWarned sync.Map
+	peakMu     sync.Mutex
+	peakEquity float64
+	shortage   fundShortageLog
 }
 
 // WalletStaleMS is the max age of exchange balances before they are fetched
@@ -86,35 +90,8 @@ type BanWallets struct {
 // 余额距上次主动拉取超过此时长时，下单或展示前会自动重新拉取
 const WalletStaleMS = int64(60 * 60 * 1000)
 
-const ()
-
-var ()
-
-/*
-InitFakeWallets
-Initialize a wallet object from a configuration file
-从配置文件初始化一个钱包对象
-*/
-func InitFakeWallets(symbols ...string) {
-	updates := make(map[string]float64)
-	if len(symbols) == 0 {
-		updates = config.WalletAmounts
-	} else {
-		for _, s := range symbols {
-			amount, ok := config.WalletAmounts[s]
-			if ok {
-				updates[s] = amount
-			}
-		}
-	}
-	wallets := GetWallets(config.DefAcc)
-	wallets.SetWallets(updates)
-	wallets.TryUpdateStakePctAmt()
-	resetLegacyWalletPeaks()
-}
-
-// InitFakeWalletsWithRuntimeDeps initializes the wallet owned by an explicit
-// runtime. It never writes the package-level wallet registry.
+// InitFakeWalletsWithRuntimeDeps initializes the simulated account owned by an explicit runtime from its
+// configured wallet amounts (config wallet_amounts): the account ledger is emptied and the amounts deposited.
 func InitFakeWalletsWithRuntimeDeps(deps RuntimeDeps, symbols ...string) *BanWallets {
 	if deps.Trading == nil {
 		// This constructor returns no error, and allocating into this value copy
@@ -148,50 +125,33 @@ func InitFakeWalletsWithRuntimeDeps(deps RuntimeDeps, symbols ...string) *BanWal
 	return wallet
 }
 
-func getWallets(account string, runtimeBound bool) *BanWallets {
-	if !runtimeBound && !core.EnvReal {
-		account = config.DefAcc
+// newBanWallets creates an empty wallet for account. Wallets are owned by a
+// runtime (TradingState) or by the order manager that created them; there is
+// no process-wide wallet registry.
+func newBanWallets(account string) *BanWallets {
+	return &BanWallets{
+		Items:   map[string]*ItemWallet{},
+		Account: account,
 	}
-	val, ok := accWallets[account]
-	if !ok {
-		val = &BanWallets{
-			Items:   map[string]*ItemWallet{},
-			Account: account,
-		}
-		accWallets[account] = val
+}
+
+// nowMS is the bound runtime clock time, 0 without a clock.
+func (w *BanWallets) nowMS() int64 {
+	if w == nil || w.runtimeClock == nil {
+		return 0
 	}
-	return val
+	return w.runtimeClock.TimeMS()
 }
 
-func GetWallets(account string) *BanWallets {
-	return getWallets(account, false)
-}
-
-func getRuntimeWallets(account string) *BanWallets {
-	return getWallets(account, true)
-}
-
-// bindRuntimeSymbols binds the symbol identity needed by wallet accounting to
-// the same explicit Runtime as its order manager. The wallet map itself is
-// still a legacy process facade and is protected by the caller's legacy gate.
-func (w *BanWallets) bindRuntimeSymbols(symbols *orm.SymbolState, exchange banexg.BanExchange) {
-	if w == nil {
-		return
-	}
-	w.runtimeSymbols = symbols
-	w.runtimeExg = exchange
-	w.runtimeBound = true
-}
-
-// bindRuntimeDeps binds all typed state consumed by wallet accounting. The
-// legacy wallet facade still owns the map for compatibility, but typed order
-// flows never read process-wide core, config, exchange, or price state.
+// bindRuntimeDeps binds the typed state the view reads. A simulated account gets its ledger here; a real
+// account has none and shows the venue's balances.
 func (w *BanWallets) bindRuntimeDeps(deps RuntimeDeps) {
 	if w == nil {
 		return
 	}
 	w.runtimeSymbols = deps.Symbols
-	w.runtimeExg = deps.Exchange
+	w.runtimeMarkets = deps.Markets
+	w.runtimeContract = accountTradesContracts(deps.Markets, w.Account)
 	w.runtimeCore = deps.Core
 	w.runtimeClock = deps.Clock
 	w.runtimePrices = nil
@@ -202,60 +162,87 @@ func (w *BanWallets) bindRuntimeDeps(deps RuntimeDeps) {
 	w.runtimeAccounts = deps.AccountConfigs()
 	w.runtimeAccountsMu = deps.AccountsMu
 	w.runtimeBacktest = deps.Core != nil && deps.Core.BackTestMode
-	w.runtimeBTLegacy = false
-	w.runtimeBTStrict = false
-	w.runtimeCharge = false
-	w.runtimeMargin = 0.66
+	var fixed map[string]float64
 	if deps.Config != nil {
 		if cfg := deps.Config.View(); cfg != nil {
-			w.runtimeBTLegacy = cfg.BTLegacyWallet
-			w.runtimeBTStrict = cfg.BTStrict
-			w.runtimeCharge = cfg.ChargeOnBomb
-			if cfg.MarginAddRate != 0 {
-				w.runtimeMargin = cfg.MarginAddRate
+			fixed = cfg.FxRates
+			if cfg.BaseCurrency != "" {
+				w.base = cfg.BaseCurrency
 			}
 		}
 	}
-	w.runtimeBound = true
+	if w.fx == nil {
+		w.fx = &ledgerFX{}
+	}
+	w.fx.bind(deps.Symbols, w.runtimePrices, fixed)
+	w.fx.Series = nil
+	if deps.Storage != nil && deps.Symbols != nil {
+		// Pairs no instrument of the run prices fall back to the stored fx_rate series (or the data venue's
+		// BASE/QUOTE daily close), as of the runtime clock.
+		rates := orm.NewFXRates(orm.FXOptions{Base: w.base, Loader: orm.NewFXStoreLoader(
+			orm.NewSeriesStore(orm.NewSeriesRepo(deps.Storage)), deps.Symbols, orm.FXStoreOptions{})})
+		w.fx.Series = func(from, to string) (float64, bool) {
+			return rates.Rate(from, to, w.nowMS())
+		}
+	}
+	if w.ledger != nil {
+		w.ledger.bind(deps.Symbols, w.runtimePrices, w.fx, w.logLedger)
+	}
 }
 
-func (w *BanWallets) symbolByID(id int32) *orm.ExSymbol {
-	if w != nil && w.runtimeBound {
-		if w.runtimeSymbols == nil {
-			return nil
-		}
-		return w.runtimeSymbols.GetSymbolByID(id)
+func (w *BanWallets) logLedger(msg string, fields ...any) {
+	if w.runtimeCore == nil {
+		return
 	}
-	return orm.GetSymbolByID(id)
+	zf := make([]zap.Field, 0, len(fields)/2+1)
+	for i := 0; i+1 < len(fields); i += 2 {
+		zf = append(zf, zap.Any(fmt.Sprint(fields[i]), fields[i+1]))
+	}
+	w.runtimeCore.Log().Warn(msg, append(zf, zap.String("acc", w.Account))...)
 }
 
 func (w *BanWallets) envReal() bool {
-	if w.runtimeBound {
-		return w.runtimeCore != nil && w.runtimeCore.EnvReal
-	}
-	return core.EnvReal
+	return w != nil && w.runtimeCore != nil && w.runtimeCore.EnvReal
 }
 
-func (w *BanWallets) stableBacktest() bool {
-	if w.runtimeBound {
-		return w.runtimeBacktest && (w.runtimeBTLegacy || w.runtimeBTStrict)
+// Base is the account's base currency: config base_currency, else the only currency the wallet was funded
+// with. "" when neither says.
+func (w *BanWallets) Base() string {
+	if w == nil {
+		return ""
 	}
-	return stableWalletBacktest()
+	return w.base
 }
 
-func (w *BanWallets) priceSymbolParts(symbol string) ([4]string, *errs.Error) {
-	if w != nil && w.runtimeBound {
-		return exg.ResolveRuntimePriceSymbol(w.runtimeExg, symbol)
+// Ledger is the account ledger of a simulated account, nil for a real account (and before SetWallets).
+func (w *BanWallets) Ledger() *AccountLedger {
+	if w == nil {
+		return nil
 	}
-	return exg.ResolvePriceSymbol(exg.Default, symbol)
+	return w.ledger
 }
 
-func (w *BanWallets) settlementSymbolParts(symbol string) ([4]string, *errs.Error) {
-	if w.runtimeBound {
-		return w.priceSymbolParts(symbol)
+// ensureLedger creates the ledger of a simulated account.
+func (w *BanWallets) ensureLedger() (*AccountLedger, error) {
+	if w.ledger != nil {
+		return w.ledger, nil
 	}
-	base, quote, settle, expiry := core.SplitSymbol(symbol)
-	return [4]string{base, quote, settle, expiry}, nil
+	if w.envReal() {
+		return nil, fmt.Errorf("account %s is a real account: its money is the venue's, there is no simulated ledger", w.Account)
+	}
+	if w.base == "" {
+		return nil, fmt.Errorf("account %s has no base currency: set base_currency", w.Account)
+	}
+	if w.fx == nil {
+		w.fx = &ledgerFX{}
+	}
+	ledger, err := newAccountLedger(w.Account, w.base)
+	if err != nil {
+		return nil, err
+	}
+	ledger.bind(w.runtimeSymbols, w.runtimePrices, w.fx, w.logLedger)
+	w.ledger = ledger
+	return ledger, nil
 }
 
 // Total: Available+Withdraw+Pendings+Frozens+[UnrealizedPOL]
@@ -270,56 +257,20 @@ func (iw *ItemWallet) Total(withUpol bool) float64 {
 	return sumVal
 }
 
+// Used is the cash that is not free: margin (Frozens) and unsettled cash (Pendings).
 func (iw *ItemWallet) Used() float64 {
 	iw.lock.Lock()
-	sumVal := float64(0)
-	// Keep the "*" fast path; historical compatibility sorts only keyed balances.
-	if allVal, ok := iw.Pendings["*"]; ok {
-		sumVal += allVal
-	} else {
-		sumVal += sumWalletMapCached(iw.Pendings, &iw.pendKeys)
-	}
-	if allVal, ok := iw.Frozens["*"]; ok {
-		sumVal += allVal
-	} else {
-		sumVal += sumWalletMapCached(iw.Frozens, &iw.frozKeys)
-	}
+	sumVal := sumWalletMap(iw.Pendings) + sumWalletMap(iw.Frozens)
 	iw.lock.Unlock()
 	return sumVal
 }
 
-// sumWalletMapCached adds the values in ascending key order, exactly like sumWalletMap. cache holds the sorted
-// keys of the previous call: when the map still has the same key set (same length and every cached key present)
-// the sort is skipped; otherwise the keys are rebuilt.
-func sumWalletMapCached(values map[string]float64, cache *[]string) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-	if keys := *cache; len(keys) == len(values) {
-		var total float64
-		ok := true
-		for _, key := range keys {
-			v, exists := values[key]
-			if !exists {
-				ok = false
-				break
-			}
-			total += v
-		}
-		if ok {
-			return total
-		}
-	}
-	keys := sortedWalletKeys(values, (*cache)[:0])
-	*cache = keys
-	var total float64
-	for _, key := range keys {
-		total += values[key]
-	}
-	return total
-}
-
 func sumWalletMap(values map[string]float64) float64 {
+	if len(values) == 1 {
+		for _, v := range values {
+			return v
+		}
+	}
 	var scratch [16]string
 	var total float64
 	for _, key := range sortedWalletKeys(values, scratch[:0]) {
@@ -339,839 +290,220 @@ func sortedWalletKeys[V any](values map[string]V, keys []string) []string {
 	return keys
 }
 
-/*
-FiatValue Get the fiat currency value of this wallet 获取此钱包的法币价值
-*/
-func (iw *ItemWallet) FiatValue(withUpol bool) float64 {
-	return iw.Total(withUpol) * com.GetPriceExp(iw.Coin, "", com.Day10MSecs) // 10天内价格均可
+func newItemWallet(coin string) *ItemWallet {
+	return &ItemWallet{Coin: coin, Pendings: make(map[string]float64), Frozens: make(map[string]float64)}
 }
 
-/*
-SetMargin
-Set margin occupancy. Take priority from unrealized pol used upol. When insufficient, it will be taken from the balance. Released to balance when exceeded
-设置保证金占用。优先从unrealized_pol-used_upol中取。不足时从余额中取。
-
-	超出时释放到余额
-*/
-func (iw *ItemWallet) SetMargin(odKey string, amount float64) *errs.Error {
-	if iw.setMargin(odKey, amount) {
-		return nil
-	}
-	return errs.NewMsg(core.ErrLowFunds, "%s Insufficient, frozen require: %s, %s",
-		iw.Coin, fmt.Sprintf("%.5f", iw.lastMarginNeed), odKey)
-}
-
-// setMargin is SetMargin without building the error (whose stack capture is costly when every order of a bar
-// fails the top-up). It reports false when the balance is insufficient; lastMarginNeed then holds the missing amount.
-func (iw *ItemWallet) setMargin(odKey string, amount float64) bool {
-	// Extract the old margin occupation value
-	// 提取旧保证金占用值
-	iw.lock.Lock()
-	oldAmt, exists := iw.Frozens[odKey]
-	if !exists {
-		oldAmt = 0
-	}
-
-	avaUpol := iw.UnrealizedPOL - iw.UsedUPol
-	upolCost := 0.0
-
-	if avaUpol > 0 {
-		// Priority use of unavailable unrealized profit and loss balance
-		// 优先使用可用的未实现盈亏余额
-		iw.UsedUPol += amount
-		if iw.UsedUPol <= iw.UnrealizedPOL {
-			// Not achieved enough profit and loss, no need to freeze
-			// 未实现盈亏足够，无需冻结
-			if _, exists := iw.Frozens[odKey]; exists {
-				delete(iw.Frozens, odKey)
-			}
-			upolCost = amount
-			amount = 0
-		} else {
-			//Not achieved insufficient profit and loss, the update needs to be occupied
-			//未实现盈亏不足，更新还需占用的
-			newAmount := iw.UsedUPol - iw.UnrealizedPOL
-			upolCost = amount - newAmount
-			amount = newAmount
-			iw.UsedUPol = iw.UnrealizedPOL
-		}
-	}
-
-	addVal := amount - oldAmt
-	if addVal <= 0 {
-		//The existing margin exceeds the required value, released to the balance
-		//已有保证金超过要求值，释放到余额
-		iw.Available -= addVal
-	} else {
-		//There is insufficient security deposit and it will be deducted from the balance.
-		//已有保证金不足，从余额中扣除
-		if iw.Available < addVal {
-			//Insufficient balance
-			//余额不足
-			iw.UsedUPol -= upolCost
-			iw.lastMarginNeed = addVal
-			iw.lock.Unlock()
-			return false
-		}
-		iw.Available -= addVal
-	}
-	iw.Frozens[odKey] = amount
-	iw.lock.Unlock()
-
-	return true
-}
-
-func (iw *ItemWallet) Reset() {
-	iw.lock.Lock()
-	iw.Available = 0
-	iw.UnrealizedPOL = 0
-	iw.UsedUPol = 0
-	iw.Frozens = make(map[string]float64)
-	iw.Pendings = make(map[string]float64)
-	iw.lock.Unlock()
-}
-
+// SetWallets funds a simulated account: the ledger is emptied (positions included) and data deposited,
+// currency by currency. On a real account it only replaces the shown balances.
 func (w *BanWallets) SetWallets(data map[string]float64) {
-	var initFiat float64
+	if w.base == "" && len(data) == 1 {
+		for k := range data {
+			w.base = k
+		}
+	}
+	if !w.envReal() && w.base != "" {
+		ledger, err := w.ensureLedger()
+		if err == nil {
+			err = ledger.Reset()
+		}
+		for _, k := range slices.Sorted(maps.Keys(data)) {
+			if err == nil && data[k] > 0 {
+				err = ledger.Deposit(k, data[k], w.nowMS())
+			}
+		}
+		if err != nil {
+			panic(fmt.Sprintf("fund simulated account %s: %v", w.Account, err))
+		}
+		w.itemsVer = 0
+		w.refreshItems()
+		peak, _ := w.equity()
+		w.peakMu.Lock()
+		w.peakEquity = peak
+		w.peakMu.Unlock()
+		return
+	}
+	var total float64
 	for k, v := range data {
 		item, ok := w.Items[k]
 		if !ok {
-			item = &ItemWallet{
-				Coin:     k,
-				Pendings: make(map[string]float64),
-				Frozens:  make(map[string]float64),
-			}
+			item = newItemWallet(k)
 			w.Items[k] = item
-		} else {
-			item.Reset()
 		}
 		item.lock.Lock()
-		item.Available = v
+		item.Available, item.UnrealizedPOL, item.UsedUPol = v, 0, 0
+		item.Frozens, item.Pendings = make(map[string]float64), make(map[string]float64)
 		item.lock.Unlock()
-		if v > 0 && core.IsFiat(k) && !strings.Contains(k, "/") {
-			initFiat += v
+		if rate, ok := w.rateToBase(k); ok && v > 0 {
+			total += v * rate
 		}
 	}
 	w.peakMu.Lock()
-	w.peakEquity = initFiat
+	w.peakEquity = total
 	w.peakMu.Unlock()
 }
 
+// refreshItems derives Items from the ledger when it changed since the last call.
+func (w *BanWallets) refreshItems() {
+	l := w.ledger
+	if l == nil || (w.itemsVer == l.ver && l.ver != 0) {
+		return
+	}
+	w.itemsVer = l.ver
+	balances := l.Balances()
+	for coin, bal := range balances {
+		item := w.Items[coin]
+		if item == nil {
+			item = newItemWallet(coin)
+			w.Items[coin] = item
+		}
+		item.lock.Lock()
+		item.Available = bal.Free
+		item.Withdraw = bal.Withdrawn
+		item.UnrealizedPOL = bal.Unrealized
+		item.UsedUPol = 0
+		setWalletStar(item.Frozens, bal.Margin)
+		setWalletStar(item.Pendings, bal.Unsettled)
+		item.lock.Unlock()
+	}
+	for coin, item := range w.Items {
+		if _, ok := balances[coin]; !ok {
+			item.lock.Lock()
+			item.Available, item.Withdraw, item.UnrealizedPOL, item.UsedUPol = 0, 0, 0, 0
+			clear(item.Frozens)
+			clear(item.Pendings)
+			item.lock.Unlock()
+		}
+	}
+}
+
+func setWalletStar(m map[string]float64, v float64) {
+	if v == 0 {
+		delete(m, "*")
+		return
+	}
+	m["*"] = v
+}
+
+// DumpAvas returns the cash of every currency (free, margin and unsettled), the amounts SetWallets takes to
+// restore the account's money.
 func (w *BanWallets) DumpAvas() map[string]float64 {
+	w.refreshItems()
 	res := make(map[string]float64)
 	for k, v := range w.Items {
-		res[k] = v.Available
+		if w.ledger != nil {
+			res[k] = v.Total(false) - v.Withdraw
+		} else {
+			res[k] = v.Available
+		}
 	}
 	return res
 }
 
+// Get returns the balance of a currency (an empty one when the account holds none).
 func (w *BanWallets) Get(code string) *ItemWallet {
+	w.refreshItems()
 	wallet, ok := w.Items[code]
 	if !ok {
-		wallet = &ItemWallet{
-			Coin:     code,
-			Pendings: make(map[string]float64),
-			Frozens:  make(map[string]float64),
-		}
+		wallet = newItemWallet(code)
 		w.Items[code] = wallet
 	}
 	return wallet
 }
 
-/*
-CostAva
-Deducted from the available balance of a certain coin and added to pending, used only for backtesting
-从某个币的可用余额中扣除，添加到pending中，仅用于回测
-negative : Whether to allow negative balances (used for short orders) 是否允许负数余额（空单用到）
-minRate: Minimum order opening ratio 最小开单倍率
-return: Actual amount deducted, errs.Error
-*/
-func (w *BanWallets) CostAva(odKey string, symbol string, amount float64, negative bool, minRate float64) (float64, *errs.Error) {
-	wallet := w.Get(symbol)
-	wallet.lock.Lock()
-	srcAmount := wallet.Available
-	if minRate == 0 {
-		if w.runtimeBound {
-			minRate = 0.5
-			if w.runtimeConfig != nil && w.runtimeConfig.View().MinOpenRate != 0 {
-				minRate = w.runtimeConfig.View().MinOpenRate
-			}
-		} else {
-			minRate = config.MinOpenRate
-		}
+// RateToBase is the value of one unit of currency in the base currency as the wallet knows it now (fixed
+// rates, last prices, stored series). ok is false when no rate is known: callers must flag the amount as
+// unavailable instead of using 0.
+func (w *BanWallets) RateToBase(currency string) (float64, bool) {
+	if w == nil {
+		return 0, false
 	}
-	var realCost float64
-	if srcAmount >= amount || negative {
-		//If the balance is sufficient, or negative amounts are allowed, they will be deducted directly.
-		//余额充足，或允许负数，直接扣除
-		realCost = amount
-	} else if srcAmount/amount > minRate {
-		//The difference is within the approximate allowable range, minus the actual value
-		//差额在近似允许范围内，扣除实际值
-		realCost = srcAmount
-	} else {
-		wallet.lock.Unlock()
-		return 0, errs.NewMsg(core.ErrLowFunds, "wallet %s balance %.5f < %.5f", symbol, srcAmount, amount)
-	}
-	w.runtimeCore.Log().Debug("CostAva wallet", zap.String("key", odKey), zap.String("coin", symbol),
-		zap.Float64("ava", wallet.Available), zap.Float64("cost", realCost))
-	wallet.Available -= realCost
-	wallet.Pendings[odKey] = realCost
-	wallet.lock.Unlock()
-	return realCost, nil
+	return w.rateToBase(currency)
 }
 
-func (w *BanWallets) availableOf(code string) float64 {
-	wallet := w.Get(code)
-	wallet.lock.Lock()
-	defer wallet.lock.Unlock()
-	return wallet.Available
+// rateToBase converts one unit of currency to the base currency. ok is false when no rate is known.
+func (w *BanWallets) rateToBase(currency string) (float64, bool) {
+	if w.base == "" || currency == w.base {
+		// without a base currency nothing can be converted: only a single-currency wallet is summed
+		return 1, w.base != "" || len(w.Items) <= 1
+	}
+	if w.fx == nil {
+		return 0, false
+	}
+	return w.fx.rate(currency, w.base)
 }
 
-/*
-CostFrozen
-This method is not used for contracts
-Deduct from frozen, if not enough, deduct the remainder from available
-After deduction, add to pending
-
-	此方法不用于合约
-	从frozen中扣除，如果不够，从available扣除剩余部分
-	扣除后，添加到pending中
-*/
-func (w *BanWallets) CostFrozen(odKey string, symbol string, amount float64) float64 {
-	wallet, ok := w.Items[symbol]
-	if !ok {
-		return 0
+// Value prices a simulated account in its base currency from the ledger: cash, receivables and positions
+// at their marks. Available is false when a mark or a conversion rate is missing; the amounts must then not
+// be used (Missing* say what is missing).
+func (w *BanWallets) Value() (execution.AccountValue, error) {
+	if w == nil || w.ledger == nil {
+		return execution.AccountValue{}, fmt.Errorf("account has no ledger")
 	}
-
-	wallet.lock.Lock()
-	frozenAmt, ok := wallet.Frozens[odKey]
-	if ok {
-		delete(wallet.Frozens, odKey)
-	} else {
-		frozenAmt = 0
-	}
-
-	w.runtimeCore.Log().Debug("CostFrozen wallet", zap.String("key", odKey), zap.String("coin", symbol),
-		zap.Float64("ava", wallet.Available), zap.Float64("add", frozenAmt-amount))
-	// Return the remaining portion of the freeze to available, either positive or negative.
-	// 将冻结的剩余部分归还到available，正负都有可能
-	wallet.Available += frozenAmt - amount
-
-	realCost := amount
-	if wallet.Available < 0 {
-		realCost += wallet.Available
-		wallet.Available = 0
-	}
-
-	if wallet.Pendings == nil {
-		wallet.Pendings = make(map[string]float64)
-	}
-	wallet.Pendings[odKey] = realCost
-	wallet.lock.Unlock()
-
-	return realCost
+	return w.ledger.Value()
 }
 
-/*
-ConfirmPending
-Confirm deduction from src and add to tgt's balance
-从src中确认扣除，添加到tgt的余额中
-*/
-func (w *BanWallets) ConfirmPending(odKey string, srcKey string, srcAmount float64, tgtKey string, tgtAmount float64, toFrozen bool) bool {
-	src, srcExists := w.Items[srcKey]
-	if !srcExists {
-		return false
+// equity is the account's value in the base currency and whether it is known now. For a simulated account
+// an unknown value (missing rate or mark) returns the last known one with ok=false.
+func (w *BanWallets) equity() (float64, bool) {
+	if w.ledger != nil {
+		v, err := w.ledger.Value()
+		if err != nil || !v.Available {
+			return w.ledger.lastGood.Equity.InexactFloat64() + w.ledger.withdrawnBase(), false
+		}
+		return v.Equity.InexactFloat64() + w.ledger.withdrawnBase(), true
 	}
-
-	tgt := w.Get(tgtKey)
-
-	src.lock.Lock()
-	pendingAmt, ok := src.Pendings[odKey]
-	if !ok {
-		src.lock.Unlock()
-		return false
+	total, ok := 0.0, true
+	for _, key := range slices.Sorted(maps.Keys(w.Items)) {
+		amount := w.Items[key].Total(true)
+		if amount == 0 {
+			continue
+		}
+		rate, known := w.rateToBase(key)
+		if !known {
+			w.warnUnpriced(key)
+			ok = false
+			continue
+		}
+		total += amount * rate
 	}
-
-	leftPending := pendingAmt - srcAmount
-	delete(src.Pendings, odKey)
-
-	w.runtimeCore.Log().Debug("ConfirmPending wallet", zap.String("key", odKey), zap.String("from", srcKey),
-		zap.Float64("ava", src.Available), zap.Float64("leftPend", leftPending))
-	// The remaining pending amount is returned to available (positive or negative)
-	src.Available += leftPending // 剩余的 pending 金额归还到 available（正负都可能）
-	src.lock.Unlock()
-
-	tgt.lock.Lock()
-	if toFrozen {
-		tgt.Frozens[odKey] = tgtAmount
-	} else {
-		tgt.Available += tgtAmount
-	}
-	tgt.lock.Unlock()
-	return true
+	return total, ok
 }
 
-/*
-Cancel
-Unlock the quantity of currency (frozens/pendings) and add it to available again
-取消对币种的数量锁定(frozens/pendings)，重新加到available上
-*/
-func (w *BanWallets) Cancel(odKey string, symbol string, addAmount float64, fromPending bool) {
-	wallet, ok := w.Items[symbol]
-	if !ok {
-		return
-	}
-
-	var srcMap map[string]float64
-	if fromPending {
-		srcMap = wallet.Pendings
-	} else {
-		srcMap = wallet.Frozens
-	}
-
-	wallet.lock.Lock()
-	srcAmount, exists := srcMap[odKey]
-	if exists {
-		delete(srcMap, odKey)
-	}
-	srcAmount += addAmount
-
-	tag := "frozen"
-	if fromPending {
-		tag = "pending"
-	}
-	wallet.Available += srcAmount
-	wallet.lock.Unlock()
-	w.runtimeCore.Log().Debug("cancel to ava", zap.String("tag", tag), zap.Float64("srcAmt", srcAmount),
-		zap.String("od", odKey), zap.String("coin", symbol), zap.Float64("ava", wallet.Available))
-}
-
-/*
-EnterOd
-Both real offer and simulation are executed, which can prevent excessive consumption during real offer.
-
-If the balance is insufficient, an exception will be issued
-Need to call confirm_od_enter to confirm. You can also call cancel to cancel
-实盘和模拟都执行，实盘时可防止过度消费
-
-	如果余额不足，会发出异常
-	需要调用confirm_od_enter确认。也可调用cancel取消
-*/
-func (w *BanWallets) EnterOd(od *ormo.InOutOrder) (float64, *errs.Error) {
-	odKey := od.Key()
-	exs := w.symbolByID(int32(od.Sid))
-	if exs == nil {
-		return 0, errs.NewMsg(core.ErrRunTime, "EnterOd invalid sid of order %s: %v", odKey, od.Sid)
-	}
-	var legalCost float64
-
-	if od.Enter.Amount != 0 {
-		price := od.Enter.Average
-		if price == 0 {
-			var liveMode bool
-			if w.runtimeBound {
-				liveMode = w.runtimeCore != nil && w.runtimeCore.LiveMode
-			} else {
-				liveMode = core.LiveMode
-			}
-			if liveMode {
-				var err *errs.Error
-				if w.runtimeBound {
-					if w.markPrice(od.Symbol) <= 0 {
-						err = w.runtimePrices.RefreshLatestPriceAt(w.runtimeClock.TimeMS(), w.runtimeExg, od.Symbol)
-					}
-				} else {
-					err = com.EnsureLatestPrice(od.Symbol)
-				}
-				if err != nil {
-					return 0, err
-				}
-			}
-			var curPrice float64
-			if w.runtimeBound {
-				curPrice = w.runtimePrices.GetPriceSafeExpAt(w.runtimeClock.TimeMS(), od.Symbol, od.Enter.Side, com.PriceExpireMS)
-			} else {
-				curPrice = com.GetPriceSafe(od.Symbol, od.Enter.Side)
-			}
-			if curPrice < 0 {
-				return 0, errs.NewMsg(errs.CodeRunTime, "no valid price: %v", od.Symbol)
-			}
-			price = curPrice
-		}
-		legalCost = od.Enter.Amount * price
-	} else {
-		legalCost = od.GetInfoFloat64(ormo.OdInfoLegalCost)
-	}
-
-	isFuture := banexg.IsContract(exs.Market)
-	var quoteCost, quoteMargin float64
-	var err *errs.Error
-
-	parts, parseErr := w.priceSymbolParts(exs.Symbol)
-	if parseErr != nil {
-		return 0, parseErr
-	}
-	baseCode, quoteCode := parts[0], parts[1]
-	if isFuture || !od.Short {
-		// Futures contract, spot long order lock quote
-		// 期货合约，现货多单锁定quote
-		if legalCost < core.MinStakeAmount {
-			w.runtimeCore.Log().Warn(fmt.Sprintf("cost should >= %v, cur: %.2f, order: %v", core.MinStakeAmount, legalCost, od.Key()))
-		}
-
-		if isFuture {
-			//Futures contract, nominal value = margin * leverage
-			//期货合约，名义价值=保证金*杠杆
-			legalCost /= od.Leverage
-		}
-
-		wantCost := w.GetAmountByLegal(quoteCode, legalCost)
-		available := w.availableOf(quoteCode)
-		quoteCost, err = w.CostAva(odKey, quoteCode, wantCost, false, 0)
-
-		if err != nil {
-			if err.Code == core.ErrLowFunds {
-				w.recordFundShortage(FundShortageEvent{Kind: FundShortEntryReject, Order: odKey, Coin: quoteCode,
-					Required: wantCost, Available: available})
-			}
-			return 0, err
-		}
-		if quoteCost < wantCost {
-			w.recordFundShortage(FundShortageEvent{Kind: FundShortEntryReduced, Order: odKey, Coin: quoteCode,
-				Required: wantCost, Available: available})
-		}
-
-		// Calculate nominal quantity
-		// 计算名义数量
-		quoteMargin = quoteCost
-		if isFuture {
-			quoteMargin *= od.Leverage
-		}
-
-		od.QuoteCost, err = exg.PrecCost(w.runtimeExg, od.Symbol, quoteMargin)
-		if err != nil {
-			return 0, err
-		}
-	} else {
-		// Spot short order, lock base, allow amount to be negative
-		// 现货空单，锁定base，允许金额为负
-		baseCost := w.GetAmountByLegal(baseCode, legalCost)
-		baseCost, err = w.CostAva(odKey, baseCode, baseCost, true, 0)
-		if err != nil {
-			return 0, err
-		}
-		od.Enter.Amount = baseCost
-	}
-
-	return legalCost, nil
-}
-
-func (w *BanWallets) ConfirmOdEnter(od *ormo.InOutOrder, enterPrice float64) {
-	if w.envReal() {
-		return
-	}
-	exs := w.symbolByID(int32(od.Sid))
-	if exs == nil {
-		panic(fmt.Sprintf("EnterOd invalid sid of order: %v", od.Sid))
-	}
-	subOd := od.Enter
-	quoteAmount := enterPrice * subOd.Amount
-	curFee := subOd.FeeQuote
-
-	parts, err := w.settlementSymbolParts(exs.Symbol)
-	if err != nil {
-		w.runtimeCore.Log().Error("resolve wallet symbol", zap.Error(err))
-		return
-	}
-	baseCode, quoteCode := parts[0], parts[1]
-	if banexg.IsContract(exs.Market) {
-		// Futures contracts only lock the fixed currency and do not involve the increase of base currency.
-		// 期货合约，只锁定定价币，不涉及base币的增加
-		quoteAmount /= od.Leverage
-		gotAmt := quoteAmount - curFee
-		w.ConfirmPending(od.Key(), quoteCode, quoteAmount, quoteCode, gotAmt, true)
-	} else if od.Short {
-		// Sold in stock, handling fee deducted
-		// 现货卖，手续费扣U
-		gotAmt := quoteAmount - curFee
-		w.ConfirmPending(od.Key(), baseCode, subOd.Amount, quoteCode, gotAmt, true)
-	} else {
-		// Buy in spot, handling fee will be deducted
-		// 现货买，手续费扣币
-		baseAmt := subOd.Amount - curFee/enterPrice
-		w.ConfirmPending(od.Key(), quoteCode, quoteAmount, baseCode, baseAmt, false)
-	}
-}
-func (w *BanWallets) ExitOd(od *ormo.InOutOrder, baseAmount float64) {
-	if w.envReal() {
-		return
-	}
-	if !(baseAmount > 0) {
-		return
-	}
-	exs := w.symbolByID(int32(od.Sid))
-	if exs == nil {
-		panic(fmt.Sprintf("EnterOd invalid sid of order: %v", od.Sid))
-	}
-	if banexg.IsContract(exs.Market) {
-		// 期货合约，不涉及base币的变化。退出订单时，对锁定的定价币平仓释放
-		return
-	}
-	parts, err := w.settlementSymbolParts(exs.Symbol)
-	if err != nil {
-		w.runtimeCore.Log().Error("resolve wallet symbol", zap.Error(err))
-		return
-	}
-	baseCode, quoteCode := parts[0], parts[1]
-	if od.Short {
-		// Spot short orders are sold from the frozen part of the quote, calculated to the available part of the quote, and canceled from the pending unfilled part of the base.
-		// 现货空单，从quote的frozen卖，计算到quote的available，从base的pending未成交部分取消
-		w.Cancel(od.Key(), baseCode, 0, true)
-		// There is no upfront deduction here, the price may be None
-		// 这里不用预先扣除，价格可能为None
-	} else {
-		// For spot multiple orders, sell from the available value of the base, calculate the available value of the quote, and cancel it from the pending unfilled part of the quote.
-		// 现货多单，从base的available卖，计算到quote的available，从quote的pending未成交部分取消
-		wallet := w.Get(baseCode)
-		if wallet.Available <= 0 {
-			w.Cancel(od.Key(), quoteCode, 0, true)
-			return
-		}
-
-		if wallet.Available > 0 && wallet.Available < baseAmount || math.Abs(wallet.Available/baseAmount-1) <= 0.01 {
-			baseAmount = wallet.Available
-			// Cancel the pending unfulfilled part of the quote
-			// 取消quote的pending未成交部分
-			w.Cancel(od.Key(), quoteCode, 0, true)
-		}
-
-		if baseAmount > 0 {
-			_, err := w.CostAva(od.Key(), baseCode, baseAmount, false, 0.01)
-			if err != nil {
-				w.runtimeCore.Log().Error("exit order fail", zap.String("od", od.Key()))
-			}
-		}
+func (w *BanWallets) warnUnpriced(currency string) {
+	if _, loaded := w.skipWarned.LoadOrStore(currency, struct{}{}); !loaded && w.runtimeCore != nil {
+		w.runtimeCore.Log().Warn("wallet currency has no conversion rate to the base currency and is not valued (add the pair's data or fx_rates)",
+			zap.String("acc", w.Account), zap.String("currency", currency), zap.String("base", w.base))
 	}
 }
 
-func (w *BanWallets) ConfirmOdExit(od *ormo.InOutOrder, exitPrice float64) {
-	if w.envReal() {
-		return
-	}
-	exs := w.symbolByID(int32(od.Sid))
-	if exs == nil {
-		panic(fmt.Sprintf("EnterOd invalid sid of order: %v", od.Sid))
-	}
-	subOd := od.Exit
-	curFee := subOd.FeeQuote
-	parts, err := w.settlementSymbolParts(exs.Symbol)
-	if err != nil {
-		w.runtimeCore.Log().Error("resolve wallet symbol", zap.Error(err))
-		return
-	}
-	baseCode, quoteCode := parts[0], parts[1]
-	odKey := od.Key()
-	if banexg.IsContract(exs.Market) {
-		//Futures contracts do not involve changes in base currency. When exiting the order, the locked pricing currency will be closed and released.
-		//Here profit deducts the entry and exit handling fees. The entry handling fee has been deducted previously, so the entry handling fee needs to be added here.
-		//期货合约不涉及base币的变化。退出订单时，对锁定的定价币平仓释放
-		//这里profit扣除了入场和出场手续费，前面入场手续费已扣过了，所以这里需要加入场手续费
-		w.Cancel(odKey, quoteCode, od.Profit+od.Enter.FeeQuote, false)
-	} else if od.Short {
-		//For short orders, priority is given to buying from the frozen price of the quote. If it is not converted to base, it will be converted to the available price of the quote.
-		//空单，优先从quote的frozen买，不兑换为base，再换算为quote的avaiable
-		orgAmount := od.Enter.Filled
-		if orgAmount > 0 {
-			//Execute quote purchase and neutralize base's debt
-			//执行quote买入，中和base的欠债
-			w.CostFrozen(odKey, quoteCode, orgAmount*exitPrice)
-		}
-		if exitPrice < od.Enter.Price {
-			//For a short order, the exit price is lower than the entry price, there is a profit, and the frozen profit is made available.
-			//空单，出场价低于入场价，有利润，将冻结的利润置为available
-			w.Cancel(odKey, quoteCode, 0, false)
-		}
-		quoteAmount := exitPrice*orgAmount + curFee
-		w.ConfirmPending(odKey, quoteCode, quoteAmount, baseCode, orgAmount, false)
-	} else {
-		//For long orders, sell from the base's availability and exchange it for the quote's availability.
-		//多单，从base的avaiable卖，兑换为quote的available
-		baseAmount := subOd.Amount
-		// Entry fees may have been charged in base, so ExitOd can only lock the
-		// net amount actually received. Settle the pending amount instead of
-		// creating a negative base balance and crediting proceeds for unsold dust.
-		if baseWallet, ok := w.Items[baseCode]; ok {
-			baseWallet.lock.Lock()
-			if pendingAmount, exists := baseWallet.Pendings[odKey]; exists && pendingAmount > 0 {
-				baseAmount = pendingAmount
-			}
-			baseWallet.lock.Unlock()
-		}
-		quoteAmount := exitPrice*baseAmount - curFee
-		w.ConfirmPending(odKey, baseCode, baseAmount, quoteCode, quoteAmount, false)
-	}
-}
-func (w *BanWallets) CutPart(srcKey string, tgtKey string, symbol string, rate float64) {
-	item, exists := w.Items[symbol]
-	if !exists {
-		return
-	}
-
-	item.lock.Lock()
-	if value, ok := item.Pendings[srcKey]; ok {
-		cutAmt := value * rate
-		item.Pendings[tgtKey] += cutAmt
-		item.Pendings[srcKey] -= cutAmt
-	}
-
-	if value, ok := item.Frozens[srcKey]; ok {
-		cutAmt := value * rate
-		item.Frozens[tgtKey] += cutAmt
-		item.Frozens[srcKey] -= cutAmt
-	}
-	item.lock.Unlock()
-}
-
-/*
-UpdateOds
-Update order. Currently only for futures contract orders, the margin ratio of contract orders needs to be updated.
-
-Incoming orders must be for the same fixed currency.
-Margin ratio: (position notional value * maintenance margin ratio - maintenance margin quick calculation) / (wallet balance + unrealized profit and loss)
-Wallet balance = initial net transfer balance (including initial margin) + realized profit and loss + net funding fee - handling fee
-更新订单。目前只针对期货合约订单，需要更新合约订单的保证金比率。
-
-	传入的订单必然都是同一个定价币的订单
-	保证金比率： (仓位名义价值 * 维持保证金率 - 维持保证金速算数) / (钱包余额 + 未实现盈亏)
-	钱包余额 = 初始净划入余额（含初始保证金） + 已实现盈亏 + 净资金费用 - 手续费
-*/
-func (w *BanWallets) UpdateOds(odList []*ormo.InOutOrder, currency string) *errs.Error {
-	if len(odList) == 0 {
-		for _, item := range w.Items {
-			item.lock.Lock()
-			item.UnrealizedPOL = 0
-			item.UsedUPol = 0
-			item.lock.Unlock()
-		}
+// Unpriced lists what the account's value is missing now: currencies without a conversion rate ("FROM/TO")
+// and instruments without a mark. Empty when the value is complete.
+func (w *BanWallets) Unpriced() []string {
+	if w == nil {
 		return nil
 	}
-	return w.withWalletOrderView(odList, func(view []*ormo.InOutOrder) *errs.Error {
-		return w.updateOdsView(view, currency)
-	})
-}
-
-func (w *BanWallets) updateOdsView(odList []*ormo.InOutOrder, currency string) *errs.Error {
-	// All orders are for the same pricing coin, get the wallet of this coin in advance
-	// 所有订单都是同一个定价币，提前获取此币的钱包
-	wallet := w.Get(currency)
-
-	// Calculate whether to liquidate your position
-	// 计算是否爆仓
-	var totProfit float64
-	for _, od := range odList {
-		totProfit += od.Profit
-	}
-	wallet.lock.Lock()
-	wallet.UnrealizedPOL = totProfit
-	wallet.UsedUPol = 0
-	wallet.lock.Unlock()
-	if totProfit < 0 {
-		if execution.LiquidationBreached(totProfit, wallet.Total(false)) {
-			// The total loss exceeds the total assets and the position is liquidated.
-			// 总亏损超过总资产，爆仓
-			// Backtests without recharge settle frozen margin during normal cleanup.
-			var backtest, chargeOnBomb bool
-			if w.runtimeBound {
-				backtest = w.runtimeBacktest
-				chargeOnBomb = w.runtimeCharge
-			} else {
-				backtest = core.BackTestMode
-				chargeOnBomb = config.ChargeOnBomb
-			}
-			if !backtest || chargeOnBomb {
-				wallet.Reset()
-			}
-			return errs.NewMsg(core.ErrLiquidation, "Account Wallet Liquidation")
+	if w.ledger != nil {
+		v, err := w.ledger.Value()
+		if err != nil {
+			return []string{err.Error()}
 		}
+		res := slices.Clone(v.MissingRates)
+		for _, id := range v.MissingMarks {
+			res = append(res, w.ledger.symbolOf(id))
+		}
+		return res
 	}
-
-	var exchange banexg.BanExchange
-	var marginAddRate float64
-	if w.runtimeBound {
-		exchange = w.runtimeExg
-		marginAddRate = w.runtimeMargin
-	} else {
-		exchange = exg.Default
-		marginAddRate = config.MarginAddRate
-	}
-	for _, od := range odList {
-		if od.Enter == nil || od.Enter.Filled == 0 {
+	var res []string
+	for _, key := range slices.Sorted(maps.Keys(w.Items)) {
+		if w.Items[key].Total(true) == 0 {
 			continue
 		}
-		curPrice := w.markPrice(od.Symbol)
-		if curPrice == -1 {
-			continue
-		}
-		// Calculate nominal value
-		// 计算名义价值
-		quoteValue := od.Enter.Filled * curPrice
-		// Calculate current required margin
-		// 计算当前所需保证金
-		curMargin := quoteValue / od.Leverage
-		// Determine whether the price trend and order opening direction are the same
-		// 判断价格走势和开单方向是否相同
-		odDirt := 1.0
-		if od.Short {
-			odDirt = -1.0
-		}
-		odKey := od.Key()
-		isGood := (curPrice - od.Enter.Average) * odDirt
-		if isGood < 0 && od.Profit < 0 {
-			// Generally speaking, when isGood < 0, od.Profit should be < 0, but sometimes the price is updated and the order profit has not been updated, causing od.Profit > 0.
-			// If the price trend is different and a loss occurs, determine whether to automatically replenish the margin.
-			// Calculate maintenance margin
-			// 一般来说isGood < 0时应该od.Profit < 0，但有时候价格更新了，订单利润尚未更新导致od.Profit > 0
-			// 价格走势不同，产生亏损，判断是否自动补充保证金
-			// 计算维持保证金
-			if exchange == nil {
-				return errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required to update wallet orders")
-			}
-			minMargin, err := exchange.CalcMaintMargin(od.Symbol, quoteValue) // 要求的最低保证金
-			if err != nil {
-				return err
-			}
-			// When the loss reaches the initial margin ratio, increase the margin for this order to avoid forced liquidation.
-			// 当亏损达到初始保证金比例时，为此订单增加保证金避免强平
-			if topped := execution.MarginWithLossTopUp(curMargin, minMargin, od.Profit, marginAddRate); topped != curMargin {
-				w.runtimeCore.Log().Debug("loss addMargin", zap.Float64("lossPct", marginAddRate*100),
-					zap.String("od", odKey), zap.Float64("profit", od.Profit),
-					zap.Float64("margin", curMargin))
-				curMargin = topped
-			}
-		}
-		// The price trend is as expected. Margin required increases
-		// 价格走势和预期相同。所需保证金增长
-		if !wallet.setMargin(odKey, curMargin) {
-			wallet.lock.Lock()
-			available := wallet.Available + wallet.Frozens[odKey]
-			wallet.lock.Unlock()
-			w.recordFundShortage(FundShortageEvent{Kind: FundShortMarginTopUp, Order: odKey, Coin: currency,
-				Required: curMargin, Available: available})
+		if _, ok := w.rateToBase(key); !ok {
+			res = append(res, key+"/"+w.base)
 		}
 	}
-	return nil
-}
-
-func legacyWalletOrderView(orders []*ormo.InOutOrder) []*ormo.InOutOrder {
-	if !core.BackTestMode || len(orders) < 2 {
-		return orders
-	}
-	result := slices.Clone(orders)
-	slices.SortFunc(result, func(a, b *ormo.InOutOrder) int {
-		return cmp.Compare(a.ID, b.ID)
-	})
-	return result
-}
-
-// withWalletOrderView calls fn with the same order sequence walletOrderView returns, without cloning and sorting
-// when the order set did not change since the previous call.
-func (w *BanWallets) withWalletOrderView(orders []*ormo.InOutOrder, fn func([]*ormo.InOutOrder) *errs.Error) *errs.Error {
-	sortIt := false
-	if w != nil && w.runtimeBound {
-		sortIt = w.runtimeBacktest
-	} else {
-		sortIt = core.BackTestMode
-	}
-	if !sortIt || len(orders) < 2 {
-		return fn(orders)
-	}
-	var res *errs.Error
-	w.odViewCache.withSorted(orders, func(sorted []*ormo.InOutOrder) { res = fn(sorted) })
 	return res
-}
-
-func (w *BanWallets) walletOrderView(orders []*ormo.InOutOrder) []*ormo.InOutOrder {
-	if w != nil && w.runtimeBound {
-		if !w.runtimeBacktest || len(orders) < 2 {
-			return orders
-		}
-		result := slices.Clone(orders)
-		slices.SortFunc(result, func(a, b *ormo.InOutOrder) int {
-			return cmp.Compare(a.ID, b.ID)
-		})
-		return result
-	}
-	return legacyWalletOrderView(orders)
-}
-
-func walletMarkPrice(symbol string) float64 {
-	return com.GetPriceSafe(symbol, "")
-}
-
-func (w *BanWallets) markPrice(symbol string) float64 {
-	if w != nil && w.runtimeBound {
-		if w.runtimePrices == nil {
-			return -1
-		}
-		nowMS := w.runtimeClock.TimeMS()
-		return w.runtimePrices.GetPriceSafeExpAt(nowMS, symbol, "", com.PriceExpireMS)
-	}
-	return walletMarkPrice(symbol)
-}
-
-// valuationPrice prices a wallet item for equity. The mark price expires 60s after the last bar, so a coin
-// held across a slow timeframe (8h/1d) had no fresh price when equity was sampled and its whole holding was
-// dropped from the total (equity collapsed to ~0 with 100% drawdown and a distorted UPI). Backtests (except
-// legacy/strict wallet compatibility, which keeps the old behaviour) fall back to the last bar price.
-func (w *BanWallets) valuationPrice(symbol string) float64 {
-	price := w.markPrice(symbol)
-	if price != -1 || w == nil || w.stableBacktest() {
-		return price
-	}
-	if w.runtimeBound {
-		if !w.runtimeBacktest {
-			return price
-		}
-		return lastBarPriceOfCoin(w.runtimePrices.GetLastBarPriceAt, symbol)
-	}
-	if !core.BackTestMode {
-		return price
-	}
-	return lastBarPriceOfCoin(com.GetLastBarPrice, symbol)
-}
-
-// valuationQuotes are the quote currencies tried to price a held base coin from its pair's last bar.
-var valuationQuotes = []string{"USDT", "USDC", "FDUSD", "BUSD", "USD"}
-
-// lastBarPriceOfCoin returns the last bar price of a wallet item. Bar prices are stored under the pair
-// ("BNB/USDT"); the plain coin key ("BNB") is not always there, so a held base coin was never valued
-// (job 16: 28k skipped valuations, equity ~0 / drawdown 100% on slow timeframes). Falls back to the
-// coin's USDT-like pair (spot, then perpetual) when the plain key has no price.
-func lastBarPriceOfCoin(get func(string) float64, coin string) float64 {
-	if p := get(coin); p != -1 || strings.Contains(coin, "/") {
-		return p
-	}
-	for _, q := range valuationQuotes {
-		if p := get(coin + "/" + q); p > 0 {
-			return p
-		}
-		if p := get(coin + "/" + q + ":" + q); p > 0 {
-			return p
-		}
-	}
-	return -1
-}
-
-func stableWalletBacktest() bool {
-	return core.BackTestMode && (config.Data.BTLegacyWallet || config.Data.BTStrict)
-}
-
-func (w *BanWallets) GetAmountByLegal(symbol string, legalCost float64) float64 {
-	if w.runtimeBound {
-		return legalCost / w.markPrice(symbol)
-	}
-	return legalCost / com.GetPrice(symbol, "")
 }
 
 type LegalValueKind uint8
@@ -1183,33 +515,44 @@ const (
 	LegalValueWithdraw
 )
 
-func (w *BanWallets) calcLegal(kind LegalValueKind, symbols []string, withUPol bool) ([]float64, []string, []float64) {
-	var data map[string]*ItemWallet
-	if len(symbols) > 0 {
-		data = make(map[string]*ItemWallet)
-		for _, sym := range symbols {
-			if item, ok := w.Items[sym]; ok {
-				data[sym] = item
+// LegalValue sums one figure of the wallet in the base currency. symbols restricts it to those currencies
+// (nil = the whole account).
+//
+// For a simulated account without a currency filter the figures come from the ledger's valuation:
+// Total is the equity (cash, receivables, positions at their marks; withUPol=false leaves the open profit
+// out and values positions at cost), Available the funds free for new positions (equity less the value of
+// fully paid holdings and the initial margin of margined positions), plus the withdrawn cash in Total.
+func (w *BanWallets) LegalValue(kind LegalValueKind, symbols []string, withUPol bool) float64 {
+	if w == nil {
+		return 0
+	}
+	if w.ledger != nil && len(symbols) == 0 {
+		switch kind {
+		case LegalValueWithdraw:
+			return w.ledger.withdrawnBase()
+		case LegalValueUnrealizedPOL:
+			return w.ledger.valueOrLast().Unrealized.InexactFloat64()
+		case LegalValueAvailable:
+			free, _ := w.ledger.FreeFunds()
+			return free
+		default:
+			v := w.ledger.valueOrLast()
+			total := v.Equity.InexactFloat64() + w.ledger.withdrawnBase()
+			if !withUPol {
+				total -= v.Unrealized.InexactFloat64()
 			}
+			return total
 		}
-	} else {
-		data = w.Items
 	}
-
-	amounts := make([]float64, 0)
-	coins := make([]string, 0)
-	prices := make([]float64, 0)
-	var skips []string
-
-	keys := maps.Keys(data)
-	if w.stableBacktest() {
-		keys = slices.Values(slices.Sorted(keys))
+	w.refreshItems()
+	keys := symbols
+	if len(keys) == 0 {
+		keys = slices.Sorted(maps.Keys(w.Items))
 	}
-	for key := range keys {
-		item := data[key]
-		price := w.valuationPrice(key)
-		if price == -1 {
-			skips = append(skips, key)
+	total := 0.0
+	for _, key := range keys {
+		item, ok := w.Items[key]
+		if !ok {
 			continue
 		}
 		var amount float64
@@ -1222,39 +565,16 @@ func (w *BanWallets) calcLegal(kind LegalValueKind, symbols []string, withUPol b
 			amount = item.UnrealizedPOL
 		case LegalValueWithdraw:
 			amount = item.Withdraw
-		default:
+		}
+		if amount == 0 {
 			continue
 		}
-		amounts = append(amounts, amount*price)
-		coins = append(coins, key)
-		prices = append(prices, price)
-	}
-	if len(skips) > 0 {
-		// A coin without a fresh price is normal (pair not loaded / no recent bar), and
-		// calcLegal runs several times per bar: log each coin once at Info, rest at Debug.
-		var fresh []string
-		for _, sym := range skips {
-			if _, loaded := w.skipWarned.LoadOrStore(sym, struct{}{}); !loaded {
-				fresh = append(fresh, sym)
-			}
+		rate, known := w.rateToBase(key)
+		if !known {
+			w.warnUnpriced(key)
+			continue
 		}
-		if len(fresh) > 0 {
-			w.runtimeCore.Log().Info("skip pairs in wallet.calcLegal (first time, later repeats at debug level)",
-				zap.Int("num", len(fresh)), zap.String("pairs", strings.Join(fresh, ",")))
-		} else {
-			w.runtimeCore.Log().Debug("skip pairs in wallet.calcLegal", zap.Int("num", len(skips)),
-				zap.String("pairs", strings.Join(skips, ",")))
-		}
-	}
-
-	return amounts, coins, prices
-}
-
-func (w *BanWallets) LegalValue(kind LegalValueKind, symbols []string, withUPol bool) float64 {
-	amounts, _, _ := w.calcLegal(kind, symbols, withUPol)
-	total := 0.0
-	for _, amt := range amounts {
-		total += amt
+		total += amount * rate
 	}
 	return total
 }
@@ -1267,43 +587,33 @@ func (w *BanWallets) TotalLegal(symbols []string, withUPol bool) float64 {
 	return w.LegalValue(LegalValueTotal, symbols, withUPol)
 }
 
-// EquityWithOrders is the account value now: the balance (Available + Withdraw + frozen margin, legal value) plus the
-// unrealized profit of the given open orders summed from the orders themselves. Unlike TotalLegal(nil, true) it does not
-// use the cached ItemWallet.UnrealizedPOL, which is only refreshed by UpdateOds and keeps the profit of orders that were
-// closed afterwards (their realized result is already in the balance, so the cached value counts it twice).
-// Orders are in the pricing (stake) currency; the sum order is stable (by order ID) like UpdateOds.
-// Only contract markets add the orders' profit: a contract position freezes margin and leaves no base coin in the wallet.
-// A spot holding is a base coin in the wallet that TotalLegal already values at the market price, so its unrealized
-// profit is inside the balance and adding it again would count it twice.
+// EquityWithOrders is the account value now in the base currency. A simulated account reads it from the
+// ledger (the orders are not needed: positions are valued at their marks). A real account adds the open
+// profit of the given orders to the venue's balances when it trades contracts.
 func (w *BanWallets) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
+	if w == nil {
+		return 0
+	}
+	if w.ledger != nil {
+		equity, _ := w.equity()
+		return equity
+	}
 	equity := w.TotalLegal(nil, false)
 	if !w.contractMarket() {
 		return equity
 	}
-	var scratch [32]*ormo.InOutOrder
-	live := scratch[:0]
-	if len(orders) > len(scratch) {
-		live = make([]*ormo.InOutOrder, 0, len(orders))
-	}
 	for _, od := range orders {
 		if od != nil && od.Status < ormo.InOutStatusFullExit {
-			live = append(live, od)
-		}
-	}
-	w.odEquityCache.withSorted(live, func(sorted []*ormo.InOutOrder) {
-		for _, od := range sorted {
 			equity += od.Profit
 		}
-	})
+	}
 	return equity
 }
 
-// contractMarket reports whether the wallets belong to a linear/inverse/option market.
+// contractMarket reports whether the account trades contracts (real accounts: the venue reports their margin
+// as used balance).
 func (w *BanWallets) contractMarket() bool {
-	if w.runtimeBound {
-		return w.runtimeCore != nil && banexg.IsContract(w.runtimeCore.Market)
-	}
-	return core.IsContract
+	return w != nil && w.runtimeContract
 }
 
 func (w *BanWallets) UnrealizedPOLLegal(symbols []string) float64 {
@@ -1318,59 +628,64 @@ func (w *BanWallets) GetWithdrawLegal(symbols []string) float64 {
 WithdrawLegal
 Withdraw cash from the balance, thereby prohibiting a portion of the money from being billed.
 从余额提现，从而禁止一部分钱开单。
+
+amount is in the base currency; it is taken from the free cash of the given currencies (nil = all) pro rata.
 */
 func (w *BanWallets) WithdrawLegal(amount float64, symbols []string) {
-	amounts, coins, prices := w.calcLegal(LegalValueAvailable, symbols, false)
+	if w == nil || !(amount > 0) {
+		return
+	}
+	w.refreshItems()
+	keys := symbols
+	if len(keys) == 0 {
+		keys = slices.Sorted(maps.Keys(w.Items))
+	}
+	type part struct {
+		coin        string
+		free, legal float64
+		rate        float64
+	}
+	var parts []part
 	total := 0.0
-	for _, amt := range amounts {
-		total += amt
+	for _, key := range keys {
+		item, ok := w.Items[key]
+		if !ok || !(item.Available > 0) {
+			continue
+		}
+		rate, known := w.rateToBase(key)
+		if !known || !(rate > 0) {
+			continue
+		}
+		parts = append(parts, part{key, item.Available, item.Available * rate, rate})
+		total += item.Available * rate
 	}
-
-	drawAmts := make([]float64, len(amounts))
-	for i, amt := range amounts {
-		drawAmts[i] = (amt / total) * amount / prices[i]
+	if !(total > 0) {
+		return
 	}
-
-	for i, drawAmt := range drawAmts {
-		item := w.Items[coins[i]]
+	for _, p := range parts {
+		draw := min(p.legal/total*amount/p.rate, p.free)
+		if w.ledger != nil {
+			if err := w.ledger.Withdraw(p.coin, draw, w.nowMS()); err != nil {
+				w.logLedger("withdraw from simulated account failed", "currency", p.coin, "err", err.Error())
+			}
+			continue
+		}
+		item := w.Items[p.coin]
 		item.lock.Lock()
-		drawAmt = min(drawAmt, item.Available)
-		item.Withdraw += drawAmt
-		item.Available -= drawAmt
+		item.Withdraw += draw
+		item.Available -= draw
 		item.lock.Unlock()
 	}
+	w.refreshItems()
 }
 
 /*
 FiatValue
-Returns the value of the given currency against fiat currency. Returns all currencies if empty
-返回给定币种的对法币价值。为空时返回所有币种
+Returns the value of the given currencies in the base currency. Returns all currencies if empty
+返回给定币种折算为基础货币的价值。为空时返回所有币种
 */
 func (w *BanWallets) FiatValue(withUpol bool, symbols ...string) float64 {
-	if len(symbols) == 0 {
-		if w.stableBacktest() {
-			symbols = slices.Sorted(maps.Keys(w.Items))
-		} else {
-			for symbol := range w.Items {
-				symbols = append(symbols, symbol)
-			}
-		}
-	}
-
-	var totalVal float64
-	for _, symbol := range symbols {
-		item, exists := w.Items[symbol]
-		if !exists {
-			continue
-		}
-		if w.runtimeBound {
-			totalVal += item.Total(withUpol) * w.runtimePrices.GetPriceSafeExpAt(w.runtimeClock.TimeMS(), symbol, "", com.Day10MSecs)
-		} else {
-			totalVal += item.FiatValue(withUpol)
-		}
-	}
-
-	return totalVal
+	return w.LegalValue(LegalValueTotal, symbols, withUpol)
 }
 
 /*
@@ -1381,81 +696,48 @@ Backtesting mode should call this method when the order is closed
 回测模式应在订单平仓时调用此方法
 */
 func (w *BanWallets) TryUpdateStakePctAmt() {
-	if w != nil && w.runtimeBound {
-		cfg := (*config.Config)(nil)
-		if w.runtimeConfig != nil {
-			cfg = w.runtimeConfig.View()
-		}
-		if cfg == nil || cfg.StakePct <= 0 {
-			return
-		}
-		rawLegal := w.TotalLegal(nil, true)
-		legalValue := rawLegal
-		isContract := w.runtimeCore != nil && banexg.IsContract(w.runtimeCore.Market)
-		if isContract && cfg.Leverage > 1 {
-			legalValue *= cfg.Leverage
-		}
-		pctAmt := math.Round(legalValue*cfg.StakePct/1000) * 10
-		if w.runtimeAccountsMu != nil {
-			w.runtimeAccountsMu.Lock()
-			defer w.runtimeAccountsMu.Unlock()
-		}
-		acc := w.runtimeAccounts[w.Account]
-		if acc == nil {
-			return
-		}
-		if acc.StakePctAmt == 0 {
-			w.runtimeCore.Log().Debug("set runtime StakePctAmt by stake_pct", zap.Float64("totalLegal", rawLegal),
-				zap.Float64("amount", pctAmt))
-			acc.StakePctAmt = pctAmt
-		} else if math.Abs(pctAmt/acc.StakePctAmt-1) >= 0.2 {
-			dateMS := w.runtimeClock.TimeMS()
-			w.runtimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(dateMS)),
-				zap.Float64("old", acc.StakePctAmt), zap.Float64("new", pctAmt))
-			acc.StakePctAmt = pctAmt
-		}
+	if w == nil || w.runtimeConfig == nil {
 		return
 	}
-	if config.StakePct > 0 {
-		acc, ok := config.Accounts[w.Account]
-		if ok {
-			rawLegal := w.TotalLegal(nil, true)
-			legalValue := rawLegal
-			if banexg.IsContract(core.Market) && config.Leverage > 1 {
-				// 对于合约市场，百分比开单应基于带杠杆的名义资产价值
-				legalValue *= config.Leverage
-			}
-			// Round to the nearest tenth place
-			// 四舍五入到十位
-			pctAmt := math.Round(legalValue*config.StakePct/1000) * 10
-			if acc.StakePctAmt == 0 {
-				w.runtimeCore.Log().Debug("set StakePctAmt by stake_pct", zap.Float64("totalLegal", rawLegal),
-					zap.Float64("amount", pctAmt))
-				acc.StakePctAmt = pctAmt
-			} else if math.Abs(pctAmt/acc.StakePctAmt-1) >= 0.2 {
-				// Update only if total assets change by more than 20%
-				// 总资产变化超过20%才更新
-				w.runtimeCore.Log().Debug("stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(btime.TimeMS())),
-					zap.Float64("old", acc.StakePctAmt), zap.Float64("new", pctAmt))
-				acc.StakePctAmt = pctAmt
-			}
-		}
+	cfg := w.runtimeConfig.View()
+	if cfg == nil || cfg.StakePct <= 0 {
+		return
 	}
-}
-
-func EnsurePricesLoaded() {
-	_, err := com.GetBookTickers()
-	if err != nil {
-		log.Error("load ticker prices fail", zap.Error(err))
+	rawLegal := w.TotalLegal(nil, true)
+	legalValue := rawLegal
+	// The stake is a position's notional value: an account trading margined instruments sizes it on the
+	// leveraged equity.
+	// 对于保证金品种，百分比开单应基于带杠杆的名义资产价值
+	if w.contractMarket() && cfg.Leverage > 1 {
+		legalValue *= cfg.Leverage
+	}
+	// Round to the nearest tenth place
+	// 四舍五入到十位
+	pctAmt := math.Round(legalValue*cfg.StakePct/1000) * 10
+	if w.runtimeAccountsMu != nil {
+		w.runtimeAccountsMu.Lock()
+		defer w.runtimeAccountsMu.Unlock()
+	}
+	acc := w.runtimeAccounts[w.Account]
+	if acc == nil {
+		return
+	}
+	if acc.StakePctAmt == 0 {
+		w.runtimeCore.Log().Debug("set runtime StakePctAmt by stake_pct", zap.Float64("totalLegal", rawLegal),
+			zap.Float64("amount", pctAmt))
+		acc.StakePctAmt = pctAmt
+	} else if math.Abs(pctAmt/acc.StakePctAmt-1) >= 0.2 {
+		// Update only if total assets change by more than 20%
+		// 总资产变化超过20%才更新
+		w.runtimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(w.nowMS())),
+			zap.Float64("old", acc.StakePctAmt), zap.Float64("new", pctAmt))
+		acc.StakePctAmt = pctAmt
 	}
 }
 
 func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 	if wallets == nil || item == nil {
 		return
-	}
-	if !wallets.runtimeBound {
-		EnsurePricesLoaded()
 	}
 	var items []*banexg.Asset
 	var skips []string
@@ -1474,23 +756,12 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 			record.lock.Unlock()
 		} else {
 			changed = dashboard != nil
-			record = &ItemWallet{
-				Coin:          coin,
-				Available:     it.Free,
-				UnrealizedPOL: it.UPol,
-				Pendings:      make(map[string]float64),
-				Frozens:       make(map[string]float64),
-			}
+			record = newItemWallet(coin)
+			record.Available, record.UnrealizedPOL = it.Free, it.UPol
 			wallets.Items[coin] = record
 		}
 		record.lock.Lock()
-		var isContract bool
-		if wallets.runtimeBound {
-			isContract = wallets.runtimeCore != nil && banexg.IsContract(wallets.runtimeCore.Market)
-		} else {
-			isContract = core.IsContract
-		}
-		if isContract {
+		if wallets.contractMarket() {
 			changed = changed || dashboard != nil && (record.Pendings["*"] != it.Used || record.Frozens["*"] != 0)
 			record.Pendings["*"] = it.Used
 			record.Frozens["*"] = 0
@@ -1500,8 +771,8 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 			record.Frozens["*"] = it.Used
 		}
 		record.lock.Unlock()
-		coinPrice := wallets.markPrice(coin)
-		if coinPrice == -1 {
+		coinPrice, priced := wallets.rateToBase(coin)
+		if !priced {
 			skips = append(skips, coin)
 			continue
 		}
@@ -1537,11 +808,8 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 
 // UpdateWalletByBalancesWithRuntime applies an exchange balance update using
 // the wallet's bound Runtime price/core state. It is kept as a named entry
-// point so callers cannot accidentally re-enter the legacy facade.
+// point for exchange balance pushes.
 func UpdateWalletByBalancesWithRuntime(wallets *BanWallets, item *banexg.Balances) {
-	if wallets == nil || !wallets.runtimeBound {
-		return
-	}
 	UpdateWalletByBalances(wallets, item)
 }
 
@@ -1553,11 +821,10 @@ func (w *BanWallets) LastSyncMS() int64 {
 	return w.syncMS.Load()
 }
 
-func (w *BanWallets) balanceExchange() banexg.BanExchange {
-	if w.runtimeBound {
-		return w.runtimeExg
-	}
-	return exg.Default
+// balanceExchange is the trading venue of the wallet's account. An account without a broker (a data-only market)
+// yields the typed not-supported error.
+func (w *BanWallets) balanceExchange() (banexg.BanExchange, *errs.Error) {
+	return w.runtimeMarkets.AccountExchange(w.Account)
 }
 
 // SyncBalancesWith fetches balances from the given exchange (the wallet's bound
@@ -1573,10 +840,10 @@ func (w *BanWallets) SyncBalancesWith(exchange banexg.BanExchange) (*banexg.Bala
 
 func (w *BanWallets) syncBalancesLocked(exchange banexg.BanExchange) (*banexg.Balances, *errs.Error) {
 	if exchange == nil {
-		exchange = w.balanceExchange()
-	}
-	if exchange == nil {
-		return nil, errs.NewMsg(core.ErrExgNotInit, "exchange is required to sync wallet %s", w.Account)
+		var err *errs.Error
+		if exchange, err = w.balanceExchange(); err != nil {
+			return nil, err
+		}
 	}
 	rsp, err := exchange.FetchBalance(map[string]interface{}{
 		banexg.ParamAccount: w.Account,

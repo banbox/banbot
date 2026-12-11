@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -37,8 +37,6 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 	if cfg := s.runtimeConfigFor(j); cfg != nil {
 		accounts, accountsMu := s.runtimeAccountsFor(j)
 		amount = runtimeStakeAmount(cfg, accounts, accountsMu, account)
-	} else {
-		amount = config.GetStakeAmount(account)
 	}
 	// 乘以策略倍率
 	if s.StakeRate > 0 {
@@ -46,15 +44,13 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 	}
 	// 乘以此任务的开单倍率
 	key := ""
-	if j != nil && j.Strat != nil && j.Symbol != nil {
-		key = core.KeyStratPairTf(j.Strat.Name, j.Symbol.Symbol, j.TimeFrame)
+	if j != nil && j.Strat != nil && j.Ins != nil {
+		key = core.KeyStratSidTf(j.Strat.Name, j.Ins.ID, j.TimeFrame)
 	}
 	var pref core.JobPerf
 	var hasPref bool
 	if j != nil && j.runtimeCore != nil {
 		pref, hasPref = j.runtimeCore.JobPerfValue(key)
-	} else {
-		pref, hasPref = core.LegacyJobPerfValue(key)
 	}
 	if hasPref {
 		amount = pref.GetAmount(amount)
@@ -63,7 +59,7 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 }
 
 func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
-	if j != nil && j.strategyState != nil && j.strategyState != legacyState && j.strategyState.Config != nil {
+	if j != nil && j.strategyState != nil && j.strategyState.Config != nil {
 		return j.strategyState.Config
 	}
 	if s != nil && s.runtimeConfig != nil {
@@ -73,7 +69,7 @@ func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
 }
 
 func (s *TradeStrat) runtimeAccountsFor(j *StratJob) (map[string]*config.AccountConfig, *sync.RWMutex) {
-	if j != nil && j.strategyState != nil && j.strategyState != legacyState {
+	if j != nil && j.strategyState != nil {
 		if j.strategyState.runtimeAccounts != nil {
 			return j.strategyState.runtimeAccounts, j.strategyState.runtimeAccountsMu
 		}
@@ -113,37 +109,30 @@ func runtimeStakeAmount(cfg *config.Config, accounts map[string]*config.AccountC
 }
 
 func (s *StratJob) runtimeLive() bool {
-	if s != nil && s.runtimeCore != nil {
-		return s.runtimeCore.LiveMode
-	}
-	return core.LiveMode
+	return s != nil && s.runtimeCore != nil && s.runtimeCore.LiveMode
 }
 
 func (s *StratJob) runtimeBacktest() bool {
-	if s != nil && s.runtimeCore != nil {
-		return s.runtimeCore.BackTestMode
-	}
-	return core.BackTestMode
+	return s != nil && s.runtimeCore != nil && s.runtimeCore.BackTestMode
 }
 
 func (s *StratJob) runtimeTimeMS() int64 {
 	if s != nil && s.runtimeClock != nil {
 		return s.runtimeClock.TimeMS()
 	}
-	return btime.TimeMS()
+	// A job without a bound clock has no runtime time.
+	return 0
 }
 
 func (s *StratJob) addFailOpen(tag string) {
-	if s != nil && s.strategyState != nil && s.strategyState != legacyState {
+	if s != nil && s.strategyState != nil {
 		s.strategyState.AddAccFailOpen(s.Account, tag)
-		return
 	}
-	AddAccFailOpen(s.Account, tag)
 }
 
 func (s *StratJob) currentPrice(side string) float64 {
 	if s != nil && s.runtimePrices != nil {
-		price := s.runtimePrices.GetPriceSafeExpAt(s.runtimeTimeMS(), s.Symbol.Symbol, side, com.PriceExpireMS)
+		price := s.runtimePrices.GetPriceSafeExpAt(s.runtimeTimeMS(), s.Ins.ID, side, com.PriceExpireMS)
 		if price >= 0 {
 			return price
 		}
@@ -162,8 +151,9 @@ func (s *TradeStrat) WriteOutput(line string, date bool) {
 			nowMS = s.runtimeClock.TimeMS()
 			location = s.runtimeClock.DisplayLocation()
 		} else {
-			nowMS = btime.TimeMS()
-			location = btime.DisplayLocation()
+			// A strategy without a bound clock stamps output with wall time.
+			nowMS = time.Now().UnixMilli()
+			location = time.UTC
 		}
 		prefix := btime.MSToTime(nowMS).In(location).Format(core.DefaultDateFmt)
 		line = prefix + " " + line
@@ -192,8 +182,6 @@ func (s *TradeStrat) pickTimeFrame(symbol string, tfScores map[string]float64) s
 	if len(tfList) == 0 {
 		if s.runtimeConfig != nil {
 			tfList = s.runtimeConfig.RunTimeframes
-		} else if !s.runtimeExplicit {
-			tfList = config.RunTimeframes
 		}
 	}
 	for _, tf := range tfList {
@@ -229,10 +217,7 @@ func (s *TradeStrat) orderBarMax() int {
 	if s.runtimeConfig != nil && s.runtimeConfig.OrderBarMax > 0 {
 		return s.runtimeConfig.OrderBarMax
 	}
-	if s.runtimeExplicit {
-		return 500
-	}
-	return config.OrderBarMax
+	return 500
 }
 
 /*
@@ -244,7 +229,7 @@ func (s *StratJob) CanOpen(short bool) bool {
 	state.mu.Lock()
 	if short {
 		disable = s.MaxOpenShort < 0 || s.MaxOpenShort > 0 && len(s.ShortOrders) >= s.MaxOpenShort
-		if s.runtimeMarket() == banexg.MarketSpot {
+		if !s.shortAllowed() {
 			disable = true
 		}
 	} else {
@@ -254,23 +239,10 @@ func (s *StratJob) CanOpen(short bool) bool {
 	return !disable
 }
 
-// runtimeMarket keeps explicit jobs independent from the process-wide market.
-// Symbol identity wins over the shared BarEnv because a legacy env cache may
-// be reused while a job still owns its runtime-local ExSymbol.
-func (s *StratJob) runtimeMarket() string {
-	if s == nil {
-		return core.Market
-	}
-	if s.Symbol != nil && s.Symbol.Market != "" {
-		return s.Symbol.Market
-	}
-	if s.Env != nil && s.Env.MarketType != "" {
-		return s.Env.MarketType
-	}
-	if s.symbols != nil {
-		return ""
-	}
-	return core.Market
+// shortAllowed reports whether the job's instrument can be sold short: the rule set of the instrument decides
+// (Rules().ShortAllowed); an instrument without rule set is short-able unless it is spot.
+func (s *StratJob) shortAllowed() bool {
+	return s.Rules().ShortAllowed
 }
 
 func (s *StratJob) OpenOrder(req *EnterReq) *errs.Error {
@@ -295,17 +267,23 @@ func (s *StratJob) OpenOrder(req *EnterReq) *errs.Error {
 
 func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	if req == nil {
-		return errs.NewMsg(errs.CodeParamRequired, "req cannot be nil")
+		return errs.NewMsgNoStack(errs.CodeParamRequired, "req cannot be nil")
 	}
 	if req.Tag == "" {
-		return errs.NewMsg(errs.CodeParamRequired, "tag is Required")
+		return errs.NewMsgNoStack(errs.CodeParamRequired, "tag is Required")
 	}
 	req.StratName = s.Strat.Name
 	isLiveMode := s.runtimeLive()
-	symbol := s.Symbol.Symbol
+	symbol := s.Ins.Symbol
 	var dirType = core.OdDirtLong
 	if req.Short {
 		dirType = core.OdDirtShort
+	}
+	if req.Short && !s.shortAllowed() {
+		// not an input error: the rule set of the instrument forbids it, delivered as EvtOrderRejected
+		s.rejectEntry(req, rule.NoShort.String(), 0, 0, "")
+		s.addFailOpen(FailOpenBadDirtOrLimit)
+		return nil
 	}
 	if !s.CanOpen(req.Short) {
 		if isLiveMode {
@@ -316,32 +294,32 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 				zap.Int("dir", dirType))
 		}
 		s.addFailOpen(FailOpenBadDirtOrLimit)
-		return errs.NewMsg(errs.CodeParamInvalid, "open order disabled")
+		return errOpenDisabled()
 	}
 
 	if math.IsNaN(req.Limit+req.Stop+req.Amount+req.Leverage+req.CostRate+req.RiskRate+req.LegalCost) ||
 		math.IsNaN(req.StopLoss+req.StopLossVal+req.StopLossLimit+req.StopLossRate+req.ActivationPrice+req.CallbackPct) ||
 		math.IsNaN(req.TakeProfit+req.TakeProfitVal+req.TakeProfitLimit+req.TakeProfitRate) {
 		s.addFailOpen(FailOpenNanNum)
-		return errs.NewMsg(errs.CodeParamInvalid, "nan in EnterReq")
+		return errs.NewMsgNoStack(errs.CodeParamInvalid, "nan in EnterReq")
 	}
 	for _, tp := range req.TakeProfits {
 		if math.IsNaN(tp.Price + tp.Val + tp.Rate + tp.Limit + tp.ExitRate) {
 			s.addFailOpen(FailOpenNanNum)
-			return errs.NewMsg(errs.CodeParamInvalid, "nan in EnterReq.TakeProfits")
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "nan in EnterReq.TakeProfits")
 		}
 	}
 	if math.IsInf(req.RiskRate, 0) || req.RiskRate < 0 || req.RiskRate > 1 {
-		return errs.NewMsg(errs.CodeParamInvalid, "RiskRate should be in [0, 1]")
+		return errs.NewMsgNoStack(errs.CodeParamInvalid, "RiskRate should be in [0, 1]")
 	}
 	if math.IsInf(req.CallbackPct, 0) || req.CallbackPct < 0 || (req.CallbackPct > 0 && (req.CallbackPct < 0.05 || req.CallbackPct > 50)) {
-		return errs.NewMsg(errs.CodeParamInvalid, "CallbackPct should be in [0.05, 50]")
+		return errs.NewMsgNoStack(errs.CodeParamInvalid, "CallbackPct should be in [0.05, 50]")
 	}
 	if math.IsInf(req.Limit, 0) || math.IsInf(req.Stop, 0) || req.Limit < 0 || req.Stop < 0 {
-		return errs.NewMsg(errs.CodeParamInvalid, "Stop/Limit must be finite and >= 0")
+		return errs.NewMsgNoStack(errs.CodeParamInvalid, "Stop/Limit must be finite and >= 0")
 	}
 	if req.Limit > 0 && req.OrderType == core.OrderTypeMarket {
-		return errs.NewMsg(errs.CodeParamInvalid, "`EnterReq.Limit` is invalid for Market order")
+		return errs.NewMsgNoStack(errs.CodeParamInvalid, "`EnterReq.Limit` is invalid for Market order")
 	}
 	// 检查价格是否有效
 	dirFlag := 1.0
@@ -357,15 +335,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	if isWarmUp {
 		curPrice = s.Env.Close.Get(0)
 	} else {
-		if s.runtimeCore != nil {
-			curPrice = s.currentPrice(odSide)
-		} else {
-			_ = com.EnsureLatestPrice(symbol)
-			curPrice = com.GetPriceSafe(symbol, odSide)
-			if curPrice < 0 {
-				curPrice = s.Env.Close.Get(0)
-			}
-		}
+		curPrice = s.currentPrice(odSide)
 	}
 	enterPrice := curPrice
 	isLimit := core.IsLimitOrder(req.OrderType)
@@ -395,9 +365,6 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		}
 	} else if req.Stop > 0 {
 		legacyIntrabar := false
-		if !s.Strat.runtimeExplicit {
-			legacyIntrabar = config.Data.BTLegacyIntrabar
-		}
 		if s.Strat.runtimeConfig != nil {
 			legacyIntrabar = s.Strat.runtimeConfig.BTLegacyIntrabar
 		}
@@ -406,7 +373,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	curSLPrice := s.resolveStopLossPrice(req, enterPrice, dirFlag)
 	if req.Amount == 0 && req.LegalCost == 0 {
 		if math.IsNaN(enterPrice) || math.IsInf(enterPrice, 0) || enterPrice <= 0 {
-			return errs.NewMsg(errs.CodeParamInvalid, "invalid enter price: %f", enterPrice)
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "invalid enter price: %f", enterPrice)
 		}
 		if req.RiskRate > 0 && curSLPrice > 0 {
 			if (curSLPrice-enterPrice)*dirFlag >= 0 {
@@ -415,7 +382,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 					rel = ">"
 				}
 				s.addFailOpen(FailOpenBadStopLoss)
-				return errs.NewMsg(errs.CodeParamInvalid, "%s stopLoss %f must %s %f for %v order",
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s stopLoss %f must %s %f for %v order",
 					symbol, curSLPrice, rel, enterPrice, dirType)
 			}
 			slDistRate := math.Abs(enterPrice-curSLPrice) / enterPrice
@@ -438,40 +405,37 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 			}
 			req.LegalCost = s.Strat.GetStakeAmount(s) * req.CostRate
 		}
+		// the stake is in the account base currency: one quantity unit is worth unit of it
+		unit := s.unitBase(enterPrice)
 		avgVol := s.avgVolume(5) // 最近5个蜡烛成交量
-		reqAmt := req.LegalCost / enterPrice
+		reqAmt := req.LegalCost / unit
 		openVolRate := 1.0
-		lowCostAction := ""
 		if cfg := s.Strat.runtimeConfigFor(s); cfg != nil {
 			openVolRate = cfg.OpenVolRate
 			if openVolRate == 0 {
 				openVolRate = 1
 			}
-			lowCostAction = cfg.LowCostAction
-		} else if !s.Strat.runtimeExplicit {
-			openVolRate = config.OpenVolRate
-			if openVolRate == 0 {
-				openVolRate = 1
-			}
-			lowCostAction = config.LowCostAction
 		}
 		if avgVol > 0 && reqAmt/avgVol > openVolRate {
-			req.LegalCost = avgVol * openVolRate * enterPrice
+			req.LegalCost = avgVol * openVolRate * unit
 			if isLiveMode {
 				s.runtimeCore.Log().Info(fmt.Sprintf("%v open amt rate: %.1f > open_vol_rate(%.1f), cut to cost: %.1f",
 					symbol, reqAmt/avgVol, openVolRate, req.LegalCost))
 			}
 		}
-		minCost := core.MinStakeAmount
-		if req.LegalCost < minCost {
-			rate := req.LegalCost / minCost
-			if lowCostAction == core.LowCostKeepBig && rate > 0.4 || lowCostAction == core.LowCostKeepAll {
-				req.LegalCost = minCost * 1.1
-			} else {
-				s.addFailOpen(FailOpenCostTooLess)
-				return errs.NewMsg(errs.CodeParamInvalid, "legal cost must >= %.2f", minCost)
-			}
+		if !(req.LegalCost > 0) || math.IsInf(req.LegalCost, 0) {
+			// the stake rounds to nothing; the minimum order is the rule set's business (probeEntry below)
+			s.addFailOpen(FailOpenCostTooLess)
+			s.rejectEntry(req, RejectRoundsToZero, 0, enterPrice, "")
+			return nil
 		}
+	}
+	if !s.Rules().AdjustableLeverage && s.Rules().Known {
+		req.Leverage = 0 // leverage is the caller's choice only where the rule set has an adjustable one
+	}
+	if reason, qty := s.probeEntry(req, enterPrice); reason != "" {
+		s.rejectEntry(req, reason, qty, enterPrice, "")
+		return nil
 	}
 	// 检查止损（ExgStopLoss=false 仅禁止在远端交易所预先挂止损单，仍保留本地价格监控止损）
 	req.StopLossVal = 0
@@ -483,7 +447,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 				rel = ">"
 			}
 			s.addFailOpen(FailOpenBadStopLoss)
-			return errs.NewMsg(errs.CodeParamInvalid, "%s stopLoss %f must %s %f for %v order",
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s stopLoss %f must %s %f for %v order",
 				symbol, curSLPrice, rel, enterPrice, dirType)
 		}
 		req.StopLoss = curSLPrice
@@ -497,7 +461,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	// 检查止盈（支持多级阶梯止盈 TakeProfits 或单级止盈 / LongTPPrice / ShortTPPrice）
 	if len(req.TakeProfits) > 0 {
 		if req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 {
-			return errs.NewMsg(errs.CodeParamInvalid, "TakeProfit and TakeProfits cannot be used together")
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfit and TakeProfits cannot be used together")
 		}
 		var sumExitRate float64
 		for i := range req.TakeProfits {
@@ -505,10 +469,10 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 			if math.IsInf(tp.Price, 0) || math.IsInf(tp.Val, 0) || math.IsInf(tp.Rate, 0) ||
 				math.IsInf(tp.Limit, 0) || math.IsInf(tp.ExitRate, 0) ||
 				tp.Price < 0 || tp.Val < 0 || tp.Rate < 0 || tp.Limit < 0 || tp.ExitRate < 0 {
-				return errs.NewMsg(errs.CodeParamInvalid, "TakeProfits[%d] values must be finite and >= 0", i)
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d] values must be finite and >= 0", i)
 			}
 			if tp.Price <= 0 && tp.Val <= 0 && tp.Rate <= 0 {
-				return errs.NewMsg(errs.CodeParamInvalid, "TakeProfits[%d] requires Price, Val, or Rate > 0", i)
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d] requires Price, Val, or Rate > 0", i)
 			}
 			if tp.Price > 0 && (tp.Price-enterPrice)*dirFlag <= 0 {
 				rel := ">"
@@ -516,19 +480,19 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 					rel = "<"
 				}
 				s.addFailOpen(FailOpenBadTakeProfit)
-				return errs.NewMsg(errs.CodeParamInvalid, "%s TakeProfits[%d] price %f must %s %f for %v order",
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s TakeProfits[%d] price %f must %s %f for %v order",
 					symbol, i, tp.Price, rel, enterPrice, dirType)
 			}
 			if tp.ExitRate == 0 && len(req.TakeProfits) == 1 {
 				tp.ExitRate = 1
 			}
 			if tp.ExitRate <= 0 || tp.ExitRate > 1 {
-				return errs.NewMsg(errs.CodeParamInvalid, "TakeProfits[%d].ExitRate should be in (0, 1]", i)
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d].ExitRate should be in (0, 1]", i)
 			}
 			sumExitRate += tp.ExitRate
 		}
 		if sumExitRate > 1+1e-6 {
-			return errs.NewMsg(errs.CodeParamInvalid, "TakeProfits total ExitRate %f cannot exceed 1", sumExitRate)
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits total ExitRate %f cannot exceed 1", sumExitRate)
 		}
 		if !s.ExgTakeProfit {
 			if req.Infos == nil {
@@ -547,7 +511,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 					rel = "<"
 				}
 				s.addFailOpen(FailOpenBadTakeProfit)
-				return errs.NewMsg(errs.CodeParamInvalid, "%s takeProfit %f must %s %f for %v order",
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s takeProfit %f must %s %f for %v order",
 					symbol, curTPPrice, rel, enterPrice, dirType)
 			}
 			req.TakeProfit = curTPPrice
@@ -575,11 +539,11 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 			if req.Short {
 				if req.Limit < refPrice {
 					// 做空卖出，价格更低，立刻成交，maker不满足退出
-					return errs.NewMsg(errs.CodeParamInvalid, "[short] Limit %f must >= ref price %f", req.Limit, refPrice)
+					return errs.NewMsgNoStack(errs.CodeParamInvalid, "[short] Limit %f must >= ref price %f", req.Limit, refPrice)
 				}
 			} else if req.Limit > refPrice {
 				// 做多买入，价格更高，立刻成交，maker不满足退出
-				return errs.NewMsg(errs.CodeParamInvalid, "[long] Limit %f must <= ref price %f", req.Limit, refPrice)
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "[long] Limit %f must <= ref price %f", req.Limit, refPrice)
 			}
 		}
 	}
@@ -675,14 +639,14 @@ func (s *StratJob) CloseOrders(req *ExitReq) *errs.Error {
 
 func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	if req == nil {
-		return errs.NewMsg(errs.CodeParamRequired, "req cannot be nil")
+		return errs.NewMsgNoStack(errs.CodeParamRequired, "req cannot be nil")
 	}
 	if s.GetOrderNum(float64(req.Dirt)) == 0 {
 		s.observeOrderRequest(nil, req, nil, "no_position")
 		return nil
 	}
 	if req.Tag == "" {
-		return errs.NewMsg(errs.CodeParamRequired, "tag is required")
+		return errs.NewMsgNoStack(errs.CodeParamRequired, "tag is required")
 	}
 	if req.StratName == "" {
 		req.StratName = s.Strat.Name
@@ -691,13 +655,13 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	if !s.CloseShort && (dirtBoth || req.Dirt == core.OdDirtShort) || !s.CloseLong && (dirtBoth || req.Dirt == core.OdDirtLong) {
 		s.runtimeCore.Log().Warn("close order disabled",
 			zap.String("strategy", s.Strat.Name),
-			zap.String("pair", s.Symbol.Symbol),
+			zap.String("pair", s.Ins.Symbol),
 			zap.String("tag", req.Tag),
 			zap.Int("dirt", req.Dirt))
-		return errs.NewMsg(errs.CodeParamInvalid, "close order disabled")
+		return errCloseDisabled()
 	}
 	if req.ExitRate > 1 {
-		return errs.NewMsg(errs.CodeParamInvalid, "ExitRate shoud in (0, 1], current: %f", req.ExitRate)
+		return errs.NewMsgNoStack(errs.CodeParamInvalid, "ExitRate shoud in (0, 1], current: %f", req.ExitRate)
 	} else if req.ExitRate == 0 {
 		req.ExitRate = 1
 	}
@@ -706,14 +670,14 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	}
 	if req.Limit > 0 {
 		if !core.IsLimitOrder(req.OrderType) {
-			return errs.NewMsg(errs.CodeParamInvalid, "`ExitReq.Limit` is invalid for Market order")
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "`ExitReq.Limit` is invalid for Market order")
 		}
 		snapshot := s.ExecutionSnapshot()
 		hasLong := len(snapshot.LongOrders) > 0
 		hasShort := len(snapshot.ShortOrders) > 0
 		if req.Dirt == core.OdDirtBoth {
 			if hasLong && hasShort {
-				return errs.NewMsg(errs.CodeParamInvalid, "`ExitReq.Dirt` is required with long & short positions")
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "`ExitReq.Dirt` is required with long & short positions")
 			} else if hasLong {
 				req.Dirt = core.OdDirtLong
 			} else if hasShort {
@@ -731,15 +695,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 			if snapshot.IsWarmUp {
 				curPrice = s.Env.Close.Get(0)
 			} else {
-				if s.runtimeCore != nil {
-					curPrice = s.currentPrice(odSide)
-				} else {
-					_ = com.EnsureLatestPrice(s.Symbol.Symbol)
-					curPrice = com.GetPriceSafe(s.Symbol.Symbol, odSide)
-					if curPrice < 0 {
-						curPrice = s.Env.Close.Get(0)
-					}
-				}
+				curPrice = s.currentPrice(odSide)
 			}
 			sl := &ormo.ExitTrigger{
 				Price: req.Limit,
@@ -1008,28 +964,21 @@ func (s *StratJob) GetAvgCostPrice(odList ...*ormo.InOutOrder) float64 {
 }
 
 func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, tradeNum int64) *ta.BarEnv {
-	envKey := strings.Join([]string{s.Symbol.Symbol, s.TimeFrame}, "_")
+	envKey := Key(s.Ins, s.TimeFrame)
 	var e *ta.BarEnv
-	tmpEnvs := TmpEnvs
-	if s.strategyState != nil && s.strategyState != legacyState {
-		state := s.strategyState
+	if state := s.strategyState; state != nil {
 		state.ensureMaps()
 		state.tmpEnvLock.Lock()
-		tmpEnvs = state.tmpEnvs
-		e, ok := tmpEnvs[envKey]
-		if !ok {
+		e = state.tmpEnvs[envKey]
+		if e == nil {
 			e = s.Env.Clone()
-			tmpEnvs[envKey] = e
+			state.tmpEnvs[envKey] = e
 		}
 		state.tmpEnvLock.Unlock()
 	} else {
-		lockTmpEnv.Lock()
-		e, ok := tmpEnvs[envKey]
-		if !ok {
-			e = s.Env.Clone()
-			tmpEnvs[envKey] = e
-		}
-		lockTmpEnv.Unlock()
+		// A job without strategy state has no registry to keep the temporary
+		// environment in; it gets a private clone of its own environment.
+		e = s.Env.Clone()
 	}
 	if e.TimeStop < stamp {
 		// update on new data
@@ -1037,15 +986,10 @@ func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float6
 		if barMs > e.TimeStart && barMs == s.Env.TimeStop {
 			// enter new kline
 			e = s.Env.Clone()
-			if s.strategyState != nil && s.strategyState != legacyState {
-				state := s.strategyState
+			if state := s.strategyState; state != nil {
 				state.tmpEnvLock.Lock()
 				state.tmpEnvs[envKey] = e
 				state.tmpEnvLock.Unlock()
-			} else {
-				lockTmpEnv.Lock()
-				TmpEnvs[envKey] = e
-				lockTmpEnv.Unlock()
 			}
 			e.OnBar2(barMs, stamp, o, o, o, o, 0, 0, 0, 0)
 		} else {
@@ -1168,4 +1112,19 @@ func (s *StratJob) recordInspectEffect(name string) bool {
 	}
 	s.inspectEffect(name)
 	return true
+}
+
+// Expected rejections of a strategy that keeps asking while opening/closing is switched off. Capturing a call
+// stack per bar (errs.NewMsg) cost more than the matching itself, so the errors are built once, stackless, and
+// returned as is. Callers must not wrap or modify them.
+var (
+	openDisabledErr  = stacklessErr(errs.CodeParamInvalid, "open order disabled")
+	closeDisabledErr = stacklessErr(errs.CodeParamInvalid, "close order disabled")
+)
+
+func errOpenDisabled() *errs.Error  { return openDisabledErr }
+func errCloseDisabled() *errs.Error { return closeDisabledErr }
+
+func stacklessErr(code int, msg string) *errs.Error {
+	return errs.NewMsgNoStack(code, "%s", msg)
 }

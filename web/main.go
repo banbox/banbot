@@ -26,16 +26,6 @@ func NewDevCommandWithFactory(factory DevServerFactory) *cobra.Command {
 	return dev.NewCommandWithFactory(factory)
 }
 
-/*
-StartApi
-
-start web monitoring panel for live trade
-为实时交易启动web监控面板
-*/
-func StartApi() *errs.Error {
-	return live.StartApi()
-}
-
 type ApiServer = live.ApiServer
 
 func StartApiWithRuntimeDeps(lifecycle live.ServerLifecycle, deps biz.RuntimeDeps) (*ApiServer, *errs.Error) {

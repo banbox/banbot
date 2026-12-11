@@ -1,0 +1,105 @@
+# US listed stocks and ETFs.
+name: us_stock
+desc: US listed equities (cash account)
+timezone: America/New_York
+default:
+  tradability:
+    sell_lock_days: 0
+    # A cash account cannot sell short. For a margin account override with
+    # short_allowed: true and margin {mode: rate, rate: 0.5} (Regulation T).
+    short_allowed: false
+    # Limit Up-Limit Down bands move during the day and are not a daily lock; the regulatory
+    # halts they cause must come from the data as a suspended status.
+    price_limit: none
+    sessions:
+      default: continuous
+      open_auc: auction
+      close_auc: auction
+      # Extended hours need an explicit order flag and broker support; closed by default.
+      pre: closed
+      post: closed
+      night: closed
+  sizing:
+    # Any whole number of shares can be ordered: no board lot.
+    qty_step: 1 # fractional trading is a broker feature: Spec.Fractional + Spec.QtyStep
+    odd_lot: any
+    # Regulation NMS Rule 612: $0.01 at or above $1.00, $0.0001 below. The amended rule
+    # (a $0.005 tick for tick-constrained stocks, assigned per stock twice a year) is
+    # UNVERIFIED as to whether it is in force; such ticks must come from Spec.Ticks.
+    ticks:
+      - {upto: 1, tick: 0.0001}
+      - {upto: 0, tick: 0.01}
+  fees:
+    # Broker default, not an exchange rule: Interactive Brokers "Fixed" pricing -
+    # $0.005 per share, minimum $1.00 per order, maximum 1% of trade value.
+    # Many retail brokers charge 0: set rate and min to 0.
+    - name: commission
+      type: commission
+      basis: unit
+      rate: 0.005
+      min: 1.0
+      rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
+      max_rate: 0.01
+      round: 2
+    # SEC Section 31 fee, on sales. Source: SEC fee rate advisories -
+    # $27.80 per million from 2024-05-22, $0.00 from 2025-05-14, $20.60 from 2026-04-04
+    # (order 34-104909). Earlier history is not modelled: $8.00 per million is applied
+    # before 2024-05-22 (correct from 2023-02-27, UNVERIFIED before).
+    - name: sec_fee
+      type: regulatory
+      basis: notional
+      side: sell
+      rate: 0.000008
+      round: 2
+      round_mode: up
+      schedule:
+        - {from: "2024-05-22", rate: 0.0000278}
+        - {from: "2025-05-14", rate: 0}
+        - {from: "2026-04-04", rate: 0.0000206}
+    # FINRA Trading Activity Fee, on sales, per share with a per-trade maximum. Source:
+    # FINRA fee adjustment schedule (SR-FINRA-2024-019): $0.000166 / max $8.30 for 2024-2025,
+    # $0.000195 / max $9.79 from 2026. Earlier history is not modelled. UNVERIFIED: a
+    # proposed pause for 2026-10-01..2026-12-31 (SR-FINRA-2026-021) is not included.
+    - name: finra_taf
+      type: regulatory
+      basis: unit
+      side: sell
+      rate: 0.000166
+      max: 8.30
+      round: 2
+      round_mode: up
+      schedule:
+        - {from: "2026-01-01", rate: 0.000195, max: 9.79}
+  margin:
+    mode: cash
+  settlement:
+    cash_days: 1 # T+1 since 2024-05-28 (T+2 before; not dated here)
+    cash_reuse: true # unsettled proceeds can buy; free-riding restrictions are not modelled
+    dividend: true
+  position:
+    mode: net
+    cover: none
+rules:
+  # Listed equity and ETF options (contract size, tick and exercise style per contract come from the venue).
+  - match: {kind: option}
+    set:
+      tradability:
+        short_allowed: true
+      sizing:
+        qty_step: 1
+        odd_lot: any
+      margin:
+        # Uncovered option requirement: premium + max(20% x underlying - OTM amount, 10% x underlying (calls)
+        # or strike (puts)). Source: FINRA Rule 4210(f)(2)(A) and the Cboe Margin Manual (equity options); broad
+        # index options use 15%. It is an approximation of the broker's requirement (brokers add house
+        # requirements): a venue's own amounts (Spec.Margin) win. A long option is paid in full.
+        mode: rate
+        rate: 1 # a long option is paid in full; the venue's per-contract short amounts stay in force
+        option: {rate: 0.2, floor: 0.1}
+      fees:
+        # Broker default per contract, not an exchange rule: Interactive Brokers fixed pricing, USD 0.65 per
+        # contract, minimum USD 1.00 per order. UNVERIFIED. The FINRA TAF of shares does not apply per contract.
+        - {name: commission, basis: contract, rate: 0.65, min: 1.0, max_rate: 0}
+        - {name: finra_taf, disabled: true}
+      settlement:
+        exercise_policy: auto_close

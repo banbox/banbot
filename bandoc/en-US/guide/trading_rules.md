@@ -1,0 +1,302 @@
+# Trading Rules
+
+Order rules differ widely between markets: A-shares are T+1, trade in lots of 100 shares and have price limits and stamp duty; US stocks can be bought one share at a time; futures trade in contracts and tell positions opened today from older ones. banbot turns these differences into data: every instrument resolves to a rule set that answers quantity rounding, short selling, sellable quantity, fees and margin, so strategy code needs no market branches. This page describes the embedded rule profiles, how rules are layered, how rejected orders are reported, and what can be adjusted.
+
+## Where rules come from
+
+The rule set of an instrument is made of two parts:
+
+- **The rule profile**: the default rules of a market (YAML, embedded in the program). A market selects it with `markets.<label>.profile`, which may be omitted when the label itself is a profile name, see [Multi-Market Configuration](./multi_market.md).
+- **Instrument facts**: the values the data venue reports in the instrument metadata, such as the board lot, the tick, the contract multiplier, the price-limit band of the board, the margin rate and the fee table. They are stored with the instrument master.
+
+A profile is only a fallback: a fact the venue reports wins over the profile default. Some of the embedded values are common broker defaults rather than exchange rules (commissions above all) and should be checked against your own broker.
+
+## Embedded profiles
+
+| Profile | For | Time zone | Sell lock | Short selling | Price limit | Margin | Position mode |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `crypto` | Crypto spot, perpetuals, dated contracts, options | UTC | T+0 | Not on spot; yes on contracts and options | None | Spot fully paid; contracts `leverage` (caller's choice) | Net |
+| `us_stock` | US stocks and ETFs (cash account) | America/New_York | T+0 | No | None | Fully paid | Net |
+| `hk_stock` | Hong Kong stocks and ETFs | Asia/Hong_Kong | T+0 | No | None | Fully paid | Net |
+| `cn_stock` | A-shares, ETFs, exchange-traded bonds | Asia/Shanghai | T+1 | No | No fills at a locked limit | Fully paid | Net |
+| `cn_future` | China commodity and financial futures | Asia/Shanghai | T+0 | Yes | No fills at a locked limit | Fixed margin rate 12% | Hedge |
+| `us_future` | US futures | America/Chicago | T+0 | Yes | No fills at a locked limit when the data carries limit prices | Fixed margin rate 10% | Net |
+| `forex` | Margin FX and CFDs | America/New_York | T+0 | Yes | None | Fixed margin rate 3.33% (CFDs 5%) | Net |
+| `bond` | Cash bonds through a broker | America/New_York | T+0 | No | None | Fully paid | Net |
+
+### Quantity and price
+
+| Profile | Buy quantity | Selling odd lots | Tick |
+| --- | --- | --- | --- |
+| `crypto` | The venue's quantity step, minimum quantity and minimum notional | By quantity step | From the venue |
+| `us_stock` | Any whole number of shares (step 1) | By quantity step | 0.0001 below USD 1, 0.01 at USD 1 and above |
+| `hk_stock` | The board lot comes from the venue; without it orders are only rounded to whole shares | An odd remainder only when the whole sellable balance is sold at once | Tiered: 0.001 below 0.25, 0.005 below 10, 0.01 below 20, 0.02 below 50, 0.05 below 100, 0.1 below 200, 0.2 below 500, 0.5 below 1000, 1 below 2000, 2 below 5000, 5 above |
+| `cn_stock` | Multiples of 100 shares (the minimum and increment of boards such as STAR and the Beijing exchange come from the venue) | An odd remainder only when the whole sellable balance is sold at once | 0.01; ETFs 0.001; exchange-traded bonds 10 units per lot, 0.001 |
+| `cn_future` | From 1 lot, whole lots | Not allowed | From the venue |
+| `us_future` | From 1 contract, whole contracts | Not allowed | From the venue |
+| `forex` | The venue's quantity step | By quantity step | From the venue |
+| `bond` | Step 1 (units of face value; prices are percent of par, multiplier 0.01) | By quantity step | From the venue |
+
+### Fees
+
+Fees are computed per fill from components, each with its own basis, side, per-order minimum and cap, and effective dates. The table lists the profile defaults.
+
+| Profile | Components |
+| --- | --- |
+| `crypto` | Spot commission: taker 0.1%, maker 0.1%, booked in the quote currency. Perpetuals and dated contracts: taker 0.05%, maker 0.02%; default leverage 1, maximum leverage 20, maintenance margin 0.5%; perpetuals pay funding. Options: 0.03% |
+| `us_stock` | Commission: USD 0.005 per share, minimum USD 1 per order, capped at 1% of trade value. SEC fee (sells only, on value): 0.00278% from 2024-05-22, 0 from 2025-05-14, 0.00206% from 2026-04-04. FINRA TAF (sells only, per share): USD 0.000166 per share, capped at USD 8.30 per trade; USD 0.000195 and USD 9.79 from 2026-01-01. Options: USD 0.65 per contract, minimum USD 1 per order |
+| `hk_stock` | Commission 0.03%, minimum HKD 3 per order. Stamp duty (both sides, rounded up to the dollar): 0.1% (0.13% from 2021-08-01 to 2023-11-16), none for ETFs. Trading fee 0.00565% (from 2023-01-01). SFC levy 0.0027%. AFRC levy 0.00015% (from 2022-01-01). Settlement fee 0.0042% (from 2025-06-30; 0.002% with a minimum of HKD 2 and a maximum of HKD 100 before) |
+| `cn_stock` | Commission 0.025%, minimum CNY 5 per order. Stamp duty (sells only) 0.05% (0.1% before 2023-08-28). Transfer fee (both sides) 0.001% (0.002% before 2022-04-29). ETFs pay no stamp duty or transfer fee; exchange-traded bonds pay 0.005% commission without a minimum and no stamp duty or transfer fee |
+| `cn_future` | Commission: 0.01% of value (same on open and close). Product examples: `IF`/`IH` multiplier 300, `IC`/`IM` multiplier 200, 0.0023%, close-today 0.023%; `rb` multiplier 10, 0.01% |
+| `us_future` | Per contract: commission USD 0.85, exchange fee USD 1.38, NFA fee USD 0.02. Micro equity index futures (`MES`/`MNQ`/`M2K`/`MYM`): commission USD 0.25, exchange fee USD 0.35 |
+| `forex` | No commission component (spread pricing); overnight swap. CFDs also get cash adjustments on ex-dates |
+| `bond` | Commission: 0.002% of value, minimum USD 5 per order; the buyer pays accrued interest on top |
+
+Example: at the current `cn_stock` rates, buying 100 shares at CNY 1500 (CNY 150000 of value) costs 37.50 commission + 1.50 transfer fee = CNY 39.00; selling at the same price adds 75.00 stamp duty, CNY 114.00 in total.
+
+Per-order minimums and caps are charged once per order: partial fills are charged up to what the whole order owes. Dated rates are picked by fill time, so a backtest that spans a rate change uses different rates before and after. Only fees are dated; lots, tick ladders, T+N and settlement cycles have no history.
+
+### Settlement and positions
+
+| Profile | Cash settlement | Other |
+| --- | --- | --- |
+| `crypto` | T+0 | Perpetuals pay funding |
+| `us_stock` | T+1; proceeds can buy again on the same day | Dividends; orders are not accepted in pre-market, after-hours and night sessions by default |
+| `hk_stock` | T+2; proceeds can buy again on the same day | Dividends; orders are not accepted in pre-market, after-hours and night sessions by default |
+| `cn_stock` | Withdrawable on T+1; proceeds can buy again on the same day | Dividends; the opening and closing call auctions are in auction mode |
+| `cn_future` | T+0, marked to market daily | The fallback close mode is one close flag (the order in which today's and older positions are consumed is unknown); exchanges that need a close-today instruction are reported by the venue |
+| `us_future` | T+0, marked to market daily | |
+| `forex` | T+0 | Overnight swap |
+| `bond` | T+1 | Accrued interest |
+
+Corporate actions (dividends, splits) and price adjustment are covered in [Corporate Actions](./corp_actions.md) and [Price Adjustment](./adjustment.md), futures rolls in [Continuous Futures](./continuous_futures.md), option margin, exercise and bond coupons in [Options and Bonds](./options_bonds.md).
+
+## How rules are layered
+
+The rule set of an instrument is merged in this order, later layers overriding earlier ones:
+
+1. the profile's `default`;
+2. class rules: matched by `asset`, `scope` (the listing exchange), `kind` and `inverse`; the more fields a rule matches the later it applies;
+3. product rules: matched by `product` (the product root in the exchange's spelling, e.g. `IF`, `rb`);
+4. the instrument facts the venue reports (lot, tick, T+N, short selling, price limit, close mode, settlement cycle, fees, margin, multiplier);
+5. instrument rules: matched by `symbol`;
+6. the market's class patch (`markets.<label>.rules.class`);
+7. the instrument's own rule patch (`rule_overrides` of the instrument master);
+8. the market's patch for the symbol (`markets.<label>.rules.symbols.<symbol>`).
+
+Layers 6 to 8 are patch layers; backtests, `s.Rules()` and Hub execution (the shared account of live trading and `dry_run`) use the same order.
+
+Merge details:
+
+- Mappings merge key by key: write only the keys you change.
+- `fees` merge by component `name`: one field of one component can be changed; `disabled: true` removes an inherited component.
+- Lists such as `ticks`, `tiers`, `schedule` and `offsets` are replaced as a whole.
+- A fee component reported by the venue takes the place of the profile component of the same type; components of other types stay. When the venue reports the exchange fee, for instance, the broker commission and the taxes of the profile are still charged.
+- Maker/taker rates reported by the venue replace the whole pricing of the commission component. The rates of a crypto venue can be configured under `venues.<venue id>.fees` (see [Configuration](./configuration.md)).
+- Unknown keys and unknown enum values are errors at load time, never ignored.
+
+## The rules a strategy sees
+
+`s.Rules()` returns the read-only essentials of the instrument's rule set. A strategy may adapt to them; sizing, rounding and admission are done by the framework:
+
+| Field | Meaning |
+| --- | --- |
+| `Known` | Whether the instrument has a rule set; when `false` the other fields are neutral values |
+| `ShortAllowed` | Whether a short position may be opened |
+| `SellLockDays` | The N of T+N: a quantity bought is sellable N trading days later, 0 = the same day |
+| `Lot`, `QtyStep`, `MinQty`, `MinNotional`, `Tick` | The quantity and price grid |
+| `Multiplier`, `Inverse`, `Fractional` | Contract multiplier, inverse contract, fractional quantities |
+| `AdjustableLeverage`, `MaxLeverage` | Whether leverage is the caller's choice; the maximum leverage (0 = unknown) |
+| `PriceLimit`, `LimitUpPct`, `LimitDownPct` | Whether a daily limit locks the price; the regular band (0 = unknown) |
+
+Order amounts are base-currency amounts that the framework converts to a quantity through the FX rate, the multiplier, the margin and the lot; the minimum order is whatever the rule set says, and there is no global minimum amount. The sellable quantity is read from `s.Exposure()`: `Long.Sellable` already excludes the T+N lock and the quantity reserved by working orders. See [Strategies that run on every market](./strat_custom.md#multi_market).
+
+## Rejected orders
+
+An entry or exit the rules forbid does not make `OpenOrder`/`CloseOrders` return an error (only a malformed request does). It is delivered to `TradeStrat.OnEvent` as a `strat.EvtOrderRejected` event and counted by reason; the `rejectCounts` of a backtest report gives the count per reason (see [Reports](./reports.md)). A warm-up places no orders, so nothing is rejected there.
+
+```go
+OnEvent: func(s *strat.StratJob, evt *strat.Event) {
+	if evt.Kind != strat.EvtOrderRejected {
+		return
+	}
+	rej := evt.Reject
+	// rej.Reason is the code; rej.Enter is true for a refused entry, false for a refused exit
+	log.Warn("order rejected", zap.String("reason", rej.Reason), zap.Bool("enter", rej.Enter),
+		zap.String("tag", rej.Tag), zap.Float64("qty", rej.Qty), zap.Float64("price", rej.Price))
+},
+```
+
+Fields of `evt.Reject`: `Reason`, `Enter`, `Short`, `Tag`, `OrderID` (0 when the request was refused before an order existed), `Cost` (a base-currency amount), `Qty`, `Price`, `Msg`.
+
+Reason codes from the rule set:
+
+| Code | Meaning | Typical case |
+| --- | --- | --- |
+| `bad_input` | Non-positive or non-finite quantity, price or cost | |
+| `suspended` | The instrument is suspended: no orders | The suspended status of the day in the data |
+| `close_only` | The instrument only accepts reductions | |
+| `no_short` | Opening by selling is not allowed | Spot, stocks in a cash account |
+| `not_sellable` | Nothing can be closed now: T+N lock or no position | Selling an A-share on the day it was bought |
+| `exceeds_sellable` | The close quantity is larger than the sellable quantity | |
+| `below_lot` | Rounds down to less than one lot or quantity step | The stake cannot buy 100 shares |
+| `below_min_qty` | Below the minimum order quantity | |
+| `below_min_notional` | Below the minimum order value | The minimum notional of a crypto venue |
+| `limit_up` | A buy is blocked at the upper price limit, or the price is above the band | |
+| `limit_down` | A sell is blocked at the lower price limit, or the price is below the band | |
+
+Reason codes from funds and conversion:
+
+| Code | Meaning |
+| --- | --- |
+| `fx_unavailable` | The base currency cannot be converted to the instrument's settlement currency (add `fx_rates` or bars of the currency pair) |
+| `value_unavailable` | The account cannot be valued (a mark price or a rate is missing) |
+| `insufficient_funds` | The account cannot pay for the order |
+| `rounds_to_zero` | The quantity sized from the amount is zero |
+
+At fill time the account ledger may also answer `session_closed` (the session does not accept orders), `price_off_tick` (a limit price off the tick grid), `expired` (the contract has expired), `position_closed`, `unknown_instrument`, and for short options `no_margin_model` and `underlying_unavailable`.
+
+The rule checks are run by the account ledger of backtests and `dry_run`. A real account has no local ledger: `OpenOrder` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
+
+## Adjusting rules
+
+The embedded values do not necessarily match your broker and account. The available means are listed from the widest to the narrowest scope.
+
+### Select another embedded profile
+
+`markets.<label>.profile` accepts embedded profile names only (`bond`, `cn_future`, `cn_stock`, `crypto`, `forex`, `hk_stock`, `us_future`, `us_stock`); any other name fails with `unknown rule profile` when the configuration loads. The configuration file has no key that loads a custom profile YAML; to change a few values use `markets.<label>.rules` from the next section.
+
+### Override rules in the configuration: `markets.<label>.rules`
+
+`rules` gives a market rule patches. A patch is written like a `set` of a profile (`tradability`, `sizing`, `fees`, `margin`, `settlement`, `position`, `multiplier`); write only the keys you change:
+
+```yaml
+markets:
+  cn_stock:
+    data: tushare
+    rules:
+      class: {sizing: {lot: 200}}                              # every instrument of the market
+      symbols:
+        "600519": {tradability: {short_allowed: true}}         # this instrument only, wins over class
+```
+
+- `class`: a patch for every instrument of the market.
+- `symbols`: maps an instrument symbol (as the venue lists it, the spelling of `match.symbol` in a profile rule; case sensitive) to its patch; each patch must be non-empty.
+- Precedence: profile and venue facts < `class` < the instrument master's `rule_overrides` < `symbols`.
+- Backtests, `s.Rules()` and Hub execution use the same rules: a Hub robot sends the merged patch with the instrument's market information and the host re-derives the instrument from the same patch.
+- An unknown rule key or invalid value in a patch, a key under `rules` other than `class`/`symbols`, and an empty symbol patch all fail when the configuration loads.
+
+### Let venue facts apply
+
+Facts reported by the venue win over the profile, so the most direct way is to use a venue that reports them and keep the instrument master in sync. The maker/taker rates of a crypto venue are configured under `venues.<venue id>.fees`:
+
+```yaml
+venues:
+  binance:
+    fees:
+      linear: {taker: 0.0004, maker: 0.0002}
+```
+
+Instruments with adjustable leverage (`s.Rules().AdjustableLeverage`) use the root `leverage` or `EnterReq.Leverage`; all others ignore leverage settings.
+
+### A rule patch for one instrument
+
+The `rule_overrides` column of the instrument master holds the instrument's own rule patch. It sits above every other rule layer and is kept when the venue is synced. The content is a YAML or JSON rule body, written like a `set` of a profile, for example a lot of 200 shares and no stamp duty:
+
+```yaml
+{sizing: {lot: 200}, fees: [{name: stamp_duty, disabled: true}]}
+```
+
+Limits:
+
+- banbot provides no command or screen that writes `rule_overrides`; it is a stored field of the instrument master. To override from the configuration use `markets.<label>.rules` above.
+- It applies where rules are resolved through the instrument catalog: `s.Rules()` and the account ledger of backtests. The Hub execution path derives instrument rules from the venue metadata and the embedded profile and applies only `markets.<label>.rules` of the configuration, not this stored column.
+- An unknown key in the patch makes the rule set of that instrument fail to resolve.
+
+### Overlaying a profile in an embedding program
+
+A Go program that uses banbot as a library and assembles the runtime itself can give the instrument catalog a resolver loaded with user YAML. The YAML takes two forms.
+
+A document with the **same name** as an embedded profile is an overlay: its `default` merges over the existing default and its `rules` are appended after the existing rules (the later rule wins at equal specificity).
+
+```yaml
+# Overlay of the embedded cn_stock: broker commission 0.01% without a minimum; one instrument set on its own
+name: cn_stock
+default:
+  fees:
+    - {name: commission, rate: 0.0001, min: 0}
+rules:
+  - match: {symbol: 600519.SH}
+    set:
+      sizing:
+        lot: 100
+        tick: 0.01
+      tradability:
+        limit_up_pct: 0.1
+        limit_down_pct: 0.1
+```
+
+With `extends` the document defines a **new** profile as a copy of the base profile plus its own content:
+
+```yaml
+# Derived from us_stock: a Regulation T margin account that may sell short, zero commission
+name: us_margin
+extends: us_stock
+default:
+  tradability:
+    short_allowed: true
+  margin:
+    mode: rate
+    rate: 0.5
+  fees:
+    - {name: commission, rate: 0, min: 0}
+```
+
+Loading it:
+
+```go
+resolver, err := rule.NewResolver() // a resolver of its own holding every embedded profile
+if err != nil {
+	return err
+}
+if err = resolver.Load(overlayYAML); err != nil { // overlay by name, or derive with extends
+	return err
+}
+catalog.SetRuleProfiles(resolver, nil) // catalog is the runtime's *orm.Catalog
+```
+
+Notes:
+
+- Build the resolver with `rule.NewResolver()`; `orm.EmbeddedRuleResolver()` is shared by the whole process and must never be loaded into.
+- The second argument of `SetRuleProfiles` chooses the profile of an instrument; `nil` keeps "the `profile` of the instrument's market". Because the configuration accepts embedded profile names only, a profile derived with `extends` can only be used through a selection function you pass yourself; an overlay by name has no such restriction.
+- This only affects the paths that resolve rules through the instrument catalog.
+
+### Keys of a profile YAML
+
+| Key | Content |
+| --- | --- |
+| `name`, `extends`, `desc`, `timezone` | Profile name, base profile, description, the time zone fee dates are read in |
+| `default` | The default rule body |
+| `rules[].match` | `symbol`, `product`, `asset`, `scope`, `kind` (one value or a list) and `inverse`; every field written must match, and at least one is required |
+| `rules[].set` | The rule body merged when the rule matches |
+
+Keys of a rule body:
+
+| Key | Content |
+| --- | --- |
+| `multiplier` | Fallback contract multiplier, default 1 |
+| `tradability` | `sell_lock_days`, `short_allowed`, `price_limit` (`none`/`lock`), `limit_up_pct`, `limit_down_pct`, `sessions` (session kind to `continuous`/`auction`/`closed`, with `default` as the fallback) |
+| `sizing` | `lot`, `qty_step`, `fractional`, `odd_lot` (`none`/`close_all`/`sell`/`any`), `min_buy_qty`, `buy_qty_step`, `min_qty`, `max_qty`, `min_notional`, `tick`, `ticks` (a list of `{upto, tick}`, the last band with `upto: 0`) |
+| `fees` | A list of components: `name`, `type` (`commission`/`tax`/`transfer`/`exchange`/`regulatory`/`clearing`/`other`), `basis` (`notional` on value/`unit` on quantity/`contract` per contract/`flat` per order), `rate`, `maker`, `close`, `close_today`, `rate_from`, `side` (`buy`/`sell`), `offsets`, `min`, `max`, `max_rate`, `round`, `round_mode`, `currency`, `schedule` (`{from, rate, ...}`), `disabled`. A rule set holds at most 8 components |
+| `margin` | `mode` (`cash` fully paid/`rate` fixed margin rate/`leverage` chosen by the caller), `rate`, `maint`, `rate_short`, `maint_short`, `amount`, `amount_short`, `maint_amount`, `maint_amount_short`, `leverage`, `max_leverage`, `tiers`, `option` (`{rate, floor}`) |
+| `settlement` | `cash_days`, `cash_reuse`, `daily_mark`, `funding`, `swap`, `dividend`, `accrued`, `delivery` (`cash`/`physical`), `exercise_policy` (`auto_close`/`exercise`), `coupon_record_days` |
+| `position` | `mode` (`net`/`hedge`), `cover` (`none`/`close_today`/`yesterday_first`/`today_first`/`close`) |
+
+## Limits
+
+- Only fees are dated. For early backtest periods the lot, tick ladder, T+N and settlement cycle are today's values unless a venue fact or a rule patch supplies those of the time.
+- The price-limit percentages are informational: the limit prices of a day come from the data, and the rule only says that a locked limit blocks fills. Without limit prices in the data nothing is derived from the percentage.
+- The fallback close mode of China futures is one close flag, so the today/yesterday split and the close-today fee can only be estimated; in live trading the positions and fees reported by the venue are authoritative.
+- Tiered margin uses the single rate of the tier the whole notional falls in; it is not progressive.
+- Margin amounts and venue fees are not converted between currencies; they are read in the settlement currency.
+- Values the profiles mark as broker defaults or unverified (commissions, futures margin rates, FX margin rates and so on) are a starting point; your broker decides the real cost.

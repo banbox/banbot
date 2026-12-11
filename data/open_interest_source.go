@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -110,7 +108,8 @@ func (s *OpenInterestDataSource) AllowHistoryDownload() bool {
 		if deps.Core != nil && deps.Core.NetDisable {
 			return false
 		}
-		if deps.Exchange != nil && deps.Exchange.GetNetDisable() {
+		// the venue of a single-market runtime; with several markets the venue is per instrument (FetchHistory)
+		if exchange := deps.exchange(); exchange != nil && exchange.GetNetDisable() {
 			return false
 		}
 		if deps.Config != nil {
@@ -120,23 +119,16 @@ func (s *OpenInterestDataSource) AllowHistoryDownload() bool {
 		}
 		return true
 	}
-	if core.NetDisable {
-		return false
-	}
-	if exg.Default != nil && exg.Default.GetNetDisable() {
-		return false
-	}
-	if config.Data.BTNoKlineDownload {
-		return false
-	}
-	return true
+	// An unbound source has no runtime to download through.
+	return false
 }
 
-func (s *OpenInterestDataSource) resolveExchange() banexg.BanExchange {
+// resolveExchange returns the venue the instrument's history is read from: the data venue of its market.
+func (s *OpenInterestDataSource) resolveExchange(ins *orm.Instrument) banexg.BanExchange {
 	if deps := s.runtimeDeps(); deps != nil {
-		return deps.Exchange
+		return deps.For(ins).exchange()
 	}
-	return exg.Default
+	return nil
 }
 
 func (s *OpenInterestDataSource) resolveTimeFrame(sub *orm.Subscription) (string, int64, error) {
@@ -175,7 +167,7 @@ func (s *OpenInterestDataSource) fetchHistoryBounded(ctx context.Context, sub *o
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if sub == nil || sub.ExSymbol == nil || sub.ExSymbol.Symbol == "" {
+	if sub == nil || sub.Ins == nil || sub.Ins.Symbol == "" {
 		return nil, fmt.Errorf("open_interest history requires subscription symbol")
 	}
 	tf, tfMS, err := s.resolveTimeFrame(sub)
@@ -185,11 +177,14 @@ func (s *OpenInterestDataSource) fetchHistoryBounded(ctx context.Context, sub *o
 	if !s.AllowHistoryDownload() {
 		return nil, nil
 	}
-	exchange := s.resolveExchange()
+	exchange := s.resolveExchange(sub.Ins)
 	if exchange == nil {
 		return nil, fmt.Errorf("open_interest source requires an initialized exchange")
 	}
-	symbol := sub.ExSymbol.Symbol
+	if exchange.GetNetDisable() {
+		return nil, nil
+	}
+	symbol := sub.Ins.Symbol
 	if m, mErr := exchange.GetMarket(symbol); mErr == nil && m != nil {
 		if (!m.Swap && !m.Linear && !m.Inverse && !m.Contract) || m.Future || m.Option {
 			return nil, nil
@@ -205,9 +200,9 @@ func (s *OpenInterestDataSource) fetchHistoryBounded(ctx context.Context, sub *o
 	queryEndMS := endMS
 	if limit > 0 {
 		// Align start upward so limit windows cover at least `limit` closed snapshots.
-		_, offSecs := utils2.GetTfAlignOrigin(int(tfMS / 1000))
-		aligned := utils2.AlignTfMSecsOffset(max(int64(0), queryStartMS-1), tfMS, int64(offSecs)*1000) + tfMS
-		if spanEnd := aligned + int64(limit)*tfMS; spanEnd > aligned && spanEnd < queryEndMS {
+		cal := sub.Ins.Calendar()
+		aligned := cal.FirstBar(tfMS, max(int64(1), queryStartMS))
+		if spanEnd := cal.BarsAhead(tfMS, aligned, limit); spanEnd > aligned && spanEnd < queryEndMS {
 			queryEndMS = spanEnd
 		}
 	}
@@ -224,7 +219,7 @@ func (s *OpenInterestDataSource) fetchHistoryBounded(ctx context.Context, sub *o
 	if !supported || len(items) == 0 {
 		return nil, nil
 	}
-	records := derivativesMetricsToDataRecords(sub.ExSymbol.ID, items, startMS, endMS, tfMS)
+	records := derivativesMetricsToDataRecords(sub.Ins.ID, items, startMS, endMS, tfMS)
 	if limit > 0 && len(records) > limit {
 		records = records[:limit]
 	}
@@ -307,7 +302,7 @@ func (s *OpenInterestDataSource) SubscribeLive(ctx context.Context, subs []*orm.
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	for _, sub := range subs {
-		if sub == nil || sub.ExSymbol == nil {
+		if sub == nil || sub.Ins == nil {
 			continue
 		}
 		cp := *sub

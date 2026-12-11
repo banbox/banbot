@@ -6,11 +6,11 @@ The btime package provides time processing functionality.
 
 Each `runtime.Runtime` owns an independent `btime.ClockState`: a backtest advances its own simulated time, while live trading reads real UTC time. Business code inside a task should receive that ClockState through the Runtime and use it to read or advance time, avoiding interference between tasks.
 
-The package-level time functions below remain for legacy call chains; they are not a task clock for several Runtimes running in parallel.
+The package-level time functions below read the process-wide compatibility clock (`CurTimeMS`, updated atomically by `SetTimeMS(timeMS int64)` / `AdvanceTimeMS(delta int64) int64`); they are not a task clock for several Runtimes running in parallel.
 
 ## ClockState methods and replay example
 
-`NewClockState(backtest bool, loc *time.Location) *ClockState` constructs a clock. `TimeMS()` returns milliseconds, `Time()` floating-point seconds, and `Now()` *time.Time. SetTimeMS sets simulation time; AdvanceMS returns the advanced millisecond timestamp; it only takes effect in backtests, and in live mode it returns real UTC milliseconds and ignores delta. An unset replay clock initializes from real time on its first read, so set the start first. This is a host/test example; normal strategies must not advance the framework clock themselves.
+`NewClockState(backtest bool, location *time.Location) *ClockState` constructs a clock; `location` is only used for display, defaults to the host timezone when nil and is returned by `DisplayLocation() *time.Location`, while engine time is always UTC. `TimeMS()` returns milliseconds, `Time()` floating-point seconds, and `Now()` *time.Time. SetTimeMS sets simulation time; AdvanceMS returns the advanced millisecond timestamp; it only takes effect in backtests, and in live mode it returns real UTC milliseconds and ignores delta. An unset replay clock initializes from real time on its first read, so set the start first. This is a host/test example; normal strategies must not advance the framework clock themselves.
 
 ```go
 clock := btime.NewClockState(true, time.UTC)
@@ -71,11 +71,25 @@ Supports following time formats:
 - Year-Month-Day (20060102, 2006-01-02, 2006/01/02)
 - 10-digit seconds timestamp
 - 13-digit milliseconds timestamp
-- Year-Month-Day Hour:Minute (2006-01-02 15:04)
-- Year-Month-Day Hour:Minute:Second (2006-01-02 15:04:05)
+- Year-Month-Day Hour:Minute (200601021504, 2006-01-02 15:04)
+- Year-Month-Day Hour:Minute:Second (20060102150405, 2006-01-02 15:04:05)
+- RFC3339 with an offset (2006-01-02T15:04:05+08:00)
+
+Times without an offset are interpreted as UTC.
 
 Parameters:
 - `timeStr string` - Time string
+
+Returns:
+- `int64` - 13-digit milliseconds timestamp
+- `error` - Parse failure; check before using the timestamp
+
+### ParseTimeMSInLocation
+Supports the same formats as ParseTimeMS but interprets times without an offset in the given location; timestamps and RFC3339 values with an offset still identify instants. A local time that does not exist or is ambiguous because of a daylight-saving transition returns an error.
+
+Parameters:
+- `timeStr string` - Time string
+- `location *time.Location` - Location used for local times; nil means UTC
 
 Returns:
 - `int64` - 13-digit milliseconds timestamp
@@ -103,7 +117,7 @@ Returns:
 - `string` - Formatted time string
 
 ### ToDateStrLoc
-Format in package-level LocShow (UTC when unset). This function does not accept a location argument; for an explicit timezone use ToTime(ts).In(loc).Format(layout).
+Format the timestamp in the display timezone (package-level `DisplayLocation()`: `LocShow` when set, otherwise the log display timezone, which defaults to the host timezone). `HostLocation()` returns the host timezone captured before the engine sets `time.Local` to UTC. This function does not accept a location argument; for an explicit timezone use ToTime(ts).In(loc).Format(layout).
 
 Parameters:
 - `timestamp int64` - Timestamp (supports 10-digit seconds or 13-digit milliseconds)
@@ -169,6 +183,8 @@ Predefined windows: `SessionUTC0` (all day), `SessionAsia` (00:00-08:00), `Sessi
 | `SessionStartMS(ms int64, anchorMinutesUTC int) int64` | Start (ms) of the session day containing `ms` |
 | `MinutesIntoSession(ms int64, anchorMinutesUTC int) int` | Minutes elapsed since the session-day start |
 | `IsNearSessionEnd(barStartMS, barStopMS int64, closeMinutesUTC int) bool` | Whether the bar interval (start, stop] contains the daily close minute; false for daily bars and above |
+| `BarInUTCWindow(barStartMS, barStopMS int64, startMin, endMin int) bool` | Whether the bar interval [start, stop) overlaps the UTC intraday window [startMin,endMin); a timeframe-independent session filter, false for a zero-width window, same as `InUTCWindow(barStartMS, ...)` when `barStopMS<=barStartMS` |
+| `BarTouchesUTCWeekdays(barStartMS, barStopMS int64, days ...time.Weekday) bool` | Whether the bar interval [start, stop) covers any of the given UTC weekdays; only the weekday of `barStartMS` is checked when `barStopMS<=barStartMS` |
 
 ```go
 if btime.SessionNewYork.Contains(barMS) && !btime.IsNearSessionEnd(barMS, barMS+tfMS, btime.NewYorkCloseMinutes) {
@@ -176,6 +192,16 @@ if btime.SessionNewYork.Contains(barMS) && !btime.IsNearSessionEnd(barMS, barMS+
 }
 ```
 
-## Digit helpers and clocks
+## Retry waits
 
-CountDigit belongs to core, not btime. ClockState.TimeMS is task simulation time; UTCStamp is real UTC time. Backtest callbacks should use their task clock rather than package-level compatibility time.
+`NewRetryWaits(rate float64, waits []int64) *RetryWaits` tracks consecutive failures per key and yields backoff times. `waits` lists the wait milliseconds used in order, defaulting to `3000, 6000, 12000, 30000` when empty; each item is multiplied by `rate` when `rate>0`.
+
+| Method | Description |
+| --- | --- |
+| `SetFail(key string) int64` | Record a failure and return the real UTC millisecond timestamp of the next allowed retry; the last item is reused once failures exceed `waits` |
+| `NextRetry(key string) int64` | The retry timestamp from the latest `SetFail`, 0 when there is none |
+| `Reset(key string)` | Clear the failure count of the key |
+
+## Choosing a clock
+
+`ClockState.TimeMS` is the task's own clock and `UTCStamp` is real UTC time. Backtest callbacks should use the task clock rather than the package-level time functions. `CountDigit` belongs to the core package.

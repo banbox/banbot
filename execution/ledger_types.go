@@ -5,53 +5,139 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/rule"
 )
 
+// Valuation models. Which one an instrument uses is derived from its rule set by NewInstrument; the
+// literals remain valid for descriptors built without one (tests, research instruments).
 const (
+	// ValuationLinearPerpetual settles profit and loss only, with no expiry: perpetual swaps and margin
+	// FX / CFD positions. PnL = quantity × contract size × price difference.
 	ValuationLinearPerpetual = "linear_perpetual"
-	ValuationSpot            = "spot"
-	ValuationCashOption      = "cash_european_option"
+	// ValuationLinearFuture is the same payoff for a dated contract (multiplier futures).
+	ValuationLinearFuture = "linear_future"
+	// ValuationInversePerpetual and ValuationInverseFuture settle in the base currency:
+	// PnL = quantity × contract size × (1/entry − 1/exit).
+	ValuationInversePerpetual = "inverse_perpetual"
+	ValuationInverseFuture    = "inverse_future"
+	// ValuationSpot exchanges the full value for cash: crypto spot, stocks, ETFs, bonds.
+	ValuationSpot       = "spot"
+	ValuationCashOption = "cash_european_option"
 )
 
-// Instrument fixes venue-independent units and valuation. Inverse contracts
-// require a different valuation contract. Cash options are paper/research only.
+// Instrument fixes the ledger units and the valuation model of one instrument.
+//
+// NewInstrument derives every field from a *rule.RuleSet, which stays attached as Rules. The stored fields
+// are the snapshot the ledger persists inside lots, orders and plans; Version hashes the resolved rules, so a
+// rule change is a new instrument version. Rules is not serialised: a decoded descriptor is re-bound to its
+// rule set by identity and version (Store.BindInstruments, Book.Register). A descriptor without Rules behaves
+// as a plain one-way instrument with no lot, lock, bucket or settlement-cycle rules.
 type Instrument struct {
-	ID                 string
-	Version            string
-	Valuation          string          // linear_perpetual, spot, or cash_european_option
-	Option             *EuropeanOption `json:",omitempty"`
+	ID        string
+	Version   string
+	Valuation string          // one of the Valuation* models
+	Option    *EuropeanOption `json:",omitempty"`
+	// Bond holds the terms of a bond: the coupon schedule, accrued interest and redemption. Only the spot
+	// model carries it.
+	Bond               *BondTerms `json:",omitempty"`
 	SettlementCurrency string
-	QuantityStep       decimal.Decimal
-	ContractSize       decimal.Decimal
-	PriceTick          decimal.Decimal
+	QuantityStep       dnum.Dec
+	ContractSize       dnum.Dec
+	PriceTick          dnum.Dec
 	MoneyScale         int32
 	MinSteps           int64
-	MinNotional        decimal.Decimal
+	MinNotional        dnum.Dec
+	// ExpiryMS is the last trading time of a dated contract, 0 when unknown or not dated.
+	ExpiryMS int64 `json:",omitempty"`
+	// Calendar names the trading calendar whose day rolls move this instrument's today position to yesterday
+	// and release its sell locks and unsettled cash. "" is the account's default calendar.
+	Calendar string `json:",omitempty"`
+	// Rules is the rule set the descriptor was derived from; nil for a plain descriptor.
+	Rules *rule.RuleSet `json:"-"`
+	// baseRate is the valuation context of a descriptor inside an AccountSnapshot: units of the account's
+	// base currency per unit of SettlementCurrency (zero = 1). It is never stored; only the risk amounts
+	// (RiskGross, Collateral, BaseNotional, VirtualLot.EquityValue) apply it.
+	baseRate dnum.Dec
 }
 
+// inBase converts an amount in the settlement currency with the descriptor's valuation context.
+func (i Instrument) inBase(amount dnum.Dec) dnum.Dec {
+	if i.baseRate.IsZero() {
+		return amount
+	}
+	return amount.Mul(i.baseRate)
+}
+
+// BaseNotional is Notional valued in the account's base currency (see AccountSnapshot.Valued).
+func (i Instrument) BaseNotional(steps int64, price dnum.Dec) dnum.Dec {
+	return i.inBase(i.Notional(steps, price))
+}
+
+// Validate checks the descriptor for the account store: a cash option there must declare the research stress
+// bound its collateral is computed from.
 func (i Instrument) Validate() error {
-	if !canonicalID(i.ID) || !canonicalID(i.Version) || !canonicalID(i.SettlementCurrency) || !i.QuantityStep.IsPositive() || !i.ContractSize.IsPositive() || !i.PriceTick.IsPositive() || i.MoneyScale < 0 || i.MoneyScale > 18 || i.MinSteps < 0 || i.MinNotional.IsNegative() {
+	if err := i.validate(true); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateBook is Validate for the ledger Book: a short option's margin comes from the rule set's option
+// margin model (or the venue's amounts) and the underlying's price, so the stress bound is optional.
+func (i Instrument) validateBook() error { return i.validate(false) }
+
+func (i Instrument) validate(needStress bool) error {
+	if !canonicalID(i.ID) || !canonicalID(i.Version) || !canonicalID(i.SettlementCurrency) || !i.QuantityStep.IsPositive() || !i.ContractSize.IsPositive() || !i.PriceTick.IsPositive() || i.MoneyScale < 0 || i.MoneyScale > 18 || i.MinSteps < 0 || i.MinNotional.IsNegative() || i.ExpiryMS < 0 {
 		return errors.New("execution: invalid instrument units/version/scale")
 	}
 	switch i.Valuation {
 	case ValuationCashOption:
-		if i.Option == nil || !canonicalID(i.Option.UnderlyingID) || i.Option.UnderlyingID == i.ID || (i.Option.Right != "call" && i.Option.Right != "put") || !i.Option.Strike.IsPositive() || i.Option.ExpiryMS <= 0 || !i.Option.UnderlyingStressMax.IsPositive() {
-			return errors.New("execution: option requires European cash payoff identity and declared research stress bound")
+		if i.Option == nil || !canonicalID(i.Option.UnderlyingID) || i.Option.UnderlyingID == i.ID || (i.Option.Right != "call" && i.Option.Right != "put") || !i.Option.Strike.IsPositive() || i.Option.ExpiryMS <= 0 || i.Option.UnderlyingStressMax.IsNegative() || needStress && !i.Option.UnderlyingStressMax.IsPositive() {
+			return errors.New("execution: option requires a payoff identity and, in the account store, a declared research stress bound")
 		}
-	case ValuationLinearPerpetual, ValuationSpot:
+		switch i.Option.Exercise {
+		case "", ExerciseEuropean, ExerciseAmerican, ExerciseBermudan:
+		default:
+			return fmt.Errorf("execution: unknown option exercise style %q", i.Option.Exercise)
+		}
+		switch i.Option.Delivery {
+		case "", DeliveryCash, DeliveryPhysical:
+		default:
+			return fmt.Errorf("execution: unknown option delivery %q", i.Option.Delivery)
+		}
+	case ValuationLinearPerpetual, ValuationLinearFuture, ValuationInversePerpetual, ValuationInverseFuture, ValuationSpot:
 		if i.Option != nil {
 			return errors.New("execution: unsupported valuation contract")
 		}
 	default:
 		return errors.New("execution: unsupported valuation contract")
 	}
+	if i.Bond != nil {
+		if i.Valuation != ValuationSpot {
+			return errors.New("execution: bond terms need the spot valuation")
+		}
+		if err := i.Bond.Validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 func canonicalID(s string) bool { return s != "" && strings.TrimSpace(s) == s }
-func (i Instrument) Notional(steps int64, price decimal.Decimal) decimal.Decimal {
-	return decimal.NewFromInt(steps).Mul(i.QuantityStep).Mul(i.ContractSize).Mul(price)
+
+// Notional is the value of steps quantity steps at price in the settlement currency: quantity × contract
+// size × price, or quantity × contract size / price for an inverse contract (rounded half-up to the money
+// scale, because the quotient is not a finite decimal).
+func (i Instrument) Notional(steps int64, price dnum.Dec) dnum.Dec {
+	units := dnum.NewFromInt(steps).Mul(i.QuantityStep).Mul(i.ContractSize)
+	if i.IsInverse() {
+		if !price.IsPositive() {
+			return dnum.Zero
+		}
+		return units.DivRound(price, i.MoneyScale)
+	}
+	return units.Mul(price)
 }
 
 type Plan struct {
@@ -82,16 +168,19 @@ type FillAllocation struct {
 }
 
 type OrderIntent struct {
-	SubmitAtMS     int64 `json:"-"` // owner-assigned actual submission time, not frozen source quote time
-	ID             string
-	PlanID         string
-	Instrument     Instrument
-	Side           OrderSide
-	Steps          int64
-	Limit          decimal.Decimal
-	PostOnly       bool
-	Observation    ExecutionObservation
-	ReduceOnly     bool
+	SubmitAtMS  int64 `json:"-"` // owner-assigned actual submission time, not frozen source quote time
+	ID          string
+	PlanID      string
+	Instrument  Instrument
+	Side        OrderSide
+	Steps       int64
+	Limit       dnum.Dec
+	PostOnly    bool
+	Observation ExecutionObservation
+	ReduceOnly  bool
+	// Offset is the open/close flag the venue order carries on markets that use one (rule.OffsetNone
+	// otherwise): the ledger's split of a reduction into close-yesterday / close-today legs.
+	Offset         rule.Offset    `json:",omitempty"`
 	RequiresFilled []string       // preceding decrease legs, never bypassed by Send
 	Risk           *PortfolioRisk // coordinated plans freeze bounded quote/risk reservations
 	Allocations    []FillAllocation
@@ -99,9 +188,9 @@ type OrderIntent struct {
 }
 
 type ExecutionObservation struct {
-	Price        decimal.Decimal
-	Bid          decimal.Decimal // optional for market orders, required for passive simulation
-	Ask          decimal.Decimal
+	Price        dnum.Dec
+	Bid          dnum.Dec // optional for market orders, required for passive simulation
+	Ask          dnum.Dec
 	AtMS         int64
 	ValidUntilMS int64
 	Bar          int64
@@ -127,8 +216,8 @@ type StoredOrder struct {
 	ExchangeID       string
 	State            RealOrderState
 	FilledSteps      int64
-	ReportedFee      decimal.Decimal
-	ReportedCost     decimal.Decimal
+	ReportedFee      dnum.Dec
+	ReportedCost     dnum.Dec
 	Attempt          int64
 	Generation       uint64
 	AllocationFilled map[string]int64
@@ -137,13 +226,18 @@ type StoredOrder struct {
 type FillReport struct {
 	EventID               string // stable trade ID or documented cumulative-report identity
 	OrderID               string
-	Steps                 int64           // incremental fill units, or total if Cumulative
-	Fee                   decimal.Decimal // incremental fee, or total if Cumulative
-	Price                 decimal.Decimal
-	Cost                  decimal.Decimal // exact cumulative settlement notional for snapshots
+	Steps                 int64    // incremental fill units, or total if Cumulative
+	Fee                   dnum.Dec // incremental fee, or total if Cumulative
+	Price                 dnum.Dec
+	Cost                  dnum.Dec // exact cumulative settlement notional for snapshots
 	Cumulative            bool
 	AuthoritativeSnapshot bool // controlled transition to cumulative normalization
 	AtMS                  int64
+	// Offset is the open/close flag the venue reported for the fill, when it differs from the order's.
+	Offset rule.Offset `json:",omitempty"`
+	// Fees itemises Fee (commission / tax / transfer / exchange) when the source knows the components. Its
+	// Total must equal the incremental fee; otherwise the fee is recorded as commission.
+	Fees *FeeBreakdown `json:",omitempty"`
 }
 
 type VirtualLot struct {
@@ -151,15 +245,35 @@ type VirtualLot struct {
 	ID          VirtualLotID
 	Instrument  Instrument
 	SignedSteps int64
-	CostBasis   decimal.Decimal // absolute open notional, exact decimal
-	RealizedPnL decimal.Decimal
-	Fees        decimal.Decimal
-	Funding     decimal.Decimal
+	CostBasis   dnum.Dec // absolute open notional, exact decimal
+	RealizedPnL dnum.Dec
+	Fees        dnum.Dec
+	Funding     dnum.Dec
+	// Sides is the per-direction detail of the account's actual position in a two-sided (hedged)
+	// instrument: SignedSteps is then Long − Short and CostBasis the sum of both open notionals. nil for
+	// strategy lots and for one-way instruments.
+	Sides *PositionSides `json:",omitempty"`
 }
 
-func (l VirtualLot) Unrealized(mark decimal.Decimal) decimal.Decimal {
+// PositionSides is both directions of a two-sided actual position, in steps and open notional.
+type PositionSides struct {
+	LongSteps, ShortSteps int64
+	LongBasis, ShortBasis dnum.Dec
+}
+
+// open reports a holding on either side.
+func (l VirtualLot) open() bool {
+	return l.SignedSteps != 0 || l.Sides != nil && (l.Sides.LongSteps != 0 || l.Sides.ShortSteps != 0)
+}
+
+func (l VirtualLot) Unrealized(mark dnum.Dec) dnum.Dec {
+	if l.Sides != nil {
+		long := l.Instrument.pnl(true, l.Sides.LongBasis, l.Instrument.Notional(l.Sides.LongSteps, mark))
+		short := l.Instrument.pnl(false, l.Sides.ShortBasis, l.Instrument.Notional(l.Sides.ShortSteps, mark))
+		return long.Add(short)
+	}
 	value := l.Instrument.Notional(absSteps(l.SignedSteps), mark)
-	if l.SignedSteps < 0 {
+	if (l.SignedSteps < 0) != l.Instrument.IsInverse() {
 		return l.CostBasis.Sub(value)
 	}
 	return value.Sub(l.CostBasis)
@@ -168,11 +282,11 @@ func (l VirtualLot) Unrealized(mark decimal.Decimal) decimal.Decimal {
 // EquityValue is the contribution added to settled cash. Cash-settled assets
 // (spot inventory and option premiums) have already moved cash by trade cost,
 // so their contribution is signed market value rather than unrealized PnL.
-func (l VirtualLot) EquityValue(mark decimal.Decimal) decimal.Decimal {
+func (l VirtualLot) EquityValue(mark dnum.Dec) dnum.Dec {
 	if l.Instrument.IsCashSettled() {
-		return l.Instrument.Notional(l.SignedSteps, mark)
+		return l.Instrument.inBase(l.Instrument.Notional(l.SignedSteps, mark))
 	}
-	return l.Unrealized(mark)
+	return l.Instrument.inBase(l.Unrealized(mark))
 }
 
 type CashEventKind string
@@ -187,17 +301,20 @@ const (
 )
 
 type CashPosting struct {
-	Strategy StrategyID      // empty means the explicit unassigned account balance
-	Amount   decimal.Decimal // positive credits account cash; negative debits it
+	Strategy StrategyID // empty means the explicit unassigned account balance
+	Amount   dnum.Dec   // positive credits account cash; negative debits it
 }
 
 // CashEvent postings must exactly total AccountDelta. CapitalTransfer moves
 // between strategies/unassigned and requires AccountDelta=0. External events
 // are unassigned and freeze risk until explicit reconciliation.
 type CashEvent struct {
-	ID           string
-	Kind         CashEventKind
-	AccountDelta decimal.Decimal
+	ID   string
+	Kind CashEventKind
+	// Currency of the amounts; "" is the account's settlement domain. Cash in another currency is kept
+	// per currency (AccountSnapshot.Currencies) and never converted when booked.
+	Currency     string `json:",omitempty"`
+	AccountDelta dnum.Dec
 	Postings     []CashPosting
 	AtMS         int64
 }
@@ -209,18 +326,31 @@ type LedgerEntry struct {
 	Strategy      StrategyID
 	Lot           VirtualLotID
 	QuantityDelta int64
-	CashDelta     decimal.Decimal
-	Fee           decimal.Decimal
-	RealizedPnL   decimal.Decimal
+	CashDelta     dnum.Dec
+	Fee           dnum.Dec
+	RealizedPnL   dnum.Dec
 	AtMS          int64
 }
 
 type AccountSnapshot struct {
-	AccountSettledCash    decimal.Decimal
-	UnassignedCash        decimal.Decimal
+	// Base is the account's base currency (the settlement domain); "" in a snapshot built by hand, which is
+	// then valued without conversion.
+	Base string `json:",omitempty"`
+	// Currencies is the cash settled in currencies other than Base, with its strategy attribution.
+	Currencies []CurrencyCash `json:",omitempty"`
+	// Receivables is declared, unpaid cash (a dividend between ex-date and pay date) per owning strategy.
+	Receivables []StrategyReceivable `json:",omitempty"`
+	// MissingRates lists the "FROM/TO" pairs the snapshot needs and the injected FXRates did not answer.
+	// While it is not empty the account's base-currency value is unavailable (Equity fails).
+	MissingRates []string `json:",omitempty"`
+	rates        map[string]dnum.Dec
+	fx           FXRates
+
+	AccountSettledCash    dnum.Dec
+	UnassignedCash        dnum.Dec
 	RiskFrozen            bool
-	SyntheticStrategyCash map[StrategyID]decimal.Decimal // capital + perpetual realized PnL or signed option cash flows - fee + funding; never a venue withdrawal balance
-	PnLReclassification   decimal.Decimal                // synthetic + unassigned cash minus actual settled cash
+	SyntheticStrategyCash map[StrategyID]dnum.Dec // capital + perpetual realized PnL or signed option cash flows - fee + funding; never a venue withdrawal balance
+	PnLReclassification   dnum.Dec                // synthetic + unassigned cash minus actual settled cash
 	Lots                  []VirtualLot
 	ActualPositions       []VirtualLot
 	ExternalPositions     []VirtualLot
@@ -228,15 +358,27 @@ type AccountSnapshot struct {
 	Checkpoint            int64
 }
 
-func (s AccountSnapshot) Equity(marks map[string]decimal.Decimal) (decimal.Decimal, error) {
+// Equity is the account value in the base currency: settled cash of every currency and unpaid receivables
+// at the snapshot's FX rates, plus the marked actual positions. A missing rate or mark is an error
+// (ErrValueUnavailable for a rate), never a zero contribution.
+func (s AccountSnapshot) Equity(marks map[string]dnum.Dec) (dnum.Dec, error) {
+	if len(s.MissingRates) > 0 {
+		return dnum.Zero, fmt.Errorf("%w: %v", ErrValueUnavailable, s.MissingRates)
+	}
 	value := s.AccountSettledCash
+	for _, c := range s.Currencies {
+		value = value.Add(c.Settled.Mul(s.rates[c.Currency]))
+	}
+	for _, r := range s.Receivables {
+		value = value.Add(s.toBase(r.Currency, r.Amount))
+	}
 	for _, lot := range s.ActualPositions {
-		if lot.SignedSteps == 0 {
+		if !lot.open() {
 			continue
 		}
 		mark, ok := marks[lot.Instrument.ID]
 		if !ok || !lot.Instrument.ValidMark(mark) {
-			return decimal.Zero, fmt.Errorf("execution: missing mark for %s", lot.Instrument.ID)
+			return dnum.Zero, fmt.Errorf("execution: missing mark for %s", lot.Instrument.ID)
 		}
 		value = value.Add(lot.EquityValue(mark))
 	}

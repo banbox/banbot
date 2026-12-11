@@ -1,0 +1,282 @@
+package expr
+
+import (
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/orm"
+)
+
+// Fundamentals, group membership and staleness in the expression language.
+//
+//	fin_income.net_income              figure of the latest published report (default view of the statement)
+//	fin_income.ttm.revenue             the same through a named view: report, annual, quarter, ttm, daily
+//	fin_valuation.pe_ttm               daily valuation snapshot
+//	fin_income.period_end / .pub_ms / .age_ms   the report itself: period end, publication time, age at the grid
+//	fin.prev(x) fin.yoy(x) fin.growth(x) fin.yoy_growth(x)   derived views of a fundamentals leaf x
+//	fin.asof(x, "120d")                the plain leaf with a staleness limit; every fin.* function takes the
+//	                                   limit as an optional last argument ("90d", "36h", "30m", "45s", "2w" or ms)
+//	fin.field("fin_income.ttm", "any key")      a figure whose name is not an identifier
+//
+//	member("index:000300.SH") in_index("000300.SH") has_flag("risk_warning")   1/0 as of the grid time
+//	group.demean(x, sector("SW2021")) group.zscore(..) group.rank(..) group.pct_rank(..)
+//	stale(alias)                       1 when the as-of binding carries an observation older than one decision bar
+//	fresh(x, alias)                    x, invalid (stale) while stale(alias) is set
+
+// reservedSideAlias reports binding aliases that would shadow the fundamentals namespace.
+func reservedSideAlias(name string) bool {
+	if name == "fin" {
+		return true
+	}
+	_, isTable := orm.FinStatementOfTable(name)
+	return isTable
+}
+
+type finLeaf struct {
+	statement, period, field string
+}
+
+// finReference resolves a dotted name whose first part is a fundamentals table.
+func finReference(parts []string) (finLeaf, bool, string) {
+	statement, isTable := orm.FinStatementOfTable(parts[0])
+	if !isTable {
+		return finLeaf{}, false, ""
+	}
+	switch len(parts) {
+	case 2:
+		return finLeaf{statement: statement, field: parts[1]}, true, ""
+	case 3:
+		if _, period, ok := orm.ParseFinSource(parts[0] + "." + parts[1]); ok {
+			return finLeaf{statement: statement, period: period, field: parts[2]}, true, ""
+		}
+		return finLeaf{}, true, "statement " + parts[0] + " has no view \"" + parts[1] + "\""
+	}
+	return finLeaf{}, true, "expected " + parts[0] + ".field or " + parts[0] + ".view.field"
+}
+
+func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string, maxAge int64) (*factor.Node, error) {
+	if c.tfOverride != "" {
+		return nil, c.error(path, e, "fundamentals are sampled on the decision grid and cannot be used inside mtf.asof")
+	}
+	field := leaf.field
+	if view != "" {
+		field += "@" + view
+	}
+	if _, err := orm.ParseFinFieldRef(field); err != nil || strings.Contains(leaf.field, "@") {
+		return nil, c.error(path, e, "invalid fundamentals field %q", leaf.field)
+	}
+	return factor.Fin(leaf.statement, leaf.period, field, c.currentTF(), maxAge), nil
+}
+
+// finArgument resolves the fundamentals leaf a fin.* function is applied to.
+func (c *compiler) finArgument(path string, e *expression) (finLeaf, error) {
+	if e != nil && e.kind == 'r' {
+		if _, shadowed := c.spec.Bindings[strings.Split(e.text, ".")[0]]; !shadowed {
+			leaf, isFin, problem := finReference(strings.Split(e.text, "."))
+			if isFin && problem == "" {
+				return leaf, nil
+			}
+			if isFin {
+				return leaf, c.error(path, e, "%s", problem)
+			}
+		}
+	}
+	if e != nil && e.kind == 'c' && e.text == "fin.field" && (len(e.args) == 2) && e.args[0].kind == 's' && e.args[1].kind == 's' {
+		statement, period, ok := orm.ParseFinSource(strings.TrimSpace(e.args[0].text))
+		if !ok {
+			return finLeaf{}, c.error(path, e.args[0], "unknown fundamentals view %q", e.args[0].text)
+		}
+		if e.args[1].text == "" {
+			return finLeaf{}, c.error(path, e.args[1], "field name must not be empty")
+		}
+		return finLeaf{statement: statement, period: period, field: e.args[1].text}, nil
+	}
+	return finLeaf{}, c.error(path, e, "expected a fundamentals leaf such as fin_income.net_income or fin.field(\"fin_income.ttm\", \"name\")")
+}
+
+// duration reads a staleness limit: a string with a unit or a number of milliseconds.
+func (c *compiler) duration(path string, e *expression) (int64, error) {
+	if e.kind != 's' {
+		v, err := c.number(path, e)
+		if err != nil {
+			return 0, err
+		}
+		if v <= 0 || v != math.Trunc(v) || v > float64(math.MaxInt64/2) {
+			return 0, c.error(path, e, "staleness limit must be a positive integer of milliseconds")
+		}
+		return int64(v), nil
+	}
+	text := strings.TrimSpace(e.text)
+	units := []struct {
+		suffix string
+		ms     int64
+	}{{"ms", 1}, {"w", 7 * 86_400_000}, {"d", 86_400_000}, {"h", 3_600_000}, {"m", 60_000}, {"s", 1000}}
+	for _, unit := range units {
+		if !strings.HasSuffix(text, unit.suffix) {
+			continue
+		}
+		count, err := strconv.ParseInt(strings.TrimSuffix(text, unit.suffix), 10, 64)
+		if err != nil || count <= 0 || count > math.MaxInt64/2/unit.ms {
+			break
+		}
+		return count * unit.ms, nil
+	}
+	return 0, c.error(path, e, "invalid duration %q: want a positive integer with unit ms, s, m, h, d or w", e.text)
+}
+
+func (c *compiler) stringArg(path string, e *expression, what string) (string, error) {
+	if e.kind != 's' || strings.TrimSpace(e.text) == "" {
+		return "", c.error(path, e, "%s must be a non-empty string literal", what)
+	}
+	return strings.TrimSpace(e.text), nil
+}
+
+// staleFlag builds the staleness flag of a binding.
+func (c *compiler) staleFlag(path string, e *expression) (*factor.Node, error) {
+	alias := ""
+	switch e.kind {
+	case 'r', 's':
+		alias = e.text
+	}
+	b, ok := c.spec.Bindings[alias]
+	if !ok {
+		return nil, c.error(path, e, "expected a binding alias, got %q", e.text)
+	}
+	if c.tfOverride != "" {
+		return nil, c.error(path, e, "staleness is sampled on the decision grid and cannot be used inside mtf.asof")
+	}
+	if b.Sampling == "asof" || b.Sampling == "asof-latest" {
+		return factor.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), b.MaxAgeMS), nil
+	}
+	return factor.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), 0), nil
+}
+
+func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, error) {
+	switch e.text {
+	case "fin.prev", "fin.yoy", "fin.growth", "fin.yoy_growth", "fin.asof":
+		if len(e.args) != 1 && len(e.args) != 2 {
+			return nil, true, c.error(path, e, "%s expects a fundamentals leaf and an optional staleness limit, got %d arguments", e.text, len(e.args))
+		}
+		leaf, err := c.finArgument(path, e.args[0])
+		if err != nil {
+			return nil, true, err
+		}
+		var maxAge int64
+		if len(e.args) == 2 {
+			if maxAge, err = c.duration(path, e.args[1]); err != nil {
+				return nil, true, err
+			}
+		} else if e.text == "fin.asof" {
+			return nil, true, c.error(path, e, "fin.asof expects a staleness limit such as \"120d\"")
+		}
+		view := strings.TrimPrefix(e.text, "fin.")
+		if view == "asof" {
+			view = ""
+		}
+		n, err := c.finNode(path, e, leaf, view, maxAge)
+		return n, true, err
+
+	case "fin.field":
+		if len(e.args) != 2 && len(e.args) != 3 {
+			return nil, true, c.error(path, e, "fin.field expects (view, field) and an optional staleness limit")
+		}
+		head := *e
+		head.args = e.args[:2]
+		leaf, err := c.finArgument(path, &head)
+		if err != nil {
+			return nil, true, err
+		}
+		var maxAge int64
+		if len(e.args) == 3 {
+			if maxAge, err = c.duration(path, e.args[2]); err != nil {
+				return nil, true, err
+			}
+		}
+		n, err := c.finNode(path, e, leaf, "", maxAge)
+		return n, true, err
+
+	case "member", "in_index", "has_flag":
+		if len(e.args) != 1 {
+			return nil, true, c.error(path, e, "%s expects 1 string argument, got %d", e.text, len(e.args))
+		}
+		name, err := c.stringArg(path, e.args[0], e.text+" argument")
+		if err != nil {
+			return nil, true, err
+		}
+		if c.tfOverride != "" {
+			return nil, true, c.error(path, e, "membership is sampled on the decision grid and cannot be used inside mtf.asof")
+		}
+		switch e.text {
+		case "in_index":
+			return factor.IndexMember(name, c.currentTF()), true, nil
+		case "has_flag":
+			return factor.FlagMember(name, c.currentTF()), true, nil
+		}
+		return factor.Member(name, c.currentTF()), true, nil
+
+	case "stale":
+		if len(e.args) != 1 {
+			return nil, true, c.error(path, e, "stale expects a binding alias")
+		}
+		n, err := c.staleFlag(path, e.args[0])
+		return n, true, err
+
+	case "fresh":
+		if len(e.args) != 2 {
+			return nil, true, c.error(path, e, "fresh expects (x, alias), got %d arguments", len(e.args))
+		}
+		x, err := c.lower(path, e.args[0])
+		if err != nil {
+			return nil, true, err
+		}
+		flag, err := c.staleFlag(path, e.args[1])
+		if err != nil {
+			return nil, true, err
+		}
+		return factor.Fresh(x, flag), true, nil
+
+	case "group.demean", "group.zscore", "group.rank", "group.pct_rank":
+		ranked := e.text == "group.rank" || e.text == "group.pct_rank"
+		if len(e.args) != 2 {
+			if ranked {
+				return nil, true, c.error(path, e, "%s expects (x, sector) or (x, sector(\"scheme\"))", e.text)
+			}
+			return nil, false, nil
+		}
+		arg := e.args[1]
+		scheme, builtIn := "", (arg.kind == 'r' || arg.kind == 's') && arg.text == "sector"
+		if arg.kind == 'c' && arg.text == "sector" {
+			if len(arg.args) != 1 {
+				return nil, true, c.error(path, arg, "sector expects one classification scheme name")
+			}
+			var err error
+			if scheme, err = c.stringArg(path, arg.args[0], "sector scheme"); err != nil {
+				return nil, true, err
+			}
+		} else if !ranked || !builtIn {
+			if ranked {
+				return nil, true, c.error(path, arg, "%s expects sector or sector(\"scheme\") as its group", e.text)
+			}
+			return nil, false, nil // built-in sector forms are lowered by sectorOrQuantileCall
+		}
+		if c.tfOverride != "" && scheme != "" {
+			return nil, true, c.error(path, e, "membership sectors are sampled on the decision grid and cannot be used inside mtf.asof")
+		}
+		x, err := c.lower(path, e.args[0])
+		if err != nil {
+			return nil, true, err
+		}
+		switch e.text {
+		case "group.demean":
+			return factor.SectorDemeanBy(x, scheme), true, nil
+		case "group.zscore":
+			return factor.SectorZScoreBy(x, scheme), true, nil
+		case "group.rank":
+			return factor.SectorRankBy(x, scheme), true, nil
+		}
+		return factor.SectorPctRankBy(x, scheme), true, nil
+	}
+	return nil, false, nil
+}

@@ -336,7 +336,7 @@ func newDashboardClientIO(session *Session, addr, aesKey string) (*utils2.Client
 }
 
 func getSessionSecret(proxy string) (string, *errs.Error) {
-	return getSessionSecretForName(proxy, config.Name)
+	return getSessionSecretForName(proxy, defaultConfig().Name)
 }
 
 func getSessionSecretForName(proxy, name string) (string, *errs.Error) {

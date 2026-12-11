@@ -34,8 +34,8 @@ func TestNewStrategyRequireReturnsBadConfigAndDoesNotPolluteCache(t *testing.T) 
 		t.Fatalf("NewStrategyChecked error = code %d short %q", err.Code, err.Short())
 	}
 
-	if stgy, err := NewChecked(badPol); stgy != nil || err == nil || err.Code != core.ErrBadConfig {
-		t.Fatalf("NewChecked(badPol) = (%v, %v), want nil and BadConfig", stgy, err)
+	if err := CheckPolicy(badPol); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("CheckPolicy(badPol) = %v, want BadConfig", err)
 	}
 
 	goodPol := &config.RunPolicyConfig{
@@ -77,12 +77,12 @@ func TestUnknownStrategyReturnsBadConfigDuringPairScoring(t *testing.T) {
 	const name = "ma:demo"
 	cfg := &config.Config{RunPolicy: []*config.RunPolicyConfig{{Name: name, RunTimeframes: []string{"1h"}}}}
 	state := NewState()
-	if _, err := calcPairTfScoresWithConfig(state, cfg, nil, nil, 0, []string{"BTC/USDT:USDT"}); err == nil ||
+	if _, err := calcPairTfScoresWithConfig(state, cfg, nil, nil, 0, []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT:USDT"}}); err == nil ||
 		err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "strategy not found: "+name) {
 		t.Fatalf("pair scoring error = %v, want BadConfig for %s", err, name)
 	}
-	if _, err := NewChecked(cfg.RunPolicy[0]); err == nil || err.Code != core.ErrBadConfig {
-		t.Fatalf("legacy constructor error = %v, want BadConfig", err)
+	if err := CheckPolicy(cfg.RunPolicy[0]); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("policy check error = %v, want BadConfig", err)
 	}
 }
 
@@ -141,7 +141,7 @@ func TestRuntimeErrorsInConstructorAreNeverClassifiedAsBadConfig(t *testing.T) {
 					if label == "NewStrategyChecked" {
 						_, _ = state.NewStrategyChecked(pol)
 					} else {
-						_, _ = NewChecked(pol)
+						_ = CheckPolicy(pol)
 					}
 				}()
 				if recovered == nil {
@@ -174,23 +174,21 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 	}
 	defer runtimeCore.Close()
 	runtimeCore.SetRunMode(core.RunModeBackTest)
-	runtimeCore.ExgName, runtimeCore.Market = "binance", "linear"
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 
-	symbols := orm.NewSymbolStateWithIdentity("binance", "linear")
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{
-		{ID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT", ListMs: 1_600_000_000_000},
-		{ID: 2, Exchange: "binance", Market: "linear", Symbol: "ETH/USDT:USDT", ListMs: 1_600_000_000_000},
+	symbols := orm.NewCatalogForVenue("binance")
+	if err := symbols.SetInstruments([]*orm.Instrument{
+		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 1_600_000_000_000},
+		{ID: 2, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT", ListMs: 1_600_000_000_000},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
 	t.Run("policy level Require failure", func(t *testing.T) {
 		cfg := &config.Config{
-			Exchange:      &config.ExchangeConfig{Name: "binance"},
-			MarketType:    "linear",
-			StakeCurrency: []string{"USDT"},
+			Markets:       config.SingleMarket("crypto", "binance", "linear"),
+			BaseCurrency:  "USDT",
 			RunTimeframes: []string{"1h"},
 			Pairs:         []string{"BTC/USDT:USDT"},
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
@@ -203,13 +201,13 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 
-		if _, err := CalcPairTfScoresWithState(strategyState, symbols, nil, cfg.Pairs); err == nil ||
+		if _, err := CalcPairTfScoresWithState(strategyState, symbols, nil, pairsOf(symbols, cfg.Pairs)); err == nil ||
 			err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "[BadConfig] require fast < slow") {
 			t.Fatalf("CalcPairTfScoresWithState error = %v, want BadConfig", err)
 		}
 
-		tfScores := map[string]map[string]float64{"BTC/USDT:USDT": {"1h": 1}}
-		_, _, err := LoadStratJobsWithState(strategyState, runtimeCore, symbols, cfg.Pairs, tfScores, orders)
+		tfScores := map[int32]map[string]float64{1: {"1h": 1}}
+		_, _, err := LoadStratJobsWithState(strategyState, runtimeCore, symbols, pairsOf(symbols, cfg.Pairs), tfScores, orders)
 		if err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "[BadConfig] require fast < slow (got 40 >= 20)") {
 			t.Fatalf("LoadStratJobsWithState error = %v, want BadConfig", err)
 		}
@@ -228,9 +226,8 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 
 	t.Run("pair_params override Require failure", func(t *testing.T) {
 		cfg := &config.Config{
-			Exchange:      &config.ExchangeConfig{Name: "binance"},
-			MarketType:    "linear",
-			StakeCurrency: []string{"USDT"},
+			Markets:       config.SingleMarket("crypto", "binance", "linear"),
+			BaseCurrency:  "USDT",
 			RunTimeframes: []string{"1h"},
 			Pairs:         []string{"BTC/USDT:USDT", "ETH/USDT:USDT"},
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
@@ -246,13 +243,23 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 
-		tfScores := map[string]map[string]float64{
-			"BTC/USDT:USDT": {"1h": 1},
-			"ETH/USDT:USDT": {"1h": 1},
-		}
-		_, _, err := LoadStratJobsWithState(strategyState, runtimeCore, symbols, cfg.Pairs, tfScores, orders)
+		tfScores := map[int32]map[string]float64{1: {"1h": 1}, 2: {"1h": 1}}
+		_, _, err := LoadStratJobsWithState(strategyState, runtimeCore, symbols, pairsOf(symbols, cfg.Pairs), tfScores, orders)
 		if err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "[BadConfig] require fast < slow (got 50 >= 25)") {
 			t.Fatalf("pair_params LoadStratJobsWithState error = %v, want BadConfig", err)
 		}
 	})
+}
+
+// pairsOf resolves symbol names to the catalog's instruments.
+func pairsOf(symbols *orm.Catalog, names []string) []*orm.Instrument {
+	items := make([]*orm.Instrument, 0, len(names))
+	for _, name := range names {
+		ins, err := symbols.Lookup(name)
+		if err != nil {
+			panic(err)
+		}
+		items = append(items, ins)
+	}
+	return items
 }

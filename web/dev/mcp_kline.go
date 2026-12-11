@@ -20,7 +20,7 @@ const (
 var mcpKlineTF = regexp.MustCompile(`^[1-9]\d{0,3}[smhdw]$`)
 
 type mcpKlineArgs struct {
-	Exchange  string `json:"exchange" jsonschema:"Exchange name, for example binance"`
+	Market    string `json:"market,omitempty" jsonschema:"Market label of this runtime; omit to look the symbol up in every market"`
 	Symbol    string `json:"symbol" jsonschema:"Symbol such as BTC/USDT:USDT"`
 	Timeframe string `json:"timeframe" jsonschema:"Timeframe such as 1m, 1h, 1d"`
 	FromMS    int64  `json:"from_ms"`
@@ -57,15 +57,16 @@ func validMCPKlineRange(symbol, tf string, from, to int64) error {
 func (s *DevServer) registerMCPKline(r *mcp.Registry) {
 	mcp.Register(r, "get_kline", "Read adjusted K-line candles of one symbol from the local data store. Use it to inspect price context around a signal or gap; keep the range within 1500 bars", mcp.Read,
 		func(ctx context.Context, args mcpKlineArgs, _ *mcp.Source) (any, error) {
-			if strings.TrimSpace(args.Exchange) == "" || len(args.Exchange) > 64 {
-				return nil, mcpError("validation", "exchange", "expected an exchange name")
+			if len(args.Market) > 64 {
+				return nil, mcpError("validation", "market", "expected a market label")
 			}
 			if err := validMCPKlineRange(args.Symbol, args.Timeframe, args.FromMS, args.ToMS); err != nil {
 				return nil, err
 			}
-			return mcp.CallFiber(ctx, base.HistHandler(s.Data), mcp.FiberCall{Query: url.Values{
-				"exchange": {args.Exchange}, "symbol": {args.Symbol}, "timeframe": {args.Timeframe},
-				"from": {strconv.FormatInt(args.FromMS, 10)}, "to": {strconv.FormatInt(args.ToMS, 10)}}})
+			query := url.Values{"symbol": {args.Symbol}, "timeframe": {args.Timeframe},
+				"from": {strconv.FormatInt(args.FromMS, 10)}, "to": {strconv.FormatInt(args.ToMS, 10)}}
+			setQuery(query, "market", strings.TrimSpace(args.Market))
+			return mcp.CallFiber(ctx, base.HistHandler(s.Data), mcp.FiberCall{Query: query})
 		})
 	mcp.Register(r, "get_indicator_catalog", "List the cloud indicators that calc_indicator can compute", mcp.Read,
 		func(ctx context.Context, _ struct{}, _ *mcp.Source) (any, error) {

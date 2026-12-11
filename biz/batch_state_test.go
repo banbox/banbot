@@ -18,8 +18,31 @@ import (
 
 const fireAllBatchMS = int64(^uint64(0) >> 1)
 
+var (
+	batchSidMu sync.Mutex
+	batchSids  = map[string]int32{}
+)
+
+func batchTestSid(symbol string) int32 {
+	batchSidMu.Lock()
+	defer batchSidMu.Unlock()
+	if sid, ok := batchSids[symbol]; ok {
+		return sid
+	}
+	sid := int32(len(batchSids) + 1)
+	batchSids[symbol] = sid
+	return sid
+}
+
 func batchTestJob(strategy *strat.TradeStrat, symbol string) *strat.StratJob {
-	return &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Symbol: &orm.ExSymbol{Symbol: symbol}}
+	// every symbol is its own instrument: a batch task is keyed by the instrument id
+	return &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Ins: &orm.Instrument{ID: batchTestSid(symbol), Symbol: symbol}}
+}
+
+// batchTestDeps is the smallest runtime that can schedule and fire batches:
+// a clock for admission plus the order and trading state of the fire path.
+func batchTestDeps() *RuntimeDeps {
+	return &RuntimeDeps{Clock: btime.NewClockState(true, nil), Orders: ormo.NewOrderState(), Trading: NewTradingState()}
 }
 
 type batchRuntimeOrderMgr struct {
@@ -33,14 +56,15 @@ func (m *batchRuntimeOrderMgr) ProcessOrders(*strat.StratJob) ([]*ormo.InOutOrde
 }
 
 func TestBatchStatesAreIsolated(t *testing.T) {
+	deps := batchTestDeps()
 	first, second := strat.NewBatchState(), strat.NewBatchState()
 	var firstCalls, secondCalls int
 	firstStrategy := &strat.TradeStrat{Name: "first", OnBatchJobs: func([]*strat.StratJob) { firstCalls++ }}
 	secondStrategy := &strat.TradeStrat{Name: "second", OnBatchJobs: func([]*strat.StratJob) { secondCalls++ }}
-	AddBatchJobWithState(first, "default", "1m", batchTestJob(firstStrategy, "BTC/USDT"), nil)
-	AddBatchJobWithState(second, "default", "1m", batchTestJob(secondStrategy, "ETH/USDT"), nil)
+	AddBatchJobWithRuntimeDeps(deps, first, "default", "1m", batchTestJob(firstStrategy, "BTC/USDT"), nil)
+	AddBatchJobWithRuntimeDeps(deps, second, "default", "1m", batchTestJob(secondStrategy, "ETH/USDT"), nil)
 
-	TryFireBatchesWithState(first, fireAllBatchMS, true)
+	TryFireBatchesWithRuntimeDeps(deps, first, fireAllBatchMS, true)
 	if firstCalls != 1 || secondCalls != 0 || first.PendingCount() != 0 || second.PendingCount() != 1 {
 		t.Fatalf("states leaked: calls=%d/%d pending=%d/%d", firstCalls, secondCalls, first.PendingCount(), second.PendingCount())
 	}
@@ -104,37 +128,33 @@ func TestTraderZeroValueBatchStateInitializesOnceConcurrently(t *testing.T) {
 	}
 }
 
-func TestTypedBatchAPIsDoNotFallbackToLegacyState(t *testing.T) {
-	strat.LegacyBatchState().Reset()
-	t.Cleanup(strat.LegacyBatchState().Reset)
-	strategy := &strat.TradeStrat{Name: "typed-nil"}
+// A nil batch state queues and fires nothing: there is no process-wide batch
+// queue behind it.
+func TestTypedBatchAPIsIgnoreNilBatchState(t *testing.T) {
+	fired := 0
+	strategy := &strat.TradeStrat{Name: "typed-nil", OnBatchJobs: func([]*strat.StratJob) { fired++ }}
 	job := batchTestJob(strategy, "BTC/USDT")
 
-	AddBatchJobWithState(nil, "default", "1m", job, nil)
-	if got := strat.LegacyBatchState().PendingCount(); got != 0 {
-		t.Fatalf("nil typed state touched legacy queue: pending=%d", got)
-	}
-	if got := TryFireBatchesWithState(nil, fireAllBatchMS, true); got != 0 {
-		t.Fatalf("nil typed state fired legacy queue: wait=%d", got)
+	deps := batchTestDeps()
+	AddBatchJobWithRuntimeDeps(deps, nil, "default", "1m", job, nil)
+	if got := TryFireBatchesWithRuntimeDeps(deps, nil, fireAllBatchMS, true); got != 0 || fired != 0 {
+		t.Fatalf("nil batch state queued or fired a task: wait=%d fired=%d", got, fired)
 	}
 }
 
 func TestRuntimeBatchPathUsesTypedOrderManager(t *testing.T) {
-	oldManagers := accOdMgrs
-	accOdMgrs = make(map[string]IOrderMgr)
-	t.Cleanup(func() { accOdMgrs = oldManagers })
-
 	state := strat.NewBatchState()
 	manager := &batchRuntimeOrderMgr{}
 	trading := NewTradingState()
 	trading.SetOrderManager("typed-account", manager)
 	deps := &RuntimeDeps{
+		Clock:          btime.NewClockState(true, nil),
 		Orders:         ormo.NewOrderState(),
 		Trading:        trading,
 		DefaultAccount: "typed-account",
 	}
 	strategy := &strat.TradeStrat{Name: "typed-runtime-batch", OnBatchJobs: func([]*strat.StratJob) {}}
-	AddBatchJobWithState(state, "typed-account", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
+	AddBatchJobWithRuntimeDeps(deps, state, "typed-account", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 
 	TryFireBatchesWithRuntimeDeps(deps, state, fireAllBatchMS, false)
 
@@ -144,29 +164,27 @@ func TestRuntimeBatchPathUsesTypedOrderManager(t *testing.T) {
 }
 
 func TestRuntimeBatchPathDoesNotFallbackWhenTypedStateIsIncomplete(t *testing.T) {
-	oldManagers := accOdMgrs
-	legacyManager := &batchRuntimeOrderMgr{}
-	accOdMgrs = map[string]IOrderMgr{"legacy-account": legacyManager}
-	t.Cleanup(func() { accOdMgrs = oldManagers })
-
 	state := strat.NewBatchState()
 	var callbackCalls int
 	strategy := &strat.TradeStrat{
 		Name:        "incomplete-runtime-batch",
 		OnBatchJobs: func([]*strat.StratJob) { callbackCalls++ },
 	}
-	AddBatchJobWithState(state, "legacy-account", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
+	AddBatchJobWithRuntimeDeps(batchTestDeps(), state, "other-account", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 
-	if got := TryFireBatchesWithRuntimeDeps(&RuntimeDeps{}, state, fireAllBatchMS, false); got != 0 {
-		t.Fatalf("incomplete runtime returned wait count %d, want 0", got)
-	}
-	if callbackCalls != 0 || legacyManager.calls != 0 || state.PendingCount() != 1 {
-		t.Fatalf("incomplete runtime touched another state: callbacks=%d manager=%d pending=%d",
-			callbackCalls, legacyManager.calls, state.PendingCount())
+	// Neither a runtime without order/trading state nor a missing runtime may fire the queue.
+	for name, deps := range map[string]*RuntimeDeps{"incomplete": {}, "nil": nil} {
+		if got := TryFireBatchesWithRuntimeDeps(deps, state, fireAllBatchMS, false); got != 0 {
+			t.Fatalf("%s runtime returned wait count %d, want 0", name, got)
+		}
+		if callbackCalls != 0 || state.PendingCount() != 1 {
+			t.Fatalf("%s runtime fired the queue: callbacks=%d pending=%d", name, callbackCalls, state.PendingCount())
+		}
 	}
 }
 
 func TestBatchStateConcurrentAdd(t *testing.T) {
+	deps := batchTestDeps()
 	state := strat.NewBatchState()
 	var fired atomic.Int64
 	strategy := &strat.TradeStrat{Name: "concurrent", OnBatchJobs: func(jobs []*strat.StratJob) {
@@ -178,29 +196,30 @@ func TestBatchStateConcurrentAdd(t *testing.T) {
 		wg.Add(1)
 		go func(index int) {
 			defer wg.Done()
-			AddBatchJobWithState(state, "default", "1m", batchTestJob(strategy, fmt.Sprintf("PAIR-%d", index)), nil)
+			AddBatchJobWithRuntimeDeps(deps, state, "default", "1m", batchTestJob(strategy, fmt.Sprintf("PAIR-%d", index)), nil)
 		}(i)
 	}
 	wg.Wait()
-	TryFireBatchesWithState(state, fireAllBatchMS, true)
+	TryFireBatchesWithRuntimeDeps(deps, state, fireAllBatchMS, true)
 	if got := fired.Load(); got != jobCount {
 		t.Fatalf("fired jobs = %d, want %d", got, jobCount)
 	}
 }
 
 func TestBatchCallbackCanReenterSameState(t *testing.T) {
+	deps := batchTestDeps()
 	state := strat.NewBatchState()
 	reentered := make(chan struct{})
 	nextStrategy := &strat.TradeStrat{Name: "next", OnBatchJobs: func([]*strat.StratJob) {}}
 	strategy := &strat.TradeStrat{Name: "reenter"}
 	strategy.OnBatchJobs = func([]*strat.StratJob) {
-		AddBatchJobWithState(state, "default", "1m", batchTestJob(nextStrategy, "ETH/USDT"), nil)
+		AddBatchJobWithRuntimeDeps(deps, state, "default", "1m", batchTestJob(nextStrategy, "ETH/USDT"), nil)
 		close(reentered)
 	}
-	AddBatchJobWithState(state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
+	AddBatchJobWithRuntimeDeps(deps, state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 	done := make(chan struct{})
 	go func() {
-		TryFireBatchesWithState(state, fireAllBatchMS, true)
+		TryFireBatchesWithRuntimeDeps(deps, state, fireAllBatchMS, true)
 		close(done)
 	}()
 	select {
@@ -218,14 +237,14 @@ func TestBatchCallbackCanReenterSameState(t *testing.T) {
 	}
 }
 
-func TestLegacyBatchFacadeStillWorks(t *testing.T) {
-	strat.LegacyBatchState().Reset()
-	t.Cleanup(strat.LegacyBatchState().Reset)
-	var calls int
-	strategy := &strat.TradeStrat{Name: "legacy", OnBatchJobs: func([]*strat.StratJob) { calls++ }}
-	AddBatchJob("default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
-	TryFireBatches(fireAllBatchMS, true)
-	if calls != 1 || strat.LegacyBatchState().PendingCount() != 0 {
-		t.Fatalf("legacy facade calls=%d pending=%d", calls, strat.LegacyBatchState().PendingCount())
+// A batch task cannot be scheduled without a runtime clock: there is no
+// process-wide clock or batch queue to fall back to.
+func TestBatchAdmissionRequiresRuntimeClock(t *testing.T) {
+	state := strat.NewBatchState()
+	strategy := &strat.TradeStrat{Name: "no-runtime", OnBatchJobs: func([]*strat.StratJob) {}}
+	AddBatchJobWithRuntimeDeps(nil, state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
+	AddBatchJobWithRuntimeDeps(&RuntimeDeps{}, state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
+	if state.PendingCount() != 0 {
+		t.Fatalf("clock-less admission queued a task: pending=%d", state.PendingCount())
 	}
 }

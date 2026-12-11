@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/utils"
@@ -69,44 +67,27 @@ type WsSymbol struct {
 	ArchiveURL string
 }
 
-func (info *WsSymbol) FillDefaults() *errs.Error {
-	return info.fillDefaults(nil)
-}
-
 func (info *WsSymbol) fillDefaults(deps *RuntimeDeps) *errs.Error {
 	if info == nil {
 		return errs.NewMsg(errs.CodeParamInvalid, "ws symbol is nil")
 	}
-	runtimeExg, runtimeMarket := "", ""
-	if deps != nil {
-		runtimeExg, runtimeMarket = deps.identity()
-		if runtimeExg == "" || runtimeMarket == "" {
-			return errs.NewMsg(core.ErrBadConfig, "complete runtime exchange and market identity is required")
-		}
-		if info.ExgId != "" && info.ExgId != runtimeExg {
-			return errs.NewMsg(core.ErrBadConfig, "ws symbol exchange %q does not match runtime %q", info.ExgId, runtimeExg)
-		}
-		if info.Market != "" && info.Market != runtimeMarket {
-			return errs.NewMsg(core.ErrBadConfig, "ws symbol market %q does not match runtime %q", info.Market, runtimeMarket)
-		}
-		info.ExgId = runtimeExg
+	// the identity of the market that serves the symbol
+	deps = deps.ForSymbol(info.Symbol)
+	runtimeExg, runtimeMarket := deps.identity()
+	if runtimeExg == "" || runtimeMarket == "" {
+		return errs.NewMsg(core.ErrBadConfig, "complete runtime exchange and market identity is required")
 	}
-	if deps == nil && info.ExgId == "" {
-		info.ExgId = config.Exchange.Name
+	if info.ExgId != "" && info.ExgId != runtimeExg {
+		return errs.NewMsg(core.ErrBadConfig, "ws symbol exchange %q does not match runtime %q", info.ExgId, runtimeExg)
 	}
+	if info.Market != "" && info.Market != runtimeMarket {
+		return errs.NewMsg(core.ErrBadConfig, "ws symbol market %q does not match runtime %q", info.Market, runtimeMarket)
+	}
+	info.ExgId = runtimeExg
 	if info.RawSymbol == "" || info.Market == "" {
-		var exchange banexg.BanExchange
-		var err *errs.Error
-		if deps == nil {
-			exchange, err = exg.GetWith(info.ExgId, info.Market, "")
-		} else {
-			exchange = deps.exchange()
-			if exchange == nil {
-				return errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
-			}
-		}
-		if err != nil {
-			return err
+		exchange := deps.exchange()
+		if exchange == nil {
+			return errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
 		}
 		mkt, err := exchange.GetMarket(info.Symbol)
 		if err != nil {
@@ -115,7 +96,7 @@ func (info *WsSymbol) fillDefaults(deps *RuntimeDeps) *errs.Error {
 		if mkt == nil {
 			return errs.NewMsg(core.ErrInvalidSymbol, "market %q was not resolved", info.Symbol)
 		}
-		if deps != nil && mkt.Type != runtimeMarket {
+		if mkt.Type != runtimeMarket {
 			return errs.NewMsg(core.ErrBadConfig, "resolved market %q does not match runtime %q", mkt.Type, runtimeMarket)
 		}
 		info.Market = mkt.Type
@@ -161,45 +142,19 @@ func (info *WsSymbol) archiveURLForDeps(deps *RuntimeDeps) (string, *errs.Error)
 	if info.ArchiveURL != "" {
 		return info.ArchiveURL, nil
 	}
-	if deps != nil {
-		return exg.BuildArchiveURLForExchange(deps.exchange(), info.Market, info.dataType, info.RawSymbol, info.Date)
-	}
-	return exg.BuildArchiveURL(info.ExgId, info.Market, info.dataType, info.RawSymbol, info.Date)
-}
-
-func NewWsDataLoader() (*WsDataLoader, *errs.Error) {
-	return newWsDataLoader(nil)
+	return exg.BuildArchiveURLForExchange(deps.ForSymbol(info.Symbol).exchange(), info.Market, info.dataType, info.RawSymbol, info.Date)
 }
 
 // NewWsDataLoaderWithRuntimeDeps binds cache resolution, worker lifetime, and
-// HTTP requests to one runtime. A nil dependency set preserves the legacy
-// package facade.
+// HTTP requests to one runtime.
 func NewWsDataLoaderWithRuntimeDeps(deps *RuntimeDeps) (*WsDataLoader, *errs.Error) {
 	if deps == nil {
-		return NewWsDataLoader()
+		return nil, errs.NewMsg(core.ErrBadConfig, "ws data loader requires explicit runtime dependencies")
 	}
-	return newWsDataLoader(deps)
-}
-
-func newWsDataLoader(deps *RuntimeDeps) (*WsDataLoader, *errs.Error) {
 	client := banexg.NewHttpClient()
 	client.Timeout = 120 * time.Second
-	var parent context.Context
-	if deps == nil {
-		parent = core.Ctx
-	} else {
-		parent = deps.context()
-	}
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithCancel(parent)
-	var dataDir string
-	if deps == nil {
-		dataDir = config.GetDataDir()
-	} else {
-		dataDir = deps.dataDir()
-	}
+	ctx, cancel := context.WithCancel(deps.context())
+	dataDir := deps.dataDir()
 	loader := &WsDataLoader{
 		cacheDir:   filepath.Join(dataDir, "wscache"),
 		deps:       deps,
@@ -461,22 +416,11 @@ func (l *WsDataLoader) context() context.Context {
 	if l.ctx != nil {
 		return l.ctx
 	}
-	if l.deps != nil {
-		if ctx := l.deps.context(); ctx != nil {
-			return ctx
-		}
-	}
-	if core.Ctx != nil {
-		return core.Ctx
-	}
-	return context.Background()
+	return l.deps.context()
 }
 
 func (l *WsDataLoader) nowMS() int64 {
-	if l.deps != nil {
-		return l.deps.utcStamp()
-	}
-	return btime.UTCStamp()
+	return l.deps.utcStamp()
 }
 
 func (l *WsDataLoader) markTaskDone(info *WsSymbol, err *errs.Error) {

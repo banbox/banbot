@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -116,7 +116,7 @@ func TestDevOpenAPI(t *testing.T) {
 		}
 		request("/api/dev/series_ranges?sid=invalid", user, http.StatusBadRequest)
 		rangeSchema := ranges.Responses["200"].Content["application/json"].Schema
-		for _, rows := range [][]*orm.SeriesRangeSummary{nil, {{Symbol: &orm.ExSymbol{}}, {}}} {
+		for _, rows := range [][]*seriesRangeRow{nil, {{Symbol: &base.SymbolView{}}, {}}} {
 			body, err := json.Marshal(map[string]any{"data": rows, "total": int64(len(rows))})
 			if err != nil {
 				t.Fatal(err)

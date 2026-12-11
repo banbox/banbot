@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestPendingProtectionCheckpointRetainsTrailingAnchor(t *testing.T) {
@@ -289,7 +289,7 @@ func TestPendingRestingExitRevocationSettlesFinalFill(t *testing.T) {
 				finalSteps = 5
 			}
 			a.query = func(context.Context, string, string) (QueryResult, error) {
-				return QueryResult{Found: true, Complete: true, Authoritative: true, Canceled: true, Receipt: SubmitReceipt{ExchangeID: "exchange-resting-exit", Fills: []FillReport{{EventID: "exit-race", OrderID: order.ID, Steps: finalSteps, Price: intentPrice("110"), Cost: intentPrice("11").Mul(decimal.NewFromInt(finalSteps)), Cumulative: true, AtMS: 13}}}}, nil
+				return QueryResult{Found: true, Complete: true, Authoritative: true, Canceled: true, Receipt: SubmitReceipt{ExchangeID: "exchange-resting-exit", Fills: []FillReport{{EventID: "exit-race", OrderID: order.ID, Steps: finalSteps, Price: intentPrice("110"), Cost: intentPrice("11").Mul(dnum.NewFromInt(finalSteps)), Cumulative: true, AtMS: 13}}}}, nil
 			}
 			policy := OrderPolicy{Mode: ExchangeFirst}
 			requests := []PendingEntryRequest{{Order: pending, Instrument: ledgerInstrument(), Policy: policy}}

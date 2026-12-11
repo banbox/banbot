@@ -148,7 +148,7 @@ func TestBanexgPostOnlyRequiresProofAndDurableStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	venue.create = func(_ string, kind, _ string, _, price float64, params map[string]any) (*banexg.Order, *errs.Error) {
-		if kind != banexg.OdTypeLimitMaker || price != 99 {
+		if kind != banexg.OdTypeLimit || params[banexg.ParamPostOnly] != true || price != 99 {
 			t.Fatal("maker used taker order type", kind, price)
 		}
 		return &banexg.Order{ID: "maker-venue", ClientOrderID: params[banexg.ParamClientOrderId].(string)}, nil

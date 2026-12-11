@@ -57,19 +57,17 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		}
 		defer runtimeCore.Close()
 		runtimeCore.SetRunMode(core.RunModeBackTest)
-		runtimeCore.ExgName, runtimeCore.Market = "binance", "linear"
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(1_700_000_000_000)
-		symbols := orm.NewSymbolStateWithIdentity("binance", "linear")
-		if setErr := symbols.SetExSymbols([]*orm.ExSymbol{
-			{ID: 1, Exchange: "binance", Market: "linear", Symbol: "BTC/USDT:USDT", ListMs: 1_600_000_000_000},
+		symbols := orm.NewCatalogForVenue("binance")
+		if setErr := symbols.SetInstruments([]*orm.Instrument{
+			{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 1_600_000_000_000},
 		}); setErr != nil {
 			return setErr
 		}
 		cfg := &config.Config{
-			Exchange:      &config.ExchangeConfig{Name: "binance"},
-			MarketType:    "linear",
-			StakeCurrency: []string{"USDT"},
+			Markets:       config.SingleMarket("crypto", "binance", "linear"),
+			BaseCurrency:  "USDT",
 			RunTimeframes: []string{"1h"},
 			Pairs:         []string{"BTC/USDT:USDT"},
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
@@ -82,8 +80,9 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		}
 		orders := ormo.NewOrderState()
 		state.BindRuntimeOrders(orders)
-		tfScores := map[string]map[string]float64{"BTC/USDT:USDT": {"1h": 1}}
-		_, _, loadErr := strat.LoadStratJobsWithState(state, runtimeCore, symbols, cfg.Pairs, tfScores, orders)
+		btc := symbols.BySID(1)
+		tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1}}
+		_, _, loadErr := strat.LoadStratJobsWithState(state, runtimeCore, symbols, []*orm.Instrument{btc}, tfScores, orders)
 		if loadErr != nil {
 			return loadErr
 		}

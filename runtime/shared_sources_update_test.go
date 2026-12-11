@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banexg"
 )
 
 func TestDashboardFactorPairsFollowsCurrentGeneration(t *testing.T) {
@@ -81,7 +81,7 @@ func (p *replacementProducer) emit(sid int32, at int64, closed bool) error {
 		return err
 	}
 	for _, sub := range p.subs {
-		if sub.ExSymbol.ID == sid {
+		if sub.Ins.ID == sid {
 			return p.sink.Emit(sub, []*orm.DataRecord{{Sid: sid, TimeMS: at - 1, EndMS: at, Closed: closed, Values: map[string]any{"value": float64(sid), "price": 100.0, "custom": int64(9007199254740993), "null": nil}}})
 		}
 	}
@@ -175,14 +175,14 @@ func replacementConfig(t *testing.T, f *sharedTriggerFixture, source string, dat
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"value"}, Weights: map[string]float64{"value": 1}}
 	for sid, symbol := range c.Snapshot.SIDMap {
-		exchange, market := f.rt.Core.ExgName, f.rt.Core.Market
-		if exchange == "" {
-			exchange = "<runtime-unconfigured>"
+		exchange, kind := "<runtime-unconfigured>", orm.KindSpot
+		if refs := f.rt.Core.MarketRefs(); len(refs) > 0 {
+			exchange = refs[0].DataVenue
+			if banexg.IsContract(refs[0].Type) {
+				kind = orm.KindPerp
+			}
 		}
-		if market == "" {
-			market = "<runtime-unconfigured>"
-		}
-		if err := f.rt.Symbols.CacheExSymbolChecked(&orm.ExSymbol{ID: sid, Symbol: symbol, Exchange: exchange, Market: market}); err != nil {
+		if err := f.rt.Symbols.CacheChecked(&orm.Instrument{ID: sid, Symbol: symbol, Scope: exchange, Kind: kind}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,7 +259,7 @@ func TestLiveSubscriptionUpdatePreservesActiveOrdersAndNonzeroLots(t *testing.T)
 			streams := owner.Plan().Streams()
 			hasPrice, hasFunding, oldFactor := false, false, false
 			for _, stream := range streams {
-				if stream.Subscription.ExSymbol.ID != 1 {
+				if stream.Subscription.Ins.ID != 1 {
 					continue
 				}
 				switch stream.Subscription.Source {
@@ -641,7 +641,7 @@ func TestLiveSubscriptionSnapshotBoundarySerializesMutationAndCancellation(t *te
 	<-entered
 	mutated := make(chan error, 1)
 	go func() {
-		mutated <- f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "boundary-funding", Kind: execution.Funding, AccountDelta: decimal.NewFromInt(1), Postings: []execution.CashPosting{{Strategy: "ts", Amount: decimal.NewFromInt(1)}}, AtMS: 101})
+		mutated <- f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "boundary-funding", Kind: execution.Funding, AccountDelta: dnum.NewFromInt(1), Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(1)}}, AtMS: 101})
 	}()
 	select {
 	case <-mutated:
@@ -740,7 +740,7 @@ func TestLiveSubscriptionCandidateCancellationAndMetadataChangesKeepOldGeneratio
 					var rows []*orm.DataRecord
 					for i := 0; i < sub.WarmupNum; i++ {
 						at := to - int64(sub.WarmupNum-1-i)*10
-						rows = append(rows, &orm.DataRecord{Sid: sub.ExSymbol.ID, TimeMS: at - 1, EndMS: at, Closed: true, Values: map[string]any{"value": float64(i + 1)}})
+						rows = append(rows, &orm.DataRecord{Sid: sub.Ins.ID, TimeMS: at - 1, EndMS: at, Closed: true, Values: map[string]any{"value": float64(i + 1)}})
 					}
 					f.rt.Clock.SetTimeMS(to + 10)
 					return rows, nil
@@ -793,7 +793,7 @@ func TestLiveSubscriptionUpdateRejectsSharedLegacyBeforeCandidateStartup(t *test
 	registerReplacementSources(t, f, oldSource, nextSource, price)
 	oldCfg := replacementConfig(t, f, oldSource.name, []int32{1}, []int32{1})
 	owner := installReplacement(t, f, oldCfg, replacementEngine(t, f, oldCfg, &closedGridSink{}), replacementMapper)
-	f.rt.factorLegacySubs = []*strat.DataSub{{Source: oldSource.name, TimeFrame: "event", ExSymbol: f.rt.Symbols.GetSymbolByID(1), WarmupNum: 2}}
+	f.rt.factorLegacySubs = []*strat.DataSub{{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2}}
 	nextCfg := replacementConfig(t, f, nextSource.name, []int32{2}, []int32{1, 2})
 	next := replacementEngine(t, f, nextCfg, &closedGridSink{})
 	defer next.Stop()
@@ -853,7 +853,7 @@ func TestLiveSubscriptionUpdateRemovesSettledExecutionMembershipAndRejectsMissin
 					t.Fatalf("settled SID removal failed: committed=%v err=%v", committed, err)
 				}
 				for _, stream := range owner.Plan().Streams() {
-					if stream.Subscription.ExSymbol.ID == 1 {
+					if stream.Subscription.Ins.ID == 1 {
 						t.Fatal("settled SID left subscribed")
 					}
 				}
@@ -873,7 +873,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 	for _, failure := range []bool{false, true} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
-			rt, err := f.process.NewRuntime(Options{Mode: core.RunModeBackTest, Config: &config.Config{Exchange: &config.ExchangeConfig{Name: "observer"}, MarketType: "linear"}, Exchange: &observerRuntimeExchange{}, AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedOrderBridge: f.bridge})
+			rt, err := f.process.NewRuntime(Options{Mode: core.RunModeBackTest, Config: observerConfig(), Markets: observerMarkets(), AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedOrderBridge: f.bridge})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -882,7 +882,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 			oldSource, nextSource, price := &replacementSource{name: "old_signal"}, &replacementSource{name: "next_signal"}, &replacementSource{name: "price"}
 			registerReplacementSources(t, f, oldSource, nextSource, price)
 			oldCfg := replacementConfig(t, f, oldSource.name, []int32{1}, []int32{1})
-			legacySub := &strat.DataSub{Source: oldSource.name, TimeFrame: "event", ExSymbol: f.rt.Symbols.GetSymbolByID(1), WarmupNum: 2, Fields: []string{"value", "custom", "null"}}
+			legacySub := &strat.DataSub{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2, Fields: []string{"value", "custom", "null"}}
 			// Keep the source schema explicit even for arbitrary typed extras.
 			legacySub.Fields = []string{"value"}
 			warm, live := 0, 0

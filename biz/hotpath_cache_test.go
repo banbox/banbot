@@ -1,39 +1,12 @@
 package biz
 
 import (
-	"fmt"
-	"math"
 	"math/rand"
 	"slices"
 	"testing"
 
 	"github.com/banbox/banbot/orm/ormo"
 )
-
-// sumWalletMapCached must equal sumWalletMap bit for bit through any sequence of map edits.
-func TestSumWalletMapCachedMatchesSorted(t *testing.T) {
-	rng := rand.New(rand.NewSource(7))
-	values := map[string]float64{}
-	var cache []string
-	for step := 0; step < 3000; step++ {
-		key := fmt.Sprintf("k%d|%d", rng.Intn(40), rng.Intn(3))
-		switch rng.Intn(4) {
-		case 0:
-			delete(values, key)
-		case 1:
-			if len(values) > 0 && rng.Intn(10) == 0 {
-				values = map[string]float64{} // replaced map, like ItemWallet.Reset
-			}
-		default:
-			values[key] = (rng.Float64() - 0.5) * math.Pow(10, float64(rng.Intn(18)))
-		}
-		got := sumWalletMapCached(values, &cache)
-		want := sumWalletMap(values)
-		if math.Float64bits(got) != math.Float64bits(want) {
-			t.Fatalf("step %d: cached %.17g != sorted %.17g", step, got, want)
-		}
-	}
-}
 
 // idOrderCache must hand out the same sequence as sorting the input by ID, whatever the input order, set changes
 // and duplicate IDs, and never modify its input.
@@ -117,6 +90,7 @@ func TestCachedOpenOrdersMatchesNaiveSort(t *testing.T) {
 		return list
 	}
 	mgr := &OrderMgr{}
+	mgr.bindRuntimeDeps(*processDepsForTest(t))
 	open := map[int64]*ormo.InOutOrder{}
 	var next int64 = 1
 	rng := rand.New(rand.NewSource(5))

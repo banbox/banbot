@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 type hubLimitProvider struct {
@@ -35,7 +35,7 @@ func TestHubDefaultLimitPriceUsesAdapterLiquidityProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	paper, err := NewPaperAdapter(decimal.NewFromInt(1000), decimal.Zero, decimal.Zero)
+	paper, err := NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

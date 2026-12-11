@@ -97,7 +97,7 @@ func CompileNodes(spec Spec) (map[string]*factor.Node, error) {
 	}
 	for _, name := range names(spec.Bindings) {
 		b := spec.Bindings[name]
-		if !identifier(name) || name == "factor" || name == "param" || name == "label" || name == "ts" || name == "cs" || name == "group" || name == "mtf" || name == "ref" {
+		if !identifier(name) || name == "factor" || name == "param" || name == "label" || name == "ts" || name == "cs" || name == "group" || name == "mtf" || name == "ref" || reservedSideAlias(name) {
 			return nil, fmt.Errorf("bindings.%s: invalid or reserved alias", name)
 		}
 		if strings.TrimSpace(b.Source) == "" || strings.TrimSpace(b.TimeFrame) == "" {
@@ -279,6 +279,12 @@ func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
 			return nil, c.error(path, e, "%s shorthand requires a \"kline\" binding", e.text)
 		}
 		parts := strings.Split(e.text, ".")
+		if leaf, isFin, problem := finReference(parts); isFin {
+			if problem != "" {
+				return nil, c.error(path, e, "%s", problem)
+			}
+			return c.finNode(path, e, leaf, "", 0)
+		}
 		if len(parts) != 2 {
 			return nil, c.error(path, e, "expected alias.field, factor.name or param.name")
 		}
@@ -344,6 +350,9 @@ func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
 
 func (c *compiler) call(path string, e *expression) (*factor.Node, error) {
 	if n, handled, err := c.mtfOrRefCall(path, e); handled {
+		return n, err
+	}
+	if n, handled, err := c.sideCall(path, e); handled {
 		return n, err
 	}
 	if n, handled, err := c.indicatorCall(path, e); handled {

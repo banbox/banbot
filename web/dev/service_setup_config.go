@@ -2,6 +2,7 @@ package dev
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banexg"
+	"github.com/banbox/banbot/core"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
 )
@@ -34,17 +35,19 @@ func setupFields() []setupField {
 		{Key: "database.db_type", Kind: "select", Group: "database", Effect: "restart", Options: []string{"", "questdb", "timescale"}},
 		{Key: "database.max_pool_size", Kind: "number", Group: "database", Effect: "restart"},
 		{Key: "database.auto_create", Kind: "boolean", Group: "database", Effect: "restart"},
-		{Key: "exchange.name", Kind: "text", Group: "market", Effect: "restart"},
-		{Key: "market_type", Kind: "select", Group: "market", Effect: "restart", Options: []string{banexg.MarketSpot, banexg.MarketMargin, banexg.MarketLinear, banexg.MarketInverse, banexg.MarketOption}},
-		{Key: "contract_type", Kind: "select", Group: "market", Effect: "restart", Options: []string{"", banexg.MarketSwap, banexg.MarketFuture}},
+		// market.label selects the entry of `markets` the market fields edit (as account.name does for accounts)
+		{Key: "market.label", Kind: "text", Group: "market", Effect: "restart"},
+		{Key: "market.venue", Kind: "text", Group: "market", Effect: "restart"},
+		{Key: "market.type", Kind: "select", Group: "market", Effect: "restart", Options: append([]string{""}, config.MarketTypes...)},
 		{Key: "account.name", Kind: "text", Group: "account", Effect: "restart"},
+		{Key: "account.venue", Kind: "text", Group: "account", Effect: "restart"},
 		{Key: "account.no_trade", Kind: "boolean", Group: "account", Effect: "restart"},
 		{Key: "account.api_key", Kind: "secret", Group: "account", Effect: "restart"},
 		{Key: "account.api_secret", Kind: "secret", Group: "account", Effect: "restart"},
 		{Key: "display_timezone", Kind: "text", Group: "display", Effect: "restart"},
 		{Key: "time_start", Kind: "text", Group: "backtest", Effect: "next_run"},
 		{Key: "time_end", Kind: "text", Group: "backtest", Effect: "next_run"},
-		{Key: "stake_currency", Kind: "text", Group: "backtest", Effect: "restart"},
+		{Key: "base_currency", Kind: "text", Group: "backtest", Effect: "restart"},
 		{Key: "stake_amount", Kind: "number", Group: "backtest", Effect: "next_run"},
 		{Key: "bt_strict", Kind: "boolean", Group: "backtest", Effect: "next_run"},
 		{Key: "bt_no_kline_download", Kind: "boolean", Group: "backtest", Effect: "next_run"},
@@ -152,34 +155,76 @@ func (d *setupDraft) accounts() []string {
 	return keys
 }
 
-func (d *setupDraft) exchangeName() string {
-	node, _ := d.lookup("exchange", "name")
-	if node == nil || node.Kind != yaml.ScalarNode {
-		return ""
+// setupMarketLabel is the shape of a `markets` label (config.NormalizeMarkets enforces the same).
+var setupMarketLabel = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// markets lists the labels of `markets` over every layer, sorted.
+func (d *setupDraft) markets() []string {
+	names := map[string]bool{}
+	for _, layer := range d.layers() {
+		node := setupLookup(layer.root, []string{"markets"})
+		if node != nil && node.Kind == yaml.MappingNode {
+			for i := 0; i < len(node.Content); i += 2 {
+				if name := node.Content[i].Value; setupMarketLabel.MatchString(name) {
+					names[name] = true
+				}
+			}
+		}
 	}
-	return node.Value
+	return slices.Sorted(maps.Keys(names))
 }
 
-func setupFieldPath(key, account, exchange string) []string {
+// marketLabel is the market the structured form edits: the requested label, else the first configured one.
+func (d *setupDraft) marketLabel(requested string) string {
+	if requested != "" {
+		return requested
+	}
+	if labels := d.markets(); len(labels) > 0 {
+		return labels[0]
+	}
+	return ""
+}
+
+// marketDataVenue is the data venue of a market of the draft: `data`, else `venue`.
+func (d *setupDraft) marketDataVenue(label string) string {
+	if venue := d.expanded("markets", label, "data"); venue != "" {
+		return venue
+	}
+	return d.expanded("markets", label, "venue")
+}
+
+// marketRefs describes the markets of the draft for status payloads.
+func (d *setupDraft) marketRefs() []core.MarketRef {
+	refs := []core.MarketRef{}
+	for _, label := range d.markets() {
+		venue := d.expanded("markets", label, "venue")
+		ref := core.MarketRef{Label: label, Profile: d.expanded("markets", label, "profile"),
+			DataVenue: d.marketDataVenue(label), TradeVenue: d.expanded("markets", label, "broker"),
+			Type: d.expanded("markets", label, "type")}
+		if ref.TradeVenue == "" {
+			ref.TradeVenue = venue
+		}
+		refs = append(refs, ref)
+	}
+	return refs
+}
+
+func setupFieldPath(key, account, market string) []string {
 	switch key {
-	case "account.name":
+	case "account.name", "market.label":
 		return nil
-	case "account.no_trade":
-		return []string{"accounts", account, "no_trade"}
+	case "account.no_trade", "account.venue":
+		return []string{"accounts", account, strings.TrimPrefix(key, "account.")}
 	case "account.api_key", "account.api_secret":
-		return []string{"accounts", account, exchange, "prod", strings.TrimPrefix(key, "account.")}
+		return []string{"accounts", account, "prod", strings.TrimPrefix(key, "account.")}
+	case "market.venue", "market.type":
+		return []string{"markets", market, strings.TrimPrefix(key, "market.")}
 	default:
 		return strings.Split(key, ".")
 	}
 }
 
 func readSetupValue(field setupField, node *yaml.Node) any {
-	if field.Key == "stake_currency" && node != nil && node.Kind == yaml.SequenceNode {
-		var values []string
-		if node.Decode(&values) == nil {
-			return strings.Join(values, ", ")
-		}
-	}
 	if node == nil || node.Kind != yaml.ScalarNode || node.Tag == "!!null" {
 		return nil
 	}
@@ -206,7 +251,7 @@ func readSetupValue(field setupField, node *yaml.Node) any {
 	return nil
 }
 
-func (s *DevServer) setupResponse(draft *setupDraft, account string) fiber.Map {
+func (s *DevServer) setupResponse(draft *setupDraft, account, market string) fiber.Map {
 	accounts := draft.accounts()
 	if account == "" {
 		account = "default"
@@ -214,7 +259,8 @@ func (s *DevServer) setupResponse(draft *setupDraft, account string) fiber.Map {
 			account = accounts[0]
 		}
 	}
-	exchange := draft.exchangeName()
+	markets := draft.markets()
+	market = draft.marketLabel(market)
 	var running *config.Config
 	if !s.setupOnly && s.Data != nil && s.Data.Config != nil {
 		running = s.Data.Config.View()
@@ -226,7 +272,15 @@ func (s *DevServer) setupResponse(draft *setupDraft, account string) fiber.Map {
 			field.Value, field.Options = account, accounts
 			continue
 		}
-		node, source := draft.lookup(setupFieldPath(field.Key, account, exchange)...)
+		if field.Key == "market.label" {
+			field.Value, field.Options = market, markets
+			continue
+		}
+		path := setupFieldPath(field.Key, account, market)
+		if field.Group == "market" && market == "" {
+			continue
+		}
+		node, source := draft.lookup(path...)
 		field.Value, field.Source = readSetupValue(*field, node), source
 		if field.Key == "account.no_trade" && !slices.Contains(accounts, account) && field.Value == nil {
 			field.Value = true
@@ -234,12 +288,12 @@ func (s *DevServer) setupResponse(draft *setupDraft, account string) fiber.Map {
 		if field.Key == "display_timezone" && s.setupArgs != nil && s.setupArgs.TimeZone != "" {
 			field.Source, field.Value = "--tz", s.setupArgs.TimeZone
 		}
-		field.Running = runningSetupValue(running, field.Key, account)
+		field.Running = runningSetupValue(running, field.Key, account, market)
 	}
 	return fiber.Map{"fields": fields, "digest": draft.digest, "setup_only": s.setupOnly}
 }
 
-func runningSetupValue(cfg *config.Config, key, account string) any {
+func runningSetupValue(cfg *config.Config, key, account, market string) any {
 	if cfg == nil {
 		return nil
 	}
@@ -252,14 +306,14 @@ func runningSetupValue(cfg *config.Config, key, account string) any {
 			"database.url": setupSecretValue(cfg.Database.Url), "database.db_type": cfg.Database.DbType,
 			"database.max_pool_size": cfg.Database.MaxPoolSize, "database.auto_create": cfg.Database.AutoCreate,
 		}[key]
-	case "exchange.name":
-		if cfg.Exchange != nil {
-			return cfg.Exchange.Name
+	case "market.venue":
+		if item := cfg.Markets[market]; item != nil {
+			return item.Venue
 		}
-	case "market_type":
-		return cfg.MarketType
-	case "contract_type":
-		return cfg.ContractType
+	case "market.type":
+		if item := cfg.Markets[market]; item != nil {
+			return item.Type
+		}
 	case "display_timezone":
 		return cfg.DisplayTimezone
 	case "time_start":
@@ -268,8 +322,8 @@ func runningSetupValue(cfg *config.Config, key, account string) any {
 		return cfg.TimeEnd
 	case "stake_amount":
 		return cfg.StakeAmount
-	case "stake_currency":
-		return strings.Join(cfg.StakeCurrency, ", ")
+	case "base_currency":
+		return cfg.BaseCurrency
 	case "bt_strict":
 		return cfg.BTStrict
 	case "bt_no_kline_download":
@@ -277,6 +331,10 @@ func runningSetupValue(cfg *config.Config, key, account string) any {
 	case "account.no_trade":
 		if item := cfg.Accounts[account]; item != nil {
 			return item.NoTrade
+		}
+	case "account.venue":
+		if item := cfg.Accounts[account]; item != nil {
+			return item.Venue
 		}
 	}
 	return nil
@@ -308,8 +366,12 @@ func validateSetupField(field setupField, value any) bool {
 			return slices.Contains(field.Options, text)
 		}
 		switch field.Key {
-		case "account.name", "exchange.name":
+		case "account.name", "market.venue":
 			return setupName.MatchString(text)
+		case "account.venue":
+			return text == "" || setupName.MatchString(text)
+		case "market.label":
+			return setupMarketLabel.MatchString(text)
 		case "display_timezone":
 			if text != "" {
 				_, err := time.LoadLocation(text)
@@ -320,8 +382,8 @@ func validateSetupField(field setupField, value any) bool {
 				_, err := btime.ParseTimeMSInLocation(text, time.UTC)
 				return err == nil
 			}
-		case "stake_currency":
-			return len(setupCurrencies(text)) != 0
+		case "base_currency":
+			return len(setupCurrencies(text)) == 1
 		case "database.url":
 			if text != "" && !setupEnvRef.MatchString(text) {
 				_, ok := parseSetupDBURL(text)
@@ -333,10 +395,13 @@ func validateSetupField(field setupField, value any) bool {
 	return false
 }
 
-func applySetupChanges(draft *setupDraft, changes map[string]any) (string, map[string]string) {
+// applySetupChanges writes the form changes into the local layer. It returns the account and the market label the
+// form edits.
+func applySetupChanges(draft *setupDraft, changes map[string]any) (string, string, map[string]string) {
 	errorsByKey := map[string]string{}
 	account, _ := changes["account.name"].(string)
-	var accountChanged bool
+	market, _ := changes["market.label"].(string)
+	var accountChanged, marketChanged bool
 	fields := setupFields()
 	starter := draft.starterFields()
 	for _, field := range starter {
@@ -350,13 +415,21 @@ func applySetupChanges(draft *setupDraft, changes map[string]any) (string, map[s
 				errorsByKey[field.Key] = "invalid"
 			}
 			accountChanged = accountChanged || field.Group == "account"
+			marketChanged = marketChanged || (field.Group == "market" && field.Key != "market.label")
 		}
 	}
 	if accountChanged && account == "" {
 		errorsByKey["account.name"] = "required"
 	}
+	if marketChanged && market == "" {
+		// a form that edits the only configured market need not name it
+		if market = draft.marketLabel(""); market == "" || len(draft.markets()) > 1 {
+			market = ""
+			errorsByKey["market.label"] = "required"
+		}
+	}
 	if len(errorsByKey) > 0 {
-		return account, errorsByKey
+		return account, market, errorsByKey
 	}
 	used := 0
 	priorAccounts := draft.accounts()
@@ -366,21 +439,14 @@ func applySetupChanges(draft *setupDraft, changes map[string]any) (string, map[s
 			continue
 		}
 		used++
-		path := setupFieldPath(field.Key, account, draft.exchangeName())
+		path := setupFieldPath(field.Key, account, market)
 		if len(path) == 0 {
-			continue
-		}
-		if field.Group == "account" && field.Kind == "secret" && !setupName.MatchString(path[2]) {
-			errorsByKey["exchange.name"] = "required"
 			continue
 		}
 		_, source := draft.lookup(path...)
 		if strings.HasPrefix(source, "--") {
 			errorsByKey[field.Key] = "conflict"
 			continue
-		}
-		if field.Key == "stake_currency" {
-			value = setupCurrencies(value.(string))
 		}
 		if err := setSetupValue(draft.local.root, path, value); err != nil {
 			errorsByKey[field.Key] = "invalid"
@@ -397,7 +463,7 @@ func applySetupChanges(draft *setupDraft, changes map[string]any) (string, map[s
 			}
 		}
 	}
-	return account, errorsByKey
+	return account, market, errorsByKey
 }
 
 func parseSetupDBURL(value string) (*url.URL, bool) {
@@ -451,7 +517,11 @@ func (s *DevServer) getSetupConfig(c *fiber.Ctx) error {
 	if err != nil {
 		return setupError(c, 400, err.Error(), nil)
 	}
-	return c.JSON(s.setupResponse(draft, account))
+	market := c.Query("market")
+	if market != "" && !setupMarketLabel.MatchString(market) {
+		return setupError(c, 400, "Invalid market label", map[string]string{"market.label": "invalid"})
+	}
+	return c.JSON(s.setupResponse(draft, account, market))
 }
 
 func readSetupChange(c *fiber.Ctx) (setupChangeRequest, bool) {
@@ -460,22 +530,22 @@ func readSetupChange(c *fiber.Ctx) (setupChangeRequest, bool) {
 	return request, ok
 }
 
-func (s *DevServer) setupCandidate(c *fiber.Ctx, request setupChangeRequest) (*setupDraft, string, error) {
+func (s *DevServer) setupCandidate(c *fiber.Ctx, request setupChangeRequest) (*setupDraft, [2]string, error) {
 	draft, err := s.loadSetupDraft()
 	if err != nil {
-		return nil, "", setupError(c, 400, err.Error(), nil)
+		return nil, [2]string{}, setupError(c, 400, err.Error(), nil)
 	}
 	if request.Digest == "" || request.Digest != draft.digest {
-		return nil, "", setupError(c, 409, "Configuration changed. Reload it before saving.", nil)
+		return nil, [2]string{}, setupError(c, 409, "Configuration changed. Reload it before saving.", nil)
 	}
-	account, invalid := applySetupChanges(draft, request.Changes)
+	account, market, invalid := applySetupChanges(draft, request.Changes)
 	if _, changed := request.Changes["display_timezone"]; changed && s.setupArgs != nil && s.setupArgs.TimeZone != "" {
 		invalid["display_timezone"] = "conflict"
 	}
 	if len(invalid) != 0 {
-		return nil, "", setupError(c, 400, "Check the identified fields", invalid)
+		return nil, [2]string{}, setupError(c, 400, "Check the identified fields", invalid)
 	}
-	return draft, account, nil
+	return draft, [2]string{account, market}, nil
 }
 
 func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
@@ -483,7 +553,7 @@ func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
 	if !ok {
 		return setupError(c, 400, "Invalid configuration request", nil)
 	}
-	draft, account, response := s.setupCandidate(c, request)
+	draft, selected, response := s.setupCandidate(c, request)
 	if draft == nil {
 		return response
 	}
@@ -500,7 +570,7 @@ func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
 			return setupError(c, 400, err.Error(), nil)
 		}
 	}
-	return c.JSON(s.setupResponse(draft, account))
+	return c.JSON(s.setupResponse(draft, selected[0], selected[1]))
 }
 
 func (s *DevServer) getSetupYAML(c *fiber.Ctx) error {

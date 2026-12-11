@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -25,40 +24,6 @@ type AccountMetrics struct {
 
 // FuncAccountMetrics reads the current account metrics for a job's account.
 type FuncAccountMetrics = func(account string) AccountMetrics
-
-var (
-	legacyAccountMetricsMu sync.RWMutex
-	legacyAccountMetrics   FuncAccountMetrics
-)
-
-// RegisterLegacyAccountMetrics installs the compatibility account reader used
-// only by legacy jobs that are not bound to an explicit Runtime.
-func RegisterLegacyAccountMetrics(reader FuncAccountMetrics) {
-	legacyAccountMetricsMu.Lock()
-	legacyAccountMetrics = reader
-	legacyAccountMetricsMu.Unlock()
-}
-
-func getLegacyAccountMetrics() FuncAccountMetrics {
-	legacyAccountMetricsMu.RLock()
-	reader := legacyAccountMetrics
-	legacyAccountMetricsMu.RUnlock()
-	return reader
-}
-
-// ObserveLegacyAccountEquity updates the High-Water Mark on the package-level
-// compatibility state.
-func ObserveLegacyAccountEquity(account string, equity float64) float64 {
-	return legacyState.ObserveAccountEquity(normalizeAccountPeakKey(account), equity)
-}
-
-// ResetLegacyAccountPeaks clears High-Water Marks stored on the package-level
-// compatibility state when a legacy wallet is reinitialized.
-func ResetLegacyAccountPeaks() {
-	legacyState.accountMetricsMu.Lock()
-	legacyState.accountPeakEquities = make(map[string]float64)
-	legacyState.accountMetricsMu.Unlock()
-}
 
 // BindAccountMetrics installs the runtime-owned account metrics reader once
 // during composition, mirroring BindOrderProcessor.
@@ -133,17 +98,6 @@ func isFinitePositive(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
 }
 
-func (s *StratJob) isExplicitRuntimeJob() bool {
-	if s == nil {
-		return false
-	}
-	if s.strategyState != nil && s.strategyState != legacyState {
-		return true
-	}
-	return s.runtimeCore != nil || s.runtimeClock != nil || s.runtimePrices != nil ||
-		(s.Strat != nil && s.Strat.runtimeExplicit)
-}
-
 func (s *StratJob) effectiveAccountKey() string {
 	if s == nil {
 		return "default"
@@ -151,7 +105,7 @@ func (s *StratJob) effectiveAccountKey() string {
 	if s.Account != "" {
 		return s.Account
 	}
-	if s.strategyState != nil && s.strategyState != legacyState {
+	if s.strategyState != nil {
 		s.strategyState.runtimeBindMu.Lock()
 		acc := s.strategyState.accountMetricsAccount
 		if acc == "" {
@@ -165,9 +119,6 @@ func (s *StratJob) effectiveAccountKey() string {
 			return def
 		}
 	}
-	if !s.isExplicitRuntimeJob() && config.DefAcc != "" {
-		return config.DefAcc
-	}
 	return "default"
 }
 
@@ -176,7 +127,7 @@ func (s *StratJob) readAccountMetrics() AccountMetrics {
 		return AccountMetrics{}
 	}
 	acc := s.effectiveAccountKey()
-	if s.strategyState != nil && s.strategyState != legacyState {
+	if s.strategyState != nil {
 		state := s.strategyState
 		state.runtimeBindMu.Lock()
 		reader := state.accountMetrics
@@ -186,14 +137,8 @@ func (s *StratJob) readAccountMetrics() AccountMetrics {
 		}
 		return reader(acc)
 	}
-	if s.isExplicitRuntimeJob() {
-		return AccountMetrics{}
-	}
-	reader := getLegacyAccountMetrics()
-	if reader == nil {
-		return AccountMetrics{}
-	}
-	return reader(acc)
+	// A job without a bound strategy state has no account reader.
+	return AccountMetrics{}
 }
 
 func (s *StratJob) observePeakEquity(candidates ...float64) float64 {
@@ -210,9 +155,7 @@ func (s *StratJob) observePeakEquity(candidates ...float64) float64 {
 	if s.strategyState != nil {
 		return s.strategyState.ObserveAccountEquity(acc, best)
 	}
-	if !s.isExplicitRuntimeJob() {
-		return legacyState.ObserveAccountEquity(acc, best)
-	}
+	// Without a strategy state the High-Water Mark is tracked on the job itself.
 	execState := s.executionState()
 	execState.mu.Lock()
 	if best > execState.peakEquity {
@@ -235,8 +178,6 @@ func (s *StratJob) currentPeakEquity(hint float64) float64 {
 	var stored float64
 	if s.strategyState != nil {
 		stored = s.strategyState.AccountPeakEquity(acc)
-	} else if !s.isExplicitRuntimeJob() {
-		stored = legacyState.AccountPeakEquity(acc)
 	} else {
 		execState := s.executionState()
 		execState.mu.Lock()
@@ -258,7 +199,7 @@ func (s *StratJob) runtimeConfigAndAccounts() (*config.Config, map[string]*confi
 		accounts, mu := s.Strat.runtimeAccountsFor(s)
 		return cfg, accounts, mu
 	}
-	if s.strategyState != nil && s.strategyState != legacyState {
+	if s.strategyState != nil {
 		return s.strategyState.Config, s.strategyState.runtimeAccounts, s.strategyState.runtimeAccountsMu
 	}
 	return nil, nil, nil
@@ -269,27 +210,18 @@ func (s *StratJob) coinFallbackPrice(coin string) float64 {
 		return 1
 	}
 	if s != nil && s.runtimePrices != nil {
-		if p := s.runtimePrices.GetPriceSafeExpAt(s.runtimeTimeMS(), coin, "", com.Day10MSecs); p > 0 {
+		if p := s.runtimePrices.GetCcyPriceAt(s.runtimeTimeMS(), coin, "", com.Day10MSecs); p > 0 {
 			return p
 		}
-		if p := s.runtimePrices.GetLastBarPriceAt(coin); p > 0 {
+		if p := s.runtimePrices.GetCcyLastBarPrice(coin); p > 0 {
 			return p
 		}
 	}
-	if s != nil && s.Symbol != nil && s.Env != nil {
-		base, quote, _, _ := core.SplitSymbol(s.Symbol.Symbol)
-		if base == coin && core.IsFiat(quote) {
+	if s != nil && s.Ins != nil && s.Env != nil {
+		if s.Ins.Base == coin && core.IsFiat(s.Ins.Quote) {
 			if c := s.Env.Close.Get(0); isFinitePositive(c) {
 				return c
 			}
-		}
-	}
-	if s != nil && !s.isExplicitRuntimeJob() {
-		if p := com.GetPriceSafeExp(coin, "", com.Day10MSecs); p > 0 {
-			return p
-		}
-		if p := com.GetLastBarPrice(coin); p > 0 {
-			return p
 		}
 	}
 	return -1
@@ -297,14 +229,12 @@ func (s *StratJob) coinFallbackPrice(coin string) float64 {
 
 func (s *StratJob) fallbackAccountEquity() float64 {
 	if s == nil {
-		return core.MinStakeAmount
+		return core.AmtDust
 	}
 	cfg, accounts, accountsMu := s.runtimeConfigAndAccounts()
 	var walletAmounts map[string]float64
 	if cfg != nil {
 		walletAmounts = cfg.WalletAmounts
-	} else if !s.isExplicitRuntimeJob() {
-		walletAmounts = config.WalletAmounts
 	}
 	var configTotal float64
 	for coin, amt := range walletAmounts {
@@ -323,23 +253,21 @@ func (s *StratJob) fallbackAccountEquity() float64 {
 		stake = s.Strat.GetStakeAmount(s)
 	} else if cfg != nil {
 		stake = runtimeStakeAmount(cfg, accounts, accountsMu, s.effectiveAccountKey())
-	} else if !s.isExplicitRuntimeJob() {
-		stake = config.GetStakeAmount(s.effectiveAccountKey())
 	}
 	if isFinitePositive(stake) {
 		return stake
 	}
-	return core.MinStakeAmount
+	return core.AmtDust
 }
 
 // AccountEquity returns the real-time total equity (in pricing fiat currency,
 // cash balance + unrealized PnL) of the account owning s. During warmup or
 // before a wallet/ledger is initialized, it falls back to configured initial
-// capital or GetStakeAmount(s) (and at minimum core.MinStakeAmount), never
+// capital or GetStakeAmount(s) (and at minimum core.AmtDust), never
 // panicking or returning 0/NaN/Inf.
 func (s *StratJob) AccountEquity() float64 {
 	if s == nil {
-		return core.MinStakeAmount
+		return core.AmtDust
 	}
 	if s.IsWarmUpState() {
 		return s.fallbackAccountEquity()
@@ -355,7 +283,7 @@ func (s *StratJob) AccountEquity() float64 {
 	if s.currentPeakEquity(metrics.Peak) > 0 {
 		// Initialized account whose equity depleted to <= 0: return a tiny positive
 		// dust value so callers dividing by AccountEquity() never hit 0/NaN while
-		// risk sizing remains below MinStakeAmount.
+		// risk sizing stays below any minimum order.
 		return core.AmtDust
 	}
 	return s.fallbackAccountEquity()
@@ -417,7 +345,10 @@ func (s *StratJob) AccountDrawdown() float64 {
 }
 
 func (s *StratJob) effectiveMaxLeverage(req *EnterReq) float64 {
-	if s == nil || s.runtimeMarket() == banexg.MarketSpot {
+	if s == nil {
+		return 1
+	}
+	if !s.Rules().AdjustableLeverage {
 		return 1
 	}
 	if req != nil && isFinitePositive(req.Leverage) {
@@ -440,11 +371,6 @@ func (s *StratJob) effectiveMaxLeverage(req *EnterReq) float64 {
 			return cfg.Leverage
 		}
 		return 1
-	}
-	if !s.isExplicitRuntimeJob() {
-		if lvg := config.GetAccLeverage(accName); isFinitePositive(lvg) {
-			return lvg
-		}
 	}
 	return 1
 }
@@ -470,14 +396,6 @@ func (s *StratJob) maxStakeAmount() float64 {
 			return cfg.MaxStakeAmt
 		}
 		return 0
-	}
-	if !s.isExplicitRuntimeJob() {
-		if acc, ok := config.Accounts[accName]; ok && acc != nil && acc.MaxStakeAmt > 0 {
-			return acc.MaxStakeAmt
-		}
-		if config.MaxStakeAmt > 0 {
-			return config.MaxStakeAmt
-		}
 	}
 	return 0
 }

@@ -4,7 +4,7 @@
 
 `banbot trade --config <strategy.yaml>` 默认选择 `banexg` 实盘适配，也可显式指定 `--live-provider banexg`。这只选择装配路径：必须由当前会话证明 transport、instrument、revision/publication、funding 和账户恢复能力，缺能力明确拒绝启动。应用可通过 `RegisterFactorLiveBinding` 注册自己的完整会话集成。
 
-内置 SDK 适配按 **banexg** 统一能力探测，不以配置 flags 代替证明。交易所账户模式、条件单库存、手续费、资金费分页和网络控制全部位于 banexg；只有实现完整接口且通过当前会话验证的 instrument/account 才可准入。此前 Binance 线性永续、单向净持仓的接入目标不表示本次已完成真实 venue 验收。没有自动 paper 降级；`trade --dry-run` 是独立历史模拟。
+内置 SDK 适配按 **banexg** 统一能力探测，不以配置 flags 代替证明。交易所账户模式、条件单库存、手续费、资金费分页和网络控制全部位于 banexg；只有实现完整接口且通过当前会话验证的 instrument/account 才可准入。没有自动 paper 降级；`trade --dry-run` 是独立历史模拟，仅适用于因子/混合策略（时序策略的实盘模拟使用 `env: dry_run`）。
 
 ## 配置
 
@@ -29,7 +29,7 @@
 
 ## 组合 policy、尾仓与热更新
 
-从 v0.6.0-beta.6 起，可在 `portfolio` 启用 lifecycle-v1，分别配置 rebalance、holding、transition、selection 和 allocation。原有无状态 builder 仍可使用。量化规则及配置见 [组合与持仓指南](factor_portfolio_guide.md)，完整自定义 policy 和原生研究接口见[研究扩展](factor_research_extensions.md)。
+可在 `portfolio` 启用 lifecycle-v1，分别配置 rebalance、holding、transition、selection 和 allocation。原有无状态 builder 仍可使用。量化规则及配置见 [组合与持仓指南](factor_portfolio_guide.md)，完整自定义 policy 和原生研究接口见[研究扩展](factor_research_extensions.md)。
 
 年龄依据策略首次真实成交，计划接纳不等于成交。min 保护普通退出，max 与 cohort 到期在缺 score 时也检查；quantity 渐退不会随 NAV 增长买回。待退出增仓先由 owner 取消/对账，未知订单不被当作已释放资金。
 
@@ -39,7 +39,7 @@
 
 ## 小额实盘验收
 
-以下是现有显式生产 smoke 的执行说明，本次文档/重构任务没有运行，不能以本地模拟测试替代。应先提供满足统一接口的实际会话和完整账户证据。
+以下是显式启用的生产 smoke 的执行说明，不能以本地模拟测试替代；运行前须提供满足统一接口的实际会话和完整账户证据。
 
 `entry/factor_live_smoke_test.go` 是显式启用的生产环境验收，不使用测试网。先执行只读检查：
 
@@ -56,7 +56,7 @@ go test ./entry -run '^TestFactorLiveProductionSmoke$' -count=1 -v
 
 ## 配套 SDK
 
-发布模块固定远程 banexg v0.2.65 与 banta v0.4.1；不依赖相邻目录 replace。本地 go.work 只用于开发，发布验收使用 GOWORK=off。交易所特有处理继续归 banexg，用户使用任一市场前仍须通过当前会话能力验证。
+交易所特有处理归 banexg（版本见 `go.mod`），banbot 内不写交易所分支；使用任一市场前须通过当前会话能力验证。
 
 ## 实盘 provider 约定
 

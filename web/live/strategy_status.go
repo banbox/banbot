@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/utils"
 )
@@ -36,25 +37,28 @@ func (h *apiHandlers) readStrategyStatus(account string, nowMS int64) []strategy
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 
-	var jobs map[string]map[string]*strat.StratJob
-	if h.runtime() {
-		jobs = h.deps.Strategies.JobMapsView(account)
-	} else {
-		jobs = strat.LegacyJobMapsSnapshot(account)
-	}
+	jobs := h.jobs(account)
 	for key, job := range tracker.stalled {
 		if key.account == account && jobs[key.environment][key.strategy] != job {
 			delete(tracker.stalled, key)
 		}
 	}
 	rows := make([]strategyJobStatus, 0, len(jobs))
-	continuous := false
-	if len(jobs) > 0 {
-		if exchange := h.exchange(); exchange != nil {
-			if info := exchange.Info(); info != nil {
-				continuous = info.FullDay && info.NoHoliday
-			}
+	// a market trades continuously when its data venue reports a full day and no holidays
+	continuousOf := make(map[*exg.MarketCtx]bool)
+	isContinuous := func(pair string) bool {
+		market := h.symbolMarket(pair)
+		if market == nil || market.DataExchange() == nil {
+			return false
 		}
+		res, ok := continuousOf[market]
+		if !ok {
+			if info := market.DataExchange().Info(); info != nil {
+				res = info.FullDay && info.NoHoliday
+			}
+			continuousOf[market] = res
+		}
+		return res
 	}
 	for environment, members := range jobs {
 		separator := strings.LastIndexByte(environment, '_')
@@ -63,7 +67,7 @@ func (h *apiHandlers) readStrategyStatus(account string, nowMS int64) []strategy
 		}
 		pair, tf := environment[:separator], environment[separator+1:]
 		var period int64
-		if continuous {
+		if isContinuous(pair) {
 			if secs, err := utils.TFToSecSafe(tf); err == nil && secs > 0 && int64(secs) <= math.MaxInt64/1000 {
 				period = int64(secs) * 1000
 			}

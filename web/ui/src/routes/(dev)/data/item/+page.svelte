@@ -5,7 +5,7 @@
   import { agentContext, type SetAgentContext } from '$lib/agent/api';
   import { pageSelection } from '$lib/agent/context';
   import { getApi, postApi } from '$lib/netio';
-  import type { ExSymbol } from '$lib/dev/common';
+  import type { SymbolView } from '$lib/dev/common';
   import * as m from '$lib/paraglide/messages.js';
   import { alerts } from "$lib/stores/alerts";
   import { fmtDurationDays, fmtDateStr, TFToSecs, parseInputTime } from '$lib/dateutil';
@@ -18,7 +18,7 @@
   import { modals } from '$lib/stores/modals';
   import { dataSearch, dataSelection, type DataSelection } from '$lib/backtest/research';
 
-  let symbol = $state<ExSymbol | null>(null);
+  let symbol = $state<SymbolView | null>(null);
   let symbolLoading = $state(true);
   // The assistant sees which symbol is open.
   const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
@@ -41,8 +41,6 @@
   let pageSize = $state(20);
 
   let isDrawerOpen = $state(false);
-  let exchange = $state('');
-  let market = $state('');
   let downloadRange = $state<DataSelection | null>(null);
   let downloading = $state(false);
   let maintenanceTaskID = $state<number>();
@@ -53,8 +51,6 @@
 
   onMount(() => {
     id = page.url.searchParams.get('id') || '';
-    exchange = page.url.searchParams.get('exchange') ?? '';
-    market = page.url.searchParams.get('market') ?? '';
     if (page.url.searchParams.has('download')) downloadRange = dataSelection(page.url.searchParams);
     loadSymbolInfo();
   });
@@ -62,7 +58,7 @@
   async function loadSymbolInfo() {
     symbolLoading = true;
     symbolError = '';
-    const rsp = await getApi('/dev/symbol_info', { id, exchange, market });
+    const rsp = await getApi('/dev/symbol_info', { id });
     symbolLoading = false;
     if(rsp.code != 200) {
       symbolError = rsp.msg || 'load symbol info failed';
@@ -76,17 +72,17 @@
 
   function backtestHref(tf: string, start: number, end: number) {
     if (!symbol || !tf || !Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end <= start) return undefined;
-    return localizeHref(`/backtest/new?${dataSearch({ sid: symbol.id, exchange: symbol.exchange,
-      market: symbol.market, timeframe: tf, start_ms: start, end_ms: end })}`);
+    return localizeHref(`/backtest/new?${dataSearch({ sid: symbol.sid,
+      timeframe: tf, start_ms: start, end_ms: end })}`);
   }
   const customRangeHref = $derived(backtestHref(timeframe, parseInputTime(startDate, $displayTimezone), parseInputTime(endDate, $displayTimezone)));
 
   async function downloadGap() {
-    if (!symbol || !downloadRange || downloadRange.sid !== symbol.id || downloading) return;
+    if (!symbol || !downloadRange || downloadRange.sid !== symbol.sid || downloading) return;
     const range = downloadRange;
     downloading = true;
     try {
-      const args = { action: 'download', exchange: symbol.exchange, market: symbol.market, exgReal: symbol.exg_real,
+      const args = { action: 'download', market: symbol.market,
         pairs: [symbol.symbol], periods: [range.timeframe], startMs: range.start_ms, endMs: range.end_ms };
       let response = await postApi('/dev/data_tools', args);
       if (response.code === 401) {
@@ -117,7 +113,6 @@
     listLoading = true;
     const rsp = await getApi('/dev/symbol_gaps', {
       id,
-      exchange, market,
       tf: timeframe,
       start, end,
       offset: (currentPage - 1) * pageSize,
@@ -149,7 +144,7 @@
     }
     listLoading = true;
     const rsp = await getApi('/dev/symbol_data', {
-      id, exchange, market, tf: timeframe, start, end, limit: pageSize,
+      id, tf: timeframe, start, end, limit: pageSize,
     });
     listLoading = false;
     if(rsp.code != 200) {
@@ -272,8 +267,8 @@
   <PageHeader title={symbol?.symbol ?? (id ? `#${id}` : m.details())} backHref={localizeHref('/data')} backLabel={m.nav_market_data()}>
     {#snippet meta()}
       {#if symbol}
-        <span class="badge badge-sm badge-soft">{symbol.exchange}</span>
-        <span class="badge badge-sm badge-soft">{symbol.market}</span>
+        <span class="badge badge-sm badge-soft">{symbol.venue}</span>
+        {#if symbol.market}<span class="badge badge-sm badge-soft">{symbol.market}</span>{/if}
         <span class="bb-subtle text-xs tabular-nums">ID {id}</span>
       {/if}
     {/snippet}
@@ -316,7 +311,7 @@
       </EmptyState>
     </Panel>
   {:else}
-    {#if downloadRange?.sid === symbol.id}
+    {#if downloadRange?.sid === symbol.sid}
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-base-300 bg-base-200 px-4 py-2.5 text-sm">
         <Icon name="link-slash" class="size-4 text-warning" />
         <span class="font-medium">{m.dr_gap_pending()}</span>

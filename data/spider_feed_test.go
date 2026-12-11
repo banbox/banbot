@@ -42,8 +42,8 @@ func TestSpiderExecutionPinSurvivesRobotUnwatch(t *testing.T) {
 }
 
 func TestSpiderPinnedFeedRejectsMismatchedSIDBeforeSubscription(t *testing.T) {
-	symbols := orm.NewSymbolStateWithIdentity("test", "linear")
-	if err := symbols.SetExSymbols([]*orm.ExSymbol{{ID: 17, Exchange: "test", Market: "linear", Symbol: "BTC"}, {ID: 18, Exchange: "test", Market: "linear", Symbol: "ETH"}}); err != nil {
+	symbols := orm.NewCatalogForVenue("test")
+	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 17, Scope: "test", Kind: orm.KindPerp, Symbol: "BTC"}, {ID: 18, Scope: "test", Kind: orm.KindPerp, Symbol: "ETH"}}); err != nil {
 		t.Fatal(err)
 	}
 	spider := &LiveSpider{ctx: context.Background(), miners: map[string]*Miner{}}

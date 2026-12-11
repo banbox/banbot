@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg"
@@ -98,42 +98,38 @@ func (h *apiHandlers) botCloseImpact(account string, id int64) ([]closeImpact, e
 		return nil, err
 	}
 	var snapshots []closeOrderSnapshot
-	if h.runtime() {
-		open, lock := h.openOrders(account)
-		if lock == nil {
-			return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		lock.Lock()
-		for _, od := range open {
-			if row, ok := snapshotCloseOrder(od, id); ok {
-				snapshots = append(snapshots, row)
-			}
-		}
-		lock.Unlock()
-	} else if h.taskID(account) > 0 {
-		orders, err := biz.FindOpenOrders(account, 0)
-		if err != nil {
-			return nil, err
-		}
-		for _, od := range orders {
-			if row, ok := snapshotCloseOrder(od, id); ok {
-				snapshots = append(snapshots, row)
-			}
+	open, lock := h.openOrders(account)
+	if lock == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+	}
+	lock.Lock()
+	for _, od := range open {
+		if row, ok := snapshotCloseOrder(od, id); ok {
+			snapshots = append(snapshots, row)
 		}
 	}
+	lock.Unlock()
 	if id > 0 && len(snapshots) == 0 {
 		return nil, fiber.ErrNotFound
 	}
 	rows := make([]closeImpact, 0, len(snapshots))
 	for _, snapshot := range snapshots {
 		price, multiplier := h.price(snapshot.impact.Symbol), 0.0
-		switch h.market() {
-		case banexg.MarketSpot, banexg.MarketMargin, banexg.MarketLinear:
+		// the instrument decides the contract shape, its market the venue the contract size is read from
+		var ins *orm.Instrument
+		if h.deps.Symbols != nil {
+			if found, err := h.deps.Symbols.Resolve(snapshot.impact.Symbol); err == nil {
+				ins = found
+			}
+		}
+		// linear forms (spot, linear perp / future) are sized in base units; inverse and option contracts have
+		// no linear notional here
+		if ins != nil && !ins.Inverse && (ins.Kind == orm.KindSpot || ins.IsContract() && ins.Kind != orm.KindOption) {
 			multiplier = 1
-			if snapshot.projected && banexg.IsContract(h.market()) {
+			if snapshot.projected && ins.IsContract() {
 				multiplier = 0
-				if exchange := h.exchange(); exchange != nil {
-					if market, err := exchange.GetMarket(snapshot.impact.Symbol); err == nil && market != nil {
+				if venue := h.symbolMarket(snapshot.impact.Symbol); venue != nil {
+					if market, err := venue.PaperExchange().GetMarket(snapshot.impact.Symbol); err == nil && market != nil {
 						multiplier = market.ContractSize
 					}
 				}
@@ -183,9 +179,9 @@ func (h *apiHandlers) positionCloseImpact(account string, args closePreviewArgs)
 	if h.unboundAccount(account) {
 		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
 	}
-	exchange := h.exchange()
-	if exchange == nil {
-		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required")
+	exchange, exgErr := h.accountExchange(account)
+	if exgErr != nil {
+		return nil, exgErr
 	}
 	var symbols []string
 	if !all {

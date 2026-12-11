@@ -10,8 +10,7 @@ import (
 )
 
 // CloseAccOrdersWithState closes orders through one runtime's manager map.
-// It is the explicit counterpart of CloseAccOrders and never consults the
-// process-wide manager registry.
+// There is no process-wide manager registry: a nil state is an error.
 func CloseAccOrdersWithState(state *TradingState, account string, orders []*ormo.InOutOrder, req *strat.ExitReq) (int, int, *errs.Error) {
 	if state == nil {
 		return 0, len(orders), errs.NewMsg(core.ErrRunTime, "runtime trading state is required")

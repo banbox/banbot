@@ -17,12 +17,20 @@ type compressionPolicy struct {
 	compressAfter int64
 }
 
-var compressionPolicies = []compressionPolicy{
-	{table: "kline_1m", compressAfter: 60 * 24 * 60 * 60 * 1000},
-	{table: "kline_5m", compressAfter: 60 * 24 * 60 * 60 * 1000},
-	{table: "kline_15m", compressAfter: 90 * 24 * 60 * 60 * 1000},
-	{table: "kline_1h", compressAfter: 180 * 24 * 60 * 60 * 1000},
-	{table: "kline_1d", compressAfter: 3 * 365 * 24 * 60 * 60 * 1000},
+// compressionPolicies are the compression delays of the bar tables, taken from the family registry
+// (BarPartition.CompressMS).
+var compressionPolicies = barCompressionPolicies()
+
+func barCompressionPolicies() []compressionPolicy {
+	var out []compressionPolicy
+	for _, fam := range BarFamilies() {
+		for _, tf := range StoredKlineTimeframes() {
+			if part, err := fam.Partition(tf); err == nil && part.CompressMS > 0 {
+				out = append(out, compressionPolicy{table: fam.Table(tf), compressAfter: part.CompressMS})
+			}
+		}
+	}
+	return out
 }
 
 type compressionState struct {

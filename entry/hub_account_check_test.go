@@ -36,9 +36,7 @@ func accountCheckRequest(env string) execution.HubAccountRegistration {
 }
 
 func accountCheckCredential() *config.AccountConfig {
-	return &config.AccountConfig{Exchanges: map[string]*config.ExgApiSecrets{
-		"binance": {Prod: &config.ApiSecretConfig{APIKey: "KEY-MATERIAL-1", APISecret: "SECRET-MATERIAL-2"}},
-	}}
+	return &config.AccountConfig{Venue: "binance", Prod: &config.ApiSecretConfig{APIKey: "KEY-MATERIAL-1", APISecret: "SECRET-MATERIAL-2"}}
 }
 
 func TestVerifyHubProductionAccountNoTradePermission(t *testing.T) {

@@ -1,0 +1,115 @@
+package execution
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/banbox/banbot/rule"
+)
+
+// A bond and an option survive the account store on both backends: their descriptors (bond terms, option
+// payoff, exercise and delivery) are stored with the book, the accrued interest of a position and a coupon
+// receivable declared with its accrued share restore exactly, and the events resume from the stored state.
+func TestStoreBondAndOptionPersist(t *testing.T) {
+	eachBackend(t, func(t *testing.T, memory bool) {
+		patch := mustPatch(t, `{settlement: {coupon_record_days: 7}}`)
+		note := treasuryNote(t, "UST4-2026", patch)
+		under := bookInstrument(t, "AAPL", "us_stock", rule.Spec{Symbol: "AAPL", Scope: "XNAS", Asset: "stock", Kind: rule.KindSpot, Quote: "USD", Settle: "USD",
+			Tick: 0.01, QtyStep: 1}, 2, func(is *InstrumentSpec) { is.Calendar = ledgerDay })
+		call := &EuropeanOption{UnderlyingID: "AAPL", Right: "call", Strike: bd("100"), ExpiryMS: utcMS(t, "2024-03-15 20:00"),
+			Exercise: ExerciseAmerican, Delivery: DeliveryPhysical, UnderlyingStressMax: bd("300")}
+		option := bookInstrument(t, "AAPL-C100", "us_stock", rule.Spec{Symbol: "AAPL-C100", Scope: "XNAS", Asset: "stock", Kind: rule.KindOption, Quote: "USD", Settle: "USD",
+			Multiplier: 100, Tick: 0.01, QtyStep: 1, Delivery: DeliveryPhysical, Exercise: ExerciseAmerican}, 2, func(is *InstrumentSpec) {
+			is.Option, is.Calendar, is.ExpiryMS = call, ledgerDay, call.ExpiryMS
+		})
+		key := AccountKey{"paper", "bondopt", "USD"}
+		ctx := context.Background()
+		var path string
+		open := func() *Store {
+			var s *Store
+			var err error
+			if memory {
+				s, err = NewMemoryStore(key)
+			} else {
+				if path == "" {
+					path = filepath.Join(t.TempDir(), "execution.db")
+				}
+				s, err = OpenStore(path, key)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+		store := open()
+		if err := store.BindInstruments(note, under, option); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.ApplyCashEvent(ctx, CashEvent{ID: "initial", Kind: Reconciliation, AccountDelta: bd("500000"), Postings: []CashPosting{{Amount: bd("500000")}}}); err != nil {
+			t.Fatal(err)
+		}
+		buy := func(id string, inst Instrument, steps int64, price string) {
+			t.Helper()
+			if _, err := store.ApplyExternalPosition(ctx, ExternalPositionEvent{ID: id, Kind: ExternalCashChange, Instrument: stripRules(inst), Side: Buy, Steps: steps, Price: bd(price), AtMS: utcMS(t, "2024-03-04 00:00")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		buy("note", note, 100000, "99.5")
+		buy("call", option, 2, "3")
+		// a coupon with a record date before its pay date is a receivable the store does not track: typed error
+		split := BookEvent{ID: "cpn-split", Kind: EventCoupon, Instrument: note.ID, AtMS: utcMS(t, "2024-07-08 00:00"), PayAtMS: utcMS(t, "2024-07-15 00:00"), PerUnit: bd("0.02")}
+		if _, err := store.ApplyBookEvent(ctx, split); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("declared coupon: %v", err)
+		}
+		for _, kind := range []EventKind{EventCouponPay, EventRedeem, EventExpiryClose, EventExercise} {
+			if _, err := store.ApplyBookEvent(ctx, BookEvent{ID: "x-" + string(kind), Kind: kind, Instrument: note.ID, AtMS: 1}); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("%s on a store account: %v", kind, err)
+			}
+		}
+		coupon := BookEvent{ID: "cpn", Kind: EventCoupon, Instrument: note.ID, AtMS: utcMS(t, "2024-07-15 00:00"), PerUnit: bd("0.02")}
+		if applied, err := store.ApplyBookEvent(ctx, coupon); err != nil || !applied {
+			t.Fatalf("coupon: %v %v", applied, err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if memory {
+			return // a memory store has no second life
+		}
+		store = open()
+		defer store.Close()
+		if err := store.BookView(ctx, func(*Book) error { return nil }); !errors.Is(err, ErrRulesUnbound) {
+			t.Fatalf("held rule-derived instruments without their rules: %v", err)
+		}
+		if err := store.BindInstruments(note, under, option); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.BookView(ctx, func(b *Book) error {
+			n := b.Position(note.ID)
+			if n.Long.Total() != 100000 || !n.Long.Cost.Equal(bd("99500")) {
+				return fmt.Errorf("restored note %+v", n.Long)
+			}
+			if got := b.insts[note.ID]; got.Bond == nil || *got.Bond != *note.Bond {
+				return fmt.Errorf("bond terms lost: %+v", got.Bond)
+			}
+			if c := b.Position(option.ID); c.Long.Total() != 2 {
+				return fmt.Errorf("restored option %+v", c.Long)
+			}
+			if got := b.insts[option.ID]; got.Option == nil || got.Option.Exercise != ExerciseAmerican || got.Option.Delivery != DeliveryPhysical || !got.Option.Strike.Equal(bd("100")) {
+				return fmt.Errorf("option facts lost: %+v", got.Option)
+			}
+			if !b.Position(note.ID).Income.Equal(bd("2000")) || !b.Cash("USD").Available.Equal(bd("500000").Sub(bd("99500")).Sub(bd("600")).Add(bd("2000"))) {
+				return fmt.Errorf("restored income %s cash %s", b.Position(note.ID).Income, b.Cash("USD").Available)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if applied, err := store.ApplyBookEvent(ctx, coupon); err != nil || applied {
+			t.Fatalf("replayed coupon after reopening: %v %v", applied, err)
+		}
+	})
+}

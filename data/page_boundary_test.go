@@ -27,7 +27,7 @@ func TestRepositoryPagesRejectInvalidAdapterOutput(t *testing.T) {
 	if err := catalog.RegisterDataSource(source); err != nil {
 		t.Fatal(err)
 	}
-	sub := Subscription{Source: source.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}, TimeFrame: "event"}
+	sub := Subscription{Source: source.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event"}
 	valid := &orm.DataRecord{Sid: 7, TimeMS: 10, EndMS: 11, Values: map[string]any{"value": int64(9007199254740993), "nullable": nil}}
 	for name, page := range map[string][]*orm.DataRecord{
 		"too many":  {valid, {Sid: 7, TimeMS: 20, EndMS: 21}, {Sid: 7, TimeMS: 30, EndMS: 31}},
@@ -42,7 +42,7 @@ func TestRepositoryPagesRejectInvalidAdapterOutput(t *testing.T) {
 				t.Errorf("invalid adapter page published: rows=%v err=%v", rows, err)
 			}
 			called := false
-			feeder, err := NewHistSeriesFeeder(repo, source.info, &sub, func(*orm.DataSeries) { called = true }, 0)
+			feeder, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, source.info, &sub, func(*orm.DataSeries) { called = true }, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +91,7 @@ func TestHistoryPageConsumerCancellationAtEOF(t *testing.T) {
 			source = &pagedTestSource{stubSeriesSource: base, page: func(context.Context, int64, int64, int) ([]*orm.DataRecord, error) { return base.rows, nil }}
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		err := ReadSourceHistory(ctx, source, &Subscription{Source: base.info.Name, ExSymbol: &orm.ExSymbol{ID: 7}}, 10, 40, 1, func([]*orm.DataRecord) error {
+		err := ReadSourceHistory(ctx, source, &Subscription{Source: base.info.Name, Ins: &orm.Instrument{ID: 7}}, 10, 40, 1, func([]*orm.DataRecord) error {
 			cancel()
 			return nil
 		})

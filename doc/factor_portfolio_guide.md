@@ -1,6 +1,6 @@
 # 组合策略、换仓与持仓生命周期
 
-适用于 `v0.6.0-beta.9`。因子公式见 [表达式指南](factor_expression_guide.md)，高级研究 API 见 [研究扩展](factor_research_extensions.md)。
+因子公式见 [表达式指南](factor_expression_guide.md)，高级研究 API 见 [研究扩展](factor_research_extensions.md)。
 
 ## 先区分三个周期
 
@@ -96,6 +96,18 @@ transition:
 资产名来自统一数据 SIDMap；执行 ID 可以不同。每币显式零覆盖可取消对应限制。覆盖优先级为显式 by_asset → 当前可见 resolver 规则 → 默认值。bar 字段不接受浮点截断，未知/冲突/未使用的模式字段预检失败。已有仓位缺年龄证据时，有年龄限制的 policy 默认拒绝猜测；明确接管可用 `holding.adopt: adopt`，从接管时开始计龄。
 
 日程支持 every_bars、绝对 anchor/phase、duration，或显式日/周/月民用 calendar、timezone、calendar_version；交易节假日及 score 变化触发由 Go 回调提供。周期不能同时混用。实际日历和未知资产身份变更不得静默迁移。
+
+### 成分宇宙
+
+回放的可投资集合可以逐网格取自成分数据。`universe`（或 `rolling_universe`）支持：
+
+| 键 | 说明 |
+|---|---|
+| `mode: members`（别名 `index_members`） | 每个网格取 `group` 在该时刻的全部存活成分，不做流动性排名；只写 `group` 而不写 `mode` 与 `top_n` 时即为此模式 |
+| `group` | 成分组 ID，如 `index:000300.SH` |
+| `exclude_groups` | 排除在该时刻属于任一组的标的，如 `flag:risk_warning` |
+
+`rolling_liquid_top` 也接受 `group`/`exclude_groups`：排名只在合格成分内进行，两次重组之间离开成分或被标记的标的立即移出。成分区间为 `[start, end)`：纳入当根生效，剔除当根离开，离开时仍有报价的持仓在下一个可执行步平仓。运行需要 Go 装配方设置 `runner.Config.Membership`（配置文件入口目前不注入，缺少时启动报错）；实盘 `Live` 不做成分宇宙筛选，在公式中用 `in_index(...)`/`has_flag(...)` 取舍。
 
 ## Go 扩展与持久恢复
 

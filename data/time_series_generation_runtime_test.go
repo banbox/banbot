@@ -8,22 +8,22 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T) {
 	rt, _, symbols := generationRuntimeFixture(t)
 	account := rt.SharedExecution()
-	if err := account.CashEvent(execution.CashEvent{ID: "ts-capital", Kind: execution.CapitalTransfer, AtMS: rt.Clock.TimeMS(), Postings: []execution.CashPosting{{Amount: decimal.NewFromInt(-1000)}, {Strategy: "ts", Amount: decimal.NewFromInt(1000)}}}); err != nil {
+	if err := account.CashEvent(execution.CashEvent{ID: "ts-capital", Kind: execution.CapitalTransfer, AtMS: rt.Clock.TimeMS(), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}}); err != nil {
 		t.Fatal(err)
 	}
 	warm, live := 0, 0
 	var entered []*ormo.InOutOrder
-	sub := &strat.DataSub{Source: "kline", ExSymbol: symbols[1], TimeFrame: "1m", WarmupNum: 2, Fields: []string{"close"}}
-	job := &strat.StratJob{Account: "default", Symbol: symbols[1], TimeFrame: "1m", CloseLong: true, CloseShort: true, Strat: &strat.TradeStrat{Name: "legacy"}}
+	sub := &strat.DataSub{Source: "kline", Ins: symbols[1], TimeFrame: "1m", WarmupNum: 2, Fields: []string{"close"}}
+	job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "1m", CloseLong: true, CloseShort: true, Strat: &strat.TradeStrat{Name: "legacy"}}
 	job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
 	job.Strat.OnData = func(job *strat.StratJob, event strat.DataEvent) {
 		if event.IsWarmUp {
@@ -46,11 +46,11 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 		t.Fatal(err)
 	}
 	harness, provider := data.NewFactorLiveGenerationHarness(rt.DataDeps())
-	harness.History = func(_ int, symbol *orm.ExSymbol, tf string, count int) ([]*orm.DataSeries, error) {
+	harness.History = func(_ int, symbol *orm.Instrument, tf string, count int) ([]*orm.DataSeries, error) {
 		var rows []*orm.DataSeries
 		for i := count; i > 0; i-- {
 			at := int64(180000 - i*60000)
-			rows = append(rows, &orm.DataSeries{Source: "kline", Sid: symbol.ID, ExSymbol: symbol, TimeFrame: tf, TimeMS: at, EndMS: at + 60000, Closed: true, Values: map[string]any{"close": 100.0}})
+			rows = append(rows, &orm.DataSeries{Source: "kline", Sid: symbol.ID, Ins: symbol, TimeFrame: tf, TimeMS: at, EndMS: at + 60000, Closed: true, Values: map[string]any{"close": 100.0}})
 		}
 		return rows, nil
 	}
@@ -63,7 +63,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 		t.Fatalf("warmup traded or callbacks lost: warm=%d live=%d", warm, live)
 	}
 	rt.Clock.SetTimeMS(240002)
-	row := &orm.DataSeries{Source: "kline", Sid: 1, ExSymbol: symbols[1], TimeFrame: "1m", TimeMS: 180000, EndMS: 240000, Closed: true, Values: map[string]any{"close": 100.0}}
+	row := &orm.DataSeries{Source: "kline", Sid: 1, Ins: symbols[1], TimeFrame: "1m", TimeMS: 180000, EndMS: 240000, Closed: true, Values: map[string]any{"close": 100.0}}
 	if err := harness.Emit(0, row); err != nil {
 		t.Fatal(err)
 	}

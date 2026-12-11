@@ -408,6 +408,50 @@ combine:
 
 叶节点 `sampling: asof` 后的时序窗口计数为决策观察次数：在小时决策上对 `asof` 字段计算 24 个观察的窗口，不等于 24 个交易日。需要原生日频/4 小时指标时，使用 `mtf.asof("1d", ts.ema(close, 20))`（Go 侧对应 `factor.AsOfNode` / `factor.SubTF`），使内部时序窗口仅在源周期已闭合 bar（`barEnd <= GridTime`）到达时步进一次，再因果 `AsOf` 投影到决策网格。需要引用特定基准品种（如 `"BTC/USDT:USDT"`）计算滚动 Beta/相关系数或市场状态门控时，使用 `ref.field("BTC/USDT:USDT", "close")`（Go 侧 `factor.RefAssetField`）。
 
+### 基本面、成分与混合日历
+
+基本面和成分不是 `bindings` 里的数据流，不需要声明，直接在公式中引用。它们由运行装配方提供（见下方“提供输入”），按决策网格时刻（bar 的结束时间）做时点对齐：只能看到发布时间不晚于网格时刻的报告。
+
+| 写法 | 含义 |
+|---|---|
+| `fin_income.net_income` | 利润表最新已发布报告的字段；表名 `fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation` |
+| `fin_income.ttm.revenue` | 指定视图：`report`（默认）、`annual`、`quarter`、`ttm`；估值表为 `daily`（默认）。资产负债表没有 `ttm` |
+| `fin_valuation.pe_ttm` | 日频估值快照 |
+| `fin_income.period_end` / `.pub_ms` / `.age_ms` | 当前报告的报告期末、发布时间、距网格时刻的毫秒数 |
+| `fin.prev(x)` / `fin.yoy(x)` | 上一期 / 去年同期的值，`x` 为基本面引用 |
+| `fin.growth(x)` / `fin.yoy_growth(x)` | 环比 / 同比增长率 `(当前 - 基期) / abs(基期)` |
+| `fin.asof(x, "120d")` | 加陈旧上限：当前报告发布超过该时长后输出无效（`stale`）。所有 `fin.*` 函数都接受这个可选的末位参数，单位 `ms`/`s`/`m`/`h`/`d`/`w`，或毫秒数 |
+| `fin.field("fin_income.ttm", "任意键")` | 字段名不是标识符时使用 |
+| `member("index:000300.SH")` / `in_index("000300.SH")` / `has_flag("risk_warning")` | 网格时刻是否属于该组，1 或 0 |
+| `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | 按该分类体系在网格时刻的行业归属做组内处理；没有分类的标的无效。`group.rank/pct_rank(x, sector)` 使用内置赛道分类 |
+| `stale(alias)` | asof 绑定 `alias` 在当前决策区间内没有新 bar 时为 1 |
+| `fresh(x, alias)` | `stale(alias)` 为 1 时把 `x` 置为无效（`stale`） |
+
+有效性：首份报告发布前、字段不在该视图中、缺少上一期或去年同期为 `missing`；报告未披露该项为 `null`；增长率基期为 0 为 `non-finite`；超过陈旧上限为 `stale`。无效值不进入截面统计。
+
+盈利收益率在指数成分内做行业中性：
+
+```yaml
+schema_version: 1
+timeframe: 1d
+bindings:
+  kline: {source: kline, timeframe: 1d}
+lets:
+  ey: fin_income.ttm.net_income / fin_valuation.market_cap / in_index("000300.SH")
+outputs:
+  value: group.zscore(cs.pct_rank(factor.ey), sector("SW2021"))
+  momentum: cs.zscore(ts.return(kline.close, 20))
+combine: {method: fixed, weights: {value: 1, momentum: 1}}
+```
+
+除以 `in_index(...)` 使非成分（标记为 0）得到无效值，从而不参与排名。回放中也可以用宇宙配置 `universe: {mode: members, group: "index:000300.SH", exclude_groups: ["flag:risk_warning"]}` 让可投资集合逐网格等于该指数的成分。
+
+**混合日历的对齐规则。** 决策网格跟随一个参考日历（通常是池内多数标的的日历）。其他日历的标的通过 asof 绑定接入，每个网格取结束时间不晚于网格时刻的最新 bar：同一天较晚收盘的市场只提供上一交易日的收盘，不会提前泄露当日数据。休市或停牌的标的沿用上一个值，该值默认参与 `cs.*`/`group.*` 统计，并可用 `stale(alias)` 识别、用 `fresh(x, alias)` 剔除；超过绑定的 `max_age_ms` 时整条流无效。
+
+限制：这些引用只能在决策周期上使用，不能放进 `mtf.asof`；绑定别名不能叫 `fin` 或基本面表名；公式至少要引用一个数据流字段（例如 `kline.close`），否则没有可驱动决策网格的输入。
+
+提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `orm.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
+
 ## 9. 检查数值、有效性和因子效果
 
 有效性区分 Valid、Missing、Null、NotNumeric、NonFinite、Warmup。缺字段、显式 `nil`、字符串、溢出和历史不足都不填零。逐点函数按左到右传播第一个无效输入；时序/截面/回归函数沿用各自窗口和样本规则。

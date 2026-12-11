@@ -36,13 +36,13 @@ Each page must have strictly increasing timestamps within `[startMS,endMS)` and 
 
 `NewDataSourceCatalog()` creates an independent registry. `RegisterDataSource` registers an instance; `RegisterDataSourceFactory(name, factory)` registers a factory for independent instances; `RegisterFuncDataSource(info, fetch, subscribe)` registers a function-source factory automatically. Source names are unique within each catalog.
 
-Explicit Runtimes use `RuntimeCatalogFromRegisteredSources()` to create local instances and status from process registrations. A source registered only through package-level `RegisterDataSource`, without a factory, is rejected. Register a factory for a complex source and return a fresh instance each time so stopping one task does not stop another.
+Package-level `RegisterDataSourceFactory` / `RegisterFuncDataSource` only fill a process-wide static definition table (a duplicate name returns an error); each Runtime builds its own catalog, source instances and status from those definitions with `RuntimeCatalogFromRegisteredSources()`. Register a factory for a complex source and return a fresh instance each time so stopping one task does not stop another.
 
-`GetDataSource`, `ListDataSources`, and `ListDataSourceStatus` have catalog methods and package-level compatibility entry points. The latter cannot retrieve another Runtime's state.
+`GetDataSource`, `ListDataSources`, and `ListDataSourceStatus` are catalog methods and reflect only the owning task's sources; on-demand backfill uses `(*DataSourceCatalog).EnsureSeriesRange(ctx, repo, src, sub, startMS, endMS)`.
 
 ### Built-in Sources
 
-`funding_rate`, `open_interest`, `mark_kline`, `index_kline`, and `premium_kline` are registered by the data package through `RegisterDataSourceFactory` at process initialization; custom sources cannot use these names. Constructors are `NewFundingRateDataSource(deps *RuntimeDeps) *FundingRateDataSource`, `NewOpenInterestDataSource(deps) *OpenInterestDataSource`, and `NewMarkKlineDataSource`, `NewIndexKlineDataSource`, `NewPremiumKlineDataSource`, which return `*PriceKlineDataSource`. `deps` supplies the network switch, exchange, and configuration, and may be nil. See [Custom Time-Series Data](../guide/custom_data.md#built-in-data-sources) for fields, timeframes, and markets.
+`funding_rate`, `open_interest`, `mark_kline`, `index_kline`, `premium_kline`, and the daily reference series `yield_curve`, `swap_rate` and `fx_rate` are registered by the data package through `RegisterDataSourceFactory` at process initialization; custom sources cannot use these names. Constructors are `NewFundingRateDataSource(deps *RuntimeDeps) *FundingRateDataSource`, `NewOpenInterestDataSource(deps) *OpenInterestDataSource`, and `NewMarkKlineDataSource`, `NewIndexKlineDataSource`, `NewPremiumKlineDataSource`, which return `*PriceKlineDataSource`; the reference series have the type `*RefSeriesSource` and are created through the registry only. `deps` supplies the network switch, markets, and configuration; sources that implement `RuntimeDepsBinder` are bound to their task by `(*DataSourceCatalog).BindRuntimeDeps(deps)`. See [Custom Time-Series Data](../guide/custom_data.md#built-in-data-sources) for fields, timeframes, and markets.
 
 ### SeriesRuntime / SeriesPlan
 
@@ -84,31 +84,32 @@ Startup buffering preserves Values fields, types, and NULL/absent-key distinctio
 Interfaces are `IDataFeeder`, `IHistFeeder`, and `IHistDataFeeder`. Main constructors:
 
 ```go
-NewSeriesFeeder(exs *orm.ExSymbol, callback FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
-NewDBSeriesFeeder(exs *orm.ExSymbol, callback FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
-NewHistProvider(callback FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, progress *utils.StagedPrg) *HistProvider
-NewLiveProvider(callback FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
+NewSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
+NewDBSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
+NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
+    getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error)
+NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
 ```
 
-Use `WithRuntimeDeps` constructors for explicit tasks, supplying the Runtime's configuration, symbols, storage, clock, strategies, and callback boundary. Providers support `SubWarmPairs/UnSubPairs/LoopMain`; live resources support `Stop/Join`. `Feeder.CallBack` and `Feeder.OnEnvEnd` both receive DataSeries; the pending value is kept in the `Feeder.WaitData` field (`*orm.DataSeries`).
+Providers, feeders and watchers have only `...WithRuntimeDeps` constructors taking `*data.RuntimeDeps`; callers must handle the initialization errors they return. Provider subscriptions are keyed by sid: `SubWarmPairs(items map[int32]map[string]int, delOther bool)` (sid → timeframe → warmup bars) and `UnSubPairs(sids ...int32)`, plus `LoopMain`; live resources support `Stop/Join`. `Feeder.CallBack` and `Feeder.OnEnvEnd` both receive DataSeries; the pending value is kept in the `Feeder.WaitData` field (`*orm.DataSeries`).
 
-```go
-func NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callback FnDataSeries,
-    envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool,
-    progress *utils.StagedPrg) (*HistProvider, *errs.Error)
-func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callback FnDataSeries,
-    envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
-```
+`RuntimeDeps` holds one task's `Core`, `Clock`, `Config`, `Market`, `Symbols`, `Storage`, `Strategies`, `Catalog` and `Markets`. Data is read per instrument from the data venue of its market: `deps.For(ins)`, `deps.ForSymbol(symbol)` and `deps.ForMarket(market)` return the dependency view scoped to that market (`Exchange` is the market's data venue) and share every other service of the task. `deps.IsReference(ins)` reports an instrument outside every market of the task: it is read as reference data only, never drives the backtest clock and cannot be traded.
 
-`NewHistProviderWithRuntimeDeps` returns initialization errors, unlike the package-level compatibility constructor; callers must handle them. Strategy authors normally declare `OnDataSubs` and `OnData` without creating providers manually. `DataHub` belongs to the `strat` package and is owned by the job; there is no `data.DataHub` type.
+Strategy authors normally declare `OnDataSubs` and `OnData` without creating providers manually. `DataHub` belongs to the `strat` package and is owned by the job; there is no `data.DataHub` type.
 
 Built-in K-lines read the smallest physical period and aggregate derived periods. Merged projections pass extension fields through the same Values map. Storage enrichment fills absent keys without overwriting explicit NULL. Aggregation follows field rules, and adjustment changes only supported fields without dropping custom fields. For different time ranges, create separate providers or read through SeriesStore/Queries.GetSeriesFields.
 
 ## Spider and Watcher
 
-`LiveSpider` manages a `Miner` for each exchange/market, collecting, storing, and broadcasting data. The current message is `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`; `SeriesMsg` embeds it and adds `ExgName/Market/Pair`. The storage task is `SaveSeries`.
+`LiveSpider` manages one `Miner` per (data venue, venue market type), collecting, storing, and broadcasting data. The current message is `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`; `SeriesMsg` embeds it and adds `ExgName/Market/Pair/Sid`: `ExgName` and `Market` are the data venue id and the venue market type, and `Sid` is the instrument's sid (0 = not resolved yet). The storage task is `SaveSeries`.
 
-`NewSeriesWatcherWithRuntimeDeps(deps, addr)` creates the task's TCP client, with `OnDataMsg func(*SeriesMsg)` receiving series. `WatchJobs` declares exchange, market, type, symbol, and timeframe; `UnWatchJobs` cancels them. Spider/Watcher send complete Rows through BanIO. Network payloads use JSON, which does not guarantee integer widths or arbitrary Go types inside maps survive automatically. Strictly typed sources need a schema and decode validation.
+`NewSeriesWatcherWithRuntimeDeps(deps, addr)` creates the task's TCP client, with `OnDataMsg func(*SeriesMsg)` receiving series. `WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` subscribes; `WatchJob{Ins, Symbol, TimeFrame, Since}` names the instrument with `Ins`: every job is subscribed with the data venue and venue market type of the market that serves its instrument, so one task can watch several markets. Leave `exgName`/`marketType` empty to decide per job; when given, a job of another identity is rejected. `UnWatchJobs(exgName, marketType, jobType string, sids []int32)` cancels them. Spider/Watcher send complete Rows through BanIO. Network payloads use JSON, which does not guarantee integer widths or arbitrary Go types inside maps survive automatically. Strictly typed sources need a schema and decode validation.
+
+## Calendars, Fundamentals, and Reference Data
+
+- `EnsureCalendars(deps, instruments) *errs.Error` loads the trading calendars the task needs into `deps.Symbols.Calendars()`. A backtest requires the calendars to cover the configured time range and returns an error otherwise; a live task loads a window around the current time and may call it again periodically to extend it. Instruments that trade around the clock need no calendar.
+- `EnsureFundamentals(ctx, deps, instruments, statements, nowMS) int` syncs due fundamentals through the data venue of each instrument's market and returns how many instruments gained rows. It is best effort and never fails a task; nothing is downloaded when `FundamentalsDownloadAllowed(deps)` is false. `DownFundamentals(ctx, deps, instruments, FinDownOptions) (*FinDownReport, *errs.Error)` is the explicit download form (`bot series fin-down`) and returns an error when the network is disabled. A live task starts a `FinScheduler` on its first fundamentals load: once per day for each market, `FinSyncDelayMS` (30 minutes) after that market's last session close.
+- `SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions) (*RefSyncReport, *errs.Error)` syncs reference data from the data venues of the markets: group membership (`Groups`, `GroupKinds`), yield curves (`Curves []RefCurve`), FX rates (`FXPairs []RefFXPair`) and overnight financing rates (`SwapRates`). A failed item does not stop the others; `report.Failed()` returns the failed items. `StartReferenceSync(ctx, storage, catalog, markets, opts func() RefSyncOptions, interval, onReport) (stop func())` runs it once immediately and then every interval; the matching command is `bot series ref-sync`.
 
 ## Data Tools
 

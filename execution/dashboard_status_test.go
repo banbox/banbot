@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestDashboardStatusReadsCommittedReconciliationAndSamples(t *testing.T) {
@@ -18,22 +18,22 @@ func TestDashboardStatusReadsCommittedReconciliationAndSamples(t *testing.T) {
 	const dayStart = 86_400_000
 	const reconciledAt = dayStart + 2
 	if _, err := store.Reconcile(ctx, AccountReconciliation{
-		ID: "dashboard-reconciliation", AtMS: reconciledAt, AccountCash: decimal.Zero,
+		ID: "dashboard-reconciliation", AtMS: reconciledAt, AccountCash: dnum.Zero,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	lossState := lossStopState{
 		LossStopStatus: LossStopStatus{
 			PausedUntilMS: dayStart + 100, TrippedAtMS: dayStart + 2,
-			TrippedWindowMS: 60_000, TrippedLossRate: decimal.RequireFromString("0.1"),
+			TrippedWindowMS: 60_000, TrippedLossRate: dnum.RequireFromString("0.1"),
 			Policy: LossStopPolicy{PauseMS: 98, Windows: []LossStopWindow{
-				{WindowMS: 60_000, MaxLossRate: decimal.RequireFromString("0.1")},
+				{WindowMS: 60_000, MaxLossRate: dnum.RequireFromString("0.1")},
 			}},
 		},
 		Samples: []lossStopSample{
-			{AtMS: dayStart - 1, Equity: decimal.NewFromInt(500)},
-			{AtMS: dayStart + 1, Equity: decimal.NewFromInt(100)},
-			{AtMS: dayStart + 2, Equity: decimal.NewFromInt(90)},
+			{AtMS: dayStart - 1, Equity: dnum.NewFromInt(500)},
+			{AtMS: dayStart + 1, Equity: dnum.NewFromInt(100)},
+			{AtMS: dayStart + 2, Equity: dnum.NewFromInt(90)},
 		},
 	}
 	if err := store.saveLossStopState(ctx, lossState); err != nil {
@@ -45,7 +45,7 @@ func TestDashboardStatusReadsCommittedReconciliationAndSamples(t *testing.T) {
 	}
 	state, err := borrow.DashboardStatus(ctx, before.Checkpoint, dayStart)
 	if err != nil || state.ReconciledAt != reconciledAt || state.PausedUntilMS != dayStart+100 ||
-		state.DailyPeak == nil || !state.DailyPeak.Equal(decimal.NewFromInt(100)) || state.SenderPID != 0 {
+		state.DailyPeak == nil || !state.DailyPeak.Equal(dnum.NewFromInt(100)) || state.SenderPID != 0 {
 		t.Fatalf("snapshot %+v, error %v", state, err)
 	}
 	hub, err := NewHub(func(context.Context, HubAccountRegistration) (HubAccountBinding, error) {

@@ -55,6 +55,7 @@ type Session struct {
 	lastGrid        int64
 	warmSnapshot    string
 	updates         map[string]uint64
+	side            sessionSide
 }
 
 func NewSession(plan *Plan) (*Session, error) {
@@ -132,6 +133,10 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 			return Frame{}, fmt.Errorf("factor: SID %d identity changed", sid)
 		}
 	}
+	sideView, err := s.side.begin(s.plan, allSIDs, snapshot.spec.GridTime)
+	if err != nil {
+		return Frame{}, err
+	}
 	for sid := range s.assets {
 		if !slices.Contains(allSIDs, sid) {
 			delete(s.assets, sid)
@@ -173,6 +178,8 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 					var value Numeric
 					if node.spec.Operator == opAsOfNode {
 						value = s.evaluateAsOfNode(index, node, sid, snapshot, columns, snapshot.spec.GridTime)
+					} else if sideValue, ok := s.evaluateSideTS(index, node, sid, snapshot, columns); ok {
+						value = sideValue
 					} else {
 						value = s.evaluateTS(node, asset, sid, snapshot, columns)
 					}
@@ -186,7 +193,7 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 		} else {
 			for _, index := range stage.nodes {
 				node := s.plan.nodes[index]
-				columns[index] = crossSection(node, snapshot, columns)
+				columns[index] = crossSection(node, snapshot, columns, sideView)
 				isSubTF := s.plan.isSubTFNode(index)
 				for _, sid := range allSIDs {
 					value, exists := columns[index][sid]
@@ -251,7 +258,7 @@ func appendNodeValue(series *ta.Series, value float64) {
 func (s *Session) fork() (*Session, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	copy := &Session{plan: s.plan, contextHash: s.contextHash, universeHash: s.universeHash, universeVersion: s.universeVersion, revision: s.revision, assets: make(map[int32]*assetState, len(s.assets)), latest: cloneFrame(s.latest), lastGrid: s.lastGrid, warmSnapshot: s.warmSnapshot, updates: maps.Clone(s.updates)}
+	copy := &Session{plan: s.plan, contextHash: s.contextHash, universeHash: s.universeHash, universeVersion: s.universeVersion, revision: s.revision, assets: make(map[int32]*assetState, len(s.assets)), latest: cloneFrame(s.latest), lastGrid: s.lastGrid, warmSnapshot: s.warmSnapshot, updates: maps.Clone(s.updates), side: s.side.fork()}
 	for sid, asset := range s.assets {
 		for _, series := range asset.env.Items {
 			if series.More != nil && series.DupMore == nil {
@@ -311,6 +318,8 @@ func (s *Session) commit(candidate *Session, baseRevision uint64) error {
 	s.lastGrid = candidate.lastGrid
 	s.warmSnapshot = candidate.warmSnapshot
 	s.updates = candidate.updates
+	candidate.side.inputs = s.side.inputs
+	s.side = candidate.side
 	return nil
 }
 

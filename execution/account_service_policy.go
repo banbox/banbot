@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 	"math"
 	"time"
 )
@@ -199,8 +199,9 @@ func (b *SharedAccountBorrow) RegisterAccountQuotes(instruments []Instrument, qu
 			if err := i.Validate(); err != nil {
 				return err
 			}
-			if i.SettlementCurrency != s.owner.Token().Key.SettlementDomain {
-				return errors.New("execution: account instrument currency mismatch")
+			if i.SettlementCurrency != s.owner.Token().Key.SettlementDomain && s.store.fxRates() == nil {
+				// another settlement currency is valued in the base currency: it needs the account's FX rates
+				return unsupported("instrument settled in "+i.SettlementCurrency+" on an account without FX rates (SharedExecutionOptions.FX)", i.ID)
 			}
 			if old, ok := s.markets[i.ID]; ok && !sameAccountInstrument(old.instrument, i) {
 				return errors.New("execution: account instrument descriptor mismatch")
@@ -222,7 +223,7 @@ func (s *SharedAccount) accountRisk(ctx context.Context, request *CombinedRebala
 	if err != nil {
 		return PortfolioRisk{}, 0, fmt.Errorf("execution: account policy unavailable: %w", err)
 	}
-	risk := PortfolioRisk{MarginRate: p.MarginRate, MaxAccountMargin: p.MaxAccountMargin, MaxVirtualGross: p.MaxVirtualGross, StrategyGrossLimits: p.StrategyGrossLimits, Marks: map[string]decimal.Decimal{}}
+	risk := PortfolioRisk{MarginRate: p.MarginRate, MaxAccountMargin: p.MaxAccountMargin, MaxVirtualGross: p.MaxVirtualGross, StrategyGrossLimits: p.StrategyGrossLimits, Marks: map[string]dnum.Dec{}}
 	snapshot, err := s.store.Snapshot(ctx)
 	if err != nil {
 		return risk, 0, err
@@ -288,7 +289,7 @@ func (s *SharedAccount) accountRisk(ctx context.Context, request *CombinedRebala
 			}
 			if done {
 				if i.IsOption() {
-					risk.Marks[id] = decimal.Zero
+					risk.Marks[id] = dnum.Zero
 				}
 				continue
 			}
@@ -307,7 +308,7 @@ func (s *SharedAccount) accountRisk(ctx context.Context, request *CombinedRebala
 		if !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS <= 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > request.DecisionMS || q.ValidUntilMS <= request.DecisionMS {
 			return risk, 0, fmt.Errorf("execution: account mark stale or unavailable: %s", id)
 		}
-		risk.Marks[id] = q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+		risk.Marks[id] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 		validUntil = min(validUntil, q.ValidUntilMS)
 	}
 	if validUntil <= request.DecisionMS {

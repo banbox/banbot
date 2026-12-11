@@ -261,29 +261,22 @@ func TestParseYmlConfigBTNoKlineDownload(t *testing.T) {
 }
 
 func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
-	oldData := Data
-	oldExchange := Exchange
-	t.Cleanup(func() {
-		Data = oldData
-		Exchange = oldExchange
-	})
-	Exchange = &ExchangeConfig{Name: "binance"}
-
-	Data = Config{
+	data := &Config{
+		Markets: map[string]*MarketConfig{
+			"crypto": {Venue: "binance", Type: "linear", Options: map[string]interface{}{"token": "market-option-token"}},
+		},
+		Venues: map[string]map[string]interface{}{"binance": {"proxy": "http://proxy-user:venue-proxy-password@127.0.0.1:7890"}},
 		Accounts: map[string]*AccountConfig{
 			"primary": {
+				Venue:     "binance",
 				StakeRate: 1.5,
 				RPCChannels: []map[string]interface{}{{
 					"name":    "alerts",
 					"options": map[string]interface{}{"format": "compact"},
 				}},
 				APIServer: &AccPwdRole{Pwd: "account-password", Role: "admin"},
-				Exchanges: map[string]*ExgApiSecrets{
-					"binance": {
-						Prod: &ApiSecretConfig{APIKey: "prod-key", APISecret: "prod-secret", Password: "prod-password"},
-						Test: &ApiSecretConfig{APIKey: "test-key", APISecret: "test-secret", Password: "test-password"},
-					},
-				},
+				Prod:      &ApiSecretConfig{APIKey: "prod-key", APISecret: "prod-secret", Password: "prod-password"},
+				Test:      &ApiSecretConfig{APIKey: "test-key", APISecret: "test-secret", Password: "test-password"},
 			},
 		},
 		Database: &DatabaseConfig{
@@ -308,11 +301,11 @@ func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
 		},
 	}
 
-	first, err := DumpYaml(true)
+	first, err := data.Desensitize().DumpYaml()
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := DumpYaml(true)
+	second, err := data.Desensitize().DumpYaml()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,19 +315,24 @@ func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
 	for _, secret := range []string{
 		"prod-key", "prod-secret", "prod-password", "test-key", "test-secret", "test-password",
 		"account-password", "db-password", "telegram-token", "telegram-chat", "jwt-secret",
-		"operator-password", "mail-password", "llm-secret",
+		"operator-password", "mail-password", "llm-secret", "venue-proxy-password", "market-option-token",
 	} {
 		if strings.Contains(string(first), secret) {
 			t.Fatalf("desensitized YAML contains %q:\n%s", secret, first)
 		}
 	}
 
-	account := Data.Accounts["primary"]
-	if account.GetApiSecret().APIKey != "prod-key" || account.APIServer.Pwd != "account-password" {
+	account := data.Accounts["primary"]
+	if account.Secret("binance", core.RunEnvProd).APIKey != "prod-key" ||
+		account.Secret("binance", core.RunEnvTest).APIKey != "test-key" || account.APIServer.Pwd != "account-password" {
 		t.Fatal("desensitizing mutated the live account credentials")
 	}
+	if data.Venues["binance"]["proxy"] != "http://proxy-user:venue-proxy-password@127.0.0.1:7890" ||
+		data.Markets["crypto"].Options["token"] != "market-option-token" {
+		t.Fatal("desensitizing mutated the live venue or market options")
+	}
 
-	sanitized := Data.Desensitize()
+	sanitized := data.Desensitize()
 	sanitized.Accounts["secondary"] = &AccountConfig{}
 	sanitized.Accounts["primary"].StakeRate = 2
 	sanitized.Accounts["primary"].RPCChannels[0]["options"].(map[string]interface{})["format"] = "verbose"
@@ -343,22 +341,26 @@ func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
 	sanitized.APIServer.Users[0].AllowIPs[0] = "10.0.0.1"
 	sanitized.APIServer.Users[0].AccRoles["primary"] = "viewer"
 
-	if len(Data.Accounts) != 1 || account.StakeRate != 1.5 {
+	if len(data.Accounts) != 1 || account.StakeRate != 1.5 {
 		t.Fatal("desensitized account map or value shares mutable state")
 	}
 	if got := account.RPCChannels[0]["options"].(map[string]interface{})["format"]; got != "compact" {
 		t.Fatalf("desensitized account RPC config mutation reached source: %v", got)
 	}
-	if got := Data.RPCChannels["alerts"]["options"].(map[string]interface{})["format"]; got != "compact" {
+	if got := data.RPCChannels["alerts"]["options"].(map[string]interface{})["format"]; got != "compact" {
 		t.Fatalf("desensitized global RPC config mutation reached source: %v", got)
 	}
-	if Data.APIServer.CORSOrigins[0] != "https://dashboard.example" ||
-		Data.APIServer.Users[0].AllowIPs[0] != "127.0.0.1" ||
-		Data.APIServer.Users[0].AccRoles["primary"] != "admin" {
+	if data.APIServer.CORSOrigins[0] != "https://dashboard.example" ||
+		data.APIServer.Users[0].AllowIPs[0] != "127.0.0.1" ||
+		data.APIServer.Users[0].AccRoles["primary"] != "admin" {
 		t.Fatal("desensitized API server config shares mutable state")
 	}
-	if sanitized.Accounts["primary"].Exchanges != nil || sanitized.Accounts["primary"].APIServer != nil {
+	if sanitized.Accounts["primary"].Prod != nil || sanitized.Accounts["primary"].Test != nil ||
+		sanitized.Accounts["primary"].APIServer != nil {
 		t.Fatal("desensitized account still contains credentials")
+	}
+	if sanitized.Accounts["primary"].Venue != "binance" || sanitized.Markets["crypto"].Venue != "binance" {
+		t.Fatal("desensitizing dropped the non-sensitive venue binding")
 	}
 	if sanitized.Database.Url != "" || sanitized.Database.DbType != "questdb" {
 		t.Fatal("database secret was retained or non-sensitive fields were dropped")
@@ -372,25 +374,19 @@ func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
 	}
 }
 
-func TestGetApiSecretForUsesExplicitExchangeAndEnvironment(t *testing.T) {
-	oldExchange, oldEnv := Exchange, core.RunEnv
-	t.Cleanup(func() {
-		Exchange, core.RunEnv = oldExchange, oldEnv
-	})
-	Exchange = &ExchangeConfig{Name: "legacy"}
-	core.RunEnv = core.RunEnvProd
-	account := &AccountConfig{Exchanges: map[string]*ExgApiSecrets{
-		"legacy":  {Prod: &ApiSecretConfig{APIKey: "legacy-prod"}},
-		"runtime": {Prod: &ApiSecretConfig{APIKey: "runtime-prod"}, Test: &ApiSecretConfig{APIKey: "runtime-test"}},
-	}}
-	if got := account.GetApiSecretFor("runtime", core.RunEnvTest).APIKey; got != "runtime-test" {
+func TestAccountSecretUsesExplicitVenueAndEnvironment(t *testing.T) {
+	account := &AccountConfig{
+		Venue: "runtime",
+		Prod:  &ApiSecretConfig{APIKey: "runtime-prod"}, Test: &ApiSecretConfig{APIKey: "runtime-test"},
+	}
+	if got := account.Secret("runtime", core.RunEnvTest).APIKey; got != "runtime-test" {
 		t.Fatalf("explicit test credentials = %q, want runtime-test", got)
 	}
-	if got := account.GetApiSecretFor("runtime", core.RunEnvProd).APIKey; got != "runtime-prod" {
+	if got := account.Secret("runtime", core.RunEnvProd).APIKey; got != "runtime-prod" {
 		t.Fatalf("explicit prod credentials = %q, want runtime-prod", got)
 	}
-	if got := account.GetApiSecret().APIKey; got != "legacy-prod" {
-		t.Fatalf("legacy credentials = %q, want legacy-prod", got)
+	if got := account.Secret("legacy", core.RunEnvProd); got == nil || !reflect.DeepEqual(*got, ApiSecretConfig{}) {
+		t.Fatalf("credentials leaked to another venue: %#v", got)
 	}
 }
 
@@ -399,17 +395,17 @@ func TestRuntimeAccountUpdatesDoNotRaceWithConfigDump(t *testing.T) {
 		StakePctAmt: 42,
 		RPCChannels: []map[string]interface{}{{"options": map[string]interface{}{"format": "compact"}}},
 		APIServer:   &AccPwdRole{Pwd: "password", Role: "admin"},
-		Exchanges: map[string]*ExgApiSecrets{
-			"binance": {Prod: &ApiSecretConfig{APIKey: "key", APISecret: "secret"}},
-		},
+		Venue:       "binance",
+		Prod:        &ApiSecretConfig{APIKey: "key", APISecret: "secret"},
+		Test:        &ApiSecretConfig{APIKey: "test-key", APISecret: "test-secret"},
 	}
 	runtimeAccounts := map[string]*AccountConfig{"primary": runtimeAccount}
 	snapshot := &Config{Accounts: cloneAccountConfigs(runtimeAccounts)}
 
 	snapshotAccount := snapshot.Accounts["primary"]
 	if snapshotAccount == runtimeAccount || snapshotAccount.APIServer == runtimeAccount.APIServer ||
-		snapshotAccount.Exchanges["binance"] == runtimeAccount.Exchanges["binance"] ||
-		snapshotAccount.Exchanges["binance"].Prod == runtimeAccount.Exchanges["binance"].Prod {
+		snapshotAccount.Prod == runtimeAccount.Prod || snapshotAccount.Test == runtimeAccount.Test ||
+		!reflect.DeepEqual(snapshotAccount.Prod, runtimeAccount.Prod) || !reflect.DeepEqual(snapshotAccount.Test, runtimeAccount.Test) {
 		t.Fatal("config snapshot shares account secrets with runtime state")
 	}
 	if snapshotAccount.StakePctAmt != 0 {
@@ -458,16 +454,6 @@ func TestGetLangMsgByDeterministicFallback(t *testing.T) {
 		if got := GetLangMsgBy("fr-FR", "c2", ""); got != "de" {
 			t.Fatalf("c2 got %q", got)
 		}
-	}
-}
-
-func TestGetApiUsersNilAPIServer(t *testing.T) {
-	old, oldAcc := APIServer, Accounts
-	defer func() { APIServer, Accounts = old, oldAcc }()
-	APIServer = nil
-	Accounts = map[string]*AccountConfig{}
-	if got := GetApiUsers(); len(got) != 0 {
-		t.Fatalf("got %v", got)
 	}
 }
 

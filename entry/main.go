@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/opt"
 	runtimectx "github.com/banbox/banbot/runtime"
+	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"

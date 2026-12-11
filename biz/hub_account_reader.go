@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
-	"github.com/shopspring/decimal"
 )
 
 const (
@@ -140,7 +140,7 @@ func (r *HubAccountReader) fetch(deps RuntimeDeps) strat.AccountMetrics {
 	if err != nil {
 		return strat.AccountMetrics{}
 	}
-	marks := make(map[string]decimal.Decimal)
+	marks := make(map[string]dnum.Dec)
 	for _, pos := range snapshot.ActualPositions {
 		if pos.SignedSteps == 0 {
 			continue
@@ -150,7 +150,7 @@ func (r *HubAccountReader) fetch(deps RuntimeDeps) strat.AccountMetrics {
 		}
 		if q, qErr := r.client.VisibleQuote(ctx, r.account, pos.Instrument.ID); qErr == nil &&
 			q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
-			marks[pos.Instrument.ID] = q.Bid.Add(q.Ask).Div(decimal.NewFromInt(2))
+			marks[pos.Instrument.ID] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 		}
 	}
 	return snapshotToAccountMetrics(deps, snapshot, marks, r.bridge)

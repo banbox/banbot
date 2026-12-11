@@ -9,17 +9,16 @@
   import Icon from '$lib/Icon.svelte';
   import { PageHeader, Panel, EmptyState } from '$lib/ui';
   import {getApi} from '$lib/netio'
-  import type { ExSymbol } from '$lib/dev/common';
+  import type { SymbolView, MarketRef } from '$lib/dev/common';
   import * as m from '../../../lib/paraglide/messages.js';
   import DrawerDataTools from '$lib/dev/DrawerDataTools.svelte';
-  import { exchanges, getMarkets } from '$lib/common';
   import {fmtDateStr, TFToSecs} from '$lib/dateutil';
   import { pagination } from '$lib/Snippets.svelte';
   import {localizeHref} from "$lib/paraglide/runtime";
   import { dataSearch } from '$lib/backtest/research';
 
   // 状态变量
-  let symbols: ExSymbol[] = $state([]);
+  let symbols: SymbolView[] = $state([]);
   let dataSources: DataSourceStatus[] = $state([]);
   let capabilities = $state<SourceCapability[]>([]);
   let sourcesLoading = $state(true);
@@ -36,7 +35,8 @@
   let currentPage = $state(1);
   let pageSize = $state(20);
 
-  let marketOptions = getMarkets();
+  // Markets of the runtime, reported with the symbol list.
+  let marketOptions = $state<MarketRef[]>([]);
 
   // 工具抽屉状态
   let isDrawerOpen = $state(false);
@@ -44,7 +44,6 @@
   let maintenanceTaskID = $state<number>();
 
   // 筛选条件
-  let selectedExchange = $state('');
   let selectedMarket = $state('');
   let symbolFilter = $state('');
   let lastId = $state(0);
@@ -99,14 +98,13 @@
     stop_ms: number;
     has_data: boolean;
     segments: number;
-    symbol?: ExSymbol;
+    symbol?: SymbolView;
   }
 
   // 获取数据
   async function fetchSymbols() {
     symbolsLoading = true;
     const rsp = await getApi(`/dev/symbols`, {
-      exchange: selectedExchange,
       market: selectedMarket,
       symbol: symbolFilter,
       limit: pageSize,
@@ -114,7 +112,7 @@
     });
     symbols = rsp.data;
     totalCount = rsp.total;
-    selectedExchange = rsp.exchange || "";
+    if (Array.isArray(rsp.markets)) marketOptions = rsp.markets;
     selectedMarket = rsp.market || "";
     symbolsError = rsp.code !== 200;
     symbolsLoading = false;
@@ -194,8 +192,8 @@
   });
   const viewHref = (value: View) => localizeHref(value === 'coverage' ? '/data' : `/data?tab=${value}`);
 
-  function itemHref(sid: number, exchange = '', market = '') {
-    return localizeHref(`/data/item?${new URLSearchParams({ id: String(sid), exchange, market })}`);
+  function itemHref(sid: number) {
+    return localizeHref(`/data/item?${new URLSearchParams({ id: String(sid) })}`);
   }
 
   function openRow(event: MouseEvent, href: string) {
@@ -215,7 +213,7 @@
   $effect(() => {
     if (currentPage > 1) {
       setTimeout(() => {
-        lastId = symbols[symbols.length - 1]?.id || 0;
+        lastId = symbols[symbols.length - 1]?.sid || 0;
         fetchSymbols();
       }, 10);
     }
@@ -335,11 +333,11 @@
               {@render skeleton(9)}
             {:else}
               {#each seriesRanges as row}
-                {@const href = itemHref(row.sid, row.symbol?.exchange ?? '', row.symbol?.market ?? '')}
+                {@const href = itemHref(row.sid)}
                 <tr class="cursor-pointer" onclick={(event) => openRow(event, href)}>
                   <td class="whitespace-nowrap">
                     <a class="font-medium hover:underline" {href}>{row.symbol?.symbol || row.sid}</a>
-                    <div class="bb-subtle text-xs">{row.symbol?.exchange || ''} {row.symbol?.market || ''}</div>
+                    <div class="bb-subtle text-xs">{row.symbol?.venue || ''} {row.symbol?.market || ''}</div>
                   </td>
                   <td class="whitespace-nowrap">
                     {row.source}
@@ -360,7 +358,7 @@
                     })}`)}>{m.view()}</a>
                     {#if row.source === 'kline' && row.symbol && row.has_data}
                       <a class="btn btn-xs btn-ghost" href={localizeHref(`/backtest/new?${dataSearch({
-                        sid: row.sid, exchange: row.symbol.exchange, market: row.symbol.market,
+                        sid: row.sid,
                         timeframe: row.timeframe, start_ms: row.start_ms, end_ms: row.stop_ms
                       })}`)} title={m.research_new_from_range()} aria-label={m.research_new_from_range()}><Icon name="trend" class="size-3.5" />{m.backtest()}</a>
                     {/if}
@@ -377,16 +375,10 @@
     </Panel>
   {:else if view === 'symbols'}
     <div class="bb-toolbar">
-      <select class="select select-sm w-40" aria-label={m.exchange()} bind:value={selectedExchange} onchange={applyFilters}>
-        <option value="">{m.all_exchanges()}</option>
-        {#each exchanges as exchange}
-          <option value={exchange}>{exchange}</option>
-        {/each}
-      </select>
       <select class="select select-sm w-40" aria-label={m.market()} bind:value={selectedMarket} onchange={applyFilters}>
         <option value="">{m.all_markets()}</option>
-        {#each marketOptions as market}
-          <option value={market.value}>{market.title}</option>
+        {#each marketOptions as market (market.label)}
+          <option value={market.label}>{market.label}</option>
         {/each}
       </select>
       <label class="input input-sm w-full sm:w-72">
@@ -411,8 +403,8 @@
             <tr>
               <th>{m.symbol()}</th>
               <th>{m.exchange()}</th>
-              <th>{m.exg_real()}</th>
               <th>{m.market()}</th>
+              <th>{m.advanced_data_type()}</th>
               <th>{m.combined()}</th>
               <th>{m.list_time()} ({$displayTimezone})</th>
               <th>{m.delist_time()} ({$displayTimezone})</th>
@@ -424,16 +416,16 @@
               {@render skeleton(8)}
             {:else}
               {#each symbols as symbol}
-                {@const href = itemHref(symbol.id, symbol.exchange, symbol.market)}
+                {@const href = itemHref(symbol.sid)}
                 <tr class="cursor-pointer" onclick={(event) => openRow(event, href)}>
                   <td class="whitespace-nowrap"><a class="font-medium hover:underline" {href}>{symbol.symbol}</a></td>
-                  <td>{symbol.exchange}</td>
-                  <td>{symbol.exg_real}</td>
+                  <td>{symbol.venue}</td>
                   <td>{symbol.market}</td>
+                  <td>{symbol.kind}</td>
                   <td>{symbol.combined ? m.yes() : ''}</td>
                   <td class="whitespace-nowrap">{fmtDateStr(symbol.list_ms, undefined, $displayTimezone)}</td>
                   <td class="whitespace-nowrap">{fmtDateStr(symbol.delist_ms, undefined, $displayTimezone)}</td>
-                  <td class="num">{symbol.id}</td>
+                  <td class="num">{symbol.sid}</td>
                 </tr>
               {/each}
             {/if}

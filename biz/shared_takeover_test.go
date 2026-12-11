@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution"
-	"github.com/shopspring/decimal"
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
@@ -16,7 +16,7 @@ func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: decimal.RequireFromString("0.1"), ContractSize: decimal.NewFromInt(1), PriceTick: decimal.RequireFromString("0.01"), MoneyScale: 8}
+	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	definition := execution.PendingDefinition{Instrument: instrument, Order: execution.PendingOrder{Strategy: "ts", Lot: "external/fresh", Desired: 3,
 		Entry: execution.EligibleIntent{ID: "adopted-entry", Account: account, Strategy: "ts", Lot: "external/fresh", Instrument: "BTC", Side: execution.Buy, Kind: execution.EntryIntent, QuantitySteps: 3, FilledSteps: 3, State: execution.Filled}}}
 	checkpoint, err := execution.PendingBookCheckpoint([]execution.PendingDefinition{definition})

@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	botexg "github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -36,6 +35,7 @@ func newTestOrder() *InOutOrder {
 	return &InOutOrder{
 		IOrder: &IOrder{
 			TaskID:    1,
+			Sid:       1,
 			Symbol:    "BTC/USDT",
 			Timeframe: "1m",
 			Status:    InOutStatusInit,
@@ -97,40 +97,37 @@ func (s *clientIDExchangeStub) BuildClientOrderID(namespace string, orderID int6
 }
 
 func TestClientIDDelegatesFormatToExchangeBoundary(t *testing.T) {
-	oldName, oldExgName, oldDefault := config.Name, core.ExgName, botexg.Default
-	t.Cleanup(func() {
-		config.Name, core.ExgName, botexg.Default = oldName, oldExgName, oldDefault
-	})
-	config.Name = "bot"
-	order := newTestOrder()
-	order.ID = 42
+	newOrder := func(coreState *core.State, exchange banexg.BanExchange) *InOutOrder {
+		state := NewOrderState()
+		state.BindCore(coreState)
+		state.BindRuntime(nil, nil, exchange, &config.Config{Name: "bot"})
+		order := newTestOrder()
+		order.ID = 42
+		order.BindState(state)
+		return order
+	}
 
-	botexg.Default = &clientIDExchangeStub{id: "binance"}
-	if got := order.ClientId(false); got != "bot_42_" {
+	if got := newOrder(nil, &clientIDExchangeStub{id: "binance"}).ClientId(false); got != "bot_42_" {
 		t.Fatalf("standard client ID = %q, want bot_42_", got)
 	}
 
-	botexg.Default = &clientIDExchangeStub{id: "okx"}
-	got := order.ClientId(false)
+	got := newOrder(nil, &clientIDExchangeStub{id: "okx"}).ClientId(false)
 	if len(got) != 22 || strings.Contains(got, "_") {
 		t.Fatalf("compact client ID = %q, want 22 alphanumeric characters", got)
 	}
 
-	botexg.Default = nil
-	core.ExgName = "okx"
-	got = order.ClientId(false)
-	if len(got) != 22 || strings.Contains(got, "_") {
-		t.Fatalf("legacy compact client ID = %q, want 22 alphanumeric characters", got)
+	// The format belongs to the venue the order is bound to: without one there is no venue to ask, whatever
+	// markets the bound core state lists, and the generic layout applies.
+	unbound := &core.State{Markets: []core.MarketRef{{Label: "crypto", DataVenue: "okx", TradeVenue: "okx"}}}
+	if got = newOrder(unbound, nil).ClientId(false); got != "bot_42_" {
+		t.Fatalf("client ID without a bound exchange = %q, want the generic bot_42_", got)
 	}
 }
 
 func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
-	oldDefault, oldName, oldExgName, oldSimCount := botexg.Default, config.Name, core.ExgName, core.NewNumInSim
-	t.Cleanup(func() {
-		botexg.Default, config.Name, core.ExgName, core.NewNumInSim = oldDefault, oldName, oldExgName, oldSimCount
-	})
-	botexg.Default = nil
-	config.Name, core.ExgName, core.NewNumInSim = "legacy", "legacy-exchange", 73
+	oldSimCount := core.NewNumInSim
+	t.Cleanup(func() { core.NewNumInSim = oldSimCount })
+	core.NewNumInSim = 73
 
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -142,14 +139,14 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 	defer coreState.EndSimOrderMatch()
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100_000)
-	prices := com.NewPriceState("runtime-exchange")
-	prices.SetPriceAt(clock.TimeMS(), "BTC/USDT", 111, 109)
+	prices := com.NewPriceState()
+	prices.SetPriceAt(clock.TimeMS(), &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, 111, 109)
 	exchange := &runtimeOrderExchangeStub{clientIDExchangeStub: clientIDExchangeStub{id: "runtime-exchange"}}
 	state := NewOrderState()
 	state.BindCore(coreState)
 	state.BindRuntime(clock, prices, exchange, &config.Config{
-		Name:     "runtime-name",
-		Exchange: &config.ExchangeConfig{Name: "runtime-exchange"},
+		Name:    "runtime-name",
+		Markets: config.SingleMarket("crypto", "runtime-exchange", ""),
 	})
 	order := newFilledTestOrder()
 	order.EnterAt = 0
@@ -186,30 +183,37 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 
 func enableStrictHistoricalOrderMetricsTest(t *testing.T) {
 	t.Helper()
-	originalMode, originalData, originalCoverage := core.BackTestMode, config.Data, config.HistoricalCoverage
+	originalMode := core.BackTestMode
 	t.Cleanup(func() {
-		core.BackTestMode, config.Data, config.HistoricalCoverage = originalMode, originalData, originalCoverage
+		core.BackTestMode = originalMode
+		orm.SetDefaultConfig(nil)
 	})
 	core.BackTestMode = true
-	config.Data.BTStrict = true
-	config.Data.BTNoKlineDownload = true
-	config.Data.BTLegacyOrderMetrics = true
-	config.HistoricalCoverage = &config.HistoricalCoverageConfig{
-		BaselineEndMS: 2,
-		Bars: map[string]map[string][]config.HistoricalCoverageRange{
-			"BTC/USDT:USDT": {"1h": {{StartMS: 0, StopMS: 2}}},
+	// the only process-wide configuration left is the default storage path of orm
+	orm.SetDefaultConfig(&config.Config{
+		BTStrict:             true,
+		BTNoKlineDownload:    true,
+		BTLegacyOrderMetrics: true,
+		HistoricalCoverage: &config.HistoricalCoverageConfig{
+			BaselineEndMS: 2,
+			Bars: map[string]map[string][]config.HistoricalCoverageRange{
+				"BTC/USDT:USDT": {"1h": {{StartMS: 0, StopMS: 2}}},
+			},
 		},
-	}
+	})
 }
 
-func useTempTradeDB(t *testing.T) {
+// useTempTradeDB returns an order state bound to a per-test trade database.
+func useTempTradeDB(t *testing.T) *OrderState {
 	t.Helper()
-	orm.SetDbPath(orm.DbTrades, filepath.Join(testDBDir, t.Name()+".db"))
+	state := NewOrderState()
+	state.BindTradesPath(filepath.Join(testDBDir, t.Name()+".db"))
+	return state
 }
 
 func TestGetOrders(t *testing.T) {
-	useTempTradeDB(t)
-	sess, conn, err := Conn(orm.DbTrades, true)
+	state := useTempTradeDB(t)
+	sess, conn, err := state.Conn(true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -220,8 +224,8 @@ func TestGetOrders(t *testing.T) {
 }
 
 func TestSaveToDbRestoresIDsWhenEnterInsertFails(t *testing.T) {
-	useTempTradeDB(t)
-	_, conn, err := Conn(orm.DbTrades, true)
+	state := useTempTradeDB(t)
+	_, conn, err := state.Conn(true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -237,6 +241,7 @@ func TestSaveToDbRestoresIDsWhenEnterInsertFails(t *testing.T) {
 	}
 
 	od := newTestOrder()
+	od.BindState(state)
 	od.DirtyInfo = true
 	if err := od.saveToDb(); err == nil {
 		t.Fatal("expected forced enter insert failure")
@@ -248,7 +253,7 @@ func TestSaveToDbRestoresIDsWhenEnterInsertFails(t *testing.T) {
 		t.Fatalf("failed insert must remain retryable, dirty info=%v main=%v enter=%v", od.DirtyInfo, od.DirtyMain, od.DirtyEnter)
 	}
 
-	_, conn, err = Conn(orm.DbTrades, true)
+	_, conn, err = state.Conn(true)
 	if err != nil {
 		t.Fatalf("reopen trade database: %v", err)
 	}
@@ -263,8 +268,9 @@ func TestSaveToDbRestoresIDsWhenEnterInsertFails(t *testing.T) {
 }
 
 func TestSaveToDbPersistsRemovalOfLastInfoValue(t *testing.T) {
-	useTempTradeDB(t)
+	state := useTempTradeDB(t)
 	od := newTestOrder()
+	od.BindState(state)
 	if err := od.saveToDb(); err != nil {
 		t.Fatalf("save initial order: %v", err)
 	}
@@ -274,7 +280,7 @@ func TestSaveToDbPersistsRemovalOfLastInfoValue(t *testing.T) {
 		t.Fatalf("save removed info: %v", err)
 	}
 
-	sess, conn, err := Conn(orm.DbTrades, true)
+	sess, conn, err := state.Conn(true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -296,13 +302,14 @@ func TestSaveToDbPersistsRemovalOfLastInfoValue(t *testing.T) {
 }
 
 func TestSaveToDbRollsBackMainWhenEnterUpdateFails(t *testing.T) {
-	useTempTradeDB(t)
+	state := useTempTradeDB(t)
 	od := newTestOrder()
+	od.BindState(state)
 	if err := od.saveToDb(); err != nil {
 		t.Fatalf("save initial order: %v", err)
 	}
 
-	_, conn, err := Conn(orm.DbTrades, true)
+	_, conn, err := state.Conn(true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -328,7 +335,7 @@ func TestSaveToDbRollsBackMainWhenEnterUpdateFails(t *testing.T) {
 		t.Fatalf("failed save must remain retryable, dirty main=%v enter=%v", od.DirtyMain, od.DirtyEnter)
 	}
 
-	_, conn, err = Conn(orm.DbTrades, true)
+	_, conn, err = state.Conn(true)
 	if err != nil {
 		t.Fatalf("reopen trade database: %v", err)
 	}
@@ -365,9 +372,11 @@ func TestTriggerStateClientIDSurvivesDecodeAndClone(t *testing.T) {
 }
 
 func TestUpdateProfitsPreservesLegacyDrawdownRate(t *testing.T) {
-	enableStrictHistoricalOrderMetricsTest(t)
+	legacyState := NewOrderState()
+	legacyState.BindExecutionOptions(ExecutionOptions{StrictBacktest: true, LegacyOrderMetrics: true})
 
 	legacy := newFilledTestOrder()
+	legacy.BindState(legacyState)
 	legacy.UpdateProfits(110)
 	legacy.UpdateProfits(95)
 	if math.Abs(legacy.MaxDrawDown-1.5) > 1e-12 {
@@ -375,13 +384,14 @@ func TestUpdateProfitsPreservesLegacyDrawdownRate(t *testing.T) {
 	}
 
 	continuousLoss := newFilledTestOrder()
+	continuousLoss.BindState(legacyState)
 	continuousLoss.UpdateProfits(95)
 	if math.Abs(continuousLoss.MaxDrawDown-0.05) > 1e-12 {
 		t.Fatalf("legacy loss drawdown = %v, want 0.05", continuousLoss.MaxDrawDown)
 	}
 
-	config.Data.BTLegacyOrderMetrics = false
 	current := newFilledTestOrder()
+	current.BindState(NewOrderState())
 	current.UpdateProfits(110)
 	current.UpdateProfits(95)
 	if current.MaxDrawDown != -5 {
@@ -389,23 +399,23 @@ func TestUpdateProfitsPreservesLegacyDrawdownRate(t *testing.T) {
 	}
 }
 
-func TestUpdateProfitsRejectsLegacyMetricsOutsideStrictHistoricalReplay(t *testing.T) {
+// The legacy drawdown metric is selected only by the execution options bound
+// to the order's state; process-wide config flags never enable it.
+func TestUpdateProfitsIgnoresProcessWideLegacyMetricFlags(t *testing.T) {
 	enableStrictHistoricalOrderMetricsTest(t)
-	strictCoverage := config.HistoricalCoverage
+	strictOnly := NewOrderState()
+	strictOnly.BindExecutionOptions(ExecutionOptions{StrictBacktest: true})
 	for _, test := range []struct {
-		name   string
-		change func()
+		name  string
+		state *OrderState
 	}{
-		{name: "non-strict", change: func() { config.Data.BTStrict = false }},
-		{name: "download-enabled", change: func() { config.Data.BTNoKlineDownload = false }},
-		{name: "missing coverage", change: func() { config.HistoricalCoverage = nil }},
+		{name: "unbound order"},
+		{name: "state without options", state: NewOrderState()},
+		{name: "strict state without legacy metrics", state: strictOnly},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			core.BackTestMode = true
-			config.Data = config.Config{BTLegacyOrderMetrics: true, BTStrict: true, BTNoKlineDownload: true}
-			config.HistoricalCoverage = strictCoverage
-			test.change()
 			order := newFilledTestOrder()
+			order.BindState(test.state)
 			order.UpdateProfits(110)
 			order.UpdateProfits(95)
 			if order.MaxDrawDown != -5 {

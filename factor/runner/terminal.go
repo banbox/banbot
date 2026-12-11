@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/shopspring/decimal"
 )
 
 func terminalRecord(r factor.VersionRecord, now int64) (backtest.TerminalSettlement, error) {
@@ -14,7 +14,7 @@ func terminalRecord(r factor.VersionRecord, now int64) (backtest.TerminalSettlem
 	if !ok {
 		return backtest.TerminalSettlement{}, errors.New("runner: terminal cash value must be an explicit decimal string")
 	}
-	cash, err := decimal.NewFromString(value)
+	cash, err := dnum.NewFromString(value)
 	if err != nil {
 		return backtest.TerminalSettlement{}, err
 	}
