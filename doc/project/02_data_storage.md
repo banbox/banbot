@@ -8,7 +8,7 @@
 - **data/**：数据接入与流转。负责数据源接口（`DataSource`）与注册目录；历史补齐（回测/实盘启动时补缺口）；回测回放（`HistProvider` + feeder）；实盘接入（`LiveProvider` + `LiveSpider` 采集进程）；逐笔成交归档下载与缓存；订阅计划编译与 Live 安装生命周期。
 - **derive/**：内存派生序列。将标量表达式编译为共享操作槽，按闭合 K 线对齐后计算。输出使用 `DataSeries.Values map[string]any`，每个 Runtime 独立持有滚动状态。
 - 两者的边界：orm 只管“怎么存、怎么查、怎么替换表”；data 管“数据从哪来、按什么顺序喂给策略”。交易所相关逻辑全部经 banexg 接口，不在本模块内写交易所专属分支（符合 AGENTS.md 开发规约）。
-- 不属于本模块：`orm/ormo`（订单与钱包的 SQLite）、`orm/ormu`（UI 任务的 SQLite）。它们与 orm 同包目录但职责独立，仅在本文末尾说明。
+- 不属于本模块：`orm/ormo`（订单与钱包的 SQLite）、`orm/ormu`（UI 任务的 SQLite）。它们位于 orm 目录下但职责独立，只依赖 SQLite 基础设施包 `orm/sqlitex`，不依赖 `orm`，仅在本文末尾说明。
 
 ## 目录/文件地图
 
@@ -58,10 +58,11 @@
 
 | 文件 | 作用 |
 |---|---|
-| db.go | `Queries` 句柄、`DBTX` 抽象、`WithXxx` 绑定（文件头标注 sqlc 生成，实为手写） |
-| base.go | 连接池构造（`pgConnPoolForConfig`）、后端识别、QuestDB/PG 迁移入口、分区修复、错误分类、`LoadMarkets`（`MarketLoad` 显式传入配置/数据目录/Core）、SQLite 池 |
+| db.go | `Queries` 句柄、`DBTX` 抽象、`WithXxx` 绑定 |
+| base.go | 连接池构造（`pgConnPoolForConfig`）、后端识别、QuestDB/PG 迁移入口、分区修复、错误分类、`LoadMarkets`（`MarketLoad` 显式传入配置/数据目录/Core） |
 | storage.go / storage_identity.go | `Storage`：唯一的存储入口（`OpenStorage(ctx, dbCfg, dataDir, opts...)` 持有连接池，`NewStorage` 借用连接池），并拥有进程级协调状态：表租约（`qdbx.TableLocks`）、压缩状态与 worker、按键互斥（`lock.KeyedMutex`：复权写入、成员同步、`versionedWrite`（所有 `VersionedTable` 的按范围写锁））、同步“最近尝试”表（`lock.LastSeen`）、建库完成标记、`qdbx.Visibility`、`qdbx.Swapper`；调参与测试钩子在 `StorageOptions`/`StorageHooks`。`Queries` 一律由 Storage 创建（`Storage.Conn`/`NewQueries`），`Queries.storage` 恒非空；identity 规范化 |
 | backend.go / backend_pg.go / backend_quest.go | `Backend` 方言接口（`Dialect` 拼写片段 + 表 DDL、当前版本读取 `SelectCurrent`、版本追加 `AppendVersions`、读锁 `ReadLock`、写前等待 `BeginWrite`、写后可见 `AwaitVersion`、批量写入 `BulkInsert`），由 `Storage.Backend()` 一次解析；`pgBackend`（普通表、事务 upsert、COPY、`DISTINCT ON`）与 `questBackend`（只追加 WAL 表、`LATEST BY`、布尔字面量、经 `qdbx.Visibility` 的可见性等待、ILP） |
+| backend_meta*.go、backend_kline*.go | `MetaOps`（基本面、实例主表/别名、rule_history、版本表写周期/删除）与 `SeriesDialect`/`KlineOps`/`SRangeOps`/`SeriesOps`（K 线、sranges、series）的接口与 PG/QuestDB 实现；`backend_branch_test.go` 守卫引擎分支只在 `backend*.go`/`storage.go` |
 | table_spec.go | `TableSpec`/`ColSpec`：单一声明生成两端 DDL（QuestDB：`ts` + 列 + `is_deleted`、`PARTITION BY`、`DEDUP UPSERT KEYS(键列, ts)`；PG：`NOT NULL`、零值默认、主键、索引）。membership、membership_sync 的 DDL 由它生成并与旧手写字符串逐字节一致；corp_action、calendar_day/cov、symbol_alias 的生成结果与迁移脚本等价（`table_spec_test.go` 校验） |
 | versioned_table.go | `VersionedTable[K,R]`：版本化元数据表（corp_action、membership、membership_sync、calendar_day/cov）的通用实现：`Current`（当前版本读取，可含墓碑）、`Write`（按范围加锁 → `BeginWrite` 等待 WAL 应用 → 读当前行 → 计划 → 写入 → 等最后一个版本可见）、`WriteVersions`/`Save`（无计划写入）、`MarkCompact`。可见性超时返回可重试的 `ErrDbReadFail`，版本保持已写入 |
 | bulk_insert.go / ilp.go | 批量写入：`RowSource`（`Next/Fill/Err`，复用行缓冲，不物化 `[]any`）与 `BulkInsert`。PG 走 `CopyFrom`；QuestDB 优先走 ILP（官方 `go-questdb-client` HTTP 发送器，`database.ilp_addr`，默认取 url 主机 + 9000；`BarFamily` 声明列类型，数值按列类型转换，NULL 省略列，每 5 万行一次请求），遇到 ILP 无法表示的值，或请求失败且 `Idempotent`（K 线表按 `(sid, ts)` 去重）时回落为参数化多行 INSERT（占位符串按 `(列数, 行数)` 缓存于 `Storage`）。ILP 失败后 30 秒内跳过 ILP。写入异步，依赖读取前由调用方经 qdbx 等待可见 |
@@ -95,7 +96,7 @@
 | subscription.go | `orm.Subscription` 规范化、`StreamKey`、warmup 起点 |
 | tools.go | protobuf 导出导入、KlineBlock 批处理、查询构造辅助 |
 
-**后端差异的归属**：纯拼写差异（占位符、标识符、布尔字面量、列类型、`LATEST BY` 与 `DISTINCT ON`）在 `Dialect`；版本化元数据表（corp_action、membership、membership_sync、calendar_day/cov）的 DDL、读取、写入、读锁、WAL 应用等待与写后可见等待全部经 `Backend`/`VersionedTable`，store 文件只描述 `TableSpec` 与行编解码，不含 `isQuestDB` 分支；`symbol_alias` 的读取与 DDL 经 Backend。仍保留 `isQuestDB()` 分支的是确属两端实现形态不同的代码：K 线读取与分区/压缩（`kline*.go`、`series_repo.go`、`kline_series_store.go`、`ohlcv_series.go` 的 hypertable 与 SAMPLE BY/分区路径）、sranges/srange 查询、`instrument_store.go` 的实例主表（PG 当前行 + `instrument_ver` 历史，QuestDB 单表版本 + 共享 SID 协调根）与别名写入、`adj_factor_store.go`（PG 硬删除与关联线过滤、`floor` 版本时间戳、因子缓存失效）、`fin_*`（时点读取 + hypertable）、归档导入导出（`tools*.go`）、`bar_enrich_gap.go` 与校验工具；这些要么依赖引擎专有对象，要么写入语义与通用版本化表不同。
+**后端差异的归属**：`orm` 中除 `backend*.go` 与 `storage.go` 之外的文件不含引擎分支（`isQuestDB()`/`IsQuestDB()`/`Kind()` 比较/`BackendQuest`/`BackendPg`），由 `TestEngineBranchesLiveInBackends` 守卫，允许表 `backendBranchAllowance` 为空。差异按层归属：纯拼写（占位符、标识符、布尔字面量、列类型、`LATEST BY` 与 `DISTINCT ON`、时间投影与绑定参数、json 转换、LIMIT 支持、upsert 尾部）在 `Dialect`/`SeriesDialect`；版本化元数据表（corp_action、membership、membership_sync、calendar_day/cov、adj_factors）的 DDL、读取、写入周期（`VersionedTable.WriteCycle`：PG 事务 + `pg_advisory_xact_lock`，QuestDB 读锁 + WAL 应用等待）、硬删除/墓碑（`Purge`）、写后可见等待（`WriteMany` 逐 scope 等待）全部经 `Backend`/`VersionedTable`，store 文件只描述 `TableSpec` 与行编解码；`MetaOps`（`backend_meta*.go`）覆盖不是键值版本表的元数据：基本面（fin_*）的时间参数/JSON/插入尾部/WAL 应用与行可见等待/时点读取、实例主表与别名写入（共享 SID 根下的版本预留）、rule_history 版本写入与可见等待；`KlineOps`/`SRangeOps`/`SeriesOps`（`backend_kline*.go`）覆盖 K 线读取与聚合、未完成 K 线、插入任务与恢复、sranges、series 读写与可见等待；`BeginInsert` 统一“PG 开事务/QuestDB 不开”的写入模式。公开的 `Storage.IsQuestDB()` 保留给 Web 诊断与 opt 的装配判断，不用于 orm 内部业务分支。
 
 ### data/ 数据接入与流转
 
@@ -568,7 +569,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 - QuestDB（PGWire 8812，使用 `LATEST BY`、`WAL DEDUP UPSERT KEYS`、`wal_tables()`、`tables()`）。
 - TimescaleDB / PostgreSQL（pgxpool、COPY、ON CONFLICT、timescaledb_information、`add/remove_compression_policy`；无扩展时压缩逻辑为 no-op）。
-- SQLite：banpub.db 与 trades，单写连接（base.go:423）。
+- SQLite：banpub.db 与 trades，由 `orm/sqlitex.Registry` 持有连接池，写连接固定 1 个（`sqlitex.openPool`）。
 - 网关订单历史使用 `OrderState.ReadConn` 与 `GetOrdersContext`，将调用方的取消与截止时间传给 SQLite 连接初始化、订单和子订单查询。中断返回错误，绩效路径超过行数上限时也返回错误。
 - banexg：`WatchTrades` / `WatchOHLCVs` / `WatchOrderBooks` / `WatchMarkPrices` / `FetchOHLCV` / `CheckSymbols` / `GetMarket` / `HasApi`；`exg.BuildArchiveURLForExchange`。
 - 其他：zap、`sync` 标准库互斥（生产代码不再用 go-deadlock）、HTTP 归档下载、`banio.ServerIO` socket。
@@ -638,7 +639,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **spider**：保存耗时诊断把 K 线结束时刻作为结构化时间字段输出。保存失败仅记日志，无重试；`monitorSubscriptions` 持 `minersMu` 读锁调用交易所 Watch。
 - **成交量复权**：`volume`、`buy_volume` 按股本因子 `share` 调整（连续合约为 1，不调整），价格按 `factor` 调整，`quote` 不调整。
 - **因子线只追加**：数据源事后修订历史因子或公司行为时，已存因子点不改写，只在同步结果与日志中报告；需要重建时先 `DelAdjFactors(sid)` 再同步。
-- `orm/db.go` 头部的 “Code generated by sqlc” 标注与实际不符，该文件为手写逻辑，不可再生成覆盖。
+- `orm/ormo`、`orm/ormu` 中的 `*.sql.go` 与 `querier.go` 为手写维护（仓库没有 sqlc 配置），`sql/*.sql` 是对应查询与建表脚本的参考，改查询时 Go 与 SQL 同步修改。
 - `orm/banpub.go` 的 SQLite 事务级别为 `LevelDefault`，DSN 不含 `_txlock`。
 - 缓存品种快照 `(*Catalog).ListVenue`、`BySID` 等返回内部共享指针，调用方不得修改。
 - 换月表只支持乘法比例（无 panama/加法复权）；实盘本地拼接的连续合约由 `data/live_continuous.go` 订阅映射到的真实合约，`contRoutes` 按换月表在 bar 时间把行重标为连续序列（`Adj=nil`，复权由 feeder 同回测路径完成），每 20 秒重载换月表、提前订阅将来点的合约并在宽限（10 分钟）后退订旧合约；`venue` 规则只能看到场所当前的主力合约（轮询追加，无历史）；`rank>=2` 的换月按日决定。

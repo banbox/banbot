@@ -22,10 +22,28 @@ import (
 
 const exSymbolRecoveryVersion = 2
 
-var (
-	syncExSymbolRecoveryFile = func(file *os.File) error { return file.Sync() }
-	syncExSymbolRecoveryDir  = qdbx.SyncDirectory
-)
+// recoverySync is the durability barrier of the recovery markers: it fsyncs marker files and the directories
+// that hold them. StorageHooks.SyncRecoveryFile and SyncRecoveryDir replace the two steps in tests.
+type recoverySync struct{ hooks *StorageHooks }
+
+func (rs recoverySync) file(f *os.File) error {
+	if rs.hooks != nil && rs.hooks.SyncRecoveryFile != nil {
+		return rs.hooks.SyncRecoveryFile(f)
+	}
+	return f.Sync()
+}
+
+func (rs recoverySync) dir(path string) error {
+	if rs.hooks != nil && rs.hooks.SyncRecoveryDir != nil {
+		return rs.hooks.SyncRecoveryDir(path)
+	}
+	return qdbx.SyncDirectory(path)
+}
+
+// recoverySync is the durability barrier of the markers written for this storage.
+func (s *Storage) recoverySync() recoverySync { return recoverySync{hooks: s.hooks()} }
+
+func (q *Queries) recoverySync() recoverySync { return q.storage.recoverySync() }
 
 const (
 	exSymbolRecoveryMarkerPrefix = "exsymbol-"
@@ -113,36 +131,36 @@ func exSymbolRecoveryRoot(state *Catalog) (string, error) {
 	return root, nil
 }
 
-func writePendingExSymbolMarker(root string, rows []exSymbolRecoveryRow) (string, error) {
-	return writePendingExSymbolMarkerForNamespace(root, "", rows)
+func writePendingExSymbolMarker(rs recoverySync, root string, rows []exSymbolRecoveryRow) (string, error) {
+	return writePendingExSymbolMarkerForNamespace(rs, root, "", rows)
 }
 
-func writePendingExSymbolMarkerForNamespace(root, namespace string, rows []exSymbolRecoveryRow) (string, error) {
+func writePendingExSymbolMarkerForNamespace(rs recoverySync, root, namespace string, rows []exSymbolRecoveryRow) (string, error) {
 	marker := exSymbolRecoveryMarker{
 		Version:   exSymbolRecoveryVersion,
 		CreatedAt: time.Now().UTC(),
 		Namespace: namespace,
 		Rows:      rows,
 	}
-	return persistExSymbolRecoveryMarker(root, "", marker)
+	return persistExSymbolRecoveryMarker(rs, root, "", marker)
 }
 
 // persistExSymbolRecoveryMarker publishes a marker atomically. A non-empty
 // target updates an existing marker; the published file is intentionally kept
 // when the final directory sync fails so recovery remains discoverable.
-func persistExSymbolRecoveryMarker(root, target string, marker exSymbolRecoveryMarker) (string, error) {
-	return persistExSymbolRecoveryMarkerWithTempPrefix(root, target, marker,
+func persistExSymbolRecoveryMarker(rs recoverySync, root, target string, marker exSymbolRecoveryMarker) (string, error) {
+	return persistExSymbolRecoveryMarkerWithTempPrefix(rs, root, target, marker,
 		fmt.Sprintf("%s%d-", exSymbolRecoveryMarkerPrefix, os.Getpid()))
 }
 
-func persistExSymbolRecoveryMarkerWithTempPrefix(root, target string, marker exSymbolRecoveryMarker, tempPrefix string) (string, error) {
+func persistExSymbolRecoveryMarkerWithTempPrefix(rs recoverySync, root, target string, marker exSymbolRecoveryMarker, tempPrefix string) (string, error) {
 	if strings.TrimSpace(root) == "" {
 		return "", fmt.Errorf("create exsymbol recovery directory: path is empty")
 	}
 	if !validExSymbolRecoveryMarker(marker) {
 		return "", fmt.Errorf("validate exsymbol recovery marker: invalid marker")
 	}
-	if err := ensureExSymbolRecoveryDir(root); err != nil {
+	if err := ensureExSymbolRecoveryDir(rs, root); err != nil {
 		return "", err
 	}
 	payload, err := json.MarshalIndent(marker, "", "  ")
@@ -154,7 +172,7 @@ func persistExSymbolRecoveryMarkerWithTempPrefix(root, target string, marker exS
 		return "", fmt.Errorf("create exsymbol recovery marker: %w", err)
 	}
 	tmpPath := file.Name()
-	writeErr := writeAndSyncExSymbolRecoveryFile(file, payload)
+	writeErr := writeAndSyncExSymbolRecoveryFile(rs, file, payload)
 	closeErr := file.Close()
 	if writeErr != nil {
 		_ = os.Remove(tmpPath)
@@ -171,13 +189,13 @@ func persistExSymbolRecoveryMarkerWithTempPrefix(root, target string, marker exS
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("publish exsymbol recovery marker: %w", err)
 	}
-	if err := syncExSymbolRecoveryDir(root); err != nil {
+	if err := rs.dir(root); err != nil {
 		return target, fmt.Errorf("sync published exsymbol recovery marker directory %s: %w", root, err)
 	}
 	return target, nil
 }
 
-func writeAndSyncExSymbolRecoveryFile(file *os.File, payload []byte) error {
+func writeAndSyncExSymbolRecoveryFile(rs recoverySync, file *os.File, payload []byte) error {
 	written, err := file.Write(payload)
 	if err != nil {
 		return err
@@ -185,10 +203,10 @@ func writeAndSyncExSymbolRecoveryFile(file *os.File, payload []byte) error {
 	if written != len(payload) {
 		return io.ErrShortWrite
 	}
-	return syncExSymbolRecoveryFile(file)
+	return rs.file(file)
 }
 
-func ensureExSymbolRecoveryDir(root string) error {
+func ensureExSymbolRecoveryDir(rs recoverySync, root string) error {
 	root = filepath.Clean(root)
 	missing := make([]string, 0, 1)
 	for path := root; ; path = filepath.Dir(path) {
@@ -218,7 +236,7 @@ func ensureExSymbolRecoveryDir(root string) error {
 	// so the recovery directory entry is durable even when its parent was new.
 	for i := len(missing) - 1; i >= 0; i-- {
 		parent := filepath.Dir(missing[i])
-		if err := syncExSymbolRecoveryDir(parent); err != nil {
+		if err := rs.dir(parent); err != nil {
 			return fmt.Errorf("sync created exsymbol recovery directory parent %s: %w", parent, err)
 		}
 	}
@@ -308,7 +326,7 @@ func sidReservationRootForAllocator(allocator *SIDAllocator) string {
 // doubles and QuestDB deployments without a shared
 // SID registry. It is deliberately same-host only; multi-writer QuestDB
 // deployments must bind a SymbolSIDRegistry to the runtime allocator.
-func acquireLocalSIDReservationLease(ctx context.Context, allocator *SIDAllocator, questDB bool) (func() error, error) {
+func acquireLocalSIDReservationLease(rs recoverySync, ctx context.Context, allocator *SIDAllocator, questDB bool) (func() error, error) {
 	if questDB && (allocator == nil || strings.TrimSpace(allocator.Namespace()) == "") {
 		return nil, errs.NewMsg(core.ErrBadConfig,
 			"QuestDB SID allocation requires a canonical shared storage identity; configure database.url or storage namespace")
@@ -321,13 +339,13 @@ func acquireLocalSIDReservationLease(ctx context.Context, allocator *SIDAllocato
 		}
 		return func() error { return nil }, nil
 	}
-	if err := ensureExSymbolRecoveryDir(root); err != nil {
+	if err := ensureExSymbolRecoveryDir(rs, root); err != nil {
 		return nil, fmt.Errorf("prepare SID reservation directory: %w", err)
 	}
 	// The lock root may have been created by an earlier process-lock open. Sync
 	// its parent on every lease attempt so a prior failed directory sync cannot
 	// silently become a durable lease boundary.
-	if err := syncExSymbolRecoveryDir(filepath.Dir(root)); err != nil {
+	if err := rs.dir(filepath.Dir(root)); err != nil {
 		return nil, fmt.Errorf("sync SID reservation directory parent %s: %w", filepath.Dir(root), err)
 	}
 	return qdbx.Lock(ctx, root, sidReservationLockName, qdbx.LockExclusive)
@@ -336,8 +354,8 @@ func acquireLocalSIDReservationLease(ctx context.Context, allocator *SIDAllocato
 // acquireSIDReservationLease is kept for package-local compatibility tests.
 // Registry-backed QuestDB writes use the shared database authority and do not
 // use this local compatibility fence.
-func acquireSIDReservationLease(ctx context.Context, allocator *SIDAllocator, questDB bool) (func() error, error) {
-	return acquireLocalSIDReservationLease(ctx, allocator, questDB)
+func acquireSIDReservationLease(rs recoverySync, ctx context.Context, allocator *SIDAllocator, questDB bool) (func() error, error) {
+	return acquireLocalSIDReservationLease(rs, ctx, allocator, questDB)
 }
 
 // readSharedSIDReservationMarker reads the one durable pending ledger for a
@@ -455,14 +473,14 @@ func reconcileSharedSIDReservations(ctx context.Context, q *Queries, state *Cata
 		}
 	}
 	if allVisible {
-		if err := removePendingExSymbolMarker(path); err != nil {
+		if err := removePendingExSymbolMarker(q.recoverySync(), path); err != nil {
 			return fmt.Errorf("remove shared SID reservation marker %s: %w", path, err)
 		}
 	}
 	return nil
 }
 
-func publishSharedSIDReservations(allocator *SIDAllocator, rows []exSymbolRecoveryRow) (string, error) {
+func publishSharedSIDReservations(rs recoverySync, allocator *SIDAllocator, rows []exSymbolRecoveryRow) (string, error) {
 	if allocator == nil || len(rows) == 0 {
 		return "", nil
 	}
@@ -487,10 +505,10 @@ func publishSharedSIDReservations(allocator *SIDAllocator, rows []exSymbolRecove
 		return "", fmt.Errorf("merge shared SID reservation marker: %w", err)
 	}
 	if overlap && sameExSymbolRecoveryRows(marker.Rows, merged) {
-		if err := syncExistingExSymbolRecoveryFile(path); err != nil {
+		if err := syncExistingExSymbolRecoveryFile(rs, path); err != nil {
 			return path, fmt.Errorf("sync existing shared SID reservation marker %s: %w", path, err)
 		}
-		if err := syncExSymbolRecoveryDir(root); err != nil {
+		if err := rs.dir(root); err != nil {
 			return path, fmt.Errorf("sync existing shared SID reservation directory %s: %w", root, err)
 		}
 		return path, nil
@@ -501,11 +519,11 @@ func publishSharedSIDReservations(allocator *SIDAllocator, rows []exSymbolRecove
 	if !validExSymbolRecoveryMarker(marker) {
 		return "", fmt.Errorf("validate shared SID reservation marker: invalid marker")
 	}
-	return persistExSymbolRecoveryMarkerWithTempPrefix(root, path, marker,
+	return persistExSymbolRecoveryMarkerWithTempPrefix(rs, root, path, marker,
 		fmt.Sprintf("%s%d-", sidReservationTempPrefix, os.Getpid()))
 }
 
-func removeSharedSIDReservations(allocator *SIDAllocator, rows []exSymbolRecoveryRow) error {
+func removeSharedSIDReservations(rs recoverySync, allocator *SIDAllocator, rows []exSymbolRecoveryRow) error {
 	if allocator == nil || len(rows) == 0 || sidReservationRootForAllocator(allocator) == "" {
 		return nil
 	}
@@ -538,11 +556,11 @@ func removeSharedSIDReservations(allocator *SIDAllocator, rows []exSymbolRecover
 		return fmt.Errorf("shared SID reservation marker %s does not contain requested rows", path)
 	}
 	if len(remaining) == 0 {
-		return removePendingExSymbolMarker(path)
+		return removePendingExSymbolMarker(rs, path)
 	}
 	marker.Rows = remaining
 	marker.CreatedAt = time.Now().UTC()
-	_, err = persistExSymbolRecoveryMarkerWithTempPrefix(filepath.Dir(path), path, marker,
+	_, err = persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
 		fmt.Sprintf("%s%d-", sidReservationTempPrefix, os.Getpid()))
 	return err
 }
@@ -595,9 +613,9 @@ func recoveryRootsForAllocator(allocator *SIDAllocator, current string) []string
 	return roots
 }
 
-func findPendingExSymbolMarkerAcrossRoots(roots []string, namespace string, rows []exSymbolRecoveryRow) (string, error) {
+func findPendingExSymbolMarkerAcrossRoots(rs recoverySync, roots []string, namespace string, rows []exSymbolRecoveryRow) (string, error) {
 	for _, root := range roots {
-		path, err := findPendingExSymbolMarker(root, namespace, rows)
+		path, err := findPendingExSymbolMarker(rs, root, namespace, rows)
 		if err != nil {
 			return "", err
 		}
@@ -611,7 +629,7 @@ func findPendingExSymbolMarkerAcrossRoots(roots []string, namespace string, rows
 // findPendingExSymbolMarker returns an existing marker only when it describes
 // exactly the retry batch. Reusing it keeps an unresolved write idempotent and
 // prevents repeated retries from accumulating duplicate markers.
-func findPendingExSymbolMarker(root, namespace string, rows []exSymbolRecoveryRow) (string, error) {
+func findPendingExSymbolMarker(rs recoverySync, root, namespace string, rows []exSymbolRecoveryRow) (string, error) {
 	markers, err := readPendingExSymbolMarkers(root)
 	if err != nil {
 		return "", err
@@ -664,14 +682,14 @@ func findPendingExSymbolMarker(root, namespace string, rows []exSymbolRecoveryRo
 	if !sameExSymbolRecoveryRows(primaryMarker.marker.Rows, merged) {
 		updated := primaryMarker.marker
 		updated.Rows = merged
-		if _, err := persistExSymbolRecoveryMarker(filepath.Dir(primaryMarker.path), primaryMarker.path, updated); err != nil {
+		if _, err := persistExSymbolRecoveryMarker(rs, filepath.Dir(primaryMarker.path), primaryMarker.path, updated); err != nil {
 			return "", err
 		}
 	} else {
-		if err := syncExistingExSymbolRecoveryFile(primaryMarker.path); err != nil {
+		if err := syncExistingExSymbolRecoveryFile(rs, primaryMarker.path); err != nil {
 			return primaryMarker.path, fmt.Errorf("sync existing exsymbol recovery marker %s: %w", primaryMarker.path, err)
 		}
-		if err := syncExSymbolRecoveryDir(filepath.Dir(primaryMarker.path)); err != nil {
+		if err := rs.dir(filepath.Dir(primaryMarker.path)); err != nil {
 			return primaryMarker.path, fmt.Errorf("sync existing exsymbol recovery marker directory %s: %w", filepath.Dir(primaryMarker.path), err)
 		}
 	}
@@ -679,7 +697,7 @@ func findPendingExSymbolMarker(root, namespace string, rows []exSymbolRecoveryRo
 		if i == primary || !selected[i] {
 			continue
 		}
-		if err := removePendingExSymbolMarker(pending.path); err != nil {
+		if err := removePendingExSymbolMarker(rs, pending.path); err != nil {
 			return "", err
 		}
 	}
@@ -808,7 +826,7 @@ func replayMissingExSymbolRows(ctx context.Context, q *Queries, marker exSymbolR
 	return nil
 }
 
-func markPendingExSymbolRowInserted(path string, row exSymbolRecoveryRow) error {
+func markPendingExSymbolRowInserted(rs recoverySync, path string, row exSymbolRecoveryRow) error {
 	if path == "" {
 		return nil
 	}
@@ -830,7 +848,7 @@ func markPendingExSymbolRowInserted(path string, row exSymbolRecoveryRow) error 
 		inserted := true
 		current.Inserted = &inserted
 		marker.Rows[i] = current
-		_, err := persistExSymbolRecoveryMarkerWithTempPrefix(filepath.Dir(path), path, marker,
+		_, err := persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
 			fmt.Sprintf("%s%d-", exSymbolRecoveryMarkerPrefix, os.Getpid()))
 		return err
 	}
@@ -957,10 +975,10 @@ func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *Queries, stat
 			}
 		}
 		if confirmed {
-			if err := removePendingExSymbolMarker(path); err != nil {
+			if err := removePendingExSymbolMarker(q.recoverySync(), path); err != nil {
 				return err
 			}
-			if err := removeSharedSIDReservations(allocator, marker.Rows); err != nil {
+			if err := removeSharedSIDReservations(q.recoverySync(), allocator, marker.Rows); err != nil {
 				return fmt.Errorf("remove shared exsymbol recovery rows: %w", err)
 			}
 		}
@@ -1027,7 +1045,7 @@ func (r exSymbolRecoveryRow) matches(item *Instrument) bool {
 	return item != nil && sameInstrument(&r.Instrument, item)
 }
 
-func removePendingExSymbolMarker(path string) error {
+func removePendingExSymbolMarker(rs recoverySync, path string) error {
 	if path == "" {
 		return nil
 	}
@@ -1038,7 +1056,7 @@ func removePendingExSymbolMarker(path string) error {
 		}
 		return fmt.Errorf("read exsymbol recovery marker %s before removal: %w", path, err)
 	}
-	if err := syncExistingExSymbolRecoveryFile(path); err != nil {
+	if err := syncExistingExSymbolRecoveryFile(rs, path); err != nil {
 		return fmt.Errorf("sync exsymbol recovery marker %s before removal: %w", path, err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -1047,8 +1065,8 @@ func removePendingExSymbolMarker(path string) error {
 		}
 		return fmt.Errorf("remove exsymbol recovery marker %s: %w", path, err)
 	}
-	if err := syncExSymbolRecoveryDir(filepath.Dir(path)); err != nil {
-		if restoreErr := restoreExSymbolRecoveryMarker(path, payload); restoreErr != nil {
+	if err := rs.dir(filepath.Dir(path)); err != nil {
+		if restoreErr := restoreExSymbolRecoveryMarker(rs, path, payload); restoreErr != nil {
 			return fmt.Errorf("sync removed exsymbol recovery marker directory %s: %w (restore marker: %v)", filepath.Dir(path), err, restoreErr)
 		}
 		return fmt.Errorf("sync removed exsymbol recovery marker directory %s: %w", filepath.Dir(path), err)
@@ -1059,7 +1077,7 @@ func removePendingExSymbolMarker(path string) error {
 // removePendingExSymbolMarkerRows removes only rows that have been verified.
 // A marker may contain other unresolved rows after overlapping retries were
 // merged; deleting the whole file would discard their recovery information.
-func removePendingExSymbolMarkerRows(path string, rows []exSymbolRecoveryRow) error {
+func removePendingExSymbolMarkerRows(rs recoverySync, path string, rows []exSymbolRecoveryRow) error {
 	if path == "" || len(rows) == 0 {
 		return nil
 	}
@@ -1092,16 +1110,16 @@ func removePendingExSymbolMarkerRows(path string, rows []exSymbolRecoveryRow) er
 		return fmt.Errorf("exsymbol recovery marker %s does not contain requested rows", path)
 	}
 	if len(remaining) == 0 {
-		return removePendingExSymbolMarker(path)
+		return removePendingExSymbolMarker(rs, path)
 	}
 	marker.Rows = remaining
 	marker.CreatedAt = time.Now().UTC()
-	_, err = persistExSymbolRecoveryMarkerWithTempPrefix(filepath.Dir(path), path, marker,
+	_, err = persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
 		fmt.Sprintf("%s%d-", exSymbolRecoveryMarkerPrefix, os.Getpid()))
 	return err
 }
 
-func syncExistingExSymbolRecoveryFile(path string) error {
+func syncExistingExSymbolRecoveryFile(rs recoverySync, path string) error {
 	// FlushFileBuffers requires a writable handle on Windows. Opening without
 	// truncation also keeps Unix's existing file durability boundary.
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
@@ -1111,7 +1129,7 @@ func syncExistingExSymbolRecoveryFile(path string) error {
 		}
 		return err
 	}
-	syncErr := syncExSymbolRecoveryFile(file)
+	syncErr := rs.file(file)
 	closeErr := file.Close()
 	if syncErr != nil {
 		return syncErr
@@ -1119,7 +1137,7 @@ func syncExistingExSymbolRecoveryFile(path string) error {
 	return closeErr
 }
 
-func restoreExSymbolRecoveryMarker(path string, payload []byte) error {
+func restoreExSymbolRecoveryMarker(rs recoverySync, path string, payload []byte) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if os.IsExist(err) {
 		return nil
@@ -1127,14 +1145,14 @@ func restoreExSymbolRecoveryMarker(path string, payload []byte) error {
 	if err != nil {
 		return fmt.Errorf("recreate exsymbol recovery marker: %w", err)
 	}
-	if err := writeAndSyncExSymbolRecoveryFile(file, payload); err != nil {
+	if err := writeAndSyncExSymbolRecoveryFile(rs, file, payload); err != nil {
 		_ = file.Close()
 		return fmt.Errorf("rewrite exsymbol recovery marker: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("close restored exsymbol recovery marker: %w", err)
 	}
-	if err := syncExSymbolRecoveryDir(filepath.Dir(path)); err != nil {
+	if err := rs.dir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("sync restored exsymbol recovery marker directory: %w", err)
 	}
 	return nil

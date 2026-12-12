@@ -329,9 +329,9 @@ func TestSeriesDynamicFieldsAreNullable(t *testing.T) {
 		{Name: "json_value", Type: "json"},
 	}
 	info := NewSeriesInfo("nullable", "1m", fields)
-	ddl := buildSeriesTableDDL(info, false)
+	ddl := archiveDialect(false).SeriesTableDDL(info)
 	for _, field := range fields {
-		if strings.Contains(ddl, quoteIdent(field.Name)+" "+seriesSQLType(field.Type, false)+" NOT NULL") {
+		if strings.Contains(ddl, quoteIdent(field.Name)+" "+archiveDialect(false).SeriesColumnType(field.Type)+" NOT NULL") {
 			t.Fatalf("dynamic field must be nullable: %s", ddl)
 		}
 	}

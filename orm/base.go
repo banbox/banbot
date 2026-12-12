@@ -3,7 +3,6 @@ package orm
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -14,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/exg"
 
@@ -30,8 +27,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
-	_ "modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type questExecer interface {
@@ -39,27 +34,11 @@ type questExecer interface {
 }
 
 var (
-	dbPathInit     = make(map[string]bool)
-	dbPathLock     = deadlock.Mutex{}
-	trackedDBs     = make(map[*TrackedDB]bool)
-	trackedDBsLock = deadlock.Mutex{}
-	// SQLite 连接池缓存：每个数据库路径对应一个 sql.DB 实例
-	sqlitePools     = make(map[string]*sql.DB)
-	sqlitePoolsLock = deadlock.Mutex{}
-)
-
-var (
 	qdbMissingPartitionErrRe = regexp.MustCompile("Partition [`'\"]([^`'\"]+)[`'\"] does not exist in table [`'\"]([^`'\"]+)[`'\"] directory")
 	qdbRepairStmtErrRe       = regexp.MustCompile(`(?i)ALTER TABLE ([A-Za-z0-9_]+) FORCE DROP PARTITION LIST ['"]([^'"]+)['"]`)
 	qdbRepairTableNameRe     = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 	qdbRepairPartitionRe     = regexp.MustCompile(`^[A-Za-z0-9:_.-]+$`)
 )
-
-//go:embed sql/trade_schema.sql
-var ddlTrade string
-
-//go:embed sql/ui_schema.sql
-var ddlBanpub string
 
 //go:embed sql/qdb_migrations.sql
 var ddlQdbMigrations string
@@ -83,12 +62,6 @@ BEGIN
     END IF;
 END
 $$;`
-
-var (
-	DbTrades = "trades"
-	// DbPub stores mutable relational/meta data (calendars/adj_factors/sranges/ins_kline/kline_un + ui task).
-	DbPub = "banpub"
-)
 
 func execMultiSQL(ctx context.Context, pool *pgxpool.Pool, sqlText string) error {
 	conn, err := pool.Acquire(ctx)
@@ -259,238 +232,6 @@ func databaseBackendForPoolConfig(dbCfg *config.DatabaseConfig, poolCfg *pgxpool
 // 127.0.0.1; normalize that form before pgx parses the connection string.
 func normalizeDatabaseURL(raw string) string {
 	return strings.ReplaceAll(raw, "@[127.0.0.1]", "@127.0.0.1")
-}
-
-// TrackedDB wraps sql.DB to track connection hold time and detect timeouts
-type TrackedDB struct {
-	*sql.DB
-	acquireTime time.Time
-	timeoutMs   int64
-	path        string
-	stack       string
-	closed      bool
-	mu          deadlock.Mutex
-}
-
-// Close marks the TrackedDB as closed and removes it from tracking
-// 注意：不关闭底层 sql.DB，因为它是共享的连接池
-func (t *TrackedDB) Close() error {
-	t.mu.Lock()
-	t.closed = true
-	t.mu.Unlock()
-
-	trackedDBsLock.Lock()
-	delete(trackedDBs, t)
-	trackedDBsLock.Unlock()
-
-	return nil
-}
-
-// IsClosed returns whether the TrackedDB has been closed
-func (t *TrackedDB) IsClosed() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.closed
-}
-
-func DbLite(src string, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error) {
-	return DbLiteContext(context.Background(), src, path, write, timeoutMs)
-}
-
-func DbLiteContext(ctx context.Context, src string, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error) {
-	// Include the schema source in the key. Trade and publication databases
-	// may intentionally point at the same file during tests or migrations, but
-	// they must not share a pool or a one-time schema initialization marker.
-	cacheKey := src + "\x00" + path
-	if write {
-		cacheKey += ":write"
-	} else {
-		cacheKey += ":read"
-	}
-
-	// 从缓存获取或创建连接池
-	sqlitePoolsLock.Lock()
-	if err := ctx.Err(); err != nil {
-		sqlitePoolsLock.Unlock()
-		return nil, errs.New(core.ErrDbConnFail, err)
-	}
-	db, exists := sqlitePools[cacheKey]
-	if !exists {
-		var err *errs.Error
-		db, err = newDbLiteContext(ctx, src, path, write, timeoutMs)
-		if err != nil {
-			sqlitePoolsLock.Unlock()
-			return nil, err
-		}
-		// 缓存连接池
-		sqlitePools[cacheKey] = db
-	}
-	sqlitePoolsLock.Unlock()
-
-	// Create tracked DB wrapper
-	tracked := &TrackedDB{
-		DB:          db,
-		acquireTime: time.Now(),
-		timeoutMs:   timeoutMs,
-		path:        path,
-		stack:       errs.CallStack(3, 20),
-		closed:      false,
-	}
-
-	// Register for timeout monitoring
-	if timeoutMs > 0 {
-		trackedDBsLock.Lock()
-		trackedDBs[tracked] = true
-		trackedDBsLock.Unlock()
-
-		// Start timeout monitor goroutine
-		go monitorTimeout(tracked)
-	}
-
-	return tracked, nil
-}
-
-func newDbLite(src, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Error) {
-	return newDbLiteContext(context.Background(), src, path, write, timeoutMs)
-}
-
-func newDbLiteContext(ctx context.Context, src, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Error) {
-	if timeoutMs <= 0 {
-		timeoutMs = 5000 // 默认5秒超时
-	}
-	// Keep the lock timeout explicit before other per-connection pragmas.
-	openFlag := fmt.Sprintf("_pragma=busy_timeout(%d)", timeoutMs)
-	openFlag += "&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)"
-	openFlag += "&_pragma=mmap_size(300000000)"
-	if write {
-		openFlag += "&cache=shared&mode=rwc"
-	} else {
-		openFlag += "&mode=ro"
-	}
-
-	var connStr = fmt.Sprintf("file:%s?%s", path, openFlag)
-	db, err_ := sql.Open("sqlite", connStr)
-	if err_ != nil {
-		return nil, errs.New(core.ErrDbConnFail, err_)
-	}
-
-	// 配置连接池参数以支持多进程并发访问
-	if write {
-		// 写连接：限制为1个
-		// 原因：SQLite WAL模式下同一时刻只允许一个写事务，多个连接会在SQLite层竞争锁
-		db.SetMaxOpenConns(1)
-		db.SetMaxIdleConns(0) // 写连接不保持空闲，用完立即释放，避免阻塞其他进程
-	} else {
-		// 读连接：允许多个并发读取
-		// WAL模式支持多个读操作同时进行，不会阻塞
-		db.SetMaxOpenConns(4)
-		db.SetMaxIdleConns(1)
-	}
-	// 多进程场景：缩短连接生命周期，让其他进程有机会获取锁
-	db.SetConnMaxLifetime(30 * time.Second)
-	db.SetConnMaxIdleTime(1 * time.Second)
-	if write {
-		if err_ = enableSQLiteWAL(db, time.Duration(timeoutMs)*time.Millisecond); err_ != nil {
-			_ = db.Close()
-			return nil, errs.New(core.ErrDbExecFail, err_)
-		}
-	}
-
-	// 初始化数据库结构（如果需要）
-	dbPathLock.Lock()
-	defer dbPathLock.Unlock()
-	initKey := src + "\x00" + path
-	if _, ok := dbPathInit[initKey]; !ok {
-		ddl, tbl := ddlTrade, "bottask"
-		if src == DbPub {
-			ddl, tbl = ddlBanpub, "task"
-		}
-		checkSql := "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?;"
-		var count int
-		err_ = db.QueryRowContext(ctx, checkSql, tbl).Scan(&count)
-		if err_ != nil || count == 0 {
-			if write {
-				// 数据库不存在，创建表
-				log.Info("init sqlite structure", zap.String("path", path))
-				if _, err_ = db.Exec(ddl); err_ != nil {
-					return nil, errs.New(core.ErrDbExecFail, err_)
-				}
-			} else if err_ != nil {
-				_ = db.Close()
-				return nil, errs.New(core.ErrDbExecFail, err_)
-			} else {
-				_ = db.Close()
-				return nil, errs.NewMsg(core.ErrDbExecFail, "db is empty: %v", path)
-			}
-		} else if write && src == DbPub {
-			// Best-effort: ensure new tables/indexes are created when upgrading.
-			if _, err_ = db.Exec(ddlBanpub); err_ != nil {
-				return nil, errs.New(core.ErrDbExecFail, err_)
-			}
-		}
-		dbPathInit[initKey] = true
-	}
-	return db, nil
-}
-
-type sqliteErrorCoder interface {
-	Code() int
-}
-
-func isSQLiteBusy(err error) bool {
-	var sqliteErr sqliteErrorCoder
-	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY
-}
-
-func enableSQLiteWAL(db *sql.DB, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	return retrySQLiteBusy(ctx, 50*time.Millisecond, func() error {
-		_, err := db.Exec("PRAGMA journal_mode = WAL")
-		return err
-	})
-}
-
-func retrySQLiteBusy(ctx context.Context, delay time.Duration, fn func() error) error {
-	for {
-		err := fn()
-		if err == nil || !isSQLiteBusy(err) {
-			return err
-		}
-		if ctx.Err() != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(delay):
-		}
-	}
-}
-
-// monitorTimeout monitors a TrackedDB and logs an error if it exceeds the timeout
-func monitorTimeout(tracked *TrackedDB) {
-	if tracked.timeoutMs <= 0 {
-		return
-	}
-
-	timeout := time.Duration(tracked.timeoutMs) * time.Millisecond
-	time.Sleep(timeout)
-
-	// Check if connection is still held
-	if !tracked.IsClosed() {
-		holdTime := time.Since(tracked.acquireTime)
-		log.Error("SQLite connection held timeout",
-			zap.String("path", tracked.path),
-			zap.Duration("timeout", timeout),
-			zap.Duration("held_for", holdTime),
-			zap.String("stack", tracked.stack))
-	}
-
-	// Remove from tracking
-	trackedDBsLock.Lock()
-	delete(trackedDBs, tracked)
-	trackedDBsLock.Unlock()
 }
 
 type Tx struct {
@@ -846,26 +587,6 @@ func parseQuestDBMissingPartitionRepair(err error) *qdbPartitionRepair {
 		}
 	}
 	return repair
-}
-
-func (q *Queries) tryRepairQuestDBMissingPartition(ctx context.Context, err error, reason string) (bool, error) {
-	if !q.isQuestDB() {
-		return false, nil
-	}
-	repair := parseQuestDBMissingPartitionRepair(err)
-	if repair == nil {
-		return false, nil
-	}
-	log.Warn("repairing questdb missing partition",
-		zap.String("table", repair.Table),
-		zap.String("partition", repair.Partition),
-		zap.String("reason", reason),
-		zap.Error(err))
-	_, execErr := q.db.Exec(ctx, repair.SQL())
-	if execErr != nil {
-		return false, execErr
-	}
-	return true, nil
 }
 
 // runQdbMigrations executes the QuestDB schema migrations of the storage as ordered, non-transactional steps

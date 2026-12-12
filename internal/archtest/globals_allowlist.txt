@@ -119,8 +119,6 @@ orm: barFamilyCrypto  # mutated
 orm: barFamilyMap  # map,mutated
 orm: barFieldUnion  # map,mutated
 orm: compactTables  # map
-orm: dbPathInit  # map,mutated
-orm: dbPathLock  # mutated
 orm: defaultRuleProfileAssets  # map
 orm: embeddedRuleResolver  # sync.OnceValues
 orm: fieldAdjRules  # map,mutated
@@ -131,20 +129,10 @@ orm: finCoverageTFs  # map
 orm: finReserved  # map
 orm: finStdFields  # map
 orm: finViewNames  # map
-orm: heldKlineInsertLocks  # map,mutated
-orm: heldKlineInsertLocksMu  # sync.Mutex,mutated
-orm: insKlineLocks  # map,mutated
-orm: insKlineLocksmu  # sync.Mutex,mutated
 orm: pgMigrationHooks  # map
 orm: questMigrationHooks  # map
 orm: refSchemaSteps  # mutated
 orm: sessionAggFrom  # map
-orm: sqlitePools  # map,mutated
-orm: sqlitePoolsLock  # mutated
-orm: srangesCache  # map,mutated
-orm: srangesCacheLock  # sync.RWMutex,mutated
-orm: trackedDBs  # map,mutated
-orm: trackedDBsLock  # mutated
 orm: versionedMetaTables  # map,mutated
 
 packaging/mcp: liveSkills  # map

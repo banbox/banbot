@@ -58,10 +58,6 @@ func (r *dbSeriesRepo) conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs
 	return r.storage.Conn(ctx)
 }
 
-func (r *dbSeriesRepo) isQuestDB() bool {
-	return r != nil && r.storage.IsQuestDB()
-}
-
 func (r *dbSeriesRepo) readLock(ctx context.Context, table string) (func(), error) {
 	if r == nil || r.storage == nil {
 		return func() {}, nil
@@ -99,7 +95,7 @@ func (r *dbSeriesRepo) EnsureSeriesTable(ctx context.Context, info *SeriesInfo) 
 }
 
 func (r *dbSeriesRepo) ensureSeriesTableLocked(ctx context.Context, q *Queries, info *SeriesInfo) *errs.Error {
-	sqlText := buildSeriesTableDDL(info, q.isQuestDB())
+	sqlText := q.backend().SeriesTableDDL(info)
 	if _, err_ := q.db.Exec(ctx, sqlText); err_ != nil {
 		return NewDbErr(core.ErrDbExecFail, err_)
 	}
@@ -147,13 +143,11 @@ func (r *dbSeriesRepo) insertSeriesBatchLocked(ctx context.Context, q *Queries, 
 		quoteIdent(binding.TimeColumn),
 		quoteIdent(binding.EndColumn),
 	}
-	var questVisible map[int32]map[int64]*DataRecord
-	if q.isQuestDB() {
-		questVisible = make(map[int32]map[int64]*DataRecord)
-	}
+	be := q.backend()
 	for _, field := range binding.Fields {
 		cols = append(cols, quoteIdent(field.Name))
 	}
+	upsertTail := be.SeriesUpsertTail(binding)
 
 	const batchRows = 200
 	for start := 0; start < len(rows); start += batchRows {
@@ -172,14 +166,6 @@ func (r *dbSeriesRepo) insertSeriesBatchLocked(ctx context.Context, q *Queries, 
 			if row.EndMS <= row.TimeMS {
 				return errs.NewMsg(core.ErrBadConfig, "series row end_ms must be greater than time_ms")
 			}
-			if q.isQuestDB() {
-				rowsByTime := questVisible[row.Sid]
-				if rowsByTime == nil {
-					rowsByTime = make(map[int64]*DataRecord)
-					questVisible[row.Sid] = rowsByTime
-				}
-				rowsByTime[row.TimeMS] = row
-			}
 			if rowIdx > start {
 				sb.WriteByte(',')
 			}
@@ -193,12 +179,7 @@ func (r *dbSeriesRepo) insertSeriesBatchLocked(ctx context.Context, q *Queries, 
 			sb.WriteByte(')')
 
 			args = append(args, row.Sid)
-			if q.isQuestDB() {
-				args = append(args, time.UnixMilli(row.TimeMS).UTC())
-			} else {
-				args = append(args, row.TimeMS)
-			}
-			args = append(args, row.EndMS)
+			args = append(args, be.SeriesTimeArg(row.TimeMS), row.EndMS)
 			for _, field := range binding.Fields {
 				val := row.Values[field.Name]
 				normVal, err_ := normalizeSeriesFieldValue(field.Type, val)
@@ -208,33 +189,12 @@ func (r *dbSeriesRepo) insertSeriesBatchLocked(ctx context.Context, q *Queries, 
 				args = append(args, normVal)
 			}
 		}
-		if !q.isQuestDB() {
-			assigns := buildSeriesConflictAssignments(binding)
-			fmt.Fprintf(&sb, " ON CONFLICT (%s, %s) DO UPDATE SET %s",
-				quoteIdent(binding.SIDColumn), quoteIdent(binding.TimeColumn), strings.Join(assigns, ", "))
-		}
+		sb.WriteString(upsertTail)
 		if _, err_ := q.db.Exec(ctx, sb.String(), args...); err_ != nil {
 			return NewDbErr(core.ErrDbExecFail, err_)
 		}
 	}
-	if q.isQuestDB() {
-		for sid, rowsByTime := range questVisible {
-			pending := make([]*DataRecord, 0, len(rowsByTime))
-			var wantTimeMS int64
-			first := true
-			for timeMS, row := range rowsByTime {
-				pending = append(pending, row)
-				if first || timeMS > wantTimeMS {
-					wantTimeMS = timeMS
-					first = false
-				}
-			}
-			if err := waitForQuestSeriesVisible(ctx, q, info, sid, wantTimeMS, pending...); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return be.AwaitSeriesRows(ctx, q, info, rows)
 }
 
 func buildSeriesConflictAssignments(binding SeriesBinding) []string {
@@ -287,16 +247,12 @@ func (r *dbSeriesRepo) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, s
 	if err := r.ensureSeriesTableLocked(ctx, q, info); err != nil {
 		return err
 	}
-	write := q
-	var tx pgx.Tx
-	if !r.isQuestDB() {
-		var txErr error
-		tx, write, txErr = q.begin(ctx)
-		if txErr != nil {
-			return NewDbErr(core.ErrDbExecFail, txErr)
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
+	unit, txErr := q.backend().BeginInsert(ctx, q)
+	if txErr != nil {
+		return NewDbErr(core.ErrDbExecFail, txErr)
 	}
+	defer unit.Rollback(ctx)
+	write := unit.Write
 	oldEnds, oldErr := seriesRowEnds(ctx, write, info, sid, rows)
 	if oldErr != nil {
 		return oldErr
@@ -314,10 +270,8 @@ func (r *dbSeriesRepo) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, s
 	if err := write.updateSeriesCoverage(ctx, info, sid, rows[0].TimeMS, rows[len(rows)-1].EndMS, rows); err != nil {
 		return err
 	}
-	if tx != nil {
-		if err := tx.Commit(ctx); err != nil {
-			return NewDbErr(core.ErrDbExecFail, err)
-		}
+	if err := unit.Commit(ctx); err != nil {
+		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
 }
@@ -329,13 +283,9 @@ func seriesRowEnds(ctx context.Context, q *Queries, info *SeriesInfo, sid int32,
 	for _, row := range rows {
 		wanted[row.TimeMS] = true
 	}
-	startVal, endVal := any(rows[0].TimeMS), any(rows[len(rows)-1].TimeMS)
-	timeProjection := quoteIdent(binding.TimeColumn)
-	if q.isQuestDB() {
-		startVal = time.UnixMilli(rows[0].TimeMS).UTC()
-		endVal = time.UnixMilli(rows[len(rows)-1].TimeMS).UTC()
-		timeProjection = fmt.Sprintf("cast(%s as long)/1000", quoteIdent(binding.TimeColumn))
-	}
+	be := q.backend()
+	startVal, endVal := be.SeriesTimeArg(rows[0].TimeMS), be.SeriesTimeArg(rows[len(rows)-1].TimeMS)
+	timeProjection := be.TimeMSExpr(quoteIdent(binding.TimeColumn))
 	query := fmt.Sprintf("SELECT %s, %s FROM %s WHERE %s = $1 AND %s >= $2 AND %s <= $3",
 		timeProjection, quoteIdent(binding.EndColumn), quoteIdent(binding.Table), quoteIdent(binding.SIDColumn),
 		quoteIdent(binding.TimeColumn), quoteIdent(binding.TimeColumn))
@@ -375,54 +325,18 @@ func (r *dbSeriesRepo) QuerySeriesRange(ctx context.Context, info *SeriesInfo, s
 		return nil, NewDbErr(core.ErrDbReadFail, lockErr)
 	}
 	defer unlock()
-	var covered []MSRange
-	timeExpr := quoteIdent(binding.TimeColumn)
-	startArg, endArg := any(startMS), any(endMS)
-	if q.isQuestDB() {
-		timeExpr = fmt.Sprintf("cast(%s as long)/1000", quoteIdent(binding.TimeColumn))
-		startArg = startMS * 1000
-		endArg = endMS * 1000
-		var err_ error
-		covered, err_ = q.getCoveredRanges(ctx, sid, binding.Table, info.TimeFrame, startMS, endMS)
-		if err_ != nil {
-			return nil, NewDbErr(core.ErrDbReadFail, err_)
-		}
-		if len(covered) == 0 {
-			return nil, nil
-		}
-	}
-	selectCols := []string{
-		quoteIdent(binding.SIDColumn),
-		timeExpr,
-		quoteIdent(binding.EndColumn),
-	}
-	for _, field := range binding.Fields {
-		colExpr := quoteIdent(field.Name)
-		if !q.isQuestDB() && field.Type == "json" {
-			colExpr = fmt.Sprintf("%s::text", colExpr)
-		}
-		selectCols = append(selectCols, colExpr)
-	}
-	timeFilter := fmt.Sprintf("%s >= $2 AND %s < $3", quoteIdent(binding.TimeColumn), quoteIdent(binding.TimeColumn))
-	if q.isQuestDB() {
-		timeFilter = fmt.Sprintf("cast(%s as long) >= $2 AND cast(%s as long) < $3",
-			quoteIdent(binding.TimeColumn), quoteIdent(binding.TimeColumn))
-	}
-	sqlText := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s ORDER BY %s",
-		strings.Join(selectCols, ", "),
-		quoteIdent(binding.Table),
-		quoteIdent(binding.SIDColumn),
-		timeFilter,
-		quoteIdent(binding.TimeColumn),
-	)
-	args := []any{sid, startArg, endArg}
-	if limit > 0 && !q.isQuestDB() {
-		sqlText += " LIMIT $4"
-		args = append(args, limit)
-	}
-	rows, err_ := q.db.Query(ctx, sqlText, args...)
+	be := q.backend()
+	covered, hasCover, err_ := be.SeriesCoverage(ctx, q, sid, binding.Table, info.TimeFrame, startMS, endMS)
 	if err_ != nil {
-		if !q.isQuestDB() && strings.Contains(err_.Error(), "SQLSTATE 42P01") {
+		return nil, NewDbErr(core.ErrDbReadFail, err_)
+	}
+	if !hasCover {
+		return nil, nil
+	}
+	sqlText := seriesRangeSQL(be, binding, true, limit)
+	rows, err_ := q.db.Query(ctx, sqlText, seriesRangeArgs(be, sid, startMS, endMS, limit)...)
+	if err_ != nil {
+		if be.MissingTableIsEmpty(err_) {
 			return nil, nil
 		}
 		return nil, NewDbErr(core.ErrDbReadFail, err_)
@@ -430,20 +344,21 @@ func (r *dbSeriesRepo) QuerySeriesRange(ctx context.Context, info *SeriesInfo, s
 	defer rows.Close()
 
 	var out []*DataRecord
+	clientLimit := limit > 0 && !be.PushLimit()
 	byteCounter := SeriesByteCounter{Limit: SeriesReadByteLimit(ctx)}
 	for rows.Next() {
 		rec, err_ := scanSeriesRecord(rows, binding.Fields)
 		if err_ != nil {
 			return nil, NewDbErr(core.ErrDbReadFail, err_)
 		}
-		if q.isQuestDB() && !seriesRangeCovered(rec.TimeMS, covered) {
+		if covered != nil && !seriesRangeCovered(rec.TimeMS, covered) {
 			continue
 		}
 		if err := byteCounter.AddRecord(rec); err != nil {
 			return nil, NewDbErr(core.ErrDbReadFail, err)
 		}
 		out = append(out, rec)
-		if q.isQuestDB() && limit > 0 && len(out) >= limit {
+		if clientLimit && len(out) >= limit {
 			break
 		}
 	}
@@ -467,29 +382,37 @@ func (r *dbSeriesRepo) DeleteSeriesRange(ctx context.Context, info *SeriesInfo, 
 	defer conn.Release()
 
 	binding := normalizedSeriesBinding(info.Binding)
-	if !r.isQuestDB() {
-		tx, write, err_ := q.begin(ctx)
-		if err_ != nil {
-			return NewDbErr(core.ErrDbExecFail, err_)
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
-		sqlText := fmt.Sprintf("DELETE FROM %s WHERE %s = $1 AND %s >= $2 AND %s < $3",
-			quoteIdent(binding.Table),
-			quoteIdent(binding.SIDColumn),
-			quoteIdent(binding.TimeColumn),
-			quoteIdent(binding.TimeColumn),
-		)
-		if _, err_ := write.db.Exec(ctx, sqlText, sid, startMS, endMS); err_ != nil {
-			return NewDbErr(core.ErrDbExecFail, err_)
-		}
-		if err_ := write.UpdateSRanges(ctx, sid, binding.Table, info.TimeFrame, startMS, endMS, false); err_ != nil {
-			return NewDbErr(core.ErrDbExecFail, err_)
-		}
-		if err_ := tx.Commit(ctx); err_ != nil {
-			return NewDbErr(core.ErrDbExecFail, err_)
-		}
-		return nil
+	return q.backend().DeleteSeriesRange(ctx, r, q, info, binding, sid, startMS, endMS)
+}
+
+// deleteSeriesRangePg removes the rows of [startMS, endMS) and their coverage in one transaction.
+func deleteSeriesRangePg(ctx context.Context, q *Queries, info *SeriesInfo, binding SeriesBinding, sid int32, startMS, endMS int64) *errs.Error {
+	tx, write, err_ := q.begin(ctx)
+	if err_ != nil {
+		return NewDbErr(core.ErrDbExecFail, err_)
 	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	sqlText := fmt.Sprintf("DELETE FROM %s WHERE %s = $1 AND %s >= $2 AND %s < $3",
+		quoteIdent(binding.Table),
+		quoteIdent(binding.SIDColumn),
+		quoteIdent(binding.TimeColumn),
+		quoteIdent(binding.TimeColumn),
+	)
+	if _, err_ := write.db.Exec(ctx, sqlText, sid, startMS, endMS); err_ != nil {
+		return NewDbErr(core.ErrDbExecFail, err_)
+	}
+	if err_ := write.UpdateSRanges(ctx, sid, binding.Table, info.TimeFrame, startMS, endMS, false); err_ != nil {
+		return NewDbErr(core.ErrDbExecFail, err_)
+	}
+	if err_ := tx.Commit(ctx); err_ != nil {
+		return NewDbErr(core.ErrDbExecFail, err_)
+	}
+	return nil
+}
+
+// deleteSeriesRangeQuest marks the range uncovered, waits until the persisted coverage shows it and rewrites the
+// table when enough rows were deleted.
+func deleteSeriesRangeQuest(ctx context.Context, r *dbSeriesRepo, q *Queries, info *SeriesInfo, binding SeriesBinding, sid int32, startMS, endMS int64) *errs.Error {
 	unlock, acquired, lockErr := r.writeLock(binding.Table)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
@@ -731,19 +654,26 @@ func (r *dbSeriesRepo) GetSeriesRange(ctx context.Context, info *SeriesInfo, sid
 	}
 	defer conn.Release()
 	binding := normalizedSeriesBinding(info.Binding)
-	if !q.isQuestDB() {
-		row := q.db.QueryRow(ctx, `SELECT min(start_ms), max(stop_ms)
+	return q.backend().SeriesRange(ctx, r, q, info, binding, sid)
+}
+
+// seriesRangePg is the covered span of a series on TimescaleDB, read from the relational sranges.
+func seriesRangePg(ctx context.Context, q *Queries, info *SeriesInfo, binding SeriesBinding, sid int32) (int64, int64, *errs.Error) {
+	row := q.db.QueryRow(ctx, `SELECT min(start_ms), max(stop_ms)
 FROM sranges
 WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND has_data = true`, sid, binding.Table, info.TimeFrame)
-		var start, stop *int64
-		if err := row.Scan(&start, &stop); err != nil {
-			return 0, 0, NewDbErr(core.ErrDbReadFail, err)
-		}
-		if start == nil || stop == nil {
-			return 0, 0, nil
-		}
-		return *start, *stop, nil
+	var start, stop *int64
+	if err := row.Scan(&start, &stop); err != nil {
+		return 0, 0, NewDbErr(core.ErrDbReadFail, err)
 	}
+	if start == nil || stop == nil {
+		return 0, 0, nil
+	}
+	return *start, *stop, nil
+}
+
+// seriesRangeQuest is the covered span of a series on QuestDB, merged from the persisted coverage segments.
+func seriesRangeQuest(ctx context.Context, r *dbSeriesRepo, q *Queries, info *SeriesInfo, binding SeriesBinding, sid int32) (int64, int64, *errs.Error) {
 	unlock, lockErr := r.readLock(ctx, binding.Table)
 	if lockErr != nil {
 		return 0, 0, NewDbErr(core.ErrDbReadFail, lockErr)
@@ -1014,32 +944,37 @@ WHERE coalesce(is_deleted, false) = false`,
 	return len(missing) == 0, nil
 }
 
-func buildSeriesTableDDL(info *SeriesInfo, questDB bool) string {
-	binding := normalizedSeriesBinding(info.Binding)
-	colDefs := []string{
-		fmt.Sprintf("%s INT NOT NULL", quoteIdent(binding.SIDColumn)),
-		fmt.Sprintf("%s %s NOT NULL", quoteIdent(binding.TimeColumn), seriesTimeSQLType(questDB)),
-		fmt.Sprintf("%s %s NOT NULL", quoteIdent(binding.EndColumn), seriesSQLType("int", questDB)),
+// seriesRangeSQL renders the read of a series' rows with sid = $1 and a time in [$2, $3), ordered by time. The
+// select list is the sid and time columns, the end column when withEnd, then the fields. An engine that pushes
+// limits down appends LIMIT $4.
+func seriesRangeSQL(d SeriesDialect, binding SeriesBinding, withEnd bool, limit int) string {
+	selectCols := []string{quoteIdent(binding.SIDColumn), d.TimeMSExpr(quoteIdent(binding.TimeColumn))}
+	if withEnd {
+		selectCols = append(selectCols, quoteIdent(binding.EndColumn))
 	}
 	for _, field := range binding.Fields {
-		colDefs = append(colDefs, fmt.Sprintf("%s %s", quoteIdent(field.Name), seriesSQLType(field.Type, questDB)))
+		selectCols = append(selectCols, d.FieldSelect(quoteIdent(field.Name), field.Type))
 	}
-	if questDB {
-		return fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s) timestamp(%s) PARTITION BY %s WAL DEDUP UPSERT KEYS(%s, %s)",
-			quoteIdent(binding.Table),
-			strings.Join(colDefs, ", "),
-			quoteIdent(binding.TimeColumn),
-			seriesQuestPartitionBy(info.TimeFrame),
-			quoteIdent(binding.SIDColumn),
-			quoteIdent(binding.TimeColumn),
-		)
-	}
-	return fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s, PRIMARY KEY (%s, %s))",
+	sqlText := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s ORDER BY %s",
+		strings.Join(selectCols, ", "),
 		quoteIdent(binding.Table),
-		strings.Join(colDefs, ", "),
 		quoteIdent(binding.SIDColumn),
+		d.TimeRangeCond(quoteIdent(binding.TimeColumn)),
 		quoteIdent(binding.TimeColumn),
 	)
+	if limit > 0 && d.PushLimit() {
+		sqlText += " LIMIT $4"
+	}
+	return sqlText
+}
+
+// seriesRangeArgs are the arguments of seriesRangeSQL.
+func seriesRangeArgs(d SeriesDialect, sid int32, startMS, endMS int64, limit int) []any {
+	args := []any{sid, d.TimeRangeArg(startMS), d.TimeRangeArg(endMS)}
+	if limit > 0 && d.PushLimit() {
+		args = append(args, limit)
+	}
+	return args
 }
 
 func scanSeriesRecord(rows rowScanner, fields []SeriesField) (*DataRecord, error) {
@@ -1132,42 +1067,6 @@ func normalizedSeriesBinding(binding SeriesBinding) SeriesBinding {
 		binding.SIDColumn = "sid"
 	}
 	return binding
-}
-
-func seriesTimeSQLType(questDB bool) string {
-	if questDB {
-		return "TIMESTAMP"
-	}
-	return "BIGINT"
-}
-
-func seriesSQLType(fieldType string, questDB bool) string {
-	if questDB {
-		switch fieldType {
-		case "float":
-			return "DOUBLE"
-		case "int":
-			return "LONG"
-		case "string", "json":
-			return "STRING"
-		case "bool":
-			return "BOOLEAN"
-		}
-	}
-	switch fieldType {
-	case "float":
-		return "DOUBLE PRECISION"
-	case "int":
-		return "BIGINT"
-	case "string":
-		return "TEXT"
-	case "bool":
-		return "BOOLEAN"
-	case "json":
-		return "JSONB"
-	default:
-		return "TEXT"
-	}
 }
 
 func normalizeSeriesFieldValue(fieldType string, value any) (any, error) {

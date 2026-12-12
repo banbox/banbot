@@ -107,9 +107,10 @@ func (q *Queries) QueryOHLCVBatch(exsMap map[int32]*Instrument, timeframe string
 }
 
 func (q *Queries) getKLineTimes(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
-	if !q.isQuestDB() {
-		return q.getKLineTimesPg(sid, timeframe, startMs, endMs)
-	}
+	return q.backend().KLineTimes(q, sid, timeframe, startMs, endMs)
+}
+
+func (q *Queries) getKLineTimesQuest(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
 	tblName := q.barTable(sid, timeframe)
 	dctSql := fmt.Sprintf(`
 select cast(ts as long)/1000 from %s
@@ -131,9 +132,10 @@ order by ts`, tblName, sid, startMs*1000, endMs*1000)
 }
 
 func (q *Queries) getKLineTimeRange(sid int32, timeframe string) (int64, int64, *errs.Error) {
-	if !q.isQuestDB() {
-		return q.getKLineTimeRangePg(sid, timeframe)
-	}
+	return q.backend().KLineTimeRange(q, sid, timeframe)
+}
+
+func (q *Queries) getKLineTimeRangeQuest(sid int32, timeframe string) (int64, int64, *errs.Error) {
 	tblName := q.barTable(sid, timeframe)
 	sql := fmt.Sprintf("select min(cast(ts as long)/1000), max(cast(ts as long)/1000) from %s where sid=%d", tblName, sid)
 	row := q.db.QueryRow(context.Background(), sql)
@@ -169,16 +171,9 @@ func (q *Queries) updateKHoles(sid int32, timeFrame string, startMS, endMS int64
 		// **QuestDB WAL 延迟防护**：防止 WAL 延迟导致读取结果为空。
 		// 若 `srangesCache` 已覆盖该区间，此处空值即为「假阴性」。
 		// 严禁写入 `has_data=false`，否则其新时间戳会使 `LATEST BY` 永久覆盖旧的正确记录，导致回测时重复下载。
-		if q.isQuestDB() {
-			tbl := exs.BarTable(timeFrame)
-			cachedTrue := q.cachedSRanges(sid, tbl, timeFrame)
-			if len(cachedTrue) > 0 {
-				uncovered := subtractMSRanges(MSRange{Start: startMS, Stop: endMS}, cachedTrue)
-				if len(uncovered) == 0 {
-					// Fully covered by in-process has_data=true cache: skip hole detection.
-					return nil
-				}
-			}
+		if q.backend().HoleDetectionCovered(q, exs, timeFrame, startMS, endMS) {
+			// Fully covered by in-process has_data=true cache: skip hole detection.
+			return nil
 		}
 		holes = append(holes, MSRange{Start: startMS, Stop: endMS})
 	} else {
@@ -418,9 +413,10 @@ func getUnFinish(sess *Queries, sid int32, timeFrame string, startMS, endMS int6
 }
 
 func (q *Queries) queryUnfinish(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	if !q.isQuestDB() {
-		return q.queryUnfinishPg(sid, timeFrame, barStartMS)
-	}
+	return q.backend().QueryUnfinish(q, sid, timeFrame, barStartMS)
+}
+
+func (q *Queries) queryUnfinishQuest(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
 	unlock := q.LockCompactTableRead("kline_un_q")
 	defer unlock()
 	ctx := context.Background()
@@ -479,9 +475,10 @@ func queryKlinesRange(sess *Queries, sid int32, timeFrame string, startMS, endMS
 	if startMS <= 0 || endMS <= startMS {
 		return nil, nil
 	}
-	if !sess.isQuestDB() {
-		return sess.queryOHLCVPg(sid, timeFrame, startMS, endMS, 0, false)
-	}
+	return sess.backend().QueryKlinesRange(sess, sid, timeFrame, startMS, endMS)
+}
+
+func queryKlinesRangeQuest(sess *Queries, sid int32, timeFrame string, startMS, endMS int64) ([]*banexg.Kline, error) {
 	fam := sess.barFamilyOf(sid)
 	sql := fmt.Sprintf(`
 select cast(ts as long)/1000,%s from $tbl
@@ -583,9 +580,10 @@ func (q *Queries) SetUnfinish(sid int32, tf string, endMS int64, bar *banexg.Kli
 	if optionsErr != nil {
 		return optionsErr
 	}
-	if !q.isQuestDB() {
-		return q.setUnfinishPg(sid, tf, endMS, bar, options)
-	}
+	return q.backend().SetUnfinish(q, sid, tf, endMS, bar, options)
+}
+
+func (q *Queries) setUnfinishQuest(sid int32, tf string, endMS int64, bar *banexg.Kline, options KlineRuntimeOptions) *errs.Error {
 	unlock := q.LockCompactTableRead("kline_un_q")
 	defer unlock()
 	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
@@ -696,54 +694,47 @@ func (q *Queries) InsertKLinesAuto(timeFrame string, exs *Instrument, arr []*ban
 	if insTs.IsZero() {
 		return 0, nil
 	}
-	write := q
-	var tx pgx.Tx
-	if !q.isQuestDB() {
-		var txErr error
-		tx, write, txErr = q.begin(context.Background())
-		if txErr != nil {
-			return 0, NewDbErr(core.ErrDbExecFail, txErr)
-		}
-		defer func() { _ = tx.Rollback(context.Background()) }()
+	unit, txErr := q.backend().BeginInsert(context.Background(), q)
+	if txErr != nil {
+		return 0, NewDbErr(core.ErrDbExecFail, txErr)
 	}
+	defer unit.Rollback(context.Background())
+	write := unit.Write
 	fam := exs.BarFamily()
 	num, err := write.insertOHLCVRowsLocked(fam, timeFrame, klineRows(fam, exs.ID, arr))
 	if err != nil {
 		return num, err
 	}
-	if err = write.finalizeKlineInsert(exs, timeFrame, startMS, endMS, arr[len(arr)-1].Time, insTs, aggBig); err != nil {
+	if err = write.finalizeKlineInsert(context.Background(), exs, timeFrame, startMS, endMS, arr[len(arr)-1].Time, insTs, aggBig); err != nil {
 		return num, err
 	}
-	if tx != nil {
-		if err_ := tx.Commit(context.Background()); err_ != nil {
-			return num, NewDbErr(core.ErrDbExecFail, err_)
-		}
+	if err_ := unit.Commit(context.Background()); err_ != nil {
+		return num, NewDbErr(core.ErrDbExecFail, err_)
 	}
 	return num, nil
 }
 
-func (q *Queries) finalizeKlineInsert(exs *Instrument, timeFrame string, startMS, endMS, lastMS int64,
+// finalizeKlineInsert makes a finished insert durable and visible: it waits until the written rows are readable,
+// records the covered range, waits for the coverage and releases the insert lease. ctx bounds the waits; the
+// lease row is deleted even when ctx is cancelled, so an aborted insert does not hold the lease until its grace
+// period.
+func (q *Queries) finalizeKlineInsert(ctx context.Context, exs *Instrument, timeFrame string, startMS, endMS, lastMS int64,
 	insTs time.Time, aggBig bool) (outErr *errs.Error) {
 	defer func() {
 		if outErr != nil {
 			_ = q.releaseInsertOwnership(exs.ID, timeFrame, insTs)
 		}
 	}()
-	ctx := context.Background()
-	if q.isQuestDB() {
-		if err := waitForQuestKlineTimestampVisible(ctx, q, exs.ID, timeFrame, lastMS); err != nil {
-			return err
-		}
+	if err := q.backend().AwaitKlineTimestamp(ctx, q, exs.ID, timeFrame, lastMS); err != nil {
+		return err
 	}
 	if err := q.UpdateKRange(exs, timeFrame, startMS, endMS, aggBig); err != nil {
 		return err
 	}
-	if q.isQuestDB() {
-		if err := waitForQuestKlineCoverageVisible(ctx, q, exs.ID, timeFrame, startMS, endMS); err != nil {
-			return err
-		}
+	if err := q.backend().AwaitKlineCoverage(ctx, q, exs.ID, timeFrame, startMS, endMS); err != nil {
+		return err
 	}
-	if err := q.DelInsKline(ctx, exs.ID, timeFrame, insTs); err != nil {
+	if err := q.DelInsKline(context.WithoutCancel(ctx), exs.ID, timeFrame, insTs); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
@@ -816,10 +807,7 @@ func (q *Queries) calcBarTableRanges(tblName, timeFrame string, sids map[int32]b
 		}
 		where = " where sid in (" + strings.Join(list, ",") + ")"
 	}
-	sql := fmt.Sprintf("select sid,min(cast(ts as long)/1000),max(cast(ts as long)/1000) from %s%s group by sid", tblName, where)
-	if !q.isQuestDB() {
-		sql = fmt.Sprintf("SELECT sid, min(time), max(time) FROM %s%s GROUP BY sid", tblName, where)
-	}
+	sql := q.backend().SidTimeRangeSQL(tblName, where)
 	rows, err_ := q.db.Query(context.Background(), sql)
 	if err_ != nil {
 		return NewDbErr(core.ErrDbReadFail, err_)
@@ -903,15 +891,9 @@ func (q *Queries) refreshAgg(item *KlineAgg, sid int32, orgStartMS, orgEndMS int
 	cal := q.calendarOf(exs)
 	startMS := cal.Align(tfMSecs, orgStartMS)
 	endMS := cal.Align(tfMSecs, orgEndMS)
-	var delistMS int64
-	if !q.isQuestDB() {
-		var delistErr *errs.Error
-		delistMS, delistErr = q.getDelistMSPg(sid)
-		if delistErr != nil {
-			return delistErr
-		}
-	} else if exs != nil {
-		delistMS = exs.DelistMs
+	delistMS, delistErr := q.backend().DelistMS(q, sid, exs)
+	if delistErr != nil {
+		return delistErr
 	}
 	if cal.Full() {
 		endMS = aggregateEndForTerminalDelist(orgEndMS, endMS, delistMS, tfMSecs)
@@ -941,17 +923,27 @@ func (q *Queries) refreshAgg(item *KlineAgg, sid int32, orgStartMS, orgEndMS int
 	if aggFrom == "" {
 		return nil
 	}
-	if !q.isQuestDB() {
-		if !cal.Full() {
-			// time_bucket cannot express session-anchored bars: aggregate in Go, as on QuestDB.
-			return q.refreshAggSessionPg(item, exs, cal, aggStart, endMS, aggFrom)
-		}
-		saveStart, saveEnd, err := q.refreshAggPg(exs.BarFamily(), item, sid, aggStart, endMS, aggFrom, delistMS)
-		if err != nil || saveStart == 0 || saveEnd <= saveStart {
-			return err
-		}
-		return q.repairKlineRangeFromPhysical(sid, item.TimeFrame, saveStart, saveEnd)
-	}
+	return q.backend().AggregateBars(q, &aggJob{item: item, exs: exs, cal: cal, sid: sid, aggStart: aggStart, endMS: endMS,
+		aggFrom: aggFrom, delistMS: delistMS})
+}
+
+// aggJob is one resolved aggregation window of refreshAgg: bars of item.TimeFrame labelled inside
+// [aggStart, endMS) are rebuilt from the stored aggFrom bars of exs.
+type aggJob struct {
+	item     *KlineAgg
+	exs      *Instrument
+	cal      *calendar.Calendar
+	sid      int32
+	aggStart int64
+	endMS    int64
+	aggFrom  string
+	delistMS int64
+}
+
+func (q *Queries) refreshAggQuest(job *aggJob) *errs.Error {
+	item, exs, cal, sid := job.item, job.exs, job.cal, job.sid
+	aggStart, endMS, aggFrom := job.aggStart, job.endMS, job.aggFrom
+	tfMSecs := item.MSecs
 	fam := exs.BarFamily()
 	fromTbl := fam.Table(aggFrom)
 	ctx := context.Background()
@@ -1095,9 +1087,10 @@ func NewKlineAgg(TimeFrame, AggFrom, AggStart, AggEnd, AggEvery, CpsBefore, Rete
 }
 
 func (q *Queries) GetKlineNum(sid int32, timeFrame string, start, end int64) int {
-	if !q.isQuestDB() {
-		return q.getKLineNumPg(sid, timeFrame, start, end)
-	}
+	return q.backend().KlineNum(q, sid, timeFrame, start, end)
+}
+
+func (q *Queries) getKlineNumQuest(sid int32, timeFrame string, start, end int64) int {
 	sql := fmt.Sprintf("select count(0) from %s where sid=%v and ts>=cast(%v as timestamp) and ts<cast(%v as timestamp)",
 		q.barTable(sid, timeFrame), sid, start*1000, end*1000)
 	row := q.db.QueryRow(context.Background(), sql)
@@ -1184,10 +1177,11 @@ func (q *Queries) DelKLines(timeFrame string, delSids map[int32]bool) *errs.Erro
 
 // delBarTableSids removes the rows of delSids from one family table (see DelKLines).
 func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
+	return q.backend().DelBarTableSids(q, fam, timeFrame, delSids)
+}
+
+func (q *Queries) delBarTableSidsQuest(fam *BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
 	tblName := fam.Table(timeFrame)
-	if !q.isQuestDB() {
-		return q.delKLinesPgBySid(tblName, delSids)
-	}
 	ctx := context.Background()
 
 	part, partErr := fam.Partition(timeFrame)
@@ -1376,29 +1370,14 @@ func (q *Queries) FixKInfoZerosWithContext(ctx context.Context) *errs.Error {
 
 // fixKInfoZerosFor is FixKInfoZerosWithContext limited to the sids of only (nil = every stored sid).
 func (q *Queries) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.Error {
-	unlock := func() {}
-	locked := false
-	if q.isQuestDB() {
-		unlock = q.LockCompactTableRead("sranges_q")
-		locked = true
-		defer func() {
-			if locked {
-				unlock()
-			}
-		}()
-	}
-	var rows pgx.Rows
-	var err_ error
-	if q.isQuestDB() {
-		rows, err_ = q.db.Query(ctx, `SELECT sid, tbl, timeframe
-FROM (SELECT * FROM sranges_q
-  LATEST BY sid, tbl, timeframe, start_ms)
-WHERE has_data = true AND coalesce(is_deleted, false) = false AND (stop_ms = 0 OR start_ms = 0)`)
-	} else {
-		rows, err_ = q.db.Query(ctx, `SELECT sid, tbl, timeframe
-FROM sranges
-WHERE has_data = true AND (stop_ms = 0 OR start_ms = 0)`)
-	}
+	unlock := q.backend().SRangeLock(q)
+	locked := true
+	defer func() {
+		if locked {
+			unlock()
+		}
+	}()
+	rows, err_ := q.db.Query(ctx, q.backend().ZeroSRangesSQL())
 	if err_ != nil {
 		return NewDbErr(core.ErrDbReadFail, err_)
 	}
@@ -1657,15 +1636,9 @@ func syncKlineInfosWithExchanges(ctx context.Context, sess *Queries, sids map[in
 }
 
 func (q *Queries) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *errs.Error {
-	var delistMS int64
-	if !q.isQuestDB() {
-		var delistErr *errs.Error
-		delistMS, delistErr = q.getDelistMSPg(sid)
-		if delistErr != nil {
-			return delistErr
-		}
-	} else if exs := q.symbolByID(sid); exs != nil {
-		delistMS = exs.DelistMs
+	delistMS, delistErr := q.backend().DelistMS(q, sid, q.symbolByID(sid))
+	if delistErr != nil {
+		return delistErr
 	}
 	cal := q.calendarOf(q.symbolByID(sid))
 	tfRanges := make(map[string][2]int64)
@@ -1735,6 +1708,59 @@ func (q *Queries) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *
 	return nil
 }
 
+// recoverPendingInsPg re-derives the range metadata of a pending insert job of TimescaleDB, whose rows are
+// visible at commit. keep reports a job that must stay for the next recovery pass.
+func (q *Queries) recoverPendingInsPg(i *InsKline) (keep bool, err *errs.Error) {
+	if i.StartMs <= 0 || i.StopMs <= i.StartMs {
+		return false, nil
+	}
+	exs := q.symbolByID(i.Sid)
+	if exs == nil {
+		log.Warn("pending insert symbol is unavailable; keep job", zap.Int32("sid", i.Sid))
+		return true, nil
+	}
+	if err := q.repairKlineRangeFromPhysical(i.Sid, i.Timeframe, i.StartMs, i.StopMs); err != nil {
+		return false, err
+	}
+	if err := q.updateBigHyper(exs, i.Timeframe, i.StartMs, i.StopMs); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+// recoverPendingInsQuest waits until the rows of a pending insert job are visible in the WAL tables, then
+// re-derives their range metadata. A visibility timeout keeps the job for the next recovery pass.
+func (q *Queries) recoverPendingInsQuest(ctx context.Context, i *InsKline) (keep bool, err *errs.Error) {
+	start, end, waitErr := waitForQuestKlineRangeVisible(ctx, q, i.Sid, i.Timeframe, i.StartMs, i.StopMs)
+	if waitErr != nil {
+		if waitErr.Code != core.ErrTimeout {
+			return false, waitErr
+		}
+		// QuestDB WAL visibility can lag without indicating a
+		// database failure. Keep the pending marker and let the
+		// next recovery pass retry it.
+		log.Warn("pending insert rows still not visible; keep job for next recovery",
+			zap.Int32("sid", i.Sid), zap.String("tf", i.Timeframe),
+			zap.Int64("job_start", i.StartMs), zap.Int64("job_stop", i.StopMs),
+			zap.Error(waitErr))
+		return true, nil
+	}
+	if start > 0 && end > start {
+		exs := q.symbolByID(i.Sid)
+		if exs == nil {
+			log.Warn("pending insert symbol is unavailable; keep job", zap.Int32("sid", i.Sid))
+			return true, nil
+		}
+		return false, q.UpdateKRange(exs, i.Timeframe, start, end, true)
+	}
+	log.Warn("pending insert rows still not visible; keep job for next recovery",
+		zap.Int32("sid", i.Sid),
+		zap.String("tf", i.Timeframe),
+		zap.Int64("job_start", i.StartMs),
+		zap.Int64("job_stop", i.StopMs))
+	return true, nil
+}
+
 /*
 UpdatePendingIns
 Update unfinished insertion tasks and call them when the robot starts,
@@ -1770,48 +1796,11 @@ func (q *Queries) UpdatePendingIns() *errs.Error {
 			continue
 		}
 		if i.StartMs > 0 && i.StopMs > 0 {
-			start, end := i.StartMs, i.StopMs
-			if q.isQuestDB() {
-				var waitErr *errs.Error
-				start, end, waitErr = waitForQuestKlineRangeVisible(ctx, q, i.Sid, i.Timeframe, start, end)
-				if waitErr != nil {
-					if waitErr.Code != core.ErrTimeout {
-						return waitErr
-					}
-					// QuestDB WAL visibility can lag without indicating a
-					// database failure. Keep the pending marker and let the
-					// next recovery pass retry it.
-					log.Warn("pending insert rows still not visible; keep job for next recovery",
-						zap.Int32("sid", i.Sid), zap.String("tf", i.Timeframe),
-						zap.Int64("job_start", i.StartMs), zap.Int64("job_stop", i.StopMs),
-						zap.Error(waitErr))
-					continue
-				}
+			keep, recoverErr := q.backend().RecoverPendingIns(ctx, q, i)
+			if recoverErr != nil {
+				return recoverErr
 			}
-			if start > 0 && end > start {
-				exs := q.symbolByID(i.Sid)
-				if exs == nil {
-					log.Warn("pending insert symbol is unavailable; keep job", zap.Int32("sid", i.Sid))
-					continue
-				}
-				if q.isQuestDB() {
-					if err := q.UpdateKRange(exs, i.Timeframe, start, end, true); err != nil {
-						return err
-					}
-				} else {
-					if err := q.repairKlineRangeFromPhysical(i.Sid, i.Timeframe, start, end); err != nil {
-						return err
-					}
-					if err := q.updateBigHyper(exs, i.Timeframe, start, end); err != nil {
-						return err
-					}
-				}
-			} else if q.isQuestDB() {
-				log.Warn("pending insert rows still not visible; keep job for next recovery",
-					zap.Int32("sid", i.Sid),
-					zap.String("tf", i.Timeframe),
-					zap.Int64("job_start", i.StartMs),
-					zap.Int64("job_stop", i.StopMs))
+			if keep {
 				continue
 			}
 		}

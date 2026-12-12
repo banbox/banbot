@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banbot/orm/qdbx"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
@@ -36,6 +38,9 @@ type Storage struct {
 	backendOnce sync.Once
 	backend     Backend
 
+	sranges      srangesCache // segment cache of the K-line holes (see srange.go)
+	insLocks     insKlineLocks
+	heldInserts  heldInsertLocks
 	ilp          ilpState
 	placeholders sync.Map // [2]int{cols, rows} -> "($1,..),($n,..)" (see placeholderRows)
 
@@ -79,6 +84,15 @@ type StorageHooks struct {
 	RollReadBars        func(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error)
 	RunPgMigrations     func(ctx context.Context, pool *pgxpool.Pool) *errs.Error
 	RunQdbMigrations    func(ctx context.Context, s *Storage) *errs.Error
+	// SyncRecoveryFile and SyncRecoveryDir replace the fsync of SID/exsymbol recovery marker files and of their
+	// directories.
+	SyncRecoveryFile func(*os.File) error
+	SyncRecoveryDir  func(path string) error
+	// AdjDailyBars reads the stored raw 1d bars of ins that start before endMS, ascending; AdjKnownDailyRanges
+	// returns the parts of [startMS, endMS) whose 1d bars are known. They replace the derivation reads in tests
+	// without bar tables.
+	AdjDailyBars        func(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error)
+	AdjKnownDailyRanges func(ctx context.Context, q *Queries, ins *Instrument, startMS, endMS int64) ([]MSRange, *errs.Error)
 	// Intents replaces the file-backed store of QuestDB table swap intents.
 	Intents qdbx.IntentStore
 }

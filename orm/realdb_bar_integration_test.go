@@ -612,7 +612,7 @@ func realDBSameValue(got, want any) bool {
 func realDBTableColumns(t *testing.T, ctx context.Context, q *Queries, table string) map[string]bool {
 	t.Helper()
 	sql := fmt.Sprintf(`SELECT "column" FROM table_columns('%s')`, table)
-	if !q.isQuestDB() {
+	if !q.storage.IsQuestDB() {
 		sql = fmt.Sprintf(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '%s'`, table)
 	}
 	rows, err := q.db.Query(ctx, sql)
@@ -638,7 +638,7 @@ func realDBTableColumns(t *testing.T, ctx context.Context, q *Queries, table str
 func realDBSRangeTables(t *testing.T, ctx context.Context, q *Queries, sid int32) map[string]bool {
 	t.Helper()
 	sql := `SELECT DISTINCT tbl FROM sranges WHERE sid = $1`
-	if q.isQuestDB() {
+	if q.storage.IsQuestDB() {
 		sql = `SELECT DISTINCT tbl FROM (SELECT * FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms WHERE sid = $1) WHERE coalesce(is_deleted, false) = false`
 	}
 	rows, err := q.db.Query(ctx, sql, sid)

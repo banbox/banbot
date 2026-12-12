@@ -30,10 +30,40 @@ type heldKlineInsertLock struct {
 	token string
 }
 
-var (
-	heldKlineInsertLocks   = make(map[string]heldKlineInsertLock)
-	heldKlineInsertLocksMu sync.Mutex
-)
+// heldInsertLocks are the file locks one Storage holds, by lock file path.
+type heldInsertLocks struct {
+	mu sync.Mutex
+	m  map[string]heldKlineInsertLock
+}
+
+func (h *heldInsertLocks) put(path string, l heldKlineInsertLock) {
+	h.mu.Lock()
+	if h.m == nil {
+		h.m = make(map[string]heldKlineInsertLock)
+	}
+	h.m[path] = l
+	h.mu.Unlock()
+}
+
+// take removes and returns the lock of path when its token matches.
+func (h *heldInsertLocks) take(path, token string) (heldKlineInsertLock, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	held, ok := h.m[path]
+	if !ok || held.token != token {
+		return heldKlineInsertLock{}, false
+	}
+	delete(h.m, path)
+	return held, true
+}
+
+// heldInserts is the held-lock table of the storage; a Queries without a Storage has a private one.
+func (q *Queries) heldInserts() *heldInsertLocks {
+	if q.storage == nil {
+		return &heldInsertLocks{}
+	}
+	return &q.storage.heldInserts
+}
 
 func klineInsertLockRoot() string {
 	dataDir := config.GetDataDirSafe()
@@ -55,7 +85,7 @@ func klineInsertLockPath(root string, sid int32, timeframe string) string {
 	return filepath.Join(root, strconv.FormatInt(int64(sid), 10)+"_"+tfKey+".lock")
 }
 
-func acquireKlineInsertFileLock(root string, sid int32, timeframe string, ts time.Time) (bool, error) {
+func (q *Queries) acquireInsertFileLock(root string, sid int32, timeframe string, ts time.Time) (bool, error) {
 	if root == "" {
 		return true, nil
 	}
@@ -89,25 +119,18 @@ func acquireKlineInsertFileLock(root string, sid int32, timeframe string, ts tim
 		_ = f.Close()
 		return false, err
 	}
-	heldKlineInsertLocksMu.Lock()
-	heldKlineInsertLocks[path] = heldKlineInsertLock{file: f, token: token}
-	heldKlineInsertLocksMu.Unlock()
+	q.heldInserts().put(path, heldKlineInsertLock{file: f, token: token})
 	return true, nil
 }
 
-func releaseKlineInsertFileLock(root string, sid int32, timeframe string, ts time.Time) error {
+func (q *Queries) releaseInsertFileLock(root string, sid int32, timeframe string, ts time.Time) error {
 	if root == "" {
 		return nil
 	}
 	path := klineInsertLockPath(root, sid, timeframe)
 	token := qdbx.NormalizeTimestamp(ts).Format(time.RFC3339Nano)
-	heldKlineInsertLocksMu.Lock()
-	held, ok := heldKlineInsertLocks[path]
-	if ok && held.token == token {
-		delete(heldKlineInsertLocks, path)
-	}
-	heldKlineInsertLocksMu.Unlock()
-	if !ok || held.token != token {
+	held, ok := q.heldInserts().take(path, token)
+	if !ok {
 		return nil
 	}
 	unlockErr := unlockKlineInsertOSLock(held.file)

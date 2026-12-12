@@ -25,7 +25,7 @@ func (q *Queries) reserveMetadataVersions(ctx context.Context, table string, cou
 }
 
 func (q *Queries) reserveMetadataVersionsAtRoot(ctx context.Context, root, table string, count int, floor time.Time) (time.Time, error) {
-	return reserveQuestMetadataVersions(ctx, root, table, count, floor, func() (time.Time, error) {
+	return reserveQuestMetadataVersions(ctx, q.recoverySync(), root, table, count, floor, func() (time.Time, error) {
 		// An upgrade must stop old writers first. Drain their pending WAL before
 		// treating max(ts) as the seed; new writers share the highwater lease.
 		ok, err := q.waitRead(ctx, func() (bool, error) {
@@ -55,7 +55,7 @@ func (q *Queries) reserveMetadataVersionsAtRoot(ctx context.Context, root, table
 	})
 }
 
-func reserveQuestMetadataVersions(ctx context.Context, root, table string, count int, floor time.Time, seed func() (time.Time, error)) (start time.Time, retErr error) {
+func reserveQuestMetadataVersions(ctx context.Context, rs recoverySync, root, table string, count int, floor time.Time, seed func() (time.Time, error)) (start time.Time, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return time.Time{}, err
 	}
@@ -65,7 +65,7 @@ func reserveQuestMetadataVersions(ctx context.Context, root, table string, count
 	if !isVersionedTable(table) || count <= 0 {
 		return time.Time{}, fmt.Errorf("invalid metadata version reservation: table=%q count=%d", table, count)
 	}
-	if err := ensureExSymbolRecoveryDir(root); err != nil {
+	if err := ensureExSymbolRecoveryDir(rs, root); err != nil {
 		return time.Time{}, err
 	}
 	release, err := qdbx.Lock(ctx, root, "metadata_"+table, qdbx.LockExclusive)
@@ -113,14 +113,14 @@ func reserveQuestMetadataVersions(ctx context.Context, root, table string, count
 	}
 	tmp := file.Name()
 	defer os.Remove(tmp)
-	writeErr := writeAndSyncExSymbolRecoveryFile(file, []byte(strconv.FormatInt(next+int64(count-1), 10)+"\n"))
+	writeErr := writeAndSyncExSymbolRecoveryFile(rs, file, []byte(strconv.FormatInt(next+int64(count-1), 10)+"\n"))
 	if err = errors.Join(writeErr, file.Close()); err != nil {
 		return time.Time{}, err
 	}
 	if err := qdbx.PublishRecoveryFile(tmp, path); err != nil {
 		return time.Time{}, err
 	}
-	if err := syncExSymbolRecoveryDir(root); err != nil {
+	if err := rs.dir(root); err != nil {
 		// Keep the published highwater on failure. A retry reserves beyond it,
 		// even when the associated INSERT was never sent.
 		return time.Time{}, err

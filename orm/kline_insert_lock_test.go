@@ -22,6 +22,7 @@ const (
 )
 
 func TestKlineInsertFileLockHelper(t *testing.T) {
+	q := testQueries(t, nil, false)
 	root := os.Getenv(klineLockHelperRoot)
 	if root == "" {
 		t.Skip("subprocess helper")
@@ -32,7 +33,7 @@ func TestKlineInsertFileLockHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := time.Unix(1_700_000_000, 123_456_000).UTC()
-	claimed, err := acquireKlineInsertFileLock(root, 42, tf, ts)
+	claimed, err := q.acquireInsertFileLock(root, 42, tf, ts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,13 +44,14 @@ func TestKlineInsertFileLockHelper(t *testing.T) {
 		return
 	}
 	if claimed {
-		if err := releaseKlineInsertFileLock(root, 42, tf, ts); err != nil {
+		if err := q.releaseInsertFileLock(root, 42, tf, ts); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
 func TestKlineInsertFileLockReleasedOnProcessExit(t *testing.T) {
+	q := testQueries(t, nil, false)
 	root := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestKlineInsertFileLockHelper$")
 	cmd.Env = append(os.Environ(),
@@ -62,19 +64,20 @@ func TestKlineInsertFileLockReleasedOnProcessExit(t *testing.T) {
 		t.Fatalf("crash helper failed: %v\n%s", err, out)
 	}
 	ts := time.Unix(1_700_000_000, 123_456_000).UTC()
-	claimed, err := acquireKlineInsertFileLock(root, 42, "15m", ts)
+	claimed, err := q.acquireInsertFileLock(root, 42, "15m", ts)
 	if err != nil || !claimed {
 		t.Fatalf("claim after process exit failed: claimed=%v err=%v", claimed, err)
 	}
-	if err := releaseKlineInsertFileLock(root, 42, "15m", ts); err != nil {
+	if err := q.releaseInsertFileLock(root, 42, "15m", ts); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestKlineInsertFileLockAcrossProcesses(t *testing.T) {
+	q := testQueries(t, nil, false)
 	root := t.TempDir()
 	ts := time.Unix(1_700_000_000, 123_456_000).UTC()
-	claimed, err := acquireKlineInsertFileLock(root, 42, "15m", ts)
+	claimed, err := q.acquireInsertFileLock(root, 42, "15m", ts)
 	if err != nil || !claimed {
 		t.Fatalf("parent claim failed: claimed=%v err=%v", claimed, err)
 	}
@@ -94,7 +97,7 @@ func TestKlineInsertFileLockAcrossProcesses(t *testing.T) {
 
 	runHelper("15m", false)
 	runHelper("30m", true)
-	if err := releaseKlineInsertFileLock(root, 42, "15m", ts); err != nil {
+	if err := q.releaseInsertFileLock(root, 42, "15m", ts); err != nil {
 		t.Fatal(err)
 	}
 	runHelper("15m", true)
@@ -142,9 +145,7 @@ func TestAddInsKlinePgConflictDoesNotTakeClaim(t *testing.T) {
 	db := &insKlineExecStub{tag: pgconn.NewCommandTag("INSERT 0 0")}
 	q := testQueries(t, db, false)
 	key := q.insertLockKey(7, "15m")
-	insKlineLocksmu.Lock()
-	delete(insKlineLocks, key)
-	insKlineLocksmu.Unlock()
+	q.insLocks().release(key)
 
 	claimed, err := q.tryAddInsKlinePg(context.Background(), AddInsKlineParams{Sid: 7, Timeframe: "15m", StartMs: 10, StopMs: 20})
 	if err != nil {
@@ -156,9 +157,7 @@ func TestAddInsKlinePgConflictDoesNotTakeClaim(t *testing.T) {
 	if len(db.execSQL) != 1 || !strings.Contains(db.execSQL[0], "ON CONFLICT (sid, timeframe) DO NOTHING") {
 		t.Fatalf("unexpected claim SQL: %v", db.execSQL)
 	}
-	insKlineLocksmu.Lock()
-	_, locked := insKlineLocks[key]
-	insKlineLocksmu.Unlock()
+	_, locked := q.insLocks().get(key)
 	if locked {
 		t.Fatal("losing database claim must release the in-process guard")
 	}
@@ -168,17 +167,15 @@ func TestAddInsKlineQuestFileConflictSkipsDatabase(t *testing.T) {
 	db := &repairDBStub{}
 	q := testQueries(t, db, true)
 	key := q.insertLockKey(8, "15m")
-	insKlineLocksmu.Lock()
-	delete(insKlineLocks, key)
-	insKlineLocksmu.Unlock()
+	q.insLocks().release(key)
 
 	ownerTS := qdbx.NormalizeTimestamp(time.Now().Add(-time.Second))
 	root := q.insertLockRoot()
-	claimed, err := acquireKlineInsertFileLock(root, 8, "15m", ownerTS)
+	claimed, err := q.acquireInsertFileLock(root, 8, "15m", ownerTS)
 	if err != nil || !claimed {
 		t.Fatalf("owner claim failed: claimed=%v err=%v", claimed, err)
 	}
-	defer releaseKlineInsertFileLock(root, 8, "15m", ownerTS)
+	defer q.releaseInsertFileLock(root, 8, "15m", ownerTS)
 
 	ts, err := q.AddInsKline(context.Background(), AddInsKlineParams{Sid: 8, Timeframe: "15m", StartMs: 10, StopMs: 20})
 	if err != nil {
@@ -197,7 +194,7 @@ func TestDelInsKlineFailureReleasesLeaseButKeepsMarker(t *testing.T) {
 	q := testQueries(t, db, true)
 	ts := qdbx.NormalizeTimestamp(time.Now())
 	root := q.insertLockRoot()
-	claimed, err := acquireKlineInsertFileLock(root, 9, "15m", ts)
+	claimed, err := q.acquireInsertFileLock(root, 9, "15m", ts)
 	if err != nil || !claimed {
 		t.Fatalf("claim failed: claimed=%v err=%v", claimed, err)
 	}

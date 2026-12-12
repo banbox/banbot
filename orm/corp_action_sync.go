@@ -67,36 +67,41 @@ type AdjustmentSyncResult struct {
 	Factors *AdjSyncResult
 }
 
-// Seams of the derivation, replaced by tests that have no bar tables.
-var (
-	// adjDailyBars reads the stored raw 1d bars of ins that start before endMS, ascending.
-	adjDailyBars = func(_ context.Context, q *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
-		rows, err := q.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: 1, EndMS: endMS, Limit: 0, WithUnfinished: false})
-		if err != nil {
-			return nil, err
-		}
-		bars, err_ := SeriesToKLines(rows, ins)
-		if err_ != nil {
-			return nil, errs.New(core.ErrInvalidBars, err_)
-		}
-		return bars, nil
+// adjDailyBars reads the stored raw 1d bars of ins that start before endMS, ascending. StorageHooks.AdjDailyBars
+// replaces it in tests without bar tables.
+func adjDailyBars(_ context.Context, q *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
+	if fn := q.storage.hooks().AdjDailyBars; fn != nil {
+		return fn(context.Background(), q, ins, endMS)
 	}
-	// adjKnownDailyRanges returns the parts of [startMS, endMS) for which the 1d bars of ins are known: downloaded,
-	// or downloaded and found empty.
-	adjKnownDailyRanges = func(ctx context.Context, q *Queries, ins *Instrument, startMS, endMS int64) ([]MSRange, *errs.Error) {
-		rows, err := q.ListSRanges(ctx, ins.ID, ins.BarTable("1d"), "1d", startMS, endMS)
-		if err != nil {
-			return nil, NewDbErr(core.ErrDbReadFail, err)
-		}
-		known := make([]MSRange, 0, len(rows))
-		for _, row := range rows {
-			if row.StopMs > row.StartMs {
-				known = append(known, MSRange{Start: row.StartMs, Stop: row.StopMs})
-			}
-		}
-		return mergeMSRanges(known), nil
+	rows, err := q.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: 1, EndMS: endMS, Limit: 0, WithUnfinished: false})
+	if err != nil {
+		return nil, err
 	}
-)
+	bars, err_ := SeriesToKLines(rows, ins)
+	if err_ != nil {
+		return nil, errs.New(core.ErrInvalidBars, err_)
+	}
+	return bars, nil
+}
+
+// adjKnownDailyRanges returns the parts of [startMS, endMS) for which the 1d bars of ins are known: downloaded,
+// or downloaded and found empty. StorageHooks.AdjKnownDailyRanges replaces it in tests.
+func adjKnownDailyRanges(ctx context.Context, q *Queries, ins *Instrument, startMS, endMS int64) ([]MSRange, *errs.Error) {
+	if fn := q.storage.hooks().AdjKnownDailyRanges; fn != nil {
+		return fn(ctx, q, ins, startMS, endMS)
+	}
+	rows, err := q.ListSRanges(ctx, ins.ID, ins.BarTable("1d"), "1d", startMS, endMS)
+	if err != nil {
+		return nil, NewDbErr(core.ErrDbReadFail, err)
+	}
+	known := make([]MSRange, 0, len(rows))
+	for _, row := range rows {
+		if row.StopMs > row.StartMs {
+			known = append(known, MSRange{Start: row.StartMs, Stop: row.StopMs})
+		}
+	}
+	return mergeMSRanges(known), nil
+}
 
 func syncNowMS(q *Queries, untilMS int64) int64 {
 	if untilMS > 0 {

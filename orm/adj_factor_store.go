@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -72,32 +71,84 @@ func (q *Queries) AddAdjFactors(ctx context.Context, arg []AddAdjFactorsParams) 
 		}
 		rows = append(rows, AdjFactor{Sid: f.Sid, SubID: f.SubID, StartMs: f.StartMs, Factor: f.Factor, Share: normShare(f.Share)})
 	}
-	sids := adjFactorSids(rows)
-	if !q.isQuestDB() {
-		err := q.inPgTx(ctx, func(tx *Queries) error {
-			for _, f := range rows {
-				if _, err := tx.db.Exec(ctx, `INSERT INTO `+adjFactorTablePg+` (sid, sub_id, start_ms, factor, share)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (sid, sub_id, start_ms) DO UPDATE SET factor = EXCLUDED.factor, share = EXCLUDED.share`,
-					f.Sid, f.SubID, f.StartMs, f.Factor, f.Share); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return 0, err
-		}
-		q.noteFactorWrite(sids...)
-		return int64(len(rows)), nil
-	}
-	unlock := q.LockCompactTableRead(adjFactorTableQ)
-	defer unlock()
-	if err := q.insertAdjFactorsQuest(ctx, rows, false, time.Time{}); err != nil {
+	n, err := q.writeAdjFactors(ctx, rows, AppendOpts{})
+	if err != nil {
 		return 0, err
 	}
-	q.MarkTableForCompact(adjFactorTableQ, len(rows))
-	return int64(len(rows)), nil
+	adjFactorTable.MarkCompact(q, n)
+	return int64(n), nil
+}
+
+// adjFactorRow is a stored version of a factor point.
+type adjFactorRow struct {
+	AdjFactor
+	deleted bool
+}
+
+// adjFactorSpec declares adj_factors / adj_factors_q. The migration scripts create them (the table predates the
+// specs and gained its share column in a later step); the spec names the columns the store reads and writes.
+var adjFactorSpec = &TableSpec{
+	Quest: adjFactorTableQ, Pg: adjFactorTablePg, Partition: "MONTH",
+	Cols: []ColSpec{
+		{Name: "sid", Type: ColInt32, Key: true},
+		{Name: "sub_id", Type: ColInt32, Key: true},
+		{Name: "start_ms", Type: ColInt64, Key: true},
+		{Name: "factor", Type: ColFloat64},
+		{Name: "share", Type: ColFloat64},
+	},
+}
+
+type adjFactorKey struct {
+	sid, subID int32
+	startMS    int64
+}
+
+// adjFactorTable is the versioned table of the factor points, scoped by instrument.
+var adjFactorTable = NewVersionedTable(VersionedSpec[adjFactorKey, adjFactorRow]{
+	Table:      adjFactorSpec,
+	Scope:      "sid",
+	ScopeOf:    func(r *adjFactorRow) any { return r.Sid },
+	Select:     []string{"sid", "sub_id", "start_ms", "factor", "share"},
+	Key:        func(r *adjFactorRow) adjFactorKey { return adjFactorKey{r.Sid, r.SubID, r.StartMs} },
+	Args:       func(r *adjFactorRow) []any { return []any{r.Sid, r.SubID, r.StartMs, r.Factor, normShare(r.Share)} },
+	Deleted:    func(r *adjFactorRow) bool { return r.deleted },
+	SetDeleted: func(r *adjFactorRow, v bool) { r.deleted = v },
+	Compacted:  true,
+	Scan: func(scan func(dest ...any) error, r *adjFactorRow) error {
+		var share *float64
+		if err := scan(&r.Sid, &r.SubID, &r.StartMs, &r.Factor, &share); err != nil {
+			return err
+		}
+		r.Share = 1
+		if share != nil {
+			r.Share = normShare(*share)
+		}
+		return nil
+	},
+})
+
+// writeAdjFactors writes rows as versions (an upsert on PG) and drops the catalog's cached lines of their
+// instruments in every case where rows were written: after a visibility timeout the rows are written, and the
+// next read must not keep serving the line from before.
+func (q *Queries) writeAdjFactors(ctx context.Context, rows []AdjFactor, opts AppendOpts) (int, *errs.Error) {
+	vers := make([]adjFactorRow, len(rows))
+	for i := range rows {
+		vers[i] = adjFactorRow{AdjFactor: rows[i]}
+	}
+	n, err := adjFactorTable.SaveMany(ctx, q, vers, opts)
+	q.noteAdjWrite(adjFactorSids(rows), n, err)
+	return n, err
+}
+
+// noteAdjWrite drops the cached lines of sids after a write of n rows that ended with err.
+func (q *Queries) noteAdjWrite(sids []int32, n int, err *errs.Error) {
+	if n <= 0 {
+		return
+	}
+	if err != nil {
+		q.resetFactorCache()
+	}
+	q.noteFactorWrite(sids...)
 }
 
 func adjFactorSids(rows []AdjFactor) []int32 {
@@ -112,41 +163,6 @@ func adjFactorSids(rows []AdjFactor) []int32 {
 	return sids
 }
 
-// insertAdjFactorsQuest writes one version per row with reserved timestamps and waits until the newest version
-// of every instrument is readable. The catalog's cached lines of these instruments are dropped in every case:
-// after a timeout the rows are written, and the next read must not keep serving the line from before.
-func (q *Queries) insertAdjFactorsQuest(ctx context.Context, rows []AdjFactor, deleted bool, floor time.Time) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	first, err := q.reserveMetadataVersions(ctx, adjFactorTableQ, len(rows), floor)
-	if err != nil {
-		return err
-	}
-	const cols = 6
-	args := make([]any, 0, len(rows)*cols)
-	lastOf := make(map[int32]time.Time, 1)
-	for i, f := range rows {
-		ts := first.Add(time.Duration(i) * time.Microsecond)
-		lastOf[f.Sid] = ts
-		args = append(args, ts, f.Sid, f.SubID, f.StartMs, f.Factor, normShare(f.Share))
-	}
-	sqlText := "INSERT INTO " + adjFactorTableQ + " (ts,sid,sub_id,start_ms,factor,share,is_deleted) VALUES " +
-		buildBatchValues(len(rows), cols, ","+boolLit(deleted))
-	if _, err := q.db.Exec(ctx, sqlText, args...); err != nil {
-		return err
-	}
-	sids := adjFactorSids(rows)
-	defer q.noteFactorWrite(sids...)
-	for _, sid := range sids {
-		if err := waitForQuestSidVersionVisible(ctx, q, adjFactorTableQ, sid, lastOf[sid]); err != nil {
-			q.resetFactorCache()
-			return err
-		}
-	}
-	return nil
-}
-
 // GetAdjFactors returns the stored factor points of sid ascending by start_ms.
 func (q *Queries) GetAdjFactors(ctx context.Context, sid int32) ([]*AdjFactor, error) {
 	defer q.LockCompactTableRead(adjFactorTableQ)()
@@ -156,47 +172,32 @@ func (q *Queries) GetAdjFactors(ctx context.Context, sid int32) ([]*AdjFactor, e
 // queryAdjFactors reads the live points of sid, or with related the points of every line that sid takes part
 // in (as owner or as contract), with startMS <= start_ms < endMS when the bounds are positive.
 func (q *Queries) queryAdjFactors(ctx context.Context, sid int32, related bool, startMS, endMS int64) ([]*AdjFactor, error) {
-	cond := "sid = $1"
-	if related {
-		cond = "(sid = $1 OR sub_id = $1)"
-	}
-	bounds := ""
-	if startMS > 0 {
-		bounds += " AND start_ms >= " + strconv.FormatInt(startMS, 10)
-	}
-	if endMS > 0 {
-		bounds += " AND start_ms < " + strconv.FormatInt(endMS, 10)
-	}
-	var sqlText string
-	if q.isQuestDB() {
-		sqlText = `SELECT sid, sub_id, start_ms, factor, share
-FROM (SELECT * FROM ` + adjFactorTableQ + `
-  LATEST BY sid, sub_id, start_ms WHERE ` + cond + `)
-WHERE ` + cond + ` AND coalesce(is_deleted, false) = false` + bounds + `
-ORDER BY start_ms`
-	} else {
-		sqlText = `SELECT sid, sub_id, start_ms, factor, share
-FROM ` + adjFactorTablePg + ` WHERE ` + cond + bounds + ` ORDER BY start_ms`
-	}
-	rows, err := q.db.Query(ctx, sqlText, sid)
+	f := CurrentFilter{Keys: adjFactorConds(sid, related, startMS, endMS)}
+	rows, err := adjFactorTable.current(ctx, q, f, " ORDER BY start_ms")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*AdjFactor
-	for rows.Next() {
-		var item AdjFactor
-		var share *float64
-		if err := rows.Scan(&item.Sid, &item.SubID, &item.StartMs, &item.Factor, &share); err != nil {
-			return nil, err
+	return adjFactorPointers(rows), nil
+}
+
+// adjFactorConds select the points of sid, or with related the points of every line sid takes part in (as owner
+// or as contract), with startMS <= start_ms < endMS when the bounds are positive.
+func adjFactorConds(sid int32, related bool, startMS, endMS int64) []CondFn {
+	cond := Eq("sid", sid)
+	if related {
+		cond = func(arg func(any) string) string {
+			p := arg(sid)
+			return "(sid = " + p + " OR sub_id = " + p + ")"
 		}
-		item.Share = 1
-		if share != nil {
-			item.Share = normShare(*share)
-		}
-		out = append(out, &item)
 	}
-	return out, rows.Err()
+	conds := []CondFn{cond}
+	if startMS > 0 {
+		conds = append(conds, Cmp("start_ms", ">=", startMS))
+	}
+	if endMS > 0 {
+		conds = append(conds, Cmp("start_ms", "<", endMS))
+	}
+	return conds
 }
 
 // DelAdjFactors removes every factor point of the lines sid takes part in, as owner or as contract.
@@ -216,39 +217,11 @@ func (q *Queries) DelFactors(sid int32, startMS, endMS int64) *errs.Error {
 func (q *Queries) delFactors(ctx context.Context, sid int32, startMS, endMS int64) *errs.Error {
 	// A removal can change lines of other instruments (sid as contract), so the whole cache is dropped.
 	defer q.resetFactorCache()
-	if !q.isQuestDB() {
-		sqlText := `DELETE FROM ` + adjFactorTablePg + ` WHERE (sid = $1 OR sub_id = $1)`
-		args := []any{sid}
-		if startMS > 0 {
-			args = append(args, startMS)
-			sqlText += fmt.Sprintf(" AND start_ms >= $%d", len(args))
-		}
-		if endMS > 0 {
-			args = append(args, endMS)
-			sqlText += fmt.Sprintf(" AND start_ms < $%d", len(args))
-		}
-		if _, err := q.db.Exec(ctx, sqlText, args...); err != nil {
-			return NewDbErr(core.ErrDbExecFail, err)
-		}
-		return nil
-	}
-	unlock := q.LockCompactTableRead(adjFactorTableQ)
-	defer unlock()
-	items, err := q.queryAdjFactors(ctx, sid, true, startMS, endMS)
+	n, err := adjFactorTable.Purge(ctx, q, CurrentFilter{Keys: adjFactorConds(sid, true, startMS, endMS)}, time.Now().UTC())
 	if err != nil {
-		return NewDbErr(core.ErrDbReadFail, err)
+		return err
 	}
-	if len(items) == 0 {
-		return nil
-	}
-	rows := make([]AdjFactor, 0, len(items))
-	for _, item := range items {
-		rows = append(rows, *item)
-	}
-	if err := q.insertAdjFactorsQuest(ctx, rows, true, time.Now().UTC()); err != nil {
-		return NewDbErr(core.ErrDbExecFail, err)
-	}
-	q.MarkTableForCompact(adjFactorTableQ, len(rows))
+	adjFactorTable.MarkCompact(q, n)
 	return nil
 }
 
@@ -292,22 +265,13 @@ func (q *Queries) AppendAdjFactors(ctx context.Context, sid int32, points []AdjP
 			return nil, errs.NewMsg(core.ErrBadConfig, "append adjustment factors: sid %d: invalid or repeated point start_ms=%d factor=%v", sid, p.StartMS, p.Factor)
 		}
 	}
-	questDB := q.isQuestDB()
-	table := adjFactorTablePg
-	if questDB {
-		table = adjFactorTableQ
-	}
-	defer q.storage.lockAdjustWriter(table, sid)()
+	defer q.storage.lockAdjustWriter(q.backend().Table(adjFactorSpec), sid)()
 	// The line is re-read by the next reader also when nothing is written: a retry after a visibility timeout
 	// writes nothing, and only now knows that the rows of the first attempt are readable.
 	defer q.noteFactorWrite(sid)
 	res := &AdjAppendResult{}
-	plan := func(reader *Queries) ([]AdjFactor, error) {
-		stored, err := reader.queryAdjFactors(ctx, sid, false, 0, 0)
-		if err != nil {
-			return nil, err
-		}
-		line := factorLineOfRows(sid, stored, nil)
+	plan := func(stored []adjFactorRow) ([]adjFactorRow, error) {
+		line := factorLineOfRows(sid, adjFactorPointers(stored), nil)
 		prev := AdjPoint{Factor: 1, Share: 1}
 		lastMS := int64(math.MinInt64)
 		if n := len(line.Points); n > 0 {
@@ -317,7 +281,7 @@ func (q *Queries) AppendAdjFactors(ctx context.Context, sid int32, points []AdjP
 			}
 		}
 		res.Added, res.Conflicts = nil, nil
-		var writes []AdjFactor
+		var writes []adjFactorRow
 		for _, p := range offered {
 			p.Share, p.Ins = p.share(), nil
 			if p.StartMS <= lastMS {
@@ -331,52 +295,29 @@ func (q *Queries) AppendAdjFactors(ctx context.Context, sid int32, points []AdjP
 				continue
 			}
 			res.Added = append(res.Added, p)
-			writes = append(writes, AdjFactor{Sid: sid, StartMs: p.StartMS, Factor: p.Factor, Share: p.Share})
+			writes = append(writes, adjFactorRow{AdjFactor: AdjFactor{Sid: sid, StartMs: p.StartMS, Factor: p.Factor, Share: p.Share}})
 			prev = p
 		}
 		return writes, nil
 	}
-	if !questDB {
-		err := q.inPgTx(ctx, func(tx *Queries) error {
-			// Serializes the appenders of this instrument across processes for the length of the transaction.
-			if _, err := tx.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('`+adjFactorTablePg+`'), $1)`, sid); err != nil {
-				return err
-			}
-			writes, err := plan(tx)
-			if err != nil {
-				return err
-			}
-			for _, f := range writes {
-				if _, err := tx.db.Exec(ctx, `INSERT INTO `+adjFactorTablePg+` (sid, sub_id, start_ms, factor, share)
-VALUES ($1, 0, $2, $3, $4)`, f.Sid, f.StartMs, f.Factor, f.Share); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, NewDbErr(core.ErrDbExecFail, err)
-		}
-		return res, nil
-	}
-	unlock := q.LockCompactTableRead(table)
-	defer unlock()
-	if err := waitForQuestWalApplied(ctx, q, table, fmt.Sprintf("sid=%d", sid)); err != nil {
-		return nil, NewDbErr(core.ErrDbReadFail, err)
-	}
-	writes, err := plan(q)
+	n, err := adjFactorTable.WriteCycle(ctx, q, sid, fmt.Sprintf("sid=%d", sid), AppendOpts{InsertOnly: true}, false, " ORDER BY start_ms", plan)
 	if err != nil {
-		return nil, NewDbErr(core.ErrDbReadFail, err)
-	}
-	if err := q.insertAdjFactorsQuest(ctx, writes, false, time.Time{}); err != nil {
-		var timeout *errs.Error
-		if errors.As(err, &timeout) {
-			// The points are written and stay written: res tells which, the error tells they are not readable yet.
-			return res, timeout
+		// The points are written and stay written: res tells which, the error tells they are not readable yet.
+		if n > 0 {
+			q.resetFactorCache()
+			return res, err
 		}
-		return nil, NewDbErr(core.ErrDbExecFail, err)
+		return nil, err
 	}
 	return res, nil
+}
+
+func adjFactorPointers(rows []adjFactorRow) []*AdjFactor {
+	out := make([]*AdjFactor, len(rows))
+	for i := range rows {
+		out[i] = &rows[i].AdjFactor
+	}
+	return out
 }
 
 // factorLineOfRows builds the line of stored rows, resolving the contracts of a continuous series through the
@@ -486,10 +427,7 @@ func (q *Queries) resetFactorCache() {
 // point.
 func (q *Queries) factorStamp(ctx context.Context) (string, error) {
 	var count, mark *int64
-	sqlText := `SELECT count(*)::bigint, sum(hashtext(sid::text || ':' || sub_id::text || ':' || start_ms::text || ':' || factor::text || ':' || share::text)::bigint)::bigint FROM ` + adjFactorTablePg
-	if q.isQuestDB() {
-		sqlText = `SELECT count(), cast(max(ts) as long) FROM ` + adjFactorTableQ
-	}
+	sqlText := q.backend().FingerprintSQL(adjFactorSpec)
 	if err := q.db.QueryRow(ctx, sqlText).Scan(&count, &mark); err != nil {
 		return "", err
 	}
@@ -504,11 +442,7 @@ func (q *Queries) factorStamp(ctx context.Context) (string, error) {
 }
 
 func (q *Queries) factorSids(ctx context.Context) (map[int32]struct{}, error) {
-	table := adjFactorTablePg
-	if q.isQuestDB() {
-		table = adjFactorTableQ
-	}
-	rows, err := q.db.Query(ctx, `SELECT DISTINCT sid FROM `+table)
+	rows, err := q.db.Query(ctx, `SELECT DISTINCT sid FROM `+q.backend().Table(adjFactorSpec))
 	if err != nil {
 		return nil, err
 	}

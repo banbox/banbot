@@ -43,7 +43,7 @@ func TestBarSeriesStoreBindsTheTargetFamilyTable(t *testing.T) {
 	info := NewKLineSeriesInfo("custom_metric", "1m", []SeriesField{{Name: "metric_value", Type: "float"}})
 	for name, ins := range barPeriphInstruments() {
 		for _, quest := range []bool{false, true} {
-			binding := resolveBarSeriesBinding(info, ins.BarFamily(), quest)
+			binding := resolveBarSeriesBinding(info, ins.BarFamily(), archiveDialect(quest))
 			if want := "bar_" + name + "_1m"; binding.Table != want {
 				t.Fatalf("%s: extension series bound to %s, want %s", name, binding.Table, want)
 			}
@@ -61,7 +61,7 @@ func TestBarSeriesStoreBindsTheTargetFamilyTable(t *testing.T) {
 	// a series bound to its own table is not redirected
 	custom := &SeriesInfo{Name: "x", TimeFrame: "1m", Binding: SeriesBinding{Table: "my_table", TimeColumn: "ts", SIDColumn: "sid",
 		Fields: []SeriesField{{Name: "v", Type: "float"}}}}
-	if got := resolveBarSeriesBinding(custom, BarFamilyByName(BarFamilyStock), true).Table; got != "my_table" {
+	if got := resolveBarSeriesBinding(custom, BarFamilyByName(BarFamilyStock), archiveDialect(true)).Table; got != "my_table" {
 		t.Fatalf("custom binding redirected to %s", got)
 	}
 }
@@ -410,7 +410,7 @@ func TestKLineSeriesInfoBindingNamesRealBarTables(t *testing.T) {
 	}
 	for _, questDB := range []bool{false, true} {
 		for _, fam := range barFamilies {
-			binding := resolveBarSeriesBinding(info, fam, questDB)
+			binding := resolveBarSeriesBinding(info, fam, archiveDialect(questDB))
 			if binding.Table != fam.Table("1h") || !IsBarTable(binding.Table) || strings.HasPrefix(binding.Table, legacyBarTablePrefix) {
 				t.Fatalf("questdb=%v family %s resolved to %q", questDB, fam.Name, binding.Table)
 			}

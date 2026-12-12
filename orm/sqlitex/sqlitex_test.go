@@ -1,4 +1,4 @@
-package orm
+package sqlitex
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,12 +64,14 @@ func TestSQLiteConcurrentFreshStartup(t *testing.T) {
 
 func TestSQLiteSchemaInitializationIsScopedBySource(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shared.db")
-	trades, err := newDbLite(DbTrades, path, true, 2_000)
+	reg := NewRegistry()
+	defer reg.Close()
+	trades, err := reg.Open(context.Background(), &testTrades, path, true, 2_000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer trades.Close()
-	pub, err := newDbLite(DbPub, path, true, 2_000)
+	pub, err := reg.Open(context.Background(), &testPub, path, true, 2_000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +96,8 @@ func runSQLiteStartupHelper(t *testing.T) {
 		t.Fatal("missing helper database directory")
 	}
 
+	reg := NewRegistry()
+	defer reg.Close()
 	const freshDatabaseCount = 24
 	for i := range freshDatabaseCount {
 		wait := time.Until(time.Unix(0, startAt).Add(time.Duration(i) * 20 * time.Millisecond))
@@ -101,7 +106,7 @@ func runSQLiteStartupHelper(t *testing.T) {
 		}
 
 		path := filepath.Join(baseDir, fmt.Sprintf("fresh-%02d.db", i))
-		db, openErr := newDbLite(DbPub, path, true, 2_000)
+		db, openErr := reg.Open(context.Background(), &testPub, path, true, 2_000)
 		if openErr != nil {
 			t.Fatalf("open %s: %v", filepath.Base(path), openErr)
 		}
@@ -120,6 +125,11 @@ func runSQLiteStartupHelper(t *testing.T) {
 	}
 }
 
+var (
+	testTrades = Source{Name: "trades", Schema: "CREATE TABLE IF NOT EXISTS bottask (id INTEGER PRIMARY KEY);", Probe: "bottask"}
+	testPub    = Source{Name: "banpub", Schema: "CREATE TABLE IF NOT EXISTS task (id INTEGER PRIMARY KEY);", Probe: "task", Reapply: true}
+)
+
 type sqliteCodeError int
 
 func (e sqliteCodeError) Error() string { return fmt.Sprintf("sqlite code %d", e) }
@@ -127,7 +137,7 @@ func (e sqliteCodeError) Code() int     { return int(e) }
 
 func TestRetrySQLiteBusy(t *testing.T) {
 	attempts := 0
-	err := retrySQLiteBusy(context.Background(), 0, func() error {
+	err := retryBusy(context.Background(), 0, func() error {
 		attempts++
 		if attempts == 1 {
 			return sqliteCodeError(sqlite3.SQLITE_BUSY)
@@ -143,7 +153,7 @@ func TestRetrySQLiteBusy(t *testing.T) {
 
 	nonBusy := errors.New("disk I/O error")
 	attempts = 0
-	err = retrySQLiteBusy(context.Background(), 0, func() error {
+	err = retryBusy(context.Background(), 0, func() error {
 		attempts++
 		return nonBusy
 	})
@@ -160,7 +170,7 @@ func TestRetrySQLiteBusyStopsAtDeadline(t *testing.T) {
 	cancel()
 	attempts := 0
 	busyErr := sqliteCodeError(sqlite3.SQLITE_BUSY | 2<<8)
-	err := retrySQLiteBusy(ctx, 0, func() error {
+	err := retryBusy(ctx, 0, func() error {
 		attempts++
 		return busyErr
 	})
@@ -169,5 +179,53 @@ func TestRetrySQLiteBusyStopsAtDeadline(t *testing.T) {
 	}
 	if attempts != 1 {
 		t.Fatalf("deadline attempts = %d, want 1", attempts)
+	}
+}
+
+func TestBuildQuery(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("SELECT 1 WHERE 1=1 ")
+	params, next := BuildQuery(&b, nil, 1, []IfParam{
+		{Cond: true, Val: "a", Tpl: "AND x = $%d "},
+		{Cond: false, Val: "skip", Tpl: "AND y = $%d "},
+		{Cond: true, Val: 7, Tpl: "AND z = $%d "},
+	})
+	if got := b.String(); got != "SELECT 1 WHERE 1=1 AND x = $1 AND z = $2 " {
+		t.Fatalf("query = %q", got)
+	}
+	if len(params) != 2 || params[0] != "a" || params[1] != 7 || next != 3 {
+		t.Fatalf("params = %v next = %d", params, next)
+	}
+}
+
+func TestRegistryCloseReleasesPools(t *testing.T) {
+	reg := NewRegistry()
+	path := filepath.Join(t.TempDir(), "a.db")
+	db, err := reg.Open(context.Background(), &testPub, path, true, 2_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := reg.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.pools) != 0 {
+		t.Fatalf("pools left: %d", len(reg.pools))
+	}
+	// A closed registry reopens cleanly.
+	db2, err := reg.Open(context.Background(), &testPub, path, true, 2_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db2.Close()
+	reg.Close()
+}
+
+func TestReadOnlyOpenOfEmptyFileFails(t *testing.T) {
+	reg := NewRegistry()
+	defer reg.Close()
+	path := filepath.Join(t.TempDir(), "empty.db")
+	if _, err := reg.Open(context.Background(), &testPub, path, false, 1_000); err == nil {
+		t.Fatal("read-only open of a missing database must fail")
 	}
 }

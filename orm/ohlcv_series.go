@@ -791,9 +791,10 @@ func (q *Queries) querySeriesBatchFamily(fam *BarFamily, exsMap map[int32]*Instr
 			finishEndMS = unFinishMS
 		}
 	}
-	if !q.isQuestDB() {
-		return q.querySeriesBatchPg(fam, exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
-	}
+	return q.backend().QuerySeriesBatch(q, fam, exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
+}
+
+func (q *Queries) querySeriesBatchQuest(fam *BarFamily, exsMap map[int32]*Instrument, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*DataSeries)) *errs.Error {
 	sidTA := make([]string, 0, len(exsMap))
 	for _, exs := range exsMap {
 		sidTA = append(sidTA, fmt.Sprintf("%v", exs.ID))
@@ -1129,14 +1130,23 @@ func (q *Queries) getAdjSeriesFieldsMode(adjs []*AdjInfo, timeFrame string, fiel
 func (q *Queries) querySeriesRows(exs *Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*DataSeries, string, *errs.Error) {
-	if !q.isQuestDB() {
-		rows, subTF, err := q.querySeriesPg(exs, timeframe, fields, startMs, finishEndMS, limit,
-			revRead, boundedReverse)
-		if err != nil {
-			return nil, "", NewDbErr(core.ErrDbReadFail, err)
-		}
-		return rows, subTF, nil
+	return q.backend().QuerySeriesRows(q, exs, timeframe, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
+}
+
+func (q *Queries) querySeriesRowsPg(exs *Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
+	limit int, revRead, boundedReverse bool,
+) ([]*DataSeries, string, *errs.Error) {
+	rows, subTF, err := q.querySeriesPg(exs, timeframe, fields, startMs, finishEndMS, limit,
+		revRead, boundedReverse)
+	if err != nil {
+		return nil, "", NewDbErr(core.ErrDbReadFail, err)
 	}
+	return rows, subTF, nil
+}
+
+func (q *Queries) querySeriesRowsQuest(exs *Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
+	limit int, revRead, boundedReverse bool,
+) ([]*DataSeries, string, *errs.Error) {
 	fam := exs.BarFamily()
 	projection := klineSelectProjection(fields, false)
 	var sql string
@@ -1460,36 +1470,33 @@ func (q *Queries) insertRegistered(ctx context.Context, req InsertRequest) (int6
 	if insTs.IsZero() {
 		return 0, nil
 	}
-	write := q
-	var tx pgx.Tx
-	if !q.isQuestDB() {
-		var txErr error
-		tx, write, txErr = q.begin(ctx)
-		if txErr != nil {
-			return 0, NewDbErr(core.ErrDbExecFail, txErr)
-		}
-		defer func() { rollbackOHLCVTransaction(ctx, tx) }()
+	unit, txErr := q.backend().BeginInsert(ctx, q)
+	if txErr != nil {
+		return 0, NewDbErr(core.ErrDbExecFail, txErr)
 	}
+	defer unit.Rollback(ctx)
+	write := unit.Write
 	num, err := write.insertOHLCVRowsLockedContext(ctx, exs.BarFamily(), timeFrame, values)
 	if err != nil {
 		return num, err
 	}
-	if err = write.finalizeKlineInsert(exs, timeFrame, startMS, endMS, lastMS, insTs, req.AggBig); err != nil {
+	if err = write.finalizeKlineInsert(ctx, exs, timeFrame, startMS, endMS, lastMS, insTs, req.AggBig); err != nil {
 		return num, err
 	}
-	if tx != nil {
-		if err_ := tx.Commit(ctx); err_ != nil {
-			return num, NewDbErr(core.ErrDbExecFail, err_)
-		}
+	if err_ := unit.Commit(ctx); err_ != nil {
+		return num, NewDbErr(core.ErrDbExecFail, err_)
 	}
 	return num, nil
 }
 
 // insertOHLCVRows writes rows of one instrument family into its table of timeFrame.
 func (q *Queries) insertOHLCVRows(fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	if !q.isQuestDB() {
-		return q.insertOHLCVRowsLocked(fam, timeFrame, rows)
-	}
+	return q.backend().InsertRows(q, fam, timeFrame, rows)
+}
+
+// insertOHLCVRowsLeased writes rows under the shared lease of the target table, which keeps a table swap from
+// replacing it in the middle of the write.
+func (q *Queries) insertOHLCVRowsLeased(fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
 	unlock, lockErr := q.tableReadLock(context.Background(), fam.Table(timeFrame))
 	if lockErr != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, lockErr)
@@ -1504,9 +1511,10 @@ func (q *Queries) insertOHLCVRowsLocked(fam *BarFamily, timeFrame string, rows [
 }
 
 func (q *Queries) insertOHLCVRowsLockedContext(ctx context.Context, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	if !q.isQuestDB() {
-		return q.insertOHLCVSeriesPgContext(ctx, fam, timeFrame, rows)
-	}
+	return q.backend().InsertRowsLocked(ctx, q, fam, timeFrame, rows)
+}
+
+func (q *Queries) insertOHLCVRowsLockedQuest(ctx context.Context, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
 	req := klineBulkInsert(fam, timeFrame, rows, true)
 	n, err := q.backend().BulkInsert(ctx, q, req)
 	if err != nil {

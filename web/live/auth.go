@@ -20,8 +20,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -348,7 +348,7 @@ func (h *apiHandlers) accountToShow(sess *ormo.Queries, account string) (bool, e
 	}
 	taskID := h.taskID(account)
 	if sess == nil {
-		var conn *orm.TrackedDB
+		var conn *sqlitex.TrackedDB
 		var err *errs.Error
 		sess, conn, err = h.orderConn(false)
 		if err != nil {

@@ -545,8 +545,8 @@ func TestConfirmBarEnrichGapPollsPersistedRecord(t *testing.T) {
 		stop  = start + 120_000
 	)
 	table := barEnrichGapTable(BarEnrichLimit)
-	srangesCacheUpdate(sid, table, "1m", []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
-	defer srangesCacheDel(sid, table, "1m")
+	tq := testQueries(t, nil, true, poll)
+	srangesCacheUpdateOn(tq, sid, table, "1m", []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
 
 	queries := 0
 	db := &visibilityDBStub{query: func(sql string, args ...interface{}) (pgx.Rows, error) {
@@ -559,7 +559,7 @@ func TestConfirmBarEnrichGapPollsPersistedRecord(t *testing.T) {
 		}
 		return questGapRows(start, stop, true), nil
 	}}
-	if err := confirmBarEnrichGap(context.Background(), testQueries(t, db, true, poll), sid, "1m", BarEnrichLimit, start, stop, true); err != nil {
+	if err := confirmBarEnrichGap(context.Background(), queriesOn(tq.storage, db), sid, "1m", BarEnrichLimit, start, stop, true); err != nil {
 		t.Fatal(err)
 	}
 	if queries != 3 {
@@ -686,11 +686,6 @@ func newQuestEnrichRetry(t *testing.T, sid int32, checks int) (*questEnrichRetry
 	d := &questEnrichRetryDB{t: t, poll: questScriptedPoll(checks), sid: sid, start: day + 60_000, stop: day + 180_000, bars: []int64{day + 60_000, day + 120_000}}
 	ins := &Instrument{ID: sid, Scope: "XGAP", Asset: banexg.AssetStock, Kind: KindSpot, Symbol: "GAP.X", Quote: "CNY"}
 	venue := &enrichFlakyVenue{limits: []*banexg.PriceLimit{{Time: day, Upper: 11, Lower: 9, PrevClose: 10}}}
-	table := barEnrichGapTable(BarEnrichLimit)
-	t.Cleanup(func() {
-		srangesCacheDel(sid, table, "1m")
-		srangesCacheDel(sid, ins.BarTable("1m"), "1m")
-	})
 	return d, ins, venue
 }
 
