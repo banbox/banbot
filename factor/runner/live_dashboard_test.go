@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -25,7 +25,7 @@ func TestLiveDashboardPairs(t *testing.T) {
 	err := RegisterPairs(cfg.Definition, func(*Params) (PairsSpec, error) {
 		return PairsSpec{
 			Pairs: []Pair{{Y: "asset1", X: "asset2"}}, Window: 6,
-			Band: statistics.BandConfig{Entry: 1.0, Exit: 0.2},
+			Band: stat.BandConfig{Entry: 1.0, Exit: 0.2},
 		}, nil
 	})
 	if err != nil {

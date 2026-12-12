@@ -294,4 +294,4 @@ through one run only. Legacy factories without a validator report constructor
 errors at preparation. State coupled to committed fills belongs in a
 `PortfolioPolicy`. See [definition.go](definition.go) for the API, the
 [statistical arbitrage guide](../../doc/statarb_guide.md) for the supported paths,
-and the [statistics index](../statistics/README.md) for research primitives.
+and the [stat contracts](../stat/README.md) and [lab index](../../lab/README.md) for research primitives.

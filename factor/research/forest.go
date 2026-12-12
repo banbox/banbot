@@ -6,13 +6,13 @@ import (
 	"errors"
 	"io"
 
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 const RandomForestModel = "afml-random-forest-v1"
 
-type forestTrainer struct{ config statistics.RandomForestConfig }
-type forestPredictor struct{ model *statistics.RandomForest }
+type forestTrainer struct{ config stat.RandomForestConfig }
+type forestPredictor struct{ model *stat.RandomForest }
 
 func (p *forestPredictor) Predict(features []float64) (float64, error) {
 	return p.model.PredictProbability(features)
@@ -32,14 +32,14 @@ func (t forestTrainer) Fit(rows []TrainingSample) (Predictor, error) {
 		x[i] = row.Features
 		y[i] = int(row.Label)
 	}
-	m, err := statistics.TrainRandomForest(x, y, nil, t.config)
+	m, err := stat.TrainRandomForest(x, y, nil, t.config)
 	if err != nil {
 		return nil, err
 	}
 	return &forestPredictor{m}, nil
 }
 func (t forestTrainer) Restore(raw json.RawMessage) (Predictor, error) {
-	m, err := statistics.RestoreRandomForest(raw)
+	m, err := stat.RestoreRandomForest(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func (t forestTrainer) Restore(raw json.RawMessage) (Predictor, error) {
 
 func init() {
 	if err := RegisterModel(RandomForestModel, func(raw json.RawMessage) (Trainer, error) {
-		config := statistics.DefaultRandomForestConfig()
+		config := stat.DefaultRandomForestConfig()
 		if len(raw) > 0 {
 			decoder := json.NewDecoder(bytes.NewReader(raw))
 			decoder.DisallowUnknownFields()

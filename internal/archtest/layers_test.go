@@ -23,12 +23,15 @@ const modPath = "github.com/banbox/banbot"
 //
 //	L0 foundation  L1 market facts  L2 data base  L3 data/execution
 //	L4 factor      L5 trading biz   L6 runtime    L7 entry/web
+//	L8 lab (research toolbox, never imported by production packages)
 var layerOf = map[string]int{
 	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
 	"biz":     5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
 	"script": 5, "strat": 5,
 	"factor": 4,
+	"quant":  1,
+	"lab":    8,
 	"data":   3, "execution": 3,
 	"derive": 2, "orm": 2, "series": 2, "execution/dnum": 2,
 	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
@@ -181,5 +184,15 @@ func TestLayerRules(t *testing.T) {
 	sort.Strings(stale)
 	for _, s := range stale {
 		t.Errorf("allowlisted edge no longer exists, delete it from allowedViolations: %s", s)
+	}
+}
+
+// TestLabIsolated keeps the research toolbox out of production binaries: no
+// package outside lab/ may import a lab package.
+func TestLabIsolated(t *testing.T) {
+	for e := range loadEdges(t) {
+		if hasPrefixPkg(e.to, "lab") && !hasPrefixPkg(e.from, "lab") {
+			t.Errorf("production package %s imports research package %s", e.from, e.to)
+		}
 	}
 }

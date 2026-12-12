@@ -53,23 +53,6 @@ func TestHistoricalRankQualityEWMAAndFallback(t *testing.T) {
 		t.Fatal("strict fallback ignored")
 	}
 }
-func TestCovarianceOptimizerHardLimitsAndTurnoverInfeasible(t *testing.T) {
-	estimate, err := EstimateCovariance([][]float64{{1, 2}, {2, 4}, {3, 6}}, .5, false)
-	if err != nil || math.Abs(estimate.Matrix[0][1]-1) > 1e-12 || estimate.Matrix[1][1] != 4 {
-		t.Fatalf("%+v %v", estimate, err)
-	}
-	r, err := OptimizePortfolio(OptimizationSpec{ExpectedReturns: []float64{1, .5}, Covariance: [][]float64{{1, 0}, {0, 1}}, RiskAversion: 1, Constraints: RiskConstraints{Gross: 1, MaxWeight: .4, LongOnly: true, Groups: []string{"a", "b"}, GroupCaps: map[string]float64{"a": .3}}})
-	if err != nil || r.Status != "feasible" || r.Weights[0] > .3+1e-9 || r.Weights[1] > .4+1e-9 {
-		t.Fatalf("%+v %v", r, err)
-	}
-	r, err = OptimizePortfolio(OptimizationSpec{ExpectedReturns: []float64{1}, Previous: []float64{2}, Covariance: [][]float64{{1}}, RiskAversion: 1, Constraints: RiskConstraints{Gross: 1, MaxWeight: 1, LimitTurnover: true, TurnoverBudget: 0}})
-	if err != nil || r.Status != "infeasible" || r.Violations["gross"] != 1 || r.OneWayTurnover != 0 {
-		t.Fatalf("must preserve hard turnover: %+v %v", r, err)
-	}
-	if _, err := OptimizePortfolio(OptimizationSpec{ExpectedReturns: []float64{1, 1}, Covariance: [][]float64{{1, 2}, {2, 1}}, RiskAversion: 1, Constraints: RiskConstraints{Gross: 1}}); err == nil {
-		t.Fatal("indefinite risk matrix accepted")
-	}
-}
 func modelFixture() ([]TrainingSample, TrainingWindow) {
 	window := TrainingWindow{Start: 1, End: 10, FitAsOf: 10, TestStart: 15, TestEnd: 20, EmbargoMS: 2, MinSamples: 3}
 	var rows []TrainingSample

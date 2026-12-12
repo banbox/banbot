@@ -1,7 +1,7 @@
 # 07 因子引擎（factor/）模块介绍
 
 > 读者：要修改、增删 `factor/` 功能的开发者或 AI。
-> 依据：当前工作区源码（非测试 `.go`，不含 `statistics` 约 3.4 万行）。文档按源码分组整理，修改前请以源码为准。
+> 依据：当前工作区源码（非测试 `.go`，不含 `lab/` 研究工具箱）。文档按源码分组整理，修改前请以源码为准。
 > 配套阅读：`doc/factor_expression_architecture.md`（表达式架构原理）、`doc/factor_expression_guide.md`（使用指南）、`doc/factor_portfolio_guide.md`（组合与持仓生命周期）、`doc/factor_live_trading.md`（实盘）、`doc/statarb_guide.md`（统计套利）。
 
 ## 定位与职责
@@ -15,7 +15,9 @@
 - **回测账本**（`factor/backtest`）：数量型账本 `Book`，支持权重模式与绝对数量分配（allocation）两条执行路径。
 - **研究**（`factor/research`）：标签、IC 合成、诊断、实验台账、模型训练与发布、风险优化、生命周期统计。
 - **运行装配**（`factor/runner`）：回放 `Run`、实盘 `Live`、决策引擎、输入（归档/分页存储）、账户接纳（sink）、纸面账户、组合策略运行时。
-- **统计工具箱**（`factor/statistics`）：AFML 系列（标签、权重、特征、集成、验证、HRP、最小方差等）、Chan 系列（ARIMA/GARCH/HMM/SVM/订单簿等）、协整与配对（Johansen 含渐近临界值与秩判定、Vidyamurthy、Kalman、带状交易器）、PCA 与因子中性权重分配（`FitPCA`、`FactorNeutralWeights`）、期权与订单流等。其中随机森林、配对/多腿篮子与截面残差套利 builder、HRP（`HierarchicalRiskParity`）与多头最小方差（`LongOnlyMinimumVariance`）被生产运行路径直接调用。
+- **统计内核**（`factor/stat`）：生产路径调用的数值原语：协整与配对（`Johansen`、`EngleGranger`、`FitOU`、`KalmanPair`）、价差估计器与带状/Copula 交易器、`FitPCA`、`FactorNeutralWeights`、随机森林。不依赖 `factor`。
+- **风险与组合分配**（`quant/risk`，顶层包）：协方差估计（样本/收缩/对角/Ledoit-Wolf、`CovarianceStream`）、Cholesky/求解（小矩阵标量核，N≥256 用 gonum）、`LeastSquares`、`Allocator` 接口与 `NewAllocators()` 注册表（`min-variance`、`mean-variance`、`erc`/`risk-parity`、`hrp`）、有约束投影梯度优化器 `Optimize`。`factor`、`factor/research`、`factor/stat`、`factor/runner` 共用这一份实现。
+- **研究工具箱**（`lab/afml`、`lab/chan`）：AFML 与 Chan 系列、期权、订单流、Vidyamurthy 等研究用函数（索引见 `lab/README.md`）。不被任何生产包 import，由 `internal/archtest` 的 `TestLabIsolated` 强制。
 
 不负责：数据采集与数据库写入（由 `orm`/数据源层完成）、交易所对接（由 `banexg`/`execution` 层完成，见 AGENTS.md 开发规约）、配置文件的 YAML 解析（由 `entry/` 完成）。
 
@@ -49,10 +51,9 @@
 | `policy_config.go` | 组合策略 JSON/YAML 配置结构（Rebalance/Selection/Holding/Transition/Allocation，含 `drift_threshold`、`stop_loss_pct`/`trailing_stop_pct`/`cooldown_bars`、`erc`/`risk-parity`/`hrp`/`min-variance`/`mean-variance` 及风险窗口/收缩/厌恶/列名字段）与 `NormalizePortfolioPolicyConfig` |
 | `policy_cohort.go` | cohort 模式：批次创建、成交对账、过期与内部转移 |
 | `policy_constraints.go` | 保留（retention）、剩余预算分配、风险约束（资产/边、组、净值、beta、换手） |
-| `policy_selection.go` / `policy_risk_alloc.go` | 分数排序、多空选股、`AllocateSelected`/`AllocateSelectedContext` 权重分配、等风险贡献 `EqualRiskContribution`（Spinu 坐标下降）、协方差收缩与预热回退 |
+| `policy_selection.go` / `policy_risk_alloc.go` | 分数排序、多空选股、`AllocateSelected`/`AllocateSelectedContext` 权重分配、`quant/risk` 分配器调用（ERC/HRP/最小方差/均值方差）、协方差收缩与预热回退 |
 | `barrier.go` | `RoundBarrier`：一个决策轮的 Begin/Observe/Freeze/Compute/Cancel/Stop |
 | `version_store.go` | `VersionStore`：有界内存分片；`Export`（gob + `os.Link` 原子发布）与 `OpenVersionStore`（校验 hash） |
-| `regression.go` | `LeastSquares`：二次重正交 QR 最小二乘（相关列按声明顺序剔除，奇异暴露返回确定性基础解，权重须严格为正），供残差/中性化类算子使用 |
 | `record_hash.go` | `RecordHasher`：标量 Values 的 `VersionRecord` 不经反射直接写出 canonical 字节再 sha256，摘要与 `ContentHash(record)` 逐位相同（回放 `InputDigest` 逐记录折入的就是它）。键序按键集缓存（长度相同且缓存键全在 map 中即同一键集）。`VersionRecord`/`orm.DataSeries` 的字段名或类型与 `init` 时预期不符、记录带 `Ins`/`Adj`/私有聚合缓存（`DataSeries.HasNoAggRows`）或 Values 含非标量时自动退回反射路径（结果不变，只是变慢）；`TestRecordHasherMatchesLegacy` 对照旧实现并断言快路径仍启用 |
 | `version_store.go`（接管/浅复制） | `CloneVersionRecord` 深复制；`AdoptVersionRecord` 校验身份并去掉运行时对象，标量 Values 按引用接管（调用方独占该 map），否则深复制，返回是否全标量；`CloneScalarRecord` 对已接管的全标量记录用 `maps.Clone` 复制 |
 
@@ -83,24 +84,23 @@
 | `experiment.go` | `Trial`/`TrialLedger`（JSONL 追加 + fsync）、`CompareTrials`、`SelectParameters`/`ResolveParameters`（按 AvailableAt 做 PIT 选择）、`ResearchCache`、`FactorRegistry`、随机基线 |
 | `manifest.go` | `ManifestSpec`/`Manifest`（身份哈希，`BuildManifest`）、`WritePanel`（面板输出到任意 `io.Writer`） |
 | `model.go` | `TrainingSample`/`TrainingWindow`、`RollingWindows`、`Trainer`/`Predictor` 接口、模型注册表 `RegisterModel`、`LinearModel`、`FitModel`/`RestoreModel`/`PublishModel`/`LoadModel` |
-| `forest.go` | 随机森林 trainer，调用 `factor/statistics` 的 `TrainRandomForest` |
+| `forest.go` | 随机森林 trainer，调用 `factor/stat` 的 `TrainRandomForest` |
 | `combine.go` | `ComboSpec`、`ICHistory`（滚动 IC）、`Combine`（截面打分）、动量/波动因子默认计划（`MomentumVolPlan`） |
 | `labels.go` | `LabelSpec`/`Label`、`ReturnLabel`、`LabelQueue`（Schedule/Resolve/Drain） |
 | `diagnostics.go` | `Evaluate`（IC、排序相关、分位收益、换手等报告）、`Accumulator`（跨期累加） |
 | `lifecycle.go` | `SummarizeLifecycles`、`SummarizeCapital`、`EstimateCapacityCost`、`Attribute`、`HACMean`、`RankAutocorrelation` |
-| `risk.go` | `EstimateCovariance`（收缩估计）、`OptimizePortfolio`（投影梯度，迭代上限 10000） |
 | `portfolio_definition.go` | `PortfolioDefinition`：组合定义 → `PortfolioPolicyConfig`，校验与解析 |
-| `numerical.go` | `centerScaled` 数值中心化 |
 
 ### factor/runner（运行装配）
 
 | 文件 | 作用 |
 |---|---|
-| `runner.go` | 回放入口 `Run`；`Config`、`Result`、`Mode`（Research/Weights/Events/Trade）；输出接口 `Sink`/`Output` |
+| `runner.go` | `Config`、`Result`、`Mode`（Research/Weights/Events/Trade）；输出接口 `Sink`/`Output` |
+| `engine.go` | 回放入口 `Run` 与状态机 `replayRun`：`init`（`prepareConfig`→`buildEngine`→`buildAccounting`）→ 每个 chunk `replayChunk` → 每批 `begin`→`step`（`feed`→`checkLiquidation`→`settle`〔`settlePolicy`/`settleTargets`/`settleLabels`〕→`decisionGrid`→`snapshotStage`〔`rollingUniverse`/`freezeSnapshot`/`reducePIT`/`monitorIncomplete`〕→`decide`〔`buildDecision`/`recordDecision`/`trackEvaluations`〕）→ `finalizeResult` → `finalize`（产物与输入摘要）。关闭动作登记在 `closers`，按登记逆序执行以保持原 `defer` 语义。`Config` 保持单一结构（JSON 形状被配置与哈希依赖），字段按 Replay/Live/Policy/Output 注释分组 |
 | `live.go` | 实盘 `Live`：`NewLive`、`Warmup`、`Observe`、`FlushAt`、`prepareRound`、`process`、`execute`、`Stop`/`Join` |
 | `live_dashboard.go` | `Live.DashboardPairs` 按需读取配对与篮子模型状态 |
 | `live_policy.go` | 实盘组合策略路径：`proposePolicyRound`、`monitorPolicy`、`executePolicy` |
-| `policy_run.go` / `risk_alloc.go` | 组合策略运行态 `policyRun`：`propose`、`refresh`、`proposalReady`、待提案 `pendingProposal`；PIT 决策网格滚动收益率/波动率/市场 Beta 缓冲 `riskHistoryTracker`，保留风险列绑定，以及桥接 `EqualRiskContribution`、`statistics.HierarchicalRiskParity`、`statistics.LongOnlyMinimumVariance` 与 `research.OptimizePortfolio` |
+| `policy_run.go` / `risk_alloc.go` | 组合策略运行态 `policyRun`：`propose`、`refresh`、`proposalReady`、待提案 `pendingProposal`；PIT 决策网格滚动收益率/波动率/市场 Beta 缓冲 `riskHistoryTracker`，保留风险列绑定，；协方差组合分配统一走 `quant/risk` 的 `Allocator`（`PortfolioContext.RiskOptimizer` 仅作可选覆盖） |
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换）、`FullZeroOmissions` |
 | `policy_registry.go` | 组合策略注册表（内置 `lifecycle-v1` → `NewLifecyclePolicy`） |
 | `definition.go` | 全局 definition 注册表、builder 与 portfolio factory 注册；`PreparePortfolioConfig` |
@@ -125,17 +125,17 @@
 | `side_inputs.go` | 旁路输入装配：`Config.Fin`/`Config.FinLoader`/`Config.Membership`；`resolveFinSource`（回放按 chunk 窗口一次性 `LoadFinSet`，实盘建 `FinStore` 并首次加载）；`Live.RefreshFundamentals`；`FinQueries`（`*orm.Queries` 满足）与生产实现 `OrmFin`/`NewOrmFin`（同时实现 `factor.FinLoader` 与 `factor.FinChangeFeed`） |
 | `output.go` / `artifact.go` | 输出适配（`TargetAccepted` 优先，回退 `Executed`；可选扩展 `NavOutput.Nav`，`JSONOutput` 实现为 `nav` 事件 `{Kind, AtMS, NAV, Cash}`；`JSONOutput.NoPanel` 跳过每个决策的 panel 行）、运行产物 `.run-*.json` 原子写入 |
 
-### factor/statistics（统计工具箱）
+### factor/stat（生产统计内核）
 
-按主题分组（括号内为代表文件，共约 101 个非测试文件）：
+文件（约 4k 行，不含测试）：`johansen.go`（`Johansen` VECM、匹配确定性项的渐近临界值、秩检验）、`stationarity.go`（ADF 与 EngleGranger，非 p 值）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair`、`MeanStd`）、`pair_signal.go`（`BandTrader` z 分数滞回，`reversion`/`momentum`；`RollingSpread`）、`spread_model.go`（`SpreadEstimator`：`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`，`HurstExponent`、`WilderRSI`、`RollingReturnCorr`）、`copula.go`（滚动中位秩变换、二元 Copula 条件概率、`CopulaTrader`）、`pca.go`（`FitPCA`）、`neutral_allocation.go`（`FactorNeutralWeights`）、`forest.go`（随机森林，`ImpurityGains` 供 `lab` 计算 MDI）、`events.go`（`EventSpan`、`EventUniqueness`、`SequentialBootstrap`）。`pairs.go` 内保留 `finite` 副本，其余 factor 子包统一用 `utils.IsFinite`；最小二乘来自 `quant/risk`。
 
-- **统计套利/协整**：`johansen.go`（`Johansen` VECM，及匹配确定性项 `Intercept`/`Trend` 的 Osterwald-Lenum / MacKinnon-Haug-Michelis 90%/95%/99% 渐近临界值 `JohansenTraceCriticalValues`、`JohansenMaxEigCriticalValues`、顺序秩检验 `TraceRank`/`MaxEigRank`/`CointegrationRank` 与 `IsCointegrated`）、`stationarity.go`（ADF 统计量与 EngleGranger，非 p 值）、`vidyamurthy.go`（滞后价差滤波、Bootstrap 持续期、正则化选择）、`spreads.go`（阈值经验估计、穿越持续时间）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair` 等基础件，内含 `finite` 副本（statistics 保持独立，其余 factor 子包统一用 `utils.IsFinite`））。
-- **配对信号**：`pair_signal.go`（`BandTrader` z 分数滞回状态机，支持均值回归 `reversion` 与顺势突破 `momentum`；`RollingSpread`）、`spread_model.go`（统一在线价差估计器 `SpreadEstimator`：`log_ols`、`raw_ols`、`tls`、`kalman`、`ratio`、`return_diff`、`copula`，以及方差比尺度 `HurstExponent`、`WilderRSI` 与 1-bar 对数收益相关 `RollingReturnCorr`）、`copula.go`（确定性无前视滚动中位秩变换 `RankUniforms`、二元 Copula 解析条件概率与密度 `CopulaConditionalCDF`/`EmpiricalCopulaConditionalCDF`、`RollingCopula`、`CopulaTrader`，覆盖 `empirical`/`gaussian`/`clayton`/`gumbel`/`frank`/`auto`）、`kalman_fit.go`（Q/R 的 MLE 拟合）、`vid_*.go`（滞后选择、配对成交校验、二部图流、动态 AR(1)、合并失败概率）。
-- **Chan 系列**（`chan_*.go`，25 个）：时序（arima/arma/garch/var/vec/trend/locallevel/hmm）、机器学习（svm/nn/tree/classification/stepwise）、组合与风险（frontier/umd/multisort/calmar）、微观结构（orderbook/displayed_sweep/trade_classification/implied_quotes/crossvenue/moving_volume）。
-- **AFML 系列**（`afml*.go`，49 个）：CUSUM 与三重屏障标签、活动/信息 bar、序贯 bootstrap 与随机森林、PurgedKFold/CPCV/PBO、PSR/DSR、HRP 与最小方差、双高斯仓位、熵特征、VPIN/PIN、流式协方差与 PCA。
-- **因子分析与组合**：`factor_analysis.go`（EM）、`factor_rotation.go`（varimax）、`pca.go`、`neutral_allocation.go`。
-- **期权**：`options.go`（BSM 与隐含波动率）、`options_american.go`（CRR 树）、`option_surface.go`（OI 加权 IV 价差、smirk）。
-- **订单流/价差/其他**：`orderflow.go`（BVC、VPIN、Kyle/Amihud、Hasbrouck-Gibbs）、`pole_source_tools.go`、`temporal.go`、`runs.go`（游程检验）、`bet_sizing.go`、`capital.go`（Kelly 与回撤）。
+### quant/risk（协方差、线代与分配）
+
+`cov.go`（`EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`，经 `CenterScaled` 做 2 的幂缩放，不可表示的协方差报错）、`cov_stream.go`（`CovarianceStream`，并行可合并）、`linalg.go`（`Cholesky` 在最大对角归一化后判定，枢轴阈值 1e-13；`SolveCholesky`、`IsPositiveDefinite`、`ShrinkOffDiagonal`）、`regression.go`（`LeastSquares`：二次重正交 QR，相关列按声明顺序剔除，权重须严格为正）、`allocator.go`（`Input`/`Allocator`、`NewAllocators()`、`Allocate(method, in)`）、`weights.go`（`EqualRiskContribution`、`SimplexMinVariance`、均值方差投影梯度）、`hrp.go`（`HierarchicalRiskParity`）、`minvar.go`（`LongOnlyMinVariance` 有效集 + KKT 校验，n≤128）、`optimize.go`（`Optimize`：带 gross/单名/净/Beta/波动/换手/分组约束的投影梯度基线，不可行结果保留 violations）。最小方差分配器先用 `LongOnlyMinVariance`，失败或 n>128 回退 `SimplexMinVariance`。
+
+### lab（研究工具箱，不进生产二进制）
+
+`lab/afml`（AFML 系列、期权、订单流、`bet_sizing`/`capital` 等）与 `lab/chan`（包名 `chanlab`：Chan 系列、Vidyamurthy、时序/因子分析等，可依赖 `lab/afml` 与 `factor/stat`）。分层表中 `lab` 为 L8，任何非 `lab` 包 import 都会使 `TestLayerRules`/`TestLabIsolated` 失败。任务索引见 `lab/README.md`。
 
 ## 核心类型与接口
 
@@ -167,8 +167,8 @@
 | `AccountApplication` | `runner/account_application.go` | 查询 + 命令接口；本地与 hub 两种实现 |
 | `policySinkCheckpoint` | `runner/account_policy_sink.go` | 组合策略接纳的原子 checkpoint（Version、State、Target、Sequence 等） |
 | `HistoricalInput` / `storageInput` | `runner/input.go` / `runner/storage_input.go` | 回放输入抽象与分页存储实现 |
-| `BandConfig` / `BandTrader` / `CopulaTrader` | `statistics/pair_signal.go` / `copula.go` | 价差 z 分数滞回状态机与 Copula 双向条件概率滞回状态机（`Mode`: `""`/`"reversion"` 均值回归或 `"momentum"` 顺势突破），+1 多价差，-1 空价差 |
-| `RollingSpread` / `SpreadEstimator` / `RollingCopula` / `KalmanPair` | `statistics/pair_signal.go` / `spread_model.go` / `copula.go` / `pairs.go` | 滚动 OLS 价差、统一两腿在线价差估计器（`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`）、滚动中位秩 Copula 估计器与 Kalman 预更新新息状态空间模型 |
+| `BandConfig` / `BandTrader` / `CopulaTrader` | `stat/pair_signal.go` / `copula.go` | 价差 z 分数滞回状态机与 Copula 双向条件概率滞回状态机（`Mode`: `""`/`"reversion"` 均值回归或 `"momentum"` 顺势突破），+1 多价差，-1 空价差 |
+| `RollingSpread` / `SpreadEstimator` / `RollingCopula` / `KalmanPair` | `stat/pair_signal.go` / `spread_model.go` / `copula.go` / `pairs.go` | 滚动 OLS 价差、统一两腿在线价差估计器（`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`）、滚动中位秩 Copula 估计器与 Kalman 预更新新息状态空间模型 |
 
 ## 关键流程
 
@@ -189,7 +189,7 @@
 
 ### 4. 回放运行（archival / storage 输入）
 
-`runner.Run`（`runner.go`）：
+`runner.Run`（`engine.go`）：
 1. `PreparePortfolioConfig`（`runner.go`，`definition.go`）解析组合定义。
 2. `compileDecision` → `newDecisionEngine`（`decision.go`，`decision.go` 调用 `expr.Compile`）。
 3. 按 chunk 循环 `driver.Next`，每批：更新报价与资金费、终止结算、`ObserveBatch`、策略 propose/accept、`ProcessSnapshot`、`finish`。
@@ -252,16 +252,16 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
   - `""` / `"log_ols"`（默认）：对数价格滚动窗口 OLS `ln(Y) = α + β·ln(X)`，名义对冲比 `NotionalBeta = β`。
   - `"raw_ols"`：原始价格滚动窗口 OLS `Y = α + β_raw·X`，1 单位 Y 配 `-β_raw` 单位 X，换算为美元名义对冲比 `NotionalBeta = β_raw · (priceX / priceY)` 输出至 `TargetPortfolio`，跨配对风险平价使用无量纲 `Std / priceY`，`pairsTracker` 仍按精确简单收益率记账。
   - `"tls"`：对数价格二维对称正交回归（Deming / Total Least Squares），满足交换 Y/X 时斜率严格互为倒数 `β_YX · β_XY = 1` 且 `Z_YX = −Z_XY`，消除因变量选择偏差。
-  - `"kalman"`：复用 `statistics.KalmanPair`（中心化对数坐标下随机游走斜率/截距，`KalmanDelta` 默认 `1e-4` 对应 `ProcessVariance = δ/(1−δ)`，`KalmanVe` 默认 `1e-3`），预热满 `Window` 步后激活，以更新前一步预测新息 `Z = Error / sqrt(Variance)` 作为无前视在线 Z-Score；设 `DynamicHedge: true` 时持仓对冲比随在线斜率连续更新，默认（`false`）入场冻结。
+  - `"kalman"`：复用 `stat.KalmanPair`（中心化对数坐标下随机游走斜率/截距，`KalmanDelta` 默认 `1e-4` 对应 `ProcessVariance = δ/(1−δ)`，`KalmanVe` 默认 `1e-3`），预热满 `Window` 步后激活，以更新前一步预测新息 `Z = Error / sqrt(Variance)` 作为无前视在线 Z-Score；设 `DynamicHedge: true` 时持仓对冲比随在线斜率连续更新，默认（`false`）入场冻结。
   - `"ratio"`：价格比值 `R = Y / X` 滚动均值与标准差布林带 `Z = (R − mean) / std`，固定等额美元中性对冲 `NotionalBeta = 1.0`（`wY = +0.5·pos·G, wX = −0.5·pos·G`）。
   - `"return_diff"`：滚动窗口累计收益率差 `(Y/Y_0) − (X/X_0)` 的 Z-Score，固定等额美元中性对冲 `NotionalBeta = 1.0`。
-  - `"copula"`（`statistics/copula.go:RollingCopula`、`CopulaTrader`、`CopulaConfig`）：在长度为 `Window` 的滑动窗口上对双腿做无前视中位秩经验分布变换 `u_t = (less + 0.5·eq) / N ∈ (0, 1)`（`u` 为 Y 腿、`v` 为 X 腿），估计滚动 Kendall `τ` 并计算双向解析条件分布概率 `ProbYGivenX = P(U ≤ u_t | V = v_t) = ∂C(u,v)/∂v` 与 `ProbXGivenY = P(V ≤ v_t | U = u_t) = ∂C(u,v)/∂u`，名义对冲比取同窗口对数 OLS 斜率 `NotionalBeta = β`，`Z` 为满足交换反对称性 `Z(X,Y) = −Z(Y,X)` 的保守正态分位错价分 `CopulaProbitScore`。支持 6 种 `CopulaFamily`：`"empirical"`（Nadaraya–Watson 高斯核平滑经验条件分布，基于窗口前 `N−1` 个秩样本消除当期自包含偏置）、`"gaussian"`（`ρ = sin(πτ/2)`）、`"clayton"`（下尾相依，`τ > 0` 时 `θ = 2τ/(1−τ)`）、`"gumbel"`（上尾相依，`τ ≥ 0` 时 `θ = 1/(1−τ)`）、`"frank"`（对称无尾偏，基于 16 点 Gauss–Legendre 求积计算一阶 Debye 函数 `D_1(θ)` 并由保护牛顿-二分法确定性反解 `τ(θ)`）以及默认 `""`/`"auto"`（按窗口最大对数似然/最小 AIC 在 `gaussian`/`frank`/`clayton`/`gumbel` 中自动择优，`τ ≤ 0` 时安全回退至 `gaussian`/`frank`）。均值回归模式下（`Band.Mode` 默认），同时满足 `P(U ≤ u | V = v) ≤ LowerProb`（默认 `0.05`）且 `P(V ≤ v | U = u) ≥ 1 − LowerProb` 时开多价差 `+1`（买 Y 卖 X）；同时满足 `P(U ≤ u | V = v) ≥ UpperProb`（默认 `0.95`）且 `P(V ≤ v | U = u) ≤ 1 − UpperProb` 时开空价差 `−1`（卖 Y 买 X）；持仓期当双向条件概率回到或穿越 `[0.5 − ExitBand, 0.5 + ExitBand]`（`ExitBand` 默认 `0`，即穿越 `0.5`）时平仓，支持 `CopulaConfig.StopProb`（或 `Band.Stop` 转换尾部概率）止损与 `Band.MaxHold`；当 `SpreadModel == "copula"` 且 `Band.Entry/Exit` 留零时自动从 `LowerProb/UpperProb/ExitBand` 推导等效分位阈值。
+  - `"copula"`（`stat/copula.go:RollingCopula`、`CopulaTrader`、`CopulaConfig`）：在长度为 `Window` 的滑动窗口上对双腿做无前视中位秩经验分布变换 `u_t = (less + 0.5·eq) / N ∈ (0, 1)`（`u` 为 Y 腿、`v` 为 X 腿），估计滚动 Kendall `τ` 并计算双向解析条件分布概率 `ProbYGivenX = P(U ≤ u_t | V = v_t) = ∂C(u,v)/∂v` 与 `ProbXGivenY = P(V ≤ v_t | U = u_t) = ∂C(u,v)/∂u`，名义对冲比取同窗口对数 OLS 斜率 `NotionalBeta = β`，`Z` 为满足交换反对称性 `Z(X,Y) = −Z(Y,X)` 的保守正态分位错价分 `CopulaProbitScore`。支持 6 种 `CopulaFamily`：`"empirical"`（Nadaraya–Watson 高斯核平滑经验条件分布，基于窗口前 `N−1` 个秩样本消除当期自包含偏置）、`"gaussian"`（`ρ = sin(πτ/2)`）、`"clayton"`（下尾相依，`τ > 0` 时 `θ = 2τ/(1−τ)`）、`"gumbel"`（上尾相依，`τ ≥ 0` 时 `θ = 1/(1−τ)`）、`"frank"`（对称无尾偏，基于 16 点 Gauss–Legendre 求积计算一阶 Debye 函数 `D_1(θ)` 并由保护牛顿-二分法确定性反解 `τ(θ)`）以及默认 `""`/`"auto"`（按窗口最大对数似然/最小 AIC 在 `gaussian`/`frank`/`clayton`/`gumbel` 中自动择优，`τ ≤ 0` 时安全回退至 `gaussian`/`frank`）。均值回归模式下（`Band.Mode` 默认），同时满足 `P(U ≤ u | V = v) ≤ LowerProb`（默认 `0.05`）且 `P(V ≤ v | U = u) ≥ 1 − LowerProb` 时开多价差 `+1`（买 Y 卖 X）；同时满足 `P(U ≤ u | V = v) ≥ UpperProb`（默认 `0.95`）且 `P(V ≤ v | U = u) ≤ 1 − UpperProb` 时开空价差 `−1`（卖 Y 买 X）；持仓期当双向条件概率回到或穿越 `[0.5 − ExitBand, 0.5 + ExitBand]`（`ExitBand` 默认 `0`，即穿越 `0.5`）时平仓，支持 `CopulaConfig.StopProb`（或 `Band.Stop` 转换尾部概率）止损与 `Band.MaxHold`；当 `SpreadModel == "copula"` 且 `Band.Entry/Exit` 留零时自动从 `LowerProb/UpperProb/ExitBand` 推导等效分位阈值。
 - **交易方向模式**（`BandConfig.Mode`）：`""` / `"reversion"`（默认均值回归：`z ≤ −Entry` 做多价差 `+1`、`z ≥ Entry` 做空价差 `−1`，`|z| ≤ Exit` 平仓，`|z| ≥ Stop` 止损并阻塞）；`"momentum"`（顺势突破：`z ≥ Entry` 追多价差 `+1`、`z ≤ −Entry` 追空价差 `−1`，回落至 `z ≤ Exit`〔多〕或 `z ≥ −Exit`〔空〕平仓，`Stop > Exit` 时反向跌破 `z ≤ −Stop`〔多〕或 `z ≥ Stop`〔空〕止损并阻塞直至 `|z| ≤ Exit`；Copula 模式下对应 `pYX ≥ UpperProb && pXY ≤ 1 − UpperProb` 追多、`pYX ≤ LowerProb && pXY ≥ 1 − LowerProb` 追空）。
 - **入场外生状态门控与可编程特征过滤**（`checkPairEntryAllowed`，**仅在空仓拟开新仓时判定，绝不阻拦已有持仓的止盈、止损、到期或缺腿平仓**）：
-  - **Beta 守卫与 OU 半衰期门控**（`MinBeta`、`AllowNegativeBeta`、`MinHalfLife`、`MaxHalfLife`、`RollingPairsSpec.OnlineHalfLifeGate`）：默认要求 `NotionalBeta > max(0, MinBeta)`（`AllowNegativeBeta && MinBeta > 0` 时要求 `|NotionalBeta| > MinBeta`）；启用半衰期门控时对当前窗口价差序列调用 `statistics.FitOU` 校验 `DiscreteHalfLife ∈ [MinHalfLife, MaxHalfLife]`。
-  - **滚动对数收益相关门控**（`MinRollingCorr`、`CorrWindow`）：经 `statistics.RollingReturnCorr` 追踪 `CorrWindow` 根决策 bar（`MinRollingCorr > 0 && CorrWindow == 0` 时缺省取 `Window`，`≥ 4`）内连续 1-bar 对数收益的 Pearson 相关系数，要求 `RollingCorr ≥ MinRollingCorr`（缺腿恢复首根重置锚点，不计跨缺口跳变）。
-  - **价差 Hurst 指数门控**（`MinHurst`、`MaxHurst`）：经 `statistics.HurstExponent` 在当前价差窗口（`Window ≥ 8`）上按多滞后阶数方差尺度回归 `0.5·ln E[(s_{t+τ} − s_t)^2] ~ H·ln τ` 估计广义 Hurst 指数 `H ∈ [0, 1]`（均值回归平稳序列 `H < 0.5`，随机游走 `H ≈ 0.5`，趋势发散 `H > 0.5`），要求落入 `[MinHurst, MaxHurst]`。
-  - **价差 Wilder RSI 门控**（`SpreadRSIPeriod`、`SpreadRSIUpper`、`SpreadRSILower`）：经 `statistics.WilderRSI` 计算当前价差窗口（`Window ≥ SpreadRSIPeriod + 1`；设 `Upper/Lower` 未设周期时默认 `14`，设周期未设阈值时默认 `70 / 30`）的 Wilder RSI；均值回归模式下做空价差 `−1` 要求 `RSI ≥ SpreadRSIUpper`、做多价差 `+1` 要求 `RSI ≤ SpreadRSILower`，顺势突破模式下方向相反。
+  - **Beta 守卫与 OU 半衰期门控**（`MinBeta`、`AllowNegativeBeta`、`MinHalfLife`、`MaxHalfLife`、`RollingPairsSpec.OnlineHalfLifeGate`）：默认要求 `NotionalBeta > max(0, MinBeta)`（`AllowNegativeBeta && MinBeta > 0` 时要求 `|NotionalBeta| > MinBeta`）；启用半衰期门控时对当前窗口价差序列调用 `stat.FitOU` 校验 `DiscreteHalfLife ∈ [MinHalfLife, MaxHalfLife]`。
+  - **滚动对数收益相关门控**（`MinRollingCorr`、`CorrWindow`）：经 `stat.RollingReturnCorr` 追踪 `CorrWindow` 根决策 bar（`MinRollingCorr > 0 && CorrWindow == 0` 时缺省取 `Window`，`≥ 4`）内连续 1-bar 对数收益的 Pearson 相关系数，要求 `RollingCorr ≥ MinRollingCorr`（缺腿恢复首根重置锚点，不计跨缺口跳变）。
+  - **价差 Hurst 指数门控**（`MinHurst`、`MaxHurst`）：经 `stat.HurstExponent` 在当前价差窗口（`Window ≥ 8`）上按多滞后阶数方差尺度回归 `0.5·ln E[(s_{t+τ} − s_t)^2] ~ H·ln τ` 估计广义 Hurst 指数 `H ∈ [0, 1]`（均值回归平稳序列 `H < 0.5`，随机游走 `H ≈ 0.5`，趋势发散 `H > 0.5`），要求落入 `[MinHurst, MaxHurst]`。
+  - **价差 Wilder RSI 门控**（`SpreadRSIPeriod`、`SpreadRSIUpper`、`SpreadRSILower`）：经 `stat.WilderRSI` 计算当前价差窗口（`Window ≥ SpreadRSIPeriod + 1`；设 `Upper/Lower` 未设周期时默认 `14`，设周期未设阈值时默认 `70 / 30`）的 Wilder RSI；均值回归模式下做空价差 `−1` 要求 `RSI ≥ SpreadRSIUpper`、做多价差 `+1` 要求 `RSI ≤ SpreadRSILower`，顺势突破模式下方向相反。
   - **逐腿自定义因子特征与可编程入场钩子**（`ExtraFeatures`、`FeatureExprs`、`EntryFilter`、`PairFilterContext`）：可通过 `ExtraFeatures func(FactorContext) map[string]*factor.Node` 或表达式 `FeatureExprs map[string]string` 将任意 K 线字段及 `factor` 技术/时序算子（如成交量均线、个币 RSI/ATR/波动率）以 `feat:<name>` 输出列并入同一 `factor.Plan`（自动纳入存储输入字段订阅、预热长度推导与 `kline.close` 节点 CSE 去重）；当拟开仓通过前置声明式门控后，调用 `EntryFilter(ctx PairFilterContext) bool`（暴露当期无前视 `DecisionTime`、`Pair`、`ProposedSide`、`Z`、`Beta`、`HalfLife`、`RollingCorr`、`Hurst`、`SpreadRSI`、`CopulaProbYGivenX`、`CopulaProbXGivenY` 及两腿有效特征映射 `FeaturesY`/`FeaturesX`），返回 `false` 则拦截开仓且不污染状态机。
   - **脚本钩子**（`runner/script_hooks.go`，只依赖 runner 自己定义的 `ScriptCaller`/`ScriptCall`/`ScriptRef`，不 import `script`；由 `script/hosts.RunnerScriptRef(prog)` 适配编译后的脚本，适配器负责 dry-run 并拒绝 notify/trade/ui 副作用；Pure 槽位：无能力、时钟=决策时间、种子由身份推导）：`RegisterScriptPairs`/`RegisterScriptRollingPairs` 把 slot=`entry_filter` 脚本 `allow(ctx)->bool` 适配为 `EntryFilter`（与原生过滤 AND，只拦截新开仓；脚本异常默认拒绝并写入 `ScriptHookAudit`，`OnError:"allow"` 须显式），注册名 `<base>-js-<identity12>`；`RegisterScriptPortfolio` 把 slot=`portfolio` 脚本 `build(ctx)->{weights}` 注册为 `PortfolioFactory` `js-<name>-v<identity12>`（输入为冻结 Frame 的 symbol 视图，保留 `validity`；输出校验 symbol∈investable∩tradable、有限数、`MaxWeight`/`MaxGross`；异常使决策失败）。`identity12` = sha256(脚本内容哈希+Params+OnError+Timeout+MaxGross+MaxWeight) 前 12 位，版本变化即新名，旧持仓按旧名恢复（旧版须先注册）。无新增 YAML 键；未注册的 `js-`/`-js-` 名字报错带版本提示。不支持脚本标量因子与脚本退场，脚本版 `PortfolioPolicy` 未实现（阻塞点：`Propose` 同时决定持仓/退场/账本对账，状态需 `StateVersion/LedgerCursor` 与 `MaxPortfolioStateBytes` 约束，且与“退场由状态机决定”冲突）。
 - **持仓期冻结对冲比退出 Z 一致性**（`SpreadEstimator.EvalFrozenZ`、`DynamicExitZ`）：入场后模型斜率与名义对冲比冻结（除非 `DynamicHedge: true`）；默认（`!DynamicExitZ && !DynamicHedge`）在线性回归模型（`log_ols`/`raw_ols`/`tls`）下按当前滚动窗口与入场冻结斜率计算退出/止损 Z-Score（`ddof=1`），在 `kalman`/`ratio`/`return_diff` 下保持与入场同尺度的当期模型 Z-Score，在 `copula` 下直接由 `CopulaTrader` 按当期双向条件概率判定退场。
@@ -270,15 +270,15 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - **周期性滚动重选配对**（`RegisterRollingPairs`、`RollingPairsSpec`）：注册定义名 `<name>` 与组合工厂 `<name>-rolling-pairs-v1`。
   - **候选池与 PIT 交互**：`Candidates` 为空时默认取运行宇宙 `Universe.Investable` 全部品种（由 YAML `pairs` 提供，无需在 Go 代码硬编码符号），非空时取子集（在 `UnavailableSymbols` 中的缺数据品种自动跳过，其余缺失品种报错；有效候选不足 2 个且因 `UnavailableSymbols` 缩减时输出 `pairs-all-unavailable` 空仓）。因不静态绑定 `PITPairs`，Weights 回测走通用 `pitReduceUniverse`：中途退市/缺数据的品种从当轮宇宙剔除，含该品种的持仓配对立即以 `leg_missing` 平仓，且重选仅在当轮可交易且观测有效的品种中筛选，其余配对继续交易不跳过决策轮。
   - **形成期与筛选规则**：维护有界环形历史缓冲区 `max(FormationBars, Window)`，满 `FormationBars`（`≥ 20`）起每隔 `ReselectBars`（`≥ 1`）根决策 bar 严格使用 `≤ t` 已收盘观测无前视重选至多 `PairCount`（默认 `5`）对，且同一品种当期最多入选 `MaxPerSymbol`（默认 `2`）次；并列得分严格按 `(Y 符号, X 符号, SID)` 确定性打破，保证重复运行逐位一致；当期 0 对通过筛选时附诊断 `rolling-pairs-empty-selection`（无退场仓位时输出显式空 `map[int32]float64{}`）。支持两种 `SelectionMethod`：
-    - `"cointegration"`（默认）：要求形成期对齐有效覆盖率 `≥ MinCoverage`（默认 `0.9`）且对数收益相关系数 `≥ MinCorr`（默认 `0.5`），双向运行 `statistics.EngleGranger`（含截距，`ADFLags`）与 `statistics.FitOU`，筛选斜率通过 Beta 守卫、残差 `ADF.TStatistic ≤ MaxADF`（默认 `-2.86`）且 `DiscreteHalfLife ∈ [MinHalfLife, MaxHalfLife]`（`MaxHalfLife` 默认 `FormationBars`）的候选方向（双向通过取 ADF 更负者），按 ADF 升序贪心选取。
+    - `"cointegration"`（默认）：要求形成期对齐有效覆盖率 `≥ MinCoverage`（默认 `0.9`）且对数收益相关系数 `≥ MinCorr`（默认 `0.5`），双向运行 `stat.EngleGranger`（含截距，`ADFLags`）与 `stat.FitOU`，筛选斜率通过 Beta 守卫、残差 `ADF.TStatistic ≤ MaxADF`（默认 `-2.86`）且 `DiscreteHalfLife ∈ [MinHalfLife, MaxHalfLife]`（`MaxHalfLife` 默认 `FormationBars`）的候选方向（双向通过取 ADF 更负者），按 ADF 升序贪心选取。
     - `"distance"`（Gatev 最小距离法）：覆盖率达标且对数收益正相关（`MinCorr == 0` 时要求 `> 0`，否则 `≥ MinCorr`），将形成期首根共同有效价归一化为 `1.0` 计算归一化价格平方偏差之和（按覆盖率折算到 `FormationBars`），选斜率合法且距离最小者（双向均合法时取 `|β − 1|` 更小者）。
   - **预热与换期交接（`HandoffMode`）**：新入选配对用 `t` 之前的可见历史观测预热 `RollingSpread`（`Window` 默认 `FormationBars`），当轮即可产生信号，已连任配对保留原状态机与持仓。`HandoffMode` 为 `""`/`"graceful"`（默认）时，未连任但仍持仓的旧配对转入只退不进池（保留冻结 `Beta` 与 `BandTrader` 直至止盈/止损/到期退出，绝不再开仓）并占用配对槽位，新配对按排名使用剩余槽位（同品种对反向亦阻塞至退场完成），任意时刻总开仓对数 `≤ PairCount`、总名义敞口 `≤ 1`；为 `"immediate"` 时换期当根直接平掉未连任持仓配对（`Episode.Reason = "reselect"`）。
 - **多腿协整篮子**（`runner/baskets.go:RegisterBaskets`、`RegisterBasketsParams`、`BuildBasketsRegistration`、`BuildBasketsParamsRegistration`、`BasketsSpec`）：注册定义名 `<name>` 与组合工厂 `<name>-baskets-v1`，每个 `BasketDef` 声明 2..12 个互异标的。
-  - **篮子权重估计（`WeightMethod`、`UseRawPrice`）**：`"fixed"`（当显式给出 `BasketDef.Weights` 且 `WeightMethod == ""` 时自动选用，按单位篮子总敞口 `Σ|w_i| = 1` 归一化）；`"johansen"`（`Weights` 为空时的默认方式，在滚动 `Window` 对数价格或 `UseRawPrice: true` 原始价格上运行 `statistics.Johansen(levels, JohansenSpec{Intercept: true, DifferenceLags})`，取首特征向量 `CointegratingVectors[0]` 并固定符号使首个非零分量 `beta[0] > 0`，可选开启 `RequireCointegration` 按 `Confidence ∈ {0.90, 0.95, 0.99}` 执行 `IsCointegrated` 入场门控）；`"multivariate_ols"`（以 `factor.LeastSquares` 将第 0 腿对 `[1, leg_1, ..., leg_{k-1}]` 中心化回归，共线退化时启用微幅岭回归回退，取 `[+1, -b_1, ..., -b_{k-1}]`）。`UseRawPrice: true` 时自动按 `beta_i · price_i` 换算为美元名义单位权重。
+  - **篮子权重估计（`WeightMethod`、`UseRawPrice`）**：`"fixed"`（当显式给出 `BasketDef.Weights` 且 `WeightMethod == ""` 时自动选用，按单位篮子总敞口 `Σ|w_i| = 1` 归一化）；`"johansen"`（`Weights` 为空时的默认方式，在滚动 `Window` 对数价格或 `UseRawPrice: true` 原始价格上运行 `stat.Johansen(levels, JohansenSpec{Intercept: true, DifferenceLags})`，取首特征向量 `CointegratingVectors[0]` 并固定符号使首个非零分量 `beta[0] > 0`，可选开启 `RequireCointegration` 按 `Confidence ∈ {0.90, 0.95, 0.99}` 执行 `IsCointegrated` 入场门控）；`"multivariate_ols"`（以 `risk.LeastSquares` 将第 0 腿对 `[1, leg_1, ..., leg_{k-1}]` 中心化回归，共线退化时启用微幅岭回归回退，取 `[+1, -b_1, ..., -b_{k-1}]`）。`UseRawPrice: true` 时自动按 `beta_i · price_i` 换算为美元名义单位权重。
   - **持仓与风控**：入场前支持 `FitOU` 半衰期门控 `[MinHalfLife, MaxHalfLife]`；默认（`!DynamicWeights`）持仓期冻结入场单位权重并在滚动窗口上按冻结向量评估退出/止损 Z-Score（`evalBasketCombinationZ`），`DynamicWeights: true` 时随每轮重估连续更新；支持 `BandConfig`（`"reversion"` 与 `"momentum"`）及 `MaxHoldBars`、`DriftBand`、`WeightMode`（`"equal"` / `"inverse_vol"` 按无量纲单位名义波动率分配）、`GrossPerBasket` 与 `MaxGross`。PIT 缺腿时当轮立即以 `leg_missing` 平仓并暂停，`UnavailableSymbols` 整轮优雅跳过；多腿记账器 `basketStats` 写入 `Result.Pairs` 并与 `PairsGrossPnL`/`PairsNAVReturn`/`PairsResidual` 精确对账。
 - **截面 PCA / 基准残差 `s-score` 统计套利**（`runner/pca_statarb.go:RegisterResidualStatArb`、`RegisterResidualStatArbParams`、`BuildResidualStatArbRegistration`、`BuildResidualStatArbParamsRegistration`、`ResidualStatArbSpec`）：注册定义名 `<name>` 与组合工厂 `<name>-residual-statarb-v1`，直接作用于时点可投资池 `Universe.Investable`。
-  - **公共因子抽离（`FactorModel`）**：`"pca"`（默认，在滚动 `Window` 根 1-bar 简单收益率上运行标准化 `statistics.FitPCA` 提取前 `NumFactors`〔默认 3〕个特征组合收益率，再用 `factor.LeastSquares` 逐币种回归提取特质收益残差 `eps_{i,t}`）；`"benchmarks"`（显式指定 `Benchmarks` 如 BTC/ETH，将各币种收益率对基准收益率做多元 OLS 提取残差与基准 Beta）。
-  - **OU 拟合与中心化 Avellaneda-Lee `s-score`**：在尾部 `OUWindow`（默认 `Window`）上累加残差序列 `X_i` 并运行 `statistics.FitOU(X_i)`，计算平稳标准差 `sigma_eq = InnovationStd / sqrt(1 - (1+b)^2)`；跨截面存在至少 2 个有效 OU 资产时对偏离 `X_{i,last} - Equilibrium` 去截面均值得到中心化 `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`，入场要求离散半衰期落入 `[MinHalfLife, MaxHalfLife]`。
+  - **公共因子抽离（`FactorModel`）**：`"pca"`（默认，在滚动 `Window` 根 1-bar 简单收益率上运行标准化 `stat.FitPCA` 提取前 `NumFactors`〔默认 3〕个特征组合收益率，再用 `risk.LeastSquares` 逐币种回归提取特质收益残差 `eps_{i,t}`）；`"benchmarks"`（显式指定 `Benchmarks` 如 BTC/ETH，将各币种收益率对基准收益率做多元 OLS 提取残差与基准 Beta）。
+  - **OU 拟合与中心化 Avellaneda-Lee `s-score`**：在尾部 `OUWindow`（默认 `Window`）上累加残差序列 `X_i` 并运行 `stat.FitOU(X_i)`，计算平稳标准差 `sigma_eq = InnovationStd / sqrt(1 - (1+b)^2)`；跨截面存在至少 2 个有效 OU 资产时对偏离 `X_{i,last} - Equilibrium` 去截面均值得到中心化 `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`，入场要求离散半衰期落入 `[MinHalfLife, MaxHalfLife]`。
   - **单资产状态机与中性化组合构造**：`s_i ≤ -EntryS`（默认 1.25）开多残差（`+1`），`s_i ≥ +EntryS` 开空残差（`-1`），多头 `s_i ≥ -ExitLongS`（默认 0.50）平仓，空头 `s_i ≤ +ExitShortS`（默认 0.50）平仓，`|s_i| ≥ StopS` 或达到 `MaxHoldBars` 止损并阻塞至回归带内，标的离开 `Investable` 或数据缺失时立即强制平仓。活跃意愿（`"equal"` 下 `±1` 或 `"inverse_vol"` 下 `±1/sigma_eq`）经 `statistics.FactorNeutralWeights`（活跃标的较少时自动引入基准或宇宙内可交易被动对冲腿）投影到严格美元中性（`Σ w_i = 0`）与因子 Beta 中性（`B^T w = 0`）子空间，缩放到 `TargetGross`（默认 1.0），在保持双中性约束下交替投影施加单币上限 `MaxWeightPerAsset`，并支持 `DriftBand` 免漂移缓冲。
 
 ### 10. 结果统计（`Result.Attribution` / `Result.Pairs`）
@@ -371,7 +371,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 | `orm` | `DataSeries` 与版本记录（`version_store.go`、`storage_input.go`） |
 | `web/dev` | 开发端 `/factor` 工作台的预览编译与研究任务（见第 8 节） |
 
-依赖方向（应保持）：`expr → factor`、`factor/research → factor`、`factor/statistics → factor`（但 `factor` 根包不得 import 子包，否则成环）、`factor/backtest → factor, execution`、`factor/runner → 以上全部`。`research` 与 `statistics` 不依赖 `runner`；`backtest` 与 `expr` 互不依赖。
+依赖方向（应保持）：`expr → factor`、`factor/research → factor`、`factor/stat` 与 `quant/risk` 不依赖 `factor`（`factor → quant/risk`）、`lab → factor/stat、quant/risk`（反向禁止）、`factor/backtest → factor, execution`、`factor/runner → 以上全部`。`research` 与 `stat` 不依赖 `runner`；`backtest` 与 `expr` 互不依赖。
 
 ## 扩展与修改指南
 

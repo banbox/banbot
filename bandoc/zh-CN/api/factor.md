@@ -154,13 +154,13 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 | `VisibleTrainingRows` / `RollingWindows` | 决策时特征可见、标签成熟、purge/embargo 与有界滚动窗口 |
 | `PublishModel` / `LoadModel` | 临时文件、Sync/Rename 发布，恢复验证内容 hash 与 PIT；不是自动线上训练服务 |
 | `runner.RegisterModelPortfolioBuilder` | 注册已发布模型选股 builder，配置 hash 纳入 StrategyHash；无可见模型时跳过新目标 |
-| `research.EstimateCovariance` / `OptimizePortfolio` | 对角/收缩协方差、PSD 检查与有界投影优化；分别报告可行性、收敛和 violations |
+| `risk.EstimateCovariance` / `risk.Optimize`（`quant/risk`） | 对角/收缩协方差、PSD 检查与有界投影优化；分别报告可行性、收敛和 violations |
 | `runner.RegisterRiskPortfolioBuilder` | 注册风险分配 builder，冻结配置及 hash；预拟合矩阵须提供 SIDs/TrainingEnd/AvailableAt |
 | `SummarizeLifecycles` / `SummarizeCapital` / `EstimateCapacityCost` / `Attribute` | 真实持仓/退出延迟、资本、成本与 benchmark/阶段归因；调用者提供可核验事件 |
 | `FactorRegistry` / `OpenTrialLedger` / `CompareTrials` / `RandomBaselineScores` | 版本化元信息、JSONL trial、分离训练/样本外指标及可重复随机基线 |
 | `NewResearchCache` | 字节预算 LRU，读写复制；identity 含 manifest/算法/schema/universe/revision/窗口 |
 
-模型 builder 产生预测理想组合；lifecycle 的 retain/dropout 默认仍比较基础 score，使用预测排名须通过 PolicyContext 提供对应分数。风险 builder 无历史状态，换手限制由 policy 或 OptimizePortfolio.Previous 承担；不可行结果不能直接作为目标，也不承诺全局最优。第三方 ML/求解器需要注册扩展，不属于默认依赖。
+模型 builder 产生预测理想组合；lifecycle 的 retain/dropout 默认仍比较基础 score，使用预测排名须通过 PolicyContext 提供对应分数。风险 builder 无历史状态，换手限制由 policy 或 risk.OptimizeSpec.Previous 承担；不可行结果不能直接作为目标，也不承诺全局最优。第三方 ML/求解器需要注册扩展，不属于默认依赖。
 
 报告不从目标接纳时间推断成交时长；聚合 lot 无法证明逐批归因时不能伪造 BatchID。普通 CLI 不自动采集完整逐批成交报告。trial 损坏/内容冲突会拒绝恢复且保留文件，多进程写入需外层 owner 串行管理；CompareTrials 不按样本外表现排序做模型选择。
 

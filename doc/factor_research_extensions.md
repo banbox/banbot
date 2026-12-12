@@ -1,6 +1,6 @@
 # 因子研究扩展与原生 Go 接口
 
-使用入口与支持范围见[统计套利指南](statarb_guide.md)；数值工具见[statistics 主题索引](../factor/statistics/README.md)。
+使用入口与支持范围见[统计套利指南](statarb_guide.md)；数值工具见[stat 内核](../factor/stat/README.md) 与 [lab 研究工具箱](../lab/README.md)。
 
 本页说明因子研究接口。普通配置继续使用现有 `engine: factor`、表达式和组合配置；模型、风险优化和试验接口作为 Go 扩展提供，不需要新增 ML/求解器依赖。所有价格、暴露和分组字段继续从 `DataSeries.Values` 读取。
 
@@ -68,7 +68,7 @@ _, restored, err := research.LoadModel(path, inferenceAsOf)
 
 ## 风险模型与优化 builder
 
-`EstimateCovariance(timeRows, shrinkage, diagonal)` 估计同资产顺序的样本协方差，支持对角模型与向对角矩阵收缩。`OptimizePortfolio` 是有界 projected-gradient 基线，检查 PSD，支持 gross、单资产、分组、net、beta、同周期波动率目标和目标单边换手。`LimitNet/LimitBeta/LimitTurnover` 区分零上限与未启用；long-only 显式配置。结果包含 Converged、Status、Violations、现金和剩余约束信息。不能把 infeasible 结果当普通目标，也不会静默放松换手。
+`risk.EstimateCovariance(timeRows, risk.CovOptions{Kind, Shrinkage})`（`quant/risk`；可选样本/收缩/对角/Ledoit-Wolf） 估计同资产顺序的样本协方差，支持对角模型与向对角矩阵收缩。`risk.Optimize` 是有界 projected-gradient 基线，检查 PSD，支持 gross、单资产、分组、net、beta、同周期波动率目标和目标单边换手。`LimitNet/LimitBeta/LimitTurnover` 区分零上限与未启用；long-only 显式配置。结果包含 Converged、Status、Violations、现金和剩余约束信息。不能把 infeasible 结果当普通目标，也不会静默放松换手。
 
 原生运行 builder 可用：
 
@@ -79,7 +79,7 @@ err := runner.RegisterRiskPortfolioBuilder("my-diagonal-risk-v1", runner.RiskBui
 })
 ```
 
-然后在 `portfolio.builder` 选择该名字。预拟合协方差还需声明稳定 SIDs、TrainingEnd、AvailableAt；未来风险矩阵拒绝使用。注册配置会深复制，其规范化 hash 纳入 StrategyHash，并在目标诊断记录。这个 builder 无历史状态，换手约束由有状态 policy 或直接 OptimizePortfolio 的 Previous 输入承担。基线不承诺全局最优；是否收敛与可行性分别报告。
+然后在 `portfolio.builder` 选择该名字。预拟合协方差还需声明稳定 SIDs、TrainingEnd、AvailableAt；未来风险矩阵拒绝使用。注册配置会深复制，其规范化 hash 纳入 StrategyHash，并在目标诊断记录。这个 builder 无历史状态，换手约束由有状态 policy 或直接 risk.Optimize 的 Previous 输入承担。基线不承诺全局最优；是否收敛与可行性分别报告。
 
 ## 元信息、试验目录和缓存
 

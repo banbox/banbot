@@ -8,14 +8,14 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func TestBasketsSpecAndRegistrationValidation(t *testing.T) {
 	base := BasketsSpec{
 		Baskets: []BasketDef{{Name: "L1", Symbols: []string{"A", "B", "C"}}},
 		Window:  30,
-		Band:    statistics.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 4.0},
+		Band:    stat.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 4.0},
 	}
 
 	bad := []BasketsSpec{
@@ -80,7 +80,7 @@ func TestBasketsFixedJohansenAndMultivariateOLSModes(t *testing.T) {
 		Window:         6,
 		GrossPerBasket: 0.8,
 		MaxGross:       0.8,
-		Band:           statistics.BandConfig{Entry: 1.3, Exit: 0.2, Mode: statistics.BandModeReversion},
+		Band:           stat.BandConfig{Entry: 1.3, Exit: 0.2, Mode: stat.BandModeReversion},
 	}, sids, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestBasketsFixedJohansenAndMultivariateOLSModes(t *testing.T) {
 		Confidence:           0.99,
 		MinHalfLife:          0.3,
 		MaxHalfLife:          5.0,
-		Band:                 statistics.BandConfig{Entry: 1.2, Exit: 0.25, Stop: 4.5},
+		Band:                 stat.BandConfig{Entry: 1.2, Exit: 0.25, Stop: 4.5},
 	}
 	jBuilderCoint, jTracker, err := newTrackedBasketsBuilder(jCointSpec, sids, nil)
 	if err != nil {
@@ -176,7 +176,7 @@ func TestBasketsFixedJohansenAndMultivariateOLSModes(t *testing.T) {
 		WeightMethod: "multivariate_ols",
 		UseRawPrice:  true,
 		WeightMode:   "inverse_vol",
-		Band:         statistics.BandConfig{Entry: 1.2, Exit: 0.2},
+		Band:         stat.BandConfig{Entry: 1.2, Exit: 0.2},
 	}, sids6, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestBasketsBacktestPnLReconciliationDriftBandAndNoLookahead(t *testing.T) {
 			RequireCointegration: false,
 			DriftBand:            driftBand,
 			MaxHoldBars:          25,
-			Band:                 statistics.BandConfig{Entry: 1.25, Exit: 0.20, Stop: 4.0},
+			Band:                 stat.BandConfig{Entry: 1.25, Exit: 0.20, Stop: 4.0},
 		}
 	}
 
@@ -344,7 +344,7 @@ func TestBasketsBacktestPnLReconciliationDriftBandAndNoLookahead(t *testing.T) {
 		},
 		Window:       35,
 		WeightMethod: "multivariate_ols",
-		Band:         statistics.BandConfig{Entry: 1.1, Exit: 0.2, Stop: 4.5},
+		Band:         stat.BandConfig{Entry: 1.1, Exit: 0.2, Stop: 4.5},
 	}); err != nil {
 		t.Fatal(err)
 	}

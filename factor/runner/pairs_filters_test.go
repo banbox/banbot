@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -19,26 +19,26 @@ func TestPairsFilterAndCopulaSpecValidation(t *testing.T) {
 	base := PairsSpec{
 		Pairs:  []Pair{{Y: "Y", X: "X"}},
 		Window: 20,
-		Band:   statistics.BandConfig{Entry: 1.5, Exit: 0.3},
+		Band:   stat.BandConfig{Entry: 1.5, Exit: 0.3},
 	}
 	sids := map[int32]string{1: "Y", 2: "X"}
 	bad := []PairsSpec{
 		func() PairsSpec {
 			s := base
 			s.SpreadModel = "copula"
-			s.Copula = statistics.CopulaConfig{Family: "student_t"}
+			s.Copula = stat.CopulaConfig{Family: "student_t"}
 			return s
 		}(),
 		func() PairsSpec {
 			s := base
 			s.SpreadModel = "copula"
-			s.Copula = statistics.CopulaConfig{LowerProb: 0.6}
+			s.Copula = stat.CopulaConfig{LowerProb: 0.6}
 			return s
 		}(),
 		func() PairsSpec {
 			s := base
 			s.SpreadModel = "copula"
-			s.Copula = statistics.CopulaConfig{LowerProb: 0.10, UpperProb: 0.90, ExitBand: 0.42}
+			s.Copula = stat.CopulaConfig{LowerProb: 0.10, UpperProb: 0.90, ExitBand: 0.42}
 			return s
 		}(),
 		func() PairsSpec { s := base; s.MinRollingCorr = -0.1; return s }(),
@@ -92,13 +92,13 @@ func TestPairsCopulaAllFamiliesAndPnLReconciliation(t *testing.T) {
 		prices[2][bar] = math.Exp(lBtc)
 	}
 
-	families := []statistics.CopulaFamily{
-		statistics.CopulaEmpirical,
-		statistics.CopulaGaussian,
-		statistics.CopulaClayton,
-		statistics.CopulaGumbel,
-		statistics.CopulaFrank,
-		statistics.CopulaAuto,
+	families := []stat.CopulaFamily{
+		stat.CopulaEmpirical,
+		stat.CopulaGaussian,
+		stat.CopulaClayton,
+		stat.CopulaGumbel,
+		stat.CopulaFrank,
+		stat.CopulaAuto,
 	}
 	for _, fam := range families {
 		stratName := fmt.Sprintf("test-pairs-copula-%s", fam)
@@ -109,14 +109,14 @@ func TestPairsCopulaAllFamiliesAndPnLReconciliation(t *testing.T) {
 				Window:      24,
 				SpreadModel: "copula",
 				DriftBand:   0.04,
-				Copula: statistics.CopulaConfig{
+				Copula: stat.CopulaConfig{
 					Family:    famCopy,
 					LowerProb: 0.08,
 					UpperProb: 0.92,
 					ExitBand:  0.05,
 				},
 				// Band.Entry and Band.Exit intentionally omitted (0) to verify CopulaConfig-driven defaults!
-				Band: statistics.BandConfig{MaxHold: 15},
+				Band: stat.BandConfig{MaxHold: 15},
 			}, p.Err()
 		}); err != nil {
 			t.Fatalf("%s register: %v", fam, err)
@@ -157,8 +157,8 @@ func TestPairsCopulaAllFamiliesAndPnLReconciliation(t *testing.T) {
 			MaxPerSymbol:  1,
 			Window:        24,
 			SpreadModel:   "copula",
-			Copula:        statistics.CopulaConfig{Family: statistics.CopulaAuto, LowerProb: 0.08, UpperProb: 0.92, ExitBand: 0.05},
-			Band:          statistics.BandConfig{MaxHold: 15},
+			Copula:        stat.CopulaConfig{Family: stat.CopulaAuto, LowerProb: 0.08, UpperProb: 0.92, ExitBand: 0.05},
+			Band:          stat.BandConfig{MaxHold: 15},
 		}, p.Err()
 	}); err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestPairsCopulaAllFamiliesAndPnLReconciliation(t *testing.T) {
 // 4. Resumes opening once correlation recovers >= MinRollingCorr.
 func TestPairsMinRollingCorrEntryGateNeverBlocksExit(t *testing.T) {
 	sids := map[int32]string{1: "Y", 2: "X"}
-	band := statistics.BandConfig{Entry: 1.3, Exit: 0.25}
+	band := stat.BandConfig{Entry: 1.3, Exit: 0.25}
 
 	bGated, trGated, err := newTrackedPairsBuilder(PairsSpec{
 		Pairs:          []Pair{{Y: "Y", X: "X"}},
@@ -286,7 +286,7 @@ func TestPairsMinRollingCorrEntryGateNeverBlocksExit(t *testing.T) {
 // SpreadRSIPeriod/SpreadRSIUpper/SpreadRSILower entry gating and unobstructed exits.
 func TestPairsHurstAndSpreadRSIEntryGatesNeverBlockExit(t *testing.T) {
 	sids := map[int32]string{1: "Y", 2: "X"}
-	band := statistics.BandConfig{Entry: 1.25, Exit: 0.25, Stop: 4.5}
+	band := stat.BandConfig{Entry: 1.25, Exit: 0.25, Stop: 4.5}
 
 	// 1. MaxHurst = 0.45 gate: blocks smooth trending divergence (Hurst > 0.7), allows fast-reverting spread (Hurst < 0.35),
 	//    and never blocks closing an open trade when spread subsequently trends.
@@ -343,7 +343,7 @@ func TestPairsHurstAndSpreadRSIEntryGatesNeverBlockExit(t *testing.T) {
 		SpreadRSIUpper:  80,
 		SpreadRSILower:  20,
 		Gross:           1.0,
-		Band:            statistics.BandConfig{Entry: 1.1, Exit: 0.2},
+		Band:            stat.BandConfig{Entry: 1.1, Exit: 0.2},
 	}, sids)
 	if err != nil {
 		t.Fatal(err)
@@ -427,7 +427,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 			return PairsSpec{
 				Pairs:  []Pair{{Y: "ETH", X: "BTC"}},
 				Window: 16,
-				Band:   statistics.BandConfig{Entry: 1.3, Exit: 0.25, MaxHold: 10},
+				Band:   stat.BandConfig{Entry: 1.3, Exit: 0.25, MaxHold: 10},
 				ExtraFeatures: func(f FactorContext) map[string]*factor.Node {
 					return map[string]*factor.Node{
 						"rsi":     factor.RSI(f.Close(), 6),
@@ -587,7 +587,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 			PairCount:     1,
 			MaxPerSymbol:  1,
 			Window:        16,
-			Band:          statistics.BandConfig{Entry: 1.2, Exit: 0.25, MaxHold: 10},
+			Band:          stat.BandConfig{Entry: 1.2, Exit: 0.25, MaxHold: 10},
 			ExtraFeatures: func(f FactorContext) map[string]*factor.Node {
 				return map[string]*factor.Node{
 					"rsi": factor.RSI(f.Close(), 6),

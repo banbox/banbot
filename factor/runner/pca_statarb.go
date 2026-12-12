@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/quant/risk"
 	"github.com/banbox/banbot/utils"
 	"math"
 	"slices"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 // ResidualStatArbSpec declares a cross-sectional PCA or benchmark-residual
@@ -21,7 +22,7 @@ type ResidualStatArbSpec struct {
 	// Field is the kline field used for asset prices, default "close".
 	Field string
 	// FactorModel selects how systematic return factors are extracted over Window:
-	// - "" or "pca" (default): standardized-return PCA via statistics.FitPCA (NumFactors, default 3)
+	// - "" or "pca" (default): standardized-return PCA via stat.FitPCA (NumFactors, default 3)
 	// - "benchmarks": multivariate OLS of asset returns on explicit Benchmarks returns
 	FactorModel string
 	// Benchmarks names the explicit factor-benchmark symbols under FactorModel "benchmarks"
@@ -32,7 +33,7 @@ type ResidualStatArbSpec struct {
 
 	// Window is the rolling return regression window in 1-bar returns (>= 6; requires Window+1 price bars).
 	Window int
-	// OUWindow is the trailing residual accumulation window passed to statistics.FitOU;
+	// OUWindow is the trailing residual accumulation window passed to stat.FitOU;
 	// 0 defaults to Window (must be in [4, Window]).
 	OUWindow int
 	// MinHalfLife and MaxHalfLife optionally constrain FitOU DiscreteHalfLife (in bars, >= 0; 0 disables bound).
@@ -333,7 +334,7 @@ func (a *residualAssetState) extractWindowReturns(dst []float64, window int) ([]
 		}
 		out = append(out, v)
 	}
-	_, std, err := statistics.MeanStd(out, 1)
+	_, std, err := stat.MeanStd(out, 1)
 	if err != nil || std <= 1e-12 || !utils.IsFinite(std) {
 		return out, 0, false
 	}
@@ -530,7 +531,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 					}
 					rows[t] = row
 				}
-				pca, err := statistics.FitPCA(rows, k, true)
+				pca, err := stat.FitPCA(rows, k, true)
 				if err == nil && len(pca.Loadings) == k {
 					numFactors = k
 					factorReturns = make([][]float64, spec.Window)
@@ -587,7 +588,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 			return nil, append(diags, factor.Diagnostic{Code: "residual-not-ready", Detail: "return window or factor model warming up"}), nil
 		}
 
-		// Regress each eligible asset's return series on [1, F_1, ..., F_K] via factor.LeastSquares.
+		// Regress each eligible asset's return series on [1, F_1, ..., F_K] via risk.LeastSquares.
 		design := make([][]float64, spec.Window)
 		for t := range spec.Window {
 			row := make([]float64, 1+numFactors)
@@ -607,7 +608,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 				aw.eps = make([]float64, spec.Window)
 				continue
 			}
-			coef, _, err := factor.LeastSquares(design, aw.returns, nil)
+			coef, _, err := risk.LeastSquares(design, aw.returns, nil)
 			if err != nil || len(coef) != 1+numFactors {
 				continue
 			}
@@ -626,7 +627,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 				acc += aw.eps[start+m]
 				cumBuf[m] = acc
 			}
-			ou, err := statistics.FitOU(cumBuf)
+			ou, err := stat.FitOU(cumBuf)
 			if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 || ou.DiscreteHalfLife > 1e6 {
 				continue
 			}
@@ -948,7 +949,7 @@ func solveConstrainedNeutral(carriers []neutralCarrier, kFactors int, targetGros
 		copy(row[1:], c.betas[:kFactors])
 		exposures[i] = row
 	}
-	alloc, err := statistics.FactorNeutralWeights(alpha, variance, exposures, 1.0, 0)
+	alloc, err := stat.FactorNeutralWeights(alpha, variance, exposures, 1.0, 0)
 	if err != nil || alloc.NoResidualAlpha || alloc.Gross <= 1e-12 {
 		return nil, false
 	}
@@ -1029,7 +1030,7 @@ func solveConstrainedNeutral(carriers []neutralCarrier, kFactors int, targetGros
 }
 
 func projectZeroExposureInPlace(w []float64, exposures [][]float64) bool {
-	coef, _, err := factor.LeastSquares(exposures, w, nil)
+	coef, _, err := risk.LeastSquares(exposures, w, nil)
 	if err != nil {
 		return false
 	}

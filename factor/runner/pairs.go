@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 // Pair names two symbols exactly as they appear in the run's SIDMap
@@ -55,9 +55,9 @@ func (c PairFilterContext) FeatureX(name string) (float64, bool) {
 // PairsSpec declares a two-leg statistical-arbitrage strategy.
 type PairsSpec struct {
 	Pairs  []Pair
-	Field  string                // kline field, default "close"
-	Window int                   // regression/copula window in decision bars, at least 3
-	Band   statistics.BandConfig // entry/exit/stop/max-hold thresholds
+	Field  string          // kline field, default "close"
+	Window int             // regression/copula window in decision bars, at least 3
+	Band   stat.BandConfig // entry/exit/stop/max-hold thresholds
 	// Gross is the gross notional of one open pair as a fraction of strategy NAV
 	// (or per-pair budget unit under WeightMode "inverse_vol").
 	// Default 1/len(Pairs), so all pairs open at once never exceed 100% gross.
@@ -91,7 +91,7 @@ type PairsSpec struct {
 	// "" or "log_ols" (default): rolling OLS on log prices ln(Y) = alpha + beta*ln(X).
 	// "raw_ols": rolling OLS on raw prices Y = alpha + beta*X with notional hedge beta*(X/Y).
 	// "tls": symmetric orthogonal (Deming / Total Least Squares) regression on log prices.
-	// "kalman": state-space random-walk slope/intercept filter (statistics.KalmanPair) with pre-update innovation Z.
+	// "kalman": state-space random-walk slope/intercept filter (stat.KalmanPair) with pre-update innovation Z.
 	// "ratio": rolling price ratio R = Y/X Bollinger z-score with equal dollar-neutral hedge (beta = 1).
 	// "return_diff": rolling cumulative return spread (Y/Y_0) - (X/X_0) z-score with equal dollar-neutral hedge (beta = 1).
 	// "copula": rolling rank-uniform copula conditional probabilities P(U <= u | V = v) and P(V <= v | U = u).
@@ -99,7 +99,7 @@ type PairsSpec struct {
 	// Copula configures the copula family ("auto", "empirical", "gaussian", "clayton", "gumbel", "frank")
 	// and conditional probability thresholds (LowerProb default 0.05, UpperProb default 0.95, ExitBand default 0)
 	// when SpreadModel == "copula".
-	Copula statistics.CopulaConfig
+	Copula stat.CopulaConfig
 	// KalmanDelta is the state-transition noise ratio in (0, 1) under SpreadModel "kalman" (default 1e-4 when 0).
 	KalmanDelta float64
 	// KalmanVe is the observation noise variance (> 0) under SpreadModel "kalman" (default 1e-3 when 0).
@@ -107,7 +107,7 @@ type PairsSpec struct {
 	// DynamicHedge continuously updates an open position's hedge ratio to the latest online estimate
 	// instead of freezing it at entry.
 	DynamicHedge bool
-	// MinHalfLife and MaxHalfLife optionally gate new entries online using statistics.FitOU
+	// MinHalfLife and MaxHalfLife optionally gate new entries online using stat.FitOU
 	// DiscreteHalfLife (in decision bars) on the current rolling spread window.
 	// When either is > 0, non-reverting windows (FitOU error or DiscreteHalfLife out of range) block entry.
 	MinHalfLife float64
@@ -118,7 +118,7 @@ type PairsSpec struct {
 	// to be >= MinRollingCorr (in [0, 1]). Never blocks closing an open position.
 	MinRollingCorr float64
 	CorrWindow     int
-	// MinHurst and MaxHurst optionally gate new entries using statistics.HurstExponent on the
+	// MinHurst and MaxHurst optionally gate new entries using stat.HurstExponent on the
 	// current spread window (Window >= 8), requiring Hurst in [MinHurst, MaxHurst].
 	MinHurst float64
 	MaxHurst float64
@@ -152,7 +152,7 @@ const (
 //	    return runner.PairsSpec{
 //	        Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 //	        Window: p.Int("window", 120),
-//	        Band:   statistics.BandConfig{Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5), Stop: p.Float("stop", 4)},
+//	        Band:   stat.BandConfig{Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5), Stop: p.Float("stop", 4)},
 //	    }, p.Err()
 //	})
 //
@@ -230,8 +230,8 @@ func resolvePairsSpec(build func(*Params) (PairsSpec, error), c Config) (PairsSp
 type pairGateConfig struct {
 	window          int
 	spreadModel     string
-	copula          statistics.CopulaConfig
-	band            statistics.BandConfig
+	copula          stat.CopulaConfig
+	band            stat.BandConfig
 	minBeta         float64
 	allowNegBeta    bool
 	enableHalfLife  bool
@@ -265,10 +265,10 @@ func normalizeSpreadAndBand(
 	model string,
 	window int,
 	kalmanDelta, kalmanVe float64,
-	copula statistics.CopulaConfig,
-	band statistics.BandConfig,
-) (statistics.SpreadModelConfig, statistics.BandConfig, error) {
-	smCfg, err := (statistics.SpreadModelConfig{
+	copula stat.CopulaConfig,
+	band stat.BandConfig,
+) (stat.SpreadModelConfig, stat.BandConfig, error) {
+	smCfg, err := (stat.SpreadModelConfig{
 		Model:       model,
 		Window:      window,
 		KalmanDelta: kalmanDelta,
@@ -278,17 +278,17 @@ func normalizeSpreadAndBand(
 	if err != nil {
 		return smCfg, band, err
 	}
-	if smCfg.Model == statistics.SpreadModelCopula {
+	if smCfg.Model == stat.SpreadModelCopula {
 		if band.Entry == 0 && band.Exit == 0 {
-			entryZ, errE := statistics.NormInv(math.Max(1.0-smCfg.Copula.LowerProb, smCfg.Copula.UpperProb))
-			exitZ, errX := statistics.NormInv(0.5 + smCfg.Copula.ExitBand)
+			entryZ, errE := stat.NormInv(math.Max(1.0-smCfg.Copula.LowerProb, smCfg.Copula.UpperProb))
+			exitZ, errX := stat.NormInv(0.5 + smCfg.Copula.ExitBand)
 			if errE != nil || errX != nil {
 				return smCfg, band, errors.New("runner: invalid copula band probability thresholds")
 			}
 			band.Entry = entryZ
 			band.Exit = math.Max(0, exitZ)
 		}
-		if _, err := statistics.NewCopulaTrader(smCfg.Copula, band); err != nil {
+		if _, err := stat.NewCopulaTrader(smCfg.Copula, band); err != nil {
 			return smCfg, band, err
 		}
 	}
@@ -584,7 +584,7 @@ func entryBetaAllowed(spec PairsSpec, beta float64) bool {
 	return betaAllowed(spec.MinBeta, spec.AllowNegativeBeta, beta)
 }
 
-func entryHalfLifeAllowed(est *statistics.SpreadEstimator, buf *[]float64, minHL, maxHL float64) bool {
+func entryHalfLifeAllowed(est *stat.SpreadEstimator, buf *[]float64, minHL, maxHL float64) bool {
 	if minHL <= 0 && maxHL <= 0 {
 		return true
 	}
@@ -593,7 +593,7 @@ func entryHalfLifeAllowed(est *statistics.SpreadEstimator, buf *[]float64, minHL
 		return false
 	}
 	*buf = series
-	ou, err := statistics.FitOU(series)
+	ou, err := stat.FitOU(series)
 	if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 {
 		return false
 	}
@@ -610,7 +610,7 @@ func checkPairEntryAllowed(
 	gates pairGateConfig,
 	pair Pair,
 	st *pairState,
-	est statistics.SpreadEstimate,
+	est stat.SpreadEstimate,
 	proposed int,
 	decisionTime int64,
 	frame factor.Frame,
@@ -641,7 +641,7 @@ func checkPairEntryAllowed(
 	hlVal := math.NaN()
 	if gates.enableHalfLife || gates.entryFilter != nil {
 		if seriesOK && len(series) >= 4 {
-			if ou, err := statistics.FitOU(series); err == nil && utils.IsFinite(ou.DiscreteHalfLife) && ou.DiscreteHalfLife > 0 {
+			if ou, err := stat.FitOU(series); err == nil && utils.IsFinite(ou.DiscreteHalfLife) && ou.DiscreteHalfLife > 0 {
 				hlVal = ou.DiscreteHalfLife
 			}
 		}
@@ -661,7 +661,7 @@ func checkPairEntryAllowed(
 	hurstVal := math.NaN()
 	if gates.minHurst > 0 || gates.maxHurst > 0 || gates.entryFilter != nil {
 		if seriesOK && len(series) >= 8 {
-			if h, err := statistics.HurstExponent(series); err == nil && utils.IsFinite(h) {
+			if h, err := stat.HurstExponent(series); err == nil && utils.IsFinite(h) {
 				hurstVal = h
 			}
 		}
@@ -685,7 +685,7 @@ func checkPairEntryAllowed(
 	}
 	if rsiPeriod > 0 {
 		if seriesOK && len(series) >= rsiPeriod+1 {
-			if r, err := statistics.WilderRSI(series, rsiPeriod); err == nil && utils.IsFinite(r) {
+			if r, err := stat.WilderRSI(series, rsiPeriod); err == nil && utils.IsFinite(r) {
 				rsiVal = r
 			}
 		}
@@ -693,7 +693,7 @@ func checkPairEntryAllowed(
 			if !utils.IsFinite(rsiVal) {
 				return false
 			}
-			if gates.band.Mode == statistics.BandModeMomentum {
+			if gates.band.Mode == stat.BandModeMomentum {
 				if proposed > 0 && gates.spreadRSIUpper > 0 && rsiVal < gates.spreadRSIUpper {
 					return false
 				}
@@ -797,10 +797,10 @@ type pairState struct {
 	// unavailable is the leg (symbol) that has no data at all inside this run's window and was left out of its
 	// universe by the engine (BtFeatureLevel 11); the pair is skipped for the whole run: never traded, no spread.
 	unavailable    string
-	spread         *statistics.SpreadEstimator
-	trader         *statistics.BandTrader
-	copulaTrader   *statistics.CopulaTrader
-	corr           *statistics.RollingReturnCorr
+	spread         *stat.SpreadEstimator
+	trader         *stat.BandTrader
+	copulaTrader   *stat.CopulaTrader
+	corr           *stat.RollingReturnCorr
 	beta           float64 // notional hedge ratio (-wX / wY) frozen at entry (or updated under DynamicHedge)
 	modelBeta      float64 // model-coordinate slope frozen at entry for EvalFrozenZ
 	lastStd        float64 // latest valid dimensionless spread residual Std
@@ -816,7 +816,7 @@ type pairState struct {
 }
 
 func newPairState(y, x int32, gates pairGateConfig, kalmanDelta, kalmanVe float64) (pairState, error) {
-	rs, err := statistics.NewSpreadEstimator(statistics.SpreadModelConfig{
+	rs, err := stat.NewSpreadEstimator(stat.SpreadModelConfig{
 		Model:       gates.spreadModel,
 		Window:      gates.window,
 		KalmanDelta: kalmanDelta,
@@ -826,20 +826,20 @@ func newPairState(y, x int32, gates pairGateConfig, kalmanDelta, kalmanVe float6
 	if err != nil {
 		return pairState{}, err
 	}
-	bt, err := statistics.NewBandTrader(gates.band)
+	bt, err := stat.NewBandTrader(gates.band)
 	if err != nil {
 		return pairState{}, err
 	}
-	var ct *statistics.CopulaTrader
-	if gates.spreadModel == statistics.SpreadModelCopula {
-		ct, err = statistics.NewCopulaTrader(gates.copula, gates.band)
+	var ct *stat.CopulaTrader
+	if gates.spreadModel == stat.SpreadModelCopula {
+		ct, err = stat.NewCopulaTrader(gates.copula, gates.band)
 		if err != nil {
 			return pairState{}, err
 		}
 	}
-	var corr *statistics.RollingReturnCorr
+	var corr *stat.RollingReturnCorr
 	if gates.needsCorrTracker() {
-		corr, err = statistics.NewRollingReturnCorr(gates.effectiveCorrWindow())
+		corr, err = stat.NewRollingReturnCorr(gates.effectiveCorrWindow())
 		if err != nil {
 			return pairState{}, err
 		}
@@ -863,21 +863,21 @@ func (st *pairState) resetTrader() {
 	}
 }
 
-func (st *pairState) previewFlat(est statistics.SpreadEstimate) int {
+func (st *pairState) previewFlat(est stat.SpreadEstimate) int {
 	if st.copulaTrader != nil {
 		return st.copulaTrader.Preview(est.CopulaProbYGivenX, est.CopulaProbXGivenY)
 	}
 	return st.trader.Preview(est.Z)
 }
 
-func (st *pairState) stepFlat(est statistics.SpreadEstimate) int {
+func (st *pairState) stepFlat(est stat.SpreadEstimate) int {
 	if st.copulaTrader != nil {
 		return st.copulaTrader.Step(est.CopulaProbYGivenX, est.CopulaProbXGivenY)
 	}
 	return st.trader.Step(est.Z)
 }
 
-func (st *pairState) stepHeld(stepZ float64, est statistics.SpreadEstimate, band statistics.BandConfig) (int, string) {
+func (st *pairState) stepHeld(stepZ float64, est stat.SpreadEstimate, band stat.BandConfig) (int, string) {
 	if st.copulaTrader != nil {
 		p := st.copulaTrader.Step(est.CopulaProbYGivenX, est.CopulaProbXGivenY)
 		return p, st.copulaTrader.LastCloseReason()

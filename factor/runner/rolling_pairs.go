@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 // RollingPairsSpec declares a periodic formation-plus-trading statistical-arbitrage
@@ -46,7 +46,7 @@ type RollingPairsSpec struct {
 	MinCorr float64
 	// MaxADF is the maximum Engle-Granger residual ADF t-statistic under "cointegration"; default -2.86 when 0.
 	MaxADF float64
-	// ADFLags is the lag count passed to statistics.EngleGranger, default 0.
+	// ADFLags is the lag count passed to stat.EngleGranger, default 0.
 	ADFLags int
 	// MinHalfLife is the minimum FitOU DiscreteHalfLife (in decision bars) under "cointegration", default 0.
 	MinHalfLife float64
@@ -57,7 +57,7 @@ type RollingPairsSpec struct {
 	// Window is the online RollingSpread regression window in decision bars; 0 defaults to FormationBars (at least 3).
 	Window int
 	// Band configures z-score entry/exit/stop/max-hold hysteresis.
-	Band statistics.BandConfig
+	Band stat.BandConfig
 	// Gross is the base gross notional of one pair slot as a fraction of strategy NAV;
 	// 0 defaults to 1/PairCount, and Gross*PairCount must not exceed 1.
 	Gross float64
@@ -77,14 +77,14 @@ type RollingPairsSpec struct {
 	// "" or "log_ols" (default), "raw_ols", "tls", "kalman", "ratio", "return_diff", or "copula".
 	SpreadModel string
 	// Copula configures the copula family and conditional probability thresholds when SpreadModel == "copula".
-	Copula statistics.CopulaConfig
+	Copula stat.CopulaConfig
 	// KalmanDelta is the state-transition noise ratio in (0, 1) under SpreadModel "kalman" (default 1e-4 when 0).
 	KalmanDelta float64
 	// KalmanVe is the observation noise variance (> 0) under SpreadModel "kalman" (default 1e-3 when 0).
 	KalmanVe float64
 	// DynamicHedge continuously updates an open position's hedge ratio to the latest online estimate.
 	DynamicHedge bool
-	// OnlineHalfLifeGate additionally enforces [MinHalfLife, MaxHalfLife] via statistics.FitOU
+	// OnlineHalfLifeGate additionally enforces [MinHalfLife, MaxHalfLife] via stat.FitOU
 	// on the online spread window before opening a new trade during the trading period.
 	OnlineHalfLifeGate bool
 
@@ -93,7 +93,7 @@ type RollingPairsSpec struct {
 	// to be >= MinRollingCorr (in [0, 1]). Never blocks closing an open position.
 	MinRollingCorr float64
 	CorrWindow     int
-	// MinHurst and MaxHurst optionally gate online entries using statistics.HurstExponent on the
+	// MinHurst and MaxHurst optionally gate online entries using stat.HurstExponent on the
 	// current spread window (Window >= 8), requiring Hurst in [MinHurst, MaxHurst].
 	MinHurst float64
 	MaxHurst float64
@@ -1148,7 +1148,7 @@ func evaluateCointegrationPair(spec RollingPairsSpec, ca, cb candidateAsset, aVa
 		for k, xv := range xVals {
 			exposures[k] = []float64{xv}
 		}
-		fit, adf, err := statistics.EngleGranger(yVals, exposures, true, spec.ADFLags)
+		fit, adf, err := stat.EngleGranger(yVals, exposures, true, spec.ADFLags)
 		if err != nil || len(fit.Beta) == 0 {
 			return 0, false
 		}
@@ -1158,7 +1158,7 @@ func evaluateCointegrationPair(spec RollingPairsSpec, ca, cb candidateAsset, aVa
 		if !utils.IsFinite(adf.TStatistic) || adf.TStatistic > spec.MaxADF {
 			return 0, false
 		}
-		ou, err := statistics.FitOU(fit.Residuals)
+		ou, err := stat.FitOU(fit.Residuals)
 		if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) {
 			return 0, false
 		}

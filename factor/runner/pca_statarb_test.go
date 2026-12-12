@@ -2,13 +2,14 @@ package runner
 
 import (
 	"context"
+	"github.com/banbox/banbot/quant/risk"
 	"math"
 	"math/rand"
 	"testing"
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func feedResidualBuilder(t *testing.T, b PortfolioBuilder, seq uint64, nav float64, logPrices map[int32]float64, u factor.Universe) (map[int32]float64, []factor.Diagnostic) {
@@ -207,13 +208,13 @@ func TestResidualStatArbPCADollarAndBetaNeutrality(t *testing.T) {
 			rows[k] = row
 		}
 		for j := range nAssets {
-			_, sd, err := statistics.MeanStd(assetRets[j], 1)
+			_, sd, err := stat.MeanStd(assetRets[j], 1)
 			if err != nil {
 				t.Fatal(err)
 			}
 			stds[j] = sd
 		}
-		pca, err := statistics.FitPCA(rows, spec.NumFactors, true)
+		pca, err := stat.FitPCA(rows, spec.NumFactors, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +234,7 @@ func TestResidualStatArbPCADollarAndBetaNeutrality(t *testing.T) {
 		for c := range spec.NumFactors {
 			var betaExp float64
 			for j := range nAssets {
-				coef, _, err := factor.LeastSquares(design, assetRets[j], nil)
+				coef, _, err := risk.LeastSquares(design, assetRets[j], nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -371,7 +372,7 @@ func TestResidualStatArbBenchmarksModePITDropoutAndNoLookahead(t *testing.T) {
 				bIdx := bar - window + 1 + k
 				y[k] = pBase[sid][bIdx]/pBase[sid][bIdx-1] - 1
 			}
-			coef, _, err := factor.LeastSquares(design, y, nil)
+			coef, _, err := risk.LeastSquares(design, y, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

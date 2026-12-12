@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func TestParamsDefaultsValidationAndUnused(t *testing.T) {
@@ -106,7 +106,7 @@ func registerTestPairs(t *testing.T, name string) {
 		return PairsSpec{
 			Pairs:  []Pair{{Y: "ETH", X: "BTC"}},
 			Window: p.Int("window", 30),
-			Band:   statistics.BandConfig{Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5), Stop: p.Float("stop", 0)},
+			Band:   stat.BandConfig{Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5), Stop: p.Float("stop", 0)},
 		}, p.Err()
 	})
 	if err != nil {

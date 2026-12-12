@@ -228,7 +228,7 @@ portfolio:
 
 ## 用 Go 写策略：三种入口
 
-将注册函数放入已被项目导入的 Go 包，再重新编译机器人；按示例需要导入 `github.com/banbox/banbot/factor`、`factor/runner` 和 `factor/statistics`（后两者同属 banbot 模块）。先选引擎，再选最短入口。三者共用同一份 YAML 与 `DataSeries.Values`，差别只在“信号如何变成仓位”：
+将注册函数放入已被项目导入的 Go 包，再重新编译机器人；按示例需要导入 `github.com/banbox/banbot/factor`、`factor/runner` 和 `factor/stat`（后两者同属 banbot 模块）。先选引擎，再选最短入口。三者共用同一份 YAML 与 `DataSeries.Values`，差别只在“信号如何变成仓位”：
 
 | 需求 | 引擎 | 入口 |
 | --- | --- | --- |

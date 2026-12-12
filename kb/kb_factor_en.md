@@ -328,7 +328,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error)
 type PortfolioDefinition struct{ /* fields same as 4.1 portfolio keys; Rebalance/Selection/Holding/Transition/Allocation are *factor.XxxConfig */ }
 ```
 - `Report`: per-column Coverage, missing-reason counts, per-label IC/RankIC/quintile returns/monotonicity, turnover, rank autocorrelation, risk exposures; cross-sectional correlation matrix; `Performance` (gross/net return, one-way turnover, cost); `EvaluationSpec`: `AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`.
-- Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `RegisterModel`, `FitModel`, `RestoreModel/PublishModel/LoadModel`, `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk: `EstimateCovariance(returns, shrinkage, diagonal)`, `OptimizePortfolio(OptimizationSpec)` (over-limit results cannot be used as ordinary targets).
+- Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `RegisterModel`, `FitModel`, `RestoreModel/PublishModel/LoadModel`, `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk: `EstimateCovariance(returns, shrinkage, diagonal)`, `risk.Optimize(OptimizationSpec)` (over-limit results cannot be used as ordinary targets).
 - Others: `HACMean(values, lag)` (Newey-West for overlapping returns), `RankAutocorrelation`, `SummarizeLifecycles`, `Attribute`, `EstimateCapacityCost`.
 
 ### 5.5 Built-in `momentum-vol`
@@ -445,10 +445,10 @@ Cold-history SQLite archive, Events only: after resolution the path must be abso
 ## 8. Research Notes and Statistical Tools
 
 - Do not back-infer historical performance from full-sample optimal parameters.
-- `factor/statistics`:
+- `factor/stat`:
   - Labels: `TripleBarrierLabel`, `CalendarBarrierLabels`, `EventUniqueness`, `SequentialBootstrap`, `FractionalDifference`, `SelectStationaryFFD`.
   - Cross-validation: `PurgedKFold(spans, folds, embargoBars)`, `CombinatorialPurgedCV`, `RunCPCVResearch`; models: `TrainRandomForest`, `TrainSequentialBaggedClassifier`, `PurgedParameterSearch`, `RefitPurgedSearch`, `PurgedFeatureImportance` (fitting must be done inside the training fold).
-  - Dimensionality reduction/combination/tests: `FitPCA`, `FitFactorAnalysis`, `FactorNeutralWeights`, `HierarchicalRiskParity`, `LongOnlyMinimumVariance`, `PCARiskWeights`, `ProbabilisticSharpe`, `DeflatedSharpe`, `CombinatorialSymmetricCV`.
+  - Dimensionality reduction/combination/tests: `FitPCA`, `FitFactorAnalysis`, `FactorNeutralWeights`, `risk.HierarchicalRiskParity`, `risk.LongOnlyMinVariance`, `PCARiskWeights`, `ProbabilisticSharpe`, `DeflatedSharpe`, `CombinatorialSymmetricCV`.
 - Iterative fitting and portfolio experiments must explicitly set iteration/work/trial limits.
 
 ## 9. Complete Example

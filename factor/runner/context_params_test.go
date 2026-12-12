@@ -5,7 +5,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func TestFactorContextHelpersAndSourceFields(t *testing.T) {
@@ -56,7 +56,7 @@ func TestParameterizedBasketsAndResidualRegistrations(t *testing.T) {
 		return BasketsSpec{
 			Baskets: []BasketDef{{Name: "b1", Symbols: []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"}}},
 			Window:  p.Int("window", 60),
-			Band: statistics.BandConfig{
+			Band: stat.BandConfig{
 				Entry: p.Float("entry", 2.0),
 				Exit:  p.Float("exit", 0.5),
 			},

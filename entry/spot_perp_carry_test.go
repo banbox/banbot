@@ -16,7 +16,7 @@ import (
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -35,7 +35,7 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 			return runner.PairsSpec{
 				Pairs:        []runner.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
 				Window:       p.Int("window", 4),
-				Band:         statistics.BandConfig{Entry: p.Float("entry", 1.0), Exit: p.Float("exit", 0.2)},
+				Band:         stat.BandConfig{Entry: p.Float("entry", 1.0), Exit: p.Float("exit", 0.2)},
 				Gross:        1.0,
 				LongOnlySpot: p.Int("long_only_spot", 1) != 0,
 			}, p.Err()
