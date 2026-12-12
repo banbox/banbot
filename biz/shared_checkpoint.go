@@ -357,7 +357,7 @@ func (m *SharedOrderMgr) VisitOrderViews(ctx context.Context, visit func(*ormo.I
 		return visit(row)
 	}
 	var old sharedTSCheckpoint
-	if err := m.account.WithState(func(s *SharedAccount) error {
+	if err := m.account.WithState(func(s *execution.SharedAccount) error {
 		var err error
 		old, err = loadSharedCheckpoint(s.Store(), ctx, m.config.Version)
 		return err
@@ -381,7 +381,7 @@ func (m *SharedOrderMgr) VisitOrderViews(ctx context.Context, visit func(*ormo.I
 	after := ""
 	for {
 		var page []execution.StrategyCheckpoint
-		if err := m.account.WithState(func(s *SharedAccount) error {
+		if err := m.account.WithState(func(s *execution.SharedAccount) error {
 			var err error
 			page, err = s.Store().StrategyCheckpointsAfter(ctx, sharedCheckpointStrategy, prefix, after, 64)
 			return err

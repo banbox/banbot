@@ -53,7 +53,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 		t.Fatal(err)
 	}
 	f.key = execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
-	opts := &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
+	opts := &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
 	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
 		now = time.Now().UnixMilli()
 		f.priceMu.Lock()
@@ -258,7 +258,7 @@ func TestLocalAccountBridgeExclusivity(t *testing.T) {
 		t.Fatal("LocalAccount accepted a bridge for a different account")
 	}
 	key := f.key
-	opts := &biz.SharedExecutionOptions{StorePath: filepath.Join(t.TempDir(), "x.db"), SenderLeaseDir: t.TempDir(), Adapter: f.adapter, AuthoritativeSnapshot: true}
+	opts := &execution.SharedExecutionOptions{StorePath: filepath.Join(t.TempDir(), "x.db"), SenderLeaseDir: t.TempDir(), Adapter: f.adapter, AuthoritativeSnapshot: true}
 	cases := map[string]Options{
 		"without shared execution": {Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedMarketData: true, HubOrderBridge: f.bridge},
 		"with shared bridge":       {Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedExecution: opts, SharedMarketData: true, SharedOrderBridge: &f.bridge.Bridge, HubOrderBridge: f.bridge},

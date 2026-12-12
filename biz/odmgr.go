@@ -32,7 +32,6 @@ const ExitTagOCOCancel = "oco_cancel"
 
 type IOrderMgr interface {
 	ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error)
-	EditOrder(od *ormo.InOutOrder, action string)
 	RelayOrders(orders []*ormo.InOutOrder) *errs.Error
 	EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error)
 	ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error)
@@ -1167,10 +1166,6 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 		o.syncJobOrders(job)
 	}
 	return entOrders, extOrders, nil
-}
-
-func (o *LocalOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
-
 }
 
 func (o *OrderMgr) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {

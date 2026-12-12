@@ -2,6 +2,7 @@ package ormo
 
 import (
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/btime"
@@ -24,6 +25,10 @@ type OrderState struct {
 	openLocks     *map[string]*deadlock.Mutex
 	triggerLocks  *map[string]*deadlock.Mutex
 	orderLocks    *map[string]*deadlock.Mutex
+
+	// openGen advances whenever the open-order registries are replaced (Reset), so callers that cache the map and
+	// lock returned by GetOpenODs can tell when their copy went stale.
+	openGen atomic.Uint64
 
 	openGuard    *deadlock.Mutex
 	triggerGuard *deadlock.Mutex
@@ -90,6 +95,14 @@ func NewOrderState() *OrderState {
 		tasks:            &tasks,
 		taskIDAccounts:   &taskIDAccounts,
 	}
+}
+
+// OpenGeneration identifies the current open-order registries: it changes whenever Reset replaces them.
+func (s *OrderState) OpenGeneration() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.openGen.Load()
 }
 
 // GetOpenODs returns an account's open-order registry and its account lock.
@@ -609,6 +622,7 @@ func (s *OrderState) Reset() {
 		s.stateGuard.Lock()
 	}
 
+	s.openGen.Add(1)
 	if s.openOrders != nil {
 		*s.openOrders = make(map[string]map[int64]*InOutOrder)
 	}

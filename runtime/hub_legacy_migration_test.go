@@ -48,7 +48,7 @@ func newLegacyScenario(t *testing.T) *legacyScenario {
 	return s
 }
 
-func legacyCheckpointBytes(t *testing.T, b *biz.SharedAccountBorrow) []byte {
+func legacyCheckpointBytes(t *testing.T, b *execution.SharedAccountBorrow) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	ctx := context.Background()
@@ -85,7 +85,7 @@ type legacyHubRun struct {
 	process *Process
 	rt      *Runtime
 	hub     *execution.EmbeddedHub
-	borrow  *biz.SharedAccountBorrow
+	borrow  *execution.SharedAccountBorrow
 	bridge  *biz.HubOrderBridgeConfig
 	manager *biz.HubOrderMgr
 	mu      sync.Mutex

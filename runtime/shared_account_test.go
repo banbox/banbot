@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution"
 )
 
@@ -60,10 +59,10 @@ func TestProcessRetainsSharedCloseError(t *testing.T) {
 		t.Fatal("repeated close lost error or closed twice")
 	}
 }
-func sharedTestOptions(t *testing.T, a *sharedTestAdapter) (execution.AccountKey, *biz.SharedExecutionOptions) {
+func sharedTestOptions(t *testing.T, a *sharedTestAdapter) (execution.AccountKey, *execution.SharedExecutionOptions) {
 	t.Helper()
 	dir := t.TempDir()
-	return execution.AccountKey{VenueSessionIdentity: dir, Account: "paper", SettlementDomain: "USDT"}, &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: a, AuthoritativeSnapshot: true}
+	return execution.AccountKey{VenueSessionIdentity: dir, Account: "paper", SettlementDomain: "USDT"}, &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: a, AuthoritativeSnapshot: true}
 }
 
 func TestRuntimeSharedAccountRetainsOneServiceAndRejectsRebinding(t *testing.T) {

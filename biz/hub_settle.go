@@ -55,13 +55,13 @@ func (m *HubOrderMgr) settleHost() *execution.SettleHost {
 		} else {
 			ctx = m.deps.SharedExecution.Context()
 			apply = func(event execution.BookEvent) error {
-				return m.deps.SharedExecution.WithState(func(s *SharedAccount) error {
+				return m.deps.SharedExecution.WithState(func(s *execution.SharedAccount) error {
 					_, err := s.Store().ApplyBookEvent(ctx, event)
 					return err
 				})
 			}
 			source = execution.StoreSettleSource(ctx, func(fn func(*execution.Store) error) error {
-				return m.deps.SharedExecution.WithState(func(s *SharedAccount) error { return fn(s.Store()) })
+				return m.deps.SharedExecution.WithState(func(s *execution.SharedAccount) error { return fn(s.Store()) })
 			})
 		}
 		units := make([]execution.BanexgInstrument, 0, len(m.config.Bridge.Instruments))

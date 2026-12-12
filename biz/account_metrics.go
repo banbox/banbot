@@ -479,7 +479,7 @@ func readSharedAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
 	if deps.Clock != nil {
 		nowMS = deps.Clock.TimeMS()
 	}
-	err := deps.SharedExecution.WithState(func(sa *SharedAccount) error {
+	err := deps.SharedExecution.WithState(func(sa *execution.SharedAccount) error {
 		var snapErr error
 		snapshot, snapErr = sa.Store().Snapshot(context.Background())
 		if snapErr != nil {

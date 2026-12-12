@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -47,7 +48,7 @@ var runtimeDepsBindMu sync.Mutex
 // state. A trader without RuntimeDeps has no state: its entry points fail.
 type RuntimeDeps struct {
 	HubOrderBridge    *HubOrderBridgeConfig
-	SharedExecution   *SharedAccountBorrow
+	SharedExecution   *execution.SharedAccountBorrow
 	SharedOrderBridge *SharedOrderBridgeConfig
 	Core              *core.State
 	Clock             *btime.ClockState
@@ -662,10 +663,6 @@ func (t *Trader) feedReferenceKline(evt *orm.DataSeries) *errs.Error {
 		}
 	}
 	return nil
-}
-
-func (t *Trader) FeedSeries(evt *orm.DataSeries) *errs.Error {
-	return t.FeedDataSeries(evt)
 }
 
 func (t *Trader) feedDataOnlySeries(evt *orm.DataSeries, resolved ...*orm.Instrument) *errs.Error {

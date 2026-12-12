@@ -30,7 +30,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := execution.AccountKey{VenueSessionIdentity: "checkpoint-test", Account: "default", SettlementDomain: "USD"}
-	opts := biz.SharedExecutionOptions{Memory: true, HistoryPath: filepath.Join(t.TempDir(), "history.sqlite"), Adapter: adapter, AuthoritativeSnapshot: true}
+	opts := execution.SharedExecutionOptions{Memory: true, HistoryPath: filepath.Join(t.TempDir(), "history.sqlite"), Adapter: adapter, AuthoritativeSnapshot: true}
 	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
 	rt, err := p.NewRuntime(runtime.Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &opts, SharedOrderBridge: bridge})
 	if err != nil {

@@ -617,7 +617,7 @@ type fvAccountRT struct {
 	key      execution.AccountKey
 	registry *execution.AccountRegistry
 	service  *execution.SharedAccount
-	borrow   *SharedAccountBorrow
+	borrow   *execution.SharedAccountBorrow
 	hub      *execution.EmbeddedHub
 	bridge   *HubOrderBridgeConfig
 	mgr      *HubOrderMgr
@@ -957,14 +957,14 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base RuntimeDeps) *fvAccou
 			bound = append(bound, u.Instrument)
 		}
 	}
-	opts := SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter,
+	opts := execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter,
 		AuthoritativeSnapshot: true, Instruments: bound, SubmitGuard: w.guard, Calendars: rt.calendarSource()}
 	a.registry = &execution.AccountRegistry{}
 	handle, err := a.registry.Acquire(a.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.service, err = NewSharedAccount(handle, opts); err != nil {
+	if a.service, err = execution.NewSharedAccount(handle, opts); err != nil {
 		t.Fatalf("%s account: %v", spec.Name, err)
 	}
 	a.borrow = a.service.Borrow()

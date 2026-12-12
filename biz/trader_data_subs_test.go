@@ -80,7 +80,7 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 		},
 	}
 	for idx, evt := range events {
-		if err := trader.FeedSeries(evt); err != nil {
+		if err := trader.FeedDataSeries(evt); err != nil {
 			t.Fatalf("FeedSeries returned error for source=%s sid=%d tf=%s: %v", evt.Source, evt.Sid, evt.TimeFrame, err)
 		}
 		if idx == 0 && !job.IsWarmUp {
@@ -158,7 +158,7 @@ func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
 		t.Fatalf("expected kline series event")
 	}
 
-	if err := trader.FeedSeries(evt); err != nil {
+	if err := trader.FeedDataSeries(evt); err != nil {
 		t.Fatalf("FeedSeries returned error: %v", err)
 	}
 	if called != 1 {
@@ -253,7 +253,7 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 			"value": 10.0,
 		},
 	}
-	if err := trader.FeedSeries(macroEvt); err != nil {
+	if err := trader.FeedDataSeries(macroEvt); err != nil {
 		t.Fatalf("FeedSeries returned error for macro event: %v", err)
 	}
 	legacyEvt := orm.NewDataSeriesFromKline(exs, "5m", &banexg.Kline{
@@ -270,7 +270,7 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 	if legacyEvt == nil {
 		t.Fatalf("expected kline series event")
 	}
-	if err := trader.FeedSeries(legacyEvt); err != nil {
+	if err := trader.FeedDataSeries(legacyEvt); err != nil {
 		t.Fatalf("FeedSeries returned error for legacy kline event: %v", err)
 	}
 
