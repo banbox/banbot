@@ -11,10 +11,7 @@ import (
 
 func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	testutil.RequireIntegration(t)
-	initSeriesRepoTestApp(t, mustFindSeriesRepoConfig(t, "config.local.yml"))
-	if IsQuestDB {
-		t.Skip("postgres/timescale backend is not active")
-	}
+	openIntegrationPg(t)
 
 	const (
 		tbl = "bar_crypto_1h"
@@ -22,7 +19,7 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	)
 	sid := int32(time.Now().UnixNano()%1_000_000 + 1_000_000)
 	ctx := context.Background()
-	q, conn, err := Conn(ctx)
+	q, conn, err := integrationConn(ctx)
 	if err != nil {
 		t.Fatalf("Conn fail: %v", err)
 	}
@@ -56,7 +53,7 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	if got, want := listRanges(), []srangeSnapshot{{StartMs: 100, StopMs: 200, HasData: true}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected nested-update ranges\nwant=%+v\ngot =%+v", want, got)
 	}
-	if start, stop := getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 200 {
+	if start, stop := q.getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 200 {
 		t.Fatalf("unexpected first kline range: start=%d stop=%d", start, stop)
 	}
 
@@ -64,22 +61,19 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	if got, want := listRanges(), []srangeSnapshot{{StartMs: 100, StopMs: 320, HasData: true}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected adjacent-extension ranges\nwant=%+v\ngot =%+v", want, got)
 	}
-	if start, stop := getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 320 {
+	if start, stop := q.getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 320 {
 		t.Fatalf("unexpected extended kline range: start=%d stop=%d", start, stop)
 	}
 }
 
 func TestRefreshAggPgRemovesIncompleteStaleBucket(t *testing.T) {
 	testutil.RequireIntegration(t)
-	initSeriesRepoTestApp(t, mustFindSeriesRepoConfig(t, "config.local.yml"))
-	if IsQuestDB {
-		t.Skip("postgres/timescale backend is not active")
-	}
+	openIntegrationPg(t)
 
 	const base = int64(1_700_000_100_000)
 	sid := int32(time.Now().UnixNano()%1_000_000 + 2_000_000)
 	ctx := context.Background()
-	q, conn, err := Conn(ctx)
+	q, conn, err := integrationConn(ctx)
 	if err != nil {
 		t.Fatalf("Conn fail: %v", err)
 	}

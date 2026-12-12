@@ -75,10 +75,7 @@ stop_ms int8 NOT NULL, has_data boolean NOT NULL DEFAULT true, UNIQUE (sid, tbl,
 	stock := testBindCalendar(catalog, &Instrument{ID: 1, Scope: "XSHG", Kind: KindSpot, Symbol: "600000", Base: "600000", Quote: "CNY"}, "XSHG", cal)
 	coin := &Instrument{ID: 2, Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	catalog.Cache(coin)
-	oldQuest := IsQuestDB
-	IsQuestDB = false
-	defer func() { IsQuestDB = oldQuest }()
-	q := New(tx).WithSeriesCatalog(catalog)
+	q := testQueries(t, tx, false).WithSeriesCatalog(catalog)
 
 	// Wednesday 04-03 and, after the holiday and the weekend, Monday 04-08; ten minutes of 04-03 are missing.
 	start, end := at("2024-04-03 00:00"), at("2024-04-09 00:00")

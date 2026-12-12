@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -132,6 +133,8 @@ type memInstrumentDB struct {
 	mu    sync.Mutex
 	quest bool
 	Lag   int
+	// visTweaks adjust the visibility windows of every catalog created on this master afterwards.
+	visTweaks []func(*qdbx.Visibility)
 
 	vers      []*memInsVersion // instrument_q, or instrument_ver
 	cur       map[int32]*Instrument
@@ -508,13 +511,17 @@ func newMemCatalog(t *testing.T, quest bool, venue string) (*Catalog, *memInstru
 // newMemCatalogOn is another catalog (another runtime) on the same in-memory master.
 func newMemCatalogOn(t *testing.T, db *memInstrumentDB, venue string) *Catalog {
 	t.Helper()
-	oldQuest := IsQuestDB
-	IsQuestDB = db.quest
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	identity := fmt.Sprintf("test:%s:%p:%d", t.Name(), db, time.Now().UnixNano())
-	storage := &Storage{questDB: db.quest, identity: identity, testDB: db}
+	storage := NewStorage(nil, db.quest, identity)
+	storage.testDB = db
+	for _, tweak := range db.visTweaks {
+		tweak(storage.visibility())
+	}
 	allocator := NewSIDAllocatorForStorage(identity, "")
-	t.Cleanup(func() { _ = os.RemoveAll(allocator.sharedReservationRoot()) })
+	t.Cleanup(func() {
+		_ = os.RemoveAll(allocator.sharedReservationRoot())
+		_ = os.RemoveAll(storage.ProcessLockRoot())
+	})
 	state := NewCatalogWithStorage(storage, allocator, venue)
 	if err := BindExSymbolRecoveryDir(state, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -522,10 +529,54 @@ func newMemCatalogOn(t *testing.T, db *memInstrumentDB, venue string) *Catalog {
 	return state
 }
 
-// fastQuestWaits shortens the read-after-write wait of QuestDB writes for a test.
-func fastQuestWaits(t *testing.T, timeout time.Duration) {
-	t.Helper()
-	oldTimeout, oldPoll := questReadAfterWriteTimeout, questReadAfterWritePollInterval
-	questReadAfterWriteTimeout, questReadAfterWritePollInterval = timeout, time.Millisecond
-	t.Cleanup(func() { questReadAfterWriteTimeout, questReadAfterWritePollInterval = oldTimeout, oldPoll })
+func fastWaitsTweak(timeout time.Duration) func(*qdbx.Visibility) {
+	return func(vis *qdbx.Visibility) { vis.ReadTimeout, vis.ReadInterval = timeout, time.Millisecond }
+}
+
+func pollCountTweak(polls *int) func(*qdbx.Visibility) {
+	return func(vis *qdbx.Visibility) {
+		inner := vis.Poll
+		if inner == nil {
+			inner = qdbx.Poll
+		}
+		vis.Poll = func(ctx context.Context, w qdbx.Window, check func() (bool, error)) (bool, error) {
+			return inner(ctx, w, func() (bool, error) {
+				*polls++
+				return check()
+			})
+		}
+	}
+}
+
+// fastQuestWaits shortens the read-after-write wait of the QuestDB writes of the storage of c for a test.
+func fastQuestWaits(c *Catalog, timeout time.Duration) { fastWaitsTweak(timeout)(c.Storage().visibility()) }
+
+// fastQuestWaitsOn is fastQuestWaits for the catalogs created on db from now on.
+func fastQuestWaitsOn(db *memInstrumentDB, timeout time.Duration) {
+	db.visTweaks = append(db.visTweaks, fastWaitsTweak(timeout))
+}
+
+// countQuestPolls counts the checks of every visibility wait of the storage of c; the waits themselves run as in
+// production (or as scripted before).
+func countQuestPolls(c *Catalog, polls *int) { pollCountTweak(polls)(c.Storage().visibility()) }
+
+// countQuestPollsOn is countQuestPolls for the catalogs created on db from now on.
+func countQuestPollsOn(db *memInstrumentDB, polls *int) {
+	db.visTweaks = append(db.visTweaks, pollCountTweak(polls))
+}
+
+// withScriptedPoll lets every QuestDB visibility wait check at most checks times and never sleep.
+func withScriptedPoll(checks int) StorageOption {
+	return withVisibilityPoll(func(_ context.Context, _ qdbx.Window, check func() (bool, error)) (bool, error) {
+		for i := 0; i < checks; i++ {
+			ok, err := check()
+			if err != nil {
+				return false, err
+			}
+			if ok {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
 }

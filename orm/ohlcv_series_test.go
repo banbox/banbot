@@ -618,20 +618,17 @@ func TestUpdateSeriesValidatesRowsBeforeRangeUpdate(t *testing.T) {
 	exs := &Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	invalid := &DataSeries{Sid: 1, TimeMS: 60_000, Values: map[string]any{"open": 1.0}}
 
-	if err := (&Queries{}).UpdateSeries(exs, "1m", 60_000, 120_000, []*DataSeries{invalid}, false); err == nil {
+	if err := testQueries(t, nil, false).UpdateSeries(exs, "1m", 60_000, 120_000, []*DataSeries{invalid}, false); err == nil {
 		t.Fatal("expected invalid series error before database range update")
 	}
 }
 
 func TestInsertOHLCVSeriesAutoPostgresRollbackKeepsRecoveryJob(t *testing.T) {
 	testutil.RequireIntegration(t)
-	initSeriesRepoTestApp(t, mustFindSeriesRepoConfig(t, "config.local.yml"))
-	if IsQuestDB {
-		t.Skip("postgres/timescale backend is not active")
-	}
+	openIntegrationPg(t)
 
 	ctx := context.Background()
-	q, conn, err := Conn(ctx)
+	q, conn, err := integrationConn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

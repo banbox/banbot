@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/exg"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -29,10 +30,7 @@ func (e *localReadExchange) HasApi(string, string) bool { return false }
 
 func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 	testutil.RequireIntegration(t)
-	initSeriesRepoTestApp(t, mustFindSeriesRepoConfig(t, "config.local.yml"))
-	if IsQuestDB {
-		t.Skip("postgres/timescale backend is not active")
-	}
+	storage := openIntegrationPg(t)
 
 	const (
 		symbol = "LOCAL/USDT"
@@ -47,7 +45,7 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 		info:   &banexg.ExgInfo{ID: exs.Scope, MarketType: exg.MarketTypeOf(exs.Kind, exs.Inverse)},
 		market: &banexg.Market{Symbol: symbol, Type: exg.MarketTypeOf(exs.Kind, exs.Inverse), Spot: true},
 	}
-	q, conn, err := Conn(context.Background())
+	q, conn, err := integrationConn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,10 +55,7 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Install a private strict-replay configuration: DefaultConfig() is a throw-away value while none is
-	// installed, so mutating it in place would not reach the policy read below, and the process default may
-	// carry the time range of an earlier test's initApp that the strict-replay proofs clip against.
-	oldCfg := defaultCfg.Load()
+	// A private strict-replay configuration: the back-test options clip every proof against this coverage.
 	cfg := config.Config{BTStrict: true, BTNoKlineDownload: true}
 	cfg.HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: startMS + 60_000,
@@ -68,14 +63,10 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 			symbol: {tf: {{StartMS: startMS, StopMS: startMS + 60_000}}},
 		},
 	}
-	setDefaultBackTest(t, true)
-	SetDefaultConfig(&cfg)
-	defer func() {
-		SetDefaultConfig(oldCfg)
-	}()
+	options := NewKlineRuntimeOptions(&core.State{BackTestMode: true}, &cfg, time.Now().UnixMilli(), storage)
 	var got []*banexg.Kline
 	err = FastBulkOHLCVWithSymbolStateAndOptions(integrationSymbols, exchange, []string{symbol}, tf, startMS, startMS+60_000, 0,
-		func(_, _ string, rows []*banexg.Kline, _ []*AdjInfo) { got = rows }, LegacyKlineRuntimeOptions())
+		func(_, _ string, rows []*banexg.Kline, _ []*AdjInfo) { got = rows }, options)
 	if err != nil {
 		t.Fatal(err)
 	}

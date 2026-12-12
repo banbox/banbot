@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -113,17 +112,10 @@ func countRow(count int64) pgx.Row {
 	return scriptedRow{values: []any{count}}
 }
 
-func withFreshCompactState(t *testing.T) {
-	t.Helper()
-	old := cptState
-	cptState = &compactState{tables: make(map[string]*tableCompactState)}
-	t.Cleanup(func() { cptState = old })
-}
-
-func installCompactWaitScript(t *testing.T, checks int) {
-	t.Helper()
-	old := compactWaitForCondition
-	compactWaitForCondition = func(_ context.Context, _ time.Duration, _ time.Duration, check func() (bool, error)) (bool, error) {
+// compactWaitScript replaces the visibility polling loop of a test storage: check runs at most checks times
+// without sleeping, so a condition that never holds times out at once.
+func compactWaitScript(checks int) StorageOption {
+	return withVisibilityPoll(func(_ context.Context, _ qdbx.Window, check func() (bool, error)) (bool, error) {
 		for i := 0; i < checks; i++ {
 			ok, err := check()
 			if err != nil {
@@ -134,8 +126,7 @@ func installCompactWaitScript(t *testing.T, checks int) {
 			}
 		}
 		return false, nil
-	}
-	t.Cleanup(func() { compactWaitForCondition = old })
+	})
 }
 
 type compactDBStub struct {
@@ -188,10 +179,10 @@ func (r compactRowStub) Scan(dest ...any) error {
 }
 
 func TestWaitCompactVisibleCountWaitsForWalVisibility(t *testing.T) {
-	installCompactWaitScript(t, 3)
+	storage := testStorage(t, true, compactWaitScript(3))
 
 	db := &compactDBStub{counts: []int64{0, 0, 5}}
-	got, err := waitCompactVisibleCount(context.Background(), db, "ins_kline_q_new", 5)
+	got, err := storage.waitCompactVisibleCount(context.Background(), db, "ins_kline_q_new", 5)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -204,8 +195,9 @@ func TestWaitCompactVisibleCountWaitsForWalVisibility(t *testing.T) {
 }
 
 func TestWaitCompactVisibleCountAllowsLegitimateEmptySnapshot(t *testing.T) {
+	storage := testStorage(t, true)
 	db := &compactDBStub{counts: []int64{0}}
-	got, err := waitCompactVisibleCount(context.Background(), db, "sranges_q_new", 0)
+	got, err := storage.waitCompactVisibleCount(context.Background(), db, "sranges_q_new", 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -215,10 +207,10 @@ func TestWaitCompactVisibleCountAllowsLegitimateEmptySnapshot(t *testing.T) {
 }
 
 func TestWaitCompactVisibleCountFailsOnPermanentMismatch(t *testing.T) {
-	installCompactWaitScript(t, 1)
+	storage := testStorage(t, true, compactWaitScript(1))
 
 	db := &compactDBStub{counts: []int64{1, 1, 1}}
-	_, err := waitCompactVisibleCount(context.Background(), db, "sranges_q_new", 2)
+	_, err := storage.waitCompactVisibleCount(context.Background(), db, "sranges_q_new", 2)
 	if err == nil {
 		t.Fatal("expected timeout error")
 	}
@@ -258,16 +250,16 @@ func TestCompactIntervalsSeparateHotAndColdTables(t *testing.T) {
 }
 
 func TestMaintainCompactTableUsesRealMetricsButSkipsExactScan(t *testing.T) {
-	withFreshCompactState(t)
+	storage := testStorage(t, true)
 	now := time.Now()
-	cptState.tables["sranges_q"] = &tableCompactState{
+	storage.cpt.tables = map[string]*tableCompactState{"sranges_q": {
 		lastScannedRows: 1000,
 		hasScannedRows:  true,
 		lastFullScanAt:  now,
-	}
+	}}
 	db := &scriptedCompactDB{rows: []pgx.Row{metricsRow(1010, 0, 7, 7, false)}}
 	claim := compactCheckClaim{checkAt: now.Add(time.Minute)}
-	checked, _, compacted, retry, err := maintainCompactTable(context.Background(), db, "sranges_q", compactTables["sranges_q"], claim)
+	checked, _, compacted, retry, err := storage.maintainCompactTable(context.Background(), db, "sranges_q", compactTables["sranges_q"], claim)
 	if err != nil {
 		t.Fatalf("maintain compact table: %v", err)
 	}
@@ -283,21 +275,21 @@ func TestMaintainCompactTableUsesRealMetricsButSkipsExactScan(t *testing.T) {
 }
 
 func TestMaintainCompactTableForcesFullScanWithoutLocalChanges(t *testing.T) {
-	withFreshCompactState(t)
+	storage := testStorage(t, true)
 	now := time.Now()
 	meta := compactTables["sranges_q"]
-	cptState.tables["sranges_q"] = &tableCompactState{
+	storage.cpt.tables = map[string]*tableCompactState{"sranges_q": {
 		lastScannedRows: 1000,
 		hasScannedRows:  true,
 		lastFullScanAt:  now.Add(-meta.FullScanInterval),
-	}
+	}}
 	db := &scriptedCompactDB{rows: []pgx.Row{
 		metricsRow(1000, 0, 9, 9, false),
 		countRow(1000),
 		countRow(500),
 	}}
 	claim := compactCheckClaim{checkAt: now}
-	checked, scanned, compacted, retry, err := maintainCompactTable(context.Background(), db, "sranges_q", meta, claim)
+	checked, scanned, compacted, retry, err := storage.maintainCompactTable(context.Background(), db, "sranges_q", meta, claim)
 	if err != nil {
 		t.Fatalf("maintain compact table: %v", err)
 	}
@@ -310,24 +302,22 @@ func TestMaintainCompactTableForcesFullScanWithoutLocalChanges(t *testing.T) {
 }
 
 func TestCompactTableWriteLockBlocksOrdinaryAccess(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	oldRootFn := compactProcessLockRootFn
-	IsQuestDB = true
-	root := t.TempDir()
-	compactProcessLockRootFn = func() string { return root }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuest
-		compactProcessLockRootFn = oldRootFn
-	})
+	storage := testStorage(t, true)
+	root := storage.ProcessLockRoot()
 
-	lock := cptState.getTableLock("ins_kline_q")
-	lock.Lock()
+	unlockWrite, acquiredWrite, err := storage.tryLockTableWrite("ins_kline_q")
+	if err != nil || !acquiredWrite {
+		t.Fatalf("compact write lock: acquired=%v err=%v", acquiredWrite, err)
+	}
 	started := make(chan struct{})
 	acquired := make(chan struct{})
 	go func() {
 		close(started)
-		unlock := LockCompactTableRead("ins_kline_q")
+		unlock, err := storage.lockCompactTableRead(context.Background(), "ins_kline_q")
+		if err != nil {
+			t.Error(err)
+			return
+		}
 		close(acquired)
 		unlock()
 	}()
@@ -337,7 +327,7 @@ func TestCompactTableWriteLockBlocksOrdinaryAccess(t *testing.T) {
 		t.Fatal("ordinary access acquired the table while compact write lock was held")
 	case <-time.After(20 * time.Millisecond):
 	}
-	lock.Unlock()
+	unlockWrite()
 	select {
 	case <-acquired:
 	case <-time.After(time.Second):
@@ -346,19 +336,14 @@ func TestCompactTableWriteLockBlocksOrdinaryAccess(t *testing.T) {
 }
 
 func TestCompactTableAccessBlocksExclusiveProcessLease(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	oldRootFn := compactProcessLockRootFn
-	IsQuestDB = true
-	root := t.TempDir()
-	compactProcessLockRootFn = func() string { return root }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuest
-		compactProcessLockRootFn = oldRootFn
-	})
+	storage := testStorage(t, true)
+	root := storage.ProcessLockRoot()
 
-	unlockAccess := LockCompactTableRead("ins_kline_q")
-	_, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "ins_kline_q")
+	unlockAccess, err := storage.lockCompactTableRead(context.Background(), "ins_kline_q")
+	if err != nil {
+		t.Fatalf("shared table access: %v", err)
+	}
+	_, acquired, err := qdbx.TryLock(root, "ins_kline_q", qdbx.LockExclusive)
 	if err != nil {
 		unlockAccess()
 		t.Fatalf("try exclusive lease: %v", err)
@@ -372,11 +357,11 @@ func TestCompactTableAccessBlocksExclusiveProcessLease(t *testing.T) {
 
 func TestCompactProcessLockSerializesWorkers(t *testing.T) {
 	root := t.TempDir()
-	releaseFirst, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "sranges_q")
+	releaseFirst, acquired, err := qdbx.TryLock(root, "sranges_q", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("acquire first compact process lock: acquired=%v err=%v", acquired, err)
 	}
-	_, acquired, err = tryAcquireCompactProcessExclusiveLock(root, "sranges_q")
+	_, acquired, err = qdbx.TryLock(root, "sranges_q", qdbx.LockExclusive)
 	if err != nil {
 		t.Fatalf("acquire competing compact process lock: %v", err)
 	}
@@ -386,7 +371,7 @@ func TestCompactProcessLockSerializesWorkers(t *testing.T) {
 	if err := releaseFirst(); err != nil {
 		t.Fatalf("release first compact process lock: %v", err)
 	}
-	releaseNext, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "sranges_q")
+	releaseNext, acquired, err := qdbx.TryLock(root, "sranges_q", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("reacquire compact process lock: acquired=%v err=%v", acquired, err)
 	}
@@ -397,12 +382,12 @@ func TestCompactProcessLockSerializesWorkers(t *testing.T) {
 
 func TestCompactProcessLockAllowsConcurrentSharedLeases(t *testing.T) {
 	root := t.TempDir()
-	releaseFirst, err := acquireCompactProcessSharedLock(context.Background(), root, "sranges_q")
+	releaseFirst, err := qdbx.Lock(context.Background(), root, "sranges_q", qdbx.LockShared)
 	if err != nil {
 		t.Fatalf("acquire first shared lease: %v", err)
 	}
 	defer releaseFirst()
-	releaseSecond, err := acquireCompactProcessSharedLock(context.Background(), root, "sranges_q")
+	releaseSecond, err := qdbx.Lock(context.Background(), root, "sranges_q", qdbx.LockShared)
 	if err != nil {
 		t.Fatalf("acquire second shared lease: %v", err)
 	}
@@ -413,11 +398,11 @@ func TestCompactProcessLockAllowsConcurrentSharedLeases(t *testing.T) {
 
 func TestCompactProcessSharedLeaseBlocksExclusiveLease(t *testing.T) {
 	root := t.TempDir()
-	releaseShared, err := acquireCompactProcessSharedLock(context.Background(), root, "sranges_q")
+	releaseShared, err := qdbx.Lock(context.Background(), root, "sranges_q", qdbx.LockShared)
 	if err != nil {
 		t.Fatalf("acquire shared lease: %v", err)
 	}
-	_, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "sranges_q")
+	_, acquired, err := qdbx.TryLock(root, "sranges_q", qdbx.LockExclusive)
 	if err != nil {
 		t.Fatalf("try exclusive lease: %v", err)
 	}
@@ -430,56 +415,47 @@ func TestCompactProcessSharedLeaseBlocksExclusiveLease(t *testing.T) {
 }
 
 func TestCompactProcessLockRootUsesDatabaseIdentity(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
-	t.Cleanup(func() {
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-	})
-
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://user:password@quest.example:8812/banbot"}
-	config.DataDir = "/var/lib/banbot/one"
-	remoteOne := compactProcessLockRoot()
-	config.DataDir = "/var/lib/banbot/two"
-	remoteTwo := compactProcessLockRoot()
+	rootOf := func(url, dataDir string) string {
+		return CompactProcessLockRootForIdentity(CanonicalDatabaseIdentity(url, dataDir))
+	}
+	remoteOne := rootOf("postgresql://user:password@quest.example:8812/banbot", "/var/lib/banbot/one")
+	remoteTwo := rootOf("postgresql://user:password@quest.example:8812/banbot", "/var/lib/banbot/two")
 	if remoteOne != remoteTwo {
 		t.Fatalf("same remote database split compact lock roots: %q != %q", remoteOne, remoteTwo)
 	}
 
-	DefaultConfig().Database.Url = "postgresql://other:credentials@quest.example:8812/other"
-	if got := compactProcessLockRoot(); got == remoteOne {
+	if got := rootOf("postgresql://other:credentials@quest.example:8812/other", "/var/lib/banbot/two"); got == remoteOne {
 		t.Fatal("different remote database reused compact lock root")
 	}
 
-	DefaultConfig().Database.Url = "postgresql://user:password@127.0.0.1:8812/banbot"
-	config.DataDir = "/var/lib/banbot/one"
-	localOne := compactProcessLockRoot()
-	config.DataDir = "/var/lib/banbot/two"
-	localTwo := compactProcessLockRoot()
+	localOne := rootOf("postgresql://user:password@127.0.0.1:8812/banbot", "/var/lib/banbot/one")
+	localTwo := rootOf("postgresql://user:password@127.0.0.1:8812/banbot", "/var/lib/banbot/two")
 	if localOne == localTwo {
 		t.Fatal("different loopback QuestDB data directories reused compact lock root")
+	}
+
+	storage := NewStorage(nil, true, CanonicalDatabaseIdentity("postgresql://user:password@quest.example:8812/banbot", "/var/lib/banbot/one"))
+	if storage.ProcessLockRoot() != remoteOne {
+		t.Fatalf("storage lease root = %q, want identity root %q", storage.ProcessLockRoot(), remoteOne)
 	}
 }
 
 func TestCompactTableAccessWaitsForExclusiveProcessLease(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	oldRootFn := compactProcessLockRootFn
-	IsQuestDB = true
-	root := t.TempDir()
-	compactProcessLockRootFn = func() string { return root }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuest
-		compactProcessLockRootFn = oldRootFn
-	})
+	storage := testStorage(t, true)
+	root := storage.ProcessLockRoot()
 
-	releaseExclusive, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "ins_kline_q")
+	releaseExclusive, acquired, err := qdbx.TryLock(root, "ins_kline_q", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("acquire exclusive lease: acquired=%v err=%v", acquired, err)
 	}
 	accessAcquired := make(chan struct{})
 	accessReleased := make(chan struct{})
 	go func() {
-		unlock := LockCompactTableRead("ins_kline_q")
+		unlock, err := storage.lockCompactTableRead(context.Background(), "ins_kline_q")
+		if err != nil {
+			t.Error(err)
+			return
+		}
 		close(accessAcquired)
 		unlock()
 		close(accessReleased)
@@ -500,18 +476,10 @@ func TestCompactTableAccessWaitsForExclusiveProcessLease(t *testing.T) {
 }
 
 func TestCompactMigrationDDLWaitsForExclusiveProcessLease(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	oldRootFn := compactProcessLockRootFn
-	IsQuestDB = true
-	root := t.TempDir()
-	compactProcessLockRootFn = func() string { return root }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuest
-		compactProcessLockRootFn = oldRootFn
-	})
+	storage := testStorage(t, true)
+	root := storage.ProcessLockRoot()
 
-	releaseExclusive, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "sranges_q")
+	releaseExclusive, acquired, err := qdbx.TryLock(root, "sranges_q", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("acquire exclusive lease: acquired=%v err=%v", acquired, err)
 	}
@@ -520,7 +488,7 @@ func TestCompactMigrationDDLWaitsForExclusiveProcessLease(t *testing.T) {
 	started := make(chan struct{})
 	go func() {
 		close(started)
-		unlockTables, err := lockAllCompactTablesRead(context.Background())
+		unlockTables, err := storage.lockAllCompactTablesRead(context.Background())
 		if err == nil {
 			err = ensureQuestDBCreateTables(context.Background(), db,
 				"CREATE TABLE IF NOT EXISTS sranges_q (ts TIMESTAMP);")
@@ -552,12 +520,12 @@ func TestCompactMigrationDDLWaitsForExclusiveProcessLease(t *testing.T) {
 }
 
 func TestWaitForCompactWalAppliedPollsTablesMetrics(t *testing.T) {
-	installCompactWaitScript(t, 2)
+	storage := testStorage(t, true, compactWaitScript(2))
 	db := &scriptedCompactDB{rows: []pgx.Row{
 		metricsRow(1000, 3, 10, 9, false),
 		metricsRow(1000, 0, 10, 10, false),
 	}}
-	txn, err := waitForCompactWalApplied(context.Background(), db, "sranges_q")
+	txn, err := storage.waitForCompactWalApplied(context.Background(), db, "sranges_q")
 	if err != nil {
 		t.Fatalf("wait for WAL: %v", err)
 	}
@@ -567,11 +535,12 @@ func TestWaitForCompactWalAppliedPollsTablesMetrics(t *testing.T) {
 }
 
 func TestWaitForCompactWalAppliedFallsBackWhenMetricsAreUnknown(t *testing.T) {
+	storage := testStorage(t, true)
 	db := &scriptedCompactDB{rows: []pgx.Row{
 		scriptedRow{values: []any{int64(1000), int64(0), nil, nil, false}},
 		scriptedRow{values: []any{int64(12), int64(12), false}},
 	}}
-	txn, err := waitForCompactWalApplied(context.Background(), db, "sranges_q")
+	txn, err := storage.waitForCompactWalApplied(context.Background(), db, "sranges_q")
 	if err != nil {
 		t.Fatalf("wait for fallback WAL state: %v", err)
 	}
@@ -626,14 +595,14 @@ func TestWaitForCompactWalFallbackPollsAndRejectsUnsafeState(t *testing.T) {
 		{"suspended", []int64{10}, true, "suspended"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			installCompactWaitScript(t, len(tc.writers))
+			storage := testStorage(t, true, compactWaitScript(len(tc.writers)))
 			db := &scriptedCompactDB{}
 			for _, writer := range tc.writers {
 				db.rows = append(db.rows,
 					scriptedRow{values: []any{int64(1000), int64(0), nil, nil, false}},
 					scriptedRow{values: []any{int64(10), writer, tc.suspended}})
 			}
-			txn, err := waitForCompactWalAppliedAtRoot(context.Background(), db, "sranges_q", t.TempDir())
+			txn, err := storage.waitForCompactWalApplied(context.Background(), db, "sranges_q")
 			if tc.wantError == "" {
 				if err != nil || txn != 10 {
 					t.Fatalf("WAL catchup: txn=%d err=%v", txn, err)
@@ -658,11 +627,12 @@ func TestCompactWalFallbackPropagatesQueryError(t *testing.T) {
 }
 
 func TestExecCompactAbortsWhenSourceChanges(t *testing.T) {
+	storage := testStorage(t, true)
 	db := &scriptedCompactDB{rows: []pgx.Row{
 		metricsRow(1000, 0, 11, 11, false),
 		countRow(5),
 	}, queryFn: compactRewriteQuery}
-	err := execCompactLocked(context.Background(), db, "ins_kline_q", compactTables["ins_kline_q"], 1000, 5, 10)
+	err := storage.execCompactLocked(context.Background(), db, "ins_kline_q", compactTables["ins_kline_q"], 1000, 5, 10)
 	if err == nil || !strings.Contains(err.Error(), "source table changed") {
 		t.Fatalf("expected source-change error, got %v", err)
 	}
@@ -672,7 +642,7 @@ func TestExecCompactAbortsWhenSourceChanges(t *testing.T) {
 }
 
 func TestExecCompactRestoresSourceWhenActivationFails(t *testing.T) {
-	root := t.TempDir()
+	storage := testStorage(t, true)
 	db := &scriptedCompactDB{
 		rows: []pgx.Row{
 			metricsRow(1000, 0, 10, 10, false),
@@ -684,7 +654,7 @@ func TestExecCompactRestoresSourceWhenActivationFails(t *testing.T) {
 		},
 		execErrAt: map[int]error{2: errors.New("activate failed")},
 	}
-	err := execCompactLockedAtRoot(context.Background(), db, "ins_kline_q", compactTables["ins_kline_q"], 1000, 5, 10, root)
+	err := storage.execCompactLocked(context.Background(), db, "ins_kline_q", compactTables["ins_kline_q"], 1000, 5, 10)
 	if err == nil || !strings.Contains(err.Error(), "source restored") {
 		t.Fatalf("expected restored-source error, got %v", err)
 	}
@@ -726,7 +696,7 @@ func compactRewriteQueryWithRowCount(sql string, rowCount int, _ ...any) (pgx.Ro
 }
 
 func TestBuildQuestCompactRewriteSQLPreservesDynamicColumnsAndNullMarker(t *testing.T) {
-	meta := compactTables["ins_kline_q"]
+	spec := compactTables["ins_kline_q"].spec()
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},
@@ -734,7 +704,7 @@ func TestBuildQuestCompactRewriteSQLPreservesDynamicColumnsAndNullMarker(t *test
 		{Name: "is_deleted", Type: "BOOLEAN"},
 		{Name: "quality", Type: "DOUBLE"},
 	}
-	got, err := buildQuestCompactRewriteSQL("ins_kline_q_compact", "ins_kline_q", meta, columns)
+	got, err := qdbx.BuildCompactRewriteSQL("ins_kline_q_compact", "ins_kline_q", &spec, columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -757,15 +727,16 @@ func TestBuildQuestCompactRewriteSQLPreservesDynamicColumnsAndNullMarker(t *test
 
 func TestBuildQuestCompactRewriteSQLPlacesPhysicalCastInsideSelect(t *testing.T) {
 	meta := &TableCompactMeta{LatestByKeys: "sid, instrument", PartitionBy: "DAY"}
+	spec := meta.spec()
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
-		{Name: "instrument", Type: "SYMBOL", Indexed: true, IndexBlockCapacity: 256, SymbolCached: true, SymbolCapacity: 128, UpsertKey: true, columnPropertiesKnown: true},
+		{Name: "instrument", Type: "SYMBOL", Indexed: true, IndexBlockCapacity: 256, SymbolCached: true, SymbolCapacity: 128, UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "is_deleted", Type: "BOOLEAN"},
 		{Name: "metric", Type: "DOUBLE"},
 	}
 
-	got, err := buildQuestCompactRewriteSQL("series_compact", "series", meta, columns)
+	got, err := qdbx.BuildCompactRewriteSQL("series_compact", "series", &spec, columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -808,7 +779,8 @@ func TestCaptureQuestCompactRewriteSnapshotPreservesSchemaTypesAndNulls(t *testi
 			return scriptedRow{err: errors.New("unexpected QueryRow")}
 		},
 	}
-	snapshot, err := captureQuestCompactRewriteSnapshot(context.Background(), db, "ins_kline_q", compactTables["ins_kline_q"])
+	spec := compactTables["ins_kline_q"].spec()
+	snapshot, err := qdbx.CaptureCompactSnapshot(context.Background(), db, "ins_kline_q", &spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -829,46 +801,34 @@ func TestCaptureQuestCompactRewriteSnapshotPreservesSchemaTypesAndNulls(t *testi
 	}
 }
 
-type memoryQuestRewriteIntentStore struct {
-	intent  *questRewriteSwapIntent
+// countingIntentStore is an in-memory intent store that counts its writes, so a test can assert that the
+// durable intent exists before the first destructive statement and is gone after a completed swap.
+type countingIntentStore struct {
+	*qdbx.MemIntentStore
 	saves   int
 	removes int
 }
 
-func (s *memoryQuestRewriteIntentStore) Load(table string) (*questRewriteSwapIntent, error) {
-	if s.intent == nil || s.intent.Source != table {
-		return nil, nil
-	}
-	return s.intent, nil
+func newCountingIntentStore() *countingIntentStore {
+	return &countingIntentStore{MemIntentStore: qdbx.NewMemIntentStore()}
 }
 
-func (s *memoryQuestRewriteIntentStore) Save(intent *questRewriteSwapIntent) error {
-	s.intent = intent
+func (s *countingIntentStore) Save(intent *qdbx.Intent) error {
 	s.saves++
-	return nil
+	return s.MemIntentStore.Save(intent)
 }
 
-func (s *memoryQuestRewriteIntentStore) Remove(table string) error {
-	if s.intent != nil && s.intent.Source == table {
-		s.intent = nil
-	}
+func (s *countingIntentStore) Remove(table string) error {
 	s.removes++
-	return nil
-}
-
-func installMemoryQuestRewriteIntentStore(t *testing.T, store *memoryQuestRewriteIntentStore) {
-	t.Helper()
-	old := questRewriteIntentStoreFn
-	questRewriteIntentStoreFn = func() questRewriteIntentStore { return store }
-	t.Cleanup(func() { questRewriteIntentStoreFn = old })
+	return s.MemIntentStore.Remove(table)
 }
 
 func TestFileQuestRewriteIntentStoreRoundTrip(t *testing.T) {
-	store := &fileQuestRewriteIntentStore{root: t.TempDir()}
-	intent := &questRewriteSwapIntent{
-		Version: questRewriteSwapIntentVersion, Kind: "compact", Source: "source", Temp: "source_compact_1", Backup: "source_backup_1",
-		CompactMeta:     &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"},
-		CompactSnapshot: &questCompactRewriteSnapshot{RowCount: 3, Fingerprint: sha256.Sum256([]byte("snapshot"))},
+	store := &qdbx.FileIntentStore{Root: t.TempDir()}
+	intent := &qdbx.Intent{
+		Version: 1, Kind: "compact", Source: "source", Temp: "source_compact_1", Backup: "source_backup_1",
+		CompactMeta:     &qdbx.CompactSpec{LatestByKeys: "sid", PartitionBy: "DAY"},
+		CompactSnapshot: &qdbx.CompactSnapshot{RowCount: 3, Fingerprint: sha256.Sum256([]byte("snapshot"))},
 	}
 	if err := store.Save(intent); err != nil {
 		t.Fatal(err)
@@ -952,40 +912,52 @@ func (db *swapRecoveryDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.
 	return pgconn.CommandTag{}, nil
 }
 
+// replaceVerifiedCompactTable runs the verified swap of a compact rewrite the way the compact worker does:
+// Swapper.Verify (reconcile, source snapshot check, temp drop on failure) then Swapper.Replace.
+func replaceVerifiedCompactTable(ctx context.Context, storage *Storage, db compactDB, source, tmp, backup string, meta *TableCompactMeta, expected *qdbx.CompactSnapshot) error {
+	swapper := storage.swapper()
+	verified, err := swapper.Verify(ctx, db, qdbx.Plan{
+		Source: source, Temp: tmp, Backup: backup, Label: "compact table",
+		Expect: qdbx.CompactExpectation(meta.spec(), expected),
+	})
+	if err != nil {
+		return err
+	}
+	return swapper.Replace(ctx, db, verified)
+}
+
 func TestReplaceVerifiedCompactTablePersistsIntentBeforeRename(t *testing.T) {
-	installQuestWaitScript(t, 1)
-	store := &memoryQuestRewriteIntentStore{}
-	installMemoryQuestRewriteIntentStore(t, store)
+	store := newCountingIntentStore()
+	storage := testStorage(t, true, compactWaitScript(1), withMemIntents(store))
 	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
-	expected := &questCompactRewriteSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, rows)}
+	expected := &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, rows)}
 	db := &swapRecoveryDB{
 		tables: map[string]bool{"source": true, "tmp": true},
 		rows:   map[string][][]any{"source": rows, "tmp": rows},
 	}
 	db.beforeExec = func(sql string) {
-		if strings.HasPrefix(sql, "RENAME TABLE") && (store.intent == nil || store.saves != 1) {
-			t.Fatalf("destructive rename ran before durable intent: sql=%s marker=%+v saves=%d", sql, store.intent, store.saves)
+		if strings.HasPrefix(sql, "RENAME TABLE") && (!store.Pending("source") || store.saves != 1) {
+			t.Fatalf("destructive rename ran before durable intent: sql=%s pending=%v saves=%d", sql, store.Pending("source"), store.saves)
 		}
 	}
 
-	if err := replaceVerifiedCompactTable(context.Background(), db, "source", "tmp", "backup", &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"}, expected); err != nil {
+	if err := replaceVerifiedCompactTable(context.Background(), storage, db, "source", "tmp", "backup", &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"}, expected); err != nil {
 		t.Fatal(err)
 	}
-	if store.intent != nil || store.removes != 1 {
-		t.Fatalf("completed replacement retained marker: marker=%+v removes=%d", store.intent, store.removes)
+	if store.Pending("source") || store.removes != 1 {
+		t.Fatalf("completed replacement retained marker: pending=%v removes=%d", store.Pending("source"), store.removes)
 	}
 }
 
 func TestReconcileQuestRewriteSwapCrashBoundaries(t *testing.T) {
-	installQuestWaitScript(t, 1)
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "is_deleted", Type: "BOOLEAN"},
 	}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
-	expected := &questCompactRewriteSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, rows)}
+	expected := &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, rows)}
 
 	tests := []struct {
 		name       string
@@ -1001,87 +973,87 @@ func TestReconcileQuestRewriteSwapCrashBoundaries(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			intent := &questRewriteSwapIntent{
-				Version: questRewriteSwapIntentVersion, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
-				CompactMeta: &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"}, CompactSnapshot: expected,
+			intent := &qdbx.Intent{
+				Version: 1, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
+				CompactMeta: &qdbx.CompactSpec{LatestByKeys: "sid", PartitionBy: "DAY"}, CompactSnapshot: expected,
 			}
-			store := &memoryQuestRewriteIntentStore{intent: intent}
-			installMemoryQuestRewriteIntentStore(t, store)
+			store := newCountingIntentStore()
+			if err := store.MemIntentStore.Save(intent); err != nil {
+				t.Fatal(err)
+			}
+			storage := testStorage(t, true, compactWaitScript(1), withMemIntents(store))
 			db := &swapRecoveryDB{tables: make(map[string]bool), rows: make(map[string][][]any)}
 			for _, table := range test.tables {
 				db.tables[table] = true
 				db.rows[table] = rows
 			}
 
-			if err := reconcileQuestRewriteSwap(context.Background(), db, "source"); err != nil {
+			if err := storage.swapper().Reconcile(context.Background(), db, "source"); err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(db.execSQL, test.wantExec) {
 				t.Fatalf("recovery SQL = %v, want %v", db.execSQL, test.wantExec)
 			}
-			if db.tables["source"] != test.wantSource || store.intent != nil || store.removes != 1 {
-				t.Fatalf("recovery result: tables=%v marker=%+v removes=%d", db.tables, store.intent, store.removes)
+			if db.tables["source"] != test.wantSource || store.Pending("source") || store.removes != 1 {
+				t.Fatalf("recovery result: tables=%v pending=%v removes=%d", db.tables, store.Pending("source"), store.removes)
 			}
 		})
 	}
 }
 
 func TestReconcileQuestRewriteSwapKeepsOnlyUnverifiedBackup(t *testing.T) {
-	installQuestWaitScript(t, 1)
 	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	goodRows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
-	intent := &questRewriteSwapIntent{
-		Version: questRewriteSwapIntentVersion, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
-		CompactMeta:     &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"},
-		CompactSnapshot: &questCompactRewriteSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, goodRows)},
+	intent := &qdbx.Intent{
+		Version: 1, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
+		CompactMeta:     &qdbx.CompactSpec{LatestByKeys: "sid", PartitionBy: "DAY"},
+		CompactSnapshot: &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, goodRows)},
 	}
-	store := &memoryQuestRewriteIntentStore{intent: intent}
-	installMemoryQuestRewriteIntentStore(t, store)
+	store := newCountingIntentStore()
+	if err := store.MemIntentStore.Save(intent); err != nil {
+		t.Fatal(err)
+	}
+	storage := testStorage(t, true, compactWaitScript(1), withMemIntents(store))
 	db := &swapRecoveryDB{
 		tables: map[string]bool{"backup": true},
 		rows:   map[string][][]any{"backup": {{int32(7), time.UnixMilli(123).UTC(), true}}},
 	}
 
-	if err := reconcileQuestRewriteSwap(context.Background(), db, "source"); err == nil {
+	if err := storage.swapper().Reconcile(context.Background(), db, "source"); err == nil {
 		t.Fatal("expected unverified lone backup to fail closed")
 	}
-	if len(db.execSQL) != 0 || !db.tables["backup"] || store.intent == nil {
-		t.Fatalf("unverified only copy was changed: sql=%v tables=%v marker=%+v", db.execSQL, db.tables, store.intent)
+	if len(db.execSQL) != 0 || !db.tables["backup"] || !store.Pending("source") {
+		t.Fatalf("unverified only copy was changed: sql=%v tables=%v pending=%v", db.execSQL, db.tables, store.Pending("source"))
 	}
 }
 
 func TestCompactMaintenanceReconcilesBeforeReadingMissingSource(t *testing.T) {
-	installQuestWaitScript(t, 1)
-	withFreshCompactState(t)
-	oldRootFn := compactProcessLockRootFn
-	root := t.TempDir()
-	compactProcessLockRootFn = func() string { return root }
-	t.Cleanup(func() { compactProcessLockRootFn = oldRootFn })
-
 	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
-	store := &memoryQuestRewriteIntentStore{intent: &questRewriteSwapIntent{
-		Version: questRewriteSwapIntentVersion, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
-		CompactMeta:     &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"},
-		CompactSnapshot: &questCompactRewriteSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, rows)},
-	}}
-	installMemoryQuestRewriteIntentStore(t, store)
+	store := newCountingIntentStore()
+	if err := store.MemIntentStore.Save(&qdbx.Intent{
+		Version: 1, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
+		CompactMeta:     &qdbx.CompactSpec{LatestByKeys: "sid", PartitionBy: "DAY"},
+		CompactSnapshot: &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, rows)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	storage := testStorage(t, true, compactWaitScript(1), withMemIntents(store))
 	db := &swapRecoveryDB{
 		tables: map[string]bool{"tmp": true, "backup": true},
 		rows:   map[string][][]any{"tmp": rows, "backup": rows},
 	}
 
-	if err := reconcileCompactRewriteBeforeMaintenance(context.Background(), db, "source"); err != nil {
+	if err := storage.reconcileCompactRewriteBeforeMaintenance(context.Background(), db, "source"); err != nil {
 		t.Fatal(err)
 	}
-	if !db.tables["source"] || db.tables["backup"] || store.intent != nil {
-		t.Fatalf("maintenance preflight did not finish interrupted swap: tables=%v marker=%+v", db.tables, store.intent)
+	if !db.tables["source"] || db.tables["backup"] || store.Pending("source") {
+		t.Fatalf("maintenance preflight did not finish interrupted swap: tables=%v pending=%v", db.tables, store.Pending("source"))
 	}
 }
 
 func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *testing.T) {
-	installQuestWaitScript(t, 1)
-	installMemoryQuestRewriteIntentStore(t, &memoryQuestRewriteIntentStore{})
+	storage := testStorage(t, true, compactWaitScript(1), withMemIntents(newCountingIntentStore()))
 
 	var db *scriptedCompactDB
 	db = &scriptedCompactDB{
@@ -1112,7 +1084,7 @@ func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *t
 		},
 	}
 	meta := &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"}
-	expected := &questCompactRewriteSnapshot{
+	expected := &qdbx.CompactSnapshot{
 		Columns:  []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}, {Name: "quality", Type: "DOUBLE"}},
 		RowCount: 1,
 		Fingerprint: questTestFingerprint(
@@ -1120,7 +1092,7 @@ func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *t
 			[][]any{{int32(7), time.UnixMilli(123).UTC(), nil, float64(1.25)}},
 		),
 	}
-	if err := replaceVerifiedCompactTable(context.Background(), db, "source", "tmp", "backup", meta, expected); err == nil || !strings.Contains(err.Error(), "source restored") {
+	if err := replaceVerifiedCompactTable(context.Background(), storage, db, "source", "tmp", "backup", meta, expected); err == nil || !strings.Contains(err.Error(), "source restored") {
 		t.Fatalf("replacement error = %v, want source restoration", err)
 	}
 	if len(db.execSQL) != 5 || strings.Contains(db.execSQL[4], `DROP TABLE "backup"`) {
@@ -1135,8 +1107,7 @@ func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *t
 }
 
 func TestReplaceVerifiedCompactTableRejectsCorruptionAfterAnyRow(t *testing.T) {
-	installQuestWaitScript(t, 1)
-	installMemoryQuestRewriteIntentStore(t, &memoryQuestRewriteIntentStore{})
+	storage := testStorage(t, true, compactWaitScript(1), withMemIntents(newCountingIntentStore()))
 	meta := &TableCompactMeta{LatestByKeys: "sid, timeframe", PartitionBy: "DAY"}
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
@@ -1192,13 +1163,13 @@ func TestReplaceVerifiedCompactTableRejectsCorruptionAfterAnyRow(t *testing.T) {
 					return countRow(int64(len(rows)))
 				},
 			}
-			expected := &questCompactRewriteSnapshot{
+			expected := &qdbx.CompactSnapshot{
 				Columns:     columns,
 				RowCount:    int64(len(rows)),
 				Fingerprint: questTestFingerprint(columns, rows),
 			}
 
-			err := replaceVerifiedCompactTable(context.Background(), db, "source", "tmp", "backup", meta, expected)
+			err := replaceVerifiedCompactTable(context.Background(), storage, db, "source", "tmp", "backup", meta, expected)
 			if err == nil || !strings.Contains(err.Error(), "source restored") {
 				t.Fatalf("corrupt row replacement error = %v, want source restoration", err)
 			}
@@ -1229,7 +1200,8 @@ func TestCaptureQuestCompactRewriteFingerprintPropagatesRowsError(t *testing.T) 
 		},
 		queryRowFn: func(string, ...any) pgx.Row { return countRow(1) },
 	}
-	_, err := captureQuestCompactRewriteSnapshot(context.Background(), db, "source", &TableCompactMeta{LatestByKeys: "sid"})
+	spec := (&TableCompactMeta{LatestByKeys: "sid"}).spec()
+	_, err := qdbx.CaptureCompactSnapshot(context.Background(), db, "source", &spec)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("compact fingerprint rows error = %v, want %v", err, wantErr)
 	}

@@ -129,7 +129,7 @@ func TestRealDBQuestSchema(t *testing.T) {
 	// the migrations ran on the server, not only in a fake
 	var version *int64
 	want := realDBLatestVersion(ddlQdbMigrations)
-	deadline := time.Now().Add(questReadAfterWriteTimeout)
+	deadline := time.Now().Add(storage.visibility().Read().Timeout)
 	for {
 		if err := storage.Pool().QueryRow(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&version); err != nil {
 			t.Fatal(err)
@@ -137,13 +137,13 @@ func TestRealDBQuestSchema(t *testing.T) {
 		if (version != nil && *version >= want) || time.Now().After(deadline) {
 			break
 		}
-		time.Sleep(questReadAfterWritePollInterval)
+		time.Sleep(storage.visibility().Read().Interval)
 	}
 	if version == nil || *version != want {
 		t.Fatalf("schema_migrations version = %v, want %d", version, want)
 	}
 	// a second start finds nothing to do and leaves the schema alone
-	if err := runQdbMigrationsAtRoot(ctx, storage.Pool(), storage.ProcessLockRoot()); err != nil {
+	if err := storage.runQdbMigrations(ctx); err != nil {
 		t.Fatalf("second migration run: %v", err)
 	}
 	var count int64
@@ -501,7 +501,7 @@ func TestRealDBQuestLegacyCatalogCarryOver(t *testing.T) {
 	}
 	waitApplied := func(table string) {
 		t.Helper()
-		deadline := time.Now().Add(questReadAfterWriteTimeout)
+		deadline := time.Now().Add(storage.visibility().Read().Timeout)
 		for {
 			_, applied, suspended, err := queryCompactWalFallback(ctx, pool, table)
 			if err != nil || suspended {
@@ -511,9 +511,9 @@ func TestRealDBQuestLegacyCatalogCarryOver(t *testing.T) {
 				return
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("WAL of %s was not applied within %s", table, questReadAfterWriteTimeout)
+				t.Fatalf("WAL of %s was not applied within %s", table, storage.visibility().Read().Timeout)
 			}
-			time.Sleep(questReadAfterWritePollInterval)
+			time.Sleep(storage.visibility().Read().Interval)
 		}
 	}
 

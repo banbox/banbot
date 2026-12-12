@@ -12,7 +12,11 @@ func TestDb(t *testing.T) {
 	testutil.RequireIntegration(t)
 	ctx := context.Background()
 
-	pq, conn, err2 := Conn(ctx)
+	if err := initApp(); err != nil {
+		fmt.Printf("init fail: %s", err)
+		return
+	}
+	pq, conn, err2 := integrationConn(ctx)
 	if err2 != nil {
 		fmt.Printf("Conn fail: %s", err2)
 		return

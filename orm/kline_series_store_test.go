@@ -19,33 +19,24 @@ func TestKLineSeriesStoreRejectsReservedColumns(t *testing.T) {
 }
 
 func TestKLineSeriesStoreIgnoresQuestDBDuplicateColumn(t *testing.T) {
-	oldQuest := IsQuestDB
-	t.Cleanup(func() { IsQuestDB = oldQuest })
-
 	duplicate := errors.New("duplicate column [name=open_interest]")
-	IsQuestDB = true
-	if !shouldIgnoreKLineSeriesAddColumnError(duplicate) {
+	if !shouldIgnoreKLineSeriesAddColumnError(duplicate, true) {
 		t.Fatal("expected QuestDB duplicate column error to be ignored")
 	}
-	if shouldIgnoreKLineSeriesAddColumnError(errors.New("permission denied")) {
+	if shouldIgnoreKLineSeriesAddColumnError(errors.New("permission denied"), true) {
 		t.Fatal("expected unrelated QuestDB error to be returned")
 	}
-	IsQuestDB = false
-	if shouldIgnoreKLineSeriesAddColumnError(duplicate) {
+	if shouldIgnoreKLineSeriesAddColumnError(duplicate, false) {
 		t.Fatal("expected PostgreSQL duplicate column error to be returned")
 	}
 }
 
 func TestKLineSeriesStoreBuildsBackendSQL(t *testing.T) {
-	oldQuest := IsQuestDB
-	t.Cleanup(func() { IsQuestDB = oldQuest })
-
 	field := SeriesField{Name: "metric_value", Type: "float"}
-	IsQuestDB = true
-	if got := KLineSeriesTimeColumn(); got != "ts" {
+	if got := KLineSeriesTimeColumn(true); got != "ts" {
 		t.Fatalf("expected QuestDB time column ts, got %q", got)
 	}
-	addSQL := buildKLineSeriesAddColumnSQL("bar_crypto_1h", field)
+	addSQL := buildKLineSeriesAddColumnSQL("bar_crypto_1h", field, true)
 	if !strings.Contains(addSQL, `ALTER TABLE "bar_crypto_1h" ADD COLUMN IF NOT EXISTS "metric_value" DOUBLE`) {
 		t.Fatalf("unexpected QuestDB add column SQL: %s", addSQL)
 	}
@@ -54,11 +45,10 @@ func TestKLineSeriesStoreBuildsBackendSQL(t *testing.T) {
 		t.Fatalf("unexpected QuestDB update SQL: %s", updateSQL)
 	}
 
-	IsQuestDB = false
-	if got := KLineSeriesTimeColumn(); got != "time" {
+	if got := KLineSeriesTimeColumn(false); got != "time" {
 		t.Fatalf("expected TimescaleDB time column time, got %q", got)
 	}
-	addSQL = buildKLineSeriesAddColumnSQL("bar_crypto_1h", field)
+	addSQL = buildKLineSeriesAddColumnSQL("bar_crypto_1h", field, false)
 	if !strings.Contains(addSQL, `ALTER TABLE "bar_crypto_1h" ADD COLUMN IF NOT EXISTS "metric_value" DOUBLE PRECISION`) {
 		t.Fatalf("unexpected TimescaleDB add column SQL: %s", addSQL)
 	}
@@ -114,10 +104,7 @@ func TestNormalizeKLineSeriesRowsAllowsMissingAndExplicitNullFields(t *testing.T
 }
 
 func TestKLineSeriesStoreEnsureLockedRunsUnderHeldTableReadLock(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	info := NewKLineSeriesInfo("custom_metric", "1m", []SeriesField{
 		{Name: "metric_value", Type: "float"},
@@ -132,10 +119,12 @@ func TestKLineSeriesStoreEnsureLockedRunsUnderHeldTableReadLock(t *testing.T) {
 	}}
 
 	binding := resolveBarSeriesBinding(info, BarFamilyByName(BarFamilyStock), true)
-	tableLock := cptState.getTableLock(binding.Table)
-	tableLock.RLock()
-	err := (&KLineSeriesStore{Info: info}).ensureLocked(context.Background(), New(db), binding)
-	tableLock.RUnlock()
+	unlockTable, lockErr := storage.lockCompactTableRead(context.Background(), binding.Table)
+	if lockErr != nil {
+		t.Fatalf("hold table read lock: %v", lockErr)
+	}
+	err := (&KLineSeriesStore{Info: info}).ensureLocked(context.Background(), storage.NewQueries(db), binding)
+	unlockTable()
 	if err != nil {
 		t.Fatalf("ensure under held table read lock failed: %v", err)
 	}
@@ -166,7 +155,6 @@ func (f rowScannerFunc) Scan(dest ...any) error {
 // QuestDB rejects ADD COLUMN IF NOT EXISTS of an existing column on a WAL table as a no-op statement: a repeated
 // Ensure must read the columns first, and tolerate that answer when another writer added the column meanwhile.
 func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
-	withFreshCompactState(t)
 	info := NewKLineSeriesInfo("custom_metric", "1m", []SeriesField{{Name: "metric_value", Type: "float"}, {Name: "note", Type: "string"}})
 	binding := resolveBarSeriesBinding(info, BarFamilyByName(BarFamilyStock), true)
 	noop := errors.New("ERROR: statement is either no-op, or contains multiple transactions, such as 'alter table add column col1, col2', and currently not supported for WAL tables (SQLSTATE 00000)")
@@ -193,7 +181,7 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 		}
 		return newInterfaceRows(columns), nil
 	}}
-	q := NewWithStorage(db, &Storage{questDB: true})
+	q := testQueries(t, db, true)
 	store := &KLineSeriesStore{Info: info}
 	if err := store.ensureLocked(context.Background(), q, binding); err != nil || len(statements) != 2 {
 		t.Fatalf("first ensure: err=%v statements=%v", err, statements)
@@ -222,7 +210,6 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 // the visibility wait polls through "Invalid column", times out with an error naming the family table when the
 // column never appears, and still stops at once on any other failure.
 func TestBarSeriesVisibilityWaitsForAColumnTheWALHasNotAppliedYet(t *testing.T) {
-	installQuestWaitScript(t, 3)
 	info := NewKLineSeriesInfo("custom", "1m", []SeriesField{{Name: "metric", Type: "float"}})
 	stock := barPeriphInstruments()[BarFamilyStock]
 	binding := resolveBarSeriesBinding(info, stock.BarFamily(), true)
@@ -244,12 +231,12 @@ func TestBarSeriesVisibilityWaitsForAColumnTheWALHasNotAppliedYet(t *testing.T) 
 			return nil
 		}}
 	}}
-	q := NewWithStorage(db, &Storage{questDB: true})
+	q := testQueries(t, db, true, compactWaitScript(3))
 	if err := waitForQuestBarSeriesVisible(context.Background(), q, info, binding, row); err != nil || calls != 3 {
 		t.Fatalf("wait through the unapplied column: err=%v calls=%d", err, calls)
 	}
 
-	installQuestWaitScript(t, 4)
+	q = testQueries(t, db, true, compactWaitScript(4))
 	db.queryRow = func(string, ...interface{}) pgx.Row {
 		return visibilityRowStub{scan: func(...interface{}) error { return invalid }}
 	}

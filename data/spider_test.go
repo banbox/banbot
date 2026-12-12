@@ -33,11 +33,12 @@ func TestWatchOhlcv(t *testing.T) {
 	if spiderAddr == "" {
 		t.Skip("manual test: set BANBOT_TEST_SPIDER_ADDR to a running spider service to watch live ohlcv")
 	}
-	snapshot, markets, err := initApp()
+	snapshot, markets, storage, err := initApp()
 	if err != nil {
 		panic(err)
 	}
 	defer markets.Close()
+	defer storage.Close()
 	// the runtime watches its only market; the watcher accepts spider messages of that market's identity
 	only, err := markets.Sole("TestWatchOhlcv")
 	if err != nil {
@@ -50,7 +51,7 @@ func TestWatchOhlcv(t *testing.T) {
 		panic(err_)
 	}
 	state.LiveMode = true
-	symbols := orm.NewCatalogForVenue(only.DataVenueID())
+	symbols := orm.NewCatalogWithStorage(storage, nil, only.DataVenueID())
 	symbols.BindMarkets(markets)
 	deps := &RuntimeDeps{
 		Core:    state,
@@ -108,9 +109,8 @@ func TestWatchOhlcv(t *testing.T) {
 	}
 }
 
-// initApp loads the configuration of an integration test, creates its markets and sets up the process-default
-// storage from it.
-func initApp() (*config.Snapshot, *exg.Markets, *errs.Error) {
+// initApp loads the configuration of an integration test, creates its markets and opens its storage.
+func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	errs.PrintErr = utils.PrintErr
@@ -122,15 +122,25 @@ func initApp() (*config.Snapshot, *exg.Markets, *errs.Error) {
 	}
 	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	args.SetLog(true)
 	markets, err := exg.NewMarkets(snapshot.View(), exg.MarketOptions{})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	orm.SetDefaultConfig(snapshot.View())
-	return snapshot, markets, orm.Setup()
+	cfg := snapshot.View()
+	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	if err != nil {
+		markets.Close()
+		return nil, nil, nil, err
+	}
+	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+		storage.Close()
+		markets.Close()
+		return nil, nil, nil, err
+	}
+	return snapshot, markets, storage, nil
 }
 
 func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
@@ -302,11 +312,12 @@ func TestSeriesWatcherGapRecoveryUsesExplicitSymbolState(t *testing.T) {
 
 func TestSaveKlines(t *testing.T) {
 	testutil.RequireIntegration(t)
-	_, markets, err := initApp()
+	_, markets, storage, err := initApp()
 	if err != nil {
 		panic(err)
 	}
 	defer markets.Close()
+	defer storage.Close()
 	var arr []*banexg.Kline
 	err_ := utils2.ReadJsonFile("testdata/btc_1m.json", &arr, utils2.JsonNumDefault)
 	if err_ != nil {
@@ -314,13 +325,13 @@ func TestSaveKlines(t *testing.T) {
 	}
 	sid := int32(-1)
 	timeFrame := "1m"
-	sess, conn, err := orm.Conn(nil)
+	sess, conn, err := storage.Conn(context.Background())
 	if err != nil {
 		panic(err)
 	}
 	conn.Release()
 	{
-		sess, conn, err = orm.Conn(nil)
+		sess, conn, err = storage.Conn(context.Background())
 		if err != nil {
 			panic(err)
 		}
@@ -328,9 +339,9 @@ func TestSaveKlines(t *testing.T) {
 		_ = sess.DelKInfo(sid, timeFrame)
 		conn.Release()
 	}
-	symbols := orm.NewCatalog()
+	symbols := orm.NewCatalogWithStorage(storage, nil, "")
 	{
-		sess, conn, err = orm.Conn(nil)
+		sess, conn, err = storage.Conn(context.Background())
 		if err != nil {
 			panic(err)
 		}
@@ -350,7 +361,7 @@ func TestSaveKlines(t *testing.T) {
 		t.Skipf("manual smoke test: the instrument master has no pre-seeded sid %d", sid)
 	}
 	for i, bar := range arr {
-		sess, conn, err = orm.Conn(nil)
+		sess, conn, err = storage.Conn(context.Background())
 		if err != nil {
 			panic(err)
 		}

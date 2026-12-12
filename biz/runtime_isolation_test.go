@@ -2,7 +2,6 @@ package biz
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
 )
 
 // blShiftBars returns bars moved by offsetMS: the same workload on another clock.
@@ -58,8 +56,6 @@ func TestBacktestRuntimesAreIsolated(t *testing.T) {
 			t.Fatalf("%s: workload produced too little to prove anything", j.name)
 		}
 	}
-
-	defaultCfgBefore := *orm.DefaultConfig()
 
 	t.Run("concurrent", func(t *testing.T) {
 		// A live-mode instance reading its own wall clock while the backtests replay.
@@ -111,8 +107,4 @@ func TestBacktestRuntimesAreIsolated(t *testing.T) {
 			t.Fatalf("live instance mode changed: live=%v backtest=%v", live.LiveMode, live.BackTestMode)
 		}
 	})
-
-	if !reflect.DeepEqual(defaultCfgBefore, *orm.DefaultConfig()) {
-		t.Fatal("a runtime changed the process-default storage configuration")
-	}
 }

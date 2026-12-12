@@ -5,7 +5,7 @@ import "testing"
 // A catalog holds instruments of every kind (and scope) at once: loading stored rows caches all of them and
 // advances the shared SID allocator past the largest sid.
 func TestCacheExgSymbolsForStateCachesEveryKindAndFencesSID(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForNamespace("")
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	items := []*Instrument{
 		{ID: 17, Scope: "binance", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},

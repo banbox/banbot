@@ -285,16 +285,9 @@ func TestSyncMarketsCompletesCarriedOverInstrumentsOffline(t *testing.T) {
 func TestCompleteInstrumentsQuestWaitsUntilVersionsAreVisible(t *testing.T) {
 	db := newMemInstrumentDB(true)
 	seedLegacyMaster(db, legacyRow(3, "BTC/USDT:USDT", KindPerp, 0, 0), legacyRow(8, "LUNA/USDT:USDT", KindPerp, 0, 77))
-	fastQuestWaits(t, 5*time.Second)
+	fastQuestWaitsOn(db, 5*time.Second)
 	polls := 0
-	oldWait := questWaitForCondition
-	questWaitForCondition = func(ctx context.Context, timeout, interval time.Duration, check func() (bool, error)) (bool, error) {
-		return oldWait(ctx, timeout, interval, func() (bool, error) {
-			polls++
-			return check()
-		})
-	}
-	t.Cleanup(func() { questWaitForCondition = oldWait })
+	countQuestPollsOn(db, &polls)
 	db.Lag = 4
 	run, err := syncPerpRun(t, db, backtestCore(), cryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 	if err != nil {
@@ -317,7 +310,7 @@ func TestCompleteInstrumentsQuestWaitsUntilVersionsAreVisible(t *testing.T) {
 func TestCompleteInstrumentsQuestVisibilityTimeoutKeepsWrittenVersions(t *testing.T) {
 	db := newMemInstrumentDB(true)
 	seedLegacyMaster(db, legacyRow(3, "BTC/USDT:USDT", KindPerp, 0, 0), legacyRow(8, "LUNA/USDT:USDT", KindPerp, 0, 77))
-	fastQuestWaits(t, 30*time.Millisecond)
+	fastQuestWaitsOn(db, 30*time.Millisecond)
 	db.Lag = -1
 	run, err := syncPerpRun(t, db, backtestCore(), cryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 	if err == nil || !strings.Contains(err.Error(), "questdb row version not visible before timeout: table=instrument_q") {
@@ -396,9 +389,7 @@ func TestDelistedCarriedOverInstrumentResolvesForBacktest(t *testing.T) {
 		if len(cfg.Pairs) != 2 || cfg.Pairs[0] != "LUNA/USDT:USDT" || cfg.Pairs[1] != "BTC/USDT:USDT" {
 			t.Fatalf("resolved pairs = %v", cfg.Pairs)
 		}
-		old := klineRangeLookup
-		defer func() { klineRangeLookup = old }()
-		klineRangeLookup = func(_ *Catalog, sid int32, tf string) (int64, int64, error) {
+		run.catalog.Storage().hooks().KlineRangeLookup = func(_ *Catalog, sid int32, tf string) (int64, int64, error) {
 			if sid == 8 && tf == "1h" {
 				return 100, 5000, nil
 			}

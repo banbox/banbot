@@ -20,14 +20,15 @@
 | series_store.go | `SeriesStore` 门面：校验、规范化、写入、读取、缺口计算与补齐 |
 | series_decode.go | K 线页解码：首列为二进制 bigint 时间、其余列均为 float8/int8/float4/int4/int2/bool（二进制）或 text/varchar 时，直接从线路字节解码，数值与字符串按类型以块分配装箱（动态类型与 NULL 语义同 pgx Scan 到 `any`：float64/int64/float32/int32/int16/bool/string/nil），含其他类型的结果集回退 Scan；`mapToSeriesFieldsWithContext` 每页共用同一列名切片、每行 map 按精确容量创建；PostgreSQL 连接使用 256 KiB 读缓冲（`base.go:useLargeReadBuffer`） |
 | series_repo.go | `SeriesRepo` 接口与 `dbSeriesRepo` 实现：DDL、批量插入、删除、缺口、QuestDB 表重写、可见性等待 |
-| series_access.go | 包级便捷函数（`DefaultSeriesStore` 等）与 `BoundSeriesStore` |
+| series_access.go | `BoundSeriesStore` 等绑定到显式存储的便捷函数 |
 | series_range.go | 覆盖区间的 holes 计算与 coverage 更新 |
 | series_budget.go | 解码后单页字节预算（不是进程内存限制）：`DataSeriesBytes` 对 `Values` 中标量/nil/string 值用 type switch 直接累加，仅遇到 slice/map/指针等才回退反射（环检测 map 惰性创建），结果与反射估算一致 |
 | kline_series_store.go | `KLineSeriesStore`：向已有 K 线行写扩展列（只 UPDATE，不新建行；表族列的回写见 bar_enrich_gap.go） |
 | kline_schema.go | 只读查询品种所在表族的 K 线物理表 schema：`ReadBarProjectionSchema(ctx, ins, tf, fields)`（`ins` 为 nil 时描述默认族） |
 | kline_runtime.go | K 线运行时选项（回测/实盘/下载开关、时钟、StrictReplay） |
 | kline_physical.go | TimescaleDB 物理 K 线覆盖清单与校验（只检查不修复） |
-| kline_insert_lock.go | K 线插入的进程级文件锁与等待完成 |
+| kline_insert_lock.go | K 线插入的文件锁（租约根在 `Storage.ProcessLockRoot()` 下）与等待完成 |
+| kline_visibility.go | QuestDB K 线窗口/覆盖/写后行的可见性轮询（经 `qdbx.Visibility`），超时返回 `ErrTimeout` |
 | bar_family.go | 行情表族注册表（唯一的表族差异来源，全部是数据）：每族的列、聚合规则、复权类别、`banexg.Kline` 来源成员、入库来源标签（`Feed`/`DayEnd`）、`ZeroFill`、各周期分区；asset/kind → 表族映射；`Instrument.BarFamily()/BarTable(tf)`、`BarFamily.KlineValues/Kline/ResolveFields/SeriesInfo`、`ParseBarTable`、`BarTables(tf)`、`StoredBarTables()` |
 | bar_schema.go | 由表族数据生成两端 DDL（`questBarTableDDL`、`pgBarTableDDL`、`pgBarHypertableSQL`），启动时建表（`ensureQuestBarTables`、`ensurePgBarTables`），`kline_*` → `bar_crypto_*` 迁移钩子（QuestDB version 8、PostgreSQL version 13） |
 | bar_enrich.go | 按能力补齐表族列：`BarEnricher`（涨跌停价、结算价/持仓量，按补齐类别 `BarEnrichLimit`/`BarEnrichSettle` 尽力而为），`BarFamily.EnrichKinds()/LimitBandFields()`，见“行情表族” |
@@ -58,19 +59,20 @@
 | 文件 | 作用 |
 |---|---|
 | db.go | `Queries` 句柄、`DBTX` 抽象、`WithXxx` 绑定（文件头标注 sqlc 生成，实为手写） |
-| base.go | 进程级默认存储与连接池（`Setup`、`Conn(ctx)`）、后端识别、迁移入口、分区修复、错误分类、SQLite 池 |
-| storage.go / storage_identity.go | `Storage`（显式依赖，`OpenStorage`）；identity 规范化与按 identity 的一次性迁移 |
+| base.go | 连接池构造（`pgConnPoolForConfig`）、后端识别、QuestDB/PG 迁移入口、分区修复、错误分类、`LoadMarkets`（`MarketLoad` 显式传入配置/数据目录/Core）、SQLite 池 |
+| storage.go / storage_identity.go | `Storage`：唯一的存储入口（`OpenStorage(ctx, dbCfg, dataDir, opts...)` 持有连接池，`NewStorage` 借用连接池），并拥有进程级协调状态：表租约（`qdbx.TableLocks`）、压缩状态与 worker、按键互斥（`lock.KeyedMutex`：复权写入、成员写入/同步、日历写入）、同步“最近尝试”表（`lock.LastSeen`）、建库完成标记、`qdbx.Visibility`、`qdbx.Swapper`；调参与测试钩子在 `StorageOptions`/`StorageHooks`。`Queries` 一律由 Storage 创建（`Storage.Conn`/`NewQueries`），`Queries.storage` 恒非空；identity 规范化 |
 | metadata_migration.go / metadata_version.go | QuestDB 增量迁移；微秒级元数据版本预留（进程锁 + highwater 文件） |
 | questdb_bool.go | QuestDB 连接的布尔参数编码（`questBoolCodec`，由连接池 `AfterConnect` 安装） |
 | sid_registry.go | PG 侧 SID 权威注册表（QuestDB 无序列与唯一约束，故需要它） |
 | questdb.go | 本机 QuestDB 安装、启动、端口等待、server.conf |
-| questdb_visibility.go | 可见性等待（`waitForQuestCondition`）、快照指纹、表替换恢复标记（swap intent）与恢复 |
-| compact.go | 压缩 worker、LATEST BY 去重重写、CTAS 与 RENAME 替换 |
-| compact_process_lock.go | 跨进程锁（flock / LockFileEx）加进程内 RWMutex |
+| quest_rewrite.go | 把 `qdbx.Swapper` 接到 `*Queries`：重写快照校验、`replaceVerifiedQuestTable`、`SwapError` 到 `ErrDb*` 的映射 |
+| qdbx/ | QuestDB 协调与恢复工具包（不依赖 orm）：`lock.go`（跨进程租约 `Lock/TryLock` 与 `TableLocks`）、`visibility.go`（`Visibility`：`Wait/Await/WaitRows/WaitTimestamp/WaitSchema`、`TimeoutError`/`Recoverable`、`Probe`）、`columns.go`（`table_columns()` 自省）、`fingerprint.go`/`snapshot.go`（表/压缩快照与指纹校验）、`rewrite_sql.go`（CTAS 重写 SQL）、`intent.go`（`IntentStore`：文件实现 `FileIntentStore` 与内存实现 `MemIntentStore`）、`swap.go`（`Swapper`：`Verify` → `VerifiedPlan` → `Replace`，`Reconcile`）、`recovery_file_*.go`、`oslock_*.go` |
+| compact.go | 压缩 worker（`Storage.StartCompactWorker/StopCompactWorker`）、LATEST BY 去重重写、CTAS 与经 `qdbx.Swapper` 的替换；压缩状态属于 `Storage` |
+| lock_root.go | `CompactProcessLockRootForIdentity`：identity 到租约目录的映射 |
 | verify.go | sranges 与 K 线的缺口、重复、孤儿检查。查询与结果结构使用 Unix 毫秒，CLI 输出按展示时区格式化。 |
 | dump.go | gob 调试转储（`DumpSink`） |
 | pg_compression.go | TimescaleDB 压缩策略同步（无扩展时 no-op）；设置已是最新时只读，`banbot_now_ms()` 定义未变不重建 |
-| schema_lock.go | 建库的跨进程互斥：PostgreSQL 会话级 advisory lock（`withPgSchemaLock`），QuestDB 建库文件租约（`lockQuestSchemaSetup`）与版本标记可见性等待（`waitQuestSchemaVersionVisible`） |
+| schema_lock.go | 建库的跨进程互斥：PostgreSQL 会话级 advisory lock（`withPgSchemaLock`），QuestDB 建库文件租约（`lockQuestSchemaSetup`）与版本标记可见性等待（`Storage.waitQuestSchemaVersionVisible`） |
 | pg_queries.go | TimescaleDB 的 K 线读写、聚合、`instrument` 新增（`pgAddInstrumentSQL`）等 PG 实现 |
 | pub_kline_queries.go | QuestDB 的 kline_un_q、sranges_q 清理与范围查询；PG 分支委托 pg_* |
 | pub_meta_queries.go | QuestDB 的 ins_kline_q 读写；`AddInstruments`（两端的品种新增，含插入锁、SID 分配、恢复标记）、`SetListMS`、`SetAggRules` |
@@ -80,14 +82,13 @@
 | instrument_sync.go | `Catalog.SyncVenue`（按场所市场表增量同步主表）、`Catalog.Register`（登记自定义/抽象品种）、运行时登记 `ensureVenueInstruments` |
 | instrument_complete.go | `Catalog.completeVenueMaster`（任何运行模式下补齐主表缺失的品种与无事实的品种）、`Instrument.factless`、`symbolCurrencies`（由代码推导币种） |
 | catalog_markets.go | 市场绑定与路由：`Catalog.BindMarkets`/`Markets`、`MarketOf`/`MarketOfSID`/`MarketOfSymbol`/`MarketFor`/`MarketForSymbol`、`InMarket`、`ListMarket`/`MarketSymbols`、`ResolveIn`、`DataExchange`/`TradeExchange`/`PaperExchange`/`SymbolExchange`/`SymbolPaperExchange`；配置品种名解析 `MarketSymbol`/`ResolveMarketSymbols`/`FindMarket`/`ResolveConfigSymbols`；启动同步 `SyncMarkets`（`MarketSyncOptions`、`MarketSyncReport`）与 `LiveSyncOptions` |
-| default_config.go | 进程默认存储路径使用的配置与运行模式：`DefaultConfig()`（未设置时为空 `Config`，永不为 nil）、`SetDefaultConfig(cfg)`（nil 清除）、`DefaultRun`/`SetDefaultRun(run)`（`Mode`、`NetDisable`、`ConcurNum`，未设置为零值：非回测、非实盘；`LegacyKlineRuntimeOptions`、品种表快照模式和隐式 K 线下载开关据此判断，`core` 没有包级运行模式）；仅供 `orm.Setup`/`orm.Conn` 与无选项辅助函数（无 Runtime 的命令行维护工具与测试）读取，Runtime 路径传自己的 `config.Snapshot` |
+| venue_options.go | `venues.<id>` 选项读取辅助；orm 没有包级默认配置或默认运行模式，配置与运行模式只经显式参数（`config.Snapshot`、`core.State`、`KlineRuntimeOptions`）传入 |
 | symbol_state.go / symbol_queries.go | `Catalog`（实例级内存品种目录：sid/(scope,symbol)/别名索引、规则集缓存、订阅集合）与 `SIDAllocator`（SID 分配与 reservation 围栏）；`CatalogQueries` 把查询句柄绑定到一个 `Catalog` |
 | exsymbol.go | 品种加载（`LoadVenue`/`LoadAll`）、`EnsureInstruments`（新增）、`EnsureCurSymbols*`、上市日探测、`ParseShort`/`ToShort`、聚合规则；品种读写只有 `*Catalog` 方法与显式接收 catalog/exchange 的函数，没有包级默认品种目录 |
 | exsymbol_recovery.go | `instrument_q` 新增写入的恢复标记与共享 SID ledger 的持久化、对账、回放 |
 | historical_coverage.go | 历史覆盖区间计算（纯函数）、上市前缀证明、分段读取 |
 | market_snapshot.go | 回测/数据模式下加载并校验历史市场快照（sha256 校验）；路径取自 `venues.<场所 id>.market_snapshot` |
 | subscription.go | `orm.Subscription` 规范化、`StreamKey`、warmup 起点 |
-| banpub.go | banpub SQLite 连接入口 |
 | tools.go | protobuf 导出导入、KlineBlock 批处理、查询构造辅助 |
 
 ### data/ 数据接入与流转
@@ -144,7 +145,7 @@
 | `SymbolSIDRegistry` | orm/sid_registry.go | PG 侧 SID 权威注册表（表 `instrument_sid_registry`） |
 | `Subscription` / `StreamKey` | orm/subscription.go:29 / :43 | 订阅规范化与去重键 |
 | `AdjInfo` / `SRange` | orm/types.go:19 / orm/models.go:38 | 复权段信息 / 覆盖区间记录 |
-| `questRewriteSwapIntent` | orm/questdb_visibility.go:67 | 表替换的恢复意图（source/temp/backup） |
+| `qdbx.Intent` / `qdbx.Swapper` | orm/qdbx/intent.go、swap.go | 表替换的恢复意图（source/temp/backup）与替换器；DROP/RENAME 只接受 `Verify` 产出的 `VerifiedPlan` |
 
 ### data
 
@@ -255,7 +256,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 迁移：QuestDB version 9、PostgreSQL version 14 增加 `share` 列与 `corp_action` 表，并清空因子表（旧行是相邻段比值，含义不同，须重新同步或重算）。
 
 **因子含义**：`factor` 是累计**后复权**因子，`share` 是累计股本因子，均在 `start_ms` 起生效，首个点之前为 1。后复权价 = 原始价 × `factor`，后复权量 = 原始量 ÷ `share`；以 T 为锚的前复权价 = 原始价 × `factor(t)/factor(T)`，量 = 原始量 × `share(T)/share(t)`。
-- 股票等普通品种：`sub_id = 0`，只追加。`AppendAdjFactors` 只写晚于最新已存点的点；与已存点不一致（相对误差 > `AdjConflictTolerance`）或落在已存点之前的点不写入，在 `AdjAppendResult.Conflicts` 返回并记日志。
+- 股票等普通品种：`sub_id = 0`，只追加。`AppendAdjFactors` 只写晚于最新已存点的点；与已存点不一致（相对误差 > `StorageOptions.Adjust.ConflictTolerance`，默认 1e-6）或落在已存点之前的点不写入，在 `AdjAppendResult.Conflicts` 返回并记日志。
 - 连续合约：`sub_id` = 该段交易的合约 sid，`factor` 同为累计因子（F_i = F_{i-1} / f_i，f_i 为换月日新旧合约价比 新/旧），`share` 恒为 1；由换月计算器经 `AddAdjFactors`（upsert）写入，`CumulativeRollFactors` 把相邻比值换算为累计因子。`CalcAdjFactors*` 只是把计算委托给交易所能力的钩子。
 
 **换月表**（`orm/roll_rule.go`、`roll_derive.go`、`roll_sync.go`）：连续合约（`Instrument.Combined`）的 `adj_factors` 行即换月表，`sub_id` 为该点起使用的合约；读取时逐段取该合约的 K 线，行的 `Adj.Instrument` 为该合约。来源有两种，都只追加、不改写已存点、冲突（相对误差超容差或早于已存点）经 `AdjAppendResult.Conflicts` 返回：
@@ -265,7 +266,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 **公司行为**（`CorpAction`，类型 `dividend`/`split`/`rights`）：`SaveCorpActions` 幂等 upsert（内容相同不写），`DelCorpActions` 在 QuestDB 写墓碑、在 PG 置 `is_deleted`，`ListCorpActions(sid, startMS, endMS)` 返回 `startMS <= ex_ms < endMS` 的有效行。QuestDB 写入持锁、先等 WAL 应用再读、`reserveMetadataVersions` 分配版本、写后等待可见；等待超时返回错误且保留已写行，不因首次读空而回退。`DelKData` 同时清理该 sid 的因子与公司行为。
 
-**因子线读取**：`Queries.GetFactorLine(ctx, sid)` 返回 `*FactorLine`（无因子为 nil）。缓存挂在查询绑定的 `Catalog` 上：一次读入“有因子的 sid 集合”，无因子的品种只付一次 map 查询；同一 `Catalog` 上的因子写入/删除立即失效缓存；其他进程的写入由新鲜度检查发现——距上次检查超过 `FactorLineTTL`（1 分钟，按 `KlineRuntimeOptions` 的时钟）时比对因子表指纹，变化才重读。回测时钟下只加载一次。显式 `Storage` 的句柄必须绑定 `Catalog`；进程级旧句柄无 `Catalog` 时每次直接读库。
+**因子线读取**：`Queries.GetFactorLine(ctx, sid)` 返回 `*FactorLine`（无因子为 nil）。缓存挂在查询绑定的 `Catalog` 上：一次读入“有因子的 sid 集合”，无因子的品种只付一次 map 查询；同一 `Catalog` 上的因子写入/删除立即失效缓存；其他进程的写入由新鲜度检查发现——距上次检查超过 `StorageOptions.Adjust.FactorLineTTL`（1 分钟，按 `KlineRuntimeOptions` 的时钟）时比对因子表指纹，变化才重读。回测时钟下只加载一次。`Queries` 必须绑定 `Catalog`，未绑定时返回 `ErrBadConfig`。
 `GetSeriesFields*` 对任何有因子线的品种返回分段（行保持原始价，`Adj` 指向所属分段）；只有连续合约（`Combined` 或因子线带 `sub_id`）按合约拼接读取，所需合约不在 `Catalog` 中返回错误。最后一段不受运行时钟截断（`openEndedSegments`）：回测按调用方的结束边界向前读取，换月点之后的合约 K 线在时钟越过换月点之前就必须可读（时钟正是由这些 K 线推进的）；`GetAdjs` 返回的分段仍止于时钟。
 
 **同步**（`corp_action_sync.go`，仅按 `exg.Capability` 判断能力，不识别数据源名称）：
@@ -319,9 +320,9 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 ### 9. 数据库表替换（QuestDB）
 
-- 主路径 `maintainCompactTableAtRoot`（orm/compact.go:550）→ `execCompactLockedAtRoot`（:780）→ CTAS（:810）→ `waitCompactVisibleCount`（:743）→ 校验临时表快照（:818）→ `replaceVerifiedCompactTableAtRoot`（:837）：校验源表（:841）→ 写恢复标记（:848）→ RENAME 源为 backup（:851）→ RENAME 临时表为源（:854）→ 激活后校验（:869）→ DROP backup（:886）→ 清除标记（:891）。
-- 可见性等待统一走 `waitForQuestCondition`（orm/questdb_visibility.go:195），通用超时 3s / 50ms（:183-184），压缩 30s / 100ms（compact.go:107-108），K 线插入可见性 30s（kline_insert_lock.go:25，覆盖区间等待与 `waitForQuestKlineTimestampVisible` 的写后行等待共用）。行等待超时返回 `ErrTimeout`（调用方保留 `ins_kline_q` 恢复标记）；若 `wal_tables()` 显示该表 WAL 已挂起，则返回带 `ALTER TABLE ... RESUME WAL` 提示的 `ErrDbReadFail`。
-- 恢复：`questdb_visibility.go` 中的 swap intent 文件在启动时检查 source/temp/backup 三表存在性并分支处理（约 :1683-1810）。
+- 主路径 `Storage.maintainCompactTable`（orm/compact.go）→ `execCompactLocked` → CTAS → `waitCompactVisibleCount`（`Visibility.WaitRows`）→ `VerifyCompactSnapshot` 校验临时表快照 → `Swapper.Verify`（先对账未完成的替换，再校验源表快照；失败只丢临时表）→ `Swapper.Replace(VerifiedPlan)`：写恢复标记（`IntentStore.Save`）→ RENAME 源为 backup → RENAME 临时表为源 → 激活后校验 → DROP backup → 清除标记。`Replace` 只接受 `Verify` 产出的 `VerifiedPlan`，DROP/RENAME 在类型上无法绕过快照校验；任一步失败按阶段回滚（`SwapError{Stage, ReadFailure}`），清理失败时保留恢复标记。
+- 可见性等待统一走 `qdbx.Visibility`（`Storage.visibility()`，由 `StorageOptions.Visibility` 配置）：读写后读 3s / 50ms（`Read()`），序列维护 5s（`Series()`），K 线插入可见性 30s（`Grace()`，覆盖区间等待与写后行等待共用），压缩/快照校验 30s / 100ms（`Verify()`）；固定间隔，窗口到期且条件仍不满足时 `Await/WaitRows/WaitTimestamp/WaitSchema` 返回 `*qdbx.TimeoutError`（`Recoverable()==true`，`qdbx.IsRecoverable`），查询错误与 ctx 取消原样返回。行等待超时返回 `ErrTimeout`（调用方保留 `ins_kline_q` 恢复标记）；若 `wal_tables()` 显示该表 WAL 已挂起，则返回带 `ALTER TABLE ... RESUME WAL` 提示的 `ErrDbReadFail`。
+- 恢复：`Swapper.Reconcile` 读取 swap intent 文件（`FileIntentStore`，租约根下 `<table>.swap.json`），检查 source/temp/backup 三表存在性并分支处理（压缩维护与 WAL 检查前都会先对账）。单元测试用 `MemIntentStore`。
 
 ### 10. SID 与证券主表
 
@@ -371,7 +372,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - 场所视图：`ListVenue(venue)` / `VenueSymbols(venue)` / `MarketCount(venue)`（scope 为该场所或带该场所别名的品种，`venue` 为空 = 全部）；按配置市场取品种用 `ListMarket(market)`；持有 banexg 会话的调用方用 `ListSession(venue, marketType)`（按 `exg.MarketTypeOf` 过滤）；导出工具用 `SelectVenue(venue, selector)`（selector 为市场标签或契约形态 `spot/perp/future/option`）、`VenueOf(ins)`（默认场所列出该品种则取它，否则第一个有别名的场所，再否则 scope）、`OnVenue(ins, venue)`、`Aliases(sid)`、`SymbolCount()`。
 - 规则与日历：`RuleSet(sid)` 返回解析好的 `*rule.RuleSet`（编译由 `compileRuleSet` 完成：`Instrument.Spec()` + profile + 市场 `rules` 补丁，见 10_rule），每个品种版本首次调用时编译，之后为切片查找；按时点的 `RuleSetAt(sid, atMS)` 见“历史规则版本”，品种换版本后失效；`SetRuleProfiles(resolver, profileOf)` 替换解析器与 profile 选择函数（默认进程级共享的 `orm.EmbeddedRuleResolver()`（内置 profile 只解析一次，禁止对它 `Load`；需要叠加请自建 `rule.NewResolver()` 传入）与 `DefaultRuleProfile`：按资产类别与计价币种选择，返回空串时 `RuleSet` 报错）；`ResolveRules()` 预热并汇总错误。`CalendarOf(sid)` 返回品种的 `CalendarID/TZ`（没有日历时 `ok=false`）。
 - 装载与内存发布：`CatalogQueries.LoadVenue(venue)`（scope 为该场所的品种、该场所的别名及别名指向的品种）、`LoadAll()`；`SetInstruments`（替换内存品种并清空别名，不读写存储）、`Cache`/`CacheChecked`（sid 已缓存为另一身份或该身份已为另一 sid 预留时失败；例外是同一 sid 的更新版本（`Ver` 更大）带着新身份到来且新身份未被别的 sid 占用：这是另一个目录写入的改 scope，条目与 SID reservation 随之迁移，`LoadVenue`/`LoadAll` 因此能跟上）、`SetAliases`/`CacheAlias`。
-- 未绑定 `Catalog` 的查询句柄做品种查询时返回 `symbol query requires an explicit symbol state`，未绑定交易所时对齐偏移为 0。显式接收 catalog/exchange 的函数：`EnsureCurSymbolsWith*`、`InitListDatesWithExchange`、`SyncKlineTFsWithDeps`、`CalcAdjFactorsWithExchange`、`ExportKDataWithDeps`/`ImportDataWithDeps`。进程级保留的只有默认存储与连接池（`orm.Setup`、`orm.Conn(ctx)`、`CurrentStorage`、`DefaultSeriesRepo`）、它们读取的 `orm.DefaultConfig()`，以及据此构造的 `LegacyKlineRuntimeOptions`（仅供 orm 内无选项辅助函数使用）。
+- 未绑定 `Catalog` 的查询句柄做品种查询时返回 `symbol query requires an explicit symbol state`，未绑定交易所时对齐偏移为 0。显式接收 catalog/exchange 的函数：`EnsureCurSymbolsWith*`、`InitListDatesWithExchange`、`SyncKlineTFsWithDeps`、`CalcAdjFactorsWithExchange`、`ExportKDataWithDeps`/`ImportDataWithDeps`。orm 没有包级默认存储、连接池或默认配置：`Queries` 恒由 `Storage` 创建，K 线运行时选项（`KlineRuntimeOptions`）与交易所由 `WithKlineRuntimeOptions`/`WithExchange` 显式绑定，无 Runtime 的维护命令也经 `OpenStorage` 取得 `Storage`。公开函数要求非 nil `ctx`。
 
 **市场绑定与启动同步**（orm/catalog_markets.go）
 
@@ -541,7 +542,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 ### 其他配置与环境
 
-- `Config` 的 `TimeRange`、`HistoricalCoverage`、`BTNoKlineDownload`、`BTStrict`、`SpiderAddr`、`PreFire`、`Venues`（data 侧经 `RuntimeDeps.Config` 读取；orm 的进程默认路径读 `orm.DefaultConfig()`）。
+- `Config` 的 `TimeRange`、`HistoricalCoverage`、`BTNoKlineDownload`、`BTStrict`、`SpiderAddr`、`PreFire`、`Venues`（data 侧经 `RuntimeDeps.Config` 读取；orm 不读进程默认配置）。
 - 数据目录：`config.GetDataDir()`；K 线插入锁文件位于 `<dataDir>/locks/kline_insert`（kline_insert_lock.go:47）；逐笔缓存目录 `wscache`（ws_loader.go:199-204）。
 - 环境变量：`BanDataDir`、`BanStratDir`（config/biz.go）。`QDB_JAVA_OPTS` 在 questdb.go:226-227 被无条件覆盖。
 - 默认值：序列分页 20000 行（series_prefetch.go:40）；回放批大小：实盘 3000，回测 QuestDB 20000、PostgreSQL 4000（`backtestPgBatchRows`，限制每个 feeder 驻留的已解码页）；`dirtyVers` 缓冲 5（provider.go:415）；ws 下载/切分 worker 为 min(CPU,8)（ws_loader.go:213-240）；HTTP 超时 120s（ws_loader.go:186）。
@@ -560,7 +561,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **strat / DataHub**：策略通过 `DataSub` 声明订阅（`strat.DataSub` 与 `orm.Subscription` 为同一别名，strat/types.go:112）；`DataHub`（strat/datahub.go）按 `(tf, source, sid)` 缓存 `DataFields`。data 只负责把 `DataSeries` 投递给 `OnDataSeries` / 回调，不持有 DataHub。
 - 回测 feeder 将附加市场 K 线交给参考订阅处理，主市场的模拟时钟由交易行情驱动。多市场一起预热时按收盘时间归并分发回调。
 - **biz / live / opt**：`Trader.FeedDataSeries`、`BackTest` 消费 `DataSeries`。这些模块不应直接读写 sranges 或 QuestDB 表。
-- **entry / base.go**：启动时的 `Setup` / `OpenStorage`、品种装载与同步（`LoadVenue`、`Runtime.SyncMarkets` → `Catalog.SyncMarkets`）、`EnsureListDates`、`SetListMS` 由上层调用；data/ 内部只有实时采集 miner 启动时调用 `Catalog.SyncMarkets`（见 spider 流程）。
+- **entry / base.go**：启动时的 `OpenStorage` + `EnsureSchema`、品种装载与同步（`LoadVenue`、`Runtime.SyncMarkets` → `Catalog.SyncMarkets`）、`EnsureListDates`、`SetListMS` 由上层调用；data/ 内部只有实时采集 miner 启动时调用 `Catalog.SyncMarkets`（见 spider 流程）。
 - **web / dev、api**：`/api/kline/series` 为只读查看接口（web/dev/api_dev.go:1922 调用 `FindSRanges`）。写入、补齐、删除必须经 `SeriesStore` / 数据源运行时。
 - **banbot 与 banexg**：交易所差异只在 banexg 内解决。banbot 的 data/ 不得出现 `if exchange == ...` 类分支。
 - **进程边界**：LiveSpider 可作为独立进程运行（`SpiderAddr`），通过 BanIO 的 JSON payload 与 Runtime 通信；payload 类型恢复需由接收方 schema 校验。
@@ -578,7 +579,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 - 同时检查两端：`series_repo.go` 的 DDL（PG 与 QuestDB 类型映射不同）、`pg_queries.go` / `pub_kline_queries.go`。
 - 任何 QuestDB 写后读都要使用 `waitForQuestCondition` 等待预期行、时间戳、范围或记录数可见，不能依赖一次空读（AGENTS.md）。
-- 修改表替换或删除逻辑必须同时：验证替换表快照再 DROP/RENAME；超时保留恢复标记；补充针对超时/轮询路径或删除前验证路径的回归测试（AGENTS.md）。已有参考：compact_test.go:188-223、compact_test.go:655、questdb_visibility_test.go:616、:1055。
+- 修改表替换或删除逻辑必须同时：验证替换表快照再 DROP/RENAME；超时保留恢复标记；补充针对超时/轮询路径或删除前验证路径的回归测试（AGENTS.md）。回归测试集中在 orm/qdbx（`visibility_test.go` 超时/轮询路径，`swap_test.go` 删除前验证与回滚路径）与 orm/compact_test.go。
 
 ### 修改复权或聚合
 

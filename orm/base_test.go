@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
@@ -82,7 +84,7 @@ func TestLoadMarketsUsesGenericContractClassificationForSymbolParams(t *testing.
 		info:     &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		contract: true,
 	}
-	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
+	if _, err := LoadMarkets(catalog, exchange, false, MarketLoad{Config: &config.Config{}, Core: &core.State{}}); err != nil {
 		t.Fatal(err)
 	}
 	if exchange.loadCalls != 1 || exchange.symbolLoadCalls != 1 {
@@ -117,7 +119,7 @@ func TestLoadMarketsDoesNotGuessSymbolScopedCapability(t *testing.T) {
 		info:     &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		contract: true,
 	}
-	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
+	if _, err := LoadMarkets(catalog, exchange, false, MarketLoad{Config: &config.Config{}, Core: &core.State{}}); err != nil {
 		t.Fatal(err)
 	}
 	if exchange.loads != 1 {
@@ -135,7 +137,7 @@ func TestLoadMarketsDoesNotPassSymbolsToPopulatedContractLoader(t *testing.T) {
 		contract: true,
 		markets:  banexg.MarketMap{"ABC/USDT:USDT": {Symbol: "ABC/USDT:USDT"}},
 	}
-	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
+	if _, err := LoadMarkets(catalog, exchange, false, MarketLoad{Config: &config.Config{}, Core: &core.State{}}); err != nil {
 		t.Fatal(err)
 	}
 	if exchange.loadCalls != 1 {
@@ -155,7 +157,7 @@ func TestLoadMarketsDoesNotInjectSymbolParamsForNonContractMarkets(t *testing.T)
 		info:     &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 		contract: false,
 	}
-	if _, err := LoadMarketsWithSymbolState(catalog, exchange, false); err != nil {
+	if _, err := LoadMarkets(catalog, exchange, false, MarketLoad{Config: &config.Config{}, Core: &core.State{}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := exchange.loadParams[banexg.ParamSymbols]; ok {

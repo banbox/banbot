@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -373,23 +374,39 @@ type adjTestEnv struct {
 
 const adjTestNow = int64(1_760_000_000_000)
 
-// newAdjTestEnv builds a runtime on a new fake database. waitChecks is the poll budget of every QuestDB wait.
-func newAdjTestEnv(t *testing.T, quest bool, waitChecks int) *adjTestEnv {
+// adjPollScript is a visibility poll that checks at most checks times and never sleeps.
+func adjPollScript(checks int) qdbx.PollFunc {
+	return func(_ context.Context, _ qdbx.Window, check func() (bool, error)) (bool, error) {
+		for i := 0; i < checks; i++ {
+			ok, err := check()
+			if err != nil {
+				return false, err
+			}
+			if ok {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+}
+
+// newAdjTestEnv builds a runtime on a new fake database. waitChecks is the poll budget of every QuestDB wait;
+// opts tune its Storage (hooks, tolerances).
+func newAdjTestEnv(t *testing.T, quest bool, waitChecks int, opts ...StorageOption) *adjTestEnv {
 	t.Helper()
-	installMetadataVersionTestRoot(t)
-	installQuestWaitScript(t, waitChecks)
-	installCompactWaitScript(t, waitChecks)
-	previous := IsQuestDB
-	IsQuestDB = quest
-	t.Cleanup(func() { IsQuestDB = previous })
-	return newAdjTestEnvOn(t, newAdjFakeDB(quest))
+	opts = append([]StorageOption{withVisibilityPoll(adjPollScript(waitChecks))}, opts...)
+	return newAdjTestEnvOn(t, newAdjFakeDB(quest), opts...)
 }
 
 // newAdjTestEnvOn is another runtime (its own catalog and cache) on the same database.
-func newAdjTestEnvOn(t *testing.T, db *adjFakeDB) *adjTestEnv {
+func newAdjTestEnvOn(t *testing.T, db *adjFakeDB, opts ...StorageOption) *adjTestEnv {
 	t.Helper()
 	identity := fmt.Sprintf("test:%s:%p:%d", t.Name(), db, time.Now().UnixNano())
-	storage := &Storage{questDB: db.quest, identity: identity, testDB: db}
+	if len(opts) == 0 {
+		opts = []StorageOption{withVisibilityPoll(adjPollScript(5))}
+	}
+	storage := NewStorage(nil, db.quest, identity, opts...)
+	storage.testDB = db
 	allocator := NewSIDAllocatorForStorage(identity, "")
 	t.Cleanup(func() {
 		_ = os.RemoveAll(allocator.sharedReservationRoot())

@@ -15,19 +15,19 @@ func TestDownloadSyncsAdjustmentsByCapability(t *testing.T) {
 		env := newAdjSyncEnv(t, quest)
 		ctx := context.Background()
 		env.days(10, 10, 5, 5.1)
-		key := adjSyncKey{storage: env.q.Storage(), sid: env.ins.ID}
-		t.Cleanup(func() { adjSyncSeen.Delete(key) })
-		adjSyncSeen.Delete(key)
+		seen := &env.q.Storage().adjSeen
+		seen.Forget(env.ins.ID)
+		isSeen := func() bool { _, ok := seen.Last(env.ins.ID); return ok }
 
 		syncAdjustmentsAfterDownload(ctx, env.q, &adjBareVenue{}, env.ins, 12*adjTestDay)
-		if _, seen := adjSyncSeen.Load(key); seen {
+		if isSeen() {
 			t.Fatalf("a venue without the capability must not be tracked")
 		}
 
 		venue := &adjActionVenue{adjVenueCalls: &adjVenueCalls{}, err: errs.NewMsg(errs.CodeNetFail, "down")}
 		syncAdjustmentsAfterDownload(ctx, env.q, venue, env.ins, 12*adjTestDay)
-		if _, seen := adjSyncSeen.Load(key); seen || venue.actionCalls != 1 {
-			t.Fatalf("a failed sync must be retried: seen=%v calls=%d", seen, venue.actionCalls)
+		if isSeen() || venue.actionCalls != 1 {
+			t.Fatalf("a failed sync must be retried: seen=%v calls=%d", isSeen(), venue.actionCalls)
 		}
 		if got := getFactors(t, env.q, env.ins.ID); len(got) != 0 {
 			t.Fatalf("a failed sync stored factors: %+v", got)

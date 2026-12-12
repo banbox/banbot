@@ -711,13 +711,9 @@ func TestRuntimeBindsSymbolRecoveryToOptionsDataDir(t *testing.T) {
 }
 
 func TestExplicitRuntimeWithoutDataDirDoesNotUseLegacyRecoveryRoot(t *testing.T) {
-	oldQuest, oldDataDir := orm.IsQuestDB, config.DataDir
-	orm.IsQuestDB = true
+	oldDataDir := config.DataDir
 	config.DataDir = t.TempDir()
-	t.Cleanup(func() {
-		orm.IsQuestDB = oldQuest
-		config.DataDir = oldDataDir
-	})
+	t.Cleanup(func() { config.DataDir = oldDataDir })
 
 	rt, err := NewProcess().NewRuntime(Options{Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {
@@ -725,7 +721,7 @@ func TestExplicitRuntimeWithoutDataDirDoesNotUseLegacyRecoveryRoot(t *testing.T)
 	}
 	t.Cleanup(rt.Close)
 
-	_, err = orm.New(nil).WithCatalog(rt.Symbols).AddInstruments(context.Background(), nil)
+	_, err = orm.NewWithStorage(nil, orm.NewStorage(nil, true, "test:runtime-quest")).WithCatalog(rt.Symbols).AddInstruments(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "no recovery directory") {
 		t.Fatalf("explicit runtime without DataDir used legacy recovery root: %v", err)
 	}

@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strconv"
 	"testing"
+
+	"github.com/banbox/banbot/orm/qdbx"
 )
 
 const (
@@ -21,7 +23,7 @@ func TestSIDAllocationProcessLeaseHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "exsymbol_sid")
+	release, acquired, err := qdbx.TryLock(root, "exsymbol_sid", qdbx.LockExclusive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestSIDAllocationProcessLeaseHelper(t *testing.T) {
 
 func TestSIDAllocationProcessLeaseAcrossProcesses(t *testing.T) {
 	root := t.TempDir()
-	release, acquired, err := tryAcquireCompactProcessExclusiveLock(root, "exsymbol_sid")
+	release, acquired, err := qdbx.TryLock(root, "exsymbol_sid", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("parent SID lease failed: acquired=%v err=%v", acquired, err)
 	}

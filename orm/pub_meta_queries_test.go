@@ -8,15 +8,8 @@ import (
 )
 
 func TestDelInsKlineQuestDBUsesCurrentSchema(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	oldQuestDB := IsQuestDB
-	IsQuestDB = true
-	defer func() {
-		IsQuestDB = oldQuestDB
-	}()
-
 	db := &repairDBStub{}
-	q := New(db)
+	q := testQueries(t, db, true)
 	err := q.DelInsKline(context.Background(), 1, "1m", time.Unix(0, 0).UTC())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

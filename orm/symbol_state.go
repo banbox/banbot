@@ -36,6 +36,13 @@ type SIDAllocator struct {
 	recoveryRoots       map[string]struct{}
 }
 
+// NewSIDAllocator creates an allocator with no storage namespace: it hands out ids in memory only. It is what
+// catalogs that are not bound to storage use; BindStorage of the owning catalog (or NewSIDAllocatorForStorage)
+// gives an allocator its namespace.
+func NewSIDAllocator() *SIDAllocator {
+	return newSIDAllocator("", "")
+}
+
 // NewSIDAllocatorForNamespace creates an allocator whose reservations are
 // owned by one storage namespace. Its process lease and pending ledger are
 // derived from that namespace, not from the current runtime DataDir.

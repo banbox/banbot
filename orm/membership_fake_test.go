@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -278,16 +277,9 @@ func (db *memFakeDB) CopyFrom(context.Context, pgx.Identifier, []string, pgx.Cop
 // QuestDB wait.
 func newMemTestQueries(t *testing.T, quest bool, waitChecks int) (*Queries, *memFakeDB) {
 	t.Helper()
-	installMetadataVersionTestRoot(t)
-	installQuestWaitScript(t, waitChecks)
-	installCompactWaitScript(t, waitChecks)
-	previous := IsQuestDB
-	IsQuestDB = quest
-	t.Cleanup(func() { IsQuestDB = previous })
 	db := newMemFakeDB(quest)
-	identity := fmt.Sprintf("test:%s:%p:%d", t.Name(), db, time.Now().UnixNano())
-	storage := &Storage{questDB: quest, identity: identity, testDB: db}
-	t.Cleanup(func() { _ = os.RemoveAll(storage.ProcessLockRoot()) })
+	storage := testStorage(t, quest, withScriptedPoll(waitChecks))
+	storage.testDB = db
 	return storage.NewQueries(db), db
 }
 

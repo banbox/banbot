@@ -35,6 +35,14 @@ func memCatalogQueries(t *testing.T, c *Catalog) *CatalogQueries {
 	return NewCatalogQueries(q.WithSeriesCatalog(c), c)
 }
 
+// testCatalogOnStorage is a catalog of the venue with its own SID allocator on storage (one storage identity).
+func testCatalogOnStorage(t testing.TB, storage *Storage, venue string) *Catalog {
+	t.Helper()
+	allocator := NewSIDAllocatorForStorage(storage.identity, "")
+	t.Cleanup(func() { _ = os.RemoveAll(allocator.sharedReservationRoot()) })
+	return NewCatalogWithStorage(storage, allocator, venue)
+}
+
 // showPending makes every written row of the in-memory QuestDB master visible (the WAL caught up).
 func (d *memInstrumentDB) showPending() {
 	d.mu.Lock()
@@ -204,7 +212,7 @@ func TestUpdateInstrumentUnknownSIDAndUncachedInstrument(t *testing.T) {
 	for _, quest := range []bool{false, true} {
 		t.Run(backendName(quest), func(t *testing.T) {
 			c, db := newMemCatalog(t, quest, "binance")
-			fastQuestWaits(t, 20*time.Millisecond)
+			fastQuestWaits(c, 20*time.Millisecond)
 			db.seed(&Instrument{ID: 4, Scope: "binance", Symbol: "SOL/USDT", Tick: 0.01})
 			cq := memCatalogQueries(t, c)
 			if err := cq.SetListMS(context.Background(), SetListMSParams{ID: 99, ListMs: 1}); err == nil || !strings.Contains(err.Error(), "sid 99") {
@@ -239,7 +247,7 @@ func TestUpdateInstrumentUnknownSIDAndUncachedInstrument(t *testing.T) {
 func TestUpdateInstrumentQuestVisibilityTimeoutKeepsWrittenVersion(t *testing.T) {
 	c, db := newMemCatalog(t, true, "binance")
 	seedMemCatalog(t, c, db, &Instrument{ID: 1, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.01, ListMs: 100})
-	fastQuestWaits(t, 30*time.Millisecond)
+	fastQuestWaits(c, 30*time.Millisecond)
 	cq := memCatalogQueries(t, c)
 	old := c.BySID(1)
 	db.Lag = -1 // rows written from now on never become visible
@@ -290,16 +298,9 @@ func TestUpdateInstrumentQuestVisibilityTimeoutKeepsWrittenVersion(t *testing.T)
 func TestUpdateInstrumentQuestWaitsUntilVersionIsVisible(t *testing.T) {
 	c, db := newMemCatalog(t, true, "binance")
 	seedMemCatalog(t, c, db, &Instrument{ID: 1, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.01})
-	fastQuestWaits(t, 5*time.Second)
+	fastQuestWaits(c, 5*time.Second)
 	polls := 0
-	oldWait := questWaitForCondition
-	questWaitForCondition = func(ctx context.Context, timeout, interval time.Duration, check func() (bool, error)) (bool, error) {
-		return oldWait(ctx, timeout, interval, func() (bool, error) {
-			polls++
-			return check()
-		})
-	}
-	t.Cleanup(func() { questWaitForCondition = oldWait })
+	countQuestPolls(c, &polls)
 	cq := memCatalogQueries(t, c)
 	db.Lag = 4
 
@@ -327,7 +328,7 @@ func TestUpdateInstrumentQuestWaitsUntilVersionIsVisible(t *testing.T) {
 // when it never shows nothing is written.
 func TestUpdateInstrumentQuestWaitsForTheCurrentRow(t *testing.T) {
 	c, db := newMemCatalog(t, true, "binance")
-	fastQuestWaits(t, 30*time.Millisecond)
+	fastQuestWaits(c, 30*time.Millisecond)
 	cq := memCatalogQueries(t, c)
 	db.seed(&Instrument{ID: 1, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.01})
 	db.vers[0].wait = -1
@@ -451,7 +452,7 @@ func TestSaveAliasesSkipsUnchangedAndUpsertsChanged(t *testing.T) {
 func TestSaveAliasesQuestVisibilityTimeoutKeepsWrittenRows(t *testing.T) {
 	c, db := newMemCatalog(t, true, "tushare")
 	seedMemCatalog(t, c, db, &Instrument{ID: 1, Scope: "XSHE", Symbol: "000022.SZ", Asset: banexg.AssetStock, Quote: "CNY"})
-	fastQuestWaits(t, 30*time.Millisecond)
+	fastQuestWaits(c, 30*time.Millisecond)
 	cq := memCatalogQueries(t, c)
 	db.Lag = -1
 	aliases := []*SymbolAlias{{Sid: 1, Source: "tushare", RawID: "000022"}, {Sid: 1, Source: "wind", RawID: "000022.SZ"}}
@@ -496,16 +497,9 @@ func TestSaveAliasesQuestVisibilityTimeoutKeepsWrittenRows(t *testing.T) {
 func TestSaveAliasesQuestWaitsUntilRowsAreVisible(t *testing.T) {
 	c, db := newMemCatalog(t, true, "tushare")
 	seedMemCatalog(t, c, db, &Instrument{ID: 1, Scope: "XSHE", Symbol: "000022.SZ", Asset: banexg.AssetStock, Quote: "CNY"})
-	fastQuestWaits(t, 5*time.Second)
+	fastQuestWaits(c, 5*time.Second)
 	polls := 0
-	oldWait := questWaitForCondition
-	questWaitForCondition = func(ctx context.Context, timeout, interval time.Duration, check func() (bool, error)) (bool, error) {
-		return oldWait(ctx, timeout, interval, func() (bool, error) {
-			polls++
-			return check()
-		})
-	}
-	t.Cleanup(func() { questWaitForCondition = oldWait })
+	countQuestPolls(c, &polls)
 	cq := memCatalogQueries(t, c)
 	db.Lag = 3
 	if err := cq.SaveAliases(context.Background(), []*SymbolAlias{{Sid: 1, Source: "tushare", RawID: "000022"}, {Sid: 1, Source: "wind", RawID: "000022.SZ"}}); err != nil {
@@ -565,7 +559,7 @@ func TestDelInstrumentWritesTombstone(t *testing.T) {
 // (TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity covers the same path with a scripted database.)
 func TestAddInstrumentsQuestVisibilityTimeoutKeepsRecoveryMarker(t *testing.T) {
 	c, db := newMemCatalog(t, true, "binance")
-	fastQuestWaits(t, 30*time.Millisecond)
+	fastQuestWaits(c, 30*time.Millisecond)
 	db.Lag = -1
 	arg := []*Instrument{{Scope: "binance", Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Tick: 0.01}}
 	markerGlob := filepath.Join(c.recoveryRoot, "exsymbol-*.pending.json")
@@ -662,11 +656,11 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 		}
 	}
 
-	oldQuest := IsQuestDB
-	IsQuestDB = false
-	defer func() { IsQuestDB = oldQuest }()
-	c := NewCatalogWithAllocatorForVenue(NewSIDAllocator(), "alpaca")
-	cq := New(tx).WithCatalog(c)
+	storage := testStorage(t, false)
+	storage.testDB = tx
+	pgq := storage.NewQueries(tx)
+	c := testCatalogOnStorage(t, storage, "alpaca")
+	cq := pgq.WithCatalog(c)
 	fixtures := instrumentFixtures()
 	var adds []*Instrument
 	for _, fx := range fixtures {
@@ -706,8 +700,8 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 	// the same identity again (another venue reporting the same listed instrument) returns the stored sid
 	aapl := c.Get("XNAS", "AAPL.US")
 	again := &Instrument{Scope: "XNAS", Symbol: "AAPL.US", Asset: banexg.AssetStock, Quote: "USD", Tick: 5}
-	other := NewCatalogWithAllocatorForVenue(NewSIDAllocator(), "ibkr")
-	if n, err := New(tx).WithCatalog(other).AddInstruments(ctx, []*Instrument{again}); err != nil || n != 1 {
+	other := testCatalogOnStorage(t, storage, "ibkr")
+	if n, err := pgq.WithCatalog(other).AddInstruments(ctx, []*Instrument{again}); err != nil || n != 1 {
 		t.Fatalf("adding a stored identity = (%d, %v)", n, err)
 	}
 	if got := other.Get("XNAS", "AAPL.US"); got == nil || got.ID != aapl.ID || got.Tick != aapl.Tick || !got.SameFacts(aapl) {
@@ -781,8 +775,8 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 		t.Fatalf("ibkr aliases after the upsert = %+v %v", stored, err)
 	}
 	// LoadVenue: a venue sees the instruments it has an alias for, whatever their scope
-	ibkr := NewCatalogWithAllocatorForVenue(NewSIDAllocator(), "ibkr")
-	if err := New(tx).WithCatalog(ibkr).LoadVenue("ibkr"); err != nil {
+	ibkr := testCatalogOnStorage(t, storage, "ibkr")
+	if err := pgq.WithCatalog(ibkr).LoadVenue("ibkr"); err != nil {
 		t.Fatal(err)
 	}
 	if ibkr.SymbolCount() != 2 {

@@ -1148,14 +1148,14 @@ func TestRegisteredSourceLookupsStayActivationFree(t *testing.T) {
 
 func TestEnsureSeriesRangeTimescale(t *testing.T) {
 	testutil.RequireIntegration(t)
-	initSeriesSourceTestApp(t, mustFindSeriesSourceConfig(t, "config.local.yml"))
-	runEnsureSeriesRangeTest(t, "timescale")
+	storage := initSeriesSourceTestApp(t, mustFindSeriesSourceConfig(t, "config.local.yml"))
+	runEnsureSeriesRangeTest(t, "timescale", storage)
 }
 
 func TestEnsureSeriesRangeQuestDB(t *testing.T) {
 	testutil.RequireIntegration(t)
-	initSeriesSourceTestApp(t, mustFindSeriesSourceConfig(t, "config.yml"))
-	runEnsureSeriesRangeTest(t, "quest")
+	storage := initSeriesSourceTestApp(t, mustFindSeriesSourceConfig(t, "config.yml"))
+	runEnsureSeriesRangeTest(t, "quest", storage)
 }
 
 func mustFindSeriesSourceConfig(t *testing.T, name string) string {
@@ -1178,7 +1178,7 @@ func mustFindSeriesSourceConfig(t *testing.T, name string) string {
 	return ""
 }
 
-func runEnsureSeriesRangeTest(t *testing.T, backend string) {
+func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *orm.Storage) {
 	t.Helper()
 	now := time.Now().UnixNano()
 	info := &orm.SeriesInfo{
@@ -1215,7 +1215,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string) {
 		TimeFrame: info.TimeFrame,
 	}
 	ctx := context.Background()
-	catalog, repo := NewDataSourceCatalog(), orm.DefaultSeriesRepo()
+	catalog, repo := NewDataSourceCatalog(), orm.NewSeriesRepo(storage)
 	if err := catalog.EnsureSeriesRange(ctx, repo, src, sub, startMS, startMS+172_800_000); err != nil {
 		t.Fatalf("EnsureSeriesRange failed: %v", err)
 	}
@@ -1255,7 +1255,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string) {
 	})
 }
 
-func initSeriesSourceTestApp(t *testing.T, cfgPath string) {
+func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
 	t.Helper()
 	var args config.CmdArgs
 	args.NoDefault = true
@@ -1269,9 +1269,15 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) {
 		t.Fatalf("markets setup failed: %v", err)
 	}
 	t.Cleanup(markets.Close)
-	orm.SetDefaultConfig(snapshot.View())
-	t.Cleanup(func() { orm.SetDefaultConfig(nil) })
-	if err := orm.Setup(); err != nil {
-		t.Fatalf("Setup failed: %v", err)
+	cfg := snapshot.View()
+	ctx := context.Background()
+	storage, openErr := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	if openErr != nil {
+		t.Fatalf("OpenStorage failed: %v", openErr)
 	}
+	t.Cleanup(storage.Close)
+	if err := storage.EnsureSchema(ctx, cfg.Database); err != nil {
+		t.Fatalf("EnsureSchema failed: %v", err)
+	}
+	return storage
 }

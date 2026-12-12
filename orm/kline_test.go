@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
@@ -64,7 +65,7 @@ func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T)
 	db := &klineSyncTestDB{}
 	factoryCalled := false
 	err := SyncKlineTFsWithDeps(&config.CmdArgs{Pairs: []string{"MISSING/USDT"}}, KlineSyncDeps{
-		Queries: New(db),
+		Queries: testQueries(t, db, false),
 		Symbols: []*Instrument{{ID: 1, Scope: "first", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 		ExchangeFactory: func(context.Context, string, string) (banexg.BanExchange, *errs.Error) {
 			factoryCalled = true
@@ -83,7 +84,7 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 	db := &klineSyncTestDB{}
 	var calls []string
 	err := SyncKlineTFsWithDeps(&config.CmdArgs{Force: true}, KlineSyncDeps{
-		Queries: New(db),
+		Queries: testQueries(t, db, false),
 		Symbols: []*Instrument{
 			{ID: 1, Scope: "first", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 			{ID: 2, Scope: "second", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
@@ -105,15 +106,75 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 	}
 }
 
-// integrationSymbols is the symbol catalog shared by this package's gated
-// integration tests; it is bound to nothing but the storage opened by initApp.
+// integrationSymbols is the symbol catalog shared by this package's gated integration tests; useIntegrationStorage
+// rebinds it to the storage a test opened.
 var integrationSymbols = NewCatalog()
+
+// integrationStorage and integrationCfg are the database and configuration the gated integration tests of this
+// package run against (set by initApp or useIntegrationStorage).
+var (
+	integrationStorage *Storage
+	integrationCfg     *config.Config
+)
+
+// integrationConfig is the configuration of the running integration test; an empty one outside initApp.
+func integrationConfig() *config.Config {
+	if integrationCfg != nil {
+		return integrationCfg
+	}
+	return &config.Config{}
+}
+
+// useIntegrationStorage makes storage the database of the integration helpers for the rest of the test.
+func useIntegrationStorage(t testing.TB, storage *Storage, cfg *config.Config, dataDir string) {
+	t.Helper()
+	prevStorage, prevCfg, prevSymbols := integrationStorage, integrationCfg, integrationSymbols
+	integrationStorage, integrationCfg = storage, cfg
+	integrationSymbols = NewCatalogWithStorage(storage, nil, "")
+	t.Cleanup(func() {
+		integrationStorage, integrationCfg, integrationSymbols = prevStorage, prevCfg, prevSymbols
+	})
+	if dataDir != "" {
+		if err := BindExSymbolRecoveryDir(integrationSymbols, dataDir); err != nil {
+			t.Fatalf("bind exsymbol recovery dir: %v", err)
+		}
+	}
+}
+
+// openIntegrationPg opens the TimescaleDB the integration switch names (skips without one) as the integration
+// storage.
+func openIntegrationPg(t *testing.T) *Storage {
+	t.Helper()
+	storage, dataDir := realDBOpen(t, realDBPgEnv, "timescale")
+	useIntegrationStorage(t, storage, &config.Config{}, dataDir)
+	return storage
+}
+
+// integrationConn acquires a connection of the integration storage with the runtime options of the integration
+// configuration, the integration catalog and exchange bound.
+func integrationConn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error) {
+	q, conn, err := integrationStorage.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	options := NewKlineRuntimeOptions(&core.State{}, integrationConfig(), time.Now().UnixMilli(), integrationStorage)
+	q = q.WithKlineRuntimeOptions(options).WithSeriesCatalog(integrationSymbols)
+	if testExchange != nil {
+		q = q.WithExchange(testExchange)
+	}
+	return q, conn, nil
+}
+
+// integrationMarketLoad is the MarketLoad of the integration configuration.
+func integrationMarketLoad() MarketLoad {
+	return MarketLoad{Config: integrationConfig(), DataDir: config.GetDataDirSafe(), Core: &core.State{}}
+}
 
 // loadIntegrationSymbols reads every stored exchange's symbols into
 // integrationSymbols.
 func loadIntegrationSymbols() *errs.Error {
 	ctx := context.Background()
-	sess, conn, err := Conn(ctx)
+	sess, conn, err := integrationConn(ctx)
 	if err != nil {
 		return err
 	}
@@ -130,6 +191,8 @@ func loadIntegrationSymbols() *errs.Error {
 	return nil
 }
 
+// initApp opens the configured (or hermetic) database as the integration storage and builds the integration
+// exchange from the same configuration.
 func initApp() *errs.Error {
 	var args config.CmdArgs
 	dataDir := config.GetDataDirSafe()
@@ -141,15 +204,24 @@ func initApp() *errs.Error {
 	if err != nil {
 		return err
 	}
-	SetDefaultConfig(snapshot.View())
+	cfg := snapshot.View()
 	args.SetLog(true)
+	integrationCfg = cfg
 	err = setupTestExchange()
 	if err != nil {
 		return err
 	}
-	if err = Setup(); err != nil {
+	ctx := context.Background()
+	storage, err := OpenStorage(ctx, cfg.Database, dataDir)
+	if err != nil {
 		return err
 	}
+	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+		storage.Close()
+		return err
+	}
+	integrationStorage = storage
+	integrationSymbols = NewCatalogWithStorage(storage, nil, "")
 	// QuestDB writes of the instrument master need a recovery directory, as runtime.New binds one
 	if err_ := BindExSymbolRecoveryDir(integrationSymbols, dataDir); err_ != nil {
 		return errs.New(core.ErrBadConfig, err_)
@@ -163,7 +235,7 @@ func TestGetKrange(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	sess, conn, err := Conn(nil)
+	sess, conn, err := integrationConn(context.Background())
 	if err != nil {
 		panic(err)
 	}
@@ -256,18 +328,17 @@ func TestBuildQuestRewriteSQLUsesTableColumnSchemaProperties(t *testing.T) {
 }
 
 func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	const table = "bar_crypto_1m"
-	tableLock := cptState.getTableLock(table)
-	tableLock.RLock()
+	releaseRead, rerr := storage.lockTableRead(context.Background(), table)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
 	released := false
 	t.Cleanup(func() {
 		if !released {
-			tableLock.RUnlock()
+			releaseRead()
 		}
 	})
 
@@ -275,9 +346,11 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	writerAcquired := make(chan struct{})
 	go func() {
 		close(writerStarted)
-		tableLock.Lock()
+		releaseWrite, err := storage.tableLocks().Exclusive(context.Background(), table)
 		close(writerAcquired)
-		tableLock.Unlock()
+		if err == nil {
+			_ = releaseWrite()
+		}
 	}()
 	<-writerStarted
 	time.Sleep(10 * time.Millisecond)
@@ -289,7 +362,7 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	}}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		_, err := New(db).insertKLinesLocked("1m", 7, []*banexg.Kline{{Time: 1_700_000_000_000}})
+		_, err := storage.NewQueries(db).WithKlineRuntimeOptions(testKlineOptions(storage)).insertKLinesLocked("1m", 7, []*banexg.Kline{{Time: 1_700_000_000_000}})
 		done <- err
 	}()
 	select {
@@ -303,7 +376,7 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	if execs != 1 {
 		t.Fatalf("expected one insert statement, got %d", execs)
 	}
-	tableLock.RUnlock()
+	releaseRead()
 	released = true
 	select {
 	case <-writerAcquired:
@@ -313,18 +386,17 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 }
 
 func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	const table = "bar_crypto_1m"
-	tableLock := cptState.getTableLock(table)
-	tableLock.RLock()
+	releaseRead, rerr := storage.lockTableRead(context.Background(), table)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
 	released := false
 	t.Cleanup(func() {
 		if !released {
-			tableLock.RUnlock()
+			releaseRead()
 		}
 	})
 
@@ -332,9 +404,11 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	writerAcquired := make(chan struct{})
 	go func() {
 		close(writerStarted)
-		tableLock.Lock()
+		releaseWrite, err := storage.tableLocks().Exclusive(context.Background(), table)
 		close(writerAcquired)
-		tableLock.Unlock()
+		if err == nil {
+			_ = releaseWrite()
+		}
 	}()
 	<-writerStarted
 	time.Sleep(10 * time.Millisecond)
@@ -346,7 +420,7 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	}}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		_, err := New(db).insertOHLCVRowsLocked(BarFamilyByName(BarFamilyCrypto), "1m", []*DataSeries{{
+		_, err := storage.NewQueries(db).WithKlineRuntimeOptions(testKlineOptions(storage)).insertOHLCVRowsLocked(BarFamilyByName(BarFamilyCrypto), "1m", []*DataSeries{{
 			Sid: 7, TimeMS: 1_700_000_000_000,
 			Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0},
 		}})
@@ -363,7 +437,7 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	if execs != 1 {
 		t.Fatalf("expected one insert statement, got %d", execs)
 	}
-	tableLock.RUnlock()
+	releaseRead()
 	released = true
 	select {
 	case <-writerAcquired:

@@ -22,8 +22,7 @@ type rollFakeEnv struct {
 func newRollFakeEnv(t *testing.T, quest bool) *rollFakeEnv {
 	t.Helper()
 	env := &rollFakeEnv{adjTestEnv: newAdjTestEnv(t, quest, 5), cal: rollCal(t), days: rollDays(t, 40), bars: map[int32][]RollBar{}}
-	old := rollReadBars
-	rollReadBars = func(_ context.Context, _ *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error) {
+	env.storage.opts.Hooks.RollReadBars = func(_ context.Context, _ *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error) {
 		var out []RollBar
 		for _, b := range env.bars[ins.ID] {
 			if b.DayMS < endMS {
@@ -32,7 +31,6 @@ func newRollFakeEnv(t *testing.T, quest bool) *rollFakeEnv {
 		}
 		return out, nil
 	}
-	t.Cleanup(func() { rollReadBars = old })
 	env.cont = testBindCalendar(env.catalog, &Instrument{ID: 100, Scope: "XR", Asset: banexg.AssetFuture, Kind: KindFuture,
 		Symbol: "rb", Product: "rb", Combined: true, Quote: "CNY"}, "XR-cal", env.cal)
 	return env
@@ -372,8 +370,7 @@ func TestRollInputGapsListsContractsWithoutTheDaysBar(t *testing.T) {
 	adjBothBackends(t, func(t *testing.T, quest bool) {
 		env := newRollFakeEnv(t, quest)
 		a, b := env.contract(1, "rb2403", "2024-03-29"), env.contract(2, "rb2405", "2024-05-15")
-		old := rollHasBar
-		rollHasBar = func(_ context.Context, _ *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error) {
+		env.storage.opts.Hooks.RollHasBar = func(_ context.Context, _ *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error) {
 			for _, bar := range env.bars[ins.ID] {
 				if bar.DayMS == dayMS {
 					return true, nil
@@ -381,7 +378,6 @@ func TestRollInputGapsListsContractsWithoutTheDaysBar(t *testing.T) {
 			}
 			return false, nil
 		}
-		t.Cleanup(func() { rollHasBar = old })
 		env.put(a, 0, rollConst(10, 100, 100, 100)...)
 		env.put(b, 0, rollConst(9, 110, 10, 10)...) // B lacks the 10th day
 		day := env.days[9]

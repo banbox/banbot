@@ -14,7 +14,7 @@ var testExchange banexg.BanExchange
 
 // setupTestExchange builds testExchange from the loaded configuration: the data venue of its only market.
 func setupTestExchange() *errs.Error {
-	cfg := DefaultConfig()
+	cfg := integrationConfig()
 	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env})
 	if err != nil {
 		return err
@@ -31,7 +31,7 @@ func setupTestExchange() *errs.Error {
 // newTestExchange builds an explicit exchange session for the given venue
 // and market type, reusing the venue options of the loaded configuration.
 func newTestExchange(name, market string) (banexg.BanExchange, *errs.Error) {
-	cfg := *DefaultConfig()
+	cfg := *integrationConfig()
 	cfg.Markets = config.SingleMarket("test", name, market)
 	markets, err := exg.NewMarkets(&cfg, exg.MarketOptions{Env: cfg.Env})
 	if err != nil {

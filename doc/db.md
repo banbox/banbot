@@ -11,7 +11,7 @@
 | UI 任务 | ormu 的 SQLite |
 | 多策略共享执行 | execution Store/MemoryStore/SQL ledger；不属于时序表 |
 
-`orm.OpenStorage(ctx, databaseConfig, dataDir)` 建立显式连接依赖；创建该资源的入口负责 Close，Runtime 只借用。`orm.Catalog` 管理所属品种索引，SID 由进程共享的 `SIDAllocator` 分配，品种身份是 `(scope, symbol)`（见 [runtime_context.md](runtime_context.md) 第 2 节）。包级 `orm.Setup`/`orm.Conn` 只服务无 Runtime 的维护入口，不是跨 Runtime 的状态访问方式。
+`orm.OpenStorage(ctx, databaseConfig, dataDir)` 建立显式连接依赖；创建该资源的入口负责 Close，Runtime 只借用。`orm.Catalog` 管理所属品种索引，SID 由进程共享的 `SIDAllocator` 分配，品种身份是 `(scope, symbol)`（见 [runtime_context.md](runtime_context.md) 第 2 节）。orm 没有包级默认存储：连接池、表租约、压缩状态、写入/同步锁与建库标记都属于 `Storage`，无 Runtime 的维护命令同样先 `OpenStorage`。
 
 ## 2. 配置和 schema
 
@@ -65,7 +65,7 @@ QuestDB WAL 是异步写后读模型，成功 INSERT 或 CREATE TABLE AS 不等�
 
 自定义序列删除先将目标覆盖范围标记为无有效数据，读取按有效 sranges 过滤。当前删除命中比例达到 50% 才整理物理表。TimescaleDB 可事务内物理删除；QuestDB 重写必须验证替换表与预期快照相符，之后才 DROP/RENAME。写前后快照、恢复标记与锁由相关仓储维护；超时保留标记，不能因为第一读为空清除恢复状态或删除旧表。
 
-相关实现为 orm/questdb_visibility.go、questdb_visibility_test.go、series_repo.go、srange.go、exsymbol_recovery.go。修改可见性/替换逻辑时必须有超时/轮询或删除前验证专项回归。
+相关实现集中在 orm/qdbx（`Visibility` 可见性等待与 `TimeoutError`、`Swapper` 的 `VerifiedPlan` 替换、`IntentStore` 恢复标记、`TableLocks`），业务侧入口为 orm/kline_visibility.go、compact.go、series_repo.go、srange.go、exsymbol_recovery.go。修改可见性/替换逻辑时必须有超时/轮询或删除前验证专项回归。
 
 ## 7. 数据迁移与验证
 

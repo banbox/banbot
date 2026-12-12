@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -208,13 +209,8 @@ func (db *calendarFakeDB) execs(table string) int {
 
 func newCalendarTestQueries(t *testing.T, quest bool, waitChecks int) (*Queries, *calendarFakeDB) {
 	t.Helper()
-	installMetadataVersionTestRoot(t)
-	installQuestWaitScript(t, waitChecks)
-	previous := IsQuestDB
-	IsQuestDB = quest
-	t.Cleanup(func() { IsQuestDB = previous })
 	db := newCalendarFakeDB(quest)
-	return New(db), db
+	return testQueries(t, db, quest, withScriptedPoll(waitChecks)), db
 }
 
 // calendarTestDay is a 09:30-11:30 + 13:00-15:00 Shanghai day.
@@ -536,10 +532,13 @@ func TestCalendarTablesAreRegisteredForBothBackends(t *testing.T) {
 // TestCalendarStoreIntegration runs the store against the configured database (QuestDB or TimescaleDB).
 func TestCalendarStoreIntegration(t *testing.T) {
 	testutil.RequireIntegration(t)
-	if err := initApp(); err != nil {
-		t.Fatalf("initApp failed: %v", err)
+	var storage *Storage
+	if os.Getenv(realDBPgEnv) != "" {
+		storage, _ = realDBOpen(t, realDBPgEnv, "timescale")
+	} else {
+		storage, _ = realDBOpen(t, realDBQuestEnv, "questdb")
 	}
-	store := NewCalendarStore(CurrentStorage())
+	store := NewCalendarStore(storage)
 	ctx := context.Background()
 	id := "TEST" + time.Now().UTC().Format("150405.000000")
 	first := calendarTestUpdate(20240101, 20240105, 20240102, 20240103, 20240104, 20240105)

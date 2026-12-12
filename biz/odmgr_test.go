@@ -14,10 +14,11 @@ import (
 
 func TestOrmQueries(t *testing.T) {
 	testutil.RequireIntegration(t)
-	_, err := initApp()
+	_, storage, err := initApp()
 	if err != nil {
 		panic(err)
 	}
+	defer storage.Close()
 
 	// 固定测试1000次
 	totalTests := 1000

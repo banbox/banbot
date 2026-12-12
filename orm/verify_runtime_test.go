@@ -24,7 +24,7 @@ func TestVerifyDataRangesRequiresExplicitDependencies(t *testing.T) {
 	if _, err := VerifyDataRangesWithQueries(nil, NewCatalog(), &VerifyArgs{}); err == nil {
 		t.Fatal("nil queries were accepted")
 	}
-	if _, err := VerifyDataRangesWithQueries(New(nil), nil, &VerifyArgs{}); err == nil {
+	if _, err := VerifyDataRangesWithQueries(testQueries(t, nil, false), nil, &VerifyArgs{}); err == nil {
 		t.Fatal("nil symbol state was accepted")
 	}
 }

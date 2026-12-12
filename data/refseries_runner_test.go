@@ -235,9 +235,6 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
-	previous := orm.IsQuestDB
-	orm.IsQuestDB = storage.IsQuestDB()
-	t.Cleanup(func() { orm.IsQuestDB = previous })
 
 	run := strings.ToUpper(strconv.FormatInt(time.Now().UnixNano(), 36))
 	d := refDay

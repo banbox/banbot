@@ -1,6 +1,10 @@
 package biz
 
 import (
+	"context"
+	"strings"
+	"testing"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
@@ -12,13 +16,11 @@ import (
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	ta "github.com/banbox/banta"
-	"strings"
-	"testing"
 )
 
 // initApp loads the process configuration and returns the exchange built from
 // it; the exchange is owned by the caller, not by a package global.
-func initApp() (banexg.BanExchange, *errs.Error) {
+func initApp() (banexg.BanExchange, *orm.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
@@ -26,32 +28,41 @@ func initApp() (banexg.BanExchange, *errs.Error) {
 	}
 	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	args.SetLog(true)
 	cfg := snapshot.View()
 	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	market, err := markets.Sole("strategy run test")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	orm.SetDefaultConfig(cfg)
-	return market.DataExchange(), orm.Setup()
+	ctx := context.Background()
+	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+		storage.Close()
+		return nil, nil, err
+	}
+	return market.DataExchange(), storage, nil
 }
 
 func TestStratRun(t *testing.T) {
 	testutil.RequireIntegration(t)
-	exchange, err := initApp()
+	exchange, storage, err := initApp()
 	if err != nil {
 		panic(err)
 	}
+	defer storage.Close()
 	info := exchange.Info()
 	exgName, market := info.ID, info.MarketType
-	symbols := orm.NewCatalogForVenue(exgName)
-	_, err = orm.LoadMarketsWithSymbolState(symbols, exchange, false)
+	symbols := orm.NewCatalogWithStorage(storage, nil, exgName)
+	_, err = orm.LoadMarkets(symbols, exchange, false, orm.MarketLoad{})
 	if err != nil {
 		// the test loads the live exchange market list: an unreachable or geo-blocked venue is no code failure
 		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {
@@ -73,7 +84,7 @@ func TestStratRun(t *testing.T) {
 	}
 	accJobs := make(map[string]map[string]*strat.StratJob)
 	envs := make(map[string]*ta.BarEnv)
-	if err = orm.EnsureCurSymbolsWithSymbolState(symbols, exchange, pairs); err != nil {
+	if err = orm.EnsureCurSymbolsWithRuntimeConfig(symbols, exchange, pairs, nil, "", nil); err != nil {
 		panic(err)
 	}
 	for _, symbol := range pairs {

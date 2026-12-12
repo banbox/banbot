@@ -75,7 +75,7 @@ func (db *metadataMigrationDB) Exec(_ context.Context, sql string, args ...any) 
 func TestQuestMetadataMigrationFreshAndUpgrade(t *testing.T) {
 	for _, start := range []int64{0, 4} {
 		db := &metadataMigrationDB{exists: start == 4}
-		got, err := applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, start)
+		got, err := testStorage(t, true).applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, start)
 		if err != nil || got != questLatestMigration || !db.barColumn || db.addCount != 1 {
 			t.Fatalf("migration from %d: version=%d bar_ts=%v adds=%d err=%v", start, got, db.barColumn, db.addCount, err)
 		}
@@ -84,11 +84,11 @@ func TestQuestMetadataMigrationFreshAndUpgrade(t *testing.T) {
 
 func TestQuestMetadataMigrationResumesAfterAddBeforeVersionMarker(t *testing.T) {
 	db := &metadataMigrationDB{exists: true, failMarker: true}
-	got, err := applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 4)
+	got, err := testStorage(t, true).applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 4)
 	if err == nil || got != 4 || !db.barColumn || len(db.versions) != 0 {
 		t.Fatalf("interrupted ADD: version=%d column=%v versions=%v err=%v", got, db.barColumn, db.versions, err)
 	}
-	got, err = applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 4)
+	got, err = testStorage(t, true).applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 4)
 	if err != nil || got != questLatestMigration || db.addCount != 2 || !slices.Equal(db.versions, []int64{5, 6, 7, 8, 9}) {
 		t.Fatalf("retry ADD: version=%d adds=%d versions=%v err=%v", got, db.addCount, db.versions, err)
 	}
@@ -97,7 +97,7 @@ func TestQuestMetadataMigrationResumesAfterAddBeforeVersionMarker(t *testing.T) 
 func TestQuestMetadataMigrationDoesNotRecordFailedDDL(t *testing.T) {
 	want := errors.New("column 'bar_ts' cannot be added: permission denied")
 	db := &metadataMigrationDB{exists: true, ddlErr: want}
-	got, err := applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 4)
+	got, err := testStorage(t, true).applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, 4)
 	if !errors.Is(err, want) || got != 4 || db.barColumn || len(db.versions) != 0 {
 		t.Fatalf("failed ADD accepted: version=%d column=%v versions=%v err=%v", got, db.barColumn, db.versions, err)
 	}
@@ -105,7 +105,7 @@ func TestQuestMetadataMigrationDoesNotRecordFailedDDL(t *testing.T) {
 
 func TestQuestMetadataEnsureCreatesCurrentSchemaAfterTableLoss(t *testing.T) {
 	db := &metadataMigrationDB{}
-	got, err := applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, questLatestMigration)
+	got, err := testStorage(t, true).applyQuestDBMigrations(context.Background(), db, ddlQdbMigrations, questLatestMigration)
 	if err != nil || got != questLatestMigration || db.exists {
 		t.Fatalf("already applied migration replayed: version=%d exists=%v err=%v", got, db.exists, err)
 	}
@@ -137,7 +137,7 @@ func TestQuestMetadataMigrationContinuesAfterDuplicateAndRetainsLaterFailure(t *
 			}
 			return pgconn.CommandTag{}, nil
 		}}
-		got, err := applyQuestDBMigrations(context.Background(), db, ddl, 5)
+		got, err := testStorage(t, true).applyQuestDBMigrations(context.Background(), db, ddl, 5)
 		if !laterCalled || markerWritten == failLater || (failLater && (!errors.Is(err, want) || got != 5)) || (!failLater && (err != nil || got != 6)) {
 			t.Fatalf("later step skipped/marked despite failure: fail=%v called=%v marker=%v version=%d err=%v", failLater, laterCalled, markerWritten, got, err)
 		}
@@ -149,7 +149,7 @@ func TestQuestMetadataMigrationRejectsNonAddDuplicateError(t *testing.T) {
 	db := &rewriteExecStub{exec: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 		return pgconn.CommandTag{}, want
 	}}
-	got, err := applyQuestDBMigrations(context.Background(), db, "-- version 6\nSELECT 1;", 5)
+	got, err := testStorage(t, true).applyQuestDBMigrations(context.Background(), db, "-- version 6\nSELECT 1;", 5)
 	if got != 5 || !errors.Is(err, want) {
 		t.Fatalf("non-ADD duplicate error ignored: version=%d err=%v", got, err)
 	}

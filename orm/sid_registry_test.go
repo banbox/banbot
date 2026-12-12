@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -216,21 +215,6 @@ func TestSIDRegistryRetriesAfterInitializationFailure(t *testing.T) {
 	}
 	if got != db || attempts != 2 {
 		t.Fatalf("registry retry = db %p, attempts %d; want %p, 2", got, attempts, db)
-	}
-}
-
-func TestExplicitSIDAllocatorDoesNotReadLegacyRegistryConfig(t *testing.T) {
-	previous := DefaultConfig().Database
-	DefaultConfig().Database = &config.DatabaseConfig{SIDRegistryURL: "://invalid"}
-	defer func() { DefaultConfig().Database = previous }()
-
-	allocator := NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir())
-	registry, err := allocator.configuredSIDRegistry()
-	if err != nil {
-		t.Fatalf("explicit allocator consulted legacy registry config: %v", err)
-	}
-	if registry != nil {
-		t.Fatal("explicit allocator unexpectedly inherited a legacy SID registry")
 	}
 }
 
