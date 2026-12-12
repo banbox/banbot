@@ -4,26 +4,15 @@
 
 biz: adjMap  # map
 biz: approvalNotifier  # atomic.Pointer,mutated
-biz: dashboardStreamCount  # atomic.Int64,mutated
-biz: dashboardSubscriptions  # sync.Map,mutated
-biz: dashboardSubscriptionsMu  # sync.Mutex,mutated
-biz: featureGenerators  # map,mutated
-biz: featureGeneratorsMu  # sync.RWMutex,mutated
-biz: hubAccountReaders  # sync.Map,mutated
-biz: hubSettleManagers  # sync.Map,mutated
 biz: hubSystemInfoKeys  # map
-biz: hubTSReaders  # sync.Map,mutated
 biz: killGuard  # mutated
 biz: killSwitchSubOnce  # sync.Once,mutated
 biz: notificationTestBatch  # sync.Mutex,mutated
 biz: openSnapshotPool  # sync.Pool,mutated
 biz: registerConsistencyGobTypes  # sync.Once,mutated
 biz: remoteAuditFileMu  # sync.Mutex,mutated
-biz: remoteAuditWriters  # mutated
 biz: runtimeDepsBindMu  # sync.Mutex,mutated
-biz: scriptControllers  # sync.Map,mutated
 biz: scriptPreAuthDefault  # atomic.Pointer,mutated
-biz: singleAccountSeqs  # sync.Map,mutated
 
 calendar: kindBits  # map
 
