@@ -58,9 +58,9 @@ func Delete(ctx context.Context, qu *ormu.Queries, layout Layout, ids []int64, h
 			return DeleteResult{}, &ArgError{Field: "hashes", Message: fmt.Sprintf("invalid backtest path: %v", err)}
 		}
 		files[path] = fsx.Exists(path)
-		rows, err := qu.FindTasks(ctx, ormu.FindTasksParams{Path: hash})
-		if err != nil {
-			log.Error("FindTasks by hash fail", zap.String("hash", hash), zap.Error(err))
+		rows, findErr := qu.FindTasks(ctx, ormu.FindTasksParams{Path: hash})
+		if findErr != nil {
+			log.Error("FindTasks by hash fail", zap.String("hash", hash), zap.Error(findErr))
 			continue
 		}
 		for _, r := range rows {

@@ -70,4 +70,3 @@ func (p *Project) SourcePath(path string, source bool) (string, error) {
 	}
 	return relative, nil
 }
-
