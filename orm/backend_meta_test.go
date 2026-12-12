@@ -1,9 +1,12 @@
 package orm
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestMetaOpsDialectFragments(t *testing.T) {
@@ -60,5 +63,30 @@ func TestVersionedFingerprintSQL(t *testing.T) {
 	}
 	if got := (&pgBackend{}).FingerprintSQL(adjFactorSpec); got != "SELECT count(*)::bigint, sum(hashtext(sid::text || ':' || sub_id::text || ':' || start_ms::text || ':' || factor::text || ':' || share::text)::bigint)::bigint FROM adj_factors" {
 		t.Fatal(got)
+	}
+}
+
+// A QuestDB rule version that never becomes visible is a read error that keeps the written row; PG has nothing
+// to wait for and does not touch the database.
+func TestAwaitRuleVersionsTimeoutAndPg(t *testing.T) {
+	ins := []*Instrument{{ID: 7, Ver: 1_700_000_000_000_000}}
+	probes := 0
+	quest := testQueries(t, &visibilityDBStub{queryRow: func(sql string, _ ...any) pgx.Row {
+		probes++
+		if !strings.Contains(sql, "FROM instrument_q WHERE sid = $1 AND ts = $2") {
+			t.Errorf("unexpected probe: %s", sql)
+		}
+		return visibilityRowStub{scan: func(dest ...any) error {
+			*dest[0].(**time.Time) = nil // not applied yet
+			return nil
+		}}
+	}}, true, withInstantVisibility())
+	err := quest.backend().AwaitRuleVersions(context.Background(), quest, ins)
+	if err == nil || !strings.Contains(err.Error(), "rule version not visible before timeout: table=instrument_q sid=7") || probes == 0 {
+		t.Fatalf("quest timeout = %v after %d probes", err, probes)
+	}
+	pg := testQueries(t, &visibilityDBStub{}, false)
+	if err := pg.backend().AwaitRuleVersions(context.Background(), pg, ins); err != nil {
+		t.Fatal(err)
 	}
 }

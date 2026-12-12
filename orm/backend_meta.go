@@ -58,6 +58,45 @@ type MetaOps interface {
 	FinAsOfSQL(cols, table, periodIn string, args []any, lower bool, sids []int32, inline bool) (string, []any)
 	// TimeWindowStats reads the row count and the latest ts (unix ms) of table under where.
 	TimeWindowStats(ctx context.Context, q *Queries, table, where string, args []any) (rows, lastMS int64, err error)
+
+	// ---- the instrument master (instrument / instrument_ver on PG, instrument_q on QuestDB) and its aliases ----
+
+	// InstrumentSelect is the select list of an instrument read (ts as unix microseconds).
+	InstrumentSelect() string
+	// ListScopesSQL lists the scopes that have a live instrument.
+	ListScopesSQL() string
+	// ListInstrumentsSQL reads the current version of every live instrument of scope ("" = all), by sid.
+	ListInstrumentsSQL(scope string) (string, []any)
+	// InstrumentVersionTable is the table of every stored instrument version.
+	InstrumentVersionTable() string
+	// CurrentInstrument reads the current version of sid for a change of it; QuestDB waits until the row is
+	// visible (it may have just been added). PG returns nil without error when there is none.
+	CurrentInstrument(ctx context.Context, q *Queries, sid int32) (*Instrument, error)
+	// WriteInstrumentVersion writes next as the new version after cur and calls publish once it is written.
+	// QuestDB then waits until the version is visible: a timeout is an error and the written version stays.
+	// written reports whether a version was written.
+	WriteInstrumentVersion(ctx context.Context, q *Queries, state *Catalog, cur, next *Instrument, publish func() error) (written bool, err error)
+	// WriteInstrumentVersions writes new versions of the catalog's instruments above floor (a version in unix
+	// microseconds) and publishes each. QuestDB reserves one run of strictly increasing versions and returns
+	// after every one is visible. It returns how many were written or published.
+	WriteInstrumentVersions(ctx context.Context, q *Queries, state *Catalog, todo []*Instrument, floor int64, publish func(*Instrument) error) (int, error)
+	// DeleteInstrument removes sid from the live master and the catalog (QuestDB: a tombstone version; PG: the
+	// current row, the history stays closed by a tombstone). The sid is never reused.
+	DeleteInstrument(ctx context.Context, q *Queries, state *Catalog, sid int32) error
+	// WriteAliases upserts or, with del, removes aliases and applies each to the catalog. QuestDB returns after
+	// the last version is visible.
+	WriteAliases(ctx context.Context, q *Queries, state *Catalog, aliases []*SymbolAlias, del bool) error
+	// AddInstruments registers new instruments of the catalog with their SIDs in the master, under the
+	// allocator's ensure lock.
+	AddInstruments(ctx context.Context, q *Queries, state *Catalog, arg []*Instrument) (int64, error)
+	// ReservationLease holds off other local writers of SID reservations until released.
+	ReservationLease(ctx context.Context, q *Queries, allocator *SIDAllocator) (func() error, error)
+	// WriteRuleVersion stores a historical instrument version (rule history) at ins.Ver; the current row is
+	// untouched and a version of the same time is replaced.
+	WriteRuleVersion(ctx context.Context, q *Queries, ins *Instrument) error
+	// AwaitRuleVersions waits until the written historical versions can be read back (QuestDB; PG returns at
+	// once).
+	AwaitRuleVersions(ctx context.Context, q *Queries, written []*Instrument) error
 }
 
 // textConcat joins the columns of spec as text with ':' between them, for a PG content hash.
@@ -68,3 +107,6 @@ func textConcat(cols []string) string {
 	}
 	return strings.Join(parts, " || ':' || ")
 }
+
+// sameEngine reports whether two storages run the same database engine.
+func (s *Storage) sameEngine(o *Storage) bool { return s.Kind() == o.Kind() }
