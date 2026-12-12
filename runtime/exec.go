@@ -34,18 +34,6 @@ type Exec interface {
 	stop()
 }
 
-// localExec is the composition without a borrowed account. fenced marks a production runtime whose venue
-// sessions are wrapped by the per-account SDK senders (LegacyExecutionOptions).
-type localExec struct{ fenced bool }
-
-func (e *localExec) binding() biz.ExecBinding               { return biz.LocalExec() }
-func (e *localExec) bridge() *biz.SharedOrderBridgeConfig   { return nil }
-func (e *localExec) borrow() *execution.SharedAccountBorrow { return nil }
-func (e *localExec) owner() *execution.AccountHandle        { return nil }
-func (e *localExec) liveData() bool                         { return false }
-func (e *localExec) holdsAccounts() bool                    { return e.fenced }
-func (e *localExec) stop()                                  {}
-
 // sharedExec holds an account-owner handle and, when SharedExecution was requested, the borrowed account.
 type sharedExec struct {
 	handle     *execution.AccountHandle
