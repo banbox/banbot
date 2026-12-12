@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/series"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
@@ -57,7 +58,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 	var orderID int64
 	var callbacks int
 	strategy := &strat.TradeStrat{Name: tag,
-		OnDataSubs: func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} },
+		OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} },
 		OnData: strat.RouteData(strat.DataHandlers{
 			Derived: func(job *strat.StratJob, event strat.DataEvent) {
 				callbacks++

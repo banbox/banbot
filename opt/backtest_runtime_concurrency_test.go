@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/series"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -96,7 +97,7 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 		TimeFrame: "1m",
 		Account:   "default",
 	}
-	rt.Strategies.SetInfoJobMap("default", strat.DataSubKey("macro", symbol.ID, "1m"), job)
+	rt.Strategies.SetInfoJobMap("default", series.DataSubKey("macro", symbol.ID, "1m"), job)
 	var liteErr *errs.Error
 	runner.lite, liteErr = NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
 	if liteErr != nil {

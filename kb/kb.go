@@ -58,9 +58,7 @@ func GetKB(lang string, names ...string) (string, error) {
 			return "", fmt.Errorf("kb: unknown name %q, available: %s", name, strings.Join(Names(), ","))
 		}
 		text := strings.TrimSpace(string(data))
-		if strings.ToLower(strings.TrimSpace(name)) == "script" {
-			text = strings.Replace(text, scriptRefMarker, strings.TrimSpace(scriptAPIRef(lang)), 1)
-		}
+		text = expandReferences(text, lang)
 		parts = append(parts, text)
 	}
 	return strings.Join(parts, Separator) + "\n", nil

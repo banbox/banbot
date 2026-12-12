@@ -5,10 +5,11 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -60,7 +61,7 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 			{TimeMS: 101, EndMS: 200, Values: map[string]any{"value": 2.0}},
 			{TimeMS: 250, EndMS: 350, Values: map[string]any{"value": 3.0}},
 		}}
-		f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &strat.DataSub{Ins: &orm.Instrument{ID: sid}, TimeFrame: "1m"}, func(row *orm.DataSeries) { trace = append(trace, row.EndMS) }, 0)
+		f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: sid}, TimeFrame: "1m"}, func(row *orm.DataSeries) { trace = append(trace, row.EndMS) }, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +87,7 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 
 func TestHistoryDrainDoesNotPublishReadFailureAndPropagatesObserverError(t *testing.T) {
 	info := orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}})
-	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), &stubSeriesRepo{queryErr: testErr("read failure")}, info, &strat.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
+	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), &stubSeriesRepo{queryErr: testErr("read failure")}, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
 		{TimeMS: 100, EndMS: 200, Values: values}, {TimeMS: 200, EndMS: 300, Values: values}, {TimeMS: 300, EndMS: 400, Values: values},
 	}}}
 	count := 0
-	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &strat.DataSub{Ins: &orm.Instrument{ID: 1}}, func(row *orm.DataSeries) {
+	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, func(row *orm.DataSeries) {
 		count++
 		if !reflect.DeepEqual(row.Values, values) {
 			t.Fatalf("value types/null changed: %v", row.Values)
@@ -188,7 +189,7 @@ func TestHistSeriesCancellationBeforeRead(t *testing.T) {
 	}
 	state.Stop()
 	repo := &pageTrackingRepo{}
-	f, createErr := NewHistSeriesFeederWithRuntimeDeps(&RuntimeDeps{Core: state}, repo, orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}}), &strat.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
+	f, createErr := NewHistSeriesFeederWithRuntimeDeps(&RuntimeDeps{Core: state}, repo, orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}}), &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
 	if createErr != nil {
 		t.Fatal(createErr)
 	}
@@ -296,7 +297,7 @@ func TestLegacySeriesSubsUnionRetainsDefaultProjection(t *testing.T) {
 	p := newHistTestProvider(t, histTestDeps(catalog, &config.TimeTuple{StartMS: 100, EndMS: 1000}, 100), nil)
 	p.seriesRepo = &stubSeriesRepo{}
 	exs := &orm.Instrument{ID: 1}
-	if err := p.SetSeriesSubs([]*strat.DataSub{{Source: src.info.Name, Ins: exs, TimeFrame: "1d"}, {Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
+	if err := p.SetSeriesSubs([]*series.DataSub{{Source: src.info.Name, Ins: exs, TimeFrame: "1d"}, {Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.series) != 1 {

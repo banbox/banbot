@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"errors"
@@ -291,7 +292,7 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 		Legacy: &FactorLegacyLiveBinding{
 			Bridge: bridge, capital: map[execution.StrategyID]dnum.Dec{"current": dnum.NewFromInt(1000)},
 			Jobs:          []*strat.StratJob{{Account: c.AccountID, Ins: symbol, TimeFrame: "event", Strat: &strat.TradeStrat{Name: "ts-fixture"}}},
-			Subscriptions: []*strat.DataSub{{Source: "startup-fixture", Ins: symbol, TimeFrame: "event"}},
+			Subscriptions: []*series.DataSub{{Source: "startup-fixture", Ins: symbol, TimeFrame: "event"}},
 		},
 	}
 	return session, snapshot, c, binding, exchange

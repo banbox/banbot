@@ -120,7 +120,8 @@
 | live_generation.go | Live Provider 代际创建、deps 隔离、Prepare 与 StartSubscriptionLoop |
 | live_revision.go | kline 修正（revision）账本与准入判定 |
 | watcher.go | 爬虫 WebSocket 客户端（`SeriesWatcher`）：订阅/取消、K 线/价格/成交/深度回调、重连重放 |
-| runtime_deps.go | 单 Runtime 依赖集合 `RuntimeDeps`（身份解析、时钟、配置视图） |
+| runtime_deps.go | 单 Runtime 依赖集合 `RuntimeDeps`（身份解析、时钟、配置视图）；`Strategies` 是 `series.StrategyState` 端口，由 `strat.State` 实现，data 不 import strat |
+| series_query.go | 时序读取服务 `QuerySeries`/`SeriesSchema`/`ResolveSeriesQueryInfo`（`SeriesArgs`/`SeriesResult`）：Web、MCP、脚本 `data.read` 共用 |
 | common.go | 1m/1h K 线落库、缺口补齐、小时级修复推送 |
 | tools.go | Tick 转 1m、ZIP 批处理、CSV 绩效指标计算（离线工具） |
 
@@ -170,7 +171,7 @@
 
 ## 关键流程
 
-Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取。接口使用注册的来源和字段，保留 `DataSeries.Values map[string]any` 中的扩展列、数值和 NULL。开发 Web 与 MCP 的下载任务共享 `entry/runtime_web.go` 的维护执行器。下载交给 ORM，在 QuestDB 中等待写入时间戳以及覆盖元数据可见后再报告完成。覆盖预检独立读取已登记区间。
+Web 图表和开发、实盘 MCP 经 `data.QuerySeries`（`web/base` 保留同名转发）共用数据读取。接口使用注册的来源和字段，保留 `DataSeries.Values map[string]any` 中的扩展列、数值和 NULL。开发 Web 与 MCP 的下载任务共享 `entry/runtime_web.go` 的维护执行器。下载交给 ORM，在 QuestDB 中等待写入时间戳以及覆盖元数据可见后再报告完成。覆盖预检独立读取已登记区间。
 
 开发维护执行器给显式下载和归档导入传入可选的任务上下文与写入计数回调。下载在 API 批次及写入批次之间检查取消，已有写入可能需要恢复时保留插入任务标记。导入使用归档检查、K 线写入和覆盖更新阶段，保留已成功写入的数据。计数以存储接受的行数为准，可包含覆盖写入。逐 bar/tick 的数据读取不注册这些回调。
 
@@ -523,7 +524,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 ### 脚本只读数据面（script/hosts）
 
-- `hosts.NewDataReader(DataDeps, DataOptions)` 实现 `script.DataReader`，依赖经构造函数注入（`data.RuntimeDeps`，可覆盖 `Series/Symbols/Vols/Clock`），不读包级状态。`Series` 封装 `web/base.QuerySeries`（内部 `Queries.WithReadContext(ctx)`，取消即中止查询），只读本地库，不触发下载。 请求的 `exchange`/`market` 均为空时使用默认值：运行时只有一个市场时为该市场的数据场所与类型；有多个市场时按标签顺序在各市场中查找（`Catalog.ListMarket`）。`market` 只写运行时市场标签（不是任何市场标签时结果为空）；显式 `exchange` 按该场所列出（`ListVenue`）。只有一个市场时默认 `market` 为该市场标签。`Symbols` 结果的 `exchange` 为请求的场所，未指定时为品种自身市场的数据场所（`VenueOf`），`market` 为所属市场标签（不属于任何市场时为空）。
+- `hosts.NewDataReader(DataDeps, DataOptions)` 实现 `script.DataReader`，依赖经构造函数注入（`data.RuntimeDeps`，可覆盖 `Series/Symbols/Vols/Clock`），不读包级状态。`Series` 封装 `data.QuerySeries`（内部 `Queries.WithReadContext(ctx)`，取消即中止查询），只读本地库，不触发下载。 请求的 `exchange`/`market` 均为空时使用默认值：运行时只有一个市场时为该市场的数据场所与类型；有多个市场时按标签顺序在各市场中查找（`Catalog.ListMarket`）。`market` 只写运行时市场标签（不是任何市场标签时结果为空）；显式 `exchange` 按该场所列出（`ListVenue`）。只有一个市场时默认 `market` 为该市场标签。`Symbols` 结果的 `exchange` 为请求的场所，未指定时为品种自身市场的数据场所（`VenueOf`），`market` 为所属市场标签（不属于任何市场时为空）。
 - PIT：`end` 钳制到 `AsOfMS`（脚本传入更晚值被忽略），并丢弃在 asof 时尚未收盘的行；默认取 end 前最近 `limit` 根。单次 ≤1000 行，读取器累计行数有上限（默认 20 万），超限返回 `limit` 错误。行为 `map[string]any`，自定义字段、整型/浮点类型与 NULL 原样保留，另补 `time`（及非零的 `end`）。
 - 读空不等于不存在（QuestDB WAL 写后读）：返回可重试的 `data_missing{pair,tf,range}`，只提示先用 download 任务补数据再重跑，读取路径不做任何回退/清理。
 - `RankByVolume` 默认用日线读取（与 `goods.GetSymbolVolsWithRuntimeDeps` 同公式：近 N 根 mean(close*volume)，不足 N 根的品种跳过），不会下载；`hosts.GoodsVols(deps)` 仅在无下载的回测运行时才复用 goods 实现。
@@ -557,7 +558,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 ## 与其他模块的交互边界
 
-- **strat / DataHub**：策略通过 `DataSub` 声明订阅（`strat.DataSub` 与 `orm.Subscription` 为同一别名，strat/types.go:112）；`DataHub`（strat/datahub.go）按 `(tf, source, sid)` 缓存 `DataFields`。data 只负责把 `DataSeries` 投递给 `OnDataSeries` / 回调，不持有 DataHub。
+- **strat / DataHub**：策略通过 `DataSub` 声明订阅（`series.DataSub` = `orm.Subscription`；`strat.DataSub` 是其面向策略作者的同一别名）；`DataHub`（strat/datahub.go）按 `(tf, source, sid)` 缓存 `DataFields`。data 只负责把 `DataSeries` 投递给 `OnDataSeries` / 回调，不持有 DataHub。
 - 回测 feeder 将附加市场 K 线交给参考订阅处理，主市场的模拟时钟由交易行情驱动。多市场一起预热时按收盘时间归并分发回调。
 - **biz / live / opt**：`Trader.FeedDataSeries`、`BackTest` 消费 `DataSeries`。这些模块不应直接读写 sranges 或 QuestDB 表。
 - **entry / base.go**：启动时的 `Setup` / `OpenStorage`、品种装载与同步（`LoadVenue`、`Runtime.SyncMarkets` → `Catalog.SyncMarkets`）、`EnsureListDates`、`SetListMS` 由上层调用；data/ 内部只有实时采集 miner 启动时调用 `Catalog.SyncMarkets`（见 spider 流程）。

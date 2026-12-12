@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -159,11 +159,11 @@ func NewSeriesRuntimeWithRuntimeDeps(deps *RuntimeDeps, sink DataSink) *SeriesRu
 	return NewSeriesRuntimeWithCatalog(deps.Catalog, sink)
 }
 
-func (r *SeriesRuntime) Plan(jobs []*strat.StratJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
+func (r *SeriesRuntime) Plan(jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
 	return newSeriesPlan(r.catalog(), jobs, warmupAnchorMS, endMS)
 }
 
-func (r *SeriesRuntime) Sync(ctx context.Context, jobs []*strat.StratJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
+func (r *SeriesRuntime) Sync(ctx context.Context, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
 	plan, err := r.Plan(jobs, warmupAnchorMS, endMS)
 	if err != nil {
 		return nil, err
@@ -171,7 +171,7 @@ func (r *SeriesRuntime) Sync(ctx context.Context, jobs []*strat.StratJob, warmup
 	return plan, r.Apply(ctx, plan)
 }
 
-func (r *SeriesRuntime) SyncLive(ctx context.Context, jobs []*strat.StratJob, nowMS int64) (*SeriesPlan, error) {
+func (r *SeriesRuntime) SyncLive(ctx context.Context, jobs []series.DataJob, nowMS int64) (*SeriesPlan, error) {
 	return r.Sync(ctx, jobs, nowMS, nowMS)
 }
 
@@ -188,7 +188,7 @@ func (r *SeriesRuntime) Apply(ctx context.Context, plan *SeriesPlan) error {
 func (r *SeriesRuntime) Ensure(ctx context.Context, plan *SeriesPlan) error {
 	if plan != nil && len(plan.jobs) > 0 {
 		// Point-in-time fundamentals have no feed: they are synced and loaded here, before the first event.
-		if err := strat.LoadJobFundamentals(ctx, plan.jobs, plan.anchorMS, plan.EndMS); err != nil {
+		if err := series.LoadFundamentals(ctx, plan.jobs, plan.anchorMS, plan.EndMS); err != nil {
 			return err
 		}
 	}
@@ -314,17 +314,17 @@ type SeriesPlan struct {
 	StartMS int64
 	EndMS   int64
 	// jobs and anchorMS (the first time of the run, before warm-up) select the fundamentals Ensure loads.
-	jobs     []*strat.StratJob
+	jobs     []series.DataJob
 	anchorMS int64
 }
 
 type ThirdPartySeriesBootstrap = SeriesPlan
 
-func NewSeriesPlanWithCatalog(catalog *DataSourceCatalog, jobs []*strat.StratJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
+func NewSeriesPlanWithCatalog(catalog *DataSourceCatalog, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
 	return newSeriesPlan(catalog, jobs, warmupAnchorMS, endMS)
 }
 
-func newSeriesPlan(catalog *DataSourceCatalog, jobs []*strat.StratJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
+func newSeriesPlan(catalog *DataSourceCatalog, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
 	if warmupAnchorMS <= 0 {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: warmup anchor is required")
 	}
@@ -484,11 +484,11 @@ func sortedSourceNames(grouped map[string][]*orm.Subscription) []string {
 	return items
 }
 
-func (c *DataSourceCatalog) CollectRuntimeDataSubs(jobs []*strat.StratJob) ([]*orm.Subscription, error) {
+func (c *DataSourceCatalog) CollectRuntimeDataSubs(jobs []series.DataJob) ([]*orm.Subscription, error) {
 	return collectRuntimeDataSubs(c, jobs)
 }
 
-func collectRuntimeDataSubs(catalog *DataSourceCatalog, jobs []*strat.StratJob) ([]*orm.Subscription, error) {
+func collectRuntimeDataSubs(catalog *DataSourceCatalog, jobs []series.DataJob) ([]*orm.Subscription, error) {
 	if len(jobs) == 0 {
 		return nil, nil
 	}
@@ -497,7 +497,7 @@ func collectRuntimeDataSubs(catalog *DataSourceCatalog, jobs []*strat.StratJob) 
 		if job == nil {
 			continue
 		}
-		for _, sub := range strat.CollectDataSubs(job) {
+		for _, sub := range job.DataSubs() {
 			if sub.Source == orm.SeriesSourceDerived || orm.IsFinSource(sub.Source) {
 				continue
 			}
@@ -533,11 +533,11 @@ func mergeDataSub(seen map[string]*orm.Subscription, sub *orm.Subscription) {
 	seen[key] = &cp
 }
 
-func (c *DataSourceCatalog) EnsureRuntimeSeriesRange(ctx context.Context, repo orm.SeriesRepo, jobs []*strat.StratJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
+func (c *DataSourceCatalog) EnsureRuntimeSeriesRange(ctx context.Context, repo orm.SeriesRepo, jobs []series.DataJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
 	return ensureRuntimeSeriesRange(c, ctx, repo, jobs, startMS, endMS)
 }
 
-func ensureRuntimeSeriesRange(catalog *DataSourceCatalog, ctx context.Context, repo orm.SeriesRepo, jobs []*strat.StratJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
+func ensureRuntimeSeriesRange(catalog *DataSourceCatalog, ctx context.Context, repo orm.SeriesRepo, jobs []series.DataJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
 	if startMS >= endMS {
 		return nil, nil
 	}

@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 )
 
 func TestNormalizeDataSub(t *testing.T) {
@@ -15,7 +16,7 @@ func TestNormalizeDataSub(t *testing.T) {
 		{Name: "value", Type: "float64"},
 		{Name: "count", Type: "int64"},
 	})
-	sub := &strat.DataSub{Ins: &orm.Instrument{Symbol: "BTCUSDT"}}
+	sub := &series.DataSub{Ins: &orm.Instrument{Symbol: "BTCUSDT"}}
 	got, err := NormalizeDataSub(info, sub)
 	if err != nil {
 		t.Fatalf("NormalizeDataSub failed: %v", err)
@@ -38,7 +39,7 @@ func TestNormalizeDataSubValidatesAndProjectsSeriesFields(t *testing.T) {
 	info := orm.NewSeriesInfo("custom_metric", "1h", []orm.SeriesField{
 		{Name: "value", Type: "float"}, {Name: "count", Type: "int"},
 	})
-	sub := &strat.DataSub{
+	sub := &series.DataSub{
 		Ins: &orm.Instrument{Symbol: "BTCUSDT"}, Fields: []string{"value"}, SeriesFields: []string{"count"},
 	}
 	got, err := NormalizeDataSub(info, sub)
@@ -59,7 +60,7 @@ func TestNormalizeDataSubSelectedProjectionKeepsNumericViewsScoped(t *testing.T)
 		{Name: "integer", Type: "int"}, {Name: "close", Type: "float"}, {Name: "bid", Type: "float"},
 	})
 	for _, fields := range [][]string{{"integer"}, {"close"}, {"integer", "close"}} {
-		sub := &strat.DataSub{Source: "quotes", TimeFrame: "event", Ins: &orm.Instrument{ID: 1, Symbol: "asset"}, Fields: fields, Projection: orm.ProjectionSelected}
+		sub := &series.DataSub{Source: "quotes", TimeFrame: "event", Ins: &orm.Instrument{ID: 1, Symbol: "asset"}, Fields: fields, Projection: orm.ProjectionSelected}
 		got, err := NormalizeDataSub(info, sub)
 		if err != nil {
 			t.Fatal(err)
@@ -83,14 +84,14 @@ func TestNormalizeDataSubRejectsBadInput(t *testing.T) {
 	info := orm.NewSeriesInfo("custom_metric", "1h", []orm.SeriesField{{Name: "value", Type: "float"}})
 	cases := []struct {
 		name string
-		sub  *strat.DataSub
+		sub  *series.DataSub
 		want string
 	}{
 		{"nil sub", nil, "data sub is required"},
-		{"missing exsymbol", &strat.DataSub{}, "exsymbol is required"},
-		{"missing symbol", &strat.DataSub{Ins: &orm.Instrument{}}, "symbol is required"},
-		{"wrong source", &strat.DataSub{Source: "other", Ins: &orm.Instrument{Symbol: "BTCUSDT"}}, `unsupported source "other"`},
-		{"wrong timeframe", &strat.DataSub{TimeFrame: "4h", Ins: &orm.Instrument{Symbol: "BTCUSDT"}}, `unsupported timeframe "4h"`},
+		{"missing exsymbol", &series.DataSub{}, "exsymbol is required"},
+		{"missing symbol", &series.DataSub{Ins: &orm.Instrument{}}, "symbol is required"},
+		{"wrong source", &series.DataSub{Source: "other", Ins: &orm.Instrument{Symbol: "BTCUSDT"}}, `unsupported source "other"`},
+		{"wrong timeframe", &series.DataSub{TimeFrame: "4h", Ins: &orm.Instrument{Symbol: "BTCUSDT"}}, `unsupported timeframe "4h"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

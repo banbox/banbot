@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -48,7 +48,7 @@ type RuntimeDeps struct {
 	Market                *com.MarketState
 	Symbols               *orm.Catalog
 	Storage               *orm.Storage
-	Strategies            *strat.State
+	Strategies            series.StrategyState
 	Catalog               *DataSourceCatalog
 	Dump                  *orm.DumpSink
 	Callbacks             CallbackTracker
@@ -70,6 +70,19 @@ type RuntimeDeps struct {
 
 	ExchangeName string
 	MarketType   string
+}
+
+// wsJobs is the websocket subscription view of the strategy state (nil without a state).
+func (d *RuntimeDeps) wsJobs(symbols *orm.Catalog) series.WsJobs {
+	if d == nil || d.Strategies == nil {
+		return nil
+	}
+	return d.Strategies.WsJobs(symbols)
+}
+
+// hasDerivedSubscriptions reports whether the strategy state subscribes a derived series.
+func (d *RuntimeDeps) hasDerivedSubscriptions() bool {
+	return d != nil && d.Strategies != nil && d.Strategies.HasDerivedSubscriptions()
 }
 
 // Scoped reports whether the dependencies name one venue (Exchange set).

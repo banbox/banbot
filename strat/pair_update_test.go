@@ -2,6 +2,7 @@ package strat
 
 import (
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/series"
 	"slices"
 	"strings"
 	"sync"
@@ -687,7 +688,7 @@ func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
 	if job == nil {
 		t.Fatal("expected main job to be created")
 	}
-	key := DataSubKey(orm.SeriesSourceKline, exs.ID, "1h")
+	key := series.DataSubKey(orm.SeriesSourceKline, exs.ID, "1h")
 	if state.accInfoJobs[config.DefAcc][key][job.JobKey()] != job {
 		t.Fatal("expected batch-info strategy to be registered for its side input")
 	}

@@ -1,6 +1,7 @@
 package factor
 
 import (
+	"github.com/banbox/banbot/series"
 	"fmt"
 	"math"
 	"os"
@@ -101,7 +102,7 @@ func BenchmarkArchitectureHotPath(b *testing.B) {
 								for j := 0; j < consumers; j++ {
 									job := &strat.StratJob{Ins: &orm.Instrument{ID: int32(i + 1)}, DataHub: strat.NewDataHub(32)}
 									job.Strat = &strat.TradeStrat{OnBar: func(job *strat.StratJob) {
-										fields := job.Data(&strat.DataSub{Source: "prices", TimeFrame: "1h"})
+										fields := job.Data(&series.DataSub{Source: "prices", TimeFrame: "1h"})
 										if fields == nil || fields.Float64("close") <= 0 {
 											b.Fatal("TS callback lost feed")
 										}

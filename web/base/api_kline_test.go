@@ -4,9 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 )
 
 func TestResolveSeriesQueryInfoProjectsRegisteredFields(t *testing.T) {
@@ -16,7 +17,7 @@ func TestResolveSeriesQueryInfoProjectsRegisteredFields(t *testing.T) {
 	})
 	catalog := data.NewDataSourceCatalog()
 	if err := catalog.RegisterFuncDataSource(info,
-		func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
+		func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 

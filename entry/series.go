@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/spf13/cobra"
@@ -171,7 +172,7 @@ func ensureSeriesRanges(ctx context.Context, catalog *data.DataSourceCatalog, re
 			continue
 		}
 		for _, target := range targets {
-			sub := &strat.DataSub{Source: info.Name, Ins: target, TimeFrame: info.TimeFrame}
+			sub := &series.DataSub{Source: info.Name, Ins: target, TimeFrame: info.TimeFrame}
 			if err := catalog.EnsureSeriesRange(ctx, repo, source, sub, startMS, closedEnd); err != nil {
 				return errs.NewMsg(err.Code, "download custom series source=%s pair=%s: %s", info.Name, target.Symbol, err.Short())
 			}

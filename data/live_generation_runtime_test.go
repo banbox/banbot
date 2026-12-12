@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -119,8 +121,8 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				return generationRuntimeMapper(series, received)
 			}
 			job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
-			sub := &strat.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbols[1], WarmupNum: 2, Fields: []string{"close", "integer", "nullable"}}
-			job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
+			sub := &series.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbols[1], WarmupNum: 2, Fields: []string{"close", "integer", "nullable"}}
+			job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
 			job.Strat.OnData = func(_ *strat.StratJob, event strat.DataEvent) {
 				if event.IsWarmUp {
 					warm++
@@ -128,7 +130,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 					live++
 				}
 			}
-			if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*strat.DataSub{sub}); err != nil {
+			if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 				t.Fatal(err)
 			}
 			harness, provider := data.NewFactorLiveGenerationHarness(rt.DataDeps())
@@ -268,10 +270,10 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 	symbols[3] = symbol
 	live := 0
 	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
-	sub := &strat.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbol, Fields: []string{"close"}}
-	job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
+	sub := &series.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbol, Fields: []string{"close"}}
+	job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
 	job.Strat.OnData = func(*strat.StratJob, strat.DataEvent) { live++ }
-	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*strat.DataSub{sub}); err != nil {
+	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
 	h, p := data.NewFactorLiveGenerationHarness(rt.DataDeps())

@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/series"
 	"slices"
 	"sync"
 	"testing"
@@ -217,7 +218,7 @@ func TestExplicitStrategyStateProjectsOnlyItsKlineFields(t *testing.T) {
 				return []*DataSub{{Source: orm.SeriesSourceKline, Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: tf, Fields: []string{field}}}
 			}},
 		}
-		state.SetInfoJobMap("default", DataSubKey(orm.SeriesSourceKline, sid, tf), job)
+		state.SetInfoJobMap("default", series.DataSubKey(orm.SeriesSourceKline, sid, tf), job)
 		return state
 	}
 

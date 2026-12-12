@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/series"
 	"errors"
 	"maps"
 	"slices"
@@ -10,13 +11,13 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
-func (r *Runtime) FactorLegacySubscriptions() []*strat.DataSub {
-	return append([]*strat.DataSub(nil), r.factorLegacySubs...)
+func (r *Runtime) FactorLegacySubscriptions() []*series.DataSub {
+	return append([]*series.DataSub(nil), r.factorLegacySubs...)
 }
 
 // BindFactorLegacyJobs restores the real TS facade and publishes configured
 // jobs into the same Trader registry used by ordinary runtime callbacks.
-func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.DataSub) error {
+func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.DataSub) error {
 	if r.sharedOrderBridge == nil || len(jobs) == 0 || len(subs) == 0 {
 		return errors.New("runtime: explicit legacy bridge/jobs/subscriptions required")
 	}
@@ -66,7 +67,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 		jobSubs := subs
 		if job.Strat.OnDataSubs != nil {
 			jobSubs = job.Strat.OnDataSubs(job)
-			var expanded []*strat.DataSub
+			var expanded []*series.DataSub
 			for _, sub := range jobSubs {
 				if sub == nil || sub.Source != orm.SeriesSourceDerived {
 					expanded = append(expanded, sub)
@@ -106,7 +107,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 			if !declared {
 				return errors.New("runtime: legacy job subscription omitted from live binding")
 			}
-			key := strat.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)
+			key := series.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)
 			if infos[key] == nil {
 				infos[key] = map[strat.JobKey]*strat.StratJob{}
 			}
@@ -140,18 +141,18 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*strat.Dat
 		return err
 	}
 	r.factorLegacyTrader = &trader
-	r.factorLegacySubs = append([]*strat.DataSub(nil), subs...)
+	r.factorLegacySubs = append([]*series.DataSub(nil), subs...)
 	r.bindLiveHooks(jobs)
 	return nil
 }
 
-func (r *Runtime) feedFactorLegacy(series *orm.DataSeries) error {
-	if r.factorLegacyTrader == nil || series == nil {
+func (r *Runtime) feedFactorLegacy(row *orm.DataSeries) error {
+	if r.factorLegacyTrader == nil || row == nil {
 		return nil
 	}
-	var matched *strat.DataSub
+	var matched *series.DataSub
 	for _, sub := range r.factorLegacySubs {
-		if sub.Source == series.Source && sub.Ins.ID == series.Sid && sub.TimeFrame == series.TimeFrame {
+		if sub.Source == row.Source && sub.Ins.ID == row.Sid && sub.TimeFrame == row.TimeFrame {
 			matched = sub
 			break
 		}
@@ -166,18 +167,18 @@ func (r *Runtime) feedFactorLegacy(series *orm.DataSeries) error {
 	}
 	// Dashboard feed and batch firing, as CryptoTrader.feedDataSeries does before
 	// handing the row to the trader; neither can fail or block the feed.
-	r.publishSeries(matched, series)
-	r.batchFeed(matched, series)
-	if !series.IsWarmUp {
+	r.publishSeries(matched, row)
+	r.batchFeed(matched, row)
+	if !row.IsWarmUp {
 		manager := biz.GetOdMgrWithState(r.Trading, r.defaultAccount)
-		if err := manager.UpdateByDataSeries(nil, series); err != nil {
+		if err := manager.UpdateByDataSeries(nil, row); err != nil {
 			return err
 		}
 	}
-	if err := r.factorLegacyTrader.FeedDataSeries(series); err != nil {
+	if err := r.factorLegacyTrader.FeedDataSeries(row); err != nil {
 		return err
 	}
-	if !series.IsWarmUp && series.Closed && r.Strategies.DerivedSubscriptions() != nil {
+	if !row.IsWarmUp && row.Closed && r.Strategies.DerivedSubscriptions() != nil {
 		r.startDerivedClock()
 	}
 	return nil

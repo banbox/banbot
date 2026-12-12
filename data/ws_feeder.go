@@ -4,7 +4,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -16,7 +16,7 @@ import (
 type TradeFeeder struct {
 	*orm.Instrument
 	deps   *RuntimeDeps
-	wsSubs *strat.WsSubJobRegistry
+	wsSubs series.WsJobs
 
 	cache     []*banexg.Trade
 	index     int
@@ -41,10 +41,10 @@ func NewTradeFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, l *Ws
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "trade feeder requires explicit runtime dependencies")
 	}
-	return newTradeFeeder(deps, strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols), exs, l), nil
+	return newTradeFeeder(deps, deps.wsJobs(deps.Symbols), exs, l), nil
 }
 
-func newTradeFeeder(deps *RuntimeDeps, wsSubs *strat.WsSubJobRegistry, exs *orm.Instrument, l *WsDataLoader) *TradeFeeder {
+func newTradeFeeder(deps *RuntimeDeps, wsSubs series.WsJobs, exs *orm.Instrument, l *WsDataLoader) *TradeFeeder {
 	endMS := int64(0)
 	if timeRange := deps.timeRange(); timeRange != nil {
 		endMS = timeRange.EndMS
@@ -59,7 +59,7 @@ func newTradeFeeder(deps *RuntimeDeps, wsSubs *strat.WsSubJobRegistry, exs *orm.
 	}
 }
 
-func (f *TradeFeeder) wsRegistry() *strat.WsSubJobRegistry {
+func (f *TradeFeeder) wsRegistry() series.WsJobs {
 	if f == nil {
 		return nil
 	}
@@ -137,8 +137,8 @@ func (f *TradeFeeder) RunBatch(batch Batch) *errs.Error {
 			return nil
 		}
 		pair := f.Symbol
-		f.wsRegistry().ForEach(core.WsSubTrade, f.ID, func(job *strat.StratJob) {
-			job.Strat.OnWsTrades(job, pair, trades)
+		forEachWsJob(f.wsRegistry(), core.WsSubTrade, f.ID, func(job series.WsJob) {
+			job.OnWsTrades(pair, trades)
 		})
 	} else {
 		return errs.NewMsg(errs.CodeRunTime, "type error: %T", batch)

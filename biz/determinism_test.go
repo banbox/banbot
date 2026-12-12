@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"slices"
 	"testing"
 
@@ -172,7 +173,7 @@ func TestDataOnlySeriesUsesStableAccountAndJobOrderWhenDeterministic(t *testing.
 	deps.Strategies = strat.NewState()
 
 	evt := &orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]interface{}{"value": 1.0}}
-	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+	subKey := series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	var got []string
 	for _, account := range []string{"z", "a"} {
 		var jobs []*strat.StratJob

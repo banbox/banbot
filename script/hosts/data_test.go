@@ -3,13 +3,13 @@ package hosts
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/data"
 	"testing"
 
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -44,10 +44,10 @@ func dataErrKind(err error) string {
 }
 
 func TestSeriesClampsEndToAsOf(t *testing.T) {
-	var got base.SeriesArgs
-	r := newTestReader(func(_ context.Context, a base.SeriesArgs) (*base.SeriesResult, error) {
+	var got data.SeriesArgs
+	r := newTestReader(func(_ context.Context, a data.SeriesArgs) (*data.SeriesResult, error) {
 		got = a
-		return &base.SeriesResult{Data: bars(0, 10)}, nil
+		return &data.SeriesResult{Data: bars(0, 10)}, nil
 	}, DataOptions{})
 	asOf := 5 * minute
 	res, err := r.Series(t.Context(), script.SeriesReq{Symbol: "BTC/USDT:USDT", TimeFrame: "1m",
@@ -70,8 +70,8 @@ func TestSeriesClampsEndToAsOf(t *testing.T) {
 }
 
 func TestSeriesPreservesValuesAndNull(t *testing.T) {
-	r := newTestReader(func(context.Context, base.SeriesArgs) (*base.SeriesResult, error) {
-		return &base.SeriesResult{Data: bars(0, 2)}, nil
+	r := newTestReader(func(context.Context, data.SeriesArgs) (*data.SeriesResult, error) {
+		return &data.SeriesResult{Data: bars(0, 2)}, nil
 	}, DataOptions{})
 	res, err := r.Series(t.Context(), script.SeriesReq{Symbol: "BTC/USDT:USDT", TimeFrame: "1m", AsOfMS: 10 * minute})
 	if err != nil {
@@ -87,8 +87,8 @@ func TestSeriesPreservesValuesAndNull(t *testing.T) {
 }
 
 func TestSeriesMissingData(t *testing.T) {
-	r := newTestReader(func(context.Context, base.SeriesArgs) (*base.SeriesResult, error) {
-		return &base.SeriesResult{}, nil
+	r := newTestReader(func(context.Context, data.SeriesArgs) (*data.SeriesResult, error) {
+		return &data.SeriesResult{}, nil
 	}, DataOptions{})
 	_, err := r.Series(t.Context(), script.SeriesReq{Symbol: "BTC/USDT:USDT", TimeFrame: "1m", AsOfMS: 10 * minute})
 	var se *script.ScriptError
@@ -103,9 +103,9 @@ func TestSeriesMissingData(t *testing.T) {
 
 func TestSeriesLimits(t *testing.T) {
 	var lim int
-	r := newTestReader(func(_ context.Context, a base.SeriesArgs) (*base.SeriesResult, error) {
+	r := newTestReader(func(_ context.Context, a data.SeriesArgs) (*data.SeriesResult, error) {
 		lim = a.Limit
-		return &base.SeriesResult{Data: bars(0, int64(a.Limit))}, nil
+		return &data.SeriesResult{Data: bars(0, int64(a.Limit))}, nil
 	}, DataOptions{MaxTotalRows: 1500})
 	req := script.SeriesReq{Symbol: "BTC/USDT:USDT", TimeFrame: "1m", Limit: 50000, AsOfMS: 100000 * minute}
 	res, err := r.Series(t.Context(), req)
@@ -122,7 +122,7 @@ func TestSeriesLimits(t *testing.T) {
 }
 
 func TestSeriesCancel(t *testing.T) {
-	r := newTestReader(func(ctx context.Context, _ base.SeriesArgs) (*base.SeriesResult, error) {
+	r := newTestReader(func(ctx context.Context, _ data.SeriesArgs) (*data.SeriesResult, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}, DataOptions{})
@@ -133,7 +133,7 @@ func TestSeriesCancel(t *testing.T) {
 	}
 	// Cancellation that happens inside the read surfaces as ctx error, not data_missing.
 	ctx2, cancel2 := context.WithCancel(t.Context())
-	r2 := newTestReader(func(ctx context.Context, _ base.SeriesArgs) (*base.SeriesResult, error) {
+	r2 := newTestReader(func(ctx context.Context, _ data.SeriesArgs) (*data.SeriesResult, error) {
 		cancel2()
 		return nil, errors.New("read failed: context canceled")
 	}, DataOptions{})
@@ -143,7 +143,7 @@ func TestSeriesCancel(t *testing.T) {
 }
 
 func TestSeriesRequiresAsOf(t *testing.T) {
-	r := newTestReader(func(context.Context, base.SeriesArgs) (*base.SeriesResult, error) {
+	r := newTestReader(func(context.Context, data.SeriesArgs) (*data.SeriesResult, error) {
 		t.Fatal("must not read without asof")
 		return nil, nil
 	}, DataOptions{})
@@ -172,14 +172,14 @@ func TestSymbolsAndRank(t *testing.T) {
 
 func TestRankDefaultReadsDailyBarsWithPIT(t *testing.T) {
 	var ends []int64
-	r := newTestReader(func(_ context.Context, a base.SeriesArgs) (*base.SeriesResult, error) {
+	r := newTestReader(func(_ context.Context, a data.SeriesArgs) (*data.SeriesResult, error) {
 		ends = append(ends, a.EndMS)
 		n := int64(a.Limit)
 		out := make([]*orm.DataSeries, 0, n)
 		for i := int64(0); i < n; i++ {
 			out = append(out, &orm.DataSeries{TimeMS: i * 86400_000, Values: map[string]any{"close": 2.0, "volume": float64(a.SID)}})
 		}
-		return &base.SeriesResult{Data: out}, nil
+		return &data.SeriesResult{Data: out}, nil
 	}, DataOptions{})
 	rows, err := r.RankByVolume(t.Context(), script.RankReq{Days: 2, AsOfMS: 10 * 86400_000})
 	if err != nil || len(rows) != 2 || rows[0].Symbol != "ETH/USDT:USDT" || rows[0].Value != 4 {
@@ -262,7 +262,7 @@ func TestOrdersPointInTimeWithAsOf(t *testing.T) {
 // though the storage page is ascending from start and cut at limit.
 func TestSeriesDefaultWindowReturnsLatestBars(t *testing.T) {
 	const tf = minute
-	r := newTestReader(func(_ context.Context, a base.SeriesArgs) (*base.SeriesResult, error) {
+	r := newTestReader(func(_ context.Context, a data.SeriesArgs) (*data.SeriesResult, error) {
 		// ascending, start inclusive, end exclusive, cut at Limit (storage semantics)
 		var out []*orm.DataSeries
 		for ts := int64(0); ts < 100*tf; ts += tf {
@@ -273,7 +273,7 @@ func TestSeriesDefaultWindowReturnsLatestBars(t *testing.T) {
 		if a.Limit > 0 && len(out) > a.Limit {
 			out = out[:a.Limit]
 		}
-		return &base.SeriesResult{Data: out}, nil
+		return &data.SeriesResult{Data: out}, nil
 	}, DataOptions{})
 	asOf := 50 * tf // bar opening at 49m closes exactly at asof and is visible
 	res, err := r.Series(t.Context(), script.SeriesReq{Symbol: "BTC/USDT:USDT", TimeFrame: "1m", Limit: 5, AsOfMS: asOf})

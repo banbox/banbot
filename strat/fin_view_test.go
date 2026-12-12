@@ -2,6 +2,7 @@ package strat
 
 import (
 	"context"
+	"github.com/banbox/banbot/series"
 	"math"
 	"slices"
 	"testing"
@@ -484,9 +485,9 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	state := NewState()
 	state.Core = &core.State{BackTestMode: true}
 	state.SetFinLoader(store.load)
-	var synced [][]FinDemand
+	var synced [][]series.FinDemand
 	var loadsAtSync []int
-	state.SetFinSync(func(_ context.Context, demands []FinDemand) {
+	state.SetFinSync(func(_ context.Context, demands []series.FinDemand) {
 		loadsAtSync = append(loadsAtSync, len(store.calls))
 		synced = append(synced, demands)
 	})

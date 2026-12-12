@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"maps"
 	"math"
 	"math/rand"
@@ -65,8 +66,8 @@ func TestDerivedTraderDelivery(t *testing.T) {
 		batchCalls := 0
 		for _, account := range []string{"default", "second"} {
 			deps.Trading.SetOrderManager(account, &batchRuntimeOrderMgr{})
-			tradeStrat := &strat.TradeStrat{Name: "basket", OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{sub}
+			tradeStrat := &strat.TradeStrat{Name: "basket", OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{sub}
 			}, BatchInfo: true, OnBatchInfos: func(tf string, tasks map[int32]*strat.JobEnv) {
 				batchCalls++
 				if tf != "1m" || len(tasks) != 1 {
@@ -230,13 +231,13 @@ func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.Instrume
 }
 
 func registerDerivedTraderJob(t *testing.T, trader *Trader, account, name string, symbol *orm.Instrument,
-	subs []*strat.DataSub, onData func(*strat.StratJob, strat.DataEvent)) *strat.StratJob {
+	subs []*series.DataSub, onData func(*strat.StratJob, strat.DataEvent)) *strat.StratJob {
 	t.Helper()
 	deps := trader.RuntimeDependencies()
 	envKey := strat.Key(symbol, "1m")
 	env, _ := deps.Strategies.Env(envKey)
 	job := &strat.StratJob{Account: account, TimeFrame: "1m", Ins: symbol, Env: env, DataHub: strat.NewDataHub(),
-		Strat: &strat.TradeStrat{Name: name, OnData: onData, OnDataSubs: func(*strat.StratJob) []*strat.DataSub { return subs }}}
+		Strat: &strat.TradeStrat{Name: name, OnData: onData, OnDataSubs: func(*strat.StratJob) []*series.DataSub { return subs }}}
 	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	resolved := strat.CollectDataSubsWithSymbolState(deps.Symbols, job)
 	job.DataHub.Configure(resolved)
@@ -285,7 +286,7 @@ func TestDerivedTraderMissingLegs(t *testing.T) {
 				value      float64
 			}
 			var got, want []row
-			registerDerivedTraderJob(t, trader, "default", "spread", legs[2], []*strat.DataSub{sub},
+			registerDerivedTraderJob(t, trader, "default", "spread", legs[2], []*series.DataSub{sub},
 				strat.RouteData(strat.DataHandlers{Derived: func(_ *strat.StratJob, evt strat.DataEvent) {
 					got = append(got, row{evt.TimeMS / derivedTestStep, evt.Int64("stale"), evt.Float64("value")})
 				}}))
@@ -346,7 +347,7 @@ func TestDerivedTraderMissingLegs(t *testing.T) {
 
 func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	trader, legs, feed := newDerivedTraderFixture(t, false)
-	newSpec := func(expr string) *strat.DataSub {
+	newSpec := func(expr string) *series.DataSub {
 		return strat.NewDeriveSub(&derive.Spec{TimeFrame: "1m", Outputs: []derive.Output{{Name: "value", Expr: expr}}})
 	}
 	type delivery struct {
@@ -356,9 +357,9 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	}
 	got := make(map[string][]delivery)
 	add := func(account, name, expr string, explicit bool) *strat.StratJob {
-		subs := []*strat.DataSub{newSpec(expr)}
+		subs := []*series.DataSub{newSpec(expr)}
 		if explicit {
-			subs = append(subs, &strat.DataSub{Source: orm.SeriesSourceKline, Ins: legs[0], TimeFrame: "1m"})
+			subs = append(subs, &series.DataSub{Source: orm.SeriesSourceKline, Ins: legs[0], TimeFrame: "1m"})
 		}
 		return registerDerivedTraderJob(t, trader, account, name, legs[2], subs, func(_ *strat.StratJob, evt strat.DataEvent) {
 			switch evt.Role {
@@ -453,7 +454,7 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 		t.Fatal("removing the final consumer did not release its aligner")
 	}
 	for _, leg := range legs[:2] {
-		key := strat.DataSubKey(orm.SeriesSourceKline, leg.ID, "1m")
+		key := series.DataSubKey(orm.SeriesSourceKline, leg.ID, "1m")
 		if deps.Strategies.InfoJobMapView("second")[key][strat.JobKey{Strat: "different", Sid: different.Ins.ID, TF: different.TimeFrame}] != nil {
 			t.Fatalf("removed job is still subscribed to hidden leg %s", leg.Symbol)
 		}

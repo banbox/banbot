@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
@@ -15,7 +17,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -437,7 +438,7 @@ func TestPrepareLiveSpiderActivatesSelectedSourcesOnce(t *testing.T) {
 	storage := &fakeSpiderStorage{}
 	spider, err := prepareLiveSpider(context.Background(), &utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}},
 		testSpiderDeps(), nil, func(ctx context.Context, _ *LiveSpider) error {
-			_, err := catalog.ActivateDataSources(ctx, []*strat.DataSub{
+			_, err := catalog.ActivateDataSources(ctx, []*series.DataSub{
 				{Source: alpha.info.Name, Ins: &orm.Instrument{ID: 101}, TimeFrame: alpha.info.TimeFrame},
 				{Source: beta.info.Name, Ins: &orm.Instrument{ID: 202}, TimeFrame: beta.info.TimeFrame},
 				{Source: alpha.info.Name, Ins: &orm.Instrument{ID: 303}, TimeFrame: alpha.info.TimeFrame},

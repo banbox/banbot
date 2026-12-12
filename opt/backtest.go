@@ -846,7 +846,7 @@ func backtestBootstrapPlanWithCatalog(catalog *data.DataSourceCatalog, jobs []*s
 	if catalog == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: explicit data source catalog is required")
 	}
-	return data.NewSeriesPlanWithCatalog(catalog, jobs, tr.StartMS, tr.EndMS)
+	return data.NewSeriesPlanWithCatalog(catalog, strat.DataJobs(jobs), tr.StartMS, tr.EndMS)
 }
 
 func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {

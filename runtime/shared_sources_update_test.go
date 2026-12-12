@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"errors"
@@ -793,7 +794,7 @@ func TestLiveSubscriptionUpdateRejectsSharedLegacyBeforeCandidateStartup(t *test
 	registerReplacementSources(t, f, oldSource, nextSource, price)
 	oldCfg := replacementConfig(t, f, oldSource.name, []int32{1}, []int32{1})
 	owner := installReplacement(t, f, oldCfg, replacementEngine(t, f, oldCfg, &closedGridSink{}), replacementMapper)
-	f.rt.factorLegacySubs = []*strat.DataSub{{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2}}
+	f.rt.factorLegacySubs = []*series.DataSub{{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2}}
 	nextCfg := replacementConfig(t, f, nextSource.name, []int32{2}, []int32{1, 2})
 	next := replacementEngine(t, f, nextCfg, &closedGridSink{})
 	defer next.Stop()
@@ -882,11 +883,11 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 			oldSource, nextSource, price := &replacementSource{name: "old_signal"}, &replacementSource{name: "next_signal"}, &replacementSource{name: "price"}
 			registerReplacementSources(t, f, oldSource, nextSource, price)
 			oldCfg := replacementConfig(t, f, oldSource.name, []int32{1}, []int32{1})
-			legacySub := &strat.DataSub{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2, Fields: []string{"value", "custom", "null"}}
+			legacySub := &series.DataSub{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2, Fields: []string{"value", "custom", "null"}}
 			// Keep the source schema explicit even for arbitrary typed extras.
 			legacySub.Fields = []string{"value"}
 			warm, live := 0, 0
-			f.job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{legacySub} }
+			f.job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{legacySub} }
 			f.job.Strat.OnData = func(job *strat.StratJob, event strat.DataEvent) {
 				if event.Raw("custom") != int64(9007199254740993) || event.Raw("null") != nil {
 					t.Error("legacy raw type/NULL changed")
@@ -897,7 +898,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 					live++
 				}
 			}
-			if err := f.rt.BindFactorLegacyJobs([]*strat.StratJob{f.job}, []*strat.DataSub{legacySub}); err != nil {
+			if err := f.rt.BindFactorLegacyJobs([]*strat.StratJob{f.job}, []*series.DataSub{legacySub}); err != nil {
 				t.Fatal(err)
 			}
 			oldSource.history = func(_ context.Context, sub *orm.Subscription, _, to int64) ([]*orm.DataRecord, error) {

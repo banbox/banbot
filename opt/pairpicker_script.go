@@ -1,4 +1,4 @@
-package hosts
+package opt
 
 import (
 	"cmp"
@@ -6,12 +6,11 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/script"
 )
 
 // PairPickerPrefix is prepended to the script name when registering a
-// script-backed opt.PairPicker.
+// script-backed PairPicker.
 const PairPickerPrefix = "script:"
 
 // ProgramSource resolves the active version of a script by name.
@@ -25,7 +24,7 @@ type ProgramSource func(name string) (*script.Program, bool)
 // unregisters the picker.
 func RegisterScriptPairPicker(name string, src ProgramSource, params map[string]any) func() {
 	key := PairPickerPrefix + name
-	opt.RegisterPairPicker(key, func(r *opt.BTResult) []string {
+	RegisterPairPicker(key, func(r *BTResult) []string {
 		prog, ok := src(name)
 		if !ok || prog == nil || r == nil {
 			return nil
@@ -71,5 +70,5 @@ func RegisterScriptPairPicker(name string, src ProgramSource, params map[string]
 		}
 		return out
 	})
-	return func() { opt.UnregisterPairPicker(key) }
+	return func() { UnregisterPairPicker(key) }
 }

@@ -7,10 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 )
@@ -30,8 +31,8 @@ const (
 // FinScheduler keeps the fundamentals of a live runtime current on their own schedule, independent of bar
 // downloads: once per day for each market, FinSyncDelayMS after that market's last session close of the day (by
 // the calendar of the instruments; around-the-clock markets: FinSyncDelayMS after 00:00 UTC), it syncs the
-// instruments the strategies read (strat.State.FinDemands) and then refreshes the loaded timelines
-// (strat.State.RefreshFundamentals), whether or not this process wrote rows: another process may have.
+// instruments the strategies read (series.StrategyState.FinDemands) and then refreshes the loaded timelines
+// (series.StrategyState.RefreshFundamentals), whether or not this process wrote rows: another process may have.
 //
 // InstallFundamentals starts one per live runtime. The exported fields are for tests.
 type FinScheduler struct {
@@ -40,7 +41,7 @@ type FinScheduler struct {
 	// DelayMS overrides FinSyncDelayMS.
 	DelayMS int64
 	// Demands lists the instruments to keep current and the statements read for each.
-	Demands func() []strat.FinDemand
+	Demands func() []series.FinDemand
 	// Ensure syncs one group of instruments; Refresh reloads the timelines.
 	Ensure  func(ctx context.Context, instruments []*orm.Instrument, statements []string, nowMS int64)
 	Refresh func(ctx context.Context) (int, *errs.Error)

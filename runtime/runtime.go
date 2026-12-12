@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"fmt"
 	"maps"
@@ -627,7 +628,7 @@ type Runtime struct {
 	sharedOrderBridge  *biz.SharedOrderBridgeConfig
 	hubOrderBridge     *biz.HubOrderBridgeConfig
 	factorLegacyTrader *biz.Trader
-	factorLegacySubs   []*strat.DataSub
+	factorLegacySubs   []*series.DataSub
 	factorDashboard    atomic.Pointer[FactorLiveSubscription]
 
 	closeMu           sync.Mutex

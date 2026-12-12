@@ -9,6 +9,7 @@ package biz
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 import (
+	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
@@ -66,7 +67,7 @@ type scnSetup struct {
 	// Rules are the market's own rule patches (`markets.<label>.rules`).
 	Rules *config.MarketRules
 	// FinLoader serves fundamentals to the strategies (strat.State.SetFinLoader).
-	FinLoader strat.FinLoadFunc
+	FinLoader series.FinLoadFunc
 }
 
 type scnEnv struct {

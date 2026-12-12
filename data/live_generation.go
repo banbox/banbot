@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -63,7 +62,9 @@ func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *S
 	copyDeps := *original
 	copyDeps.SubscriptionContext = ctx
 	copyDeps.IsolatedSubscriptions = true
-	copyDeps.Strategies = strat.NewState()
+	if original.Strategies != nil {
+		copyDeps.Strategies = original.Strategies.NewIsolated()
+	}
 	if original.scopes != nil {
 		// the per-market views of the original must not serve the isolated copy
 		copyDeps.scopes = &sync.Map{}
@@ -125,13 +126,13 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *S
 	// A source-only provider (NewLiveSourceProvider) carries no runtime
 	// dependencies and no kline feeders to isolate.
 	if p.deps != nil {
-		p.alignWarmup = p.deps.Strategies.DerivedSubscriptions() != nil
+		p.alignWarmup = p.deps.hasDerivedSubscriptions()
 		isolated, err := isolateSubscriptionDeps(p.deps, ctx, plan)
 		if err != nil {
 			return err
 		}
 		p.deps, p.Provider.deps, p.symbols = isolated, isolated, isolated.Symbols
-		p.wsSubs = strat.NewWsSubJobRegistryWithState(isolated.Strategies, isolated.Symbols)
+		p.wsSubs = isolated.wsJobs(isolated.Symbols)
 		if p.SeriesWatcher != nil {
 			p.SeriesWatcher.deps, p.SeriesWatcher.symbols = isolated, isolated.Symbols
 		}

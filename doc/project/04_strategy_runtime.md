@@ -25,15 +25,16 @@
 | `strat/execution_state.go` | Job 执行状态（`executionStateMu`）、请求队列（`enqueueEntry/Exit`、`DrainOrderRequests`）、订单处理互斥（`Begin/FinishOrderProcessing`）、`ProcessRuntimeOrders`、`WithOrderEvent`（CommandID 派生） |
 | `strat/main.go` | Job 生命周期：`LoadStratJobsWithState`（加载、轮换、info 订阅注册）、`ExitStratJobsWithState`、`ensureStratJobWith*`、`resetJobsWithState*`、`FinalizePairRotation`、WS 订阅注册（`RegisterWsJob`、`regWsJobWithState`） |
 | `strat/pair_update.go` | 运行中增删品种：`TradeStrat.UpdatePairs` → `applyPairUpdate`，含 `PairUpdateHooks`（`SubWarmPairs`、`ExitOrders` 与可选的 `Core/StrategyState/SymbolState/Exchange` 覆盖） |
+| `strat/series_port.go` | `series` 端口的实现：`State`（`series.StrategyState`：`ResetEnv`、`HasDerivedSubscriptions`、`SymbolCatalog`、`NewIsolated`、`WsJobs`）、`StratJob`（`series.DataJob`：`DataSubs`/`Fundamentals`；`series.WsJob`：`OnWsTrades/OnWsDepth/OnWsSeries`，内含订单数量越权告警）、`DataJobs`；data 经这些接口调用策略，不再 import strat |
 | `strat/data.go` | 实盘 WS 订阅的 Job 注册表（`WsSubJobRegistry`，不可变快照，`NewWsSubJobRegistryWithState`） |
 | `strat/data_event.go` | `DataRole`、`DataEvent`、`FnOnData`、`RouteData`、`validateDataCallbacks`（OnData 与 OnBar/OnInfoBar 互斥） |
 | `strat/data_access.go` | `NewDataSub(info)`、`StratJob.Data(sub)`、只读跨品种/跨周期 K 线参考订阅 `RefKlineSub`/`NewRefKlineSub` 与环境读取 `RefEnv` |
-| `strat/data_subs.go` | 订阅收集 `CollectDataSubs*`（合并 `OnPairInfos` 与 `OnDataSubs`）、K 线字段并集 `CollectKlineSubFields*`（结果按 (symbols,sid,tf) 与读取该流的 job 集合记忆，job 集合变化时重算；`KlineSubFieldsShared` 返回共享只读切片供逐 bar 热路径使用）、订阅 key 编解码 |
+| `strat/data_subs.go` | 订阅收集 `CollectDataSubs*`（合并 `OnPairInfos` 与 `OnDataSubs`）、K 线字段并集 `CollectKlineSubFields*`（结果按 (symbols,sid,tf) 与读取该流的 job 集合记忆，job 集合变化时重算；`KlineSubFieldsShared` 返回共享只读切片供逐 bar 热路径使用）、订阅 key 编解码在 `series.DataSubKey/ParseDataSubKey` |
 | `strat/datahub.go` | `DataHub`（timeframe:source:sid 三级视图，默认保留长度对齐 `max(1500, NumTaCache, WarmupNum+100)`）、`DataFields`（K 线/OHLCV 完整 `*ta.BarEnv` 同步、序列/原始值/NULL 语义、`SetMaxCache`）、`AllReady` |
 | `strat/examples/` | 内置示例策略（组 `examples`，`entry/main.go` 空导入注册）：`ma_cross`（只用通用 API：基础货币金额、`Rules().ShortAllowed`、`OnEvent` 记录拒单）、`quality_stock`（`FinSub` 基本面、`MinutesSinceOpen/ToClose`、`Exposure().Long.Sellable`、`EvtDayRoll/CorpAction`）；场景测试 `biz/scenario_examples_test.go` |
 | `strat/fin_sub.go` | 基本面时点视图的订阅声明：`FinSub(statement, period, fields...)`、`StratJob.RefFinSub`、`IsFinSub`、`CollectFinSubs` |
 | `strat/fin_view.go` | `FinView`（Job 对一个报表视图的时点游标与类型化读取）、`StratJob.Fin(sub)`、推进点 `advanceFin`、向 `DataHub` 发布当前报告 |
-| `strat/fin_store.go` | `State` 的基本面时间线缓存（`finStore`）：按需装载、批量装载 `LoadFundamentals`/`LoadJobFundamentals`、`RefreshFundamentals`、`FinDemands`，钩子 `SetFinLoader`/`SetFinSync` |
+| `strat/fin_store.go` | `State` 的基本面时间线缓存（`finStore`；`FinDemand`/`FinLoadFunc`/`FinSyncFunc`/`FinStorageLoader` 定义在 `series`）：按需装载、批量装载 `LoadFundamentals`/`LoadJobFundamentals`、`RefreshFundamentals`、`FinDemands`，钩子 `SetFinLoader`/`SetFinSync` |
 | `data/fin_sync.go` | `EnsureFundamentals`（按能力同步，受下载开关约束）、`FundamentalsDownloadAllowed`、`InstallFundamentals`（把 `State` 接到存储与同步） |
 | `data/fin_sched.go` | `FinScheduler`：实盘按市场收盘后的每日同步与时间线刷新 |
 | `data/fin_down.go` | `DownFundamentals`/`FinDownReport`：`series fin-down` 工具的下载与按报表汇总 |

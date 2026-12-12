@@ -3,6 +3,7 @@ package opt
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func backtestTestCatalog(t *testing.T, sources ...string) *data.DataSourceCatalo
 	for _, name := range sources {
 		source, err := data.NewFuncDataSource(
 			orm.NewSeriesInfo(name, "1d", []orm.SeriesField{{Name: "value", Type: "float", Role: "value"}}),
-			func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil)
+			func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,8 +39,8 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
 			Name: "stg",
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
 			},
 		},
 	}
@@ -95,8 +96,8 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 		TimeRange: &config.TimeTuple{StartMS: 500_000, EndMS: 800_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 	})})
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
-		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3}}
+		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3}}
 		},
 	}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
@@ -122,8 +123,8 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 		TimeRange: &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 	})})
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 5, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
-		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
+		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
 		},
 	}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
@@ -164,7 +165,7 @@ func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 	catalog := data.NewDataSourceCatalog()
 	source, err := data.NewFuncDataSource(
 		orm.NewSeriesInfo(sourceName, "1d", []orm.SeriesField{{Name: "runtime_field", Type: "float", Role: "value"}}),
-		func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) {
+		func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 			return nil, nil
 		}, nil,
 	)
@@ -177,8 +178,8 @@ func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 101, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: sourceName, Ins: s.Ins, TimeFrame: "1d"}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: sourceName, Ins: s.Ins, TimeFrame: "1d"}}
 		}},
 	}
 	plan, err := backtestBootstrapPlanWithCatalog(catalog, []*strat.StratJob{job}, &config.TimeTuple{StartMS: 100, EndMS: 200})
@@ -212,8 +213,8 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	deps := trader.RuntimeDependencies()
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 102, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: "opt_runtime_missing_catalog_test", Ins: s.Ins, TimeFrame: "1d"}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: "opt_runtime_missing_catalog_test", Ins: s.Ins, TimeFrame: "1d"}}
 		}},
 	}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"test": job})
@@ -242,15 +243,15 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
 				return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
 			},
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{
 					{Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: "4h", WarmupNum: 2},
 					{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3},
 				}
 			},
 		},
 	}
-	subs, err := data.NewDataSourceCatalog().CollectRuntimeDataSubs([]*strat.StratJob{job})
+	subs, err := data.NewDataSourceCatalog().CollectRuntimeDataSubs(strat.DataJobs([]*strat.StratJob{job}))
 	if err != nil {
 		t.Fatalf("CollectRuntimeDataSubs failed: %v", err)
 	}
@@ -266,11 +267,11 @@ func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
 	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 10_000, EndMS: 20_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 	})})
-	job1 := &strat.StratJob{Ins: &orm.Instrument{ID: 21, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "a", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-		return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
+	job1 := &strat.StratJob{Ins: &orm.Instrument{ID: 21, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "a", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+		return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
 	}}}
-	job2 := &strat.StratJob{Ins: &orm.Instrument{ID: 22, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "b", OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-		return []*strat.DataSub{{Source: "flow", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+	job2 := &strat.StratJob{Ins: &orm.Instrument{ID: 22, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "b", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+		return []*series.DataSub{{Source: "flow", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
 	}}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job1.Ins, "1h"), map[string]*strat.StratJob{"a": job1})
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job2.Ins, "1h"), map[string]*strat.StratJob{"b": job2})

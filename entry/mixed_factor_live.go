@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"fmt"
 	"maps"
@@ -269,7 +270,7 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 	binding.Legacy.Jobs = rt.Strategies.CollectJobs()
 	for _, job := range binding.Legacy.Jobs {
 		binding.Symbols[job.Ins.ID] = job.Ins
-		binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, &strat.DataSub{Source: orm.SeriesSourceKline, Ins: job.Ins, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
+		binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, &series.DataSub{Source: orm.SeriesSourceKline, Ins: job.Ins, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
 		for _, sub := range strat.CollectDataSubsWithSymbolState(rt.Symbols, job) {
 			if sub.Source != orm.SeriesSourceDerived {
 				binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, sub)

@@ -3,6 +3,7 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"slices"
 	"sort"
 	"strings"
@@ -1409,7 +1410,7 @@ func pruneAccInfoJobs(strategyState *State, state *core.State, symbols *orm.Cata
 			}
 			if len(newStgMap) > 0 {
 				newJobMap[subKey] = newStgMap
-				source, sid, tf, ok := ParseDataSubKey(subKey)
+				source, sid, tf, ok := series.ParseDataSubKey(subKey)
 				if ok {
 					if _, ok = tfSecs[tf]; !ok && tf != "event" {
 						if tfErr := ensureSubTfSecs(tfSecs, source, subKey, tf); tfErr != nil {

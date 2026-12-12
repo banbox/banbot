@@ -64,7 +64,7 @@ banbot 推荐两种接入方式：
 
 #### 2.2.2 策略中订阅
 
-策略订阅示例见 `../banstrats/fundingrate/strategy.go`：在 `OnDataSubs` 返回 `strat.DataSub`，在 `OnData` 中接收嵌入了 `strat.DataFields` 的 `strat.DataEvent`，跨数据源读取使用 `job.DataHub.Get(...)`。
+策略订阅示例见 `../banstrats/fundingrate/strategy.go`：在 `OnDataSubs` 返回 `strat.DataSub`（契约类型定义在 `series` 包：`series.DataSub = orm.Subscription`，`strat.DataSub` 是同一类型的策略侧别名，二者可互换），在 `OnData` 中接收嵌入了 `strat.DataFields` 的 `strat.DataEvent`，跨数据源读取使用 `job.DataHub.Get(...)`。
 
 回测和实盘启动时，banbot 会从 `OnDataSubs` 收集订阅，按 `(source, sid, timeframe)` 去重，取最大的 `WarmupNum` 并合并 `Fields` 字段并集，再调用已注册的 `DataSource.FetchHistory` 补齐缺口。
 

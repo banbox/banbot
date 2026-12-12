@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"fmt"
 	"math"
@@ -642,7 +643,7 @@ func (t *Trader) feedReferenceKline(evt *orm.DataSeries) *errs.Error {
 	if err != nil || env == nil {
 		return err
 	}
-	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+	subKey := series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	runs := t.accountRuns().runs
 	for i := range runs {
 		run := &runs[i]
@@ -675,7 +676,7 @@ func (t *Trader) feedDataOnlySeries(evt *orm.DataSeries, resolved ...*orm.Instru
 			return err
 		}
 	}
-	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+	subKey := series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	runs := t.accountRuns()
 	if !evt.IsWarmUp && orm.NormalizeSeriesSource(evt.Source) == orm.SeriesSourceFundingRate {
 		sid := evt.Sid
@@ -1119,7 +1120,7 @@ func (t *Trader) onAccountDataSeriesSerial(run *accountRun, env *ta.BarEnv, evt 
 	infoJobMap = strategyState.InfoJobMapView(accountName)
 	var infoJobs map[strat.JobKey]*strat.StratJob
 	if len(infoJobMap) > 0 {
-		infoJobs = infoJobMap[strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)]
+		infoJobs = infoJobMap[series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)]
 	}
 	if len(jobs) == 0 && len(infoJobs) == 0 {
 		return nil
@@ -1151,7 +1152,7 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 	infoJobs map[strat.JobKey]*strat.StratJob, handledJobs map[*strat.StratJob]bool) *errs.Error {
 	symbol := t.seriesSymbol(evt)
 	isWarmup := evt.IsWarmUp
-	key := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+	key := series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	for job := range executionInfoJobs(infoJobs, t.runtime) {
 		t.bindJobRuntime(job)
 		if handledJobs[job] || job.HiddenDataSub(key) {
@@ -1214,7 +1215,7 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 	var infoJobs map[strat.JobKey]*strat.StratJob
 	var subKey string
 	if len(infoJobMap) > 0 {
-		subKey = strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+		subKey = series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 		infoJobs = infoJobMap[subKey]
 	}
 	if len(jobs) == 0 && len(infoJobs) == 0 {

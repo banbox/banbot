@@ -3,13 +3,13 @@ package data
 import (
 	"context"
 	"fmt"
+	"sync"
+	"testing"
+
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
-	"sync"
-	"testing"
 )
 
 // FactorLiveGenerationHarness supplies independent in-memory provider/feeder
@@ -56,7 +56,7 @@ func NewFactorLiveGenerationHarness(deps *RuntimeDeps) (*FactorLiveGenerationHar
 	factory = func(_ context.Context, _ *SubscriptionPlan) (*LiveProvider, error) {
 		h.mu.Lock()
 		index := len(h.providers)
-		p := &LiveProvider{catalog: deps.Catalog, deps: deps, symbols: deps.Symbols, Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{}, deps: deps, wsSubs: strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols)}}
+		p := &LiveProvider{catalog: deps.Catalog, deps: deps, symbols: deps.Symbols, Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{}, deps: deps, wsSubs: deps.Strategies.WsJobs(deps.Symbols)}}
 		p.generationFactory = factory
 		p.newFeeder = func(symbol *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 			if symbol == nil {
@@ -186,7 +186,7 @@ func (f *factorWarmupFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *utils.Pr
 // spider network subscription are replaced by already-loaded typed rows.
 func FactorLiveWarmupFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.Instrument, history map[int32][]*orm.DataSeries, consume FnDataSeries) *Provider[IDataFeeder] {
 	t.Helper()
-	p := &Provider[IDataFeeder]{deps: deps, holders: make(map[int32]IDataFeeder), wsSubs: strat.NewWsSubJobRegistryWithState(deps.Strategies, deps.Symbols)}
+	p := &Provider[IDataFeeder]{deps: deps, holders: make(map[int32]IDataFeeder), wsSubs: deps.Strategies.WsJobs(deps.Symbols)}
 	p.newFeeder = func(symbol *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 		feeder := &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: make(map[string][]*orm.DataSeries)}}
 		feeder.SubTfs(tfs, false)

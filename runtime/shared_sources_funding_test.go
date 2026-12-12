@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"os"
@@ -20,17 +21,17 @@ import (
 
 type outsidePoolFundingSource struct {
 	done           chan error
-	subscriptions  []*strat.DataSub
+	subscriptions  []*series.DataSub
 	subscribeCount int
 }
 
 func (*outsidePoolFundingSource) Info() *orm.SeriesInfo {
 	return orm.NewSeriesInfo("account_funding", "event", []orm.SeriesField{{Name: "rate", Type: "string"}, {Name: "mark", Type: "string"}, {Name: "account_amount", Type: "string"}, {Name: "settlement_id", Type: "string"}})
 }
-func (*outsidePoolFundingSource) FetchHistory(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) {
+func (*outsidePoolFundingSource) FetchHistory(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 	return nil, nil
 }
-func (s *outsidePoolFundingSource) SubscribeLive(_ context.Context, subs []*strat.DataSub, sink data.DataSink) error {
+func (s *outsidePoolFundingSource) SubscribeLive(_ context.Context, subs []*series.DataSub, sink data.DataSink) error {
 	s.subscribeCount++
 	s.subscriptions = subs
 	for _, sub := range subs {

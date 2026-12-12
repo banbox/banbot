@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/series"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
@@ -240,7 +241,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	job.Env = env
 	deps := bt.RuntimeDependencies()
 	deps.Strategies.SetEnv(strat.Key(spot, "1m"), env)
-	deps.Strategies.SetInfoJobMap(deps.DefaultAccount, strat.DataSubKey(orm.SeriesSourceKline, spot.ID, "1m"), job)
+	deps.Strategies.SetInfoJobMap(deps.DefaultAccount, series.DataSubKey(orm.SeriesSourceKline, spot.ID, "1m"), job)
 	var order []string
 	strategy.OnData = func(*strat.StratJob, strat.DataEvent) { order = append(order, "reference") }
 	strategy.OnBatchJobs = func([]*strat.StratJob) {

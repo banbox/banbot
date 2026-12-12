@@ -3,12 +3,13 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"sort"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
-	"sort"
+	"github.com/banbox/banbot/series"
 )
 
 type factorLiveSourceSink struct {
@@ -23,7 +24,7 @@ type factorLiveSourceSink struct {
 	mappings         preparedSeriesMappings
 }
 
-func (s *factorLiveSourceSink) observeAt(sub *strat.DataSub, rows []*orm.DataSeries, received int64) ([]int64, error) {
+func (s *factorLiveSourceSink) observeAt(sub *series.DataSub, rows []*orm.DataSeries, received int64) ([]int64, error) {
 	if !s.streams[sub.Source+"/"+sub.TimeFrame] {
 		return nil, nil
 	}
@@ -198,7 +199,7 @@ func (s *factorsLiveSourceSink) WarmupReady(anchorMS int64) error {
 	return nil
 }
 
-func (s *factorsLiveSourceSink) Warmup(sub *strat.DataSub, rows []*orm.DataRecord) error {
+func (s *factorsLiveSourceSink) Warmup(sub *series.DataSub, rows []*orm.DataRecord) error {
 	return s.WarmupSeries(sub, sourceRecordSeries(sub, rows, true))
 }
 
@@ -215,7 +216,7 @@ func sourceRecordSeries(sub *orm.Subscription, rows []*orm.DataRecord, warm bool
 	return result
 }
 
-func (s *factorsLiveSourceSink) WarmupSeries(sub *strat.DataSub, rows []*orm.DataSeries) error {
+func (s *factorsLiveSourceSink) WarmupSeries(sub *series.DataSub, rows []*orm.DataSeries) error {
 	if sub == nil || sub.Ins == nil {
 		return errors.New("runtime: invalid shared warmup subscription")
 	}
@@ -269,11 +270,11 @@ func (s *factorsLiveSourceSink) WarmupSeries(sub *strat.DataSub, rows []*orm.Dat
 	return nil
 }
 
-func (s *factorsLiveSourceSink) Emit(sub *strat.DataSub, rows []*orm.DataRecord) error {
+func (s *factorsLiveSourceSink) Emit(sub *series.DataSub, rows []*orm.DataRecord) error {
 	return s.EmitSeries(sub, sourceRecordSeries(sub, rows, false))
 }
 
-func (s *factorsLiveSourceSink) EmitSeries(sub *strat.DataSub, rows []*orm.DataSeries) error {
+func (s *factorsLiveSourceSink) EmitSeries(sub *series.DataSub, rows []*orm.DataSeries) error {
 	if sub == nil || sub.Ins == nil {
 		return errors.New("runtime: invalid shared live source subscription")
 	}

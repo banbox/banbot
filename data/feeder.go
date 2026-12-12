@@ -14,7 +14,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -114,7 +113,7 @@ func (f *Feeder) feedMode() *feedMode {
 
 // klineFieldPlan says whether the bars of one timeframe need enrichment with stored columns beyond the
 // default OHLCV fields. It stays valid while the strategies' side-input job registry is unchanged
-// (strat.State.InfoJobsVersion) and the feeder's own subscription fields are the same.
+// (series.StrategyState.InfoJobsVersion) and the feeder's own subscription fields are the same.
 type klineFieldPlan struct {
 	ver   uint64
 	extra []string
@@ -123,11 +122,10 @@ type klineFieldPlan struct {
 
 // needEnrich reports whether bars of tf must go through the stored-field enrichment pass.
 func (f *Feeder) needEnrich(tf string) bool {
-	var strategies *strat.State
-	if f.deps != nil {
-		strategies = f.deps.Strategies
+	var ver uint64
+	if f.deps != nil && f.deps.Strategies != nil {
+		ver = f.deps.Strategies.InfoJobsVersion()
 	}
-	ver := strategies.InfoJobsVersion()
 	extra := f.subscriptionFields[tf]
 	plan := f.fieldPlans[tf]
 	if plan != nil && plan.ver == ver && slices.Equal(plan.extra, extra) {
@@ -824,9 +822,7 @@ func (f *SeriesFeeder) warmTfWithErr(tf string, rows []*orm.DataSeries) (int64, 
 	// The start of the bar after the last warmed one (the caller's cursor is in bar-label space).
 	lastMS := f.Calendar().NextBar(tfMSecs, rows[len(rows)-1].TimeMS)
 	if f.deps != nil && f.deps.Strategies != nil {
-		if env, ok := f.deps.Strategies.Env(strat.EnvKey{Sid: f.ID, TF: tf}); ok {
-			env.Reset()
-		}
+		f.deps.Strategies.ResetEnv(f.ID, tf)
 	}
 	if err := f.fireCallBacks(tf, tfMSecs, rows); err != nil {
 		return 0, err
