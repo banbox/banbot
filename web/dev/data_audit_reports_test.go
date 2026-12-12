@@ -25,8 +25,7 @@ const auditDetailURL = "/api/dev/data_audit_report"
 func dataAuditTestApp(dir string) *fiber.App {
 	server := &DevServer{Data: &data.RuntimeDeps{Config: &config.Snapshot{DataDir: dir}}}
 	app := fiber.New()
-	app.Get(auditListURL, server.getDataAuditReports)
-	app.Get(auditDetailURL, server.getDataAuditReport)
+	mountStrictWith(app.Group("/api/dev"), server.auditOps())
 	return app
 }
 
@@ -113,12 +112,12 @@ func TestDataAuditReportsAndDetails(t *testing.T) {
 		{"?end=100", ""},
 	} {
 		body := dataAuditTestGet(t, app, auditListURL+tc.query, 200)
-		var result struct{ Data []dataAuditReportSummary }
-		if err := json.Unmarshal(body, &result); err != nil || result.Data == nil {
+		var result struct{ Items []dataAuditReportSummary }
+		if err := json.Unmarshal(body, &result); err != nil || result.Items == nil {
 			t.Fatalf("list = %s, err = %v", body, err)
 		}
-		ids := make([]string, 0, len(result.Data))
-		for _, report := range result.Data {
+		ids := make([]string, 0, len(result.Items))
+		for _, report := range result.Items {
 			ids = append(ids, report.ID)
 		}
 		if strings.Join(ids, ",") != tc.ids || strings.Contains(string(body), `"report"`) {
@@ -145,7 +144,7 @@ func TestDataAuditReportsAndDetails(t *testing.T) {
 	}
 	other := dataAuditTestApp(t.TempDir())
 	dataAuditTestGet(t, other, auditDetailURL+"?id=funding", 404)
-	if body := string(dataAuditTestGet(t, other, auditListURL, 200)); body != `{"data":[]}` {
+	if body := string(dataAuditTestGet(t, other, auditListURL, 200)); body != `{"items":[]}` {
 		t.Fatalf("other runtime list = %s", body)
 	}
 }
@@ -180,7 +179,7 @@ func TestDataAuditReportConfinementAndInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	dataAuditTestGet(t, dataAuditTestApp(other), auditDetailURL+"?id=inside", 404)
-	if body := string(dataAuditTestGet(t, dataAuditTestApp(other), auditListURL, 200)); body != `{"data":[]}` {
+	if body := string(dataAuditTestGet(t, dataAuditTestApp(other), auditListURL, 200)); body != `{"items":[]}` {
 		t.Fatalf("symlinked report directory exposed: %s", body)
 	}
 }

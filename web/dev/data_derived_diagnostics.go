@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
-	"github.com/gofiber/fiber/v2"
 )
 
 const maxDerivedDiagnosticQuery = 16 * 1024
@@ -66,26 +65,6 @@ type derivedDiagnosticResult struct {
 	Alignment      *derivedDiagnosticAlignment `json:"alignment,omitempty"`
 	Warmup         *derivedDiagnosticWarmup    `json:"warmup,omitempty"`
 	BindingError   string                      `json:"binding_error,omitempty"`
-}
-
-func (s *DevServer) getDataDerivedDiagnostics(c *fiber.Ctx) error {
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	rawQuery := c.Context().URI().QueryString()
-	if len(rawQuery) > maxDerivedDiagnosticQuery {
-		return c.Status(fiber.StatusRequestURITooLong).JSON(fiber.Map{"msg": "derived diagnostic query is too large"})
-	}
-	if len(c.BodyRaw()) != 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"msg": "use query parameters for derived diagnostics"})
-	}
-	query, err := url.ParseQuery(string(rawQuery))
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"msg": "invalid derived diagnostic query"})
-	}
-	result, err := s.previewDerivedDiagnostic(query)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"msg": err.Error()})
-	}
-	return c.JSON(fiber.Map{"data": result})
 }
 
 func (s *DevServer) previewDerivedDiagnostic(query url.Values) (*derivedDiagnosticResult, error) {

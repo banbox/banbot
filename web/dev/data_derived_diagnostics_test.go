@@ -38,7 +38,7 @@ func derivedDiagnosticFixture(t *testing.T) (*DevServer, *fiber.App, *orm.Instru
 	}}
 	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * maxDerivedDiagnosticQuery})
-	app.Get(derivedDiagnosticPath, s.getDataDerivedDiagnostics)
+	mountStrictWith(app.Group("/api/dev"), s.auditOps())
 	return s, app, symbol
 }
 
@@ -57,11 +57,11 @@ func requestDerivedDiagnostic(t *testing.T, app *fiber.App, query string, status
 
 func decodeDerivedDiagnostic(t *testing.T, res *http.Response) derivedDiagnosticResult {
 	t.Helper()
-	var out struct{ Data derivedDiagnosticResult }
+	var out derivedDiagnosticResult
 	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
-	return out.Data
+	return out
 }
 
 func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
