@@ -65,7 +65,7 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	if compareErr := opt.CompareExgBTOrdersWithRuntimeDeps(opt.CompareOrdersOptions{
 		Backtest: snapshot.ParsePath(options.backtest), BotName: options.botName, Account: options.account,
 		AmountRate: options.amountRate, SkipUnhit: options.skipUnhit,
@@ -187,7 +187,7 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	if options.pairs == "" {
 		// the configured pairs, as canonical symbols (Runtime.SyncMarkets resolved them)
 		options.pairs = strings.Join(rt.Config.View().Pairs, ",")
@@ -250,7 +250,7 @@ func runRuntimeTradeClose(args *config.CmdArgs, options *runtimeTradeCloseOption
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	deps := rt.BizDeps()
 	if !options.exchange {
 		accounts := make([]string, 0, len(deps.AccountConfigs()))

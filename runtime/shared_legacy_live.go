@@ -165,7 +165,7 @@ func (r *Runtime) feedFactorLegacy(row *orm.DataSeries) error {
 		h.derivedDispatch.Lock()
 		defer h.derivedDispatch.Unlock()
 	}
-	// Dashboard feed and batch firing, as CryptoTrader.feedDataSeries does before
+	// Dashboard feed and batch firing, as LiveShell.feedDataSeries does before
 	// handing the row to the trader; neither can fail or block the feed.
 	r.publishSeries(matched, row)
 	r.batchFeed(matched, row)

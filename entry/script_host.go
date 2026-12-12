@@ -92,7 +92,7 @@ func scriptReadProviders(asOfMS int64) script.Providers {
 // startScriptHost wires one live runtime: shared store, read providers and the
 // signal runner. It must run BEFORE trader.StartWebAPI so the MCP registry sees
 // the script environment. Returns a plain error (no typed nil).
-func startScriptHost(trader *live.CryptoTrader) error {
+func startScriptHost(trader *live.LiveShell) error {
 	deps := trader.RuntimeDependencies()
 	if deps == nil || deps.Config == nil || deps.Config.DataDir == "" {
 		return nil // not runtime-bound (legacy path): scripts stay disabled

@@ -15,7 +15,7 @@ func TestTimeSeriesExecutionAccountAlwaysBuildsHubOrderMgr(t *testing.T) {
 	session, snapshot, c, binding, _ := timeSeriesAccountStartupFixture(t)
 	var manager biz.IOrderMgr
 	stop := context.Canceled
-	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(_ context.Context, trader *live.CryptoTrader) error {
+	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(_ context.Context, trader *live.LiveShell) error {
 		manager = trader.RuntimeDependencies().Trading.OrderManager(c.AccountID)
 		return stop
 	})

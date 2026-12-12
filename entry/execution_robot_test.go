@@ -123,32 +123,33 @@ func funcAssignsField(fd *ast.FuncDecl, field string) bool {
 	return found
 }
 
-var executionRobotEntries = []struct{ file, fn string }{
-	{"time_series_hub.go", "runTimeSeriesHubAccount"},
-	{"time_series_execution.go", "runTimeSeriesExecutionAccount"},
-	{"factor_hub.go", "runFactorHubAccount"},
-	{"factor_live.go", "runFactorsLiveWithStartup"},
-}
-
 // Every execution-backed runtime must start its maintenance jobs, expose the
-// log file to the dashboard and warn about ignored legacy keys.
+// log file to the dashboard and warn about ignored legacy keys: the launcher owns
+// the log file and the warning, the engine loops start the crons through it.
 func TestExecutionRobotEntriesWireCronsLogFileAndConfigWarning(t *testing.T) {
-	for _, e := range executionRobotEntries {
-		fd := funcDecl(t, e.file, e.fn)
-		if !funcCalls(fd, "startExecutionRobotCrons") {
+	for _, e := range []struct{ file, fn string }{
+		{"time_series_hub.go", "installTimeSeriesData"},
+		{"factor_hub.go", "runFactorHubEngines"},
+		{"factor_live_run.go", "runEmbeddedFactorEngines"},
+	} {
+		if !funcCalls(funcDecl(t, e.file, e.fn), "StartCrons") {
 			t.Errorf("%s.%s does not start the execution robot crons", e.file, e.fn)
 		}
-		if !funcAssignsField(fd, "LogFile") {
-			t.Errorf("%s.%s does not set rt.Core.LogFile", e.file, e.fn)
-		}
-		if !funcCalls(fd, "warnIgnoredExecutionConfig") {
-			t.Errorf("%s.%s does not warn about ignored config keys", e.file, e.fn)
-		}
+	}
+	if !funcCalls(funcDecl(t, "launcher.go", "StartCrons"), "startExecutionRobotCrons") {
+		t.Error("Launcher.StartCrons does not start the execution robot crons")
+	}
+	open := funcDecl(t, "launcher.go", "Open")
+	if !funcAssignsField(open, "LogFile") {
+		t.Error("Launcher.Open does not set rt.Core.LogFile")
+	}
+	if !funcCalls(open, "warnIgnoredExecutionConfig") {
+		t.Error("Launcher.Open does not warn about ignored config keys")
 	}
 }
 
 // runMixedLiveTSAccount delegates prod to the embedded TS entry (covered above)
-// and refuses every other env: the legacy CryptoTrader.Run it used for them
+// and refuses every other env: the legacy LiveShell.Run it used for them
 // was removed.
 func TestMixedLiveTSAccountDelegatesToExecutionEntry(t *testing.T) {
 	fd := funcDecl(t, "mixed_factor_live.go", "runMixedLiveTSAccount")
@@ -164,30 +165,25 @@ func TestExecutionRobotEntriesStartProfiles(t *testing.T) {
 		{"factor_hub.go", "runFactorHubSpec"},
 		{"factor_live.go", "runFactorLiveSpecWithArgs"},
 	} {
-		if !funcCalls(funcDecl(t, e.file, e.fn), "startProfiles") {
+		if !funcCalls(funcDecl(t, e.file, e.fn), "StartProfiles") {
 			t.Errorf("%s.%s does not start --cpu-profile/--mem-profile", e.file, e.fn)
 		}
 	}
 }
 
 // Embedded entries hold account credentials and must fail closed on the
-// startup account check (the execution-backed order managers ignore NoTrade).
-func TestEmbeddedEntriesVerifyAccounts(t *testing.T) {
-	for _, e := range []struct{ file, fn string }{
-		{"time_series_execution.go", "runTimeSeriesExecutionAccount"},
-		{"factor_live.go", "runFactorsLiveWithStartup"},
-	} {
-		if !funcCalls(funcDecl(t, e.file, e.fn), "verifyEmbeddedAccounts") {
-			t.Errorf("%s.%s does not verify the account at startup", e.file, e.fn)
-		}
+// startup account check (the execution-backed order managers ignore NoTrade);
+// Hub robots hold none, the Hub account owner verifies its accounts. The
+// decision is the plan's: Services.VerifyAccounts.
+func TestLiveServicesVerifyEmbeddedAccountsOnly(t *testing.T) {
+	if !liveServices(TopologyEmbedded).VerifyAccounts {
+		t.Error("embedded robots must verify their accounts at startup")
 	}
-	for _, e := range []struct{ file, fn string }{
-		{"time_series_hub.go", "runTimeSeriesHubAccount"},
-		{"factor_hub.go", "runFactorHubAccount"},
-	} {
-		if funcCalls(funcDecl(t, e.file, e.fn), "verifyEmbeddedAccounts") {
-			t.Errorf("%s.%s must not call private account checks in Hub mode", e.file, e.fn)
-		}
+	if liveServices(TopologyHub).VerifyAccounts {
+		t.Error("Hub robots must not call private account checks")
+	}
+	if !funcCalls(funcDecl(t, "launcher.go", "Open"), "verify") {
+		t.Error("Launcher.Open does not run the verify stage")
 	}
 }
 

@@ -1,19 +1,14 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"io"
-	"math"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -25,7 +20,6 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -190,7 +184,7 @@ func factorLiveUsesHub(u *config.UnifiedConfig, configs []runner.Config, name st
 
 // runFactorLiveSpecWithArgs is the CLI/runtime integration boundary for factor
 // live runs, preserving command arguments, logging and the startup lifecycle.
-func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, name string, out io.Writer, startup live.CryptoTraderStartupFunc) (resultErr error) {
+func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, name string, out io.Writer, startup live.ShellStartupFunc) (resultErr error) {
 	if len(configs) == 0 || spec == nil {
 		return errors.New("factor: live strategies are required")
 	}
@@ -207,26 +201,8 @@ func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *
 	if err != nil {
 		return err
 	}
-	for _, c := range configs {
-		if hubMode && spec.Config().Root.Env == core.RunEnvDryRun && c.Manifest.Costs.FundingPolicy != "explicit-zero" {
-			return errors.New("factor: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
-		}
-		if err := validateFactorLiveConfigMode(c, !hubMode); err != nil {
-			return err
-		}
-	}
-	if !hubMode && spec.Config().Root.Env == core.RunEnvDryRun {
-		return errors.New("factor: dry_run requires Hub paper execution; embedded live adapters are forbidden")
-	}
-	for _, policy := range spec.Config().RunPolicy {
-		if policy.Engine == config.EngineTimeSeries {
-			if _, err := spec.Config().PolicyAccounts(policy); err != nil {
-				return err
-			}
-			if _, registered := strat.GetStrategyFactory(policy.Name); !registered {
-				return fmt.Errorf("mixed live: TS strategy %s is not registered", policy.Name)
-			}
-		}
+	if err := validateFactorLivePlan(spec, configs, hubMode); err != nil {
+		return err
 	}
 	sourceOptions, err := factorSourcePlanOptions(spec.Config().Data)
 	if err != nil {
@@ -299,7 +275,7 @@ func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *
 		}
 		venues[account] = venue
 	}
-	if err := session.startProfiles(); err != nil {
+	if err := session.liveLauncher(TopologyEmbedded).StartProfiles(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -491,433 +467,6 @@ func factorLiveAccountConfig(configs []runner.Config) (runner.Config, error) {
 	return c, nil
 }
 
-func (s *explicitEntrySession) runFactorsLive(ctx context.Context, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding, out io.Writer, sourceOptions ...data.SubscriptionPlanOptions) (resultErr error) {
-	return s.runFactorsLiveWithStartup(ctx, snapshot, configs, binding, out, nil, sourceOptions...)
-}
-
-func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding, out io.Writer, startup live.CryptoTraderStartupFunc, sourceOptions ...data.SubscriptionPlanOptions) (resultErr error) {
-	for _, cfg := range configs {
-		if err := validateFactorLiveConfig(cfg); err != nil {
-			return err
-		}
-	}
-	c, err := factorLiveAccountConfig(configs)
-	if err != nil {
-		return err
-	}
-	if len(c.Chunks) != 0 || binding.Record == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency {
-		return errors.New("factor: live requires current record metadata, verified transport and matching account/currency")
-	}
-	if snapshot == nil || snapshot.View() == nil || s.liveMarkets() == nil {
-		return errors.New("factor: live runtime exchange configuration required")
-	}
-	venue, venueErr := s.bindingVenue(snapshot.View(), &binding, c.AccountID)
-	if venueErr != nil {
-		return venueErr
-	}
-	journal := openRobotLifecycle(snapshot, binding.Account)
-	defer finishRobotLifecycle(journal, &resultErr)
-	configs = append([]runner.Config(nil), configs...)
-	for index, cfg := range configs {
-		if err := runner.ValidateLiveConfig(cfg); err != nil {
-			return err
-		}
-		prepared, err := runner.PreparePortfolioConfig(cfg)
-		if err != nil {
-			return err
-		}
-		configs[index] = prepared
-	}
-	policy := c.Manifest.Costs.FundingPolicy
-	tsCapital, err := s.prepareMixedLiveBinding(snapshot, c, &binding)
-	if err != nil {
-		return err
-	}
-	autoLegacy := binding.Legacy != nil && binding.Legacy.automatic
-	if (policy != "explicit-zero" && policy != "required-stream") || binding.VerifyFunding == nil {
-		return errors.New("factor: live funding policy requires verified session evidence")
-	}
-	if evidence, err := binding.VerifyFunding(ctx, policy); err != nil {
-		return err
-	} else if evidence == "" {
-		return errors.New("factor: funding session evidence absent")
-	}
-	e := c.Execution
-	units := make([]execution.BanexgInstrument, 0, len(e.Instruments))
-	units = append(units, binding.AccountInstruments...)
-	for sid, unit := range e.Instruments {
-		symbol := binding.Symbols[sid]
-		if symbol == nil || symbol.ID != sid || symbol.Symbol == "" || c.Snapshot.SIDMap[sid] != symbol.Symbol {
-			return fmt.Errorf("factor: live SID %d missing symbol/manifest mapping", sid)
-		}
-		found := false
-		for _, existing := range units {
-			if existing.Instrument.ID == unit.ID {
-				a, _ := json.Marshal(existing.Instrument)
-				b, _ := json.Marshal(unit)
-				if existing.Symbol != symbol.Symbol || string(a) != string(b) {
-					return errors.New("factor: conflicting explicit account instrument mapping")
-				}
-				found = true
-			}
-		}
-		if !found {
-			units = append(units, execution.BanexgInstrument{Symbol: symbol.Symbol, Instrument: unit})
-		}
-	}
-	required := append([]int32(nil), c.Snapshot.Universe.Tracked...)
-	for _, sid := range c.Snapshot.Universe.Investable {
-		if slices.Contains(c.Snapshot.Universe.Tradable, sid) {
-			required = append(required, sid)
-		}
-	}
-	for _, sid := range required {
-		if _, ok := e.Instruments[sid]; !ok {
-			return fmt.Errorf("factor: execution live SID %d has no instrument units", sid)
-		}
-	}
-	unitIDs, unitSymbols := map[string]bool{}, map[string]bool{}
-	for _, unit := range units {
-		if err := unit.Instrument.Validate(); err != nil {
-			return err
-		}
-		if unit.Symbol == "" || strings.TrimSpace(unit.Symbol) != unit.Symbol || unit.Instrument.SettlementCurrency != binding.Account.SettlementDomain || unitIDs[unit.Instrument.ID] || unitSymbols[unit.Symbol] {
-			return errors.New("factor: invalid or duplicate account instrument mapping")
-		}
-		unitIDs[unit.Instrument.ID], unitSymbols[unit.Symbol] = true, true
-	}
-	if err := os.MkdirAll(filepath.Dir(e.StorePath), 0755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(e.SenderLeaseDir, 0755); err != nil {
-		return err
-	}
-	adapter, err := execution.NewBanexgAdapter(ctx, venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: units, Transport: binding.Transport, Absence: binding.Absence})
-	if err != nil {
-		return err
-	}
-	// One reuse window shared by the bridge quote and the account quote source.
-	mixedObserve := execution.ReuseRecentQuotes(adapter.Observe, execution.EmbeddedQuoteReuse)
-	catalog, err := data.RuntimeCatalogFromRegisteredSources()
-	if err != nil {
-		return err
-	}
-	for _, source := range binding.Sources {
-		if err := catalog.RegisterDataSource(source); err != nil {
-			return err
-		}
-	}
-	cfg := snapshot.View()
-	if s.runSpec != nil {
-		root := cfg
-		cfg = mixedLiveAccountConfig(root, c.AccountID, mixedLivePolicies(s.runSpec, c.AccountID))
-		cfg.APIServer = accountDashboardConfig(root, c.AccountID)
-	}
-	opts := execution.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
-	var bridge *biz.SharedOrderBridgeConfig
-	if binding.Legacy != nil {
-		if binding.Legacy.Bridge == nil || !autoLegacy && len(binding.Legacy.Jobs) == 0 {
-			return errors.New("factor: legacy bridge and configured jobs required")
-		}
-		copyBridge := *binding.Legacy.Bridge
-		for _, instrument := range copyBridge.Instruments {
-			found := false
-			for _, unit := range units {
-				if unit.Instrument.ID == instrument.ID {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return fmt.Errorf("factor: legacy instrument %s requires explicit account SDK mapping", instrument.ID)
-			}
-		}
-		// The runtime registers this function as the account's quote source (the
-		// first registration wins). Reads within EmbeddedQuoteReuse share one REST
-		// book; the factor runner marks its reads with WithQuoteNotBefore (its
-		// executable time), so it never receives a quote observed earlier.
-		copyBridge.QuoteContext = func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
-			return mixedObserve(ctx, id)
-		}
-		copyBridge.DefaultLimitPrice = adapter.DefaultLimitPrice
-		if err := copyBridge.Validate(); err != nil {
-			return err
-		}
-		bridge = &copyBridge
-	}
-	opts.TakeoverStrategy, err = executionTakeoverOwner(cfg, bridge)
-	if err != nil {
-		return err
-	}
-	var planOptions data.SubscriptionPlanOptions
-	if len(sourceOptions) > 0 {
-		planOptions = sourceOptions[0]
-	}
-	// The time-series part of a mixed account trades through biz.HubOrderMgr
-	// over an in-process Hub port onto this very account (SharedOrderMgr is
-	// backtest-only). The factor runner below keeps using the borrowed account
-	// directly, with strategy IDs distinct from the bridge's.
-	var hubBridge *biz.HubOrderBridgeConfig
-	if bridge != nil {
-		borrow, err := s.process.BorrowAccount(binding.Account, opts)
-		if err != nil {
-			return err
-		}
-		defer borrow.Release()
-		embedded, err := execution.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
-		if err != nil {
-			return err
-		}
-		// Registered before the runtime: runs after rt.Close, once the
-		// HubOrderMgr no longer polls the port.
-		defer func() { resultErr = errors.Join(resultErr, embedded.Close()) }()
-		if hubBridge, err = tsHubLocalBridge(snapshot, binding.Account, *bridge, embedded.Port()); err != nil {
-			return err
-		}
-	}
-	rt, err := s.process.NewRuntime(runtime.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, AccountOwnerKey: &binding.Account, SharedExecution: &opts, HubOrderBridge: hubBridge, SharedMarketData: true, SourcePlanOptions: planOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()})
-	if err != nil {
-		return err
-	}
-	defer func() { rt.Close(); rt.Join() }()
-	// Notifications (rpc_channels) for this execution-backed runtime; never fails the robot.
-	defer attachRuntimeNotifications(rt)()
-	rt.Core.LogFile = s.logArgs.Logfile
-	warnIgnoredExecutionConfig(snapshot.View())
-	// Embedded mode holds the account credentials. The execution-backed order
-	// managers do not honour AccountConfig.NoTrade, so a failed check stops the
-	// robot (fail closed) instead of silently trading a misconfigured account.
-	if checkErr := s.verifyEmbeddedAccounts(rt.BizDeps()); checkErr != nil {
-		return checkErr
-	}
-	for _, symbol := range binding.Symbols {
-		if err := rt.Symbols.CacheChecked(symbol); err != nil {
-			return err
-		}
-	}
-	// start-up sync of the runtime's markets: instruments, then the configured names (Runtime.SyncMarkets)
-	if syncErr := s.syncRuntime(ctx, rt); syncErr != nil {
-		return syncErr
-	}
-	account := rt.SharedExecution()
-	instruments := make([]execution.Instrument, 0, len(units))
-	for _, i := range units {
-		instruments = append(instruments, i.Instrument)
-	}
-	if err := account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
-		return mixedObserve(ctx, id)
-	}, rt.Clock.TimeMS); err != nil {
-		return err
-	}
-	strategies := map[execution.StrategyID]bool{}
-	for _, cfg := range configs {
-		strategies[execution.StrategyID(cfg.StrategyID)] = true
-	}
-	if autoLegacy {
-		for _, configured := range bridge.Strategies {
-			strategies[configured.ID] = true
-		}
-	} else if binding.Legacy != nil {
-		for _, job := range binding.Legacy.Jobs {
-			if job == nil || job.Strat == nil {
-				return errors.New("factor: incomplete legacy job")
-			}
-			configured, ok := bridge.Strategies[job.Strat.Name]
-			if !ok {
-				return errors.New("factor: legacy job strategy is undeclared")
-			}
-			strategies[configured.ID] = true
-		}
-	}
-	if err := account.ValidateAccountBindings(strategies); err != nil {
-		return err
-	}
-	if binding.BootstrapCapital {
-		capital := map[execution.StrategyID]dnum.Dec{}
-		for id, value := range tsCapital {
-			capital[id] = value
-		}
-		for _, cfg := range configs {
-			if cfg.InitialNAV <= 0 || math.IsNaN(cfg.InitialNAV) || math.IsInf(cfg.InitialNAV, 0) {
-				return errors.New("factor: explicit positive initial_nav required for live capital allocation")
-			}
-			capital[execution.StrategyID(cfg.StrategyID)] = dnum.NewFromFloat(cfg.InitialNAV)
-		}
-		if err := account.BootstrapCapital(ctx, capital, rt.Clock.TimeMS()); err != nil {
-			return err
-		}
-	}
-	if err := account.RecoverStartupOrders(ctx, journal); err != nil {
-		return err
-	}
-	if err := adapter.RecoverCash(ctx, account); err != nil {
-		return err
-	}
-	if err := account.ReconcileStartup("factor-live-startup", rt.Clock.TimeMS(), journal); err != nil {
-		return err
-	}
-	if err := account.StartObservedReports(ctx, journal); err != nil {
-		return err
-	}
-	reports, err := account.ReportErrors()
-	if err != nil {
-		return err
-	}
-	if binding.Legacy != nil {
-		if err := bindTimeSeriesJobs(func() error {
-			if autoLegacy {
-				return loadMixedLiveJobs(rt, &binding)
-			}
-			return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
-		}); err != nil {
-			return err
-		}
-	}
-	// See runFactorHubAccount: *errs.Error values stay in dedicated variables.
-	trader, traderErr := live.NewCryptoTraderWithRuntimeDeps(rt.BizDeps())
-	if traderErr != nil {
-		return traderErr
-	}
-	// Scripts must be installed before StartWebAPI: the MCP registry is built there.
-	if err := startScriptHost(trader); err != nil {
-		return err
-	}
-	trader.SetDashboardLifecycle(c.AccountID, journal, nil)
-	if apiErr := trader.StartWebAPI(); apiErr != nil {
-		return apiErr
-	}
-	if startup != nil {
-		if err := startup(ctx, trader); err != nil {
-			return err
-		}
-	}
-	rt.NotifyStarted()
-	group := runner.NewComputationGroup()
-	engines := make([]*runner.Live, 0, len(configs))
-	intervals := make([]int64, 0, len(configs))
-	mappers := make([]func(*orm.DataSeries, int64) (factor.VersionRecord, error), 0, len(configs))
-	configs = append([]runner.Config(nil), configs...)
-	defer func() {
-		for _, engine := range engines {
-			engine.Stop()
-		}
-		for _, engine := range engines {
-			resultErr = errors.Join(resultErr, engine.Join(context.Background()))
-		}
-	}()
-	writer := &factorLiveWriter{Writer: out}
-	for index, cfg := range configs {
-		e := cfg.Execution
-		sink := &runner.AccountSink{Account: account, AccountID: cfg.AccountID, StrategyID: cfg.StrategyID, Currency: cfg.Manifest.Currency, Instruments: e.Instruments, Clock: rt.Clock.TimeMS, AuthoritativeFunding: true,
-			VisibleQuote: func(ctx context.Context, instrument string, _ int64) (execution.VisibleQuote, error) {
-				return account.VisibleQuote(ctx, instrument, rt.Clock.TimeMS())
-			},
-			Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{execution.StrategyID(cfg.StrategyID): e.StrategyGrossLimit}}}
-		if policy == "required-stream" {
-			sink.FundingInstruments = map[int32]execution.Instrument{}
-			for _, unit := range units {
-				found := false
-				for sid, symbol := range binding.Symbols {
-					if symbol.Symbol == unit.Symbol {
-						sink.FundingInstruments[sid] = unit.Instrument
-						found = true
-						break
-					}
-				}
-				if !found {
-					return fmt.Errorf("factor: account funding SID mapping missing: %s", unit.Symbol)
-				}
-			}
-		}
-		sink.PolicySIDMap = make(map[int32]string, len(cfg.Snapshot.SIDMap))
-		for sid, symbol := range cfg.Snapshot.SIDMap {
-			sink.PolicySIDMap[sid] = symbol
-		}
-		if err := sink.RegisterExecution(); err != nil {
-			return err
-		}
-		configs[index].ComputationGroup = group
-		configs[index].ComputationContext = runner.ComputationContext{DataNamespace: rt.ID, ClockDomain: rt.ID, SamplingIdentity: "live-publication-v1"}
-		engine, err := runner.NewLive(configs[index], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: writer, SIDs: cfg.Snapshot.Universe.Evaluation, NoPanel: cfg.Panel == "none"})
-		if err != nil {
-			return err
-		}
-		engines = append(engines, engine)
-		intervals = append(intervals, cfg.DecisionInterval)
-		mappers = append(mappers, binding.Record)
-	}
-	provider, failures, bindErr := rt.BindFactorsLive(engines, binding.Record, intervals)
-	if bindErr != nil {
-		return bindErr
-	}
-	defer func() {
-		rt.Stop()
-		if err := provider.Stop(); err != nil {
-			resultErr = errors.Join(resultErr, err)
-		}
-		provider.Join()
-	}()
-	sourceOwner, err := rt.InstallFactorsLive(provider, engines, configs, mappers)
-	if err != nil {
-		return err
-	}
-	if cfg.APIServer != nil && cfg.APIServer.Enable {
-		sourceOwner.ExposeDashboard()
-	}
-	startExecutionRobotCrons(rt, trader, provider, legacySubscriptions(&binding))
-	streamErrors := sourceOwner.Errors()
-	var result error
-	// Only a time-series order manager can stop the runtime by itself.
-	var runtimeDone <-chan struct{}
-	if hubBridge != nil {
-		runtimeDone = rt.Context().Done()
-	}
-	select {
-	case <-sourceOwner.Done():
-	case result = <-failures:
-	case result = <-streamErrors:
-	case result = <-reports:
-	case <-runtimeDone:
-		// A failed HubOrderMgr stops the runtime; the account is frozen.
-		result = hubRobotRuntimeError(rt, c.AccountID)
-		if manager, ok := biz.GetOdMgrWithState(rt.Trading, c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
-			result = errors.Join(result, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
-		}
-	case <-ctx.Done():
-		result = ctx.Err()
-	}
-	journal.BeginStop()
-	rt.Stop()
-	if err := provider.Stop(); err != nil {
-		result = errors.Join(result, err)
-	}
-	provider.Join()
-	sourceOwner.Stop()
-	result = errors.Join(result, sourceOwner.Join())
-	// Source Join retains producer failures even when provider shutdown wins
-	// the select. Complete owned source/report lifecycles before draining causes.
-	rt.Close()
-	rt.Join()
-	// A provider can finish immediately after a source stops it. Retain the
-	// already published failure even when the loop completion wins the select.
-	for _, failures := range []<-chan error{failures, streamErrors, reports} {
-	drain:
-		for {
-			select {
-			case err, ok := <-failures:
-				if !ok {
-					break drain
-				}
-				result = errors.Join(result, err)
-			default:
-				break drain
-			}
-		}
-	}
-	result = errors.Join(result, ctx.Err())
-	return result
-}
-
 func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols map[int32]*orm.Instrument) ([]data.Subscription, error) {
 	var subs []data.Subscription
 	add := func(input factor.InputSpec, sids []int32) error {
@@ -958,4 +507,25 @@ func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols 
 		return nil, err
 	}
 	return subs, nil
+}
+
+// validateFactorLivePlan is the resource-free legality check of a factor live run: the shared config rules
+// (config.ValidateLiveRunPlan) plus the per-account runner checks.
+func validateFactorLivePlan(spec *config.RunSpec, configs []runner.Config, hub bool) error {
+	facts := config.LiveRunFacts{Hub: hub}
+	for _, c := range configs {
+		facts.FundingPolicies = append(facts.FundingPolicies, c.Manifest.Costs.FundingPolicy)
+	}
+	if err := spec.Config().ValidateLiveRunPlan(facts, func(name string) bool {
+		_, ok := strat.GetStrategyFactory(name)
+		return ok
+	}); err != nil {
+		return err
+	}
+	for _, c := range configs {
+		if err := validateFactorLiveConfigMode(c, !hub); err != nil {
+			return err
+		}
+	}
+	return nil
 }

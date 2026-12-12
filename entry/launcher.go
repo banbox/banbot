@@ -1,0 +1,339 @@
+package entry
+
+import (
+	"context"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/live"
+	"github.com/banbox/banbot/orm"
+	runtimepkg "github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/web"
+	"github.com/banbox/banexg/errs"
+)
+
+// Stage is one fixed step of a launch. A launch runs the stages in this order and skips the ones its plan has no
+// service for: open session (the caller opens the session) -> resolve plan (NewRunPlan) -> compose runtime ->
+// attach (notifications, logger, config warnings) -> verify -> sync -> prepare -> bind -> start -> run ->
+// shutdown. Run is owned by the engine path; Shutdown is LiveHandle.Shutdown.
+type Stage string
+
+const (
+	StageCompose  Stage = "compose"
+	StageAttach   Stage = "attach"
+	StageVerify   Stage = "verify"
+	StageSync     Stage = "sync"
+	StagePrepare  Stage = "prepare"
+	StageBind     Stage = "bind"
+	StageStart    Stage = "start"
+	StageRun      Stage = "run"
+	StageShutdown Stage = "shutdown"
+)
+
+// LaunchHooks replace the stage implementations; nil keeps the default. They are the test doubles of a launch:
+// no package-level variable is overwritten.
+type LaunchHooks struct {
+	// Verify is the startup account check of an embedded robot (default live.VerifyLiveAccountsWithRuntimeDeps).
+	Verify func(biz.RuntimeDeps) error
+	// Sync is the runtime market sync (default explicitEntrySession.syncRuntime).
+	Sync func(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error
+	// StartWeb starts the dashboard API (default web.StartApiWithRuntimeDeps).
+	StartWeb live.WebAPIStarter
+	// Trace receives every stage when it begins.
+	Trace func(Stage)
+}
+
+// Launcher executes the launch stages of one plan for the runtimes of one session. Live robots and the
+// back-test family are profiles of the same launcher.
+type Launcher struct {
+	Session *explicitEntrySession
+	Plan    RunPlan
+	Hooks   LaunchHooks
+}
+
+// liveServices derives the services of a live launch from its topology.
+func liveServices(t Topology) Services {
+	return Services{Profiles: true, Notifier: true, Crons: true, Dashboard: true, VerifyAccounts: t != TopologyHub}
+}
+
+// launcher returns the launcher of a plan, carrying the session's stage hooks.
+func (s *explicitEntrySession) launcher(plan RunPlan) *Launcher {
+	return &Launcher{Session: s, Plan: plan, Hooks: s.hooks}
+}
+
+// liveLauncher is the launcher of a live robot of the given topology.
+func (s *explicitEntrySession) liveLauncher(t Topology) *Launcher {
+	return s.launcher(RunPlan{Command: CommandTrade, Profile: ProfileLive, Topology: t, Services: liveServices(t)})
+}
+
+func (l *Launcher) trace(stage Stage) {
+	if l.Hooks.Trace != nil {
+		l.Hooks.Trace(stage)
+	}
+}
+
+// StartProfiles starts the session's CPU/memory profilers when the plan asks for them.
+func (l *Launcher) StartProfiles() *errs.Error {
+	if !l.Plan.Services.Profiles {
+		return nil
+	}
+	return l.Session.startProfiles()
+}
+
+// LiveRobot describes one execution-backed robot runtime. The engine specific work is carried by the hooks; the
+// launcher owns the order and the teardown.
+type LiveRobot struct {
+	Account  string
+	Snapshot *config.Snapshot
+	Options  runtimepkg.Options
+	Symbols  map[int32]*orm.Instrument
+	Journal  *lifecycle.Journal
+	// LifecycleOwner reads the account's lifecycle from the Hub (nil for an embedded account owner).
+	LifecycleOwner func(context.Context) *lifecycle.Snapshot
+	Startup        live.ShellStartupFunc
+	// AfterCompose runs right after the runtime exists; the returned release runs before the runtime shuts down.
+	AfterCompose func(rt *runtimepkg.Runtime) (release func(), err error)
+	// Prepare is the account bring-up of an embedded robot, after the market sync.
+	Prepare func(rt *runtimepkg.Runtime) error
+	// BindJobs binds the time-series jobs of the robot (nil = none).
+	BindJobs func(rt *runtimepkg.Runtime) error
+}
+
+// LiveHandle is a started robot: its runtime and shell. Shutdown tears everything down in reverse order of
+// creation and is safe to call once.
+type LiveHandle struct {
+	Runtime  *runtimepkg.Runtime
+	Shell    *live.LiveShell
+	cleanups []func()
+}
+
+func (h *LiveHandle) push(fn func()) { h.cleanups = append(h.cleanups, fn) }
+
+// Shutdown runs the registered teardown steps, last registered first.
+func (h *LiveHandle) Shutdown() {
+	for i := len(h.cleanups) - 1; i >= 0; i-- {
+		h.cleanups[i]()
+	}
+	h.cleanups = nil
+}
+
+// Open runs the compose -> attach -> verify -> sync -> prepare -> bind -> start stages of a live robot and
+// returns the started handle. On error everything created so far is already shut down.
+func (l *Launcher) Open(ctx context.Context, robot LiveRobot) (handle *LiveHandle, err error) {
+	h := &LiveHandle{}
+	defer func() {
+		if err != nil {
+			h.Shutdown()
+			handle = nil
+		}
+	}()
+	s := l.Session
+	l.trace(StageCompose)
+	rt, composeErr := s.process.NewRuntime(robot.Options)
+	if composeErr != nil {
+		return nil, composeErr
+	}
+	h.Runtime = rt
+	h.push(rt.Shutdown)
+	if robot.AfterCompose != nil {
+		release, afterErr := robot.AfterCompose(rt)
+		if afterErr != nil {
+			return nil, afterErr
+		}
+		if release != nil {
+			h.push(release)
+		}
+	}
+	l.trace(StageAttach)
+	if l.Plan.Services.Notifier {
+		h.push(attachRuntimeNotifications(rt))
+	}
+	rt.Core.LogFile = s.logArgs.Logfile
+	warnIgnoredExecutionConfig(robot.Snapshot.View())
+	l.trace(StageVerify)
+	if l.Plan.Services.VerifyAccounts {
+		// Embedded mode holds the account credentials. The execution-backed order managers do not honour
+		// AccountConfig.NoTrade, so a failed check stops the robot (fail closed) instead of silently trading a
+		// misconfigured account. Hub robots hold no credentials: the Hub account owner verifies its accounts.
+		if err = l.verify(rt.BizDeps()); err != nil {
+			return nil, err
+		}
+	}
+	for _, symbol := range robot.Symbols {
+		if cacheErr := rt.Symbols.CacheChecked(symbol); cacheErr != nil {
+			return nil, cacheErr
+		}
+	}
+	l.trace(StageSync)
+	if syncErr := l.sync(ctx, rt); syncErr != nil {
+		return nil, syncErr
+	}
+	l.trace(StagePrepare)
+	if robot.Prepare != nil {
+		if err = robot.Prepare(rt); err != nil {
+			return nil, err
+		}
+	}
+	l.trace(StageBind)
+	if robot.BindJobs != nil {
+		if err = bindTimeSeriesJobs(func() error { return robot.BindJobs(rt) }); err != nil {
+			return nil, err
+		}
+	}
+	l.trace(StageStart)
+	if err = l.startShell(ctx, h, robot); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+func (l *Launcher) verify(deps biz.RuntimeDeps) error {
+	if l.Hooks.Verify != nil {
+		return l.Hooks.Verify(deps)
+	}
+	return live.VerifyLiveAccountsWithRuntimeDeps(deps)
+}
+
+func (l *Launcher) sync(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error {
+	if l.Hooks.Sync != nil {
+		return l.Hooks.Sync(ctx, rt)
+	}
+	return l.Session.syncRuntime(ctx, rt)
+}
+
+// startShell builds the live shell of the runtime, installs the scripts, starts the dashboard, runs the caller's
+// startup callback and announces the start. Scripts are installed before the dashboard: its MCP registry is
+// built there. *errs.Error values stay in dedicated variables so a nil pointer never becomes a non-nil error.
+func (l *Launcher) startShell(ctx context.Context, h *LiveHandle, robot LiveRobot) error {
+	rt := h.Runtime
+	shell, shellErr := live.NewShellWithRuntimeDeps(rt.BizDeps())
+	if shellErr != nil {
+		return shellErr
+	}
+	h.Shell = shell
+	if l.Plan.Services.Dashboard {
+		if err := startScriptHost(shell); err != nil {
+			return err
+		}
+		// The dashboard reads this runtime's projected orders and archived history.
+		shell.SetDashboardLifecycle(robot.Account, robot.Journal, robot.LifecycleOwner)
+		if apiErr := shell.StartWebAPI(l.webStarter()); apiErr != nil {
+			return apiErr
+		}
+	}
+	if robot.Startup != nil {
+		if err := robot.Startup(ctx, shell); err != nil {
+			return err
+		}
+	}
+	rt.NotifyStarted()
+	return nil
+}
+
+func (l *Launcher) webStarter() live.WebAPIStarter {
+	if l.Hooks.StartWeb != nil {
+		return l.Hooks.StartWeb
+	}
+	return startDashboardAPI
+}
+
+// startDashboardAPI is the entry-owned web server start of a live shell.
+func startDashboardAPI(lifecycle live.ShellLifecycle, deps biz.RuntimeDeps) (live.SeriesPublisher, *errs.Error) {
+	server, err := web.StartApiWithRuntimeDeps(lifecycle, deps)
+	if err != nil || server == nil {
+		return nil, err
+	}
+	return server, nil
+}
+
+// StartCrons starts the maintenance jobs of a started robot when the plan asks for them. They are auxiliary: a
+// failure is logged and never stops trading.
+func (l *Launcher) StartCrons(h *LiveHandle, provider *data.LiveProvider, subs []*series.DataSub) {
+	if l.Plan.Services.Crons {
+		startExecutionRobotCrons(h.Runtime, h.Shell, provider, subs)
+	}
+}
+
+// withRuntime composes the runtime of a profile for the snapshot, runs fn and shuts the runtime down. The clock
+// start comes from the profile (the time range start for replays, the wall clock otherwise).
+func (s *explicitEntrySession) withRuntime(profile Profile, snapshot *config.Snapshot, fn func(*runtimepkg.Runtime) *errs.Error) *errs.Error {
+	rt, err := s.openRuntime(profile, snapshot)
+	if err != nil {
+		return err
+	}
+	defer rt.Shutdown()
+	return fn(rt)
+}
+
+// openRuntime composes the runtime of a profile; the caller owns rt.Shutdown.
+func (s *explicitEntrySession) openRuntime(profile Profile, snapshot *config.Snapshot) (*runtimepkg.Runtime, *errs.Error) {
+	if s == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
+	}
+	if snapshot == nil || snapshot.View() == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime snapshot is not configured")
+	}
+	startAt := profile.startMS(snapshot.View())
+	if !profile.UsesVenues() {
+		return s.newStorageRuntime(snapshot, profile.RunMode(), startAt)
+	}
+	return s.newRuntime(snapshot, profile.RunMode(), startAt)
+}
+
+// bindingCatalog is a fresh data catalog with the account-local sources of the binding.
+func bindingCatalog(binding *FactorLiveBinding) (*data.DataSourceCatalog, error) {
+	catalog, err := data.RuntimeCatalogFromRegisteredSources()
+	if err != nil {
+		return nil, err
+	}
+	for _, source := range binding.Sources {
+		if err := catalog.RegisterDataSource(source); err != nil {
+			return nil, err
+		}
+	}
+	return catalog, nil
+}
+
+// liveAccountConfig is the configuration of one account's robot: the policies of the account and its dashboard.
+func (s *explicitEntrySession) liveAccountConfig(snapshot *config.Snapshot, account string) *config.Config {
+	root := snapshot.View()
+	if s.runSpec == nil {
+		return root
+	}
+	cfg := mixedLiveAccountConfig(root, account, mixedLivePolicies(s.runSpec, account))
+	cfg.APIServer = accountDashboardConfig(root, account)
+	return cfg
+}
+
+// liveRuntimeOptions are the runtime options every live robot shares; the caller adds its account owner or Hub
+// wiring.
+func (s *explicitEntrySession) liveRuntimeOptions(ctx context.Context, snapshot *config.Snapshot, cfg *config.Config, venue *accountVenue, catalog *data.DataSourceCatalog, sourceOptions data.SubscriptionPlanOptions) runtimepkg.Options {
+	return runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
+}
+
+// legacyJobsBinder binds the time-series jobs of a binding to a runtime (nil without legacy jobs).
+func legacyJobsBinder(binding *FactorLiveBinding) func(*runtimepkg.Runtime) error {
+	if binding.Legacy == nil {
+		return nil
+	}
+	return func(rt *runtimepkg.Runtime) error {
+		if binding.Legacy.automatic {
+			return loadMixedLiveJobs(rt, binding)
+		}
+		return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
+	}
+}
+
+// commandLauncher is the launcher of a non-trade command of the session's RunSpec.
+func (s *explicitEntrySession) commandLauncher(command Command) *Launcher {
+	plan, err := NewRunPlan(s.runSpec, command)
+	if err != nil {
+		// Only a session without a RunSpec cannot derive a plan: run without optional services.
+		plan = RunPlan{Command: command}
+	}
+	return s.launcher(plan)
+}

@@ -5,7 +5,6 @@ import (
 
 	"github.com/banbox/banbot/series"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -55,7 +54,7 @@ func hourOnlySymbolsFromSubs(subs []*series.DataSub) func() map[int32]*orm.Instr
 // startExecutionRobotCrons starts the maintenance jobs of one execution-backed
 // runtime. They are auxiliary: a failure is logged and never stops trading.
 // subs are the runtime's legacy kline subscriptions (may be empty).
-func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.CryptoTrader, provider *data.LiveProvider, subs []*series.DataSub) {
+func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.LiveShell, provider *data.LiveProvider, subs []*series.DataSub) {
 	// The delay monitor must see the rows this runtime really feeds: the
 	// provider's own market state is isolated from the trader's. One observer
 	// serves both the dashboard chart and the monitor's progress state.
@@ -171,22 +170,11 @@ func legacySubscriptions(binding *FactorLiveBinding) []*series.DataSub {
 
 // rejectExecutionDump refuses --out on the execution-backed live path. The
 // kline/API dump (rt.Dump, exchange websocket dump) is consumed only by the
-// legacy CryptoTrader series handler and LiveOrderMgr, which this path does
+// legacy LiveShell series handler and LiveOrderMgr, which this path does
 // not run; accepting the flag would silently write an empty file.
 func rejectExecutionDump(args *config.CmdArgs) error {
 	if args != nil && args.OutPath != "" {
 		return errors.New("--out (kline/API dump) is not supported by the execution-backed live path; remove it")
 	}
 	return nil
-}
-
-// verifyEmbeddedAccounts runs the startup account checks of an embedded
-// (credentialed) robot. The session's verifyAccounts field replaces the live
-// check so that tests, whose exchange fakes have no account-access endpoint,
-// can skip it.
-func (s *explicitEntrySession) verifyEmbeddedAccounts(deps biz.RuntimeDeps) error {
-	if s != nil && s.verifyAccounts != nil {
-		return s.verifyAccounts(deps)
-	}
-	return live.VerifyLiveAccountsWithRuntimeDeps(deps)
 }

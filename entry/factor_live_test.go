@@ -169,7 +169,7 @@ func TestFactorLiveRejectsMissingUntrackedExecutionUnitsBeforeIO(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}}
 	defer session.close()
 	snapshot := config.NewSnapshotWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
 	err = session.runFactorLive(ctx, snapshot, c, binding, io.Discard)
@@ -547,7 +547,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		t.Fatal(err)
 	}
 	sessionctx, sessioncancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionctx, cancel: sessioncancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionctx, cancel: sessioncancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}}
 	var output bytes.Buffer
 	err = session.runFactorsLive(ctx, snapshot, configs, binding, &output)
 	session.close()

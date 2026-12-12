@@ -325,7 +325,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 		if err != nil {
 			return nil, err
 		}
-		defer func() { rt.Close(); rt.Join() }()
+		defer func() { rt.Shutdown() }()
 		// The storage catalog owns ordinary pair SIDs, including symbols outside
 		// the factor universe. Archives provide identities through SIDMap below.
 		for _, c := range configs {
@@ -554,7 +554,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 	if err != nil {
 		return nil, err
 	}
-	defer func() { task.Close(); task.Join() }()
+	defer func() { task.Shutdown() }()
 	outputs := make([]runner.Output, len(configs))
 	writer = &synchronizedWriter{writer: writer}
 	for i := range configs {

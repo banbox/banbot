@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"slices"
 	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
@@ -276,7 +277,7 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade), cash: 1000}
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify, netDisable: true}
+	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}, netDisable: true}
 	t.Cleanup(func() { session.close() })
 	unit := c.Execution.Instruments[1]
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "entrytest", Kind: orm.KindPerp}
@@ -301,9 +302,16 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 func TestTimeSeriesExecutionAccountInjectsQuoteAndCreatesLedgerParents(t *testing.T) {
 	session, snapshot, c, binding, exchange := timeSeriesAccountStartupFixture(t)
 	want := errors.New("startup reached")
-	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *live.CryptoTrader) error { return want })
+	var stages []Stage
+	verified := 0
+	session.hooks.Trace = func(stage Stage) { stages = append(stages, stage) }
+	session.hooks.Verify = func(biz.RuntimeDeps) error { verified++; return nil }
+	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *live.LiveShell) error { return want })
 	if !errors.Is(err, want) {
 		t.Fatalf("account did not finish bootstrap/recovery and reach startup: %v", err)
+	}
+	if !slices.Equal(stages, launchOpenStages) || verified != 1 {
+		t.Fatalf("embedded launch stages = %v verified = %d, want %v and one account check", stages, verified, launchOpenStages)
 	}
 	if binding.Legacy.Bridge.QuoteContext != nil || binding.Legacy.Bridge.Quote != nil {
 		t.Fatal("startup mutated caller bridge instead of injecting SDK quote into a copy")
@@ -440,11 +448,20 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 			}
 		}()
 	}
-	err = session.runTimeSeriesHubAccount(ctx, snapshot, c, binding, client, func(_ context.Context, trader *live.CryptoTrader) error {
+	var stages []Stage
+	session.hooks.Trace = func(stage Stage) { stages = append(stages, stage) }
+	session.hooks.Verify = func(biz.RuntimeDeps) error {
+		t.Error("a Hub robot holds no credentials and must not run the account check")
+		return nil
+	}
+	err = session.runTimeSeriesHubAccount(ctx, snapshot, c, binding, client, func(_ context.Context, trader *live.LiveShell) error {
 		return want
 	})
 	if !errors.Is(err, want) {
 		t.Fatalf("remote account returned %v, want %v", err, want)
+	}
+	if !slices.Equal(stages, launchOpenStages) {
+		t.Fatalf("Hub launch stages = %v, want %v", stages, launchOpenStages)
 	}
 	if exchange.snapshots.Load() != 0 {
 		t.Fatal("robot queried private exchange inventory")
@@ -488,7 +505,7 @@ func TestTimeSeriesExecutionAccountValidatesRestoredBindingsBeforeRecovery(t *te
 				t.Fatal(err)
 			}
 			started := false
-			err = session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *live.CryptoTrader) error { started = true; return nil })
+			err = session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *live.LiveShell) error { started = true; return nil })
 			if err == nil || !strings.Contains(err.Error(), reason) {
 				t.Fatalf("restored mismatch was not rejected before recovery: %v", err)
 			}

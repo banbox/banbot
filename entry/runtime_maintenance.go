@@ -31,7 +31,7 @@ func runExplicitDataExport(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	q, conn, err := rt.Storage.Conn(rt.Context())
 	if err != nil {
 		return err
@@ -59,7 +59,7 @@ func runExplicitDataImport(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	q, conn, err := rt.Storage.Conn(rt.Context())
 	if err != nil {
 		return err
@@ -96,7 +96,7 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 
 	market, err := rt.Markets.Pick("kline range repair", args.Market, marketFlagHint)
 	if err != nil {
@@ -140,7 +140,7 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 
 	market, err := rt.Markets.Pick("kline verify", args.Market, marketFlagHint)
 	if err != nil {

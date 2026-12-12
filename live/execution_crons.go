@@ -44,7 +44,7 @@ type ExecutionRobotCronOptions struct {
 //
 // Call it once per runtime after the provider is installed. A failure here is
 // auxiliary: callers log it and keep trading.
-func StartExecutionRobotCrons(trader *CryptoTrader, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error {
+func StartExecutionRobotCrons(trader *LiveShell, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error {
 	if trader == nil || dp == nil {
 		return errs.NewMsg(core.ErrBadConfig, "execution robot crons require a trader and a live provider")
 	}

@@ -607,8 +607,7 @@ func runFactorConfigs(ctx context.Context, configs []runner.Config, factory Fact
 		return nil, err
 	}
 	defer func() {
-		task.Close()
-		task.Join()
+		task.Shutdown()
 		process.Close()
 		resultErr = errors.Join(resultErr, process.CloseError())
 	}()

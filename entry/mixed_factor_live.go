@@ -284,7 +284,7 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 	}
 	return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
 }
-func (s *explicitEntrySession) runMixedLiveTSAccount(ctx context.Context, snapshot *config.Snapshot, account string, startup live.CryptoTraderStartupFunc) error {
+func (s *explicitEntrySession) runMixedLiveTSAccount(ctx context.Context, snapshot *config.Snapshot, account string, startup live.ShellStartupFunc) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

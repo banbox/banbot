@@ -13,7 +13,6 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
@@ -231,7 +230,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	}
 	cleanup := func() error { session.close(); return session.process.CloseError() }
 	// markets -> runtime -> Runtime.SyncMarkets, like every other back-test entry
-	task, err := session.newRuntime(snapshot, core.RunModeBackTest, snapshot.View().TimeRange.StartMS)
+	task, err := session.openRuntime(ProfileBacktest, snapshot)
 	if err != nil {
 		return nil, nil, nil, errors.Join(err, cleanup())
 	}

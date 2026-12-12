@@ -92,7 +92,7 @@ func runImportRules(ctx context.Context, args *config.CmdArgs, file, format, ven
 		if rtErr != nil {
 			return rtErr
 		}
-		defer func() { rt.Close(); rt.Join() }()
+		defer func() { rt.Shutdown() }()
 		catalog = rt.Symbols
 		if specs, err = marketHistorySpecs(rt.Markets, fromVenue, sinceMS); err != nil {
 			return err
