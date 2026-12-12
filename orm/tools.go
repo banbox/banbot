@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -1340,23 +1339,6 @@ func calendarShiftDate(date int32, days int) int32 {
 func calendarPrevDate(date int32) int32 { return calendarShiftDate(date, -1) }
 
 func calendarNextDate(date int32) int32 { return calendarShiftDate(date, 1) }
-
-type IfParam struct {
-	Cond bool
-	Val  interface{}
-	Tpl  string
-}
-
-func BuildQuery(b *strings.Builder, params []interface{}, start int, fields []IfParam) ([]interface{}, int) {
-	for _, f := range fields {
-		if f.Cond {
-			b.WriteString(fmt.Sprintf(f.Tpl, start))
-			params = append(params, f.Val)
-			start++
-		}
-	}
-	return params, start
-}
 
 // archiveMarketKinds reads the market-type strings of archives written before ExSymbolBlock carried asset, kind
 // and inverse (their instruments are of the default asset class).

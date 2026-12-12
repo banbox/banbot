@@ -11,22 +11,22 @@ import (
 )
 
 // SymbolQueries binds symbol metadata operations to one SymbolState without
-// extending the sqlc-generated Queries type. Ordinary Queries remain exactly
-// the generated, allocation-free database handle; this adapter is used only
+// extending the Queries type. Ordinary Queries remain exactly
+// the allocation-free database handle; this adapter is used only
 // at the low-frequency symbol/catalog boundary.
 type CatalogQueries struct {
 	*Queries
 	symbols *Catalog
 }
 
-// NewSymbolQueries binds an existing generated query handle to explicit
+// NewSymbolQueries binds an existing query handle to explicit
 // symbol state. The database handle is not wrapped, so regular query calls
 // retain their existing dispatch and cost.
 func NewCatalogQueries(q *Queries, symbols *Catalog) *CatalogQueries {
 	return &CatalogQueries{Queries: q, symbols: symbols}
 }
 
-// WithSymbolState returns a new adapter sharing the same generated query
+// WithSymbolState returns a new adapter sharing the same query
 // handle and using the supplied symbol state.
 func (q *Queries) WithCatalog(symbols *Catalog) *CatalogQueries {
 	return NewCatalogQueries(q, symbols)
@@ -82,7 +82,7 @@ func (q *CatalogQueries) WithTx(tx pgx.Tx) *CatalogQueries {
 }
 
 // NewTx preserves the explicit symbol state across the transaction helper
-// implemented by the generated query handle's owner.
+// implemented by the query handle's owner.
 func (q *CatalogQueries) NewTx(ctx context.Context) (*Tx, *CatalogQueries, *errs.Error) {
 	if q == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "nil symbol query")

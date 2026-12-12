@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/sasha-s/go-deadlock"
@@ -48,6 +49,7 @@ type OrderState struct {
 	runtimeVenues    func(sid int32) banexg.BanExchange
 	runtimeConfig    *config.Config
 	tradesPath       string
+	sqlite           *sqlitex.Registry
 	executionOptions ExecutionOptions
 
 	tasks          *map[string]*BotTask
@@ -78,6 +80,7 @@ func NewOrderState() *OrderState {
 	taskIDAccounts := make(map[int64]string)
 
 	return &OrderState{
+		sqlite:           sqlitex.NewRegistry(),
 		openOrders:       &openOrders,
 		syncStamps:       &syncStamps,
 		triggerOrders:    &triggerOrders,

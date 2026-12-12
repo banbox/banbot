@@ -33,7 +33,7 @@ var layerOf = map[string]int{
 	"quant":  1,
 	"lab":    8,
 	"data":   3, "execution": 3,
-	"derive": 2, "orm": 2, "rtenv": 2, "series": 2, "execution/dnum": 2,
+	"derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2,
 	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
 	"audit": 0, "btime": 0, "com": 0, "config": 0, "core": 0, "internal": 0, "notify": 0,
 	"kb": 0, "llm": 0, "utils": 0,

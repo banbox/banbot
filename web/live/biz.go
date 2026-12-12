@@ -4,16 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 
@@ -103,14 +105,14 @@ func (h *apiHandlers) taskID(account string) int64 {
 	return h.deps.Orders.GetTaskID(account)
 }
 
-func (h *apiHandlers) orderConn(write bool) (*ormo.Queries, *orm.TrackedDB, *errs.Error) {
+func (h *apiHandlers) orderConn(write bool) (*ormo.Queries, *sqlitex.TrackedDB, *errs.Error) {
 	if h.deps.Orders == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	return h.deps.Orders.Conn(write)
 }
 
-func (h *apiHandlers) orderReadConn(ctx context.Context) (*ormo.Queries, *orm.TrackedDB, *errs.Error) {
+func (h *apiHandlers) orderReadConn(ctx context.Context) (*ormo.Queries, *sqlitex.TrackedDB, *errs.Error) {
 	if h.deps.Orders == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}

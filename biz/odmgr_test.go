@@ -3,13 +3,13 @@ package biz
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/internal/testutil"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banexg/errs"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg/errs"
 )
 
 func TestOrmQueries(t *testing.T) {
@@ -111,7 +111,7 @@ func runOrmoTest() (int64, *errs.Error) {
 
 	// 获取数据库连接
 	state := ormo.NewOrderState()
-	state.BindTradesPath(orm.DbTrades)
+	state.BindTradesPath(ormo.DBName)
 	sess, conn, err := state.Conn(true)
 	if err != nil {
 		return -1, err

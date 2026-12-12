@@ -1,0 +1,266 @@
+// Package sqlitex is the SQLite infrastructure of the order (ormo) and task (ormu) stores: a Registry that owns
+// the connection pools of one runtime, schema initialization, WAL setup, busy retry and the TrackedDB handle
+// that reports connections held past their timeout. It knows nothing of the time-series databases (orm).
+package sqlitex
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
+	_ "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+)
+
+// Source describes the schema of one kind of database file. Trade and publication databases may point at the
+// same file during tests or migrations, but they never share a pool or a one-time initialization marker.
+type Source struct {
+	// Name identifies the source inside a Registry.
+	Name string
+	// Schema is the idempotent DDL that creates the tables.
+	Schema string
+	// Probe is a table whose absence marks an uninitialized file.
+	Probe string
+	// Reapply runs Schema again whenever a writer opens an existing file, so new tables and indexes appear on
+	// upgrade.
+	Reapply bool
+}
+
+// TrackedDB is a handle on a shared pool that reports itself when it is still open after its timeout. Close
+// releases the handle only: the pool belongs to the Registry.
+type TrackedDB struct {
+	*sql.DB
+	acquireTime time.Time
+	timeoutMs   int64
+	path        string
+	stack       string
+	closed      bool
+	mu          sync.Mutex
+}
+
+// Close marks the handle closed. The underlying pool stays open for other handles.
+func (t *TrackedDB) Close() error {
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+	return nil
+}
+
+// IsClosed reports whether the handle has been closed.
+func (t *TrackedDB) IsClosed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.closed
+}
+
+// Registry owns the SQLite pools and the schema-initialization markers of one runtime. The zero value is not
+// usable; create it with NewRegistry.
+type Registry struct {
+	mu     sync.Mutex
+	pools  map[string]*sql.DB
+	inited map[string]bool
+}
+
+// NewRegistry returns an empty registry.
+func NewRegistry() *Registry {
+	return &Registry{pools: make(map[string]*sql.DB), inited: make(map[string]bool)}
+}
+
+// Close closes every pool of the registry. Handles opened before must not be used afterwards.
+func (r *Registry) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var first error
+	for key, db := range r.pools {
+		if err := db.Close(); err != nil && first == nil {
+			first = err
+		}
+		delete(r.pools, key)
+	}
+	clear(r.inited)
+	return first
+}
+
+// Open returns a handle on the pool of (src, path, write), creating and initializing the pool on first use.
+// timeoutMs is both the SQLite busy timeout and the time after which a still-open handle is logged.
+func (r *Registry) Open(ctx context.Context, src *Source, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error) {
+	key := src.Name + "\x00" + path
+	if write {
+		key += ":write"
+	} else {
+		key += ":read"
+	}
+	r.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return nil, errs.New(core.ErrDbConnFail, err)
+	}
+	db, exists := r.pools[key]
+	if !exists {
+		var err *errs.Error
+		if db, err = r.openPool(ctx, src, path, write, timeoutMs); err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+		r.pools[key] = db
+	}
+	r.mu.Unlock()
+
+	tracked := &TrackedDB{
+		DB:          db,
+		acquireTime: time.Now(),
+		timeoutMs:   timeoutMs,
+		path:        path,
+		stack:       errs.CallStack(3, 20),
+	}
+	if timeoutMs > 0 {
+		go monitorTimeout(tracked)
+	}
+	return tracked, nil
+}
+
+// openPool opens one pool and initializes the schema once per (source, path). The caller holds r.mu, which also
+// serializes the initialization of fresh files.
+func (r *Registry) openPool(ctx context.Context, src *Source, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Error) {
+	if timeoutMs <= 0 {
+		timeoutMs = 5000
+	}
+	// Keep the lock timeout explicit before other per-connection pragmas.
+	openFlag := fmt.Sprintf("_pragma=busy_timeout(%d)", timeoutMs)
+	openFlag += "&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)"
+	openFlag += "&_pragma=mmap_size(300000000)"
+	if write {
+		openFlag += "&cache=shared&mode=rwc"
+	} else {
+		openFlag += "&mode=ro"
+	}
+	db, err_ := sql.Open("sqlite", fmt.Sprintf("file:%s?%s", path, openFlag))
+	if err_ != nil {
+		return nil, errs.New(core.ErrDbConnFail, err_)
+	}
+	if write {
+		// SQLite WAL admits one writer at a time: more connections only contend on the file lock, and an idle
+		// writer would block other processes.
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(0)
+	} else {
+		db.SetMaxOpenConns(4)
+		db.SetMaxIdleConns(1)
+	}
+	// Short lifetimes give other processes a chance at the lock.
+	db.SetConnMaxLifetime(30 * time.Second)
+	db.SetConnMaxIdleTime(1 * time.Second)
+	if write {
+		if err_ = enableWAL(db, time.Duration(timeoutMs)*time.Millisecond); err_ != nil {
+			_ = db.Close()
+			return nil, errs.New(core.ErrDbExecFail, err_)
+		}
+	}
+	initKey := src.Name + "\x00" + path
+	if r.inited[initKey] {
+		return db, nil
+	}
+	var count int
+	err_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?;", src.Probe).Scan(&count)
+	switch {
+	case err_ == nil && count > 0:
+		if write && src.Reapply {
+			if _, err_ = db.Exec(src.Schema); err_ != nil {
+				_ = db.Close()
+				return nil, errs.New(core.ErrDbExecFail, err_)
+			}
+		}
+	case write:
+		log.Info("init sqlite structure", zap.String("path", path))
+		if _, err_ = db.Exec(src.Schema); err_ != nil {
+			_ = db.Close()
+			return nil, errs.New(core.ErrDbExecFail, err_)
+		}
+	case err_ != nil:
+		_ = db.Close()
+		return nil, errs.New(core.ErrDbExecFail, err_)
+	default:
+		_ = db.Close()
+		return nil, errs.NewMsg(core.ErrDbExecFail, "db is empty: %v", path)
+	}
+	r.inited[initKey] = true
+	return db, nil
+}
+
+type errorCoder interface {
+	Code() int
+}
+
+func isBusy(err error) bool {
+	var coder errorCoder
+	return errors.As(err, &coder) && coder.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+func enableWAL(db *sql.DB, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return retryBusy(ctx, 50*time.Millisecond, func() error {
+		_, err := db.Exec("PRAGMA journal_mode = WAL")
+		return err
+	})
+}
+
+// retryBusy runs fn again after delay while it fails with SQLITE_BUSY and ctx is alive.
+func retryBusy(ctx context.Context, delay time.Duration, fn func() error) error {
+	for {
+		err := fn()
+		if err == nil || !isBusy(err) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(delay):
+		}
+	}
+}
+
+// monitorTimeout logs the creation stack of a handle that is still open after its timeout.
+func monitorTimeout(tracked *TrackedDB) {
+	timeout := time.Duration(tracked.timeoutMs) * time.Millisecond
+	time.Sleep(timeout)
+	if !tracked.IsClosed() {
+		log.Error("SQLite connection held timeout",
+			zap.String("path", tracked.path),
+			zap.Duration("timeout", timeout),
+			zap.Duration("held_for", time.Since(tracked.acquireTime)),
+			zap.String("stack", tracked.stack))
+	}
+}
+
+// IfParam is one optional condition of a dynamically built query: Tpl (with one %d placeholder number) is
+// appended when Cond holds, and Val is then bound.
+type IfParam struct {
+	Cond bool
+	Val  interface{}
+	Tpl  string
+}
+
+// BuildQuery appends the templates of the fields whose condition holds to b, numbering the placeholders from
+// start, and returns the extended parameters and the next placeholder number.
+func BuildQuery(b *strings.Builder, params []interface{}, start int, fields []IfParam) ([]interface{}, int) {
+	for _, f := range fields {
+		if f.Cond {
+			b.WriteString(fmt.Sprintf(f.Tpl, start))
+			params = append(params, f.Val)
+			start++
+		}
+	}
+	return params, start
+}
