@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/quant/risk"
 )
 
 type NeutralAllocation struct {
@@ -21,8 +21,8 @@ type NeutralAllocation struct {
 // handles redundant constraint columns without unstable normal-equation inversion.
 // A positive grossLimit applies a common proportional capital cap after fitting;
 // it preserves neutrality but is not an exact L1-constrained utility optimum.
-func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, risk, grossLimit float64) (NeutralAllocation, error) {
-	if len(alpha) == 0 || len(variance) != len(alpha) || len(exposures) != len(alpha) || len(exposures[0]) == 0 || !finite(risk) || risk <= 0 || !finite(grossLimit) || grossLimit < 0 {
+func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, riskAversion, grossLimit float64) (NeutralAllocation, error) {
+	if len(alpha) == 0 || len(variance) != len(alpha) || len(exposures) != len(alpha) || len(exposures[0]) == 0 || !finite(riskAversion) || riskAversion <= 0 || !finite(grossLimit) || grossLimit < 0 {
 		return NeutralAllocation{}, errors.New("statistics: invalid neutral allocation dimensions/calibration")
 	}
 	precision := make([]float64, len(alpha))
@@ -34,7 +34,7 @@ func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, risk
 		precision[i] = 1 / variance[i]
 		alphaScale = max(alphaScale, math.Abs(a))
 	}
-	coefficients, rank, err := factor.LeastSquares(exposures, alpha, precision)
+	coefficients, rank, err := risk.LeastSquares(exposures, alpha, precision)
 	if err != nil {
 		return NeutralAllocation{}, err
 	}
@@ -49,8 +49,8 @@ func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, risk
 			return NeutralAllocation{}, errors.New("statistics: neutral projection overflow")
 		}
 		residualScale = max(residualScale, math.Abs(residual))
-		out.Weights[i] = residual / (risk * variance[i])
-		if !finite(out.Weights[i]) || !finite(risk*variance[i]) || risk*variance[i] == 0 {
+		out.Weights[i] = residual / (riskAversion * variance[i])
+		if !finite(out.Weights[i]) || !finite(riskAversion*variance[i]) || riskAversion*variance[i] == 0 {
 			return NeutralAllocation{}, errors.New("statistics: neutral allocation overflow or underflow")
 		}
 		out.Gross += math.Abs(out.Weights[i])

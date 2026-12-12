@@ -1,4 +1,4 @@
-package factor
+package risk
 
 import (
 	"errors"
@@ -12,7 +12,7 @@ import (
 // intercept column if required; weights must be strictly positive.
 func LeastSquares(x [][]float64, y, weights []float64) ([]float64, int, error) {
 	if len(x) == 0 || len(x) != len(y) || len(x[0]) == 0 || (weights != nil && len(weights) != len(y)) {
-		return nil, 0, errors.New("factor: invalid regression dimensions")
+		return nil, 0, errors.New("risk: invalid regression dimensions")
 	}
 	n, p := len(x), len(x[0])
 	columns := make([][]float64, p)
@@ -22,26 +22,26 @@ func LeastSquares(x [][]float64, y, weights []float64) ([]float64, int, error) {
 	}
 	for i, row := range x {
 		if len(row) != p || !utils.IsFinite(y[i]) {
-			return nil, 0, errors.New("factor: invalid regression row")
+			return nil, 0, errors.New("risk: invalid regression row")
 		}
 		scale := 1.0
 		if weights != nil {
 			if weights[i] <= 0 || !utils.IsFinite(weights[i]) {
-				return nil, 0, errors.New("factor: invalid regression weight")
+				return nil, 0, errors.New("risk: invalid regression weight")
 			}
 			scale = math.Sqrt(weights[i])
 		}
 		response[i] = y[i] * scale
 		if !utils.IsFinite(response[i]) {
-			return nil, 0, errors.New("factor: weighted response overflow")
+			return nil, 0, errors.New("risk: weighted response overflow")
 		}
 		for j, value := range row {
 			if !utils.IsFinite(value) {
-				return nil, 0, errors.New("factor: nonfinite exposure")
+				return nil, 0, errors.New("risk: nonfinite exposure")
 			}
 			columns[j][i] = value * scale
 			if !utils.IsFinite(columns[j][i]) {
-				return nil, 0, errors.New("factor: weighted exposure overflow")
+				return nil, 0, errors.New("risk: weighted exposure overflow")
 			}
 		}
 	}
@@ -86,7 +86,7 @@ func LeastSquares(x [][]float64, y, weights []float64) ([]float64, int, error) {
 		}
 		coef[j] = value / r[k][j]
 		if !utils.IsFinite(coef[j]) {
-			return nil, 0, errors.New("factor: regression overflow")
+			return nil, 0, errors.New("risk: regression overflow")
 		}
 	}
 	return coef, len(q), nil

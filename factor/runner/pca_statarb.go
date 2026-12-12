@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/quant/risk"
 	"github.com/banbox/banbot/utils"
 	"math"
 	"slices"
@@ -587,7 +588,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 			return nil, append(diags, factor.Diagnostic{Code: "residual-not-ready", Detail: "return window or factor model warming up"}), nil
 		}
 
-		// Regress each eligible asset's return series on [1, F_1, ..., F_K] via factor.LeastSquares.
+		// Regress each eligible asset's return series on [1, F_1, ..., F_K] via risk.LeastSquares.
 		design := make([][]float64, spec.Window)
 		for t := range spec.Window {
 			row := make([]float64, 1+numFactors)
@@ -607,7 +608,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 				aw.eps = make([]float64, spec.Window)
 				continue
 			}
-			coef, _, err := factor.LeastSquares(design, aw.returns, nil)
+			coef, _, err := risk.LeastSquares(design, aw.returns, nil)
 			if err != nil || len(coef) != 1+numFactors {
 				continue
 			}
@@ -1029,7 +1030,7 @@ func solveConstrainedNeutral(carriers []neutralCarrier, kFactors int, targetGros
 }
 
 func projectZeroExposureInPlace(w []float64, exposures [][]float64) bool {
-	coef, _, err := factor.LeastSquares(exposures, w, nil)
+	coef, _, err := risk.LeastSquares(exposures, w, nil)
 	if err != nil {
 		return false
 	}

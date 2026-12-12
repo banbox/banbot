@@ -6,7 +6,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/quant/risk"
 )
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -58,7 +58,7 @@ func Regress(y []float64, exposures [][]float64, intercept bool) (Regression, er
 			x[i] = append([]float64(nil), row...)
 		}
 	}
-	coef, rank, err := factor.LeastSquares(x, y, nil)
+	coef, rank, err := risk.LeastSquares(x, y, nil)
 	if err != nil {
 		return Regression{}, err
 	}

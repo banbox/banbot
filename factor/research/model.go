@@ -12,7 +12,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/quant/risk"
 )
 
 type TrainingSample struct {
@@ -161,7 +161,7 @@ func (t linearTrainer) Fit(rows []TrainingSample) (Predictor, error) {
 			y = append(y, 0)
 		}
 	}
-	coef, _, err := factor.LeastSquares(x, y, nil)
+	coef, _, err := risk.LeastSquares(x, y, nil)
 	if err != nil {
 		return nil, err
 	}

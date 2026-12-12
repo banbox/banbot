@@ -2,6 +2,7 @@ package research
 
 import (
 	"errors"
+	"github.com/banbox/banbot/quant/risk"
 	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
@@ -74,8 +75,8 @@ func correlation(points []pair, rank bool) factor.Numeric {
 		xs = ranks(xs)
 		ys = ranks(ys)
 	}
-	centerScaled(xs)
-	centerScaled(ys)
+	risk.CenterScaled(xs)
+	risk.CenterScaled(ys)
 	vx, vy, c := 0.0, 0.0, 0.0
 	for i := range xs {
 		dx, dy := xs[i], ys[i]

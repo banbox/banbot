@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"errors"
 	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
@@ -9,8 +8,6 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
 )
 
 type riskHistoryTracker struct {
@@ -301,7 +298,6 @@ func (p *policyRun) observeLiveRows(c Config, plan *factor.Plan, rows map[factor
 }
 
 func (p *policyRun) populateRiskContext(ctx *factor.PortfolioContext, frame factor.Frame, riskOnly bool) {
-	ctx.RiskOptimizer = runnerSideRiskOptimizer
 	if riskOnly {
 		if p.allocCfg.BetaCap > 0 && len(p.lastBeta) > 0 {
 			ctx.Beta = maps.Clone(p.lastBeta)
@@ -398,64 +394,5 @@ func (p *policyRun) populateRiskContext(ctx *factor.PortfolioContext, frame fact
 		for sid, b := range ctx.Beta {
 			p.lastBeta[sid] = b
 		}
-	}
-}
-
-func runnerSideRiskOptimizer(method string, cov [][]float64, sideScores []float64, cfg factor.AllocationConfig) ([]float64, error) {
-	switch method {
-	case "erc", "risk-parity":
-		return factor.EqualRiskContribution(cov)
-	case "hrp":
-		res, err := statistics.HierarchicalRiskParity(cov)
-		if err != nil {
-			return nil, err
-		}
-		return res.Weights, nil
-	case "min-variance":
-		if len(cov) <= 128 {
-			res, err := statistics.LongOnlyMinimumVariance(cov, 2000, 1e-10)
-			if err == nil {
-				return res.Weights, nil
-			}
-		}
-		// Fallback for n > 128 or borderline conditioning via research.OptimizePortfolio:
-		zeros := make([]float64, len(cov))
-		for i := range zeros {
-			zeros[i] = 1.0
-		}
-		tildeCov, _, err := factor.PrepareMeanVarianceInputs(cov, zeros, 1.0)
-		if err != nil {
-			return nil, err
-		}
-		opt, err := research.OptimizePortfolio(research.OptimizationSpec{
-			ExpectedReturns: zeros,
-			Covariance:      tildeCov,
-			RiskAversion:    1.0,
-			Iterations:      4000,
-			Constraints:     research.RiskConstraints{Gross: 1e6, LongOnly: true},
-		})
-		if err != nil || opt.Status != "feasible" {
-			return nil, errors.New("runner: min-variance optimization failed")
-		}
-		return opt.Weights, nil
-	case "mean-variance":
-		ra := cfg.EffectiveRiskAversion()
-		tildeCov, mu, err := factor.PrepareMeanVarianceInputs(cov, sideScores, ra)
-		if err != nil {
-			return nil, err
-		}
-		opt, err := research.OptimizePortfolio(research.OptimizationSpec{
-			ExpectedReturns: mu,
-			Covariance:      tildeCov,
-			RiskAversion:    ra,
-			Iterations:      4000,
-			Constraints:     research.RiskConstraints{Gross: 1e6, LongOnly: true},
-		})
-		if err != nil || opt.Status != "feasible" {
-			return nil, errors.New("runner: mean-variance optimization failed")
-		}
-		return opt.Weights, nil
-	default:
-		return nil, errors.New("runner: unsupported risk allocation method")
 	}
 }

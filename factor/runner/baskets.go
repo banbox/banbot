@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/quant/risk"
 	"github.com/banbox/banbot/utils"
 	"math"
 	"slices"
@@ -64,7 +65,7 @@ type BasketsSpec struct {
 	// - "" (default): "fixed" per basket when BasketDef.Weights is non-empty, otherwise "johansen"
 	// - "fixed": explicit BasketDef.Weights normalized so sum_i |w_i| == 1 per unit basket gross
 	// - "johansen": rolling Johansen VECM (Intercept: true, DifferenceLags), first eigenvector sign-stabilized so beta[0] > 0
-	// - "multivariate_ols": regress leg 0 on [1, leg_1, ..., leg_{k-1}] via factor.LeastSquares (with ridge fallback if singular)
+	// - "multivariate_ols": regress leg 0 on [1, leg_1, ..., leg_{k-1}] via risk.LeastSquares (with ridge fallback if singular)
 	WeightMethod string
 	// UseRawPrice fits Johansen / multivariate OLS on raw prices instead of log prices,
 	// converting unit coefficients to dollar-notional weights via beta_i * price_i.
@@ -910,7 +911,7 @@ func stabilizeLeadPositive(vec []float64) {
 }
 
 // fitMultivariateBasketOLS regresses centered leg 0 on centered legs 1..K-1 via
-// factor.LeastSquares, applying a tiny ridge regularization fallback when the
+// risk.LeastSquares, applying a tiny ridge regularization fallback when the
 // explanatory legs are rank-deficient.
 func fitMultivariateBasketOLS(levels [][]float64) ([]float64, bool) {
 	n := len(levels)
@@ -943,7 +944,7 @@ func fitMultivariateBasketOLS(levels [][]float64) ([]float64, bool) {
 	if diagScale <= 1e-24 {
 		return nil, false
 	}
-	coef, rank, err := factor.LeastSquares(x, y, nil)
+	coef, rank, err := risk.LeastSquares(x, y, nil)
 	if err == nil && rank == p {
 		return coef, true
 	}
@@ -958,7 +959,7 @@ func fitMultivariateBasketOLS(levels [][]float64) ([]float64, bool) {
 		row[j] = ridge
 		xAug[n+j] = row
 	}
-	coef, _, err = factor.LeastSquares(xAug, yAug, nil)
+	coef, _, err = risk.LeastSquares(xAug, yAug, nil)
 	if err != nil {
 		return nil, false
 	}

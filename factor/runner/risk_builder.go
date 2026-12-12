@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/quant/risk"
 	"github.com/banbox/banbot/utils"
 	"slices"
 
@@ -129,7 +130,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error {
 				covariance[i][j] = row[indices[other]]
 			}
 		}
-		result, err := research.OptimizePortfolio(research.OptimizationSpec{ExpectedReturns: expected, Covariance: covariance, RiskAversion: frozen.RiskAversion, Constraints: research.RiskConstraints{Gross: frozen.Gross, MaxWeight: frozen.MaxWeight, MaxNet: frozen.MaxNet, MaxBeta: frozen.MaxBeta, VolatilityTarget: frozen.VolatilityTarget, LongOnly: frozen.LongOnly, LimitNet: frozen.LimitNet, LimitBeta: frozen.LimitBeta, Groups: groups, GroupCaps: frozen.GroupCaps, Beta: betas}})
+		result, err := risk.Optimize(risk.OptimizeSpec{ExpectedReturns: expected, Covariance: covariance, RiskAversion: frozen.RiskAversion, Constraints: risk.Constraints{Gross: frozen.Gross, MaxWeight: frozen.MaxWeight, MaxNet: frozen.MaxNet, MaxBeta: frozen.MaxBeta, VolatilityTarget: frozen.VolatilityTarget, LongOnly: frozen.LongOnly, LimitNet: frozen.LimitNet, LimitBeta: frozen.LimitBeta, Groups: groups, GroupCaps: frozen.GroupCaps, Beta: betas}})
 		if err != nil {
 			return nil, nil, err
 		}

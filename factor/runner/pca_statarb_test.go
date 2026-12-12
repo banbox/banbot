@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"github.com/banbox/banbot/quant/risk"
 	"math"
 	"math/rand"
 	"testing"
@@ -233,7 +234,7 @@ func TestResidualStatArbPCADollarAndBetaNeutrality(t *testing.T) {
 		for c := range spec.NumFactors {
 			var betaExp float64
 			for j := range nAssets {
-				coef, _, err := factor.LeastSquares(design, assetRets[j], nil)
+				coef, _, err := risk.LeastSquares(design, assetRets[j], nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -371,7 +372,7 @@ func TestResidualStatArbBenchmarksModePITDropoutAndNoLookahead(t *testing.T) {
 				bIdx := bar - window + 1 + k
 				y[k] = pBase[sid][bIdx]/pBase[sid][bIdx-1] - 1
 			}
-			coef, _, err := factor.LeastSquares(design, y, nil)
+			coef, _, err := risk.LeastSquares(design, y, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

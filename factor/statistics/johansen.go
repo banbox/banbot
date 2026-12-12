@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/quant/risk"
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -82,7 +82,7 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 				y[i] = matrix[i][asset]
 			}
 			if nuisanceCount > 0 {
-				coefficients, r, err := factor.LeastSquares(z, y, nil)
+				coefficients, r, err := risk.LeastSquares(z, y, nil)
 				if err != nil {
 					return JohansenResult{}, err
 				}

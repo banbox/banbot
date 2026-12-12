@@ -1,6 +1,7 @@
 package factor
 
 import (
+	"github.com/banbox/banbot/quant/risk"
 	"math"
 	"strings"
 	"testing"
@@ -100,7 +101,7 @@ func TestFA06DiagonalIdentitiesAndCorrelatedCovarianceProperties(t *testing.T) {
 		{0.036, 0.04, 0},
 		{0, 0, 0.04},
 	}
-	ercW, err := EqualRiskContribution(corrCov)
+	ercW, err := risk.EqualRiskContribution(corrCov)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,10 +125,11 @@ func TestFA06DiagonalIdentitiesAndCorrelatedCovarianceProperties(t *testing.T) {
 	if !(ercW[2] > ercW[0] && math.Abs(ercW[0]-ercW[1]) < 1e-12) {
 		t.Fatalf("ERC should overweight uncorrelated diversifier: %v", ercW)
 	}
-	hrpCorr, err := standaloneHRP(corrCov)
+	hrpRes, err := risk.HierarchicalRiskParity(corrCov)
 	if err != nil {
 		t.Fatal(err)
 	}
+	hrpCorr := hrpRes.Weights
 	if !(hrpCorr[2] > hrpCorr[0] && math.Abs(hrpCorr[0]-hrpCorr[1]) < 1e-12) {
 		t.Fatalf("HRP should overweight uncorrelated diversifier: %v", hrpCorr)
 	}

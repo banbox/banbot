@@ -1,70 +1,11 @@
-package research
+package risk
 
 import (
 	"errors"
 	"math"
 )
 
-type CovarianceEstimate struct {
-	Matrix    [][]float64
-	Samples   int
-	Shrinkage float64
-}
-
-// EstimateCovariance expects time rows with a stable declared asset order.
-// Invalid rows are rejected instead of silently changing the fitted universe.
-// Covariance outside float64 range is rejected rather than reporting infinite
-// risk or underflowing a nonzero variance to a risk-free asset.
-func EstimateCovariance(returns [][]float64, shrinkage float64, diagonal bool) (CovarianceEstimate, error) {
-	if len(returns) < 2 || len(returns[0]) == 0 || !finiteValues(shrinkage) || shrinkage < 0 || shrinkage > 1 {
-		return CovarianceEstimate{}, errors.New("research: invalid covariance inputs")
-	}
-	p := len(returns[0])
-	for _, row := range returns {
-		if len(row) != p || !finiteValues(row...) {
-			return CovarianceEstimate{}, errors.New("research: invalid covariance row")
-		}
-	}
-	columns := make([][]float64, p)
-	exponents := make([]int, p)
-	for j := range columns {
-		columns[j] = make([]float64, len(returns))
-		for i, row := range returns {
-			columns[j][i] = row[j]
-		}
-		exponents[j] = centerScaled(columns[j])
-	}
-	matrix := make([][]float64, p)
-	for i := range matrix {
-		matrix[i] = make([]float64, p)
-	}
-	for i := range matrix {
-		for j := 0; j <= i; j++ {
-			if i != j && (diagonal || shrinkage == 1) {
-				continue
-			}
-			sum := 0.0
-			for k, v := range columns[i] {
-				sum += v * columns[j][k]
-			}
-			value := sum / float64(len(returns)-1)
-			if i != j {
-				value *= 1 - shrinkage
-			}
-			cov := math.Ldexp(value, exponents[i]+exponents[j])
-			if !finiteValues(cov) || (cov == 0 && value != 0) {
-				return CovarianceEstimate{}, errors.New("research: covariance not representable")
-			}
-			matrix[i][j], matrix[j][i] = cov, cov
-		}
-	}
-	if diagonal {
-		shrinkage = 1
-	}
-	return CovarianceEstimate{matrix, len(returns), shrinkage}, nil
-}
-
-type RiskConstraints struct {
+type Constraints struct {
 	Gross, MaxWeight, MaxNet, MaxBeta, VolatilityTarget, TurnoverBudget float64
 	LimitNet, LimitBeta, LimitTurnover                                  bool
 	LongOnly                                                            bool
@@ -72,14 +13,14 @@ type RiskConstraints struct {
 	GroupCaps                                                           map[string]float64
 	Beta                                                                []float64
 }
-type OptimizationSpec struct {
+type OptimizeSpec struct {
 	ExpectedReturns, Previous []float64
 	Covariance                [][]float64
 	RiskAversion              float64
 	Iterations                int
-	Constraints               RiskConstraints
+	Constraints               Constraints
 }
-type OptimizationResult struct {
+type OptimizeResult struct {
 	Weights                                            []float64
 	Status                                             string
 	Iterations                                         int
@@ -88,18 +29,18 @@ type OptimizationResult struct {
 	Violations                                         map[string]float64
 }
 
-// OptimizePortfolio is a bounded projected-gradient baseline. It never relaxes
+// Optimize is a bounded projected-gradient baseline. It never relaxes
 // configured limits; infeasible results retain violations and cannot be used
 // as ordinary targets. A production solver can replace this native interface.
-func OptimizePortfolio(spec OptimizationSpec) (OptimizationResult, error) {
+func Optimize(spec OptimizeSpec) (OptimizeResult, error) {
 	n := len(spec.ExpectedReturns)
 	c := spec.Constraints
-	if n == 0 || len(spec.Covariance) != n || (spec.Previous != nil && len(spec.Previous) != n) || !finiteValues(spec.ExpectedReturns...) || !finiteValues(spec.Previous...) || !finiteValues(spec.RiskAversion, c.Gross, c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) || spec.RiskAversion <= 0 || c.Gross <= 0 || min(c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) < 0 || (len(c.Groups) > 0 && len(c.Groups) != n) || (c.LimitBeta && (len(c.Beta) != n || !finiteValues(c.Beta...))) {
-		return OptimizationResult{}, errors.New("research: invalid optimization inputs")
+	if n == 0 || len(spec.Covariance) != n || (spec.Previous != nil && len(spec.Previous) != n) || !finiteAll(spec.ExpectedReturns...) || !finiteAll(spec.Previous...) || !finiteAll(spec.RiskAversion, c.Gross, c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) || spec.RiskAversion <= 0 || c.Gross <= 0 || min(c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) < 0 || (len(c.Groups) > 0 && len(c.Groups) != n) || (c.LimitBeta && (len(c.Beta) != n || !finiteAll(c.Beta...))) {
+		return OptimizeResult{}, errors.New("risk: invalid optimization inputs")
 	}
 	for _, cap := range c.GroupCaps {
-		if !finiteValues(cap) || cap < 0 {
-			return OptimizationResult{}, errors.New("research: invalid group cap")
+		if !finiteAll(cap) || cap < 0 {
+			return OptimizeResult{}, errors.New("risk: invalid group cap")
 		}
 	}
 	// Verify PSD with a tolerant Cholesky factorization. Zero diagonal assets
@@ -107,15 +48,15 @@ func OptimizePortfolio(spec OptimizationSpec) (OptimizationResult, error) {
 	l := make([][]float64, n)
 	normBound := 0.0
 	for i, row := range spec.Covariance {
-		if len(row) != n || !finiteValues(row...) || row[i] < 0 {
-			return OptimizationResult{}, errors.New("research: invalid covariance matrix")
+		if len(row) != n || !finiteAll(row...) || row[i] < 0 {
+			return OptimizeResult{}, errors.New("risk: invalid covariance matrix")
 		}
 		l[i] = make([]float64, n)
 		sum := 0.0
 		for j, v := range row {
 			sum += math.Abs(v)
 			if len(spec.Covariance[j]) != n || math.Abs(v-spec.Covariance[j][i]) > 1e-10 {
-				return OptimizationResult{}, errors.New("research: asymmetric covariance")
+				return OptimizeResult{}, errors.New("risk: asymmetric covariance")
 			}
 		}
 		normBound = max(normBound, sum)
@@ -129,7 +70,7 @@ func OptimizePortfolio(spec OptimizationSpec) (OptimizationResult, error) {
 			}
 			if i == j {
 				if v < -epsilon {
-					return OptimizationResult{}, errors.New("research: non-PSD covariance")
+					return OptimizeResult{}, errors.New("risk: non-PSD covariance")
 				}
 				l[i][j] = math.Sqrt(max(v, epsilon))
 			} else {
@@ -142,7 +83,7 @@ func OptimizePortfolio(spec OptimizationSpec) (OptimizationResult, error) {
 		iterations = 500
 	}
 	if iterations < 1 || iterations > 10000 {
-		return OptimizationResult{}, errors.New("research: invalid optimizer iteration budget")
+		return OptimizeResult{}, errors.New("risk: invalid optimizer iteration budget")
 	}
 	weights := make([]float64, n)
 	previous := make([]float64, n)
@@ -257,10 +198,10 @@ func OptimizePortfolio(spec OptimizationSpec) (OptimizationResult, error) {
 			break
 		}
 	}
-	if !finiteValues(weights...) {
-		return OptimizationResult{}, errors.New("research: optimizer numerical overflow")
+	if !finiteAll(weights...) {
+		return OptimizeResult{}, errors.New("risk: optimizer numerical overflow")
 	}
-	r := OptimizationResult{Weights: weights, Status: "feasible", Iterations: iterations, Converged: converged, Violations: map[string]float64{}}
+	r := OptimizeResult{Weights: weights, Status: "feasible", Iterations: iterations, Converged: converged, Violations: map[string]float64{}}
 	groups := map[string]float64{}
 	for i, w := range weights {
 		r.Gross += math.Abs(w)
@@ -280,8 +221,8 @@ func OptimizePortfolio(spec OptimizationSpec) (OptimizationResult, error) {
 		}
 	}
 	r.Volatility = math.Sqrt(variance(weights))
-	if !finiteValues(r.Volatility, r.Gross, r.Net, r.Beta, r.OneWayTurnover) {
-		return OptimizationResult{}, errors.New("research: optimizer result overflow")
+	if !finiteAll(r.Volatility, r.Gross, r.Net, r.Beta, r.OneWayTurnover) {
+		return OptimizeResult{}, errors.New("risk: optimizer result overflow")
 	}
 	r.Cash = max(0, 1-r.Gross)
 	check := func(name string, value, limit float64) {
