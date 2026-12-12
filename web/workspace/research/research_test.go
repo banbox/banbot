@@ -1,22 +1,17 @@
-package dev
+package research
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/web/op"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
-	"github.com/gofiber/fiber/v2"
 )
 
 const workbenchTestConfig = `# retained comment
@@ -40,7 +35,7 @@ run_policy:
 
 func TestFactorWorkbenchDraftRoundTrip(t *testing.T) {
 	index, k := 1, "4"
-	draft, err := editWorkbenchDraft(workbenchDraftRequest{
+	draft, err := EditDraft(DraftRequest{
 		Config: workbenchTestConfig, Index: &index, Changes: map[string]*string{"portfolio.k": &k},
 	})
 	if err != nil {
@@ -56,38 +51,11 @@ func TestFactorWorkbenchDraftRoundTrip(t *testing.T) {
 		}
 	}
 	newSpec := strings.ReplaceAll(draft.Policies[0].Fields["expressions"], "1h", "2h")
-	draft, err = editWorkbenchDraft(workbenchDraftRequest{Config: draft.Config, Index: &index,
+	draft, err = EditDraft(DraftRequest{Config: draft.Config, Index: &index,
 		Changes: map[string]*string{"expressions": &newSpec, "portfolio.k": nil}})
 	if err != nil || !strings.Contains(draft.Config, "timeframe: 2h") ||
 		!strings.Contains(draft.Config, "extra_expression: retained") || strings.Contains(draft.Config, "k: 4") {
 		t.Fatalf("expression edit or clear failed: %+v %v", draft, err)
-	}
-}
-
-func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
-	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).factorAuthOps()[0])
-	spec := "schema_version: 1\ntimeframe: 1h\nbindings: {close: {source: kline, timeframe: 1h}}\n"
-	for _, tc := range []struct {
-		raw    string
-		status int
-		want   string
-	}{
-		{spec + "outputs: {score: close.close}", 200, `"inputs":`},
-		{spec + "outputs: {score: bad_function(close.close)}", 400, "outputs.score"},
-		{spec + "outputs: {score: close.close}\n---\nextra: ignored", 400, "one YAML document"},
-	} {
-		req := httptest.NewRequest(http.MethodPost, "/factor_validate", strings.NewReader(fmt.Sprintf(`{"spec":%q}`, tc.raw)))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.want) {
-			t.Fatalf("got %d %s, want %d %q", resp.StatusCode, body, tc.status, tc.want)
-		}
 	}
 }
 
@@ -130,7 +98,8 @@ func TestFactorResearchArchiveAndCommandBoundary(t *testing.T) {
 		strings.Contains(string(body), "touch injected") || strings.Contains(string(body), "hidden") {
 		t.Fatalf("unexpected private config: %s, %v", body, err)
 	}
-	cmd := newFactorResearchCommand(context.Background(), "/bin/banbot", dir)
+	jobs := NewFactorJobs(true, FactorDeps{ConfigureProcess: func(*exec.Cmd) {}})
+	cmd := jobs.command(context.Background(), "/bin/banbot", dir)
 	expected := []string{"/bin/banbot", "research", "--no-default", "--net-off", "--level", "error",
 		"--datadir", dir, "--config", filepath.Join(dir, "config.yml")}
 	if !reflect.DeepEqual(cmd.Args, expected) || cmd.Dir != dir || len(cmd.Env) != 3 {
@@ -138,67 +107,7 @@ func TestFactorResearchArchiveAndCommandBoundary(t *testing.T) {
 	}
 }
 
-func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
-	dir := t.TempDir()
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: &config.Snapshot{DataDir: dir}},
-	}})
-	defer server.Stop()
-	app := fiber.New()
-	app.Use(webBasicAuth("test-password"))
-	server.regFactorResearchAPI(app)
-	request := func(method, path, origin string, auth bool, status int) {
-		t.Helper()
-		req := httptest.NewRequest(method, path, nil)
-		if auth {
-			req.SetBasicAuth("banbot", "test-password")
-		}
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		resp, err := app.Test(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != status {
-			t.Fatalf("%s %s status %d, want %d", method, path, resp.StatusCode, status)
-		}
-	}
-	request(http.MethodGet, "/factor_research", "", false, 401)
-	request(http.MethodPost, "/factor_validate", "", false, 401)
-	request(http.MethodPost, "/factor_research", "", true, 403)
-	server.factorResearch.enabled = true
-	request(http.MethodPost, "/factor_research", "http://different-origin", true, 403)
-	request(http.MethodGet, "/factor_research/id?id=../../outside", "", true, 400)
-	request(http.MethodGet, "/factor_research/artifact?kind=../../outside", "", true, 400)
-	request(http.MethodGet, "/factor_research/artifact?kind=panel&offset=-1", "", true, 400)
-
-	id := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	run := filepath.Join(dir, "factor-research", id)
-	if err := os.MkdirAll(run, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(run, "status.json"), []byte(`{"id":"`+id+`","status":"done"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(run, "status.json"), filepath.Join(run, "output.jsonl")); err != nil {
-		t.Fatal(err)
-	}
-	request(http.MethodGet, "/factor_research/artifact?kind=panel&id="+id, "", true, 404)
-	openApp := fiber.New()
-	server.regFactorResearchAPI(openApp)
-	for _, route := range []string{"/factor_research", "/factor_research/id?id=" + id} {
-		resp, err := openApp.Test(httptest.NewRequest(http.MethodGet, route, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != 403 {
-			t.Fatalf("accepted an unprotected developer server: %d", resp.StatusCode)
-		}
-	}
-
+func TestFactorArtifactPaging(t *testing.T) {
 	stream := "diagnostic\n" + strings.Repeat("{\"Kind\":\"evaluation\",\"Report\":{}}\n", 26) +
 		"{\"Kind\":\"decision\"}\n{\"Column\":\"score\"}\n[{\"ManifestID\":\"sample\"}]\n"
 	page, err := readFactorArtifact(strings.NewReader(stream), "evaluation", 0)
@@ -214,5 +123,89 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 		if err != nil || len(page.Rows) != 1 {
 			t.Fatalf("missing %s: %+v %v", kind, page, err)
 		}
+	}
+}
+
+func TestFactorDraftEditsEffectivePolicyWithoutMaterializingDefaults(t *testing.T) {
+	raw := `# Keep this comment
+run_policy:
+  - {name: other, engine: time_series, capital_weight: 0.5}
+  - name: named-run
+    engine: factor
+    capital_weight: 0.5
+    params: {window: 30, k: 3}
+    factor:
+      definition: momentum-vol
+      research: {panel: all}
+`
+	args := &ParamsArgs{
+		Configs: map[string]string{
+			"@config.yml":       "run_policy: [{name: another}]",
+			"@config.local.yml": raw,
+			"@extra.yml":        "wallet_amounts: {USD: 10000}",
+		},
+		Paths: []string{"@config.yml", "@config.local.yml", "@extra.yml"},
+	}
+	draft, err := EditParams(args)
+	if err != nil || draft.Path != "@config.local.yml" || len(draft.Policies) != 1 || draft.Config != "" {
+		t.Fatalf("draft = %+v, %v", draft, err)
+	}
+	item := draft.Policies[0]
+	if item.Index != 1 || item.Values["window"] != 30 || item.Values["k"] != 3 || item.Values["source_event_decisions"] != false {
+		t.Fatalf("wrong policy values: %+v", item)
+	}
+	args.Index = &item.Index
+	args.Changes = map[string]json.RawMessage{"k": json.RawMessage("5"), "panel": json.RawMessage(`"none"`), "source_event_decisions": json.RawMessage("false")}
+	edited, err := EditParams(args)
+	if err != nil || args.Configs[draft.Path] != raw || !strings.Contains(edited.Config, "# Keep this comment") {
+		t.Fatalf("edit = %+v, %v", edited, err)
+	}
+	unified, parseErr := config.ParseUnifiedYAML([]byte(edited.Config), edited.Path)
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	policy := unified.RunPolicy[1]
+	if unified.RunPolicy[0].Name != "other" || policy.Name != "named-run" || policy.Params["window"] != 30 ||
+		policy.Params["k"] != 5 || policy.Factor["research"].(map[string]any)["panel"] != "none" ||
+		policy.Factor["decision"].(map[string]any)["source_event_decisions"] != false || policy.Factor["portfolio"] != nil {
+		t.Fatalf("CLI YAML did not preserve policy: %+v", policy)
+	}
+	args.Changes = map[string]json.RawMessage{"window": json.RawMessage("1.5")}
+	if _, err := EditParams(args); err == nil {
+		t.Fatal("accepted fractional integer")
+	}
+	args.Changes = map[string]json.RawMessage{"unknown": json.RawMessage("1")}
+	if _, err := EditParams(args); err == nil {
+		t.Fatal("accepted undeclared field")
+	}
+}
+
+func TestFactorDraftClearsOptionalDecisionFields(t *testing.T) {
+	const raw = `run_policy:
+  - name: MomentumVol
+    engine: factor
+    decision: {source_event_decisions: true, source: kline, timeframe: 1h, delay_ms: 0}
+`
+	index := 0
+	args := &ParamsArgs{
+		Configs: map[string]string{"@config.yml": raw},
+		Index:   &index,
+		Changes: map[string]json.RawMessage{
+			"source_event_decisions": json.RawMessage("false"),
+			"source":                 json.RawMessage("null"),
+			"timeframe":              json.RawMessage("null"),
+		},
+	}
+	result, err := EditParams(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, parseErr := config.ParseUnifiedYAML([]byte(result.Config), result.Path)
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	decision := spec.RunPolicy[0].Factor["decision"].(map[string]any)
+	if !reflect.DeepEqual(decision, map[string]any{"source_event_decisions": false, "delay_ms": 0}) {
+		t.Fatalf("decision = %+v", decision)
 	}
 }

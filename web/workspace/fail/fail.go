@@ -18,6 +18,8 @@ const (
 	KindConflict
 	// KindBusy is a request that should be retried later.
 	KindBusy
+	// KindForbidden is a request the server's switches refuse.
+	KindForbidden
 	// KindFailed is an internal failure of the named Stage.
 	KindFailed
 )
@@ -28,6 +30,8 @@ type Error struct {
 	// Stage names the step that failed; adapters default it from the Kind.
 	Stage         string
 	Field, Reason string
+	// Status is the HTTP status the failure answered with before the Kind vocabulary; zero derives it from Kind.
+	Status int
 }
 
 func (e *Error) Error() string { return e.Reason }
@@ -53,6 +57,24 @@ func Conflict(field, reason string) *Error {
 // Failed is an internal failure of a stage.
 func Failed(stage, field, reason string) *Error {
 	return &Error{Kind: KindFailed, Stage: stage, Field: field, Reason: reason}
+}
+
+// WithStatus builds a failure that keeps an explicit HTTP status; the Kind follows from the status.
+func WithStatus(status int, reason string) *Error {
+	kind := KindFailed
+	switch {
+	case status == 403:
+		kind = KindForbidden
+	case status == 404:
+		kind = KindNotFound
+	case status == 409:
+		kind = KindConflict
+	case status == 503:
+		kind = KindUnavailable
+	case status >= 400 && status < 500:
+		kind = KindInvalid
+	}
+	return &Error{Kind: kind, Stage: "request", Reason: reason, Status: status}
 }
 
 // Bounded cuts a diagnostic message to its first line of at most 240 characters.
