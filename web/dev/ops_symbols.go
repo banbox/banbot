@@ -52,6 +52,18 @@ type symbolDataOut struct {
 	Data [][]float64 `json:"data"`
 }
 
+// offsetPage is the page of items that start at offset of total rows; the cursor is the next offset.
+func offsetPage[T any](items []T, offset, total int64) op.Page[T] {
+	page := op.Page[T]{Items: items}
+	if page.Items == nil {
+		page.Items = []T{}
+	}
+	if n := int64(len(items)); n > 0 && offset+n < total {
+		page.NextCursor = op.IntCursor(offset + n)
+	}
+	return page
+}
+
 func (s *DevServer) getSymbolInfoOp(ctx context.Context, in symbolInfoIn) (symbolInfoOut, error) {
 	// the sid names the instrument, the instrument its market: no venue is selected by the client
 	deps, err := s.dataForSID(in.ID)
@@ -79,14 +91,7 @@ func (s *DevServer) getSymbolGapsOp(ctx context.Context, in symbolGapsIn) (symbo
 	if readErr != nil {
 		return symbolGapsOut{}, readErr
 	}
-	out := symbolGapsOut{Page: op.Page[*orm.SRange]{Items: ranges}, Total: total}
-	if out.Items == nil {
-		out.Items = []*orm.SRange{}
-	}
-	if len(ranges) > 0 && offset+int64(len(ranges)) < total {
-		out.NextCursor = op.IntCursor(offset + int64(len(ranges)))
-	}
-	return out, nil
+	return symbolGapsOut{Page: offsetPage(ranges, offset, total), Total: total}, nil
 }
 
 func (s *DevServer) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbolDataOut, error) {
@@ -100,34 +105,13 @@ func (s *DevServer) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbo
 
 // symbolOps are the stored-symbol reads of the dev server.
 func (s *DevServer) symbolOps() []op.Op {
+	read := func(name, path, summary string, paging *op.Paging) op.Meta {
+		return op.Meta{Name: name, Path: path, Summary: summary, Level: op.Read, Idempotent: true, Paging: paging}
+	}
 	return []op.Op{
-		op.Operation[*DevServer, symbolInfoIn, symbolInfoOut]{
-			Meta: op.Meta{Name: "get_symbol_info", Path: "/symbol_info", Level: op.Read, Idempotent: true,
-				Summary: "Read one symbol with its stored data ranges and adjustment factors. Use it before a download or repair to see what already exists"},
-			Handle: func(ctx context.Context, s *DevServer, in symbolInfoIn) (symbolInfoOut, error) {
-				return s.getSymbolInfoOp(ctx, in)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, symbolGapsIn, symbolGapsOut]{
-			Meta: op.Meta{Name: "get_symbol_gaps", Path: "/symbol_gaps", Level: op.Read, Idempotent: true, Paging: &op.Paging{Max: 1000, Default: 20},
-				Summary: "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with next_cursor"},
-			Handle: func(ctx context.Context, s *DevServer, in symbolGapsIn) (symbolGapsOut, error) {
-				return s.getSymbolGapsOp(ctx, in)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, symbolListIn, symbolListOut]{
-			Meta: op.Meta{Name: "list_symbols", Path: "/symbols", Level: op.Read, Idempotent: true, Paging: &op.Paging{Max: 5000, Default: 20},
-				Summary: "List symbols in SID order; page with the returned next_cursor"},
-			Handle: func(ctx context.Context, s *DevServer, in symbolListIn) (symbolListOut, error) {
-				return s.listSymbols(ctx, in)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, symbolDataIn, symbolDataOut]{
-			Meta: op.Meta{Name: "get_symbol_data", Path: "/symbol_data", Level: op.Read, Idempotent: true, Paging: &op.Paging{Max: 5000, Default: 100},
-				Summary: "Read stored OHLCV rows of one symbol as [time_ms, open, high, low, close, volume]"},
-			Handle: func(ctx context.Context, s *DevServer, in symbolDataIn) (symbolDataOut, error) {
-				return s.getSymbolDataOp(ctx, in)
-			},
-		}.Bind(s),
+		bind(s, read("get_symbol_info", "/symbol_info", "Read one symbol with its stored data ranges and adjustment factors. Use it before a download or repair to see what already exists", nil), s.getSymbolInfoOp),
+		bind(s, read("get_symbol_gaps", "/symbol_gaps", "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with next_cursor", &op.Paging{Max: 1000, Default: 20}), s.getSymbolGapsOp),
+		bind(s, read("list_symbols", "/symbols", "List symbols in SID order; page with the returned next_cursor", &op.Paging{Max: 5000, Default: 20}), s.listSymbols),
+		bind(s, read("get_symbol_data", "/symbol_data", "Read stored OHLCV rows of one symbol as [time_ms, open, high, low, close, volume]", &op.Paging{Max: 5000, Default: 100}), s.getSymbolDataOp),
 	}
 }

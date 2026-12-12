@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/fail"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"io"
 	"maps"
 	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -369,4 +372,23 @@ func writeFactorDraftParameter(policy *yaml.Node, path string, value *yaml.Node)
 		parent = node
 	}
 	return setDraftKey(parent, parts[len(parts)-1], value)
+}
+
+// Check rejects configuration names that leave the project and paths without an inline configuration.
+func (a *ParamsArgs) Check() error {
+	if len(a.Configs) == 0 {
+		return fail.Invalid("configs", "provide inline YAML keyed by a project-relative filename")
+	}
+	for path := range a.Configs {
+		ext := filepath.Ext(path)
+		if filepath.IsAbs(path) || tasks.HasParentPathComponent(path) || (ext != ".yml" && ext != ".yaml") {
+			return fail.Invalid("configs", "use relative YAML filenames within the project")
+		}
+	}
+	for _, path := range a.Paths {
+		if _, ok := a.Configs[path]; !ok {
+			return fail.Invalid("paths", "every path must name an inline configuration")
+		}
+	}
+	return nil
 }

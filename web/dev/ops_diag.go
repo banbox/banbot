@@ -2,32 +2,15 @@ package dev
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/gofiber/fiber/v2"
 )
-
-// auditFailure maps an audit report read failure to the status the page expects.
-func auditFailure(err error) error {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return fiber.NewError(fiber.StatusNotFound, "data audit report not found")
-	case errors.Is(err, wdata.ErrAuditInvalid):
-		return fiber.NewError(fiber.StatusUnprocessableEntity, wdata.ErrAuditInvalid.Error())
-	case errors.Is(err, wdata.ErrAuditLimit):
-		return fiber.NewError(fiber.StatusServiceUnavailable, wdata.ErrAuditLimit.Error())
-	case errors.Is(err, wdata.ErrAuditBusy):
-		return fiber.NewError(fiber.StatusServiceUnavailable, wdata.ErrAuditBusy.Error())
-	default:
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to read data audit reports")
-	}
-}
 
 // auditReader reads the audit reports of this server's data directory.
 func (s *DevServer) auditReader() *wdata.AuditReader {
@@ -80,62 +63,31 @@ type derivedDiagnosticIn struct {
 // auditOps are the data audit report and derived diagnostic reads under /api/dev. They sit behind the local
 // same-origin guard and reject duplicate or unknown query parameters (see mountStrict).
 func (s *DevServer) auditOps() []strictOp {
+	read := func(name, path, summary string, paging *op.Paging) op.Meta {
+		return op.Meta{Name: name, Path: path, Level: op.Read, Idempotent: true, NoStore: true, Paging: paging, Summary: summary}
+	}
 	return []strictOp{
-		{[]string{"archive", "start", "end", "cursor", "limit"}, op.Operation[*DevServer, dataAuditListIn, op.Page[wdata.AuditSummary]]{
-			Meta: op.Meta{Name: "list_data_audit_reports", Path: "/data_audit_reports", Level: op.Read, Idempotent: true, NoStore: true,
-				Paging:  &op.Paging{Max: wdata.AuditMaxEntries, Default: 100},
-				Summary: "List stored data audit reports, newest first"},
-			Handle: func(_ context.Context, s *DevServer, in dataAuditListIn) (op.Page[wdata.AuditSummary], error) {
+		{[]string{"archive", "start", "end", "cursor", "limit"}, wsBind(s, read("list_data_audit_reports", "/data_audit_reports", "List stored data audit reports, newest first",
+			&op.Paging{Max: wdata.AuditMaxEntries, Default: 100}),
+			func(_ context.Context, s *DevServer, in dataAuditListIn) (op.Page[wdata.AuditSummary], error) {
 				offset, err := op.ParseIntCursor(in.Cursor)
 				if err != nil {
 					return op.Page[wdata.AuditSummary]{}, err
 				}
-				reports, err := s.auditReader().List(wdata.AuditFilter{Archive: in.Archive, Start: in.Start, End: in.End})
-				if err != nil {
-					return op.Page[wdata.AuditSummary]{}, auditFailure(err)
-				}
-				if int64(len(reports)) > offset {
-					reports = reports[offset:]
-				} else {
-					reports = nil
-				}
+				reports, err := s.auditReader().ListFrom(wdata.AuditFilter{Archive: in.Archive, Start: in.Start, End: in.End}, offset)
 				// reports are sorted; the cursor is the offset of the first report of the next page
-				page := op.NewPage(reports, in.Limit, func(wdata.AuditSummary) string { return op.IntCursor(offset + int64(in.Limit)) })
-				return page, nil
-			},
-		}.Bind(s)},
-		{[]string{"id"}, op.Operation[*DevServer, dataAuditIDIn, wdata.AuditDetail]{
-			Meta: op.Meta{Name: "get_data_audit_report", Path: "/data_audit_report", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Read one stored data audit report"},
-			Handle: func(_ context.Context, s *DevServer, in dataAuditIDIn) (wdata.AuditDetail, error) {
-				report, err := s.auditReader().Read(in.ID)
-				if err != nil {
-					return wdata.AuditDetail{}, auditFailure(err)
-				}
-				return report, nil
-			},
-		}.Bind(s)},
-		{[]string{"expression", "timeframe", "warmup_bars", "spec", "job_symbol"}, op.Operation[*DevServer, derivedDiagnosticIn, *wdata.DerivedResult]{
-			Meta: op.Meta{Name: "get_data_derived_diagnostics", Path: "/data_derived_diagnostics", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Compile and bind a derived-series declaration and report its input requirements"},
-			Handle: func(_ context.Context, s *DevServer, in derivedDiagnosticIn) (*wdata.DerivedResult, error) {
-				query := url.Values{}
-				for key, value := range map[string]string{"expression": in.Expression, "timeframe": in.Timeframe,
-					"warmup_bars": in.WarmupBars, "spec": in.Spec, "job_symbol": in.JobSymbol} {
-					if value != "" {
-						query.Set(key, value)
-					}
-				}
-				if len(query.Encode()) > wdata.MaxDerivedQuery {
-					return nil, fiber.NewError(fiber.StatusRequestURITooLong, "derived diagnostic query is too large")
-				}
-				result, err := wdata.PreviewDerived(s.Data, query)
-				if err != nil {
-					return nil, op.Invalid("query", err.Error())
-				}
-				return result, nil
-			},
-		}.Bind(s)},
+				return op.NewPage(reports, in.Limit, func(wdata.AuditSummary) string { return op.IntCursor(offset + int64(in.Limit)) }), err
+			})},
+		{[]string{"id"}, wsBind(s, read("get_data_audit_report", "/data_audit_report", "Read one stored data audit report", nil),
+			func(_ context.Context, s *DevServer, in dataAuditIDIn) (wdata.AuditDetail, error) {
+				return s.auditReader().ReadReport(in.ID)
+			})},
+		{[]string{"expression", "timeframe", "warmup_bars", "spec", "job_symbol"}, wsBind(s, read("get_data_derived_diagnostics", "/data_derived_diagnostics",
+			"Compile and bind a derived-series declaration and report its input requirements", nil),
+			func(_ context.Context, s *DevServer, in derivedDiagnosticIn) (*wdata.DerivedResult, error) {
+				return wdata.PreviewDerivedFields(s.Data, map[string]string{"expression": in.Expression, "timeframe": in.Timeframe,
+					"warmup_bars": in.WarmupBars, "spec": in.Spec, "job_symbol": in.JobSymbol})
+			})},
 	}
 }
 
@@ -157,21 +109,12 @@ func strictQuery(allowed []string) fiber.Handler {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid query")
 		}
 		for name, items := range values {
-			if len(items) != 1 || items[0] == "" || !containsString(allowed, name) {
+			if len(items) != 1 || items[0] == "" || !slices.Contains(allowed, name) {
 				return fiber.NewError(fiber.StatusBadRequest, "invalid query")
 			}
 		}
 		return c.Next()
 	}
-}
-
-func containsString(list []string, item string) bool {
-	for _, v := range list {
-		if v == item {
-			return true
-		}
-	}
-	return false
 }
 
 // mountStrict mounts the operations with the same-origin guard and their strict query check.
@@ -198,23 +141,18 @@ func strictOps(ops []strictOp) []op.Op {
 
 // diagnosticOps are the data diagnostics reads. They sit behind the local same-origin guard.
 func (s *DevServer) diagnosticOps() []op.Op {
+	read := func(name, path, summary string) op.Meta {
+		return op.Meta{Name: name, Path: path, Level: op.Read, Idempotent: true, Summary: summary}
+	}
 	return []op.Op{
-		op.Operation[*DevServer, struct{}, wdata.SourceCapabilitiesOut]{
-			Meta: op.Meta{Name: "get_data_source_capabilities", Path: "/data_source_capabilities", Level: op.Read, Idempotent: true,
-				Summary: "List the data sources, their timeframes and whether they can be downloaded"},
-			Handle: func(_ context.Context, s *DevServer, _ struct{}) (wdata.SourceCapabilitiesOut, error) {
-				out, err := wdata.SourceCapabilities(s.Data)
-				return out, workspaceError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, diagnosticSeriesIn, *wdata.SeriesResult]{
-			Meta: op.Meta{Name: "get_data_series_diagnostics", Path: "/data_series_diagnostics", Level: op.Read, Idempotent: true,
-				Summary: "Read the schema, coverage and a page of values of one stored series"},
-			Handle: func(ctx context.Context, s *DevServer, in diagnosticSeriesIn) (*wdata.SeriesResult, error) {
-				out, err := wdata.SeriesDiagnostics(ctx, s.Data, wdata.SeriesArgs(in))
-				return out, workspaceError(err)
-			},
-		}.Bind(s),
+		wsBind(s, read("get_data_source_capabilities", "/data_source_capabilities", "List the data sources, their timeframes and whether they can be downloaded"),
+			func(_ context.Context, s *DevServer, _ struct{}) (wdata.SourceCapabilitiesOut, error) {
+				return wdata.SourceCapabilities(s.Data)
+			}),
+		wsBind(s, read("get_data_series_diagnostics", "/data_series_diagnostics", "Read the schema, coverage and a page of values of one stored series"),
+			func(ctx context.Context, s *DevServer, in diagnosticSeriesIn) (*wdata.SeriesResult, error) {
+				return wdata.SeriesDiagnostics(ctx, s.Data, wdata.SeriesArgs(in))
+			}),
 		s.seriesDownloadOp(),
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"io"
 	"io/fs"
 	"math"
@@ -328,4 +329,37 @@ func (r *AuditSummary) addEvidenceTime(at int64) {
 	if r.EndMS == nil || end > *r.EndMS {
 		r.EndMS = &end
 	}
+}
+
+// ListFrom is List without the first offset reports.
+func (r *AuditReader) ListFrom(filter AuditFilter, offset int64) ([]AuditSummary, error) {
+	reports, err := r.List(filter)
+	if err != nil {
+		return nil, AuditFailure(err)
+	}
+	if int64(len(reports)) <= offset {
+		return nil, nil
+	}
+	return reports[offset:], nil
+}
+
+// ReadReport is Read with the failure mapped to the status the page expects.
+func (r *AuditReader) ReadReport(id string) (AuditDetail, error) {
+	report, err := r.Read(id)
+	return report, AuditFailure(err)
+}
+
+// AuditFailure maps an audit report read failure to the status the page expects.
+func AuditFailure(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		return fail.New(404, "data audit report not found")
+	case errors.Is(err, ErrAuditInvalid):
+		return fail.New(422, ErrAuditInvalid.Error())
+	case errors.Is(err, ErrAuditLimit), errors.Is(err, ErrAuditBusy):
+		return fail.New(503, err.Error())
+	}
+	return fail.New(500, "failed to read data audit reports")
 }

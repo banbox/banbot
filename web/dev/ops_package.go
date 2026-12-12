@@ -75,34 +75,27 @@ type packageIDIn struct {
 // The zip download (GET /deploy_package_file) streams a file and stays a hand-written route, mounted behind
 // the same devSameOrigin guard as these operations.
 func (s *DevServer) packageOps() []op.Op {
+	m := func(name, path, summary string, level op.Level) op.Meta {
+		return op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, NoMCP: level != op.Read,
+			Method: map[bool]string{true: "POST"}[level != op.Read], Idempotent: level == op.Read}
+	}
 	return []op.Op{
-		op.Operation[*DevServer, packageCreateIn, pkg.CreateOut]{
-			Meta: op.Meta{Name: "create_deploy_package", Method: "POST", Path: "/deploy_package", Level: op.Edit, NoStore: true, NoMCP: true,
-				Summary: "Build a live deployment package (cross-compiled binary, generated live config and start scripts) in the background"},
-			Handle: func(_ context.Context, s *DevServer, in packageCreateIn) (pkg.CreateOut, error) {
-				out, err := s.packages.Create(pkg.Request(in))
-				return out, workspaceError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, packageIDIn, pkg.CancelOut]{
-			Meta: op.Meta{Name: "cancel_deploy_package", Method: "POST", Path: "/deploy_package_cancel", Level: op.Edit, NoStore: true, NoMCP: true,
-				Summary: "Cancel a running deployment package build"},
-			Handle: func(_ context.Context, s *DevServer, in packageIDIn) (pkg.CancelOut, error) {
-				out, err := s.packages.Cancel(in.ID)
-				return out, workspaceError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, packageIDIn, pkg.Status]{
-			Meta: op.Meta{Name: "get_deploy_package_status", Path: "/deploy_package_status", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only"},
-			Handle: func(ctx context.Context, s *DevServer, in packageIDIn) (pkg.Status, error) {
+		wsBind(s, m("create_deploy_package", "/deploy_package", "Build a live deployment package (cross-compiled binary, generated live config and start scripts) in the background", op.Edit),
+			func(_ context.Context, s *DevServer, in packageCreateIn) (pkg.CreateOut, error) {
+				return s.packages.Create(pkg.Request(in))
+			}),
+		wsBind(s, m("cancel_deploy_package", "/deploy_package_cancel", "Cancel a running deployment package build", op.Edit),
+			func(_ context.Context, s *DevServer, in packageIDIn) (pkg.CancelOut, error) {
+				return s.packages.Cancel(in.ID)
+			}),
+		wsBind(s, m("get_deploy_package_status", "/deploy_package_status", "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only", op.Read),
+			func(ctx context.Context, s *DevServer, in packageIDIn) (pkg.Status, error) {
 				status, err := s.packages.Status(in.ID)
 				if op.IsMCP(ctx) {
 					status.DownloadURL = ""
 				}
-				return status, workspaceError(err)
-			},
-		}.Bind(s),
+				return status, err
+			}),
 	}
 }
 

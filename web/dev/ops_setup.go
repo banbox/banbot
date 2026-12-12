@@ -95,78 +95,65 @@ type setupTestIn struct {
 	Market string `json:"market,omitempty" validate:"max=64" jsonschema:"market target only: label under markets; omit to check the first configured market"`
 }
 
+// wsBind defines an operation on s whose handler returns workspace errors; they are mapped to API errors.
+func wsBind[S, In, Out any](s S, meta op.Meta, handle func(context.Context, S, In) (Out, error)) op.Op {
+	return op.Operation[S, In, Out]{Meta: meta, Handle: func(ctx context.Context, s S, in In) (Out, error) {
+		out, err := handle(ctx, s, in)
+		return out, workspaceError(err)
+	}}.Bind(s)
+}
+
 // setupOps are the first-run setup operations under /api/dev/setup and /api/dev/onboarding. They stay
 // reachable on a setup-only server and sit behind the same-origin guard (RegAPI mounts them with devSameOrigin).
 // The reads are shared with the MCP tools; the writes have a UI form (save_setup_config, save_setup_yaml,
 // check_setup_connection, REST only) and an agent form with preview and confirm gates (MCP only).
 func (s *DevServer) setupOps() []op.Op {
 	svc := s.setupService()
+	// meta describes a route; ui marks the ones without an MCP tool, writes are POSTs.
+	meta := func(name, path, summary string, level op.Level, ui ...bool) op.Meta {
+		m := op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, Idempotent: level == op.Read, NoMCP: len(ui) > 0}
+		if level != op.Read {
+			m.Method = "POST"
+		}
+		return m
+	}
 	return []op.Op{
-		op.Operation[*setup.Service, struct{}, setup.OnboardingStatus]{
-			Meta: op.Meta{Name: "get_onboarding_status", Path: "/onboarding/status", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Read first-run readiness: data directory, database, market data, strategy and first backtest. Use it first in a new workspace to decide the next setup step"},
-			Handle: func(ctx context.Context, svc *setup.Service, _ struct{}) (setup.OnboardingStatus, error) {
+		wsBind(svc, meta("get_onboarding_status", "/onboarding/status", "Read first-run readiness: data directory, database, market data, strategy and first backtest. Use it first in a new workspace to decide the next setup step", op.Read),
+			func(ctx context.Context, svc *setup.Service, _ struct{}) (setup.OnboardingStatus, error) {
 				return svc.Onboarding(ctx), nil
-			},
-		}.Bind(svc),
-		op.Operation[*setup.Service, struct{}, setupModeOut]{
-			Meta: op.Meta{Name: "get_setup_mode", Path: "/setup/mode", Level: op.Read, Idempotent: true, NoStore: true, NoMCP: true,
-				Summary: "Report whether the server runs in setup-only mode"},
-			Handle: func(_ context.Context, svc *setup.Service, _ struct{}) (setupModeOut, error) {
+			}),
+		wsBind(svc, meta("get_setup_mode", "/setup/mode", "Report whether the server runs in setup-only mode", op.Read, true),
+			func(_ context.Context, svc *setup.Service, _ struct{}) (setupModeOut, error) {
 				return setupModeOut{SetupOnly: svc.Mode()}, nil
-			},
-		}.Bind(svc),
-		op.Operation[*setup.Service, setupConfigIn, *setup.ConfigOut]{
-			Meta: op.Meta{Name: "get_setup_config", Path: "/setup/config", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Read the structured workspace settings (database, markets, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes"},
-			Handle: func(_ context.Context, svc *setup.Service, in setupConfigIn) (*setup.ConfigOut, error) {
-				out, err := svc.Config(in.Account, in.Market)
-				return out, workspaceError(err)
-			},
-		}.Bind(svc),
-		op.Operation[*setup.Service, setup.ChangeRequest, *setup.ConfigOut]{
-			Meta: op.Meta{Name: "save_setup_config", Method: "POST", Path: "/setup/config", Level: op.Edit, NoStore: true, NoMCP: true,
-				Summary: "Save the structured form changes to config.local.yml and return the refreshed form"},
-			Handle: func(_ context.Context, svc *setup.Service, in setup.ChangeRequest) (*setup.ConfigOut, error) {
-				out, err := svc.SaveConfig(in)
-				return out, workspaceError(err)
-			},
-		}.Bind(svc),
-		op.Operation[*setup.Service, setup.ChangeRequest, okOut]{
-			Meta: op.Meta{Name: "check_setup_connection", Method: "POST", Path: "/setup/test", Level: op.Run, NoStore: true, NoMCP: true,
-				Summary: "Check the database or a market connection of the candidate form without saving it"},
-			Handle: func(ctx context.Context, svc *setup.Service, in setup.ChangeRequest) (okOut, error) {
-				return okOut{OK: true}, workspaceError(svc.Test(ctx, in))
-			},
-		}.Bind(svc),
-		op.Operation[*setup.Service, setupYAMLIn, setup.YAMLOut]{
-			Meta: op.Meta{Name: "get_setup_yaml", Path: "/setup/yaml", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Read one workspace YAML file (base or local) with secrets masked, plus the digest required to edit it"},
-			Handle: func(_ context.Context, svc *setup.Service, in setupYAMLIn) (setup.YAMLOut, error) {
-				out, err := svc.YAML(in.File)
-				return out, workspaceError(err)
-			},
-		}.Bind(svc),
-		op.Operation[*setup.Service, setupYAMLSaveIn, setup.SaveYAMLOut]{
-			Meta: op.Meta{Name: "save_setup_yaml", Method: "POST", Path: "/setup/yaml", Level: op.Edit, NoStore: true, NoMCP: true,
-				Summary: "Save an edited workspace YAML file (masked secrets stay at their original positions)"},
-			Handle: func(_ context.Context, svc *setup.Service, in setupYAMLSaveIn) (setup.SaveYAMLOut, error) {
-				out, err := svc.SaveYAML(setup.SaveYAMLIn(in))
-				return out, workspaceError(err)
-			},
-		}.Bind(svc),
-		op.Operation[*setup.Service, setupYAMLSaveIn, setup.PreviewOut]{
-			Meta: op.Meta{Name: "preview_setup_config", Level: op.Read,
-				Summary: "Validate an edited workspace YAML and show the line diff against the stored file without saving. Always run it and show the diff to the user before apply_setup_config"},
-			Handle: func(_ context.Context, svc *setup.Service, in setupYAMLSaveIn) (setup.PreviewOut, error) {
-				out, err := svc.PreviewYAML(in.File, in.Content, in.Digest, mcpDiffLines)
-				return out, workspaceError(err)
-			},
-		}.Bind(svc),
-		op.Operation[*DevServer, setupApplyIn, any]{
-			Meta: op.Meta{Name: "apply_setup_config", Level: op.Edit,
-				Summary: "Save an edited workspace YAML file. Use only after preview_setup_config and explicit user approval (confirm=true); the saved file takes effect on the next restart"},
-			Handle: func(_ context.Context, s *DevServer, in setupApplyIn) (any, error) {
+			}),
+		wsBind(svc, meta("get_setup_config", "/setup/config", "Read the structured workspace settings (database, markets, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes", op.Read),
+			func(_ context.Context, svc *setup.Service, in setupConfigIn) (*setup.ConfigOut, error) {
+				return svc.Config(in.Account, in.Market)
+			}),
+		wsBind(svc, meta("save_setup_config", "/setup/config", "Save the structured form changes to config.local.yml and return the refreshed form", op.Edit, true),
+			func(_ context.Context, svc *setup.Service, in setup.ChangeRequest) (*setup.ConfigOut, error) {
+				return svc.SaveConfig(in)
+			}),
+		wsBind(svc, meta("check_setup_connection", "/setup/test", "Check the database or a market connection of the candidate form without saving it", op.Run, true),
+			func(ctx context.Context, svc *setup.Service, in setup.ChangeRequest) (okOut, error) {
+				return okOut{OK: true}, svc.Test(ctx, in)
+			}),
+		wsBind(svc, meta("get_setup_yaml", "/setup/yaml", "Read one workspace YAML file (base or local) with secrets masked, plus the digest required to edit it", op.Read),
+			func(_ context.Context, svc *setup.Service, in setupYAMLIn) (setup.YAMLOut, error) {
+				return svc.YAML(in.File)
+			}),
+		wsBind(svc, meta("save_setup_yaml", "/setup/yaml", "Save an edited workspace YAML file (masked secrets stay at their original positions)", op.Edit, true),
+			func(_ context.Context, svc *setup.Service, in setupYAMLSaveIn) (setup.SaveYAMLOut, error) {
+				return svc.SaveYAML(setup.SaveYAMLIn(in))
+			}),
+		wsBind(svc, op.Meta{Name: "preview_setup_config", Level: op.Read,
+			Summary: "Validate an edited workspace YAML and show the line diff against the stored file without saving. Always run it and show the diff to the user before apply_setup_config"},
+			func(_ context.Context, svc *setup.Service, in setupYAMLSaveIn) (setup.PreviewOut, error) {
+				return svc.PreviewYAML(in.File, in.Content, in.Digest, mcpDiffLines)
+			}),
+		wsBind(s, op.Meta{Name: "apply_setup_config", Level: op.Edit,
+			Summary: "Save an edited workspace YAML file. Use only after preview_setup_config and explicit user approval (confirm=true); the saved file takes effect on the next restart"},
+			func(_ context.Context, s *DevServer, in setupApplyIn) (any, error) {
 				if !in.Confirm {
 					return nil, &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "confirmation", Field: "confirm",
 						Reason: "run preview_setup_config, show the diff to the user, then set confirm=true after approval"}
@@ -174,15 +161,12 @@ func (s *DevServer) setupOps() []op.Op {
 				keyed := in
 				keyed.Confirm = false
 				return s.mcpWrites.do("apply_setup_config", in.Key, keyed, func() (any, error) {
-					out, err := s.setupService().SaveYAML(setup.SaveYAMLIn(in.setupYAMLSaveIn))
-					return out, workspaceError(err)
+					return s.setupService().SaveYAML(setup.SaveYAMLIn(in.setupYAMLSaveIn))
 				})
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, setupTestIn, okOut]{
-			Meta: op.Meta{Name: "test_setup", Level: op.Run,
-				Summary: "Check connectivity of the configured database or of the data venue of one configured market (a public market-data request). Use it after changing settings to confirm they work"},
-			Handle: func(ctx context.Context, s *DevServer, in setupTestIn) (okOut, error) {
+			}),
+		wsBind(s, op.Meta{Name: "test_setup", Level: op.Run,
+			Summary: "Check connectivity of the configured database or of the data venue of one configured market (a public market-data request). Use it after changing settings to confirm they work"},
+			func(ctx context.Context, s *DevServer, in setupTestIn) (okOut, error) {
 				svc := s.setupService()
 				changes := map[string]any{}
 				if in.Target == "market" && in.Market != "" {
@@ -192,10 +176,8 @@ func (s *DevServer) setupOps() []op.Op {
 				if err != nil {
 					return okOut{}, mcpError("lookup", "config", boundedDiagnostic(err.Error()))
 				}
-				err = svc.Test(ctx, setup.ChangeRequest{Digest: draft.Digest(), Changes: changes, Target: in.Target})
-				return okOut{OK: true}, workspaceError(err)
-			},
-		}.Bind(s),
+				return okOut{OK: true}, svc.Test(ctx, setup.ChangeRequest{Digest: draft.Digest(), Changes: changes, Target: in.Target})
+			}),
 	}
 }
 

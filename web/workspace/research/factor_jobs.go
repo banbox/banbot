@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -556,6 +557,16 @@ func realDir(dir string) error {
 	}
 	if !info.IsDir() {
 		return fail.WithStatus(400, "invalid results directory")
+	}
+	return nil
+}
+
+var jobIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{8,64}$`)
+
+// CheckJobID rejects text that is not the ID of a factor research job.
+func CheckJobID(id string) error {
+	if !jobIDPattern.MatchString(id) {
+		return fail.Invalid("id", "expected a research job ID")
 	}
 	return nil
 }
