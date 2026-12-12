@@ -653,14 +653,7 @@ func cloneAssetState(src *assetState) (*assetState, error) {
 			nodes[i] = env.Items[series.ID]
 		}
 	}
-	technical := make(map[string][]*ta.Series, len(src.technical))
-	for id, series := range src.technical {
-		cloned := make([]*ta.Series, len(series))
-		for i, input := range series {
-			cloned[i] = env.Items[input.ID]
-		}
-		technical[id] = cloned
-	}
+	technical := cloneTechnical(src.technical, env)
 	return &assetState{env: env, nodes: nodes, technical: technical}, nil
 }
 
@@ -799,7 +792,7 @@ func resolveScopeBarTime(sc subTFScope, sid int32, snapshot *Snapshot, prevBarTi
 	return minTime, true
 }
 
-func (s *Session) evaluateSubTFNode(index int, sid int32, snapshot *Snapshot, columns []map[int32]Numeric) Numeric {
+func (s *Session) evaluateSubTFNode(index int, sid int32, pos int, snapshot *Snapshot, rc *roundColumns) Numeric {
 	scopeIdx := s.plan.subMeta.nodeScope[index]
 	sc := s.plan.subMeta.scopes[scopeIdx]
 	st := s.subAssets[sid][scopeIdx]
@@ -818,14 +811,14 @@ func (s *Session) evaluateSubTFNode(index int, sid int32, snapshot *Snapshot, co
 	if st.steppedBarTime == barTime {
 		node := s.plan.nodes[index]
 		var value Numeric
-		if node.spec.Operator == opAsOfNode {
-			value = s.evaluateAsOfNode(index, node, sid, snapshot, columns, barTime)
+		if node.kind == kindAsOf {
+			value = s.evaluateAsOfNode(index, node, sid, pos, snapshot, rc, barTime)
 		} else {
-			value = s.evaluateTS(node, st.asset, sid, snapshot, columns)
+			value = s.evaluateTS(index, node, st.asset, sid, pos, snapshot, rc)
 		}
 		st.asset.nodes[index].Append(value.Value)
 		st.cached[index] = value
-		s.updates[node.id]++
+		s.updates[index]++
 		return value
 	}
 	if cached, exists := st.cached[index]; exists {
@@ -855,8 +848,8 @@ func (s *Session) appendSubTFCS(index int, sid int32, snapshot *Snapshot, value 
 	}
 }
 
-func (s *Session) evaluateAsOfNode(index int, node compiledNode, sid int32, snapshot *Snapshot, columns []map[int32]Numeric, refTime int64) Numeric {
-	val := columns[node.inputs[0]][sid]
+func (s *Session) evaluateAsOfNode(index int, node compiledNode, sid int32, pos int, snapshot *Snapshot, rc *roundColumns, refTime int64) Numeric {
+	val := rc.cols[node.inputs[0]][pos]
 	if node.spec.MaxAge > 0 && s.plan.subMeta != nil {
 		if !asofStreamsFresh(s.plan.subMeta.asofStreams[index], sid, snapshot, refTime, node.spec.MaxAge) {
 			return Numeric{math.NaN(), Missing}

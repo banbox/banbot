@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -255,16 +256,15 @@ func evaluateSectorCode(snapshot *Snapshot, sid int32) Numeric {
 	return Numeric{float64(CryptoSectorCode(sym)), Valid}
 }
 
-func evaluateSectorOrQuantileCS(
+// evaluateSectorCS handles the sector-* cross-sectional operators and reports whether node was one of them.
+func evaluateSectorCS(
 	node compiledNode,
 	snapshot *Snapshot,
-	columns []map[int32]Numeric,
-	active []int32,
 	points []point,
 	targets []point,
-	result map[int32]Numeric,
+	result []Numeric,
 	side *sideEval,
-) (map[int32]Numeric, bool) {
+) bool {
 	switch node.spec.Operator {
 	case "sector-demean", "sector-zscore", "sector-rank", "sector-pct-rank":
 		// The classification is the built-in dictionary or, for a membership scheme, the sector the instrument
@@ -280,7 +280,7 @@ func evaluateSectorOrQuantileCS(
 		for _, p := range targets {
 			key, ok := keyOf(p.sid)
 			if !ok {
-				result[p.sid] = Numeric{math.NaN(), Missing}
+				result[p.pos] = missingNumeric
 				continue
 			}
 			groupTargets[key] = append(groupTargets[key], p)
@@ -289,7 +289,7 @@ func evaluateSectorOrQuantileCS(
 			grp := groups[key]
 			if len(grp) == 0 {
 				for _, p := range gt {
-					result[p.sid] = Numeric{math.NaN(), Missing}
+					result[p.pos] = missingNumeric
 				}
 				continue
 			}
@@ -302,72 +302,61 @@ func evaluateSectorOrQuantileCS(
 				rankWithin(grp, gt, result, node.spec.Operator == "sector-pct-rank")
 			}
 		}
-		return result, true
-
-	case "quantile-group-demean", "quantile-group-zscore", "quantile-group-rank", "quantile-group-pct-rank":
-		return evaluateQuantileGroupCS(node, snapshot, columns, active), true
-	default:
-		return nil, false
+		return true
 	}
+	return false
 }
 
-func evaluateQuantileGroupCS(node compiledNode, snapshot *Snapshot, columns []map[int32]Numeric, active []int32) map[int32]Numeric {
-	xValues := columns[node.inputs[0]]
-	mValues := columns[node.inputs[1]]
+func evaluateQuantileGroupCS(node compiledNode, rc *roundColumns, result []Numeric) {
+	xValues := rc.cols[node.inputs[0]]
+	mValues := rc.cols[node.inputs[1]]
 	nBuckets := int(node.spec.Parameters["buckets"])
-	result := make(map[int32]Numeric, len(active))
 
 	type xmPoint struct {
 		sid int32
+		pos int32
 		x   float64
 		m   float64
 	}
-	validTargets := make([]xmPoint, 0, len(active))
-	for _, sid := range active {
-		x, okX := xValues[sid]
-		if !okX {
-			result[sid] = Numeric{math.NaN(), Missing}
-			continue
-		}
+	validTargets := make([]xmPoint, 0, len(rc.sids))
+	for pos := range rc.sids {
+		x, m := xValues[pos], mValues[pos]
 		if x.Validity != Valid {
-			result[sid] = Numeric{math.NaN(), x.Validity}
-			continue
-		}
-		m, okM := mValues[sid]
-		if !okM {
-			result[sid] = Numeric{math.NaN(), Missing}
+			result[pos] = Numeric{math.NaN(), x.Validity}
 			continue
 		}
 		if m.Validity != Valid {
-			result[sid] = Numeric{math.NaN(), m.Validity}
+			result[pos] = Numeric{math.NaN(), m.Validity}
 			continue
 		}
-		validTargets = append(validTargets, xmPoint{sid: sid, x: x.Value, m: m.Value})
+		validTargets = append(validTargets, xmPoint{rc.sids[pos], int32(pos), x.Value, m.Value})
 	}
 
-	refItems := make([]xmPoint, 0, len(snapshot.spec.Universe.Reference))
-	refMetrics := make([]float64, 0, len(snapshot.spec.Universe.Reference))
-	for _, sid := range snapshot.spec.Universe.Reference {
-		x, okX := xValues[sid]
-		m, okM := mValues[sid]
-		if okX && okM && x.Validity == Valid && m.Validity == Valid {
-			refItems = append(refItems, xmPoint{sid: sid, x: x.Value, m: m.Value})
+	refItems := make([]xmPoint, 0, len(rc.refPos))
+	refMetrics := make([]float64, 0, len(rc.refPos))
+	for _, pos := range rc.refPos {
+		x, m := xValues[pos], mValues[pos]
+		if x.Validity == Valid && m.Validity == Valid {
+			refItems = append(refItems, xmPoint{rc.sids[pos], pos, x.Value, m.Value})
 			refMetrics = append(refMetrics, m.Value)
 		}
 	}
 	if len(refItems) == 0 {
 		for _, t := range validTargets {
-			result[t.sid] = Numeric{math.NaN(), Missing}
+			result[t.pos] = missingNumeric
 		}
-		return result
+		return
 	}
 
-	sort.Float64s(refMetrics)
-	sort.Slice(refItems, func(i, j int) bool {
-		if refItems[i].x != refItems[j].x {
-			return refItems[i].x < refItems[j].x
+	slices.Sort(refMetrics)
+	slices.SortFunc(refItems, func(a, b xmPoint) int {
+		if a.x != b.x {
+			if a.x < b.x {
+				return -1
+			}
+			return 1
 		}
-		return refItems[i].sid < refItems[j].sid
+		return int(a.sid) - int(b.sid)
 	})
 
 	bucketOf := func(m float64) int {
@@ -394,11 +383,11 @@ func evaluateQuantileGroupCS(node compiledNode, snapshot *Snapshot, columns []ma
 	bucketTargets := make([][]point, nBuckets)
 	for _, item := range refItems {
 		b := bucketOf(item.m)
-		bucketPoints[b] = append(bucketPoints[b], point{sid: item.sid, value: item.x})
+		bucketPoints[b] = append(bucketPoints[b], point{sid: item.sid, pos: item.pos, value: item.x})
 	}
 	for _, item := range validTargets {
 		b := bucketOf(item.m)
-		bucketTargets[b] = append(bucketTargets[b], point{sid: item.sid, value: item.x})
+		bucketTargets[b] = append(bucketTargets[b], point{sid: item.sid, pos: item.pos, value: item.x})
 	}
 
 	for b := 0; b < nBuckets; b++ {
@@ -409,7 +398,7 @@ func evaluateQuantileGroupCS(node compiledNode, snapshot *Snapshot, columns []ma
 		pts := bucketPoints[b]
 		if len(pts) == 0 {
 			for _, p := range gt {
-				result[p.sid] = Numeric{math.NaN(), Missing}
+				result[p.pos] = missingNumeric
 			}
 			continue
 		}
@@ -419,52 +408,7 @@ func evaluateQuantileGroupCS(node compiledNode, snapshot *Snapshot, columns []ma
 		case "quantile-group-zscore":
 			standardize(pts, gt, result, true)
 		case "quantile-group-rank", "quantile-group-pct-rank":
-			denom := float64(len(pts) - 1)
-			for _, p := range gt {
-				lower := sort.Search(len(pts), func(i int) bool { return pts[i].value >= p.value })
-				upper := sort.Search(len(pts), func(i int) bool { return pts[i].value > p.value })
-				r := float64(lower+upper-1) / 2.0
-				if node.spec.Operator == "quantile-group-pct-rank" {
-					if len(pts) == 1 {
-						if p.value < pts[0].value {
-							r = 0
-						} else if p.value > pts[0].value {
-							r = 1
-						} else {
-							r = 0.5
-						}
-					} else {
-						r = max(0.0, min(1.0, r/denom))
-					}
-				}
-				result[p.sid] = Numeric{r, Valid}
-			}
+			rankWithin(pts, gt, result, node.spec.Operator == "quantile-group-pct-rank")
 		}
-	}
-	return result
-}
-
-// rankWithin writes the 0-based ascending average rank (or its [0, 1] normalization) of every target among
-// points, which are sorted by value.
-func rankWithin(points, targets []point, result map[int32]Numeric, pct bool) {
-	denom := float64(len(points) - 1)
-	for _, p := range targets {
-		lower := sort.Search(len(points), func(i int) bool { return points[i].value >= p.value })
-		upper := sort.Search(len(points), func(i int) bool { return points[i].value > p.value })
-		r := float64(lower+upper-1) / 2
-		if pct {
-			if len(points) == 1 {
-				if p.value < points[0].value {
-					r = 0
-				} else if p.value > points[0].value {
-					r = 1
-				} else {
-					r = 0.5
-				}
-			} else {
-				r = max(0.0, min(1.0, r/denom))
-			}
-		}
-		result[p.sid] = Numeric{r, Valid}
 	}
 }
