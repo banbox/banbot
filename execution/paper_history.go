@@ -54,7 +54,11 @@ func (a *PaperAdapter) archiveSettled(ctx context.Context) error {
 			return err
 		}
 		if err := a.history.commit(ctx, func(tx *storeTxn) error {
-			return tx.putRecord(recordsPaperOrder, memoryRecord{Account: a.history.accountID, ID: id, ClientId: paper.client, Payload: string(body)}, insertRecord, nil)
+			archive, ok := tx.repo.(paperArchive)
+			if !ok {
+				return errors.New("execution: paper archive needs a memory history store")
+			}
+			return archive.ArchivePaperOrder(id, paper.client, string(body))
 		}); err != nil {
 			return err
 		}
@@ -70,23 +74,15 @@ func (a *PaperAdapter) archivedOrder(ctx context.Context, id, client string) (*p
 	}
 	var record archivedPaperOrder
 	err := a.history.readRecord(ctx, func(tx *storeTxn) error {
-		if id == "" {
-			id = tx.historyIndex(recordsPaperOrder, "client", client)
-		}
-		if tx.recordErr != nil {
-			return tx.recordErr
-		}
-		if id == "" {
+		archive, ok := tx.repo.(paperArchive)
+		if !ok {
 			return sql.ErrNoRows
 		}
-		r, found := tx.memoryRecord(recordsPaperOrder, memoryKey{a.history.accountID, id, ""})
-		if tx.recordErr != nil {
-			return tx.recordErr
+		body, err := archive.PaperOrder(id, client)
+		if err != nil {
+			return err
 		}
-		if !found {
-			return sql.ErrNoRows
-		}
-		return json.Unmarshal([]byte(r.Payload), &record)
+		return json.Unmarshal([]byte(body), &record)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

@@ -22,6 +22,7 @@ import (
 // process-local memory. AccountHandle serializes mutations and network attempts.
 type Store struct {
 	db           *sql.DB
+	stmts        *stmtCache
 	memory       *memoryState
 	key          AccountKey
 	accountID    string
@@ -118,7 +119,7 @@ func OpenStoreWithLeaseDir(path string, key AccountKey, leaseDir string) (*Store
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{db: db, key: key, accountID: accountID, releaseLease: release}
+	s := &Store{db: db, stmts: &stmtCache{db: db}, key: key, accountID: accountID, releaseLease: release}
 	if err := s.transaction(context.Background(), func(tx *sql.Tx) error {
 		if err := migrateExecutionSchema(tx); err != nil {
 			return err
@@ -147,7 +148,9 @@ func (s *Store) Account() AccountKey { return s.key }
 func (s *Store) LatestPlanSequence(ctx context.Context) (int64, error) {
 	var sequence int64
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		return tx.QueryRow(opReadPlanSequence, s.accountID).Scan(&sequence)
+		var err error
+		sequence, err = tx.repo.PlanSequence()
+		return err
 	})
 	return sequence, err
 }
@@ -161,7 +164,7 @@ func (s *Store) Close() error {
 		defer s.mu.Unlock()
 		s.closed = true
 		if s.db != nil {
-			s.closeErr = s.db.Close()
+			s.closeErr = errors.Join(s.stmts.close(), s.db.Close())
 		}
 		if s.memory != nil && s.memory.history != nil {
 			s.closeErr = errors.Join(s.closeErr, s.memory.history.db.Close())
@@ -185,6 +188,9 @@ func (s *Store) beginOwnerOperation() error {
 func (s *Store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stmts != nil && !s.closed {
+		s.stmts.fill(ctx) // the connection is free here
+	}
 	if s.closed {
 		return errors.New("execution: store closed")
 	}
@@ -259,8 +265,7 @@ func (s *Store) SavePlan(ctx context.Context, plan Plan) error {
 		return err
 	}
 	return s.commit(ctx, func(tx *storeTxn) error {
-		var previous string
-		err := tx.QueryRow(opReadPlan, s.accountID, plan.ID).Scan(&previous)
+		previous, err := tx.repo.Plan(plan.ID)
 		if err == nil {
 			if previous != body {
 				return errors.New("execution: immutable plan identity reused")
@@ -270,37 +275,23 @@ func (s *Store) SavePlan(ctx context.Context, plan Plan) error {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		var latest int64
-		if err := tx.QueryRow(opReadPlanSequence, s.accountID).Scan(&latest); err != nil {
+		latest, err := tx.repo.PlanSequence()
+		if err != nil {
 			return err
 		}
 		if plan.Sequence <= latest {
 			return errors.New("execution: new account plan sequence must advance")
 		}
-		rows, err := tx.Query(opListOrdersByState, s.accountID, string(OrderPrepared))
-		if err != nil {
-			return err
-		}
-		var retired []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			retired = append(retired, id)
-		}
-		err = rows.Err()
-		rows.Close()
+		retired, err := tx.repo.OrderIDsByState(OrderPrepared)
 		if err != nil {
 			return err
 		}
 		for _, id := range retired {
-			if err := s.setOrderState(tx, id, OrderCanceled); err != nil {
+			if _, err := s.transitionOrder(tx, id, EventCancelLocal, OrderFacts{}); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(opInsertPlan, s.accountID, plan.ID, plan.Sequence, body); err != nil {
+		if err := tx.repo.InsertPlan(plan.ID, plan.Sequence, body); err != nil {
 			return err
 		}
 		intents := append([]EligibleIntent(nil), plan.Intents...)
@@ -319,8 +310,7 @@ func (s *Store) SavePlan(ctx context.Context, plan Plan) error {
 			if err != nil {
 				return err
 			}
-			var previousIntent string
-			err = tx.QueryRow(opReadIntentDefinition, s.accountID, string(intent.ID)).Scan(&previousIntent)
+			previousIntent, err := tx.repo.Intent(string(intent.ID))
 			if err == nil && previousIntent != b {
 				return errors.New("execution: stable virtual intent definition changed across plans")
 			}
@@ -334,10 +324,10 @@ func (s *Store) SavePlan(ctx context.Context, plan Plan) error {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(opEnsureIntent, s.accountID, string(intent.ID), plan.ID, b, runtimeBody); err != nil {
+			if err := tx.repo.EnsureIntent(string(intent.ID), plan.ID, b, runtimeBody); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(opInsertPlanMembership, s.accountID, plan.ID, string(intent.ID)); err != nil {
+			if err := tx.repo.InsertPlanMembership(plan.ID, string(intent.ID)); err != nil {
 				return err
 			}
 		}
@@ -378,8 +368,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 	hash := sha256.Sum256([]byte(s.accountID + "/" + order.ID))
 	clientID := "exec-" + hex.EncodeToString(hash[:12])
 	return s.commit(ctx, func(tx *storeTxn) error {
-		var existing string
-		err := tx.QueryRow(opReadOrderDefinition, s.accountID, order.ID).Scan(&existing)
+		existing, err := tx.repo.OrderDefinition(order.ID)
 		if err == nil {
 			if existing != body {
 				return errors.New("execution: frozen order identity reused")
@@ -395,8 +384,8 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 		if err := s.admitByRules(ctx, tx, order, nowMS); err != nil {
 			return err
 		}
-		var planBody string
-		if err := tx.QueryRow(opReadPlan, s.accountID, order.PlanID).Scan(&planBody); err != nil {
+		planBody, err := tx.repo.Plan(order.PlanID)
+		if err != nil {
 			return err
 		}
 		var plan Plan
@@ -409,8 +398,8 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 		if nowMS < plan.DecisionMS || nowMS >= plan.ExpiresMS {
 			return errors.New("execution: plan outside validity")
 		}
-		var latest int64
-		if err := tx.QueryRow(opReadLatestSequence, s.accountID).Scan(&latest); err != nil {
+		latest, err := tx.repo.PlanSequence()
+		if err != nil {
 			return err
 		}
 		if plan.Sequence != latest {
@@ -420,8 +409,8 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 		if !observation.Price.IsPositive() || observation.AtMS < 0 || observation.AtMS > nowMS || observation.ValidUntilMS <= nowMS || observation.Bar < 0 {
 			return errors.New("execution: order requires visible unexpired execution observation")
 		}
-		var frozen bool
-		if err := tx.QueryRow(opReadAccountFrozen, s.accountID).Scan(&frozen); err != nil {
+		frozen, err := tx.repo.AccountFrozen()
+		if err != nil {
 			return err
 		}
 		if frozen {
@@ -434,8 +423,8 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 		}
 		newAllocation := make(map[VirtualIntentID]int64)
 		for _, a := range order.Allocations {
-			var intentBody string
-			if err := tx.QueryRow(opReadPlanIntentRuntime, s.accountID, string(a.IntentID), s.accountID, order.PlanID, string(a.IntentID)).Scan(&intentBody); err != nil {
+			intentBody, err := tx.repo.PlanIntentRuntime(order.PlanID, string(a.IntentID))
+			if err != nil {
 				return err
 			}
 			var intent EligibleIntent
@@ -455,8 +444,8 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 			if err != nil {
 				return err
 			}
-			var allocated int64
-			if err := tx.QueryRow(opReadIntentConsumed, s.accountID, string(a.IntentID), s.accountID, string(a.IntentID)).Scan(&allocated); err != nil {
+			allocated, err := tx.repo.IntentConsumed(string(a.IntentID))
+			if err != nil {
 				return err
 			}
 			newAllocation[a.IntentID] += a.Steps
@@ -464,11 +453,11 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 				return errors.New("execution: virtual intent already allocated")
 			}
 		}
-		if _, err := tx.Exec(opInsertOrder, s.accountID, order.ID, order.PlanID, body, clientID, string(OrderPrepared)); err != nil {
+		if err := tx.repo.InsertOrder(order.ID, order.PlanID, body, clientID, OrderPrepared); err != nil {
 			return err
 		}
 		for _, a := range order.Allocations {
-			if _, err := tx.Exec(opInsertAllocation, s.accountID, order.ID, a.ID, string(a.IntentID), string(a.Strategy), string(a.Lot), a.Steps); err != nil {
+			if err := tx.repo.InsertAllocation(allocationRow{OrderID: order.ID, ID: a.ID, IntentID: string(a.IntentID), Strategy: a.Strategy, Lot: a.Lot, Steps: a.Steps}); err != nil {
 				return err
 			}
 		}
@@ -479,8 +468,8 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 func (s *Store) Plan(ctx context.Context, id string) (Plan, error) {
 	var plan Plan
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var body string
-		if err := tx.QueryRow(opReadPlan, s.accountID, id).Scan(&body); err != nil {
+		body, err := tx.repo.Plan(id)
+		if err != nil {
 			return err
 		}
 		return json.Unmarshal([]byte(body), &plan)
@@ -490,39 +479,31 @@ func (s *Store) Plan(ctx context.Context, id string) (Plan, error) {
 
 func (s *Store) readOrder(ctx context.Context, db *storeTxn, id string) (StoredOrder, error) {
 	var o StoredOrder
-	var body, fee, cost, generation string
-	err := db.QueryRowContext(ctx, opReadOrder, s.accountID, id).Scan(&body, &o.ClientID, &o.ExchangeID, &o.State, &o.FilledSteps, &fee, &cost, &o.Attempt, &generation)
+	if err := ctx.Err(); err != nil {
+		return o, err
+	}
+	row, err := db.repo.Order(id)
 	if err != nil {
 		return o, err
 	}
-	o.ReportedCost, err = dnum.NewFromString(cost)
-	if err != nil {
-		return o, err
-	}
-	if err := json.Unmarshal([]byte(body), &o.Intent); err != nil {
+	o.ClientID, o.ExchangeID, o.State, o.FilledSteps = row.ClientID, row.ExchangeID, row.State, row.Filled
+	o.ReportedFee, o.ReportedCost, o.Attempt, o.Generation = row.Fee, row.Cost, row.Attempt, row.Generation
+	if err := json.Unmarshal([]byte(row.Payload), &o.Intent); err != nil {
 		return o, err
 	}
 	// the stored descriptor carries no rule set: re-bind it, or refuse a rule-derived one that is unbound
 	if o.Intent.Instrument, err = s.boundInstrument(o.Intent.Instrument); err != nil {
 		return o, err
 	}
-	o.ReportedFee, err = dnum.NewFromString(fee)
-	if err != nil {
-		return o, err
-	}
-	_, err = fmt.Sscan(generation, &o.Generation)
-	if err != nil {
-		return o, err
-	}
-	o.AllocationFilled = make(map[string]int64)
+	o.AllocationFilled = make(map[string]int64, len(o.Intent.Allocations))
 	for _, a := range o.Intent.Allocations {
-		var filled int64
-		if err := db.QueryRowContext(ctx, opReadAllocationFilled, s.accountID, id, a.ID).Scan(&filled); err != nil {
+		filled, err := db.repo.AllocationFilled(id, a.ID)
+		if err != nil {
 			return o, err
 		}
 		o.AllocationFilled[a.ID] = filled
 	}
-	return o, err
+	return o, nil
 }
 func (s *Store) Order(ctx context.Context, id string) (StoredOrder, error) {
 	var order StoredOrder
@@ -531,7 +512,7 @@ func (s *Store) Order(ctx context.Context, id string) (StoredOrder, error) {
 }
 
 func (s *Store) setOrderState(tx *storeTxn, id string, state RealOrderState) error {
-	if _, err := tx.Exec(opUpdateOrderState, string(state), s.accountID, id); err != nil {
+	if err := tx.repo.SetOrderState(id, state); err != nil {
 		return err
 	}
 	return s.recordOrderState(tx, id)

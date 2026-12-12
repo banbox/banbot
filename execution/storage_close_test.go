@@ -17,8 +17,7 @@ func TestSQLiteCanceledTransactionCloseReleasesFile(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		err = store.commit(ctx, func(tx *storeTxn) error {
-			var checkpoint int64
-			if err := tx.QueryRow(opReadAccountCheckpoint, store.accountID).Scan(&checkpoint); err != nil {
+			if _, err := tx.repo.AccountCheckpoint(); err != nil {
 				return err
 			}
 			cancel()
@@ -54,22 +53,16 @@ func TestSQLiteCanceledReadsFinalizeBeforeClose(t *testing.T) {
 			fundStrategies(t, store)
 			ctx, cancel := context.WithCancel(context.Background())
 			err = store.commit(ctx, func(tx *storeTxn) error {
+				cancel()
 				if kind == "rows" {
-					rows, err := tx.Query(opListStrategyCash, store.accountID)
-					if err != nil {
-						return err
-					}
-					defer rows.Close()
-					cancel()
-					if rows.Next() {
+					rows, err := tx.repo.StrategyCashes()
+					if len(rows) != 0 {
 						t.Fatal("canceled rows continued reading")
 					}
-					return rows.Err()
+					return err
 				}
-				row := tx.QueryRow(opReadAccountCheckpoint, store.accountID)
-				cancel()
-				var checkpoint int64
-				return row.Scan(&checkpoint)
+				_, err := tx.repo.AccountCheckpoint()
+				return err
 			})
 			cancel()
 			if !errors.Is(err, context.Canceled) {

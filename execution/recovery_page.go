@@ -7,19 +7,9 @@ import "context"
 func (s *Store) recoveryOrdersAfter(ctx context.Context, after string) ([]string, error) {
 	var ids []string
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		rows, err := tx.Query(opListRecoveryOrders, s.accountID, after, 64)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			ids = append(ids, id)
-		}
-		return rows.Err()
+		var err error
+		ids, err = tx.repo.RecoveryOrderIDs(after, 64)
+		return err
 	})
 	return ids, err
 }

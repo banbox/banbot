@@ -61,7 +61,7 @@ func (s *Store) ArchiveCommittedEvents(ctx context.Context, directory string, fr
 	var through int64
 	// Capture the committed bound even for a canceled run, so its output can
 	// retain an explicit incomplete status with the expected range.
-	err := s.readRecord(context.WithoutCancel(ctx), func(tx *storeTxn) error { return tx.QueryRow(opReadAccountCheckpoint, s.accountID).Scan(&through) })
+	err := s.readRecord(context.WithoutCancel(ctx), func(tx *storeTxn) error { var err error; through, err = tx.repo.AccountCheckpoint(); return err })
 	if err != nil {
 		return CommittedArchiveManifest{}, err
 	}

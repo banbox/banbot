@@ -151,8 +151,8 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 				return errors.New("execution: order is not prepared for first send")
 			}
 			for _, allocation := range order.Intent.Allocations {
-				var body string
-				if err := tx.QueryRow(opReadIntentRuntime, e.Store.accountID, string(allocation.IntentID)).Scan(&body); err != nil {
+				body, err := tx.repo.IntentRuntime(string(allocation.IntentID))
+				if err != nil {
 					return err
 				}
 				var intent EligibleIntent
@@ -164,16 +164,16 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 					return errors.Join(errors.New("execution: contributor condition expired or no longer eligible at send"), err)
 				}
 			}
-			var planBody string
-			if err := tx.QueryRow(opReadPlan, e.Store.accountID, order.Intent.PlanID).Scan(&planBody); err != nil {
+			planBody, err := tx.repo.Plan(order.Intent.PlanID)
+			if err != nil {
 				return err
 			}
 			var plan Plan
 			if err := json.Unmarshal([]byte(planBody), &plan); err != nil {
 				return err
 			}
-			var latest int64
-			if err := tx.QueryRow(opReadLatestSequence, e.Store.accountID).Scan(&latest); err != nil {
+			latest, err := tx.repo.PlanSequence()
+			if err != nil {
 				return err
 			}
 			if nowMS < plan.DecisionMS || nowMS >= plan.ExpiresMS || order.Intent.Observation.ValidUntilMS <= nowMS || plan.Sequence != latest {
@@ -200,15 +200,15 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 					return errors.New("execution: reduce-only leg does not decrease actual net")
 				}
 			}
-			var frozen bool
-			if err := tx.QueryRow(opReadAccountFrozen, e.Store.accountID).Scan(&frozen); err != nil {
+			frozen, err := tx.repo.AccountFrozen()
+			if err != nil {
 				return err
 			}
 			if frozen {
 				return errors.New("execution: frozen account cannot submit")
 			}
-			var uncertain int
-			if err := tx.QueryRow(opCountUncertainOrders, e.Store.accountID, string(OrderUnknown), string(OrderSending), string(OrderCancelPending)).Scan(&uncertain); err != nil {
+			uncertain, err := tx.repo.CountUncertainOrders()
+			if err != nil {
 				return err
 			}
 			if uncertain > 0 {
@@ -216,24 +216,25 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 			}
 			order.Attempt++
 			order.Generation = e.Token.Generation
-			if _, err := tx.Exec(opUpdateOrderAttempt, order.Attempt, fmt.Sprint(order.Generation), e.Store.accountID, id); err != nil {
+			if err := tx.repo.SetOrderAttempt(id, order.Attempt, fmt.Sprint(order.Generation)); err != nil {
 				return err
 			}
 			if err := e.Store.recordOrderAttempt(tx, OrderAttempt{OrderID: id, Number: order.Attempt, Kind: SubmitAttempt, Generation: order.Generation, AtMS: nowMS, Phase: AttemptStarted, Result: "Sending"}); err != nil {
 				return err
 			}
-			return e.Store.setOrderState(tx, id, OrderSending)
+			_, err = e.Store.moveOrder(tx, id, order.State, EventSend, OrderFacts{})
+			return err
 		})
 		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
-			return errors.Join(err, e.markUncertain(id, OrderUnknown, err))
+			return errors.Join(err, e.markUncertain(id, EventUncertain, err))
 		}
 		order.Intent.SubmitAtMS = nowMS
 		receipt, err := e.submitWithPolicy(ctx, order)
 		if err != nil {
-			if persistErr := e.markUncertain(id, OrderUnknown, err); persistErr != nil {
+			if persistErr := e.markUncertain(id, EventUncertain, err); persistErr != nil {
 				return errors.Join(err, persistErr)
 			}
 			return err
@@ -242,11 +243,11 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 	})
 }
 
-func (e *OwnerExecutor) markUncertain(id string, state RealOrderState, cause error) error {
+func (e *OwnerExecutor) markUncertain(id string, ev OrderEvent, cause error) error {
 	// Recording unresolved sends survives owner context cancellation. No network
 	// call occurs here; shutdown joins this local final persistence.
 	return e.Store.commit(context.Background(), func(tx *storeTxn) error {
-		if err := e.Store.setOrderState(tx, id, state); err != nil {
+		if _, err := e.Store.transitionOrder(tx, id, ev, OrderFacts{}); err != nil {
 			return err
 		}
 		return e.Store.recordAttemptResult(tx, id, -1, cause.Error())
@@ -293,7 +294,7 @@ func (e *OwnerExecutor) acknowledge(id string, receipt SubmitReceipt) error {
 		if terminalOrder(string(previous.State)) {
 			return cause
 		}
-		return errors.Join(cause, e.markUncertain(id, OrderUnknown, cause))
+		return errors.Join(cause, e.markUncertain(id, EventUncertain, cause))
 	}
 	if !receipt.Rejected && !canonicalID(receipt.ExchangeID) {
 		cause := errors.New("execution: acknowledgement lacks exchange identity")
@@ -305,20 +306,14 @@ func (e *OwnerExecutor) acknowledge(id string, receipt SubmitReceipt) error {
 			if err != nil {
 				return err
 			}
-			state := OrderAcknowledged
-			if order.FilledSteps == order.Intent.Steps {
-				state = OrderFilled
-			} else if terminalOrder(string(order.State)) {
-				state = order.State
-			} else if receipt.Rejected {
-				state = OrderRejected
-			} else if order.FilledSteps > 0 {
-				state = OrderPartial
+			state, _, err := orderStep(order.State, EventAck, OrderFacts{Filled: order.FilledSteps, Total: order.Intent.Steps, Rejected: receipt.Rejected})
+			if err != nil {
+				return err
 			}
 			if order.State == state && order.ExchangeID == receipt.ExchangeID {
 				return nil
 			}
-			if _, err := tx.Exec(opUpdateExchangeID, receipt.ExchangeID, e.Store.accountID, id); err != nil {
+			if err := tx.repo.SetOrderExchangeID(id, receipt.ExchangeID); err != nil {
 				return err
 			}
 			if err := e.Store.setOrderState(tx, id, state); err != nil {
@@ -367,7 +362,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			return nil
 		}
 		if order.State == OrderSending {
-			if err := e.markUncertain(id, OrderUnknown, errors.New("execution: interrupted send")); err != nil {
+			if err := e.markUncertain(id, EventUncertain, errors.New("execution: interrupted send")); err != nil {
 				return err
 			}
 			order.State = OrderUnknown
@@ -395,7 +390,10 @@ func (e *OwnerExecutor) Recover(id string) error {
 			if order.State == OrderRejected {
 				return nil // repeated authoritative absence preserves the rejection
 			}
-			return e.Store.commit(context.Background(), func(tx *storeTxn) error { return e.Store.setOrderState(tx, id, OrderRejected) })
+			return e.Store.commit(context.Background(), func(tx *storeTxn) error {
+				_, err := e.Store.moveOrder(tx, id, order.State, EventAbsent, OrderFacts{})
+				return err
+			})
 		}
 		if !result.Complete {
 			return errors.New("execution: query identity found but fill snapshot is incomplete")
@@ -415,14 +413,17 @@ func (e *OwnerExecutor) Recover(id string) error {
 		}
 		if result.Canceled {
 			return e.Store.commit(context.Background(), func(tx *storeTxn) error {
-				if err := e.Store.setOrderState(tx, id, OrderCanceled); err != nil {
+				if _, err := e.Store.transitionOrder(tx, id, EventCanceled, OrderFacts{}); err != nil {
 					return err
 				}
 				return e.Store.recordAttemptResult(tx, id, -1, string(OrderCanceled))
 			})
 		}
 		if order.State == OrderCancelPending {
-			return e.Store.commit(context.Background(), func(tx *storeTxn) error { return e.Store.setOrderState(tx, id, OrderCancelPending) })
+			return e.Store.commit(context.Background(), func(tx *storeTxn) error {
+				_, err := e.Store.transitionOrder(tx, id, EventRepending, OrderFacts{})
+				return err
+			})
 		}
 		return nil
 	})
@@ -437,7 +438,9 @@ func (e *OwnerExecutor) ApplyTrade(report FillReport) error {
 	return e.local(func(ctx context.Context) error {
 		var mode string
 		if err := e.Store.commit(ctx, func(tx *storeTxn) error {
-			return tx.QueryRow(opReadOrderReportMode, e.Store.accountID, report.OrderID).Scan(&mode)
+			var err error
+			mode, err = tx.repo.OrderReportMode(report.OrderID)
+			return err
 		}); err != nil {
 			return err
 		}
@@ -482,7 +485,8 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 				return err
 			}
 			if order.State == OrderPrepared {
-				return e.Store.setOrderState(tx, id, OrderCanceled)
+				_, err := e.Store.moveOrder(tx, id, order.State, EventCancelLocal, OrderFacts{})
+				return err
 			}
 			if order.State == OrderFilled || order.State == OrderCanceled || order.State == OrderRejected {
 				return nil
@@ -493,13 +497,14 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 				return errors.New("execution: query uncertain order before cancellation")
 			}
 			order.Attempt++
-			if _, err := tx.Exec(opUpdateOrderAttempt, order.Attempt, fmt.Sprint(e.Token.Generation), e.Store.accountID, id); err != nil {
+			if err := tx.repo.SetOrderAttempt(id, order.Attempt, fmt.Sprint(e.Token.Generation)); err != nil {
 				return err
 			}
 			if err := e.Store.recordOrderAttempt(tx, OrderAttempt{OrderID: id, Number: order.Attempt, Kind: CancelAttempt, Generation: e.Token.Generation, AtMS: nowMS, Phase: AttemptStarted, Result: "CancelPending"}); err != nil {
 				return err
 			}
-			return e.Store.setOrderState(tx, id, OrderCancelPending)
+			_, err = e.Store.moveOrder(tx, id, order.State, EventCancelAsk, OrderFacts{})
+			return err
 		})
 		if err != nil {
 			return err
@@ -508,22 +513,22 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
-			return errors.Join(err, e.markUncertain(id, OrderCancelPending, err))
+			return errors.Join(err, e.markUncertain(id, EventRepending, err))
 		}
 		confirmed, err := e.Adapter.Cancel(ctx, order.ExchangeID)
 		if err != nil {
-			return errors.Join(err, e.markUncertain(id, OrderCancelPending, err))
+			return errors.Join(err, e.markUncertain(id, EventRepending, err))
 		}
 		if !confirmed {
 			return nil
 		}
 		result, err := e.Adapter.Query(ctx, order.ClientID, order.ExchangeID)
 		if err != nil {
-			return errors.Join(err, e.markUncertain(id, OrderCancelPending, err))
+			return errors.Join(err, e.markUncertain(id, EventRepending, err))
 		}
 		if !result.Found || !result.Authoritative || !result.Complete || result.Receipt.ExchangeID != order.ExchangeID || (order.FilledSteps > 0 && len(result.Receipt.Fills) == 0) {
 			cause := errors.New("execution: cancellation requires complete authoritative final fill snapshot")
-			return errors.Join(cause, e.markUncertain(id, OrderCancelPending, cause))
+			return errors.Join(cause, e.markUncertain(id, EventRepending, cause))
 		}
 		for n := range result.Receipt.Fills {
 			if result.Receipt.Fills[n].Cumulative {
@@ -531,7 +536,7 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 			}
 		}
 		if err := e.acknowledge(id, result.Receipt); err != nil {
-			return errors.Join(err, e.markUncertain(id, OrderCancelPending, err))
+			return errors.Join(err, e.markUncertain(id, EventRepending, err))
 		}
 		current, err := e.Store.Order(context.Background(), id)
 		if err != nil {
@@ -542,10 +547,10 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 		}
 		if !result.Canceled {
 			cause := errors.New("execution: final cancellation state not confirmed")
-			return errors.Join(cause, e.markUncertain(id, OrderCancelPending, cause))
+			return errors.Join(cause, e.markUncertain(id, EventRepending, cause))
 		}
 		return e.Store.commit(context.Background(), func(tx *storeTxn) error {
-			if err := e.Store.setOrderState(tx, id, OrderCanceled); err != nil {
+			if _, err := e.Store.transitionOrder(tx, id, EventCanceled, OrderFacts{}); err != nil {
 				return err
 			}
 			return e.Store.recordAttemptResult(tx, id, -1, string(OrderCanceled))

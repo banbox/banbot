@@ -20,18 +20,18 @@ func TestMemoryHistoryBoundsInactiveRecordsAndReadsOldFacts(t *testing.T) {
 		id := fmt.Sprintf("history-%04d", n)
 		err := s.commit(ctx, func(tx *storeTxn) error {
 			planBody, _ := payload(Plan{ID: id, Sequence: int64(n), DecisionMS: 10, ExpiresMS: 1000})
-			if _, err := tx.Exec(opInsertPlan, s.accountID, id, n, planBody); err != nil {
+			if err := tx.repo.InsertPlan(id, int64(n), planBody); err != nil {
 				return err
 			}
 			orderBody, _ := payload(OrderIntent{ID: id, PlanID: id, Instrument: ledgerInstrument(), Side: Buy, Steps: 1})
-			if _, err := tx.Exec(opInsertOrder, s.accountID, id, id, orderBody, "client-"+id, string(OrderFilled)); err != nil {
+			if err := tx.repo.InsertOrder(id, id, orderBody, "client-"+id, OrderFilled); err != nil {
 				return err
 			}
 			lotBody, _ := payload(VirtualLot{Strategy: "a", ID: VirtualLotID(id), Instrument: ledgerInstrument()})
-			if _, err := tx.Exec(opPutLot, s.accountID, "a", id, 0, lotBody); err != nil {
+			if err := tx.repo.PutLot("a", VirtualLotID(id), 0, lotBody); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(opInsertEvent, s.accountID, id, "Audit", fmt.Sprintf(`{"n":%d}`, n)); err != nil {
+			if err := tx.repo.InsertEvent(id, "Audit", fmt.Sprintf(`{"n":%d}`, n)); err != nil {
 				return err
 			}
 			if err := s.ledger(tx, LedgerEntry{EventID: id, Kind: "Audit", AtMS: int64(n), CashDelta: intentPrice("0")}); err != nil {

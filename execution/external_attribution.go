@@ -51,8 +51,7 @@ func (s *Store) AttributeExternal(ctx context.Context, request ExternalAttributi
 			if err := s.rejectSettledOption(tx, request.Instrument); err != nil {
 				return err
 			}
-			var previous string
-			err = tx.QueryRow(opReadLot, s.accountID, string(request.Strategy), string(request.Lot)).Scan(&previous)
+			_, err = tx.repo.Lot(request.Strategy, request.Lot)
 			if err == nil {
 				return errors.New("execution: external attribution destination lot already exists")
 			}
@@ -68,8 +67,8 @@ func (s *Store) AttributeExternal(ctx context.Context, request ExternalAttributi
 					return errors.New("execution: active or uncertain order blocks external attribution")
 				}
 			}
-			var externalBody string
-			if err := tx.QueryRow(opReadExternalPosition, s.accountID, request.Instrument.ID).Scan(&externalBody); err != nil {
+			externalBody, err := tx.repo.ExternalPosition(request.Instrument.ID)
+			if err != nil {
 				return err
 			}
 			var external VirtualLot
@@ -122,7 +121,7 @@ func (s *Store) AttributeExternal(ctx context.Context, request ExternalAttributi
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(opPutExternalPosition, s.accountID, request.Instrument.ID, int64(0), emptyBody); err != nil {
+			if err := tx.repo.PutExternalPosition(request.Instrument.ID, int64(0), emptyBody); err != nil {
 				return err
 			}
 			if err := s.commitAccountEvent(tx, request.ID, dnum.Zero, nil); err != nil {

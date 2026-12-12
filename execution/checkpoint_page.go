@@ -14,21 +14,14 @@ func (s *Store) StrategyCheckpointsAfter(ctx context.Context, strategy StrategyI
 	}
 	var result []StrategyCheckpoint
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		rows, err := tx.Query(opListStrategyCheckpointPage, s.accountID, string(strategy), prefix, afterName, limit)
+		rows, err := tx.repo.StrategyCheckpointPage(strategy, prefix, afterName, limit)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			record := StrategyCheckpoint{Strategy: strategy}
-			var body string
-			if err := rows.Scan(&record.Name, &body); err != nil {
-				return err
-			}
-			record.Payload = []byte(body)
-			result = append(result, record)
+		for _, row := range rows {
+			result = append(result, StrategyCheckpoint{Strategy: strategy, Name: row.Name, Payload: []byte(row.Payload)})
 		}
-		return rows.Err()
+		return nil
 	})
 	return result, err
 }

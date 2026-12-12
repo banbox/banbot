@@ -23,21 +23,16 @@ CHECK((kind='projection' AND strategy='' AND checkpoint IS NOT NULL AND checkpoi
 OR (kind='strategy' AND strategy<>'' AND checkpoint IS NULL AND payload IS NOT NULL AND json_valid(payload))));`
 
 func tableExists(transaction any, name string) (bool, error) {
-	var tx *sql.Tx
 	switch scope := transaction.(type) {
 	case *sql.Tx:
-		tx = scope
+		var n int
+		err := scope.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&n)
+		return n != 0, err
 	case *storeTxn:
-		if scope.memory != nil {
-			return scope.memory.migrationEnabled, nil
-		}
-		tx = scope.sql
+		return scope.repo.TableExists(name)
 	default:
 		return false, errors.New("execution: invalid schema transaction")
 	}
-	var n int
-	err := tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&n)
-	return n != 0, err
 }
 
 // migrateExecutionSchema verifies redundant v1 mirrors before removing them.
@@ -246,9 +241,10 @@ func migrateOrderAttempts(tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	boundary := &storeTxn{sql: tx, ctx: context.Background()}
+	boundary := &storeTxn{ctx: context.Background()}
 	for _, record := range retained {
 		store := &Store{accountID: record.account}
+		boundary.repo = newSQLRepo(boundary.ctx, tx, nil, record.account)
 		order, err := store.readOrder(boundary.ctx, boundary, record.attempt.OrderID)
 		if err != nil {
 			return err
@@ -263,6 +259,7 @@ func migrateOrderAttempts(tx *sql.Tx) error {
 	// Re-read serialized typed facts inside the same transaction before DROP.
 	for _, record := range retained {
 		store := &Store{accountID: record.account}
+		boundary.repo = newSQLRepo(boundary.ctx, tx, nil, record.account)
 		copied, err := store.readAttempt(boundary, record.attempt.OrderID, record.attempt.Number, AttemptImported)
 		if err != nil {
 			return err
