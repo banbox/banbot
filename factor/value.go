@@ -14,16 +14,51 @@ import (
 	"sync"
 )
 
-type Validity string
+// Validity classifies a derived Numeric. It is a compact enum whose textual
+// names (see String) are the only form that is persisted, hashed or sent over
+// JSON. The zero value is the unset state and renders as "".
+type Validity uint8
 
 const (
-	Valid      Validity = "valid"
-	Missing    Validity = "missing"
-	Null       Validity = "null"
-	NotNumeric Validity = "not-numeric"
-	NonFinite  Validity = "non-finite"
-	Warmup     Validity = "warmup"
+	validityUnset Validity = iota
+	Valid
+	Missing
+	Null
+	NotNumeric
+	NonFinite
+	Warmup
+	// Stale marks a value that exists but is older than the node allows: a fundamentals report past its
+	// staleness limit, or an as-of observation rejected by Fresh. Like every non-Valid state it is excluded
+	// from cross-sectional statistics.
+	Stale
 )
+
+var validityNames = [...]string{"", "valid", "missing", "null", "not-numeric", "non-finite", "warmup", "stale"}
+
+func (v Validity) String() string {
+	if int(v) < len(validityNames) {
+		return validityNames[v]
+	}
+	return "invalid(" + strconv.Itoa(int(v)) + ")"
+}
+
+// MarshalText makes the name the JSON form for both values and map keys.
+func (v Validity) MarshalText() ([]byte, error) {
+	if int(v) >= len(validityNames) {
+		return nil, fmt.Errorf("factor: unknown validity %d", uint8(v))
+	}
+	return []byte(validityNames[v]), nil
+}
+
+func (v *Validity) UnmarshalText(b []byte) error {
+	for i, name := range validityNames {
+		if name == string(b) {
+			*v = Validity(i)
+			return nil
+		}
+	}
+	return fmt.Errorf("factor: unknown validity %q", b)
+}
 
 // Numeric is an explicit derived view. The original Values map is retained.
 type Numeric struct {

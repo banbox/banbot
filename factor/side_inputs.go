@@ -12,11 +12,6 @@ import (
 
 var nan = math.NaN()
 
-// Stale marks a value that exists but is older than the node allows: a fundamentals report past its staleness
-// limit, or an as-of observation rejected by Fresh. Like every non-Valid state it is excluded from
-// cross-sectional statistics.
-const Stale Validity = "stale"
-
 // SideInputs are the point-in-time inputs a plan reads next to its snapshot streams. They are attached to a
 // Session (SetSideInputs) or passed to BatchWith; a plan that needs one that is absent fails to evaluate.
 type SideInputs struct {

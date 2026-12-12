@@ -485,7 +485,7 @@ func scriptPortfolioInput(frame factor.Frame, universe factor.Universe, spec fac
 			if sym == "" {
 				continue // frame-only identity not part of the run's symbol map
 			}
-			vs[sym], ls[sym] = nil, string(n.Validity)
+			vs[sym], ls[sym] = nil, n.Validity.String()
 			if n.Validity == factor.Valid {
 				vs[sym] = finiteOrNil(n.Value)
 			}
