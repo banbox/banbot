@@ -253,8 +253,8 @@ func TestExposureFiltering(t *testing.T) {
 }
 
 func TestTypeScriptContainsOperations(t *testing.T) {
-	out := TypeScript(Mount{Prefix: "/api", Ops: testOps()})
-	for _, want := range []string{"export interface ListThingsInput {", "tf: string;", "'limit'?", "export type ListThingsOutput", "list_things: { method: 'GET', path: '/api/things', level: 'read' }"} {
+	out := TypeScript(Section{Name: "test", Mounts: []Mount{{Prefix: "/api", Ops: testOps()}}})
+	for _, want := range []string{"export interface TestListThingsInput {", "tf: string;", "'limit'?", "export type TestListThingsOutput", "list_things: { method: 'GET', path: '/api/things', level: 'read' }"} {
 		if want == "'limit'?" {
 			want = "limit?: number;"
 		}
@@ -262,7 +262,7 @@ func TestTypeScriptContainsOperations(t *testing.T) {
 			t.Fatalf("TypeScript output misses %q:\n%s", want, out)
 		}
 	}
-	if out != TypeScript(Mount{Prefix: "/api", Ops: testOps()}) {
+	if out != TypeScript(Section{Name: "test", Mounts: []Mount{{Prefix: "/api", Ops: testOps()}}}) {
 		t.Fatal("TypeScript output must be deterministic")
 	}
 }

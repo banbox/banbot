@@ -2,8 +2,6 @@ package live
 
 import (
 	"context"
-	"math"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -45,32 +43,42 @@ func (h *apiHandlers) regAgentAPI(api fiber.Router) {
 			})
 		}
 	}
-	api.Get("/agent/status", withAccess(chat.Status))
-	api.Post("/agent/chat", withAccess(chat.Chat))
-	api.Post("/agent/ui_result", withAccess(chat.UIResult))
-	api.Get("/agent/order", h.getAgentOrder)
-	api.Get("/agent/settings", withAccess(func(c *fiber.Ctx, access agent.Access) error {
-		endpoint := agent.MCPSettings{Auth: "none"}
-		if access.Registry != nil {
-			endpoint = agent.MCPSettings{Enabled: true, URL: mcp.HTTPPath, Auth: "account_jwt"}
-		}
-		return chat.Settings(c, access, endpoint)
-	}))
-	api.Post("/agent/model_test", func(c *fiber.Ctx) error {
-		return h.withStatusAccount(c, func(_ string) error { return chat.ModelTest(c) })
+	chat.Mount(api, agent.Routes{
+		With: withAccess,
+		Endpoint: func(access agent.Access) agent.MCPSettings {
+			if access.Registry != nil {
+				return agent.MCPSettings{Enabled: true, URL: mcp.HTTPPath, Auth: "account_jwt"}
+			}
+			return agent.MCPSettings{Auth: "none"}
+		},
+		WrapModel: func(next fiber.Handler) fiber.Handler {
+			return func(c *fiber.Ctx) error {
+				return h.withStatusAccount(c, func(string) error { return next(c) })
+			}
+		},
 	})
+	op.Fiber(api, op.FiberOptions{Principal: h.accountPrincipal}, h.agentOrderOp())
 }
 
-func (h *apiHandlers) getAgentOrder(c *fiber.Ctx) error {
-	return h.withStatusAccount(c, func(account string) error {
-		id, err := strconv.Atoi(c.Query("id"))
-		if err != nil || id <= 0 || id == math.MaxInt {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid order ID")
-		}
-		order, err := h.readOrderDetail(c.UserContext(), account, id)
-		if err != nil {
-			return err
-		}
-		return c.JSON(fiber.Map{"data": order})
-	})
+type agentOrderIn struct {
+	ID int `json:"id" query:"id" validate:"required,gt=0,lt=9223372036854775807"`
+}
+
+type agentOrderOut struct {
+	Data any `json:"data"`
+}
+
+// agentOrderOp reads one bot order for the agent page.
+func (h *apiHandlers) agentOrderOp() op.Op {
+	return op.Operation[*apiHandlers, agentOrderIn, agentOrderOut]{
+		Meta: op.Meta{Name: "get_agent_order", Summary: "Read one bot order for the agent page", Path: "/agent/order", Level: op.Read, Idempotent: true},
+		Handle: func(ctx context.Context, h *apiHandlers, in agentOrderIn) (agentOrderOut, error) {
+			p, err := op.RequireAccount(ctx)
+			if err != nil {
+				return agentOrderOut{}, err
+			}
+			order, err := h.readOrderDetail(ctx, p.Account, in.ID)
+			return agentOrderOut{Data: order}, err
+		},
+	}.Bind(h)
 }

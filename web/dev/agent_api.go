@@ -19,17 +19,19 @@ func (s *DevServer) regAgentAPI(api fiber.Router) {
 	}
 	chat := agent.NewServer(s.ctx, cfg)
 	access := agent.Access{Registry: s.MCPRegistry(), Level: mcpLevel(s.agentWrite)}
-	api.Get("/agent/status", func(c *fiber.Ctx) error { return chat.Status(c, access) })
-	api.Post("/agent/chat", func(c *fiber.Ctx) error { return chat.Chat(c, access) })
-	api.Post("/agent/ui_result", func(c *fiber.Ctx) error { return chat.UIResult(c, access) })
-	api.Get("/agent/settings", s.checkAgentLocalRequest, func(c *fiber.Ctx) error {
-		endpoint := agent.MCPSettings{Enabled: s.mcpURL != "", URL: s.mcpURL, Auth: "none"}
-		if endpoint.Enabled && s.webBasic {
-			endpoint.Auth = "basic"
-		}
-		return chat.Settings(c, access, endpoint)
+	chat.Mount(api, agent.Routes{
+		With: func(handler func(*fiber.Ctx, agent.Access) error) fiber.Handler {
+			return func(c *fiber.Ctx) error { return handler(c, access) }
+		},
+		Endpoint: func(agent.Access) agent.MCPSettings {
+			endpoint := agent.MCPSettings{Enabled: s.mcpURL != "", URL: s.mcpURL, Auth: "none"}
+			if endpoint.Enabled && s.webBasic {
+				endpoint.Auth = "basic"
+			}
+			return endpoint
+		},
+		Guard: []fiber.Handler{s.checkAgentLocalRequest},
 	})
-	api.Post("/agent/model_test", s.checkAgentLocalRequest, chat.ModelTest)
 }
 
 func (s *DevServer) checkAgentLocalRequest(c *fiber.Ctx) error {

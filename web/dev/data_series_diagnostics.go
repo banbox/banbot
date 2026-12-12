@@ -11,6 +11,8 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -28,9 +30,17 @@ type dataSourceCapability struct {
 	Storage    string            `json:"storage"`
 }
 
-func (s *DevServer) getDataSourceCapabilities(c *fiber.Ctx) error {
+type dataSourceCapabilitiesOut struct {
+	Data []dataSourceCapability `json:"data"`
+}
+
+func unavailable(reason string) error {
+	return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Reason: reason}
+}
+
+func (s *DevServer) dataSourceCapabilities() (dataSourceCapabilitiesOut, error) {
 	if s.Data == nil || s.Data.Catalog == nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "data catalog is unavailable")
+		return dataSourceCapabilitiesOut{}, unavailable("data catalog is unavailable")
 	}
 	names := s.Data.Catalog.ListDataSources()
 	if !slices.Contains(names, orm.SeriesSourceKline) {
@@ -81,17 +91,25 @@ func (s *DevServer) getDataSourceCapabilities(c *fiber.Ctx) error {
 			Visibility: visibility, Download: seriesDownloadAvailable(s.Data, name), Storage: storage,
 		})
 	}
-	return c.JSON(fiber.Map{"data": items})
+	return dataSourceCapabilitiesOut{Data: items}, nil
 }
 
 type diagnosticSeriesArgs struct {
-	Source    string `query:"source"`
-	Timeframe string `query:"timeframe"`
-	SID       int32  `query:"sid"`
-	Start     int64  `query:"start"`
-	End       int64  `query:"end"`
-	Limit     int    `query:"limit"`
-	Fields    string `query:"fields"`
+	Source    string `json:"source" query:"source" validate:"required"`
+	Timeframe string `json:"timeframe,omitempty" query:"timeframe"`
+	SID       int32  `json:"sid,omitempty" query:"sid"`
+	Start     int64  `json:"start,omitempty" query:"start"`
+	End       int64  `json:"end,omitempty" query:"end"`
+	Limit     int    `json:"limit,omitempty" query:"limit"`
+	Fields    string `json:"fields,omitempty" query:"fields"`
+}
+
+// Validate bounds the selector, the window and the projection of a diagnostics read.
+func (a *diagnosticSeriesArgs) Validate() error {
+	if validateDiagnosticSeriesArgs(*a) != nil {
+		return op.Invalid("arguments", "invalid source, timeframe, SID, window or projection")
+	}
+	return nil
 }
 
 type diagnosticSeriesResult struct {
@@ -112,36 +130,32 @@ type diagnosticSeriesRow struct {
 	Values map[string]any `json:"values"`
 }
 
-func (s *DevServer) getDataSeriesDiagnostics(c *fiber.Ctx) error {
-	var args diagnosticSeriesArgs
-	if err := c.QueryParser(&args); err != nil || validateDiagnosticSeriesArgs(args) != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid source, timeframe, SID, window or projection")
-	}
+func (s *DevServer) dataSeriesDiagnostics(parent context.Context, args diagnosticSeriesArgs) (*diagnosticSeriesResult, error) {
 	deps := s.Data
 	if deps == nil || deps.Catalog == nil || deps.Symbols == nil || deps.Storage == nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "data runtime is unavailable")
+		return nil, unavailable("data runtime is unavailable")
 	}
 	var symbol *orm.Instrument
 	if args.SID > 0 {
 		symbol = deps.Symbols.BySID(args.SID)
 		if symbol == nil {
-			return fiber.NewError(fiber.StatusNotFound, "symbol is not registered")
+			return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "sid", Reason: "symbol is not registered"}
 		}
 	}
 	// K-lines are described and read from the bar table of the instrument's family.
 	info, stored, err := base.ResolveDiagnosticSeries(deps.Catalog, args.Source, args.Timeframe, symbol)
 	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "source or timeframe is not available")
+		return nil, op.Invalid("source", "source or timeframe is not available")
 	}
-	ctx, cancel := context.WithTimeout(c.UserContext(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	schema, err := base.ReadDiagnosticSeriesSchema(ctx, deps.Storage, info, stored, symbol)
 	if err != nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "series schema could not be read")
+		return nil, unavailable("series schema could not be read")
 	}
 	result := diagnosticSeriesResult{Schema: schema, Data: []diagnosticSeriesRow{}}
 	if symbol == nil {
-		return c.JSON(result)
+		return &result, nil
 	}
 	result.Symbol = symbol.Symbol
 	// a download runs on the data venue of the instrument's market; an instrument outside every market has none
@@ -152,7 +166,7 @@ func (s *DevServer) getDataSeriesDiagnostics(c *fiber.Ctx) error {
 	}
 	fields, err := base.DiagnosticValueFields(schema, args.Fields)
 	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		return nil, op.Invalid("fields", err.Error())
 	}
 	result.Fields = fields
 	result.Coverage, err = base.ReadDiagnosticCoverage(ctx, deps.Storage, info, stored, args.SID, args.Start, args.End)
@@ -169,7 +183,7 @@ func (s *DevServer) getDataSeriesDiagnostics(c *fiber.Ctx) error {
 	for _, row := range rows {
 		result.Data = append(result.Data, diagnosticSeriesRow{row.TimeMS, row.EndMS, row.Closed, row.Values})
 	}
-	return c.JSON(result)
+	return &result, nil
 }
 
 func validateDiagnosticSeriesArgs(args diagnosticSeriesArgs) error {
@@ -204,6 +218,11 @@ func sameOriginDataDiagnostic(next fiber.Handler) fiber.Handler {
 		}
 		return next(c)
 	}
+}
+
+// diagnosticGuard is sameOriginDataDiagnostic as route middleware.
+func diagnosticGuard() fiber.Handler {
+	return sameOriginDataDiagnostic(func(c *fiber.Ctx) error { return c.Next() })
 }
 
 type devWebAuthUserKey struct{}

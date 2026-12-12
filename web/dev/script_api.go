@@ -1,14 +1,17 @@
 package dev
 
 import (
-	"strconv"
-
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/gofiber/fiber/v2"
 )
 
-// regScriptAPI serves the script management page. The handlers share the MCP
-// implementation in web/scriptmcp; the signed-in user is the confirming human.
+// scriptReadOps are the script page's reads. They share the MCP implementation in web/scriptmcp.
+func (s *DevServer) scriptReadOps() []op.Op {
+	return scriptmcp.ReadOps(s, func(s *DevServer) *scriptmcp.Env { return s.scriptEnv() }, false)
+}
+
+// regScriptAPI serves the script management page; the signed-in user is the confirming human.
 func (s *DevServer) regScriptAPI(api fiber.Router) {
 	g := api.Group("/script")
 	env := func(c *fiber.Ctx) (*scriptmcp.Env, error) {
@@ -24,41 +27,7 @@ func (s *DevServer) regScriptAPI(api fiber.Router) {
 		}
 		return c.JSON(fiber.Map{"data": data})
 	}
-	g.Get("/list", func(c *fiber.Ctx) error {
-		e, err := env(c)
-		if err != nil {
-			return err
-		}
-		data, err := e.APIList(c.UserContext())
-		return reply(c, data, err)
-	})
-	g.Get("/history", func(c *fiber.Ctx) error {
-		e, err := env(c)
-		if err != nil {
-			return err
-		}
-		data, err := e.APIHistory(c.UserContext(), c.Query("name"))
-		return reply(c, data, err)
-	})
-	g.Get("/runs", func(c *fiber.Ctx) error {
-		e, err := env(c)
-		if err != nil {
-			return err
-		}
-		limit, _ := strconv.Atoi(c.Query("limit"))
-		before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
-		runs, _ := e.APIRuns(c.Query("name"), limit, before)
-		return c.JSON(fiber.Map{"data": runs})
-	})
-	g.Get("/get", func(c *fiber.Ctx) error {
-		e, err := env(c)
-		if err != nil {
-			return err
-		}
-		version, _ := strconv.Atoi(c.Query("version"))
-		data, err := e.APIGet(c.UserContext(), c.Query("name"), version)
-		return reply(c, data, err)
-	})
+	op.Fiber(api, op.FiberOptions{}, s.scriptReadOps()...)
 	g.Post("/run", func(c *fiber.Ctx) error {
 		e, err := env(c)
 		if err != nil {

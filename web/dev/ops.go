@@ -1,6 +1,9 @@
 package dev
 
 import (
+	"slices"
+
+	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
 )
@@ -13,7 +16,7 @@ func (s *DevServer) readOps() []op.Op {
 // apiMounts lists every operation route of the dev server with its prefix; the OpenAPI document and the
 // generated TypeScript types are built from it.
 func (s *DevServer) apiMounts() []op.Mount {
-	mounts := []op.Mount{{Prefix: "/api/dev", Ops: append(s.readOps(), s.connectOps()...)}}
+	mounts := []op.Mount{{Prefix: "/api/dev", Ops: slices.Concat(s.readOps(), s.scriptReadOps(), s.diagnosticOps(), s.connectOps())}}
 	if s.Data != nil {
 		mounts = append(mounts, op.Mount{Prefix: "/api/kline", Ops: base.KlineOps(s.Data)})
 	}
@@ -27,4 +30,10 @@ func (s *DevServer) openAPIDoc() []byte {
 		info.Schemes = map[string]map[string]string{"basicAuth": op.BasicAuth()}
 	}
 	return op.Marshal(op.OpenAPI(info, s.apiMounts()...))
+}
+
+// OpMounts lists the operation routes the dev server can serve, with a runtime that holds no data yet.
+// The OpenAPI document and the generated TypeScript types describe exactly these routes.
+func OpMounts() []op.Mount {
+	return (&DevServer{Data: &data.RuntimeDeps{}}).apiMounts()
 }

@@ -43,3 +43,23 @@ func (s *DevServer) dataOps() []op.Op {
 		base.PaletteOp(s, "/palette", s.searchPalette),
 	}
 }
+
+// diagnosticOps are the data diagnostics reads. They sit behind the local same-origin guard.
+func (s *DevServer) diagnosticOps() []op.Op {
+	return []op.Op{
+		op.Operation[*DevServer, struct{}, dataSourceCapabilitiesOut]{
+			Meta: op.Meta{Name: "get_data_source_capabilities", Path: "/data_source_capabilities", Level: op.Read, Idempotent: true,
+				Summary: "List the data sources, their timeframes and whether they can be downloaded"},
+			Handle: func(_ context.Context, s *DevServer, _ struct{}) (dataSourceCapabilitiesOut, error) {
+				return s.dataSourceCapabilities()
+			},
+		}.Bind(s),
+		op.Operation[*DevServer, diagnosticSeriesArgs, *diagnosticSeriesResult]{
+			Meta: op.Meta{Name: "get_data_series_diagnostics", Path: "/data_series_diagnostics", Level: op.Read, Idempotent: true,
+				Summary: "Read the schema, coverage and a page of values of one stored series"},
+			Handle: func(ctx context.Context, s *DevServer, in diagnosticSeriesArgs) (*diagnosticSeriesResult, error) {
+				return s.dataSeriesDiagnostics(ctx, in)
+			},
+		}.Bind(s),
+	}
+}

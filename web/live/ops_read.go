@@ -68,7 +68,7 @@ func (h *apiHandlers) apiMounts(cfg config.LiveMCPConfig) []op.Mount {
 	return []op.Mount{
 		{Prefix: "/api", Ops: connectOps[:1]},
 		{Prefix: "/api/bot", Ops: h.botInfoOps()},
-		{Prefix: "/api/bot", Ops: h.botAccountOps(), Headers: []op.Header{accountHeader}},
+		{Prefix: "/api/bot", Ops: append(append(h.botAccountOps(), h.scriptReadOps()...), h.agentOrderOp()), Headers: []op.Header{accountHeader}},
 		{Prefix: "/api/bot", Ops: connectOps[1:], Headers: []op.Header{{Name: "X-Account", Description: accountHeader.Description}}},
 		{Prefix: "/api/bot/kline", Ops: base.KlineSeriesOps(h.deps.DataDeps()), Headers: []op.Header{accountHeader}},
 		{Prefix: "/api/kline", Ops: base.KlineOps(h.deps.DataDeps())},
@@ -79,4 +79,9 @@ func (h *apiHandlers) apiMounts(cfg config.LiveMCPConfig) []op.Mount {
 func (h *apiHandlers) openAPIDoc(cfg config.LiveMCPConfig) []byte {
 	return op.Marshal(op.OpenAPI(op.DocInfo{Title: "BanBot Live API", Version: "2.0.0",
 		Schemes: map[string]map[string]string{"botJWT": op.BearerJWT()}}, h.apiMounts(cfg)...))
+}
+
+// OpMounts lists the operation routes a live robot can serve, for the generated TypeScript types.
+func OpMounts() []op.Mount {
+	return newAPIHandlers(nil).apiMounts(config.LiveMCPConfig{})
 }
