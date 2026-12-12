@@ -20,7 +20,7 @@
 | 文件 | 作用 |
 |---|---|
 | `account_owner.go` | `AccountKey`（venue 会话/账户/结算域三元组）、`AccountRegistry`、`AccountHandle`、`OwnerToken`；串行化与 Stop/Join |
-| `account_service.go` | `SharedExecutionOptions`、`SharedAccount`、`SharedAccountBorrow`；`Reconcile`、`RecoverPersisted`、`Submit`/`Send`/`Rebalance*`、`Close` |
+| `account_service.go` | `SharedExecutionOptions`（`adapterBound` 构造期校验适配器，不用 reflect）、`SharedAccount`（含 `pendingQuoteState` 字段，非全局表）、`SharedAccountBorrow`；`Reconcile`、`RecoverPersisted`、`Submit`/`Send`/`Rebalance*`、`Close` |
 | `account_service_reports.go` | 私有报告循环 `StartReportsContext`、`ReportErrors`、`FreezeFailure`、`ApplyExternalPosition`、`ApplyFunding` |
 | `account_transient.go` | 瞬时读失败分类 `transientAccountReadError`、`ErrAccountQuoteNotVisible`、停摆日志/限流暂停 `transientOutage`，及对账/资金费节拍常量 |
 | `account_service_policy.go` | 账户报价、`AccountRisk`、`RegisterAccountQuotes`、绑定校验 `ValidateAccountBindings` |
@@ -195,7 +195,7 @@
 - **`AdapterCapabilities`**：`PostOnly`、`QueryClientID`、`AuthoritativeNotFound`、`StableTradeID`、`CumulativeReports`。能力必须被证明，不由交易所名称或 `HasApi` 推断。
 - **`QueryResult`**：`Found`、`Authoritative`、`Complete`（数量/成本/费用与成交完整，含确认的零成交单）、`Receipt`、`Canceled`。
 - **`OwnerExecutor`**（`adapter.go`）：绑定 owner、Store、Adapter 与操作上下文；默认 15 秒超时，与调用方截止时间取较早者。
-- **`SharedExecutionOptions`**（`account_service.go`）：`Memory`、`StorePath`、`SenderLeaseDir`、`Adapter`、`AuthoritativeSnapshot`（复合证明：快照包含全部挂单含原生条件单）、`TakeoverStrategy`。
+- **`SharedExecutionOptions`**（`account_service.go`）：`Memory`、`StorePath`、`SenderLeaseDir`、`Adapter`、`Timing`（`ExecutionTiming`：`ReportTick` 5s、`ReconcileInterval` 30s、`ReconcileRacePause` 500ms，零值取默认，测试经选项注入，无包级可变变量）、`AuthoritativeSnapshot`（复合证明：快照包含全部挂单含原生条件单）、`TakeoverStrategy`。
 - **`SharedAccount`** / **`SharedAccountBorrow`**（`account_service.go`）：前者由 Process 持有，拥有 Store、Executor 与报告循环；后者按借用者隔离准入，`Release` 后拒绝所有调用。
 - **`Store`**（`store.go`）：所有记录的门面；写入经 `commit`，读取经 `readRecord`。
 - **`Plan`**（`ledger_types.go`）：`Sequence`（账户级递增）、`DecisionMS`、`ExpiresMS`、`Intents`、`Targets`、`CarriedIntents/Targets`、`RiskValidUntilMS` 等。
@@ -273,7 +273,7 @@
 7. **私有报告循环（`account_service_reports.go:StartReportsContext`）**
    首次进入瞬时读取故障、恢复成功、私有报告流关闭和 worker 冻结写入生命周期记录。Hub 宿主将记录保存在所属账户目录的 `lifecycle.json`，由私有 Unix socket 的 `/v1/lifecycle` 按账户只读返回。Hub 宿主关闭时停止并等待原有组件，三项交易收尾动作显示「未执行」。
 
-   实盘与 dry_run 账户（`entry/hub_account.go`）都启动；独立 goroutine，每 5 秒一个节拍：账户已对账且距上次全量快照不足 `privateReconcileInterval`（30 秒）时，节拍只执行 `AdvancePendingExecution`；否则（含账户变动唤醒、订单报告、瞬时故障中）执行全量快照 `RefreshWorkingOrders` → `Reconcile` → `AdvancePendingExecution`（余额、持仓、全部普通/条件挂单）。资金费 `RecoverCash` 不再每节拍拉取：对账返回已结算的现金不符（`ErrReconciliationCashMismatch`）时按需拉取并重试对账一次，其余情况至多每 5 分钟（`fundingRecoveryInterval`）一次，瞬时失败后退避 30 秒；真实不符（如外部划转）仍冻结账户。对账与刚刚刷新的挂单之间场所状态变化（挂单在两步之间成交或撤销）会产生 `ErrReconciliationOrderAbsent`（本地挂单不在权威快照）或 `ErrReconciliationPositionMismatch`；worker 对此重新执行 `RefreshWorkingOrders` + 对账，最多 `reconcileRaceAttempts`（3）次、间隔 `reconcileRacePause`（500ms，可被上下文取消），仍不一致才走冻结。流事件分三类：外部订单（`RecoverExternalReport`）、账户变动（全量对账）、订单事件（`Recover` 后对账）。
+   实盘与 dry_run 账户（`entry/hub_account.go`）都启动；独立 goroutine，每 5 秒一个节拍：账户已对账且距上次全量快照不足 `ExecutionTiming.ReconcileInterval`（30 秒）时，节拍只执行 `AdvancePendingExecution`；否则（含账户变动唤醒、订单报告、瞬时故障中）执行全量快照 `RefreshWorkingOrders` → `Reconcile` → `AdvancePendingExecution`（余额、持仓、全部普通/条件挂单）。资金费 `RecoverCash` 不再每节拍拉取：对账返回已结算的现金不符（`ErrReconciliationCashMismatch`）时按需拉取并重试对账一次，其余情况至多每 5 分钟（`fundingRecoveryInterval`）一次，瞬时失败后退避 30 秒；真实不符（如外部划转）仍冻结账户。对账与刚刚刷新的挂单之间场所状态变化（挂单在两步之间成交或撤销）会产生 `ErrReconciliationOrderAbsent`（本地挂单不在权威快照）或 `ErrReconciliationPositionMismatch`；worker 对此重新执行 `RefreshWorkingOrders` + 对账，最多 `reconcileRaceAttempts`（3）次、间隔 `reconcileRacePause`（500ms，可被上下文取消），仍不一致才走冻结。流事件分三类：外部订单（`RecoverExternalReport`）、账户变动（全量对账）、订单事件（`Recover` 后对账）。
    - **瞬时读失败不冻结**：网络失败、超时、限流、临时封禁、场所繁忙、结果不确定、`context.DeadlineExceeded` 与 `ErrAccountQuoteNotVisible`（账户盘口尚不可见或过期）经 `transientAccountReadError` 识别后，本节拍跳过、worker 继续运行，账户在恢复前保持未就绪（新入场以 `account_not_ready` 拒绝）；开始时记 WARN，持续超过 1 分钟记 ERROR（一次），恢复时记 INFO。限流按场所 Retry-After（缺省 30 秒）暂停定时与账户变动触发的对账。
    - **其余错误仍 fail-closed**：任一步失败经 `FreezeFailure` 持久化风险冻结并上报 `ReportErrors`，每次冻结都记 ERROR `account frozen by the private report worker`（含原因与错误）；worker 自身停止期间因取消或释放而中断的步骤不冻结账户。其中 `AdvancePendingExecution` 的计划准备被拒时，先按下一节第 8 步的排序与隔离处理；只有这两步都无法消解的错误（未归类错误、提交之后的错误、减仓或未经 owner 准入的入场所致的拒绝）才作为该步失败冻结账户。
 
@@ -318,7 +318,7 @@
 - 保证金模式：`margin_mode`（显式配置时）由机器人写入 `BanexgInstrument.MarginMode`（保证金品种；现金类声明即拒绝），`NewBanexgAdapter` 要求交易所的 `banexg.MarginModeSetter` 能力（`isolated` 缺能力即注册失败，`cross` 缺能力则忽略），`ApplyLeverage`（杠杆前）逐品种调用 `SetMarginMode`，失败则订单保持阻塞；`dry_run` 的纸面账户拒绝 `isolated`（`Store` 账本只有全仓记账）。本地模拟账本的逐仓记账见 05。
 - 杠杆配置：`leverage`（`accounts.<name>.leverage` 优先于根级，1–125 的整数）由机器人在 `registerRobotHubAccount` 中写入每个保证金品种的 `BanexgInstrument.Leverage`（现金类品种不带杠杆，声明即拒绝），随账户注册；`entry/hub_account.go` 校验 `margin_rate >= 1/leverage` 并在账户上线时调用 `ApplyLeverage`，失败即注册失败。只影响交易所保证金倍数，不改变名义金额；零值不触碰交易所设置，也不改变既有账户的注册内容。内嵌 provider 路径拒绝声明杠杆；请求级逐单 `Leverage` 与声明值不同时由时序管理器拒绝。
 - 熔断配置：沿用 `fatal_stop`（`分钟: 亏损率`）与 `fatal_stop_hours`（默认 8），由时序订单管理器启动时换算为 `LossStopPolicy` 并登记到账户；同一账户的多个机器人应配置一致，后登记者覆盖。回测不启用。
-- 超时（硬编码）：`OwnerExecutor` 默认 15s；`HubClient` 30s（`hub_rpc.go:NewHubClient`）；`HubServer` 读 15s、写 30s（`hub_rpc.go`）；报告 drain 15s（`account_service_reports.go:privateReportJoinTimeout`）；报告节拍 5s，全量场所快照 30s（`privateReconcileInterval`）。
+- 超时（硬编码）：`OwnerExecutor` 默认 15s；`HubClient` 30s（`hub_rpc.go:NewHubClient`）；`HubServer` 读 15s、写 30s（`hub_rpc.go`）；报告 drain 15s（`account_service_reports.go:privateReportJoinTimeout`）；报告节拍 5s，全量场所快照 30s（`ExecutionTiming.ReconcileInterval`）。
 - 外部依赖：`github.com/banbox/banexg`（`go.mod` 用 `replace` 指向本地 `../../banexg/bridge`）、`github.com/shopspring/decimal`（仅作 `dnum` 的溢出回退与任意精度边界）、`modernc.org/sqlite`、`golang.org/x/sys/unix`（flock）、`golang.org/x/sys/windows`（LockFileEx）。
 
 ## 与其他模块的交互边界

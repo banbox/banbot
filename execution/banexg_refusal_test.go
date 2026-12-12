@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -244,15 +245,13 @@ func (a *flakySnapshotAdapter) Snapshot(ctx context.Context) (VenueSnapshot, err
 }
 
 func TestReportWorkerRetriesReconcileRaceBeforeFreezing(t *testing.T) {
-	old := reconcileRacePause
-	reconcileRacePause = 0
-	t.Cleanup(func() { reconcileRacePause = old })
+	noPause := ExecutionTiming{ReconcileRacePause: time.Nanosecond}
 	for name, cause := range map[string]error{
 		"order-absent":      fmt.Errorf("%w: order x", ErrReconciliationOrderAbsent),
 		"position-mismatch": ErrReconciliationPositionMismatch,
 	} {
 		t.Run(name, func(t *testing.T) {
-			rig := newReportRig(t)
+			rig := newReportRig(t, noPause)
 			flaky := &flakySnapshotAdapter{reportFake: rig.fake, cause: cause}
 			flaky.failures.Store(2)
 			rig.b.service.opts.Adapter = flaky
@@ -266,10 +265,8 @@ func TestReportWorkerRetriesReconcileRaceBeforeFreezing(t *testing.T) {
 }
 
 func TestReportWorkerPersistentReconcileDisagreementStillFreezes(t *testing.T) {
-	old := reconcileRacePause
-	reconcileRacePause = 0
-	t.Cleanup(func() { reconcileRacePause = old })
-	rig := newReportRig(t)
+	noPause := ExecutionTiming{ReconcileRacePause: time.Nanosecond}
+	rig := newReportRig(t, noPause)
 	flaky := &flakySnapshotAdapter{reportFake: rig.fake, cause: fmt.Errorf("%w: order x", ErrReconciliationOrderAbsent)}
 	flaky.failures.Store(1000)
 	rig.b.service.opts.Adapter = flaky

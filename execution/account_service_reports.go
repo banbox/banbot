@@ -19,11 +19,6 @@ const privateReportJoinTimeout = 15 * time.Second
 // state moved between the two steps; reconcileRacePause separates them.
 const reconcileRaceAttempts = 3
 
-var reconcileRacePause = 500 * time.Millisecond
-
-// privateReportTick is the worker's tick period; tests shorten it.
-var privateReportTick = 5 * time.Second
-
 // reconcileRaceError excludes the cash mismatch, which settleAndReconcile
 // already retries after an on-demand funding fetch.
 func reconcileRaceError(err error) bool {
@@ -170,7 +165,8 @@ func (b *SharedAccountBorrow) StartObservedReports(callerCtx context.Context, jo
 		s.reportErrors = make(chan error, 1)
 		service := s
 		done := s.reportDone
-		tick := privateReportTick
+		timing := s.opts.Timing.withDefaults()
+		tick := timing.ReportTick
 		go func() {
 			defer close(done)
 			borrow := service.Borrow()
@@ -267,7 +263,7 @@ func (b *SharedAccountBorrow) StartObservedReports(callerCtx context.Context, jo
 					case <-ctx.Done():
 						attempt = reconcileRaceAttempts
 						continue
-					case <-time.After(reconcileRacePause):
+					case <-time.After(timing.ReconcileRacePause):
 					}
 					if rerr := borrow.RefreshWorkingOrders(ctx, time.Now().UnixMilli()); rerr != nil {
 						if outage.transient(reason+"-recovery", rerr) {
@@ -315,7 +311,7 @@ func (b *SharedAccountBorrow) StartObservedReports(callerCtx context.Context, jo
 					// process on the host IP. The private stream wakes reconciliation
 					// on account changes; between periodic snapshots a reconciled
 					// account only advances pending execution on visible quotes.
-					if outage.sinceMS == 0 && time.Now().UnixMilli()-lastReconcileMS < privateReconcileInterval.Milliseconds() {
+					if outage.sinceMS == 0 && time.Now().UnixMilli()-lastReconcileMS < timing.ReconcileInterval.Milliseconds() {
 						reconciled := false
 						err := borrow.WithState(func(s *SharedAccount) error {
 							if reconciled = s.Reconciled(); !reconciled {

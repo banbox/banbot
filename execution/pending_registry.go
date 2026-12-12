@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
-	"weak"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg/log"
@@ -442,23 +440,14 @@ type pendingQuoteState struct {
 	skipped []string
 }
 
-var pendingQuoteStates sync.Map // weak.Pointer[SharedAccount] -> *pendingQuoteState
-
-func (s *SharedAccount) pendingQuoteState() *pendingQuoteState {
-	key := weak.Make(s)
-	if v, ok := pendingQuoteStates.Load(key); ok {
-		return v.(*pendingQuoteState)
-	}
-	v, loaded := pendingQuoteStates.LoadOrStore(key, &pendingQuoteState{marks: map[string]pendingMark{}})
-	if !loaded {
-		runtime.AddCleanup(s, func(k weak.Pointer[SharedAccount]) { pendingQuoteStates.Delete(k) }, key)
-	}
-	return v.(*pendingQuoteState)
-}
+func (s *SharedAccount) pendingQuoteState() *pendingQuoteState { return &s.quotes }
 
 func (c *pendingQuoteState) recordMark(id string, quote VisibleQuote, now int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.marks == nil {
+		c.marks = map[string]pendingMark{}
+	}
 	c.marks[id] = pendingMark{price: quote.Bid.Add(quote.Ask).Div(dnum.NewFromInt(2)), atMS: min(now, quote.ReceivedMS)}
 }
 

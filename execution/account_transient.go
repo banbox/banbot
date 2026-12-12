@@ -26,11 +26,32 @@ const fundingRecoveryInterval = 5 * time.Minute
 // transient failure (an on-demand fetch after a cash mismatch is not delayed).
 const fundingRetryBackoff = 30 * time.Second
 
-// privateReconcileInterval spaces the periodic full venue snapshots of the
-// private report worker (balance, positions, all open and conditional orders).
-// Account-change wake-ups, order reports and transient outages reconcile
-// sooner; ticks in between only advance pending execution.
-var privateReconcileInterval = 30 * time.Second
+// ExecutionTiming is the cadence of the private report worker of one SharedAccount (SharedExecutionOptions.Timing).
+// A zero field takes its default; tests inject short values instead of rewriting package state.
+type ExecutionTiming struct {
+	// ReportTick is the worker's tick period (default 5s).
+	ReportTick time.Duration
+	// ReconcileInterval spaces the periodic full venue snapshots (balance, positions, all open and
+	// conditional orders; default 30s). Account-change wake-ups, order reports and transient outages
+	// reconcile sooner; ticks in between only advance pending execution.
+	ReconcileInterval time.Duration
+	// ReconcileRacePause separates the bounded refresh+reconcile retries when venue state moved between
+	// the two steps (default 500ms).
+	ReconcileRacePause time.Duration
+}
+
+func (t ExecutionTiming) withDefaults() ExecutionTiming {
+	if t.ReportTick <= 0 {
+		t.ReportTick = 5 * time.Second
+	}
+	if t.ReconcileInterval <= 0 {
+		t.ReconcileInterval = 30 * time.Second
+	}
+	if t.ReconcileRacePause <= 0 {
+		t.ReconcileRacePause = 500 * time.Millisecond
+	}
+	return t
+}
 
 // rateLimitDefaultPause is used when a rate-limit error carries no Retry-After.
 const rateLimitDefaultPause = 30 * time.Second

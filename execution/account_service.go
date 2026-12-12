@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
-	"reflect"
 	"sync"
 	"time"
 
@@ -40,6 +39,8 @@ type SharedExecutionOptions struct {
 	Calendars CalendarSource
 	// SubmitGuard is the submit policy of the account: throttle retry bounds and the order-rate guard (zero = defaults).
 	SubmitGuard SubmitGuardConfig
+	// Timing is the report worker cadence (zero fields = defaults); not part of the borrower identity.
+	Timing ExecutionTiming
 }
 
 func (o SharedExecutionOptions) Validate() error {
@@ -58,10 +59,34 @@ func (o SharedExecutionOptions) Validate() error {
 	if o.HistoryPath != "" {
 		return errors.New("execution: cold memory history is only available for simulated memory accounts")
 	}
-	if !filepath.IsAbs(o.StorePath) || !filepath.IsAbs(o.SenderLeaseDir) || o.Adapter == nil || reflect.ValueOf(o.Adapter).Kind() != reflect.Pointer || reflect.ValueOf(o.Adapter).IsNil() {
+	if !filepath.IsAbs(o.StorePath) || !filepath.IsAbs(o.SenderLeaseDir) || !adapterBound(o.Adapter) {
 		return errors.New("execution: shared execution needs absolute store/lease paths and one pointer-owned adapter")
 	}
 	return nil
+}
+
+// adapterBound validates the adapter at construction without reflection: it must be set, must not be a
+// nil pointer of one of the adapter types this package builds, and must be comparable (borrowers are matched
+// by adapter identity, see Same).
+func adapterBound(a ExecutionAdapter) (ok bool) {
+	switch v := a.(type) {
+	case nil:
+		return false
+	case *PaperAdapter:
+		if v == nil {
+			return false
+		}
+	case *BanexgAdapter:
+		if v == nil {
+			return false
+		}
+	}
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	return a == a
 }
 
 func (o SharedExecutionOptions) Same(other SharedExecutionOptions) bool {
@@ -92,8 +117,9 @@ type SharedAccount struct {
 	markets              map[string]accountMarket
 	policyEvidenceCache  map[StrategyID]policyFillCache
 	guard                *SubmitGuard
-	haltMu               sync.Mutex    // orders the stored halted state of the guard against its reset (order_halt.go)
-	settle               settleTracker // settlement event delivery record (settle_remote.go)
+	haltMu               sync.Mutex        // orders the stored halted state of the guard against its reset (order_halt.go)
+	settle               settleTracker     // settlement event delivery record (settle_remote.go)
+	quotes               pendingQuoteState // in-process quote bookkeeping of pending execution (pending_registry.go)
 }
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {

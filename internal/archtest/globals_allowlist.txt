@@ -63,7 +63,6 @@ execution/dnum: pow10u  # mutated
 
 execution: hubRejectCodes  # map
 execution: nextGeneration  # atomic.Uint64,mutated
-execution: pendingQuoteStates  # sync.Map,mutated
 execution: rollCloseFailFast  # map
 execution: sqliteStatements  # map
 execution: venueRejectCodes  # map
