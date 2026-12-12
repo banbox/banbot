@@ -505,7 +505,8 @@ func TestSaveAliasesQuestWaitsUntilRowsAreVisible(t *testing.T) {
 	if err := cq.SaveAliases(context.Background(), []*SymbolAlias{{Sid: 1, Source: "tushare", RawID: "000022"}, {Sid: 1, Source: "wind", RawID: "000022.SZ"}}); err != nil {
 		t.Fatalf("SaveAliases with a lagging WAL: %v", err)
 	}
-	if polls != 3 || db.aliasVers[0].wait != 0 || db.aliasVers[1].wait != 0 {
+	// one check of the metadata seed WAL (it shares the visibility poll now) and three until the rows show
+	if polls != 4 || db.aliasVers[0].wait != 0 || db.aliasVers[1].wait != 0 {
 		t.Fatalf("the wait polled %d times, rows %+v %+v", polls, db.aliasVers[0], db.aliasVers[1])
 	}
 }

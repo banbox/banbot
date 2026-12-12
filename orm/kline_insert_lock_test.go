@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5/pgconn"
 )

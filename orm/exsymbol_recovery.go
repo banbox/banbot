@@ -304,8 +304,8 @@ func sidReservationRootForAllocator(allocator *SIDAllocator) string {
 	return CompactProcessLockRootForIdentity(namespace)
 }
 
-// acquireLocalSIDReservationLease is the compatibility fence for legacy
-// callers, database test doubles, and QuestDB deployments without a shared
+// acquireLocalSIDReservationLease is the same-host fence for database test
+// doubles and QuestDB deployments without a shared
 // SID registry. It is deliberately same-host only; multi-writer QuestDB
 // deployments must bind a SymbolSIDRegistry to the runtime allocator.
 func acquireLocalSIDReservationLease(ctx context.Context, allocator *SIDAllocator, questDB bool) (func() error, error) {

@@ -48,6 +48,7 @@ type klineSyncFactoryExchange struct {
 func TestSyncKlineTFsWithDepsDeclinedDoesNotQuery(t *testing.T) {
 	called := false
 	err := SyncKlineTFsWithDeps(&config.CmdArgs{}, KlineSyncDeps{
+		Context: context.Background(),
 		ConfirmAll: func(context.Context) (bool, error) {
 			called = true
 			return false, nil
@@ -65,6 +66,7 @@ func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T)
 	db := &klineSyncTestDB{}
 	factoryCalled := false
 	err := SyncKlineTFsWithDeps(&config.CmdArgs{Pairs: []string{"MISSING/USDT"}}, KlineSyncDeps{
+		Context: context.Background(),
 		Queries: testQueries(t, db, false),
 		Symbols: []*Instrument{{ID: 1, Scope: "first", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 		ExchangeFactory: func(context.Context, string, string) (banexg.BanExchange, *errs.Error) {
@@ -84,6 +86,7 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 	db := &klineSyncTestDB{}
 	var calls []string
 	err := SyncKlineTFsWithDeps(&config.CmdArgs{Force: true}, KlineSyncDeps{
+		Context: context.Background(),
 		Queries: testQueries(t, db, false),
 		Symbols: []*Instrument{
 			{ID: 1, Scope: "first", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -146,6 +149,14 @@ func useIntegrationStorage(t testing.TB, storage *Storage, cfg *config.Config, d
 func openIntegrationPg(t *testing.T) *Storage {
 	t.Helper()
 	storage, dataDir := realDBOpen(t, realDBPgEnv, "timescale")
+	useIntegrationStorage(t, storage, &config.Config{}, dataDir)
+	return storage
+}
+
+// openIntegrationQdb opens the QuestDB the integration switch names (skips without one) as the integration storage.
+func openIntegrationQdb(t *testing.T) *Storage {
+	t.Helper()
+	storage, dataDir := realDBOpen(t, realDBQuestEnv, "questdb")
 	useIntegrationStorage(t, storage, &config.Config{}, dataDir)
 	return storage
 }

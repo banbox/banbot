@@ -1463,8 +1463,7 @@ Check the data consistency of each kline table. If there is more low dimensional
 */
 
 // SyncKlineTFsWithDeps synchronizes kline timeframe metadata using only the
-// supplied runtime resources. It never opens a legacy connection, reads the
-// package symbol catalog, or creates an exchange through the global facade.
+// supplied runtime resources.
 func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.StagedPrg) *errs.Error {
 	if args == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline sync arguments are required")
@@ -1844,7 +1843,7 @@ type adjFactorCapability interface {
 }
 
 // CalcAdjFactorsWithExchange runs an adapter-provided calculator without
-// consulting the process-wide default exchange.
+// consulting a default exchange.
 func CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error {
 	if args == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "command args are required")

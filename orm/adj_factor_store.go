@@ -556,7 +556,7 @@ func (q *Queries) connected(ctx context.Context) (*Queries, func(), *errs.Error)
 // Lines are cached per catalog, i.e. per runtime. A write through a query of the same catalog drops the lines it
 // touches. Writes of other processes are found by probing a fingerprint of the factor table once per
 // StorageOptions.Adjust.FactorLineTTL of the runtime clock (KlineRuntimeOptions.NowMS): when it changed, every cached line is dropped.
-// Backtests never probe again after the first read. A query without a catalog reads the database every time.
+// Backtests never probe again after the first read. A query without a catalog is rejected.
 func (q *Queries) GetFactorLine(ctx context.Context, sid int32) (*FactorLine, *errs.Error) {
 	options, err := q.requireKlineRuntimeOptions()
 	if err != nil {

@@ -17,7 +17,6 @@ import (
 )
 
 func TestQuestMetadataBatchVersionsSurviveClockRollback(t *testing.T) {
-	installMetadataVersionTestRoot(t)
 	var versions []time.Time
 	db := &visibilityDBStub{exec: func(_ string, args ...any) (pgconn.CommandTag, error) {
 		// ts, sid, sub_id, start_ms, factor, share
@@ -36,13 +35,13 @@ func TestQuestMetadataBatchVersionsSurviveClockRollback(t *testing.T) {
 			return nil
 		}}
 	}}
-	q := New(db)
+	q := testQueries(t, db, true)
 	factors := []AdjFactor{{Sid: 1, StartMs: 1, Factor: 1}, {Sid: 1, StartMs: 2, Factor: 1}, {Sid: 1, StartMs: 3, Factor: 1}}
 	future := time.Now().UTC().Add(time.Hour)
 	if err := q.insertAdjFactorsQuest(context.Background(), factors, true, future); err != nil {
 		t.Fatal(err)
 	}
-	if err := New(db).insertAdjFactorsQuest(context.Background(), factors, true, future.Add(-time.Hour)); err != nil {
+	if err := q.insertAdjFactorsQuest(context.Background(), factors, true, future.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if len(versions) != 6 {
@@ -56,9 +55,6 @@ func TestQuestMetadataBatchVersionsSurviveClockRollback(t *testing.T) {
 }
 
 func TestQuestMetadataTombstoneDoesNotResurrectOldAdjFactor(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	share := float64(1)
 	db := &visibilityDBStub{query: func(sql string, _ ...any) (pgx.Rows, error) {
 		// QuestDB's same-layer predicate is evaluated before latest selection.
@@ -70,7 +66,7 @@ func TestQuestMetadataTombstoneDoesNotResurrectOldAdjFactor(t *testing.T) {
 		}
 		return newInterfaceRows(nil), nil
 	}}
-	got, err := New(db).queryAdjFactors(context.Background(), 1, false, 0, 0)
+	got, err := testQueries(t, db, true).queryAdjFactors(context.Background(), 1, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,30 +76,18 @@ func TestQuestMetadataTombstoneDoesNotResurrectOldAdjFactor(t *testing.T) {
 }
 
 func TestQuestMetadataReleaseVersionFollowsOwnerVersion(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	owner := qdbx.NormalizeTimestamp(time.Now().Add(time.Hour))
 	var released time.Time
 	db := &visibilityDBStub{exec: func(_ string, args ...any) (pgconn.CommandTag, error) {
 		released = args[2].(time.Time)
 		return pgconn.CommandTag{}, nil
 	}}
-	if err := New(db).DelInsKline(context.Background(), 823412, "1m", owner); err != nil {
+	if err := testQueries(t, db, true).DelInsKline(context.Background(), 823412, "1m", owner); err != nil {
 		t.Fatal(err)
 	}
 	if !released.After(owner) {
 		t.Fatalf("release reuses/regresses owner version: %s <= %s", released, owner)
 	}
-}
-
-func installMetadataVersionTestRoot(t *testing.T) {
-	t.Helper()
-	previous := compactProcessLockRootFn
-	root := t.TempDir()
-	compactProcessLockRootFn = func() string { return root }
-	t.Cleanup(func() { compactProcessLockRootFn = previous })
 }
 
 // Extra queries establish the metadata allocator's initial WAL/version floor;
@@ -119,13 +103,14 @@ func metadataTestQueryRow(sql string) (pgx.Row, bool) {
 }
 
 func TestQuestCompactSelectionFiltersTombstonesAfterLatest(t *testing.T) {
+	spec := compactTables["ins_kline_q"].spec()
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "is_deleted", Type: "BOOLEAN"},
 	}
-	sql, err := buildQuestCompactRewriteSQL("ins_kline_q_compact", "ins_kline_q", compactTables["ins_kline_q"], columns)
+	sql, err := qdbx.BuildCompactRewriteSQL("ins_kline_q_compact", "ins_kline_q", &spec, columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +132,7 @@ func TestQuestMetadataMutableRangeFilterDoesNotResurrectOldSpan(t *testing.T) {
 		}
 		return newInterfaceRows(nil), nil
 	}}
-	got, err := New(db).loadSRangesSpansFromDB(context.Background(), 1, "x", "1m", 50, 100)
+	got, err := testQueries(t, db, true).loadSRangesSpansFromDB(context.Background(), 1, "x", "1m", 50, 100)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("outdated mutable range resurrected: %+v, %v", got, err)
 	}
@@ -213,20 +198,16 @@ func TestQuestMetadataConcurrentReservationsDoNotOverlap(t *testing.T) {
 }
 
 func TestQuestMetadataReservationFailurePreventsInsert(t *testing.T) {
-	oldQuest, oldRoot := IsQuestDB, compactProcessLockRootFn
-	IsQuestDB = true
-	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "metadata_adj_factors_q.version"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	compactProcessLockRootFn = func() string { return root }
-	t.Cleanup(func() { IsQuestDB, compactProcessLockRootFn = oldQuest, oldRoot })
 	writes := 0
 	db := &visibilityDBStub{exec: func(_ string, _ ...any) (pgconn.CommandTag, error) {
 		writes++
 		return pgconn.CommandTag{}, nil
 	}}
-	_, err := New(db).AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
+	q := testQueries(t, db, true)
+	if err := os.MkdirAll(filepath.Join(q.processLockRoot(), "metadata_adj_factors_q.version"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := q.AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
 	if err == nil || writes != 0 {
 		t.Fatalf("failed reservation still inserted: error=%v writes=%d", err, writes)
 	}
@@ -250,8 +231,6 @@ func (db *metadataSeedDB) QueryRow(_ context.Context, sql string, args ...any) p
 }
 
 func TestQuestMetadataInitialSeedWaitsForOldWALAndReadsMaxOnce(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	installCompactWaitScript(t, 3)
 	future := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	walReads, maxReads := 0, 0
 	db := &metadataSeedDB{read: func(sql string, _ ...any) pgx.Row {
@@ -269,12 +248,12 @@ func TestQuestMetadataInitialSeedWaitsForOldWALAndReadsMaxOnce(t *testing.T) {
 		}
 		return scriptedRow{values: []any{future.UnixMicro()}}
 	}}
-	q := New(db)
+	q := testQueries(t, db, true, compactWaitScript(3))
 	first, err := q.reserveMetadataVersions(context.Background(), "adj_factors_q", 2, time.Time{})
 	if err != nil || !first.After(future) {
 		t.Fatalf("initial reservation=%s err=%v, old visible version=%s", first, err, future)
 	}
-	second, err := New(db).reserveMetadataVersions(context.Background(), "adj_factors_q", 1, time.Time{})
+	second, err := q.reserveMetadataVersions(context.Background(), "adj_factors_q", 1, time.Time{})
 	if err != nil || !second.After(first.Add(time.Microsecond)) || walReads != 2 || maxReads != 1 {
 		t.Fatalf("existing highwater re-read stale snapshot: first=%s second=%s reads=%d/%d err=%v", first, second, walReads, maxReads, err)
 	}
@@ -283,7 +262,6 @@ func TestQuestMetadataInitialSeedWaitsForOldWALAndReadsMaxOnce(t *testing.T) {
 // A real QuestDB returns no row for max() over the designated timestamp of an empty table: the first
 // reservation on a fresh table must seed from "no version yet" instead of failing.
 func TestQuestMetadataInitialSeedAcceptsEmptyTableWithoutRow(t *testing.T) {
-	installMetadataVersionTestRoot(t)
 	maxReads := 0
 	db := &metadataSeedDB{read: func(sql string, _ ...any) pgx.Row {
 		if strings.Contains(sql, "wal_tables()") {
@@ -293,21 +271,17 @@ func TestQuestMetadataInitialSeedAcceptsEmptyTableWithoutRow(t *testing.T) {
 		return scriptedRow{err: pgx.ErrNoRows}
 	}}
 	before := time.Now().UTC().Add(-time.Second)
-	first, err := New(db).reserveMetadataVersions(context.Background(), "adj_factors_q", 1, time.Time{})
+	q := testQueries(t, db, true)
+	first, err := q.reserveMetadataVersions(context.Background(), "adj_factors_q", 1, time.Time{})
 	if err != nil || first.Before(before) || maxReads != 1 {
 		t.Fatalf("empty table seed: first=%s reads=%d err=%v", first, maxReads, err)
 	}
-	if _, err := os.Stat(filepath.Join(compactProcessLockRootFn(), "metadata_adj_factors_q.version")); err != nil {
+	if _, err := os.Stat(filepath.Join(q.processLockRoot(), "metadata_adj_factors_q.version")); err != nil {
 		t.Fatalf("empty table seed did not publish a highwater: %v", err)
 	}
 }
 
 func TestQuestMetadataInitialSeedTimeoutPreventsInsert(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	installCompactWaitScript(t, 2)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	writes := 0
 	db := &metadataSeedDB{
 		visibilityDBStub: visibilityDBStub{exec: func(string, ...any) (pgconn.CommandTag, error) {
@@ -321,11 +295,12 @@ func TestQuestMetadataInitialSeedTimeoutPreventsInsert(t *testing.T) {
 			return scriptedRow{values: []any{int64(5), int64(4), false}}
 		},
 	}
-	_, err := New(db).AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
+	q := testQueries(t, db, true, compactWaitScript(2))
+	_, err := q.AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
 	if err == nil || !strings.Contains(err.Error(), "visibility timeout") || writes != 0 {
 		t.Fatalf("WAL timeout result: err=%v writes=%d", err, writes)
 	}
-	if _, err := os.Stat(filepath.Join(compactProcessLockRootFn(), "metadata_adj_factors_q.version")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(q.processLockRoot(), "metadata_adj_factors_q.version")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("incomplete initial WAL snapshot published highwater: %v", err)
 	}
 	db.read = func(sql string, _ ...any) pgx.Row {
@@ -342,16 +317,12 @@ func TestQuestMetadataInitialSeedTimeoutPreventsInsert(t *testing.T) {
 		}
 		return scriptedRow{values: []any{time.Now().UnixMicro()}}
 	}
-	if _, err := New(db).AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}}); err != nil || writes != 1 {
+	if _, err := q.AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}}); err != nil || writes != 1 {
 		t.Fatalf("recovery after WAL catchup did not initialize safely: err=%v writes=%d", err, writes)
 	}
 }
 
 func TestQuestMetadataInitialSeedRejectsSuspendedWAL(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	writes := 0
 	db := &metadataSeedDB{visibilityDBStub: visibilityDBStub{exec: func(string, ...any) (pgconn.CommandTag, error) {
 		writes++
@@ -362,20 +333,17 @@ func TestQuestMetadataInitialSeedRejectsSuspendedWAL(t *testing.T) {
 		}
 		return scriptedRow{values: []any{int64(5), int64(5), true}}
 	}}
-	_, err := New(db).AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
+	q := testQueries(t, db, true)
+	_, err := q.AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
 	if err == nil || !strings.Contains(err.Error(), "suspended") || writes != 0 {
 		t.Fatalf("suspended metadata WAL accepted: err=%v writes=%d", err, writes)
 	}
-	if _, err := os.Stat(filepath.Join(compactProcessLockRootFn(), "metadata_adj_factors_q.version")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(q.processLockRoot(), "metadata_adj_factors_q.version")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("suspended snapshot published highwater: %v", err)
 	}
 }
 
 func TestQuestMetadataInitialSeedQueryErrorPreventsInsert(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	want := errors.New("WAL catalog unavailable")
 	writes := 0
 	db := &metadataSeedDB{
@@ -390,11 +358,12 @@ func TestQuestMetadataInitialSeedQueryErrorPreventsInsert(t *testing.T) {
 			return scriptedRow{err: want}
 		},
 	}
-	_, err := New(db).AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
+	q := testQueries(t, db, true)
+	_, err := q.AddAdjFactors(context.Background(), []AddAdjFactorsParams{{Sid: 1, SubID: 2, StartMs: 1, Factor: 2}})
 	if !errors.Is(err, want) || writes != 0 {
 		t.Fatalf("failed WAL query result: err=%v writes=%d", err, writes)
 	}
-	if _, err := os.Stat(filepath.Join(compactProcessLockRootFn(), "metadata_adj_factors_q.version")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(q.processLockRoot(), "metadata_adj_factors_q.version")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed WAL query published highwater: %v", err)
 	}
 }

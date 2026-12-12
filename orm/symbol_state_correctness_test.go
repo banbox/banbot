@@ -19,22 +19,24 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func TestQueriesSetAggRulesUpdatesExplicitStateOnly(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	oldQuestDB := IsQuestDB
-	defer func() { IsQuestDB = oldQuestDB }()
+// testQueriesOn binds db to storage with the K-line runtime options of a plain unit test.
+func testQueriesOn(t testing.TB, storage *Storage, db DBTX) *Queries {
+	t.Helper()
+	return storage.NewQueries(db).WithKlineRuntimeOptions(testKlineOptions(storage))
+}
 
+func TestQueriesSetAggRulesUpdatesExplicitStateOnly(t *testing.T) {
 	for _, questDB := range []bool{false, true} {
 		name := "postgres"
 		if questDB {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			IsQuestDB = questDB
+			storage := testStorage(t, questDB)
 			defaultState := NewCatalog()
 
 			const sid = int32(7)
-			explicitState := NewCatalog()
+			explicitState := testCatalogOnStorage(t, storage, "")
 			explicitState.Cache(&Instrument{
 				ID: sid, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", AggRules: "old",
 			})
@@ -42,7 +44,7 @@ func TestQueriesSetAggRulesUpdatesExplicitStateOnly(t *testing.T) {
 				ID: sid, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", AggRules: "old",
 			}}
 
-			if err := New(db).WithCatalog(explicitState).SetAggRules(context.Background(), SetAggRulesParams{
+			if err := storage.NewQueries(db).WithCatalog(explicitState).SetAggRules(context.Background(), SetAggRulesParams{
 				ID: sid, AggRules: `{"price":"mid"}`,
 			}); err != nil {
 				t.Fatalf("SetAggRules returned error: %v", err)
@@ -72,7 +74,7 @@ func TestCatalogCheckedCachePropagatesSIDConflict(t *testing.T) {
 }
 
 func TestConcurrentCatalogCacheReservationsAreExclusive(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	const workers = 16
 	start := make(chan struct{})
 	results := make(chan error, workers)
@@ -116,7 +118,7 @@ func TestConcurrentCatalogCacheReservationsAreExclusive(t *testing.T) {
 }
 
 func TestUpdateSymbolBaseReservesSID(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocator(allocator)
 	base := &Instrument{ID: 7, Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	next := base.Clone()
@@ -136,21 +138,17 @@ func TestUpdateSymbolBaseReservesSID(t *testing.T) {
 }
 
 func TestQueriesSetListMSUpdatesExplicitStateOnly(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	oldQuestDB := IsQuestDB
-	defer func() { IsQuestDB = oldQuestDB }()
-
 	for _, questDB := range []bool{false, true} {
 		name := "postgres"
 		if questDB {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			IsQuestDB = questDB
+			storage := testStorage(t, questDB)
 			defaultState := NewCatalog()
 
 			const sid = int32(7)
-			explicitState := NewCatalog()
+			explicitState := testCatalogOnStorage(t, storage, "")
 			explicitState.Cache(&Instrument{
 				ID: sid, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 				ListMs: 10, DelistMs: 20,
@@ -160,7 +158,7 @@ func TestQueriesSetListMSUpdatesExplicitStateOnly(t *testing.T) {
 				ListMs: 10, DelistMs: 20,
 			}}
 
-			if err := New(db).WithCatalog(explicitState).SetListMS(context.Background(), SetListMSParams{
+			if err := storage.NewQueries(db).WithCatalog(explicitState).SetListMS(context.Background(), SetListMSParams{
 				ID: sid, ListMs: 30, DelistMs: 40,
 			}); err != nil {
 				t.Fatalf("SetListMS returned error: %v", err)
@@ -176,13 +174,9 @@ func TestQueriesSetListMSUpdatesExplicitStateOnly(t *testing.T) {
 }
 
 func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
-	oldQuestDB := IsQuestDB
 	oldDataDir := config.DataDir
 	config.DataDir = t.TempDir()
-	defer func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-	}()
+	defer func() { config.DataDir = oldDataDir }()
 
 	for _, questDB := range []bool{false, true} {
 		name := "postgres"
@@ -190,9 +184,9 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			IsQuestDB = questDB
+			storage := testStorage(t, questDB)
 			db := &sidAllocDBStub{hideMax: true, queryDelay: time.Millisecond, execDelay: time.Millisecond}
-			allocator := NewSIDAllocator()
+			allocator := NewSIDAllocatorForStorage("test:"+t.Name(), config.DataDir)
 
 			const count = 16
 			var wg sync.WaitGroup
@@ -207,7 +201,7 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 						errs <- err
 						return
 					}
-					_, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+					_, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 						Scope: "test", Kind: KindSpot, Symbol: "PAIR-" + string(rune('A'+i)),
 					}})
 					if err != nil {
@@ -238,22 +232,19 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 }
 
 func TestMaxSIDQueryScanErrorsStopAllocation(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	defer func() { IsQuestDB = oldQuestDB }()
-
 	for _, questDB := range []bool{false, true} {
 		name := "postgres"
 		if questDB {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			IsQuestDB = questDB
+			storage := testStorage(t, questDB)
 			state := NewCatalog()
 			if err := BindExSymbolRecoveryDir(state, t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
 			db := &sidAllocDBStub{maxErr: errors.New("max scan failed")}
-			_, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+			_, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 				Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 			}})
 			if err == nil || !strings.Contains(err.Error(), "max scan failed") {
@@ -282,7 +273,7 @@ func TestAddInstrumentsAcceptsSeveralScopes(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			state, db := newMemCatalog(t, questDB, "binance")
-			n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{
+			n, err := state.Storage().NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{
 				{Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 				{Scope: "okx", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
 				{Scope: "XNAS", Asset: banexg.AssetStock, Kind: KindSpot, Symbol: "AAPL", Base: "AAPL", Quote: "USD"},
@@ -306,9 +297,7 @@ func TestAddInstrumentsAcceptsSeveralScopes(t *testing.T) {
 }
 
 func TestAddSymbolsPgCachesStoredConflictIdentity(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	IsQuestDB = false
-	defer func() { IsQuestDB = oldQuestDB }()
+	storage := testStorage(t, false)
 
 	stored := Instrument{
 		ID: 7, Scope: "test", Asset: banexg.AssetCrypto, Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
@@ -322,7 +311,7 @@ func TestAddSymbolsPgCachesStoredConflictIdentity(t *testing.T) {
 	explicit := NewCatalog()
 	defaultState := NewCatalog()
 
-	if _, err := New(db).WithCatalog(explicit).AddInstruments(context.Background(), []*Instrument{{
+	if _, err := storage.NewQueries(db).WithCatalog(explicit).AddInstruments(context.Background(), []*Instrument{{
 		Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}}); err != nil {
 		t.Fatal(err)
@@ -340,11 +329,9 @@ func TestAddSymbolsPgCachesStoredConflictIdentity(t *testing.T) {
 }
 
 func TestAddSymbolsRejectsReservationCanonicalMetadataConflict(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	IsQuestDB = false
-	t.Cleanup(func() { IsQuestDB = oldQuestDB })
+	storage := testStorage(t, false)
 
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "test")
 	old := &Instrument{ID: 7, Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", ListMs: 11}
 	state.Cache(old)
@@ -353,7 +340,7 @@ func TestAddSymbolsRejectsReservationCanonicalMetadataConflict(t *testing.T) {
 	}
 	db := &sidAllocDBStub{}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 		Scope: old.Scope, Kind: old.Kind, Symbol: old.Symbol, Base: old.Base, Quote: old.Quote, ListMs: 22,
 	}})
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "canonical metadata") {
@@ -370,7 +357,7 @@ func TestAddSymbolsRejectsReservationCanonicalMetadataConflict(t *testing.T) {
 }
 
 func TestSharedAllocatorResetDoesNotReuseSID(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	first := NewCatalogWithAllocator(allocator)
 	second := NewCatalogWithAllocator(allocator)
 	if got := first.NextSID(); got != 1 {
@@ -387,7 +374,7 @@ func TestSharedAllocatorResetDoesNotReuseSID(t *testing.T) {
 }
 
 func TestSetExSymbolsFencesSharedAllocator(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocator(allocator)
 	if err := state.SetInstruments([]*Instrument{{
 		ID: 41, Scope: "test", Kind: KindSpot, Symbol: "FROZEN/USDT", Base: "FROZEN", Quote: "USDT",
@@ -404,7 +391,7 @@ func TestSetExSymbolsFencesSharedAllocator(t *testing.T) {
 }
 
 func TestSetExSymbolsKeepsLogicalSIDAcrossReplacement(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocator(allocator)
 	original := &Instrument{ID: 11, Scope: "test", Kind: KindSpot, Symbol: "OLD/USDT", Base: "OLD", Quote: "USDT"}
 	if err := state.SetInstruments([]*Instrument{original}); err != nil {
@@ -435,7 +422,7 @@ func TestSetExSymbolsKeepsLogicalSIDAcrossReplacement(t *testing.T) {
 // A frozen catalog holds one sid per identity; a second physical row of an identity can still be cached, and
 // every physical SID stays fenced for that identity.
 func TestCatalogCacheFencesEveryPhysicalSID(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocator(allocator)
 	items := []*Instrument{
 		{ID: 11, Scope: "test", Kind: KindSpot, Symbol: "PAIR/USDT", Base: "PAIR", Quote: "USDT"},
@@ -461,7 +448,7 @@ func TestCatalogCacheFencesEveryPhysicalSID(t *testing.T) {
 }
 
 func TestSharedAllocatorFollowsCachedAndObservedSIDs(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	catalog := NewCatalogWithAllocator(allocator)
 	sibling := NewCatalogWithAllocator(allocator)
 
@@ -484,7 +471,7 @@ func TestSharedAllocatorFollowsCachedAndObservedSIDs(t *testing.T) {
 }
 
 func TestSharedAllocatorReservesLogicalIdentity(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	const count = 12
 	ids := make(chan int32, count)
 	var wg sync.WaitGroup
@@ -528,7 +515,7 @@ func TestSharedAllocatorReservesLogicalIdentity(t *testing.T) {
 }
 
 func TestSharedAllocatorNextSIDIsAtomicAcrossStates(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	const workers = 32
 	ids := make(chan int32, workers)
 	var wg sync.WaitGroup
@@ -555,17 +542,10 @@ func TestSharedAllocatorNextSIDIsAtomicAcrossStates(t *testing.T) {
 }
 
 func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
-	oldQuest, oldDataDir := IsQuestDB, config.DataDir
-	IsQuestDB = true
-	installQuestWaitScript(t, 1)
+	storage := testStorage(t, true, withScriptedPoll(1))
 	dataDir := t.TempDir()
-	config.DataDir = dataDir
-	t.Cleanup(func() {
-		IsQuestDB = oldQuest
-		config.DataDir = oldDataDir
-	})
 
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
 	first := NewCatalogWithAllocator(allocator)
 	second := NewCatalogWithAllocator(allocator)
 	if err := BindExSymbolRecoveryDir(first, dataDir); err != nil {
@@ -576,10 +556,10 @@ func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
 	}
 	db := &sidAllocDBStub{hideMax: true}
 	arg := []*Instrument{{Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
-	if n, err := New(db).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
+	if n, err := storage.NewQueries(db).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("first AddSymbols = (%d, %v)", n, err)
 	}
-	if n, err := New(db).WithCatalog(second).AddInstruments(context.Background(), arg); err != nil || n != 1 {
+	if n, err := storage.NewQueries(db).WithCatalog(second).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("second AddSymbols = (%d, %v)", n, err)
 	}
 	db.mu.Lock()
@@ -594,9 +574,7 @@ func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
 }
 
 func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -617,7 +595,7 @@ func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
 				return
 			}
 			<-start
-			if n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), arg); err != nil || n != 1 {
+			if n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 				errs <- fmt.Errorf("AddSymbols = (%d, %v)", n, err)
 			}
 		}()
@@ -641,9 +619,7 @@ func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
 }
 
 func TestAddSymbolsSameIdentityAcrossRecoveryRootsReusesSharedSID(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	reservationDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), reservationDir)
@@ -660,10 +636,10 @@ func TestAddSymbolsSameIdentityAcrossRecoveryRootsReusesSharedSID(t *testing.T) 
 
 	db := &sidAllocDBStub{hideMax: true}
 	arg := []*Instrument{{Scope: "test", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
-	if n, err := New(db).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
+	if n, err := storage.NewQueries(db).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("first root AddSymbols = (%d, %v), want one symbol", n, err)
 	}
-	if n, err := New(db).WithCatalog(second).AddInstruments(context.Background(), arg); err != nil || n != 1 {
+	if n, err := storage.NewQueries(db).WithCatalog(second).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("second root AddSymbols = (%d, %v), want one reused symbol", n, err)
 	}
 
@@ -701,16 +677,7 @@ func TestExchangeDependentEntriesRejectNil(t *testing.T) {
 }
 
 func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	IsQuestDB = false
-	setDefaultBackTest(t, false)
-	DefaultConfig().BTNoKlineDownload = false
-	setDefaultNetDisable(t, false)
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		DefaultConfig().BTNoKlineDownload = oldNoDownload
-	})
+	storage := testStorage(t, false)
 
 	state := NewCatalog()
 	defaultState := NewCatalog()
@@ -721,7 +688,7 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 	exchange := &listDateExchange{
 		info: &banexg.ExgInfo{ID: input.Scope, MarketType: banexg.MarketSpot},
 	}
-	query := New(&setAggRulesDBStub{item: input}).WithCatalog(state)
+	query := testQueriesOn(t, storage, &setAggRulesDBStub{item: input}).WithCatalog(state)
 	inputs := map[int32]*Instrument{input.ID: input}
 	if err := query.EnsureListDates(exchange, inputs, nil); err != nil {
 		t.Fatal(err)
@@ -744,16 +711,7 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 }
 
 func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	IsQuestDB = false
-	setDefaultBackTest(t, false)
-	DefaultConfig().BTNoKlineDownload = false
-	setDefaultNetDisable(t, false)
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		DefaultConfig().BTNoKlineDownload = oldNoDownload
-	})
+	storage := testStorage(t, false)
 
 	const sid = int32(11)
 	defaultState := NewCatalog()
@@ -769,18 +727,18 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	exchange := &listDateExchange{
 		info: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot},
 	}
-	sess := New(&setAggRulesDBStub{item: explicitInput})
+	sess := testQueriesOn(t, storage, &setAggRulesDBStub{item: explicitInput})
 
-	if err := EnsureListDatesWithState(sess, explicitState, exchange, explicitMap, nil); err != nil {
+	if err := EnsureListDatesWithStateAndOptions(sess, explicitState, exchange, explicitMap, nil, testKlineOptions(storage)); err != nil {
 		t.Fatal(err)
 	}
 	// each state belongs to its own master: the stored row of sid 11 there is that state's instrument
-	defaultSess := New(&setAggRulesDBStub{item: defaultInput})
-	if err := EnsureListDatesWithState(defaultSess, defaultState, exchange, defaultMap, nil); err != nil {
+	defaultSess := testQueriesOn(t, storage, &setAggRulesDBStub{item: defaultInput})
+	if err := EnsureListDatesWithStateAndOptions(defaultSess, defaultState, exchange, defaultMap, nil, testKlineOptions(storage)); err != nil {
 		t.Fatal(err)
 	}
 	// Without a symbol state there is no catalog to publish listing dates into.
-	if err := EnsureListDatesWithState(sess, nil, exchange, map[int32]*Instrument{sid: defaultInput}, nil); err == nil {
+	if err := EnsureListDatesWithStateAndOptions(sess, nil, exchange, map[int32]*Instrument{sid: defaultInput}, nil, testKlineOptions(storage)); err == nil {
 		t.Fatal("listing-date discovery without a symbol state was accepted")
 	}
 	if got := exchange.calls.Load(); got != 2 {
@@ -807,16 +765,7 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 }
 
 func TestEnsureListDatesDoesNotUpdateReplacementCatalog(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	IsQuestDB = false
-	setDefaultBackTest(t, false)
-	DefaultConfig().BTNoKlineDownload = false
-	setDefaultNetDisable(t, false)
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		DefaultConfig().BTNoKlineDownload = oldNoDownload
-	})
+	storage := testStorage(t, false)
 
 	state := NewCatalog()
 	oldItem := &Instrument{ID: 11, Scope: "test", Kind: KindSpot, Symbol: "OLD/USDT", Base: "OLD", Quote: "USDT"}
@@ -831,7 +780,7 @@ func TestEnsureListDatesDoesNotUpdateReplacementCatalog(t *testing.T) {
 	db := &setAggRulesDBStub{item: oldItem}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		done <- EnsureListDatesWithState(New(db), state, exchange, map[int32]*Instrument{oldItem.ID: oldItem}, nil)
+		done <- EnsureListDatesWithStateAndOptions(testQueriesOn(t, storage, db), state, exchange, map[int32]*Instrument{oldItem.ID: oldItem}, nil, testKlineOptions(storage))
 	}()
 	<-started
 	newItem := &Instrument{ID: oldItem.ID + 1, Scope: "test", Kind: KindSpot, Symbol: "NEW/USDT", Base: "NEW", Quote: "USDT"}

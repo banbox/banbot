@@ -89,7 +89,7 @@ func sharedStorageCoordinationRoot(identity string) string {
 
 // StorageIdentity returns the namespace owned by this symbol state. Runtime
 // composition stores its explicit namespace on the shared SID allocator; an
-// unbound legacy state returns an empty identity.
+// unbound state returns an empty identity.
 func (s *Catalog) StorageIdentity() string {
 	if s == nil {
 		return ""

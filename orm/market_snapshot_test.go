@@ -177,14 +177,7 @@ func TestMergeHistoricalMarketSnapshotSupportsSpot(t *testing.T) {
 }
 
 func TestLoadMarketsUsesSnapshotWithoutLiveMarketRequest(t *testing.T) {
-	originalVenues := DefaultConfig().Venues
-	originalDataDir := config.DataDir
-	t.Cleanup(func() {
-		DefaultConfig().Venues = originalVenues
-		config.DataDir = originalDataDir
-	})
-	setDefaultBackTest(t, true)
-	config.DataDir = t.TempDir()
+	dataDir := t.TempDir()
 	const symbol = "BTC/USDT:USDT"
 	snapshot := historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
@@ -197,16 +190,17 @@ func TestLoadMarketsUsesSnapshotWithoutLiveMarketRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(config.DataDir, "snapshot.json")
+	path := filepath.Join(dataDir, "snapshot.json")
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	DefaultConfig().Venues = map[string]map[string]interface{}{
+	cfg := &config.Config{Venues: map[string]map[string]interface{}{
 		"binance": {"market_snapshot": "@snapshot.json", "market_snapshot_sha256": hash},
-	}
+	}}
 	exchange := &snapshotMarketExchange{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}
-	markets, loadErr := LoadMarkets(exchange, false)
+	markets, loadErr := LoadMarkets(NewCatalogForVenue("binance"), exchange, false,
+		MarketLoad{Config: cfg, DataDir: dataDir, Core: &core.State{BackTestMode: true}})
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -247,8 +241,8 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 	defer runtimeCore.Close()
 	runtimeCore.SetRunMode(core.RunModeBackTest)
 	exchange := &snapshotMarketExchange{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}
-	markets, loadErr := LoadMarketsWithRuntime(NewCatalogForVenue("binance"), exchange,
-		false, runtimeSnapshot, runtimeCore)
+	markets, loadErr := LoadMarkets(NewCatalogForVenue("binance"), exchange,
+		false, MarketLoadOf(runtimeSnapshot, runtimeCore))
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -258,15 +252,10 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 }
 
 func TestMarketSnapshotModeIncludesDataCommandsButNotLive(t *testing.T) {
-	t.Cleanup(func() {
-	})
-	setDefaultBackTest(t, false)
-	setDefaultMode(t, core.RunModeData)
-	if !marketSnapshotMode() {
+	if !marketSnapshotModeFor(&core.State{RunMode: core.RunModeData}) {
 		t.Fatal("data commands must allow frozen market snapshots")
 	}
-	setDefaultMode(t, core.RunModeLive)
-	if marketSnapshotMode() {
+	if marketSnapshotModeFor(&core.State{RunMode: core.RunModeLive}) {
 		t.Fatal("live mode must not allow frozen market snapshots")
 	}
 }
@@ -293,43 +282,35 @@ func TestRegistrationMarketsIncludesInactiveSnapshotMarket(t *testing.T) {
 }
 
 func TestMarketSnapshotUsesDeterministicLeverageBrackets(t *testing.T) {
-	originalVenues := DefaultConfig().Venues
-	t.Cleanup(func() {
-		DefaultConfig().Venues = originalVenues
-	})
-	setDefaultBackTest(t, true)
-	DefaultConfig().Venues = map[string]map[string]interface{}{
+	cfg := &config.Config{Venues: map[string]map[string]interface{}{
 		"binance": {"market_snapshot": "@market-snapshots/frozen.json"},
-	}
+	}}
+	backtest := &core.State{BackTestMode: true}
 	exchange := &snapshotLeverageExchange{id: "binance"}
-	initializeLeverageBrackets(exchange, "default")
+	initializeLeverageBrackets(exchange, "default", hasConfiguredMarketSnapshotForConfig(cfg, "binance", backtest))
 	if exchange.loadCalls != 0 || exchange.initCalls != 1 {
 		t.Fatalf("load calls = %d, init calls = %d; want 0, 1", exchange.loadCalls, exchange.initCalls)
 	}
 	// the snapshot of one venue does not freeze the brackets of another
 	other := &snapshotLeverageExchange{id: "okx"}
-	initializeLeverageBrackets(other, "default")
+	initializeLeverageBrackets(other, "default", hasConfiguredMarketSnapshotForConfig(cfg, "okx", backtest))
 	if other.loadCalls != 1 || other.initCalls != 0 {
 		t.Fatalf("other venue load calls = %d, init calls = %d; want 1, 0", other.loadCalls, other.initCalls)
 	}
 }
 
 func TestLeverageBracketLoadingPreservesNormalFallback(t *testing.T) {
-	originalVenues := DefaultConfig().Venues
-	t.Cleanup(func() {
-		DefaultConfig().Venues = originalVenues
-	})
-	setDefaultBackTest(t, false)
-	DefaultConfig().Venues = nil
+	cfg := &config.Config{}
+	live := &core.State{}
 
 	success := &snapshotLeverageExchange{}
-	initializeLeverageBrackets(success, "default")
+	initializeLeverageBrackets(success, "default", hasConfiguredMarketSnapshotForConfig(cfg, "", live))
 	if success.loadCalls != 1 || success.initCalls != 0 {
 		t.Fatalf("successful load calls = %d, init calls = %d; want 1, 0", success.loadCalls, success.initCalls)
 	}
 
 	fallback := &snapshotLeverageExchange{loadErr: errs.NewMsg(errs.CodeRunTime, "load failed")}
-	initializeLeverageBrackets(fallback, "default")
+	initializeLeverageBrackets(fallback, "default", hasConfiguredMarketSnapshotForConfig(cfg, "", live))
 	if fallback.loadCalls != 1 || fallback.initCalls != 1 {
 		t.Fatalf("fallback load calls = %d, init calls = %d; want 1, 1", fallback.loadCalls, fallback.initCalls)
 	}

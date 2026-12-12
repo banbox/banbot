@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/banbox/banbot/config"
 )
 
 func TestCanonicalDatabaseIdentityNormalizesEquivalentLoopbackURLs(t *testing.T) {
@@ -90,21 +88,16 @@ func TestCanonicalDatabaseIdentityExplicitTypeOverridesPortInference(t *testing.
 }
 
 func TestCompactProcessLockRootUsesCanonicalDatabaseIdentityDigest(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
-	t.Cleanup(func() {
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-	})
-
 	dataDir := t.TempDir()
 	url := "postgresql://user:pass@[::1]:8812/qdb"
-	config.DataDir = dataDir
-	DefaultConfig().Database = &config.DatabaseConfig{Url: url}
+	rootOf := func(rawURL, dir string) string {
+		return CompactProcessLockRootForIdentity(CanonicalDatabaseIdentity(rawURL, dir))
+	}
 
 	identity := CanonicalDatabaseIdentity(url, dataDir)
 	digest := sha256.Sum256([]byte(identity))
 	want := filepath.Join(os.TempDir(), "banbot", "compact", hex.EncodeToString(digest[:]))
-	if got := compactProcessLockRoot(); got != want {
+	if got := rootOf(url, dataDir); got != want {
 		t.Fatalf("compact process lock root = %q, want identity digest root %q", got, want)
 	}
 
@@ -112,14 +105,12 @@ func TestCompactProcessLockRootUsesCanonicalDatabaseIdentityDigest(t *testing.T)
 		"postgres://other:credentials@127.0.0.1:8812/qdb",
 		"postgresql://USER:PASSWORD@LOCALHOST:8812/qdb",
 	} {
-		DefaultConfig().Database.Url = equivalentURL
-		if got := compactProcessLockRoot(); got != want {
+		if got := rootOf(equivalentURL, dataDir); got != want {
 			t.Fatalf("equivalent database URL %q changed compact process lock root to %q", equivalentURL, got)
 		}
 	}
 
-	config.DataDir = t.TempDir()
-	if got := compactProcessLockRoot(); got == want {
+	if got := rootOf(url, t.TempDir()); got == want {
 		t.Fatal("different loopback qdbdata directory reused compact process lock root")
 	}
 }

@@ -549,7 +549,9 @@ func pollCountTweak(polls *int) func(*qdbx.Visibility) {
 }
 
 // fastQuestWaits shortens the read-after-write wait of the QuestDB writes of the storage of c for a test.
-func fastQuestWaits(c *Catalog, timeout time.Duration) { fastWaitsTweak(timeout)(c.Storage().visibility()) }
+func fastQuestWaits(c *Catalog, timeout time.Duration) {
+	fastWaitsTweak(timeout)(c.Storage().visibility())
+}
 
 // fastQuestWaitsOn is fastQuestWaits for the catalogs created on db from now on.
 func fastQuestWaitsOn(db *memInstrumentDB, timeout time.Duration) {

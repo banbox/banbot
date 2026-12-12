@@ -336,23 +336,6 @@ func TestGetFactorLineCachesPerCatalogAndFindsForeignWrites(t *testing.T) {
 	})
 }
 
-func TestGetFactorLineWithoutCatalogReadsTheDatabase(t *testing.T) {
-	env := newAdjTestEnv(t, false, 3)
-	if _, err := env.q.AppendAdjFactors(context.Background(), 7, []AdjPoint{{StartMS: adjTestDay, Factor: 2}}); err != nil {
-		t.Fatal(err)
-	}
-	bare := env.storage.NewQueries(env.db).WithKlineRuntimeOptions(testKlineOptions(env.storage)) // no catalog
-	for i := 1; i <= 2; i++ {
-		reads := env.db.lineReads
-		if line := factorLine(t, bare, 7); len(line.Points) != 1 || env.db.lineReads != reads+1 {
-			t.Fatalf("read %d: line=%+v reads %d->%d", i, line, reads, env.db.lineReads)
-		}
-	}
-	if line := factorLine(t, bare, 8); line != nil {
-		t.Fatalf("no rows must give a nil line: %+v", line)
-	}
-}
-
 func TestCumulativeRollFactors(t *testing.T) {
 	// Old tables: f_i = close of the new contract / close of the old contract at the roll.
 	adjacent := []float64{1, 1.02, 0.95}

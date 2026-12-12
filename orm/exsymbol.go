@@ -463,7 +463,7 @@ func (s *Catalog) EnsureInstruments(symbols []*Instrument, exchanges ...string) 
 	for _, name := range exchanges {
 		exgNames[name] = true
 	}
-	pq, conn2, err2 := s.Conn(nil)
+	pq, conn2, err2 := s.Conn(context.Background())
 	if err2 != nil {
 		return err2
 	}
@@ -932,7 +932,7 @@ func InitListDatesWithExchange(state *Catalog, exchange banexg.BanExchange) *err
 	if state == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}
-	pq, conn2, err2 := state.Conn(nil)
+	pq, conn2, err2 := state.Conn(context.Background())
 	if err2 != nil {
 		return err2
 	}
@@ -1148,7 +1148,7 @@ func (state *Catalog) ParseShort(exgName, short string) (*Instrument, *errs.Erro
 		return item, nil
 	}
 	if state.MarketCount(exgName) == 0 {
-		pq2, conn2, err2 := state.Conn(nil)
+		pq2, conn2, err2 := state.Conn(context.Background())
 		if err2 != nil {
 			return nil, err2
 		}

@@ -284,8 +284,7 @@ func (q *Queries) DownOHLCV2DBForRequestedTF(exchange banexg.BanExchange, exs *I
 }
 
 // DownOHLCV2DBForRequestedTFWithOptions is the runtime-owned download entry.
-// All mode, clock, storage, and retry policy comes from options; the legacy
-// method above remains the compatibility facade.
+// All mode, clock, storage, and retry policy comes from options.
 func (q *Queries) DownOHLCV2DBForRequestedTFWithOptions(exchange banexg.BanExchange, exs *Instrument,
 	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *utils.PrgBar,
 	options KlineRuntimeOptions,
@@ -792,11 +791,6 @@ func (q *Queries) GetOHLCV(exs *Instrument, timeFrame string, startMS, endMS int
 	return adjs, klines, nil
 }
 
-// GetAdjs returns the adjustment segments of sid through the package-level storage, see (*Queries).GetAdjs.
-func GetAdjs(sid int32) ([]*AdjInfo, *errs.Error) {
-	return (&Queries{}).getAdjs(sid)
-}
-
 // GetAdjs returns the adjustment line of sid (GetFactorLine) as segments ascending by time, nil when the
 // instrument has no factors. Factor and Share of a segment are the cumulative factors; CumFactor and VolFactor
 // are the ratios of dynamic forward adjustment anchored at the runtime clock (pre: price * F(t) / F(now)). The
@@ -1013,7 +1007,7 @@ func BulkDownOHLCVWithOptions(exchange banexg.BanExchange, exsList map[int32]*In
 }
 
 // RepairKlineRangesWithQueries rebuilds range metadata using the caller's
-// storage-bound query handle. It never falls back to the legacy database.
+// storage-bound query handle. It never falls back to another database.
 func RepairKlineRangesWithQueries(sess *Queries, exsList map[int32]*Instrument, timeFrames []string, startMS, endMS int64) *errs.Error {
 	if sess == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "repair queries are required")

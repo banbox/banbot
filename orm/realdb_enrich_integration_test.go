@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	"go.uber.org/zap"
 )
 
 // TestRealDBQuestBarEnrichGap / TestRealDBTimescaleBarEnrichGap run the best-effort enrichment of the download
@@ -55,7 +56,9 @@ func realDBBarEnrichGap(t *testing.T, storage *Storage) {
 	}
 	defer conn.Release()
 	quest := storage.IsQuestDB()
-	warnings := countEnrichWarnings(t)
+	var enrichWarnings []string
+	warnings := &enrichWarnings
+	storage.opts.Hooks.WarnBarEnrich = func(msg string, _ ...zap.Field) { enrichWarnings = append(enrichWarnings, msg) }
 
 	const tz = "Asia/Shanghai"
 	at := func(text string) int64 { return testCalMS(t, tz, text) }

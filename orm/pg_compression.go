@@ -42,7 +42,7 @@ type compressionState struct {
 }
 
 // EnsureTimescaleCompressionWithStorage keeps compression setup on the
-// caller-owned database instead of consulting the legacy default pool.
+// caller-owned database.
 func EnsureTimescaleCompressionWithStorage(ctx context.Context, storage *Storage) *errs.Error {
 	if storage == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "storage is not configured")

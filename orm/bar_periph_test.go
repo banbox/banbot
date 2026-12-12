@@ -119,10 +119,9 @@ func (d *barExecRecorder) Exec(_ context.Context, sql string, _ ...interface{}) 
 }
 
 func TestBarSeriesStoreEnsureAddsOnlyToFamiliesWithoutTheColumn(t *testing.T) {
-	withFreshCompactState(t)
 	for _, quest := range []bool{false, true} {
 		db := &barExecRecorder{}
-		q := NewWithStorage(db, &Storage{questDB: quest})
+		q := testStorage(t, quest).NewQueries(db)
 		store := &KLineSeriesStore{Info: NewKLineSeriesInfo("ext", "1h", []SeriesField{{Name: "amount", Type: "float"}, {Name: "my_factor", Type: "float"}})}
 		if err := store.ensureAll(context.Background(), q); err != nil {
 			t.Fatal(err)

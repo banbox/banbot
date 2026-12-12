@@ -14,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -41,7 +42,7 @@ func cleanupSharedSIDReservations(t *testing.T, allocator *SIDAllocator) {
 
 func TestExSymbolRecoveryRootOwnedBySymbolState(t *testing.T) {
 	dataDir := t.TempDir()
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	first := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	second := NewCatalogWithAllocatorForVenue(allocator, "binance")
 
@@ -71,16 +72,8 @@ func TestExSymbolRecoveryRootOwnedBySymbolState(t *testing.T) {
 }
 
 func TestBindExSymbolRecoveryDirUsesSharedStorageIdentityForReservations(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
-	config.DataDir = t.TempDir()
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://admin:quest@questdb:8812/banbot", DbType: "questdb"}
-	t.Cleanup(func() {
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-	})
-
 	runtimeDataDir, siblingDataDir := t.TempDir(), t.TempDir()
-	namespace := defaultSIDAllocatorNamespace()
+	namespace := CanonicalDatabaseIdentityForType("postgresql://admin:quest@questdb:8812/banbot", runtimeDataDir, "questdb")
 	allocator := NewSIDAllocatorForStorage(namespace, runtimeDataDir)
 	sibling := NewSIDAllocatorForStorage(namespace, siblingDataDir)
 	state := NewCatalogWithAllocator(allocator)
@@ -93,15 +86,7 @@ func TestBindExSymbolRecoveryDirUsesSharedStorageIdentityForReservations(t *test
 }
 
 func TestQuestDBSIDAllocationRejectsMissingStorageIdentity(t *testing.T) {
-	oldQuestDB, oldRootFn := IsQuestDB, compactProcessLockRootFn
-	IsQuestDB = true
-	compactProcessLockRootFn = func() string { return "" }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		compactProcessLockRootFn = oldRootFn
-	})
-
-	_, err := acquireSIDReservationLease(context.Background(), NewSIDAllocatorForNamespace(""))
+	_, err := acquireSIDReservationLease(context.Background(), NewSIDAllocatorForNamespace(""), true)
 	var configErr *errs.Error
 	if !errors.As(err, &configErr) || configErr.Code != core.ErrBadConfig {
 		t.Fatalf("missing storage identity error = %v, want BadConfig", err)
@@ -110,7 +95,7 @@ func TestQuestDBSIDAllocationRejectsMissingStorageIdentity(t *testing.T) {
 
 func TestExSymbolRecoveryRootConcurrentBindAndRead(t *testing.T) {
 	dataDir := t.TempDir()
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	want := filepath.Join(dataDir, "recovery")
 	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
@@ -163,7 +148,7 @@ func TestSIDAllocatorNamespacesIsolateReservations(t *testing.T) {
 }
 
 func TestSIDAllocatorPendingReservationRequiresConfirmation(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	key := instrumentKey("binance", "ETH/USDT")
 	reservation := []sidReservation{{key: key, id: 9}}
 	if err := allocator.reservePendingSIDBatch(reservation); err != nil {
@@ -198,7 +183,7 @@ func TestReconcilePendingExSymbolMarkerRejectsForeignNamespace(t *testing.T) {
 		t.Fatal("foreign namespace marker reached database visibility query")
 		return nil
 	}}
-	err := reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root)
+	err := reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "storage namespace") {
 		t.Fatalf("foreign namespace reconciliation error = %v", err)
 	}
@@ -208,9 +193,7 @@ func TestReconcilePendingExSymbolMarkerRejectsForeignNamespace(t *testing.T) {
 }
 
 func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -228,7 +211,7 @@ func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
 		return exSymbolRecoveryDBRow(row, nil)
 	}}
 
-	if _, err := New(db).WithCatalog(state).AddInstruments(context.Background(), nil); err != nil {
+	if _, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -246,9 +229,7 @@ func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
 }
 
 func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuestDB })
+	storage := testStorage(t, true)
 
 	allocator := NewSIDAllocatorForNamespace("shared:" + t.Name())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
@@ -261,7 +242,7 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 	missing := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		return visibilityRowStub{scan: func(...interface{}) error { return pgx.ErrNoRows }}
 	}}
-	if err := reconcileSharedSIDReservations(context.Background(), New(missing), state, allocator); err != nil {
+	if err := reconcileSharedSIDReservations(context.Background(), storage.NewQueries(missing), state, allocator); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -274,7 +255,7 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 	visible := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		return exSymbolRecoveryDBRow(row, nil)
 	}}
-	if err := reconcileSharedSIDReservations(context.Background(), New(visible), state, allocator); err != nil {
+	if err := reconcileSharedSIDReservations(context.Background(), storage.NewQueries(visible), state, allocator); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -470,7 +451,7 @@ func TestWritePendingExSymbolMarkerSyncsNewDirectoryParentsBeforePublish(t *test
 	var synced []string
 	syncExSymbolRecoveryDir = func(dir string) error {
 		synced = append(synced, dir)
-		return syncDirectory(dir)
+		return qdbx.SyncDirectory(dir)
 	}
 	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
@@ -496,7 +477,7 @@ func TestWritePendingExSymbolMarkerRetainsPublishedFileWhenDirectorySyncFails(t 
 		if dir == root {
 			return errors.New("published directory sync failed")
 		}
-		return syncDirectory(dir)
+		return qdbx.SyncDirectory(dir)
 	}
 	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
@@ -669,11 +650,9 @@ func TestFindPendingExSymbolMarkerRetainsUpdatedStateWhenDirectorySyncFails(t *t
 }
 
 func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *testing.T) {
-	installMetadataVersionTestRoot(t)
 	root := filepath.Join(t.TempDir(), "recovery")
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
-	installQuestWaitScript(t, 1)
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
@@ -697,7 +676,7 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 		},
 	}
 
-	if err := reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root); err != nil {
+	if err := reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false, withScriptedPoll(1)), state, root); err != nil {
 		t.Fatal(err)
 	}
 	if !queried {
@@ -709,6 +688,7 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 }
 
 type addSymbolsRetryScenario struct {
+	storage     *Storage
 	dataDir     string
 	allocator   *SIDAllocator
 	state       *Catalog
@@ -721,10 +701,7 @@ type addSymbolsRetryScenario struct {
 
 func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 	t.Helper()
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	installQuestWaitScript(t, 1)
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true, withScriptedPoll(1))
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -738,6 +715,7 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 		t.Fatal(err)
 	}
 	scenario := &addSymbolsRetryScenario{
+		storage:   storage,
 		dataDir:   dataDir,
 		allocator: allocator,
 		state:     state,
@@ -775,7 +753,7 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 }
 
 func (s *addSymbolsRetryScenario) add() (int64, error) {
-	return New(s.db).WithCatalog(s.state).AddInstruments(context.Background(), []*Instrument{{
+	return s.storage.NewQueries(s.db).WithCatalog(s.state).AddInstruments(context.Background(), []*Instrument{{
 		Scope: s.row.Scope, Kind: s.row.Kind, Symbol: s.row.Symbol,
 	}})
 }
@@ -853,10 +831,7 @@ func TestAddSymbolsRetryReconcilesWhenMarkerBecomesVisible(t *testing.T) {
 }
 
 func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	installQuestWaitScript(t, 1)
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true, withScriptedPoll(1))
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -916,7 +891,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), arg)
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), arg)
 	if n != 1 || !errors.Is(err, secondInsertErr) {
 		t.Fatalf("partial AddSymbols = (%d, %v), want first row committed and second insert failure", n, err)
 	}
@@ -929,7 +904,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 		t.Fatalf("partial marker insertion states = %+v, want [inserted, pending]", markers[0].marker.Rows)
 	}
 
-	n, err = New(db).WithCatalog(state).AddInstruments(context.Background(), arg)
+	n, err = storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), arg)
 	if err != nil || n != int64(len(arg)) {
 		t.Fatalf("recovery AddSymbols = (%d, %v), want both symbols", n, err)
 	}
@@ -954,7 +929,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 
 func TestReconcilePendingExSymbolMarkerRejectsSIDReservationConflict(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	reservedKey := instrumentKey("binance", "BTC/USDT")
 	if got := allocator.reserveSID(reservedKey, 23); got != 23 {
@@ -971,7 +946,7 @@ func TestReconcilePendingExSymbolMarkerRejectsSIDReservationConflict(t *testing.
 		return exSymbolRecoveryDBRow(conflict, nil)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "sid 23") {
 		t.Fatalf("reconcile error = %v, want SID conflict", err)
 	}
@@ -1001,7 +976,7 @@ func TestReconcilePendingExSymbolMarkerRejectsCanonicalMetadataConflict(t *testi
 		return exSymbolRecoveryDBRow(conflict, nil)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "canonical metadata") {
 		t.Fatalf("reconcile error = %v, want canonical metadata conflict", err)
 	}
@@ -1017,9 +992,7 @@ func TestReconcilePendingExSymbolMarkerRejectsCanonicalMetadataConflict(t *testi
 }
 
 func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -1054,7 +1027,7 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 		Scope: next.Scope, Kind: next.Kind, Symbol: next.Symbol,
 	}})
 	if err != nil || n != 1 {
@@ -1075,9 +1048,7 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 }
 
 func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -1103,7 +1074,7 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 		Scope: row.Scope, Kind: row.Kind, Symbol: row.Symbol,
 	}})
 	if err != nil || n != 1 {
@@ -1119,7 +1090,7 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 
 func TestReconcilePendingExSymbolMarkerRejectsMalformedBeforeChangingState(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, filepath.Dir(root)); err != nil {
 		t.Fatal(err)
@@ -1141,7 +1112,7 @@ func TestReconcilePendingExSymbolMarkerRejectsMalformedBeforeChangingState(t *te
 		return exSymbolRecoveryDBRow(unresolved, pgx.ErrNoRows)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "decode exsymbol recovery marker") {
 		t.Fatalf("reconcile error = %v, want malformed marker error", err)
 	}
@@ -1170,14 +1141,14 @@ func TestReconcilePendingExSymbolMarkerRejectsIncompleteTemporaryFile(t *testing
 	if err := os.WriteFile(tempMarker, []byte("{\"version\":1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	db := &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		t.Fatal("incomplete marker reached database visibility query")
 		return nil
 	}}
 
-	err := reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root)
+	err := reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "incomplete exsymbol recovery marker") {
 		t.Fatalf("incomplete marker error = %v", err)
 	}
@@ -1190,9 +1161,7 @@ func TestReconcilePendingExSymbolMarkerRejectsIncompleteTemporaryFile(t *testing
 }
 
 func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -1219,7 +1188,7 @@ func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T
 		},
 	}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 		Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT",
 	}})
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "decode exsymbol recovery marker") {
@@ -1241,7 +1210,7 @@ func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T
 // (the old single-venue state skipped it): the row is verified, cached, its SID fenced and the marker removed.
 func TestReconcilePendingExSymbolMarkerOfAnotherScopeIsConfirmedAndFencesSID(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := BindExSymbolRecoveryDir(state, filepath.Dir(root)); err != nil {
 		t.Fatal(err)
@@ -1257,7 +1226,7 @@ func TestReconcilePendingExSymbolMarkerOfAnotherScopeIsConfirmedAndFencesSID(t *
 		return exSymbolRecoveryDBRow(other, nil)
 	}}
 
-	if err := reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root); err != nil {
+	if err := reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root); err != nil {
 		t.Fatal(err)
 	}
 	if queries == 0 {
@@ -1296,7 +1265,7 @@ func TestReconcilePendingExSymbolMarkerPropagatesHardQueryFailure(t *testing.T) 
 		return visibilityRowStub{scan: func(...interface{}) error { return want }}
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root)
 	if !errors.Is(err, want) {
 		t.Fatalf("reconcile error = %v, want %v", err, want)
 	}
@@ -1319,7 +1288,7 @@ func TestReconcilePendingExSymbolMarkerRejectsVisibleMetadataConflict(t *testing
 		return exSymbolRecoveryDBRow(actual, nil)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), New(db), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), testQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "metadata conflict") {
 		t.Fatalf("reconcile error = %v, want metadata conflict", err)
 	}
@@ -1332,9 +1301,7 @@ func TestReconcilePendingExSymbolMarkerRejectsVisibleMetadataConflict(t *testing
 }
 
 func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -1359,7 +1326,7 @@ func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 		Scope: "binance", Kind: KindSpot, Symbol: "ADA/USDT", Base: "ADA", Quote: "USDT",
 	}})
 	if n != 1 || !errors.Is(err, want) {
@@ -1372,14 +1339,10 @@ func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
 }
 
 func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T) {
-	oldQuest := IsQuestDB
+	storage := testStorage(t, true)
 	oldSync := syncExSymbolRecoveryDir
-	IsQuestDB = true
 	syncExSymbolRecoveryDir = func(string) error { return errors.New("directory sync failed") }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuest
-		syncExSymbolRecoveryDir = oldSync
-	})
+	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -1401,7 +1364,7 @@ func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T)
 		},
 	}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{{
 		Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}})
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "directory sync failed") {
@@ -1417,13 +1380,10 @@ func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T)
 }
 
 func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
-	oldQuest, oldDataDir := IsQuestDB, config.DataDir
-	IsQuestDB = true
+	storage := testStorage(t, true)
+	oldDataDir := config.DataDir
 	config.DataDir = t.TempDir()
-	t.Cleanup(func() {
-		IsQuestDB = oldQuest
-		config.DataDir = oldDataDir
-	})
+	t.Cleanup(func() { config.DataDir = oldDataDir })
 	marker := filepath.Join(config.DataDir, "recovery", "exsymbol-malformed.pending.json")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
@@ -1438,7 +1398,7 @@ func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
 		return visibilityRowStub{}
 	}}
 
-	_, err := New(db).WithCatalog(state).AddInstruments(context.Background(), nil)
+	_, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "no recovery directory") {
 		t.Fatalf("unbound explicit state error = %v", err)
 	}

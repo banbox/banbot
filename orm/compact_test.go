@@ -303,7 +303,6 @@ func TestMaintainCompactTableForcesFullScanWithoutLocalChanges(t *testing.T) {
 
 func TestCompactTableWriteLockBlocksOrdinaryAccess(t *testing.T) {
 	storage := testStorage(t, true)
-	root := storage.ProcessLockRoot()
 
 	unlockWrite, acquiredWrite, err := storage.tryLockTableWrite("ins_kline_q")
 	if err != nil || !acquiredWrite {

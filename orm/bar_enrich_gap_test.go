@@ -57,14 +57,20 @@ func (v *enrichFlakyVenue) FetchSettlements(_ string, since int64, _ int, params
 	return out, nil
 }
 
-// countEnrichWarnings replaces the enrichment warning sink and returns the messages logged.
-func countEnrichWarnings(t *testing.T) *[]string {
+// countEnrichWarnings returns a storage whose enrichment warning sink is replaced, and the messages logged.
+func countEnrichWarnings(t *testing.T) (*Storage, *[]string) {
 	t.Helper()
-	old := warnBarEnrich
 	var msgs []string
-	warnBarEnrich = func(msg string, _ ...zap.Field) { msgs = append(msgs, msg) }
-	t.Cleanup(func() { warnBarEnrich = old })
-	return &msgs
+	storage := testStorage(t, false, WithStorageOptions(func(o *StorageOptions) {
+		o.Hooks.WarnBarEnrich = func(msg string, _ ...zap.Field) { msgs = append(msgs, msg) }
+	}))
+	return storage, &msgs
+}
+
+// enrichRetryPage is the page size a gap retry of storage uses.
+func enrichRetryPage(t *testing.T, page int) int {
+	t.Helper()
+	return testStorage(t, false, WithStorageOptions(func(o *StorageOptions) { o.BarEnrichRetryPage = page })).barEnrichRetryPage()
 }
 
 type enrichGapCall struct {
@@ -210,11 +216,11 @@ func TestBarBatchEnricherStoresBarsRecordsGapWarnsOnce(t *testing.T) {
 	cal := testAShareCalendar(t, 20240101, 20241231)
 	at := func(text string) int64 { return testCalMS(t, tz, text) }
 	ins := enrichStockIns()
-	warnings := countEnrichWarnings(t)
+	storage, warnings := countEnrichWarnings(t)
 	venue := &enrichFlakyVenue{limitErr: errs.NewMsg(errs.CodeNetFail, "limits down")}
 	var recorded, derived []enrichGapCall
 	batcher := &barBatchEnricher{
-		enricher: NewBarEnricher(venue, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: testMinMS,
+		storage: storage, enricher: NewBarEnricher(venue, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: testMinMS,
 		derived: derivedBarTimeframes(cal, "1m"),
 		record: func(kind, tf string, startMS, stopMS int64) *errs.Error {
 			if tf == "1m" {
@@ -294,7 +300,7 @@ func TestBarBatchEnricherStoresBarsRecordsGapWarnsOnce(t *testing.T) {
 	*warnings, recorded = nil, nil
 	ok := &enrichFlakyVenue{limits: []*banexg.PriceLimit{{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10}}}
 	good := &barBatchEnricher{
-		enricher: NewBarEnricher(ok, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: testMinMS,
+		storage: storage, enricher: NewBarEnricher(ok, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: testMinMS,
 		record: func(kind, tf string, startMS, stopMS int64) *errs.Error {
 			if tf == "1m" {
 				recorded = append(recorded, enrichGapCall{kind, startMS, stopMS})
@@ -338,7 +344,7 @@ func TestRetryBarEnrichGapsFailsThenFillsAndClears(t *testing.T) {
 		limits:   []*banexg.PriceLimit{{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10}},
 	}
 	for attempt := 1; attempt <= 2; attempt++ {
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal)
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 0))
 		if err == nil || filled != 0 {
 			t.Fatalf("attempt %d: a failed request must be reported: filled=%d err=%v", attempt, filled, err)
 		}
@@ -351,7 +357,7 @@ func TestRetryBarEnrichGapsFailsThenFillsAndClears(t *testing.T) {
 	}
 
 	venue.limitErr = nil
-	filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal)
+	filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 0))
 	if err != nil || filled != 5 {
 		t.Fatalf("retry: filled=%d err=%v", filled, err)
 	}
@@ -370,12 +376,12 @@ func TestRetryBarEnrichGapsFailsThenFillsAndClears(t *testing.T) {
 		t.Fatalf("gap after the retry: %+v cleared %+v", store.pending, store.cleared)
 	}
 	calls := venue.limitCalls
-	if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal); err != nil || filled != 0 || venue.limitCalls != calls {
+	if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 0)); err != nil || filled != 0 || venue.limitCalls != calls {
 		t.Fatalf("no gap, no request: filled=%d err=%v calls=%d", filled, err, venue.limitCalls-calls)
 	}
 	// A venue without the capability is never asked and leaves the gap alone.
 	store.pending[BarEnrichLimit] = []MSRange{gap}
-	if filled, err = retryBarEnrichGaps(context.Background(), store, &enrichPlainVenue{}, ins, "1m", cal); err != nil || filled != 0 || len(store.pending[BarEnrichLimit]) != 1 {
+	if filled, err = retryBarEnrichGaps(context.Background(), store, &enrichPlainVenue{}, ins, "1m", cal, enrichRetryPage(t, 0)); err != nil || filled != 0 || len(store.pending[BarEnrichLimit]) != 1 {
 		t.Fatalf("venue without capability: filled=%d err=%v gaps=%v", filled, err, store.pending)
 	}
 }
@@ -400,7 +406,7 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 			{StartMs: at("2024-06-06 15:00"), StopMs: at("2024-06-07 09:30"), HasData: false},
 			// nothing recorded from 2024-06-07 09:30 on: that download did not finish
 		}
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal)
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 0))
 		if err != nil || filled != 3 {
 			t.Fatalf("filled=%d err=%v", filled, err)
 		}
@@ -417,7 +423,7 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 		store := enrichStockStore(t, at)
 		store.hidden = true
 		gap := store.pending[BarEnrichLimit][0]
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal)
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 0))
 		if err != nil || filled != 0 || len(store.cleared) != 0 || store.pending[BarEnrichLimit][0] != gap {
 			t.Fatalf("an empty read must keep the gap: filled=%d err=%v cleared=%v", filled, err, store.cleared)
 		}
@@ -427,19 +433,16 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 		store := enrichStockStore(t, at)
 		store.writeErr = errs.NewMsg(core.ErrTimeout, "not visible")
 		gap := store.pending[BarEnrichLimit][0]
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal)
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 0))
 		if err == nil || err.Code != core.ErrTimeout || filled != 0 || len(store.cleared) != 0 || store.pending[BarEnrichLimit][0] != gap {
 			t.Fatalf("an unverified write must keep the gap: filled=%d err=%v cleared=%v", filled, err, store.cleared)
 		}
 	})
 
 	t.Run("pages", func(t *testing.T) {
-		old := barEnrichRetryPage
-		barEnrichRetryPage = 2
-		t.Cleanup(func() { barEnrichRetryPage = old })
 		store := enrichStockStore(t, at)
 		gap := store.pending[BarEnrichLimit][0]
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal)
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 2))
 		if err != nil || filled != 5 || len(store.pending[BarEnrichLimit]) != 0 {
 			t.Fatalf("filled=%d err=%v pending=%v", filled, err, store.pending)
 		}
@@ -457,7 +460,7 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 		// A range holding an exact multiple of the page: the tail is cleared by the page that reads nothing.
 		store = enrichStockStore(t, at)
 		delete(store.bars, at("2024-06-07 09:31"))
-		if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal); err != nil || filled != 4 || len(store.pending[BarEnrichLimit]) != 0 {
+		if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, enrichRetryPage(t, 0)); err != nil || filled != 4 || len(store.pending[BarEnrichLimit]) != 0 {
 			t.Fatalf("exact pages: filled=%d err=%v pending=%v", filled, err, store.pending)
 		}
 	})
@@ -488,7 +491,7 @@ func TestRetryBarEnrichGapsColumnPlacement(t *testing.T) {
 			at("2024-06-07 14:59"): {},
 		},
 	}
-	if filled, err := retryBarEnrichGaps(context.Background(), minute, venue, ins, "1m", cal); err != nil || filled != 4 {
+	if filled, err := retryBarEnrichGaps(context.Background(), minute, venue, ins, "1m", cal, enrichRetryPage(t, 0)); err != nil || filled != 4 {
 		t.Fatalf("1m retry: filled=%d err=%v", filled, err)
 	}
 	for ts, bar := range minute.bars {
@@ -516,7 +519,7 @@ func TestRetryBarEnrichGapsColumnPlacement(t *testing.T) {
 		cover:   []*SRange{{StartMs: at("2024-06-01 00:00"), StopMs: at("2024-06-11 00:00"), HasData: true}},
 		bars:    map[int64]map[string]any{at("2024-06-06 00:00"): {}, at("2024-06-07 00:00"): {}},
 	}
-	if filled, err := retryBarEnrichGaps(context.Background(), daily, venue, ins, "1d", cal); err != nil || filled != 2 {
+	if filled, err := retryBarEnrichGaps(context.Background(), daily, venue, ins, "1d", cal, enrichRetryPage(t, 0)); err != nil || filled != 2 {
 		t.Fatalf("1d retry: filled=%d err=%v", filled, err)
 	}
 	if got, want := daily.bars[at("2024-06-06 00:00")], (map[string]any{FieldSettle: 3500.0, FieldOpenInterest: 100.0}); !reflect.DeepEqual(got, want) {
@@ -535,7 +538,7 @@ func questGapRows(startMS, stopMS int64, hasData bool) pgx.Rows {
 // A recorded gap is confirmed against QuestDB's persisted sranges, not the in-process overlay: the wait polls
 // until the WAL shows it, and a timeout is an error that leaves the record alone.
 func TestConfirmBarEnrichGapPollsPersistedRecord(t *testing.T) {
-	installQuestWaitScript(t, 3)
+	poll := questScriptedPoll(3)
 	const (
 		sid   = int32(7811)
 		start = int64(1_717_600_000_000)
@@ -556,7 +559,7 @@ func TestConfirmBarEnrichGapPollsPersistedRecord(t *testing.T) {
 		}
 		return questGapRows(start, stop, true), nil
 	}}
-	if err := confirmBarEnrichGap(context.Background(), New(db), sid, "1m", BarEnrichLimit, start, stop, true); err != nil {
+	if err := confirmBarEnrichGap(context.Background(), testQueries(t, db, true, poll), sid, "1m", BarEnrichLimit, start, stop, true); err != nil {
 		t.Fatal(err)
 	}
 	if queries != 3 {
@@ -565,7 +568,7 @@ func TestConfirmBarEnrichGapPollsPersistedRecord(t *testing.T) {
 }
 
 func TestConfirmBarEnrichGapTimeoutKeepsRecord(t *testing.T) {
-	installQuestWaitScript(t, 2)
+	poll := questScriptedPoll(2)
 	const (
 		sid   = int32(7812)
 		start = int64(1_717_600_000_000)
@@ -579,7 +582,7 @@ func TestConfirmBarEnrichGapTimeoutKeepsRecord(t *testing.T) {
 		},
 		query: func(string, ...interface{}) (pgx.Rows, error) { return newInterfaceRows(nil), nil },
 	}
-	err := confirmBarEnrichGap(context.Background(), New(db), sid, "1m", BarEnrichLimit, start, stop, true)
+	err := confirmBarEnrichGap(context.Background(), testQueries(t, db, true, poll), sid, "1m", BarEnrichLimit, start, stop, true)
 	if err == nil || err.Code != core.ErrTimeout || !strings.Contains(err.Short(), "gap not visible before timeout") {
 		t.Fatalf("want a visibility timeout, got %v", err)
 	}
@@ -589,11 +592,11 @@ func TestConfirmBarEnrichGapTimeoutKeepsRecord(t *testing.T) {
 	// The clear of a gap is confirmed the same way: a still pending persisted row is a timeout, a known-empty
 	// one is the confirmation.
 	db.query = func(string, ...interface{}) (pgx.Rows, error) { return questGapRows(start, stop, true), nil }
-	if err = confirmBarEnrichGap(context.Background(), New(db), sid, "1m", BarEnrichLimit, start, stop, false); err == nil || err.Code != core.ErrTimeout {
+	if err = confirmBarEnrichGap(context.Background(), testQueries(t, db, true, poll), sid, "1m", BarEnrichLimit, start, stop, false); err == nil || err.Code != core.ErrTimeout {
 		t.Fatalf("a pending persisted gap is not a confirmed clear: %v", err)
 	}
 	db.query = func(string, ...interface{}) (pgx.Rows, error) { return questGapRows(start, stop, false), nil }
-	if err = confirmBarEnrichGap(context.Background(), New(db), sid, "1m", BarEnrichLimit, start, stop, false); err != nil {
+	if err = confirmBarEnrichGap(context.Background(), testQueries(t, db, true, poll), sid, "1m", BarEnrichLimit, start, stop, false); err != nil {
 		t.Fatalf("a filled persisted gap confirms the clear: %v", err)
 	}
 	if execs != 0 {
@@ -605,6 +608,8 @@ func TestConfirmBarEnrichGapTimeoutKeepsRecord(t *testing.T) {
 // coverage, two stored bars, and the read-back of their limit columns (NULL until visibleAfter checks).
 type questEnrichRetryDB struct {
 	t            *testing.T
+	poll         StorageOption
+	q            *Queries
 	sid          int32
 	start, stop  int64
 	bars         []int64
@@ -653,6 +658,14 @@ func (d *questEnrichRetryDB) stub() *visibilityDBStub {
 	}
 }
 
+// queries binds a fresh stub of the scripted database to a test storage with the scripted visibility polling.
+func (d *questEnrichRetryDB) queries() *Queries {
+	if d.q == nil {
+		d.q = testQueries(d.t, d.stub(), true, d.poll)
+	}
+	return d.q
+}
+
 func (d *questEnrichRetryDB) count(prefix string) int {
 	n := 0
 	for _, sql := range d.execs {
@@ -669,14 +682,8 @@ func (d *questEnrichRetryDB) cleared() bool {
 
 func newQuestEnrichRetry(t *testing.T, sid int32, checks int) (*questEnrichRetryDB, *Instrument, *enrichFlakyVenue) {
 	t.Helper()
-	installMetadataVersionTestRoot(t)
-	installQuestWaitScript(t, checks)
-	installCompactWaitScript(t, checks)
-	old := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = old })
 	day := int64(1_717_632_000_000) // 2024-06-06 00:00 UTC
-	d := &questEnrichRetryDB{t: t, sid: sid, start: day + 60_000, stop: day + 180_000, bars: []int64{day + 60_000, day + 120_000}}
+	d := &questEnrichRetryDB{t: t, poll: questScriptedPoll(checks), sid: sid, start: day + 60_000, stop: day + 180_000, bars: []int64{day + 60_000, day + 120_000}}
 	ins := &Instrument{ID: sid, Scope: "XGAP", Asset: banexg.AssetStock, Kind: KindSpot, Symbol: "GAP.X", Quote: "CNY"}
 	venue := &enrichFlakyVenue{limits: []*banexg.PriceLimit{{Time: day, Upper: 11, Lower: 9, PrevClose: 10}}}
 	table := barEnrichGapTable(BarEnrichLimit)
@@ -693,7 +700,7 @@ func newQuestEnrichRetry(t *testing.T, sid int32, checks int) (*questEnrichRetry
 func TestRetryBarEnrichGapsQuestUpdateNotVisibleKeepsGap(t *testing.T) {
 	d, ins, venue := newQuestEnrichRetry(t, 7813, 3)
 	d.visibleAfter = -1
-	filled, err := RetryBarEnrichGaps(context.Background(), New(d.stub()), venue, ins, "1m")
+	filled, err := RetryBarEnrichGaps(context.Background(), d.queries(), venue, ins, "1m")
 	if err == nil || err.Code != core.ErrTimeout || !strings.Contains(err.Short(), "bar column update not visible before timeout") {
 		t.Fatalf("want an update visibility timeout, got filled=%d err=%v", filled, err)
 	}
@@ -714,7 +721,7 @@ func TestRetryBarEnrichGapsQuestUpdateNotVisibleKeepsGap(t *testing.T) {
 func TestRetryBarEnrichGapsQuestClearsAfterVisibleUpdate(t *testing.T) {
 	d, ins, venue := newQuestEnrichRetry(t, 7814, 3)
 	d.visibleAfter, d.gapVisible = 2, true
-	filled, err := RetryBarEnrichGaps(context.Background(), New(d.stub()), venue, ins, "1m")
+	filled, err := RetryBarEnrichGaps(context.Background(), d.queries(), venue, ins, "1m")
 	if err != nil || filled != 2 {
 		t.Fatalf("filled=%d err=%v execs=%v", filled, err, d.execs)
 	}
@@ -729,7 +736,7 @@ func TestRetryBarEnrichGapsQuestClearsAfterVisibleUpdate(t *testing.T) {
 
 	d, ins, venue = newQuestEnrichRetry(t, 7815, 2)
 	d.visibleAfter, d.gapVisible = 0, false
-	filled, err = RetryBarEnrichGaps(context.Background(), New(d.stub()), venue, ins, "1m")
+	filled, err = RetryBarEnrichGaps(context.Background(), d.queries(), venue, ins, "1m")
 	if err == nil || err.Code != core.ErrTimeout || !strings.Contains(err.Short(), "gap not visible before timeout") {
 		t.Fatalf("want a clear visibility timeout, got filled=%d err=%v", filled, err)
 	}
@@ -738,7 +745,7 @@ func TestRetryBarEnrichGapsQuestClearsAfterVisibleUpdate(t *testing.T) {
 		t.Fatalf("the clear must have been written: %v", d.execs)
 	}
 	// This process answers from its overlay: the range is no longer pending, and nothing is written again.
-	gaps, gapErr := New(d.stub()).BarEnrichGapsOf(context.Background(), ins.ID, "1m", BarEnrichLimit)
+	gaps, gapErr := d.queries().BarEnrichGapsOf(context.Background(), ins.ID, "1m", BarEnrichLimit)
 	if gapErr != nil || len(gaps) != 0 || d.count("INSERT INTO sranges_q") != writes {
 		t.Fatalf("after the clear: gaps=%v err=%v", gaps, gapErr)
 	}

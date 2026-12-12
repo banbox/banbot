@@ -277,9 +277,7 @@ func TestResampleAggregatesFamilyColumns(t *testing.T) {
 
 // The QuestDB bulk insert names the family's columns and writes NULL / zero by the family data.
 func TestQuestInsertUsesFamilyColumnsAndNulls(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 	for name, ins := range barFamilyTestIns {
 		fam := ins.BarFamily()
 		var gotSQL string
@@ -289,7 +287,7 @@ func TestQuestInsertUsesFamilyColumnsAndNulls(t *testing.T) {
 			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		}}
 		row := &DataSeries{Sid: ins.ID, TimeMS: 60_000, Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0, "my_ext": 7.0}}
-		if n, err := New(db).insertOHLCVRowsLocked(fam, "1m", []*DataSeries{row}); err != nil || n != 1 {
+		if n, err := storage.NewQueries(db).insertOHLCVRowsLocked(fam, "1m", []*DataSeries{row}); err != nil || n != 1 {
 			t.Fatalf("%s: insert n=%d err=%v", name, n, err)
 		}
 		cols := append([]string{"sid", "ts"}, fam.FieldNames()...)
@@ -325,6 +323,7 @@ func TestQuestInsertUsesFamilyColumnsAndNulls(t *testing.T) {
 // The write-after-read wait of an inserted bar probes the family table of the sid; when the row never becomes
 // visible it times out (the caller keeps its ins_kline recovery marker) and a suspended WAL names that table.
 func TestQuestKlineTimestampWaitUsesFamilyTable(t *testing.T) {
+	storage := testStorage(t, true)
 	stock := barFamilyTestIns[BarFamilyStock]
 	catalog := NewCatalog()
 	catalog.Cache(stock)
@@ -347,9 +346,9 @@ func TestQuestKlineTimestampWaitUsesFamilyTable(t *testing.T) {
 			}}
 		}}}, &tables
 	}
-	installQuestWaitScript(t, 3)
+	storage.opts.Visibility.Poll = adjPollScript(3)
 	db, tables := probe(false)
-	q := New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	q := storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	err := waitForQuestKlineTimestampVisible(context.Background(), q, stock.ID, "1m", 60_000)
 	if err == nil || err.Code != core.ErrTimeout {
 		t.Fatalf("expected a visibility timeout, got %v", err)
@@ -358,7 +357,7 @@ func TestQuestKlineTimestampWaitUsesFamilyTable(t *testing.T) {
 		t.Fatalf("WAL state probed for %v, want bar_stock_1m", *tables)
 	}
 	db, _ = probe(true)
-	q = New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	q = storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	err = waitForQuestKlineTimestampVisible(context.Background(), q, stock.ID, "1m", 60_000)
 	if err == nil || err.Code != core.ErrDbReadFail || !strings.Contains(err.Error(), "ALTER TABLE bar_stock_1m RESUME WAL") {
 		t.Fatalf("suspended WAL of the family table is not reported: %v", err)
@@ -389,10 +388,7 @@ func (db *barDelDB) CopyFrom(context.Context, pgx.Identifier, []string, pgx.Copy
 // DelKLines removes each sid from its own family table. A table is rewritten only after its source snapshot was
 // captured and verified: when that fails nothing is created, renamed or dropped and the rows stay.
 func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
-	withFreshCompactState(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, true)
 	stock, crypto := barFamilyTestIns[BarFamilyStock], barFamilyTestIns[BarFamilyCrypto]
 	catalog := NewCatalog()
 	catalog.Cache(stock)
@@ -419,7 +415,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 
 	// Below half of a table's rows: sranges already hide them, no rewrite.
 	db := newDB()
-	q := New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	q := storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	if err := q.DelKLines("1m", map[int32]bool{crypto.ID: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +426,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	// The stock sid holds most of bar_stock_1m: the rewrite starts, but the double cannot serve the source
 	// snapshot, so verification fails before any CTAS / RENAME / DROP.
 	db = newDB()
-	q = New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	q = storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	err := q.DelKLines("1m", map[int32]bool{crypto.ID: true, stock.ID: true})
 	if err == nil {
 		t.Fatal("a rewrite whose source snapshot cannot be captured succeeded")
@@ -448,8 +444,8 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	// WAL still applying on the family table: the delete waits (polls) and gives up without touching it.
 	db = newDB()
 	db.lag["bar_stock_1m"] = 1 << 30
-	installCompactWaitScript(t, 3)
-	q = New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	storage.opts.Visibility.Poll = adjPollScript(3)
+	q = storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	if err := q.DelKLines("1m", map[int32]bool{stock.ID: true}); err == nil {
 		t.Fatal("delete proceeded while the table's WAL was not applied")
 	}
@@ -459,7 +455,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 
 	// A sid the catalog no longer knows may live in any family: every family table is examined.
 	db = newDB()
-	q = New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	q = storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	if err := q.DelKLines("1m", map[int32]bool{600: true}); err == nil {
 		// 600 holds most of bar_crypto_1m, so its rewrite is attempted and stops at the snapshot.
 		t.Fatal("expected the crypto rewrite to stop at the snapshot")
@@ -467,7 +463,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	db = newDB()
 	delete(db.tables["bar_crypto_1m"], 600)
 	db.tables["bar_crypto_1m"][crypto.ID] = 100
-	q = New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	q = storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	if err := q.DelKLines("1m", map[int32]bool{777: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -478,9 +474,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 
 // On TimescaleDB the delete is one statement per family table of the sids.
 func TestDelKLinesPgDeletesFromFamilyTables(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = false
-	t.Cleanup(func() { IsQuestDB = oldQuest })
+	storage := testStorage(t, false)
 	stock, future := barFamilyTestIns[BarFamilyStock], barFamilyTestIns[BarFamilyFuture]
 	catalog := NewCatalog()
 	catalog.Cache(stock)
@@ -490,7 +484,7 @@ func TestDelKLinesPgDeletesFromFamilyTables(t *testing.T) {
 		stmts = append(stmts, sql)
 		return pgconn.NewCommandTag("DELETE 1"), nil
 	}}
-	q := New(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(LegacyKlineRuntimeOptions())
+	q := storage.NewQueries(db).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(testKlineOptions(storage))
 	if err := q.DelKLines("5m", map[int32]bool{stock.ID: true, future.ID: true}); err != nil {
 		t.Fatal(err)
 	}

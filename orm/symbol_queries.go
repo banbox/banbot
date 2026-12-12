@@ -60,8 +60,7 @@ func resolveQuerySymbolState(q *Queries, state *Catalog) (*Catalog, error) {
 }
 
 // EnsureListDates keeps listing-date discovery on the state bound to this
-// adapter. The package-level EnsureListDates function remains the legacy
-// facade for callers that still use a generated *Queries directly.
+// adapter, with the K-line runtime options bound to the query handle.
 func (q *CatalogQueries) EnsureListDates(exchange banexg.BanExchange, exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
