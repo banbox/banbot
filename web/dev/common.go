@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/banbox/banexg/errs"
@@ -50,6 +51,9 @@ func validateWebAuth(host, password string) error {
 // newScheduler wires the workspace scheduler to this server's database, directories and progress feed.
 func (s *DevServer) newScheduler() *sched.Scheduler {
 	return sched.New(sched.Deps{Ctx: s.ctx, Wg: &s.wg, Conn: s.Conn, Log: s.logger,
+		PrepareConfigs: func(configs map[string]string, paths []string) (string, []string, error) {
+			return runcfg.Prepare(s.parsePath, configs, paths)
+		}, LoadSpec: s.loadBacktestRunSpec,
 		DataDir: s.DataDir, StrategyDir: s.StrategyDir, BacktestDir: s.BacktestDir,
 		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: withResearchRuntime})
 }
@@ -98,6 +102,10 @@ func faultError(err error) error {
 		return fiber.NewError(fiber.StatusNotFound, fault.Msg)
 	case errors.Is(fault.Kind, sched.ErrConflict):
 		return fiber.NewError(fiber.StatusConflict, fault.Msg)
+	case errors.Is(fault.Kind, sched.ErrBusy):
+		return fiber.NewError(fiber.StatusTooManyRequests, fault.Msg)
+	case errors.Is(fault.Kind, sched.ErrUnavailable):
+		return fiber.NewError(fiber.StatusServiceUnavailable, fault.Msg)
 	default:
 		return fiber.NewError(fiber.StatusBadRequest, fault.Msg)
 	}

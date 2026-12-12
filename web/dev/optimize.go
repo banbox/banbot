@@ -2,9 +2,6 @@ package dev
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
-	"github.com/banbox/banbot/web/workspace/runcfg"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,10 +13,10 @@ import (
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/optimize"
 	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/gofiber/fiber/v2"
-	"gopkg.in/yaml.v3"
 )
 
 const optimizeMode = tasks.ModeOptimize
@@ -72,68 +69,18 @@ func (s *DevServer) optimizeSpec(req OptimizeRequest) (*config.RunSpec, error) {
 
 // SubmitOptimize supplies the same task ID to HTTP and in-process callers.
 func (s *DevServer) SubmitOptimize(ctx context.Context, req OptimizeRequest) (int64, error) {
-	if len(req.IdempotencyKey) > 128 {
-		return 0, fiber.NewError(fiber.StatusBadRequest, "idempotency key exceeds 128 bytes")
-	}
-	taskPath := ""
-	if req.IdempotencyKey != "" {
-		taskPath = fmt.Sprintf("key-%x", sha256.Sum256([]byte(req.IdempotencyKey)))
+	if len(req.IdempotencyKey) > 128 { // checked before the config files are read
+		return 0, faultError(&sched.Fault{Kind: sched.ErrInvalid, Msg: "idempotency key exceeds 128 bytes"})
 	}
 	spec, err := s.optimizeSpec(req)
 	if err != nil {
 		return 0, err
 	}
-	u := spec.Config()
-	indices := make([]int, 0, len(u.RunPolicy))
-	for i, policy := range u.RunPolicy {
-		if req.Strategy == "" || policy.Name == req.Strategy {
-			indices = append(indices, i)
-		}
-	}
-	if len(indices) == 0 {
-		return 0, fiber.NewError(fiber.StatusBadRequest, "no configured run_policy entries for this strategy")
-	}
-	selected := make([]*config.PolicyV2, 0, len(indices))
-	for _, i := range indices {
-		selected = append(selected, u.RunPolicy[i])
-	}
-	u.RunPolicy = selected
-	cfg, cfgErr := u.TimeSeriesConfig()
-	if cfgErr != nil {
-		return 0, fiber.NewError(fiber.StatusBadRequest, cfgErr.Short())
-	}
-	if err := runcfg.ValidateTimeSeries(cfg); err != nil {
-		return 0, fiber.NewError(fiber.StatusBadRequest, err.Error())
-	}
-	if len(cfg.Pairs) == 0 {
-		return 0, fiber.NewError(fiber.StatusBadRequest, "optimization requires configured pairs")
-	}
-	launch, err := optimize.PrepareLaunch(req, cfg)
+	job, err := optimize.BuildJob(spec, req, runcfg.ValidateTimeSeries)
 	if err != nil {
-		return 0, fiber.NewError(fiber.StatusBadRequest, err.Error())
+		return 0, faultError(err)
 	}
-	raw, err := spec.EffectiveYAML(false)
-	if err != nil {
-		return 0, err
-	}
-	var fields map[string]any
-	if err := yaml.Unmarshal(raw, &fields); err != nil {
-		return 0, err
-	}
-	policies, ok := fields["run_policy"].([]any)
-	if !ok || len(policies) <= indices[len(indices)-1] {
-		return 0, fmt.Errorf("effective run_policy entries are missing")
-	}
-	filtered := make([]any, 0, len(indices))
-	for _, i := range indices {
-		filtered = append(filtered, policies[i])
-	}
-	fields["run_policy"] = filtered
-	raw, err = yaml.Marshal(fields)
-	if err != nil {
-		return 0, err
-	}
-	return s.sched.EnqueueOptimize(ctx, sched.OptimizeJob{Config: cfg, TaskPath: taskPath, Raw: raw, Launch: launch})
+	return s.sched.EnqueueOptimize(ctx, job)
 }
 
 func (s *DevServer) listOptimizeTasks(ctx context.Context, in optListIn) (op.Page[OptimizeTask], error) {

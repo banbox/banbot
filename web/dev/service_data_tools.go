@@ -141,7 +141,7 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 			runErr = s.runDataTools(runCtx, deps, args)
 		}
 		if args.run != nil {
-			args.run.finish(runCtx.Err(), runErr)
+			args.run.Finish(runCtx.Err(), runErr)
 			s.publishHeavy("", 0)
 		}
 		if runErr != nil && runCtx.Err() == nil {

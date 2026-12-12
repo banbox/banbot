@@ -23,6 +23,7 @@ import (
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/pkg"
 	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/scriptrun"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/banbox/banbot/web/workspace/symbols"
 	"github.com/banbox/banbot/web/workspace/task/sched"
@@ -65,6 +66,7 @@ type DevServer struct {
 	cancel         context.CancelFunc
 	wg             sync.WaitGroup
 	sched          *sched.Scheduler
+	scriptRuns     *scriptrun.Runner
 	notify         chan *ormu.Task // the scheduler queue, kept as a field for the submitters and tests
 	reportOnce     sync.Once
 	reportSvc      *report.Service
@@ -133,6 +135,7 @@ func newDevServer(deps DevDeps) *DevServer {
 	s.initDeployment(deps.DeploymentConfig, deps.InspectPaper)
 	s.sched = s.newScheduler()
 	s.notify = s.sched.Queue()
+	s.scriptRuns = s.newScriptRunner()
 	return s
 }
 

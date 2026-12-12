@@ -6,6 +6,7 @@ package optimize
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 	utils2 "github.com/banbox/banexg/utils"
+	"gopkg.in/yaml.v3"
 )
 
 // MaxTrials bounds rounds x policy groups x rolling windows of one optimization.
@@ -251,4 +253,69 @@ func ReadDetail(dataDir string, task *ormu.Task, trial string) (json.RawMessage,
 	}
 	data, err := root.ReadFile(path)
 	return json.RawMessage(data), err
+}
+
+// BuildJob validates req against the loaded spec and returns the job to enqueue: the run_policy
+// entries of the requested strategy, their effective YAML and the launch plan. validate checks the
+// time-series config the way a backtest submission does. Failures are ErrInvalid faults, or plain
+// errors for an unusable effective configuration.
+func BuildJob(spec *config.RunSpec, req Request, validate func(*config.Config) error) (sched.OptimizeJob, error) {
+	bad := func(msg string) error { return &sched.Fault{Kind: sched.ErrInvalid, Msg: msg} }
+	if len(req.IdempotencyKey) > 128 {
+		return sched.OptimizeJob{}, bad("idempotency key exceeds 128 bytes")
+	}
+	taskPath := ""
+	if req.IdempotencyKey != "" {
+		taskPath = fmt.Sprintf("key-%x", sha256.Sum256([]byte(req.IdempotencyKey)))
+	}
+	u := spec.Config()
+	var indices []int
+	for i, policy := range u.RunPolicy {
+		if req.Strategy == "" || policy.Name == req.Strategy {
+			indices = append(indices, i)
+		}
+	}
+	if len(indices) == 0 {
+		return sched.OptimizeJob{}, bad("no configured run_policy entries for this strategy")
+	}
+	selected := make([]*config.PolicyV2, 0, len(indices))
+	for _, i := range indices {
+		selected = append(selected, u.RunPolicy[i])
+	}
+	u.RunPolicy = selected
+	cfg, cfgErr := u.TimeSeriesConfig()
+	if cfgErr != nil {
+		return sched.OptimizeJob{}, bad(cfgErr.Short())
+	}
+	if err := validate(cfg); err != nil {
+		return sched.OptimizeJob{}, bad(err.Error())
+	}
+	if len(cfg.Pairs) == 0 {
+		return sched.OptimizeJob{}, bad("optimization requires configured pairs")
+	}
+	launch, err := PrepareLaunch(req, cfg)
+	if err != nil {
+		return sched.OptimizeJob{}, bad(err.Error())
+	}
+	raw, err := spec.EffectiveYAML(false)
+	if err != nil {
+		return sched.OptimizeJob{}, err
+	}
+	var fields map[string]any
+	if err := yaml.Unmarshal(raw, &fields); err != nil {
+		return sched.OptimizeJob{}, err
+	}
+	policies, ok := fields["run_policy"].([]any)
+	if !ok || len(policies) <= indices[len(indices)-1] {
+		return sched.OptimizeJob{}, fmt.Errorf("effective run_policy entries are missing")
+	}
+	filtered := make([]any, 0, len(indices))
+	for _, i := range indices {
+		filtered = append(filtered, policies[i])
+	}
+	fields["run_policy"] = filtered
+	if raw, err = yaml.Marshal(fields); err != nil {
+		return sched.OptimizeJob{}, err
+	}
+	return sched.OptimizeJob{Config: cfg, TaskPath: taskPath, Raw: raw, Launch: launch}, nil
 }

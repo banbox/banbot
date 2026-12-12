@@ -2,12 +2,8 @@ package dev
 
 import (
 	"context"
-	"github.com/banbox/banbot/web/workspace/fail"
-	"os"
-	"path/filepath"
 
 	"github.com/banbox/banbot/opt/repro"
-	"github.com/banbox/banbot/orm/ormu"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -17,15 +13,7 @@ type btDeterminismArgs struct {
 }
 
 func (s *DevServer) getBacktestDeterminism(ctx context.Context, args btDeterminismArgs) (repro.Comparison, error) {
-	result, err := s.compareBacktestResults(ctx, args)
-	if err != nil {
-		return repro.Comparison{}, err
-	}
-	return result, nil
-}
-
-func (s *DevServer) compareBacktestResults(ctx context.Context, args btDeterminismArgs) (repro.Comparison, error) {
-	if args.LeftTaskID <= 0 || args.RightTaskID <= 0 || args.LeftTaskID == args.RightTaskID {
+	if args.LeftTaskID == args.RightTaskID {
 		return repro.Comparison{}, fiber.NewError(fiber.StatusBadRequest, "expected two distinct positive backtest task IDs")
 	}
 	qu, conn, connErr := s.Conn()
@@ -33,51 +21,14 @@ func (s *DevServer) compareBacktestResults(ctx context.Context, args btDetermini
 		return repro.Comparison{}, connErr
 	}
 	defer conn.Close()
-	baseDir, err := filepath.Abs(s.BacktestDir())
+	left, err := getBacktestTask(ctx, qu, args.LeftTaskID)
 	if err != nil {
 		return repro.Comparison{}, err
 	}
-	root, err := os.OpenRoot(baseDir)
+	right, err := getBacktestTask(ctx, qu, args.RightTaskID)
 	if err != nil {
 		return repro.Comparison{}, err
 	}
-	defer root.Close()
-	open := func(id int64) (*os.Root, error) {
-		task, err := getBacktestTask(ctx, qu, id)
-		if err != nil {
-			return nil, err
-		}
-		if task.Status != ormu.BtStatusDone {
-			return nil, fiber.NewError(fiber.StatusConflict, "both backtests must be complete")
-		}
-		taskDir, err := s.taskBaseDir(task)
-		if err != nil {
-			return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid backtest report location")
-		}
-		rel, err := filepath.Rel(baseDir, taskDir)
-		if err != nil {
-			return nil, err
-		}
-		report, err := root.OpenRoot(rel)
-		if err != nil {
-			return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "backtest report directory unavailable")
-		}
-		return report, nil
-	}
-	left, err := open(args.LeftTaskID)
-	if err != nil {
-		return repro.Comparison{}, err
-	}
-	defer left.Close()
-	right, err := open(args.RightTaskID)
-	if err != nil {
-		return repro.Comparison{}, err
-	}
-	defer right.Close()
-	comparison, err := repro.Compare(ctx, left.FS(), right.FS())
-	if err != nil {
-		return repro.Comparison{}, fiber.NewError(fiber.StatusUnprocessableEntity,
-			"unable to compare reports: "+fail.Bounded(err.Error()))
-	}
-	return comparison, nil
+	result, err := s.reports().Layout().Determinism(ctx, left, right)
+	return result, reportErr(err)
 }

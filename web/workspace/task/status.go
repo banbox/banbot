@@ -115,3 +115,55 @@ func WaitStatus(ctx context.Context, db *sql.DB, task *ormu.Task, updated sql.Nu
 		}
 	}
 }
+
+// RetrySuggestion tells an agent what to do next with a task in a given lifecycle stage.
+type RetrySuggestion struct {
+	Action  string `json:"action"`
+	Tool    string `json:"tool"`
+	AfterMS int64  `json:"after_ms,omitempty"`
+	Reason  string `json:"reason"`
+}
+
+// Retry suggests polling an active task and resubmitting (or rerunning a backtest of) a failed,
+// cancelled or interrupted one; nil for finished tasks.
+func Retry(mode, stage string) *RetrySuggestion {
+	switch stage {
+	case "queued", "running":
+		return &RetrySuggestion{Action: "poll", Tool: "get_task", AfterMS: 1000,
+			Reason: "Use the same task ID to check for updates."}
+	case "failed", "cancelled", "interrupted":
+		tool := "submit_backtest"
+		switch mode {
+		case ModeOptimize:
+			tool = "submit_optimize"
+		case ModeDownload:
+			tool = "submit_data_download"
+		}
+		reason := "Review the failure before submitting a replacement with a new idempotency key."
+		switch stage {
+		case "cancelled":
+			reason = "Submit with a new idempotency key to start a replacement."
+		case "interrupted":
+			if mode == ModeBacktest {
+				return &RetrySuggestion{Action: "rerun", Tool: "rerun_backtest", Reason: "Rerun from the saved configuration with a new idempotency key."}
+			}
+			reason = "The executor exited. Submit with a new idempotency key to start a replacement."
+		}
+		return &RetrySuggestion{Action: "resubmit", Tool: tool, Reason: reason}
+	}
+	return nil
+}
+
+// StampStatus adds the lifecycle fields of task to a task view: status, progress, stage, terminal
+// and the last update time (the creation time while queued without a log entry).
+func StampStatus(view map[string]any, task *ormu.Task, updated sql.NullInt64) {
+	stage, terminal := Lifecycle(task.Status)
+	view["status"], view["progress"], view["stage"], view["terminal"] = task.Status, task.Progress, stage, terminal
+	view["updated_at_ms"] = nil
+	if updated.Valid {
+		view["updated_at_ms"] = updated.Int64
+	} else if task.CreateAt > 0 && stage == "queued" {
+		view["updated_at_ms"] = task.CreateAt
+	}
+	view["retry_suggestion"] = Retry(task.Mode, stage)
+}

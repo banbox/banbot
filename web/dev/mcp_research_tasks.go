@@ -58,7 +58,7 @@ func (s *DevServer) researchTaskOps() []op.Op {
 	return []op.Op{
 		bind(s, mcpMeta("compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", op.Read),
 			func(ctx context.Context, in btDeterminismArgs) (repro.Comparison, error) {
-				comparison, err := s.compareBacktestResults(ctx, in)
+				comparison, err := s.getBacktestDeterminism(ctx, in)
 				if err != nil {
 					return repro.Comparison{}, mcpResearchTaskError(err, "comparison", "left_task_id,right_task_id")
 				}

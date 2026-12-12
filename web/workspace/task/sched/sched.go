@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banexg/errs"
@@ -38,6 +39,10 @@ type Deps struct {
 	Log func() *zap.Logger
 	// DataDir, StrategyDir and BacktestDir return the workspace directories handed to child processes.
 	DataDir, StrategyDir, BacktestDir func() string
+	// PrepareConfigs snapshots inline editor config files into a temp directory (the caller removes it).
+	PrepareConfigs func(configs map[string]string, paths []string) (dir string, files []string, err error)
+	// LoadSpec loads and preflights config files into a run spec, its summary config and effective YAML.
+	LoadSpec func(paths []string) (*config.RunSpec, *config.Config, []byte, error)
 	// Progress publishes the progress (0..1) of a backtest to connected clients.
 	Progress func(taskID int64, progress float64)
 	// Collect reads the finished report of a backtest task directory below the backtest root.
@@ -55,6 +60,7 @@ type Scheduler struct {
 	running map[int64]*exec.Cmd
 	cache   map[int64]*progressCache
 	queue   chan *ormu.Task
+	maint   maintenanceHost
 }
 
 type progressCache struct {
