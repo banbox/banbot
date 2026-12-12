@@ -1005,8 +1005,7 @@ func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 				exitTag = sl.Tag
 			} else {
 				exitTag = core.ExitTagStopLoss
-				od.UpdateProfits(o.rawOf(od, fill.CandidatePrice))
-				if od.ProfitRate >= 0 {
+				if o.stopExitIsGain(od, fill.CandidatePrice) {
 					exitTag = core.ExitTagSLTake
 				}
 			}
@@ -1373,6 +1372,23 @@ func (o *LocalOrderMgr) ohlcProfile() execution.OHLCProfile {
 	}
 	p.SlippageBps = o.runtimeCfg.slippageBps
 	return p
+}
+
+// stopExitIsGain reports whether a stop exit at candidatePrice (fed price space; v0.9.7 used the same price) is
+// not a loss: the price result in the order's direction minus entry and exit fees, as v0.9.7's ProfitRate. Ledger
+// funding and income are excluded, and the order's profit fields are left untouched.
+func (o *LocalOrderMgr) stopExitIsGain(od *ormo.InOutOrder, candidatePrice float64) bool {
+	gross := od.CalcProfit(o.rawOf(od, candidatePrice))
+	if gross == math.MaxFloat64 {
+		return false
+	}
+	fee := func(x *ormo.ExOrder) float64 {
+		if x == nil || math.IsNaN(x.FeeQuote) || math.IsInf(x.FeeQuote, 0) {
+			return 0
+		}
+		return x.FeeQuote
+	}
+	return gross-fee(od.Enter)-fee(od.Exit) >= 0
 }
 
 // rawOf converts a price of the fed price space to the raw price of the order's instrument.

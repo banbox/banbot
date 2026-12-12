@@ -289,3 +289,43 @@ func BenchmarkTSOHLCProfile(b *testing.B) {
 		b.Fatal("profile not evaluated")
 	}
 }
+
+// A stop without its own tag is labelled by the price result at the candidate price minus entry/exit fees
+// (v0.9.7); accumulated funding must not flip the sign.
+func TestStopExitTagIgnoresFunding(t *testing.T) {
+	const startMS = int64(1_700_000_040_000)
+	for _, test := range []struct {
+		name     string
+		slPrice  float64
+		funding  float64
+		enterFee float64
+		wantTag  string
+	}{
+		{"losing stop, positive funding", 95, 1000, 0, core.ExitTagStopLoss},
+		{"price gain but fee loss, positive funding", 100.5, 1000, 1, core.ExitTagStopLoss},
+		{"net gain, negative funding", 105, -1000, 0, core.ExitTagSLTake},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mgr := setupLocalCleanupTest(t, true, true)
+			mgr.runtimeCfg.legacyIntrabar = true
+			mgr.clock.SetTimeMS(startMS + 60_000)
+			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
+			od.Exit, od.ExitTag, od.Leverage = nil, "", 1
+			od.Enter.Symbol = od.Symbol
+			od.Enter.Price, od.Enter.Average = 100, 100
+			od.Enter.FeeQuote = test.enterFee
+			mgr.orderState().SetTask(mgr.Account, &ormo.BotTask{ID: 1})
+			od.TaskID = 1
+			od.BindState(mgr.orderState())
+			od.SetLedger(&ormo.OrderLedger{Funding: test.funding})
+			od.SetInfo(ormo.OdInfoStopLoss, &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: test.slPrice, Limit: test.slPrice}})
+			bar := &orm.SeriesOHLCV{Time: startMS, Open: 106, High: 110, Low: 90, Close: 100}
+			if err := mgr.tryFillTriggers(od, bar, "1m", 0); err != nil {
+				t.Fatal(err)
+			}
+			if od.ExitTag != test.wantTag {
+				t.Fatalf("exit tag=%q want %q (exit=%+v)", od.ExitTag, test.wantTag, od.Exit)
+			}
+		})
+	}
+}
