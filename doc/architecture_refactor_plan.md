@@ -32,7 +32,7 @@ banbot 的大方向是对的：显式 Runtime、单写者执行层、数据驱�
 
 | # | 主线 | 一句话终态 | 性能方向 |
 |---|---|---|---|
-| A | 单一内核 + 可插拔执行器 | 回测与实盘共用一个数据管线、一个订单门面、一个撮合、一个账本、一个存储实现 | 持平 ~ 提升 |
+| A | 单一内核 + 可插拔执行器 | 回测与实盘共用一个数据管线、一个订单门面、一个账本、一个存储实现；回测撮合因性能保持专用（见 §5.A） | 持平 ~ 提升 |
 | B | 显式依赖与状态模型 | 一个不可变 `Env`，加上各包自定义的窄 Deps；执行模式与账户形态用类型表达；零包级可变状态 | 提升（去值拷贝/`sync.Map`） |
 | C | 包边界重划 | 巨石包按领域拆为有编译期方向约束的子包；SDK 与引擎分离 | 中性 |
 | D | 注册表 + 编译期绑定 | 算子、opcode、RPC 路由、Web Operation、通知渠道、采样器统一走泛型 `Registry[T]`，运行期零字符串分派 | 提升 |
@@ -209,7 +209,7 @@ cmd → entry/cli → web → runtime → engine/{ts,factor} → biz | factor | 
 |---|---|---|---|
 | 数据管线 | watcher、provider、feeder 三处做补洞/聚合/闭合 | `data/pipeline.BarAssembler`：每个（品种, 周期）一个，输入源 bar，输出闭合 bar。回测 loader 和实盘 ingress 只负责产生源 bar，共用 `Emit` 出口。wait-bar 启发式作为实盘专用策略注入；`deferOpenBucket` 保留为批量合成策略 | DATA-1/5/9 |
 | 订单门面 | Local / Shared / Hub 三套管理器，投影和 TP 阶梯重复 | `TSOrderMgr = Projection（事件流折叠，纯函数分步） + Submitter`。共享账户、内嵌 Hub、远端 Hub 只是 execution 侧不同的 Port；检查点统一为 Hub journal | BIZ-1 |
-| 回测撮合 | `biz.LocalOrderMgr`、`execution.PaperAdapter`、`OHLCProfile` 三处 | `execution/sim` 唯一撮合；`SimBroker` 是它的使用方，构造期就确定回测模式，没有 `isLive/isEnvReal` 分支 | BIZ-2、EXE-4 |
+| 回测撮合 | 回测：`LocalOrderMgr` + `OHLCProfile`（bar 路径模型，float64，无持久化）；dry_run：`PaperAdapter`（实时盘口，dnum，SQLite journal）。会计内核 `Book`、`GuardFill`、`MarketState` 已共享 | **保持两条撮合与订单管理分离**（[match_decision.md](arch_review/match_decision.md)：回测改走 Paper 内存版约 +27%，落盘版约 16 倍，且语义无法表达）。只做零开销搬迁：`OHLCProfile`、`backtest_rules`、`MatchPendingGuarded` 迁入 `execution/sim`，`execution` 去掉 `orm` 依赖；`LocalOrderMgr` 改名 `SimBroker`，构造期确定回测模式，删除 `isLive/isEnvReal` 死分支 | BIZ-2、EXE-4（已修正） |
 | 账本 | `execution.Book`（dnum）、`factor/backtest.Book`（float64）、`opt` 报表 | `execution.Ledger` 接口加 dnum 实现，另有 float64 快速 sleeve 实现，两者共用同一套资金费/爆仓规则；指标统一到 `perf` | FAC-7、ENT-7 |
 | 执行存储 | SQLite 与 `memoryRead/Write`（93 个 case）双实现 | 领域 Repository，只保留单一 SQLite 实现（回测用 `:memory:`、synchronous=OFF、预编译语句）。只有当基准显示回测回退超过 10% 时才保留内存实现，且必须通过同一套契约测试 | EXE-2 |
 | 因子计算 | Session / Batch 双实现；`Run` / `Live` / `policy_run` 三个循环 | `OpDef.Step` 作为单一语义来源，Batch 默认重放 Step，`tav` 向量化作为 override；`Engine` 状态机（Init→feed→decide→execute→settle）供回放与实盘共用 | FAC-2/4/9 |
@@ -389,7 +389,7 @@ cmd → entry/cli → web → runtime → engine/{ts,factor} → biz | factor | 
 
 ### 阶段 2：单一内核（主线 A，加 E）
 - 存储：`Backend` 方言 → `qdbx` → `VersionedTable` → ILP（ORM-2/4/13/5）。
-- 执行：ledger 纯函数化与 Repository（EXE-3/2）→ `sim` 统一撮合（EXE-4、BIZ-2）→ 订单 FSM 表驱动（EXE-7）→ Hub 泛型 RPC（EXE-5）。
+- 执行：ledger 纯函数化与 Repository（EXE-3/2）→ 回测撮合迁入 `execution/sim`、`SimBroker` 去实盘分支（EXE-4、BIZ-2，撮合不与 Paper 合并）→ 订单 FSM 表驱动（EXE-7）→ Hub 泛型 RPC（EXE-5）。
 - 订单门面统一为 `TSOrderMgr`（BIZ-1），journal 一次性迁移或空仓切换。
 - 数据 `BarAssembler` 管线（DATA-1/5/9）。
 - 因子 `OpDef` 注册表与 Engine 状态机（FAC-2/4），统一 `Ledger`（FAC-7）。

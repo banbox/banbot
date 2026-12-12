@@ -4,17 +4,17 @@
 
 ## 撮合统一决策
 
-- 状态：调研中（任务 W1-MATCH）
+- 状态：已决策（W1-MATCH，见 [match_decision.md](match_decision.md)）：保持回测专用撮合与 dry_run Paper 撮合分离；第 2 波只做 `execution/sim` 纯搬迁与 `SimBroker` 去实盘分支。
 - 约束：回测效率优先；模拟实盘用本地撮合；若统一会损害回测性能，保持回测专用撮合与订单管理分离。
 
 ## 第 1 波（阶段 0 + 独立热路径）
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
-| W1-MATCH | biz 本地撮合 vs execution Paper/OHLCProfile（调研+基准，必要时共享纯撮合内核） | BIZ-2, EXE-4 | 进行中 | |
+| W1-MATCH | biz 本地撮合 vs execution Paper/OHLCProfile（调研+基准，必要时共享纯撮合内核） | BIZ-2, EXE-4 | 已合并 | refactor/w1-match 16760091 |
 | W1-INFRA | internal/archtest, internal/lock, internal/registry | XC-1/2/3 护栏, ENT-12 | 已合并 | refactor/w1-infra 64034cd4, 83e8eddb |
 | W1-DATA | data/（feeder/provider/spider 热路径、go-deadlock→internal/lock） | DATA-2, DATA-7 | 进行中 | |
-| W1-ORM | derive/、orm 读取热路径 | ORM-7, ORM-6 | 进行中 | |
+| W1-ORM | derive/、orm 读取热路径 | ORM-7, ORM-6 | 已合并 | refactor/w1-orm fdc9f1db, 482f0e57 |
 | W1-FACTOR | factor/ 顶层 Session 热路径与 helper 合并 | FAC-3(内部部分), FAC-13 | 进行中 | |
 | W1-BIZ | biz/ Trader 账户预解析、死代码、全局注册表 | BIZ-4, BIZ-13, BIZ-11, BIZ-6 | 进行中 | |
 | W1-STRAT | strat/、core/、com/ 热路径与残留全局 | FND-5, FND-7(部分), FND-6(Mode 枚举) | 进行中 | |
