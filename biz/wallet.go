@@ -187,7 +187,21 @@ func (w *BanWallets) bindRuntimeDeps(deps RuntimeDeps) {
 	}
 	if w.ledger != nil {
 		w.ledger.bind(deps.Symbols, w.runtimePrices, w.fx, w.logLedger)
+		w.ledger.isolatedMode = w.isolatedModeOf
 	}
+}
+
+// isolatedModeOf reports whether the contracts of ins run in isolated margin for this account
+// (config margin_mode: markets.<market> over accounts.<account> over the root).
+func (w *BanWallets) isolatedModeOf(ins *orm.Instrument) bool {
+	if w == nil || w.runtimeConfig == nil || ins == nil {
+		return false
+	}
+	cfg := w.runtimeConfig.View()
+	if cfg == nil {
+		return false
+	}
+	return cfg.MarginModeOf(w.Account, w.runtimeSymbols.MarketLabel(ins)) == config.MarginIsolated
 }
 
 func (w *BanWallets) logLedger(msg string, fields ...any) {
@@ -241,6 +255,7 @@ func (w *BanWallets) ensureLedger() (*AccountLedger, error) {
 		return nil, err
 	}
 	ledger.bind(w.runtimeSymbols, w.runtimePrices, w.fx, w.logLedger)
+	ledger.isolatedMode = w.isolatedModeOf
 	w.ledger = ledger
 	return ledger, nil
 }

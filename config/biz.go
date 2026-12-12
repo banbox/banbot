@@ -531,6 +531,7 @@ func (c *Config) Clone() *Config {
 		Name:                  c.Name,
 		Env:                   c.Env,
 		Leverage:              c.Leverage,
+		MarginMode:            c.MarginMode,
 		LimitVolSecs:          c.LimitVolSecs,
 		PutLimitSecs:          c.PutLimitSecs,
 		AccountPullSecs:       c.AccountPullSecs,

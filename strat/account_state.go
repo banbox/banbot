@@ -375,6 +375,32 @@ func (s *StratJob) effectiveMaxLeverage(req *EnterReq) float64 {
 	return 1
 }
 
+// MarginMode is the margin mode of the job's instrument for its account: "isolated" (every position reserves its
+// own margin, AvailableBalance = cash less reserved margins without unrealised profit, a position loses at most
+// its margin) or "cross" (positions share the equity, AvailableBalance = equity less initial margin). It is
+// config margin_mode (markets.<m> over accounts.<a> over the root, default cross). Fully paid instruments
+// (spot, stocks) have no margin: "" is returned for them.
+func (s *StratJob) MarginMode() string {
+	if s == nil || s.Ins == nil {
+		return ""
+	}
+	if rules := s.Rules(); rules.Known && !rules.Margined {
+		return ""
+	}
+	cfg, accounts, accountsMu := s.runtimeConfigAndAccounts()
+	if cfg == nil {
+		return config.MarginCross
+	}
+	if accountsMu != nil {
+		accountsMu.RLock()
+		defer accountsMu.RUnlock()
+	}
+	if accounts == nil {
+		accounts = cfg.Accounts
+	}
+	return config.ResolveMarginMode(cfg.MarginMode, accounts, cfg.Markets, s.effectiveAccountKey(), s.effectiveSymbols().MarketLabel(s.Ins))
+}
+
 func (s *StratJob) maxStakeAmount() float64 {
 	if s == nil {
 		return 0

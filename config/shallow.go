@@ -160,7 +160,7 @@ var marketListKeys = []string{"asset", "kind", "quote", "settle"}
 // normalizeMarketLayer rejects the removed single-venue keys and lets the list-valued market and policy fields
 // be written as one scalar (`quote: USDT`, `markets: crypto`).
 // marketKeys are the keys of a `markets.<label>` entry.
-var marketKeys = []string{"adjust", "asset", "broker", "data", "kind", "options", "profile", "quote", "roll", "rules", "settle", "type", "universe", "venue"}
+var marketKeys = []string{"adjust", "asset", "broker", "data", "kind", "margin_mode", "options", "profile", "quote", "roll", "rules", "settle", "type", "universe", "venue"}
 
 func normalizeMarketLayer(layer map[string]any) error {
 	// sorted, so a configuration with several removed keys always reports the same one

@@ -1,7 +1,9 @@
 package biz
 
 import (
+	"cmp"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/calendar"
@@ -266,6 +268,10 @@ func (o *OrderMgr) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64
 		return nil, err
 	}
 	orderID := od.Key() + "/out"
+	var reserved, held float64 // isolated margin: the margin reserved by the position and its quantity before the close
+	if li.isolated {
+		reserved, held = l.isolatedReserved(li, od.Short)
+	}
 	fill, fErr := l.FillExit(li, orderID, od.Short, qty, price, isMakerType(sub.OrderType), fillMS, status)
 	if fErr != nil && force && (rejectionOf(fErr) != nil || errors.Is(fErr, execution.ErrNotSellable)) {
 		code := rule.NotSellable.String()
@@ -296,6 +302,19 @@ func (o *OrderMgr) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64
 	ledger.ExitFees = ledger.ExitFees.Add(fill.Items)
 	ledger.Legs = append(ledger.Legs, fill.Legs...)
 	ledger.Income += fill.Accrued
+	if li.isolated && held > 0 {
+		// an isolated position loses at most the margin it reserved: the part of the loss beyond the closed share
+		// of that margin is credited back and counted in the order's profit
+		share := reserved * min(1, fill.Qty/held)
+		credit, cErr := l.CapLoss(li, fill.Realized, share, fillMS)
+		if cErr != nil {
+			return nil, errs.New(core.ErrRunTime, cErr)
+		}
+		if credit > 0 {
+			ledger.Income += credit
+			od.SetInfo("margin_cap", credit)
+		}
+	}
 	od.SetLedger(ledger)
 	o.settleApproxFunding(l, li, od, fillMS)
 	if ledger.Funding != 0 {
@@ -612,10 +631,46 @@ func (o *LocalOrderMgr) checkLiquidation() *errs.Error {
 	if w == nil || w.ledger == nil {
 		return nil
 	}
+	if err := o.liquidateIsolated(w.ledger); err != nil {
+		return err
+	}
 	due, v, ok := w.ledger.LiquidationDue()
 	if !ok || !due {
 		return nil
 	}
 	return errs.NewMsg(core.ErrLiquidation, "account %s liquidation: equity %s < maintenance margin %s %s",
 		o.Account, v.Equity.StringFixed(4), v.MaintMargin.StringFixed(4), v.Base)
+}
+
+// liquidateIsolated closes, at the last price, every isolated position whose own margin no longer covers its
+// maintenance requirement (exit tag liquidation). The account goes on: the loss of such a position was limited to
+// its margin when it closed (AccountLedger.CapLoss).
+func (o *LocalOrderMgr) liquidateIsolated(l *AccountLedger) *errs.Error {
+	due := l.IsolatedDue()
+	if len(due) == 0 {
+		return nil
+	}
+	sids := make(map[int64]bool, len(due))
+	for _, li := range due {
+		sids[int64(li.sid)] = true
+	}
+	openOds, lock := o.openOrders()
+	lock.Lock()
+	var hold []*ormo.InOutOrder
+	for _, od := range executionOpenOrders(openOds, o.executionDeps()) {
+		if sids[od.Sid] && od.Status < ormo.InOutStatusFullExit && od.Enter != nil && od.Enter.Filled > 0 {
+			hold = append(hold, od)
+		}
+	}
+	lock.Unlock()
+	if len(hold) == 0 {
+		return nil
+	}
+	slices.SortFunc(hold, func(a, b *ormo.InOutOrder) int { return cmp.Compare(a.ID, b.ID) })
+	req := &strat.ExitReq{Tag: core.ExitTagLiquidation, Dirt: core.OdDirtBoth, Force: true}
+	if err := o.ExitAndFill(hold, req); err != nil {
+		return err
+	}
+	o.Logger().Warn("isolated margin liquidation", zap.String("account", o.Account), zap.Int("orders", len(hold)))
+	return nil
 }

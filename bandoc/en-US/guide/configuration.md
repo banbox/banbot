@@ -54,6 +54,7 @@ This is a field reference template. Register `Demo` in your application and repl
 name: local  # Bot name, used to distinguish different bots in message notifications
 env: dry_run  # Field reference; see live environment/market restrictions below this template
 leverage: 2  # Leverage ratio, only valid in the futures market
+margin_mode: cross  # Contract margin mode: cross (default) / isolated; overridden by accounts.<name>.margin_mode and markets.<label>.margin_mode; spot ignores it
 limit_vol_secs: 5  # The expiration time for the order book price based on trading volume, in seconds, default is 10
 put_limit_secs: 180  # Expected fill horizon for submitting limit orders, seconds; runtime default is 180 (ignored on the execution live path)
 account_pull_secs: 60  # The interval in seconds for regularly updating account balance and positions, default is 60 seconds.
@@ -527,6 +528,9 @@ database:
 ```
 
 ## Important details configuration
+#### Margin mode
+The contract margin mode is `margin_mode` (`cross`, the default, or `isolated`), settable at the root, in `accounts.<name>` and in `markets.<label>` (each level overrides the previous); spot ignores it. Under isolated each position reserves its own margin, free funds do not count unrealised profit, a position loses at most its margin and only that position is liquidated. Semantics, live-trading limits and the effect on `AvailableBalance()` are in the [backtest guide](./backtest.md), "Margin mode".
+
 #### Configure single order amount
 The minimum order amount depends on the exchange and currency pair, and is usually listed on the exchange support page.
 

@@ -45,6 +45,10 @@ type MarketConfig struct {
 	Quote  []string `yaml:"quote,omitempty,flow" mapstructure:"quote"`
 	Settle []string `yaml:"settle,omitempty,flow" mapstructure:"settle"`
 
+	// MarginMode overrides margin_mode (cross | isolated) of the account for the contracts of this market. Empty =
+	// the account's / the root setting. Fully paid (spot-like) instruments ignore it.
+	MarginMode string `yaml:"margin_mode,omitempty" mapstructure:"margin_mode"`
+
 	// Adjust is the price adjustment of the market's bars at read time: none / pre / post. Empty = pre (dynamic
 	// forward adjustment: the newest bar is the raw, tradable price). Bars are always stored raw.
 	Adjust string `yaml:"adjust,omitempty" mapstructure:"adjust"`

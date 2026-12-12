@@ -186,6 +186,15 @@ charge_on_bomb: false
 
 回测中余额不足时，`detail.json` 会出现 `fundShortage`：`entryRejects`（因资金不足取消的入场，不出现在订单列表中）、`entryReduced`（按 `min_open_rate` 缩量开仓），`events` 记录前 1000 条明细。出现这些记录时，结果已受资金约束影响。
 
+### 保证金模式 `margin_mode`
+
+`margin_mode` 取 `cross`（全仓，默认）或 `isolated`（逐仓），只对合约（保证金）品种生效，现货、股票等全额支付品种忽略。优先级：`markets.<标签>.margin_mode` > `accounts.<名>.margin_mode` > 根级 `margin_mode` > `cross`。同一账户同一品种只有一种模式；不支持按单（`EnterReq`）或按策略切换。
+
+- 全仓：自由资金 = 权益 − 各持仓初始保证金，浮盈可用，爆仓按整个账户判定。
+- 逐仓（回测与本地账本）：每个持仓在开仓时从现金预留自己的保证金（成本 / 杠杆；入场手续费计入准入所需资金，成交时从现金扣除）；自由资金 = 现金 − 各持仓预留保证金，**不计浮动盈亏**；单个持仓亏损以其保证金为限，其保证金加浮动盈亏低于其维持保证金（沿用规则集的维持保证金/杠杆分档）时只强平该持仓（`exitTag: liquidation`），账户继续运行；超出保证金的亏损被记回订单盈亏（`info.margin_cap`）。手续费与资金费都从账户现金结算，不占用也不消耗持仓保证金。显式 `Amount` 的入场在两种模式下都受自由资金约束，不足时按 `min_open_rate` 缩量或拒绝。
+- 实盘：`prod` 经 banexg 的 `SetMarginMode` 在账户上线时（杠杆之前）设到交易所；交易所不支持切换则启动报错（`cross` 例外，视为交易所默认）。未配置 `margin_mode` 时不触碰交易所设置。`dry_run` 的模拟账户（execution 路径）只模拟全仓，配置 `isolated` 会在启动时报错；要看逐仓结果请用回测。
+- 策略里 `AvailableBalance()` 在逐仓下是现金扣预留保证金，在全仓下是权益扣初始保证金；`AccountEquity()` 两种模式都是现金加全部浮动盈亏。`s.MarginMode()` 返回 `"cross"`、`"isolated"`，全额支付品种返回空串。以 `AvailableBalance()`/`AccountEquity()` 定仓或满仓的策略在两种模式下结果会不同。
+
 ### 记账模型
 
 规则集与手数、T+N、费用的说明见[交易规则](./trading_rules.md)，报告字段见[回测报告](./reports.md)。

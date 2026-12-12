@@ -179,10 +179,18 @@ func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, s
 	if err != nil {
 		return key, err
 	}
+	marginMode, marginSet := cfg.ExplicitMarginMode(key.Account, label)
 	for _, unit := range units {
 		if unit.Leverage == 0 && !unit.Instrument.IsSpot() {
 			// the declared account leverage applies to margined instruments only
 			unit.Leverage = leverage
+		}
+		if marginSet && !unit.Instrument.IsSpot() && unit.MarginMode == "" {
+			// the venue's margin mode of a contract is the configured one; fully paid instruments ignore it
+			if marginMode == config.MarginIsolated && cfg.Env != core.RunEnvProd {
+				return key, fmt.Errorf("hub robot: margin_mode isolated is not supported in %s: the paper account of the execution path models cross margin only (use cross here, or run the backtest with isolated)", cfg.Env)
+			}
+			unit.MarginMode = marginMode
 		}
 		request.Instruments = append(request.Instruments, unit)
 	}

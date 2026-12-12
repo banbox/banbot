@@ -64,6 +64,7 @@ venues:
 # 才能自动推导，否则必须填写。
 base_currency: USDT
 leverage: 2  # 杠杆倍数，仅期货合约市场有效
+margin_mode: cross  # 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略
 limit_vol_secs: 5  # 按成交量取订单簿价格的过期时间，单位：秒，默认10
 put_limit_secs: 180  # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认180（execution 实盘路径忽略）
 account_pull_secs: 60  # 定期更新账户余额和持仓的间隔秒数，默认60秒

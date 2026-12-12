@@ -25,10 +25,12 @@ type Rules struct {
 	// AdjustableLeverage tells that the leverage of an order is the caller's choice (EnterReq.Leverage, account
 	// leverage). Elsewhere (fully paid instruments, fixed margin rates) leverage is ignored.
 	AdjustableLeverage bool
-	MaxLeverage        float64 // 0 = unknown
-	PriceLimit         bool    // the exchange locks the price at daily limits
-	LimitUpPct         float64 // regular daily band as a fraction of the reference price, 0 = unknown
-	LimitDownPct       float64
+	// Margined tells that positions are margined (contracts); false for fully paid instruments, which ignore margin_mode.
+	Margined     bool
+	MaxLeverage  float64 // 0 = unknown
+	PriceLimit   bool    // the exchange locks the price at daily limits
+	LimitUpPct   float64 // regular daily band as a fraction of the reference price, 0 = unknown
+	LimitDownPct float64
 }
 
 // jobFacts caches the Rules view for the rule set it was built from.
@@ -42,7 +44,7 @@ func rulesOf(rs *rule.RuleSet) Rules {
 	out := Rules{Known: true, ShortAllowed: rs.ShortAllowed(), SellLockDays: rs.SellLockDays(),
 		Lot: size.Lot, QtyStep: size.QtyStep, MinQty: size.MinQty, MinNotional: size.MinNotional, Tick: size.Tick,
 		Multiplier: rs.Multiplier(), Inverse: rs.Inverse(), Fractional: size.Fractional,
-		AdjustableLeverage: margin.Mode == "leverage", PriceLimit: trade.PriceLimit == "lock",
+		AdjustableLeverage: margin.Mode == "leverage", Margined: margin.Mode != "cash", PriceLimit: trade.PriceLimit == "lock",
 		LimitUpPct: trade.LimitUpPct, LimitDownPct: trade.LimitDownPct}
 	if out.AdjustableLeverage {
 		out.MaxLeverage = margin.MaxLeverage
@@ -76,7 +78,7 @@ func (s *StratJob) Rules() Rules {
 	}
 	return Rules{Multiplier: mult, Inverse: s.Ins.Inverse, Lot: s.Ins.Lot, MinQty: s.Ins.MinQty, Tick: s.Ins.Tick,
 		Fractional: s.Ins.Fractional, ShortAllowed: s.Ins.Kind != orm.KindSpot,
-		AdjustableLeverage: s.Ins.Kind != orm.KindSpot && s.Ins.Kind != "", MaxLeverage: s.Ins.MaxLeverage}
+		AdjustableLeverage: s.Ins.Kind != orm.KindSpot && s.Ins.Kind != "", Margined: s.Ins.Kind != orm.KindSpot && s.Ins.Kind != "", MaxLeverage: s.Ins.MaxLeverage}
 }
 
 // ---- calendar and session helpers ----

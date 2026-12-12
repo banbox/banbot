@@ -20,7 +20,7 @@
 | `strat/common.go` | 进程级静态策略注册表（`RegisterStrategy`/`GetStrategyFactory`，`State` 创建时快照工厂）、`CheckPolicy`（无 Runtime 的 policy 校验）、工厂参数错误包装、`UpdateOrders`/`InitBar`、`CheckCustomExits`、订单事件 `FireOdChangeWithState`、历史订单与 Job 评分（`CalcJobScoresWithState`）、fail-open 计数 |
 | `strat/base.go` | `StratJob` 开单/平仓校验与入队（`OpenOrder`/`openOrder`、`CloseOrders`/`closeOrders`）、仓位查询、`SetAllStopLoss`、回撤平仓 `drawDownExit`、自定义退出 `customExit` |
 | `strat/script_strat.go` | 脚本策略适配（`js:<name>`）：`StrategyResolver` 前缀工厂、`ScriptSource`/`ScriptRegistrySource`、固定闭包回调（`onData/onBar/onOrder/onCheckExit`）、意图→`EnterReq/ExitReq` 入队、`ctx.ta` 指标表（`RegisterScriptTA`）；见下文“脚本策略” |
-| `strat/account_state.go` | `StratJob` 只读账户状态（`AccountEquity`、`AvailableBalance`、`AccountDrawdown`）、`FuncAccountMetrics` 绑定与峰值净值（HWM）跟踪 |
+| `strat/account_state.go` | `StratJob` 只读账户状态（`AccountEquity`、`AvailableBalance`、`AccountDrawdown`、`MarginMode`：`margin_mode` 的解析结果，全额支付品种为空）、`FuncAccountMetrics` 绑定与峰值净值（HWM）跟踪 |
 | `strat/intraday_session.go` | 按 `StratJob` 隔离的无前视日内会话与多日区间组件：`OpeningRangeTracker`/`StratJob.OpeningRange(WithOpts)`、`SessionRangeTracker`/`StratJob.SessionRange`、`PrevPeriodTracker`/`StratJob.PrevDayOHLC`/`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` |
 | `strat/execution_state.go` | Job 执行状态（`executionStateMu`）、请求队列（`enqueueEntry/Exit`、`DrainOrderRequests`）、订单处理互斥（`Begin/FinishOrderProcessing`）、`ProcessRuntimeOrders`、`WithOrderEvent`（CommandID 派生） |
 | `strat/main.go` | Job 生命周期：`LoadStratJobsWithState`（加载、轮换、info 订阅注册）、`ExitStratJobsWithState`、`ensureStratJobWith*`、`resetJobsWithState*`、`FinalizePairRotation`、WS 订阅注册（`RegisterWsJob`、`regWsJobWithState`） |
@@ -80,7 +80,7 @@
 | 规则 | `job.Rules() Rules` | `ShortAllowed`、`SellLockDays`（T+N）、`Lot/QtyStep/MinQty/MinNotional/Tick`、`Multiplier/Inverse/Fractional`、`AdjustableLeverage/MaxLeverage`、`PriceLimit/LimitUpPct/LimitDownPct`；`Known=false` 表示无规则集 |
 | 日历 | `job.Cal() *calendar.Calendar`、`TradingDay() (int32, bool)`、`IsOpen() bool`、`MinutesSinceOpen()`/`MinutesToClose() (float64, bool)` | 品种自己的交易日历；全天候市场 `Cal()=calendar.FullDay`、两个分钟数 `ok=false` |
 | 持仓 | `job.Exposure() (Exposure, bool)` | 账本多/空：`Qty/Sellable/Today/Yesterday/AvgCost/Unrealized/UnrealizedBase`，`Currency/Base/Mark/BaseKnown`，`Net()`；真实账户无账本时 `ok=false` |
-| 订单持仓（策略视角） | `job.LongOrders/ShortOrders`、`Position(dirt, tag)`、`PositionAvgPrice`、`GetOrders(dirt)`、`AccountEquity/AvailableBalance/AccountDrawdown`（基础货币） | 订单列表口径，与账本持仓分开 |
+| 订单持仓（策略视角） | `job.LongOrders/ShortOrders`、`Position(dirt, tag)`、`PositionAvgPrice`、`GetOrders(dirt)`、`AccountEquity/AvailableBalance/AccountDrawdown`（基础货币；`AvailableBalance` 全仓为权益减初始保证金，逐仓为现金减预留保证金，见 05） | 订单列表口径，与账本持仓分开 |
 | 下单 | `OpenOrder(*EnterReq)`、`CloseOrders(*ExitReq)` | `LegalCost/CostRate/RiskRate/stake_amount` 为**账户基础货币**金额，框架换算数量；`Amount` 为数量；`Leverage` 仅 `AdjustableLeverage` 品种有效；仅格式错误返回 `error`，业务拒绝走 `EvtOrderRejected` |
 | 事件 | `TradeStrat.OnEvent(job, *Event)` | `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`；`Event{Kind, TimeMS, Day, Corp *orm.AdjEvent, Reject *Rejection}`；回测与实盘同序，预热不投递 |
 | 拒单原因 | `Rejection.Reason`（`State.RejectCounts()` 按原因计数） | `rule.Reason` 码：`below_lot/below_min_qty/below_min_notional/no_short/not_sellable/exceeds_sellable/suspended/close_only/limit_up/limit_down/bad_input`；框架码：`fx_unavailable/value_unavailable/insufficient_funds/rounds_to_zero` |

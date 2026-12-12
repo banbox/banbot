@@ -67,6 +67,7 @@ type blVariant struct {
 	wallet  map[string]float64 // nil = 20000 USDT
 	lever   float64            // 0 = 5
 	funding bool               // feed a real funding_rate series every 8h
+	margin  string             // margin_mode of the run ("" = unset: cross)
 }
 
 var blCur blVariant
@@ -425,6 +426,7 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 		BaseCurrency:       blQuote(),
 		StakeAmount:        200,
 		Leverage:           lever,
+		MarginMode:         blCur.margin,
 		OpenVolRate:        1,
 		BTNetCost:          15,
 		BTSlippageBps:      2,
@@ -759,4 +761,65 @@ func BenchmarkBacktestBaseline(b *testing.B) {
 		blRun(b, bars, false)
 	}
 	b.ReportMetric(float64(len(bars)), "bars/op")
+}
+
+// TestBacktestMarginModeCrossParity runs the baseline workloads with margin_mode set to cross explicitly and
+// compares them with the golden results recorded before margin_mode existed: cross must not change a thing.
+func TestBacktestMarginModeCrossParity(t *testing.T) {
+	t.Run("linear", func(t *testing.T) {
+		blWith(blVariant{name: "linear_cross", margin: config.MarginCross}, func() {
+			res := blRun(t, blGenBars(), true)
+			orders := strings.Count(res.orders, "\n")
+			blCompareGolden(t, "summary.golden", fmt.Sprintf("orders=%d\n%s", orders, res.equity))
+			blCompareGolden(t, "orders.golden.gz", res.orders)
+		})
+	})
+	for _, v := range blVariants {
+		if v.name == "spot" {
+			continue
+		}
+		t.Run(v.name, func(t *testing.T) {
+			v.margin = config.MarginCross
+			blWith(v, func() {
+				res := blRun(t, blGenBars(), true)
+				orders := strings.Count(res.orders, "\n")
+				blCompareGolden(t, v.name+".summary.golden", fmt.Sprintf("orders=%d\n%s", orders, res.equity))
+				blCompareGolden(t, v.name+".orders.golden.gz", res.orders)
+			})
+		})
+	}
+	// spot ignores margin_mode: isolated gives the recorded spot results too
+	t.Run("spot_ignores_isolated", func(t *testing.T) {
+		v := blVariants[0]
+		v.margin = config.MarginIsolated
+		blWith(v, func() {
+			res := blRun(t, blGenBars(), true)
+			orders := strings.Count(res.orders, "\n")
+			blCompareGolden(t, v.name+".summary.golden", fmt.Sprintf("orders=%d\n%s", orders, res.equity))
+			blCompareGolden(t, v.name+".orders.golden.gz", res.orders)
+		})
+	})
+}
+
+// TestBacktestMarginModeIsolatedRuns drives the whole workload on a small account in isolated margin, where the
+// funds are the cash less the reserved margins: it is deterministic, trades, and takes different entries than the
+// cross model that counts unrealised profit.
+func TestBacktestMarginModeIsolatedRuns(t *testing.T) {
+	wallet := map[string]float64{"USDT": 600}
+	bars := blGenBars()
+	var cross, iso blResult
+	blWith(blVariant{name: "linear_cross_small", margin: config.MarginCross, wallet: wallet}, func() { cross = blRun(t, bars, true) })
+	blWith(blVariant{name: "linear_isolated_small", margin: config.MarginIsolated, wallet: wallet}, func() {
+		iso = blRun(t, bars, true)
+		again := blRun(t, bars, true)
+		if blDiff(t, "rerun orders", again.orders, iso.orders)+blDiff(t, "rerun equity", again.equity, iso.equity) > 0 {
+			t.Fatal("isolated workload is not deterministic")
+		}
+	})
+	if n := strings.Count(iso.orders, "\n"); n < 100 {
+		t.Fatalf("isolated workload produced only %d orders", n)
+	}
+	if cross.orders == iso.orders {
+		t.Fatal("isolated and cross runs of a constrained account are identical: margin_mode has no effect")
+	}
 }

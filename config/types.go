@@ -39,6 +39,7 @@ type Config struct {
 	Name                  string                            `yaml:"name,omitempty" mapstructure:"name"`
 	Env                   string                            `yaml:"env,omitempty" mapstructure:"env"`
 	Leverage              float64                           `yaml:"leverage,omitempty" mapstructure:"leverage"`
+	MarginMode            string                            `yaml:"margin_mode,omitempty" mapstructure:"margin_mode"` // cross (default) | isolated; accounts.<n>.margin_mode and markets.<m>.margin_mode override it
 	LimitVolSecs          int                               `yaml:"limit_vol_secs,omitempty" mapstructure:"limit_vol_secs"`
 	PutLimitSecs          int                               `yaml:"put_limit_secs,omitempty" mapstructure:"put_limit_secs"`
 	AccountPullSecs       int                               `yaml:"account_pull_secs,omitempty" mapstructure:"account_pull_secs"`
@@ -382,6 +383,7 @@ type AccountConfig struct {
 	StakePctAmt   float64                  `yaml:"-"`                                                    // The amount currently allowed when billing by percentage按百分比开单时，当前允许的金额
 	MaxStakeAmt   float64                  `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt"` // Maximum amount allowed for a single transaction 允许的单笔最大金额
 	Leverage      float64                  `yaml:"leverage,omitempty" mapstructure:"leverage"`
+	MarginMode    string                   `yaml:"margin_mode,omitempty" mapstructure:"margin_mode"` // overrides the root margin_mode for this account
 	MaxPair       int                      `yaml:"max_pair,omitempty" mapstructure:"max_pair"`
 	MaxOpenOrders int                      `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders"`
 	RPCChannels   []map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels"`

@@ -52,6 +52,7 @@ Web 默认使用浏览器所在设备的本地时区，可在设置或 K 线图�
 name: local  # 机器人名称，用于在消息通知中区分不同机器人
 env: dry_run  # 字段参考；默认实时入口的环境/市场限制见模板后的说明
 leverage: 2  # 杠杆倍数，仅期货合约市场有效
+margin_mode: cross  # 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略
 limit_vol_secs: 5  # 按成交量取订单簿价格的过期时间，单位：秒，默认10
 put_limit_secs: 180  # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认180（execution 实盘路径忽略）
 account_pull_secs: 60  # 定期更新账户余额和持仓的间隔秒数，默认60秒
@@ -524,6 +525,9 @@ database:
 ```
 
 ## 重要细节配置
+#### 保证金模式
+合约保证金模式由 `margin_mode`（`cross` 全仓默认 / `isolated` 逐仓）配置，可在根级、`accounts.<名>` 与 `markets.<标签>` 三级设置，优先级依次升高；现货忽略。逐仓下每个持仓预留自己的保证金、自由资金不计浮盈、单仓亏损以其保证金为限并只强平该持仓。语义、实盘限制与对 `AvailableBalance()` 的影响见[回测指南](./backtest.md)「保证金模式」。
+
 #### 配置单笔订单金额
 最低开单金额取决于交易所和货币对，通常会列在交易所支持页面上。
 

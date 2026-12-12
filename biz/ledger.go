@@ -64,6 +64,10 @@ type AccountLedger struct {
 	// margined counts instruments registered with a margin (non-cash) model: accounts without one are never
 	// liquidated and skip the per-bar check.
 	margined int
+	// isolatedMode says whether the contracts of an instrument run in isolated margin (config margin_mode); nil =
+	// cross. isolated counts the registered isolated instruments: only then the per-position checks run.
+	isolatedMode func(ins *orm.Instrument) bool
+	isolated     int
 	// clockMS is the latest time the ledger was asked about due settlement events (the start of the bar being
 	// processed): an instrument registered later starts its calendar there.
 	clockMS int64
@@ -75,16 +79,18 @@ type AccountLedger struct {
 
 // ledgerInst is a catalog instrument registered in the ledger.
 type ledgerInst struct {
-	sid    int32
-	id     string // ledger identity: the decimal sid
-	ins    *orm.Instrument
-	inst   execution.Instrument
-	rules  *rule.RuleSet
-	step   float64
-	cash   bool // fully paid (spot model): no margin, never liquidated
-	settle string
-	cal    *calendar.Calendar
-	calID  string
+	sid   int32
+	id    string // ledger identity: the decimal sid
+	ins   *orm.Instrument
+	inst  execution.Instrument
+	rules *rule.RuleSet
+	step  float64
+	cash  bool // fully paid (spot model): no margin, never liquidated
+	// isolated: the position reserves its own margin from the cash and is liquidated alone (margin_mode isolated).
+	isolated bool
+	settle   string
+	cal      *calendar.Calendar
+	calID    string
 	// leverage is the leverage of the last order that opened a position: the initial margin of the
 	// position is computed with it (0 = the rule's default).
 	leverage float64
@@ -318,6 +324,10 @@ func (l *AccountLedger) Instrument(sid int32) (*ledgerInst, error) {
 	l.order = append(l.order, li)
 	if !li.cash {
 		l.margined++
+		if l.isolatedMode != nil && li.bond == nil && li.under == nil && !inst.IsOption() && l.isolatedMode(ins) {
+			li.isolated = true
+			l.isolated++
+		}
 	}
 	l.emitter.Track(execution.SettleInstrument{ID: id, CalendarID: calID, Calendar: cal, Rules: rs, ExpiryMS: inst.ExpiryMS, DelistMS: ins.DelistMs,
 		Bond: inst.Bond, Option: inst.Option})
@@ -460,8 +470,13 @@ func (l *AccountLedger) exposure(each func(li *ledgerInst, margin, unrealized, h
 				held += float64(side) * value
 				continue
 			}
-			margin += li.rules.InitMargin(side, mark, qty, li.leverage)
 			cost := sp.Cost.InexactFloat64()
+			if li.isolated {
+				// the margin reserved when the position was opened: it does not follow the mark
+				margin += li.reservedMargin(side, cost, qty)
+			} else {
+				margin += li.rules.InitMargin(side, mark, qty, li.leverage)
+			}
 			if li.rules.Inverse() {
 				unrealized += float64(side) * (cost - value)
 			} else {
@@ -477,6 +492,9 @@ func (l *AccountLedger) exposure(each func(li *ledgerInst, margin, unrealized, h
 // market value of fully paid holdings and the initial margin of margined positions (at each position's
 // leverage). Margin is pooled across currencies at the FX provider's rates. ok is false when the account
 // cannot be valued; the amount is then the last known one.
+//
+// Isolated positions (margin_mode isolated) reserve the margin they were opened with and their unrealised
+// profit or loss is left out: free funds = cash - reserved margins (+ the unrealised result of cross positions).
 func (l *AccountLedger) FreeFunds() (float64, bool) {
 	if l.freeVer == l.ver && l.ver != 0 {
 		return l.free, l.freeOK
@@ -488,13 +506,17 @@ func (l *AccountLedger) FreeFunds() (float64, bool) {
 	}
 	free := v.Equity.InexactFloat64()
 	l.fx.priced = false
-	if !l.exposure(func(li *ledgerInst, margin, _, held float64) {
+	if !l.exposure(func(li *ledgerInst, margin, unrealized, held float64) {
 		rate, known := l.Rate(li.settle, l.base)
 		if !known {
 			ok = false
 			return
 		}
 		free -= (margin + held) * rate
+		if li.isolated {
+			// the open profit or loss of an isolated position is neither spendable nor charged until it closes
+			free -= unrealized * rate
+		}
 	}) {
 		ok = false
 	}
@@ -1113,6 +1135,9 @@ func (l *AccountLedger) ApplyCash(li *ledgerInst, kind execution.EventKind, amou
 // LiquidationDue reports whether the account's equity no longer covers the maintenance margin of its
 // margined positions (AccountValue.LiquidationDue). Accounts holding only fully paid instruments are never
 // liquidated. An unavailable value is not a decision: ok is false and the caller must not liquidate.
+//
+// Isolated positions are not part of this test: each is judged alone (IsolatedDue) and the account is judged on
+// the cash and the cross positions that remain once their reserved margins and results are set aside.
 func (l *AccountLedger) LiquidationDue() (due bool, value execution.AccountValue, ok bool) {
 	if l.margined == 0 {
 		return false, execution.AccountValue{}, true
@@ -1121,8 +1146,125 @@ func (l *AccountLedger) LiquidationDue() (due bool, value execution.AccountValue
 	if err != nil || !v.Available {
 		return false, v, false
 	}
-	due, err = v.LiquidationDue()
-	return due, v, err == nil
+	if l.isolated == 0 {
+		due, err = v.LiquidationDue()
+		return due, v, err == nil
+	}
+	pool, maint, ok := l.crossPool(v)
+	if !ok {
+		return false, v, false
+	}
+	due = maint > 0 && pool < maint
+	v.Equity, v.MaintMargin = dnum.NewFromFloat(pool), dnum.NewFromFloat(maint)
+	return due, v, true
+}
+
+// crossPool is the equity and the maintenance margin of the cross part of an account that also holds isolated
+// positions: the equity less what the isolated positions reserve and have gained or lost, and the maintenance
+// margin of the cross positions alone.
+func (l *AccountLedger) crossPool(v execution.AccountValue) (pool, maint float64, ok bool) {
+	pool, maint = v.Equity.InexactFloat64(), v.MaintMargin.InexactFloat64()
+	rated, crossOpen := true, false
+	valued := l.exposure(func(li *ledgerInst, margin, unrealized, _ float64) {
+		if !li.isolated {
+			crossOpen = crossOpen || !li.cash
+			return
+		}
+		rate, known := l.Rate(li.settle, l.base)
+		if !known {
+			rated = false
+			return
+		}
+		pool -= (margin + unrealized) * rate
+		maint -= l.maintOf(li) * rate
+	})
+	if !crossOpen {
+		maint = 0 // nothing is margined across the account: no account-wide requirement (not a rounding residue)
+	}
+	return pool, maint, valued && rated
+}
+
+// maintOf is the maintenance margin of the instrument's open positions at the current mark, in its settlement
+// currency.
+func (l *AccountLedger) maintOf(li *ledgerInst) float64 {
+	mark := l.markOf(li)
+	if !(mark > 0) {
+		return 0
+	}
+	posLong, posShort := l.book.Sides(li.id)
+	var total float64
+	for k, steps := range [2]int64{posLong.Total(), posShort.Total()} {
+		if steps == 0 {
+			continue
+		}
+		side := rule.Buy
+		if k == 1 {
+			side = rule.Sell
+		}
+		total += li.rules.MaintMargin(side, mark, li.inst.Quantity(steps))
+	}
+	return total
+}
+
+// reservedMargin is the margin an isolated position of qty (cost basis cost, in the settlement currency)
+// reserved: the initial margin at its average entry price and the leverage it was opened with.
+func (li *ledgerInst) reservedMargin(side rule.Side, cost, qty float64) float64 {
+	unit := li.rules.Notional(1, qty)
+	if !(unit > 0) || !(cost > 0) {
+		return 0
+	}
+	price := cost / unit
+	if li.rules.Inverse() {
+		price = unit / cost
+	}
+	return li.rules.InitMargin(side, price, qty, li.leverage)
+}
+
+// IsolatedDue lists the isolated instruments with an open position whose own margin no longer covers its
+// maintenance requirement: reserved margin + unrealised result < maintenance margin at the mark. Positions that
+// cannot be valued (no mark or rate) are skipped.
+func (l *AccountLedger) IsolatedDue() []*ledgerInst {
+	if l.isolated == 0 {
+		return nil
+	}
+	var due []*ledgerInst
+	l.exposure(func(li *ledgerInst, margin, unrealized, _ float64) {
+		if li.isolated && margin+unrealized < l.maintOf(li) {
+			due = append(due, li)
+		}
+	})
+	return due
+}
+
+// isolatedReserved is the margin the position of li on one side reserved and its quantity, in the settlement
+// currency.
+func (l *AccountLedger) isolatedReserved(li *ledgerInst, short bool) (margin float64, qty float64) {
+	posLong, posShort := l.book.Sides(li.id)
+	sp, side := posLong, rule.Buy
+	if short {
+		sp, side = posShort, rule.Sell
+	}
+	steps := sp.Total()
+	if steps == 0 {
+		return 0, 0
+	}
+	qty = li.inst.Quantity(steps)
+	return li.reservedMargin(side, sp.Cost.InexactFloat64(), qty), qty
+}
+
+// CapLoss credits back what an isolated position lost beyond its margin: the account never loses more than the
+// position reserved. realized is the result the closing fill booked (negative = loss), share the part of the
+// position's reserved margin the fill closed. It returns the credited amount (0 when the loss is within the
+// margin).
+func (l *AccountLedger) CapLoss(li *ledgerInst, realized, share float64, atMS int64) (float64, error) {
+	excess := -realized - share
+	if !li.isolated || !(excess > share*1e-9+1e-12) {
+		return 0, nil
+	}
+	if err := l.Deposit(li.settle, excess, atMS); err != nil {
+		return 0, err
+	}
+	return excess, nil
 }
 
 // ---- replay of recorded orders (reports) ----

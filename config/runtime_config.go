@@ -99,6 +99,9 @@ func (c *Config) NormalizeRuntime() *errs.Error {
 	if err := c.NormalizeMarkets(); err != nil {
 		return err
 	}
+	if err := c.normalizeMarginModes(); err != nil {
+		return errs.NewMsg(core.ErrBadConfig, "%s", err.Error())
+	}
 	for _, item := range []struct {
 		value    *int
 		fallback int

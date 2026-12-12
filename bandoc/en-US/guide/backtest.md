@@ -187,6 +187,15 @@ With `charge_on_bomb: false`, margin liquidation or depleted equity ends normall
 
 When the balance runs short during a backtest, `detail.json` contains `fundShortage`: `entryRejects` (entries cancelled for lack of funds; they do not appear in the order list) and `entryReduced` (entries opened at a reduced size under `min_open_rate`); `events` keeps the first 1000 details. When these records appear, the result was shaped by the funding constraint.
 
+### Margin mode `margin_mode`
+
+`margin_mode` is `cross` (default) or `isolated`. It applies to margined (contract) instruments only; spot, stocks and other fully paid instruments ignore it. Precedence: `markets.<label>.margin_mode` > `accounts.<name>.margin_mode` > root `margin_mode` > `cross`. An instrument of an account has one mode; it cannot be switched per order (`EnterReq`) or per strategy.
+
+- Cross: free funds = equity - initial margin of all positions, unrealised profit counts, liquidation is decided for the whole account.
+- Isolated (backtest and the local ledger): each position reserves its own margin from cash when opened (cost / leverage; the entry fee counts toward the funds an entry needs and is deducted from cash on fill); free funds = cash - reserved margins and **unrealised PnL is not counted**. A position can lose at most its margin; when its margin plus open PnL falls below its maintenance margin (the rule set's maintenance margin / leverage brackets) only that position is liquidated (`exitTag: liquidation`) and the account keeps running; any loss beyond the margin is credited back to the order's profit (`info.margin_cap`). Fees and funding settle against the account cash and neither use nor consume the position margin. Entries with an explicit `Amount` are checked against the free funds in both modes and are reduced (`min_open_rate`) or refused when short.
+- Live: `prod` sets the venue's margin mode through banexg `SetMarginMode` when the account comes up (before the leverage); a venue that cannot switch makes startup fail (`cross` excepted, treated as the venue default). Without `margin_mode` the venue setting is left untouched. The simulated `dry_run` account of the execution path models cross margin only, so `isolated` is refused at startup there; use a backtest for isolated results.
+- In strategies `AvailableBalance()` is cash less reserved margins under isolated and equity less initial margin under cross; `AccountEquity()` is cash plus all open PnL in both. `s.MarginMode()` returns `"cross"`, `"isolated"`, or an empty string for fully paid instruments. Strategies that size from `AvailableBalance()`/`AccountEquity()` or go all-in behave differently under the two modes.
+
 ### Accounting model
 
 Rule sets, lots, T+N and fees are described in [Trading rules](./trading_rules.md); report fields in [Reports](./reports.md).
