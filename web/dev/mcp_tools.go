@@ -299,24 +299,6 @@ func (s *DevServer) backtestToolOps() []op.Op {
 				delete(report, "path")
 				return report, nil
 			}),
-		bind(s, mcpMeta("get_backtest_orders", "Read one page of backtest orders", op.Read),
-			func(ctx context.Context, in backtestOrderArgs) (map[string]any, error) {
-				source := op.SourceFrom(ctx)
-				if _, err := s.mcpTask(ctx, in.TaskID, source, true); err != nil {
-					return nil, err
-				}
-				in.Page = max(1, in.Page)
-				in.PageSize = int(pageLimit(int64(in.PageSize), 20, 100))
-				result, err := s.backtestOrders(ctx, &in)
-				if err != nil {
-					return nil, err
-				}
-				total := result["total"].(int)
-				if in.Page-1 < total/in.PageSize && in.Page*in.PageSize < total {
-					source.NextCursor = in.Page + 1
-				}
-				return result, nil
-			}),
 		bind(s, withPaging(mcpMeta("search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring; limit is the byte window scanned per page", op.Read), 32768, 8192),
 			func(ctx context.Context, in mcpLogIn) (op.Page[string], error) {
 				task, err := s.mcpTask(ctx, in.TaskID, op.SourceFrom(ctx), true)
@@ -371,7 +353,7 @@ func setMCPTaskSource(source *mcp.Source, task *ormu.Task) {
 
 func mcpTaskView(task *ormu.Task) map[string]any {
 	result := task.ToMap()
-	appendBacktestMetadata(task, result)
+	report.AppendMetadata(task, result)
 	omitMCPTaskInternals(result)
 	return result
 }
@@ -418,7 +400,7 @@ func registerMCPKnowledge(r *mcp.Registry) {
 }
 
 func (s *DevServer) searchBacktestLogs(task *ormu.Task, query string, before, limit int64) ([]string, int64, error) {
-	file, err := s.openBacktestLog(task, true)
+	file, err := s.reports().Layout().OpenLog(task, true, backtestFailureLog)
 	if err != nil {
 		return nil, 0, err
 	}

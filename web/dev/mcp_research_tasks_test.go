@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestMCPResearchCancellationAndComparison(t *testing.T) {
@@ -55,7 +56,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 		t.Fatalf("compare: %+v", result)
 	}
 	var wire struct {
-		btComparison
+		report.Comparison
 		MetricDeltas []map[string]*float64 `json:"metric_deltas"`
 	}
 	raw, err := json.Marshal(result.Data)
@@ -159,12 +160,12 @@ func TestOptimizeTrialCursorRoundTrip(t *testing.T) {
 }
 
 func TestPageFactorTimelineCutsToLimit(t *testing.T) {
-	report := factorTimeline{Decisions: make([]factorTimelineDecision, 5), More: true}
-	out := pageFactorTimeline(report, 10, 2)
+	tl := report.FactorTimeline{Decisions: make([]report.FactorDecision, 5), More: true}
+	out := pageFactorTimeline(tl, 10, 2)
 	if len(out.Decisions) != 2 || !out.More || out.NextCursor != op.IntCursor(12) {
 		t.Fatalf("cut page: %+v", out)
 	}
-	last := pageFactorTimeline(factorTimeline{Decisions: make([]factorTimelineDecision, 2)}, 10, 50)
+	last := pageFactorTimeline(report.FactorTimeline{Decisions: make([]report.FactorDecision, 2)}, 10, 50)
 	if last.More || last.NextCursor != "" {
 		t.Fatalf("last page: %+v", last)
 	}

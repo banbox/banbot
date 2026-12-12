@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func kindOf(err error) Kind {
@@ -16,54 +17,6 @@ func kindOf(err error) Kind {
 		return failure.Kind
 	}
 	return 0
-}
-
-func distinct(n int) []float64 {
-	values := make([]float64, n)
-	for i := range values {
-		values[i] = float64(i)
-	}
-	return values
-}
-
-func TestExpandGridBounds(t *testing.T) {
-	rows, err := ExpandGrid(map[string][]float64{"a": {1, 2}, "b": {3, 4, 5}})
-	if err != nil || len(rows) != 6 || rows[0]["a"] != 1 || rows[0]["b"] != 3 || rows[5]["a"] != 2 || rows[5]["b"] != 5 {
-		t.Fatalf("rows=%v err=%v", rows, err)
-	}
-	for name, grid := range map[string]map[string][]float64{
-		"empty":     {},
-		"duplicate": {"a": {1, 1}},
-		"too large": {"a": distinct(GridLimit + 1)},
-		"product":   {"a": distinct(9), "b": distinct(9)},
-		"no values": {"a": nil},
-		"blank":     {" ": {1}},
-	} {
-		if _, err := ExpandGrid(grid); err == nil {
-			t.Errorf("%s accepted", name)
-		}
-	}
-}
-
-func TestGridYAMLTargetsTimeSeriesPolicies(t *testing.T) {
-	raw := []byte("run_policy:\n  - name: a\n    params: {lookback: 5}\n")
-	out, err := GridYAML(raw, map[string]float64{"lookback": 9})
-	if err != nil || !strings.Contains(string(out), "lookback: 9") {
-		t.Fatalf("out=%s err=%v", out, err)
-	}
-	for _, field := range []string{"run_policy.1.params.x", "run_policy.0.x", "run_policy.-1.params.x"} {
-		if _, err := GridYAML(raw, map[string]float64{field: 1}); err == nil {
-			t.Errorf("%s accepted", field)
-		}
-	}
-	two := []byte("run_policy:\n  - {name: a}\n  - {name: b}\n")
-	if _, err := GridYAML(two, map[string]float64{"lookback": 1}); err == nil {
-		t.Error("bare name over two policies accepted")
-	}
-	factor := []byte("run_policy:\n  - {name: a, engine: factor}\n")
-	if _, err := GridYAML(factor, map[string]float64{"lookback": 1}); err == nil {
-		t.Error("factor policy accepted")
-	}
 }
 
 func TestValidateRuns(t *testing.T) {
@@ -80,7 +33,7 @@ func TestValidateRuns(t *testing.T) {
 		"empty":    {{Configs: map[string]string{"x.yml": " "}}},
 		"path":     {{Configs: map[string]string{"x.yml": "a: 1"}, Paths: []string{"y.yml"}}},
 		"huge":     {{Configs: map[string]string{"x.yml": strings.Repeat("a", ConfigLimit+1)}}},
-		"too many": make([]Run, GridLimit+1),
+		"too many": make([]Run, report.GridLimit+1),
 	} {
 		if err := ValidateRuns(runs); kindOf(err) != Invalid {
 			t.Errorf("%s: %v", name, err)

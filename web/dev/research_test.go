@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,20 +53,20 @@ func TestResearchBenchmarkClosedBarsOnly(t *testing.T) {
 }
 
 func TestResearchFingerprintsAndRuntime(t *testing.T) {
-	configHash := researchConfigFingerprint("c: true\na: [1,2]\n")
-	if configHash == nil || configHash != researchConfigFingerprint("a: [1, 2] # same\nc: true\n") ||
-		configHash == researchConfigFingerprint("a: [1,3]\nc: true\n") {
+	configHash := report.ConfigFingerprint("c: true\na: [1,2]\n")
+	if configHash == nil || configHash != report.ConfigFingerprint("a: [1, 2] # same\nc: true\n") ||
+		configHash == report.ConfigFingerprint("a: [1,3]\nc: true\n") {
 		t.Fatal("config digest must identify canonical YAML")
 	}
 	task := &ormu.Task{StartAt: 100, StopAt: 200, Pairs: "BTC/USDT", Periods: "1h"}
 	inputs := map[string]any{"configFingerprint": configHash, "timeWindow": []int64{100, 200}}
-	if researchInputFingerprint(task, inputs) != nil {
+	if report.InputFingerprint(task, inputs) != nil {
 		t.Fatal("old report without source evidence should leave the fingerprint blank")
 	}
 	inputs["strategyVersion"] = map[string]string{"sourceSnapshot": "sha256:1"}
-	first := researchInputFingerprint(task, inputs)
+	first := report.InputFingerprint(task, inputs)
 	task.StopAt++
-	if first == nil || first == researchInputFingerprint(task, inputs) {
+	if first == nil || first == report.InputFingerprint(task, inputs) {
 		t.Fatal("the time window must affect the input digest")
 	}
 	var fields map[string]any

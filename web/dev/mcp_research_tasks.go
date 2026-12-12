@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -22,7 +23,7 @@ type mcpCompareIn struct {
 
 // btComparisonOut is a comparison with each metric's delta against the first task.
 type btComparisonOut struct {
-	*btComparison
+	*report.Comparison
 	MetricDeltas []map[string]*float64 `json:"metric_deltas"`
 }
 

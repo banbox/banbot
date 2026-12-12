@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/workspace/deploy"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -121,7 +122,7 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deploy.Requ
 	default:
 		return nil, fmt.Errorf("invalid research source")
 	}
-	if len(raw) == 0 || len(raw) > reportSnapshotLimit {
+	if len(raw) == 0 || len(raw) > report.SnapshotLimit {
 		return nil, fmt.Errorf("invalid source snapshot size")
 	}
 	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, ConfigData: raw, DataDir: s.DataDir()}, false)

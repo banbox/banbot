@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/web/workspace/report"
 	"go.uber.org/zap"
 )
 
@@ -144,7 +145,7 @@ func (s *DevServer) submitBacktest(ctx context.Context, args *runBacktestArgs, s
 	}
 
 	// 构建回测参数
-	btArgs := webBacktestArgs(spec, btPath, args.Separate)
+	btArgs := report.BacktestArgs(spec, btPath, args.Separate)
 
 	startAt, stopAt := int64(0), int64(0)
 	if cfg.TimeRange != nil {

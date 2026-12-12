@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
 )
@@ -50,7 +51,7 @@ func (s *DevServer) cancelResearchTask(ctx context.Context, id int64, mode strin
 	cmd := s.runningBtTasks[id]
 	info := task.Info
 	if task.Mode == "backtest" {
-		info = withBtBatch(task, "")
+		info = report.WithBatch(task, "")
 	}
 	result, err := conn.ExecContext(ctx, `UPDATE task SET status=?, info=? WHERE id=? AND mode=? AND status=?`,
 		btStatusCancelled, info, id, task.Mode, task.Status)

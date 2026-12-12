@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
@@ -97,7 +98,7 @@ func TestStrategyCatalogAndPendingTaskMetadata(t *testing.T) {
 	} {
 		task := &ormu.Task{Config: test.raw, Status: ormu.BtStatusInit}
 		values := task.ToMap()
-		appendBacktestMetadata(task, values)
+		report.AppendMetadata(task, values)
 		if !reflect.DeepEqual(values["engines"], test.engines) {
 			t.Fatalf("bad task engine metadata: %v", values)
 		}
@@ -110,7 +111,7 @@ func TestStrategyCatalogAndPendingTaskMetadata(t *testing.T) {
 func TestFailedFactorTaskRetainsStartupErrorWithoutReport(t *testing.T) {
 	task := &ormu.Task{Config: webFactorConfig, Status: ormu.BtStatusFail, Info: "factor: archive file is missing"}
 	values := task.ToMap()
-	appendBacktestMetadata(task, values)
+	report.AppendMetadata(task, values)
 	if values["info"] != task.Info || !reflect.DeepEqual(values["engines"], []string{"factor"}) {
 		t.Fatalf("startup error hidden: %v", values)
 	}

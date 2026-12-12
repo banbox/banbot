@@ -1,4 +1,4 @@
-package dev
+package report
 
 import (
 	"fmt"
@@ -9,27 +9,23 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 )
 
-func (s *DevServer) openBacktestLog(task *ormu.Task, preferFailure bool) (*os.File, error) {
-	dirs, err := s.taskReportDirs(task)
+// OpenLog opens the log of a backtest task: the report's out.log, or for a failed task (and when
+// preferFailure is set) the non-empty failureLog the runner wrote beside the task. A task without
+// a log yields (nil, nil).
+func (l Layout) OpenLog(task *ormu.Task, preferFailure bool, failureLog string) (*os.File, error) {
+	dirs, err := l.ReportDirs(task)
 	if err != nil {
 		return nil, err
 	}
-	taskDir, err := s.taskBaseDir(task)
+	taskDir, err := l.BaseDir(task)
 	if err != nil {
 		return nil, err
 	}
 	if !slices.Contains(dirs, taskDir) {
 		dirs = append(dirs, taskDir)
 	}
-	rootDir, err := filepath.Abs(s.BacktestDir())
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(rootDir)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
+	root, rootDir, err := l.OpenBacktestRoot()
+	if err != nil || root == nil {
 		return nil, err
 	}
 	defer root.Close()
@@ -54,7 +50,7 @@ func (s *DevServer) openBacktestLog(task *ormu.Task, preferFailure bool) (*os.Fi
 	defer taskRoot.Close()
 	var candidates []string
 	if preferFailure && task.Status == ormu.BtStatusFail {
-		candidates = append(candidates, filepath.Join(taskDir, backtestFailureLog))
+		candidates = append(candidates, filepath.Join(taskDir, failureLog))
 	}
 	for _, dir := range dirs {
 		candidates = append(candidates, filepath.Join(dir, "out.log"))
@@ -74,7 +70,7 @@ func (s *DevServer) openBacktestLog(task *ormu.Task, preferFailure bool) (*os.Fi
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("backtest log is not a regular file")
 		}
-		if path == backtestFailureLog && info.Size() == 0 {
+		if path == failureLog && info.Size() == 0 {
 			continue
 		}
 		return taskRoot.Open(path)

@@ -2,22 +2,20 @@ package dev
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/web/workspace/report"
-
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/opt"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
@@ -84,6 +82,43 @@ type btTextOut struct {
 	Data string `json:"data"`
 }
 
+// btOrdersIn filters, sorts and pages the orders of a backtest. The cursor is an offset into the sorted rows.
+type btOrdersIn struct {
+	TaskID             int64  `json:"task_id" query:"task_id" validate:"required,gt=0" jsonschema:"Backtest task ID"`
+	Symbol             string `json:"symbol,omitempty" query:"symbol"`
+	Strategy           string `json:"strategy,omitempty" query:"strategy"`
+	EnterTag           string `json:"enter_tag,omitempty" query:"enter_tag"`
+	ExitTag            string `json:"exit_tag,omitempty" query:"exit_tag"`
+	StartMS            int64  `json:"start_ms,omitempty" query:"start_ms" validate:"min=0"`
+	EndMS              int64  `json:"end_ms,omitempty" query:"end_ms" validate:"min=0"`
+	SortField          string `json:"sort_field,omitempty" query:"sort_field" validate:"omitempty,oneof=symbol direction leverage enter_at enter_tag enter_price enter_amount exit_at exit_tag exit_price exit_amount profit"`
+	SortOrder          string `json:"sort_order,omitempty" query:"sort_order" validate:"omitempty,oneof=asc desc"`
+	IncludeResultIndex bool   `json:"include_result_index,omitempty" query:"include_result_index" jsonschema:"Add result_indices: the report directory index of each order"`
+	op.PageIn
+}
+
+// btOrdersSummaryIn filters the orders a summary covers.
+type btOrdersSummaryIn struct {
+	TaskID   int64  `json:"task_id" query:"task_id" validate:"required,gt=0" jsonschema:"Backtest task ID"`
+	Symbol   string `json:"symbol,omitempty" query:"symbol"`
+	Strategy string `json:"strategy,omitempty" query:"strategy"`
+	EnterTag string `json:"enter_tag,omitempty" query:"enter_tag"`
+	ExitTag  string `json:"exit_tag,omitempty" query:"exit_tag"`
+	StartMS  int64  `json:"start_ms,omitempty" query:"start_ms" validate:"min=0"`
+	EndMS    int64  `json:"end_ms,omitempty" query:"end_ms" validate:"min=0"`
+}
+
+// btOrdersOut is one page of orders; total counts every order that passed the filters.
+type btOrdersOut struct {
+	Items         []*ormo.InOutOrder `json:"items"`
+	Total         int                `json:"total"`
+	ResultIndices []int              `json:"result_indices,omitempty"`
+	NextCursor    string             `json:"next_cursor,omitempty"`
+}
+
+// Next lets the MCP adapter report the continuation cursor.
+func (p btOrdersOut) Next() string { return p.NextCursor }
+
 type btStratTextIn struct {
 	TaskID int64  `json:"task_id" query:"task_id" validate:"required,gt=0"`
 	Path   string `json:"path" query:"path" validate:"required"`
@@ -100,8 +135,8 @@ type btLifecycleIn struct {
 }
 
 type btLifecycleOut struct {
-	Events    any  `json:"events"`
-	Truncated bool `json:"truncated"`
+	Events    []opt.BacktestLifecycleEvent `json:"events"`
+	Truncated bool                         `json:"truncated"`
 }
 
 type btLogIn struct {
@@ -117,6 +152,26 @@ type btLogOut struct {
 	Status     string `json:"status"`
 	NextCursor string `json:"next_cursor,omitempty"`
 }
+
+// btSignalsIn filters and pages the recorded signals and fills of a backtest.
+type btSignalsIn struct {
+	TaskID    int64  `json:"task_id" query:"task_id" validate:"required,gt=0" jsonschema:"Backtest task ID"`
+	Symbol    string `json:"symbol,omitempty" query:"symbol"`
+	Timeframe string `json:"timeframe,omitempty" query:"timeframe"`
+	StartMS   int64  `json:"start_ms,omitempty" query:"start_ms" validate:"min=0" jsonschema:"Inclusive event timestamp in milliseconds"`
+	EndMS     int64  `json:"end_ms,omitempty" query:"end_ms" validate:"min=0" jsonschema:"Exclusive event timestamp in milliseconds"`
+	op.PageIn
+}
+
+type backtestSignalPage struct {
+	Available  bool                       `json:"available"`
+	Version    int                        `json:"version,omitempty"`
+	Items      []biz.BacktestSignalRecord `json:"items"`
+	NextCursor string                     `json:"next_cursor,omitempty"`
+}
+
+// Next lets the MCP adapter report the continuation cursor.
+func (p backtestSignalPage) Next() string { return p.NextCursor }
 
 type processLogIn struct {
 	op.PageIn
@@ -144,16 +199,19 @@ func (s *DevServer) btReportOps() []op.Op {
 			func(ctx context.Context, in backtestTaskArgs) (map[string]any, error) {
 				return s.backtestSummary(ctx, &in)
 			}),
-		bind(s, readMeta("list_bt_orders", "/bt_orders", "Read a page of backtest orders or their summary"),
-			func(ctx context.Context, in backtestOrderArgs) (map[string]any, error) {
-				return s.backtestOrders(ctx, &in)
-			}),
+		bind(s, op.Meta{Name: "get_backtest_orders", Path: "/bt_orders", Level: op.Read, Idempotent: true,
+			Summary: "Read one page of backtest orders, sorted and filtered. Continue with next_cursor",
+			Paging:  &op.Paging{Max: 1000, Default: 20}}, s.btOrderPage),
+		bind(s, readMeta("get_bt_order_summary", "/bt_order_summary", "Summarise the backtest orders that pass the filters"), s.btOrderSummary),
 		bind(s, readMeta("get_bt_config", "/bt_config", "Read the configuration snapshot of a backtest task"), s.btConfigText),
 		bind(s, readMeta("get_bt_strat_tree", "/bt_strat_tree", "List the strategy source files saved with a report"), s.btStratTree),
 		bind(s, readMeta("get_bt_strat_text", "/bt_strat_text", "Read one strategy source file saved with a report"), s.btStratText),
 		bind(s, readMeta("get_bt_order_lifecycle", "/bt_order_lifecycle", "Read the recorded events of one backtest order"), s.btOrderLifecycle),
 		bind(s, withPaging(readMeta("get_bt_logs", "/bt_logs", "Read a page of the backtest log, newest text first"), report.LogPageBytes, 10240), s.btLogPage),
 		bind(s, withPaging(readMeta("get_process_logs", "/logs", "Read a page of the developer server's process log, newest text first"), 1<<20, 10240), s.processLogPage),
+		bind(s, op.Meta{Name: "get_backtest_signals", Path: "/bt_signals", Level: op.Read, Idempotent: true,
+			Summary: "Read a bounded page of backtest signals and fills. Continue with next_cursor even on an empty page",
+			Paging:  &op.Paging{Max: report.SignalPageMax, Default: report.SignalPageDefault}}, s.btSignalPage),
 		bind(s, writeMeta("update_note", "/update_note", "Set the note of a backtest task", op.Edit),
 			func(ctx context.Context, in btNoteIn) (op.Ack, error) {
 				return op.Ack{OK: true}, s.handleUpdateNoteCore(updateNoteArgs{TaskID: in.TaskID, Note: in.Note})
@@ -220,6 +278,73 @@ func (s *DevServer) listBtTaskPage(ctx context.Context, in btListIn) (op.Page[bt
 	}), nil
 }
 
+// backtestListArgs selects the rows of a task list read.
+type backtestListArgs struct {
+	Mode     string
+	Path     string
+	Strat    string
+	Period   string
+	RangeStr string
+	MinStart int64
+	MaxStart int64
+	MaxID    int64
+	Limit    int64
+	Assets   bool
+}
+
+func (s *DevServer) listBacktests(ctx context.Context, args *backtestListArgs) ([]map[string]any, error) {
+	rows, err := s.reports().List(ctx, report.ListQuery{Mode: args.Mode, Path: args.Path, Strat: args.Strat, Period: args.Period,
+		Range: args.RangeStr, MinStart: args.MinStart, MaxStart: args.MaxStart, MaxID: args.MaxID, Limit: args.Limit, Assets: args.Assets})
+	return rows, reportErr(err)
+}
+
+type backtestTaskArgs struct {
+	TaskID   int64 `query:"task_id" json:"task_id" validate:"required"`
+	Research bool  `query:"research" json:"research,omitempty"`
+}
+
+func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs) (map[string]any, error) {
+	out, err := s.reports().Detail(ctx, args.TaskID, args.Research)
+	return out, reportErr(err)
+}
+
+func orderQuery(in btOrdersSummaryIn) report.OrderQuery {
+	return report.OrderQuery{Symbol: in.Symbol, Strategy: in.Strategy, EnterTag: in.EnterTag, ExitTag: in.ExitTag, StartMS: in.StartMS, EndMS: in.EndMS}
+}
+
+// btOrderPage reads one page of the orders; the cursor is the offset of the first row.
+func (s *DevServer) btOrderPage(ctx context.Context, in btOrdersIn) (btOrdersOut, error) {
+	offset, err := op.ParseIntCursor(in.Cursor)
+	if err != nil {
+		return btOrdersOut{}, err
+	}
+	taskID := in.TaskID
+	op.SourceFrom(ctx).TaskID = &taskID
+	if _, err := s.reports().BacktestTask(ctx, in.TaskID); err != nil {
+		return btOrdersOut{}, reportErr(err)
+	}
+	query := orderQuery(btOrdersSummaryIn{Symbol: in.Symbol, Strategy: in.Strategy, EnterTag: in.EnterTag, ExitTag: in.ExitTag, StartMS: in.StartMS, EndMS: in.EndMS})
+	query.SortField, query.Descending = in.SortField, in.SortOrder == "desc"
+	page, err := s.reports().Orders(ctx, report.OrdersRequest{TaskID: in.TaskID, Query: query, Offset: int(offset), Limit: in.Limit, Indexed: in.IncludeResultIndex})
+	if err != nil {
+		return btOrdersOut{}, reportErr(err)
+	}
+	out := btOrdersOut{Items: page.Items, Total: page.Total, ResultIndices: page.Indices}
+	if page.Next > 0 {
+		out.NextCursor = op.IntCursor(int64(page.Next))
+	}
+	return out, nil
+}
+
+type btOrderSummaryOut struct {
+	Data any `json:"data"`
+}
+
+func (s *DevServer) btOrderSummary(ctx context.Context, in btOrdersSummaryIn) (btOrderSummaryOut, error) {
+	data, err := s.reports().OrderSummary(ctx, in.TaskID, orderQuery(in))
+	return btOrderSummaryOut{Data: data}, reportErr(err)
+}
+
 func (s *DevServer) btOptions(ctx context.Context) (btOptionsOut, error) {
 	qu, conn, connErr := s.Conn()
 	if connErr != nil {
@@ -271,31 +396,9 @@ func (s *DevServer) btOptions(ctx context.Context) (btOptionsOut, error) {
 	return btOptionsOut{Strats: strats, Periods: periods, Ranges: dates}, nil
 }
 
-func (s *DevServer) btConfigText(_ context.Context, in btTaskIDIn) (btTextOut, error) {
-	btPath, err := s.getBtPath(in.TaskID)
-	if err != nil {
-		return btTextOut{}, fmt.Errorf("get backtest path failed: %v", err)
-	}
-	configPath := filepath.Join(btPath, "config.yml")
-	if !utils.Exists(configPath) {
-		if btPath, err = s.getBtReportPath(in.TaskID, "config.yml"); err != nil {
-			return btTextOut{}, fmt.Errorf("get backtest path failed: %v", err)
-		}
-		configPath = filepath.Join(btPath, "config.yml")
-	}
-	baseDir, err := filepath.Abs(s.DataDir())
-	if err != nil {
-		return btTextOut{}, err
-	}
-	rel, err := filepath.Rel(baseDir, configPath)
-	if err != nil {
-		return btTextOut{}, err
-	}
-	content, err := readReportSnapshot(baseDir, rel)
-	if err != nil {
-		return btTextOut{}, fmt.Errorf("read config file failed: %v", err)
-	}
-	return btTextOut{Data: string(content)}, nil
+func (s *DevServer) btConfigText(ctx context.Context, in btTaskIDIn) (btTextOut, error) {
+	text, err := s.reports().ConfigText(ctx, in.TaskID)
+	return btTextOut{Data: text}, reportErr(err)
 }
 
 // btLogPage reads one page of a backtest log; the cursor is the byte offset the previous page started at.
@@ -308,21 +411,13 @@ func (s *DevServer) btLogPage(ctx context.Context, in btLogIn) (btLogOut, error)
 		return btLogOut{}, op.Invalid("start_ms", "start_ms must not exceed end_ms")
 	}
 	args := report.LogQuery{End: end, Limit: int64(in.Limit), StartMS: in.StartMS, EndMS: in.EndMS}
-	queries, conn, connErr := s.Conn()
-	if connErr != nil {
-		return btLogOut{}, connErr
+	task, err := s.reports().BacktestTask(ctx, in.TaskID)
+	if err != nil {
+		return btLogOut{}, reportErr(err)
 	}
-	task, lookupErr := queries.GetTask(ctx, in.TaskID)
-	conn.Close()
-	if errors.Is(lookupErr, sql.ErrNoRows) || lookupErr == nil && task.Mode != "backtest" {
-		return btLogOut{}, fiber.ErrNotFound
-	}
-	if lookupErr != nil {
-		return btLogOut{}, lookupErr
-	}
-	file, openErr := s.openBacktestLog(task, !args.Filtered())
+	file, openErr := s.reports().Layout().OpenLog(task, !args.Filtered(), backtestFailureLog)
 	if openErr != nil {
-		return btLogOut{}, openErr
+		return btLogOut{}, reportErr(openErr)
 	}
 	if file == nil {
 		page := btLogOut{Status: "missing"}
@@ -372,68 +467,53 @@ func (s *DevServer) processLogPage(_ context.Context, in processLogIn) (btLogOut
 }
 
 type btTreeOut struct {
-	Files []FileNode `json:"files"`
+	Files []report.FileNode `json:"files"`
 }
 
-func (s *DevServer) btStratTree(_ context.Context, in btTaskIDIn) (btTreeOut, error) {
-	btPath, err := s.getBtReportPath(in.TaskID, "detail.json")
-	if err != nil {
-		return btTreeOut{}, fmt.Errorf("get backtest path failed: %v", err)
-	}
-	files := []FileNode{}
-	err = filepath.Walk(btPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		relPath, err := filepath.Rel(btPath, path)
-		if err != nil {
-			return err
-		}
-		relPath = strings.ReplaceAll(relPath, "\\", "/")
-		// only the strat_ directories and their content belong to the strategy snapshot
-		parts := strings.Split(relPath, "/")
-		if len(parts) > 0 && !strings.HasPrefix(parts[0], "strat_") && parts[0] != "." {
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if relPath == "." {
-			return nil
-		}
-		if info.IsDir() {
-			files = append(files, FileNode{Path: relPath + "/"})
-		} else {
-			files = append(files, FileNode{Path: relPath, Size: info.Size(), Stamp: info.ModTime().UnixMilli()})
-		}
-		return nil
-	})
-	if err != nil {
-		return btTreeOut{}, fmt.Errorf("walk directory failed: %v", err)
-	}
-	return btTreeOut{Files: files}, nil
+func (s *DevServer) btStratTree(ctx context.Context, in btTaskIDIn) (btTreeOut, error) {
+	files, err := s.reports().StratTree(ctx, in.TaskID)
+	return btTreeOut{Files: files}, reportErr(err)
 }
 
-func (s *DevServer) btStratText(_ context.Context, in btStratTextIn) (btTextOut, error) {
-	btPath, err := s.getBtReportPath(in.TaskID, "detail.json")
+func (s *DevServer) btStratText(ctx context.Context, in btStratTextIn) (btTextOut, error) {
+	text, err := s.reports().StratText(ctx, in.TaskID, in.Path)
+	return btTextOut{Data: text}, reportErr(err)
+}
+
+func (s *DevServer) btOrderLifecycle(ctx context.Context, in btLifecycleIn) (btLifecycleOut, error) {
+	task, err := s.reports().BacktestTask(ctx, in.TaskID)
 	if err != nil {
-		return btTextOut{}, err
+		return btLifecycleOut{}, reportErr(err)
 	}
-	filePath, err := reportFilePath(btPath, in.Path)
+	events, truncated, err := s.reports().Layout().Lifecycle(ctx, task, in.Result, in.OrderID)
+	return btLifecycleOut{Events: events, Truncated: truncated}, reportErr(err)
+}
+
+func (s *DevServer) btSignalPage(ctx context.Context, in btSignalsIn) (backtestSignalPage, error) {
+	offset, err := op.ParseIntCursor(in.Cursor)
 	if err != nil {
-		return btTextOut{}, err
+		return backtestSignalPage{}, err
 	}
-	file, err := s.openBacktestReportFile(filePath)
+	taskID := in.TaskID
+	op.SourceFrom(ctx).TaskID = &taskID
+	task, err := s.reports().BacktestTask(ctx, in.TaskID)
 	if err != nil {
-		return btTextOut{}, err
+		return backtestSignalPage{}, reportErr(err)
 	}
-	defer file.Close()
-	content, err := io.ReadAll(file)
+	page, err := s.reports().Layout().Signals(ctx, task, report.SignalQuery{Symbol: in.Symbol, Timeframe: in.Timeframe,
+		StartMS: in.StartMS, EndMS: in.EndMS, Offset: offset, Limit: in.Limit})
+	out := backtestSignalPage{Available: page.Available, Version: page.Version, Items: page.Items}
+	if page.Next > 0 {
+		out.NextCursor = op.IntCursor(page.Next)
+	}
+	return out, reportErr(err)
+}
+
+func (s *DevServer) getFactorTimeline(ctx context.Context, in factorTimelineIn) (report.FactorTimeline, error) {
+	task, err := s.reports().BacktestTask(ctx, in.TaskID)
 	if err != nil {
-		return btTextOut{}, err
+		return report.FactorTimeline{}, reportErr(err)
 	}
-	if !utils.IsTextContent(content) {
-		return btTextOut{}, fiber.NewError(fiber.StatusBadRequest, "report file is not text")
-	}
-	return btTextOut{Data: string(content)}, nil
+	timeline, err := s.reports().Layout().FactorTimeline(ctx, task, in.Result, in.Offset, in.Line)
+	return timeline, reportErr(err)
 }

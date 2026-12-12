@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func artifactTestRegistry(t *testing.T) (*DevServer, *mcp.Registry) {
@@ -55,7 +56,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		t.Fatalf("grid conflict: %+v", result)
 	}
 	grid.Key = "oversize"
-	grid.Grid["lookback"] = make([]float64, artifact.GridLimit+1)
+	grid.Grid["lookback"] = make([]float64, report.GridLimit+1)
 	if result := callMCP(t, r, mcp.Run, "submit_backtest_grid", grid); result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument {
 		t.Fatalf("grid limit: %+v", result)
 	}
@@ -80,7 +81,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		<-s.notify
 	}
 	task := <-s.notify
-	want := "-separate -out $backtest/" + task.Path + " -prg uiPrg -no-default -config $backtest/" + task.Path + "/config.yml"
+	want := "--separate --out $backtest/" + task.Path + " --prg uiPrg --no-default --config $backtest/" + task.Path + "/config.yml"
 	if task.Args != want {
 		t.Fatalf("unexpected rerun command %q", task.Args)
 	}
@@ -177,13 +178,13 @@ func TestMCPArtifactOrderAndFactorEvidence(t *testing.T) {
 		t.Fatalf("missing factor events: %+v", result)
 	}
 	var lines strings.Builder
-	for i := 1; i <= factorTimelinePageSize+1; i++ {
+	for i := 1; i <= report.FactorPageSize+1; i++ {
 		fmt.Fprintf(&lines, `{"Kind":"decision","DecisionTime":%d,"PortfolioID":"p%d","Spec":{"StrategyID":"alpha","AccountID":"account","SnapshotID":"s"}}`+"\n", i, i)
 	}
 	artifactTestFile(t, run, "events.jsonl", lines.String())
 	factor["line"] = 1
 	result = callMCP(t, r, mcp.Read, "get_backtest_factor_timeline", factor)
-	if result.Error != nil || result.Source.NextCursor != op.IntCursor(factorTimelinePageSize) || len(mustData[factorTimelineOut](t, result).Decision) == 0 {
+	if result.Error != nil || result.Source.NextCursor != op.IntCursor(report.FactorPageSize) || len(mustData[factorTimelineOut](t, result).Decision) == 0 {
 		t.Fatalf("factor page: %+v", result)
 	}
 }

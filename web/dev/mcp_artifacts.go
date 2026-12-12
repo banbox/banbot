@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -56,20 +57,20 @@ type artifactOrderIn struct {
 
 // factorTimelineOut is one page of factor decisions; next_cursor continues it.
 type factorTimelineOut struct {
-	factorTimeline
+	report.FactorTimeline
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
 func (o factorTimelineOut) Next() string { return o.NextCursor }
 
 // pageFactorTimeline cuts a timeline read at offset down to limit decisions and derives the cursor.
-func pageFactorTimeline(report factorTimeline, offset, limit int) factorTimelineOut {
-	if limit > 0 && len(report.Decisions) > limit {
-		report.Decisions, report.More = report.Decisions[:limit], true
+func pageFactorTimeline(tl report.FactorTimeline, offset, limit int) factorTimelineOut {
+	if limit > 0 && len(tl.Decisions) > limit {
+		tl.Decisions, tl.More = tl.Decisions[:limit], true
 	}
-	out := factorTimelineOut{factorTimeline: report}
-	if report.More {
-		out.NextCursor = op.IntCursor(int64(offset + len(report.Decisions)))
+	out := factorTimelineOut{FactorTimeline: tl}
+	if tl.More {
+		out.NextCursor = op.IntCursor(int64(offset + len(tl.Decisions)))
 	}
 	return out
 }
@@ -135,7 +136,7 @@ func (s *DevServer) artifactOps() []op.Op {
 				}
 				return page, nil
 			}),
-		bindArtifact(s, withPaging(read("get_backtest_factor_timeline", "Read a page of factor decisions and optional selected decision evidence"), factorTimelinePageSize, factorTimelinePageSize),
+		bindArtifact(s, withPaging(read("get_backtest_factor_timeline", "Read a page of factor decisions and optional selected decision evidence"), report.FactorPageSize, report.FactorPageSize),
 			func(ctx context.Context, in btFactorTimelineIn) (factorTimelineOut, error) {
 				ctx, cancel := context.WithTimeout(ctx, artifactReadTimeout)
 				defer cancel()
@@ -153,18 +154,18 @@ func (s *DevServer) artifactOps() []op.Op {
 				}
 				defer events.Close()
 				if events.Events == nil {
-					return factorTimelineOut{factorTimeline: factorTimeline{Decisions: []factorTimelineDecision{}, Partial: true}}, nil
+					return factorTimelineOut{FactorTimeline: report.FactorTimeline{Decisions: []report.FactorDecision{}, Partial: true}}, nil
 				}
-				report, err := readFactorTimeline(ctx, events.Events, events.Result, int(offset), in.Line, events.SharedPanel)
+				tl, err := report.ReadFactorTimeline(ctx, events.Events, events.Result, int(offset), in.Line, events.SharedPanel)
 				if err != nil {
 					return factorTimelineOut{}, err
 				}
-				if in.Line > 0 && len(report.Decision) == 0 {
+				if in.Line > 0 && len(tl.Decision) == 0 {
 					return factorTimelineOut{}, &artifact.Error{Kind: artifact.NotFound, Stage: "artifact", Field: "line", Reason: "factor decision was not found"}
 				}
 				// Resolved configuration is covered by the separate sanitized snapshot.
-				report.Partial = report.Partial || events.Incomplete
-				return pageFactorTimeline(report, int(offset), in.Limit), nil
+				tl.Partial = tl.Partial || events.Incomplete
+				return pageFactorTimeline(tl, int(offset), in.Limit), nil
 			}),
 	}
 }
@@ -216,7 +217,7 @@ func (s *DevServer) artifactStore() *artifact.Store {
 				return artifact.Loaded{}, err
 			}
 			return artifact.Loaded{Raw: raw, Cfg: cfg, Args: func(path string, separate bool) string {
-				return webBacktestArgs(spec, path, separate)
+				return report.BacktestArgs(spec, path, separate)
 			}}, nil
 		},
 		NewTicket: func(mode, key string, input any) (artifact.Ticket, error) {

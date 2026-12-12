@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 var errPreflightUnavailable = errors.New("static preflight is not configured")
@@ -68,7 +69,7 @@ func (s *DevServer) backtestPreflightInspection(ctx context.Context, args *prefl
 		return nil, err
 	}
 	if slices.Contains(spec.Engines(), config.EngineTimeSeries) {
-		if err := validateWebTimeSeriesBacktest(backtestTaskConfig(spec)); err != nil {
+		if err := validateWebTimeSeriesBacktest(report.TaskConfig(spec)); err != nil {
 			return nil, err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestReportSnapshots(t *testing.T) {
@@ -39,10 +40,10 @@ func TestReportSnapshots(t *testing.T) {
 			if raw, err := tc.read(); err != nil || string(raw) != "name: fixture" {
 				t.Fatalf("snapshot = %q, %v", raw, err)
 			}
-			if err := os.Truncate(path, reportSnapshotLimit+1); err != nil {
+			if err := os.Truncate(path, report.SnapshotLimit+1); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := tc.read(); !errors.Is(err, errInvalidReportSnapshot) {
+			if _, err := tc.read(); !errors.Is(err, report.ErrInvalidSnapshot) {
 				t.Fatalf("oversized snapshot error = %v", err)
 			}
 			if err := os.Remove(path); err != nil {
@@ -54,7 +55,7 @@ func TestReportSnapshots(t *testing.T) {
 			if err := os.Symlink("other.yml", path); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := tc.read(); !errors.Is(err, errInvalidReportSnapshot) {
+			if _, err := tc.read(); !errors.Is(err, report.ErrInvalidSnapshot) {
 				t.Fatalf("symlinked snapshot error = %v", err)
 			}
 			if err := os.Rename(tc.dir, tc.dir+"-saved"); err != nil {
@@ -63,13 +64,13 @@ func TestReportSnapshots(t *testing.T) {
 			if err := os.Symlink(filepath.Base(tc.dir)+"-saved", tc.dir); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := tc.read(); !errors.Is(err, errInvalidReportSnapshot) {
+			if _, err := tc.read(); !errors.Is(err, report.ErrInvalidSnapshot) {
 				t.Fatalf("symlinked snapshot directory error = %v", err)
 			}
 		})
 	}
-	backtest.Config = strings.Repeat("x", reportSnapshotLimit+1)
-	if _, err := s.backtestSnapshot(backtest); !errors.Is(err, errInvalidReportSnapshot) {
+	backtest.Config = strings.Repeat("x", report.SnapshotLimit+1)
+	if _, err := s.backtestSnapshot(backtest); !errors.Is(err, report.ErrInvalidSnapshot) {
 		t.Fatalf("oversized stored snapshot error = %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -93,7 +94,7 @@ func (s *DevServer) optimizeOps() []op.Op {
 				}
 				return optRunOut{TaskID: in.ID}, nil
 			}),
-		bind(s, withPaging(readMeta("get_bt_factor_timeline", "/bt_factor_timeline", "Read a page of factor decisions of a backtest"), factorTimelinePageSize, factorTimelinePageSize), s.getFactorTimelinePage),
+		bind(s, withPaging(readMeta("get_bt_factor_timeline", "/bt_factor_timeline", "Read a page of factor decisions of a backtest"), report.FactorPageSize, report.FactorPageSize), s.getFactorTimelinePage),
 		bind(s, writeMeta("bt_data_draft", "/bt_data_draft", "Build a K-line backtest draft from a stored series", op.Read), s.getDataBacktestDraft),
 		bind(s, readMeta("compare_backtest_results_ui", "/compare_backtest_results", "Compare two backtest results for determinism"), s.getBacktestDeterminism),
 		bind(s, readMeta("get_bt_benchmark", "/bt_benchmark", "Compare a backtest with buy-and-hold of a benchmark symbol"), s.getBacktestBenchmark),

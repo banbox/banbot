@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 // Per-run and per-batch bounds of inline configuration.
@@ -71,7 +73,7 @@ type Run struct {
 
 // ValidateRuns checks the shape and size of a batch and fills the default merge order.
 func ValidateRuns(runs []Run) error {
-	if len(runs) == 0 || len(runs) > GridLimit {
+	if len(runs) == 0 || len(runs) > report.GridLimit {
 		return fail(Invalid, "runs", "expected between 1 and 64 runs")
 	}
 	total := 0

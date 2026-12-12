@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/web/workspace/artifact"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 const btExtTestConfig = `markets: {crypto: {venue: binance, type: linear}}
@@ -194,7 +194,8 @@ func TestWPRerunBacktestSnapshot(t *testing.T) {
 		if rerun.ID == task.ID || rerun.Path == task.Path || rerun.Config != task.Config || rerun.Status != ormu.BtStatusInit {
 			t.Fatalf("invalid rerun: %+v", rerun)
 		}
-		if want := strings.ReplaceAll(task.Args, "$backtest/original", "$backtest/"+rerun.Path); rerun.Args != want {
+		// the recorded single-dash flags are rewritten to the --flag form
+		if want := "--separate --out $backtest/" + rerun.Path + " --prg uiPrg --no-default --config $backtest/" + rerun.Path + "/config.yml"; rerun.Args != want {
 			t.Fatalf("rerun args = %q, want %q", rerun.Args, want)
 		}
 		raw, err := os.ReadFile(filepath.Join(s.BacktestDir(), rerun.Path, "config.yml"))
@@ -210,7 +211,7 @@ func TestWPBacktestGridBatch(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
 	body := map[string]any{"configs": map[string]string{"@config.yml": btExtTestConfig}, "paths": []string{"@config.yml"}}
-	body["grid"] = map[string][]float64{"lookback": make([]float64, artifact.GridLimit+1)}
+	body["grid"] = map[string][]float64{"lookback": make([]float64, report.GridLimit+1)}
 	btExtRequest(t, s, http.MethodPost, "run_backtest_grid", body, http.StatusBadRequest, nil)
 	body["grid"] = map[string][]any{"lookback": {nil}}
 	btExtRequest(t, s, http.MethodPost, "run_backtest_grid", body, http.StatusBadRequest, nil)
@@ -226,7 +227,7 @@ func TestWPBacktestGridBatch(t *testing.T) {
 	seen := make(map[[2]float64]bool)
 	for _, id := range result.IDs {
 		task := <-s.notify
-		var batch btBatchInfo
+		var batch report.BatchInfo
 		if err := json.Unmarshal([]byte(task.Info), &batch); err != nil || batch.BatchID != result.BatchID || batch.BatchSize != 6 || task.ID != id {
 			t.Fatalf("invalid batch metadata: %+v, %v", task, err)
 		}
@@ -256,7 +257,7 @@ func TestWPCompareMissingBacktestMetrics(t *testing.T) {
 	complete := btExtAddTask(t, s, ormu.AddTaskParams{Path: "complete", Status: ormu.BtStatusDone, Config: btExtTestConfig})
 	writeSeparateReport(t, filepath.Join(s.BacktestDir(), "cancelled"), 99)
 	cancelled := btExtAddTask(t, s, ormu.AddTaskParams{Path: "cancelled", Status: btStatusCancelled, Config: strings.Replace(btExtTestConfig, "lookback: 5", "lookback: 10", 1)})
-	var result btComparison
+	var result report.Comparison
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("compare_metrics?ids=%d,%d", complete.ID, cancelled.ID), nil, http.StatusOK, &result)
 	rows := result.Tasks
 	if len(rows) != 2 || rows[0].Metrics["orderNum"] == nil || *rows[0].Metrics["orderNum"] != 0 || rows[0].Metrics["sharpe"] != nil || !rows[0].HasAssets {

@@ -16,14 +16,8 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/web/workspace/report"
 )
-
-// BatchInfo is recorded in the info column of every task of a batch or grid.
-type BatchInfo struct {
-	BatchID     string             `json:"batchId,omitempty"`
-	BatchSize   int                `json:"batchSize,omitempty"`
-	BatchParams map[string]float64 `json:"batchParams,omitempty"`
-}
 
 // Receipt names the tasks queued by one batch.
 type Receipt struct {
@@ -73,7 +67,7 @@ type Store struct{ Deps }
 type item struct {
 	Loaded
 	separate bool
-	batch    BatchInfo
+	batch    report.BatchInfo
 }
 
 // ReadBatch returns the tasks of a batch.
@@ -96,7 +90,7 @@ type queryer interface {
 func readBatch(ctx context.Context, q queryer, batchID string) (Receipt, error) {
 	receipt := Receipt{BatchID: batchID}
 	rows, err := q.QueryContext(ctx, `SELECT id FROM task WHERE mode='backtest'
-		AND CASE WHEN json_valid(info) THEN json_extract(info, '$.batchId') END = ? ORDER BY id LIMIT ?`, batchID, GridLimit)
+		AND CASE WHEN json_valid(info) THEN json_extract(info, '$.batchId') END = ? ORDER BY id LIMIT ?`, batchID, report.GridLimit)
 	if err != nil {
 		return receipt, err
 	}
@@ -132,7 +126,7 @@ func (s *Store) SubmitBatch(ctx context.Context, mode, key string, runs []Run, g
 			}
 		}
 		var err error
-		if combinations, err = ExpandGrid(grid); err != nil {
+		if combinations, err = report.ExpandGrid(grid); err != nil {
 			return receipt, fail(Invalid, "grid", "expected distinct finite values and 1 to 64 combinations")
 		}
 	}
@@ -158,7 +152,7 @@ func (s *Store) SubmitBatch(ctx context.Context, mode, key string, runs []Run, g
 		return receipt, err
 	}
 	if previous != nil {
-		var batch BatchInfo
+		var batch report.BatchInfo
 		if json.Unmarshal([]byte(previous.Info), &batch) != nil || batch.BatchID == "" {
 			return receipt, fail(Internal, "batch_id", "stored batch receipt is invalid")
 		}
@@ -276,7 +270,7 @@ func (s *Store) prepareRun(ctx context.Context, run Run, combinations []map[stri
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		candidate, err := GridYAML(base.Raw, values)
+		candidate, err := report.GridYAML(base.Raw, values)
 		if err != nil {
 			return nil, fail(Invalid, "grid", "grid dimensions must name distinct time-series policy parameters")
 		}
@@ -287,7 +281,7 @@ func (s *Store) prepareRun(ctx context.Context, run Run, combinations []map[stri
 		if err != nil || len(loaded.Raw) > ConfigLimit {
 			return nil, fail(Invalid, "grid", "a grid candidate failed backtest configuration validation")
 		}
-		items = append(items, item{Loaded: loaded, separate: run.Separate, batch: BatchInfo{BatchParams: values}})
+		items = append(items, item{Loaded: loaded, separate: run.Separate, batch: report.BatchInfo{BatchParams: values}})
 	}
 	return items, nil
 }

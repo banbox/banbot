@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 const signalsHeader = "{\"version\":1}\n"
@@ -60,7 +61,7 @@ func TestBacktestSignalsHTTPAndMCP(t *testing.T) {
 	}
 
 	reg := s.MCPRegistry()
-	args := backtestSignalArgs{TaskID: task.ID, Symbol: "BTC/USDT", Timeframe: "1m", StartMS: 100, EndMS: 120, Limit: 1}
+	args := btSignalsIn{TaskID: task.ID, Symbol: "BTC/USDT", Timeframe: "1m", StartMS: 100, EndMS: 120, PageIn: op.PageIn{Limit: 1}}
 	got := callMCP(t, reg, mcp.Read, "get_backtest_signals", args)
 	if got.Error != nil || !reflect.DeepEqual(mustData[backtestSignalPage](t, got), first) || got.Source.NextCursor != first.NextCursor ||
 		got.Source.TaskID == nil || *got.Source.TaskID != task.ID {
@@ -70,33 +71,6 @@ func TestBacktestSignalsHTTPAndMCP(t *testing.T) {
 	got = callMCP(t, reg, mcp.Read, "get_backtest_signals", args)
 	if got.Error != nil || !reflect.DeepEqual(mustData[backtestSignalPage](t, got), second) || got.Source.NextCursor != nil {
 		t.Fatalf("MCP second page = %+v", got)
-	}
-}
-
-func TestBacktestSignalsBoundedScan(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	defer s.Stop()
-	task := &ormu.Task{Path: "sparse", Status: ormu.BtStatusDone}
-	nonmatch := `{"kind":"signal","symbol":"other","reason":"` + strings.Repeat("x", 9000) + "\"}\n"
-	count := backtestSignalsScanBytes/len(nonmatch) + 10
-	match := `{"kind":"fill","symbol":"target","time_ms":50}`
-	writeSignalsReport(t, s, task.Path, signalsHeader+strings.Repeat(nonmatch, count)+match)
-	args := backtestSignalArgs{Symbol: "target"}
-	first, err := s.backtestSignals(t.Context(), task, args)
-	wantCursor := fmt.Sprint(len(signalsHeader) + backtestSignalsScanBytes/len(nonmatch)*len(nonmatch))
-	if err != nil || !first.Available || first.Items == nil || len(first.Items) != 0 || first.NextCursor != wantCursor {
-		t.Fatalf("bounded sparse page = %+v, %v, want cursor %s", first, err, wantCursor)
-	}
-	args.Cursor = first.NextCursor
-	last, err := s.backtestSignals(t.Context(), task, args)
-	if err != nil || len(last.Items) != 1 || last.Items[0].Symbol != "target" || last.NextCursor != "" {
-		t.Fatalf("resumed sparse page = %+v, %v", last, err)
-	}
-
-	writeSignalsReport(t, s, task.Path, signalsHeader+strings.Repeat(match+"\n", 501))
-	first, err = s.backtestSignals(t.Context(), task, backtestSignalArgs{Limit: 99999})
-	if err != nil || len(first.Items) != 500 || first.NextCursor == "" {
-		t.Fatalf("count-capped page contains %d records, cursor %q, error %v", len(first.Items), first.NextCursor, err)
 	}
 }
 
@@ -118,7 +92,7 @@ func TestBacktestSignalsUnavailableAndInvalid(t *testing.T) {
 		{"unsupported", "{\"version\":2}\n"},
 		{"malformed row", signalsHeader + "{"},
 		{"unknown kind", signalsHeader + "{}\n"},
-		{"oversized line", signalsHeader + strings.Repeat(" ", backtestSignalsLineBytes) + "\n"},
+		{"oversized line", signalsHeader + strings.Repeat(" ", 64<<10) + "\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			writeSignalsReport(t, s, task.Path, test.contents)
@@ -126,10 +100,10 @@ func TestBacktestSignalsUnavailableAndInvalid(t *testing.T) {
 		})
 	}
 	writeSignalsReport(t, s, task.Path, signalsHeader+`{"kind":"signal"}`+"\n")
-	for _, query := range []string{"cursor=abc", "cursor=0", "cursor=1", "cursor=16", "cursor=9999", "start_ms=2&end_ms=1", "end_ms=-1", "limit=-1"} {
+	for _, query := range []string{"cursor=abc", "cursor=1", "cursor=" + op.IntCursor(1), "cursor=" + op.IntCursor(16), "cursor=" + op.IntCursor(9999), "start_ms=2&end_ms=1", "end_ms=-1", "limit=-1"} {
 		btExtRequest(t, s, http.MethodGet, path+"&"+query, nil, http.StatusBadRequest, nil)
 	}
-	got := callMCP(t, s.MCPRegistry(), mcp.Read, "get_backtest_signals", backtestSignalArgs{TaskID: task.ID, Cursor: "16"})
+	got := callMCP(t, s.MCPRegistry(), mcp.Read, "get_backtest_signals", btSignalsIn{TaskID: task.ID, PageIn: op.PageIn{Cursor: "16"}})
 	if got.Error == nil || got.Error.Stage != "validation" || got.Error.Field != "cursor" {
 		t.Fatalf("MCP invalid cursor = %+v", got)
 	}
@@ -138,25 +112,4 @@ func TestBacktestSignalsUnavailableAndInvalid(t *testing.T) {
 	cancelled := btExtAddTask(t, s, ormu.AddTaskParams{Path: "cancelled", Status: btStatusCancelled})
 	writeSignalsReport(t, s, cancelled.Path, signalsHeader)
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("bt_signals?task_id=%d", cancelled.ID), nil, http.StatusConflict, nil)
-}
-
-func TestBacktestSignalsRejectsReportSymlinkEscape(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	defer s.Stop()
-	task := &ormu.Task{Path: "symlink", Status: ormu.BtStatusDone}
-	writeSignalsReport(t, s, task.Path, signalsHeader)
-	outside := filepath.Join(t.TempDir(), biz.BacktestSignalsFile)
-	if err := os.WriteFile(outside, []byte(signalsHeader), 0600); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(s.BacktestDir(), task.Path, biz.BacktestSignalsFile)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, path); err != nil {
-		t.Fatal(err)
-	}
-	if page, err := s.backtestSignals(t.Context(), task, backtestSignalArgs{}); err == nil {
-		t.Fatalf("symlink escape returned %+v without error", page)
-	}
 }

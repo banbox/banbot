@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 	"gopkg.in/yaml.v3"
 )
 
@@ -286,27 +287,8 @@ func TaskView(task *ormu.Task) map[string]any {
 		"maxDrawdown": task.MaxDrawdown, "sharpe": task.Sharpe}
 }
 
-// unified is the aggregate (run.json) published by the ordinary backtest command.
-type unified struct {
-	Version int
-	Status  string
-	Errors  []string `json:",omitempty"`
-	Results []runner.Result
-}
-
-func decodeRun(raw []byte) (*unified, error) {
-	var report unified
-	if err := json.Unmarshal(raw, &report); err != nil {
-		return nil, err
-	}
-	if report.Version != 1 || (report.Status != "complete" && report.Status != "incomplete") {
-		return nil, errors.New("unsupported unified backtest artifact version/status")
-	}
-	return &report, nil
-}
-
 // openRun opens the directory holding run.json, either the task root or its run subdirectory.
-func openRun(root *os.Root) (*os.Root, *unified, error) {
+func openRun(root *os.Root) (*os.Root, *report.Unified, error) {
 	for _, dir := range []string{".", "run"} {
 		sub, err := OpenDir(root, dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -323,7 +305,7 @@ func openRun(root *os.Root) (*os.Root, *unified, error) {
 			}
 			return nil, nil, err
 		}
-		report, err := decodeRun(raw)
+		report, err := report.DecodeUnified(raw)
 		if err != nil {
 			sub.Close()
 			return nil, nil, fail(Unavailable, "task_id", "unified backtest report is invalid")
