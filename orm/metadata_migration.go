@@ -40,9 +40,11 @@ func applyQuestDBMigrationsAtRoot(ctx context.Context, db questExecer, ddl strin
 					return current, fmt.Errorf("questdb migration %d: %w", version, err)
 				}
 			}
-			if strings.HasPrefix(upper, "ALTER TABLE ") {
-				// A structural change of a WAL table is applied asynchronously: later statements that name
-				// the new column must not run before it is visible.
+			if strings.HasPrefix(upper, "ALTER TABLE ") || strings.HasPrefix(upper, "INSERT INTO ") {
+				// A WAL table applies a structural change or an insert asynchronously: later statements that
+				// name the new column must not run before it is visible, and rows a migration carries over
+				// must be readable before its version is recorded (the start-up that follows reads them, and
+				// would take an instrument it cannot see yet for a new one).
 				if err := waitQuestMigrationAlterApplied(ctx, db, statement); err != nil {
 					return current, fmt.Errorf("questdb migration %d: %w", version, err)
 				}
@@ -65,8 +67,9 @@ func applyQuestDBMigrationsAtRoot(ctx context.Context, db questExecer, ddl strin
 	return current, nil
 }
 
-// waitQuestMigrationAlterApplied waits until the WAL of the table altered by statement is fully applied. A
-// timeout fails the migration before its version is recorded, so it is retried at the next start.
+// waitQuestMigrationAlterApplied waits until the WAL of the table altered or written by statement (`ALTER TABLE
+// <table> ...`, `INSERT INTO <table> ...`) is fully applied. A timeout fails the migration before its version is
+// recorded, so it is retried at the next start: migration inserts must be idempotent (dedup keys).
 func waitQuestMigrationAlterApplied(ctx context.Context, db questExecer, statement string) error {
 	probe, ok := db.(compactDB)
 	fields := strings.Fields(statement)
@@ -91,7 +94,7 @@ func waitQuestMigrationAlterApplied(ctx context.Context, db questExecer, stateme
 		return err
 	}
 	if !applied {
-		return fmt.Errorf("ALTER of %s not applied before timeout %s", table, compactVerifyTimeout)
+		return fmt.Errorf("%s of %s not applied before timeout %s", strings.ToUpper(fields[0]), table, compactVerifyTimeout)
 	}
 	return nil
 }

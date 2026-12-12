@@ -651,8 +651,9 @@ func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 	}
 }
 
-// The persisted path: only a live run with an authoritative market table writes the master. A back-test, a data
-// run or an offline session loads what the master knows and writes nothing, whatever the venue table says.
+// The persisted path: only a live run with an authoritative market table refreshes stored facts and listing
+// state. A back-test, a data run or an offline session loads what the master knows and never replaces a stored
+// fact, whatever the venue table says; it only stores the instruments the master does not know yet.
 func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 	eachBackend(t, func(t *testing.T, quest bool) {
 		liveCatalog, db := newMemCatalog(t, quest, "")
@@ -681,9 +682,10 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 			t.Fatalf("master after the live sync: %d instruments, %d aliases, %d AAPL versions",
 				len(db.live()), len(db.liveAliases()), len(db.Versions(aapl.ID)))
 		}
-		insWrites, aliasWrites := db.InsWrites, db.AliasWrites
+		nvda := liveCatalog.Get("XNAS", "NVDA")
 
-		// the venues now report other facts and more instruments; none of it may reach the master
+		// the venues now report other facts and more instruments: the stored facts stay, the instruments the
+		// master does not know are stored once (by whichever of these runs comes first)
 		for name, state := range map[string]*core.State{
 			"backtest": {RunMode: core.RunModeBackTest, BackTestMode: true},
 			"data":     {RunMode: core.RunModeData},
@@ -704,28 +706,33 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 					t.Fatalf("reports = %d, want data and broker", len(reports))
 				}
 				for _, report := range reports {
-					if report.Persisted || report.SyncReport != (SyncReport{}) {
-						t.Fatalf("%s run reported a write for %s: %+v", name, report.Role, report)
+					if report.Updated != 0 || report.Completed != 0 || report.Delisted != 0 || report.Relisted != 0 {
+						t.Fatalf("%s run changed stored instruments for %s: %+v", name, report.Role, report)
 					}
 				}
-				if db.InsWrites != insWrites || db.AliasWrites != aliasWrites {
-					t.Fatalf("%s run wrote the master: %d instrument versions, %d aliases", name,
-						db.InsWrites-insWrites, db.AliasWrites-aliasWrites)
-				}
-				// the master was loaded: the stored facts, not the venue's
+				// the master was loaded: the stored facts, not the venue's, and no new version of them
 				got := catalog.Get("XNAS", "AAPL")
 				if got == nil || got.ID != aapl.ID || got.Tick != 0.01 || got.TZ != "America/New_York" {
 					t.Fatalf("%s run did not load the stored AAPL: %+v", name, got)
 				}
+				if len(db.Versions(aapl.ID)) != 2 || len(db.Versions(nvda.ID)) != 1 {
+					t.Fatalf("%s run rewrote stored instruments: AAPL %d versions, NVDA %d", name,
+						len(db.Versions(aapl.ID)), len(db.Versions(nvda.ID)))
+				}
 				if catalog.Get("XNAS", "NVDA") == nil || catalog.ResolveVenue("brk", "AAPL") != got || catalog.MarketOf(got) != market {
 					t.Fatalf("%s run did not load the stored instruments and aliases", name)
 				}
-				// what only the venue table knows is not registered
-				if catalog.Get("XNAS", "TSLA") != nil || catalog.Get("XNAS", "MSFT") != nil || catalog.SymbolCount() != 2 {
-					t.Fatalf("%s run registered instruments the master does not hold (%d cached)", name, catalog.SymbolCount())
+				// what only the venue tables know is stored with the facts of the venue that lists it
+				tsla, msft := catalog.Get("XNAS", "TSLA"), catalog.Get("XNAS", "MSFT")
+				if tsla == nil || tsla.Tick != 0.5 || msft == nil || msft.Tick != 0.25 || catalog.SymbolCount() != 4 {
+					t.Fatalf("%s run did not register the unknown instruments: %+v %+v (%d cached)", name, tsla, msft, catalog.SymbolCount())
+				}
+				if len(db.live()) != 4 || len(db.Versions(tsla.ID)) != 1 || len(db.Versions(msft.ID)) != 1 {
+					t.Fatalf("%s run: master holds %d instruments", name, len(db.live()))
 				}
 			})
 		}
+		insWrites, aliasWrites := db.InsWrites, db.AliasWrites
 
 		// a session that is itself offline does not write either, even in a live core
 		t.Run("offline session", func(t *testing.T) {
@@ -742,15 +749,15 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 			if len(reports) != 1 || reports[0].Persisted || db.InsWrites != insWrites || db.AliasWrites != aliasWrites {
 				t.Fatalf("offline session wrote the master: %+v", reports[0])
 			}
-			if catalog.Get("XNAS", "TSLA") != nil || catalog.Get("XNAS", "AAPL").Tick != 0.01 {
-				t.Fatal("offline session changed the catalog from the venue table")
+			if catalog.Get("XNAS", "AAPL").Tick != 0.01 || catalog.Get("XNAS", "TSLA").Tick != 0.5 {
+				t.Fatal("offline session changed stored facts from the venue table")
 			}
 		})
 
 		// a live run does write the change
 		t.Run("live", func(t *testing.T) {
 			feed := newMarketVenue("feed", "", stockAt("AAPL", "XNAS", 0.0001, "America/New_York"), stockAt("NVDA", "XNAS", 0.0001, "America/New_York"),
-				stockAt("TSLA", "XNAS", 0.0001, "America/New_York"))
+				stockAt("AMZN", "XNAS", 0.0001, "America/New_York"))
 			markets := &exg.Markets{}
 			markets.AddMarket(&exg.MarketCtx{Label: "us_stock"}, feed, nil)
 			catalog := newMemCatalogOn(t, db, "")
@@ -760,9 +767,9 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(reports) != 1 || !reports[0].Persisted || !reports[0].Authority || reports[0].Added != 1 {
-				t.Fatalf("live sync = %+v, want TSLA added", reports[0])
+				t.Fatalf("live sync = %+v, want AMZN added", reports[0])
 			}
-			if catalog.Get("XNAS", "TSLA") == nil || db.InsWrites <= insWrites {
+			if catalog.Get("XNAS", "AMZN") == nil || db.InsWrites <= insWrites {
 				t.Fatal("the live sync did not store the new instrument")
 			}
 		})

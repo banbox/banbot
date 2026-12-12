@@ -15,8 +15,9 @@ import (
 //
 //  1. Instrument sync (orm.Catalog.SyncMarkets): every market loads its venue market tables and brings the
 //     instrument master up to date from its DATA venue; the rule authority is the trading venue when the market
-//     has one. Only a live run on an authoritative market table writes; a back-test, data run or offline run
-//     loads what the master knows.
+//     has one. Only a live run on an authoritative market table refreshes stored facts and listing state; every
+//     run (back-test, data run, offline run included) adds the instruments the master does not know and
+//     completes the ones stored without facts, so the names below resolve on a new or a migrated database.
 //  2. The instrument names of the configuration (`pairs`, `run_policy[].pairs`, `pair_params`) are resolved to
 //     canonical symbols through the markets' venue tables and the catalog (orm.Catalog.ResolveConfigSymbols).
 //     This is the one moment the runtime's configuration snapshot is completed; nothing reads pairs before it.

@@ -363,7 +363,7 @@ func (s *Catalog) ResolveMarketSymbols(market *exg.MarketCtx, names []string, pr
 // MarketSyncOptions is the context of an instrument sync of a runtime's markets.
 type MarketSyncOptions struct {
 	// Config, DataDir and Core give the configured market snapshot and the run mode. A back-test, a data run or
-	// an offline run never rewrites the master from the market table it loaded.
+	// an offline run never replaces stored facts from the market table it loaded; it only adds what is missing.
 	Config  *config.Config
 	DataDir string
 	Core    *core.State
@@ -378,8 +378,9 @@ type MarketSyncReport struct {
 	Role string
 	// Authority: the venue's facts were written to known instruments (it is the market's rule authority).
 	Authority bool
-	// Persisted: the master was updated (SyncVenue). False: the stored master was only loaded, or, without
-	// storage, the venue's instruments were registered in memory.
+	// Persisted: the master was written (SyncVenue on a live run, or instruments added or completed on any run).
+	// False: the stored master was only loaded, or, without storage, the venue's instruments were registered in
+	// memory.
 	Persisted bool
 	Listed    int // instruments of the market the venue lists
 	SyncReport
@@ -394,10 +395,13 @@ type MarketSyncReport struct {
 //     that differs from the data venue is synced after it and its facts replace the data venue's on the same
 //     sid (the calendar stays the data venue's); the data venue then only contributes identity and listing
 //     state (SyncOptions.KeepFacts);
-//   - only a live run with a venue market table that is authoritative writes versions, aliases and listing
-//     state (SyncVenue). A back-test, data run, offline run or a run on a configured market snapshot loads what
-//     the master knows of the venues and writes nothing; a catalog without storage registers the venue's
-//     instruments in memory.
+//   - only a live run with a venue market table that is authoritative refreshes stored facts and listing state
+//     (SyncVenue). A back-test, data run, offline run or a run on a configured market snapshot loads what the
+//     master knows of the venues and never replaces a stored fact;
+//   - every run fills what the master lacks from the table it loaded (completeVenueMaster): instruments the
+//     master does not know, and instruments stored without facts (rows carried over from the former exsymbol
+//     catalog), which get the venue's facts or, when the venue dropped them, the currencies their symbol names;
+//   - a catalog without storage registers the venue's instruments in memory.
 //
 // Only the instruments the market's filter accepts are touched.
 func (s *Catalog) SyncMarkets(ctx context.Context, markets *exg.Markets, opts MarketSyncOptions) ([]*MarketSyncReport, *errs.Error) {
@@ -434,7 +438,8 @@ func (s *Catalog) SyncMarkets(ctx context.Context, markets *exg.Markets, opts Ma
 // from the whole table; a symbol the venue still returns outside that set (inactive, another market or contract
 // type) is left alone.
 //
-// false = do not write: the table is not the venue's live market table (a back-test or data run may read a
+// false = do not refresh the master from the table (the caller may still add what the master lacks, see
+// completeVenueMaster): the table is not the venue's live market table (a back-test or data run may read a
 // configured historical snapshot), the session is offline, it is loaded per symbol (it only holds what the
 // master already knows), or it is empty.
 func LiveSyncOptions(exchange banexg.BanExchange, runtimeCore *core.State, all banexg.MarketMap) (SyncOptions, bool) {
@@ -485,34 +490,42 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exg.MarketCtx, ve
 		return ins, market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
 	}
 	if s.Storage() != nil {
-		if hasConfiguredMarketSnapshotForConfig(opts.Config, venue.ID, opts.Core, true) {
-			return report, s.loadVenueMaster(venue.ID)
-		}
 		sync, live := LiveSyncOptions(exchange, opts.Core, all)
+		if hasConfiguredMarketSnapshotForConfig(opts.Config, venue.ID, opts.Core, true) {
+			live = false
+		}
 		if !live {
-			return report, s.loadVenueMaster(venue.ID)
-		}
-		scoped := make(banexg.MarketMap, len(sync.Markets))
-		for symbol, mar := range sync.Markets {
-			if _, ok := accepts(mar); ok {
-				scoped[symbol] = mar
+			if err := s.loadVenueMaster(venue.ID); err != nil {
+				return nil, err
 			}
+		} else {
+			scoped := make(banexg.MarketMap, len(sync.Markets))
+			for symbol, mar := range sync.Markets {
+				if _, ok := accepts(mar); ok {
+					scoped[symbol] = mar
+				}
+			}
+			covers := sync.Covers
+			sync.Markets = scoped
+			sync.Covers = func(ins *Instrument) bool {
+				return covers(ins) && market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
+			}
+			sync.KeepFacts, sync.KeepCalendar, sync.NowMS = !authority, keepCalendar, opts.NowMS
+			report.Listed = len(scoped)
+			if len(scoped) == 0 {
+				return report, nil
+			}
+			done, syncErr := s.SyncVenue(ctx, exchange, sync)
+			if syncErr != nil {
+				return nil, errs.NewMsg(syncErr.Code, "market %s: sync instruments from %s venue %s: %s", market.Label, role, venue.ID, syncErr.Short())
+			}
+			report.SyncReport, report.Persisted = *done, true
 		}
-		covers := sync.Covers
-		sync.Markets = scoped
-		sync.Covers = func(ins *Instrument) bool {
-			return covers(ins) && market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
+		// what the master lacks is filled in every run mode: unknown instruments (not on a live run, SyncVenue
+		// added them) and instruments stored without facts
+		if err := s.completeVenueMaster(ctx, market, venue.ID, exchange, all, !live, report); err != nil {
+			return nil, errs.NewMsg(err.Code, "market %s: complete instruments from %s venue %s: %s", market.Label, role, venue.ID, err.Short())
 		}
-		sync.KeepFacts, sync.KeepCalendar, sync.NowMS = !authority, keepCalendar, opts.NowMS
-		report.Listed = len(scoped)
-		if len(scoped) == 0 {
-			return report, nil
-		}
-		done, syncErr := s.SyncVenue(ctx, exchange, sync)
-		if syncErr != nil {
-			return nil, errs.NewMsg(syncErr.Code, "market %s: sync instruments from %s venue %s: %s", market.Label, role, venue.ID, syncErr.Short())
-		}
-		report.SyncReport, report.Persisted = *done, true
 		return report, nil
 	}
 	// no storage: register the venue's instruments of this market in memory

@@ -81,7 +81,7 @@ parser 使用并发缓存和 hot/warm 原子指针；exchange adapter 只在 cac
 
 - `exg.NewMarkets(cfg, MarketOptions)` 为每个市场建立 `MarketCtx`（标签、profile、市场类型、品种过滤、行情场所 `Data`、下单场所 `Trade`、交易它的账户），同一（场所 id、参数、环境）只创建一个会话并由用到它的市场共享。
 - `Process.NewRuntime` 校验每个场所会话的适配器身份与场所 id 一致，把市场绑定到证券目录（`Symbols.BindMarkets`），并把 `Markets.Refs()` 写入 `Core.Markets`。
-- `Runtime.SyncMarkets(ctx)` 是每个带市场的 Runtime 在选品与任何消费者启动之前执行一次的启动步骤：各市场从其行情场所同步证券主表（下单场所与行情场所不同时，下单场所是规则权威），再把配置中的品种名（`pairs`、`run_policy[].pairs`、`pair_params` 的键）解析为规范代码写回该 Runtime 的配置快照，最后校验准入品种都属于某个市场。
+- `Runtime.SyncMarkets(ctx)` 是每个带市场的 Runtime 在选品与任何消费者启动之前执行一次的启动步骤：各市场从其行情场所同步证券主表（下单场所与行情场所不同时，下单场所是规则权威；回测、数据与离线运行不替换已存事实，只新增主表未知的品种并补齐无事实的品种），再把配置中的品种名（`pairs`、`run_policy[].pairs`、`pair_params` 的键）解析为规范代码写回该 Runtime 的配置快照，最后校验准入品种都属于某个市场。
 - 调用点规则：手头有品种（或 sid、规范代码）时取该品种的市场；绑定账户的代码取账户的场所；按市场执行的操作（选品、下载、订阅、同步）遍历 `Markets.List()` 或策略的 `Select(pol.Markets...)`；只有“针对某一个场所”的命令行维护工具、混合回放与未指定市场标签的 dev 接口用 `Markets.Sole(op)`（多市场时返回错误）。
 - 实盘与 dry_run 的下单路由按品种进行：执行账户绑定一个 broker 会话（`accounts.<name>.venue`），其 Runtime 持有全部市场而只交易该 broker 的市场；订单经 `Catalog.MarketOf(品种)` → `MarketCtx.TradeExchange()` 路由，品种不属于账户交易的市场或市场没有 broker 时在下单时返回 `errs.CodeNotSupport`（见 `doc/project/05_biz_orders_live.md` §5a）。
 - 同一运行实例中一个品种代码只能属于一个市场：pair 作为键的运行状态（Job、订单、价格）要求代码唯一，解析配置品种时发现代码同时被两个市场接受即报错。

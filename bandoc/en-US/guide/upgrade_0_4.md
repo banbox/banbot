@@ -179,7 +179,7 @@ On QuestDB the rename needs exclusive use of the tables: while another banbot pr
 | `exsymbol` (TimescaleDB) / `exsymbol_q` (QuestDB) | Rows are copied to `instrument` (and `instrument_ver`) / `instrument_q` with the same sids, so stored series keep their owner. The old table stays in the database, is not dropped, and is no longer read or written |
 | Field mapping of the copy | `scope` is `exg_real`, or `exchange` when that is empty; `asset` is `crypto`; `kind` comes from the old `market`: `option` → `option`, `linear`/`inverse` → `perp`, anything else → `spot`; `inverse` is `market = inverse` |
 | Aliases | One `(exchange, symbol) → sid` row per old symbol is written to `symbol_alias` / `symbol_alias_q` |
-| Currency and rule fields | The copied rows carry no quote currency, settlement currency, lot size and similar facts; the next instrument sync of the venue writes them as a new version |
+| Currency and rule fields | The copied rows carry no quote currency, settlement currency, lot size and similar facts. The first run after the upgrade (a back-test, `kline down` or a live run) fills them in from the venue market table it loads and writes a new version; later back-tests can run offline. Instruments the exchange has delisted, which its table no longer lists, only get their base, quote and settlement currencies from the symbol; their delist time is kept and their stored history can still be replayed |
 
 ### Adjustment factors and calendars
 

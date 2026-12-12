@@ -171,8 +171,9 @@ CREATE TABLE IF NOT EXISTS symbol_alias_q (
 DEDUP UPSERT KEYS(source, raw_id, start_ms, ts);
 
 -- Carry the sids of the former exsymbol_q catalog over, version by version, so stored series keep their owner.
--- Old rows know neither currencies nor rule facts: the next venue sync writes them as a new version, and finds
--- the instrument through its venue alias even when its scope becomes the listing MIC.
+-- Old rows know neither currencies nor rule facts: the next market sync of any run completes them
+-- (Catalog.completeVenueMaster) and finds the instrument through its venue alias even when its scope becomes the
+-- listing MIC. Both inserts are idempotent (dedup keys) and the runner waits for their WAL to apply.
 INSERT INTO instrument_q (sid, ts, symbol, scope, asset, kind, inverse, list_ms, delist_ms, combined, agg_rules, is_deleted)
 SELECT sid, ts, symbol,
        CASE WHEN exg_real IS NULL OR exg_real = '' THEN exchange ELSE exg_real END,

@@ -526,3 +526,80 @@ func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
 		t.Fatalf("version=%d versions=%v err=%v execs=%v", got, db.versions, err, db.execs)
 	}
 }
+
+// A migration INSERT into a WAL table is not readable when it returns. The runner waits for the table's WAL
+// before it records the version; when the WAL never catches up the version stays unrecorded, nothing else runs,
+// and the next start repeats the (idempotent) insert.
+func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
+	installCompactWaitScript(t, 4)
+	const ddl = "-- version 20\nINSERT INTO probe_q (extra) VALUES (1);\nDROP TABLE IF EXISTS after_q;\n"
+	db := newMemQuestBarDB()
+	db.tables["probe_q"] = map[int32]int64{}
+	lagAtNext := -1
+	db.execErr = func(sql string) error {
+		if strings.HasPrefix(sql, "INSERT INTO probe_q") {
+			db.lag["probe_q"] = 2
+		}
+		if strings.HasPrefix(sql, "DROP TABLE IF EXISTS after_q") {
+			lagAtNext = db.lag["probe_q"]
+		}
+		return nil
+	}
+	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir())
+	if err != nil || got != 20 || lagAtNext != 0 {
+		t.Fatalf("version=%d err=%v WAL lag when the next statement ran=%d", got, err, lagAtNext)
+	}
+
+	db = newMemQuestBarDB()
+	db.tables["probe_q"] = map[int32]int64{}
+	db.execErr = func(sql string) error {
+		if strings.HasPrefix(sql, "INSERT INTO probe_q") {
+			db.lag["probe_q"] = 1000
+		}
+		return nil
+	}
+	got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "INSERT of probe_q not applied before timeout") || got != 19 || len(db.versions) != 0 {
+		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
+	}
+	if db.count("DROP TABLE") != 0 {
+		t.Fatalf("a later statement ran on rows that were not visible: %v", db.execs)
+	}
+	// the WAL caught up: the retry repeats the insert and records the version
+	db.execErr = nil
+	db.lag["probe_q"] = 0
+	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir()); err != nil || got != 20 || db.count("INSERT INTO probe_q") != 2 {
+		t.Fatalf("retry: version=%d err=%v inserts=%d", got, err, db.count("INSERT INTO probe_q"))
+	}
+}
+
+// The exsymbol carry-over of version 6 is such an insert: the start-up that follows reads instrument_q and
+// symbol_alias_q, and an instrument it could not see yet would be stored again under a new sid.
+func TestQuestInstrumentCarryOverWaitsForItsWal(t *testing.T) {
+	installCompactWaitScript(t, 4)
+	_, tail, ok := strings.Cut(ddlQdbMigrations, "-- version 6\n")
+	if !ok {
+		t.Fatal("version 6 is missing from the QuestDB migrations")
+	}
+	body, _, _ := strings.Cut(tail, "-- version 7\n")
+	db := newMemQuestBarDB()
+	db.tables["instrument_q"], db.tables["symbol_alias_q"] = map[int32]int64{}, map[int32]int64{}
+	db.execErr = func(sql string) error {
+		if strings.HasPrefix(sql, "INSERT INTO symbol_alias_q") {
+			db.lag["symbol_alias_q"] = 1000
+		}
+		return nil
+	}
+	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, "-- version 6\n"+body, 5, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "INSERT of symbol_alias_q not applied before timeout") || got != 5 || len(db.versions) != 0 {
+		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
+	}
+	if db.count("INSERT INTO instrument_q") != 1 || db.count("DROP TABLE") != 0 {
+		t.Fatalf("execs = %v", db.execs)
+	}
+	db.execErr = nil
+	db.lag["symbol_alias_q"] = 0
+	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, "-- version 6\n"+body, 5, t.TempDir()); err != nil || got != 6 {
+		t.Fatalf("retry: version=%d err=%v", got, err)
+	}
+}

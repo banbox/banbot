@@ -179,7 +179,7 @@ QuestDB 的改名需要独占这些表：其他 banbot 进程正在使用时报 
 | `exsymbol`（TimescaleDB）/ `exsymbol_q`（QuestDB） | 行被复制到 `instrument`（及 `instrument_ver`）/ `instrument_q`，sid 保持不变，已存序列仍归属原品种。旧表保留在库中，不删除，新版本不再读写它 |
 | 复制时的字段映射 | `scope` 取 `exg_real`，为空时取 `exchange`；`asset` 为 `crypto`；`kind` 由旧 `market` 得出：`option` → `option`，`linear`/`inverse` → `perp`，其余 → `spot`；`inverse` 为 `market = inverse` |
 | 别名 | 每个旧品种在 `symbol_alias` / `symbol_alias_q` 写入一条 `(exchange, symbol) → sid` |
-| 货币与规则字段 | 复制的行不含计价币、结算币、手数等信息，由下一次场所品种同步写成新版本 |
+| 货币与规则字段 | 复制的行不含计价币、结算币、手数等信息。升级后第一次运行（回测、`kline down`、实盘均可）加载场所品种表时自动补齐并写成新版本，之后可离线回测；交易所已下架、品种表里不再出现的品种只从代码补出基础币、计价币和结算币，下架时间保留，可继续回放已存历史 |
 
 ### 复权因子与日历
 

@@ -240,7 +240,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 每个带市场的 Runtime 在选品与任何消费者启动之前执行一次（`entry` 的 `syncRuntime` 调用，随后初始化各场所的杠杆档位）；没有市场时直接返回。
 
-1. `Symbols.SyncMarkets`：各市场加载场所品种表并从行情场所同步证券主表，规则权威是下单场所（见 [02](02_data_storage.md)「市场绑定与启动同步」）。
+1. `Symbols.SyncMarkets`：各市场加载场所品种表并从行情场所同步证券主表，规则权威是下单场所（见 [02](02_data_storage.md)「市场绑定与启动同步」）。只有实盘刷新已存事实；任何运行模式都会新增主表未知的品种并补齐无事实的品种（从旧目录迁移来的行），所以新库或迁移后的库上下面的名称解析也能成功，事实入库后离线运行同样可用。
 2. `Symbols.ResolveConfigSymbols(cfg)`：把 `pairs`、`run_policy[].pairs`、`pair_params` 的键解析为规范代码，写回该 Runtime 的配置快照；这是快照补全的唯一时点，之前没有代码读取品种列表。
 3. 活动品种来自配置时用解析后的 `pairs` 重新 `Core.SetPairs`。
 4. 校验每个准入品种都属于某个市场（`Symbols.SymbolExchange`），并能被该场所解析（`exg.ResolveRuntimePriceSymbol`）。

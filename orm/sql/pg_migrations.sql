@@ -272,8 +272,9 @@ CREATE TABLE IF NOT EXISTS public.symbol_alias
 CREATE INDEX IF NOT EXISTS idx_symbol_alias_sid ON public.symbol_alias USING btree (sid);
 
 -- Carry the sids of the former exsymbol catalog over so stored series keep their owner. Old rows know neither
--- currencies nor rule facts: the next venue sync writes them as a new version, and finds the instrument through
--- its venue alias even when its scope becomes the listing MIC.
+-- currencies nor rule facts: the next market sync of any run completes them as a new version
+-- (Catalog.completeVenueMaster) and finds the instrument through its venue alias even when its scope becomes the
+-- listing MIC.
 INSERT INTO public.instrument (sid, symbol, scope, kind, inverse, list_ms, delist_ms, combined, agg_rules)
 SELECT id, symbol, CASE WHEN exg_real = '' THEN exchange ELSE exg_real END,
        CASE WHEN market = 'option' THEN 'option' WHEN market IN ('linear', 'inverse') THEN 'perp' ELSE 'spot' END,

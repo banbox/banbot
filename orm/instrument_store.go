@@ -420,6 +420,91 @@ func (q *CatalogQueries) SaveInstrument(ctx context.Context, item *Instrument) (
 	})
 }
 
+// SaveInstruments persists a batch of new versions of instruments the catalog already holds (same ID) and
+// publishes them to it. An item whose facts equal the catalog's current version is skipped. It returns the number
+// of versions written.
+//
+// QuestDB: the batch gets one run of reserved, strictly increasing timestamps above every current version and
+// the call returns only after each written version is visible. A timeout is an error: the written versions stay
+// in the table and in the catalog, and nothing is undone because of the missed read.
+func (q *CatalogQueries) SaveInstruments(ctx context.Context, items []*Instrument) (int, error) {
+	if q == nil {
+		return 0, fmt.Errorf("save instruments: a catalog query is required")
+	}
+	state := q.symbolState()
+	if state == nil {
+		return 0, fmt.Errorf("explicit storage requires an explicit instrument catalog")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	todo := make([]*Instrument, 0, len(items))
+	var floor int64
+	for _, item := range items {
+		if item == nil || item.ID <= 0 {
+			return 0, fmt.Errorf("save instruments: an instrument with an id is required")
+		}
+		cur := state.BySID(item.ID)
+		if cur == nil {
+			return 0, fmt.Errorf("save instruments: sid %d is not in the catalog", item.ID)
+		}
+		next := item.Clone()
+		next.normalize()
+		if next.SameFacts(cur) {
+			continue
+		}
+		if next.Key() != cur.Key() {
+			if other := state.Get(next.Scope, next.Symbol); other != nil && other.ID != cur.ID {
+				return 0, fmt.Errorf("save instrument sid %d: %s already belongs to sid %d", cur.ID, next.Key(), other.ID)
+			}
+		}
+		next.Ver = cur.Ver
+		floor = max(floor, cur.Ver)
+		todo = append(todo, next)
+	}
+	if len(todo) == 0 {
+		return 0, nil
+	}
+	if !q.isQuestDB() {
+		for i, next := range todo {
+			next.Ver = max(time.Now().UnixMicro(), next.Ver+1)
+			args, err := instrumentArgs(next, next.Ver)
+			if err != nil {
+				return i, err
+			}
+			if _, err := q.db.Exec(ctx, pgUpdateInstrumentSQL, args...); err != nil {
+				return i, err
+			}
+			if err := state.publish(next, nil); err != nil {
+				return i + 1, err
+			}
+		}
+		return len(todo), nil
+	}
+	start, err := q.reserveMetadataVersionsAtRoot(ctx, compactProcessLockRootForAllocator(state.sidAllocator()),
+		instrumentTableQ, len(todo), time.UnixMicro(floor).UTC())
+	if err != nil {
+		return 0, err
+	}
+	stamps := make([]time.Time, len(todo))
+	for i, next := range todo {
+		stamps[i] = start.Add(time.Duration(i) * time.Microsecond)
+		next.Ver = stamps[i].UnixMicro()
+		if err := insertInstrumentQuest(ctx, q.db, next, stamps[i], false); err != nil {
+			return i, err
+		}
+		if err := state.publish(next, nil); err != nil {
+			return i + 1, err
+		}
+	}
+	for i, next := range todo {
+		if err := waitForQuestInstrumentTimestampVisible(ctx, q.Queries, next.ID, stamps[i]); err != nil {
+			return len(todo), err
+		}
+	}
+	return len(todo), nil
+}
+
 // DelInstrument removes an instrument from the live master: a tombstone version on QuestDB, the current row on
 // TimescaleDB (its history stays in instrument_ver, closed by a tombstone). The sid is never reused.
 func (q *CatalogQueries) DelInstrument(ctx context.Context, sid int32) error {

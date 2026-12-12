@@ -42,6 +42,9 @@ type SyncReport struct {
 	Relisted int // stale delist times cleared
 	Aliased  int // venue aliases written
 	Linked   int // options whose underlying sid was resolved and stored
+	// Completed counts instruments stored without facts (rows carried over from the former exsymbol catalog)
+	// that got them: from the venue table, or their currencies from the symbol when the venue dropped them.
+	Completed int
 }
 
 // mergeVenueFacts returns cur updated with the facts a venue reports as want. Fields the master owns survive:
