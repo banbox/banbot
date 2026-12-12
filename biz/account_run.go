@@ -52,7 +52,7 @@ var emptyAccountRuns = &accountRunSet{}
 
 func (s *accountRunSet) valid(d *RuntimeDeps, trading *TradingState) bool {
 	return s.owner == d && s.tradingVer == trading.ver.Load() && s.openGen == d.Orders.OpenGeneration() &&
-		s.accounts == len(d.Accounts) && s.renamed == d.accountsRenamed() && s.defaultAcc == d.DefaultAccount
+		s.accounts == d.Accounts.Len() && s.renamed == d.accountsRenamed() && s.defaultAcc == d.DefaultAccount
 }
 
 // accountsRenamed reports that every execution account is served by the default account: a simulated runtime
@@ -89,7 +89,7 @@ func (t *Trader) accountRuns() *accountRunSet {
 }
 
 func buildAccountRuns(d *RuntimeDeps, trading *TradingState) *accountRunSet {
-	set := &accountRunSet{owner: d, accounts: len(d.Accounts), renamed: d.accountsRenamed(), defaultAcc: d.DefaultAccount}
+	set := &accountRunSet{owner: d, accounts: d.Accounts.Len(), renamed: d.accountsRenamed(), defaultAcc: d.DefaultAccount}
 	if trading != nil {
 		// read the version first: a registry change racing the build leaves the set stale, and the next bar rebuilds it
 		set.tradingVer = trading.ver.Load()
@@ -102,15 +102,11 @@ func buildAccountRuns(d *RuntimeDeps, trading *TradingState) *accountRunSet {
 		slices.SortFunc(set.managers, func(a, b managerRun) int { return strings.Compare(a.name, b.name) })
 	}
 	set.openGen = d.Orders.OpenGeneration()
-	keys := make([]string, 0, len(d.Accounts))
-	for key := range d.Accounts {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
+	keys := d.Accounts.Names()
 	set.runs = make([]accountRun, 0, len(keys))
 	for _, key := range keys {
 		name := d.accountKey(key)
-		run := accountRun{key: key, name: name, cfg: d.Accounts[key]}
+		run := accountRun{key: key, name: name, cfg: d.Accounts.Get(key)}
 		if trading != nil {
 			run.mgr = trading.OrderManager(name)
 			run.wallet = trading.LookupWallet(name)

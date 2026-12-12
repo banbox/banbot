@@ -2,6 +2,7 @@ package biz
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"math"
 	"slices"
@@ -56,23 +57,22 @@ type ItemWallet struct {
 // account's FX provider: fixed rates of config fx_rates, else the price of an instrument quoting the pair.
 // A currency without a rate is not valued and is reported by Unpriced; it is never assumed to be worth 1 or 0.
 type BanWallets struct {
-	Items             map[string]*ItemWallet
-	Account           string
-	IsWatch           bool
-	ledger            *AccountLedger
-	fx                *ledgerFX
-	base              string
-	runtimeSymbols    *orm.Catalog
-	runtimeMarkets    *exg.Markets
-	runtimeContract   bool
-	runtimeCore       *core.State
-	runtimeTrading    *TradingState
-	runtimeClock      *btime.ClockState
-	runtimePrices     *com.PriceState
-	runtimeConfig     *config.Snapshot
-	runtimeAccounts   map[string]*config.AccountConfig
-	runtimeAccountsMu *sync.RWMutex
-	runtimeBacktest   bool
+	Items           map[string]*ItemWallet
+	Account         string
+	IsWatch         bool
+	ledger          *AccountLedger
+	fx              *ledgerFX
+	base            string
+	runtimeSymbols  *orm.Catalog
+	runtimeMarkets  *exg.Markets
+	runtimeContract bool
+	runtimeCore     *core.State
+	runtimeTrading  *TradingState
+	runtimeClock    *btime.ClockState
+	runtimePrices   *com.PriceState
+	runtimeConfig   *config.Snapshot
+	runtimeAccounts *rtenv.AccountBook
+	runtimeBacktest bool
 	// itemsVer is the ledger version Items was derived from.
 	itemsVer uint64
 	// syncMS is the wall-clock time of the last successful FetchBalance applied
@@ -161,8 +161,7 @@ func (w *BanWallets) bindRuntimeDeps(deps *RuntimeDeps) {
 		w.runtimePrices = deps.Market.Prices
 	}
 	w.runtimeConfig = deps.Config
-	w.runtimeAccounts = deps.AccountConfigs()
-	w.runtimeAccountsMu = deps.AccountsMu
+	w.runtimeAccounts = deps.Accounts
 	w.runtimeBacktest = deps.Core != nil && deps.Core.IsBacktest()
 	var fixed map[string]float64
 	if deps.Config != nil {
@@ -731,11 +730,9 @@ func (w *BanWallets) TryUpdateStakePctAmt() {
 	// Round to the nearest tenth place
 	// 四舍五入到十位
 	pctAmt := math.Round(legalValue*cfg.StakePct/1000) * 10
-	if w.runtimeAccountsMu != nil {
-		w.runtimeAccountsMu.Lock()
-		defer w.runtimeAccountsMu.Unlock()
-	}
-	acc := w.runtimeAccounts[w.Account]
+	w.runtimeAccounts.Lock()
+	defer w.runtimeAccounts.Unlock()
+	acc := w.runtimeAccounts.Get(w.Account)
 	if acc == nil {
 		return
 	}

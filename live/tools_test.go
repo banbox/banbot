@@ -49,7 +49,7 @@ func closeToolDeps(exchange banexg.BanExchange) *biz.RuntimeDeps {
 	return &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Markets: exg.MarketsOf(exchange), Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
 
-		Accounts: map[string]*config.AccountConfig{"a": {}, "b": {}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"a": {}, "b": {}}),
 	}
 }
 

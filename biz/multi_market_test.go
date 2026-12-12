@@ -79,7 +79,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			RunPolicy:     []*config.RunPolicyConfig{{Name: stratKey, Markets: policyMarkets}},
 		}, t.TempDir(), "")
 		state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
-		state.BindRuntimeAccounts(accounts())
+		state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts()))
 		var instruments []*orm.Instrument
 		for _, pair := range pairs {
 			ins, err := symbols.Resolve(pair)
@@ -144,7 +144,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 
 		Market: com.NewMarketState(),
 
-		Accounts: map[string]*config.AccountConfig{"acc-b": {Venue: "venue-b", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc-b": {Venue: "venue-b", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
 	// the account of the data-only market has no trading venue
 	if _, exgErr := markets.AccountExchange("acc-b"); !exg.IsNotSupported(exgErr) {
@@ -255,7 +255,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 		RunPolicy: []*config.RunPolicyConfig{{Name: stratKey}},
 	}, t.TempDir(), "")
 	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
-	state.BindRuntimeAccounts(accounts)
+	state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts))
 	scores := map[int32]map[string]float64{insA.ID: {"1h": 1}, insB.ID: {"1h": 1}}
 	if _, _, err := state.LoadJobs([]*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {
 		t.Fatal(err)

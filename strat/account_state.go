@@ -1,10 +1,10 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"reflect"
 	"slices"
-	"sync"
 
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
@@ -190,24 +190,22 @@ func (s *StratJob) currentPeakEquity(hint float64) float64 {
 	return peak
 }
 
-func (s *StratJob) runtimeConfigAndAccounts() (*config.Config, map[string]*config.AccountConfig, *sync.RWMutex) {
+func (s *StratJob) runtimeConfigAndAccounts() (*config.Config, *rtenv.AccountBook) {
 	if s == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if s.Strat != nil {
-		cfg := s.Strat.runtimeConfigFor(s)
-		accounts, mu := s.Strat.runtimeAccountsFor(s)
-		return cfg, accounts, mu
+		return s.Strat.runtimeConfigFor(s), s.Strat.runtimeAccountsFor(s)
 	}
 	if s.jobState() != nil {
-		return s.jobState().ConfigView(), s.jobState().runtimeAccounts, s.jobState().runtimeAccountsMu
+		return s.jobState().ConfigView(), s.jobState().runtimeAccounts
 	}
-	return nil, nil, nil
+	return nil, nil
 }
 
 func (s *StratJob) coinFallbackPrice(coin string) float64 {
 	if s != nil {
-		if cfg, _, _ := s.runtimeConfigAndAccounts(); cfg != nil && slices.Contains(cfg.ParityCurrencies(), coin) {
+		if cfg, _ := s.runtimeConfigAndAccounts(); cfg != nil && slices.Contains(cfg.ParityCurrencies(), coin) {
 			return 1
 		}
 	}
@@ -233,7 +231,7 @@ func (s *StratJob) fallbackAccountEquity() float64 {
 	if s == nil {
 		return core.AmtDust
 	}
-	cfg, accounts, accountsMu := s.runtimeConfigAndAccounts()
+	cfg, accounts := s.runtimeConfigAndAccounts()
 	var walletAmounts map[string]float64
 	if cfg != nil {
 		walletAmounts = cfg.WalletAmounts
@@ -254,7 +252,7 @@ func (s *StratJob) fallbackAccountEquity() float64 {
 	if s.Strat != nil {
 		stake = s.Strat.GetStakeAmount(s)
 	} else if cfg != nil {
-		stake = runtimeStakeAmount(cfg, accounts, accountsMu, s.effectiveAccountKey())
+		stake = runtimeStakeAmount(cfg, accounts, s.effectiveAccountKey())
 	}
 	if isFinitePositive(stake) {
 		return stake
@@ -356,13 +354,12 @@ func (s *StratJob) effectiveMaxLeverage(req *EnterReq) float64 {
 	if req != nil && isFinitePositive(req.Leverage) {
 		return req.Leverage
 	}
-	cfg, accounts, accountsMu := s.runtimeConfigAndAccounts()
+	cfg, book := s.runtimeConfigAndAccounts()
 	accName := s.effectiveAccountKey()
 	if cfg != nil {
-		if accountsMu != nil {
-			accountsMu.RLock()
-			defer accountsMu.RUnlock()
-		}
+		book.RLock()
+		defer book.RUnlock()
+		accounts := book.Map()
 		if accounts == nil {
 			accounts = cfg.Accounts
 		}
@@ -389,14 +386,13 @@ func (s *StratJob) MarginMode() string {
 	if rules := s.Rules(); rules.Known && !rules.Margined {
 		return ""
 	}
-	cfg, accounts, accountsMu := s.runtimeConfigAndAccounts()
+	cfg, book := s.runtimeConfigAndAccounts()
 	if cfg == nil {
 		return config.MarginCross
 	}
-	if accountsMu != nil {
-		accountsMu.RLock()
-		defer accountsMu.RUnlock()
-	}
+	book.RLock()
+	defer book.RUnlock()
+	accounts := book.Map()
 	if accounts == nil {
 		accounts = cfg.Accounts
 	}
@@ -407,13 +403,12 @@ func (s *StratJob) maxStakeAmount() float64 {
 	if s == nil {
 		return 0
 	}
-	cfg, accounts, accountsMu := s.runtimeConfigAndAccounts()
+	cfg, book := s.runtimeConfigAndAccounts()
 	accName := s.effectiveAccountKey()
 	if cfg != nil {
-		if accountsMu != nil {
-			accountsMu.RLock()
-			defer accountsMu.RUnlock()
-		}
+		book.RLock()
+		defer book.RUnlock()
+		accounts := book.Map()
 		if accounts == nil {
 			accounts = cfg.Accounts
 		}

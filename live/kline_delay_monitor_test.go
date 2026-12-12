@@ -110,7 +110,7 @@ func newDelayMonitorFixture(t *testing.T, received *com.PairCopiedState, closeOn
 
 		Orders:   orders,
 		Trading:  trading,
-		Accounts: map[string]*config.AccountConfig{"acc": {}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}}),
 	}
 	cronKlineDelaysWithRuntime(f.sched, providerWithOHLCVJobs(t), received, func() int64 { return f.nowMS }, f.deps)
 	if job := f.sched.jobs[delayMonitorSpec]; job != nil {

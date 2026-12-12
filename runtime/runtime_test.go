@@ -95,11 +95,11 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close()
-	if rt.Accounts["live"] == nil || rt.Accounts["live"].StakePctAmt != 73 {
-		t.Fatalf("runtime account state = %#v, want preserved StakePctAmt", rt.Accounts)
+	if rt.Accounts.Get("live") == nil || rt.Accounts.Get("live").StakePctAmt != 73 {
+		t.Fatalf("runtime account state = %#v, want preserved StakePctAmt", rt.Accounts.Map())
 	}
 	deps := rt.BizDeps()
-	if deps.Accounts["live"] != rt.Accounts["live"] || deps.AccountsMu != &rt.accountsMu {
+	if deps.Accounts != rt.Accounts {
 		t.Fatal("Runtime.BizDeps did not expose its owned account execution state")
 	}
 	trader, traderErr := biz.NewTrader(deps)
@@ -107,11 +107,11 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 		t.Fatal(traderErr)
 	}
 	traderDeps := trader.RuntimeDependencies()
-	if traderDeps == nil || traderDeps.Accounts["live"] != rt.Accounts["live"] {
+	if traderDeps == nil || traderDeps.Accounts.Get("live") != rt.Accounts.Get("live") {
 		t.Fatal("Trader did not retain the Runtime-owned account execution state")
 	}
-	rt.Accounts["live"].StakePctAmt = 11
-	if got := traderDeps.Accounts["live"].StakePctAmt; got != 11 {
+	rt.Accounts.Get("live").StakePctAmt = 11
+	if got := traderDeps.Accounts.Get("live").StakePctAmt; got != 11 {
 		t.Fatalf("Trader account state = %v, want shared value 11", got)
 	}
 }
@@ -151,7 +151,7 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	deps := rt.BizDeps()
 	if deps.Core != rt.Core || deps.Clock != rt.Clock || deps.Market != rt.Market || deps.Batch != rt.Batch ||
 		deps.Strategies != rt.Strategies || deps.Orders != rt.Orders || deps.Trading != rt.Trading ||
-		deps.Config != rt.Config || deps.Accounts == nil || deps.AccountsMu != &rt.accountsMu ||
+		deps.Config != rt.Config || deps.Accounts != rt.Accounts ||
 		deps.Symbols != rt.Symbols || deps.Storage != rt.Storage || deps.Markets != markets || rt.Markets != markets ||
 		rt.Markets.First().DataExchange() != exchange || rt.DataDeps().Markets != markets || deps.Dump != dump ||
 		deps.Catalog != catalog || deps.Callbacks != rt || deps.Scheduler != rt.Scheduler() ||
@@ -633,7 +633,7 @@ func TestRuntimeDefaultAccountUsesEffectiveEnvironment(t *testing.T) {
 			if deps.DefaultAccount != test.wantAccount {
 				t.Fatalf("default account = %q, want %q", deps.DefaultAccount, test.wantAccount)
 			}
-			accounts := slices.Sorted(maps.Keys(rt.Accounts))
+			accounts := slices.Sorted(maps.Keys(rt.Accounts.Map()))
 			if !slices.Equal(accounts, test.wantAccounts) {
 				t.Fatalf("runtime accounts = %v, want %v", accounts, test.wantAccounts)
 			}

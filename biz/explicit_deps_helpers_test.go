@@ -73,7 +73,7 @@ func explicitDepsForTest(t testing.TB, market string) *RuntimeDeps {
 
 		Market: com.NewMarketState(),
 
-		Accounts: testAccounts,
+		Accounts: rtenv.NewAccountBook(testAccounts),
 	}
 }
 
@@ -224,8 +224,8 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 
 		Market: com.NewMarketState(),
 		Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-		Trading:  NewTradingState(),
-		Accounts: accounts, AccountsMu: &sync.RWMutex{},
+		Trading:        NewTradingState(),
+		Accounts:       rtenv.NewAccountBook(accounts),
 		DefaultAccount: "default",
 	}
 	if bErr := BindRuntimeDeps(deps); bErr != nil {

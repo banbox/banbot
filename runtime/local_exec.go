@@ -85,7 +85,7 @@ func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exg.Markets, optio
 	view := markets
 	for _, session := range sessions {
 		accounts := make(map[string]bool)
-		for name, account := range runtime.Accounts {
+		for name, account := range runtime.Accounts.Map() {
 			if account == nil || account.NoTrade {
 				continue
 			}
@@ -190,7 +190,7 @@ func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchan
 		finishLocked(false)
 		return nil, nil, err
 	}
-	for account, config := range runtime.Accounts {
+	for account, config := range runtime.Accounts.Map() {
 		if config == nil || config.NoTrade || only != nil && !only[account] {
 			continue
 		}

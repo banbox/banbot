@@ -176,7 +176,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 
 func TestDashboardRiskMissingFieldsRemainNull(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Accounts["acc"].NoTrade = true
+	deps.Accounts.Get("acc").NoTrade = true
 	app := fiber.New()
 	RegisterBotAPI(app, deps)
 	code, body := doReq(t, app, http.MethodGet, "/risk_summary", "")

@@ -5,7 +5,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rtenv"
 	"math"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -125,8 +124,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
 
 		DefaultAccount: "default",
 	}

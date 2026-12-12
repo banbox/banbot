@@ -142,8 +142,7 @@ type ReportDeps struct {
 	Orders         *ormo.OrderState
 	Trading        *biz.TradingState
 	Markets        *exg.Markets // an instrument is read through the data venue of its market
-	Accounts       map[string]*config.AccountConfig
-	AccountsMu     *sync.RWMutex
+	Accounts       *rtenv.AccountBook
 	DefaultAccount string
 }
 
@@ -160,7 +159,6 @@ func NewReportDeps(deps *biz.RuntimeDeps) *ReportDeps {
 		Trading:        deps.Trading,
 		Markets:        deps.Markets,
 		Accounts:       deps.Accounts,
-		AccountsMu:     deps.AccountsMu,
 		DefaultAccount: deps.DefaultAccount,
 	}
 }
@@ -238,16 +236,13 @@ func (d *ReportDeps) validateResult() *errs.Error {
 	if d.Accounts == nil {
 		missing = append(missing, "accounts")
 	}
-	if d.AccountsMu == nil {
-		missing = append(missing, "accounts lock")
-	}
 	if d.DefaultAccount == "" {
 		missing = append(missing, "default account")
 	}
 	if len(missing) > 0 {
 		return errs.NewMsg(core.ErrBadConfig, "runtime report requires %s state", strings.Join(missing, ", "))
 	}
-	if d.Accounts[d.DefaultAccount] == nil {
+	if d.Accounts.Get(d.DefaultAccount) == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime report default account %q is not configured", d.DefaultAccount)
 	}
 	if d.Symbols.Storage() != d.Storage {
@@ -489,7 +484,6 @@ func (d *ReportDeps) bizRuntimeDeps() *biz.RuntimeDeps {
 		Trading:    d.Trading,
 
 		Accounts:       d.Accounts,
-		AccountsMu:     d.AccountsMu,
 		DefaultAccount: d.DefaultAccount,
 	}
 }

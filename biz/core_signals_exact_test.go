@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -79,8 +78,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": account},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": account}),
 
 		DefaultAccount: "default",
 	}

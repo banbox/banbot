@@ -50,7 +50,7 @@ func startBot(t *testing.T, account, env, secret string) *botFixture {
 	accounts := map[string]*config.AccountConfig{account: {}}
 	deps := &biz.RuntimeDeps{
 		Env:            &rtenv.Env{Config: config.NewSnapshot(&config.Config{Accounts: accounts})},
-		DefaultAccount: account, Accounts: accounts, Orders: ormo.NewOrderState()}
+		DefaultAccount: account, Accounts: rtenv.NewAccountBook(accounts), Orders: ormo.NewOrderState()}
 	live.RegisterBotAPI(app.Group("/api/bot"), deps)
 	err := live.RegisterGatewayReadAPI(app, deps, config.GatewayReadConfig{
 		TokenEnv: env, Grants: map[string][]string{"operator": {account}},

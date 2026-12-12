@@ -2,6 +2,7 @@ package biz
 
 import (
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 
 func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 	trader, deps := explicitTraderForTest(t)
-	deps.Accounts = map[string]*config.AccountConfig{"b": {}, "a": {}}
+	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"b": {}, "a": {}})
 	deps.DefaultAccount = "a"
 	deps.Core.SetMode(core.ModeLive)
 	deps.Core.SetEnv(core.EnvProd)
@@ -47,7 +48,7 @@ func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 	}
 
 	before := trader.accountRuns()
-	deps.Accounts["c"] = &config.AccountConfig{}
+	deps.Accounts.Map()["c"] = &config.AccountConfig{}
 	if after := trader.accountRuns(); after == before || after.find("c") == nil {
 		t.Fatal("a new account must rebuild the snapshot")
 	}
@@ -69,7 +70,7 @@ func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 
 func TestAccountRunsSimulatedAccountsShareDefault(t *testing.T) {
 	trader, deps := explicitTraderForTest(t)
-	deps.Accounts = map[string]*config.AccountConfig{"x": {}, "y": {NoTrade: true}}
+	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"x": {}, "y": {NoTrade: true}})
 	deps.DefaultAccount = "def"
 	deps.Core.SetEnv(core.EnvDryRun)
 	mgr := &SimBroker{}

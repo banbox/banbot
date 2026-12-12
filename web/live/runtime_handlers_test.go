@@ -267,7 +267,7 @@ func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 		Orders:  ormo.NewOrderState(),
 		Trading: biz.NewTradingState(),
 
-		Accounts: accounts,
+		Accounts: rtenv.NewAccountBook(accounts),
 	}
 	deps.Data = data.NewRuntimeDeps(deps.Env, nil, nil, nil, nil, nil)
 	return deps

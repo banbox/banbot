@@ -78,10 +78,10 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.NotificationTester = rpc.TestNotifications
 	deps.DefaultAccount = "acc"
-	deps.Accounts["other"] = &config.AccountConfig{}
-	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
+	deps.Accounts.Map()["other"] = &config.AccountConfig{}
+	deps.Accounts.Map()["blocked"] = &config.AccountConfig{NoTrade: true}
 	deps.Config = config.NewSnapshotWithDirs(&config.Config{
-		Accounts: deps.Accounts,
+		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "admin", AccRoles: map[string]string{"acc": "admin", "other": "admin", "blocked": "admin"}},
 			{Username: "reader", AccRoles: map[string]string{"acc": "guest"}},

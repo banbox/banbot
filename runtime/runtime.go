@@ -583,11 +583,10 @@ type Runtime struct {
 	Market     *com.MarketState
 	Batch      *strat.BatchState
 	Strategies *strat.State
-	// Accounts is the mutable execution account state shared by Trader, Wallet,
-	// and Strategy for this Runtime. Config remains an immutable snapshot.
-	Accounts          map[string]*config.AccountConfig
+	// Accounts is the mutable execution account state (with its lock) shared by Trader, Wallet, and Strategy
+	// for this Runtime. Config remains an immutable snapshot.
+	Accounts          *rtenv.AccountBook
 	defaultAccount    string
-	accountsMu        sync.RWMutex
 	Orders            *ormo.OrderState
 	Trading           *biz.TradingState
 	Cron              com.Scheduler
@@ -827,7 +826,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Market:            market,
 		Batch:             strat.NewBatchState(),
 		Strategies:        strategies,
-		Accounts:          runtimeAccounts,
+		Accounts:          rtenv.NewAccountBook(runtimeAccounts),
 		defaultAccount:    defaultAccount,
 		Orders:            ormo.NewOrderState(),
 		Trading:           biz.NewTradingState(),
@@ -996,7 +995,6 @@ func (r *Runtime) BizDeps() *biz.RuntimeDeps {
 		Orders:         r.Orders,
 		Trading:        r.Trading,
 		Accounts:       r.Accounts,
-		AccountsMu:     &r.accountsMu,
 		Dump:           r.Dump,
 		Scheduler:      r.Scheduler(),
 		DefaultAccount: r.defaultAccount,

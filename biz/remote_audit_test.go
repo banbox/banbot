@@ -291,7 +291,7 @@ func BenchmarkRemoteConfiguredAccepted(b *testing.B) {
 	service := NewRemoteCommandService(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: snapshot},
 
-		Accounts: accounts,
+		Accounts: rtenv.NewAccountBook(accounts),
 	})
 	now := time.UnixMilli(blStartMS)
 	service.now = func() time.Time {

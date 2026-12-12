@@ -42,7 +42,7 @@ func remoteOpsFixture(t *testing.T) (*RemoteCommandService, *strat.StratJob, *re
 
 		Trading:    NewTradingState(),
 		Strategies: strat.NewState(),
-		Accounts:   map[string]*config.AccountConfig{"acc": {}, "no-trade": {NoTrade: true}, "read-only": {}},
+		Accounts:   rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}, "no-trade": {NoTrade: true}, "read-only": {}}),
 	}
 	deps.Clock.SetTimeMS(123000)
 	jobID := RemoteJobID{Pair: "BTC/USDT:USDT", Sid: 5, TF: "1m", Strategy: "ts"}

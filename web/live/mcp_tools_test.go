@@ -50,12 +50,12 @@ func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string)
 	deps.Core.SetMode(core.ModeLive)
 	deps.Core.SetEnv(core.EnvDryRun)
 	deps.Market = com.NewMarketState()
-	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
-	deps.Accounts["no-manager"] = &config.AccountConfig{}
-	deps.Accounts["foreign"] = &config.AccountConfig{}
+	deps.Accounts.Map()["blocked"] = &config.AccountConfig{NoTrade: true}
+	deps.Accounts.Map()["no-manager"] = &config.AccountConfig{}
+	deps.Accounts.Map()["foreign"] = &config.AccountConfig{}
 	roles := map[string]string{"acc": "guest", "blocked": "guest", "no-manager": "guest"}
 	deps.Config = config.NewSnapshotWithDirs(&config.Config{
-		Name: "mcp-test", Accounts: deps.Accounts,
+		Name: "mcp-test", Accounts: deps.AccountConfigs(),
 		Webhook: map[string]map[string]string{"webhook": {"url": "private-webhook"}},
 		APIServer: &config.APIServerConfig{
 			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: cfg.Approvals.Enable,

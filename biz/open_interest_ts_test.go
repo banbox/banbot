@@ -126,7 +126,6 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 		}},
 	})
 	market := com.NewMarketState()
-	accountsMu := sync.RWMutex{}
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snap, Symbols: symbols, Markets: marketsTyped(mockExg, banexg.MarketLinear)},
 
@@ -136,8 +135,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 		Orders:     orders,
 		Trading:    trading,
 
-		Accounts:   map[string]*config.AccountConfig{"default": {}},
-		AccountsMu: &accountsMu,
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}}),
 
 		DefaultAccount: "default",
 	}

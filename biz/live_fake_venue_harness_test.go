@@ -827,7 +827,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: markets},
 
 		Market: com.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
-		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Accounts: accounts, AccountsMu: &sync.RWMutex{},
+		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Accounts: rtenv.NewAccountBook(accounts),
 		DefaultAccount: fvAccCrypt,
 		CorpActions: func(_ context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error) {
 			var out []*orm.CorpAction

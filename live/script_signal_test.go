@@ -54,7 +54,7 @@ func (e *sigEnv) start() {
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvDryRun))},
 
 		Trading:  biz.NewTradingState(),
-		Accounts: map[string]*config.AccountConfig{"acc": {}}, DefaultAccount: "acc",
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}}), DefaultAccount: "acc",
 	}
 	sig, err := newScriptSignal(e.deps, ScriptSignalOptions{
 		Registry: e.reg, Store: e.store, Dir: e.dir + "/sig",
