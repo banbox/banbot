@@ -220,7 +220,16 @@ func (s *Store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	// database/sql rolls a transaction back asynchronously once its context is
+	// cancelled, so Commit can race that rollback and report ErrTxDone; either way
+	// nothing was committed and the cancellation is the cause.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return canceledRead(ctx, err)
+	}
+	return nil // committed: a cancellation arriving afterwards does not undo it
 }
 
 func payload(v any) (string, error) { b, err := json.Marshal(v); return string(b), err }
