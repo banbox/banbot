@@ -58,9 +58,6 @@ type AddInsKlineParams struct {
 }
 
 func (q *Queries) GetInsKline(ctx context.Context, sid int32, timeframe string) (*InsKline, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if !q.isQuestDB() {
 		return q.getInsKlinePg(ctx, sid, timeframe)
 	}
@@ -82,7 +79,7 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false`, sid,
 	}
 	item, err := load()
 	if err != nil {
-		repaired, repairErr := tryRepairQuestDBMissingPartition(ctx, q.db, err, "GetInsKline")
+		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "GetInsKline")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -94,9 +91,6 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false`, sid,
 }
 
 func (q *Queries) GetAllInsKlines(ctx context.Context) ([]*InsKline, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if !q.isQuestDB() {
 		return q.getAllInsKlinesPg(ctx)
 	}
@@ -126,7 +120,7 @@ WHERE coalesce(is_deleted, false) = false`)
 	}
 	items, err := load()
 	if err != nil {
-		repaired, repairErr := tryRepairQuestDBMissingPartition(ctx, q.db, err, "GetAllInsKlines")
+		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "GetAllInsKlines")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -138,9 +132,6 @@ WHERE coalesce(is_deleted, false) = false`)
 }
 
 func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, ts time.Time) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if !q.isQuestDB() {
 		err := q.delInsKlinePg(ctx, sid, timeframe)
 		releaseErr := q.releaseInsertOwnership(sid, timeframe, ts)
@@ -162,7 +153,7 @@ func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, 
 	}
 	err := write()
 	if err != nil {
-		repaired, repairErr := tryRepairQuestDBMissingPartition(ctx, q.db, err, "DelInsKline")
+		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "DelInsKline")
 		if repairErr != nil {
 			return repairErr
 		}
@@ -181,9 +172,6 @@ func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, 
 }
 
 func (q *Queries) AddInsKline(ctx context.Context, arg AddInsKlineParams) (time.Time, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	key := q.insertLockKey(arg.Sid, arg.Timeframe)
 	insKlineLocksmu.Lock()
 	if _, locked := insKlineLocks[key]; locked {
@@ -226,7 +214,7 @@ VALUES ($1, $2, $3, $4, $5, false)`, arg.Sid, arg.Timeframe, ts, arg.StartMs, ar
 	}
 	err = write()
 	if err != nil {
-		repaired, repairErr := tryRepairQuestDBMissingPartition(ctx, q.db, err, "AddInsKline")
+		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "AddInsKline")
 		if repairErr != nil {
 			err = repairErr
 		} else if repaired {
@@ -282,15 +270,8 @@ func (q *Queries) addSymbols(ctx context.Context, state *Catalog, arg []*Instrum
 
 func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*Instrument) (result int64, retErr error) {
 	allocator := state.sidAllocator()
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if q.isQuestDB() {
-		registry, registryErr := allocator.configuredSIDRegistry()
-		if registryErr != nil {
-			return 0, registryErr
-		}
-		if registry != nil {
+		if registry := allocator.SIDRegistry(); registry != nil {
 			return q.addSymbolsQuestDBWithRegistry(ctx, state, arg, registry)
 		}
 	}
@@ -306,7 +287,7 @@ func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*I
 		}
 	}
 	if q.isQuestDB() {
-		releaseSIDLease, leaseErr := acquireLocalSIDReservationLease(ctx, allocator)
+		releaseSIDLease, leaseErr := acquireLocalSIDReservationLease(ctx, allocator, q.isQuestDB())
 		if leaseErr != nil {
 			return 0, leaseErr
 		}
@@ -336,7 +317,7 @@ func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*I
 		}
 		return int64(len(arg)), nil
 	}
-	unlock, lockErr := lockCompactTableReadExclusiveProcessAtRoot(ctx, instrumentTableQ, compactProcessLockRootForAllocator(allocator))
+	unlock, lockErr := q.storage.lockVersionedTableProcess(ctx, instrumentTableQ, compactProcessLockRootForAllocator(allocator))
 	if lockErr != nil {
 		return 0, lockErr
 	}
@@ -477,7 +458,7 @@ func (q *Queries) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Cata
 		return 0, err
 	}
 	allocator := state.sidAllocator()
-	unlock, err := lockCompactTableReadExclusiveProcessAtRoot(ctx, instrumentTableQ, compactProcessLockRootForAllocator(allocator))
+	unlock, err := q.storage.lockVersionedTableProcess(ctx, instrumentTableQ, compactProcessLockRootForAllocator(allocator))
 	if err != nil {
 		return 0, err
 	}

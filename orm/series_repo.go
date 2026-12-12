@@ -14,12 +14,11 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"go.uber.org/zap"
 )
 
 type SeriesRepo interface {
@@ -40,141 +39,48 @@ type atomicSeriesWriter interface {
 	WriteSeriesBatch(ctx context.Context, info *SeriesInfo, sid int32, rows []*DataRecord) *errs.Error
 }
 
-var defaultSeriesRepo SeriesRepo = &dbSeriesRepo{}
-
 const seriesQuestRewriteDeleteRatio = 0.5
 
-func DefaultSeriesRepo() SeriesRepo {
-	return defaultSeriesRepo
-}
-
-// NewSeriesRepo creates a repository bound to an explicit Storage owner. A
-// nil Storage is retained as an invalid explicit dependency; legacy callers
-// must use DefaultSeriesRepo so they cannot accidentally cross runtime owners.
+// NewSeriesRepo creates a repository bound to an explicit Storage owner. A nil Storage is an invalid dependency:
+// every operation of the repository fails with a configuration error.
 func NewSeriesRepo(storage *Storage) SeriesRepo {
-	return &dbSeriesRepo{storage: storage, explicit: true}
+	return &dbSeriesRepo{storage: storage}
 }
 
 type dbSeriesRepo struct {
-	storage  *Storage
-	explicit bool
+	storage *Storage
 }
 
 func (r *dbSeriesRepo) conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error) {
-	if r != nil && r.explicit && r.storage == nil {
+	if r == nil || r.storage == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "series repository storage is required")
 	}
-	if r != nil && r.storage != nil {
-		return r.storage.Conn(ctx)
-	}
-	return Conn(ctx)
+	return r.storage.Conn(ctx)
 }
 
 func (r *dbSeriesRepo) isQuestDB() bool {
-	if r != nil && r.explicit && r.storage == nil {
-		return false
-	}
-	if r != nil && r.storage != nil {
-		return r.storage.IsQuestDB()
-	}
-	return IsQuestDB
+	return r != nil && r.storage.IsQuestDB()
 }
 
 func (r *dbSeriesRepo) readLock(ctx context.Context, table string) (func(), error) {
-	if r != nil && r.explicit && r.storage == nil {
+	if r == nil || r.storage == nil {
 		return func() {}, nil
 	}
-	if r != nil && r.storage != nil {
-		return acquireQuestTableReadLockForStorage(ctx, table, r.storage)
-	}
-	return acquireQuestTableReadLock(ctx, table)
+	return r.storage.lockTableRead(ctx, table)
 }
 
-func (r *dbSeriesRepo) writeLock(ctx context.Context, table string) (func(), bool, error) {
-	if r != nil && r.explicit && r.storage == nil {
+func (r *dbSeriesRepo) writeLock(table string) (func(), bool, error) {
+	if r == nil || r.storage == nil {
 		return func() {}, false, nil
 	}
-	if r != nil && r.storage != nil {
-		return acquireQuestTableWriteLockForStorage(ctx, table, r.storage)
-	}
-	return acquireQuestTableWriteLock(ctx, table)
+	return r.storage.tryLockTableWrite(table)
 }
 
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// acquireQuestTableReadLock coordinates all logical access to a QuestDB series
-// table with table replacement. The process lease is acquired first so the
-// in-process lock cannot be held while waiting for another process.
-func acquireQuestTableReadLock(ctx context.Context, table string) (func(), error) {
-	return acquireQuestTableReadLockAtRoot(ctx, table, IsQuestDB, compactProcessLockRootFn())
-}
-
-func acquireQuestTableReadLockForStorage(ctx context.Context, table string, storage *Storage) (func(), error) {
-	if storage == nil {
-		return acquireQuestTableReadLock(ctx, table)
-	}
-	return acquireQuestTableReadLockAtRoot(ctx, table, storage.IsQuestDB(), storage.ProcessLockRoot())
-}
-
-func acquireQuestTableReadLockAtRoot(ctx context.Context, table string, questDB bool, root string) (func(), error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !questDB {
-		return func() {}, nil
-	}
-	releaseProcess, err := acquireCompactProcessSharedLock(ctx, root, table)
-	if err != nil {
-		return nil, err
-	}
-	tableLock := compactStateForRoot(root).getTableLock(table)
-	tableLock.RLock()
-	return func() {
-		tableLock.RUnlock()
-		if err := releaseProcess(); err != nil {
-			log.Error("release series table process read lock failed", zap.String("table", table), zap.Error(err))
-		}
-	}, nil
-}
-
-func acquireQuestTableWriteLock(ctx context.Context, table string) (func(), bool, error) {
-	return acquireQuestTableWriteLockAtRoot(ctx, table, IsQuestDB, compactProcessLockRootFn())
-}
-
-func acquireQuestTableWriteLockForStorage(ctx context.Context, table string, storage *Storage) (func(), bool, error) {
-	if storage == nil {
-		return acquireQuestTableWriteLock(ctx, table)
-	}
-	return acquireQuestTableWriteLockAtRoot(ctx, table, storage.IsQuestDB(), storage.ProcessLockRoot())
-}
-
-func acquireQuestTableWriteLockAtRoot(ctx context.Context, table string, questDB bool, root string) (func(), bool, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !questDB {
-		return func() {}, true, nil
-	}
-	releaseProcess, acquired, err := tryAcquireCompactProcessExclusiveLock(root, table)
-	if err != nil || !acquired {
-		return nil, acquired, err
-	}
-	tableLock := compactStateForRoot(root).getTableLock(table)
-	tableLock.Lock()
-	return func() {
-		tableLock.Unlock()
-		if err := releaseProcess(); err != nil {
-			log.Error("release series table process write lock failed", zap.String("table", table), zap.Error(err))
-		}
-	}, true, nil
-}
-
 func (r *dbSeriesRepo) EnsureSeriesTable(ctx context.Context, info *SeriesInfo) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validateSeriesInfo(info); err != nil {
 		return err
 	}
@@ -193,7 +99,7 @@ func (r *dbSeriesRepo) EnsureSeriesTable(ctx context.Context, info *SeriesInfo) 
 }
 
 func (r *dbSeriesRepo) ensureSeriesTableLocked(ctx context.Context, q *Queries, info *SeriesInfo) *errs.Error {
-	sqlText := buildSeriesTableDDLForBackend(info, q.isQuestDB())
+	sqlText := buildSeriesTableDDL(info, q.isQuestDB())
 	if _, err_ := q.db.Exec(ctx, sqlText); err_ != nil {
 		return NewDbErr(core.ErrDbExecFail, err_)
 	}
@@ -203,9 +109,6 @@ func (r *dbSeriesRepo) ensureSeriesTableLocked(ctx context.Context, q *Queries, 
 func (r *dbSeriesRepo) InsertSeriesBatch(ctx context.Context, info *SeriesInfo, rows []*DataRecord) *errs.Error {
 	if len(rows) == 0 {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if err := validateSeriesInfo(info); err != nil {
 		return err
@@ -229,7 +132,7 @@ func (r *dbSeriesRepo) InsertSeriesBatch(ctx context.Context, info *SeriesInfo, 
 
 func (r *dbSeriesRepo) insertSeriesBatch(ctx context.Context, q *Queries, info *SeriesInfo, rows []*DataRecord) *errs.Error {
 	binding := normalizedSeriesBinding(info.Binding)
-	unlock, lockErr := acquireQuestTableReadLockAtRoot(ctx, binding.Table, q.isQuestDB(), q.processLockRoot())
+	unlock, lockErr := q.storage.lockTableRead(ctx, binding.Table)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
 	}
@@ -367,9 +270,6 @@ func (r *dbSeriesRepo) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, s
 	if len(rows) == 0 {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validateSeriesInfo(info); err != nil {
 		return err
 	}
@@ -460,9 +360,6 @@ func seriesRowEnds(ctx context.Context, q *Queries, info *SeriesInfo, sid int32,
 }
 
 func (r *dbSeriesRepo) QuerySeriesRange(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64, limit int) ([]*DataRecord, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validateSeriesInfo(info); err != nil {
 		return nil, err
 	}
@@ -560,9 +457,6 @@ func (r *dbSeriesRepo) DeleteSeriesRange(ctx context.Context, info *SeriesInfo, 
 	if startMS >= endMS {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validateSeriesInfo(info); err != nil {
 		return err
 	}
@@ -596,7 +490,7 @@ func (r *dbSeriesRepo) DeleteSeriesRange(ctx context.Context, info *SeriesInfo, 
 		}
 		return nil
 	}
-	unlock, acquired, lockErr := r.writeLock(ctx, binding.Table)
+	unlock, acquired, lockErr := r.writeLock(binding.Table)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
 	}
@@ -620,9 +514,6 @@ func (r *dbSeriesRepo) DeleteSeriesRange(ctx context.Context, info *SeriesInfo, 
 func (r *dbSeriesRepo) MissingSeriesRanges(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64) ([]MSRange, *errs.Error) {
 	if startMS >= endMS {
 		return nil, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if err := validateSeriesInfo(info); err != nil {
 		return nil, err
@@ -718,7 +609,7 @@ func questRewriteSnapshotRowCount(counts map[int32]int64) int64 {
 }
 
 func verifyQuestRewriteSourceStable(ctx context.Context, q *Queries, table string, sourceTxn int64) error {
-	stableTxn, err := waitForCompactWalAppliedAtRoot(ctx, q.db, table, q.processLockRoot())
+	stableTxn, err := q.storage.waitForCompactWalApplied(ctx, q.db, table)
 	if err != nil {
 		return err
 	}
@@ -733,33 +624,33 @@ func rewriteQuestSeriesTableLocked(ctx context.Context, q *Queries, info *Series
 	tmpTable := fmt.Sprintf("%s_rewrite_%d_%06d", binding.Table, time.Now().UnixNano(), rand.Intn(1000000))
 	backupTable := fmt.Sprintf("%s_backup_%d_%06d", binding.Table, time.Now().UnixNano(), rand.Intn(1000000))
 	predicate := questSeriesRewritePredicate(binding, sid, covered)
-	sourceTxn, err := waitForCompactWalAppliedAtRoot(ctx, q.db, binding.Table, q.processLockRoot())
+	sourceTxn, err := q.storage.waitForCompactWalApplied(ctx, q.db, binding.Table)
 	if err != nil {
 		return NewDbErr(core.ErrDbReadFail, err)
 	}
-	expected, err := captureQuestRewriteTableSnapshot(ctx, q, binding.Table, binding.SIDColumn, predicate)
+	expected, err := qdbx.CaptureTableSnapshot(ctx, q.db, binding.Table, binding.SIDColumn, predicate)
 	if err != nil {
 		return NewDbErr(core.ErrDbReadFail, err)
 	}
 	if err := verifyQuestRewriteSourceStable(ctx, q, binding.Table, sourceTxn); err != nil {
 		return NewDbErr(core.ErrDbReadFail, err)
 	}
-	createSQL, buildErr := buildQuestRewriteSQLChecked(tmpTable, binding.Table, predicate,
+	createSQL, buildErr := qdbx.BuildRewriteSQL(tmpTable, binding.Table, predicate,
 		seriesQuestPartitionBy(info.TimeFrame), binding.TimeColumn, expected.Columns)
 	if buildErr != nil {
 		return NewDbErr(core.ErrDbReadFail, buildErr)
 	}
 	if _, err := q.db.Exec(ctx, createSQL); err != nil {
-		return NewDbErr(core.ErrDbExecFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTable, fmt.Errorf("create series rewrite table: %w", err)))
+		return NewDbErr(core.ErrDbExecFail, qdbx.CleanupFailure(ctx, q.db, tmpTable, fmt.Errorf("create series rewrite table: %w", err)))
 	}
-	if _, err := waitCompactVisibleCount(ctx, q.db, tmpTable, questRewriteSnapshotRowCount(expected.Counts)); err != nil {
-		return NewDbErr(core.ErrDbReadFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTable, err))
+	if _, err := q.storage.waitCompactVisibleCount(ctx, q.db, tmpTable, questRewriteSnapshotRowCount(expected.Counts)); err != nil {
+		return NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.db, tmpTable, err))
 	}
-	if err := verifyQuestRewriteTableSnapshot(ctx, q, tmpTable, binding.SIDColumn, "", expected); err != nil {
+	if err := q.verifyQuestRewriteTableSnapshot(ctx, tmpTable, binding.SIDColumn, "", expected); err != nil {
 		cause := fmt.Errorf("verify series rewrite table: %s", err.Short())
-		return NewDbErr(core.ErrDbReadFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTable, cause))
+		return NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.db, tmpTable, cause))
 	}
-	return replaceVerifiedQuestTable(ctx, q, binding.Table, tmpTable, backupTable, binding.SIDColumn, predicate, expected)
+	return q.replaceVerifiedQuestTable(ctx, binding.Table, tmpTable, backupTable, binding.SIDColumn, predicate, expected)
 }
 
 func questSeriesRewritePredicate(binding SeriesBinding, sid int32, covered []MSRange) string {
@@ -780,9 +671,6 @@ func questSeriesRewritePredicate(binding SeriesBinding, sid int32, covered []MSR
 }
 
 func (r *dbSeriesRepo) UpdateSeriesRange(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validateSeriesInfo(info); err != nil {
 		return err
 	}
@@ -804,9 +692,6 @@ func (r *dbSeriesRepo) UpdateSeriesRange(ctx context.Context, info *SeriesInfo, 
 }
 
 func (r *dbSeriesRepo) UpdateSeriesCoverage(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64, rows []*DataRecord) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validateSeriesInfo(info); err != nil {
 		return err
 	}
@@ -837,9 +722,6 @@ func (q *Queries) updateSeriesCoverage(ctx context.Context, info *SeriesInfo, si
 }
 
 func (r *dbSeriesRepo) GetSeriesRange(ctx context.Context, info *SeriesInfo, sid int32) (int64, int64, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validateSeriesInfo(info); err != nil {
 		return 0, 0, err
 	}
@@ -896,7 +778,7 @@ type questSeriesVisibleRow struct {
 
 func waitForQuestSeriesVisible(ctx context.Context, q *Queries, info *SeriesInfo, sid int32, wantTimeMS int64, pendingRows ...*DataRecord) *errs.Error {
 	binding := normalizedSeriesBinding(info.Binding)
-	applied, err := waitForQuestCondition(ctx, 5*time.Second, questReadAfterWritePollInterval, func() (bool, error) {
+	applied, err := q.waitSeries(ctx, func() (bool, error) {
 		var sequencerTxn, writerTxn int64
 		err := q.db.QueryRow(ctx, `SELECT sequencerTxn, writerTxn FROM wal_tables() WHERE name = $1`,
 			binding.Table).Scan(&sequencerTxn, &writerTxn)
@@ -965,7 +847,7 @@ func waitForQuestSeriesVisible(ctx context.Context, q *Queries, info *SeriesInfo
 		)
 		args = []any{sid, time.UnixMilli(minTimeMS).UTC(), time.UnixMilli(maxTimeMS).UTC()}
 	}
-	ok, err := waitForQuestCondition(ctx, 5*time.Second, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitSeries(ctx, func() (bool, error) {
 		if len(expected) == 1 {
 			var got *DataRecord
 			for timeMS, want := range expected {
@@ -1030,7 +912,7 @@ func waitForQuestSeriesKeyVisible(ctx context.Context, q *Queries, binding Serie
 		quoteIdent(binding.SIDColumn),
 		quoteIdent(binding.TimeColumn),
 	)
-	ok, err := waitForQuestCondition(ctx, 5*time.Second, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitSeries(ctx, func() (bool, error) {
 		var visibleTime *int64
 		if err := q.db.QueryRow(ctx, sqlText, sid, time.UnixMilli(wantTimeMS).UTC()).Scan(&visibleTime); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -1050,21 +932,9 @@ func waitForQuestSeriesKeyVisible(ctx context.Context, q *Queries, binding Serie
 		binding.Table, sid, wantTimeMS)
 }
 
-func waitForQuestSeriesCoverageDeleted(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	q, conn, connErr := Conn(ctx)
-	if connErr != nil {
-		return connErr
-	}
-	defer conn.Release()
-	return waitForQuestSeriesCoverageDeletedWithQueries(ctx, q, info, sid, startMS, endMS)
-}
-
 func waitForQuestSeriesCoverageDeletedWithQueries(ctx context.Context, q *Queries, info *SeriesInfo, sid int32, startMS, endMS int64) *errs.Error {
 	binding := normalizedSeriesBinding(info.Binding)
-	ok, err := waitForQuestCondition(ctx, 5*time.Second, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitSeries(ctx, func() (bool, error) {
 		deleted, queryErr := questSeriesDeleteMarkerVisible(ctx, q, binding.Table, info.TimeFrame, sid, startMS, endMS)
 		if queryErr != nil {
 			if errors.Is(queryErr, pgx.ErrNoRows) {
@@ -1144,19 +1014,15 @@ WHERE coalesce(is_deleted, false) = false`,
 	return len(missing) == 0, nil
 }
 
-func buildSeriesTableDDL(info *SeriesInfo) string {
-	return buildSeriesTableDDLForBackend(info, IsQuestDB)
-}
-
-func buildSeriesTableDDLForBackend(info *SeriesInfo, questDB bool) string {
+func buildSeriesTableDDL(info *SeriesInfo, questDB bool) string {
 	binding := normalizedSeriesBinding(info.Binding)
 	colDefs := []string{
 		fmt.Sprintf("%s INT NOT NULL", quoteIdent(binding.SIDColumn)),
-		fmt.Sprintf("%s %s NOT NULL", quoteIdent(binding.TimeColumn), seriesTimeSQLTypeForBackend(questDB)),
-		fmt.Sprintf("%s %s NOT NULL", quoteIdent(binding.EndColumn), seriesSQLTypeForBackend("int", questDB)),
+		fmt.Sprintf("%s %s NOT NULL", quoteIdent(binding.TimeColumn), seriesTimeSQLType(questDB)),
+		fmt.Sprintf("%s %s NOT NULL", quoteIdent(binding.EndColumn), seriesSQLType("int", questDB)),
 	}
 	for _, field := range binding.Fields {
-		colDefs = append(colDefs, fmt.Sprintf("%s %s", quoteIdent(field.Name), seriesSQLTypeForBackend(field.Type, questDB)))
+		colDefs = append(colDefs, fmt.Sprintf("%s %s", quoteIdent(field.Name), seriesSQLType(field.Type, questDB)))
 	}
 	if questDB {
 		return fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s) timestamp(%s) PARTITION BY %s WAL DEDUP UPSERT KEYS(%s, %s)",
@@ -1268,22 +1134,14 @@ func normalizedSeriesBinding(binding SeriesBinding) SeriesBinding {
 	return binding
 }
 
-func seriesTimeSQLType() string {
-	return seriesTimeSQLTypeForBackend(IsQuestDB)
-}
-
-func seriesTimeSQLTypeForBackend(questDB bool) string {
+func seriesTimeSQLType(questDB bool) string {
 	if questDB {
 		return "TIMESTAMP"
 	}
 	return "BIGINT"
 }
 
-func seriesSQLType(fieldType string) string {
-	return seriesSQLTypeForBackend(fieldType, IsQuestDB)
-}
-
-func seriesSQLTypeForBackend(fieldType string, questDB bool) string {
+func seriesSQLType(fieldType string, questDB bool) string {
 	if questDB {
 		switch fieldType {
 		case "float":

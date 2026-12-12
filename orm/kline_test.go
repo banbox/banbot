@@ -3,11 +3,13 @@ package orm
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/core"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/testutil"
@@ -171,7 +173,7 @@ func TestGetKrange(t *testing.T) {
 }
 
 func TestBuildQuestKlineRewriteSQLKeepsDynamicColumnsAndWAL(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "open", Type: "DOUBLE"},
@@ -196,7 +198,7 @@ func TestBuildQuestKlineRewriteSQLKeepsDynamicColumnsAndWAL(t *testing.T) {
 }
 
 func TestBuildQuestKlineRewriteSQLRejectsSchemaWithoutDesignatedTimestamp(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "metric", Type: "DOUBLE"},
 	}
@@ -206,7 +208,7 @@ func TestBuildQuestKlineRewriteSQLRejectsSchemaWithoutDesignatedTimestamp(t *tes
 }
 
 func TestBuildQuestKlineAggregateQueryUsesDesignatedSnapshotColumn(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "event_time", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "open", Type: "DOUBLE"},
@@ -227,14 +229,14 @@ func TestBuildQuestKlineAggregateQueryUsesDesignatedSnapshotColumn(t *testing.T)
 }
 
 func TestBuildQuestRewriteSQLUsesTableColumnSchemaProperties(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "instrument", Type: "SYMBOL", UpsertKey: true},
 		{Name: "event_time", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "metric", Type: "DOUBLE"},
 		{Name: "optional_note", Type: "STRING"},
 	}
 
-	got, err := buildQuestRewriteSQLChecked("series_compact", "series", "instrument = 'BTC'", "month", "event_time", columns)
+	got, err := qdbx.BuildRewriteSQL("series_compact", "series", "instrument = 'BTC'", "month", "event_time", columns)
 	if err != nil {
 		t.Fatal(err)
 	}

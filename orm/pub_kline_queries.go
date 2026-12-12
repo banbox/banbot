@@ -16,7 +16,7 @@ func (q *Queries) PurgeKlineUn() *errs.Error {
 	if !q.isQuestDB() {
 		return q.purgeKlineUnPg()
 	}
-	releaseProcessLock, acquired, err := tryAcquireCompactProcessExclusiveLock(q.processLockRoot(), "kline_un_q")
+	releaseTable, acquired, err := q.storage.tableLocks().TryExclusive("kline_un_q")
 	if err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
@@ -24,13 +24,10 @@ func (q *Queries) PurgeKlineUn() *errs.Error {
 		return errs.NewMsg(core.ErrRunTime, "kline_un_q is in use by another process")
 	}
 	defer func() {
-		if err := releaseProcessLock(); err != nil {
+		if err := releaseTable(); err != nil {
 			log.Warn("release kline_un_q process lock failed", zap.Error(err))
 		}
 	}()
-	tblLock := compactStateForRoot(q.processLockRoot()).getTableLock("kline_un_q")
-	tblLock.Lock()
-	defer tblLock.Unlock()
 	ctx := context.Background()
 	_, err = q.db.Exec(ctx, `DROP TABLE IF EXISTS kline_un_q`)
 	if err != nil {

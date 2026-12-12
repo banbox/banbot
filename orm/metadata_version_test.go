@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -83,7 +84,7 @@ func TestQuestMetadataReleaseVersionFollowsOwnerVersion(t *testing.T) {
 	oldQuest := IsQuestDB
 	IsQuestDB = true
 	t.Cleanup(func() { IsQuestDB = oldQuest })
-	owner := normalizeQuestTimestamp(time.Now().Add(time.Hour))
+	owner := qdbx.NormalizeTimestamp(time.Now().Add(time.Hour))
 	var released time.Time
 	db := &visibilityDBStub{exec: func(_ string, args ...any) (pgconn.CommandTag, error) {
 		released = args[2].(time.Time)
@@ -118,7 +119,7 @@ func metadataTestQueryRow(sql string) (pgx.Row, bool) {
 }
 
 func TestQuestCompactSelectionFiltersTombstonesAfterLatest(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},

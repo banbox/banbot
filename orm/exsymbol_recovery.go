@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 )
@@ -23,7 +24,7 @@ const exSymbolRecoveryVersion = 2
 
 var (
 	syncExSymbolRecoveryFile = func(file *os.File) error { return file.Sync() }
-	syncExSymbolRecoveryDir  = syncDirectory
+	syncExSymbolRecoveryDir  = qdbx.SyncDirectory
 )
 
 const (
@@ -166,7 +167,7 @@ func persistExSymbolRecoveryMarkerWithTempPrefix(root, target string, marker exS
 	if target == "" {
 		target = tmpPath + exSymbolRecoveryMarkerSuffix
 	}
-	if err := publishRecoveryFile(tmpPath, target); err != nil {
+	if err := qdbx.PublishRecoveryFile(tmpPath, target); err != nil {
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("publish exsymbol recovery marker: %w", err)
 	}
@@ -307,19 +308,14 @@ func sidReservationRootForAllocator(allocator *SIDAllocator) string {
 // callers, database test doubles, and QuestDB deployments without a shared
 // SID registry. It is deliberately same-host only; multi-writer QuestDB
 // deployments must bind a SymbolSIDRegistry to the runtime allocator.
-func acquireLocalSIDReservationLease(ctx context.Context, allocator *SIDAllocator) (func() error, error) {
-	if IsQuestDB && (allocator == nil || strings.TrimSpace(allocator.Namespace()) == "") {
+func acquireLocalSIDReservationLease(ctx context.Context, allocator *SIDAllocator, questDB bool) (func() error, error) {
+	if questDB && (allocator == nil || strings.TrimSpace(allocator.Namespace()) == "") {
 		return nil, errs.NewMsg(core.ErrBadConfig,
 			"QuestDB SID allocation requires a canonical shared storage identity; configure database.url or storage namespace")
 	}
 	root := sidReservationRootForAllocator(allocator)
-	if root == "" && !IsQuestDB && compactProcessLockRootFn != nil {
-		// Keep legacy allocators on the existing process-lock boundary. Explicit
-		// namespaces use the identity-derived root above.
-		root = compactProcessLockRootFn()
-	}
 	if root == "" {
-		if IsQuestDB {
+		if questDB {
 			return nil, errs.NewMsg(core.ErrBadConfig,
 				"QuestDB SID allocation requires a shared coordination root for the canonical storage identity")
 		}
@@ -334,14 +330,14 @@ func acquireLocalSIDReservationLease(ctx context.Context, allocator *SIDAllocato
 	if err := syncExSymbolRecoveryDir(filepath.Dir(root)); err != nil {
 		return nil, fmt.Errorf("sync SID reservation directory parent %s: %w", filepath.Dir(root), err)
 	}
-	return acquireCompactProcessExclusiveLock(ctx, root, sidReservationLockName)
+	return qdbx.Lock(ctx, root, sidReservationLockName, qdbx.LockExclusive)
 }
 
 // acquireSIDReservationLease is kept for package-local compatibility tests.
 // Registry-backed QuestDB writes use the shared database authority and do not
 // use this local compatibility fence.
-func acquireSIDReservationLease(ctx context.Context, allocator *SIDAllocator) (func() error, error) {
-	return acquireLocalSIDReservationLease(ctx, allocator)
+func acquireSIDReservationLease(ctx context.Context, allocator *SIDAllocator, questDB bool) (func() error, error) {
+	return acquireLocalSIDReservationLease(ctx, allocator, questDB)
 }
 
 // readSharedSIDReservationMarker reads the one durable pending ledger for a
@@ -424,9 +420,6 @@ func reconcileSharedSIDReservations(ctx context.Context, q *Queries, state *Cata
 	}
 	if q == nil || q.db == nil {
 		return fmt.Errorf("reconcile shared SID reservation marker %s: database handle is nil", path)
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	reservations := make([]sidReservation, 0, len(marker.Rows))
 	for _, row := range marker.Rows {
@@ -757,10 +750,7 @@ func waitForExSymbolRecoveryRows(ctx context.Context, q *Queries, rows []exSymbo
 	if q == nil || q.db == nil {
 		return false, fmt.Errorf("wait for exsymbol recovery rows: database handle is nil")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+	return q.waitRead(ctx, func() (bool, error) {
 		for _, expected := range rows {
 			item, err := questInstrumentBySID(ctx, q, expected.ID)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -783,9 +773,6 @@ func replayMissingExSymbolRows(ctx context.Context, q *Queries, marker exSymbolR
 	}
 	if q == nil || q.db == nil {
 		return fmt.Errorf("replay exsymbol recovery rows: database handle is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	fallbackTS := marker.CreatedAt.UTC()
 	if fallbackTS.IsZero() {

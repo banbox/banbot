@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -726,7 +727,7 @@ func compactRewriteQueryWithRowCount(sql string, rowCount int, _ ...any) (pgx.Ro
 
 func TestBuildQuestCompactRewriteSQLPreservesDynamicColumnsAndNullMarker(t *testing.T) {
 	meta := compactTables["ins_kline_q"]
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
@@ -756,7 +757,7 @@ func TestBuildQuestCompactRewriteSQLPreservesDynamicColumnsAndNullMarker(t *test
 
 func TestBuildQuestCompactRewriteSQLPlacesPhysicalCastInsideSelect(t *testing.T) {
 	meta := &TableCompactMeta{LatestByKeys: "sid, instrument", PartitionBy: "DAY"}
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "instrument", Type: "SYMBOL", Indexed: true, IndexBlockCapacity: 256, SymbolCached: true, SymbolCapacity: 128, UpsertKey: true, columnPropertiesKnown: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
@@ -783,7 +784,7 @@ func TestBuildQuestCompactRewriteSQLPlacesPhysicalCastInsideSelect(t *testing.T)
 }
 
 func TestCaptureQuestCompactRewriteSnapshotPreservesSchemaTypesAndNulls(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
@@ -955,7 +956,7 @@ func TestReplaceVerifiedCompactTablePersistsIntentBeforeRename(t *testing.T) {
 	installQuestWaitScript(t, 1)
 	store := &memoryQuestRewriteIntentStore{}
 	installMemoryQuestRewriteIntentStore(t, store)
-	columns := []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
+	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
 	expected := &questCompactRewriteSnapshot{Columns: columns, RowCount: 1, Fingerprint: questTestFingerprint(columns, rows)}
 	db := &swapRecoveryDB{
@@ -978,7 +979,7 @@ func TestReplaceVerifiedCompactTablePersistsIntentBeforeRename(t *testing.T) {
 
 func TestReconcileQuestRewriteSwapCrashBoundaries(t *testing.T) {
 	installQuestWaitScript(t, 1)
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "is_deleted", Type: "BOOLEAN"},
@@ -1027,7 +1028,7 @@ func TestReconcileQuestRewriteSwapCrashBoundaries(t *testing.T) {
 
 func TestReconcileQuestRewriteSwapKeepsOnlyUnverifiedBackup(t *testing.T) {
 	installQuestWaitScript(t, 1)
-	columns := []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
+	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	goodRows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
 	intent := &questRewriteSwapIntent{
 		Version: questRewriteSwapIntentVersion, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
@@ -1057,7 +1058,7 @@ func TestCompactMaintenanceReconcilesBeforeReadingMissingSource(t *testing.T) {
 	compactProcessLockRootFn = func() string { return root }
 	t.Cleanup(func() { compactProcessLockRootFn = oldRootFn })
 
-	columns := []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
+	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
 	store := &memoryQuestRewriteIntentStore{intent: &questRewriteSwapIntent{
 		Version: questRewriteSwapIntentVersion, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
@@ -1112,10 +1113,10 @@ func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *t
 	}
 	meta := &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"}
 	expected := &questCompactRewriteSnapshot{
-		Columns:  []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}, {Name: "quality", Type: "DOUBLE"}},
+		Columns:  []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}, {Name: "quality", Type: "DOUBLE"}},
 		RowCount: 1,
 		Fingerprint: questTestFingerprint(
-			[]questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}, {Name: "quality", Type: "DOUBLE"}},
+			[]qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}, {Name: "quality", Type: "DOUBLE"}},
 			[][]any{{int32(7), time.UnixMilli(123).UTC(), nil, float64(1.25)}},
 		),
 	}
@@ -1137,7 +1138,7 @@ func TestReplaceVerifiedCompactTableRejectsCorruptionAfterAnyRow(t *testing.T) {
 	installQuestWaitScript(t, 1)
 	installMemoryQuestRewriteIntentStore(t, &memoryQuestRewriteIntentStore{})
 	meta := &TableCompactMeta{LatestByKeys: "sid, timeframe", PartitionBy: "DAY"}
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},

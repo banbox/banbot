@@ -2,9 +2,10 @@ package orm
 
 import (
 	"context"
-	"github.com/banbox/banbot/exg"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/exg"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/testutil"

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -183,7 +184,7 @@ func TestAddInsKlineQuestFileConflictSkipsDatabase(t *testing.T) {
 	delete(insKlineLocks, key)
 	insKlineLocksmu.Unlock()
 
-	ownerTS := normalizeQuestTimestamp(time.Now().Add(-time.Second))
+	ownerTS := qdbx.NormalizeTimestamp(time.Now().Add(-time.Second))
 	root := klineInsertLockRoot()
 	claimed, err := acquireKlineInsertFileLock(root, 8, "15m", ownerTS)
 	if err != nil || !claimed {
@@ -215,7 +216,7 @@ func TestDelInsKlineFailureReleasesLeaseButKeepsMarker(t *testing.T) {
 		config.DataDir = oldDataDir
 	}()
 
-	ts := normalizeQuestTimestamp(time.Now())
+	ts := qdbx.NormalizeTimestamp(time.Now())
 	root := klineInsertLockRoot()
 	claimed, err := acquireKlineInsertFileLock(root, 9, "15m", ts)
 	if err != nil || !claimed {

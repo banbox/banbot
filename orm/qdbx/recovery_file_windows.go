@@ -1,6 +1,6 @@
 //go:build windows
 
-package orm
+package qdbx
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 // Windows does not expose Unix directory fsync. Publish a previously flushed
 // file with a write-through rename instead. This still depends on the storage
 // device honoring flushes; it is not a proof of survival under physical power loss.
-func publishRecoveryFile(source, target string) error {
+func PublishRecoveryFile(source, target string) error {
 	from, err := windows.UTF16PtrFromString(source)
 	if err != nil {
 		return err
@@ -24,7 +24,7 @@ func publishRecoveryFile(source, target string) error {
 	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
 
-func syncDirectory(path string) error {
+func SyncDirectory(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err

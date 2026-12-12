@@ -348,9 +348,6 @@ func overlaySRangeSpans(base, overrides []srangeSpan) []srangeSpan {
 }
 
 func (q *Queries) ListSRanges(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]*SRange, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if !q.isQuestDB() {
 		return q.listSRangesPg(ctx, sid, table, timeframe, startMs, stopMs)
 	}
@@ -358,7 +355,7 @@ func (q *Queries) ListSRanges(ctx context.Context, sid int32, table, timeframe s
 	defer unlock()
 	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
-		repaired, repairErr := tryRepairQuestDBMissingPartition(ctx, q.db, err, "ListSRanges")
+		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "ListSRanges")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -434,9 +431,6 @@ func newerSRangeSpan(candidate, current srangeSpan) bool {
 func (q *Queries) UpdateSRangesWithHoles(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, holes []MSRange) error {
 	if startMs >= stopMs {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if !q.isQuestDB() {
 		return q.UpdateSRangesWithHolesPg(ctx, sid, table, timeframe, startMs, stopMs, holes)
@@ -594,9 +588,6 @@ func coveredAt(a int64, starts, stops []int64) bool {
 func (q *Queries) UpdateSRanges(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, hasData bool) error {
 	if startMs >= stopMs {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if !q.isQuestDB() {
 		return q.UpdateSRangesPg(ctx, sid, table, timeframe, startMs, stopMs, hasData)

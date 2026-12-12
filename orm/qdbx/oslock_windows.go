@@ -1,6 +1,6 @@
 //go:build windows
 
-package orm
+package qdbx
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func tryCompactProcessOSLock(file *os.File, exclusive bool) (bool, error) {
+func tryOSLock(file *os.File, exclusive bool) (bool, error) {
 	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
 	if exclusive {
 		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
@@ -21,6 +21,6 @@ func tryCompactProcessOSLock(file *os.File, exclusive bool) (bool, error) {
 	return err == nil, err
 }
 
-func unlockCompactProcessOSLock(file *os.File) error {
+func unlockOSLock(file *os.File) error {
 	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, new(windows.Overlapped))
 }

@@ -100,7 +100,7 @@ func cronLoadMarketsWithRuntime(scheduler com.Scheduler, markets *exg.Markets, s
 	_, err := scheduler.AddFunc("30 3 */2 * * *", func() {
 		gate.run(func() {
 			for _, venue := range markets.Venues() {
-				if _, loadErr := orm.LoadMarketsWithRuntime(symbols, venue.Exchange(), true, snapshot, runtimeCore); loadErr != nil {
+				if _, loadErr := orm.LoadMarkets(symbols, venue.Exchange(), true, orm.MarketLoadOf(snapshot, runtimeCore)); loadErr != nil {
 					runtimeCore.Log().Error("runtime LoadMarkets fail", zap.String("venue", venue.ID), zap.Error(loadErr))
 				}
 			}

@@ -12,7 +12,6 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Adjustment factors are stored as points (sid, sub_id, start_ms) -> (factor, share), see AdjPoint:
@@ -34,15 +33,6 @@ const (
 	// adjSameTolerance is the relative difference below which two factors are the same value.
 	adjSameTolerance = 1e-9
 )
-
-// AdjConflictTolerance is the relative difference above which a stored point disagrees with a value offered
-// later for the same time.
-var AdjConflictTolerance = 1e-6
-
-// FactorLineTTL is how long a catalog serves cached factor lines before it asks the database whether another
-// process (the downloader) wrote factors. It is measured on the clock of the query's runtime options and does
-// not apply to backtests, whose clock is simulated.
-var FactorLineTTL = time.Minute
 
 type AddAdjFactorsParams struct {
 	Sid     int32   `json:"sid"`
@@ -74,9 +64,6 @@ func sameFactorValue(a, b, tolerance float64) bool {
 func (q *Queries) AddAdjFactors(ctx context.Context, arg []AddAdjFactorsParams) (int64, error) {
 	if len(arg) == 0 {
 		return 0, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	rows := make([]AdjFactor, 0, len(arg))
 	for _, f := range arg {
@@ -162,9 +149,6 @@ func (q *Queries) insertAdjFactorsQuest(ctx context.Context, rows []AdjFactor, d
 
 // GetAdjFactors returns the stored factor points of sid ascending by start_ms.
 func (q *Queries) GetAdjFactors(ctx context.Context, sid int32) ([]*AdjFactor, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if q.isQuestDB() {
 		unlock := q.LockCompactTableRead(adjFactorTableQ)
 		defer unlock()
@@ -233,9 +217,6 @@ func (q *Queries) DelFactors(sid int32, startMS, endMS int64) *errs.Error {
 }
 
 func (q *Queries) delFactors(ctx context.Context, sid int32, startMS, endMS int64) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	// A removal can change lines of other instruments (sid as contract), so the whole cache is dropped.
 	defer q.resetFactorCache()
 	if !q.isQuestDB() {
@@ -301,9 +282,6 @@ type AdjAppendResult struct {
 // after the written versions are readable. A visibility timeout is a retryable core.ErrDbReadFail: the points
 // stay written, and a retry finds them and writes nothing.
 func (q *Queries) AppendAdjFactors(ctx context.Context, sid int32, points []AdjPoint) (*AdjAppendResult, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if sid <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "append adjustment factors: sid is required")
 	}
@@ -322,7 +300,7 @@ func (q *Queries) AppendAdjFactors(ctx context.Context, sid int32, points []AdjP
 	if questDB {
 		table = adjFactorTableQ
 	}
-	defer lockAdjustWriter(q.processLockRoot(), table, sid)()
+	defer q.storage.lockAdjustWriter(table, sid)()
 	// The line is re-read by the next reader also when nothing is written: a retry after a visibility timeout
 	// writes nothing, and only now knows that the rows of the first attempt are readable.
 	defer q.noteFactorWrite(sid)
@@ -347,7 +325,7 @@ func (q *Queries) AppendAdjFactors(ctx context.Context, sid int32, points []AdjP
 			p.Share, p.Ins = p.share(), nil
 			if p.StartMS <= lastMS {
 				cur := line.At(p.StartMS)
-				if !sameFactorValue(cur.factor(), p.Factor, AdjConflictTolerance) || !sameFactorValue(cur.share(), p.Share, AdjConflictTolerance) {
+				if !sameFactorValue(cur.factor(), p.Factor, q.storage.adjConflictTolerance()) || !sameFactorValue(cur.share(), p.Share, q.storage.adjConflictTolerance()) {
 					res.Conflicts = append(res.Conflicts, AdjConflict{StartMS: p.StartMS, Stored: cur, Got: p})
 				}
 				continue
@@ -457,14 +435,14 @@ type factorCache struct {
 }
 
 // lookup returns the cached answer for sid. due tells that the table must be probed before the cache is used.
-func (c *factorCache) lookup(sid int32, options KlineRuntimeOptions) (line *FactorLine, hit, due bool) {
+func (c *factorCache) lookup(sid int32, options KlineRuntimeOptions, ttl time.Duration) (line *FactorLine, hit, due bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loaded {
 		return nil, false, true
 	}
 	if !options.Backtest {
-		if age := options.nowMS() - c.checkedMS; age >= FactorLineTTL.Milliseconds() || age < 0 {
+		if age := options.nowMS() - c.checkedMS; age >= ttl.Milliseconds() || age < 0 {
 			return nil, false, true
 		}
 	}
@@ -552,32 +530,21 @@ func (q *Queries) factorSids(ctx context.Context) (map[int32]struct{}, error) {
 // connected returns a query handle with a database connection: q itself, or a pooled connection of q's storage
 // or catalog carrying q's catalog, runtime options and exchange. release must be called.
 func (q *Queries) connected(ctx context.Context) (*Queries, func(), *errs.Error) {
-	if q != nil && q.db != nil {
+	if q.db != nil {
 		return q, func() {}, nil
 	}
-	var sess *Queries
-	var conn *pgxpool.Conn
-	var err *errs.Error
-	if q != nil && q.storage != nil && !q.storage.legacy {
-		sess, conn, err = q.storage.Conn(ctx)
-	} else if q != nil && q.symbols != nil {
-		sess, conn, err = q.symbols.Conn(ctx)
-	} else {
-		sess, conn, err = Conn(ctx)
-	}
+	sess, conn, err := q.storage.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	if q != nil {
-		if q.symbols != nil {
-			sess = sess.WithSeriesCatalog(q.symbols)
-		}
-		if q.options != nil {
-			sess = sess.WithKlineRuntimeOptions(*q.options)
-		}
-		if q.exchange != nil {
-			sess = sess.WithExchange(q.exchange)
-		}
+	if q.symbols != nil {
+		sess = sess.WithSeriesCatalog(q.symbols)
+	}
+	if q.options != nil {
+		sess = sess.WithKlineRuntimeOptions(*q.options)
+	}
+	if q.exchange != nil {
+		sess = sess.WithExchange(q.exchange)
 	}
 	return sess, conn.Release, nil
 }
@@ -588,26 +555,20 @@ func (q *Queries) connected(ctx context.Context) (*Queries, func(), *errs.Error)
 //
 // Lines are cached per catalog, i.e. per runtime. A write through a query of the same catalog drops the lines it
 // touches. Writes of other processes are found by probing a fingerprint of the factor table once per
-// FactorLineTTL of the runtime clock (KlineRuntimeOptions.NowMS): when it changed, every cached line is dropped.
+// StorageOptions.Adjust.FactorLineTTL of the runtime clock (KlineRuntimeOptions.NowMS): when it changed, every cached line is dropped.
 // Backtests never probe again after the first read. A query without a catalog reads the database every time.
 func (q *Queries) GetFactorLine(ctx context.Context, sid int32) (*FactorLine, *errs.Error) {
 	options, err := q.requireKlineRuntimeOptions()
 	if err != nil {
 		return nil, err
 	}
-	if q != nil && q.symbols == nil && q.storage != nil && !q.storage.legacy {
+	if q.symbols == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit symbol state")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var catalog *Catalog
-	if q != nil {
-		catalog = q.symbols
-	}
+	catalog := q.symbols
 	due := false
 	if catalog != nil {
-		line, hit, probe := catalog.factors.lookup(sid, options)
+		line, hit, probe := catalog.factors.lookup(sid, options, q.storage.factorLineTTL())
 		if hit {
 			return line, nil
 		}

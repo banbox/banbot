@@ -129,9 +129,6 @@ func (q *Queries) SaveFinReports(ctx context.Context, statement string, sid int3
 	if sid <= 0 {
 		return res, errs.NewMsg(core.ErrBadConfig, "fundamentals need a sid")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	periods := FinPeriods(statement)
 	valid := make([]*FinRow, 0, len(rows))
 	minEnd, maxEnd := int64(math.MaxInt64), int64(0)
@@ -152,7 +149,7 @@ func (q *Queries) SaveFinReports(ctx context.Context, statement string, sid int3
 	sort.SliceStable(valid, func(i, j int) bool { return valid[i].PubMS < valid[j].PubMS })
 
 	questDB := q.isQuestDB()
-	defer lockAdjustWriter(q.processLockRoot(), table, sid)()
+	defer q.storage.lockAdjustWriter(table, sid)()
 	if questDB {
 		if err := waitForQuestWalApplied(ctx, q, table, fmt.Sprintf("sid=%d", sid)); err != nil {
 			return res, NewDbErr(core.ErrDbReadFail, err)
@@ -227,7 +224,7 @@ func (q *Queries) SaveFinReports(ctx context.Context, statement string, sid int3
 // waitForQuestFinRowVisible waits until a written row can be read back. Rows of one save are committed in
 // order, so the last one being readable means all of them are.
 func waitForQuestFinRowVisible(ctx context.Context, q *Queries, table string, row *FinRow) error {
-	ok, err := questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitRead(ctx, func() (bool, error) {
 		var n int64
 		err := q.db.QueryRow(ctx, "SELECT count() FROM "+table+" WHERE sid = $1 AND ts = $2 AND period_end = $3 AND period = $4",
 			row.Sid, time.UnixMilli(row.PubMS).UTC(), row.PeriodEnd, row.Period).Scan(&n)
@@ -396,9 +393,6 @@ func (q *Queries) scanFinRows(ctx context.Context, statement string, opts FinLis
 	table := FinTable(statement)
 	if table == "" {
 		return fmt.Errorf("unknown fundamentals statement %q", statement)
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	sel := newFinSelection(statement, opts.Fields, q.isQuestDB(), true)
 	where, args := q.finWhere(opts)

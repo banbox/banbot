@@ -363,7 +363,7 @@ func (s *StratJob) resolveRefExSymbol(symbol string, ensure bool) *orm.Instrumen
 				if cfg != nil {
 					_ = orm.EnsureCurSymbolsWithRuntimeConfigRetired(symbols, exgObj, []string{cand}, cfg, "", coreState, true)
 				} else {
-					_ = orm.EnsureCurSymbolsWithSymbolState(symbols, exgObj, []string{cand})
+					_ = orm.EnsureCurSymbolsWithRuntimeConfig(symbols, exgObj, []string{cand}, nil, "", coreState)
 				}
 			}
 			if it, _ := lookupRef(symbols, s.refSymbol(), exgName, label, cand); it == nil && exgName != "" && label != "" {

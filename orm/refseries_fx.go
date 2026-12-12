@@ -305,9 +305,6 @@ func (r *FXRates) Refresh(ctx context.Context) error {
 	if r == nil || r.opts.Loader == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	old := *r.table.Load()

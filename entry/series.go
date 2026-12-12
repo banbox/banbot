@@ -175,7 +175,7 @@ func ensureSeriesRanges(ctx context.Context, catalog *data.DataSourceCatalog, re
 			if err := catalog.EnsureSeriesRange(ctx, repo, source, sub, startMS, closedEnd); err != nil {
 				return errs.NewMsg(err.Code, "download custom series source=%s pair=%s: %s", info.Name, target.Symbol, err.Short())
 			}
-			if err := orm.WaitForSeriesCoverageVisible(ctx, info, target.ID, startMS, closedEnd); err != nil {
+			if err := orm.WaitForSeriesCoverageVisible(ctx, repo, info, target.ID, startMS, closedEnd); err != nil {
 				return errs.NewMsg(err.Code, "verify custom series source=%s pair=%s: %s", info.Name, target.Symbol, err.Short())
 			}
 		}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -19,7 +21,6 @@ import (
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
@@ -412,15 +413,6 @@ func getUnFinish(sess *Queries, sid int32, timeFrame string, startMS, endMS int6
 		log.Warn("set unfinish fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("err", err2.Short()))
 	}
 	return bar, stopMS, nil
-}
-
-func queryUnfinish(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	queries, conn, err := Conn(nil)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	defer conn.Release()
-	return queries.queryUnfinish(sid, timeFrame, barStartMS)
 }
 
 func (q *Queries) queryUnfinish(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
@@ -961,7 +953,7 @@ func (q *Queries) refreshAgg(item *KlineAgg, sid int32, orgStartMS, orgEndMS int
 	fam := exs.BarFamily()
 	fromTbl := fam.Table(aggFrom)
 	ctx := context.Background()
-	var sourceColumns []questTableColumn
+	var sourceColumns []qdbx.Column
 	var src []*DataSeries
 	readErr := func() error {
 		unlock, lockErr := q.tableReadLock(ctx, fromTbl)
@@ -970,7 +962,7 @@ func (q *Queries) refreshAgg(item *KlineAgg, sid int32, orgStartMS, orgEndMS int
 		}
 		defer unlock()
 		var err error
-		sourceColumns, err = queryQuestTableColumns(ctx, q, fromTbl)
+		sourceColumns, err = qdbx.QueryColumns(ctx, q.db, fromTbl)
 		if err != nil {
 			return err
 		}
@@ -1201,7 +1193,7 @@ func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[
 		return errs.NewMsg(core.ErrInvalidTF, "unsupported tf for rewrite: %s", timeFrame)
 	}
 	partBy := strings.ToLower(part.Quest)
-	unlock, acquired, lockErr := q.tableWriteLock(ctx, tblName)
+	unlock, acquired, lockErr := q.tableWriteLock(tblName)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
 	}
@@ -1209,7 +1201,7 @@ func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[
 		return errs.NewMsg(core.ErrRunTime, "kline table %s is in use by another process", tblName)
 	}
 	defer unlock()
-	sourceTxn, err_ := waitForCompactWalAppliedAtRoot(ctx, q.db, tblName, q.processLockRoot())
+	sourceTxn, err_ := q.storage.waitForCompactWalApplied(ctx, q.db, tblName)
 	if err_ != nil {
 		return NewDbErr(core.ErrDbReadFail, err_)
 	}
@@ -1255,7 +1247,7 @@ func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[
 			zap.String("tf", timeFrame), zap.Int64("total", totalCount))
 		tmpTbl := compactTempTableName(tblName)
 		backupTbl := compactBackupTableName(tblName)
-		expected, snapshotErr := captureQuestRewriteTableSnapshot(ctx, q, tblName, "sid", "1=0")
+		expected, snapshotErr := qdbx.CaptureTableSnapshot(ctx, q.db, tblName, "sid", "1=0")
 		if snapshotErr != nil {
 			return NewDbErr(core.ErrDbReadFail, snapshotErr)
 		}
@@ -1267,16 +1259,16 @@ func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[
 			return NewDbErr(core.ErrDbReadFail, buildErr)
 		}
 		if _, err_ = q.db.Exec(ctx, createSQL); err_ != nil {
-			return NewDbErr(core.ErrDbExecFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTbl, fmt.Errorf("create kline rewrite table: %w", err_)))
+			return NewDbErr(core.ErrDbExecFail, qdbx.CleanupFailure(ctx, q.db, tmpTbl, fmt.Errorf("create kline rewrite table: %w", err_)))
 		}
-		if _, err_ = waitCompactVisibleCount(ctx, q.db, tmpTbl, questRewriteSnapshotRowCount(expected.Counts)); err_ != nil {
-			return NewDbErr(core.ErrDbReadFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTbl, err_))
+		if _, err_ = q.storage.waitCompactVisibleCount(ctx, q.db, tmpTbl, questRewriteSnapshotRowCount(expected.Counts)); err_ != nil {
+			return NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.db, tmpTbl, err_))
 		}
-		if verifyErr := verifyQuestRewriteTableSnapshot(ctx, q, tmpTbl, "sid", "", expected); verifyErr != nil {
+		if verifyErr := q.verifyQuestRewriteTableSnapshot(ctx, tmpTbl, "sid", "", expected); verifyErr != nil {
 			cause := fmt.Errorf("verify kline rewrite table: %s", verifyErr.Short())
-			return NewDbErr(core.ErrDbReadFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTbl, cause))
+			return NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.db, tmpTbl, cause))
 		}
-		if replaceErr := replaceVerifiedQuestTable(ctx, q, tblName, tmpTbl, backupTbl, "sid", "1=0", expected); replaceErr != nil {
+		if replaceErr := q.replaceVerifiedQuestTable(ctx, tblName, tmpTbl, backupTbl, "sid", "1=0", expected); replaceErr != nil {
 			return replaceErr
 		}
 		log.Info("DelKLines: table truncated", zap.String("tf", timeFrame))
@@ -1311,11 +1303,11 @@ func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[
 	tmpTbl := compactTempTableName(tblName)
 	backupTbl := compactBackupTableName(tblName)
 	predicate := fmt.Sprintf("%s IN (%s)", quoteIdent("sid"), sidIn)
-	expected, snapshotErr := captureQuestRewriteTableSnapshot(ctx, q, tblName, "sid", predicate)
+	expected, snapshotErr := qdbx.CaptureTableSnapshot(ctx, q.db, tblName, "sid", predicate)
 	if snapshotErr != nil {
 		return NewDbErr(core.ErrDbReadFail, snapshotErr)
 	}
-	if !equalQuestRewriteSnapshot(expected.Counts, keepSidCounts) {
+	if !qdbx.EqualCounts(expected.Counts, keepSidCounts) {
 		return errs.NewMsg(core.ErrDbReadFail, "kline rewrite source changed before CTAS: table=%s got=%v want=%v", tblName, expected.Counts, keepSidCounts)
 	}
 	if err_ := verifyQuestRewriteSourceStable(ctx, q, tblName, sourceTxn); err_ != nil {
@@ -1326,16 +1318,16 @@ func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[
 		return NewDbErr(core.ErrDbReadFail, buildErr)
 	}
 	if _, err_ = q.db.Exec(ctx, createSQL); err_ != nil {
-		return NewDbErr(core.ErrDbExecFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTbl, fmt.Errorf("create kline rewrite table: %w", err_)))
+		return NewDbErr(core.ErrDbExecFail, qdbx.CleanupFailure(ctx, q.db, tmpTbl, fmt.Errorf("create kline rewrite table: %w", err_)))
 	}
-	if _, err_ = waitCompactVisibleCount(ctx, q.db, tmpTbl, questRewriteSnapshotRowCount(expected.Counts)); err_ != nil {
-		return NewDbErr(core.ErrDbReadFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTbl, err_))
+	if _, err_ = q.storage.waitCompactVisibleCount(ctx, q.db, tmpTbl, questRewriteSnapshotRowCount(expected.Counts)); err_ != nil {
+		return NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.db, tmpTbl, err_))
 	}
-	if verifyErr := verifyQuestRewriteTableSnapshot(ctx, q, tmpTbl, "sid", "", expected); verifyErr != nil {
+	if verifyErr := q.verifyQuestRewriteTableSnapshot(ctx, tmpTbl, "sid", "", expected); verifyErr != nil {
 		cause := fmt.Errorf("verify kline rewrite table: %s", verifyErr.Short())
-		return NewDbErr(core.ErrDbReadFail, cleanupQuestRewriteFailure(ctx, q.db, tmpTbl, cause))
+		return NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.db, tmpTbl, cause))
 	}
-	if replaceErr := replaceVerifiedQuestTable(ctx, q, tblName, tmpTbl, backupTbl, "sid", predicate, expected); replaceErr != nil {
+	if replaceErr := q.replaceVerifiedQuestTable(ctx, tblName, tmpTbl, backupTbl, "sid", predicate, expected); replaceErr != nil {
 		return replaceErr
 	}
 	log.Info("DelKLines: table rewrite done",
@@ -1343,8 +1335,8 @@ func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[
 	return nil
 }
 
-func buildQuestKlineRewriteSQLChecked(tmpTable, sourceTable, predicate, partitionBy string, columns []questTableColumn) (string, error) {
-	return buildQuestRewriteSQLChecked(tmpTable, sourceTable, predicate, partitionBy, "ts", columns)
+func buildQuestKlineRewriteSQLChecked(tmpTable, sourceTable, predicate, partitionBy string, columns []qdbx.Column) (string, error) {
+	return qdbx.BuildRewriteSQL(tmpTable, sourceTable, predicate, partitionBy, "ts", columns)
 }
 
 func mapToItems[T any](rows pgx.Rows, err_ error, assign func() (T, []any)) ([]T, error) {
@@ -1382,9 +1374,6 @@ func (q *Queries) FixKInfoZerosWithContext(ctx context.Context) *errs.Error {
 
 // fixKInfoZerosFor is FixKInfoZerosWithContext limited to the sids of only (nil = every stored sid).
 func (q *Queries) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	unlock := func() {}
 	locked := false
 	if q.isQuestDB() {
@@ -1481,9 +1470,6 @@ func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.St
 		return errs.NewMsg(core.ErrBadConfig, "kline sync arguments are required")
 	}
 	ctx := deps.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return errs.New(errs.CodeRunTime, err)
 	}
@@ -1639,14 +1625,7 @@ func syncKlineInfosWithExchanges(ctx context.Context, sess *Queries, sids map[in
 	defer pBar.Close()
 
 	return utils.ParallelRun(sidList, 20, func(_ int, sid int32) *errs.Error {
-		var sess2 *Queries
-		var conn *pgxpool.Conn
-		var err *errs.Error
-		if sess.storage != nil {
-			sess2, conn, err = sess.storage.Conn(ctx)
-		} else {
-			sess2, conn, err = Conn(nil)
-		}
+		sess2, conn, err := sess.storage.Conn(ctx)
 		if err != nil {
 			return err
 		}
@@ -1841,24 +1820,6 @@ func (q *Queries) UpdatePendingIns() *errs.Error {
 		}
 	}
 	return nil
-}
-
-func AddInsJob(add AddInsKlineParams) (time.Time, *errs.Error) {
-	ctx := context.Background()
-	sess, conn, err2 := Conn(ctx)
-	if err2 != nil {
-		return time.Time{}, err2
-	}
-	defer conn.Release()
-	ts, err_ := sess.AddInsKline(ctx, add)
-	if err_ != nil {
-		return time.Time{}, NewDbErr(core.ErrDbExecFail, err_)
-	}
-	if ts.IsZero() {
-		log.Debug("insert candles already claimed, skip", zap.Int32("sid", add.Sid), zap.String("tf", add.Timeframe))
-		return time.Time{}, nil
-	}
-	return ts, nil
 }
 
 func GetKlineAggs() []*KlineAgg {

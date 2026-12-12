@@ -287,9 +287,6 @@ func (q *CatalogQueries) ImportRuleVersions(ctx context.Context, specs []RuleVer
 	if q == nil || q.symbolState() == nil {
 		return nil, errors.New("import rule versions: an instrument catalog is required")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	state := q.symbolState()
 	report := &RuleImportReport{Rows: len(specs)}
 	byInstrument := map[int32][]RuleVersionSpec{}

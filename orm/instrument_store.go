@@ -50,9 +50,6 @@ func scanInstruments(rows pgx.Rows) ([]*Instrument, error) {
 
 // ListScopes returns the scopes that have at least one live instrument.
 func (q *Queries) ListScopes(ctx context.Context) ([]string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	sqlText := `SELECT DISTINCT scope FROM instrument ORDER BY scope`
 	if q.isQuestDB() {
 		sqlText = `SELECT DISTINCT scope
@@ -79,9 +76,6 @@ ORDER BY scope`
 
 // ListInstruments returns the current version of every live instrument of scope ("" = every scope), by sid.
 func (q *Queries) ListInstruments(ctx context.Context, scope string) ([]*Instrument, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var sqlText string
 	var args []any
 	if q.isQuestDB() {
@@ -140,9 +134,6 @@ type instrumentVersion struct {
 // listInstrumentVersions returns every stored version, tombstones included, ordered by (sid, ts).
 // sid 0 = every instrument of scope ("" = all).
 func (q *Queries) listInstrumentVersions(ctx context.Context, scope string, sid int32) ([]instrumentVersion, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	table := "instrument_ver"
 	if q.isQuestDB() {
 		table = instrumentTableQ
@@ -276,7 +267,7 @@ func questInstrumentsVisible(ctx context.Context, q *Queries, expected []exSymbo
 	if len(expected) == 0 {
 		return true, nil
 	}
-	return questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+	return q.waitRead(ctx, func() (bool, error) {
 		for _, row := range expected {
 			item, err := questInstrumentBySID(ctx, q, row.ID)
 			if err != nil {
@@ -295,7 +286,7 @@ func questInstrumentsVisible(ctx context.Context, q *Queries, expected []exSymbo
 
 func waitForQuestInstrumentVisible(ctx context.Context, q *Queries, sid int32) (*Instrument, error) {
 	var item *Instrument
-	ok, err := questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitRead(ctx, func() (bool, error) {
 		got, err := questInstrumentBySID(ctx, q, sid)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -349,9 +340,6 @@ WHERE sid = (SELECT sid FROM v)`
 func (q *Queries) updateInstrument(ctx context.Context, state *Catalog, sid int32, base *Instrument, mutate func(*Instrument)) (bool, error) {
 	if state == nil {
 		return false, fmt.Errorf("instrument catalog is required")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	var cur *Instrument
 	var err error
@@ -435,9 +423,6 @@ func (q *CatalogQueries) SaveInstruments(ctx context.Context, items []*Instrumen
 	if state == nil {
 		return 0, fmt.Errorf("explicit storage requires an explicit instrument catalog")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	todo := make([]*Instrument, 0, len(items))
 	var floor int64
 	for _, item := range items {
@@ -512,9 +497,6 @@ func (q *CatalogQueries) DelInstrument(ctx context.Context, sid int32) error {
 	if state == nil {
 		return fmt.Errorf("explicit storage requires an explicit instrument catalog")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if !q.isQuestDB() {
 		cur, err := q.pgInstrumentBySID(ctx, sid)
 		if err != nil || cur == nil {
@@ -552,9 +534,6 @@ DELETE FROM instrument WHERE sid = (SELECT sid FROM v)`, args...); err != nil {
 
 // ListAliases returns the live aliases of source ("" = every source).
 func (q *Queries) ListAliases(ctx context.Context, source string) ([]*SymbolAlias, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var sqlText string
 	var args []any
 	if q.isQuestDB() {
@@ -610,9 +589,6 @@ func (q *CatalogQueries) writeAliases(ctx context.Context, aliases []*SymbolAlia
 	state := q.symbolState()
 	if state == nil {
 		return fmt.Errorf("explicit storage requires an explicit instrument catalog")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	todo := make([]*SymbolAlias, 0, len(aliases))
 	for _, a := range aliases {

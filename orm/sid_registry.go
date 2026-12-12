@@ -88,9 +88,6 @@ func (r *SymbolSIDRegistry) database(ctx context.Context) (sidRegistryDB, error)
 	if r == nil {
 		return nil, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	r.initMu.Lock()
 	defer r.initMu.Unlock()
 	if r.closed {
@@ -190,9 +187,6 @@ func (r *SymbolSIDRegistry) Reserve(ctx context.Context, arg []*Instrument) ([]S
 	if len(arg) == 0 {
 		return nil, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	db, err := r.database(ctx)
 	if err != nil {
 		return nil, err
@@ -226,9 +220,6 @@ RETURNING scope, symbol, sid, write_ts, payload`,
 func (r *SymbolSIDRegistry) Adopt(ctx context.Context, item *Instrument) (SIDRegistryReservation, error) {
 	if item == nil || item.ID <= 0 || item.Scope == "" || item.Symbol == "" {
 		return SIDRegistryReservation{}, fmt.Errorf("cannot adopt invalid instrument")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	db, err := r.database(ctx)
 	if err != nil {
@@ -270,9 +261,6 @@ RETURNING scope, symbol, sid, write_ts, payload`,
 func (r *SymbolSIDRegistry) EnsureSIDFloor(ctx context.Context, floor int32) error {
 	if r == nil || floor <= 0 {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	db, err := r.database(ctx)
 	if err != nil {

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/exg"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/exg"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -159,21 +160,6 @@ func cacheExgSymbolsForState(state *Catalog, exsList []*Instrument) error {
 	return nil
 }
 
-// EnsureCurSymbolsWithSymbolState registers the current exchange markets in
-// an explicit symbol state. Market/exchange sessions remain an external
-// capability; the resulting catalog and ID updates stay in state.
-func EnsureCurSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) *errs.Error {
-	if state == nil {
-		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
-	}
-	if exchange == nil {
-		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
-	}
-	exInfo := exchange.Info()
-	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
-		DefaultConfig(), config.GetDataDir(), nil, false, false, nil)
-}
-
 // EnsureCurSymbolsWithRuntimeConfig registers current markets using the
 // caller's immutable Config and Core state. Explicit pair refresh must use this
 // entrypoint when market snapshots or contract reloads are configured per run.
@@ -200,7 +186,7 @@ func EnsureCurSymbolsWithRuntimeConfigRetired(state *Catalog, exchange banexg.Ba
 		return errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
 	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
-		cfg, dataDir, runtimeCore, true, allowRetired, nil)
+		cfg, dataDir, runtimeCore, allowRetired, nil)
 }
 
 // EnsureCurSymbolsSkippingUnavailable is EnsureCurSymbolsWithRuntimeConfigRetired(allowRetired=true) for factor Weights
@@ -223,13 +209,8 @@ func EnsureCurSymbolsSkippingUnavailable(state *Catalog, exchange banexg.BanExch
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
 	err = ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
-		cfg, dataDir, runtimeCore, true, true, &skipped)
+		cfg, dataDir, runtimeCore, true, &skipped)
 	return skipped, err
-}
-
-func ensureCurSymbols(state *Catalog, exchange banexg.BanExchange, exchangeName string, symbols []string) *errs.Error {
-	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exchangeName, symbols,
-		DefaultConfig(), config.GetDataDir(), nil, false, false, nil)
 }
 
 // SkippedPair is a pool member left out of a run because it has no stored data inside the window (run.json skipped_pairs).
@@ -323,7 +304,7 @@ func resolveEnsureList(state *Catalog, exInfo *banexg.ExgInfo, marMap banexg.Mar
 }
 
 func ensureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, exchangeName string,
-	symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State, explicit, allowRetired bool, skipped *[]SkippedPair,
+	symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State, allowRetired bool, skipped *[]SkippedPair,
 ) *errs.Error {
 	if state == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
@@ -331,7 +312,10 @@ func ensureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchan
 	if exchange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
-	marMap, err := loadMarketsWithRuntimeConfig(state, exchange, false, cfg, dataDir, runtimeCore, explicit)
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	marMap, err := LoadMarkets(state, exchange, false, MarketLoad{Config: cfg, DataDir: dataDir, Core: runtimeCore})
 	if err != nil {
 		return err
 	}
@@ -342,10 +326,13 @@ func ensureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchan
 	return state.ensureVenueInstruments(exchangeName, exsList)
 }
 
-// catalogSymbolLookup reads one symbol identity from the stored catalog (exsymbol); nil = the catalog does not know it.
-// Replaced in tests.
-var catalogSymbolLookup = func(state *Catalog, exchangeName, symbol string) (*Instrument, error) {
-	q, conn, cerr := state.Conn(nil)
+// catalogSymbolLookup reads one symbol identity from the stored catalog (exsymbol); nil = the catalog does not
+// know it. StorageHooks.CatalogSymbolLookup replaces it in tests.
+func catalogSymbolLookup(state *Catalog, exchangeName, symbol string) (*Instrument, error) {
+	if hook := state.Storage().hooks().CatalogSymbolLookup; hook != nil {
+		return hook(state, exchangeName, symbol)
+	}
+	q, conn, cerr := state.Conn(context.Background())
 	if cerr != nil {
 		return nil, cerr
 	}
@@ -380,9 +367,13 @@ var catalogSymbolLookup = func(state *Catalog, exchangeName, symbol string) (*In
 // retiredRangeTimeFrames are the stored timeframes whose range metadata proves a retired symbol has data.
 var retiredRangeTimeFrames = []string{"1d", "1h", "15m", "5m", "1m"}
 
-// klineRangeLookup returns the stored [start, stop) range of a symbol/timeframe (0, 0 = none). Replaced in tests.
-var klineRangeLookup = func(state *Catalog, sid int32, timeFrame string) (int64, int64, error) {
-	q, conn, err := state.Conn(nil)
+// klineRangeLookup returns the stored [start, stop) range of a symbol/timeframe (0, 0 = none).
+// StorageHooks.KlineRangeLookup replaces it in tests.
+func klineRangeLookup(state *Catalog, sid int32, timeFrame string) (int64, int64, error) {
+	if hook := state.Storage().hooks().KlineRangeLookup; hook != nil {
+		return hook(state, sid, timeFrame)
+	}
+	q, conn, err := state.Conn(context.Background())
 	if err != nil {
 		return 0, 0, err
 	}
@@ -981,17 +972,6 @@ func InitListDatesWithExchange(state *Catalog, exchange banexg.BanExchange) *err
 		}
 	}
 	return nil
-}
-
-func EnsureListDates(sess *Queries, exchange banexg.BanExchange, exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
-	return EnsureListDatesWithStateAndOptions(sess, nil, exchange, exsMap, exsList, LegacyKlineRuntimeOptions())
-}
-
-// EnsureListDatesWithState keeps listing-date discovery on an explicit symbol
-// state while retaining the old helper as a legacy facade.
-func EnsureListDatesWithState(sess *Queries, state *Catalog, exchange banexg.BanExchange,
-	exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
-	return EnsureListDatesWithStateAndOptions(sess, state, exchange, exsMap, exsList, LegacyKlineRuntimeOptions())
 }
 
 // EnsureListDatesWithStateAndOptions performs low-frequency listing-date

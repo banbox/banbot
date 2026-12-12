@@ -7,9 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/calendar"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
@@ -283,9 +284,6 @@ func (q *Queries) addSymbolsPg(ctx context.Context, state *Catalog, arg []*Instr
 	if len(arg) == 0 {
 		return 0, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if state == nil {
 		return 0, fmt.Errorf("instrument catalog is required")
 	}
@@ -318,7 +316,7 @@ func (q *Queries) addSymbolsPg(ctx context.Context, state *Catalog, arg []*Instr
 // sequence-backed path above; this fallback is never a source of production persistence guarantees.
 func (q *Queries) addSymbolsPgCompatibility(ctx context.Context, state *Catalog, arg []*Instrument) (result int64, retErr error) {
 	allocator := state.sidAllocator()
-	release, err := acquireLocalSIDReservationLease(ctx, allocator)
+	release, err := acquireLocalSIDReservationLease(ctx, allocator, q.isQuestDB())
 	if err != nil {
 		return 0, err
 	}
@@ -384,9 +382,6 @@ func queryMaxSidFromPg(ctx context.Context, db DBTX) (int32, error) {
 // ─────────────────────────────────────────────
 
 func (q *Queries) tryAddInsKlinePg(ctx context.Context, arg AddInsKlineParams) (bool, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	tag, err := q.db.Exec(ctx, `INSERT INTO ins_kline (sid, timeframe, start_ms, stop_ms)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (sid, timeframe) DO NOTHING`,
@@ -398,9 +393,6 @@ ON CONFLICT (sid, timeframe) DO NOTHING`,
 }
 
 func (q *Queries) getAllInsKlinesPg(ctx context.Context) ([]*InsKline, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	rows, err := q.db.Query(ctx, `SELECT sid, timeframe, start_ms, stop_ms FROM ins_kline`)
 	if err != nil {
 		return nil, err
@@ -418,9 +410,6 @@ func (q *Queries) getAllInsKlinesPg(ctx context.Context) ([]*InsKline, error) {
 }
 
 func (q *Queries) getInsKlinePg(ctx context.Context, sid int32, timeframe string) (*InsKline, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	row := q.db.QueryRow(ctx, `SELECT sid, timeframe, start_ms, stop_ms FROM ins_kline WHERE sid = $1 AND timeframe = $2`, sid, timeframe)
 	var i InsKline
 	if err := row.Scan(&i.Sid, &i.Timeframe, &i.StartMs, &i.StopMs); err != nil {
@@ -433,9 +422,6 @@ func (q *Queries) getInsKlinePg(ctx context.Context, sid int32, timeframe string
 }
 
 func (q *Queries) delInsKlinePg(ctx context.Context, sid int32, timeframe string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	_, err := q.db.Exec(ctx, `DELETE FROM ins_kline WHERE sid = $1 AND timeframe = $2`, sid, timeframe)
 	return err
 }
@@ -490,9 +476,6 @@ ON CONFLICT (sid, timeframe) DO UPDATE SET
 }
 
 func (q *Queries) delKLineUnPg(ctx context.Context, sid int32, timeFrame string) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	_, err := q.db.Exec(ctx, `DELETE FROM kline_un WHERE sid = $1 AND timeframe = $2`, sid, timeFrame)
 	if err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)

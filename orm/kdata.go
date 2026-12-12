@@ -3,10 +3,11 @@ package orm
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/calendar"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -31,22 +32,12 @@ If you need to download from the end to the beginning, you should make startMS>e
 按给定时间段下载交易对的K线数据。
 如果需要从后往前下载，应该使startMS>endMS
 */
-func FetchApiOHLCV(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string, startMS, endMS int64, out chan []*banexg.Kline) *errs.Error {
-	return fetchApiOHLCV(ctx, exchange, pair, timeFrame, startMS, endMS, out, true)
-}
-
 // FetchApiOHLCVWithOptions is the explicit-runtime counterpart to
 // FetchApiOHLCV. It does not inspect process-wide mode or network flags.
 func FetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string,
 	startMS, endMS int64, out chan []*banexg.Kline, options KlineRuntimeOptions,
 ) *errs.Error {
 	return fetchApiOHLCVWithOptions(ctx, exchange, pair, timeFrame, startMS, endMS, out, true, options)
-}
-
-func fetchApiOHLCV(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string, startMS, endMS int64,
-	out chan []*banexg.Kline, useArchive bool) *errs.Error {
-	return fetchApiOHLCVWithOptions(ctx, exchange, pair, timeFrame, startMS, endMS, out, useArchive,
-		LegacyKlineRuntimeOptions())
 }
 
 func fetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string, startMS, endMS int64,
@@ -269,9 +260,27 @@ DownOHLCV2DB
 Download K-line to database. This method should be called in a transaction, otherwise there will be errors in querying and updating related data.
 下载K线到数据库，应在事务中调用此方法，否则查询更新相关数据会有错误
 */
+/*
+DownOHLCV2DB
+Download K-line to database with the runtime options bound to q. This method should be called in a transaction, otherwise there will be errors in querying and updating related data.
+下载K线到数据库，使用q绑定的运行时选项；应在事务中调用此方法，否则查询更新相关数据会有错误
+*/
 func (q *Queries) DownOHLCV2DB(exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
 	pBar *utils.PrgBar) (int, *errs.Error) {
 	return q.DownOHLCV2DBForRequestedTF(exchange, exs, timeFrame, timeFrame, startMS, endMS, pBar)
+}
+
+// DownOHLCV2DBForRequestedTF downloads storageTimeFrame for requestedTimeFrame with the runtime options bound to
+// q. A derived 4h+ series is stored as 1h/1d, but must still use the Binance API.
+func (q *Queries) DownOHLCV2DBForRequestedTF(exchange banexg.BanExchange, exs *Instrument,
+	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *utils.PrgBar,
+) (int, *errs.Error) {
+	options, err := q.requireKlineRuntimeOptions()
+	if err != nil {
+		return 0, err
+	}
+	return q.DownOHLCV2DBForRequestedTFWithOptions(exchange, exs, storageTimeFrame, requestedTimeFrame,
+		startMS, endMS, pBar, options)
 }
 
 // DownOHLCV2DBForRequestedTFWithOptions is the runtime-owned download entry.
@@ -292,22 +301,6 @@ func (q *Queries) DownOHLCV2DBForRequestedTFWithOptions(exchange banexg.BanExcha
 	}
 	return q.downOHLCV2DBWithOptions(exchange, exs, storageTimeFrame, requestedTimeFrame,
 		startMS, endMS, 2, pBar, options)
-}
-
-// DownOHLCV2DBForRequestedTF downloads storageTimeFrame for requestedTimeFrame.
-// A derived 4h+ series is stored as 1h/1d, but must still use the Binance API.
-func (q *Queries) DownOHLCV2DBForRequestedTF(exchange banexg.BanExchange, exs *Instrument,
-	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *utils.PrgBar,
-) (int, *errs.Error) {
-	return q.DownOHLCV2DBForRequestedTFWithOptions(exchange, exs, storageTimeFrame, requestedTimeFrame,
-		startMS, endMS, pBar, LegacyKlineRuntimeOptions())
-}
-
-func (q *Queries) downOHLCV2DB(exchange banexg.BanExchange, exs *Instrument, storageTimeFrame, requestedTimeFrame string,
-	startMS, endMS int64,
-	retry int, pBar *utils.PrgBar) (int, *errs.Error) {
-	return q.downOHLCV2DBWithOptions(exchange, exs, storageTimeFrame, requestedTimeFrame,
-		startMS, endMS, retry, pBar, LegacyKlineRuntimeOptions())
 }
 
 func (q *Queries) downOHLCV2DBWithOptions(exchange banexg.BanExchange, exs *Instrument, storageTimeFrame, requestedTimeFrame string,
@@ -341,12 +334,6 @@ stepCB is used to update the progress. The total value is fixed at 1000 to preve
 此函数会用于多线程下载，一个数据库会话只能用于一个线程，所以不能传入Queries
 stepCB 用于更新进度，总值固定1000，避免内部下载区间大于传入区间
 */
-func downOHLCV2DBRange(sess *Queries, exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
-	retry int, pBar *utils.PrgBar, useArchive bool) (int, *errs.Error) {
-	return downOHLCV2DBRangeWithOptions(sess, exchange, exs, timeFrame, startMS, endMS, retry, pBar,
-		useArchive, LegacyKlineRuntimeOptions())
-}
-
 func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
 	retry int, pBar *utils.PrgBar, useArchive bool, options KlineRuntimeOptions) (int, *errs.Error) {
 	if err := validateKlineRuntimeOptions(options); err != nil {
@@ -379,25 +366,14 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 		// A historical download can wait minutes for an exchange Retry-After.
 		// Do not hold one QuestDB connection across that external wait; the
 		// pool-backed session lets each DB operation acquire a live connection.
-		if options.Storage != nil {
-			if options.Storage.IsQuestDB() {
-				sess = options.Storage.NewQueries(options.Storage.Pool())
-			} else {
-				var conn *pgxpool.Conn
-				sess, conn, err = options.Storage.Conn(taskCtx)
-				if err != nil {
-					if pBar != nil {
-						pBar.Add(core.StepTotal)
-					}
-					return 0, err
-				}
-				releaseConn = conn.Release
-			}
-		} else if IsQuestDB {
-			sess = New(pool)
+		if options.Storage == nil {
+			return 0, errs.NewMsg(core.ErrDbConnFail, "K-line download requires a storage")
+		}
+		if options.Storage.IsQuestDB() {
+			sess = options.Storage.NewQueries(options.Storage.Pool())
 		} else {
 			var conn *pgxpool.Conn
-			sess, conn, err = Conn(nil)
+			sess, conn, err = options.Storage.Conn(taskCtx)
 			if err != nil {
 				if pBar != nil {
 					pBar.Add(core.StepTotal)
@@ -407,16 +383,10 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 			releaseConn = conn.Release
 		}
 	} else if sess.isQuestDB() {
-		// A historical download can wait minutes for an exchange Retry-After.
-		// Acquire a pool connection only when an explicit Storage is available;
-		// otherwise preserve the legacy pool-backed session behavior.
-		if sess.storage != nil && sess.storage.Pool() != nil {
-			storage := sess.storage
-			// Use the pool as DBTX so each operation acquires its own
-			// connection and recursive retries do not accumulate leases.
-			sess = NewWithStorage(storage.Pool(), storage)
-		} else if pool != nil {
-			sess = New(pool)
+		// A historical download can wait minutes for an exchange Retry-After: use the pool as DBTX so each
+		// operation acquires its own connection and recursive retries do not accumulate leases.
+		if pool := sess.storage.Pool(); pool != nil {
+			sess = NewWithStorage(pool, sess.storage)
 		}
 	}
 	// The session may have been acquired from a pool after the caller supplied
@@ -493,7 +463,9 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 		defer cancel()
 		grace := time.Duration(0)
 		if isQuestDB {
-			grace = klineInsertQuestVisibilityGrace
+			// QuestDB may take longer to publish sranges_q while many historical K-line batches are written
+			// concurrently: the grace absorbs that WAL backlog, callers still validate the physical rows.
+			grace = sess.storage.visibility().Grace().Timeout
 		}
 		complete, waitErr := waitForKlineInsertCompletion(waitCtx, klineInsertWaitPoll, grace,
 			func() (bool, error) {
@@ -749,7 +721,7 @@ func retryBarEnrichGapsOnDownload(ctx context.Context, sess *Queries, exchange b
 		}
 		tfs, err := sess.barEnrichGapTimeframes(ctx, exs.ID, kind)
 		if err != nil {
-			warnBarEnrich("read bar enrichment gaps fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
+			sess.storage.warnBarEnrich("read bar enrichment gaps fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
 				zap.String("err", err.Short()))
 			return true
 		}
@@ -767,7 +739,7 @@ func retryBarEnrichGapsOnDownload(ctx context.Context, sess *Queries, exchange b
 				zap.String("tf", tf), zap.Int("bars", filled))
 		}
 		if err != nil {
-			warnBarEnrich("bar enrichment retry fail, the gap is kept for the next download", zap.String("symbol", exs.Symbol),
+			sess.storage.warnBarEnrich("bar enrichment retry fail, the gap is kept for the next download", zap.String("symbol", exs.Symbol),
 				zap.Int32("sid", exs.ID), zap.String("tf", tf), zap.String("err", err.Short()))
 			return true
 		}
@@ -794,19 +766,6 @@ AutoFetchOHLCV
 
 Deprecated: use AutoFetchSeries, which returns DataSeries values, instead.
 */
-func AutoFetchOHLCV(exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
-	limit int, withUnFinish bool, pBar *utils.PrgBar) ([]*AdjInfo, []*banexg.Kline, *errs.Error) {
-	adjs, rows, err := AutoFetchSeries(exchange, exs, timeFrame, startMS, endMS, limit, withUnFinish, pBar)
-	if err != nil {
-		return nil, nil, err
-	}
-	klines, projectErr := SeriesToKLines(rows, exs)
-	if projectErr != nil {
-		return nil, nil, errs.New(core.ErrInvalidBars, projectErr)
-	}
-	return adjs, klines, nil
-}
-
 /*
 GetOHLCV
 Get the variety K-line, if you need to rebalance, it will be automatically reweighted
@@ -814,18 +773,6 @@ Get the variety K-line, if you need to rebalance, it will be automatically rewei
 
 Deprecated: use GetSeries, which returns DataSeries values, instead.
 */
-func GetOHLCV(exs *Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*banexg.Kline, *errs.Error) {
-	adjs, rows, err := GetSeries(exs, timeFrame, startMS, endMS, limit, withUnFinish)
-	if err != nil {
-		return nil, nil, err
-	}
-	klines, projectErr := SeriesToKLines(rows, exs)
-	if projectErr != nil {
-		return nil, nil, errs.New(core.ErrInvalidBars, projectErr)
-	}
-	return adjs, klines, nil
-}
-
 /*
 GetOHLCV
 Obtain the variety K-line, return the unweighted K-line and the weighting factor, and the caller can call ApplyAdj to re-weight
@@ -1024,11 +971,6 @@ BulkDownOHLCV
 Batch simultaneous download of K-line
 批量同时下载K线
 */
-func BulkDownOHLCV(exchange banexg.BanExchange, exsList map[int32]*Instrument, timeFrame string, startMS, endMS int64, limit int, prg utils.PrgCB) *errs.Error {
-	return BulkDownOHLCVWithOptions(exchange, exsList, timeFrame, startMS, endMS, limit, prg,
-		LegacyKlineRuntimeOptions())
-}
-
 // BulkDownOHLCVWithOptions downloads each symbol using the supplied runtime
 // policy and storage owner. It is safe for concurrent runtimes because every
 // worker derives its query handle from options.Storage.
@@ -1127,20 +1069,6 @@ For combination varieties, return the unweighted candlestick and the weighting f
 	适用于币种较多，且需要的开始结束时间一致，且大部分已下载的情况。
 	对于组合品种，返回未复权的K线，和复权因子，自行根据需要调用ApplyAdj复权
 */
-func FastBulkOHLCV(exchange banexg.BanExchange, symbols []string, timeFrame string,
-	startMS, endMS int64, limit int, handler func(string, string, []*banexg.Kline, []*AdjInfo)) *errs.Error {
-	return FastBulkOHLCVWithSymbolStateAndOptions(nil, exchange, symbols, timeFrame, startMS, endMS, limit, handler,
-		LegacyKlineRuntimeOptions())
-}
-
-// FastBulkOHLCVWithSymbolState keeps low-frequency symbol resolution and
-// listing-date updates on the supplied state. Row delivery is unchanged.
-func FastBulkOHLCVWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string, timeFrame string,
-	startMS, endMS int64, limit int, handler func(string, string, []*banexg.Kline, []*AdjInfo)) *errs.Error {
-	return FastBulkOHLCVWithSymbolStateAndOptions(state, exchange, symbols, timeFrame, startMS, endMS, limit, handler,
-		LegacyKlineRuntimeOptions())
-}
-
 // FastBulkOHLCVWithSymbolStateAndOptions is the explicit-runtime counterpart
 // to FastBulkOHLCVWithSymbolState. It keeps symbol resolution, listing-date
 // updates, download policy, and query retries on the supplied state.
@@ -1166,13 +1094,7 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *Catalog, exchange banexg.BanE
 		var sess *Queries
 		var conn *pgxpool.Conn
 		var connErr *errs.Error
-		if options.Storage != nil {
-			sess, conn, connErr = options.Storage.Conn(nil)
-		} else if state != nil {
-			sess, conn, connErr = state.Conn(nil)
-		} else {
-			sess, conn, connErr = Conn(nil)
-		}
+		sess, conn, connErr = connFor(context.Background(), options, state)
 		if connErr != nil {
 			return connErr
 		}
@@ -1221,13 +1143,7 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *Catalog, exchange banexg.BanE
 		var sess *Queries
 		var conn *pgxpool.Conn
 		var connErr *errs.Error
-		if options.Storage != nil {
-			sess, conn, connErr = options.Storage.Conn(nil)
-		} else if state != nil {
-			sess, conn, connErr = state.Conn(nil)
-		} else {
-			sess, conn, connErr = Conn(nil)
-		}
+		sess, conn, connErr = connFor(context.Background(), options, state)
 		if connErr != nil {
 			err = connErr
 		} else {
@@ -1279,10 +1195,6 @@ func deliverFastBulkOHLCV(handler func(string, string, []*banexg.Kline, []*AdjIn
 	rows []*banexg.Kline, adjs []*AdjInfo,
 ) {
 	handler(symbol, timeframe, rows, adjs)
-}
-
-func allowImplicitKlineDownload() bool {
-	return currentDefaultRun().Mode != core.RunModeBackTest || !DefaultConfig().BTNoKlineDownload
 }
 
 func klineDownloadDisabledError(operation string) *errs.Error {
@@ -1418,13 +1330,6 @@ func (q *Queries) DelKData(exsList []*Instrument, tfList []string, startMS, endM
 // corporate actions a few times a day at most, bars are downloaded every bar.
 const adjSyncEveryMS = int64(6 * 3600 * 1000)
 
-type adjSyncKey struct {
-	storage *Storage
-	sid     int32
-}
-
-var adjSyncSeen sync.Map // adjSyncKey -> int64 (ms of the last attempt)
-
 // syncAdjustmentsAfterDownload runs SyncAdjustments for an instrument whose venue serves corporate actions or
 // adjustment factors (capability, never a venue name). Best effort: bars are stored raw and are complete
 // without it, a failure is logged and retried by a later download. Instruments of other venues cost one
@@ -1438,14 +1343,14 @@ func syncAdjustmentsAfterDownload(ctx context.Context, sess *Queries, exchange b
 	if !exg.Supports[banexg.CorpActionFetcher](exchange) && !exg.Supports[banexg.AdjFactorFetcher](exchange) {
 		return
 	}
-	key := adjSyncKey{storage: sess.Storage(), sid: exs.ID}
-	if last, ok := adjSyncSeen.Load(key); ok && nowMS-last.(int64) < adjSyncEveryMS && nowMS >= last.(int64) {
+	seen := &sess.storage.adjSeen // ms of the last attempt per instrument
+	if last, ok := seen.Last(exs.ID); ok && nowMS-last < adjSyncEveryMS && nowMS >= last {
 		return
 	}
-	adjSyncSeen.Store(key, nowMS)
+	seen.Mark(exs.ID, nowMS)
 	res, err := SyncAdjustments(ctx, sess, exchange, exs, nowMS)
 	if err != nil {
-		adjSyncSeen.Delete(key)
+		seen.Forget(exs.ID)
 		log.Warn("sync adjustments fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID), zap.String("err", err.Short()))
 		return
 	}
@@ -1453,4 +1358,12 @@ func syncAdjustmentsAfterDownload(ctx context.Context, sess *Queries, exchange b
 		log.Info("adjustment factors extended", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
 			zap.Int("added", len(res.Factors.Added)), zap.String("source", res.Factors.Source))
 	}
+}
+
+// connFor acquires a connection from the storage of options, else from the storage the catalog is bound to.
+func connFor(ctx context.Context, options KlineRuntimeOptions, state *Catalog) (*Queries, *pgxpool.Conn, *errs.Error) {
+	if options.Storage != nil {
+		return options.Storage.Conn(ctx)
+	}
+	return state.Conn(ctx)
 }

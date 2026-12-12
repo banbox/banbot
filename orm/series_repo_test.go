@@ -14,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -910,7 +911,7 @@ func TestBuildSeriesConflictAssignmentsDeduplicatesStructuralColumns(t *testing.
 }
 
 func TestBuildSeriesRewriteSQLPreservesSnapshotColumnOrder(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "end_ms", Type: "LONG"},
@@ -918,7 +919,7 @@ func TestBuildSeriesRewriteSQLPreservesSnapshotColumnOrder(t *testing.T) {
 		{Name: "optional_note", Type: "STRING"},
 	}
 
-	got, err := buildQuestRewriteSQLChecked("series_rewrite", "series", `"sid" = 7`, "month", "ts", columns)
+	got, err := qdbx.BuildRewriteSQL("series_rewrite", "series", `"sid" = 7`, "month", "ts", columns)
 	if err != nil {
 		t.Fatalf("build series rewrite SQL failed: %v", err)
 	}

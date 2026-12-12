@@ -213,7 +213,7 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 	if err := store.ensureLocked(context.Background(), q, binding); err == nil {
 		t.Fatal("another DDL failure was swallowed")
 	}
-	if shouldIgnoreKLineSeriesAddColumnErrorForBackend(noop, false) {
+	if shouldIgnoreKLineSeriesAddColumnError(noop, false) {
 		t.Fatal("the QuestDB no-op answer must not be ignored on TimescaleDB")
 	}
 }

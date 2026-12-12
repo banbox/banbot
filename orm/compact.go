@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/log"
-	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap"
 )
 
@@ -24,6 +24,11 @@ type TableCompactMeta struct {
 	FullScanInterval time.Duration
 	StartupDelay     time.Duration
 	MinPendingRows   int64
+}
+
+// spec is the part of the metadata that shapes the rewrite SQL.
+func (m *TableCompactMeta) spec() qdbx.CompactSpec {
+	return qdbx.CompactSpec{LatestByKeys: m.LatestByKeys, SelectCols: m.SelectCols, PartitionBy: m.PartitionBy, DedupKeys: m.DedupKeys}
 }
 
 var compactTables = map[string]*TableCompactMeta{
@@ -113,15 +118,7 @@ const (
 	compactMinRows     = 500
 )
 
-var (
-	compactVerifyTimeout      = 30 * time.Second
-	compactVerifyPollInterval = 100 * time.Millisecond
-	compactWorkerTick         = 15 * time.Second
-	compactWaitForCondition   = waitForQuestCondition
-)
-
 type tableCompactState struct {
-	accessLock      sync.RWMutex
 	pendingRows     int64
 	lastScannedRows int64
 	hasScannedRows  bool
@@ -138,148 +135,83 @@ type compactState struct {
 	tables map[string]*tableCompactState
 }
 
-var cptState = &compactState{tables: make(map[string]*tableCompactState)}
-
-var (
-	compactStatesMu sync.Mutex
-	compactStates   = make(map[string]*compactState)
-)
-
-func compactStateForRoot(root string) *compactState {
-	if root == "" || root == compactProcessLockRootFn() {
-		return cptState
-	}
-	compactStatesMu.Lock()
-	defer compactStatesMu.Unlock()
-	state := compactStates[root]
-	if state == nil {
-		state = &compactState{tables: make(map[string]*tableCompactState)}
-		compactStates[root] = state
-	}
-	return state
-}
-
-var (
-	compactWorkerMu sync.Mutex
-	compactWorkers  = make(map[string]compactWorkerHandle)
-)
-
-type compactWorkerHandle struct {
+// compactWorker is the background maintenance goroutine of one storage.
+type compactWorker struct {
+	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-func (s *compactState) getTableState(table string) *tableCompactState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state := s.tables[table]
+// stateOf returns the (created on demand) maintenance state of a table. The caller holds c.mu.
+func (c *compactState) stateOf(table string, baselinePending bool) *tableCompactState {
+	state := c.tables[table]
 	if state == nil {
-		state = &tableCompactState{baselinePending: true}
-		s.tables[table] = state
+		if c.tables == nil {
+			c.tables = make(map[string]*tableCompactState)
+		}
+		state = &tableCompactState{baselinePending: baselinePending}
+		c.tables[table] = state
 	}
 	return state
 }
 
-func (s *compactState) getTableLock(table string) *sync.RWMutex {
-	return &s.getTableState(table).accessLock
-}
-
-// LockCompactTableRead makes ordinary reads and writes wait while a table is
-// being replaced. Callers should hold the returned guard for the full logical
-// operation, not just one SQL statement.
-func LockCompactTableRead(table string) func() {
-	unlock, err := lockCompactTableRead(context.Background(), table)
-	if err != nil {
-		panic(fmt.Errorf("acquire shared compact lease for %s: %w", table, err))
+func logLockReleaseErr(table string) func(error) {
+	return func(err error) {
+		log.Error("release table process lock failed", zap.String("table", table), zap.Error(err))
 	}
-	return unlock
 }
 
-func lockCompactTableRead(ctx context.Context, table string) (func(), error) {
-	return lockCompactTableReadAtRoot(ctx, table, IsQuestDB, compactProcessLockRootFn())
-}
-
-func lockCompactTableReadAtRoot(ctx context.Context, table string, questDB bool, root string) (func(), error) {
-	if !questDB {
+// lockCompactTableRead makes ordinary reads and writes wait while a compacted table is being replaced. Callers
+// hold the returned guard for the full logical operation, not just one SQL statement. Outside QuestDB, and for
+// tables that are never compacted, it is a no-op.
+func (s *Storage) lockCompactTableRead(ctx context.Context, table string) (func(), error) {
+	if !s.questDB {
 		return func() {}, nil
 	}
 	if _, ok := compactTables[table]; !ok {
 		return func() {}, nil
 	}
-	releaseProcessLock, err := acquireCompactProcessSharedLock(ctx, root, table)
-	if err != nil {
-		return nil, err
-	}
-	lock := compactStateForRoot(root).getTableLock(table)
-	lock.RLock()
-	return func() {
-		lock.RUnlock()
-		if err := releaseProcessLock(); err != nil {
-			log.Error("release shared compact process lock failed", zap.String("table", table), zap.Error(err))
-		}
-	}, nil
+	return s.tableLocks().Read(ctx, table, logLockReleaseErr(table))
 }
 
-// lockCompactTableReadForQuery binds the in-process table guard and the
-// cross-process lease to the storage owner carried by q. Legacy query handles
-// retain the package-level root through q.isQuestDB/processLockRoot.
-func (q *Queries) lockCompactTableReadForQuery(ctx context.Context, table string) (func(), error) {
-	if q == nil {
-		return lockCompactTableRead(ctx, table)
+// lockTableRead coordinates all logical access to a QuestDB table with its replacement, for any table.
+func (s *Storage) lockTableRead(ctx context.Context, table string) (func(), error) {
+	if !s.questDB {
+		return func() {}, nil
 	}
-	return lockCompactTableReadAtRoot(ctx, table, q.isQuestDB(), q.processLockRoot())
+	return s.tableLocks().Read(ctx, table, logLockReleaseErr(table))
+}
+
+// tryLockTableWrite takes the exclusive lease and lock of a QuestDB table without waiting for another process.
+func (s *Storage) tryLockTableWrite(table string) (func(), bool, error) {
+	if !s.questDB {
+		return func() {}, true, nil
+	}
+	return s.tableLocks().TryWrite(table, logLockReleaseErr(table))
 }
 
 func (q *Queries) LockCompactTableRead(table string) func() {
-	unlock, err := q.lockCompactTableReadForQuery(context.Background(), table)
+	unlock, err := q.storage.lockCompactTableRead(context.Background(), table)
 	if err != nil {
 		panic(fmt.Errorf("acquire shared compact lease for %s: %w", table, err))
 	}
 	return unlock
 }
 
-// lockCompactTableReadExclusiveProcess serializes a metadata writer with
-// table replacement and other processes. The table RW lock remains shared
-// locally because this operation appends a new WAL version rather than
-// replacing the table.
-func lockCompactTableReadExclusiveProcess(ctx context.Context, table string) (func() error, error) {
-	return lockCompactTableReadExclusiveProcessAtRootForBackend(ctx, table, compactProcessLockRootFn(), IsQuestDB)
-}
-
-func lockCompactTableReadExclusiveProcessAtRoot(ctx context.Context, table, root string) (func() error, error) {
-	return lockCompactTableReadExclusiveProcessAtRootForBackend(ctx, table, root, IsQuestDB)
-}
-
-func lockCompactTableReadExclusiveProcessAtRootForBackend(ctx context.Context, table, root string, questDB bool) (func() error, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !questDB {
+// lockVersionedTableProcess serializes a metadata writer with table replacement and other processes: it takes
+// the exclusive lease of table at root (the allocator's shared coordination root for SID-carrying tables). The
+// in-process table lock stays shared because the writer appends a new WAL version rather than replacing the table.
+func (s *Storage) lockVersionedTableProcess(ctx context.Context, table, root string) (func() error, error) {
+	if !s.questDB || !isVersionedTable(table) {
 		return func() error { return nil }, nil
 	}
-	if !isVersionedTable(table) {
-		return func() error { return nil }, nil
-	}
-	releaseProcessLock, err := acquireCompactProcessExclusiveLock(ctx, root, table)
-	if err != nil {
-		return nil, err
-	}
-	lock := compactStateForRoot(root).getTableLock(table)
-	lock.RLock()
-	return func() error {
-		lock.RUnlock()
-		return releaseProcessLock()
-	}, nil
+	return s.tableLocks().ReadExclusiveProcessAt(ctx, root, table)
 }
 
-func lockAllCompactTablesRead(ctx context.Context) (func(), error) {
-	return lockAllCompactTablesReadAtRoot(ctx, IsQuestDB, compactProcessLockRootFn())
-}
-
-func lockAllCompactTablesReadAtRoot(ctx context.Context, questDB bool, root string) (func(), error) {
+func (s *Storage) lockAllCompactTablesRead(ctx context.Context) (func(), error) {
 	unlocks := make([]func(), 0, len(compactTableOrder))
 	for _, table := range compactTableOrder {
-		unlock, err := lockCompactTableReadAtRoot(ctx, table, questDB, root)
+		unlock, err := s.lockCompactTableRead(ctx, table)
 		if err != nil {
 			for i := len(unlocks) - 1; i >= 0; i-- {
 				unlocks[i]()
@@ -295,146 +227,81 @@ func lockAllCompactTablesReadAtRoot(ctx context.Context, questDB bool, root stri
 	}, nil
 }
 
-// MarkTableForCompact records append-only versions created since the last
-// expensive check. It never queries QuestDB and is safe on hot write paths.
-func MarkTableForCompact(table string, rows int) {
-	if !IsQuestDB {
-		return
-	}
-	if _, ok := compactTables[table]; !ok {
-		return
-	}
-	if rows <= 0 {
-		return
-	}
-	markTableForCompactAtRoot(table, rows, compactProcessLockRootFn(), true)
-}
-
-// MarkTableForCompact records a write for a query-bound storage. A dedicated
-// compact worker is still process-owned, so only the storage identity used by
-// that worker contributes to its pending-row counter. Explicit queries for a
-// different storage deliberately do not mutate the legacy worker state.
+// MarkTableForCompact records append-only versions created since the last expensive check. It never queries
+// QuestDB and is safe on hot write paths.
 func (q *Queries) MarkTableForCompact(table string, rows int) {
-	if q == nil || q.storage == nil {
-		MarkTableForCompact(table, rows)
-		return
-	}
-	markTableForCompactAtRoot(table, rows, q.storage.ProcessLockRoot(), q.isQuestDB())
+	q.storage.markTableForCompact(table, rows)
 }
 
-func markTableForCompactForBackend(table string, rows int, questDB bool) {
-	markTableForCompactAtRootWithBackend(table, rows, compactProcessLockRootFn(), questDB)
-}
-
-func markTableForCompactAtRoot(table string, rows int, root string, questDB bool) {
-	markTableForCompactAtRootWithBackend(table, rows, root, questDB)
-}
-
-func markTableForCompactAtRootWithBackend(table string, rows int, root string, questDB bool) {
-	if !questDB {
+func (s *Storage) markTableForCompact(table string, rows int) {
+	if !s.questDB {
 		return
 	}
 	if _, ok := compactTables[table]; !ok || rows <= 0 {
 		return
 	}
-	compactState := compactStateForRoot(root)
-	compactState.mu.Lock()
-	state := compactState.tables[table]
-	if state == nil {
-		state = &tableCompactState{baselinePending: true}
-		compactState.tables[table] = state
-	}
-	state.pendingRows += int64(rows)
-	compactState.mu.Unlock()
+	s.cpt.mu.Lock()
+	s.cpt.stateOf(table, true).pendingRows += int64(rows)
+	s.cpt.mu.Unlock()
 }
 
-func startCompactWorker() {
-	if storage := CurrentStorage(); storage != nil {
-		startCompactWorkerForStorage(storage)
+// StartCompactWorker starts the background compaction of the append-only QuestDB metadata tables. It is a no-op
+// on other backends; Close stops it.
+func (s *Storage) StartCompactWorker() {
+	if !s.questDB || s.pool == nil {
 		return
 	}
-	if !IsQuestDB || pool == nil {
-		return
-	}
-	startCompactWorkerAtRoot(pool, compactProcessLockRootFn())
+	s.startCompactWorker(s.pool)
 }
 
-func startCompactWorkerForStorage(storage *Storage) {
-	if storage == nil || !storage.IsQuestDB() || storage.Pool() == nil {
-		return
-	}
-	root := storage.ProcessLockRoot()
-	if root == "" {
-		root = compactProcessLockRootFn()
-	}
-	startCompactWorkerAtRoot(storage.Pool(), root)
-}
-
-func startCompactWorkerAtRoot(db compactDB, root string) {
-	stopCompactWorkerForRoot(root)
+func (s *Storage) startCompactWorker(db compactDB) {
+	s.StopCompactWorker()
 
 	now := time.Now()
-	state := compactStateForRoot(root)
-	state.mu.Lock()
+	s.cpt.mu.Lock()
 	for _, table := range compactTableOrder {
 		meta := compactTables[table]
-		tableState := state.tables[table]
-		if tableState == nil {
-			tableState = &tableCompactState{}
-			state.tables[table] = tableState
-		}
+		tableState := s.cpt.stateOf(table, false)
 		tableState.baselinePending = true
 		tableState.inFlight = false
 		tableState.nextCheckAt = now.Add(meta.StartupDelay)
 	}
-	state.mu.Unlock()
+	s.cpt.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	compactWorkerMu.Lock()
-	compactWorkers[root] = compactWorkerHandle{cancel: cancel, done: done}
-	compactWorkerMu.Unlock()
+	s.workers.mu.Lock()
+	s.workers.cancel, s.workers.done = cancel, done
+	s.workers.mu.Unlock()
 
+	tick := s.compactWorkerTick()
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(compactWorkerTick)
+		ticker := time.NewTicker(tick)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				runCompactMaintenanceAtRoot(ctx, db, now, root)
+				s.runCompactMaintenance(ctx, db, now)
 			}
 		}
 	}()
 }
 
-func stopCompactWorker() {
-	compactWorkerMu.Lock()
-	roots := make([]string, 0, len(compactWorkers))
-	for root := range compactWorkers {
-		roots = append(roots, root)
-	}
-	compactWorkerMu.Unlock()
-	for _, root := range roots {
-		stopCompactWorkerForRoot(root)
-	}
-}
-
-func stopCompactWorkerForRoot(root string) {
-	compactWorkerMu.Lock()
-	handle, ok := compactWorkers[root]
-	if ok {
-		delete(compactWorkers, root)
-	}
-	compactWorkerMu.Unlock()
-	if !ok || handle.cancel == nil {
+// StopCompactWorker stops the compact worker and waits for its current round to end.
+func (s *Storage) StopCompactWorker() {
+	s.workers.mu.Lock()
+	cancel, done := s.workers.cancel, s.workers.done
+	s.workers.cancel, s.workers.done = nil, nil
+	s.workers.mu.Unlock()
+	if cancel == nil {
 		return
 	}
-	handle.cancel()
-	if handle.done != nil {
-		<-handle.done
+	cancel()
+	if done != nil {
+		<-done
 	}
 }
 
@@ -444,18 +311,10 @@ type compactCheckClaim struct {
 	pendingRows int64
 }
 
-func claimCompactCheck(table string, meta *TableCompactMeta, now time.Time) (compactCheckClaim, bool) {
-	return claimCompactCheckAtState(cptState, table, meta, now)
-}
-
-func claimCompactCheckAtState(compactState *compactState, table string, meta *TableCompactMeta, now time.Time) (compactCheckClaim, bool) {
-	compactState.mu.Lock()
-	defer compactState.mu.Unlock()
-	state := compactState.tables[table]
-	if state == nil {
-		state = &tableCompactState{baselinePending: true}
-		compactState.tables[table] = state
-	}
+func (c *compactState) claimCheck(table string, meta *TableCompactMeta, now time.Time) (compactCheckClaim, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	state := c.stateOf(table, true)
 	if state.inFlight || now.Before(state.nextCheckAt) {
 		return compactCheckClaim{}, false
 	}
@@ -465,21 +324,17 @@ func claimCompactCheckAtState(compactState *compactState, table string, meta *Ta
 	return compactCheckClaim{checkAt: now, baseline: state.baselinePending, pendingRows: state.pendingRows}, true
 }
 
-func finishCompactCheck(table string, claim compactCheckClaim, checked bool, scannedRows int64, compacted bool, retrySoon bool) {
-	finishCompactCheckAtState(cptState, table, claim, checked, scannedRows, compacted, retrySoon)
-}
-
-func finishCompactCheckAtState(compactState *compactState, table string, claim compactCheckClaim, checked bool, scannedRows int64, compacted bool, retrySoon bool) {
+func (c *compactState) finishCheck(table string, claim compactCheckClaim, checked bool, scannedRows int64, compacted bool, retrySoon bool, retryDelay time.Duration) {
 	now := time.Now()
-	compactState.mu.Lock()
-	defer compactState.mu.Unlock()
-	state := compactState.tables[table]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	state := c.tables[table]
 	if state == nil {
 		return
 	}
 	state.inFlight = false
 	if retrySoon {
-		state.nextCheckAt = now.Add(max(compactWorkerTick, time.Second))
+		state.nextCheckAt = now.Add(retryDelay)
 	}
 	if !checked {
 		return
@@ -494,23 +349,18 @@ func finishCompactCheckAtState(compactState *compactState, table string, claim c
 	}
 }
 
-func runCompactMaintenance(ctx context.Context, db compactDB, now time.Time) {
-	runCompactMaintenanceAtRoot(ctx, db, now, compactProcessLockRootFn())
-}
-
-func runCompactMaintenanceAtRoot(ctx context.Context, db compactDB, now time.Time, root string) {
-	state := compactStateForRoot(root)
+func (s *Storage) runCompactMaintenance(ctx context.Context, db compactDB, now time.Time) {
 	for _, table := range compactTableOrder {
 		if ctx.Err() != nil {
 			return
 		}
 		meta := compactTables[table]
-		claim, ok := claimCompactCheckAtState(state, table, meta, now)
+		claim, ok := s.cpt.claimCheck(table, meta, now)
 		if !ok {
 			continue
 		}
-		checked, scannedRows, compacted, retrySoon, err := maintainCompactTableAtRoot(ctx, db, table, meta, claim, root)
-		finishCompactCheckAtState(state, table, claim, checked, scannedRows, compacted, retrySoon)
+		checked, scannedRows, compacted, retrySoon, err := s.maintainCompactTable(ctx, db, table, meta, claim)
+		s.cpt.finishCheck(table, claim, checked, scannedRows, compacted, retrySoon, max(s.compactWorkerTick(), time.Second))
 		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Warn("compact_check failed", zap.String("table", table), zap.Error(err))
 		}
@@ -518,8 +368,7 @@ func runCompactMaintenanceAtRoot(ctx context.Context, db compactDB, now time.Tim
 }
 
 type compactDB interface {
-	questRewriteDB
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	qdbx.SwapDB
 }
 
 type compactTableMetrics struct {
@@ -553,12 +402,8 @@ func (m compactTableMetrics) walApplied() bool {
 	return m.walTxn == nil || m.tableTxn == nil || *m.walTxn <= *m.tableTxn
 }
 
-func maintainCompactTable(ctx context.Context, db compactDB, table string, meta *TableCompactMeta, claim compactCheckClaim) (bool, int64, bool, bool, error) {
-	return maintainCompactTableAtRoot(ctx, db, table, meta, claim, compactProcessLockRootFn())
-}
-
-func maintainCompactTableAtRoot(ctx context.Context, db compactDB, table string, meta *TableCompactMeta, claim compactCheckClaim, root string) (bool, int64, bool, bool, error) {
-	if err := reconcileCompactRewriteBeforeMaintenanceAtRoot(ctx, db, table, root); err != nil {
+func (s *Storage) maintainCompactTable(ctx context.Context, db compactDB, table string, meta *TableCompactMeta, claim compactCheckClaim) (bool, int64, bool, bool, error) {
+	if err := s.reconcileCompactRewriteBeforeMaintenance(ctx, db, table); err != nil {
 		return false, 0, false, true, err
 	}
 	metrics, err := queryCompactTableMetrics(ctx, db, table)
@@ -569,9 +414,8 @@ func maintainCompactTableAtRoot(ctx context.Context, db compactDB, table string,
 		return false, 0, false, true, nil
 	}
 
-	compactState := compactStateForRoot(root)
-	compactState.mu.Lock()
-	state := compactState.tables[table]
+	s.cpt.mu.Lock()
+	state := s.cpt.tables[table]
 	lastScannedRows := int64(0)
 	hasScannedRows := false
 	lastFullScanAt := time.Time{}
@@ -580,7 +424,7 @@ func maintainCompactTableAtRoot(ctx context.Context, db compactDB, table string,
 		hasScannedRows = state.hasScannedRows
 		lastFullScanAt = state.lastFullScanAt
 	}
-	compactState.mu.Unlock()
+	s.cpt.mu.Unlock()
 
 	fullScanDue := claim.baseline || lastFullScanAt.IsZero() || !claim.checkAt.Before(lastFullScanAt.Add(meta.FullScanInterval))
 	if !fullScanDue && claim.pendingRows < meta.MinPendingRows && metrics.rowCount != nil && *metrics.rowCount < compactMinRows {
@@ -599,7 +443,7 @@ func maintainCompactTableAtRoot(ctx context.Context, db compactDB, table string,
 		return true, totalRows, false, false, nil
 	}
 
-	releaseProcessLock, acquired, err := tryAcquireCompactProcessExclusiveLock(root, table)
+	releaseTable, acquired, err := s.tableLocks().TryExclusive(table)
 	if err != nil {
 		return false, 0, false, true, err
 	}
@@ -607,16 +451,12 @@ func maintainCompactTableAtRoot(ctx context.Context, db compactDB, table string,
 		return false, 0, false, true, nil
 	}
 	defer func() {
-		if err := releaseProcessLock(); err != nil {
+		if err := releaseTable(); err != nil {
 			log.Warn("release compact process lock failed", zap.String("table", table), zap.Error(err))
 		}
 	}()
 
-	lock := compactState.getTableLock(table)
-	lock.Lock()
-	defer lock.Unlock()
-
-	sourceTxn, err := waitForCompactWalAppliedAtRoot(ctx, db, table, root)
+	sourceTxn, err := s.waitForCompactWalApplied(ctx, db, table)
 	if err != nil {
 		return false, 0, false, true, err
 	}
@@ -627,41 +467,35 @@ func maintainCompactTableAtRoot(ctx context.Context, db compactDB, table string,
 	if !needed {
 		return true, totalRows, false, false, nil
 	}
-	stableTxn, err := waitForCompactWalAppliedAtRoot(ctx, db, table, root)
+	stableTxn, err := s.waitForCompactWalApplied(ctx, db, table)
 	if err != nil {
 		return false, 0, false, true, err
 	}
 	if stableTxn != sourceTxn {
 		return false, 0, false, true, fmt.Errorf("source table changed while compact snapshot was prepared: table=%s before_txn=%d after_txn=%d", table, sourceTxn, stableTxn)
 	}
-	if err := execCompactLockedAtRoot(ctx, db, table, meta, totalRows, validRows, stableTxn, root); err != nil {
+	if err := s.execCompactLocked(ctx, db, table, meta, totalRows, validRows, stableTxn); err != nil {
 		return false, 0, false, true, err
 	}
 	return true, validRows, true, false, nil
 }
 
-func reconcileCompactRewriteBeforeMaintenance(ctx context.Context, db compactDB, table string) error {
-	return reconcileCompactRewriteBeforeMaintenanceAtRoot(ctx, db, table, compactProcessLockRootFn())
-}
-
-func reconcileCompactRewriteBeforeMaintenanceAtRoot(ctx context.Context, db compactDB, table, root string) error {
-	intent, err := questRewriteIntentStoreForRoot(root).Load(table)
+func (s *Storage) reconcileCompactRewriteBeforeMaintenance(ctx context.Context, db compactDB, table string) error {
+	swapper := s.swapper()
+	intent, err := swapper.Intents.Load(table)
 	if err != nil || intent == nil {
 		return err
 	}
-	releaseProcessLock, err := acquireCompactProcessExclusiveLock(ctx, root, table)
+	release, err := s.tableLocks().Exclusive(ctx, table)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if err := releaseProcessLock(); err != nil {
+		if err := release(); err != nil {
 			log.Warn("release rewrite recovery process lock failed", zap.String("table", table), zap.Error(err))
 		}
 	}()
-	lock := compactStateForRoot(root).getTableLock(table)
-	lock.Lock()
-	defer lock.Unlock()
-	return reconcileQuestRewriteSwapAtRoot(ctx, db, table, root)
+	return swapper.Reconcile(ctx, db, table)
 }
 
 func absInt64(value int64) int64 {
@@ -712,16 +546,13 @@ func compactWalApplied(ctx context.Context, db compactDB, table string) (int64, 
 	return *metrics.walTxn, metrics.walApplied(), metrics.suspended, nil
 }
 
-func waitForCompactWalApplied(ctx context.Context, db compactDB, table string) (int64, error) {
-	return waitForCompactWalAppliedAtRoot(ctx, db, table, compactProcessLockRootFn())
-}
-
-func waitForCompactWalAppliedAtRoot(ctx context.Context, db compactDB, table, root string) (int64, error) {
-	if err := reconcileQuestRewriteSwapAtRoot(ctx, db, table, root); err != nil {
+func (s *Storage) waitForCompactWalApplied(ctx context.Context, db compactDB, table string) (int64, error) {
+	if err := s.swapper().Reconcile(ctx, db, table); err != nil {
 		return 0, fmt.Errorf("reconcile interrupted rewrite before WAL check: %w", err)
 	}
+	vis := s.visibility()
 	var walTxn int64
-	ok, err := compactWaitForCondition(ctx, compactVerifyTimeout, compactVerifyPollInterval, func() (bool, error) {
+	ok, err := vis.Wait(ctx, vis.Verify(), func() (bool, error) {
 		observedTxn, applied, suspended, err := compactWalApplied(ctx, db, table)
 		if err != nil {
 			return false, err
@@ -739,7 +570,7 @@ func waitForCompactWalAppliedAtRoot(ctx context.Context, db compactDB, table, ro
 		return 0, err
 	}
 	if !ok {
-		return 0, fmt.Errorf("source WAL not fully applied before compact timeout: table=%s timeout=%s", table, compactVerifyTimeout)
+		return 0, fmt.Errorf("source WAL not fully applied before compact timeout: table=%s timeout=%s", table, vis.Verify().Timeout)
 	}
 	return walTxn, nil
 }
@@ -750,29 +581,13 @@ func queryCompactRowCount(ctx context.Context, db compactDB, table string) (int6
 	return count, err
 }
 
-func waitCompactVisibleCount(ctx context.Context, db compactDB, table string, expected int64) (int64, error) {
-	var lastCount int64
-	ok, err := compactWaitForCondition(ctx, compactVerifyTimeout, compactVerifyPollInterval, func() (bool, error) {
-		count, err := queryCompactRowCount(ctx, db, table)
-		if err != nil {
-			return false, err
-		}
-		lastCount = count
-		if count == expected {
-			return true, nil
-		}
-		if count > expected {
-			return false, fmt.Errorf("new table row count exceeded expected snapshot: got=%d expected=%d", count, expected)
-		}
-		return false, nil
-	})
-	if err != nil {
-		return lastCount, err
+func (s *Storage) waitCompactVisibleCount(ctx context.Context, db compactDB, table string, expected int64) (int64, error) {
+	vis := s.visibility()
+	last, err := vis.WaitRows(ctx, db, vis.Verify(), qdbx.Probe{Table: table, Want: expected})
+	if qdbx.IsTimeout(err) {
+		return last, fmt.Errorf("new WAL table rows not fully visible before timeout: got=%d expected=%d timeout=%s", last, expected, vis.Verify().Timeout)
 	}
-	if !ok {
-		return lastCount, fmt.Errorf("new WAL table rows not fully visible before timeout: got=%d expected=%d timeout=%s", lastCount, expected, compactVerifyTimeout)
-	}
-	return lastCount, nil
+	return last, err
 }
 
 func compactTempTableName(table string) string {
@@ -783,52 +598,58 @@ func compactBackupTableName(table string) string {
 	return fmt.Sprintf("%s_backup_%d_%06d", table, time.Now().UnixNano(), rand.Intn(1000000))
 }
 
-func execCompactLocked(ctx context.Context, db compactDB, table string, meta *TableCompactMeta, beforeTotal, expectedRows, sourceTxn int64) error {
-	return execCompactLockedAtRoot(ctx, db, table, meta, beforeTotal, expectedRows, sourceTxn, compactProcessLockRootFn())
-}
-
-func execCompactLockedAtRoot(ctx context.Context, db compactDB, table string, meta *TableCompactMeta, beforeTotal, expectedRows, sourceTxn int64, root string) error {
+func (s *Storage) execCompactLocked(ctx context.Context, db compactDB, table string, meta *TableCompactMeta, beforeTotal, expectedRows, sourceTxn int64) error {
 	start := time.Now()
 	tmpTable := compactTempTableName(table)
 	backupTable := compactBackupTableName(table)
-	stableTxn, err := waitForCompactWalAppliedAtRoot(ctx, db, table, root)
+	stableTxn, err := s.waitForCompactWalApplied(ctx, db, table)
 	if err != nil {
 		return err
 	}
 	if stableTxn != sourceTxn {
 		return fmt.Errorf("source table changed during compact: table=%s before_txn=%d after_txn=%d", table, sourceTxn, stableTxn)
 	}
-	expected, err := captureQuestCompactRewriteSnapshot(ctx, db, table, meta)
+	spec := meta.spec()
+	expected, err := qdbx.CaptureCompactSnapshot(ctx, db, table, &spec)
 	if err != nil {
 		return fmt.Errorf("capture compact source snapshot: %w", err)
 	}
 	if expected.RowCount != expectedRows {
 		return fmt.Errorf("compact source snapshot changed before CTAS: table=%s got=%d want=%d", table, expected.RowCount, expectedRows)
 	}
-	stableTxn, err = waitForCompactWalAppliedAtRoot(ctx, db, table, root)
+	stableTxn, err = s.waitForCompactWalApplied(ctx, db, table)
 	if err != nil {
 		return err
 	}
 	if stableTxn != sourceTxn {
 		return fmt.Errorf("source table changed during compact: table=%s before_txn=%d after_txn=%d", table, sourceTxn, stableTxn)
 	}
-	createSQL, err := buildQuestCompactRewriteSQL(tmpTable, table, meta, expected.Columns)
+	createSQL, err := qdbx.BuildCompactRewriteSQL(tmpTable, table, &spec, expected.Columns)
 	if err != nil {
 		return fmt.Errorf("build compact table: %w", err)
 	}
 
 	if _, err := db.Exec(ctx, createSQL); err != nil {
 		cause := fmt.Errorf("create compact table: %w", err)
-		return cleanupQuestRewriteFailure(ctx, db, tmpTable, cause)
+		return qdbx.CleanupFailure(ctx, db, tmpTable, cause)
 	}
-	newCount, err := waitCompactVisibleCount(ctx, db, tmpTable, expected.RowCount)
+	vis := s.visibility()
+	newCount, err := s.waitCompactVisibleCount(ctx, db, tmpTable, expected.RowCount)
 	if err != nil {
-		return cleanupQuestRewriteFailure(ctx, db, tmpTable, fmt.Errorf("verify compact table: %w", err))
+		return qdbx.CleanupFailure(ctx, db, tmpTable, fmt.Errorf("verify compact table: %w", err))
 	}
-	if err := verifyQuestCompactRewriteSnapshot(ctx, db, tmpTable, meta, expected); err != nil {
-		return cleanupQuestRewriteFailure(ctx, db, tmpTable, fmt.Errorf("verify compact snapshot: %w", err))
+	if err := vis.VerifyCompactSnapshot(ctx, db, tmpTable, &spec, expected); err != nil {
+		return qdbx.CleanupFailure(ctx, db, tmpTable, fmt.Errorf("verify compact snapshot: %w", err))
 	}
-	if err := replaceVerifiedCompactTableAtRoot(ctx, db, table, tmpTable, backupTable, meta, expected, root); err != nil {
+	swapper := s.swapper()
+	verified, err := swapper.Verify(ctx, db, qdbx.Plan{
+		Source: table, Temp: tmpTable, Backup: backupTable, Label: "compact table",
+		Expect: qdbx.CompactExpectation(spec, expected),
+	})
+	if err != nil {
+		return err
+	}
+	if err := swapper.Replace(ctx, db, verified); err != nil {
 		return err
 	}
 	log.Info("compact_done",
@@ -837,69 +658,5 @@ func execCompactLockedAtRoot(ctx context.Context, db compactDB, table string, me
 		zap.Int64("after", newCount),
 		zap.String("ratio", fmt.Sprintf("%.3f", float64(newCount)/float64(max(beforeTotal, 1)))),
 		zap.Duration("elapsed", time.Since(start)))
-	return nil
-}
-
-func replaceVerifiedCompactTable(ctx context.Context, db compactDB, table, tmpTable, backupTable string, meta *TableCompactMeta, expected *questCompactRewriteSnapshot) error {
-	return replaceVerifiedCompactTableAtRoot(ctx, db, table, tmpTable, backupTable, meta, expected, compactProcessLockRootFn())
-}
-
-func replaceVerifiedCompactTableAtRoot(ctx context.Context, db compactDB, table, tmpTable, backupTable string, meta *TableCompactMeta, expected *questCompactRewriteSnapshot, root string) error {
-	if err := reconcileQuestRewriteSwapAtRoot(ctx, db, table, root); err != nil {
-		return fmt.Errorf("reconcile interrupted compact rewrite: %w", err)
-	}
-	if err := verifyQuestCompactRewriteSnapshot(ctx, db, table, meta, expected); err != nil {
-		return fmt.Errorf("verify source compact snapshot before rename: %w", err)
-	}
-	intent := &questRewriteSwapIntent{
-		Kind: "compact", Source: table, Temp: tmpTable, Backup: backupTable,
-		CompactMeta: meta, CompactSnapshot: expected,
-	}
-	if err := saveQuestRewriteSwapIntentAtRoot(intent, root); err != nil {
-		return cleanupQuestRewriteFailure(ctx, db, tmpTable, err)
-	}
-	if _, err := db.Exec(ctx, fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(table), quoteIdent(backupTable))); err != nil {
-		return abortQuestRewriteSwapAtRoot(ctx, db, table, tmpTable, fmt.Errorf("rename source to backup: %w", err), root)
-	}
-	if _, err := db.Exec(ctx, fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(tmpTable), quoteIdent(table))); err != nil {
-		recoveryCtx, cancelRecovery := questRewriteRecoveryContext(ctx)
-		_, restoreErr := db.Exec(recoveryCtx, fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(backupTable), quoteIdent(table)))
-		cancelRecovery()
-		if restoreErr != nil {
-			return fmt.Errorf("activate compact table: %w; restore source failed: %w; backup=%s temp=%s", err, restoreErr, backupTable, tmpTable)
-		}
-		if cleanupErr := dropQuestRewriteTable(ctx, db, tmpTable); cleanupErr != nil {
-			return fmt.Errorf("activate compact table: %w; source restored; temporary cleanup failed: %v; temp=%s", err, cleanupErr, tmpTable)
-		}
-		if clearErr := clearQuestRewriteSwapIntentAtRoot(table, root); clearErr != nil {
-			return fmt.Errorf("activate compact table: %w; source restored; clear swap intent: %v", err, clearErr)
-		}
-		return fmt.Errorf("activate compact table: %w; source restored; temp=%s", err, tmpTable)
-	}
-	if err := verifyQuestCompactRewriteSnapshot(ctx, db, table, meta, expected); err != nil {
-		recoveryCtx, cancelRecovery := questRewriteRecoveryContext(ctx)
-		_, moveErr := db.Exec(recoveryCtx, fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(table), quoteIdent(tmpTable)))
-		_, restoreErr := db.Exec(recoveryCtx, fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(backupTable), quoteIdent(table)))
-		cancelRecovery()
-		if moveErr != nil || restoreErr != nil {
-			return fmt.Errorf("verify activated compact table: %w; restore failed: move=%v restore=%v; backup=%s temp=%s", err, moveErr, restoreErr, backupTable, tmpTable)
-		}
-		if cleanupErr := dropQuestRewriteTable(ctx, db, tmpTable); cleanupErr != nil {
-			return fmt.Errorf("verify activated compact table: %w; source restored; temporary cleanup failed: %v; temp=%s", err, cleanupErr, tmpTable)
-		}
-		if clearErr := clearQuestRewriteSwapIntentAtRoot(table, root); clearErr != nil {
-			return fmt.Errorf("verify activated compact table: %w; source restored; clear swap intent: %v", err, clearErr)
-		}
-		return fmt.Errorf("verify activated compact table: %w; source restored; temp=%s", err, tmpTable)
-	}
-	cleanupCtx, cancelCleanup := questRewriteRecoveryContext(ctx)
-	_, cleanupErr := db.Exec(cleanupCtx, fmt.Sprintf("DROP TABLE %s", quoteIdent(backupTable)))
-	cancelCleanup()
-	if cleanupErr != nil {
-		return fmt.Errorf("drop compact backup %s: %w", backupTable, cleanupErr)
-	}
-	if err := clearQuestRewriteSwapIntentAtRoot(table, root); err != nil {
-		return fmt.Errorf("clear completed compact swap intent: %w", err)
-	}
 	return nil
 }

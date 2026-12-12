@@ -96,7 +96,8 @@ func (f *AgeFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, t
 			return nil, errs.NewMsg(errs.CodeSymbolInvalid, "unknown %v", p)
 		}
 	}
-	err = orm.EnsureListDatesWithState(sess, state, exchange, careMap, nil)
+	err = orm.EnsureListDatesWithStateAndOptions(sess, state, exchange, careMap, nil,
+		orm.NewKlineRuntimeOptions(deps.Core, deps.Config, runtimeFilterNow(deps, timeMS), deps.Storage))
 	if err != nil {
 		return nil, err
 	}

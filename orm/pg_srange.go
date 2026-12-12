@@ -14,9 +14,6 @@ import (
 
 // listSRangesPg queries the PostgreSQL sranges table for segments overlapping [startMs, stopMs).
 func (q *Queries) listSRangesPg(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]*SRange, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	rows, err := q.db.Query(ctx, `SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data
 FROM sranges
 WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND stop_ms >= $4 AND start_ms <= $5
@@ -58,9 +55,6 @@ func (q *Queries) getCoveredRangesPg(ctx context.Context, sid int32, table, time
 // `wantSegs` describes the complete desired state of [startMs, stopMs).
 // Spans that partially overlap the window boundaries are preserved outside the window.
 func (q *Queries) mergeSpansIntoPg(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, wantSegs []srangeSpan) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	tx, txq, err := q.begin(ctx)
 	if err != nil {
 		return err
@@ -155,9 +149,6 @@ func (q *Queries) UpdateSRangesPg(ctx context.Context, sid int32, table, timefra
 	if startMs >= stopMs {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 
 	rows, err := q.listSRangesPg(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
@@ -237,9 +228,6 @@ func (q *Queries) UpdateSRangesWithHolesPg(ctx context.Context, sid int32, table
 	if startMs >= stopMs {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 
 	type seg struct {
 		StartMs int64
@@ -283,51 +271,18 @@ func (q *Queries) UpdateSRangesWithHolesPg(ctx context.Context, sid int32, table
 	return nil
 }
 
-// DelKInfoPg deletes all sranges entries for (sid, tbl, timeframe) in TimescaleDB.
-func delKInfoPg(ctx context.Context, sid int32, tbl, timeFrame string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	_, err := pool.Exec(ctx, `DELETE FROM sranges WHERE sid = $1 AND tbl = $2 AND timeframe = $3`,
-		sid, tbl, timeFrame)
-	return err
-}
-
 func (q *Queries) delKInfoPg(ctx context.Context, sid int32, tbl, timeFrame string) error {
 	if q == nil || q.db == nil {
 		return fmt.Errorf("database query is not configured")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	_, err := q.db.Exec(ctx, `DELETE FROM sranges WHERE sid = $1 AND tbl = $2 AND timeframe = $3`,
 		sid, tbl, timeFrame)
 	return err
 }
 
-// GetKlineRangePg returns (minStartMs, maxStopMs) for has_data=true segments in TimescaleDB.
-func getKlineRangePg(ctx context.Context, sid int32, tbl, timeFrame string) (int64, int64) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	row := pool.QueryRow(ctx, `SELECT min(start_ms), max(stop_ms)
-FROM sranges
-WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND has_data = true`,
-		sid, tbl, timeFrame)
-	var start, stop *int64
-	_ = row.Scan(&start, &stop)
-	if start == nil || stop == nil {
-		return 0, 0
-	}
-	return *start, *stop
-}
-
 func (q *Queries) getKlineRangePg(ctx context.Context, sid int32, tbl, timeFrame string) (int64, int64) {
 	if q == nil || q.db == nil {
 		return 0, 0
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	row := q.db.QueryRow(ctx, `SELECT min(start_ms), max(stop_ms)
 	FROM sranges
@@ -341,40 +296,10 @@ func (q *Queries) getKlineRangePg(ctx context.Context, sid int32, tbl, timeFrame
 	return *start, *stop
 }
 
-// GetKlineRangesPg returns (minStart, maxStop) per sid for a list of sids in TimescaleDB.
-func getKlineRangesPg(ctx context.Context, sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
-	res := make(map[int32][2]int64)
-	if len(sidList) == 0 || ctx == nil {
-		return res
-	}
-	sidIn := buildIntList(sidList)
-	sql := `SELECT sid, min(start_ms), max(stop_ms)
-FROM sranges
-WHERE tbl = $1 AND timeframe = $2 AND has_data = true AND sid IN (` + sidIn + `)
-GROUP BY sid`
-	rows, err := pool.Query(ctx, sql, tbl, timeFrame)
-	if err != nil {
-		return res
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var sid int32
-		var start, stop int64
-		if err := rows.Scan(&sid, &start, &stop); err != nil {
-			continue
-		}
-		res[sid] = [2]int64{start, stop}
-	}
-	return res
-}
-
 func (q *Queries) getKlineRangesPg(ctx context.Context, sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
 	res := make(map[int32][2]int64)
 	if q == nil || q.db == nil || len(sidList) == 0 {
 		return res
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	sidIn := buildIntList(sidList)
 	sql := `SELECT sid, min(start_ms), max(stop_ms)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"math"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
@@ -66,9 +65,6 @@ type MembershipSyncResult struct {
 	Unknown   []string // symbols of the source that are not in the catalog, ascending; they are not stored
 }
 
-// membershipSyncLocks serializes the syncs of one group of one storage inside this process.
-var membershipSyncLocks sync.Map // root + "\x00" + group -> *sync.Mutex
-
 func (q *Queries) membershipSyncTable() string {
 	if q.isQuestDB() {
 		return membershipSyncTableQ
@@ -78,9 +74,6 @@ func (q *Queries) membershipSyncTable() string {
 
 // GetMembershipSync returns the watermark of a group from a source, nil when it was never synced.
 func (q *Queries) GetMembershipSync(ctx context.Context, group, source string) (*MembershipSyncState, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var sqlText string
 	if q.isQuestDB() {
 		unlock := q.LockCompactTableRead(membershipSyncTableQ)
@@ -122,9 +115,6 @@ WHERE coalesce(is_deleted, false) = false`
 // SetMembershipSync stores the watermark of a group from a source; deleted removes it, so the next sync asks
 // the source for its whole history again.
 func (q *Queries) SetMembershipSync(ctx context.Context, state *MembershipSyncState, deleted bool) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if state == nil || state.Source == "" {
 		return errs.NewMsg(core.ErrBadConfig, "membership sync state needs a group and a source")
 	}
@@ -189,18 +179,14 @@ func SyncMembership(ctx context.Context, q *Queries, exchange banexg.BanExchange
 
 func syncMembership(ctx context.Context, q *Queries, fetcher banexg.ConstituentFetcher, source string,
 	resolve func(symbol string) int32, group string, nowMS int64) (*MembershipSyncResult, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validMembershipGroup(group); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
 	if source == "" || nowMS <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "sync membership of %s: a source and a time are required", group)
 	}
-	lock, _ := membershipSyncLocks.LoadOrStore(q.processLockRoot()+"\x00"+group, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
+	// One sync per group of this storage inside the process.
+	defer q.storage.membershipSync.Lock(group)()
 
 	if q.isQuestDB() {
 		// An earlier sync may have written a watermark that was not applied when it returned.

@@ -11,26 +11,20 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/jackc/pgx/v5"
 )
 
 type KLineSeriesStore struct {
-	Info     *SeriesInfo
-	Storage  *Storage
-	explicit bool
+	Info    *SeriesInfo
+	Storage *Storage
 }
 
-func NewKLineSeriesStore(info *SeriesInfo) *KLineSeriesStore {
-	return &KLineSeriesStore{Info: info}
-}
-
-// NewKLineSeriesStoreWithStorage binds series persistence to one database
-// identity. The legacy constructor remains available for callers that still
-// use the package-level ORM setup.
+// NewKLineSeriesStoreWithStorage binds series persistence to one database identity.
 func NewKLineSeriesStoreWithStorage(info *SeriesInfo, storage *Storage) *KLineSeriesStore {
-	return &KLineSeriesStore{Info: info, Storage: storage, explicit: true}
+	return &KLineSeriesStore{Info: info, Storage: storage}
 }
 
 // NewKLineSeriesInfo describes extension columns of the bar tables. Its binding is marked PerFamily: Table is the
@@ -53,9 +47,6 @@ func NewKLineSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInf
 // that name (a family column needs no extension). Write ensures the target's family table by itself, so Ensure
 // is only needed to make the columns readable for instruments that were never written.
 func (s *KLineSeriesStore) Ensure(ctx context.Context) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	info := s.info()
 	if err := validateKLineSeriesInfo(info); err != nil {
 		return err
@@ -71,7 +62,7 @@ func (s *KLineSeriesStore) Ensure(ctx context.Context) *errs.Error {
 func (s *KLineSeriesStore) ensureAll(ctx context.Context, q *Queries) *errs.Error {
 	info := s.info()
 	if !isKLineSeriesBinding(info, normalizedSeriesBinding(info.Binding)) {
-		return s.ensureTable(ctx, q, resolveKLineSeriesBindingForBackend(info, q.isQuestDB()))
+		return s.ensureTable(ctx, q, resolveKLineSeriesBinding(info, q.isQuestDB()))
 	}
 	for _, fam := range barFamilies {
 		binding := resolveBarSeriesBinding(info, fam, q.isQuestDB())
@@ -91,9 +82,6 @@ func (s *KLineSeriesStore) ensureAll(ctx context.Context, q *Queries) *errs.Erro
 
 // EnsureFor adds the extension columns to the bar table of the target's family only.
 func (s *KLineSeriesStore) EnsureFor(ctx context.Context, target *Instrument) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	info := s.info()
 	if err := validateKLineSeriesTarget(info, target); err != nil {
 		return err
@@ -123,7 +111,7 @@ func (s *KLineSeriesStore) ensureTable(ctx context.Context, q *Queries, binding 
 func (s *KLineSeriesStore) ensureLocked(ctx context.Context, q *Queries, binding SeriesBinding) *errs.Error {
 	existing := map[string]bool{}
 	if q.isQuestDB() && len(binding.Fields) > 0 {
-		columns, err_ := queryQuestTableColumns(ctx, q, binding.Table)
+		columns, err_ := qdbx.QueryColumns(ctx, q.db, binding.Table)
 		if err_ != nil {
 			return NewDbErr(core.ErrDbReadFail, err_)
 		}
@@ -135,8 +123,8 @@ func (s *KLineSeriesStore) ensureLocked(ctx context.Context, q *Queries, binding
 		if existing[field.Name] {
 			continue
 		}
-		if _, err_ := q.db.Exec(ctx, buildKLineSeriesAddColumnSQLForBackend(binding.Table, field, q.isQuestDB())); err_ != nil {
-			if shouldIgnoreKLineSeriesAddColumnErrorForBackend(err_, q.isQuestDB()) {
+		if _, err_ := q.db.Exec(ctx, buildKLineSeriesAddColumnSQL(binding.Table, field, q.isQuestDB())); err_ != nil {
+			if shouldIgnoreKLineSeriesAddColumnError(err_, q.isQuestDB()) {
 				continue
 			}
 			return NewDbErr(core.ErrDbExecFail, err_)
@@ -148,9 +136,6 @@ func (s *KLineSeriesStore) ensureLocked(ctx context.Context, q *Queries, binding
 func (s *KLineSeriesStore) Write(ctx context.Context, target *Instrument, rows []*DataRecord) *errs.Error {
 	if len(rows) == 0 {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if target == nil || target.ID <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "kline series target exsymbol is required")
@@ -192,7 +177,7 @@ func (s *KLineSeriesStore) Write(ctx context.Context, target *Instrument, rows [
 			}
 			args = append(args, normVal)
 		}
-		args = append(args, row.Sid, kLineSeriesTimeArgForBackend(binding.TimeColumn, row.TimeMS, q.isQuestDB()))
+		args = append(args, row.Sid, kLineSeriesTimeArg(binding.TimeColumn, row.TimeMS, q.isQuestDB()))
 		tag, err_ := q.db.Exec(ctx, sqlText, args...)
 		if err_ != nil {
 			return NewDbErr(core.ErrDbExecFail, err_)
@@ -214,9 +199,6 @@ func (s *KLineSeriesStore) Write(ctx context.Context, target *Instrument, rows [
 func (s *KLineSeriesStore) Read(ctx context.Context, target *Instrument, startMS, endMS int64, limit int) ([]*DataSeries, *errs.Error) {
 	if startMS >= endMS {
 		return nil, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if target == nil || target.ID <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "kline series target exsymbol is required")
@@ -339,17 +321,10 @@ func (s *KLineSeriesStore) info() *SeriesInfo {
 }
 
 func (s *KLineSeriesStore) session(ctx context.Context) (*Queries, func(), *errs.Error) {
-	if s != nil && s.explicit && s.Storage == nil {
+	if s == nil || s.Storage == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "kline series store storage is required")
 	}
-	if s != nil && s.Storage != nil {
-		q, conn, err := s.Storage.Conn(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		return q, conn.Release, nil
-	}
-	q, conn, err := Conn(ctx)
+	q, conn, err := s.Storage.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -369,7 +344,7 @@ func validateKLineSeriesInfo(info *SeriesInfo) *errs.Error {
 	if utils2.TFToSecs(info.TimeFrame) <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "kline series timeframe %q is invalid", info.TimeFrame)
 	}
-	binding := resolveKLineSeriesBinding(info)
+	binding := normalizedSeriesBinding(info.Binding)
 	if binding.Table == "" || binding.SIDColumn == "" {
 		return errs.NewMsg(core.ErrBadConfig, "kline series binding must define table/time/sid columns")
 	}
@@ -456,28 +431,20 @@ func normalizeKLineSeriesRows(sid int32, rows []*DataRecord) ([]*DataRecord, *er
 	return items, nil
 }
 
-func KLineSeriesTimeColumn() string {
-	return KLineSeriesTimeColumnForBackend(IsQuestDB)
-}
-
-func KLineSeriesTimeColumnForBackend(questDB bool) string {
+func KLineSeriesTimeColumn(questDB bool) string {
 	if questDB {
 		return "ts"
 	}
 	return "time"
 }
 
-func resolveKLineSeriesBinding(info *SeriesInfo) SeriesBinding {
-	return resolveKLineSeriesBindingForBackend(info, IsQuestDB)
-}
-
-func resolveKLineSeriesBindingForBackend(info *SeriesInfo, questDB bool) SeriesBinding {
+func resolveKLineSeriesBinding(info *SeriesInfo, questDB bool) SeriesBinding {
 	if info == nil {
 		return SeriesBinding{}
 	}
 	binding := normalizedSeriesBinding(info.Binding)
 	if isKLineSeriesBinding(info, binding) {
-		binding.TimeColumn = KLineSeriesTimeColumnForBackend(questDB)
+		binding.TimeColumn = KLineSeriesTimeColumn(questDB)
 	}
 	return binding
 }
@@ -485,7 +452,7 @@ func resolveKLineSeriesBindingForBackend(info *SeriesInfo, questDB bool) SeriesB
 // resolveBarSeriesBinding is the binding of a kline extension series on the bar table of one family; a series
 // bound to another table keeps its own binding.
 func resolveBarSeriesBinding(info *SeriesInfo, fam *BarFamily, questDB bool) SeriesBinding {
-	binding := resolveKLineSeriesBindingForBackend(info, questDB)
+	binding := resolveKLineSeriesBinding(info, questDB)
 	if info != nil && fam != nil && isKLineSeriesBinding(info, normalizedSeriesBinding(info.Binding)) {
 		binding.Table = fam.Table(info.TimeFrame)
 	}
@@ -497,34 +464,22 @@ func isKLineSeriesBinding(info *SeriesInfo, binding SeriesBinding) bool {
 	return info != nil && binding.PerFamily
 }
 
-func kLineSeriesTimeArg(timeColumn string, timeMS int64) any {
-	return kLineSeriesTimeArgForBackend(timeColumn, timeMS, IsQuestDB)
-}
-
-func kLineSeriesTimeArgForBackend(timeColumn string, timeMS int64, questDB bool) any {
+func kLineSeriesTimeArg(timeColumn string, timeMS int64, questDB bool) any {
 	if questDB {
 		return time.UnixMilli(timeMS).UTC()
 	}
 	return timeMS
 }
 
-func buildKLineSeriesAddColumnSQL(table string, field SeriesField) string {
-	return buildKLineSeriesAddColumnSQLForBackend(table, field, IsQuestDB)
-}
-
-func buildKLineSeriesAddColumnSQLForBackend(table string, field SeriesField, questDB bool) string {
+func buildKLineSeriesAddColumnSQL(table string, field SeriesField, questDB bool) string {
 	return fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s",
 		quoteIdent(table),
 		quoteIdent(field.Name),
-		seriesSQLTypeForBackend(field.Type, questDB),
+		seriesSQLType(field.Type, questDB),
 	)
 }
 
-func shouldIgnoreKLineSeriesAddColumnError(err error) bool {
-	return shouldIgnoreKLineSeriesAddColumnErrorForBackend(err, IsQuestDB)
-}
-
-func shouldIgnoreKLineSeriesAddColumnErrorForBackend(err error, questDB bool) bool {
+func shouldIgnoreKLineSeriesAddColumnError(err error, questDB bool) bool {
 	return questDB && (isQuestDuplicateColumnErr(err) || isQuestAddColumnNoopErr(err))
 }
 
@@ -636,7 +591,7 @@ func waitForQuestBarSeriesVisible(ctx context.Context, q *Queries, info *SeriesI
 		quoteIdent(binding.SIDColumn),
 		quoteIdent(binding.TimeColumn),
 	)
-	visible, err := waitForQuestCondition(ctx, 5*time.Second, questReadAfterWritePollInterval, func() (bool, error) {
+	visible, err := q.waitSeries(ctx, func() (bool, error) {
 		got, err_ := scanKLineSeriesRecord(q.db.QueryRow(ctx, sqlText, row.Sid, time.UnixMilli(row.TimeMS).UTC()), binding.Fields)
 		if err_ != nil {
 			// A column added just before the write is unknown to readers until the WAL applies the ALTER.

@@ -22,13 +22,9 @@ type DBTX interface {
 	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
 }
 
-func New(db DBTX) *Queries {
-	return &Queries{db: db}
-}
-
-// NewWithStorage binds a low-level database handle to an explicit Storage
-// owner. The generated query methods remain allocation-free; the owner is
-// consulted only for backend selection and coordination-sensitive helpers.
+// NewWithStorage binds a low-level database handle to the Storage that owns it. The generated query methods
+// remain allocation-free; the owner supplies the backend, the coordination identity and the tunables. Every
+// Queries has a Storage: there is no storage-less handle.
 func NewWithStorage(db DBTX, storage *Storage) *Queries {
 	return &Queries{db: db, storage: storage}
 }
@@ -41,26 +37,12 @@ type Queries struct {
 	exchange banexg.BanExchange
 }
 
-func (q *Queries) Storage() *Storage {
-	if q == nil {
-		return nil
-	}
-	return q.storage
-}
+// Storage is the owner of this handle.
+func (q *Queries) Storage() *Storage { return q.storage }
 
-func (q *Queries) isQuestDB() bool {
-	if q != nil && q.storage != nil {
-		return q.storage.IsQuestDB()
-	}
-	return IsQuestDB
-}
+func (q *Queries) isQuestDB() bool { return q.storage.questDB }
 
-func (q *Queries) processLockRoot() string {
-	if q != nil && q.storage != nil {
-		return q.storage.ProcessLockRoot()
-	}
-	return compactProcessLockRootFn()
-}
+func (q *Queries) processLockRoot() string { return q.storage.ProcessLockRoot() }
 
 func (q *Queries) symbolByID(id int32) *Instrument {
 	if q == nil {
@@ -110,9 +92,6 @@ func (q *Queries) WithTx(tx pgx.Tx) *Queries {
 // WithSeriesSymbolState returns a query handle that resolves adjustment
 // constituent SIDs from the supplied runtime catalog.
 func (q *Queries) WithSeriesCatalog(symbols *Catalog) *Queries {
-	if q == nil {
-		return &Queries{symbols: symbols}
-	}
 	copy := *q
 	copy.symbols = symbols
 	return &copy
@@ -122,70 +101,51 @@ func (q *Queries) WithSeriesCatalog(symbols *Catalog) *Queries {
 // this query handle. The value is copied so callers can reuse their options
 // without sharing mutable query state.
 func (q *Queries) WithKlineRuntimeOptions(options KlineRuntimeOptions) *Queries {
-	if q == nil {
-		return &Queries{options: &options}
-	}
 	copy := *q
 	copy.options = &options
 	return &copy
 }
 
 // WithExchange binds the runtime-owned exchange session used by explicit
-// aggregate and market-metadata helpers. Legacy callers can leave it unset.
+// aggregate and market-metadata helpers.
 func (q *Queries) WithExchange(exchange banexg.BanExchange) *Queries {
-	if q == nil {
-		return &Queries{exchange: exchange}
-	}
 	copy := *q
 	copy.exchange = exchange
 	return &copy
 }
 
-func (q *Queries) hasExplicitKlineRuntime() bool {
-	return q != nil && (q.symbols != nil || (q.storage != nil && !q.storage.legacy))
-}
-
-func (q *Queries) usesExplicitExchange() bool {
-	return q != nil && (q.exchange != nil || q.hasExplicitKlineRuntime())
-}
-
-// requireKlineRuntimeOptions rejects an incomplete explicit query instead of
-// silently borrowing the process-wide replay policy. The package-level query
-// facade remains compatible with its legacy defaults.
+// requireKlineRuntimeOptions rejects a query that was not bound to K-line runtime options instead of silently
+// borrowing a process-wide replay policy.
 func (q *Queries) requireKlineRuntimeOptions() (KlineRuntimeOptions, *errs.Error) {
-	if q != nil && q.options != nil {
+	if q.options != nil {
 		options := *q.options
 		if err := validateKlineRuntimeOptions(options); err != nil {
 			return KlineRuntimeOptions{}, err
 		}
 		return options, nil
 	}
-	if q.hasExplicitKlineRuntime() {
-		return KlineRuntimeOptions{}, errs.NewMsg(core.ErrBadConfig,
-			"explicit query requires K-line runtime options")
-	}
-	return LegacyKlineRuntimeOptions(), nil
+	return KlineRuntimeOptions{}, errs.NewMsg(core.ErrBadConfig,
+		"explicit query requires K-line runtime options")
 }
 
-// requireExplicitKlineRuntime validates the complete dependency set needed by
-// explicit series reads. An explicit storage/catalog without its exchange
-// session would otherwise reach alignment helpers with a nil adapter and
-// silently fall back to a process-wide exchange cache (or return offset 0).
+// requireExplicitKlineRuntime validates the complete dependency set needed by series reads: the runtime options
+// and the exchange session of the alignment helpers.
 func (q *Queries) requireExplicitKlineRuntime() (KlineRuntimeOptions, *errs.Error) {
 	options, err := q.requireKlineRuntimeOptions()
 	if err != nil {
 		return KlineRuntimeOptions{}, err
 	}
-	if q != nil && q.usesExplicitExchange() && q.exchange == nil {
+	if q.exchange == nil {
 		return KlineRuntimeOptions{}, errs.NewMsg(core.ErrExgNotInit,
 			"explicit query requires an exchange adapter")
 	}
 	return options, nil
 }
 
+// klineRuntimeOptions are the bound options; a query without options reads as all-default (no replay, no clock).
 func (q *Queries) klineRuntimeOptions() KlineRuntimeOptions {
-	if q != nil && q.options != nil {
+	if q.options != nil {
 		return *q.options
 	}
-	return LegacyKlineRuntimeOptions()
+	return KlineRuntimeOptions{}
 }

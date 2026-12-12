@@ -1,6 +1,6 @@
 //go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
 
-package orm
+package qdbx
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func tryCompactProcessOSLock(file *os.File, exclusive bool) (bool, error) {
+func tryOSLock(file *os.File, exclusive bool) (bool, error) {
 	mode := unix.LOCK_SH | unix.LOCK_NB
 	if exclusive {
 		mode = unix.LOCK_EX | unix.LOCK_NB
@@ -21,6 +21,6 @@ func tryCompactProcessOSLock(file *os.File, exclusive bool) (bool, error) {
 	return err == nil, err
 }
 
-func unlockCompactProcessOSLock(file *os.File) error {
+func unlockOSLock(file *os.File) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_UN)
 }

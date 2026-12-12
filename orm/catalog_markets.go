@@ -408,9 +408,6 @@ func (s *Catalog) SyncMarkets(ctx context.Context, markets *exg.Markets, opts Ma
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "instrument catalog is required")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var reports []*MarketSyncReport
 	for _, market := range markets.List() {
 		separate := market.Trade != nil && market.Trade != market.Data
@@ -478,7 +475,7 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exg.MarketCtx, ve
 	}
 	report.Venue = venue.ID
 	info := exchange.Info()
-	all, err := loadMarketsWithRuntimeConfig(s, exchange, false, opts.Config, opts.DataDir, opts.Core, true)
+	all, err := LoadMarkets(s, exchange, false, MarketLoad{Config: opts.Config, DataDir: opts.DataDir, Core: opts.Core})
 	if err != nil {
 		return nil, errs.NewMsg(err.Code, "market %s: load markets of %s venue %s: %s", market.Label, role, venue.ID, err.Short())
 	}
@@ -491,8 +488,9 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exg.MarketCtx, ve
 	}
 	if s.Storage() != nil {
 		sync, live := LiveSyncOptions(exchange, opts.Core, all)
-		if hasConfiguredMarketSnapshotForConfig(opts.Config, venue.ID, opts.Core, true) {
+		if hasConfiguredMarketSnapshotForConfig(opts.Config, venue.ID, opts.Core) {
 			live = false
+			sync.MarketSnapshot = true
 		}
 		if !live {
 			if err := s.loadVenueMaster(venue.ID); err != nil {

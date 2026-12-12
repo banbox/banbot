@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
@@ -186,7 +187,7 @@ func questTableColumnDescriptions(names ...string) []pgconn.FieldDescription {
 	return descriptions
 }
 
-func questTestFingerprint(columns []questTableColumn, rows [][]any) [sha256.Size]byte {
+func questTestFingerprint(columns []qdbx.Column, rows [][]any) [sha256.Size]byte {
 	h := sha256.New()
 	writeQuestFingerprintHeader(h, columns)
 	for _, values := range rows {
@@ -832,7 +833,7 @@ func TestWaitForQuestExsymbolTimestampVisibleNormalizesToMicroseconds(t *testing
 	db := &visibilityDBStub{
 		queryRow: func(sql string, args ...interface{}) pgx.Row {
 			return visibilityRowStub{scan: func(dest ...interface{}) error {
-				maxTS := normalizeQuestTimestamp(want)
+				maxTS := qdbx.NormalizeTimestamp(want)
 				*dest[0].(**time.Time) = &maxTS
 				return nil
 			}}
@@ -851,7 +852,7 @@ func TestWaitForQuestCalendarVersionVisibleNormalizesToMicroseconds(t *testing.T
 	db := &visibilityDBStub{
 		queryRow: func(sql string, args ...interface{}) pgx.Row {
 			return visibilityRowStub{scan: func(dest ...interface{}) error {
-				maxTS := normalizeQuestTimestamp(want)
+				maxTS := qdbx.NormalizeTimestamp(want)
 				*dest[0].(**time.Time) = &maxTS
 				return nil
 			}}
@@ -1141,7 +1142,7 @@ func TestVerifyQuestRewriteTableSnapshotPropagatesHardQueryFailure(t *testing.T)
 		},
 	}
 	expected := &questRewriteTableSnapshot{
-		Columns: []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}},
+		Columns: []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}},
 		Counts:  map[int32]int64{},
 	}
 
@@ -1181,9 +1182,9 @@ func TestReplaceVerifiedQuestTableRejectsChangedSourceBeforeRename(t *testing.T)
 		},
 	}
 	expected := &questRewriteTableSnapshot{
-		Columns: []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "metric", Type: "DOUBLE"}},
+		Columns: []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "metric", Type: "DOUBLE"}},
 		Counts:  map[int32]int64{},
-		Fingerprint: questTestFingerprint([]questTableColumn{
+		Fingerprint: questTestFingerprint([]qdbx.Column{
 			{Name: "sid", Type: "INT", UpsertKey: true},
 			{Name: "metric", Type: "DOUBLE"},
 		}, nil),
@@ -1198,7 +1199,7 @@ func TestReplaceVerifiedQuestTableRejectsChangedSourceBeforeRename(t *testing.T)
 }
 
 func TestCaptureQuestRewriteTableSnapshotPreservesSchemaTypesAndNulls(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "metric", Type: "DOUBLE"},
@@ -1263,13 +1264,13 @@ func TestCaptureQuestRewriteTableSnapshotPreservesSchemaTypesAndNulls(t *testing
 }
 
 func TestBuildQuestRewriteSQLPlacesPhysicalCastInsideSelect(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "instrument", Type: "SYMBOL", Indexed: true, IndexBlockCapacity: 256, SymbolCached: true, SymbolCapacity: 128, UpsertKey: true, columnPropertiesKnown: true},
 		{Name: "event_time", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "metric", Type: "DOUBLE"},
 	}
 
-	got, err := buildQuestRewriteSQLChecked("series_compact", "series", "instrument = 'BTC'", "month", "event_time", columns)
+	got, err := qdbx.BuildRewriteSQL("series_compact", "series", "instrument = 'BTC'", "month", "event_time", columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1289,7 +1290,7 @@ func TestBuildQuestRewriteSQLPlacesPhysicalCastInsideSelect(t *testing.T) {
 
 func TestReplaceVerifiedQuestTableDropsBackupOnlyAfterValidation(t *testing.T) {
 	installMemoryQuestRewriteIntentStore(t, &memoryQuestRewriteIntentStore{})
-	columns := []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "metric", Type: "DOUBLE"}}
+	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "metric", Type: "DOUBLE"}}
 	execSQL := make([]string, 0, 3)
 	db := &visibilityDBStub{
 		exec: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
@@ -1318,7 +1319,7 @@ func TestReplaceVerifiedQuestTableDropsBackupOnlyAfterValidation(t *testing.T) {
 
 func TestReplaceVerifiedQuestTableKeepsSourcePredicateAfterActivation(t *testing.T) {
 	installMemoryQuestRewriteIntentStore(t, &memoryQuestRewriteIntentStore{})
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "metric", Type: "DOUBLE"},
 	}
@@ -1386,9 +1387,9 @@ func TestReplaceVerifiedQuestTableRestoresBackupWhenFinalValidationFails(t *test
 		},
 	}
 	expected := &questRewriteTableSnapshot{
-		Columns: []questTableColumn{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "metric", Type: "DOUBLE"}},
+		Columns: []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "metric", Type: "DOUBLE"}},
 		Counts:  map[int32]int64{},
-		Fingerprint: questTestFingerprint([]questTableColumn{
+		Fingerprint: questTestFingerprint([]qdbx.Column{
 			{Name: "sid", Type: "INT", UpsertKey: true},
 			{Name: "metric", Type: "DOUBLE"},
 		}, nil),
@@ -1411,7 +1412,7 @@ func TestReplaceVerifiedQuestTableRestoresBackupWhenFinalValidationFails(t *test
 func TestReplaceVerifiedQuestTableRejectsCorruptionAfterAnyRow(t *testing.T) {
 	installQuestWaitScript(t, 1)
 	installMemoryQuestRewriteIntentStore(t, &memoryQuestRewriteIntentStore{})
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "metric", Type: "DOUBLE"},

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rule"
@@ -24,7 +23,6 @@ type SIDAllocator struct {
 	identityMu      sync.RWMutex
 	namespace       string
 	reservationRoot string
-	legacyConfig    bool
 	max             atomic.Int32
 	registryMu      sync.RWMutex
 	registry        *SymbolSIDRegistry
@@ -36,12 +34,6 @@ type SIDAllocator struct {
 	reservationKeys     map[int32]string
 	rootMu              sync.RWMutex
 	recoveryRoots       map[string]struct{}
-}
-
-func NewSIDAllocator() *SIDAllocator {
-	allocator := newSIDAllocator(defaultSIDAllocatorNamespace(), config.GetDataDirSafe())
-	allocator.legacyConfig = true
-	return allocator
 }
 
 // NewSIDAllocatorForNamespace creates an allocator whose reservations are
@@ -123,44 +115,14 @@ func (a *SIDAllocator) SIDRegistry() *SymbolSIDRegistry {
 	return registry
 }
 
-// configuredSIDRegistry is used only by legacy facades. Explicit Runtime
-// allocators are bound during construction and never consult package config.
-func (a *SIDAllocator) configuredSIDRegistry() (*SymbolSIDRegistry, error) {
-	if registry := a.SIDRegistry(); registry != nil {
-		return registry, nil
-	}
-	if a == nil || !a.legacyConfig {
-		return nil, nil
-	}
-	dbCfg := defaultDatabase()
-	if dbCfg == nil || strings.TrimSpace(dbCfg.SIDRegistryURL) == "" {
-		return nil, nil
-	}
-	registry, err := NewSymbolSIDRegistry(dbCfg.SIDRegistryURL, dbCfg.AutoCreate)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.BindSIDRegistry(registry); err != nil {
-		registry.Close()
-		return nil, err
-	}
-	return a.SIDRegistry(), nil
-}
-
 func (a *SIDAllocator) bindStorage(dataDir string) {
 	if a == nil {
 		return
 	}
 	base := strings.TrimSpace(dataDir)
-	if base == "" {
-		base = config.GetDataDirSafe()
-	}
 	a.identityMu.Lock()
-	if a.namespace == "" {
-		a.namespace = CanonicalStorageIdentityForType("", databaseURL(), base, databaseType())
-		if a.namespace == "" && base != "" {
-			a.namespace = "data-dir:" + absoluteStoragePath(base)
-		}
+	if a.namespace == "" && base != "" {
+		a.namespace = "data-dir:" + absoluteStoragePath(base)
 	}
 	if a.reservationRoot == "" {
 		a.reservationRoot = sidReservationRoot(base, a.namespace)
@@ -176,15 +138,6 @@ func (a *SIDAllocator) sharedReservationRoot() string {
 	root := a.reservationRoot
 	a.identityMu.RUnlock()
 	return root
-}
-
-func defaultSIDAllocatorNamespace() string {
-	dataDir := config.GetDataDirSafe()
-	namespace := CanonicalStorageIdentityForType("", databaseURL(), dataDir, databaseType())
-	if namespace == "" && strings.TrimSpace(dataDir) != "" {
-		namespace = "data-dir:" + absoluteStoragePath(dataDir)
-	}
-	return namespace
 }
 
 func sidReservationRoot(_ string, namespace string) string {
@@ -234,10 +187,9 @@ func (a *SIDAllocator) recoveryRootSnapshot() []string {
 // The optional venue is only the default source of Resolve(symbol), for runtimes that still trade one venue;
 // nothing else in the catalog is tied to it.
 type Catalog struct {
-	mu              sync.RWMutex
-	lifecycleMu     sync.RWMutex
-	storage         *Storage
-	allowLegacyConn bool
+	mu          sync.RWMutex
+	lifecycleMu sync.RWMutex
+	storage     *Storage
 
 	venue        string
 	recoveryMu   sync.RWMutex
@@ -281,46 +233,43 @@ type Catalog struct {
 // catalogSIDIndexLimit bounds the slice index; larger sids (sequence gaps) fall back to the map.
 const catalogSIDIndexLimit = 1 << 20
 
+// NewCatalog creates an in-memory catalog that is not bound to storage: it resolves and caches instruments but
+// cannot persist; BindStorage (or NewCatalogWithStorage) attaches the persistence owner.
 func NewCatalog() *Catalog {
-	return newCatalog(nil, "", true)
+	return newCatalog(nil, "")
 }
 
 // NewCatalogWithAllocator creates a catalog with an optional shared SID allocator. A nil allocator creates an
 // allocator local to this catalog. Runtime composition roots should pass their Process-owned allocator when
 // several runtimes can write to the same instrument master.
 func NewCatalogWithAllocator(allocator *SIDAllocator) *Catalog {
-	return newCatalog(allocator, "", false)
+	return newCatalog(allocator, "")
 }
 
 // NewCatalogForVenue creates a catalog whose Resolve(symbol) looks symbols up on venue.
 func NewCatalogForVenue(venue string) *Catalog {
-	return newCatalog(nil, venue, false)
+	return newCatalog(nil, venue)
 }
 
 // NewCatalogWithAllocatorForVenue combines a process-owned SID allocator with a default venue.
 func NewCatalogWithAllocatorForVenue(allocator *SIDAllocator, venue string) *Catalog {
-	return newCatalog(allocator, venue, false)
+	return newCatalog(allocator, venue)
 }
 
-func newCatalog(allocator *SIDAllocator, venue string, allowLegacyConn bool) *Catalog {
+func newCatalog(allocator *SIDAllocator, venue string) *Catalog {
 	if allocator == nil {
-		if allowLegacyConn {
-			allocator = NewSIDAllocator()
-		} else {
-			allocator = newSIDAllocator("", "")
-		}
+		allocator = newSIDAllocator("", "")
 	}
 	return &Catalog{
-		allowLegacyConn: allowLegacyConn,
-		venue:           venue,
-		keySymbols:      make(map[string]*Instrument),
-		idSymbols:       make(map[int32]*Instrument),
-		aliases:         make(map[string][]*SymbolAlias),
-		sourceSids:      make(map[string]map[int32]int),
-		tryListIDs:      make(map[int32]bool),
-		pairs:           make(map[int32]*Instrument),
-		hourPairs:       make(map[int32]*Instrument),
-		allocator:       allocator,
+		venue:      venue,
+		keySymbols: make(map[string]*Instrument),
+		idSymbols:  make(map[int32]*Instrument),
+		aliases:    make(map[string][]*SymbolAlias),
+		sourceSids: make(map[string]map[int32]int),
+		tryListIDs: make(map[int32]bool),
+		pairs:      make(map[int32]*Instrument),
+		hourPairs:  make(map[int32]*Instrument),
+		allocator:  allocator,
 	}
 }
 
@@ -1136,11 +1085,7 @@ func (s *Catalog) sidAllocator() *SIDAllocator {
 	}
 	s.mu.Lock()
 	if s.allocator == nil {
-		if s.allowLegacyConn {
-			s.allocator = NewSIDAllocator()
-		} else {
-			s.allocator = newSIDAllocator("", "")
-		}
+		s.allocator = newSIDAllocator("", "")
 	}
 	allocator := s.allocator
 	s.mu.Unlock()

@@ -3,12 +3,14 @@ package orm
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/exg"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm/qdbx"
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg"
@@ -482,7 +484,7 @@ func TestKlineSelectProjectionUsesDefaultsOrRequestedFields(t *testing.T) {
 }
 
 func TestBuildQuestKlineAggregateQueryIncludesDynamicColumns(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "open", Type: "DOUBLE"},
@@ -507,7 +509,7 @@ func TestBuildQuestKlineAggregateQueryIncludesDynamicColumns(t *testing.T) {
 			t.Fatalf("aggregate query %q missing %q", query, want)
 		}
 	}
-	if _, err := buildQuestKlineAddColumnSQL("kline_2m", questTableColumn{Name: "optional_note", Type: "STRING"}); err != nil {
+	if _, err := buildQuestKlineAddColumnSQL("kline_2m", qdbx.Column{Name: "optional_note", Type: "STRING"}); err != nil {
 		t.Fatalf("dynamic extension column must have valid DDL: %v", err)
 	}
 }

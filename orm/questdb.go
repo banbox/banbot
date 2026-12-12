@@ -53,11 +53,11 @@ func qdbInstallPath() string {
 // ensureQuestDB tries to start QuestDB if it is installed, or download and
 // install it natively (no Docker) when it is missing.  Supports Linux, macOS
 // and Windows.
-func ensureQuestDB(port uint16) *errs.Error {
+func ensureQuestDB(dbCfg *config.DatabaseConfig, port uint16) *errs.Error {
 	// 1. Try to start if already installed.
 	bin, dataDir := qdbPaths()
 	if bin != "" {
-		return startAndWait(bin, dataDir, port)
+		return startAndWait(bin, dataDir, port, dbCfg)
 	}
 
 	// 2. Not installed – install per platform.
@@ -81,7 +81,7 @@ func ensureQuestDB(port uint16) *errs.Error {
 	if bin == "" {
 		return errs.NewMsg(core.ErrDbConnFail, "QuestDB installed but binary not found")
 	}
-	return startAndWait(bin, dataDir, port)
+	return startAndWait(bin, dataDir, port, dbCfg)
 }
 
 // qdbPaths returns the QuestDB binary path and data directory if QuestDB is
@@ -118,7 +118,7 @@ func qdbPaths() (bin string, dataDir string) {
 }
 
 // startAndWait starts QuestDB and waits for the PGWire port to become reachable.
-func startAndWait(bin, dataDir string, port uint16) *errs.Error {
+func startAndWait(bin, dataDir string, port uint16, dbCfg *config.DatabaseConfig) *errs.Error {
 	log.Info("starting QuestDB ...", zap.String("bin", bin), zap.String("dataDir", dataDir))
 	if err := waitForPortReady(port, 250*time.Millisecond); err == nil {
 		log.Info("QuestDB already reachable, skip start", zap.Uint16("port", port))
@@ -127,7 +127,7 @@ func startAndWait(bin, dataDir string, port uint16) *errs.Error {
 	if err := os.MkdirAll(dataDir, 0755); err != nil {
 		return errs.NewMsg(core.ErrDbConnFail, "mkdir dataDir %s: %v", dataDir, err)
 	}
-	if err := applyQdbMemConfig(dataDir); err != nil {
+	if err := applyQdbMemConfig(dataDir, dbCfg); err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {
@@ -163,13 +163,12 @@ const (
 
 // applyQdbMemConfig detects system memory and writes QuestDB server.conf with
 // appropriate JVM heap and O3 column memory settings.
-func applyQdbMemConfig(dataDir string) *errs.Error {
+func applyQdbMemConfig(dataDir string, dbCfg *config.DatabaseConfig) *errs.Error {
 	totalMB := sysTotalMemMB()
 	if totalMB <= 0 {
 		log.Warn("cannot detect system memory, skip QuestDB memory tuning")
 		return nil
 	}
-	dbCfg := defaultDatabase()
 	memPct := qdbMemPctDefault
 	maxMemMB := qdbMaxMemMBDefault
 	if dbCfg != nil {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/calendar"
@@ -31,10 +30,6 @@ const (
 var (
 	_ exg.CalendarStore = (*Queries)(nil)
 	_ exg.CalendarStore = (*CalendarStore)(nil)
-
-	// calendarWriteLocks serializes the writers of one calendar of one storage inside this process, so a
-	// writer never plans its diff from rows another local writer has inserted but QuestDB has not applied.
-	calendarWriteLocks sync.Map // root + "\x00" + calendar id -> *sync.Mutex
 )
 
 // CalendarStore is the exg.CalendarStore of a Storage: every call uses its own pooled connection, so one
@@ -126,9 +121,6 @@ func (q *Queries) ListCalendarCoverage(ctx context.Context) ([]*exg.CalendarCove
 }
 
 func (q *Queries) queryCalendarCoverage(ctx context.Context, id string) ([]*exg.CalendarCoverage, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var sqlText string
 	var args []any
 	if q.isQuestDB() {
@@ -182,9 +174,6 @@ func strOrEmpty(v *string) string {
 // GetCalendarDays returns the stored trading days of a calendar with from <= Date <= to, ascending. It does not
 // look at the coverage record: use LoadCalendar to get a calendar that knows which dates it is complete for.
 func (q *Queries) GetCalendarDays(ctx context.Context, id string, from, to int32) ([]calendar.Day, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var sqlText string
 	if q.isQuestDB() {
 		unlock := q.LockCompactTableRead(calendarDayTableQuest)
@@ -242,9 +231,6 @@ type calendarDayRow struct {
 // awaited, and only then is the coverage version inserted and awaited. A visibility timeout returns a retryable
 // core.ErrDbReadFail and leaves the old coverage in place, so the next call plans the same update again.
 func (q *Queries) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (*exg.CalendarCoverage, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if up == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "calendar update is required")
 	}
@@ -257,9 +243,9 @@ func (q *Queries) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (*ex
 	questDB := q.isQuestDB()
 	dayTable, covTable := q.calendarTables()
 
-	lock, _ := calendarWriteLocks.LoadOrStore(q.processLockRoot()+"\x00"+up.ID, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
+	// One writer per calendar of this storage: a writer never plans its diff from rows another local writer has
+	// inserted but QuestDB has not applied.
+	defer q.storage.calendarWrite.Lock(up.ID)()
 
 	if questDB {
 		unlockDay := q.LockCompactTableRead(dayTable)
@@ -429,7 +415,7 @@ ON CONFLICT (calendar_id) DO UPDATE SET tz = EXCLUDED.tz, from_day = EXCLUDED.fr
 // the following read plans the diff from all rows written before it. A suspended table or a timeout is an error:
 // the caller must not plan from a possibly stale read.
 func waitForQuestCalendarWalApplied(ctx context.Context, q *Queries, table, id string) error {
-	ok, err := questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitRead(ctx, func() (bool, error) {
 		_, applied, suspended, err := queryCompactWalFallback(ctx, q.db, table)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
