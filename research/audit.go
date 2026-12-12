@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"gopkg.in/yaml.v3"
 )
 
@@ -92,14 +92,14 @@ func equityMetrics(marks [][2]float64, liquidated bool, elapsed int64) (*float64
 	if elapsed == 0 {
 		elapsed = int64(marks[len(marks)-1][0] - marks[0][0])
 	}
-	var acc utils.UlcerAccumulator
+	var acc stats.UlcerAccumulator
 	if liquidated {
 		acc.AllowZero()
 	}
 	for _, val := range values {
 		acc.Add(val)
 	}
-	return acc.Performance(float64(elapsed)/(float64(dayMS)*utils.UlcerYearDays), 0)
+	return acc.Performance(float64(elapsed)/(float64(dayMS)*stats.UlcerYearDays), 0)
 }
 
 func near(a, b, absolute float64) bool {

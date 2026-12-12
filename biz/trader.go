@@ -3,7 +3,9 @@ package biz
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/series"
 	"math"
 	"path/filepath"
@@ -12,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
-
-	"github.com/banbox/banbot/com"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -54,7 +54,7 @@ type RuntimeDeps struct {
 	*rtenv.Env
 	// Data is the data-side dependency set the runtime built from the same Env (see DataDeps).
 	Data       *data.RuntimeDeps
-	Market     *com.MarketState
+	Market     *marketstate.MarketState
 	Batch      *strat.BatchState
 	Strategies *strat.State
 	Orders     *ormo.OrderState
@@ -68,7 +68,7 @@ type RuntimeDeps struct {
 	// CorpActions reads the stored corporate actions of an instrument with ex time in [startMS, endMS); nil reads
 	// Storage. The embedded Hub account uses it to catch up ex-dates that passed while the process was stopped.
 	CorpActions func(ctx context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error)
-	Scheduler   com.Scheduler
+	Scheduler   sched.Scheduler
 	// Notifications delivers runtime notifications (nil drops them). The runtime assembly injects the
 	// rpc session; biz never imports rpc.
 	Notifications notify.Notifier
@@ -349,7 +349,7 @@ func (t *Trader) clockState() *btime.ClockState {
 	return nil
 }
 
-func (t *Trader) marketState() *com.MarketState {
+func (t *Trader) marketState() *marketstate.MarketState {
 	if t != nil && t.runtime != nil {
 		return t.runtime.Market
 	}
@@ -360,7 +360,7 @@ func (t *Trader) bindJobRuntime(job *strat.StratJob) {
 	if job == nil || t == nil || t.runtime == nil {
 		return
 	}
-	var prices *com.PriceState
+	var prices *marketstate.PriceState
 	if t.runtime.Market != nil {
 		prices = t.runtime.Market.Prices
 	}

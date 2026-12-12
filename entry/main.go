@@ -20,7 +20,8 @@ import (
 	"github.com/banbox/banbot/opt"
 	runtimectx "github.com/banbox/banbot/runtime"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -31,6 +32,7 @@ import (
 )
 
 func RunCmd() {
+	SetupProcess()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if badParam, ok := config.AsBadParamError(recovered); ok {
@@ -296,7 +298,7 @@ func startProfilesFor(cpuProfile, memProfile bool) (func(), *errs.Error) {
 			return nil, errs.New(errs.CodeRunTime, err)
 		}
 		outPath := filepath.Join(wd, "cpu.profile")
-		cleanup, profileErr := utils.StartCpuProfileScoped(outPath, 6060)
+		cleanup, profileErr := sysx.StartCpuProfileScoped(outPath, 6060)
 		if profileErr != nil {
 			for i := len(cleanups) - 1; i >= 0; i-- {
 				cleanups[i]()
@@ -345,7 +347,7 @@ func newMergeAssetsCommand() *cobra.Command {
 				filesMap[snapshot.ParsePath(file)] = ""
 			}
 			outPath = snapshot.ParsePath(outPath)
-			if err := opt.MergeAssetsHtml(outPath, filesMap, utils.SplitSolid(lines, ",", true), false); err != nil {
+			if err := opt.MergeAssetsHtml(outPath, filesMap, textx.SplitSolid(lines, ",", true), false); err != nil {
 				return err
 			}
 			log.Info("assets merged", zap.String("path", outPath))

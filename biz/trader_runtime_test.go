@@ -2,6 +2,7 @@ package biz
 
 import (
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"reflect"
@@ -9,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -37,7 +37,7 @@ func completeTraderDepsForTest(overrides *RuntimeDeps) *RuntimeDeps {
 		overrides.Clock = btime.NewClockState(false, nil)
 	}
 	if overrides.Market == nil {
-		overrides.Market = com.NewMarketState()
+		overrides.Market = marketstate.NewMarketState()
 	}
 	if overrides.Batch == nil {
 		overrides.Batch = strat.NewBatchState()
@@ -122,7 +122,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	coreState := &core.State{}
 	clock := btime.NewClockState(false, nil)
 	snapshot := config.NewSnapshot(&config.Config{})
-	market := com.NewMarketState()
+	market := marketstate.NewMarketState()
 	symbols := orm.NewCatalog()
 	storage := &orm.Storage{}
 	strategies := strat.NewState()
@@ -304,7 +304,7 @@ func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
-		Market:     com.NewMarketState(),
+		Market:     marketstate.NewMarketState(),
 		Batch:      strat.NewBatchState(),
 		Strategies: strat.NewState(),
 		Orders:     ormo.NewOrderState(),
@@ -331,7 +331,7 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 		return &RuntimeDeps{
 			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
-			Market:     com.NewMarketState(),
+			Market:     marketstate.NewMarketState(),
 			Batch:      strat.NewBatchState(),
 			Strategies: strategies,
 			Orders:     orders,

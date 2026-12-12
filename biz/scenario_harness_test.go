@@ -9,7 +9,9 @@ package biz
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
@@ -18,7 +20,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -254,7 +255,8 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 	set := &exg.Markets{}
 	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
 	if setup.Rules != nil {
-		class, own, ruleErr := setup.Rules.Patches("markets.sim.rules")
+		rawClass, rawOwn := setup.Rules.Raw()
+		class, own, ruleErr := rule.ParseMarketPatches("markets.sim.rules", rawClass, rawOwn)
 		if ruleErr != nil {
 			t.Fatal(ruleErr)
 		}
@@ -263,7 +265,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 	env.deps = &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: set},
 
-		Market:     com.NewMarketState(),
+		Market:     marketstate.NewMarketState(),
 		Batch:      strat.NewBatchState(),
 		Strategies: strat.NewState(),
 		Orders:     ormo.NewOrderState(),

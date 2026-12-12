@@ -15,6 +15,7 @@
 | `doc.go` | 包说明与分层顺序 |
 | `types.go` | `Side`、`Offset`、`Reason`、`Spec` 及其事实类型（`Tri`、`Count`、`Rate`、`SpecFee`、`SpecMargin`、`TickBand`），六个组件的声明类型（`Tradability`/`Sizing`/`Margin`/`Settlement`/`PositionMode`/`FeeDef`），`SessionMode` |
 | `profile.go` | profile 的 YAML 结构、`go:embed`、匹配与分层、`Spec` 事实层（`specFacts`、`feeFacts`）、YAML 节点合并（`mergeNode`）、`Patch`/`ParsePatch` |
+| `market_patches.go` | `ParseMarketPatches`（`markets.<label>.rules` 的 class/symbol 补丁解析与校验）与 `Catalog`（`config.RuleCatalog` 的实现：内嵌 profile 名与补丁校验，首次使用时解析） |
 | `resolver.go` | `Resolver`：profile 加载/叠加、按品种编译并缓存 |
 | `ruleset.go` | `RuleSet` 编译与校验；数量/价格规整、名义价值、保证金、盈亏、可交易性、平仓拆分 |
 | `fee.go` | 费用组件编译与逐笔计算（`Fill`、`FeeState`、`FeeResult`） |

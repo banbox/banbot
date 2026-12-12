@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/rtenv"
 	"net"
 	"sync"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
 )
 
 func TestSeriesWatcherInitMessagesSnapshotConcurrentWithAppend(t *testing.T) {
@@ -20,7 +20,7 @@ func TestSeriesWatcherInitMessagesSnapshotConcurrentWithAppend(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			watcher.addInitMsg(&utils.IOMsg{Action: "subscribe"})
+			watcher.addInitMsg(&banio.IOMsg{Action: "subscribe"})
 			_ = watcher.initMsgsSnapshot()
 		}()
 	}
@@ -140,8 +140,8 @@ func TestSeriesWatcherRunForeverJoinsPingAfterClientStop(t *testing.T) {
 		_ = watcher.RunForever()
 		close(runDone)
 	}()
-	server := &utils.BanConn{Conn: serverConn, Ready: true}
-	if err := server.Write(&utils.IOMsgRaw{Action: "watcher_test"}); err != nil {
+	server := &banio.BanConn{Conn: serverConn, Ready: true}
+	if err := server.Write(&banio.IOMsgRaw{Action: "watcher_test"}); err != nil {
 		t.Fatal(err)
 	}
 

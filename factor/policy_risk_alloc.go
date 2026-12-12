@@ -5,7 +5,7 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 )
 
 // PopulateContextRiskFromFrame extracts valid positive "volatility" (or cfg.VolatilityColumn)
@@ -22,7 +22,7 @@ func PopulateContextRiskFromFrame(c *PortfolioContext, cfg AllocationConfig) (vo
 			c.Volatility = make(map[int32]float64, len(col))
 		}
 		for sid, n := range col {
-			if _, exists := c.Volatility[sid]; !exists && n.Validity == Valid && n.Value > 0 && utils.IsFinite(n.Value) {
+			if _, exists := c.Volatility[sid]; !exists && n.Validity == Valid && n.Value > 0 && stats.IsFinite(n.Value) {
 				c.Volatility[sid] = n.Value
 			}
 		}
@@ -37,7 +37,7 @@ func PopulateContextRiskFromFrame(c *PortfolioContext, cfg AllocationConfig) (vo
 			c.Beta = make(map[int32]float64, len(col))
 		}
 		for sid, n := range col {
-			if _, exists := c.Beta[sid]; !exists && n.Validity == Valid && utils.IsFinite(n.Value) {
+			if _, exists := c.Beta[sid]; !exists && n.Validity == Valid && stats.IsFinite(n.Value) {
 				c.Beta[sid] = n.Value
 			}
 		}
@@ -71,7 +71,7 @@ func allocateSideCovariance(chosen []int32, sign float64, method string, cfg All
 	}
 	sum := 0.0
 	for _, w := range weights {
-		if !utils.IsFinite(w) || w < -1e-9 {
+		if !stats.IsFinite(w) || w < -1e-9 {
 			return fallbackRiskWeights(chosen, ctx.Volatility), nil
 		}
 		if w > 0 {
@@ -98,7 +98,7 @@ func fallbackRiskWeights(chosen []int32, vol map[int32]float64) []float64 {
 	if allPos {
 		for i, sid := range chosen {
 			sigma := vol[sid]
-			if sigma <= 0 || !utils.IsFinite(sigma) {
+			if sigma <= 0 || !stats.IsFinite(sigma) {
 				allPos = false
 				break
 			}
@@ -142,7 +142,7 @@ func resolveSideCovariance(chosen []int32, cfg AllocationConfig, ctx PortfolioCo
 					return nil, false, nil
 				}
 				v := ctx.Covariance.Matrix[ri][rj]
-				if !utils.IsFinite(v) {
+				if !stats.IsFinite(v) {
 					return nil, false, errors.New("factor: non-finite covariance entry")
 				}
 				if i != j && cfg.Shrinkage > 0 {
@@ -180,7 +180,7 @@ func resolveSideCovariance(chosen []int32, cfg AllocationConfig, ctx PortfolioCo
 		complete := true
 		for j, sid := range chosen {
 			v, ok := rowMap[sid]
-			if !ok || !utils.IsFinite(v) {
+			if !ok || !stats.IsFinite(v) {
 				complete = false
 				break
 			}

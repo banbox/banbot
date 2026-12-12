@@ -1,13 +1,13 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -90,7 +90,7 @@ func TestBacktestCleanupUsesLastHistoricalPrice(t *testing.T) {
 	const lastPrice = 0.42
 	mgr.clock.SetTimeMS(1_700_000_000_000)
 	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), lastPrice)
-	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
+	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + marketstate.Day10MSecs + 1)
 	od := cleanupPendingExit(1, symbol)
 	od.BindState(mgr.orderState())
 	seedLedgerOrdersForTest(t, mgr, od)
@@ -114,7 +114,7 @@ func TestBacktestExitAndFillUsesLastHistoricalPrice(t *testing.T) {
 	const lastPrice = 0.42
 	mgr.clock.SetTimeMS(1_700_000_000_000)
 	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), lastPrice)
-	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
+	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + marketstate.Day10MSecs + 1)
 	od := cleanupPendingExit(1, symbol)
 	od.ExitTag = ""
 	od.Exit = nil
@@ -137,7 +137,7 @@ func TestBacktestBaselineCleanupUsesExplicitCutoff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install test symbol: %v", err)
 	}
-	mgr.clock.SetTimeMS(cutoff + com.Day10MSecs)
+	mgr.clock.SetTimeMS(cutoff + marketstate.Day10MSecs)
 	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 12)
 	od := cleanupPendingExit(1, symbol)
 	od.Sid = 1
@@ -158,7 +158,7 @@ func TestBacktestBaselineCleanupUsesExplicitCutoff(t *testing.T) {
 		od.ExitAt != cutoff+15_000 {
 		t.Fatalf("baseline cleanup order=%+v, want bot_stop at %d", od, cutoff+15_000)
 	}
-	if mgr.clock.TimeMS() != cutoff+com.Day10MSecs {
+	if mgr.clock.TimeMS() != cutoff+marketstate.Day10MSecs {
 		t.Fatalf("cleanup changed simulated clock: %d", mgr.clock.TimeMS())
 	}
 }
@@ -194,7 +194,7 @@ func TestNonBacktestCleanupStillRejectsStalePrice(t *testing.T) {
 	const symbol = "LIVE-CLEANUP/USDT:USDT"
 	mgr.clock.SetTimeMS(1_700_000_000_000)
 	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 12)
-	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
+	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + marketstate.Day10MSecs + 1)
 	mgr.runtimeCore.SetMode(core.ModeLive)
 	od := cleanupPendingExit(1, symbol)
 

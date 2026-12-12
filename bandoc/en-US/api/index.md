@@ -17,13 +17,13 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 | [config](config.md) | YAML, RunSpec, snapshots and path resolution |
 | [runtime](runtime.md) | Process/Runtime lifecycle and dependency injection |
 | [core](core.md) | Run state, constants and parameter types |
-| [com](com.md) | Sid-keyed market prices, crawler progress and schedulers |
+| [marketstate](marketstate.md) | Sid-keyed market prices, crawler progress and schedulers |
 | [opt](opt.md) | Backtesting, optimization, rolling replay and reports |
 | [live](live.md) | Live lifecycle and remote-control boundaries |
 | [rpc](rpc.md) | Task notification sessions, channels and templates |
 | [web](web.md) | Development server, live monitoring and authentication |
 | [entry](entry.md) | Command extensions, engine routing and resource setup |
-| [utils](utils.md) | File, collection, timeframe and metric utilities |
+| [utils](utils.md) | Utility packages split out of the former `utils`: file, collection, text, system, metric, timeframe and BanIO helpers |
 
 ## Embedding and compatibility APIs
 

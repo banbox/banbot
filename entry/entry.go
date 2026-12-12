@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -18,7 +19,6 @@ import (
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -237,7 +237,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	dirPath := names[0]
 	names = names[1:]
 	totalNum := len(names) * core.StepTotal
-	pBar := utils.NewPrgBar(totalNum, "load1m")
+	pBar := cliui.NewPrgBar(totalNum, "load1m")
 	deps := &biz.KlineLoadRuntimeDeps{
 		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market,
 	}

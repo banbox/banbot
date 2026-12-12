@@ -8,11 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -909,7 +910,7 @@ func aggFloatValue(row *DataRecord, field SeriesField) (float64, bool, bool, err
 	if val == nil {
 		return 0, true, false, nil
 	}
-	num, err := utils.ToFloat64(val)
+	num, err := stats.ToFloat64(val)
 	if err != nil {
 		return 0, true, false, err
 	}
@@ -1052,13 +1053,13 @@ func EnsureListDatesWithStateAndOptions(sess *Queries, state *Catalog, exchange 
 		return nil
 	}
 	hasFetch := !options.NetDisable && exchange.HasApi(banexg.ApiFetchOHLCV, exInfo.MarketType)
-	var prgBar *utils.PrgBar
+	var prgBar *cliui.PrgBar
 	cacheNum := len(candidates)
 	if cacheNum > 10 && hasFetch {
 		costSecs := float64(cacheNum) / 6
 		log.Info("calculating listDates for new symbols", zap.Int("num", cacheNum),
 			zap.Int("secs", int(costSecs)))
-		prgBar = utils.NewPrgBar(cacheNum, "InitListDates")
+		prgBar = cliui.NewPrgBar(cacheNum, "InitListDates")
 		defer prgBar.Close()
 	}
 	var err *errs.Error

@@ -3,7 +3,7 @@ package biz
 import (
 	"fmt"
 
-	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/log"
@@ -34,7 +34,7 @@ func (m *TelegramOrderManager) GetActiveOrders(account string) ([]*notify.OrderI
 		if order.Status >= ormo.InOutStatusFullExit {
 			continue
 		}
-		price := m.deps.Market.Prices.GetPriceSafeExpAt(m.deps.Clock.TimeMS(), int32(order.Sid), "", com.Day10MSecs)
+		price := m.deps.Market.Prices.GetPriceSafeExpAt(m.deps.Clock.TimeMS(), int32(order.Sid), "", marketstate.Day10MSecs)
 		result = append(result, buildTelegramOrderInfo(order, account, price))
 	}
 	return result, nil

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -71,7 +71,7 @@ func explicitDepsForTest(t testing.TB, market string) *RuntimeDeps {
 	return &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(&cfg), Markets: marketsForTest(market)},
 
-		Market: com.NewMarketState(),
+		Market: marketstate.NewMarketState(),
 
 		Accounts: rtenv.NewAccountBook(testAccounts),
 	}
@@ -222,7 +222,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
 
-		Market: com.NewMarketState(),
+		Market: marketstate.NewMarketState(),
 		Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
 		Trading:        NewTradingState(),
 		Accounts:       rtenv.NewAccountBook(accounts),

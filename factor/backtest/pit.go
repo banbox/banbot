@@ -3,7 +3,7 @@ package backtest
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 
@@ -26,7 +26,7 @@ func (b *Book) ExitAtLastMark(sids []int32, fee, slip float64) []int32 {
 			continue
 		}
 		mark, ok := b.marks[sid]
-		if !ok || mark.Price <= 0 || !utils.IsFinite(mark.Price) {
+		if !ok || mark.Price <= 0 || !stats.IsFinite(mark.Price) {
 			continue
 		}
 		price := mark.Price
@@ -151,7 +151,7 @@ type pitExit struct {
 // because its instrument dropped out of the PIT universe, assuming the data never resumes (delist). If the
 // instrument's data later resumes the penalty is refunded and the gap rule applies instead.
 func (b *Book) SetPITDelistPenaltyBps(bps float64) {
-	if bps > 0 && utils.IsFinite(bps) {
+	if bps > 0 && stats.IsFinite(bps) {
 		b.pitPenaltyBps = bps
 	}
 }
@@ -218,7 +218,7 @@ const maxFundingAccrualMS = 3 * 24 * 3600 * 1000
 // (an account-level item: Attribution carries it only in AttributionReport.Funding, never in a symbol's costs).
 // Real per-settlement funding (ApplyFunding) is independent of it.
 func (b *Book) SetFundingApr(apr float64) {
-	if apr > 0 && utils.IsFinite(apr) {
+	if apr > 0 && stats.IsFinite(apr) {
 		b.fundingApr = apr
 	}
 }

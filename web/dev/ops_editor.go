@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 )
@@ -154,10 +154,10 @@ func (s *DevServer) editorOps() []op.Op {
 					if err != nil {
 						return editorTextsOut{}, err
 					}
-					if !utils.Exists(real) {
+					if !fsx.Exists(real) {
 						continue
 					}
-					content, readErr := utils.ReadTextFile(real)
+					content, readErr := fsx.ReadTextFile(real)
 					if readErr != nil {
 						return editorTextsOut{}, readErr
 					}

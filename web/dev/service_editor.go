@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 	"go.uber.org/zap"
 )
 
@@ -46,7 +46,7 @@ func (s *DevServer) readEditorText(name string) (map[string]any, error) {
 		return nil, err
 	}
 
-	content, err2 := utils.ReadTextFile(path)
+	content, err2 := fsx.ReadTextFile(path)
 	if err2 != nil {
 		if name == localEditorConfig && errors.Is(err2, os.ErrNotExist) {
 			return map[string]any{"data": "", "digest": missingConfigDigest}, nil

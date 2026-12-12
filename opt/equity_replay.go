@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -290,14 +290,14 @@ func ReplayEquity(p ReplayParams) (*ReplayResult, error) {
 		return res, nil
 	}
 	res.UlcerIndex, res.UPI, res.DailyEquity = ulcer.UlcerIndex, ulcer.UlcerPerformanceIndex, ulcer.DailyEquity
-	rate, val := utils.CalcDrawDown(stepReal, 0)
+	rate, val := stats.CalcDrawDown(stepReal, 0)
 	res.MaxDrawDownPct, res.MaxDrawDownVal = rate*100, val
 	plotTimes := append([]int64(nil), p.PlotTimes...)
 	sort.Slice(plotTimes, func(i, j int) bool { return plotTimes[i] < plotTimes[j] })
 	for _, ms := range plotTimes {
 		res.PlotReal = append(res.PlotReal, plotAt[ms])
 	}
-	rate, val = utils.CalcDrawDown(res.PlotReal, 0)
+	rate, val = stats.CalcDrawDown(res.PlotReal, 0)
 	res.ShowDrawDownPct, res.ShowDrawDownVal = rate*100, val
 	sharpe, sortino, err := CalcMeasuresByReal(res.PlotReal, (p.EndMS-p.StartMS)/1000, "1d", factorPeriods(cmp.Or(p.AnnualDays, float64(calendar.AnnualWindowDays))), 0)
 	if err != nil {

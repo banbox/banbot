@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -110,7 +110,7 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	} else {
 		deps.Core.SetEnv(core.EnvProd)
 	}
-	deps.Market = com.NewMarketState()
+	deps.Market = marketstate.NewMarketState()
 	deps.Accounts.Map()["blocked"] = &config.AccountConfig{NoTrade: true}
 	if opts.extraTradable {
 		deps.Accounts.Map()["second"] = &config.AccountConfig{}

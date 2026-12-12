@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -207,7 +209,7 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 			}
 		}
 	}
-	var newStates = utils.ValsOfMap(stateMap)
+	var newStates = colls.ValsOfMap(stateMap)
 	if len(newStates) == 0 {
 		f.States = nil
 		f.hour = nil
@@ -228,7 +230,7 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 				PhysicalOnly: true,
 			}
 			stateMap[coarseTF] = sta
-			newStates = utils.ValsOfMap(stateMap)
+			newStates = colls.ValsOfMap(stateMap)
 			slices.SortFunc(newStates, pipeline.Compare)
 		}
 	}
@@ -236,7 +238,7 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	for i, v := range newStates {
 		secs[i] = v.TFSecs
 	}
-	minSecs := utils.GcdInts(secs)
+	minSecs := stats.GcdInts(secs)
 	if minSecs != newStates[0].TFSecs {
 		if minDel != nil && minDel.TFSecs == minSecs {
 			newStates = append([]*pipeline.BarAssembler{minDel}, newStates...)
@@ -345,7 +347,7 @@ func (f *Feeder) onStateOhlcvsWithErr(state *pipeline.BarAssembler, rows []*orm.
 	return finishRows, nil
 }
 
-func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *utils.PrgBar) ([]*orm.DataSeries, *errs.Error) {
+func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgBar) ([]*orm.DataSeries, *errs.Error) {
 	rows, _ := f.tfBars[tf]
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	if len(rows) > 0 && f.Calendar().NextBar(tfMSecs, rows[len(rows)-1].TimeMS) == endMS {
@@ -550,7 +552,7 @@ type IDataFeeder interface {
 	/*
 		WarmTfs The preheating time period gives the number of K lines to the specified time. 预热时间周期给定K线数量到指定时间
 	*/
-	WarmTfs(curMS int64, tfNums map[string]int, pBar *utils.PrgBar) (int64, map[string][2]int, *errs.Error)
+	WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.PrgBar) (int64, map[string][2]int, *errs.Error)
 	// onNewData feeds closed source bars of timeframe barTfMSecs; it reports whether the finest timeframe of the
 	// feeder closed a bar.
 	onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool, *errs.Error)
@@ -675,7 +677,7 @@ func historicalCoverageForFeederWithRuntime(deps *RuntimeDeps, symbol string) *c
 	return deps.coverage(symbol)
 }
 
-func (f *SeriesFeeder) WarmTfs(curMS int64, tfNums map[string]int, pBar *utils.PrgBar) (int64, map[string][2]int, *errs.Error) {
+func (f *SeriesFeeder) WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.PrgBar) (int64, map[string][2]int, *errs.Error) {
 	if len(tfNums) == 0 {
 		// Replay after an adjustment change: every timeframe warmed so far, with its largest window.
 		tfNums = f.warmNums
@@ -998,7 +1000,7 @@ type IHistDataFeeder interface {
 	IDataFeeder
 	IHistFeeder
 	// DownIfNeed Download the entire range of K lines, which needs to be called before SetSeek  下载整个范围的K线，需在SetSeek前调用
-	DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *utils.PrgBar) *errs.Error
+	DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
 }
 
 /*
@@ -1357,7 +1359,7 @@ pBar is used for progress update, the total is 1000, and the amount is updated e
 下载指定区间的数据
 pBar 用于进度更新，总和为1000，每次更新此次的量
 */
-func (f *TfSeriesLoader) DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *utils.PrgBar) *errs.Error {
+func (f *TfSeriesLoader) DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error {
 	if f.Timeframe == "" || f.DelistMs > 0 {
 		return nil
 	}

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
@@ -41,7 +41,7 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 	deps := testHandlerDeps(t)
 	deps.Core.SetMode(core.ModeLive)
 	deps.Core.SetEnv(core.EnvDryRun)
-	deps.Market = com.NewMarketState()
+	deps.Market = marketstate.NewMarketState()
 	deps.DefaultAccount = "acc"
 	roles := map[string]string{"acc": "guest"}
 	deps.Config = config.NewSnapshotWithDirs(&config.Config{

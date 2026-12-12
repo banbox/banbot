@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"reflect"
 	"slices"
@@ -70,7 +70,7 @@ type Numeric struct {
 // changing raw Values or collapsing their NULL/missing distinctions.
 func (n Numeric) MarshalJSON() ([]byte, error) {
 	var value *float64
-	if n.Validity == Valid && utils.IsFinite(n.Value) {
+	if n.Validity == Valid && stats.IsFinite(n.Value) {
 		value = &n.Value
 	}
 	return json.Marshal(struct {
@@ -125,7 +125,7 @@ func Number(values map[string]any, field string) Numeric {
 }
 
 func numeric(value float64) Numeric {
-	if !utils.IsFinite(value) {
+	if !stats.IsFinite(value) {
 		return Numeric{math.NaN(), NonFinite}
 	}
 	return Numeric{value, Valid}

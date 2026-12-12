@@ -570,7 +570,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - SQLite：banpub.db 与 trades，单写连接（base.go:423）。
 - 网关订单历史使用 `OrderState.ReadConn` 与 `GetOrdersContext`，将调用方的取消与截止时间传给 SQLite 连接初始化、订单和子订单查询。中断返回错误，绩效路径超过行数上限时也返回错误。
 - banexg：`WatchTrades` / `WatchOHLCVs` / `WatchOrderBooks` / `WatchMarkPrices` / `FetchOHLCV` / `CheckSymbols` / `GetMarket` / `HasApi`；`exg.BuildArchiveURLForExchange`。
-- 其他：zap、`sync` 标准库互斥（生产代码不再用 go-deadlock）、HTTP 归档下载、`utils.ServerIO` socket。
+- 其他：zap、`sync` 标准库互斥（生产代码不再用 go-deadlock）、HTTP 归档下载、`banio.ServerIO` socket。
 
 ## 与其他模块的交互边界
 

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/config"
@@ -70,7 +70,7 @@ type VenueBalances struct {
 	runtimeCore     *core.State
 	runtimeTrading  *TradingState
 	runtimeClock    *btime.ClockState
-	runtimePrices   *com.PriceState
+	runtimePrices   *marketstate.PriceState
 	runtimeConfig   *config.Snapshot
 	runtimeAccounts *rtenv.AccountBook
 	runtimeBacktest bool

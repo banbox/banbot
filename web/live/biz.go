@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/log"
@@ -24,7 +26,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
@@ -207,7 +208,7 @@ func (h *apiHandlers) priceSid(sid int32) float64 {
 	if h.deps.Market == nil || h.deps.Market.Prices == nil {
 		return 0
 	}
-	return h.deps.Market.Prices.GetPriceSafeExpAt(h.nowMS(), sid, "", com.PriceExpireMS)
+	return h.deps.Market.Prices.GetPriceSafeExpAt(h.nowMS(), sid, "", marketstate.PriceExpireMS)
 }
 
 // ccyPrice is the latest price of a currency in the account's base currency.
@@ -215,7 +216,7 @@ func (h *apiHandlers) ccyPrice(code string) float64 {
 	if h.deps.Market == nil || h.deps.Market.Prices == nil {
 		return 0
 	}
-	return h.deps.Market.Prices.GetCcyPriceAt(h.nowMS(), code, "", com.PriceExpireMS)
+	return h.deps.Market.Prices.GetCcyPriceAt(h.nowMS(), code, "", marketstate.PriceExpireMS)
 }
 
 // jobs returns the jobs of an account by `pair_timeframe`, where pair is the configured name of the instrument
@@ -577,7 +578,7 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 			dayPft[ormo.TradingDate(h.orderCalendar(od), od.RealEnterMS(), false)] += pft
 		}
 	}
-	dayKeys := utils.KeysOfMap(dayPft)
+	dayKeys := colls.KeysOfMap(dayPft)
 	slices.Sort(dayKeys)
 	dayProfits := make([]float64, 0, len(dayKeys)) // Daily Profit 每日利润
 	for _, key := range dayKeys {
@@ -594,7 +595,7 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 		lastEntMs = orders[len(orders)-1].RealEnterMS()
 	}
 
-	expProfit, expRatio := utils.CalcExpectancy(dayProfits)
+	expProfit, expRatio := stats.CalcExpectancy(dayProfits)
 	var totalLegal float64
 	if _, metrics, _, _ := h.executionAccount(acc); backed {
 		totalLegal = metrics.Equity
@@ -605,7 +606,7 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 		totalLegal = wallets.TotalLegal(nil, true)
 	}
 	initBalance := totalLegal - profitSum
-	ddPct, ddVal, _, _, _, _ := utils.CalcMaxDrawDown(dayProfits, initBalance)
+	ddPct, ddVal, _, _, _, _ := stats.CalcMaxDrawDown(dayProfits, initBalance)
 
 	jobs := h.jobs(acc)
 	pairs := make(map[string]bool)
@@ -646,9 +647,9 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 		MaxDrawdownVal:    ddVal,
 		TotalCost:         totalCost,
 		BotStartMs:        h.startAt(),
-		RunTfs:            utils.KeysOfMap(tfMap),
+		RunTfs:            colls.KeysOfMap(tfMap),
 		Markets:           h.marketRefs(),
-		Pairs:             utils.KeysOfMap(pairs),
+		Pairs:             colls.KeysOfMap(pairs),
 	}, nil
 }
 

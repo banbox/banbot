@@ -1,12 +1,12 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -142,7 +142,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Symbols: symbols, Markets: markets},
 
-		Market: com.NewMarketState(),
+		Market: marketstate.NewMarketState(),
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc-b": {Venue: "venue-b", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
@@ -277,7 +277,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	}
 
 	// prices: each instrument keeps its own bar price
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	prices.SetBarPriceAt(10_000, insA, 1.5)
 	prices.SetBarPriceAt(10_000, insB, 2.5)
 	if a, b := prices.GetLastBarPriceAt(insA.ID), prices.GetLastBarPriceAt(insB.ID); a != 1.5 || b != 2.5 {

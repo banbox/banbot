@@ -29,7 +29,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - orm.md: 数据库交互包，提供了数据库访问和数据模型定义的功能。
 - rpc.md: 远程过程调用包，用于消息通知和异常上报。
 - strat.md: 交易策略包，定义了策略的核心结构和管理逻辑。
-- utils.md: 通用工具包，提供文件、数学、字符串等多种辅助函数。
+- utils.md: 原 utils 拆出的专职工具包总览（fsx/stats/textx/colls/sysx/cliui/banio 等），保留函数分组说明。
 - web.md: Web服务包，提供了启动Web UI和监控面板的功能。
 
 ### `zh-CN/guide/` (使用指南)

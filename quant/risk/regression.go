@@ -2,7 +2,7 @@ package risk
 
 import (
 	"errors"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 )
 
@@ -21,26 +21,26 @@ func LeastSquares(x [][]float64, y, weights []float64) ([]float64, int, error) {
 		columns[j] = make([]float64, n)
 	}
 	for i, row := range x {
-		if len(row) != p || !utils.IsFinite(y[i]) {
+		if len(row) != p || !stats.IsFinite(y[i]) {
 			return nil, 0, errors.New("risk: invalid regression row")
 		}
 		scale := 1.0
 		if weights != nil {
-			if weights[i] <= 0 || !utils.IsFinite(weights[i]) {
+			if weights[i] <= 0 || !stats.IsFinite(weights[i]) {
 				return nil, 0, errors.New("risk: invalid regression weight")
 			}
 			scale = math.Sqrt(weights[i])
 		}
 		response[i] = y[i] * scale
-		if !utils.IsFinite(response[i]) {
+		if !stats.IsFinite(response[i]) {
 			return nil, 0, errors.New("risk: weighted response overflow")
 		}
 		for j, value := range row {
-			if !utils.IsFinite(value) {
+			if !stats.IsFinite(value) {
 				return nil, 0, errors.New("risk: nonfinite exposure")
 			}
 			columns[j][i] = value * scale
-			if !utils.IsFinite(columns[j][i]) {
+			if !stats.IsFinite(columns[j][i]) {
 				return nil, 0, errors.New("risk: weighted exposure overflow")
 			}
 		}
@@ -85,7 +85,7 @@ func LeastSquares(x [][]float64, y, weights []float64) ([]float64, int, error) {
 			value -= r[k][independent[l]] * coef[independent[l]]
 		}
 		coef[j] = value / r[k][j]
-		if !utils.IsFinite(coef[j]) {
+		if !stats.IsFinite(coef[j]) {
 			return nil, 0, errors.New("risk: regression overflow")
 		}
 	}

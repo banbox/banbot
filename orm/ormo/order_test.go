@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -136,7 +136,7 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 	defer coreState.EndSimOrderMatch()
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100_000)
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	prices.SetPriceAt(clock.TimeMS(), &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, 111, 109)
 	exchange := &runtimeOrderExchangeStub{clientIDExchangeStub: clientIDExchangeStub{id: "runtime-exchange"}}
 	state := NewOrderState()

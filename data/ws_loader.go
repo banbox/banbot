@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg/errs"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"io"
@@ -206,7 +206,7 @@ func (l *WsDataLoader) GetCachePath(info *WsSymbol, tryRoot bool) (string, bool)
 	suffix := ".bin"
 	parentDir := filepath.Join(l.cacheDir, info.MidPath())
 	path := filepath.Join(parentDir, fmt.Sprintf("%02d%s", info.Hour, suffix))
-	if utils.Exists(path) {
+	if fsx.Exists(path) {
 		return path, true
 	}
 	if !tryRoot {
@@ -214,7 +214,7 @@ func (l *WsDataLoader) GetCachePath(info *WsSymbol, tryRoot bool) (string, bool)
 	}
 	// hour不存在时尝试按日期读取
 	datePath := parentDir + suffix
-	if utils.Exists(datePath) {
+	if fsx.Exists(datePath) {
 		return datePath, true
 	}
 	return datePath, false
@@ -591,7 +591,7 @@ func (l *WsDataLoader) downloadJob(info *WsSymbol) (string, *errs.Error) {
 		return "", errs.NewMsg(errs.CodeRunTime, "download failed: %d %s", resp.StatusCode, downUrl)
 	}
 	folder := filepath.Dir(tmpFile)
-	err = utils.EnsureDir(folder, 0755)
+	err = fsx.EnsureDir(folder, 0755)
 	if err != nil {
 		return "", errs.New(errs.CodeIOWriteFail, err)
 	}

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -588,7 +588,7 @@ func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnaps
 				if sid == 0 {
 					continue
 				}
-				px := deps.Market.Prices.GetPriceSafeExpAt(nowMS, sid, "", com.Day10MSecs)
+				px := deps.Market.Prices.GetPriceSafeExpAt(nowMS, sid, "", marketstate.Day10MSecs)
 				if px <= 0 {
 					px = deps.Market.Prices.GetLastBarPriceAt(sid)
 				}

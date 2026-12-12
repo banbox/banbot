@@ -354,7 +354,7 @@ execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 p
 K 线延迟监控只在交易时段内告警：时段日历品种的收数进度登记为下一根期望 bar 的标签（`cal.NextBar`，`entry/execution_robot.go`、`runtime/shared_sources_update.go`），`live/runtime_cron.go` 在该标签晚于当前时间时不计延迟，延迟从 `max(最后到达时间, 下一根期望 bar)` 起算；`web/live/status_api.go` 的 stale 判定同样顺延。
 
 - `ExecutionRobotCronOptions.HourOnlySymbols`：最细订阅周期为 1h 及以上的品种集合（provider 只监听亚小时 K 线，它们的实盘 bar 只能来自小时线补齐任务）。execution provider 的符号状态是隔离的，不会列出它们，入口用 `hourOnlySymbolsFromSubs` 从旧订阅（仅 K 线源）算出，并与 `rt.Symbols.GetHourOnlySymbols()` 取并集；为 nil 时回退 runtime 符号状态。没有旧订阅的纯因子入口因此得不到小时线补齐。
-- `ExecutionRobotCronOptions.Received`（`com.PairCopiedState`）：延迟监控读取的收数进度（最后一行到达时间；按 pair 的 bar 结束与周期）。入口用 `rt.SetSeriesObserver` 的非预热行更新它，因为 execution provider 的行情状态与 trader 隔离，读 trader 的状态会永久报超时，并经 `close_on_stuck` 平掉所有订单。为 nil 时不注册延迟监控。
+- `ExecutionRobotCronOptions.Received`（`marketstate.PairCopiedState`）：延迟监控读取的收数进度（最后一行到达时间；按 pair 的 bar 结束与周期）。入口用 `rt.SetSeriesObserver` 的非预热行更新它，因为 execution provider 的行情状态与 trader 隔离，读 trader 的状态会永久报超时，并经 `close_on_stuck` 平掉所有订单。为 nil 时不注册延迟监控。
 
 #### 实盘权益曲线
 

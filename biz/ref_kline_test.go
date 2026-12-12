@@ -2,13 +2,13 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"math"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -43,7 +43,7 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 
 	// Exchange knows both ETH and BTC, while SymbolState and trading `pairs` ONLY contain ETH initially!
 	ex := newRiskSizingMockExchange(banexg.MarketLinear, tradeSym, refSym)
-	market := com.NewMarketState()
+	market := marketstate.NewMarketState()
 	symbols := orm.NewCatalogForVenue("binance")
 	ethExs := ledgerInsForTest(10, tradeSym, orm.KindPerp)
 	if setErr := symbols.SetInstruments([]*orm.Instrument{ethExs}); setErr != nil {

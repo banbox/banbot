@@ -8,7 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/stats"
 
 	utils2 "github.com/banbox/banexg/utils"
 
@@ -17,7 +18,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
@@ -130,7 +130,7 @@ func (s *StratJob) addFailOpen(tag string) {
 
 func (s *StratJob) currentPrice(side string) float64 {
 	if s != nil && s.rtPrices() != nil {
-		price := s.rtPrices().GetPriceSafeExpAt(s.runtimeTimeMS(), s.Ins.ID, side, com.PriceExpireMS)
+		price := s.rtPrices().GetPriceSafeExpAt(s.runtimeTimeMS(), s.Ins.ID, side, marketstate.PriceExpireMS)
 		if price >= 0 {
 			return price
 		}
@@ -784,7 +784,7 @@ func (s *StratJob) getMaxTp(od *ormo.InOutOrder) (float64, float64, float64) {
 	s.TPMaxs[od.ID] = exmPrice
 	maxTPVal := math.Abs(exmPrice - entPrice)
 	maxChg := maxTPVal / entPrice
-	if utils.EqualNearly(maxTPVal, 0.0) {
+	if stats.EqualNearly(maxTPVal, 0.0) {
 		return 0, entPrice, maxChg
 	}
 	backVal := math.Abs(exmPrice - s.Env.Close.Get(0))
@@ -820,7 +820,7 @@ func (s *StratJob) getDrawDownExitPrice(od *ormo.InOutOrder) float64 {
 		// 如果策略返回负数，则表示使用默认算法
 		stopRate = CalcDrawDownExitRate(exmChg)
 	}
-	if utils.EqualNearly(stopRate, 0) {
+	if stats.EqualNearly(stopRate, 0) {
 		return 0
 	}
 	odDirt := 1.0

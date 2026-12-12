@@ -3,18 +3,18 @@ package biz
 import (
 	"embed"
 	_ "embed"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"os"
 	"path"
 	"path/filepath"
 
-	"github.com/banbox/banbot/com"
-
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -37,7 +37,7 @@ var enUSData embed.FS
 // RefreshJobs loads strategy jobs for one runtime. Every
 // mutable registry used by job loading and pair-rotation exits comes from deps.
 func RefreshJobs(deps *RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instrument,
-	pairTfScores map[int32]map[string]float64, showLog bool, pBar *utils.StagedPrg) (strat.Warms, *errs.Error) {
+	pairTfScores map[int32]map[string]float64, showLog bool, pBar *cliui.StagedPrg) (strat.Warms, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required to refresh jobs")
 	}
@@ -71,7 +71,7 @@ func RefreshJobs(deps *RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instrumen
 // RefreshPairs selects pairs for one runtime. Pair admission
 // and ban timestamps live on the runtime core.
 func RefreshPairs(deps *RuntimeDeps, showLog bool, timeMS int64,
-	pBar *utils.StagedPrg) ([]*orm.Instrument, map[int32]map[string]float64, *errs.Error) {
+	pBar *cliui.StagedPrg) ([]*orm.Instrument, map[int32]map[string]float64, *errs.Error) {
 	if deps == nil || deps.Markets.Len() == 0 || deps.Symbols == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime markets and symbol state are required")
 	}
@@ -129,7 +129,7 @@ func InitOdSubs(deps *RuntimeDeps) {
 	if state == nil {
 		return
 	}
-	var prices *com.PriceState
+	var prices *marketstate.PriceState
 	if deps.Market != nil {
 		prices = deps.Market.Prices
 	}
@@ -369,7 +369,7 @@ func bindBatchJobRuntime(job *strat.StratJob, deps *RuntimeDeps) {
 	if job == nil || deps == nil {
 		return
 	}
-	var prices *com.PriceState
+	var prices *marketstate.PriceState
 	if deps.Market != nil {
 		prices = deps.Market.Prices
 	}
@@ -381,20 +381,20 @@ func InitDataDirAt(dataDir string) *errs.Error {
 	if dataDir == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "-datadir or env `BanDataDir` is required")
 	}
-	err_ := utils.EnsureDir(dataDir, 0755)
+	err_ := fsx.EnsureDir(dataDir, 0755)
 	if err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
 	configPath := filepath.Join(dataDir, "config.yml")
 	configLocalPath := filepath.Join(dataDir, "config.local.yml")
-	if !utils.Exists(configPath) && !utils.Exists(configLocalPath) {
+	if !fsx.Exists(configPath) && !fsx.Exists(configLocalPath) {
 		// dont init config in dataDir if any of config.yml/config.local.yml exist
-		err := utils.WriteFile(configPath, configData)
+		err := fsx.WriteFile(configPath, configData)
 		if err != nil {
 			return err
 		}
 		log.Info("init done", zap.String("p", configPath))
-		err = utils.WriteFile(configLocalPath, configLocalData)
+		err = fsx.WriteFile(configLocalPath, configLocalData)
 		log.Info("init done", zap.String("p", configLocalPath))
 		if err != nil {
 			return err
@@ -414,7 +414,7 @@ func InitDataDirAt(dataDir string) *errs.Error {
 
 func initLangFile(dataDir, lang string) *errs.Error {
 	langDir := filepath.Join(dataDir, lang)
-	err_ := utils.EnsureDir(langDir, 0755)
+	err_ := fsx.EnsureDir(langDir, 0755)
 	if err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
@@ -459,7 +459,7 @@ func initLangFile(dataDir, lang string) *errs.Error {
 			}
 			continue
 		}
-		err := utils.WriteFile(targetPath, sourceData)
+		err := fsx.WriteFile(targetPath, sourceData)
 		if err != nil {
 			return err
 		}
@@ -475,7 +475,7 @@ func initLangFile(dataDir, lang string) *errs.Error {
 func syncMessagesFile(targetPath string, sourceData []byte) *errs.Error {
 	if _, statErr := os.Stat(targetPath); statErr != nil {
 		if os.IsNotExist(statErr) {
-			return utils.WriteFile(targetPath, sourceData)
+			return fsx.WriteFile(targetPath, sourceData)
 		}
 		log.Warn("stat messages file fail, keep it", zap.String("file", targetPath), zap.Error(statErr))
 		return nil
@@ -515,7 +515,7 @@ func mergeMessagesFile(targetPath string, sourceData []byte) *errs.Error {
 		if err_ != nil {
 			return errs.New(errs.CodeMarshalFail, err_)
 		}
-		err := utils.WriteFile(targetPath, []byte(newData))
+		err := fsx.WriteFile(targetPath, []byte(newData))
 		if err != nil {
 			return err
 		}

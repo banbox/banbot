@@ -4,7 +4,7 @@ import (
 	"fmt"
 	testcom "github.com/banbox/banbot/_testcom"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	ta "github.com/banbox/banta"
 	"testing"
 )
@@ -55,13 +55,13 @@ func TestStratJob_DrawDownExit(t *testing.T) {
 		} else if od != nil {
 			ddPrice := job.getDrawDownExitPrice(od)
 			if i == 6 {
-				if !utils.EqualNearly(ddPrice, 31358.5) {
+				if !stats.EqualNearly(ddPrice, 31358.5) {
 					t.Errorf("FAIL long tpPrice :%f close: %f high: %f\n", ddPrice, bar.Close, bar.High)
 				} else {
 					t.Logf("pass long tpPrice :%f close: %f high: %f\n", ddPrice, bar.Close, bar.High)
 				}
 			} else if i == 17 {
-				if !utils.EqualNearly(ddPrice, 30004.2) {
+				if !stats.EqualNearly(ddPrice, 30004.2) {
 					t.Errorf("FAIL short tpPrice :%f close: %f low: %f\n", ddPrice, bar.Close, bar.Low)
 				} else {
 					t.Logf("pass short tpPrice :%f close: %f low: %f\n", ddPrice, bar.Close, bar.Low)

@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 	"sort"
 	"strings"
 	"testing"
@@ -16,7 +17,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -79,7 +79,7 @@ func TestPairRankings(t *testing.T) {
 		t.Skip("config.PairMgr.Cron not configured")
 	}
 
-	schedule, err_ := utils.NewCronScheduler(cfg.PairMgr.Cron)
+	schedule, err_ := sched.NewCronScheduler(cfg.PairMgr.Cron)
 	if err_ != nil {
 		t.Fatalf("parse cron failed: %v", err_)
 	}

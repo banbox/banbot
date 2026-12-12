@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	utils2 "github.com/banbox/banexg/utils"
 	ta "github.com/banbox/banta"
 )
@@ -556,7 +556,7 @@ func (d *DataFields) update(evt *orm.DataSeries, endMS int64) {
 	for i, name := range d.seriesNames {
 		value := math.NaN()
 		if raw, ok := evt.Values[name]; ok && raw != nil {
-			if num, err := utils.ToFloat64(raw); err == nil {
+			if num, err := stats.ToFloat64(raw); err == nil {
 				value = num
 			}
 		}
@@ -614,7 +614,7 @@ func (d *DataFields) Series(name string) *ta.Series {
 
 func (d *DataFields) Float64(name string) float64 {
 	value := d.Raw(name)
-	result, _ := utils.ToFloat64(value)
+	result, _ := stats.ToFloat64(value)
 	return result
 }
 
@@ -642,7 +642,7 @@ func (d *DataFields) Int64(name string) int64 {
 	case uint64:
 		return int64(num)
 	}
-	result, _ := utils.ToFloat64(value)
+	result, _ := stats.ToFloat64(value)
 	if math.IsNaN(result) || math.IsInf(result, 0) {
 		return 0
 	}

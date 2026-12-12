@@ -7,7 +7,7 @@ import (
 	"errors"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"sort"
@@ -55,7 +55,7 @@ type Book struct {
 }
 
 func NewBook(nav float64) (*Book, error) {
-	if nav <= 0 || !utils.IsFinite(nav) {
+	if nav <= 0 || !stats.IsFinite(nav) {
 		return nil, errors.New("backtest: invalid initial strategy NAV")
 	}
 	return &Book{initNAV: nav, cash: nav, spots: map[int32]bool{}, quantities: map[int32]float64{}, marks: map[int32]Quote{}, fundingMarked: map[int32]int64{}, fundingBilled: map[int32]int64{}, fundingIDs: map[string]bool{}, firstFill: map[int32]int64{}, entryPrices: map[int32]float64{}, acceptedProposals: map[string]bookAcceptance{}}, nil
@@ -87,7 +87,7 @@ func (b *Book) IsSpot(sid int32) bool {
 // same sign and |w_target - w_cur| < d, held units are preserved without trading.
 // Zero (default) disables buffering.
 func (b *Book) SetDriftThreshold(d float64) {
-	if d > 0 && d < 1 && utils.IsFinite(d) {
+	if d > 0 && d < 1 && stats.IsFinite(d) {
 		b.driftThreshold = d
 	} else {
 		b.driftThreshold = 0
@@ -103,15 +103,15 @@ func (b *Book) executionValuationNAV(quotes map[int32]Quote, fallback float64) f
 			continue
 		}
 		price := b.marks[sid].Price
-		if q, ok := quotes[sid]; ok && q.Price > 0 && utils.IsFinite(q.Price) {
+		if q, ok := quotes[sid]; ok && q.Price > 0 && stats.IsFinite(q.Price) {
 			price = q.Price
 		}
-		if price <= 0 || !utils.IsFinite(price) {
+		if price <= 0 || !stats.IsFinite(price) {
 			return fallback
 		}
 		nav += qty * price
 	}
-	if nav <= 0 || !utils.IsFinite(nav) {
+	if nav <= 0 || !stats.IsFinite(nav) {
 		return fallback
 	}
 	return nav
@@ -132,7 +132,7 @@ func (b *Book) Mark(sid int32, q Quote, now int64) error {
 	if _, ok := b.terminals[sid]; ok {
 		return errors.New("backtest: quote after committed terminal settlement")
 	}
-	if sid <= 0 || q.Price <= 0 || !utils.IsFinite(q.Price) || q.AtMS > now || q.AvailableAt > now || q.AtMS < 0 || q.AvailableAt < q.AtMS {
+	if sid <= 0 || q.Price <= 0 || !stats.IsFinite(q.Price) || q.AtMS > now || q.AvailableAt > now || q.AtMS < 0 || q.AvailableAt < q.AtMS {
 		return errors.New("backtest: invalid/unavailable quote")
 	}
 	if old, ok := b.marks[sid]; ok && q.AtMS < old.AtMS {
@@ -167,7 +167,7 @@ func (b *Book) State() State {
 }
 func (b *Book) Execute(p *factor.TargetPortfolio, quotes map[int32]Quote, now int64, fee, slip float64) error {
 	b.settleFunding()
-	if p == nil || fee < 0 || slip < 0 || slip >= 1 || !utils.IsFinite(fee) || !utils.IsFinite(slip) {
+	if p == nil || fee < 0 || slip < 0 || slip >= 1 || !stats.IsFinite(fee) || !stats.IsFinite(slip) {
 		return errors.New("backtest: invalid target/costs")
 	}
 	spec := p.Spec()
@@ -199,10 +199,10 @@ func (b *Book) Execute(p *factor.TargetPortfolio, quotes map[int32]Quote, now in
 			continue
 		}
 		q, ok := quotes[sid]
-		if !ok || q.AtMS <= spec.DecisionTime || q.AtMS < spec.ExecutableAt || q.AtMS > now || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.Price <= 0 || !utils.IsFinite(q.Price) {
+		if !ok || q.AtMS <= spec.DecisionTime || q.AtMS < spec.ExecutableAt || q.AtMS > now || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.Price <= 0 || !stats.IsFinite(q.Price) {
 			return errors.New("backtest: target requires a strictly later observable price")
 		}
-		if !utils.IsFinite(targets[sid] * spec.Budget.NAV / q.Price) {
+		if !stats.IsFinite(targets[sid] * spec.Budget.NAV / q.Price) {
 			return errors.New("backtest: unrepresentable executable quantity")
 		}
 	}
@@ -247,7 +247,7 @@ func (b *Book) Execute(p *factor.TargetPortfolio, quotes map[int32]Quote, now in
 // Entries must be delivered at their settlement event with prior availability.
 func (b *Book) ApplyFunding(f Funding, now int64) error {
 	b.settleFunding()
-	if f.ID == "" || f.SID <= 0 || f.AtMS != now || f.AvailableAt > now || f.AvailableAt < 0 || !utils.IsFinite(f.Rate) {
+	if f.ID == "" || f.SID <= 0 || f.AtMS != now || f.AvailableAt > now || f.AvailableAt < 0 || !stats.IsFinite(f.Rate) {
 		return errors.New("backtest: funding settlement unavailable or delivered late")
 	}
 	if b.fundingIDs[f.ID] {

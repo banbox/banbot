@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"strings"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -166,7 +166,7 @@ func TestRuntimeReportRejectsMissingOwnedDependencies(t *testing.T) {
 	accounts := map[string]*config.AccountConfig{"default": {}}
 	base := &ReportDeps{
 		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
-		Market:   com.NewMarketState(),
+		Market:   marketstate.NewMarketState(),
 		Symbols:  orm.NewCatalogForVenue("binance"),
 		Storage:  orm.NewStorage(nil, false, "runtime-report"),
 		Trading:  biz.NewTradingState(),
@@ -202,7 +202,7 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 	book := rtenv.NewAccountBook(accounts)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_000)
-	market := com.NewMarketState()
+	market := marketstate.NewMarketState()
 	market.Prices.SetCcyPricesAt(clock.TimeMS(), map[string]float64{"USDT": 1}, "")
 	runtimeDeps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Clock: clock, Config: config.NewSnapshot(&config.Config{StakePct: 100, WalletAmounts: map[string]float64{"USDT": 1_000}})},

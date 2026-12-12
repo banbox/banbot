@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 )
 
 const (
@@ -60,8 +60,8 @@ func TestReplayEquityHandWorkedLong(t *testing.T) {
 		near(t, "daily ms", r.DailyEquity[i][0], d[0])
 		near(t, "daily eq", r.DailyEquity[i][1], d[1])
 	}
-	years := float64(2*replayDay) / (utils.UlcerYearDays * float64(replayDay))
-	ui, upi, err := utils.CalcUlcerPerformance([]float64{1000, 989.8, 989.8}, years, 0)
+	years := float64(2*replayDay) / (stats.UlcerYearDays * float64(replayDay))
+	ui, upi, err := stats.CalcUlcerPerformance([]float64{1000, 989.8, 989.8}, years, 0)
 	if err != nil || r.UPI == nil || r.UlcerIndex == nil {
 		t.Fatalf("ulcer %v %v", err, r)
 	}

@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"io"
 	"maps"
 	"slices"
@@ -99,7 +99,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error) {
 	if len(spec.Labels) == 0 && (spec.ExecutionMode == "research" || IsHistoryMethod(spec.Combo.Method)) {
 		return nil, errors.New("research: research and history-IC manifests require labels")
 	}
-	if spec.Portfolio.LongNotional < 0 || spec.Portfolio.ShortNotional < 0 || (legacyBuilder && spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional <= 0 && spec.Portfolio.Builder == "") || !utils.IsFinite(spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional) {
+	if spec.Portfolio.LongNotional < 0 || spec.Portfolio.ShortNotional < 0 || (legacyBuilder && spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional <= 0 && spec.Portfolio.Builder == "") || !stats.IsFinite(spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional) {
 		return nil, errors.New("research: invalid portfolio notional fractions")
 	}
 	if spec.Costs.FeeRate < 0 || spec.Costs.SlippageRate < 0 {

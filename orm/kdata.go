@@ -3,16 +3,18 @@ package orm
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -266,14 +268,14 @@ Download K-line to database with the runtime options bound to q. This method sho
 下载K线到数据库，使用q绑定的运行时选项；应在事务中调用此方法，否则查询更新相关数据会有错误
 */
 func (q *Queries) DownOHLCV2DB(exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
-	pBar *utils.PrgBar) (int, *errs.Error) {
+	pBar *cliui.PrgBar) (int, *errs.Error) {
 	return q.DownOHLCV2DBForRequestedTF(exchange, exs, timeFrame, timeFrame, startMS, endMS, pBar)
 }
 
 // DownOHLCV2DBForRequestedTF downloads storageTimeFrame for requestedTimeFrame with the runtime options bound to
 // q. A derived 4h+ series is stored as 1h/1d, but must still use the Binance API.
 func (q *Queries) DownOHLCV2DBForRequestedTF(exchange banexg.BanExchange, exs *Instrument,
-	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *utils.PrgBar,
+	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *cliui.PrgBar,
 ) (int, *errs.Error) {
 	options, err := q.requireKlineRuntimeOptions()
 	if err != nil {
@@ -286,7 +288,7 @@ func (q *Queries) DownOHLCV2DBForRequestedTF(exchange banexg.BanExchange, exs *I
 // DownOHLCV2DBForRequestedTFWithOptions is the runtime-owned download entry.
 // All mode, clock, storage, and retry policy comes from options.
 func (q *Queries) DownOHLCV2DBForRequestedTFWithOptions(exchange banexg.BanExchange, exs *Instrument,
-	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *utils.PrgBar,
+	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *cliui.PrgBar,
 	options KlineRuntimeOptions,
 ) (int, *errs.Error) {
 	if err := validateKlineRuntimeOptions(options); err != nil {
@@ -303,7 +305,7 @@ func (q *Queries) DownOHLCV2DBForRequestedTFWithOptions(exchange banexg.BanExcha
 }
 
 func (q *Queries) downOHLCV2DBWithOptions(exchange banexg.BanExchange, exs *Instrument, storageTimeFrame, requestedTimeFrame string,
-	startMS, endMS int64, retry int, pBar *utils.PrgBar, options KlineRuntimeOptions,
+	startMS, endMS int64, retry int, pBar *cliui.PrgBar, options KlineRuntimeOptions,
 ) (int, *errs.Error) {
 	if err := validateKlineRuntimeOptions(options); err != nil {
 		return 0, err
@@ -334,7 +336,7 @@ stepCB is used to update the progress. The total value is fixed at 1000 to preve
 stepCB 用于更新进度，总值固定1000，避免内部下载区间大于传入区间
 */
 func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
-	retry int, pBar *utils.PrgBar, useArchive bool, options KlineRuntimeOptions) (int, *errs.Error) {
+	retry int, pBar *cliui.PrgBar, useArchive bool, options KlineRuntimeOptions) (int, *errs.Error) {
 	if err := validateKlineRuntimeOptions(options); err != nil {
 		return 0, err
 	}
@@ -516,10 +518,10 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	}()
 
 	if pBar == nil && totalNum > 10000 {
-		pBar = utils.NewPrgBar(core.StepTotal, exs.Symbol)
+		pBar = cliui.NewPrgBar(core.StepTotal, exs.Symbol)
 		defer pBar.Close()
 	}
-	var bar *utils.PrgBarJob
+	var bar *cliui.PrgBarJob
 	if pBar != nil {
 		bar = pBar.NewJob(totalNum)
 		defer bar.Done()
@@ -833,8 +835,8 @@ func (q *Queries) GetAdjOHLCV(adjs []*AdjInfo, timeFrame string, startMS, endMS 
 	revRead := startMS == 0 && limit > 0
 	var result []*banexg.Kline
 	if revRead {
-		utils.ReverseArr(adjs)
-		defer utils.ReverseArr(adjs)
+		slices.Reverse(adjs)
+		defer slices.Reverse(adjs)
 	}
 	for _, f := range adjs {
 		if f.StartMS >= endMS || f.StopMS <= startMS {
@@ -969,7 +971,7 @@ Batch simultaneous download of K-line
 // policy and storage owner. It is safe for concurrent runtimes because every
 // worker derives its query handle from options.Storage.
 func BulkDownOHLCVWithOptions(exchange banexg.BanExchange, exsList map[int32]*Instrument, timeFrame string,
-	startMS, endMS int64, limit int, prg utils.PrgCB, options KlineRuntimeOptions) *errs.Error {
+	startMS, endMS int64, limit int, prg cliui.PrgCB, options KlineRuntimeOptions) *errs.Error {
 	if err := validateKlineRuntimeOptions(options); err != nil {
 		return err
 	}
@@ -982,18 +984,18 @@ func BulkDownOHLCVWithOptions(exchange banexg.BanExchange, exsList map[int32]*In
 		return err
 	}
 	barNum := int((endMS - startMS) / tfMSecs)
-	var pBar *utils.PrgBar
+	var pBar *cliui.PrgBar
 	if barNum*len(exsList) > 99000 || len(exsList) > 10 || prg != nil {
 		log.Info("bulk down", zap.String("timeframe", timeFrame), zap.Int("pairs", len(exsList)),
 			zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)), zap.Int("len", barNum))
-		pBar = utils.NewPrgBar(len(exsList)*core.StepTotal, "BulkDown")
+		pBar = cliui.NewPrgBar(len(exsList)*core.StepTotal, "BulkDown")
 		defer pBar.Close()
 		if prg != nil {
 			pBar.PrgCbs = append(pBar.PrgCbs, prg)
 		}
 	}
-	sidList := utils.KeysOfMap(exsList)
-	err := utils.ParallelRun(sidList, options.concurrency(), func(_ int, i int32) *errs.Error {
+	sidList := colls.KeysOfMap(exsList)
+	err := colls.ParallelRun(sidList, options.concurrency(), func(_ int, i int32) *errs.Error {
 		exs, _ := exsList[i]
 		downTF, tfErr := GetDownTFFor(exs, timeFrame)
 		if tfErr != nil {
@@ -1122,7 +1124,7 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *Catalog, exchange banexg.BanE
 			}
 		}
 	} else {
-		leftArr = utils.KeysOfMap(exsMap)
+		leftArr = colls.KeysOfMap(exsMap)
 	}
 
 	type fastBulkResult struct {
