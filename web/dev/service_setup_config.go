@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/setup"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -68,11 +70,11 @@ type setupDraft struct {
 }
 
 func setupLayerAt(name, path string, optional bool) (setupLayer, error) {
-	raw, err := readSetupFile(path)
+	raw, err := setup.ReadFile(path)
 	if err != nil && !(optional && os.IsNotExist(err)) {
 		return setupLayer{}, errors.New("Unable to read configuration layer")
 	}
-	root, err := setupYAML(raw)
+	root, err := setup.ParseYAML(raw)
 	return setupLayer{name: name, raw: raw, root: root}, err
 }
 
@@ -105,7 +107,7 @@ func (s *DevServer) loadSetupDraft() (*setupDraft, error) {
 	}
 	if s.setupArgs != nil && s.setupArgs.ConfigData != "" {
 		raw := []byte(s.setupArgs.ConfigData)
-		root, err := setupYAML(raw)
+		root, err := setup.ParseYAML(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +125,7 @@ func (d *setupDraft) layers() []setupLayer {
 func (d *setupDraft) lookup(path ...string) (*yaml.Node, string) {
 	layers := d.layers()
 	for i := len(layers) - 1; i >= 0; i-- {
-		if node := setupLookup(layers[i].root, path); node != nil {
+		if node := setup.Lookup(layers[i].root, path); node != nil {
 			if node.Kind == yaml.AliasNode {
 				node = node.Alias
 			}
@@ -138,7 +140,7 @@ var setupName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 func (d *setupDraft) accounts() []string {
 	names := map[string]bool{}
 	for _, layer := range d.layers() {
-		node := setupLookup(layer.root, []string{"accounts"})
+		node := setup.Lookup(layer.root, []string{"accounts"})
 		if node != nil && node.Kind == yaml.MappingNode {
 			for i := 0; i < len(node.Content); i += 2 {
 				if name := node.Content[i].Value; setupName.MatchString(name) {
@@ -162,7 +164,7 @@ var setupMarketLabel = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 func (d *setupDraft) markets() []string {
 	names := map[string]bool{}
 	for _, layer := range d.layers() {
-		node := setupLookup(layer.root, []string{"markets"})
+		node := setup.Lookup(layer.root, []string{"markets"})
 		if node != nil && node.Kind == yaml.MappingNode {
 			for i := 0; i < len(node.Content); i += 2 {
 				if name := node.Content[i].Value; setupMarketLabel.MatchString(name) {
@@ -229,9 +231,9 @@ func readSetupValue(field setupField, node *yaml.Node) any {
 		return nil
 	}
 	if field.Kind == "secret" {
-		return setupSecretValue(node.Value)
+		return setup.SecretValue(node.Value)
 	}
-	if setupSensitiveValue(node.Value) {
+	if setup.SensitiveValue(node.Value) {
 		return nil
 	}
 	switch field.Kind {
@@ -303,7 +305,7 @@ func runningSetupValue(cfg *config.Config, key, account, market string) any {
 			return nil
 		}
 		return map[string]any{
-			"database.url": setupSecretValue(cfg.Database.Url), "database.db_type": cfg.Database.DbType,
+			"database.url": setup.SecretValue(cfg.Database.Url), "database.db_type": cfg.Database.DbType,
 			"database.max_pool_size": cfg.Database.MaxPoolSize, "database.auto_create": cfg.Database.AutoCreate,
 		}[key]
 	case "market.venue":
@@ -359,7 +361,7 @@ func validateSetupField(field setupField, value any) bool {
 		return field.Key != "database.max_pool_size" || num == math.Trunc(num) && num <= math.MaxInt32
 	case "text", "select", "secret":
 		text, ok := value.(string)
-		if !ok || len(text) > 4096 || strings.ContainsAny(text, "\x00\r\n") || text == setupMask {
+		if !ok || len(text) > 4096 || strings.ContainsAny(text, "\x00\r\n") || text == setup.Mask {
 			return false
 		}
 		if field.Kind == "select" {
@@ -385,7 +387,7 @@ func validateSetupField(field setupField, value any) bool {
 		case "base_currency":
 			return len(setupCurrencies(text)) == 1
 		case "database.url":
-			if text != "" && !setupEnvRef.MatchString(text) {
+			if text != "" && !setup.EnvRef.MatchString(text) {
 				_, ok := parseSetupDBURL(text)
 				return ok
 			}
@@ -448,7 +450,7 @@ func applySetupChanges(draft *setupDraft, changes map[string]any) (string, strin
 			errorsByKey[field.Key] = "conflict"
 			continue
 		}
-		if err := setSetupValue(draft.local.root, path, value); err != nil {
+		if err := setup.SetValue(draft.local.root, path, value); err != nil {
 			errorsByKey[field.Key] = "invalid"
 		}
 	}
@@ -458,7 +460,7 @@ func applySetupChanges(draft *setupDraft, changes map[string]any) (string, strin
 	}
 	if accountChanged && !slices.Contains(priorAccounts, account) {
 		if _, set := changes["account.no_trade"]; !set {
-			if err := setSetupValue(draft.local.root, []string{"accounts", account, "no_trade"}, true); err != nil {
+			if err := setup.SetValue(draft.local.root, []string{"accounts", account, "no_trade"}, true); err != nil {
 				errorsByKey["account.name"] = "invalid"
 			}
 		}
@@ -564,7 +566,7 @@ func (s *DevServer) getSetupConfigCore(account, market string) (any, error) {
 
 func readSetupChange(c *fiber.Ctx) (setupChangeRequest, bool) {
 	var request setupChangeRequest
-	ok := len(c.Body()) <= setupFileLimit && c.Is("json") && c.BodyParser(&request) == nil
+	ok := len(c.Body()) <= setup.FileLimit && c.Is("json") && c.BodyParser(&request) == nil
 	return request, ok
 }
 
@@ -597,10 +599,10 @@ func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
 	}
 	if len(request.Changes) > 0 {
 		candidate, err := yaml.Marshal(draft.local.root)
-		if err != nil || len(candidate) > setupFileLimit {
+		if err != nil || len(candidate) > setup.FileLimit {
 			return setupError(c, 400, "Invalid configuration YAML", nil)
 		}
-		if err = saveSetupFile(draft.path, draft.local.raw, candidate); err != nil {
+		if err = setup.SaveFile(draft.path, draft.local.raw, candidate); err != nil {
 			return setupReply(c, setupWriteFail(err))
 		}
 		draft, err = s.loadSetupDraft()
@@ -631,7 +633,7 @@ func (s *DevServer) getSetupYAMLCore(file string) (setupYAMLOut, error) {
 		return setupYAMLOut{}, newSetupFail(400, err.Error(), nil)
 	}
 	layer, err := setupLayerAt("", path, true)
-	if err != nil || projectSetupYAML(layer.root, "") != nil {
+	if err != nil || setup.ProjectYAML(layer.root, "") != nil {
 		return setupYAMLOut{}, newSetupFail(400, "Unable to display this YAML safely", nil)
 	}
 	var content []byte
@@ -665,16 +667,16 @@ func (s *DevServer) prepareSetupYAML(file, content, digest string) (*setupYAMLUp
 	if digest != setupDigest([]byte(path), layer.raw) {
 		return nil, 409, "Configuration changed. Reload it before saving."
 	}
-	candidate, err := setupYAML([]byte(content))
+	candidate, err := setup.ParseYAML([]byte(content))
 	if err != nil {
 		return nil, 400, err.Error()
 	}
-	projected, _ := setupYAML(layer.raw)
-	if err := projectSetupYAML(projected, ""); err != nil || restoreSetupYAML(candidate, layer.root, projected) != nil {
+	projected, _ := setup.ParseYAML(layer.raw)
+	if err := setup.ProjectYAML(projected, ""); err != nil || setup.RestoreYAML(candidate, layer.root, projected) != nil {
 		return nil, 400, "Unable to preserve masked values at their original positions"
 	}
 	out, err := yaml.Marshal(candidate)
-	if err != nil || len(out) > setupFileLimit {
+	if err != nil || len(out) > setup.FileLimit {
 		return nil, 400, "Invalid configuration YAML"
 	}
 	return &setupYAMLUpdate{path: path, raw: layer.raw, out: out}, 0, ""
@@ -688,7 +690,7 @@ type setupYAMLSaveIn struct {
 
 func (s *DevServer) postSetupYAML(c *fiber.Ctx) error {
 	var request setupYAMLSaveIn
-	if len(c.Body()) > setupFileLimit || !c.Is("json") || c.BodyParser(&request) != nil {
+	if len(c.Body()) > setup.FileLimit || !c.Is("json") || c.BodyParser(&request) != nil {
 		return setupError(c, 400, "Invalid configuration request", nil)
 	}
 	out, err := s.postSetupYAMLCore(request)
@@ -703,16 +705,15 @@ func (s *DevServer) postSetupYAMLCore(request setupYAMLSaveIn) (fiber.Map, error
 	if update == nil {
 		return nil, newSetupFail(status, msg, nil)
 	}
-	if err := saveSetupFile(update.path, update.raw, update.out); err != nil {
+	if err := setup.SaveFile(update.path, update.raw, update.out); err != nil {
 		return nil, setupWriteFail(err)
 	}
 	return fiber.Map{"digest": setupDigest([]byte(update.path), update.out)}, nil
 }
 
 func setupWriteFail(err error) error {
-	var failure *editorError
-	if errors.As(err, &failure) {
-		return newSetupFail(failure.status, failure.message, nil)
+	if errors.Is(err, setup.ErrChanged) {
+		return newSetupFail(409, err.Error(), nil)
 	}
 	return newSetupFail(500, "Unable to save configuration", nil)
 }
