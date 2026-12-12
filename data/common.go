@@ -351,55 +351,6 @@ func gapRecoverySymbol(symbols *orm.Catalog, exs *orm.Instrument) (*orm.Instrume
 	return resolved, nil
 }
 
-func (j *PairTFCache) fillLacksWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, subTfSecs int, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
-	if deps == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "gap recovery requires explicit runtime dependencies")
-	}
-	if err := deps.context().Err(); err != nil {
-		return nil, errs.New(errs.CodeCancel, err)
-	}
-	if deps.Symbols == nil {
-		return nil, errs.NewMsg(core.ErrInvalidSymbol, "runtime symbol state is required for gap recovery")
-	}
-	exs, err := gapRecoverySymbol(deps.Symbols, exs)
-	if err != nil {
-		return nil, err
-	}
-	if j.SubNextMS == 0 || j.SubNextMS >= startMS {
-		j.SubNextMS = max(j.SubNextMS, endMS)
-		return nil, nil
-	}
-	// 这里NextMS < startMS，出现了bar缺失，查询更新。
-	fetchTF := utils2.SecsToTF(subTfSecs)
-	tfMSecs := int64(j.TFSecs * 1000)
-	// Read the sub-bars of the bucket the first missing bar belongs to from where that bucket opens (before its
-	// label when a daily bar starts with a night session).
-	cal := deps.Symbols.Calendar(exs)
-	bigStartMS := cal.BarOpen(tfMSecs, cal.Align(tfMSecs, j.SubNextMS))
-	var preRows []*orm.DataSeries
-	_, preRows, err = autoFetchOhlcvWithRuntimeDeps(deps, exs, fetchTF, bigStartMS, startMS)
-	if err != nil {
-		return nil, err
-	}
-	var doneBars []*orm.DataSeries
-	j.WaitBar = nil
-	if len(preRows) > 0 {
-		fromTFMS := int64(subTfSecs * 1000)
-		var oldBars []*orm.DataSeries
-		oldBars, _, err = buildAggSeriesWithRuntimeDeps(deps, exs, j.TimeFrame, preRows,
-			tfMSecs, 0, nil, fromTFMS, false)
-		if err != nil {
-			return nil, err
-		}
-		if len(oldBars) > 0 {
-			j.WaitBar = oldBars[len(oldBars)-1]
-			doneBars = oldBars[:len(oldBars)-1]
-		}
-	}
-	j.SubNextMS = endMS
-	return doneBars, nil
-}
-
 func autoFetchOhlcvWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, tf string, startMS, endMS int64) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	if deps == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime data dependencies are required")

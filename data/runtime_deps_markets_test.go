@@ -228,7 +228,7 @@ func TestFeederReadsTheVenueOfItsMarket(t *testing.T) {
 // One watcher serves two markets: every pair is subscribed and admitted with the identity of its own market.
 func TestSeriesWatcherIdentityIsPerMarket(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	w := &SeriesWatcher{deps: f.deps, symbols: f.symbols, jobs: make(map[string]map[int32]*PairTFCache)}
+	w := &SeriesWatcher{deps: f.deps, symbols: f.symbols, jobs: make(map[string]map[int32]*WatchJob)}
 	for pair, want := range map[int32][2]string{
 		f.alphaIns.ID: {"alpha", banexg.MarketSpot},
 		f.betaIns.ID:  {"beta", banexg.MarketLinear},
@@ -251,8 +251,8 @@ func TestSeriesWatcherIdentityIsPerMarket(t *testing.T) {
 	}
 
 	// admission of spider messages
-	w.setJob("ohlcv", f.alphaIns.ID, &PairTFCache{TimeFrame: "1m", TFSecs: 60, exSymbol: f.alphaIns})
-	w.setJob("ohlcv", f.betaIns.ID, &PairTFCache{TimeFrame: "1m", TFSecs: 60, exSymbol: f.betaIns})
+	w.setJob("ohlcv", f.alphaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.alphaIns})
+	w.setJob("ohlcv", f.betaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.betaIns})
 	w.setPairIdentity(f.alphaIns.ID, "alpha", banexg.MarketSpot)
 	w.setPairIdentity(f.betaIns.ID, "beta", banexg.MarketLinear)
 	var got []string
@@ -268,8 +268,8 @@ func TestSeriesWatcherIdentityIsPerMarket(t *testing.T) {
 		w.onSpiderSeries(&utils.IOMsgRaw{Action: key, Data: raw})
 	}
 	push("uohlcv_alpha_spot_"+f.alphaIns.Symbol, f.alphaIns) // not watched as uohlcv: ignored
-	w.setJob(core.WsSubKLine, f.alphaIns.ID, &PairTFCache{TimeFrame: "1m", TFSecs: 60, exSymbol: f.alphaIns})
-	w.setJob(core.WsSubKLine, f.betaIns.ID, &PairTFCache{TimeFrame: "1m", TFSecs: 60, exSymbol: f.betaIns})
+	w.setJob(core.WsSubKLine, f.alphaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.alphaIns})
+	w.setJob(core.WsSubKLine, f.betaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.betaIns})
 	push(core.WsSubKLine+"_alpha_spot_"+f.alphaIns.Symbol, f.alphaIns)
 	push(core.WsSubKLine+"_beta_linear_"+f.betaIns.Symbol, f.betaIns)
 	push(core.WsSubKLine+"_alpha_spot_"+f.betaIns.Symbol, f.betaIns)    // beta's pair under alpha's identity

@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -1032,7 +1033,7 @@ type LiveProvider struct {
 	loopOnce              sync.Once
 	loopDone              chan struct{}
 	loopErr               *errs.Error
-	ingressLocks          sync.Map // sid -> *sync.Mutex, ordered feeder ingress
+	ingress               sync.Map // sid -> *ingressSlot, see live_ingress.go
 	revisions             liveSeriesRevisionLedger
 	revisionStreams       int
 	// cont holds the routes of locally stitched continuous instruments (live_continuous.go)
@@ -1392,6 +1393,10 @@ func makeOnSeriesMsg(p *LiveProvider) func(msg *SeriesMsg) {
 			p.leaveHandler()
 			return
 		}
+		if msg = p.assembleSource(exs, msg); msg == nil {
+			p.leaveHandler()
+			return
+		}
 		if msg.Interval < msg.TFSecs {
 			fireWsSeries(p, msg)
 		}
@@ -1425,8 +1430,8 @@ func (p *LiveProvider) deliverSeries(target seriesTarget, admittedAlready bool) 
 		}
 	}()
 	exs, msg, hold := target.ins, target.msg, target.hold
-	lockValue, _ := p.ingressLocks.LoadOrStore(exs.ID, &sync.Mutex{})
-	ingressLock := lockValue.(*sync.Mutex)
+	slot := p.ingressSlot(exs.ID)
+	ingressLock := &slot.lock
 	// Acquire before dispatch so socket arrival order is also feeder order.
 	ingressLock.Lock()
 	lockOwned := true
@@ -1453,35 +1458,25 @@ func (p *LiveProvider) deliverSeries(target seriesTarget, admittedAlready bool) 
 		handleNewRows(msg.Rows)
 		return
 	}
-	// The frequency of updates is lower than the bar cycle, and what is received may not be completed
+	// The frequency of updates is lower than the bar cycle, and what is received may not be completed: the gate
+	// decides which rows are finished (live_ingress.go).
 	// 更新频率低于bar周期，收到的可能未完成
-	lastIdx := len(msg.Rows) - 1
-	doneRows, lastRow := msg.Rows[:lastIdx], msg.Rows[lastIdx]
-	waitData := hold.getWaitData()
-	if waitData != nil && waitData.TimeMS < lastRow.TimeMS {
-		doneRows = append([]*orm.DataSeries{waitData}, doneRows...)
-		hold.setWaitData(nil)
+	states := hold.getStates()
+	finestSecs := 0
+	if msg.Interval <= 5 {
+		finestSecs = states[0].TFSecs
 	}
-	if len(doneRows) > 0 {
-		handleNewRows(doneRows)
-		return
-	}
-	if msg.Interval <= 5 && hold.getStates()[0].TFSecs >= 60 {
-		// The update is fast, and the cycle required is relatively long, so it is required to be considered complete when the next bar occurs (follow the above logic)
-		// 更新很快，需要的周期相对较长，则要求出现下一个bar时认为完成（走上面逻辑）
-		hold.setWaitData(lastRow.CloneWithExSymbol(exs))
-		return
-	}
-	// The frequency of updates is relatively low, or the proportion of the required cycle is large, and the approximate completion is considered complete
-	// 更新频率相对不高，或占需要的周期比率较大，近似完成认为完成
-	nowMS := p.deps.timeMS()
-	endLackSecs := int((exs.Calendar().BarEnd(tfMSecs, lastRow.TimeMS) - nowMS) / 1000)
-	if endLackSecs*2 < msg.Interval {
-		// The missing time is less than half of the update interval and is considered complete.
-		// 缺少的时间不足更新间隔的一半，认为完成。
-		handleNewRows([]*orm.DataSeries{lastRow})
-	} else {
-		hold.setWaitData(lastRow.CloneWithExSymbol(exs))
+	done := slot.gate.Admit(pipeline.GateInput{
+		Rows:         msg.Rows,
+		IntervalSecs: msg.Interval,
+		TFSecs:       msg.TFSecs,
+		FinestSecs:   finestSecs,
+		NowMS:        p.deps.timeMS(),
+		BarEnd:       func(timeMS int64) int64 { return exs.Calendar().BarEnd(tfMSecs, timeMS) },
+		Ins:          exs,
+	})
+	if len(done) > 0 {
+		handleNewRows(done)
 	}
 }
 

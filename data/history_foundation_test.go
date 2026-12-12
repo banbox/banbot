@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/data/pipeline"
 	"reflect"
 	"testing"
 
@@ -40,7 +41,7 @@ func (f *subscriptionKlineStub) DownIfNeed(*orm.Queries, banexg.BanExchange, *ut
 
 func (f *subscriptionKlineStub) SubTfs(tfs []string, _ bool) []string {
 	for _, tf := range tfs {
-		f.States = append(f.States, &PairTFCache{TimeFrame: tf, TFSecs: 3600})
+		f.States = append(f.States, &pipeline.BarAssembler{TimeFrame: tf, TFSecs: 3600})
 	}
 	return tfs
 }

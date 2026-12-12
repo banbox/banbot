@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/series"
 	"math"
 	"net"
@@ -150,7 +151,7 @@ func TestLiveProviderCloseWaitsForSocketHandler(t *testing.T) {
 type stubDataFeeder struct {
 	sid          int32
 	symbol       string
-	states       []*PairTFCache
+	states       []*pipeline.BarAssembler
 	warmLog      *[]string
 	onNewDataFn  func()
 	onNewDataErr *errs.Error
@@ -214,15 +215,13 @@ func (t *providerCallbackTracker) LeaveCallback() {
 
 func (f *stubDataFeeder) getSymbol() string { return f.symbol }
 func (f *stubDataFeeder) getSid() int32     { return f.sid }
-func (f *stubDataFeeder) getWaitData() *orm.DataSeries {
+func (f *stubDataFeeder) getStates() []*pipeline.BarAssembler {
 	if f.waitStarted != nil {
 		f.waitOnce.Do(func() { close(f.waitStarted) })
 		<-f.waitRelease
 	}
-	return nil
+	return f.states
 }
-func (f *stubDataFeeder) setWaitData(*orm.DataSeries) {}
-func (f *stubDataFeeder) getStates() []*PairTFCache   { return f.states }
 func (f *stubDataFeeder) onNewData(int64, []*orm.DataSeries) (bool, *errs.Error) {
 	if f.onNewDataFn != nil {
 		f.onNewDataFn()
@@ -631,7 +630,7 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 		return &stubDataFeeder{
 			sid:    ins.ID,
 			symbol: ins.Symbol,
-			states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
+			states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 		}, nil
 	}
 	provider := &LiveProvider{
@@ -641,7 +640,7 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 			deps: &RuntimeDeps{Symbols: testSymbols()},
 			holders: map[int32]IDataFeeder{1: &stubDataFeeder{
 				symbol: "BTC/USDT",
-				states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
+				states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 			}},
 			newFeeder: newFeeder,
 			wsSubs:    strat.NewState().WsJobs(nil),
@@ -935,23 +934,6 @@ func TestSortedTimeframesUsesDurationThenName(t *testing.T) {
 	}
 }
 
-func TestComparePairTFCacheUsesTimeframeTieBreak(t *testing.T) {
-	states := []*PairTFCache{
-		{TimeFrame: "4h", TFSecs: 14400},
-		{TimeFrame: "60m", TFSecs: 3600},
-		{TimeFrame: "1h", TFSecs: 3600},
-		{TimeFrame: "15m", TFSecs: 900},
-	}
-	slices.SortFunc(states, comparePairTFCache)
-	got := make([]string, len(states))
-	for i, state := range states {
-		got[i] = state.TimeFrame
-	}
-	if want := []string{"15m", "1h", "60m", "4h"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("timeframe states = %v, want %v", got, want)
-	}
-}
-
 // feederTestExchangeDeps binds a feeder to an explicit offline adapter; timeframe
 // subscription resolves its alignment offsets through this adapter only.
 func feederTestExchangeDeps(name, market string) *RuntimeDeps {
@@ -967,7 +949,7 @@ func TestSubTfsReusesStableMinimumAlias(t *testing.T) {
 		feeder := &Feeder{
 			Instrument: &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 			deps:       feederTestExchangeDeps("binance", banexg.MarketSpot),
-			States: []*PairTFCache{
+			States: []*pipeline.BarAssembler{
 				{TimeFrame: "900s", TFSecs: 900},
 				{TimeFrame: "15m", TFSecs: 900},
 			},
@@ -990,13 +972,13 @@ func TestDBSeriesFeederPhysicalConsumerAuthorization(t *testing.T) {
 
 	feeder.SubTfs([]string{"4h"}, false)
 	if feeder.Timeframe != "1h" || feeder.hour != nil || !feeder.allowPhysicalRead ||
-		feeder.physicalConsumerTimeframe != "4h" || len(feeder.States) != 2 || !feeder.States[0].physicalOnly {
+		feeder.physicalConsumerTimeframe != "4h" || len(feeder.States) != 2 || !feeder.States[0].PhysicalOnly {
 		t.Fatalf("4h physical loader state=%#v timeframe=%q hour=%v physical=%v consumer=%q",
 			feeder.States, feeder.Timeframe, feeder.hour, feeder.allowPhysicalRead, feeder.physicalConsumerTimeframe)
 	}
 
 	feeder.SubTfs([]string{"1h"}, true)
-	if feeder.allowPhysicalRead || feeder.physicalConsumerTimeframe != "" || feeder.States[0].physicalOnly {
+	if feeder.allowPhysicalRead || feeder.physicalConsumerTimeframe != "" || feeder.States[0].PhysicalOnly {
 		t.Fatalf("explicit 1h retained physical authorization: physical=%v consumer=%q state=%#v",
 			feeder.allowPhysicalRead, feeder.physicalConsumerTimeframe, feeder.States[0])
 	}

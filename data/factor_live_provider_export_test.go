@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/data/pipeline"
 	"sync"
 	"testing"
 
@@ -65,7 +66,7 @@ func NewFactorLiveGenerationHarness(deps *RuntimeDeps) (*FactorLiveGenerationHar
 			feeder := &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, tfBars: map[string][]*orm.DataSeries{}}}
 			for _, tf := range tfs {
 				seconds, _ := utils2.TFToSecSafe(tf)
-				feeder.States = append(feeder.States, &PairTFCache{TimeFrame: tf, TFSecs: seconds})
+				feeder.States = append(feeder.States, &pipeline.BarAssembler{TimeFrame: tf, TFSecs: seconds})
 			}
 			return &generationWarmupFeeder{SeriesFeeder: feeder, harness: h, index: index}, nil
 		}
@@ -153,7 +154,7 @@ func FactorLiveProviderFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.I
 	t.Helper()
 	p := &LiveProvider{Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{}}, deps: deps, symbols: deps.Symbols}
 	for _, symbol := range symbols {
-		p.setHolder(symbol.ID, &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: map[string][]*orm.DataSeries{}, States: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "1h", TFSecs: 3600}}}})
+		p.setHolder(symbol.ID, &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: map[string][]*orm.DataSeries{}, States: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "1h", TFSecs: 3600}}}})
 	}
 	onMessage := makeOnSeriesMsg(p)
 	t.Cleanup(func() { _ = p.Stop(); p.Join() })

@@ -3,6 +3,7 @@ package data
 import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
@@ -55,7 +56,7 @@ func TestLiveKlineSubscriptionsInstallDeclaredFieldsBeforeWarming(t *testing.T) 
 	p := &LiveProvider{catalog: NewDataSourceCatalog(), deps: deps, symbols: state, Provider: Provider[IDataFeeder]{deps: deps, holders: make(map[int32]IDataFeeder), wsSubs: deps.Strategies.WsJobs(state)}}
 	p.newFeeder = func(_ *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 		for _, tf := range tfs {
-			feeder.States = append(feeder.States, &PairTFCache{TimeFrame: tf, TFSecs: utils2.TFToSecs(tf)})
+			feeder.States = append(feeder.States, &pipeline.BarAssembler{TimeFrame: tf, TFSecs: utils2.TFToSecs(tf)})
 		}
 		feeder.hour = &TfSeriesLoader{}
 		return feeder, nil
