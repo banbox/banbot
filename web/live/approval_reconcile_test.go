@@ -307,3 +307,26 @@ func TestApprovalReconcileOrderTargets(t *testing.T) {
 		t.Fatalf("rejected evidence concluded %q", status)
 	}
 }
+
+// A reader may hold a record that says "dispatching" from before the dispatch finished: the goroutine commits the
+// receipt and then leaves the active set. Judging that stale copy against the active set reported a finished
+// dispatch as interrupted; the status must come from the current row.
+func TestApprovalViewOfStaleDispatchingRecordUsesCurrentRow(t *testing.T) {
+	_, h := liveMCPTestApp(t, liveApprovalTestConfig())
+	a := h.approvals
+	stale := claimApprovalFixture(t, h, "fedcba9876543210fedcba9876543210", "pause_entries")
+	if status, reason := a.operationStatus(stale); status != "unknown" || reason != "dispatch_interrupted" {
+		t.Fatalf("a dispatching row without a running dispatch is interrupted: %s %s", status, reason)
+	}
+	done := stale
+	done.Status, done.CompletedAtMS = "succeeded", time.Now().UnixMilli()
+	if err := a.store.transition(done, "dispatching", nil); err != nil {
+		t.Fatal(err)
+	}
+	if status, reason := a.operationStatus(stale); status != "succeeded" || reason != "" {
+		t.Fatalf("stale dispatching copy of a finished approval: %s %s", status, reason)
+	}
+	if view := a.view(stale); view["status"] != "succeeded" || view["completed_at_ms"] == nil {
+		t.Fatalf("view of a stale copy: %v", view)
+	}
+}

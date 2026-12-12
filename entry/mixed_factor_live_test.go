@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -222,6 +223,24 @@ func (*automaticMixedLiveExchange) GetLeverage(string, float64, string) (float64
 	return 1, 1
 }
 
+// lockedBuffer is the factor engine's output sink, read by the test while the engine still writes.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
 func TestMixedLiveAutomaticBindingRunsBothEnginesOutsideFactorUniverse(t *testing.T) {
 	testMixedLiveAutomaticBinding(t, false)
 }
@@ -332,7 +351,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy("automatic-live-ts") })
 	sourceJoined := make(chan struct{})
-	var output bytes.Buffer
+	var output lockedBuffer
 	err = data.RegisterDataSourceFactory(name, func() data.DataSource {
 		return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*strat.DataSub, sink data.DataSink) error {
 			defer close(sourceJoined)
@@ -365,12 +384,26 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 					return err
 				}
 			}
-			exchange.mu.Lock()
-			tsFilled := exchange.positions["ASSET1/USD:USD"] != 0
-			csFilled := exchange.positions["ASSET2/USD:USD"] != 0 && exchange.positions["ASSET3/USD:USD"] != 0
-			exchange.mu.Unlock()
-			if callbacks.Load() != 1 || !tsFilled || !csFilled || output.Len() == 0 {
-				return fmt.Errorf("both engines did not execute: TS callbacks=%d ts=%v cs=%v output=%d", callbacks.Load(), tsFilled, csFilled, output.Len())
+			// Both engines trade asynchronously (the Hub poll, the decision interval, the order latency): wait for
+			// their effects at the venue instead of assuming they landed a few milliseconds after the last bar.
+			var tsFilled, csFilled bool
+			settled := time.NewTimer(8 * time.Second)
+			defer settled.Stop()
+			for {
+				exchange.mu.Lock()
+				tsFilled = exchange.positions["ASSET1/USD:USD"] != 0
+				csFilled = exchange.positions["ASSET2/USD:USD"] != 0 && exchange.positions["ASSET3/USD:USD"] != 0
+				exchange.mu.Unlock()
+				if callbacks.Load() == 1 && tsFilled && csFilled && output.Len() != 0 {
+					break
+				}
+				select {
+				case <-time.After(5 * time.Millisecond):
+				case <-settled.C:
+					return fmt.Errorf("both engines did not execute: TS callbacks=%d ts=%v cs=%v output=%d", callbacks.Load(), tsFilled, csFilled, output.Len())
+				case <-sourceCtx.Done():
+					return sourceCtx.Err()
+				}
 			}
 			cancel()
 			<-sourceCtx.Done()

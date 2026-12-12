@@ -106,6 +106,16 @@ func factorKlineStorageFixture(t *testing.T, minute int64) (*orm.Storage, *atomi
 						return
 					}
 					sql := strings.TrimSpace(query.String)
+					if sql == "-- ping" {
+						// pgxpool pings a connection that sat idle for over a second before reusing it;
+						// a loaded machine makes that happen between two fixture queries
+						backend.Send(&pgproto3.EmptyQueryResponse{})
+						backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+						if err := backend.Flush(); err != nil {
+							return
+						}
+						continue
+					}
 					var fields []pgproto3.FieldDescription
 					var rows [][][]byte
 					if adjustmentStamp.MatchString(sql) {
@@ -352,5 +362,19 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 	case <-serverDone:
 	case <-time.After(time.Second):
 		t.Fatal("spider fixture not joined")
+	}
+}
+
+// pgxpool pings a connection that idled for over a second before it hands it out again, which a loaded machine
+// makes happen between two fixture queries: the fixture must answer the ping.
+func TestFactorKlineStorageFixtureAnswersPoolPing(t *testing.T) {
+	storage, _ := factorKlineStorageFixture(t, time.Now().UnixMilli()/60000*60000)
+	conn, err := storage.Pool().Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if err := conn.Conn().Ping(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }

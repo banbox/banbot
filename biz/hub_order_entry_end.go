@@ -85,7 +85,7 @@ func (m *HubOrderMgr) captureEntryEndLocked(lot *hubProjectedLot, accepted execu
 // entryEndedLocked reports whether the lot's entry is over without any fill,
 // judged on the latest owner definition (k is the lot key).
 func (m *HubOrderMgr) entryEndedLocked(k string, lot *hubProjectedLot, held int64) bool {
-	if lot.Entered != 0 || lot.Exited != 0 || held != 0 {
+	if lot.Provisional || lot.Entered != 0 || lot.Exited != 0 || held != 0 {
 		return false
 	}
 	p, active := m.pending[k]

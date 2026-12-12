@@ -408,7 +408,25 @@ func (r approvalRecord) command() biz.RemoteCommand {
 	return cmd
 }
 
+// settled returns r, re-read from the store when it says "dispatching" although no dispatch goroutine is
+// running. The record a caller holds may predate the end of a dispatch that finished since: the goroutine commits
+// the receipt first and only then leaves a.active, so a missing goroutine observed now makes the store's current
+// row final, and a row that still reads "dispatching" is a really interrupted dispatch.
+func (a *liveApprovals) settled(r approvalRecord) approvalRecord {
+	if r.Status != "dispatching" {
+		return r
+	}
+	if _, running := a.active.Load(r.ID); running {
+		return r
+	}
+	if current, err := a.store.get(r.Node, r.Account, r.ID); err == nil {
+		return current
+	}
+	return r
+}
+
 func (a *liveApprovals) operationStatus(r approvalRecord) (string, string) {
+	r = a.settled(r)
 	status, reason := r.Status, r.Reason
 	if status == "pending" && time.Now().UnixMilli() >= r.ExpiresAtMS {
 		status = "expired"
@@ -422,6 +440,7 @@ func (a *liveApprovals) operationStatus(r approvalRecord) (string, string) {
 }
 
 func (a *liveApprovals) view(r approvalRecord) map[string]any {
+	r = a.settled(r)
 	status, reason := a.operationStatus(r)
 	view := map[string]any{"id": r.ID, "node": r.Node, "account": r.Account, "action": r.Action, "applicant": r.Applicant,
 		"status": status, "created_at_ms": r.CreatedAtMS, "expires_at_ms": r.ExpiresAtMS, "preview": r.Preview}

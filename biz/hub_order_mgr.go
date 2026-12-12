@@ -700,7 +700,7 @@ func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq,
 				k := hubLotKey(cmd.Pending.Strategy, cmd.Pending.Lot)
 				lot := m.journal.Lots[k]
 				if lot == nil {
-					lot = &hubProjectedLot{Record: execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: cmd.Pending.Strategy, Lot: cmd.Pending.Lot}, Metadata: *cmd.Pending.Metadata}}
+					lot = &hubProjectedLot{Record: execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: cmd.Pending.Strategy, Lot: cmd.Pending.Lot}, Metadata: *cmd.Pending.Metadata}, Provisional: true}
 					m.journal.Lots[k] = lot
 				}
 

@@ -24,6 +24,11 @@ func TestLiveFakeVenueRefusedEntryIsNotRetried(t *testing.T) {
 		_ = job.OpenOrder(&strat.EnterReq{Tag: "btc", Amount: 1})
 	})
 	// the refusal reaches the strategy once, typed, as the next bar starts
+	// "no open order" is also true before the order exists, so wait for the typed refusal itself: the projection
+	// counts it just before it queues EvtOrderRejected for the next bar.
+	fvEventually(t, "the refusal to reach the strategy state", func() bool {
+		return len(v.createLog()) >= 1 && rt.env.deps.Strategies.RejectCounts()[execution.RejectVenueRefused] >= 1
+	})
 	fvEventually(t, "the refused entry to end", func() bool {
 		return len(fvOpenOrders(rt, fvAccCrypt)) == 0 || fvOpenOrders(rt, fvAccCrypt)[0].Status >= ormo.InOutStatusFullExit
 	})
@@ -182,5 +187,20 @@ func TestLiveFakeVenueRollOldLegRefusedIsNotResentInALoop(t *testing.T) {
 	}
 	if sells > 2 {
 		t.Fatalf("a refused old-leg close was resent %d times within the roll bars", sells)
+	}
+}
+
+// A lot the manager created right after submitting an entry has no owner event yet, and a projection page fetched
+// before the submission can still be applied after it. Such a page shows no pending definition for the lot, which
+// must not read as an ended entry (it would end the order with a generic cause and hide the typed refusal).
+func TestHubProvisionalLotIsNotAnEndedEntry(t *testing.T) {
+	m := &HubOrderMgr{pending: map[string]execution.PendingDefinition{}}
+	lot := &hubProjectedLot{Provisional: true}
+	if m.entryEndedLocked("k", lot, 0) || m.markEntryEndLocked("k", lot, 0) || lot.EndNotified {
+		t.Fatalf("a provisional lot was reported ended: %+v", lot)
+	}
+	lot.Provisional = false
+	if !m.entryEndedLocked("k", lot, 0) {
+		t.Fatal("a replayed lot without a pending definition and without fills is an ended entry")
 	}
 }

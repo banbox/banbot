@@ -161,6 +161,15 @@ func runtimeKlineStorage(t *testing.T, price int) *orm.Storage {
 						return
 					}
 					sql := strings.Join(strings.Fields(query.String), " ")
+					if sql == "-- ping" {
+						// pgxpool pings a connection that sat idle for over a second before reusing it
+						backend.Send(&pgproto3.EmptyQueryResponse{})
+						backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+						if err := backend.Flush(); err != nil {
+							return
+						}
+						continue
+					}
 					if runtimeKlineDownloadSQL(backend, sql) {
 						if err := backend.Flush(); err != nil {
 							return

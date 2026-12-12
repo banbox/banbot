@@ -137,7 +137,9 @@ func (s *StratJob) currentPrice(side string) float64 {
 			return price
 		}
 	}
-	if s != nil && s.Env != nil {
+	// A data-only job (OnData over a custom source) has no kline environment; with no live price either, the
+	// price is unknown (-1) and the caller refuses a sizing that needs it.
+	if s != nil && s.Env != nil && s.Env.Close != nil {
 		return s.Env.Close.Get(0)
 	}
 	return -1

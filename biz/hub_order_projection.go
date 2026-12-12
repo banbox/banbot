@@ -19,7 +19,11 @@ import (
 
 type hubProjectedLot struct {
 	// Archived is set once the closed order was copied to the trades database.
-	Archived                                               bool `json:",omitempty"`
+	Archived bool `json:",omitempty"`
+	// Provisional marks a lot the manager created itself right after submitting an entry (no replayed owner event
+	// yet). A page fetched before the submission may still be applied after it, and shows no pending definition for
+	// the lot; that is not an ended entry. The first replayed event of the lot clears the mark.
+	Provisional                                            bool `json:",omitempty"`
 	Terminal                                               bool
 	Record                                                 execution.TimeSeriesProjectionRecord
 	Entered, Exited                                        int64
@@ -331,6 +335,9 @@ func (m *HubOrderMgr) poll(restore bool) error {
 				if lot == nil {
 					lot = &hubProjectedLot{Record: record}
 					m.journal.Lots[k] = lot
+				} else if lot.Provisional {
+					lot.Provisional = false
+					lot.Record = record
 				} else if event.Kind == "StrategyAccepted" {
 					lot.Record = record
 				}

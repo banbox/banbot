@@ -59,3 +59,12 @@ func TestStratJobCloseOrdersNilReq(t *testing.T) {
 		t.Fatal("closeOrders(nil) must return an error")
 	}
 }
+
+// A data-only job (OnData over a custom source) owns a BarEnv without kline series. Without a live price its
+// current price is unknown, not a nil dereference of the missing close series.
+func TestCurrentPriceOfDataOnlyJobWithoutPriceIsUnknown(t *testing.T) {
+	job := &StratJob{Env: &ta.BarEnv{}}
+	if got := job.currentPrice("buy"); got != -1 {
+		t.Fatalf("price of a data-only job without a live price: %v", got)
+	}
+}

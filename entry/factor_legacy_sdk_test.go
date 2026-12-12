@@ -64,6 +64,9 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 	}
 	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
 	manager := biz.GetOdMgrWithState(rt.Trading, "default")
+	// The Hub order manager polls and journals into dir/robot until it is cleaned up; stop it before the
+	// deferred hub and account shutdown and long before t.TempDir is removed.
+	defer manager.CleanUp()
 	symbol := &orm.Instrument{ID: 1, Symbol: i.ID}
 	od, orderErr := manager.EnterOrder(symbol, "ws", &strat.EnterReq{StratName: "legacy", Tag: "fresh", Amount: 1})
 	if orderErr != nil {

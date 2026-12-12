@@ -233,6 +233,10 @@ func TestStartAPIWithDepsRejectsMissingRuntimeState(t *testing.T) {
 
 func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 	t.Helper()
+	// t.TempDir registers the removal of the test's temp root on its first call only. Cleanups run last-in
+	// first-out, so touching it here, before the state's Stop is registered, guarantees the removal happens after
+	// the state stopped even when the test asks for its TempDir later (linkTestApp, ...).
+	t.TempDir()
 	state, err := core.NewState(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +245,7 @@ func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 	// <data dir>/logs every 100 ms until the state exits). A test that drops it leaves the writer running into
 	// the removal of t.TempDir (`directory not empty`, or a recreated directory), the flake of the kill-switch and
 	// approval tests under load. Cleanups run last-in first-out: the state stops, and drains its audit queue,
-	// before a TempDir created earlier in the test is removed.
+	// before the temp root (registered above) is removed.
 	t.Cleanup(state.Stop)
 	accounts := map[string]*config.AccountConfig{"acc": {}}
 	return &biz.RuntimeDeps{

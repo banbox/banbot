@@ -173,7 +173,9 @@ func submitMaintenanceHTTP(t *testing.T, s *DevServer, args map[string]any) main
 	}
 	req := httptest.NewRequest(http.MethodPost, "/data_tools", strings.NewReader(string(raw)))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
+	// fiber's default 1s Test timeout fails a submission that creates the task database and its lock files when the
+	// machine is loaded; the submission itself does not wait on anything, so the go test deadline is the only bound.
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

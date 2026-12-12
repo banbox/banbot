@@ -236,7 +236,11 @@ func (h *apiHandlers) approveAndDispatch(c *fiber.Ctx, record approvalRecord) er
 	record.Status = "dispatching"
 	limits := approvalDispatchLimits{Window: approvalWindow, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight,
 		MaxCumulative: rule.MaxCumulative, DailyCalls: rule.DailyMaxCalls, DailyNotional: rule.DailyMaxNotional}
+	// The goroutine is registered before the claim commits: a reader that finds "dispatching" in the store must
+	// also find the dispatch running, or it reports an interrupted dispatch.
+	a.active.Store(record.ID, true)
 	if err := a.store.transition(record, "pending", &limits); err != nil {
+		a.active.Delete(record.ID)
 		_ = guard.Close()
 		<-a.dispatchSlots
 		if errors.Is(err, errApprovalLimit) {
@@ -245,7 +249,6 @@ func (h *apiHandlers) approveAndDispatch(c *fiber.Ctx, record approvalRecord) er
 		return approvalHTTPError(err)
 	}
 	h.notifyApproval("approved", record, "approved by "+record.Approver+", dispatching")
-	a.active.Store(record.ID, true)
 	a.workers.Add(1)
 	go h.dispatchApproval(record, guard)
 	claimed, err := a.store.get(record.Node, record.Account, record.ID)
