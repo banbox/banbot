@@ -1,6 +1,6 @@
 # banbot Cross-Sectional Factor / Multi-Factor Strategy Knowledge Base
 
-Scope: `engine: factor` cross-sectional factors, multi-factor combination, portfolio construction, research, replay, live trading, settlement. Prerequisite: the time-series strategy doc has been read (DataSeries/Kline, banexg types, common config, banta); not repeated here. For pairs statistical arbitrage see the statarb doc. Baseline: banbot v0.7.6.
+Scope: `engine: factor` cross-sectional factors, multi-factor combination, portfolio construction, research, replay, live trading, settlement. Prerequisite: the time-series strategy doc has been read (DataSeries/Kline, banexg types, common config, banta); not repeated here. For pairs statistical arbitrage see the statarb doc. Baseline: banbot v1.0.0-beta.1.
 
 ## 0. Overview
 
@@ -34,7 +34,7 @@ Entry points: cross-symbol ranking/neutralization/multi-factor/unified rebalanci
 | `initial_nav` | Strategy initial NAV (positive); defaults to `wallet_amounts[manifest.currency]`, else 10000; then multiplied by `capital_weight` |
 | `max_records` | Max records per batch, default 100000; overridden by `data.max_records` |
 | `expressions` `combo` `decision` `research` `portfolio` `manifest` `snapshot` | See section 2, 1.4-1.6, 4.2, 1.9 |
-| `pairs` `time_range` `stake_currency` | Same as common config; in storage replay, strategy-level `pairs` determines the static symbol pool |
+| `pairs` `time_range` `base_currency` | Same as common config; in storage replay, strategy-level `pairs` determines the static symbol pool |
 
 Validation behavior:
 - Root-level appearance (case/underscore-insensitive) of `artifact_path definition expressions computation_context mode chunks max_records max_pending decision_interval decision_delay_ms latency_ms expiry_ms label_wait_ms snapshot factor combo manifest strategy_id account_id initial_nav account_initial_nav prices funding_source` reports `not a unified YAML configuration field`; `config` inside an entry reports `unknown advanced field`.
@@ -61,7 +61,7 @@ Validation behavior:
 - `order_mode`: `local` (default) | `exchange_first`; `protection_mode`: `software` | `native_preferred` (by default only `exchange_first` prefers native); `near_limit_bps` in [0,10000], 0 is treated as 10.
 - `store` + `sender_lease_dir`: Events persistent paper ledger (SQLite), must be paired; `history` see 7.3; `live_provider`, `hub_socket` see 7.4.
 - Risk fields are **absolute settlement-currency amounts** (not leverage multiples): `margin_rate` in (0,1], `max_account_margin`, `max_virtual_gross` (account exposure cap), `strategy_gross_limit` (strategy exposure cap) (non-negative decimal). For Events archive replay these four and `instruments` must be explicit (otherwise `paper execution requires instrument units and risk limits`); Events storage replay defaults: `margin_rate=1/leverage` (root `leverage`, default 1), `max_account_margin=account NAV`, `max_virtual_gross=account NAV x leverage`, `strategy_gross_limit=strategy NAV x leverage`, and `instruments` are derived from exchange market metadata (settlement currency must equal `manifest.currency`).
-- `instruments`: key is a numeric SID, value `id, version, valuation(linear_perpetual|spot|cash_european_option), settlement_currency, quantity_step, contract_size, price_tick, money_scale(0-18), min_steps(>=0), min_notional(>=0)`; options add `option: {underlying_id, right(call|put), strike, expiry_ms, underlying_stress_max}` (all must be positive; `underlying_id` must not equal its own `id`). `spot` reserves 100% notional cash/collateral, forbids shorting, and never accrues perpetual funding (replay only; rejected in live Trade). `id` must equal the name of that SID in `snapshot.sid_map` (archive default `sid:<N>`, storage uses exchange symbol) and be unique, `settlement_currency` must equal `manifest.currency`; in Events/live every SID in Investable and Tracked must have units. Declaring `extra_markets: [spot]` at root allows storage replay to mix `spot` (`BASE/QUOTE`) and `linear` (`BASE/QUOTE:USDT`) symbols on the same exchange while subscribing and settling `funding_policy: storage` funding only on perpetual legs.
+- `instruments`: key is a numeric SID, value `id, version, valuation(linear_perpetual|spot|cash_european_option), settlement_currency, quantity_step, contract_size, price_tick, money_scale(0-18), min_steps(>=0), min_notional(>=0)`; options add `option: {underlying_id, right(call|put), strike, expiry_ms, underlying_stress_max}` (all must be positive; `underlying_id` must not equal its own `id`). `spot` reserves 100% notional cash/collateral, forbids shorting, and never accrues perpetual funding (replay only; rejected in live Trade). `id` must equal the name of that SID in `snapshot.sid_map` (archive default `sid:<N>`, storage uses exchange symbol) and be unique, `settlement_currency` must equal `manifest.currency`; in Events/live every SID in Investable and Tracked must have units. Declaring a spot market and a linear perpetual market separately under root `markets` allows storage replay to mix `spot` (`BASE/QUOTE`) and `linear` (`BASE/QUOTE:USDT`) symbols on the same exchange while subscribing and settling `funding_policy: storage` funding only on perpetual legs.
 
 Minimal Events archive replay example: `execution: {mode: events, funding_policy: explicit-zero, margin_rate: 0.1, max_account_margin: 10000, max_virtual_gross: 20000, strategy_gross_limit: 20000, instruments: {1: {id: "sid:1", version: v1, valuation: linear_perpetual, settlement_currency: USDT, quantity_step: '0.01', contract_size: '1', price_tick: '0.01', money_scale: 8}}}` (one entry per SID, decimals as strings; prices in the archive must be integer multiples of 0.01).
 
@@ -109,7 +109,7 @@ Visible when `max(AvailableAt, IngestedAt) <= current time` and `EventTime <= Gr
 
 `manifest` allowed keys `currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs{fee_rate,slippage_rate,funding_policy} snapshots` (`fee_rate`/`slippage_rate` non-negative, default 0).
 
-- `currency`, `code_revision`, `costs.fee_rate/slippage_rate`: **user value is used** (defaults: `stake_currency[0]`, else `USD`; `code_revision` = banbot version).
+- `currency`, `code_revision`, `costs.fee_rate/slippage_rate`: **user value is used** (defaults: `base_currency`, else `USD`; `code_revision` = banbot version).
 - `parameters` is merged with `params`, `params` wins on same name; `portfolio` is layered field by field: default -> `params.k` -> `manifest.portfolio` -> `portfolio` block (later wins).
 - `labels`: overridden if `research.labels` is written (including `[]`); `costs.funding_policy`: overridden if `execution.funding_policy` is present, otherwise derived from the archive.
 - `combo`, `factor_plan_hash`, `universe_version`, `static_universe`, `visibility_policy`: **always overridden** (from the actual combination/plan/`snapshot`); `execution_mode`, `latency_assumption` always overridden by the runner; `snapshots` appends archive SHA-256 references.
@@ -438,7 +438,7 @@ Cold-history SQLite archive, Events only: after resolution the path must be abso
 ### 7.4 Live (`trade`)
 
 - Live YAML **does no archive/storage derivation**, must be explicit: `prices` (event|1m), `snapshot` (`universe`, `sid_map`, `source_versions`, non-empty `visibility_policy`; `universe.version` non-empty), `instruments` (`id` must equal the `sid_map` name), the four risk limits, `funding_policy` (`explicit-zero` (requires verified absence of funding obligations) | `required-stream` (requires `funding_source`)). `archive/chunks`, `history`, `paper_fill_model`, `source_event_decisions`, options, terminal-settlement stream, and history IC methods are rejected at validation.
-- `live_provider` (priority `--live-provider` > `accounts.<name>` > `execution` > default): default/`banexg`/`hub` = **Hub mode**: a separate `banbot hub` process holds credentials, the bot connects via Unix socket (`execution.hub_socket`, default `<datadir>/execution/hub.sock`) and only does public market data and computation; requires `env` to be `prod` or `dry_run` and `market_type: linear`, `dry_run` requires `funding_policy: explicit-zero`; Hub and embedded providers cannot be mixed, embedded does not allow `dry_run`. Other names must be registered by calling `entry.RegisterFactorLiveBinding(name, factory)` (otherwise `unsupported live capability`); the factory provides Banexg transport, symbol metadata, publish/revision mapping and a funding validator, and `store`/`sender_lease_dir` must be absolute paths.
+- `live_provider` (priority `--live-provider` > `accounts.<name>` > `execution` > default): default/`banexg`/`hub` = **Hub mode**: a separate `banbot hub` process holds credentials, the bot connects via Unix socket (`execution.hub_socket`, default `<datadir>/execution/hub.sock`) and only does public market data and computation; requires `env` to be `prod` or `dry_run` and a linear perpetual market (`markets.<label>.type: linear`), `dry_run` requires `funding_policy: explicit-zero`; Hub and embedded providers cannot be mixed, embedded does not allow `dry_run`. Other names must be registered by calling `entry.RegisterFactorLiveBinding(name, factory)` (otherwise `unsupported live capability`); the factory provides Banexg transport, symbol metadata, publish/revision mapping and a funding validator, and `store`/`sender_lease_dir` must be absolute paths.
 - Built-in banexg embedded binding (non-Hub path): `env: prod`; linear perpetuals only (`Linear && Swap`, units step/tick/contract size/precision must match exchange metadata, `min_steps`/`min_notional` not lower than the exchange); one-way net positions only (hedge positions rejected); `funding_policy` must be `required-stream` and the exchange must have authoritative funding cash capability. Missing capabilities fail directly, no degradation, no fallback to paper.
 - Existing positions must first have ledger attribution and startup reconciliation; `InitialNAV` does not deposit into the real account; account/strategy/currency identity is validated against the committed checkpoint.
 
@@ -456,7 +456,7 @@ Cold-history SQLite archive, Events only: after resolution the path must be abso
 Momentum + low-volatility expressions, Weights backtest, archive input (`banbot backtest --no-default --mode weights --config s.yml --out res`):
 
 ```yaml
-stake_currency: [USDT]
+base_currency: USDT
 wallet_amounts: {USDT: 10000}
 execution: {mode: weights, funding_policy: explicit-zero}
 run_policy:
@@ -486,7 +486,7 @@ run_policy:
         weights: {momentum: 0.7, low_vol: 0.3}
 ```
 
-- Storage replay: remove `archive`, add `exchange: {name: binance}`, `pairs`, `timerange: 20240101-20240601`, `data: {pit_policy: static-approximation}`.
+- Storage replay: remove `archive`, add `markets: {crypto: {venue: binance, type: linear, kind: perp, quote: USDT}}`, `pairs`, `timerange: 20240101-20240601`, `data: {pit_policy: static-approximation}`.
 - Research: remove `research: {labels: []}`; lifecycle/cohorts: replace `portfolio` with the 4.2 example.
 
 ## 10. Capability Boundaries

@@ -1,6 +1,6 @@
 # banbot 截面因子 / 多因子策略知识库
 
-范围：`engine: factor` 的截面因子、多因子合成、组合构建、研究、回放、实盘、结算。前提：已读时序策略文档（DataSeries/Kline、banexg 类型、通用配置、banta），本文不重复；配对统计套利见统计套利文档。基准 banbot v0.7.6。
+范围：`engine: factor` 的截面因子、多因子合成、组合构建、研究、回放、实盘、结算。前提：已读时序策略文档（DataSeries/Kline、banexg 类型、通用配置、banta），本文不重复；配对统计套利见统计套利文档。基准 banbot v1.0.0-beta.1。
 
 ## 0. 总览
 
@@ -34,7 +34,7 @@
 | `initial_nav` | 策略初始 NAV（正数）；缺省 `wallet_amounts[manifest.currency]`，无则 10000；再乘 `capital_weight` |
 | `max_records` | 每批最大记录数，缺省 100000；被 `data.max_records` 覆盖 |
 | `expressions` `combo` `decision` `research` `portfolio` `manifest` `snapshot` | 见第 2 节、1.4–1.6、4.2、1.9 |
-| `pairs` `time_range` `stake_currency` | 同通用配置；存储回放中策略级 `pairs` 决定静态标的池 |
+| `pairs` `time_range` `base_currency` | 同通用配置；存储回放中策略级 `pairs` 决定静态标的池 |
 
 校验行为：
 - 根级出现（忽略大小写/下划线）`artifact_path definition expressions computation_context mode chunks max_records max_pending decision_interval decision_delay_ms latency_ms expiry_ms label_wait_ms snapshot factor combo manifest strategy_id account_id initial_nav account_initial_nav prices funding_source` 报 `not a unified YAML configuration field`；条目内 `config` 报 `unknown advanced field`。
@@ -61,7 +61,7 @@
 - `order_mode`：`local`（默认）|`exchange_first`；`protection_mode`：`software`|`native_preferred`（缺省仅 `exchange_first` 偏向 native）；`near_limit_bps`∈[0,10000]，0 视为 10。
 - `store` + `sender_lease_dir`：Events 持久化纸面账本（SQLite），必须成对；`history` 见 7.3；`live_provider`、`hub_socket` 见 7.4。
 - 风险字段为**绝对结算币金额**（非杠杆倍数）：`margin_rate`∈(0,1]、`max_account_margin`、`max_virtual_gross`（账户敞口上限）、`strategy_gross_limit`（策略敞口上限）（非负 decimal）。Events 归档回放这四项与 `instruments` 必须显式（缺则 `paper execution requires instrument units and risk limits`）；Events 存储回放缺省：`margin_rate=1/leverage`（根 `leverage`，缺省 1）、`max_account_margin=账户NAV`、`max_virtual_gross=账户NAV×leverage`、`strategy_gross_limit=策略NAV×leverage`，`instruments` 由交易所市场元数据推导（结算币须等于 `manifest.currency`）。
-- `instruments`：键为数字 SID，值 `id, version, valuation(linear_perpetual|spot|cash_european_option), settlement_currency, quantity_step, contract_size, price_tick, money_scale(0–18), min_steps(≥0), min_notional(≥0)`，期权加 `option: {underlying_id, right(call|put), strike, expiry_ms, underlying_stress_max}`（均须正；`underlying_id` 不得等于自身 `id`）。`spot` 按 100% 名义占用现金/保证金、禁止做空且不参与永续资金费（仅回放支持，实盘拒绝）。`id` 须等于该 SID 在 `snapshot.sid_map` 的名字（归档默认 `sid:<N>`，存储为交易所符号）且互不重复，`settlement_currency` 须等于 `manifest.currency`；Events/实盘中 Investable 与 Tracked 的每个 SID 都须有单位。根配置声明 `extra_markets: [spot]` 时，存储回放可混合订阅并执行同交易所的 `spot`（`BASE/QUOTE`）与 `linear`（`BASE/QUOTE:USDT`）标的，且 `funding_policy: storage` 仅对合约腿订阅和结算资金费。
+- `instruments`：键为数字 SID，值 `id, version, valuation(linear_perpetual|spot|cash_european_option), settlement_currency, quantity_step, contract_size, price_tick, money_scale(0–18), min_steps(≥0), min_notional(≥0)`，期权加 `option: {underlying_id, right(call|put), strike, expiry_ms, underlying_stress_max}`（均须正；`underlying_id` 不得等于自身 `id`）。`spot` 按 100% 名义占用现金/保证金、禁止做空且不参与永续资金费（仅回放支持，实盘拒绝）。`id` 须等于该 SID 在 `snapshot.sid_map` 的名字（归档默认 `sid:<N>`，存储为交易所符号）且互不重复，`settlement_currency` 须等于 `manifest.currency`；Events/实盘中 Investable 与 Tracked 的每个 SID 都须有单位。根配置在 `markets` 下分别声明现货与线性永续两个市场时，存储回放可混合订阅并执行同场所的 `spot`（`BASE/QUOTE`）与 `linear`（`BASE/QUOTE:USDT`）标的，且 `funding_policy: storage` 仅对合约腿订阅和结算资金费。
 
 Events 归档回放最小示例：`execution: {mode: events, funding_policy: explicit-zero, margin_rate: 0.1, max_account_margin: 10000, max_virtual_gross: 20000, strategy_gross_limit: 20000, instruments: {1: {id: "sid:1", version: v1, valuation: linear_perpetual, settlement_currency: USDT, quantity_step: '0.01', contract_size: '1', price_tick: '0.01', money_scale: 8}}}`（每 SID 一行，decimal 写字符串；档内价格须为 0.01 整数倍）。
 
@@ -109,7 +109,7 @@ Events 与实盘只接受 `event`(tick) 或 `1m` 价格，`1h` 等报错。Weigh
 
 `manifest` 允许键 `currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs{fee_rate,slippage_rate,funding_policy} snapshots`（`fee_rate`/`slippage_rate` 非负，缺省 0）。
 
-- `currency`、`code_revision`、`costs.fee_rate/slippage_rate`：**采用用户值**（缺省：`stake_currency[0]`，无则 `USD`；`code_revision`=banbot 版本）。
+- `currency`、`code_revision`、`costs.fee_rate/slippage_rate`：**采用用户值**（缺省：`base_currency`，无则 `USD`；`code_revision`=banbot 版本）。
 - `parameters` 与 `params` 合并，同名 `params` 优先；`portfolio` 逐字段叠加：缺省值 → `params.k` → `manifest.portfolio` → `portfolio` 块（后者优先）。
 - `labels`：写了 `research.labels`（含 `[]`）则被覆盖；`costs.funding_policy`：有 `execution.funding_policy` 则被覆盖，否则归档推导。
 - `combo`、`factor_plan_hash`、`universe_version`、`static_universe`、`visibility_policy`：**总被覆盖**（来自实际组合/计划/`snapshot`）；`execution_mode`、`latency_assumption` 总被 runner 覆盖；`snapshots` 追加归档 SHA-256 引用。
@@ -438,7 +438,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 ### 7.4 实盘（`trade`）
 
 - 实盘 YAML **不做归档/存储推导**，须显式：`prices`(event|1m)、`snapshot`（`universe`、`sid_map`、`source_versions`、非空 `visibility_policy`；`universe.version` 非空）、`instruments`（`id` 须等于 `sid_map` 名）、四项风险限额、`funding_policy`（`explicit-zero`（需已验证无资金费义务）|`required-stream`（需 `funding_source`））。`archive/chunks`、`history`、`paper_fill_model`、`source_event_decisions`、期权、终局结算流、历史 IC 方法校验时拒绝。
-- `live_provider`（优先级 `--live-provider` > `accounts.<name>` > `execution` > 缺省）：缺省/`banexg`/`hub` = **Hub 模式**：独立 `banbot hub` 进程持有凭据，机器人经 Unix socket 连接（`execution.hub_socket`，缺省 `<datadir>/execution/hub.sock`）只做公共行情与计算；要求 `env` 为 `prod` 或 `dry_run` 且 `market_type: linear`，`dry_run` 要求 `funding_policy: explicit-zero`；Hub 与嵌入式提供者不可混用，嵌入式不允许 `dry_run`。其它名称须调用 `entry.RegisterFactorLiveBinding(name, factory)` 注册（否则 `unsupported live capability`），factory 提供 Banexg 传输、符号元数据、发布/修订映射与资金费验证器，且 `store`/`sender_lease_dir` 须绝对路径。
+- `live_provider`（优先级 `--live-provider` > `accounts.<name>` > `execution` > 缺省）：缺省/`banexg`/`hub` = **Hub 模式**：独立 `banbot hub` 进程持有凭据，机器人经 Unix socket 连接（`execution.hub_socket`，缺省 `<datadir>/execution/hub.sock`）只做公共行情与计算；要求 `env` 为 `prod` 或 `dry_run` 且市场为线性永续（`markets.<标签>.type: linear`），`dry_run` 要求 `funding_policy: explicit-zero`；Hub 与嵌入式提供者不可混用，嵌入式不允许 `dry_run`。其它名称须调用 `entry.RegisterFactorLiveBinding(name, factory)` 注册（否则 `unsupported live capability`），factory 提供 Banexg 传输、符号元数据、发布/修订映射与资金费验证器，且 `store`/`sender_lease_dir` 须绝对路径。
 - 内置 banexg 嵌入式绑定（非 Hub 路径）：`env: prod`；仅线性永续（`Linear && Swap`，单位 step/tick/合约规模/精度须与交易所元数据一致，`min_steps`/`min_notional` 不低于交易所）；仅单向净持仓（hedge 持仓拒绝）；`funding_policy` 必须 `required-stream` 且交易所有权威资金费现金能力。缺失能力直接失败，不降级、不回退 paper。
 - 已有仓位须先有账本归属与启动对账；`InitialNAV` 不向真实账户入金；账户/策略/币种身份与已提交 checkpoint 被校验。
 
@@ -456,7 +456,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 动量 + 低波动表达式，Weights 回测，归档输入（`banbot backtest --no-default --mode weights --config s.yml --out res`）：
 
 ```yaml
-stake_currency: [USDT]
+base_currency: USDT
 wallet_amounts: {USDT: 10000}
 execution: {mode: weights, funding_policy: explicit-zero}
 run_policy:
@@ -486,7 +486,7 @@ run_policy:
         weights: {momentum: 0.7, low_vol: 0.3}
 ```
 
-- 存储回放：去掉 `archive`，加 `exchange: {name: binance}`、`pairs`、`timerange: 20240101-20240601`、`data: {pit_policy: static-approximation}`。
+- 存储回放：去掉 `archive`，加 `markets: {crypto: {venue: binance, type: linear, kind: perp, quote: USDT}}`、`pairs`、`timerange: 20240101-20240601`、`data: {pit_policy: static-approximation}`。
 - 研究：去掉 `research: {labels: []}`；生命周期/批次：替换 `portfolio` 为 4.2 示例。
 
 ## 10. 边界说明

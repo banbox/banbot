@@ -155,7 +155,7 @@ func (b *BandTrader) Position() int
 - **持仓漂移缓冲（`DriftBand > 0`）**：若本轮 `pos == prevPos != 0` 且上一轮持仓按当期价格与 `Budget.NAV` 自然漂移后的权重 `(preWY, preWX)` 满足 `|idealW_Y - preWY| + |idealW_X - preWX| < DriftBand`，则保持 `(preWY, preWX)` 避免频繁微调再平衡（若总敞口因漂移超 `1` 则超额缓冲对回退至理论权重）；`pairStats.Turnover` 以 `(preWY, preWX)` 为基准，缓冲轮次记 0 主动换手。
 - 同一 SID 出现在多对时**叠加**，净额可对消，零权重删除。`pos=+1` 买 Y 卖 X；X 名义 = |β|×Y 名义（对数模型弹性对冲）。
 
-- **期现套利（Spot + Linear 混合池）**：根配置声明 `market_type: linear` 与 `extra_markets: [spot]` 后，`pairs` 可同时包含现货 `BTC/USDT` 与永续 `BTC/USDT:USDT`。账本禁止裸做空现货（负目标权重/数量直接报错），且 `funding_policy: storage` / `required-stream` / `funding_apr` 下仅永续腿结算资金费、现货腿资金费恒为 0。若 `Pair{Y: "BTC/USDT:USDT", X: "BTC/USDT"}`（β>0），做空价差（`pos=-1`）即做空永续 Y + 做多现货 X，可配 `BandConfig{ShortOnly: true}` 或 `PairsSpec{LongOnlySpot: true}`（诊断 `pair-spot-short-blocked`）避免反向做空现货腿。
+- **期现套利（Spot + Linear 混合池）**：根配置在 `markets` 下分别声明现货（`type: spot`）与线性永续（`type: linear, kind: perp`）两个市场后，`pairs` 可同时包含现货 `BTC/USDT` 与永续 `BTC/USDT:USDT`（同名歧义时写 `市场标签@品种`）。账本禁止裸做空现货（负目标权重/数量直接报错），且 `funding_policy: storage` / `required-stream` / `funding_apr` 下仅永续腿结算资金费、现货腿资金费恒为 0。若 `Pair{Y: "BTC/USDT:USDT", X: "BTC/USDT"}`（β>0），做空价差（`pos=-1`）即做空永续 Y + 做多现货 X，可配 `BandConfig{ShortOnly: true}` 或 `PairsSpec{LongOnlySpot: true}`（诊断 `pair-spot-short-blocked`）避免反向做空现货腿。
 - **入场正 β 守卫**：默认拒绝 `Beta <= 0` 入场（避免两腿同向失去对冲），需允许负斜率时显式设 `AllowNegativeBeta: true`。
 - **退出信号与冻结对冲比一致**：默认（`!DynamicExitZ`）持仓期退出/止损 z 基于入场冻结 β 在当前窗口上的残差均值与标准差（`EvalWithBeta`，`ddof=1`），避免滚动 β 漂移造成虚假回归平仓；设 `DynamicExitZ: true` 则使用每轮重拟合 OLS 的 `point.Z`。
 - **窗口**=最近 N 个**可用观测**，非日历 bar；某腿无效的 bar 不进窗口，覆盖时间会拉长。
@@ -684,7 +684,7 @@ func (s CrossVenueSnapshot) Equity(mark decimal.Decimal) (decimal.Decimal, error
 
 | 项 | 回测 / paper | 实盘 |
 | --- | --- | --- |
-| 合约 | `linear_perpetual`、`spot`（同所期现套利 `extra_markets: [spot]`，现货腿只做多、零资金费）及 Events 纸面 cash 欧式期权 | 仅线性永续（`Contract/Linear/Swap`、结算币一致）；现货/反向/交割/期权拒绝；hedge 持仓拒绝 |
+| 合约 | `linear_perpetual`、`spot`（同所期现套利：`markets` 下另声明现货市场，现货腿只做多、零资金费）及 Events 纸面 cash 欧式期权 | 仅线性永续（`Contract/Linear/Swap`、结算币一致）；现货/反向/交割/期权拒绝；hedge 持仓拒绝 |
 | 做空 | 线性永续双向开仓 | 同左 |
 | 资金费 | `explicit-zero` 或 `required-stream` | 缺省/`banexg`/`hub` 走 Hub 模式：策略侧接受 `explicit-zero` 与 `required-stream`（需 `funding_source`），须显式声明；`dry_run` Hub 强制 `explicit-zero`；**仅嵌入式 banexg 绑定（非 Hub）必须 `required-stream` 且有权威资金费现金能力** |
 | 价格 | Events：tick 或 1m 流；spread 类成交模型需 bid/ask | 实时订阅，需启动对账 |
