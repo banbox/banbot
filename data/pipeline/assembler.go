@@ -65,6 +65,10 @@ type BarAssembler struct {
 	Latest  *orm.DataSeries
 	// pend holds source bars of the open bucket that were not merged into WaitBar yet (Policy.BatchSynthesis).
 	pend []*orm.DataSeries
+	// oldBuf backs the one-element "previous buckets" slice handed to Env.Resample, which does not keep it.
+	oldBuf [1]*orm.DataSeries
+	// mergeBuf backs the merged run of held and current source bars handed to Env.Resample, which does not keep it.
+	mergeBuf []*orm.DataSeries
 }
 
 // New returns the assembler of timeframe tf.
@@ -88,7 +92,8 @@ func Compare(a, b *BarAssembler) int {
 func (a *BarAssembler) Merge(env Env, rows []*orm.DataSeries, fromMS int64, preFire float64, warm bool) ([]*orm.DataSeries, bool, *errs.Error) {
 	var olds []*orm.DataSeries
 	if a.WaitBar != nil {
-		olds = append(olds, a.WaitBar)
+		a.oldBuf[0] = a.WaitBar
+		olds = a.oldBuf[:1]
 	}
 	return env.Resample(a.TimeFrame, rows, a.TFMS(), preFire, olds, fromMS, warm)
 }
@@ -201,12 +206,16 @@ func (a *BarAssembler) Feed(env Env, src []*orm.DataSeries, srcMS int64, preFire
 		return nil, false, true, nil
 	}
 	if len(a.pend) > 0 {
-		merged := make([]*orm.DataSeries, 0, len(a.pend)+len(src))
-		merged = append(append(merged, a.pend...), src...)
-		src, a.pend = merged, a.pend[:0]
+		a.mergeBuf = append(append(a.mergeBuf[:0], a.pend...), src...)
+		src, a.pend = a.mergeBuf, a.pend[:0]
 	}
 	if a.WaitBar != nil {
-		olds = append(olds, a.WaitBar)
+		if olds == nil {
+			a.oldBuf[0] = a.WaitBar
+			olds = a.oldBuf[:1]
+		} else {
+			olds = append(olds, a.WaitBar)
+		}
 	}
 	agg, lastDone, err = env.Resample(a.TimeFrame, src, tfMS, preFire, olds, srcMS, warm)
 	if err != nil {
