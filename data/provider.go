@@ -838,9 +838,9 @@ func runHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHi
 		if holds.Len() == 0 {
 			break
 		}
-		item := heap.Pop(&holds).(histFeederHeapItem)
+		item := heap.Pop(&holds).(*histFeederHeapItem)
 		hold := item.feeder
-		visibleMS := hold.getNextMS()
+		visibleMS := item.ms
 		batch := hold.GetBatch()
 		if batch == nil {
 			break
@@ -855,8 +855,9 @@ func runHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHi
 		}
 		item.order = nextOrder
 		nextOrder++
+		item.refresh()
 		heap.Push(&holds, item)
-		if observer != nil && holds[0].feeder.getNextMS() > visibleMS {
+		if observer != nil && holds[0].ms > visibleMS {
 			if deps.context().Err() != nil {
 				return nil
 			}
@@ -872,7 +873,8 @@ func initHistFeederHeap(makeFeeders func() []IHistFeeder, nextOrder uint64, barO
 	feeders := makeFeeders()
 	holds := make(histFeederHeap, len(feeders))
 	for i, feeder := range feeders {
-		holds[i] = histFeederHeapItem{feeder: feeder, order: nextOrder, barOrder: barOrder}
+		holds[i] = &histFeederHeapItem{feeder: feeder, order: nextOrder, barOrder: barOrder}
+		holds[i].refresh()
 		nextOrder++
 	}
 	heap.Init(&holds)
@@ -902,9 +904,13 @@ type histFeederHeapItem struct {
 	feeder   IHistFeeder
 	order    uint64
 	barOrder histBarOrder
-	prio     uint64 // memoized BarPriority for prioMS
-	prioMS   int64
-	prioOK   bool
+	// ms and symbol cache feeder.getNextMS()/getSymbol(). Only the feeder that was just popped and
+	// advanced changes, so refresh re-reads them before the item is pushed back; Less never calls the feeder.
+	ms     int64
+	symbol string
+	prio   uint64 // memoized BarPriority for prioMS
+	prioMS int64
+	prioOK bool
 }
 
 // histBarOrder selects how feeders due at the same bar time are ordered. Backtests (issue 112) use a neutral
@@ -949,20 +955,20 @@ func BarPriority(barMS int64, symbol string, seed uint64) uint64 {
 	return h
 }
 
-type histFeederHeap []histFeederHeapItem
+type histFeederHeap []*histFeederHeapItem
 
 func (h histFeederHeap) Len() int {
 	return len(h)
 }
 
 func (h histFeederHeap) Less(i, j int) bool {
-	a, b := &h[i], &h[j]
-	aMS, bMS := a.feeder.getNextMS(), b.feeder.getNextMS()
+	a, b := h[i], h[j]
+	aMS, bMS := a.ms, b.ms
 	if aMS != bMS {
 		return aMS < bMS
 	}
 	if aMS != math.MaxInt64 {
-		aSymbol, bSymbol := a.feeder.getSymbol(), b.feeder.getSymbol()
+		aSymbol, bSymbol := a.symbol, b.symbol
 		if aSymbol != bSymbol {
 			if a.barOrder.hashed {
 				ha, hb := a.priority(aMS, aSymbol), b.priority(bMS, bSymbol)
@@ -974,6 +980,12 @@ func (h histFeederHeap) Less(i, j int) bool {
 		}
 	}
 	return a.order < b.order
+}
+
+// refresh re-reads the feeder's next bar time and symbol into the cached comparison keys.
+func (it *histFeederHeapItem) refresh() {
+	it.ms = it.feeder.getNextMS()
+	it.symbol = it.feeder.getSymbol()
 }
 
 // priority returns BarPriority(ms, symbol, seed), memoized per bar time: feeders
@@ -991,14 +1003,14 @@ func (h histFeederHeap) Swap(i, j int) {
 }
 
 func (h *histFeederHeap) Push(value any) {
-	*h = append(*h, value.(histFeederHeapItem))
+	*h = append(*h, value.(*histFeederHeapItem))
 }
 
 func (h *histFeederHeap) Pop() any {
 	old := *h
 	last := len(old) - 1
 	item := old[last]
-	old[last] = histFeederHeapItem{}
+	old[last] = nil
 	*h = old[:last]
 	return item
 }
@@ -1502,12 +1514,31 @@ func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 	return enrichStoredKlineFieldsWithState(strategies, symbols, exs, tf, rows, reader, extraFields...)
 }
 
-func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Catalog, exs *orm.Instrument, tf string,
-	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
-) ([]*orm.DataSeries, *errs.Error) {
-	if exs == nil || len(rows) == 0 {
-		return rows, nil
+// klineFieldsNeedEnrich reports whether the fields requested for the stream (strategy subscriptions plus the
+// feeder's own extras) include a column beyond the default kline fields.
+func klineFieldsNeedEnrich(deps *RuntimeDeps, exs *orm.Instrument, tf string, extraFields ...[]string) bool {
+	if exs == nil {
+		return false
 	}
+	var symbols *orm.Catalog
+	var strategies *strat.State
+	if deps != nil {
+		symbols = deps.Symbols
+		strategies = deps.Strategies
+	}
+	if strategies != nil && symbols == nil {
+		symbols = strategies.Symbols
+	}
+	fields := klineRequestFields(strategies, symbols, exs, tf, extraFields...)
+	for _, field := range fields {
+		if !isDefaultKlineField(field) {
+			return true
+		}
+	}
+	return false
+}
+
+func klineRequestFields(strategies *strat.State, symbols *orm.Catalog, exs *orm.Instrument, tf string, extraFields ...[]string) []string {
 	var fields []string
 	if strategies != nil {
 		fields = strategies.KlineSubFieldsShared(symbols, exs.ID, tf)
@@ -1520,6 +1551,16 @@ func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Cata
 			fields = orm.MergeSeriesFields(fields, extra)
 		}
 	}
+	return fields
+}
+
+func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Catalog, exs *orm.Instrument, tf string,
+	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
+) ([]*orm.DataSeries, *errs.Error) {
+	if exs == nil || len(rows) == 0 {
+		return rows, nil
+	}
+	fields := klineRequestFields(strategies, symbols, exs, tf, extraFields...)
 	return enrichKlineFieldRows(exs, tf, fields, rows, reader)
 }
 

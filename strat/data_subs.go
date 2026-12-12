@@ -13,6 +13,16 @@ func lockInfoJobsWrite(state *State) {
 	}
 	state.infoJobsMu.Lock()
 	state.infoSnapshotDirty.Store(true)
+	state.infoJobsVer.Add(1)
+}
+
+// InfoJobsVersion is a counter that changes whenever the registry of side-input jobs is written (jobs
+// added, pruned or rebuilt); KlineSubFieldsShared results can only change when it does.
+func (s *State) InfoJobsVersion() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.infoJobsVer.Load()
 }
 
 func unlockInfoJobsWrite(state *State) {

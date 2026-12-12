@@ -81,6 +81,68 @@ type Feeder struct {
 	// limitBand/limitCols track whether the bars carry the price band of their family, see limit_gap.go.
 	limitBand int
 	limitCols []string
+	// mode holds the facts of the run that never change while bars flow, resolved once per feeder.
+	mode feedMode
+	// fieldPlans caches, per timeframe, whether bars need the stored-field enrichment pass.
+	fieldPlans map[string]*klineFieldPlan
+}
+
+// feedMode is the run-constant part of the feeder's environment. It is resolved on first use (the first
+// callback or schedule of the feeder, after the runtime is fully configured) so the per-bar path reads
+// struct fields instead of walking RuntimeDeps (core flags, config view, market lookup).
+type feedMode struct {
+	ready     bool
+	backtest  bool
+	live      bool
+	isolated  bool
+	reference bool // a back-test reference instrument outside the configured markets
+	timeRange *config.TimeTuple
+}
+
+func (f *Feeder) feedMode() *feedMode {
+	m := &f.mode
+	if !m.ready {
+		d := f.deps
+		m.backtest, m.live = d.isBacktest(), d.isLive()
+		m.isolated = d != nil && d.IsolatedSubscriptions
+		m.reference = m.backtest && d.IsReference(f.Instrument)
+		m.timeRange = d.timeRange()
+		m.ready = true
+	}
+	return m
+}
+
+// klineFieldPlan says whether the bars of one timeframe need enrichment with stored columns beyond the
+// default OHLCV fields. It stays valid while the strategies' side-input job registry is unchanged
+// (strat.State.InfoJobsVersion) and the feeder's own subscription fields are the same.
+type klineFieldPlan struct {
+	ver   uint64
+	extra []string
+	need  bool
+}
+
+// needEnrich reports whether bars of tf must go through the stored-field enrichment pass.
+func (f *Feeder) needEnrich(tf string) bool {
+	var strategies *strat.State
+	if f.deps != nil {
+		strategies = f.deps.Strategies
+	}
+	ver := strategies.InfoJobsVersion()
+	extra := f.subscriptionFields[tf]
+	plan := f.fieldPlans[tf]
+	if plan != nil && plan.ver == ver && slices.Equal(plan.extra, extra) {
+		return plan.need
+	}
+	if plan == nil {
+		plan = &klineFieldPlan{}
+		if f.fieldPlans == nil {
+			f.fieldPlans = make(map[string]*klineFieldPlan)
+		}
+		f.fieldPlans[tf] = plan
+	}
+	plan.ver, plan.extra = ver, slices.Clone(extra)
+	plan.need = klineFieldsNeedEnrich(f.deps, f.Instrument, tf, extra)
+	return plan.need
 }
 
 func (f *Feeder) getStates() []*PairTFCache {
@@ -298,7 +360,7 @@ func (f *Feeder) onStateOhlcvsWithErr(state *PairTFCache, rows []*orm.DataSeries
 	latest := rows[len(rows)-1]
 	previousLatest, previousWait := state.Latest, state.WaitBar
 	state.Latest = latest
-	isolated := f.deps != nil && f.deps.IsolatedSubscriptions
+	isolated := f.feedMode().isolated
 	if isolated && previousLatest != nil && previousLatest.TimeMS > latest.TimeMS {
 		state.Latest = previousLatest
 	}
@@ -397,7 +459,7 @@ func (f *Feeder) addTfKlines(tf string, rows []*orm.DataSeries) {
 }
 
 func (f *Feeder) fireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.DataSeries) *errs.Error {
-	isLive := f.deps.isLive()
+	isLive := f.feedMode().live
 	pair := f.Symbol
 	for _, row := range rows {
 		if row == nil {
@@ -405,16 +467,16 @@ func (f *Feeder) fireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.Data
 		}
 	}
 	rows = f.filterHistoricalCoverageRows(timeFrame, rows)
-	var err *errs.Error
-	rows, err = enrichStoredKlineFieldsWithRuntimeDepsAndReader(f.deps, f.Instrument, timeFrame, rows, f.readKlineFields, f.subscriptionFields[timeFrame])
-	if err != nil {
-		f.deps.logger().Error("enrich stored kline fields fail", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Error(err))
-		return err
+	if f.needEnrich(timeFrame) {
+		var err *errs.Error
+		rows, err = enrichStoredKlineFieldsWithRuntimeDepsAndReader(f.deps, f.Instrument, timeFrame, rows, f.readKlineFields, f.subscriptionFields[timeFrame])
+		if err != nil {
+			f.deps.logger().Error("enrich stored kline fields fail", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Error(err))
+			return err
+		}
 	}
-	referenceMarket := f.deps != nil && f.deps.isBacktest() && f.deps.IsReference(f.Instrument)
-	isolated := f.deps != nil && f.deps.IsolatedSubscriptions
-	backtest := f.deps.isBacktest()
-	timeRange := f.deps.timeRange()
+	mode := f.feedMode()
+	referenceMarket, isolated, backtest, timeRange := mode.reference, mode.isolated, mode.backtest, mode.timeRange
 	// A bar is known at its end: TimeMS + timeframe around the clock, the end of its last session otherwise.
 	cal := f.Calendar()
 	for _, row := range rows {
@@ -991,7 +1053,7 @@ func (f *SeriesFeeder) deferOpenBucket(state *PairTFCache, rows []*orm.DataSerie
 	if !deferOpenBuckets || state.WaitBar == nil || len(rows) != 1 || f.coverage != nil {
 		return false
 	}
-	if f.deps == nil || f.deps.IsolatedSubscriptions || !f.deps.isBacktest() {
+	if m := f.feedMode(); m.isolated || !m.backtest {
 		return false
 	}
 	start, finishes, ok := orm.OHLCVBucketStep(rows[0], toTFMS, f.PreFire, fromTFMS, f.Calendar())
@@ -1046,6 +1108,8 @@ type DBSeriesFeeder struct {
 	symbols *orm.Catalog
 	// coarseTurn is set between GetBatch and RunBatch of a batch that carries a bar of the coarse loader
 	coarseTurn bool
+	// rowBuf carries the single source bar through onNewData without a per-bar slice allocation.
+	rowBuf [1]*orm.DataSeries
 }
 
 // coarseBatch is a bar of the coarse loader that is due before the next bar of the finest timeframe.
@@ -1107,7 +1171,7 @@ func (f *DBSeriesFeeder) coarseLeads() bool {
 	if h == nil || h.loadErr != nil || f.loadErr != nil || h.nextMS <= 0 || h.nextMS >= f.nextMS {
 		return false
 	}
-	return f.deps.isBacktest() && h.GetRow() != nil
+	return f.feedMode().backtest && h.GetRow() != nil
 }
 
 func (f *DBSeriesFeeder) SetEndMS(ms int64) {
@@ -1163,7 +1227,6 @@ func (f *DBSeriesFeeder) CallNext() {
 		// the batch handed out is a coarse bar: the finest loader keeps its position
 		return
 	}
-	f.syncSymbolState()
 	f.TfSeriesLoader.SetNext()
 }
 
@@ -1186,17 +1249,25 @@ func (f *DBSeriesFeeder) RunBatch(batch Batch) *errs.Error {
 	if failed, ok := batch.(*seriesLoadErrorBatch); ok {
 		return failed.err
 	}
-	f.syncSymbolState()
 	if coarse, ok := batch.(coarseBatch); ok {
 		f.coarseTurn = false
 		return f.onCoarseData(coarse.EndMS)
 	}
 	if row, ok := batch.(SeriesBatch); ok {
-		evt := row.CloneWithExSymbol(f.Instrument)
-		if evt != nil {
-			evt.IsWarmUp = f.isWarmUp
+		// The loader hands each decoded row out exactly once and fireCallBacks clones every bar it
+		// delivers, so the row is stamped in place and goes down the pipeline without a copy of its own.
+		evt := row.DataSeries
+		if evt == nil {
+			return errs.NewMsg(core.ErrInvalidBars, "nil kline row cannot be processed: pair=%s", f.Symbol)
 		}
-		_, err := f.onNewData(f.TFMSecs, []*orm.DataSeries{evt})
+		evt.Ins = f.Instrument
+		if evt.Sid == 0 && f.Instrument != nil {
+			evt.Sid = f.Instrument.ID
+		}
+		evt.IsWarmUp = f.isWarmUp
+		f.rowBuf[0] = evt
+		_, err := f.onNewData(f.TFMSecs, f.rowBuf[:])
+		f.rowBuf[0] = nil
 		return err
 	}
 	return nil
