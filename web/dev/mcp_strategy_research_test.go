@@ -27,9 +27,16 @@ func TestMCPStrategyResearchGuide(t *testing.T) {
 	}
 	for args, want := range map[string]string{`{}`: "name: strategy-research", `{"reference":"audit.md"}`: "UPI"} {
 		result := registry.Call(t.Context(), mcp.Read, tools[0].Name, json.RawMessage(args))
-		data, _ := result.Data.(map[string]any)
+		var data map[string]any
+		if result.Error == nil {
+			data = wireData(t, result)
+		}
 		content, _ := data["content"].(string)
-		names, _ := data["references"].([]string)
+		var names []string
+		list, _ := data["references"].([]any)
+		for _, name := range list {
+			names = append(names, name.(string))
+		}
 		if result.Error != nil || !strings.Contains(content, want) ||
 			data["skill"] != research.Skill || !slices.Equal(names, references) {
 			t.Errorf("guide %s returned %#v", args, result)
