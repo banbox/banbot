@@ -468,6 +468,9 @@ func (s *DevServer) getOptimizeTrials(ctx context.Context, id int64, includeDraf
 			}
 		}
 	}
+	// The union evaluation (long+short together) has no parameters of its own;
+	// it feeds collect-opt but is not a selectable trial.
+	result.Trials = slices.DeleteFunc(result.Trials, func(t opt.WorkbenchTrial) bool { return t.Phase == "union" })
 	if err := readOptimizeRows(root, filepath.Join(optimizeResultsDir, opt.WindowFile), &result.Windows); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
