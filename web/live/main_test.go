@@ -2,8 +2,8 @@ package live
 
 import (
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"net/http/httptest"
@@ -108,7 +108,7 @@ func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")
 	deps.Strategies = strat.NewState()
-	deps.Market = com.NewMarketState()
+	deps.Market = marketstate.NewMarketState()
 	deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	return deps
 }

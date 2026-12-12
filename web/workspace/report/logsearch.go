@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 )
 
 // SearchLog returns the lines of one byte window of a log file that contain query. The window is limit
@@ -18,7 +18,7 @@ func SearchLog(file *os.File, query string, before, limit int64) (lines []string
 	if before == 0 {
 		before = -1
 	}
-	contents, next, err := utils.ReadFileObjRange(file, -limit, before)
+	contents, next, err := fsx.ReadFileObjRange(file, -limit, before)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read backtest log: %w", err)
 	}

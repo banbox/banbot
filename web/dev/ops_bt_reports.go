@@ -11,9 +11,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/report"
 	utils2 "github.com/banbox/banexg/utils"
@@ -455,7 +455,7 @@ func (s *DevServer) processLogPage(_ context.Context, in processLogIn) (btLogOut
 	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile() == "" {
 		return btLogOut{}, op.Invalid("log", "no log file")
 	}
-	data, pos, tailErr := utils.ReadFileTail(s.Data.Core.LogFile(), int64(in.Limit), end)
+	data, pos, tailErr := fsx.ReadFileTail(s.Data.Core.LogFile(), int64(in.Limit), end)
 	if tailErr != nil {
 		return btLogOut{}, tailErr
 	}

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -249,7 +249,7 @@ func (s *DataServer) resolveFeatures(ctx context.Context, req *SubReq) ([]*orm.I
 		return nil, nil, nil, errs.NewMsg(errs.CodeParamInvalid,
 			"data server runtime identity %q/%q does not match request %q/%q", exchange, market, req.Exchange, req.Market)
 	}
-	codes, dups := utils.UniqueItems(req.Codes)
+	codes, dups := colls.UniqueItems(req.Codes)
 	if len(dups) > 0 {
 		s.logger.Info("found duplicate codes", zap.Int("valid", len(codes)), zap.Strings("dups", dups))
 	}

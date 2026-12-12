@@ -1,7 +1,7 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 )
@@ -53,7 +53,7 @@ func (a *attribution) move(sid int32, qty, from, to float64) {
 		return
 	}
 	v := qty * (to - from)
-	if !utils.IsFinite(v) {
+	if !stats.IsFinite(v) {
 		return
 	}
 	if qty > 0 {
@@ -113,7 +113,7 @@ func (b *Book) SampleExposure() {
 			short -= v
 		}
 	}
-	if nav <= 0 || !utils.IsFinite(nav) {
+	if nav <= 0 || !stats.IsFinite(nav) {
 		return
 	}
 	b.attr.expLong += long / nav

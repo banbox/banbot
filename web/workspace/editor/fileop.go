@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 
 	workspacetask "github.com/banbox/banbot/web/workspace/task"
 )
@@ -87,12 +87,12 @@ func (p *Project) FileOp(op FileOp) error {
 		}
 
 	case "cut":
-		if err = utils.MovePath(srcPath, targetPath); err != nil {
+		if err = fsx.MovePath(srcPath, targetPath); err != nil {
 			return err
 		}
 
 	case "copy":
-		if err = utils.CopyDir(srcPath, targetPath); err != nil {
+		if err = fsx.CopyDir(srcPath, targetPath); err != nil {
 			return err
 		}
 

@@ -6,8 +6,8 @@ import (
 
 	"github.com/sasha-s/go-deadlock"
 
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/utils"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -66,7 +66,7 @@ func (s *DevServer) runDataTools(ctx context.Context, deps *data.RuntimeDeps, ar
 		return errs.NewMsg(errs.CodeParamRequired, "dev server maintenance runner is required")
 	}
 	tasks, weights := wdata.ToolProgress(args.Action)
-	pBar := utils.NewStagedPrg(tasks, weights)
+	pBar := cliui.NewStagedPrg(tasks, weights)
 	pBar.AddTrigger("", func(task string, progress float64) {
 		if args.run != nil {
 			args.run.progress(progress)

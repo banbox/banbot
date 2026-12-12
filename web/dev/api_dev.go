@@ -12,8 +12,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 
@@ -348,7 +348,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (btDeleteOut, 
 				s.logger().Error("invalid backtest task path", zap.Int64("id", id), zap.String("path", task.Path), zap.Error(pathErr))
 				continue
 			}
-			files[path] = utils.Exists(path)
+			files[path] = fsx.Exists(path)
 		}
 	}
 	for _, hash := range args.Hashes {
@@ -356,7 +356,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (btDeleteOut, 
 		if pathErr != nil {
 			return btDeleteOut{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid backtest path: %v", pathErr))
 		}
-		files[path] = utils.Exists(path)
+		files[path] = fsx.Exists(path)
 		rows, err := qu.FindTasks(context.Background(), ormu.FindTasksParams{
 			Path: hash,
 		})
@@ -375,7 +375,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (btDeleteOut, 
 		if !exist {
 			continue
 		}
-		err := utils.RemovePath(path, true)
+		err := fsx.RemovePath(path, true)
 		if err != nil {
 			s.logger().Error("delete fail", zap.Error(err))
 			failNum += 1

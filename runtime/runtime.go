@@ -3,7 +3,9 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/series"
 	"maps"
 	"path/filepath"
@@ -16,7 +18,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -92,7 +93,7 @@ type Process struct {
 // marks it borrowed; otherwise Runtime.Close would have no safe way to stop
 // only its own jobs.
 type schedulerClaim struct {
-	scheduler com.Scheduler
+	scheduler sched.Scheduler
 	borrowed  bool
 	refs      int
 }
@@ -323,7 +324,7 @@ func (p *Process) initSymbolAllocator(namespace, dataDir string, registry *orm.S
 	return allocator, nil
 }
 
-func sameScheduler(left, right com.Scheduler) bool {
+func sameScheduler(left, right sched.Scheduler) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
 	}
@@ -341,7 +342,7 @@ func sameScheduler(left, right com.Scheduler) bool {
 	return false
 }
 
-func (p *Process) claimScheduler(scheduler com.Scheduler, borrowed bool) (*schedulerClaim, error) {
+func (p *Process) claimScheduler(scheduler sched.Scheduler, borrowed bool) (*schedulerClaim, error) {
 	if p == nil || scheduler == nil {
 		return nil, nil
 	}
@@ -570,7 +571,7 @@ type Options struct {
 	Pairs           []string
 	NetDisable      bool
 	ParallelOnBar   bool
-	Scheduler       com.Scheduler
+	Scheduler       sched.Scheduler
 	// SchedulerBorrowed must be true for every Runtime that shares an external
 	// scheduler. Borrowed schedulers are never stopped by Runtime.Close; their
 	// owner is responsible for stopping them after all runtimes have joined.
@@ -591,7 +592,7 @@ type Runtime struct {
 	// Env is the runtime's immutable shared handles (Core, Clock, Config, Symbols, Storage, Markets): built once at
 	// construction and handed to every package's Deps by pointer.
 	*rtenv.Env
-	Market     *com.MarketState
+	Market     *marketstate.MarketState
 	Batch      *strat.BatchState
 	Strategies *strat.State
 	// Accounts is the mutable execution account state shared by Trader, Wallet,
@@ -601,7 +602,7 @@ type Runtime struct {
 	accountsMu        sync.RWMutex
 	Orders            *ormo.OrderState
 	Trading           *biz.TradingState
-	Cron              com.Scheduler
+	Cron              sched.Scheduler
 	Notifications     *rpc.Session
 	Catalog           *data.DataSourceCatalog
 	sourcePlanOptions data.SubscriptionPlanOptions
@@ -877,7 +878,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 	}
 	if scheduler == nil {
-		scheduler = com.NewSchedulerWithConfig(time.UTC, schedulerLang)
+		scheduler = sched.NewSchedulerWithConfig(time.UTC, schedulerLang)
 	}
 	schedulerClaim, allocatorErr = p.claimScheduler(scheduler, opts.SchedulerBorrowed)
 	if allocatorErr != nil {
@@ -897,7 +898,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		defaultAccount = opts.AccountOwnerKey.Account
 	}
 	runtimeAccounts := runtimeExecutionAccounts(prod, configuredAccounts, defaultAccount)
-	market := com.NewMarketState()
+	market := marketstate.NewMarketState()
 	market.Prices.SetParityCurrencies(snapshotConfig.ParityCurrencies()...)
 	strategies := strat.NewState()
 	strategies.SetScriptHost(p.scripts.Load())
@@ -1220,7 +1221,7 @@ func (r *Runtime) Done() <-chan struct{} {
 
 // Scheduler returns the scheduler owned by this Runtime. Legacy callers keep
 // using com.Cron; typed runners must schedule work on this instance.
-func (r *Runtime) Scheduler() com.Scheduler {
+func (r *Runtime) Scheduler() sched.Scheduler {
 	if r == nil {
 		return nil
 	}

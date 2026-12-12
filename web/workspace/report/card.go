@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
-	"github.com/banbox/banbot/utils"
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -32,7 +32,7 @@ func LoadCard(reportDirs []string) (reals, used []float64) {
 	}
 	reportDir := FirstDir(reportDirs, "assets.html")
 	assetPath := filepath.Join(reportDir, "assets.html")
-	if reportDir == "" || !utils.Exists(assetPath) {
+	if reportDir == "" || !fsx.Exists(assetPath) {
 		return nil, nil
 	}
 	reals, used, err := readAssetLines(assetPath, opt.CardPoints)

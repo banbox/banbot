@@ -23,13 +23,13 @@ Command `banbot <cmd> --config x.yml` (`--config` is repeatable; `--config-data`
 - `BarEnv.TFMSecs` is the timeframe in milliseconds; `s.Env.BarCount(ms)`: number of bars from ms to the end of the current bar (float64).
 - **UTC Virtual Trading Session Primitives (`github.com/banbox/banbot/btime`)**:
   - Anchor constants (minutes from `00:00 UTC`): `UTC0Minutes=0`, `AsiaOpenMinutes=0`, `AsiaCloseMinutes=480`(`08:00`), `LondonOpenMinutes=420`(`07:00`), `LondonCashOpenMinutes=480`(`08:00`), `LondonCloseMinutes=960`(`16:00`), `NYKillzoneOpenMinutes=720`(`12:00`), `NewYorkOpenMinutes=810`(`13:30`), `USCashCloseMinutes=1200`(`20:00`), `NewYorkCloseMinutes=1260`(`21:00`), `CMEOpenMinutes=1380`(`23:00`), `CMECloseMinutes=1320`(`22:00`).
-  - Predefined windows (`btime.UTCSessionWindow{Name, StartMin, EndMin}`, methods `.Contains(ms)`/`.DurationMinutes()`): `SessionUTC0`, `SessionAsia`(`00:00–08:00`), `SessionLondon`(`07:00–16:00`), `SessionNewYork`(`13:30–21:00`), `SessionUSCash`(`13:30–20:00`), `SessionCME`(`23:00–22:00` cross-midnight), `KillzoneAsia`(`00:00–04:00`), `KillzoneLondon`(`07:00–10:00`), `KillzoneNewYork`(`12:00–15:00`), `KillzoneLondonExit`(`15:00–17:00`).
-  - Entry-session / trading-window filters: `btime.BarInUTCWindow(e.TimeStart, e.TimeStop, startMin, endMin) bool` (true when the bar overlaps the window; always true once the bar is not shorter than the gap between windows, so coarse timeframes never get zero trades from a session filter); weekday filters: `btime.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop, time.Monday, ...) bool` (true when the bar covers any of the UTC weekdays, so 1d/3d bars do not depend on the day they open on).
-  - Functions: `btime.InUTCWindow(ms, startMin, endMin) bool` (a single timestamp; half-open `[startMin, endMin)`, wraps across midnight when `startMin > endMin`); `btime.SessionDayIndex(ms, anchorMinutesUTC) int64` (Euclidean floor division for any anchor trading day); `btime.SessionStartMS(ms, anchorMinutesUTC) int64`; `btime.MinutesIntoSession(ms, anchorMinutesUTC) int` (`[0, 1439]`); `btime.IsNearSessionEnd(e.TimeStart, e.TimeStop, closeMinutesUTC) bool` (timeframe-adaptive EOD flatten check across `<1d` bars, supporting negative buffers like `-15`=`23:45 UTC`; returns `false` for `>=1d`).
+  - Predefined windows are a data table: `calendar.NamedSession(name) (calendar.UTCSessionWindow{Name, StartMin, EndMin}, ok)` (methods `.Contains(ms)`/`.DurationMinutes()`; `calendar.SessionNames()` lists them): `UTC0`, `Asia`(`00:00–08:00`), `London`(`07:00–16:00`), `NewYork`(`13:30–21:00`), `USCash`(`13:30–20:00`), `CME`(`23:00–22:00` cross-midnight), `KillzoneAsia`(`00:00–04:00`), `KillzoneLondon`(`07:00–10:00`), `KillzoneNewYork`(`12:00–15:00`), `KillzoneLondonExit`(`15:00–17:00`).
+  - Entry-session / trading-window filters: `calendar.BarInUTCWindow(e.TimeStart, e.TimeStop, startMin, endMin) bool` (true when the bar overlaps the window; always true once the bar is not shorter than the gap between windows, so coarse timeframes never get zero trades from a session filter); weekday filters: `calendar.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop, time.Monday, ...) bool` (true when the bar covers any of the UTC weekdays, so 1d/3d bars do not depend on the day they open on).
+  - Functions: `calendar.InUTCWindow(ms, startMin, endMin) bool` (a single timestamp; half-open `[startMin, endMin)`, wraps across midnight when `startMin > endMin`); `calendar.SessionDayIndex(ms, anchorMinutesUTC) int64` (Euclidean floor division for any anchor trading day); `calendar.SessionStartMS(ms, anchorMinutesUTC) int64`; `calendar.MinutesIntoSession(ms, anchorMinutesUTC) int` (`[0, 1439]`); `calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, closeMinutesUTC) bool` (timeframe-adaptive EOD flatten check across `<1d` bars, supporting negative buffers like `-15`=`23:45 UTC`; returns `false` for `>=1d`).
 - **UTC Calendar, Seasonality, Turn-of-Month, Expiry & Cross-Timeframe DCA Primitives (`github.com/banbox/banbot/btime`)**:
-  - Calendar decomposition & month boundaries (zero-allocation, leap-year aware): `btime.UTCCalendarParts(ms) (year int, month time.Month, day int, weekday time.Weekday, hour, minute int)`, `btime.IsLeapYearUTC(year) bool`, `btime.DaysInMonthUTC(year, month) int`, `btime.DaysFromMonthStartUTC(ms) int` (`0` on the 1st), `btime.DaysBeforeMonthEndUTC(ms) int` (`0` on the last day of the month, e.g. Feb 28/29 or Mar 31), `btime.IsTurnOfMonthUTC(ms, lastNDays, firstMDays) bool` (Turn-of-Month window covering the last `lastNDays` or first `firstMDays` calendar days).
-  - Weekdays, week-of-month & monthly settlement/expiry: `btime.DayOfWeekUTC(ms) int` (`0=Sunday..6=Saturday`), `btime.ISODayOfWeekUTC(ms) int` (ISO `1=Monday..7=Sunday`), `btime.WeekOfMonthUTC(ms) int` (`1..5` via `(day-1)/7+1`), `btime.NthWeekdayOfMonthUTC(year, month, weekday, n) int` & `btime.IsNthWeekdayOfMonthUTC(ms, weekday, n) bool` (e.g. `n=3, time.Friday` for US equity/CME monthly OPEX; returns `0`/`false` if absent), `btime.LastWeekdayOfMonthUTC(year, month, weekday) int` & `btime.IsMonthlyExpiryDayUTC(ms, weekday) bool` (e.g. `btime.IsMonthlyExpiryDayUTC(ms, time.Friday)` for crypto monthly/quarterly options & futures settlement on the last Friday).
-  - Seasonal month windows & timeframe-agnostic periodic triggers: `btime.InMonthRangeUTC(ms, startMonth, endMonth) bool` (`1..12` inclusive; wraps across year-end when `startMonth > endMonth`, e.g. `InMonthRangeUTC(ms, 11, 4)` for the Nov–Apr Halloween / "Sell in May" window); `btime.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, period) bool` (`period` supports `"day"`/`"week"`[UTC Monday]/`"month"`/`"quarter"`/`"year"`; track the previous `e.TimeStart` unconditionally in `s.More`, safely returns `false` when `prevBarMS <= 0` or out-of-order, and guarantees exactly one trigger per period across `5m/15m/1h/4h/1d/3d` without missing coarse bars that skip `day == 1` or `hour == 0`).
+  - Calendar decomposition & month boundaries (zero-allocation, leap-year aware): `calendar.UTCCalendarParts(ms) (year int, month time.Month, day int, weekday time.Weekday, hour, minute int)`, `calendar.IsLeapYearUTC(year) bool`, `calendar.DaysInMonthUTC(year, month) int`, `calendar.DaysFromMonthStartUTC(ms) int` (`0` on the 1st), `calendar.DaysBeforeMonthEndUTC(ms) int` (`0` on the last day of the month, e.g. Feb 28/29 or Mar 31), `calendar.IsTurnOfMonthUTC(ms, lastNDays, firstMDays) bool` (Turn-of-Month window covering the last `lastNDays` or first `firstMDays` calendar days).
+  - Weekdays, week-of-month & monthly settlement/expiry: `calendar.DayOfWeekUTC(ms) int` (`0=Sunday..6=Saturday`), `calendar.ISODayOfWeekUTC(ms) int` (ISO `1=Monday..7=Sunday`), `calendar.WeekOfMonthUTC(ms) int` (`1..5` via `(day-1)/7+1`), `calendar.NthWeekdayOfMonthUTC(year, month, weekday, n) int` & `calendar.IsNthWeekdayOfMonthUTC(ms, weekday, n) bool` (e.g. `n=3, time.Friday` for US equity/CME monthly OPEX; returns `0`/`false` if absent), `calendar.LastWeekdayOfMonthUTC(year, month, weekday) int` & `calendar.IsMonthlyExpiryDayUTC(ms, weekday) bool` (e.g. `calendar.IsMonthlyExpiryDayUTC(ms, time.Friday)` for crypto monthly/quarterly options & futures settlement on the last Friday).
+  - Seasonal month windows & timeframe-agnostic periodic triggers: `calendar.InMonthRangeUTC(ms, startMonth, endMonth) bool` (`1..12` inclusive; wraps across year-end when `startMonth > endMonth`, e.g. `InMonthRangeUTC(ms, 11, 4)` for the Nov–Apr Halloween / "Sell in May" window); `calendar.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, period) bool` (`period` supports `"day"`/`"week"`[UTC Monday]/`"month"`/`"quarter"`/`"year"`; track the previous `e.TimeStart` unconditionally in `s.More`, safely returns `false` when `prevBarMS <= 0` or out-of-order, and guarantees exactly one trigger per period across `5m/15m/1h/4h/1d/3d` without missing coarse bars that skip `day == 1` or `hour == 0`).
 
 ### 1.2 Symbols and Markets
 - Symbols: spot `BASE/QUOTE`, contract `BASE/QUOTE:SETTLE` (delivery contracts carry an extra identifier segment). `core.SplitSymbol(pair) (base, quote, settle, id)`. Configuration and subscriptions also accept a short name (`BTC`, expanded by the `quote` of its market) or `label@symbol` (e.g. `spot@BTC/USDT`).
@@ -746,12 +746,13 @@ Example A, `MyMax` in §2.1, and the §5 code have passed `go vet`; the rest are
 
 ```go
 // 1) US Cash ORB (30m opening range from 13:30 UTC, EOD flatten at 20:00 UTC)
-orb := s.OpeningRange(btime.NewYorkOpenMinutes, 30)
-if btime.IsNearSessionEnd(e.TimeStart, e.TimeStop, btime.USCashCloseMinutes) {
+orb := s.OpeningRange(13*60+30, 30)
+if calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, 20*60) {
 	s.CloseOrders(&strat.ExitReq{Tag: "ny_eod"})
 	return
 }
-if orb.Ready && orb.InPostRange && btime.SessionUSCash.Contains(e.TimeStart) && len(s.Entrys) == 0 && s.GetOrderNum(0) == 0 {
+usCash, _ := calendar.NamedSession("USCash")
+if orb.Ready && orb.InPostRange && usCash.Contains(e.TimeStart) && len(s.Entrys) == 0 && s.GetOrderNum(0) == 0 {
 	if c := e.Close.Get(0); c > orb.High {
 		s.OpenOrder(&strat.EnterReq{Tag: "orb_long", StopLoss: orb.Mid, RiskRate: 0.01})
 	} else if c < orb.Low {
@@ -760,15 +761,15 @@ if orb.Ready && orb.InPostRange && btime.SessionUSCash.Contains(e.TimeStart) && 
 }
 
 // 2) Asian Range (00:00–08:00 UTC) London Killzone (08:00–10:00 UTC) Breakout
-asia := s.SessionRange(btime.AsiaOpenMinutes, btime.AsiaCloseMinutes)
-if asia.Completed && btime.InUTCWindow(e.TimeStart, btime.LondonCashOpenMinutes, 10*60) && s.GetOrderNum(0) == 0 {
+asia := s.SessionRange(0, 8*60)
+if asia.Completed && calendar.InUTCWindow(e.TimeStart, 8*60, 10*60) && s.GetOrderNum(0) == 0 {
 	if e.Close.Get(0) > asia.High {
 		s.OpenOrder(&strat.EnterReq{Tag: "ldn_brk_long", StopLoss: asia.Low})
 	}
 }
 
 // 3) Dual Thrust (00:00 UTC rollover, 4 completed days for Range)
-if upper, lower, _, ok := s.DualThrustBands(btime.UTC0Minutes, 4, 0.5, 0.5); ok {
+if upper, lower, _, ok := s.DualThrustBands(0, 4, 0.5, 0.5); ok {
 	if c := e.Close.Get(0); c > upper && s.GetOrderNum(1) == 0 {
 		s.CloseOrders(&strat.ExitReq{Tag: "dt_rev_short", Dirt: core.OdDirtShort})
 		s.OpenOrder(&strat.EnterReq{Tag: "dt_long", StopLoss: lower})
@@ -779,7 +780,7 @@ if upper, lower, _, ok := s.DualThrustBands(btime.UTC0Minutes, 4, 0.5, 0.5); ok 
 }
 
 // 4) R-Breaker Six-Level Trend Breakout + Intraday Setup Reversal
-if rb, ok := s.RBreakerLevels(btime.UTC0Minutes); ok {
+if rb, ok := s.RBreakerLevels(0); ok {
 	c := e.Close.Get(0)
 	if s.GetOrderNum(0) == 0 {
 		if c > rb.BBreak {
@@ -799,7 +800,7 @@ if rb, ok := s.RBreakerLevels(btime.UTC0Minutes); ok {
 // 5) Timeframe-safe Monthly DCA + Halloween Seasonal Filter (track prevMS unconditionally in s.More)
 prevMS := st.prevMS
 st.prevMS = e.TimeStart
-if !s.IsWarmUp && btime.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && btime.InMonthRangeUTC(e.TimeStart, 11, 4) {
+if !s.IsWarmUp && calendar.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && calendar.InMonthRangeUTC(e.TimeStart, 11, 4) {
 	s.OpenOrder(&strat.EnterReq{Tag: "monthly_dca_halloween"})
 }
 ```

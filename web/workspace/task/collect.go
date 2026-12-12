@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormu"
-	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -33,7 +33,7 @@ func CollectResults(ctx context.Context, qu *ormu.Queries, btRoot string, collec
 	}
 
 	addNum, delNum := 0, 0
-	err := utils2.EnsureDir(btRoot, 0755)
+	err := fsx.EnsureDir(btRoot, 0755)
 	if err != nil {
 		return err
 	}
@@ -161,10 +161,10 @@ func CollectTask(rootDir, relPath string) (*ormu.Task, error) {
 	// Only the base currency and the configured pegged tokens have a price without a market runtime.
 	walletTot := float64(0)
 	// The price state holds no quotes here: it only knows which codes are par with the base currency.
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	prices.SetParityCurrencies(cfg.ParityCurrencies()...)
 	for code, amt := range cfg.WalletAmounts {
-		if price := prices.GetCcyPriceAt(0, code, "", com.PriceExpireMS); price > 0 {
+		if price := prices.GetCcyPriceAt(0, code, "", marketstate.PriceExpireMS); price > 0 {
 			walletTot += price * amt
 		}
 	}

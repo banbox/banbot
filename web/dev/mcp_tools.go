@@ -15,9 +15,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
@@ -95,7 +95,7 @@ func (s *DevServer) mcpProjectPath(path string, source bool) (string, error) {
 	realPath, err := filepath.EvalSymlinks(resolved)
 	if !source && os.IsNotExist(err) {
 		dir, dirErr := filepath.EvalSymlinks(filepath.Dir(resolved))
-		if dirErr == nil && !utils.Exists(resolved) {
+		if dirErr == nil && !fsx.Exists(resolved) {
 			// An absent output may be created, but a dangling symlink may not.
 			if _, statErr := os.Lstat(resolved); os.IsNotExist(statErr) {
 				realPath, err = filepath.Join(dir, filepath.Base(resolved)), nil

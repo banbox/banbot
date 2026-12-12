@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 )
 
 // LocalConfig is the editor path of the local configuration overlay; it may be created by a first save.
@@ -35,7 +35,7 @@ func (p *Project) ReadText(name string) (Text, error) {
 	if err != nil {
 		return Text{}, err
 	}
-	content, err2 := utils.ReadTextFile(path)
+	content, err2 := fsx.ReadTextFile(path)
 	if err2 != nil {
 		if name == LocalConfig && errors.Is(err2, os.ErrNotExist) {
 			return Text{Digest: MissingDigest}, nil
@@ -53,10 +53,10 @@ func (p *Project) ReadTexts(names []string) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !utils.Exists(real) {
+		if !fsx.Exists(real) {
 			continue
 		}
-		content, readErr := utils.ReadTextFile(real)
+		content, readErr := fsx.ReadTextFile(real)
 		if readErr != nil {
 			return nil, readErr
 		}

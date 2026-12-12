@@ -323,7 +323,7 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 
 ### 4.5 超参优化 `optimize` / `bt-opt`
 1. `RunOptimize`（`hyper_opt.go`）先由 `newOptSettings` 把命令参数解析为 `optSettings{workbench, dataPrepared, seed}`（工作台设置来自 `--workbench-spec`，入口层在缺省时从 `BANBOT_OPT_WORKBENCH` 取一次），再 `runOptimize`：`prepareOptimizeData` 除非 `--data-prepared`。
-2. 策略组 ≤1 或 `concur ≤ 1`：进程内逐组 `optAndPrint`。否则 `utils.ParallelRun` 并发调用 `os.Executable()` 重入子进程，子进程配置写入 `os.CreateTemp`，子进程参数（`optimizeChildBaseArgs`）带 `--data-prepared`、`--sampler-seed` 与 `--workbench-spec @<临时文件>`，不经环境变量传递。
+2. 策略组 ≤1 或 `concur ≤ 1`：进程内逐组 `optAndPrint`。否则 `colls.ParallelRun` 并发调用 `os.Executable()` 重入子进程，子进程配置写入 `os.CreateTemp`，子进程参数（`optimizeChildBaseArgs`）带 `--data-prepared`、`--sampler-seed` 与 `--workbench-spec @<临时文件>`，不经环境变量传递。
 3. `optAndPrint` → `optForGroup` → 采样：`bayes` 走 `runBayes`，其余走 `runGOptuna`（支持 random/cmaes/ipop-cmaes/bipop-cmaes/tpe）。每个 trial 通过工厂构造临时 `BackTest` 并计分。`--sampler-seed`（默认 0）作为 random/cmaes/ipop-cmaes/bipop-cmaes/tpe 的种子，bayes 使用全局随机源不受其控制；未知采样器返回参数错误。
 4. 结束后 `calcBestBy` 选出最优，写回 `pol.Params`，最终 `collectOptLogWithHints` 汇总。
 
@@ -717,7 +717,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`common.go`）、`--opt-rounds`、`--concur`、`--picker`、`--each-pairs`、`--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web` 使用 `--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。`localhost` 和回环地址可省略 `--password`。其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，且同样套用上述全局同源检查（跨站携带凭据的写请求返回 403），不发送任何 CORS 头，用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
 - `hub`：`--execution-socket`（绝对路径，受 Unix socket 路径长度限制，见 `06_execution.md`）。
-- `web --open`（默认开）：`runWebWithFactory` 经 Fiber `OnListen` 钩子在监听成功后调用 `utils.OpenBrowser` 打开 WebUI（系统语言为 zh-CN 时带 `/zh-CN`）；`webOpenURL` 仅在回环地址、非 Docker、有桌面会话（Windows/macOS，或其他系统设置了 `DISPLAY`/`WAYLAND_DISPLAY`）时返回地址，否则不打开。
+- `web --open`（默认开）：`runWebWithFactory` 经 Fiber `OnListen` 钩子在监听成功后调用 `cliui.OpenBrowser` 打开 WebUI（系统语言为 zh-CN 时带 `/zh-CN`）；`webOpenURL` 仅在回环地址、非 Docker、有桌面会话（Windows/macOS，或其他系统设置了 `DISPLAY`/`WAYLAND_DISPLAY`）时返回地址，否则不打开。
 - `web` 的 MCP 参数为 `--mcp`（默认开）、`--mcp-port` 和 `--mcp-write`（默认开）。`mcp` stdio 接受 `--datadir`、`--project-dir`、`--config`、`--config-data`、`--tz`、`--logfile`、`--level` 和权限参数 `--read-only` 或 `--mcp-write`。
 - `hub` 与含时序策略的 `trade` 的配置必须含 `time_start`：`applyUnifiedArguments`（`config/run_spec.go`）在 `run_policy` 为空或含时序策略时调用 `Root.Apply`，缺少 `time_start`/`timerange` 时返回 `` `time_start` in yml is required ``。
 - 因子与时序：`backtest --mode weights|events`、`trade --dry-run --live-provider`。
@@ -739,7 +739,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `opt` → `biz`（订单管理、钱包）、`strat`（任务与策略状态）、`data`（第三方序列）、`orm/ormo`（订单）、`config`。`opt` 通过 `BacktestFactory` 与 `entry` 解耦。
 - `web/dev` → `opt`（以子进程方式运行回测）、`orm/ormu`（任务、报告）、`config`、`data`（`RuntimeDeps`）。
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
-- `rpc` → `config`、`notify`、`utils/banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
+- `rpc` → `config`、`notify`、`banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
 - `llm` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `entry/inspect.go` 使用，`config` 不依赖 `llm`。
 - 进程级状态与静态注册表：`rpc` 的渠道注册表（`RegisterChannel`）、`opt` 的 `RegisterPairPicker/`RegisterFactor` 注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。

@@ -11,8 +11,9 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/workspace/report"
 	"go.uber.org/zap"
 )
@@ -57,7 +58,7 @@ func (s *DevServer) submitBacktest(ctx context.Context, args *runBacktestArgs, s
 	if err != nil {
 		return nil, err
 	}
-	hashVal := utils.MD5(cfgData)[:10]
+	hashVal := textx.MD5(cfgData)[:10]
 	backtestRoot := s.BacktestDir()
 	basePath := filepath.Join(backtestRoot, hashVal)
 	// Reserve the output before writing the config. Mkdir is the allocation
@@ -92,7 +93,7 @@ func (s *DevServer) submitBacktest(ctx context.Context, args *runBacktestArgs, s
 	// can never truncate another task's reports.
 	cfgPath := filepath.Join(absPath, "config.yml")
 	baseConfigPath := filepath.Join(basePath, "config.yml")
-	if utils.Exists(baseConfigPath) && args.DupMode == "backup" {
+	if fsx.Exists(baseConfigPath) && args.DupMode == "backup" {
 		oldTasks, err2 := qu.FindTasks(context.Background(), ormu.FindTasksParams{
 			Mode: "backtest",
 			Path: hashVal,
@@ -121,7 +122,7 @@ func (s *DevServer) submitBacktest(ctx context.Context, args *runBacktestArgs, s
 			return nil, relErr
 		}
 		backupPath := filepath.ToSlash(backupPathRel)
-		if err = utils.CopyDir(basePath, backupAbs); err != nil {
+		if err = fsx.CopyDir(basePath, backupAbs); err != nil {
 			_ = os.RemoveAll(absPath)
 			_ = os.RemoveAll(backupAbs)
 			return nil, err

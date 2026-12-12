@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/stats/corr"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -374,7 +376,7 @@ func (d *RuntimeDeps) lookback(period string) (string, int, *errs.Error) {
 			"back_period %q is ambiguous on market %s, which has a trading calendar: count trading days (e.g. %dd)",
 			period, d.marketLabel(), secs/utils2.SecsDay)
 	}
-	tf, num := utils.SecsToTfNum(secs)
+	tf, num := calendar.SecsToTfNum(secs)
 	return tf, num, nil
 }
 
@@ -699,7 +701,7 @@ func (f *CorrelationFilter) filter(deps *RuntimeDeps, state *orm.Catalog,
 	if len(skips) > 0 {
 		log.Warn("skip for klines too less", zap.Strings("codes", skips))
 	}
-	mat, avgs, err_ := utils.CalcCorrMat(f.BackNum, dataArr, true)
+	mat, avgs, err_ := corr.CalcCorrMat(f.BackNum, dataArr, true)
 	if err_ != nil {
 		return nil, errs.New(errs.CodeRunTime, err_)
 	}
@@ -813,7 +815,7 @@ func (f *VolatilityFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, ti
 			for i, value := range klines[1:] {
 				data = append(data, value.Close/klines[i].Close)
 			}
-			result := utils.StdDevVolatility(data, 1)
+			result := stats.StdDevVolatility(data, 1)
 			if result < f.Min || f.Max > 0 && result > f.Max {
 				log.Info("VolatilityFilter drop", zap.String("pair", s), zap.Float64("v", result))
 				return false

@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +14,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -41,7 +41,7 @@ func TestMaintenanceImportCancellation(t *testing.T) {
 	defer func() { s.Stop(); s.Join() }()
 	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	started := make(chan struct{})
-	s.maintenance = func(ctx context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *utils.StagedPrg) *errs.Error {
+	s.maintenance = func(ctx context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *cliui.StagedPrg) *errs.Error {
 		args.ReportMaintenanceStage(MaintenanceImporting)
 		progress.SetProgress("kline", 0.5)
 		args.AddMaintenanceRecords(22)
@@ -97,7 +97,7 @@ func TestMaintenanceDownloadFailure(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer func() { s.Stop(); s.Join() }()
 	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
-	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *utils.StagedPrg) *errs.Error {
+	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *cliui.StagedPrg) *errs.Error {
 		args.ReportMaintenanceStage(MaintenanceDownloading)
 		progress.SetProgress("downKline", 0.2)
 		args.AddMaintenanceRecords(7)
@@ -125,7 +125,7 @@ func TestMaintenanceMCPDownloadPersistsSuccessAndIdempotency(t *testing.T) {
 	s := newTestDevServer(dir)
 	defer func() { s.Stop(); s.Join() }()
 	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
-	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *utils.StagedPrg) *errs.Error {
+	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *cliui.StagedPrg) *errs.Error {
 		args.ReportMaintenanceStage(MaintenanceDownloading)
 		progress.SetProgress("downKline", 0.5)
 		args.AddMaintenanceRecords(7)

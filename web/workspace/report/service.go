@@ -13,10 +13,11 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/base"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -172,11 +173,11 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 	}
 
 	configPath := filepath.Join(basePath, "config.yml")
-	if !utils.Exists(configPath) {
+	if !fsx.Exists(configPath) {
 		configPath = filepath.Join(btPath, "config.yml")
 	}
 	var cfg *config.Config
-	if utils.Exists(configPath) {
+	if fsx.Exists(configPath) {
 		spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: layout.DataDir}, false)
 		if err != nil {
 			return nil, err
@@ -186,7 +187,7 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 	detailPath := filepath.Join(btPath, "detail.json")
 	var detail *opt.BTResult
 	source := ""
-	if utils.Exists(detailPath) {
+	if fsx.Exists(detailPath) {
 		if detail, err = ReadResult(detailPath); err != nil {
 			return nil, fmt.Errorf("parse backtest result failed: %v", err)
 		}
@@ -267,7 +268,7 @@ func (s *Service) ConfigText(ctx context.Context, id int64) (string, error) {
 		return "", fmt.Errorf("get backtest path failed: %v", err)
 	}
 	configPath := filepath.Join(btPath, "config.yml")
-	if !utils.Exists(configPath) {
+	if !fsx.Exists(configPath) {
 		if btPath, err = s.ReportDir(ctx, id, "config.yml"); err != nil {
 			return "", fmt.Errorf("get backtest path failed: %v", err)
 		}
@@ -356,7 +357,7 @@ func (s *Service) StratText(ctx context.Context, id int64, rel string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if !utils.IsTextContent(content) {
+	if !textx.IsTextContent(content) {
 		return "", ErrNotText
 	}
 	return string(content), nil
@@ -443,7 +444,7 @@ func (s *Service) MergedAssets(ctx context.Context, ids []int64) ([]byte, error)
 			return nil, err
 		}
 		path := filepath.Join(FirstDir(dirs, "assets.html"), "assets.html")
-		if !utils.Exists(path) {
+		if !fsx.Exists(path) {
 			return nil, &ArgError{"ids", fmt.Sprintf("assets.html not found for id %d, path: %s", id, path)}
 		}
 		files[path] = strconv.FormatInt(id, 10)

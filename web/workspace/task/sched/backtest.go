@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm/ormu"
-	utils2 "github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/sysx"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
 )
@@ -115,7 +115,7 @@ func (s *Scheduler) Run(cmd *exec.Cmd, task *ormu.Task) error {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		scanner := utils2.ReadScanner(stdOut)
+		scanner := sysx.ReadScanner(stdOut)
 		const prefix = "uiPrg: "
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -136,7 +136,7 @@ func (s *Scheduler) Run(cmd *exec.Cmd, task *ormu.Task) error {
 	}()
 	go func() {
 		defer wg.Done()
-		scanner := utils2.ReadScanner(stdErr)
+		scanner := sysx.ReadScanner(stdErr)
 		for scanner.Scan() {
 			outputMu.Lock()
 			b.WriteString(scanner.Text())

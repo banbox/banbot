@@ -10,10 +10,10 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -77,7 +77,7 @@ func (h *apiHandlers) calcProfits(acc string) error {
 		}
 	}
 	prices := make(map[int32]float64)
-	var points []com.PricePoint
+	var points []marketstate.PricePoint
 	for _, market := range markets {
 		items, err := banexg.LastPrices(market.DataExchange(), nil, market.Params(map[string]interface{}{
 			banexg.ParamAccount: acc,
@@ -89,7 +89,7 @@ func (h *apiHandlers) calcProfits(acc string) error {
 			// the symbols of one venue belong to that venue's market
 			if ins, resolveErr := h.deps.Symbols.ResolveExchange(market.DataExchange(), it.Symbol); resolveErr == nil && ins != nil {
 				prices[ins.ID] = it.Price
-				points = append(points, com.PricePoint{Ins: ins, Price: it.Price})
+				points = append(points, marketstate.PricePoint{Ins: ins, Price: it.Price})
 			}
 		}
 	}
@@ -109,7 +109,7 @@ func (h *apiHandlers) calcProfits(acc string) error {
 		}
 	}
 	if len(fails) > 0 {
-		log.Warn("fetch latest prices fail", zap.String("for", utils.MapToStr(fails, false, 0)))
+		log.Warn("fetch latest prices fail", zap.String("for", textx.MapToStr(fails, false, 0)))
 	}
 	return nil
 }

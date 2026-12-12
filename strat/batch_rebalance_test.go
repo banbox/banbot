@@ -2,13 +2,13 @@ package strat
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -132,7 +132,7 @@ func TestBatchStateNeutralBarPriorityOrderAndSeed(t *testing.T) {
 type rebalanceTestHarness struct {
 	coreState *core.State
 	clock     *btime.ClockState
-	prices    *com.PriceState
+	prices    *marketstate.PriceState
 	symbols   *orm.Catalog
 	state     *State
 	strategy  *TradeStrat
@@ -183,7 +183,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 		t.Fatal(setErr)
 	}
 
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	stratState := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symState})
 	metrics := &AccountMetrics{Equity: equity, Available: equity, Valid: true}
 	owner := new(int)

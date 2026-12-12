@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
@@ -10,7 +11,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -269,7 +269,7 @@ func TestSeriesWatcherIdentityIsPerMarket(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w.onSpiderSeries(&utils.IOMsgRaw{Action: key, Data: raw})
+		w.onSpiderSeries(&banio.IOMsgRaw{Action: key, Data: raw})
 	}
 	push("uohlcv_alpha_spot_"+f.alphaIns.Symbol, f.alphaIns) // not watched as uohlcv: ignored
 	w.setJob(core.WsSubKLine, f.alphaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.alphaIns})

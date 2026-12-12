@@ -1,13 +1,13 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -245,9 +245,9 @@ func TestCompareExitOpenOrdersIsTransitiveAtCentBoundary(t *testing.T) {
 
 // deterministicOrderRuntime returns the exchange, prices and clock one test
 // runtime owns, plus the order state that hands them to order methods.
-func deterministicOrderRuntime() (*deterministicFillExchange, *com.PriceState, *btime.ClockState, *ormo.OrderState) {
+func deterministicOrderRuntime() (*deterministicFillExchange, *marketstate.PriceState, *btime.ClockState, *ormo.OrderState) {
 	exchange := &deterministicFillExchange{}
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(btime.UTCStamp())
 	orders := ormo.NewOrderState()
@@ -303,11 +303,11 @@ func deterministicSeedPositions(t testing.TB, mgr *SimBroker, orders ...*ormo.In
 
 // deterministicLocalMgr binds a local manager to the given runtime pieces and
 // to a snapshot of the run mode and configuration the test set so far.
-func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *com.PriceState, clock *btime.ClockState, orders *ormo.OrderState) *SimBroker {
+func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *marketstate.PriceState, clock *btime.ClockState, orders *ormo.OrderState) *SimBroker {
 	t.Helper()
 	deps := processDepsForTest(t)
 	deps.Markets, deps.Clock, deps.Orders = marketsTyped(exchange, banexg.MarketLinear), clock, orders
-	deps.Market = &com.MarketState{Prices: prices}
+	deps.Market = &marketstate.MarketState{Prices: prices}
 	// the simulated account: a base currency and a catalog holding the fixture instrument
 	cfg := testCfg
 	cfg.BaseCurrency = "USDT"

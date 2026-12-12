@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -93,7 +93,7 @@ type delayMonitorFixture struct {
 	hasJob bool
 }
 
-func newDelayMonitorFixture(t *testing.T, received *com.PairCopiedState, closeOnStuck int) *delayMonitorFixture {
+func newDelayMonitorFixture(t *testing.T, received *marketstate.PairCopiedState, closeOnStuck int) *delayMonitorFixture {
 	t.Helper()
 	obsCore, logs := observer.New(zap.WarnLevel)
 	dir := t.TempDir()
@@ -130,7 +130,7 @@ func (f *delayMonitorFixture) timeouts() int {
 }
 
 func TestKlineDelayMonitorFreshSeededStateNeverTimesOut(t *testing.T) {
-	received := com.NewPairCopiedState()
+	received := marketstate.NewPairCopiedState()
 	f := newDelayMonitorFixture(t, received, 1)
 	if !f.hasJob {
 		t.Fatal("delay monitor not registered")
@@ -143,7 +143,7 @@ func TestKlineDelayMonitorFreshSeededStateNeverTimesOut(t *testing.T) {
 		t.Fatalf("fresh state: timeouts=%d exits=%d, want 0/0 (logs=%v)", f.timeouts(), f.mgr.count(), f.logs.All())
 	}
 	// An unwritten state (the old execution-path bug) reads as 0 => permanent timeout.
-	untouched := newDelayMonitorFixture(t, com.NewPairCopiedState(), 1)
+	untouched := newDelayMonitorFixture(t, marketstate.NewPairCopiedState(), 1)
 	untouched.run()
 	if untouched.timeouts() != 1 {
 		t.Fatalf("a never-written state must report the timeout, got %d", untouched.timeouts())
@@ -165,14 +165,14 @@ func TestKlineDelayMonitorNilReceivedIsNotRegistered(t *testing.T) {
 		}
 	}
 	sched = &jobCapturingScheduler{}
-	registerExecutionRobotCrons(sched, deps, &data.LiveProvider{}, nil, com.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
+	registerExecutionRobotCrons(sched, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
 	if sched.jobs[delayMonitorSpec] == nil {
 		t.Fatalf("delay monitor missing with a Received state: %v", sched.specs)
 	}
 }
 
 func TestKlineDelayMonitorStaleStateClosesOrdersOnlyAfterCloseOnStuck(t *testing.T) {
-	received := com.NewPairCopiedState()
+	received := marketstate.NewPairCopiedState()
 	f := newDelayMonitorFixture(t, received, 2)
 	received.Touch(f.nowMS - 121_000) // older than the 120 s threshold
 	f.run()
@@ -198,7 +198,7 @@ func TestKlineDelayMonitorStaleStateClosesOrdersOnlyAfterCloseOnStuck(t *testing
 }
 
 func TestKlineDelayMonitorAtThresholdDoesNotTimeOut(t *testing.T) {
-	received := com.NewPairCopiedState()
+	received := marketstate.NewPairCopiedState()
 	f := newDelayMonitorFixture(t, received, 1)
 	received.Touch(f.nowMS - 120_000) // exactly 120 s: not "> 120"
 	f.run()

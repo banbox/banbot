@@ -1,6 +1,22 @@
-# Utils 包
+# 工具包
 
-本包提供了一系列通用工具函数，包括文件操作、数学计算、字符串处理等功能。
+原 `utils` 包已不存在，其函数按职责拆入专职包；下文保留原有分组。
+
+| 函数 | 所在包 |
+| --- | --- |
+| 文件、目录、CSV、gob、字体、YAML 文本合并（`CopyDir`、`Exists`、`ReadCSV`、`WriteCsvFile`、`MergeYamlStr` 等） | `fsx`（XLSX 读取是 `data` 的私有函数） |
+| Sharpe/Sortino/Ulcer/回撤/期望、`KMeansVals`、数值辅助（`IsFinite`、`NanInfTo`、`EqualNearly`、`ToFloat64`）、资产评分 | `stats` |
+| 相关性矩阵及图片（`CalcCorrMat`、`GenCorrImg`、`CalcEnvsCorr`） | `stats/corr` |
+| 字符串与哈希（`SplitSolid`、`SnakeToCamel`、`RandomStr`、`MD5`、`FormatWithMap`） | `textx` |
+| 泛型集合（`KeysOfMap`、`MapKeys`、`ValsOfMap`、`CutMap`、`UnionArr`、`ParallelRun` 等）；`ReverseArr` 改用 `slices.Reverse` | `colls` |
+| 系统辅助（`IsDocker`、`GetSystemLanguage`、`StartCpuProfile`、`EncryptData`、`DoHttp`、`Setup`） | `sysx` |
+| 进度条、交互确认、`OpenBrowser` | `cliui` |
+| 周期辅助（`BuildOHLCV`、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks`、`RegisterTimeframes`） | `calendar` |
+| BanIO（`NewBanServer`、`NewClientIOWithContext`、`GetNetLock` 等） | `banio` |
+| SMTP 邮件 | `notify/mail` |
+| cron 表达式辅助（`NewCronScheduler`、`CronAlign`） | `sched` |
+
+调用处使用新包名限定，例如 `fsx.Exists(path)` 取代 `utils.Exists(path)`。
 
 ## 文件操作
 

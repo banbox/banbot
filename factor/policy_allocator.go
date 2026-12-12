@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 )
 
@@ -72,7 +72,7 @@ func (a proportionalAllocator) AllocateSide(req SideRequest) ([]float64, error) 
 	fallbackEqual := false
 	if a.volatility && req.Ctx.AutoVolatilityFallback {
 		for _, sid := range req.Chosen {
-			if sigma := vol[sid]; sigma <= 0 || !utils.IsFinite(sigma) {
+			if sigma := vol[sid]; sigma <= 0 || !stats.IsFinite(sigma) {
 				fallbackEqual = true
 				break
 			}
@@ -110,7 +110,7 @@ func inverseVolRaw(req *SideRequest, sid int32, fallbackEqual bool) (float64, er
 		return 1, nil
 	}
 	sigma := req.Ctx.Volatility[sid]
-	if sigma <= 0 || !utils.IsFinite(sigma) {
+	if sigma <= 0 || !stats.IsFinite(sigma) {
 		return 0, errors.New("factor: allocation requires positive visible volatility")
 	}
 	return 1 / sigma, nil
