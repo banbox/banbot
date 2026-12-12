@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -37,50 +38,40 @@ func CheckKillSwitch(source string) *errs.Error {
 	return nil
 }
 
-var killGuard struct {
-	mu       sync.Mutex
-	path     string
-	once     sync.Once
-	restore  atomic.Bool
-	lastOn   bool
-	lastAtMS int64
-}
-
-type approvalNotifierFn func(map[string]any)
-
-var approvalNotifier atomic.Pointer[approvalNotifierFn]
-
-// SetApprovalNotifier routes approval_notify messages (default rpc.SendMsg). Pass nil to restore the default.
-func SetApprovalNotifier(fn func(map[string]any)) {
-	if fn == nil {
-		approvalNotifier.Store(nil)
+// NotifyApproval sends an approval_notify message through n (nil drops it). It never blocks the caller and
+// never carries secrets: callers pass only ids, actions, principals and short reasons.
+func NotifyApproval(n notify.Notifier, event, account, text string, extra map[string]any) {
+	if n == nil {
 		return
 	}
-	f := approvalNotifierFn(fn)
-	approvalNotifier.Store(&f)
-}
-
-// NotifyApproval sends an approval_notify message. It never blocks the caller and never carries secrets:
-// callers pass only ids, actions, principals and short reasons.
-func NotifyApproval(event, account, text string, extra map[string]any) {
-	msg := map[string]any{"type": rpc.MsgTypeApprovalNotify, "event": event, "account": account, "text": text}
+	fields := map[string]any{"event": event, "text": text}
 	for k, v := range extra {
-		if _, taken := msg[k]; !taken {
-			msg[k] = v
+		if _, taken := fields[k]; !taken && k != "type" && k != "account" {
+			fields[k] = v
 		}
 	}
-	send := rpc.SendMsg
-	if fn := approvalNotifier.Load(); fn != nil {
-		send = *fn
-	}
+	msg := notify.Message{Type: notify.MsgTypeApprovalNotify, Account: account, Fields: fields}
 	go func() {
 		defer func() {
 			if recover() != nil {
 				log.Warn("approval notification failed")
 			}
 		}()
-		send(msg)
+		_ = n.Notify(context.Background(), msg)
 	}()
+}
+
+// killSwitchGuard persists the process-wide kill switch to one state file and reports its changes through
+// notifier. core.OnKillSwitch has no unsubscribe, so the guard subscribes once and goes inert on stop; the kill
+// switch itself is a process-level singleton (core), which is why the subscription cannot be tied to a runtime.
+type killSwitchGuard struct {
+	mu       sync.Mutex
+	path     string
+	notifier notify.Notifier
+	stopped  bool
+	restore  atomic.Bool
+	lastOn   bool
+	lastAtMS int64
 }
 
 type killSwitchFileState struct {
@@ -88,55 +79,54 @@ type killSwitchFileState struct {
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
-// EnableKillSwitchPersistence binds the kill switch to dataDir: every trip/reset is written durably and a
-// previously tripped switch is restored now (fail closed on an unreadable file). The returned func unbinds it.
-func EnableKillSwitchPersistence(dataDir string) (func(), error) {
+// EnableKillSwitchPersistence binds the kill switch to dataDir: every trip/reset is written durably and
+// announced through n, and a previously tripped switch is restored now (fail closed on an unreadable file).
+// The returned func unbinds it.
+func EnableKillSwitchPersistence(dataDir string, n notify.Notifier) (func(), error) {
 	if dataDir == "" {
 		return func() {}, errors.New("kill switch persistence requires a data directory")
 	}
 	path := filepath.Join(dataDir, KillSwitchFile)
-	killGuard.once.Do(func() { core.OnKillSwitch(onKillSwitchChange) })
-	killGuard.mu.Lock()
-	killGuard.path = path
-	killGuard.mu.Unlock()
-	stop := func() {
-		killGuard.mu.Lock()
-		if killGuard.path == path {
-			killGuard.path = ""
-		}
-		killGuard.mu.Unlock()
-	}
+	g := &killSwitchGuard{path: path, notifier: n}
+	core.OnKillSwitch(g.onChange)
+	stop := g.stop
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return stop, nil
 	case err != nil:
-		tripRestored("kill_switch_state_unreadable", "system")
+		g.tripRestored("kill_switch_state_unreadable", "system")
 		return stop, err
 	}
 	var st killSwitchFileState
 	if json.Unmarshal(raw, &st) != nil {
-		tripRestored("kill_switch_state_corrupt", "system")
+		g.tripRestored("kill_switch_state_corrupt", "system")
 		return stop, errors.New("kill switch state file is corrupt; kill switch tripped")
 	}
 	if st.On {
-		tripRestored(st.Reason, st.By)
+		g.tripRestored(st.Reason, st.By)
 	}
 	return stop, nil
 }
 
-func tripRestored(reason, by string) {
-	killGuard.restore.Store(true)
-	defer killGuard.restore.Store(false)
+func (g *killSwitchGuard) stop() {
+	g.mu.Lock()
+	g.stopped = true
+	g.mu.Unlock()
+}
+
+func (g *killSwitchGuard) tripRestored(reason, by string) {
+	g.restore.Store(true)
+	defer g.restore.Store(false)
 	core.TripKillSwitch(reason, by)
 }
 
-func onKillSwitchChange(st core.KillSwitchState) {
-	killGuard.mu.Lock()
-	path := killGuard.path
-	dup := st.On == killGuard.lastOn && st.AtMS == killGuard.lastAtMS
-	killGuard.lastOn, killGuard.lastAtMS = st.On, st.AtMS
-	killGuard.mu.Unlock()
+func (g *killSwitchGuard) onChange(st core.KillSwitchState) {
+	g.mu.Lock()
+	path := g.path
+	dup := g.stopped || st.On == g.lastOn && st.AtMS == g.lastAtMS
+	g.lastOn, g.lastAtMS = st.On, st.AtMS
+	g.mu.Unlock()
 	if dup {
 		return
 	}
@@ -147,13 +137,13 @@ func onKillSwitchChange(st core.KillSwitchState) {
 	}
 	if st.On {
 		text := fmt.Sprintf("Kill switch TRIPPED by %s: %s. Agent writes are stopped; positions are untouched. Only a human admin can reset it.", st.By, st.Reason)
-		if killGuard.restore.Load() {
+		if g.restore.Load() {
 			text = fmt.Sprintf("Kill switch restored after restart (%s, by %s). Agent writes stay stopped.", st.Reason, st.By)
 		}
-		NotifyApproval("kill_switch_tripped", "", text, map[string]any{"reason": st.Reason, "by": st.By})
+		NotifyApproval(g.notifier, "kill_switch_tripped", "", text, map[string]any{"reason": st.Reason, "by": st.By})
 		return
 	}
-	NotifyApproval("kill_switch_reset", "", fmt.Sprintf("Kill switch RESET by %s. Agent writes may resume under the approval rules.", st.By), map[string]any{"by": st.By})
+	NotifyApproval(g.notifier, "kill_switch_reset", "", fmt.Sprintf("Kill switch RESET by %s. Agent writes may resume under the approval rules.", st.By), map[string]any{"by": st.By})
 }
 
 func writeKillSwitchFile(path string, st core.KillSwitchState) error {

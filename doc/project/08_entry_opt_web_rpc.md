@@ -9,7 +9,8 @@
 | `entry` | Cobra 命令树、命令注册、显式会话装配（`explicitEntrySession` 持有 Process/Runtime/存储/交易所）、按 `run_policy.engine` 把请求分派到时序或因子路径、Hub 守护进程、因子与混合策略的回测/实盘装配。 |
 | `opt` | 回测引擎 `BackTest` / `BackTestLite`、超参优化（bayes / goptuna 系列）、滚动优化（bt-opt）、回测报告 `BTResult`、工具命令（订单对比、bt-factor、资产报告合并、回放）。 |
 | `web` | `web/base` 共享 API（K 线、CSV、指标、WebSocket）；`web/dev` 开发 Web UI（策略文件、回测任务、构建、数据工具）；`web/live` 实盘 API（JWT、账户/订单/收益/配置接口）；`web/ui` 前端静态资源下载与服务。 |
-| `rpc` | 通知总线（`SendMsg`）、Webhook 渠道（企业微信、通用 Webhook）、Email、Telegram（通知 + 远程命令）、异常日志通知。 |
+| `rpc` | 通知会话（`Session` 实现 `notify.Notifier`）、渠道注册表、Webhook 渠道（企业微信、通用 Webhook）、Email、Telegram（通知 + 远程命令）、异常日志通知。 |
+| `notify` | 叶子端口包：`Notifier`、`Message`、消息类型常量与 bot 命令端口（订单、钱包、脚本）、`SignalOrderMsg`；biz 只依赖它，不导入 `rpc`。 |
 | `llm` | OpenAI 兼容与 GLM 聊天模型客户端（`model.ToolCallingChatModel`）。模型配置类型与继承、环境变量替换位于 `config/llm_models.go`，`llm` 依赖 `config`，`config` 不再依赖 `llm`。 |
 
 前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `doc/help_ui.md`。
@@ -149,14 +150,14 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 | 文件 | 作用 |
 | --- | --- |
-| `notify.go` | 进程级默认通知入口 `SendMsg`、`InitRPC*`、`buildChannels`、`Stop`/`Join`/`CleanUp`。包级状态（`channels`、`rpcReady`、`rpcName`、`rpcWebhook`）由 `channelsMu` 保护。Runtime 的通知走 `Session`（`deps.Notifications`），live 定时任务不使用包级 `SendMsg`。 |
-| `session.go` | `Session`：一次运行的 RPC 生命周期 owner，`Start`/`Stop`/`Join`/`SendMsg`。 |
+| `channel.go` | `Channel` 接口（`Send`、`Start(ctx)`、`Close(ctx)`）、`Deps`（`Session`、`Mailer`）、渠道注册表（`RegisterChannel(type, factory)`，`internal/registry`）、`buildChannels`（合并账户级覆盖，工厂 panic 转为配置错误）。没有包级通知状态与包级 `SendMsg`。 |
+| `session.go` | `Session`：唯一的 `notify.Notifier` 实现与一次运行的生命周期 owner；`Start(ctx)` 惰性构建渠道，`Notify`（模板渲染 `render` 只此一处：`webhook[type]` 或 `DefaultWebhook`，写入 `name`）、`SendMsg(map)` 适配、`Stop`（只发停止信号）/`Join`、`SetScripts`。 |
 | `notification_check.go`、`notification_test_delivery.go` | 账户渠道投影和独立的同步测试投递。由启动配置选择目标，使用固定消息、最多四个并发投递和 8 秒共享期限，返回渠道编号、状态和固定原因码。 |
 | `webhook.go` | `WebHook`：按 `msg_types`/`accounts`/`keywords` 过滤，队列发送，`min_intv_secs` 限速，`retry_delay` 重试，代理客户端缓存。 |
 | `wework.go`、`email.go` | 企业微信（access token 缓存、重试）与 SMTP 邮件（批量合并）。 |
-| `telegram.go`、`telegram_runtime.go` | Telegram 通知与命令：`initDashBot`（经 banconn 仪表盘中转）、`initCustomTgBot`（自建 bot）、命令处理（/orders、/close、/status、/disable、/enable、/help、/menu）、`isAuthorized`。 |
+| `telegram.go`、`telegram_transport.go`、`telegram_commands.go`、`telegram_auth.go`、`telegram_script.go`、`telegram_runtime.go` | Telegram 拆为：渠道本体与发送（`telegram.go`）；传输（`telegram_transport.go`：`initDashBot` 经 banconn 仪表盘中转、`initCustomTgBot` 自建 bot、更新路由）；命令表（`telegram_commands.go`：`commandTable()` 列出斜杠命令、键盘按钮、回调与脚本命令，`/orders`、`/close`、`/status`、`/disable`、`/enable`、`/help`、`/menu`、`/scripts`、`/script_off` 等）；授权（`telegram_auth.go`：`isAuthorized`、chat id）；`telegram_runtime.go` 从所属 `Session` 取订单、钱包、配置、时钟，无会话时为空状态。 |
 | `signal_push.go` | 信号推送：`SignalOrderMsg`（与 bansite `biz.SignalOrderMsg` 同构，action `signalOrder`）、`SignalPusher`（容量 1024 的有界队列，满则丢最旧；同 `local_id` 合并为最新；单 worker 发送，失败按 1~30 秒退避重试；重连后重放最近 32 条已写出消息，靠 bansite 按 `local_id` 幂等）、`StartSignalPush`/`StartSignalPushWith`（后者显式传入 `SignalTokenFetcher`，测试用本地 bansite 时替换；独立 `ClientIO`，worker 内惰性建连，`init` 名为 `<name>_signal`，收到 `getSecret` 后才发送）。密钥只在消息体内，日志不输出。 |
-| `exc_notify.go` | zap core 异常通知，按作用域聚合、缓存、限流（`TrySendExc`）。 |
+| `exc_notify.go` | zap core 异常通知：每个 core 持有实例聚合器（`scopedExceptionState`，按调用位置聚合、60 秒节流、计时器回收），无包级缓存。 |
 | `exc_notify_sender.go` | `NewExcNotifyWithSender`：把聚合后的告警交给回调而非 `Session`（execution 机器人传入非阻塞队列，渠道故障不影响日志与交易）。 |
 
 ### 2.5 llm
@@ -191,9 +192,10 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `apiHandlers` | `web/live/biz.go` | 实盘 API 处理器，绑定 `biz.RuntimeDeps`（钱包、订单、策略任务、配置）。 |
 | `apiServer` | `web/live/main.go` | 实盘 API 服务器，实现 `ServerLifecycle`的 Stop/Join。 |
 | `AuthClaims` | `web/live/auth.go` | JWT 载荷（`user` + 注册声明），HS256 签名。 |
-| `Session` | `rpc/session.go` | RPC 生命周期 owner，持有渠道列表与 `Session.SendMsg`。 |
-| `IWebHook` / `WebHook` | `rpc/webhook.go` | 渠道接口与通用 Webhook 实现（队列、限速、重试）。 |
-| `Telegram` | `rpc/telegram.go` | Telegram 渠道（通知、命令、仪表盘模式）。`OrderManagerInterface`与 `WalletInfoProvider`由 biz 注入。 |
+| `Notifier` / `Message` | `notify/notify.go` | 通知端口与类型化消息 `{Type, Account, Fields}`。 |
+| `Session` | `rpc/session.go` | 唯一的 `Notifier` 实现，持有渠道列表与渲染。 |
+| `Channel` / `WebHook` | `rpc/channel.go`、`rpc/webhook.go` | 渠道接口与通用 Webhook 实现（队列、限速、重试）。 |
+| `Telegram` | `rpc/telegram.go` | Telegram 渠道（通知、命令、仪表盘模式）。`notify.OrderManagerInterface` 与 `notify.WalletInfoProvider` 由 `runtime` 装配时绑定到 `Session`。 |
 | `ExcNotify` | `rpc/exc_notify.go` | zap core，把异常日志转为通知。 |
 | `LLMModelConfig` | `config/llm_models.go` | 模型配置：`APIType`（如 `glm-plan`）、`Name`、`BaseURL`、`APIKey`、`Timeout`、`TimeoutRate`、`Concurrency`、`Payload`、`Temperature`。 |
 
@@ -449,10 +451,10 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - `GET /api/bot/palette?q=` 校验 JWT、`X-Account` 和节点账户边界，从该账户的主策略任务快照查找策略任务及其标的，并返回该账户的入口。单次最多 24 条。响应带 `Cache-Control: no-store`，同时返回日志、配置、流水和工具的页面能力标记。模拟实盘与需要 Hub 私有凭据的节点隐藏流水及工具入口。
 
 ### 4.8 通知
-1. 业务调用 `rpc.SendMsg`（`notify.go`）：若未就绪则 `InitRPC`；用 `webhook[msgType]` 模板渲染 payload（`FormatWithMap`），写入 `msg["name"]`。
-2. 每个渠道的 `WebHook.SendMsg`（`webhook.go`）按过滤条件入队；`doSend`按 `min_intv_secs`/`retry_delay` 节流，失败消息保留重试。
+1. 业务调用注入的 `notify.Notifier.Notify`（`RuntimeDeps.Notifications`，实现为 `rpc.Session`，首次调用惰性 `Start`）：用 `webhook[type]` 模板渲染 payload（`FormatWithMap`），写入 `name`。
+2. 每个渠道的 `WebHook.Send`（`webhook.go`）按过滤条件入队；`doSend`按 `min_intv_secs`/`retry_delay` 节流，失败消息保留重试。
 3. Telegram 有两种模式：仪表盘模式（`initDashBot`，`telegram.go`，通过 banconn 中转 `telegram_cmd`）与自建 bot 模式（`initCustomTgBot`）。
-4. 异常日志：`ExcNotify`（`exc_notify.go`）作为 zap core 挂接，按 key 聚合后延迟发送（`sendExcAfter`）。
+4. 异常日志：`ExcNotify`（`exc_notify.go`）作为 zap core 挂接，按调用位置聚合后由会话聚合器延迟发送。
 5. Telegram 和异常通知的时间使用通知会话的展示时区。回测文字报告和订单导出使用运行时展示时区，供资产合并读取的无偏移图表标签按 UTC 编码。
 6. `GET /api/bot/settings_notifications` 校验 JWT 和机器人账户范围，返回当前账户可见的通知渠道编号、类型、作用范围、启用状态及测试权限。编号对应当前启动配置中的列表位置。账户管理员可用 `POST /api/bot/settings_notifications_test` 发起一批测试。请求只接受 JSON `idempotency_key`，由 `RemoteCommandService` 进行进程内去重、限频和审计。响应禁止缓存。
 7. 测试入口按当前账户的渠道白名单和覆盖配置选择目的地，直接测试邮件、企业微信和自建 Telegram Bot，独立于异步通知队列及事件过滤。它逐渠道报告 `sent`、`failed` 或 `skipped` 及脱敏原因。禁用渠道、未知渠道和无法验证接收结果的 Telegram 官方中转均跳过。成功表示服务商接受，超时后投递状态可能未知。实盘 MCP 工具清单仅提供既有操作。
@@ -678,9 +680,9 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `opt` → `biz`（订单管理、钱包）、`strat`（任务与策略状态）、`data`（第三方序列）、`orm/ormo`（订单）、`config`。`opt` 通过 `BacktestFactory` 与 `entry` 解耦。
 - `web/dev` → `opt`（以子进程方式运行回测）、`orm/ormu`（任务、报告）、`config`、`data`（`RuntimeDeps`）。
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
-- `rpc` → `config`、`biz`（通过 `SetOrderManager`/`SetWalletInfoProvider` 注入）、`utils/banio`（仪表盘 ClientIO）、`btime`。
+- `rpc` → `config`、`notify`、`utils/banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
 - `llm` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `entry/inspect.go` 使用，`config` 不依赖 `llm`。
-- 进程级状态与静态注册表：`rpc` 的 `channels`/`rpcReady`/`rpcWebhook`、`opt` 的 `RegisterPairPicker/`RegisterFactor` 注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- 进程级状态与静态注册表：`rpc` 的渠道注册表（`RegisterChannel`）、`opt` 的 `RegisterPairPicker/`RegisterFactor` 注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
 ## 7. 扩展与修改指南
@@ -815,7 +817,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 协议 serverInfo 名与客户端条目名一致：研究端 `banbot-research`，单机器人 `banbot-live-<账户名>`，网关 `banbot-fleet`（`mcp.Registry.SetServerName`），`banbot mcp doctor` 接受 `banbot` 与 `banbot-*`。
 
 ### 7.7 新增通知渠道
-- 实现 `IWebHook`（`webhook.go`），在 `buildChannels`（`notify.go`）中按 `type` 分支创建。
+- 实现 `Channel`（内嵌 `WebHook` 即得队列与生命周期），在 `init` 中 `RegisterChannel("<type>", factory)`；工厂拿到 `Deps`（`Session`、`Mailer`）与配置项，无需改 `buildChannels`。
 - 字段解析参考 `webHookItem`（`webhook.go`）。模板变量由 `FormatWithMap` 渲染，`msg` 中的 `account`、`type`、`name` 可用。
 
 ### 7.8 修改前端 web/ui
@@ -845,7 +847,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 - `/api/kline`、`/api/csv/upload`、`/api/ws` 位于 JWT 鉴权分组之外（内置 UI 不携带认证头）。部署时应绑定 `127.0.0.1` 或在反向代理处认证；不要把需要登录的接口挂到这些分组下。
 - Telegram 授权依赖上游通道，没有 banbot 内部白名单。
-- 进程级状态：`rpc` 的 `channels`/`rpcReady`/`rpcWebhook`、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
 - 在 macOS 上临时目录经 `/var`→`/private/var` 符号链接，路径比较类测试需先做 `EvalSymlinks`。
 - 因子-only 的 Hub 机器人（没有时序任务，`HubOrderBridge` 未设置）在 `entry/factor_hub.go` 绑定只读的 `biz.HubAccountReader`（`05_biz_orders_live.md`），`ExecutionAccountBalance` 因此判定为 execution 账本支持：`/balance`、`/refresh_wallet` 返回账本每币种现金与账户权益。`web/live/biz.go:unboundAccount` 仅在 data 模式运行时既无订单管理器、也无 execution 绑定（含读取器）时为真，余额、订单、交易所数据类接口才返回 `errNoAccountBinding`。读取器只读、不提供订单管理器；运行时没有订单管理器时 `/exit_order` 返回 `errNoOrderManager`。
 - **仪表盘在 execution 路径上的行为**（`web/live/biz.go`，`biz.ExecutionAccountBalance` 判定）：

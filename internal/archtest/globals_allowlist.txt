@@ -3,16 +3,12 @@
 # delete an entry when the state moves into an instance.
 
 biz: adjMap  # map
-biz: approvalNotifier  # atomic.Pointer,mutated
 biz: hubSystemInfoKeys  # map
-biz: killGuard  # mutated
-biz: killSwitchSubOnce  # sync.Once,mutated
 biz: notificationTestBatch  # sync.Mutex,mutated
 biz: openSnapshotPool  # sync.Pool,mutated
 biz: registerConsistencyGobTypes  # sync.Once,mutated
 biz: remoteAuditFileMu  # sync.Mutex,mutated
 biz: runtimeDepsBindMu  # sync.Mutex,mutated
-biz: scriptPreAuthDefault  # atomic.Pointer,mutated
 
 calendar: kindBits  # map
 
@@ -181,31 +177,9 @@ packaging/mcp: skillDescriptions  # map
 
 research: runningBinary  # sync.OnceValues
 
-rpc: channels  # mutated
-rpc: channelsMu  # sync.RWMutex,mutated
 rpc: clientMap  # map,mutated
 rpc: clientMutex  # sync.RWMutex,mutated
 rpc: creds  # map,mutated
-rpc: dashBot  # mutated
-rpc: dashBotOwner  # mutated
-rpc: defaultCfg  # atomic.Pointer,mutated
-rpc: excCache  # mutated
-rpc: excCacheErr  # mutated
-rpc: excCacheOnce  # sync.Once,mutated
-rpc: keyLastMap  # map,mutated
-rpc: lockExcKey  # mutated
-rpc: orderManager  # mutated
-rpc: rpcClosed  # mutated
-rpc: rpcGeneration  # mutated
-rpc: rpcInitMu  # sync.Mutex,mutated
-rpc: rpcJoined  # mutated
-rpc: rpcName  # mutated
-rpc: rpcReady  # mutated
-rpc: rpcStopDone  # mutated
-rpc: rpcWebhook  # map,mutated
-rpc: telegramInstances  # map,mutated
-rpc: telegramMutex  # sync.RWMutex,mutated
-rpc: walletProvider  # mutated
 
 runtime: activeProcesses  # mutated
 runtime: liveHooksMap  # map,mutated

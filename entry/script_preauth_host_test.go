@@ -17,9 +17,8 @@ func TestScriptTradeAuthorizerUsesPreAuthGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.AllowRealAccount = func() bool { return true }
-	g.Notify = func(map[string]interface{}) {}
-	biz.InstallScriptPreAuth(g)
-	t.Cleanup(func() { biz.InstallScriptPreAuth(nil); core.ResetKillSwitch("test"); g.Close() })
+	t.Cleanup(func() { core.ResetKillSwitch("test"); g.Close() })
+	scriptTradeAuthorizer := scriptTradeAuthorizer(g)
 
 	req := strat.ScriptTradeRequest{Script: "s", Hash: "h", Account: "acc", Symbol: "BTC/USDT", Carrier: "js:s", Real: true, Notional: 40,
 		Intent: script.Intent{Action: "enter", Side: "long"}}

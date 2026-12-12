@@ -1,7 +1,9 @@
 package rpc
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"sync"
@@ -10,12 +12,17 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	utils2 "github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/utils"
-	"go.uber.org/zap"
+	"github.com/banbox/banexg/log"
 )
 
+var errNoSession = errors.New("rpc: telegram channel has no session")
+
+// Session is the only notify.Notifier implementation: it owns the channels of
+// one runtime, renders messages (webhook template -> payload) and fans them
+// out. Runtime services used by bot commands (orders, wallets, scripts, clock)
+// are bound on the session.
 type Session struct {
 	Core     *core.State
 	Clock    *btime.ClockState
@@ -25,16 +32,20 @@ type Session struct {
 	location *time.Location
 	accounts map[string]*config.AccountConfig
 	mu       sync.RWMutex
-	channels []IWebHook
+	channels []Channel
 	started  bool
 	closed   bool
 	stopOnce sync.Once
-	joinOnce sync.Once
 	stopDone chan struct{}
 	Orders   OrderManagerInterface
 	Wallets  WalletInfoProvider
 	scripts  ScriptCommandProvider
 }
+
+var (
+	_ notify.Notifier     = (*Session)(nil)
+	_ notify.ScriptBinder = (*Session)(nil)
+)
 
 func NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountConfig) *Session {
 	cfg := &config.Config{}
@@ -59,7 +70,21 @@ func (s *Session) displayLocation() *time.Location {
 	return btime.DisplayLocation()
 }
 
-func (s *Session) Start() *errs.Error {
+// mailer is the SMTP sender of the session's mail configuration.
+func (s *Session) mailer() Mailer {
+	mail := s.config.Mail
+	if mail == nil || !mail.Enable {
+		return func(string, string, string) error { return fmt.Errorf("runtime SMTP is not configured") }
+	}
+	sender := utils2.NewMailSender(mail.Host, mail.Port, mail.Username, mail.Password)
+	return func(subject, body, recipient string) error {
+		return sender.SendMail(mail.Username, []string{recipient}, subject, body, nil, false)
+	}
+}
+
+// Start builds the configured channels and starts delivery. It is idempotent
+// and a no-op after Stop; Notify starts the session lazily.
+func (s *Session) Start(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
@@ -68,69 +93,99 @@ func (s *Session) Start() *errs.Error {
 	if s.started || s.closed {
 		return nil
 	}
-	channels, err := buildChannels(s.config, s.accounts, func(name string, item map[string]interface{}) *Telegram {
-		return newTelegramWithSession(name, item, s)
-	})
+	channels, err := buildChannels(Deps{Session: s, Mailer: s.mailer()}, s.config, s.accounts)
 	if err != nil {
 		return err
 	}
-	for _, channel := range channels {
-		if email, ok := channel.(*Email); ok {
-			mail := s.config.Mail
-			if mail == nil || !mail.Enable {
-				email.send = func(string, string, string) error { return fmt.Errorf("runtime SMTP is not configured") }
-			} else {
-				sender := utils2.NewMailSender(mail.Host, mail.Port, mail.Username, mail.Password)
-				email.send = func(subject, body, recipient string) error {
-					return sender.SendMail(mail.Username, []string{recipient}, subject, body, nil, false)
-				}
-			}
+	for i, channel := range channels {
+		if startErr := channel.Start(ctx); startErr != nil {
+			closeChannels(channels[:i+1])
+			return startErr
 		}
 	}
 	s.channels, s.started = channels, true
-	for _, channel := range channels {
-		go channel.ConsumeForever()
-	}
 	return nil
 }
 
-func (s *Session) SendMsg(msg map[string]interface{}) {
+// SetScripts binds (nil unbinds) the script provider of the bot command table.
+func (s *Session) SetScripts(p ScriptCommandProvider) {
 	if s == nil {
 		return
 	}
-	if err := s.Start(); err != nil {
-		s.Core.Log().Error("start runtime notifications", zap.Error(err))
-		return
+	s.mu.Lock()
+	s.scripts = p
+	s.mu.Unlock()
+}
+
+func (s *Session) scriptProvider() ScriptCommandProvider {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.scripts
+}
+
+// Notify renders msg with the webhook template of its type and queues it on
+// every channel. It never blocks on delivery.
+func (s *Session) Notify(ctx context.Context, msg notify.Message) error {
+	if s == nil {
+		return nil
+	}
+	if err := s.Start(ctx); err != nil {
+		return err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
+		return notify.ErrClosed
+	}
+	if len(s.channels) == 0 {
+		return nil
+	}
+	payload, ok := s.render(msg)
+	if !ok {
+		log.Error(fmt.Sprintf("webhook for %v not found!", msg.Type))
+		return nil
+	}
+	for _, channel := range s.channels {
+		channel.Send(msg.Type, msg.Account, payload)
+	}
+	return nil
+}
+
+// SendMsg is Notify for the flat map form used by legacy message builders;
+// delivery errors are logged.
+func (s *Session) SendMsg(msg map[string]interface{}) {
+	if s == nil {
 		return
 	}
-	values := maps.Clone(msg)
-	account := utils.GetMapVal(values, "account", "")
+	if err := s.Notify(context.Background(), notify.FromMap(msg)); err != nil && !errors.Is(err, notify.ErrClosed) {
+		log.Error("start runtime notifications: " + err.Error())
+	}
+}
+
+// render is the single template -> payload implementation.
+func (s *Session) render(msg notify.Message) (map[string]string, bool) {
+	values := msg.Values()
 	name := s.config.Name
-	if account != "" {
-		name += "/" + account
+	if msg.Account != "" {
+		name += "/" + msg.Account
 	}
 	values["name"] = name
-	msgType := utils.GetMapVal(values, "type", "")
-	template := s.config.Webhook[msgType]
+	template := s.config.Webhook[msg.Type]
 	if template == nil {
-		template, _ = DefaultWebhook(msgType)
+		template, _ = DefaultWebhook(msg.Type)
 	}
 	if template == nil {
-		return
+		return nil, false
 	}
 	payload := make(map[string]string, len(template))
 	for key, format := range template {
 		payload[key] = utils2.FormatWithMap(format, values)
 	}
-	for _, channel := range s.channels {
-		channel.SendMsg(msgType, account, payload)
-	}
+	return payload, true
 }
 
+// Stop closes admission and signals every channel without waiting for
+// callbacks already running in them.
 func (s *Session) Stop() {
 	if s == nil {
 		return
@@ -138,26 +193,30 @@ func (s *Session) Stop() {
 	s.stopOnce.Do(func() {
 		s.mu.Lock()
 		s.closed = true
-		channels := append([]IWebHook(nil), s.channels...)
+		channels := append([]Channel(nil), s.channels...)
 		s.mu.Unlock()
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
 		for _, channel := range channels {
-			stopChannel(channel)
+			_ = channel.Close(cancelled)
 		}
 		close(s.stopDone)
 	})
 }
 
+// Join stops the session and waits for every channel worker.
 func (s *Session) Join() {
 	if s == nil {
 		return
 	}
 	s.Stop()
-	s.joinOnce.Do(func() {
-		<-s.stopDone
-		for _, channel := range s.channels {
-			joinChannel(channel)
-		}
-	})
+	<-s.stopDone
+	s.mu.RLock()
+	channels := append([]Channel(nil), s.channels...)
+	s.mu.RUnlock()
+	for _, channel := range channels {
+		_ = channel.Close(context.Background())
+	}
 }
 
 func (s *Session) Close() { s.Join() }

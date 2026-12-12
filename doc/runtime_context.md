@@ -41,7 +41,7 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 | `Orders` | `ormo.OrderState`：任务、活动订单、历史订单与执行选项 |
 | `Trading` | `biz.TradingState`：订单管理器、钱包、快照调度状态 |
 | `Cron` | 实例 scheduler（`com.Scheduler`），构造时绑定语言和时区 |
-| `Notifications` | `rpc.Session`：实例通知通道和远程命令依赖 |
+| `Notifications` | `rpc.Session`：实例通知通道和远程命令依赖；biz 经 `RuntimeDeps.Notifications`（`notify.Notifier`）、`ScriptCommands`、`NotificationTester` 使用，不导入 `rpc` |
 | `Markets` | `exg.Markets`：按标签排序的市场上下文（`exg.MarketCtx`）及其共享的场所会话；关闭责任由创建它的入口承担 |
 | `FactorState` | 可选因子组件，持有 replay 配置和输出/账户 sink 借用 |
 
@@ -122,10 +122,9 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 进程目录 | `config/types.go`：`DataDir`、`stratDir`；`config/biz.go`：`GetDataDir/GetDataDirSafe/GetStratDir` | 由 `-datadir`（`CmdArgs.Init`）或环境变量 `BanDataDir`/`BanStratDir` 得到的目录缓存；`config` 包仅有的包级配置值 | `GetDataDir*`：`orm`（默认存储路径、锁目录、品种表快照）；`GetStratDir`：`strat` |
 | 语言消息表 | `config/biz.go`：`langMsgs`（`LoadLangMessages`、`SetLangMsgs`、`GetLangMsgBy`） | 静态的多语言消息文本 | `live`、`rpc` |
 | 默认存储配置 | `orm/default_config.go`：`DefaultConfig()` / `SetDefaultConfig(cfg)` | 进程默认存储路径（`orm.Setup`/`orm.Conn` 与无选项辅助函数）使用的配置；未设置时为空 `Config` | 仅 `orm` 包内（数据库连接、压缩锁、K 线下载开关、无 Runtime 的品种表加载） |
-| 默认通知配置 | `rpc/notify.go`：`defaultCfg` | 进程默认 RPC 会话（包级 `SendMsg` 路径）的配置，由 `InitRPCWithConfig` 记录 | 仅 `rpc` 包内 |
 | 默认存储运行模式 | `orm/default_config.go`：`DefaultRun` / `SetDefaultRun(run)` | 进程默认存储路径（无 Runtime 的无选项辅助函数）使用的运行模式、`NetDisable`、`ConcurNum`；未设置时为零值（非回测、非实盘）。`core` 没有包级运行模式/环境标志，Runtime 的模式只在 `core.State` | 仅 `orm` 包内（`LegacyKlineRuntimeOptions`、品种表快照模式、隐式 K 线下载开关） |
 | 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`；`Version`/`UIVersion` | `SysLang`、`Ctx`：`utils`；`StopAll`：`entry`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
-| 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态 | 订阅它的写入口 |
+| 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态；订阅者（`biz.EnableKillSwitchPersistence` 的实例守卫、`ScriptPreAuthGuard`）各自持有通知器与状态，`core.OnKillSwitch` 无退订，守卫停止后变为空操作 | 订阅它的写入口 |
 | 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`utils`（BanIO）、`orm`、`rpc` |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |
 

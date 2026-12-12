@@ -2,7 +2,6 @@ package biz
 
 import (
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,8 +11,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -240,7 +239,7 @@ func (s *RemoteCommandService) scriptTradeBlock(account, scriptName, hash string
 		return "read-only, takeover or no-trade account"
 	}
 	if real {
-		return ScriptRealTradeBlock(account, scriptName, hash)
+		return s.deps.Trading.ScriptPreAuth().RealTradeBlock(account, scriptName, hash)
 	}
 	d := script.Confirm(script.Operation{
 		Kind: script.OpRunEffects, Slot: script.SlotSignal, Capabilities: []script.Capability{script.CapTrade},
@@ -319,7 +318,7 @@ func (s *RemoteCommandService) scriptConfirmFor(cmd RemoteCommand, kind string, 
 		Kind: kind, Slot: script.SlotSignal, Capabilities: caps, LiveAccount: real, DryRunEnv: dry, Replacing: replacing,
 	}
 	if real && cmd.Script != nil {
-		if g := DefaultScriptPreAuth(); g != nil && g.Paused() == "" {
+		if g := s.deps.Trading.ScriptPreAuth(); g != nil && g.Paused() == "" {
 			ids, summary := g.ScriptPreAuthSummary(cmd.Account, cmd.Script.ID, hash)
 			op.PreAuthorized, op.PreAuthSummary = len(ids) > 0, summary
 		}
@@ -352,15 +351,13 @@ func (s *RemoteCommandService) sendScriptPreview(cmd RemoteCommand, kind string,
 		hash = hash[:8]
 	}
 	msg := map[string]interface{}{
-		"type": rpc.MsgTypeScriptNotify, "account": cmd.Account, "script": sc.ID, "version": "?", "hash": hash,
+		"type": notify.MsgTypeScriptNotify, "account": cmd.Account, "script": sc.ID, "version": "?", "hash": hash,
 		"symbol": strings.Join(sc.Pairs, ","), "timeframe": strings.Join(sc.TimeFrames, ","), "level": "warn",
 		"text": fmt.Sprintf("%s needs confirmation (%s). capabilities: %s. Confirm in Web or MCP; Telegram cannot approve.",
 			kind, strings.Join(d.Reasons, "; "), strings.Join(capText, ",")),
 		"extra": "",
 	}
-	if s.deps.Notifications != nil {
-		s.deps.Notifications.SendMsg(msg)
-	}
+	notify.SendMap(s.deps.Notifications, msg)
 }
 
 func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -393,7 +390,7 @@ func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteComman
 			intent.Action = "exit"
 		}
 		var derr error
-		resv, derr = CheckScriptIntent(context.Background(), intent, cmd.Account, sc.ID, sc.Hash, sc.Cost, sc.Carrier)
+		resv, derr = s.deps.Trading.ScriptPreAuth().CheckIntent(intent, cmd.Account, sc.ID, sc.Hash, sc.Cost, sc.Carrier)
 		if derr != nil {
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "script trade blocked: %s", derr.Error())
 		}
@@ -411,12 +408,10 @@ func (s *RemoteCommandService) noteScriptDenied(cmd RemoteCommand, text string) 
 		return
 	}
 	msg := map[string]interface{}{
-		"type": rpc.MsgTypeScriptNotify, "account": cmd.Account, "script": cmd.Script.ID, "version": "?",
+		"type": notify.MsgTypeScriptNotify, "account": cmd.Account, "script": cmd.Script.ID, "version": "?",
 		"hash": shortScriptHash(cmd.Script.Hash), "symbol": cmd.Script.Symbol, "timeframe": "", "level": "warn", "text": text, "extra": "",
 	}
-	if s.deps.Notifications != nil {
-		s.deps.Notifications.SendMsg(msg)
-	}
+	notify.SendMap(s.deps.Notifications, msg)
 }
 
 func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {

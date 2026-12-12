@@ -32,7 +32,7 @@ var layerOf = map[string]int{
 	"data":   3, "execution": 3,
 	"derive": 2, "orm": 2, "series": 2, "execution/dnum": 2,
 	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
-	"audit": 0, "btime": 0, "com": 0, "config": 0, "core": 0, "internal": 0,
+	"audit": 0, "btime": 0, "com": 0, "config": 0, "core": 0, "internal": 0, "notify": 0,
 	"kb": 0, "llm": 0, "utils": 0,
 }
 
@@ -59,7 +59,6 @@ var allowedViolations = map[edge]string{
 	{"config", "rule"}:     "market rule validation (config/market_rules.go, markets.go) references rule; to go through an upper-layer port",
 	{"utils", "calendar"}:  "tf_utils.go depends on calendar; to move the timeframe helpers up",
 	{"live", "web"}:        "live starts the web server; entry should start it",
-	{"biz", "rpc"}:         "biz notifies via rpc package-level hooks; to become a notify.Notifier port",
 }
 
 type listedPkg struct {

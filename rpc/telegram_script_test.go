@@ -94,17 +94,15 @@ func TestDefaultScriptNotifyTemplate(t *testing.T) {
 }
 
 type captureHook struct {
-	WebHook
 	msgType string
 	payload map[string]string
 }
 
-func (c *captureHook) GetName() string { return "capture" }
-func (c *captureHook) IsDisable() bool { return false }
-func (c *captureHook) SetDisable(bool) {}
-func (c *captureHook) CleanUp()        {}
-func (c *captureHook) ConsumeForever() {}
-func (c *captureHook) SendMsg(msgType, account string, payload map[string]string) bool {
+func (c *captureHook) GetName() string             { return "capture" }
+func (c *captureHook) IsDisable() bool             { return false }
+func (c *captureHook) Start(context.Context) error { return nil }
+func (c *captureHook) Close(context.Context) error { return nil }
+func (c *captureHook) Send(msgType, account string, payload map[string]string) bool {
 	c.msgType, c.payload = msgType, payload
 	return true
 }
@@ -112,7 +110,7 @@ func (c *captureHook) SendMsg(msgType, account string, payload map[string]string
 func TestSessionSendsScriptNotifyWithBuiltInTemplate(t *testing.T) {
 	session := NewSession(nil, nil)
 	hook := &captureHook{}
-	session.channels, session.started = []IWebHook{hook}, true
+	session.channels, session.started = []Channel{hook}, true
 	session.SendMsg(map[string]interface{}{
 		"type": MsgTypeScriptNotify, "account": "acc", "script": "rsi", "version": 3, "hash": "abcd1234",
 		"symbol": "BTC/USDT", "timeframe": "4h", "level": "warn", "text": "oversold", "extra": "\n(+2 suppressed)",

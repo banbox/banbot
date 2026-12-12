@@ -1,38 +1,42 @@
 package rpc
 
 import (
-	"github.com/banbox/banbot/btime"
+	"time"
+
 	"github.com/banbox/banbot/config"
 	utils2 "github.com/banbox/banbot/utils"
-	"time"
 )
+
+// Runtime views of one Telegram channel: everything comes from the owning
+// Session (orders, wallets, config, clock); a Telegram without a session sees
+// empty state.
 
 func (t *Telegram) orders() OrderManagerInterface {
 	if t.session != nil {
 		return t.session.Orders
 	}
-	return orderManager
+	return nil
 }
 
 func (t *Telegram) wallets() WalletInfoProvider {
 	if t.session != nil {
 		return t.session.Wallets
 	}
-	return walletProvider
+	return nil
 }
 
 func (t *Telegram) accountConfigs() map[string]*config.AccountConfig {
 	if t.session != nil {
 		return t.session.accounts
 	}
-	return defaultConfig().Accounts
+	return nil
 }
 
 func (t *Telegram) configView() *config.Config {
 	if t.session != nil {
 		return t.session.config
 	}
-	return defaultConfig()
+	return &config.Config{}
 }
 
 func (t *Telegram) langMsg(code, fallback string) string {
@@ -40,26 +44,23 @@ func (t *Telegram) langMsg(code, fallback string) string {
 		if message := t.session.messages[code]; message != "" {
 			return message
 		}
-		return fallback
 	}
-	return config.GetLangMsgBy(defaultConfig().ShowLangCode, code, fallback)
+	return fallback
 }
 
 func (t *Telegram) readLangFile(name string) (string, error) {
-	if t.session != nil {
-		return config.ReadLangFileFrom(t.session.dataDir, t.session.config.ShowLangCode, name)
+	s := t.session
+	if s == nil {
+		return "", errNoSession
 	}
-	return config.ReadLangFile(defaultConfig().ShowLangCode, name)
+	return config.ReadLangFileFrom(s.dataDir, s.config.ShowLangCode, name)
 }
 
 func (t *Telegram) nowMS() int64 {
-	if t.session != nil {
-		if t.session.Clock != nil {
-			return t.session.Clock.TimeMS()
-		}
-		return time.Now().UnixMilli()
+	if t.session != nil && t.session.Clock != nil {
+		return t.session.Clock.TimeMS()
 	}
-	return btime.UTCStamp()
+	return time.Now().UnixMilli()
 }
 
 func (t *Telegram) noEnterUntil() map[string]int64 {
@@ -76,9 +77,9 @@ func (t *Telegram) noEnterUntilFor(account string) (int64, bool) {
 	return 0, false
 }
 
+// currentDashboard is the official-bot connection owned by this channel (nil for custom bots).
 func (t *Telegram) currentDashboard() *utils2.ClientIO {
-	if t.session != nil {
-		return t.dashboard
-	}
-	return currentDashBot()
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.dashboard
 }

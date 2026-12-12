@@ -20,9 +20,9 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -75,11 +75,17 @@ type RuntimeDeps struct {
 	CorpActions func(ctx context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error)
 	// Markets are the runtime's markets. A venue is reached from an instrument through Symbols.MarketFor (data
 	// venue, trading venue, paper rules) or from an account through Markets.AccountExchange.
-	Markets        *exg.Markets
-	Scheduler      com.Scheduler
-	Notifications  *rpc.Session
-	Dump           *orm.DumpSink
-	DefaultAccount string
+	Markets   *exg.Markets
+	Scheduler com.Scheduler
+	// Notifications delivers runtime notifications (nil drops them). The runtime assembly injects the
+	// rpc session; biz never imports rpc.
+	Notifications notify.Notifier
+	// ScriptCommands binds the script provider of the bot command table (nil: no bot commands).
+	ScriptCommands notify.ScriptBinder
+	// NotificationTester runs the settings-page delivery test of the configured channels (nil: unsupported).
+	NotificationTester NotificationTester
+	Dump               *orm.DumpSink
+	DefaultAccount     string
 }
 
 // ConfigView returns the immutable configuration owned by this runtime. A

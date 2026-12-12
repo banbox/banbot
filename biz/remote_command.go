@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -65,7 +65,7 @@ type RemoteCommandResult struct {
 	FailNum       int
 	UntilMS       int64
 	Submitted     bool
-	Notifications []rpc.NotificationTestResult
+	Notifications []notify.NotificationTestResult
 }
 
 type remoteCommandKey struct {

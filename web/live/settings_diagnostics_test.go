@@ -76,6 +76,7 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 	const secret = "test-notification-jwt"
 	const endpoint = "/api/bot/settings_notifications_test"
 	deps := testHandlerDeps(t)
+	deps.NotificationTester = rpc.TestNotifications
 	deps.DefaultAccount = "acc"
 	deps.Accounts["other"] = &config.AccountConfig{}
 	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}

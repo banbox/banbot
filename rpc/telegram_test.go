@@ -47,6 +47,7 @@ func TestTelegramDisableTradingUsesSessionLocation(t *testing.T) {
 
 func newTelegramTestInstance(chatID int64) *Telegram {
 	return &Telegram{
+		session:       NewSession(nil, nil),
 		chatId:        chatID,
 		chanSend:      make(chan *bot.SendMessageParams, 4),
 		activeAccount: "default",
@@ -133,15 +134,14 @@ func TestTelegramRuntimeStateConcurrentAccess(t *testing.T) {
 }
 
 func TestTelegramCustomBotRoutesCommand(t *testing.T) {
-	oldManager := orderManager
-	orderManager = &telegramOrderManagerStub{}
-	t.Cleanup(func() { orderManager = oldManager })
+	testOrders := &telegramOrderManagerStub{}
 
 	client, err := bot.New("1:test", bot.WithSkipGetMe(), bot.WithNotAsyncHandlers())
 	if err != nil {
 		t.Fatalf("create telegram client: %v", err)
 	}
 	tg := newTelegramTestInstance(42)
+	tg.session.Orders = testOrders
 	tg.setupUpdateHandlers()
 	tg.bot = client
 	tg.ctx, tg.cancel = context.WithCancel(context.Background())
@@ -165,8 +165,7 @@ func TestTelegramCustomBotRoutesCommand(t *testing.T) {
 }
 
 func TestTelegramCustomBotRefreshEditsOriginalMessage(t *testing.T) {
-	oldManager := orderManager
-	orderManager = &telegramOrderManagerStub{orders: []*OrderInfo{{
+	testOrders := &telegramOrderManagerStub{orders: []*OrderInfo{{
 		ID:          11,
 		Symbol:      "BTC/USDT:USDT",
 		Price:       100,
@@ -176,7 +175,6 @@ func TestTelegramCustomBotRefreshEditsOriginalMessage(t *testing.T) {
 		ProfitValid: true,
 		EnterTag:    "test",
 	}}}
-	t.Cleanup(func() { orderManager = oldManager })
 
 	type apiCall struct {
 		method string
@@ -214,6 +212,7 @@ func TestTelegramCustomBotRefreshEditsOriginalMessage(t *testing.T) {
 		t.Fatalf("create telegram client: %v", err)
 	}
 	tg := newTelegramTestInstance(42)
+	tg.session.Orders = testOrders
 	tg.setupUpdateHandlers()
 	tg.bot = client
 	tg.ctx, tg.cancel = context.WithCancel(context.Background())
@@ -242,17 +241,16 @@ func TestTelegramCustomBotRefreshEditsOriginalMessage(t *testing.T) {
 }
 
 func TestTelegramOfficialBotRefreshSendsUpdatedOrders(t *testing.T) {
-	oldManager := orderManager
-	orderManager = &telegramOrderManagerStub{orders: []*OrderInfo{{
+	testOrders := &telegramOrderManagerStub{orders: []*OrderInfo{{
 		ID:          12,
 		Symbol:      "ETH/USDT:USDT",
 		Profit:      -3.5,
 		ProfitRate:  -0.0125,
 		ProfitValid: true,
 	}}}
-	t.Cleanup(func() { orderManager = oldManager })
 
 	tg := newTelegramTestInstance(42)
+	tg.session.Orders = testOrders
 	tg.setupUpdateHandlers()
 	tg.routeUpdate(context.Background(), nil, telegramCallbackUpdate(42))
 
@@ -273,9 +271,7 @@ func TestTelegramOfficialBotRefreshSendsUpdatedOrders(t *testing.T) {
 }
 
 func TestTelegramUnchangedRefreshDoesNotDuplicateMessage(t *testing.T) {
-	oldManager := orderManager
-	orderManager = &telegramOrderManagerStub{}
-	t.Cleanup(func() { orderManager = oldManager })
+	testOrders := &telegramOrderManagerStub{}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -292,6 +288,7 @@ func TestTelegramUnchangedRefreshDoesNotDuplicateMessage(t *testing.T) {
 		t.Fatalf("create telegram client: %v", err)
 	}
 	tg := newTelegramTestInstance(42)
+	tg.session.Orders = testOrders
 	tg.handleCallbackQuery(context.Background(), client, telegramCallbackUpdate(42))
 
 	select {
@@ -302,11 +299,11 @@ func TestTelegramUnchangedRefreshDoesNotDuplicateMessage(t *testing.T) {
 }
 
 func TestTelegramOrdersKeepPlaceholderWhenPriceUnavailable(t *testing.T) {
-	oldManager := orderManager
-	orderManager = &telegramOrderManagerStub{orders: []*OrderInfo{{ID: 13, Symbol: "SOL/USDT:USDT"}}}
-	t.Cleanup(func() { orderManager = oldManager })
+	testOrders := &telegramOrderManagerStub{orders: []*OrderInfo{{ID: 13, Symbol: "SOL/USDT:USDT"}}}
 
-	text := newTelegramTestInstance(42).getOrdersList()
+	tg := newTelegramTestInstance(42)
+	tg.session.Orders = testOrders
+	text := tg.getOrdersList()
 	if !strings.Contains(text, "Calculating...") && !strings.Contains(text, "计算中...") {
 		t.Fatalf("missing unavailable PnL placeholder: %s", text)
 	}

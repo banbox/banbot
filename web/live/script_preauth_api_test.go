@@ -37,12 +37,8 @@ func newPreAuthEnv(t *testing.T, allowReal bool) *preAuthEnv {
 		t.Fatal(err)
 	}
 	g.AllowRealAccount = func() bool { return allowReal }
-	g.Notify = func(map[string]interface{}) {}
-	biz.InstallScriptPreAuth(g)
-	biz.SetApprovalNotifier(func(map[string]any) {})
+	h.deps.Trading.SetScriptPreAuth(g)
 	t.Cleanup(func() {
-		biz.InstallScriptPreAuth(nil)
-		biz.SetApprovalNotifier(nil)
 		core.ResetKillSwitch("test")
 		g.Close()
 	})

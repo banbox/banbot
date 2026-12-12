@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/notify"
+
 	"github.com/banbox/banbot/config"
 	"github.com/go-viper/mapstructure/v2"
 )
@@ -22,16 +24,13 @@ type NotificationChannel struct {
 	Enabled bool   `json:"enabled"`
 }
 
-type NotificationTestResult struct {
-	ID     int    `json:"id"`
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
-}
+// NotificationTestResult and its statuses are shared with biz through package notify.
+type NotificationTestResult = notify.NotificationTestResult
 
 const (
-	NotificationTestSent    = "sent"
-	NotificationTestFailed  = "failed"
-	NotificationTestSkipped = "skipped"
+	NotificationTestSent    = notify.NotificationTestSent
+	NotificationTestFailed  = notify.NotificationTestFailed
+	NotificationTestSkipped = notify.NotificationTestSkipped
 )
 
 type notificationTarget struct {

@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
@@ -281,7 +282,7 @@ func sendRuntimeMessage(deps *biz.RuntimeDeps, message map[string]interface{}) {
 	if deps == nil || deps.Notifications == nil {
 		return
 	}
-	deps.Notifications.SendMsg(message)
+	notify.SendMap(deps.Notifications, message)
 }
 
 // cronEquityCurve records the live equity curve every biz.EquityIntervalMS

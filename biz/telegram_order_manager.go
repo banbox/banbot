@@ -2,14 +2,15 @@ package biz
 
 import (
 	"fmt"
+
 	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
 
-// TelegramOrderManager 实现 rpc.OrderManagerInterface 接口
+// TelegramOrderManager 实现 notify.OrderManagerInterface 接口
 type TelegramOrderManager struct {
 	deps     *RuntimeDeps
 	commands *RemoteCommandService
@@ -20,14 +21,14 @@ func NewTelegramOrderManagerWithRuntimeDeps(deps RuntimeDeps) *TelegramOrderMana
 }
 
 // GetActiveOrders 获取活跃订单列表
-func (m *TelegramOrderManager) GetActiveOrders(account string) ([]*rpc.OrderInfo, error) {
+func (m *TelegramOrderManager) GetActiveOrders(account string) ([]*notify.OrderInfo, error) {
 	if m == nil || m.deps == nil || m.deps.Orders == nil || m.deps.Market == nil || m.deps.Market.Prices == nil || m.deps.Clock == nil {
 		return nil, fmt.Errorf("telegram order manager requires runtime dependencies")
 	}
 	openOrders, lock := m.deps.Orders.GetOpenODs(account)
 	lock.Lock()
 	defer lock.Unlock()
-	result := make([]*rpc.OrderInfo, 0, len(openOrders))
+	result := make([]*notify.OrderInfo, 0, len(openOrders))
 	for _, order := range openOrders {
 		// Hub/shared runtimes keep closed (archived) projections in this registry too.
 		if order.Status >= ormo.InOutStatusFullExit {
@@ -39,8 +40,8 @@ func (m *TelegramOrderManager) GetActiveOrders(account string) ([]*rpc.OrderInfo
 	return result, nil
 }
 
-func buildTelegramOrderInfo(order *ormo.InOutOrder, account string, currentPrice float64) *rpc.OrderInfo {
-	info := &rpc.OrderInfo{
+func buildTelegramOrderInfo(order *ormo.InOutOrder, account string, currentPrice float64) *notify.OrderInfo {
+	info := &notify.OrderInfo{
 		ID:       order.ID,
 		Symbol:   order.Symbol,
 		Short:    order.Short,
@@ -156,10 +157,7 @@ func (provider runtimeWalletInfoProvider) GetSummary(account string) (float64, f
 	return wallet.TotalLegal(nil, true), wallet.AvaLegal(nil), wallet.UnrealizedPOLLegal(nil)
 }
 
-func NewRuntimeNotifications(deps RuntimeDeps) *rpc.Session {
-	session := rpc.NewSession(deps.Config, deps.Accounts)
-	session.Core, session.Clock = deps.Core, deps.Clock
-	session.Orders = NewTelegramOrderManagerWithRuntimeDeps(deps)
-	session.Wallets = runtimeWalletInfoProvider{state: deps.Trading}
-	return session
+// NewRuntimeWalletInfoProvider adapts the runtime wallets to the bot commands' wallet port.
+func NewRuntimeWalletInfoProvider(state *TradingState) notify.WalletInfoProvider {
+	return runtimeWalletInfoProvider{state: state}
 }

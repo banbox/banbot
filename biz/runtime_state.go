@@ -24,7 +24,23 @@ type TradingState struct {
 	hubSettle atomic.Pointer[HubOrderMgr]
 	dashboard dashboardHub
 	scripts   scriptBinding
+	preauth   atomic.Pointer[ScriptPreAuthGuard]
 	audit     auditWriters
+}
+
+// ScriptPreAuth returns the script pre-authorization guard bound to this runtime (nil when none).
+func (s *TradingState) ScriptPreAuth() *ScriptPreAuthGuard {
+	if s == nil {
+		return nil
+	}
+	return s.preauth.Load()
+}
+
+// SetScriptPreAuth binds (nil unbinds) the script pre-authorization guard of this runtime.
+func (s *TradingState) SetScriptPreAuth(g *ScriptPreAuthGuard) {
+	if s != nil {
+		s.preauth.Store(g)
+	}
 }
 
 func NewTradingState() *TradingState {
@@ -153,5 +169,6 @@ func (s *TradingState) Reset() {
 	s.hubTS.Store(nil)
 	s.hubSettle.Store(nil)
 	s.scripts.set(nil)
+	s.preauth.Store(nil)
 	s.ver.Add(1)
 }

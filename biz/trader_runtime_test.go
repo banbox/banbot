@@ -101,7 +101,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 		"AccountsMu", "Symbols", "Catalog", "Callbacks", "Storage",
 		// CorpActions feeds the account ledger's ex-date catch-up (corpCatchup): an account-service dependency, not
 		// a data-provider one (providers read corporate actions through Storage).
-		"CorpActions", "Markets", "Scheduler", "Notifications",
+		"CorpActions", "Markets", "Scheduler", "Notifications", "ScriptCommands", "NotificationTester",
 		"Dump", "DefaultAccount",
 	}
 	if got := structFieldNames(reflect.TypeOf(RuntimeDeps{})); !reflect.DeepEqual(got, wantRuntimeFields) {

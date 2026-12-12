@@ -31,13 +31,24 @@ type Email struct {
 	send   func(string, string, string) error
 }
 
-// NewEmail 构造函数，基于通用 WebHook 创建 Email 发送实例
-func NewEmail(name string, item map[string]interface{}) *Email {
+func init() {
+	factory := func(deps Deps, name string, item map[string]interface{}) (Channel, error) {
+		return NewEmail(name, item, deps.Mailer), nil
+	}
+	RegisterChannel("mail", factory)
+	RegisterChannel("email", factory)
+}
+
+// NewEmail 构造函数，基于通用 WebHook 创建 Email 发送实例；mailer 为空时使用进程级邮件发送器
+func NewEmail(name string, item map[string]interface{}, mailer Mailer) *Email {
 	hook := NewWebHook(name, item)
+	if mailer == nil {
+		mailer = func(subject, body, recipient string) error { return utils2.SendEmailTo(subject, body, recipient) }
+	}
 	res := &Email{
 		WebHook: hook,
 		toUser:  utils.GetMapVal(item, "touser", ""),
-		send:    func(subject, body, recipient string) error { return utils2.SendEmailTo(subject, body, recipient) },
+		send:    mailer,
 	}
 	if res.toUser == "" {
 		panic(name + ": `touser` is required")

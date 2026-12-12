@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/live/scriptsignal"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
@@ -112,7 +113,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	}
 	s.send = opts.Send
 	if s.send == nil && deps.Notifications != nil {
-		s.send = deps.Notifications.SendMsg
+		s.send = func(msg map[string]interface{}) { notify.SendMap(deps.Notifications, msg) }
 	}
 	ropt := opts.Runner
 	ropt.Clock = p.clock
@@ -130,7 +131,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 		ropt.PreAuth = s.preAuthorized
 	}
 	if ropt.Paused == nil {
-		ropt.Paused = func() string { return biz.DefaultScriptPreAuth().KillSwitchPaused() }
+		ropt.Paused = func() string { return deps.Trading.ScriptPreAuth().KillSwitchPaused() }
 	}
 	ropt.OnRollback = s.syncAll
 	runner, err := scriptsignal.New(ropt)
@@ -140,8 +141,8 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	s.runner = runner
 	s.unsub = opts.Registry.Subscribe(s.onSwap)
 	s.unbind = biz.BindScriptController(deps.Trading, s)
-	if deps.Notifications != nil {
-		deps.Notifications.SetScripts(s)
+	if deps.ScriptCommands != nil {
+		deps.ScriptCommands.SetScripts(s)
 	}
 	s.restore()
 	return s, nil
@@ -158,8 +159,8 @@ func (s *ScriptSignal) Stop() {
 	s.mu.Unlock()
 	s.unsub()
 	s.unbind()
-	if s.deps.Notifications != nil {
-		s.deps.Notifications.SetScripts(nil)
+	if s.deps.ScriptCommands != nil {
+		s.deps.ScriptCommands.SetScripts(nil)
 	}
 	s.runner.Stop()
 	s.wg.Wait()
@@ -197,7 +198,7 @@ func (s *ScriptSignal) envFor(a scriptsignal.Activation) scriptsignal.Env {
 // remote command service, so this only decides whether the intents may leave
 // the runner at all.
 func (s *ScriptSignal) preAuthorized(spec scriptsignal.Spec) (bool, string) {
-	g := biz.DefaultScriptPreAuth()
+	g := s.deps.Trading.ScriptPreAuth()
 	if g == nil || g.Paused() != "" {
 		return false, ""
 	}
