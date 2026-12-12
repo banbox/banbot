@@ -12,7 +12,7 @@ const detailPaths = [
 	'/dash/log'
 ] as const;
 
-type DetailPath = typeof detailPaths[number];
+type DetailPath = (typeof detailPaths)[number];
 
 type InspectionItem = {
 	code: string;
@@ -45,8 +45,14 @@ export function resolveInspectionAccount(
 	return registered.find((candidate) => {
 		if (candidate.account !== account || !candidate.token) return false;
 		const robot = URL.parse(candidate.url);
-		return robot?.origin === link.origin && robot.pathname === '/' &&
-			!robot.search && !robot.hash && !robot.username && !robot.password;
+		return (
+			robot?.origin === link.origin &&
+			robot.pathname === '/' &&
+			!robot.search &&
+			!robot.hash &&
+			!robot.username &&
+			!robot.password
+		);
 	});
 }
 
@@ -59,8 +65,14 @@ function parseItems(value: unknown): InspectionItem[] | null {
 	if (!Array.isArray(value)) return null;
 	const items: InspectionItem[] = [];
 	for (const item of value) {
-		if (!isRecord(item) || typeof item.code !== 'string' || !item.code ||
-			typeof item.count !== 'number' || !Number.isSafeInteger(item.count) || item.count < 0) {
+		if (
+			!isRecord(item) ||
+			typeof item.code !== 'string' ||
+			!item.code ||
+			typeof item.count !== 'number' ||
+			!Number.isSafeInteger(item.count) ||
+			item.count < 0
+		) {
 			return null;
 		}
 		const path = detailPaths.find((path) => path === item.path);
@@ -77,9 +89,15 @@ export function readInspectionResult(response: unknown, account: string): Inspec
 	const { node, account: reportAccount, snapshot_at, summary } = response.report;
 	const findings = parseItems(response.report.findings);
 	const unavailable = parseItems(response.report.unavailable);
-	if (typeof node !== 'string' || !node || reportAccount !== account ||
-		typeof snapshot_at !== 'string' || !Number.isFinite(Date.parse(snapshot_at)) ||
-		!findings || !unavailable) {
+	if (
+		typeof node !== 'string' ||
+		!node ||
+		reportAccount !== account ||
+		typeof snapshot_at !== 'string' ||
+		!Number.isFinite(Date.parse(snapshot_at)) ||
+		!findings ||
+		!unavailable
+	) {
 		return { state: 'error' };
 	}
 

@@ -18,7 +18,8 @@
 		<PageHeader title={m.agent_settings_title()} />
 		{#if !$site.apiReady}
 			<p role="status" class="flex items-center gap-2 text-[0.8125rem] bb-muted">
-				<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.agent_loading()}
+				<span class="loading loading-spinner loading-xs" aria-hidden="true"
+				></span>{m.agent_loading()}
 			</p>
 		{:else}
 			<EmptyState icon="academic" title={m.agent_settings_no_account()}>

@@ -7,41 +7,46 @@ export { compareLimit } from './comparison';
 export const isActive = (status: number) => status === 1 || status === 2;
 
 export type BacktestTask = BtTask & {
-  batchId?: string;
-  batchSize?: number;
-  batchParams?: Record<string, number>;
+	batchId?: string;
+	batchSize?: number;
+	batchParams?: Record<string, number>;
 };
 
 export interface ComparisonTask {
-  id: number;
-  status: number;
-  inputs: Record<string, unknown>;
-  metrics: Record<string, number | null>;
-  hasAssets: boolean;
+	id: number;
+	status: number;
+	inputs: Record<string, unknown>;
+	metrics: Record<string, number | null>;
+	hasAssets: boolean;
 }
 
 export const backtestSnapshot = (taskID: string, config = false) =>
-  getApi('/dev/backtest_snapshot', { task_id: taskID, config });
+	getApi('/dev/backtest_snapshot', { task_id: taskID, config });
 export const cancelBacktest = (taskID: number) =>
-  postApi('/dev/cancel_backtest', { task_id: taskID });
+	postApi('/dev/cancel_backtest', { task_id: taskID });
 export const rerunBacktest = (taskID: string) =>
-  postApi('/dev/rerun_backtest', { task_id: Number(taskID) });
-export const submitGrid = (body: { configs: Record<string, string>; paths: string[]; separate: boolean; grid: unknown }) =>
-  postApi('/dev/run_backtest_grid', body);
+	postApi('/dev/rerun_backtest', { task_id: Number(taskID) });
+export const submitGrid = (body: {
+	configs: Record<string, string>;
+	paths: string[];
+	separate: boolean;
+	grid: unknown;
+}) => postApi('/dev/run_backtest_grid', body);
 export const compareMetrics = (ids: string) => getApi('/dev/compare_metrics', { ids });
 export type DeterminismResult = {
-  version: number;
-  equal: boolean;
-  difference?: {
-    path: string;
-    left: { json: string; truncated?: boolean } | null;
-    right: { json: string; truncated?: boolean } | null;
-  };
+	version: number;
+	equal: boolean;
+	difference?: {
+		path: string;
+		left: { json: string; truncated?: boolean } | null;
+		right: { json: string; truncated?: boolean } | null;
+	};
 };
 export const compareBacktestResults = (left: number, right: number) =>
-  getApi('/dev/compare_backtest_results', { left_task_id: left, right_task_id: right });
-export const backtestBatch = (batchID: string) => getApi('/dev/backtest_batch', { batch_id: batchID });
+	getApi('/dev/compare_backtest_results', { left_task_id: left, right_task_id: right });
+export const backtestBatch = (batchID: string) =>
+	getApi('/dev/backtest_batch', { batch_id: batchID });
 
 export async function backtestSignals(query: SignalQuery, cursor?: string, limit = 100) {
-  return readSignalPage(await getApi('/dev/bt_signals', { ...query, cursor, limit }), cursor);
+	return readSignalPage(await getApi('/dev/bt_signals', { ...query, cursor, limit }), cursor);
 }

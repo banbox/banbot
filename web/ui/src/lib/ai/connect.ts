@@ -1,11 +1,25 @@
 // 连接 AI 页的纯函数：请求体、路径、倒计时、状态与错误映射。不依赖网络和界面，便于单测。
 
 export type Level = 'read' | 'operate' | 'trade';
-export const CLIENT_IDS = ['claude-code', 'codex', 'cursor', 'claude-desktop', 'vscode', 'gemini-cli', 'windsurf', 'generic'] as const;
+export const CLIENT_IDS = [
+	'claude-code',
+	'codex',
+	'cursor',
+	'claude-desktop',
+	'vscode',
+	'gemini-cli',
+	'windsurf',
+	'generic'
+] as const;
 export type ClientId = (typeof CLIENT_IDS)[number];
 export const CLIENT_NAMES: Record<Exclude<ClientId, 'generic'>, string> = {
-	'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', 'claude-desktop': 'Claude Desktop',
-	vscode: 'VS Code', 'gemini-cli': 'Gemini CLI', windsurf: 'Windsurf'
+	'claude-code': 'Claude Code',
+	codex: 'Codex',
+	cursor: 'Cursor',
+	'claude-desktop': 'Claude Desktop',
+	vscode: 'VS Code',
+	'gemini-cli': 'Gemini CLI',
+	windsurf: 'Windsurf'
 };
 /** 研究端不提供“可交易”：交易类操作只存在于实盘端。 */
 export function levelsFor(live: boolean): Level[] {
@@ -55,8 +69,10 @@ export type CodeResult = {
 };
 
 /** 校验并转换创建连接码的响应；缺少一句话或过期时间时视为无效。 */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 export function parseCode(raw: any): CodeResult | undefined {
-	if (!raw || typeof raw !== 'object' || typeof raw.prompt !== 'string' || !raw.prompt) return undefined;
+	if (!raw || typeof raw !== 'object' || typeof raw.prompt !== 'string' || !raw.prompt)
+		return undefined;
 	const expiresAt = Date.parse(String(raw.expires_at));
 	if (!Number.isFinite(expiresAt)) return undefined;
 	return {
@@ -99,7 +115,9 @@ export function tokenStatus(t: { revoked?: boolean; expired?: boolean }): TokenS
 }
 
 /** 有效的排前面，其余按创建时间从新到旧。 */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 export function parseTokens(raw: any): TokenRow[] {
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	const list: any[] = Array.isArray(raw?.tokens) ? raw.tokens : [];
 	const rows = list
 		.filter((t) => t && typeof t === 'object' && typeof t.id === 'string' && t.id)
@@ -126,7 +144,7 @@ export function hasActiveConnection(rows: TokenRow[]): boolean {
 }
 
 export type ConnectErrorKind =
-	| 'forbidden' | 'password' | 'auth' | 'rate' | 'off' | 'unavailable' | 'bad_request' | 'generic';
+	'forbidden' | 'password' | 'auth' | 'rate' | 'off' | 'unavailable' | 'bad_request' | 'generic';
 
 /** 把状态码映射成用户能读懂的错误类别；401 里带 password 的是密码错误。 */
 /**
@@ -139,30 +157,48 @@ export function statusOf(res: { code?: unknown }): number {
 
 export function connectErrorKind(code: number, msg = ''): ConnectErrorKind {
 	switch (code) {
-		case 400: return 'bad_request';
-		case 401: return /password/i.test(msg) ? 'password' : 'auth';
-		case 403: return 'forbidden';
-		case 409: return 'off';
-		case 429: return 'rate';
-		case 502: case 503: return 'unavailable';
-		default: return 'generic';
+		case 400:
+			return 'bad_request';
+		case 401:
+			return /password/i.test(msg) ? 'password' : 'auth';
+		case 403:
+			return 'forbidden';
+		case 409:
+			return 'off';
+		case 429:
+			return 'rate';
+		case 502:
+		case 503:
+			return 'unavailable';
+		default:
+			return 'generic';
 	}
 }
 
 export const HINT_KEY = 'banbot-ai-hint-dismissed';
 type KV = Pick<Storage, 'getItem' | 'setItem'>;
 export function hintDismissed(storage: KV | undefined, scope: string): boolean {
-	try { return storage?.getItem(`${HINT_KEY}:${scope}`) === '1'; } catch { return false; }
+	try {
+		return storage?.getItem(`${HINT_KEY}:${scope}`) === '1';
+	} catch {
+		return false;
+	}
 }
 export function dismissHint(storage: KV | undefined, scope: string) {
-	try { storage?.setItem(`${HINT_KEY}:${scope}`, '1'); } catch { /* 存储不可用时仅本次会话生效 */ }
+	try {
+		storage?.setItem(`${HINT_KEY}:${scope}`, '1');
+	} catch {
+		/* 存储不可用时仅本次会话生效 */
+	}
 }
 
 /** 实盘端 GET /approvals 的 real_account：缺失或类型不对时返回 undefined（不判断）。 */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 export function realAccountOf(raw: any): boolean | undefined {
 	return typeof raw?.real_account === 'boolean' ? raw.real_account : undefined;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 export function killSwitchOn(raw: any): boolean {
 	return raw?.on === true;
 }

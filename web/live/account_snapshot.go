@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
@@ -36,6 +37,8 @@ type accountSnapshotPayload struct {
 	Source             string `json:"source"`
 	PositionsAvailable bool   `json:"positions_available"`
 	BucketsKnown       bool   `json:"buckets_known"`
+	// Instruments holds the catalog facts (asset, kind, market label, venue) of the held symbols by instrument id.
+	Instruments map[string]*base.SymbolView `json:"instruments,omitempty"`
 	execution.AccountView
 }
 
@@ -126,6 +129,7 @@ func (h *apiHandlers) readAccountSnapshot(ctx context.Context, account string) (
 			payload.Positions[i].Symbol = symbols[payload.Positions[i].Instrument]
 		}
 	}
+	payload.Instruments = h.instrumentFacts(payload)
 	return payload, nil
 }
 

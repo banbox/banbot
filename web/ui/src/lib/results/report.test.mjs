@@ -156,13 +156,18 @@ test('failed replay books are unavailable while finished runs with unresolved la
 });
 
 test('factor targets preserve zero weights and exact decimal allocations', () => {
-	assert.deepEqual(factorTargets({ Targets: { '9': 0, '14': -0.125 } }), [
+	assert.deepEqual(factorTargets({ Targets: { 9: 0, 14: -0.125 } }), [
 		{ sid: '9', basis: 'weight', value: 0 },
 		{ sid: '14', basis: 'weight', value: -0.125 }
 	]);
-	assert.deepEqual(factorTargets({ Portfolio: { allocations: { '8': { basis: 'absolute-quantity', value: '0.0010000000000000001' } } } }), [
-		{ sid: '8', basis: 'absolute-quantity', value: '0.0010000000000000001' }
-	]);
+	assert.deepEqual(
+		factorTargets({
+			Portfolio: {
+				allocations: { 8: { basis: 'absolute-quantity', value: '0.0010000000000000001' } }
+			}
+		}),
+		[{ sid: '8', basis: 'absolute-quantity', value: '0.0010000000000000001' }]
+	);
 	assert.deepEqual(factorTargets({ Portfolio: null }), []);
 });
 

@@ -24,11 +24,22 @@ export function mcpEndpoint(path: string, botURL?: string): string | undefined {
 		const raw = botURL ?? path;
 		if (/\$\{|[\s\\]/.test(raw)) return;
 		const url = new URL(raw);
-		if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return;
+		if (
+			!['http:', 'https:'].includes(url.protocol) ||
+			url.username ||
+			url.password ||
+			url.search ||
+			url.hash
+		)
+			return;
 		if (botURL !== undefined) {
 			if (path !== '/api/mcp') return;
 			url.pathname = url.pathname.replace(/\/+$/, '') + path;
-		} else if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/api/mcp') {
+		} else if (
+			url.protocol !== 'http:' ||
+			url.hostname !== '127.0.0.1' ||
+			url.pathname !== '/api/mcp'
+		) {
 			return;
 		}
 		return url.href;
@@ -37,13 +48,20 @@ export function mcpEndpoint(path: string, botURL?: string): string | undefined {
 	}
 }
 
-export function mcpSnippet(settings: AgentSettings, client: MCPClient, transport: 'http' | 'stdio', botURL?: string): string {
+export function mcpSnippet(
+	settings: AgentSettings,
+	client: MCPClient,
+	transport: 'http' | 'stdio',
+	botURL?: string
+): string {
 	const snippet = settings.mcp_snippets?.[transport]?.[client] ?? '';
 	if (transport !== 'http' || botURL === undefined) return snippet;
 	const endpoint = mcpEndpoint(settings.mcp.url, botURL);
 	if (!endpoint) return '';
 	// Bind the quoted relative path in the server-rendered JSON or TOML.
 	const path = settings.mcp.url;
-	const placeholder = [JSON.stringify(path), `'${path}'`].find((quoted) => snippet.includes(quoted));
+	const placeholder = [JSON.stringify(path), `'${path}'`].find((quoted) =>
+		snippet.includes(quoted)
+	);
 	return placeholder ? snippet.replace(placeholder, () => JSON.stringify(endpoint)) : '';
 }

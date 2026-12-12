@@ -28,7 +28,10 @@ export function agentScope(account: { id: string; token: string }) {
 	return JSON.stringify(['live', account.id, dashboardUser(account.token)]);
 }
 
-export function pageContext(url: { pathname: string; searchParams: Pick<URLSearchParams, 'get'> }): PageContext {
+export function pageContext(url: {
+	pathname: string;
+	searchParams: Pick<URLSearchParams, 'get'>;
+}): PageContext {
 	const search = url.searchParams;
 	const integer = (value: string | null) => {
 		const number = Number(value);
@@ -36,7 +39,9 @@ export function pageContext(url: { pathname: string; searchParams: Pick<URLSearc
 	};
 	return {
 		page: url.pathname,
-		task_id: /\/(?:backtest\/item|data\/download)\/?$/.test(url.pathname) ? integer(search.get('id')) : undefined,
+		task_id: /\/(?:backtest\/item|data\/download)\/?$/.test(url.pathname)
+			? integer(search.get('id'))
+			: undefined,
 		symbol: search.get('symbol') || search.get('pair') || undefined,
 		timeframe: search.get('timeframe') || undefined,
 		start_ms: integer(search.get('start_ms')),
@@ -47,7 +52,12 @@ export function pageContext(url: { pathname: string; searchParams: Pick<URLSearc
 export async function agentStatus(live: boolean) {
 	const result = live ? await getAccApi('/agent/status') : await getApi('/dev/agent/status');
 	return {
-		status: result.code === 200 ? (result.ready ? '' : String(result.status || 'chat_failed')) : 'chat_failed',
+		status:
+			result.code === 200
+				? result.ready
+					? ''
+					: String(result.status || 'chat_failed')
+				: 'chat_failed',
 		shareTradingData: result.code === 200 && result.share_trading_data === true
 	};
 }
@@ -66,7 +76,16 @@ function agentEndpoint(live: boolean, name: 'chat' | 'ui_result') {
 export async function reportUIResult(live: boolean, id: string, outcome: UIOutcome) {
 	try {
 		const { url, headers } = agentEndpoint(live, 'ui_result');
-		await fetch(url, { method: 'POST', headers, body: JSON.stringify({ id, applied: outcome.applied, reason: outcome.reason, detail: outcome.detail }) });
+		await fetch(url, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({
+				id,
+				applied: outcome.applied,
+				reason: outcome.reason,
+				detail: outcome.detail
+			})
+		});
 	} catch {
 		// The backend times the command out; nothing else to do here.
 	}
@@ -89,7 +108,11 @@ export async function chat(
 		signal
 	});
 	if (response.status === 409) throw new Error('sharing_policy_changed');
-	if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+	if (
+		!response.ok ||
+		!response.body ||
+		!response.headers.get('content-type')?.startsWith('text/event-stream')
+	) {
 		throw new Error('chat_failed');
 	}
 	await readAgentStream(response.body, receive);

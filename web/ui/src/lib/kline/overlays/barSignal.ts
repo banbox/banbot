@@ -12,25 +12,32 @@
  * limitations under the License.
  */
 
-import type {OverlayFigure, OverlayTemplate} from 'klinecharts'
-import {getTagFigures} from '../indicators/ktools'
+import type { OverlayFigure, OverlayTemplate } from 'klinecharts';
+import { getTagFigures } from '../indicators/ktools';
 
 const barSignal: OverlayTemplate = {
-  name: 'barSignal',
-  totalStep: 2,
-  createPointFigures: ({ overlay, coordinates }) => {
-    const data = overlay.extendData;
-    if (typeof data !== 'object' || data === null ||
-        !('postion' in data) || (data.postion !== 'top' && data.postion !== 'bottom') ||
-        !('text' in data) || typeof data.text !== 'string' ||
-        !('bgColor' in data) || typeof data.bgColor !== 'string') return [];
-    const { postion, text, bgColor } = data;
-    let result: OverlayFigure[] = []
-    coordinates.forEach(coord => {
-      result.push(...getTagFigures(coord, postion, text, bgColor))
-    })
-    return result
-  }
-}
+	name: 'barSignal',
+	totalStep: 2,
+	createPointFigures: ({ overlay, coordinates }) => {
+		const data = overlay.extendData;
+		if (
+			typeof data !== 'object' ||
+			data === null ||
+			!('postion' in data) ||
+			(data.postion !== 'top' && data.postion !== 'bottom') ||
+			!('text' in data) ||
+			typeof data.text !== 'string' ||
+			!('bgColor' in data) ||
+			typeof data.bgColor !== 'string'
+		)
+			return [];
+		const { postion, text, bgColor } = data;
+		const result: OverlayFigure[] = [];
+		coordinates.forEach((coord) => {
+			result.push(...getTagFigures(coord, postion, text, bgColor));
+		});
+		return result;
+	}
+};
 
-export default barSignal
+export default barSignal;

@@ -3,7 +3,12 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { formatCountdown, remainingSeconds, type CodeResult } from './connect';
 
-	let { result, now, busy = false, onregenerate }: {
+	let {
+		result,
+		now,
+		busy = false,
+		onregenerate
+	}: {
 		result: CodeResult;
 		now: number;
 		busy?: boolean;
@@ -15,7 +20,10 @@
 	const left = $derived(remainingSeconds(result.expiresAt, now));
 	const expired = $derived(left <= 0);
 	// 新的连接码到来时清掉上一次的复制反馈
-	$effect(() => { result.code; feedback = ''; });
+	$effect(() => {
+		void result.code;
+		feedback = '';
+	});
 
 	async function copy() {
 		if (expired) return;
@@ -44,23 +52,45 @@
 		class:is-expired={expired}
 		tabindex="0"
 		aria-label={m.ai_prompt_label()}
-	>{result.prompt}</p>
+	>
+		{result.prompt}
+	</p>
 	<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 		{#if expired}
 			<button type="button" class="btn btn-primary btn-sm" disabled={busy} onclick={onregenerate}>
-				{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{:else}<Icon name="refresh" class="size-4" />{/if}
+				{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
+					></span>{:else}<Icon name="refresh" class="size-4" />{/if}
 				{m.ai_regenerate()}
 			</button>
 		{:else}
-			<button type="button" id="ai-copy" class="btn btn-primary btn-sm" onclick={copy} aria-describedby="ai-copy-status">
-				<Icon name={feedback === 'copied' ? 'check' : 'doc-copy'} class="size-4" />{m.ai_copy_prompt()}
+			<button
+				type="button"
+				id="ai-copy"
+				class="btn btn-primary btn-sm"
+				onclick={copy}
+				aria-describedby="ai-copy-status"
+			>
+				<Icon
+					name={feedback === 'copied' ? 'check' : 'doc-copy'}
+					class="size-4"
+				/>{m.ai_copy_prompt()}
 			</button>
 		{/if}
-		<p id="ai-copy-status" role="status" class="min-h-5 text-[0.8125rem] {feedback === 'failed' ? 'text-error' : feedback === 'copied' ? 'text-base-content font-medium' : 'bb-muted'}">
+		<p
+			id="ai-copy-status"
+			role="status"
+			class="min-h-5 text-[0.8125rem] {feedback === 'failed'
+				? 'text-error'
+				: feedback === 'copied'
+					? 'text-base-content font-medium'
+					: 'bb-muted'}"
+		>
 			{#if expired}{m.ai_expired()}{:else if feedback === 'copied'}{m.ai_copied()}{:else if feedback === 'failed'}{m.ai_copy_failed()}{/if}
 		</p>
 		{#if !expired}
-			<p class="num ml-auto text-[0.8125rem] bb-muted">{m.ai_valid_for({ time: formatCountdown(left) })}</p>
+			<p class="num ml-auto text-[0.8125rem] bb-muted">
+				{m.ai_valid_for({ time: formatCountdown(left) })}
+			</p>
 		{/if}
 	</div>
 	{#if result.serverName}
@@ -79,14 +109,21 @@
 		overflow-wrap: anywhere;
 		user-select: all;
 		cursor: text;
-		transition: opacity 150ms var(--bb-ease), border-color 150ms var(--bb-ease);
+		transition:
+			opacity 150ms var(--bb-ease),
+			border-color 150ms var(--bb-ease);
 	}
-	.prompt:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+	.prompt:focus-visible {
+		outline: 2px solid var(--color-primary);
+		outline-offset: 2px;
+	}
 	.prompt.is-expired {
 		opacity: 0.55;
 		border-color: var(--color-base-300);
 		background: var(--color-base-200);
 		user-select: none;
 	}
-	.num { font-variant-numeric: tabular-nums; }
+	.num {
+		font-variant-numeric: tabular-nums;
+	}
 </style>

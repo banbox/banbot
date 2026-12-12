@@ -34,7 +34,10 @@ export async function readAgentStream(
 				if (!delimiter) break;
 				const lines = buffer.slice(0, delimiter.index).split(/\r?\n/);
 				buffer = buffer.slice(delimiter.index + delimiter[0].length);
-				const type = lines.find((line) => line.startsWith('event:'))?.slice(6).trim();
+				const type = lines
+					.find((line) => line.startsWith('event:'))
+					?.slice(6)
+					.trim();
 				const data = lines.filter((line) => line.startsWith('data:'));
 				if (!type || !data.length) continue;
 				receive({ ...JSON.parse(data.map((line) => line.slice(5).trimStart()).join('\n')), type });

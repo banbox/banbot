@@ -2,3 +2,7 @@
 package-lock.json
 pnpm-lock.yaml
 yarn.lock
+
+# Generated
+project.inlang/cache
+src/lib/paraglide

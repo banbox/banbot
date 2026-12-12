@@ -27,7 +27,6 @@ export interface MenuClickEvent {
 	key: string;
 }
 
-
 export interface FileNode {
 	path: string;
 	size?: number;

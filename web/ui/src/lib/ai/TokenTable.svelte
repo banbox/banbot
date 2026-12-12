@@ -7,7 +7,15 @@
 	import type { TokenRow } from './connect';
 	import { levelLabel, statusLabel } from './text';
 
-	let { rows, loading, failed, revoking = '', revokeError = false, onretry, onrevoke }: {
+	let {
+		rows,
+		loading,
+		failed,
+		revoking = '',
+		revokeError = false,
+		onretry,
+		onrevoke
+	}: {
 		rows: TokenRow[];
 		loading: boolean;
 		failed: boolean;
@@ -31,10 +39,16 @@
 		</div>
 	{:else if failed}
 		<EmptyState tone="error" icon="alert" title={m.ai_conn_failed()}>
-			<button type="button" class="btn btn-sm" onclick={onretry}><Icon name="refresh" class="size-4" />{m.agent_retry()}</button>
+			<button type="button" class="btn btn-sm" onclick={onretry}
+				><Icon name="refresh" class="size-4" />{m.agent_retry()}</button
+			>
 		</EmptyState>
 	{:else if !rows.length}
-		<EmptyState icon="academic" title={m.ai_conn_empty_title()} description={m.ai_conn_empty_desc()} />
+		<EmptyState
+			icon="academic"
+			title={m.ai_conn_empty_title()}
+			description={m.ai_conn_empty_desc()}
+		/>
 	{:else}
 		<table class="table table-sm" aria-labelledby="ai-conn">
 			<thead>
@@ -52,24 +66,51 @@
 					<tr class:opacity-60={row.status !== 'active'}>
 						<td class="max-w-64 wrap-anywhere font-medium">{row.label || '-'}</td>
 						<td class="whitespace-nowrap">{levelLabel(row.level)}</td>
-						<td class="num whitespace-nowrap">{row.lastUsed ? fmtTime(row.lastUsed, $displayTimezone) : m.ai_never_used()}</td>
+						<td class="num whitespace-nowrap"
+							>{row.lastUsed ? fmtTime(row.lastUsed, $displayTimezone) : m.ai_never_used()}</td
+						>
 						<td class="num whitespace-nowrap">{fmtTime(row.expires, $displayTimezone)}</td>
-						<td><span class="badge badge-soft badge-sm {badge[row.status]}">{statusLabel(row.status)}</span></td>
+						<td
+							><span class="badge badge-soft badge-sm {badge[row.status]}"
+								>{statusLabel(row.status)}</span
+							></td
+						>
 						<td class="text-right">
 							{#if row.status === 'active'}
 								{#if confirming === row.id}
 									<div class="inline-flex items-center gap-1.5">
-										<button type="button" class="btn btn-outline btn-error btn-xs" disabled={revoking === row.id}
-											onclick={() => { onrevoke(row.id); confirming = ''; }}>
-											{#if revoking === row.id}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+										<button
+											type="button"
+											class="btn btn-outline btn-error btn-xs"
+											disabled={revoking === row.id}
+											onclick={() => {
+												onrevoke(row.id);
+												confirming = '';
+											}}
+										>
+											{#if revoking === row.id}<span
+													class="loading loading-spinner loading-xs"
+													aria-hidden="true"
+												></span>{/if}
 											{m.ai_revoke_confirm()}
 										</button>
-										<button type="button" class="btn btn-ghost btn-xs" onclick={() => (confirming = '')}>{m.cancel()}</button>
+										<button
+											type="button"
+											class="btn btn-ghost btn-xs"
+											onclick={() => (confirming = '')}>{m.cancel()}</button
+										>
 									</div>
 								{:else}
-									<button type="button" class="btn btn-ghost btn-xs text-error" disabled={revoking === row.id}
-										onclick={() => (confirming = row.id)}>
-										{#if revoking === row.id}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+									<button
+										type="button"
+										class="btn btn-ghost btn-xs text-error"
+										disabled={revoking === row.id}
+										onclick={() => (confirming = row.id)}
+									>
+										{#if revoking === row.id}<span
+												class="loading loading-spinner loading-xs"
+												aria-hidden="true"
+											></span>{/if}
 										{m.ai_revoke()}
 									</button>
 								{/if}
@@ -90,5 +131,7 @@
 </Panel>
 
 <style>
-	.num { font-variant-numeric: tabular-nums; }
+	.num {
+		font-variant-numeric: tabular-nums;
+	}
 </style>

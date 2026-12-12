@@ -1,204 +1,302 @@
 <script lang="ts">
-  import { displayTimezone } from '$lib/stores/timezone';
-  import { formatLogTimes } from '$lib/dateutil';
-  import * as m from '../../lib/paraglide/messages.js'
-  import Icon from '$lib/Icon.svelte';
-  import {page} from '$app/state';
-  let { children } = $props();
-  import {site} from '$lib/stores/site';
-  import {dev} from '$app/env';
-  import {initWsConn} from '$lib/dev/websocket';
-  import {alerts} from '$lib/stores/alerts';
-  import { getApi } from '$lib/netio';
-  import {getLocale, localizeHref} from "$lib/paraglide/runtime";
-  import {clickCompile} from "$lib/dev/common";
-  import { onMount, setContext, untrack } from 'svelte';
-  import AgentPanel from '$lib/agent/AgentPanel.svelte';
-  import { agentAsk } from '$lib/agent/ask';
-  import { AppShell, ThemeSwitch, type NavGroup } from '$lib/ui';
-  import Palette from '../../lib/palette/Palette.svelte';
-  import { agentContext, pageContext, type PageContext, type SetAgentContext } from '$lib/agent/api';
-  import { browserTaskStorage, rememberOnboardingTask, taskAtRoute } from '../../lib/dev/onboarding';
+	import { displayTimezone } from '$lib/stores/timezone';
+	import { formatLogTimes } from '$lib/dateutil';
+	import * as m from '../../lib/paraglide/messages.js';
+	import Icon from '$lib/Icon.svelte';
+	import { page } from '$app/state';
+	let { children } = $props();
+	import { site } from '$lib/stores/site';
+	import { dev } from '$app/env';
+	import { initWsConn } from '$lib/dev/websocket';
+	import { alerts } from '$lib/stores/alerts';
+	import { getApi } from '$lib/netio';
+	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
+	import { clickCompile } from '$lib/dev/common';
+	import { onMount, setContext, untrack } from 'svelte';
+	import AgentPanel from '$lib/agent/AgentPanel.svelte';
+	import { agentAsk } from '$lib/agent/ask';
+	import { AppShell, ThemeSwitch, type NavGroup } from '$lib/ui';
+	import Palette from '../../lib/palette/Palette.svelte';
+	import {
+		agentContext,
+		pageContext,
+		type PageContext,
+		type SetAgentContext
+	} from '$lib/agent/api';
+	import {
+		browserTaskStorage,
+		rememberOnboardingTask,
+		taskAtRoute
+	} from '../../lib/dev/onboarding';
 
-  $effect(() => {
-    const task = taskAtRoute(page.route.id, page.url.searchParams);
-    if (!task) return;
-    let active = true;
-    untrack(() => {
-      const host = $site.apiHost;
-      void rememberOnboardingTask(getApi, browserTaskStorage, task, () => active && $site.apiHost === host);
-    });
-    return () => { active = false; };
-  });
+	$effect(() => {
+		const task = taskAtRoute(page.route.id, page.url.searchParams);
+		if (!task) return;
+		let active = true;
+		untrack(() => {
+			const host = $site.apiHost;
+			void rememberOnboardingTask(
+				getApi,
+				browserTaskStorage,
+				task,
+				() => active && $site.apiHost === host
+			);
+		});
+		return () => {
+			active = false;
+		};
+	});
 
-  let showAgent = $state(false);
-  let agentButton = $state<HTMLButtonElement>();
-  let selection = $state<Partial<PageContext>>({});
-  setContext<SetAgentContext>(agentContext, (value) => { selection = value; });
-  function closeAgent() {
-    showAgent = false;
-    agentButton?.focus();
-  }
-  // A question from the palette or a page opens the assistant, which sends it.
-  $effect(() => { if ($agentAsk) showAgent = true; });
+	let showAgent = $state(false);
+	let agentButton = $state<HTMLButtonElement>();
+	let selection = $state<Partial<PageContext>>({});
+	setContext<SetAgentContext>(agentContext, (value) => {
+		selection = value;
+	});
+	function closeAgent() {
+		showAgent = false;
+		agentButton?.focus();
+	}
+	// A question from the palette or a page opens the assistant, which sends it.
+	$effect(() => {
+		if ($agentAsk) showAgent = true;
+	});
 
-  const navGroups: NavGroup[] = [
-    { label: m.nav_start(), items: [
-      { href: localizeHref('/'), label: m.nav_overview(), icon: 'home' },
-    ] },
-    { label: m.nav_research(), items: [
-      { href: localizeHref('/strategy'), label: m.strategy(), icon: 'code' },
-      { href: localizeHref('/backtest'), label: m.backtest(), icon: 'trend' },
-      { href: localizeHref('/optimize'), label: m.optimize(), icon: 'sliders' },
-      { href: localizeHref('/factor'), label: m.u5_factor_nav(), icon: 'flask' },
-      { href: localizeHref('/script'), label: m.sc_nav(), icon: 'terminal' },
-    ] },
-    { label: m.nav_data(), items: [
-      { href: localizeHref('/data'), label: m.nav_market_data(), icon: 'candles' },
-      { href: localizeHref('/data/series'), label: m.palette_series(), icon: 'table' },
-      { href: localizeHref('/data/diagnostics'), label: m.u4_diagnostics_nav(), icon: 'pulse' },
-      { href: localizeHref('/kline'), label: m.kline(), icon: 'chart-bar' },
-    ] },
-    { label: m.nav_run(), items: [
-      { href: localizeHref('/trade'), label: m.deploy_title(), icon: 'play' },
-      { href: localizeHref('/tasks'), label: m.task_center(), icon: 'number-list' },
-      { href: localizeHref('/bots'), label: m.lb_nav_bots(), icon: 'cpu' },
-    ] },
-    { label: m.nav_system(), items: [
-      { href: localizeHref('/setting'), label: m.setting(), icon: 'setting' },
-      { href: localizeHref('/agent'), label: m.agent_settings_title(), icon: 'academic' },
-      { href: localizeHref('/ai'), label: m.ai_title(), icon: 'link' },
-      { href: `https://docs.banbot.site/${getLocale()}/`, label: m.document(), icon: 'book', external: true },
-    ] },
-  ];
+	const navGroups: NavGroup[] = [
+		{
+			label: m.nav_start(),
+			items: [{ href: localizeHref('/'), label: m.nav_overview(), icon: 'home' }]
+		},
+		{
+			label: m.nav_research(),
+			items: [
+				{ href: localizeHref('/strategy'), label: m.strategy(), icon: 'code' },
+				{ href: localizeHref('/backtest'), label: m.backtest(), icon: 'trend' },
+				{ href: localizeHref('/optimize'), label: m.optimize(), icon: 'sliders' },
+				{ href: localizeHref('/factor'), label: m.u5_factor_nav(), icon: 'flask' },
+				{ href: localizeHref('/script'), label: m.sc_nav(), icon: 'terminal' }
+			]
+		},
+		{
+			label: m.nav_data(),
+			items: [
+				{ href: localizeHref('/data'), label: m.nav_market_data(), icon: 'candles' },
+				{ href: localizeHref('/data/series'), label: m.palette_series(), icon: 'table' },
+				{ href: localizeHref('/data/diagnostics'), label: m.u4_diagnostics_nav(), icon: 'pulse' },
+				{ href: localizeHref('/kline'), label: m.kline(), icon: 'chart-bar' }
+			]
+		},
+		{
+			label: m.nav_run(),
+			items: [
+				{ href: localizeHref('/trade'), label: m.deploy_title(), icon: 'play' },
+				{ href: localizeHref('/tasks'), label: m.task_center(), icon: 'number-list' },
+				{ href: localizeHref('/bots'), label: m.lb_nav_bots(), icon: 'cpu' }
+			]
+		},
+		{
+			label: m.nav_system(),
+			items: [
+				{ href: localizeHref('/setting'), label: m.setting(), icon: 'setting' },
+				{ href: localizeHref('/agent'), label: m.agent_settings_title(), icon: 'academic' },
+				{ href: localizeHref('/ai'), label: m.ai_title(), icon: 'link' },
+				{
+					href: `https://docs.banbot.site/${getLocale()}/`,
+					label: m.document(),
+					icon: 'book',
+					external: true
+				}
+			]
+		}
+	];
 
-  site.update((s) => {
-    if(dev){
-      s.apiHost = 'http://localhost:8000';
-    }
-    s.apiReady = true;
-    return s;
-  });
-  
-  onMount(() => {
-    let active = true;
-    void getApi('/dev/setup/mode').then(response => {
-      if (active && response.code === 200 && response.setup_only === false) initWsConn();
-    });
-    return () => { active = false; };
-  });
-  
-  let showLogs = $state(false);
-  let logs = $state('');
-  let lastStart: number | null = null;
+	site.update((s) => {
+		if (dev) {
+			s.apiHost = 'http://localhost:8000';
+		}
+		s.apiReady = true;
+		return s;
+	});
 
-  async function fetchLogs(end?: number) {
-    const params = end ? { end } : {};
-    const res = await getApi('/dev/logs', params);
-    if (res.code === 200) {
-      if (end) {
-        logs = logs + res.data;
-      } else {
-        logs = res.data;
-      }
-      lastStart = res.start;
-    } else {
-      console.error('get logs failed', res);
-      alerts.error(res.msg || 'get logs failed');
-    }
-  }
+	onMount(() => {
+		let active = true;
+		void getApi('/dev/setup/mode').then((response) => {
+			if (active && response.code === 200 && response.setup_only === false) initWsConn();
+		});
+		return () => {
+			active = false;
+		};
+	});
 
-  function toggleLogs() {
-    showLogs = !showLogs;
-    if (showLogs && !logs) {
-      fetchLogs();
-    }
-  }
+	let showLogs = $state(false);
+	let logs = $state('');
+	let lastStart: number | null = null;
 
+	async function fetchLogs(end?: number) {
+		const params = end ? { end } : {};
+		const res = await getApi('/dev/logs', params);
+		if (res.code === 200) {
+			if (end) {
+				logs = logs + res.data;
+			} else {
+				logs = res.data;
+			}
+			lastStart = res.start;
+		} else {
+			console.error('get logs failed', res);
+			alerts.error(res.msg || 'get logs failed');
+		}
+	}
+
+	function toggleLogs() {
+		showLogs = !showLogs;
+		if (showLogs && !logs) {
+			fetchLogs();
+		}
+	}
 </script>
 
 <AppShell groups={navGroups} homeHref={localizeHref('/')} storageKey="banbot-dev-rail">
-  {#snippet topStart()}
-    <Palette host={$site.apiHost} buildProject={clickCompile} openLogs={() => { if (!showLogs) toggleLogs(); }} />
-  {/snippet}
-  {#snippet topEnd()}
-    <button type="button" class="btn btn-sm {$site.compileNeed ? 'btn-primary' : 'btn-ghost'} max-sm:btn-square"
-      aria-label={m.build()} title={m.build()} disabled={$site.building} onclick={clickCompile}>
-      {#if $site.building}
-        <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
-      {:else}
-        <Icon name="refresh" class="size-[1.125rem]" />
-      {/if}
-      <span class="hidden sm:inline">{m.build()}</span>
-    </button>
-    <button type="button" class="btn btn-ghost btn-sm btn-square" aria-label={m.logs()} title={m.logs()}
-      aria-expanded={showLogs} onclick={toggleLogs}>
-      <Icon name="terminal" class="size-[1.125rem]" />
-    </button>
-    <ThemeSwitch />
-    <button type="button" class="btn btn-sm btn-square {showAgent ? 'btn-primary' : 'btn-ghost'}" title={m.agent_title()} aria-label={m.agent_title()}
-      aria-expanded={showAgent} aria-controls={showAgent ? 'agent-panel' : undefined} bind:this={agentButton}
-      onclick={() => showAgent = !showAgent}><Icon name="academic" class="size-[1.125rem]" /></button>
-  {/snippet}
-  {#snippet topProgress()}
-    {#if $site.heavyProgress > 0 && $site.heavyProgress < 1}
-      <progress class="progress progress-primary absolute inset-x-0 -bottom-px h-0.5 w-full rounded-none"
-        aria-label={$site.heavyName || m.loading()} value={$site.heavyProgress} max="1"></progress>
-    {/if}
-  {/snippet}
+	{#snippet topStart()}
+		<Palette
+			host={$site.apiHost}
+			buildProject={clickCompile}
+			openLogs={() => {
+				if (!showLogs) toggleLogs();
+			}}
+		/>
+	{/snippet}
+	{#snippet topEnd()}
+		<button
+			type="button"
+			class="btn btn-sm {$site.compileNeed ? 'btn-primary' : 'btn-ghost'} max-sm:btn-square"
+			aria-label={m.build()}
+			title={m.build()}
+			disabled={$site.building}
+			onclick={clickCompile}
+		>
+			{#if $site.building}
+				<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+			{:else}
+				<Icon name="refresh" class="size-[1.125rem]" />
+			{/if}
+			<span class="hidden sm:inline">{m.build()}</span>
+		</button>
+		<button
+			type="button"
+			class="btn btn-ghost btn-sm btn-square"
+			aria-label={m.logs()}
+			title={m.logs()}
+			aria-expanded={showLogs}
+			onclick={toggleLogs}
+		>
+			<Icon name="terminal" class="size-[1.125rem]" />
+		</button>
+		<ThemeSwitch />
+		<button
+			type="button"
+			class="btn btn-sm btn-square {showAgent ? 'btn-primary' : 'btn-ghost'}"
+			title={m.agent_title()}
+			aria-label={m.agent_title()}
+			aria-expanded={showAgent}
+			aria-controls={showAgent ? 'agent-panel' : undefined}
+			bind:this={agentButton}
+			onclick={() => (showAgent = !showAgent)}
+			><Icon name="academic" class="size-[1.125rem]" /></button
+		>
+	{/snippet}
+	{#snippet topProgress()}
+		{#if $site.heavyProgress > 0 && $site.heavyProgress < 1}
+			<progress
+				class="progress progress-primary absolute inset-x-0 -bottom-px h-0.5 w-full rounded-none"
+				aria-label={$site.heavyName || m.loading()}
+				value={$site.heavyProgress}
+				max="1"
+			></progress>
+		{/if}
+	{/snippet}
 
-  <div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
-    <main class="flex min-w-0 flex-1 flex-col self-stretch">
-      {@render children()}
-    </main>
-    {#if showAgent}
-      <AgentPanel live={false} scope={`dev/${$site.apiHost}`} context={{ ...pageContext(page.url), ...selection }} close={closeAgent}/>
-    {/if}
-  </div>
+	<div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
+		<main class="flex min-w-0 flex-1 flex-col self-stretch">
+			{@render children()}
+		</main>
+		{#if showAgent}
+			<AgentPanel
+				live={false}
+				scope={`dev/${$site.apiHost}`}
+				context={{ ...pageContext(page.url), ...selection }}
+				close={closeAgent}
+			/>
+		{/if}
+	</div>
 </AppShell>
 
 {#if showLogs}
-  <div class="bb-logs" role="dialog" aria-modal="true" aria-label={m.logs()}>
-    <button type="button" class="bb-logs-scrim" aria-label={m.close()} onclick={toggleLogs}></button>
-    <div class="bb-logs-panel">
-      <div class="bb-panel-head">
-        <h2 class="bb-panel-title">{m.logs()}</h2>
-        <button type="button" class="btn btn-ghost btn-sm" onclick={() => lastStart && fetchLogs(lastStart)}>
-          <Icon name="download" class="size-4" />{m.load_more()}
-        </button>
-        <button type="button" class="btn btn-ghost btn-sm" onclick={() => fetchLogs()}>
-          <Icon name="refresh" class="size-4" />{m.refresh()}
-        </button>
-        <button type="button" class="btn btn-ghost btn-sm btn-square" aria-label={m.close()} onclick={toggleLogs}>
-          <Icon name="x" class="size-4" />
-        </button>
-      </div>
-      <pre class="bb-logs-body">{formatLogTimes(logs, $displayTimezone)}</pre>
-    </div>
-  </div>
+	<div class="bb-logs" role="dialog" aria-modal="true" aria-label={m.logs()}>
+		<button type="button" class="bb-logs-scrim" aria-label={m.close()} onclick={toggleLogs}
+		></button>
+		<div class="bb-logs-panel">
+			<div class="bb-panel-head">
+				<h2 class="bb-panel-title">{m.logs()}</h2>
+				<button
+					type="button"
+					class="btn btn-ghost btn-sm"
+					onclick={() => lastStart && fetchLogs(lastStart)}
+				>
+					<Icon name="download" class="size-4" />{m.load_more()}
+				</button>
+				<button type="button" class="btn btn-ghost btn-sm" onclick={() => fetchLogs()}>
+					<Icon name="refresh" class="size-4" />{m.refresh()}
+				</button>
+				<button
+					type="button"
+					class="btn btn-ghost btn-sm btn-square"
+					aria-label={m.close()}
+					onclick={toggleLogs}
+				>
+					<Icon name="x" class="size-4" />
+				</button>
+			</div>
+			<pre class="bb-logs-body">{formatLogTimes(logs, $displayTimezone)}</pre>
+		</div>
+	</div>
 {/if}
 
-<svelte:window onkeydown={event => { if (event.key === 'Escape' && showLogs) showLogs = false; }} />
+<svelte:window
+	onkeydown={(event) => {
+		if (event.key === 'Escape' && showLogs) showLogs = false;
+	}}
+/>
 
 <style>
-  .bb-logs { position: fixed; inset: 0; z-index: 40; display: flex; justify-content: flex-end; }
-  .bb-logs-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / 0.45); }
-  .bb-logs-panel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(64rem, 100vw);
-    height: 100dvh;
-    background: var(--color-base-100);
-    border-left: 1px solid var(--color-base-300);
-  }
-  .bb-logs-body {
-    flex: 1;
-    overflow: auto;
-    padding: 0.75rem 1rem;
-    font-size: 0.75rem;
-    line-height: 1.55;
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
+	.bb-logs {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		display: flex;
+		justify-content: flex-end;
+	}
+	.bb-logs-scrim {
+		position: absolute;
+		inset: 0;
+		background: rgb(0 0 0 / 0.45);
+	}
+	.bb-logs-panel {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		width: min(64rem, 100vw);
+		height: 100dvh;
+		background: var(--color-base-100);
+		border-left: 1px solid var(--color-base-300);
+	}
+	.bb-logs-body {
+		flex: 1;
+		overflow: auto;
+		padding: 0.75rem 1rem;
+		font-size: 0.75rem;
+		line-height: 1.55;
+		white-space: pre-wrap;
+		word-break: break-all;
+	}
 </style>

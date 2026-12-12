@@ -47,7 +47,7 @@ export function alignOverlaySeries(
 ) {
 	const values = new Map<number, number>();
 	const inspection: OverlaySeriesRow[] = [];
-	const candles = [...new Set(bars.map(bar => bar.timestamp))].sort((a, b) => a - b);
+	const candles = [...new Set(bars.map((bar) => bar.timestamp))].sort((a, b) => a - b);
 	let i = 0;
 	for (const [index, start] of candles.entries()) {
 		const end = Math.min(start + step, candles[index + 1] ?? Infinity);

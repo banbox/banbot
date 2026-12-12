@@ -17,9 +17,21 @@ export type ScriptVersion = {
 export type ScriptActive = { version: number; hash: string; activated_ms: number };
 /** One recorded run (GET .../script/runs). Optional: older servers do not serve it. */
 export type RunRecord = {
-	id: number; time_ms: number; name: string; version?: number; hash?: string; slot?: string; origin?: string;
-	ok: boolean; error_kind?: string; error?: string; duration_ms?: number; output?: string; logs?: string[];
-	notices?: number; intents?: number;
+	id: number;
+	time_ms: number;
+	name: string;
+	version?: number;
+	hash?: string;
+	slot?: string;
+	origin?: string;
+	ok: boolean;
+	error_kind?: string;
+	error?: string;
+	duration_ms?: number;
+	output?: string;
+	logs?: string[];
+	notices?: number;
+	intents?: number;
 };
 export type ScriptRow = ScriptVersion & {
 	active?: ScriptActive | null;
@@ -69,8 +81,12 @@ export function scriptApi(live: boolean) {
 		run: (body: Record<string, unknown>): Promise<ApiResult> => postApi('/dev/script/run', body),
 		preview: (action: ScriptAction, name: string, version: number): Promise<ApiResult> =>
 			postApi('/dev/script/confirm_preview', { kind: action, name, version }),
-		apply: (action: ScriptAction, name: string, version: number, confirmed: boolean): Promise<ApiResult> =>
-			postApi('/dev/script/' + action, { name, version, confirmed })
+		apply: (
+			action: ScriptAction,
+			name: string,
+			version: number,
+			confirmed: boolean
+		): Promise<ApiResult> => postApi('/dev/script/' + action, { name, version, confirmed })
 	};
 }
 

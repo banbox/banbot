@@ -1,6 +1,11 @@
 export const fieldKeys = [
-  'definition', 'expressions', 'portfolio.builder', 'portfolio.mode',
-  'portfolio.k', 'portfolio.long_notional', 'portfolio.short_notional'
+	'definition',
+	'expressions',
+	'portfolio.builder',
+	'portfolio.mode',
+	'portfolio.k',
+	'portfolio.long_notional',
+	'portfolio.short_notional'
 ] as const;
 
 export type Fields = Partial<Record<(typeof fieldKeys)[number], string>>;
@@ -32,50 +37,60 @@ run_policy:
 `;
 
 export function changedFields(original: Fields, edited: Fields): Record<string, string | null> {
-  const changes: Record<string, string | null> = {};
-  for (const key of fieldKeys) {
-    const value = edited[key] ?? '';
-    if (value !== (original[key] ?? '')) changes[key] = value.trim() ? value : null;
-  }
-  return changes;
+	const changes: Record<string, string | null> = {};
+	for (const key of fieldKeys) {
+		const value = edited[key] ?? '';
+		if (value !== (original[key] ?? '')) changes[key] = value.trim() ? value : null;
+	}
+	return changes;
 }
 
 export function nextOffset(current: number, page: ArtifactPage): number | undefined {
-  const next = page.next;
-  if (next !== undefined && Number.isSafeInteger(next) && next > current) return next;
+	const next = page.next;
+	if (next !== undefined && Number.isSafeInteger(next) && next > current) return next;
 }
 
 function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
+	return value && typeof value === 'object' && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
 }
 
 export function artifactTitle(value: unknown): string {
-  const row = record(value);
-  const report = record(row.Report);
-  const kind = typeof row.Kind === 'string' ? row.Kind : '';
-  const time = row.DecisionTime ?? report.DecisionTime;
-  const date = typeof time === 'number' && time > 0 ? new Date(time) : null;
-  const timestamp = date && Number.isFinite(date.getTime()) ? date.toISOString() : '';
-  return [kind, timestamp].filter(Boolean).join(' · ');
+	const row = record(value);
+	const report = record(row.Report);
+	const kind = typeof row.Kind === 'string' ? row.Kind : '';
+	const time = row.DecisionTime ?? report.DecisionTime;
+	const date = typeof time === 'number' && time > 0 ? new Date(time) : null;
+	const timestamp = date && Number.isFinite(date.getTime()) ? date.toISOString() : '';
+	return [kind, timestamp].filter(Boolean).join(' · ');
 }
 
 function numeric(value: unknown): number | null {
-  const metric = record(value);
-  if (metric.Validity === 'valid' && typeof metric.Value === 'number' && Number.isFinite(metric.Value)) {
-    return metric.Value;
-  }
-  return null;
+	const metric = record(value);
+	if (
+		metric.Validity === 'valid' &&
+		typeof metric.Value === 'number' &&
+		Number.isFinite(metric.Value)
+	) {
+		return metric.Value;
+	}
+	return null;
 }
 
 export function evaluationMetrics(value: unknown) {
-  const columns = record(record(record(value).Report).Columns);
-  return Object.entries(columns).flatMap(([column, metrics]) =>
-    Object.entries(record(record(metrics).Labels)).map(([label, raw]) => {
-      const metrics = record(raw);
-      const quintiles = Array.isArray(metrics.QuintileReturns) ? metrics.QuintileReturns : [];
-      return { column, label, ic: numeric(metrics.IC), rankIC: numeric(metrics.RankIC), quintiles: quintiles.map(numeric) };
-    })
-  );
+	const columns = record(record(record(value).Report).Columns);
+	return Object.entries(columns).flatMap(([column, metrics]) =>
+		Object.entries(record(record(metrics).Labels)).map(([label, raw]) => {
+			const metrics = record(raw);
+			const quintiles = Array.isArray(metrics.QuintileReturns) ? metrics.QuintileReturns : [];
+			return {
+				column,
+				label,
+				ic: numeric(metrics.IC),
+				rankIC: numeric(metrics.RankIC),
+				quintiles: quintiles.map(numeric)
+			};
+		})
+	);
 }

@@ -3,7 +3,10 @@
 	import { clientLabel } from './text';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let { value = $bindable('claude-code'), disabled = false }: { value?: ClientId; disabled?: boolean } = $props();
+	let {
+		value = $bindable('claude-code'),
+		disabled = false
+	}: { value?: ClientId; disabled?: boolean } = $props();
 </script>
 
 <fieldset class="m-0 min-w-0 border-0 p-0" {disabled}>
@@ -29,16 +32,29 @@
 		background: var(--color-base-100);
 		font-size: 0.8125rem;
 		cursor: pointer;
-		transition: background-color 150ms var(--bb-ease), border-color 150ms var(--bb-ease), color 150ms var(--bb-ease);
+		transition:
+			background-color 150ms var(--bb-ease),
+			border-color 150ms var(--bb-ease),
+			color 150ms var(--bb-ease);
 	}
-	.pill:hover { background: var(--bb-hover); }
+	.pill:hover {
+		background: var(--bb-hover);
+	}
 	.pill:has(:checked) {
 		background: var(--bb-selected);
 		border-color: var(--color-primary);
 		color: var(--bb-link);
 		font-weight: 500;
 	}
-	.pill:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-	fieldset:disabled .pill { opacity: 0.5; cursor: not-allowed; }
-	fieldset:disabled .pill:hover { background: var(--color-base-100); }
+	.pill:has(:focus-visible) {
+		outline: 2px solid var(--color-primary);
+		outline-offset: 2px;
+	}
+	fieldset:disabled .pill {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+	fieldset:disabled .pill:hover {
+		background: var(--color-base-100);
+	}
 </style>

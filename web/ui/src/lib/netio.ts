@@ -8,6 +8,7 @@ import { canResumeAccountRequest } from './dash/request-account';
 import { parseSeriesJSON } from './series/values';
 import { chartToken } from './kline/auth';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 export type ApiResult = Record<string, any> & {
 	code: number;
 	msg?: string;
@@ -19,7 +20,9 @@ const requestApi = async function (
 	method: ApiType,
 	url: string,
 	query?: SearchParameters,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	body?: RequestInit['body'] | Record<string, any>,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	headers?: Record<string, any>
 ): Promise<ApiResult> {
 	const setup = url.startsWith('/dev/setup/');
@@ -53,7 +56,7 @@ const requestApi = async function (
 			query,
 			headers,
 			...(setup ? { cache: 'no-store', redirect: 'error', retry: 0 } : {}),
-			...((url.endsWith('/kline/series') || url.endsWith('/dev/data_series_diagnostics'))
+			...(url.endsWith('/kline/series') || url.endsWith('/dev/data_series_diagnostics')
 				? { parseResponse: parseSeriesJSON }
 				: {})
 		});
@@ -64,6 +67,7 @@ const requestApi = async function (
 		if (!_.isObject(rsp)) {
 			return { code: 200, data: rsp };
 		}
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 		const data = rsp as Record<string, any>;
 		return { code: 200, msg: '', ...data };
 	} catch (e) {
@@ -93,6 +97,7 @@ export async function getApi(url: string, query?: SearchParameters): Promise<Api
 
 export async function postApi(
 	url: string,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	body: RequestInit['body'] | Record<string, any>,
 	query?: SearchParameters
 ): Promise<ApiResult> {
@@ -102,6 +107,7 @@ export async function postApi(
 async function accApiRequest(
 	method: ApiType,
 	path: string,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	body?: RequestInit['body'] | Record<string, any>,
 	query?: SearchParameters
 ): Promise<ApiResult> {
@@ -129,6 +135,7 @@ function requestForAccount(
 	method: ApiType,
 	url: string,
 	query?: SearchParameters,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	body?: RequestInit['body'] | Record<string, any>
 ): Promise<ApiResult> {
 	if (!account.account || !account.token) {
@@ -152,6 +159,7 @@ export function getInspectResult(target: BotAccount): Promise<ApiResult> {
 
 export async function postAccApi(
 	path: string,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	body: RequestInit['body'] | Record<string, any>,
 	query?: SearchParameters
 ): Promise<ApiResult> {

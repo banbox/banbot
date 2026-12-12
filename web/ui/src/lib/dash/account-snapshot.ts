@@ -1,0 +1,289 @@
+// Account views of the multi-market dashboard: the per-currency account snapshot
+// (GET /api/bot/account_snapshot), the live alerts derived from the execution status and the typed
+// order-rejection codes. Pure functions only; texts come from the caller's i18n.
+
+export interface CashRow {
+	currency: string;
+	total: number;
+	free: number;
+	frozen: number;
+	unsettled: number;
+	receivable: number;
+	margin: number | null;
+	unrealized: number | null;
+	rate: number | null;
+	total_base: number | null;
+	free_base: number | null;
+}
+
+export interface SideRow {
+	qty: number;
+	sellable: number;
+	today: number;
+	yesterday: number;
+	frozen: number;
+	locked: number;
+	cost: number;
+	avg_price: number | null;
+}
+
+export interface PositionRow {
+	instrument: string;
+	symbol?: string;
+	currency: string;
+	long: SideRow;
+	short: SideRow;
+	mark: number | null;
+	value: number | null;
+	value_base: number | null;
+	unrealized: number | null;
+	unrealized_base: number | null;
+	buckets_assumed?: boolean;
+}
+
+export interface InstrumentFacts {
+	symbol: string;
+	asset: string;
+	kind: string;
+	market: string;
+	venue: string;
+}
+
+export interface AccountSnapshot {
+	account: string;
+	source: 'ledger' | 'execution' | 'hub' | 'wallet';
+	positions_available: boolean;
+	buckets_known: boolean;
+	base: string;
+	cash: CashRow[];
+	positions: PositionRow[];
+	equity: number | null;
+	missing_rates?: string[];
+	missing_marks?: string[];
+	instruments?: Record<string, InstrumentFacts>;
+}
+
+/** One displayed holding: a direction of a position. */
+export interface HoldingRow {
+	key: string;
+	position: PositionRow;
+	direction: 'long' | 'short';
+	side: SideRow;
+	facts?: InstrumentFacts;
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Reads a snapshot response; a payload without cash rows is not a snapshot. */
+export function readAccountSnapshot(value: unknown): AccountSnapshot | null {
+	if (!value || typeof value !== 'object') return null;
+	const raw = value as Record<string, unknown>;
+	if (!Array.isArray(raw.cash) || typeof raw.base !== 'string') return null;
+	const cash = (raw.cash as Record<string, unknown>[]).map((c) => ({
+		currency: String(c.currency ?? ''),
+		total: num(c.total) ?? 0,
+		free: num(c.free) ?? 0,
+		frozen: num(c.frozen) ?? 0,
+		unsettled: num(c.unsettled) ?? 0,
+		receivable: num(c.receivable) ?? 0,
+		margin: num(c.margin),
+		unrealized: num(c.unrealized),
+		rate: num(c.rate),
+		total_base: num(c.total_base),
+		free_base: num(c.free_base)
+	}));
+	const side = (s: unknown): SideRow => {
+		const r = (s ?? {}) as Record<string, unknown>;
+		return {
+			qty: num(r.qty) ?? 0,
+			sellable: num(r.sellable) ?? 0,
+			today: num(r.today) ?? 0,
+			yesterday: num(r.yesterday) ?? 0,
+			frozen: num(r.frozen) ?? 0,
+			locked: num(r.locked) ?? 0,
+			cost: num(r.cost) ?? 0,
+			avg_price: num(r.avg_price)
+		};
+	};
+	const positions = ((raw.positions as Record<string, unknown>[] | null) ?? []).map((p) => ({
+		instrument: String(p.instrument ?? ''),
+		symbol: typeof p.symbol === 'string' ? p.symbol : undefined,
+		currency: String(p.currency ?? ''),
+		long: side(p.long),
+		short: side(p.short),
+		mark: num(p.mark),
+		value: num(p.value),
+		value_base: num(p.value_base),
+		unrealized: num(p.unrealized),
+		unrealized_base: num(p.unrealized_base),
+		buckets_assumed: p.buckets_assumed === true
+	}));
+	return {
+		account: String(raw.account ?? ''),
+		source: (raw.source as AccountSnapshot['source']) ?? 'ledger',
+		positions_available: raw.positions_available === true,
+		buckets_known: raw.buckets_known === true,
+		base: raw.base,
+		cash,
+		positions,
+		equity: num(raw.equity),
+		missing_rates: Array.isArray(raw.missing_rates) ? (raw.missing_rates as string[]) : [],
+		missing_marks: Array.isArray(raw.missing_marks) ? (raw.missing_marks as string[]) : [],
+		instruments: (raw.instruments as Record<string, InstrumentFacts> | undefined) ?? {}
+	};
+}
+
+/**
+ * The account total in the base currency. A currency without a rate is never counted as 0: when any
+ * cash row lacks a base value the total is unavailable and the currencies are listed.
+ */
+export function baseTotal(snapshot: AccountSnapshot): {
+	value: number | null;
+	missing: string[];
+} {
+	const missing = snapshot.cash
+		.filter((c) => c.total_base == null && c.total !== 0)
+		.map((c) => c.currency);
+	if (missing.length) return { value: null, missing };
+	return { value: snapshot.cash.reduce((sum, c) => sum + (c.total_base ?? 0), 0), missing: [] };
+}
+
+/** The long and short side of every position that holds something, long first. */
+export function holdings(snapshot: AccountSnapshot): HoldingRow[] {
+	const rows: HoldingRow[] = [];
+	for (const position of snapshot.positions) {
+		const facts = snapshot.instruments?.[position.instrument];
+		for (const direction of ['long', 'short'] as const) {
+			const side = position[direction];
+			if (side.qty === 0) continue;
+			rows.push({
+				key: `${position.instrument}/${direction}`,
+				position,
+				direction,
+				side,
+				facts
+			});
+		}
+	}
+	return rows;
+}
+
+/** An asset class and contract form, "stock / spot"; empty without facts. */
+export function factsText(facts?: InstrumentFacts): string {
+	if (!facts) return '';
+	return [facts.asset, facts.kind].filter(Boolean).join(' / ');
+}
+
+/** Leverage is only worth showing where it is a real multiplier: spot and cash instruments report 1. */
+export function leverageText(leverage: number | null | undefined): string {
+	return typeof leverage === 'number' && Number.isFinite(leverage) && leverage > 1
+		? `${leverage}x`
+		: '';
+}
+
+export type AlertKind = 'settlement' | 'order_halt' | 'roll_failed';
+
+export interface LiveAlert {
+	kind: AlertKind;
+	/** settlement: the failing event; order_halt: sent/limit; roll_failed: from -> to */
+	detail: string;
+	sinceMS?: number;
+}
+
+interface StatusLike {
+	settlement?: {
+		degraded?: boolean;
+		robot?: { Degraded?: boolean; Event?: string; Cause?: string; Since?: number } | null;
+		hub?: { Degraded?: boolean; Failing?: { EventID?: string; Kind?: string }[] | null } | null;
+	} | null;
+	order_halt?: {
+		halted: boolean;
+		since_ms?: number;
+		sent?: number;
+		limit?: number;
+		window_ms?: number;
+	} | null;
+	roll_failures?:
+		{ from: string; to?: string; strategy: string; reason?: string; at_ms?: number }[] | null;
+}
+
+/** Visible alerts of the execution status: settlement degraded, order guard halted, roll failed. */
+export function liveAlerts(status: StatusLike | null | undefined): LiveAlert[] {
+	const alerts: LiveAlert[] = [];
+	if (!status) return alerts;
+	const s = status.settlement;
+	if (s?.degraded || s?.robot?.Degraded || s?.hub?.Degraded) {
+		const robot = s?.robot;
+		const failing = s?.hub?.Failing?.[0];
+		const detail =
+			[robot?.Event || failing?.EventID, robot?.Cause].filter(Boolean).join(': ') ||
+			failing?.Kind ||
+			'';
+		alerts.push({ kind: 'settlement', detail, sinceMS: robot?.Since || undefined });
+	}
+	const halt = status.order_halt;
+	if (halt?.halted) {
+		const windowSecs = halt.window_ms ? Math.round(halt.window_ms / 1000) : 0;
+		alerts.push({
+			kind: 'order_halt',
+			detail: halt.limit ? `${halt.limit}/${windowSecs}s` : '',
+			sinceMS: halt.since_ms || undefined
+		});
+	}
+	for (const roll of status.roll_failures ?? []) {
+		alerts.push({
+			kind: 'roll_failed',
+			detail: `${roll.from}${roll.to ? ' -> ' + roll.to : ''} (${roll.strategy})${roll.reason ? ': ' + roll.reason : ''}`,
+			sinceMS: roll.at_ms || undefined
+		});
+	}
+	return alerts;
+}
+
+/** Typed rejection codes with a translated label; any other code is shown as it is. */
+export const rejectCodes = [
+	'insufficient_funds',
+	'session_closed',
+	'unknown_instrument',
+	'position_closed',
+	'expired',
+	'price_off_tick',
+	'no_margin_model',
+	'underlying_unavailable',
+	'order_halted',
+	'limit_off_tick',
+	'risk_limit',
+	'spot_short',
+	'no_short',
+	'below_lot',
+	'self_cross',
+	'admission_limit',
+	'account_not_ready',
+	'stale_entry',
+	'fx_unavailable',
+	'value_unavailable',
+	'rounds_to_zero',
+	'roll_close_deferred',
+	'roll_close_failed',
+	'venue_refused',
+	'venue_insufficient_funds',
+	'venue_insufficient_margin',
+	'venue_risk_limit',
+	'venue_precision',
+	'venue_reduce_only',
+	'venue_would_trigger',
+	'venue_not_tradable',
+	'venue_account_restricted',
+	'venue_position_mode',
+	'venue_throttled',
+	'venue_unknown_outcome'
+] as const;
+
+/** Rejection counts sorted by count (descending), then code; invalid counts are dropped. */
+export function rejectRows(counts: unknown): { code: string; count: number }[] {
+	if (!counts || typeof counts !== 'object') return [];
+	return Object.entries(counts as Record<string, unknown>)
+		.filter(([, n]) => typeof n === 'number' && Number.isFinite(n) && n > 0)
+		.map(([code, count]) => ({ code, count: count as number }))
+		.sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+}

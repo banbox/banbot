@@ -12,22 +12,22 @@
  * limitations under the License.
  */
 
-import type { OverlayTemplate } from 'klinecharts'
+import type { OverlayTemplate } from 'klinecharts';
 
-import {getArrowLine} from './utils'
+import { getArrowLine } from './utils';
 
 const arrow: OverlayTemplate = {
-  name: 'arrow',
-  totalStep: 3,
-  needDefaultPointFigure: true,
-  needDefaultXAxisFigure: true,
-  needDefaultYAxisFigure: true,
-  createPointFigures: ({ coordinates }) => {
-    if (coordinates.length > 1) {
-      return getArrowLine(coordinates[0], coordinates[1])
-    }
-    return []
-  }
-}
+	name: 'arrow',
+	totalStep: 3,
+	needDefaultPointFigure: true,
+	needDefaultXAxisFigure: true,
+	needDefaultYAxisFigure: true,
+	createPointFigures: ({ coordinates }) => {
+		if (coordinates.length > 1) {
+			return getArrowLine(coordinates[0], coordinates[1]);
+		}
+		return [];
+	}
+};
 
-export default arrow
+export default arrow;

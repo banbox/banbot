@@ -17,7 +17,10 @@ export type SetupErrors = Record<string, string>;
 export const secretMask = '••••••••';
 
 export function isSecret(field: SetupField): boolean {
-	return field.kind === 'secret' || ['database.url', 'account.api_key', 'account.api_secret'].includes(field.key);
+	return (
+		field.kind === 'secret' ||
+		['database.url', 'account.api_key', 'account.api_secret'].includes(field.key)
+	);
 }
 
 export function secretDisplay(value: SetupField['value']): string {
@@ -30,15 +33,21 @@ export function isAccountField(key: string): boolean {
 }
 
 export function sharedDraft(fields: SetupField[], draft: SetupChanges): SetupChanges {
-	return Object.fromEntries(fields
-		.filter((field) => !isAccountField(field.key) && !isSecret(field))
-		.filter((field) => Object.hasOwn(draft, field.key) && draft[field.key] !== field.value)
-		.map((field) => [field.key, draft[field.key]]));
+	return Object.fromEntries(
+		fields
+			.filter((field) => !isAccountField(field.key) && !isSecret(field))
+			.filter((field) => Object.hasOwn(draft, field.key) && draft[field.key] !== field.value)
+			.map((field) => [field.key, draft[field.key]])
+	);
 }
 
 export function setupChanges(
-	fields: SetupField[], draft: SetupChanges, replacements: Record<string, string>, account: string,
-	newAccount: boolean, target?: 'database' | 'market'
+	fields: SetupField[],
+	draft: SetupChanges,
+	replacements: Record<string, string>,
+	account: string,
+	newAccount: boolean,
+	target?: 'database' | 'market'
 ): { changes: SetupChanges; errors: SetupErrors } {
 	const changes: SetupChanges = {};
 	const errors: SetupErrors = {};

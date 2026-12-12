@@ -18,13 +18,34 @@ const fields = [
 ];
 
 test('changes preserve booleans and date strings, coerce numbers and omit unchanged values', () => {
-	assert.deepEqual(setupChanges(fields, {
-		'stake_amount': '12.5', 'bt_strict': false, 'database.max_pool_size': '10', 'time_start': '20260101'
-	}, {}, 'primary', false), {
-		changes: { stake_amount: 12.5, bt_strict: false, time_start: '20260101' }, errors: {}
-	});
-	assert.deepEqual(setupChanges(fields, { stake_amount: '', 'database.max_pool_size': 'NaN' }, {}, 'primary', false).errors,
-		{ stake_amount: 'required', 'database.max_pool_size': 'invalid' });
+	assert.deepEqual(
+		setupChanges(
+			fields,
+			{
+				stake_amount: '12.5',
+				bt_strict: false,
+				'database.max_pool_size': '10',
+				time_start: '20260101'
+			},
+			{},
+			'primary',
+			false
+		),
+		{
+			changes: { stake_amount: 12.5, bt_strict: false, time_start: '20260101' },
+			errors: {}
+		}
+	);
+	assert.deepEqual(
+		setupChanges(
+			fields,
+			{ stake_amount: '', 'database.max_pool_size': 'NaN' },
+			{},
+			'primary',
+			false
+		).errors,
+		{ stake_amount: 'required', 'database.max_pool_size': 'invalid' }
+	);
 });
 
 test('credential edits are explicit and scoped to a selected account', () => {
@@ -32,29 +53,56 @@ test('credential edits are explicit and scoped to a selected account', () => {
 	assert.equal(secretDisplay('unexpected cleartext'), secretMask);
 	assert.deepEqual(setupChanges(fields, {}, {}, 'primary', false).changes, {});
 	const keyChange = { 'account.api_key': '$NEW_KEY', 'account.api_secret': secretMask };
-	assert.deepEqual(setupChanges(fields, {}, keyChange, 'secondary', false).changes,
-		{ 'account.name': 'secondary', 'account.api_key': '$NEW_KEY' });
-	assert.deepEqual(setupChanges(fields, {}, keyChange, '', false).errors, { 'account.name': 'required' });
-	assert.deepEqual(setupChanges(fields, {}, {}, 'new-account', true).changes,
-		{ 'account.name': 'new-account', 'account.no_trade': true });
-	assert.deepEqual(setupChanges(fields, { 'account.no_trade': false }, {}, 'new-account', true).changes,
-		{ 'account.name': 'new-account', 'account.no_trade': false });
+	assert.deepEqual(setupChanges(fields, {}, keyChange, 'secondary', false).changes, {
+		'account.name': 'secondary',
+		'account.api_key': '$NEW_KEY'
+	});
+	assert.deepEqual(setupChanges(fields, {}, keyChange, '', false).errors, {
+		'account.name': 'required'
+	});
+	assert.deepEqual(setupChanges(fields, {}, {}, 'new-account', true).changes, {
+		'account.name': 'new-account',
+		'account.no_trade': true
+	});
+	assert.deepEqual(
+		setupChanges(fields, { 'account.no_trade': false }, {}, 'new-account', true).changes,
+		{ 'account.name': 'new-account', 'account.no_trade': false }
+	);
 });
 
 test('account switches only carry changed shared non-secret inputs', () => {
-	assert.deepEqual(sharedDraft(fields, {
-		'account.name': 'secondary', 'account.no_trade': false, 'account.api_key': '$KEY',
-		'database.url': '$DB', 'market.venue': 'exchange-b', stake_amount: 10, bt_strict: false
-	}), { 'market.venue': 'exchange-b', bt_strict: false });
+	assert.deepEqual(
+		sharedDraft(fields, {
+			'account.name': 'secondary',
+			'account.no_trade': false,
+			'account.api_key': '$KEY',
+			'database.url': '$DB',
+			'market.venue': 'exchange-b',
+			stake_amount: 10,
+			bt_strict: false
+		}),
+		{ 'market.venue': 'exchange-b', bt_strict: false }
+	);
 });
 
 test('connection tests send only drafts relevant to the selected target', () => {
-	const draft = { 'database.max_pool_size': '14', 'market.venue': 'exchange-b', stake_amount: 'invalid' };
+	const draft = {
+		'database.max_pool_size': '14',
+		'market.venue': 'exchange-b',
+		stake_amount: 'invalid'
+	};
 	const replacements = { 'database.url': '$DB', 'account.api_key': '$KEY' };
 	assert.deepEqual(setupChanges(fields, draft, replacements, 'primary', false, 'database'), {
-		changes: { 'database.max_pool_size': 14, 'database.url': '$DB' }, errors: {}
+		changes: { 'database.max_pool_size': 14, 'database.url': '$DB' },
+		errors: {}
 	});
 	assert.deepEqual(setupChanges(fields, draft, replacements, 'primary', false, 'market'), {
-		changes: { 'market.venue': 'exchange-b', 'market.label': 'crypto', 'account.name': 'primary', 'account.api_key': '$KEY' }, errors: {}
+		changes: {
+			'market.venue': 'exchange-b',
+			'market.label': 'crypto',
+			'account.name': 'primary',
+			'account.api_key': '$KEY'
+		},
+		errors: {}
 	});
 });

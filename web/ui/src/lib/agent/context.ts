@@ -3,7 +3,15 @@
 // editor buffer from invalidating the whole chat request.
 
 export const SELECTION_KINDS = [
-	'opt_trial', 'factor_draft', 'order', 'approval', 'compare_batch', 'data_source', 'symbol', 'bt_task', 'bt_draft'
+	'opt_trial',
+	'factor_draft',
+	'order',
+	'approval',
+	'compare_batch',
+	'data_source',
+	'symbol',
+	'bt_task',
+	'bt_draft'
 ] as const;
 export const DRAFT_KINDS = ['backtest_yaml', 'optimize', 'factor', 'deploy'] as const;
 export const MAX_SELECTION_ID = 128;
@@ -17,7 +25,12 @@ const idPattern = /^[A-Za-z0-9_.:/@,+-]{1,128}$/;
 /** A selection the backend accepts, or undefined. */
 export function pageSelection(kind: PageSelection['kind'], id: unknown): PageSelection | undefined {
 	const text = typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : id;
-	if (typeof text !== 'string' || !(SELECTION_KINDS as readonly string[]).includes(kind) || !idPattern.test(text)) return undefined;
+	if (
+		typeof text !== 'string' ||
+		!(SELECTION_KINDS as readonly string[]).includes(kind) ||
+		!idPattern.test(text)
+	)
+		return undefined;
 	return { kind, id: text };
 }
 

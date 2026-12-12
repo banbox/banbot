@@ -26,8 +26,12 @@
 						<td class="bb-muted">{row.sid}</td>
 						<td class="num">{row.target_steps ?? '-'}</td>
 						<td class="num">{row.actual_steps ?? '-'}</td>
-						<td class="num" class:text-warning={row.delta_steps !== null && row.delta_steps !== '0'}
-							class:font-medium={row.delta_steps !== null && row.delta_steps !== '0'}>{row.delta_steps ?? '-'}</td>
+						<td
+							class="num"
+							class:text-warning={row.delta_steps !== null && row.delta_steps !== '0'}
+							class:font-medium={row.delta_steps !== null && row.delta_steps !== '0'}
+							>{row.delta_steps ?? '-'}</td
+						>
 					</tr>
 				{/each}
 			</tbody>

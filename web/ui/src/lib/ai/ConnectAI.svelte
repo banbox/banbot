@@ -7,8 +7,18 @@
 	import { PageHeader, Panel } from '$lib/ui';
 	import { aiApi } from './api';
 	import {
-		connectErrorKind, killSwitchOn, statusOf, levelsFor, parseCode, parseTokens, realAccountOf,
-		type ClientId, type CodeResult, type ConnectErrorKind, type Level, type TokenRow
+		connectErrorKind,
+		killSwitchOn,
+		statusOf,
+		levelsFor,
+		parseCode,
+		parseTokens,
+		realAccountOf,
+		type ClientId,
+		type CodeResult,
+		type ConnectErrorKind,
+		type Level,
+		type TokenRow
 	} from './connect';
 	import ClientPicker from './ClientPicker.svelte';
 	import PromptBlock from './PromptBlock.svelte';
@@ -47,7 +57,9 @@
 	// 研究端没有开启 AI 连接时，服务端会拒绝（409）；提前说明并停用按钮
 	const modeOff = $derived(!live && mcpURL === '');
 	const needAck = $derived(level === 'trade' && !ack);
-	const canGenerate = $derived(admin && !modeOff && !busy && !needAck && (!live || password.length > 0));
+	const canGenerate = $derived(
+		admin && !modeOff && !busy && !needAck && (!live || password.length > 0)
+	);
 	const address = $derived(result?.url || mcpURL || '');
 	const expired = $derived(!!result && result.expiresAt <= now);
 
@@ -73,7 +85,8 @@
 
 	async function loadLiveState() {
 		const [approvals, kill] = await Promise.all([api.approvals(), api.killSwitch()]);
-		if (approvals.code === 200 && realAccountOf(approvals) === true && approvals.enabled === false) realOff = true;
+		if (approvals.code === 200 && realAccountOf(approvals) === true && approvals.enabled === false)
+			realOff = true;
 		if (kill.code === 200) killOn = killSwitchOn(kill);
 	}
 
@@ -81,7 +94,14 @@
 		if (!canGenerate) return;
 		busy = true;
 		error = undefined;
-		const res = await api.createCode({ level, client, lang: getLocale(), label, baseUrl, password });
+		const res = await api.createCode({
+			level,
+			client,
+			lang: getLocale(),
+			label,
+			baseUrl,
+			password
+		});
 		busy = false;
 		const status = statusOf(res);
 		const parsed = status === 200 ? parseCode(res) : undefined;
@@ -132,7 +152,10 @@
 	<PageHeader title={m.ai_title()} description={live ? m.ai_desc_live() : m.ai_desc_dev()}>
 		{#snippet actions()}
 			<a class="btn btn-sm" href={docs} target="_blank" rel="noreferrer">
-				<Icon name="book" class="size-4" />{m.ai_guide()}<Icon name="external" class="size-3.5 bb-subtle" />
+				<Icon name="book" class="size-4" />{m.ai_guide()}<Icon
+					name="external"
+					class="size-3.5 bb-subtle"
+				/>
 			</a>
 		{/snippet}
 		<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_where()}</p>
@@ -147,7 +170,14 @@
 	{/if}
 
 	<Panel title={m.ai_form_title()} titleId="ai-form">
-		<form class="flex flex-col gap-5" onsubmit={(e) => { e.preventDefault(); void generate(); }} aria-labelledby="ai-form">
+		<form
+			class="flex flex-col gap-5"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void generate();
+			}}
+			aria-labelledby="ai-form"
+		>
 			<ClientPicker bind:value={client} disabled={!admin || busy} />
 
 			<fieldset class="m-0 min-w-0 border-0 p-0" disabled={!admin || busy}>
@@ -155,8 +185,14 @@
 				<div class="rounded-md border border-base-300">
 					{#each levelsFor(live) as l (l)}
 						<label class="level">
-							<input type="radio" name="ai-level" class="radio radio-sm radio-primary" value={l} bind:group={level}
-								onchange={() => (ack = false)} />
+							<input
+								type="radio"
+								name="ai-level"
+								class="radio radio-sm radio-primary"
+								value={l}
+								bind:group={level}
+								onchange={() => (ack = false)}
+							/>
 							<span class="min-w-0">
 								<span class="font-medium">{levelLabel(l)}</span>
 								<span class="ml-2 bb-muted">{levelDesc(l)}</span>
@@ -173,7 +209,11 @@
 						<p class="max-w-[72ch] font-medium">{m.ai_trade_real_off()}</p>
 					{/if}
 					<label class="flex cursor-pointer items-center gap-2">
-						<input type="checkbox" class="checkbox checkbox-sm checkbox-primary" bind:checked={ack} />
+						<input
+							type="checkbox"
+							class="checkbox checkbox-sm checkbox-primary"
+							bind:checked={ack}
+						/>
 						{m.ai_trade_ack()}
 					</label>
 				</div>
@@ -181,9 +221,18 @@
 
 			{#if live}
 				<div class="space-y-1">
-					<label class="text-[0.8125rem] font-medium" for="ai-password">{m.ai_password_label()}</label>
-					<input id="ai-password" type="password" class="input input-sm w-full max-w-72" autocomplete="current-password"
-						bind:value={password} disabled={!admin || busy} aria-invalid={error === 'password'} />
+					<label class="text-[0.8125rem] font-medium" for="ai-password"
+						>{m.ai_password_label()}</label
+					>
+					<input
+						id="ai-password"
+						type="password"
+						class="input input-sm w-full max-w-72"
+						autocomplete="current-password"
+						bind:value={password}
+						disabled={!admin || busy}
+						aria-invalid={error === 'password'}
+					/>
 					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_password_help()}</p>
 				</div>
 			{/if}
@@ -196,10 +245,13 @@
 
 			<div class="flex flex-wrap items-center gap-3">
 				<button type="submit" class="btn btn-primary btn-sm" disabled={!canGenerate}>
-					{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.ai_generating()}
+					{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
+						></span>{m.ai_generating()}
 					{:else}{result ? m.ai_regenerate() : m.ai_generate()}{/if}
 				</button>
-				<p class="text-[0.8125rem] text-error" role="alert">{error ? errorText(error, live) : ''}</p>
+				<p class="text-[0.8125rem] text-error" role="alert">
+					{error ? errorText(error, live) : ''}
+				</p>
 			</div>
 		</form>
 	</Panel>
@@ -213,14 +265,17 @@
 				<PromptBlock {result} {now} {busy} onregenerate={regenerate} />
 				{#if connectedName}
 					<p class="mt-3 text-[0.8125rem] font-medium" role="status">
-						<Icon name="check-circle" class="mr-1 inline size-4 align-text-bottom" />{m.ai_connected({ name: connectedName })}
+						<Icon
+							name="check-circle"
+							class="mr-1 inline size-4 align-text-bottom"
+						/>{m.ai_connected({ name: connectedName })}
 					</p>
 				{/if}
 			</div>
 			<div class="bb-section">
 				<h3 class="bb-section-title">{m.ai_next_title()}</h3>
 				<ol class="m-0 list-decimal space-y-1 pl-5 text-[0.8125rem]">
-					{#each nextSteps as step}<li>{step()}</li>{/each}
+					{#each nextSteps as step, _i (_i)}<li>{step()}</li>{/each}
 				</ol>
 			</div>
 		</section>
@@ -231,14 +286,27 @@
 		<TryPhrases {live} />
 	</Panel>
 
-	<TokenTable {rows} {loading} {failed} {revoking} {revokeError} onretry={() => loadTokens()} onrevoke={revoke} />
+	<TokenTable
+		{rows}
+		{loading}
+		{failed}
+		{revoking}
+		{revokeError}
+		onretry={() => loadTokens()}
+		onrevoke={revoke}
+	/>
 
 	{#if live}
 		<section class="bb-panel" aria-labelledby="ai-fleet">
 			<div class="bb-section">
 				<h2 id="ai-fleet" class="bb-section-title">{m.ai_fleet_title()}</h2>
 				<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_fleet_desc()}</p>
-				<a class="link mt-2 inline-flex items-center gap-1 text-[0.8125rem]" href={mcpDocs} target="_blank" rel="noreferrer">
+				<a
+					class="link mt-2 inline-flex items-center gap-1 text-[0.8125rem]"
+					href={mcpDocs}
+					target="_blank"
+					rel="noreferrer"
+				>
 					{m.ai_fleet_link()}<Icon name="external" class="size-3.5" />
 				</a>
 			</div>
@@ -247,36 +315,62 @@
 
 	<details class="bb-panel group" open={modeOff}>
 		<summary class="bb-panel-head cursor-pointer select-none text-[0.875rem] font-semibold">
-			<Icon name="chevron-right" class="size-4 transition-transform group-open:rotate-90" />{m.ai_adv_title()}
+			<Icon
+				name="chevron-right"
+				class="size-4 transition-transform group-open:rotate-90"
+			/>{m.ai_adv_title()}
 		</summary>
 		<div class="bb-panel-body space-y-4">
 			<dl class="bb-dl">
 				<dt>{m.ai_adv_address()}</dt>
-				<dd>{#if address}<code class="text-xs">{address}</code>{:else}-{/if}</dd>
+				<dd>
+					{#if address}<code class="text-xs">{address}</code>{:else}-{/if}
+				</dd>
 				<dt>{m.ai_adv_name()}</dt>
-				<dd>{#if result?.serverName}<code class="text-xs">{result.serverName}</code>{:else}-{/if}</dd>
+				<dd>
+					{#if result?.serverName}<code class="text-xs">{result.serverName}</code>{:else}-{/if}
+				</dd>
 			</dl>
 			<div class="space-y-1">
 				<label class="text-[0.8125rem] font-medium" for="ai-label">{m.ai_adv_label()}</label>
-				<input id="ai-label" class="input input-sm w-full max-w-72" maxlength="64" bind:value={label} disabled={busy} />
+				<input
+					id="ai-label"
+					class="input input-sm w-full max-w-72"
+					maxlength="64"
+					bind:value={label}
+					disabled={busy}
+				/>
 				<p class="text-[0.8125rem] bb-muted">{m.ai_adv_label_help()}</p>
 			</div>
 			{#if live}
 				<div class="space-y-1">
 					<label class="text-[0.8125rem] font-medium" for="ai-base">{m.ai_adv_base()}</label>
-					<input id="ai-base" class="input input-sm w-full max-w-96" placeholder={$acc.url} bind:value={baseUrl}
-						disabled={busy} inputmode="url" autocomplete="off" spellcheck="false" />
+					<input
+						id="ai-base"
+						class="input input-sm w-full max-w-96"
+						placeholder={$acc.url}
+						bind:value={baseUrl}
+						disabled={busy}
+						inputmode="url"
+						autocomplete="off"
+						spellcheck="false"
+					/>
 					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_adv_base_help()}</p>
 				</div>
 			{:else}
 				<div class="space-y-1.5">
 					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_adv_enable()}</p>
-					<code class="block w-fit max-w-full rounded bg-base-200 px-2.5 py-1.5 text-xs wrap-anywhere">banbot web --mcp</code>
+					<code
+						class="block w-fit max-w-full rounded bg-base-200 px-2.5 py-1.5 text-xs wrap-anywhere"
+						>banbot web --mcp</code
+					>
 				</div>
 			{/if}
 			<p class="max-w-[72ch] text-[0.8125rem] bb-muted">
 				{m.ai_adv_manual()}
-				<a class="link ml-1" href={localizeHref(live ? '/dash/agent' : '/agent')}>{m.ai_adv_manual_link()}</a>
+				<a class="link ml-1" href={localizeHref(live ? '/dash/agent' : '/agent')}
+					>{m.ai_adv_manual_link()}</a
+				>
 			</p>
 		</div>
 	</details>
@@ -292,11 +386,28 @@
 		cursor: pointer;
 		transition: background-color 150ms var(--bb-ease);
 	}
-	.level + .level { border-top: 1px solid var(--color-base-300); }
-	.level:hover { background: var(--bb-hover); }
-	.level:has(:checked) { background: var(--bb-selected); }
-	.level:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-	.level :global(.radio) { align-self: center; flex: none; }
-	fieldset:disabled .level { opacity: 0.5; cursor: not-allowed; }
-	summary::-webkit-details-marker { display: none; }
+	.level + .level {
+		border-top: 1px solid var(--color-base-300);
+	}
+	.level:hover {
+		background: var(--bb-hover);
+	}
+	.level:has(:checked) {
+		background: var(--bb-selected);
+	}
+	.level:has(:focus-visible) {
+		outline: 2px solid var(--color-primary);
+		outline-offset: -2px;
+	}
+	.level :global(.radio) {
+		align-self: center;
+		flex: none;
+	}
+	fieldset:disabled .level {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
 </style>

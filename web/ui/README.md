@@ -1,21 +1,26 @@
 # BanBot UI
+
 这是交易机器人banbot的前端部分；K线使用Klinecharts；基于sveltekit架构；ui使用daisyUI+tailwind
 
 ## 界面约定
+
 - 主题令牌与全局规则在 `src/style.css`（明暗两套 daisyUI 自定义主题）。页面不写死色值。
 - 外壳与页面骨架在 `src/lib/ui/`：`AppShell`（分组导航栏加顶栏）、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、`ThemeSwitch`。
 - 导航入口在 `src/routes/(dev)/+layout.svelte` 与 `src/routes/dash/+layout.svelte` 的 `navGroups` 中登记。
 - 新增文案：`node scripts/add-msg.mjs <key> "<中文>" "<English>"`，同时写入两种语言。
 
 ## 开发笔记
+
 **国际化**  
 使用inlang的国际化[插件](https://inlang.com/m/gerre34r/library-inlang-paraglideJs/sveltekit)
+
 1. 在 project.inlang/settings.json 中添加语言标签，并在 messages 文件夹下添加语言文件。
 2. 在需要使用语言标签的地方，使用:
+
 ```typescript
-import * as m from '$lib/paraglide/messages.js'
-m.hello()
-m['hello']()
+import * as m from '$lib/paraglide/messages.js';
+m.hello();
+m['hello']();
 ```
 
 **注册新指标**  
@@ -28,6 +33,7 @@ m['hello']()
 本项目原生支持云端指标加载和显示，后端需提供`/kline/all_inds`和`/kline/calc_ind`接口，具体参数请参考`src/lib/indicators/cloudInds.ts`
 
 ## Developing
+
 初始化：`npm install` (or `pnpm install` or `yarn`):
 
 ```bash
@@ -43,7 +49,9 @@ npm run dev
 内置助手在 `tool_result.result.data.confirmation_required` 为 `true` 时，使用同一结果中的 `approval_id` 显示审批入口。
 
 ## Building
-已创建github workflow，在修改前端资源文件后自动执行编译，下载dist.zip即可。 
+
+已创建github workflow，在修改前端资源文件后自动执行编译，下载dist.zip即可。
+
 ```bash
 npm run build
 

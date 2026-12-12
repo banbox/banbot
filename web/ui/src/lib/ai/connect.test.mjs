@@ -1,19 +1,55 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-	CLIENT_IDS, HINT_KEY, codeBody, connectErrorKind, connectPaths, dismissHint, formatCountdown, hasActiveConnection,
-	hintDismissed, killSwitchOn, levelsFor, parseCode, parseTokens, realAccountOf, remainingSeconds, statusOf, tokenStatus
+	CLIENT_IDS,
+	HINT_KEY,
+	codeBody,
+	connectErrorKind,
+	connectPaths,
+	dismissHint,
+	formatCountdown,
+	hasActiveConnection,
+	hintDismissed,
+	killSwitchOn,
+	levelsFor,
+	parseCode,
+	parseTokens,
+	realAccountOf,
+	remainingSeconds,
+	statusOf,
+	tokenStatus
 } from './connect.ts';
 
 test('paths differ per side: research under /dev, live relative to /api/bot', () => {
-	assert.deepEqual(connectPaths(false), { code: '/dev/connect/code', tokens: '/dev/connect/tokens', revoke: '/dev/connect/revoke' });
-	assert.deepEqual(connectPaths(true), { code: '/connect/code', tokens: '/connect/tokens', revoke: '/connect/revoke' });
+	assert.deepEqual(connectPaths(false), {
+		code: '/dev/connect/code',
+		tokens: '/dev/connect/tokens',
+		revoke: '/dev/connect/revoke'
+	});
+	assert.deepEqual(connectPaths(true), {
+		code: '/connect/code',
+		tokens: '/connect/tokens',
+		revoke: '/connect/revoke'
+	});
 });
 
 test('request body carries password and base_url on live only', () => {
-	const form = { level: 'read', client: 'codex', lang: 'zh-CN', label: ' ', baseUrl: ' https://b.example ', password: 'pw' };
+	const form = {
+		level: 'read',
+		client: 'codex',
+		lang: 'zh-CN',
+		label: ' ',
+		baseUrl: ' https://b.example ',
+		password: 'pw'
+	};
 	assert.deepEqual(codeBody(false, form), { level: 'read', client: 'codex', lang: 'zh' });
-	assert.deepEqual(codeBody(true, form), { level: 'read', client: 'codex', lang: 'zh', base_url: 'https://b.example', password: 'pw' });
+	assert.deepEqual(codeBody(true, form), {
+		level: 'read',
+		client: 'codex',
+		lang: 'zh',
+		base_url: 'https://b.example',
+		password: 'pw'
+	});
 	assert.equal(codeBody(false, { ...form, lang: 'en-US', label: ' mine ' }).lang, 'en');
 	assert.equal(codeBody(false, { ...form, label: ' mine ' }).label, 'mine');
 	assert.equal(codeBody(true, { level: 'trade', client: 'generic', lang: 'en' }).password, '');
@@ -27,7 +63,14 @@ test('trade level is offered on the live side only; all eight clients exist', ()
 });
 
 test('code response needs a prompt and a valid expiry', () => {
-	const ok = parseCode({ code: 'c', expires_at: '2026-01-01T00:15:00Z', prompt: 'hi', server_name: 'banbot-research', url: 'u', level: 'read' });
+	const ok = parseCode({
+		code: 'c',
+		expires_at: '2026-01-01T00:15:00Z',
+		prompt: 'hi',
+		server_name: 'banbot-research',
+		url: 'u',
+		level: 'read'
+	});
 	assert.equal(ok?.prompt, 'hi');
 	assert.equal(ok?.expiresAt, Date.parse('2026-01-01T00:15:00Z'));
 	assert.equal(ok?.serverName, 'banbot-research');
@@ -50,13 +93,33 @@ test('token rows: status, ordering and malformed entries', () => {
 	assert.equal(tokenStatus({ revoked: true, expired: true }), 'revoked');
 	assert.equal(tokenStatus({ expired: true }), 'expired');
 	assert.equal(tokenStatus({}), 'active');
-	const rows = parseTokens({ tokens: [
-		{ id: 'old', label: 'a', level: 'read', created: '2026-01-01T00:00:00Z', expires: '2026-02-01T00:00:00Z', expired: true },
-		{ id: 'new', label: 'b', level: 'trade', created: '2026-03-01T00:00:00Z', expires: '2026-04-01T00:00:00Z', last_used: '2026-03-02T00:00:00Z' },
-		{ id: 'mid', label: 'c', created: '2026-02-01T00:00:00Z', expires: '2026-04-01T00:00:00Z' },
-		null, { label: 'no id' }
-	] });
-	assert.deepEqual(rows.map((r) => r.id), ['new', 'mid', 'old']);
+	const rows = parseTokens({
+		tokens: [
+			{
+				id: 'old',
+				label: 'a',
+				level: 'read',
+				created: '2026-01-01T00:00:00Z',
+				expires: '2026-02-01T00:00:00Z',
+				expired: true
+			},
+			{
+				id: 'new',
+				label: 'b',
+				level: 'trade',
+				created: '2026-03-01T00:00:00Z',
+				expires: '2026-04-01T00:00:00Z',
+				last_used: '2026-03-02T00:00:00Z'
+			},
+			{ id: 'mid', label: 'c', created: '2026-02-01T00:00:00Z', expires: '2026-04-01T00:00:00Z' },
+			null,
+			{ label: 'no id' }
+		]
+	});
+	assert.deepEqual(
+		rows.map((r) => r.id),
+		['new', 'mid', 'old']
+	);
 	assert.equal(rows[0].lastUsed, Date.parse('2026-03-02T00:00:00Z'));
 	assert.equal(rows[1].lastUsed, undefined);
 	assert.equal(rows[1].level, 'read');
@@ -84,7 +147,14 @@ test('hint dismissal is remembered per scope and tolerates broken storage', () =
 	assert.equal(hintDismissed(storage, 'dev:a'), true);
 	assert.equal(hintDismissed(storage, 'live:1'), false);
 	assert.ok([...data.keys()][0].startsWith(HINT_KEY));
-	const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+	const broken = {
+		getItem() {
+			throw new Error('denied');
+		},
+		setItem() {
+			throw new Error('denied');
+		}
+	};
 	assert.equal(hintDismissed(broken, 'x'), false);
 	assert.doesNotThrow(() => dismissHint(broken, 'x'));
 	assert.equal(hintDismissed(undefined, 'x'), false);

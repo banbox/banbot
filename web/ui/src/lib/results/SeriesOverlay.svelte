@@ -173,9 +173,8 @@
 					<input class="input input-sm w-full" bind:value={extensions} required />
 				</label>
 			{/if}
-			<button
-				class="btn btn-sm"
-				disabled={loading || (source === 'kline' && !extensions.trim())}>{m.query()}</button
+			<button class="btn btn-sm" disabled={loading || (source === 'kline' && !extensions.trim())}
+				>{m.query()}</button
 			>
 			{#if query}
 				<button
@@ -244,9 +243,11 @@
 							type="button"
 							aria-label={m.prev_page()}
 							disabled={inspectPage === 0}
-							onclick={() => inspectPage--}><Icon name="chevron-right" class="size-3.5 rotate-180" /></button
+							onclick={() => inspectPage--}
+							><Icon name="chevron-right" class="size-3.5 rotate-180" /></button
 						>
-						<span class="bb-muted text-xs tabular-nums">{inspectPage + 1} / {Math.ceil(aligned.inspection.length / inspectPageSize)}</span
+						<span class="bb-muted text-xs tabular-nums"
+							>{inspectPage + 1} / {Math.ceil(aligned.inspection.length / inspectPageSize)}</span
 						>
 						<button
 							class="btn btn-xs btn-ghost btn-square"
