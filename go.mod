@@ -64,6 +64,7 @@ require (
 	github.com/dlclark/regexp2/v2 v2.11.0 // indirect
 	github.com/elliottech/poseidon_crypto v0.0.15 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
+	github.com/questdb/go-questdb-client/v3 v3.2.0 // indirect
 )
 
 require (

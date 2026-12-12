@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,9 +27,6 @@ import (
 const (
 	corpActionTableQ  = "corp_action_q"
 	corpActionTablePg = "corp_action"
-
-	// corpActionBatch bounds one QuestDB INSERT: 8 bound parameters per row.
-	corpActionBatch = 1000
 )
 
 // lockAdjustWriter serializes the writers of one instrument's adjustment data (corporate actions and factors)
@@ -89,10 +87,6 @@ type corpActionRow struct {
 // ListCorpActions returns the stored corporate actions of sid with startMS <= ExMS < endMS (endMS <= 0: no upper
 // bound), ascending by ex time and type. Removed actions are not returned.
 func (q *Queries) ListCorpActions(ctx context.Context, sid int32, startMS, endMS int64) ([]*CorpAction, *errs.Error) {
-	if q.isQuestDB() {
-		unlock := q.LockCompactTableRead(corpActionTableQ)
-		defer unlock()
-	}
 	rows, err := q.listCorpActionRows(ctx, sid, startMS, endMS)
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
@@ -106,39 +100,32 @@ func (q *Queries) ListCorpActions(ctx context.Context, sid int32, startMS, endMS
 	return out, nil
 }
 
-// listCorpActionRows reads the current row of every key of sid in the range, tombstones included.
-func (q *Queries) listCorpActionRows(ctx context.Context, sid int32, startMS, endMS int64) ([]corpActionRow, error) {
-	var sqlText string
-	args := []any{sid, startMS}
-	bound := ""
-	if endMS > 0 {
-		bound = " AND ex_ms < $3"
-		args = append(args, endMS)
-	}
-	if q.isQuestDB() {
-		sqlText = `SELECT ex_ms, type, ratio, cash, currency, pay_ms, is_deleted
-FROM (SELECT * FROM ` + corpActionTableQ + `
-  LATEST BY sid, ex_ms, type WHERE sid = $1)
-WHERE sid = $1 AND ex_ms >= $2` + bound + `
-ORDER BY ex_ms, type`
-	} else {
-		sqlText = `SELECT ex_ms, type, ratio, cash, currency, pay_ms, is_deleted FROM ` + corpActionTablePg + `
-WHERE sid = $1 AND ex_ms >= $2` + bound + ` ORDER BY ex_ms, type`
-	}
-	rows, err := q.db.Query(ctx, sqlText, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []corpActionRow
-	for rows.Next() {
-		row := corpActionRow{CorpAction: CorpAction{Sid: sid}}
+// corpActionTable is the versioned table of corporate actions, scoped by instrument.
+var corpActionTable = NewVersionedTable(VersionedSpec[CorpActionKey, corpActionRow]{
+	Table: &TableSpec{
+		Quest: corpActionTableQ, Pg: corpActionTablePg, PgSoftDelete: true,
+		Cols: []ColSpec{
+			{Name: "sid", Type: ColInt32, Key: true},
+			{Name: "ex_ms", Type: ColInt64, Key: true},
+			{Name: "type", Type: ColSymbol, Key: true, PgType: "varchar(16)"},
+			{Name: "ratio", Type: ColFloat64},
+			{Name: "cash", Type: ColFloat64},
+			{Name: "currency", Type: ColSymbol, PgType: "varchar(16)"},
+			{Name: "pay_ms", Type: ColInt64},
+		},
+	},
+	Scope:  "sid",
+	Select: []string{"sid", "ex_ms", "type", "ratio", "cash", "currency", "pay_ms"},
+	Key:    func(r *corpActionRow) CorpActionKey { return r.Key() },
+	Args: func(r *corpActionRow) []any {
+		return []any{r.Sid, r.ExMS, r.Type, r.Ratio, r.Cash, r.Currency, r.PayMS}
+	},
+	Scan: func(scan func(dest ...any) error, row *corpActionRow) error {
 		var typ, currency *string
 		var ratio, cash *float64
 		var payMS *int64
-		var deleted *bool
-		if err := rows.Scan(&row.ExMS, &typ, &ratio, &cash, &currency, &payMS, &deleted); err != nil {
-			return nil, err
+		if err := scan(&row.Sid, &row.ExMS, &typ, &ratio, &cash, &currency, &payMS); err != nil {
+			return err
 		}
 		row.Type, row.Currency = strOrEmpty(typ), strOrEmpty(currency)
 		if ratio != nil {
@@ -150,10 +137,25 @@ WHERE sid = $1 AND ex_ms >= $2` + bound + ` ORDER BY ex_ms, type`
 		if payMS != nil {
 			row.PayMS = *payMS
 		}
-		row.deleted = deleted != nil && *deleted
-		out = append(out, row)
+		return nil
+	},
+	Deleted:    func(r *corpActionRow) bool { return r.deleted },
+	SetDeleted: func(r *corpActionRow, v bool) { r.deleted = v },
+	Less: func(a, b *corpActionRow) int {
+		if a.ExMS != b.ExMS {
+			return cmp.Compare(a.ExMS, b.ExMS)
+		}
+		return strings.Compare(a.Type, b.Type)
+	},
+})
+
+// listCorpActionRows reads the current row of every key of sid in the range, tombstones included.
+func (q *Queries) listCorpActionRows(ctx context.Context, sid int32, startMS, endMS int64) ([]corpActionRow, error) {
+	f := CurrentFilter{Keys: []CondFn{Eq("sid", sid)}, Facts: []CondFn{Cmp("ex_ms", ">=", startMS)}, Tombstones: true}
+	if endMS > 0 {
+		f.Facts = append(f.Facts, Cmp("ex_ms", "<", endMS))
 	}
-	return out, rows.Err()
+	return corpActionTable.Current(ctx, q, f, " ORDER BY ex_ms, type")
 }
 
 // SaveCorpActions upserts corporate actions by (sid, ex time, type) and returns how many rows were written. It
@@ -243,88 +245,7 @@ func (q *Queries) PurgeCorpActions(ctx context.Context, sid int32, startMS, endM
 // writeCorpActions runs one read-plan-write cycle for an instrument: plan receives the current row of every key
 // (tombstones included) and returns the rows to write.
 func (q *Queries) writeCorpActions(ctx context.Context, sid int32, plan func(map[CorpActionKey]corpActionRow) []corpActionRow) (int, *errs.Error) {
-	questDB := q.isQuestDB()
-	table := corpActionTablePg
-	if questDB {
-		table = corpActionTableQ
-	}
-	defer q.storage.lockAdjustWriter(table, sid)()
-	if questDB {
-		unlock := q.LockCompactTableRead(table)
-		defer unlock()
-		if err := waitForQuestWalApplied(ctx, q, table, fmt.Sprintf("sid=%d", sid)); err != nil {
-			return 0, NewDbErr(core.ErrDbReadFail, err)
-		}
-	}
-	rows, err := q.listCorpActionRows(ctx, sid, 0, 0)
-	if err != nil {
-		return 0, NewDbErr(core.ErrDbReadFail, err)
-	}
-	stored := make(map[CorpActionKey]corpActionRow, len(rows))
-	for _, row := range rows {
-		stored[row.Key()] = row
-	}
-	writes := plan(stored)
-	if len(writes) == 0 {
-		return 0, nil
-	}
-	sort.Slice(writes, func(i, j int) bool {
-		if writes[i].ExMS != writes[j].ExMS {
-			return writes[i].ExMS < writes[j].ExMS
-		}
-		return writes[i].Type < writes[j].Type
-	})
-	if !questDB {
-		if err := q.saveCorpActionsPg(ctx, sid, writes); err != nil {
-			return 0, NewDbErr(core.ErrDbExecFail, err)
-		}
-		return len(writes), nil
-	}
-	first, err := q.reserveMetadataVersions(ctx, table, len(writes), time.Time{})
-	if err != nil {
-		return 0, NewDbErr(core.ErrDbExecFail, err)
-	}
-	var last time.Time
-	for off := 0; off < len(writes); off += corpActionBatch {
-		batch := writes[off:min(off+corpActionBatch, len(writes))]
-		var values strings.Builder
-		args := make([]any, 0, len(batch)*8)
-		for i, row := range batch {
-			last = first.Add(time.Duration(off+i) * time.Microsecond)
-			if i > 0 {
-				values.WriteByte(',')
-			}
-			p := i*8 + 1
-			// Booleans are written as literals, like the other metadata tables do.
-			fmt.Fprintf(&values, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,%s)", p, p+1, p+2, p+3, p+4, p+5, p+6, p+7, boolLit(row.deleted))
-			args = append(args, last, sid, row.ExMS, row.Type, row.Ratio, row.Cash, row.Currency, row.PayMS)
-		}
-		if _, err := q.db.Exec(ctx, "INSERT INTO "+table+
-			" (ts,sid,ex_ms,type,ratio,cash,currency,pay_ms,is_deleted) VALUES "+values.String(), args...); err != nil {
-			return 0, NewDbErr(core.ErrDbExecFail, err)
-		}
-	}
-	// The versions are written and stay written. Returning before they are readable would let the caller derive
-	// factors from the old actions, so a timeout is an error the caller retries; the retry writes nothing.
-	if err := waitForQuestSidVersionVisible(ctx, q, table, sid, last); err != nil {
-		return len(writes), NewDbErr(core.ErrDbReadFail, err)
-	}
-	return len(writes), nil
-}
-
-func (q *Queries) saveCorpActionsPg(ctx context.Context, sid int32, rows []corpActionRow) error {
-	return q.inPgTx(ctx, func(tx *Queries) error {
-		for _, row := range rows {
-			if _, err := tx.db.Exec(ctx, `INSERT INTO `+corpActionTablePg+` (sid, ex_ms, type, ratio, cash, currency, pay_ms, is_deleted)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (sid, ex_ms, type) DO UPDATE SET ratio = EXCLUDED.ratio, cash = EXCLUDED.cash,
-  currency = EXCLUDED.currency, pay_ms = EXCLUDED.pay_ms, is_deleted = EXCLUDED.is_deleted`,
-				sid, row.ExMS, row.Type, row.Ratio, row.Cash, row.Currency, row.PayMS, row.deleted); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return corpActionTable.Write(ctx, q, sid, plan)
 }
 
 // inPgTx runs fn in a transaction of the query's connection (a savepoint when the handle is already inside a

@@ -263,15 +263,18 @@ func (db *adjFakeDB) Query(_ context.Context, sql string, args ...interface{}) (
 			}
 		}
 		return newFakeRows(rows), nil
-	case strings.HasPrefix(sql, "SELECT ex_ms, type, ratio, cash, currency, pay_ms, is_deleted"):
-		sid, startMS, endMS := args[0].(int32), args[1].(int64), int64(0)
+	case strings.HasPrefix(sql, "SELECT sid, ex_ms, type, ratio, cash, currency, pay_ms, is_deleted"):
+		sid, startMS, endMS := args[0].(int32), int64(0), int64(0)
+		if len(args) > 1 {
+			startMS = args[1].(int64)
+		}
 		if len(args) > 2 {
 			endMS = args[2].(int64)
 		}
 		var rows [][]any
 		for _, cur := range db.currentActions(sid) {
 			if cur.ExMS >= startMS && (endMS == 0 || cur.ExMS < endMS) {
-				rows = append(rows, []any{cur.ExMS, cur.Type, cur.Ratio, cur.Cash, cur.Currency, cur.PayMS, cur.deleted})
+				rows = append(rows, []any{cur.Sid, cur.ExMS, cur.Type, cur.Ratio, cur.Cash, cur.Currency, cur.PayMS, cur.deleted})
 			}
 		}
 		return newFakeRows(rows), nil

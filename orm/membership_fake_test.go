@@ -154,7 +154,7 @@ func (db *memFakeDB) Query(_ context.Context, sql string, args ...interface{}) (
 	if db.quest != strings.Contains(sql, "LATEST BY") {
 		return nil, errors.New("query does not match the backend: " + sql)
 	}
-	if strings.HasPrefix(sql, "SELECT through_ms, snapshot_ms, updated_ms FROM") {
+	if strings.HasPrefix(sql, "SELECT through_ms, snapshot_ms, updated_ms") {
 		var best *memFakeMark
 		for i, mark := range db.marks {
 			if mark.state.Group == args[0].(string) && mark.state.Source == args[1].(string) && (best == nil || !mark.ts.Before(best.ts)) {
@@ -164,7 +164,11 @@ func (db *memFakeDB) Query(_ context.Context, sql string, args ...interface{}) (
 		if best == nil || best.deleted {
 			return newFakeRows(nil), nil
 		}
-		return newFakeRows([][]any{{best.state.ThroughMS, best.state.SnapshotMS, best.state.UpdatedMS}}), nil
+		vals := []any{best.state.ThroughMS, best.state.SnapshotMS, best.state.UpdatedMS}
+		if db.quest {
+			vals = append(vals, false)
+		}
+		return newFakeRows([][]any{vals}), nil
 	}
 	table := membershipTablePg
 	if db.quest {

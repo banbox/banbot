@@ -33,16 +33,21 @@ type Storage struct {
 	locksOnce sync.Once
 	locks     *qdbx.TableLocks
 
+	backendOnce sync.Once
+	backend     Backend
+
+	ilp          ilpState
+	placeholders sync.Map // [2]int{cols, rows} -> "($1,..),($n,..)" (see placeholderRows)
+
 	cpt     compactState
 	workers compactWorker
 
-	adjustWriters   lock.KeyedMutex[adjustWriterKey]
-	calendarWrite   lock.KeyedMutex[string]
-	membershipWrite lock.KeyedMutex[string]
-	membershipSync  lock.KeyedMutex[string]
-	finSeen         lock.LastSeen[int32]
-	adjSeen         lock.LastSeen[int32]
-	rollSeen        lock.LastSeen[int32]
+	adjustWriters  lock.KeyedMutex[adjustWriterKey]
+	versionedWrite lock.KeyedMutex[versionedLockKey]
+	membershipSync lock.KeyedMutex[string]
+	finSeen        lock.LastSeen[int32]
+	adjSeen        lock.LastSeen[int32]
+	rollSeen       lock.LastSeen[int32]
 
 	schemaMu    sync.Mutex
 	schemaReady bool
@@ -83,6 +88,8 @@ type StorageOptions struct {
 	Adjust AdjustConfig
 	// Visibility sets the write-then-read windows of QuestDB (see qdbx.Visibility).
 	Visibility qdbx.Visibility
+	// ILP is the QuestDB line protocol endpoint of bulk writes (see ILPOptions).
+	ILP ILPOptions
 	// CompactWorkerTick is the maintenance period of the compact worker (15s).
 	CompactWorkerTick time.Duration
 	// BarEnrichRetryPage is the page size of bar-enrichment gap retries (20000).
@@ -124,7 +131,7 @@ func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir stri
 		return nil, err
 	}
 	identity := CanonicalStorageIdentityForType("", dbCfg.Url, dataDir, dbCfg.DbType)
-	storage := newStorage(dbPool, questDB, identity, opts)
+	storage := newStorage(dbPool, questDB, identity, append([]StorageOption{func(o *StorageOptions) { o.ILP = ilpOptionsFor(dbCfg) }}, opts...))
 	storage.closeFn = dbPool.Close
 	return storage, nil
 }
