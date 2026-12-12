@@ -505,6 +505,8 @@ func RouteData(h DataHandlers) FnOnData // 每个事件至多调用一个 handle
 
 订单事件（`OnOrderChange` 的 chgType，`strat.OdChg*`）：`OdChgNew`(0) 新订单、`OdChgEnter`(1) 入场请求、`OdChgEnterFill`(2) 入场完成、`OdChgExit`(3) 出场请求、`OdChgExitFill`(4) 出场完成、`OdChgOrderChanged`(5) 真实订单被确认/修改/撤销（不含合成成交）。
 
+**未成交即终止的订单**：`OpenOrder` 返回 `nil` 表示订单已创建；之后若它未成交就结束，`OnOrderChange` 会收到 `OdChgExitFill`（`od.Enter.Filled == 0`，`od.ExitTag` 为原因），同时账本拒绝仍以 `EvtOrderRejected` 投递，两者都会送达。原因标签：成交时账本拒绝（`insufficient_funds` 为 `force_exit`，其余如 `below_lot`、`below_min_notional`、`limit_up`、`suspended` 为 `fatal_err`；`od.Reject()` 为拒绝码）、限价入场超时 `ent_expire`、OCO 败者 `oco_cancel`、策略自己撤销未成交入场则为其 `ExitReq.Tag`。实盘 Hub 路径对齐（Hub 丢弃/被 owner 拒绝/超时撤销的入场同样只触发 `OdChgExitFill`），共享账户路径的真实订单撤销/拒绝触发 `OdChgOrderChanged`。因此用“待成交标志”的策略应在 `OdChgEnterFill` 与 `OdChgExitFill` 两种事件上清除标志。
+
 运行事件（`OnEvent` 的 `evt.Kind`，预热期不投递）：`strat.EvtSessionOpen/EvtSessionClose/EvtDayRoll/EvtCorpAction/EvtContractRoll/EvtSuspend/EvtResume/EvtOrderRejected`；`Event{Kind, TimeMS, Day, Corp *orm.AdjEvent, Reject *Rejection}`。拒单读 `evt.Reject`（`Rejection{Reason, Enter, Short, Tag, OrderID, Cost, Qty, Price, Msg}`），`Reason`：规则类 `below_lot below_min_qty below_min_notional no_short not_sellable exceeds_sellable suspended close_only limit_up limit_down bad_input`，账户类 `fx_unavailable value_unavailable insufficient_funds rounds_to_zero`（常量 `strat.RejectFXUnavailable/RejectValueUnavailable/RejectInsufficientFunds/RejectRoundsToZero`）。
 
 ### 3.8 常用模式

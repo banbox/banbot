@@ -153,6 +153,7 @@
 - 订单状态变化经 `FireOdChangeWithState(state, acc, od, evt)` 先投递账户回调，再投递通配回调。分发读取锁内取得的切片范围，回调期间追加的注册从下一次分发开始生效。`OrderEventTime` 决定事件时间戳。
 - `biz.InitOdSubsWithRuntimeDeps` 在触发 `HedgeOff` 与 `OnOrderChange` 前刷新 `StratJob.UpdateOrders`，并在回调后调用 `ProcessOrders(job)`（`OrderMgr.ProcessOrders` 完成入单/出单后同步刷新 `StratJob` 订单快照），支持 `refine_tf` 子周期成交时在 `OnOrderChange` 中读取最新持仓快照并即时入队反向网格限价单或止盈单。
 - `OdChg*` 常量（`strat/types.go`）：`OdChgNew/Enter/EnterFill/Exit/ExitFill/OrderChanged`。
+- 已创建订单的未成交终止一律触发 `OnOrderChange(OdChgExitFill)`（`Enter.Filled == 0`，`ExitTag` 为原因，`Info[Reject]` 为账本拒绝码）：成交时账本/市场拒绝（`LocalOrderMgr.rejectEntry`：`insufficient_funds` → `force_exit`，其余 → `fatal_err`）、限价入场 `StopBars` 超时（`ent_expire`）、OCO 败者（`oco_cancel`）、策略撤销未成交入场（其 `ExitReq.Tag`）、回测收尾（`bot_stop`）；与 `EvtOrderRejected` 并行投递，二者都会送达。Hub 对应 `deliverDrops`/`deliverPending`，共享账户路径的真实撤销/拒绝为 `OdChgOrderChanged`。出场被账本拒绝（T+N 未到可卖等）不终止订单，不触发 `OnOrderChange`。回归：`biz/order_end_notify_test.go`。
 
 ### 6a. 复权变化与预热重放（`data/feeder_adjust.go`、`strat/adjust_event.go`、`orm/adjust.go`）
 
