@@ -8,10 +8,10 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
 )
 
@@ -116,11 +116,11 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 	}
 
 	configPath := filepath.Join(basePath, "config.yml")
-	if !utils.Exists(configPath) {
+	if !fsx.Exists(configPath) {
 		configPath = filepath.Join(btPath, "config.yml")
 	}
 	var cfg *config.Config
-	if utils.Exists(configPath) {
+	if fsx.Exists(configPath) {
 		spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: s.DataDir()}, false)
 		if specErr != nil {
 			return nil, specErr
@@ -132,7 +132,7 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 	detailPath := filepath.Join(btPath, "detail.json")
 	var detail *opt.BTResult
 	resultSource := ""
-	if utils.Exists(detailPath) {
+	if fsx.Exists(detailPath) {
 		detail, err = parseBtResult(detailPath)
 		if err != nil {
 			return nil, fmt.Errorf("parse backtest result failed: %v", err)

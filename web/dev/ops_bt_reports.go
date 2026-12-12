@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/workspace/report"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/op"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
@@ -277,7 +278,7 @@ func (s *DevServer) btConfigText(_ context.Context, in btTaskIDIn) (btTextOut, e
 		return btTextOut{}, fmt.Errorf("get backtest path failed: %v", err)
 	}
 	configPath := filepath.Join(btPath, "config.yml")
-	if !utils.Exists(configPath) {
+	if !fsx.Exists(configPath) {
 		if btPath, err = s.getBtReportPath(in.TaskID, "config.yml"); err != nil {
 			return btTextOut{}, fmt.Errorf("get backtest path failed: %v", err)
 		}
@@ -360,7 +361,7 @@ func (s *DevServer) processLogPage(_ context.Context, in processLogIn) (btLogOut
 	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile() == "" {
 		return btLogOut{}, op.Invalid("log", "no log file")
 	}
-	data, pos, tailErr := utils.ReadFileTail(s.Data.Core.LogFile(), int64(in.Limit), end)
+	data, pos, tailErr := fsx.ReadFileTail(s.Data.Core.LogFile(), int64(in.Limit), end)
 	if tailErr != nil {
 		return btLogOut{}, tailErr
 	}
@@ -432,7 +433,7 @@ func (s *DevServer) btStratText(_ context.Context, in btStratTextIn) (btTextOut,
 	if err != nil {
 		return btTextOut{}, err
 	}
-	if !utils.IsTextContent(content) {
+	if !textx.IsTextContent(content) {
 		return btTextOut{}, fiber.NewError(fiber.StatusBadRequest, "report file is not text")
 	}
 	return btTextOut{Data: string(content)}, nil

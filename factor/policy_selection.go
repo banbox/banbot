@@ -2,7 +2,7 @@ package factor
 
 import (
 	"errors"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 )
@@ -20,7 +20,7 @@ func policyScores(frame Frame, universe Universe, scoreName string) []rankedAsse
 	var points []rankedAsset
 	for _, sid := range sortedSIDs(universe.Investable) {
 		n, ok := frame.Values[scoreName][sid]
-		if ok && tradable[sid] && n.Validity == Valid && utils.IsFinite(n.Value) {
+		if ok && tradable[sid] && n.Validity == Valid && stats.IsFinite(n.Value) {
 			points = append(points, rankedAsset{sid, n.Value})
 		}
 	}

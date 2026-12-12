@@ -3,6 +3,7 @@ package biz
 import (
 	"crypto/sha256"
 	"fmt"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
@@ -12,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -73,7 +73,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, banexg.MarketLinear)},
 
-		Market:     com.NewMarketState(),
+		Market:     marketstate.NewMarketState(),
 		Batch:      strat.NewBatchState(),
 		Strategies: strat.NewState(),
 		Orders:     ormo.NewOrderState(),

@@ -1,6 +1,6 @@
 # BanIO 数据通信
 
-BanIO 是 utils/banio.go 中的 TCP 服务器/客户端通信层，支持消息读写、订阅广播、请求结果等待、断线重连、压缩及可选加密。ServerIO 管理连接，ClientIO 嵌入 BanConn；创建资源的 owner 负责停止与等待退出。
+BanIO 是 banio/banio.go 中的 TCP 服务器/客户端通信层，支持消息读写、订阅广播、请求结果等待、断线重连、压缩及可选加密。ServerIO 管理连接，ClientIO 嵌入 BanConn；创建资源的 owner 负责停止与等待退出。
 
 ## 消息和序列化
 
@@ -41,12 +41,12 @@ Spider 的当前消息是 `data.NotifySeries{TFSecs,Interval,Rows []*orm.DataSer
 客户端改变服务器订阅标签：
 
 ```go
-err := conn.WriteMsg(&utils.IOMsg{Action: "subscribe", Data: []string{"key1"}})
+err := conn.WriteMsg(&banio.IOMsg{Action: "subscribe", Data: []string{"key1"}})
 if err != nil { return err }
-err = conn.WriteMsg(&utils.IOMsg{Action: "unsubscribe", Data: []string{"key1"}})
+err = conn.WriteMsg(&banio.IOMsg{Action: "unsubscribe", Data: []string{"key1"}})
 ```
 
-该片段嵌入已有 `conn utils.IBanConn`、返回 `*errs.Error` 的函数。服务端 Broadcast 对已订阅 msg.Action 的连接推送。
+该片段嵌入已有 `conn banio.IBanConn`、返回 `*errs.Error` 的函数。服务端 Broadcast 对已订阅 msg.Action 的连接推送。
 
 ## ClientIO
 

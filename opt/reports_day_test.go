@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 )
 
 func reportAShare(t testing.TB) *calendar.Calendar {
@@ -121,7 +121,7 @@ func TestCalendarUlcerUsesTradingDays(t *testing.T) {
 	if ui == nil || uiAll == nil || *ui <= *uiAll {
 		t.Fatalf("ulcer a-share %v must exceed 24x7 %v", ui, uiAll)
 	}
-	want, _, _ := utils.CalcUlcerPerformance([]float64{100, 100, 90}, 1, 0)
+	want, _, _ := stats.CalcUlcerPerformance([]float64{100, 100, 90}, 1, 0)
 	if math.Abs(*ui-*want) > 1e-12 {
 		t.Fatalf("ulcer %v want %v", *ui, *want)
 	}

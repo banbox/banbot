@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
@@ -49,7 +49,7 @@ func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string)
 	deps := testHandlerDeps(t)
 	deps.Core.SetMode(core.ModeLive)
 	deps.Core.SetEnv(core.EnvDryRun)
-	deps.Market = com.NewMarketState()
+	deps.Market = marketstate.NewMarketState()
 	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
 	deps.Accounts["no-manager"] = &config.AccountConfig{}
 	deps.Accounts["foreign"] = &config.AccountConfig{}

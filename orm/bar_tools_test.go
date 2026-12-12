@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -424,7 +424,7 @@ func realDBBarArchiveRoundTrip(t *testing.T, storage *Storage, dataDir string) {
 		}
 
 		// export -> archive file -> import into the second instrument
-		prg := utils.NewPrgBar(1, "test")
+		prg := cliui.NewPrgBar(1, "test")
 		job := &ExportKlineJob{Instrument: src, TimeFrame: tf, StartMS: start, StopMS: start + 10*day}
 		file, expErr := exportKlines(q, ctx, job, t.TempDir(), nil, prg)
 		prg.Close()

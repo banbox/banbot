@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 )
 
@@ -201,11 +201,11 @@ func TestResampleSeriesRecordsUsesAggRules(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		firstVal, err := utils.ToFloat64(first)
+		firstVal, err := stats.ToFloat64(first)
 		if err != nil {
 			return nil, err
 		}
-		lastVal, err := utils.ToFloat64(last)
+		lastVal, err := stats.ToFloat64(last)
 		if err != nil {
 			return nil, err
 		}

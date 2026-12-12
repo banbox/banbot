@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/rtenv"
 	"reflect"
@@ -12,7 +13,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -28,7 +28,7 @@ type subscriptionKlineStub struct {
 	warmups map[string]int
 }
 
-func (f *subscriptionKlineStub) WarmTfs(since int64, nums map[string]int, _ *utils.PrgBar) (int64, map[string][2]int, *errs.Error) {
+func (f *subscriptionKlineStub) WarmTfs(since int64, nums map[string]int, _ *cliui.PrgBar) (int64, map[string][2]int, *errs.Error) {
 	f.warmups = nums
 	return since, nil, nil
 }
@@ -36,7 +36,7 @@ func (f *subscriptionKlineStub) SetSeek(since int64) {
 	f.nextMS = since
 	f.caches = make([]*orm.DataSeries, f.BatchRows)
 }
-func (f *subscriptionKlineStub) DownIfNeed(*orm.Queries, banexg.BanExchange, *utils.PrgBar) *errs.Error {
+func (f *subscriptionKlineStub) DownIfNeed(*orm.Queries, banexg.BanExchange, *cliui.PrgBar) *errs.Error {
 	return nil
 }
 

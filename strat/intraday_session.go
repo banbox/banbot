@@ -4,7 +4,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/calendar"
 	ta "github.com/banbox/banta"
 )
 
@@ -164,7 +164,7 @@ func NewOpeningRangeTracker(anchorMinutesUTC, rangeMinutes int) *OpeningRangeTra
 // NewOpeningRangeTrackerWithOpts creates an OpeningRangeTracker with explicit options.
 func NewOpeningRangeTrackerWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) *OpeningRangeTracker {
 	return &OpeningRangeTracker{
-		anchorMin: btime.NormalizeDayMinutes(anchorMinutesUTC),
+		anchorMin: calendar.NormalizeDayMinutes(anchorMinutesUTC),
 		reqMin:    rangeMinutes,
 		opts:      opts,
 	}
@@ -229,7 +229,7 @@ func (t *OpeningRangeTracker) UpdateBar(barStartMS, barStopMS, tfMS int64, open,
 		tfMS = barStopMS - barStartMS
 	}
 	barSpan := barStopMS - barStartMS
-	if t.reqMin <= 0 || t.reqMin >= btime.MinutesPerDay || tfMS >= btime.DayMS || barSpan >= btime.DayMS {
+	if t.reqMin <= 0 || t.reqMin >= calendar.MinutesPerDay || tfMS >= calendar.DayMS || barSpan >= calendar.DayMS {
 		t.lastStopMS = barStopMS
 		t.lastSnap = base
 		return base
@@ -243,15 +243,15 @@ func (t *OpeningRangeTracker) UpdateBar(barStartMS, barStopMS, tfMS int64, open,
 
 	effMin := t.reqMin
 	degraded := false
-	reqMS := int64(t.reqMin) * btime.MinuteMS
+	reqMS := int64(t.reqMin) * calendar.MinuteMS
 	if tfMS > reqMS {
-		if !t.opts.AllowSingleBarFallback || tfMS%btime.MinuteMS != 0 {
+		if !t.opts.AllowSingleBarFallback || tfMS%calendar.MinuteMS != 0 {
 			t.lastStopMS = barStopMS
 			t.lastSnap = base
 			return base
 		}
-		effMin = int(tfMS / btime.MinuteMS)
-		if effMin <= 0 || effMin >= btime.MinutesPerDay {
+		effMin = int(tfMS / calendar.MinuteMS)
+		if effMin <= 0 || effMin >= calendar.MinutesPerDay {
 			t.lastStopMS = barStopMS
 			t.lastSnap = base
 			return base
@@ -259,9 +259,9 @@ func (t *OpeningRangeTracker) UpdateBar(barStartMS, barStopMS, tfMS int64, open,
 		degraded = true
 	}
 
-	dayIdx := btime.SessionDayIndex(barStartMS, t.anchorMin)
-	sessStart := btime.SessionStartMS(barStartMS, t.anchorMin)
-	effMS := int64(effMin) * btime.MinuteMS
+	dayIdx := calendar.SessionDayIndex(barStartMS, t.anchorMin)
+	sessStart := calendar.SessionStartMS(barStartMS, t.anchorMin)
+	effMS := int64(effMin) * calendar.MinuteMS
 	rangeEnd := sessStart + effMS
 
 	// Verify that the bar grid can align with sessStart rather than straddling it.
@@ -353,17 +353,17 @@ type SessionRangeTracker struct {
 // NewSessionRangeTracker creates a tracker for [startMinUTC, endMinUTC).
 // Cross-midnight windows (startMinUTC > endMinUTC, e.g. 22:00-02:00 UTC) are supported.
 func NewSessionRangeTracker(startMinUTC, endMinUTC int) *SessionRangeTracker {
-	sMin := btime.NormalizeDayMinutes(startMinUTC)
-	eMin := btime.NormalizeDayMinutes(endMinUTC)
+	sMin := calendar.NormalizeDayMinutes(startMinUTC)
+	eMin := calendar.NormalizeDayMinutes(endMinUTC)
 	durMin := 0
-	if startMinUTC != endMinUTC && endMinUTC-startMinUTC < btime.MinutesPerDay && sMin != eMin {
+	if startMinUTC != endMinUTC && endMinUTC-startMinUTC < calendar.MinutesPerDay && sMin != eMin {
 		if sMin < eMin {
 			durMin = eMin - sMin
 		} else {
-			durMin = (btime.MinutesPerDay - sMin) + eMin
+			durMin = (calendar.MinutesPerDay - sMin) + eMin
 		}
 	}
-	valid := durMin > 0 && durMin < btime.MinutesPerDay
+	valid := durMin > 0 && durMin < calendar.MinutesPerDay
 	var inner *OpeningRangeTracker
 	if valid {
 		inner = NewOpeningRangeTracker(sMin, durMin)
@@ -514,7 +514,7 @@ func NewPrevPeriodTracker(anchorMinutesUTC, maxDays int) *PrevPeriodTracker {
 		maxDays = maxAllowedPrevDays
 	}
 	return &PrevPeriodTracker{
-		anchorMin: btime.NormalizeDayMinutes(anchorMinutesUTC),
+		anchorMin: calendar.NormalizeDayMinutes(anchorMinutesUTC),
 		maxDays:   maxDays,
 	}
 }
@@ -570,13 +570,13 @@ func (t *PrevPeriodTracker) UpdateBar(barStartMS, barStopMS, tfMS int64, open, h
 		tfMS = barSpan
 	}
 	t.lastTFMS = tfMS
-	if tfMS > btime.DayMS || barSpan > btime.DayMS {
+	if tfMS > calendar.DayMS || barSpan > calendar.DayMS {
 		t.lastStopMS = barStopMS
 		return
 	}
 	// Daily (24h) bars can only represent anchorMinutesUTC when barStartMS
 	// aligns with that anchor (e.g. 00:00 UTC 1d bars for anchor=0).
-	if (tfMS == btime.DayMS || barSpan == btime.DayMS) && btime.SessionStartMS(barStartMS, t.anchorMin) != barStartMS {
+	if (tfMS == calendar.DayMS || barSpan == calendar.DayMS) && calendar.SessionStartMS(barStartMS, t.anchorMin) != barStartMS {
 		t.lastStopMS = barStopMS
 		return
 	}
@@ -593,13 +593,13 @@ func (t *PrevPeriodTracker) UpdateBar(barStartMS, barStopMS, tfMS int64, open, h
 	//   - If an unaligned bar straddles an anchor (e.g. 13:00-14:00 across 13:30),
 	//     day D-1 finalizes cleanly BEFORE this bar so post-anchor prices never
 	//     leak backward into day D-1's PrevDayOHLC.
-	dayIdx := btime.SessionDayIndex(barStopMS-1, t.anchorMin)
-	sessStart := dayIdx*btime.DayMS + int64(t.anchorMin)*btime.MinuteMS
+	dayIdx := calendar.SessionDayIndex(barStopMS-1, t.anchorMin)
+	sessStart := dayIdx*calendar.DayMS + int64(t.anchorMin)*calendar.MinuteMS
 
 	if !t.hasCur {
 		tol := tfMS
-		if tol < btime.MinuteMS {
-			tol = btime.MinuteMS
+		if tol < calendar.MinuteMS {
+			tol = calendar.MinuteMS
 		}
 		startedAtOpen := barStartMS >= sessStart && (barStartMS-sessStart) < tol
 		t.hasCur = true
@@ -624,7 +624,7 @@ func (t *PrevPeriodTracker) UpdateBar(barStartMS, barStopMS, tfMS int64, open, h
 			done := PrevOHLC{
 				SessionDay:     t.cur.dayIdx,
 				SessionStartMS: t.cur.startMS,
-				SessionEndMS:   t.cur.startMS + btime.DayMS,
+				SessionEndMS:   t.cur.startMS + calendar.DayMS,
 				Open:           t.cur.open,
 				High:           t.cur.high,
 				Low:            t.cur.low,
@@ -676,7 +676,7 @@ func (t *PrevPeriodTracker) UpdateBar(barStartMS, barStopMS, tfMS int64, open, h
 // OHLCV (PDO/PDH/PDL/PDC). Throughout any bar of day D, it stays constant at
 // day D-1's full-day values with zero lookahead.
 func (t *PrevPeriodTracker) PrevDayOHLC() (PrevOHLC, bool) {
-	if t == nil || len(t.completedDays) == 0 || t.lastTFMS > btime.DayMS {
+	if t == nil || len(t.completedDays) == 0 || t.lastTFMS > calendar.DayMS {
 		return PrevOHLC{}, false
 	}
 	return t.completedDays[len(t.completedDays)-1], true
@@ -686,7 +686,7 @@ func (t *PrevPeriodTracker) PrevDayOHLC() (PrevOHLC, bool) {
 // anchor-aligned trading days. Returns (PrevNDaysSummary{}, false) when fewer
 // than nDays complete days have been observed.
 func (t *PrevPeriodTracker) PrevNDaysStats(nDays int) (PrevNDaysSummary, bool) {
-	if t == nil || nDays <= 0 || nDays > maxAllowedPrevDays || t.lastTFMS > btime.DayMS {
+	if t == nil || nDays <= 0 || nDays > maxAllowedPrevDays || t.lastTFMS > calendar.DayMS {
 		return PrevNDaysSummary{}, false
 	}
 	t.ensureCapacity(nDays)
@@ -748,7 +748,7 @@ func (t *PrevPeriodTracker) PrevNDaysStats(nDays int) (PrevNDaysSummary, bool) {
 // Only intraday timeframes (TFMSecs < 86400000) are eligible; daily or coarser
 // bars return ok=false.
 func (t *PrevPeriodTracker) DualThrustBands(nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool) {
-	if t == nil || !t.hasCur || t.cur.barCount == 0 || t.lastTFMS <= 0 || t.lastTFMS >= btime.DayMS {
+	if t == nil || !t.hasCur || t.cur.barCount == 0 || t.lastTFMS <= 0 || t.lastTFMS >= calendar.DayMS {
 		return 0, 0, 0, false
 	}
 	if math.IsNaN(k1) || math.IsInf(k1, 0) || k1 < 0 || math.IsNaN(k2) || math.IsInf(k2, 0) || k2 < 0 {
@@ -807,7 +807,7 @@ func CalcRBreakerLevelsBy(prev PrevOHLC, f1, f2, f3 float64) RBreakerSnap {
 // completed session day plus today's running intraday Open/High/Low.
 // Only intraday timeframes (TFMSecs < 86400000) are eligible.
 func (t *PrevPeriodTracker) RBreakerLevels() (RBreakerSnap, bool) {
-	if t == nil || !t.hasCur || t.cur.barCount == 0 || t.lastTFMS <= 0 || t.lastTFMS >= btime.DayMS {
+	if t == nil || !t.hasCur || t.cur.barCount == 0 || t.lastTFMS <= 0 || t.lastTFMS >= calendar.DayMS {
 		return RBreakerSnap{}, false
 	}
 	prev, ok := t.PrevDayOHLC()
@@ -825,7 +825,7 @@ func (t *PrevPeriodTracker) RBreakerLevels() (RBreakerSnap, bool) {
 // RBreakerLevelsBy computes parameterized R-Breaker levels (f1, f2, f3) from
 // the previous completed session day plus today's running intraday Open/High/Low.
 func (t *PrevPeriodTracker) RBreakerLevelsBy(f1, f2, f3 float64) (RBreakerSnap, bool) {
-	if t == nil || !t.hasCur || t.cur.barCount == 0 || t.lastTFMS <= 0 || t.lastTFMS >= btime.DayMS {
+	if t == nil || !t.hasCur || t.cur.barCount == 0 || t.lastTFMS <= 0 || t.lastTFMS >= calendar.DayMS {
 		return RBreakerSnap{}, false
 	}
 	if math.IsNaN(f1) || math.IsInf(f1, 0) || math.IsNaN(f2) || math.IsInf(f2, 0) || math.IsNaN(f3) || math.IsInf(f3, 0) {
@@ -1033,7 +1033,7 @@ func (s *StratJob) observeIntradayEnvBar() {
 }
 
 func (st *intradayJobState) ensurePrevPeriodLocked(env *ta.BarEnv, anchorMinutesUTC, minDays int) *PrevPeriodTracker {
-	anchor := btime.NormalizeDayMinutes(anchorMinutesUTC)
+	anchor := calendar.NormalizeDayMinutes(anchorMinutesUTC)
 	if st.prevPeriods == nil {
 		st.prevPeriods = make(map[int]*PrevPeriodTracker, 2)
 	}
@@ -1074,7 +1074,7 @@ func (s *StratJob) OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRange
 // OpeningRangeWithOpts returns the no-lookahead OpeningRangeSnapshot for this
 // StratJob with explicit OpeningRangeOptions.
 func (s *StratJob) OpeningRangeWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot {
-	normAnchor := btime.NormalizeDayMinutes(anchorMinutesUTC)
+	normAnchor := calendar.NormalizeDayMinutes(anchorMinutesUTC)
 	if s == nil || s.Env == nil {
 		return OpeningRangeSnapshot{
 			AnchorMinutesUTC:      normAnchor,
@@ -1113,8 +1113,8 @@ func (s *StratJob) OpeningRangeWithOpts(anchorMinutesUTC, rangeMinutes int, opts
 // over the recurring UTC window [startMinUTC, endMinUTC) (e.g. 00:00-08:00 UTC
 // Asian Range for London/NY sweep or breakout strategies).
 func (s *StratJob) SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot {
-	sMin := btime.NormalizeDayMinutes(startMinUTC)
-	eMin := btime.NormalizeDayMinutes(endMinUTC)
+	sMin := calendar.NormalizeDayMinutes(startMinUTC)
+	eMin := calendar.NormalizeDayMinutes(endMinUTC)
 	if s == nil || s.Env == nil {
 		return SessionRangeSnapshot{StartMinUTC: sMin, EndMinUTC: eMin}
 	}

@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -133,7 +133,7 @@ func TestSeriesDownloadRejectsUntrustedInput(t *testing.T) {
 func TestSeriesDownloadQueuesKlineTask(t *testing.T) {
 	s, app := newSeriesDownloadTestServer(t)
 	calls := make(chan DataToolsArgs, 2)
-	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, _ *utils.StagedPrg) *errs.Error {
+	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, _ *cliui.StagedPrg) *errs.Error {
 		calls <- *args
 		return nil
 	}

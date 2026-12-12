@@ -3,7 +3,7 @@ package factor
 import (
 	"fmt"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 )
 
 // StopView is the post-entry price context one StopRule evaluates for a single held asset.
@@ -72,7 +72,7 @@ func (p *LifecyclePolicy) evaluateAssetStop(c PortfolioContext, sid int32, a *As
 	if curPrice <= 0 {
 		curPrice = c.Marks[sid]
 	}
-	if curPrice <= 0 || !utils.IsFinite(curPrice) {
+	if curPrice <= 0 || !stats.IsFinite(curPrice) {
 		return "", ""
 	}
 	if a.PeakPrice <= 0 {
@@ -86,7 +86,7 @@ func (p *LifecyclePolicy) evaluateAssetStop(c PortfolioContext, sid int32, a *As
 	}
 	if a.Direction > 0 {
 		fav := curPrice
-		if useBarExtreme && c.BarHigh[sid] > fav && utils.IsFinite(c.BarHigh[sid]) {
+		if useBarExtreme && c.BarHigh[sid] > fav && stats.IsFinite(c.BarHigh[sid]) {
 			fav = c.BarHigh[sid]
 		}
 		if fav > a.PeakPrice {
@@ -94,7 +94,7 @@ func (p *LifecyclePolicy) evaluateAssetStop(c PortfolioContext, sid int32, a *As
 		}
 	} else {
 		fav := curPrice
-		if useBarExtreme && c.BarLow[sid] > 0 && c.BarLow[sid] < fav && utils.IsFinite(c.BarLow[sid]) {
+		if useBarExtreme && c.BarLow[sid] > 0 && c.BarLow[sid] < fav && stats.IsFinite(c.BarLow[sid]) {
 			fav = c.BarLow[sid]
 		}
 		if fav < a.PeakPrice {

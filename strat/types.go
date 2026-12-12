@@ -5,9 +5,9 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/series"
@@ -187,7 +187,7 @@ type jobRuntime struct {
 	state    *State
 	core     *core.State
 	clock    *btime.ClockState
-	prices   *com.PriceState
+	prices   *marketstate.PriceState
 	symbols  *orm.Catalog
 	exchange banexg.BanExchange
 }
@@ -213,7 +213,7 @@ func (s *StratJob) rtClock() *btime.ClockState {
 	return s.rt.clock
 }
 
-func (s *StratJob) rtPrices() *com.PriceState {
+func (s *StratJob) rtPrices() *marketstate.PriceState {
 	if s == nil || s.rt == nil {
 		return nil
 	}
@@ -229,7 +229,7 @@ func (s *StratJob) rtSymbols() *orm.Catalog {
 
 // BindRuntimeMarket attaches the runtime's price state and market clock to a
 // job. Strategy callbacks keep using direct receiver fields.
-func (s *StratJob) BindRuntimeMarket(prices *com.PriceState, clock *btime.ClockState) {
+func (s *StratJob) BindRuntimeMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
 	if s == nil {
 		return
 	}

@@ -7,10 +7,11 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -129,13 +130,13 @@ Return the trading pairs with the smallest period change (new/old pairs new peri
 	items: sid[timeFrame]warmNum
 	返回最小周期变化的交易对(新增/旧对新周期)、预热任务
 */
-func (p *FeederSet) SubWarmPairs(items map[int32]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
+func (p *FeederSet) SubWarmPairs(items map[int32]map[string]int, delOther bool, pBar *cliui.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	return p.subWarmPairs(items, delOther, pBar)
 }
 
-func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
+func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, pBar *cliui.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
 	registry := p.wsRegistry()
 	if registry == nil {
 		return nil, nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit data provider websocket registry is required")
@@ -180,7 +181,7 @@ func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, 
 			if len(newTfs) > 0 {
 				warmJobs = append(warmJobs, &WarmJob{
 					hold:    hold,
-					tfWarms: utils.CutMap(tfWarms, newTfs...),
+					tfWarms: colls.CutMap(tfWarms, newTfs...),
 				})
 			}
 		}
@@ -213,7 +214,7 @@ func sortedTimeframes(items map[string]int) []string {
 	return timeframes
 }
 
-func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPrg) (map[int32]int64, *errs.Error) {
+func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *cliui.StagedPrg) (map[int32]int64, *errs.Error) {
 	sinceMap := make(map[int32]int64)
 	lockMap := sync.Mutex{}
 	jobNum := 0
@@ -221,10 +222,10 @@ func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPrg) (map[int3
 	for _, job := range warmJobs {
 		jobNum += len(job.tfWarms)
 	}
-	var pBar *utils.PrgBar
+	var pBar *cliui.PrgBar
 	if p.showLog {
 		p.deps.logger().Info(fmt.Sprintf("warmup for %d pairs, %v jobs", len(warmJobs), jobNum))
-		pBar = utils.NewPrgBar(jobNum*core.StepTotal, "warmup")
+		pBar = cliui.NewPrgBar(jobNum*core.StepTotal, "warmup")
 		defer pBar.Close()
 		if pb != nil {
 			pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {

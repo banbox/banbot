@@ -6,9 +6,9 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
 )
@@ -79,7 +79,7 @@ func orderedSids[V any](s *State, items map[int32]V, ordered bool) iter.Seq[int3
 	if !ordered {
 		return maps.Keys(items)
 	}
-	keys := utils.KeysOfMap(items)
+	keys := colls.KeysOfMap(items)
 	slices.SortFunc(keys, func(a, b int32) int {
 		if c := cmp.Compare(s.symbolLabel(a), s.symbolLabel(b)); c != 0 {
 			return c

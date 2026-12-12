@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"os"
 	"strconv"
@@ -17,7 +18,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -227,7 +227,7 @@ func TestGroupByProfitsHandlesEmptyKMeansClusters(t *testing.T) {
 		rates[i] = orders[i].ProfitRate
 	}
 
-	clusters := utils.KMeansVals(rates, 4)
+	clusters := stats.KMeansVals(rates, 4)
 	for _, cluster := range clusters.Clusters {
 		if len(cluster.Items) == 0 {
 			t.Fatal("KMeansVals must not return empty clusters")

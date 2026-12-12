@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
@@ -24,7 +25,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -826,7 +826,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: markets},
 
-		Market: com.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
+		Market: marketstate.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
 		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Accounts: accounts, AccountsMu: &sync.RWMutex{},
 		DefaultAccount: fvAccCrypt,
 		CorpActions: func(_ context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error) {

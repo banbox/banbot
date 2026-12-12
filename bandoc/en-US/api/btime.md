@@ -121,6 +121,8 @@ Returns:
 
 ## UTC Calendar and Session Helpers
 
+These helpers live in the `calendar` package (`calendar.IsFirstBarOfPeriodUTC`, `calendar.InUTCWindow`, ...), not in `btime`.
+
 These are pure functions taking UTC millisecond timestamps; they do not depend on the runtime clock. To use task time, get it first with `clock.TimeMS()`.
 
 ### Calendar
@@ -145,7 +147,7 @@ These are pure functions taking UTC millisecond timestamps; they do not depend o
 
 ```go
 // Dollar-cost average on the first bar of each month
-if btime.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
+if calendar.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
     // trigger DCA / rebalance
 }
 ```
@@ -154,7 +156,7 @@ if btime.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
 
 `UTCSessionWindow{Name string; StartMin, EndMin int}` describes a window in minutes since 00:00 UTC (`StartMin>EndMin` wraps midnight). `Contains(ms int64) bool` tests membership and `DurationMinutes() int` returns the window length (0..1440).
 
-Predefined windows: `SessionUTC0` (all day), `SessionAsia` (00:00-08:00), `SessionLondon` (07:00-16:00), `SessionNewYork` (13:30-21:00), `SessionUSCash` (13:30-20:00), `SessionCME` (23:00-22:00, wraps midnight), `KillzoneAsia` (00-04), `KillzoneLondon` (07-10), `KillzoneNewYork` (12-15), `KillzoneLondonExit` (15-17). Constants: `MinuteMS`, `HourMS`, `DayMS`, `MinutesPerDay`, plus anchor minutes `UTC0Minutes`, `AsiaOpenMinutes`, `AsiaCloseMinutes`, `LondonOpenMinutes`, `LondonCashOpenMinutes`, `LondonCloseMinutes`, `NYKillzoneOpenMinutes`, `NewYorkOpenMinutes`, `USCashCloseMinutes`, `NewYorkCloseMinutes`, `CMEOpenMinutes`, `CMECloseMinutes`.
+Predefined windows are a data table in the `calendar` package: `calendar.NamedSession(name) (UTCSessionWindow, bool)` and `calendar.SessionNames()`. Names: `UTC0` (all day), `Asia` (00:00-08:00), `London` (07:00-16:00), `NewYork` (13:30-21:00), `USCash` (13:30-20:00), `CME` (23:00-22:00, wraps midnight), `KillzoneAsia` (00-04), `KillzoneLondon` (07-10), `KillzoneNewYork` (12-15), `KillzoneLondonExit` (15-17).
 
 | Function | Description |
 | --- | --- |
@@ -169,7 +171,8 @@ Predefined windows: `SessionUTC0` (all day), `SessionAsia` (00:00-08:00), `Sessi
 | `BarTouchesUTCWeekdays(barStartMS, barStopMS int64, days ...time.Weekday) bool` | Whether the bar interval [start, stop) covers any of the given UTC weekdays; only the weekday of `barStartMS` is checked when `barStopMS<=barStartMS` |
 
 ```go
-if btime.SessionNewYork.Contains(barMS) && !btime.IsNearSessionEnd(barMS, barMS+tfMS, btime.NewYorkCloseMinutes) {
+nySession, _ := calendar.NamedSession("NewYork")
+if nySession.Contains(barMS) && !calendar.IsNearSessionEnd(barMS, barMS+tfMS, 21*60) {
     // inside the New York session and this bar does not reach the close
 }
 ```

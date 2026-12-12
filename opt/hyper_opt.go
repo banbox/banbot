@@ -22,11 +22,14 @@ import (
 
 	"github.com/anyongjin/go-bayesopt"
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/c-bata/goptuna"
@@ -67,7 +70,7 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	var lastRes *BTResult
 	var lastOrders []*ormo.InOutOrder
 	lastPols := clonePolicies(t.initPols)
-	pbar := utils.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "BtOpt")
+	pbar := cliui.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "BtOpt")
 	defer pbar.Close()
 	for t.curMs < t.allEndMs {
 		window := WorkbenchWindow{TrainStartMS: t.curMs - t.reviewMSecs, TrainEndMS: t.curMs,
@@ -183,7 +186,7 @@ func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, factory Ba
 	if err != nil || t == nil {
 		return err
 	}
-	pbar := utils.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "RollPicker")
+	pbar := cliui.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "RollPicker")
 	defer pbar.Close()
 	pickers, err := getTestPickers(args.Picker)
 	if err != nil {
@@ -255,12 +258,12 @@ func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, factory Ba
 		return err
 	}
 	csvPath := filepath.Join(t.outDir, "pickerScores.csv")
-	err = utils.WriteCsvFile(csvPath, rows, false)
+	err = fsx.WriteCsvFile(csvPath, rows, false)
 	if err != nil {
 		return err
 	}
 	csvPath = filepath.Join(t.outDir, "pickerRanks.csv")
-	err = utils.WriteCsvFile(csvPath, rows2, false)
+	err = fsx.WriteCsvFile(csvPath, rows2, false)
 	if err != nil {
 		return err
 	}
@@ -304,12 +307,12 @@ func btOptHash(args *config.CmdArgs, snapshot *config.Snapshot) string {
 			raws = append(raws, p.Key())
 		}
 	}
-	res := utils.MD5([]byte(strings.Join(raws, "")))
+	res := textx.MD5([]byte(strings.Join(raws, "")))
 	return res[:10]
 }
 
 func pickFromExists(path string, picker, pairPicker string, sources []*config.RunPolicyConfig) (string, *errs.Error) {
-	found, err_ := utils.GetFilesWithPrefix(path)
+	found, err_ := fsx.GetFilesWithPrefix(path)
 	if err_ != nil {
 		return "", errs.New(errs.CodeIOReadFail, err_)
 	}
@@ -436,7 +439,7 @@ func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Snapsho
 		endStr := strconv.FormatInt(cfg.TimeRange.EndMS/1000, 10)
 		logOuts = optimizeLogPaths(args.OutPath, len(groups))
 		sourceHints = mapLogSources(logOuts, groups)
-		err = utils.ParallelRun(groups, args.Concur, func(i int, pol *config.RunPolicyConfig) *errs.Error {
+		err = colls.ParallelRun(groups, args.Concur, func(i int, pol *config.RunPolicyConfig) *errs.Error {
 			core.Sleep(time.Millisecond * time.Duration(1000*rand.Float64()+100*float64(i)))
 			iStr := strconv.Itoa(i + 1)
 			cfgFile, err_ := os.CreateTemp("", "ban_opt"+iStr)
@@ -666,7 +669,7 @@ func sortOptLogs(path string) {
 		return
 	}
 	reg := regexp.MustCompile(`^loss:\s*(-?\d+\.\d+)`)
-	lines := utils.SplitLines(string(content))
+	lines := textx.SplitLines(string(content))
 	lines = append(lines, "") // 确保末尾是loss行也能触发排序
 	var lossLines []*core.StrFloat
 	inLossArea := false
@@ -819,7 +822,7 @@ func optForGroup(pol *config.RunPolicyConfig, set optSettings, snapshot *config.
 		log.Warn(line)
 		flog.seq++
 		flog.section = ""
-		unionID := utils.RandomStr(6)
+		unionID := textx.RandomStr(6)
 		detailErr := bt.dumpDetail(filepath.Join(flog.detail, unionID+".json"))
 		if err := recordUnionTrial(flog, snapshot.View(), unionID, bt.BTResult, detailErr == nil); err != nil {
 			return nil, err
@@ -898,7 +901,7 @@ func optForPol(pol *config.RunPolicyConfig, set optSettings, snapshot *config.Sn
 		return 0, nil
 	}
 	detailDir := flog.detail
-	err_ := utils.EnsureDir(detailDir, 0755)
+	err_ := fsx.EnsureDir(detailDir, 0755)
 	if err_ != nil {
 		log.Warn("create detail dir fail", zap.String("path", detailDir), zap.Error(err_))
 		return 0, errs.New(core.ErrIOWriteFail, err_)
@@ -924,7 +927,7 @@ func optForPol(pol *config.RunPolicyConfig, set optSettings, snapshot *config.Sn
 			maps.Copy(merged, data)
 			data = merged
 		}
-		jobId := utils.RandomStr(idLength)
+		jobId := textx.RandomStr(idLength)
 		ints := make(map[string]bool)
 		for k, v := range data {
 			pol.Params[k] = v
@@ -971,7 +974,7 @@ func optForPol(pol *config.RunPolicyConfig, set optSettings, snapshot *config.Sn
 	}
 	best := calcBestBy(resList, picker)
 	if best.BTResult == nil {
-		best.ID = utils.RandomStr(6)
+		best.ID = textx.RandomStr(6)
 		if err = best.runGetBtResult(snapshot, factory, pol); err != nil {
 			return 0, err
 		}
@@ -1175,7 +1178,7 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 		}
 		if detailDir == "" {
 			detailDir = filepath.Join(filepath.Dir(path), "detail")
-			_ = utils.EnsureDir(detailDir, 0755)
+			_ = fsx.EnsureDir(detailDir, 0755)
 		}
 		saveGroup := func() {
 			if name == "" {
@@ -1312,7 +1315,7 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 				}
 			}
 			if needRun && (best.BTResult == nil || len(best.PairGrps) == 0) {
-				best.ID = utils.RandomStr(6)
+				best.ID = textx.RandomStr(6)
 				if len(runPolicies) == 0 {
 					return errs.NewMsg(errs.CodeRunTime, "missing policy for optimize detail replay")
 				}
@@ -1492,7 +1495,7 @@ func sourcePolicyMatchesSection(pol *config.RunPolicyConfig, name, dirt, tfStr, 
 }
 
 func policySourceKey(pol *config.RunPolicyConfig) string {
-	return utils.MD5([]byte(pol.ToYaml()))
+	return textx.MD5([]byte(pol.ToYaml()))
 }
 
 func findSourcePolicyByKey(sources []*config.RunPolicyConfig, key string) (*config.RunPolicyConfig, bool) {
