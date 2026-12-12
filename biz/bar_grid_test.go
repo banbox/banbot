@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/utils"
 )
@@ -260,7 +260,7 @@ func TestSeriesBarBoundsFollowCalendar(t *testing.T) {
 	}
 }
 
-// The recovered-gap booking time waits for the calendar's bars (see execution.GapConfirmDelayMS).
+// The recovered-gap booking time waits for the calendar's bars (see sim.GapConfirmDelayMS).
 func TestGapConfirmDelayOnSessionCalendar(t *testing.T) {
 	stock := gridStock(t)
 	last := gridMS(t, "2024-03-08 15:00") // Friday's close
@@ -271,7 +271,7 @@ func TestGapConfirmDelayOnSessionCalendar(t *testing.T) {
 	if got := gapConfirmDelayMS(nil, last, hour, 4, 1); got != 4*hour+1 {
 		t.Fatalf("around the clock: %d", got)
 	}
-	if got := execution.GapFillTime(last, gridMS(t, "2024-03-12 10:00"), 0, gapConfirmDelayMS(stock.Calendar(), last, hour, 4, 1)); got != gridMS(t, "2024-03-11 15:00")+1 {
+	if got := sim.GapFillTime(last, gridMS(t, "2024-03-12 10:00"), 0, gapConfirmDelayMS(stock.Calendar(), last, hour, 4, 1)); got != gridMS(t, "2024-03-11 15:00")+1 {
 		t.Fatalf("booked at %s", gridFmt(got))
 	}
 }

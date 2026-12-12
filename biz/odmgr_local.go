@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -307,20 +308,20 @@ func (o *LocalOrderMgr) fillPendingOrders(orders []*ormo.InOutOrder, evt *orm.Da
 	return affectNum, err
 }
 
-func (o *LocalOrderMgr) peekProtectionMatch(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string) (execution.OHLCProtectionFill, bool) {
+func (o *LocalOrderMgr) peekProtectionMatch(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string) (sim.OHLCProtectionFill, bool) {
 	if bar == nil || od == nil {
-		return execution.OHLCProtectionFill{}, false
+		return sim.OHLCProtectionFill{}, false
 	}
 	sl := od.GetStopLoss()
 	_, rung, _ := od.NextTakeProfitRung()
-	var tpView *execution.OHLCProtection
+	var tpView *sim.OHLCProtection
 	if rung != nil {
-		tpView = &execution.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
+		tpView = &sim.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
 	} else {
 		tpView = ohlcProtectionView(od.GetTakeProfit())
 	}
 	if sl == nil && tpView == nil {
-		return execution.OHLCProtectionFill{}, false
+		return sim.OHLCProtectionFill{}, false
 	}
 	tfSecs := float64(utils.TFToSecs(tf))
 	fill := o.ohlcProfile().MatchProtection(bar, od.Short, ohlcProtectionView(sl), tpView, 0, tfSecs, o.priceNow())
@@ -402,7 +403,7 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 			if exOrder.OrderType != "" {
 				odType = exOrder.OrderType
 			}
-			pFill, _, _ := o.matchPending(od, evt, bar, execution.OHLCOrder{
+			pFill, _, _ := o.matchPending(od, evt, bar, sim.OHLCOrder{
 				OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
 				Enter: true, Short: od.Short, Price: exOrder.Price,
 				Stop: od.Stop, CreateAt: exOrder.CreateAt,
@@ -432,7 +433,7 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 				continue
 			}
 		} else {
-			fill, matched, refused := o.matchPending(od, evt, bar, execution.OHLCOrder{
+			fill, matched, refused := o.matchPending(od, evt, bar, sim.OHLCOrder{
 				OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
 				Enter: exOrder.Enter, Short: od.Short, Price: exOrder.Price,
 				Stop: od.Stop, CreateAt: exOrder.CreateAt,
@@ -533,7 +534,7 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 }
 
 func stopEntryTriggeredWith(isBuy bool, trigger, low, high float64, legacyIntrabar bool) bool {
-	return (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).StopEntryTriggered(isBuy, trigger, low, high)
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).StopEntryTriggered(isBuy, trigger, low, high)
 }
 
 func (o *LocalOrderMgr) cutSeriesFromRate(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64) *orm.SeriesOHLCV {
@@ -551,7 +552,7 @@ func (o *LocalOrderMgr) withSimFillContext(od *ormo.InOutOrder, fillPrice float6
 	if tfMSecs <= 0 && bar.TimeFrame != "" {
 		tfMSecs = int64(utils.TFToSecs(bar.TimeFrame)) * 1000
 	}
-	if openMS := execution.OHLCBarOpenMS(bar); fillBarRate > 0 && bar.Time > 0 && tfMSecs > 1000 && cbMS < openMS+1000 {
+	if openMS := sim.OHLCBarOpenMS(bar); fillBarRate > 0 && bar.Time > 0 && tfMSecs > 1000 && cbMS < openMS+1000 {
 		cbMS = openMS + 1000
 	}
 	if cbMS >= oldClockMS {
@@ -606,7 +607,7 @@ func (o *LocalOrderMgr) fillPendingEnter(od *ormo.InOutOrder, price float64, fil
 // inside the day's band and not locked at a limit (limit_up / limit_down columns of the row), and the
 // instrument is not suspended (status column). A deferred order stays working; refused carries the code of
 // an order the instrument cannot take at all.
-func (o *LocalOrderMgr) matchPending(od *ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, order execution.OHLCOrder, tfSecs int) (fill execution.OHLCFill, matched bool, refused string) {
+func (o *LocalOrderMgr) matchPending(od *ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, order sim.OHLCOrder, tfSecs int) (fill sim.OHLCFill, matched bool, refused string) {
 	profile := o.ohlcProfile()
 	_, li, err := o.ledgerInst(od)
 	if err != nil || li == nil || evt == nil {
@@ -737,7 +738,7 @@ func (o *LocalOrderMgr) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, 
 		od      *ormo.InOutOrder
 		matchTf string
 		tfSecs  int
-		fill    execution.OHLCFill
+		fill    sim.OHLCFill
 		matched bool
 	}
 	var candidatesBuf [4]ocoCandidate
@@ -760,7 +761,7 @@ func (o *LocalOrderMgr) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, 
 			odType = exOrder.OrderType
 		}
 		tfSecs := utils.TFToSecs(matchTf)
-		fill, matched, _ := o.matchPending(od, evt, bar, execution.OHLCOrder{
+		fill, matched, _ := o.matchPending(od, evt, bar, sim.OHLCOrder{
 			OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
 			Enter: true, Short: od.Short, Price: exOrder.Price,
 			Stop: od.Stop, CreateAt: exOrder.CreateAt,
@@ -936,9 +937,9 @@ func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 		sl := od.GetStopLoss()
 		rungIdx, rung, cutFrac := od.NextTakeProfitRung()
 		var tp *ormo.TriggerState
-		var tpView *execution.OHLCProtection
+		var tpView *sim.OHLCProtection
 		if rung != nil {
-			tpView = &execution.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
+			tpView = &sim.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
 		} else {
 			tp = od.GetTakeProfit()
 			tpView = ohlcProtectionView(tp)
@@ -1116,11 +1117,11 @@ func clearSplitPartProtections(part *ormo.InOutOrder) {
 	part.SetInfo(ormo.OdInfoLocalTrailing, nil)
 }
 
-func ohlcProtectionView(trigger *ormo.TriggerState) *execution.OHLCProtection {
+func ohlcProtectionView(trigger *ormo.TriggerState) *sim.OHLCProtection {
 	if trigger == nil {
 		return nil
 	}
-	return &execution.OHLCProtection{Price: trigger.Price, Limit: trigger.Limit, Hit: trigger.Hit}
+	return &sim.OHLCProtection{Price: trigger.Price, Limit: trigger.Limit, Hit: trigger.Hit}
 }
 
 func (o *LocalOrderMgr) onLowFunds() {
@@ -1380,16 +1381,16 @@ func (o *LocalOrderMgr) simMarketRate(bar *orm.SeriesOHLCV, price float64, isBuy
 }
 
 func simMarketPriceWithLegacy(bar *orm.SeriesOHLCV, rate float64, legacyIntrabar bool) float64 {
-	start, _, _ := (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).PriceRange(bar, rate)
+	start, _, _ := (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).PriceRange(bar, rate)
 	return start
 }
 
 func cutSeriesFromRateWithLegacy(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64, legacyIntrabar bool) *orm.SeriesOHLCV {
-	return (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).CutBar(bar, tfMSecs, rate)
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).CutBar(bar, tfMSecs, rate)
 }
 
 func simMarketRateWithLegacy(bar *orm.SeriesOHLCV, price float64, isBuy, isTrigger bool, minRate float64, legacyIntrabar bool) float64 {
-	return (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).MarketRate(bar, price, isBuy, isTrigger, minRate)
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).MarketRate(bar, price, isBuy, isTrigger, minRate)
 }
 
 func makeLocalAfterEnter(o *LocalOrderMgr) FuncHandleIOrder {
@@ -1406,8 +1407,8 @@ func makeLocalAfterEnter(o *LocalOrderMgr) FuncHandleIOrder {
 }
 
 // ohlcProfile builds the backtest matching profile (intrabar path + 053 slippage) from this runtime's config.
-func (o *LocalOrderMgr) ohlcProfile() execution.OHLCProfile {
-	p := execution.OHLCProfile{LegacyIntrabar: o.legacyIntrabarEnabled()}
+func (o *LocalOrderMgr) ohlcProfile() sim.OHLCProfile {
+	p := sim.OHLCProfile{LegacyIntrabar: o.legacyIntrabarEnabled()}
 	if !o.isBacktest() {
 		return p
 	}

@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -65,7 +65,7 @@ type runtimeOrderConfig struct {
 	accountMaxOpenOrders int
 }
 
-type fundingRatePoint = execution.FundingPoint
+type fundingRatePoint = sim.FundingPoint
 
 type observedSeriesKey struct {
 	sid       int32
@@ -508,7 +508,7 @@ func extractFundingRateFloat(raw any) (float64, bool) {
 }
 
 func mergeFundingRatePoints(a, b []fundingRatePoint) []fundingRatePoint {
-	return execution.MergeFundingPoints(a, b)
+	return sim.MergeFundingPoints(a, b)
 }
 
 // settleBacktestFunding settles bilateral perpetual funding over (enterMS, exitMS]
@@ -516,7 +516,7 @@ func mergeFundingRatePoints(a, b []fundingRatePoint) []fundingRatePoint {
 // and receives negative rate; short receives positive rate and pays negative rate).
 // When no funding_rate series exists for the symbol, it falls back to addApproxFundingWithMode.
 func fundingApproxCost(notional, aprPct float64, holdMS int64) float64 {
-	return execution.ApproxFundingCost(notional, aprPct, holdMS)
+	return sim.ApproxFundingCost(notional, aprPct, holdMS)
 }
 
 // localExit closes od in the records at price (a raw price; 0 = the latest known one). An order that never

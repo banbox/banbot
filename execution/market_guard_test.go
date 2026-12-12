@@ -8,7 +8,6 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -102,29 +101,8 @@ func TestPaperMatcherGuards(t *testing.T) {
 	}
 }
 
-// The bar matcher takes the band from the series row and the session from the calendar.
-func TestOHLCMatchGuardedByBarLimits(t *testing.T) {
-	inst := aShare(t)
-	bar := &orm.SeriesOHLCV{Time: 1704160020000, Open: 11, High: 11, Low: 11, Close: 11, Volume: 1}
-	order := OHLCOrder{OrderType: "limit", IsBuy: true, Enter: true, Price: 11, CreateAt: 1704160020000}
-	profile := OHLCProfile{}
-	if _, matched := profile.MatchPending(bar, order, 60, 0); !matched {
-		t.Fatal("fixture: the plain matcher fills this order")
-	}
-	values := map[string]any{"limit_up": 11.0, "limit_down": 9.0}
-	if _, matched, verdict, code := profile.MatchPendingGuarded(inst, bar, values, order, 60, 0, MarketState{}); matched || verdict != FillDeferred || code != "limit_up" {
-		t.Fatalf("buy on a bar locked at limit-up: %v %v %s", matched, verdict, code)
-	}
-	order.IsBuy, order.Enter = false, false
-	if _, matched, _, _ := profile.MatchPendingGuarded(inst, bar, values, order, 60, 0, MarketState{}); !matched {
-		t.Fatal("a sell at limit-up fills")
-	}
-	if _, matched, verdict, _ := profile.MatchPendingGuarded(inst, bar, nil, order, 60, 0, MarketState{Status: rule.StatusSuspended}); matched || verdict != FillRefused {
-		t.Fatal("suspended bar matched")
-	}
-	if _, matched, _, code := profile.MatchPendingGuarded(inst, bar, nil, order, 60, 0, MarketState{OutOfSession: true}); matched || code != GuardOutOfSession {
-		t.Fatal("out-of-session bar matched")
-	}
+// BarLimits reads the band from the series row; a missing calendar leaves the session unknown.
+func TestBarLimitsAndSessionState(t *testing.T) {
 	if up, down := BarLimits(map[string]any{"limit_up": int64(12), "limit_down": "x"}); up != 12 || down != 0 {
 		t.Fatal(up, down)
 	}
