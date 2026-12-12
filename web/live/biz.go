@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/banbox/banbot/com"
@@ -26,6 +27,9 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -43,6 +47,13 @@ type apiHandlers struct {
 	strategyStatus strategyStatusTracker
 	lifecycle      dashboardLifecycle
 	approvals      *liveApprovals
+
+	journal   mcp.Idempotency // MCP write idempotency journal of this handler set
+	proposals *scriptProposals
+	lazyMu    sync.Mutex // guards scriptEnvCache and connectStoreCache
+	// scriptEnvCache and connectStoreCache are built on first use.
+	scriptEnvCache    *scriptmcp.Env
+	connectStoreCache *pairing.Store
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
@@ -50,7 +61,8 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 		// An unbound handler owns an empty runtime: its routes fail closed.
 		deps = &biz.RuntimeDeps{}
 	}
-	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps)}
+	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps),
+		proposals: &scriptProposals{items: map[string]*scriptPending{}, now: time.Now}}
 }
 
 func (h *apiHandlers) regApiBiz(api fiber.Router) {

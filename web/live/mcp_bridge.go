@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/gofiber/fiber/v2"
@@ -73,10 +72,7 @@ func itoa64(v int64) string { return strconv.FormatInt(v, 10) }
 
 func trimmedLen(s string, max int) bool { return len(strings.TrimSpace(s)) <= max }
 
-var liveWriteJournals sync.Map // *apiHandlers -> *mcp.Idempotency
-
 // writeJournal returns the idempotency journal of this handler set.
 func (h *apiHandlers) writeJournal() *mcp.Idempotency {
-	journal, _ := liveWriteJournals.LoadOrStore(h, new(mcp.Idempotency))
-	return journal.(*mcp.Idempotency)
+	return &h.journal
 }

@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
@@ -14,22 +13,22 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-var liveConnectStores sync.Map // data dir -> *pairing.Store
-
 func (h *apiHandlers) connectStore() (*pairing.Store, error) {
 	if h.deps.Config == nil || h.deps.Config.DataDir == "" {
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "token store is unavailable")
 	}
 	dir := h.deps.Config.DataDir
-	if v, ok := liveConnectStores.Load(dir); ok {
-		return v.(*pairing.Store), nil
+	h.lazyMu.Lock()
+	defer h.lazyMu.Unlock()
+	if h.connectStoreCache != nil {
+		return h.connectStoreCache, nil
 	}
 	store, err := pairing.OpenStore(filepath.Join(dir, "mcp", "tokens.json"), pairing.Policy{})
 	if err != nil {
 		return nil, fiber.NewError(fiber.StatusInternalServerError, "token store is unavailable")
 	}
-	v, _ := liveConnectStores.LoadOrStore(dir, store)
-	return v.(*pairing.Store), nil
+	h.connectStoreCache = store
+	return store, nil
 }
 
 func (h *apiHandlers) apiUser(name string) *config.UserConfig {
