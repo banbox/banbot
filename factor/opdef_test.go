@@ -46,12 +46,12 @@ func TestOpRegistryPointwise(t *testing.T) {
 	if _, ok := LookupOp("nope"); ok {
 		t.Fatal("unknown op resolved")
 	}
-	clip := opRegistry["clip"].Bind(NodeSpec{Parameters: map[string]float64{"lo": -1, "hi": 1}})
+	clip := opRegistry.Get("clip").Bind(NodeSpec{Parameters: map[string]float64{"lo": -1, "hi": 1}})
 	if got := clip([]Numeric{{5, Valid}}); got != (Numeric{1, Valid}) {
 		t.Fatalf("clip: %+v", got)
 	}
 	bad := Numeric{math.NaN(), Missing}
-	if got := opRegistry["add"].Bind(NodeSpec{})([]Numeric{{1, Valid}, bad}); got.Validity != Missing {
+	if got := opRegistry.Get("add").Bind(NodeSpec{})([]Numeric{{1, Valid}, bad}); got.Validity != Missing {
 		t.Fatalf("add propagation: %+v", got)
 	}
 	lin := linearEvaluator(NodeSpec{Parameters: map[string]float64{"weight0": 2, "weight1": -1}}, 2)

@@ -2,6 +2,7 @@ package factor
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/internal/registry"
 	"math"
 )
 
@@ -26,7 +27,8 @@ type OpDef struct {
 	Bind  func(spec NodeSpec) func(inputs []Numeric) Numeric
 }
 
-var opRegistry = map[string]OpDef{}
+// opRegistry holds pointwise operators; registration happens at init, lookups are concurrent.
+var opRegistry = registry.New[string, OpDef]("factor.op")
 
 // RegisterOp adds an operator to the registry. It is intended for init-time use
 // and panics on duplicates or names already owned by the indicator table.
@@ -34,18 +36,15 @@ func RegisterOp(def OpDef) {
 	if def.Name == "" || def.Kind == 0 {
 		panic("factor: operator definition needs a name and kind")
 	}
-	if _, dup := opRegistry[def.Name]; dup {
-		panic(fmt.Sprintf("factor: operator %q registered twice", def.Name))
-	}
 	if _, owned := indicatorDefinition(def.Name); owned {
 		panic(fmt.Sprintf("factor: operator %q is an indicator", def.Name))
 	}
-	opRegistry[def.Name] = def
+	opRegistry.MustRegister(def.Name, def)
 }
 
 // LookupOp resolves a registered pointwise operator or an indicator by name.
 func LookupOp(name string) (OpDef, bool) {
-	if def, ok := opRegistry[name]; ok {
+	if def, ok := opRegistry.Lookup(name); ok {
 		return def, true
 	}
 	if contract, ok := indicatorDefinition(name); ok {
@@ -55,7 +54,7 @@ func LookupOp(name string) (OpDef, bool) {
 }
 
 func pointwiseArity(operator string) (int, bool) {
-	if def, ok := opRegistry[operator]; ok && def.Kind == OpPointwise {
+	if def, ok := opRegistry.Lookup(operator); ok && def.Kind == OpPointwise {
 		return def.Arity, true
 	}
 	return 0, false
@@ -249,7 +248,7 @@ func bindNode(n *compiledNode) {
 		n.kind = kindCustom
 		return
 	}
-	if def, ok := opRegistry[op]; ok && def.Kind == OpPointwise {
+	if def, ok := opRegistry.Lookup(op); ok && def.Kind == OpPointwise {
 		n.kind, n.bound = kindBound, def.Bind(n.spec)
 		return
 	}
