@@ -179,6 +179,9 @@ type Env struct {
 	Approver Approver
 	Audit    func(ctx context.Context, ev AuditEvent)
 	Now      func() time.Time
+	// TaskSubmitter converts an oversized or async run into a persistent task;
+	// nil reports the task tier as unavailable.
+	TaskSubmitter TaskSubmitter
 
 	ledger  Ledger
 	runOnce sync.Once
@@ -223,37 +226,16 @@ type RunRequest struct {
 }
 
 // TaskSubmitter converts an oversized or async run into a persistent task and
-// returns its ID. web/dev registers the implementation.
+// returns its ID. web/dev supplies the implementation through Env.TaskSubmitter.
 type TaskSubmitter func(ctx context.Context, req RunRequest) (taskID string, err error)
 
-var taskSubmitter atomic.Pointer[TaskSubmitter]
+var liveEnv atomic.Pointer[Env]
 
-// SetTaskSubmitter registers the task-tier submitter (nil unregisters it).
-func SetTaskSubmitter(fn TaskSubmitter) {
-	if fn == nil {
-		taskSubmitter.Store(nil)
-		return
-	}
-	taskSubmitter.Store(&fn)
-}
-
-func currentSubmitter() TaskSubmitter {
-	if p := taskSubmitter.Load(); p != nil {
-		return *p
-	}
-	return nil
-}
-
-var (
-	devEnv  atomic.Pointer[Env]
-	liveEnv atomic.Pointer[Env]
-)
-
-// SetDevEnv / SetLiveEnv install the host wiring. Tools registered before the
-// call start working as soon as it is set; until then they return unavailable.
-func SetDevEnv(e *Env)  { devEnv.Store(e) }
+// SetLiveEnv installs the live host wiring template (entry owns the live
+// runtime composition). Tools registered before the call start working as
+// soon as it is set; until then they return unavailable. The dev host holds
+// its own Env on the DevServer instead of a process-wide slot.
 func SetLiveEnv(e *Env) { liveEnv.Store(e) }
-func DevEnv() *Env      { return devEnv.Load() }
 func LiveEnv() *Env     { return liveEnv.Load() }
 
 // Derive returns a new Env sharing e's store, registry, providers and run log
@@ -262,5 +244,5 @@ func LiveEnv() *Env     { return liveEnv.Load() }
 func (e *Env) Derive() *Env {
 	return &Env{Kind: e.Kind, Engine: e.Engine, Store: e.Store, Registry: e.Registry, Runs: e.runs(),
 		Providers: e.Providers, Ceiling: e.Ceiling, LiveAccount: e.LiveAccount, DryRunEnv: e.DryRunEnv,
-		Principal: e.Principal, Approver: e.Approver, Audit: e.Audit, Now: e.Now, PreAuth: e.PreAuth, Account: e.Account}
+		Principal: e.Principal, Approver: e.Approver, TaskSubmitter: e.TaskSubmitter, Audit: e.Audit, Now: e.Now, PreAuth: e.PreAuth, Account: e.Account}
 }

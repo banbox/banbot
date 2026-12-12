@@ -426,7 +426,7 @@ func (t toolset) run(ctx context.Context, req RunRequest, src *mcp.Source) (any,
 
 // toTask converts the run to the task tier. limit is nil for an explicit async request.
 func (t toolset) toTask(ctx context.Context, e *Env, req RunRequest, src *mcp.Source, limit map[string]any) (any, error) {
-	submit := currentSubmitter()
+	submit := e.TaskSubmitter
 	if submit == nil {
 		reason := "task mode is not available on this node; narrow the range or reduce the output"
 		if limit == nil {

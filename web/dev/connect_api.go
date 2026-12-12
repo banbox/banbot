@@ -6,14 +6,11 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/gofiber/fiber/v2"
 )
-
-var connectStores sync.Map // data dir -> *pairing.Store
 
 // ConnectStorePath is where research API-key tokens live under a data dir.
 func ConnectStorePath(dataDir string) string { return filepath.Join(dataDir, "mcp", "tokens.json") }
@@ -24,15 +21,17 @@ func (s *DevServer) connectStore() (*pairing.Store, error) {
 	if dir == "" {
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "data directory is not available")
 	}
-	if v, ok := connectStores.Load(dir); ok {
-		return v.(*pairing.Store), nil
+	s.lazy.mu.Lock()
+	defer s.lazy.mu.Unlock()
+	if s.lazy.connect != nil {
+		return s.lazy.connect, nil
 	}
 	store, err := pairing.OpenStore(ConnectStorePath(dir), pairing.Policy{})
 	if err != nil {
 		return nil, fiber.NewError(fiber.StatusInternalServerError, "token store is unavailable")
 	}
-	v, _ := connectStores.LoadOrStore(dir, store)
-	return v.(*pairing.Store), nil
+	s.lazy.connect = store
+	return store, nil
 }
 
 // mcpTokenVerifier lets the MCP HTTP listener accept research API keys.

@@ -36,7 +36,6 @@ func newTestEnv(t *testing.T, mutate func(*Env)) *testEnv {
 	}
 	reg := mcp.NewRegistry("test", "UTC")
 	Register(reg, func() *Env { return env })
-	t.Cleanup(func() { SetTaskSubmitter(nil) })
 	return &testEnv{env, reg}
 }
 
@@ -260,7 +259,7 @@ func TestRunLimitConvertsToTask(t *testing.T) {
 		t.Errorf("missing limit details: %+v", e)
 	}
 	var got RunRequest
-	SetTaskSubmitter(func(_ context.Context, req RunRequest) (string, error) { got = req; return "42", nil })
+	te.env.TaskSubmitter = func(_ context.Context, req RunRequest) (string, error) { got = req; return "42", nil }
 	res := te.call(mcp.Run, "script_run", map[string]any{"source": researchSrc})
 	out := toMap(res.Data)
 	if res.Error != nil || out["task_id"] != "42" || toMap(out["limit"])["kind"] != "timeout" || out["ok"] != false {
@@ -284,7 +283,7 @@ func TestRunOversizedResultAndAsync(t *testing.T) {
 	big := strings.Repeat("x", MaxResultBytes+10)
 	te := newTestEnv(t, func(e *Env) { e.Engine = slowEngine{Engine: realEngine{}, output: map[string]any{"notes": big}} })
 	te.fail(t, mcp.Run, "script_run", map[string]any{"source": researchSrc}, mcp.CodeUnavailable)
-	SetTaskSubmitter(func(context.Context, RunRequest) (string, error) { return "7", nil })
+	te.env.TaskSubmitter = func(context.Context, RunRequest) (string, error) { return "7", nil }
 	out := te.ok(t, mcp.Run, "script_run", map[string]any{"source": researchSrc})
 	if out["task_id"] != "7" || toMap(out["limit"])["kind"] != "result_size" {
 		t.Fatalf("%v", out)
@@ -293,7 +292,7 @@ func TestRunOversizedResultAndAsync(t *testing.T) {
 	if async["task_id"] != "7" || async["ok"] != true || async["limit"] != nil {
 		t.Fatalf("%v", async)
 	}
-	SetTaskSubmitter(func(context.Context, RunRequest) (string, error) { return "", errors.New("boom") })
+	te.env.TaskSubmitter = func(context.Context, RunRequest) (string, error) { return "", errors.New("boom") }
 	te.fail(t, mcp.Run, "script_run", map[string]any{"source": researchSrc, "async": true}, mcp.CodeUnavailable)
 }
 

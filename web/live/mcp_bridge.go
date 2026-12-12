@@ -24,6 +24,13 @@ var (
 // implementation and one set of answers.
 func (h *apiHandlers) callREST(ctx context.Context, account string, handler fiber.Handler, call mcp.FiberCall) (any, error) {
 	call.Header = map[string]string{"X-Account": account}
+	// The MCP layer already authorized this account; grant it to the handler's own check.
+	locals := make(map[any]any, len(call.Locals)+1)
+	for k, v := range call.Locals {
+		locals[k] = v
+	}
+	locals["accounts"] = map[string]string{account: "mcp"}
+	call.Locals = locals
 	return mcp.CallFiber(ctx, handler, call)
 }
 

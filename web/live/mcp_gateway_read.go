@@ -79,6 +79,8 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 			!subjects[subject] || c.Get(gateway.AccountHeader) != boundAccount {
 			return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
 		}
+		// The gateway credential, subject and bound account were verified above.
+		c.Locals("accounts", map[string]string{boundAccount: "read"})
 		err = h.withStatusAccount(c, func(account string) error {
 			if ledger := h.dashboardLedgerBinding(true); ledger.Mode != "" && ledger.Account.Account != account {
 				return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")

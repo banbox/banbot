@@ -24,7 +24,7 @@ func equityTestApp(t *testing.T, real bool) (*fiber.App, *biz.RuntimeDeps, int64
 	}
 	deps.Clock.SetTimeMS(10_000_000)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	newAPIHandlers(deps).regApiBiz(app)
+	RegisterBotAPI(app, *deps)
 	return app, deps, deps.Orders.GetTaskID("acc")
 }
 
@@ -117,7 +117,7 @@ func TestEquityCurveWithoutTaskIsUnavailable(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.Core.EnvReal = true
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	newAPIHandlers(deps).regApiBiz(app)
+	RegisterBotAPI(app, *deps)
 	code, bot := getEquity(t, app, "")
 	if code != 200 || bot.Available.Bot || len(bot.Points) != 0 {
 		t.Fatalf("no task: %d %+v", code, bot)

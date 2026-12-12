@@ -283,6 +283,10 @@ func (h *apiHandlers) symbolMap() map[string]*orm.Instrument {
 	return res
 }
 
+// delegatedAccessKey marks requests of routes mounted by RegisterBotAPI, whose
+// caller owns authentication and authorization.
+type delegatedAccessKey struct{}
+
 type FnAccCB = func(acc string) error
 
 func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
@@ -290,10 +294,18 @@ func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
 	if account == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "header `X-Account` missing")
 	}
-	if roles, ok := c.Locals("accounts").(map[string]string); ok {
-		if _, allowed := roles[account]; !allowed {
-			return fiber.NewError(fiber.StatusForbidden, "account unauthorized")
+	// Deny by default: a request that never passed an auth middleware carries no
+	// account grants and must not reach the callback. Only an embedding caller that
+	// mounted the routes through RegisterBotAPI (access control delegated) skips it.
+	roles, ok := c.Locals("accounts").(map[string]string)
+	if !ok {
+		if delegated, _ := c.Locals(delegatedAccessKey{}).(bool); delegated {
+			return cb(account)
 		}
+		return fiber.NewError(fiber.StatusForbidden, "account unauthorized")
+	}
+	if _, allowed := roles[account]; !allowed {
+		return fiber.NewError(fiber.StatusForbidden, "account unauthorized")
 	}
 	return cb(account)
 }

@@ -249,7 +249,10 @@ func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
 // without authentication. The caller owns access control; StartApiWithRuntimeDeps
 // is the authenticated server used by robots.
 func RegisterBotAPI(router fiber.Router, deps biz.RuntimeDeps) {
-	newAPIHandlers(&deps).regApiBiz(router)
+	newAPIHandlers(&deps).regApiBiz(router.Group("", func(c *fiber.Ctx) error {
+		c.Locals(delegatedAccessKey{}, true)
+		return c.Next()
+	}))
 }
 
 // errHandler answers a request the runtime's markets cannot serve (a venue without the capability, an operation

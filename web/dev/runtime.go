@@ -18,6 +18,8 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,6 +37,13 @@ type DevServer struct {
 	webBasic     bool
 	mcpURL       string
 	researchRoot string
+
+	// lazy holds per-server state built on first use (no process-wide caches).
+	lazy struct {
+		mu      sync.Mutex
+		script  *scriptmcp.Env
+		connect *pairing.Store
+	}
 
 	maintenance       DataToolsRunner
 	backtestPreflight func(*config.RunSpec) error
