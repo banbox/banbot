@@ -8,8 +8,8 @@ import (
 
 // gonumCholeskyMin is the matrix order from which Cholesky delegates to gonum's
 // LAPACK-backed factorization; smaller matrices use the allocation-light
-// scalar kernel (see BenchmarkCholesky).
-const gonumCholeskyMin = 48
+// scalar kernel (see BenchmarkCholesky: the scalar kernel wins below ~200).
+const gonumCholeskyMin = 256
 
 // pivotFloor is the smallest accepted squared diagonal of the factor after the
 // matrix has been divided by its largest diagonal entry.

@@ -2,7 +2,6 @@ package risk
 
 import (
 	"errors"
-	"sync"
 
 	"github.com/banbox/banbot/internal/registry"
 )
@@ -42,33 +41,36 @@ type allocFunc struct {
 func (a allocFunc) Name() string                         { return a.name }
 func (a allocFunc) Allocate(in Input) ([]float64, error) { return a.fn(in) }
 
-// NewAllocators builds an independent registry holding the built-in allocators.
+var builtinMethods = [...]string{MethodMinVariance, MethodMeanVariance, MethodERC, MethodRiskParity, MethodHRP}
+
+func builtinAllocator(name string) (Allocator, bool) {
+	switch name {
+	case MethodMinVariance:
+		return allocFunc{name, allocMinVariance}, true
+	case MethodMeanVariance:
+		return allocFunc{name, allocMeanVariance}, true
+	case MethodERC, MethodRiskParity:
+		return allocFunc{name, func(in Input) ([]float64, error) { return EqualRiskContribution(in.Cov) }}, true
+	case MethodHRP:
+		return allocFunc{name, allocHRP}, true
+	}
+	return nil, false
+}
+
+// NewAllocators builds an independent registry holding the built-in allocators;
+// callers may register additional ones before freezing it.
 func NewAllocators() *registry.Registry[string, Allocator] {
 	r := registry.New[string, Allocator]("risk allocators")
-	for _, a := range []Allocator{
-		allocFunc{MethodMinVariance, allocMinVariance},
-		allocFunc{MethodMeanVariance, allocMeanVariance},
-		allocFunc{MethodERC, func(in Input) ([]float64, error) { return EqualRiskContribution(in.Cov) }},
-		allocFunc{MethodRiskParity, func(in Input) ([]float64, error) { return EqualRiskContribution(in.Cov) }},
-		allocFunc{MethodHRP, allocHRP},
-	} {
-		r.MustRegister(a.Name(), a)
+	for _, name := range builtinMethods {
+		a, _ := builtinAllocator(name)
+		r.MustRegister(name, a)
 	}
 	return r
 }
 
-var defaultAllocators = sync.OnceValue(func() *registry.Registry[string, Allocator] {
-	r := NewAllocators()
-	r.Freeze()
-	return r
-})
-
-// DefaultAllocators returns the shared frozen registry of built-in allocators.
-func DefaultAllocators() *registry.Registry[string, Allocator] { return defaultAllocators() }
-
-// Allocate resolves method in the default registry and runs it.
+// Allocate runs a built-in allocator by method name.
 func Allocate(method string, in Input) ([]float64, error) {
-	a, ok := DefaultAllocators().Lookup(method)
+	a, ok := builtinAllocator(method)
 	if !ok {
 		return nil, errors.New("risk: unknown allocation method " + method)
 	}

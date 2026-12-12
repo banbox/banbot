@@ -107,8 +107,8 @@ func simplexMinVariance(normCov [][]float64) []float64 {
 	for i := range w {
 		w[i] = 1 / float64(n)
 	}
+	next := make([]float64, n)
 	for iter := 0; iter < 2000; iter++ {
-		next := make([]float64, n)
 		for i := 0; i < n; i++ {
 			g := 0.0
 			for j := 0; j < n; j++ {
@@ -121,7 +121,7 @@ func simplexMinVariance(normCov [][]float64) []float64 {
 		for i := range w {
 			diff = math.Max(diff, math.Abs(next[i]-w[i]))
 		}
-		w = next
+		w, next = next, w
 		if diff < 1e-11 {
 			break
 		}
@@ -220,8 +220,8 @@ func meanVarianceWeights(cov [][]float64, sideScores []float64, riskAversion flo
 	}
 	step := 1 / math.Max(riskAversion*normBound, 1e-6)
 	w := make([]float64, n)
+	next := make([]float64, n)
 	for iter := 0; iter < 4000; iter++ {
-		next := make([]float64, n)
 		diff := 0.0
 		for i := 0; i < n; i++ {
 			risk := 0.0
@@ -232,7 +232,7 @@ func meanVarianceWeights(cov [][]float64, sideScores []float64, riskAversion flo
 			next[i] = v
 			diff = math.Max(diff, math.Abs(v-w[i]))
 		}
-		w = next
+		w, next = next, w
 		if diff < 1e-11 {
 			break
 		}

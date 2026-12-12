@@ -55,8 +55,8 @@ func (c PairFilterContext) FeatureX(name string) (float64, bool) {
 // PairsSpec declares a two-leg statistical-arbitrage strategy.
 type PairsSpec struct {
 	Pairs  []Pair
-	Field  string                // kline field, default "close"
-	Window int                   // regression/copula window in decision bars, at least 3
+	Field  string          // kline field, default "close"
+	Window int             // regression/copula window in decision bars, at least 3
 	Band   stat.BandConfig // entry/exit/stop/max-hold thresholds
 	// Gross is the gross notional of one open pair as a fraction of strategy NAV
 	// (or per-pair budget unit under WeightMode "inverse_vol").

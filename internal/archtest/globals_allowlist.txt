@@ -86,12 +86,12 @@ factor/runner: pairsLegResolvers  # sync.Map,mutated
 factor/runner: portfolioPolicies  # mutated
 factor/runner: scriptRegistrations  # mutated
 
-factor/statistics: johansenMaxEigIntercept  # mutated
-factor/statistics: johansenMaxEigInterceptTrend  # mutated
-factor/statistics: johansenMaxEigNoDet  # mutated
-factor/statistics: johansenTraceIntercept  # mutated
-factor/statistics: johansenTraceInterceptTrend  # mutated
-factor/statistics: johansenTraceNoDet  # mutated
+factor/stat: johansenMaxEigIntercept  # mutated
+factor/stat: johansenMaxEigInterceptTrend  # mutated
+factor/stat: johansenMaxEigNoDet  # mutated
+factor/stat: johansenTraceIntercept  # mutated
+factor/stat: johansenTraceInterceptTrend  # mutated
+factor/stat: johansenTraceNoDet  # mutated
 
 factor: cryptoSectorByBase  # map
 factor: cryptoSectorCodeByName  # map
