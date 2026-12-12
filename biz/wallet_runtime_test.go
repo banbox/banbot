@@ -27,7 +27,7 @@ type walletRuntimeExchangeStub struct {
 
 // runtimeLedgerWallet is a dry-run wallet (live mode, no venue account) bound to its own prices and catalog
 // and funded with amounts: its money is an account ledger.
-func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *config.Config, exchange banexg.BanExchange, amounts map[string]float64, instruments ...*orm.Instrument) *BanWallets {
+func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *config.Config, exchange banexg.BanExchange, amounts map[string]float64, instruments ...*orm.Instrument) *VenueBalances {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
@@ -50,14 +50,14 @@ func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *conf
 	if exchange != nil {
 		deps.Markets = exg.MarketsOf(exchange)
 	}
-	wallet := newBanWallets("default")
+	wallet := newVenueBalances("default")
 	wallet.bindRuntimeDeps(deps)
 	wallet.SetWallets(amounts)
 	return wallet
 }
 
 func TestRuntimeWalletValuationUsesOwnPrices(t *testing.T) {
-	makeWallet := func(price float64) *BanWallets {
+	makeWallet := func(price float64) *VenueBalances {
 		prices := marketstate.NewPriceState()
 		btc := ledgerInsForTest(1, "BTC/USDT", orm.KindSpot)
 		prices.SetBarPriceAt(10_000, btc, price)
@@ -72,7 +72,7 @@ func TestRuntimeWalletValuationUsesOwnPrices(t *testing.T) {
 	}
 	// converting 200 of the base currency into the coin
 	for name, c := range map[string]struct {
-		wallet *BanWallets
+		wallet *VenueBalances
 		want   float64
 	}{"first": {first, 2}, "second": {second, 1}} {
 		rate, ok := c.wallet.Ledger().Rate("USDT", "BTC")
@@ -146,7 +146,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeLive)
 	state.SetEnv(core.EnvDryRun)
-	noBase := newBanWallets("default")
+	noBase := newVenueBalances("default")
 	noBase.bindRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{})},
 	})
@@ -158,7 +158,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 		t.Fatal("a wallet without a ledger returned a ledger value")
 	}
 
-	noCatalog := newBanWallets("default")
+	noCatalog := newVenueBalances("default")
 	noCatalog.bindRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
 	})
@@ -172,7 +172,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 
 	// a real account's money is the venue's: it never gets a simulated ledger
 	state.SetEnv(core.EnvProd)
-	realAcc := newBanWallets("default")
+	realAcc := newVenueBalances("default")
 	realAcc.bindRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
 	})

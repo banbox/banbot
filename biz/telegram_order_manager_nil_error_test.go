@@ -39,7 +39,7 @@ func TestTelegramOrderManagerSuccessReturnsNilError(t *testing.T) {
 			Env: &rtenv.Env{Core: state, Clock: clock},
 
 			Orders: orders, Trading: trading,
-			Accounts: map[string]*config.AccountConfig{"acc": {}},
+			Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}}),
 		})
 	}
 

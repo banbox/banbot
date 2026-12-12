@@ -565,7 +565,7 @@ func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 		o.wallet = deps.Trading.Wallet(o.Account)
 	} else if o.wallet == nil {
 		// Without a runtime wallet registry the wallet belongs to this manager.
-		o.wallet = newBanWallets(o.Account)
+		o.wallet = newVenueBalances(o.Account)
 	}
 	o.wallet.bindRuntimeDeps(deps)
 }
@@ -641,7 +641,7 @@ func (o *SimBroker) orderInstrument(od *ormo.InOutOrder) (*orm.Instrument, *errs
 
 // walletsForOrder returns the runtime wallet of the manager's account. A
 // manager without a runtime wallet registry owns its wallet.
-func (o *SimBroker) walletsForOrder() *BanWallets {
+func (o *SimBroker) walletsForOrder() *VenueBalances {
 	if o == nil {
 		return nil
 	}
@@ -649,7 +649,7 @@ func (o *SimBroker) walletsForOrder() *BanWallets {
 		if o.walletDeps.Trading != nil {
 			o.wallet = o.walletDeps.Trading.Wallet(o.Account)
 		} else {
-			o.wallet = newBanWallets(o.Account)
+			o.wallet = newVenueBalances(o.Account)
 		}
 		o.wallet.bindRuntimeDeps(o.walletDeps)
 	}

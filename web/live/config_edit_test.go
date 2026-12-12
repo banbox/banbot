@@ -21,8 +21,8 @@ import (
 func TestConfigEditPreviewAndCommit(t *testing.T) {
 	dir := t.TempDir()
 	deps := testHandlerDeps(t)
-	deps.Accounts["other"] = &config.AccountConfig{}
-	deps.Accounts["read-only"] = &config.AccountConfig{NoTrade: true}
+	deps.Accounts.Map()["other"] = &config.AccountConfig{}
+	deps.Accounts.Map()["read-only"] = &config.AccountConfig{NoTrade: true}
 	cfg := &config.Config{
 		Name: "test", ShowLangCode: "zh-CN", DisplayTimezone: "UTC",
 		APIServer: &config.APIServerConfig{

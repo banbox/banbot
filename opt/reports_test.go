@@ -35,7 +35,7 @@ func TestBTResultLoggerIsScopedToReportRuntime(t *testing.T) {
 		lastPlotMS: 3,
 		reportDeps: &ReportDeps{Core: core.NewStateWith(core.WithLogger(zap.New(secondCore)))},
 	}
-	wallets := &biz.BanWallets{}
+	wallets := &biz.VenueBalances{}
 
 	first.logPlot(wallets, 1, 0, 0)
 	if got := firstLogs.Len(); got != 1 {

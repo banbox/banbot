@@ -84,7 +84,7 @@ func TestExecutionRobotCronsSkipLegacyWalletJobs(t *testing.T) {
 		BTInLive:  &config.BtInLiveConfig{Cron: "0 0 * * * *"},
 		FatalStop: map[string]float64{"1": 0.5},
 	}, execCronTestDir, execCronTestDir)
-	deps.Accounts = map[string]*config.AccountConfig{"a": {}}
+	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"a": {}})
 	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
 	if len(scheduler.specs) != 5 {
 		t.Fatalf("expected the 5 applicable jobs only, got %v", scheduler.specs)

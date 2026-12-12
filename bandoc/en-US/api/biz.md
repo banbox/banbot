@@ -33,7 +33,7 @@ Main methods:
 - `CleanUp`: Clean up resources
 
 ### AccountLedger
-The cash, position and fee book of a simulated account (back-test, dry_run without a trading venue): an in-memory `execution.Book` driven by the instruments' rule sets, the single source of truth of that account. Order admission and sizing, fills, account valuation and liquidation all go through it; `InOutOrder` quantities, fees and currencies are taken from the results the ledger returns. It is not safe for concurrent use; the simulated order manager serialises access. Obtain it with `BanWallets.Ledger()`, which returns nil for a real account.
+The cash, position and fee book of a simulated account (back-test, dry_run without a trading venue): an in-memory `execution.Book` driven by the instruments' rule sets, the single source of truth of that account. Order admission and sizing, fills, account valuation and liquidation all go through it; `InOutOrder` quantities, fees and currencies are taken from the results the ledger returns. It is not safe for concurrent use; the simulated order manager serialises access. Obtain it with `VenueBalances.Ledger()`, which returns nil for a real account.
 
 Common read methods:
 - `Base() string`: The account base currency (config `base_currency`)
@@ -45,7 +45,7 @@ Common read methods:
 - `Deposit(currency string, amount float64, atMS int64) error` / `Withdraw(...)`: Deposit and withdrawal
 
 ### ItemWallet
-The balance of one currency as `BanWallets` shows it, a read-only snapshot: derived from the ledger in a simulated account and from the venue's balance report in a real account. Nothing is accounted here.
+The balance of one currency as `VenueBalances` shows it, a read-only snapshot: derived from the ledger in a simulated account and from the venue's balance report in a real account. Nothing is accounted here.
 
 Main fields:
 - `Coin`: Currency code
@@ -56,7 +56,7 @@ Main fields:
 - `UsedUPol`: Used unrealized profit/loss
 - `Withdraw`: Cash taken out of trading
 
-### BanWallets
+### VenueBalances
 The read view of an account's money. A simulated account is backed by an `AccountLedger`, a real account by the venue's balance report (`UpdateWalletByBalances`); orders change the ledger only through the order manager, and the view accounts nothing itself.
 
 Main fields:
@@ -130,10 +130,10 @@ Parameters:
 - `stops`: ...func() - Optional stop callbacks
 
 ### InitFakeWallets
-`InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets` initializes the owning task's simulated account: the account ledger is emptied and the configured `wallet_amounts` are deposited.
+`InitFakeWallets(deps *RuntimeDeps, symbols ...string) *VenueBalances` initializes the owning task's simulated account: the account ledger is emptied and the configured `wallet_amounts` are deposited.
 
 ### TradingState.Wallet
-`(s *TradingState) Wallet(account string) *BanWallets` returns the wallet of an account in the owning task, creating an empty one when absent; `LookupWallet(account)` only reads a registered wallet and returns nil when there is none.
+`(s *TradingState) Wallet(account string) *VenueBalances` returns the wallet of an account in the owning task, creating an empty one when absent; `LookupWallet(account)` only reads a registered wallet and returns nil when there is none.
 
 ## Factor-engine integration
 

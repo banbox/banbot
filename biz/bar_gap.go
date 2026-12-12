@@ -201,8 +201,8 @@ func (t *Trader) sweepDelistedAll(timeMS int64) *errs.Error {
 	}
 	runs := t.accountRuns().runs
 	for i := range runs {
-		if run := &runs[i]; run.trades() && run.local != nil {
-			if err := run.local.sweepDelisted(timeMS); err != nil {
+		if run := &runs[i]; run.trades() && run.bars != nil {
+			if err := run.bars.sweepDelisted(timeMS); err != nil {
 				return err
 			}
 		}

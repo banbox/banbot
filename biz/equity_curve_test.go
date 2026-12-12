@@ -21,7 +21,7 @@ func equityRecorderFixture(t *testing.T) (*EquityRecorder, *ormo.OrderState, int
 	task := state.GetTaskID("acc")
 	deps := &RuntimeDeps{
 		Env:    &rtenv.Env{},
-		Orders: state, Accounts: map[string]*config.AccountConfig{"acc": {}}}
+		Orders: state, Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}})}
 	now := new(int64)
 	rec := NewEquityRecorder(deps, func() int64 { return *now })
 	in := &EquityInputs{Account: "acc", TaskID: task, Currency: "USDT", Real: true}

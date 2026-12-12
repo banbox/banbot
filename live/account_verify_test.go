@@ -39,7 +39,7 @@ func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) *biz.Ru
 	return &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: markets, Config: config.NewSnapshot(&config.Config{})},
 
-		Accounts: map[string]*config.AccountConfig{"acc": cfg},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": cfg}),
 	}
 }
 

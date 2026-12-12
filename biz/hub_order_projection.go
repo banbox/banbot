@@ -939,7 +939,7 @@ func (m *HubOrderMgr) publishJobsLocked() {
 
 func initHubOrderMgr(deps *RuntimeDeps, callback FnOdCb) {
 	if existing := deps.Trading.OrderManager(deps.DefaultAccount); existing != nil {
-		if _, ok := existing.(*HubOrderMgr); !ok {
+		if k, ok := existing.(kindedMgr); !ok || k.accountKind() != AccountHub {
 			panic("biz: local manager must stop before Hub cutover")
 		}
 		return

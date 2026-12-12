@@ -141,7 +141,7 @@ func NewEquityRecorder(deps *RuntimeDeps, clock func() int64) *EquityRecorder {
 
 func (r *EquityRecorder) accounts() []string {
 	set := map[string]bool{}
-	for name := range r.deps.Accounts {
+	for name := range r.deps.Accounts.Map() {
 		set[name] = true
 	}
 	if len(set) == 0 {

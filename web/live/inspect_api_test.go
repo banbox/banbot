@@ -111,7 +111,7 @@ func inspectTestApp(t *testing.T, defaultAccount string, roles map[string]string
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = defaultAccount
 	deps.Config = config.NewSnapshotWithDirs(&config.Config{
-		Accounts: deps.Accounts,
+		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "observer", AccRoles: roles},
 		}},

@@ -12,7 +12,7 @@ import (
 // InstallTimeSeriesLive runs the shared TS facade without a synthetic factor
 // engine. The subscription installation owns bounded warmup and stop/join.
 func (r *Runtime) InstallTimeSeriesLive(provider *data.LiveProvider) (*data.SubscriptionInstallation, error) {
-	if r == nil || provider == nil || r.sharedOrderBridge == nil || r.factorLegacyTrader == nil || len(r.factorLegacySubs) == 0 {
+	if r == nil || provider == nil || r.execBridge() == nil || r.factorLegacyTrader == nil || len(r.factorLegacySubs) == 0 {
 		return nil, errors.New("runtime: bound shared time-series jobs and subscriptions required")
 	}
 	var requests []data.SubscriptionRequest
@@ -71,8 +71,8 @@ func (s *timeSeriesLiveSink) EnvironmentEnded(row *orm.DataSeries) error {
 	}
 	if err := manager.OnEnvEnd(row); err != nil {
 		var freezeErr error
-		if r.sharedExecution != nil {
-			freezeErr = r.sharedExecution.FreezeFailure("time-series-environment-end-error", r.Clock.TimeMS())
+		if borrow := r.SharedExecution(); borrow != nil {
+			freezeErr = borrow.FreezeFailure("time-series-environment-end-error", r.Clock.TimeMS())
 		}
 		r.Stop()
 		return errors.Join(err, freezeErr)

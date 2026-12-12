@@ -505,7 +505,7 @@ func (b *BackTestLite) checkEquityDepleted(symbol string) bool {
 // checkFinalBalance: the positions are closed now (end of the run window or early stop). A balance <= 0 left after that
 // closing (the last marks were still positive: exit slippage, fees, funding, the delist penalty ate the rest) is a
 // bankruptcy at the end of the run, same as equity_depleted during it.
-func (b *BackTestLite) checkFinalBalance(wallets *biz.BanWallets) {
+func (b *BackTestLite) checkFinalBalance(wallets *biz.VenueBalances) {
 	if b.liquidation != nil || wallets == nil {
 		return
 	}
@@ -1476,10 +1476,9 @@ func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat
 	strategyState := strat.NewState()
 	orderState := ormo.NewOrderState()
 	tradingState := biz.NewTradingState()
-	parent.AccountsMu.RLock()
-	accounts := config.CloneAccountConfigsForRuntime(parent.AccountConfigs())
-	parent.AccountsMu.RUnlock()
-	accountsMu := &sync.RWMutex{}
+	parent.Accounts.RLock()
+	accounts := rtenv.NewAccountBook(config.CloneAccountConfigsForRuntime(parent.AccountConfigs()))
+	parent.Accounts.RUnlock()
 	defaultAccount := parent.DefaultAccount
 	if defaultAccount == "" {
 		defaultAccount = configSnapshot.DefaultAccount()
@@ -1491,7 +1490,7 @@ func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat
 
 		Market: market, Batch: strat.NewBatchState(),
 		Strategies: strategyState, Orders: orderState, Trading: tradingState,
-		Accounts: accounts, AccountsMu: accountsMu, DefaultAccount: defaultAccount,
+		Accounts: accounts, DefaultAccount: defaultAccount,
 
 		Scheduler: parent.Scheduler, Catalog: parent.Catalog, Callbacks: parent.Callbacks,
 	}

@@ -308,8 +308,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}}),
 
 		DefaultAccount: "default",
 	}
@@ -529,7 +528,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		}
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 		stState := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)})
-		stState.BindRuntimeAccounts(map[string]*config.AccountConfig{"default": {}})
+		stState.BindRuntimeAccounts(rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}}))
 		warms, _, err := stState.LoadJobs([]*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
 		if err != nil {
 			t.Fatal(err)
@@ -568,8 +567,8 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 
 			Market: marketstate.NewMarketState(),
 			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",
+			Trading: NewTradingState(), Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
+			DefaultAccount: "default",
 		}
 		if err := BindRuntimeDeps(deps); err != nil {
 			t.Fatal(err)
@@ -651,8 +650,8 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 
 			Market: marketstate.NewMarketState(),
 			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",
+			Trading: NewTradingState(), Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
+			DefaultAccount: "default",
 		}
 		if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 			t.Fatal(bindErr)

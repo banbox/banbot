@@ -33,7 +33,7 @@ biz 包提供了业务逻辑层的功能实现。
 - `CleanUp`: 清理资源
 
 ### AccountLedger
-模拟账户（回测、没有下单场所的 dry_run）的现金、持仓与费用账本：一个内存 `execution.Book`，由品种的规则集驱动，是该账户的唯一事实来源。下单准入与数量换算、成交、账户估值和强平都经过它；`InOutOrder` 的数量、费用和币种取自账本返回的结果。它不支持并发调用，由模拟订单管理器串行访问。通过 `BanWallets.Ledger()` 取得，真实账户返回 nil。
+模拟账户（回测、没有下单场所的 dry_run）的现金、持仓与费用账本：一个内存 `execution.Book`，由品种的规则集驱动，是该账户的唯一事实来源。下单准入与数量换算、成交、账户估值和强平都经过它；`InOutOrder` 的数量、费用和币种取自账本返回的结果。它不支持并发调用，由模拟订单管理器串行访问。通过 `VenueBalances.Ledger()` 取得，真实账户返回 nil。
 
 常用只读方法:
 - `Base() string`: 账户基准货币（配置 `base_currency`）
@@ -45,7 +45,7 @@ biz 包提供了业务逻辑层的功能实现。
 - `Deposit(currency string, amount float64, atMS int64) error` / `Withdraw(...)`: 入金与出金
 
 ### ItemWallet
-`BanWallets` 展示的单个币种余额，是只读快照：模拟账户由账本导出，真实账户来自场所的余额报告，自身不记账。
+`VenueBalances` 展示的单个币种余额，是只读快照：模拟账户由账本导出，真实账户来自场所的余额报告，自身不记账。
 
 主要字段:
 - `Coin`: 币种代码
@@ -56,7 +56,7 @@ biz 包提供了业务逻辑层的功能实现。
 - `UsedUPol`: 已占用的未实现盈亏
 - `Withdraw`: 已从交易中取出的现金
 
-### BanWallets
+### VenueBalances
 账户资金的只读视图。模拟账户以 `AccountLedger` 为后端，真实账户以场所余额报告（`UpdateWalletByBalances`）为后端；订单只通过订单管理器改变账本，视图自身不记账。
 
 主要字段:
@@ -130,10 +130,10 @@ biz 包提供了业务逻辑层的功能实现。
 - `stops`: ...func() - 可选的停止回调
 
 ### InitFakeWallets
-`InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets` 初始化所属任务的模拟账户：清空账户账本并按配置 `wallet_amounts` 入金。
+`InitFakeWallets(deps *RuntimeDeps, symbols ...string) *VenueBalances` 初始化所属任务的模拟账户：清空账户账本并按配置 `wallet_amounts` 入金。
 
 ### TradingState.Wallet
-`(s *TradingState) Wallet(account string) *BanWallets` 获取所属任务中指定账户的钱包，不存在时创建空钱包；`LookupWallet(account)` 只读取已注册的钱包，不存在返回 nil。
+`(s *TradingState) Wallet(account string) *VenueBalances` 获取所属任务中指定账户的钱包，不存在时创建空钱包；`LookupWallet(account)` 只读取已注册的钱包，不存在返回 nil。
 
 ## 因子引擎集成
 

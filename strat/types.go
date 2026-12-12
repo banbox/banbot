@@ -1,7 +1,7 @@
 package strat
 
 import (
-	"sync"
+	"github.com/banbox/banbot/rtenv"
 	"sync/atomic"
 
 	"github.com/banbox/banbot/btime"
@@ -53,13 +53,12 @@ type TradeStrat struct {
 	// A State binds these concrete dependencies once while building a
 	// strategy. A strategy literal built outside a State leaves them nil and
 	// gets neutral values (no config, no clock).
-	runtimeConfig     *config.Config
-	runtimeAccounts   map[string]*config.AccountConfig
-	runtimeAccountsMu *sync.RWMutex
-	runtimeCore       *core.State
-	runtimeClock      *btime.ClockState
-	runtimeExplicit   bool
-	outputState       *tradeStratOutputState
+	runtimeConfig   *config.Config
+	runtimeAccounts *rtenv.AccountBook
+	runtimeCore     *core.State
+	runtimeClock    *btime.ClockState
+	runtimeExplicit bool
+	outputState     *tradeStratOutputState
 
 	OnPairInfos         func(s *StratJob) []*PairSub
 	OnDataSubs          func(s *StratJob) []*DataSub

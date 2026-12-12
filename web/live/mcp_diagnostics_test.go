@@ -117,7 +117,7 @@ func TestLiveMCPFactorPairPages(t *testing.T) {
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true})
 	h.deps.DefaultAccount = "acc"
 	h.deps.Config = config.NewSnapshotWithDirs(&config.Config{
-		Accounts:  h.deps.Accounts,
+		Accounts:  h.deps.AccountConfigs(),
 		APIServer: h.configView().APIServer,
 		RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	}, t.TempDir(), "")

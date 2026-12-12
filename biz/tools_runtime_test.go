@@ -94,7 +94,7 @@ func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
 
-		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
 	set, err := NewExgOrderSet(deps, "owned", "", "")
 	if err != nil {
@@ -113,7 +113,7 @@ func exgOrderSetDepsForTest(t *testing.T, accounts map[string]*config.AccountCon
 	return &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...)},
 
-		Accounts: accounts,
+		Accounts: rtenv.NewAccountBook(accounts),
 	}
 }
 
@@ -137,7 +137,7 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsWrongExchangeIdentity(t *testing.T)
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
 
-		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "other", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "other", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
 	if _, err := NewExgOrderSet(deps, "owned", "other", banexg.MarketSpot); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("wrong exchange identity error = %v, want bad config", err)
@@ -156,7 +156,7 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsCorruptCache(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
 
-		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
 	if _, err := NewExgOrderSet(deps, "owned", "", ""); err == nil || err.Code != errs.CodeIOReadFail {
 		t.Fatalf("corrupt cache error = %v, want read failure", err)

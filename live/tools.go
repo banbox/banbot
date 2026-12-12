@@ -118,14 +118,12 @@ func closeLocalOrders(deps *biz.RuntimeDeps, account string, pairs, strategies m
 // account: embedded (SharedExecution) or reached through a Hub bridge
 // (embedded HubOrderMgr, or a remote Hub robot).
 func closeExecutionManaged(deps *biz.RuntimeDeps) bool {
-	return deps.SharedExecution != nil || deps.HubOrderBridge != nil
+	return deps.ExecKind() != biz.ExecLocal
 }
 
 func closeOwnerAccount(deps *biz.RuntimeDeps) string {
-	if deps.SharedExecution != nil {
-		return deps.SharedExecution.AccountKey().Account
-	}
-	return deps.HubOrderBridge.Account.Account
+	key, _ := deps.OwnerAccount()
+	return key.Account
 }
 
 // closeAccountsMatchOwner reports whether every selected account is the one

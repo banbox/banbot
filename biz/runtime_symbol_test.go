@@ -18,7 +18,7 @@ func TestRuntimeWalletUsesExplicitSymbolState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wallets := newBanWallets("default")
+	wallets := newVenueBalances("default")
 	wallets.bindRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
 	})
