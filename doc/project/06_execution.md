@@ -8,7 +8,7 @@
 
 - 为策略（TS / factor / 混合）提供**账户级**执行：虚拟仓位（`VirtualLot`）、可执行意图（`EligibleIntent`）、组合计划（`Plan`）、真实订单（`StoredOrder`）、成交账本、现金与风险冻结。
 - **单写入者**：同一物理账户只有一个 `AccountOwner`，所有本地写入串行（`AccountHandle.DoLocal`）。网络写入只能经 `OwnerExecutor`，并通过持久化的 `Prepared -> Sending -> ...` 状态机保证"先落库、后发送"。
-- **持久化**：生产为 SQLite（`store.go`、`storage_*.go`，表结构见 `storage_schema.go`，当前 `exec_schema` 版本 4）；模拟/回测为进程内 `MemoryStore`；`PaperAdapter` 可选 durable 日志。
+- **持久化**：生产为 SQLite（`store.go`、`storage_*.go`，表结构见 `storage_schema.go`，当前 `exec_schema` 版本 4）；模拟/回测为进程内 `MemoryStore`（两者实现同一个类型化 `repository`）；`PaperAdapter` 可选 durable 日志。
 - **宿主形态**：`SharedAccount`（进程内共享服务）+ `SharedAccountBorrow`（借用者，每个 Runtime/机器人一个）；独立进程的 `Hub`（`hub.go`）通过本机 Unix socket 的 RPC（`hub_rpc.go`）对外提供账户级命令。
 - **不负责**：交易所 SDK 细节（属于 banexg，本包只经 `banexg_*.go` 适配）；策略信号与目标计算；行情拉取（只消费 `VisibleQuote`/`ExecutionObservation`）；回测 OHLC 撮合的历史假设仅在子包 `execution/sim`（`sim` 导入 `execution`，反向不成立；`execution` 本身不依赖 `orm`，由 `internal/archtest` 守卫）中以兼容视图消费。
 
@@ -21,7 +21,8 @@
 |---|---|
 | `account_owner.go` | `AccountKey`（venue 会话/账户/结算域三元组）、`AccountRegistry`、`AccountHandle`、`OwnerToken`；串行化与 Stop/Join |
 | `account_service.go` | `SharedExecutionOptions`（`adapterBound` 构造期校验适配器，不用 reflect）、`SharedAccount`（含 `pendingQuoteState` 字段，非全局表）、`SharedAccountBorrow`；`Reconcile`、`RecoverPersisted`、`Submit`/`Send`/`Rebalance*`、`Close` |
-| `account_service_reports.go` | 私有报告循环 `StartReportsContext`、`ReportErrors`、`FreezeFailure`、`ApplyExternalPosition`、`ApplyFunding` |
+| `account_report_worker.go` | 私有报告循环的三个对象：`freezePolicy`（失败是否冻结、写错误通道与生命周期）、`reconciler`（资金费恢复、挂单刷新、场所对账、待执行推进，瞬时读取故障只跳过）、`reportWorker`（流、节拍与单条报告的分派） |
+| `account_service_reports.go` | 私有报告流建立 `StartReportsContext`/`StartObservedReports`、`ReportErrors`、`FreezeFailure`、`ApplyExternalPosition`、`ApplyFunding` |
 | `account_transient.go` | 瞬时读失败分类 `transientAccountReadError`、`ErrAccountQuoteNotVisible`、停摆日志/限流暂停 `transientOutage`，及对账/资金费节拍常量 |
 | `account_service_policy.go` | 账户报价、`AccountRisk`、`RegisterAccountQuotes`、绑定校验 `ValidateAccountBindings` |
 | `account_service_state.go` | 借用者的只读/受控访问器（`WithState`、`ReadQuote`、`AdvancePaperQuote`） |
@@ -123,7 +124,8 @@
 ### 账本、结算与期权（`ledger*.go`、`settlement.go`、`*_settlement.go`、`option*.go`）
 | 文件 | 作用 |
 |---|---|
-| `ledger.go` | `ApplyFill`（去重、高水位、分配、lot、现金、费用、账本、检查点同事务）、`ApplyCashEvent`、`Snapshot` |
+| `ledger_fill.go` | `planFill`：一笔场所成交在冻结分配间的纯计划（成本/费用/应计利息拆分、lot 更新、已实现盈亏、现金与过账），只依赖输入与 lot 加载回调，不接触存储 |
+| `ledger.go` | `ApplyFill`（校验 → `planFill` → 同事务提交：去重、高水位、分配、lot、现金、费用、账本、检查点）、`ApplyCashEvent`、`Snapshot` |
 | `instrument.go` | `NewInstrument(InstrumentSpec)`：由 `*rule.RuleSet` 派生 `Instrument`（估值模型、结算币种、步长、tick、乘数、最小值、版本 = 规则声明的哈希 `rule-…`）；`Hedged`/`UsesOffsets`/`SellLockDays`/`MarginLiquidates`；`Plain()` 返回同单位、无规则的普通描述；`UnsupportedError`/`ErrUnsupported`、`ErrRulesUnbound` |
 | `book_types.go` / `book.go` | 多资产账户账本 `Book`：按币种的现金簿、按方向的今/昨/冻结/锁定仓位、逐单 `FeeState`、应收、日志 `BookEntry`；`ApplyTrade`、快照 `Snapshot`/`RestoreBook` |
 | `book_events.go` | `Book.Apply(BookEvent)`：出入金、换汇、换日、逐日盯市、资金费、隔夜利息、分红（除权日应收→派息日现金）、拆股送股、配股、到期/退市现金结清、付息、场所持仓报告 |
@@ -156,10 +158,13 @@
 |---|---|
 | `store.go` | `Store`：SQLite 账户级记录门面；`OpenStoreWithLeaseDir`、`SavePlan`、`PrepareOrder`、`Order`、`Plan` |
 | `store_lock.go` / `store_lock_unix.go` / `store_lock_windows.go` / `store_lock_other.go` | 发送方租约（`SenderIdentity`、`acquireSenderLeases`）；Unix 用 `flock`，Windows 用 `LockFileEx`，其他平台为空实现 |
-| `storage_transaction.go` | `storeTxn`：统一提交边界（`commit`/`readRecord`） |
-| `storage_sql.go` | 固定的存储操作枚举与 SQLite 语句（SQL 只在这里） |
+| `storage_transaction.go` | `storeTxn`（`repo` + Book 过账会话 `bk`）：统一提交边界（`commit`/`readRecord`） |
+| `repository.go` | 类型化领域仓库 `repository`（账户/策略/订单/分配/Lot/持仓/事件/检查点/计划/迁移分接口，行类型 `orderRow` 等）；不再有操作枚举与 `[]any` 参数；单行读取缺失返回 `sql.ErrNoRows` |
+| `repository_sql.go` | SQLite 实现 `sqlRepo`：每条固定语句经 `stmtCache`（Store 级预编译，事务内用 `tx.StmtContext` 绑定，首次使用的语句在事务内临时 prepare，事务间补齐）与强类型 Scan；SQL 只在这里 |
+| `repository_memory.go` | 内存实现 `memRepo`（同一契约，撤销日志整体回滚；可选冷历史）；`repository_contract_test.go` 对两种实现跑同一套契约测试 |
+| `orderfsm.go` | 真实订单状态机：`orderStep(state, OrderEvent, OrderFacts) -> (next, OrderEffects, error)` 是唯一的转移表；`Send`/`acknowledge`/`ApplyFill`/`Cancel`/`Recover`/撤销未发送订单都经 `moveOrder`/`transitionOrder` 写状态，非法转移返回 `*IllegalTransitionError`（`errors.Is(err, ErrIllegalTransition)`）；`orderfsm_test.go` 穷举全部状态×事件 |
 | `storage_schema.go` | 建表与 v1 → v4 迁移（影子校验后再删除旧表） |
-| `storage_memory*.go` | 内存实现（同一领域语义，事务失败整体回滚） |
+| `storage_memory.go` / `storage_memory_records.go` | 内存记录模型（`memoryRecord`、索引、撤销日志辅助），供 `memRepo` 使用 |
 | `storage_history.go` | 模拟账户冷历史（可选，仅回测输出，不是重启快照） |
 | `recovery_page.go` | 启动恢复的分页订单枚举 |
 | `migration.go` | 旧版（legacy）迁移表的只读访问（`Migration`、`LegacySource`）与类型 |
@@ -267,7 +272,7 @@
 
    启动观测记录订单恢复开始和结果，以及现有对账里的订单终态和仓位核实。仍在工作的已发送订单、未决订单或缺少证据时，订单终态显示「未确认」。未发送的 `Prepared` 不计入终态核实。
 
-7. **私有报告循环（`account_service_reports.go:StartReportsContext`）**
+7. **私有报告循环（`account_service_reports.go:StartReportsContext` 建流，`account_report_worker.go:reportWorker.run` 运行）**
    首次进入瞬时读取故障、恢复成功、私有报告流关闭和 worker 冻结写入生命周期记录。Hub 宿主将记录保存在所属账户目录的 `lifecycle.json`，由私有 Unix socket 的 `/v1/lifecycle` 按账户只读返回。Hub 宿主关闭时停止并等待原有组件，三项交易收尾动作显示「未执行」。
 
    实盘与 dry_run 账户（`entry/hub_account.go`）都启动；独立 goroutine，每 5 秒一个节拍：账户已对账且距上次全量快照不足 `ExecutionTiming.ReconcileInterval`（30 秒）时，节拍只执行 `AdvancePendingExecution`；否则（含账户变动唤醒、订单报告、瞬时故障中）执行全量快照 `RefreshWorkingOrders` → `Reconcile` → `AdvancePendingExecution`（余额、持仓、全部普通/条件挂单）。资金费 `RecoverCash` 不再每节拍拉取：对账返回已结算的现金不符（`ErrReconciliationCashMismatch`）时按需拉取并重试对账一次，其余情况至多每 5 分钟（`fundingRecoveryInterval`）一次，瞬时失败后退避 30 秒；真实不符（如外部划转）仍冻结账户。对账与刚刚刷新的挂单之间场所状态变化（挂单在两步之间成交或撤销）会产生 `ErrReconciliationOrderAbsent`（本地挂单不在权威快照）或 `ErrReconciliationPositionMismatch`；worker 对此重新执行 `RefreshWorkingOrders` + 对账，最多 `reconcileRaceAttempts`（3）次、间隔 `reconcileRacePause`（500ms，可被上下文取消），仍不一致才走冻结。流事件分三类：外部订单（`RecoverExternalReport`）、账户变动（全量对账）、订单事件（`Recover` 后对账）。
@@ -331,9 +336,9 @@
 ## 扩展与修改指南
 
 - **接入新交易所能力**：先在 banexg 中实现并确认 SDK 行为；在 `BanexgAdapter` 中只做能力证明与字段映射（`Capabilities`、`NativeConditionalCapabilities`），不得在本包或 biz 中写交易所分支（AGENTS.md 规约）。能力未证明时返回明确错误而非降级。
-- **新增订单状态或状态迁移**：同时修改 `ledger_types.go`（`RealOrderState`）、`adapter.go`（`Send`/`acknowledge`/`Recover`/`Cancel`）、`store.go`（`setOrderState`/`readOrder`）、`storage_memory.go:terminalOrder` 与 `ledger.go` 中依赖状态的判断；缺一即产生内存与 SQLite 行为分叉。
+- **新增订单状态或状态迁移**：修改 `ledger_types.go`（`RealOrderState`）与 `orderfsm.go` 的转移表（并更新 `orderfsm_test.go` 的期望表），再检查 `repository_sql.go` 与 `repository_memory.go` 中按状态过滤的查询（活动订单、未决订单计数）和 `storage_memory.go:terminalOrder`；两种仓库实现必须通过 `repository_contract_test.go`。
 - **修改持久化结构体**：`payload` 为 JSON。`pending_order.go` 注释明确字段名需兼容既有检查点；新增字段应使用可选默认值，并考虑旧检查点的读取路径（`storage_schema.go`）。结构性变更需递增 `exec_schema` 版本并提供影子校验迁移。
-- **新增 SQL 操作**：必须同时在 `storage_sql.go`（操作枚举与 SQL）与 `storage_memory_ops.go`（内存语义）中实现，并补充 `storage_memory_records.go`/`storage_history.go` 的记录映射（若涉及冷历史）。
+- **新增存储操作**：在 `repository.go` 增加类型化方法，同时在 `repository_sql.go`（语句与 Scan）与 `repository_memory.go`（内存语义）实现，并在 `repository_contract_test.go` 补契约用例；涉及冷历史时补充 `storage_memory.go`/`storage_history.go` 的记录映射。
 - **新增 Hub RPC**：在 `hub_routes.go` 增加一个 `newHubRoute(name, handler)`（独立的请求/响应类型；新入场类命令加 `withEntryRejections`，老 Hub 可能不认识的命令加 `withUnsupported`）并登记到 `hubRouteTable()`，在 `hub_rpc.go` 加类型化的 `HubClient` 方法、在 `Hub` 实现处理函数；`hub_route_test.go` 的 `routeCases` 必须覆盖新路由（否则测试失败）。涉及状态变更的命令必须携带 writer epoch 与 sequence，并保证相同命令的重试幂等（参照 `hub.go:RebalanceStrategy`）。
 - **修改风控/组合预留**：`coordinator.go:Coordinate`、`risk.go:validatePlanReservation`、`exposure.go` 三处需同步；发送前复核（`Send`）不可删除。
 - **新增市场规则**：改 `rule` 的 profile 或 banexg 的元数据，不在本包按交易所/市场名称分支；`Book` 只读取 `RuleSet` 的访问器。新增结算事件需同时实现 `Book.Apply` 分支、`eventPrint` 幂等指纹、日志项，并决定 `Store.ApplyBookEvent` 是支持还是显式拒绝。

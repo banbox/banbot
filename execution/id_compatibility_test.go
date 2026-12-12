@@ -68,7 +68,7 @@ func TestReopenPreservesOldAttemptDedupAndStableClientID(t *testing.T) {
 	}
 	started := OrderAttempt{OrderID: order.ID, Number: 1, Kind: SubmitAttempt, Generation: owner.Token().Generation, AtMS: 11, Phase: AttemptStarted, Result: "Sending"}
 	if err := store.commit(ctx, func(tx *storeTxn) error {
-		if _, err := tx.Exec(opUpdateOrderAttempt, 1, "1", store.accountID, order.ID); err != nil {
+		if err := tx.repo.SetOrderAttempt(order.ID, 1, "1"); err != nil {
 			return err
 		}
 		if err := store.setOrderState(tx, order.ID, OrderUnknown); err != nil {

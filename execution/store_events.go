@@ -92,8 +92,7 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 		restates := ev.Kind == EventSplit || ev.Kind == EventRights || ev.Kind == EventRedeem || ev.Kind == EventExpiryClose || ev.Kind == EventExercise
 		if restates {
 			// Retiring unsent orders records its own events, so it precedes this one. A replay skips it.
-			var kind, old string
-			err := tx.QueryRow(opReadEvent, s.accountID, ev.ID).Scan(&kind, &old)
+			_, _, err := tx.repo.Event(ev.ID)
 			if errors.Is(err, sql.ErrNoRows) {
 				err = s.clearWorkingOrders(ctx, tx, inst, ev.Kind == EventSplit || ev.Kind == EventRights)
 			}
@@ -105,7 +104,7 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 		if err != nil || !fresh {
 			return err
 		}
-		tx.eventAt = ev.AtMS
+		tx.bk.eventAt = ev.AtMS
 		b := s.txBook(tx)
 		var holders []holder
 		var before Position
@@ -186,7 +185,7 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 		}
 		// the Book has posted every currency already; the account record follows for the settlement domain
 		domain := res.Cash[s.key.SettlementDomain]
-		tx.bookCash, tx.bookCashFx = domain, nil
+		tx.bk.cash, tx.bk.cashFx = domain, nil
 		if err := s.commitAccountEvent(tx, ev.ID, domain, nil); err != nil {
 			return err
 		}
@@ -252,20 +251,17 @@ func (s *Store) bookTerminal(tx *storeTxn, inst Instrument, price dnum.Dec, atMS
 	if err != nil {
 		return dnum.Zero, err
 	}
-	ev := BookEvent{ID: tx.event, Kind: EventDelist, Instrument: bi.ID, Price: price, AtMS: atMS}
+	ev := BookEvent{ID: tx.bk.event, Kind: EventDelist, Instrument: bi.ID, Price: price, AtMS: atMS}
 	var res EventResult
-	tx.eventAt = atMS
-	b.begin(tx.event, string(EventDelist), atMS)
+	tx.bk.eventAt = atMS
+	b.begin(tx.bk.event, string(EventDelist), atMS)
 	if err := b.apply(&ev, &res); err != nil {
 		b.rollback()
 		return dnum.Zero, err
 	}
 	b.commit()
-	tx.postedBookCash(s.key.SettlementDomain, bi.SettlementCurrency, res.Cash[bi.SettlementCurrency])
-	if tx.bookSynced == nil {
-		tx.bookSynced = make(map[string]bool)
-	}
-	tx.bookSynced[bi.ID] = true
+	tx.bk.posted(s.key.SettlementDomain, bi.SettlementCurrency, res.Cash[bi.SettlementCurrency])
+	tx.bk.markSynced(bi.ID)
 	return res.Cash[bi.SettlementCurrency], s.bookFlush(tx)
 }
 
@@ -284,7 +280,7 @@ func (h *holder) long() bool { return h.old > 0 }
 // holders lists the lots of an instrument in a stable order (strategy, lot; the external position last)
 // and checks that they add up to the account's position.
 func (s *Store) holders(tx *storeTxn, inst Instrument, position Position) ([]holder, error) {
-	lots, err := optionRows(tx, opListActiveLots, s.accountID)
+	lots, err := decodeLots(tx.repo.ActiveLots())
 	if err != nil {
 		return nil, err
 	}
@@ -302,8 +298,7 @@ func (s *Store) holders(tx *storeTxn, inst Instrument, position Position) ([]hol
 		}
 		return out[i].lot.ID < out[j].lot.ID
 	})
-	var body string
-	err = tx.QueryRow(opReadExternalPosition, s.accountID, inst.ID).Scan(&body)
+	body, err := tx.repo.ExternalPosition(inst.ID)
 	if err == nil {
 		var external VirtualLot
 		if err := json.Unmarshal([]byte(body), &external); err != nil {
@@ -330,7 +325,7 @@ func (s *Store) writeHolder(tx *storeTxn, h *holder) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(opPutExternalPosition, s.accountID, h.lot.Instrument.ID, h.lot.SignedSteps, body)
+	err = tx.repo.PutExternalPosition(h.lot.Instrument.ID, h.lot.SignedSteps, body)
 	return err
 }
 
@@ -459,10 +454,7 @@ func (s *Store) markLots(tx *storeTxn, ev BookEvent, inst Instrument, holders []
 
 // writeRestatedActual stores an actual position the Book has already been updated for by a ledger event.
 func (s *Store) writeRestatedActual(tx *storeTxn, actual VirtualLot) error {
-	if tx.bookSynced == nil {
-		tx.bookSynced = make(map[string]bool)
-	}
-	tx.bookSynced[actual.Instrument.ID] = true
+	tx.bk.markSynced(actual.Instrument.ID)
 	return s.writeActual(tx, actual)
 }
 
@@ -814,21 +806,7 @@ func (s *Store) restateActual(tx *storeTxn, ev BookEvent, inst Instrument, after
 // for sent orders: a pending-book entry that is not final yet has nothing left to trade, the settled instrument
 // refuses it (rejectBookClosed).
 func (s *Store) clearWorkingOrders(ctx context.Context, tx *storeTxn, inst Instrument, restated bool) error {
-	rows, err := tx.Query(opListActiveOrders, s.accountID)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
+	ids, err := tx.repo.ActiveOrderIDs()
 	if err != nil {
 		return err
 	}
@@ -845,7 +823,7 @@ func (s *Store) clearWorkingOrders(ctx context.Context, tx *storeTxn, inst Instr
 			blocked.Orders = append(blocked.Orders, id)
 			continue
 		}
-		if err := s.setOrderState(tx, id, OrderCanceled); err != nil {
+		if _, err := s.moveOrder(tx, id, order.State, EventCancelLocal, OrderFacts{}); err != nil {
 			return err
 		}
 	}
@@ -873,8 +851,7 @@ func pendingWorking(o PendingOrder) bool {
 }
 
 func (s *Store) pendingBook(tx *storeTxn) ([]PendingDefinition, error) {
-	var body string
-	err := tx.QueryRow(opReadStrategyCheckpoint, s.accountID, string(PendingBookStrategy), PendingBookName).Scan(&body)
+	body, err := tx.repo.StrategyCheckpoint(PendingBookStrategy, PendingBookName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -918,8 +895,8 @@ const restatePrefix = "restate/"
 // re-issue their own targets and price levels in the new units.
 func (s *Store) restateWorking(tx *storeTxn, inst Instrument, holders []holder, ratio dnum.Dec, prices bool) error {
 	k := &storeBookBackend{s: s, tx: tx}
-	var sequence int64
-	if err := tx.QueryRow(opReadPlanSequence, s.accountID).Scan(&sequence); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	sequence, err := tx.repo.PlanSequence()
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	record := targetRestatement{Instrument: inst.ID}
@@ -998,7 +975,7 @@ func (s *Store) restateWorking(tx *storeTxn, inst Instrument, holders []holder, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(opPutStrategyCheckpoint, s.accountID, string(PendingBookStrategy), PendingBookName, string(checkpoint.Payload))
+	err = tx.repo.PutStrategyCheckpoint(PendingBookStrategy, PendingBookName, string(checkpoint.Payload))
 	return err
 }
 

@@ -171,13 +171,13 @@ func (s *Store) commitEventCash(tx *storeTxn, eventID, currency string, delta dn
 // bookSyncCashIn posts to the Book the part of an event's cash change in a non-domain currency that a
 // detailed trade or ledger event has not posted already.
 func (s *Store) bookSyncCashIn(tx *storeTxn, currency string, delta dnum.Dec) error {
-	rest := delta.Sub(tx.bookCashFx[currency])
-	delete(tx.bookCashFx, currency)
+	rest := delta.Sub(tx.bk.cashFx[currency])
+	delete(tx.bk.cashFx, currency)
 	if rest.IsZero() {
 		return nil
 	}
 	b := s.txBook(tx)
-	b.begin(tx.event, tx.eventKind, tx.eventAt)
+	b.begin(tx.bk.event, tx.bk.eventKind, tx.bk.eventAt)
 	if _, _, err := b.credit(currency, rest, 0, ""); err != nil {
 		b.rollback()
 		return err
@@ -185,20 +185,6 @@ func (s *Store) bookSyncCashIn(tx *storeTxn, currency string, delta dnum.Dec) er
 	b.emit(BookEntry{Currency: currency, Cash: rest})
 	b.commit()
 	return s.bookFlush(tx)
-}
-
-func (tx *storeTxn) postedBookCash(domain, currency string, amount dnum.Dec) {
-	if currency == domain {
-		tx.bookCash = tx.bookCash.Add(amount)
-		return
-	}
-	if amount.IsZero() {
-		return
-	}
-	if tx.bookCashFx == nil {
-		tx.bookCashFx = make(map[string]dnum.Dec)
-	}
-	tx.bookCashFx[currency] = tx.bookCashFx[currency].Add(amount)
 }
 
 // extras: whether the store holds per-currency attribution or receivable records at all, so that the

@@ -473,11 +473,10 @@ func (a *BanexgAdapter) storedIdentity(ctx context.Context, clientID, exchangeID
 		return order, errors.New("execution: banexg adapter store unbound")
 	}
 	err := store.commit(ctx, func(tx *storeTxn) error {
-		var id string
-		if err := tx.QueryRow(opFindVenueOrder, store.accountID, clientID, clientID, exchangeID, exchangeID).Scan(&id); err != nil {
+		id, err := tx.repo.FindVenueOrder(clientID, exchangeID)
+		if err != nil {
 			return err
 		}
-		var err error
 		order, err = store.readOrder(ctx, tx, id)
 		return err
 	})

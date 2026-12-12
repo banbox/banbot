@@ -50,11 +50,11 @@ func TestSQLiteActiveAndTailQueriesUseHistoryIndexes(t *testing.T) {
 	}
 	defer store.Close()
 	for _, check := range []struct {
-		operation storageOperation
+		query     string
 		arguments []any
 		index     string
-	}{{opListActiveLots, []any{store.accountID}, "exec_lot_active_order"}, {opListCommittedEvents, []any{store.accountID, 10000, 16}, "account=? AND checkpoint>?"}} {
-		rows, err := store.db.Query("EXPLAIN QUERY PLAN "+sqliteStatements[check.operation], check.arguments...)
+	}{{sqlActiveLots, []any{store.accountID}, "exec_lot_active_order"}, {sqlCommittedEvents, []any{store.accountID, 10000, 16}, "account=? AND checkpoint>?"}} {
+		rows, err := store.db.Query("EXPLAIN QUERY PLAN "+check.query, check.arguments...)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -62,8 +62,7 @@ func (s *Store) OptionSettled(ctx context.Context, instrument Instrument) (bool,
 	id, _ := (OptionExpiry{Instrument: instrument}).identity()
 	settled := false
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var kind, body string
-		err := tx.QueryRow(opReadEvent, s.accountID, id).Scan(&kind, &body)
+		kind, body, err := tx.repo.Event(id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -99,8 +98,7 @@ func (s *Store) rejectSettledOption(tx *storeTxn, instrument Instrument) error {
 		return nil
 	}
 	id, _ := (OptionExpiry{Instrument: instrument}).identity()
-	var kind, body string
-	err := tx.QueryRow(opReadEvent, s.accountID, id).Scan(&kind, &body)
+	_, _, err := tx.repo.Event(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -120,25 +118,20 @@ func (b *SharedAccountBorrow) OptionSettled(ctx context.Context, instrument Inst
 	return settled, err
 }
 
-func optionRows(tx *storeTxn, operation storageOperation, account string) ([]VirtualLot, error) {
-	rows, err := tx.Query(operation, account)
+// decodeLots decodes the payloads of a repository lot or position listing.
+func decodeLots(bodies []string, err error) ([]VirtualLot, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var lots []VirtualLot
-	for rows.Next() {
-		var body string
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
-		}
+	lots := make([]VirtualLot, 0, len(bodies))
+	for _, body := range bodies {
 		var lot VirtualLot
 		if err := json.Unmarshal([]byte(body), &lot); err != nil {
 			return nil, err
 		}
 		lots = append(lots, lot)
 	}
-	return lots, rows.Err()
+	return lots, nil
 }
 
 // ApplyOptionExpiry closes all attributed and actual positions atomically,
@@ -155,21 +148,7 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 		if err != nil || !fresh {
 			return err
 		}
-		rows, err := tx.Query(opListActiveOrders, s.accountID)
-		if err != nil {
-			return err
-		}
-		var ids []string
-		for rows.Next() {
-			var orderID string
-			if err := rows.Scan(&orderID); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, orderID)
-		}
-		err = rows.Err()
-		rows.Close()
+		ids, err := tx.repo.ActiveOrderIDs()
 		if err != nil {
 			return err
 		}
@@ -182,11 +161,11 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 				return errors.New("execution: pending or uncertain option order blocks expiry")
 			}
 		}
-		lots, err := optionRows(tx, opListActiveLots, s.accountID)
+		lots, err := decodeLots(tx.repo.ActiveLots())
 		if err != nil {
 			return err
 		}
-		external, err := optionRows(tx, opListExternalPositions, s.accountID)
+		external, err := decodeLots(tx.repo.ExternalPositions())
 		if err != nil {
 			return err
 		}
@@ -236,7 +215,7 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 				if err != nil {
 					return err
 				}
-				if _, err := tx.Exec(opPutExternalPosition, s.accountID, lot.Instrument.ID, lot.SignedSteps, b); err != nil {
+				if err := tx.repo.PutExternalPosition(lot.Instrument.ID, lot.SignedSteps, b); err != nil {
 					return err
 				}
 			}

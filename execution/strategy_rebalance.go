@@ -350,19 +350,12 @@ func (s *SharedAccount) restorePreparedRebalance(ctx context.Context, planID str
 		return result, err
 	}
 	err = s.store.commit(ctx, func(tx *storeTxn) error {
-		rows, err := tx.Query(opListPlanOrders, s.store.accountID, planID)
+		ids, err := tx.repo.PlanOrderIDs(planID)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			result.OrderIDs = append(result.OrderIDs, id)
-		}
-		return rows.Err()
+		result.OrderIDs = append(result.OrderIDs, ids...)
+		return nil
 	})
 	return result, err
 }

@@ -57,7 +57,7 @@ func (s *Store) RegisterAccountPolicy(ctx context.Context, p AccountPolicy) erro
 			return err
 		}
 		return s.commit(ctx, func(tx *storeTxn) error {
-			_, err := tx.Exec(opPutStrategyCheckpoint, s.accountID, "account-risk", "policy-v1", string(body))
+			err := tx.repo.PutStrategyCheckpoint("account-risk", "policy-v1", string(body))
 			return err
 		})
 	})

@@ -89,7 +89,7 @@ type historyRecordKey struct {
 	key  memoryKey
 }
 
-func (tx *storeTxn) memoryRecord(kind recordKind, key memoryKey) (memoryRecord, bool) {
+func (tx *memRepo) memoryRecord(kind recordKind, key memoryKey) (memoryRecord, bool) {
 	if r, ok := tx.memory.records[kind][key]; ok {
 		return r, true
 	}
@@ -117,7 +117,7 @@ func (tx *storeTxn) memoryRecord(kind recordKind, key memoryKey) (memoryRecord, 
 
 // visitHistory streams one decoded record at a time. Hot staged changes shadow
 // archived values, so every domain read sees the current account transaction.
-func (tx *storeTxn) visitHistory(kind recordKind, where string, args []any, visit func(memoryRecord)) {
+func (tx *memRepo) visitHistory(kind recordKind, where string, args []any, visit func(memoryRecord)) {
 	if tx.memory.history == nil || tx.recordErr != nil {
 		return
 	}
@@ -153,7 +153,7 @@ func (tx *storeTxn) visitHistory(kind recordKind, where string, args []any, visi
 	tx.recordErr = rows.Err()
 }
 
-func (tx *storeTxn) historyIndex(kind recordKind, column string, value any) string {
+func (tx *memRepo) historyIndex(kind recordKind, column string, value any) string {
 	if tx.memory.history == nil || tx.recordErr != nil {
 		return ""
 	}
@@ -166,7 +166,7 @@ func (tx *storeTxn) historyIndex(kind recordKind, column string, value any) stri
 	return id
 }
 
-func (tx *storeTxn) saveHistory() error {
+func (tx *memRepo) saveHistory() error {
 	if tx.recordErr != nil {
 		return tx.recordErr
 	}

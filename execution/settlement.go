@@ -63,8 +63,8 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 		if err := s.rejectSettledOption(tx, match.Instrument); err != nil {
 			return err
 		}
-		var planBody string
-		if err := tx.QueryRow(opReadPlan, s.accountID, match.PlanID).Scan(&planBody); err != nil {
+		planBody, err := tx.repo.Plan(match.PlanID)
+		if err != nil {
 			return err
 		}
 		var plan Plan
@@ -79,22 +79,22 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 		if match.AtMS < plan.DecisionMS || match.AtMS >= plan.ExpiresMS {
 			return errors.New("execution: internal plan expired")
 		}
-		var latest int64
-		if err := tx.QueryRow(opReadLatestSequence, s.accountID).Scan(&latest); err != nil {
+		latest, err := tx.repo.PlanSequence()
+		if err != nil {
 			return err
 		}
 		if latest != plan.Sequence {
 			return errors.New("execution: internal plan superseded")
 		}
-		var frozen bool
-		if err := tx.QueryRow(opReadAccountFrozen, s.accountID).Scan(&frozen); err != nil {
+		frozen, err := tx.repo.AccountFrozen()
+		if err != nil {
 			return err
 		}
 		if frozen {
 			return errors.New("execution: frozen account cannot internally match")
 		}
-		var uncertain int
-		if err := tx.QueryRow(opCountUncertainOrders, s.accountID, string(OrderUnknown), string(OrderSending), string(OrderCancelPending)).Scan(&uncertain); err != nil {
+		uncertain, err := tx.repo.CountUncertainOrders()
+		if err != nil {
 			return err
 		}
 		if uncertain > 0 {
@@ -102,8 +102,8 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 		}
 		var buy, sell EligibleIntent
 		for n, id := range []VirtualIntentID{match.BuyIntent, match.SellIntent} {
-			var intentBody string
-			if err := tx.QueryRow(opReadPlanIntentRuntime, s.accountID, string(id), s.accountID, match.PlanID, string(id)).Scan(&intentBody); err != nil {
+			intentBody, err := tx.repo.PlanIntentRuntime(match.PlanID, string(id))
+			if err != nil {
 				return err
 			}
 			var intent EligibleIntent
@@ -117,8 +117,8 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 			if err != nil {
 				return err
 			}
-			var allocated int64
-			if err := tx.QueryRow(opReadIntentConsumed, s.accountID, string(id), s.accountID, string(id)).Scan(&allocated); err != nil {
+			allocated, err := tx.repo.IntentConsumed(string(id))
+			if err != nil {
 				return err
 			}
 			if match.Steps > available-allocated {
@@ -163,7 +163,7 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match InternalMatch) (bo
 			if err := s.ledger(tx, LedgerEntry{EventID: match.ID, Kind: "InternalFill", Strategy: intent.Strategy, Lot: intent.Lot, QuantityDelta: delta, CashDelta: postingCash, RealizedPnL: realized, AtMS: match.AtMS}); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(opInsertInternalAllocation, s.accountID, match.ID, string(intent.ID), match.Steps); err != nil {
+			if err := tx.repo.InsertInternalAllocation(match.ID, string(intent.ID), match.Steps); err != nil {
 				return err
 			}
 			reclassified = reclassified.Add(cash)
@@ -215,30 +215,19 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 		if err != nil || !fresh {
 			return err
 		}
-		rows, err := tx.Query(opListActiveLots, s.accountID)
+		bodies, err := tx.repo.ActiveLots()
 		if err != nil {
 			return err
 		}
 		var lots []VirtualLot
-		for rows.Next() {
-			var b string
-			if err := rows.Scan(&b); err != nil {
-				rows.Close()
-				return err
-			}
+		for _, b := range bodies {
 			var lot VirtualLot
 			if err := json.Unmarshal([]byte(b), &lot); err != nil {
-				rows.Close()
 				return err
 			}
 			if lot.Instrument.ID == event.Instrument.ID {
 				lots = append(lots, lot)
 			}
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
 		}
 		assigned := dnum.Zero
 		for _, lot := range lots {
@@ -263,8 +252,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 			}
 			assigned = assigned.Add(amount)
 		}
-		var externalBody string
-		err = tx.QueryRow(opReadExternalPosition, s.accountID, event.Instrument.ID).Scan(&externalBody)
+		externalBody, err := tx.repo.ExternalPosition(event.Instrument.ID)
 		if err == nil {
 			var external VirtualLot
 			if err := json.Unmarshal([]byte(externalBody), &external); err != nil {
@@ -285,7 +273,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 				if err != nil {
 					return err
 				}
-				if _, err := tx.Exec(opPutExternalPosition, s.accountID, event.Instrument.ID, external.SignedSteps, externalBody); err != nil {
+				if err := tx.repo.PutExternalPosition(event.Instrument.ID, external.SignedSteps, externalBody); err != nil {
 					return err
 				}
 				if err := s.addCashIn(tx, currency, "", amount); err != nil {
@@ -365,8 +353,7 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 			return err
 		}
 		external := VirtualLot{ID: VirtualLotID(event.Instrument.ID), Instrument: event.Instrument}
-		var b string
-		err = tx.QueryRow(opReadExternalPosition, s.accountID, event.Instrument.ID).Scan(&b)
+		b, err := tx.repo.ExternalPosition(event.Instrument.ID)
 		if err == nil {
 			if err := json.Unmarshal([]byte(b), &external); err != nil {
 				return err
@@ -406,7 +393,7 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(opPutExternalPosition, s.accountID, event.Instrument.ID, external.SignedSteps, b); err != nil {
+		if err := tx.repo.PutExternalPosition(event.Instrument.ID, external.SignedSteps, b); err != nil {
 			return err
 		}
 		if err := s.addCashIn(tx, currency, "", tradeCash(event.Instrument, event.Side, notional, virtualRealized, event.Fee)); err != nil {
@@ -482,69 +469,56 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		if err != nil || !fresh {
 			return err
 		}
-		var value string
-		if err := tx.QueryRow(opReadAccountCash, s.accountID).Scan(&value); err != nil {
-			return err
-		}
-		cash, err := dnum.NewFromString(value)
+		cash, err := tx.repo.AccountCash()
 		if err != nil {
 			return err
 		}
 		if !cash.Equal(event.AccountCash) {
 			return ErrReconciliationCashMismatch
 		}
-		rows, err := tx.Query(opListReconciliationPositions, s.accountID)
+		bodies, err := tx.repo.ActualPositions()
 		if err != nil {
 			return err
 		}
 		seen := make(map[string]bool)
-		for rows.Next() {
-			var b string
-			if err := rows.Scan(&b); err != nil {
-				rows.Close()
-				return err
-			}
+		for _, b := range bodies {
 			var position VirtualLot
 			if err := json.Unmarshal([]byte(b), &position); err != nil {
-				rows.Close()
 				return err
 			}
 			if event.Positions[position.Instrument.ID] != position.SignedSteps {
-				rows.Close()
 				return ErrReconciliationPositionMismatch
 			}
 			seen[position.Instrument.ID] = true
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
 		}
 		for id, n := range event.Positions {
 			if !seen[id] && n != 0 {
 				return errors.New("execution: unexplained venue position")
 			}
 		}
-		var blocked int
+		var blocked int64
 		present, err := tableExists(tx, "exec_migration")
 		if err != nil {
 			return err
 		}
 		if present {
-			if err := tx.QueryRow(opCountPendingMigrations, s.accountID).Scan(&blocked); err != nil {
+			blocked, err = tx.repo.CountPendingMigrations()
+			if err != nil {
 				return err
 			}
 		}
 		if blocked > 0 {
 			return errors.New("execution: pending legacy migration blocks reconciliation")
 		}
-		if err := tx.QueryRow(opCountExternalPositions, s.accountID).Scan(&blocked); err != nil {
+		blocked, err = tx.repo.CountExternalPositions()
+		if err != nil {
 			return err
 		}
 		if blocked > 0 {
 			return errors.New("execution: unassigned open position requires explicit attribution")
 		}
-		if err := tx.QueryRow(opCountUncertainOrders, s.accountID, string(OrderUnknown), string(OrderSending), string(OrderCancelPending)).Scan(&blocked); err != nil {
+		blocked, err = tx.repo.CountUncertainOrders()
+		if err != nil {
 			return err
 		}
 		if blocked > 0 {

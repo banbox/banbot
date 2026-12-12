@@ -204,8 +204,8 @@ func (s *Store) validateExternalRecoveryBaseline(ctx context.Context, events []E
 			if event.AtMS > floor {
 				continue
 			}
-			var kind, body string
-			if err := tx.QueryRow(opReadEvent, s.accountID, event.ID).Scan(&kind, &body); err != nil {
+			_, _, err := tx.repo.Event(event.ID)
+			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return errors.New("execution: unseen external trade predates the financial baseline; manual recovery required")
 				}

@@ -44,6 +44,12 @@ carrying `Rejected`. Nothing was sent for it, no fill can contradict it and no
 repair follows. Members with fills, live venue orders, reservations or exits
 are never cancelled.
 
+## Order state transitions
+
+Every write of an order state goes through `orderStep` (`orderfsm.go`), including recovery. An event the table
+does not accept in the order's state (for example a fill for a `Prepared` or `Rejected` order) returns
+`*IllegalTransitionError` and the enclosing transaction rolls back; nothing is consumed or advanced.
+
 ## Incident procedure
 
 1. Stop new strategy submissions for the affected physical account and stop

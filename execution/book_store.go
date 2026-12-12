@@ -78,8 +78,7 @@ type storeBookBackend struct {
 }
 
 func (k *storeBookBackend) read(name string, into any) (bool, error) {
-	var body string
-	err := k.tx.QueryRow(opReadStrategyCheckpoint, k.s.accountID, bookStrategy, name).Scan(&body)
+	body, err := k.tx.repo.StrategyCheckpoint(bookStrategy, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -94,7 +93,7 @@ func (k *storeBookBackend) write(name string, value any) error {
 	if err != nil {
 		return err
 	}
-	_, err = k.tx.Exec(opPutStrategyCheckpoint, k.s.accountID, bookStrategy, name, body)
+	err = k.tx.repo.PutStrategyCheckpoint(StrategyID(bookStrategy), name, body)
 	return err
 }
 
@@ -135,26 +134,17 @@ func (k *storeBookBackend) loadDays() (map[string]int32, error) {
 func (k *storeBookBackend) page(prefix string, each func(body string) error) error {
 	after := ""
 	for {
-		rows, err := k.tx.Query(opListStrategyCheckpointPage, k.s.accountID, bookStrategy, prefix, after, 256)
+		rows, err := k.tx.repo.StrategyCheckpointPage(bookStrategy, prefix, after, 256)
 		if err != nil {
 			return err
 		}
-		n := 0
-		var bodies []string
-		for rows.Next() {
-			var name, body string
-			if err := rows.Scan(&name, &body); err != nil {
-				rows.Close()
-				return err
-			}
-			after = name
-			bodies = append(bodies, body)
-			n++
+		n := len(rows)
+		if n > 0 {
+			after = rows[n-1].Name
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
+		bodies := make([]string, n)
+		for i, r := range rows {
+			bodies[i] = r.Payload
 		}
 		for _, body := range bodies {
 			if err := each(body); err != nil {
@@ -195,12 +185,12 @@ func (k *storeBookBackend) loadAll(b *Book) error {
 // txBook returns the account's Book bound to the transaction. Records load on demand and are written back
 // by bookFlush, so a rolled-back transaction leaves no trace.
 func (s *Store) txBook(tx *storeTxn) *Book {
-	if tx.book == nil {
+	if tx.bk.book == nil {
 		b, _ := NewBook(BookOptions{Base: s.key.SettlementDomain, NoDedup: true})
 		b.backend = &storeBookBackend{s: s, tx: tx}
-		tx.book = b
+		tx.bk.book = b
 	}
-	return tx.book
+	return tx.bk.book
 }
 
 func (s *Store) txBookFor(tx *storeTxn, inst Instrument) (*Book, *bookInst, error) {
@@ -220,7 +210,7 @@ func (s *Store) txBookFor(tx *storeTxn, inst Instrument) (*Book, *bookInst, erro
 
 // bookFlush writes the Book records changed since the last flush and the journal entries of the event.
 func (s *Store) bookFlush(tx *storeTxn) error {
-	b := tx.book
+	b := tx.bk.book
 	if b == nil {
 		return nil
 	}
@@ -256,8 +246,8 @@ func (s *Store) bookFlush(tx *storeTxn) error {
 	b.dirty.pos, b.dirty.cash, b.dirty.order, b.dirty.recv, b.dirty.days = nil, nil, nil, nil, false
 	for n := range b.pending {
 		e := b.pending[n]
-		e.Seq = tx.bookSeq
-		tx.bookSeq++
+		e.Seq = tx.bk.seq
+		tx.bk.seq++
 		if err := k.write(fmt.Sprintf("jnl/%s/%04d", e.EventID, e.Seq), e); err != nil {
 			return err
 		}
@@ -266,10 +256,48 @@ func (s *Store) bookFlush(tx *storeTxn) error {
 	return nil
 }
 
-// bookEventStart scopes the Book postings of one store event.
-func (tx *storeTxn) bookEventStart(id, kind string) {
-	tx.event, tx.eventKind, tx.eventAt = id, kind, 0
-	tx.bookCash, tx.bookSynced, tx.bookSeq, tx.bookCashFx = dnum.Zero, nil, 0, nil
+// bookSession is the Book posting state of the store event in progress: the Book bound to the transaction, the
+// event scope its entries carry, and what a detailed trade already posted so that the account-cash and
+// position syncs post only the remainder. The accounting rules themselves live in Book; the session only
+// tracks the event boundary and never reaches the repository except through the Book's backend.
+type bookSession struct {
+	book      *Book
+	event     string
+	eventKind string
+	eventAt   int64
+	cash      dnum.Dec            // already posted to the Book's settlement-domain cash by a detailed trade
+	synced    map[string]bool     // instruments whose Book position the event already updated
+	seq       int                 // next journal sequence of the event
+	cashFx    map[string]dnum.Dec // the same for currencies other than the settlement domain
+}
+
+// start scopes the Book postings of one store event.
+func (k *bookSession) start(id, kind string) {
+	k.event, k.eventKind, k.eventAt = id, kind, 0
+	k.cash, k.synced, k.seq, k.cashFx = dnum.Zero, nil, 0, nil
+}
+
+// posted records cash a detailed Book trade already booked, so the account-cash sync skips it.
+func (k *bookSession) posted(domain, currency string, amount dnum.Dec) {
+	if currency == domain {
+		k.cash = k.cash.Add(amount)
+		return
+	}
+	if amount.IsZero() {
+		return
+	}
+	if k.cashFx == nil {
+		k.cashFx = make(map[string]dnum.Dec)
+	}
+	k.cashFx[currency] = k.cashFx[currency].Add(amount)
+}
+
+// markSynced notes that the event already restated the Book position of the instrument.
+func (k *bookSession) markSynced(id string) {
+	if k.synced == nil {
+		k.synced = make(map[string]bool)
+	}
+	k.synced[id] = true
 }
 
 // bookFill posts a real-account fill to the Book: buckets, basis, itemised fee, settled / unsettled cash.
@@ -288,8 +316,8 @@ func (s *Store) bookFill(tx *storeTxn, order StoredOrder, report FillReport, ste
 	if report.Offset != 0 {
 		offset = report.Offset
 	}
-	tx.eventAt = report.AtMS
-	b.begin(tx.event, "Trade", report.AtMS)
+	tx.bk.eventAt = report.AtMS
+	b.begin(tx.bk.event, "Trade", report.AtMS)
 	trade := Trade{ID: report.EventID, Instrument: bi.ID, Side: order.Intent.Side, Offset: offset, Steps: steps, Price: report.Price,
 		Cost: cost, Accrued: accrued, Fee: &fees, AtMS: report.AtMS, Venue: true}
 	if order.Intent.Instrument.IsOption() {
@@ -300,11 +328,8 @@ func (s *Store) bookFill(tx *storeTxn, order StoredOrder, report FillReport, ste
 		return res, err
 	}
 	b.commit()
-	tx.postedBookCash(s.key.SettlementDomain, bi.SettlementCurrency, res.Cash)
-	if tx.bookSynced == nil {
-		tx.bookSynced = make(map[string]bool)
-	}
-	tx.bookSynced[bi.ID] = true
+	tx.bk.posted(s.key.SettlementDomain, bi.SettlementCurrency, res.Cash)
+	tx.bk.markSynced(bi.ID)
 	return res, s.bookFlush(tx)
 }
 
@@ -314,13 +339,13 @@ func (s *Store) bookFill(tx *storeTxn, order StoredOrder, report FillReport, ste
 // The actual position of a two-sided (hedged) instrument is restated from the Book: both sides with their
 // open notionals, the net quantity, and the gross basis.
 func (s *Store) bookSyncPosition(tx *storeTxn, position *VirtualLot) error {
-	synced := tx.bookSynced[position.Instrument.ID]
+	synced := tx.bk.synced[position.Instrument.ID]
 	b, bi, err := s.txBookFor(tx, position.Instrument)
 	if err != nil {
 		return err
 	}
 	if !synced {
-		b.begin(tx.event, tx.eventKind, tx.eventAt)
+		b.begin(tx.bk.event, tx.bk.eventKind, tx.bk.eventAt)
 		if err := b.syncNet(bi, position.SignedSteps, position.CostBasis); err != nil {
 			b.rollback()
 			return err
@@ -345,13 +370,13 @@ func (s *Store) bookSyncPosition(tx *storeTxn, position *VirtualLot) error {
 // bookSyncCash posts to the Book whatever part of an event's account cash change was not already posted by
 // a detailed trade, so that the Book's cash in the settlement domain always equals the account cash.
 func (s *Store) bookSyncCash(tx *storeTxn, delta dnum.Dec) error {
-	rest := delta.Sub(tx.bookCash)
-	tx.bookCash, tx.bookSynced = dnum.Zero, nil
+	rest := delta.Sub(tx.bk.cash)
+	tx.bk.cash, tx.bk.synced = dnum.Zero, nil
 	if rest.IsZero() {
 		return nil
 	}
 	b := s.txBook(tx)
-	b.begin(tx.event, tx.eventKind, tx.eventAt)
+	b.begin(tx.bk.event, tx.bk.eventKind, tx.bk.eventAt)
 	if _, _, err := b.credit(s.key.SettlementDomain, rest, 0, ""); err != nil {
 		b.rollback()
 		return err
@@ -392,8 +417,8 @@ func (s *Store) bookVenueTrade(tx *storeTxn, inst Instrument, id string, side Or
 	if err != nil {
 		return res, err
 	}
-	tx.eventAt = atMS
-	b.begin(tx.event, "Trade", atMS)
+	tx.bk.eventAt = atMS
+	b.begin(tx.bk.event, "Trade", atMS)
 	trade := Trade{ID: id, Instrument: bi.ID, Side: side, Offset: offset, Steps: steps, Price: price, Cost: cost,
 		Fee: &FeeBreakdown{Currency: bi.SettlementCurrency, Total: fee, Commission: fee}, AtMS: atMS, Venue: true}
 	if err := b.trade(&trade, &res); err != nil {
@@ -401,11 +426,8 @@ func (s *Store) bookVenueTrade(tx *storeTxn, inst Instrument, id string, side Or
 		return res, err
 	}
 	b.commit()
-	tx.postedBookCash(s.key.SettlementDomain, bi.SettlementCurrency, res.Cash)
-	if tx.bookSynced == nil {
-		tx.bookSynced = make(map[string]bool)
-	}
-	tx.bookSynced[bi.ID] = true
+	tx.bk.posted(s.key.SettlementDomain, bi.SettlementCurrency, res.Cash)
+	tx.bk.markSynced(bi.ID)
 	return res, s.bookFlush(tx)
 }
 
@@ -478,28 +500,17 @@ func (s *Store) BookView(ctx context.Context, fn func(*Book) error) error {
 		if err := b.Register(bound...); err != nil {
 			return err
 		}
-		rows, err := tx.Query(opListActualPositions, s.accountID)
+		bodys, err := tx.repo.ActualPositions()
 		if err != nil {
 			return err
 		}
 		var held []Instrument
-		for rows.Next() {
-			var body string
-			if err := rows.Scan(&body); err != nil {
-				rows.Close()
-				return err
-			}
+		for _, body := range bodys {
 			var position VirtualLot
 			if err := json.Unmarshal([]byte(body), &position); err != nil {
-				rows.Close()
 				return err
 			}
 			held = append(held, position.Instrument)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
 		}
 		for _, inst := range held {
 			if _, ok := b.insts[inst.ID]; ok {
@@ -529,26 +540,21 @@ func (s *Store) BookJournalPage(ctx context.Context, cursor string, limit int) (
 	next := ""
 	err := s.commit(ctx, func(tx *storeTxn) error {
 		entries, next = entries[:0], ""
-		rows, err := tx.Query(opListStrategyCheckpointPage, s.accountID, bookStrategy, "jnl/", cursor, limit)
+		rows, err := tx.repo.StrategyCheckpointPage(bookStrategy, "jnl/", cursor, limit)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var name, body string
-			if err := rows.Scan(&name, &body); err != nil {
-				return err
-			}
+		for _, row := range rows {
 			var e BookEntry
-			if err := json.Unmarshal([]byte(body), &e); err != nil {
+			if err := json.Unmarshal([]byte(row.Payload), &e); err != nil {
 				return err
 			}
-			entries, next = append(entries, e), name
+			entries, next = append(entries, e), row.Name
 		}
 		if len(entries) < limit {
 			next = ""
 		}
-		return rows.Err()
+		return nil
 	})
 	return entries, next, err
 }
