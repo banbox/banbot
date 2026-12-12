@@ -13,9 +13,9 @@ import (
 
 func TestBacktestSignalLogPublication(t *testing.T) {
 	for _, scenario := range []struct {
-		name                       string
-		record, optimize bool
-		complete, failOutput       bool
+		name                 string
+		record, optimize     bool
+		complete, failOutput bool
 	}{
 		{name: "disabled"},
 		{name: "report", record: true, complete: true},

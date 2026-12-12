@@ -163,7 +163,9 @@ func copyWindow(rows []*orm.DataSeries) []*orm.DataSeries {
 }
 
 // barCacheRef is shared by a dependency set and all its per-market views.
-type barCacheRef struct{ cache atomic.Pointer[BarWindowCache] }
+type barCacheRef struct {
+	cache atomic.Pointer[BarWindowCache]
+}
 
 // SetBarCache installs the history window cache of the runtime (nil removes it). Back-test replay and warm-up
 // reads of the runtime go through it.
