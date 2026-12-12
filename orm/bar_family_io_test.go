@@ -309,11 +309,12 @@ func TestQuestInsertUsesFamilyColumnsAndNulls(t *testing.T) {
 			}
 		}
 		// The PostgreSQL COPY source yields the same columns and values.
-		src := &iterForAddOHLCVSeriesPg{rows: []*DataSeries{row}, fam: fam, fields: fam.insertColumns("time", []string{"my_ext"})[2:]}
+		src := &seriesRowSource{rows: []*DataSeries{row}, fam: fam, fields: fam.insertColumns("time", []string{"my_ext"})[2:]}
 		if !src.Next() {
 			t.Fatal("empty copy source")
 		}
-		vals, _ := src.Values()
+		vals := make([]any, len(cols))
+		src.Fill(vals)
 		if len(vals) != len(cols) || vals[0] != ins.ID || vals[1] != int64(60_000) || !reflect.DeepEqual(vals[2:], gotArgs[2:]) {
 			t.Fatalf("%s: copy values = %v, want %v", name, vals, gotArgs)
 		}

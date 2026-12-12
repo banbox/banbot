@@ -1470,47 +1470,12 @@ func (q *Queries) insertOHLCVRowsLockedContext(ctx context.Context, fam *BarFami
 	if !q.isQuestDB() {
 		return q.insertOHLCVSeriesPgContext(ctx, fam, timeFrame, rows)
 	}
-	tblName := fam.Table(timeFrame)
-	fields := klineExtraFields(fam, rows)
-	cols := fam.insertColumns("ts", fields)
-	colsPerRow := len(cols)
-	const batchRows = 500
-	var total int64
-	for i := 0; i < len(rows); i += batchRows {
-		j := min(len(rows), i+batchRows)
-		var b strings.Builder
-		b.WriteString("insert into ")
-		b.WriteString(quoteIdent(tblName))
-		b.WriteString(" (")
-		b.WriteString(strings.Join(quoteSeriesFields(cols), ", "))
-		b.WriteString(") values ")
-		args := make([]any, 0, (j-i)*colsPerRow)
-		for k := i; k < j; k++ {
-			if k > i {
-				b.WriteByte(',')
-			}
-			p := (k-i)*colsPerRow + 1
-			b.WriteByte('(')
-			for col := 0; col < colsPerRow; col++ {
-				if col > 0 {
-					b.WriteByte(',')
-				}
-				b.WriteString(fmt.Sprintf("$%d", p+col))
-			}
-			b.WriteByte(')')
-			vals := rows[k]
-			args = append(args, vals.Sid, time.UnixMilli(vals.TimeMS).UTC())
-			for _, field := range cols[2:] {
-				args = append(args, fam.writeValue(vals.Values, field))
-			}
-		}
-		_, err := q.db.Exec(ctx, b.String(), args...)
-		if err != nil {
-			return total, NewDbErr(core.ErrDbExecFail, err)
-		}
-		total += int64(j - i)
+	req := klineBulkInsert(fam, timeFrame, rows, true)
+	n, err := q.backend().BulkInsert(ctx, q, req)
+	if err != nil {
+		return n, NewDbErr(core.ErrDbExecFail, err)
 	}
-	return total, nil
+	return n, nil
 }
 
 // SubQueries exposes the pgx.Tx method set even when its underlying handle
@@ -1580,12 +1545,8 @@ func insertOHLCVSeriesPgTx(db DBTX, fam *BarFamily, timeFrame string, rows []*Da
 }
 
 func insertOHLCVSeriesPgTxContext(ctx context.Context, db DBTX, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	tblName := fam.Table(timeFrame)
-	fields := klineExtraFields(fam, rows)
-	cols := fam.insertColumns("time", fields)
-	newSrc := func() *iterForAddOHLCVSeriesPg {
-		return &iterForAddOHLCVSeriesPg{rows: rows, fam: fam, fields: cols[2:]}
-	}
+	req := klineBulkInsert(fam, timeFrame, rows, false)
+	tblName := req.Table
 	const savepoint = "banbot_kline_copy"
 	if _, err := db.Exec(ctx, "SAVEPOINT "+savepoint); err != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, err)
@@ -1600,7 +1561,7 @@ func insertOHLCVSeriesPgTxContext(ctx context.Context, db DBTX, fam *BarFamily, 
 			}
 		}
 	}()
-	n, err := db.CopyFrom(ctx, pgx.Identifier{tblName}, cols, newSrc())
+	n, err := pgCopyRows(ctx, db, req)
 	if err != nil {
 		if canceled := ctx.Err(); canceled != nil {
 			return 0, NewDbErr(core.ErrDbExecFail, canceled)
@@ -1615,7 +1576,7 @@ func insertOHLCVSeriesPgTxContext(ctx context.Context, db DBTX, fam *BarFamily, 
 		if _, delErr := db.Exec(ctx, sql, rows[0].Sid, startMS, endMS); delErr != nil {
 			return 0, NewDbErr(core.ErrDbExecFail, delErr)
 		}
-		n, err = db.CopyFrom(ctx, pgx.Identifier{tblName}, cols, newSrc())
+		n, err = pgCopyRows(ctx, db, req)
 		if err != nil {
 			return 0, NewDbErr(core.ErrDbExecFail, err)
 		}
@@ -1794,28 +1755,61 @@ func normalizeOHLCVSeries(rows []*DataSeries, sid int32) ([]*DataSeries, *errs.E
 	return values, nil
 }
 
-type iterForAddOHLCVSeriesPg struct {
+// seriesRowSource streams DataSeries rows as the values of a bar table write: sid, the time column, then the
+// family and extension columns. Missing values are NULL (zero for ZeroFill columns, see BarFamily.writeValue).
+type seriesRowSource struct {
 	rows   []*DataSeries
 	fam    *BarFamily
 	fields []string // the family columns followed by the extension columns of the batch
+	asTime bool     // the time column is a time.Time (QuestDB) instead of unix milliseconds (PG)
 	idx    int
 }
 
-func (r *iterForAddOHLCVSeriesPg) Next() bool {
+func (r *seriesRowSource) Next() bool {
 	r.idx++
 	return r.idx <= len(r.rows)
 }
 
-func (r *iterForAddOHLCVSeriesPg) Values() ([]interface{}, error) {
+func (r *seriesRowSource) Fill(dst []any) {
 	row := r.rows[r.idx-1]
-	values := make([]interface{}, 0, 2+len(r.fields))
-	values = append(values, row.Sid, row.TimeMS)
-	for _, field := range r.fields {
-		values = append(values, r.fam.writeValue(row.Values, field))
+	dst[0] = row.Sid
+	if r.asTime {
+		dst[1] = time.UnixMilli(row.TimeMS).UTC()
+	} else {
+		dst[1] = row.TimeMS
 	}
-	return values, nil
+	for i, field := range r.fields {
+		dst[2+i] = r.fam.writeValue(row.Values, field)
+	}
 }
 
-func (r *iterForAddOHLCVSeriesPg) Err() error {
-	return nil
+func (r *seriesRowSource) Err() error { return nil }
+
+// klineBulkInsert is the bulk write of rows into the table of fam at timeFrame. QuestDB tables deduplicate on
+// (sid, ts), so rewriting rows is harmless and a failed ILP request may fall back to INSERT.
+func klineBulkInsert(fam *BarFamily, timeFrame string, rows []*DataSeries, quest bool) *BulkInsert {
+	timeCol := "time"
+	if quest {
+		timeCol = "ts"
+	}
+	fields := klineExtraFields(fam, rows)
+	cols := fam.insertColumns(timeCol, fields)
+	types := make([]ColType, len(cols))
+	types[0], types[1] = ColInt32, ColInt64
+	if quest {
+		types[1] = ColTimestamp
+	}
+	for i, name := range cols[2:] {
+		if def, ok := fam.Field(name); ok {
+			if def.Type == "int" {
+				types[2+i] = ColInt64
+			} else {
+				types[2+i] = ColFloat64
+			}
+		}
+	}
+	return &BulkInsert{
+		Table: fam.Table(timeFrame), Cols: cols, Types: types, TimeCol: 1, Idempotent: quest,
+		Source: func() RowSource { return &seriesRowSource{rows: rows, fam: fam, fields: cols[2:], asTime: quest} },
+	}
 }
