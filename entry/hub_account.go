@@ -295,7 +295,7 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled bool, newVenue 
 		if err != nil {
 			return binding, err
 		}
-		if os.Getenv("BANBOT_LIFECYCLE") != "off" {
+		if !robotLifecycleOff() {
 			journal = lifecycle.Open(filepath.Join(directory, "lifecycle.json"))
 			journal.Record("startup", "started")
 		}

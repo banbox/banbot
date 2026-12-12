@@ -52,7 +52,7 @@ func newStrategyBacktestCommand(factory FactorSinkFactory) *cobra.Command {
 			return err
 		}
 		return nil
-	}, true, bindOut, bindTimeRange, bindTimeStart, bindTimeEnd, bindStakeAmount, bindPairs, bindProgress, bindSeparate, bindBTStrict)
+	}, true, bindOut, bindTimeRange, bindTimeStart, bindTimeEnd, bindStakeAmount, bindPairs, bindProgress, bindSeparate, bindBTStrict, bindOrderLifecycle)
 	command.Flags().StringVar(&mode, "mode", "", "override factor execution.mode: weights or events (default: YAML mode, then events)")
 	return command
 }

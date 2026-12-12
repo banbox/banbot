@@ -3,6 +3,8 @@ package opt
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -35,6 +37,21 @@ import (
 
 type FuncOptTask func(params map[string]float64) (float64, *errs.Error)
 
+// optSettings are the process-level controls of an optimize run, resolved once from the command arguments.
+type optSettings struct {
+	workbench    *WorkbenchOptions // Web workbench task; nil for plain CLI runs
+	dataPrepared bool              // the parent process already warmed the kline data
+	seed         int64             // seed of the goptuna samplers
+}
+
+func newOptSettings(args *config.CmdArgs) (optSettings, *errs.Error) {
+	workbench, err := ParseWorkbenchSpec(args.WorkbenchSpec)
+	if err != nil {
+		return optSettings{}, err
+	}
+	return optSettings{workbench: workbench, dataPrepared: args.OptDataPrepared, seed: args.SamplerSeed}, nil
+}
+
 /*
 RunBTOverOpt
 Backtesting mode based on continuous parameter tuning. Approach the real situation and avoid using future information to adjust parameters for backtesting.
@@ -45,10 +62,7 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	if err != nil || t == nil {
 		return err
 	}
-	workbench, err := workbenchOptions()
-	if err != nil {
-		return err
-	}
+	workbench := t.settings.workbench
 	var lastWal map[string]float64
 	var lastRes *BTResult
 	var lastOrders []*ormo.InOutOrder
@@ -295,9 +309,20 @@ func btOptHash(args *config.CmdArgs, snapshot *config.Snapshot) string {
 }
 
 func pickFromExists(path string, picker, pairPicker string, sources []*config.RunPolicyConfig) (string, *errs.Error) {
-	paths, err_ := utils.GetFilesWithPrefix(path)
+	found, err_ := utils.GetFilesWithPrefix(path)
 	if err_ != nil {
 		return "", errs.New(errs.CodeIOReadFail, err_)
+	}
+	// Only logs with their structured trials count as a cache; a log without them is optimized again.
+	paths := make([]string, 0, len(found))
+	for _, item := range found {
+		if strings.HasSuffix(item, TrialFileSuffix) {
+			continue
+		}
+		if _, statErr := os.Stat(item + TrialFileSuffix); statErr != nil {
+			return "", nil
+		}
+		paths = append(paths, item)
 	}
 	if len(paths) == 0 {
 		return "", nil
@@ -347,7 +372,11 @@ func RunOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 	if snapshot == nil || snapshot.View() == nil || factory == nil {
 		return errs.NewMsg(errs.CodeParamInvalid, "optimization requires a runtime snapshot and backtest factory")
 	}
-	cfgStr, err := runOptimize(args, snapshot, factory, 0)
+	set, err := newOptSettings(args)
+	if err != nil {
+		return err
+	}
+	cfgStr, err := runOptimize(args, set, snapshot, factory, 0)
 	if err != nil {
 		return err
 	}
@@ -355,7 +384,7 @@ func RunOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 	return nil
 }
 
-func runOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory, minScore float64) (string, *errs.Error) {
+func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Snapshot, factory BacktestFactory, minScore float64) (string, *errs.Error) {
 	var err *errs.Error
 	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || factory == nil {
 		return "", errs.NewMsg(errs.CodeParamInvalid, "optimization requires a runtime snapshot and backtest factory")
@@ -366,7 +395,7 @@ func runOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 	if len(allPairs) == 0 {
 		return "", errs.NewMsg(errs.CodeParamInvalid, "optimization snapshot requires pairs")
 	}
-	if os.Getenv(optDataPreparedEnv) != "1" {
+	if !set.dataPrepared {
 		if err = prepareOptimizeData(snapshot, factory); err != nil {
 			return "", err
 		}
@@ -376,20 +405,20 @@ func runOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 	groups := clonePolicies(cfg.RunPolicy)
 	if len(groups) <= 1 || args.Concur <= 1 {
 		logOuts = append(logOuts, args.OutPath)
-		file, err_ := os.Create(args.OutPath)
+		tl, err_ := createOptLog(args.OutPath)
 		if err_ != nil {
 			return "", errs.New(errs.CodeIOWriteFail, err_)
 		}
 		for _, gp := range groups {
 			// Bayesian optimization is carried out separately for each strategy, long and short, to find the best parameters
 			// 针对每个策略、多空单独进行贝叶斯优化，寻找最佳参数
-			err = optAndPrint(gp.Clone(), args, snapshot, factory, allPairs, file)
+			err = optAndPrint(gp.Clone(), args, set, snapshot, factory, allPairs, tl)
 			if err != nil {
-				file.Close()
+				tl.Close()
 				return "", err
 			}
 		}
-		file.Close()
+		tl.Close()
 		sortOptLogs(args.OutPath)
 		if len(groups) == 1 {
 			sourceHints = map[string]*config.RunPolicyConfig{args.OutPath: groups[0]}
@@ -398,7 +427,7 @@ func runOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 		// Multi-process execution to improve speed.
 		// 多进程执行，提高速度。
 		log.Warn("running optimize", zap.Int("num", len(groups)), zap.Int("rounds", args.OptRounds))
-		cmds, cleanup, cmdErr := optimizeChildBaseArgs(args)
+		cmds, cleanup, cmdErr := optimizeChildBaseArgs(args, set)
 		if cmdErr != nil {
 			return "", cmdErr
 		}
@@ -436,7 +465,6 @@ func runOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 				return errs.New(errs.CodeRunTime, err_)
 			}
 			cmd := exec.Command(excPath, curCmds...)
-			cmd.Env = append(os.Environ(), optDataPreparedEnv+"=1")
 			cmd.Stdout = &out
 			cmd.Stderr = &out
 			err_ = cmd.Run()
@@ -453,7 +481,17 @@ func runOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory Backte
 	return collectOptLogWithHints(logOuts, minScore, args.Picker, args.PairPicker, groups, sourceHints)
 }
 
-const optDataPreparedEnv = "BANBOT_OPT_DATA_PREPARED"
+// createOptLog creates (truncating) an optimize log and drops the trial rows of an earlier run next to it.
+func createOptLog(path string) (*optLog, error) {
+	if err := os.Remove(path + TrialFileSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		return nil, err
+	}
+	return &optLog{File: file, detail: filepath.Join(filepath.Dir(path), "detail")}, nil
+}
 
 type optimizeChildConfig struct {
 	TimeStart     string                    `yaml:"time_start"`
@@ -510,8 +548,8 @@ func indexedLogSourceHints(basePath string, paths []string, sources []*config.Ru
 }
 
 func optimizeChildArgs(base []string, configPath, outPath string) []string {
-	args := append(slices.Clone(base), "-config", configPath)
-	return append(args, "-out", outPath)
+	args := append(slices.Clone(base), "--config", configPath)
+	return append(args, "--out", outPath)
 }
 
 func marshalOptimizeChildConfig(args *config.CmdArgs, pol *config.RunPolicyConfig, startStr, endStr string) ([]byte, error) {
@@ -538,44 +576,71 @@ func marshalOptimizeChildConfig(args *config.CmdArgs, pol *config.RunPolicyConfi
 	return core.MarshalYaml(cfg)
 }
 
-func optimizeChildBaseArgs(args *config.CmdArgs) ([]string, func(), *errs.Error) {
-	cmds := []string{"optimize", "-opt-rounds", strconv.Itoa(args.OptRounds), "-sampler", args.Sampler}
+// optimizeChildBaseArgs builds the flags every child optimize process receives. The parent has already warmed the
+// data (--data-prepared) and hands the workbench settings over as a spec file (--workbench-spec @file); neither
+// travels through the environment.
+func optimizeChildBaseArgs(args *config.CmdArgs, set optSettings) ([]string, func(), *errs.Error) {
+	cmds := []string{"optimize", "--opt-rounds", strconv.Itoa(args.OptRounds), "--sampler", args.Sampler,
+		"--sampler-seed", strconv.FormatInt(set.seed, 10), "--data-prepared"}
 	if args.EachPairs {
-		cmds = append(cmds, "-each-pairs")
+		cmds = append(cmds, "--each-pairs")
 	}
 	if args.NoDefault {
-		cmds = append(cmds, "-no-default")
+		cmds = append(cmds, "--no-default")
 	}
 	if args.BTStrictSet {
-		cmds = append(cmds, "-bt-strict="+strconv.FormatBool(args.BTStrict))
+		cmds = append(cmds, "--bt-strict="+strconv.FormatBool(args.BTStrict))
 	}
 	if args.DataDir != "" {
-		cmds = append(cmds, "-datadir", args.DataDir)
+		cmds = append(cmds, "--datadir", args.DataDir)
 	}
 	for _, path := range args.Configs {
-		cmds = append(cmds, "-config", path)
+		cmds = append(cmds, "--config", path)
 	}
-	cleanup := func() {}
-	if args.ConfigData != "" {
-		file, err := os.CreateTemp("", "ban_opt_parent_config")
-		if err != nil {
-			return nil, cleanup, errs.New(errs.CodeIOWriteFail, err)
+	var temps []string
+	cleanup := func() {
+		for _, path := range temps {
+			_ = os.Remove(path)
 		}
-		path := file.Name()
-		cleanup = func() { _ = os.Remove(path) }
-		if _, err = file.WriteString(args.ConfigData); err != nil {
+	}
+	writeTemp := func(pattern string, data []byte) (string, *errs.Error) {
+		file, err := os.CreateTemp("", pattern)
+		if err != nil {
+			return "", errs.New(errs.CodeIOWriteFail, err)
+		}
+		temps = append(temps, file.Name())
+		if _, err = file.Write(data); err != nil {
 			file.Close()
-			cleanup()
-			return nil, func() {}, errs.New(errs.CodeIOWriteFail, err)
+			return "", errs.New(errs.CodeIOWriteFail, err)
 		}
 		if err = file.Close(); err != nil {
-			cleanup()
-			return nil, func() {}, errs.New(errs.CodeIOWriteFail, err)
+			return "", errs.New(errs.CodeIOWriteFail, err)
 		}
-		cmds = append(cmds, "-config", path)
+		return file.Name(), nil
+	}
+	if args.ConfigData != "" {
+		path, err := writeTemp("ban_opt_parent_config", []byte(args.ConfigData))
+		if err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+		cmds = append(cmds, "--config", path)
+	}
+	if set.workbench != nil {
+		raw, err := json.Marshal(set.workbench)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, errs.New(errs.CodeMarshalFail, err)
+		}
+		path, werr := writeTemp("ban_opt_workbench", raw)
+		if werr != nil {
+			cleanup()
+			return nil, func() {}, werr
+		}
+		cmds = append(cmds, "--workbench-spec", "@"+path)
 	}
 	if args.Picker != "" {
-		cmds = append(cmds, "-picker", args.Picker)
+		cmds = append(cmds, "--picker", args.Picker)
 	}
 	return cmds, cleanup, nil
 }
@@ -646,7 +711,9 @@ func sortOptLogs(path string) {
 optAndPrint optimize for raw policy group;
 write one or multiple optimize result to file.
 */
-func optAndPrint(pol *config.RunPolicyConfig, args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory, allPairs []string, file *os.File) *errs.Error {
+func optAndPrint(pol *config.RunPolicyConfig, args *config.CmdArgs, set optSettings, snapshot *config.Snapshot, factory BacktestFactory, allPairs []string, file *optLog) *errs.Error {
+	file.batch++
+	file.source = policySourceKey(pol)
 	file.WriteString(fmt.Sprintf("# run hyper optimize: %v, rounds: %v\n", args.Sampler, args.OptRounds))
 	timeRange := snapshot.View().TimeRange
 	location := snapshot.Location()
@@ -663,7 +730,7 @@ func optAndPrint(pol *config.RunPolicyConfig, args *config.CmdArgs, snapshot *co
 		res = make([]*GroupScore, 0, len(pairs))
 		for _, p := range pairs {
 			pol.Pairs = []string{p}
-			item, err := optForGroup(pol, snapshot, factory, args.Sampler, args.Picker, args.OptRounds, file)
+			item, err := optForGroup(pol, set, snapshot, factory, args.Sampler, args.Picker, args.OptRounds, file)
 			if err != nil {
 				return err
 			}
@@ -675,7 +742,7 @@ func optAndPrint(pol *config.RunPolicyConfig, args *config.CmdArgs, snapshot *co
 			return res[i].Score > res[j].Score
 		})
 	} else {
-		item, err := optForGroup(pol, snapshot, factory, args.Sampler, args.Picker, args.OptRounds, file)
+		item, err := optForGroup(pol, set, snapshot, factory, args.Sampler, args.Picker, args.OptRounds, file)
 		if err != nil {
 			return err
 		}
@@ -706,7 +773,7 @@ optForGroup
 Optimize the hyperparameters of a policy and automatically search for the best combination of long, short, and both.
 对某个策略超参数调优，自动搜索long/short/both的最佳组合。
 */
-func optForGroup(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory BacktestFactory, method, picker string, rounds int, flog *os.File) (*GroupScore, *errs.Error) {
+func optForGroup(pol *config.RunPolicyConfig, set optSettings, snapshot *config.Snapshot, factory BacktestFactory, method, picker string, rounds int, flog *optLog) (*GroupScore, *errs.Error) {
 	groups := make([]*config.RunPolicyConfig, 0, 3)
 	var long, short, both *config.RunPolicyConfig
 	if pol.Dirt == "any" {
@@ -724,7 +791,7 @@ func optForGroup(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory
 	var bestScore = -999.0
 	var bestPols []*config.RunPolicyConfig
 	for _, p := range groups {
-		orderNum, err := optForPol(p, snapshot, factory, method, picker, rounds, flog)
+		orderNum, err := optForPol(p, set, snapshot, factory, method, picker, rounds, flog)
 		if err != nil {
 			return nil, err
 		}
@@ -750,6 +817,13 @@ func optForGroup(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory
 		line := fmt.Sprintf("loss: %5.2f \t%v\n", loss, bt.BriefLine())
 		flog.WriteString(line)
 		log.Warn(line)
+		flog.seq++
+		flog.section = ""
+		unionID := utils.RandomStr(6)
+		detailErr := bt.dumpDetail(filepath.Join(flog.detail, unionID+".json"))
+		if err := recordUnionTrial(flog, snapshot.View(), unionID, bt.BTResult, detailErr == nil); err != nil {
+			return nil, err
+		}
 		curScore := -loss
 		odNumRate := float64(bt.OrderNum) / float64(bestOdNum)
 		scoreRate := curScore / bestScore
@@ -764,12 +838,12 @@ func optForGroup(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory
 		// 多空收益严重不均衡，固定收益高的参数不变，微调收益低的参数，寻找组合最佳分数
 		var unionScore float64
 		if long.Score > short.Score {
-			if _, err := optForPol(short, deriveBacktestSnapshotForPolicies(snapshot, []*config.RunPolicyConfig{long, short}), factory, method, picker, rounds, flog); err != nil {
+			if _, err := optForPol(short, set, deriveBacktestSnapshotForPolicies(snapshot, []*config.RunPolicyConfig{long, short}), factory, method, picker, rounds, flog); err != nil {
 				return nil, err
 			}
 			unionScore = short.Score
 		} else {
-			if _, err := optForPol(long, deriveBacktestSnapshotForPolicies(snapshot, []*config.RunPolicyConfig{long, short}), factory, method, picker, rounds, flog); err != nil {
+			if _, err := optForPol(long, set, deriveBacktestSnapshotForPolicies(snapshot, []*config.RunPolicyConfig{long, short}), factory, method, picker, rounds, flog); err != nil {
 				return nil, err
 			}
 			unionScore = long.Score
@@ -796,7 +870,7 @@ Before calling this method, you need to set 'config. RunPolicy`
 对策略任务执行优化，支持bayes/tpe/cames等
 调用此方法前传入当前策略与其运行时快照
 */
-func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory BacktestFactory, method, picker string, rounds int, flog *os.File) (int, *errs.Error) {
+func optForPol(pol *config.RunPolicyConfig, set optSettings, snapshot *config.Snapshot, factory BacktestFactory, method, picker string, rounds int, flog *optLog) (int, *errs.Error) {
 	title := pol.Key()
 	// 重置PairParams，避免影响传入参数
 	pol.PairParams = make(map[string]map[string]float64)
@@ -805,10 +879,7 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 		return 0, err
 	}
 	params := pol.HyperParams()
-	workbench, workbenchErr := workbenchOptions()
-	if workbenchErr != nil {
-		return 0, workbenchErr
-	}
+	workbench := set.workbench
 	if workbench == nil && method == "grid" {
 		return 0, errs.NewMsg(errs.CodeParamInvalid, "grid requires optimization workbench options")
 	}
@@ -826,12 +897,14 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 		log.Warn("no hyper params, skip optimize", zap.String("strat", title))
 		return 0, nil
 	}
-	detailDir := filepath.Join(filepath.Dir(flog.Name()), "detail")
+	detailDir := flog.detail
 	err_ := utils.EnsureDir(detailDir, 0755)
 	if err_ != nil {
 		log.Warn("create detail dir fail", zap.String("path", detailDir), zap.Error(err_))
 		return 0, errs.New(core.ErrIOWriteFail, err_)
 	}
+	flog.seq++
+	flog.section = title
 	flog.WriteString(fmt.Sprintf("\n============== %s =============\n", title))
 	var resList = make([]*OptInfo, 0, rounds)
 	idLength := 6
@@ -859,13 +932,11 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 		}
 		bt, loss, err := runBTOnce(snapshot, factory, []*config.RunPolicyConfig{pol})
 		if err != nil {
-			if workbench != nil {
-				if writeErr := recordWorkbenchTrial(flog, pol, snapshot.View(), jobId, data, nil, err); writeErr != nil {
-					return 0, writeErr
-				}
-				if method == "grid" && err.Code == core.ErrBadConfig {
-					return 0, nil
-				}
+			if writeErr := recordTrial(flog, pol, snapshot.View(), jobId, data, nil, false, err); writeErr != nil {
+				return 0, writeErr
+			}
+			if workbench != nil && method == "grid" && err.Code == core.ErrBadConfig {
+				return 0, nil
 			}
 			return 0, err
 		}
@@ -874,13 +945,11 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 		flog.WriteString(line + "\n")
 		log.Warn(line)
 		detailErr := bt.dumpDetail(filepath.Join(detailDir, jobId+".json"))
-		if workbench != nil {
-			if writeErr := recordWorkbenchTrial(flog, pol, snapshot.View(), jobId, data, bt.BTResult, nil); writeErr != nil {
-				return 0, writeErr
-			}
-			if detailErr != nil {
-				return 0, detailErr
-			}
+		if writeErr := recordTrial(flog, pol, snapshot.View(), jobId, data, bt.BTResult, detailErr == nil, nil); writeErr != nil {
+			return 0, writeErr
+		}
+		if workbench != nil && detailErr != nil {
+			return 0, detailErr
 		}
 		o.BTResult.DelBigObjects()
 		resList = append(resList, o)
@@ -892,7 +961,7 @@ func optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, factory B
 	} else if method == "bayes" {
 		err = runBayes(rounds, params, runOptJob)
 	} else {
-		err = runGOptuna(method, rounds, params, runOptJob)
+		err = runGOptuna(method, set.seed, rounds, params, runOptJob)
 	}
 	if err != nil {
 		return 0, err
@@ -935,10 +1004,9 @@ func runBTOnce(snapshot *config.Snapshot, factory BacktestFactory, policies []*c
 	return bt, loss, nil
 }
 
-func runGOptuna(name string, rounds int, params []*core.Param, loop FuncOptTask) *errs.Error {
+func runGOptuna(name string, seed int64, rounds int, params []*core.Param, loop FuncOptTask) *errs.Error {
 	var sampler goptuna.Sampler
 	var options []goptuna.StudyOption
-	var seed = int64(0)
 	if name == "random" {
 		sampler = goptuna.NewRandomSampler(goptuna.RandomSamplerOptionSeed(seed))
 	} else if name == "cmaes" {
@@ -956,9 +1024,9 @@ func runGOptuna(name string, rounds int, params []*core.Param, loop FuncOptTask)
 			cmaes.SamplerOptionBIPop(2))
 		options = append(options, goptuna.StudyOptionRelativeSampler(rs))
 	} else if name == "tpe" {
-		sampler = tpe.NewSampler()
+		sampler = tpe.NewSampler(tpe.SamplerOptionSeed(seed))
 	} else {
-		panic("invalid sampler")
+		return errs.NewMsg(errs.CodeParamInvalid, "invalid sampler: %s", name)
 	}
 	options = append(options, goptuna.StudyOptionSampler(sampler))
 	study, err_ := goptuna.CreateStudy("optimize", options...)
@@ -1099,13 +1167,11 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 		var source *config.RunPolicyConfig
 		var runPolicies []*config.RunPolicyConfig
 		originSource := sourceHints[path]
-		inUnion := false
 		var items []*OptInfo
 		var long, short, both, union, longMain, shortMain *OptInfo
-		var pickerMap = make(map[string]*OptInfo)
-		fdata, err_ := os.ReadFile(path)
-		if err_ != nil {
-			return "", errs.New(errs.CodeIOReadFail, err_)
+		rows, rowsErr := readTrialRows(path)
+		if rowsErr != nil {
+			return "", rowsErr
 		}
 		if detailDir == "" {
 			detailDir = filepath.Join(filepath.Dir(path), "detail")
@@ -1177,173 +1243,122 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 			long, short, both, union, longMain, shortMain = nil, nil, nil, nil, nil, nil
 			name, pair, dirt, tfStr = "", "", "", ""
 			source = nil
-			inUnion = false
 			items = nil
 			runPolicies = nil
-			pickerMap = make(map[string]*OptInfo)
 		}
-		lines := strings.Split(string(fdata), "\n")
-		outs := make([]string, 0, len(lines))
-		outs = append(outs, lines[:2]...)
-		for _, line := range lines[2:] {
-			outs = append(outs, line)
-			if strings.HasPrefix(line, optSourcePrefix) {
-				saveGroup()
-				key := strings.TrimSpace(strings.TrimPrefix(line, optSourcePrefix))
-				if hinted := sourceHints[path]; hinted != nil {
-					if policySourceKey(hinted) != key {
-						return "", errs.NewMsg(errs.CodeRunTime, "source run policy marker mismatch in %s", path)
-					}
-					originSource = hinted
-				} else {
-					var ambiguous bool
-					originSource, ambiguous = findSourcePolicyByKey(sources, key)
-					if ambiguous {
-						return "", errs.NewMsg(errs.CodeRunTime, "multiple source run policies match marker %s", key)
-					}
-					if originSource == nil && len(sources) > 0 {
-						return "", errs.NewMsg(errs.CodeRunTime, "no source run policy matches marker %s", key)
-					}
-				}
-				continue
+		// endSection picks the winner among the evaluations of the section that just ended.
+		endSection := func(inUnion bool) *errs.Error {
+			defer func() { items = nil }()
+			best := calcBestBy(items, picker)
+			if best == nil {
+				return nil
 			}
-			if strings.HasPrefix(line, "loss:") {
-				opt := parseOptLine(line)
-				items = append(items, opt)
-			} else if strings.HasPrefix(line, "[") && strings.Contains(line, "loss:") {
-				// 保存指定picker的结果
-				start := strings.Index(line, "loss:")
-				pkEnd := strings.IndexRune(line, ']')
-				pickerMap[line[1:pkEnd]] = parseOptLine(line[start:])
-			} else if line == "" {
-				// end section, calc best
-				var best *OptInfo
-				if old, has := pickerMap[picker]; has {
-					best = old
-				} else {
-					best = calcBestBy(items, picker)
+			needRun := best.ID == ""
+			if inUnion {
+				union = best
+				union.Dirt = "union"
+				if needRun {
+					runPolicies = []*config.RunPolicyConfig{
+						long.ToPol(source, 0, name, dirt, tfStr, pair),
+						short.ToPol(source, 1, name, dirt, tfStr, pair),
+					}
 				}
-				if best != nil {
-					needRun := best.BTResult == nil || best.ID == ""
-					if inUnion {
-						union = best
-						union.Dirt = "union"
-						inUnion = false
-						if needRun {
-							runPolicies = []*config.RunPolicyConfig{
-								long.ToPol(source, 0, name, dirt, tfStr, pair),
-								short.ToPol(source, 1, name, dirt, tfStr, pair),
-							}
-						}
-					} else if dirt == "long" {
-						best.Dirt = dirt
-						if long == nil {
-							long = best
-							if needRun {
-								runPolicies = []*config.RunPolicyConfig{
-									long.ToPol(source, 0, name, dirt, tfStr, pair),
-								}
-							}
-						} else {
-							shortMain = best
-							if needRun {
-								runPolicies = []*config.RunPolicyConfig{
-									short.ToPol(source, 0, name, dirt, tfStr, pair),
-									shortMain.ToPol(source, 1, name, dirt, tfStr, pair),
-								}
-							}
-						}
-					} else if dirt == "short" {
-						best.Dirt = dirt
-						if short == nil {
-							short = best
-							if needRun {
-								runPolicies = []*config.RunPolicyConfig{
-									short.ToPol(source, 0, name, dirt, tfStr, pair)}
-							}
-						} else {
-							longMain = best
-							if needRun {
-								runPolicies = []*config.RunPolicyConfig{
-									long.ToPol(source, 0, name, dirt, tfStr, pair),
-									longMain.ToPol(source, 1, name, dirt, tfStr, pair)}
-							}
-						}
-					} else {
-						both = best
-						if needRun {
-							runPolicies = []*config.RunPolicyConfig{both.ToPol(source, 0, name, dirt, tfStr, pair)}
-						}
-					}
-					var dumpPath string
-					if best.ID != "" {
-						dumpPath = filepath.Join(detailDir, best.ID+".json")
-						btRes, err := ParseBtResult(dumpPath)
-						if err != nil {
-							log.Warn("parse BtResult fail", zap.String("err", err.Short()))
-							needRun = true
-						} else {
-							best.BTResult = btRes
-						}
-					}
+			} else if dirt == "long" {
+				best.Dirt = dirt
+				if long == nil {
+					long = best
 					if needRun {
-						if best.BTResult == nil || len(best.PairGrps) == 0 {
-							best.ID = utils.RandomStr(6)
-							dumpPath = filepath.Join(detailDir, best.ID+".json")
-							if len(runPolicies) == 0 {
-								return "", errs.NewMsg(errs.CodeRunTime, "missing policy for optimize detail replay")
-							}
-							if err := best.runGetBtResult(snapshot, factory, runPolicies[len(runPolicies)-1]); err != nil {
-								return "", err
-							}
-							best.dumpDetail(dumpPath)
-						}
-						l := fmt.Sprintf("[%s] %s", picker, best.ToLine())
-						idx := len(outs) - 1
-						outs = append(outs[:idx], []string{l, outs[idx]}...)
+						runPolicies = []*config.RunPolicyConfig{long.ToPol(source, 0, name, dirt, tfStr, pair)}
 					}
-				}
-				items = nil
-				if len(pickerMap) > 0 {
-					pickerMap = make(map[string]*OptInfo)
-				}
-				continue
-			}
-			if strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "# ") {
-				// 跳过输出的配置、注释信息
-				continue
-			}
-			if strings.HasPrefix(line, "==============") && strings.HasSuffix(line, "=============") {
-				sectionTitle := strings.Split(line, " ")[1]
-				n, d, t, p := parseSectionTitle(sectionTitle)
-				if p != pair || n != name || t != tfStr {
-					saveGroup()
-				}
-				name, dirt, tfStr, pair = n, d, t, p
-				if originSource != nil {
-					if !sourcePolicyMatchesSection(originSource, n, d, t, p) {
-						return "", errs.NewMsg(errs.CodeRunTime, "source run policy does not match optimize section %s", sectionTitle)
-					}
-					source = originSource
 				} else {
-					var ambiguous bool
-					source, ambiguous = findSourcePolicy(sources, n, d, t, p)
-					if ambiguous {
-						return "", errs.NewMsg(errs.CodeRunTime, "multiple source run policies match optimize section %s", sectionTitle)
-					}
-					if source == nil && len(sources) > 0 {
-						return "", errs.NewMsg(errs.CodeRunTime, "no source run policy matches optimize section %s", sectionTitle)
+					shortMain = best
+					if needRun {
+						runPolicies = []*config.RunPolicyConfig{
+							short.ToPol(source, 0, name, dirt, tfStr, pair),
+							shortMain.ToPol(source, 1, name, dirt, tfStr, pair),
+						}
 					}
 				}
-				inUnion = false
-			} else if strings.HasPrefix(line, "========== union") {
-				inUnion = true
+			} else if dirt == "short" {
+				best.Dirt = dirt
+				if short == nil {
+					short = best
+					if needRun {
+						runPolicies = []*config.RunPolicyConfig{short.ToPol(source, 0, name, dirt, tfStr, pair)}
+					}
+				} else {
+					longMain = best
+					if needRun {
+						runPolicies = []*config.RunPolicyConfig{
+							long.ToPol(source, 0, name, dirt, tfStr, pair),
+							longMain.ToPol(source, 1, name, dirt, tfStr, pair),
+						}
+					}
+				}
+			} else {
+				both = best
+				if needRun {
+					runPolicies = []*config.RunPolicyConfig{both.ToPol(source, 0, name, dirt, tfStr, pair)}
+				}
 			}
+			if best.ID != "" {
+				dumpPath := filepath.Join(detailDir, best.ID+".json")
+				btRes, err := ParseBtResult(dumpPath)
+				if err != nil {
+					log.Warn("parse BtResult fail", zap.String("err", err.Short()))
+					needRun = true
+				} else {
+					best.BTResult = btRes
+				}
+			}
+			if needRun && (best.BTResult == nil || len(best.PairGrps) == 0) {
+				best.ID = utils.RandomStr(6)
+				if len(runPolicies) == 0 {
+					return errs.NewMsg(errs.CodeRunTime, "missing policy for optimize detail replay")
+				}
+				if err := best.runGetBtResult(snapshot, factory, runPolicies[len(runPolicies)-1]); err != nil {
+					return err
+				}
+				best.dumpDetail(filepath.Join(detailDir, best.ID+".json"))
+			}
+			return nil
 		}
-		if len(outs) > len(lines) {
-			err := utils.WriteFile(path, []byte(strings.Join(outs, "\n")))
-			if err != nil {
-				log.Warn("write fail", zap.String("p", path), zap.Error(err))
+		// A section is a run of rows sharing batch and seq; batches mark the source run policy they optimized.
+		batch, seq, phase := -1, -1, ""
+		for _, row := range rows {
+			if row.Status == "failed" {
+				continue
+			}
+			if row.Batch != batch || row.Seq != seq {
+				if seq >= 0 {
+					if err := endSection(phase == "union"); err != nil {
+						return "", err
+					}
+				}
+				if row.Batch != batch {
+					saveGroup()
+					if err := resolveOptSource(row.Source, path, sourceHints, sources, &originSource); err != nil {
+						return "", err
+					}
+				}
+				batch, seq, phase = row.Batch, row.Seq, row.Phase
+				if phase != "union" {
+					n, d, t, p := parseSectionTitle(row.Section)
+					if p != pair || n != name || t != tfStr {
+						saveGroup()
+					}
+					name, dirt, tfStr, pair = n, d, t, p
+					var err *errs.Error
+					if source, err = matchOptSection(originSource, sources, row.Section, n, d, t, p); err != nil {
+						return "", err
+					}
+				}
+			}
+			items = append(items, trialToOptInfo(&row))
+		}
+		if seq >= 0 {
+			if err := endSection(phase == "union"); err != nil {
+				return "", err
 			}
 		}
 		saveGroup()
@@ -1370,6 +1385,74 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 		}
 	}
 	return b.String(), nil
+}
+
+// resolveOptSource finds the source run policy of an optimize batch from its marker key: the hinted policy of the
+// log when there is one, otherwise the unique source whose key matches. Rows without a key keep the current source.
+func resolveOptSource(key, path string, hints map[string]*config.RunPolicyConfig, sources []*config.RunPolicyConfig,
+	origin **config.RunPolicyConfig) *errs.Error {
+	if key == "" {
+		return nil
+	}
+	if hinted := hints[path]; hinted != nil {
+		if policySourceKey(hinted) != key {
+			return errs.NewMsg(errs.CodeRunTime, "source run policy marker mismatch in %s", path)
+		}
+		*origin = hinted
+		return nil
+	}
+	found, ambiguous := findSourcePolicyByKey(sources, key)
+	if ambiguous {
+		return errs.NewMsg(errs.CodeRunTime, "multiple source run policies match marker %s", key)
+	}
+	if found == nil && len(sources) > 0 {
+		return errs.NewMsg(errs.CodeRunTime, "no source run policy matches marker %s", key)
+	}
+	*origin = found
+	return nil
+}
+
+// matchOptSection returns the source run policy a section belongs to.
+func matchOptSection(origin *config.RunPolicyConfig, sources []*config.RunPolicyConfig, title, name, dirt, tfStr, pair string) (*config.RunPolicyConfig, *errs.Error) {
+	if origin != nil {
+		if !sourcePolicyMatchesSection(origin, name, dirt, tfStr, pair) {
+			return nil, errs.NewMsg(errs.CodeRunTime, "source run policy does not match optimize section %s", title)
+		}
+		return origin, nil
+	}
+	found, ambiguous := findSourcePolicy(sources, name, dirt, tfStr, pair)
+	if ambiguous {
+		return nil, errs.NewMsg(errs.CodeRunTime, "multiple source run policies match optimize section %s", title)
+	}
+	if found == nil && len(sources) > 0 {
+		return nil, errs.NewMsg(errs.CodeRunTime, "no source run policy matches optimize section %s", title)
+	}
+	return found, nil
+}
+
+// trialToOptInfo rebuilds an optimization result from its structured trial row.
+func trialToOptInfo(row *WorkbenchTrial) *OptInfo {
+	res := &OptInfo{ID: row.ID, Score: math.Inf(-1), Params: maps.Clone(row.Params), Ints: make(map[string]bool), BTResult: &BTResult{}}
+	if res.Params == nil {
+		res.Params = make(map[string]float64)
+	}
+	if row.Score != nil {
+		res.Score = *row.Score
+	}
+	if m := row.Metrics; m != nil {
+		res.OrderNum = m.Orders
+		res.UlcerIndex, res.UlcerPerformanceIndex = m.Ulcer, m.UPI
+		if m.Return != nil {
+			res.TotProfitPct = *m.Return
+		}
+		if m.Drawdown != nil {
+			res.ShowDrawDownPct = *m.Drawdown
+		}
+		if m.Sharpe != nil {
+			res.SharpeRatio = *m.Sharpe
+		}
+	}
+	return res
 }
 
 func findSourcePolicy(sources []*config.RunPolicyConfig, name, dirt, tfStr, pairStr string) (*config.RunPolicyConfig, bool) {
@@ -1449,88 +1532,4 @@ func parsePolID(id string) (string, string) {
 		name = strings.Join(arr, ":")
 	}
 	return name, dirt
-}
-
-func parseOptLine(line string) *OptInfo {
-	if !strings.HasPrefix(line, "loss:") {
-		return nil
-	}
-	paraStart := strings.IndexRune(line, '\t')
-	paraEnd := strings.Index(line, "odNum:")
-	if paraEnd < 0 {
-		paraEnd = len(line)
-	}
-	res := &OptInfo{Params: make(map[string]float64), Ints: make(map[string]bool), BTResult: &BTResult{}}
-	lossEnd := paraStart
-	if lossEnd < 0 {
-		lossEnd = len(line)
-	}
-	loss, _ := strconv.ParseFloat(strings.TrimSpace(line[5:lossEnd]), 64)
-	res.Score = -loss
-	if paraStart >= 0 && paraStart < paraEnd {
-		paramStr := strings.TrimSpace(line[paraStart:paraEnd])
-		parseOptParams(paramStr, res.Params)
-	}
-	prefStr := strings.TrimSpace(line[paraEnd:])
-	parseOptMetrics(prefStr, res)
-	return res
-}
-
-// parseOptParams decodes optimization parameters while retaining permissive
-// handling of malformed legacy fields.
-func parseOptParams(paramStr string, params map[string]float64) {
-	if len(paramStr) == 0 {
-		return
-	}
-	for _, item := range strings.Split(paramStr, ",") {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		arr := strings.SplitN(item, ":", 2)
-		if len(arr) < 2 {
-			continue
-		}
-		params[strings.TrimSpace(arr[0])], _ = strconv.ParseFloat(strings.TrimSpace(arr[1]), 64)
-	}
-}
-
-// parseOptMetrics decodes the trailing metrics portion of an optimization log
-// line, preserving its historical best-effort conversion semantics.
-func parseOptMetrics(metricStr string, res *OptInfo) {
-	if len(metricStr) == 0 {
-		return
-	}
-	for _, item := range strings.Split(metricStr, ",") {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		arr := strings.SplitN(item, ":", 2)
-		if len(arr) < 2 {
-			continue
-		}
-		key, val := strings.TrimSpace(arr[0]), strings.TrimSpace(arr[1])
-		switch key {
-		case "odNum":
-			res.OrderNum, _ = strconv.Atoi(val)
-		case "profit":
-			res.TotProfitPct, _ = strconv.ParseFloat(val[:len(val)-1], 64)
-		case "drawDown":
-			res.ShowDrawDownPct, _ = strconv.ParseFloat(val[:len(val)-1], 64)
-		case "sharpe":
-			res.SharpeRatio, _ = strconv.ParseFloat(val, 64)
-		case "ulcerIndex", "upi":
-			value, err := strconv.ParseFloat(strings.TrimSuffix(val, "%"), 64)
-			if err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) {
-				if key == "ulcerIndex" {
-					res.UlcerIndex = &value
-				} else {
-					res.UlcerPerformanceIndex = &value
-				}
-			}
-		case "id":
-			res.ID = val
-		}
-	}
 }

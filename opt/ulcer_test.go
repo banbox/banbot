@@ -104,18 +104,17 @@ func TestReportUlcerJSONAndOptimizationRoundTrip(t *testing.T) {
 	if err = json.Unmarshal(data, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	opt := OptInfo{BTResult: &BTResult{}}
-	parseOptMetrics(r.BriefLine(), &opt)
+	// the structured trial row keeps the ulcer metrics of an evaluation
+	metrics := trialMetrics(&parsed)
+	opt := trialToOptInfo(&WorkbenchTrial{Metrics: metrics})
 	if opt.UlcerIndex == nil || opt.UlcerPerformanceIndex == nil || math.Abs(*opt.UlcerIndex-*ui) > .001 || math.Abs(*opt.UlcerPerformanceIndex-*upi) > .001 {
 		t.Fatalf("roundtrip %+v", opt)
 	}
-	old := OptInfo{BTResult: &BTResult{}}
-	parseOptMetrics("sharpe: 0.4, odNum: 12", &old)
+	old := trialToOptInfo(&WorkbenchTrial{Metrics: &TrialMetrics{Sharpe: new(float64), Orders: 12}})
 	if old.UlcerIndex != nil || old.UlcerPerformanceIndex != nil {
 		t.Fatal("old metrics must remain missing")
 	}
-	undefined := OptInfo{BTResult: &BTResult{}}
-	parseOptMetrics("ulcerIndex: 0.000%, upi: N/A", &undefined)
+	undefined := trialToOptInfo(&WorkbenchTrial{Metrics: trialMetrics(&BTResult{UlcerIndex: new(float64)})})
 	if undefined.UlcerIndex == nil || undefined.UlcerPerformanceIndex != nil {
 		t.Fatal("zero UI is defined, UPI is not")
 	}

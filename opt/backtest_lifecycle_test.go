@@ -85,7 +85,6 @@ func TestBacktestLifecycleDiscardsUnfinishedReport(t *testing.T) {
 }
 
 func TestBacktestLifecycleLeavesFilesAloneWhenDisabled(t *testing.T) {
-	t.Setenv(backtestLifecycleEnv, "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, BacktestLifecycleFile)
 	if err := os.WriteFile(path, []byte("old run"), 0600); err != nil {

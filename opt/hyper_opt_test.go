@@ -117,20 +117,29 @@ func TestFindSourcePolicyRejectsAmbiguousDirection(t *testing.T) {
 
 func TestCollectOptLogRejectsAmbiguousSourcePolicy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opt.log")
-	logText := strings.Join([]string{
-		"# run hyper optimize: bayes, rounds: 1",
-		"# date range: test",
-		"============== AmbiguousProbe:l/1h/ =============",
-	}, "\n")
-	if err := os.WriteFile(path, []byte(logText), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	score := 1.0
+	writeTrialRows(t, path, WorkbenchTrial{ID: "a1", Status: "ok", Params: map[string]float64{"p": 1}, Score: &score,
+		Metrics: &TrialMetrics{Orders: 1}, Batch: 1, Seq: 1, Section: "AmbiguousProbe:l/1h/"})
 	sources := []*config.RunPolicyConfig{
 		{Name: "AmbiguousProbe", Dirt: "any", RunTimeframes: []string{"1h"}, StopLoss: "2%"},
 		{Name: "AmbiguousProbe", Dirt: "long", RunTimeframes: []string{"1h"}, StopLoss: "6%"},
 	}
 	if _, err := collectOptLog([]string{path}, 0, "score", "", sources); err == nil || !strings.Contains(err.Error(), "multiple source run policies") {
 		t.Fatalf("ambiguous collect error = %v", err)
+	}
+}
+
+// writeTrialRows writes the structured trials of an optimize log, replacing earlier rows.
+func writeTrialRows(t *testing.T, logPath string, rows ...WorkbenchTrial) {
+	t.Helper()
+	if err := os.WriteFile(logPath, []byte("# run hyper optimize: bayes, rounds: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(logPath + TrialFileSuffix)
+	for _, row := range rows {
+		if err := appendWorkbenchRow(logPath+TrialFileSuffix, row); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -157,19 +166,9 @@ func TestCollectOptLogPreservesSourceIdentityAcrossCollapsedSections(t *testing.
 	sources := []*config.RunPolicyConfig{any, long}
 
 	path := filepath.Join(dir, "opt.log")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = file.WriteString("# run hyper optimize: bayes, rounds: 1\n# date range: test\n"); err != nil {
-		t.Fatal(err)
-	}
-	writeIdentitySection(t, file, detailDir, any, "any-result", 2, 1, true)
-	writeIdentitySection(t, file, detailDir, long, "long-result", 1, 2, true)
-	if err = file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	sortOptLogs(path)
+	writeTrialRows(t, path,
+		identitySection(t, detailDir, any, "any-result", 2, 1, true, 1),
+		identitySection(t, detailDir, long, "long-result", 1, 2, true, 2))
 
 	winnerYAML, collectErr := collectOptLog([]string{path}, 0, "score", "", sources)
 	if collectErr != nil {
@@ -194,17 +193,7 @@ func TestCollectOptLogUsesIndexedPathSourceIdentity(t *testing.T) {
 	basePath := filepath.Join(dir, "opt.log")
 	paths := optimizeLogPaths(basePath, len(sources))
 	for i, source := range sources {
-		file, err := os.Create(paths[i])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = file.WriteString("# run hyper optimize: bayes, rounds: 1\n# date range: test\n"); err != nil {
-			t.Fatal(err)
-		}
-		writeIdentitySection(t, file, detailDir, source, []string{"any-indexed", "long-indexed"}[i], float64(2-i), float64(i+1), false)
-		if err = file.Close(); err != nil {
-			t.Fatal(err)
-		}
+		writeTrialRows(t, paths[i], identitySection(t, detailDir, source, []string{"any-indexed", "long-indexed"}[i], float64(2-i), float64(i+1), false, 1))
 	}
 	hints := indexedLogSourceHints(basePath, []string{paths[1], paths[0]}, sources)
 	winnerYAML, collectErr := collectOptLogWithHints([]string{paths[1], paths[0]}, 0, "score", "", sources, hints)
@@ -236,14 +225,9 @@ func TestCollectOptLogUsesIndexedPathSourceIdentity(t *testing.T) {
 	}
 }
 
-func writeIdentitySection(t *testing.T, file *os.File, detailDir string, source *config.RunPolicyConfig,
-	id string, score, origin float64, marker bool) {
+func identitySection(t *testing.T, detailDir string, source *config.RunPolicyConfig,
+	id string, score, origin float64, marker bool, batch int) WorkbenchTrial {
 	t.Helper()
-	if marker {
-		if _, err := file.WriteString(optSourceLine(source) + "\n"); err != nil {
-			t.Fatal(err)
-		}
-	}
 	info := &OptInfo{
 		ID:       id,
 		Score:    score,
@@ -252,13 +236,14 @@ func writeIdentitySection(t *testing.T, file *os.File, detailDir string, source 
 		BTResult: &BTResult{OrderNum: 1, PairGrps: []*RowItem{{Title: id}}},
 	}
 	info.dumpDetail(filepath.Join(detailDir, id+".json"))
-	line := info.ToLine()
 	sectionPol := source.Clone()
 	sectionPol.Dirt = "long"
-	section := "============== " + sectionPol.Key() + " =============\n"
-	if _, err := file.WriteString(section + line + "\n[score] " + line + "\n\n"); err != nil {
-		t.Fatal(err)
+	row := WorkbenchTrial{ID: id, Status: "ok", Params: info.Params, Score: &score, Metrics: &TrialMetrics{Orders: 1},
+		Batch: batch, Seq: batch, Section: sectionPol.Key(), Detail: "detail/" + id + ".json"}
+	if marker {
+		row.Source = policySourceKey(source)
 	}
+	return row
 }
 
 func assertIdentityWinners(t *testing.T, winnerYAML string) {
@@ -331,21 +316,19 @@ func TestOptInfoToPolPreservesSourcePolicy(t *testing.T) {
 	}
 }
 
-func TestOptInfoLineRoundTripPreservesWinnerReplayParams(t *testing.T) {
-	want := map[string]float64{
-		"entry_threshold": 0.003938123456789,
-		"huge":            math.MaxFloat64,
-		"tiny":            math.SmallestNonzeroFloat64,
-		"z_threshold":     1.7934,
-	}
+func TestOptInfoLineKeepsShortestRoundTripParams(t *testing.T) {
 	info := &OptInfo{
-		Score:    4.2,
-		Params:   want,
+		Score: 4.2,
+		Params: map[string]float64{
+			"entry_threshold": 0.003938123456789,
+			"huge":            math.MaxFloat64,
+			"tiny":            math.SmallestNonzeroFloat64,
+			"z_threshold":     1.7934,
+		},
 		Ints:     map[string]bool{},
 		BTResult: &BTResult{OrderNum: 7},
 		ID:       "replay",
 	}
-
 	line := info.ToLine()
 	for i := 0; i < 10; i++ {
 		if got := info.ToLine(); got != line {
@@ -356,31 +339,27 @@ func TestOptInfoLineRoundTripPreservesWinnerReplayParams(t *testing.T) {
 	if !strings.Contains(line, wantText) {
 		t.Fatalf("opt params are not shortest round-trip values:\n%s", line)
 	}
+}
 
-	parsed := parseOptLine(line)
-	if !reflect.DeepEqual(parsed.Params, want) {
-		t.Fatalf("opt.log changed replay params:\n got: %#v\nwant: %#v\nline: %s", parsed.Params, want, line)
+// The trials file, not the text log, carries the replay parameters of a winner: they survive collect-opt bit-exact.
+func TestTrialRowsRoundTripPreservesWinnerReplayParams(t *testing.T) {
+	want := map[string]float64{
+		"entry_threshold": 0.003938123456789,
+		"huge":            math.MaxFloat64,
+		"tiny":            math.SmallestNonzeroFloat64,
+		"z_threshold":     1.7934,
 	}
-
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "detail"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	info.PairGrps = []*RowItem{{}}
+	info := &OptInfo{Score: 4.2, Params: want, Ints: map[string]bool{}, ID: "replay",
+		BTResult: &BTResult{OrderNum: 7, PairGrps: []*RowItem{{}}}}
 	info.dumpDetail(filepath.Join(dir, "detail", info.ID+".json"))
-	logText := strings.Join([]string{
-		"# run hyper optimize: bayes, rounds: 1",
-		"# date range: test",
-		"",
-		"============== ReplayProbe/1h/BTC/USDT:USDT =============",
-		line,
-		"[score] " + line,
-		"",
-	}, "\n")
+	score := 4.2
 	logPath := filepath.Join(dir, "opt.log")
-	if err := os.WriteFile(logPath, []byte(logText), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTrialRows(t, logPath, WorkbenchTrial{ID: "replay", Status: "ok", Params: want, Score: &score,
+		Metrics: &TrialMetrics{Orders: 7}, Batch: 1, Seq: 1, Section: "ReplayProbe/1h/BTC/USDT:USDT", Detail: "detail/replay.json"})
 	winnerYAML, collectErr := collectOptLog([]string{logPath}, 0, "score", "", []*config.RunPolicyConfig{{
 		Name:          "ReplayProbe",
 		RunTimeframes: []string{"1h"},
@@ -400,15 +379,6 @@ func TestOptInfoLineRoundTripPreservesWinnerReplayParams(t *testing.T) {
 	}
 }
 
-func TestParseOptLineAcceptsLegacyRoundedParams(t *testing.T) {
-	line := "loss:   -4.20 \tentry_threshold: 0.00, z_threshold: 1.79\t \todNum: 7, profit: 3.0%, drawDown: 1.0%, sharpe: 0.50, id: legacy"
-	got := parseOptLine(line)
-	want := map[string]float64{"entry_threshold": 0, "z_threshold": 1.79}
-	if !reflect.DeepEqual(got.Params, want) || got.Score != 4.2 || got.OrderNum != 7 || got.ID != "legacy" {
-		t.Fatalf("legacy opt line parsed incorrectly: %#v", got)
-	}
-}
-
 func TestOptInfoLineNonFinitePolicy(t *testing.T) {
 	info := &OptInfo{
 		Params: map[string]float64{
@@ -422,10 +392,6 @@ func TestOptInfoLineNonFinitePolicy(t *testing.T) {
 	line := info.ToLine()
 	if !strings.Contains(line, "nan: NaN, neg_inf: -Inf, pos_inf: +Inf") {
 		t.Fatalf("unexpected non-finite encoding: %s", line)
-	}
-	got := parseOptLine(line).Params
-	if !math.IsNaN(got["nan"]) || !math.IsInf(got["neg_inf"], -1) || !math.IsInf(got["pos_inf"], 1) {
-		t.Fatalf("non-finite values did not preserve their classification: %#v", got)
 	}
 }
 
@@ -483,16 +449,16 @@ func TestOptimizeChildBaseArgsForwardsConfigSourcesWithoutInlineSecrets(t *testi
 		BTStrict:    true,
 		BTStrictSet: true,
 	}
-	cmds, cleanup, err := optimizeChildBaseArgs(args)
+	cmds, cleanup, err := optimizeChildBaseArgs(args, optSettings{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanup()
 	joined := strings.Join(cmds, " ")
-	if !strings.Contains(joined, "-no-default") || !strings.Contains(joined, "-datadir "+args.DataDir) || !strings.Contains(joined, "-config one.yml -config two.yml") {
+	if !strings.Contains(joined, "--no-default") || !strings.Contains(joined, "--datadir "+args.DataDir) || !strings.Contains(joined, "--config one.yml --config two.yml") {
 		t.Fatalf("config source flags missing: %v", cmds)
 	}
-	if !strings.Contains(joined, "-bt-strict=true") {
+	if !strings.Contains(joined, "--bt-strict=true") {
 		t.Fatalf("strict backtest flag missing: %v", cmds)
 	}
 	if strings.Contains(joined, "do-not-log-inline") {
@@ -500,7 +466,7 @@ func TestOptimizeChildBaseArgsForwardsConfigSourcesWithoutInlineSecrets(t *testi
 	}
 	var inlinePath string
 	for i := 0; i+1 < len(cmds); i++ {
-		if cmds[i] == "-config" && strings.Contains(cmds[i+1], "ban_opt_parent_config") {
+		if cmds[i] == "--config" && strings.Contains(cmds[i+1], "ban_opt_parent_config") {
 			inlinePath = cmds[i+1]
 		}
 	}
@@ -513,24 +479,24 @@ func TestOptimizeChildBaseArgsForwardsConfigSourcesWithoutInlineSecrets(t *testi
 func TestOptimizeChildBaseArgsForwardsExplicitStrictFalse(t *testing.T) {
 	cmds, cleanup, err := optimizeChildBaseArgs(&config.CmdArgs{
 		OptRounds: 1, Sampler: "random", BTStrictSet: true,
-	})
+	}, optSettings{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if !slices.Contains(cmds, "-bt-strict=false") {
+	if !slices.Contains(cmds, "--bt-strict=false") {
 		t.Fatalf("explicit false override missing: %v", cmds)
 	}
 }
 
 func TestOptimizeChildBaseArgsOmitsUnsetStrictFlag(t *testing.T) {
-	cmds, cleanup, err := optimizeChildBaseArgs(&config.CmdArgs{OptRounds: 1, Sampler: "random"})
+	cmds, cleanup, err := optimizeChildBaseArgs(&config.CmdArgs{OptRounds: 1, Sampler: "random"}, optSettings{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanup()
 	for _, arg := range cmds {
-		if strings.HasPrefix(arg, "-bt-strict") {
+		if strings.HasPrefix(arg, "--bt-strict") {
 			t.Fatalf("unset strict backtest flag forwarded: %v", cmds)
 		}
 	}
@@ -552,7 +518,7 @@ func TestOptimizeChildArgsAreIsolated(t *testing.T) {
 	}
 	wg.Wait()
 	for i, args := range got {
-		want := []string{"optimize", "-config", configPaths[i], "-out", outPaths[i]}
+		want := []string{"optimize", "--config", configPaths[i], "--out", outPaths[i]}
 		if !reflect.DeepEqual(args, want) {
 			t.Fatalf("child %d args = %v, want %v", i, args, want)
 		}
@@ -584,19 +550,9 @@ func TestCollectOptLogIncludesAllIndexedGroupOutputs(t *testing.T) {
 			BTResult: &BTResult{OrderNum: i + 1, PairGrps: []*RowItem{{Title: source.Name}}},
 		}
 		info.dumpDetail(filepath.Join(dir, "detail", ids[i]+".json"))
-		line := info.ToLine()
-		logText := strings.Join([]string{
-			"# run hyper optimize: bayes, rounds: 1",
-			"# date range: test",
-			"",
-			"============== " + source.Name + "/1h/ =============",
-			line,
-			"[score] " + line,
-			"",
-		}, "\n")
-		if err := os.WriteFile(paths[i], []byte(logText), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		score := scores[i]
+		writeTrialRows(t, paths[i], WorkbenchTrial{ID: ids[i], Status: "ok", Params: info.Params, Score: &score,
+			Metrics: &TrialMetrics{Orders: i + 1}, Batch: 1, Seq: 1, Section: source.Name + "/1h/", Detail: "detail/" + ids[i] + ".json"})
 	}
 
 	winnerYAML, collectErr := collectOptLog(paths, 0, "score", "", sources)
@@ -617,5 +573,125 @@ func TestCollectOptLogIncludesAllIndexedGroupOutputs(t *testing.T) {
 		if got.RunPolicy[i].Name != want {
 			t.Fatalf("group %d = %s, want %s:\n%s", i, got.RunPolicy[i].Name, want, winnerYAML)
 		}
+	}
+}
+
+func TestOptimizeChildBaseArgsForwardsInternalSettingsWithoutEnvironment(t *testing.T) {
+	spec := &WorkbenchOptions{Dir: t.TempDir(), Parameters: map[string]TrialParameter{"fast": {Values: []float64{1, 2}}}}
+	cmds, cleanup, err := optimizeChildBaseArgs(&config.CmdArgs{OptRounds: 3, Sampler: "tpe"}, optSettings{workbench: spec, seed: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if !slices.Contains(cmds, "--data-prepared") {
+		t.Fatalf("children must skip data preparation: %v", cmds)
+	}
+	i := slices.Index(cmds, "--sampler-seed")
+	if i < 0 || cmds[i+1] != "7" {
+		t.Fatalf("sampler seed not forwarded: %v", cmds)
+	}
+	i = slices.Index(cmds, "--workbench-spec")
+	if i < 0 || !strings.HasPrefix(cmds[i+1], "@") {
+		t.Fatalf("workbench spec must be passed as a file: %v", cmds)
+	}
+	got, parseErr := ParseWorkbenchSpec(cmds[i+1])
+	if parseErr != nil || !reflect.DeepEqual(got, spec) {
+		t.Fatalf("workbench spec round trip = %+v, %v", got, parseErr)
+	}
+	cleanup()
+	if _, statErr := os.Stat(cmds[i+1][1:]); !os.IsNotExist(statErr) {
+		t.Fatalf("spec file survived cleanup: %v", statErr)
+	}
+}
+
+func TestRunGOptunaRejectsUnknownSampler(t *testing.T) {
+	err := runGOptuna("nope", 0, 1, []*core.Param{{Name: "p", Min: 1, Max: 2}}, func(map[string]float64) (float64, *errs.Error) { return 0, nil })
+	if err == nil || !strings.Contains(err.Error(), "invalid sampler") {
+		t.Fatalf("unknown sampler error = %v", err)
+	}
+}
+
+func TestRunGOptunaSeedIsDeterministic(t *testing.T) {
+	run := func(seed int64) []float64 {
+		var got []float64
+		err := runGOptuna("random", seed, 5, []*core.Param{{Name: "p", Min: 1, Max: 100}}, func(params map[string]float64) (float64, *errs.Error) {
+			got = append(got, params["p"])
+			return params["p"], nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if a, b := run(3), run(3); !reflect.DeepEqual(a, b) {
+		t.Fatalf("same seed gave different trials: %v vs %v", a, b)
+	}
+	if a, b := run(3), run(4); reflect.DeepEqual(a, b) {
+		t.Fatalf("different seeds gave the same trials: %v", a)
+	}
+}
+
+// Union evaluations, section order and the long/short main sections are rebuilt from the structured rows.
+func TestCollectOptLogRebuildsLongShortUnionFromTrials(t *testing.T) {
+	dir := t.TempDir()
+	detail := filepath.Join(dir, "detail")
+	if err := os.Mkdir(detail, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"l1", "s1", "u1"} {
+		(&OptInfo{ID: id, Params: map[string]float64{}, Ints: map[string]bool{}, BTResult: &BTResult{OrderNum: 1, PairGrps: []*RowItem{{Title: id}}}}).
+			dumpDetail(filepath.Join(detail, id+".json"))
+	}
+	f := func(v float64) *float64 { return &v }
+	source := &config.RunPolicyConfig{Name: "Duo", Dirt: "any", RunTimeframes: []string{"1h"}}
+	key := policySourceKey(source)
+	logPath := filepath.Join(dir, "opt.log")
+	// the union row was recorded after the "both" section of the optimize run
+	writeTrialRows(t, logPath,
+		WorkbenchTrial{ID: "l1", Status: "ok", Params: map[string]float64{"x": 1}, Score: f(1), Metrics: &TrialMetrics{Orders: 10}, Batch: 1, Seq: 1, Section: "Duo:l/1h/", Source: key, Detail: "detail/l1.json"},
+		WorkbenchTrial{ID: "s1", Status: "ok", Params: map[string]float64{"x": 2}, Score: f(1), Metrics: &TrialMetrics{Orders: 10}, Batch: 1, Seq: 2, Section: "Duo:s/1h/", Source: key, Detail: "detail/s1.json"},
+		WorkbenchTrial{ID: "b1", Status: "failed", Error: "boom", Batch: 1, Seq: 3, Section: "Duo/1h/", Source: key},
+		WorkbenchTrial{ID: "u1", Status: "ok", Params: map[string]float64{}, Score: f(2), Metrics: &TrialMetrics{Orders: 10}, Batch: 1, Seq: 4, Phase: "union", Source: key, Detail: "detail/u1.json"},
+	)
+	out, err := collectOptLog([]string{logPath}, 0, "score", "", []*config.RunPolicyConfig{source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		RunPolicy []*config.RunPolicyConfig `yaml:"run_policy"`
+	}
+	if yerr := yaml.Unmarshal([]byte(out), &got); yerr != nil {
+		t.Fatal(yerr)
+	}
+	if len(got.RunPolicy) != 2 || got.RunPolicy[0].Dirt != "long" || got.RunPolicy[1].Dirt != "short" ||
+		got.RunPolicy[0].Params["x"] != 1 || got.RunPolicy[1].Params["x"] != 2 {
+		t.Fatalf("union of long and short not selected:\n%s", out)
+	}
+}
+
+func TestCollectOptLogRequiresTrialRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opt.log")
+	if err := os.WriteFile(path, []byte("loss: 1.00 \t\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collectOptLog([]string{path}, 0, "score", "", nil); err == nil {
+		t.Fatal("a text-only log must not be collected")
+	}
+}
+
+func TestPickFromExistsIgnoresLogsWithoutTrials(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opt_1.log")
+	if err := os.WriteFile(path, []byte("# text only\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := pickFromExists(path, "score", "", nil); got != "" || err != nil {
+		t.Fatalf("log without trials counted as cache: %q, %v", got, err)
+	}
+	score := 1.0
+	writeTrialRows(t, path, WorkbenchTrial{ID: "x", Status: "ok", Params: map[string]float64{"p": 1}, Score: &score,
+		Metrics: &TrialMetrics{Orders: 1}, Batch: 1, Seq: 1, Section: "Cache/1h/"})
+	if _, err := pickFromExists(path, "score", "", nil); err != nil && strings.Contains(err.Error(), "trials") {
+		t.Fatalf("cached log not read: %v", err)
 	}
 }

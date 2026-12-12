@@ -14,10 +14,7 @@ import (
 	"go.uber.org/zap"
 )
 
-const (
-	backtestLifecycleEnv  = "BANBOT_BT_ORDER_LIFECYCLE"
-	BacktestLifecycleFile = "order-lifecycle.jsonl"
-)
+const BacktestLifecycleFile = "order-lifecycle.jsonl"
 
 type BacktestLifecycleEvent struct {
 	OrderID int64  `json:"order_id,string"`
@@ -35,10 +32,7 @@ type backtestLifecycle struct {
 }
 
 func (b *BackTest) startOrderLifecycle() *backtestLifecycle {
-	if b.isOpt || b.dataPrep || b.OutDir == "" {
-		return nil
-	}
-	if os.Getenv(backtestLifecycleEnv) != "1" {
+	if !b.OrderLifecycle || b.isOpt || b.dataPrep || b.OutDir == "" {
 		return nil
 	}
 	sidecar, err := newBacktestLifecycle(b.OutDir)

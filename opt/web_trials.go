@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -17,6 +18,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// WorkbenchEnv is the variable through which the dev Web server hands the workbench settings (WorkbenchOptions
+// as JSON) to a worker process. Only the entry layer reads it; every child process gets --workbench-spec.
 const WorkbenchEnv = "BANBOT_OPT_WORKBENCH"
 const TrialFileSuffix = ".trials.jsonl"
 const WindowFile = "windows.jsonl"
@@ -38,6 +41,8 @@ type TrialMetrics struct {
 	Drawdown *float64 `json:"drawdown"`
 	Orders   int      `json:"orders"`
 	Sharpe   *float64 `json:"sharpe"`
+	Ulcer    *float64 `json:"ulcer,omitempty"`
+	UPI      *float64 `json:"upi,omitempty"`
 }
 
 type WorkbenchTrial struct {
@@ -52,6 +57,13 @@ type WorkbenchTrial struct {
 	Error        string             `json:"error,omitempty"`
 	ReplayPolicy string             `json:"replay_policy,omitempty"`
 	ReplayPairs  *[]string          `json:"replay_pairs,omitempty"`
+	// The fields below locate the evaluation inside its optimize log; collect-opt rebuilds the winners from them.
+	Batch   int    `json:"batch,omitempty"`   // optimize call of the log (one per source run policy)
+	Seq     int    `json:"seq,omitempty"`     // section of the log (one per optimized policy, direction or union)
+	Section string `json:"section,omitempty"` // policy key of the section: name[:l|:s]/timeframes/pairs
+	Phase   string `json:"phase,omitempty"`   // "union" for the evaluation of the long and short policies together
+	Source  string `json:"source,omitempty"`  // policySourceKey of the source run policy
+	Detail  string `json:"detail,omitempty"`  // detail JSON of the evaluation, relative to the log directory
 }
 
 type WorkbenchWindow struct {
@@ -64,27 +76,32 @@ type WorkbenchWindow struct {
 	TestOrders   int                           `json:"test_orders"`
 }
 
-func workbenchOptions() (*WorkbenchOptions, *errs.Error) {
-	raw := os.Getenv(WorkbenchEnv)
-	if raw == "" {
+// ParseWorkbenchSpec decodes the --workbench-spec value: WorkbenchOptions as JSON, or @path of a file holding it.
+// An empty spec means the run is not a workbench task.
+func ParseWorkbenchSpec(spec string) (*WorkbenchOptions, *errs.Error) {
+	if spec == "" {
 		return nil, nil
 	}
+	raw := []byte(spec)
+	if strings.HasPrefix(spec, "@") {
+		data, err := os.ReadFile(spec[1:])
+		if err != nil {
+			return nil, errs.New(errs.CodeIOReadFail, err)
+		}
+		raw = data
+	}
 	var opts WorkbenchOptions
-	if err := json.Unmarshal([]byte(raw), &opts); err != nil {
+	if err := json.Unmarshal(raw, &opts); err != nil {
 		return nil, errs.New(errs.CodeParamInvalid, err)
 	}
 	return &opts, nil
 }
 
-func workbenchRollingDir(defaultDir string) (string, *errs.Error) {
-	opts, err := workbenchOptions()
-	if err != nil {
-		return "", err
+func (o *WorkbenchOptions) rollingDir(defaultDir string) string {
+	if o != nil && o.Dir != "" {
+		return o.Dir
 	}
-	if opts != nil && opts.Dir != "" {
-		return opts.Dir, nil
-	}
-	return defaultDir, nil
+	return defaultDir
 }
 
 // WorkbenchSpace validates inputs both before enqueueing and in the worker.
@@ -165,17 +182,51 @@ func finiteTrialMetric(value float64) *float64 {
 
 func trialMetrics(result *BTResult) *TrialMetrics {
 	return &TrialMetrics{Return: finiteTrialMetric(result.TotProfitPct), Drawdown: finiteTrialMetric(result.ShowDrawDownPct),
-		Orders: result.OrderNum, Sharpe: finiteTrialMetric(result.SharpeRatio)}
+		Orders: result.OrderNum, Sharpe: finiteTrialMetric(result.SharpeRatio),
+		Ulcer: finiteTrialPtr(result.UlcerIndex), UPI: finiteTrialPtr(result.UlcerPerformanceIndex)}
 }
 
-func recordWorkbenchTrial(log *os.File, pol *config.RunPolicyConfig, cfg *config.Config, id string,
-	params map[string]float64, result *BTResult, runErr *errs.Error) *errs.Error {
-	index := pol.Index + 1
-	if childIndex, err := strconv.Atoi(strings.TrimPrefix(filepath.Ext(log.Name()), ".")); err == nil {
-		index = childIndex
+func finiteTrialPtr(value *float64) *float64 {
+	if value == nil {
+		return nil
 	}
-	row := WorkbenchTrial{ID: id, Group: fmt.Sprintf("%d · %s", index, pol.Key()), StartMS: cfg.TimeRange.StartMS,
+	return finiteTrialMetric(*value)
+}
+
+// optLog is one optimize log: the text rendering plus the position counters of the structured trial rows that
+// are written next to it (<log>.trials.jsonl, the source of truth read by collect-opt).
+type optLog struct {
+	*os.File
+	batch   int
+	seq     int
+	section string
+	source  string
+	detail  string // absolute directory of the detail JSON files
+}
+
+func (l *optLog) trialsPath() string { return l.Name() + TrialFileSuffix }
+
+// index is the 1-based order of the policy group, taken from the ".N" suffix of a child log.
+func (l *optLog) index(fallback int) int {
+	if childIndex, err := strconv.Atoi(strings.TrimPrefix(filepath.Ext(l.Name()), ".")); err == nil {
+		return childIndex
+	}
+	return fallback
+}
+
+func (l *optLog) detailRel(id string) string {
+	return filepath.ToSlash(filepath.Join(filepath.Base(l.detail), id+".json"))
+}
+
+func (l *optLog) place(row *WorkbenchTrial) {
+	row.Batch, row.Seq, row.Section, row.Source = l.batch, l.seq, l.section, l.source
+}
+
+func recordTrial(log *optLog, pol *config.RunPolicyConfig, cfg *config.Config, id string,
+	params map[string]float64, result *BTResult, detail bool, runErr *errs.Error) *errs.Error {
+	row := WorkbenchTrial{ID: id, Group: fmt.Sprintf("%d · %s", log.index(pol.Index+1), pol.Key()), StartMS: cfg.TimeRange.StartMS,
 		EndMS: cfg.TimeRange.EndMS, Status: "ok", Params: maps.Clone(params)}
+	log.place(&row)
 	if policy, err := yaml.Marshal(pol); err == nil {
 		row.ReplayPolicy = string(policy)
 		row.ReplayPairs = &cfg.Pairs
@@ -194,8 +245,53 @@ func recordWorkbenchTrial(log *os.File, pol *config.RunPolicyConfig, cfg *config
 		if result.OrderNum == 0 {
 			row.Status = "insufficient"
 		}
+		if detail {
+			row.Detail = log.detailRel(id)
+		}
 	}
-	return appendWorkbenchRow(log.Name()+TrialFileSuffix, row)
+	return appendWorkbenchRow(log.trialsPath(), row)
+}
+
+// recordUnionTrial stores the evaluation of the long and short policies run together.
+func recordUnionTrial(log *optLog, cfg *config.Config, id string, result *BTResult, detail bool) *errs.Error {
+	row := WorkbenchTrial{ID: id, Group: fmt.Sprintf("%d · union", log.index(1)), StartMS: cfg.TimeRange.StartMS,
+		EndMS: cfg.TimeRange.EndMS, Status: "ok", Params: map[string]float64{}, Phase: "union",
+		Score: finiteTrialMetric(result.Score()), Metrics: trialMetrics(result)}
+	log.place(&row)
+	if result.OrderNum == 0 {
+		row.Status = "insufficient"
+	}
+	if detail {
+		row.Detail = log.detailRel(id)
+	}
+	return appendWorkbenchRow(log.trialsPath(), row)
+}
+
+// readTrialRows loads the structured trials of an optimize log. A partial last line (a writer still running) is
+// ignored.
+func readTrialRows(logPath string) ([]WorkbenchTrial, *errs.Error) {
+	data, err := os.ReadFile(logPath + TrialFileSuffix)
+	if err != nil {
+		return nil, errs.New(errs.CodeIOReadFail, err)
+	}
+	var rows []WorkbenchTrial
+	for len(data) > 0 {
+		end := bytes.IndexByte(data, '\n')
+		if end < 0 {
+			break
+		}
+		line := bytes.TrimSpace(data[:end])
+		data = data[end+1:]
+		if len(line) == 0 {
+			continue
+		}
+		var row WorkbenchTrial
+		if err = json.Unmarshal(line, &row); err != nil {
+			return nil, errs.New(errs.CodeUnmarshalFail, err)
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }
 
 func appendWorkbenchRow(path string, row any) *errs.Error {

@@ -16,7 +16,7 @@ func perfRunTimeSeriesFeatures(t *testing.T) {
 	var closeSignals func(bool)
 	var lifecycle *backtestLifecycle
 	start := func(trader biz.Trader) {
-		bt := &BackTest{BackTestLite: &BackTestLite{Trader: trader, BTResult: &BTResult{OutDir: dir}}}
+		bt := &BackTest{BackTestLite: &BackTestLite{Trader: trader, BTResult: &BTResult{OutDir: dir}}, OrderLifecycle: os.Getenv("BANBOT_BT_ORDER_LIFECYCLE") == "1"}
 		lifecycle = bt.startOrderLifecycle()
 		biz.InitOdSubsWithRuntimeDeps(trader.RuntimeDependencies())
 		closeSignals = bt.startSignalLog()
@@ -29,7 +29,7 @@ func perfRunTimeSeriesFeatures(t *testing.T) {
 			}
 		})
 		if (closeSignals != nil) != perfRecordSignals() ||
-			(lifecycle != nil) != (os.Getenv(backtestLifecycleEnv) == "1") {
+			(lifecycle != nil) != bt.OrderLifecycle {
 			t.Fatal("recorder state differs from requested mode")
 		}
 	}

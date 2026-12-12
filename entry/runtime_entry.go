@@ -501,6 +501,7 @@ func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, s
 		outPath = allocatedPath
 		allocatedOutput = true
 	}
+	orderLifecycle := orderLifecycleEnabled(args)
 	keepOutput := !allocatedOutput
 	defer func() {
 		if allocatedOutput && !keepOutput {
@@ -518,7 +519,7 @@ func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, s
 			policyCfg.RunPolicy = []*config.RunPolicyConfig{policy.Clone()}
 			policySnapshot := config.NewSnapshotWithDirs(policyCfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
-			policyOut, runErr := runExplicitBackTestOnce(session, policySnapshot, policyOut, "")
+			policyOut, runErr := runExplicitBackTestOnce(session, policySnapshot, policyOut, "", orderLifecycle)
 			if runErr != nil {
 				return runErr
 			}
@@ -529,7 +530,7 @@ func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, s
 		keepOutput = true
 		return nil
 	}
-	_, err = runExplicitBackTestOnce(session, snapshot, outPath, args.PrgOut)
+	_, err = runExplicitBackTestOnce(session, snapshot, outPath, args.PrgOut, orderLifecycle)
 	if err == nil {
 		keepOutput = true
 	}
@@ -553,7 +554,7 @@ func writeDesensitizedBacktestConfig(outDir string, cfg *config.Config) *errs.Er
 	return nil
 }
 
-func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Snapshot, outDir, prgOut string) (string, *errs.Error) {
+func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Snapshot, outDir, prgOut string, orderLifecycle bool) (string, *errs.Error) {
 	cfg := snapshot.View()
 	startAt := int64(0)
 	if cfg != nil && cfg.TimeRange != nil {
@@ -576,6 +577,7 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Sna
 	if err != nil {
 		return "", err
 	}
+	b.OrderLifecycle = orderLifecycle
 	if profileErr := session.startProfiles(); profileErr != nil {
 		return "", profileErr
 	}
@@ -771,6 +773,7 @@ func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *co
 	input := *args
 	input.InPath = snapshot.ParsePath(input.InPath)
 	input.OutPath = snapshot.ParsePath(input.OutPath)
+	resolveOptimizeEnv(&input)
 	if err := session.startProfiles(); err != nil {
 		return err
 	}

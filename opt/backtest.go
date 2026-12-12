@@ -54,9 +54,11 @@ type BackTestLite struct {
 
 type BackTest struct {
 	*BackTestLite
-	lastDumpMs           int64 // The last time the backtest status was saved 上一次保存回测状态的时间
-	PBar                 *utils.StagedPrg
-	afterBacktest        func(*BackTest)
+	lastDumpMs    int64 // The last time the backtest status was saved 上一次保存回测状态的时间
+	PBar          *utils.StagedPrg
+	afterBacktest func(*BackTest)
+	// OrderLifecycle writes order-lifecycle.jsonl next to the report of a full (non-optimization) run.
+	OrderLifecycle       bool
 	dataPrep             bool
 	dataPrepErr          *errs.Error
 	nextRefresh          int64 // The time of the next refresh of the trading pair 下一次刷新交易对的时间
