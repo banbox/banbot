@@ -10,7 +10,7 @@ import (
 // writes use one per-runtime lock. There are no package-level registries.
 type TradingState struct {
 	orderManagers map[string]IOrderMgr
-	wallets       map[string]*BanWallets
+	wallets       map[string]*VenueBalances
 	registryMu    sync.RWMutex
 	triggerMu     sync.Mutex
 	// ver advances whenever the set of account managers or wallets changes; the account-run snapshot is rebuilt
@@ -46,7 +46,7 @@ func (s *TradingState) SetScriptPreAuth(g *ScriptPreAuthGuard) {
 func NewTradingState() *TradingState {
 	return &TradingState{
 		orderManagers: make(map[string]IOrderMgr),
-		wallets:       make(map[string]*BanWallets),
+		wallets:       make(map[string]*VenueBalances),
 	}
 }
 
@@ -64,7 +64,7 @@ func (s *TradingState) ensureLocked() {
 		s.orderManagers = make(map[string]IOrderMgr)
 	}
 	if s.wallets == nil {
-		s.wallets = make(map[string]*BanWallets)
+		s.wallets = make(map[string]*VenueBalances)
 	}
 }
 
@@ -78,7 +78,7 @@ func (s *TradingState) OrderManager(account string) IOrderMgr {
 	return manager
 }
 
-func (s *TradingState) Wallet(account string) *BanWallets {
+func (s *TradingState) Wallet(account string) *VenueBalances {
 	if s == nil {
 		return nil
 	}
@@ -86,7 +86,7 @@ func (s *TradingState) Wallet(account string) *BanWallets {
 	s.ensureLocked()
 	wallet := s.wallets[account]
 	if wallet == nil {
-		wallet = &BanWallets{Items: make(map[string]*ItemWallet), Account: account}
+		wallet = &VenueBalances{Items: make(map[string]*ItemWallet), Account: account}
 		s.wallets[account] = wallet
 		s.ver.Add(1)
 	}
@@ -96,7 +96,7 @@ func (s *TradingState) Wallet(account string) *BanWallets {
 
 // LookupWallet returns the registered wallet for account without lazily
 // allocating an unbound empty wallet when none exists.
-func (s *TradingState) LookupWallet(account string) *BanWallets {
+func (s *TradingState) LookupWallet(account string) *VenueBalances {
 	if s == nil {
 		return nil
 	}
@@ -140,12 +140,12 @@ func (s *TradingState) OrderManagersSnapshot() map[string]IOrderMgr {
 }
 
 // WalletsSnapshot returns a typed copy of the wallet registry.
-func (s *TradingState) WalletsSnapshot() map[string]*BanWallets {
+func (s *TradingState) WalletsSnapshot() map[string]*VenueBalances {
 	if s == nil {
 		return nil
 	}
 	s.registryMu.RLock()
-	result := make(map[string]*BanWallets, len(s.wallets))
+	result := make(map[string]*VenueBalances, len(s.wallets))
 	for account, wallet := range s.wallets {
 		result[account] = wallet
 	}
@@ -161,7 +161,7 @@ func (s *TradingState) Reset() {
 	}
 	s.registryMu.Lock()
 	s.orderManagers = make(map[string]IOrderMgr)
-	s.wallets = make(map[string]*BanWallets)
+	s.wallets = make(map[string]*VenueBalances)
 	s.ver.Add(1)
 	s.runs.Store(nil)
 	s.registryMu.Unlock()

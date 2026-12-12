@@ -78,7 +78,7 @@ type scnEnv struct {
 	feedErrs func(error)
 	setup    scnSetup
 	deps     *RuntimeDeps
-	wallets  *BanWallets
+	wallets  *VenueBalances
 	mgr      *SimBroker
 	trader   Trader
 	loc      *time.Location

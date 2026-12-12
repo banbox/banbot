@@ -150,7 +150,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	if _, exgErr := markets.AccountExchange("acc-b"); !exg.IsNotSupported(exgErr) {
 		t.Fatalf("account venue = %v, want not supported", exgErr)
 	}
-	wallets := newBanWallets("acc-b")
+	wallets := newVenueBalances("acc-b")
 	wallets.bindRuntimeDeps(deps)
 	if _, syncErr := wallets.SyncBalancesWith(nil); !exg.IsNotSupported(syncErr) {
 		t.Fatalf("balance sync on a data-only market = %v, want not supported", syncErr)
@@ -207,7 +207,7 @@ func TestWalletContractModelFollowsAccountMarkets(t *testing.T) {
 	markets.AddMarket(&exg.MarketCtx{Label: "perp", Type: banexg.MarketLinear, Accounts: []string{"acc-perp"}}, perp, perp)
 	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"acc-spot"}}, spot, spot)
 	for account, want := range map[string]bool{"acc-perp": true, "acc-spot": false, "unbound": true} {
-		wallets := newBanWallets(account)
+		wallets := newVenueBalances(account)
 		wallets.bindRuntimeDeps(&RuntimeDeps{
 			Env: &rtenv.Env{Markets: markets},
 		})

@@ -234,7 +234,7 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 }
 
 func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
-	makeTrader := func(account string, balance float64) (Trader, *BanWallets) {
+	makeTrader := func(account string, balance float64) (Trader, *VenueBalances) {
 		trader := newCompleteTraderForTest(t, &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSnapshot(&config.Config{StakePct: 100, Accounts: map[string]*config.AccountConfig{account: {}}})},
 

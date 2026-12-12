@@ -32,7 +32,7 @@ func (l *AccountLedger) AccountView() execution.AccountView {
 
 // AccountView is the ledger view of a simulated account (nil for a real account, whose money is the venue's
 // balance report and which has no per-position ledger).
-func (w *BanWallets) AccountView() *execution.AccountView {
+func (w *VenueBalances) AccountView() *execution.AccountView {
 	l := w.Ledger()
 	if l == nil {
 		return nil

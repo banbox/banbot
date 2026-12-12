@@ -35,7 +35,7 @@ type SimBroker struct {
 	markets         *exg.Markets
 	dump            *orm.DumpSink
 	symbols         *orm.Catalog
-	wallet          *BanWallets
+	wallet          *VenueBalances
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
 	signalLog       *BacktestSignalLog

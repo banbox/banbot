@@ -419,7 +419,7 @@ func (c *idOrderCache) withSorted(orders []*ormo.InOutOrder, fn func([]*ormo.InO
 	fn(tmp)
 }
 
-func (w *BanWallets) observeWalletMetrics(open []*ormo.InOutOrder, ordersSynced bool) strat.AccountMetrics {
+func (w *VenueBalances) observeWalletMetrics(open []*ormo.InOutOrder, ordersSynced bool) strat.AccountMetrics {
 	return w.AccountMetrics(open, ordersSynced)
 }
 
@@ -430,13 +430,13 @@ func (w *BanWallets) observeWalletMetrics(open []*ormo.InOutOrder, ordersSynced 
 // paid holdings and initial margin); while the ledger cannot be valued (a missing mark or conversion rate)
 // the metrics are invalid rather than zero. A real account sums the venue's balances at the FX provider's
 // rates and adds the open profit the venue reports, or that of the synced orders when it reports none.
-func (w *BanWallets) AccountMetrics(open []*ormo.InOutOrder, ordersSynced bool) strat.AccountMetrics {
+func (w *VenueBalances) AccountMetrics(open []*ormo.InOutOrder, ordersSynced bool) strat.AccountMetrics {
 	return w.accountMetrics(open, ordersSynced, true)
 }
 
 // accountMetrics is AccountMetrics; wantAvailable false leaves Available at 0 for callers that read only the
 // equity (the per-bar high-water-mark observation), which spares a second pass over the ledger's positions.
-func (w *BanWallets) accountMetrics(open []*ormo.InOutOrder, ordersSynced, wantAvailable bool) strat.AccountMetrics {
+func (w *VenueBalances) accountMetrics(open []*ormo.InOutOrder, ordersSynced, wantAvailable bool) strat.AccountMetrics {
 	if w == nil {
 		return strat.AccountMetrics{}
 	}

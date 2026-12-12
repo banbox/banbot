@@ -27,7 +27,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// ItemWallet is the balance of one currency as BanWallets shows it. It is a snapshot for reading: in a
+// ItemWallet is the balance of one currency as VenueBalances shows it. It is a snapshot for reading: in a
 // simulated account it is derived from the account ledger, in a real account from the venue's balance
 // report. Nothing is accounted here.
 //
@@ -46,17 +46,18 @@ type ItemWallet struct {
 	lock          deadlock.Mutex
 }
 
-// BanWallets is the read view of an account's money.
+// VenueBalances is the read view of one account's money, and the cache of a real account's venue balances.
 //
-// A simulated account (back-test, dry run without a venue) is backed by an AccountLedger: the in-memory
-// execution.Book is the source of truth for cash, positions, fees and margin, and every figure here is read
-// from it (Ledger). A real account is backed by the venue's balance report (UpdateWalletByBalances). The view
+// A simulated account (back-test, dry run without a venue) is backed by an AccountLedger (a separate type): the
+// in-memory execution.Book is the source of truth for cash, positions, fees and margin, and every figure here is
+// read from it. A real account is backed by the venue's balance report (UpdateWalletByBalances), cached in
+// Items. An account served by a shared or Hub ledger is not valued here at all: see Account.Metrics. The view
 // never accounts anything itself: orders change the ledger through the order manager.
 //
 // Values "in legal" are amounts in the account's base currency (config base_currency), converted by the
 // account's FX provider: fixed rates of config fx_rates, else the price of an instrument quoting the pair.
 // A currency without a rate is not valued and is reported by Unpriced; it is never assumed to be worth 1 or 0.
-type BanWallets struct {
+type VenueBalances struct {
 	Items           map[string]*ItemWallet
 	Account         string
 	IsWatch         bool
@@ -93,7 +94,7 @@ const WalletStaleMS = int64(60 * 60 * 1000)
 
 // InitFakeWallets initializes the simulated account owned by an explicit runtime from its
 // configured wallet amounts (config wallet_amounts): the account ledger is emptied and the amounts deposited.
-func InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets {
+func InitFakeWallets(deps *RuntimeDeps, symbols ...string) *VenueBalances {
 	if deps.Trading == nil {
 		// This constructor returns no error, and allocating into this value copy
 		// would make the new wallet unreachable by the runtime owner.
@@ -126,18 +127,18 @@ func InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets {
 	return wallet
 }
 
-// newBanWallets creates an empty wallet for account. Wallets are owned by a
+// newVenueBalances creates an empty wallet for account. Wallets are owned by a
 // runtime (TradingState) or by the order manager that created them; there is
 // no process-wide wallet registry.
-func newBanWallets(account string) *BanWallets {
-	return &BanWallets{
+func newVenueBalances(account string) *VenueBalances {
+	return &VenueBalances{
 		Items:   map[string]*ItemWallet{},
 		Account: account,
 	}
 }
 
 // nowMS is the bound runtime clock time, 0 without a clock.
-func (w *BanWallets) nowMS() int64 {
+func (w *VenueBalances) nowMS() int64 {
 	if w == nil || w.runtimeClock == nil {
 		return 0
 	}
@@ -146,7 +147,7 @@ func (w *BanWallets) nowMS() int64 {
 
 // bindRuntimeDeps binds the typed state the view reads. A simulated account gets its ledger here; a real
 // account has none and shows the venue's balances.
-func (w *BanWallets) bindRuntimeDeps(deps *RuntimeDeps) {
+func (w *VenueBalances) bindRuntimeDeps(deps *RuntimeDeps) {
 	if w == nil {
 		return
 	}
@@ -194,7 +195,7 @@ func (w *BanWallets) bindRuntimeDeps(deps *RuntimeDeps) {
 
 // isolatedModeOf reports whether the contracts of ins run in isolated margin for this account
 // (config margin_mode: markets.<market> over accounts.<account> over the root).
-func (w *BanWallets) isolatedModeOf(ins *orm.Instrument) bool {
+func (w *VenueBalances) isolatedModeOf(ins *orm.Instrument) bool {
 	if w == nil || w.runtimeConfig == nil || ins == nil {
 		return false
 	}
@@ -205,7 +206,7 @@ func (w *BanWallets) isolatedModeOf(ins *orm.Instrument) bool {
 	return cfg.MarginModeOf(w.Account, w.runtimeSymbols.MarketLabel(ins)) == config.MarginIsolated
 }
 
-func (w *BanWallets) logLedger(msg string, fields ...any) {
+func (w *VenueBalances) logLedger(msg string, fields ...any) {
 	if w.runtimeCore == nil {
 		return
 	}
@@ -216,13 +217,13 @@ func (w *BanWallets) logLedger(msg string, fields ...any) {
 	w.runtimeCore.Log().Warn(msg, append(zf, zap.String("acc", w.Account))...)
 }
 
-func (w *BanWallets) envReal() bool {
+func (w *VenueBalances) envReal() bool {
 	return w != nil && w.runtimeCore != nil && w.runtimeCore.IsReal()
 }
 
 // Base is the account's base currency: config base_currency, else the only currency the wallet was funded
 // with. "" when neither says.
-func (w *BanWallets) Base() string {
+func (w *VenueBalances) Base() string {
 	if w == nil {
 		return ""
 	}
@@ -230,7 +231,7 @@ func (w *BanWallets) Base() string {
 }
 
 // Ledger is the account ledger of a simulated account, nil for a real account (and before SetWallets).
-func (w *BanWallets) Ledger() *AccountLedger {
+func (w *VenueBalances) Ledger() *AccountLedger {
 	if w == nil {
 		return nil
 	}
@@ -238,7 +239,7 @@ func (w *BanWallets) Ledger() *AccountLedger {
 }
 
 // ensureLedger creates the ledger of a simulated account.
-func (w *BanWallets) ensureLedger() (*AccountLedger, error) {
+func (w *VenueBalances) ensureLedger() (*AccountLedger, error) {
 	if w.ledger != nil {
 		return w.ledger, nil
 	}
@@ -312,7 +313,7 @@ func newItemWallet(coin string) *ItemWallet {
 
 // SetWallets funds a simulated account: the ledger is emptied (positions included) and data deposited,
 // currency by currency. On a real account it only replaces the shown balances.
-func (w *BanWallets) SetWallets(data map[string]float64) {
+func (w *VenueBalances) SetWallets(data map[string]float64) {
 	if w.base == "" && len(data) == 1 {
 		for k := range data {
 			w.base = k
@@ -360,7 +361,7 @@ func (w *BanWallets) SetWallets(data map[string]float64) {
 }
 
 // refreshItems derives Items from the ledger when it changed since the last call.
-func (w *BanWallets) refreshItems() {
+func (w *VenueBalances) refreshItems() {
 	l := w.ledger
 	if l == nil || (w.itemsVer == l.ver && l.ver != 0) {
 		return
@@ -403,7 +404,7 @@ func setWalletStar(m map[string]float64, v float64) {
 
 // DumpAvas returns the cash of every currency (free, margin and unsettled), the amounts SetWallets takes to
 // restore the account's money.
-func (w *BanWallets) DumpAvas() map[string]float64 {
+func (w *VenueBalances) DumpAvas() map[string]float64 {
 	w.refreshItems()
 	res := make(map[string]float64)
 	for k, v := range w.Items {
@@ -417,7 +418,7 @@ func (w *BanWallets) DumpAvas() map[string]float64 {
 }
 
 // Get returns the balance of a currency (an empty one when the account holds none).
-func (w *BanWallets) Get(code string) *ItemWallet {
+func (w *VenueBalances) Get(code string) *ItemWallet {
 	w.refreshItems()
 	wallet, ok := w.Items[code]
 	if !ok {
@@ -430,7 +431,7 @@ func (w *BanWallets) Get(code string) *ItemWallet {
 // RateToBase is the value of one unit of currency in the base currency as the wallet knows it now (fixed
 // rates, last prices, stored series). ok is false when no rate is known: callers must flag the amount as
 // unavailable instead of using 0.
-func (w *BanWallets) RateToBase(currency string) (float64, bool) {
+func (w *VenueBalances) RateToBase(currency string) (float64, bool) {
 	if w == nil {
 		return 0, false
 	}
@@ -438,7 +439,7 @@ func (w *BanWallets) RateToBase(currency string) (float64, bool) {
 }
 
 // rateToBase converts one unit of currency to the base currency. ok is false when no rate is known.
-func (w *BanWallets) rateToBase(currency string) (float64, bool) {
+func (w *VenueBalances) rateToBase(currency string) (float64, bool) {
 	if w.base == "" || currency == w.base {
 		// without a base currency nothing can be converted: only a single-currency wallet is summed
 		return 1, w.base != "" || len(w.Items) <= 1
@@ -452,7 +453,7 @@ func (w *BanWallets) rateToBase(currency string) (float64, bool) {
 // Value prices a simulated account in its base currency from the ledger: cash, receivables and positions
 // at their marks. Available is false when a mark or a conversion rate is missing; the amounts must then not
 // be used (Missing* say what is missing).
-func (w *BanWallets) Value() (execution.AccountValue, error) {
+func (w *VenueBalances) Value() (execution.AccountValue, error) {
 	if w == nil || w.ledger == nil {
 		return execution.AccountValue{}, fmt.Errorf("account has no ledger")
 	}
@@ -461,7 +462,7 @@ func (w *BanWallets) Value() (execution.AccountValue, error) {
 
 // equity is the account's value in the base currency and whether it is known now. For a simulated account
 // an unknown value (missing rate or mark) returns the last known one with ok=false.
-func (w *BanWallets) equity() (float64, bool) {
+func (w *VenueBalances) equity() (float64, bool) {
 	if w.ledger != nil {
 		v, err := w.ledger.Value()
 		if err != nil || !v.Available {
@@ -486,7 +487,7 @@ func (w *BanWallets) equity() (float64, bool) {
 	return total, ok
 }
 
-func (w *BanWallets) warnUnpriced(currency string) {
+func (w *VenueBalances) warnUnpriced(currency string) {
 	if _, loaded := w.skipWarned.LoadOrStore(currency, struct{}{}); !loaded && w.runtimeCore != nil {
 		w.runtimeCore.Log().Warn("wallet currency has no conversion rate to the base currency and is not valued (add the pair's data or fx_rates)",
 			zap.String("acc", w.Account), zap.String("currency", currency), zap.String("base", w.base))
@@ -495,7 +496,7 @@ func (w *BanWallets) warnUnpriced(currency string) {
 
 // Unpriced lists what the account's value is missing now: currencies without a conversion rate ("FROM/TO")
 // and instruments without a mark. Empty when the value is complete.
-func (w *BanWallets) Unpriced() []string {
+func (w *VenueBalances) Unpriced() []string {
 	if w == nil {
 		return nil
 	}
@@ -538,7 +539,7 @@ const (
 // Total is the equity (cash, receivables, positions at their marks; withUPol=false leaves the open profit
 // out and values positions at cost), Available the funds free for new positions (equity less the value of
 // fully paid holdings and the initial margin of margined positions), plus the withdrawn cash in Total.
-func (w *BanWallets) LegalValue(kind LegalValueKind, symbols []string, withUPol bool) float64 {
+func (w *VenueBalances) LegalValue(kind LegalValueKind, symbols []string, withUPol bool) float64 {
 	if w == nil {
 		return 0
 	}
@@ -595,18 +596,18 @@ func (w *BanWallets) LegalValue(kind LegalValueKind, symbols []string, withUPol 
 	return total
 }
 
-func (w *BanWallets) AvaLegal(symbols []string) float64 {
+func (w *VenueBalances) AvaLegal(symbols []string) float64 {
 	return w.LegalValue(LegalValueAvailable, symbols, false)
 }
 
-func (w *BanWallets) TotalLegal(symbols []string, withUPol bool) float64 {
+func (w *VenueBalances) TotalLegal(symbols []string, withUPol bool) float64 {
 	return w.LegalValue(LegalValueTotal, symbols, withUPol)
 }
 
 // EquityWithOrders is the account value now in the base currency. A simulated account reads it from the
 // ledger (the orders are not needed: positions are valued at their marks). A real account adds the open
 // profit of the given orders to the venue's balances when it trades contracts.
-func (w *BanWallets) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
+func (w *VenueBalances) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
 	if w == nil {
 		return 0
 	}
@@ -628,15 +629,15 @@ func (w *BanWallets) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
 
 // contractMarket reports whether the account trades contracts (real accounts: the venue reports their margin
 // as used balance).
-func (w *BanWallets) contractMarket() bool {
+func (w *VenueBalances) contractMarket() bool {
 	return w != nil && w.runtimeContract
 }
 
-func (w *BanWallets) UnrealizedPOLLegal(symbols []string) float64 {
+func (w *VenueBalances) UnrealizedPOLLegal(symbols []string) float64 {
 	return w.LegalValue(LegalValueUnrealizedPOL, symbols, false)
 }
 
-func (w *BanWallets) GetWithdrawLegal(symbols []string) float64 {
+func (w *VenueBalances) GetWithdrawLegal(symbols []string) float64 {
 	return w.LegalValue(LegalValueWithdraw, symbols, false)
 }
 
@@ -647,7 +648,7 @@ Withdraw cash from the balance, thereby prohibiting a portion of the money from 
 
 amount is in the base currency; it is taken from the free cash of the given currencies (nil = all) pro rata.
 */
-func (w *BanWallets) WithdrawLegal(amount float64, symbols []string) {
+func (w *VenueBalances) WithdrawLegal(amount float64, symbols []string) {
 	if w == nil || !(amount > 0) {
 		return
 	}
@@ -700,7 +701,7 @@ FiatValue
 Returns the value of the given currencies in the base currency. Returns all currencies if empty
 返回给定币种折算为基础货币的价值。为空时返回所有币种
 */
-func (w *BanWallets) FiatValue(withUpol bool, symbols ...string) float64 {
+func (w *VenueBalances) FiatValue(withUpol bool, symbols ...string) float64 {
 	return w.LegalValue(LegalValueTotal, symbols, withUpol)
 }
 
@@ -711,7 +712,7 @@ Backtesting mode should call this method when the order is closed
 更新单笔开单金额
 回测模式应在订单平仓时调用此方法
 */
-func (w *BanWallets) TryUpdateStakePctAmt() {
+func (w *VenueBalances) TryUpdateStakePctAmt() {
 	if w == nil || w.runtimeConfig == nil {
 		return
 	}
@@ -749,7 +750,7 @@ func (w *BanWallets) TryUpdateStakePctAmt() {
 	}
 }
 
-func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
+func UpdateWalletByBalances(wallets *VenueBalances, item *banexg.Balances) {
 	if wallets == nil || item == nil {
 		return
 	}
@@ -823,12 +824,12 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 // UpdateWalletByBalancesWithRuntime applies an exchange balance update using
 // the wallet's bound Runtime price/core state. It is kept as a named entry
 // point for exchange balance pushes.
-func UpdateWalletByBalancesWithRuntime(wallets *BanWallets, item *banexg.Balances) {
+func UpdateWalletByBalancesWithRuntime(wallets *VenueBalances, item *banexg.Balances) {
 	UpdateWalletByBalances(wallets, item)
 }
 
 // LastSyncMS returns the wall-clock time of the last successful balance fetch, 0 if never.
-func (w *BanWallets) LastSyncMS() int64 {
+func (w *VenueBalances) LastSyncMS() int64 {
 	if w == nil {
 		return 0
 	}
@@ -837,13 +838,13 @@ func (w *BanWallets) LastSyncMS() int64 {
 
 // balanceExchange is the trading venue of the wallet's account. An account without a broker (a data-only market)
 // yields the typed not-supported error.
-func (w *BanWallets) balanceExchange() (banexg.BanExchange, *errs.Error) {
+func (w *VenueBalances) balanceExchange() (banexg.BanExchange, *errs.Error) {
 	return w.runtimeMarkets.AccountExchange(w.Account)
 }
 
 // SyncBalancesWith fetches balances from the given exchange (the wallet's bound
 // exchange if nil), applies them to the wallet and records the sync time.
-func (w *BanWallets) SyncBalancesWith(exchange banexg.BanExchange) (*banexg.Balances, *errs.Error) {
+func (w *VenueBalances) SyncBalancesWith(exchange banexg.BanExchange) (*banexg.Balances, *errs.Error) {
 	if w == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "wallet is required")
 	}
@@ -852,7 +853,7 @@ func (w *BanWallets) SyncBalancesWith(exchange banexg.BanExchange) (*banexg.Bala
 	return w.syncBalancesLocked(exchange)
 }
 
-func (w *BanWallets) syncBalancesLocked(exchange banexg.BanExchange) (*banexg.Balances, *errs.Error) {
+func (w *VenueBalances) syncBalancesLocked(exchange banexg.BanExchange) (*banexg.Balances, *errs.Error) {
 	if exchange == nil {
 		var err *errs.Error
 		if exchange, err = w.balanceExchange(); err != nil {
@@ -873,7 +874,7 @@ func (w *BanWallets) syncBalancesLocked(exchange banexg.BanExchange) (*banexg.Ba
 // RefreshIfStale fetches balances from the exchange when the last successful fetch
 // is older than maxAgeMS (WalletStaleMS if <= 0). Concurrent callers share one fetch.
 // 距上次主动拉取余额超过maxAgeMS时，自动从交易所拉取最新余额
-func (w *BanWallets) RefreshIfStale(maxAgeMS int64) *errs.Error {
+func (w *VenueBalances) RefreshIfStale(maxAgeMS int64) *errs.Error {
 	if w == nil || !w.envReal() {
 		return nil
 	}
@@ -882,7 +883,7 @@ func (w *BanWallets) RefreshIfStale(maxAgeMS int64) *errs.Error {
 
 // RefreshIfStaleWith is RefreshIfStale using the given exchange (the wallet's bound
 // exchange if nil). The caller is responsible for checking the environment is real.
-func (w *BanWallets) RefreshIfStaleWith(exchange banexg.BanExchange, maxAgeMS int64) *errs.Error {
+func (w *VenueBalances) RefreshIfStaleWith(exchange banexg.BanExchange, maxAgeMS int64) *errs.Error {
 	if w == nil {
 		return nil
 	}

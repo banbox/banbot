@@ -22,7 +22,7 @@ import (
 // runtime — instrument registration from the catalog, raw valuation marks from the bars, an FX provider, and
 // the settlement event emitter shared with live execution.
 //
-// The Book is the source of truth of the account: BanWallets is a read view over it and InOutOrder records
+// The Book is the source of truth of the account: VenueBalances is a read view over it and InOutOrder records
 // take their quantities, fees and currencies from the results the ledger returns. Order admission and sizing
 // go through Book.CheckOrder, fills through Book.ApplyTrade keyed by the order, account value through
 // Book.Value and liquidation through the maintenance margin of the rule sets.
@@ -197,7 +197,7 @@ func (l *AccountLedger) Deposit(currency string, amount float64, atMS int64) err
 	return err
 }
 
-// Withdraw moves cash out of trading; it stays part of the owner's total (BanWallets.GetWithdrawLegal).
+// Withdraw moves cash out of trading; it stays part of the owner's total (VenueBalances.GetWithdrawLegal).
 func (l *AccountLedger) Withdraw(currency string, amount float64, atMS int64) error {
 	if !(amount > 0) {
 		return nil
@@ -1332,7 +1332,7 @@ func (l *AccountLedger) CapLoss(li *ledgerInst, realized, share float64, atMS in
 // ReplayFill books one leg of a recorded order into the simulated account as a fact: its recorded quantity,
 // average price and fee, and on the exit leg the funding and income the order recorded. Reports use it to
 // rebuild an account's equity from an order list.
-func (w *BanWallets) ReplayFill(od *ormo.InOutOrder, enter bool) error {
+func (w *VenueBalances) ReplayFill(od *ormo.InOutOrder, enter bool) error {
 	l, err := w.ensureLedger()
 	if err != nil {
 		return err
@@ -1372,7 +1372,7 @@ func (w *BanWallets) ReplayFill(od *ormo.InOutOrder, enter bool) error {
 
 // ObserveMark gives the simulated ledger the mark of an instrument (a raw price) outside the order
 // manager's bar feed (report replay).
-func (w *BanWallets) ObserveMark(sid int32, atMS int64, price float64) {
+func (w *VenueBalances) ObserveMark(sid int32, atMS int64, price float64) {
 	if w == nil || w.ledger == nil {
 		return
 	}
@@ -1386,7 +1386,7 @@ func (w *BanWallets) ObserveMark(sid int32, atMS int64, price float64) {
 
 // LiquidationDue reports whether the simulated account's equity no longer covers the maintenance margin of
 // its margined positions. valued is false when the account cannot be valued now (no decision is made).
-func (w *BanWallets) LiquidationDue() (due, valued bool) {
+func (w *VenueBalances) LiquidationDue() (due, valued bool) {
 	if w == nil || w.ledger == nil {
 		return false, true
 	}

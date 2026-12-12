@@ -77,7 +77,7 @@ type Account struct {
 	Name   string
 	Kind   AccountKind
 	Orders IOrderMgr
-	Wallet *BanWallets
+	Wallet *VenueBalances
 
 	deps *RuntimeDeps
 	// val reads the equity from a shared/Hub ledger; nil for a wallet-valued account.
@@ -85,7 +85,7 @@ type Account struct {
 	bars barObserver
 }
 
-func newAccount(d *RuntimeDeps, name string, mgr IOrderMgr, wallet *BanWallets) *Account {
+func newAccount(d *RuntimeDeps, name string, mgr IOrderMgr, wallet *VenueBalances) *Account {
 	a := &Account{Name: name, Orders: mgr, Wallet: wallet, deps: d, val: d.valuation()}
 	a.bars, _ = mgr.(barObserver)
 	switch k, ok := mgr.(kindedMgr); {

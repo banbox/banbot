@@ -79,7 +79,7 @@ func explicitDepsForTest(t testing.TB, market string) *RuntimeDeps {
 
 // bindWalletSymbolsForTest binds wallets to an explicit runtime of the symbols'
 // exchange and market whose own catalog holds them.
-func bindWalletSymbolsForTest(t testing.TB, wallets *BanWallets, symbols ...*orm.Instrument) *RuntimeDeps {
+func bindWalletSymbolsForTest(t testing.TB, wallets *VenueBalances, symbols ...*orm.Instrument) *RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, exg.MarketTypeOf(symbols[0].Kind, symbols[0].Inverse))
 	deps.Symbols = orm.NewCatalogForVenue(symbols[0].Scope)
@@ -122,7 +122,7 @@ func explicitTraderForTest(t testing.TB, symbols ...*orm.Instrument) (*Trader, *
 }
 
 // bindWalletForTest binds wallets to explicit runtime dependencies for market.
-func bindWalletForTest(t testing.TB, wallets *BanWallets, market string) *RuntimeDeps {
+func bindWalletForTest(t testing.TB, wallets *VenueBalances, market string) *RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, market)
 	wallets.bindRuntimeDeps(deps)
@@ -156,7 +156,7 @@ func ledgerInsForTest(id int32, symbol, kind string) *orm.Instrument {
 type ledgerRig struct {
 	deps    *RuntimeDeps
 	mgr     *SimBroker
-	wallets *BanWallets
+	wallets *VenueBalances
 }
 
 // newLedgerRigForTest builds the runtime for the given instruments. cfg may be nil; unset markets, base

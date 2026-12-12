@@ -46,7 +46,7 @@ func TestLegacyItemWalletUsedIsStableAcrossMapLayouts(t *testing.T) {
 func TestLegacyWalletLegalValuesUseStableCoinOrder(t *testing.T) {
 	enableLegacyWalletReplay(t)
 	testCfg.BaseCurrency = "USDT"
-	wallets := &BanWallets{Items: map[string]*ItemWallet{
+	wallets := &VenueBalances{Items: map[string]*ItemWallet{
 		"DET_A": {Coin: "DET_A", Available: 1e16},
 		"DET_B": {Coin: "DET_B", Available: -1e16},
 		"DET_C": {Coin: "DET_C", Available: 1},
@@ -159,7 +159,7 @@ func TestLedgerFXFindsPairInstrument(t *testing.T) {
 			setBarPriceForTest(deps, c.symbol, c.price)
 		}
 	}
-	wallets := newBanWallets("default")
+	wallets := newVenueBalances("default")
 	wallets.bindRuntimeDeps(deps)
 	for coin, want := range map[string]float64{"BNB": 300, "SOL": 150, "ETH": 2000, "TRY": 1.0 / 40, "EUR": 1.25, "USDT": 1} {
 		got, ok := wallets.rateToBase(coin)

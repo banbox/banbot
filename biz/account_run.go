@@ -120,7 +120,7 @@ func buildAccountRuns(d *RuntimeDeps, trading *TradingState) *accountRunSet {
 		acct := accounts[name]
 		if acct == nil {
 			var mgr IOrderMgr
-			var wallet *BanWallets
+			var wallet *VenueBalances
 			if trading != nil {
 				mgr, wallet = trading.OrderManager(name), trading.LookupWallet(name)
 			}

@@ -140,7 +140,7 @@ func (m *TelegramOrderManager) GetOrderStats(account string) (longCount, shortCo
 }
 
 // refreshStaleWalletForDisplay 展示前若余额长时间未拉取，先同步最新余额
-func refreshStaleWalletForDisplay(w *BanWallets) {
+func refreshStaleWalletForDisplay(w *VenueBalances) {
 	if err := w.RefreshIfStale(WalletStaleMS); err != nil {
 		log.Warn("refresh stale wallet fail", zap.String("acc", w.Account), zap.Error(err))
 	}
