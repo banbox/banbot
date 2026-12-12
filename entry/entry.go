@@ -24,10 +24,7 @@ import (
 	"github.com/banbox/banexg/log"
 )
 
-func runBackTestEntry(args *config.CmdArgs) *errs.Error {
-	return runExplicitBackTest(args)
-}
-
+// RunBackTest, RunTrade, RunTradeWith and RunDownData are the entry points of an embedding host (see bandoc api/entry).
 func RunBackTest(args *config.CmdArgs) *errs.Error {
 	return runExplicitBackTest(args)
 }
@@ -45,10 +42,6 @@ func RunTrade(args *config.CmdArgs) *errs.Error {
 
 func RunTradeWith(args *config.CmdArgs, startup live.CryptoTraderStartupFunc) *errs.Error {
 	return runExplicitTrade(args, startup)
-}
-
-func runTradeEntry(args *config.CmdArgs) *errs.Error {
-	return runExplicitTrade(args, nil)
 }
 
 func RunDownData(args *config.CmdArgs) *errs.Error {
@@ -208,39 +201,6 @@ func runKlineAdjFactors(args *config.CmdArgs) *errs.Error {
 
 func RunVerifyData(args *config.CmdArgs) *errs.Error {
 	return runExplicitVerifyData(args)
-}
-
-func RunSpider(args *config.CmdArgs) *errs.Error {
-	return RunSpiderWith(args, nil)
-}
-
-func runSpider(args *config.CmdArgs) *errs.Error {
-	return runSpiderWith(args, nil)
-}
-
-func RunSpiderWith(args *config.CmdArgs, startup data.SpiderStartupFunc) *errs.Error {
-	return runSpiderWith(args, startup)
-}
-
-func runSpiderWith(args *config.CmdArgs, startup data.SpiderStartupFunc) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args, "spider")
-	if err != nil {
-		return err
-	}
-	defer session.close()
-	rt, err := session.newRuntime(snapshot, core.RunModeLive, btime.UTCStamp())
-	if err != nil {
-		return err
-	}
-	defer func() { rt.Close(); rt.Join() }()
-	runtimeFactory := data.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
-		return session.identityRuntime(ctx, rt, snapshot, name, market)
-	})
-	addr := snapshot.View().SpiderAddr
-	if addr == "" {
-		addr = "127.0.0.1:6789"
-	}
-	return data.RunLiveSpiderWithRuntimeDeps(rt.Context(), addr, rt.DataDeps(), runtimeFactory, startup)
 }
 
 func LoadKLinesToDB(args *config.CmdArgs) *errs.Error {

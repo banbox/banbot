@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/llm"
 	"github.com/banbox/banbot/web/inspect"
 )
 
@@ -57,7 +56,7 @@ func TestInspectCommandPublishesSnapshot(t *testing.T) {
 }
 
 func TestInspectSummaryRequiresExplicitModelOptIn(t *testing.T) {
-	cfg := &config.Config{LLMModels: map[string]*llm.LLMModelConfig{
+	cfg := &config.Config{LLMModels: map[string]*config.LLMModelConfig{
 		"parent": {AgentShareTradingData: true},
 		"child":  {Extend: "parent"},
 	}}

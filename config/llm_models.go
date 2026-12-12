@@ -1,4 +1,4 @@
-package llm
+package config
 
 import (
 	"fmt"
@@ -24,8 +24,8 @@ type LLMModelConfig struct {
 	AgentShareTradingData bool                   `yaml:"agent_share_trading_data,omitempty" mapstructure:"agent_share_trading_data"`
 }
 
-// ResolveModels resolves the 'extend' field in LLM model configurations.
-func ResolveModels(models map[string]*LLMModelConfig) error {
+// ResolveLLMModels resolves the 'extend' field in LLM model configurations.
+func ResolveLLMModels(models map[string]*LLMModelConfig) error {
 	if models == nil {
 		return nil
 	}
@@ -36,36 +36,6 @@ func ResolveModels(models map[string]*LLMModelConfig) error {
 		}
 	}
 	return nil
-}
-
-// GetModelConfig returns LLM model configuration by name.
-func GetModelConfig(models map[string]*LLMModelConfig, name string) (*LLMModelConfig, error) {
-	model, ok := models[name]
-	if !ok {
-		return nil, fmt.Errorf("LLM model '%s' not found", name)
-	}
-	return model, nil
-}
-
-// CalculateModelCost calculates cost for a model based on token usage.
-// Prices are per 1M tokens in config, so we divide by 1,000,000.
-func CalculateModelCost(models map[string]*LLMModelConfig, modelName string, inputTokens, outputTokens int) (float64, error) {
-	model, err := GetModelConfig(models, modelName)
-	if err != nil {
-		return 0, err
-	}
-	inputCost := float64(inputTokens) / 1000000.0 * model.PromptPrice
-	outputCost := float64(outputTokens) / 1000000.0 * model.CompletionPrice
-	return inputCost + outputCost, nil
-}
-
-// GetModelPricing returns pricing information for a model.
-func GetModelPricing(models map[string]*LLMModelConfig, modelName string) (promptPrice, completionPrice, cachePrice float64, err error) {
-	model, err := GetModelConfig(models, modelName)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	return model.PromptPrice, model.CompletionPrice, model.CachePrice, nil
 }
 
 var envVarPattern = regexp.MustCompile(`\$\{([^}:]+)(?::([^}]*))?\}`)

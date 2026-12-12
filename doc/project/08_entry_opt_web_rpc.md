@@ -10,7 +10,7 @@
 | `opt` | 回测引擎 `BackTest` / `BackTestLite`、超参优化（bayes / goptuna 系列）、滚动优化（bt-opt）、回测报告 `BTResult`、工具命令（订单对比、bt-factor、资产报告合并、回放）。 |
 | `web` | `web/base` 共享 API（K 线、CSV、指标、WebSocket）；`web/dev` 开发 Web UI（策略文件、回测任务、构建、数据工具）；`web/live` 实盘 API（JWT、账户/订单/收益/配置接口）；`web/ui` 前端静态资源下载与服务。 |
 | `rpc` | 通知总线（`SendMsg`）、Webhook 渠道（企业微信、通用 Webhook）、Email、Telegram（通知 + 远程命令）、异常日志通知。 |
-| `llm` | 模型配置解析（继承、环境变量替换）、模型实例缓存、并发信号量、超时、失败禁用、OpenAI 兼容与 GLM 客户端。当前仓库内没有非测试代码调用 `NewLLMManager` 或 `LLMManager.Call`，仅 `config` 引用其配置类型（作为外部嵌入预留）。 |
+| `llm` | OpenAI 兼容与 GLM 聊天模型客户端（`model.ToolCallingChatModel`）。模型配置类型与继承、环境变量替换位于 `config/llm_models.go`，`llm` 依赖 `config`，`config` 不再依赖 `llm`。 |
 
 前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `doc/help_ui.md`。
 
@@ -22,12 +22,13 @@
 
 | 主题 | 文件 | 作用 |
 | --- | --- | --- |
-| 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线）。 |
+| 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线，保留给开发 Web 持久化的回测任务参数，`web/dev` 以单横线形式写入 `task.Args`）。 |
 | | `json_query.go`、`query_{commands,market,report}.go` | CLI JSON v1 输出、只读预检、元数据查询与报告摘要。 |
 | | `mcp*.go` | 开发 MCP stdio、客户端配置与安装、诊断、项目脚手架，以及独立只读网关。 |
 | | `instrument_rules.go` | `instrument import-rules` 命令：解析文件或经 `exg.MarketHistoryProvider` 取历史市场表，调用 `ImportRuleVersions` 写入历史规则版本，格式见 §4.1。 |
 | | `common.go` | 命令组注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`，`registerBuiltInCommands` 命令树，全部 `bind*` 参数绑定器。 |
-| | `entry.go` | 薄包装：`RunBackTest`、`RunTrade`、`RunDownData`、kline 维护（correct/adj/export/purge）、`RunSpider`（已不可达）、`runInit`、data export/import。 |
+| | `entry.go` | kline 维护（correct/adj/export/purge）、`runInit`、data export/import；对外只保留嵌入宿主使用的 `RunBackTest`、`RunTrade`/`RunTradeWith`（带启动回调）、`RunDownData` 等薄包装，命令本身直接调用 `runExplicit*`；已删除 `RunSpider*`。 |
+| | `process_env.go` | 控制面环境变量的唯一读取点：`BANBOT_OPT_WORKBENCH`（`resolveOptimizeEnv`，仅当没有 `--workbench-spec`）、`BANBOT_BT_ORDER_LIFECYCLE`（`orderLifecycleEnabled`）、`BANBOT_LIFECYCLE=off`（`robotLifecycleOff`）；读取后写入 `CmdArgs` 显式字段。 |
 | | `runtime_logger.go`、`buffered_log.go`、`runtime_plan.go`、`runtime_tools.go`、`audit.go` | 日志装配（显式回测会话置 `CmdArgs.BufferedLog`，经 `bufferedLogSyncer` 把日志行批量成 ≤4 KiB 的写入，行序与内容不变，满块、100 ms 定时、`Sync`（错误级日志、关闭）时落盘）、`internal inspect-data-plan`、data-server/corr/kline-consistency、数据审计。 |
 | 会话与运行时 | `runtime_entry.go` | `explicitEntrySession`；`openExplicitEntrySession*`；`marketsFor`（按配置的 `markets`/`venues`/`accounts`、环境与是否实盘账户调用 `exg.NewMarkets`，相同指纹的 Runtime 共享同一组场所会话，会话由 session 关闭）；`newRuntime`（`composeRuntime` 后执行 `syncRuntime`：`Runtime.SyncMarkets` 与各场所杠杆档位初始化）/`newStorageRuntime`（不带场所，仅存储、目录与配置）；时序回测/实盘/下载/模拟/优化工厂（`runExplicitBackTest*`、`runExplicitTrade*`、`backtestFactory`）。 |
 | | `runtime_markets.go` | 市场辅助：`marketForIdentity`/`identityConfig`/`identityRuntime`/`identityExchange`（把“场所 id + 市场类型”身份映射到 Runtime 的某个市场，否则派生单市场配置的子数据 Runtime）、`runtimeToolQueries(rt, cfg, op, label)`（未限定品种的命令行工具：`--market <label>`（`CmdArgs.Market`）选一个市场，不给标签时须只有一个市场，否则 `Markets.Pick` 返回列出标签与 `--market` 的 `CodeNotSupport` 错误；`kline load/agg/export/purge/correct/repair-ranges/verify/adj-calc/adj-export`、`tool corr/test-live-bars` 绑定该标志，命令在入口 `Markets.Pick` 选定市场后把它交给 `biz.KlineLoadRuntimeDeps/KlineAggRuntimeDeps/KlineMaintenanceDeps/CorrelationRuntimeDeps/KlineConsistencyDeps.Market`（`biz.scopeMarkets`：未选且多市场返回 `CodeNotSupport`），操作只作用于该市场的品种（`Catalog.MarketSymbols/ResolveIn/InMarket`）及其行情表族——另一个市场的同名品种是不同的 sid，行与聚合不受影响；`correct` 经 `orm.KlineSyncDeps.Scoped` 把时间周期同步与区间修复限制在所选品种，`repair-ranges`/`verify` 在所选市场内解析 `--pairs`（`verify` 省略 `--pairs` 时取该市场的 sid，`sid:N` 不属于该市场则报错），开发 Web 的 `correct` 以请求市场的数据视图（`scopedMarketOf`）限定；`data export/import`（protobuf）与 `kline down` 不带该标志）；`live down-exg-orders` 的默认市场类型取其身份子运行时的唯一市场（`Markets.Sole`）、`loadMarketVenues`、`marketVenueIDs`/`configVenueIDs`、`instrumentsByDataVenue`（按品种所属市场的行情场所分组，无市场服务的品种报错）；`ensureVenues`/`accountVenue`/`accountMarkets`（建立场所会话与账户的下单场所市场）。混合因子+时序回放（`replayMixedEngines`）要求运行时恰有一个市场（`Markets.Sole`，多市场时返回 `CodeNotSupport` 类型错误，列出标签并提示在 `markets` 只配置要回放的市场，不做隐式选择）；复权因子计算用 `Markets.Pick` 与 `--market`。 | | `account_venue.go`、`ledger_host.go` | 执行账户的下单场所与品种：`accountVenue`、`accountBroker`、`resolveAccountVenue`、`accountMarketsView`、`accountUnits`/`bindingUnits`（按品种接受或以类型错误拒绝）、`settlementDomain`、`resolveAccount`、`bindingVenue`；`ledgerHost`（`SettleEmitter` → `Store.ApplyBookEvent`、`PaperAdapter.SetMarketState`）、`ledgerSink`、`ruleBoundUnits`。详见 `05_biz_orders_live.md` §5a。 |
@@ -49,7 +50,7 @@
 | | `strategy_commands.go` | `backtest`、`trade`、`research` 三个统一子命令的 RunSpec 分派。 |
 | | `ui_preflight.go`、`factor_expression_commands.go` | Web 回测预检（`InspectBacktestRunSpec`）、表达式命令。 |
 | Hub 守护进程 | `hub.go` | `hub` 命令（别名 `spider`）：公共行情 + 私有账户执行 socket。 |
-| | `execution_robot.go` | execution 路径机器人共用的启动辅助：`startExecutionRobotCrons`、`hourOnlySymbolsFromSubs`、`ignoredExecutionConfigKeys`/`warnIgnoredExecutionConfig`、`rejectExecutionDump`、`verifyEmbeddedAccounts`。 |
+| | `execution_robot.go` | execution 路径机器人共用的启动辅助：`startExecutionRobotCrons`、`hourOnlySymbolsFromSubs`、`ignoredExecutionConfigKeys`/`warnIgnoredExecutionConfig`、`rejectExecutionDump`、`(*explicitEntrySession).verifyEmbeddedAccounts`（会话字段 `verifyAccounts` 非空时替换默认的 `live.VerifyLiveAccountsWithRuntimeDeps`，供测试注入）。 |
 | | `runtime_notify.go` | `attachRuntimeNotifications`：execution 机器人的通知会话装配（后台启动 rpc 渠道、异常告警 core 并入 runtime logger、返回关停时发送 `bot stop` 的函数）。 |
 | | `hub_account_check.go` | `verifyHubProductionAccount`：Hub 生产账户注册前的账户体检。 |
 | | `hub_account.go`、`hub_feed.go`、`hub_host_manifest.go`、`hub_registration.go`、`hub_robot_config.go` | 账户注册与解码、待处理 feed 的准入与观测、宿主声明清单、机器人侧 Hub 配置与公共快照。 |
@@ -152,7 +153,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `webhook.go` | `WebHook`：按 `msg_types`/`accounts`/`keywords` 过滤，队列发送，`min_intv_secs` 限速，`retry_delay` 重试，代理客户端缓存。 |
 | `wework.go`、`email.go` | 企业微信（access token 缓存、重试）与 SMTP 邮件（批量合并）。 |
 | `telegram.go`、`telegram_runtime.go` | Telegram 通知与命令：`initDashBot`（经 banconn 仪表盘中转）、`initCustomTgBot`（自建 bot）、命令处理（/orders、/close、/status、/disable、/enable、/help、/menu）、`isAuthorized`。 |
-| `signal_push.go` | 信号推送：`SignalOrderMsg`（与 bansite `biz.SignalOrderMsg` 同构，action `signalOrder`）、`SignalPusher`（容量 1024 的有界队列，满则丢最旧；同 `local_id` 合并为最新；单 worker 发送，失败按 1~30 秒退避重试；重连后重放最近 32 条已写出消息，靠 bansite 按 `local_id` 幂等）、`StartSignalPush`（独立 `ClientIO`，worker 内惰性建连，`init` 名为 `<name>_signal`，收到 `getSecret` 后才发送）。密钥只在消息体内，日志不输出。 |
+| `signal_push.go` | 信号推送：`SignalOrderMsg`（与 bansite `biz.SignalOrderMsg` 同构，action `signalOrder`）、`SignalPusher`（容量 1024 的有界队列，满则丢最旧；同 `local_id` 合并为最新；单 worker 发送，失败按 1~30 秒退避重试；重连后重放最近 32 条已写出消息，靠 bansite 按 `local_id` 幂等）、`StartSignalPush`/`StartSignalPushWith`（后者显式传入 `SignalTokenFetcher`，测试用本地 bansite 时替换；独立 `ClientIO`，worker 内惰性建连，`init` 名为 `<name>_signal`，收到 `getSecret` 后才发送）。密钥只在消息体内，日志不输出。 |
 | `exc_notify.go` | zap core 异常通知，按作用域聚合、缓存、限流（`TrySendExc`）。 |
 | `exc_notify_sender.go` | `NewExcNotifyWithSender`：把聚合后的告警交给回调而非 `Session`（execution 机器人传入非阻塞队列，渠道故障不影响日志与交易）。 |
 
@@ -160,8 +161,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 | 文件 | 作用 |
 | --- | --- |
-| `config.go` | `LLMModelConfig`、`ResolveModels`（继承链、循环检测）、`SubstituteEnvVars`（环境变量替换）、成本计算。 |
-| `manager.go` | `GetLLMModel`（进程级缓存 `modelCache`）、`createChatModelFromConfig`、`LLMModel.Generate`（信号量 + 超时）、`RecordStatus`（连续失败禁用）、`LLMManager.Call`（按顺序回退）。 |
+| `model.go` | `ModelConfigProvider`/`ModelNamesProvider` 接口、`createChatModelFromConfig`（按 `api_type` 选择 OpenAI 兼容或 GLM 实现）。无进程级缓存，调用方自行持有模型实例。 |
 | `glm.go` | 智谱 GLM 的 `model.ToolCallingChatModel` 实现，流式接口传递工具调用增量及工具消息。 |
 | `tool_model.go` | `web/agent` 通过此入口按 Web 运行时创建 GLM 或 OpenAI 兼容模型。 |
 
@@ -193,8 +193,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `IWebHook` / `WebHook` | `rpc/webhook.go` | 渠道接口与通用 Webhook 实现（队列、限速、重试）。 |
 | `Telegram` | `rpc/telegram.go` | Telegram 渠道（通知、命令、仪表盘模式）。`OrderManagerInterface`与 `WalletInfoProvider`由 biz 注入。 |
 | `ExcNotify` | `rpc/exc_notify.go` | zap core，把异常日志转为通知。 |
-| `LLMModelConfig` | `llm/config.go` | 模型配置：`APIType`（如 `glm-plan`）、`Name`、`BaseURL`、`APIKey`、`Timeout`、`TimeoutRate`、`Concurrency`、`Payload`、`Temperature`。 |
-| `LLMModel` / `LLMManager` | `llm/manager.go` | 单模型的信号量与统计；多模型按顺序回退的调用器。 |
+| `LLMModelConfig` | `config/llm_models.go` | 模型配置：`APIType`（如 `glm-plan`）、`Name`、`BaseURL`、`APIKey`、`Timeout`、`TimeoutRate`、`Concurrency`、`Payload`、`Temperature`。 |
 
 ## 4. 关键流程（调用链）
 
@@ -251,7 +250,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 2. 含 `factor` 引擎：`unifiedFactorBacktestOutputContext`（`unified_backtest.go`）→ `validatedFactorBacktestConfigs`→ `prepareFactorStorageInputs`（`factor_storage.go`）→ 写 `config.yml`、`resolved.json`、`events.jsonl`（`O_EXCL`）→ 混合走 `runMixedFactorConfigs`，纯因子走 `runFactorConfigs`（events.jsonl 一侧经 `bufferedEventFile` 1MiB 缓冲，stdout 一侧仍逐事件即时写出——bansite 依赖 stdout 的 decision 事件取进度与起算时间；缓冲在 `finishUnifiedFactorBacktest` 的 `Sync` 中先 flush 再关文件，覆盖正常/错误/panic 展开路径，字节与顺序不变） → `finishUnifiedFactorBacktest`写 `run.json`，状态为 `complete` 或 `incomplete`。
 3. 纯时序：`runExplicitBackTestSpecContext`（`runtime_entry.go`）→ 若 `args.Separate` 则按 policy 逐个运行 → `runExplicitBackTestOnce`→ `session.newRuntime(RunModeBackTest)` → `opt.NewBackTestWithRuntimeDeps`（`backtest.go`）→ `BackTest.RunContext`（`backtest.go`）。
 
-纯时序回测可通过环境变量 `BANBOT_BT_ORDER_LIFECYCLE=1` 在报告目录生成 `order-lifecycle.jsonl`。开发 Web 子进程继承该变量。每行包含订单 ID（字符串）、事件类型与可空的 Unix 毫秒时间戳。事件来自订单创建回调和模拟成交、终止回调。分拆订单按各自 ID 记录，只有实际观察到的事件才会出现。文件省略信号时间、数量与父子关联。写入使用 64 KiB 缓冲并在报告成功后发布。采集关闭时不访问诊断文件。启用后遇到诊断文件错误仅记告警，回测和主报告继续。回测结束时还原订单管理器回调并停用策略订阅，运行时关闭时回收订阅注册。
+纯时序回测可通过 `backtest --order-lifecycle`（或进程环境变量 `BANBOT_BT_ORDER_LIFECYCLE=1`，由 `entry/process_env.go` 读取一次）在报告目录生成 `order-lifecycle.jsonl`，开关落在 `BackTest.OrderLifecycle` 字段。每行包含订单 ID（字符串）、事件类型与可空的 Unix 毫秒时间戳。事件来自订单创建回调和模拟成交、终止回调。分拆订单按各自 ID 记录，只有实际观察到的事件才会出现。文件省略信号时间、数量与父子关联。写入使用 64 KiB 缓冲并在报告成功后发布。采集关闭时不访问诊断文件。启用后遇到诊断文件错误仅记告警，回测和主报告继续。回测结束时还原订单管理器回调并停用策略订阅，运行时关闭时回收订阅注册。
 
 开发 Web 的 `GET /api/dev/bt_order_lifecycle?task_id=&order_id=&result=` 按订单 ID 读取已完成的报告。`result` 是从 0 开始的报告索引，默认 0。订单列表查询传入 `include_result_index=true` 可取得同序的 `result_indices`。响应包含 `events` 和 `truncated`，最多返回 128 条事件。缺少文件、文件早于主报告或无匹配订单时返回 404。
 
@@ -305,14 +304,16 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 4. `data.RunLiveSpiderWithRuntimeDeps` 对外提供行情（默认 `127.0.0.1:6789`）。`RunForever` 阻塞在 Accept，运行时 context 取消（`entry/main.go:installSignalHandler` 捕获 SIGINT/SIGTERM）时由 `context.AfterFunc` 调用 `spider.Stop`，进程才会退出；退出时 `HubServer.Close` 删除私有 socket。`trade` 经同一信号处理器取消 context。
 
 ### 4.5 超参优化 `optimize` / `bt-opt`
-1. `RunOptimize`（`hyper_opt.go`）→ `runOptimize`：`prepareOptimizeData` 除非 `BANBOT_OPT_DATA_PREPARED=1`。
-2. 策略组 ≤1 或 `concur ≤ 1`：进程内逐组 `optAndPrint`。否则 `utils.ParallelRun` 并发调用 `os.Executable()` 重入子进程，子进程配置写入 `os.CreateTemp`，子进程设置 `BANBOT_OPT_DATA_PREPARED=1`。
-3. `optAndPrint` → `optForGroup` → 采样：`bayes` 走 `runBayes`，其余走 `runGOptuna`（支持 random/cmaes/ipop-cmaes/bipop-cmaes/tpe）。每个 trial 通过工厂构造临时 `BackTest` 并计分。
+1. `RunOptimize`（`hyper_opt.go`）先由 `newOptSettings` 把命令参数解析为 `optSettings{workbench, dataPrepared, seed}`（工作台设置来自 `--workbench-spec`，入口层在缺省时从 `BANBOT_OPT_WORKBENCH` 取一次），再 `runOptimize`：`prepareOptimizeData` 除非 `--data-prepared`。
+2. 策略组 ≤1 或 `concur ≤ 1`：进程内逐组 `optAndPrint`。否则 `utils.ParallelRun` 并发调用 `os.Executable()` 重入子进程，子进程配置写入 `os.CreateTemp`，子进程参数（`optimizeChildBaseArgs`）带 `--data-prepared`、`--sampler-seed` 与 `--workbench-spec @<临时文件>`，不经环境变量传递。
+3. `optAndPrint` → `optForGroup` → 采样：`bayes` 走 `runBayes`，其余走 `runGOptuna`（支持 random/cmaes/ipop-cmaes/bipop-cmaes/tpe）。每个 trial 通过工厂构造临时 `BackTest` 并计分。`--sampler-seed`（默认 0）作为 random/cmaes/ipop-cmaes/bipop-cmaes/tpe 的种子，bayes 使用全局随机源不受其控制；未知采样器返回参数错误。
 4. 结束后 `calcBestBy` 选出最优，写回 `pol.Params`，最终 `collectOptLogWithHints` 汇总。
+
+**试验记录**：每个优化日志 `<log>` 旁有结构化的 `<log>.trials.jsonl`（`createOptLog` 在新一轮开始时清空），它是 collect-opt 与滚动优化缓存（`pickFromExists`）读取的唯一数据源，文本日志只是人读渲染。每个 trial 一行 `WorkbenchTrial`：`id`、`status`（ok/insufficient/failed）、`params`（整型参数已取整）、`score`、`metrics`（含 ulcer/upi）、`detail`（相对日志目录的 `detail/<id>.json`），并带定位字段 `batch`（每个源 run_policy 一次 `optAndPrint`）、`seq`（日志内的段序号：每次 `optForPol` 或 union 评估）、`section`（`name[:l|:s]/tfs/pairs`）、`phase`（`union` 表示多空同时运行的评估，参数为空）与 `source`（`policySourceKey`）。collect-opt 按 batch/seq 重建多空/both/union/main 分段，复用同一选择逻辑；缺 `.trials.jsonl` 的日志视为无缓存（滚动优化重跑）或报错（collect-opt）。开发 Web 读取同一批文件的试验行，union 行也会出现在其中（`group` 为 `N · union`）。
 
 `/optimize` 以开发端配置或请求中的 YAML 快照提交时序策略任务，返回 `ormu.Task` ID。任务类型为 `optimize`，相同 `Idempotency-Key` 返回同一任务。工作台以独立队列启动 `optimize` 或 `bt-opt`，两类队列共用回测进程名额。优化调度保留一个名额给回测调度。策略并发指子进程内并行评估策略组的数量。取消与回测共用任务状态校验、所有权检查及持久化状态转换。优化保留进程树终止，以覆盖策略评估子进程。
 
-工作台子进程的 `BANBOT_OPT_WORKBENCH` 传递任务输出路径和参数约束。采样区间须落在策略声明的范围内。网格对显式值做笛卡尔积，每组最多 256 个组合。工作台继续调用现有回测工厂和选参逻辑，子进程原有日志与试验详情仍保留。任务目录为 `<datadir>/optimize/<run>/`，其中 `results/*.trials.jsonl` 每次评估一行，记录参数、得分、指标和状态。试验失败记录原因，零成交标为样本不足。运行中进度按完整试验行数估算，终态由子进程退出或取消决定。
+工作台设置（任务输出路径和参数约束，`WorkbenchOptions`）由开发 Web 经 `BANBOT_OPT_WORKBENCH` 交给 worker 进程，入口层解析成 `--workbench-spec` 后不再读取环境变量。采样区间须落在策略声明的范围内。网格对显式值做笛卡尔积，每组最多 256 个组合。工作台继续调用现有回测工厂和选参逻辑，子进程原有日志与试验详情仍保留。任务目录为 `<datadir>/optimize/<run>/`，其中 `results/*.trials.jsonl` 每次评估一行，记录参数、得分、指标和状态。试验失败记录原因，零成交标为样本不足。运行中进度按完整试验行数估算，终态由子进程退出或取消决定。
 
 结果页可按策略组、窗口、状态过滤试验并按指标排序。双参数热力图固定其它参数，单元格打开对应试验。滚动结果从 `results/windows.jsonl` 读取训练和测试区间、实际入选参数、当窗新增成交数，以及截至该窗的累计测试指标。
 
@@ -660,7 +661,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 5.3 环境变量
 - `BanDataDir`、`BanStratDir`：Web 回测子进程继承（`dev/common.go`）。
-- `BANBOT_OPT_DATA_PREPARED`：优化子进程标记（`hyper_opt.go`）。
+- `BANBOT_OPT_WORKBENCH`、`BANBOT_BT_ORDER_LIFECYCLE`、`BANBOT_LIFECYCLE`：控制面开关，只由 `entry/process_env.go` 读取并转成 `CmdArgs` 字段；优化子进程之间用 `--data-prepared`/`--workbench-spec` 参数传递。
 
 ### 5.4 外部服务
 - banbot 官网 token 接口 `https://www.banbot.site/api/banconn/token`（`rpc/telegram.go`），用于 Telegram 仪表盘模式。
@@ -676,8 +677,8 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `web/dev` → `opt`（以子进程方式运行回测）、`orm/ormu`（任务、报告）、`config`、`data`（`RuntimeDeps`）。
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
 - `rpc` → `config`、`biz`（通过 `SetOrderManager`/`SetWalletInfoProvider` 注入）、`utils/banio`（仪表盘 ClientIO）、`btime`。
-- `llm` → `config`（`config.GetLLMModel`）；未被其他业务模块调用。
-- 进程级状态与静态注册表：`rpc` 的 `channels`/`rpcReady`/`rpcWebhook`、`llm` 的 `modelCache`、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- `llm` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `entry/inspect.go` 使用，`config` 不依赖 `llm`。
+- 进程级状态与静态注册表：`rpc` 的 `channels`/`rpcReady`/`rpcWebhook`、`opt` 的 `RegisterPairPicker/`RegisterFactor` 注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
 ## 7. 扩展与修改指南
@@ -687,6 +688,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 配置型命令应通过 `openExplicitEntrySession*` 装配（得到 `config.Snapshot`、`runtime.Process`、市场与 `Runtime`）；配置只经快照读取，`config` 包没有保存配置的包级变量。
 - 别名用 `withAliases`。注意 `cmp_orders`、`collect_opt` 等别名挂在 `tool` 组下，不会出现在根命令。
 - 若新增长参数，`normalizeLegacyFlags` 会自动识别；修改时注意不要引入与已有长参数同名的单横线输入。
+- 面向子进程或 worker 的内部开关用隐藏 flag（如 `bindOptInternal`），不要新增环境变量通道。
 
 ### 7.2 新增或替换因子实盘 provider
 - 用 `RegisterFactorLiveBinding(name, factory)`（`factor_live.go`）注册，factory 必须返回完整的 `FactorLiveBinding`（账户、传输、Bridge、Absence、funding 校验）。
@@ -822,12 +824,11 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 - 前端 API 请求集中在 `src/lib/netio.ts`；路由对应关系见 `doc/help_ui.md`。
 
 ### 7.9 新增 LLM 提供方
-- 在 `createChatModelFromConfig`（`llm/manager.go`）按 `api_type` 分支；非 OpenAI 兼容协议参考 `glm.go` 实现 `model.ToolCallingChatModel`。
-- 注意 `RecordStatus` 的连续失败禁用逻辑。
+- 在 `createChatModelFromConfig`（`llm/model.go`）按 `api_type` 分支；非 OpenAI 兼容协议参考 `glm.go` 实现 `model.ToolCallingChatModel`。
 
 ### 7.10 易踩坑
 - 发布版本使用 `git tag`，先修改 `core/data.go` 的 `Version`。
-- 优化与回测子进程依赖 `os.Executable()` 重入。修改 `optimizeChildBaseArgs` 时要保留 `-out`、`-config` 等必要参数。
+- 优化与回测子进程依赖 `os.Executable()` 重入。修改 `optimizeChildBaseArgs` 时要保留 `--out`、`--config`、`--data-prepared` 等必要参数。
 - Web 回测任务通过 `strings.Split(task.Args, " ")` 构造子进程参数（`dev/common.go`），路径中不能含空格。
 - QuestDB WAL 为写后读模型。`entry/series.go` 已使用 `orm.WaitForSeriesCoverageVisible` 等待可见性，新增“写入后立即判断/删除/重命名”的逻辑必须同样等待。
 - 实盘路径不应绕过 `OrderMgr` 与 `execution.SharedAccount`，否则会破坏账户归属与对账。
@@ -842,8 +843,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 - `/api/kline`、`/api/csv/upload`、`/api/ws` 位于 JWT 鉴权分组之外（内置 UI 不携带认证头）。部署时应绑定 `127.0.0.1` 或在反向代理处认证；不要把需要登录的接口挂到这些分组下。
 - Telegram 授权依赖上游通道，没有 banbot 内部白名单。
-- `llm` 的 `NewLLMManager`/`LLMManager.Call` 在仓库内无非测试调用，仅 `config` 引用其配置类型，保留作外部嵌入。
-- 进程级状态：`rpc` 的 `channels`/`rpcReady`/`rpcWebhook`、`llm` 的 `modelCache`、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- 进程级状态：`rpc` 的 `channels`/`rpcReady`/`rpcWebhook`、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
 - 在 macOS 上临时目录经 `/var`→`/private/var` 符号链接，路径比较类测试需先做 `EvalSymlinks`。
 - 因子-only 的 Hub 机器人（没有时序任务，`HubOrderBridge` 未设置）在 `entry/factor_hub.go` 绑定只读的 `biz.HubAccountReader`（`05_biz_orders_live.md`），`ExecutionAccountBalance` 因此判定为 execution 账本支持：`/balance`、`/refresh_wallet` 返回账本每币种现金与账户权益。`web/live/biz.go:unboundAccount` 仅在 data 模式运行时既无订单管理器、也无 execution 绑定（含读取器）时为真，余额、订单、交易所数据类接口才返回 `errNoAccountBinding`。读取器只读、不提供订单管理器；运行时没有订单管理器时 `/exit_order` 返回 `errNoOrderManager`。
 - **仪表盘在 execution 路径上的行为**（`web/live/biz.go`，`biz.ExecutionAccountBalance` 判定）：

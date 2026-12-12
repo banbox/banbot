@@ -13,7 +13,7 @@ import (
 )
 
 func openRobotLifecycle(snapshot *config.Snapshot, account execution.AccountKey) *lifecycle.Journal {
-	if snapshot == nil || snapshot.View() == nil || snapshot.DataDir == "" || os.Getenv("BANBOT_LIFECYCLE") == "off" {
+	if snapshot == nil || snapshot.View() == nil || snapshot.DataDir == "" || robotLifecycleOff() {
 		return nil
 	}
 	cfg := snapshot.View()

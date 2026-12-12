@@ -41,11 +41,6 @@ type ScriptCommandProvider interface {
 	DisableScript(account, id, actor string) error
 }
 
-var scriptProvider ScriptCommandProvider
-
-// SetScriptCommandProvider sets the process-wide provider (legacy runtime).
-func SetScriptCommandProvider(p ScriptCommandProvider) { scriptProvider = p }
-
 // SetScripts binds the provider of this runtime session.
 func (s *Session) SetScripts(p ScriptCommandProvider) {
 	if s == nil {
@@ -62,7 +57,7 @@ func (t *Telegram) scripts() ScriptCommandProvider {
 		defer t.session.mu.RUnlock()
 		return t.session.scripts
 	}
-	return scriptProvider
+	return nil
 }
 
 func (t *Telegram) handleScriptsCommand(ctx context.Context, b *bot.Bot, update *models.Update) {

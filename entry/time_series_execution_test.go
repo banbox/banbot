@@ -275,7 +275,7 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade), cash: 1000}
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), netDisable: true}
+	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify, netDisable: true}
 	t.Cleanup(func() { session.close() })
 	unit := c.Execution.Instruments[1]
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "entrytest", Kind: orm.KindPerp}

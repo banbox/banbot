@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/llm"
 	"gopkg.in/yaml.v3"
 )
 
@@ -209,7 +208,7 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 			Cron: "0 3 * * *", Acount: "primary", MailTo: []string{"ops@example.com"},
 		},
 		TimeFrames: "1h,4h",
-		LLMModels: map[string]*llm.LLMModelConfig{
+		LLMModels: map[string]*LLMModelConfig{
 			"primary": {
 				Name: "gpt-probe", APIType: "openai", APIKey: "llm-secret", BaseURL: "https://llm.example",
 				Temperature: &temperature,
@@ -296,7 +295,7 @@ func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
 			}},
 		},
 		Mail: &MailConfig{Username: "mailer", Password: "mail-password"},
-		LLMModels: map[string]*llm.LLMModelConfig{
+		LLMModels: map[string]*LLMModelConfig{
 			"primary": {Name: "gpt-probe", APIKey: "llm-secret", BaseURL: "https://llm.example"},
 		},
 	}

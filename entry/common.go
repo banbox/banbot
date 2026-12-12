@@ -142,11 +142,11 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	addExpressionCommands(root)
 	add("", newHubCommand())
 	add("", newRuntimeConfigCommand("optimize", "run hyperparameter optimization", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunOptimize) }, true,
-		bindOut, bindOptRounds, bindSampler, bindPicker, bindEachPairs, bindConcur, bindBTStrict))
+		bindOut, bindOptRounds, bindSampler, bindSamplerSeed, bindPicker, bindEachPairs, bindConcur, bindBTStrict, bindOptInternal))
 	add("", newRuntimeConfigCommand("init", "initialize config.yml/config.local.yml in the data directory", runInit, true))
 	add("", withAliases(newRuntimeConfigCommand("bt-opt", "run rolling backtests with hyperparameter optimization", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunBTOverOpt) }, true,
-		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindPicker, bindEachPairs,
-		bindConcur, bindAlpha, bindPairPicker, bindBTStrict), "bt_opt"))
+		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindPicker, bindEachPairs,
+		bindConcur, bindAlpha, bindPairPicker, bindBTStrict, bindOptInternal), "bt_opt"))
 	add("", web.NewDevCommandWithFactory(newDevWebServer))
 	add("", newMCPCommand(newDevMCPServer))
 	add("", newInspectCommand())
@@ -157,7 +157,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 		bindIn, bindConcur))
 	add("data", newFactorArchiveCommand())
 
-	add("kline", newRuntimeConfigCommand("down", "download kline data from an exchange", RunDownData, true,
+	add("kline", newRuntimeConfigCommand("down", "download kline data from an exchange", runExplicitDownData, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames, bindMedium))
 	add("kline", newRuntimeConfigCommand("repair-ranges", "rebuild kline range metadata from stored bars", RunRepairKlineRanges, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames, bindMarket))
@@ -193,8 +193,8 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("tool", withAliases(newRuntimeConfigCommand("sim-bt", "run a backtest simulation from a report", runExplicitSimulation, true,
 		bindIn, bindBTStrict), "sim_bt"))
 	add("tool", withAliases(newRuntimeConfigCommand("test-pickers", "test pickers in rolling backtests", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunRollBTPicker) }, true,
-		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindEachPairs, bindConcur, bindPicker, bindPairPicker,
-		bindBTStrict), "test_pickers"))
+		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindEachPairs, bindConcur, bindPicker, bindPairPicker,
+		bindBTStrict, bindOptInternal), "test_pickers"))
 	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true), "data_server"))
 	add("tool", withAliases(newRuntimeConfigCommand("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", data.CalcFilePerfs, true,
 		bindIn, bindInType, bindOut), "calc_perfs"))
@@ -320,6 +320,23 @@ func bindOptRounds(args *config.CmdArgs, flags *pflag.FlagSet) {
 
 func bindSampler(args *config.CmdArgs, flags *pflag.FlagSet) {
 	flags.StringVar(&args.Sampler, "sampler", "bayes", "optimization method: tpe, bayes, random, cmaes, ipop-cmaes, or bipop-cmaes")
+}
+
+func bindSamplerSeed(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.Int64Var(&args.SamplerSeed, "sampler-seed", 0, "random seed of the goptuna samplers (random, cmaes, tpe)")
+}
+
+// bindOptInternal registers the flags a parent optimize process passes to its children and the Web workbench
+// passes to its worker; they are not part of the user-facing surface.
+func bindOptInternal(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.BoolVar(&args.OptDataPrepared, "data-prepared", false, "the parent process already prepared the kline data")
+	flags.StringVar(&args.WorkbenchSpec, "workbench-spec", "", "Web optimization workbench settings: JSON, or @file")
+	_ = flags.MarkHidden("data-prepared")
+	_ = flags.MarkHidden("workbench-spec")
+}
+
+func bindOrderLifecycle(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.BoolVar(&args.OrderLifecycle, "order-lifecycle", false, "write order-lifecycle.jsonl next to a time-series backtest report")
 }
 
 func bindPicker(args *config.CmdArgs, flags *pflag.FlagSet) {

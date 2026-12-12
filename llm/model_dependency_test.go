@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -53,7 +54,7 @@ func TestChatModelDependencyCompatibility(t *testing.T) {
 			defer server.Close()
 
 			temperature := 0.2
-			chat, err := createChatModelFromConfig(&LLMModelConfig{
+			chat, err := createChatModelFromConfig(&config.LLMModelConfig{
 				APIType: apiType, Name: "test-model", APIKey: "test-key",
 				BaseURL: server.URL + "/v1", Temperature: &temperature,
 				Payload: map[string]interface{}{"test_field": "preserved"},

@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/llm"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -117,7 +116,7 @@ type Config struct {
 	Mail            *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail"`
 	Webhook         map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook"`
 	SignalPush      *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push"`
-	LLMModels       map[string]*llm.LLMModelConfig    `yaml:"llm_models" mapstructure:"llm_models"`
+	LLMModels       map[string]*LLMModelConfig        `yaml:"llm_models" mapstructure:"llm_models"`
 }
 
 // OrderGuardConfig is the live order-submission safety policy of every execution account (see

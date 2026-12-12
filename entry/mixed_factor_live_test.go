@@ -73,7 +73,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	c := runner.Config{AccountID: "default", AccountInitialNAV: 1000, InitialNAV: 500, ExpiryMS: 60000, Manifest: research.ManifestSpec{Currency: "USD"}, Execution: runner.ExecutionConfig{Instruments: map[int32]execution.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)}}
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "mixedfixture", Kind: orm.KindPerp}
 	binding := FactorLiveBinding{Symbols: map[int32]*orm.Instrument{1: symbol}}
-	session := &explicitEntrySession{runSpec: spec, live: fakeSoleVenue(ex)}
+	session := &explicitEntrySession{runSpec: spec, live: fakeSoleVenue(ex), verifyAccounts: skipAccountVerify}
 	capital, prepareErr := session.prepareMixedLiveBinding(snapshot, c, &binding)
 	if prepareErr != nil {
 		t.Fatal(prepareErr)
@@ -415,7 +415,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	}
 	sessionCtx, sessionCancel := context.WithCancel(context.Background())
 	storage, _ := factorKlineStorageFixture(t, time.Now().UnixMilli()/60000*60000)
-	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), storage: storage, netDisable: true}
+	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify, storage: storage, netDisable: true}
 	startupCalls := 0
 	err = session.runFactorsLiveWithStartup(ctx, snapshot, []runner.Config{c}, binding, &output, func(_ context.Context, trader *live.CryptoTrader) error {
 		startupCalls++

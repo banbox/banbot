@@ -532,7 +532,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			t.Fatal(err)
 		}
 		sessionCtx, sessionCancel := context.WithCancel(context.Background())
-		session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange)}
+		session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify}
 		err = session.runFactorLive(ctx, snapshot, current, bound, &output)
 		session.close()
 		if mutation != "" && mutation != "blocked quote" && mutation != "blocked setup" {

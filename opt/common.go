@@ -74,6 +74,7 @@ type rollBtOpt struct {
 	reviewMSecs int64
 	outDir      string
 	initPols    []*config.RunPolicyConfig
+	settings    optSettings
 }
 
 type ValItem struct {
@@ -168,10 +169,11 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	if runMSecs < utils2.SecsHour*1000 {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "`run-period` cannot be less than 1 hour")
 	}
-	outDir, outErr := workbenchRollingDir(filepath.Join(snapshot.DataDir, "backtest", "bt_opt_"+btOptHash(args, snapshot)))
-	if outErr != nil {
-		return nil, outErr
+	settings, setErr := newOptSettings(args)
+	if setErr != nil {
+		return nil, setErr
 	}
+	outDir := settings.workbench.rollingDir(filepath.Join(snapshot.DataDir, "backtest", "bt_opt_"+btOptHash(args, snapshot)))
 	err_ := utils.EnsureDir(outDir, 0755)
 	if err_ != nil {
 		return nil, errs.New(errs.CodeIOWriteFail, err_)
@@ -191,6 +193,7 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 		reviewMSecs: reviewMSecs,
 		outDir:      outDir,
 		initPols:    initPols,
+		settings:    settings,
 	}, nil
 }
 
@@ -217,7 +220,7 @@ func (t *rollBtOpt) next(pairPicker string) (string, *errs.Error) {
 	if polStr == "" {
 		reviewSnapshot := deriveBacktestSnapshot(t.snapshot, t.dateRange.StartMS, t.dateRange.EndMS,
 			t.snapshot.View().Pairs, t.initPols)
-		polStr, err = runOptimize(t.args, reviewSnapshot, t.factory, 0)
+		polStr, err = runOptimize(t.args, t.settings, reviewSnapshot, t.factory, 0)
 		if err != nil {
 			return "", err
 		}

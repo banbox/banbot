@@ -348,7 +348,7 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), SpiderAddr: spider.Addr().String()}
 	snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
 	sessionCtx, sessionCancel := context.WithCancel(context.Background())
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), storage: storage}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify, storage: storage}
 	defer session.close()
 	err = session.runFactorLive(ctx, snapshot, c, binding, io.Discard)
 	session.close()
