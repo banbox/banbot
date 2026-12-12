@@ -13,9 +13,10 @@ package entry
 //	C100 long 2 at 3.50: premium 2 x 100 x 3.50 = 700.00, commission max(2 x 0.65, 1.00) = 1.30. Expires in the money:
 //	     (110 - 100) x 100 x 2 = 2,000.00. profit 2,000 - 700 - 1.30 = 1,298.70
 //	C115 long 1 at 1.00: premium 100.00, commission max(0.65, 1.00) = 1.00. Expires worthless: profit -101.00
-//	C105 short 1 at 6.00: premium 600.00, commission 1.00, SEC fee 600 x 0.0000278 = 0.01668 -> 0.02. Expires in the
-//	     money: the writer pays (110 - 105) x 100 = 500.00. profit 600 - 500 - 1.02 = 98.98
-//	Report: profit 1,298.70 - 101.00 + 98.98 = 1,296.68, fees 1.30 + 1.00 + 1.02 = 3.32, USD 100,000 -> 101,296.68.
+//	C105 short 1 at 6.00: premium 600.00, commission 1.00, SEC fee 600 x 0.0000278 = 0.01668 -> 0.02, FINRA TAF on
+//	     option sales USD 0.00279 per contract (2024) -> 0.01. Expires in the money: the writer pays (110 - 105) x 100 =
+//	     500.00. profit 600 - 500 - 1.03 = 98.97
+//	Report: profit 1,298.70 - 101.00 + 98.97 = 1,296.67, fees 1.30 + 1.00 + 1.03 = 3.33, USD 100,000 -> 101,296.67.
 //
 // Bond (rule/profiles/bond.yml): a US Treasury note, quantity in units of face value, price per 100 of face
 // (multiplier 0.01), commission 0.2 basis points of the trade value with a USD 5.00 minimum, cash settlement T+1, the
@@ -194,11 +195,11 @@ func checkOptions(t *testing.T, env *e2eEnv, res *e2eResult) {
 	near("C105 contracts", c.Enter.Filled, 1)
 	near("C105 premium", c.Enter.Average, 6)
 	near("C105 settlement", c.Exit.Average, 5)
-	fee("C105 sell", c.Ledger().EnterFees, 1.00, 0.02)
-	e2eCents(t, "C105 profit", c.Profit, 98.98)
-	e2eCents(t, "total profit", res.Num("totProfit"), 1296.68)
-	e2eCents(t, "total fee", res.Num("totFee"), 3.32)
-	e2eCents(t, "final balance", res.Num("finBalance"), 101_296.68)
+	fee("C105 sell", c.Ledger().EnterFees, 1.00, 0.03)
+	e2eCents(t, "C105 profit", c.Profit, 98.97)
+	e2eCents(t, "total profit", res.Num("totProfit"), 1296.67)
+	e2eCents(t, "total fee", res.Num("totFee"), 3.33)
+	e2eCents(t, "final balance", res.Num("finBalance"), 101_296.67)
 }
 
 func TestE2ETreasuryBond(t *testing.T) {

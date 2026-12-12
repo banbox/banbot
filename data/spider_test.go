@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -23,8 +24,15 @@ import (
 	"go.uber.org/zap"
 )
 
+// TestWatchOhlcv is a manual check, not a CI test: it connects to a running spider service and the live exchange
+// of the developer's own config.yml and watches forever (RunForever). Set BANBOT_TEST_SPIDER_ADDR (the spider
+// address, e.g. 127.0.0.1:6789) with BanDataDir pointing at a loadable config to run it.
 func TestWatchOhlcv(t *testing.T) {
 	testutil.RequireIntegration(t)
+	spiderAddr := os.Getenv("BANBOT_TEST_SPIDER_ADDR")
+	if spiderAddr == "" {
+		t.Skip("manual test: set BANBOT_TEST_SPIDER_ADDR to a running spider service to watch live ohlcv")
+	}
 	core.SetRunMode(core.RunModeLive)
 	snapshot, markets, err := initApp()
 	if err != nil {
@@ -53,7 +61,7 @@ func TestWatchOhlcv(t *testing.T) {
 		Symbols: symbols,
 		Markets: markets,
 	}
-	client, err := NewSeriesWatcherWithRuntimeDeps(deps, "127.0.0.1:6789")
+	client, err := NewSeriesWatcherWithRuntimeDeps(deps, spiderAddr)
 	if err != nil {
 		panic(err)
 	}
@@ -110,6 +118,9 @@ func initApp() (*config.Snapshot, *exg.Markets, *errs.Error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	core.Ctx = ctx
 	core.StopAll = cancel
+	if dir, text, ok := testutil.HermeticDBConfig(); ok {
+		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+	}
 	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
 		return nil, nil, err

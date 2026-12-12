@@ -1436,10 +1436,22 @@ func orderEquityCurve(ods []*ormo.InOutOrder, deps *ReportDeps) (*orderCurve, *e
 	if deps.Clock != nil {
 		nowMS = deps.Clock.TimeMS()
 	}
+	var conv *ormo.BaseConv
+	var convStart int64
 	for key, val := range cfg.WalletAmounts {
 		price := deps.Market.Prices.GetCcyPriceAt(nowMS, key, "", com.PriceExpireMS)
 		if price < 0 {
-			return nil, errs.NewMsg(core.ErrRunTime, "no valid runtime price for wallet currency: %s", key)
+			// no live price (only the base currency and pegged currencies are worth 1): the same rates the report
+			// converts the orders with, i.e. the configured fx_rates, then the stored FX series at the first order
+			if conv == nil {
+				conv = deps.baseConv(ods)
+				convStart, _ = ormo.CalcTimeRange(ods)
+			}
+			rate, ok := conv.Convert(1, key, convStart)
+			if !ok {
+				return nil, errs.NewMsg(core.ErrRunTime, "no valid runtime price for wallet currency: %s", key)
+			}
+			price = rate
 		}
 		initStake += val * price
 	}

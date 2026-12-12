@@ -130,6 +130,11 @@ func loadIntegrationSymbols() *errs.Error {
 
 func initApp() *errs.Error {
 	var args config.CmdArgs
+	dataDir := config.GetDataDirSafe()
+	if dir, text, ok := testutil.HermeticDBConfig(); ok {
+		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+		dataDir = dir
+	}
 	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
 		return err
@@ -144,7 +149,7 @@ func initApp() *errs.Error {
 		return err
 	}
 	// QuestDB writes of the instrument master need a recovery directory, as runtime.New binds one
-	if err_ := BindExSymbolRecoveryDir(integrationSymbols, config.GetDataDir()); err_ != nil {
+	if err_ := BindExSymbolRecoveryDir(integrationSymbols, dataDir); err_ != nil {
 		return errs.New(core.ErrBadConfig, err_)
 	}
 	return nil

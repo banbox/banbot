@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -253,8 +254,12 @@ func TestDataServerStopBeforeServeDoesNotBind(t *testing.T) {
 
 func TestDataServer(t *testing.T) {
 	testutil.RequireIntegration(t)
+	// Manual check against a running feature server; it is not part of the real-DB suite.
+	addr := os.Getenv("BANBOT_TEST_DATASERVER_ADDR")
+	if addr == "" {
+		t.Skip("set BANBOT_TEST_DATASERVER_ADDR to a running data server (e.g. 127.0.0.1:6789)")
+	}
 	const maxMsgSize = 100 * 1024 * 1024
-	addr := "127.0.0.1:6789"
 	creds := grpc.WithTransportCredentials(insecure.NewCredentials())
 	conn, err_ := grpc.NewClient(addr, creds, grpc.WithDefaultCallOptions(
 		grpc.MaxCallSendMsgSize(maxMsgSize),

@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/internal/testutil"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banexg/errs"
 )
 
 // TestPairRankings calculates rankings for source pairs across multiple cron-triggered refreshes
@@ -21,6 +23,9 @@ func TestPairRankings(t *testing.T) {
 	testutil.RequireIntegration(t)
 	core.BackTestMode = true
 	args := &config.CmdArgs{NoDefault: false}
+	if dir, text, ok := testutil.HermeticDBConfig(); ok {
+		args = &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+	}
 
 	snapshot, err := config.LoadRuntimeSnapshot(args)
 	if err != nil {
@@ -46,6 +51,9 @@ func TestPairRankings(t *testing.T) {
 	symbols := orm.NewCatalog()
 	symbols.BindMarkets(markets)
 	if _, err = symbols.SyncMarkets(context.Background(), markets, orm.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir, Core: state}); err != nil {
+		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {
+			t.Skipf("live exchange is not reachable from this host: %v", err)
+		}
 		t.Fatalf("load markets failed: %v", err)
 	}
 

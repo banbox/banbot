@@ -794,6 +794,17 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 	if got := ibkr.ResolveVenue("ibkr", "RB.F2601"); got == nil || got.ID != rb.ID || !got.SameFacts(rb) {
 		t.Fatalf("future loaded through its alias = %+v", got)
 	}
+	// a future has no asset-wide default profile: the market names it (config markets.<label>.profile)
+	resolver, err := EmbeddedRuleResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ibkr.SetRuleProfiles(resolver, func(ins *Instrument) string {
+		if ins.Asset == banexg.AssetFuture {
+			return "cn_future"
+		}
+		return DefaultRuleProfile(ins)
+	})
 	if rs, err := ibkr.RuleSet(rb.ID); err != nil || rs.Profile() != "cn_future" || rs.Multiplier() != 10 {
 		t.Fatalf("rules of the stored future: %v", err)
 	}

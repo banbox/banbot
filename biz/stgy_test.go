@@ -22,6 +22,9 @@ import (
 func initApp() (banexg.BanExchange, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
+	if dir, text, ok := testutil.HermeticDBConfig(); ok {
+		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+	}
 	snapshot, err := config.LoadRuntimeSnapshot(&args)
 	if err != nil {
 		return nil, err
@@ -51,6 +54,10 @@ func TestStratRun(t *testing.T) {
 	symbols := orm.NewCatalogForVenue(exgName)
 	_, err = orm.LoadMarketsWithSymbolState(symbols, exchange, false)
 	if err != nil {
+		// the test loads the live exchange market list: an unreachable or geo-blocked venue is no code failure
+		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {
+			t.Skipf("live exchange is not reachable from this host: %v", err)
+		}
 		panic(err)
 	}
 	prices := com.NewPriceState()
