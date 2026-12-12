@@ -107,18 +107,10 @@ func paperDeployAccount(name string, account *config.AccountConfig) bool {
 	return err == nil && cost <= 16
 }
 
-func (s *DevServer) deployOptions(c *fiber.Ctx) error {
-	out, err := s.deployOptionsCore()
-	if err != nil {
-		return err
-	}
-	return deployResponse(c, out)
-}
-
-func (s *DevServer) deployOptionsCore() (any, error) {
+func (s *DevServer) deployOptionsCore() (deployOptionsOut, error) {
 	revision, err := s.deployment.checkedRevision()
 	if err != nil {
-		return nil, err
+		return deployOptionsOut{}, err
 	}
 	base := s.deployment.base.Config().Root
 	paper, live := []string{}, []string{}
@@ -130,9 +122,9 @@ func (s *DevServer) deployOptionsCore() (any, error) {
 			live = append(live, name)
 		}
 	}
-	return fiber.Map{
-		"strategies": append([]string{}, slices.Sorted(maps.Keys(strat.SnapshotStrategyFactories()))...),
-		"revision":   revision, "paper_accounts": paper, "live_accounts": live,
+	return deployOptionsOut{
+		Strategies: append([]string{}, slices.Sorted(maps.Keys(strat.SnapshotStrategyFactories()))...),
+		Revision:   revision, PaperAccounts: paper, LiveAccounts: live,
 	}, nil
 }
 
@@ -191,50 +183,38 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deployReque
 	return spec.Config(), nil
 }
 
-func (s *DevServer) previewDeploy(c *fiber.Ctx) error {
-	var request deployRequest
-	if err := deployBody(c, &request); err != nil {
-		return err
-	}
-	out, err := s.previewDeployCore(c.UserContext(), request)
-	if err != nil {
-		return err
-	}
-	return deployResponse(c, out)
-}
-
-func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest) (any, error) {
+func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest) (deployPreview, error) {
 	if request.Port < 1024 || request.Port > 65535 || !deployAccountName.MatchString(request.Account) ||
 		(request.Source != "strategy" && request.Source != "backtest" && request.Source != "trial") {
-		return nil, fiber.ErrBadRequest
+		return deployPreview{}, fiber.ErrBadRequest
 	}
 	d := &s.deployment
 	if !d.beginCheck() {
-		return nil, fiber.ErrTooManyRequests
+		return deployPreview{}, fiber.ErrTooManyRequests
 	}
 	defer d.endCheck()
 	base := d.base.Config()
 	account := base.Root.Accounts[request.Account]
 	if !paperDeployAccount(request.Account, account) {
-		return nil, fiber.NewError(fiber.StatusForbidden, "deploy_paper_account_required")
+		return deployPreview{}, fiber.NewError(fiber.StatusForbidden, "deploy_paper_account_required")
 	}
 	revision, err := d.checkedRevision()
 	if err != nil {
-		return nil, err
+		return deployPreview{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	source := base
 	if request.Source == "strategy" {
 		if request.Revision != revision {
-			return nil, fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
+			return deployPreview{}, fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
 		}
 		source, err = selectDeployStrategy(base, request.Strategy)
 	} else {
 		source, err = s.deployResearchInput(ctx, request)
 	}
 	if err != nil {
-		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
+		return deployPreview{}, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
 	}
 	draft := &deployDraft{
 		deployPreview: deployPreview{ID: strings.ToLower(rand.Text())},
@@ -260,7 +240,7 @@ func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest
 	if err == nil {
 		visible, redactErr := draft.spec.EffectiveYAML(true)
 		if redactErr != nil {
-			return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
+			return deployPreview{}, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
 		}
 		draft.Config = string(visible)
 		draft.Checks = append(draft.Checks, deployPortCheck(request.Port))
@@ -271,7 +251,7 @@ func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest
 	}
 	draft.CanStart = !deployFailed(draft.Checks)
 	if draft.spec != nil && !d.save(draft) {
-		return nil, fiber.ErrTooManyRequests
+		return deployPreview{}, fiber.ErrTooManyRequests
 	}
 	return draft.deployPreview, nil
 }
