@@ -17,8 +17,6 @@ var backendBranchAllowance = map[string]int{
 	"bar_enrich_gap.go":     7,
 	"base.go":               1,
 	"db.go":                 1,
-	"fin_asof.go":           3,
-	"fin_store.go":          4,
 	"instrument_store.go":   9,
 	"kdata.go":              3,
 	"kline_physical.go":     1,
