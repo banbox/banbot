@@ -50,7 +50,7 @@
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
-| W2-SERIES | 新建 `series` 契约包，消除 data→strat、script/hosts→web/base、script/hosts→opt、factor/runner→script、kb→script 反向边 | XC-1, XC-3(部分) | 进行中（基于 36dd6232） | |
+| W2-SERIES | 新建 `series` 契约包，消除 data→strat、script/hosts→web/base、script/hosts→opt、factor/runner→script、kb→script 反向边 | XC-1, XC-3(部分) | 已合并 | refactor/w2-series 7251961f；反向边豁免 14→8；`strat.DataSub` 保留为别名；`DataEvent` 仍在 strat |
 | W2-NOTIFY | rpc 改为注入式 `Notifier` + 渠道注册，biz→rpc 改端口，excCache 实例化，Telegram 拆分 | ENT-5, XC-3(biz→rpc) | 进行中（基于 36dd6232） | |
 | W2-SIM | 回测撮合迁入 `execution/sim`，`LocalOrderMgr`→`SimBroker` 去实盘分支，execution 去 orm 依赖，EXE-8 全局 | BIZ-2, EXE-4, EXE-8 | 进行中（基于 36dd6232） | |
 | W2-HUB | Hub 泛型类型化 RPC，同进程直通去 JSON | EXE-5 | 进行中（基于 36dd6232） | |
