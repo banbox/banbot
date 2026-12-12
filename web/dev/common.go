@@ -49,6 +49,7 @@ func validateWebAuth(host, password string) error {
 // newScheduler wires the workspace scheduler to this server's database, directories and progress feed.
 func (s *DevServer) newScheduler() *sched.Scheduler {
 	return sched.New(sched.Deps{Ctx: s.ctx, Wg: &s.wg, Conn: s.Conn, Log: s.logger,
+		PrepareConfigs: s.prepareBacktestConfigFiles, LoadSpec: s.loadBacktestRunSpec,
 		DataDir: s.DataDir, StrategyDir: s.StrategyDir, BacktestDir: s.BacktestDir,
 		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: withResearchRuntime})
 }

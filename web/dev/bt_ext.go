@@ -4,22 +4,18 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
-	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -81,14 +77,7 @@ func (s *DevServer) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) 
 	return data, nil
 }
 
-type btSubmission struct {
-	spec     *config.RunSpec
-	cfg      *config.Config
-	raw      []byte
-	separate bool
-	original string
-	batch    report.BatchInfo
-}
+type btSubmission = sched.Rerun
 
 func (s *DevServer) handleRerunBacktest(ctx context.Context, args btTaskID) (runBtOut, error) {
 	qu, conn, connErr := s.Conn()
@@ -117,7 +106,7 @@ func (s *DevServer) handleRerunBacktest(ctx context.Context, args btTaskID) (run
 	if err != nil {
 		return runBtOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	tasks, err := s.submitBtTasks(ctx, []btSubmission{{spec: spec, cfg: cfg, raw: []byte(snapshot), separate: report.Separate(task), original: task.Args}})
+	tasks, err := s.submitBtTasks(ctx, []btSubmission{{Spec: spec, Cfg: cfg, Raw: []byte(snapshot), Separate: report.Separate(task), Original: task.Args}})
 	if err != nil {
 		return runBtOut{}, err
 	}
@@ -125,78 +114,7 @@ func (s *DevServer) handleRerunBacktest(ctx context.Context, args btTaskID) (run
 }
 
 func (s *DevServer) submitBtTasks(ctx context.Context, submissions []btSubmission) ([]*ormu.Task, error) {
-	qu, conn, connErr := s.Conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-	defer conn.Close()
-	params := make([]ormu.AddTaskParams, 0, len(submissions))
-	var reserved []string
-	committed := false
-	defer func() {
-		if !committed {
-			for _, path := range reserved {
-				_ = os.RemoveAll(path)
-			}
-		}
-	}()
-	for _, item := range submissions {
-		root := s.BacktestDir()
-		absPath, err := config.AllocateOutputDir(filepath.Join(root, utils.MD5(item.raw)[:10]))
-		if err != nil {
-			return nil, err
-		}
-		reserved = append(reserved, absPath)
-		path := filepath.Base(absPath)
-		btPath := "$backtest/" + path
-		args, err := tasks.RerunArgs(item.original, btPath, report.BacktestArgs(item.spec, btPath, item.separate))
-		if err != nil {
-			return nil, err
-		}
-		if err := config.WriteConfigAtomic(filepath.Join(absPath, "config.yml"), nil, item.raw); err != nil {
-			return nil, err
-		}
-		p := ormu.AddTaskParams{Mode: "backtest", Path: path, Args: args, Config: string(item.raw),
-			Strats: strings.Join(item.cfg.Strats(), ","), Periods: strings.Join(item.cfg.RunTimeFrames(), ","),
-			Pairs: item.cfg.ShowPairs(), CreateAt: btime.UTCStamp(), Status: ormu.BtStatusInit}
-		if item.cfg.TimeRange != nil {
-			p.StartAt, p.StopAt = item.cfg.TimeRange.StartMS, item.cfg.TimeRange.EndMS
-		}
-		if item.batch.BatchID != "" {
-			info, err := json.Marshal(item.batch)
-			if err != nil {
-				return nil, err
-			}
-			p.Info = string(info)
-		}
-		params = append(params, p)
-	}
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	tasks := make([]*ormu.Task, 0, len(params))
-	txQueries := qu.WithTx(tx)
-	for _, p := range params {
-		task, err := txQueries.AddTask(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, task)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	committed = true
-	for _, task := range tasks {
-		select {
-		case s.notify <- task:
-		case <-s.ctx.Done():
-			return tasks, nil
-		}
-	}
-	return tasks, nil
+	return s.sched.SubmitReruns(ctx, submissions)
 }
 
 func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (btGridOut, error) {
@@ -252,8 +170,8 @@ func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (b
 			}
 			return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("grid combination %d: %v", i+1, err))
 		}
-		submissions = append(submissions, btSubmission{spec: spec, cfg: cfg, raw: effective, separate: args.Separate,
-			batch: report.BatchInfo{BatchID: batchID, BatchSize: len(rows), BatchParams: row}})
+		submissions = append(submissions, btSubmission{Spec: spec, Cfg: cfg, Raw: effective, Separate: args.Separate,
+			Batch: report.BatchInfo{BatchID: batchID, BatchSize: len(rows), BatchParams: row}})
 	}
 	tasks, err := s.submitBtTasks(ctx, submissions)
 	if err != nil {

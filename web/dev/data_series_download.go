@@ -145,14 +145,14 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 		defer s.dataTools.EndTask()
 		defer lease.Close()
 		defer cancel()
-		run.stage(MaintenanceDownloading)
+		run.Stage(MaintenanceDownloading)
 		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, orm.NewSeriesRepo(deps.Storage),
 			[]*orm.Subscription{sub}, args.StartMS, args.EndMS)
 		if runCtx.Err() == context.DeadlineExceeded {
 			runErr = errs.NewMsg(errs.CodeTimeout, "series download timed out")
-			run.finish(nil, runErr)
+			run.Finish(nil, runErr)
 		} else {
-			run.finish(runCtx.Err(), runErr)
+			run.Finish(runCtx.Err(), runErr)
 		}
 		if runErr != nil {
 			s.logger().Error("series download failed", zap.Int64("task_id", task.ID), zap.Error(runErr))
