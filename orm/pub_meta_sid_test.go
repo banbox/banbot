@@ -134,7 +134,7 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 		},
 	}
 	defer func() {
-		_ = removeSharedSIDReservations(firstAllocator, []exSymbolRecoveryRow{expected})
+		_ = removeSharedSIDReservations(recoverySync{}, firstAllocator, []exSymbolRecoveryRow{expected})
 	}()
 
 	n, err := firstStorage.NewQueries(db).WithCatalog(first).AddInstruments(context.Background(), []*Instrument{row})
@@ -217,7 +217,7 @@ func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *tes
 			return
 		}
 		if len(marker.Rows) > 0 {
-			if err := removeSharedSIDReservations(firstAllocator, marker.Rows); err != nil {
+			if err := removeSharedSIDReservations(recoverySync{}, firstAllocator, marker.Rows); err != nil {
 				t.Errorf("remove shared SID reservation marker during cleanup: %v", err)
 			}
 		}

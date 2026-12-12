@@ -121,16 +121,10 @@ orm: finCoverageTFs  # map
 orm: finReserved  # map
 orm: finStdFields  # map
 orm: finViewNames  # map
-orm: heldKlineInsertLocks  # map,mutated
-orm: heldKlineInsertLocksMu  # sync.Mutex,mutated
-orm: insKlineLocks  # map,mutated
-orm: insKlineLocksmu  # sync.Mutex,mutated
 orm: pgMigrationHooks  # map
 orm: questMigrationHooks  # map
 orm: refSchemaSteps  # mutated
 orm: sessionAggFrom  # map
-orm: srangesCache  # map,mutated
-orm: srangesCacheLock  # sync.RWMutex,mutated
 orm: versionedMetaTables  # map,mutated
 
 packaging/mcp: liveSkills  # map

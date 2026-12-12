@@ -59,11 +59,8 @@ func TestStorageQueryBackendAndCoordination(t *testing.T) {
 func TestStorageRangeCacheIsolation(t *testing.T) {
 	first := NewStorage(nil, true, t.Name()+":first").NewQueries(nil)
 	second := NewStorage(nil, true, t.Name()+":second").NewQueries(nil)
-	sibling := NewStorage(nil, true, first.Storage().Identity()).NewQueries(nil)
-	key := first.srangesKey(42, "bar_crypto_1m", "1m")
-	srangesCacheLock.Lock()
-	srangesCache[key] = &srangesCacheEntry{spans: []srangeSpan{{StartMs: 100, StopMs: 200, HasData: true}}}
-	srangesCacheLock.Unlock()
+	sibling := first.Storage().NewQueries(nil)
+	first.sranges().set(srangesCacheKey{sid: 42, tbl: "bar_crypto_1m", timeframe: "1m"}, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: true}})
 	t.Cleanup(func() { first.deleteCachedSRanges(42, "bar_crypto_1m", "1m") })
 	if spans, ok := second.cachedSRangeSpans(42, "bar_crypto_1m", "1m"); ok || len(spans) != 0 {
 		t.Fatal("another database observed uncommitted WAL coverage")

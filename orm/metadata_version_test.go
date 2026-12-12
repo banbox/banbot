@@ -140,20 +140,20 @@ func TestQuestMetadataMutableRangeFilterDoesNotResurrectOldSpan(t *testing.T) {
 func TestQuestMetadataVersionReservationsPersistAndSeparateNamespaces(t *testing.T) {
 	root := t.TempDir()
 	clock := time.Date(2030, 1, 1, 0, 0, 0, 999, time.UTC)
-	first, err := reserveQuestMetadataVersions(context.Background(), root, "adj_factors_q", 4, clock, func() (time.Time, error) { return clock.Add(time.Hour), nil })
+	first, err := reserveQuestMetadataVersions(context.Background(), recoverySync{}, root, "adj_factors_q", 4, clock, func() (time.Time, error) { return clock.Add(time.Hour), nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A new allocator call reopens the durable highwater, even with an older
 	// clock and stale database view. Reserved versions need not be WAL-visible.
-	second, err := reserveQuestMetadataVersions(context.Background(), root, "adj_factors_q", 2, clock.Add(-time.Hour), func() (time.Time, error) { return clock, nil })
+	second, err := reserveQuestMetadataVersions(context.Background(), recoverySync{}, root, "adj_factors_q", 2, clock.Add(-time.Hour), func() (time.Time, error) { return clock, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !second.After(first.Add(3 * time.Microsecond)) {
 		t.Fatalf("reopened reservation overlaps prior batch: %s vs %s", second, first)
 	}
-	other, err := reserveQuestMetadataVersions(context.Background(), t.TempDir(), "adj_factors_q", 1, clock, func() (time.Time, error) { return time.Time{}, nil })
+	other, err := reserveQuestMetadataVersions(context.Background(), recoverySync{}, t.TempDir(), "adj_factors_q", 1, clock, func() (time.Time, error) { return time.Time{}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestQuestMetadataConcurrentReservationsDoNotOverlap(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			start, err := reserveQuestMetadataVersions(context.Background(), root, "adj_factors_q", 5, clock, func() (time.Time, error) { return time.Time{}, nil })
+			start, err := reserveQuestMetadataVersions(context.Background(), recoverySync{}, root, "adj_factors_q", 5, clock, func() (time.Time, error) { return time.Time{}, nil })
 			starts <- start
 			errorsCh <- err
 		}()
@@ -215,7 +215,7 @@ func TestQuestMetadataReservationFailurePreventsInsert(t *testing.T) {
 
 func TestQuestMetadataReservationPropagatesSeedFailure(t *testing.T) {
 	want := errors.New("metadata snapshot unavailable")
-	_, err := reserveQuestMetadataVersions(context.Background(), t.TempDir(), "adj_factors_q", 1, time.Now(), func() (time.Time, error) { return time.Time{}, want })
+	_, err := reserveQuestMetadataVersions(context.Background(), recoverySync{}, t.TempDir(), "adj_factors_q", 1, time.Now(), func() (time.Time, error) { return time.Time{}, want })
 	if !errors.Is(err, want) {
 		t.Fatalf("seed error = %v", err)
 	}
@@ -374,7 +374,7 @@ func TestQuestMetadataCorruptHighwaterAndMissingIdentityFailClosed(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, metadataRoot := range []string{root, ""} {
-		_, err := reserveQuestMetadataVersions(context.Background(), metadataRoot, "adj_factors_q", 1, time.Now(), nil)
+		_, err := reserveQuestMetadataVersions(context.Background(), recoverySync{}, metadataRoot, "adj_factors_q", 1, time.Now(), nil)
 		if err == nil {
 			t.Fatalf("unsafe metadata reservation for root %q succeeded", metadataRoot)
 		}
@@ -382,12 +382,12 @@ func TestQuestMetadataCorruptHighwaterAndMissingIdentityFailClosed(t *testing.T)
 }
 
 func TestQuestMetadataDirectoryFlushFailureKeepsReservedHighwater(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
-	previous := syncExSymbolRecoveryDir
 	want := errors.New("directory flush failed")
-	syncExSymbolRecoveryDir = func(string) error { return want }
-	t.Cleanup(func() { syncExSymbolRecoveryDir = previous })
-	_, err := reserveQuestMetadataVersions(context.Background(), root, "adj_factors_q", 3, time.Now(), nil)
+	hooks.SyncRecoveryDir = func(string) error { return want }
+	_, err := reserveQuestMetadataVersions(context.Background(), rs, root, "adj_factors_q", 3, time.Now(), nil)
 	if !errors.Is(err, want) {
 		t.Fatalf("flush failure not propagated: %v", err)
 	}
@@ -399,8 +399,7 @@ func TestQuestMetadataDirectoryFlushFailureKeepsReservedHighwater(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	syncExSymbolRecoveryDir = previous
-	start, err := reserveQuestMetadataVersions(context.Background(), root, "adj_factors_q", 1, time.UnixMicro(highwater-10), nil)
+	start, err := reserveQuestMetadataVersions(context.Background(), recoverySync{}, root, "adj_factors_q", 1, time.UnixMicro(highwater-10), nil)
 	if err != nil || start.UnixMicro() <= highwater {
 		t.Fatalf("retry reused failed reservation: %s <= %d, %v", start, highwater, err)
 	}

@@ -227,8 +227,8 @@ func TestWaitForQuestKlineCoverageVisibleBypassesCache(t *testing.T) {
 		start = int64(100)
 		stop  = int64(200)
 	)
-	srangesCacheUpdate(sid, "bar_crypto_15m", "15m", []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
-	defer srangesCacheDel(sid, "bar_crypto_15m", "15m")
+	tq := testQueries(t, nil, true, poll)
+	srangesCacheUpdateOn(tq, sid, "bar_crypto_15m", "15m", []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
 
 	queries := 0
 	db := &visibilityDBStub{query: func(_ string, _ ...interface{}) (pgx.Rows, error) {
@@ -238,7 +238,7 @@ func TestWaitForQuestKlineCoverageVisibleBypassesCache(t *testing.T) {
 		}
 		return &staleCoveredRows{idx: -1, startMS: start, stopMS: stop}, nil
 	}}
-	if err := waitForQuestKlineCoverageVisible(context.Background(), testQueries(t, db, true, poll), sid, "15m", start, stop); err != nil {
+	if err := waitForQuestKlineCoverageVisible(context.Background(), queriesOn(tq.storage, db), sid, "15m", start, stop); err != nil {
 		t.Fatal(err)
 	}
 	if queries != 3 {
@@ -335,8 +335,8 @@ func TestWaitForQuestSeriesCoverageVisiblePollsPersistedKnownEmptyCoverage(t *te
 		stop  = int64(200)
 	)
 	info := NewSeriesInfo("macro", "1h", []SeriesField{{Name: "value", Type: "float"}})
-	srangesCacheUpdate(sid, info.Binding.Table, info.TimeFrame, []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
-	defer srangesCacheDel(sid, info.Binding.Table, info.TimeFrame)
+	tq := testQueries(t, nil, true, poll)
+	srangesCacheUpdateOn(tq, sid, info.Binding.Table, info.TimeFrame, []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
 
 	queries := 0
 	db := &visibilityDBStub{query: func(_ string, _ ...interface{}) (pgx.Rows, error) {
@@ -346,7 +346,7 @@ func TestWaitForQuestSeriesCoverageVisiblePollsPersistedKnownEmptyCoverage(t *te
 		}
 		return &staleCoveredRows{idx: -1, startMS: start, stopMS: stop, knownEmpty: true}, nil
 	}}
-	if err := waitForQuestSeriesCoverageVisible(context.Background(), testQueries(t, db, true, poll), info, sid, start, stop); err != nil {
+	if err := waitForQuestSeriesCoverageVisible(context.Background(), queriesOn(tq.storage, db), info, sid, start, stop); err != nil {
 		t.Fatal(err)
 	}
 	if queries != 3 {

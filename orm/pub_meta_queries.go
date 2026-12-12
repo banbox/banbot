@@ -14,23 +14,59 @@ import (
 	"go.uber.org/zap"
 )
 
-// insKlineLocks is an in-process lock map for active kline insert jobs.
+// insKlineLocks is the in-process lock map of one Storage for active kline insert jobs.
 // Key format: "<sid>/<timeframe>"  Value: ts assigned during AddInsKline.
 // This avoids false "locked" detection caused by QuestDB WAL async commit lag:
 // DelInsKline writes is_deleted=true to QuestDB but the WAL row may not be
 // visible to LATEST BY queries immediately, making a subsequent GetInsKline
 // see the old lock row and incorrectly block the next insert.
-var (
-	insKlineLocks   = make(map[string]time.Time)
-	insKlineLocksmu sync.Mutex
-)
+type insKlineLocks struct {
+	mu sync.Mutex
+	m  map[string]time.Time
+}
+
+// claim registers key unless it is held; seed supplies the timestamp of the claim while the lock is held, so
+// two claimants never both reserve a version.
+func (l *insKlineLocks) claim(key string, seed func() (time.Time, error)) (time.Time, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, locked := l.m[key]; locked {
+		return time.Time{}, false, nil
+	}
+	ts, err := seed()
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if l.m == nil {
+		l.m = make(map[string]time.Time)
+	}
+	l.m[key] = ts
+	return ts, true, nil
+}
+
+func (l *insKlineLocks) release(key string) {
+	l.mu.Lock()
+	delete(l.m, key)
+	l.mu.Unlock()
+}
+
+func (l *insKlineLocks) get(key string) (time.Time, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ts, ok := l.m[key]
+	return ts, ok
+}
+
+// insLocks is the insert-lock map of the storage; a Queries without a Storage has a private one.
+func (q *Queries) insLocks() *insKlineLocks {
+	if q.storage == nil {
+		return &insKlineLocks{}
+	}
+	return &q.storage.insLocks
+}
 
 func insKlineLockKey(sid int32, timeframe string) string {
 	return fmt.Sprintf("%d/%s", sid, timeframe)
-}
-
-func releaseKlineInsertOwnership(sid int32, timeframe string, ts time.Time) error {
-	return (&Queries{}).releaseInsertOwnership(sid, timeframe, ts)
 }
 
 func (q *Queries) insertLockKey(sid int32, timeframe string) string {
@@ -42,11 +78,8 @@ func (q *Queries) insertLockKey(sid int32, timeframe string) string {
 }
 
 func (q *Queries) releaseInsertOwnership(sid int32, timeframe string, ts time.Time) error {
-	err := releaseKlineInsertFileLock(q.insertLockRoot(), sid, timeframe, ts)
-	key := q.insertLockKey(sid, timeframe)
-	insKlineLocksmu.Lock()
-	delete(insKlineLocks, key)
-	insKlineLocksmu.Unlock()
+	err := q.releaseInsertFileLock(q.insertLockRoot(), sid, timeframe, ts)
+	q.insLocks().release(q.insertLockKey(sid, timeframe))
 	return err
 }
 
@@ -173,27 +206,18 @@ func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, 
 
 func (q *Queries) AddInsKline(ctx context.Context, arg AddInsKlineParams) (time.Time, error) {
 	key := q.insertLockKey(arg.Sid, arg.Timeframe)
-	insKlineLocksmu.Lock()
-	if _, locked := insKlineLocks[key]; locked {
-		insKlineLocksmu.Unlock()
-		return time.Time{}, nil
-	}
-	ts := time.Now().UTC()
-	if q.isQuestDB() {
-		var err error
-		ts, err = q.reserveMetadataVersions(ctx, "ins_kline_q", 1, time.Time{})
-		if err != nil {
-			insKlineLocksmu.Unlock()
-			return time.Time{}, err
+	ts, held, err := q.insLocks().claim(key, func() (time.Time, error) {
+		if q.isQuestDB() {
+			return q.reserveMetadataVersions(ctx, "ins_kline_q", 1, time.Time{})
 		}
+		return time.Now().UTC(), nil
+	})
+	if err != nil || !held {
+		return time.Time{}, err
 	}
-	insKlineLocks[key] = ts
-	insKlineLocksmu.Unlock()
-	claimed, err := acquireKlineInsertFileLock(q.insertLockRoot(), arg.Sid, arg.Timeframe, ts)
+	claimed, err := q.acquireInsertFileLock(q.insertLockRoot(), arg.Sid, arg.Timeframe, ts)
 	if err != nil || !claimed {
-		insKlineLocksmu.Lock()
-		delete(insKlineLocks, key)
-		insKlineLocksmu.Unlock()
+		q.insLocks().release(key)
 		return time.Time{}, err
 	}
 	if !q.isQuestDB() {
@@ -287,7 +311,7 @@ func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*I
 		}
 	}
 	if q.isQuestDB() {
-		releaseSIDLease, leaseErr := acquireLocalSIDReservationLease(ctx, allocator, q.isQuestDB())
+		releaseSIDLease, leaseErr := acquireLocalSIDReservationLease(q.recoverySync(), ctx, allocator, q.isQuestDB())
 		if leaseErr != nil {
 			return 0, leaseErr
 		}
@@ -343,7 +367,7 @@ func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*I
 	}
 	if len(pendingRows) > 0 {
 		sharedMarkerPath, markerPath, markerErr := ensurePendingExSymbolMarkers(
-			allocator, recoveryRoot, pendingRows)
+			q.recoverySync(), allocator, recoveryRoot, pendingRows)
 		if markerErr != nil {
 			return 0, markerErr
 		}
@@ -405,7 +429,7 @@ func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*I
 	for i := range pendingRows {
 		pendingRows[i].WriteTS = now.Add(time.Duration(i) * time.Microsecond)
 	}
-	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(allocator, recoveryRoot, pendingRows)
+	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(q.recoverySync(), allocator, recoveryRoot, pendingRows)
 	if err != nil {
 		return 0, err
 	}
@@ -414,10 +438,10 @@ func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*I
 		if err := insertInstrumentQuest(ctx, q.db, &pendingRows[i].Instrument, pendingRows[i].WriteTS, false); err != nil {
 			return int64(i), err
 		}
-		if err := markPendingExSymbolRowInserted(markerPath, pendingRows[i]); err != nil {
+		if err := markPendingExSymbolRowInserted(q.recoverySync(), markerPath, pendingRows[i]); err != nil {
 			return int64(i + 1), err
 		}
-		if err := markPendingExSymbolRowInserted(sharedMarkerPath, pendingRows[i]); err != nil {
+		if err := markPendingExSymbolRowInserted(q.recoverySync(), sharedMarkerPath, pendingRows[i]); err != nil {
 			return int64(i + 1), err
 		}
 	}
@@ -434,12 +458,12 @@ func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*I
 	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, pendingRows); err != nil {
 		return int64(len(arg)), err
 	}
-	if err := removePendingExSymbolMarkerRows(markerPath, pendingRows); err != nil {
+	if err := removePendingExSymbolMarkerRows(q.recoverySync(), markerPath, pendingRows); err != nil {
 		// Keep the marker when cleanup fails. A later recovery pass can safely
 		// re-check the rows and remove it.
 		return int64(len(arg)), err
 	}
-	if err := removeSharedSIDReservations(allocator, pendingRows); err != nil {
+	if err := removeSharedSIDReservations(q.recoverySync(), allocator, pendingRows); err != nil {
 		// The QuestDB row is confirmed, but retain the shared ledger when its
 		// durable cleanup fails so another writer can reconcile it safely.
 		return int64(len(arg)), err
@@ -553,7 +577,7 @@ func (q *Queries) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Cata
 		rows[i] = exSymbolRecoveryRow{Instrument: *item.Clone(), WriteTS: writeTS}
 		rows[i].Ver = writeTS.UnixMicro()
 	}
-	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(allocator, recoveryRoot, rows)
+	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(q.recoverySync(), allocator, recoveryRoot, rows)
 	if err != nil {
 		return 0, err
 	}
@@ -561,10 +585,10 @@ func (q *Queries) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Cata
 		if err := insertInstrumentQuest(ctx, q.db, &rows[i].Instrument, rows[i].WriteTS, false); err != nil {
 			return int64(i), err
 		}
-		if err := markPendingExSymbolRowInserted(markerPath, rows[i]); err != nil {
+		if err := markPendingExSymbolRowInserted(q.recoverySync(), markerPath, rows[i]); err != nil {
 			return int64(i + 1), err
 		}
-		if err := markPendingExSymbolRowInserted(sharedMarkerPath, rows[i]); err != nil {
+		if err := markPendingExSymbolRowInserted(q.recoverySync(), sharedMarkerPath, rows[i]); err != nil {
 			return int64(i + 1), err
 		}
 	}
@@ -585,10 +609,10 @@ func (q *Queries) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Cata
 	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, rows); err != nil {
 		return int64(len(arg)), err
 	}
-	if err := removePendingExSymbolMarkerRows(markerPath, rows); err != nil {
+	if err := removePendingExSymbolMarkerRows(q.recoverySync(), markerPath, rows); err != nil {
 		return int64(len(arg)), err
 	}
-	if err := removeSharedSIDReservations(allocator, rows); err != nil {
+	if err := removeSharedSIDReservations(q.recoverySync(), allocator, rows); err != nil {
 		return int64(len(arg)), err
 	}
 	return int64(len(arg)), nil
@@ -596,7 +620,7 @@ func (q *Queries) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Cata
 
 func waitForPendingQuestSymbols(ctx context.Context, q *Queries, state *Catalog, allocator *SIDAllocator,
 	recoveryRoot string, arg []*Instrument, pendingRows []exSymbolRecoveryRow) (int64, error) {
-	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(allocator, recoveryRoot, pendingRows)
+	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(q.recoverySync(), allocator, recoveryRoot, pendingRows)
 	if err != nil {
 		return 0, err
 	}
@@ -617,10 +641,10 @@ func waitForPendingQuestSymbols(ctx context.Context, q *Queries, state *Catalog,
 	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, pendingRows); err != nil {
 		return int64(len(arg)), err
 	}
-	if err := removePendingExSymbolMarkerRows(markerPath, pendingRows); err != nil {
+	if err := removePendingExSymbolMarkerRows(q.recoverySync(), markerPath, pendingRows); err != nil {
 		return int64(len(arg)), err
 	}
-	if err := removeSharedSIDReservations(allocator, pendingRows); err != nil {
+	if err := removeSharedSIDReservations(q.recoverySync(), allocator, pendingRows); err != nil {
 		return int64(len(arg)), err
 	}
 	return int64(len(arg)), nil
@@ -696,7 +720,7 @@ func cacheConfirmedQuestExSymbols(ctx context.Context, q *Queries, state *Catalo
 	return nil
 }
 
-func ensurePendingExSymbolMarkers(allocator *SIDAllocator, recoveryRoot string, rows []exSymbolRecoveryRow) (string, string, error) {
+func ensurePendingExSymbolMarkers(rs recoverySync, allocator *SIDAllocator, recoveryRoot string, rows []exSymbolRecoveryRow) (string, string, error) {
 	if len(rows) == 0 {
 		return "", "", nil
 	}
@@ -705,7 +729,7 @@ func ensurePendingExSymbolMarkers(allocator *SIDAllocator, recoveryRoot string, 
 	for _, row := range rows {
 		if row.WriteTS.IsZero() {
 			var err error
-			now, err = reserveQuestMetadataVersions(context.Background(), compactProcessLockRootForAllocator(allocator), instrumentTableQ, len(rows), time.Time{}, nil)
+			now, err = reserveQuestMetadataVersions(context.Background(), rs, compactProcessLockRootForAllocator(allocator), instrumentTableQ, len(rows), time.Time{}, nil)
 			if err != nil {
 				return "", "", err
 			}
@@ -721,17 +745,17 @@ func ensurePendingExSymbolMarkers(allocator *SIDAllocator, recoveryRoot string, 
 			rows[i].Inserted = &inserted
 		}
 	}
-	sharedMarkerPath, err := publishSharedSIDReservations(allocator, rows)
+	sharedMarkerPath, err := publishSharedSIDReservations(rs, allocator, rows)
 	if err != nil {
 		return "", "", err
 	}
-	markerPath, err := findPendingExSymbolMarkerAcrossRoots(
+	markerPath, err := findPendingExSymbolMarkerAcrossRoots(rs,
 		recoveryRootsForAllocator(allocator, recoveryRoot), allocator.Namespace(), rows)
 	if err != nil {
 		return "", "", err
 	}
 	if markerPath == "" {
-		markerPath, err = writePendingExSymbolMarkerForNamespace(recoveryRoot, allocator.Namespace(), rows)
+		markerPath, err = writePendingExSymbolMarkerForNamespace(rs, recoveryRoot, allocator.Namespace(), rows)
 		if err != nil {
 			return "", "", err
 		}

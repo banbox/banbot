@@ -83,8 +83,8 @@ func newAdjSyncEnv(t *testing.T, quest bool) *adjSyncEnv {
 	t.Helper()
 	env := &adjSyncEnv{adjTestEnv: newAdjTestEnv(t, quest, 5)}
 	env.ins = env.instrument(t, 7, "600000")
-	oldBars, oldKnown := adjDailyBars, adjKnownDailyRanges
-	adjDailyBars = func(_ context.Context, _ *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
+	hooks := &env.storage.opts.Hooks
+	hooks.AdjDailyBars = func(_ context.Context, _ *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
 		env.reads++
 		var out []*banexg.Kline
 		for _, bar := range env.bars {
@@ -94,10 +94,9 @@ func newAdjSyncEnv(t *testing.T, quest bool) *adjSyncEnv {
 		}
 		return out, nil
 	}
-	adjKnownDailyRanges = func(_ context.Context, _ *Queries, _ *Instrument, _, _ int64) ([]MSRange, *errs.Error) {
+	hooks.AdjKnownDailyRanges = func(_ context.Context, _ *Queries, _ *Instrument, _, _ int64) ([]MSRange, *errs.Error) {
 		return env.known, nil
 	}
-	t.Cleanup(func() { adjDailyBars, adjKnownDailyRanges = oldBars, oldKnown })
 	return env
 }
 
@@ -627,11 +626,11 @@ func TestSyncAdjustmentsVenueFailuresLeaveStoredDataUntouched(t *testing.T) {
 		unchanged("an unsupported instrument")
 
 		// a database failure while reading bars is an error, not a guess
-		oldBars := adjDailyBars
-		adjDailyBars = func(context.Context, *Queries, *Instrument, int64) ([]*banexg.Kline, *errs.Error) {
+		oldBars := env.storage.opts.Hooks.AdjDailyBars
+		env.storage.opts.Hooks.AdjDailyBars = func(context.Context, *Queries, *Instrument, int64) ([]*banexg.Kline, *errs.Error) {
 			return nil, errs.New(core.ErrDbReadFail, errors.New("bars unavailable"))
 		}
-		defer func() { adjDailyBars = oldBars }()
+		defer func() { env.storage.opts.Hooks.AdjDailyBars = oldBars }()
 		derive := &adjActionVenue{adjVenueCalls: &adjVenueCalls{}, actions: []*banexg.CorpAction{
 			{Type: banexg.CorpDividend, ExTime: 17 * adjTestDay, Cash: 0.1},
 		}}

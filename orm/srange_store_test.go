@@ -24,16 +24,17 @@ func ensureQDBPool(t *testing.T) {
 	openIntegrationQdb(t)
 }
 
-// srangesCacheUpdateOn replaces the cached segment list of a key in the cache scope of q's storage.
+// srangesCacheUpdateOn replaces the cached segment list of a key in the cache of q's storage.
 func srangesCacheUpdateOn(q *Queries, sid int32, tbl, tf string, segs []srangeSpan) {
-	srangesCacheLock.Lock()
-	srangesCache[q.srangesKey(sid, tbl, tf)] = &srangesCacheEntry{spans: segs}
-	srangesCacheLock.Unlock()
+	q.sranges().set(srangesCacheKey{sid: sid, tbl: tbl, timeframe: tf}, segs)
 }
+
+// integrationQueries is a handle on the storage of the gated integration tests, for cache bookkeeping.
+func integrationQueries() *Queries { return integrationStorage.NewQueries(nil) }
 
 func cleanSRanges(t *testing.T, sid int32, tbl, tf string) {
 	t.Helper()
-	srangesCacheDel(sid, tbl, tf)
+	integrationQueries().deleteCachedSRanges(sid, tbl, tf)
 	ctx := context.Background()
 	rows, err := integrationStorage.Pool().Query(ctx, `SELECT start_ms, stop_ms, has_data
 	FROM (
@@ -72,7 +73,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, true)`, sid, ts, tbl, tf, it.startMs, it.sto
 	// Keep the cleanup stable across test runs. A row from an earlier process
 	// can become visible after the first query while QuestDB drains its WAL.
 	waitSRangesEmptyStable(t, sid, tbl, tf, 3)
-	srangesCacheDel(sid, tbl, tf)
+	integrationQueries().deleteCachedSRanges(sid, tbl, tf)
 }
 
 func waitSRangesEmpty(t *testing.T, sid int32, tbl, tf string) {
