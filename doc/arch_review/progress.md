@@ -54,8 +54,20 @@
 | W2-NOTIFY | rpc 改为注入式 `Notifier` + 渠道注册，biz→rpc 改端口，excCache 实例化，Telegram 拆分 | ENT-5, XC-3(biz→rpc) | 已合并 | refactor/w2-notify 0a661b4b, 9d98ef64；`notify` 端口包；killGuard 改实例；遗留 entry 组合根内 scriptDeps/scriptAllowRealAccount 全局 |
 | W2-SIM | 回测撮合迁入 `execution/sim`，`LocalOrderMgr`→`SimBroker` 去实盘分支，execution 去 orm 依赖，EXE-8 全局 | BIZ-2, EXE-4, EXE-8 | 已合并 | refactor/w2-sim 2cff0f08, 9002fef4, 12e1c796；Hub/Shared 共用的准入抽为 `entryGate`；execution 不再依赖 orm |
 | W2-HUB | Hub 泛型类型化 RPC，同进程直通去 JSON | EXE-5 | 已合并 | refactor/w2-hub 298821f6；本地调用 2–6× 提速；线协议变更（Hub 与机器人需同版本） |
-| W2-ORM | 删除全局存储模式；`orm/qdbx` 可见性/表替换包；orm 全局锁表入 Storage | ORM-1, ORM-4, ORM-9 | 进行中（基于 36dd6232） | |
+| W2-ORM | 删除全局存储模式；`orm/qdbx` 可见性/表替换包；orm 全局锁表入 Storage | ORM-1, ORM-4, ORM-9 | 已合并 | refactor/w2-orm 241a7815..34f2cbd9；`Replace` 只接受 `VerifiedPlan`；TimescaleDB 真库集成测试本机通过，QuestDB 真库未测（本机无实例）；遗留 srangesCache/insKlineLocks/SQLite 池等进程级 |
 | W2-WEBOP | `web/op` Operation 层 + Fiber/MCP/OpenAPI 适配，删除 CallFiber，统一 APIError | WEB-1, WEB-2, WEB-4, WEB-6 | 已合并 | refactor/w2-webop 6cff92f2, 0ff19bf7, 971ea000；遗留：约 31 个 MCP 工具与多数 REST 路由尚未改为 Operation、gateway 名单未完全由 Exposure 派生 |
 | W2-FACTOR | statistics 生产内核与 lab 拆分、`quant/risk` 统一协方差/分配器、runner.Run 拆 Engine 阶段 | FAC-1, FAC-5, FAC-4 | 已合并 | refactor/w2-factor 2ce7f75b..fa29acf8；`factor/stat` 4.1k 行生产内核 + `lab/*`；`quant/risk`；`runner.Run` → Engine 阶段；遗留 Config 拆分 |
 
-第 3 波（依赖第 2 波）：`Env`+窄 Deps、`core.State` 拆分、`runtime.Exec` 类型化、`Account` 抽象、后缀清理、配置 2 层化、TSOrderMgr 统一、BarAssembler、Launcher/RunPlan、各包拆分。
+## 第 3 波（阶段 1 剩余 + 阶段 2）
+
+| 任务 | 范围 | 条目 | 状态 | 分支/提交 |
+|---|---|---|---|---|
+| W3-ENV | 不可变 `Env` + 各包窄 Deps（指针传递、禁止包间投影），`core.State` 拆分与 `Mode` 枚举，去 `With*` 后缀（runtime/biz/data/goods/strat/core） | FND-1, BIZ-7, FND-6, FND-3 | 待启动 | |
+| W3-BACKEND | orm `Backend` 方言接口 + `VersionedTable` + QuestDB ILP 批写（双后端） | ORM-2, ORM-13, ORM-5, ORM-8 | 待启动 | |
+| W3-LEDGER | execution `ledger.Apply` 纯函数 + Store 单次提交、订单状态转移表、Repository 收敛内存后端 | EXE-3, EXE-7, EXE-2 | 待启动 | |
+| W3-PIPE | data `BarAssembler` 单一管线（回测/实盘共用）、FeederSet+Driver、订阅安装状态机 | DATA-1, DATA-5, DATA-9 | 待启动 | |
+| W3-LAUNCH | entry `RunPlan`+`Launcher`+`withRuntime`，live 启动序列去重，计划/校验/装配三段，live 不再启动 web | ENT-2, ENT-3, XC-3(live→web) | 待启动 | |
+| W3-WEB | 剩余 MCP 工具与 REST 路由迁入 Operation、gateway 名单由 Exposure 派生、统一游标分页、合并三套 WS | WEB-1(续), WEB-7(续), WEB-9(续), WEB-11 | 待启动 | |
+| W3-FACTOR | expr 读算子注册表、fork/commit 写时复制、Batch 稠密列、组合管线 Selector/Allocator/Constraints、显式 Registry | FAC-2(续), FAC-3(续), FAC-8, FAC-6 | 待启动 | |
+
+第 4 波（依赖第 3 波）：`runtime.Exec` 类型化与 `Account` 抽象（FND-4、BIZ-3）、TSOrderMgr 统一（BIZ-1）、超参 TrialRunner（ENT-1）、引擎注册（ENT-4）、配置 2 层化（FND-8）、剩余反向边与 utils 解散（XC-2、FND-9）、策略 SDK（FND-2、FND-10）、包拆分（ORM-3、EXE-1、DATA-4、BIZ-5）。
