@@ -839,14 +839,15 @@ type btFactorsOptions struct {
 }
 
 // NewBtFactorsCommandWithRun builds the command for an explicit composition
-// root that owns runtime construction.
-func NewBtFactorsCommandWithRun(run func([]string) error) *cobra.Command {
+// root that owns runtime construction. run receives the parsed --config paths
+// and the normalized flag list for BtFactorsWithRuntimeDeps.
+func NewBtFactorsCommandWithRun(run func(configs, args []string) error) *cobra.Command {
 	command, options := newBtFactorsCommand()
 	command.RunE = func(_ *cobra.Command, _ []string) error {
 		if run == nil {
 			return errs.NewMsg(errs.CodeParamRequired, "factor runtime callback is required")
 		}
-		return run(options.args())
+		return run(slices.Clone(options.configs), options.args())
 	}
 	return command
 }

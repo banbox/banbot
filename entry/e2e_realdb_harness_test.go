@@ -1,7 +1,7 @@
 package entry
 
 // End-to-end back-test harness on real databases (TimescaleDB and QuestDB), driven through the production CLI
-// entry (RunBackTest): config text -> `markets` -> venue sessions (the real banexg adapters, offline: NetDisable
+// entry (runExplicitBackTest): config text -> `markets` -> venue sessions (the real banexg adapters, offline: NetDisable
 // plus `venues.<id>.market_snapshot`) -> instrument master and calendars read from the database -> bars read from
 // the database -> feeder -> strategy -> order manager -> ledger -> report files in OutPath.
 //
@@ -492,8 +492,8 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 	if setup.Script != nil {
 		e2eInstallScript(setup.Script)
 	}
-	if runErr := RunBackTest(args); runErr != nil {
-		t.Fatalf("RunBackTest on %s: %v\nconfig:\n%s", b.Name, runErr, cfgText)
+	if runErr := runExplicitBackTest(args); runErr != nil {
+		t.Fatalf("runExplicitBackTest on %s: %v\nconfig:\n%s", b.Name, runErr, cfgText)
 	}
 	res := e2eLoadResult(t, b.Name, tag, out)
 	if setup.Checks != nil {

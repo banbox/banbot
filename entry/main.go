@@ -358,6 +358,7 @@ func newMergeAssetsCommand() *cobra.Command {
 	return command
 }
 
+// normalizeLegacyFlags rewrites single-dash long flags: web/dev persists and replays backtest task args in that form.
 func normalizeLegacyFlags(root *cobra.Command, args []string) []string {
 	longFlags := map[string]bool{"help": true, "version": true}
 	var collectFlags func(command *cobra.Command)

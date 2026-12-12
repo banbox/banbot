@@ -84,7 +84,7 @@ func TestUnifiedFactorYAMLCommandsAndOrdinaryBacktest(t *testing.T) {
 		t.Fatalf("simple YAML did not derive archive identity: %+v", result)
 	}
 	outPath := filepath.Join(dir, "result")
-	if err := RunBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: outPath}); err != nil {
+	if err := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: outPath}); err != nil {
 		t.Fatal(err)
 	}
 	artifacts, err := filepath.Glob(filepath.Join(outPath, "run.json"))

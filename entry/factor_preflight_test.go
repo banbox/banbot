@@ -75,7 +75,7 @@ func TestBacktestPreflightRejectsInvalidYAMLReplayBeforeResources(t *testing.T) 
 					t.Fatalf("execution and preflight differ: %v; preflight=%v", err, preflightErr)
 				}
 			}
-			if err := RunBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: out}); err == nil || !strings.Contains(err.Error(), test.reason) {
+			if err := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: out}); err == nil || !strings.Contains(err.Error(), test.reason) {
 				t.Fatalf("CLI bypassed preflight: %v expected=%s", err, test.reason)
 			}
 			for _, resource := range []string{"rejected.db", "rejected-leases", "rejected-output"} {

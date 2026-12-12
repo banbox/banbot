@@ -180,6 +180,12 @@ func rejectExecutionDump(args *config.CmdArgs) error {
 }
 
 // verifyEmbeddedAccounts runs the startup account checks of an embedded
-// (credentialed) robot. It is a variable only so that entry tests, whose
-// exchange fakes have no account-access endpoint, can substitute it.
-var verifyEmbeddedAccounts func(biz.RuntimeDeps) error = live.VerifyLiveAccountsWithRuntimeDeps
+// (credentialed) robot. The session's verifyAccounts field replaces the live
+// check so that tests, whose exchange fakes have no account-access endpoint,
+// can skip it.
+func (s *explicitEntrySession) verifyEmbeddedAccounts(deps biz.RuntimeDeps) error {
+	if s != nil && s.verifyAccounts != nil {
+		return s.verifyAccounts(deps)
+	}
+	return live.VerifyLiveAccountsWithRuntimeDeps(deps)
+}

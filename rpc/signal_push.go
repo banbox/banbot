@@ -60,8 +60,9 @@ type SignalOrderMsg struct {
 }
 
 // SignalTokenFetcher obtains the BanConn AES key for a connection name from
-// bansite (/api/banconn/token); replaced in tests that run a local bansite.
-var SignalTokenFetcher = getSessionSecretForName
+// bansite (/api/banconn/token); tests running a local bansite pass their own
+// to StartSignalPushWith.
+type SignalTokenFetcher func(proxy, name string) (string, *errs.Error)
 
 // SignalPusher is the bounded, re-sending queue in front of one connection.
 type SignalPusher struct {
@@ -278,6 +279,11 @@ func SignalPushAddr(cfg *config.SignalPushConfig) string {
 // dialed lazily by the worker (never by the order path). The signal secret is
 // only carried inside the messages and is never logged.
 func StartSignalPush(state *core.State, cfg *config.SignalPushConfig, botName, proxy string, logger func() *zap.Logger) *SignalPusher {
+	return StartSignalPushWith(state, cfg, botName, proxy, logger, getSessionSecretForName)
+}
+
+// StartSignalPushWith is StartSignalPush with an explicit token fetcher.
+func StartSignalPushWith(state *core.State, cfg *config.SignalPushConfig, botName, proxy string, logger func() *zap.Logger, fetchToken SignalTokenFetcher) *SignalPusher {
 	addr := SignalPushAddr(cfg)
 	name := SignalPushName(botName)
 	var (
@@ -293,7 +299,7 @@ func StartSignalPush(state *core.State, cfg *config.SignalPushConfig, botName, p
 		if client != nil {
 			return client, nil
 		}
-		aesKey, err := SignalTokenFetcher(proxy, name)
+		aesKey, err := fetchToken(proxy, name)
 		if err != nil {
 			return nil, fmt.Errorf("get banconn token: %s", err.Short())
 		}
@@ -314,7 +320,7 @@ func StartSignalPush(state *core.State, cfg *config.SignalPushConfig, botName, p
 		}
 		cli.ReInitConn = func() {
 			ready.Store(false)
-			key, err2 := SignalTokenFetcher(proxy, name)
+			key, err2 := fetchToken(proxy, name)
 			if err2 != nil {
 				log.Error("signal push: re-init failed, get banconn token fail", zap.String("err", err2.Short()))
 				return

@@ -686,7 +686,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	// Embedded mode holds the account credentials. The execution-backed order
 	// managers do not honour AccountConfig.NoTrade, so a failed check stops the
 	// robot (fail closed) instead of silently trading a misconfigured account.
-	if checkErr := verifyEmbeddedAccounts(rt.BizDeps()); checkErr != nil {
+	if checkErr := s.verifyEmbeddedAccounts(rt.BizDeps()); checkErr != nil {
 		return checkErr
 	}
 	for _, symbol := range binding.Symbols {

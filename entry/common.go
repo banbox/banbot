@@ -157,7 +157,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 		bindIn, bindConcur))
 	add("data", newFactorArchiveCommand())
 
-	add("kline", newRuntimeConfigCommand("down", "download kline data from an exchange", RunDownData, true,
+	add("kline", newRuntimeConfigCommand("down", "download kline data from an exchange", runExplicitDownData, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames, bindMedium))
 	add("kline", newRuntimeConfigCommand("repair-ranges", "rebuild kline range metadata from stored bars", RunRepairKlineRanges, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames, bindMarket))

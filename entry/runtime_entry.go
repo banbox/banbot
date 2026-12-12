@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -54,7 +55,9 @@ type explicitEntrySession struct {
 	// live are the venue sessions of the execution compositions of the session (ensureVenues).
 	live *exg.Markets
 	// newVenue replaces the venue constructor (exg.MarketOptions.New); nil = the banexg registry.
-	newVenue       func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
+	newVenue func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
+	// verifyAccounts replaces the embedded-robot account check; nil = live.VerifyLiveAccountsWithRuntimeDeps.
+	verifyAccounts func(biz.RuntimeDeps) error
 	profileStarted bool
 	profileStop    func()
 }
@@ -792,15 +795,8 @@ func runExplicitReport(args *config.CmdArgs) *errs.Error {
 	return opt.BuildBtResultWithRuntimeDeps(args, rt.BizDeps())
 }
 
-func runExplicitFactors(raw []string) error {
-	// NewBtFactorsCommand supplies normalized flag/value pairs.
-	args := &config.CmdArgs{}
-	for i := 0; i+1 < len(raw); i++ {
-		if raw[i] == "--config" {
-			args.Configs = append(args.Configs, raw[i+1])
-			i++
-		}
-	}
+func runExplicitFactors(configs, raw []string) error {
+	args := &config.CmdArgs{Configs: config.ArrString(configs)}
 	session, snapshot, err := openExplicitEntrySession(args)
 	if err != nil {
 		return err
